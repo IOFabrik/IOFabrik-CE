@@ -1,84 +1,309 @@
-IOFabrik CE License
+IOFabrik license terms
 
-IOFabrik makes IOFabrik CE available under the Sustainable Use License, version 1.0,
-as set out below, except for material covered by separate license notices.
-Third-party components retain the original licenses provided by their owners.
+Community Edition and Enterprise portions have separate terms below.
+Enterprise features require a valid enterprise key and entitlement.
+Receiving an installer does not grant enterprise access.
 
-The Sustainable Use License terms below are reproduced without changes from n8n:
-https://github.com/n8n-io/n8n/blob/f754b22a3f49c1528887c52902073ce3c0127645/LICENSE.md
-
-For permission to use IOFabrik CE beyond these terms, contact hello@iofabrik.com.
-
-Sustainable Use License
+IOFabrik Desktop Sustainable Use License
 
 Version 1.0
 
-Acceptance
+Original licensor: IOFabrik GmbH, Germany
+Contact: hello@iofabrik.com
 
-By using the software, you agree to all of the terms and conditions below.
+1. Scope and acceptance
 
-Copyright License
+These terms apply to the Community Edition portions of the IOFabrik desktop
+application and the source code, documentation, and other materials supplied under
+this license, including modified versions (the "software"). By using, copying,
+modifying, or distributing the software, you agree to these terms.
 
-The licensor grants you a non-exclusive, royalty-free, worldwide, non-sublicensable, non-transferable license
-to use, copy, distribute, make available, and prepare derivative works of the software, in each case subject
-to the limitations below.
+Except for material governed by its own third-party license notices, all files
+within a directory named ee, at any depth in this repository, and compiled or
+other forms of that material are Enterprise Software. Enterprise
+Software is excluded from this license and is governed by the separate
+IOFabrik Enterprise License. Moving or copying Enterprise
+Software out of an ee/ directory does not change its license.
 
-Limitations
+Enterprise features require a valid enterprise key and the applicable enterprise
+entitlement. The rights to use, modify, and redistribute Community Edition do not
+grant enterprise access or authorize bypassing that requirement. The Enterprise
+License separately permits free sharing of unchanged official installers and
+application packages, without granting recipients enterprise access.
 
-You may use or modify the software only for your own internal business purposes or for non-commercial or
-personal use. You may distribute the software or provide it to others only if you do so free of charge for
-non-commercial purposes. You may not alter, remove, or obscure any licensing, copyright, or other notices of
-the licensor in the software. Any use of the licensor’s trademarks is subject to applicable law.
+Third-party components and materials, and any helper programs, SDKs, or other
+components supplied under separate license notices, remain governed by their own
+licenses. This license does not replace those terms or grant rights in those
+components beyond the rights their owners provide.
 
-Patents
+IOFabrik GmbH is the licensor of the rights it offers in the original software.
+Anyone making their own modifications available under this license is also a
+licensor for the rights they control in those modifications. "You" means the
+individual or legal entity exercising rights under this license.
 
-The licensor grants you a license, under any patent claims the licensor can license, or becomes able to
-license, to make, have made, use, sell, offer for sale, import and have imported the software, in each case
-subject to the limitations and conditions in this license. This license does not cover any patent claims that
-you cause to be infringed by modifications or additions to the software. If you or your company make any
-written claim that the software infringes or contributes to infringement of any patent, your patent license
-for the software granted under these terms ends immediately. If your company makes such a claim, your patent
-license ends immediately for work on behalf of your company.
+2. License grant
 
-Notices
+Each licensor grants you a non-exclusive, worldwide, royalty-free license to
+install, run, use, copy, modify, and distribute the software to the extent of the
+rights that licensor can grant, subject to these terms. Recipients receive their
+rights under this license directly from the applicable licensors.
 
-You must ensure that anyone who gets a copy of any part of the software from you also gets a copy of these
-terms. If you modify the software, you must include in any modified copies of the software a prominent notice
-stating that you have modified the software.
+There are no seat, revenue, company-size, device, or project-count limits on
+Community Edition under this license. The restrictions in section 5 still apply.
+Enterprise entitlements are governed by their separate terms.
 
-No Other Rights
+3. Permitted desktop use and professional services
 
-These terms do not imply any licenses other than those expressly granted in these terms.
+Individuals and organizations may use the software for personal projects, internal
+business purposes, and paid engineering work for customers. This includes tracking,
+comparing, reviewing, and managing PLC, HMI, and other engineering project files.
 
-Termination
+Employees and contractors may use company or customer installations to perform
+that work. Internal remote desktops and similar company-managed deployments are
+permitted. This does not permit selling customers access to the software as
+described in section 5.
 
-If you use the software in violation of these terms, such use is not licensed, and your license will
-automatically terminate. If the licensor provides you with a notice of your violation, and you cease all
-violation of this license no later than 30 days after you receive that notice, your license will be reinstated
-retroactively. However, if you violate these terms after such reinstatement, any additional violation of these
-terms will cause your license to terminate automatically and permanently.
+You may charge for engineering, configuration, installation, maintenance,
+training, and support services, including services for a customer's own
+installation. Service fees must be for the services performed, not for software
+rights or access. Copies supplied during those services must comply with section 4.
 
-No Liability
+Delivering engineering project files or other project output to a paying customer
+is permitted. Those deliverables are treated as described in section 6.
 
-As far as the law allows, the software comes as is, without any warranty or condition, and the licensor will
-not be liable to you for any damages arising out of these terms or the use or nature of the software, under
-any kind of legal claim.
+4. Free redistribution and modifications
 
-Definitions
+You may redistribute unmodified or modified copies free of charge, including in
+a business setting, subject to section 5. Every recipient must receive this license
+and retain the rights it grants. You must not impose additional terms that restrict
+those rights.
 
-The “licensor” is the entity offering these terms.
+Modified Community Edition distributions must omit Enterprise Software and code
+derived from it unless a separate agreement authorizes its inclusion. The
+exception for sharing unchanged official installers does not authorize including
+Enterprise Software in a modified distribution.
 
-The “software” is the software the licensor makes available under these terms, including any portion of it.
+You must preserve licensing, copyright, and other legal notices. Modified copies
+must prominently identify that they were modified and describe the changes. You
+must license your modifications under these same terms; you retain any copyright
+you hold in them.
 
-“You” refers to the individual or entity agreeing to these terms.
+When you distribute a modified version, you must also provide each recipient with
+its complete corresponding source under this license, at no charge and at the same
+time. Source may accompany the copy or be available through a download supplied
+with it. A promise to provide source later is not sufficient.
 
-“Your company” is any legal entity, sole proprietorship, or other kind of organization that you work for, plus
-all organizations that have control over, are under the control of, or are under common control with that
-organization. Control means ownership of substantially all the assets of an entity, or the power to direct its
-management and policies by vote, contract, or otherwise. Control can be direct or indirect.
+Corresponding source means the preferred form for making changes to the software
+covered by this license, including your modifications, dependency manifests, build
+configuration, and the scripts and instructions needed to build and install that
+version. It excludes general-purpose development tools, system libraries, and
+components governed by separate licenses, including Enterprise Software; you must
+still comply with the applicable licenses of those components.
 
-“Your license” is the license granted to you for the software under these terms.
+You do not have to publish source to the public. Modifications used only within
+your organization need not be disclosed. Use by employees or contractors solely
+on your organization's behalf counts as internal use for this source requirement.
 
-“Use” means anything you do with the software requiring your license.
+5. Commercial uses requiring separate permission
 
-“Trademark” means trademarks, service marks, and similar rights.
+This license does not permit you to:
+
+- Sell, rent, license for a fee, or otherwise charge for copies of the software,
+  including modified or rebranded versions.
+- Sell customers access to the software or its functionality through a hosted
+  service, remote desktop, browser interface, API, or similar arrangement, whether
+  the charge is separate or part of a subscription or other fee.
+- Include the software as a component or feature of a paid machine, hardware
+  product, software product, or product bundle, even if no separate price is
+  assigned to the software.
+
+The professional services permitted by section 3 and delivery of the project
+output described in section 6 do not, by themselves, constitute resale, paid
+access, or product bundling.
+
+These commercial uses require a separate written agreement granting the necessary
+rights. Contact IOFabrik GmbH at hello@iofabrik.com. Permission must cover all
+applicable rights holders; no licensor can grant rights it does not control.
+
+6. Project files and output
+
+This license does not apply to your or your customers' PLC/HMI project files,
+repository contents, revision history, or previews, exports, reports, and other
+output produced from project data merely because the software is used to manage
+or process them. It does not claim ownership of those materials or impose
+source-disclosure, royalty, or redistribution requirements on them.
+
+Those materials remain subject to the ownership rights, licenses, and agreements
+that otherwise apply to them. This exception does not remove license obligations
+from copies of the software itself included in any deliverable.
+
+7. Trademarks and notices
+
+This license does not grant rights to IOFabrik names, logos, or other trademarks
+beyond uses permitted by applicable law. Modified versions must not be presented
+as official IOFabrik releases or imply endorsement by IOFabrik GmbH. Required
+copyright and license notices must remain intact even when a version is rebranded.
+
+8. Patents
+
+Each licensor grants you a license under patent claims it can license to make,
+have made, use, sell, offer for sale, import, and have imported the software,
+subject to the limitations and conditions of this license, including section 5.
+This grant does not cover patent claims caused by your modifications or additions.
+
+If you or your organization make a written claim that the software infringes or
+contributes to infringement of a patent, the patent license granted to you under
+these terms ends immediately. A claim by your organization ends the patent license
+for work you perform on its behalf.
+
+9. Termination
+
+Use in violation of these terms is not licensed and automatically terminates your
+rights under this license. If a licensor notifies you of a violation and you cease
+all violations within 30 days after receiving that notice, your rights under this
+license are reinstated retroactively. A further violation after reinstatement
+automatically and permanently terminates those rights.
+
+10. Warranty and liability
+
+To the extent permitted by applicable law, the software is supplied as is, without
+warranties or conditions, and the licensors are not liable for damages arising
+from these terms or the use or nature of the software. This clause does not exclude
+or limit liability or rights that applicable law does not permit to be excluded
+or limited.
+
+11. Other rights and earlier versions
+
+No rights are granted beyond those expressly stated in this license. A separate
+agreement may grant additional rights where the relevant rights holders have
+agreed to do so.
+
+This version applies to copies supplied under it. It does not revoke rights
+previously granted for copies supplied under earlier or different license terms.
+
+========================================================================
+
+IOFabrik Enterprise License
+
+Version 1.0
+
+Licensor: IOFabrik GmbH, Germany
+Contact: hello@iofabrik.com
+
+1. Scope
+
+Except for material governed by its own third-party license notices, all files
+within a directory named ee, at any depth in this repository, are Enterprise
+Software. Enterprise Software includes compiled forms, copies, and
+derivative works of that material, including the corresponding enterprise portions
+of official IOFabrik installers and application packages. Moving, renaming, or
+combining that material with Community Edition does not change these terms.
+
+Enterprise Software is proprietary and is not licensed under the IOFabrik Desktop
+Sustainable Use License. Source being visible or available for inspection does not
+grant the Community Edition's modification or redistribution rights.
+
+Components supplied under their own third-party license notices retain those
+licenses. This document does not replace them or grant rights their owners have
+not provided. Community Edition portions remain governed by their own license.
+
+2. Valid key and enterprise use
+
+You may use enterprise features only with a valid enterprise key and within the
+scope of the enterprise entitlement issued by IOFabrik GmbH. A valid key is one
+issued or authorized by IOFabrik GmbH for you or your organization, used within its
+authorized scope and any stated validity period, and not expired or revoked under
+the applicable agreement. Possession of someone else's key is not an entitlement.
+
+Subject to these terms and your applicable enterprise agreement or order,
+IOFabrik GmbH grants you a non-exclusive right to install and use Enterprise
+Software within that entitlement. Any limits on features, authorized users,
+organizations, devices, or duration are those specified in your entitlement; the
+Community Edition's absence of such limits does not expand enterprise rights.
+
+Permitted use includes internal business work and paid engineering, installation,
+training, and support services within your entitlement. You may charge for those
+services, but a key alone does not authorize selling the software, selling customer
+access to it, or including it in a paid machine, hardware, or software product
+bundle. Those activities require an express additional grant from IOFabrik GmbH
+and any other necessary rights holders.
+
+You may download, install, store, and run an official application with enterprise
+features inactive to use Community Edition without an enterprise key. That
+permission includes checking whether a key is valid; it does not grant use of
+enterprise features before a valid entitlement exists.
+
+3. Restrictions
+
+Except as expressly permitted by a separate agreement or mandatory applicable law:
+
+- You must not use enterprise features without a valid key or outside the scope
+  of the corresponding entitlement.
+- You must not bypass the key requirement, forge or misuse keys, or use changes
+  to the software to obtain enterprise access beyond your entitlement.
+- You must not share or transfer a key outside its authorized scope.
+- You must not modify, compile, create derivative works of, sublicense, sell,
+  rent, or redistribute Enterprise Software, except for the limited official
+  distribution permission in section 4. An enterprise key alone grants none of
+  these source or redistribution rights.
+
+The Community Edition's source-disclosure requirement does not require or
+authorize disclosure of Enterprise Software. Modified Community Edition
+distributions must omit Enterprise Software and code derived from it unless
+separately authorized.
+
+4. Free sharing of official distributions
+
+You may copy and redistribute an unchanged official IOFabrik installer or
+application package free of charge, including its inactive enterprise portions,
+provided you preserve all license and copyright notices and provide both the
+Community Edition and Enterprise license terms with it.
+
+This permission applies to the intact official distribution. It does not permit
+separate redistribution of enterprise source or modules, modification or
+repackaging of the enterprise portions, paid access, or inclusion in a paid
+product bundle. Permitted professional service fees must be for services
+performed, not for the copy or access to the software.
+
+Do not include enterprise keys or activation credentials in redistributed copies.
+Recipients receive no enterprise entitlement from the act of redistribution;
+each must have a valid key and entitlement before using enterprise features.
+
+5. Expiry and project data
+
+If your key or entitlement expires, is validly revoked, or otherwise ceases to
+authorize your use, you must stop using the affected enterprise features. Your
+Community Edition permissions remain governed by the Community Edition license.
+
+These terms do not claim ownership of your or your customers' PLC/HMI project
+files, repository contents, revision history, or previews, exports, reports, and
+other output produced from project data merely because Enterprise Software was
+used to manage or process them. They do not require deletion of that project
+output when an entitlement ends, or impose source-disclosure, royalty, or
+redistribution requirements on it.
+
+Those materials remain subject to the rights, licenses, and agreements that
+otherwise apply to them. Copies of Enterprise Software included in a deliverable
+remain subject to this license.
+
+6. Ownership and notices
+
+Rights in Enterprise Software remain with IOFabrik GmbH and the applicable rights
+holders. No rights are granted beyond those expressly stated here or in your
+applicable enterprise agreement. You must preserve copyright, licensing, and
+other legal notices. No trademark rights are granted beyond uses permitted by
+applicable law.
+
+7. Warranty, liability, and other agreements
+
+Except as provided in an applicable enterprise agreement and to the extent
+permitted by law, Enterprise Software is supplied as is, without warranties or
+conditions, and its licensors are not liable for damages arising from these terms
+or its use or nature. Nothing here excludes or limits liability or rights that
+applicable law does not permit to be excluded or limited.
+
+An enterprise agreement expressly accepted by IOFabrik GmbH may grant additional
+rights or replace specific provisions of these terms. Obtaining or sharing an
+installer is not such an agreement. Earlier copies remain subject to the license
+terms under which they were supplied; merely moving previously licensed material
+into an ee/ directory does not revoke previously granted rights.
