@@ -11,6 +11,14 @@ const baseProps = {
 };
 
 describe('ExplorerStatusPanel update workflow', () => {
+  it('allows Merge before publishing saved work when the default is unknown', () => {
+    const onOpenCombineChanges = vi.fn();
+    const onSync = vi.fn();
+    render(<ExplorerStatusPanel status="push" branchName="work" hasRemote hasUpstream={false} onOpenCombineChanges={onOpenCombineChanges} onSync={onSync} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Merge into another branch' }));
+    expect(onOpenCombineChanges).toHaveBeenCalledTimes(1);
+    expect(onSync).not.toHaveBeenCalled();
+  });
   it('offers explicit Merge while the default is unknown and disables Update retry with an explanation', () => {
     const onOpenCombineChanges = vi.fn();
     const view = render(<ExplorerStatusPanel status="synced" branchName="work" onOpenCombineChanges={onOpenCombineChanges} />);

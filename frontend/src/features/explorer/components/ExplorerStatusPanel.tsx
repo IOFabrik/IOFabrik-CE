@@ -203,6 +203,13 @@ function ExplorerStatusPanel({
     onOpenCombineChanges?.();
   }, [onOpenCombineChanges]);
 
+  const mergeAction = canShowMergeAction && (
+    <Button onClick={handleOpenCombineChanges} disabled={operationInProgress || isSyncing || isUpdateBusy} size="sm" variant="secondary" className="w-full">
+      <Merge style={ICON_STYLES.sm as CSSProperties} />
+      Merge into another branch
+    </Button>
+  );
+
   switch (status) {
     case 'noRepo':
       return (
@@ -249,6 +256,7 @@ function ExplorerStatusPanel({
               )}
               {hasUpstream ? 'Push Changes' : 'Push Changes'}
             </Button>
+            {mergeAction && <div className="mt-2">{mergeAction}</div>}
           </PanelLayout>
         );
       }
@@ -418,12 +426,7 @@ function ExplorerStatusPanel({
           title="All caught up"
           subtitle={<>No changes in <span className="font-medium">{displayName}</span></>}
         >
-          {canShowMergeAction && (
-            <Button onClick={handleOpenCombineChanges} disabled={operationInProgress} size="sm" variant="secondary" className="w-full">
-              <Merge style={ICON_STYLES.sm as CSSProperties} />
-              Merge into another branch
-            </Button>
-          )}
+          {mergeAction}
         </PanelLayout>
       );
     }
