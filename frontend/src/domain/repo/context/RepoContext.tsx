@@ -373,7 +373,7 @@ export function RepoProvider({ children }: RepoProviderProps) {
   const repoOpenTimeRef = useRef<number>(0);
   const repoRefreshSession = useRef<{ path: string | null }>({ path: null });
   const projectDefaultState = useProjectDefaultBranch(repoPath, repoRefreshSession);
-  const { clearProjectDefaultBranch, refreshProjectDefaultBranch, ensureProjectDefaultBranch } = projectDefaultState;
+  const { clearProjectDefaultBranch, refreshProjectDefaultBranch } = projectDefaultState;
   const savePendingRef = useRef(false);
   const syncStartTimeRef = useRef<number | null>(null);
   const startupAutoPullDueRef = useRef(false);
@@ -1076,7 +1076,7 @@ export function RepoProvider({ children }: RepoProviderProps) {
 
   // ===== Commit & Sync Operations =====
 
-  // Save on the active branch after locally validating the project default.
+  // Save on the active branch; default identity only supplies analytics classification.
   const commitChanges = useCallback(async (message: string, _force = false): Promise<boolean> => {
     if (previewRunningRef.current) return false;
     if (!repoPath) {
@@ -1093,8 +1093,10 @@ export function RepoProvider({ children }: RepoProviderProps) {
     savePendingRef.current = true;
     try {
       const session = repoRefreshSession.current;
-      const effectiveDefault = await ensureProjectDefaultBranch();
-      if (!effectiveDefault || session !== repoRefreshSession.current) return false;
+      if (session.path !== repoPath) return false;
+      const identity = await refreshProjectDefaultBranch();
+      const effectiveDefault = identity?.identity === 'known' ? identity.effectiveBranch : '';
+      if (session !== repoRefreshSession.current) return false;
       const hasIdentity = await promptForGitIdentityIfMissing(repoPath, 'save');
       if (!hasIdentity || session !== repoRefreshSession.current) {
         return false;
@@ -1104,7 +1106,9 @@ export function RepoProvider({ children }: RepoProviderProps) {
         if (session !== repoRefreshSession.current) return false;
         const info = await DetectRepo(repoPath);
         if (session !== repoRefreshSession.current) return false;
-        const currentBranch = info.branch || 'unknown';
+        const currentBranch = info.branch || '';
+        const isProtectedBranch = effectiveDefault && currentBranch && currentBranch !== 'HEAD' && !info.hasError
+          ? currentBranch === effectiveDefault : null;
 
         setIsCommitting(true);
         const startTime = Date.now();
@@ -1120,7 +1124,7 @@ export function RepoProvider({ children }: RepoProviderProps) {
               filesChanged,
               branchName: currentBranch,
               messageLength: message.length,
-              isProtectedBranch: currentBranch === effectiveDefault,
+              isProtectedBranch,
               durationMs: Date.now() - startTime,
               errorType: 'git_error',
             });
@@ -1133,7 +1137,7 @@ export function RepoProvider({ children }: RepoProviderProps) {
             filesChanged,
             branchName: currentBranch,
             messageLength: message.length,
-            isProtectedBranch: currentBranch === effectiveDefault,
+            isProtectedBranch,
             durationMs: Date.now() - startTime,
           });
 
@@ -1149,7 +1153,7 @@ export function RepoProvider({ children }: RepoProviderProps) {
             filesChanged,
             branchName: currentBranch,
             messageLength: message.length,
-            isProtectedBranch: currentBranch === effectiveDefault,
+            isProtectedBranch,
             durationMs: Date.now() - startTime,
             errorType: 'exception',
           });
@@ -1163,7 +1167,7 @@ export function RepoProvider({ children }: RepoProviderProps) {
     } finally {
       savePendingRef.current = false;
     }
-  }, [repoPath, repoStatus, ensureProjectDefaultBranch, showMessage, refreshAll, closeAllExplorerPreviews, withOperationLock, promptForGitIdentityIfMissing]);
+  }, [repoPath, repoStatus, refreshProjectDefaultBranch, showMessage, refreshAll, closeAllExplorerPreviews, withOperationLock, promptForGitIdentityIfMissing]);
 
   // Generate unique operation ID
 
@@ -1564,8 +1568,10 @@ const generateOperationId = useCallback((): string => {
     savePendingRef.current = true;
     try {
       const session = repoRefreshSession.current;
-      const effectiveDefault = await ensureProjectDefaultBranch();
-      if (!effectiveDefault || session !== repoRefreshSession.current) return false;
+      if (session.path !== repoPath) return false;
+      const identity = await refreshProjectDefaultBranch();
+      const effectiveDefault = identity?.identity === 'known' ? identity.effectiveBranch : '';
+      if (session !== repoRefreshSession.current) return false;
       const hasIdentity = await promptForGitIdentityIfMissing(repoPath, 'branch-save');
       if (!hasIdentity || session !== repoRefreshSession.current) {
         return false;
@@ -1579,14 +1585,14 @@ const generateOperationId = useCallback((): string => {
           showMessage('error', 'The project could not be checked. Refresh the project and try again.');
           return false;
         }
-        if (status.hasUpstream === false && status.totalLocalCommits === 0) {
-          showMessage('error', 'Save the first snapshot on the current branch before branching and saving.');
-          return false;
-        }
         const info = await DetectRepo(repoPath);
         if (session !== repoRefreshSession.current) return false;
-        const fromBranch = info.branch || 'unknown';
-        const wasOnProtectedBranch = fromBranch === effectiveDefault;
+        const fromBranch = info.branch || '';
+        if (info.hasError || !fromBranch || fromBranch === 'HEAD') {
+          showMessage('error', 'Switch to a branch before branching and saving.');
+          return false;
+        }
+        const wasOnProtectedBranch = effectiveDefault ? fromBranch === effectiveDefault : null;
         const filesChanged = repoStatus?.changedFiles?.length ?? 0;
 
         try {
@@ -1630,7 +1636,7 @@ const generateOperationId = useCallback((): string => {
     } finally {
       savePendingRef.current = false;
     }
-  }, [repoPath, repoStatus, ensureProjectDefaultBranch, showMessage, clearSelection, refreshAll, refreshBranches, closeAllExplorerPreviews, withOperationLock, promptForGitIdentityIfMissing]);
+  }, [repoPath, repoStatus, refreshProjectDefaultBranch, showMessage, clearSelection, refreshAll, refreshBranches, closeAllExplorerPreviews, withOperationLock, promptForGitIdentityIfMissing]);
 
 
 // ===== Recovery Operations =====
@@ -3283,10 +3289,6 @@ const generateOperationId = useCallback((): string => {
         // ── Step 1: Commit ──────────────────────────────────────────────
         onStepChange?.(1);
 
-        if (!await ensureProjectDefaultBranch(path)) {
-          return { success: false, error: 'Choose a default branch before saving the project.' };
-        }
-
         if (needsFirstSnapshot) {
           const hasIdentity = await promptForGitIdentityIfMissing(path, 'initial-commit');
           if (!hasIdentity) {
@@ -3393,7 +3395,7 @@ const generateOperationId = useCallback((): string => {
         }
       }
     })) ?? { success: false, error: 'Wait for the current operation to finish, then retry setup.' };
-  }, [withOperationLock, refreshAll, userName, userEmail, openRepo, showMessage, gitInstalled, lfsInstalled, ghInstalled, installRequiredPackages, promptForGitIdentityIfMissing, ensureProjectDefaultBranch]);
+  }, [withOperationLock, refreshAll, userName, userEmail, openRepo, showMessage, gitInstalled, lfsInstalled, ghInstalled, installRequiredPackages, promptForGitIdentityIfMissing]);
 
   const startTracking = useCallback(async (): Promise<boolean> => {
     if (!repoPath) return false;

@@ -85,7 +85,7 @@ func TestPreviewReadQueriesDuringGeneration(t *testing.T) {
 		if branches := g.Branches(root); branches.HasError || len(branches.Local) == 0 {
 			t.Errorf("branches unavailable: %+v", branches)
 		}
-		if result := settings.GetProjectDefaultBranch(root); result.Availability == ProjectDefaultNeedsSelection {
+		if result := settings.GetProjectDefaultBranch(root); result.Identity == ProjectDefaultUnknown {
 			t.Errorf("default branch lost: %+v", result)
 		}
 		for _, args := range [][]string{

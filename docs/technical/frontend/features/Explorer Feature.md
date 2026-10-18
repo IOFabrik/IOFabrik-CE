@@ -44,7 +44,7 @@ This is a Phase 1 placeholder. Selecting an eligible file's action only shows �
 
 ### Modals
 - **LFSAutoTrackModal** — Intercepts commit flow when large files detected (see below)
-- **MainBranchSaveChoiceModal** — Save choices on the effective project default
+- **MainBranchSaveChoiceModal** — Save choices on the effective default or when the default is unknown
 - **ProjectSetupBanner** — Banner for repos needing initial setup
 
 ## Default branch and Save
@@ -55,19 +55,31 @@ exact name with the shared project default from `RepoContext`. A selected
 `master` follows the work-branch path. A remembered Save choice belongs to one
 project and its effective default, and is cleared when that default changes.
 
-Every Save entry validates the default locally before the Save flow proceeds.
-If it is unavailable, the shared default-branch chooser asks the user to select
-and confirm a branch. Confirmation resumes one requested Save; cancellation
-keeps the unsaved files and message. A usable stored automatic or manual
-selection supports offline Save without another GitHub lookup. The branch
-explicitly recorded by local initialization supports the first Save.
-The first Save stays on that initial branch so there is a saved snapshot before
-the user creates a work branch.
+When identity is unknown, each Save offers **Save here** or **Save on a new work
+branch**. These choices are never remembered and cannot reuse a known-default
+remembered choice. Cancellation retains the message and files. A choice already
+presented remains an explicit Save decision if the default changes; it is only
+remembered when the known default remains the same. Branch/project changes
+invalidate a pending Save preparation.
 
-The backend revalidates before staging and committing, including direct service
-calls. Save records changes on the active branch. An unknown or detached current
-branch never becomes `main` in the UI; saving while detached asks the user to
-switch to or create a branch first.
+Save and LFS preparation never open the Settings fallback dialog. Project
+creation and direct backend commits also work without default identity. Local
+classification is used only for the choices and analytics; it makes no network
+request. Analytics records `null` for default classification when unavailable.
+Explorer keeps the real current branch and does not offer default-dependent
+work-branch actions while classification is unknown.
+
+Both app-created and imported unborn repositories can make their first Save.
+The normal first Save on a known initialized default stays on that branch.
+Unknown-default users can choose a new work branch even before the first
+snapshot: branch creation preserves the index and working tree without trying
+to stash (Git cannot stash before a first commit). No Save choice writes a
+fallback preference.
+
+Backend Save checks require an attached branch before staging or committing,
+but do not require a default. Detached HEAD recovery still requires switching
+to or creating a branch. The UI never substitutes a conventional branch name
+for missing current-branch identity.
 
 ## LFS Auto-Track Flow
 

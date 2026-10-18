@@ -16,6 +16,7 @@ interface MainBranchSaveChoiceModalProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   currentBranch: string;
+  defaultKnown: boolean;
   mainBranchChoice: MainBranchSaveChoice;
   onChoiceChange: (choice: MainBranchSaveChoice) => void;
   defaultBranchName: string;
@@ -30,6 +31,7 @@ function MainBranchSaveChoiceModal({
   open,
   onOpenChange,
   currentBranch,
+  defaultKnown,
   mainBranchChoice,
   onChoiceChange,
   rememberChoiceForSession,
@@ -39,12 +41,12 @@ function MainBranchSaveChoiceModal({
   onConfirm,
 }: MainBranchSaveChoiceModalProps): JSX.Element {
   return (
-    <AlertDialog open={open} onOpenChange={onOpenChange}>
+    <AlertDialog open={open} onOpenChange={onOpenChange} closeOnEscape={!isCommitting}>
       <AlertDialogContent>
         <AlertDialogHeader>
-          <AlertDialogTitle>Save on the default branch?</AlertDialogTitle>
+          <AlertDialogTitle>{defaultKnown ? 'Save on the default branch?' : 'Where do you want to save?'}</AlertDialogTitle>
           <AlertDialogDescription>
-            You are currently on {currentBranch}. Choose how you want to save these changes.
+            {defaultKnown ? `You are currently on ${currentBranch}. Choose how you want to save these changes.` : `The project's default branch is unknown. Save on ${currentBranch}, or keep this work on a new branch. This choice applies only to this Save.`}
           </AlertDialogDescription>
         </AlertDialogHeader>
 
@@ -58,8 +60,8 @@ function MainBranchSaveChoiceModal({
               className="mt-0.5"
             />
             <div>
-              <div className="text-sm text-theme-primary">(recommended) Branch and save</div>
-              <div className="text-xs text-theme-muted">Keeps shared work stable while your team reviews and tests changes before merging.</div>
+              <div className="text-sm text-theme-primary">{defaultKnown ? '(recommended) Branch and save' : 'Save on a new work branch'}</div>
+              <div className="text-xs text-theme-muted">{defaultKnown ? 'Keeps shared work stable while your team reviews and tests changes before merging.' : 'Creates a new branch and saves your changes there.'}</div>
             </div>
           </label>
 
@@ -72,19 +74,19 @@ function MainBranchSaveChoiceModal({
               className="mt-0.5"
             />
             <div>
-              <div className="text-sm text-theme-primary">Save on {currentBranch}</div>
-              <div className="text-xs text-theme-muted">Saves directly to {currentBranch}. Risk: mistakes go straight to your team’s shared history and are harder to undo.</div>
+              <div className="text-sm text-theme-primary">{defaultKnown ? `Save on ${currentBranch}` : 'Save here'}</div>
+              <div className="text-xs text-theme-muted">{defaultKnown ? `Saves directly to ${currentBranch}. Risk: mistakes go straight to your team’s shared history and are harder to undo.` : `Saves on the current branch, ${currentBranch}.`}</div>
             </div>
           </label>
 
-          <label className="flex items-center gap-2 px-2 py-2 rounded border border-theme-default text-sm text-theme-muted hover:bg-theme-elevated cursor-pointer">
+          {defaultKnown && <label className="flex items-center gap-2 px-2 py-2 rounded border border-theme-default text-sm text-theme-muted hover:bg-theme-elevated cursor-pointer">
             <input
               type="checkbox"
               checked={rememberChoiceForSession}
               onChange={onToggleRememberChoice}
             />
             <span>Remember my choice for this session</span>
-          </label>
+          </label>}
         </div>
 
         <AlertDialogFooter>
@@ -92,7 +94,11 @@ function MainBranchSaveChoiceModal({
           <AlertDialogAction
             variant="default"
             disabled={isCommitting || !canConfirm}
-            onClick={onConfirm}
+            onClick={(event) => {
+              // The save callback closes this dialog only after a successful Save.
+              event.preventDefault();
+              return onConfirm();
+            }}
           >
             Confirm
           </AlertDialogAction>
