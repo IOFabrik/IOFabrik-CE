@@ -114,6 +114,13 @@ func (r *CommandRunner) prepareLDSDKGit(repo string, args []string) ([]string, f
 		return args, noop, err
 	}
 	cleanup := func() { _ = os.RemoveAll(dir) }
+	// A system Git fallback must support the hook contract too. Probe before
+	// mutation: old Git versions can silently ignore reference-transaction.
+	probe := read.RunGit(repo, "-c", "core.hooksPath="+filepath.ToSlash(dir), "hook", "run", "--ignore-missing", "--to-stdin="+os.DevNull, "reference-transaction", "--", "prepared")
+	if !probe.Success {
+		cleanup()
+		return args, noop, fmt.Errorf("The supporting Git tools cannot verify paired saves. Update the supporting tools, then try again.")
+	}
 	exe, err := os.Executable()
 	if err != nil {
 		cleanup()
