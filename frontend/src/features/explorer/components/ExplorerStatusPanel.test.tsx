@@ -10,7 +10,7 @@ const baseProps = {
   branchName: 'feature/valve',
 };
 
-describe('ExplorerStatusPanel update workflow', () => {
+describe('ExplorerStatusPanel Sync review', () => {
   it('allows Merge before publishing saved work when the default is unknown', () => {
     const onOpenCombineChanges = vi.fn();
     const onSync = vi.fn();
@@ -19,15 +19,11 @@ describe('ExplorerStatusPanel update workflow', () => {
     expect(onOpenCombineChanges).toHaveBeenCalledTimes(1);
     expect(onSync).not.toHaveBeenCalled();
   });
-  it('offers explicit Merge while the default is unknown and disables Update retry with an explanation', () => {
+  it('offers explicit Merge while the default is unknown', () => {
     const onOpenCombineChanges = vi.fn();
-    const view = render(<ExplorerStatusPanel status="synced" branchName="work" onOpenCombineChanges={onOpenCombineChanges} />);
+    render(<ExplorerStatusPanel status="synced" branchName="work" onOpenCombineChanges={onOpenCombineChanges} />);
     fireEvent.click(screen.getByRole('button', { name: 'Merge into another branch' }));
     expect(onOpenCombineChanges).toHaveBeenCalledTimes(1);
-    view.rerender(<ExplorerStatusPanel {...baseProps} review={{ state: 'blocked', message: '', conflictCount: 0 }} updateDisabledReason="Choose a fallback in Repository Settings before using Update." />);
-    const update = screen.getByRole('button', { name: 'Check again' });
-    expect(update).toBeDisabled();
-    expect(update).toHaveAttribute('title', expect.stringContaining('Repository Settings'));
   });
   it.each([
     ['release/2026', 'release/2026', true],
@@ -48,13 +44,13 @@ describe('ExplorerStatusPanel update workflow', () => {
     expect(screen.getByRole('button', { name: 'Publish to Cloud' })).toBeDisabled();
   });
 
-  it('offers an explicit Merge without an active Update session', () => {
+  it('offers an explicit Merge without an active Sync session', () => {
     render(<ExplorerStatusPanel {...baseProps} />);
 
     expect(screen.getByRole('button', { name: 'I am ready to merge' })).toBeEnabled();
   });
 
-  it('offers sharing only after the local update is complete', () => {
+  it('offers sharing only after the Sync conflicts are resolved', () => {
     const onOpenCombineChanges = vi.fn();
     render(
       <ExplorerStatusPanel
@@ -68,7 +64,7 @@ describe('ExplorerStatusPanel update workflow', () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole('button', { name: 'Share updated work' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Continue Sync' }));
     expect(onOpenCombineChanges).toHaveBeenCalledTimes(1);
   });
 
@@ -90,8 +86,8 @@ describe('ExplorerStatusPanel update workflow', () => {
     expect(onOpenCombineChanges).toHaveBeenCalledTimes(1);
   });
 
-  it('shows an inline recovery message and retries a blocked update', () => {
-    const onRetryUpdate = vi.fn();
+  it('shows an inline recovery message and opens a blocked Sync review', () => {
+    const onOpenCombineChanges = vi.fn();
     render(
       <ExplorerStatusPanel
         {...baseProps}
@@ -101,31 +97,31 @@ describe('ExplorerStatusPanel update workflow', () => {
           error: 'This project has unsaved files. Save or discard them, then try again.',
           conflictCount: 0,
         }}
-        onRetryUpdate={onRetryUpdate}
+        onOpenCombineChanges={onOpenCombineChanges}
       />,
     );
 
     expect(screen.getByText(/has unsaved files/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Check again' }));
-    expect(onRetryUpdate).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Review Sync' }));
+    expect(onOpenCombineChanges).toHaveBeenCalledTimes(1);
   });
 
-  it('reopens recovery for a failed interrupted update', () => {
+  it('reopens recovery for a failed interrupted Sync', () => {
     const onOpenCombineChanges = vi.fn();
     render(
       <ExplorerStatusPanel
         {...baseProps}
         review={{
           state: 'failed',
-          message: 'The update could not finish safely.',
-          error: 'The update could not finish. Review the project, then cancel or try again.',
+          message: 'Sync could not finish safely.',
+          error: 'Sync could not finish. Review the project, then cancel or try again.',
           conflictCount: 0,
         }}
         onOpenCombineChanges={onOpenCombineChanges}
       />,
     );
 
-    fireEvent.click(screen.getByRole('button', { name: 'Review update' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Review Sync' }));
     expect(onOpenCombineChanges).toHaveBeenCalledTimes(1);
   });
 

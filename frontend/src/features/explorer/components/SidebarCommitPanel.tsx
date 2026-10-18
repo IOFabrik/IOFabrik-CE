@@ -50,7 +50,7 @@ function SidebarCommitPanel({
   operationInProgress = false,
   isFirstSave = false,
 }: SidebarCommitPanelProps): JSX.Element {
-  const { openExplorerTab, openExplorerMergeModal } = useLayout();
+  const { openExplorerTab } = useLayout();
   const { ghAuthStatus, projectDefaultBranch, refreshProjectDefaultBranch } = useRepo();
   const effectiveDefaultBranch = projectDefaultBranch?.identity === 'known' ? projectDefaultBranch.effectiveBranch : '';
   const [isPreparingSave, setIsPreparingSave] = useState(false);
@@ -60,15 +60,11 @@ function SidebarCommitPanel({
     activeSaveContext.current = { repoPath, currentBranch };
   }
   const {
-    enabled: updateWorkflowEnabled,
-    isBusy: isUpdateBusy,
+    isBusy: isSyncReviewBusy,
     isSaveBlocked,
-    startUpdate,
-    updateDisabledReason,
-    refresh: refreshUpdate,
+    refresh: refreshSyncReview,
   } = useIntegrationSession();
   const [message, setMessage] = useState('');
-  const [checkForConflicts, setCheckForConflicts] = useState(false);
   const [showRewindModal, setShowRewindModal] = useState(false);
   const [showMainBranchChoiceModal, setShowMainBranchChoiceModal] = useState(false);
   const [choiceDefaultBranch, setChoiceDefaultBranch] = useState('');
@@ -151,22 +147,10 @@ function SidebarCommitPanel({
     return onCommit(message, false, paths);
   }, [defaultBranchName, message, onBranchAndCommit, onCommit, savePaths]);
 
-  const handleSuccessfulFeatureSave = useCallback((shouldCheckForConflicts: boolean): void => {
+  const handleSuccessfulSave = useCallback((): void => {
     setMessage('');
-    if (!updateWorkflowEnabled) {
-      return;
-    }
-    if (!shouldCheckForConflicts) {
-      void refreshUpdate();
-      return;
-    }
-
-    void startUpdate().then((snapshot) => {
-      if (snapshot?.state === 'needs-decisions') {
-        openExplorerMergeModal();
-      }
-    });
-  }, [openExplorerMergeModal, refreshUpdate, startUpdate, updateWorkflowEnabled]);
+    void refreshSyncReview();
+  }, [refreshSyncReview]);
 
   const handleSave = useCallback(async (): Promise<void> => {
     if (!message.trim() || savePaths.length === 0 || preparingSave.current) return;
@@ -181,14 +165,9 @@ function SidebarCommitPanel({
       const isMainBranch = currentBranch === selectedDefault;
 
       if (!currentBranch || currentBranch === 'HEAD' || (selectedDefault && (!isMainBranch || isFirstSave))) {
-        const shouldCheckForConflicts = checkForConflicts && !updateDisabledReason;
-        setCheckForConflicts(false);
         await runBeforeSave(
           (additionalPaths) => activeSaveContext.current === saveContext ? executeSaveChoice('save-on-main', additionalPaths) : Promise.resolve(false),
-          () => {
-            if (isMainBranch || !selectedDefault) setMessage('');
-            else handleSuccessfulFeatureSave(shouldCheckForConflicts);
-          },
+          handleSuccessfulSave,
         );
         return;
       }
@@ -213,7 +192,7 @@ function SidebarCommitPanel({
       preparingSave.current = false;
       setIsPreparingSave(false);
     }
-  }, [checkForConflicts, updateDisabledReason, currentBranch, refreshProjectDefaultBranch, executeSaveChoice, handleSuccessfulFeatureSave, isFirstSave, message, repoPath, runBeforeSave, savePaths]);
+  }, [currentBranch, refreshProjectDefaultBranch, executeSaveChoice, handleSuccessfulSave, isFirstSave, message, repoPath, runBeforeSave, savePaths]);
 
   const handleConfirmMainBranchSaveChoice = useCallback(async (): Promise<void> => {
     if (preparingSave.current) return;
@@ -285,7 +264,7 @@ function SidebarCommitPanel({
     openExplorerTab(tab);
   }, [repoPath, openExplorerTab]);
 
-  const saveControlsDisabled = isPreparingSave || isCommitting || operationInProgress || isUpdateBusy || isSaveBlocked;
+  const saveControlsDisabled = isPreparingSave || isCommitting || operationInProgress || isSyncReviewBusy || isSaveBlocked;
 
   return (
     <div className="flex min-h-0 flex-col h-full">
@@ -318,18 +297,6 @@ function SidebarCommitPanel({
             Save Changes
           </Button>
         </div>
-        {updateWorkflowEnabled && (!effectiveDefaultBranch || currentBranch !== effectiveDefaultBranch) && (
-          <label title={updateDisabledReason} className="flex items-center gap-2 text-xs text-theme-secondary">
-            <input
-              type="checkbox"
-              checked={checkForConflicts && !updateDisabledReason}
-              onChange={(event) => setCheckForConflicts(event.target.checked)}
-              disabled={saveControlsDisabled || showAutoTrackModal || isApplyingAutoTrack || Boolean(updateDisabledReason)}
-              className="h-4 w-4 rounded border-theme-default"
-            />
-            <span>Check for conflicts</span>
-          </label>
-        )}
       </div>
 
       {/* Changed files list */}

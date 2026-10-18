@@ -23,8 +23,8 @@ export function AttachToBus(bus: $models.RepoEventBus | null): $CancellablePromi
 }
 
 /**
- * CancelSession discards a review. It moves neither branch, and cancelling a
- * session that is already gone succeeds.
+ * CancelSession aborts an unfinished Sync or discards an isolated review.
+ * Cancelling a session that is already gone succeeds.
  */
 export function CancelSession(sessionID: string): $CancellablePromise<$models.OperationResult> {
     return $Call.ByID(3422227790, sessionID).then(($result: any) => {
@@ -157,22 +157,12 @@ export function SetSettings(settings: $models.SettingsService | null): $Cancella
 }
 
 /**
- * ShareSession pushes the unchanged feature revision produced by an update.
+ * ShareSession finishes an interrupted Sync by publishing its resolved revision.
  * The local merge commit remains intact when sharing fails so the user can
  * retry without repeating conflict decisions.
  */
 export function ShareSession(sessionID: string): $CancellablePromise<$models.OperationResult> {
     return $Call.ByID(3460114053, sessionID).then(($result: any) => {
-        return $$createType0($result);
-    });
-}
-
-/**
- * UpdateFeatureFromDestination starts the update mutation. Session snapshots
- * are published through events and the session query methods.
- */
-export function UpdateFeatureFromDestination(repoPath: string): $CancellablePromise<$models.OperationResult> {
-    return $Call.ByID(4066832283, repoPath).then(($result: any) => {
         return $$createType0($result);
     });
 }

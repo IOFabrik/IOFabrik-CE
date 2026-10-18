@@ -93,9 +93,7 @@ function ExplorerView(): JSX.Element {
   const {
     session: reviewSession,
     entries: reviewEntries,
-    isBusy: isUpdateBusy,
-    startUpdate,
-    updateDisabledReason,
+    isBusy: isSyncReviewBusy,
   } = useIntegrationSession();
   
   const [isRewinding, setIsRewinding] = useState(false);
@@ -205,13 +203,6 @@ function ExplorerView(): JSX.Element {
   const handleOpenConflict = useCallback((): void => {
     openExplorerMergeModal();
   }, [openExplorerMergeModal]);
-
-  const handleRetryUpdate = useCallback(async (): Promise<void> => {
-    const snapshot = await startUpdate();
-    if (snapshot?.state === 'needs-decisions') {
-      openExplorerMergeModal();
-    }
-  }, [openExplorerMergeModal, startUpdate]);
 
   // The synced feature branch is the only state that can open a Change Request.
   const featureBranchName = panelState.type === 'featureBranch' ? panelState.branchName : null;
@@ -344,15 +335,13 @@ function ExplorerView(): JSX.Element {
         hasRemote={hasRemote}
         totalLocalCommits={panelState.type === 'push' ? panelState.totalLocalCommits : undefined}
         review={reviewStatus}
-        isUpdateBusy={isUpdateBusy}
-        updateDisabledReason={updateDisabledReason}
+        isSyncReviewBusy={isSyncReviewBusy}
         onInitialize={startTracking}
         onInstallRequiredPackages={installRequiredPackages}
         onSync={syncRepo}
         onConnectGitHub={handleConnectGitHub}
         onPublishToGitHub={handlePublishToGitHub}
         onOpenCombineChanges={handleOpenCombineChanges}
-        onRetryUpdate={() => void handleRetryUpdate()}
         onCreateChangeRequest={panelState.type === 'featureBranch' ? () => void handleCreateChangeRequest() : undefined}
         canCreateChangeRequest={changeRequestCreateEligibility?.status === 'eligible'}
         changeRequestDisabledReason={changeRequestCreateEligibility?.status === 'ineligible' ? changeRequestCreateEligibility.message : undefined}

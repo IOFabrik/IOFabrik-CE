@@ -59,7 +59,7 @@ func reconcileIntegrationSessions(runner gitAdminPathRunner, store *integrationS
 		}
 		if session.State == integrationStateSharing {
 			session.State = integrationStateUpdated
-			session.Error = "Sharing was interrupted. Choose Share updated work to try again."
+			session.Error = "Sharing was interrupted. Choose Continue Sync to try again."
 			session.UpdatedAt = time.Now().Unix()
 			if err := store.save(session); err != nil {
 				return nil, err
@@ -121,8 +121,8 @@ func integrationSessionDamage(runner gitAdminPathRunner, session integrationSess
 	if strings.TrimSpace(session.OpenProjectPath) == "" {
 		return "This review lost track of its project."
 	}
-	if sessionIsUpdate(session) {
-		return integrationUpdateSessionDamage(runner, session)
+	if sessionIsDefaultSync(session) {
+		return integrationSyncSessionDamage(runner, session)
 	}
 	if err := verifyIntegrationOwnership(runner, session.WorkspacePath, session.SessionID); err != nil {
 		return "The files this review was using are gone."
@@ -137,16 +137,16 @@ func integrationSessionDamage(runner gitAdminPathRunner, session integrationSess
 	return ""
 }
 
-// integrationUpdateSessionDamage reconciles a pivot update against the open
+// integrationSyncSessionDamage reconciles an interrupted Sync against the open
 // project's real merge state. It reports damage; it never moves a ref.
-func integrationUpdateSessionDamage(runner gitAdminPathRunner, session integrationSession) string {
+func integrationSyncSessionDamage(runner gitAdminPathRunner, session integrationSession) string {
 	if !revisionExists(runner, session.OpenProjectPath, session.FeatureOIDBeforeMerge) {
-		return "The saved work this update was based on is no longer available."
+		return "The saved work this Sync was based on is no longer available."
 	}
 	switch session.State {
 	case integrationStateNeedsDecisions:
 		if !mergeInProgress(runner, session.OpenProjectPath) {
-			return "This update was interrupted before it finished. Check for shared updates again."
+			return "This Sync was interrupted before it finished. Check the project status and try Sync again."
 		}
 	case integrationStateUpdated, integrationStateSharing, integrationStateShared:
 		if !revisionExists(runner, session.OpenProjectPath, session.FeatureOIDAfterMerge) {
@@ -156,9 +156,9 @@ func integrationUpdateSessionDamage(runner gitAdminPathRunner, session integrati
 	return ""
 }
 
-// cleanSchemaV1Sessions removes prepared-result records written before the
-// pivot schema bump. They are deleted without ever being applied: their
-// workspace and private result ref are cleaned first, then the record file.
+// cleanSchemaV1Sessions retires feature Update bookkeeping and removes older
+// prepared-result records. Only schema-1 records clean an isolated workspace
+// and private result ref; feature Update retirement never mutates Git state.
 func cleanSchemaV1Sessions(runner gitAdminPathRunner, store *integrationSessionStore) error {
 	entries, err := os.ReadDir(store.root)
 	if err != nil {
@@ -179,6 +179,15 @@ func cleanSchemaV1Sessions(runner gitAdminPathRunner, store *integrationSessionS
 		}
 		var record legacySchemaRecord
 		if err := json.Unmarshal(payload, &record); err != nil {
+			continue
+		}
+		// Retire the removed feature Update's bookkeeping only. Its saved work
+		// and any unfinished merge belong to the user and stay available through
+		// ordinary repository recovery.
+		if record.SchemaVersion == integrationSessionSchemaVersion && isRetiredFeatureSession(record.UpdateKind, record.RemoteName) {
+			if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+				return err
+			}
 			continue
 		}
 		if record.SchemaVersion >= integrationSessionSchemaVersion {
@@ -212,6 +221,8 @@ func deleteIntegrationResultRefs(runner gitAdminPathRunner, repoPath, sessionID 
 // legacySchemaRecord is the minimal shape needed to clean a pre-pivot record
 // whose full schema this build no longer parses.
 type legacySchemaRecord struct {
+	UpdateKind      string `json:"updateKind"`
+	RemoteName      string `json:"remoteName"`
 	SchemaVersion   int    `json:"schemaVersion"`
 	SessionID       string `json:"sessionId"`
 	OpenProjectPath string `json:"openProjectPath"`

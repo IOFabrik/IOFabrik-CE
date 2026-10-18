@@ -9,13 +9,11 @@ import {
 } from '../../../../bindings/iofabrik/services/models';
 import { IntegrationSessionProvider, useIntegrationSession } from './IntegrationSessionContext';
 
-const { repoStore, repoRefresh, layoutStore, bindings, eventBus } = vi.hoisted(() => ({
-  repoStore: { current: { repoPath: '/repo' } as { repoPath: string; defaultKnown?: boolean } },
+const { repoStore, repoRefresh, bindings, eventBus } = vi.hoisted(() => ({
+  repoStore: { current: { repoPath: '/repo' } },
   repoRefresh: vi.fn(),
-  layoutStore: { current: { developerModeEnabled: true } },
   bindings: {
     ListSessions: vi.fn(),
-    UpdateFeatureFromDestination: vi.fn(),
     GetSessionConflicts: vi.fn(),
     GetSessionConflictResolutionData: vi.fn(),
     ShareSession: vi.fn(),
@@ -28,8 +26,7 @@ const { repoStore, repoRefresh, layoutStore, bindings, eventBus } = vi.hoisted((
 }));
 
 vi.mock('../../../context', () => ({
-  useRepo: () => ({ repoInfo: { branch: 'work' }, projectDefaultBranch: { identity: repoStore.current.defaultKnown === false ? 'unknown' : 'known', effectiveBranch: 'main' }, ...repoStore.current, refreshAll: repoRefresh }),
-  useLayout: () => layoutStore.current,
+  useRepo: () => ({ ...repoStore.current, refreshAll: repoRefresh }),
 }));
 
 vi.mock('../../../../bindings/iofabrik/services/integrationsessionservice', () => bindings);
@@ -42,7 +39,7 @@ vi.mock('../../../shared/runtime/events', () => ({
 }));
 
 function session(state: string, sessionId = 'abc'): IntegrationSessionSnapshot {
-  return new IntegrationSessionSnapshot({ sessionId, state, targetBranch: 'main', active: true });
+  return new IntegrationSessionSnapshot({ sessionId, state, updateKind: 'default-sync', targetBranch: 'main', active: true });
 }
 
 function conflicts(
@@ -83,9 +80,7 @@ describe('IntegrationSessionProvider', () => {
     vi.clearAllMocks();
     eventBus.handlers.clear();
     repoStore.current = { repoPath: '/repo' };
-    layoutStore.current = { developerModeEnabled: true };
     bindings.ListSessions.mockResolvedValue([session('needs-decisions')]);
-    bindings.UpdateFeatureFromDestination.mockResolvedValue(new OperationResult({ success: true }));
     bindings.GetSessionConflicts.mockResolvedValue(conflicts(10, ['a.txt']));
     bindings.GetSessionConflictResolutionData.mockResolvedValue({
       success: true,
@@ -103,48 +98,6 @@ describe('IntegrationSessionProvider', () => {
     bindings.ResolveSessionConflictWithDecisions.mockResolvedValue(new OperationResult({ success: true }));
     bindings.ResolveSessionConflictWithSide.mockResolvedValue(new OperationResult({ success: true }));
   });
-
-  it('blocks a new unknown-default Update without cancelling an active review', async () => {
-    repoStore.current.defaultKnown = false;
-    function UpdateProbe(): JSX.Element {
-      const { startUpdate, updateDisabledReason, session: current } = useIntegrationSession();
-      return <><button title={updateDisabledReason} onClick={() => void startUpdate()}>Update</button><span>{current?.sessionId}</span></>;
-    }
-    await act(async () => { render(<IntegrationSessionProvider><UpdateProbe /></IntegrationSessionProvider>); });
-    expect(screen.getByText('abc')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Update' })).toHaveAttribute('title', expect.stringContaining('Repository Settings'));
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Update' })); });
-    expect(bindings.UpdateFeatureFromDestination).not.toHaveBeenCalled();
-    expect(bindings.CancelSession).not.toHaveBeenCalled();
-  });
-
-  it('keeps persisted conflict sessions available with developer mode off', async () => {
-    layoutStore.current = { developerModeEnabled: false };
-
-    function Actions(): JSX.Element {
-      const { startUpdate } = useIntegrationSession();
-      return <button type="button" onClick={() => void startUpdate()}>prepare</button>;
-    }
-
-    await act(async () => {
-      render(
-        <IntegrationSessionProvider>
-          <Probe />
-          <Actions />
-        </IntegrationSessionProvider>,
-      );
-    });
-
-    await act(async () => {
-      screen.getByText('prepare').click();
-    });
-
-    expect(bindings.ListSessions).toHaveBeenCalledWith('/repo');
-    expect(bindings.UpdateFeatureFromDestination).toHaveBeenCalledWith('/repo');
-    expect(screen.getByTestId('state')).toHaveTextContent('needs-decisions');
-    expect(screen.getByTestId('paths')).toHaveTextContent('a.txt');
-  });
-
   it('adopts the live review and the files it is asking about', async () => {
     await renderProvider();
 
@@ -153,58 +106,14 @@ describe('IntegrationSessionProvider', () => {
     expect(screen.getByTestId('paths')).toHaveTextContent('a.txt');
   });
 
-  it('starts an opted-in update and adopts the result', async () => {
-    bindings.ListSessions
-      .mockResolvedValueOnce([])
-      .mockResolvedValue([session('updated')]);
-
-    function Actions(): JSX.Element {
-      const { startUpdate } = useIntegrationSession();
-      return <button type="button" onClick={() => void startUpdate()}>prepare</button>;
-    }
-
-    await act(async () => {
-      render(
-        <IntegrationSessionProvider>
-          <Probe />
-          <Actions />
-        </IntegrationSessionProvider>,
-      );
-    });
-
-    await act(async () => {
-      screen.getByText('prepare').click();
-    });
-
-    expect(bindings.UpdateFeatureFromDestination).toHaveBeenCalledWith('/repo');
-    expect(screen.getByTestId('state')).toHaveTextContent('updated');
-  });
-
-  it('loads decision files returned by an on-demand check', async () => {
-    bindings.ListSessions
-      .mockResolvedValueOnce([])
-      .mockResolvedValue([session('needs-decisions')]);
-
-    function Actions(): JSX.Element {
-      const { startUpdate } = useIntegrationSession();
-      return <button type="button" onClick={() => void startUpdate()}>prepare</button>;
-    }
-
-    await act(async () => {
-      render(
-        <IntegrationSessionProvider>
-          <Probe />
-          <Actions />
-        </IntegrationSessionProvider>,
-      );
-    });
-
-    await act(async () => {
-      screen.getByText('prepare').click();
-    });
-
-    expect(bindings.GetSessionConflicts).toHaveBeenCalledWith('abc');
-    expect(screen.getByTestId('paths')).toHaveTextContent('a.txt');
+  it('ignores retired feature Update records without blocking Save', async () => {
+    bindings.ListSessions.mockResolvedValue([
+      new IntegrationSessionSnapshot({ sessionId: 'old-update', updateKind: 'feature-update', state: 'needs-decisions', active: true }),
+    ]);
+    await renderProvider();
+    expect(screen.getByTestId('state')).toHaveTextContent('');
+    expect(screen.getByTestId('save-blocked')).toHaveTextContent('false');
+    expect(bindings.GetSessionConflicts).not.toHaveBeenCalled();
   });
 
   it('ignores a review that is already over', async () => {
@@ -229,7 +138,7 @@ describe('IntegrationSessionProvider', () => {
     expect(screen.getByTestId('state')).toHaveTextContent('');
   });
 
-  it('keeps Save Changes blocked while a failed interrupted update needs recovery', async () => {
+  it('keeps Save Changes blocked while a failed interrupted Sync needs recovery', async () => {
     bindings.ListSessions.mockResolvedValue([session('failed')]);
 
     await renderProvider();
@@ -328,8 +237,8 @@ describe('IntegrationSessionProvider', () => {
     });
 
     function ShareAction(): JSX.Element {
-      const { shareUpdate } = useIntegrationSession();
-      return <button type="button" onClick={() => void shareUpdate()}>share current</button>;
+      const { continueSync } = useIntegrationSession();
+      return <button type="button" onClick={() => void continueSync()}>share current</button>;
     }
 
     let rendered: ReturnType<typeof render>;
@@ -396,13 +305,13 @@ describe('IntegrationSessionProvider', () => {
     expect(screen.getByTestId('paths')).toHaveTextContent('');
   });
 
-  it('shares and cancels the update it is showing', async () => {
+  it('continues and cancels the Sync it is showing', async () => {
     function Actions(): JSX.Element {
-      const { shareUpdate, cancelUpdate } = useIntegrationSession();
+      const { continueSync, cancelSync } = useIntegrationSession();
       return (
         <div>
-          <button type="button" onClick={() => void shareUpdate()}>share</button>
-          <button type="button" onClick={() => void cancelUpdate()}>cancel</button>
+          <button type="button" onClick={() => void continueSync()}>share</button>
+          <button type="button" onClick={() => void cancelSync()}>cancel</button>
         </div>
       );
     }

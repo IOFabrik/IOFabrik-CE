@@ -140,7 +140,7 @@ func (s *IntegrationSessionService) queuedSessionFile(sessionID string, filePath
 		return integrationSession{}, "", fmt.Errorf("This review has no files waiting for a decision. Refresh and try again.")
 	}
 	repo := integrationResolutionRepo(session)
-	if !sessionIsUpdate(session) {
+	if !sessionIsDefaultSync(session) {
 		if err := verifyIntegrationOwnership(s.git, session.WorkspacePath, session.SessionID); err != nil {
 			return integrationSession{}, "", fmt.Errorf("This review's working files are missing. Save your work again to start a new check.")
 		}
@@ -176,8 +176,8 @@ func (s *IntegrationSessionService) refreshSessionConflicts(session integrationS
 		return snapshot
 	}
 
-	if sessionIsUpdate(current) {
-		if commitErr := s.completeUpdate(&current); commitErr != nil {
+	if sessionIsDefaultSync(current) {
+		if commitErr := s.completeSync(&current); commitErr != nil {
 			current.State = integrationStateFailed
 			current.Error = commitErr.Error()
 		}
@@ -205,21 +205,14 @@ func (s *IntegrationSessionService) scanSessionConflicts(session integrationSess
 	return s.conflictSnapshot(session, entries, err)
 }
 
-// sessionIsUpdate reports whether a session is a pivot update that merges into
-// the open project, as opposed to a legacy prepared-result session that works
-// in an isolated workspace.
-func sessionIsUpdate(session integrationSession) bool {
-	return session.UpdateKind != "" || session.RemoteName != ""
-}
-
 func sessionIsDefaultSync(session integrationSession) bool {
 	return session.UpdateKind == integrationUpdateKindDefaultSync
 }
 
 // integrationResolutionRepo is where this session's real conflict index lives:
-// the open project for an update, the isolated workspace for a legacy session.
+// the open project for Sync, the isolated workspace for a legacy session.
 func integrationResolutionRepo(session integrationSession) string {
-	if sessionIsUpdate(session) {
+	if sessionIsDefaultSync(session) {
 		return session.OpenProjectPath
 	}
 	return session.WorkspacePath

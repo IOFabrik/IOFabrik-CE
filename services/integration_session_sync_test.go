@@ -126,6 +126,42 @@ func TestProgressDefaultBranchSyncReturnsStructuredDecisionOutcome(t *testing.T)
 	}
 }
 
+func TestDefaultBranchSyncShareFailurePreservesResultForRetry(t *testing.T) {
+	service := newTestIntegrationService(t)
+	fixture := newDefaultSyncFixture(t)
+	_, remoteOID := fixture.createConflict(t)
+	sessionID, eligible, err := service.BeginDefaultBranchSync(fixture.local)
+	if err != nil || !eligible {
+		t.Fatalf("begin default sync: eligible=%v err=%v", eligible, err)
+	}
+	pullExpectingConflict(t, fixture.local)
+	if needs, err := service.ReconcileSyncPull(sessionID); err != nil || !needs {
+		t.Fatalf("reconcile pull: needs=%v err=%v", needs, err)
+	}
+	if result := service.ResolveSessionConflictWithSide(sessionID, "shared.txt", integrationSideTheirs); !result.Success {
+		t.Fatal(result.Error)
+	}
+	resultOID := revParse(t, fixture.local, "HEAD")
+	runGitCmd(t, fixture.local, "remote", "set-url", "--push", "company", filepath.Join(t.TempDir(), "unavailable.git"))
+	if result := service.ShareSession(sessionID); result.Success || !strings.Contains(result.Error, "Continue Sync") {
+		t.Fatalf("expected retry guidance: %+v", result)
+	}
+	if result := service.RecoverSessions(); !result.Success {
+		t.Fatal(result.Error)
+	}
+	if snapshot := service.GetSessionState(sessionID); snapshot.State != integrationStateUpdated ||
+		revParse(t, fixture.local, "HEAD") != resultOID || revParse(t, fixture.remote, "refs/heads/release") != remoteOID {
+		t.Fatalf("failed sharing lost or published the saved result: %+v", snapshot)
+	}
+	runGitCmd(t, fixture.local, "config", "--unset", "remote.company.pushurl")
+	if result := service.ShareSession(sessionID); !result.Success {
+		t.Fatal(result.Error)
+	}
+	if revParse(t, fixture.remote, "refs/heads/release") != resultOID {
+		t.Fatal("retry did not publish the original resolved result")
+	}
+}
+
 func TestDefaultBranchSyncCancelRestoresCapturedRevision(t *testing.T) {
 	service := newTestIntegrationService(t)
 	fixture := newDefaultSyncFixture(t)

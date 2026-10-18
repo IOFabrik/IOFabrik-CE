@@ -52,20 +52,13 @@ func TestMergeDefaultSuggestionDoesNotInferNamesOrUpstream(t *testing.T) {
 	}
 }
 
-func TestUnknownDefaultAllowsExplicitMergeButBlocksUpdate(t *testing.T) {
+func TestUnknownDefaultAllowsExplicitMerge(t *testing.T) {
 	repo := defaultBranchTestRepo(t, "destination", "work")
 	runGitCmd(t, repo, "checkout", "work")
 	commitFileAt(t, repo, "work.txt", "work\n", "work")
 	git := NewGitService()
 	if result := git.CheckBranchConflicts(repo, ""); result.Success {
 		t.Fatal("blank target accepted")
-	}
-	service := newTestIntegrationService(t)
-	if result := service.UpdateFeatureFromDestination(repo); result.Success || !strings.Contains(result.Error, "Repository Settings") {
-		t.Fatalf("unknown update not blocked: %+v", result)
-	}
-	if sessions := service.ListSessions(repo); len(sessions) != 0 {
-		t.Fatal("unknown default created a Save-blocking update")
 	}
 	if result := git.CheckBranchConflicts(repo, "destination"); !result.Success {
 		t.Fatal(result.Error)
@@ -120,61 +113,6 @@ func TestMergeReviewSurvivesDefaultChangeAndRejectsStaleRefs(t *testing.T) {
 	}
 }
 
-func TestUpdateUsesLocalFallbackAndNextDefault(t *testing.T) {
-	repo := newFeatureBranchRepo(t)
-	runGitCmd(t, repo, "branch", "next")
-	runGitCmd(t, repo, "checkout", "main")
-	firstOID := commitFileAt(t, repo, "first.txt", "first\n", "first")
-	runGitCmd(t, repo, "checkout", "next")
-	nextOID := commitFileAt(t, repo, "next.txt", "next\n", "next")
-	runGitCmd(t, repo, "checkout", "feature")
-	service := newTestIntegrationService(t)
-	result, first := runFeatureUpdate(t, service, repo)
-	if !result.Success || first.DestinationOID != firstOID {
-		t.Fatalf("first update: %+v %+v", result, first)
-	}
-	selectTestDefault(t, repo, "next")
-	if got := service.GetSessionState(first.SessionID); got.TargetBranch != "main" || got.DestinationOID != firstOID {
-		t.Fatalf("captured source changed: %+v", got)
-	}
-	result = service.UpdateFeatureFromDestination(repo)
-	var second IntegrationSessionSnapshot
-	for _, snapshot := range service.ListSessions(repo) {
-		if snapshot.SessionID != first.SessionID {
-			second = snapshot
-		}
-	}
-	if !result.Success || second.TargetBranch != "next" || second.DestinationOID != nextOID {
-		t.Fatalf("next update: %+v %+v", result, second)
-	}
-	if result := service.ShareSession(second.SessionID); result.Success {
-		t.Fatal("local update published itself")
-	}
-}
-
-func TestKnownGitHubDefaultCanBeFetchedBeforeLocalCommitsExist(t *testing.T) {
-	fixture := newPivotIntegrationFixture(t)
-	runGitCmd(t, fixture.sharedClone, "checkout", "-b", "release/2026")
-	defaultOID := commitFileAt(t, fixture.sharedClone, "release.txt", "release\n", "release")
-	runGitCmd(t, fixture.sharedClone, "push", "origin", "release/2026")
-	repo := fixture.openProject
-	runGitCmd(t, repo, "remote", "set-url", "origin", "https://github.com/factory/project.git")
-	runGitCmd(t, repo, "config", "url."+fixture.remotePath+".insteadOf", "https://github.com/factory/project.git")
-	fakeProjectDefault(t, "factory/project", "release/2026")
-	identity := NewRepositorySettingsService().RefreshProjectDefaultBranch(repo)
-	if identity.Identity != ProjectDefaultKnown || identity.HasLocalRef {
-		t.Fatalf("identity: %+v", identity)
-	}
-	if suggested := NewGitService().GetParentBranch(repo); suggested.ParentBranch != "release/2026" {
-		t.Fatalf("suggestion: %+v", suggested)
-	}
-	service := newTestIntegrationService(t)
-	result, snapshot := runFeatureUpdate(t, service, repo)
-	if !result.Success || snapshot.TargetBranch != "release/2026" || snapshot.DestinationOID != defaultOID {
-		t.Fatalf("fetch/update: %+v %+v", result, snapshot)
-	}
-}
-
 func TestPreparedMergeKeepsDestinationAcrossDefaultChanges(t *testing.T) {
 	repo := newFeatureBranchRepo(t)
 	runGitCmd(t, repo, "branch", "next")
@@ -188,118 +126,6 @@ func TestPreparedMergeKeepsDestinationAcrossDefaultChanges(t *testing.T) {
 	}
 	if result := service.FinishSession(first.SessionID); !result.Success {
 		t.Fatal(result.Error)
-	}
-}
-
-func TestUpdateConflictKeepsCapturedSourceAndSharingRoute(t *testing.T) {
-	fixture := newPivotIntegrationFixture(t)
-	repo := fixture.openProject
-	commitFileAt(t, repo, "shared.txt", "feature\n", "feature")
-	fixture.advanceDestination(t, "shared.txt", "incoming\n")
-	runGitCmd(t, repo, "branch", "next")
-	// Publication goes to a differently named branch; origin's default remains
-	// the incoming Update source, independently of that route.
-	fork := filepath.Join(t.TempDir(), "fork.git")
-	runGitCmd(t, repo, "init", "--bare", fork)
-	runGitCmd(t, repo, "remote", "add", "fork", fork)
-	runGitCmd(t, repo, "push", "fork", "feature:published-work")
-	runGitCmd(t, repo, "config", "branch.feature.remote", "fork")
-	runGitCmd(t, repo, "config", "branch.feature.merge", "refs/heads/published-work")
-	runGitCmd(t, repo, "config", "push.default", "upstream")
-	service := newTestIntegrationService(t)
-	result, first := runFeatureUpdate(t, service, repo)
-	if !result.Success || first.State != integrationStateNeedsDecisions {
-		t.Fatalf("start: %+v %+v", result, first)
-	}
-	selectTestDefault(t, repo, "next")
-	runGitCmd(t, repo, "config", "branch.feature.merge", "refs/heads/other")
-	if result := service.UpdateFeatureFromDestination(repo); !result.Success {
-		t.Fatal(result.Error)
-	}
-	if current := service.GetSessionState(first.SessionID); current.TargetBranch != "main" {
-		t.Fatalf("repointed: %+v", current)
-	}
-	if result := service.ResolveSessionConflictWithSide(first.SessionID, "shared.txt", integrationSideTheirs); !result.Success {
-		t.Fatal(result.Error)
-	}
-	if result := service.ShareSession(first.SessionID); !result.Success {
-		t.Fatal(result.Error)
-	}
-	if revParse(t, fork, "refs/heads/published-work") != revParse(t, repo, "HEAD") {
-		t.Fatal("shared to the default instead of the captured destination")
-	}
-}
-
-func TestUpdateOnlySharesToAResolvedPublicationRoute(t *testing.T) {
-	for _, mode := range []string{"simple", "nothing", "upstream", "current", "local"} {
-		t.Run(mode, func(t *testing.T) {
-			fixture := newPivotIntegrationFixture(t)
-			repo := fixture.openProject
-			commitFileAt(t, repo, "feature.txt", "feature\n", "feature")
-			before := revParse(t, fixture.remotePath, "refs/heads/main")
-			runGitCmd(t, repo, "config", "branch.feature.remote", "origin")
-			runGitCmd(t, repo, "config", "branch.feature.merge", "refs/heads/main")
-			if mode == "local" {
-				runGitCmd(t, repo, "config", "branch.feature.remote", ".")
-				runGitCmd(t, repo, "config", "push.default", "upstream")
-			} else {
-				runGitCmd(t, repo, "config", "push.default", mode)
-			}
-			service := newTestIntegrationService(t)
-			result, snapshot := runFeatureUpdate(t, service, repo)
-			if !result.Success {
-				t.Fatal(result.Error)
-			}
-			share := service.ShareSession(snapshot.SessionID)
-			if mode == "upstream" || mode == "current" {
-				if !share.Success {
-					t.Fatal(share.Error)
-				}
-				branch := "main"
-				if mode == "current" {
-					branch = "feature"
-				}
-				if revParse(t, fixture.remotePath, "refs/heads/"+branch) != revParse(t, repo, "feature") {
-					t.Fatal("did not share to the configured publication destination")
-				}
-			} else if share.Success || revParse(t, fixture.remotePath, "refs/heads/main") != before || revParse(t, repo, "main") != before {
-				t.Fatal("sharing used the upstream despite an unavailable publication route")
-			}
-		})
-	}
-}
-
-func TestLocalUpdateCompletesWithoutLeavingASharingSession(t *testing.T) {
-	for _, conflicts := range []bool{false, true} {
-		t.Run(fmt.Sprint(conflicts), func(t *testing.T) {
-			repo := newFeatureBranchRepo(t)
-			if conflicts {
-				commitFileAt(t, repo, "shared.txt", "feature\n", "feature")
-			}
-			runGitCmd(t, repo, "checkout", "main")
-			incoming := commitFileAt(t, repo, "shared.txt", "incoming\n", "incoming")
-			runGitCmd(t, repo, "checkout", "feature")
-			service := newTestIntegrationService(t)
-			result, snapshot := runFeatureUpdate(t, service, repo)
-			if !result.Success {
-				t.Fatal(result.Error)
-			}
-			if conflicts {
-				if result := service.ResolveSessionConflictWithSide(snapshot.SessionID, "shared.txt", integrationSideTheirs); !result.Success {
-					t.Fatal(result.Error)
-				}
-			}
-			completed := service.GetSessionState(snapshot.SessionID)
-			if completed.State != integrationStateCompleted || completed.Active {
-				t.Fatalf("local update left an unusable sharing dialog: %+v", completed)
-			}
-			if _, active := service.currentSession(repositoryLockKey(service.git, repo)); active {
-				t.Fatal("completed local update still blocks later operations")
-			}
-			if revParse(t, repo, "main") != incoming {
-				t.Fatal("local update moved its incoming branch")
-			}
-		})
 	}
 }
 
@@ -338,30 +164,6 @@ func TestMergeReviewUsesBranchesWhenTagsShareTheirNames(t *testing.T) {
 	}
 	if revParse(t, repo, "HEAD^2") != work {
 		t.Fatal("merged the same-named tag instead of the reviewed branch")
-	}
-}
-
-func TestUnpublishedUpdateHonorsExplicitPushRemote(t *testing.T) {
-	fixture := newPivotIntegrationFixture(t)
-	repo := fixture.openProject
-	commitFileAt(t, repo, "feature.txt", "feature\n", "feature")
-	fork := filepath.Join(t.TempDir(), "fork.git")
-	runGitCmd(t, repo, "init", "--bare", fork)
-	runGitCmd(t, repo, "remote", "add", "fork", fork)
-	runGitCmd(t, repo, "config", "branch.feature.pushRemote", "fork")
-	service := newTestIntegrationService(t)
-	result, snapshot := runFeatureUpdate(t, service, repo)
-	if !result.Success {
-		t.Fatal(result.Error)
-	}
-	if result := service.ShareSession(snapshot.SessionID); !result.Success {
-		t.Fatal(result.Error)
-	}
-	if revParse(t, fork, "refs/heads/feature") != revParse(t, repo, "feature") {
-		t.Fatal("ignored the configured publication remote")
-	}
-	if _, err := runGitAllowFail(t, fixture.remotePath, "show-ref", "--verify", "refs/heads/feature"); err == nil {
-		t.Fatal("published to the Update source instead of the selected remote")
 	}
 }
 

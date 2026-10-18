@@ -15,23 +15,23 @@ import {
   Badge,
   Button,
 } from '../../../shared/ui';
-import { useIntegrationSession } from '../../integration';
-import SessionConflictResolver from '../../integration/components/SessionConflictResolver';
+import { useIntegrationSession } from '../context/IntegrationSessionContext';
+import SessionConflictResolver from './SessionConflictResolver';
 
 const iconSm = { width: ICON_SIZES.sm, height: ICON_SIZES.sm };
 
-interface MergeFinishModalProps {
+interface SyncReviewModalProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }
 
-function MergeFinishModal({ open, onOpenChange }: MergeFinishModalProps): JSX.Element {
+function SyncReviewModal({ open, onOpenChange }: SyncReviewModalProps): JSX.Element {
   const {
     session,
     entries,
     isBusy,
-    shareUpdate,
-    cancelUpdate,
+    continueSync,
+    cancelSync,
   } = useIntegrationSession();
   const [showCancelConfirm, setShowCancelConfirm] = useState(false);
   const [actionError, setActionError] = useState('');
@@ -55,7 +55,7 @@ function MergeFinishModal({ open, onOpenChange }: MergeFinishModalProps): JSX.El
 
   const handleShare = useCallback(async (): Promise<void> => {
     setActionError('');
-    const result = await shareUpdate();
+    const result = await continueSync();
     if (result?.success) {
       toast.success(result.message);
       onOpenChange(false);
@@ -66,12 +66,12 @@ function MergeFinishModal({ open, onOpenChange }: MergeFinishModalProps): JSX.El
       || result?.message
       || 'Sharing could not finish. Keep this project open, then try again.',
     );
-  }, [onOpenChange, shareUpdate]);
+  }, [onOpenChange, continueSync]);
 
-  const handleCancelUpdate = useCallback(async (): Promise<void> => {
+  const handleCancelSync = useCallback(async (): Promise<void> => {
     setShowCancelConfirm(false);
     setActionError('');
-    const result = await cancelUpdate();
+    const result = await cancelSync();
     if (result?.success) {
       toast.success(result.message);
       onOpenChange(false);
@@ -80,21 +80,21 @@ function MergeFinishModal({ open, onOpenChange }: MergeFinishModalProps): JSX.El
     setActionError(
       result?.error
       || result?.message
-      || "The update wasn't cancelled. Close and reopen the project, then try again.",
+      || "Sync wasn't cancelled. Close and reopen the project, then try again.",
     );
-  }, [cancelUpdate, onOpenChange]);
+  }, [cancelSync, onOpenChange]);
 
   const title = needsDecisions
     ? 'Conflict Review'
     : canShare
-      ? 'Share updated work?'
-      : 'Update status';
+      ? 'Continue Sync?'
+      : 'Sync status';
 
   const description = needsDecisions
     ? session?.message
     : canShare
-      ? 'Your work is up to date with the shared project. Confirm when you are ready to share the updated files with your team.'
-      : session?.error || session?.message || 'This update is no longer active. Close this window and check the project status.';
+      ? 'Your work includes the shared changes. Continue Sync to share the saved result with your team.'
+      : session?.error || session?.message || 'This Sync is no longer active. Close this window and check the project status.';
 
   return (
     <>
@@ -139,14 +139,14 @@ function MergeFinishModal({ open, onOpenChange }: MergeFinishModalProps): JSX.El
           <AlertDialogFooter className={needsDecisions ? 'border-t border-theme-default px-5 py-4' : undefined}>
             {canCancel && (
               <Button variant="outline" onClick={() => setShowCancelConfirm(true)} disabled={isBusy}>
-                Cancel update
+                Cancel Sync
               </Button>
             )}
             <AlertDialogCancel disabled={isBusy}>Close</AlertDialogCancel>
             {canShare && (
               <Button onClick={() => void handleShare()} disabled={isBusy}>
                 {isBusy ? <Loader2 style={iconSm} className="animate-spin" /> : <Share2 style={iconSm} />}
-                Share updated work
+                Continue Sync
               </Button>
             )}
           </AlertDialogFooter>
@@ -156,16 +156,16 @@ function MergeFinishModal({ open, onOpenChange }: MergeFinishModalProps): JSX.El
       <AlertDialog open={showCancelConfirm} onOpenChange={setShowCancelConfirm}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Cancel this update?</AlertDialogTitle>
+            <AlertDialogTitle>Cancel this Sync?</AlertDialogTitle>
             <AlertDialogDescription>
-              IOFabrik will restore the project to exactly how it was before shared updates were added.
+              IOFabrik will restore the project to exactly how it was before Sync started.
               Choices made in this review will be removed.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Keep reviewing</AlertDialogCancel>
-            <AlertDialogAction onClick={() => void handleCancelUpdate()}>
-              Cancel update
+            <AlertDialogAction onClick={() => void handleCancelSync()}>
+              Cancel Sync
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -174,4 +174,4 @@ function MergeFinishModal({ open, onOpenChange }: MergeFinishModalProps): JSX.El
   );
 }
 
-export default memo(MergeFinishModal);
+export default memo(SyncReviewModal);

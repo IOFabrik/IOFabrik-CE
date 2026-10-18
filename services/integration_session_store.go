@@ -28,12 +28,8 @@ const (
 	integrationSessionFileMode os.FileMode = 0o600
 )
 
-// Update kinds distinguish the two entry paths that share the same persisted
-// conflict, resolution, cancellation, completion, and sharing machinery.
-const (
-	integrationUpdateKindFeature     = "feature-update"
-	integrationUpdateKindDefaultSync = "default-sync"
-)
+// Keep the persisted discriminator for interrupted Sync sessions.
+const integrationUpdateKindDefaultSync = "default-sync"
 
 // Session lifecycle states. These mirror the outcome strings drafted in
 // services/integration_session_messages_test.go.
@@ -274,8 +270,17 @@ func decodeIntegrationSession(payload []byte) (integrationSession, error) {
 	if session.SchemaVersion != integrationSessionSchemaVersion {
 		return integrationSession{}, fmt.Errorf("session uses unsupported schema version %d", session.SchemaVersion)
 	}
+	if isRetiredFeatureSession(session.UpdateKind, session.RemoteName) {
+		return integrationSession{}, fmt.Errorf("session belongs to the removed feature Update workflow")
+	}
 	if !isValidIntegrationSessionID(session.SessionID) {
 		return integrationSession{}, fmt.Errorf("session has an invalid id")
 	}
 	return session, nil
+}
+
+// Older feature Update records did not always carry an explicit kind. Ignore
+// them before startup cleanup too, so they cannot block Save/Sync or be acted on.
+func isRetiredFeatureSession(kind, remote string) bool {
+	return kind == "feature-update" || (kind == "" && remote != "")
 }
