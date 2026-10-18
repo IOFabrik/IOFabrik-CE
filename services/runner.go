@@ -46,21 +46,27 @@ func (r *CommandRunner) runWithStderr(ctx context.Context, stderr io.Writer, nam
 	return r.runWithWriters(ctx, "", io.Discard, stderr, name, args...)
 }
 
-func (r *CommandRunner) prepare(ctx context.Context, workDir, name string, args []string) (*exec.Cmd, func()) {
+func (r *CommandRunner) prepare(ctx context.Context, workDir, name string, args []string, stdout, stderr io.Writer) (*exec.Cmd, func()) {
 	cleanup := func() {}
 	var gateErr error
 	if name == GitPath() || name == "git" {
-		args, cleanup, gateErr = r.prepareLDSDKGit(workDir, args)
+		args, cleanup, gateErr = r.prepareLDSDKGit(ctx, workDir, args, stdout, stderr)
 	}
 	if r.credentials != nil && (name == GitPath() || name == "git") {
 		args = r.credentials.gitArgs(args)
 	}
 	cmd := exec.CommandContext(ctx, name, args...)
+	// Hooks and transports can inherit output pipes. A cancelled command must
+	// not keep the caller waiting indefinitely for a descendant to close them.
+	cmd.WaitDelay = 2 * time.Second
 	if gateErr != nil {
 		cmd.Err = gateErr
 	}
 	cmd.Dir = workDir
 	cmd.SysProcAttr = hideWindowAttr()
+	if name == GitPath() || name == "git" {
+		r.cancelGitProcessTree(cmd)
+	}
 	cmd.Env = buildCommandEnv(name)
 	if r.indexFile != "" && (name == GitPath() || name == "git") {
 		cmd.Env = setEnvCaseInsensitive(cmd.Env, "GIT_INDEX_FILE", r.indexFile)
@@ -85,16 +91,20 @@ func (r *CommandRunner) prepare(ctx context.Context, workDir, name string, args 
 // runWithWriters keeps caller-owned parsing and logging, and bounds waits on
 // inherited pipes after cancellation. The supplied context owns the timeout.
 func (r *CommandRunner) runWithWriters(ctx context.Context, workDir string, stdout, stderr io.Writer, name string, args ...string) CommandResult {
+	return r.runWithInput(ctx, workDir, nil, stdout, stderr, name, args...)
+}
+
+func (r *CommandRunner) runWithInput(ctx context.Context, workDir string, stdin io.Reader, stdout, stderr io.Writer, name string, args ...string) CommandResult {
 	release, guardErr := r.previewCommandLease(workDir, name, args)
 	if guardErr != nil {
 		return CommandResult{ExitCode: -1, Error: guardErr.Error(), Stderr: guardErr.Error()}
 	}
 	defer release()
-	cmd, cleanup := r.prepare(ctx, workDir, name, args)
+	cmd, cleanup := r.prepare(ctx, workDir, name, args, stdout, stderr)
 	defer cleanup()
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
-	cmd.WaitDelay = 2 * time.Second
+	cmd.Stdin = stdin
 	err := cmd.Run()
 	result := CommandResult{Success: err == nil}
 	if err != nil {
@@ -128,10 +138,9 @@ func (r *CommandRunner) RunWithContext(ctx context.Context, workDir string, name
 	logger := GetDebugLogger()
 	start := time.Now()
 
-	cmd, cleanup := r.prepare(ctx, workDir, name, args)
-	defer cleanup()
-
 	var stdout, stderr bytes.Buffer
+	cmd, cleanup := r.prepare(ctx, workDir, name, args, &stdout, &stderr)
+	defer cleanup()
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 
@@ -205,11 +214,10 @@ func (r *CommandRunner) RunGitRaw(repoPath string, args ...string) ([]byte, erro
 	ctx, cancel := context.WithTimeout(context.Background(), r.Timeout)
 	defer cancel()
 
-	cmd, cleanup := r.prepare(ctx, repoPath, GitPath(), args)
-	defer cleanup()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
+	cmd, cleanup := r.prepare(ctx, repoPath, GitPath(), args, &stdout, &stderr)
+	defer cleanup()
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 
@@ -308,10 +316,9 @@ func (r *CommandRunner) RunWithContextAndStdin(ctx context.Context, workDir stri
 	logger := GetDebugLogger()
 	start := time.Now()
 
-	cmd, cleanup := r.prepare(ctx, workDir, name, args)
-	defer cleanup()
-
 	var stdout, stderr bytes.Buffer
+	cmd, cleanup := r.prepare(ctx, workDir, name, args, &stdout, &stderr)
+	defer cleanup()
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	cmd.Stdin = bytes.NewBufferString(stdinInput)

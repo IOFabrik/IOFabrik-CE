@@ -36,7 +36,7 @@ func gitVerb(args []string) (string, []string) {
 // A command-scoped hooks directory leaves repository/global configuration and
 // installed hooks untouched. Git's prepared reference transaction sees the final
 // object after commit hooks and can refuse it before any branch is advanced.
-func (r *CommandRunner) prepareLDSDKGit(repo string, args []string) ([]string, func(), error) {
+func (r *CommandRunner) prepareLDSDKGit(ctx context.Context, repo string, args []string, stdout, stderr io.Writer) ([]string, func(), error) {
 	noop := func() {}
 	if repo == "" || !r.ldsdkActive() {
 		return args, noop, nil
@@ -76,7 +76,7 @@ func (r *CommandRunner) prepareLDSDKGit(repo string, args []string) ([]string, f
 				fetch = append(fetch, arg)
 			}
 		}
-		if result := read.RunGit(repo, fetch...); !result.Success {
+		if result := read.runWithWriters(ctx, repo, stdout, stderr, GitPath(), fetch...); !result.Success {
 			return args, noop, fmt.Errorf("Update could not fetch the incoming project")
 		}
 		destination := read.RunGit(repo, "rev-parse", "--verify", "FETCH_HEAD^{commit}")

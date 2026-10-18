@@ -2,8 +2,10 @@ package services
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -117,6 +119,58 @@ func TestCommandRunnerPreservesContextFailure(t *testing.T) {
 			result = variant.run(cancelled)
 			if result.Success || result.Error != context.Canceled.Error() {
 				t.Fatalf("expected cancellation to remain distinct from timeout, got %#v", result)
+			}
+		})
+	}
+}
+
+func TestCommandRunnerBoundsInheritedPipes(t *testing.T) {
+	for _, withStdin := range []bool{false, true} {
+		t.Run(fmt.Sprintf("stdin=%v", withStdin), func(t *testing.T) {
+			repo := t.TempDir()
+			runner := NewCommandRunner()
+			disabled := false
+			runner.ldsdkEnabled = &disabled
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			done := make(chan CommandResult, 1)
+			// Git's shell is available on Windows too. A surviving descendant
+			// would keep writing after the operation releases its lease.
+			args := []string{"-c", "alias.hold=!(echo ready > pipe-ready; sleep 1; echo survived > pipe-survived; sleep 8) & wait", "hold"}
+			go func() {
+				if withStdin {
+					done <- runner.RunWithContextAndStdin(ctx, repo, "", GitPath(), args...)
+				} else {
+					done <- runner.RunWithContext(ctx, repo, GitPath(), args...)
+				}
+			}()
+			deadline := time.Now().Add(15 * time.Second)
+			for {
+				if _, err := os.Stat(filepath.Join(repo, "pipe-ready")); err == nil {
+					break
+				}
+				select {
+				case result := <-done:
+					t.Fatalf("helper exited before opening inherited pipes: %+v", result)
+				default:
+				}
+				if time.Now().After(deadline) {
+					t.Fatal("helper did not start")
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			cancel()
+			select {
+			case result := <-done:
+				if result.Success || result.Error != context.Canceled.Error() {
+					t.Fatalf("lost cancellation cause: %+v", result)
+				}
+			case <-time.After(4 * time.Second):
+				t.Fatal("cancelled command is still waiting on inherited pipes")
+			}
+			time.Sleep(1200 * time.Millisecond)
+			if _, err := os.Stat(filepath.Join(repo, "pipe-survived")); !os.IsNotExist(err) {
+				t.Fatalf("Git descendant continued after cancellation: %v", err)
 			}
 		})
 	}

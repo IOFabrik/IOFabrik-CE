@@ -239,17 +239,6 @@ func (g *GitService) relocateACDPreview(s *PreviewGenerationService, repo, old, 
 	if _, err := os.Lstat(oldRoot); os.IsNotExist(err) {
 		return nil
 	}
-	data, err := os.ReadFile(filepath.Join(oldRoot, acdpair.ManifestName))
-	if err != nil {
-		return err
-	}
-	var manifest acdpair.Manifest
-	if err := acdpair.Decode(data, &manifest); err != nil {
-		return err
-	}
-	if manifest.Source.Path != old {
-		return fmt.Errorf("preview ownership changed")
-	}
 	destination := filepath.Join(repo, filepath.FromSlash(acdpair.Preview(source)))
 	sameDestination := destination == oldRoot
 	if info, err := os.Stat(destination); err == nil {
@@ -260,6 +249,36 @@ func (g *GitService) relocateACDPreview(s *PreviewGenerationService, repo, old, 
 		}
 	} else if !os.IsNotExist(err) {
 		return err
+	}
+	regenerate := func() error {
+		// Keep the old output until the renamed source has a complete preview.
+		result := s.generatePreview(repo, source, newPreviewOperationID(), true)
+		if !result.Success {
+			return fmt.Errorf("%s", result.Error)
+		}
+		if sameDestination {
+			return nil
+		}
+		return removeACDOutput(repo, old)
+	}
+	data, err := os.ReadFile(filepath.Join(oldRoot, acdpair.ManifestName))
+	if os.IsNotExist(err) {
+		// Legacy output has no provenance to reuse. Establish ownership using
+		// its exact old format, then generate from the renamed ACD.
+		if err := validatePreviewDestination(g.runner, repo, oldRoot); err != nil {
+			return err
+		}
+		return regenerate()
+	}
+	if err != nil {
+		return err
+	}
+	var manifest acdpair.Manifest
+	if err := acdpair.Decode(data, &manifest); err != nil {
+		return err
+	}
+	if manifest.Source.Path != old {
+		return fmt.Errorf("preview ownership changed")
 	}
 	// Hash the actual new source; rename detection alone is not provenance.
 	file, err := os.Open(filepath.Join(repo, filepath.FromSlash(source)))
@@ -272,15 +291,7 @@ func (g *GitService) relocateACDPreview(s *PreviewGenerationService, repo, old, 
 		return err
 	}
 	if digest != manifest.Source.Digest {
-		// Changed renames require fresh generation; preserve old output until it succeeds.
-		result := s.generatePreview(repo, source, newPreviewOperationID(), true)
-		if !result.Success {
-			return fmt.Errorf("%s", result.Error)
-		}
-		if sameDestination {
-			return nil
-		}
-		return removeACDOutput(repo, old)
+		return regenerate()
 	}
 	for _, entry := range manifest.Files {
 		if !acdpair.SafePath(entry.Path) || !acdpair.Owned(entry.Path) {

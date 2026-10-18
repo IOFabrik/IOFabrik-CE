@@ -18,7 +18,11 @@ Protocol v2 supplies the hash of the actual private ACD snapshot exported and a 
 
 Ordinary Git ACD blobs are hashed directly. Canonical LFS pointers are compared using their payload OID and size. Save also checks the locally stored payload under the `LocalMediaDir` reported by `git lfs env`, respecting custom storage. Pointer-only working files cannot be sent to the SDK. Snapshot verification does not prove remote LFS availability.
 
+Immutable generated blobs are streamed through one Git batch process per snapshot, with digests shared by object ID within that snapshot. Large outputs do not require one process per generated file or buffering their contents in memory.
+
 Known renames move verified output and update the manifest path without another conversion when source bytes match. Source deletion removes owned output; wrapper notes remain. Output-only deletion is repaired on Save. Historical-file restoration may leave a temporarily stale working tree. Merge resolution, implode, and ACD reconstruction are outside this feature.
+
+Previews from protocol v1 have no pairing manifest. Their exact app-generated attributes are recognized for migration; Save or Generate preview regenerates them with the current manifest and attributes. Renaming such a project also regenerates its preview before removing the old owned output. Custom legacy attributes remain protected.
 
 ## Commit and destination gate
 
@@ -27,6 +31,8 @@ Save extends the selected-file transaction from #121 / PR #124: an isolated cand
 While enabled, `CommandRunner` composes a temporary `core.hooksPath` for commit/ref-changing and push operations. It delegates existing hooks through Git, including arguments and standard input. No persistent hook or repository configuration is changed. The `reference-transaction` prepared phase validates final immutable objects after commit hooks and before branch advancement; pre-push validates outgoing tips. Original hook failures retain their refusal behavior. Aborted prepared transactions may leave Git recovery state or unsaved files, but do not advance the user branch.
 
 Branch switching and merge destinations are checked before adoption. Pull fetches first, resolves the fetched commit once, verifies it, and merges that exact OID; it does not refetch a potentially different tip. The final reference gate also covers fast-forwards, continuation, revert and integration-result publication. Fetch and history reads remain available. Existing pending operations retain their usual recovery UI.
+
+The fetch retains its caller's cancellation deadline and progress streams, including the five-minute network allowance used by Update. Git cancellation terminates its process tree so hooks and transports do not continue after the operation releases its lease. All runner commands bound the wait for inherited output pipes after cancellation or process exit. SDK helpers retain their separate cleanup policy.
 
 The scoped hook dispatcher runs in the app executable before GUI startup. The standalone verifier uses the same entry point and validation code. Git must support `reference-transaction` and `git hook run --to-stdin` (the managed Git distribution does). Errors refuse the operation; unsupported hooks are not silently bypassed.
 
