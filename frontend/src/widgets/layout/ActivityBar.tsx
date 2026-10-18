@@ -7,6 +7,7 @@
 import { memo, useMemo, useCallback, useState, type CSSProperties } from 'react';
 import {
   House,
+  ListChecks,
   Sliders,
   Settings,
   Bug,
@@ -51,6 +52,7 @@ const TOP_NAV_ITEMS: NavItem[] = [
 
 // Bottom navigation items (user-specific)
 const BOTTOM_NAV_ITEMS: NavItem[] = [
+  { id: VIEWS.GETTING_STARTED, Icon: ListChecks, label: 'Getting started', requiresGit: false },
   { id: VIEWS.DEBUG, Icon: Bug, label: 'Debug Logs', requiresGit: false },
   { id: VIEWS.SETTINGS, Icon: Settings, label: 'Settings', requiresGit: false },
 ];
@@ -117,7 +119,7 @@ function ActivityBar(): JSX.Element {
 
   // Toggle sidebar: clicking active view collapses, clicking inactive opens
   const handleNavClick = useCallback((viewId: ViewType): void => {
-    if (activeView === viewId && !sidebarCollapsed) {
+    if (activeView === viewId && !sidebarCollapsed && viewId !== VIEWS.GETTING_STARTED) {
       setSidebarCollapsed(true);
     } else {
       setActiveView(viewId);
