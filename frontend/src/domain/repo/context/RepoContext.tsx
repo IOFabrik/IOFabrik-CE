@@ -3238,6 +3238,11 @@ const generateOperationId = useCallback((): string => {
 
         const info = await DetectRepo(path);
         if (info.hasError) return { success: false, error: 'Could not open the project folder. Check its location and permissions, then try again.' };
+        // Persist the selected rules before initialization makes checklist retries possible.
+        if (gitignoreTemplateId) {
+          const result = await ApplyGitignoreTemplate(path, gitignoreTemplateId);
+          if (!result.success) return { success: false, error: 'Could not apply the selected ignore rules. Check folder permissions and retry setup.' };
+        }
         if (!info.isRepo) {
           const initResult = await InitRepo(path);
           if (!initResult.success) {
@@ -3254,32 +3259,25 @@ const generateOperationId = useCallback((): string => {
             const tracked = await TrackPattern(path, preset.pattern);
             if (!tracked.success) return { success: false, error: 'Could not prepare large-file tracking. Check folder permissions and try again.' };
           }
-
-          if (gitignoreTemplateId) {
-            const result = await ApplyGitignoreTemplate(path, gitignoreTemplateId);
-            if (!result.success) return { success: false, error: 'Could not apply the selected ignore rules. Check folder permissions and retry setup.' };
-          }
-        }
-
-        // Prepare project settings before committing or publishing.
-        try {
-          const configResult = await WriteRepoLocalConfig(path, {
-            createdAt: new Date().toISOString(),
-            createdBy: userName || userEmail || 'unknown',
-            appVersion: '0.0.0-dev',
-          });
-          if (!configResult.success) {
+          // A retry after a verified save must preserve committed project metadata.
+          try {
+            const configResult = await WriteRepoLocalConfig(path, {
+              createdAt: new Date().toISOString(),
+              createdBy: userName || userEmail || 'unknown',
+              appVersion: '0.0.0-dev',
+            });
+            if (!configResult.success) {
+              return {
+                success: false,
+                error: configResult.error || 'Could not prepare the project settings folder. Check the folder\'s permissions and try again.',
+              };
+            }
+          } catch {
             return {
               success: false,
-              error: configResult.error || 'Could not prepare the project settings folder. Check the folder\'s permissions and try again.',
+              error: 'Could not prepare the project settings folder. Check the folder\'s permissions and try again.',
             };
           }
-        } catch (err) {
-          console.warn('Failed to write .iofabrik config:', err);
-          return {
-            success: false,
-            error: 'Could not prepare the project settings folder. Check the folder\'s permissions and try again.',
-          };
         }
 
         // ── Step 1: Commit ──────────────────────────────────────────────

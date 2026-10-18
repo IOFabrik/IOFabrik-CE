@@ -34,6 +34,7 @@ const {
   StartBackgroundTasks,
   StopBackgroundTasks,
   WriteRepoLocalConfig,
+  ApplyGitignoreTemplate,
   RepoCreateFromLocal,
   EnsureIOFabrikDir,
   WatchDirectory,
@@ -70,6 +71,7 @@ const {
   StartBackgroundTasks: vi.fn(),
   StopBackgroundTasks: vi.fn(),
   WriteRepoLocalConfig: vi.fn(),
+  ApplyGitignoreTemplate: vi.fn(),
   RepoCreateFromLocal: vi.fn(),
   EnsureIOFabrikDir: vi.fn(),
   WatchDirectory: vi.fn(),
@@ -174,7 +176,7 @@ vi.mock('../services/repo-commands', () => ({
   EnsureIOFabrikDir,
   StartBackgroundTasks,
   StopBackgroundTasks,
-  ApplyGitignoreTemplate: vi.fn(),
+  ApplyGitignoreTemplate,
   RevealInFinder: vi.fn(),
   OpenInTerminal: vi.fn(),
 }));
@@ -317,6 +319,7 @@ describe('RepoContext identity and GitHub authentication', () => {
     StopBackgroundTasks.mockResolvedValue({ success: true });
     EnsureIOFabrikDir.mockResolvedValue({ success: true });
     WriteRepoLocalConfig.mockResolvedValue({ success: true });
+    ApplyGitignoreTemplate.mockReset().mockResolvedValue({ success: true });
     WatchDirectory.mockResolvedValue({ success: true });
     StopWatching.mockResolvedValue({ success: true });
   });
@@ -689,6 +692,51 @@ describe('RepoContext identity and GitHub authentication', () => {
     expect(InitRepo).not.toHaveBeenCalled();
     expect(RepoCreateFromLocal).not.toHaveBeenCalled();
     expect(api.repoInfo?.isRepo).toBe(true);
+  });
+
+  it('keeps the folder uninitialized when selected ignore rules cannot be applied', async () => {
+    DetectRepo.mockResolvedValue({ isRepo: false, hasError: false });
+    ApplyGitignoreTemplate.mockResolvedValue({ success: false });
+    let api!: ReturnType<typeof useRepo>;
+    renderHarness(value => { api = value; });
+    await waitFor(() => expect(api.gitInstalled && api.lfsInstalled).toBe(true));
+    await act(async () => {
+      expect((await api.createProject({ path: '/tmp/project', gitignoreTemplateId: 'rockwell', remote: { skip: true } })).success).toBe(false);
+    });
+    expect(InitRepo).not.toHaveBeenCalled();
+    expect(CommitAll).not.toHaveBeenCalled();
+  });
+
+  it('persists chosen ignore rules before a failed initialization or LFS step can require a checklist retry', async () => {
+    const events: string[] = [];
+    DetectRepo.mockResolvedValue({ isRepo: false, hasError: false });
+    ApplyGitignoreTemplate.mockImplementation(async () => { events.push('ignore'); return { success: true }; });
+    InitRepo.mockImplementationOnce(async () => { events.push('init'); return { success: true }; });
+    InitializeLFS.mockImplementationOnce(async () => { events.push('lfs'); return { success: false }; });
+    let api!: ReturnType<typeof useRepo>;
+    renderHarness(value => { api = value; });
+    await waitFor(() => expect(api.gitInstalled && api.lfsInstalled).toBe(true));
+    await act(async () => {
+      expect((await api.createProject({ path: '/tmp/project', gitignoreTemplateId: 'rockwell', remote: { skip: true } })).success).toBe(false);
+    });
+    expect(events).toEqual(['ignore', 'init', 'lfs']);
+    expect(CommitAll).not.toHaveBeenCalled();
+  });
+
+  it('preserves saved metadata when verification fails after the first commit and setup is retried', async () => {
+    GetUserProfile.mockResolvedValue({ name: 'Engineer', email: 'engineer@example.com' });
+    CommitAll.mockImplementationOnce(async () => {
+      GetCommitGraph.mockResolvedValueOnce({ hasError: true, commits: [] })
+        .mockResolvedValue({ hasError: false, commits: [{ hash: 'saved' }] });
+      return { success: true };
+    });
+    let api!: ReturnType<typeof useRepo>;
+    renderHarness(value => { api = value; });
+    await waitFor(() => expect(api.gitInstalled && api.lfsInstalled).toBe(true));
+    await act(async () => { expect((await api.createProject({ path: '/tmp/project', remote: { skip: true } })).success).toBe(false); });
+    await act(async () => { expect((await api.createProject({ path: '/tmp/project', remote: { skip: true } })).success).toBe(true); });
+    expect(CommitAll).toHaveBeenCalledTimes(1);
+    expect(WriteRepoLocalConfig).toHaveBeenCalledTimes(1);
   });
 
   it('guards simultaneous login callers and permits retry after a failed start', async () => {
