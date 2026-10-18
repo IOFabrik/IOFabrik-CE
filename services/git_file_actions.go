@@ -2,10 +2,12 @@ package services
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -67,7 +69,7 @@ func (g *GitService) CommitFiles(repoPath, message string, paths []string) Opera
 		}
 		selected[path] = true
 		_, err := os.Lstat(filepath.Join(repoPath, filepath.FromSlash(path)))
-		if file.Status == "deleted" || os.IsNotExist(err) {
+		if file.Status == "deleted" || os.IsNotExist(err) || errors.Is(err, syscall.ENOTDIR) {
 			removals = append(removals, path)
 		} else if err != nil {
 			return failedOp("The selected files could not be read. Refresh the project and try again.")
@@ -129,33 +131,56 @@ func (g *GitService) CommitFiles(repoPath, message string, paths []string) Opera
 	// Keep the real index locked, and prepare its replacement without touching
 	// unrelated staged contents. Failed commits leave the original index intact.
 	retained := *g.runner
-	retained.indexFile = lockPath
+	retained.indexFile = filepath.Join(dir, "retained")
 	original, err := os.ReadFile(indexPath)
 	if os.IsNotExist(err) {
 		original, err = os.ReadFile(save.indexFile)
 	}
 	if err == nil {
-		err = os.WriteFile(lockPath, original, 0600)
+		err = os.WriteFile(retained.indexFile, original, 0600)
 	}
 	if err != nil {
 		return failedOp("The project could not be prepared. Check available disk space and try again.")
 	}
-	if !save.RunGit(repoPath, "commit", "-m", message).Success {
-		return failedOp("The selected files could not be saved. Your changes are still available; check the project and try again.")
+	filterEntries := func(output string, included bool) string {
+		var entries strings.Builder
+		for _, entry := range strings.Split(output, "\x00") {
+			_, path, ok := strings.Cut(entry, "\t")
+			if ok && selected[path] == included {
+				entries.WriteString(entry + "\x00")
+			}
+		}
+		return entries.String()
 	}
-	entries := save.RunGit(repoPath, "ls-files", "--stage", "-z")
-	var names, updates strings.Builder
+	originalEntries := retained.RunGit(repoPath, "ls-files", "--stage", "-z")
+	if !originalEntries.Success {
+		return failedOp("The pending changes could not be checked. Refresh the project and try again.")
+	}
+	unselected := filterEntries(originalEntries.Stdout, false)
+	var names strings.Builder
 	for path := range selected {
 		names.WriteString(path + "\x00")
 	}
-	for _, entry := range strings.Split(entries.Stdout, "\x00") {
-		_, path, ok := strings.Cut(entry, "\t")
-		if ok && selected[path] {
-			updates.WriteString(entry + "\x00")
+	prepareIndex := func() bool {
+		entries := save.RunGit(repoPath, "ls-files", "--stage", "-z")
+		if !entries.Success || !retained.RunGitWithStdin(repoPath, names.String(), "update-index", "--force-remove", "-z", "--stdin").Success ||
+			!retained.RunGitWithStdin(repoPath, filterEntries(entries.Stdout, true), "update-index", "-z", "--index-info").Success {
+			return false
 		}
+		pending := retained.RunGit(repoPath, "ls-files", "--stage", "-z")
+		return pending.Success && filterEntries(pending.Stdout, false) == unselected
 	}
-	if !entries.Success || !retained.RunGitWithStdin(repoPath, names.String(), "update-index", "--force-remove", "-z", "--stdin").Success ||
-		!retained.RunGitWithStdin(repoPath, updates.String(), "update-index", "-z", "--index-info").Success || replaceFileAtomic(lockPath, indexPath) != nil {
+	// Adding a file can silently remove staged descendants (or an ancestor).
+	// Validate the retained index before creating any commit.
+	if !prepareIndex() {
+		return failedOp("The selected files could not be prepared without changing other pending files. Select both the removed files and their replacements, then try again.")
+	}
+	if !save.RunGit(repoPath, "commit", "-m", message).Success {
+		return failedOp("The selected files could not be saved. Your changes are still available; check the project and try again.")
+	}
+	// A commit hook may update selected contents. Reflect the committed index,
+	// while still preserving every unselected staged entry.
+	if !prepareIndex() || replaceFileAtomic(retained.indexFile, indexPath) != nil {
 		return failedOp("The snapshot was saved, but pending changes could not be refreshed. Reopen the project and check its files before saving again.")
 	}
 	return successOp("Selected changes saved successfully")
@@ -187,34 +212,39 @@ func (g *GitService) RestoreFileAtCommit(repoPath, commitHash, path string) Oper
 			return failedOp("Restore requires the same file path in this snapshot and the current project. Choose another file or snapshot.")
 		}
 	}
-	indexResult := g.runner.RunGit(repoPath, "rev-parse", "--path-format=absolute", "--git-path", "index")
-	if !indexResult.Success {
-		return failedOp("This file could not be checked. Refresh the project and try again.")
-	}
-	indexPath := strings.TrimSpace(indexResult.Stdout)
-	original, err := os.ReadFile(indexPath)
-	if err != nil {
-		return failedOp("This file could not be checked. Refresh the project and try again.")
-	}
-	dir, err := os.MkdirTemp(filepath.Dir(indexPath), "iofabrik-restore-")
-	if err != nil {
-		return failedOp("This file could not be checked. Check available disk space and try again.")
-	}
-	defer os.RemoveAll(dir)
-	check := *g.runner
-	check.indexFile = filepath.Join(dir, "index")
-	if os.WriteFile(check.indexFile, original, 0600) != nil ||
-		!check.RunGit(repoPath, "update-index", "--no-assume-unchanged", "--", path).Success ||
-		!check.RunGit(repoPath, "update-index", "--no-skip-worktree", "--", path).Success {
-		return failedOp("This file could not be checked. Refresh the project and try again.")
-	}
 	checkClean := func() OperationResult {
-		status := check.RunGit(repoPath, "--literal-pathspecs", "status", "--porcelain=v1", "-z", "--untracked-files=all", "--", path)
+		status := g.runner.RunGit(repoPath, "--literal-pathspecs", "status", "--porcelain=v1", "-z", "--untracked-files=all", "--", path)
 		if !status.Success {
 			return failedOp("This file could not be checked. Refresh the project and try again.")
 		}
+		dirty := failedOp("This file has unsaved changes. Save or discard its changes before restoring it.")
 		if status.Stdout != "" {
-			return failedOp("This file has unsaved changes. Save or discard its changes before restoring it.")
+			return dirty
+		}
+		// Status can trust cached metadata or hide edits behind index flags.
+		// Hash the actual contents, using Git's clean filters for regular files.
+		info, err := os.Lstat(filepath.Join(repoPath, filepath.FromSlash(path)))
+		if err != nil {
+			return dirty
+		}
+		var working CommandResult
+		if info.Mode()&os.ModeSymlink != 0 {
+			target, err := os.Readlink(filepath.Join(repoPath, filepath.FromSlash(path)))
+			if err != nil {
+				return failedOp("This file could not be checked. Refresh the project and try again.")
+			}
+			working = g.runner.RunGitWithStdin(repoPath, target, "hash-object", "--stdin", "--no-filters")
+		} else if info.Mode().IsRegular() {
+			working = g.runner.RunGit(repoPath, "hash-object", "--path="+path, "--", path)
+		} else {
+			return dirty
+		}
+		saved := g.runner.RunGit(repoPath, "rev-parse", "--verify", "HEAD:"+path)
+		if !working.Success || !saved.Success {
+			return failedOp("This file could not be checked. Refresh the project and try again.")
+		}
+		if strings.TrimSpace(working.Stdout) != strings.TrimSpace(saved.Stdout) {
+			return dirty
 		}
 		return successOp("")
 	}

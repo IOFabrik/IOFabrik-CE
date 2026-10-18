@@ -195,6 +195,12 @@ func TestRestoreFileAtCommitBlocksStagedChangesAndMissingPaths(t *testing.T) {
 			t.Fatal("changed rejected target")
 		}
 	}
+	actionGit(t, repo, "reset", "--hard", "HEAD")
+	actionGit(t, repo, "rm", "target.txt")
+	result := svc.RestoreFileAtCommit(repo, revision, "target.txt")
+	if result.Success || !strings.Contains(result.Error, "Save or discard") {
+		t.Fatal("staged deletion needs save/discard guidance", result)
+	}
 }
 
 func TestBranchAndSaveSelectedFilesPreservesUnselectedIndex(t *testing.T) {
@@ -437,6 +443,8 @@ func TestCommitFilesDirectoryToFile(t *testing.T) {
 	writeActionFile(t, repo, "item/child.txt", []byte("original"))
 	actionGit(t, repo, "add", ".")
 	actionGit(t, repo, "commit", "-m", "base")
+	writeActionFile(t, repo, "item/child.txt", []byte("staged original"))
+	actionGit(t, repo, "add", "item/child.txt")
 	os.RemoveAll(filepath.Join(repo, "item"))
 	writeActionFile(t, repo, "item", []byte("replacement"))
 	result := NewGitService().CommitFiles(repo, "Replace directory", []string{"item/child.txt", "item"})
@@ -533,5 +541,36 @@ func TestRestoreRechecksEditsDuringLFSDownload(t *testing.T) {
 	content, _ := os.ReadFile(filepath.Join(repo, "target.bin"))
 	if string(content) != "UNSAVED" {
 		t.Fatal("overwrote edits made during download", string(content))
+	}
+}
+
+func TestCommitFilesRejectsUnselectedStagedPathCollision(t *testing.T) {
+	repo := createSaveTestRepo(t)
+	defer cleanupTestRepo(t, repo)
+	writeActionFile(t, repo, "base.txt", []byte("base"))
+	actionGit(t, repo, "add", ".")
+	actionGit(t, repo, "commit", "-m", "base")
+	writeActionFile(t, repo, "folder/child.txt", []byte("unselected staged content"))
+	actionGit(t, repo, "add", "folder/child.txt")
+	os.RemoveAll(filepath.Join(repo, "folder"))
+	writeActionFile(t, repo, "folder", []byte("selected file"))
+	head := actionGit(t, repo, "rev-parse", "HEAD")
+	before := actionGit(t, repo, "ls-files", "--stage", "-z")
+	result := NewGitService().CommitFiles(repo, "Selected file", []string{"folder"})
+	if result.Success {
+		t.Fatal("accepted overlapping unselected staged path")
+	}
+	if got := actionGit(t, repo, "rev-parse", "HEAD"); got != head {
+		t.Fatal("rejected save still created a commit", result.Error)
+	}
+	if got := actionGit(t, repo, "ls-files", "--stage", "-z"); got != before {
+		t.Fatal("lost unselected index contents")
+	}
+	result = NewGitService().CommitFiles(repo, "Replace staged file", []string{"folder", "folder/child.txt"})
+	if !result.Success {
+		t.Fatal(result.Error)
+	}
+	if got := actionGit(t, repo, "show", "HEAD:folder"); got != "selected file" {
+		t.Fatal(got)
 	}
 }
