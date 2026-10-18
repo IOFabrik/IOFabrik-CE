@@ -21,6 +21,8 @@ func TestPreviewWindowsSDKIntegration(t *testing.T) {
 	if err := verifyPreviewHelper(helper); err != nil {
 		t.Fatal(err)
 	}
+	SetLDSDKLicenseProvider(func() bool { return true })
+	t.Cleanup(func() { SetLDSDKLicenseProvider(nil) })
 	s := NewPreviewGenerationService()
 	for _, name := range []string{"app-inflight.json", "sdk-interrupted.json"} {
 		if _, err := os.Lstat(filepath.Join(s.stateDir, name)); !os.IsNotExist(err) {
@@ -80,6 +82,18 @@ func TestPreviewWindowsSDKIntegration(t *testing.T) {
 		if _, err := os.Lstat(filepath.Join(s.stateDir, name)); !os.IsNotExist(err) {
 			t.Fatalf("SDK recovery state remains after successful generation: %s (%v)", name, err)
 		}
+	}
+	// The same complete output must save without another SDK invocation.
+	if err := os.Remove(filepath.Join(root, ".gitignore")); err != nil {
+		t.Fatal(err)
+	}
+	runGitCmd(t, root, "checkout", "-b", "feat/paired-sdk-test")
+	git := NewGitService(s)
+	if result := git.CommitFiles(root, "Save paired SDK output", []string{"Controller.ACD"}); !result.Success {
+		t.Fatal(result.Error)
+	}
+	if err := verifyACDRevision(git.runner, root, "HEAD"); err != nil {
+		t.Fatal(err)
 	}
 	t.Log("Real SDK generation and regeneration preserved source/index bytes, unrelated content, and Hidden attributes")
 }

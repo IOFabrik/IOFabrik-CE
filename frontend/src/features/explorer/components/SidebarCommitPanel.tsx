@@ -51,7 +51,7 @@ function SidebarCommitPanel({
   isFirstSave = false,
 }: SidebarCommitPanelProps): JSX.Element {
   const { openExplorerTab, openExplorerMergeModal } = useLayout();
-  const { ghAuthStatus, projectDefaultBranch, refreshProjectDefaultBranch } = useRepo();
+  const { ghAuthStatus, projectDefaultBranch, refreshProjectDefaultBranch, operationLabel } = useRepo();
   const effectiveDefaultBranch = projectDefaultBranch?.identity === 'known' ? projectDefaultBranch.effectiveBranch : '';
   const [isPreparingSave, setIsPreparingSave] = useState(false);
   const preparingSave = useRef(false);
@@ -79,15 +79,16 @@ function SidebarCommitPanel({
   const [defaultBranchName, setDefaultBranchName] = useState('');
   const [excludedFiles, setExcludedFiles] = useState<Set<string>>(new Set());
   useEffect(() => setExcludedFiles(new Set()), [repoPath, currentBranch]);
-  const selectedFiles = useMemo(() => changedFiles.filter(file => !excludedFiles.has(file.path)), [changedFiles, excludedFiles]);
+  const selectedFiles = useMemo(() => changedFiles.filter(file => !excludedFiles.has(file.saveGroup || file.path)), [changedFiles, excludedFiles]);
   const savePaths = useMemo(() => selectedFiles.map(file => file.path), [selectedFiles]);
   const toggleSaveFile = useCallback((path: string) => {
+    const key = changedFiles.find(file => file.path === path)?.saveGroup || path;
     setExcludedFiles(current => {
       const next = new Set(current);
-      if (next.has(path)) next.delete(path); else next.add(path);
+      if (next.has(key)) next.delete(key); else next.add(key);
       return next;
     });
-  }, []);
+  }, [changedFiles]);
 
   useEffect(() => {
     // A reopened project's status may arrive before its default. Wait for a
@@ -318,6 +319,7 @@ function SidebarCommitPanel({
             Save Changes
           </Button>
         </div>
+        {isCommitting && <p role="status" className="text-xs text-theme-secondary">{operationLabel || 'Saving changes…'}</p>}
         {updateWorkflowEnabled && isFeatureBranch && (
           <label className="flex items-center gap-2 text-xs text-theme-secondary">
             <input

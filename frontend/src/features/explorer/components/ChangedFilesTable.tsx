@@ -36,10 +36,12 @@ const ChangedFileRow = memo(function ChangedFileRow({
   index,
   selected,
   onToggleFile,
+  groupStart,
 }: Pick<Props, 'repoPath' | 'onOpenDiff' | 'onDiscardFile' | 'disabled' | 'onToggleFile'> & {
   file: FileStatus;
   index: number;
   selected: boolean;
+  groupStart: boolean;
 }): JSX.Element {
   const config = STATUS_CONFIG[file.status] || STATUS_CONFIG[FILE_STATUS.MODIFIED];
   const relativePath = relativeFilePath(file.path, repoPath);
@@ -53,10 +55,11 @@ const ChangedFileRow = memo(function ChangedFileRow({
   return (
     <TableRow className="group h-12 border-0" aria-rowindex={index + 2}>
       {onToggleFile && <TableCell className="px-2 py-0">
-        <input type="checkbox" checked={selected} onChange={() => onToggleFile(file.path)} disabled={disabled}
-          aria-label={`Include ${relativePath} in Save`} className="h-4 w-4 rounded border-theme-default" />
+        {(!file.saveGroup || groupStart) && <input type="checkbox" checked={selected} onChange={() => onToggleFile(file.path)} disabled={disabled}
+          aria-label={`Include ${file.saveGroup ? `${file.saveGroup} project` : relativePath} in Save`} className="h-4 w-4 rounded border-theme-default" />}
       </TableCell>}
       <TableCell className="min-w-0 p-0">
+        {file.saveGroup && groupStart && <div className="truncate px-2 text-xs text-theme-muted" title={file.saveGroup}>Project: {file.saveGroup}</div>}
         <Button
           variant="ghost"
           disabled={!supportsDiff(file.path)}
@@ -97,7 +100,7 @@ const ChangedFileRow = memo(function ChangedFileRow({
 });
 
 function ChangedFilesTable({
-  files,
+  files: changedFiles,
   repoPath,
   onOpenDiff,
   onDiscardFile,
@@ -106,6 +109,16 @@ function ChangedFilesTable({
   selectedPaths,
   onToggleFile,
 }: Props): JSX.Element {
+  const files = useMemo(() => {
+    const groups = new Map<string, FileStatus[]>();
+    for (const file of changedFiles) {
+      const key = file.saveGroup || file.path;
+      const members = groups.get(key) || [];
+      members.push(file);
+      groups.set(key, members);
+    }
+    return [...groups.values()].flat();
+  }, [changedFiles]);
   const scroll = useRef<HTMLDivElement>(null);
   const virtual = files.length > 50;
   const virtualizer = useVirtualizer({
@@ -181,6 +194,7 @@ function ChangedFilesTable({
                 key={file.path}
                 file={file}
                 index={index}
+                groupStart={index === 0 || files[index - 1].saveGroup !== file.saveGroup}
                 selected={selectedPaths?.includes(file.path) ?? false}
                 onToggleFile={onToggleFile}
                 repoPath={repoPath}

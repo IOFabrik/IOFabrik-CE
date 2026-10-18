@@ -27,6 +27,8 @@ type CommandRunner struct {
 	Timeout      time.Duration
 	credentials  *gitCredentialProfile
 	previewOwner bool
+	ldsdkEnabled *bool
+	acdSave      *acdSaveContext
 	indexFile    string // Operation-local alternate index; never changes process environment.
 }
 
@@ -44,11 +46,19 @@ func (r *CommandRunner) runWithStderr(ctx context.Context, stderr io.Writer, nam
 	return r.runWithWriters(ctx, "", io.Discard, stderr, name, args...)
 }
 
-func (r *CommandRunner) prepare(ctx context.Context, workDir, name string, args []string) *exec.Cmd {
+func (r *CommandRunner) prepare(ctx context.Context, workDir, name string, args []string) (*exec.Cmd, func()) {
+	cleanup := func() {}
+	var gateErr error
+	if name == GitPath() || name == "git" {
+		args, cleanup, gateErr = r.prepareLDSDKGit(workDir, args)
+	}
 	if r.credentials != nil && (name == GitPath() || name == "git") {
 		args = r.credentials.gitArgs(args)
 	}
 	cmd := exec.CommandContext(ctx, name, args...)
+	if gateErr != nil {
+		cmd.Err = gateErr
+	}
 	cmd.Dir = workDir
 	cmd.SysProcAttr = hideWindowAttr()
 	cmd.Env = buildCommandEnv(name)
@@ -69,7 +79,7 @@ func (r *CommandRunner) prepare(ctx context.Context, workDir, name string, args 
 			cmd.Env = setEnvCaseInsensitive(cmd.Env, "LOCALAPPDATA", filepath.Dir(filepath.Dir(state)))
 		}
 	}
-	return cmd
+	return cmd, cleanup
 }
 
 // runWithWriters keeps caller-owned parsing and logging, and bounds waits on
@@ -80,7 +90,8 @@ func (r *CommandRunner) runWithWriters(ctx context.Context, workDir string, stdo
 		return CommandResult{ExitCode: -1, Error: guardErr.Error(), Stderr: guardErr.Error()}
 	}
 	defer release()
-	cmd := r.prepare(ctx, workDir, name, args)
+	cmd, cleanup := r.prepare(ctx, workDir, name, args)
+	defer cleanup()
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
 	cmd.WaitDelay = 2 * time.Second
@@ -117,7 +128,8 @@ func (r *CommandRunner) RunWithContext(ctx context.Context, workDir string, name
 	logger := GetDebugLogger()
 	start := time.Now()
 
-	cmd := r.prepare(ctx, workDir, name, args)
+	cmd, cleanup := r.prepare(ctx, workDir, name, args)
+	defer cleanup()
 
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
@@ -193,7 +205,8 @@ func (r *CommandRunner) RunGitRaw(repoPath string, args ...string) ([]byte, erro
 	ctx, cancel := context.WithTimeout(context.Background(), r.Timeout)
 	defer cancel()
 
-	cmd := r.prepare(ctx, repoPath, GitPath(), args)
+	cmd, cleanup := r.prepare(ctx, repoPath, GitPath(), args)
+	defer cleanup()
 
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
@@ -295,7 +308,8 @@ func (r *CommandRunner) RunWithContextAndStdin(ctx context.Context, workDir stri
 	logger := GetDebugLogger()
 	start := time.Now()
 
-	cmd := r.prepare(ctx, workDir, name, args)
+	cmd, cleanup := r.prepare(ctx, workDir, name, args)
+	defer cleanup()
 
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout

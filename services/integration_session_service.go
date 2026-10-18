@@ -747,6 +747,7 @@ func (s *IntegrationSessionService) persistFailedUpdate(repoPath string, userErr
 // decision. It re-scans authoritatively rather than trusting the caller, then
 // runs git commit --no-edit in the open project so the real merge finishes.
 func (s *IntegrationSessionService) completeUpdate(session *integrationSession) error {
+	runner := s.git.withLDSDKPolicy()
 	repo := session.OpenProjectPath
 
 	entries, err := classifyConflictQueue(s.git, repo)
@@ -764,7 +765,7 @@ func (s *IntegrationSessionService) completeUpdate(session *integrationSession) 
 	}
 	s.emit(*session)
 
-	commit := s.git.RunGit(repo, "commit", "--no-edit")
+	commit := runner.RunGit(repo, "commit", "--no-edit")
 	if !commit.Success {
 		return fmt.Errorf("The update could not finish in this project. Check your project requirements, then try again.")
 	}
@@ -1075,13 +1076,14 @@ func (s *IntegrationSessionService) finish(session *integrationSession) Operatio
 // applyResult picks the primitive that matches how the destination is being
 // used, because no single Git command is correct for all three cases.
 func (s *IntegrationSessionService) applyResult(session integrationSession, owner string) error {
+	runner := s.git.withLDSDKPolicy()
 	switch {
 	case owner == "":
 		// Nothing has the destination checked out, so there are no working
 		// files to disturb. update-ref with an expected old value is a true
 		// compare-and-swap: if anything moved the destination since step 5,
 		// this fails instead of overwriting it.
-		result := s.git.RunGit(session.OpenProjectPath, "update-ref", session.DestinationRef, session.ResultOID, session.DestinationOID)
+		result := runner.RunGit(session.OpenProjectPath, "update-ref", session.DestinationRef, session.ResultOID, session.DestinationOID)
 		if !result.Success {
 			return fmt.Errorf("the shared project changed while we were combining your work. Check your files again, then choose Finish")
 		}
@@ -1092,7 +1094,7 @@ func (s *IntegrationSessionService) applyResult(session integrationSession, owne
 		// fast-forward updates the ref, files, and staged state together. Git
 		// refuses on its own when local work would be replaced, which is
 		// stricter and race-free compared with checking first and then merging.
-		result := s.git.forGitOperation().RunGit(session.OpenProjectPath, "merge", "--ff-only", session.ResultOID)
+		result := runner.forGitOperation().RunGit(session.OpenProjectPath, "merge", "--ff-only", session.ResultOID)
 		if !result.Success {
 			return fmt.Errorf("%s", integrationSessionOutcomeMessages[integrationStateBlocked])
 		}

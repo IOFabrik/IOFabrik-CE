@@ -1,6 +1,6 @@
 {
-  "version": "0.1.0",
-  "commit": "1c7ddf2b019594149eacddee6dd48b84150a6853",
+  "version": "0.2.0",
+  "commit": "cf5296ef905bc24748890ca06995fdfcb8340a33",
   "files": [
     {
       "path": "FtspAdapter.exe",
@@ -30,22 +30,22 @@
     {
       "path": "L5xploderLib.dll",
       "bytes": 65536,
-      "sha256": "8ea62da71da53ab49110f2803565e3880996d7c32cb8d2ce26b81ed2facdb82d"
+      "sha256": "101326e8bd76b78612029bb15fd6e8618aeba039c35a2ac83dfe237a10954f38"
     },
     {
       "path": "L5xploderLib.pdb",
-      "bytes": 30256,
-      "sha256": "582bb8f8461917ef6d536afb6260d1d952ed9b9bebdfcdde3ecf10ab554cb55e"
+      "bytes": 30248,
+      "sha256": "9b31bb0263315b125e110ff9ae5a851daa9f18b5f0484c560514bcfed614564a"
     },
     {
       "path": "LDSDK.Core.dll",
-      "bytes": 23552,
-      "sha256": "6618b7eba110ee58872d6026130b1f5f9378064342acacda2966f5b5b4636a0c"
+      "bytes": 28672,
+      "sha256": "3970bea455c54002ef0c534071976a02e517fd3c2c32ae75c70e1073275272da"
     },
     {
       "path": "LDSDK.Core.pdb",
-      "bytes": 15324,
-      "sha256": "0bdcdc96dd588fb2ab6a664bbf02ac36abd3899231e4bb43f511a90dd752e7c5"
+      "bytes": 16180,
+      "sha256": "d28c0adaddde00079e07640567b9a7c0f2d9fa8ef5871d605a2f0c2300dbb916"
     },
     {
       "path": "LDSDK.Helper.deps.json",
@@ -55,17 +55,17 @@
     {
       "path": "LDSDK.Helper.dll",
       "bytes": 9728,
-      "sha256": "2c1096d5a6e2ce69653d2c2599e5664d7f6931fcf24cceab88cfa6efd4338b31"
+      "sha256": "08bf4db3eb82d828afa7db6b380059cefceac653310181d6ff40bf47e5d5da89"
     },
     {
       "path": "LDSDK.Helper.exe",
       "bytes": 162304,
-      "sha256": "dce9c5af3b52fda5a9efd234a11114190ff9c3ed2df6f7b33c779d6e33dd6dd1"
+      "sha256": "3fe3407ec31e22dc7a37164fed7374587ac5f30e27f42659546a47bcf26b09a7"
     },
     {
       "path": "LDSDK.Helper.pdb",
-      "bytes": 14096,
-      "sha256": "f7918a6590dc80eab3b5805bec4fda65c44b9f85e8ca212e5dcdf752f2c5e901"
+      "bytes": 14088,
+      "sha256": "95545608c315c5f2183717bb8aa719446a8d1c1b715c8f1794996b47ac4d7ef8"
     },
     {
       "path": "LDSDK.Helper.runtimeconfig.json",

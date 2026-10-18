@@ -11,17 +11,21 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
+	"iofabrik/internal/acdpair"
 	"iofabrik/internal/ldsdkprotocol"
 )
 
 const previewSDKCleanupMessage = "A previous SDK operation was interrupted. Restart Windows, then select Generate preview again."
 
 var previewOperationPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+var activeLDSDKOperations atomic.Int64
 
 func validPreviewOperationID(id string) bool { return previewOperationPattern.MatchString(id) }
 
@@ -60,6 +64,9 @@ func NewPreviewGenerationService() *PreviewGenerationService {
 
 func (s *PreviewGenerationService) SetApp(app *application.App) {
 	s.app = app
+	if !s.runner.ldsdkActive() {
+		return
+	}
 	if !filepath.IsAbs(s.stateDir) {
 		return
 	}
@@ -191,6 +198,15 @@ func (s *PreviewGenerationService) reconcileSDK(boot string) error {
 // GeneratePreview is explicit and synchronous: a second request is refused,
 // never queued. The UI supplies a UUID before subscribing to stage events.
 func (s *PreviewGenerationService) GeneratePreview(repoPath, sourcePath, operationID string) OperationResult {
+	if !s.runner.ldsdkActive() {
+		return failedOp("LDSDK features are disabled. A valid application license is required to generate previews.")
+	}
+	return s.generatePreview(repoPath, sourcePath, operationID, false)
+}
+
+func (s *PreviewGenerationService) generatePreview(repoPath, sourcePath, operationID string, coordinated bool) OperationResult {
+	activeLDSDKOperations.Add(1)
+	defer activeLDSDKOperations.Add(-1)
 	s.mu.Lock()
 	if s.closing {
 		s.mu.Unlock()
@@ -248,18 +264,20 @@ func (s *PreviewGenerationService) GeneratePreview(repoPath, sourcePath, operati
 		return fail("Another preview is being generated. Wait for it to finish, then try again.", nil)
 	}
 	defer globalRelease()
+	if !coordinated {
+		coordinatorRelease := sharedRepositoryCoordinator.lockKey(repositoryLockKey(s.runner, root))
+		defer coordinatorRelease()
+	}
 	repoRelease, err := acquirePreviewLock(filepath.Join(s.stateDir, "repo-locks", previewPathKey(common)+".lock"), true)
 	if err != nil {
 		return fail("Another project operation is running. Wait for it to finish, then generate the preview.", nil)
 	}
 	defer repoRelease()
-	coordinatorRelease := sharedRepositoryCoordinator.lockKey(repositoryLockKey(s.runner, root))
-	defer coordinatorRelease()
 	s.emit(operationID, "starting")
 	if err := recoverPreviewPublication(s.stateDir, root); err != nil {
 		return fail("The previous preview could not be restored safely. Check project folder permissions and restart the app before saving changes.", err)
 	}
-	if err := validatePreviewDestination(destination); err != nil {
+	if err := validatePreviewDestination(s.runner, root, destination); err != nil {
 		return fail("The preview folder contains unrelated or incompatible content. Move that folder aside, then select Generate preview again.", err)
 	}
 	before, err := capturePreviewContext(s.runner, root, destination)
@@ -303,7 +321,7 @@ func (s *PreviewGenerationService) GeneratePreview(repoPath, sourcePath, operati
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 	process := s.runHelper(ctx, work, stdout, stderr, helper, "--request", requestPath)
-	data, readErr := previewReadLimited(filepath.Join(work, "result.json"), 65536)
+	data, readErr := previewReadLimited(filepath.Join(work, "result.json"), acdpair.MaxManifestBytes)
 	if readErr != nil {
 		return fail("The SDK did not finish the preview. Check that .NET 10 and Logix Designer SDK are installed, restart Windows, then try again.", fmt.Errorf("helper: %s; %s; result: %v", process.Error, stderr.String(), readErr))
 	}
@@ -325,6 +343,24 @@ func (s *PreviewGenerationService) GeneratePreview(repoPath, sourcePath, operati
 		}
 		return fail(message, fmt.Errorf("helper failure %s; diagnostics: %s; %s", result.FailureCode, diagnostics, stderr.String()))
 	}
+	relativeSource, err := filepath.Rel(root, sourcePath)
+	if err != nil {
+		return fail("The ACD location could not be recorded. Reopen the project and try again.", err)
+	}
+	manifest := acdpair.Manifest{SchemaVersion: acdpair.SchemaVersion,
+		Source:    acdpair.File{Path: filepath.ToSlash(relativeSource), Digest: *result.Source},
+		Generator: acdpair.Generator{HelperVersion: result.HelperVersion, VendorRevision: result.VendorRevision, FormatVersion: result.FormatVersion},
+		Files:     append([]acdpair.File(nil), result.Files...)}
+	for _, file := range manifest.Files {
+		if file.Path == acdpair.OptionsPath {
+			manifest.Generator.ConfigurationSHA256 = file.SHA256
+		}
+	}
+	manifest.Files = append(manifest.Files, acdpair.File{Path: ".gitattributes", Digest: acdpair.HashBytes([]byte(previewAttributes))})
+	sort.Slice(manifest.Files, func(i, j int) bool { return manifest.Files[i].Path < manifest.Files[j].Path })
+	if err := previewWriteJSON(filepath.Join(result.OutputRoot, acdpair.ManifestName), manifest); err != nil {
+		return fail("The preview could not be recorded. Check free disk space and try again.", err)
+	}
 	s.emit(operationID, "publish")
 	if err := s.publishPreview(before, result.OutputRoot, operationID); err != nil {
 		message := "The complete preview could not be published. Check free disk space and folder permissions, then try again."
@@ -342,6 +378,8 @@ func previewFailureMessage(code string) string {
 		return "Another SDK preview is running. Wait for it to finish, then try again."
 	case "sdkCleanupRequired":
 		return previewSDKCleanupMessage
+	case "sourceChanged":
+		return "The copied ACD changed during export. Wait for Studio to finish saving, then generate the preview again."
 	case "copyFailed":
 		return "The ACD could not be copied. Close programs locking the file, check free disk space, and try again."
 	case "exportFailed", "invalidExport":
