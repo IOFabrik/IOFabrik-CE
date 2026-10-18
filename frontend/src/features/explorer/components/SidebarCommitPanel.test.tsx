@@ -43,6 +43,7 @@ vi.mock('./LFSAutoTrackModal', () => ({ default: () => null }));
 vi.mock('../../../widgets/layout', () => ({ RewindConfirmModal: () => null }));
 
 import SidebarCommitPanel from './SidebarCommitPanel';
+import type { FileStatus } from '../../../context';
 
 function renderPanel({
   currentBranch = 'feature/valve',
@@ -50,16 +51,18 @@ function renderPanel({
   onBranchAndCommit = vi.fn().mockResolvedValue(true),
   repoPath = '/repo',
   isFirstSave = false,
+  changedFiles = [{ path: 'logic/valve.L5X', name: 'valve.L5X', status: 'modified' }],
 }: {
   currentBranch?: string;
   onCommit?: (message: string, force?: boolean) => Promise<boolean>;
   onBranchAndCommit?: (branch: string, message: string) => Promise<boolean>;
   repoPath?: string;
   isFirstSave?: boolean;
+  changedFiles?: FileStatus[];
 } = {}) {
   const panel = () => (
     <SidebarCommitPanel
-      changedFiles={[{ path: 'logic/valve.L5X', name: 'valve.L5X', status: 'modified' }]}
+      changedFiles={changedFiles}
       onCommit={onCommit}
       onBranchAndCommit={onBranchAndCommit}
       onRewind={vi.fn().mockResolvedValue(true)}
@@ -101,7 +104,7 @@ describe('SidebarCommitPanel conflict check option', () => {
 
     await enterMessageAndSave();
 
-    expect(onCommit).toHaveBeenCalledWith('Update valve timing');
+    expect(onCommit).toHaveBeenCalledWith('Update valve timing', false, ['logic/valve.L5X']);
     expect(integrationStore.current.startUpdate).not.toHaveBeenCalled();
     expect(integrationStore.current.refresh).toHaveBeenCalledTimes(1);
   });
@@ -170,14 +173,14 @@ describe('SidebarCommitPanel conflict check option', () => {
     expect(screen.queryByRole('checkbox', { name: 'Check for conflicts' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('radio', { name: /Save on Release\/2026/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
-    await waitFor(() => expect(onCommit).toHaveBeenCalledExactlyOnceWith('Update valve timing'));
+    await waitFor(() => expect(onCommit).toHaveBeenCalledExactlyOnceWith('Update valve timing', false, ['logic/valve.L5X']));
     expect(onBranchAndCommit).not.toHaveBeenCalled();
   });
 
   it('saves the initialized branch first without entering a branch creation loop', async () => {
     const { onCommit, onBranchAndCommit } = renderPanel({ currentBranch: 'main', isFirstSave: true });
     await enterMessageAndSave();
-    expect(onCommit).toHaveBeenCalledExactlyOnceWith('Update valve timing');
+    expect(onCommit).toHaveBeenCalledExactlyOnceWith('Update valve timing', false, ['logic/valve.L5X']);
     expect(onBranchAndCommit).not.toHaveBeenCalled();
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
   });
@@ -188,7 +191,7 @@ describe('SidebarCommitPanel conflict check option', () => {
     const { onCommit } = renderPanel({ currentBranch });
     expect(screen.getByRole('checkbox', { name: 'Check for conflicts' })).toBeInTheDocument();
     await enterMessageAndSave();
-    expect(onCommit).toHaveBeenCalledExactlyOnceWith('Update valve timing');
+    expect(onCommit).toHaveBeenCalledExactlyOnceWith('Update valve timing', false, ['logic/valve.L5X']);
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
   });
 
@@ -212,7 +215,7 @@ describe('SidebarCommitPanel conflict check option', () => {
     fireEvent.click(save);
     expect(onCommit).not.toHaveBeenCalled();
     await act(async () => { select('trunk'); });
-    await waitFor(() => expect(onCommit).toHaveBeenCalledExactlyOnceWith('Pending message'));
+    await waitFor(() => expect(onCommit).toHaveBeenCalledExactlyOnceWith('Pending message', false, ['logic/valve.L5X']));
     expect(repoStore.ensureProjectDefaultBranch).toHaveBeenCalledTimes(2);
   });
 
@@ -246,7 +249,7 @@ describe('SidebarCommitPanel conflict check option', () => {
 
     const next = renderPanel({ currentBranch: 'main', repoPath: '/remember-unmounted' });
     await enterMessageAndSave();
-    expect(next.onCommit).toHaveBeenCalledExactlyOnceWith('Update valve timing');
+    expect(next.onCommit).toHaveBeenCalledExactlyOnceWith('Update valve timing', false, ['logic/valve.L5X']);
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
   });
 
@@ -293,7 +296,42 @@ describe('SidebarCommitPanel conflict check option', () => {
     repoStore.projectDefaultBranch = { availability: 'ready', effectiveBranch: 'main' };
     reopened.rerender();
     await enterMessageAndSave();
-    expect(reopened.onCommit).toHaveBeenCalledExactlyOnceWith('Update valve timing');
+    expect(reopened.onCommit).toHaveBeenCalledExactlyOnceWith('Update valve timing', false, ['logic/valve.L5X']);
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
   });
 });
+
+ describe('file selection', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    repoStore.ensureProjectDefaultBranch.mockResolvedValue('main');
+    repoStore.projectDefaultBranch = { availability: 'ready', effectiveBranch: 'main' };
+    integrationStore.current.isBusy = false;
+    integrationStore.current.isSaveBlocked = false;
+  });
+  const files: FileStatus[] = [
+    { path: 'one.txt', name: 'one.txt', status: 'modified' },
+    { path: 'two.txt', name: 'two.txt', status: 'added' },
+  ];
+  it('selects all by default, saves only selected files, and disables an empty save', async () => {
+    const { onCommit } = renderPanel({ changedFiles: files });
+    const one = screen.getByRole('checkbox', { name: 'Include one.txt in Save' });
+    const two = screen.getByRole('checkbox', { name: 'Include two.txt in Save' });
+    expect(one).toBeChecked();
+    expect(two).toBeChecked();
+    fireEvent.click(two);
+    await enterMessageAndSave();
+    expect(onCommit).toHaveBeenCalledWith('Update valve timing', false, ['one.txt']);
+    fireEvent.change(screen.getByPlaceholderText('Describe changes...'), { target: { value: 'Next save' } });
+    fireEvent.click(one);
+    expect(screen.getByRole('button', { name: 'Save Changes' })).toBeDisabled();
+  });
+  it('passes the same selection to Branch and save', async () => {
+    const { onBranchAndCommit, onCommit } = renderPanel({ currentBranch: 'main', repoPath: '/selection-branch', changedFiles: files });
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Include two.txt in Save' }));
+    await enterMessageAndSave();
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+    await waitFor(() => expect(onBranchAndCommit).toHaveBeenCalledWith(expect.any(String), 'Update valve timing', ['one.txt']));
+    expect(onCommit).not.toHaveBeenCalled();
+  });
+ });

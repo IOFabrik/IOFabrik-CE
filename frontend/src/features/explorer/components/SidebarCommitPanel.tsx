@@ -3,7 +3,7 @@
  * Shows commit message input, action buttons, and changed files list.
  * Clicking on changed files opens a diff tab.
  */
-import { memo, useState, useCallback, useEffect, useRef } from 'react';
+import { memo, useState, useCallback, useEffect, useRef, useMemo } from 'react';
 import { type ExplorerTab } from '../../../shared/constants';
 import { useLayout, useRepo } from '../../../context';
 import { Button } from '../../../shared/ui';
@@ -25,8 +25,8 @@ const rememberedSaveChoices = new Map<string, { branch: string; choice: MainBran
 
 interface SidebarCommitPanelProps {
   changedFiles: FileStatus[];
-  onCommit: (message: string, force?: boolean) => Promise<boolean>;
-  onBranchAndCommit: (branchName: string, message: string) => Promise<boolean>;
+  onCommit: (message: string, force?: boolean, paths?: string[]) => Promise<boolean>;
+  onBranchAndCommit: (branchName: string, message: string, paths?: string[]) => Promise<boolean>;
   onRewind: () => Promise<boolean>;
   onDiscardFile: (filePath: string) => Promise<boolean>;
   currentBranch: string;
@@ -73,6 +73,17 @@ function SidebarCommitPanel({
   const [rememberChoiceForSession, setRememberChoiceForSession] = useState(false);
   const [isDiscardingFile, setIsDiscardingFile] = useState(false);
   const [defaultBranchName, setDefaultBranchName] = useState('');
+  const [excludedFiles, setExcludedFiles] = useState<Set<string>>(new Set());
+  useEffect(() => setExcludedFiles(new Set()), [repoPath, currentBranch]);
+  const selectedFiles = useMemo(() => changedFiles.filter(file => !excludedFiles.has(file.path)), [changedFiles, excludedFiles]);
+  const savePaths = useMemo(() => selectedFiles.map(file => file.path), [selectedFiles]);
+  const toggleSaveFile = useCallback((path: string) => {
+    setExcludedFiles(current => {
+      const next = new Set(current);
+      if (next.has(path)) next.delete(path); else next.add(path);
+      return next;
+    });
+  }, []);
 
   useEffect(() => {
     // A reopened project's status may arrive before its default. Wait for a
@@ -97,7 +108,7 @@ function SidebarCommitPanel({
     confirmAndContinue,
   } = useLfsAutoTrackBeforeSave({
     repoPath,
-    changedFiles,
+    changedFiles: selectedFiles,
   });
 
   // Fetch user profile for default branch name
@@ -125,15 +136,15 @@ function SidebarCommitPanel({
     fetchDefaults();
   }, [repoPath, ghAuthStatus?.username]);
 
-  const executeSaveChoice = useCallback(async (choice: MainBranchSaveChoice): Promise<boolean> => {
-    if (!message.trim()) return false;
+  const executeSaveChoice = useCallback(async (choice: MainBranchSaveChoice, additionalPaths: string[] = []): Promise<boolean> => {
+    if (!message.trim() || savePaths.length === 0) return false;
 
+    const paths = [...new Set([...savePaths, ...additionalPaths])];
     if (choice === 'branch-and-save') {
-      return onBranchAndCommit(defaultBranchName, message);
+      return onBranchAndCommit(defaultBranchName, message, paths);
     }
-
-    return onCommit(message);
-  }, [defaultBranchName, message, onBranchAndCommit, onCommit]);
+    return onCommit(message, false, paths);
+  }, [defaultBranchName, message, onBranchAndCommit, onCommit, savePaths]);
 
   const handleSuccessfulFeatureSave = useCallback((shouldCheckForConflicts: boolean): void => {
     setMessage('');
@@ -153,7 +164,7 @@ function SidebarCommitPanel({
   }, [openExplorerMergeModal, refreshUpdate, startUpdate, updateWorkflowEnabled]);
 
   const handleSave = useCallback(async (): Promise<void> => {
-    if (!message.trim() || preparingSave.current) return;
+    if (!message.trim() || savePaths.length === 0 || preparingSave.current) return;
     preparingSave.current = true;
     setIsPreparingSave(true);
     try {
@@ -166,7 +177,7 @@ function SidebarCommitPanel({
         const shouldCheckForConflicts = checkForConflicts;
         setCheckForConflicts(false);
         await runBeforeSave(
-          () => onCommit(message),
+          (additionalPaths) => executeSaveChoice('save-on-main', additionalPaths),
           () => {
             if (isMainBranch) setMessage('');
             else handleSuccessfulFeatureSave(shouldCheckForConflicts);
@@ -179,7 +190,7 @@ function SidebarCommitPanel({
       if (remembered?.branch === selectedDefault) {
         const rememberedChoice = remembered.choice;
         await runBeforeSave(
-          () => executeSaveChoice(rememberedChoice),
+          (additionalPaths) => executeSaveChoice(rememberedChoice, additionalPaths),
           () => setMessage(''),
         );
         return;
@@ -193,7 +204,7 @@ function SidebarCommitPanel({
       preparingSave.current = false;
       setIsPreparingSave(false);
     }
-  }, [checkForConflicts, currentBranch, ensureProjectDefaultBranch, executeSaveChoice, handleSuccessfulFeatureSave, isFirstSave, message, onCommit, repoPath, runBeforeSave]);
+  }, [checkForConflicts, currentBranch, ensureProjectDefaultBranch, executeSaveChoice, handleSuccessfulFeatureSave, isFirstSave, message, onCommit, repoPath, runBeforeSave, savePaths]);
 
   const handleConfirmMainBranchSaveChoice = useCallback(async (): Promise<void> => {
     if (preparingSave.current) return;
@@ -203,7 +214,7 @@ function SidebarCommitPanel({
       const selectedDefault = await ensureProjectDefaultBranch();
       if (!selectedDefault || selectedDefault !== choiceDefaultBranch || activeProject.current !== repoPath) return;
       await runBeforeSave(
-        () => executeSaveChoice(mainBranchChoice),
+        (additionalPaths) => executeSaveChoice(mainBranchChoice, additionalPaths),
         () => {
           if (rememberChoiceForSession && repoPath) {
             rememberedSaveChoices.set(repoPath, { branch: selectedDefault, choice: mainBranchChoice });
@@ -287,7 +298,7 @@ function SidebarCommitPanel({
         <div className="flex gap-2">
           <Button
             onClick={handleSave}
-            disabled={!message.trim() || isDiscardingFile || saveControlsDisabled}
+            disabled={!message.trim() || savePaths.length === 0 || isDiscardingFile || saveControlsDisabled}
             loading={isPreparingSave || isCommitting}
             size="sm"
             variant="default"
@@ -313,11 +324,13 @@ function SidebarCommitPanel({
       {/* Changed files list */}
       <ChangedFilesTable
         files={changedFiles}
+        selectedPaths={savePaths}
+        onToggleFile={toggleSaveFile}
         repoPath={repoPath}
         onOpenDiff={handleOpenDiff}
         onDiscardFile={handleDiscardSingleFile}
         onDiscardAll={() => setShowRewindModal(true)}
-        disabled={isDiscardingFile || isRewinding || saveControlsDisabled}
+        disabled={isDiscardingFile || isRewinding || saveControlsDisabled || showMainBranchChoiceModal || showAutoTrackModal}
       />
 
       {/* Modals */}
@@ -342,7 +355,7 @@ function SidebarCommitPanel({
         rememberChoiceForSession={rememberChoiceForSession}
         onToggleRememberChoice={() => setRememberChoiceForSession((prev) => !prev)}
         isCommitting={isPreparingSave || isCommitting}
-        canConfirm={!!message.trim()}
+        canConfirm={!!message.trim() && savePaths.length > 0}
         onConfirm={handleConfirmMainBranchSaveChoice}
       />
 

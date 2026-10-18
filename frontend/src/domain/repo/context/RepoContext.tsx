@@ -56,11 +56,13 @@ import {
 } from '../services/repo-queries';
 import {
   CommitAll,
+  CommitFiles,
+  RestoreFileAtCommit,
   CheckoutBranch,
   CreateBranchAndCheckout,
+  StashAndSwitchBranch,
   RenameBranch,
   DeleteBranch,
-  StashAndSwitchBranch,
   ResetSoftHead,
   ResetHardHead,
   DiscardAll,
@@ -1255,7 +1257,8 @@ export function RepoProvider({ children }: RepoProviderProps) {
   // ===== Commit & Sync Operations =====
 
   // Save on the active branch after locally validating the project default.
-  const commitChanges = useCallback(async (message: string, _force = false): Promise<boolean> => {
+  const commitChanges = useCallback(async (message: string, _force = false, paths?: string[]): Promise<boolean> => {
+    if (paths?.length === 0) return false;
     if (previewRunningRef.current) return false;
     if (!repoPath) {
       showMessage('error', 'No repository open');
@@ -1286,10 +1289,10 @@ export function RepoProvider({ children }: RepoProviderProps) {
 
         setIsCommitting(true);
         const startTime = Date.now();
-        const filesChanged = repoStatus?.changedFiles?.length ?? 0;
+        const filesChanged = paths?.length ?? repoStatus?.changedFiles?.length ?? 0;
 
         try {
-          const result = await CommitAll(repoPath, message);
+          const result = await (paths ? CommitFiles(repoPath, message, paths) : CommitAll(repoPath, message));
           if (session !== repoRefreshSession.current) return false;
 
           if (!result.success) {
@@ -1722,7 +1725,8 @@ const generateOperationId = useCallback((): string => {
   }, [repoPath, showMessage, refreshAll, refreshBranches]);
 
   // Create new branch, switch to it, and commit changes
-  const branchAndCommit = useCallback(async (branchName: string, message: string): Promise<boolean> => {
+  const branchAndCommit = useCallback(async (branchName: string, message: string, paths?: string[]): Promise<boolean> => {
+    if (paths?.length === 0) return false;
     if (!repoPath) {
       showMessage('error', 'No repository open');
       return false;
@@ -1765,7 +1769,7 @@ const generateOperationId = useCallback((): string => {
         if (session !== repoRefreshSession.current) return false;
         const fromBranch = info.branch || 'unknown';
         const wasOnProtectedBranch = fromBranch === effectiveDefault;
-        const filesChanged = repoStatus?.changedFiles?.length ?? 0;
+        const filesChanged = paths?.length ?? repoStatus?.changedFiles?.length ?? 0;
 
         try {
           const switchResult = await StashAndSwitchBranch(repoPath, branchName.trim(), true);
@@ -1776,7 +1780,7 @@ const generateOperationId = useCallback((): string => {
             return false;
           }
 
-          const commitResult = await CommitAll(repoPath, message.trim());
+          const commitResult = await (paths ? CommitFiles(repoPath, message.trim(), paths) : CommitAll(repoPath, message.trim()));
           if (session !== repoRefreshSession.current) return false;
 
           if (!commitResult.success) {
@@ -2692,6 +2696,28 @@ const generateOperationId = useCallback((): string => {
       return false;
     }
   }, [repoPath, showMessage, refreshAll]);
+
+  const restoreFileAtCommit = useCallback(async (commitHash: string, filePath: string): Promise<boolean> => {
+    if (!repoPath || previewRunningRef.current) return false;
+    const session = repoRefreshSession.current;
+    return await withOperationLock('Restoring file', async () => {
+      try {
+        const result = await RestoreFileAtCommit(repoPath, commitHash, filePath);
+        if (session !== repoRefreshSession.current) return false;
+        if (!result.success) {
+          showMessage('error', result.error || 'The file could not be restored. Refresh the project and try again.');
+          return false;
+        }
+        closeExplorerPreviewsForFile(filePath);
+        showMessage('success', result.message);
+        await refreshStatus();
+        return true;
+      } catch {
+        showMessage('error', 'The file could not be restored. Refresh the project and try again.');
+        return false;
+      }
+    }) ?? false;
+  }, [repoPath, withOperationLock, showMessage, closeExplorerPreviewsForFile, refreshStatus]);
 
   const revertCommit = useCallback(async (commitHash: string): Promise<boolean> => {
     if (previewRunningRef.current) return false;
@@ -3976,6 +4002,7 @@ const generateOperationId = useCallback((): string => {
     abortCherryPick,
     continueCherryPick,
     skipCherryPickCommit,
+    restoreFileAtCommit,
     revertCommit,
     abortRevert,
     continueRevert,
@@ -4065,6 +4092,7 @@ const generateOperationId = useCallback((): string => {
     resolveConflict, applyAllResolutions, abortMerge, completeMerge, refreshMergeState,
     abortCurrentOperation,
     abortCherryPick, continueCherryPick, skipCherryPickCommit,
+    restoreFileAtCommit,
     revertCommit, abortRevert, continueRevert, skipRevertCommit,
     abortBisect, getBisectState,
     abortAM, skipAMPatch,

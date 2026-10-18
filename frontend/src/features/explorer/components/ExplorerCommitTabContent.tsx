@@ -16,6 +16,7 @@ function ExplorerCommitTabContent({ commitHash }: ExplorerCommitTabContentProps)
     repoStatus,
     repoInfo,
     revertCommit,
+    restoreFileAtCommit,
     operationInProgress,
   } = useRepo();
   const [commit, setCommit] = useState<CommitDetail | null>(null);
@@ -129,6 +130,7 @@ function ExplorerCommitTabContent({ commitHash }: ExplorerCommitTabContentProps)
       onSelectFile={handleSelectFile}
       onBackToCommit={handleBackToCommit}
       onRestoreCommit={revertCommit}
+      onRestoreFile={restoreFileAtCommit}
       operationInProgress={operationInProgress}
     />
   );

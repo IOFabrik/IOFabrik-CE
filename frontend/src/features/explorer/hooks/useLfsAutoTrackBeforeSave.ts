@@ -14,7 +14,7 @@ interface UseLfsAutoTrackBeforeSaveResult {
   candidates: LFSAutoTrackCandidate[];
   selectedFilePaths: Set<string>;
   isApplying: boolean;
-  runBeforeSave: (saveAction: () => Promise<boolean>, onSuccess?: () => void) => Promise<void>;
+  runBeforeSave: (saveAction: (additionalPaths?: string[]) => Promise<boolean>, onSuccess?: () => void) => Promise<void>;
   toggleCandidate: (filePath: string) => void;
   toggleSelectAll: () => void;
   cancelModal: () => void;
@@ -22,7 +22,7 @@ interface UseLfsAutoTrackBeforeSaveResult {
 }
 
 interface PendingSave {
-  action: () => Promise<boolean>;
+  action: (additionalPaths?: string[]) => Promise<boolean>;
   onSuccess?: () => void;
 }
 
@@ -57,7 +57,7 @@ export function useLfsAutoTrackBeforeSave({
     };
   }, [repoPath]);
 
-  const runPendingSave = useCallback(async () => {
+  const runPendingSave = useCallback(async (additionalPaths?: string[]) => {
     const pending = pendingSaveRef.current;
     if (!pending) {
       return;
@@ -68,13 +68,13 @@ export function useLfsAutoTrackBeforeSave({
     // RepoContext validates the repository session through completion. A clean
     // status can unmount this panel during that refresh; successful follow-up
     // actions (conflict checks and remembered choices) must still run.
-    const success = await pending.action();
+    const success = await (additionalPaths ? pending.action(additionalPaths) : pending.action());
     if (success) {
       pending.onSuccess?.();
     }
   }, []);
 
-  const runBeforeSave = useCallback(async (saveAction: () => Promise<boolean>, onSuccess?: () => void): Promise<void> => {
+  const runBeforeSave = useCallback(async (saveAction: (additionalPaths?: string[]) => Promise<boolean>, onSuccess?: () => void): Promise<void> => {
     if (preparing.current || pendingSaveRef.current) return;
     preparing.current = true;
     try {
@@ -176,7 +176,7 @@ export function useLfsAutoTrackBeforeSave({
         setModalOpen(false);
         setCandidates([]);
         setSelectedFilePaths(new Set());
-        await runPendingSave();
+        await runPendingSave(uniquePatterns.length > 0 ? ['.gitattributes'] : undefined);
       } finally {
         setIsApplying(false);
       }

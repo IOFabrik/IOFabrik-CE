@@ -67,7 +67,7 @@ describe('Save readiness before automatic file tracking', () => {
     mocks.ensureProjectDefaultBranch.mockResolvedValue('trunk');
     await act(async () => { await Promise.all([result.current.confirmAndContinue(), result.current.confirmAndContinue()]); });
     expect(mocks.TrackPattern).toHaveBeenCalledExactlyOnceWith('/first', '*.acd');
-    expect(save).toHaveBeenCalledTimes(1);
+    expect(save).toHaveBeenCalledExactlyOnceWith(['.gitattributes']);
   });
 
   it('cancels pending tracking and Save when switching projects', async () => {

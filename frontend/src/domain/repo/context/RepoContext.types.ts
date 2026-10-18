@@ -639,7 +639,7 @@ export interface RepoContextValue {
   closeRepo: () => Promise<void>;
   startTracking: (source?: ProjectSetupStartSource) => Promise<boolean>;
   installRequiredPackages: () => Promise<boolean>;
-  commitChanges: (message: string, force?: boolean) => Promise<boolean>;
+  commitChanges: (message: string, force?: boolean, paths?: string[]) => Promise<boolean>;
   syncRepo: () => Promise<boolean>;
   refreshStatus: () => Promise<void>;
   refreshCommits: () => Promise<void>;
@@ -657,7 +657,7 @@ export interface RepoContextValue {
   createBranch: (branchName: string) => Promise<boolean>;
   renameBranch: (oldName: string, newName: string) => Promise<boolean>;
   deleteBranch: (branchName: string) => Promise<boolean>;
-  branchAndCommit: (branchName: string, message: string) => Promise<boolean>;
+  branchAndCommit: (branchName: string, message: string, paths?: string[]) => Promise<boolean>;
 
   // v2: Recovery actions
   undoLastCommit: () => Promise<boolean>;
@@ -711,6 +711,7 @@ export interface RepoContextValue {
   continueCherryPick: () => Promise<boolean>;
   skipCherryPickCommit: () => Promise<boolean>;
   // Revert
+  restoreFileAtCommit: (commitHash: string, filePath: string) => Promise<boolean>;
   revertCommit: (commitHash: string) => Promise<boolean>;
   abortRevert: () => Promise<boolean>;
   continueRevert: () => Promise<boolean>;

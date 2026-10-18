@@ -8,6 +8,8 @@ const {
   DetectRepo,
   Status,
   CommitAll,
+  CommitFiles,
+  RestoreFileAtCommit,
   GetCommitGraph,
   Branches,
   GetMergeState,
@@ -43,6 +45,8 @@ const {
   DetectRepo: vi.fn(),
   Status: vi.fn(),
   CommitAll: vi.fn(),
+  CommitFiles: vi.fn(),
+  RestoreFileAtCommit: vi.fn(),
   GetCommitGraph: vi.fn(),
   Branches: vi.fn(),
   GetMergeState: vi.fn(),
@@ -117,11 +121,13 @@ vi.mock('../services/repo-queries', () => ({
 vi.mock('../services/repo-commands', () => ({
   GeneratePreview,
   CommitAll,
+  CommitFiles,
+  RestoreFileAtCommit,
   CheckoutBranch: vi.fn(),
   CreateBranchAndCheckout: vi.fn(),
+  StashAndSwitchBranch: vi.fn(),
   RenameBranch: vi.fn(),
   DeleteBranch: vi.fn(),
-  StashAndSwitchBranch: vi.fn(),
   ResetSoftHead: vi.fn(),
   ResetHardHead: vi.fn(),
   DiscardAll: vi.fn(),
@@ -287,6 +293,8 @@ describe('RepoContext identity and GitHub authentication', () => {
       hasError: false,
     });
     CommitAll.mockResolvedValue({ success: true, message: 'ok' });
+    CommitFiles.mockResolvedValue({ success: true, message: 'ok' });
+    RestoreFileAtCommit.mockResolvedValue({ success: true, message: 'File restored' });
     GetCommitGraph.mockResolvedValue({ hasError: false, commits: [] });
     Branches.mockResolvedValue({ hasError: false, current: 'main', local: [], remote: [] });
     GetMergeState.mockResolvedValue({ inMerge: false, inRebase: false, hasConflicts: false });
@@ -506,6 +514,33 @@ describe('RepoContext identity and GitHub authentication', () => {
     expect(trackCommitBranchAndSave).toHaveBeenCalledWith(expect.objectContaining({ wasOnProtectedBranch: expected }));
     await act(async () => { expect(await api.commitChanges('Save again')).toBe(true); });
     expect(trackCommitCreated).toHaveBeenCalledWith(expect.objectContaining({ isProtectedBranch: expected }));
+  });
+
+  it.each(['save', 'branch-save'])('passes selected paths to %s without saving everything', async (action) => {
+    EnsureIdentity.mockResolvedValue({ wasAutoSet: false, name: 'Engineer', email: 'engineer@example.com' });
+    let api!: ReturnType<typeof useRepo>;
+    renderHarness(value => { api = value; });
+    await act(async () => { await api.openRepo('/tmp/repo'); });
+    await act(async () => {
+      const saved = action === 'save'
+        ? await api.commitChanges('Selected work', false, ['one.txt'])
+        : await api.branchAndCommit('work', 'Selected work', ['one.txt']);
+      expect(saved).toBe(true);
+    });
+    expect(CommitFiles).toHaveBeenCalledExactlyOnceWith('/tmp/repo', 'Selected work', ['one.txt']);
+    expect(CommitAll).not.toHaveBeenCalled();
+  });
+
+  it('restores a file and refreshes pending changes without saving', async () => {
+    let api!: ReturnType<typeof useRepo>;
+    renderHarness(value => { api = value; });
+    await act(async () => { await api.openRepo('/tmp/repo'); });
+    Status.mockClear();
+    await act(async () => { expect(await api.restoreFileAtCommit('abc123', 'one.txt')).toBe(true); });
+    expect(RestoreFileAtCommit).toHaveBeenCalledWith('/tmp/repo', 'abc123', 'one.txt');
+    expect(Status).toHaveBeenCalled();
+    expect(CommitAll).not.toHaveBeenCalled();
+    expect(CommitFiles).not.toHaveBeenCalled();
   });
 
   it('prompts before saving changes when git identity is missing', async () => {

@@ -47,7 +47,7 @@ function LFSAutoTrackModal({
           <AlertDialogTitle>IOFabrik can remember these file types for Large File Storage</AlertDialogTitle>
           <AlertDialogDescription>
             These files look like large or non-human readable formats. Using Large File Storage (LFS) can improve git performance.
-            Select files which you want to store with LFS.
+            Select files which you want to store with LFS. The updated .gitattributes settings file will also be included in this Save.
           </AlertDialogDescription>
         </AlertDialogHeader>
 
