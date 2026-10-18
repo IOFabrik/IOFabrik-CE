@@ -8,7 +8,7 @@ IOFabrik maps Git operations to plain-English labels. Every engineer must use th
 
 | User Label | Git Operation | Backend Method | Notes |
 |------------|--------------|----------------|-------|
-| **Save Changes** | Save selected whole files with `git commit --only` | `GitService.CommitFiles()` | All changed files selected by default; unselected changes stay pending. Also applies to Branch and save. |
+| **Save Changes** | Save selected whole files using a temporary index | `GitService.CommitFiles()` | All changed files selected by default; unselected changes stay pending. Also applies to Branch and save. |
 | **Restore** (History file row) | `git restore --source=<snapshot> --worktree -- <file>` | `GitService.RestoreFileAtCommit()` | Restore exact historical contents for review before saving; blocked if that file has unsaved changes. Missing historical paths and restoration across renames are out of scope. |
 | **Sync** | `git pull --no-rebase && git push` | `ProgressService.SyncWithProgress()` | Two-way sync with remote |
 | **Share** / **Push** | `git push` | `ProgressService.PushWithProgress()` | One-way upload to remote |

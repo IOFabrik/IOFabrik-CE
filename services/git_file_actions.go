@@ -1,8 +1,12 @@
 package services
 
 import (
+	"context"
+	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"time"
 )
 
 // parseFileChanges reads porcelain v1 -z, where rename destinations precede
@@ -54,33 +58,105 @@ func (g *GitService) CommitFiles(repoPath, message string, paths []string) Opera
 	for _, file := range parseFileChanges(status.Stdout) {
 		changes[file.Path] = file
 	}
-	selected := []string{}
-	newFiles := []string{}
+	selected := map[string]bool{}
+	var additions, removals []string
 	for _, path := range paths {
 		file, ok := changes[path]
 		if !ok {
 			return failedOp("The selected files have changed. Refresh the project and select the files again.")
 		}
-		selected = append(selected, path)
-		if file.Status == "untracked" {
-			newFiles = append(newFiles, path)
+		selected[path] = true
+		info, err := os.Lstat(filepath.Join(repoPath, filepath.FromSlash(path)))
+		if os.IsNotExist(err) || (err == nil && info.IsDir() && file.Status == "deleted") {
+			removals = append(removals, path)
+		} else if err != nil {
+			return failedOp("The selected files could not be read. Refresh the project and try again.")
+		} else {
+			additions = append(additions, path)
 		}
 		if file.OldPath != "" {
-			selected = append(selected, file.OldPath)
+			selected[file.OldPath] = true
+			removals = append(removals, file.OldPath)
 		}
 	}
-	// --only reads selected working-copy contents and preserves unrelated staged
-	// changes. Only untracked files need adding first; staged deletions no
-	// longer match `add`, but are still valid paths for `commit --only`.
-	if len(newFiles) > 0 {
-		args := append([]string{"--literal-pathspecs", "add", "--"}, newFiles...)
-		if !g.runner.RunGit(repoPath, args...).Success {
-			return failedOp("The selected files could not be prepared. Refresh the project and try saving again.")
+	indexResult := g.runner.RunGit(repoPath, "rev-parse", "--path-format=absolute", "--git-path", "index")
+	if !indexResult.Success {
+		return failedOp("The project could not be prepared. Refresh it and try saving again.")
+	}
+	indexPath := strings.TrimSpace(indexResult.Stdout)
+	lockPath := indexPath + ".lock"
+	lock, err := os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return failedOp("Another operation is using this project. Wait for it to finish and try saving again.")
+	}
+	lock.Close()
+	defer os.Remove(lockPath)
+	dir, err := os.MkdirTemp(filepath.Dir(indexPath), "iofabrik-save-")
+	if err != nil {
+		return failedOp("The project could not be prepared. Check available disk space and try again.")
+	}
+	defer os.RemoveAll(dir)
+	save := *g.runner
+	save.indexFile = filepath.Join(dir, "index")
+	base := "HEAD"
+	if !g.runner.RunGit(repoPath, "rev-parse", "--verify", "HEAD").Success {
+		base = "--empty"
+	}
+	if !save.RunGit(repoPath, "read-tree", base).Success {
+		return failedOp("The project could not be prepared. Refresh it and try saving again.")
+	}
+	before := save.RunGit(repoPath, "write-tree")
+	if !before.Success {
+		return failedOp("The project could not be prepared. Refresh it and try saving again.")
+	}
+	// Remove exact entries before adding replacements. Passing a deleted path
+	// to add/commit would also consume a recreated file or a new directory.
+	if len(removals) > 0 && !save.RunGitWithStdin(repoPath, strings.Join(removals, "\x00")+"\x00", "update-index", "--force-remove", "-z", "--stdin").Success {
+		return failedOp("The selected files could not be prepared. Refresh the project and try again.")
+	}
+	if len(additions) > 0 && !save.RunGitWithStdin(repoPath, strings.Join(additions, "\x00")+"\x00", "--literal-pathspecs", "add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul").Success {
+		return failedOp("The selected files could not be prepared. Refresh the project and try again.")
+	}
+	changed := save.RunGit(repoPath, "diff", "--cached", "--name-only", "--no-renames", "-z", strings.TrimSpace(before.Stdout))
+	if !changed.Success {
+		return failedOp("The selected files could not be checked. Refresh the project and try again.")
+	}
+	for _, path := range strings.Split(changed.Stdout, "\x00") {
+		if path != "" && !selected[path] {
+			return failedOp("These files replace other changed paths. Select both the removed files and their replacements before saving.")
 		}
 	}
-	args := append([]string{"--literal-pathspecs", "commit", "--only", "-m", message, "--"}, selected...)
-	if !g.runner.RunGit(repoPath, args...).Success {
+	// Keep the real index locked, and prepare its replacement without touching
+	// unrelated staged contents. Failed commits leave the original index intact.
+	retained := *g.runner
+	retained.indexFile = lockPath
+	original, err := os.ReadFile(indexPath)
+	if os.IsNotExist(err) {
+		original, err = os.ReadFile(save.indexFile)
+	}
+	if err == nil {
+		err = os.WriteFile(lockPath, original, 0600)
+	}
+	if err != nil {
+		return failedOp("The project could not be prepared. Check available disk space and try again.")
+	}
+	if !save.RunGit(repoPath, "commit", "-m", message).Success {
 		return failedOp("The selected files could not be saved. Your changes are still available; check the project and try again.")
+	}
+	entries := save.RunGit(repoPath, "ls-files", "--stage", "-z")
+	var names, updates strings.Builder
+	for path := range selected {
+		names.WriteString(path + "\x00")
+	}
+	for _, entry := range strings.Split(entries.Stdout, "\x00") {
+		_, path, ok := strings.Cut(entry, "\t")
+		if ok && selected[path] {
+			updates.WriteString(entry + "\x00")
+		}
+	}
+	if !entries.Success || !retained.RunGitWithStdin(repoPath, names.String(), "update-index", "--force-remove", "-z", "--stdin").Success ||
+		!retained.RunGitWithStdin(repoPath, updates.String(), "update-index", "-z", "--index-info").Success || replaceFileAtomic(lockPath, indexPath) != nil {
+		return failedOp("The snapshot was saved, but pending changes could not be refreshed. Reopen the project and check its files before saving again.")
 	}
 	return successOp("Selected changes saved successfully")
 }
@@ -111,17 +187,66 @@ func (g *GitService) RestoreFileAtCommit(repoPath, commitHash, path string) Oper
 			return failedOp("Restore requires the same file path in this snapshot and the current project. Choose another file or snapshot.")
 		}
 	}
-	status := g.runner.RunGit(repoPath, "--literal-pathspecs", "status", "--porcelain=v1", "-z", "--untracked-files=all", "--", path)
+	indexResult := g.runner.RunGit(repoPath, "rev-parse", "--path-format=absolute", "--git-path", "index")
+	if !indexResult.Success {
+		return failedOp("This file could not be checked. Refresh the project and try again.")
+	}
+	indexPath := strings.TrimSpace(indexResult.Stdout)
+	original, err := os.ReadFile(indexPath)
+	if err != nil {
+		return failedOp("This file could not be checked. Refresh the project and try again.")
+	}
+	dir, err := os.MkdirTemp(filepath.Dir(indexPath), "iofabrik-restore-")
+	if err != nil {
+		return failedOp("This file could not be checked. Check available disk space and try again.")
+	}
+	defer os.RemoveAll(dir)
+	check := *g.runner
+	check.indexFile = filepath.Join(dir, "index")
+	if os.WriteFile(check.indexFile, original, 0600) != nil ||
+		!check.RunGit(repoPath, "update-index", "--no-assume-unchanged", "--", path).Success ||
+		!check.RunGit(repoPath, "update-index", "--no-skip-worktree", "--", path).Success {
+		return failedOp("This file could not be checked. Refresh the project and try again.")
+	}
+	status := check.RunGit(repoPath, "--literal-pathspecs", "status", "--porcelain=v1", "-z", "--untracked-files=all", "--", path)
 	if !status.Success {
 		return failedOp("This file could not be checked. Refresh the project and try again.")
 	}
 	if status.Stdout != "" {
 		return failedOp("This file has unsaved changes. Save or discard its changes before restoring it.")
 	}
-	if _, err := safeConflictDestination(repoPath, path); err != nil {
+	destination, err := safeConflictDestination(repoPath, path)
+	if err != nil {
 		return failedOp("This file cannot be restored here. Refresh the project and select an existing file.")
 	}
 	g = g.forGitOperation()
+	// Read small blobs to detect historical LFS pointers independently of today's
+	// attributes. Resolve the binary before touching the user's working file.
+	size := g.runner.RunGit(repoPath, "cat-file", "-s", oid+":"+path)
+	blobSize, sizeErr := strconv.ParseInt(strings.TrimSpace(size.Stdout), 10, 64)
+	if !size.Success || sizeErr != nil {
+		return failedOp("This snapshot could not be read. Refresh History and try again.")
+	}
+	if blobSize <= 1024 {
+		blob, err := g.runner.RunGitRaw(repoPath, "cat-file", "blob", oid+":"+path)
+		if err != nil {
+			return failedOp("This snapshot could not be read. Refresh History and try again.")
+		}
+		if isLFSPointer(blob) {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+			defer cancel()
+			resolved := g.runner.RunWithContextAndStdin(ctx, repoPath, string(blob), GitPath(), "lfs", "smudge", "--", path)
+			if !resolved.Success || isLFSPointer([]byte(resolved.Stdout)) {
+				return failedOp("The stored file could not be downloaded. Check Large File Storage and your connection, then try again.")
+			}
+			info, err := os.Lstat(destination)
+			if err != nil || writeResolvedConflictFile(destination, []byte(resolved.Stdout), info.Mode().Perm()) != nil {
+				return failedOp("The file could not be restored. Check that it is available and try again.")
+			}
+			g.publishRepoMutation(repoPath, RepoMutationWorkingTree)
+			return successOp("File restored. Review its changes before saving.")
+		}
+	}
 	result := g.runner.RunGit(repoPath, "--literal-pathspecs", "restore", "--source="+oid, "--worktree", "--", path)
 	if !result.Success {
 		return failedOp("The file could not be restored. Check that it is available and try again.")

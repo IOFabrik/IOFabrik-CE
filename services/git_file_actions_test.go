@@ -276,3 +276,157 @@ func TestRestoreFileAtCommitBlocksUnsavedDirectoryDeletion(t *testing.T) {
 		t.Fatal("missing recovery guidance", result)
 	}
 }
+
+func TestCommitFilesReusedRenameSource(t *testing.T) {
+	repo := createSaveTestRepo(t)
+	defer cleanupTestRepo(t, repo)
+	writeActionFile(t, repo, "old.txt", []byte("original"))
+	actionGit(t, repo, "add", ".")
+	actionGit(t, repo, "commit", "-m", "base")
+	actionGit(t, repo, "mv", "old.txt", "new.txt")
+	writeActionFile(t, repo, "old.txt", []byte("unchecked replacement"))
+	result := NewGitService().CommitFiles(repo, "Rename only", []string{"new.txt"})
+	if !result.Success {
+		t.Fatal(result.Error)
+	}
+	if got := actionGit(t, repo, "ls-tree", "--name-only", "HEAD", "old.txt"); got != "" {
+		t.Fatal("saved unchecked replacement", got)
+	}
+	if got := actionGit(t, repo, "show", "HEAD:new.txt"); got != "original" {
+		t.Fatal(got)
+	}
+	content, _ := os.ReadFile(filepath.Join(repo, "old.txt"))
+	if string(content) != "unchecked replacement" {
+		t.Fatal("lost replacement", string(content))
+	}
+	if got := actionGit(t, repo, "status", "--porcelain"); !strings.Contains(got, "?? old.txt") {
+		t.Fatal(got)
+	}
+}
+
+func TestCommitFilesFileToDirectory(t *testing.T) {
+	for _, selection := range [][]string{{"item", "item/child.txt"}, {"item"}, {"item/child.txt"}} {
+		t.Run(strings.Join(selection, "+"), func(t *testing.T) {
+			repo := createSaveTestRepo(t)
+			defer cleanupTestRepo(t, repo)
+			writeActionFile(t, repo, "item", []byte("original"))
+			writeActionFile(t, repo, "other.txt", []byte("base"))
+			actionGit(t, repo, "add", ".")
+			actionGit(t, repo, "commit", "-m", "base")
+			os.Remove(filepath.Join(repo, "item"))
+			writeActionFile(t, repo, "item/child.txt", []byte("replacement"))
+			writeActionFile(t, repo, "other.txt", []byte("staged"))
+			actionGit(t, repo, "add", "other.txt")
+			head := actionGit(t, repo, "rev-parse", "HEAD")
+			result := NewGitService().CommitFiles(repo, "Replace file", selection)
+			if len(selection) == 1 && selection[0] == "item/child.txt" {
+				if result.Success || !strings.Contains(result.Error, "Select both") {
+					t.Fatal(result)
+				}
+				if got := actionGit(t, repo, "rev-parse", "HEAD"); got != head {
+					t.Fatal("saved unchecked deletion")
+				}
+			} else {
+				if !result.Success {
+					t.Fatal(result.Error)
+				}
+				tree := actionGit(t, repo, "ls-tree", "-r", "--name-only", "HEAD")
+				if strings.Contains(tree, "item\n") {
+					t.Fatal("file not removed", tree)
+				}
+				if strings.Contains(tree, "item/child.txt") != (len(selection) == 2) {
+					t.Fatal("wrong replacement selection", tree)
+				}
+			}
+			if got := actionGit(t, repo, "show", ":other.txt"); got != "staged" {
+				t.Fatal("lost unrelated staged work", got)
+			}
+		})
+	}
+}
+
+func TestCommitFilesFailurePreservesIndex(t *testing.T) {
+	repo := createSaveTestRepo(t)
+	defer cleanupTestRepo(t, repo)
+	writeActionFile(t, repo, "selected.txt", []byte("old"))
+	actionGit(t, repo, "add", ".")
+	actionGit(t, repo, "commit", "-m", "base")
+	writeActionFile(t, repo, "selected.txt", []byte("new"))
+	writeActionFile(t, repo, "other.txt", []byte("staged"))
+	actionGit(t, repo, "add", "other.txt")
+	hooks := filepath.Join(repo, "hooks")
+	os.MkdirAll(hooks, 0755)
+	os.WriteFile(filepath.Join(hooks, "pre-commit"), []byte("#!/bin/sh\nexit 1\n"), 0755)
+	actionGit(t, repo, "config", "core.hooksPath", hooks)
+	before := actionGit(t, repo, "ls-files", "--stage", "-z")
+	if result := NewGitService().CommitFiles(repo, "Rejected", []string{"selected.txt"}); result.Success {
+		t.Fatal("hook bypassed")
+	}
+	if got := actionGit(t, repo, "ls-files", "--stage", "-z"); got != before {
+		t.Fatal("failed save changed index")
+	}
+	if _, err := os.Stat(filepath.Join(repo, ".git", "index.lock")); !os.IsNotExist(err) {
+		t.Fatal("left index locked")
+	}
+}
+
+func TestRestoreFileBlocksHiddenEdits(t *testing.T) {
+	for _, flag := range []string{"--assume-unchanged", "--skip-worktree"} {
+		t.Run(flag, func(t *testing.T) {
+			repo := createSaveTestRepo(t)
+			defer cleanupTestRepo(t, repo)
+			writeActionFile(t, repo, "target.txt", []byte("old"))
+			actionGit(t, repo, "add", ".")
+			actionGit(t, repo, "commit", "-m", "base")
+			revision := strings.TrimSpace(actionGit(t, repo, "rev-parse", "HEAD"))
+			writeActionFile(t, repo, "target.txt", []byte("current"))
+			actionGit(t, repo, "add", ".")
+			actionGit(t, repo, "commit", "-m", "current")
+			actionGit(t, repo, "update-index", flag, "target.txt")
+			writeActionFile(t, repo, "target.txt", []byte("UNSAVED"))
+			before := actionGit(t, repo, "ls-files", "-v")
+			result := NewGitService().RestoreFileAtCommit(repo, revision, "target.txt")
+			if result.Success || !strings.Contains(result.Error, "Save or discard") {
+				t.Fatal(result)
+			}
+			content, _ := os.ReadFile(filepath.Join(repo, "target.txt"))
+			if string(content) != "UNSAVED" {
+				t.Fatal("lost hidden work")
+			}
+			if got := actionGit(t, repo, "ls-files", "-v"); got != before {
+				t.Fatal("changed index flags")
+			}
+		})
+	}
+}
+
+func TestRestoreHistoricalLFSAfterUntracking(t *testing.T) {
+	repo := createSaveTestRepo(t)
+	defer cleanupTestRepo(t, repo)
+	if !NewCommandRunner().RunGit(repo, "lfs", "version").Success {
+		t.Skip("Git LFS unavailable")
+	}
+	actionGit(t, repo, "lfs", "install", "--local")
+	actionGit(t, repo, "lfs", "track", "*.bin")
+	old := []byte{0, 255, 1, 2}
+	writeActionFile(t, repo, "target.bin", old)
+	actionGit(t, repo, "add", ".")
+	actionGit(t, repo, "commit", "-m", "base")
+	revision := strings.TrimSpace(actionGit(t, repo, "rev-parse", "HEAD"))
+	actionGit(t, repo, "lfs", "untrack", "*.bin")
+	writeActionFile(t, repo, "target.bin", []byte("current"))
+	actionGit(t, repo, "add", ".")
+	actionGit(t, repo, "commit", "-m", "current")
+	before := actionGit(t, repo, "ls-files", "--stage", "-z")
+	result := NewGitService().RestoreFileAtCommit(repo, revision, "target.bin")
+	if !result.Success {
+		t.Fatal(result.Error)
+	}
+	content, _ := os.ReadFile(filepath.Join(repo, "target.bin"))
+	if !bytes.Equal(content, old) {
+		t.Fatalf("restored %q instead of binary", content)
+	}
+	if got := actionGit(t, repo, "ls-files", "--stage", "-z"); got != before {
+		t.Fatal("changed index")
+	}
+}
