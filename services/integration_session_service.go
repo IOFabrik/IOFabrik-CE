@@ -398,7 +398,6 @@ func (s *IntegrationSessionService) RecoverSessions() OperationResult {
 
 // integrationTarget is the immutable tuple readiness is scoped to.
 type integrationTarget struct {
-	sourceBranch   string
 	sourceRef      string
 	sourceOID      string
 	targetBranch   string
@@ -588,7 +587,7 @@ func (s *IntegrationSessionService) resolveUpdateTarget(repoPath string) (integr
 		return integrationTarget{}, fmt.Errorf("You are already on the default branch. Use Sync to get its shared changes.")
 	}
 	target := integrationTarget{
-		sourceBranch: strings.TrimPrefix(sourceRef, "refs/heads/"), sourceRef: sourceRef, sourceOID: sourceOID,
+		sourceRef: sourceRef, sourceOID: sourceOID,
 		targetBranch: identity.EffectiveBranch, destinationRef: "refs/heads/" + identity.EffectiveBranch,
 	}
 	// GitHub identity stays known before the first fetch. A local fallback can
@@ -607,22 +606,7 @@ func (s *IntegrationSessionService) newUpdateSession(repoPath string, identity s
 	if err != nil {
 		return integrationSession{}, err
 	}
-	remote, shareRef := "", ""
-	upstreamRemote := strings.TrimSpace(s.git.RunGit(repoPath, "config", "--get", "branch."+target.sourceBranch+".remote").Stdout)
-	pushMode := strings.TrimSpace(s.git.RunGit(repoPath, "config", "--get", "push.default").Stdout)
-	if upstreamRemote == "" && (pushMode == "" || pushMode == "simple" || pushMode == "current") {
-		// Unpublished work can be shared under its own name. An existing upstream
-		// is not a substitute when Git cannot resolve a publication destination.
-		remote = strings.TrimSpace(s.git.RunGit(repoPath, "for-each-ref", "--format=%(push:remotename)", target.sourceRef).Stdout)
-		if remote == "" {
-			remote = target.remoteName
-		}
-		shareRef = target.sourceRef
-	}
-	remote, shareRef = s.resolveDefaultSyncPushTarget(repoPath, target.sourceRef, remote, shareRef)
-	if remote == "." {
-		remote, shareRef = "", ""
-	}
+	remote, shareRef := resolveBranchPushTarget(s.git, repoPath, target.sourceRef, true)
 	now := time.Now().Unix()
 	return integrationSession{
 		SessionID:             sessionID,
@@ -815,7 +799,6 @@ func (s *IntegrationSessionService) resolveTarget(repoPath string) (integrationT
 	}
 
 	return integrationTarget{
-		sourceBranch:   strings.TrimPrefix(sourceRef, "refs/heads/"),
 		sourceRef:      sourceRef,
 		sourceOID:      sourceOID,
 		targetBranch:   targetBranch,

@@ -29,7 +29,7 @@ var (
 type GitService struct {
 	runner  *CommandRunner
 	bus     *RepoEventBus
-	reviews *sync.Map // working-copy path -> mergeReview
+	reviews *sync.Map // working-copy path -> immutable *mergeReview
 }
 
 // NewGitService creates a new GitService instance
@@ -5277,6 +5277,14 @@ type BranchConflictCheckResult struct {
 // Returns:
 //   - BranchConflictCheckResult with conflict information
 func (g *GitService) CheckBranchConflicts(repoPath string, targetBranch string, sourceBranch ...string) BranchConflictCheckResult {
+	// Claim this request before any Git query, including repository detection.
+	// Older work may finish, but cannot replace a newer review for this copy.
+	request := &mergeReview{}
+	key := normalizeRepositoryKey(repoPath)
+	if g.reviews != nil {
+		g.reviews.Store(key, request)
+	}
+
 	// Verify repo exists
 	repoInfo := g.DetectRepo(repoPath)
 	if !repoInfo.IsRepo {
@@ -5348,8 +5356,8 @@ func (g *GitService) CheckBranchConflicts(repoPath string, targetBranch string, 
 	if review.targetOID == "" || review.sourceOID == "" {
 		return BranchConflictCheckResult{Error: "The selected branches are unavailable. Fetch or refresh the project and check the merge again."}
 	}
-	if g.reviews != nil {
-		g.reviews.Store(normalizeRepositoryKey(repoPath), review)
+	if g.reviews != nil && !g.reviews.CompareAndSwap(key, request, &review) {
+		return BranchConflictCheckResult{Error: "A newer merge check replaced this review. Continue with the latest check."}
 	}
 	targetRef, sourceRef = review.targetOID, review.sourceOID
 

@@ -26,6 +26,8 @@ captures the new default. Changed or deleted refs still fail normal validation.
 Sharing uses the saved work branch's publication route, independently of the
 origin default used as the incoming source. An upstream is not used as a
 publication fallback when Git's push settings do not resolve a destination.
+Merge and Update share publication resolution independently of fetch mappings,
+including narrow fetches, renamed tracking refs, and explicit push refspecs.
 Updates without a publication route finish locally and release the session,
 so the next Merge can open destination selection.
 
@@ -38,6 +40,8 @@ upstream configuration or conventional branch names.
 
 Legacy `GitService` merge analysis captures commits and sharing settings in a
 private review scoped to the working copy. File previews use those commits.
+Each analysis claims its review before querying Git; superseded requests cannot
+overwrite a newer analysis even when repository detection or fetching is slow.
 Before checkout, execution rejects moved/deleted refs or changed sharing
 settings and asks for a new check. Completion stays on the selected destination.
 Both legacy entry points use `StartMergeWithOptions` for the same validation.
