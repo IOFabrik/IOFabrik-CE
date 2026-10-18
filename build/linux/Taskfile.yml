@@ -115,6 +115,8 @@ tasks:
       - cp {{.APP_BINARY}} {{.APP_NAME}}
       - cp ../../appicon.png {{.APP_NAME}}.png
       - wails3 generate appimage -binary {{.APP_NAME}} -icon {{.ICON}} -desktopfile {{.DESKTOP_FILE}} -outputdir {{.OUTPUT_DIR}} -builddir {{.ROOT_DIR}}/build/linux/appimage/build
+      # Wails does not embed extra files; distribute both license sidecars with the AppImage.
+      - cp ../../../License.md ../../../License.enterprise.md "{{.OUTPUT_DIR}}/"
     vars:
       APP_NAME: '{{.APP_NAME}}'
       APP_BINARY: '../../../bin/{{.APP_NAME}}'

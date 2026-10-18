@@ -4058,7 +4058,7 @@ export class ParentBranchResult {
     "parentBranch": string;
 
     /**
-     * "upstream", "merge-base", "default", or "none"
+     * "github", "fallback", or "none"
      */
     "source": string;
     "success": boolean;

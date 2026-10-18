@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
   useRepo,
@@ -48,8 +48,7 @@ export function useMergeFlowController({ enabled = true }: UseMergeFlowControlle
     isLoadingMergeReviewFiles,
     selectedConflictFile,
     setSelectedConflictFile,
-    detectedParentBranch,
-    fetchParentBranch,
+    projectDefaultBranch,
     checkConflictsOnly,
     loadMergeReviewFileDiff,
     startMerge,
@@ -69,6 +68,7 @@ export function useMergeFlowController({ enabled = true }: UseMergeFlowControlle
   } = useRepo();
 
   const [targetBranch, setTargetBranch] = useState('');
+  const initializedProject = useRef<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [showSuccess, setShowSuccess] = useState(false);
   const [selectedReviewFiles, setSelectedReviewFiles] = useState<string[]>([]);
@@ -100,13 +100,10 @@ export function useMergeFlowController({ enabled = true }: UseMergeFlowControlle
       return;
     }
 
-    if (repoPath && !detectedParentBranch) {
-      void fetchParentBranch();
-    }
     if (repoPath && !branches) {
       void refreshBranches();
     }
-  }, [enabled, repoPath, detectedParentBranch, fetchParentBranch, branches, refreshBranches]);
+  }, [enabled, repoPath, branches, refreshBranches]);
 
   useEffect(() => {
     if (canSelectMergeFiles) {
@@ -117,7 +114,18 @@ export function useMergeFlowController({ enabled = true }: UseMergeFlowControlle
     setSelectedReviewFiles([]);
   }, [canSelectMergeFiles, mergeReviewFiles]);
 
-  const effectiveTarget = targetBranch || detectedParentBranch?.name || 'main';
+  useEffect(() => {
+    if (!enabled) {
+      initializedProject.current = null;
+      return;
+    }
+    if (!repoPath || !projectDefaultBranch || !branches || initializedProject.current === repoPath) return;
+    initializedProject.current = repoPath;
+    const suggested = projectDefaultBranch.identity === 'known' ? projectDefaultBranch.effectiveBranch : '';
+    setTargetBranch(availableBranches.some((branch) => branch.name === suggested) ? suggested : '');
+  }, [enabled, repoPath, projectDefaultBranch, branches, availableBranches]);
+
+  const effectiveTarget = conflictCheckResult?.targetBranch || targetBranch;
   const effectiveSource = conflictCheckResult?.sourceBranch || currentBranch;
   const branchToCleanUp = mergedSourceBranch || effectiveSource;
   const canDeleteMergedBranch = branchToCleanUp !== 'current' && branchToCleanUp !== 'main' && branchToCleanUp !== 'master';
@@ -204,11 +212,15 @@ export function useMergeFlowController({ enabled = true }: UseMergeFlowControlle
 
   const handleCheck = useCallback(async (): Promise<void> => {
     setError(null);
-    const result = await checkConflictsOnly(targetBranch);
+    if (!effectiveTarget || effectiveTarget === currentBranch) {
+      setError('Choose a different destination branch before checking the merge.');
+      return;
+    }
+    const result = await checkConflictsOnly(effectiveTarget);
     if (result && !result.success) {
       setError(result.error || 'Failed to check for conflicts');
     }
-  }, [targetBranch, checkConflictsOnly]);
+  }, [effectiveTarget, currentBranch, checkConflictsOnly]);
 
   const handleStartMerge = useCallback(async (): Promise<void> => {
     setError(null);
@@ -233,7 +245,11 @@ export function useMergeFlowController({ enabled = true }: UseMergeFlowControlle
         selectedFiles: [],
       };
 
-    const result = await startMerge(targetBranch, '', mergeOptions);
+    if (!effectiveTarget || effectiveTarget === effectiveSource) {
+      setError('Choose a different destination branch before starting the merge.');
+      return;
+    }
+    const result = await startMerge(effectiveTarget, effectiveSource, mergeOptions);
 
     if (!result) {
       setError('Failed to start merge');
@@ -245,7 +261,7 @@ export function useMergeFlowController({ enabled = true }: UseMergeFlowControlle
       setShowSuccess(true);
     }
   }, [
-    targetBranch,
+    effectiveTarget,
     conflictCheckResult,
     canSelectMergeFiles,
     mergeReviewFiles.length,
@@ -319,6 +335,7 @@ export function useMergeFlowController({ enabled = true }: UseMergeFlowControlle
     clearConflicts();
     resetControllerState();
     setTargetBranch('');
+    initializedProject.current = null;
   }, [clearConflicts, resetControllerState]);
 
   const handleDeleteMergedBranch = useCallback(async (): Promise<boolean> => {
@@ -347,14 +364,15 @@ export function useMergeFlowController({ enabled = true }: UseMergeFlowControlle
   ]);
 
   const handleTargetBranchChange = useCallback((nextTargetBranch: string): void => {
-    if (!nextTargetBranch || nextTargetBranch === targetBranch) {
+    if (isCheckingConflicts || !nextTargetBranch || nextTargetBranch === targetBranch) {
       return;
     }
 
+    initializedProject.current = repoPath;
     clearConflicts();
     resetControllerState();
     setTargetBranch(nextTargetBranch);
-  }, [clearConflicts, resetControllerState, targetBranch]);
+  }, [isCheckingConflicts, repoPath, clearConflicts, resetControllerState, targetBranch]);
 
   const showBranchBanner = !!conflictCheckResult?.success;
 
