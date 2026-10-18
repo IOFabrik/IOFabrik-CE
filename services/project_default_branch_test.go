@@ -470,7 +470,8 @@ func TestProjectDefaultBranchMetadataAuthority(t *testing.T) {
 		{"null_name", `{"nameWithOwner":"factory/project","defaultBranchRef":{"name":null}}`, false},
 		{"invalid_name", `{"nameWithOwner":"factory/project","defaultBranchRef":{"name":"bad..branch"}}`, false},
 		{"missing_repository", `{"defaultBranchRef":null}`, false},
-		{"wrong_repository", `{"nameWithOwner":"factory/other","defaultBranchRef":null}`, false},
+		{"redirected_null", `{"nameWithOwner":"new-owner/renamed","defaultBranchRef":null}`, true},
+		{"invalid_repository", `{"nameWithOwner":"factory/other/extra","defaultBranchRef":null}`, false},
 		{"wrong_type", `{"nameWithOwner":"factory/project","defaultBranchRef":[]}`, false},
 		{"not_an_object", `null`, false},
 	} {
@@ -497,6 +498,43 @@ func TestProjectDefaultBranchMetadataAuthority(t *testing.T) {
 			}
 			if restarted := NewRepositorySettingsService().GetProjectDefaultBranch(repo); restarted.EffectiveBranch != expected {
 				t.Fatalf("restart lost result: %+v", restarted)
+			}
+		})
+	}
+}
+
+func TestProjectDefaultBranchRepositoryRedirect(t *testing.T) {
+	for _, canonical := range []string{"factory/renamed", "new-owner/project"} {
+		t.Run(canonical, func(t *testing.T) {
+			repo := defaultBranchTestRepo(t, "Fallback")
+			runGitCmd(t, repo, "remote", "add", "origin", "https://github.com/factory/project.git")
+			runGitCmd(t, repo, "remote", "add", "upstream", "https://github.com/other/decoy.git")
+			svc := NewRepositorySettingsService()
+			if saved := svc.SetProjectDefaultBranch(repo, "Fallback", testProjectDefaultOrigin(repo)); !saved.Success {
+				t.Fatal(saved.Error)
+			}
+			installFakeGh(t, fmt.Sprintf(`#!/bin/sh
+if [ "$1" = "--version" ]; then exit 0; fi
+if [ "$1" != "repo" ] || [ "$2" != "view" ] || [ "$3" != "factory/project" ] || [ "$4" != "--json" ] || [ "$5" != "nameWithOwner,defaultBranchRef" ]; then exit 1; fi
+printf '%%s\n' '{"nameWithOwner":"%s","defaultBranchRef":{"name":"Unfetched/Default"}}'
+`, canonical))
+			got := svc.RefreshProjectDefaultBranch(repo)
+			if got.LookupStatus != "github" || got.Identity != ProjectDefaultKnown || got.Source != ProjectDefaultSourceGitHub || got.EffectiveBranch != "Unfetched/Default" || got.HasLocalRef || got.FallbackBranch != "Fallback" {
+				t.Fatalf("redirect rejected or fallback overrode GitHub: %+v", got)
+			}
+			// Cache remains bound to the actual origin, not the returned alias.
+			if stored := svc.ReadRepoPersonalConfig(repo).DefaultBranch; stored.AutomaticOrigin != "factory/project" {
+				t.Fatalf("cache bound to canonical name instead of origin: %+v", stored)
+			}
+			installFakeGh(t, "#!/bin/sh\nexit 1\n")
+			got = NewRepositorySettingsService().RefreshProjectDefaultBranch(repo)
+			if got.EffectiveBranch != "Unfetched/Default" || got.LookupStatus != "unavailable" {
+				t.Fatalf("redirected cache lost offline: %+v", got)
+			}
+			runGitCmd(t, repo, "remote", "set-url", "origin", "https://github.com/unrelated/project.git")
+			got = svc.GetProjectDefaultBranch(repo)
+			if got.Identity != ProjectDefaultUnknown || got.FallbackBranch != "" {
+				t.Fatalf("redirected cache leaked to a different origin: %+v", got)
 			}
 		})
 	}
