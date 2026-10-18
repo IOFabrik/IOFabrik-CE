@@ -56,6 +56,15 @@ export function ClearCredentialCache(repoPath: string): $CancellablePromise<$mod
 }
 
 /**
+ * ClearProjectDefaultFallback removes the preference without requiring a replacement.
+ */
+export function ClearProjectDefaultFallback(repoPath: string, expectedOrigin: string): $CancellablePromise<$models.OperationResult> {
+    return $Call.ByID(3872408576, repoPath, expectedOrigin).then(($result: any) => {
+        return $$createType0($result);
+    });
+}
+
+/**
  * DeleteSettings removes settings for a repository
  */
 export function DeleteSettings(repoPath: string): $CancellablePromise<$models.OperationResult> {
@@ -224,7 +233,7 @@ export function RecreateRemote(repoPath: string, remoteName: string, url: string
 
 /**
  * RefreshProjectDefaultBranch explicitly discovers origin's GitHub default and
- * retains the last successful result for offline use. Manual choices survive it.
+ * retains successful identity for offline use. Fallbacks remain subordinate.
  */
 export function RefreshProjectDefaultBranch(repoPath: string): $CancellablePromise<$models.ProjectDefaultBranchResult> {
     return $Call.ByID(1621847776, repoPath).then(($result: any) => {
@@ -312,11 +321,11 @@ export function SetGitConfig(repoPath: string, key: string, value: string): $Can
 }
 
 /**
- * SetProjectDefaultBranch stores an exact manual selection after the UI's
- * confirmation. It changes neither the checkout nor GitHub's default.
+ * SetProjectDefaultBranch stores an exact fallback after one UI confirmation.
+ * A known GitHub default cannot be overridden. No checkout or remote is changed.
  */
-export function SetProjectDefaultBranch(repoPath: string, branch: string): $CancellablePromise<$models.OperationResult> {
-    return $Call.ByID(4059472151, repoPath, branch).then(($result: any) => {
+export function SetProjectDefaultBranch(repoPath: string, branch: string, expectedOrigin: string): $CancellablePromise<$models.OperationResult> {
+    return $Call.ByID(4059472151, repoPath, branch, expectedOrigin).then(($result: any) => {
         return $$createType0($result);
     });
 }
@@ -398,16 +407,6 @@ export function UpdateLFSSettings(repoPath: string, lfsSettings: $models.LFSSett
  */
 export function UpdateMaintenanceSettings(repoPath: string, maintenanceSettings: $models.MaintenanceSettings): $CancellablePromise<$models.OperationResult> {
     return $Call.ByID(1946380472, repoPath, maintenanceSettings).then(($result: any) => {
-        return $$createType0($result);
-    });
-}
-
-/**
- * UseGitHubDefault switches modes only when discovery or the stored automatic
- * result is usable. Failure leaves the manual preference untouched.
- */
-export function UseGitHubDefault(repoPath: string): $CancellablePromise<$models.OperationResult> {
-    return $Call.ByID(417987002, repoPath).then(($result: any) => {
         return $$createType0($result);
     });
 }

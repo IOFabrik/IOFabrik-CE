@@ -111,54 +111,59 @@ The legacy shared files remain available for older clients.
 
 ## Project Default Branch
 
-Repository Settings always shows the effective default and its Automatic or Manual
-selection mode. **Choose default branch** opens the shared chooser. A manual
-selection is saved only after the separate confirmation:
-
-> Changing the default branch is a dangerous action. Are you sure you want to continue?
-
-The preference changes IOFabrik's project default; it does not switch the active
-branch or change GitHub's default. **Use GitHub default** restores automatic mode
-only when a usable automatic result is available. Cancellation and failed writes
-retain the previous preference.
-
-`services/project_default_branch.go` extends this service with:
+Repository Settings shows the effective identity and its source: GitHub, local
+fallback, or unknown. GitHub's default (including cached identity) is authoritative
+and cannot be overridden. **Choose fallback** is available only without a known
+GitHub default. **Use as fallback** confirms the preference in a single dialog;
+it changes neither the checkout nor GitHub. **Clear fallback** removes the
+preference without requiring a replacement. Cancelled and failed writes retain
+the previous setting. An unavailable fallback keeps its exact name in Settings.
 
 | Method | Behavior |
 | --- | --- |
-| `GetProjectDefaultBranch` | Validate the stored selection using local branch/ref availability; no network request. |
-| `RefreshProjectDefaultBranch` | Discover the GitHub default for the repository explicitly identified by `origin`, then persist the successful result. |
-| `SetProjectDefaultBranch` | Store an exact manual branch choice after UI confirmation. |
-| `UseGitHubDefault` | Refresh discovery and restore automatic mode if the automatic result is usable. |
+| `GetProjectDefaultBranch` | Resolve identity locally, reconcile origin and migrate old preferences; no network request. |
+| `RefreshProjectDefaultBranch` | Query the GitHub repository explicitly identified by `origin`; persist valid metadata. |
+| `SetProjectDefaultBranch` | Store an exact fallback when no authoritative GitHub identity is known. |
+| `ClearProjectDefaultFallback` | Remove the fallback, preserving automatic identity and unrelated settings. |
 
-`ProjectDefaultBranchResult` exposes `effectiveBranch`, `mode`, `availability`,
-`originRepository`, lookup diagnostics, and available chooser branches. Consumers
-check `availability` (`ready` or `needs-selection`) independently of lookup status.
-A stored branch can remain ready offline if its local branch or origin-tracking
-ref exists. No conventional branch names or other remotes determine identity.
-Branch names preserve case. Every discovery outcome revalidates the current
-origin and local refs before returning readiness, including failed lookups and
-missing metadata. A connection or branch change during discovery cannot retain
-the previous identity as ready.
+`ProjectDefaultBranchResult.identity` is `known` or `unknown`; `source` is
+`github`, `fallback`, or `none`. Identity is independent of `hasLocalRef` and
+lookup diagnostics. A GitHub default with no fetched commits remains identified.
+Each operation must validate the refs and commits it needs. `fallbackBranch` and
+`fallbackStatus` describe the saved preference independently of the active source.
+The deprecated `mode` and `availability` fields remain only for existing Save
+callers until #108 removes their chooser/readiness dependency; they do not promise
+that every operation is executable and must not be adopted by other workflows.
 
-The personal `DefaultBranch` preference in `.iofabrik/local.json` contains the
-manual override, the last successful automatic branch and origin identity, and
-the explicitly initialized local branch. Writes replace the file atomically and
-preserve unrelated personal settings. Changed origins cannot reuse an automatic
-result from another origin. Manual overrides survive restart and discovery, but
-a deleted selection requires another choice. Imported local/non-GitHub projects
-require a selection; app-created local projects record their initial branch,
-which is usable before the first Save.
+Discovery runs on project open and explicit refresh, using
+`gh repo view <origin-repository> --json nameWithOwner,defaultBranchRef`.
+Tool/authentication/network failures and malformed, missing, mismatched, or invalid
+metadata retain the last successful same-origin identity. A valid response with
+an explicit `defaultBranchRef: null` clears automatic identity, exposing the
+fallback or unknown state. Branch names preserve case; neither conventional names
+nor other remotes determine the default.
 
-The existing `RepoContext` owns the shared state and chooser. Discovery runs on
-project open and explicit refresh. Normal data refresh and action readiness use
-local validation. `ensureProjectDefaultBranch()` resolves a usable branch or
-opens the same chooser, returning the confirmed branch or `null` on cancellation.
-Project sessions reject stale responses and cancel an old project's pending
-chooser when switching projects.
+Personal settings in `.iofabrik/local.json` bind the automatic cache and fallback
+to origin identity. Equivalent GitHub SSH/HTTPS URLs share an identity. A different
+origin invalidates both preferences, including during discovery; switching back
+does not restore them. Non-GitHub origins use a digest so remote credentials are
+not persisted. Legacy manual selections migrate to subordinate fallbacks, bound
+to the stored automatic origin where available (otherwise the current origin).
+Legacy initialization records are bound to no origin. Writes replace the file
+atomically and preserve unrelated personal settings.
 
-The other workflow slices of issue #103 migrate Save, Merge/Update, Sync, branch
-safeguards, Change Requests, and History to this contract separately.
+App-created repositories record their initialized branch as a fallback before the
+first Save. Imported repositories receive no inferred default, but the current
+unborn branch is available for explicit selection. A disappeared fallback remains
+configured and unavailable; it supplies no effective identity.
+
+The existing `RepoContext` owns Settings state. Project sessions reject late
+responses and cancel a prior project's dialog. Selection and clearing carry the
+observed origin identity; a delayed confirmation cannot change a new origin's
+preference. The old Save chooser remains
+compatibility for #108 only. The remaining #103 slices implement operation-specific
+Save, Update/Merge, Sync, safeguards, Change Request, and History behavior;
+this identity contract alone does not complete those workflows.
 
 ## Diagnostics
 
