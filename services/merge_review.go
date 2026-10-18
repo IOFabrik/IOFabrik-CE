@@ -58,6 +58,6 @@ func (g *GitService) mergePublicationRoute(repoPath, branch string) string {
 
 func (g *GitService) hasMergePublicationTarget(repoPath string) bool {
 	branch := g.DetectRepo(repoPath).Branch
-	upstream := g.runner.RunGit(repoPath, "config", "--get", "branch."+branch+".remote")
-	return upstream.Success && trimOutput(upstream.Stdout) != "" && trimOutput(upstream.Stdout) != "."
+	target := g.runner.RunGit(repoPath, "for-each-ref", "--format=%(push)", "refs/heads/"+branch)
+	return target.Success && strings.HasPrefix(trimOutput(target.Stdout), "refs/remotes/")
 }

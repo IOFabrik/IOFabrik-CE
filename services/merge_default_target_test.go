@@ -364,3 +364,38 @@ func TestUnpublishedUpdateHonorsExplicitPushRemote(t *testing.T) {
 		t.Fatal("published to the Update source instead of the selected remote")
 	}
 }
+
+func TestMergePublishesThroughPushRemoteWithoutAnUpstream(t *testing.T) {
+	for _, squash := range []bool{false, true} {
+		t.Run(fmt.Sprint(squash), func(t *testing.T) {
+			repo := defaultBranchTestRepo(t, "destination", "work")
+			runGitCmd(t, repo, "checkout", "work")
+			commitFileAt(t, repo, "work.txt", "work\n", "work")
+			origin := filepath.Join(t.TempDir(), "origin.git")
+			fork := filepath.Join(t.TempDir(), "fork.git")
+			runGitCmd(t, repo, "init", "--bare", origin)
+			runGitCmd(t, repo, "init", "--bare", fork)
+			runGitCmd(t, repo, "remote", "add", "origin", origin)
+			runGitCmd(t, repo, "remote", "add", "fork", fork)
+			runGitCmd(t, repo, "config", "branch.destination.pushRemote", "fork")
+			runGitCmd(t, repo, "config", "push.default", "current")
+			git := NewGitService()
+			if checked := git.CheckBranchConflicts(repo, "destination"); !checked.Success {
+				t.Fatal(checked.Error)
+			}
+			if started := git.StartMergeWithOptions(repo, "destination", "work", MergeOptions{Squash: squash}); !started.Success {
+				t.Fatal(started.Error)
+			}
+			if completed := git.CompleteMerge(repo, "merge reviewed work"); !completed.Success {
+				t.Fatal(completed.Error)
+			}
+			published, err := runGitAllowFail(t, fork, "rev-parse", "--verify", "refs/heads/destination")
+			if err != nil || strings.TrimSpace(published) != revParse(t, repo, "HEAD") {
+				t.Fatal("merge skipped the explicit publication route because no upstream was set")
+			}
+			if _, err := runGitAllowFail(t, origin, "show-ref", "--verify", "refs/heads/destination"); err == nil {
+				t.Fatal("merge published to the incoming remote instead")
+			}
+		})
+	}
+}
