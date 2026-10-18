@@ -78,8 +78,8 @@ export function GetRecentFolders(): $CancellablePromise<string[]> {
 }
 
 /**
- * GetUserProfile returns the git user config (global or for a specific repo)
- * Uses concurrent goroutines to fetch name and email in parallel
+ * GetUserProfile reads the effective author identity, including system and
+ * conditional configuration. With no project, it reads only the global profile.
  */
 export function GetUserProfile(repoPath: string): $CancellablePromise<$models.UserProfile> {
     return $Call.ByID(2278375975, repoPath).then(($result: any) => {

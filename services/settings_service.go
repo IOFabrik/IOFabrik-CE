@@ -36,6 +36,8 @@ func (s *SettingsService) SetApp(app *application.App) {
 
 // AppSettings contains application preferences
 type AppSettings struct {
+	OnboardingStatus     string   `json:"onboardingStatus"` // empty (first launch), active, paused
+	OnboardingTipsSeen   []string `json:"onboardingTipsSeen"`
 	Theme                string   `json:"theme"`                // "dark", "light", "system"
 	LastRepoPath         string   `json:"lastRepoPath"`         // Last opened repository path
 	RecentFolders        []string `json:"recentFolders"`        // Recently opened folders (max 10)
@@ -182,74 +184,31 @@ func (s *SettingsService) ClearRecentFolders() error {
 	return s.SaveAppSettings(settings)
 }
 
-// GetUserProfile returns the git user config (global or for a specific repo)
-// Uses concurrent goroutines to fetch name and email in parallel
+// GetUserProfile reads the effective author identity, including system and
+// conditional configuration. With no project, it reads only the global profile.
 func (s *SettingsService) GetUserProfile(repoPath string) UserProfile {
+	workDir := repoPath
+	if workDir == "" {
+		workDir = "."
+	}
+	read := func(key string) string {
+		args := []string{"config"}
+		if repoPath == "" {
+			args = append(args, "--global")
+		}
+		args = append(args, "--get", key)
+		result := s.runner.RunGit(workDir, args...)
+		if result.Success {
+			return strings.TrimSpace(result.Stdout)
+		}
+		return ""
+	}
 	profile := UserProfile{}
-
-	// No repository path means "global profile" (used by Settings > Git Identity).
-	// Avoid plain `git config user.name` here because it can behave like a local
-	// lookup and fail outside a repository on Windows packaged builds.
-	if repoPath == "" {
-		var wg sync.WaitGroup
-		var nameResult, emailResult CommandResult
-
-		wg.Add(2)
-		go func() {
-			defer wg.Done()
-			nameResult = s.runner.RunGit(".", "config", "--global", "user.name")
-		}()
-		go func() {
-			defer wg.Done()
-			emailResult = s.runner.RunGit(".", "config", "--global", "user.email")
-		}()
-		wg.Wait()
-
-		if nameResult.Success {
-			profile.Name = strings.TrimSpace(nameResult.Stdout)
-		}
-		if emailResult.Success {
-			profile.Email = strings.TrimSpace(emailResult.Stdout)
-		}
-
-		return profile
-	}
-
-	// Repo profile: prefer local values, then fall back to global.
 	var wg sync.WaitGroup
-	var localName, localEmail, globalName, globalEmail CommandResult
-
-	wg.Add(4)
-	go func() {
-		defer wg.Done()
-		localName = s.runner.RunGit(repoPath, "config", "--local", "user.name")
-	}()
-	go func() {
-		defer wg.Done()
-		localEmail = s.runner.RunGit(repoPath, "config", "--local", "user.email")
-	}()
-	go func() {
-		defer wg.Done()
-		globalName = s.runner.RunGit(repoPath, "config", "--global", "user.name")
-	}()
-	go func() {
-		defer wg.Done()
-		globalEmail = s.runner.RunGit(repoPath, "config", "--global", "user.email")
-	}()
+	wg.Add(2)
+	go func() { defer wg.Done(); profile.Name = read("user.name") }()
+	go func() { defer wg.Done(); profile.Email = read("user.email") }()
 	wg.Wait()
-
-	if localName.Success && strings.TrimSpace(localName.Stdout) != "" {
-		profile.Name = strings.TrimSpace(localName.Stdout)
-	} else if globalName.Success {
-		profile.Name = strings.TrimSpace(globalName.Stdout)
-	}
-
-	if localEmail.Success && strings.TrimSpace(localEmail.Stdout) != "" {
-		profile.Email = strings.TrimSpace(localEmail.Stdout)
-	} else if globalEmail.Success {
-		profile.Email = strings.TrimSpace(globalEmail.Stdout)
-	}
-
 	return profile
 }
 
@@ -277,7 +236,7 @@ func (s *SettingsService) SetUserProfile(repoPath string, profile UserProfile, g
 		if !result.Success {
 			return OperationResult{
 				Success: false,
-				Error:   "Failed to set user name: " + result.Stderr,
+				Error:   "Could not save your name. Check configuration file permissions and try again.",
 			}
 		}
 	}
@@ -290,7 +249,7 @@ func (s *SettingsService) SetUserProfile(repoPath string, profile UserProfile, g
 		if !result.Success {
 			return OperationResult{
 				Success: false,
-				Error:   "Failed to set user email: " + result.Stderr,
+				Error:   "Could not save your email. Check configuration file permissions and try again.",
 			}
 		}
 	}

@@ -9,6 +9,7 @@
  * 2. Add it to VIEW_REGISTRY in ./pages/index.ts
  * 3. Add the view ID to constants/index.ts VIEWS
  */
+import WorkflowTip from '../../features/welcome/components/WorkflowTip';
 import { memo } from 'react';
 import { useLayout } from '../../context';
 import { VIEW_REGISTRY, ExplorerPage } from './view-registry';
@@ -21,6 +22,7 @@ function MainArea(): JSX.Element {
 
   return (
     <main className="flex-1 bg-theme-base flex flex-col min-w-0 min-h-0">
+      <WorkflowTip />
       <PageComponent />
     </main>
   );

@@ -505,7 +505,7 @@ function CloneProjectPage(): JSX.Element {
                       <Button
                         size="sm"
                         variant="secondary"
-                        onClick={installRequiredPackages}
+                        onClick={() => void installRequiredPackages()}
                         loading={isInstallingPackages}
                         disabled={isInstallingPackages}
                       >
