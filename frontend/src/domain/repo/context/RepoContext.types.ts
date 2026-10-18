@@ -611,7 +611,7 @@ export interface RepoContextValue {
   ensureProjectDefaultBranch: (pathOverride?: string) => Promise<string | null>;
   submitProjectDefaultBranch: (branch: string) => Promise<boolean>;
   cancelProjectDefaultBranchSelection: () => void;
-  useGitHubDefaultBranch: () => Promise<boolean>;
+  clearProjectDefaultFallback: () => Promise<boolean>;
 
   // Progress modal state
   progressModal: ProgressModalState;

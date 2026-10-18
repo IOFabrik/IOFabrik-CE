@@ -46,7 +46,7 @@ func createSaveTestRepo(t *testing.T) string {
 	t.Helper()
 	repo := createTestRepo(t)
 	runGitCmd(t, repo, "symbolic-ref", "HEAD", "refs/heads/main")
-	if result := NewRepositorySettingsService().SetProjectDefaultBranch(repo, "main"); !result.Success {
+	if result := NewRepositorySettingsService().SetProjectDefaultBranch(repo, "main", testProjectDefaultOrigin(repo)); !result.Success {
 		t.Fatal(result.Error)
 	}
 	// Keep fixture metadata out of file-count and empty-project assertions.
@@ -538,6 +538,11 @@ func TestStatus_AfterPushWithUpstream_NoPendingSnapshots(t *testing.T) {
 
 	remotePath := createBareRemoteAndLink(t, repoPath)
 	defer os.RemoveAll(remotePath)
+	// Adding origin invalidates the local-only fallback. These Save fixtures
+	// explicitly choose it again for the new origin until #108 removes the gate.
+	if selected := NewRepositorySettingsService().SetProjectDefaultBranch(repoPath, "main", testProjectDefaultOrigin(repoPath)); !selected.Success {
+		t.Fatal(selected.Error)
+	}
 
 	testFile := filepath.Join(repoPath, "test.txt")
 	if err := os.WriteFile(testFile, []byte("hello world"), 0644); err != nil {
@@ -578,6 +583,11 @@ func TestStatus_PublishedBranchWithRestrictedRefspec(t *testing.T) {
 
 	remotePath := createBareRemoteAndLink(t, repoPath)
 	defer os.RemoveAll(remotePath)
+	// Adding origin invalidates the local-only fallback. These Save fixtures
+	// explicitly choose it again for the new origin until #108 removes the gate.
+	if selected := NewRepositorySettingsService().SetProjectDefaultBranch(repoPath, "main", testProjectDefaultOrigin(repoPath)); !selected.Success {
+		t.Fatal(selected.Error)
+	}
 
 	svc := NewGitService()
 
@@ -3665,6 +3675,11 @@ func TestStartMergeWithOptions_PreflightDivergedTargetFailsAndRestoresBranch(t *
 
 	remotePath := createBareRemoteAndLink(t, repoPath)
 	defer os.RemoveAll(remotePath)
+	// Adding origin invalidates the local-only fallback. These Save fixtures
+	// explicitly choose it again for the new origin until #108 removes the gate.
+	if selected := NewRepositorySettingsService().SetProjectDefaultBranch(repoPath, "main", testProjectDefaultOrigin(repoPath)); !selected.Success {
+		t.Fatal(selected.Error)
+	}
 	runGitCmd(t, repoPath, "push", "-u", "origin", "main")
 
 	runGitCmd(t, repoPath, "checkout", "-b", "feature/diverged")
@@ -3846,6 +3861,11 @@ func TestStartMergeWithOptions_SelectiveFalse_BackwardCompatible(t *testing.T) {
 
 	remotePath := createBareRemoteAndLink(t, repoPath)
 	defer os.RemoveAll(remotePath)
+	// Adding origin invalidates the local-only fallback. These Save fixtures
+	// explicitly choose it again for the new origin until #108 removes the gate.
+	if selected := NewRepositorySettingsService().SetProjectDefaultBranch(repoPath, "main", testProjectDefaultOrigin(repoPath)); !selected.Success {
+		t.Fatal(selected.Error)
+	}
 	runGitCmd(t, repoPath, "push", "-u", "origin", "main")
 
 	runGitCmd(t, repoPath, "checkout", "-b", "feature/backward")
@@ -3876,6 +3896,11 @@ func TestStartMergeWithOptions_Selective_CleanMergeKeepsOnlySelectedFiles(t *tes
 
 	remotePath := createBareRemoteAndLink(t, repoPath)
 	defer os.RemoveAll(remotePath)
+	// Adding origin invalidates the local-only fallback. These Save fixtures
+	// explicitly choose it again for the new origin until #108 removes the gate.
+	if selected := NewRepositorySettingsService().SetProjectDefaultBranch(repoPath, "main", testProjectDefaultOrigin(repoPath)); !selected.Success {
+		t.Fatal(selected.Error)
+	}
 	runGitCmd(t, repoPath, "push", "-u", "origin", "main")
 
 	runGitCmd(t, repoPath, "checkout", "-b", "feature/selective-clean")
@@ -3919,6 +3944,11 @@ func TestStartMergeWithOptions_Selective_ConflictMergeKeepsOnlySelectedConflicts
 
 	remotePath := createBareRemoteAndLink(t, repoPath)
 	defer os.RemoveAll(remotePath)
+	// Adding origin invalidates the local-only fallback. These Save fixtures
+	// explicitly choose it again for the new origin until #108 removes the gate.
+	if selected := NewRepositorySettingsService().SetProjectDefaultBranch(repoPath, "main", testProjectDefaultOrigin(repoPath)); !selected.Success {
+		t.Fatal(selected.Error)
+	}
 	runGitCmd(t, repoPath, "push", "-u", "origin", "main")
 
 	runGitCmd(t, repoPath, "checkout", "-b", "feature/selective-conflict")

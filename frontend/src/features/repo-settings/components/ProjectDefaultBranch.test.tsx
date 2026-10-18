@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createContext, useContext, useRef } from 'react';
 import {
   ProjectDefaultBranchAvailability, ProjectDefaultBranchMode, ProjectDefaultBranchResult,
+  ProjectDefaultBranchIdentity, ProjectDefaultBranchSource, ProjectDefaultFallbackStatus,
 } from '../../../../bindings/iofabrik/services/models';
 import { useProjectDefaultBranch } from '../../../domain/repo/hooks/useProjectDefaultBranch';
 import ProjectDefaultBranchCard from './ProjectDefaultBranchCard';
@@ -10,19 +11,24 @@ import ProjectDefaultBranchModal from '../../../widgets/layout/ProjectDefaultBra
 
 const bindings = vi.hoisted(() => ({
   GetProjectDefaultBranch: vi.fn(), RefreshProjectDefaultBranch: vi.fn(),
-  SetProjectDefaultBranch: vi.fn(), UseGitHubDefault: vi.fn(),
+  SetProjectDefaultBranch: vi.fn(), ClearProjectDefaultFallback: vi.fn(),
 }));
 vi.mock('../../../../bindings/iofabrik/services/repositorysettingsservice', () => bindings);
 let api: ReturnType<typeof useProjectDefaultBranch>;
 const testContext = createContext<ReturnType<typeof useProjectDefaultBranch> | null>(null);
 vi.mock('../../../context', () => ({ useRepo: () => useContext(testContext)! }));
 
-function result(branch = 'release/2026', manual = false): ProjectDefaultBranchResult {
+function result(branch = 'release/2026', manual = true): ProjectDefaultBranchResult {
   return new ProjectDefaultBranchResult({
     effectiveBranch: branch,
+    identity: branch ? ProjectDefaultBranchIdentity.ProjectDefaultKnown : ProjectDefaultBranchIdentity.ProjectDefaultUnknown,
+    source: !branch ? ProjectDefaultBranchSource.ProjectDefaultSourceNone : manual ? ProjectDefaultBranchSource.ProjectDefaultSourceFallback : ProjectDefaultBranchSource.ProjectDefaultSourceGitHub,
+    fallbackBranch: manual ? branch : '',
+    fallbackStatus: manual && branch ? ProjectDefaultFallbackStatus.ProjectDefaultFallbackAvailable : ProjectDefaultFallbackStatus.ProjectDefaultFallbackNone,
+    hasLocalRef: !!branch,
     availability: branch ? ProjectDefaultBranchAvailability.ProjectDefaultReady : ProjectDefaultBranchAvailability.ProjectDefaultNeedsSelection,
     mode: manual ? ProjectDefaultBranchMode.ProjectDefaultManual : ProjectDefaultBranchMode.ProjectDefaultAutomatic,
-    originRepository: 'factory/project', lookupStatus: 'cached',
+    originIdentity: 'github:factory/project', originRepository: 'factory/project', lookupStatus: 'cached',
     choices: ['Release/2026', 'main', 'release/2026', 'trunk'],
   });
 }
@@ -39,12 +45,10 @@ async function load(discover = false) {
 }
 
 async function choose(branch = 'trunk') {
-  fireEvent.click(screen.getByRole('button', { name: 'Choose default branch' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Choose fallback' }));
   await screen.findByRole('dialog');
   fireEvent.click(screen.getByRole('button', { name: 'release/2026' }));
   fireEvent.click(screen.getByRole('button', { name: branch }));
-  fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
-  await screen.findByRole('alertdialog');
 }
 
 beforeEach(() => {
@@ -52,33 +56,36 @@ beforeEach(() => {
   bindings.GetProjectDefaultBranch.mockResolvedValue(result());
   bindings.RefreshProjectDefaultBranch.mockResolvedValue(result());
   bindings.SetProjectDefaultBranch.mockResolvedValue({ success: true });
-  bindings.UseGitHubDefault.mockResolvedValue({ success: true });
+  bindings.ClearProjectDefaultFallback.mockResolvedValue({ success: true });
 });
 
 describe('Project default branch Settings and chooser', () => {
-  it('shows the effective branch and mode and performs discovery only on explicit refresh', async () => {
+  it('shows authoritative identity without an override and discovers only on refresh', async () => {
+    bindings.GetProjectDefaultBranch.mockResolvedValue(result('release/2026', false));
     render(<Harness />);
     await load();
     expect(screen.getByText('release/2026', { selector: 'strong' })).toBeInTheDocument();
-    expect(screen.getByText('Selection: Automatic')).toBeInTheDocument();
+    expect(screen.getByText('Source: GitHub')).toBeInTheDocument();
     expect(bindings.RefreshProjectDefaultBranch).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: 'Choose fallback' })).not.toBeInTheDocument();
     bindings.RefreshProjectDefaultBranch.mockResolvedValue(result('trunk', true));
     fireEvent.click(screen.getByRole('button', { name: 'Refresh default branch' }));
     await screen.findByText('trunk', { selector: 'strong' });
-    expect(screen.getByText('Selection: Manual')).toBeInTheDocument();
+    expect(screen.getByText('Source: Local fallback')).toBeInTheDocument();
     expect(bindings.RefreshProjectDefaultBranch).toHaveBeenCalledWith('/project-a');
   });
 
-  it('requires the second generic confirmation and retains exact-case branch names', async () => {
+  it('uses one explicit confirmation and retains exact-case branch names', async () => {
     render(<Harness />);
     await load();
     await choose('Release/2026');
-    expect(screen.getByText('Changing the default branch is a dangerous action. Are you sure you want to continue?')).toBeInTheDocument();
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+    expect(screen.getByText(/GitHub.*automatically takes precedence/)).toBeInTheDocument();
     expect(bindings.SetProjectDefaultBranch).not.toHaveBeenCalled();
     bindings.GetProjectDefaultBranch.mockResolvedValue(result('Release/2026', true));
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm change' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Use as fallback' }));
     await screen.findByText('Release/2026', { selector: 'strong' });
-    expect(bindings.SetProjectDefaultBranch).toHaveBeenCalledExactlyOnceWith('/project-a', 'Release/2026');
+    expect(bindings.SetProjectDefaultBranch).toHaveBeenCalledExactlyOnceWith('/project-a', 'Release/2026', 'github:factory/project');
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
   });
 
@@ -99,27 +106,43 @@ describe('Project default branch Settings and chooser', () => {
     await load();
     await choose();
     bindings.SetProjectDefaultBranch.mockResolvedValue({ success: false, error: 'Personal settings could not be saved. Try again.' });
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm change' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Use as fallback' }));
     await screen.findAllByRole('alert');
     expect(screen.getByText('release/2026', { selector: 'strong' })).toBeInTheDocument();
-    expect(screen.getByRole('alertdialog')).toBeInTheDocument();
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
   });
 
-  it('restores automatic mode and preserves a manual setting when restoration fails', async () => {
+  it('clears without a replacement and preserves the fallback on write failure', async () => {
     render(<Harness />);
-    bindings.GetProjectDefaultBranch.mockResolvedValue(result('trunk', true));
+    bindings.GetProjectDefaultBranch.mockResolvedValue(result('trunk'));
     await load();
-    bindings.UseGitHubDefault.mockResolvedValue({ success: false, error: 'GitHub’s default is unavailable. Try refreshing.' });
-    fireEvent.click(screen.getByRole('button', { name: 'Use GitHub default' }));
+    bindings.ClearProjectDefaultFallback.mockResolvedValue({ success: false, error: 'The fallback could not be cleared. Try again.' });
+    fireEvent.click(screen.getByRole('button', { name: 'Clear fallback' }));
     await screen.findByRole('alert');
-    expect(screen.getByText('Selection: Manual')).toBeInTheDocument();
-    bindings.UseGitHubDefault.mockResolvedValue({ success: true });
-    bindings.GetProjectDefaultBranch.mockResolvedValue(result());
-    fireEvent.click(screen.getByRole('button', { name: 'Use GitHub default' }));
-    await screen.findByText('Selection: Automatic');
-    expect(bindings.UseGitHubDefault).toHaveBeenCalledWith('/project-a');
+    expect(screen.getByText('Source: Local fallback')).toBeInTheDocument();
+    bindings.ClearProjectDefaultFallback.mockResolvedValue({ success: true });
+    bindings.GetProjectDefaultBranch.mockResolvedValue(result(''));
+    fireEvent.click(screen.getByRole('button', { name: 'Clear fallback' }));
+    await screen.findByText('Unknown', { selector: 'strong' });
+    expect(bindings.ClearProjectDefaultFallback).toHaveBeenCalledWith('/project-a', 'github:factory/project');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.getByText(/Update and branch rename/)).toBeInTheDocument();
+  });
+
+  it('shows an unfetched GitHub identity and an inactive unavailable fallback', async () => {
+    const state = result('remote-default', false);
+    state.hasLocalRef = false;
+    state.fallbackBranch = 'removed';
+    state.fallbackStatus = ProjectDefaultFallbackStatus.ProjectDefaultFallbackUnavailable;
+    bindings.GetProjectDefaultBranch.mockResolvedValue(state);
+    render(<Harness />);
+    await load();
+    expect(screen.getByText('remote-default', { selector: 'strong' })).toBeInTheDocument();
+    expect(screen.getByText(/commits are not available locally/)).toBeInTheDocument();
+    expect(screen.getByText('Fallback: removed (unavailable)')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Choose fallback' })).not.toBeInTheDocument();
   });
 
   it('resolves the waiting action once after successful confirmed selection', async () => {
@@ -131,9 +154,8 @@ describe('Project default branch Settings and chooser', () => {
     await screen.findByRole('dialog');
     fireEvent.click(screen.getByRole('button', { name: 'Choose a branch' }));
     fireEvent.click(screen.getByRole('button', { name: 'trunk' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
     bindings.GetProjectDefaultBranch.mockResolvedValue(result('trunk', true));
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm change' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Use as fallback' }));
     await waitFor(() => expect(resumed).toHaveBeenCalledExactlyOnceWith('trunk'));
     expect(await requested).toBe('trunk');
   });
@@ -166,12 +188,38 @@ describe('Project default branch Settings and chooser', () => {
     await screen.findByRole('dialog');
     fireEvent.click(screen.getByRole('button', { name: 'Choose a branch' }));
     fireEvent.click(screen.getByRole('button', { name: 'trunk' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
     expect(bindings.SetProjectDefaultBranch).not.toHaveBeenCalled();
     bindings.GetProjectDefaultBranch.mockImplementation(async (path: string) => result(path === '/new-project' ? 'trunk' : 'release/2026'));
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm change' }));
-    await waitFor(() => expect(bindings.SetProjectDefaultBranch).toHaveBeenCalledWith('/new-project', 'trunk'));
+    fireEvent.click(screen.getByRole('button', { name: 'Use as fallback' }));
+    await waitFor(() => expect(bindings.SetProjectDefaultBranch).toHaveBeenCalledWith('/new-project', 'trunk', 'github:factory/project'));
     expect(await requested).toBe('trunk');
     expect(api.projectDefaultBranch?.effectiveBranch).toBe('release/2026');
   });
+  it('ignores a save response after switching projects', async () => {
+    const view = render(<Harness />);
+    await load();
+    await choose();
+    let finish!: (value: { success: boolean }) => void;
+    bindings.SetProjectDefaultBranch.mockReturnValue(new Promise(done => { finish = done; }));
+    fireEvent.click(screen.getByRole('button', { name: 'Use as fallback' }));
+    await waitFor(() => expect(bindings.SetProjectDefaultBranch).toHaveBeenCalledWith('/project-a', 'trunk', 'github:factory/project'));
+    view.rerender(<Harness path="/project-b" />);
+    bindings.GetProjectDefaultBranch.mockResolvedValue(result('other-default', false));
+    await load();
+    await act(async () => { finish({ success: true }); });
+    expect(screen.getByText('other-default', { selector: 'strong' })).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('does not offer a fallback if discovery wins the race with opening Settings', async () => {
+    render(<Harness />);
+    await load();
+    bindings.GetProjectDefaultBranch.mockResolvedValue(result('GitHubDefault', false));
+    fireEvent.click(screen.getByRole('button', { name: 'Choose fallback' }));
+    await screen.findByText('GitHubDefault', { selector: 'strong' });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(bindings.SetProjectDefaultBranch).not.toHaveBeenCalled();
+  });
+
 });

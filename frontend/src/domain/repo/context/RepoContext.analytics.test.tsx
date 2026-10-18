@@ -209,7 +209,7 @@ vi.mock('../../../../bindings/iofabrik/services/repositorysettingsservice', () =
   GetProjectDefaultBranch: vi.fn().mockResolvedValue({ effectiveBranch: 'main', mode: 'automatic', availability: 'ready', choices: ['main'] }),
   RefreshProjectDefaultBranch: vi.fn().mockResolvedValue({ effectiveBranch: 'main', mode: 'automatic', availability: 'ready', choices: ['main'] }),
   SetProjectDefaultBranch: vi.fn(),
-  UseGitHubDefault: vi.fn(),
+  ClearProjectDefaultFallback: vi.fn(),
   GetRemotes,
   WriteRepoLocalConfig: vi.fn(),
   EnsureIOFabrikDir,

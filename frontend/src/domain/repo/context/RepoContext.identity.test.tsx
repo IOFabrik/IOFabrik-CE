@@ -83,7 +83,7 @@ vi.mock('../../../../bindings/iofabrik/services/repositorysettingsservice', () =
   GetProjectDefaultBranch: vi.fn().mockResolvedValue({ effectiveBranch: 'main', mode: 'automatic', availability: 'ready', choices: ['main'] }),
   RefreshProjectDefaultBranch: vi.fn().mockResolvedValue({ effectiveBranch: 'main', mode: 'automatic', availability: 'ready', choices: ['main'] }),
   SetProjectDefaultBranch: vi.fn(),
-  UseGitHubDefault: vi.fn(),
+  ClearProjectDefaultFallback: vi.fn(),
 }));
 
 vi.mock('../services/repo-queries', () => ({
@@ -243,9 +243,9 @@ import GitHubStatusBanner from '../../../widgets/layout/GitHubStatusBanner';
 import { GetProjectDefaultBranch, RefreshProjectDefaultBranch, SetProjectDefaultBranch } from '../../../../bindings/iofabrik/services/repositorysettingsservice';
 import { StashAndSwitchBranch } from '../services/repo-commands';
 import { trackCommitBranchAndSave, trackCommitCreated } from '../../analytics/analytics';
-import { ProjectDefaultBranchAvailability, ProjectDefaultBranchMode } from '../../../../bindings/iofabrik/services/models';
+import { ProjectDefaultBranchAvailability, ProjectDefaultBranchMode, ProjectDefaultBranchResult } from '../../../../bindings/iofabrik/services/models';
 
-const defaultResult = (branch = 'main') => ({
+const defaultResult = (branch = 'main') => new ProjectDefaultBranchResult({
   effectiveBranch: branch, mode: ProjectDefaultBranchMode.ProjectDefaultManual,
   availability: branch ? ProjectDefaultBranchAvailability.ProjectDefaultReady : ProjectDefaultBranchAvailability.ProjectDefaultNeedsSelection,
   choices: ['main', 'trunk', 'release/2026'], originRepository: '', lookupStatus: 'cached', lookupMessage: '',
@@ -447,7 +447,7 @@ describe('RepoContext identity and GitHub authentication', () => {
     await act(async () => { expect(await api.submitProjectDefaultBranch('trunk')).toBe(true); });
     await act(async () => { expect(await saving).toBe(true); });
     expect(CommitAll).toHaveBeenCalledExactlyOnceWith('/tmp/repo', 'Pending message');
-    expect(SetProjectDefaultBranch).toHaveBeenCalledExactlyOnceWith('/tmp/repo', 'trunk');
+    expect(SetProjectDefaultBranch).toHaveBeenCalledExactlyOnceWith('/tmp/repo', 'trunk', '');
   });
 
   it('cancels a waiting Save when the project changes', async () => {
