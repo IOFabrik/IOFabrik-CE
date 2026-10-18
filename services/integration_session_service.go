@@ -1010,6 +1010,7 @@ func integrationResultMessage(session integrationSession) string {
 
 // finish is the ten-step protocol. Numbered comments map to the plan.
 func (s *IntegrationSessionService) finish(session *integrationSession) OperationResult {
+	runner := s.git.withLDSDKPolicy()
 	// 1. The session must hold a prepared result.
 	if session.State != integrationStateReady && session.State != integrationStateBlocked {
 		return failedOp(s.messageFor(session.State))
@@ -1048,7 +1049,7 @@ func (s *IntegrationSessionService) finish(session *integrationSession) Operatio
 	}
 
 	// 6, 7, 8. Apply through whichever primitive is safe for this destination.
-	if err := s.applyResult(*session, owner); err != nil {
+	if err := s.applyResult(*session, owner, runner); err != nil {
 		s.transition(session, integrationStateBlocked, err.Error())
 		s.emit(*session)
 		return failedOp(err.Error())
@@ -1075,8 +1076,7 @@ func (s *IntegrationSessionService) finish(session *integrationSession) Operatio
 
 // applyResult picks the primitive that matches how the destination is being
 // used, because no single Git command is correct for all three cases.
-func (s *IntegrationSessionService) applyResult(session integrationSession, owner string) error {
-	runner := s.git.withLDSDKPolicy()
+func (s *IntegrationSessionService) applyResult(session integrationSession, owner string, runner *CommandRunner) error {
 	switch {
 	case owner == "":
 		// Nothing has the destination checked out, so there are no working

@@ -122,7 +122,7 @@ func verifyACDRevision(runner *CommandRunner, repo, revision string, parents ...
 		for p := range old.files {
 			parts := strings.Split(p, "/")
 			for i, part := range parts {
-				if strings.HasSuffix(part, ".preview") && i+1 < len(parts) && (parts[i+1] == acdpair.ManifestName || parts[i+1] == acdpair.ContentRoot) {
+				if strings.HasSuffix(strings.ToLower(part), ".preview") && i+1 < len(parts) && (strings.EqualFold(parts[i+1], acdpair.ManifestName) || strings.EqualFold(parts[i+1], acdpair.ContentRoot)) {
 					roots[strings.Join(parts[:i+1], "/")] = true
 				}
 			}
@@ -131,7 +131,7 @@ func verifyACDRevision(runner *CommandRunner, repo, revision string, parents ...
 			// Parent trees establish actual ownership even if a manifest was
 			// externally damaged. This allows a complete repair/deletion while
 			// still rejecting leftover owned files.
-			m := acdpair.Manifest{Source: acdpair.File{Path: strings.TrimSuffix(root, ".preview") + ".ACD"}}
+			m := acdpair.Manifest{Source: acdpair.File{Path: root[:len(root)-len(".preview")] + ".ACD"}}
 			for p := range old.files {
 				if strings.HasPrefix(p, root+"/") {
 					rel := strings.TrimPrefix(p, root+"/")

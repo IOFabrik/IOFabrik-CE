@@ -355,7 +355,7 @@ function SidebarCommitPanel({
       />
 
       <MainBranchSaveChoiceModal
-        open={showMainBranchChoiceModal}
+        open={showMainBranchChoiceModal && !isCommitting}
         onOpenChange={(open) => {
           if (!open && !preparingSave.current) {
             setShowMainBranchChoiceModal(false);

@@ -140,6 +140,13 @@ func validatePreviewDestination(runner *CommandRunner, repo, path string) error 
 		if !entry.IsDir() && !entry.Type().IsRegular() {
 			return fmt.Errorf("destination contains a linked or special file")
 		}
+		rel, err := filepath.Rel(repo, p)
+		if err != nil {
+			return err
+		}
+		if !entry.IsDir() && acdpair.Eligible(entry.Name()) && !acdpair.SafeSourcePath(filepath.ToSlash(rel)) {
+			return fmt.Errorf("destination contains an authoritative ACD inside generated output")
+		}
 		return previewPhysicalPath(p)
 	})
 }

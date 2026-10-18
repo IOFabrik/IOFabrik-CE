@@ -77,9 +77,10 @@ function renderPanel({
     />
   );
   const view = render(panel());
-  return { onCommit, onBranchAndCommit, unmount: view.unmount, rerender: (next?: { currentBranch?: string; repoPath?: string }) => {
+  return { onCommit, onBranchAndCommit, unmount: view.unmount, rerender: (next?: { currentBranch?: string; repoPath?: string; isCommitting?: boolean }) => {
     if (next?.currentBranch !== undefined) currentBranch = next.currentBranch;
     if (next?.repoPath !== undefined) repoPath = next.repoPath;
+    if (next?.isCommitting !== undefined) isCommitting = next.isCommitting;
     view.rerender(panel());
   } };
 }
@@ -421,6 +422,16 @@ describe('SidebarCommitPanel conflict check option', () => {
     renderPanel({ isCommitting: true });
     expect(screen.getByRole('status')).toHaveTextContent(repoStore.operationLabel);
     expect(screen.getByRole('button', { name: 'Save Changes' })).toBeDisabled();
+    repoStore.operationLabel = null;
+  });
+  it('uncovers generation progress after the Save location has been chosen', async () => {
+    const { rerender } = renderPanel({ currentBranch: 'main', repoPath: '/generation-progress' });
+    await enterMessageAndSave();
+    expect(screen.getByRole('heading', { name: 'Save on the default branch?' })).toBeInTheDocument();
+    repoStore.operationLabel = 'Exporting the copied project with Logix Designer…';
+    rerender({ isCommitting: true });
+    expect(screen.queryByRole('heading', { name: 'Save on the default branch?' })).not.toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent(repoStore.operationLabel);
     repoStore.operationLabel = null;
   });
   it('selects all by default, saves only selected files, and disables an empty save', async () => {

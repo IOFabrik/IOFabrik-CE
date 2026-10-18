@@ -241,7 +241,8 @@ func (s *PreviewGenerationService) generatePreview(repoPath, sourcePath, operati
 		sourcePath = filepath.Join(root, sourcePath)
 	}
 	sourcePath = filepath.Clean(sourcePath)
-	if !previewWithin(root, sourcePath) || !eligiblePreviewName(filepath.Base(sourcePath)) {
+	relativeSource, err := filepath.Rel(root, sourcePath)
+	if err != nil || !previewWithin(root, sourcePath) || !acdpair.SafeSourcePath(filepath.ToSlash(relativeSource)) {
 		return fail("Select an ACD file with a simple name inside the open project.", nil)
 	}
 	if err := previewPhysicalPath(sourcePath); err != nil {
@@ -342,10 +343,6 @@ func (s *PreviewGenerationService) generatePreview(repoPath, sourcePath, operati
 			message = previewSDKCleanupMessage
 		}
 		return fail(message, fmt.Errorf("helper failure %s; diagnostics: %s; %s", result.FailureCode, diagnostics, stderr.String()))
-	}
-	relativeSource, err := filepath.Rel(root, sourcePath)
-	if err != nil {
-		return fail("The ACD location could not be recorded. Reopen the project and try again.", err)
 	}
 	manifest := acdpair.Manifest{SchemaVersion: acdpair.SchemaVersion,
 		Source:    acdpair.File{Path: filepath.ToSlash(relativeSource), Digest: *result.Source},

@@ -113,3 +113,34 @@ func TestPathsAndEligibility(t *testing.T) {
 		t.Fatal("case-insensitive extension")
 	}
 }
+
+func TestNestedProjectOwnership(t *testing.T) {
+	s, outer := fixture(t)
+	nested, inner := fixture(t)
+	root := Preview(outer.Source.Path) + "/"
+	prefix := root + ContentRoot + "/nested/"
+	inner.Source.Path = prefix + inner.Source.Path
+	nested["Line.1/Controller.preview/"+ManifestName], _ = json.Marshal(inner)
+	for p, data := range nested {
+		s[prefix+p] = data
+		outer.Files = append(outer.Files, File{Path: strings.TrimPrefix(prefix+p, root), Digest: HashBytes(data)})
+	}
+	sort.Slice(outer.Files, func(i, j int) bool { return outer.Files[i].Path < outer.Files[j].Path })
+	s[root+ManifestName], _ = json.Marshal(outer)
+	if _, err := Validate(s); err == nil {
+		t.Fatal("accepted an authoritative project inside another group's disposable output")
+	}
+}
+
+func TestOrphanDiscoveryIgnoresPathCase(t *testing.T) {
+	for _, p := range []string{"Controller.PREVIEW/MANIFEST.JSON", "Controller.preview/rslogix5000content/routine.xml"} {
+		if _, err := Validate(memorySnapshot{p: []byte("orphan")}); err == nil {
+			t.Errorf("accepted orphan %s", p)
+		}
+	}
+	_, parent := fixture(t)
+	s := memorySnapshot{strings.ToUpper(Preview(parent.Source.Path) + "/.gitattributes"): []byte(Attributes)}
+	if err := ValidateTransition(s, []Manifest{parent}); err == nil {
+		t.Fatal("case-only rename hid leftover parent attributes")
+	}
+}

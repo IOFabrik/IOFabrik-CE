@@ -113,8 +113,8 @@ func (g *GitService) prepareACDSave(repo string, paths []string) ([]string, erro
 		if !groups[source] {
 			continue
 		}
-		if !acdpair.SafePath(source) {
-			return nil, fmt.Errorf("unsafe source path")
+		if !acdpair.SafeSourcePath(source) {
+			return nil, acdSaveFailure("An ACD is inside generated output or has an unsupported path. Move it to its own project location before saving.", nil)
 		}
 		if old := renames[source]; old != "" {
 			// Both the new binary and the old complete generated set must match.

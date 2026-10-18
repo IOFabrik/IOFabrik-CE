@@ -1611,6 +1611,7 @@ const generateOperationId = useCallback((): string => {
         const wasOnProtectedBranch = effectiveDefault ? fromBranch === effectiveDefault : null;
         const filesChanged = paths?.length ?? repoStatus?.changedFiles?.length ?? 0;
 
+        setIsCommitting(true);
         try {
           const switchResult = await StashAndSwitchBranch(repoPath, branchName.trim(), true);
           if (session !== repoRefreshSession.current) return false;
@@ -1646,6 +1647,8 @@ const generateOperationId = useCallback((): string => {
           const error = err as Error;
           showMessage('error', `Failed: ${error.message || err}`);
           return false;
+        } finally {
+          setIsCommitting(false);
         }
       });
       return result ?? false;
@@ -3552,7 +3555,7 @@ const generateOperationId = useCallback((): string => {
 
   // Start polling when git repo is open
   useStatusPolling({
-    enabled: Boolean(repoPath && repoInfo?.isRepo),
+    enabled: Boolean(repoPath && repoInfo?.isRepo && !isCommitting),
     repositoryKey: repoPath,
     intervalMs: STATUS_POLL_INTERVAL,
     onInitialRefresh: refreshAll,
@@ -3595,7 +3598,7 @@ const generateOperationId = useCallback((): string => {
         clearTimeout(timeoutId);
       }
       timeoutId = setTimeout(() => {
-        refreshStatus();
+        if (!isCommitting) refreshStatus();
       }, 300);
     };
     
@@ -3609,7 +3612,7 @@ const generateOperationId = useCallback((): string => {
         unsubscribe();
       }
     };
-  }, [repoPath, repoInfo?.isRepo, refreshStatus, closeExplorerPreviewsForFile]);
+  }, [repoPath, repoInfo?.isRepo, isCommitting, refreshStatus, closeExplorerPreviewsForFile]);
 
   // Reset conflict check state when local changes are detected
   useEffect(() => {

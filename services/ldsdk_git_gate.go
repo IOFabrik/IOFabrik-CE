@@ -1,12 +1,14 @@
 package services
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // Captured before generation; Git's final reference transaction must still
@@ -62,6 +64,11 @@ func (r *CommandRunner) prepareLDSDKGit(repo string, args []string) ([]string, f
 			case "--no-rebase":
 			case "--ff-only":
 				merge = append(merge, arg)
+			case "--progress":
+				fetch = append(fetch, arg)
+				merge = append(merge, arg)
+			case "--prune", "--tags":
+				fetch = append(fetch, arg)
 			default:
 				if strings.HasPrefix(arg, "-") {
 					return args, noop, fmt.Errorf("unsupported paired Update option")
@@ -264,7 +271,11 @@ func RunLDSDKCommand(args []string, stdin io.Reader, stdout, stderr io.Writer) (
 			delegated = append(delegated, "--")
 			delegated = append(delegated, args[4:]...)
 		}
-		result := runner.RunGitWithStdin(repo, string(input), delegated...)
+		// LFS uploads run in pre-push. Preserve the app's five-minute network
+		// operation allowance instead of imposing the ordinary query timeout.
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		result := runner.RunWithContextAndStdin(ctx, repo, string(input), GitPath(), delegated...)
+		cancel()
 		fmt.Fprint(stdout, result.Stdout)
 		fmt.Fprint(stderr, result.Stderr)
 		if !result.Success {

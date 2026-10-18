@@ -383,6 +383,17 @@ func TestPairedGateRejectsInvalidPush(t *testing.T) {
 	if svc.runner.RunGit(remote, "rev-parse", "--verify", "refs/heads/external").Success {
 		t.Fatal("remote branch advanced")
 	}
+	runGitCmd(t, repo, "remote", "add", "origin", remote)
+	runGitCmd(t, repo, "config", "branch.feat/pairing.remote", "origin")
+	runGitCmd(t, repo, "config", "branch.feat/pairing.merge", "refs/heads/feat/pairing")
+	result := NewProgressService().PushWithProgress(repo, "invalid-pair")
+	if result.Success || strings.Contains(result.Error, "IOFABRIK_ACD_GATE:") || !strings.Contains(result.Error, acdPairMessage) {
+		t.Fatalf("pairing failure needs translated recovery guidance: %+v", result)
+	}
+	_, _, message := parseGitProgress("IOFABRIK_ACD_GATE: refs/heads/work: Controller.ACD: stale hash")
+	if message != acdPairMessage {
+		t.Fatal("progress exposed internal gate diagnostics", message)
+	}
 }
 
 func TestPairedGateSurvivesLicenseLossDuringGeneration(t *testing.T) {
@@ -444,5 +455,124 @@ func TestPairedSaveMultipleSourcesAbortTogether(t *testing.T) {
 	}
 	if _, err := acdpair.ValidateGroup(snapshot, "Controller.ACD"); err != nil {
 		t.Fatalf("first complete output was lost: %v", err)
+	}
+}
+
+func TestPairedSavePreservesNestedSourceBeforeDeletion(t *testing.T) {
+	svc, preview, repo := pairedSaveFixture(t)
+	if result := svc.CommitFiles(repo, "base", []string{"Controller.ACD"}); !result.Success {
+		t.Fatal(result.Error)
+	}
+	nested := "Controller.preview/RSLogix5000Content/Nested.ACD"
+	writeActionFile(t, repo, nested, []byte("authoritative nested source"))
+	if err := os.Remove(filepath.Join(repo, "Controller.ACD")); err != nil {
+		t.Fatal(err)
+	}
+	preview.runHelper = nil
+	before := actionGit(t, repo, "rev-parse", "HEAD")
+	if result := svc.CommitFiles(repo, "delete parent", []string{"Controller.ACD"}); result.Success {
+		t.Fatal("accepted overlapping ownership")
+	}
+	data, err := os.ReadFile(filepath.Join(repo, nested))
+	if err != nil || string(data) != "authoritative nested source" {
+		t.Fatal("deleted an unselected authoritative source", err)
+	}
+	if actionGit(t, repo, "rev-parse", "HEAD") != before {
+		t.Fatal("advanced branch after ownership rejection")
+	}
+}
+
+func TestPairedProgressUpdateAndSync(t *testing.T) {
+	for _, sync := range []bool{false, true} {
+		for _, invalid := range []bool{false, true} {
+			t.Run(fmt.Sprintf("sync=%v/invalid=%v", sync, invalid), func(t *testing.T) {
+				SetLDSDKLicenseProvider(nil)
+				t.Cleanup(func() { SetLDSDKLicenseProvider(nil) })
+				repo := newFeatureBranchRepo(t)
+				remote := t.TempDir()
+				runGitCmd(t, remote, "init", "--bare")
+				runGitCmd(t, repo, "remote", "add", "origin", remote)
+				runGitCmd(t, repo, "push", "-u", "origin", "feature")
+				before := actionGit(t, repo, "rev-parse", "HEAD")
+				incoming := createTestRepo(t)
+				t.Cleanup(func() { cleanupTestRepo(t, incoming) })
+				runGitCmd(t, incoming, "fetch", repo, "feature")
+				runGitCmd(t, incoming, "checkout", "-b", "feature", "FETCH_HEAD")
+				name := "incoming.txt"
+				if invalid {
+					name = "Controller.ACD"
+				}
+				commitFileAt(t, incoming, name, "new content", "incoming change")
+				runGitCmd(t, incoming, "push", remote, "feature")
+				want := actionGit(t, incoming, "rev-parse", "HEAD")
+				SetLDSDKLicenseProvider(func() bool { return true })
+				progress := NewProgressService()
+				var success bool
+				if sync {
+					result := progress.SyncWithProgress(repo, "paired-sync", true, true)
+					success = result.Success
+				} else {
+					success = progress.PullWithProgress(repo, "paired-update").Success
+				}
+				if success == invalid {
+					t.Fatalf("success=%v, invalid=%v", success, invalid)
+				}
+				if invalid {
+					want = before
+				}
+				if got := actionGit(t, repo, "rev-parse", "HEAD"); got != want {
+					t.Fatal("wrong accepted destination", got, want)
+				}
+			})
+		}
+	}
+}
+
+func TestPairedFinishCapturesLicenseBeforeCheckingSession(t *testing.T) {
+	SetLDSDKLicenseProvider(nil)
+	t.Cleanup(func() { SetLDSDKLicenseProvider(nil) })
+	service := newTestIntegrationService(t)
+	repo := newFeatureBranchRepo(t)
+	commitFileAt(t, repo, "Controller.ACD", "external unpaired source", "external snapshot")
+	snapshot := service.prepareReadinessLegacy(repo, false)
+	if snapshot.State != integrationStateReady {
+		t.Fatal(snapshot.State, snapshot.Error)
+	}
+	before := actionGit(t, repo, "rev-parse", "refs/heads/main")
+	calls := 0
+	SetLDSDKLicenseProvider(func() bool { calls++; return calls == 1 })
+	if result := service.FinishSession(snapshot.SessionID); result.Success {
+		t.Fatal("license loss during Finish bypassed validation")
+	}
+	if actionGit(t, repo, "rev-parse", "refs/heads/main") != before {
+		t.Fatal("advanced destination with an invalid pair")
+	}
+}
+
+func TestPairedPushPreservesLongRunningUserHook(t *testing.T) {
+	if testing.Short() {
+		t.Skip("exercises a pre-push hook exceeding the ordinary 30-second command timeout")
+	}
+	SetLDSDKLicenseProvider(func() bool { return true })
+	t.Cleanup(func() { SetLDSDKLicenseProvider(nil) })
+	repo := newFeatureBranchRepo(t)
+	remote := t.TempDir()
+	runGitCmd(t, remote, "init", "--bare")
+	runGitCmd(t, repo, "remote", "add", "origin", remote)
+	runGitCmd(t, repo, "push", "-u", "origin", "feature")
+	commitFileAt(t, repo, "next.txt", "new work", "next save")
+	hooks, err := gitAdminPath(NewCommandRunner(), repo, "hooks")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Real LFS pre-push hooks can spend more than 30 seconds uploading ACDs.
+	if err := os.WriteFile(filepath.Join(hooks, "pre-push"), []byte("#!/bin/sh\nsleep 31\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if result := NewProgressService().PushWithProgress(repo, "slow-user-hook"); !result.Success {
+		t.Fatal(result.Error)
+	}
+	if actionGit(t, remote, "rev-parse", "refs/heads/feature") != actionGit(t, repo, "rev-parse", "HEAD") {
+		t.Fatal("the valid snapshot was not published")
 	}
 }

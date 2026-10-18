@@ -69,6 +69,21 @@ func Eligible(name string) bool {
 
 func Preview(source string) string { return strings.TrimSuffix(source, path.Ext(source)) + ".preview" }
 
+// A source may live beside another preview's owned subtree, but never inside
+// it: regeneration and deletion replace that entire subtree.
+func SafeSourcePath(source string) bool {
+	if !SafePath(source) || !Eligible(path.Base(source)) {
+		return false
+	}
+	parts := strings.Split(source, "/")
+	for i := 0; i+2 < len(parts); i++ {
+		if strings.HasSuffix(strings.ToLower(parts[i]), ".preview") && strings.EqualFold(parts[i+1], ContentRoot) {
+			return false
+		}
+	}
+	return true
+}
+
 func SafePath(p string) bool {
 	if p == "" || !utf8.ValidString(p) || path.Clean(p) != p || path.IsAbs(p) || strings.ContainsAny(p, "\\:\x00\r\n\t<>\"|?*") {
 		return false
@@ -196,7 +211,7 @@ func Owned(relative string) bool {
 func ValidateGroup(s Snapshot, source string) (Manifest, error) {
 	var m Manifest
 	fail := func(reason string) (Manifest, error) { return m, fmt.Errorf("%s: %s", source, reason) }
-	if !SafePath(source) || !Eligible(path.Base(source)) {
+	if !SafeSourcePath(source) {
 		return fail("invalid ACD path")
 	}
 	root := Preview(source)
@@ -301,7 +316,7 @@ func Validate(s Snapshot) ([]Manifest, error) {
 	for p := range s.Entries() {
 		parts := strings.Split(p, "/")
 		for i, part := range parts {
-			if strings.HasSuffix(strings.ToLower(part), ".preview") && i+1 < len(parts) && (parts[i+1] == ManifestName || parts[i+1] == ContentRoot) {
+			if strings.HasSuffix(strings.ToLower(part), ".preview") && i+1 < len(parts) && (strings.EqualFold(parts[i+1], ManifestName) || strings.EqualFold(parts[i+1], ContentRoot)) {
 				root := strings.Join(parts[:i+1], "/")
 				if owners[strings.ToLower(root)] == "" {
 					return nil, fmt.Errorf("%s: generated files have no tracked ACD", root)
@@ -318,13 +333,17 @@ func ValidateTransition(s Snapshot, parents []Manifest) error {
 	if _, err := Validate(s); err != nil {
 		return err
 	}
+	paths := map[string]bool{}
+	for p := range s.Entries() {
+		paths[strings.ToLower(p)] = true
+	}
 	for _, m := range parents {
 		root := Preview(m.Source.Path)
-		if _, present := s.Entries()[root+"/"+ManifestName]; present {
+		if paths[strings.ToLower(root+"/"+ManifestName)] {
 			continue
 		}
 		for _, file := range append(m.Files, File{Path: ManifestName}) {
-			if _, present := s.Entries()[root+"/"+file.Path]; present {
+			if paths[strings.ToLower(root+"/"+file.Path)] {
 				return fmt.Errorf("%s: deleted project still has owned files", root)
 			}
 		}
