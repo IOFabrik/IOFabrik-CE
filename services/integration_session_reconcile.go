@@ -57,6 +57,23 @@ func reconcileIntegrationSessions(runner gitAdminPathRunner, store *integrationS
 			})
 			continue
 		}
+		if sessionIsMergeRecovery(session) {
+			release := sharedRepositoryCoordinator.lockRepo(session.OpenProjectPath)
+			current, loadErr := store.load(session.SessionID)
+			if loadErr == nil {
+				session = current
+				if !integrationSessionTerminalStates[current.State] {
+					session = reconcileMergeRecovery(runner, current)
+					loadErr = store.save(session)
+				}
+			}
+			release()
+			if loadErr != nil {
+				return nil, loadErr
+			}
+			outcomes = append(outcomes, integrationReconcileOutcome{SessionID: session.SessionID, State: session.State, Reason: session.Error})
+			continue
+		}
 		if session.State == integrationStateSharing {
 			session.State = integrationStateUpdated
 			session.Error = "Sharing was interrupted. Choose Continue Sync to try again."
@@ -181,13 +198,33 @@ func cleanSchemaV1Sessions(runner gitAdminPathRunner, store *integrationSessionS
 		if err := json.Unmarshal(payload, &record); err != nil {
 			continue
 		}
-		// Retire the removed feature Update's bookkeeping only. Its saved work
-		// and any unfinished merge belong to the user and stay available through
-		// ordinary repository recovery.
+		// Preserve unfinished merges as recovery-only reviews before retiring
+		// the old operation. Completed records need no replacement.
 		if record.SchemaVersion == integrationSessionSchemaVersion && isRetiredFeatureSession(record.UpdateKind, record.RemoteName) {
+			var session integrationSession
+			if err := json.Unmarshal(payload, &session); err != nil || !isValidIntegrationSessionID(session.SessionID) || entry.Name() != session.SessionID+".json" {
+				continue
+			}
+			release := sharedRepositoryCoordinator.lockRepo(session.OpenProjectPath)
+			heads, readErr := readMergeHeads(runner, session.OpenProjectPath)
+			completed := integrationSessionTerminalStates[session.State] || session.State == integrationStateUpdated || session.State == integrationStateSharing
+			if !completed && (readErr != nil || len(heads) > 0) {
+				session.UpdateKind = integrationKindMergeRecovery
+				// Recovery never publishes or creates another merge.
+				session.RemoteName, session.ShareRef = "", ""
+				session = reconcileMergeRecovery(runner, session)
+				err = store.save(session)
+				release()
+				if err != nil {
+					return err
+				}
+				continue
+			}
 			if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+				release()
 				return err
 			}
+			release()
 			continue
 		}
 		if record.SchemaVersion >= integrationSessionSchemaVersion {

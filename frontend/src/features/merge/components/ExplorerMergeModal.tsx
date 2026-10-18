@@ -1309,7 +1309,7 @@ function LegacyExplorerMergeModal({ open, onOpenChange }: ExplorerMergeModalProp
   );
 }
 
-// Interrupted Sync reviews use their captured session; Merge uses explicit branch selection.
+// Sync and migrated merge recovery use captured sessions; new Merge uses explicit branch selection.
 function ExplorerMergeModal({ open, onOpenChange }: ExplorerMergeModalProps): JSX.Element {
   const { session } = useIntegrationSession();
   const [showSession, setShowSession] = useState(Boolean(session));

@@ -1,4 +1,4 @@
-/** IntegrationSessionContext mirrors an interrupted Sync for the open project. */
+/** IntegrationSessionContext mirrors interrupted Sync and migrated merge recovery for the open project. */
 import {
   createContext,
   useCallback,
@@ -12,6 +12,7 @@ import {
 
 import {
   CancelSession,
+  FinishSession,
   GetSessionConflictResolutionData,
   GetSessionConflicts,
   ListSessions,
@@ -50,7 +51,7 @@ const SAVE_BLOCKING_STATES = new Set([
 ]);
 
 function isVisibleSession(snapshot: IntegrationSessionSnapshot): boolean {
-  if (snapshot.updateKind !== 'default-sync' || !snapshot.sessionId || FINISHED_STATES.has(snapshot.state)) {
+  if (!['default-sync', 'merge-recovery'].includes(snapshot.updateKind ?? '') || !snapshot.sessionId || FINISHED_STATES.has(snapshot.state)) {
     return false;
   }
   return snapshot.state === 'failed' || snapshot.active;
@@ -71,6 +72,8 @@ interface IntegrationSessionContextValue {
   isSaveBlocked: boolean;
   /** Finish sharing the resolved Sync result after confirmation. */
   continueSync: () => Promise<OperationResult | null>;
+  /** Save a fully resolved, recovered merge locally. */
+  finishRecovery: () => Promise<OperationResult | null>;
   /** Cancel an interrupted Sync and restore the project. */
   cancelSync: () => Promise<OperationResult | null>;
   /** Re-read the review and its files from the backend. */
@@ -107,6 +110,7 @@ const NO_SESSION: IntegrationSessionContextValue = {
   isBusy: false,
   isSaveBlocked: false,
   continueSync: async () => null,
+  finishRecovery: async () => null,
   cancelSync: async () => null,
   refresh: async () => {},
   loadConflictResolutionData: async () => null,
@@ -261,7 +265,11 @@ export function IntegrationSessionProvider({ children }: IntegrationSessionProvi
 
       setIsBusy(true);
       try {
-        return await action(sessionId);
+        const result = await action(sessionId);
+        if (result.success && session?.updateKind === 'merge-recovery' && latestRepoPathRef.current === repoPath) {
+          await refreshAll();
+        }
+        return result;
       } catch {
         return null;
       } finally {
@@ -271,7 +279,7 @@ export function IntegrationSessionProvider({ children }: IntegrationSessionProvi
         await refresh();
       }
     },
-    [repoPath, refresh],
+    [repoPath, refresh, refreshAll, session?.updateKind],
   );
 
   const continueSync = useCallback(async (): Promise<OperationResult | null> => {
@@ -284,6 +292,11 @@ export function IntegrationSessionProvider({ children }: IntegrationSessionProvi
 
   const cancelSync = useCallback(
     () => runSessionAction(CancelSession),
+    [runSessionAction],
+  );
+
+  const finishRecovery = useCallback(
+    () => runSessionAction(FinishSession),
     [runSessionAction],
   );
 
@@ -339,8 +352,10 @@ export function IntegrationSessionProvider({ children }: IntegrationSessionProvi
       entries: needsDecisions && conflicts ? conflicts.entries : EMPTY_ENTRIES,
       error: conflicts?.error ? conflicts.error : null,
       isBusy,
-      isSaveBlocked: Boolean(session?.state && SAVE_BLOCKING_STATES.has(session.state)),
+      isSaveBlocked: Boolean(session?.state && (SAVE_BLOCKING_STATES.has(session.state)
+        || (session.updateKind === 'merge-recovery' && session.state === 'ready'))),
       continueSync,
+      finishRecovery,
       cancelSync,
       refresh,
       loadConflictResolutionData,
@@ -354,6 +369,7 @@ export function IntegrationSessionProvider({ children }: IntegrationSessionProvi
     conflicts,
     isBusy,
     continueSync,
+    finishRecovery,
     cancelSync,
     refresh,
     loadConflictResolutionData,

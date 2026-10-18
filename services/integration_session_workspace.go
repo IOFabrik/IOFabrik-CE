@@ -186,13 +186,13 @@ func cancelSyncSession(runner gitAdminPathRunner, store *integrationSessionStore
 
 	if mergeInProgress(runner, repo) {
 		if abort := runner.RunGit(repo, "merge", "--abort"); !abort.Success {
-			return fmt.Errorf("Couldn't cancel Sync. Close and reopen the project, then try again.")
+			return fmt.Errorf("Couldn't cancel the merge. Close and reopen the project, then try again.")
 		}
 	}
 
 	head := strings.TrimSpace(runner.RunGit(repo, "rev-parse", "--verify", "--quiet", session.SourceRef+"^{commit}").Stdout)
 	if head != session.FeatureOIDBeforeMerge {
-		return fmt.Errorf("This Sync result was already saved. Use Undo Last Save to undo it instead of cancelling.")
+		return fmt.Errorf("This merge result was already saved. Use Undo Last Save to undo it instead of cancelling.")
 	}
 
 	status := runner.RunGit(repo, "status", "--porcelain")
@@ -201,7 +201,7 @@ func cancelSyncSession(runner gitAdminPathRunner, store *integrationSessionStore
 	}
 
 	if err := store.delete(session.SessionID); err != nil {
-		return fmt.Errorf("IOFabrik couldn't finish cancelling Sync. Close and reopen IOFabrik, then try again.")
+		return fmt.Errorf("IOFabrik couldn't finish cancelling the merge. Close and reopen IOFabrik, then try again.")
 	}
 	return nil
 }

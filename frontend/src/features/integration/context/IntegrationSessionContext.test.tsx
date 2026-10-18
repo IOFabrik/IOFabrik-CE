@@ -17,6 +17,7 @@ const { repoStore, repoRefresh, bindings, eventBus } = vi.hoisted(() => ({
     GetSessionConflicts: vi.fn(),
     GetSessionConflictResolutionData: vi.fn(),
     ShareSession: vi.fn(),
+    FinishSession: vi.fn(),
     CancelSession: vi.fn(),
     ResolveSessionConflictWithContent: vi.fn(),
     ResolveSessionConflictWithDecisions: vi.fn(),
@@ -93,6 +94,7 @@ describe('IntegrationSessionProvider', () => {
       hasFinalNewline: true,
     });
     bindings.ShareSession.mockResolvedValue(new OperationResult({ success: true }));
+    bindings.FinishSession.mockResolvedValue(new OperationResult({ success: true }));
     bindings.CancelSession.mockResolvedValue(new OperationResult({ success: true }));
     bindings.ResolveSessionConflictWithContent.mockResolvedValue(new OperationResult({ success: true }));
     bindings.ResolveSessionConflictWithDecisions.mockResolvedValue(new OperationResult({ success: true }));
@@ -114,6 +116,43 @@ describe('IntegrationSessionProvider', () => {
     expect(screen.getByTestId('state')).toHaveTextContent('');
     expect(screen.getByTestId('save-blocked')).toHaveTextContent('false');
     expect(bindings.GetSessionConflicts).not.toHaveBeenCalled();
+  });
+
+  it('adopts a recovery published after asynchronous startup migration', async () => {
+    bindings.ListSessions.mockResolvedValue([]);
+    await renderProvider();
+    const recovered = new IntegrationSessionSnapshot({
+      sessionId: 'recovery', updateKind: 'merge-recovery', state: 'needs-decisions', active: true,
+      sourceBranch: 'feature', targetBranch: 'main',
+    });
+    bindings.ListSessions.mockResolvedValue([recovered]);
+    bindings.GetSessionConflicts.mockResolvedValue(conflicts(11, ['second.txt'], 'recovery'));
+    await act(async () => { eventBus.handlers.get('integrationSession:changed')?.({ data: recovered }); });
+    expect(screen.getByTestId('state')).toHaveTextContent('needs-decisions');
+    expect(screen.getByTestId('paths')).toHaveTextContent('second.txt');
+    expect(screen.getByTestId('save-blocked')).toHaveTextContent('true');
+  });
+
+  it('finishes a staged recovery locally and refreshes the project', async () => {
+    bindings.ListSessions.mockResolvedValue([new IntegrationSessionSnapshot({
+      sessionId: 'recovery', updateKind: 'merge-recovery', state: 'ready', active: true,
+    })]);
+    function FinishAction(): JSX.Element {
+      const { finishRecovery } = useIntegrationSession();
+      return <button onClick={() => void finishRecovery()}>Finish merge</button>;
+    }
+    await act(async () => { render(<IntegrationSessionProvider><Probe /><FinishAction /></IntegrationSessionProvider>); });
+    expect(screen.getByTestId('save-blocked')).toHaveTextContent('true');
+    bindings.FinishSession.mockImplementation(async () => {
+      bindings.ListSessions.mockResolvedValue([]);
+      return new OperationResult({ success: true });
+    });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Finish merge' })); });
+    expect(bindings.FinishSession).toHaveBeenCalledExactlyOnceWith('recovery');
+    expect(bindings.ShareSession).not.toHaveBeenCalled();
+    expect(repoRefresh).toHaveBeenCalledOnce();
+    expect(screen.getByTestId('state')).toBeEmptyDOMElement();
+    expect(screen.getByTestId('save-blocked')).toHaveTextContent('false');
   });
 
   it('ignores a review that is already over', async () => {

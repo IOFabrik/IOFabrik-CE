@@ -48,11 +48,16 @@ whose push was interrupted. It reports unverifiable state without moving project
 refs. Terminal session records are discarded.
 
 Records from the removed feature Update workflow are rejected by all session
-queries and actions, including before startup cleanup runs. Startup removes only
-their JSON bookkeeping. It preserves saved commits, working files, index entries,
-and unfinished Git merges. Any unfinished merge remains available through the
-ordinary repository recovery controls. Older schema-1 isolated-workspace cleanup
-remains separate.
+queries and actions, including before startup cleanup runs. Startup discards
+completed records and converts unfinished merges into
+`merge-recovery` reviews, preserving captured branches, revisions, working files,
+and staged decisions. Recovery validates the current branch, local revision, and
+incoming merge revision before resolving, finishing, or cancelling. It never
+fetches, starts another merge, or publishes. The last decision saves the merge
+locally; an already staged merge offers **Finish merge**. A failed save can be
+retried, and **Cancel merge** restores the captured local revision. Startup
+notifies the frontend of migrated reviews even when the project is already open.
+Older schema-1 isolated-workspace cleanup remains separate.
 
 ## Explicit Merge and internal compatibility
 
@@ -63,10 +68,10 @@ the project default is unknown.
 The service still contains legacy isolated-workspace preparation and Finish
 helpers. These are separate from the removed feature Update operation. The
 application does not attach their save-event scheduler in `main.go`, and the
-frontend displays only default-branch Sync sessions. Enabling Developer Mode
-does not schedule a shared-change check after Save.
+frontend displays default-branch Sync and migrated Merge recovery sessions.
+Enabling Developer Mode does not schedule a shared-change check after Save.
 
-## APIs used by Sync
+## APIs used by Sync and recovery
 
 | API | Purpose |
 | --- | --- |
@@ -77,8 +82,9 @@ does not schedule a shared-change check after Save.
 | `ListSessions(repoPath)` / `GetSessionState(sessionID)` | Read retained session snapshots |
 | `GetSessionConflicts(sessionID)` / `GetSessionConflictResolutionData(...)` | Read conflicts through the shared resolver |
 | `ResolveSessionConflictWithSide/Content/Decisions(...)` | Apply decisions and finish the merge after the last conflict |
+| `FinishSession(sessionID)` | Save a resolved recovery merge locally (also retains legacy isolated Finish) |
 | `ShareSession(sessionID)` | Continue Sync by publishing the saved result |
-| `CancelSession(sessionID)` | Cancel an unfinished Sync and verify restoration |
+| `CancelSession(sessionID)` | Cancel an unfinished Sync or recovered merge and verify restoration |
 | `RecoverSessions()` | Reconcile persisted sessions at startup |
 
 ## Code map and verification
@@ -92,6 +98,7 @@ does not schedule a shared-change check after Save.
 | Frontend session state | `frontend/src/features/integration/context/IntegrationSessionContext.tsx` |
 | Sync review dialog | `frontend/src/features/integration/components/SyncReviewModal.tsx` |
 | Sync regression tests | `services/integration_session_sync_test.go` |
+| Merge recovery and retirement | `services/integration_session_recovery.go`, `services/integration_session_recovery_test.go` |
 | Removed Update migration tests | `services/feature_update_retirement_test.go` |
 
 See the [manual Sync and Merge checks](../../testing/Isolated-Integration-User-Test-Script.md)

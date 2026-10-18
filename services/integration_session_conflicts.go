@@ -114,6 +114,11 @@ func (s *IntegrationSessionService) resolveInSession(
 	filePath string,
 	resolve func(session integrationSession, path string) OperationResult,
 ) OperationResult {
+	// Serialize recovery with cancellation, completion, and startup migration.
+	if session, err := s.store.load(sessionID); err == nil && sessionIsMergeRecovery(session) {
+		release := sharedRepositoryCoordinator.lockRepo(session.OpenProjectPath)
+		defer release()
+	}
 	session, path, err := s.queuedSessionFile(sessionID, filePath)
 	if err != nil {
 		return failedOp(err.Error())
@@ -140,7 +145,12 @@ func (s *IntegrationSessionService) queuedSessionFile(sessionID string, filePath
 		return integrationSession{}, "", fmt.Errorf("This review has no files waiting for a decision. Refresh and try again.")
 	}
 	repo := integrationResolutionRepo(session)
-	if !sessionIsDefaultSync(session) {
+	if sessionIsMergeRecovery(session) {
+		if err := validateRecoveryMerge(s.git, session); err != nil {
+			return integrationSession{}, "", err
+		}
+	}
+	if !sessionUsesOpenProject(session) {
 		if err := verifyIntegrationOwnership(s.git, session.WorkspacePath, session.SessionID); err != nil {
 			return integrationSession{}, "", fmt.Errorf("This review's working files are missing. Save your work again to start a new check.")
 		}
@@ -176,8 +186,8 @@ func (s *IntegrationSessionService) refreshSessionConflicts(session integrationS
 		return snapshot
 	}
 
-	if sessionIsDefaultSync(current) {
-		if commitErr := s.completeSync(&current); commitErr != nil {
+	if sessionUsesOpenProject(current) {
+		if commitErr := s.completeOpenProjectMerge(&current); commitErr != nil {
 			current.State = integrationStateFailed
 			current.Error = commitErr.Error()
 		}
@@ -192,6 +202,9 @@ func (s *IntegrationSessionService) refreshSessionConflicts(session integrationS
 
 	s.emitConflicts(snapshot)
 	s.emit(current)
+	if sessionIsMergeRecovery(current) {
+		s.publishMutation(current.OpenProjectPath)
+	}
 	return snapshot
 }
 
@@ -212,14 +225,14 @@ func sessionIsDefaultSync(session integrationSession) bool {
 // integrationResolutionRepo is where this session's real conflict index lives:
 // the open project for Sync, the isolated workspace for a legacy session.
 func integrationResolutionRepo(session integrationSession) string {
-	if sessionIsDefaultSync(session) {
+	if sessionUsesOpenProject(session) {
 		return session.OpenProjectPath
 	}
 	return session.WorkspacePath
 }
 
 func sessionUsesLegacyWorkspace(session integrationSession) bool {
-	return session.RemoteName == "" && session.WorkspacePath != ""
+	return !sessionUsesOpenProject(session) && session.WorkspacePath != ""
 }
 
 func integrationConflictQueueEntry(entry ConflictQueueEntry) ConflictQueueEntry {

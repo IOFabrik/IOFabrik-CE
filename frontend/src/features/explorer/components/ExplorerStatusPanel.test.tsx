@@ -11,6 +11,14 @@ const baseProps = {
 };
 
 describe('ExplorerStatusPanel Sync review', () => {
+  it('opens recovery for a staged merge without offering Sync', () => {
+    const onOpenCombineChanges = vi.fn();
+    render(<ExplorerStatusPanel {...baseProps} onOpenCombineChanges={onOpenCombineChanges}
+      review={{ state: 'ready', updateKind: 'merge-recovery', message: 'Finish the interrupted merge.', conflictCount: 0 }} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Review merge' }));
+    expect(onOpenCombineChanges).toHaveBeenCalledOnce();
+    expect(screen.queryByRole('button', { name: 'Continue Sync' })).not.toBeInTheDocument();
+  });
   it('allows Merge before publishing saved work when the default is unknown', () => {
     const onOpenCombineChanges = vi.fn();
     const onSync = vi.fn();

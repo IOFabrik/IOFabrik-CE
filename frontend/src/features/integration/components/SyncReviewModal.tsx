@@ -31,6 +31,7 @@ function SyncReviewModal({ open, onOpenChange }: SyncReviewModalProps): JSX.Elem
     entries,
     isBusy,
     continueSync,
+    finishRecovery,
     cancelSync,
   } = useIntegrationSession();
   const [showCancelConfirm, setShowCancelConfirm] = useState(false);
@@ -38,9 +39,12 @@ function SyncReviewModal({ open, onOpenChange }: SyncReviewModalProps): JSX.Elem
   const previousStateRef = useRef('');
 
   const state = session?.state ?? '';
+  const isRecovery = session?.updateKind === 'merge-recovery';
+  const operationName = isRecovery ? 'merge' : 'Sync';
   const needsDecisions = state === 'needs-decisions';
-  const canShare = state === 'updated';
-  const canCancel = needsDecisions || state === 'failed';
+  const canShare = !isRecovery && state === 'updated';
+  const canFinish = isRecovery && (state === 'ready' || state === 'failed');
+  const canCancel = needsDecisions || state === 'failed' || (isRecovery && state === 'ready');
 
   useEffect(() => {
     if (!open) {
@@ -68,6 +72,17 @@ function SyncReviewModal({ open, onOpenChange }: SyncReviewModalProps): JSX.Elem
     );
   }, [onOpenChange, continueSync]);
 
+  const handleFinishRecovery = useCallback(async (): Promise<void> => {
+    setActionError('');
+    const result = await finishRecovery();
+    if (result?.success) {
+      toast.success(result.message);
+      onOpenChange(false);
+    } else {
+      setActionError(result?.error || 'The merge could not be saved. Check the project and try again.');
+    }
+  }, [finishRecovery, onOpenChange]);
+
   const handleCancelSync = useCallback(async (): Promise<void> => {
     setShowCancelConfirm(false);
     setActionError('');
@@ -80,21 +95,21 @@ function SyncReviewModal({ open, onOpenChange }: SyncReviewModalProps): JSX.Elem
     setActionError(
       result?.error
       || result?.message
-      || "Sync wasn't cancelled. Close and reopen the project, then try again.",
+      || `The ${operationName} wasn't cancelled. Close and reopen the project, then try again.`,
     );
-  }, [cancelSync, onOpenChange]);
+  }, [cancelSync, onOpenChange, operationName]);
 
   const title = needsDecisions
     ? 'Conflict Review'
     : canShare
       ? 'Continue Sync?'
-      : 'Sync status';
+      : isRecovery ? 'Recover interrupted merge' : 'Sync status';
 
   const description = needsDecisions
     ? session?.message
     : canShare
       ? 'Your work includes the shared changes. Continue Sync to share the saved result with your team.'
-      : session?.error || session?.message || 'This Sync is no longer active. Close this window and check the project status.';
+      : session?.error || session?.message || `This ${operationName} is no longer active. Close this window and check the project status.`;
 
   return (
     <>
@@ -139,10 +154,15 @@ function SyncReviewModal({ open, onOpenChange }: SyncReviewModalProps): JSX.Elem
           <AlertDialogFooter className={needsDecisions ? 'border-t border-theme-default px-5 py-4' : undefined}>
             {canCancel && (
               <Button variant="outline" onClick={() => setShowCancelConfirm(true)} disabled={isBusy}>
-                Cancel Sync
+                Cancel {operationName}
               </Button>
             )}
             <AlertDialogCancel disabled={isBusy}>Close</AlertDialogCancel>
+            {canFinish && (
+              <Button onClick={() => void handleFinishRecovery()} disabled={isBusy}>
+                Finish merge
+              </Button>
+            )}
             {canShare && (
               <Button onClick={() => void handleShare()} disabled={isBusy}>
                 {isBusy ? <Loader2 style={iconSm} className="animate-spin" /> : <Share2 style={iconSm} />}
@@ -156,16 +176,16 @@ function SyncReviewModal({ open, onOpenChange }: SyncReviewModalProps): JSX.Elem
       <AlertDialog open={showCancelConfirm} onOpenChange={setShowCancelConfirm}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Cancel this Sync?</AlertDialogTitle>
+            <AlertDialogTitle>Cancel this {operationName}?</AlertDialogTitle>
             <AlertDialogDescription>
-              IOFabrik will restore the project to exactly how it was before Sync started.
+              IOFabrik will restore the project to exactly how it was before {isRecovery ? 'the merge' : 'Sync'} started.
               Choices made in this review will be removed.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Keep reviewing</AlertDialogCancel>
             <AlertDialogAction onClick={() => void handleCancelSync()}>
-              Cancel Sync
+              Cancel {operationName}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

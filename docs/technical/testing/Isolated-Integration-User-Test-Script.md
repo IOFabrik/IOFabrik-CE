@@ -54,11 +54,19 @@ conflicted merge. Record the branch revision, working files, index, and merge
 state before launching the new build.
 
 1. Confirm the old Update review and sharing action do not appear.
-2. Confirm startup removes the obsolete session record without changing the
-   captured project state.
-3. For an unfinished merge, confirm ordinary repository recovery remains
-   available. Complete or abort that merge before trying a new operation.
-4. For a completed merge, confirm Save and ordinary Sync remain available.
+2. For a completed merge, confirm startup removes the obsolete session record,
+   preserves saved work, and leaves Save and ordinary Sync available.
+3. For an unfinished merge, resolve one file in the older build, then restart
+   into the new build. Confirm Conflict Review retains that decision and shows
+   only the remaining conflicts, with the original Current and Incoming sides.
+4. Resolve the final conflict. Confirm the result is saved on the original
+   feature branch, the incoming branch is unchanged, and nothing is published.
+5. Repeat with every conflict staged before restart. Confirm **Finish merge**
+   saves locally only after confirmation. Also check **Cancel merge** restores
+   the captured original revision after its restoration confirmation.
+6. Repeat with a failing commit hook, fix the hook, and use **Finish merge** to
+   retry without repeating file decisions. Confirm no new destination analysis
+   starts during recovery and ordinary Sync is available after completion.
 
 The migration's automated regression cases are in
 `services/feature_update_retirement_test.go`; default-branch Sync coverage is in

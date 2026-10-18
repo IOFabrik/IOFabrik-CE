@@ -8,6 +8,7 @@ const { sessionStore, toastStore } = vi.hoisted(() => ({
       entries: [] as { path: string }[],
       isBusy: false,
       continueSync: vi.fn(),
+      finishRecovery: vi.fn(),
       cancelSync: vi.fn(),
     },
   },
@@ -48,6 +49,7 @@ describe('SyncReviewModal', () => {
       entries: [],
       isBusy: false,
       continueSync: vi.fn().mockResolvedValue({ success: true, message: 'Shared' }),
+      finishRecovery: vi.fn().mockResolvedValue({ success: true, message: 'Saved locally' }),
       cancelSync: vi.fn().mockResolvedValue({ success: true, message: 'Restored' }),
     };
   });
@@ -59,6 +61,25 @@ describe('SyncReviewModal', () => {
 
     expect(screen.getByText('Sync status')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Continue Sync' })).not.toBeInTheDocument();
+  });
+
+  it('keeps recovered conflicts in the session resolver with merge cancellation', () => {
+    sessionStore.current.session = syncSession({ updateKind: 'merge-recovery', state: 'needs-decisions' });
+    render(<SyncReviewModal open onOpenChange={vi.fn()} />);
+    expect(screen.getByText('Embedded session conflict resolver')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel merge' }));
+    expect(screen.getByText('Cancel this merge?')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Continue Sync' })).not.toBeInTheDocument();
+  });
+
+  it('finishes a recovered staged merge without sharing', async () => {
+    sessionStore.current.session = syncSession({ updateKind: 'merge-recovery', state: 'ready' });
+    const onOpenChange = vi.fn();
+    render(<SyncReviewModal open onOpenChange={onOpenChange} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Finish merge' }));
+    await waitFor(() => expect(sessionStore.current.finishRecovery).toHaveBeenCalledOnce());
+    expect(sessionStore.current.continueSync).not.toHaveBeenCalled();
+    expect(onOpenChange).toHaveBeenCalledWith(false);
   });
 
   it('asks before sharing a resolved Sync result', async () => {

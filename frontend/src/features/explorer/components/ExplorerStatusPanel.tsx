@@ -61,7 +61,7 @@ interface ExplorerStatusPanelProps {
   hasRemote?: boolean;
   totalLocalCommits?: number;
   /** An interrupted Sync review, when one is active. */
-  review?: { state: string; message: string; error?: string; conflictCount: number };
+  review?: { state: string; updateKind?: string; message: string; error?: string; conflictCount: number };
   isSyncReviewBusy?: boolean;
   onInitialize?: () => void;
   onInstallRequiredPackages?: () => Promise<boolean>;
@@ -341,28 +341,31 @@ function ExplorerStatusPanel({
       const needsDecisions = review?.state === 'needs-decisions';
       const isBlocked = review?.state === 'blocked';
       const isFailed = review?.state === 'failed';
+      const isRecovery = review?.updateKind === 'merge-recovery';
 
-      const title = isUpdated
-        ? 'Ready to finish Sync'
-        : needsDecisions
-          ? 'Some files need a decision'
-          : isBlocked || isFailed
-            ? 'Sync needs attention'
-            : isChecking
-              ? review?.state === 'sharing' ? 'Sharing changes' : 'Syncing changes'
-              : 'Branch synced';
+      const title = isRecovery && !needsDecisions
+        ? 'Interrupted merge'
+        : isUpdated
+          ? 'Ready to finish Sync'
+          : needsDecisions
+            ? 'Some files need a decision'
+            : isBlocked || isFailed
+              ? 'Sync needs attention'
+              : isChecking
+                ? review?.state === 'sharing' ? 'Sharing changes' : 'Syncing changes'
+                : 'Branch synced';
 
-      const actionLabel = isUpdated
-        ? 'Continue Sync'
-        : needsDecisions
-          ? 'Open Conflict Review'
-          : isBlocked
-            ? 'Review Sync'
-            : isFailed
+      const actionLabel = isRecovery && !needsDecisions
+        ? isChecking ? 'Working...' : 'Review merge'
+        : isUpdated
+          ? 'Continue Sync'
+          : needsDecisions
+            ? 'Open Conflict Review'
+            : isBlocked || isFailed
               ? 'Review Sync'
-            : isChecking
-              ? 'Working...'
-              : 'I am ready to merge';
+              : isChecking
+                ? 'Working...'
+                : 'I am ready to merge';
 
       const showReviewAction = Boolean(review) || canShowMergeAction;
 
@@ -370,7 +373,7 @@ function ExplorerStatusPanel({
         <PanelLayout
           type="featureBranch"
           title={title}
-          subtitle={<><span>{branchName}</span> is up to date</>}
+          subtitle={isRecovery ? <>Reviewing <span>{branchName}</span></> : <><span>{branchName}</span> is up to date</>}
         >
           {review && (
             <p className={`text-xs mb-3 text-left ${review.error ? 'text-red-400' : 'text-theme-muted'}`}>

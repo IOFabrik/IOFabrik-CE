@@ -233,8 +233,8 @@ func (s *IntegrationSessionService) ListSessions(repoPath string) []IntegrationS
 	return snapshots
 }
 
-// FinishSession applies an already prepared result. It never rebuilds the
-// merge: if a valid result exists, that result is what gets applied.
+// FinishSession saves a resolved recovery merge locally, or applies an already
+// prepared isolated result. It never starts a new merge.
 func (s *IntegrationSessionService) FinishSession(sessionID string) OperationResult {
 	done := LogMethod("IntegrationSessionService.FinishSession", map[string]interface{}{"sessionId": sessionID})
 
@@ -245,7 +245,12 @@ func (s *IntegrationSessionService) FinishSession(sessionID string) OperationRes
 		return result
 	}
 
-	result := s.finish(&session)
+	var result OperationResult
+	if sessionIsMergeRecovery(session) {
+		result = s.finishMergeRecovery(sessionID)
+	} else {
+		result = s.finish(&session)
+	}
 	done(result, nil)
 	return result
 }
@@ -319,7 +324,7 @@ func (s *IntegrationSessionService) ShareSession(sessionID string) OperationResu
 	return result
 }
 
-// CancelSession aborts an unfinished Sync or discards an isolated review.
+// CancelSession aborts an unfinished Sync or recovery merge, or discards an isolated review.
 // Cancelling a session that is already gone succeeds.
 func (s *IntegrationSessionService) CancelSession(sessionID string) OperationResult {
 	done := LogMethod("IntegrationSessionService.CancelSession", map[string]interface{}{"sessionId": sessionID})
@@ -339,13 +344,22 @@ func (s *IntegrationSessionService) CancelSession(sessionID string) OperationRes
 	release := sharedRepositoryCoordinator.lockRepo(session.OpenProjectPath)
 	defer release()
 
-	if sessionIsDefaultSync(session) {
+	if sessionUsesOpenProject(session) {
+		if sessionIsMergeRecovery(session) {
+			if err := validateRecoveryMerge(s.git, session); err != nil {
+				return failedOp(err.Error())
+			}
+		}
 		if err := cancelSyncSession(s.git, s.store, session); err != nil {
 			result := failedOp(err.Error())
 			done(result, err)
 			return result
 		}
 		result := successOp(integrationSessionOutcomeMessages[integrationStateCancelled])
+		if sessionIsMergeRecovery(session) {
+			result = successOp("The interrupted merge was cancelled. Your work was restored.")
+			s.publishMutation(session.OpenProjectPath)
+		}
 		done(result, nil)
 		return result
 	}
@@ -377,6 +391,10 @@ func (s *IntegrationSessionService) RecoverSessions() OperationResult {
 	for _, outcome := range outcomes {
 		if !outcome.Discarded {
 			recovered++
+			if session, err := s.store.load(outcome.SessionID); err == nil && sessionIsMergeRecovery(session) {
+				// Startup runs asynchronously; notify a project already open.
+				s.emit(session)
+			}
 		}
 	}
 	if recovered == 0 {
@@ -401,38 +419,43 @@ type integrationTarget struct {
 	destinationOID string
 }
 
-// completeSync creates the Sync merge commit once every conflicted file has a
+// completeOpenProjectMerge creates the interrupted merge commit once every conflicted file has a
 // decision. It re-scans authoritatively rather than trusting the caller, then
 // runs git commit --no-edit in the open project so the real merge finishes.
-func (s *IntegrationSessionService) completeSync(session *integrationSession) error {
+func (s *IntegrationSessionService) completeOpenProjectMerge(session *integrationSession) error {
 	repo := session.OpenProjectPath
+	if sessionIsMergeRecovery(*session) {
+		if err := validateRecoveryMerge(s.git, *session); err != nil {
+			return err
+		}
+	}
 
 	entries, err := classifyConflictQueue(s.git, repo)
 	if err != nil {
 		return fmt.Errorf("IOFabrik couldn't inspect the files needing a decision. Close and reopen the project, then try again.")
 	}
 	if len(entries) > 0 {
-		return fmt.Errorf("some files still need a decision")
+		return fmt.Errorf("Some files still need a decision. Open Conflict Review before finishing the merge.")
 	}
 
 	session.State = integrationStateCommitting
 	session.UpdatedAt = time.Now().Unix()
 	if saveErr := s.store.save(*session); saveErr != nil {
-		return fmt.Errorf("IOFabrik couldn't save the Sync status. Keep the project open, then close and reopen IOFabrik.")
+		return fmt.Errorf("IOFabrik couldn't save the review status. Keep the project open, then close and reopen IOFabrik.")
 	}
 	s.emit(*session)
 
 	commit := s.git.RunGit(repo, "commit", "--no-edit")
 	if !commit.Success {
-		return fmt.Errorf("Sync could not finish in this project. Check your project requirements, then try again.")
+		return fmt.Errorf("The merge could not be saved. Check your project requirements, then try again.")
 	}
 
-	return s.finalizeSync(session)
+	return s.finalizeOpenProjectMerge(session)
 }
 
-// finalizeSync verifies the merge topology and current branch, then records the
-// resolved Sync result. Publishing stays a separate, explicit action.
-func (s *IntegrationSessionService) finalizeSync(session *integrationSession) error {
+// finalizeOpenProjectMerge verifies the merge topology and current branch, then records the
+// resolved Sync or recovery result. Recovery completes locally.
+func (s *IntegrationSessionService) finalizeOpenProjectMerge(session *integrationSession) error {
 	afterOID, ok := s.revision(session.OpenProjectPath, session.SourceRef)
 	if !ok {
 		return fmt.Errorf("IOFabrik couldn't verify the updated work. Close and reopen the project before continuing.")
@@ -456,10 +479,11 @@ func (s *IntegrationSessionService) finalizeSync(session *integrationSession) er
 	session.FeatureOIDAfterMerge = afterOID
 	session.ResultOID = afterOID
 	session.State = integrationStateUpdated
-	if session.RemoteName == "" || session.ShareRef == "" {
+	if sessionIsMergeRecovery(*session) || session.RemoteName == "" || session.ShareRef == "" {
 		session.State = integrationStateCompleted
 	}
 	session.UpdatedAt = time.Now().Unix()
+	session.Error = ""
 	return nil
 }
 
@@ -907,6 +931,10 @@ func (s *IntegrationSessionService) publishMutation(repoPath string) {
 
 func (s *IntegrationSessionService) snapshot(session integrationSession) IntegrationSessionSnapshot {
 	active := integrationSessionIsUsable(session)
+	message := s.messageFor(session.State)
+	if sessionIsMergeRecovery(session) {
+		message = recoveryMessage(session.State)
+	}
 	if sessionIsDefaultSync(session) && session.State == integrationStateUpdated {
 		featureOID, ok := s.revision(session.OpenProjectPath, session.SourceRef)
 		active = ok && featureOID == session.FeatureOIDAfterMerge
@@ -914,7 +942,7 @@ func (s *IntegrationSessionService) snapshot(session integrationSession) Integra
 	return IntegrationSessionSnapshot{
 		SessionID:      session.SessionID,
 		State:          session.State,
-		Message:        s.messageFor(session.State),
+		Message:        message,
 		SourceBranch:   strings.TrimPrefix(session.SourceRef, "refs/heads/"),
 		SourceOID:      session.SourceOID,
 		TargetBranch:   integrationDestinationBranch(session),

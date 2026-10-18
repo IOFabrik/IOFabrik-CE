@@ -23,7 +23,7 @@ export function AttachToBus(bus: $models.RepoEventBus | null): $CancellablePromi
 }
 
 /**
- * CancelSession aborts an unfinished Sync or discards an isolated review.
+ * CancelSession aborts an unfinished Sync or recovery merge, or discards an isolated review.
  * Cancelling a session that is already gone succeeds.
  */
 export function CancelSession(sessionID: string): $CancellablePromise<$models.OperationResult> {
@@ -40,8 +40,8 @@ export function DetachFromBus(): $CancellablePromise<void> {
 }
 
 /**
- * FinishSession applies an already prepared result. It never rebuilds the
- * merge: if a valid result exists, that result is what gets applied.
+ * FinishSession saves a resolved recovery merge locally, or applies an already
+ * prepared isolated result. It never starts a new merge.
  */
 export function FinishSession(sessionID: string): $CancellablePromise<$models.OperationResult> {
     return $Call.ByID(776588937, sessionID).then(($result: any) => {

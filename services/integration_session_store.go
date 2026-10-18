@@ -31,6 +31,9 @@ const (
 // Keep the persisted discriminator for interrupted Sync sessions.
 const integrationUpdateKindDefaultSync = "default-sync"
 
+// Recovery can only finish or cancel a merge started by an older build.
+const integrationKindMergeRecovery = "merge-recovery"
+
 // Session lifecycle states. These mirror the outcome strings drafted in
 // services/integration_session_messages_test.go.
 const (

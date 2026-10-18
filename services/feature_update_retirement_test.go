@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-func TestRetiredFeatureUpdateCannotResumeOrChangeProject(t *testing.T) {
+func TestRetiredFeatureUpdateMigratesWithoutChangingProject(t *testing.T) {
 	for _, tc := range []struct {
 		name, kind, remote string
 		conflicted         bool
@@ -47,7 +47,8 @@ func TestRetiredFeatureUpdateCannotResumeOrChangeProject(t *testing.T) {
 				SessionID: id, RepositoryCommonDir: repositoryLockKey(service.git, repo),
 				OpenProjectPath: repo, UpdateKind: tc.kind, RemoteName: tc.remote,
 				SourceRef: "refs/heads/feature", SourceOID: head, FeatureOIDBeforeMerge: head,
-				FeatureOIDAfterMerge: head, DestinationOID: incoming, State: state,
+				FeatureOIDAfterMerge: head, DestinationOID: incoming, RemoteDestinationOID: incoming,
+				DestinationRef: "refs/heads/main", State: state,
 			}
 			if err := service.store.save(old); err != nil {
 				t.Fatal(err)
@@ -67,8 +68,13 @@ func TestRetiredFeatureUpdateCannotResumeOrChangeProject(t *testing.T) {
 				t.Fatal(result.Error)
 			}
 			path, _ := service.store.sessionPath(id)
-			if _, err := os.Stat(path); !os.IsNotExist(err) {
-				t.Fatalf("retired bookkeeping was not removed: %v", err)
+			if tc.conflicted {
+				recovered := service.GetSessionState(id)
+				if recovered.UpdateKind != integrationKindMergeRecovery || recovered.State != integrationStateNeedsDecisions {
+					t.Fatalf("unfinished merge was not migrated: %+v", recovered)
+				}
+			} else if _, err := os.Stat(path); !os.IsNotExist(err) {
+				t.Fatalf("completed bookkeeping was not removed: %v", err)
 			}
 			after, err := os.ReadFile(filepath.Join(repo, "shared.txt"))
 			if err != nil || string(after) != string(content) || revParse(t, repo, "HEAD") != head ||
