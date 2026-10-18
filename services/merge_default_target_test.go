@@ -1,6 +1,7 @@
 package services
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -198,6 +199,7 @@ func TestUpdateConflictKeepsCapturedSourceAndSharingRoute(t *testing.T) {
 	runGitCmd(t, repo, "push", "fork", "feature:published-work")
 	runGitCmd(t, repo, "config", "branch.feature.remote", "fork")
 	runGitCmd(t, repo, "config", "branch.feature.merge", "refs/heads/published-work")
+	runGitCmd(t, repo, "config", "push.default", "upstream")
 	service := newTestIntegrationService(t)
 	result, first := runFeatureUpdate(t, service, repo)
 	if !result.Success || first.State != integrationStateNeedsDecisions {
@@ -219,6 +221,79 @@ func TestUpdateConflictKeepsCapturedSourceAndSharingRoute(t *testing.T) {
 	}
 	if revParse(t, fork, "refs/heads/published-work") != revParse(t, repo, "HEAD") {
 		t.Fatal("shared to the default instead of the captured destination")
+	}
+}
+
+func TestUpdateOnlySharesToAResolvedPublicationRoute(t *testing.T) {
+	for _, mode := range []string{"simple", "nothing", "upstream", "current", "local"} {
+		t.Run(mode, func(t *testing.T) {
+			fixture := newPivotIntegrationFixture(t)
+			repo := fixture.openProject
+			commitFileAt(t, repo, "feature.txt", "feature\n", "feature")
+			before := revParse(t, fixture.remotePath, "refs/heads/main")
+			runGitCmd(t, repo, "config", "branch.feature.remote", "origin")
+			runGitCmd(t, repo, "config", "branch.feature.merge", "refs/heads/main")
+			if mode == "local" {
+				runGitCmd(t, repo, "config", "branch.feature.remote", ".")
+				runGitCmd(t, repo, "config", "push.default", "upstream")
+			} else {
+				runGitCmd(t, repo, "config", "push.default", mode)
+			}
+			service := newTestIntegrationService(t)
+			result, snapshot := runFeatureUpdate(t, service, repo)
+			if !result.Success {
+				t.Fatal(result.Error)
+			}
+			share := service.ShareSession(snapshot.SessionID)
+			if mode == "upstream" || mode == "current" {
+				if !share.Success {
+					t.Fatal(share.Error)
+				}
+				branch := "main"
+				if mode == "current" {
+					branch = "feature"
+				}
+				if revParse(t, fixture.remotePath, "refs/heads/"+branch) != revParse(t, repo, "feature") {
+					t.Fatal("did not share to the configured publication destination")
+				}
+			} else if share.Success || revParse(t, fixture.remotePath, "refs/heads/main") != before || revParse(t, repo, "main") != before {
+				t.Fatal("sharing used the upstream despite an unavailable publication route")
+			}
+		})
+	}
+}
+
+func TestLocalUpdateCompletesWithoutLeavingASharingSession(t *testing.T) {
+	for _, conflicts := range []bool{false, true} {
+		t.Run(fmt.Sprint(conflicts), func(t *testing.T) {
+			repo := newFeatureBranchRepo(t)
+			if conflicts {
+				commitFileAt(t, repo, "shared.txt", "feature\n", "feature")
+			}
+			runGitCmd(t, repo, "checkout", "main")
+			incoming := commitFileAt(t, repo, "shared.txt", "incoming\n", "incoming")
+			runGitCmd(t, repo, "checkout", "feature")
+			service := newTestIntegrationService(t)
+			result, snapshot := runFeatureUpdate(t, service, repo)
+			if !result.Success {
+				t.Fatal(result.Error)
+			}
+			if conflicts {
+				if result := service.ResolveSessionConflictWithSide(snapshot.SessionID, "shared.txt", integrationSideTheirs); !result.Success {
+					t.Fatal(result.Error)
+				}
+			}
+			completed := service.GetSessionState(snapshot.SessionID)
+			if completed.State != integrationStateCompleted || completed.Active {
+				t.Fatalf("local update left an unusable sharing dialog: %+v", completed)
+			}
+			if _, active := service.currentSession(repositoryLockKey(service.git, repo)); active {
+				t.Fatal("completed local update still blocks later operations")
+			}
+			if revParse(t, repo, "main") != incoming {
+				t.Fatal("local update moved its incoming branch")
+			}
+		})
 	}
 }
 

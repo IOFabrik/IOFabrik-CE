@@ -34,6 +34,7 @@ var integrationSessionOutcomeMessages = map[string]string{
 	integrationStateNeedsDecisions: "Some files were changed in both your work and the shared project. Open Conflict Review to choose what to keep in each file.",
 	integrationStateCommitting:     "Your file decisions are complete, and IOFabrik is updating your work. Keep this project open until it finishes.",
 	integrationStateUpdated:        "Your work is up to date with the shared project. Review it, then choose Share updated work when you are ready.",
+	integrationStateCompleted:      "Your updated work is saved on this computer. You can keep working on this project as usual.",
 	integrationStateSharing:        "IOFabrik is sharing your updated work. Keep this project open until sharing finishes.",
 	integrationStateShared:         "Your updated work was shared successfully. You can keep working on this project as usual.",
 	integrationStateBlocked:        "Shared updates could not be added because this project changed. Save or discard those changes, then check again.",
@@ -606,11 +607,13 @@ func (s *IntegrationSessionService) newUpdateSession(repoPath string, identity s
 	if err != nil {
 		return integrationSession{}, err
 	}
-	remote := strings.TrimSpace(s.git.RunGit(repoPath, "config", "--get", "branch."+target.sourceBranch+".remote").Stdout)
-	shareRef := strings.TrimSpace(s.git.RunGit(repoPath, "config", "--get", "branch."+target.sourceBranch+".merge").Stdout)
-	if remote == "" {
-		remote = target.remoteName
-		shareRef = target.sourceRef
+	remote, shareRef := "", ""
+	upstreamRemote := strings.TrimSpace(s.git.RunGit(repoPath, "config", "--get", "branch."+target.sourceBranch+".remote").Stdout)
+	pushMode := strings.TrimSpace(s.git.RunGit(repoPath, "config", "--get", "push.default").Stdout)
+	if upstreamRemote == "" && (pushMode == "" || pushMode == "simple" || pushMode == "current") {
+		// Unpublished work can be shared under its own name. An existing upstream
+		// is not a substitute when Git cannot resolve a publication destination.
+		remote, shareRef = target.remoteName, target.sourceRef
 	}
 	remote, shareRef = s.resolveDefaultSyncPushTarget(repoPath, target.sourceRef, remote, shareRef)
 	now := time.Now().Unix()
@@ -740,6 +743,9 @@ func (s *IntegrationSessionService) finalizeUpdated(session *integrationSession)
 	session.FeatureOIDAfterMerge = afterOID
 	session.ResultOID = afterOID
 	session.State = integrationStateUpdated
+	if session.RemoteName == "" || session.ShareRef == "" {
+		session.State = integrationStateCompleted
+	}
 	session.UpdatedAt = time.Now().Unix()
 	return nil
 }

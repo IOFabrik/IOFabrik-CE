@@ -24,7 +24,10 @@ The operation captures its source and destination refs, commits, and sharing
 route. Changing the default leaves an active review intact; a subsequent Update
 captures the new default. Changed or deleted refs still fail normal validation.
 Sharing uses the saved work branch's publication route, independently of the
-origin default used as the incoming source. Local-only updates stay local.
+origin default used as the incoming source. An upstream is not used as a
+publication fallback when Git's push settings do not resolve a destination.
+Updates without a publication route finish locally and release the session,
+so the next Merge can open destination selection.
 
 Merge opens target selection when no integration session is active, including
 in Developer Mode. Unknown identity starts blank. A known default is suggested
