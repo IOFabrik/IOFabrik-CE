@@ -736,7 +736,10 @@ export function RepoProvider({ children }: RepoProviderProps) {
   // ===== Repo Operations =====
 
   // Clear repository-specific conflict state.
+  const mergeCheckRequest = useRef(0);
   const clearConflicts = useCallback(() => {
+    mergeCheckRequest.current += 1;
+    setIsCheckingConflicts(false);
     setConflictedFiles([]);
     setSelectedConflictFile(null);
     setConflictCheckResult(null);
@@ -1791,18 +1794,20 @@ const generateOperationId = useCallback((): string => {
     }
 
     setIsLoadingMergeReviewFiles(true);
+    const request = mergeCheckRequest.current;
     try {
       const files = await ListMergeReviewFiles(repoPath, target, source);
+      if (request !== mergeCheckRequest.current) return [];
       const normalized = (files || []) as MergeReviewFile[];
       setMergeReviewFiles(normalized);
       return normalized;
     } catch (err) {
       const error = err as Error;
       console.error('Failed to load merge review files:', error.message || err);
-      setMergeReviewFiles([]);
+      if (request === mergeCheckRequest.current) setMergeReviewFiles([]);
       return [];
     } finally {
-      setIsLoadingMergeReviewFiles(false);
+      if (request === mergeCheckRequest.current) setIsLoadingMergeReviewFiles(false);
     }
   }, [repoPath, conflictCheckResult, repoInfo?.branch]);
 
@@ -1850,6 +1855,7 @@ const generateOperationId = useCallback((): string => {
       return null;
     }
     
+    const request = ++mergeCheckRequest.current;
     setIsCheckingConflicts(true);
     setConflictedFiles([]);
     setSelectedConflictFile(null);
@@ -1859,6 +1865,7 @@ const generateOperationId = useCallback((): string => {
     
     try {
       const result = await CheckBranchConflicts(repoPath, targetBranch, sourceBranch);
+      if (request !== mergeCheckRequest.current) return null;
       
       const resultWithSquash = { ...result, isSquashMerge: squash, liveMergePhase: 'dry-run' } as BranchConflictCheckResult;
       setConflictCheckResult(resultWithSquash);
@@ -1866,6 +1873,7 @@ const generateOperationId = useCallback((): string => {
       if (result.targetBranch || result.parentBranch) {
         try {
           const sidesInfo = await GetConflictSidesInfo(repoPath, result.targetBranch || result.parentBranch);
+          if (request !== mergeCheckRequest.current) return null;
           if (sidesInfo.success) {
             setConflictSidesInfo(sidesInfo as ConflictSidesInfo);
           }
@@ -1873,14 +1881,15 @@ const generateOperationId = useCallback((): string => {
           console.error('Failed to get conflict sides info:', sidesErr);
         }
       }
+      if (request !== mergeCheckRequest.current) return null;
       
       if (!result.success) {
         showMessage('error', result.error || 'Failed to check conflicts');
-        setIsCheckingConflicts(false);
         return resultWithSquash;
       }
 
       await loadMergeReviewFiles(result.targetBranch || result.parentBranch, result.sourceBranch || repoInfo?.branch || '');
+      if (request !== mergeCheckRequest.current) return null;
       
       const target = result.targetBranch || result.parentBranch;
       const source = result.sourceBranch || repoInfo?.branch;
@@ -1897,13 +1906,14 @@ const generateOperationId = useCallback((): string => {
         showMessage('info', `Found ${result.conflictedFiles?.length || 0} potential conflict(s) when merging ${source} → ${target}`);
       }
       
-      setIsCheckingConflicts(false);
       return resultWithSquash;
     } catch (err) {
+      if (request !== mergeCheckRequest.current) return null;
       const error = err as Error;
       showMessage('error', `Failed to check conflicts: ${error.message || err}`);
-      setIsCheckingConflicts(false);
       return null;
+    } finally {
+      if (request === mergeCheckRequest.current) setIsCheckingConflicts(false);
     }
   }, [repoPath, showMessage, isSquashMerge, repoInfo?.branch, loadMergeReviewFiles]);
 
