@@ -3423,8 +3423,8 @@ func (g *GitService) StashDrop(repoPath string, index int, confirm bool) Operati
 	return successOp(fmt.Sprintf("Dropped %s", stashRef))
 }
 
-// StashAndSwitchBranch performs a safe branch switch by stashing changes first.
-// Flow: stash push → checkout (or checkout -b if createNew) → stash pop
+// StashAndSwitchBranch creates a new branch without disturbing pending changes,
+// or switches to an existing branch using stash push → checkout → stash pop.
 // If the stash pop fails due to conflicts, the stash is preserved.
 func (g *GitService) StashAndSwitchBranch(repoPath string, targetBranch string, createNew bool) OperationResult {
 	previewRelease, previewErr := previewMutationLease(repoPath)
@@ -3441,11 +3441,14 @@ func (g *GitService) StashAndSwitchBranch(repoPath string, targetBranch string, 
 		return failedOp("Branch name is required")
 	}
 
-	// A new branch preserves the working tree and index, including selected
-	// rename pairs, and also works before the first snapshot.
+	// A new branch starts at the same snapshot. Switching directly preserves
+	// the index (including rename pairs) and all unselected working changes,
+	// including before the first snapshot when Git cannot stash.
 	if createNew {
-		if ready := g.requireSaveBranch(repoPath); !ready.Success {
-			return ready
+		if !g.runner.RunGit(repoPath, "rev-parse", "--verify", "HEAD").Success {
+			if ready := g.requireSaveBranch(repoPath); !ready.Success {
+				return ready
+			}
 		}
 		if !g.runner.RunGit(repoPath, "check-ref-format", "--branch", targetBranch).Success {
 			return failedOp("That branch name is unavailable. Choose a valid new branch name and try again.")

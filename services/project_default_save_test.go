@@ -35,8 +35,8 @@ func TestSaveUsesSelectedDefaultWithoutRedirectingActiveBranch(t *testing.T) {
 
 func TestSaveWithoutDefaultAndDetachedProtection(t *testing.T) {
 	for _, mode := range []string{"unresolved", "deleted", "detached", "case-mismatch"} {
-		for _, staged := range []bool{false, true} {
-			t.Run(mode+map[bool]string{false: "/CommitAll", true: "/Commit"}[staged], func(t *testing.T) {
+		for _, action := range []string{"CommitAll", "Commit", "CommitFiles"} {
+			t.Run(mode+"/"+action, func(t *testing.T) {
 				repo := defaultBranchTestRepo(t, "trunk")
 				settings := NewRepositorySettingsService()
 				if mode != "unresolved" {
@@ -57,16 +57,19 @@ func TestSaveWithoutDefaultAndDetachedProtection(t *testing.T) {
 				if err := os.WriteFile(file, []byte("pending work"), 0644); err != nil {
 					t.Fatal(err)
 				}
-				if staged {
+				if action == "Commit" {
 					runGitCmd(t, repo, "add", ".")
 				}
 				beforeHead := runGitOutput(t, repo, "rev-parse", "HEAD")
 				beforeIndex := runGitOutput(t, repo, "diff", "--cached")
 				service := NewGitService()
 				var result OperationResult
-				if staged {
+				switch action {
+				case "Commit":
 					result = service.Commit(repo, "Keep this message")
-				} else {
+				case "CommitFiles":
+					result = service.CommitFiles(repo, "Keep this message", []string{"logic.L5X"})
+				default:
 					result = service.CommitAll(repo, "Keep this message")
 				}
 				if mode == "detached" {

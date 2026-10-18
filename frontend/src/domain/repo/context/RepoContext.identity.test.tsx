@@ -557,8 +557,11 @@ describe('RepoContext identity and GitHub authentication', () => {
     expect(trackCommitCreated).toHaveBeenCalledWith(expect.objectContaining({ isProtectedBranch: expected }));
   });
 
-  it.each(['save', 'branch-save'])('passes selected paths to %s without saving everything', async (action) => {
+  it.each([
+    ['save', 'main'], ['branch-save', 'main'], ['save', ''], ['branch-save', ''],
+  ])('passes selected paths to %s with default "%s" without saving everything', async (action, defaultBranch) => {
     GetUserProfile.mockResolvedValue({ name: 'Engineer', email: 'engineer@example.com' });
+    vi.mocked(GetProjectDefaultBranch).mockResolvedValue(defaultResult(defaultBranch));
     Status.mockResolvedValue({ branch: 'main', hasUpstream: true, totalLocalCommits: 1, changedFiles: [] });
     let api!: ReturnType<typeof useRepo>;
     renderHarness(value => { api = value; });
@@ -571,6 +574,7 @@ describe('RepoContext identity and GitHub authentication', () => {
     });
     expect(CommitFiles).toHaveBeenCalledExactlyOnceWith('/tmp/repo', 'Selected work', ['one.txt']);
     expect(CommitAll).not.toHaveBeenCalled();
+    expect(api.projectDefaultBranchPrompt).toBeNull();
   });
 
   it.each(['save', 'branch-save'])('keeps %s busy until the complete project is saved', async (action) => {

@@ -1050,8 +1050,8 @@ export function StartMergeWithOptions(repoPath: string, targetBranch: string, so
 }
 
 /**
- * StashAndSwitchBranch performs a safe branch switch by stashing changes first.
- * Flow: stash push → checkout (or checkout -b if createNew) → stash pop
+ * StashAndSwitchBranch creates a new branch without disturbing pending changes,
+ * or switches to an existing branch using stash push → checkout → stash pop.
  * If the stash pop fails due to conflicts, the stash is preserved.
  */
 export function StashAndSwitchBranch(repoPath: string, targetBranch: string, createNew: boolean): $CancellablePromise<$models.OperationResult> {
