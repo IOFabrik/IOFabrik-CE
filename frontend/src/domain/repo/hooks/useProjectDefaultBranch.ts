@@ -19,8 +19,6 @@ interface PendingSelection {
   session: RepositorySession;
   repoPath: string;
   originIdentity: string;
-  promise: Promise<string | null>;
-  resolve: (branch: string | null) => void;
 }
 
 // State belongs to RepoContext. The session identity rejects late responses,
@@ -33,9 +31,10 @@ export function useProjectDefaultBranch(repoPath: string | null, sessionRef: Mut
   const [isSavingProjectDefaultBranch, setSaving] = useState(false);
   const pending = useRef<PendingSelection | null>(null);
   const loadingRequest = useRef(0);
+  const selectionRequest = useRef(0);
 
   const cancelProjectDefaultBranchSelection = useCallback(() => {
-    pending.current?.resolve(null);
+    selectionRequest.current += 1;
     pending.current = null;
     setPrompt(null);
     setError('');
@@ -51,7 +50,7 @@ export function useProjectDefaultBranch(repoPath: string | null, sessionRef: Mut
 
   useEffect(() => {
     clearProjectDefaultBranch();
-    return () => { pending.current?.resolve(null); pending.current = null; };
+    return () => { selectionRequest.current += 1; pending.current = null; };
   }, [repoPath, clearProjectDefaultBranch]);
 
   const refreshProjectDefaultBranch = useCallback(async (discover = false, pathOverride?: string): Promise<ProjectDefaultBranchResult | null> => {
@@ -64,7 +63,7 @@ export function useProjectDefaultBranch(repoPath: string | null, sessionRef: Mut
       const result = await (discover ? RefreshProjectDefaultBranch(path) : GetProjectDefaultBranch(path));
       if (session !== sessionRef.current) return null;
       // A newer refresh may own the displayed state, but this invocation still
-      // returns its locally validated result to the waiting chooser/action.
+      // returns its locally validated result to the caller.
       if (request === loadingRequest.current && session.path === path) setProjectDefaultBranch(result);
       return result;
     } catch {
@@ -78,31 +77,17 @@ export function useProjectDefaultBranch(repoPath: string | null, sessionRef: Mut
     }
   }, [repoPath, sessionRef]);
 
-  const chooseProjectDefaultBranch = useCallback(async (pathOverride?: string): Promise<string | null> => {
+  // Settings owns this dialog. No operation waits for or resumes from it.
+  const chooseProjectDefaultBranch = useCallback(async (): Promise<void> => {
     const session = sessionRef.current;
-    const path = pathOverride || repoPath;
-    if (!path || (!pathOverride && session.path !== path)) return null;
-    if (pending.current?.session === session && pending.current.repoPath === path) return pending.current.promise;
-    const result = await refreshProjectDefaultBranch(false, pathOverride);
-    if (!result || session !== sessionRef.current) return null;
-    if (result.source === 'github') return result.effectiveBranch;
-    // Two entry points may have awaited the same local validation.
-    if (pending.current?.session === session && pending.current.repoPath === path) return pending.current.promise;
-    cancelProjectDefaultBranchSelection();
-    let resolve!: (branch: string | null) => void;
-    const promise = new Promise<string | null>(done => { resolve = done; });
-    pending.current = { session, repoPath: path, originIdentity: result.originIdentity, promise, resolve };
-    setPrompt({ repoPath: path, originIdentity: result.originIdentity, choices: result.choices, effectiveBranch: result.fallbackBranch || result.effectiveBranch });
-    return promise;
-  }, [repoPath, sessionRef, refreshProjectDefaultBranch, cancelProjectDefaultBranchSelection]);
-
-  // Temporary compatibility for the shipped Save flow; removed by #108.
-  const ensureProjectDefaultBranch = useCallback(async (pathOverride?: string): Promise<string | null> => {
-    const session = sessionRef.current;
-    const result = await refreshProjectDefaultBranch(false, pathOverride);
-    if (!result || session !== sessionRef.current) return null;
-    return result.availability === 'ready' ? result.effectiveBranch : chooseProjectDefaultBranch(pathOverride);
-  }, [refreshProjectDefaultBranch, chooseProjectDefaultBranch]);
+    if (!repoPath || session.path !== repoPath) return;
+    const request = ++selectionRequest.current;
+    const result = await refreshProjectDefaultBranch();
+    if (!result || session !== sessionRef.current || request !== selectionRequest.current || result.source === 'github') return;
+    pending.current = { session, repoPath, originIdentity: result.originIdentity };
+    setError('');
+    setPrompt({ repoPath, originIdentity: result.originIdentity, choices: result.choices, effectiveBranch: result.fallbackBranch });
+  }, [repoPath, sessionRef, refreshProjectDefaultBranch]);
 
   const submitProjectDefaultBranch = useCallback(async (branch: string): Promise<boolean> => {
     const selection = pending.current;
@@ -118,11 +103,10 @@ export function useProjectDefaultBranch(repoPath: string | null, sessionRef: Mut
       }
       const result = await refreshProjectDefaultBranch(false, selection.repoPath);
       if (selection !== pending.current || selection.session !== sessionRef.current) return false;
-      if (result?.availability !== 'ready') {
+      if (result?.identity !== 'known') {
         setError('The selected branch is unavailable. Refresh and choose another branch.');
         return false;
       }
-      selection.resolve(result.effectiveBranch);
       pending.current = null;
       setPrompt(null);
       return true;
@@ -158,12 +142,12 @@ export function useProjectDefaultBranch(repoPath: string | null, sessionRef: Mut
   return useMemo(() => ({
     projectDefaultBranch, projectDefaultBranchPrompt, projectDefaultBranchError,
     isLoadingProjectDefaultBranch, isSavingProjectDefaultBranch,
-    refreshProjectDefaultBranch, chooseProjectDefaultBranch, ensureProjectDefaultBranch,
+    refreshProjectDefaultBranch, chooseProjectDefaultBranch,
     submitProjectDefaultBranch, cancelProjectDefaultBranchSelection, clearProjectDefaultFallback,
     clearProjectDefaultBranch,
   }), [projectDefaultBranch, projectDefaultBranchPrompt, projectDefaultBranchError,
     isLoadingProjectDefaultBranch, isSavingProjectDefaultBranch,
-    refreshProjectDefaultBranch, chooseProjectDefaultBranch, ensureProjectDefaultBranch,
+    refreshProjectDefaultBranch, chooseProjectDefaultBranch,
     submitProjectDefaultBranch, cancelProjectDefaultBranchSelection, clearProjectDefaultFallback,
     clearProjectDefaultBranch]);
 }

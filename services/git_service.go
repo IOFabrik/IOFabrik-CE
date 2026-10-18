@@ -606,7 +606,7 @@ func (g *GitService) CommitAll(repoPath string, message string) (opResult Operat
 		opResult = failedOp("Commit message is required")
 		return
 	}
-	if readiness := g.requireSaveReady(repoPath); !readiness.Success {
+	if readiness := g.requireSaveBranch(repoPath); !readiness.Success {
 		return readiness
 	}
 
@@ -963,7 +963,7 @@ func (g *GitService) Commit(repoPath string, message string) (opResult Operation
 		opResult = failedOp("Commit message is required")
 		return
 	}
-	if readiness := g.requireSaveReady(repoPath); !readiness.Success {
+	if readiness := g.requireSaveBranch(repoPath); !readiness.Success {
 		return readiness
 	}
 	result := g.runner.RunGit(repoPath, "commit", "-m", message)
@@ -3407,6 +3407,21 @@ func (g *GitService) StashAndSwitchBranch(repoPath string, targetBranch string, 
 	defer func() { done(nil, nil) }()
 	if targetBranch == "" {
 		return failedOp("Branch name is required")
+	}
+
+	// Git cannot stash before the first snapshot. Creating a new unborn branch
+	// preserves the working tree and index, so it needs no stash/restore cycle.
+	if createNew && !g.runner.RunGit(repoPath, "rev-parse", "--verify", "HEAD").Success {
+		if ready := g.requireSaveBranch(repoPath); !ready.Success {
+			return ready
+		}
+		if !g.runner.RunGit(repoPath, "check-ref-format", "--branch", targetBranch).Success {
+			return failedOp("That branch name is unavailable. Choose a valid new branch name and try again.")
+		}
+		if result := g.runner.RunGit(repoPath, "checkout", "-b", targetBranch); !result.Success {
+			return failedOp("The new branch could not be created. Choose another branch name and try again.")
+		}
+		return successOp("New branch created with your unsaved changes.")
 	}
 
 	// Check if we have changes to stash

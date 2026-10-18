@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { GetTrackedPatterns, TrackPattern } from '../../../../bindings/iofabrik/services/lfsservice';
-import { useRepo, type FileStatus } from '../../../context';
+import { type FileStatus } from '../../../context';
 import { getLFSAutoTrackCandidates, type LFSAutoTrackCandidate } from '../../../domain/repo/services/lfs-auto-track';
 
 interface UseLfsAutoTrackBeforeSaveOptions {
@@ -30,7 +30,6 @@ export function useLfsAutoTrackBeforeSave({
   repoPath,
   changedFiles,
 }: UseLfsAutoTrackBeforeSaveOptions): UseLfsAutoTrackBeforeSaveResult {
-  const { ensureProjectDefaultBranch } = useRepo();
   const activeSession = useRef({ repoPath });
   if (activeSession.current.repoPath !== repoPath) activeSession.current = { repoPath };
   const mounted = useRef(true);
@@ -79,8 +78,9 @@ export function useLfsAutoTrackBeforeSave({
     preparing.current = true;
     try {
       const session = activeSession.current;
-      if (!await ensureProjectDefaultBranch() || !mounted.current || session !== activeSession.current) return;
-      pendingSaveRef.current = { action: saveAction, onSuccess };
+      if (!mounted.current || session !== activeSession.current) return;
+      const pending = { action: saveAction, onSuccess };
+      pendingSaveRef.current = pending;
 
       if (!repoPath) {
         await runPendingSave();
@@ -89,7 +89,7 @@ export function useLfsAutoTrackBeforeSave({
 
       try {
         const trackedPatterns = await GetTrackedPatterns(repoPath).catch(() => []);
-        if (!mounted.current || session !== activeSession.current) return;
+        if (!mounted.current || session !== activeSession.current || pendingSaveRef.current !== pending) return;
         const autoTrackCandidates = getLFSAutoTrackCandidates(changedFiles, trackedPatterns || []);
 
         if (autoTrackCandidates.length === 0) {
@@ -107,7 +107,7 @@ export function useLfsAutoTrackBeforeSave({
     } finally {
       preparing.current = false;
     }
-  }, [changedFiles, repoPath, runPendingSave, ensureProjectDefaultBranch]);
+  }, [changedFiles, repoPath, runPendingSave]);
 
   const toggleCandidate = useCallback((filePath: string): void => {
     setSelectedFilePaths(prev => {
@@ -143,9 +143,8 @@ export function useLfsAutoTrackBeforeSave({
     applying.current = true;
     try {
       const session = activeSession.current;
-      if (!await ensureProjectDefaultBranch() || !mounted.current || session !== activeSession.current) return;
-      // Cancel can run while readiness is pending. A later Save, even with the
-      // same callback, needs its own confirmation before changing attributes.
+      if (!mounted.current || session !== activeSession.current) return;
+      // A replacement Save needs its own confirmation before changing attributes.
       if (pending !== pendingSaveRef.current) return;
       if (!repoPath) {
         setModalOpen(false);
@@ -183,7 +182,7 @@ export function useLfsAutoTrackBeforeSave({
     } finally {
       applying.current = false;
     }
-  }, [candidates, repoPath, runPendingSave, selectedFilePaths, ensureProjectDefaultBranch]);
+  }, [candidates, repoPath, runPendingSave, selectedFilePaths]);
 
   return {
     modalOpen,

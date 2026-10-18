@@ -118,7 +118,7 @@ function ExplorerView(): JSX.Element {
     const hasUpstream = repoStatus?.hasUpstream ?? true;
     const totalLocalCommits = repoStatus?.totalLocalCommits || 0;
     const branchName = repoStatus?.branch || '';
-    const isDefaultBranch = projectDefaultBranch?.availability === 'ready'
+    const isDefaultBranch = projectDefaultBranch?.identity === 'known'
       && branchName === projectDefaultBranch.effectiveBranch;
     const needsPush = ahead > 0 || (!hasUpstream && totalLocalCommits > 0);
 
@@ -131,7 +131,7 @@ function ExplorerView(): JSX.Element {
     if (needsPush) {
       return { type: 'push', ahead, hasUpstream, totalLocalCommits };
     }
-    if (branchName && projectDefaultBranch?.availability === 'ready' && !isDefaultBranch) {
+    if (branchName && projectDefaultBranch?.identity === 'known' && !isDefaultBranch) {
       return { type: 'featureBranch', branchName };
     }
     return { type: 'synced' };
@@ -338,7 +338,7 @@ function ExplorerView(): JSX.Element {
         status={panelState.type}
         folderName={panelState.type === 'noRepo' ? panelState.folderName : undefined}
         branchName={repoStatus?.branch}
-        effectiveDefaultBranch={projectDefaultBranch?.availability === 'ready' ? projectDefaultBranch.effectiveBranch : undefined}
+        effectiveDefaultBranch={projectDefaultBranch?.identity === 'known' ? projectDefaultBranch.effectiveBranch : undefined}
         repoPath={repoPath || undefined}
         ahead={panelState.type === 'push' ? panelState.ahead : undefined}
         hasUpstream={panelState.type === 'push' ? panelState.hasUpstream : undefined}

@@ -607,8 +607,7 @@ export interface RepoContextValue {
   isLoadingProjectDefaultBranch: boolean;
   isSavingProjectDefaultBranch: boolean;
   refreshProjectDefaultBranch: (discover?: boolean, pathOverride?: string) => Promise<ProjectDefaultBranchResult | null>;
-  chooseProjectDefaultBranch: (pathOverride?: string) => Promise<string | null>;
-  ensureProjectDefaultBranch: (pathOverride?: string) => Promise<string | null>;
+  chooseProjectDefaultBranch: () => Promise<void>;
   submitProjectDefaultBranch: (branch: string) => Promise<boolean>;
   cancelProjectDefaultBranchSelection: () => void;
   clearProjectDefaultFallback: () => Promise<boolean>;

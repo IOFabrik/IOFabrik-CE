@@ -80,8 +80,8 @@ const {
 }));
 
 vi.mock('../../../../bindings/iofabrik/services/repositorysettingsservice', () => ({
-  GetProjectDefaultBranch: vi.fn().mockResolvedValue({ effectiveBranch: 'main', mode: 'automatic', availability: 'ready', choices: ['main'] }),
-  RefreshProjectDefaultBranch: vi.fn().mockResolvedValue({ effectiveBranch: 'main', mode: 'automatic', availability: 'ready', choices: ['main'] }),
+  GetProjectDefaultBranch: vi.fn().mockResolvedValue({ effectiveBranch: 'main', identity: 'known', choices: ['main'] }),
+  RefreshProjectDefaultBranch: vi.fn().mockResolvedValue({ effectiveBranch: 'main', identity: 'known', choices: ['main'] }),
   SetProjectDefaultBranch: vi.fn(),
   ClearProjectDefaultFallback: vi.fn(),
 }));
@@ -243,11 +243,11 @@ import GitHubStatusBanner from '../../../widgets/layout/GitHubStatusBanner';
 import { GetProjectDefaultBranch, RefreshProjectDefaultBranch, SetProjectDefaultBranch } from '../../../../bindings/iofabrik/services/repositorysettingsservice';
 import { StashAndSwitchBranch } from '../services/repo-commands';
 import { trackCommitBranchAndSave, trackCommitCreated } from '../../analytics/analytics';
-import { ProjectDefaultBranchAvailability, ProjectDefaultBranchMode, ProjectDefaultBranchResult } from '../../../../bindings/iofabrik/services/models';
+import { ProjectDefaultBranchIdentity, ProjectDefaultBranchResult } from '../../../../bindings/iofabrik/services/models';
 
 const defaultResult = (branch = 'main') => new ProjectDefaultBranchResult({
-  effectiveBranch: branch, mode: ProjectDefaultBranchMode.ProjectDefaultManual,
-  availability: branch ? ProjectDefaultBranchAvailability.ProjectDefaultReady : ProjectDefaultBranchAvailability.ProjectDefaultNeedsSelection,
+  effectiveBranch: branch,
+  identity: branch ? ProjectDefaultBranchIdentity.ProjectDefaultKnown : ProjectDefaultBranchIdentity.ProjectDefaultUnknown,
   choices: ['main', 'trunk', 'release/2026'], originRepository: '', lookupStatus: 'cached', lookupMessage: '',
 });
 
@@ -418,64 +418,98 @@ describe('RepoContext identity and GitHub authentication', () => {
     expect(onStepChange.mock.calls).toEqual([[0]]);
   });
 
-  it.each(['save', 'branch-save'])('cancels unresolved-default %s before any requested mutation', async (action) => {
-    vi.mocked(GetProjectDefaultBranch).mockResolvedValue(defaultResult(''));
-    let api!: ReturnType<typeof useRepo>;
-    renderHarness(value => { api = value; });
-    await act(async () => { await api.openRepo('/tmp/repo'); });
-    let saving!: Promise<boolean>;
-    act(() => { saving = action === 'save' ? api.commitChanges('Pending message') : api.branchAndCommit('work', 'Pending message'); });
-    await waitFor(() => expect(api.projectDefaultBranchPrompt?.repoPath).toBe('/tmp/repo'));
-    expect(api.gitIdentityPrompt).toBeNull();
-    await act(async () => { api.cancelProjectDefaultBranchSelection(); });
-    expect(await saving).toBe(false);
-    expect(CommitAll).not.toHaveBeenCalled();
-    expect(StashAndSwitchBranch).not.toHaveBeenCalled();
-  });
-
-  it('resumes one Save after confirmed default selection and rejects overlapping Saves', async () => {
+  it.each(['save', 'branch-save'])('allows unknown-default %s without a Settings chooser and reports unknown analytics', async (action) => {
     EnsureIdentity.mockResolvedValue({ wasAutoSet: false, name: 'Engineer', email: 'engineer@example.com' });
     vi.mocked(GetProjectDefaultBranch).mockResolvedValue(defaultResult(''));
     let api!: ReturnType<typeof useRepo>;
     renderHarness(value => { api = value; });
     await act(async () => { await api.openRepo('/tmp/repo'); });
-    let saving!: Promise<boolean>;
-    act(() => { saving = api.commitChanges('Pending message'); });
-    await waitFor(() => expect(api.projectDefaultBranchPrompt).not.toBeNull());
-    await act(async () => { expect(await api.commitChanges('Duplicate')).toBe(false); });
-    vi.mocked(GetProjectDefaultBranch).mockResolvedValue(defaultResult('trunk'));
-    await act(async () => { expect(await api.submitProjectDefaultBranch('trunk')).toBe(true); });
-    await act(async () => { expect(await saving).toBe(true); });
+    await act(async () => { expect(await (action === 'save' ? api.commitChanges('Pending message') : api.branchAndCommit('work', 'Pending message'))).toBe(true); });
+    expect(api.projectDefaultBranchPrompt).toBeNull();
     expect(CommitAll).toHaveBeenCalledExactlyOnceWith('/tmp/repo', 'Pending message');
-    expect(SetProjectDefaultBranch).toHaveBeenCalledExactlyOnceWith('/tmp/repo', 'trunk', '');
+    expect(SetProjectDefaultBranch).not.toHaveBeenCalled();
+    if (action === 'save') expect(trackCommitCreated).toHaveBeenCalledWith(expect.objectContaining({ isProtectedBranch: null }));
+    else expect(trackCommitBranchAndSave).toHaveBeenCalledWith(expect.objectContaining({ wasOnProtectedBranch: null }));
   });
 
-  it('cancels a waiting Save when the project changes', async () => {
+  it('allows one Save while rejecting overlapping requests without waiting for Settings', async () => {
+    EnsureIdentity.mockResolvedValue({ wasAutoSet: false, name: 'Engineer', email: 'engineer@example.com' });
     vi.mocked(GetProjectDefaultBranch).mockResolvedValue(defaultResult(''));
+    let api!: ReturnType<typeof useRepo>;
+    renderHarness(value => { api = value; });
+    await act(async () => { await api.openRepo('/tmp/repo'); });
+    let finish!: (value: { success: boolean }) => void;
+    CommitAll.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    let saving!: Promise<boolean>;
+    act(() => { saving = api.commitChanges('Pending message'); });
+    await waitFor(() => expect(CommitAll).toHaveBeenCalled());
+    await act(async () => { expect(await api.commitChanges('Duplicate')).toBe(false); });
+    await act(async () => { finish({ success: true }); expect(await saving).toBe(true); });
+    expect(CommitAll).toHaveBeenCalledExactlyOnceWith('/tmp/repo', 'Pending message');
+    expect(api.projectDefaultBranchPrompt).toBeNull();
+  });
+
+  it('cancels Save when the project changes during local classification', async () => {
     let api!: ReturnType<typeof useRepo>;
     renderHarness(value => { api = value; });
     await act(async () => { await api.openRepo('/tmp/first'); });
+    let finish!: (value: ProjectDefaultBranchResult) => void;
+    vi.mocked(GetProjectDefaultBranch).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }) as ReturnType<typeof GetProjectDefaultBranch>);
     let saving!: Promise<boolean>;
     act(() => { saving = api.commitChanges('First project only'); });
-    await waitFor(() => expect(api.projectDefaultBranchPrompt?.repoPath).toBe('/tmp/first'));
-    await act(async () => { await api.openRepo('/tmp/second'); });
+    await act(async () => { await api.openRepo('/tmp/second'); finish(defaultResult('')); });
     expect(await saving).toBe(false);
     expect(api.projectDefaultBranchPrompt).toBeNull();
     expect(CommitAll).not.toHaveBeenCalled();
-    expect(SetProjectDefaultBranch).not.toHaveBeenCalled();
   });
 
-  it('keeps first-snapshot work intact before branch-and-save', async () => {
+  it('allows the first snapshot on a new work branch without default identity', async () => {
     EnsureIdentity.mockResolvedValue({ wasAutoSet: false, name: 'Engineer', email: 'engineer@example.com' });
+    vi.mocked(GetProjectDefaultBranch).mockResolvedValue(defaultResult(''));
     Status.mockResolvedValue({ branch: 'main', hasUpstream: false, totalLocalCommits: 0, changedFiles: [] });
     let api!: ReturnType<typeof useRepo>;
     renderHarness(value => { api = value; });
     await act(async () => { await api.openRepo('/tmp/repo'); });
-    await act(async () => { expect(await api.branchAndCommit('work', 'First snapshot')).toBe(false); });
+    await act(async () => { expect(await api.branchAndCommit('work', 'First snapshot')).toBe(true); });
+    expect(StashAndSwitchBranch).toHaveBeenCalledWith('/tmp/repo', 'work', true);
+    expect(CommitAll).toHaveBeenCalledExactlyOnceWith('/tmp/repo', 'First snapshot');
+    expect(api.projectDefaultBranchPrompt).toBeNull();
+  });
+
+  it.each(['', 'HEAD'])('reports unavailable classification when Save fails with detached branch %j', async (branch) => {
+    EnsureIdentity.mockResolvedValue({ wasAutoSet: false, name: 'Engineer', email: 'engineer@example.com' });
+    DetectRepo.mockResolvedValue({ path: '/tmp/repo', isRepo: true, branch, hasError: false });
+    CommitAll.mockResolvedValue({ success: false, message: '', error: 'Switch to a branch, then save again.' });
+    let api!: ReturnType<typeof useRepo>;
+    renderHarness(value => { api = value; });
+    await act(async () => { await api.openRepo('/tmp/repo'); });
+    await act(async () => { expect(await api.commitChanges('Keep work')).toBe(false); });
+    expect(trackCommitCreated).toHaveBeenCalledWith(expect.objectContaining({ success: false, branchName: branch, isProtectedBranch: null }));
+  });
+
+  it('rejects branch-and-save on detached HEAD before switching or staging', async () => {
+    EnsureIdentity.mockResolvedValue({ wasAutoSet: false, name: 'Engineer', email: 'engineer@example.com' });
+    DetectRepo.mockResolvedValue({ path: '/tmp/repo', isRepo: true, branch: '', hasError: false });
+    let api!: ReturnType<typeof useRepo>;
+    renderHarness(value => { api = value; });
+    await act(async () => { await api.openRepo('/tmp/repo'); });
+    await act(async () => { expect(await api.branchAndCommit('work', 'Keep work')).toBe(false); });
     expect(StashAndSwitchBranch).not.toHaveBeenCalled();
     expect(CommitAll).not.toHaveBeenCalled();
-    await act(async () => { expect(await api.commitChanges('First snapshot')).toBe(true); });
-    expect(CommitAll).toHaveBeenCalledExactlyOnceWith('/tmp/repo', 'First snapshot');
+  });
+
+  it.each(['save', 'branch-save'])('rejects a stale %s callback retained after a project switch', async (action) => {
+    EnsureIdentity.mockResolvedValue({ wasAutoSet: false, name: 'Engineer', email: 'engineer@example.com' });
+    let api!: ReturnType<typeof useRepo>;
+    renderHarness(value => { api = value; });
+    await act(async () => { await api.openRepo('/tmp/first'); });
+    const oldSave = action === 'save' ? () => oldCommit('Old work') : () => oldBranchSave('work', 'Old work');
+    const oldCommit = api.commitChanges;
+    const oldBranchSave = api.branchAndCommit;
+    await act(async () => { await api.openRepo('/tmp/second'); });
+    await act(async () => { expect(await oldSave()).toBe(false); });
+    expect(CommitAll).not.toHaveBeenCalled();
+    expect(StashAndSwitchBranch).not.toHaveBeenCalled();
   });
 
   it.each(['save', 'branch-save'])('suppresses %s completion after switching projects during refresh', async (action) => {

@@ -206,8 +206,8 @@ vi.mock('../../../../bindings/iofabrik/services/filewatcherservice', () => ({
 }));
 
 vi.mock('../../../../bindings/iofabrik/services/repositorysettingsservice', () => ({
-  GetProjectDefaultBranch: vi.fn().mockResolvedValue({ effectiveBranch: 'main', mode: 'automatic', availability: 'ready', choices: ['main'] }),
-  RefreshProjectDefaultBranch: vi.fn().mockResolvedValue({ effectiveBranch: 'main', mode: 'automatic', availability: 'ready', choices: ['main'] }),
+  GetProjectDefaultBranch: vi.fn().mockResolvedValue({ effectiveBranch: 'main', identity: 'known', choices: ['main'] }),
+  RefreshProjectDefaultBranch: vi.fn().mockResolvedValue({ effectiveBranch: 'main', identity: 'known', choices: ['main'] }),
   SetProjectDefaultBranch: vi.fn(),
   ClearProjectDefaultFallback: vi.fn(),
   GetRemotes,

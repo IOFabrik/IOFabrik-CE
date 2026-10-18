@@ -46,37 +46,20 @@ const (
 	ProjectDefaultFallbackUnavailable ProjectDefaultFallbackStatus = "unavailable"
 )
 
-type ProjectDefaultBranchMode string
-
-const (
-	ProjectDefaultAutomatic ProjectDefaultBranchMode = "automatic"
-	ProjectDefaultManual    ProjectDefaultBranchMode = "manual"
-)
-
-type ProjectDefaultBranchAvailability string
-
-const (
-	ProjectDefaultReady          ProjectDefaultBranchAvailability = "ready"
-	ProjectDefaultNeedsSelection ProjectDefaultBranchAvailability = "needs-selection"
-)
-
 // ProjectDefaultBranchResult separates identity, provenance, lookup diagnostics,
 // and local refs. Known identity does not promise an operation can execute.
-// Mode/Availability are deprecated compatibility for Save until #108 migrates it.
 type ProjectDefaultBranchResult struct {
-	OriginIdentity   string                           `json:"originIdentity"`
-	Identity         ProjectDefaultBranchIdentity     `json:"identity"`
-	Source           ProjectDefaultBranchSource       `json:"source"`
-	FallbackBranch   string                           `json:"fallbackBranch"`
-	FallbackStatus   ProjectDefaultFallbackStatus     `json:"fallbackStatus"`
-	HasLocalRef      bool                             `json:"hasLocalRef"`
-	EffectiveBranch  string                           `json:"effectiveBranch"`
-	Mode             ProjectDefaultBranchMode         `json:"mode"`
-	Availability     ProjectDefaultBranchAvailability `json:"availability"`
-	OriginRepository string                           `json:"originRepository"`
-	LookupStatus     string                           `json:"lookupStatus"`
-	LookupMessage    string                           `json:"lookupMessage"`
-	Choices          []string                         `json:"choices"`
+	OriginIdentity   string                       `json:"originIdentity"`
+	Identity         ProjectDefaultBranchIdentity `json:"identity"`
+	Source           ProjectDefaultBranchSource   `json:"source"`
+	FallbackBranch   string                       `json:"fallbackBranch"`
+	FallbackStatus   ProjectDefaultFallbackStatus `json:"fallbackStatus"`
+	HasLocalRef      bool                         `json:"hasLocalRef"`
+	EffectiveBranch  string                       `json:"effectiveBranch"`
+	OriginRepository string                       `json:"originRepository"`
+	LookupStatus     string                       `json:"lookupStatus"`
+	LookupMessage    string                       `json:"lookupMessage"`
+	Choices          []string                     `json:"choices"`
 }
 
 // Services can be constructed independently (including by initialization), so
@@ -124,7 +107,7 @@ func (r *RepositorySettingsService) projectDefaultChoices(repoPath string) []str
 		}
 	}
 	// An imported unborn branch is offered as an explicit choice, never inferred
-	// as the default. Only initialized or manually selected unborn names are ready.
+	// as the default. Initialized or explicitly selected unborn names can supply a fallback.
 	if unborn := r.projectUnbornBranch(repoPath); unborn != "" {
 		choices[unborn] = true
 	}
@@ -198,7 +181,6 @@ func (r *RepositorySettingsService) resolveProjectDefault(repoPath string, confi
 	preference := reconcileProjectDefault(config, origin, repository).DefaultBranch
 	result := ProjectDefaultBranchResult{
 		Identity: ProjectDefaultUnknown, Source: ProjectDefaultSourceNone,
-		Mode: ProjectDefaultAutomatic, Availability: ProjectDefaultNeedsSelection,
 		OriginIdentity:   projectDefaultOriginIdentity(origin, repository),
 		OriginRepository: repository, LookupStatus: "not-requested", Choices: r.projectDefaultChoices(repoPath),
 		FallbackBranch: preference.FallbackBranch, FallbackStatus: ProjectDefaultFallbackNone,
@@ -215,11 +197,8 @@ func (r *RepositorySettingsService) resolveProjectDefault(repoPath string, confi
 	} else if result.FallbackStatus == ProjectDefaultFallbackAvailable {
 		result.EffectiveBranch, result.Source = preference.FallbackBranch, ProjectDefaultSourceFallback
 	}
-	if result.Source == ProjectDefaultSourceFallback || (result.Source == ProjectDefaultSourceNone && result.FallbackBranch != "") {
-		result.Mode = ProjectDefaultManual
-	}
 	if result.EffectiveBranch != "" {
-		result.Identity, result.Availability = ProjectDefaultKnown, ProjectDefaultReady
+		result.Identity = ProjectDefaultKnown
 		result.HasLocalRef = r.projectDefaultUsable(repoPath, result.EffectiveBranch, false)
 	}
 	return result

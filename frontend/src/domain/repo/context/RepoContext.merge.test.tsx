@@ -92,8 +92,8 @@ const {
 }));
 
 vi.mock('../../../../bindings/iofabrik/services/repositorysettingsservice', () => ({
-  GetProjectDefaultBranch: vi.fn().mockResolvedValue({ effectiveBranch: '', mode: 'automatic', availability: 'needs-selection', choices: [] }),
-  RefreshProjectDefaultBranch: vi.fn().mockResolvedValue({ effectiveBranch: '', mode: 'automatic', availability: 'needs-selection', choices: [] }),
+  GetProjectDefaultBranch: vi.fn().mockResolvedValue({ effectiveBranch: '', identity: 'unknown', choices: [] }),
+  RefreshProjectDefaultBranch: vi.fn().mockResolvedValue({ effectiveBranch: '', identity: 'unknown', choices: [] }),
   SetProjectDefaultBranch: vi.fn(),
   ClearProjectDefaultFallback: vi.fn(),
 }));
