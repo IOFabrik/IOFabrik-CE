@@ -137,7 +137,9 @@ that every operation is executable and must not be adopted by other workflows.
 
 Discovery runs on project open and explicit refresh, using
 `gh repo view <origin-repository> --json nameWithOwner,defaultBranchRef`.
-Tool/authentication/network failures and malformed, missing, mismatched, or invalid
+GitHub may return a canonical repository name after a rename or transfer; discovery
+accepts that response and keeps the cache bound to the explicitly requested origin.
+Tool/authentication/network failures and malformed, missing, or invalid
 metadata retain the last successful same-origin identity. A valid response with
 an explicit `defaultBranchRef: null` clears automatic identity, exposing the
 fallback or unknown state. Branch names preserve case; neither conventional names
