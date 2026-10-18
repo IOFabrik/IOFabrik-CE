@@ -1,52 +1,84 @@
-IOFABRIK BETA SOFTWARE LICENSE AGREEMENT
-Version: 0.1.0
-Effective Date: February 15, 2026
+IOFabrik CE License
 
-IMPORTANT: PLEASE READ THIS AGREEMENT CAREFULLY. BY SELECTING "I ACCEPT" OR INSTALLING, COPYING, ACCESSING, OR USING THE SOFTWARE, YOU AGREE TO BE LEGALLY BOUND BY THIS AGREEMENT. IF YOU DO NOT AGREE, SELECT "I DO NOT ACCEPT" AND DO NOT INSTALL OR USE THE SOFTWARE.
+IOFabrik makes IOFabrik CE available under the Sustainable Use License, version 1.0,
+as set out below, except for material covered by separate license notices.
+Third-party components retain the original licenses provided by their owners.
 
-This Beta Software License Agreement ("Agreement") is entered into between IOFabrik ("IOFabrik", "we", "us", or "our") and you ("you" or "Licensee").
+The Sustainable Use License terms below are reproduced without changes from n8n:
+https://github.com/n8n-io/n8n/blob/f754b22a3f49c1528887c52902073ce3c0127645/LICENSE.md
 
-1. BETA STATUS AND RISK ACKNOWLEDGEMENT
-The software is pre-release beta software ("Beta Software") and is not final, production-ready software. Beta Software may contain defects, bugs, design flaws, data corruption risks, security vulnerabilities, and other issues that could cause failures, downtime, or loss of data. You assume all risks arising from installation or use of the Beta Software.
+For permission to use IOFabrik CE beyond these terms, contact hello@iofabrik.com.
 
-2. LICENSE GRANT
-Subject to your compliance with this Agreement, IOFabrik grants you a limited, personal, revocable, non-transferable, non-sublicensable, non-exclusive license to install and use the Beta Software solely for internal testing and evaluation purposes.
+Sustainable Use License
 
-3. LICENSE RESTRICTIONS
-Except as expressly permitted in this Agreement or by applicable law, you must not:
-(a) sell, lease, sublicense, assign, distribute, publish, or otherwise make the Beta Software available to any third party;
-(b) modify, translate, adapt, reverse engineer, decompile, disassemble, or create derivative works of the Beta Software;
-(c) use the Beta Software for production or safety-critical operations;
-(d) remove, obscure, or alter any proprietary notices, labels, or trademarks;
-(e) use the Beta Software in violation of any law, regulation, or third-party rights.
+Version 1.0
 
-4. FEEDBACK
-If you provide suggestions, comments, bug reports, feature requests, or other feedback regarding the Beta Software ("Feedback"), you grant IOFabrik a worldwide, perpetual, irrevocable, royalty-free, fully paid-up license to use, reproduce, modify, distribute, and otherwise exploit that Feedback for any purpose without restriction or compensation to you.
+Acceptance
 
-5. CONFIDENTIALITY
-The Beta Software, including non-public features, performance, behavior, and documentation, is confidential information of IOFabrik. You agree not to disclose, demonstrate, benchmark publicly, or provide access to the Beta Software or related confidential information to any third party without prior written consent from IOFabrik.
+By using the software, you agree to all of the terms and conditions below.
 
-6. NO WARRANTY
-TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW, THE BETA SOFTWARE IS PROVIDED "AS IS" AND "AS AVAILABLE," WITH ALL FAULTS, AND WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, WHETHER EXPRESS, IMPLIED, STATUTORY, OR OTHERWISE. IOFABRIK SPECIFICALLY DISCLAIMS ALL IMPLIED WARRANTIES, INCLUDING MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, TITLE, NON-INFRINGEMENT, ACCURACY, QUIET ENJOYMENT, AND THAT THE BETA SOFTWARE WILL BE UNINTERRUPTED, ERROR-FREE, OR SECURE.
+Copyright License
 
-7. LIMITATION OF LIABILITY
-TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW, IN NO EVENT WILL IOFABRIK OR ITS AFFILIATES, OFFICERS, DIRECTORS, EMPLOYEES, LICENSORS, OR SUPPLIERS BE LIABLE FOR ANY INDIRECT, INCIDENTAL, SPECIAL, CONSEQUENTIAL, EXEMPLARY, OR PUNITIVE DAMAGES, OR ANY LOSS OF PROFITS, REVENUE, GOODWILL, BUSINESS, DATA, OR USE, ARISING OUT OF OR RELATED TO THIS AGREEMENT OR THE BETA SOFTWARE, WHETHER BASED ON CONTRACT, TORT (INCLUDING NEGLIGENCE), STRICT LIABILITY, OR ANY OTHER THEORY, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGES.
+The licensor grants you a non-exclusive, royalty-free, worldwide, non-sublicensable, non-transferable license
+to use, copy, distribute, make available, and prepare derivative works of the software, in each case subject
+to the limitations below.
 
-TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW, IOFABRIK'S TOTAL AGGREGATE LIABILITY ARISING OUT OF OR RELATED TO THIS AGREEMENT OR THE BETA SOFTWARE WILL NOT EXCEED TEN U.S. DOLLARS (US $10.00).
+Limitations
 
-8. TERM AND TERMINATION
-This Agreement is effective when you accept it and continues until terminated. IOFabrik may suspend or terminate this Agreement and/or your access to the Beta Software at any time, with or without notice, for any reason. This Agreement will also terminate automatically upon general commercial release of the software unless otherwise stated by IOFabrik.
+You may use or modify the software only for your own internal business purposes or for non-commercial or
+personal use. You may distribute the software or provide it to others only if you do so free of charge for
+non-commercial purposes. You may not alter, remove, or obscure any licensing, copyright, or other notices of
+the licensor in the software. Any use of the licensor’s trademarks is subject to applicable law.
 
-Upon termination, all rights granted to you under this Agreement immediately end, and you must cease all use of the Beta Software and delete all copies in your possession or control.
+Patents
 
-9. EXPORT COMPLIANCE
-You agree to comply with all applicable export control and sanctions laws and regulations. You represent that you are not located in, under the control of, or a national or resident of any country or party to which export is prohibited.
+The licensor grants you a license, under any patent claims the licensor can license, or becomes able to
+license, to make, have made, use, sell, offer for sale, import and have imported the software, in each case
+subject to the limitations and conditions in this license. This license does not cover any patent claims that
+you cause to be infringed by modifications or additions to the software. If you or your company make any
+written claim that the software infringes or contributes to infringement of any patent, your patent license
+for the software granted under these terms ends immediately. If your company makes such a claim, your patent
+license ends immediately for work on behalf of your company.
 
-10. GOVERNING LAW
-This Agreement is governed by the laws of the jurisdiction where IOFabrik is organized, excluding conflict-of-law rules. You agree that any disputes arising out of or relating to this Agreement will be brought in courts of competent jurisdiction in that jurisdiction, unless applicable law requires otherwise.
+Notices
 
-11. ENTIRE AGREEMENT; SEVERABILITY
-This Agreement is the entire agreement between you and IOFabrik regarding the Beta Software and supersedes prior or contemporaneous communications on this subject. If any provision is held unenforceable, the remaining provisions will remain in full force and effect.
+You must ensure that anyone who gets a copy of any part of the software from you also gets a copy of these
+terms. If you modify the software, you must include in any modified copies of the software a prominent notice
+stating that you have modified the software.
 
-12. CONTACT
-For questions regarding this Agreement, contact IOFabrik support through official project channels.
+No Other Rights
+
+These terms do not imply any licenses other than those expressly granted in these terms.
+
+Termination
+
+If you use the software in violation of these terms, such use is not licensed, and your license will
+automatically terminate. If the licensor provides you with a notice of your violation, and you cease all
+violation of this license no later than 30 days after you receive that notice, your license will be reinstated
+retroactively. However, if you violate these terms after such reinstatement, any additional violation of these
+terms will cause your license to terminate automatically and permanently.
+
+No Liability
+
+As far as the law allows, the software comes as is, without any warranty or condition, and the licensor will
+not be liable to you for any damages arising out of these terms or the use or nature of the software, under
+any kind of legal claim.
+
+Definitions
+
+The “licensor” is the entity offering these terms.
+
+The “software” is the software the licensor makes available under these terms, including any portion of it.
+
+“You” refers to the individual or entity agreeing to these terms.
+
+“Your company” is any legal entity, sole proprietorship, or other kind of organization that you work for, plus
+all organizations that have control over, are under the control of, or are under common control with that
+organization. Control means ownership of substantially all the assets of an entity, or the power to direct its
+management and policies by vote, contract, or otherwise. Control can be direct or indirect.
+
+“Your license” is the license granted to you for the software under these terms.
+
+“Use” means anything you do with the software requiring your license.
+
+“Trademark” means trademarks, service marks, and similar rights.

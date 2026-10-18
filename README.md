@@ -21,4 +21,8 @@ Read the [IOFabrik documentation](https://iofabrik.com/docs/) for installation i
 
 ## License
 
-IOFabrik CE is licensed under the [GNU Affero General Public License v3.0](License.md).
+IOFabrik CE is source-available under the [Sustainable Use License, version 1.0](License.md), using the same license terms as n8n.
+
+The license allows use and modification for your own internal business purposes or for non-commercial or personal use. Redistribution is allowed only free of charge for non-commercial purposes. See [the full license](License.md) for all terms, or contact [hello@iofabrik.com](mailto:hello@iofabrik.com) for permission beyond them.
+
+Third-party components retain their own licenses. Previously published versions remain governed by the licenses supplied with those versions.
