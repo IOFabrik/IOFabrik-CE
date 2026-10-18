@@ -8,20 +8,36 @@ import ExplorerStatusPanel from './ExplorerStatusPanel';
 const baseProps = {
   status: 'featureBranch' as const,
   branchName: 'feature/valve',
-  effectiveDefaultBranch: 'main',
-  updateWorkflowEnabled: true,
 };
 
 describe('ExplorerStatusPanel update workflow', () => {
+  it('allows Merge before publishing saved work when the default is unknown', () => {
+    const onOpenCombineChanges = vi.fn();
+    const onSync = vi.fn();
+    render(<ExplorerStatusPanel status="push" branchName="work" hasRemote hasUpstream={false} onOpenCombineChanges={onOpenCombineChanges} onSync={onSync} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Merge into another branch' }));
+    expect(onOpenCombineChanges).toHaveBeenCalledTimes(1);
+    expect(onSync).not.toHaveBeenCalled();
+  });
+  it('offers explicit Merge while the default is unknown and disables Update retry with an explanation', () => {
+    const onOpenCombineChanges = vi.fn();
+    const view = render(<ExplorerStatusPanel status="synced" branchName="work" onOpenCombineChanges={onOpenCombineChanges} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Merge into another branch' }));
+    expect(onOpenCombineChanges).toHaveBeenCalledTimes(1);
+    view.rerender(<ExplorerStatusPanel {...baseProps} review={{ state: 'blocked', message: '', conflictCount: 0 }} updateDisabledReason="Choose a fallback in Repository Settings before using Update." />);
+    const update = screen.getByRole('button', { name: 'Check again' });
+    expect(update).toBeDisabled();
+    expect(update).toHaveAttribute('title', expect.stringContaining('Repository Settings'));
+  });
   it.each([
-    ['release/2026', 'release/2026', false],
+    ['release/2026', 'release/2026', true],
     ['main', 'release/2026', true],
     ['master', 'trunk', true],
     ['Trunk', 'trunk', true],
     ['', 'trunk', false],
-    ['work', undefined, false],
-  ] as const)('classifies %s against the selected default %s', (branchName, effectiveDefaultBranch, visible) => {
-    render(<ExplorerStatusPanel status="push" hasRemote={false} branchName={branchName} effectiveDefaultBranch={effectiveDefaultBranch} />);
+    ['work', undefined, true],
+  ] as const)('classifies %s against the selected default %s', (branchName, _effectiveDefaultBranch, visible) => {
+    render(<ExplorerStatusPanel status="push" hasRemote={false} branchName={branchName} />);
     const action = screen.queryByRole('button', { name: 'I am ready to merge' });
     if (visible) expect(action).toBeInTheDocument();
     else expect(action).not.toBeInTheDocument();
@@ -32,10 +48,10 @@ describe('ExplorerStatusPanel update workflow', () => {
     expect(screen.getByRole('button', { name: 'Publish to Cloud' })).toBeDisabled();
   });
 
-  it('does not expose an alternate update trigger without an active session', () => {
+  it('offers an explicit Merge without an active Update session', () => {
     render(<ExplorerStatusPanel {...baseProps} />);
 
-    expect(screen.queryByRole('button', { name: 'I am ready to merge' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'I am ready to merge' })).toBeEnabled();
   });
 
   it('offers sharing only after the local update is complete', () => {

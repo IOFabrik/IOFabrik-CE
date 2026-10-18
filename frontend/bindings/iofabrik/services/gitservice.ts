@@ -127,15 +127,14 @@ export function Branches(repoPath: string): $CancellablePromise<$models.BranchLi
  * - Checks conflicts for merging sourceBranch INTO targetBranch
  * 
  * The method:
- * 1. Auto-detects target branch (parent) if not provided
+ * 1. Requires an explicit target branch
  * 2. Fetches the target branch from origin to ensure we have the latest
  * 3. Runs git merge-tree to detect conflicts (simulating merge into target)
  * 4. Returns the list of conflicted files if any
  * 
  * Parameters:
  *   - repoPath: Path to the git repository
- *   - targetBranch: Name of the target branch to merge INTO (e.g., "main", "master").
- *     If empty, the parent branch will be auto-detected.
+ *   - targetBranch: Exact name of the destination branch; required.
  *   - sourceBranch: Optional. Name of the source branch to merge FROM.
  *     If empty, defaults to the current branch.
  * 
@@ -567,13 +566,8 @@ export function GetMergeState(repoPath: string): $CancellablePromise<$models.Mer
 }
 
 /**
- * GetParentBranch attempts to detect the parent branch of the current branch.
- * It uses multiple heuristics in order of reliability:
- * 1. Upstream tracking branch (git config branch.<name>.merge)
- * 2. Merge-base with common default branches (main, master, develop)
- * 3. Falls back to "main" or "master" if they exist
- * 
- * Returns the detected parent branch name and the source of detection.
+ * GetParentBranch suggests the effective project default without guessing from
+ * branch names or tracking configuration. Identity does not require local commits.
  */
 export function GetParentBranch(repoPath: string): $CancellablePromise<$models.ParentBranchResult> {
     return $Call.ByID(3624278064, repoPath).then(($result: any) => {
