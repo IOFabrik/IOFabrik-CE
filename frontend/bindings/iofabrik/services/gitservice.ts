@@ -265,6 +265,16 @@ export function CommitAll(repoPath: string, message: string): $CancellablePromis
 }
 
 /**
+ * CommitFiles saves only the selected files, preserving unrelated index and
+ * working-copy changes. Rename sources are included with their destinations.
+ */
+export function CommitFiles(repoPath: string, message: string, paths: string[]): $CancellablePromise<$models.OperationResult> {
+    return $Call.ByID(1350856588, repoPath, message, paths).then(($result: any) => {
+        return $$createType0($result);
+    });
+}
+
+/**
  * CompleteMerge completes the merge by committing after all conflicts are resolved.
  * Supports both regular merges (MERGE_HEAD) and squash merges (SQUASH_MSG).
  */
@@ -911,6 +921,16 @@ export function Restore(repoPath: string, path: string): $CancellablePromise<$mo
  */
 export function RestoreAll(repoPath: string): $CancellablePromise<$models.OperationResult> {
     return $Call.ByID(1870318045, repoPath).then(($result: any) => {
+        return $$createType0($result);
+    });
+}
+
+/**
+ * RestoreFileAtCommit restores an existing file to the working copy only.
+ * Missing historical paths and tracking a file across renames are unsupported.
+ */
+export function RestoreFileAtCommit(repoPath: string, commitHash: string, path: string): $CancellablePromise<$models.OperationResult> {
+    return $Call.ByID(3720120996, repoPath, commitHash, path).then(($result: any) => {
         return $$createType0($result);
     });
 }

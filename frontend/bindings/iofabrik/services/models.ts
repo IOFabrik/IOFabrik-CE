@@ -1694,6 +1694,7 @@ export class FileEntry {
  */
 export class FileStatus {
     "path": string;
+    "oldPath"?: string;
     "name": string;
 
     /**

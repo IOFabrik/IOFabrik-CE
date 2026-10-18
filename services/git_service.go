@@ -354,9 +354,10 @@ func unquoteGitPath(path string) string {
 
 // FileStatus represents the status of a changed file
 type FileStatus struct {
-	Path   string `json:"path"`
-	Name   string `json:"name"`
-	Status string `json:"status"` // "added", "modified", "deleted", "renamed", "untracked"
+	Path    string `json:"path"`
+	OldPath string `json:"oldPath,omitempty"`
+	Name    string `json:"name"`
+	Status  string `json:"status"` // "added", "modified", "deleted", "renamed", "untracked"
 }
 
 // RepoStatus contains the current state of a repository
@@ -402,7 +403,7 @@ func (g *GitService) Status(repoPath string) RepoStatus {
 	// Get changed files using git status --porcelain
 	go func() {
 		defer wg.Done()
-		statusResult = g.runner.RunGit(repoPath, "status", "--porcelain")
+		statusResult = g.runner.RunGit(repoPath, "status", "--porcelain=v1", "-z", "--untracked-files=all")
 	}()
 
 	// Get local commit count not present on any remote-tracking ref.
@@ -520,34 +521,7 @@ func (g *GitService) Status(repoPath string) RepoStatus {
 	}
 	mu.Unlock()
 
-	lines := strings.Split(statusResult.Stdout, "\n")
-	for _, line := range lines {
-		if len(line) < 3 {
-			continue
-		}
-
-		// Porcelain format: XY filename
-		// X = index status, Y = worktree status
-		xy := line[:2]
-		filePath := unquoteGitPath(line[3:])
-
-		// Handle renamed files (format: "R  old -> new")
-		if strings.Contains(filePath, " -> ") {
-			parts := strings.Split(filePath, " -> ")
-			if len(parts) == 2 {
-				filePath = unquoteGitPath(parts[1])
-			}
-		}
-
-		status := parseGitStatus(xy)
-		if status != "" {
-			result.ChangedFiles = append(result.ChangedFiles, FileStatus{
-				Path:   filePath,
-				Name:   filepath.Base(filePath),
-				Status: status,
-			})
-		}
-	}
+	result.ChangedFiles = parseFileChanges(statusResult.Stdout)
 
 	result.HasChanges = len(result.ChangedFiles) > 0
 	return result
@@ -3409,9 +3383,9 @@ func (g *GitService) StashAndSwitchBranch(repoPath string, targetBranch string, 
 		return failedOp("Branch name is required")
 	}
 
-	// Git cannot stash before the first snapshot. Creating a new unborn branch
-	// preserves the working tree and index, so it needs no stash/restore cycle.
-	if createNew && !g.runner.RunGit(repoPath, "rev-parse", "--verify", "HEAD").Success {
+	// A new branch preserves the working tree and index, including selected
+	// rename pairs, and also works before the first snapshot.
+	if createNew {
 		if ready := g.requireSaveBranch(repoPath); !ready.Success {
 			return ready
 		}
@@ -3437,36 +3411,14 @@ func (g *GitService) StashAndSwitchBranch(repoPath string, targetBranch string, 
 	}
 
 	// Switch to the target branch
-	var switchResult OperationResult
-	if createNew {
-		result := g.runner.RunGit(repoPath, "checkout", "-b", targetBranch)
-		if !result.Success {
-			errMsg := getErrorMessage(result)
-			// Try to recover the stash if branch creation failed
-			if hadChanges {
-				g.StashPop(repoPath)
-			}
-			if strings.Contains(errMsg, "already exists") {
-				return failedOp(fmt.Sprintf("Branch '%s' already exists", targetBranch))
-			}
-			return failedOp("Failed to create branch: " + errMsg)
+	result := g.runner.RunGit(repoPath, "checkout", targetBranch)
+	if !result.Success {
+		if hadChanges {
+			g.StashPop(repoPath)
 		}
-		switchResult = successOp(fmt.Sprintf("Created and switched to '%s'", targetBranch))
-	} else {
-		result := g.runner.RunGit(repoPath, "checkout", targetBranch)
-		if !result.Success {
-			errMsg := getErrorMessage(result)
-			// Try to recover the stash if switch failed
-			if hadChanges {
-				g.StashPop(repoPath)
-			}
-			if strings.Contains(errMsg, "did not match") {
-				return failedOp(fmt.Sprintf("Branch '%s' does not exist", targetBranch))
-			}
-			return failedOp("Failed to switch branch: " + errMsg)
-		}
-		switchResult = successOp(fmt.Sprintf("Switched to '%s'", targetBranch))
+		return failedOp("The branch could not be opened. Check the project and try again.")
 	}
+	switchResult := successOp(fmt.Sprintf("Switched to '%s'", targetBranch))
 
 	// Restore stashed changes if we had any
 	if hadChanges {
