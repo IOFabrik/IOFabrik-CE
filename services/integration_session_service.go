@@ -613,9 +613,16 @@ func (s *IntegrationSessionService) newUpdateSession(repoPath string, identity s
 	if upstreamRemote == "" && (pushMode == "" || pushMode == "simple" || pushMode == "current") {
 		// Unpublished work can be shared under its own name. An existing upstream
 		// is not a substitute when Git cannot resolve a publication destination.
-		remote, shareRef = target.remoteName, target.sourceRef
+		remote = strings.TrimSpace(s.git.RunGit(repoPath, "for-each-ref", "--format=%(push:remotename)", target.sourceRef).Stdout)
+		if remote == "" {
+			remote = target.remoteName
+		}
+		shareRef = target.sourceRef
 	}
 	remote, shareRef = s.resolveDefaultSyncPushTarget(repoPath, target.sourceRef, remote, shareRef)
+	if remote == "." {
+		remote, shareRef = "", ""
+	}
 	now := time.Now().Unix()
 	return integrationSession{
 		SessionID:             sessionID,

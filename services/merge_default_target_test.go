@@ -137,7 +137,13 @@ func TestUpdateUsesLocalFallbackAndNextDefault(t *testing.T) {
 	if got := service.GetSessionState(first.SessionID); got.TargetBranch != "main" || got.DestinationOID != firstOID {
 		t.Fatalf("captured source changed: %+v", got)
 	}
-	result, second := runFeatureUpdate(t, service, repo)
+	result = service.UpdateFeatureFromDestination(repo)
+	var second IntegrationSessionSnapshot
+	for _, snapshot := range service.ListSessions(repo) {
+		if snapshot.SessionID != first.SessionID {
+			second = snapshot
+		}
+	}
 	if !result.Success || second.TargetBranch != "next" || second.DestinationOID != nextOID {
 		t.Fatalf("next update: %+v %+v", result, second)
 	}
@@ -311,5 +317,50 @@ func TestMergeRejectsNewRemoteCommitsAfterReview(t *testing.T) {
 	}
 	if revParse(t, fixture.openProject, "main") != before || git.DetectRepo(fixture.openProject).Branch != "feature" {
 		t.Fatal("stale review moved the destination or checkout")
+	}
+}
+
+func TestMergeReviewUsesBranchesWhenTagsShareTheirNames(t *testing.T) {
+	repo := defaultBranchTestRepo(t, "destination", "work")
+	runGitCmd(t, repo, "tag", "work")
+	runGitCmd(t, repo, "checkout", "work")
+	work := commitFileAt(t, repo, "work.txt", "work\n", "work")
+	runGitCmd(t, repo, "tag", "destination")
+	git := NewGitService()
+	if checked := git.CheckBranchConflicts(repo, "destination", "work"); !checked.Success {
+		t.Fatal(checked.Error)
+	}
+	if started := git.StartMerge(repo, "destination", "work"); !started.Success {
+		t.Fatal(started.Error)
+	}
+	if completed := git.CompleteMerge(repo, "merge reviewed work"); !completed.Success {
+		t.Fatal(completed.Error)
+	}
+	if revParse(t, repo, "HEAD^2") != work {
+		t.Fatal("merged the same-named tag instead of the reviewed branch")
+	}
+}
+
+func TestUnpublishedUpdateHonorsExplicitPushRemote(t *testing.T) {
+	fixture := newPivotIntegrationFixture(t)
+	repo := fixture.openProject
+	commitFileAt(t, repo, "feature.txt", "feature\n", "feature")
+	fork := filepath.Join(t.TempDir(), "fork.git")
+	runGitCmd(t, repo, "init", "--bare", fork)
+	runGitCmd(t, repo, "remote", "add", "fork", fork)
+	runGitCmd(t, repo, "config", "branch.feature.pushRemote", "fork")
+	service := newTestIntegrationService(t)
+	result, snapshot := runFeatureUpdate(t, service, repo)
+	if !result.Success {
+		t.Fatal(result.Error)
+	}
+	if result := service.ShareSession(snapshot.SessionID); !result.Success {
+		t.Fatal(result.Error)
+	}
+	if revParse(t, fork, "refs/heads/feature") != revParse(t, repo, "feature") {
+		t.Fatal("ignored the configured publication remote")
+	}
+	if _, err := runGitAllowFail(t, fixture.remotePath, "show-ref", "--verify", "refs/heads/feature"); err == nil {
+		t.Fatal("published to the Update source instead of the selected remote")
 	}
 }

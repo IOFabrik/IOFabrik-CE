@@ -1,12 +1,21 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { useMergeFlowControllerMock } = vi.hoisted(() => ({
+const { useMergeFlowControllerMock, sessionStore } = vi.hoisted(() => ({
   useMergeFlowControllerMock: vi.fn(),
+  sessionStore: { current: null as { sessionId: string; state: string } | null },
 }));
 
 vi.mock('../hooks/useMergeFlowController', () => ({
   useMergeFlowController: useMergeFlowControllerMock,
+}));
+
+vi.mock('../../integration', () => ({
+  useIntegrationSession: () => ({ session: sessionStore.current }),
+}));
+
+vi.mock('./MergeFinishModal', () => ({
+  default: () => <div>Update review</div>,
 }));
 
 import ExplorerMergeModal from './ExplorerMergeModal';
@@ -72,10 +81,29 @@ function createControllerValue(overrides: Record<string, unknown> = {}) {
 describe('ExplorerMergeModal', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    sessionStore.current = null;
   });
 
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  it('closes a finished Update without starting another Merge analysis', () => {
+    const controller = createControllerValue();
+    useMergeFlowControllerMock.mockReturnValue(controller);
+    sessionStore.current = { sessionId: 'local-update', state: 'needs-decisions' };
+    const onOpenChange = vi.fn();
+    const view = render(<ExplorerMergeModal open onOpenChange={onOpenChange} />);
+    expect(screen.getByText('Update review')).toBeInTheDocument();
+
+    sessionStore.current = null;
+    view.rerender(<ExplorerMergeModal open onOpenChange={(open) => onOpenChange(open)} />);
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+    expect(controller.handleCheck).not.toHaveBeenCalled();
+
+    view.rerender(<ExplorerMergeModal open={false} onOpenChange={onOpenChange} />);
+    view.rerender(<ExplorerMergeModal open onOpenChange={onOpenChange} />);
+    expect(controller.handleCheck).toHaveBeenCalledTimes(1);
   });
 
   it('shows a changed files table with View changes buttons in the review state', () => {
@@ -127,6 +155,13 @@ describe('ExplorerMergeModal', () => {
     fireEvent.click(screen.getByRole('button', { name: /release\/v1/i }));
 
     expect(handleTargetBranchChange).toHaveBeenCalledWith('release/v1');
+  });
+
+  it('locks the destination while analysis is running so its result cannot replace a newer choice', () => {
+    const controller = createControllerValue({ isCheckingConflicts: true });
+    useMergeFlowControllerMock.mockReturnValue(controller);
+    render(<ExplorerMergeModal open onOpenChange={vi.fn()} />);
+    expect(screen.getByRole('button', { name: 'Change target branch from main' })).toBeDisabled();
   });
 
   it('opens the diff viewer when clicking View changes on a file in the review table', () => {

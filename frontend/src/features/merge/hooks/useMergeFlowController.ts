@@ -364,7 +364,7 @@ export function useMergeFlowController({ enabled = true }: UseMergeFlowControlle
   ]);
 
   const handleTargetBranchChange = useCallback((nextTargetBranch: string): void => {
-    if (!nextTargetBranch || nextTargetBranch === targetBranch) {
+    if (isCheckingConflicts || !nextTargetBranch || nextTargetBranch === targetBranch) {
       return;
     }
 
@@ -372,7 +372,7 @@ export function useMergeFlowController({ enabled = true }: UseMergeFlowControlle
     clearConflicts();
     resetControllerState();
     setTargetBranch(nextTargetBranch);
-  }, [repoPath, clearConflicts, resetControllerState, targetBranch]);
+  }, [isCheckingConflicts, repoPath, clearConflicts, resetControllerState, targetBranch]);
 
   const showBranchBanner = !!conflictCheckResult?.success;
 

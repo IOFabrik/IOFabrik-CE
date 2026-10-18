@@ -4191,22 +4191,22 @@ func (g *GitService) resolveBranchRef(repoPath string, branch string, preferRemo
 
 	if preferRemote {
 		if hasRemote {
-			remoteRef := preferredRemote + "/" + branch
+			remoteRef := "refs/remotes/" + preferredRemote + "/" + branch
 			if g.runner.RunGit(repoPath, "rev-parse", "--verify", remoteRef).Success {
 				return remoteRef, nil
 			}
 		}
-		if g.runner.RunGit(repoPath, "rev-parse", "--verify", branch).Success {
-			return branch, nil
+		if g.runner.RunGit(repoPath, "rev-parse", "--verify", "refs/heads/"+branch).Success {
+			return "refs/heads/" + branch, nil
 		}
 		return "", fmt.Errorf("branch '%s' not found locally or on remote", branch)
 	}
 
-	if g.runner.RunGit(repoPath, "rev-parse", "--verify", branch).Success {
-		return branch, nil
+	if g.runner.RunGit(repoPath, "rev-parse", "--verify", "refs/heads/"+branch).Success {
+		return "refs/heads/" + branch, nil
 	}
 	if hasRemote {
-		remoteRef := preferredRemote + "/" + branch
+		remoteRef := "refs/remotes/" + preferredRemote + "/" + branch
 		if g.runner.RunGit(repoPath, "rev-parse", "--verify", remoteRef).Success {
 			return remoteRef, nil
 		}
@@ -5339,9 +5339,7 @@ func (g *GitService) CheckBranchConflicts(repoPath string, targetBranch string, 
 		}
 	}
 
-	// Store full refs so deleting a branch cannot silently resolve a same-named tag.
-	targetRef = trimOutput(g.runner.RunGit(repoPath, "rev-parse", "--symbolic-full-name", targetRef).Stdout)
-	sourceRef = trimOutput(g.runner.RunGit(repoPath, "rev-parse", "--symbolic-full-name", sourceRef).Stdout)
+	// The resolver returns full refs, so tags cannot replace selected branches.
 	review := mergeReview{target: targetBranch, source: source, targetRef: targetRef, sourceRef: sourceRef}
 	review.targetOID = trimOutput(g.runner.RunGit(repoPath, "rev-parse", "--verify", targetRef+"^{commit}").Stdout)
 	review.sourceOID = trimOutput(g.runner.RunGit(repoPath, "rev-parse", "--verify", sourceRef+"^{commit}").Stdout)

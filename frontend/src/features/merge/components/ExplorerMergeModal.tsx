@@ -761,7 +761,7 @@ function LegacyExplorerMergeModal({ open, onOpenChange }: ExplorerMergeModalProp
     [availableBranches, currentBranch],
   );
 
-  const isTargetBranchLocked = hasActiveMerge || displayedOutcomeState === 'complete' || displayedOutcomeState === 'success';
+  const isTargetBranchLocked = isCheckingConflicts || hasActiveMerge || displayedOutcomeState === 'complete' || displayedOutcomeState === 'success';
 
   let footerNote = 'Note: Check this step, then continue when you are ready.';
 
@@ -1313,8 +1313,17 @@ function LegacyExplorerMergeModal({ open, onOpenChange }: ExplorerMergeModalProp
 // one: Phase 5 deletes the legacy one whole.
 function ExplorerMergeModal({ open, onOpenChange }: ExplorerMergeModalProps): JSX.Element {
   const { session } = useIntegrationSession();
+  const [showSession, setShowSession] = useState(Boolean(session));
 
-  return session
+  useEffect(() => {
+    if (!open || session) {
+      setShowSession(Boolean(session));
+    } else if (showSession) {
+      onOpenChange(false);
+    }
+  }, [open, session, showSession, onOpenChange]);
+
+  return session || showSession
     ? <MergeFinishModal open={open} onOpenChange={onOpenChange} />
     : <LegacyExplorerMergeModal open={open} onOpenChange={onOpenChange} />;
 }
