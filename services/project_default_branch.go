@@ -299,7 +299,11 @@ func (r *RepositorySettingsService) projectDefaultBranch(repoPath string, refres
 	parseErr := json.Unmarshal([]byte(lookup.Stdout), &fields)
 	rawDefault, present := fields["defaultBranchRef"]
 	noDefault := present && strings.TrimSpace(string(rawDefault)) == "null"
-	if parseErr != nil || !metadata.Success || !strings.EqualFold(metadata.Repository.NameWithOwner, repository) || !present ||
+	// gh resolves renames/transfers for the explicitly requested origin. Its
+	// canonical name can differ; validate the shape, not equality to the old URL.
+	canonicalParts := strings.Split(metadata.Repository.NameWithOwner, "/")
+	validRepository := len(canonicalParts) == 2 && isValidGitHubOwner(canonicalParts[0]) && isValidGitHubRepoName(canonicalParts[1])
+	if parseErr != nil || !metadata.Success || !validRepository || !present ||
 		(!noDefault && !r.runner.RunGit(repoPath, "check-ref-format", "refs/heads/"+metadata.Repository.DefaultBranch).Success) {
 		result.LookupStatus = "invalid-response"
 		result.LookupMessage = "GitHub's default could not be read. Try refreshing again."
