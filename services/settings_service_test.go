@@ -52,6 +52,8 @@ func TestSaveAndGetAppSettings(t *testing.T) {
 		LastRepoPath:         "/path/to/repo",
 		DeveloperModeEnabled: true,
 		TimelineHeight:       224,
+		OnboardingStatus:     "paused",
+		OnboardingTipsSeen:   []string{"review"},
 	}
 	err = svc.SaveAppSettings(settings)
 	if err != nil {
@@ -66,6 +68,9 @@ func TestSaveAndGetAppSettings(t *testing.T) {
 
 	// Load settings back
 	loadedSettings := svc.GetAppSettings()
+	if loadedSettings.OnboardingStatus != "paused" || len(loadedSettings.OnboardingTipsSeen) != 1 || loadedSettings.OnboardingTipsSeen[0] != "review" {
+		t.Fatal("onboarding progress was not restored")
+	}
 	if loadedSettings.Theme != "light" {
 		t.Errorf("Expected theme 'light', got '%s'", loadedSettings.Theme)
 	}
@@ -265,5 +270,44 @@ func TestGetUserProfile_Global(t *testing.T) {
 	}
 	if profile.Email != "global@example.com" {
 		t.Errorf("Expected email 'global@example.com', got '%s'", profile.Email)
+	}
+}
+
+func TestGetUserProfile_UsesEffectiveIdentityWithoutWriting(t *testing.T) {
+	root := t.TempDir()
+	systemConfig := filepath.Join(root, "system.gitconfig")
+	globalConfig := filepath.Join(root, "global.gitconfig")
+	if err := os.WriteFile(systemConfig, []byte("[user]\nname = System Engineer\nemail = engineer@example.com\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(globalConfig, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_CONFIG_SYSTEM", systemConfig)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "0")
+	t.Setenv("GIT_CONFIG_GLOBAL", globalConfig)
+	repo := filepath.Join(root, "project")
+	if err := os.Mkdir(repo, 0700); err != nil {
+		t.Fatal(err)
+	}
+	runner := NewCommandRunner()
+	if result := runner.RunGit(repo, "init"); !result.Success {
+		t.Fatal(result.Stderr)
+	}
+	svc := NewSettingsService()
+	if got := svc.GetUserProfile(repo); got.Name != "System Engineer" || got.Email != "engineer@example.com" {
+		t.Fatalf("expected effective system identity, got %#v", got)
+	}
+	if result := runner.RunGit(repo, "config", "--local", "--get", "user.email"); result.Success {
+		t.Fatal("reading identity must not write project configuration")
+	}
+	if got := svc.GetUserProfile(""); got.Name != "" || got.Email != "" {
+		t.Fatalf("global settings must remain separate from effective project identity: %#v", got)
+	}
+	if result := svc.SetUserProfile(repo, UserProfile{Name: "Project Engineer"}, false); !result.Success {
+		t.Fatal(result.Error)
+	}
+	if got := svc.GetUserProfile(repo); got.Name != "Project Engineer" || got.Email != "engineer@example.com" {
+		t.Fatalf("expected per-field effective identity, got %#v", got)
 	}
 }

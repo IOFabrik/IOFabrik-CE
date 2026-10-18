@@ -64,7 +64,7 @@ describe('LayoutContext Developer Mode', () => {
   });
 
   it('blocks Debug Logs navigation until Developer Mode is enabled', async () => {
-    settingsServiceMock.GetAppSettings.mockResolvedValue({ developerModeEnabled: false });
+    settingsServiceMock.GetAppSettings.mockResolvedValue({ developerModeEnabled: false, onboardingStatus: 'paused' });
 
     render(
       <LayoutProvider>
@@ -110,4 +110,23 @@ describe('LayoutContext Developer Mode', () => {
     render(<LayoutProvider><LayoutProbe /></LayoutProvider>);
     await waitFor(() => expect(layout?.timelineHeight).toBe(256));
   });
+  it('offers first launch guidance and restores paused progress without replaying it', async () => {
+    let settings = { onboardingStatus: '', onboardingTipsSeen: [] as string[], timelineHeight: 160 };
+    settingsServiceMock.GetAppSettings.mockImplementation(async () => ({ ...settings }));
+    settingsServiceMock.SaveAppSettings.mockImplementation(async next => { settings = next; });
+    const first = render(<LayoutProvider><LayoutProbe /></LayoutProvider>);
+    await waitFor(() => expect(layout?.activeView).toBe(VIEWS.GETTING_STARTED));
+    await act(async () => {
+      await layout!.updateOnboarding('active', 'review');
+      await layout!.updateOnboarding('paused');
+    });
+    first.unmount();
+    render(<LayoutProvider><LayoutProbe /></LayoutProvider>);
+    await waitFor(() => expect(layout?.onboardingStatus).toBe('paused'));
+    expect(layout?.activeView).toBe(VIEWS.EXPLORER);
+    expect(layout?.onboardingTipsSeen).toEqual(['review']);
+    await act(async () => { await layout!.updateOnboarding('active'); });
+    expect(layout?.onboardingTipsSeen).toEqual(['review']);
+  });
+
 });

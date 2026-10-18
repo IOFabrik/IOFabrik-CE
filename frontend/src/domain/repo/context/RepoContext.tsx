@@ -104,11 +104,9 @@ import {
   SyncWithProgress,
   GetAppSettings,
   SaveAppSettings,
-  EnsureIdentity,
   GetUserProfile,
   SetUserProfile,
   WriteRepoLocalConfig,
-  EnsureIOFabrikDir,
   StartBackgroundTasks,
   StopBackgroundTasks,
   ApplyGitignoreTemplate,
@@ -237,18 +235,6 @@ const LIVE_CONFLICT_RETRY_DELAY_MS = 150;
 const CLOSE_ALL_PREVIEW_TABS_EVENT = 'iofabrik:explorer-close-all-previews';
 const CLOSE_FILE_PREVIEW_TABS_EVENT = 'iofabrik:explorer-close-file-previews';
 const REPO_OPEN_SUCCESS_EVENT = 'iofabrik:repo-open-success';
-
-interface CachedGitIdentity {
-  repoPath: string;
-  name: string;
-  email: string;
-}
-
-const EMPTY_GIT_IDENTITY: CachedGitIdentity = {
-  repoPath: '',
-  name: '',
-  email: '',
-};
 
 function getGitIdentityPromptMessage(reason: GitIdentityPromptReason): {
   successLocal: string;
@@ -395,7 +381,6 @@ export function RepoProvider({ children }: RepoProviderProps) {
   const startupAutoPullDeadlineRef = useRef<number>(Date.now() + STARTUP_AUTO_PULL_DELAY_MS);
   const gitIdentityPromptResolverRef = useRef<((value: boolean) => void) | null>(null);
   const defaultBranchSyncPromptResolverRef = useRef<((value: boolean) => void) | null>(null);
-  const gitIdentityRef = useRef<CachedGitIdentity>(EMPTY_GIT_IDENTITY);
   const changeRequestLoadIdRef = useRef(0);
   const changeRequestDetailLoadIdRef = useRef(0);
   const changeRequestAuthStateRef = useRef<boolean | null>(null);
@@ -636,25 +621,20 @@ export function RepoProvider({ children }: RepoProviderProps) {
     return { hasGit, hasGh, hasLfs };
   }, []);
 
-  const installRequiredPackages = useCallback(async (): Promise<boolean> => {
-    if (!isWindowsPlatform()) {
-      showMessage('error', 'Required packages are missing. Please install Git, Git LFS, and GitHub CLI manually.');
-      return false;
-    }
-
+  const installRequiredPackages = useCallback(async (requireGitHub = true): Promise<boolean> => {
     setIsInstallingPackages(true);
     setPackagesInstallMessage('Checking supporting tools...');
     setPackagesInstallPercent(null);
-
     try {
-      const result = await EnsurePortableToolchainIfNeeded();
-      if (!result.success) {
-        showMessage('error', result.error || result.message || 'Supporting tools could not be prepared. Reinstall IOFabrik using the full installer.');
-        return false;
+      if (isWindowsPlatform()) await EnsurePortableToolchainIfNeeded();
+      const status = await refreshToolchainStatus();
+      const ready = status.hasGit && status.hasLfs && (!requireGitHub || status.hasGh);
+      if (!ready) {
+        showMessage('error', isWindowsPlatform()
+          ? 'Required supporting tools are unavailable. Reinstall IOFabrik using the full installer, then check again.'
+          : `Install Git and Git LFS${requireGitHub ? ' and GitHub CLI' : ''}, then check supporting tools again.`);
       }
-
-      await refreshToolchainStatus();
-      return true;
+      return ready;
     } catch {
       showMessage('error', 'Supporting tools could not be checked. Restart IOFabrik and try again.');
       return false;
@@ -753,18 +733,6 @@ export function RepoProvider({ children }: RepoProviderProps) {
     }
   }, [repoPath]);
 
-  const cacheGitIdentity = useCallback((path: string, name: string, email: string): void => {
-    gitIdentityRef.current = {
-      repoPath: path,
-      name: name.trim(),
-      email: email.trim(),
-    };
-  }, []);
-
-  const clearCachedGitIdentity = useCallback((): void => {
-    gitIdentityRef.current = EMPTY_GIT_IDENTITY;
-  }, []);
-
   // ===== Repo Operations =====
 
   // Clear repository-specific conflict state.
@@ -819,7 +787,6 @@ export function RepoProvider({ children }: RepoProviderProps) {
     clearConflicts();
     closeAllExplorerPreviews();
     clearChangeRequestState();
-    clearCachedGitIdentity();
 
     // Clear viewer cache and L5X tab states when closing repo to free memory
     clearViewerCache();
@@ -837,12 +804,12 @@ export function RepoProvider({ children }: RepoProviderProps) {
     } catch (err) {
       console.error('Failed to clear settings:', err);
     }
-  }, [clearCachedGitIdentity, clearChangeRequestState, clearConflicts, closeAllExplorerPreviews, repoPath, clearProjectDefaultBranch]);
+  }, [clearChangeRequestState, clearConflicts, closeAllExplorerPreviews, repoPath, clearProjectDefaultBranch]);
 
   // Open a folder by path
-  const openRepo = useCallback(async (path: string): Promise<boolean> => {
+  const openRepo = useCallback(async (path: string, reload = false): Promise<boolean> => {
     if (isLoading || previewRunningRef.current) return false;
-    if (path === repoPath) return true;
+    if (path === repoPath && !reload) return true;
     
     setIsLoading(true);
     clearChangeRequestState();
@@ -910,22 +877,6 @@ export function RepoProvider({ children }: RepoProviderProps) {
         branchName: info.branch || 'unknown',
       });
       
-      // Ensure git identity is configured (auto-set from Supabase login if missing)
-      if (info.isRepo) {
-        try {
-          const identity = await EnsureIdentity(path, userName || '', userEmail || '');
-          cacheGitIdentity(path, identity.name || '', identity.email || '');
-          if (identity.wasAutoSet) {
-            console.info('Git identity auto-configured from IOFabrik account:', identity.name, identity.email);
-          }
-        } catch (err) {
-          console.warn('Failed to ensure git identity:', err);
-          clearCachedGitIdentity();
-        }
-      } else {
-        clearCachedGitIdentity();
-      }
-      
       try {
         await WatchDirectory(path);
       } catch (err) {
@@ -961,7 +912,7 @@ export function RepoProvider({ children }: RepoProviderProps) {
       setIsLoading(false);
       return false;
     }
-  }, [cacheGitIdentity, clearCachedGitIdentity, closeRepo, isLoading, repoPath, userName, userEmail, showMessage, refreshRepoSettings, refreshProjectDefaultBranch]);
+  }, [closeRepo, isLoading, repoPath, userName, userEmail, showMessage, refreshRepoSettings, refreshProjectDefaultBranch]);
 
   /**
    * Open folder entrypoint for user-driven folder selection.
@@ -1002,25 +953,33 @@ export function RepoProvider({ children }: RepoProviderProps) {
     path: string,
     reason: GitIdentityPromptReason,
   ): Promise<boolean> => {
-    const cachedIdentity = gitIdentityRef.current;
-    let suggestedName = cachedIdentity.repoPath === path ? cachedIdentity.name : (userName || '').trim();
-    let suggestedEmail = cachedIdentity.repoPath === path ? cachedIdentity.email : (userEmail || '').trim();
-
-    if (!suggestedName || !suggestedEmail) {
-      try {
-        const profile = await GetUserProfile(path);
-        suggestedName = (profile.name || suggestedName).trim();
-        suggestedEmail = (profile.email || suggestedEmail).trim();
-      } catch (err) {
-        console.warn('Failed to load git identity before save:', err);
-      }
-    }
-
+    const session = repoRefreshSession.current;
+    // Only configured Git values can bypass confirmation; account details are suggestions.
+    const profile = await GetUserProfile(path);
+    let suggestedName = (profile.name || '').trim();
+    let suggestedEmail = (profile.email || '').trim();
     if (suggestedName && suggestedEmail) {
-      cacheGitIdentity(path, suggestedName, suggestedEmail);
       return true;
     }
 
+    if (ghAuthStatus?.loggedIn) {
+      try {
+        const result = await GetAuthenticatedUser();
+        if (result.success && result.user) {
+          suggestedName ||= result.user.name?.trim() || result.user.login;
+          if (/^\d+$/.test(result.user.id) && /^[a-zA-Z0-9-]+$/.test(result.user.login)) {
+            suggestedEmail ||= `${result.user.id}+${result.user.login}@users.noreply.github.com`;
+          }
+        }
+      } catch {
+        // A failed lookup must leave manual author entry available, including offline.
+      }
+    } else {
+      suggestedName ||= (userName || '').trim();
+      suggestedEmail ||= (userEmail || '').trim();
+    }
+
+    if (session !== repoRefreshSession.current) return false;
     gitIdentityPromptResolverRef.current?.(false);
 
     return new Promise<boolean>((resolve) => {
@@ -1033,7 +992,12 @@ export function RepoProvider({ children }: RepoProviderProps) {
         reason,
       });
     });
-  }, [cacheGitIdentity, userName, userEmail]);
+  }, [userName, userEmail, ghAuthStatus?.loggedIn]);
+
+  const configureGitIdentity = useCallback(async (): Promise<boolean> => {
+    if (!repoPath) return false;
+    return promptForGitIdentityIfMissing(repoPath, 'save');
+  }, [repoPath, promptForGitIdentityIfMissing]);
 
   const submitGitIdentityPrompt = useCallback(async (
     name: string,
@@ -1060,12 +1024,11 @@ export function RepoProvider({ children }: RepoProviderProps) {
       return false;
     }
 
-    cacheGitIdentity(gitIdentityPrompt.repoPath, trimmedName, trimmedEmail);
     const messages = getGitIdentityPromptMessage(gitIdentityPrompt.reason);
     showMessage('success', saveGlobally ? messages.successGlobal : messages.successLocal);
     resolveGitIdentityPrompt(true);
     return true;
-  }, [cacheGitIdentity, gitIdentityPrompt, resolveGitIdentityPrompt, showMessage]);
+  }, [gitIdentityPrompt, resolveGitIdentityPrompt, showMessage]);
 
   const cancelGitIdentityPrompt = useCallback((): void => {
     if (!gitIdentityPrompt) {
@@ -1110,143 +1073,6 @@ export function RepoProvider({ children }: RepoProviderProps) {
    * 3. Add .gitignore for .env by default
    * 4. Ensure git identity is set (auto-set from Supabase login if missing)
    */
-  const startTracking = useCallback(async (source: 'status_bar_nudge' | 'setup_banner' = 'setup_banner'): Promise<boolean> => {
-    if (!repoPath) {
-      showMessage('error', 'No folder open');
-      return false;
-    }
-
-    if (!gitInstalled || !lfsInstalled) {
-      const installed = await installRequiredPackages();
-      if (!installed) {
-        return false;
-      }
-    }
-    
-    if (repoInfo?.isRepo) {
-      showMessage('info', 'Folder is already being tracked');
-      return true;
-    }
-    
-    setIsLoading(true);
-    const setupStartTime = Date.now();
-
-    // Determine initial project state for analytics
-    const fileCount = repoStatus?.changedFiles?.length || 0;
-    const projectState = fileCount > 0 ? 'has-files-untracked' : 'empty-untracked';
-
-    // Track setup started
-    trackProjectSetupStarted({
-      projectState,
-      source,
-      hasFiles: fileCount > 0,
-    });
-    
-    try {
-      // Step 1: Initialize git
-      const initResult = await InitRepo(repoPath);
-      if (!initResult.success) {
-        showMessage('error', initResult.error || 'Failed to initialize version control');
-        setIsLoading(false);
-        return false;
-      }
-      
-      // Step 2: Initialize LFS and add all preset patterns
-      try {
-        await InitializeLFS(repoPath);
-        
-        // Get and apply all preset LFS patterns
-        const presetPatterns = await GetPresetPatterns();
-        for (const preset of presetPatterns) {
-          try {
-            await TrackPattern(repoPath, preset.pattern);
-          } catch (err) {
-            console.warn(`Failed to track LFS pattern ${preset.pattern}:`, err);
-          }
-        }
-      } catch (err) {
-        console.warn('Failed to initialize LFS:', err);
-        // Continue even if LFS setup fails
-      }
-      
-      // Step 3: Create .iofabrik/ directory & ensure local.json is gitignored
-      try {
-        const directoryResult = await EnsureIOFabrikDir(repoPath);
-        if (!directoryResult.success) {
-          showMessage('error', directoryResult.error || 'Could not prepare the project settings folder. Check the folder\'s permissions and try again.');
-          setIsLoading(false);
-          return false;
-        }
-      } catch (err) {
-        console.warn('Failed to ensure .iofabrik directory:', err);
-        showMessage('error', 'Could not prepare the project settings folder. Check the folder\'s permissions and try again.');
-        setIsLoading(false);
-        return false;
-      }
-      
-      // Step 4: Ensure git identity from IOFabrik account
-      try {
-        const identity = await EnsureIdentity(repoPath, userName || '', userEmail || '');
-        cacheGitIdentity(repoPath, identity.name || '', identity.email || '');
-      } catch (err) {
-        console.warn('Failed to ensure git identity:', err);
-        clearCachedGitIdentity();
-      }
-      
-      // Step 5: Make initial commit with all files
-      let initialCommitMade = false;
-      const canCreateInitialCommit = await promptForGitIdentityIfMissing(repoPath, 'initial-commit');
-      if (canCreateInitialCommit) {
-        try {
-          const commitResult = await CommitAll(repoPath, 'Initial commit');
-          if (commitResult.success) {
-            initialCommitMade = true;
-          } else {
-            console.warn('Failed to make initial commit:', commitResult.error);
-            // Continue even if initial commit fails (might have no files to commit)
-          }
-        } catch (err) {
-          console.warn('Failed to make initial commit:', err);
-          // Continue even if commit fails
-        }
-      }
-      
-      // Refresh repo info
-      const info = await DetectRepo(repoPath);
-      setRepoInfo(info as RepoInfo);
-      
-      // Refresh status to show current state
-      const status = await Status(repoPath);
-      setRepoStatus(status as RepoStatus);
-      
-      // Track repo initialized
-      trackRepoInitialized({
-        lfsEnabled: true,
-        initialCommitMade,
-      });
-
-      // Track project setup completed (Phase 13.2)
-      trackProjectSetupCompleted({
-        projectState,
-        lfsEnabled: true,
-        initialCommitMade,
-        durationMs: Date.now() - setupStartTime,
-      });
-      
-      showMessage('success', 'Version control enabled');
-      setIsLoading(false);
-      return true;
-    } catch (err) {
-      const error = err as Error;
-      trackErrorShown({
-        errorContext: 'start_tracking',
-        actionAttempted: 'start_tracking',
-      });
-      showMessage('error', `Failed to start tracking: ${error.message || err}`);
-      setIsLoading(false);
-      return false;
-    }
-  }, [cacheGitIdentity, clearCachedGitIdentity, clearChangeRequestState, repoPath, repoInfo?.isRepo, repoStatus?.changedFiles?.length, userName, userEmail, showMessage, gitInstalled, lfsInstalled, installRequiredPackages, promptForGitIdentityIfMissing]);
 
   // ===== Commit & Sync Operations =====
 
@@ -3335,7 +3161,7 @@ const generateOperationId = useCallback((): string => {
         // Refresh status to update remote info
         await refreshStatus();
       } else {
-        showMessage('error', result.error || 'Failed to publish repository');
+        showMessage('error', 'Publishing did not finish. Your local snapshot is safe. Check GitHub connection, permissions, and the project remote before retrying.');
         // Track publish failure (Phase 13.2)
         trackProjectPublishFailed({
           errorType: result.error || 'unknown_error',
@@ -3347,7 +3173,7 @@ const generateOperationId = useCallback((): string => {
       const error = err as Error;
       const result: GitHubRepoCreateResult = {
         success: false,
-        error: error.message || 'Failed to publish repository',
+        error: 'Publishing did not finish. Your local snapshot is safe. Check GitHub connection, permissions, and the project remote before retrying.',
       };
       showMessage('error', result.error!);
 
@@ -3391,194 +3217,192 @@ const generateOperationId = useCallback((): string => {
    * The `onStepChange` callback lets the UI stepper advance.
    */
   const createProject = useCallback(async (options: CreateProjectOptions): Promise<CreateProjectResult> => {
-    const { path, remote, onStepChange, gitignoreTemplateId } = options;
-    const createStartTime = Date.now();
+    return (await withOperationLock('Setting up project', async (): Promise<CreateProjectResult> => {
+      const { path, remote, onStepChange, gitignoreTemplateId } = options;
+      const createStartTime = Date.now();
 
-    if (!gitInstalled || !lfsInstalled || (!remote.skip && !ghInstalled)) {
-      const installed = await installRequiredPackages();
-      if (!installed) {
-        return {
-          success: false,
-          error: 'Required packages are still being installed. Please wait and try again.',
-        };
-      }
-    }
-
-    // Track setup started (Phase 13.2)
-    trackProjectSetupStarted({
-      projectState: 'new-project',
-      source: 'new_project_page',
-      hasFiles: false, // New project page — may or may not have files
-    });
-
-    try {
-      // ── Step 0: Initialize ──────────────────────────────────────────
-      onStepChange?.(0);
-
-      const info = await DetectRepo(path);
-      if (!info.isRepo) {
-        // Init git
-        const initResult = await InitRepo(path);
-        if (!initResult.success) {
-          return { success: false, error: initResult.error || 'Failed to initialize repository' };
-        }
-
-        // Init LFS + preset patterns
-        try {
-          await InitializeLFS(path);
-          const presetPatterns = await GetPresetPatterns();
-          for (const preset of presetPatterns) {
-            try {
-              await TrackPattern(path, preset.pattern);
-            } catch (err) {
-              console.warn(`Failed to track LFS pattern ${preset.pattern}:`, err);
-            }
-          }
-        } catch (err) {
-          console.warn('Failed to initialize LFS:', err);
-          // Non-fatal: continue without LFS
-        }
-
-        // Ensure git identity from IOFabrik account
-        try {
-          const identity = await EnsureIdentity(path, userName || '', userEmail || '');
-          cacheGitIdentity(path, identity.name || '', identity.email || '');
-        } catch (err) {
-          console.warn('Failed to ensure git identity:', err);
-          clearCachedGitIdentity();
-        }
-
-        // Apply selected .gitignore template before first commit
-        if (gitignoreTemplateId) {
-          try {
-            const templateResult = await ApplyGitignoreTemplate(path, gitignoreTemplateId);
-            if (!templateResult.success) {
-              console.warn('Failed to apply .gitignore template:', templateResult.error);
-            }
-          } catch (err) {
-            console.warn('Failed to apply .gitignore template:', err);
-          }
-        }
-      }
-
-      // Prepare project settings before committing or publishing.
-      try {
-        const configResult = await WriteRepoLocalConfig(path, {
-          createdAt: new Date().toISOString(),
-          createdBy: userName || userEmail || 'unknown',
-          appVersion: '0.0.0-dev',
-        });
-        if (!configResult.success) {
+      if (!gitInstalled || !lfsInstalled || (!remote.skip && !ghInstalled)) {
+        const installed = await installRequiredPackages(!remote.skip);
+        if (!installed) {
           return {
             success: false,
-            error: configResult.error || 'Could not prepare the project settings folder. Check the folder\'s permissions and try again.',
+            error: 'Required supporting tools are unavailable. Check the tools and try again.',
           };
         }
-      } catch (err) {
-        console.warn('Failed to write .iofabrik config:', err);
-        return {
-          success: false,
-          error: 'Could not prepare the project settings folder. Check the folder\'s permissions and try again.',
-        };
       }
 
-      // ── Step 1: Commit ──────────────────────────────────────────────
-      onStepChange?.(1);
+      // Track setup started (Phase 13.2)
+      trackProjectSetupStarted({
+        projectState: 'new-project',
+        source: 'new_project_page',
+        hasFiles: false, // New project page — may or may not have files
+      });
 
-      const hasIdentity = await promptForGitIdentityIfMissing(path, 'initial-commit');
-      if (!hasIdentity) {
-        return {
-          success: false,
-          error: 'Add the name and email used for saved changes before IOFabrik can create the first revision.',
-        };
-      }
+      try {
+        // ── Step 0: Initialize ──────────────────────────────────────────
+        onStepChange?.(0);
 
-      const commitResult = await CommitAll(path, 'Initial commit');
-      if (!commitResult.success) {
-        // Non-fatal: might be an empty folder with nothing to commit
-        console.warn('Initial commit may have been skipped:', commitResult.error);
-      }
-
-      // ── Step 2: Publish (if not local-only) ─────────────────────────
-      if (!remote.skip && remote.repoName) {
-        onStepChange?.(2);
-
-        // Track publish attempt (Phase 13.2)
-        trackProjectPublishAttempted({
-          repoName: remote.repoName,
-          isPrivate: remote.isPrivate ?? true,
-          hasOrganization: !!remote.owner && remote.owner.length > 0,
-          source: 'new_project_page',
-        });
-
-        const publishStart = Date.now();
-        const pubResult = await RepoCreateFromLocal(
-          path,
-          remote.repoName,
-          '', // description
-          remote.isPrivate ?? true,
-          remote.owner || '',
-        );
-
-        if (!pubResult.success) {
-          // Repo exists locally — return partial success with warning
-          const displayName = remote.owner
-            ? `${remote.owner}/${remote.repoName}`
-            : remote.repoName;
-          const errorMsg = `Project created locally, but publishing "${displayName}" failed: ${pubResult.error}`;
-          showMessage('warning', errorMsg, 8000);
-
-          // Track publish failure (Phase 13.2)
-          trackProjectPublishFailed({
-            errorType: pubResult.error || 'unknown_error',
-            repoName: remote.repoName,
-          });
-
-          // Still open the project so the user isn't stuck
-          onStepChange?.(3);
-          await openRepo(path);
-
-          return { success: false, error: errorMsg };
+        const info = await DetectRepo(path);
+        if (info.hasError) return { success: false, error: 'Could not open the project folder. Check its location and permissions, then try again.' };
+        // Persist the selected rules before initialization makes checklist retries possible.
+        if (gitignoreTemplateId) {
+          const result = await ApplyGitignoreTemplate(path, gitignoreTemplateId);
+          if (!result.success) return { success: false, error: 'Could not apply the selected ignore rules. Check folder permissions and retry setup.' };
+        }
+        if (!info.isRepo) {
+          const initResult = await InitRepo(path);
+          if (!initResult.success) {
+            return { success: false, error: 'Could not enable version control. Check folder permissions and try again.' };
+          }
+        }
+        const history = await GetCommitGraph(path, 1);
+        if (history.hasError) return { success: false, error: 'Could not check saved history. Reopen the project and try again.' };
+        const needsFirstSnapshot = !history.commits?.length;
+        if (needsFirstSnapshot) {
+          const lfsResult = await InitializeLFS(path);
+          if (!lfsResult.success) return { success: false, error: 'Could not prepare large-file support. Check supporting tools and try again.' };
+          for (const preset of await GetPresetPatterns()) {
+            const tracked = await TrackPattern(path, preset.pattern);
+            if (!tracked.success) return { success: false, error: 'Could not prepare large-file tracking. Check folder permissions and try again.' };
+          }
+          // A retry after a verified save must preserve committed project metadata.
+          try {
+            const configResult = await WriteRepoLocalConfig(path, {
+              createdAt: new Date().toISOString(),
+              createdBy: userName || userEmail || 'unknown',
+              appVersion: '0.0.0-dev',
+            });
+            if (!configResult.success) {
+              return {
+                success: false,
+                error: configResult.error || 'Could not prepare the project settings folder. Check the folder\'s permissions and try again.',
+              };
+            }
+          } catch {
+            return {
+              success: false,
+              error: 'Could not prepare the project settings folder. Check the folder\'s permissions and try again.',
+            };
+          }
         }
 
-        // Track publish completed (Phase 13.2)
-        trackProjectPublishCompleted({
-          repoName: remote.repoName,
-          isPrivate: remote.isPrivate ?? true,
-          durationMs: Date.now() - publishStart,
+        // ── Step 1: Commit ──────────────────────────────────────────────
+        onStepChange?.(1);
+
+        if (needsFirstSnapshot) {
+          const hasIdentity = await promptForGitIdentityIfMissing(path, 'initial-commit');
+          if (!hasIdentity) {
+            return { success: false, error: 'Add your name and email to create the first snapshot. You can resume setup from Getting started.' };
+          }
+          const commitResult = await CommitAll(path, 'Initial commit');
+          if (!commitResult.success) {
+            return { success: false, error: 'The first snapshot could not be saved. Check supporting tools and folder permissions, then retry setup from Getting started.' };
+          }
+          const saved = await GetCommitGraph(path, 1);
+          if (saved.hasError || !saved.commits?.length) {
+            return { success: false, error: 'Could not verify the first snapshot. Reopen the project and retry setup from Getting started.' };
+          }
+        }
+
+        // ── Step 2: Publish (if not local-only) ─────────────────────────
+        if (!remote.skip && remote.repoName && !(await GetRemotes(path)).length) {
+          onStepChange?.(2);
+
+          // Track publish attempt (Phase 13.2)
+          trackProjectPublishAttempted({
+            repoName: remote.repoName,
+            isPrivate: remote.isPrivate ?? true,
+            hasOrganization: !!remote.owner && remote.owner.length > 0,
+            source: 'new_project_page',
+          });
+
+          const publishStart = Date.now();
+          const pubResult = await RepoCreateFromLocal(
+            path,
+            remote.repoName,
+            '', // description
+            remote.isPrivate ?? true,
+            remote.owner || '',
+          );
+
+          if (!pubResult.success) {
+            // Repo exists locally — return partial success with warning
+            const displayName = remote.owner
+              ? `${remote.owner}/${remote.repoName}`
+              : remote.repoName;
+            const errorMsg = `Project created locally, but publishing "${displayName}" failed: ${pubResult.error}`;
+            showMessage('warning', errorMsg, 8000);
+
+            // Track publish failure (Phase 13.2)
+            trackProjectPublishFailed({
+              errorType: pubResult.error || 'unknown_error',
+              repoName: remote.repoName,
+            });
+
+            // Still open the project so the user isn't stuck
+            onStepChange?.(3);
+            await openRepo(path, true);
+
+            return { success: false, error: errorMsg };
+          }
+
+          // Track publish completed (Phase 13.2)
+          trackProjectPublishCompleted({
+            repoName: remote.repoName,
+            isPrivate: remote.isPrivate ?? true,
+            durationMs: Date.now() - publishStart,
+          });
+
+          showMessage('success', `Repository published to GitHub as ${pubResult.repo?.fullName || remote.repoName}`);
+        }
+
+        // ── Step 3: Done ────────────────────────────────────────────────
+        onStepChange?.(3);
+        await openRepo(path, true);
+
+        trackRepoInitialized({
+          lfsEnabled: true,
+          initialCommitMade: needsFirstSnapshot,
         });
 
-        showMessage('success', `Repository published to GitHub as ${pubResult.repo?.fullName || remote.repoName}`);
+        // Track project setup completed (Phase 13.2)
+        trackProjectSetupCompleted({
+          projectState: 'new-project',
+          lfsEnabled: true,
+          initialCommitMade: needsFirstSnapshot,
+          durationMs: Date.now() - createStartTime,
+        });
+
+        return { success: true };
+      } catch (err) {
+        const msg = 'Project setup could not finish. Check supporting tools and folder permissions, then retry from Getting started.';
+        console.warn('Project setup failed:', err);
+        trackErrorShown({
+          errorContext: 'create_project',
+          actionAttempted: 'create_project',
+        });
+        showMessage('error', `Failed to create project: ${msg}`);
+        return { success: false, error: msg };
+      } finally {
+        // Init may have succeeded before author confirmation or the first save failed.
+        // Refresh that state so Getting started offers a retry instead of reinitializing.
+        if (repoRefreshSession.current.path === path) {
+          try {
+            const currentInfo = await DetectRepo(path);
+            if (repoRefreshSession.current.path === path) setRepoInfo(currentInfo as RepoInfo);
+            await refreshAll();
+          } catch { /* The checklist exposes a retry if state cannot be verified. */ }
+        }
       }
+    })) ?? { success: false, error: 'Wait for the current operation to finish, then retry setup.' };
+  }, [withOperationLock, refreshAll, userName, userEmail, openRepo, showMessage, gitInstalled, lfsInstalled, ghInstalled, installRequiredPackages, promptForGitIdentityIfMissing]);
 
-      // ── Step 3: Done ────────────────────────────────────────────────
-      onStepChange?.(3);
-      await openRepo(path);
-
-      trackRepoInitialized({
-        lfsEnabled: true,
-        initialCommitMade: true,
-      });
-
-      // Track project setup completed (Phase 13.2)
-      trackProjectSetupCompleted({
-        projectState: 'new-project',
-        lfsEnabled: true,
-        initialCommitMade: true,
-        durationMs: Date.now() - createStartTime,
-      });
-
-      return { success: true };
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      trackErrorShown({
-        errorContext: 'create_project',
-        actionAttempted: 'create_project',
-      });
-      showMessage('error', `Failed to create project: ${msg}`);
-      return { success: false, error: msg };
-    }
-  }, [cacheGitIdentity, clearCachedGitIdentity, userName, userEmail, openRepo, showMessage, gitInstalled, lfsInstalled, ghInstalled, installRequiredPackages, promptForGitIdentityIfMissing]);
+  const startTracking = useCallback(async (): Promise<boolean> => {
+    if (!repoPath) return false;
+    const result = await createProject({ path: repoPath, remote: { skip: true } });
+    if (!result.success) showMessage('error', result.error || 'Could not finish project setup. Try again from Getting started.');
+    return result.success;
+  }, [repoPath, createProject, showMessage]);
 
   // ===== Effects =====
 
@@ -3896,6 +3720,7 @@ const generateOperationId = useCallback((): string => {
     nonGitFolderPromptPath,
     dismissNonGitFolderPrompt,
     gitIdentityPrompt,
+    configureGitIdentity,
     submitGitIdentityPrompt,
     cancelGitIdentityPrompt,
     defaultBranchSyncPrompt,
@@ -4046,7 +3871,7 @@ const generateOperationId = useCallback((): string => {
     progressModal, handleProgressComplete, generatePreview, previewNotification, dismissPreviewNotification,
     showMessage,
     nonGitFolderPromptPath, dismissNonGitFolderPrompt,
-    gitIdentityPrompt, submitGitIdentityPrompt, cancelGitIdentityPrompt,
+    gitIdentityPrompt, configureGitIdentity, submitGitIdentityPrompt, cancelGitIdentityPrompt,
     defaultBranchSyncPrompt, confirmDefaultBranchSync, cancelDefaultBranchSync,
     openRepo, openFolder, closeRepo, startTracking, installRequiredPackages, commitChanges, syncRepo, refreshStatus, refreshCommits, refreshAll,
     loadWorkingDiff, selectCommit, loadCommitFileDiff, clearSelection,

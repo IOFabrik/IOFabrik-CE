@@ -626,6 +626,7 @@ export interface RepoContextValue {
   nonGitFolderPromptPath: string | null;
   dismissNonGitFolderPrompt: () => void;
   gitIdentityPrompt: GitIdentityPromptState | null;
+  configureGitIdentity: () => Promise<boolean>;
   submitGitIdentityPrompt: (name: string, email: string, saveGlobally: boolean) => Promise<boolean>;
   cancelGitIdentityPrompt: () => void;
   defaultBranchSyncPrompt: DefaultBranchSyncPromptState | null;
@@ -637,7 +638,7 @@ export interface RepoContextValue {
   openFolder: (path: string) => Promise<boolean>;
   closeRepo: () => Promise<void>;
   startTracking: (source?: ProjectSetupStartSource) => Promise<boolean>;
-  installRequiredPackages: () => Promise<boolean>;
+  installRequiredPackages: (requireGitHub?: boolean) => Promise<boolean>;
   commitChanges: (message: string, force?: boolean) => Promise<boolean>;
   syncRepo: () => Promise<boolean>;
   refreshStatus: () => Promise<void>;

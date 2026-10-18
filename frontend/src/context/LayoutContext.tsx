@@ -36,6 +36,8 @@ import { toast } from 'sonner';
 // Types
 // ============================================================================
 
+export type OnboardingStatus = '' | 'active' | 'paused';
+
 export type Theme = 'light' | 'dark' | 'system';
 
 interface LayoutContextValue {
@@ -65,6 +67,10 @@ interface LayoutContextValue {
   selectedRepoSettingsCategory: string;
   setSelectedRepoSettingsCategory: (category: string) => void;
   
+  onboardingStatus: OnboardingStatus;
+  onboardingTipsSeen: string[];
+  updateOnboarding: (status: OnboardingStatus, tip?: string) => Promise<void>;
+
   // Welcome
   selectedWelcomeCategory: string;
   setSelectedWelcomeCategory: (category: string) => void;
@@ -121,7 +127,24 @@ export function LayoutProvider({ children }: LayoutProviderProps): JSX.Element {
   const [developerModeEnabled, setDeveloperModeEnabledState] = useState(false);
   const [timelineHeight, setTimelineHeightState] = useState<number>(TIMELINE_HEIGHT.DEFAULT);
   const timelineResized = useRef(false);
-  const timelineSaves = useRef<Promise<void>>(Promise.resolve());
+  const settingsSaves = useRef<Promise<void>>(Promise.resolve());
+
+  const [onboardingStatus, setOnboardingStatus] = useState<OnboardingStatus>('');
+  const [onboardingTipsSeen, setOnboardingTipsSeen] = useState<string[]>([]);
+  const onboardingChanged = useRef(false);
+  const tipsSeenRef = useRef<string[]>([]);
+  const updateOnboarding = useCallback((status: OnboardingStatus, tip?: string) => {
+    onboardingChanged.current = true;
+    const tips = tip ? [...new Set([...tipsSeenRef.current, tip])] : tipsSeenRef.current;
+    tipsSeenRef.current = tips;
+    setOnboardingStatus(status);
+    setOnboardingTipsSeen(tips);
+    settingsSaves.current = settingsSaves.current.then(async () => {
+      const settings = await GetAppSettings();
+      await SaveAppSettings({ ...settings, onboardingStatus: status, onboardingTipsSeen: tips });
+    }).catch(() => { toast.error('Could not remember Getting started progress. Open Getting started and try again.'); });
+    return settingsSaves.current;
+  }, []);
 
   const setTimelineHeight = useCallback((height: number, persist = true) => {
     if (!Number.isFinite(height)) return;
@@ -131,7 +154,7 @@ export function LayoutProvider({ children }: LayoutProviderProps): JSX.Element {
     if (!persist) return;
     // Save only after a drag ends or a keyboard resize. Serialize writes so
     // rapid adjustments cannot persist an older height after the newest one.
-    timelineSaves.current = timelineSaves.current.then(async () => {
+    settingsSaves.current = settingsSaves.current.then(async () => {
       const settings = await GetAppSettings();
       await SaveAppSettings({ ...settings, timelineHeight: next });
     }).catch(() => {
@@ -146,6 +169,15 @@ export function LayoutProvider({ children }: LayoutProviderProps): JSX.Element {
       .then((settings) => {
         if (!cancelled) {
           setDeveloperModeEnabledState(settings.developerModeEnabled);
+          if (!onboardingChanged.current) {
+            const status = settings.onboardingStatus === 'active' || settings.onboardingStatus === 'paused'
+              ? settings.onboardingStatus : '';
+            setOnboardingStatus(status);
+            const tips = settings.onboardingTipsSeen || [];
+            tipsSeenRef.current = tips;
+            setOnboardingTipsSeen(tips);
+            if (!status) _setActiveView(VIEWS.GETTING_STARTED);
+          }
           const savedHeight = settings.timelineHeight;
           if (!timelineResized.current && Number.isFinite(savedHeight)
               && savedHeight >= TIMELINE_HEIGHT.MIN && savedHeight <= TIMELINE_HEIGHT.MAX) {
@@ -395,6 +427,10 @@ export function LayoutProvider({ children }: LayoutProviderProps): JSX.Element {
     selectedRepoSettingsCategory,
     setSelectedRepoSettingsCategory,
     
+    onboardingStatus,
+    onboardingTipsSeen,
+    updateOnboarding,
+
     // Welcome
     selectedWelcomeCategory,
     setSelectedWelcomeCategory,
@@ -416,6 +452,7 @@ export function LayoutProvider({ children }: LayoutProviderProps): JSX.Element {
     setTheme,
   }), [
     activeView, 
+    onboardingStatus, onboardingTipsSeen, updateOnboarding,
     sidebarCollapsed, 
     sidebarWidth, 
     timelineHeight,

@@ -564,3 +564,12 @@ esac
 		}
 	})
 }
+
+func TestRepoCreateFromLocal_RefusesExistingRemoteBeforePublishing(t *testing.T) {
+	repo := createTestRepo(t)
+	runGitCmd(t, repo, "remote", "add", "origin", "https://github.com/example/already-created.git")
+	result := NewGitHubService().RepoCreateFromLocal(repo, "another-project", "", true, "")
+	if result.Success || !strings.Contains(result.Error, "already has a remote") {
+		t.Fatalf("expected existing-remote recovery without contacting GitHub, got %#v", result)
+	}
+}

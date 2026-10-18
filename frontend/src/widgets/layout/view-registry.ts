@@ -12,8 +12,11 @@ import SettingsPage from '../../features/settings/pages/SettingsPage';
 import { RepoSettingsPage } from '../../features/repo-settings/pages';
 import ReviewsPage from '../../features/reviews/pages/ReviewsPage';
 
+import GettingStartedPage from '../../features/welcome/pages/GettingStartedPage';
+
 export const VIEW_REGISTRY: Partial<Record<ViewType, ComponentType>> = {
   [VIEWS.EXPLORER]: ExplorerPage,
+  [VIEWS.GETTING_STARTED]: GettingStartedPage,
   [VIEWS.REVIEWS]: ReviewsPage,
   [VIEWS.REPO_SETTINGS]: RepoSettingsPage,
   [VIEWS.SETTINGS]: SettingsPage,

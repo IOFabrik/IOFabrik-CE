@@ -10,6 +10,12 @@ import { Create as $Create } from "@wailsio/runtime";
  */
 export class AppSettings {
     /**
+     * empty (first launch), active, paused
+     */
+    "onboardingStatus": string;
+    "onboardingTipsSeen": string[];
+
+    /**
      * "dark", "light", "system"
      */
     "theme": string;
@@ -36,6 +42,12 @@ export class AppSettings {
 
     /** Creates a new AppSettings instance. */
     constructor($$source: Partial<AppSettings> = {}) {
+        if (!("onboardingStatus" in $$source)) {
+            this["onboardingStatus"] = "";
+        }
+        if (!("onboardingTipsSeen" in $$source)) {
+            this["onboardingTipsSeen"] = [];
+        }
         if (!("theme" in $$source)) {
             this["theme"] = "";
         }
@@ -59,10 +71,14 @@ export class AppSettings {
      * Creates a new AppSettings instance from a string or object.
      */
     static createFrom($$source: any = {}): AppSettings {
-        const $$createField2_0 = $$createType0;
+        const $$createField1_0 = $$createType0;
+        const $$createField4_0 = $$createType0;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("onboardingTipsSeen" in $$parsedSource) {
+            $$parsedSource["onboardingTipsSeen"] = $$createField1_0($$parsedSource["onboardingTipsSeen"]);
+        }
         if ("recentFolders" in $$parsedSource) {
-            $$parsedSource["recentFolders"] = $$createField2_0($$parsedSource["recentFolders"]);
+            $$parsedSource["recentFolders"] = $$createField4_0($$parsedSource["recentFolders"]);
         }
         return new AppSettings($$parsedSource as Partial<AppSettings>);
     }
