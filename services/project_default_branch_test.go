@@ -10,6 +10,11 @@ import (
 	"testing"
 )
 
+func testProjectDefaultOrigin(repo string) string {
+	origin, repository := NewRepositorySettingsService().projectDefaultOrigin(repo)
+	return projectDefaultOriginIdentity(origin, repository)
+}
+
 func defaultBranchTestRepo(t *testing.T, branches ...string) string {
 	t.Helper()
 	repo := createTestRepo(t)
@@ -67,29 +72,39 @@ func TestProjectDefaultBranchExplicitOrigin(t *testing.T) {
 	}
 }
 
-func TestProjectDefaultBranchManualRefreshAndRestore(t *testing.T) {
+func TestProjectDefaultBranchFallbackAndAuthoritativeTakeover(t *testing.T) {
 	repo := defaultBranchTestRepo(t, "trunk", "release/2026")
 	runGitCmd(t, repo, "remote", "add", "origin", "https://github.com/factory/project.git")
 	service := NewRepositorySettingsService()
 	if saved := service.WriteRepoPersonalConfig(repo, RepoPersonalConfig{LocalOnlyMode: true}); !saved.Success {
 		t.Fatal(saved.Error)
 	}
-	fakeProjectDefault(t, "factory/project", "trunk")
-	assertProjectDefault(t, service.RefreshProjectDefaultBranch(repo), "trunk", ProjectDefaultAutomatic)
-	if chosen := service.SetProjectDefaultBranch(repo, "release/2026"); !chosen.Success {
+	if chosen := service.SetProjectDefaultBranch(repo, "release/2026", testProjectDefaultOrigin(repo)); !chosen.Success {
 		t.Fatal(chosen.Error)
 	}
 	service = NewRepositorySettingsService()
-	assertProjectDefault(t, service.RefreshProjectDefaultBranch(repo), "release/2026", ProjectDefaultManual)
+	assertProjectDefault(t, service.GetProjectDefaultBranch(repo), "release/2026", ProjectDefaultManual)
+	fakeProjectDefault(t, "factory/project", "trunk")
+	got := service.RefreshProjectDefaultBranch(repo)
+	assertProjectDefault(t, got, "trunk", ProjectDefaultAutomatic)
+	if got.Source != ProjectDefaultSourceGitHub || got.FallbackBranch != "release/2026" {
+		t.Fatalf("lost subordinate fallback: %+v", got)
+	}
+	if chosen := service.SetProjectDefaultBranch(repo, "release/2026", testProjectDefaultOrigin(repo)); chosen.Success {
+		t.Fatal("overrode authoritative GitHub identity")
+	}
 	if !service.ReadRepoPersonalConfig(repo).LocalOnlyMode {
-		t.Fatal("unrelated personal setting was lost")
+		t.Fatal("unrelated setting lost")
 	}
-	if restored := service.UseGitHubDefault(repo); !restored.Success {
-		t.Fatal(restored.Error)
-	}
-	assertProjectDefault(t, service.GetProjectDefaultBranch(repo), "trunk", ProjectDefaultAutomatic)
 	fakeProjectDefault(t, "factory/project", "release/2026")
 	assertProjectDefault(t, service.RefreshProjectDefaultBranch(repo), "release/2026", ProjectDefaultAutomatic)
+	if cleared := service.ClearProjectDefaultFallback(repo, testProjectDefaultOrigin(repo)); !cleared.Success {
+		t.Fatal(cleared.Error)
+	}
+	assertProjectDefault(t, service.GetProjectDefaultBranch(repo), "release/2026", ProjectDefaultAutomatic)
+	if service.GetProjectDefaultBranch(repo).FallbackBranch != "" {
+		t.Fatal("fallback not cleared")
+	}
 }
 
 func TestProjectDefaultBranchOfflineAndMissingMetadata(t *testing.T) {
@@ -112,12 +127,16 @@ func TestProjectDefaultBranchOfflineAndMissingMetadata(t *testing.T) {
 			assertProjectDefault(t, service.RefreshProjectDefaultBranch(repo), "release/2026", ProjectDefaultAutomatic)
 			installFakeGh(t, failure.script)
 			got := NewRepositorySettingsService().RefreshProjectDefaultBranch(repo)
-			assertProjectDefault(t, got, "release/2026", ProjectDefaultAutomatic)
+			expected := "release/2026"
+			if failure.name == "null_default" {
+				expected = ""
+			}
+			assertProjectDefault(t, got, expected, ProjectDefaultAutomatic)
 			if got.LookupMessage == "" || got.LookupStatus == "github" {
 				t.Fatalf("missing independent lookup diagnostic: %+v", got)
 			}
 			runGitCmd(t, repo, "update-ref", "-d", "refs/remotes/origin/release/2026")
-			assertProjectDefault(t, service.GetProjectDefaultBranch(repo), "", ProjectDefaultAutomatic)
+			assertProjectDefault(t, service.GetProjectDefaultBranch(repo), expected, ProjectDefaultAutomatic)
 		})
 	}
 }
@@ -136,13 +155,18 @@ func TestProjectDefaultBranchOriginChangeAndProjectIsolation(t *testing.T) {
 	assertProjectDefault(t, service.RefreshProjectDefaultBranch(repo), "", ProjectDefaultAutomatic)
 	fakeProjectDefault(t, "factory/second", "release/2026")
 	assertProjectDefault(t, service.RefreshProjectDefaultBranch(repo), "release/2026", ProjectDefaultAutomatic)
-	if chosen := service.SetProjectDefaultBranch(repo, "trunk"); !chosen.Success {
+	// No-default metadata exposes unknown identity before choosing a fallback.
+	installFakeGh(t, "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then exit 0; fi\necho '{\"nameWithOwner\":\"factory/second\",\"defaultBranchRef\":null}'\n")
+	service.RefreshProjectDefaultBranch(repo)
+	if chosen := service.SetProjectDefaultBranch(repo, "trunk", testProjectDefaultOrigin(repo)); !chosen.Success {
 		t.Fatal(chosen.Error)
 	}
-	runGitCmd(t, repo, "remote", "set-url", "origin", "https://github.com/factory/third.git")
+	runGitCmd(t, repo, "remote", "set-url", "origin", "git@github.com:Factory/SECOND.git")
 	assertProjectDefault(t, service.GetProjectDefaultBranch(repo), "trunk", ProjectDefaultManual)
-	runGitCmd(t, repo, "branch", "-D", "trunk")
-	assertProjectDefault(t, service.GetProjectDefaultBranch(repo), "", ProjectDefaultManual)
+	runGitCmd(t, repo, "remote", "set-url", "origin", "https://github.com/factory/third.git")
+	assertProjectDefault(t, service.GetProjectDefaultBranch(repo), "", ProjectDefaultAutomatic)
+	runGitCmd(t, repo, "remote", "set-url", "origin", "https://github.com/factory/second.git")
+	assertProjectDefault(t, service.GetProjectDefaultBranch(repo), "", ProjectDefaultAutomatic)
 }
 
 func TestProjectDefaultBranchOriginChangesDuringDiscovery(t *testing.T) {
@@ -168,7 +192,7 @@ func TestProjectDefaultBranchRevalidatesAfterFailedDiscovery(t *testing.T) {
 	}{
 		{"command_failure", "echo 'network is unreachable' >&2\nexit 1\n", "unavailable"},
 		{"null_default", "echo '{\"nameWithOwner\":\"factory/first\",\"defaultBranchRef\":null}'\n", "no-default"},
-		{"malformed_metadata", "echo '{'\n", "no-default"},
+		{"malformed_metadata", "echo '{'\n", "invalid-response"},
 	}
 	mutations := []struct {
 		name       string
@@ -200,13 +224,21 @@ func TestProjectDefaultBranchRevalidatesAfterFailedDiscovery(t *testing.T) {
 				for _, arg := range mutation.args {
 					fmt.Fprintf(&command, " %q", arg)
 				}
-				installFakeGh(t, "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then exit 0; fi\n"+command.String()+"\n"+failure.script)
+				installFakeGh(t, "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then exit 0; fi\n"+command.String()+" >/dev/null\n"+failure.script)
 				got := service.RefreshProjectDefaultBranch(repo)
-				assertProjectDefault(t, got, "", ProjectDefaultAutomatic)
-				if got.OriginRepository != mutation.origin || got.LookupStatus != failure.status || got.LookupMessage == "" {
+				expected := "trunk"
+				if mutation.name == "origin_changed" || failure.name == "null_default" {
+					expected = ""
+				}
+				assertProjectDefault(t, got, expected, ProjectDefaultAutomatic)
+				status := failure.status
+				if failure.name == "null_default" && mutation.name == "origin_changed" {
+					status = "origin-changed"
+				}
+				if got.OriginRepository != mutation.origin || got.LookupStatus != status || got.LookupMessage == "" {
 					t.Fatalf("unexpected refreshed identity or diagnostic: %+v", got)
 				}
-				if after := service.ReadRepoPersonalConfig(repo); after != before {
+				if after := service.ReadRepoPersonalConfig(repo); mutation.name != "origin_changed" && failure.name != "null_default" && after != before {
 					t.Fatalf("failed discovery changed stored preferences: got %+v, want %+v", after, before)
 				}
 			})
@@ -218,7 +250,7 @@ func TestProjectDefaultBranchRevalidatesManualSelectionAfterFailedDiscovery(t *t
 	repo := defaultBranchTestRepo(t, "trunk")
 	runGitCmd(t, repo, "remote", "add", "origin", "https://github.com/factory/project.git")
 	service := NewRepositorySettingsService()
-	if selected := service.SetProjectDefaultBranch(repo, "trunk"); !selected.Success {
+	if selected := service.SetProjectDefaultBranch(repo, "trunk", testProjectDefaultOrigin(repo)); !selected.Success {
 		t.Fatal(selected.Error)
 	}
 	installFakeGh(t, `#!/bin/sh
@@ -229,7 +261,7 @@ exit 1
 `)
 	got := service.RefreshProjectDefaultBranch(repo)
 	assertProjectDefault(t, got, "", ProjectDefaultManual)
-	if got.LookupStatus != "unavailable" || service.ReadRepoPersonalConfig(repo).DefaultBranch.ManualBranch != "trunk" {
+	if got.LookupStatus != "unavailable" || service.ReadRepoPersonalConfig(repo).DefaultBranch.FallbackBranch != "trunk" {
 		t.Fatalf("failed discovery lost the manual preference or diagnostic: %+v", got)
 	}
 }
@@ -329,22 +361,18 @@ func TestPersonalConfigAtomicWriteDoesNotStagePersonalFiles(t *testing.T) {
 	}
 }
 
-func TestProjectDefaultBranchRestoresStoredAutomaticOffline(t *testing.T) {
-	repo := defaultBranchTestRepo(t, "trunk", "work")
-	runGitCmd(t, repo, "remote", "add", "origin", "https://github.com/factory/project.git")
+func TestProjectDefaultBranchClearFallbackWithoutReplacement(t *testing.T) {
+	repo := defaultBranchTestRepo(t, "trunk")
 	service := NewRepositorySettingsService()
-	fakeProjectDefault(t, "factory/project", "trunk")
-	service.RefreshProjectDefaultBranch(repo)
-	if chosen := service.SetProjectDefaultBranch(repo, "work"); !chosen.Success {
+	if chosen := service.SetProjectDefaultBranch(repo, "trunk", testProjectDefaultOrigin(repo)); !chosen.Success {
 		t.Fatal(chosen.Error)
 	}
-	installFakeGh(t, "#!/bin/sh\nexit 1\n")
-	if restored := service.UseGitHubDefault(repo); !restored.Success {
-		t.Fatal(restored.Error)
+	if cleared := service.ClearProjectDefaultFallback(repo, testProjectDefaultOrigin(repo)); !cleared.Success {
+		t.Fatal(cleared.Error)
 	}
-	assertProjectDefault(t, service.GetProjectDefaultBranch(repo), "trunk", ProjectDefaultAutomatic)
+	assertProjectDefault(t, NewRepositorySettingsService().GetProjectDefaultBranch(repo), "", ProjectDefaultAutomatic)
 	if got := strings.TrimSpace(runGitOutput(t, repo, "branch", "--show-current")); got != "main" {
-		t.Fatalf("changing preference switched the checkout: %s", got)
+		t.Fatalf("changed checkout: %s", got)
 	}
 }
 
@@ -354,20 +382,20 @@ func TestProjectDefaultBranchLocalInitializationAndImports(t *testing.T) {
 	if initialized := NewGitService().InitRepo(newRepo); !initialized.Success {
 		t.Fatal(initialized.Error)
 	}
-	assertProjectDefault(t, service.GetProjectDefaultBranch(newRepo), "main", ProjectDefaultAutomatic)
+	assertProjectDefault(t, service.GetProjectDefaultBranch(newRepo), "main", ProjectDefaultManual)
 	if !service.runner.RunGit(newRepo, "symbolic-ref", "HEAD").Success {
 		t.Fatal("initialization lost unborn HEAD")
 	}
 	imported := defaultBranchTestRepo(t, "trunk")
 	assertProjectDefault(t, service.RefreshProjectDefaultBranch(imported), "", ProjectDefaultAutomatic)
-	if chosen := service.SetProjectDefaultBranch(imported, "trunk"); !chosen.Success {
+	if chosen := service.SetProjectDefaultBranch(imported, "trunk", testProjectDefaultOrigin(imported)); !chosen.Success {
 		t.Fatal(chosen.Error)
 	}
 	assertProjectDefault(t, service.GetProjectDefaultBranch(imported), "trunk", ProjectDefaultManual)
 	unborn := t.TempDir()
 	runGitCmd(t, unborn, "init", "-b", "new-work")
 	assertProjectDefault(t, service.GetProjectDefaultBranch(unborn), "", ProjectDefaultAutomatic)
-	if selected := service.SetProjectDefaultBranch(unborn, "new-work"); !selected.Success {
+	if selected := service.SetProjectDefaultBranch(unborn, "new-work", testProjectDefaultOrigin(unborn)); !selected.Success {
 		t.Fatal(selected.Error)
 	}
 	assertProjectDefault(t, service.GetProjectDefaultBranch(unborn), "new-work", ProjectDefaultManual)
@@ -380,16 +408,14 @@ func TestProjectDefaultBranchFailureRetainsPreference(t *testing.T) {
 	repo := defaultBranchTestRepo(t, "Release/2026", "trunk")
 	runGitCmd(t, repo, "remote", "add", "origin", "https://github.com/factory/project.git")
 	service := NewRepositorySettingsService()
-	if selected := service.SetProjectDefaultBranch(repo, "Release/2026"); !selected.Success {
+	if selected := service.SetProjectDefaultBranch(repo, "Release/2026", testProjectDefaultOrigin(repo)); !selected.Success {
 		t.Fatal(selected.Error)
 	}
-	if selected := service.SetProjectDefaultBranch(repo, "release/2026"); selected.Success {
+	if selected := service.SetProjectDefaultBranch(repo, "release/2026", testProjectDefaultOrigin(repo)); selected.Success {
 		t.Fatal("selection ignored exact branch case")
 	}
 	installFakeGh(t, "#!/bin/sh\nexit 1\n")
-	if restored := service.UseGitHubDefault(repo); restored.Success {
-		t.Fatal("restored an unusable automatic result")
-	}
+
 	assertProjectDefault(t, service.GetProjectDefaultBranch(repo), "Release/2026", ProjectDefaultManual)
 	configPath := filepath.Join(iofabrikDirPath(repo), personalConfigFile)
 	before, err := os.ReadFile(configPath)
@@ -405,7 +431,7 @@ func TestProjectDefaultBranchFailureRetainsPreference(t *testing.T) {
 	if err := os.Mkdir(ignore, 0755); err != nil {
 		t.Fatal(err)
 	}
-	if saved := service.SetProjectDefaultBranch(repo, "trunk"); saved.Success || strings.Contains(saved.Error, repo) {
+	if saved := service.SetProjectDefaultBranch(repo, "trunk", testProjectDefaultOrigin(repo)); saved.Success || strings.Contains(saved.Error, repo) {
 		t.Fatalf("unexpected failed save: %+v", saved)
 	}
 	after, err := os.ReadFile(configPath)
@@ -413,8 +439,8 @@ func TestProjectDefaultBranchFailureRetainsPreference(t *testing.T) {
 		t.Fatalf("failed save replaced preference: %v", err)
 	}
 	fakeProjectDefault(t, "factory/project", "trunk")
-	if restored := service.UseGitHubDefault(repo); restored.Success {
-		t.Fatal("restore succeeded despite persistence failure")
+	if cleared := service.ClearProjectDefaultFallback(repo, testProjectDefaultOrigin(repo)); cleared.Success {
+		t.Fatal("cleared despite persistence failure")
 	}
 	assertProjectDefault(t, service.GetProjectDefaultBranch(repo), "Release/2026", ProjectDefaultManual)
 }
@@ -427,7 +453,158 @@ func TestProjectDefaultBranchUnreadableConfigIsNotOverwritten(t *testing.T) {
 	if got.LookupStatus != "settings-error" || got.Availability != ProjectDefaultNeedsSelection {
 		t.Fatalf("unreadable config did not require recovery: %+v", got)
 	}
-	if saved := service.SetProjectDefaultBranch(repo, "main"); saved.Success {
+	if saved := service.SetProjectDefaultBranch(repo, "main", testProjectDefaultOrigin(repo)); saved.Success {
 		t.Fatal("overwrote unreadable settings")
+	}
+}
+
+func TestProjectDefaultBranchMetadataAuthority(t *testing.T) {
+	for _, tc := range []struct {
+		name, payload string
+		clears        bool
+	}{
+		{"explicit_null", `{"nameWithOwner":"factory/project","defaultBranchRef":null}`, true},
+		{"missing_default", `{"nameWithOwner":"factory/project"}`, false},
+		{"missing_name", `{"nameWithOwner":"factory/project","defaultBranchRef":{}}`, false},
+		{"empty_name", `{"nameWithOwner":"factory/project","defaultBranchRef":{"name":""}}`, false},
+		{"null_name", `{"nameWithOwner":"factory/project","defaultBranchRef":{"name":null}}`, false},
+		{"invalid_name", `{"nameWithOwner":"factory/project","defaultBranchRef":{"name":"bad..branch"}}`, false},
+		{"missing_repository", `{"defaultBranchRef":null}`, false},
+		{"redirected_null", `{"nameWithOwner":"new-owner/renamed","defaultBranchRef":null}`, true},
+		{"invalid_repository", `{"nameWithOwner":"factory/other/extra","defaultBranchRef":null}`, false},
+		{"wrong_type", `{"nameWithOwner":"factory/project","defaultBranchRef":[]}`, false},
+		{"not_an_object", `null`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := defaultBranchTestRepo(t, "fallback")
+			runGitCmd(t, repo, "remote", "add", "origin", "https://github.com/factory/project.git")
+			svc := NewRepositorySettingsService()
+			if saved := svc.SetProjectDefaultBranch(repo, "fallback", testProjectDefaultOrigin(repo)); !saved.Success {
+				t.Fatal(saved.Error)
+			}
+			fakeProjectDefault(t, "factory/project", "Unfetched/Default")
+			got := svc.RefreshProjectDefaultBranch(repo)
+			if got.Identity != ProjectDefaultKnown || got.Source != ProjectDefaultSourceGitHub || got.HasLocalRef {
+				t.Fatalf("identity requires local commits: %+v", got)
+			}
+			installFakeGh(t, "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then exit 0; fi\nprintf '%s\\n' '"+tc.payload+"'\n")
+			got = NewRepositorySettingsService().RefreshProjectDefaultBranch(repo)
+			expected, status := "Unfetched/Default", "invalid-response"
+			if tc.clears {
+				expected, status = "fallback", "no-default"
+			}
+			if got.EffectiveBranch != expected || got.LookupStatus != status {
+				t.Fatalf("unexpected metadata outcome: %+v", got)
+			}
+			if restarted := NewRepositorySettingsService().GetProjectDefaultBranch(repo); restarted.EffectiveBranch != expected {
+				t.Fatalf("restart lost result: %+v", restarted)
+			}
+		})
+	}
+}
+
+func TestProjectDefaultBranchRepositoryRedirect(t *testing.T) {
+	for _, canonical := range []string{"factory/renamed", "new-owner/project"} {
+		t.Run(canonical, func(t *testing.T) {
+			repo := defaultBranchTestRepo(t, "Fallback")
+			runGitCmd(t, repo, "remote", "add", "origin", "https://github.com/factory/project.git")
+			runGitCmd(t, repo, "remote", "add", "upstream", "https://github.com/other/decoy.git")
+			svc := NewRepositorySettingsService()
+			if saved := svc.SetProjectDefaultBranch(repo, "Fallback", testProjectDefaultOrigin(repo)); !saved.Success {
+				t.Fatal(saved.Error)
+			}
+			installFakeGh(t, fmt.Sprintf(`#!/bin/sh
+if [ "$1" = "--version" ]; then exit 0; fi
+if [ "$1" != "repo" ] || [ "$2" != "view" ] || [ "$3" != "factory/project" ] || [ "$4" != "--json" ] || [ "$5" != "nameWithOwner,defaultBranchRef" ]; then exit 1; fi
+printf '%%s\n' '{"nameWithOwner":"%s","defaultBranchRef":{"name":"Unfetched/Default"}}'
+`, canonical))
+			got := svc.RefreshProjectDefaultBranch(repo)
+			if got.LookupStatus != "github" || got.Identity != ProjectDefaultKnown || got.Source != ProjectDefaultSourceGitHub || got.EffectiveBranch != "Unfetched/Default" || got.HasLocalRef || got.FallbackBranch != "Fallback" {
+				t.Fatalf("redirect rejected or fallback overrode GitHub: %+v", got)
+			}
+			// Cache remains bound to the actual origin, not the returned alias.
+			if stored := svc.ReadRepoPersonalConfig(repo).DefaultBranch; stored.AutomaticOrigin != "factory/project" {
+				t.Fatalf("cache bound to canonical name instead of origin: %+v", stored)
+			}
+			installFakeGh(t, "#!/bin/sh\nexit 1\n")
+			got = NewRepositorySettingsService().RefreshProjectDefaultBranch(repo)
+			if got.EffectiveBranch != "Unfetched/Default" || got.LookupStatus != "unavailable" {
+				t.Fatalf("redirected cache lost offline: %+v", got)
+			}
+			runGitCmd(t, repo, "remote", "set-url", "origin", "https://github.com/unrelated/project.git")
+			got = svc.GetProjectDefaultBranch(repo)
+			if got.Identity != ProjectDefaultUnknown || got.FallbackBranch != "" {
+				t.Fatalf("redirected cache leaked to a different origin: %+v", got)
+			}
+		})
+	}
+}
+
+func TestProjectDefaultBranchLegacyOverrideMigration(t *testing.T) {
+	repo := defaultBranchTestRepo(t, "Fallback")
+	runGitCmd(t, repo, "remote", "add", "origin", "https://github.com/factory/project.git")
+	svc := NewRepositorySettingsService()
+	old := RepoPersonalConfig{LocalOnlyMode: true, DefaultBranch: ProjectDefaultBranchPreference{
+		ManualBranch: "Fallback", AutomaticBranch: "RemoteDefault", AutomaticOrigin: "factory/project",
+	}}
+	if saved := svc.WriteRepoPersonalConfig(repo, old); !saved.Success {
+		t.Fatal(saved.Error)
+	}
+	got := svc.GetProjectDefaultBranch(repo)
+	if got.EffectiveBranch != "RemoteDefault" || got.Source != ProjectDefaultSourceGitHub || got.FallbackBranch != "Fallback" {
+		t.Fatalf("legacy override still active: %+v", got)
+	}
+	migrated := svc.ReadRepoPersonalConfig(repo)
+	if migrated.DefaultBranch.ManualBranch != "" || !migrated.DefaultBranch.FallbackBound || !migrated.LocalOnlyMode {
+		t.Fatalf("bad migration: %+v", migrated)
+	}
+	runGitCmd(t, repo, "remote", "set-url", "origin", "ssh://git@github.com/Factory/Project.git")
+	installFakeGh(t, "#!/bin/sh\nexit 1\n")
+	got = svc.RefreshProjectDefaultBranch(repo)
+	if got.EffectiveBranch != "RemoteDefault" || got.FallbackBranch != "Fallback" {
+		t.Fatalf("equivalent origin lost preference: %+v", got)
+	}
+	runGitCmd(t, repo, "remote", "set-url", "origin", "https://github.com/factory/other.git")
+	got = svc.GetProjectDefaultBranch(repo)
+	if got.Identity != ProjectDefaultUnknown || got.FallbackBranch != "" {
+		t.Fatalf("origin inherited preferences: %+v", got)
+	}
+}
+
+func TestProjectDefaultBranchUnavailableFallbackRetainsName(t *testing.T) {
+	repo := defaultBranchTestRepo(t, "Gone")
+	svc := NewRepositorySettingsService()
+	if saved := svc.SetProjectDefaultBranch(repo, "Gone", ""); !saved.Success {
+		t.Fatal(saved.Error)
+	}
+	runGitCmd(t, repo, "branch", "-D", "Gone")
+	got := NewRepositorySettingsService().GetProjectDefaultBranch(repo)
+	if got.Identity != ProjectDefaultUnknown || got.Source != ProjectDefaultSourceNone || got.FallbackBranch != "Gone" || got.FallbackStatus != ProjectDefaultFallbackUnavailable {
+		t.Fatalf("missing fallback not retained: %+v", got)
+	}
+	if cleared := svc.ClearProjectDefaultFallback(repo, ""); !cleared.Success {
+		t.Fatal(cleared.Error)
+	}
+	if got := svc.GetProjectDefaultBranch(repo); got.FallbackBranch != "" {
+		t.Fatalf("cannot clear missing fallback: %+v", got)
+	}
+}
+
+func TestProjectDefaultBranchRejectsStaleOriginConfirmation(t *testing.T) {
+	repo := defaultBranchTestRepo(t, "Fallback")
+	svc := NewRepositorySettingsService()
+	prompt := svc.GetProjectDefaultBranch(repo)
+	runGitCmd(t, repo, "remote", "add", "origin", "https://github.com/factory/project.git")
+	if saved := svc.SetProjectDefaultBranch(repo, "Fallback", prompt.OriginIdentity); saved.Success {
+		t.Fatal("applied stale selection to new origin")
+	}
+	if saved := svc.SetProjectDefaultBranch(repo, "Fallback", testProjectDefaultOrigin(repo)); !saved.Success {
+		t.Fatal(saved.Error)
+	}
+	if cleared := svc.ClearProjectDefaultFallback(repo, prompt.OriginIdentity); cleared.Success {
+		t.Fatal("stale clear removed new origin's fallback")
+	}
+	if got := svc.GetProjectDefaultBranch(repo); got.FallbackBranch != "Fallback" {
+		t.Fatalf("stale mutation changed preference: %+v", got)
 	}
 }

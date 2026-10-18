@@ -10,6 +10,12 @@ import { Create as $Create } from "@wailsio/runtime";
  */
 export class AppSettings {
     /**
+     * empty (first launch), active, paused
+     */
+    "onboardingStatus": string;
+    "onboardingTipsSeen": string[];
+
+    /**
      * "dark", "light", "system"
      */
     "theme": string;
@@ -36,6 +42,12 @@ export class AppSettings {
 
     /** Creates a new AppSettings instance. */
     constructor($$source: Partial<AppSettings> = {}) {
+        if (!("onboardingStatus" in $$source)) {
+            this["onboardingStatus"] = "";
+        }
+        if (!("onboardingTipsSeen" in $$source)) {
+            this["onboardingTipsSeen"] = [];
+        }
         if (!("theme" in $$source)) {
             this["theme"] = "";
         }
@@ -59,10 +71,14 @@ export class AppSettings {
      * Creates a new AppSettings instance from a string or object.
      */
     static createFrom($$source: any = {}): AppSettings {
-        const $$createField2_0 = $$createType0;
+        const $$createField1_0 = $$createType0;
+        const $$createField4_0 = $$createType0;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("onboardingTipsSeen" in $$parsedSource) {
+            $$parsedSource["onboardingTipsSeen"] = $$createField1_0($$parsedSource["onboardingTipsSeen"]);
+        }
         if ("recentFolders" in $$parsedSource) {
-            $$parsedSource["recentFolders"] = $$createField2_0($$parsedSource["recentFolders"]);
+            $$parsedSource["recentFolders"] = $$createField4_0($$parsedSource["recentFolders"]);
         }
         return new AppSettings($$parsedSource as Partial<AppSettings>);
     }
@@ -4071,6 +4087,16 @@ export enum ProjectDefaultBranchAvailability {
     ProjectDefaultNeedsSelection = "needs-selection",
 };
 
+export enum ProjectDefaultBranchIdentity {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    ProjectDefaultKnown = "known",
+    ProjectDefaultUnknown = "unknown",
+};
+
 export enum ProjectDefaultBranchMode {
     /**
      * The Go zero value for the underlying type of the enum.
@@ -4082,10 +4108,13 @@ export enum ProjectDefaultBranchMode {
 };
 
 /**
- * ProjectDefaultBranchPreference is personal to this project. Automatic
- * results are bound to origin's identity; a manual choice is retained until reset.
+ * ProjectDefaultBranchPreference is personal to this project and origin.
+ * Legacy fields are migrated to a subordinate fallback on first access.
  */
 export class ProjectDefaultBranchPreference {
+    "fallbackBranch"?: string;
+    "fallbackOrigin"?: string;
+    "fallbackBound"?: boolean;
     "manualBranch"?: string;
     "automaticBranch"?: string;
     "automaticOrigin"?: string;
@@ -4107,10 +4136,17 @@ export class ProjectDefaultBranchPreference {
 }
 
 /**
- * ProjectDefaultBranchResult separates usable local identity from discovery
- * diagnostics. Consumers must check Availability, not whether lookup succeeded.
+ * ProjectDefaultBranchResult separates identity, provenance, lookup diagnostics,
+ * and local refs. Known identity does not promise an operation can execute.
+ * Mode/Availability are deprecated compatibility for Save until #108 migrates it.
  */
 export class ProjectDefaultBranchResult {
+    "originIdentity": string;
+    "identity": ProjectDefaultBranchIdentity;
+    "source": ProjectDefaultBranchSource;
+    "fallbackBranch": string;
+    "fallbackStatus": ProjectDefaultFallbackStatus;
+    "hasLocalRef": boolean;
     "effectiveBranch": string;
     "mode": ProjectDefaultBranchMode;
     "availability": ProjectDefaultBranchAvailability;
@@ -4121,6 +4157,24 @@ export class ProjectDefaultBranchResult {
 
     /** Creates a new ProjectDefaultBranchResult instance. */
     constructor($$source: Partial<ProjectDefaultBranchResult> = {}) {
+        if (!("originIdentity" in $$source)) {
+            this["originIdentity"] = "";
+        }
+        if (!("identity" in $$source)) {
+            this["identity"] = ProjectDefaultBranchIdentity.$zero;
+        }
+        if (!("source" in $$source)) {
+            this["source"] = ProjectDefaultBranchSource.$zero;
+        }
+        if (!("fallbackBranch" in $$source)) {
+            this["fallbackBranch"] = "";
+        }
+        if (!("fallbackStatus" in $$source)) {
+            this["fallbackStatus"] = ProjectDefaultFallbackStatus.$zero;
+        }
+        if (!("hasLocalRef" in $$source)) {
+            this["hasLocalRef"] = false;
+        }
         if (!("effectiveBranch" in $$source)) {
             this["effectiveBranch"] = "";
         }
@@ -4150,14 +4204,36 @@ export class ProjectDefaultBranchResult {
      * Creates a new ProjectDefaultBranchResult instance from a string or object.
      */
     static createFrom($$source: any = {}): ProjectDefaultBranchResult {
-        const $$createField6_0 = $$createType0;
+        const $$createField12_0 = $$createType0;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("choices" in $$parsedSource) {
-            $$parsedSource["choices"] = $$createField6_0($$parsedSource["choices"]);
+            $$parsedSource["choices"] = $$createField12_0($$parsedSource["choices"]);
         }
         return new ProjectDefaultBranchResult($$parsedSource as Partial<ProjectDefaultBranchResult>);
     }
 }
+
+export enum ProjectDefaultBranchSource {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    ProjectDefaultSourceNone = "none",
+    ProjectDefaultSourceGitHub = "github",
+    ProjectDefaultSourceFallback = "fallback",
+};
+
+export enum ProjectDefaultFallbackStatus {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    ProjectDefaultFallbackNone = "none",
+    ProjectDefaultFallbackAvailable = "available",
+    ProjectDefaultFallbackUnavailable = "unavailable",
+};
 
 /**
  * RawDiffResult contains raw unified diff text for react-diff-view parsing

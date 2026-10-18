@@ -199,11 +199,13 @@ function AlreadyAProjectCard({
 // ============================================================================
 
 interface NewProjectPageProps {
+  localOnly?: boolean;
+  onCreated?: () => void;
   prefillPath?: string;
   onPrefillApplied?: () => void;
 }
 
-function NewProjectPage({ prefillPath = '', onPrefillApplied }: NewProjectPageProps): JSX.Element {
+function NewProjectPage({ prefillPath = '', onPrefillApplied, localOnly = false, onCreated }: NewProjectPageProps): JSX.Element {
   const {
     openRepo,
     ghInstalled,
@@ -223,7 +225,7 @@ function NewProjectPage({ prefillPath = '', onPrefillApplied }: NewProjectPagePr
   const [isBrowsing, setIsBrowsing] = useState(false);
 
   // ── Remote settings state ─────────────────────────────────────────────
-  const [skipRemote, setSkipRemote] = useState(false);
+  const [skipRemote, setSkipRemote] = useState(localOnly);
   const [repoName, setRepoName] = useState('');
   const [selectedOwner, setSelectedOwner] = useState('');  // '' = personal account
   const [visibility, setVisibility] = useState('private');
@@ -563,6 +565,7 @@ function NewProjectPage({ prefillPath = '', onPrefillApplied }: NewProjectPagePr
 
     if (result.success) {
       setStepperStatus('success');
+      onCreated?.();
     } else {
       setStepperStatus('error');
       setError(result.error || 'Failed to create project');
@@ -570,6 +573,7 @@ function NewProjectPage({ prefillPath = '', onPrefillApplied }: NewProjectPagePr
 
     setIsCreating(false);
   }, [
+    onCreated,
     canCreate,
     selectedPath,
     createProject,
@@ -582,9 +586,9 @@ function NewProjectPage({ prefillPath = '', onPrefillApplied }: NewProjectPagePr
 
   // ── Open existing project (from "Already a Project" card) ─────────────
 
-  const handleOpenExisting = useCallback(() => {
-    if (selectedPath) openRepo(selectedPath);
-  }, [selectedPath, openRepo]);
+  const handleOpenExisting = useCallback(async () => {
+    if (selectedPath && await openRepo(selectedPath)) onCreated?.();
+  }, [selectedPath, openRepo, onCreated]);
 
   // ── Render ────────────────────────────────────────────────────────────
 
@@ -666,6 +670,7 @@ function NewProjectPage({ prefillPath = '', onPrefillApplied }: NewProjectPagePr
                   </div>
                 )}
                 <FolderValidationBanner validation={validation} />
+                {localOnly && <p className="mt-3 text-sm text-theme-secondary">Create Project tracks this folder in place and automatically saves its first snapshot, using the current ignore rules. Keep editing these same files in Logix Designer. Nothing is uploaded until you choose to publish.</p>}
 
                 <div className="mt-5 pt-4 border-t border-theme-default">
                   <label className="block text-xs text-theme-secondary mb-1.5 font-medium">
@@ -686,7 +691,7 @@ function NewProjectPage({ prefillPath = '', onPrefillApplied }: NewProjectPagePr
                 </div>
               </SectionCard>
 
-              <SectionCard title="Cloud Backup (GitHub)" className="mb-8">
+              {!localOnly && <SectionCard title="Cloud Backup (GitHub)" className="mb-8">
               {/* Skip remote toggle */}
               <div className="flex items-center justify-between mb-5">
                 <div>
@@ -717,7 +722,7 @@ function NewProjectPage({ prefillPath = '', onPrefillApplied }: NewProjectPagePr
                           <Button
                             size="sm"
                             variant="secondary"
-                            onClick={installRequiredPackages}
+                            onClick={() => void installRequiredPackages()}
                             loading={isInstallingPackages}
                             disabled={isInstallingPackages || isCreating}
                           >
@@ -826,7 +831,7 @@ function NewProjectPage({ prefillPath = '', onPrefillApplied }: NewProjectPagePr
                   You can publish to GitHub later from repository settings.
                 </p>
               )}
-              </SectionCard>
+              </SectionCard>}
             </div>
 
             {/* ─── Progress stepper (shown during/after creation) ───── */}

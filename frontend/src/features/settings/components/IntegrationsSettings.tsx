@@ -126,7 +126,7 @@ function IntegrationsSettings(): JSX.Element {
         <Button
           variant="secondary"
           size="sm"
-          onClick={installRequiredPackages}
+          onClick={() => void installRequiredPackages()}
           loading={isInstallingPackages}
           disabled={isInstallingPackages}
         >

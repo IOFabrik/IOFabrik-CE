@@ -14,6 +14,7 @@ const {
   Branches,
   GetMergeState,
   GetConflictedFiles,
+  GetAuthenticatedUser,
   GetGitVersion,
   IsGHInstalled,
   GetGHVersion,
@@ -35,6 +36,7 @@ const {
   StartBackgroundTasks,
   StopBackgroundTasks,
   WriteRepoLocalConfig,
+  ApplyGitignoreTemplate,
   RepoCreateFromLocal,
   EnsureIOFabrikDir,
   WatchDirectory,
@@ -51,6 +53,7 @@ const {
   Branches: vi.fn(),
   GetMergeState: vi.fn(),
   GetConflictedFiles: vi.fn(),
+  GetAuthenticatedUser: vi.fn(),
   GetGitVersion: vi.fn(),
   IsGHInstalled: vi.fn(),
   GetGHVersion: vi.fn(),
@@ -72,6 +75,7 @@ const {
   StartBackgroundTasks: vi.fn(),
   StopBackgroundTasks: vi.fn(),
   WriteRepoLocalConfig: vi.fn(),
+  ApplyGitignoreTemplate: vi.fn(),
   RepoCreateFromLocal: vi.fn(),
   EnsureIOFabrikDir: vi.fn(),
   WatchDirectory: vi.fn(),
@@ -87,7 +91,7 @@ vi.mock('../../../../bindings/iofabrik/services/repositorysettingsservice', () =
   GetProjectDefaultBranch: vi.fn().mockResolvedValue({ effectiveBranch: 'main', mode: 'automatic', availability: 'ready', choices: ['main'] }),
   RefreshProjectDefaultBranch: vi.fn().mockResolvedValue({ effectiveBranch: 'main', mode: 'automatic', availability: 'ready', choices: ['main'] }),
   SetProjectDefaultBranch: vi.fn(),
-  UseGitHubDefault: vi.fn(),
+  ClearProjectDefaultFallback: vi.fn(),
 }));
 
 vi.mock('../services/repo-queries', () => ({
@@ -106,6 +110,7 @@ vi.mock('../services/repo-queries', () => ({
   GetConflictedFiles,
   GetConflictSidesInfo: vi.fn(),
   GetBisectState: vi.fn(),
+  GetAuthenticatedUser,
   GetGitVersion,
   IsGHInstalled,
   GetGHVersion,
@@ -177,7 +182,7 @@ vi.mock('../services/repo-commands', () => ({
   EnsureIOFabrikDir,
   StartBackgroundTasks,
   StopBackgroundTasks,
-  ApplyGitignoreTemplate: vi.fn(),
+  ApplyGitignoreTemplate,
   RevealInFinder: vi.fn(),
   OpenInTerminal: vi.fn(),
 }));
@@ -249,9 +254,9 @@ import GitHubStatusBanner from '../../../widgets/layout/GitHubStatusBanner';
 import { GetProjectDefaultBranch, RefreshProjectDefaultBranch, SetProjectDefaultBranch } from '../../../../bindings/iofabrik/services/repositorysettingsservice';
 import { StashAndSwitchBranch } from '../services/repo-commands';
 import { trackCommitBranchAndSave, trackCommitCreated } from '../../analytics/analytics';
-import { ProjectDefaultBranchAvailability, ProjectDefaultBranchMode } from '../../../../bindings/iofabrik/services/models';
+import { ProjectDefaultBranchAvailability, ProjectDefaultBranchMode, ProjectDefaultBranchResult } from '../../../../bindings/iofabrik/services/models';
 
-const defaultResult = (branch = 'main') => ({
+const defaultResult = (branch = 'main') => new ProjectDefaultBranchResult({
   effectiveBranch: branch, mode: ProjectDefaultBranchMode.ProjectDefaultManual,
   availability: branch ? ProjectDefaultBranchAvailability.ProjectDefaultReady : ProjectDefaultBranchAvailability.ProjectDefaultNeedsSelection,
   choices: ['main', 'trunk', 'release/2026'], originRepository: '', lookupStatus: 'cached', lookupMessage: '',
@@ -303,6 +308,7 @@ describe('RepoContext identity and GitHub authentication', () => {
     IsGHInstalled.mockResolvedValue(false);
     GetGHVersion.mockResolvedValue('');
     AuthStatus.mockResolvedValue(null);
+    GetAuthenticatedUser.mockReset().mockResolvedValue({ success: false });
     AuthLoginStart.mockReset();
     AuthLoginCancel.mockReset().mockResolvedValue({ success: true });
     IsLFSInstalled.mockResolvedValue(true);
@@ -321,6 +327,7 @@ describe('RepoContext identity and GitHub authentication', () => {
     StopBackgroundTasks.mockResolvedValue({ success: true });
     EnsureIOFabrikDir.mockResolvedValue({ success: true });
     WriteRepoLocalConfig.mockResolvedValue({ success: true });
+    ApplyGitignoreTemplate.mockReset().mockResolvedValue({ success: true });
     WatchDirectory.mockResolvedValue({ success: true });
     StopWatching.mockResolvedValue({ success: true });
   });
@@ -380,9 +387,9 @@ describe('RepoContext identity and GitHub authentication', () => {
     const error = 'Could not prepare the project settings folder. Check the folder\'s permissions and try again.';
     DetectRepo.mockResolvedValue({ path: '/tmp/folder', isRepo: false, hasError: false });
     if (failure === 'result') {
-      EnsureIOFabrikDir.mockResolvedValue({ success: false, error });
+      WriteRepoLocalConfig.mockResolvedValue({ success: false, error });
     } else {
-      EnsureIOFabrikDir.mockRejectedValue(new Error('Attribute update failed'));
+      WriteRepoLocalConfig.mockRejectedValue(new Error('Attribute update failed'));
     }
     let api: ReturnType<typeof useRepo> | null = null;
     renderHarness((value) => { api = value; });
@@ -391,7 +398,7 @@ describe('RepoContext identity and GitHub authentication', () => {
 
     await act(async () => { expect(await api!.startTracking()).toBe(false); });
 
-    expect(EnsureIOFabrikDir).toHaveBeenCalledWith('/tmp/folder');
+    expect(WriteRepoLocalConfig).toHaveBeenCalledWith('/tmp/folder', expect.any(Object));
     expect(CommitAll).not.toHaveBeenCalled();
     expect(toastMocks.error).toHaveBeenCalledWith(error, expect.any(Object));
     expect(toastMocks.success).not.toHaveBeenCalled();
@@ -442,7 +449,7 @@ describe('RepoContext identity and GitHub authentication', () => {
   });
 
   it('resumes one Save after confirmed default selection and rejects overlapping Saves', async () => {
-    EnsureIdentity.mockResolvedValue({ wasAutoSet: false, name: 'Engineer', email: 'engineer@example.com' });
+    GetUserProfile.mockResolvedValue({ name: 'Engineer', email: 'engineer@example.com' });
     vi.mocked(GetProjectDefaultBranch).mockResolvedValue(defaultResult(''));
     let api!: ReturnType<typeof useRepo>;
     renderHarness(value => { api = value; });
@@ -455,7 +462,7 @@ describe('RepoContext identity and GitHub authentication', () => {
     await act(async () => { expect(await api.submitProjectDefaultBranch('trunk')).toBe(true); });
     await act(async () => { expect(await saving).toBe(true); });
     expect(CommitAll).toHaveBeenCalledExactlyOnceWith('/tmp/repo', 'Pending message');
-    expect(SetProjectDefaultBranch).toHaveBeenCalledExactlyOnceWith('/tmp/repo', 'trunk');
+    expect(SetProjectDefaultBranch).toHaveBeenCalledExactlyOnceWith('/tmp/repo', 'trunk', '');
   });
 
   it('cancels a waiting Save when the project changes', async () => {
@@ -474,7 +481,7 @@ describe('RepoContext identity and GitHub authentication', () => {
   });
 
   it('keeps first-snapshot work intact before branch-and-save', async () => {
-    EnsureIdentity.mockResolvedValue({ wasAutoSet: false, name: 'Engineer', email: 'engineer@example.com' });
+    GetUserProfile.mockResolvedValue({ name: 'Engineer', email: 'engineer@example.com' });
     Status.mockResolvedValue({ branch: 'main', hasUpstream: false, totalLocalCommits: 0, changedFiles: [] });
     let api!: ReturnType<typeof useRepo>;
     renderHarness(value => { api = value; });
@@ -487,7 +494,7 @@ describe('RepoContext identity and GitHub authentication', () => {
   });
 
   it.each(['save', 'branch-save'])('suppresses %s completion after switching projects during refresh', async (action) => {
-    EnsureIdentity.mockResolvedValue({ wasAutoSet: false, name: 'Engineer', email: 'engineer@example.com' });
+    GetUserProfile.mockResolvedValue({ name: 'Engineer', email: 'engineer@example.com' });
     let api!: ReturnType<typeof useRepo>;
     renderHarness(value => { api = value; });
     await act(async () => { await api.openRepo('/tmp/first'); });
@@ -504,7 +511,7 @@ describe('RepoContext identity and GitHub authentication', () => {
   it.each([
     ['release/2026', true], ['main', false], ['master', false], ['Release/2026', false],
   ])('classifies branch-and-save analytics from %s using the effective default', async (branch, expected) => {
-    EnsureIdentity.mockResolvedValue({ wasAutoSet: false, name: 'Engineer', email: 'engineer@example.com' });
+    GetUserProfile.mockResolvedValue({ name: 'Engineer', email: 'engineer@example.com' });
     DetectRepo.mockResolvedValue({ path: '/tmp/repo', isRepo: true, branch, hasError: false });
     vi.mocked(GetProjectDefaultBranch).mockResolvedValue(defaultResult('release/2026'));
     let api!: ReturnType<typeof useRepo>;
@@ -517,7 +524,8 @@ describe('RepoContext identity and GitHub authentication', () => {
   });
 
   it.each(['save', 'branch-save'])('passes selected paths to %s without saving everything', async (action) => {
-    EnsureIdentity.mockResolvedValue({ wasAutoSet: false, name: 'Engineer', email: 'engineer@example.com' });
+    GetUserProfile.mockResolvedValue({ name: 'Engineer', email: 'engineer@example.com' });
+    Status.mockResolvedValue({ branch: 'main', hasUpstream: true, totalLocalCommits: 1, changedFiles: [] });
     let api!: ReturnType<typeof useRepo>;
     renderHarness(value => { api = value; });
     await act(async () => { await api.openRepo('/tmp/repo'); });
@@ -629,12 +637,142 @@ describe('RepoContext identity and GitHub authentication', () => {
       api!.cancelGitIdentityPrompt();
     });
 
-    await expect(startTrackingPromise).resolves.toBe(true);
+    await expect(startTrackingPromise).resolves.toBe(false);
     expect(CommitAll).not.toHaveBeenCalled();
     expect(toastMocks.info).toHaveBeenCalledWith(
       'The first saved revision was skipped until a name and email are added.',
       expect.any(Object),
     );
+  });
+
+  it.each([
+    ['Plant Engineer', 'Plant Engineer'],
+    ['', 'engineer'],
+  ])('suggests GitHub author details (%s) but waits for confirmation', async (name, expected) => {
+    IsGHInstalled.mockResolvedValue(true);
+    AuthStatus.mockResolvedValue({ loggedIn: true, username: 'engineer' });
+    GetAuthenticatedUser.mockResolvedValue({ success: true, user: { id: '123', login: 'engineer', name } });
+    let api!: ReturnType<typeof useRepo>;
+    renderHarness(value => { api = value; });
+    await waitFor(() => expect(api.ghAuthStatus?.loggedIn).toBe(true));
+    await act(async () => { await api.openRepo('/tmp/repo'); });
+    let pending!: Promise<boolean>;
+    act(() => { pending = api.configureGitIdentity(); });
+    await waitFor(() => expect(api.gitIdentityPrompt).toMatchObject({ name: expected, email: '123+engineer@users.noreply.github.com' }));
+    expect(SetUserProfile).not.toHaveBeenCalled();
+    expect(EnsureIdentity).not.toHaveBeenCalled();
+    await act(async () => { await api.submitGitIdentityPrompt(expected, '123+engineer@users.noreply.github.com', false); });
+    expect(await pending).toBe(true);
+    expect(SetUserProfile).toHaveBeenCalledWith('/tmp/repo', { name: expected, email: '123+engineer@users.noreply.github.com' }, false);
+  });
+
+  it('preserves an existing identity when GitHub is connected', async () => {
+    IsGHInstalled.mockResolvedValue(true);
+    AuthStatus.mockResolvedValue({ loggedIn: true, username: 'different-account' });
+    GetUserProfile.mockResolvedValue({ name: 'Plant Engineer', email: 'plant@example.com' });
+    let api!: ReturnType<typeof useRepo>;
+    renderHarness(value => { api = value; });
+    await waitFor(() => expect(api.ghAuthStatus?.loggedIn).toBe(true));
+    await act(async () => { await api.openRepo('/tmp/repo'); });
+    GetAuthenticatedUser.mockClear();
+    await act(async () => { expect(await api.configureGitIdentity()).toBe(true); });
+    expect(api.gitIdentityPrompt).toBeNull();
+    expect(GetAuthenticatedUser).not.toHaveBeenCalled();
+    expect(SetUserProfile).not.toHaveBeenCalled();
+  });
+
+  it('keeps manual entry available when GitHub profile lookup fails', async () => {
+    IsGHInstalled.mockResolvedValue(true);
+    AuthStatus.mockResolvedValue({ loggedIn: true });
+    GetAuthenticatedUser.mockRejectedValue(new Error('offline'));
+    GetUserProfile.mockResolvedValue({ name: 'Configured name', email: '' });
+    let api!: ReturnType<typeof useRepo>;
+    renderHarness(value => { api = value; });
+    await waitFor(() => expect(api.ghAuthStatus?.loggedIn).toBe(true));
+    await act(async () => { await api.openRepo('/tmp/repo'); });
+    let pending!: Promise<boolean>;
+    act(() => { pending = api.configureGitIdentity(); });
+    await waitFor(() => expect(api.gitIdentityPrompt).toMatchObject({ name: 'Configured name', email: '' }));
+    await act(async () => { api.cancelGitIdentityPrompt(); });
+    expect(await pending).toBe(false);
+    expect(SetUserProfile).not.toHaveBeenCalled();
+  });
+
+  it.each(['save-failure', 'unverified-save', 'history-failure'])('does not report setup complete after %s', async (failure) => {
+    GetUserProfile.mockResolvedValue({ name: 'Engineer', email: 'engineer@example.com' });
+    if (failure === 'save-failure') CommitAll.mockResolvedValue({ success: false });
+    if (failure === 'history-failure') GetCommitGraph.mockResolvedValue({ hasError: true, commits: [] });
+    let api!: ReturnType<typeof useRepo>;
+    renderHarness(value => { api = value; });
+    await waitFor(() => expect(api.gitInstalled && api.lfsInstalled).toBe(true));
+    await act(async () => {
+      const result = await api.createProject({ path: '/tmp/repo', remote: { skip: true } });
+      expect(result.success).toBe(false);
+    });
+    expect(RepoCreateFromLocal).not.toHaveBeenCalled();
+  });
+
+  it('retries a failed first save and then reuses verified history without another commit', async () => {
+    GetUserProfile.mockResolvedValue({ name: 'Engineer', email: 'engineer@example.com' });
+    CommitAll.mockResolvedValueOnce({ success: false }).mockImplementation(async () => {
+      GetCommitGraph.mockResolvedValue({ hasError: false, commits: [{ hash: 'saved' }] });
+      return { success: true };
+    });
+    let api!: ReturnType<typeof useRepo>;
+    renderHarness(value => { api = value; });
+    await waitFor(() => expect(api.gitInstalled && api.lfsInstalled).toBe(true));
+    for (const success of [false, true, true]) {
+      await act(async () => { expect((await api.createProject({ path: '/tmp/repo', remote: { skip: true } })).success).toBe(success); });
+    }
+    expect(CommitAll).toHaveBeenCalledTimes(2);
+    expect(InitRepo).not.toHaveBeenCalled();
+    expect(RepoCreateFromLocal).not.toHaveBeenCalled();
+    expect(api.repoInfo?.isRepo).toBe(true);
+  });
+
+  it('keeps the folder uninitialized when selected ignore rules cannot be applied', async () => {
+    DetectRepo.mockResolvedValue({ isRepo: false, hasError: false });
+    ApplyGitignoreTemplate.mockResolvedValue({ success: false });
+    let api!: ReturnType<typeof useRepo>;
+    renderHarness(value => { api = value; });
+    await waitFor(() => expect(api.gitInstalled && api.lfsInstalled).toBe(true));
+    await act(async () => {
+      expect((await api.createProject({ path: '/tmp/project', gitignoreTemplateId: 'rockwell', remote: { skip: true } })).success).toBe(false);
+    });
+    expect(InitRepo).not.toHaveBeenCalled();
+    expect(CommitAll).not.toHaveBeenCalled();
+  });
+
+  it('persists chosen ignore rules before a failed initialization or LFS step can require a checklist retry', async () => {
+    const events: string[] = [];
+    DetectRepo.mockResolvedValue({ isRepo: false, hasError: false });
+    ApplyGitignoreTemplate.mockImplementation(async () => { events.push('ignore'); return { success: true }; });
+    InitRepo.mockImplementationOnce(async () => { events.push('init'); return { success: true }; });
+    InitializeLFS.mockImplementationOnce(async () => { events.push('lfs'); return { success: false }; });
+    let api!: ReturnType<typeof useRepo>;
+    renderHarness(value => { api = value; });
+    await waitFor(() => expect(api.gitInstalled && api.lfsInstalled).toBe(true));
+    await act(async () => {
+      expect((await api.createProject({ path: '/tmp/project', gitignoreTemplateId: 'rockwell', remote: { skip: true } })).success).toBe(false);
+    });
+    expect(events).toEqual(['ignore', 'init', 'lfs']);
+    expect(CommitAll).not.toHaveBeenCalled();
+  });
+
+  it('preserves saved metadata when verification fails after the first commit and setup is retried', async () => {
+    GetUserProfile.mockResolvedValue({ name: 'Engineer', email: 'engineer@example.com' });
+    CommitAll.mockImplementationOnce(async () => {
+      GetCommitGraph.mockResolvedValueOnce({ hasError: true, commits: [] })
+        .mockResolvedValue({ hasError: false, commits: [{ hash: 'saved' }] });
+      return { success: true };
+    });
+    let api!: ReturnType<typeof useRepo>;
+    renderHarness(value => { api = value; });
+    await waitFor(() => expect(api.gitInstalled && api.lfsInstalled).toBe(true));
+    await act(async () => { expect((await api.createProject({ path: '/tmp/project', remote: { skip: true } })).success).toBe(false); });
+    await act(async () => { expect((await api.createProject({ path: '/tmp/project', remote: { skip: true } })).success).toBe(true); });
+    expect(CommitAll).toHaveBeenCalledTimes(1);
+    expect(WriteRepoLocalConfig).toHaveBeenCalledTimes(1);
   });
 
   it('guards simultaneous login callers and permits retry after a failed start', async () => {

@@ -1766,6 +1766,16 @@ func (g *GitHubService) RepoCreateFromLocal(localPath string, name string, descr
 		}
 	}
 
+	// A previous publication may have created origin before its push failed.
+	// Never create another remote repository when retrying that operation.
+	remotes := g.runner.RunGit(localPath, "remote")
+	if !remotes.Success {
+		return GitHubRepoCreateResult{Error: "Could not check project remotes. Check the folder and try again."}
+	}
+	if strings.TrimSpace(remotes.Stdout) != "" {
+		return GitHubRepoCreateResult{Error: "This project already has a remote. Use Sync to share saved work, or review the remote in repository settings."}
+	}
+
 	// Retain gh's --push preflight before creating anything on GitHub.
 	committed := g.runner.RunGit(localPath, "rev-parse", "HEAD")
 	if !committed.Success {

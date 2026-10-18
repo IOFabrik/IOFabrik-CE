@@ -12,7 +12,7 @@ func TestSaveUsesSelectedDefaultWithoutRedirectingActiveBranch(t *testing.T) {
 		t.Run(branch, func(t *testing.T) {
 			repo := defaultBranchTestRepo(t, "trunk", "release/2026", "master", "Release/2026")
 			settings := NewRepositorySettingsService()
-			if result := settings.SetProjectDefaultBranch(repo, branch); !result.Success {
+			if result := settings.SetProjectDefaultBranch(repo, branch, testProjectDefaultOrigin(repo)); !result.Success {
 				t.Fatal(result.Error)
 			}
 			// main is deliberately the work branch when another default is selected.
@@ -40,7 +40,7 @@ func TestSaveReadinessRejectsMutationWithoutLosingWork(t *testing.T) {
 				repo := defaultBranchTestRepo(t, "trunk")
 				settings := NewRepositorySettingsService()
 				if mode != "unresolved" {
-					if result := settings.SetProjectDefaultBranch(repo, "trunk"); !result.Success {
+					if result := settings.SetProjectDefaultBranch(repo, "trunk", testProjectDefaultOrigin(repo)); !result.Success {
 						t.Fatal(result.Error)
 					}
 				}

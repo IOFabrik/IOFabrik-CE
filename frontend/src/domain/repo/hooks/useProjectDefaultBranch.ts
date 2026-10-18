@@ -3,12 +3,13 @@ import {
   GetProjectDefaultBranch,
   RefreshProjectDefaultBranch,
   SetProjectDefaultBranch,
-  UseGitHubDefault,
+  ClearProjectDefaultFallback,
 } from '../../../../bindings/iofabrik/services/repositorysettingsservice';
 import type { ProjectDefaultBranchResult } from '../../../../bindings/iofabrik/services/models';
 
 export interface ProjectDefaultBranchPrompt {
   repoPath: string;
+  originIdentity: string;
   choices: string[];
   effectiveBranch: string;
 }
@@ -17,6 +18,7 @@ interface RepositorySession { path: string | null }
 interface PendingSelection {
   session: RepositorySession;
   repoPath: string;
+  originIdentity: string;
   promise: Promise<string | null>;
   resolve: (branch: string | null) => void;
 }
@@ -83,16 +85,18 @@ export function useProjectDefaultBranch(repoPath: string | null, sessionRef: Mut
     if (pending.current?.session === session && pending.current.repoPath === path) return pending.current.promise;
     const result = await refreshProjectDefaultBranch(false, pathOverride);
     if (!result || session !== sessionRef.current) return null;
+    if (result.source === 'github') return result.effectiveBranch;
     // Two entry points may have awaited the same local validation.
     if (pending.current?.session === session && pending.current.repoPath === path) return pending.current.promise;
     cancelProjectDefaultBranchSelection();
     let resolve!: (branch: string | null) => void;
     const promise = new Promise<string | null>(done => { resolve = done; });
-    pending.current = { session, repoPath: path, promise, resolve };
-    setPrompt({ repoPath: path, choices: result.choices, effectiveBranch: result.effectiveBranch });
+    pending.current = { session, repoPath: path, originIdentity: result.originIdentity, promise, resolve };
+    setPrompt({ repoPath: path, originIdentity: result.originIdentity, choices: result.choices, effectiveBranch: result.fallbackBranch || result.effectiveBranch });
     return promise;
   }, [repoPath, sessionRef, refreshProjectDefaultBranch, cancelProjectDefaultBranchSelection]);
 
+  // Temporary compatibility for the shipped Save flow; removed by #108.
   const ensureProjectDefaultBranch = useCallback(async (pathOverride?: string): Promise<string | null> => {
     const session = sessionRef.current;
     const result = await refreshProjectDefaultBranch(false, pathOverride);
@@ -106,7 +110,7 @@ export function useProjectDefaultBranch(repoPath: string | null, sessionRef: Mut
     setSaving(true);
     setError('');
     try {
-      const saved = await SetProjectDefaultBranch(selection.repoPath, branch);
+      const saved = await SetProjectDefaultBranch(selection.repoPath, branch, selection.originIdentity);
       if (selection !== pending.current || selection.session !== sessionRef.current) return false;
       if (!saved.success) {
         setError(saved.error || 'The default branch could not be saved. Try again.');
@@ -132,34 +136,34 @@ export function useProjectDefaultBranch(repoPath: string | null, sessionRef: Mut
     }
   }, [sessionRef, refreshProjectDefaultBranch]);
 
-  const useGitHubDefaultBranch = useCallback(async (): Promise<boolean> => {
+  const clearProjectDefaultFallback = useCallback(async (): Promise<boolean> => {
     const session = sessionRef.current;
-    if (!repoPath || session.path !== repoPath) return false;
+    if (!repoPath || session.path !== repoPath || !projectDefaultBranch) return false;
     setSaving(true);
     setError('');
     try {
-      const result = await UseGitHubDefault(repoPath);
+      const result = await ClearProjectDefaultFallback(repoPath, projectDefaultBranch.originIdentity);
       if (session !== sessionRef.current) return false;
-      if (!result.success) setError(result.error || 'GitHub’s default is unavailable. Try refreshing.');
+      if (!result.success) setError(result.error || 'The fallback could not be cleared. Try again.');
       await refreshProjectDefaultBranch();
       return result.success;
     } catch {
-      if (session === sessionRef.current) setError('GitHub’s default is unavailable. Try refreshing.');
+      if (session === sessionRef.current) setError('The fallback could not be cleared. Try again.');
       return false;
     } finally {
       if (session === sessionRef.current) setSaving(false);
     }
-  }, [repoPath, sessionRef, refreshProjectDefaultBranch]);
+  }, [repoPath, sessionRef, refreshProjectDefaultBranch, projectDefaultBranch]);
 
   return useMemo(() => ({
     projectDefaultBranch, projectDefaultBranchPrompt, projectDefaultBranchError,
     isLoadingProjectDefaultBranch, isSavingProjectDefaultBranch,
     refreshProjectDefaultBranch, chooseProjectDefaultBranch, ensureProjectDefaultBranch,
-    submitProjectDefaultBranch, cancelProjectDefaultBranchSelection, useGitHubDefaultBranch,
+    submitProjectDefaultBranch, cancelProjectDefaultBranchSelection, clearProjectDefaultFallback,
     clearProjectDefaultBranch,
   }), [projectDefaultBranch, projectDefaultBranchPrompt, projectDefaultBranchError,
     isLoadingProjectDefaultBranch, isSavingProjectDefaultBranch,
     refreshProjectDefaultBranch, chooseProjectDefaultBranch, ensureProjectDefaultBranch,
-    submitProjectDefaultBranch, cancelProjectDefaultBranchSelection, useGitHubDefaultBranch,
+    submitProjectDefaultBranch, cancelProjectDefaultBranchSelection, clearProjectDefaultFallback,
     clearProjectDefaultBranch]);
 }

@@ -38,6 +38,7 @@ export const ICON_SIZES: IconSizes = {
 // ============================================================================
 export const VIEWS = {
   EXPLORER: 'explorer',
+  GETTING_STARTED: 'getting-started',
   REVIEWS: 'reviews',
   REPO_SETTINGS: 'repo-settings',
   SETTINGS: 'settings',

@@ -22,7 +22,7 @@ interface ViewConfig {
 // Configuration
 // ============================================================================
 
-const VIEW_CONFIG: Record<ViewType, ViewConfig> = {
+const VIEW_CONFIG: Partial<Record<ViewType, ViewConfig>> = {
   [VIEWS.EXPLORER]: { title: 'Home', Component: ExplorerView },
   [VIEWS.REVIEWS]: { title: 'Reviews', Component: ReviewsView },
   [VIEWS.REPO_SETTINGS]: { title: 'Repository Settings', Component: RepoSettingsView },
@@ -50,7 +50,7 @@ function Sidebar(): JSX.Element | null {
       if (isWelcomeMode) {
         return { title: 'Welcome', Component: WelcomeView as ComponentType };
       }
-      return VIEW_CONFIG[activeView] || VIEW_CONFIG[VIEWS.EXPLORER];
+      return VIEW_CONFIG[activeView] || VIEW_CONFIG[VIEWS.EXPLORER]!;
     },
     [activeView, isWelcomeMode]
   );
@@ -79,7 +79,7 @@ function Sidebar(): JSX.Element | null {
     document.addEventListener('mouseup', handleMouseUp);
   }, [setSidebarWidth]);
 
-  if (sidebarCollapsed) {
+  if (sidebarCollapsed || activeView === VIEWS.GETTING_STARTED) {
     return null;
   }
 

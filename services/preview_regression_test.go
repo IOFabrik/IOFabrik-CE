@@ -16,7 +16,7 @@ import (
 func TestPreviewLinkedCacheAllowsOrdinaryMutations(t *testing.T) {
 	s, root, _ := previewTestService(t)
 	branch := strings.TrimSpace(runGitOutput(t, root, "symbolic-ref", "--short", "HEAD"))
-	if result := NewRepositorySettingsService().SetProjectDefaultBranch(root, branch); !result.Success {
+	if result := NewRepositorySettingsService().SetProjectDefaultBranch(root, branch, testProjectDefaultOrigin(root)); !result.Success {
 		t.Fatal(result)
 	}
 	cache := t.TempDir()
@@ -74,7 +74,7 @@ func TestPreviewReadQueriesDuringGeneration(t *testing.T) {
 	runGitCmd(t, root, "update-ref", "refs/remotes/origin/main", "HEAD")
 	runGitCmd(t, root, "branch", "--set-upstream-to=origin/main", "main")
 	settings := NewRepositorySettingsService()
-	if result := settings.SetProjectDefaultBranch(root, "main"); !result.Success {
+	if result := settings.SetProjectDefaultBranch(root, "main", testProjectDefaultOrigin(root)); !result.Success {
 		t.Fatal(result)
 	}
 	s.runHelper = previewFakeHelper(t, func(_ ldsdkprotocol.Request) {

@@ -1,6 +1,9 @@
 package services
 
 import (
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
 	"net/url"
 	"os"
 	"sort"
@@ -8,14 +11,40 @@ import (
 	"sync"
 )
 
-// ProjectDefaultBranchPreference is personal to this project. Automatic
-// results are bound to origin's identity; a manual choice is retained until reset.
+// ProjectDefaultBranchPreference is personal to this project and origin.
+// Legacy fields are migrated to a subordinate fallback on first access.
 type ProjectDefaultBranchPreference struct {
+	FallbackBranch    string `json:"fallbackBranch,omitempty"`
+	FallbackOrigin    string `json:"fallbackOrigin,omitempty"`
+	FallbackBound     bool   `json:"fallbackBound,omitempty"`
 	ManualBranch      string `json:"manualBranch,omitempty"`
 	AutomaticBranch   string `json:"automaticBranch,omitempty"`
 	AutomaticOrigin   string `json:"automaticOrigin,omitempty"`
 	InitializedBranch string `json:"initializedBranch,omitempty"`
 }
+
+type ProjectDefaultBranchSource string
+
+const (
+	ProjectDefaultSourceNone     ProjectDefaultBranchSource = "none"
+	ProjectDefaultSourceGitHub   ProjectDefaultBranchSource = "github"
+	ProjectDefaultSourceFallback ProjectDefaultBranchSource = "fallback"
+)
+
+type ProjectDefaultBranchIdentity string
+
+const (
+	ProjectDefaultKnown   ProjectDefaultBranchIdentity = "known"
+	ProjectDefaultUnknown ProjectDefaultBranchIdentity = "unknown"
+)
+
+type ProjectDefaultFallbackStatus string
+
+const (
+	ProjectDefaultFallbackNone        ProjectDefaultFallbackStatus = "none"
+	ProjectDefaultFallbackAvailable   ProjectDefaultFallbackStatus = "available"
+	ProjectDefaultFallbackUnavailable ProjectDefaultFallbackStatus = "unavailable"
+)
 
 type ProjectDefaultBranchMode string
 
@@ -31,9 +60,16 @@ const (
 	ProjectDefaultNeedsSelection ProjectDefaultBranchAvailability = "needs-selection"
 )
 
-// ProjectDefaultBranchResult separates usable local identity from discovery
-// diagnostics. Consumers must check Availability, not whether lookup succeeded.
+// ProjectDefaultBranchResult separates identity, provenance, lookup diagnostics,
+// and local refs. Known identity does not promise an operation can execute.
+// Mode/Availability are deprecated compatibility for Save until #108 migrates it.
 type ProjectDefaultBranchResult struct {
+	OriginIdentity   string                           `json:"originIdentity"`
+	Identity         ProjectDefaultBranchIdentity     `json:"identity"`
+	Source           ProjectDefaultBranchSource       `json:"source"`
+	FallbackBranch   string                           `json:"fallbackBranch"`
+	FallbackStatus   ProjectDefaultFallbackStatus     `json:"fallbackStatus"`
+	HasLocalRef      bool                             `json:"hasLocalRef"`
 	EffectiveBranch  string                           `json:"effectiveBranch"`
 	Mode             ProjectDefaultBranchMode         `json:"mode"`
 	Availability     ProjectDefaultBranchAvailability `json:"availability"`
@@ -123,25 +159,68 @@ func (r *RepositorySettingsService) projectDefaultUsable(repoPath, branch string
 	return allowUnborn && r.projectUnbornBranch(repoPath) == branch
 }
 
+// Store no remote credentials, including for non-GitHub origins.
+func projectDefaultOriginIdentity(origin, repository string) string {
+	if repository != "" {
+		return "github:" + strings.ToLower(repository)
+	}
+	if origin == "" {
+		return ""
+	}
+	return fmt.Sprintf("remote:%x", sha256.Sum256([]byte(origin)))
+}
+
+func reconcileProjectDefault(config RepoPersonalConfig, origin, repository string) RepoPersonalConfig {
+	p := &config.DefaultBranch
+	identity := projectDefaultOriginIdentity(origin, repository)
+	if p.ManualBranch != "" || p.InitializedBranch != "" {
+		p.FallbackBranch = p.ManualBranch
+		p.FallbackOrigin = identity
+		if p.ManualBranch != "" && p.AutomaticOrigin != "" {
+			p.FallbackOrigin = "github:" + strings.ToLower(p.AutomaticOrigin)
+		}
+		if p.ManualBranch == "" {
+			p.FallbackBranch, p.FallbackOrigin = p.InitializedBranch, ""
+		}
+		p.FallbackBound = true
+		p.ManualBranch, p.InitializedBranch = "", ""
+	}
+	if p.FallbackBound && p.FallbackOrigin != identity {
+		p.FallbackBranch, p.FallbackOrigin, p.FallbackBound = "", "", false
+	}
+	if repository == "" || !strings.EqualFold(p.AutomaticOrigin, repository) {
+		p.AutomaticBranch, p.AutomaticOrigin = "", ""
+	}
+	return config
+}
+
 func (r *RepositorySettingsService) resolveProjectDefault(repoPath string, config RepoPersonalConfig, origin, repository string) ProjectDefaultBranchResult {
-	preference := config.DefaultBranch
+	preference := reconcileProjectDefault(config, origin, repository).DefaultBranch
 	result := ProjectDefaultBranchResult{
+		Identity: ProjectDefaultUnknown, Source: ProjectDefaultSourceNone,
 		Mode: ProjectDefaultAutomatic, Availability: ProjectDefaultNeedsSelection,
+		OriginIdentity:   projectDefaultOriginIdentity(origin, repository),
 		OriginRepository: repository, LookupStatus: "not-requested", Choices: r.projectDefaultChoices(repoPath),
+		FallbackBranch: preference.FallbackBranch, FallbackStatus: ProjectDefaultFallbackNone,
 	}
-	branch := ""
-	allowUnborn := false
-	if preference.ManualBranch != "" {
-		result.Mode = ProjectDefaultManual
-		branch, allowUnborn = preference.ManualBranch, true
-	} else if repository != "" && strings.EqualFold(preference.AutomaticOrigin, repository) {
-		branch = preference.AutomaticBranch
+	if preference.FallbackBranch != "" {
+		result.FallbackStatus = ProjectDefaultFallbackUnavailable
+		if r.projectDefaultUsable(repoPath, preference.FallbackBranch, true) {
+			result.FallbackStatus = ProjectDefaultFallbackAvailable
+		}
+	}
+	if preference.AutomaticBranch != "" && r.runner.RunGit(repoPath, "check-ref-format", "refs/heads/"+preference.AutomaticBranch).Success {
+		result.EffectiveBranch, result.Source = preference.AutomaticBranch, ProjectDefaultSourceGitHub
 		result.LookupStatus = "cached"
-	} else if origin == "" {
-		branch, allowUnborn = preference.InitializedBranch, true
+	} else if result.FallbackStatus == ProjectDefaultFallbackAvailable {
+		result.EffectiveBranch, result.Source = preference.FallbackBranch, ProjectDefaultSourceFallback
 	}
-	if r.projectDefaultUsable(repoPath, branch, allowUnborn) {
-		result.EffectiveBranch, result.Availability = branch, ProjectDefaultReady
+	if result.Source == ProjectDefaultSourceFallback || (result.Source == ProjectDefaultSourceNone && result.FallbackBranch != "") {
+		result.Mode = ProjectDefaultManual
+	}
+	if result.EffectiveBranch != "" {
+		result.Identity, result.Availability = ProjectDefaultKnown, ProjectDefaultReady
+		result.HasLocalRef = r.projectDefaultUsable(repoPath, result.EffectiveBranch, false)
 	}
 	return result
 }
@@ -155,7 +234,7 @@ func (r *RepositorySettingsService) GetProjectDefaultBranch(repoPath string) Pro
 }
 
 // RefreshProjectDefaultBranch explicitly discovers origin's GitHub default and
-// retains the last successful result for offline use. Manual choices survive it.
+// retains successful identity for offline use. Fallbacks remain subordinate.
 func (r *RepositorySettingsService) RefreshProjectDefaultBranch(repoPath string) ProjectDefaultBranchResult {
 	projectDefaultBranchMu.Lock()
 	defer projectDefaultBranchMu.Unlock()
@@ -171,88 +250,127 @@ func (r *RepositorySettingsService) projectDefaultBranch(repoPath string, refres
 		result.LookupMessage = "Personal settings could not be read. Check the project folder and try again."
 		return result
 	}
+	updated := reconcileProjectDefault(config, origin, repository)
+	if updated != config {
+		if saved := r.writeRepoPersonalConfig(repoPath, updated); !saved.Success {
+			result.LookupStatus, result.LookupMessage = "settings-error", saved.Error
+			return result
+		}
+		config = updated
+	}
 	if !refresh {
 		return result
 	}
-	// Discovery may outlive changes to origin or the available refs. Revalidate
-	// on every refresh exit, including unavailable tools, failed requests and
-	// unusable metadata, while keeping lookup diagnostics separate from readiness.
+	// Revalidate origin and fallback refs after every lookup, even failed ones.
 	defer func() {
 		status, message := result.LookupStatus, result.LookupMessage
 		currentOrigin, currentRepository := r.projectDefaultOrigin(repoPath)
-		result = r.resolveProjectDefault(repoPath, config, currentOrigin, currentRepository)
+		updated := reconcileProjectDefault(config, currentOrigin, currentRepository)
+		if updated != config {
+			if saved := r.writeRepoPersonalConfig(repoPath, updated); !saved.Success {
+				status, message = "settings-error", saved.Error
+			}
+		}
+		result = r.resolveProjectDefault(repoPath, updated, currentOrigin, currentRepository)
 		result.LookupStatus, result.LookupMessage = status, message
 	}()
 	if repository == "" {
 		result.LookupStatus = "not-github"
-		result.LookupMessage = "Choose a default branch for this project."
+		result.LookupMessage = "No GitHub default is known. You can choose a local fallback in Repository Settings."
 		return result
 	}
 	github := NewGitHubService()
 	github.runner = r.runner
 	if !github.IsGHInstalled() {
 		result.LookupStatus = "unavailable"
-		result.LookupMessage = "GitHub CLI is unavailable. Install it or choose a branch."
+		result.LookupMessage = "GitHub CLI is unavailable. Install it and refresh to check GitHub's default."
 		return result
 	}
 	lookup := r.runner.Run(repoPath, GhPath(), "repo", "view", repository, "--json", "nameWithOwner,defaultBranchRef")
 	if !lookup.Success {
 		result.LookupStatus = "unavailable"
-		result.LookupMessage = "GitHub's default could not be checked. Check your connection and sign-in, or choose a branch."
+		result.LookupMessage = "GitHub's default could not be checked. Check your connection and sign-in, then refresh."
 		return result
 	}
 	metadata := mapGitHubChangeRequestRepositoryJSON([]byte(lookup.Stdout))
-	if !metadata.Success || metadata.Repository.DefaultBranch == "" {
-		result.LookupStatus = "no-default"
-		result.LookupMessage = "GitHub did not provide a default branch. Choose a branch or try refreshing."
+	// The shared metadata mapper accepts omitted fields for its other callers.
+	// Only an explicit null is authoritative evidence of no default here.
+	var fields map[string]json.RawMessage
+	parseErr := json.Unmarshal([]byte(lookup.Stdout), &fields)
+	rawDefault, present := fields["defaultBranchRef"]
+	noDefault := present && strings.TrimSpace(string(rawDefault)) == "null"
+	// gh resolves renames/transfers for the explicitly requested origin. Its
+	// canonical name can differ; validate the shape, not equality to the old URL.
+	canonicalParts := strings.Split(metadata.Repository.NameWithOwner, "/")
+	validRepository := len(canonicalParts) == 2 && isValidGitHubOwner(canonicalParts[0]) && isValidGitHubRepoName(canonicalParts[1])
+	if parseErr != nil || !metadata.Success || !validRepository || !present ||
+		(!noDefault && !r.runner.RunGit(repoPath, "check-ref-format", "refs/heads/"+metadata.Repository.DefaultBranch).Success) {
+		result.LookupStatus = "invalid-response"
+		result.LookupMessage = "GitHub's default could not be read. Try refreshing again."
 		return result
 	}
-	updated := config
+	currentOrigin, currentRepository := r.projectDefaultOrigin(repoPath)
+	if projectDefaultOriginIdentity(currentOrigin, currentRepository) != projectDefaultOriginIdentity(origin, repository) {
+		result.LookupStatus, result.LookupMessage = "origin-changed", "The project's connection changed. Refresh to check its default branch."
+		return result
+	}
+	updated = config
 	updated.DefaultBranch.AutomaticBranch = metadata.Repository.DefaultBranch
 	updated.DefaultBranch.AutomaticOrigin = repository
 	if saved := r.writeRepoPersonalConfig(repoPath, updated); !saved.Success {
 		result.LookupStatus, result.LookupMessage = "settings-error", saved.Error
 		return result
 	}
-	// Failed persistence must continue to resolve the previous stored preference.
 	config = updated
 	result.LookupStatus = "github"
+	if noDefault {
+		result.LookupStatus, result.LookupMessage = "no-default", "GitHub reports no default branch. You can choose a local fallback in Repository Settings."
+	}
 	return result
 }
 
-// SetProjectDefaultBranch stores an exact manual selection after the UI's
-// confirmation. It changes neither the checkout nor GitHub's default.
-func (r *RepositorySettingsService) SetProjectDefaultBranch(repoPath, branch string) OperationResult {
+// SetProjectDefaultBranch stores an exact fallback after one UI confirmation.
+// A known GitHub default cannot be overridden. No checkout or remote is changed.
+func (r *RepositorySettingsService) SetProjectDefaultBranch(repoPath, branch, expectedOrigin string) OperationResult {
 	projectDefaultBranchMu.Lock()
 	defer projectDefaultBranchMu.Unlock()
-	config, err := r.readRepoPersonalConfig(repoPath)
-	if err != nil {
-		return failedOp("Personal settings could not be read. Check the project folder and try again.")
-	}
-	if !r.projectDefaultUsable(repoPath, branch, true) {
-		return failedOp("That branch is unavailable. Refresh the project and choose an available branch.")
-	}
-	config.DefaultBranch.ManualBranch = branch
-	return r.writeRepoPersonalConfig(repoPath, config)
-}
-
-// UseGitHubDefault switches modes only when discovery or the stored automatic
-// result is usable. Failure leaves the manual preference untouched.
-func (r *RepositorySettingsService) UseGitHubDefault(repoPath string) OperationResult {
-	projectDefaultBranchMu.Lock()
-	defer projectDefaultBranchMu.Unlock()
-	if refreshed := r.projectDefaultBranch(repoPath, true); refreshed.LookupStatus == "settings-error" {
-		return failedOp(refreshed.LookupMessage)
-	}
 	config, err := r.readRepoPersonalConfig(repoPath)
 	if err != nil {
 		return failedOp("Personal settings could not be read. Check the project folder and try again.")
 	}
 	origin, repository := r.projectDefaultOrigin(repoPath)
-	config.DefaultBranch.ManualBranch = ""
-	if r.resolveProjectDefault(repoPath, config, origin, repository).Availability != ProjectDefaultReady || repository == "" {
-		return failedOp("GitHub's default branch is unavailable. Keep your selection and try refreshing when connected.")
+	if projectDefaultOriginIdentity(origin, repository) != expectedOrigin {
+		return failedOp("The project's connection changed. Refresh Repository Settings and try again.")
 	}
+
+	config = reconcileProjectDefault(config, origin, repository)
+	if r.resolveProjectDefault(repoPath, config, origin, repository).Source == ProjectDefaultSourceGitHub {
+		return failedOp("GitHub's default is already known and takes precedence. Refresh Repository Settings to see it.")
+	}
+	if !r.projectDefaultUsable(repoPath, branch, true) {
+		return failedOp("That branch is unavailable. Refresh the project and choose an available branch.")
+	}
+	config.DefaultBranch.FallbackBranch = branch
+	config.DefaultBranch.FallbackOrigin = projectDefaultOriginIdentity(origin, repository)
+	config.DefaultBranch.FallbackBound = true
+	return r.writeRepoPersonalConfig(repoPath, config)
+}
+
+// ClearProjectDefaultFallback removes the preference without requiring a replacement.
+func (r *RepositorySettingsService) ClearProjectDefaultFallback(repoPath, expectedOrigin string) OperationResult {
+	projectDefaultBranchMu.Lock()
+	defer projectDefaultBranchMu.Unlock()
+	config, err := r.readRepoPersonalConfig(repoPath)
+	if err != nil {
+		return failedOp("Personal settings could not be read. Check the project folder and try again.")
+	}
+	origin, repository := r.projectDefaultOrigin(repoPath)
+	if projectDefaultOriginIdentity(origin, repository) != expectedOrigin {
+		return failedOp("The project's connection changed. Refresh Repository Settings and try again.")
+	}
+
+	config = reconcileProjectDefault(config, origin, repository)
+	config.DefaultBranch.FallbackBranch, config.DefaultBranch.FallbackOrigin, config.DefaultBranch.FallbackBound = "", "", false
 	return r.writeRepoPersonalConfig(repoPath, config)
 }
 
@@ -263,7 +381,10 @@ func (r *RepositorySettingsService) recordInitializedDefaultBranch(repoPath, bra
 	if err != nil {
 		return failedOp("The new project's settings could not be saved. Check the project folder and try again.")
 	}
-	config.DefaultBranch.InitializedBranch = branch
+	origin, repository := r.projectDefaultOrigin(repoPath)
+	config.DefaultBranch.FallbackBranch = branch
+	config.DefaultBranch.FallbackOrigin = projectDefaultOriginIdentity(origin, repository)
+	config.DefaultBranch.FallbackBound = true
 	return r.writeRepoPersonalConfig(repoPath, config)
 }
 

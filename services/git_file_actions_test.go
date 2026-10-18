@@ -491,7 +491,9 @@ func TestFileActionsLinkedWorktreeAndSplitIndex(t *testing.T) {
 	worktree := filepath.Join(t.TempDir(), "linked")
 	actionGit(t, repo, "worktree", "add", "-b", "linked", worktree)
 	// The personal default-branch preference is local to each worktree.
-	NewRepositorySettingsService().SetProjectDefaultBranch(worktree, "main")
+	if result := NewRepositorySettingsService().SetProjectDefaultBranch(worktree, "main", testProjectDefaultOrigin(worktree)); !result.Success {
+		t.Fatal(result.Error)
+	}
 	actionGit(t, worktree, "update-index", "--split-index")
 	writeActionFile(t, worktree, "target.txt", []byte("new"))
 	writeActionFile(t, worktree, "other.txt", []byte("staged"))
