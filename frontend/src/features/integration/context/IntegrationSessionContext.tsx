@@ -27,7 +27,6 @@ import type {
   OperationResult,
   SessionConflictSnapshot,
 } from '../../../../bindings/iofabrik/services/models';
-import { toast } from 'sonner';
 import { useRepo } from '../../../context';
 import { onEvent } from '../../../shared/runtime/events';
 import {
@@ -71,7 +70,6 @@ interface IntegrationSessionContextValue {
   isBusy: boolean;
   /** True while saving would interfere with the active update. */
   isSaveBlocked: boolean;
-  updateDisabledReason: string;
   /** Fetch shared work and update the checked-out feature. */
   startUpdate: () => Promise<IntegrationSessionSnapshot | null>;
   /** Push the unchanged completed feature revision after confirmation. */
@@ -111,7 +109,6 @@ const NO_SESSION: IntegrationSessionContextValue = {
   error: null,
   isBusy: false,
   isSaveBlocked: false,
-  updateDisabledReason: 'Open a project to use Update.',
   startUpdate: async () => null,
   shareUpdate: async () => null,
   cancelUpdate: async () => null,
@@ -129,11 +126,7 @@ interface IntegrationSessionProviderProps {
 }
 
 export function IntegrationSessionProvider({ children }: IntegrationSessionProviderProps): JSX.Element {
-  const { repoPath, repoInfo, projectDefaultBranch, refreshAll } = useRepo();
-  const updateDisabledReason = projectDefaultBranch?.identity !== 'known'
-    ? 'No default branch is known. Open Repository Settings to choose a fallback before using Update.'
-    : !repoInfo?.branch ? 'Switch to a branch before using Update.'
-      : repoInfo.branch === projectDefaultBranch.effectiveBranch ? 'You are on the default branch. Use Sync to get its shared changes.' : '';
+  const { repoPath, refreshAll } = useRepo();
   const enabled = Boolean(repoPath);
 
   const [session, setSession] = useState<IntegrationSessionSnapshot | null>(null);
@@ -286,7 +279,7 @@ export function IntegrationSessionProvider({ children }: IntegrationSessionProvi
   );
 
   const startUpdate = useCallback(async (): Promise<IntegrationSessionSnapshot | null> => {
-    if (!enabled || !repoPath || updateDisabledReason) {
+    if (!enabled || !repoPath) {
       return null;
     }
 
@@ -294,8 +287,7 @@ export function IntegrationSessionProvider({ children }: IntegrationSessionProvi
     const requestedRepoPath = repoPath;
     setIsBusy(true);
     try {
-      const operation = await UpdateFeatureFromDestination(repoPath);
-      if (!operation.success) toast.error(operation.error || 'Update could not start. Refresh the project and try again.');
+      await UpdateFeatureFromDestination(repoPath);
       const sessions = await ListSessions(repoPath);
       if (generation !== refreshGenerationRef.current || latestRepoPathRef.current !== requestedRepoPath) {
         return null;
@@ -320,7 +312,7 @@ export function IntegrationSessionProvider({ children }: IntegrationSessionProvi
         setIsBusy(false);
       }
     }
-  }, [enabled, repoPath, updateDisabledReason, applySession, applyConflicts]);
+  }, [enabled, repoPath, applySession, applyConflicts]);
 
   const shareUpdate = useCallback(async (): Promise<OperationResult | null> => {
     const result = await runSessionAction(ShareSession);
@@ -387,7 +379,6 @@ export function IntegrationSessionProvider({ children }: IntegrationSessionProvi
       entries: needsDecisions && conflicts ? conflicts.entries : EMPTY_ENTRIES,
       error: conflicts?.error ? conflicts.error : null,
       isBusy,
-      updateDisabledReason,
       isSaveBlocked: Boolean(session?.state && SAVE_BLOCKING_STATES.has(session.state)),
       startUpdate,
       shareUpdate,
@@ -403,7 +394,6 @@ export function IntegrationSessionProvider({ children }: IntegrationSessionProvi
     session,
     conflicts,
     isBusy,
-    updateDisabledReason,
     startUpdate,
     shareUpdate,
     cancelUpdate,

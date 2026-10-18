@@ -64,7 +64,6 @@ function SidebarCommitPanel({
     isBusy: isUpdateBusy,
     isSaveBlocked,
     startUpdate,
-    updateDisabledReason,
     refresh: refreshUpdate,
   } = useIntegrationSession();
   const [message, setMessage] = useState('');
@@ -170,7 +169,7 @@ function SidebarCommitPanel({
       const isMainBranch = currentBranch === selectedDefault;
 
       if (!currentBranch || currentBranch === 'HEAD' || (selectedDefault && (!isMainBranch || isFirstSave))) {
-        const shouldCheckForConflicts = checkForConflicts && !updateDisabledReason;
+        const shouldCheckForConflicts = checkForConflicts;
         setCheckForConflicts(false);
         await runBeforeSave(
           () => activeSaveContext.current === saveContext ? onCommit(message) : Promise.resolve(false),
@@ -202,7 +201,7 @@ function SidebarCommitPanel({
       preparingSave.current = false;
       setIsPreparingSave(false);
     }
-  }, [checkForConflicts, updateDisabledReason, currentBranch, refreshProjectDefaultBranch, executeSaveChoice, handleSuccessfulFeatureSave, isFirstSave, message, onCommit, repoPath, runBeforeSave]);
+  }, [checkForConflicts, currentBranch, refreshProjectDefaultBranch, executeSaveChoice, handleSuccessfulFeatureSave, isFirstSave, message, onCommit, repoPath, runBeforeSave]);
 
   const handleConfirmMainBranchSaveChoice = useCallback(async (): Promise<void> => {
     if (preparingSave.current) return;
@@ -274,6 +273,7 @@ function SidebarCommitPanel({
     openExplorerTab(tab);
   }, [repoPath, openExplorerTab]);
 
+  const isFeatureBranch = Boolean(currentBranch && effectiveDefaultBranch && currentBranch !== effectiveDefaultBranch);
   const saveControlsDisabled = isPreparingSave || isCommitting || operationInProgress || isUpdateBusy || isSaveBlocked;
 
   return (
@@ -307,13 +307,13 @@ function SidebarCommitPanel({
             Save Changes
           </Button>
         </div>
-        {updateWorkflowEnabled && (!effectiveDefaultBranch || currentBranch !== effectiveDefaultBranch) && (
-          <label title={updateDisabledReason} className="flex items-center gap-2 text-xs text-theme-secondary">
+        {updateWorkflowEnabled && isFeatureBranch && (
+          <label className="flex items-center gap-2 text-xs text-theme-secondary">
             <input
               type="checkbox"
-              checked={checkForConflicts && !updateDisabledReason}
+              checked={checkForConflicts}
               onChange={(event) => setCheckForConflicts(event.target.checked)}
-              disabled={saveControlsDisabled || showAutoTrackModal || isApplyingAutoTrack || Boolean(updateDisabledReason)}
+              disabled={saveControlsDisabled || showAutoTrackModal || isApplyingAutoTrack}
               className="h-4 w-4 rounded border-theme-default"
             />
             <span>Check for conflicts</span>

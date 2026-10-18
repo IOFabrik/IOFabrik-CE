@@ -10,7 +10,7 @@ import {
 import { IntegrationSessionProvider, useIntegrationSession } from './IntegrationSessionContext';
 
 const { repoStore, repoRefresh, layoutStore, bindings, eventBus } = vi.hoisted(() => ({
-  repoStore: { current: { repoPath: '/repo' } as { repoPath: string; defaultKnown?: boolean } },
+  repoStore: { current: { repoPath: '/repo' } },
   repoRefresh: vi.fn(),
   layoutStore: { current: { developerModeEnabled: true } },
   bindings: {
@@ -28,7 +28,7 @@ const { repoStore, repoRefresh, layoutStore, bindings, eventBus } = vi.hoisted((
 }));
 
 vi.mock('../../../context', () => ({
-  useRepo: () => ({ repoInfo: { branch: 'work' }, projectDefaultBranch: { identity: repoStore.current.defaultKnown === false ? 'unknown' : 'known', effectiveBranch: 'main' }, ...repoStore.current, refreshAll: repoRefresh }),
+  useRepo: () => ({ ...repoStore.current, refreshAll: repoRefresh }),
   useLayout: () => layoutStore.current,
 }));
 
@@ -102,20 +102,6 @@ describe('IntegrationSessionProvider', () => {
     bindings.ResolveSessionConflictWithContent.mockResolvedValue(new OperationResult({ success: true }));
     bindings.ResolveSessionConflictWithDecisions.mockResolvedValue(new OperationResult({ success: true }));
     bindings.ResolveSessionConflictWithSide.mockResolvedValue(new OperationResult({ success: true }));
-  });
-
-  it('blocks a new unknown-default Update without cancelling an active review', async () => {
-    repoStore.current.defaultKnown = false;
-    function UpdateProbe(): JSX.Element {
-      const { startUpdate, updateDisabledReason, session: current } = useIntegrationSession();
-      return <><button title={updateDisabledReason} onClick={() => void startUpdate()}>Update</button><span>{current?.sessionId}</span></>;
-    }
-    await act(async () => { render(<IntegrationSessionProvider><UpdateProbe /></IntegrationSessionProvider>); });
-    expect(screen.getByText('abc')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Update' })).toHaveAttribute('title', expect.stringContaining('Repository Settings'));
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Update' })); });
-    expect(bindings.UpdateFeatureFromDestination).not.toHaveBeenCalled();
-    expect(bindings.CancelSession).not.toHaveBeenCalled();
   });
 
   it('keeps persisted conflict sessions available with developer mode off', async () => {

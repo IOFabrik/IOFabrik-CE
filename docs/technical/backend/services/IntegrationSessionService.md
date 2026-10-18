@@ -10,42 +10,6 @@
 
 > How IOFabrik checks and resolves integration conflicts in an isolated working copy before the user chooses Finish.
 
-## Update and explicit Merge targets
-
-Update reads the known project default from `RepositorySettingsService` at the
-start of the operation. Unknown identity disables the control with guidance to
-Repository Settings; backend refusal creates no session that could block Save.
-A known GitHub default is fetched from origin even when its commits are absent
-locally. A local fallback can supply saved work without a remote or publication.
-Update uses a merge commit so conflict-free and resolved updates share the same
-restoration and topology checks.
-
-The operation captures its source and destination refs, commits, and sharing
-route. Changing the default leaves an active review intact; a subsequent Update
-captures the new default. Changed or deleted refs still fail normal validation.
-Sharing uses the saved work branch's publication route, independently of the
-origin default used as the incoming source. An upstream is not used as a
-publication fallback when Git's push settings do not resolve a destination.
-Updates without a publication route finish locally and release the session,
-so the next Merge can open destination selection.
-
-Merge opens target selection when no integration session is active, including
-in Developer Mode. Unknown identity starts blank. A known default is suggested
-only when it is an available local destination other than the current branch.
-The selection belongs to this operation and never changes repository settings.
-`GetParentBranch` supplies identity only; it no longer infers a target from
-upstream configuration or conventional branch names.
-
-Legacy `GitService` merge analysis captures commits and sharing settings in a
-private review scoped to the working copy. File previews use those commits.
-Before checkout, execution rejects moved/deleted refs or changed sharing
-settings and asks for a new check. Completion stays on the selected destination.
-Both legacy entry points use `StartMergeWithOptions` for the same validation.
-
-The isolated readiness workflow documented below remains a separate backend
-path. Repeated preparation preserves a usable review's captured destination
-when the default changes; Finish still validates the original refs and commits.
-
 ## Purpose
 
 `IntegrationSessionService` prepares the result of combining saved feature work with its destination branch without changing either branch. It performs the real Git operation in a backend-owned linked worktree, keeps any conflict decisions there, and applies the prepared result only when the user explicitly chooses **Finish**.
@@ -57,9 +21,7 @@ This design separates two actions that Git normally performs together:
 
 The user's open project does not enter an unmerged state during readiness or conflict resolution.
 
-Automatic isolated readiness scheduling is gated by Developer Mode. Explicit
-Update uses the open-project session path; explicit Merge uses the target
-selection flow when no session is active.
+The workflow is currently enabled only in Developer Mode. The legacy merge workflow remains active when Developer Mode is off.
 
 ## Key Terms
 
@@ -263,8 +225,7 @@ Workspace removal verifies ownership and is idempotent. On Windows it retries sh
 
 | Method | Contract |
 |---|---|
-| `UpdateFeatureFromDestination(repoPath)` | Captures the known default and merges its changes into the current branch |
-| `prepareReadinessLegacy(repoPath, squashMerge)` (internal) | Prepares or reuses an isolated review |
+| `PrepareReadiness(repoPath, squashMerge)` | Captures revisions and prepares or reuses a matching session |
 | `ListSessions(repoPath)` | Lists sessions for the repository common directory |
 | `GetSessionState(sessionID)` | Returns one full session snapshot |
 | `GetSessionConflicts(sessionID)` | Returns the current full conflict snapshot |
@@ -280,7 +241,7 @@ Mutating methods return `OperationResult`. Query methods return typed snapshots.
 
 ## Frontend and Events
 
-`IntegrationSessionContext` is the frontend adapter. It lists the open repository's sessions, subscribes to full snapshots, and exposes preparation, Finish, cancellation, and resolution operations to the existing conflict UI.
+`IntegrationSessionContext` is the frontend adapter. In Developer Mode it lists the open repository's sessions, subscribes to full snapshots, and exposes preparation, Finish, cancellation, and resolution operations to the existing conflict UI.
 
 | Event | Payload | Purpose |
 |---|---|---|
@@ -312,6 +273,6 @@ The conflict event is separate from `conflictQueue:changed`. This prevents the i
 - Submodules are detected but not initialized or updated in the isolated workspace.
 - Git LFS content substitution is disabled while creating the workspace so large projects can prepare without downloading every object.
 - Decisions from an obsolete review are not reused.
-- Automatic isolated readiness scheduling remains behind Developer Mode.
+- The session workflow remains behind Developer Mode until the legacy path is removed.
 
 **Related:** [ConflictQueueService](ConflictQueueService.md) | [Git Workflows](../../guides/Git%20Workflows.md) | [Event Reference](../../reference/Event%20Reference.md)

@@ -40,12 +40,10 @@ func newLinkedWorktreeRepo(t *testing.T) integrationFixture {
 	runGitCmd(t, openProject, "config", "core.autocrlf", "false")
 	commitFileAt(t, openProject, "shared.txt", "base\n", "base")
 	runGitCmd(t, openProject, "branch", "-M", "main")
-	selectTestDefault(t, openProject, "main")
 	runGitCmd(t, openProject, "branch", "feature")
 
 	linked := filepath.Join(t.TempDir(), "feature-worktree")
 	runGitCmd(t, openProject, "worktree", "add", linked, "feature")
-	selectTestDefault(t, linked, "main")
 
 	return integrationFixture{
 		openProject:    openProject,
@@ -307,7 +305,6 @@ func newPivotIntegrationFixture(t *testing.T) pivotIntegrationFixture {
 	runGitCmd(t, sharedClone, "config", "user.email", "shared@example.com")
 	runGitCmd(t, sharedClone, "config", "core.autocrlf", "false")
 
-	selectTestDefault(t, openProject, "main")
 	runGitCmd(t, openProject, "checkout", "-b", "feature")
 	return pivotIntegrationFixture{
 		openProject: openProject,

@@ -13,7 +13,7 @@ import (
 
 var integrationSessionOutcomeStates = []string{
 	"scheduled", "fetching", "starting", "needs-decisions", "committing", "updated",
-	"sharing", "shared", "blocked", "cancelling", "cancelled", "failed", "completed",
+	"sharing", "shared", "blocked", "cancelling", "cancelled", "failed",
 }
 
 // gitJargonPattern matches the vocabulary users of IOFabrik do not know.

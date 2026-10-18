@@ -4010,7 +4010,7 @@ export class ParentBranchResult {
     "parentBranch": string;
 
     /**
-     * "github", "fallback", or "none"
+     * "upstream", "merge-base", "default", or "none"
      */
     "source": string;
     "success": boolean;

@@ -408,7 +408,6 @@ func TestConflictQueuePredictsConflictsBeforeMerge(t *testing.T) {
 	mainBranch := strings.TrimSpace(runGitOutput(t, repoPath, "branch", "--show-current"))
 	runGitCmd(t, repoPath, "checkout", "incoming-test")
 
-	selectTestDefault(t, repoPath, mainBranch)
 	queue := NewConflictQueueService(gitService)
 	snapshot := queue.SetRepository(repoPath)
 
@@ -523,7 +522,6 @@ func TestMergeTargetRefIgnoresIntegrationBranches(t *testing.T) {
 	runGitCmd(t, repoPath, "add", "--", "base.txt")
 	runGitCmd(t, repoPath, "commit", "-m", "base")
 
-	selectTestDefault(t, repoPath, "main")
 	if _, _, ok := gitService.mergeTargetRef(repoPath); ok {
 		t.Fatal("expected no merge target while on an integration branch")
 	}
