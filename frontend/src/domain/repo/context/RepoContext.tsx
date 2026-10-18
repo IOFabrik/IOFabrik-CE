@@ -1782,7 +1782,7 @@ const generateOperationId = useCallback((): string => {
       return [];
     }
 
-    const target = targetBranch || conflictCheckResult?.targetBranch || conflictCheckResult?.parentBranch || detectedParentBranch?.name;
+    const target = targetBranch || conflictCheckResult?.targetBranch || conflictCheckResult?.parentBranch;
     const source = sourceBranch || conflictCheckResult?.sourceBranch || repoInfo?.branch;
 
     if (!target || !source) {
@@ -1804,7 +1804,7 @@ const generateOperationId = useCallback((): string => {
     } finally {
       setIsLoadingMergeReviewFiles(false);
     }
-  }, [repoPath, conflictCheckResult, detectedParentBranch, repoInfo?.branch]);
+  }, [repoPath, conflictCheckResult, repoInfo?.branch]);
 
   const loadMergeReviewFileDiff = useCallback(async (
     filePath: string,
@@ -1815,7 +1815,7 @@ const generateOperationId = useCallback((): string => {
       return null;
     }
 
-    const target = targetBranch || conflictCheckResult?.targetBranch || conflictCheckResult?.parentBranch || detectedParentBranch?.name;
+    const target = targetBranch || conflictCheckResult?.targetBranch || conflictCheckResult?.parentBranch;
     const source = sourceBranch || conflictCheckResult?.sourceBranch || repoInfo?.branch;
 
     if (!target || !source) {
@@ -1835,7 +1835,7 @@ const generateOperationId = useCallback((): string => {
       console.error('Failed to load merge review diff:', error.message || err);
       return null;
     }
-  }, [repoPath, conflictCheckResult, detectedParentBranch, repoInfo?.branch]);
+  }, [repoPath, conflictCheckResult, repoInfo?.branch]);
 
   // Check for merge conflicts (DRY-RUN ONLY)
   const checkConflictsOnly = useCallback(async (
@@ -1864,11 +1864,6 @@ const generateOperationId = useCallback((): string => {
       setConflictCheckResult(resultWithSquash);
       
       if (result.targetBranch || result.parentBranch) {
-        setDetectedParentBranch({
-          name: result.targetBranch || result.parentBranch,
-          source: 'auto-detected',
-        });
-        
         try {
           const sidesInfo = await GetConflictSidesInfo(repoPath, result.targetBranch || result.parentBranch);
           if (sidesInfo.success) {
@@ -1929,7 +1924,7 @@ const generateOperationId = useCallback((): string => {
       return null;
     }
     
-    const target = targetBranch || conflictCheckResult?.targetBranch || conflictCheckResult?.parentBranch || detectedParentBranch?.name;
+    const target = targetBranch || conflictCheckResult?.targetBranch || conflictCheckResult?.parentBranch;
     const source = sourceBranch || conflictCheckResult?.sourceBranch || repoInfo?.branch;
     const mergeType = squash ? 'Squash merge' : 'Merge';
     
@@ -2020,7 +2015,7 @@ const generateOperationId = useCallback((): string => {
       setIsCheckingConflicts(false);
       return null;
     }
-  }, [repoPath, showMessage, isSquashMerge, conflictCheckResult, detectedParentBranch, repoInfo?.branch, refreshAll, reconcileLiveMergeState]);
+  }, [repoPath, showMessage, isSquashMerge, conflictCheckResult, repoInfo?.branch, refreshAll, reconcileLiveMergeState]);
 
   // Legacy function for backward compatibility
   const checkBranchConflicts = useCallback(async (
@@ -2052,6 +2047,7 @@ const generateOperationId = useCallback((): string => {
         });
         return result as ParentBranchResult;
       }
+      setDetectedParentBranch(null);
       return null;
     } catch (err) {
       console.error('Failed to detect parent branch:', err);
@@ -2107,7 +2103,7 @@ const generateOperationId = useCallback((): string => {
       trackConflictResolved({ resolutionStrategy: 'manual' });
 
       const reconciledMerge = await reconcileLiveMergeState(
-        conflictCheckResult?.targetBranch || conflictCheckResult?.parentBranch || detectedParentBranch?.name || '',
+        conflictCheckResult?.targetBranch || conflictCheckResult?.parentBranch || '',
         conflictCheckResult?.sourceBranch || repoInfo?.branch || '',
         {
           squash: conflictCheckResult?.isSquashMerge ?? isSquashMerge,
@@ -2132,7 +2128,7 @@ const generateOperationId = useCallback((): string => {
     } finally {
       setIsResolvingConflict(false);
     }
-  }, [repoPath, showMessage, reconcileLiveMergeState, conflictCheckResult, detectedParentBranch, repoInfo?.branch, isSquashMerge]);
+  }, [repoPath, showMessage, reconcileLiveMergeState, conflictCheckResult, repoInfo?.branch, isSquashMerge]);
 
   // Apply resolution for a single file
   const resolveConflict = useCallback(async (filePath: string, strategy: ResolutionStrategy): Promise<boolean> => {
@@ -2170,7 +2166,7 @@ const generateOperationId = useCallback((): string => {
       setFileResolutions(prev => ({ ...prev, [filePath]: strategy }));
 
       const reconciledMerge = await reconcileLiveMergeState(
-        conflictCheckResult?.targetBranch || conflictCheckResult?.parentBranch || detectedParentBranch?.name || '',
+        conflictCheckResult?.targetBranch || conflictCheckResult?.parentBranch || '',
         conflictCheckResult?.sourceBranch || repoInfo?.branch || '',
         {
           squash: conflictCheckResult?.isSquashMerge ?? isSquashMerge,
@@ -2195,7 +2191,7 @@ const generateOperationId = useCallback((): string => {
       setIsResolvingConflict(false);
       return false;
     }
-  }, [repoPath, showMessage, reconcileLiveMergeState, conflictCheckResult, detectedParentBranch, repoInfo?.branch, isSquashMerge]);
+  }, [repoPath, showMessage, reconcileLiveMergeState, conflictCheckResult, repoInfo?.branch, isSquashMerge]);
 
   // Apply all pending resolutions
   const applyAllResolutions = useCallback(async (): Promise<boolean> => {
@@ -2291,10 +2287,9 @@ const generateOperationId = useCallback((): string => {
       return false;
     }
 
-    const parentBranchName = detectedParentBranch?.name;
     const totalConflicts = conflictedFiles.length;
     const strategiesUsed = Object.values(fileResolutions).filter(Boolean) as string[];
-    const liveTargetBranch = conflictCheckResult?.targetBranch || conflictCheckResult?.parentBranch || detectedParentBranch?.name || '';
+    const liveTargetBranch = conflictCheckResult?.targetBranch || conflictCheckResult?.parentBranch || '';
     const liveSourceBranch = conflictCheckResult?.sourceBranch || repoInfo?.branch || '';
 
     try {
@@ -2339,19 +2334,6 @@ const generateOperationId = useCallback((): string => {
       await refreshAll();
       await refreshBranches();
 
-      if (parentBranchName) {
-        try {
-          const checkoutResult = await CheckoutBranch(repoPath, parentBranchName);
-          if (checkoutResult.success) {
-            showMessage('success', `Switched to ${parentBranchName}`);
-            await refreshAll();
-            await refreshBranches();
-          }
-        } catch (checkoutErr) {
-          console.error('[completeMerge] Error switching to parent branch:', checkoutErr);
-        }
-      }
-
       return true;
     } catch (err) {
       const error = err as Error;
@@ -2367,7 +2349,6 @@ const generateOperationId = useCallback((): string => {
     clearSelection,
     refreshAll,
     refreshBranches,
-    detectedParentBranch,
     conflictCheckResult,
     repoInfo?.branch,
     reconcileLiveMergeState,

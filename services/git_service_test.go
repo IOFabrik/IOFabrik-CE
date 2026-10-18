@@ -3260,6 +3260,7 @@ func TestGetParentBranch_WithParent(t *testing.T) {
 	// Create and switch to feature branch
 	svc.CreateBranchAndCheckout(repoPath, "feature")
 
+	selectTestDefault(t, repoPath, "main")
 	// GetParentBranch should detect "main" as parent
 	result := svc.GetParentBranch(repoPath)
 
@@ -3269,52 +3270,8 @@ func TestGetParentBranch_WithParent(t *testing.T) {
 	if result.ParentBranch != "main" {
 		t.Errorf("Expected parent branch 'main', got '%s'", result.ParentBranch)
 	}
-	if result.Source != "merge-base" && result.Source != "default" {
-		t.Errorf("Expected source 'merge-base' or 'default', got '%s'", result.Source)
-	}
-}
-
-// TestCheckBranchConflicts_AutoDetectParent tests that empty parent branch triggers auto-detection
-func TestCheckBranchConflicts_AutoDetectParent(t *testing.T) {
-	repoPath := createSaveTestRepo(t)
-	defer cleanupTestRepo(t, repoPath)
-
-	svc := NewGitService()
-
-	// Rename default branch to "main" for predictable test
-	cmd := exec.Command("git", "branch", "-M", "main")
-	cmd.Dir = repoPath
-	cmd.Run()
-
-	// Create initial commit on main
-	filePath := filepath.Join(repoPath, "file.txt")
-	os.WriteFile(filePath, []byte("initial content"), 0644)
-	svc.CommitAll(repoPath, "Initial commit")
-
-	// Create and switch to feature branch
-	svc.CreateBranchAndCheckout(repoPath, "feature")
-
-	// Make a conflicting change
-	os.WriteFile(filePath, []byte("feature content"), 0644)
-	svc.CommitAll(repoPath, "Feature commit")
-
-	// Switch to main and make a conflicting change
-	svc.CheckoutBranch(repoPath, "main")
-	os.WriteFile(filePath, []byte("main content"), 0644)
-	svc.CommitAll(repoPath, "Main commit")
-
-	// Switch to feature and check conflicts with auto-detected parent
-	svc.CheckoutBranch(repoPath, "feature")
-	result := svc.CheckBranchConflicts(repoPath, "") // Empty string triggers auto-detection
-
-	if !result.Success {
-		t.Errorf("Expected success, got error: %s", result.Error)
-	}
-	if result.ParentBranch != "main" {
-		t.Errorf("Expected auto-detected parent 'main', got '%s'", result.ParentBranch)
-	}
-	if !result.HasConflicts {
-		t.Error("Expected conflicts for overlapping changes")
+	if result.Source != "fallback" {
+		t.Errorf("Expected source 'fallback', got '%s'", result.Source)
 	}
 }
 
@@ -3685,8 +3642,8 @@ func TestStartMergeWithOptions_PreflightDivergedTargetFailsAndRestoresBranch(t *
 	if startResult.Success {
 		t.Fatalf("Expected merge preflight to fail for diverged target branch")
 	}
-	if !strings.Contains(strings.ToLower(startResult.Error), "fast-forwardable") {
-		t.Fatalf("Expected fast-forwardable guidance in error, got: %s", startResult.Error)
+	if !strings.Contains(strings.ToLower(startResult.Error), "merge those changes first") {
+		t.Fatalf("Expected merge recovery guidance in error, got: %s", startResult.Error)
 	}
 
 	currentBranch := strings.TrimSpace(runGitOutput(t, repoPath, "rev-parse", "--abbrev-ref", "HEAD"))

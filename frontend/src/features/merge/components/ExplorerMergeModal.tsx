@@ -23,7 +23,6 @@ import {
 } from 'lucide-react';
 
 import { ICON_SIZES } from '../../../shared/constants';
-import { useLayout } from '../../../context';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -243,7 +242,6 @@ function LegacyExplorerMergeModal({ open, onOpenChange }: ExplorerMergeModalProp
     currentBranch,
     availableBranches,
     targetBranch,
-    setTargetBranch,
     handleTargetBranchChange,
     error,
     showSuccess,
@@ -301,13 +299,8 @@ function LegacyExplorerMergeModal({ open, onOpenChange }: ExplorerMergeModalProp
   useEffect(() => {
     if (!open) {
       hasAutoAnalyzedRef.current = false;
-      return;
     }
-
-    if (!targetBranch && effectiveTarget && effectiveTarget !== currentBranch) {
-      setTargetBranch(effectiveTarget);
-    }
-  }, [open, targetBranch, effectiveTarget, currentBranch, setTargetBranch]);
+  }, [open]);
 
   useEffect(() => {
     if (!open || hasAutoAnalyzedRef.current || !targetBranch) {
@@ -1319,10 +1312,9 @@ function LegacyExplorerMergeModal({ open, onOpenChange }: ExplorerMergeModalProp
 // The two flows are kept as separate components rather than branches inside
 // one: Phase 5 deletes the legacy one whole.
 function ExplorerMergeModal({ open, onOpenChange }: ExplorerMergeModalProps): JSX.Element {
-  const { developerModeEnabled } = useLayout();
   const { session } = useIntegrationSession();
 
-  return developerModeEnabled || session
+  return session
     ? <MergeFinishModal open={open} onOpenChange={onOpenChange} />
     : <LegacyExplorerMergeModal open={open} onOpenChange={onOpenChange} />;
 }

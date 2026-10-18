@@ -48,6 +48,53 @@ describe('useMergeFlowController', () => {
     vi.clearAllMocks();
   });
 
+  it.each(['unknown', 'known'])('keeps explicit choices through refresh with an initially %s default', async (identity) => {
+    let repo = createRepoValue({
+      repoPath: '/project',
+      projectDefaultBranch: { identity, effectiveBranch: 'release/2026' },
+      branches: { local: [{ name: 'main' }, { name: 'release/2026' }, { name: 'other' }] },
+    });
+    useRepoMock.mockImplementation(() => repo);
+    const { result, rerender } = renderHook(() => useMergeFlowController());
+    expect(result.current.targetBranch).toBe(identity === 'known' ? 'release/2026' : '');
+    if (identity === 'unknown') {
+      await act(async () => { await result.current.handleCheck(); await result.current.handleStartMerge(); });
+      expect(repo.checkConflictsOnly).not.toHaveBeenCalled();
+      expect(repo.startMerge).not.toHaveBeenCalled();
+    }
+    act(() => result.current.handleTargetBranchChange('other'));
+    repo = createRepoValue({ ...repo, projectDefaultBranch: { identity: 'known', effectiveBranch: 'main' } });
+    rerender();
+    expect(result.current.effectiveTarget).toBe('other');
+    await act(async () => { await result.current.handleCheck(); });
+    expect(repo.checkConflictsOnly).toHaveBeenCalledWith('other');
+    expect(repo.fetchParentBranch).not.toHaveBeenCalled();
+  });
+
+  it.each(['feature/tank-logic', 'remote-only'])('does not suggest the unavailable or current target %s', (effectiveBranch) => {
+    useRepoMock.mockReturnValue(createRepoValue({
+      repoPath: '/project',
+      projectDefaultBranch: { identity: 'known', effectiveBranch },
+      branches: { local: [{ name: 'main', isCurrent: false }, { name: 'feature/tank-logic', isCurrent: true }] },
+    }));
+    const { result } = renderHook(() => useMergeFlowController());
+    expect(result.current.effectiveTarget).toBe('');
+  });
+
+  it('uses the reviewed destination after a default change and checkout refresh', async () => {
+    const repo = createRepoValue({
+      repoPath: '/project',
+      repoInfo: { branch: 'release/2026' },
+      projectDefaultBranch: { identity: 'known', effectiveBranch: 'other' },
+      branches: { local: [{ name: 'other', isCurrent: false }] },
+      conflictCheckResult: { success: true, targetBranch: 'release/2026', sourceBranch: 'work' },
+    });
+    useRepoMock.mockReturnValue(repo);
+    const { result } = renderHook(() => useMergeFlowController());
+    await act(async () => { await result.current.handleStartMerge(); });
+    expect(repo.startMerge).toHaveBeenCalledWith('release/2026', 'work', expect.any(Object));
+  });
+
   it('skips repository setup work when disabled', () => {
     const fetchParentBranch = vi.fn();
     const refreshBranches = vi.fn();
@@ -102,7 +149,7 @@ describe('useMergeFlowController', () => {
       await result.current.handleStartMerge();
     });
 
-    expect(startMerge).toHaveBeenCalledWith('', '', {
+    expect(startMerge).toHaveBeenCalledWith('main', 'feature/tank-logic', {
       squash: true,
       selective: true,
       selectedFiles: ['logic/alpha.L5X'],
@@ -141,7 +188,7 @@ describe('useMergeFlowController', () => {
       await result.current.handleStartMerge();
     });
 
-    expect(startMerge).toHaveBeenCalledWith('', '', {
+    expect(startMerge).toHaveBeenCalledWith('main', 'feature/tank-logic', {
       squash: true,
       selective: false,
       selectedFiles: [],
@@ -184,7 +231,7 @@ describe('useMergeFlowController', () => {
       await result.current.handleStartMerge();
     });
 
-    expect(startMerge).toHaveBeenCalledWith('', '', {
+    expect(startMerge).toHaveBeenCalledWith('main', 'feature/tank-logic', {
       squash: true,
       selective: true,
       selectedFiles: ['logic/alpha.L5X'],

@@ -55,7 +55,6 @@ interface ExplorerStatusPanelProps {
   status: StatusType;
   folderName?: string;
   branchName?: string;
-  effectiveDefaultBranch?: string;
   repoPath?: string;
   ahead?: number;
   hasUpstream?: boolean;
@@ -63,9 +62,8 @@ interface ExplorerStatusPanelProps {
   totalLocalCommits?: number;
   /** The opted-in update for this feature branch, when one is active. */
   review?: { state: string; message: string; error?: string; conflictCount: number };
-  /** True when Developer Mode uses the explicit Save Changes update workflow. */
-  updateWorkflowEnabled?: boolean;
   isUpdateBusy?: boolean;
+  updateDisabledReason?: string;
   onInitialize?: () => void;
   onInstallRequiredPackages?: () => Promise<boolean>;
   onSync?: () => void;
@@ -153,15 +151,14 @@ function ExplorerStatusPanel({
   status,
   folderName,
   branchName,
-  effectiveDefaultBranch,
   repoPath,
   ahead = 0,
   hasUpstream = true,
   hasRemote = true,
   totalLocalCommits = 0,
   review,
-  updateWorkflowEnabled = false,
   isUpdateBusy = false,
+  updateDisabledReason = '',
   onInitialize,
   onInstallRequiredPackages,
   onSync,
@@ -187,7 +184,7 @@ function ExplorerStatusPanel({
 }: ExplorerStatusPanelProps): JSX.Element {
   const [isPublishModalOpen, setIsPublishModalOpen] = useState(false);
   const needsTrackingPackages = !gitInstalled || !lfsInstalled;
-  const canShowMergeAction = Boolean(branchName && effectiveDefaultBranch && branchName !== effectiveDefaultBranch);
+  const canShowMergeAction = Boolean(branchName);
 
   const trackingButtonLabel = needsTrackingPackages
     ? 'Check supporting tools'
@@ -257,7 +254,7 @@ function ExplorerStatusPanel({
       }
       
       // Case 2: No remote + feature branch - prioritize merge flow
-      if (canShowMergeAction && !updateWorkflowEnabled) {
+      if (canShowMergeAction) {
         return (
           <PanelLayout
             type="featureBranch"
@@ -363,7 +360,7 @@ function ExplorerStatusPanel({
               ? 'Working...'
               : 'I am ready to merge';
 
-      const showUpdateAction = Boolean(review) || !updateWorkflowEnabled;
+      const showUpdateAction = Boolean(review) || canShowMergeAction;
       const handleAction = isBlocked ? onRetryUpdate : handleOpenCombineChanges;
 
       return (
@@ -380,7 +377,8 @@ function ExplorerStatusPanel({
           {showUpdateAction && (
             <Button
               onClick={handleAction}
-              disabled={operationInProgress || isChecking || isUpdateBusy}
+              title={isBlocked ? updateDisabledReason : undefined}
+              disabled={operationInProgress || isChecking || isUpdateBusy || (isBlocked && Boolean(updateDisabledReason))}
               loading={isChecking || isUpdateBusy}
               size="sm"
               variant="secondary"
@@ -419,7 +417,14 @@ function ExplorerStatusPanel({
           type="synced"
           title="All caught up"
           subtitle={<>No changes in <span className="font-medium">{displayName}</span></>}
-        />
+        >
+          {canShowMergeAction && (
+            <Button onClick={handleOpenCombineChanges} disabled={operationInProgress} size="sm" variant="secondary" className="w-full">
+              <Merge style={ICON_STYLES.sm as CSSProperties} />
+              Merge into another branch
+            </Button>
+          )}
+        </PanelLayout>
       );
     }
   }

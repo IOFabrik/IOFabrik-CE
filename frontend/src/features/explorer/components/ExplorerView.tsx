@@ -91,11 +91,11 @@ function ExplorerView(): JSX.Element {
     selectChangeRequest,
   } = useRepo();
   const {
-    enabled: updateWorkflowEnabled,
     session: reviewSession,
     entries: reviewEntries,
     isBusy: isUpdateBusy,
     startUpdate,
+    updateDisabledReason,
   } = useIntegrationSession();
   
   const [isRewinding, setIsRewinding] = useState(false);
@@ -338,15 +338,14 @@ function ExplorerView(): JSX.Element {
         status={panelState.type}
         folderName={panelState.type === 'noRepo' ? panelState.folderName : undefined}
         branchName={repoStatus?.branch}
-        effectiveDefaultBranch={projectDefaultBranch?.identity === 'known' ? projectDefaultBranch.effectiveBranch : undefined}
         repoPath={repoPath || undefined}
         ahead={panelState.type === 'push' ? panelState.ahead : undefined}
         hasUpstream={panelState.type === 'push' ? panelState.hasUpstream : undefined}
         hasRemote={hasRemote}
         totalLocalCommits={panelState.type === 'push' ? panelState.totalLocalCommits : undefined}
         review={reviewStatus}
-        updateWorkflowEnabled={updateWorkflowEnabled}
         isUpdateBusy={isUpdateBusy}
+        updateDisabledReason={updateDisabledReason}
         onInitialize={startTracking}
         onInstallRequiredPackages={installRequiredPackages}
         onSync={syncRepo}
