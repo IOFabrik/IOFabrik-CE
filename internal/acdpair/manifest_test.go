@@ -144,3 +144,22 @@ func TestOrphanDiscoveryIgnoresPathCase(t *testing.T) {
 		t.Fatal("case-only rename hid leftover parent attributes")
 	}
 }
+
+func TestUnicodePreviewAlias(t *testing.T) {
+	for _, name := range []string{"x", "MANIFEST.JSON"} {
+		t.Run(name, func(t *testing.T) {
+			original, m := fixture(t)
+			s := memorySnapshot{}
+			for p, data := range original {
+				s[strings.Replace(p, "Line.1/Controller", "İİİ", 1)] = data
+			}
+			m.Source.Path = "İİİ.ACD"
+			s[Preview(m.Source.Path)+"/"+ManifestName], _ = json.Marshal(m)
+			s["iii.preview/"+name] = []byte("alias")
+			_, err := Validate(s)
+			if (err != nil) != (name == "MANIFEST.JSON") {
+				t.Fatalf("owned alias must be rejected; ordinary wrapper sibling stays unowned: %v", err)
+			}
+		})
+	}
+}

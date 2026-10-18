@@ -272,7 +272,10 @@ func ValidateGroup(s Snapshot, source string) (Manifest, error) {
 		if !strings.HasPrefix(strings.ToLower(p), strings.ToLower(root)+"/") {
 			continue
 		}
-		rel := p[len(root)+1:]
+		// Case folding can change UTF-8 byte lengths (for example İ -> i).
+		// Locate the relative path by components, never by the other path's offset.
+		parts := strings.SplitN(p, "/", strings.Count(root, "/")+2)
+		rel := parts[len(parts)-1]
 		lower := strings.ToLower(rel)
 		recognized := lower == ManifestName || lower == ".gitattributes" || strings.HasPrefix(lower, strings.ToLower(ContentRoot)+"/")
 		if recognized && (!strings.HasPrefix(p, root+"/") || !Owned(rel)) {
