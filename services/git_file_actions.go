@@ -66,8 +66,8 @@ func (g *GitService) CommitFiles(repoPath, message string, paths []string) Opera
 			return failedOp("The selected files have changed. Refresh the project and select the files again.")
 		}
 		selected[path] = true
-		info, err := os.Lstat(filepath.Join(repoPath, filepath.FromSlash(path)))
-		if os.IsNotExist(err) || (err == nil && info.IsDir() && file.Status == "deleted") {
+		_, err := os.Lstat(filepath.Join(repoPath, filepath.FromSlash(path)))
+		if file.Status == "deleted" || os.IsNotExist(err) {
 			removals = append(removals, path)
 		} else if err != nil {
 			return failedOp("The selected files could not be read. Refresh the project and try again.")
@@ -208,12 +208,18 @@ func (g *GitService) RestoreFileAtCommit(repoPath, commitHash, path string) Oper
 		!check.RunGit(repoPath, "update-index", "--no-skip-worktree", "--", path).Success {
 		return failedOp("This file could not be checked. Refresh the project and try again.")
 	}
-	status := check.RunGit(repoPath, "--literal-pathspecs", "status", "--porcelain=v1", "-z", "--untracked-files=all", "--", path)
-	if !status.Success {
-		return failedOp("This file could not be checked. Refresh the project and try again.")
+	checkClean := func() OperationResult {
+		status := check.RunGit(repoPath, "--literal-pathspecs", "status", "--porcelain=v1", "-z", "--untracked-files=all", "--", path)
+		if !status.Success {
+			return failedOp("This file could not be checked. Refresh the project and try again.")
+		}
+		if status.Stdout != "" {
+			return failedOp("This file has unsaved changes. Save or discard its changes before restoring it.")
+		}
+		return successOp("")
 	}
-	if status.Stdout != "" {
-		return failedOp("This file has unsaved changes. Save or discard its changes before restoring it.")
+	if result := checkClean(); !result.Success {
+		return result
 	}
 	destination, err := safeConflictDestination(repoPath, path)
 	if err != nil {
@@ -227,29 +233,49 @@ func (g *GitService) RestoreFileAtCommit(repoPath, commitHash, path string) Oper
 	if !size.Success || sizeErr != nil {
 		return failedOp("This snapshot could not be read. Refresh History and try again.")
 	}
+	var lfsContent []byte
 	if blobSize <= 1024 {
 		blob, err := g.runner.RunGitRaw(repoPath, "cat-file", "blob", oid+":"+path)
 		if err != nil {
 			return failedOp("This snapshot could not be read. Refresh History and try again.")
 		}
 		if isLFSPointer(blob) {
+			if !NewLFSService().IsLFSInstalled() {
+				return failedOp("Large File Storage is required to restore this file. Install it in Settings and try again.")
+			}
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 			defer cancel()
 			resolved := g.runner.RunWithContextAndStdin(ctx, repoPath, string(blob), GitPath(), "lfs", "smudge", "--", path)
 			if !resolved.Success || isLFSPointer([]byte(resolved.Stdout)) {
 				return failedOp("The stored file could not be downloaded. Check Large File Storage and your connection, then try again.")
 			}
-			info, err := os.Lstat(destination)
-			if err != nil || writeResolvedConflictFile(destination, []byte(resolved.Stdout), info.Mode().Perm()) != nil {
-				return failedOp("The file could not be restored. Check that it is available and try again.")
-			}
-			g.publishRepoMutation(repoPath, RepoMutationWorkingTree)
-			return successOp("File restored. Review its changes before saving.")
+			lfsContent = []byte(resolved.Stdout)
 		}
 	}
-	result := g.runner.RunGit(repoPath, "--literal-pathspecs", "restore", "--source="+oid, "--worktree", "--", path)
-	if !result.Success {
-		return failedOp("The file could not be restored. Check that it is available and try again.")
+	// Downloads can take time. Refuse to overwrite edits made while waiting.
+	if result := checkClean(); !result.Success {
+		return result
+	}
+	if lfsContent != nil {
+		entry := g.runner.RunGit(repoPath, "--literal-pathspecs", "ls-tree", "-z", oid, "--", path)
+		mode := os.FileMode(0644)
+		if strings.HasPrefix(entry.Stdout, "100755 ") {
+			mode = 0755
+		}
+		if !entry.Success || writeResolvedConflictFile(destination, lfsContent, mode) != nil {
+			return failedOp("The file could not be restored. Check that it is available and try again.")
+		}
+	} else {
+		result := g.runner.RunGit(repoPath, "--literal-pathspecs", "restore", "--source="+oid, "--worktree", "--", path)
+		if !result.Success {
+			return failedOp("The file could not be restored. Check that it is available and try again.")
+		}
+	}
+	// The restored change must appear in Save even if the imported project hid
+	// this path. Only clear this file's flags; retain all staged contents.
+	if !g.runner.RunGit(repoPath, "update-index", "--no-assume-unchanged", "--", path).Success ||
+		!g.runner.RunGit(repoPath, "update-index", "--no-skip-worktree", "--", path).Success {
+		return failedOp("The file was restored, but its changes could not be shown. Reopen the project before saving.")
 	}
 	g.publishRepoMutation(repoPath, RepoMutationWorkingTree)
 	return successOp("File restored. Review its changes before saving.")

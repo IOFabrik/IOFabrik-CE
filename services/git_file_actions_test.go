@@ -430,3 +430,108 @@ func TestRestoreHistoricalLFSAfterUntracking(t *testing.T) {
 		t.Fatal("changed index")
 	}
 }
+
+func TestCommitFilesDirectoryToFile(t *testing.T) {
+	repo := createSaveTestRepo(t)
+	defer cleanupTestRepo(t, repo)
+	writeActionFile(t, repo, "item/child.txt", []byte("original"))
+	actionGit(t, repo, "add", ".")
+	actionGit(t, repo, "commit", "-m", "base")
+	os.RemoveAll(filepath.Join(repo, "item"))
+	writeActionFile(t, repo, "item", []byte("replacement"))
+	result := NewGitService().CommitFiles(repo, "Replace directory", []string{"item/child.txt", "item"})
+	if !result.Success {
+		t.Fatal(result.Error)
+	}
+	if got := actionGit(t, repo, "show", "HEAD:item"); got != "replacement" {
+		t.Fatal(got)
+	}
+}
+
+func TestRestoreHiddenCleanFileBecomesReviewable(t *testing.T) {
+	for _, flag := range []string{"--assume-unchanged", "--skip-worktree"} {
+		t.Run(flag, func(t *testing.T) {
+			repo := createSaveTestRepo(t)
+			defer cleanupTestRepo(t, repo)
+			writeActionFile(t, repo, "target.txt", []byte("old"))
+			actionGit(t, repo, "add", ".")
+			actionGit(t, repo, "commit", "-m", "base")
+			revision := strings.TrimSpace(actionGit(t, repo, "rev-parse", "HEAD"))
+			writeActionFile(t, repo, "target.txt", []byte("current"))
+			actionGit(t, repo, "add", ".")
+			actionGit(t, repo, "commit", "-m", "current")
+			actionGit(t, repo, "update-index", flag, "target.txt")
+			result := NewGitService().RestoreFileAtCommit(repo, revision, "target.txt")
+			if !result.Success {
+				t.Fatal(result.Error)
+			}
+			if got := actionGit(t, repo, "status", "--porcelain"); !strings.Contains(got, " M target.txt") {
+				t.Fatal("restored file is hidden from review", got)
+			}
+		})
+	}
+}
+
+func TestFileActionsLinkedWorktreeAndSplitIndex(t *testing.T) {
+	repo := createSaveTestRepo(t)
+	defer cleanupTestRepo(t, repo)
+	writeActionFile(t, repo, "target.txt", []byte("old"))
+	writeActionFile(t, repo, "other.txt", []byte("base"))
+	actionGit(t, repo, "add", ".")
+	actionGit(t, repo, "commit", "-m", "base")
+	revision := strings.TrimSpace(actionGit(t, repo, "rev-parse", "HEAD"))
+	worktree := filepath.Join(t.TempDir(), "linked")
+	actionGit(t, repo, "worktree", "add", "-b", "linked", worktree)
+	// The personal default-branch preference is local to each worktree.
+	NewRepositorySettingsService().SetProjectDefaultBranch(worktree, "main")
+	actionGit(t, worktree, "update-index", "--split-index")
+	writeActionFile(t, worktree, "target.txt", []byte("new"))
+	writeActionFile(t, worktree, "other.txt", []byte("staged"))
+	actionGit(t, worktree, "add", "other.txt")
+	if result := NewGitService().CommitFiles(worktree, "Selected", []string{"target.txt"}); !result.Success {
+		t.Fatal(result.Error)
+	}
+	if got := actionGit(t, worktree, "show", ":other.txt"); got != "staged" {
+		t.Fatal("lost unrelated stage", got)
+	}
+	if result := NewGitService().RestoreFileAtCommit(worktree, revision, "target.txt"); !result.Success {
+		t.Fatal(result.Error)
+	}
+	content, _ := os.ReadFile(filepath.Join(worktree, "target.txt"))
+	if string(content) != "old" {
+		t.Fatal("incorrect restore", string(content))
+	}
+	if got := actionGit(t, repo, "show", "HEAD:target.txt"); got != "old" {
+		t.Fatal("changed main worktree", got)
+	}
+}
+
+func TestRestoreRechecksEditsDuringLFSDownload(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX LFS shim")
+	}
+	repo := createSaveTestRepo(t)
+	defer cleanupTestRepo(t, repo)
+	pointer := "version https://git-lfs.github.com/spec/v1\noid sha256:" + strings.Repeat("0", 64) + "\nsize 3\n"
+	writeActionFile(t, repo, "target.bin", []byte(pointer))
+	actionGit(t, repo, "add", ".")
+	actionGit(t, repo, "commit", "-m", "base")
+	revision := strings.TrimSpace(actionGit(t, repo, "rev-parse", "HEAD"))
+	writeActionFile(t, repo, "target.bin", []byte("current"))
+	actionGit(t, repo, "add", ".")
+	actionGit(t, repo, "commit", "-m", "current")
+	bin := t.TempDir()
+	script := "#!/bin/sh\nif [ \"$1\" = version ]; then exit 0; fi\nprintf UNSAVED > target.bin\nprintf old\n"
+	if err := os.WriteFile(filepath.Join(bin, "git-lfs"), []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	result := NewGitService().RestoreFileAtCommit(repo, revision, "target.bin")
+	if result.Success || !strings.Contains(result.Error, "Save or discard") {
+		t.Fatal(result)
+	}
+	content, _ := os.ReadFile(filepath.Join(repo, "target.bin"))
+	if string(content) != "UNSAVED" {
+		t.Fatal("overwrote edits made during download", string(content))
+	}
+}
