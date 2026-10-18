@@ -131,9 +131,9 @@ the previous setting. An unavailable fallback keeps its exact name in Settings.
 lookup diagnostics. A GitHub default with no fetched commits remains identified.
 Each operation must validate the refs and commits it needs. `fallbackBranch` and
 `fallbackStatus` describe the saved preference independently of the active source.
-The deprecated `mode` and `availability` fields remain only for existing Save
-callers until #108 removes their chooser/readiness dependency; they do not promise
-that every operation is executable and must not be adopted by other workflows.
+The obsolete `mode` and universal `availability` fields have been removed.
+Consumers use identity for classification and validate each operation's own
+requirements independently.
 
 Discovery runs on project open and explicit refresh, using
 `gh repo view <origin-repository> --json nameWithOwner,defaultBranchRef`.
@@ -162,10 +162,12 @@ configured and unavailable; it supplies no effective identity.
 The existing `RepoContext` owns Settings state. Project sessions reject late
 responses and cancel a prior project's dialog. Selection and clearing carry the
 observed origin identity; a delayed confirmation cannot change a new origin's
-preference. The old Save chooser remains
-compatibility for #108 only. The remaining #103 slices implement operation-specific
-Save, Update/Merge, Sync, safeguards, Change Request, and History behavior;
-this identity contract alone does not complete those workflows.
+preference. This is a Settings-only selection dialog: no operation waits for or
+resumes from it. Save offers its own per-operation choices when identity is
+unknown and never requires fallback selection. Update requires known identity; Merge uses an explicit operation target and only
+suggests an available default. Active operations keep their captured targets
+when this setting changes. The remaining #103 slices cover Sync, safeguards,
+Change Request, and History behavior.
 
 ## Diagnostics
 

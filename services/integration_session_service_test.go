@@ -37,6 +37,7 @@ func newFeatureBranchRepo(t *testing.T) string {
 	runGitCmd(t, repo, "config", "core.autocrlf", "false")
 	commitFileAt(t, repo, "shared.txt", "base\n", "base")
 	runGitCmd(t, repo, "branch", "-M", "main")
+	selectTestDefault(t, repo, "main")
 	runGitCmd(t, repo, "checkout", "-b", "feature")
 	return repo
 }
@@ -354,24 +355,6 @@ func TestUpdateFeatureFromDestinationRetryRemovesSupersededFailure(t *testing.T)
 		if snapshot.State == integrationStateFailed {
 			t.Fatalf("superseded failure resurfaced after sharing: %+v", snapshot)
 		}
-	}
-}
-
-func TestUpdateFeatureFromDestinationPersistsMissingSharedDestination(t *testing.T) {
-	service := newTestIntegrationService(t)
-	repo := newFeatureBranchRepo(t)
-	commitFileAt(t, repo, "feature.txt", "feature\n", "feature update")
-
-	result := service.UpdateFeatureFromDestination(repo)
-	if result.Success {
-		t.Fatal("expected an update without a shared destination to fail")
-	}
-	sessions := service.ListSessions(repo)
-	if len(sessions) != 1 {
-		t.Fatalf("expected one persisted failure, got %d", len(sessions))
-	}
-	if sessions[0].State != integrationStateFailed || sessions[0].Error == "" {
-		t.Fatalf("expected a visible failed session, got %q (%s)", sessions[0].State, sessions[0].Error)
 	}
 }
 

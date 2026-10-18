@@ -2,9 +2,8 @@ import { act, fireEvent, render, renderHook, screen } from '@testing-library/rea
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
-  ensureProjectDefaultBranch: vi.fn(), GetTrackedPatterns: vi.fn(), TrackPattern: vi.fn(),
+  GetTrackedPatterns: vi.fn(), TrackPattern: vi.fn(),
 }));
-vi.mock('../../../context', () => ({ useRepo: () => mocks }));
 vi.mock('../../../../bindings/iofabrik/services/lfsservice', () => mocks);
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
@@ -36,35 +35,18 @@ function harness() {
   }), { initialProps: { repoPath: '/first' } });
 }
 
-describe('Save readiness before automatic file tracking', () => {
+describe('Automatic file tracking before Save', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mocks.ensureProjectDefaultBranch.mockResolvedValue('trunk');
     mocks.GetTrackedPatterns.mockResolvedValue([]);
     mocks.TrackPattern.mockResolvedValue({ success: true });
   });
 
-  it('does not enter tracking or Save after cancelled default selection', async () => {
-    mocks.ensureProjectDefaultBranch.mockResolvedValue(null);
-    const { result } = harness();
-    const save = vi.fn();
-    await act(async () => { await result.current.runBeforeSave(save); });
-    expect(mocks.GetTrackedPatterns).not.toHaveBeenCalled();
-    expect(mocks.TrackPattern).not.toHaveBeenCalled();
-    expect(save).not.toHaveBeenCalled();
-    expect(result.current.modalOpen).toBe(false);
-  });
-
-  it('revalidates before tracking and retains the pending Save after cancellation', async () => {
+  it('prepares and confirms tracking without any default-selection dependency', async () => {
     const { result } = harness();
     const save = vi.fn().mockResolvedValue(true);
     await act(async () => { await result.current.runBeforeSave(save); });
     expect(result.current.modalOpen).toBe(true);
-    mocks.ensureProjectDefaultBranch.mockResolvedValue(null);
-    await act(async () => { await result.current.confirmAndContinue(); });
-    expect(mocks.TrackPattern).not.toHaveBeenCalled();
-    expect(save).not.toHaveBeenCalled();
-    mocks.ensureProjectDefaultBranch.mockResolvedValue('trunk');
     await act(async () => { await Promise.all([result.current.confirmAndContinue(), result.current.confirmAndContinue()]); });
     expect(mocks.TrackPattern).toHaveBeenCalledExactlyOnceWith('/first', '*.acd');
     expect(save).toHaveBeenCalledExactlyOnceWith(['.gitattributes']);
@@ -81,74 +63,73 @@ describe('Save readiness before automatic file tracking', () => {
     expect(save).not.toHaveBeenCalled();
   });
 
-  it('does not track files or save after cancelling during readiness validation', async () => {
+  it('does not reopen a cancelled request after pattern discovery finishes', async () => {
+    let finish!: (value: string[]) => void;
+    mocks.GetTrackedPatterns.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
     const { result } = harness();
-    const save = vi.fn().mockResolvedValue(true);
-    const onSuccess = vi.fn();
-    await act(async () => { await result.current.runBeforeSave(save, onSuccess); });
-    let finishReadiness!: (branch: string) => void;
-    mocks.ensureProjectDefaultBranch.mockImplementationOnce(() => new Promise<string>(resolve => { finishReadiness = resolve; }));
-    let confirming!: Promise<void>;
-    act(() => { confirming = result.current.confirmAndContinue(); });
+    const save = vi.fn();
+    let preparing!: Promise<void>;
+    act(() => { preparing = result.current.runBeforeSave(save); });
     act(() => { result.current.cancelModal(); });
-    await act(async () => { finishReadiness('trunk'); await confirming; });
-
+    await act(async () => { finish([]); await preparing; });
     expect(result.current.modalOpen).toBe(false);
-    expect(mocks.TrackPattern).not.toHaveBeenCalled();
     expect(save).not.toHaveBeenCalled();
-    expect(onSuccess).not.toHaveBeenCalled();
   });
 
-  it('does not let a cancelled confirmation apply a replacement Save request', async () => {
+  it('keeps failed tracking retryable without saving', async () => {
     const { result } = harness();
     const save = vi.fn().mockResolvedValue(true);
     await act(async () => { await result.current.runBeforeSave(save); });
-    let finishReadiness!: (branch: string) => void;
-    mocks.ensureProjectDefaultBranch.mockImplementationOnce(() => new Promise<string>(resolve => { finishReadiness = resolve; }));
-    let confirming!: Promise<void>;
-    act(() => { confirming = result.current.confirmAndContinue(); });
-    act(() => { result.current.cancelModal(); });
-    // Reusing the same Save callback still represents a new confirmation.
-    await act(async () => { await result.current.runBeforeSave(save); });
-    await act(async () => { finishReadiness('trunk'); await confirming; });
-    expect(result.current.modalOpen).toBe(true);
-    expect(mocks.TrackPattern).not.toHaveBeenCalled();
-    expect(save).not.toHaveBeenCalled();
-
+    mocks.TrackPattern.mockResolvedValueOnce({ success: false, error: 'Try again.' });
     await act(async () => { await result.current.confirmAndContinue(); });
-    expect(mocks.TrackPattern).toHaveBeenCalledTimes(1);
+    expect(result.current.modalOpen).toBe(true);
+    expect(save).not.toHaveBeenCalled();
+    await act(async () => { await result.current.confirmAndContinue(); });
     expect(save).toHaveBeenCalledTimes(1);
   });
 
-  it('saves once when the real dialog is confirmed twice during readiness validation', async () => {
+  it('does not save after a project switch during an already-confirmed tracking write', async () => {
+    const { result, rerender } = harness();
+    const save = vi.fn().mockResolvedValue(true);
+    await act(async () => { await result.current.runBeforeSave(save); });
+    let finish!: (value: { success: boolean }) => void;
+    mocks.TrackPattern.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    let confirming!: Promise<void>;
+    act(() => { confirming = result.current.confirmAndContinue(); });
+    rerender({ repoPath: '/second' });
+    await act(async () => { finish({ success: true }); await confirming; });
+    expect(save).not.toHaveBeenCalled();
+    expect(result.current.modalOpen).toBe(false);
+  });
+
+  it('saves once when the real dialog is confirmed twice', async () => {
     const save = vi.fn().mockResolvedValue(true);
     render(<DialogHarness save={save} />);
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Start Save' })); });
-    let finishReadiness!: (branch: string) => void;
-    mocks.ensureProjectDefaultBranch.mockImplementationOnce(() => new Promise<string>(resolve => { finishReadiness = resolve; }));
+    let finish!: (value: { success: boolean }) => void;
+    mocks.TrackPattern.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
     const confirm = screen.getByRole('button', { name: 'Remember & Save' });
     await act(async () => { fireEvent.click(confirm); fireEvent.click(confirm); });
-    expect(screen.getByRole('alertdialog')).toBeInTheDocument();
-    await act(async () => { finishReadiness('trunk'); });
+    await act(async () => { finish({ success: true }); });
     expect(mocks.TrackPattern).toHaveBeenCalledTimes(1);
     expect(save).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
   });
 
-  it('keeps a replacement dialog open when an old cancelled confirmation finishes', async () => {
+  it('does not let an old tracking completion consume a replacement Save', async () => {
+    const { result } = harness();
     const save = vi.fn().mockResolvedValue(true);
-    render(<DialogHarness save={save} />);
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Start Save' })); });
-    let finishReadiness!: (branch: string) => void;
-    mocks.ensureProjectDefaultBranch.mockImplementationOnce(() => new Promise<string>(resolve => { finishReadiness = resolve; }));
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Remember & Save' })); });
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Start Save' })); });
-    await act(async () => { finishReadiness('trunk'); });
-    expect(screen.getByRole('alertdialog')).toBeInTheDocument();
-    expect(mocks.TrackPattern).not.toHaveBeenCalled();
+    await act(async () => { await result.current.runBeforeSave(save); });
+    let finish!: (value: { success: boolean }) => void;
+    mocks.TrackPattern.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    let confirming!: Promise<void>;
+    act(() => { confirming = result.current.confirmAndContinue(); });
+    act(() => { result.current.cancelModal(); });
+    await act(async () => { await result.current.runBeforeSave(save); });
+    await act(async () => { finish({ success: true }); await confirming; });
+    expect(result.current.modalOpen).toBe(true);
     expect(save).not.toHaveBeenCalled();
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Remember & Save' })); });
+    await act(async () => { await result.current.confirmAndContinue(); });
     expect(save).toHaveBeenCalledTimes(1);
   });
 });

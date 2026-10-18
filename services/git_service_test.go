@@ -40,22 +40,11 @@ func createTestRepo(t *testing.T) string {
 	return tmpDir
 }
 
-// Save fixtures explicitly select their default; imported-repository fixtures
-// keep using createTestRepo and must exercise the chooser contract themselves.
+// Save fixtures use an explicit current branch without a default preference.
 func createSaveTestRepo(t *testing.T) string {
 	t.Helper()
 	repo := createTestRepo(t)
 	runGitCmd(t, repo, "symbolic-ref", "HEAD", "refs/heads/main")
-	if result := NewRepositorySettingsService().SetProjectDefaultBranch(repo, "main", testProjectDefaultOrigin(repo)); !result.Success {
-		t.Fatal(result.Error)
-	}
-	// Keep fixture metadata out of file-count and empty-project assertions.
-	if err := os.Remove(filepath.Join(repo, ".gitignore")); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(repo, ".git", "info", "exclude"), []byte("/.iofabrik/local.json\n/.iofabrik/.local-*.tmp\n"), 0644); err != nil {
-		t.Fatal(err)
-	}
 	return repo
 }
 
@@ -538,11 +527,6 @@ func TestStatus_AfterPushWithUpstream_NoPendingSnapshots(t *testing.T) {
 
 	remotePath := createBareRemoteAndLink(t, repoPath)
 	defer os.RemoveAll(remotePath)
-	// Adding origin invalidates the local-only fallback. These Save fixtures
-	// explicitly choose it again for the new origin until #108 removes the gate.
-	if selected := NewRepositorySettingsService().SetProjectDefaultBranch(repoPath, "main", testProjectDefaultOrigin(repoPath)); !selected.Success {
-		t.Fatal(selected.Error)
-	}
 
 	testFile := filepath.Join(repoPath, "test.txt")
 	if err := os.WriteFile(testFile, []byte("hello world"), 0644); err != nil {
@@ -583,11 +567,6 @@ func TestStatus_PublishedBranchWithRestrictedRefspec(t *testing.T) {
 
 	remotePath := createBareRemoteAndLink(t, repoPath)
 	defer os.RemoveAll(remotePath)
-	// Adding origin invalidates the local-only fallback. These Save fixtures
-	// explicitly choose it again for the new origin until #108 removes the gate.
-	if selected := NewRepositorySettingsService().SetProjectDefaultBranch(repoPath, "main", testProjectDefaultOrigin(repoPath)); !selected.Success {
-		t.Fatal(selected.Error)
-	}
 
 	svc := NewGitService()
 
@@ -3281,6 +3260,7 @@ func TestGetParentBranch_WithParent(t *testing.T) {
 	// Create and switch to feature branch
 	svc.CreateBranchAndCheckout(repoPath, "feature")
 
+	selectTestDefault(t, repoPath, "main")
 	// GetParentBranch should detect "main" as parent
 	result := svc.GetParentBranch(repoPath)
 
@@ -3290,52 +3270,8 @@ func TestGetParentBranch_WithParent(t *testing.T) {
 	if result.ParentBranch != "main" {
 		t.Errorf("Expected parent branch 'main', got '%s'", result.ParentBranch)
 	}
-	if result.Source != "merge-base" && result.Source != "default" {
-		t.Errorf("Expected source 'merge-base' or 'default', got '%s'", result.Source)
-	}
-}
-
-// TestCheckBranchConflicts_AutoDetectParent tests that empty parent branch triggers auto-detection
-func TestCheckBranchConflicts_AutoDetectParent(t *testing.T) {
-	repoPath := createSaveTestRepo(t)
-	defer cleanupTestRepo(t, repoPath)
-
-	svc := NewGitService()
-
-	// Rename default branch to "main" for predictable test
-	cmd := exec.Command("git", "branch", "-M", "main")
-	cmd.Dir = repoPath
-	cmd.Run()
-
-	// Create initial commit on main
-	filePath := filepath.Join(repoPath, "file.txt")
-	os.WriteFile(filePath, []byte("initial content"), 0644)
-	svc.CommitAll(repoPath, "Initial commit")
-
-	// Create and switch to feature branch
-	svc.CreateBranchAndCheckout(repoPath, "feature")
-
-	// Make a conflicting change
-	os.WriteFile(filePath, []byte("feature content"), 0644)
-	svc.CommitAll(repoPath, "Feature commit")
-
-	// Switch to main and make a conflicting change
-	svc.CheckoutBranch(repoPath, "main")
-	os.WriteFile(filePath, []byte("main content"), 0644)
-	svc.CommitAll(repoPath, "Main commit")
-
-	// Switch to feature and check conflicts with auto-detected parent
-	svc.CheckoutBranch(repoPath, "feature")
-	result := svc.CheckBranchConflicts(repoPath, "") // Empty string triggers auto-detection
-
-	if !result.Success {
-		t.Errorf("Expected success, got error: %s", result.Error)
-	}
-	if result.ParentBranch != "main" {
-		t.Errorf("Expected auto-detected parent 'main', got '%s'", result.ParentBranch)
-	}
-	if !result.HasConflicts {
-		t.Error("Expected conflicts for overlapping changes")
+	if result.Source != "fallback" {
+		t.Errorf("Expected source 'fallback', got '%s'", result.Source)
 	}
 }
 
@@ -3675,11 +3611,6 @@ func TestStartMergeWithOptions_PreflightDivergedTargetFailsAndRestoresBranch(t *
 
 	remotePath := createBareRemoteAndLink(t, repoPath)
 	defer os.RemoveAll(remotePath)
-	// Adding origin invalidates the local-only fallback. These Save fixtures
-	// explicitly choose it again for the new origin until #108 removes the gate.
-	if selected := NewRepositorySettingsService().SetProjectDefaultBranch(repoPath, "main", testProjectDefaultOrigin(repoPath)); !selected.Success {
-		t.Fatal(selected.Error)
-	}
 	runGitCmd(t, repoPath, "push", "-u", "origin", "main")
 
 	runGitCmd(t, repoPath, "checkout", "-b", "feature/diverged")
@@ -3711,8 +3642,8 @@ func TestStartMergeWithOptions_PreflightDivergedTargetFailsAndRestoresBranch(t *
 	if startResult.Success {
 		t.Fatalf("Expected merge preflight to fail for diverged target branch")
 	}
-	if !strings.Contains(strings.ToLower(startResult.Error), "fast-forwardable") {
-		t.Fatalf("Expected fast-forwardable guidance in error, got: %s", startResult.Error)
+	if !strings.Contains(strings.ToLower(startResult.Error), "merge those changes first") {
+		t.Fatalf("Expected merge recovery guidance in error, got: %s", startResult.Error)
 	}
 
 	currentBranch := strings.TrimSpace(runGitOutput(t, repoPath, "rev-parse", "--abbrev-ref", "HEAD"))
@@ -3861,11 +3792,6 @@ func TestStartMergeWithOptions_SelectiveFalse_BackwardCompatible(t *testing.T) {
 
 	remotePath := createBareRemoteAndLink(t, repoPath)
 	defer os.RemoveAll(remotePath)
-	// Adding origin invalidates the local-only fallback. These Save fixtures
-	// explicitly choose it again for the new origin until #108 removes the gate.
-	if selected := NewRepositorySettingsService().SetProjectDefaultBranch(repoPath, "main", testProjectDefaultOrigin(repoPath)); !selected.Success {
-		t.Fatal(selected.Error)
-	}
 	runGitCmd(t, repoPath, "push", "-u", "origin", "main")
 
 	runGitCmd(t, repoPath, "checkout", "-b", "feature/backward")
@@ -3896,11 +3822,6 @@ func TestStartMergeWithOptions_Selective_CleanMergeKeepsOnlySelectedFiles(t *tes
 
 	remotePath := createBareRemoteAndLink(t, repoPath)
 	defer os.RemoveAll(remotePath)
-	// Adding origin invalidates the local-only fallback. These Save fixtures
-	// explicitly choose it again for the new origin until #108 removes the gate.
-	if selected := NewRepositorySettingsService().SetProjectDefaultBranch(repoPath, "main", testProjectDefaultOrigin(repoPath)); !selected.Success {
-		t.Fatal(selected.Error)
-	}
 	runGitCmd(t, repoPath, "push", "-u", "origin", "main")
 
 	runGitCmd(t, repoPath, "checkout", "-b", "feature/selective-clean")
@@ -3944,11 +3865,6 @@ func TestStartMergeWithOptions_Selective_ConflictMergeKeepsOnlySelectedConflicts
 
 	remotePath := createBareRemoteAndLink(t, repoPath)
 	defer os.RemoveAll(remotePath)
-	// Adding origin invalidates the local-only fallback. These Save fixtures
-	// explicitly choose it again for the new origin until #108 removes the gate.
-	if selected := NewRepositorySettingsService().SetProjectDefaultBranch(repoPath, "main", testProjectDefaultOrigin(repoPath)); !selected.Success {
-		t.Fatal(selected.Error)
-	}
 	runGitCmd(t, repoPath, "push", "-u", "origin", "main")
 
 	runGitCmd(t, repoPath, "checkout", "-b", "feature/selective-conflict")

@@ -33,10 +33,10 @@ func TestSaveUsesSelectedDefaultWithoutRedirectingActiveBranch(t *testing.T) {
 	}
 }
 
-func TestSaveReadinessRejectsMutationWithoutLosingWork(t *testing.T) {
+func TestSaveWithoutDefaultAndDetachedProtection(t *testing.T) {
 	for _, mode := range []string{"unresolved", "deleted", "detached", "case-mismatch"} {
-		for _, staged := range []bool{false, true} {
-			t.Run(mode+map[bool]string{false: "/CommitAll", true: "/Commit"}[staged], func(t *testing.T) {
+		for _, action := range []string{"CommitAll", "Commit", "CommitFiles"} {
+			t.Run(mode+"/"+action, func(t *testing.T) {
 				repo := defaultBranchTestRepo(t, "trunk")
 				settings := NewRepositorySettingsService()
 				if mode != "unresolved" {
@@ -57,23 +57,38 @@ func TestSaveReadinessRejectsMutationWithoutLosingWork(t *testing.T) {
 				if err := os.WriteFile(file, []byte("pending work"), 0644); err != nil {
 					t.Fatal(err)
 				}
-				if staged {
+				if action == "Commit" {
 					runGitCmd(t, repo, "add", ".")
 				}
 				beforeHead := runGitOutput(t, repo, "rev-parse", "HEAD")
 				beforeIndex := runGitOutput(t, repo, "diff", "--cached")
 				service := NewGitService()
 				var result OperationResult
-				if staged {
+				switch action {
+				case "Commit":
 					result = service.Commit(repo, "Keep this message")
-				} else {
+				case "CommitFiles":
+					result = service.CommitFiles(repo, "Keep this message", []string{"logic.L5X"})
+				default:
 					result = service.CommitAll(repo, "Keep this message")
 				}
-				if result.Success || result.Error == "" {
-					t.Fatalf("Save bypassed readiness: %+v", result)
-				}
-				if runGitOutput(t, repo, "rev-parse", "HEAD") != beforeHead || runGitOutput(t, repo, "diff", "--cached") != beforeIndex {
-					t.Fatal("blocked Save changed the snapshot or staging")
+				if mode == "detached" {
+					if result.Success || result.Error == "" {
+						t.Fatalf("saved detached work: %+v", result)
+					}
+					if runGitOutput(t, repo, "rev-parse", "HEAD") != beforeHead || runGitOutput(t, repo, "diff", "--cached") != beforeIndex {
+						t.Fatal("blocked Save changed snapshot or index")
+					}
+				} else {
+					if !result.Success {
+						t.Fatalf("unknown default blocked Save: %+v", result)
+					}
+					if runGitOutput(t, repo, "rev-parse", "HEAD") == beforeHead {
+						t.Fatal("Save did not create a snapshot")
+					}
+					if got := strings.TrimSpace(runGitOutput(t, repo, "branch", "--show-current")); got != "main" {
+						t.Fatalf("Save switched branch: %s", got)
+					}
 				}
 				if contents, err := os.ReadFile(file); err != nil || string(contents) != "pending work" {
 					t.Fatal("blocked Save lost unsaved work")
@@ -88,7 +103,7 @@ func TestSaveWithCachedAutomaticDefaultIsOffline(t *testing.T) {
 	runGitCmd(t, repo, "remote", "add", "origin", "https://github.com/factory/project.git")
 	settings := NewRepositorySettingsService()
 	fakeProjectDefault(t, "factory/project", "release/2026")
-	assertProjectDefault(t, settings.RefreshProjectDefaultBranch(repo), "release/2026", ProjectDefaultAutomatic)
+	assertProjectDefault(t, settings.RefreshProjectDefaultBranch(repo), "release/2026", ProjectDefaultSourceGitHub)
 	installFakeGh(t, "#!/bin/sh\nexit 1\n")
 	if err := os.WriteFile(filepath.Join(repo, "logic.L5X"), []byte("offline work"), 0644); err != nil {
 		t.Fatal(err)
@@ -96,7 +111,7 @@ func TestSaveWithCachedAutomaticDefaultIsOffline(t *testing.T) {
 	if result := NewGitService().CommitAll(repo, "Save offline"); !result.Success {
 		t.Fatal(result.Error)
 	}
-	assertProjectDefault(t, settings.GetProjectDefaultBranch(repo), "release/2026", ProjectDefaultAutomatic)
+	assertProjectDefault(t, settings.GetProjectDefaultBranch(repo), "release/2026", ProjectDefaultSourceGitHub)
 }
 
 func TestSaveInitializedUnbornProject(t *testing.T) {
@@ -112,5 +127,68 @@ func TestSaveInitializedUnbornProject(t *testing.T) {
 	}
 	if got := strings.TrimSpace(runGitOutput(t, repo, "log", "--format=%s")); got != "First Save" {
 		t.Fatalf("unexpected first Save: %s", got)
+	}
+}
+
+func TestSaveImportedUnbornWithoutDefault(t *testing.T) {
+	for _, newBranch := range []bool{false, true} {
+		t.Run(map[bool]string{false: "here", true: "new-branch"}[newBranch], func(t *testing.T) {
+			repo := createTestRepo(t)
+			defer cleanupTestRepo(t, repo)
+			runGitCmd(t, repo, "symbolic-ref", "HEAD", "refs/heads/Imported")
+			settings := NewRepositorySettingsService()
+			if got := settings.GetProjectDefaultBranch(repo); got.Identity != ProjectDefaultUnknown {
+				t.Fatalf("inferred default: %+v", got)
+			}
+			for _, name := range []string{"staged.txt", "unstaged.txt"} {
+				if err := os.WriteFile(filepath.Join(repo, name), []byte(name), 0644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			runGitCmd(t, repo, "add", "staged.txt")
+			beforeIndex := runGitOutput(t, repo, "ls-files", "--stage")
+			svc := NewGitService()
+			branch := "Imported"
+			if newBranch {
+				if result := svc.StashAndSwitchBranch(repo, "New/Work", true); !result.Success {
+					t.Fatal(result.Error)
+				}
+				if runGitOutput(t, repo, "ls-files", "--stage") != beforeIndex {
+					t.Fatal("unborn switch changed index")
+				}
+				branch = "New/Work"
+			}
+			if result := svc.CommitAll(repo, "First Save"); !result.Success {
+				t.Fatal(result.Error)
+			}
+			if got := strings.TrimSpace(runGitOutput(t, repo, "branch", "--show-current")); got != branch {
+				t.Fatalf("unexpected branch: %s", got)
+			}
+			for _, name := range []string{"staged.txt", "unstaged.txt"} {
+				if got := runGitOutput(t, repo, "show", "HEAD:"+name); got != name {
+					t.Fatalf("lost file %s: %q", name, got)
+				}
+			}
+			if got := settings.GetProjectDefaultBranch(repo); got.Identity != ProjectDefaultUnknown {
+				t.Fatalf("Save created default preference: %+v", got)
+			}
+		})
+	}
+}
+
+func TestUnbornBranchSaveRejectsInvalidNameWithoutChangingWork(t *testing.T) {
+	repo := createTestRepo(t)
+	defer cleanupTestRepo(t, repo)
+	runGitCmd(t, repo, "symbolic-ref", "HEAD", "refs/heads/Imported")
+	if err := os.WriteFile(filepath.Join(repo, "work.txt"), []byte("keep"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	runGitCmd(t, repo, "add", "work.txt")
+	before := runGitOutput(t, repo, "ls-files", "--stage")
+	if result := NewGitService().StashAndSwitchBranch(repo, "invalid..name", true); result.Success {
+		t.Fatal("created invalid branch")
+	}
+	if runGitOutput(t, repo, "ls-files", "--stage") != before || strings.TrimSpace(runGitOutput(t, repo, "symbolic-ref", "HEAD")) != "refs/heads/Imported" {
+		t.Fatal("failed branch creation changed work")
 	}
 }

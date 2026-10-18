@@ -18,6 +18,7 @@ const {
   GetRemotes,
   GetSettings,
   StartMergeWithOptions,
+  CheckBranchConflicts,
   CompleteMerge,
   GetAppSettings,
   SaveAppSettings,
@@ -48,6 +49,7 @@ const {
   GetRemotes: vi.fn(),
   GetSettings: vi.fn(),
   StartMergeWithOptions: vi.fn(),
+  CheckBranchConflicts: vi.fn(),
   CompleteMerge: vi.fn(),
   GetAppSettings: vi.fn(),
   SaveAppSettings: vi.fn(),
@@ -92,8 +94,8 @@ const {
 }));
 
 vi.mock('../../../../bindings/iofabrik/services/repositorysettingsservice', () => ({
-  GetProjectDefaultBranch: vi.fn().mockResolvedValue({ effectiveBranch: '', mode: 'automatic', availability: 'needs-selection', choices: [] }),
-  RefreshProjectDefaultBranch: vi.fn().mockResolvedValue({ effectiveBranch: '', mode: 'automatic', availability: 'needs-selection', choices: [] }),
+  GetProjectDefaultBranch: vi.fn().mockResolvedValue({ effectiveBranch: '', identity: 'unknown', choices: [] }),
+  RefreshProjectDefaultBranch: vi.fn().mockResolvedValue({ effectiveBranch: '', identity: 'unknown', choices: [] }),
   SetProjectDefaultBranch: vi.fn(),
   ClearProjectDefaultFallback: vi.fn(),
 }));
@@ -106,13 +108,13 @@ vi.mock('../services/repo-queries', () => ({
   DiffWorkingRaw: vi.fn(),
   DiffCommitFileRaw: vi.fn(),
   Branches,
-  CheckBranchConflicts: vi.fn(),
-  ListMergeReviewFiles: vi.fn(),
+  CheckBranchConflicts,
+  ListMergeReviewFiles: vi.fn().mockResolvedValue([]),
   DiffMergeReviewFileRaw: vi.fn(),
   GetParentBranch: vi.fn(),
   GetMergeState,
   GetConflictedFiles,
-  GetConflictSidesInfo: vi.fn(),
+  GetConflictSidesInfo: vi.fn().mockResolvedValue({ success: false }),
   GetBisectState: vi.fn(),
   GetGitVersion,
   IsGHInstalled,
@@ -298,6 +300,27 @@ describe('RepoContext merge completion guards', () => {
     WatchDirectory.mockResolvedValue({ success: true });
     StopWatching.mockResolvedValue({ success: true });
     CheckoutBranch.mockResolvedValue({ success: true });
+  });
+
+  it('ignores a dismissed analysis that finishes after a new destination is reviewed', async () => {
+    let api: ReturnType<typeof useRepo> | null = null;
+    renderHarness((value) => { api = value; });
+    await act(async () => { await api!.openRepo('/tmp/repo'); });
+
+    const oldResult = { success: true, targetBranch: 'old', sourceBranch: 'work', hasConflicts: false, conflictedFiles: [] };
+    let finishOld!: (value: typeof oldResult) => void;
+    CheckBranchConflicts.mockReturnValueOnce(new Promise<typeof oldResult>((resolve) => { finishOld = resolve; }));
+    let pending!: Promise<unknown>;
+    act(() => { pending = api!.checkConflictsOnly('old', 'work'); });
+    act(() => { api!.clearConflicts(); });
+
+    CheckBranchConflicts.mockResolvedValueOnce({ ...oldResult, targetBranch: 'selected' });
+    await act(async () => { await api!.checkConflictsOnly('selected', 'work'); });
+    expect(api!.conflictCheckResult?.targetBranch).toBe('selected');
+
+    await act(async () => { finishOld(oldResult); await pending; });
+    expect(api!.conflictCheckResult?.targetBranch).toBe('selected');
+    expect(api!.isCheckingConflicts).toBe(false);
   });
 
   it('blocks completion when the live repository state still reports conflicts', async () => {

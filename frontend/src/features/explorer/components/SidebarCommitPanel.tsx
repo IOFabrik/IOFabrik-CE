@@ -51,17 +51,20 @@ function SidebarCommitPanel({
   isFirstSave = false,
 }: SidebarCommitPanelProps): JSX.Element {
   const { openExplorerTab, openExplorerMergeModal } = useLayout();
-  const { ghAuthStatus, projectDefaultBranch, ensureProjectDefaultBranch } = useRepo();
-  const effectiveDefaultBranch = projectDefaultBranch?.availability === 'ready' ? projectDefaultBranch.effectiveBranch : '';
+  const { ghAuthStatus, projectDefaultBranch, refreshProjectDefaultBranch } = useRepo();
+  const effectiveDefaultBranch = projectDefaultBranch?.identity === 'known' ? projectDefaultBranch.effectiveBranch : '';
   const [isPreparingSave, setIsPreparingSave] = useState(false);
   const preparingSave = useRef(false);
-  const activeProject = useRef(repoPath);
-  activeProject.current = repoPath;
+  const activeSaveContext = useRef({ repoPath, currentBranch });
+  if (activeSaveContext.current.repoPath !== repoPath || activeSaveContext.current.currentBranch !== currentBranch) {
+    activeSaveContext.current = { repoPath, currentBranch };
+  }
   const {
     enabled: updateWorkflowEnabled,
     isBusy: isUpdateBusy,
     isSaveBlocked,
     startUpdate,
+    updateDisabledReason,
     refresh: refreshUpdate,
   } = useIntegrationSession();
   const [message, setMessage] = useState('');
@@ -69,6 +72,8 @@ function SidebarCommitPanel({
   const [showRewindModal, setShowRewindModal] = useState(false);
   const [showMainBranchChoiceModal, setShowMainBranchChoiceModal] = useState(false);
   const [choiceDefaultBranch, setChoiceDefaultBranch] = useState('');
+  const [choiceCurrentBranch, setChoiceCurrentBranch] = useState('');
+  const [choiceProject, setChoiceProject] = useState(repoPath);
   const [mainBranchChoice, setMainBranchChoice] = useState<MainBranchSaveChoice>('branch-and-save');
   const [rememberChoiceForSession, setRememberChoiceForSession] = useState(false);
   const [isDiscardingFile, setIsDiscardingFile] = useState(false);
@@ -91,10 +96,10 @@ function SidebarCommitPanel({
     if (repoPath && projectDefaultBranch && rememberedSaveChoices.get(repoPath)?.branch !== effectiveDefaultBranch) {
       rememberedSaveChoices.delete(repoPath);
     }
-    if (showMainBranchChoiceModal && (choiceDefaultBranch !== effectiveDefaultBranch || currentBranch !== effectiveDefaultBranch)) {
+    if (showMainBranchChoiceModal && (choiceProject !== repoPath || currentBranch !== choiceCurrentBranch)) {
       setShowMainBranchChoiceModal(false);
     }
-  }, [repoPath, projectDefaultBranch, effectiveDefaultBranch, currentBranch, choiceDefaultBranch, showMainBranchChoiceModal]);
+  }, [repoPath, projectDefaultBranch, effectiveDefaultBranch, currentBranch, choiceCurrentBranch, choiceProject, showMainBranchChoiceModal]);
 
   const {
     modalOpen: showAutoTrackModal,
@@ -167,19 +172,21 @@ function SidebarCommitPanel({
     if (!message.trim() || savePaths.length === 0 || preparingSave.current) return;
     preparingSave.current = true;
     setIsPreparingSave(true);
+    const saveContext = activeSaveContext.current;
     try {
-      const selectedDefault = await ensureProjectDefaultBranch();
-      if (!selectedDefault || activeProject.current !== repoPath) return;
+      const identity = await refreshProjectDefaultBranch();
+      if (activeSaveContext.current !== saveContext) return;
+      const selectedDefault = identity?.identity === 'known' ? identity.effectiveBranch : '';
 
       const isMainBranch = currentBranch === selectedDefault;
 
-      if (!isMainBranch || isFirstSave) {
-        const shouldCheckForConflicts = checkForConflicts;
+      if (!currentBranch || currentBranch === 'HEAD' || (selectedDefault && (!isMainBranch || isFirstSave))) {
+        const shouldCheckForConflicts = checkForConflicts && !updateDisabledReason;
         setCheckForConflicts(false);
         await runBeforeSave(
-          (additionalPaths) => executeSaveChoice('save-on-main', additionalPaths),
+          (additionalPaths) => activeSaveContext.current === saveContext ? executeSaveChoice('save-on-main', additionalPaths) : Promise.resolve(false),
           () => {
-            if (isMainBranch) setMessage('');
+            if (isMainBranch || !selectedDefault) setMessage('');
             else handleSuccessfulFeatureSave(shouldCheckForConflicts);
           },
         );
@@ -187,10 +194,10 @@ function SidebarCommitPanel({
       }
 
       const remembered = repoPath ? rememberedSaveChoices.get(repoPath) : undefined;
-      if (remembered?.branch === selectedDefault) {
+      if (selectedDefault && remembered?.branch === selectedDefault) {
         const rememberedChoice = remembered.choice;
         await runBeforeSave(
-          (additionalPaths) => executeSaveChoice(rememberedChoice, additionalPaths),
+          (additionalPaths) => activeSaveContext.current === saveContext ? executeSaveChoice(rememberedChoice, additionalPaths) : Promise.resolve(false),
           () => setMessage(''),
         );
         return;
@@ -198,25 +205,30 @@ function SidebarCommitPanel({
 
       setMainBranchChoice('branch-and-save');
       setChoiceDefaultBranch(selectedDefault);
+      setChoiceCurrentBranch(currentBranch);
+      setChoiceProject(repoPath);
       setRememberChoiceForSession(false);
       setShowMainBranchChoiceModal(true);
     } finally {
       preparingSave.current = false;
       setIsPreparingSave(false);
     }
-  }, [checkForConflicts, currentBranch, ensureProjectDefaultBranch, executeSaveChoice, handleSuccessfulFeatureSave, isFirstSave, message, onCommit, repoPath, runBeforeSave, savePaths]);
+  }, [checkForConflicts, updateDisabledReason, currentBranch, refreshProjectDefaultBranch, executeSaveChoice, handleSuccessfulFeatureSave, isFirstSave, message, repoPath, runBeforeSave, savePaths]);
 
   const handleConfirmMainBranchSaveChoice = useCallback(async (): Promise<void> => {
     if (preparingSave.current) return;
     preparingSave.current = true;
     setIsPreparingSave(true);
+    const saveContext = activeSaveContext.current;
     try {
-      const selectedDefault = await ensureProjectDefaultBranch();
-      if (!selectedDefault || selectedDefault !== choiceDefaultBranch || activeProject.current !== repoPath) return;
+      if (choiceProject !== repoPath || choiceCurrentBranch !== currentBranch) return;
+      const identity = await refreshProjectDefaultBranch();
+      if (activeSaveContext.current !== saveContext) return;
+      const selectedDefault = identity?.identity === 'known' ? identity.effectiveBranch : '';
       await runBeforeSave(
-        (additionalPaths) => executeSaveChoice(mainBranchChoice, additionalPaths),
+        (additionalPaths) => activeSaveContext.current === saveContext ? executeSaveChoice(mainBranchChoice, additionalPaths) : Promise.resolve(false),
         () => {
-          if (rememberChoiceForSession && repoPath) {
+          if (choiceDefaultBranch && selectedDefault === choiceDefaultBranch && rememberChoiceForSession && repoPath) {
             rememberedSaveChoices.set(repoPath, { branch: selectedDefault, choice: mainBranchChoice });
           }
           setMessage('');
@@ -227,7 +239,7 @@ function SidebarCommitPanel({
       preparingSave.current = false;
       setIsPreparingSave(false);
     }
-  }, [choiceDefaultBranch, ensureProjectDefaultBranch, executeSaveChoice, mainBranchChoice, rememberChoiceForSession, repoPath, runBeforeSave]);
+  }, [choiceDefaultBranch, choiceProject, choiceCurrentBranch, currentBranch, refreshProjectDefaultBranch, executeSaveChoice, mainBranchChoice, rememberChoiceForSession, repoPath, runBeforeSave]);
 
   const handleRewindConfirm = useCallback(async (): Promise<void> => {
     const success = await onRewind();
@@ -273,7 +285,6 @@ function SidebarCommitPanel({
     openExplorerTab(tab);
   }, [repoPath, openExplorerTab]);
 
-  const isFeatureBranch = Boolean(currentBranch && effectiveDefaultBranch && currentBranch !== effectiveDefaultBranch);
   const saveControlsDisabled = isPreparingSave || isCommitting || operationInProgress || isUpdateBusy || isSaveBlocked;
 
   return (
@@ -307,13 +318,13 @@ function SidebarCommitPanel({
             Save Changes
           </Button>
         </div>
-        {updateWorkflowEnabled && isFeatureBranch && (
-          <label className="flex items-center gap-2 text-xs text-theme-secondary">
+        {updateWorkflowEnabled && (!effectiveDefaultBranch || currentBranch !== effectiveDefaultBranch) && (
+          <label title={updateDisabledReason} className="flex items-center gap-2 text-xs text-theme-secondary">
             <input
               type="checkbox"
-              checked={checkForConflicts}
+              checked={checkForConflicts && !updateDisabledReason}
               onChange={(event) => setCheckForConflicts(event.target.checked)}
-              disabled={saveControlsDisabled || showAutoTrackModal || isApplyingAutoTrack}
+              disabled={saveControlsDisabled || showAutoTrackModal || isApplyingAutoTrack || Boolean(updateDisabledReason)}
               className="h-4 w-4 rounded border-theme-default"
             />
             <span>Check for conflicts</span>
@@ -344,11 +355,12 @@ function SidebarCommitPanel({
       <MainBranchSaveChoiceModal
         open={showMainBranchChoiceModal}
         onOpenChange={(open) => {
-          if (!open) {
+          if (!open && !preparingSave.current) {
             setShowMainBranchChoiceModal(false);
           }
         }}
-        currentBranch={currentBranch}
+        currentBranch={choiceCurrentBranch}
+        defaultKnown={Boolean(choiceDefaultBranch)}
         mainBranchChoice={mainBranchChoice}
         onChoiceChange={setMainBranchChoice}
         defaultBranchName={defaultBranchName}

@@ -198,7 +198,7 @@ export function trackCommitCreated(properties: {
   filesChanged: number;
   branchName: string;
   messageLength: number;
-  isProtectedBranch: boolean;
+  isProtectedBranch: boolean | null;
   durationMs?: number;
   errorType?: string;
 }): void {
@@ -216,7 +216,7 @@ export function trackCommitCreated(properties: {
 export function trackCommitBranchAndSave(properties: {
   newBranchName: string;
   filesChanged: number;
-  wasOnProtectedBranch: boolean;
+  wasOnProtectedBranch: boolean | null;
 }): void {
   trackEvent('commit_branch_and_save', {
     new_branch_name: properties.newBranchName,

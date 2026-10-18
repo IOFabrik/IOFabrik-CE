@@ -45,7 +45,7 @@ func (g *GitService) CommitFiles(repoPath, message string, paths []string) Opera
 	if strings.TrimSpace(message) == "" || len(paths) == 0 {
 		return failedOp("Select at least one changed file and describe your changes before saving.")
 	}
-	if ready := g.requireSaveReady(repoPath); !ready.Success {
+	if ready := g.requireSaveBranch(repoPath); !ready.Success {
 		return ready
 	}
 	state := g.GetMergeState(repoPath)

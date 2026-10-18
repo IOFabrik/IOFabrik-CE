@@ -2,8 +2,8 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createContext, useContext, useRef } from 'react';
 import {
-  ProjectDefaultBranchAvailability, ProjectDefaultBranchMode, ProjectDefaultBranchResult,
-  ProjectDefaultBranchIdentity, ProjectDefaultBranchSource, ProjectDefaultFallbackStatus,
+  ProjectDefaultBranchIdentity, ProjectDefaultBranchResult,
+  ProjectDefaultBranchSource, ProjectDefaultFallbackStatus,
 } from '../../../../bindings/iofabrik/services/models';
 import { useProjectDefaultBranch } from '../../../domain/repo/hooks/useProjectDefaultBranch';
 import ProjectDefaultBranchCard from './ProjectDefaultBranchCard';
@@ -26,8 +26,6 @@ function result(branch = 'release/2026', manual = true): ProjectDefaultBranchRes
     fallbackBranch: manual ? branch : '',
     fallbackStatus: manual && branch ? ProjectDefaultFallbackStatus.ProjectDefaultFallbackAvailable : ProjectDefaultFallbackStatus.ProjectDefaultFallbackNone,
     hasLocalRef: !!branch,
-    availability: branch ? ProjectDefaultBranchAvailability.ProjectDefaultReady : ProjectDefaultBranchAvailability.ProjectDefaultNeedsSelection,
-    mode: manual ? ProjectDefaultBranchMode.ProjectDefaultManual : ProjectDefaultBranchMode.ProjectDefaultAutomatic,
     originIdentity: 'github:factory/project', originRepository: 'factory/project', lookupStatus: 'cached',
     choices: ['Release/2026', 'main', 'release/2026', 'trunk'],
   });
@@ -47,7 +45,7 @@ async function load(discover = false) {
 async function choose(branch = 'trunk') {
   fireEvent.click(screen.getByRole('button', { name: 'Choose fallback' }));
   await screen.findByRole('dialog');
-  fireEvent.click(screen.getByRole('button', { name: 'release/2026' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'release/2026' }));
   fireEvent.click(screen.getByRole('button', { name: branch }));
 }
 
@@ -89,15 +87,14 @@ describe('Project default branch Settings and chooser', () => {
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
   });
 
-  it('cancels without changing the preference or resuming an action', async () => {
+  it('cancels the Settings selection without changing the preference', async () => {
     render(<Harness />);
     await load();
     bindings.GetProjectDefaultBranch.mockResolvedValue(result(''));
-    let requested!: Promise<string | null>;
-    await act(async () => { requested = api.ensureProjectDefaultBranch(); });
+
+    await act(async () => { await api.chooseProjectDefaultBranch(); });
     await screen.findByRole('dialog');
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-    expect(await requested).toBeNull();
     expect(bindings.SetProjectDefaultBranch).not.toHaveBeenCalled();
   });
 
@@ -145,29 +142,13 @@ describe('Project default branch Settings and chooser', () => {
     expect(screen.queryByRole('button', { name: 'Choose fallback' })).not.toBeInTheDocument();
   });
 
-  it('resolves the waiting action once after successful confirmed selection', async () => {
-    render(<Harness />);
-    bindings.GetProjectDefaultBranch.mockResolvedValue(result(''));
-    let requested!: Promise<string | null>;
-    const resumed = vi.fn();
-    await act(async () => { requested = api.ensureProjectDefaultBranch(); void requested.then(resumed); });
-    await screen.findByRole('dialog');
-    fireEvent.click(screen.getByRole('button', { name: 'Choose a branch' }));
-    fireEvent.click(screen.getByRole('button', { name: 'trunk' }));
-    bindings.GetProjectDefaultBranch.mockResolvedValue(result('trunk', true));
-    fireEvent.click(screen.getByRole('button', { name: 'Use as fallback' }));
-    await waitFor(() => expect(resumed).toHaveBeenCalledExactlyOnceWith('trunk'));
-    expect(await requested).toBe('trunk');
-  });
-
   it('cancels an old project’s chooser and ignores an old project’s lookup response', async () => {
     const view = render(<Harness />);
     await load();
-    let requested!: Promise<string | null>;
-    await act(async () => { requested = api.chooseProjectDefaultBranch(); });
+
+    await act(async () => { await api.chooseProjectDefaultBranch(); });
     await screen.findByRole('dialog');
     view.rerender(<Harness path="/project-b" />);
-    expect(await requested).toBeNull();
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(bindings.SetProjectDefaultBranch).not.toHaveBeenCalled();
     let finish!: (value: ProjectDefaultBranchResult) => void;
@@ -179,22 +160,6 @@ describe('Project default branch Settings and chooser', () => {
     expect(screen.queryByText('trunk', { selector: 'strong' })).not.toBeInTheDocument();
   });
 
-  it('selects a default for a new project without replacing the open project’s displayed default', async () => {
-    render(<Harness />);
-    await load();
-    bindings.GetProjectDefaultBranch.mockImplementation(async (path: string) => result(path === '/new-project' ? '' : 'release/2026'));
-    let requested!: Promise<string | null>;
-    await act(async () => { requested = api.ensureProjectDefaultBranch('/new-project'); });
-    await screen.findByRole('dialog');
-    fireEvent.click(screen.getByRole('button', { name: 'Choose a branch' }));
-    fireEvent.click(screen.getByRole('button', { name: 'trunk' }));
-    expect(bindings.SetProjectDefaultBranch).not.toHaveBeenCalled();
-    bindings.GetProjectDefaultBranch.mockImplementation(async (path: string) => result(path === '/new-project' ? 'trunk' : 'release/2026'));
-    fireEvent.click(screen.getByRole('button', { name: 'Use as fallback' }));
-    await waitFor(() => expect(bindings.SetProjectDefaultBranch).toHaveBeenCalledWith('/new-project', 'trunk', 'github:factory/project'));
-    expect(await requested).toBe('trunk');
-    expect(api.projectDefaultBranch?.effectiveBranch).toBe('release/2026');
-  });
   it('ignores a save response after switching projects', async () => {
     const view = render(<Harness />);
     await load();

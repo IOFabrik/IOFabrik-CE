@@ -375,7 +375,7 @@ export function RepoProvider({ children }: RepoProviderProps) {
   const repoOpenTimeRef = useRef<number>(0);
   const repoRefreshSession = useRef<{ path: string | null }>({ path: null });
   const projectDefaultState = useProjectDefaultBranch(repoPath, repoRefreshSession);
-  const { clearProjectDefaultBranch, refreshProjectDefaultBranch, ensureProjectDefaultBranch } = projectDefaultState;
+  const { clearProjectDefaultBranch, refreshProjectDefaultBranch } = projectDefaultState;
   const savePendingRef = useRef(false);
   const syncStartTimeRef = useRef<number | null>(null);
   const startupAutoPullDueRef = useRef(false);
@@ -738,7 +738,10 @@ export function RepoProvider({ children }: RepoProviderProps) {
   // ===== Repo Operations =====
 
   // Clear repository-specific conflict state.
+  const mergeCheckRequest = useRef(0);
   const clearConflicts = useCallback(() => {
+    mergeCheckRequest.current += 1;
+    setIsCheckingConflicts(false);
     setConflictedFiles([]);
     setSelectedConflictFile(null);
     setConflictCheckResult(null);
@@ -1078,7 +1081,7 @@ export function RepoProvider({ children }: RepoProviderProps) {
 
   // ===== Commit & Sync Operations =====
 
-  // Save on the active branch after locally validating the project default.
+  // Save on the active branch; default identity only supplies analytics classification.
   const commitChanges = useCallback(async (message: string, _force = false, paths?: string[]): Promise<boolean> => {
     if (paths?.length === 0) return false;
     if (previewRunningRef.current) return false;
@@ -1096,8 +1099,10 @@ export function RepoProvider({ children }: RepoProviderProps) {
     savePendingRef.current = true;
     try {
       const session = repoRefreshSession.current;
-      const effectiveDefault = await ensureProjectDefaultBranch();
-      if (!effectiveDefault || session !== repoRefreshSession.current) return false;
+      if (session.path !== repoPath) return false;
+      const identity = await refreshProjectDefaultBranch();
+      const effectiveDefault = identity?.identity === 'known' ? identity.effectiveBranch : '';
+      if (session !== repoRefreshSession.current) return false;
       const hasIdentity = await promptForGitIdentityIfMissing(repoPath, 'save');
       if (!hasIdentity || session !== repoRefreshSession.current) {
         return false;
@@ -1107,7 +1112,9 @@ export function RepoProvider({ children }: RepoProviderProps) {
         if (session !== repoRefreshSession.current) return false;
         const info = await DetectRepo(repoPath);
         if (session !== repoRefreshSession.current) return false;
-        const currentBranch = info.branch || 'unknown';
+        const currentBranch = info.branch || '';
+        const isProtectedBranch = effectiveDefault && currentBranch && currentBranch !== 'HEAD' && !info.hasError
+          ? currentBranch === effectiveDefault : null;
 
         setIsCommitting(true);
         const startTime = Date.now();
@@ -1123,7 +1130,7 @@ export function RepoProvider({ children }: RepoProviderProps) {
               filesChanged,
               branchName: currentBranch,
               messageLength: message.length,
-              isProtectedBranch: currentBranch === effectiveDefault,
+              isProtectedBranch,
               durationMs: Date.now() - startTime,
               errorType: 'git_error',
             });
@@ -1136,7 +1143,7 @@ export function RepoProvider({ children }: RepoProviderProps) {
             filesChanged,
             branchName: currentBranch,
             messageLength: message.length,
-            isProtectedBranch: currentBranch === effectiveDefault,
+            isProtectedBranch,
             durationMs: Date.now() - startTime,
           });
 
@@ -1152,7 +1159,7 @@ export function RepoProvider({ children }: RepoProviderProps) {
             filesChanged,
             branchName: currentBranch,
             messageLength: message.length,
-            isProtectedBranch: currentBranch === effectiveDefault,
+            isProtectedBranch,
             durationMs: Date.now() - startTime,
             errorType: 'exception',
           });
@@ -1166,7 +1173,7 @@ export function RepoProvider({ children }: RepoProviderProps) {
     } finally {
       savePendingRef.current = false;
     }
-  }, [repoPath, repoStatus, ensureProjectDefaultBranch, showMessage, refreshAll, closeAllExplorerPreviews, withOperationLock, promptForGitIdentityIfMissing]);
+  }, [repoPath, repoStatus, refreshProjectDefaultBranch, showMessage, refreshAll, closeAllExplorerPreviews, withOperationLock, promptForGitIdentityIfMissing]);
 
   // Generate unique operation ID
 
@@ -1568,8 +1575,10 @@ const generateOperationId = useCallback((): string => {
     savePendingRef.current = true;
     try {
       const session = repoRefreshSession.current;
-      const effectiveDefault = await ensureProjectDefaultBranch();
-      if (!effectiveDefault || session !== repoRefreshSession.current) return false;
+      if (session.path !== repoPath) return false;
+      const identity = await refreshProjectDefaultBranch();
+      const effectiveDefault = identity?.identity === 'known' ? identity.effectiveBranch : '';
+      if (session !== repoRefreshSession.current) return false;
       const hasIdentity = await promptForGitIdentityIfMissing(repoPath, 'branch-save');
       if (!hasIdentity || session !== repoRefreshSession.current) {
         return false;
@@ -1583,14 +1592,14 @@ const generateOperationId = useCallback((): string => {
           showMessage('error', 'The project could not be checked. Refresh the project and try again.');
           return false;
         }
-        if (status.hasUpstream === false && status.totalLocalCommits === 0) {
-          showMessage('error', 'Save the first snapshot on the current branch before branching and saving.');
-          return false;
-        }
         const info = await DetectRepo(repoPath);
         if (session !== repoRefreshSession.current) return false;
-        const fromBranch = info.branch || 'unknown';
-        const wasOnProtectedBranch = fromBranch === effectiveDefault;
+        const fromBranch = info.branch || '';
+        if (info.hasError || !fromBranch || fromBranch === 'HEAD') {
+          showMessage('error', 'Switch to a branch before branching and saving.');
+          return false;
+        }
+        const wasOnProtectedBranch = effectiveDefault ? fromBranch === effectiveDefault : null;
         const filesChanged = paths?.length ?? repoStatus?.changedFiles?.length ?? 0;
 
         try {
@@ -1634,7 +1643,7 @@ const generateOperationId = useCallback((): string => {
     } finally {
       savePendingRef.current = false;
     }
-  }, [repoPath, repoStatus, ensureProjectDefaultBranch, showMessage, clearSelection, refreshAll, refreshBranches, closeAllExplorerPreviews, withOperationLock, promptForGitIdentityIfMissing]);
+  }, [repoPath, repoStatus, refreshProjectDefaultBranch, showMessage, clearSelection, refreshAll, refreshBranches, closeAllExplorerPreviews, withOperationLock, promptForGitIdentityIfMissing]);
 
 
 // ===== Recovery Operations =====
@@ -1780,7 +1789,7 @@ const generateOperationId = useCallback((): string => {
       return [];
     }
 
-    const target = targetBranch || conflictCheckResult?.targetBranch || conflictCheckResult?.parentBranch || detectedParentBranch?.name;
+    const target = targetBranch || conflictCheckResult?.targetBranch || conflictCheckResult?.parentBranch;
     const source = sourceBranch || conflictCheckResult?.sourceBranch || repoInfo?.branch;
 
     if (!target || !source) {
@@ -1789,20 +1798,22 @@ const generateOperationId = useCallback((): string => {
     }
 
     setIsLoadingMergeReviewFiles(true);
+    const request = mergeCheckRequest.current;
     try {
       const files = await ListMergeReviewFiles(repoPath, target, source);
+      if (request !== mergeCheckRequest.current) return [];
       const normalized = (files || []) as MergeReviewFile[];
       setMergeReviewFiles(normalized);
       return normalized;
     } catch (err) {
       const error = err as Error;
       console.error('Failed to load merge review files:', error.message || err);
-      setMergeReviewFiles([]);
+      if (request === mergeCheckRequest.current) setMergeReviewFiles([]);
       return [];
     } finally {
-      setIsLoadingMergeReviewFiles(false);
+      if (request === mergeCheckRequest.current) setIsLoadingMergeReviewFiles(false);
     }
-  }, [repoPath, conflictCheckResult, detectedParentBranch, repoInfo?.branch]);
+  }, [repoPath, conflictCheckResult, repoInfo?.branch]);
 
   const loadMergeReviewFileDiff = useCallback(async (
     filePath: string,
@@ -1813,7 +1824,7 @@ const generateOperationId = useCallback((): string => {
       return null;
     }
 
-    const target = targetBranch || conflictCheckResult?.targetBranch || conflictCheckResult?.parentBranch || detectedParentBranch?.name;
+    const target = targetBranch || conflictCheckResult?.targetBranch || conflictCheckResult?.parentBranch;
     const source = sourceBranch || conflictCheckResult?.sourceBranch || repoInfo?.branch;
 
     if (!target || !source) {
@@ -1833,7 +1844,7 @@ const generateOperationId = useCallback((): string => {
       console.error('Failed to load merge review diff:', error.message || err);
       return null;
     }
-  }, [repoPath, conflictCheckResult, detectedParentBranch, repoInfo?.branch]);
+  }, [repoPath, conflictCheckResult, repoInfo?.branch]);
 
   // Check for merge conflicts (DRY-RUN ONLY)
   const checkConflictsOnly = useCallback(async (
@@ -1848,6 +1859,7 @@ const generateOperationId = useCallback((): string => {
       return null;
     }
     
+    const request = ++mergeCheckRequest.current;
     setIsCheckingConflicts(true);
     setConflictedFiles([]);
     setSelectedConflictFile(null);
@@ -1857,18 +1869,15 @@ const generateOperationId = useCallback((): string => {
     
     try {
       const result = await CheckBranchConflicts(repoPath, targetBranch, sourceBranch);
+      if (request !== mergeCheckRequest.current) return null;
       
       const resultWithSquash = { ...result, isSquashMerge: squash, liveMergePhase: 'dry-run' } as BranchConflictCheckResult;
       setConflictCheckResult(resultWithSquash);
       
       if (result.targetBranch || result.parentBranch) {
-        setDetectedParentBranch({
-          name: result.targetBranch || result.parentBranch,
-          source: 'auto-detected',
-        });
-        
         try {
           const sidesInfo = await GetConflictSidesInfo(repoPath, result.targetBranch || result.parentBranch);
+          if (request !== mergeCheckRequest.current) return null;
           if (sidesInfo.success) {
             setConflictSidesInfo(sidesInfo as ConflictSidesInfo);
           }
@@ -1876,14 +1885,15 @@ const generateOperationId = useCallback((): string => {
           console.error('Failed to get conflict sides info:', sidesErr);
         }
       }
+      if (request !== mergeCheckRequest.current) return null;
       
       if (!result.success) {
         showMessage('error', result.error || 'Failed to check conflicts');
-        setIsCheckingConflicts(false);
         return resultWithSquash;
       }
 
       await loadMergeReviewFiles(result.targetBranch || result.parentBranch, result.sourceBranch || repoInfo?.branch || '');
+      if (request !== mergeCheckRequest.current) return null;
       
       const target = result.targetBranch || result.parentBranch;
       const source = result.sourceBranch || repoInfo?.branch;
@@ -1900,13 +1910,14 @@ const generateOperationId = useCallback((): string => {
         showMessage('info', `Found ${result.conflictedFiles?.length || 0} potential conflict(s) when merging ${source} → ${target}`);
       }
       
-      setIsCheckingConflicts(false);
       return resultWithSquash;
     } catch (err) {
+      if (request !== mergeCheckRequest.current) return null;
       const error = err as Error;
       showMessage('error', `Failed to check conflicts: ${error.message || err}`);
-      setIsCheckingConflicts(false);
       return null;
+    } finally {
+      if (request === mergeCheckRequest.current) setIsCheckingConflicts(false);
     }
   }, [repoPath, showMessage, isSquashMerge, repoInfo?.branch, loadMergeReviewFiles]);
 
@@ -1927,7 +1938,7 @@ const generateOperationId = useCallback((): string => {
       return null;
     }
     
-    const target = targetBranch || conflictCheckResult?.targetBranch || conflictCheckResult?.parentBranch || detectedParentBranch?.name;
+    const target = targetBranch || conflictCheckResult?.targetBranch || conflictCheckResult?.parentBranch;
     const source = sourceBranch || conflictCheckResult?.sourceBranch || repoInfo?.branch;
     const mergeType = squash ? 'Squash merge' : 'Merge';
     
@@ -2018,7 +2029,7 @@ const generateOperationId = useCallback((): string => {
       setIsCheckingConflicts(false);
       return null;
     }
-  }, [repoPath, showMessage, isSquashMerge, conflictCheckResult, detectedParentBranch, repoInfo?.branch, refreshAll, reconcileLiveMergeState]);
+  }, [repoPath, showMessage, isSquashMerge, conflictCheckResult, repoInfo?.branch, refreshAll, reconcileLiveMergeState]);
 
   // Legacy function for backward compatibility
   const checkBranchConflicts = useCallback(async (
@@ -2050,6 +2061,7 @@ const generateOperationId = useCallback((): string => {
         });
         return result as ParentBranchResult;
       }
+      setDetectedParentBranch(null);
       return null;
     } catch (err) {
       console.error('Failed to detect parent branch:', err);
@@ -2105,7 +2117,7 @@ const generateOperationId = useCallback((): string => {
       trackConflictResolved({ resolutionStrategy: 'manual' });
 
       const reconciledMerge = await reconcileLiveMergeState(
-        conflictCheckResult?.targetBranch || conflictCheckResult?.parentBranch || detectedParentBranch?.name || '',
+        conflictCheckResult?.targetBranch || conflictCheckResult?.parentBranch || '',
         conflictCheckResult?.sourceBranch || repoInfo?.branch || '',
         {
           squash: conflictCheckResult?.isSquashMerge ?? isSquashMerge,
@@ -2130,7 +2142,7 @@ const generateOperationId = useCallback((): string => {
     } finally {
       setIsResolvingConflict(false);
     }
-  }, [repoPath, showMessage, reconcileLiveMergeState, conflictCheckResult, detectedParentBranch, repoInfo?.branch, isSquashMerge]);
+  }, [repoPath, showMessage, reconcileLiveMergeState, conflictCheckResult, repoInfo?.branch, isSquashMerge]);
 
   // Apply resolution for a single file
   const resolveConflict = useCallback(async (filePath: string, strategy: ResolutionStrategy): Promise<boolean> => {
@@ -2168,7 +2180,7 @@ const generateOperationId = useCallback((): string => {
       setFileResolutions(prev => ({ ...prev, [filePath]: strategy }));
 
       const reconciledMerge = await reconcileLiveMergeState(
-        conflictCheckResult?.targetBranch || conflictCheckResult?.parentBranch || detectedParentBranch?.name || '',
+        conflictCheckResult?.targetBranch || conflictCheckResult?.parentBranch || '',
         conflictCheckResult?.sourceBranch || repoInfo?.branch || '',
         {
           squash: conflictCheckResult?.isSquashMerge ?? isSquashMerge,
@@ -2193,7 +2205,7 @@ const generateOperationId = useCallback((): string => {
       setIsResolvingConflict(false);
       return false;
     }
-  }, [repoPath, showMessage, reconcileLiveMergeState, conflictCheckResult, detectedParentBranch, repoInfo?.branch, isSquashMerge]);
+  }, [repoPath, showMessage, reconcileLiveMergeState, conflictCheckResult, repoInfo?.branch, isSquashMerge]);
 
   // Apply all pending resolutions
   const applyAllResolutions = useCallback(async (): Promise<boolean> => {
@@ -2289,10 +2301,9 @@ const generateOperationId = useCallback((): string => {
       return false;
     }
 
-    const parentBranchName = detectedParentBranch?.name;
     const totalConflicts = conflictedFiles.length;
     const strategiesUsed = Object.values(fileResolutions).filter(Boolean) as string[];
-    const liveTargetBranch = conflictCheckResult?.targetBranch || conflictCheckResult?.parentBranch || detectedParentBranch?.name || '';
+    const liveTargetBranch = conflictCheckResult?.targetBranch || conflictCheckResult?.parentBranch || '';
     const liveSourceBranch = conflictCheckResult?.sourceBranch || repoInfo?.branch || '';
 
     try {
@@ -2337,19 +2348,6 @@ const generateOperationId = useCallback((): string => {
       await refreshAll();
       await refreshBranches();
 
-      if (parentBranchName) {
-        try {
-          const checkoutResult = await CheckoutBranch(repoPath, parentBranchName);
-          if (checkoutResult.success) {
-            showMessage('success', `Switched to ${parentBranchName}`);
-            await refreshAll();
-            await refreshBranches();
-          }
-        } catch (checkoutErr) {
-          console.error('[completeMerge] Error switching to parent branch:', checkoutErr);
-        }
-      }
-
       return true;
     } catch (err) {
       const error = err as Error;
@@ -2365,7 +2363,6 @@ const generateOperationId = useCallback((): string => {
     clearSelection,
     refreshAll,
     refreshBranches,
-    detectedParentBranch,
     conflictCheckResult,
     repoInfo?.branch,
     reconcileLiveMergeState,
@@ -3309,10 +3306,6 @@ const generateOperationId = useCallback((): string => {
         // ── Step 1: Commit ──────────────────────────────────────────────
         onStepChange?.(1);
 
-        if (!await ensureProjectDefaultBranch(path)) {
-          return { success: false, error: 'Choose a default branch before saving the project.' };
-        }
-
         if (needsFirstSnapshot) {
           const hasIdentity = await promptForGitIdentityIfMissing(path, 'initial-commit');
           if (!hasIdentity) {
@@ -3419,7 +3412,7 @@ const generateOperationId = useCallback((): string => {
         }
       }
     })) ?? { success: false, error: 'Wait for the current operation to finish, then retry setup.' };
-  }, [withOperationLock, refreshAll, userName, userEmail, openRepo, showMessage, gitInstalled, lfsInstalled, ghInstalled, installRequiredPackages, promptForGitIdentityIfMissing, ensureProjectDefaultBranch]);
+  }, [withOperationLock, refreshAll, userName, userEmail, openRepo, showMessage, gitInstalled, lfsInstalled, ghInstalled, installRequiredPackages, promptForGitIdentityIfMissing]);
 
   const startTracking = useCallback(async (): Promise<boolean> => {
     if (!repoPath) return false;

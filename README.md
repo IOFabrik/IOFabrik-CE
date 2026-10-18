@@ -21,4 +21,16 @@ Read the [IOFabrik documentation](https://iofabrik.com/docs/) for installation i
 
 ## License
 
-IOFabrik CE is licensed under the [GNU Affero General Public License v3.0](License.md).
+IOFabrik CE is source-available under the [IOFabrik Desktop Sustainable Use License, version 1.0](License.md), offered by IOFabrik GmbH, Germany.
+
+Individuals and businesses may use Community Edition free of charge, with no seat, revenue, device, or project-count limits. Paid engineering work for customers and installation, training, and support services are allowed. The license does not claim ownership of your or your customers' project files or impose its restrictions on project output.
+
+You may modify Community Edition and redistribute it free of charge under the same license. Distributed modifications must include matching source for recipients; private internal changes do not have to be disclosed.
+
+Selling the app, charging customers for hosted or remote access to it, and including it in paid product bundles require a separate agreement. See [the full license](License.md) for the conditions and contact [hello@iofabrik.com](mailto:hello@iofabrik.com) for additional permissions.
+
+All files under directories named `ee/`, at any depth, and their compiled forms are proprietary Enterprise Software under the separate [IOFabrik Enterprise License](License.enterprise.md). Enterprise features require a valid enterprise key within its authorized entitlement. Community Edition permissions do not grant enterprise access or allow bypassing the key requirement.
+
+You may share unchanged official installers and application packages free of charge with both sets of license notices intact, without sharing keys or granting enterprise access. Modified Community Edition distributions must omit Enterprise Software unless separately authorized.
+
+Third-party components retain their own licenses. Previously published versions remain governed by the licenses supplied with those versions.

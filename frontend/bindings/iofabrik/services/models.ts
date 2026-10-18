@@ -4011,7 +4011,7 @@ export class ParentBranchResult {
     "parentBranch": string;
 
     /**
-     * "upstream", "merge-base", "default", or "none"
+     * "github", "fallback", or "none"
      */
     "source": string;
     "success": boolean;
@@ -4077,16 +4077,6 @@ export class PresetPattern {
     }
 }
 
-export enum ProjectDefaultBranchAvailability {
-    /**
-     * The Go zero value for the underlying type of the enum.
-     */
-    $zero = "",
-
-    ProjectDefaultReady = "ready",
-    ProjectDefaultNeedsSelection = "needs-selection",
-};
-
 export enum ProjectDefaultBranchIdentity {
     /**
      * The Go zero value for the underlying type of the enum.
@@ -4095,16 +4085,6 @@ export enum ProjectDefaultBranchIdentity {
 
     ProjectDefaultKnown = "known",
     ProjectDefaultUnknown = "unknown",
-};
-
-export enum ProjectDefaultBranchMode {
-    /**
-     * The Go zero value for the underlying type of the enum.
-     */
-    $zero = "",
-
-    ProjectDefaultAutomatic = "automatic",
-    ProjectDefaultManual = "manual",
 };
 
 /**
@@ -4138,7 +4118,6 @@ export class ProjectDefaultBranchPreference {
 /**
  * ProjectDefaultBranchResult separates identity, provenance, lookup diagnostics,
  * and local refs. Known identity does not promise an operation can execute.
- * Mode/Availability are deprecated compatibility for Save until #108 migrates it.
  */
 export class ProjectDefaultBranchResult {
     "originIdentity": string;
@@ -4148,8 +4127,6 @@ export class ProjectDefaultBranchResult {
     "fallbackStatus": ProjectDefaultFallbackStatus;
     "hasLocalRef": boolean;
     "effectiveBranch": string;
-    "mode": ProjectDefaultBranchMode;
-    "availability": ProjectDefaultBranchAvailability;
     "originRepository": string;
     "lookupStatus": string;
     "lookupMessage": string;
@@ -4178,12 +4155,6 @@ export class ProjectDefaultBranchResult {
         if (!("effectiveBranch" in $$source)) {
             this["effectiveBranch"] = "";
         }
-        if (!("mode" in $$source)) {
-            this["mode"] = ProjectDefaultBranchMode.$zero;
-        }
-        if (!("availability" in $$source)) {
-            this["availability"] = ProjectDefaultBranchAvailability.$zero;
-        }
         if (!("originRepository" in $$source)) {
             this["originRepository"] = "";
         }
@@ -4204,10 +4175,10 @@ export class ProjectDefaultBranchResult {
      * Creates a new ProjectDefaultBranchResult instance from a string or object.
      */
     static createFrom($$source: any = {}): ProjectDefaultBranchResult {
-        const $$createField12_0 = $$createType0;
+        const $$createField10_0 = $$createType0;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("choices" in $$parsedSource) {
-            $$parsedSource["choices"] = $$createField12_0($$parsedSource["choices"]);
+            $$parsedSource["choices"] = $$createField10_0($$parsedSource["choices"]);
         }
         return new ProjectDefaultBranchResult($$parsedSource as Partial<ProjectDefaultBranchResult>);
     }

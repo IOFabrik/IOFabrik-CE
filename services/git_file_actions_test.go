@@ -71,6 +71,50 @@ func TestCommitFiles(t *testing.T) {
 	}
 }
 
+func TestSelectedFirstSaveWithoutDefaultPreservesUncheckedWork(t *testing.T) {
+	for _, newBranch := range []bool{false, true} {
+		t.Run(map[bool]string{false: "here", true: "new branch"}[newBranch], func(t *testing.T) {
+			repo := createTestRepo(t)
+			defer cleanupTestRepo(t, repo)
+			runGitCmd(t, repo, "symbolic-ref", "HEAD", "refs/heads/Imported")
+			settings := NewRepositorySettingsService()
+			if got := settings.GetProjectDefaultBranch(repo); got.Identity != ProjectDefaultUnknown {
+				t.Fatalf("inferred default: %+v", got)
+			}
+			writeActionFile(t, repo, "selected.txt", []byte("selected"))
+			writeActionFile(t, repo, "other.txt", []byte("staged"))
+			runGitCmd(t, repo, "add", "other.txt")
+			writeActionFile(t, repo, "other.txt", []byte("pending"))
+			svc := NewGitService()
+			branch := "Imported"
+			if newBranch {
+				branch = "New/Work"
+				if result := svc.StashAndSwitchBranch(repo, branch, true); !result.Success {
+					t.Fatal(result.Error)
+				}
+			}
+			if result := svc.CommitFiles(repo, "Selected first save", []string{"selected.txt"}); !result.Success {
+				t.Fatal(result.Error)
+			}
+			if got := strings.TrimSpace(actionGit(t, repo, "branch", "--show-current")); got != branch {
+				t.Fatalf("unexpected branch: %q", got)
+			}
+			if got := strings.TrimSpace(actionGit(t, repo, "ls-tree", "--name-only", "HEAD")); got != "selected.txt" {
+				t.Fatalf("saved unchecked files: %q", got)
+			}
+			if got := actionGit(t, repo, "show", ":other.txt"); got != "staged" {
+				t.Fatalf("lost unchecked staged work: %q", got)
+			}
+			if got, err := os.ReadFile(filepath.Join(repo, "other.txt")); err != nil || string(got) != "pending" {
+				t.Fatalf("lost unchecked working contents: %q, %v", got, err)
+			}
+			if got := settings.GetProjectDefaultBranch(repo); got.Identity != ProjectDefaultUnknown {
+				t.Fatalf("Save created default preference: %+v", got)
+			}
+		})
+	}
+}
+
 func TestCommitFilesRenameDeleteAndLiteralPaths(t *testing.T) {
 	repo := createSaveTestRepo(t)
 	defer cleanupTestRepo(t, repo)

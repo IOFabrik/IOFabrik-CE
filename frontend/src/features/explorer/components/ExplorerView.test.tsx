@@ -98,7 +98,7 @@ function createRepoValue(overrides: Record<string, unknown> = {}) {
   return {
     repoPath: '/tmp/repo',
     repoInfo: { isRepo: true },
-    projectDefaultBranch: { availability: 'ready', effectiveBranch: 'main' },
+    projectDefaultBranch: { identity: 'known', effectiveBranch: 'main' },
     repoStatus: {
       changedFiles: [],
       ahead: 0,
@@ -172,7 +172,7 @@ describe('ExplorerView', () => {
     ['', 'trunk', 'synced'],
   ])('classifies %s against %s without inventing a current branch', (branch, effectiveBranch, status) => {
     repoStore.current = createRepoValue({
-      projectDefaultBranch: { availability: 'ready', effectiveBranch },
+      projectDefaultBranch: { identity: 'known', effectiveBranch },
       repoStatus: { branch, changedFiles: [], ahead: 0, hasUpstream: true, totalLocalCommits: 0 },
     });
     layoutStore.current = createLayoutValue();
