@@ -14,7 +14,6 @@ import {
   ChevronLeft,
   RotateCcw,
 } from 'lucide-react';
-import { toast } from 'sonner';
 import { ICON_SIZES } from '../../../shared/constants';
 import type {
   BranchList,
@@ -75,6 +74,7 @@ interface CommitOverviewPanelProps {
   onSelectFile: (filePath: string) => void;
   onBackToCommit?: () => void;
   onRestoreCommit: (commitHash: string) => Promise<boolean>;
+  onRestoreFile: (commitHash: string, filePath: string) => Promise<boolean>;
   operationInProgress?: boolean;
 }
 
@@ -292,11 +292,12 @@ const CommitHeader = memo(function CommitHeader({
 
 interface CommitFileListProps {
   files: CommitFile[];
+  onRestoreFile: (file: CommitFile) => void;
   onFileSelect: (filePath: string) => void;
   operationInProgress?: boolean;
 }
 
-const CommitFileList = memo(function CommitFileList({ files, onFileSelect, operationInProgress }: CommitFileListProps): JSX.Element {
+const CommitFileList = memo(function CommitFileList({ files, onFileSelect, onRestoreFile, operationInProgress }: CommitFileListProps): JSX.Element {
   const statusColors: Record<string, string> = {
     added: 'text-green-400',
     modified: 'text-yellow-400',
@@ -333,10 +334,6 @@ const CommitFileList = memo(function CommitFileList({ files, onFileSelect, opera
       }
       return next;
     });
-  }, []);
-
-  const handleRowRestore = useCallback((file: CommitFile) => {
-    toast.info(`Restore for "${file.path}" is coming soon`);
   }, []);
 
   return (
@@ -415,7 +412,7 @@ const CommitFileList = memo(function CommitFileList({ files, onFileSelect, opera
                     </Button>
                   </TableCell>
                   <TableCell className="py-2 text-right">
-                    <Button size="sm" variant="ghost" disabled={operationInProgress} className="h-6 px-2 text-[11px]" onClick={() => handleRowRestore(file)}>
+                    <Button size="sm" variant="ghost" disabled={operationInProgress || file.status === 'deleted' || file.status === 'renamed'} aria-label={`Restore ${file.path}`} className="h-6 px-2 text-[11px]" onClick={() => onRestoreFile(file)}>
                       <RotateCcw style={iconXsStyle} />
                       <span>Restore</span>
                     </Button>
@@ -443,8 +440,10 @@ function CommitOverviewPanel({
   onSelectFile,
   onBackToCommit,
   onRestoreCommit,
+  onRestoreFile,
   operationInProgress = false,
 }: CommitOverviewPanelProps): JSX.Element {
+  const [restoreFile, setRestoreFile] = useState<CommitFile | null>(null);
   const [showRestoreConfirm, setShowRestoreConfirm] = useState(false);
   const [isRestoring, setIsRestoring] = useState(false);
 
@@ -462,6 +461,7 @@ function CommitOverviewPanel({
   );
 
   const handleRestoreClick = useCallback(() => {
+    setRestoreFile(null);
     setShowRestoreConfirm(true);
   }, []);
 
@@ -469,12 +469,18 @@ function CommitOverviewPanel({
     if (operationInProgress) return;
     setIsRestoring(true);
     try {
-      await onRestoreCommit(commit.hash);
+      if (restoreFile) await onRestoreFile(commit.hash, restoreFile.path);
+      else await onRestoreCommit(commit.hash);
     } finally {
       setIsRestoring(false);
       setShowRestoreConfirm(false);
     }
-  }, [commit.hash, onRestoreCommit, operationInProgress]);
+  }, [commit.hash, onRestoreCommit, onRestoreFile, restoreFile, operationInProgress]);
+
+  const handleRestoreFileClick = useCallback((file: CommitFile) => {
+    setRestoreFile(file);
+    setShowRestoreConfirm(true);
+  }, []);
 
   if (isDiffLoading) {
     return <LoadingState />;
@@ -484,10 +490,16 @@ function CommitOverviewPanel({
     <AlertDialog open={showRestoreConfirm} onOpenChange={setShowRestoreConfirm}>
       <AlertDialogContent>
         <AlertDialogHeader>
-          <AlertDialogTitle>Restore this snapshot?</AlertDialogTitle>
+          <AlertDialogTitle>{restoreFile ? `Restore ${restoreFile.path}?` : 'Restore this snapshot?'}</AlertDialogTitle>
           <AlertDialogDescription>
-            This will create a new commit that undoes all changes from &quot;{commit.message}&quot;.
-            {' '}Your commit history will be preserved.
+            {restoreFile ? (
+              'Replace this file with its contents from the selected snapshot. Review the changes before saving. Other files will stay unchanged. Save or discard any unsaved changes to this file first.'
+            ) : (
+              <>
+                This will create a new commit that undoes all changes from &quot;{commit.message}&quot;.
+                {' '}Your commit history will be preserved.
+              </>
+            )}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
@@ -547,7 +559,8 @@ function CommitOverviewPanel({
         key={commit.hash}
         files={(commit.files || []) as CommitFile[]}
         onFileSelect={onSelectFile}
-        operationInProgress={operationInProgress}
+        onRestoreFile={handleRestoreFileClick}
+        operationInProgress={operationInProgress || isRestoring}
       />
       {restoreConfirmModal}
     </div>

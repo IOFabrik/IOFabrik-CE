@@ -27,6 +27,7 @@ type CommandRunner struct {
 	Timeout      time.Duration
 	credentials  *gitCredentialProfile
 	previewOwner bool
+	indexFile    string // Operation-local alternate index; never changes process environment.
 }
 
 // NewCommandRunner creates a new CommandRunner with default timeout
@@ -51,6 +52,9 @@ func (r *CommandRunner) prepare(ctx context.Context, workDir, name string, args 
 	cmd.Dir = workDir
 	cmd.SysProcAttr = hideWindowAttr()
 	cmd.Env = buildCommandEnv(name)
+	if r.indexFile != "" && (name == GitPath() || name == "git") {
+		cmd.Env = setEnvCaseInsensitive(cmd.Env, "GIT_INDEX_FILE", r.indexFile)
+	}
 	// Status queries may run during generation, but must not refresh the index
 	// behind the exclusive publication lease. Required mutation locks are
 	// unaffected by disabling Git's optional locks.

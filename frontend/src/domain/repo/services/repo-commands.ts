@@ -1,5 +1,7 @@
 export {
   CommitAll,
+  CommitFiles,
+  RestoreFileAtCommit,
   CheckoutBranch,
   CreateBranchAndCheckout,
   RenameBranch,

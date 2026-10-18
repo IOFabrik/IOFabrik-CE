@@ -38,7 +38,7 @@ IOFabrik is for **industrial automation engineers** — people who configure PLC
 | stash | (hidden) | Stashing is automatic and invisible to the user |
 | reset --soft HEAD~1 | Rewind | Undo the last save |
 | restore / checkout -- | Discard | Discard unsaved changes |
-| staging / index | (hidden) | Always `git add .` — no partial staging |
+| staging / index | (hidden) | Whole-file selection in Save; no separate staging UI or hunk selection |
 | HEAD, SHA, ref | (never shown) | Internal concepts only |
 | rebase | (forbidden) | The app uses merge-only workflows |
 
@@ -219,7 +219,7 @@ func TestStatusParsing(t *testing.T) {
 | Showing raw error messages | Non-technical users can't interpret Git errors | Translate every error to plain English with a recovery action |
 | Hardcoding file paths | Breaks on Windows/macOS path differences | Use `filepath.Join()` (Go) or path utilities (frontend) |
 | Importing heavy libraries at top level | Increases initial bundle size, slows startup | Use `React.lazy()` and dynamic imports |
-| Partial staging (`git add <file>`) | Contradicts the "simple git" philosophy | Always `git add .` — all-or-nothing staging |
+| Saving unselected files | Includes unrelated work in a snapshot | Use `CommitFiles` for user-selected whole files; preserve other index and working-copy changes |
 | Adding MUI components | MUI was fully removed; adding it back creates bundle bloat | Use Radix + Tailwind + shadcn-style components from `ui/` |
 | Non-English user-facing text | Target audience may not all speak English fluently | Keep labels simple, concrete, and action-oriented |
 

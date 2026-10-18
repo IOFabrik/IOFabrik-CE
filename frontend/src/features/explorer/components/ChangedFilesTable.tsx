@@ -14,6 +14,8 @@ interface Props {
   onDiscardFile: (file: FileStatus) => Promise<void>;
   onDiscardAll: () => void;
   disabled: boolean;
+  selectedPaths?: string[];
+  onToggleFile?: (path: string) => void;
 }
 
 function relativeFilePath(path: string, repoPath?: string): string {
@@ -32,9 +34,12 @@ const ChangedFileRow = memo(function ChangedFileRow({
   onDiscardFile,
   disabled,
   index,
-}: Pick<Props, 'repoPath' | 'onOpenDiff' | 'onDiscardFile' | 'disabled'> & {
+  selected,
+  onToggleFile,
+}: Pick<Props, 'repoPath' | 'onOpenDiff' | 'onDiscardFile' | 'disabled' | 'onToggleFile'> & {
   file: FileStatus;
   index: number;
+  selected: boolean;
 }): JSX.Element {
   const config = STATUS_CONFIG[file.status] || STATUS_CONFIG[FILE_STATUS.MODIFIED];
   const relativePath = relativeFilePath(file.path, repoPath);
@@ -47,6 +52,10 @@ const ChangedFileRow = memo(function ChangedFileRow({
   }, [file, onDiscardFile]);
   return (
     <TableRow className="group h-12 border-0" aria-rowindex={index + 2}>
+      {onToggleFile && <TableCell className="px-2 py-0">
+        <input type="checkbox" checked={selected} onChange={() => onToggleFile(file.path)} disabled={disabled}
+          aria-label={`Include ${relativePath} in Save`} className="h-4 w-4 rounded border-theme-default" />
+      </TableCell>}
       <TableCell className="min-w-0 p-0">
         <Button
           variant="ghost"
@@ -94,6 +103,8 @@ function ChangedFilesTable({
   onDiscardFile,
   onDiscardAll,
   disabled,
+  selectedPaths,
+  onToggleFile,
 }: Props): JSX.Element {
   const scroll = useRef<HTMLDivElement>(null);
   const virtual = files.length > 50;
@@ -144,12 +155,14 @@ function ChangedFilesTable({
           aria-rowcount={files.length + 1}
         >
           <colgroup>
+            {onToggleFile && <col style={{ width: 32 }} />}
             <col />
             <col style={{ width: 68 }} />
             <col style={{ width: 32 }} />
           </colgroup>
           <TableHeader className="sticky top-0 z-10 bg-theme-surface">
             <TableRow className="border-0">
+              {onToggleFile && <TableHead className="h-7 px-2 text-xs"><span className="sr-only">Include in Save</span></TableHead>}
               <TableHead className="h-7 px-2 text-xs">File</TableHead>
               <TableHead className="h-7 px-1 text-xs">Change</TableHead>
               <TableHead className="h-7 p-0">
@@ -160,7 +173,7 @@ function ChangedFilesTable({
           <TableBody>
             {paddingTop > 0 && (
               <tr aria-hidden="true">
-                <td colSpan={3} style={{ height: paddingTop, padding: 0 }} />
+                <td colSpan={onToggleFile ? 4 : 3} style={{ height: paddingTop, padding: 0 }} />
               </tr>
             )}
             {visible.map(({ file, index }) => (
@@ -168,6 +181,8 @@ function ChangedFilesTable({
                 key={file.path}
                 file={file}
                 index={index}
+                selected={selectedPaths?.includes(file.path) ?? false}
+                onToggleFile={onToggleFile}
                 repoPath={repoPath}
                 onOpenDiff={onOpenDiff}
                 onDiscardFile={onDiscardFile}
@@ -176,7 +191,7 @@ function ChangedFilesTable({
             ))}
             {paddingBottom > 0 && (
               <tr aria-hidden="true">
-                <td colSpan={3} style={{ height: paddingBottom, padding: 0 }} />
+                <td colSpan={onToggleFile ? 4 : 3} style={{ height: paddingBottom, padding: 0 }} />
               </tr>
             )}
           </TableBody>

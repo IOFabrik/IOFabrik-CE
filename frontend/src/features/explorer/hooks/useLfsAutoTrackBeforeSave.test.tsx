@@ -49,7 +49,7 @@ describe('Automatic file tracking before Save', () => {
     expect(result.current.modalOpen).toBe(true);
     await act(async () => { await Promise.all([result.current.confirmAndContinue(), result.current.confirmAndContinue()]); });
     expect(mocks.TrackPattern).toHaveBeenCalledExactlyOnceWith('/first', '*.acd');
-    expect(save).toHaveBeenCalledTimes(1);
+    expect(save).toHaveBeenCalledExactlyOnceWith(['.gitattributes']);
   });
 
   it('cancels pending tracking and Save when switching projects', async () => {
