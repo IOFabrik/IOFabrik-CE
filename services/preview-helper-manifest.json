@@ -1,7 +1,12 @@
 {
-  "version": "0.2.0",
-  "commit": "cf5296ef905bc24748890ca06995fdfcb8340a33",
+  "version": "0.3.0",
+  "commit": "9c4b7f3c2ae215ce936469d840bc17351ae616ad",
   "files": [
+    {
+      "path": "BouncyCastle.Cryptography.dll",
+      "bytes": 5155728,
+      "sha256": "ef92fc661e8d7ba8ec4d39a7cdfcdba41f14cb327f0d24fe79d0b5bb428899b5"
+    },
     {
       "path": "FtspAdapter.exe",
       "bytes": 851792,
@@ -30,42 +35,42 @@
     {
       "path": "L5xploderLib.dll",
       "bytes": 65536,
-      "sha256": "101326e8bd76b78612029bb15fd6e8618aeba039c35a2ac83dfe237a10954f38"
+      "sha256": "ce26c7b26edcaf2b5df98e2223b422cc833488ca01370ca67cb3e36904b71af4"
     },
     {
       "path": "L5xploderLib.pdb",
-      "bytes": 30248,
-      "sha256": "9b31bb0263315b125e110ff9ae5a851daa9f18b5f0484c560514bcfed614564a"
+      "bytes": 30256,
+      "sha256": "729f67450d327cd4e388b7f08408eb76acca4897ea667bebd87f3832f967c874"
     },
     {
       "path": "LDSDK.Core.dll",
-      "bytes": 28672,
-      "sha256": "3970bea455c54002ef0c534071976a02e517fd3c2c32ae75c70e1073275272da"
+      "bytes": 38400,
+      "sha256": "5c44cec48f84d941eb49db3d027daa7118443ca10484c9a8bfe894a50faca1f7"
     },
     {
       "path": "LDSDK.Core.pdb",
-      "bytes": 16180,
-      "sha256": "d28c0adaddde00079e07640567b9a7c0f2d9fa8ef5871d605a2f0c2300dbb916"
+      "bytes": 17856,
+      "sha256": "7c5faba12bb6381c4f7c92a38ca2a231ab0dbebb9ecd822872bfd28d60d1703b"
     },
     {
       "path": "LDSDK.Helper.deps.json",
-      "bytes": 13924,
-      "sha256": "8d56eedf0149a225549301f44823da34f34271567d7ec05ef6f9e2c63eadb969"
+      "bytes": 14535,
+      "sha256": "6f8d1ab732d66f560af9f7ea27eab516e351d4fadce78e1f7685d0ba732c7a18"
     },
     {
       "path": "LDSDK.Helper.dll",
-      "bytes": 9728,
-      "sha256": "08bf4db3eb82d828afa7db6b380059cefceac653310181d6ff40bf47e5d5da89"
+      "bytes": 10240,
+      "sha256": "b1df8fe1e04559a79502447b68adae9e7fe303adf1bf0626c57fd8a8239ec62c"
     },
     {
       "path": "LDSDK.Helper.exe",
       "bytes": 162304,
-      "sha256": "3fe3407ec31e22dc7a37164fed7374587ac5f30e27f42659546a47bcf26b09a7"
+      "sha256": "7f654d1aae45b9e441f2edec3c8e85d6a3416a3913bb147ff6f37374db431578"
     },
     {
       "path": "LDSDK.Helper.pdb",
-      "bytes": 14088,
-      "sha256": "95545608c315c5f2183717bb8aa719446a8d1c1b715c8f1794996b47ac4d7ef8"
+      "bytes": 14260,
+      "sha256": "6c075894c086edf1d7956a198317a715dcd62db92fb5e0e763064bad0f864376"
     },
     {
       "path": "LDSDK.Helper.runtimeconfig.json",
@@ -136,6 +141,11 @@
       "path": "YamlDotNet.dll",
       "bytes": 300032,
       "sha256": "d618138109a40e4a7250e49e2abad8c450e3636bee18d7499ab231e37fa9150a"
+    },
+    {
+      "path": "notices/BouncyCastle-LICENSE.md",
+      "bytes": 1186,
+      "sha256": "be0592a6c76f398356fbf252a4fb43476fb3ca3c45331428c2f4f22c499e8311"
     },
     {
       "path": "notices/custom-tools-LICENSE.txt",

@@ -12,9 +12,9 @@ The frontend reads `GetFeatures` at startup and operation transitions. Backend o
 
 For `Projects/Controller.ACD`, the group owns `Projects/Controller.preview/manifest.json`, `.gitattributes`, and the whole `RSLogix5000Content/` subtree. Other wrapper siblings remain ordinary files. Basenames must contain exactly one dot and a nonempty stem with a case-insensitive `.acd` extension. Backup names with additional dots are excluded.
 
-The schema-1 manifest records the repository-relative source path, raw SHA-256 and byte size, helper/vendor/format/configuration identities, and a sorted complete inventory of generated files plus attributes. Inventory paths are relative to the wrapper. The manifest excludes itself. Serialization is deterministic; timestamps, operation IDs and machine paths are not tracked. Generated vendor files are unchanged.
+The signed schema-2 manifest records the repository-relative source path, raw SHA-256 and byte size, helper/vendor/format/configuration identities, and a sorted complete inventory of generated files plus attributes. Inventory paths are relative to the wrapper. The manifest excludes itself. Serialization is deterministic; timestamps, operation IDs and machine paths are not tracked. Generated vendor files are unchanged.
 
-Protocol v2 supplies the hash of the actual private ACD snapshot exported and a complete output inventory. The app independently validates it before journaled publication. A source change before staging aborts Save; a later Studio save remains an unsaved working-copy change. There is no retry loop. Publication uses the existing replacement/rollback journal, not a claim that several file renames are one atomic filesystem operation.
+Protocol v3 supplies the signed manifest for the actual private ACD snapshot exported and the complete output inventory. The helper owns the record, including the byte-preservation attributes. The app sets only the mutable source locator and independently validates the signature and bytes before journaled publication. See [Signed preview format](Signed%20Preview%20Format.md). A source change before staging aborts Save; a later Studio save remains an unsaved working-copy change. There is no retry loop. Publication uses the existing replacement/rollback journal, not a claim that several file renames are one atomic filesystem operation.
 
 Ordinary Git ACD blobs are hashed directly. Canonical LFS pointers are compared using their payload OID and size. Save also checks the locally stored payload under the `LocalMediaDir` reported by `git lfs env`, respecting custom storage. Pointer-only working files cannot be sent to the SDK. Snapshot verification does not prove remote LFS availability.
 
@@ -22,7 +22,7 @@ Immutable generated blobs are streamed through one Git batch process per snapsho
 
 Known renames move verified output and update the manifest path without another conversion when source bytes match. Source deletion removes owned output; wrapper notes remain. Output-only deletion is repaired on Save. Historical-file restoration may leave a temporarily stale working tree. Merge resolution, implode, and ACD reconstruction are outside this feature.
 
-Previews from protocol v1 have no pairing manifest. Their exact app-generated attributes are recognized for migration; Save or Generate preview regenerates them with the current manifest and attributes. Renaming such a project also regenerates its preview before removing the old owned output. Custom legacy attributes remain protected.
+Unsigned or unsupported manifests are invalid. Save or Generate preview can regenerate an owned preview from its ACD; there is no metadata migration or unsigned fallback. Unrecognized folders and custom attributes remain protected.
 
 ## Commit and destination gate
 
@@ -67,7 +67,7 @@ done
 
 For CI, check out the proposed commit with its parents available, install/build the verifier, then run `ldsdk-verify --commit HEAD`. This requires Git objects, not the Rockwell SDK or hydrated LFS payloads. Hooks can be bypassed; CI can refuse integration but cannot prevent local commits. Nothing installs hooks or changes CI automatically.
 
-Hash pairing detects inconsistency under trusted generation. It is not independent proof of derivation if someone deliberately rewrites both data and hashes, nor a semantic-equivalence or deterministic-export guarantee.
+Ed25519 authentication binds source identity, generated inventory and configuration to the approved helper key. Rewriting files and hashes invalidates the signature. Extracted signing keys, determined reverse engineering and patched verifiers are outside scope. This is not a semantic-equivalence or deterministic-export guarantee. Verification remains offline and license-independent; app updates carry trusted-key rotation and revocation policy.
 
 ## Validation
 

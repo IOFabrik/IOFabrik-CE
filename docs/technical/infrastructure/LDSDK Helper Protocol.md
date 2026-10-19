@@ -2,7 +2,7 @@
 
 > The manual-conversion helper's versioned request, progress, result and artifact contract.
 
-`internal/ldsdkprotocol` defines protocol version 2 for the Windows x64 conversion helper. The compatible helper version is `0.2.0`, vendor revision is `923a9675a53637515c8a5088ff7eed41a9b3eb82`, and exploded format version is `2`.
+`internal/ldsdkprotocol` defines protocol version 3 for the Windows x64 conversion helper. The compatible helper version is `0.3.0`, vendor revision is `923a9675a53637515c8a5088ff7eed41a9b3eb82`, and exploded format version is `2`.
 
 The helper implementation is maintained privately. All app LDSDK behavior is licensed through the backend capability described in [ACD pairing](ACD%20Pairing.md); production defaults off until a trusted application-license provider is integrated. The app's Generate preview action invokes it on Windows x64, validates its result, and publishes a sibling `<stem>.preview` folder. Installer redistribution remains a separate release prerequisite.
 
@@ -22,7 +22,7 @@ The helper writes only in private operation storage and its per-user coordinatio
 
 ```json
 {
-  "protocolVersion": 2,
+  "protocolVersion": 3,
   "operationId": "561feb87-cc9f-4615-aa3d-6e0743521078",
   "operation": "exportExplode",
   "sourceAcdPath": "C:\\Projects\\Example\\Controller.ACD",
@@ -40,32 +40,40 @@ On success, the helper flushes `result.json.tmp` and renames it to `result.json`
 
 ```json
 {
-  "protocolVersion": 2,
+  "protocolVersion": 3,
   "operationId": "561feb87-cc9f-4615-aa3d-6e0743521078",
   "success": true,
   "outputRoot": "C:\\Users\\engineer\\AppData\\Local\\IOFabrik\\LDSDK\\operations\\561feb87-cc9f-4615-aa3d-6e0743521078\\output",
-  "formatVersion": 2,
-  "helperVersion": "0.2.0",
-  "vendorRevision": "923a9675a53637515c8a5088ff7eed41a9b3eb82",
   "failureCode": null,
   "diagnosticReference": null,
   "sdkCleanupConfirmed": true,
-  "source": { "sha256": "<64 lowercase hex digits>", "sizeBytes": 123456 },
-  "files": [
-    { "path": "RSLogix5000Content/RSLogix5000Content.xml", "sha256": "<64 lowercase hex digits>", "sizeBytes": 456 }
-  ]
+  "manifest": {
+    "schemaVersion": 2,
+    "source": { "path": "", "sha256": "<64 lowercase hex digits>", "sizeBytes": 123456 },
+    "generator": {
+      "helperVersion": "0.3.0",
+      "vendorRevision": "923a9675a53637515c8a5088ff7eed41a9b3eb82",
+      "formatVersion": 2,
+      "configurationSha256": "<SHA-256 of export-options.yaml>"
+    },
+    "files": [
+      { "path": ".gitattributes", "sha256": "<64 lowercase hex digits>", "sizeBytes": 274 },
+      { "path": "RSLogix5000Content/RSLogix5000Content.xml", "sha256": "<64 lowercase hex digits>", "sizeBytes": 456 }
+    ],
+    "signature": { "algorithm": "Ed25519", "keyId": "<SHA-256 of trusted public key>", "value": "<Base64 signature>" }
+  }
 }
 ```
 
-The illustrated inventory is abbreviated. `source` hashes the private input actually exported, checked again after settled export; it never identifies the later live file. `files` is the complete sorted inventory of regular output files, including vendor options, with raw SHA-256 and byte sizes. The app rejects missing, extra, changed, duplicate or unsafe entries and independently hashes every artifact.
+The illustrated inventory is abbreviated and is not a valid signed record. The [signed preview format](Signed%20Preview%20Format.md) defines exact signing bytes and complete reference vectors. `manifest.source` hashes the private input actually exported, checked again after settled export; it never identifies the later live file. `manifest.files` is the complete sorted inventory of regular output files, including vendor options and helper-written `.gitattributes`, with raw SHA-256 and byte sizes. The app rejects missing, extra, changed, duplicate or unsafe entries and independently hashes every artifact.
 
-`outputRoot` must equal `<workDirectory>\output` and contain only the `RSLogix5000Content` vendor subtree, its root XML document, vendor options and generated components. The options must select schema 2, XML, no pretty attributes, omitted export date and no dependency-check bypass. Temporary ACD and complete L5X files are removed after settled SDK work; they are never output artifacts.
+`outputRoot` must equal `<workDirectory>\output` and contain only `.gitattributes` and the `RSLogix5000Content` vendor subtree, its root XML document, vendor options and generated components. The options must select schema 2, XML, no pretty attributes, omitted export date and no dependency-check bypass. Temporary ACD and complete L5X files are removed after settled SDK work; they are never output artifacts.
 
-`ValidateResult` checks the bounded JSON result, process outcome, compatible identities, artifact location, physical file tree, root document and selected options. A zero process exit without a valid result and complete artifacts is insufficient. Successful validation must still be followed by app checks for repository identity, compatible destination ownership, effective Git attributes and complete-output publication.
+`ValidateResult` checks the bounded JSON result, process outcome, compatible identities, Ed25519 signature, artifact location, physical file tree, root document and selected options. A zero process exit without a valid result and complete artifacts is insufficient. Successful validation must still be followed by app checks for repository identity, compatible destination ownership, effective Git attributes and complete-output publication.
 
 ## Failure and interruption
 
-Exit code `0` means success, `1` means a structured operation failure, and `2` means invocation or envelope rejection before a trusted result location was available. A failure result has no source or file inventory, `success: false`, a nonempty `failureCode`, no output root or format version, and usually `diagnosticReference: "diagnostics.log"`. Paths and raw diagnostics must not be displayed as user-facing error copy.
+Exit code `0` means success, `1` means a structured operation failure, and `2` means invocation or envelope rejection before a trusted result location was available. A failure result has no manifest, `success: false`, a nonempty `failureCode`, no output root, and usually `diagnosticReference: "diagnostics.log"`. Paths and raw diagnostics must not be displayed as user-facing error copy.
 
 | Code | Meaning |
 | --- | --- |
@@ -85,7 +93,7 @@ Coordination storage and the SDK child process use the Windows user's native app
 
 ## App publication and coordination
 
-Generation accepts physically repository-local regular ACD files with a single-dot basename, including untracked and ignored files. It does not stage, save, change ignore rules, or configure LFS. The app validates repository, index and destination identities again before publication, without rereading the source after the helper's copy.
+Generation accepts physically repository-local regular ACD files with a single-dot basename, including untracked and ignored files. It does not stage, save, change ignore rules, or configure LFS. The app validates repository, index and destination identities again before publication, without rereading the source after the helper's copy. It sets only the manifest source locator, preserves the helper's authenticated fields, and rechecks the signed staged bytes before replacement.
 
 A per-user operation lock refuses overlapping requests. A shared repository lease spans ordinary app mutations; preview generation holds the exclusive lease through conversion and publication. Read-only status queries remain available. Recovery journals outside the working tree block mutations until reconciliation succeeds.
 
@@ -95,7 +103,7 @@ A persistent, nonmodal notification at the bottom right displays copy, export, g
 
 ## Runtime and packaging boundary
 
-The development helper targets .NET 10 and pins `RockwellAutomation.LogixDesigner.CSClient` to `2.1.974`. Its published dependency directory includes the client package's `FtspAdapter.exe`, managed dependencies and the vendor MIT notice. A framework-dependent build requires a compatible installed .NET runtime.
+The development helper targets .NET 10 and pins `RockwellAutomation.LogixDesigner.CSClient` to `2.1.974` and `BouncyCastle.Cryptography` to `2.7.0`. Its published dependency directory includes the client package's `FtspAdapter.exe`, managed dependencies and both dependency notices. A framework-dependent build requires a compatible installed .NET runtime.
 
 These pins identify the tested development combination; they do not establish that all SDK or Studio versions are supported. SDK-client redistribution permissions and the complete installer payload remain release prerequisites. No helper payload is added to the app installer by this contract.
 

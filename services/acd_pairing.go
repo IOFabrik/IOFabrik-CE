@@ -14,7 +14,7 @@ import (
 	"strings"
 )
 
-const acdPairMessage = "The ACD and its generated files do not match. Select the complete project and save again to regenerate them."
+const acdPairMessage = "The ACD and its generated files could not be verified. Select the complete project and save again on Windows with the preview tools installed."
 
 type gitACDSnapshot struct {
 	runner     *CommandRunner

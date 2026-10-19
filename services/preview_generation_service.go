@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
-	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -344,17 +343,9 @@ func (s *PreviewGenerationService) generatePreview(repoPath, sourcePath, operati
 		}
 		return fail(message, fmt.Errorf("helper failure %s; diagnostics: %s; %s", result.FailureCode, diagnostics, stderr.String()))
 	}
-	manifest := acdpair.Manifest{SchemaVersion: acdpair.SchemaVersion,
-		Source:    acdpair.File{Path: filepath.ToSlash(relativeSource), Digest: *result.Source},
-		Generator: acdpair.Generator{HelperVersion: result.HelperVersion, VendorRevision: result.VendorRevision, FormatVersion: result.FormatVersion},
-		Files:     append([]acdpair.File(nil), result.Files...)}
-	for _, file := range manifest.Files {
-		if file.Path == acdpair.OptionsPath {
-			manifest.Generator.ConfigurationSHA256 = file.SHA256
-		}
-	}
-	manifest.Files = append(manifest.Files, acdpair.File{Path: ".gitattributes", Digest: acdpair.HashBytes([]byte(previewAttributes))})
-	sort.Slice(manifest.Files, func(i, j int) bool { return manifest.Files[i].Path < manifest.Files[j].Path })
+	manifest := *result.Manifest
+	manifest.Source.Path = filepath.ToSlash(relativeSource)
+
 	if err := previewWriteJSON(filepath.Join(result.OutputRoot, acdpair.ManifestName), manifest); err != nil {
 		return fail("The preview could not be recorded. Check free disk space and try again.", err)
 	}

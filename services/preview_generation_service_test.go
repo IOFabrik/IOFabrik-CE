@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"iofabrik/internal/acdpair"
+	"iofabrik/internal/acdpairtest"
 	"iofabrik/internal/ldsdkprotocol"
 	"sort"
 )
@@ -58,6 +59,9 @@ func writePreviewFixture(t *testing.T, output, content string) {
 			t.Fatal(err)
 		}
 	}
+	if err := os.WriteFile(filepath.Join(output, ".gitattributes"), []byte(acdpair.Attributes), 0600); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func previewFakeHelper(t *testing.T, before func(ldsdkprotocol.Request)) func(context.Context, string, io.Writer, io.Writer, string, ...string) CommandResult {
@@ -84,8 +88,16 @@ func previewFakeHelper(t *testing.T, before func(ldsdkprotocol.Request)) func(co
 		}
 		output := filepath.Join(work, "output")
 		writePreviewFixture(t, output, "vendor\r\nbytes\n$Id$\r\n")
+		manifest := acdpair.Manifest{SchemaVersion: acdpair.SchemaVersion, Source: acdpair.File{Digest: sourceDigest},
+			Generator: acdpair.Generator{HelperVersion: ldsdkprotocol.HelperVersion, VendorRevision: ldsdkprotocol.VendorRevision, FormatVersion: 2}, Files: previewFixtureInventory(t, output)}
+		for _, f := range manifest.Files {
+			if f.Path == acdpair.OptionsPath {
+				manifest.Generator.ConfigurationSHA256 = f.SHA256
+			}
+		}
+		acdpairtest.Sign(&manifest)
 		result := ldsdkprotocol.Result{ProtocolVersion: ldsdkprotocol.Version, OperationID: request.OperationID, Success: true, OutputRoot: output,
-			FormatVersion: 2, HelperVersion: ldsdkprotocol.HelperVersion, VendorRevision: ldsdkprotocol.VendorRevision, SDKCleanupConfirmed: true, Source: &sourceDigest, Files: previewFixtureInventory(t, output)}
+			SDKCleanupConfirmed: true, Manifest: &manifest}
 		if err := previewWriteJSON(filepath.Join(work, "result.json"), result); err != nil {
 			t.Error(err)
 			return CommandResult{}
@@ -321,8 +333,16 @@ func TestPreviewInterruptedPublicationRecoversBeforeAppWrites(t *testing.T) {
 	}
 	output := t.TempDir()
 	writePreviewFixture(t, output, "new complete")
-	manifest, _ := os.ReadFile(filepath.Join(destination, acdpair.ManifestName))
-	_ = os.WriteFile(filepath.Join(output, acdpair.ManifestName), manifest, 0600)
+	data, _ := os.ReadFile(filepath.Join(destination, acdpair.ManifestName))
+	var manifest acdpair.Manifest
+	if err := acdpair.Decode(data, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	manifest.Files = previewFixtureInventory(t, output)
+	acdpairtest.Sign(&manifest)
+	if err := previewWriteJSON(filepath.Join(output, acdpair.ManifestName), manifest); err != nil {
+		t.Fatal(err)
+	}
 	s.publicationFault = func(stage string) error {
 		if stage == "installed" {
 			panic("simulated process loss")
@@ -342,7 +362,7 @@ func TestPreviewInterruptedPublicationRecoversBeforeAppWrites(t *testing.T) {
 	}
 	restarted := NewPreviewGenerationService()
 	restarted.SetApp(nil)
-	data, _ := os.ReadFile(routine)
+	data, _ = os.ReadFile(routine)
 	if string(data) != "previous complete" {
 		t.Fatal("startup did not restore prior complete output")
 	}
@@ -440,7 +460,6 @@ func TestPreviewStructuredSDKFailureRequiresRestart(t *testing.T) {
 		var request ldsdkprotocol.Request
 		_ = json.Unmarshal(requestData, &request)
 		result := ldsdkprotocol.Result{ProtocolVersion: ldsdkprotocol.Version, OperationID: request.OperationID,
-			HelperVersion: ldsdkprotocol.HelperVersion, VendorRevision: ldsdkprotocol.VendorRevision,
 			FailureCode: "exportFailed", SDKCleanupConfirmed: false}
 		if err := previewWriteJSON(filepath.Join(work, "result.json"), result); err != nil {
 			t.Fatal(err)
