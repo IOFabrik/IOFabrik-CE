@@ -6,7 +6,7 @@ vi.mock('../../welcome/components/PublishToCloudModal', () => ({ default: () => 
 import ExplorerStatusPanel from './ExplorerStatusPanel';
 
 const baseProps = {
-  status: 'featureBranch' as const,
+  status: 'ready' as const,
   branchName: 'feature/valve',
 };
 

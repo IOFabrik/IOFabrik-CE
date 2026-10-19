@@ -17,6 +17,7 @@ const { startDeviceFlow, loadChangeRequests, closeDeviceFlow, openExternalUrl, e
 
 const repoState: {
   repoPath: string;
+  repoStatus: { branch: string };
   changeRequestRepository: null;
   changeRequests: GitHubChangeRequest[];
   changeRequestViewerLogin: string;
@@ -40,6 +41,7 @@ const repoState: {
   isInstallingPackages: boolean;
 } = {
   repoPath: '/tmp/plant-project',
+  repoStatus: { branch: 'main' },
   changeRequestRepository: null,
   changeRequests: [],
   changeRequestViewerLogin: 'current-user',
@@ -94,9 +96,22 @@ vi.mock('../../auth/components/GitHubDeviceFlowModal', () => ({
   default: () => null,
 }));
 
+vi.mock('../components/CreateChangeRequestDialog', () => ({ default: ({ open }: { open: boolean }) => open ? <div data-testid="create-dialog" /> : null }));
+
 import ReviewsPage from './ReviewsPage';
 
 describe('ReviewsPage', () => {
+  it.each(['main', 'master', 'Release/2026', 'work'])('allows a request from branch %s', (branch) => {
+    repoState.repoStatus = { branch };
+    repoState.changeRequestError = null;
+    repoState.selectedChangeRequest = null;
+    render(<ReviewsPage />);
+    const create = screen.getByRole('button', { name: 'Create Change Request' });
+    expect(create).toBeEnabled();
+    fireEvent.click(create);
+    expect(screen.getByTestId('create-dialog')).toBeInTheDocument();
+  });
+
   beforeEach(() => {
     vi.clearAllMocks();
     repoState.changeRequestError = { code: 'auth_required' };

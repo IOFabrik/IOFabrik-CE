@@ -22,7 +22,7 @@ If any of these is missing, the **Create Change Request** button is shown but di
 
 IOFabrik only offers **Create Change Request** when the work is genuinely ready:
 
-- You are on your own task, not the main project line.
+- You are on a branch, including the project default, and choose a different destination branch.
 - Everything is saved — there are no unsaved changes.
 - Your task is fully synced to GitHub — nothing is waiting to be shared.
 
@@ -42,9 +42,9 @@ Either way, a short form opens with four fields:
 | **Title** | A short name for the change, for example "Update mixer sequence". Required. |
 | **Description** | Optional notes explaining what you changed and why. |
 | **From branch** | The task you are submitting. This is fixed to your current task and cannot be changed. |
-| **Into branch** | Where the change should go. Defaults to the project's main line, and you can pick another branch from the list. |
+| **Into branch** | Where the change should go. The known project default is suggested only when available on GitHub and different from the source. Otherwise, choose a destination explicitly. |
 
-Choose **Create Request** to submit, or **Cancel** to close without submitting.
+Choose **Create Request** to submit, or **Cancel** to close without submitting. An unknown default or a local-only fallback does not prevent creation; the destination starts blank. Your choice applies only to this request and stays fixed if the project default changes. If the destination disappears, use **Refresh branches** and explicitly choose a valid destination. The app never publishes a missing destination automatically.
 
 ## After you submit
 

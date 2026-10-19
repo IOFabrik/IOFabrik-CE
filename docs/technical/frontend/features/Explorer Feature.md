@@ -108,3 +108,5 @@ Files opened from the file browser appear as tabs in the main area:
 ---
 
 **Related:** [Layout System](../Layout%20System.md) | [RepoContext](../Context%20Providers.md#repocontext) | [Viewer System](../Viewer%20System.md) | [GitService](../../backend/services/GitService.md)
+
+A clean, shared attached branch uses the `ready` panel regardless of whether it is the project default or whether default identity is known. Change Request availability depends on GitHub connection/authentication and publication state, not branch classification. The request dialog obtains one target suggestion from shared identity, requires a valid explicit remote target otherwise, and preserves the user's selection through default refreshes.

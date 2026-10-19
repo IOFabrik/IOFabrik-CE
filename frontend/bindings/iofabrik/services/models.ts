@@ -2087,6 +2087,7 @@ export enum GitHubChangeRequestErrorCode {
     GitHubChangeRequestErrorNetworkUnavailable = "network_unavailable",
     GitHubChangeRequestErrorRateLimited = "rate_limited",
     GitHubChangeRequestErrorBranchNotSynced = "branch_not_synced",
+    GitHubChangeRequestErrorTargetUnavailable = "target_unavailable",
     GitHubChangeRequestErrorDuplicateRequest = "duplicate_request",
     GitHubChangeRequestErrorSnapshotUnavailable = "snapshot_unavailable",
     GitHubChangeRequestErrorSnapshotStale = "snapshot_stale",

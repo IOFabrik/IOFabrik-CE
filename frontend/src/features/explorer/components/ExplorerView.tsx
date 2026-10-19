@@ -32,7 +32,7 @@ type PanelState =
   | { type: 'noRepo'; folderName: string }
   | { type: 'hasChanges'; changedFiles: FileStatus[]; branchName: string }
   | { type: 'push'; ahead: number; hasUpstream: boolean; totalLocalCommits: number }
-  | { type: 'featureBranch'; branchName: string }
+  | { type: 'ready'; branchName: string }
   | { type: 'synced' };
 
 interface DeviceFlowState {
@@ -57,7 +57,6 @@ function ExplorerView(): JSX.Element {
   const { 
     repoPath, 
     repoInfo,
-    projectDefaultBranch,
     repoStatus, 
     graphCommits,
     startTracking,
@@ -116,12 +115,10 @@ function ExplorerView(): JSX.Element {
     const hasUpstream = repoStatus?.hasUpstream ?? true;
     const totalLocalCommits = repoStatus?.totalLocalCommits || 0;
     const branchName = repoStatus?.branch || '';
-    const isDefaultBranch = projectDefaultBranch?.identity === 'known'
-      && branchName === projectDefaultBranch.effectiveBranch;
     const needsPush = ahead > 0 || (!hasUpstream && totalLocalCommits > 0);
 
     if (reviewSession) {
-      return { type: 'featureBranch', branchName };
+      return { type: 'ready', branchName };
     }
     if (changedFiles.length > 0) {
       return { type: 'hasChanges', changedFiles, branchName };
@@ -129,11 +126,11 @@ function ExplorerView(): JSX.Element {
     if (needsPush) {
       return { type: 'push', ahead, hasUpstream, totalLocalCommits };
     }
-    if (branchName && projectDefaultBranch?.identity === 'known' && !isDefaultBranch) {
-      return { type: 'featureBranch', branchName };
+    if (branchName) {
+      return { type: 'ready', branchName };
     }
     return { type: 'synced' };
-  }, [repoPath, repoInfo?.isRepo, repoStatus, reviewSession, projectDefaultBranch]);
+  }, [repoPath, repoInfo?.isRepo, repoStatus, reviewSession]);
 
   const handleRewind = useCallback(async (): Promise<boolean> => {
     setIsRewinding(true);
@@ -205,7 +202,7 @@ function ExplorerView(): JSX.Element {
   }, [openExplorerMergeModal]);
 
   // The synced feature branch is the only state that can open a Change Request.
-  const featureBranchName = panelState.type === 'featureBranch' ? panelState.branchName : null;
+  const readyBranch = panelState.type === 'ready' ? panelState.branchName : null;
 
   const reviewStatus = useMemo(() => (
     reviewSession
@@ -222,18 +219,18 @@ function ExplorerView(): JSX.Element {
   // Check whether GitHub can accept a Change Request for the current branch so
   // the button can be shown eligible, or disabled with a clear reason.
   useEffect(() => {
-    if (!featureBranchName) return;
-    void checkChangeRequestCreateEligibility(featureBranchName);
-  }, [featureBranchName, checkChangeRequestCreateEligibility]);
+    if (!readyBranch) return;
+    void checkChangeRequestCreateEligibility(readyBranch);
+  }, [readyBranch, checkChangeRequestCreateEligibility]);
 
   // If an open request already exists for this branch, route to it instead of
   // opening the create dialog. Otherwise, open the dialog.
   const handleCreateChangeRequest = useCallback(async (): Promise<void> => {
-    if (!featureBranchName) return;
+    if (!readyBranch) return;
 
     setIsResolvingChangeRequest(true);
     try {
-      const existing = await findOpenChangeRequestForBranch(featureBranchName);
+      const existing = await findOpenChangeRequestForBranch(readyBranch);
       if (existing.success && existing.found && existing.changeRequest?.number) {
         toast.info('A Change Request already exists for this branch — opening it.');
         setActiveView(VIEWS.REVIEWS);
@@ -246,7 +243,7 @@ function ExplorerView(): JSX.Element {
     } finally {
       setIsResolvingChangeRequest(false);
     }
-  }, [featureBranchName, findOpenChangeRequestForBranch, selectChangeRequest, setActiveView]);
+  }, [readyBranch, findOpenChangeRequestForBranch, selectChangeRequest, setActiveView]);
 
   const selectedTimelineCommitHash = useMemo(() => {
     const activeTab = explorerTabs.find((tab) => tab.id === activeExplorerTab);
@@ -282,12 +279,11 @@ function ExplorerView(): JSX.Element {
         onComplete={handleDeviceFlowComplete}
         onOpenChange={handleDeviceFlowOpenChange}
       />
-      {featureBranchName && (
+      {readyBranch && (
         <CreateChangeRequestDialog
           open={isCreateDialogOpen}
           onOpenChange={setIsCreateDialogOpen}
-          sourceBranch={featureBranchName}
-          defaultTargetBranch={changeRequestCreateEligibility?.defaultBranch}
+          sourceBranch={readyBranch}
         />
       )}
     </>
@@ -343,7 +339,7 @@ function ExplorerView(): JSX.Element {
         onConnectGitHub={handleConnectGitHub}
         onPublishToGitHub={handlePublishToGitHub}
         onOpenCombineChanges={handleOpenCombineChanges}
-        onCreateChangeRequest={panelState.type === 'featureBranch' ? () => void handleCreateChangeRequest() : undefined}
+        onCreateChangeRequest={panelState.type === 'ready' ? () => void handleCreateChangeRequest() : undefined}
         canCreateChangeRequest={changeRequestCreateEligibility?.status === 'eligible'}
         changeRequestDisabledReason={changeRequestCreateEligibility?.status === 'ineligible' ? changeRequestCreateEligibility.message : undefined}
         isCheckingChangeRequestEligibility={changeRequestCreateEligibility?.status === 'unknown'}

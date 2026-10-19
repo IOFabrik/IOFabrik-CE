@@ -2997,7 +2997,7 @@ const generateOperationId = useCallback((): string => {
   }, []);
 
   // Determine whether Home may offer Create Change Request for
-  // the current synced feature branch. Ineligible outcomes carry a code and
+  // the current synced branch. Ineligible outcomes carry a code and
   // message so the button can be shown disabled with guidance rather than hidden.
   const checkChangeRequestCreateEligibility = useCallback(async (
     _sourceBranch: string,
@@ -3046,7 +3046,6 @@ const generateOperationId = useCallback((): string => {
       const result: ChangeRequestCreateEligibility = {
         status: 'eligible',
         repository: (repository.repository as GitHubChangeRequestRepository) ?? null,
-        defaultBranch: repository.repository?.defaultBranch,
       };
       setChangeRequestCreateEligibility(result);
       return result;

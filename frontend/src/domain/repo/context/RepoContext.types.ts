@@ -187,7 +187,7 @@ export type GitHubCreateChangeRequestResult = GitHubCreateChangeRequestResultMod
 
 /**
  * ChangeRequestCreateEligibility describes whether Home may
- * offer Create Change Request for the current synced feature branch. When the
+ * offer Create Change Request for the current synced branch. When the
  * status is `ineligible`, `code` and `message` explain why so the button can be
  * shown disabled with guidance.
  */
@@ -196,7 +196,6 @@ export interface ChangeRequestCreateEligibility {
   code?: GitHubChangeRequestErrorCode;
   message?: string;
   repository?: GitHubChangeRequestRepository | null;
-  defaultBranch?: string;
 }
 
 /**
