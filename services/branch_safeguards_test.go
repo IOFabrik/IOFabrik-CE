@@ -15,7 +15,7 @@ func TestBranchManagementDefaultIdentity(t *testing.T) {
 		}{
 			{"custom_default", "Release/2026", "Release/2026", false, false},
 			{"conventional_default", "master", "master", false, false},
-			{"case_is_exact", "release/2026", "Release/2026", false, false},
+			{"case_is_exact", "release/2026", "Release/2026", true, false},
 			{"decoy_main", "main", "Release/2026", false, false},
 			{"decoy_master", "master", "Release/2026", false, false},
 			{"unfetched_github", "work", "Unfetched/Default", true, false},
@@ -23,7 +23,13 @@ func TestBranchManagementDefaultIdentity(t *testing.T) {
 			{"unknown_main", "main", "", false, true},
 		} {
 			t.Run(operation+"/"+scenario.name, func(t *testing.T) {
-				repo := defaultBranchTestRepo(t, "work", "Release/2026", "release/2026", "master")
+				repo := defaultBranchTestRepo(t)
+				svc := NewGitService()
+				for _, branch := range []string{scenario.branch, scenario.defaultBranch} {
+					if branch != "" && !(scenario.cached && branch == scenario.defaultBranch) && !svc.localBranchExists(repo, branch) {
+						runGitCmd(t, repo, "branch", branch)
+					}
+				}
 				runGitCmd(t, repo, "checkout", "-b", "current")
 				settings := NewRepositorySettingsService()
 				if scenario.cached {
@@ -37,7 +43,6 @@ func TestBranchManagementDefaultIdentity(t *testing.T) {
 					}
 				}
 				before := runGitOutput(t, repo, "show-ref")
-				svc := NewGitService()
 				var result OperationResult
 				if operation == "rename" {
 					result = svc.RenameBranch(repo, scenario.branch, "renamed", true)
@@ -154,5 +159,22 @@ func TestBranchManagementRemoteFailurePreservesLocalBranch(t *testing.T) {
 				t.Fatalf("rollback lost upstream: %s", got)
 			}
 		})
+	}
+}
+
+func TestRenameBranchCannotOverwriteAnUnfetchedDefault(t *testing.T) {
+	repo := defaultBranchTestRepo(t, "work")
+	runGitCmd(t, repo, "remote", "add", "origin", "https://github.com/factory/project.git")
+	settings := NewRepositorySettingsService()
+	if saved := settings.WriteRepoPersonalConfig(repo, RepoPersonalConfig{DefaultBranch: ProjectDefaultBranchPreference{AutomaticBranch: "Unfetched/Default", AutomaticOrigin: "factory/project"}}); !saved.Success {
+		t.Fatal(saved.Error)
+	}
+	before := runGitOutput(t, repo, "show-ref")
+	got := NewGitService().RenameBranch(repo, "work", "Unfetched/Default", true)
+	if got.Success || !strings.Contains(got.Error, "protected") {
+		t.Fatalf("renamed into default: %+v", got)
+	}
+	if before != runGitOutput(t, repo, "show-ref") {
+		t.Fatal("blocked rename changed refs")
 	}
 }

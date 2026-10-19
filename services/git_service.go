@@ -747,15 +747,20 @@ func pluralize(singular string, n int) string {
 }
 
 // Revalidate locally at mutation entry; discovery is reserved for open/refresh.
-func (g *GitService) requireBranchManagement(repoPath, branch, upstream string) OperationResult {
+func (g *GitService) requireBranchManagement(repoPath, upstream string, branches ...string) OperationResult {
 	settings := &RepositorySettingsService{runner: g.runner}
 	identity := settings.GetProjectDefaultBranch(repoPath)
 	if identity.Identity != ProjectDefaultKnown || identity.EffectiveBranch == "" {
 		return failedOp("The default branch is unknown. Establish it in Repository Settings before renaming or deleting branches.")
 	}
 	remote, remoteBranch, _ := parseUpstream(upstream)
-	if branch == identity.EffectiveBranch || (remote == "origin" && remoteBranch == identity.EffectiveBranch) {
-		return failedOp("The default branch is protected and cannot be renamed or deleted. Choose another branch.")
+	if remote == "origin" {
+		branches = append(branches, remoteBranch)
+	}
+	for _, branch := range branches {
+		if branch == identity.EffectiveBranch {
+			return failedOp("The default branch is protected and cannot be renamed or deleted. Choose another branch.")
+		}
 	}
 	return successOp("")
 }
@@ -2919,7 +2924,7 @@ func (g *GitService) RenameBranch(repoPath string, oldName string, newName strin
 		return failedOp("New branch name must be different from the current name")
 	}
 	upstream := g.getLocalBranchUpstream(repoPath, oldName)
-	if check := g.requireBranchManagement(repoPath, oldName, upstream); !check.Success {
+	if check := g.requireBranchManagement(repoPath, upstream, oldName, newName); !check.Success {
 		return check
 	}
 
@@ -2997,7 +3002,7 @@ func (g *GitService) DeleteBranch(repoPath string, branchName string, confirm bo
 		return failedOp("Branch name is required")
 	}
 	upstream := g.getLocalBranchUpstream(repoPath, branchName)
-	if check := g.requireBranchManagement(repoPath, branchName, upstream); !check.Success {
+	if check := g.requireBranchManagement(repoPath, upstream, branchName); !check.Success {
 		return check
 	}
 	if !g.localBranchExists(repoPath, branchName) {
