@@ -17,6 +17,7 @@ import {
   TooltipTrigger,
 } from '../../../shared/ui';
 import { shortenRelativeDate } from '../utils/relativeDate';
+import { branchNameFromRef, displayRefName } from '../utils/refs';
 
 // ============================================================================
 // Helpers
@@ -50,7 +51,7 @@ const CONFIG = {
 
 // Color palette for branches (cycling)
 const BRANCH_COLORS = [
-  '#3b82f6', // blue - main/master
+  '#3b82f6', // blue - known default
   '#f59e0b', // amber - feature branches
   '#10b981', // emerald
   '#8b5cf6', // violet
@@ -60,7 +61,6 @@ const BRANCH_COLORS = [
   '#14b8a6', // teal
 ];
 
-const PRIMARY_BRANCH_NAMES = new Set(['main', 'master']);
 
 interface Commit {
   hash: string;
@@ -102,31 +102,24 @@ interface GraphLayout {
 
 type RefColorMap = Map<string, string>;
 
-function normalizeRefName(ref: string): string {
-  return ref
-    .replace(/^refs\/heads\//, '')
-    .replace(/^refs\/remotes\//, '')
-    .replace(/^origin\//, '');
-}
-
 function generateFallbackColor(index: number): string {
   const hue = Math.round((index * 137.508) % 360);
   return `hsl(${hue} 68% 52%)`;
 }
 
-function buildRefColorMap(commits: Commit[]): RefColorMap {
+function buildRefColorMap(commits: Commit[], defaultBranch: string): RefColorMap {
   const refColors: RefColorMap = new Map();
   let nextPaletteIndex = 1;
   let nextGeneratedColorIndex = 0;
 
   for (const commit of commits) {
     for (const ref of commit.refs ?? []) {
-      const normalizedRef = normalizeRefName(ref);
+      const normalizedRef = branchNameFromRef(ref) ?? ref;
       if (!normalizedRef || refColors.has(normalizedRef)) {
         continue;
       }
 
-      if (PRIMARY_BRANCH_NAMES.has(normalizedRef)) {
+      if (defaultBranch !== '' && branchNameFromRef(ref) === defaultBranch) {
         refColors.set(normalizedRef, BRANCH_COLORS[0]);
         continue;
       }
@@ -177,26 +170,26 @@ function createUniqueColorAllocator(initialColors: Iterable<string> = []): () =>
   };
 }
 
-function getCommitRefColor(refs: string[] | undefined, refColors: RefColorMap): string | null {
+function getCommitRefColor(refs: string[] | undefined, refColors: RefColorMap, defaultBranch: string): string | null {
   if (!refs || refs.length === 0) {
     return null;
   }
 
-  const prioritizedRef = refs.find((ref) => PRIMARY_BRANCH_NAMES.has(normalizeRefName(ref))) ?? refs[0];
-  return refColors.get(normalizeRefName(prioritizedRef)) ?? null;
+  const prioritizedRef = refs.find((ref) => defaultBranch !== '' && branchNameFromRef(ref) === defaultBranch) ?? refs[0];
+  return refColors.get(branchNameFromRef(prioritizedRef) ?? prioritizedRef) ?? null;
 }
 
 /**
  * Compute the visual layout for the git graph.
  * Assigns each commit to a column (lane) based on branch topology.
  */
-export function computeGraphLayout(commits: Commit[]): GraphLayout {
+export function computeGraphLayout(commits: Commit[], defaultBranch = ''): GraphLayout {
   if (!commits || commits.length === 0) return { nodes: [], connections: [], maxColumn: 0 };
 
   const nodes: GraphNode[] = [];
   const connections: Connection[] = [];
   const commitByHash = new Map(commits.map((commit) => [commit.hash, commit]));
-  const refColors = buildRefColorMap(commits);
+  const refColors = buildRefColorMap(commits, defaultBranch);
   const allocateColor = createUniqueColorAllocator(refColors.values());
   
   // Track active lanes (columns) - each lane holds the hash of the commit that "owns" it
@@ -207,7 +200,6 @@ export function computeGraphLayout(commits: Commit[]): GraphLayout {
   const commitToRow = new Map<string, number>();
   // Track which branch color to use for each lane
   const laneColors = new Map<number, string>();
-  let nextColorIndex = 0;
 
   commits.forEach((commit, rowIndex) => {
     commitToRow.set(commit.hash, rowIndex);
@@ -224,12 +216,11 @@ export function computeGraphLayout(commits: Commit[]): GraphLayout {
       }
     }
     
-    const explicitRefColor = getCommitRefColor(commit.refs, refColors);
+    const explicitRefColor = getCommitRefColor(commit.refs, refColors, defaultBranch);
     let color = explicitRefColor ?? laneColors.get(column);
 
     if (!color) {
       color = allocateColor();
-      nextColorIndex++;
     }
 
     laneColors.set(column, color);
@@ -284,9 +275,8 @@ export function computeGraphLayout(commits: Commit[]): GraphLayout {
             // Assign a color for the newly activated lane.
             if (!laneColors.has(parentColumn)) {
               const parentCommit = commitByHash.get(parentHash);
-              const parentColor = getCommitRefColor(parentCommit?.refs, refColors);
+              const parentColor = getCommitRefColor(parentCommit?.refs, refColors, defaultBranch);
               laneColors.set(parentColumn, parentColor ?? allocateColor());
-              nextColorIndex++;
             }
           }
         }
@@ -429,6 +419,7 @@ function CommitNode({ node, config, isSelected, onSelect }: CommitNodeProps) {
 }
 
 interface CommitInfoProps {
+  defaultBranch: string;
   node: GraphNode;
   x: number;
   config: typeof CONFIG;
@@ -441,7 +432,7 @@ interface CommitInfoProps {
  * Renders compact commit info with tooltip.
  * Format: "2h · Fix valve…" (no branch refs, just message)
  */
-const CommitInfo = memo(function CommitInfo({ node, x, config, isSelected, onSelect, availableWidth }: CommitInfoProps) {
+const CommitInfo = memo(function CommitInfo({ defaultBranch, node, x, config, isSelected, onSelect, availableWidth }: CommitInfoProps) {
   const y = node.row * config.rowHeight;
   const shortTime = shortenRelativeDate(node.relativeDate);
   const firstLineMessage = node.message.split('\n')[0].trim();
@@ -463,6 +454,7 @@ const CommitInfo = memo(function CommitInfo({ node, x, config, isSelected, onSel
           <button
             type="button"
             onClick={() => onSelect(node.hash)}
+            aria-label={`${firstLineMessage}${defaultBranch && node.refs.some((ref) => branchNameFromRef(ref) === defaultBranch) ? `, default branch ${defaultBranch}` : ''}`}
             className={`
               w-full h-full flex items-center gap-1.5 text-left text-xs px-1
               transition-colors duration-100
@@ -509,7 +501,7 @@ const CommitInfo = memo(function CommitInfo({ node, x, config, isSelected, onSel
                     key={ref}
                     className="px-1.5 py-0.5 bg-blue-500/20 text-blue-600 dark:text-blue-300 rounded text-xs"
                   >
-                    {ref}
+                    {displayRefName(ref, defaultBranch)}
                   </span>
                 ))}
               </div>
@@ -522,6 +514,7 @@ const CommitInfo = memo(function CommitInfo({ node, x, config, isSelected, onSel
 });
 
 interface GitGraphProps {
+  defaultBranch?: string;
   commits: Commit[];
   selectedHash?: string | null;
   onSelectCommit?: (hash: string | null) => void;
@@ -531,7 +524,7 @@ interface GitGraphProps {
 /**
  * Main GitGraph component.
  */
-function GitGraph({ commits, selectedHash, onSelectCommit, className }: GitGraphProps) {
+function GitGraph({ commits, defaultBranch = '', selectedHash, onSelectCommit, className }: GitGraphProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [containerWidth, setContainerWidth] = useState<number | null>(null);
   
@@ -569,8 +562,8 @@ function GitGraph({ commits, selectedHash, onSelectCommit, className }: GitGraph
   }, []);
   
   const { nodes, connections, maxColumn } = useMemo(
-    () => computeGraphLayout(commits),
-    [commits]
+    () => computeGraphLayout(commits, defaultBranch),
+    [commits, defaultBranch]
   );
   
   const handleSelect = useCallback((hash: string) => {
@@ -626,6 +619,7 @@ function GitGraph({ commits, selectedHash, onSelectCommit, className }: GitGraph
           <g className="commit-info">
             {nodes.map(node => (
               <CommitInfo
+                defaultBranch={defaultBranch}
                 key={node.hash}
                 node={node}
                 x={graphWidth}

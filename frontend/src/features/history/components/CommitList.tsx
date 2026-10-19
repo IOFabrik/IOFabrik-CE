@@ -13,6 +13,7 @@ import {
   TooltipTrigger,
 } from '../../../shared/ui';
 import { shortenRelativeDate } from '../utils/relativeDate';
+import { branchNameFromRef, displayRefName } from '../utils/refs';
 
 // ============================================================================
 // Types
@@ -28,6 +29,7 @@ interface Commit {
 }
 
 interface CommitListProps {
+  defaultBranch?: string;
   commits: Commit[];
   selectedHash?: string | null;
   onSelectCommit?: (hash: string | null) => void;
@@ -35,6 +37,7 @@ interface CommitListProps {
 }
 
 interface CommitListItemProps {
+  defaultBranch: string;
   commit: Commit;
   isSelected: boolean;
   onSelect: (hash: string) => void;
@@ -50,6 +53,7 @@ interface CommitListItemProps {
  */
 const CommitListItem = memo(function CommitListItem({
   commit,
+  defaultBranch,
   isSelected,
   onSelect,
 }: CommitListItemProps) {
@@ -63,6 +67,7 @@ const CommitListItem = memo(function CommitListItem({
         <button
           type="button"
           onClick={() => onSelect(commit.hash)}
+          aria-label={`${firstLineMessage}${defaultBranch && commit.refs?.some((ref) => branchNameFromRef(ref) === defaultBranch) ? `, default branch ${defaultBranch}` : ''}`}
           className={`
             w-full text-left px-3 py-1.5 text-xs
             transition-colors duration-100
@@ -111,7 +116,7 @@ const CommitListItem = memo(function CommitListItem({
                   key={ref}
                   className="px-1.5 py-0.5 bg-blue-500/20 text-blue-600 dark:text-blue-300 rounded text-xs"
                 >
-                  {ref}
+                  {displayRefName(ref, defaultBranch)}
                 </span>
               ))}
             </div>
@@ -127,6 +132,7 @@ const CommitListItem = memo(function CommitListItem({
  */
 function CommitList({
   commits,
+  defaultBranch = '',
   selectedHash,
   onSelectCommit,
   className,
@@ -155,6 +161,7 @@ function CommitList({
           <CommitListItem
             key={commit.hash}
             commit={commit}
+            defaultBranch={defaultBranch}
             isSelected={commit.hash === selectedHash}
             onSelect={handleSelect}
           />
