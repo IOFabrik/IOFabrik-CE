@@ -10,6 +10,8 @@ been removed.
 `ProgressService.SyncWithProgress` starts a session before pulling when the
 checked-out branch tracks the remote's advertised default branch. The service
 captures the local revision, upstream tracking ref, and publication destination.
+Merge and Sync share publication resolution independently of fetch mappings,
+including narrow fetches, renamed tracking refs, and explicit push refspecs.
 Feature-branch Sync continues through the existing Sync path without creating
 this session.
 
@@ -64,6 +66,9 @@ Older schema-1 isolated-workspace cleanup remains separate.
 The **Merge** action uses `GitService.CheckBranchConflicts` and
 `StartMergeWithOptions` with a user-selected target. It remains available when
 the project default is unknown.
+
+Each merge analysis claims its review before querying Git; superseded requests
+cannot overwrite a newer analysis even when repository detection or fetching is slow.
 
 The service still contains legacy isolated-workspace preparation and Finish
 helpers. These are separate from the removed feature Update operation. The

@@ -16,7 +16,7 @@ type mergeReview struct {
 func (g *GitService) mergeReview(repoPath string) (mergeReview, bool) {
 	if g.reviews != nil {
 		if review, ok := g.reviews.Load(normalizeRepositoryKey(repoPath)); ok {
-			return review.(mergeReview), true
+			return *review.(*mergeReview), true
 		}
 	}
 	return mergeReview{}, false
@@ -26,6 +26,9 @@ func (g *GitService) validateMergeReview(repoPath, target string) error {
 	review, ok := g.mergeReview(repoPath)
 	if !ok {
 		return nil
+	}
+	if review.targetOID == "" {
+		return fmt.Errorf("This merge is still being checked. Wait for the check to finish, then try again.")
 	}
 	if review.target != target || review.route != g.mergePublicationRoute(repoPath, target) {
 		return fmt.Errorf("The destination or its sharing settings changed. Check the merge again before continuing.")
@@ -47,7 +50,7 @@ func (g *GitService) validateMergeReview(repoPath, target string) error {
 // project default does not change these; changing a route requires a new review.
 func (g *GitService) mergePublicationRoute(repoPath, branch string) string {
 	var route strings.Builder
-	for _, key := range []string{"branch." + branch + ".remote", "branch." + branch + ".merge", "branch." + branch + ".pushRemote", "remote.pushDefault", "push.default"} {
+	for _, key := range []string{"branch." + branch + ".remote", "branch." + branch + ".merge", "branch." + branch + ".pushRemote", "remote.pushDefault", "push.default", "push.autoSetupRemote"} {
 		route.WriteString(g.runner.RunGit(repoPath, "config", "--get-all", key).Stdout)
 		route.WriteByte(0)
 	}
@@ -58,6 +61,6 @@ func (g *GitService) mergePublicationRoute(repoPath, branch string) string {
 
 func (g *GitService) hasMergePublicationTarget(repoPath string) bool {
 	branch := g.DetectRepo(repoPath).Branch
-	target := g.runner.RunGit(repoPath, "for-each-ref", "--format=%(push)", "refs/heads/"+branch)
-	return target.Success && strings.HasPrefix(trimOutput(target.Stdout), "refs/remotes/")
+	remote, ref := resolveBranchPushTarget(g.runner, repoPath, "refs/heads/"+branch)
+	return remote != "" && ref != ""
 }

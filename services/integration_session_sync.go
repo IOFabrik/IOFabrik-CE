@@ -226,20 +226,8 @@ func (s *IntegrationSessionService) resolveDefaultSyncPushTarget(
 	upstreamRemoteName string,
 	upstreamRef string,
 ) (string, string) {
-	result := s.git.RunGit(
-		repoPath,
-		"for-each-ref",
-		"--format=%(push:remotename)%00%(push)",
-		sourceRef,
-	)
-	parts := strings.SplitN(strings.TrimSpace(result.Stdout), "\x00", 2)
-	if result.Success && len(parts) == 2 {
-		pushRemoteName := strings.TrimSpace(parts[0])
-		pushTrackingRef := strings.TrimSpace(parts[1])
-		prefix := "refs/remotes/" + pushRemoteName + "/"
-		if pushRemoteName != "" && strings.HasPrefix(pushTrackingRef, prefix) {
-			return pushRemoteName, "refs/heads/" + strings.TrimPrefix(pushTrackingRef, prefix)
-		}
+	if remote, ref := resolveBranchPushTarget(s.git, repoPath, sourceRef); remote != "" {
+		return remote, ref
 	}
 	return upstreamRemoteName, upstreamRef
 }
