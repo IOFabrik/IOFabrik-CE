@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"iofabrik/internal/acdpair"
+	"iofabrik/internal/acdpairtest"
 	"iofabrik/internal/ldsdkprotocol"
 	"os"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 
 // Scoped hooks re-enter the executable before starting the GUI (or tests).
 func TestMain(m *testing.M) {
+	acdpairtest.Install()
 	if handled, code := RunLDSDKCommand(os.Args[1:], os.Stdin, os.Stdout, os.Stderr); handled {
 		os.Exit(code)
 	}
@@ -192,19 +194,38 @@ func TestPairedSaveGeneratesRepairsAndDeletes(t *testing.T) {
 }
 
 func TestPairedSaveRenamesWithoutSDK(t *testing.T) {
-	for _, target := range []string{"Renamed.ACD", "Controller.acd"} {
+	for _, target := range []string{"Renamed.ACD", "Controller.acd", "Moved/Renamed.ACD"} {
 		t.Run(target, func(t *testing.T) {
 			svc, preview, repo := pairedSaveFixture(t)
 			if result := svc.CommitFiles(repo, "base", []string{"Controller.ACD"}); !result.Success {
 				t.Fatal(result.Error)
 			}
 			preview.runHelper = nil
+			readSignature := func(source string) acdpair.Signature {
+				t.Helper()
+				data, err := os.ReadFile(filepath.Join(repo, acdpair.Preview(source), acdpair.ManifestName))
+				if err != nil {
+					t.Fatal(err)
+				}
+				var manifest acdpair.Manifest
+				if err := acdpair.Decode(data, &manifest); err != nil {
+					t.Fatal(err)
+				}
+				return manifest.Signature
+			}
+			before := readSignature("Controller.ACD")
+			if err := os.MkdirAll(filepath.Dir(filepath.Join(repo, target)), 0700); err != nil {
+				t.Fatal(err)
+			}
 			runGitCmd(t, repo, "mv", "Controller.ACD", target)
 			if result := svc.CommitFiles(repo, "rename", []string{target}); !result.Success {
 				t.Fatal(result.Error)
 			}
 			if err := verifyACDRevision(svc.runner, repo, "HEAD"); err != nil {
 				t.Fatal(err)
+			}
+			if readSignature(target) != before {
+				t.Fatal("rename changed the signature")
 			}
 		})
 	}

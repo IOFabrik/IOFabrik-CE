@@ -3,6 +3,7 @@ package ldsdkprotocol
 import (
 	"encoding/json"
 	"iofabrik/internal/acdpair"
+	"iofabrik/internal/acdpairtest"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -10,6 +11,8 @@ import (
 	"strings"
 	"testing"
 )
+
+func init() { acdpairtest.Install() }
 
 func completeResult(t *testing.T) (Request, Result) {
 	t.Helper()
@@ -27,9 +30,20 @@ func completeResult(t *testing.T) (Request, Result) {
 			t.Fatal(err)
 		}
 	}
+	if err := os.WriteFile(filepath.Join(root, ".gitattributes"), []byte(acdpair.Attributes), 0600); err != nil {
+		t.Fatal(err)
+	}
 	source := acdpair.HashBytes([]byte("source"))
+	manifest := acdpair.Manifest{SchemaVersion: acdpair.SchemaVersion, Source: acdpair.File{Digest: source},
+		Generator: acdpair.Generator{HelperVersion: HelperVersion, VendorRevision: VendorRevision, FormatVersion: FormatVersion}, Files: fixtureInventory(t, root)}
+	for _, f := range manifest.Files {
+		if f.Path == acdpair.OptionsPath {
+			manifest.Generator.ConfigurationSHA256 = f.SHA256
+		}
+	}
+	acdpairtest.Sign(&manifest)
 	return Request{Version, "561feb87-cc9f-4615-aa3d-6e0743521078", "exportExplode", filepath.Join(work, "Example.ACD"), work},
-		Result{Version, "561feb87-cc9f-4615-aa3d-6e0743521078", true, root, FormatVersion, HelperVersion, VendorRevision, "", "", true, &source, fixtureInventory(t, root)}
+		Result{Version, "561feb87-cc9f-4615-aa3d-6e0743521078", true, root, "", "", true, &manifest}
 }
 
 func marshal(t *testing.T, result Result) []byte {
@@ -59,7 +73,8 @@ func TestAcceptsVendorUTF8BOM(t *testing.T) {
 	if err := os.WriteFile(path, append([]byte{0xef, 0xbb, 0xbf}, data...), 0600); err != nil {
 		t.Fatal(err)
 	}
-	result.Files = fixtureInventory(t, result.OutputRoot)
+	result.Manifest.Files = fixtureInventory(t, result.OutputRoot)
+	acdpairtest.Sign(result.Manifest)
 	if _, err := ValidateResult(marshal(t, result), request, true); err != nil {
 		t.Fatal(err)
 	}
@@ -72,9 +87,9 @@ func TestRejectsUntrustedSuccess(t *testing.T) {
 	}{
 		{"protocol", func(r *Result) { r.ProtocolVersion++ }},
 		{"operation", func(r *Result) { r.OperationID = "different" }},
-		{"helper", func(r *Result) { r.HelperVersion = "newer" }},
-		{"vendor", func(r *Result) { r.VendorRevision = "different" }},
-		{"format", func(r *Result) { r.FormatVersion++ }},
+		{"helper", func(r *Result) { r.Manifest.Generator.HelperVersion = "newer" }},
+		{"vendor", func(r *Result) { r.Manifest.Generator.VendorRevision = "different" }},
+		{"format", func(r *Result) { r.Manifest.Generator.FormatVersion++ }},
 		{"failure and success", func(r *Result) { r.FailureCode = "exportFailed" }},
 		{"cleanup", func(r *Result) { r.SDKCleanupConfirmed = false }},
 		{"outside operation", func(r *Result) { r.OutputRoot = filepath.Dir(r.OutputRoot) }},
@@ -188,10 +203,8 @@ func TestRequiresMatchingProcessExit(t *testing.T) {
 		t.Fatal("accepted success after process failure")
 	}
 	result.Success = false
-	result.Source = nil
-	result.Files = nil
+	result.Manifest = nil
 	result.OutputRoot = ""
-	result.FormatVersion = 0
 	result.FailureCode = "exportFailed"
 	result.DiagnosticReference = "diagnostics.log"
 	result.SDKCleanupConfirmed = false

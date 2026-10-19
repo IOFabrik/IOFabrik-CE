@@ -263,8 +263,8 @@ func (g *GitService) relocateACDPreview(s *PreviewGenerationService, repo, old, 
 	}
 	data, err := os.ReadFile(filepath.Join(oldRoot, acdpair.ManifestName))
 	if os.IsNotExist(err) {
-		// Legacy output has no provenance to reuse. Establish ownership using
-		// its exact old format, then generate from the renamed ACD.
+		// Missing provenance cannot be reused. Establish ownership before
+		// regenerating from the renamed ACD.
 		if err := validatePreviewDestination(g.runner, repo, oldRoot); err != nil {
 			return err
 		}
@@ -279,6 +279,9 @@ func (g *GitService) relocateACDPreview(s *PreviewGenerationService, repo, old, 
 	}
 	if manifest.Source.Path != old {
 		return fmt.Errorf("preview ownership changed")
+	}
+	if err := acdpair.VerifyManifest(manifest); err != nil {
+		return regenerate()
 	}
 	// Hash the actual new source; rename detection alone is not provenance.
 	file, err := os.Open(filepath.Join(repo, filepath.FromSlash(source)))
@@ -317,6 +320,9 @@ func (g *GitService) relocateACDPreview(s *PreviewGenerationService, repo, old, 
 	}
 	defer os.RemoveAll(temporary)
 	if err := copyPreviewTree(filepath.Join(oldRoot, acdpair.ContentRoot), filepath.Join(temporary, acdpair.ContentRoot)); err != nil {
+		return err
+	}
+	if err := copyFile(filepath.Join(oldRoot, ".gitattributes"), filepath.Join(temporary, ".gitattributes")); err != nil {
 		return err
 	}
 	manifest.Source.Path = source

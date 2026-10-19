@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	SchemaVersion    = 1
+	SchemaVersion    = 2
 	ManifestName     = "manifest.json"
 	ContentRoot      = "RSLogix5000Content"
 	OptionsPath      = ContentRoot + "/export-options.yaml"
@@ -47,6 +47,7 @@ type Manifest struct {
 	Source        File      `json:"source"`
 	Generator     Generator `json:"generator"`
 	Files         []File    `json:"files"`
+	Signature     Signature `json:"signature"`
 }
 
 type Entry struct {
@@ -117,7 +118,7 @@ func (d Digest) Valid() bool { return d.SizeBytes >= 0 && validHash(d.SHA256) }
 
 // Decode rejects unknown fields, duplicate keys at every depth and trailing JSON.
 func Decode(data []byte, value any) error {
-	if len(data) == 0 || len(data) > MaxManifestBytes {
+	if len(data) == 0 || len(data) > MaxManifestBytes || !utf8.Valid(data) {
 		return fmt.Errorf("invalid manifest size")
 	}
 	d := json.NewDecoder(bytes.NewReader(data))
@@ -226,8 +227,11 @@ func ValidateGroup(s Snapshot, source string) (Manifest, error) {
 	if err := Decode(data, &m); err != nil {
 		return fail("pairing manifest cannot be read: " + err.Error())
 	}
-	if m.SchemaVersion != SchemaVersion || m.Source.Path != source || !m.Source.Digest.Valid() || m.Generator.FormatVersion != 2 || m.Generator.HelperVersion == "" || (len(m.Generator.VendorRevision) != 40 || !validHash(m.Generator.VendorRevision+strings.Repeat("0", 24))) || !validHash(m.Generator.ConfigurationSHA256) {
+	if m.Source.Path != source {
 		return fail("incompatible pairing manifest")
+	}
+	if err := VerifyManifest(m); err != nil {
+		return fail(err.Error())
 	}
 	sourceDigest, err := SourceDigest(s, source)
 	if err != nil {

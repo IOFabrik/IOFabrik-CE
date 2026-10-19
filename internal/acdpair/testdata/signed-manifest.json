@@ -1,0 +1,46 @@
+{
+  "schemaVersion": 2,
+  "source": {
+    "path": "Line/Controller.ACD",
+    "sha256": "1c735af388ff4cc3343910216e2c96a2a18d6a86c4298d2ec20ba2ce155eae9c",
+    "sizeBytes": 12
+  },
+  "generator": {
+    "helperVersion": "0.3.0",
+    "vendorRevision": "923a9675a53637515c8a5088ff7eed41a9b3eb82",
+    "formatVersion": 2,
+    "configurationSha256": "1229f4e793f3aba81cb098fc77fc6bdd0fce28a924b6d528bc26450cd4e7ebd1"
+  },
+  "files": [
+    {
+      "path": ".gitattributes",
+      "sha256": "df5657d2409f099646a3c3a844b2a0d4c1fa91f2bdbdab41e9528931ae1e0788",
+      "sizeBytes": 274
+    },
+    {
+      "path": "RSLogix5000Content/RSLogix5000Content.xml",
+      "sha256": "fa51d0d5aca610f613a2d3a03c44594ddb03c2987bc8917779ae427134a6c765",
+      "sizeBytes": 23
+    },
+    {
+      "path": "RSLogix5000Content/export-options.yaml",
+      "sha256": "1229f4e793f3aba81cb098fc77fc6bdd0fce28a924b6d528bc26450cd4e7ebd1",
+      "sizeBytes": 133
+    },
+    {
+      "path": "RSLogix5000Content/Ω/.st",
+      "sha256": "364b45cefbaea2aab6524cdebadceb35b45e49d5a811093e3ae5441b6f37cf84",
+      "sizeBytes": 13
+    },
+    {
+      "path": "RSLogix5000Content/Ω/😀.st",
+      "sha256": "ab983521178324112852aeded8e2fae02fc166f7460b64bc9d08112ad022c2bc",
+      "sizeBytes": 12
+    }
+  ],
+  "signature": {
+    "algorithm": "Ed25519",
+    "keyId": "21fe31dfa154a261626bf854046fd2271b7bed4b6abe45aa58877ef47f9721b9",
+    "value": "ezllNJVXA1t6KnNLyhQjRDPZnWrCzu+yLH7NoNpS15/4Ypd/xVN2YbP9EUlRtnh9kJ7xzWGiIrVhFvWFGTPeDA=="
+  }
+}

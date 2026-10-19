@@ -1,12 +1,16 @@
-package acdpair
+package acdpair_test
 
 import (
 	"encoding/json"
 	"fmt"
+	. "iofabrik/internal/acdpair"
+	"iofabrik/internal/acdpairtest"
 	"sort"
 	"strings"
 	"testing"
 )
+
+func init() { acdpairtest.Install() }
 
 type memorySnapshot map[string][]byte
 
@@ -30,12 +34,13 @@ func fixture(t *testing.T) (memorySnapshot, Manifest) {
 	s := memorySnapshot{"Line.1/Controller.ACD": []byte("binary\x00bytes")}
 	root := "Line.1/Controller.preview/"
 	files := map[string][]byte{".gitattributes": []byte(Attributes), RootPath: []byte("xml\r\n"), OptionsPath: []byte("options\n"), ContentRoot + "/Routine.st": []byte("logic\r\n")}
-	m := Manifest{SchemaVersion: 1, Source: File{Path: "Line.1/Controller.ACD", Digest: HashBytes(s["Line.1/Controller.ACD"])}, Generator: Generator{"0.2.0", strings.Repeat("a", 40), 2, HashBytes(files[OptionsPath]).SHA256}}
+	m := Manifest{SchemaVersion: SchemaVersion, Source: File{Path: "Line.1/Controller.ACD", Digest: HashBytes(s["Line.1/Controller.ACD"])}, Generator: Generator{"0.3.0", strings.Repeat("a", 40), 2, HashBytes(files[OptionsPath]).SHA256}}
 	for p, b := range files {
 		s[root+p] = b
 		m.Files = append(m.Files, File{Path: p, Digest: HashBytes(b)})
 	}
 	sort.Slice(m.Files, func(i, j int) bool { return m.Files[i].Path < m.Files[j].Path })
+	acdpairtest.Sign(&m)
 	b, _ := json.Marshal(m)
 	s[root+ManifestName] = b
 	return s, m

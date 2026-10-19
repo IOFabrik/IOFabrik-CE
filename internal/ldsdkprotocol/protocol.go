@@ -17,8 +17,8 @@ import (
 )
 
 const (
-	Version        = 2
-	HelperVersion  = "0.2.0"
+	Version        = 3
+	HelperVersion  = "0.3.0"
 	FormatVersion  = 2
 	VendorRevision = "923a9675a53637515c8a5088ff7eed41a9b3eb82"
 	maxResultBytes = acdpair.MaxManifestBytes
@@ -36,18 +36,14 @@ type Request struct {
 // Result is accepted only alongside the process result and validated artifacts.
 // DiagnosticReference names a private log; it must never be rendered as UI copy.
 type Result struct {
-	ProtocolVersion     int             `json:"protocolVersion"`
-	OperationID         string          `json:"operationId"`
-	Success             bool            `json:"success"`
-	OutputRoot          string          `json:"outputRoot"`
-	FormatVersion       int             `json:"formatVersion"`
-	HelperVersion       string          `json:"helperVersion"`
-	VendorRevision      string          `json:"vendorRevision"`
-	FailureCode         string          `json:"failureCode"`
-	DiagnosticReference string          `json:"diagnosticReference"`
-	SDKCleanupConfirmed bool            `json:"sdkCleanupConfirmed"`
-	Source              *acdpair.Digest `json:"source"`
-	Files               []acdpair.File  `json:"files"`
+	ProtocolVersion     int               `json:"protocolVersion"`
+	OperationID         string            `json:"operationId"`
+	Success             bool              `json:"success"`
+	OutputRoot          string            `json:"outputRoot"`
+	FailureCode         string            `json:"failureCode"`
+	DiagnosticReference string            `json:"diagnosticReference"`
+	SDKCleanupConfirmed bool              `json:"sdkCleanupConfirmed"`
+	Manifest            *acdpair.Manifest `json:"manifest"`
 }
 
 // Progress identifies stages without claiming percentage accuracy. Publication
@@ -68,19 +64,16 @@ func ValidateResult(data []byte, request Request, processSucceeded bool) (Result
 	}
 	// Pointers distinguish explicit false from a missing required boolean.
 	var wire struct {
-		ProtocolVersion     int             `json:"protocolVersion"`
-		OperationID         string          `json:"operationId"`
-		Success             *bool           `json:"success"`
-		OutputRoot          string          `json:"outputRoot"`
-		FormatVersion       int             `json:"formatVersion"`
-		HelperVersion       string          `json:"helperVersion"`
-		VendorRevision      string          `json:"vendorRevision"`
-		FailureCode         string          `json:"failureCode"`
-		DiagnosticReference string          `json:"diagnosticReference"`
-		SDKCleanupConfirmed *bool           `json:"sdkCleanupConfirmed"`
-		Source              *acdpair.Digest `json:"source"`
-		Files               []acdpair.File  `json:"files"`
+		ProtocolVersion     int               `json:"protocolVersion"`
+		OperationID         string            `json:"operationId"`
+		Success             *bool             `json:"success"`
+		OutputRoot          string            `json:"outputRoot"`
+		FailureCode         string            `json:"failureCode"`
+		DiagnosticReference string            `json:"diagnosticReference"`
+		SDKCleanupConfirmed *bool             `json:"sdkCleanupConfirmed"`
+		Manifest            *acdpair.Manifest `json:"manifest"`
 	}
+
 	if err := acdpair.Decode(data, &wire); err != nil {
 		return result, fmt.Errorf("decode helper result: %w", err)
 	}
@@ -88,63 +81,81 @@ func ValidateResult(data []byte, request Request, processSucceeded bool) (Result
 		return result, errors.New("incomplete helper result")
 	}
 	if request.ProtocolVersion != Version || request.Operation != "exportExplode" || request.OperationID == "" ||
-		wire.ProtocolVersion != Version || wire.OperationID != request.OperationID ||
-		wire.HelperVersion != HelperVersion || wire.VendorRevision != VendorRevision {
+		wire.ProtocolVersion != Version || wire.OperationID != request.OperationID {
 		return result, errors.New("incompatible helper result identity")
 	}
 	result = Result{wire.ProtocolVersion, wire.OperationID, *wire.Success, wire.OutputRoot,
-		wire.FormatVersion, wire.HelperVersion, wire.VendorRevision, wire.FailureCode,
-		wire.DiagnosticReference, *wire.SDKCleanupConfirmed, wire.Source, wire.Files}
+		wire.FailureCode, wire.DiagnosticReference, *wire.SDKCleanupConfirmed, wire.Manifest}
+
 	if result.Success != processSucceeded {
 		return Result{}, errors.New("helper result contradicts process exit")
 	}
 	if !result.Success {
-		if result.FailureCode == "" || result.OutputRoot != "" || result.FormatVersion != 0 || result.Source != nil || len(result.Files) != 0 ||
+		if result.FailureCode == "" || result.OutputRoot != "" || result.Manifest != nil ||
 			(result.DiagnosticReference != "" && result.DiagnosticReference != "diagnostics.log") {
 			return Result{}, errors.New("invalid helper failure result")
 		}
 		return result, nil
 	}
 	if !result.SDKCleanupConfirmed || result.FailureCode != "" || result.DiagnosticReference != "" ||
-		result.FormatVersion != FormatVersion || !filepath.IsAbs(request.WorkDirectory) ||
+		!filepath.IsAbs(request.WorkDirectory) ||
 		!samePath(result.OutputRoot, filepath.Join(request.WorkDirectory, "output")) {
 		return Result{}, errors.New("invalid helper success result")
 	}
 	if err := validateOutput(result.OutputRoot); err != nil {
 		return Result{}, err
 	}
-	if result.Source == nil || !result.Source.Valid() {
-		return Result{}, errors.New("missing source snapshot identity")
+	if result.Manifest == nil || result.Manifest.Source.Path != "" ||
+		result.Manifest.Generator.HelperVersion != HelperVersion || result.Manifest.Generator.VendorRevision != VendorRevision {
+		return Result{}, errors.New("missing or incompatible signed generation record")
 	}
-	if err := validateInventory(result.OutputRoot, result.Files); err != nil {
+	if err := ValidateArtifacts(result.OutputRoot, *result.Manifest); err != nil {
 		return Result{}, err
 	}
+
 	return result, nil
+}
+
+// ValidateArtifacts rechecks the signed generated bytes after copying them into
+// publication staging. Unrelated preview-wrapper siblings remain unowned.
+func ValidateArtifacts(root string, manifest acdpair.Manifest) error {
+	if err := acdpair.VerifyManifest(manifest); err != nil {
+		return err
+	}
+	if err := requirePhysicalPath(root); err != nil {
+		return err
+	}
+	if err := ValidateContent(filepath.Join(root, acdpair.ContentRoot)); err != nil {
+		return err
+	}
+	return validateInventory(root, manifest.Files)
 }
 
 func validateInventory(root string, files []acdpair.File) error {
 	expected := map[string]acdpair.Digest{}
-	previous := ""
 	for _, file := range files {
-		if !acdpair.SafePath(file.Path) || !strings.HasPrefix(file.Path, acdpair.ContentRoot+"/") || file.Path <= previous || !file.Digest.Valid() {
-			return errors.New("invalid helper inventory")
-		}
-		previous = file.Path
 		expected[file.Path] = file.Digest
 	}
-	if len(expected) == 0 {
-		return errors.New("missing helper inventory")
-	}
+
 	err := filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
 		if entry.IsDir() {
+			if path != root && filepath.Dir(path) == root && entry.Name() != acdpair.ContentRoot {
+				return filepath.SkipDir
+			}
 			return nil
 		}
 		relative, err := filepath.Rel(root, path)
 		if err != nil {
 			return err
+		}
+		if relative == acdpair.ManifestName || !acdpair.Owned(filepath.ToSlash(relative)) {
+			return nil
+		}
+		if !entry.Type().IsRegular() {
+			return errors.New("generated artifact is not a regular file")
 		}
 		want, ok := expected[filepath.ToSlash(relative)]
 		if !ok {
@@ -205,10 +216,20 @@ func validateOutput(root string) error {
 		return err
 	}
 	entries, err := os.ReadDir(root)
-	if err != nil || len(entries) != 1 || entries[0].Name() != "RSLogix5000Content" || !entries[0].IsDir() {
+	if err != nil || len(entries) != 2 {
 		return errors.New("unexpected helper output layout")
 	}
-	return ValidateContent(filepath.Join(root, "RSLogix5000Content"))
+	for _, entry := range entries {
+		if entry.Name() == acdpair.ContentRoot && entry.IsDir() {
+			continue
+		}
+		if entry.Name() == ".gitattributes" && entry.Type().IsRegular() {
+			continue
+		}
+		return errors.New("unexpected helper output layout")
+	}
+
+	return nil
 }
 
 // ValidateContent recognizes compatible vendor content without imposing any

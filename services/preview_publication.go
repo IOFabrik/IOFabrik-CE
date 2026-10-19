@@ -286,7 +286,7 @@ func (s *PreviewGenerationService) publishPreview(before previewContext, output,
 	if err := copyPreviewTree(filepath.Join(output, "RSLogix5000Content"), filepath.Join(newRoot, "RSLogix5000Content")); err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(newRoot, ".gitattributes"), []byte(previewAttributes), 0600); err != nil {
+	if err := copyFile(filepath.Join(output, ".gitattributes"), filepath.Join(newRoot, ".gitattributes")); err != nil {
 		return err
 	}
 	if err := copyFile(filepath.Join(output, acdpair.ManifestName), filepath.Join(newRoot, acdpair.ManifestName)); err != nil {
@@ -297,7 +297,19 @@ func (s *PreviewGenerationService) publishPreview(before previewContext, output,
 			return err
 		}
 	}
-	if err := ldsdkprotocol.ValidateContent(filepath.Join(newRoot, "RSLogix5000Content")); err != nil {
+	data, err := previewReadLimited(filepath.Join(newRoot, acdpair.ManifestName), acdpair.MaxManifestBytes)
+	var manifest acdpair.Manifest
+	if err != nil {
+		return err
+	}
+	if err := acdpair.Decode(data, &manifest); err != nil {
+		return err
+	}
+	relativeSource, err := filepath.Rel(before.Root, before.Destination)
+	if err != nil || acdpair.Preview(manifest.Source.Path) != filepath.ToSlash(relativeSource) || !acdpair.SafeSourcePath(manifest.Source.Path) {
+		return fmt.Errorf("signed preview source locator does not match destination")
+	}
+	if err := ldsdkprotocol.ValidateArtifacts(newRoot, manifest); err != nil {
 		return err
 	}
 	if err := verifyPreviewAttributes(s.runner, before.Root, before.Destination, newRoot, filepath.Join(stage, "attributes")); err != nil {
