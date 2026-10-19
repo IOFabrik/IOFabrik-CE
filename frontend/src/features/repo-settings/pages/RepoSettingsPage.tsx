@@ -1774,8 +1774,11 @@ const RenameBranchModal = memo(function RenameBranchModal({
   );
 });
 
-const BranchManagementPanel = memo(function BranchManagementPanel({ repoPath }: BranchManagementPanelProps): JSX.Element {
-  const { branches, refreshBranches, renameBranch, deleteBranch } = useRepo();
+export const BranchManagementPanel = memo(function BranchManagementPanel({ repoPath }: BranchManagementPanelProps): JSX.Element {
+  const { branches, refreshBranches, renameBranch, deleteBranch, projectDefaultBranch } = useRepo();
+  const defaultBranch = projectDefaultBranch?.identity === 'known' ? projectDefaultBranch.effectiveBranch : '';
+  const isProtectedBranch = useCallback((branch: LocalBranchRow) => branch.name === defaultBranch || branch.upstream === `origin/${defaultBranch}`, [defaultBranch]);
+  const unknownDefaultMessage = 'Establish the default branch in Repository Settings before renaming or deleting branches.';
   const [renameOpen, setRenameOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [selectedBranch, setSelectedBranch] = useState<LocalBranchRow | null>(null);
@@ -1783,6 +1786,14 @@ const BranchManagementPanel = memo(function BranchManagementPanel({ repoPath }: 
   const [isDeleting, setIsDeleting] = useState(false);
   const [sortBy, setSortBy] = useState<'name' | 'lastUpdatedUnix'>('name');
   const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('asc');
+
+  useEffect(() => {
+    if (!defaultBranch || (selectedBranch && isProtectedBranch(selectedBranch))) {
+      setRenameOpen(false);
+      setDeleteOpen(false);
+      setSelectedBranch(null);
+    }
+  }, [defaultBranch, selectedBranch, isProtectedBranch]);
 
   const TWO_WEEKS_SECONDS = 14 * 24 * 60 * 60;
 
@@ -1836,13 +1847,13 @@ const BranchManagementPanel = memo(function BranchManagementPanel({ repoPath }: 
   }, []);
 
   const isInactiveBranch = useCallback((branch: LocalBranchRow): boolean => {
-    const isProtected = branch.name === 'main' || branch.name === 'master';
-    if (isProtected) return false;
+    const isProtected = isProtectedBranch(branch);
+    if (!defaultBranch || isProtected) return false;
     const ts = branch.lastUpdatedUnix || 0;
     if (ts <= 0) return false;
     const now = Math.floor(Date.now() / 1000);
     return now-ts > TWO_WEEKS_SECONDS;
-  }, [TWO_WEEKS_SECONDS]);
+  }, [TWO_WEEKS_SECONDS, defaultBranch, isProtectedBranch]);
 
   const openRename = useCallback((branch: LocalBranchRow): void => {
     setSelectedBranch(branch);
@@ -1935,8 +1946,8 @@ const BranchManagementPanel = memo(function BranchManagementPanel({ repoPath }: 
                 </TableRow>
               ) : (
                 sortedBranches.map((branch) => {
-                  const isProtected = branch.name === 'main' || branch.name === 'master';
-                  const cannotDelete = isProtected || branch.isCurrent;
+                  const isProtected = isProtectedBranch(branch);
+                  const cannotDelete = !defaultBranch || isProtected || branch.isCurrent;
                   const isInactive = isInactiveBranch(branch);
 
                   return (
@@ -1962,8 +1973,8 @@ const BranchManagementPanel = memo(function BranchManagementPanel({ repoPath }: 
                           size="sm"
                           variant="outline"
                           onClick={() => openRename(branch)}
-                          disabled={isProtected}
-                          title={isProtected ? 'main/master cannot be renamed' : 'Rename branch'}
+                          disabled={!defaultBranch || isProtected}
+                          title={!defaultBranch ? unknownDefaultMessage : isProtected ? 'The default branch cannot be renamed' : 'Rename branch'}
                         >
                           <Edit3 style={iconStyleSm} className="mr-1" />
                           Rename
@@ -1976,8 +1987,10 @@ const BranchManagementPanel = memo(function BranchManagementPanel({ repoPath }: 
                           onClick={() => openDelete(branch)}
                           disabled={cannotDelete}
                           title={
-                            isProtected
-                              ? 'main/master cannot be deleted'
+                            !defaultBranch
+                              ? unknownDefaultMessage
+                              : isProtected
+                                ? 'The default branch cannot be deleted'
                               : branch.isCurrent
                                 ? 'Current branch cannot be deleted'
                                 : 'Delete branch'
@@ -1994,7 +2007,7 @@ const BranchManagementPanel = memo(function BranchManagementPanel({ repoPath }: 
             </TableBody>
           </Table>
           <p className="text-xs text-theme-muted mt-3">
-            Protected branches (main/master) cannot be renamed or deleted. Current branch cannot be deleted.
+            {defaultBranch ? 'The default branch cannot be renamed or deleted. The current branch cannot be deleted.' : unknownDefaultMessage}
           </p>
         </CardContent>
       </Card>

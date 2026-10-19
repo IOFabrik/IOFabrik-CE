@@ -31,11 +31,11 @@ function ProjectDefaultBranchCard(): JSX.Element {
         <p className="text-sm text-theme-secondary">
           Source: {github ? 'GitHub' : selection?.source === 'fallback' ? 'Local fallback' : 'Not established'}
         </p>
-        {github && !selection.hasLocalRef && <p className="text-sm text-theme-secondary">This default is identified, but its commits are not available locally. Fetch the project&apos;s branches before using it for an update or merge.</p>}
+        {github && !selection.hasLocalRef && <p className="text-sm text-theme-secondary">This default is identified, but its commits are not available locally. Fetch the project&apos;s branches before using it for a merge.</p>}
         {selection?.fallbackBranch && <p className="text-sm text-theme-secondary">
           Fallback: {selection.fallbackBranch}{selection.fallbackStatus === 'unavailable' ? ' (unavailable)' : github ? ' (inactive while GitHub’s default is known)' : ''}
         </p>}
-        {!github && <p className="text-sm text-theme-secondary">Without an available fallback, the default is unknown. Update and branch rename, deletion, and automatic cleanup require a known default. Merge and Change Request targets need an explicit choice.</p>}
+        {!github && <p className="text-sm text-theme-secondary">Without an available fallback, the default is unknown. Branch rename, deletion, and automatic cleanup require a known default. Merge and Change Request targets need an explicit choice.</p>}
         {selection?.lookupMessage && <p className="text-sm text-theme-secondary">{selection.lookupMessage}</p>}
         {projectDefaultBranchError && <p role="alert" className="text-sm text-red-400">{projectDefaultBranchError}</p>}
         <div className="flex flex-wrap gap-2">

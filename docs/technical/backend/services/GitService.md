@@ -55,8 +55,8 @@ No event emission — all methods are synchronous request/response. For progress
 | `GetBranches(repoPath)` | `git branch -a` | — |
 | `CreateBranch(repoPath, name)` | `git checkout -b <name>` | "New Task" |
 | `SwitchBranch(repoPath, name)` | `git checkout <name>` | "Switch Task" |
-| `DeleteBranch(repoPath, name)` | `git branch -d <name>` | — |
-| `RenameBranch(repoPath, old, new)` | `git branch -m <old> <new>` | — |
+| `DeleteBranch(repoPath, name, confirm)` | Delete locally and, if tracked, remotely | Known default required; default/current branches protected |
+| `RenameBranch(repoPath, old, new, confirm)` | Rename locally and, if tracked, remotely | Known default required; default protected; rollback on remote failure |
 | `GetBranchTrackingInfo(repoPath)` | `git for-each-ref --format=...` | — |
 
 ### Sync Operations
@@ -165,3 +165,5 @@ See [Git Workflows](../../guides/Git%20Workflows.md) for complete workflow decis
 ---
 
 **Related:** [ProgressService](ProgressService.md) (progress-wrapped versions) | [LFSService](LFSService.md) | [Git Workflows](../../guides/Git%20Workflows.md)
+
+Rename, deletion, and post-merge cleanup use the shared effective default, preserving exact branch case. Conventional names have no special protection. Each mutation validates current personal settings and origin locally; it does not perform GitHub discovery or open a chooser. A known GitHub default remains protected even before its commits are fetched. An origin upstream pointing at that default is protected too. If identity becomes unknown, establish it in Repository Settings before managing branches. Merge targets already under review remain unchanged.

@@ -746,9 +746,18 @@ func pluralize(singular string, n int) string {
 	return singular + "s"
 }
 
-func isProtectedBranchName(name string) bool {
-	lower := strings.ToLower(strings.TrimSpace(name))
-	return lower == "main" || lower == "master"
+// Revalidate locally at mutation entry; discovery is reserved for open/refresh.
+func (g *GitService) requireBranchManagement(repoPath, branch, upstream string) OperationResult {
+	settings := &RepositorySettingsService{runner: g.runner}
+	identity := settings.GetProjectDefaultBranch(repoPath)
+	if identity.Identity != ProjectDefaultKnown || identity.EffectiveBranch == "" {
+		return failedOp("The default branch is unknown. Establish it in Repository Settings before renaming or deleting branches.")
+	}
+	remote, remoteBranch, _ := parseUpstream(upstream)
+	if branch == identity.EffectiveBranch || (remote == "origin" && remoteBranch == identity.EffectiveBranch) {
+		return failedOp("The default branch is protected and cannot be renamed or deleted. Choose another branch.")
+	}
+	return successOp("")
 }
 
 // firstLsRemoteSha returns the object id from the first line of `git ls-remote`
@@ -2909,8 +2918,9 @@ func (g *GitService) RenameBranch(repoPath string, oldName string, newName strin
 	if oldName == newName {
 		return failedOp("New branch name must be different from the current name")
 	}
-	if isProtectedBranchName(oldName) {
-		return failedOp(fmt.Sprintf("Branch '%s' is protected and cannot be renamed", oldName))
+	upstream := g.getLocalBranchUpstream(repoPath, oldName)
+	if check := g.requireBranchManagement(repoPath, oldName, upstream); !check.Success {
+		return check
 	}
 
 	nameValidation := g.runner.RunGit(repoPath, "check-ref-format", "--branch", newName)
@@ -2925,7 +2935,6 @@ func (g *GitService) RenameBranch(repoPath string, oldName string, newName strin
 		return failedOp(fmt.Sprintf("Branch '%s' already exists", newName))
 	}
 
-	upstream := g.getLocalBranchUpstream(repoPath, oldName)
 	remote, remoteBranch, hasUpstream := parseUpstream(upstream)
 
 	renameResult := g.runner.RunGit(repoPath, "branch", "-m", oldName, newName)
@@ -2987,8 +2996,9 @@ func (g *GitService) DeleteBranch(repoPath string, branchName string, confirm bo
 	if branchName == "" {
 		return failedOp("Branch name is required")
 	}
-	if isProtectedBranchName(branchName) {
-		return failedOp(fmt.Sprintf("Branch '%s' is protected and cannot be deleted", branchName))
+	upstream := g.getLocalBranchUpstream(repoPath, branchName)
+	if check := g.requireBranchManagement(repoPath, branchName, upstream); !check.Success {
+		return check
 	}
 	if !g.localBranchExists(repoPath, branchName) {
 		return failedOp(fmt.Sprintf("Branch '%s' does not exist", branchName))
@@ -3002,7 +3012,6 @@ func (g *GitService) DeleteBranch(repoPath string, branchName string, confirm bo
 		return failedOp("Cannot delete the currently checked-out branch")
 	}
 
-	upstream := g.getLocalBranchUpstream(repoPath, branchName)
 	remote, remoteBranch, hasUpstream := parseUpstream(upstream)
 
 	if hasUpstream {

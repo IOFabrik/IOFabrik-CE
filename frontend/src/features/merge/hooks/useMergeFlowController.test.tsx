@@ -14,6 +14,7 @@ import { useMergeFlowController } from './useMergeFlowController';
 function createRepoValue(overrides: Record<string, unknown> = {}) {
   return {
     repoPath: null,
+    projectDefaultBranch: { identity: 'unknown', effectiveBranch: '' },
     repoInfo: { branch: 'feature/tank-logic' },
     branches: null,
     conflictedFiles: [],
@@ -93,6 +94,30 @@ describe('useMergeFlowController', () => {
     const { result } = renderHook(() => useMergeFlowController());
     await act(async () => { await result.current.handleStartMerge(); });
     expect(repo.startMerge).toHaveBeenCalledWith('release/2026', 'work', expect.any(Object));
+  });
+
+  it('refreshes cleanup eligibility without changing the reviewed merge', async () => {
+    let repo = createRepoValue({
+      repoPath: '/project', repoInfo: { branch: 'destination' },
+      projectDefaultBranch: { identity: 'known', effectiveBranch: 'trunk' },
+      branches: { local: [{ name: 'main', isCurrent: false }, { name: 'destination', isCurrent: true }] },
+      conflictCheckResult: { success: true, targetBranch: 'destination', sourceBranch: 'main', autoCompleted: true },
+    });
+    useRepoMock.mockImplementation(() => repo);
+    const { result, rerender } = renderHook(() => useMergeFlowController());
+    expect(result.current.canDeleteMergedBranch).toBe(true);
+    for (const effectiveBranch of ['main', '']) {
+      repo = { ...repo, projectDefaultBranch: { identity: effectiveBranch ? 'known' : 'unknown', effectiveBranch } };
+      rerender();
+      expect(result.current.canDeleteMergedBranch).toBe(false);
+      await act(async () => { expect(await result.current.handleDeleteMergedBranch()).toBe(false); });
+      expect(repo.deleteBranch).not.toHaveBeenCalled();
+      expect(result.current.effectiveTarget).toBe('destination');
+      expect(result.current.mergeOutcomeState).toBe('success');
+    }
+    repo = { ...repo, projectDefaultBranch: { identity: 'known', effectiveBranch: 'trunk' }, repoInfo: { branch: 'main' } };
+    rerender();
+    expect(result.current.canDeleteMergedBranch).toBe(false);
   });
 
   it('skips repository setup work when disabled', () => {
