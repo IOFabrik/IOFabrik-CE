@@ -57,7 +57,7 @@ On success, the helper flushes `result.json.tmp` and renames it to `result.json`
       "configurationSha256": "<SHA-256 of export-options.yaml>"
     },
     "files": [
-      { "path": ".gitattributes", "sha256": "<64 lowercase hex digits>", "sizeBytes": 258 },
+      { "path": ".gitattributes", "sha256": "<64 lowercase hex digits>", "sizeBytes": 274 },
       { "path": "RSLogix5000Content/RSLogix5000Content.xml", "sha256": "<64 lowercase hex digits>", "sizeBytes": 456 }
     ],
     "signature": { "algorithm": "Ed25519", "keyId": "<SHA-256 of trusted public key>", "value": "<Base64 signature>" }
@@ -103,7 +103,7 @@ A persistent, nonmodal notification at the bottom right displays copy, export, g
 
 ## Runtime and packaging boundary
 
-The development helper targets .NET 10 and pins `RockwellAutomation.LogixDesigner.CSClient` to `2.1.974`. Its published dependency directory includes the client package's `FtspAdapter.exe`, managed dependencies and the vendor MIT notice. A framework-dependent build requires a compatible installed .NET runtime.
+The development helper targets .NET 10 and pins `RockwellAutomation.LogixDesigner.CSClient` to `2.1.974` and `BouncyCastle.Cryptography` to `2.7.0`. Its published dependency directory includes the client package's `FtspAdapter.exe`, managed dependencies and both dependency notices. A framework-dependent build requires a compatible installed .NET runtime.
 
 These pins identify the tested development combination; they do not establish that all SDK or Studio versions are supported. SDK-client redistribution permissions and the complete installer payload remain release prerequisites. No helper payload is added to the app installer by this contract.
 
