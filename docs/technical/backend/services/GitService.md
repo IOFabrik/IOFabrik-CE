@@ -66,7 +66,6 @@ No event emission — all methods are synchronous request/response. For progress
 | `Push(repoPath)` | `git push` | "Share" |
 | `PushWithSetUpstream(repoPath, branch)` | `git push -u origin <branch>` | "Share" (first time) |
 | `Fetch(repoPath)` | `git fetch --all` | — |
-| `Sync(repoPath)` | `git pull --no-rebase && git push` | "Sync" |
 
 ### Merge Operations
 | Method | Git Command | User Label |

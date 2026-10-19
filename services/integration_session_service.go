@@ -268,6 +268,18 @@ func (s *IntegrationSessionService) ShareSession(sessionID string) OperationResu
 		done(result, err)
 		return result
 	}
+
+	release := sharedRepositoryCoordinator.lockRepo(session.OpenProjectPath)
+	defer release()
+
+	// Closing a completed review may win the lock while this action waits.
+	// Re-read it before publishing so a queued action cannot revive it.
+	session, err = s.store.load(sessionID)
+	if err != nil {
+		result := failedOp("This Sync review is no longer available. Refresh the project and try Sync again.")
+		done(result, err)
+		return result
+	}
 	if !sessionIsDefaultSync(session) || (session.State != integrationStateUpdated && session.State != integrationStateSharing) {
 		result := failedOp(s.messageFor(session.State))
 		done(result, nil)
@@ -277,9 +289,6 @@ func (s *IntegrationSessionService) ShareSession(sessionID string) OperationResu
 	if session.RemoteName == "" || session.ShareRef == "" {
 		return failedOp("Your work is saved on this computer. Check the sharing destination in Repository Settings, then try Sync again.")
 	}
-
-	release := sharedRepositoryCoordinator.lockRepo(session.OpenProjectPath)
-	defer release()
 
 	featureOID, ok := s.revision(session.OpenProjectPath, session.SourceRef)
 	if !ok || featureOID != session.FeatureOIDAfterMerge {
@@ -324,7 +333,8 @@ func (s *IntegrationSessionService) ShareSession(sessionID string) OperationResu
 	return result
 }
 
-// CancelSession aborts an unfinished Sync or recovery merge, or discards an isolated review.
+// CancelSession aborts an unfinished merge or closes a completed Sync review
+// without changing its saved result. It also discards isolated reviews.
 // Cancelling a session that is already gone succeeds.
 func (s *IntegrationSessionService) CancelSession(sessionID string) OperationResult {
 	done := LogMethod("IntegrationSessionService.CancelSession", map[string]interface{}{"sessionId": sessionID})
@@ -343,6 +353,19 @@ func (s *IntegrationSessionService) CancelSession(sessionID string) OperationRes
 
 	release := sharedRepositoryCoordinator.lockRepo(session.OpenProjectPath)
 	defer release()
+
+	if sessionIsDefaultSync(session) && session.State == integrationStateUpdated {
+		if err := s.store.delete(session.SessionID); err != nil {
+			result := failedOp("IOFabrik couldn't close this Sync review. Check local storage access and try again.")
+			done(result, err)
+			return result
+		}
+		session.State = integrationStateCancelled
+		s.emit(session)
+		result := successOp("Sync review closed. Your saved work is still on this computer.")
+		done(result, nil)
+		return result
+	}
 
 	if sessionUsesOpenProject(session) {
 		if sessionIsMergeRecovery(session) {

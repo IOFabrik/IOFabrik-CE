@@ -8,64 +8,62 @@ import (
 	"time"
 )
 
-// defaultSyncTarget is resolved entirely from the checked-out branch's Git
-// configuration. It intentionally does not use mergeTargetRef, whose feature
-// workflow correctly excludes integration branches.
-type defaultSyncTarget struct {
+// syncTarget captures routes independently of the project's default identity.
+type syncTarget struct {
 	sourceRef         string
 	sourceOID         string
+	pullRemoteName    string
+	pullRef           string
 	pushRemoteName    string
 	remoteTrackingRef string
 	shareRef          string
 }
 
-// IsDefaultBranchSyncEligible is a read-only frontend preflight used to show
-// the protected-default-branch confirmation before Sync mutates Git state.
-func (s *IntegrationSessionService) IsDefaultBranchSyncEligible(repoPath string) bool {
-	_, ok := s.resolveDefaultSyncTarget(strings.TrimSpace(repoPath))
-	return ok
+// RequiresSyncConfirmation uses only the shared local identity/cache. Unknown
+// identity gets the same confirmation and recovery as the effective default.
+func (s *IntegrationSessionService) RequiresSyncConfirmation(repoPath string) bool {
+	branch := strings.TrimSpace(s.git.RunGit(repoPath, "branch", "--show-current").Stdout)
+	return requiresSyncConfirmation(s.git, repoPath, branch)
 }
 
-// BeginDefaultBranchSync records the restoration baseline before the existing
-// ProgressService pull begins. Ineligible repositories remain on the legacy
-// feature-branch Sync path.
-//
-//wails:ignore
-func (s *IntegrationSessionService) BeginDefaultBranchSync(repoPath string) (string, bool, error) {
-	repoPath = strings.TrimSpace(repoPath)
-	target, eligible := s.resolveDefaultSyncTarget(repoPath)
-	if !eligible {
-		return "", false, nil
-	}
+func requiresSyncConfirmation(runner *CommandRunner, repoPath, branch string) bool {
+	settings := NewRepositorySettingsService()
+	settings.runner = runner
+	identity := settings.GetProjectDefaultBranch(repoPath)
+	return identity.Identity != ProjectDefaultKnown || identity.EffectiveBranch == branch
+}
 
+// beginSync records the restoration baseline using the routes ProgressService
+// will execute. Known work branches retain their ordinary Sync behavior.
+func (s *IntegrationSessionService) beginSync(repoPath string, target syncTarget) (string, error) {
 	release := sharedRepositoryCoordinator.lockRepo(repoPath)
 	defer release()
 
+	identity := repositoryLockKey(s.git, repoPath)
+	if existing, found := s.currentSession(identity); found {
+		if integrationSessionIsUsable(existing) {
+			return "", fmt.Errorf("another review is already active. Finish or cancel it before syncing")
+		}
+		if err := s.store.delete(existing.SessionID); err != nil {
+			return "", fmt.Errorf("The previous Sync record could not be replaced. Check local storage access and reopen the project.")
+		}
+	}
+
+	if target.pullRef == "" || !requiresSyncConfirmation(s.git, repoPath, strings.TrimPrefix(target.sourceRef, "refs/heads/")) {
+		return "", nil
+	}
+
 	if mergeInProgress(s.git, repoPath) {
-		return "", true, fmt.Errorf("another merge is already in progress")
+		return "", fmt.Errorf("another merge is already in progress. Finish or cancel it before syncing")
 	}
 	status := s.git.RunGit(repoPath, "status", "--porcelain")
 	if !status.Success || strings.TrimSpace(status.Stdout) != "" {
-		return "", true, fmt.Errorf("this project has unsaved files. Save or discard them before syncing")
-	}
-
-	identity := repositoryLockKey(s.git, repoPath)
-	if existing, found := s.currentSession(identity); found {
-		if sessionIsDefaultSync(existing) && existing.State == integrationStateStarting &&
-			existing.SourceRef == target.sourceRef && existing.FeatureOIDBeforeMerge == target.sourceOID {
-			return existing.SessionID, true, nil
-		}
-		if integrationSessionIsUsable(existing) {
-			return "", true, fmt.Errorf("another review is already active for this project")
-		}
-		if err := s.store.delete(existing.SessionID); err != nil {
-			return "", true, fmt.Errorf("couldn't replace the previous Sync record: %w", err)
-		}
+		return "", fmt.Errorf("this project has unsaved files. Save or discard them before syncing")
 	}
 
 	sessionID, err := newIntegrationSessionID()
 	if err != nil {
-		return "", true, err
+		return "", fmt.Errorf("Sync could not start its recovery record. Reopen the project and try again.")
 	}
 	now := time.Now().Unix()
 	remoteOID, _ := s.revision(repoPath, target.remoteTrackingRef)
@@ -90,17 +88,17 @@ func (s *IntegrationSessionService) BeginDefaultBranchSync(repoPath string) (str
 		UpdatedAt:             now,
 	}
 	if err := s.store.save(session); err != nil {
-		return "", true, err
+		return "", fmt.Errorf("The Sync recovery record could not be saved. Check local storage access and try again.")
 	}
 	s.emit(session)
-	return sessionID, true, nil
+	return sessionID, nil
 }
 
-// ReconcileSyncPull adopts only the exact conflicted pull owned by sessionID.
-// Git state, not command output text, is authoritative.
+// ReconcileSyncPull adopts an owned conflict or checkpoints a completed pull
+// before pushing. Git state, not command output text, is authoritative.
 //
 //wails:ignore
-func (s *IntegrationSessionService) ReconcileSyncPull(sessionID string) (bool, error) {
+func (s *IntegrationSessionService) ReconcileSyncPull(sessionID string, pullSucceeded bool) (bool, error) {
 	session, err := s.store.load(sessionID)
 	if err != nil {
 		return false, err
@@ -113,13 +111,26 @@ func (s *IntegrationSessionService) ReconcileSyncPull(sessionID string) (bool, e
 	defer release()
 
 	updated, needsDecisions, err := reconcileDefaultSyncPull(s.git, session)
-	if err != nil || !needsDecisions {
+	if err != nil {
 		return false, err
+	}
+	if !needsDecisions {
+		if !pullSucceeded {
+			return false, nil
+		}
+		updated, err = recoverCompletedDefaultSync(s.git, session)
+		if err != nil {
+			return false, err
+		}
+		updated.State = integrationStateSharing
 	}
 	if err := s.store.save(updated); err != nil {
 		return false, err
 	}
 	s.emit(updated)
+	if !needsDecisions {
+		return false, nil
+	}
 	entries, classifyErr := classifyConflictQueue(s.git, updated.OpenProjectPath)
 	if classifyErr != nil {
 		return false, classifyErr
@@ -145,7 +156,7 @@ func (s *IntegrationSessionService) CompleteSyncShare(sessionID string) error {
 	}
 	afterOID, ok := s.revision(session.OpenProjectPath, session.SourceRef)
 	if !ok {
-		return fmt.Errorf("couldn't verify the default branch after pushing")
+		return fmt.Errorf("couldn't verify the branch after pushing")
 	}
 	session.FeatureOIDAfterMerge = afterOID
 	session.ResultOID = session.FeatureOIDAfterMerge
@@ -159,9 +170,9 @@ func (s *IntegrationSessionService) CompleteSyncShare(sessionID string) error {
 	return nil
 }
 
-// FailSync drops an intent that never became an owned conflict. The caller
-// keeps the existing Sync error behavior, and generic recovery remains in
-// charge of any incompatible Git operation.
+// FailSync preserves a completed pull for explicit sharing after a failed push.
+// An intent that never became an owned pull is discarded; incompatible Git
+// operations remain with ordinary recovery.
 //
 //wails:ignore
 func (s *IntegrationSessionService) FailSync(sessionID string, _ error) {
@@ -169,7 +180,16 @@ func (s *IntegrationSessionService) FailSync(sessionID string, _ error) {
 		return
 	}
 	session, err := s.store.load(sessionID)
-	if err != nil || !sessionIsDefaultSync(session) || session.State == integrationStateNeedsDecisions {
+	if err != nil || !sessionIsDefaultSync(session) || session.State == integrationStateNeedsDecisions || session.State == integrationStateUpdated {
+		return
+	}
+	if session.State == integrationStateSharing {
+		session.State = integrationStateUpdated
+		session.Error = "Your work is saved on this computer. Check your connection and access, then choose Continue Sync."
+		session.UpdatedAt = time.Now().Unix()
+		if s.store.save(session) == nil {
+			s.emit(session)
+		}
 		return
 	}
 	if s.store.delete(sessionID) == nil {
@@ -182,54 +202,31 @@ func (s *IntegrationSessionService) FailSync(sessionID string, _ error) {
 	}
 }
 
-func (s *IntegrationSessionService) resolveDefaultSyncTarget(repoPath string) (defaultSyncTarget, bool) {
-	if repoPath == "" {
-		return defaultSyncTarget{}, false
+// resolveSyncTarget resolves an upstream even when a narrow fetch mapping has
+// not mirrored it. The explicit pull refspec makes that captured ref available
+// for conflict ownership and restart checks. No default branch enters routing.
+func resolveSyncTarget(runner *CommandRunner, repoPath string) (syncTarget, error) {
+	target := syncTarget{}
+	target.sourceRef = strings.TrimSpace(runner.RunGit(repoPath, "symbolic-ref", "--quiet", "HEAD").Stdout)
+	if !strings.HasPrefix(target.sourceRef, "refs/heads/") {
+		return target, fmt.Errorf("Switch to a branch before syncing.")
 	}
-	sourceRefResult := s.git.RunGit(repoPath, "symbolic-ref", "--quiet", "HEAD")
-	sourceRef := strings.TrimSpace(sourceRefResult.Stdout)
-	if !sourceRefResult.Success || !strings.HasPrefix(sourceRef, "refs/heads/") {
-		return defaultSyncTarget{}, false
+	branch := strings.TrimPrefix(target.sourceRef, "refs/heads/")
+	target.sourceOID = strings.TrimSpace(runner.RunGit(repoPath, "rev-parse", "--verify", target.sourceRef+"^{commit}").Stdout)
+	target.pullRemoteName = strings.TrimSpace(runner.RunGit(repoPath, "config", "--get", "branch."+branch+".remote").Stdout)
+	target.pullRef = strings.TrimSpace(runner.RunGit(repoPath, "config", "--get", "branch."+branch+".merge").Stdout)
+	if target.sourceOID == "" || target.pullRemoteName == "" || !strings.HasPrefix(target.pullRef, "refs/heads/") || strings.ContainsAny(target.pullRef, "\r\n") {
+		return target, fmt.Errorf("The branch's Sync connection could not be read. Check Repository Settings and try again.")
 	}
-	branch := strings.TrimPrefix(sourceRef, "refs/heads/")
-	remoteName := strings.TrimSpace(s.git.RunGit(repoPath, "config", "--get", "branch."+branch+".remote").Stdout)
-	upstreamRef := strings.TrimSpace(s.git.RunGit(repoPath, "config", "--get", "branch."+branch+".merge").Stdout)
-	if remoteName == "" || remoteName == "." || !strings.HasPrefix(upstreamRef, "refs/heads/") {
-		return defaultSyncTarget{}, false
+	target.remoteTrackingRef = strings.TrimSpace(runner.RunGit(repoPath, "for-each-ref", "--format=%(upstream)", target.sourceRef).Stdout)
+	if target.remoteTrackingRef == "" {
+		target.remoteTrackingRef = "refs/remotes/" + target.pullRemoteName + "/" + strings.TrimPrefix(target.pullRef, "refs/heads/")
 	}
-	remoteTrackingRef := "refs/remotes/" + remoteName + "/" + strings.TrimPrefix(upstreamRef, "refs/heads/")
-	defaultResult := s.git.RunGit(repoPath, "symbolic-ref", "--quiet", "refs/remotes/"+remoteName+"/HEAD")
-	if !defaultResult.Success || strings.TrimSpace(defaultResult.Stdout) != remoteTrackingRef {
-		return defaultSyncTarget{}, false
+	target.pushRemoteName, target.shareRef = resolveBranchPushTarget(runner, repoPath, target.sourceRef)
+	if target.pushRemoteName == "" {
+		return target, fmt.Errorf("The branch's sharing destination could not be determined. Check its sharing settings before syncing.")
 	}
-	sourceOID, ok := s.revision(repoPath, sourceRef)
-	if !ok {
-		return defaultSyncTarget{}, false
-	}
-	pushRemoteName, shareRef := s.resolveDefaultSyncPushTarget(repoPath, sourceRef, remoteName, upstreamRef)
-	return defaultSyncTarget{
-		sourceRef:         sourceRef,
-		sourceOID:         sourceOID,
-		pushRemoteName:    pushRemoteName,
-		remoteTrackingRef: remoteTrackingRef,
-		shareRef:          shareRef,
-	}, true
-}
-
-// resolveDefaultSyncPushTarget follows Git's resolved @{push} destination when
-// it is available (including pushRemote/remote.pushDefault). A differently
-// named upstream commonly has no @{push} under push.default=simple, so the
-// configured upstream is the narrow safe fallback.
-func (s *IntegrationSessionService) resolveDefaultSyncPushTarget(
-	repoPath string,
-	sourceRef string,
-	upstreamRemoteName string,
-	upstreamRef string,
-) (string, string) {
-	if remote, ref := resolveBranchPushTarget(s.git, repoPath, sourceRef); remote != "" {
-		return remote, ref
-	}
-	return upstreamRemoteName, upstreamRef
+	return target, nil
 }
 
 type defaultSyncReconcileGit interface {
@@ -257,10 +254,11 @@ func reconcileDefaultSyncPull(runner defaultSyncReconcileGit, session integratio
 	}
 
 	head := strings.TrimSpace(runner.RunGit(session.OpenProjectPath, "rev-parse", "--verify", "HEAD^{commit}").Stdout)
+	branch := strings.TrimSpace(runner.RunGit(session.OpenProjectPath, "symbolic-ref", "--quiet", "HEAD").Stdout)
 	origHead := strings.TrimSpace(runner.RunGit(session.OpenProjectPath, "rev-parse", "--verify", "ORIG_HEAD^{commit}").Stdout)
 	upstream := strings.TrimSpace(runner.RunGit(session.OpenProjectPath, "rev-parse", "--verify", session.RemoteDestinationRef+"^{commit}").Stdout)
-	if head != session.FeatureOIDBeforeMerge || origHead != session.FeatureOIDBeforeMerge || upstream == "" || mergeHeads[0] != upstream {
-		return session, false, fmt.Errorf("the active merge does not match the captured default-branch pull")
+	if branch != session.SourceRef || head != session.FeatureOIDBeforeMerge || origHead != session.FeatureOIDBeforeMerge || upstream == "" || mergeHeads[0] != upstream {
+		return session, false, fmt.Errorf("the active merge does not match the captured Sync pull")
 	}
 
 	session.DestinationOID = upstream
@@ -285,7 +283,7 @@ func recoverCompletedDefaultSync(runner gitAdminPathRunner, session integrationS
 		return session, fmt.Errorf("the Sync revisions could not be verified")
 	}
 	if !runner.RunGit(session.OpenProjectPath, "merge-base", "--is-ancestor", upstream, head).Success {
-		return session, fmt.Errorf("the local branch does not contain the fetched default branch")
+		return session, fmt.Errorf("the local branch does not contain the fetched branch")
 	}
 	if head != session.FeatureOIDBeforeMerge &&
 		!runner.RunGit(session.OpenProjectPath, "merge-base", "--is-ancestor", session.FeatureOIDBeforeMerge, head).Success {

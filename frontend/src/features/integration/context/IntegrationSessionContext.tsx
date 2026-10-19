@@ -74,7 +74,7 @@ interface IntegrationSessionContextValue {
   continueSync: () => Promise<OperationResult | null>;
   /** Save a fully resolved, recovered merge locally. */
   finishRecovery: () => Promise<OperationResult | null>;
-  /** Cancel an interrupted Sync and restore the project. */
+  /** Restore an unfinished merge, or close a completed Sync review and keep its saved work. */
   cancelSync: () => Promise<OperationResult | null>;
   /** Re-read the review and its files from the backend. */
   refresh: () => Promise<void>;

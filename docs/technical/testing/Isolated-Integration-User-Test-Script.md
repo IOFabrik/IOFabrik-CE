@@ -18,9 +18,9 @@ for simulating team changes. Record the source commit, platform, and outcome.
 
 ## Conflict-free Sync
 
-1. Check out a clean local branch tracking the remote's default branch.
+1. Check out a clean local branch that is the effective project default.
 2. Create independent local and remote commits using different files.
-3. Choose Sync and accept its default-branch confirmation.
+3. Choose Sync and accept its Sync confirmation.
 4. Confirm the local branch includes both changes, the remote receives the
    result, and no unresolved review remains.
 
@@ -46,6 +46,27 @@ for simulating team changes. Record the source commit, platform, and outcome.
 4. Resolve it, restart before Continue Sync, then confirm the saved result can
    still be shared.
 
+## Unknown defaults and routing
+
+Repeat the Sync conflict, cancellation, sharing-failure and restart checks above
+with no known GitHub default and no fallback. Confirm Sync offers confirmation,
+never a default chooser. Cancel the initial confirmation and verify neither the
+local nor remote branch changed. Switch projects while confirmation is open and
+verify it closes without starting Sync in either project.
+
+Use `feature/pump` tracking a differently named branch on a non-origin remote,
+with a distinct push remote. Confirm Sync gets the configured upstream's work
+and only publishes to the configured push destination. Repeat with narrow or
+renamed fetch mappings. Change the project default and branch routing while a
+conflict review is open; Continue Sync must retain its original publication target.
+
+Also check no-upstream same-name publication, unsaved-file refusal, failed pulls,
+and failed pushes after a conflict-free pull. The latter must offer Continue Sync
+for the saved result, including after restarting, without another automatic pull.
+Advance the remote before retrying a failed push. After the push-only retry is
+rejected, choose **Close review** and confirm. Verify local and remote revisions
+are unchanged, then use Sync to include and share the latest remote work.
+
 ## Existing feature Update records
 
 Use a disposable application data directory containing a feature Update session
@@ -69,5 +90,5 @@ state before launching the new build.
    starts during recovery and ordinary Sync is available after completion.
 
 The migration's automated regression cases are in
-`services/feature_update_retirement_test.go`; default-branch Sync coverage is in
+`services/feature_update_retirement_test.go`; known/unknown-default Sync coverage is in
 `services/integration_session_sync_test.go`.

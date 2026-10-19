@@ -1116,15 +1116,6 @@ export function SupportsRestore(): $CancellablePromise<boolean> {
 }
 
 /**
- * Sync performs a git pull (merge) followed by git push
- */
-export function Sync(repoPath: string): $CancellablePromise<$models.OperationResult> {
-    return $Call.ByID(1848622983, repoPath).then(($result: any) => {
-        return $$createType0($result);
-    });
-}
-
-/**
  * Unstage removes a file from the staging area without discarding changes.
  * Equivalent to: git restore --staged <path> (Git 2.23+) or git reset HEAD <path>
  */

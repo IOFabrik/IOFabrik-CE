@@ -23,7 +23,8 @@ export function AttachToBus(bus: $models.RepoEventBus | null): $CancellablePromi
 }
 
 /**
- * CancelSession aborts an unfinished Sync or recovery merge, or discards an isolated review.
+ * CancelSession aborts an unfinished merge or closes a completed Sync review
+ * without changing its saved result. It also discards isolated reviews.
  * Cancelling a session that is already gone succeeds.
  */
 export function CancelSession(sessionID: string): $CancellablePromise<$models.OperationResult> {
@@ -79,14 +80,6 @@ export function GetSessionState(sessionID: string): $CancellablePromise<$models.
 }
 
 /**
- * IsDefaultBranchSyncEligible is a read-only frontend preflight used to show
- * the protected-default-branch confirmation before Sync mutates Git state.
- */
-export function IsDefaultBranchSyncEligible(repoPath: string): $CancellablePromise<boolean> {
-    return $Call.ByID(2046658767, repoPath);
-}
-
-/**
  * ListSessions returns every session belonging to the repository containing
  * repoPath, including its linked worktrees.
  */
@@ -104,6 +97,14 @@ export function RecoverSessions(): $CancellablePromise<$models.OperationResult> 
     return $Call.ByID(3660827449).then(($result: any) => {
         return $$createType0($result);
     });
+}
+
+/**
+ * RequiresSyncConfirmation uses only the shared local identity/cache. Unknown
+ * identity gets the same confirmation and recovery as the effective default.
+ */
+export function RequiresSyncConfirmation(repoPath: string): $CancellablePromise<boolean> {
+    return $Call.ByID(392958610, repoPath);
 }
 
 /**
