@@ -96,17 +96,18 @@ describe('useMergeFlowController', () => {
     expect(repo.startMerge).toHaveBeenCalledWith('release/2026', 'work', expect.any(Object));
   });
 
-  it('refreshes cleanup eligibility without changing the reviewed merge', async () => {
+  it.each(['main', 'current'])('uses refreshed checkout identity for cleanup of %s while preserving the reviewed merge', async (sourceBranch) => {
     let repo = createRepoValue({
       repoPath: '/project', repoInfo: { branch: 'destination' },
       projectDefaultBranch: { identity: 'known', effectiveBranch: 'trunk' },
-      branches: { local: [{ name: 'main', isCurrent: false }, { name: 'destination', isCurrent: true }] },
-      conflictCheckResult: { success: true, targetBranch: 'destination', sourceBranch: 'main', autoCompleted: true },
+      // The branch list may still describe the checkout before an automatic merge.
+      branches: { local: [{ name: sourceBranch, isCurrent: true }, { name: 'destination', isCurrent: false }] },
+      conflictCheckResult: { success: true, targetBranch: 'destination', sourceBranch, autoCompleted: true },
     });
     useRepoMock.mockImplementation(() => repo);
     const { result, rerender } = renderHook(() => useMergeFlowController());
     expect(result.current.canDeleteMergedBranch).toBe(true);
-    for (const effectiveBranch of ['main', '']) {
+    for (const effectiveBranch of [sourceBranch, '']) {
       repo = { ...repo, projectDefaultBranch: { identity: effectiveBranch ? 'known' : 'unknown', effectiveBranch } };
       rerender();
       expect(result.current.canDeleteMergedBranch).toBe(false);
@@ -115,7 +116,7 @@ describe('useMergeFlowController', () => {
       expect(result.current.effectiveTarget).toBe('destination');
       expect(result.current.mergeOutcomeState).toBe('success');
     }
-    repo = { ...repo, projectDefaultBranch: { identity: 'known', effectiveBranch: 'trunk' }, repoInfo: { branch: 'main' } };
+    repo = { ...repo, projectDefaultBranch: { identity: 'known', effectiveBranch: 'trunk' }, repoInfo: { branch: sourceBranch } };
     rerender();
     expect(result.current.canDeleteMergedBranch).toBe(false);
   });
