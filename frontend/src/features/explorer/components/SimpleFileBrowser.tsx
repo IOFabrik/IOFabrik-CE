@@ -670,7 +670,8 @@ function Toolbar({
 }
 
 const GeneratePreviewMenuItem = memo(function GeneratePreviewMenuItem({ fileName, onGenerate }: { fileName: string; onGenerate: () => void }) {
-  const { operationInProgress } = useRepo();
+  const { operationInProgress, ldsdkEnabled } = useRepo();
+  if (!ldsdkEnabled) return null;
   // Menu content mounts on open, so eligibility uses the current file's basename.
   const parts = fileName.split('.');
   const eligible = parts.length === 2 && parts[0].length > 0 && parts[1].toLowerCase() === 'acd';

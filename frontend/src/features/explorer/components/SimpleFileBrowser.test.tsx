@@ -19,6 +19,7 @@ const mocks = vi.hoisted(() => ({
   syncRepo: vi.fn(),
   generatePreview: vi.fn(),
   generationBusy: false,
+  ldsdkEnabled: true,
   openExternalUrl: vi.fn(),
   toastInfo: vi.fn(),
   toastSuccess: vi.fn(),
@@ -53,7 +54,7 @@ vi.mock('@wailsio/runtime', async (importOriginal) => ({
 }));
 
 vi.mock('../../../context', () => ({
-  useRepo: () => ({ repoStatus: mocks.repoStatus, syncRepo: mocks.syncRepo, isSyncing: false, refreshProjectDefaultBranch: vi.fn(), generatePreview: mocks.generatePreview, operationInProgress: mocks.generationBusy }),
+  useRepo: () => ({ repoStatus: mocks.repoStatus, syncRepo: mocks.syncRepo, isSyncing: false, refreshProjectDefaultBranch: vi.fn(), generatePreview: mocks.generatePreview, operationInProgress: mocks.generationBusy, ldsdkEnabled: mocks.ldsdkEnabled }),
   useLayout: () => ({ openExplorerTab: mocks.openExplorerTab }),
 }));
 
@@ -124,6 +125,7 @@ describe.each<Layout>(['grid', 'list'])('Generate preview in the %s layout', { t
     vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
     mocks.repoStatus.changedFiles = [];
     mocks.generationBusy = false;
+    mocks.ldsdkEnabled = true;
     mocks.generatePreview.mockResolvedValue(true);
     mocks.getGitUser.mockResolvedValue('Engineer');
     mocks.lfsLsFiles.mockResolvedValue([]);
@@ -136,6 +138,16 @@ describe.each<Layout>(['grid', 'list'])('Generate preview in the %s layout', { t
   afterEach(() => {
     cleanup();
     vi.unstubAllGlobals();
+  });
+
+  it('hides LDSDK actions without an entitled license while retaining file actions', async () => {
+    mocks.ldsdkEnabled = false;
+    await renderBrowser(layout, [fileEntry('Controller.ACD')]);
+    const label = await screen.findByText('Controller.ACD');
+    fireEvent.contextMenu(label.closest('[data-testid]') || label);
+    expect(await screen.findByRole('menu')).toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: 'Generate preview' })).not.toBeInTheDocument();
+    expect(mocks.generatePreview).not.toHaveBeenCalled();
   });
 
   it.each([

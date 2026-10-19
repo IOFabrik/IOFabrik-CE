@@ -5,11 +5,11 @@ package ldsdkprotocol
 import (
 	"bufio"
 	"bytes"
-	"encoding/json"
 	"encoding/xml"
 	"errors"
 	"fmt"
 	"io"
+	"iofabrik/internal/acdpair"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -17,11 +17,11 @@ import (
 )
 
 const (
-	Version        = 1
-	HelperVersion  = "0.1.0"
+	Version        = 2
+	HelperVersion  = "0.2.0"
 	FormatVersion  = 2
 	VendorRevision = "923a9675a53637515c8a5088ff7eed41a9b3eb82"
-	maxResultBytes = 64 * 1024
+	maxResultBytes = acdpair.MaxManifestBytes
 )
 
 // Request is written to request.json in a fresh, private operation directory.
@@ -36,16 +36,18 @@ type Request struct {
 // Result is accepted only alongside the process result and validated artifacts.
 // DiagnosticReference names a private log; it must never be rendered as UI copy.
 type Result struct {
-	ProtocolVersion     int    `json:"protocolVersion"`
-	OperationID         string `json:"operationId"`
-	Success             bool   `json:"success"`
-	OutputRoot          string `json:"outputRoot"`
-	FormatVersion       int    `json:"formatVersion"`
-	HelperVersion       string `json:"helperVersion"`
-	VendorRevision      string `json:"vendorRevision"`
-	FailureCode         string `json:"failureCode"`
-	DiagnosticReference string `json:"diagnosticReference"`
-	SDKCleanupConfirmed bool   `json:"sdkCleanupConfirmed"`
+	ProtocolVersion     int             `json:"protocolVersion"`
+	OperationID         string          `json:"operationId"`
+	Success             bool            `json:"success"`
+	OutputRoot          string          `json:"outputRoot"`
+	FormatVersion       int             `json:"formatVersion"`
+	HelperVersion       string          `json:"helperVersion"`
+	VendorRevision      string          `json:"vendorRevision"`
+	FailureCode         string          `json:"failureCode"`
+	DiagnosticReference string          `json:"diagnosticReference"`
+	SDKCleanupConfirmed bool            `json:"sdkCleanupConfirmed"`
+	Source              *acdpair.Digest `json:"source"`
+	Files               []acdpair.File  `json:"files"`
 }
 
 // Progress identifies stages without claiming percentage accuracy. Publication
@@ -64,29 +66,26 @@ func ValidateResult(data []byte, request Request, processSucceeded bool) (Result
 	if len(data) == 0 || len(data) > maxResultBytes {
 		return result, errors.New("invalid helper result size")
 	}
-	if err := requireUniqueFields(data); err != nil {
-		return result, err
-	}
 	// Pointers distinguish explicit false from a missing required boolean.
 	var wire struct {
-		ProtocolVersion     int    `json:"protocolVersion"`
-		OperationID         string `json:"operationId"`
-		Success             *bool  `json:"success"`
-		OutputRoot          string `json:"outputRoot"`
-		FormatVersion       int    `json:"formatVersion"`
-		HelperVersion       string `json:"helperVersion"`
-		VendorRevision      string `json:"vendorRevision"`
-		FailureCode         string `json:"failureCode"`
-		DiagnosticReference string `json:"diagnosticReference"`
-		SDKCleanupConfirmed *bool  `json:"sdkCleanupConfirmed"`
+		ProtocolVersion     int             `json:"protocolVersion"`
+		OperationID         string          `json:"operationId"`
+		Success             *bool           `json:"success"`
+		OutputRoot          string          `json:"outputRoot"`
+		FormatVersion       int             `json:"formatVersion"`
+		HelperVersion       string          `json:"helperVersion"`
+		VendorRevision      string          `json:"vendorRevision"`
+		FailureCode         string          `json:"failureCode"`
+		DiagnosticReference string          `json:"diagnosticReference"`
+		SDKCleanupConfirmed *bool           `json:"sdkCleanupConfirmed"`
+		Source              *acdpair.Digest `json:"source"`
+		Files               []acdpair.File  `json:"files"`
 	}
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&wire); err != nil {
+	if err := acdpair.Decode(data, &wire); err != nil {
 		return result, fmt.Errorf("decode helper result: %w", err)
 	}
-	if decoder.Decode(new(any)) != io.EOF || wire.Success == nil || wire.SDKCleanupConfirmed == nil {
-		return result, errors.New("incomplete or multiple helper results")
+	if wire.Success == nil || wire.SDKCleanupConfirmed == nil {
+		return result, errors.New("incomplete helper result")
 	}
 	if request.ProtocolVersion != Version || request.Operation != "exportExplode" || request.OperationID == "" ||
 		wire.ProtocolVersion != Version || wire.OperationID != request.OperationID ||
@@ -95,12 +94,12 @@ func ValidateResult(data []byte, request Request, processSucceeded bool) (Result
 	}
 	result = Result{wire.ProtocolVersion, wire.OperationID, *wire.Success, wire.OutputRoot,
 		wire.FormatVersion, wire.HelperVersion, wire.VendorRevision, wire.FailureCode,
-		wire.DiagnosticReference, *wire.SDKCleanupConfirmed}
+		wire.DiagnosticReference, *wire.SDKCleanupConfirmed, wire.Source, wire.Files}
 	if result.Success != processSucceeded {
 		return Result{}, errors.New("helper result contradicts process exit")
 	}
 	if !result.Success {
-		if result.FailureCode == "" || result.OutputRoot != "" || result.FormatVersion != 0 ||
+		if result.FailureCode == "" || result.OutputRoot != "" || result.FormatVersion != 0 || result.Source != nil || len(result.Files) != 0 ||
 			(result.DiagnosticReference != "" && result.DiagnosticReference != "diagnostics.log") {
 			return Result{}, errors.New("invalid helper failure result")
 		}
@@ -114,29 +113,65 @@ func ValidateResult(data []byte, request Request, processSucceeded bool) (Result
 	if err := validateOutput(result.OutputRoot); err != nil {
 		return Result{}, err
 	}
+	if result.Source == nil || !result.Source.Valid() {
+		return Result{}, errors.New("missing source snapshot identity")
+	}
+	if err := validateInventory(result.OutputRoot, result.Files); err != nil {
+		return Result{}, err
+	}
 	return result, nil
 }
 
-func requireUniqueFields(data []byte) error {
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	token, err := decoder.Token()
-	if err != nil || token != json.Delim('{') {
-		return errors.New("helper result must be an object")
-	}
-	seen := make(map[string]bool)
-	for decoder.More() {
-		token, err := decoder.Token()
-		key, ok := token.(string)
-		if err != nil || !ok || seen[key] {
-			return errors.New("invalid or duplicate helper result field")
+func validateInventory(root string, files []acdpair.File) error {
+	expected := map[string]acdpair.Digest{}
+	previous := ""
+	for _, file := range files {
+		if !acdpair.SafePath(file.Path) || !strings.HasPrefix(file.Path, acdpair.ContentRoot+"/") || file.Path <= previous || !file.Digest.Valid() {
+			return errors.New("invalid helper inventory")
 		}
-		seen[key] = true
-		if err := decoder.Decode(new(json.RawMessage)); err != nil {
+		previous = file.Path
+		expected[file.Path] = file.Digest
+	}
+	if len(expected) == 0 {
+		return errors.New("missing helper inventory")
+	}
+	err := filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
+		if err != nil {
 			return err
 		}
+		if entry.IsDir() {
+			return nil
+		}
+		relative, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		want, ok := expected[filepath.ToSlash(relative)]
+		if !ok {
+			return errors.New("unexpected helper artifact")
+		}
+		file, err := os.Open(path)
+		if err != nil {
+			return err
+		}
+		got, err := acdpair.Hash(file)
+		file.Close()
+		if err != nil {
+			return err
+		}
+		if got != want {
+			return errors.New("helper artifact hash mismatch")
+		}
+		delete(expected, filepath.ToSlash(relative))
+		return nil
+	})
+	if err != nil {
+		return err
 	}
-	_, err = decoder.Token()
-	return err
+	if len(expected) != 0 {
+		return errors.New("missing helper artifact")
+	}
+	return nil
 }
 
 func samePath(left, right string) bool {

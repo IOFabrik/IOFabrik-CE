@@ -39,6 +39,7 @@ export {
 };
 
 export {
+    AppFeatures,
     AppSettings,
     BackgroundTaskConfig,
     BackgroundTaskStatus,
@@ -112,6 +113,7 @@ export {
     GraphCommit,
     ImageDiffResult,
     IntegrationSessionSnapshot,
+    LDSDKFeatures,
     LFSFileStatus,
     LFSInfo,
     LFSLock,

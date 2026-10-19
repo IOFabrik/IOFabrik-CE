@@ -2,9 +2,9 @@
 
 > The manual-conversion helper's versioned request, progress, result and artifact contract.
 
-`internal/ldsdkprotocol` defines protocol version 1 for the Windows x64 conversion helper. The compatible helper version is `0.1.0`, vendor revision is `923a9675a53637515c8a5088ff7eed41a9b3eb82`, and exploded format version is `2`.
+`internal/ldsdkprotocol` defines protocol version 2 for the Windows x64 conversion helper. The compatible helper version is `0.2.0`, vendor revision is `923a9675a53637515c8a5088ff7eed41a9b3eb82`, and exploded format version is `2`.
 
-The helper implementation is maintained privately. The app's Generate preview action invokes it on Windows x64, validates its result, and publishes a sibling `<stem>.preview` folder. Installer redistribution remains a separate release prerequisite.
+The helper implementation is maintained privately. All app LDSDK behavior is licensed through the backend capability described in [ACD pairing](ACD%20Pairing.md); production defaults off until a trusted application-license provider is integrated. The app's Generate preview action invokes it on Windows x64, validates its result, and publishes a sibling `<stem>.preview` folder. Installer redistribution remains a separate release prerequisite.
 
 ## Invocation and storage
 
@@ -22,7 +22,7 @@ The helper writes only in private operation storage and its per-user coordinatio
 
 ```json
 {
-  "protocolVersion": 1,
+  "protocolVersion": 2,
   "operationId": "561feb87-cc9f-4615-aa3d-6e0743521078",
   "operation": "exportExplode",
   "sourceAcdPath": "C:\\Projects\\Example\\Controller.ACD",
@@ -30,7 +30,7 @@ The helper writes only in private operation storage and its per-user coordinatio
 }
 ```
 
-The helper makes one ordinary copy to `input.ACD`, exports that copy to `export.L5X`, and directly calls the pinned vendor exploder with its default configuration and persistence service. It never rereads the original source after copying, stages files, creates commits, or publishes a preview folder.
+The helper captures `input.ACD` through a short source read handle denying concurrent writes/replacement during copying, exports that copy to `export.L5X`, and directly calls the pinned vendor exploder with its default configuration and persistence service. It never rereads the original source after copying, stages files, creates commits, or publishes a preview folder.
 
 ## Progress and final result
 
@@ -40,18 +40,24 @@ On success, the helper flushes `result.json.tmp` and renames it to `result.json`
 
 ```json
 {
-  "protocolVersion": 1,
+  "protocolVersion": 2,
   "operationId": "561feb87-cc9f-4615-aa3d-6e0743521078",
   "success": true,
   "outputRoot": "C:\\Users\\engineer\\AppData\\Local\\IOFabrik\\LDSDK\\operations\\561feb87-cc9f-4615-aa3d-6e0743521078\\output",
   "formatVersion": 2,
-  "helperVersion": "0.1.0",
+  "helperVersion": "0.2.0",
   "vendorRevision": "923a9675a53637515c8a5088ff7eed41a9b3eb82",
   "failureCode": null,
   "diagnosticReference": null,
-  "sdkCleanupConfirmed": true
+  "sdkCleanupConfirmed": true,
+  "source": { "sha256": "<64 lowercase hex digits>", "sizeBytes": 123456 },
+  "files": [
+    { "path": "RSLogix5000Content/RSLogix5000Content.xml", "sha256": "<64 lowercase hex digits>", "sizeBytes": 456 }
+  ]
 }
 ```
+
+The illustrated inventory is abbreviated. `source` hashes the private input actually exported, checked again after settled export; it never identifies the later live file. `files` is the complete sorted inventory of regular output files, including vendor options, with raw SHA-256 and byte sizes. The app rejects missing, extra, changed, duplicate or unsafe entries and independently hashes every artifact.
 
 `outputRoot` must equal `<workDirectory>\output` and contain only the `RSLogix5000Content` vendor subtree, its root XML document, vendor options and generated components. The options must select schema 2, XML, no pretty attributes, omitted export date and no dependency-check bypass. Temporary ACD and complete L5X files are removed after settled SDK work; they are never output artifacts.
 
@@ -59,7 +65,7 @@ On success, the helper flushes `result.json.tmp` and renames it to `result.json`
 
 ## Failure and interruption
 
-Exit code `0` means success, `1` means a structured operation failure, and `2` means invocation or envelope rejection before a trusted result location was available. A failure result has `success: false`, a nonempty `failureCode`, no output root or format version, and usually `diagnosticReference: "diagnostics.log"`. Paths and raw diagnostics must not be displayed as user-facing error copy.
+Exit code `0` means success, `1` means a structured operation failure, and `2` means invocation or envelope rejection before a trusted result location was available. A failure result has no source or file inventory, `success: false`, a nonempty `failureCode`, no output root or format version, and usually `diagnosticReference: "diagnostics.log"`. Paths and raw diagnostics must not be displayed as user-facing error copy.
 
 | Code | Meaning |
 | --- | --- |
@@ -68,6 +74,7 @@ Exit code `0` means success, `1` means a structured operation failure, and `2` m
 | `platformUnavailable` | Conversion requires Windows x64. |
 | `invalidRequest`, `invalidWorkDirectory`, `invalidSource`, `unsafePath` | Validation refused the request. |
 | `validateFailed`, `copyFailed`, `exportFailed`, `explodeFailed` | The named stage failed; consult private diagnostics. |
+| `sourceChanged` | The private ACD changed during export; no provenance or output is accepted. |
 | `invalidExport`, `invalidOutput` | The completed artifacts did not satisfy the pinned contract. |
 
 A per-user share-denying file handle permits only one helper at a time. Immediately before SDK entry, the helper flushes an interruption record outside repository content. It clears that record only after SDK project disposal returns. Open/disposal failures and forced termination retain the record and any potentially active private inputs. Process exit or a running SDK service does not establish cleanup.

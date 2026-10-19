@@ -423,6 +423,7 @@ type integrationTarget struct {
 // decision. It re-scans authoritatively rather than trusting the caller, then
 // runs git commit --no-edit in the open project so the real merge finishes.
 func (s *IntegrationSessionService) completeOpenProjectMerge(session *integrationSession) error {
+	runner := s.git.withLDSDKPolicy()
 	repo := session.OpenProjectPath
 	if sessionIsMergeRecovery(*session) {
 		if err := validateRecoveryMerge(s.git, *session); err != nil {
@@ -445,7 +446,7 @@ func (s *IntegrationSessionService) completeOpenProjectMerge(session *integratio
 	}
 	s.emit(*session)
 
-	commit := s.git.RunGit(repo, "commit", "--no-edit")
+	commit := runner.RunGit(repo, "commit", "--no-edit")
 	if !commit.Success {
 		return fmt.Errorf("The merge could not be saved. Check your project requirements, then try again.")
 	}
@@ -688,6 +689,7 @@ func integrationResultMessage(session integrationSession) string {
 
 // finish is the ten-step protocol. Numbered comments map to the plan.
 func (s *IntegrationSessionService) finish(session *integrationSession) OperationResult {
+	runner := s.git.withLDSDKPolicy()
 	// 1. The session must hold a prepared result.
 	if session.State != integrationStateReady && session.State != integrationStateBlocked {
 		return failedOp(s.messageFor(session.State))
@@ -726,7 +728,7 @@ func (s *IntegrationSessionService) finish(session *integrationSession) Operatio
 	}
 
 	// 6, 7, 8. Apply through whichever primitive is safe for this destination.
-	if err := s.applyResult(*session, owner); err != nil {
+	if err := s.applyResult(*session, owner, runner); err != nil {
 		s.transition(session, integrationStateBlocked, err.Error())
 		s.emit(*session)
 		return failedOp(err.Error())
@@ -753,14 +755,14 @@ func (s *IntegrationSessionService) finish(session *integrationSession) Operatio
 
 // applyResult picks the primitive that matches how the destination is being
 // used, because no single Git command is correct for all three cases.
-func (s *IntegrationSessionService) applyResult(session integrationSession, owner string) error {
+func (s *IntegrationSessionService) applyResult(session integrationSession, owner string, runner *CommandRunner) error {
 	switch {
 	case owner == "":
 		// Nothing has the destination checked out, so there are no working
 		// files to disturb. update-ref with an expected old value is a true
 		// compare-and-swap: if anything moved the destination since step 5,
 		// this fails instead of overwriting it.
-		result := s.git.RunGit(session.OpenProjectPath, "update-ref", session.DestinationRef, session.ResultOID, session.DestinationOID)
+		result := runner.RunGit(session.OpenProjectPath, "update-ref", session.DestinationRef, session.ResultOID, session.DestinationOID)
 		if !result.Success {
 			return fmt.Errorf("the shared project changed while we were combining your work. Check your files again, then choose Finish")
 		}
@@ -771,7 +773,7 @@ func (s *IntegrationSessionService) applyResult(session integrationSession, owne
 		// fast-forward updates the ref, files, and staged state together. Git
 		// refuses on its own when local work would be replaced, which is
 		// stricter and race-free compared with checking first and then merging.
-		result := s.git.forGitOperation().RunGit(session.OpenProjectPath, "merge", "--ff-only", session.ResultOID)
+		result := runner.forGitOperation().RunGit(session.OpenProjectPath, "merge", "--ff-only", session.ResultOID)
 		if !result.Success {
 			return fmt.Errorf("%s", integrationSessionOutcomeMessages[integrationStateBlocked])
 		}

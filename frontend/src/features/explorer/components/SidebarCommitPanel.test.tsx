@@ -5,6 +5,7 @@ const { layoutStore, integrationStore, repoStore } = vi.hoisted(() => ({
   repoStore: {
     projectDefaultBranch: { identity: 'known', effectiveBranch: 'main' } as { identity: string; effectiveBranch: string } | null,
     refreshProjectDefaultBranch: vi.fn(),
+    operationLabel: null as string | null,
   },
   layoutStore: {
     openExplorerTab: vi.fn(),
@@ -49,6 +50,7 @@ function renderPanel({
   onBranchAndCommit = vi.fn().mockResolvedValue(true),
   repoPath = '/repo',
   isFirstSave = false,
+  isCommitting = false,
   changedFiles = [{ path: 'logic/valve.L5X', name: 'valve.L5X', status: 'modified' }],
 }: {
   currentBranch?: string;
@@ -56,6 +58,7 @@ function renderPanel({
   onBranchAndCommit?: (branch: string, message: string, paths?: string[]) => Promise<boolean>;
   repoPath?: string;
   isFirstSave?: boolean;
+  isCommitting?: boolean;
   changedFiles?: FileStatus[];
 } = {}) {
   const panel = () => (
@@ -68,14 +71,15 @@ function renderPanel({
       currentBranch={currentBranch}
       repoPath={repoPath}
       isFirstSave={isFirstSave}
-      isCommitting={false}
+      isCommitting={isCommitting}
       isRewinding={false}
     />
   );
   const view = render(panel());
-  return { onCommit, onBranchAndCommit, unmount: view.unmount, rerender: (next?: { currentBranch?: string; repoPath?: string }) => {
+  return { onCommit, onBranchAndCommit, unmount: view.unmount, rerender: (next?: { currentBranch?: string; repoPath?: string; isCommitting?: boolean }) => {
     if (next?.currentBranch !== undefined) currentBranch = next.currentBranch;
     if (next?.repoPath !== undefined) repoPath = next.repoPath;
+    if (next?.isCommitting !== undefined) isCommitting = next.isCommitting;
     view.rerender(panel());
   } };
 }
@@ -367,6 +371,23 @@ describe('SidebarCommitPanel save workflow', () => {
     { path: 'one.txt', name: 'one.txt', status: 'modified' },
     { path: 'two.txt', name: 'two.txt', status: 'added' },
   ];
+  it('shows the current generation stage while Save is running', () => {
+    repoStore.operationLabel = 'Exporting the copied project with Logix Designer…';
+    renderPanel({ isCommitting: true });
+    expect(screen.getByRole('status')).toHaveTextContent(repoStore.operationLabel);
+    expect(screen.getByRole('button', { name: 'Save Changes' })).toBeDisabled();
+    repoStore.operationLabel = null;
+  });
+  it('uncovers generation progress after the Save location has been chosen', async () => {
+    const { rerender } = renderPanel({ currentBranch: 'main', repoPath: '/generation-progress' });
+    await enterMessageAndSave();
+    expect(screen.getByRole('heading', { name: 'Save on the default branch?' })).toBeInTheDocument();
+    repoStore.operationLabel = 'Exporting the copied project with Logix Designer…';
+    rerender({ isCommitting: true });
+    expect(screen.queryByRole('heading', { name: 'Save on the default branch?' })).not.toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent(repoStore.operationLabel);
+    repoStore.operationLabel = null;
+  });
   it('selects all by default, saves only selected files, and disables an empty save', async () => {
     const { onCommit } = renderPanel({ changedFiles: files });
     const one = screen.getByRole('checkbox', { name: 'Include one.txt in Save' });
@@ -403,4 +424,20 @@ describe('SidebarCommitPanel save workflow', () => {
       expect(onCommit).not.toHaveBeenCalled();
     }
   });
+  it('selects every changed project member through one checkbox', async () => {
+    const group: FileStatus[] = [
+      { path: 'Controller.ACD', name: 'Controller.ACD', status: 'modified', saveGroup: 'Controller.ACD' },
+      { path: 'Controller.preview/manifest.json', name: 'manifest.json', status: 'modified', saveGroup: 'Controller.ACD' },
+      { path: 'Controller.preview/RSLogix5000Content/old.xml', name: 'old.xml', status: 'deleted', saveGroup: 'Controller.ACD' },
+    ];
+    const { onCommit } = renderPanel({ changedFiles: [...group, files[0]] });
+    expect(screen.getAllByRole('checkbox', { name: /Include .* in Save/ })).toHaveLength(2);
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Include Controller.ACD project in Save' }));
+    await enterMessageAndSave();
+    expect(onCommit).toHaveBeenLastCalledWith('Update valve timing', false, ['one.txt']);
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Include Controller.ACD project in Save' }));
+    await enterMessageAndSave();
+    expect(onCommit).toHaveBeenLastCalledWith('Update valve timing', false, [...group.map(file => file.path), 'one.txt']);
+  });
+
  });

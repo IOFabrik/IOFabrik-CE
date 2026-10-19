@@ -5,6 +5,7 @@ import (
 	_ "embed"
 	"fmt"
 	"log"
+	"os"
 	"runtime"
 	"time"
 
@@ -48,6 +49,9 @@ func init() {
 // and starts a goroutine that emits a time-based event every second. It subsequently runs the application and
 // logs any error that might occur.
 func main() {
+	if handled, code := services.RunLDSDKCommand(os.Args[1:], os.Stdin, os.Stdout, os.Stderr); handled {
+		os.Exit(code)
+	}
 	if err := services.RunDataLayoutMigration(); err != nil {
 		log.Printf("[DataPaths] migration warning: %v", err)
 	}
@@ -65,7 +69,8 @@ func main() {
 	// The repository event bus lets state-holding services react to git
 	// operations without those operations depending on the services.
 	repoEventBus := services.NewRepoEventBus()
-	gitService := services.NewGitService()
+	previewGenerationService := services.NewPreviewGenerationService()
+	gitService := services.NewGitService(previewGenerationService)
 	gitService.SetRepoEventBus(repoEventBus)
 	fileWatcherService.SetRepoEventBus(repoEventBus)
 	conflictQueueService := services.NewConflictQueueService(gitService)
@@ -75,7 +80,6 @@ func main() {
 	integrationSessionService.SetSettings(settingsService)
 	progressService := services.NewProgressService(integrationSessionService)
 	progressService.SetRepoEventBus(repoEventBus)
-	previewGenerationService := services.NewPreviewGenerationService()
 
 	// Create a new Wails application by providing the necessary options.
 	// Variables 'Name' and 'Description' are for application metadata.
