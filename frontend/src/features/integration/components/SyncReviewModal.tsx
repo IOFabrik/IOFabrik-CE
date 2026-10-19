@@ -43,8 +43,10 @@ function SyncReviewModal({ open, onOpenChange }: SyncReviewModalProps): JSX.Elem
   const operationName = isRecovery ? 'merge' : 'Sync';
   const needsDecisions = state === 'needs-decisions';
   const canShare = !isRecovery && state === 'updated';
+  const canCloseReview = canShare;
   const canFinish = isRecovery && (state === 'ready' || state === 'failed');
   const canCancel = needsDecisions || state === 'failed' || (isRecovery && state === 'ready');
+  const cancelLabel = canCloseReview ? 'Close review' : `Cancel ${operationName}`;
 
   useEffect(() => {
     if (!open) {
@@ -95,9 +97,11 @@ function SyncReviewModal({ open, onOpenChange }: SyncReviewModalProps): JSX.Elem
     setActionError(
       result?.error
       || result?.message
-      || `The ${operationName} wasn't cancelled. Close and reopen the project, then try again.`,
+      || (canCloseReview
+        ? 'The Sync review could not close. Check local storage access and try again.'
+        : `The ${operationName} wasn't cancelled. Close and reopen the project, then try again.`),
     );
-  }, [cancelSync, onOpenChange, operationName]);
+  }, [cancelSync, canCloseReview, onOpenChange, operationName]);
 
   const title = needsDecisions
     ? 'Conflict Review'
@@ -152,9 +156,9 @@ function SyncReviewModal({ open, onOpenChange }: SyncReviewModalProps): JSX.Elem
           )}
 
           <AlertDialogFooter className={needsDecisions ? 'border-t border-theme-default px-5 py-4' : undefined}>
-            {canCancel && (
+            {(canCancel || canCloseReview) && (
               <Button variant="outline" onClick={() => setShowCancelConfirm(true)} disabled={isBusy}>
-                Cancel {operationName}
+                {cancelLabel}
               </Button>
             )}
             <AlertDialogCancel disabled={isBusy}>Close</AlertDialogCancel>
@@ -176,16 +180,18 @@ function SyncReviewModal({ open, onOpenChange }: SyncReviewModalProps): JSX.Elem
       <AlertDialog open={showCancelConfirm} onOpenChange={setShowCancelConfirm}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Cancel this {operationName}?</AlertDialogTitle>
+            <AlertDialogTitle>{canCloseReview ? 'Close this Sync review?' : `Cancel this ${operationName}?`}</AlertDialogTitle>
             <AlertDialogDescription>
-              IOFabrik will restore the project to exactly how it was before {isRecovery ? 'the merge' : 'Sync'} started.
-              Choices made in this review will be removed.
+              {canCloseReview
+                ? 'Your saved work will stay on this computer. Close this review, then use Sync to get the latest updates before sharing again.'
+                : <>IOFabrik will restore the project to exactly how it was before {isRecovery ? 'the merge' : 'Sync'} started.
+                  Choices made in this review will be removed.</>}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Keep reviewing</AlertDialogCancel>
             <AlertDialogAction onClick={() => void handleCancelSync()}>
-              Cancel {operationName}
+              {cancelLabel}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

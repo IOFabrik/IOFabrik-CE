@@ -38,6 +38,9 @@ The final decision creates the merge commit and verifies its captured parents.
 The resolved result remains local until the user chooses **Continue Sync**.
 Sharing uses the captured remote and an explicit revision-to-branch refspec;
 failed sharing preserves the local result for retry, including after a conflict-free pull.
+If the remote has advanced or the saved result has changed, **Close review**
+discards the completed review record while preserving all saved work. A new
+Sync can then get the latest updates before sharing again.
 
 While the merge is unfinished, **Cancel Sync** aborts it and verifies restoration
 to the captured local revision. Cancellation does not undo an already completed
@@ -100,7 +103,7 @@ Enabling Developer Mode does not schedule a shared-change check after Save.
 | `ResolveSessionConflictWithSide/Content/Decisions(...)` | Apply decisions and finish the merge after the last conflict |
 | `FinishSession(sessionID)` | Save a resolved recovery merge locally (also retains legacy isolated Finish) |
 | `ShareSession(sessionID)` | Continue Sync by publishing the saved result |
-| `CancelSession(sessionID)` | Cancel an unfinished Sync or recovered merge and verify restoration |
+| `CancelSession(sessionID)` | Restore an unfinished merge, or close a completed Sync review and keep saved work |
 | `RecoverSessions()` | Reconcile persisted sessions at startup |
 
 ## Code map and verification

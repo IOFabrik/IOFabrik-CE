@@ -535,3 +535,98 @@ func TestUnknownSyncPullFailureLeavesNoRecoveryIntent(t *testing.T) {
 		t.Fatal("failed pull became an explicit-share checkpoint")
 	}
 }
+
+func TestUnknownSyncCanCloseCompletedReviewAndSyncAgain(t *testing.T) {
+	service := newTestIntegrationService(t)
+	fixture := newDefaultSyncFixture(t, false)
+	commitFileAt(t, fixture.local, "local.txt", "local\n", "local change")
+	commitFileAt(t, fixture.peer, "remote.txt", "remote\n", "remote change")
+	runGitCmd(t, fixture.peer, "push", "origin", "release")
+	runGitCmd(t, fixture.local, "remote", "set-url", "--push", "company", filepath.Join(t.TempDir(), "unavailable.git"))
+	if result := NewProgressService(service).SyncWithProgress(fixture.local, "failed-push", false, false); result.Success {
+		t.Fatal("expected sharing failure")
+	}
+	sessions := service.ListSessions(fixture.local)
+	if len(sessions) != 1 || sessions[0].State != integrationStateUpdated {
+		t.Fatalf("expected completed pull checkpoint: %+v", sessions)
+	}
+	resultOID := revParse(t, fixture.local, "HEAD")
+	// The remote can advance while a failed push is waiting for a retry. A
+	// push-only retry cannot include this work, so the review must be closable
+	// without undoing the completed pull before an ordinary Sync can run again.
+	remoteOID := commitFileAt(t, fixture.peer, "later.txt", "later\n", "later remote change")
+	runGitCmd(t, fixture.peer, "push", "origin", "release")
+	runGitCmd(t, fixture.local, "config", "--unset", "remote.company.pushurl")
+	if result := service.ShareSession(sessions[0].SessionID); result.Success {
+		t.Fatal("push-only retry must refuse to overwrite new remote work")
+	}
+	if result := service.CancelSession(sessions[0].SessionID); !result.Success {
+		t.Fatalf("close completed review: %s", result.Error)
+	}
+	if revParse(t, fixture.local, "HEAD") != resultOID || revParse(t, fixture.remote, "release") != remoteOID {
+		t.Fatal("closing the review moved local or remote saved work")
+	}
+	if len(service.ListSessions(fixture.local)) != 0 {
+		t.Fatal("closing the review left Sync blocked")
+	}
+	if result := NewProgressService(service).SyncWithProgress(fixture.local, "retry-sync", false, false); !result.Success {
+		t.Fatalf("fresh Sync after closing review: %+v", result)
+	}
+	if !service.git.RunGit(fixture.local, "merge-base", "--is-ancestor", remoteOID, "HEAD").Success ||
+		revParse(t, fixture.remote, "release") != revParse(t, fixture.local, "HEAD") {
+		t.Fatal("fresh Sync did not include and share the latest remote work")
+	}
+}
+
+type beforeSyncLockRunner struct {
+	gitAdminPathRunner
+	beforeLock func()
+}
+
+func (r *beforeSyncLockRunner) RunGit(repoPath string, args ...string) CommandResult {
+	if beforeLock := r.beforeLock; beforeLock != nil {
+		r.beforeLock = nil
+		beforeLock()
+	}
+	return r.gitAdminPathRunner.RunGit(repoPath, args...)
+}
+
+func TestSyncShareCannotReopenClosedReview(t *testing.T) {
+	service := newTestIntegrationService(t)
+	fixture := newDefaultSyncFixture(t, false)
+	beforeRemote := revParse(t, fixture.remote, "release")
+	commitFileAt(t, fixture.local, "local.txt", "local\n", "local change")
+	sessionID, _, err := beginTestSync(t, service, fixture.local)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runGitCmd(t, fixture.local, "pull", "--no-rebase")
+	if result := service.RecoverSessions(); !result.Success {
+		t.Fatal(result.Error)
+	}
+	// Arrange the same interleaving as a queued Continue Sync action: it has
+	// read the review, but Close review wins the repository lock first.
+	repositoryIdentityCache.Delete(normalizeRepositoryKey(fixture.local))
+	originalRunner := repositoryCoordinatorRunner
+	closed := false
+	repositoryCoordinatorRunner = &beforeSyncLockRunner{
+		gitAdminPathRunner: originalRunner,
+		beforeLock: func() {
+			if result := service.CancelSession(sessionID); !result.Success {
+				t.Fatalf("close review: %s", result.Error)
+			}
+			closed = true
+		},
+	}
+	t.Cleanup(func() { repositoryCoordinatorRunner = originalRunner })
+	result := service.ShareSession(sessionID)
+	if !closed {
+		t.Fatal("test did not close the review before sharing acquired the lock")
+	}
+	if result.Success {
+		t.Fatal("queued sharing reopened and published a closed review")
+	}
+	if revParse(t, fixture.remote, "release") != beforeRemote || len(service.ListSessions(fixture.local)) != 0 {
+		t.Fatal("queued sharing moved the remote or recreated the closed review")
+	}
+}

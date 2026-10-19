@@ -63,6 +63,9 @@ conflict review is open; Continue Sync must retain its original publication targ
 Also check no-upstream same-name publication, unsaved-file refusal, failed pulls,
 and failed pushes after a conflict-free pull. The latter must offer Continue Sync
 for the saved result, including after restarting, without another automatic pull.
+Advance the remote before retrying a failed push. After the push-only retry is
+rejected, choose **Close review** and confirm. Verify local and remote revisions
+are unchanged, then use Sync to include and share the latest remote work.
 
 ## Existing feature Update records
 

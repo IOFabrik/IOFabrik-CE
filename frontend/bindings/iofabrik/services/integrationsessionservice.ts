@@ -23,7 +23,8 @@ export function AttachToBus(bus: $models.RepoEventBus | null): $CancellablePromi
 }
 
 /**
- * CancelSession aborts an unfinished Sync or recovery merge, or discards an isolated review.
+ * CancelSession aborts an unfinished merge or closes a completed Sync review
+ * without changing its saved result. It also discards isolated reviews.
  * Cancelling a session that is already gone succeeds.
  */
 export function CancelSession(sessionID: string): $CancellablePromise<$models.OperationResult> {

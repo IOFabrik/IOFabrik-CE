@@ -112,6 +112,23 @@ describe('SyncReviewModal', () => {
     expect(onOpenChange).not.toHaveBeenCalledWith(false);
   });
 
+  it('closes a completed review only after confirming that saved work is kept', async () => {
+    const onOpenChange = vi.fn();
+    render(<SyncReviewModal open onOpenChange={onOpenChange} />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close review' }));
+    expect(screen.getByText('Close this Sync review?')).toBeInTheDocument();
+    expect(screen.getByText(/saved work will stay on this computer/)).toBeInTheDocument();
+    expect(screen.queryByText(/restore the project to exactly how it was/)).not.toBeInTheDocument();
+    expect(sessionStore.current.cancelSync).not.toHaveBeenCalled();
+
+    const closeButtons = screen.getAllByRole('button', { name: 'Close review' });
+    fireEvent.click(closeButtons[closeButtons.length - 1]);
+    await waitFor(() => expect(sessionStore.current.cancelSync).toHaveBeenCalledOnce());
+    expect(sessionStore.current.continueSync).not.toHaveBeenCalled();
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
   it('embeds Conflict Review and does not offer sharing while files need decisions', () => {
     sessionStore.current = {
       ...sessionStore.current,
