@@ -70,6 +70,9 @@ func previewRoot(runner gitAdminPathRunner, repo string) (string, error) {
 // also protect background Git work. The exclusive generation lease is held
 // through conversion, publication and recovery, across app processes.
 func previewMutationLease(repo string) (func(), error) {
+	if !licensedLDSDK() && activeLDSDKOperations.Load() == 0 {
+		return func() {}, nil
+	}
 	if repo == "" {
 		return func() {}, nil
 	}

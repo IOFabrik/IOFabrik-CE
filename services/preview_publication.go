@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"iofabrik/internal/acdpair"
 	"iofabrik/internal/ldsdkprotocol"
 )
 
@@ -192,7 +193,7 @@ func verifyPreviewAttributes(runner *CommandRunner, root, destination, staged, s
 		}
 	}
 	relative, _ := filepath.Rel(root, destination)
-	paths := []string{filepath.ToSlash(filepath.Join(relative, ".gitattributes"))}
+	paths := []string{filepath.ToSlash(filepath.Join(relative, ".gitattributes")), filepath.ToSlash(filepath.Join(relative, acdpair.ManifestName))}
 	if err := filepath.WalkDir(filepath.Join(staged, "RSLogix5000Content"), func(path string, entry os.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -267,7 +268,7 @@ func (s *PreviewGenerationService) publishPreview(before previewContext, output,
 			return err
 		}
 		for _, entry := range entries {
-			if entry.Name() == "RSLogix5000Content" || entry.Name() == ".gitattributes" {
+			if entry.Name() == "RSLogix5000Content" || entry.Name() == ".gitattributes" || entry.Name() == acdpair.ManifestName {
 				continue
 			}
 			source := filepath.Join(before.Destination, entry.Name())
@@ -288,6 +289,9 @@ func (s *PreviewGenerationService) publishPreview(before previewContext, output,
 	if err := os.WriteFile(filepath.Join(newRoot, ".gitattributes"), []byte(previewAttributes), 0600); err != nil {
 		return err
 	}
+	if err := copyFile(filepath.Join(output, acdpair.ManifestName), filepath.Join(newRoot, acdpair.ManifestName)); err != nil {
+		return err
+	}
 	if s.publicationFault != nil {
 		if err := s.publicationFault("staged"); err != nil {
 			return err
@@ -306,7 +310,7 @@ func (s *PreviewGenerationService) publishPreview(before previewContext, output,
 	if err != nil || after != before {
 		return fmt.Errorf("project context changed during generation")
 	}
-	if err := validatePreviewDestination(before.Destination); err != nil {
+	if err := validatePreviewDestination(s.runner, before.Root, before.Destination); err != nil {
 		return err
 	}
 	newID, err := previewFileIdentity(newRoot)

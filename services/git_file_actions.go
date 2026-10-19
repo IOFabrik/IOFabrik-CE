@@ -36,6 +36,44 @@ func parseFileChanges(output string) []FileStatus {
 // CommitFiles saves only the selected files, preserving unrelated index and
 // working-copy changes. Rename sources are included with their destinations.
 func (g *GitService) CommitFiles(repoPath, message string, paths []string) OperationResult {
+	g = g.withLDSDKPolicy()
+	if strings.TrimSpace(message) == "" || len(paths) == 0 {
+		return failedOp("Select at least one changed file and describe your changes before saving.")
+	}
+	var pairing *acdSaveContext
+	if g.runner.ldsdkActive() {
+		release, err := previewMutationLease(repoPath)
+		if err != nil {
+			return failedOp(err.Error())
+		}
+		release()
+		activeLDSDKOperations.Add(1)
+		defer activeLDSDKOperations.Add(-1)
+		unlock := sharedRepositoryCoordinator.lockKey(repositoryLockKey(g.runner, repoPath))
+		defer unlock()
+		branch := g.runner.RunGit(repoPath, "symbolic-ref", "-q", "HEAD")
+		head := g.runner.RunGit(repoPath, "rev-parse", "--verify", "HEAD")
+		if !branch.Success {
+			return failedOp("Switch to a project branch before saving.")
+		}
+		pairing = &acdSaveContext{Ref: strings.TrimSpace(branch.Stdout)}
+		if head.Success {
+			pairing.Base = strings.TrimSpace(head.Stdout)
+		}
+		prepared, err := g.prepareACDSave(repoPath, paths)
+		if err != nil {
+			GetDebugLogger().Log(LogLevelError, LogCategoryError, "GitService.CommitFiles", acdPairMessage, LogDetails{Error: err.Error()}, 0)
+			var failure acdSaveError
+			if errors.As(err, &failure) {
+				return failedOp(failure.message)
+			}
+			return failedOp(acdPairMessage)
+		}
+		paths = prepared
+		if len(paths) == 0 {
+			return successOp("Project files are current. There are no changes to save.")
+		}
+	}
 	release, err := previewMutationLease(repoPath)
 	if err != nil {
 		return failedOp(err.Error())
@@ -100,6 +138,10 @@ func (g *GitService) CommitFiles(repoPath, message string, paths []string) Opera
 	defer os.RemoveAll(dir)
 	save := *g.runner
 	save.indexFile = filepath.Join(dir, "index")
+	if pairing != nil {
+		pairing.Paths = selected
+		save.acdSave = pairing
+	}
 	base := "HEAD"
 	if !g.runner.RunGit(repoPath, "rev-parse", "--verify", "HEAD").Success {
 		base = "--empty"
@@ -175,11 +217,28 @@ func (g *GitService) CommitFiles(repoPath, message string, paths []string) Opera
 	if !prepareIndex() {
 		return failedOp("The selected files could not be prepared without changing other pending files. Select both the removed files and their replacements, then try again.")
 	}
-	if !save.RunGit(repoPath, "commit", "-m", message).Success {
+	if g.runner.ldsdkActive() {
+		candidate := save.RunGit(repoPath, "write-tree")
+		if !candidate.Success {
+			return failedOp(acdPairMessage)
+		}
+		if err := verifyACDRevision(&save, repoPath, strings.TrimSpace(candidate.Stdout)); err != nil {
+			return failedOp(acdPairMessage)
+		}
+		if err := verifyACDLocalPayloads(&save, repoPath, strings.TrimSpace(candidate.Stdout)); err != nil {
+			return failedOp("A required Git LFS project is unavailable. Download its content and save again.")
+		}
+	}
+	candidate := save.RunGit(repoPath, "write-tree")
+	noChanges := candidate.Success && strings.TrimSpace(candidate.Stdout) == strings.TrimSpace(before.Stdout)
+	if !noChanges && !save.RunGit(repoPath, "commit", "-m", message).Success {
 		return failedOp("The selected files could not be saved. Your changes are still available; check the project and try again.")
 	}
-	// A commit hook may update selected contents. Reflect the committed index,
-	// while still preserving every unselected staged entry.
+	// Hooks can edit the index after Git has captured its tree. Reconcile from
+	// the accepted commit, leaving those later edits as working-copy changes.
+	if !noChanges && !save.RunGit(repoPath, "read-tree", "HEAD").Success {
+		return failedOp("The snapshot was saved, but pending files could not be refreshed. Reopen the project.")
+	}
 	if !prepareIndex() || replaceFileAtomic(retained.indexFile, indexPath) != nil {
 		return failedOp("The snapshot was saved, but pending changes could not be refreshed. Reopen the project and check its files before saving again.")
 	}

@@ -2,8 +2,11 @@ package ldsdkprotocol
 
 import (
 	"encoding/json"
+	"iofabrik/internal/acdpair"
 	"os"
 	"path/filepath"
+	"reflect"
+	"sort"
 	"strings"
 	"testing"
 )
@@ -24,8 +27,9 @@ func completeResult(t *testing.T) (Request, Result) {
 			t.Fatal(err)
 		}
 	}
+	source := acdpair.HashBytes([]byte("source"))
 	return Request{Version, "561feb87-cc9f-4615-aa3d-6e0743521078", "exportExplode", filepath.Join(work, "Example.ACD"), work},
-		Result{Version, "561feb87-cc9f-4615-aa3d-6e0743521078", true, root, FormatVersion, HelperVersion, VendorRevision, "", "", true}
+		Result{Version, "561feb87-cc9f-4615-aa3d-6e0743521078", true, root, FormatVersion, HelperVersion, VendorRevision, "", "", true, &source, fixtureInventory(t, root)}
 }
 
 func marshal(t *testing.T, result Result) []byte {
@@ -40,7 +44,7 @@ func marshal(t *testing.T, result Result) []byte {
 func TestCompleteResult(t *testing.T) {
 	request, result := completeResult(t)
 	got, err := ValidateResult(marshal(t, result), request, true)
-	if err != nil || got != result {
+	if err != nil || !reflect.DeepEqual(got, result) {
 		t.Fatalf("got %+v, error %v", got, err)
 	}
 }
@@ -55,6 +59,7 @@ func TestAcceptsVendorUTF8BOM(t *testing.T) {
 	if err := os.WriteFile(path, append([]byte{0xef, 0xbb, 0xbf}, data...), 0600); err != nil {
 		t.Fatal(err)
 	}
+	result.Files = fixtureInventory(t, result.OutputRoot)
 	if _, err := ValidateResult(marshal(t, result), request, true); err != nil {
 		t.Fatal(err)
 	}
@@ -183,6 +188,8 @@ func TestRequiresMatchingProcessExit(t *testing.T) {
 		t.Fatal("accepted success after process failure")
 	}
 	result.Success = false
+	result.Source = nil
+	result.Files = nil
 	result.OutputRoot = ""
 	result.FormatVersion = 0
 	result.FailureCode = "exportFailed"
@@ -194,4 +201,29 @@ func TestRequiresMatchingProcessExit(t *testing.T) {
 	if got, err := ValidateResult(marshal(t, result), request, false); err != nil || got.Success {
 		t.Fatalf("rejected structured failure: %v", err)
 	}
+}
+
+func fixtureInventory(t *testing.T, root string) []acdpair.File {
+	t.Helper()
+	var files []acdpair.File
+	err := filepath.WalkDir(root, func(p string, e os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if e.IsDir() {
+			return nil
+		}
+		data, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(root, p)
+		files = append(files, acdpair.File{Path: filepath.ToSlash(rel), Digest: acdpair.HashBytes(data)})
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sort.Slice(files, func(i, j int) bool { return files[i].Path < files[j].Path })
+	return files
 }

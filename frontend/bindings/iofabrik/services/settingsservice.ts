@@ -68,12 +68,18 @@ export function GetDataLocations(): $CancellablePromise<$models.DataLocations> {
     });
 }
 
+export function GetFeatures(): $CancellablePromise<$models.AppFeatures> {
+    return $Call.ByID(3548827778).then(($result: any) => {
+        return $$createType3($result);
+    });
+}
+
 /**
  * GetRecentFolders returns the list of recently opened folders
  */
 export function GetRecentFolders(): $CancellablePromise<string[]> {
     return $Call.ByID(4037293247).then(($result: any) => {
-        return $$createType3($result);
+        return $$createType4($result);
     });
 }
 
@@ -83,7 +89,7 @@ export function GetRecentFolders(): $CancellablePromise<string[]> {
  */
 export function GetUserProfile(repoPath: string): $CancellablePromise<$models.UserProfile> {
     return $Call.ByID(2278375975, repoPath).then(($result: any) => {
-        return $$createType4($result);
+        return $$createType5($result);
     });
 }
 
@@ -106,7 +112,7 @@ export function SetApp(app: application$0.App | null): $CancellablePromise<void>
  */
 export function SetUserProfile(repoPath: string, profile: $models.UserProfile, global: boolean): $CancellablePromise<$models.OperationResult> {
     return $Call.ByID(2126857443, repoPath, profile, global).then(($result: any) => {
-        return $$createType5($result);
+        return $$createType6($result);
     });
 }
 
@@ -114,6 +120,7 @@ export function SetUserProfile(repoPath: string, profile: $models.UserProfile, g
 const $$createType0 = $models.DetectedIdentity.createFrom;
 const $$createType1 = $models.AppSettings.createFrom;
 const $$createType2 = $models.DataLocations.createFrom;
-const $$createType3 = $Create.Array($Create.Any);
-const $$createType4 = $models.UserProfile.createFrom;
-const $$createType5 = $models.OperationResult.createFrom;
+const $$createType3 = $models.AppFeatures.createFrom;
+const $$createType4 = $Create.Array($Create.Any);
+const $$createType5 = $models.UserProfile.createFrom;
+const $$createType6 = $models.OperationResult.createFrom;

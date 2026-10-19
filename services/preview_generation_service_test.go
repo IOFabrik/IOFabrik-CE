@@ -12,11 +12,15 @@ import (
 	"testing"
 	"time"
 
+	"iofabrik/internal/acdpair"
 	"iofabrik/internal/ldsdkprotocol"
+	"sort"
 )
 
 func previewTestService(t *testing.T) (*PreviewGenerationService, string, string) {
 	t.Helper()
+	SetLDSDKLicenseProvider(func() bool { return true })
+	t.Cleanup(func() { SetLDSDKLicenseProvider(nil) })
 	data := t.TempDir()
 	previousStateDirectory := previewStateDirectory
 	previewStateDirectory = func() string { return filepath.Join(data, "IOFabrik", "LDSDK") }
@@ -69,17 +73,19 @@ func previewFakeHelper(t *testing.T, before func(ldsdkprotocol.Request)) func(co
 			t.Error(err)
 			return CommandResult{}
 		}
+		sourceBytes, _ := os.ReadFile(request.SourceACDPath)
+		sourceDigest := acdpair.HashBytes(sourceBytes)
 		if before != nil {
 			before(request)
 		}
 		for _, stage := range []string{"copy", "export", "explode"} {
-			line, _ := json.Marshal(ldsdkprotocol.Progress{ProtocolVersion: 1, OperationID: request.OperationID, Stage: stage})
+			line, _ := json.Marshal(ldsdkprotocol.Progress{ProtocolVersion: ldsdkprotocol.Version, OperationID: request.OperationID, Stage: stage})
 			_, _ = stdout.Write(append(line, '\n'))
 		}
 		output := filepath.Join(work, "output")
 		writePreviewFixture(t, output, "vendor\r\nbytes\n$Id$\r\n")
-		result := ldsdkprotocol.Result{ProtocolVersion: 1, OperationID: request.OperationID, Success: true, OutputRoot: output,
-			FormatVersion: 2, HelperVersion: ldsdkprotocol.HelperVersion, VendorRevision: ldsdkprotocol.VendorRevision, SDKCleanupConfirmed: true}
+		result := ldsdkprotocol.Result{ProtocolVersion: ldsdkprotocol.Version, OperationID: request.OperationID, Success: true, OutputRoot: output,
+			FormatVersion: 2, HelperVersion: ldsdkprotocol.HelperVersion, VendorRevision: ldsdkprotocol.VendorRevision, SDKCleanupConfirmed: true, Source: &sourceDigest, Files: previewFixtureInventory(t, output)}
 		if err := previewWriteJSON(filepath.Join(work, "result.json"), result); err != nil {
 			t.Error(err)
 			return CommandResult{}
@@ -231,6 +237,11 @@ func TestPreviewAttributesPreserveVendorBytesAndIgnoredSource(t *testing.T) {
 	requirePreviewSuccess(t, generateTestPreview(t, s, root, source))
 	rel := "Controller.preview/RSLogix5000Content/Routine.xml"
 	before, _ := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
+	if result := NewGitService(s).CommitAll(root, "Incomplete pair"); result.Success {
+		t.Fatal("saved generated output without its ignored ACD")
+	}
+	// Turning the master feature off restores ordinary Git behavior.
+	SetLDSDKLicenseProvider(nil)
 	result := NewGitService().CommitAll(root, "Save generated project files")
 	if !result.Success {
 		t.Fatalf("ordinary save failed: %+v", result)
@@ -310,6 +321,8 @@ func TestPreviewInterruptedPublicationRecoversBeforeAppWrites(t *testing.T) {
 	}
 	output := t.TempDir()
 	writePreviewFixture(t, output, "new complete")
+	manifest, _ := os.ReadFile(filepath.Join(destination, acdpair.ManifestName))
+	_ = os.WriteFile(filepath.Join(output, acdpair.ManifestName), manifest, 0600)
 	s.publicationFault = func(stage string) error {
 		if stage == "installed" {
 			panic("simulated process loss")
@@ -426,7 +439,7 @@ func TestPreviewStructuredSDKFailureRequiresRestart(t *testing.T) {
 		requestData, _ := os.ReadFile(filepath.Join(work, "request.json"))
 		var request ldsdkprotocol.Request
 		_ = json.Unmarshal(requestData, &request)
-		result := ldsdkprotocol.Result{ProtocolVersion: 1, OperationID: request.OperationID,
+		result := ldsdkprotocol.Result{ProtocolVersion: ldsdkprotocol.Version, OperationID: request.OperationID,
 			HelperVersion: ldsdkprotocol.HelperVersion, VendorRevision: ldsdkprotocol.VendorRevision,
 			FailureCode: "exportFailed", SDKCleanupConfirmed: false}
 		if err := previewWriteJSON(filepath.Join(work, "result.json"), result); err != nil {
@@ -458,4 +471,29 @@ func TestPreviewLegacyBootEvidenceRequiresAnotherRestart(t *testing.T) {
 	}
 	s.bootID = func() (string, error) { return "kernel-event-v1:machine:200", nil }
 	requirePreviewSuccess(t, generateTestPreview(t, s, root, source))
+}
+
+func previewFixtureInventory(t *testing.T, output string) []acdpair.File {
+	t.Helper()
+	var files []acdpair.File
+	err := filepath.WalkDir(output, func(p string, e os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if e.IsDir() {
+			return nil
+		}
+		data, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(output, p)
+		files = append(files, acdpair.File{Path: filepath.ToSlash(rel), Digest: acdpair.HashBytes(data)})
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sort.Slice(files, func(i, j int) bool { return files[i].Path < files[j].Path })
+	return files
 }

@@ -577,6 +577,25 @@ describe('RepoContext identity and GitHub authentication', () => {
     expect(api.projectDefaultBranchPrompt).toBeNull();
   });
 
+  it.each(['save', 'branch-save'])('keeps %s busy until the complete project is saved', async (action) => {
+    GetUserProfile.mockResolvedValue({ name: 'Engineer', email: 'engineer@example.com' });
+    let finish!: (result: { success: boolean }) => void;
+    CommitFiles.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    let api!: ReturnType<typeof useRepo>;
+    renderHarness(value => { api = value; });
+    await act(async () => { await api.openRepo('/tmp/repo'); });
+    let saving!: Promise<boolean>;
+    act(() => {
+      saving = action === 'save'
+        ? api.commitChanges('Paired project', false, ['Controller.ACD'])
+        : api.branchAndCommit('work', 'Paired project', ['Controller.ACD']);
+    });
+    await waitFor(() => expect(finish).toBeDefined());
+    expect(api.isCommitting).toBe(true);
+    await act(async () => { finish({ success: true }); expect(await saving).toBe(true); });
+    expect(api.isCommitting).toBe(false);
+  });
+
   it('restores a file and refreshes pending changes without saving', async () => {
     let api!: ReturnType<typeof useRepo>;
     renderHarness(value => { api = value; });

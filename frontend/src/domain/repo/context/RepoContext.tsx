@@ -53,6 +53,7 @@ import {
   GetPresetPatterns,
   GetRemotes,
   GetSettings,
+  GetFeatures,
 } from '../services/repo-queries';
 import {
   CommitAll,
@@ -317,6 +318,7 @@ export function RepoProvider({ children }: RepoProviderProps) {
   // ===== Global Operation Lock =====
   // Prevents concurrent mutating git operations and provides UI feedback.
   const [operationInProgress, setOperationInProgress] = useState(false);
+  const [ldsdkEnabled, setLDSDKEnabled] = useState(false);
   const [operationLabel, setOperationLabel] = useState<string | null>(null);
   
   // ===== Repository Settings State =====
@@ -689,6 +691,16 @@ export function RepoProvider({ children }: RepoProviderProps) {
   }, [repoPath]);
 
   // Refresh all repository data
+  const refreshFeatures = useCallback(async () => {
+    try { setLDSDKEnabled((await GetFeatures()).ldsdk.enabled); }
+    catch { setLDSDKEnabled(false); }
+  }, []);
+  useEffect(() => { void refreshFeatures(); }, [refreshFeatures, repoPath, operationInProgress]);
+
+  useEffect(() => onEvent('preview-progress', ({ data }: { data: { message?: string } }) => {
+    if (operationInProgressRef.current && data.message) setOperationLabel(data.message);
+  }), []);
+
   const refreshAll = useCallback(async (): Promise<void> => {
     await Promise.all([refreshStatus(), refreshCommits(), refreshProjectDefaultBranch()]);
   }, [refreshStatus, refreshCommits, refreshProjectDefaultBranch]);
@@ -1081,7 +1093,7 @@ export function RepoProvider({ children }: RepoProviderProps) {
 
   // ===== Commit & Sync Operations =====
 
-  // Save on the active branch; default identity only supplies analytics classification.
+  // Save on the active branch with default identity used only for analytics classification.
   const commitChanges = useCallback(async (message: string, _force = false, paths?: string[]): Promise<boolean> => {
     if (paths?.length === 0) return false;
     if (previewRunningRef.current) return false;
@@ -1602,6 +1614,7 @@ const generateOperationId = useCallback((): string => {
         const wasOnProtectedBranch = effectiveDefault ? fromBranch === effectiveDefault : null;
         const filesChanged = paths?.length ?? repoStatus?.changedFiles?.length ?? 0;
 
+        setIsCommitting(true);
         try {
           const switchResult = await StashAndSwitchBranch(repoPath, branchName.trim(), true);
           if (session !== repoRefreshSession.current) return false;
@@ -1637,6 +1650,8 @@ const generateOperationId = useCallback((): string => {
           const error = err as Error;
           showMessage('error', `Failed: ${error.message || err}`);
           return false;
+        } finally {
+          setIsCommitting(false);
         }
       });
       return result ?? false;
@@ -3531,7 +3546,7 @@ const generateOperationId = useCallback((): string => {
 
   // Start polling when git repo is open
   useStatusPolling({
-    enabled: Boolean(repoPath && repoInfo?.isRepo),
+    enabled: Boolean(repoPath && repoInfo?.isRepo && !isCommitting),
     repositoryKey: repoPath,
     intervalMs: STATUS_POLL_INTERVAL,
     onInitialRefresh: refreshAll,
@@ -3574,7 +3589,7 @@ const generateOperationId = useCallback((): string => {
         clearTimeout(timeoutId);
       }
       timeoutId = setTimeout(() => {
-        refreshStatus();
+        if (!isCommitting) refreshStatus();
       }, 300);
     };
     
@@ -3588,7 +3603,7 @@ const generateOperationId = useCallback((): string => {
         unsubscribe();
       }
     };
-  }, [repoPath, repoInfo?.isRepo, refreshStatus, closeExplorerPreviewsForFile]);
+  }, [repoPath, repoInfo?.isRepo, isCommitting, refreshStatus, closeExplorerPreviewsForFile]);
 
   // Reset conflict check state when local changes are detected
   useEffect(() => {
@@ -3678,9 +3693,11 @@ const generateOperationId = useCallback((): string => {
   // Publication workspaces are internal; retain other files and recovery remnants.
   const displayRepoStatus = useMemo(() => {
     if (!repoStatus?.changedFiles) return repoStatus;
-    const changedFiles = repoStatus.changedFiles.filter(file => !isActivePreviewStagingPath(file.path, previewNotification));
-    return changedFiles.length === repoStatus.changedFiles.length ? repoStatus : { ...repoStatus, changedFiles, hasChanges: changedFiles.length > 0 };
-  }, [repoStatus, previewNotification]);
+    const changedFiles = repoStatus.changedFiles
+      .filter(file => !isActivePreviewStagingPath(file.path, previewNotification))
+      .map(file => !ldsdkEnabled && file.saveGroup ? { ...file, saveGroup: undefined } : file);
+    return { ...repoStatus, changedFiles, hasChanges: changedFiles.length > 0 };
+  }, [repoStatus, previewNotification, ldsdkEnabled]);
 
   // ===== Memoized Context Value =====
   const value = useMemo<RepoContextValue>(() => ({
@@ -3726,6 +3743,7 @@ const generateOperationId = useCallback((): string => {
     // Progress modal state
     progressModal,
     generatePreview,
+    ldsdkEnabled,
     previewNotification,
     dismissPreviewNotification,
     handleProgressComplete,
@@ -3886,7 +3904,7 @@ const generateOperationId = useCallback((): string => {
     operationInProgress, operationLabel,
     hasRemote, refreshRemotes,
     repoSettings, refreshRepoSettings, projectDefaultState,
-    progressModal, handleProgressComplete, generatePreview, previewNotification, dismissPreviewNotification,
+    progressModal, handleProgressComplete, generatePreview, ldsdkEnabled, previewNotification, dismissPreviewNotification,
     showMessage,
     nonGitFolderPromptPath, dismissNonGitFolderPrompt,
     gitIdentityPrompt, configureGitIdentity, submitGitIdentityPrompt, cancelGitIdentityPrompt,

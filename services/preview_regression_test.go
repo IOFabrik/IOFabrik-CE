@@ -14,7 +14,7 @@ import (
 )
 
 func TestPreviewLinkedCacheAllowsOrdinaryMutations(t *testing.T) {
-	s, root, _ := previewTestService(t)
+	s, root, source := previewTestService(t)
 	branch := strings.TrimSpace(runGitOutput(t, root, "symbolic-ref", "--short", "HEAD"))
 	if result := NewRepositorySettingsService().SetProjectDefaultBranch(root, branch, testProjectDefaultOrigin(root)); !result.Success {
 		t.Fatal(result)
@@ -25,7 +25,8 @@ func TestPreviewLinkedCacheAllowsOrdinaryMutations(t *testing.T) {
 		t.Skipf("symlink unavailable: %v", err)
 	}
 	previewStateDirectory = func() string { return filepath.Join(link, "IOFabrik", "LDSDK") }
-	if result := NewGitService().CommitAll(root, "Save with linked cache"); !result.Success {
+	requirePreviewSuccess(t, generateTestPreview(t, s, root, source))
+	if result := NewGitService(s).CommitAll(root, "Save with linked cache"); !result.Success {
 		t.Fatalf("ordinary save blocked: %+v", result)
 	}
 	if result := NewGitService().CheckoutNewBranch(root, "linked-cache"); !result.Success {
