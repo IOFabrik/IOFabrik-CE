@@ -264,6 +264,16 @@ export function CommitAll(repoPath: string, message: string): $CancellablePromis
 }
 
 /**
+ * CommitFiles saves only the selected files, preserving unrelated index and
+ * working-copy changes. Rename sources are included with their destinations.
+ */
+export function CommitFiles(repoPath: string, message: string, paths: string[]): $CancellablePromise<$models.OperationResult> {
+    return $Call.ByID(1350856588, repoPath, message, paths).then(($result: any) => {
+        return $$createType0($result);
+    });
+}
+
+/**
  * CompleteMerge completes the merge by committing after all conflicts are resolved.
  * Supports both regular merges (MERGE_HEAD) and squash merges (SQUASH_MSG).
  */
@@ -910,6 +920,16 @@ export function RestoreAll(repoPath: string): $CancellablePromise<$models.Operat
 }
 
 /**
+ * RestoreFileAtCommit restores an existing file to the working copy only.
+ * Missing historical paths and tracking a file across renames are unsupported.
+ */
+export function RestoreFileAtCommit(repoPath: string, commitHash: string, path: string): $CancellablePromise<$models.OperationResult> {
+    return $Call.ByID(3720120996, repoPath, commitHash, path).then(($result: any) => {
+        return $$createType0($result);
+    });
+}
+
+/**
  * RevertCommit creates a new commit that undoes the changes from a specified commit.
  * Unlike reset, this preserves history by creating a new "anti-commit".
  * Requires a clean working tree (no uncommitted changes).
@@ -1030,8 +1050,8 @@ export function StartMergeWithOptions(repoPath: string, targetBranch: string, so
 }
 
 /**
- * StashAndSwitchBranch performs a safe branch switch by stashing changes first.
- * Flow: stash push → checkout (or checkout -b if createNew) → stash pop
+ * StashAndSwitchBranch creates a new branch without disturbing pending changes,
+ * or switches to an existing branch using stash push → checkout → stash pop.
  * If the stash pop fails due to conflicts, the stash is preserved.
  */
 export function StashAndSwitchBranch(repoPath: string, targetBranch: string, createNew: boolean): $CancellablePromise<$models.OperationResult> {

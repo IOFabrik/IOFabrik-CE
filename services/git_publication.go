@@ -4,8 +4,8 @@ import "strings"
 
 // resolveBranchPushTarget captures one branch's publication destination. Fetch
 // refspecs need not include it, so a remote-tracking ref is not a prerequisite.
-// Update may publish new work; Merge otherwise follows ordinary git push.
-func resolveBranchPushTarget(runner *CommandRunner, repoPath, sourceRef string, publishNew bool) (string, string) {
+// Merge and Sync follow ordinary git push.
+func resolveBranchPushTarget(runner *CommandRunner, repoPath, sourceRef string) (string, string) {
 	if !strings.HasPrefix(sourceRef, "refs/heads/") {
 		return "", ""
 	}
@@ -50,7 +50,7 @@ func resolveBranchPushTarget(runner *CommandRunner, repoPath, sourceRef string, 
 		if upstreamRemote == remote && upstreamRef == sourceRef || upstreamRemote != "" && upstreamRemote != remote {
 			return remote, sourceRef
 		}
-		if upstreamRemote == "" && (publishNew || strings.TrimSpace(runner.RunGit(repoPath, "config", "--bool", "--get", "push.autoSetupRemote").Stdout) == "true") {
+		if upstreamRemote == "" && strings.TrimSpace(runner.RunGit(repoPath, "config", "--bool", "--get", "push.autoSetupRemote").Stdout) == "true" {
 			return remote, sourceRef
 		}
 	case "matching":

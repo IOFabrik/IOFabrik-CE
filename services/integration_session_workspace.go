@@ -177,22 +177,22 @@ func cancelIntegrationSession(runner gitAdminPathRunner, store *integrationSessi
 	return store.delete(session.SessionID)
 }
 
-// cancelUpdateSession aborts an in-progress merge in the open project and
-// verifies the feature branch is fully restored before discarding the record.
-// It never rewinds a merge that already committed: once the update exists, the
-// user must use Rewind, which is a separate action.
-func cancelUpdateSession(runner gitAdminPathRunner, store *integrationSessionStore, session integrationSession) error {
+// cancelSyncSession aborts an in-progress merge in the open project and
+// verifies the current branch is fully restored before discarding the record.
+// It never rewinds a merge that already committed: once the Sync result exists, the
+// user must use Undo Last Save, which is a separate action.
+func cancelSyncSession(runner gitAdminPathRunner, store *integrationSessionStore, session integrationSession) error {
 	repo := session.OpenProjectPath
 
 	if mergeInProgress(runner, repo) {
 		if abort := runner.RunGit(repo, "merge", "--abort"); !abort.Success {
-			return fmt.Errorf("Couldn't cancel the update. Close and reopen the project, then try again.")
+			return fmt.Errorf("Couldn't cancel the merge. Close and reopen the project, then try again.")
 		}
 	}
 
 	head := strings.TrimSpace(runner.RunGit(repo, "rev-parse", "--verify", "--quiet", session.SourceRef+"^{commit}").Stdout)
 	if head != session.FeatureOIDBeforeMerge {
-		return fmt.Errorf("This update was already added to your work. Use Rewind to undo it instead of cancelling.")
+		return fmt.Errorf("This merge result was already saved. Use Undo Last Save to undo it instead of cancelling.")
 	}
 
 	status := runner.RunGit(repo, "status", "--porcelain")
@@ -201,7 +201,7 @@ func cancelUpdateSession(runner gitAdminPathRunner, store *integrationSessionSto
 	}
 
 	if err := store.delete(session.SessionID); err != nil {
-		return fmt.Errorf("IOFabrik couldn't finish cancelling the update. Close and reopen IOFabrik, then try again.")
+		return fmt.Errorf("IOFabrik couldn't finish cancelling the merge. Close and reopen IOFabrik, then try again.")
 	}
 	return nil
 }

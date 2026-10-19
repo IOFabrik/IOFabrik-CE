@@ -22,7 +22,6 @@ const { integrationStore } = vi.hoisted(() => ({
       session: null as { state: string; message: string; error?: string } | null,
       entries: [] as Array<{ path: string }>,
       isBusy: false,
-      startUpdate: vi.fn(),
     },
   },
 }));

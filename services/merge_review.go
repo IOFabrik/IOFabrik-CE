@@ -61,6 +61,6 @@ func (g *GitService) mergePublicationRoute(repoPath, branch string) string {
 
 func (g *GitService) hasMergePublicationTarget(repoPath string) bool {
 	branch := g.DetectRepo(repoPath).Branch
-	remote, ref := resolveBranchPushTarget(g.runner, repoPath, "refs/heads/"+branch, false)
+	remote, ref := resolveBranchPushTarget(g.runner, repoPath, "refs/heads/"+branch)
 	return remote != "" && ref != ""
 }

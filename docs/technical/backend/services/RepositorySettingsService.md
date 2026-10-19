@@ -164,8 +164,8 @@ responses and cancel a prior project's dialog. Selection and clearing carry the
 observed origin identity; a delayed confirmation cannot change a new origin's
 preference. This is a Settings-only selection dialog: no operation waits for or
 resumes from it. Save offers its own per-operation choices when identity is
-unknown and never requires fallback selection. Update requires known identity; Merge uses an explicit operation target and only
-suggests an available default. Active operations keep their captured targets
+unknown and never requires fallback selection. Merge uses an explicit operation target and only
+suggests an available default. Saving does not start a shared-change check. Active operations keep their captured targets
 when this setting changes. The remaining #103 slices cover Sync, safeguards,
 Change Request, and History behavior.
 
