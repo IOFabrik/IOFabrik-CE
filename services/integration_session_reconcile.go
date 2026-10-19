@@ -86,19 +86,19 @@ func reconcileIntegrationSessions(runner gitAdminPathRunner, store *integrationS
 			reconcileRunner, ok := runner.(defaultSyncReconcileGit)
 			if !ok {
 				session.State = integrationStateFailed
-				session.Error = "The interrupted default-branch Sync could not be verified. Use repository recovery to inspect it."
+				session.Error = "The interrupted Sync could not be verified. Use repository recovery to inspect it."
 			} else {
 				updated, needsDecisions, reconcileErr := reconcileDefaultSyncPull(reconcileRunner, session)
 				session = updated
 				if reconcileErr != nil {
 					session.State = integrationStateFailed
-					session.Error = "The interrupted default-branch Sync could not be verified. Use repository recovery to inspect it."
+					session.Error = "The interrupted Sync could not be verified. Use repository recovery to inspect it."
 				} else if !needsDecisions {
 					recovered, recoverErr := recoverCompletedDefaultSync(runner, session)
 					session = recovered
 					if recoverErr != nil {
 						session.State = integrationStateFailed
-						session.Error = "The interrupted default-branch Sync could not be verified. Use repository recovery to inspect it."
+						session.Error = "The interrupted Sync could not be verified. Use repository recovery to inspect it."
 					}
 				}
 			}

@@ -14,7 +14,7 @@ type defaultSyncFixture struct {
 	remote string
 }
 
-func newDefaultSyncFixture(t *testing.T) defaultSyncFixture {
+func newDefaultSyncFixture(t *testing.T, knownDefault bool) defaultSyncFixture {
 	t.Helper()
 	root := t.TempDir()
 	remote := filepath.Join(root, "company.git")
@@ -23,10 +23,17 @@ func newDefaultSyncFixture(t *testing.T) defaultSyncFixture {
 	local := createTestRepo(t)
 	t.Cleanup(func() { os.RemoveAll(local) })
 	runGitCmd(t, local, "config", "core.autocrlf", "false")
+	commitFileAt(t, local, ".gitignore", ".iofabrik/local.json\n.iofabrik/personal-*.tmp\n", "ignore personal settings")
 	commitFileAt(t, local, "shared.txt", "base\n", "base")
 	runGitCmd(t, local, "branch", "-M", "local-main")
 	runGitCmd(t, local, "remote", "add", "company", remote)
 	runGitCmd(t, local, "push", "-u", "company", "HEAD:release")
+	runGitCmd(t, local, "config", "push.default", "upstream")
+	if knownDefault {
+		if result := NewRepositorySettingsService().recordInitializedDefaultBranch(local, "local-main"); !result.Success {
+			t.Fatal(result.Error)
+		}
+	}
 	runGitCmd(t, local, "symbolic-ref", "refs/remotes/company/HEAD", "refs/remotes/company/release")
 
 	peer := filepath.Join(root, "peer")
@@ -36,6 +43,16 @@ func newDefaultSyncFixture(t *testing.T) defaultSyncFixture {
 	runGitCmd(t, peer, "config", "core.autocrlf", "false")
 
 	return defaultSyncFixture{local: local, peer: peer, remote: remote}
+}
+
+func beginTestSync(t *testing.T, service *IntegrationSessionService, repo string) (string, bool, error) {
+	t.Helper()
+	target, err := resolveSyncTarget(service.git, repo)
+	if err != nil {
+		return "", false, err
+	}
+	id, err := service.beginSync(repo, target)
+	return id, id != "", err
 }
 
 func (f defaultSyncFixture) createConflict(t *testing.T) (localOID string, remoteOID string) {
@@ -53,20 +70,41 @@ func pullExpectingConflict(t *testing.T, repo string) {
 	}
 }
 
-func TestDefaultBranchSyncAdoptsConflictAndSharesExplicitRef(t *testing.T) {
+func TestCautiousSyncLifecycle(t *testing.T) {
+	for _, identity := range []string{"known", "unknown"} {
+		t.Run(identity, func(t *testing.T) {
+			for _, check := range []struct {
+				name string
+				run  func(*testing.T, bool)
+			}{
+				{"DefaultBranchSyncAdoptsConflictAndSharesExplicitRef", testDefaultBranchSyncAdoptsConflictAndSharesExplicitRef},
+				{"ProgressDefaultBranchSyncReturnsStructuredDecisionOutcome", testProgressDefaultBranchSyncReturnsStructuredDecisionOutcome},
+				{"DefaultBranchSyncShareFailurePreservesResultForRetry", testDefaultBranchSyncShareFailurePreservesResultForRetry},
+				{"DefaultBranchSyncCancelRestoresCapturedRevision", testDefaultBranchSyncCancelRestoresCapturedRevision},
+				{"DefaultBranchSyncShareUsesResolvedPushRemote", testDefaultBranchSyncShareUsesResolvedPushRemote},
+				{"DefaultBranchSyncRestartReconcilesCapturedConflict", testDefaultBranchSyncRestartReconcilesCapturedConflict},
+				{"DefaultBranchSyncRestartResumesAfterConflictFreePull", testDefaultBranchSyncRestartResumesAfterConflictFreePull},
+			} {
+				t.Run(check.name, func(t *testing.T) { check.run(t, identity == "known") })
+			}
+		})
+	}
+}
+
+func testDefaultBranchSyncAdoptsConflictAndSharesExplicitRef(t *testing.T, knownDefault bool) {
 	service := newTestIntegrationService(t)
-	fixture := newDefaultSyncFixture(t)
+	fixture := newDefaultSyncFixture(t, knownDefault)
 	localOID, remoteOID := fixture.createConflict(t)
 
-	if !service.IsDefaultBranchSyncEligible(fixture.local) {
+	if !service.RequiresSyncConfirmation(fixture.local) {
 		t.Fatal("expected local-main tracking company/release to be eligible")
 	}
-	sessionID, eligible, err := service.BeginDefaultBranchSync(fixture.local)
+	sessionID, eligible, err := beginTestSync(t, service, fixture.local)
 	if err != nil || !eligible || sessionID == "" {
 		t.Fatalf("begin default sync: id=%q eligible=%v err=%v", sessionID, eligible, err)
 	}
 	pullExpectingConflict(t, fixture.local)
-	needsDecisions, err := service.ReconcileSyncPull(sessionID)
+	needsDecisions, err := service.ReconcileSyncPull(sessionID, false)
 	if err != nil || !needsDecisions {
 		t.Fatalf("reconcile pull: needs=%v err=%v", needsDecisions, err)
 	}
@@ -106,9 +144,9 @@ func TestDefaultBranchSyncAdoptsConflictAndSharesExplicitRef(t *testing.T) {
 	}
 }
 
-func TestProgressDefaultBranchSyncReturnsStructuredDecisionOutcome(t *testing.T) {
+func testProgressDefaultBranchSyncReturnsStructuredDecisionOutcome(t *testing.T, knownDefault bool) {
 	service := newTestIntegrationService(t)
-	fixture := newDefaultSyncFixture(t)
+	fixture := newDefaultSyncFixture(t, knownDefault)
 	_, remoteOID := fixture.createConflict(t)
 	progress := NewProgressService(service)
 	progress.SetRepoEventBus(NewRepoEventBus())
@@ -126,16 +164,16 @@ func TestProgressDefaultBranchSyncReturnsStructuredDecisionOutcome(t *testing.T)
 	}
 }
 
-func TestDefaultBranchSyncShareFailurePreservesResultForRetry(t *testing.T) {
+func testDefaultBranchSyncShareFailurePreservesResultForRetry(t *testing.T, knownDefault bool) {
 	service := newTestIntegrationService(t)
-	fixture := newDefaultSyncFixture(t)
+	fixture := newDefaultSyncFixture(t, knownDefault)
 	_, remoteOID := fixture.createConflict(t)
-	sessionID, eligible, err := service.BeginDefaultBranchSync(fixture.local)
+	sessionID, eligible, err := beginTestSync(t, service, fixture.local)
 	if err != nil || !eligible {
 		t.Fatalf("begin default sync: eligible=%v err=%v", eligible, err)
 	}
 	pullExpectingConflict(t, fixture.local)
-	if needs, err := service.ReconcileSyncPull(sessionID); err != nil || !needs {
+	if needs, err := service.ReconcileSyncPull(sessionID, false); err != nil || !needs {
 		t.Fatalf("reconcile pull: needs=%v err=%v", needs, err)
 	}
 	if result := service.ResolveSessionConflictWithSide(sessionID, "shared.txt", integrationSideTheirs); !result.Success {
@@ -162,17 +200,17 @@ func TestDefaultBranchSyncShareFailurePreservesResultForRetry(t *testing.T) {
 	}
 }
 
-func TestDefaultBranchSyncCancelRestoresCapturedRevision(t *testing.T) {
+func testDefaultBranchSyncCancelRestoresCapturedRevision(t *testing.T, knownDefault bool) {
 	service := newTestIntegrationService(t)
-	fixture := newDefaultSyncFixture(t)
+	fixture := newDefaultSyncFixture(t, knownDefault)
 	localOID, _ := fixture.createConflict(t)
 
-	sessionID, eligible, err := service.BeginDefaultBranchSync(fixture.local)
+	sessionID, eligible, err := beginTestSync(t, service, fixture.local)
 	if err != nil || !eligible {
 		t.Fatalf("begin default sync: eligible=%v err=%v", eligible, err)
 	}
 	pullExpectingConflict(t, fixture.local)
-	if needs, err := service.ReconcileSyncPull(sessionID); err != nil || !needs {
+	if needs, err := service.ReconcileSyncPull(sessionID, false); err != nil || !needs {
 		t.Fatalf("reconcile pull: needs=%v err=%v", needs, err)
 	}
 	if result := service.CancelSession(sessionID); !result.Success {
@@ -186,9 +224,9 @@ func TestDefaultBranchSyncCancelRestoresCapturedRevision(t *testing.T) {
 	}
 }
 
-func TestDefaultBranchSyncShareUsesResolvedPushRemote(t *testing.T) {
+func testDefaultBranchSyncShareUsesResolvedPushRemote(t *testing.T, knownDefault bool) {
 	service := newTestIntegrationService(t)
-	fixture := newDefaultSyncFixture(t)
+	fixture := newDefaultSyncFixture(t, knownDefault)
 	_, upstreamOID := fixture.createConflict(t)
 	publishRemote := filepath.Join(t.TempDir(), "publish.git")
 	runGitCmd(t, filepath.Dir(publishRemote), "init", "--bare", publishRemote)
@@ -196,7 +234,7 @@ func TestDefaultBranchSyncShareUsesResolvedPushRemote(t *testing.T) {
 	runGitCmd(t, fixture.local, "config", "branch.local-main.pushRemote", "publish")
 	runGitCmd(t, fixture.local, "config", "push.default", "current")
 
-	sessionID, eligible, err := service.BeginDefaultBranchSync(fixture.local)
+	sessionID, eligible, err := beginTestSync(t, service, fixture.local)
 	if err != nil || !eligible {
 		t.Fatalf("begin default sync: eligible=%v err=%v", eligible, err)
 	}
@@ -208,7 +246,7 @@ func TestDefaultBranchSyncShareUsesResolvedPushRemote(t *testing.T) {
 		t.Fatalf("unexpected resolved push target: remote=%q ref=%q", persisted.RemoteName, persisted.ShareRef)
 	}
 	pullExpectingConflict(t, fixture.local)
-	if needs, err := service.ReconcileSyncPull(sessionID); err != nil || !needs {
+	if needs, err := service.ReconcileSyncPull(sessionID, false); err != nil || !needs {
 		t.Fatalf("reconcile pull: needs=%v err=%v", needs, err)
 	}
 	if result := service.ResolveSessionConflictWithSide(sessionID, "shared.txt", integrationSideTheirs); !result.Success {
@@ -226,12 +264,12 @@ func TestDefaultBranchSyncShareUsesResolvedPushRemote(t *testing.T) {
 	}
 }
 
-func TestDefaultBranchSyncRestartReconcilesCapturedConflict(t *testing.T) {
+func testDefaultBranchSyncRestartReconcilesCapturedConflict(t *testing.T, knownDefault bool) {
 	service := newTestIntegrationService(t)
-	fixture := newDefaultSyncFixture(t)
+	fixture := newDefaultSyncFixture(t, knownDefault)
 	fixture.createConflict(t)
 
-	sessionID, eligible, err := service.BeginDefaultBranchSync(fixture.local)
+	sessionID, eligible, err := beginTestSync(t, service, fixture.local)
 	if err != nil || !eligible {
 		t.Fatalf("begin default sync: eligible=%v err=%v", eligible, err)
 	}
@@ -252,14 +290,14 @@ func TestDefaultBranchSyncRestartReconcilesCapturedConflict(t *testing.T) {
 	}
 }
 
-func TestDefaultBranchSyncRestartResumesAfterConflictFreePull(t *testing.T) {
+func testDefaultBranchSyncRestartResumesAfterConflictFreePull(t *testing.T, knownDefault bool) {
 	service := newTestIntegrationService(t)
-	fixture := newDefaultSyncFixture(t)
+	fixture := newDefaultSyncFixture(t, knownDefault)
 	commitFileAt(t, fixture.local, "local.txt", "local\n", "local change")
 	upstreamOID := commitFileAt(t, fixture.peer, "remote.txt", "remote\n", "remote change")
 	runGitCmd(t, fixture.peer, "push", "origin", "release")
 
-	sessionID, eligible, err := service.BeginDefaultBranchSync(fixture.local)
+	sessionID, eligible, err := beginTestSync(t, service, fixture.local)
 	if err != nil || !eligible {
 		t.Fatalf("begin default sync: eligible=%v err=%v", eligible, err)
 	}
@@ -285,15 +323,215 @@ func TestDefaultBranchSyncRestartResumesAfterConflictFreePull(t *testing.T) {
 
 func TestFeatureBranchSyncRemainsOutsideDefaultSessionLifecycle(t *testing.T) {
 	service := newTestIntegrationService(t)
-	fixture := newDefaultSyncFixture(t)
+	fixture := newDefaultSyncFixture(t, true)
 	runGitCmd(t, fixture.local, "checkout", "-b", "feature")
 	runGitCmd(t, fixture.local, "push", "-u", "company", "feature")
 
-	if service.IsDefaultBranchSyncEligible(fixture.local) {
+	if service.RequiresSyncConfirmation(fixture.local) {
 		t.Fatal("feature branch must not be eligible for default Sync adoption")
 	}
-	sessionID, eligible, err := service.BeginDefaultBranchSync(fixture.local)
+	sessionID, eligible, err := beginTestSync(t, service, fixture.local)
 	if err != nil || eligible || sessionID != "" {
 		t.Fatalf("feature branch unexpectedly created a session: id=%q eligible=%v err=%v", sessionID, eligible, err)
+	}
+}
+
+func TestSyncConfirmationUsesProjectIdentity(t *testing.T) {
+	service := newTestIntegrationService(t)
+	fixture := newDefaultSyncFixture(t, false)
+	settings := NewRepositorySettingsService()
+	if !service.RequiresSyncConfirmation(fixture.local) {
+		t.Fatal("unknown identity must require confirmation")
+	}
+	runGitCmd(t, fixture.local, "remote", "add", "origin", "https://github.com/factory/project.git")
+	fakeProjectDefault(t, "factory/project", "local-main")
+	assertProjectDefault(t, settings.RefreshProjectDefaultBranch(fixture.local), "local-main", ProjectDefaultSourceGitHub)
+	// The upstream's HEAD is irrelevant to project identity.
+	runGitCmd(t, fixture.local, "symbolic-ref", "--delete", "refs/remotes/company/HEAD")
+	if !service.RequiresSyncConfirmation(fixture.local) {
+		t.Fatal("GitHub default without remote HEAD must require confirmation")
+	}
+	installFakeGh(t, "#!/bin/sh\nexit 1\n")
+	settings.RefreshProjectDefaultBranch(fixture.local)
+	if !service.RequiresSyncConfirmation(fixture.local) {
+		t.Fatal("cached GitHub default must retain confirmation offline")
+	}
+	fakeProjectDefault(t, "factory/project", "Release/2026")
+	settings.RefreshProjectDefaultBranch(fixture.local)
+	if service.RequiresSyncConfirmation(fixture.local) {
+		t.Fatal("known work branch must not be classified by its upstream's default")
+	}
+	// An identified default with no fetched commits is still known.
+	runGitCmd(t, fixture.local, "branch", "-m", "Release/2026")
+	if !service.RequiresSyncConfirmation(fixture.local) {
+		t.Fatal("exact authoritative name must require confirmation")
+	}
+	runGitCmd(t, fixture.local, "branch", "-m", "release/2026")
+	if service.RequiresSyncConfirmation(fixture.local) {
+		t.Fatal("classification must preserve branch case")
+	}
+}
+
+func TestSyncCapturesConfiguredRoutes(t *testing.T) {
+	for _, mapping := range []string{"ordinary", "renamed", "narrow"} {
+		t.Run(mapping, func(t *testing.T) {
+			service := newTestIntegrationService(t)
+			fixture := newDefaultSyncFixture(t, false)
+			runGitCmd(t, fixture.local, "branch", "-m", "feature/pump")
+			remoteOID := commitFileAt(t, fixture.peer, "remote.txt", "incoming\n", "remote change")
+			runGitCmd(t, fixture.peer, "push", "origin", "release")
+			commitFileAt(t, fixture.local, "local.txt", "local\n", "local change")
+			publishRemote := filepath.Join(t.TempDir(), "publish.git")
+			runGitCmd(t, filepath.Dir(publishRemote), "init", "--bare", publishRemote)
+			runGitCmd(t, fixture.local, "remote", "add", "publish", publishRemote)
+			runGitCmd(t, fixture.local, "config", "branch.feature/pump.pushRemote", "publish")
+			runGitCmd(t, fixture.local, "config", "remote.publish.push", "refs/heads/feature/pump:refs/heads/review/pump")
+			switch mapping {
+			case "renamed":
+				runGitCmd(t, fixture.local, "config", "remote.company.fetch", "+refs/heads/*:refs/remotes/company/mirror/*")
+			case "narrow":
+				runGitCmd(t, fixture.local, "config", "remote.company.fetch", "+refs/heads/unrelated:refs/remotes/company/unrelated")
+			}
+			result := NewProgressService(service).SyncWithProgress(fixture.local, "routed-sync", false, false)
+			if !result.Success {
+				t.Fatalf("Sync failed: %+v", result)
+			}
+			resultOID := revParse(t, fixture.local, "HEAD")
+			if got := revParse(t, publishRemote, "refs/heads/review/pump"); got != resultOID {
+				t.Fatalf("wrong publication result: %s want %s", got, resultOID)
+			}
+			if got := revParse(t, fixture.remote, "refs/heads/release"); got != remoteOID {
+				t.Fatal("Sync redirected publication to the pull remote")
+			}
+			if !service.git.RunGit(fixture.local, "merge-base", "--is-ancestor", remoteOID, "HEAD").Success {
+				t.Fatal("Sync omitted upstream work")
+			}
+		})
+	}
+}
+
+func TestUnknownSyncRetainsRoutesAcrossDefaultChangeAndRestart(t *testing.T) {
+	service := newTestIntegrationService(t)
+	fixture := newDefaultSyncFixture(t, false)
+	_, remoteOID := fixture.createConflict(t)
+	result := NewProgressService(service).SyncWithProgress(fixture.local, "unknown-conflict", false, false)
+	if result.Outcome != syncOutcomeNeedsDecisions {
+		t.Fatalf("expected conflict review: %+v", result)
+	}
+	sessionID := service.ListSessions(fixture.local)[0].SessionID
+	// Establish another default and change the live routing configuration while
+	// reviewing. Neither may redirect the captured operation.
+	runGitCmd(t, fixture.local, "branch", "main")
+	if result := NewRepositorySettingsService().SetProjectDefaultBranch(fixture.local, "main", testProjectDefaultOrigin(fixture.local)); !result.Success {
+		t.Fatal(result.Error)
+	}
+	runGitCmd(t, fixture.local, "config", "branch.local-main.merge", "refs/heads/decoy")
+	runGitCmd(t, fixture.local, "config", "remote.company.push", "refs/heads/local-main:refs/heads/decoy")
+	if result := service.RecoverSessions(); !result.Success {
+		t.Fatal(result.Error)
+	}
+	if result := service.ResolveSessionConflictWithSide(sessionID, "shared.txt", integrationSideMine); !result.Success {
+		t.Fatal(result.Error)
+	}
+	if got := revParse(t, fixture.remote, "release"); got != remoteOID {
+		t.Fatal("resolution shared without confirmation")
+	}
+	for _, configuredUpstream := range []bool{true, false} {
+		if !configuredUpstream {
+			runGitCmd(t, fixture.local, "branch", "--unset-upstream")
+		}
+		if result := NewProgressService(service).SyncWithProgress(fixture.local, "existing-review", false, false); result.Success {
+			t.Fatal("new Sync bypassed the pending explicit share after default/routing changed")
+		}
+	}
+	if result := service.ShareSession(sessionID); !result.Success {
+		t.Fatal(result.Error)
+	}
+	if got := revParse(t, fixture.remote, "release"); got != revParse(t, fixture.local, "HEAD") {
+		t.Fatal("share did not use captured destination")
+	}
+	if service.git.RunGit(fixture.remote, "show-ref", "--verify", "refs/heads/decoy").Success {
+		t.Fatal("share followed changed settings")
+	}
+}
+
+func TestUnknownSyncPushFailureRetainsConflictFreeResult(t *testing.T) {
+	service := newTestIntegrationService(t)
+	fixture := newDefaultSyncFixture(t, false)
+	commitFileAt(t, fixture.local, "local.txt", "local\n", "local change")
+	commitFileAt(t, fixture.peer, "remote.txt", "remote\n", "remote change")
+	runGitCmd(t, fixture.peer, "push", "origin", "release")
+	runGitCmd(t, fixture.local, "remote", "set-url", "--push", "company", filepath.Join(t.TempDir(), "unavailable.git"))
+	result := NewProgressService(service).SyncWithProgress(fixture.local, "failed-push", false, false)
+	if result.Success {
+		t.Fatal("expected connection failure")
+	}
+	sessions := service.ListSessions(fixture.local)
+	if len(sessions) != 1 || sessions[0].State != integrationStateUpdated {
+		t.Fatalf("lost completed pull: %+v", sessions)
+	}
+	if result := service.RecoverSessions(); !result.Success {
+		t.Fatal(result.Error)
+	}
+	runGitCmd(t, fixture.local, "remote", "set-url", "--push", "company", fixture.remote)
+	if result := service.ShareSession(sessions[0].SessionID); !result.Success {
+		t.Fatal(result.Error)
+	}
+}
+
+func TestUnknownSyncWithoutUpstreamPublishesSameBranch(t *testing.T) {
+	service := newTestIntegrationService(t)
+	fixture := newDefaultSyncFixture(t, false)
+	runGitCmd(t, fixture.local, "checkout", "-b", "feature/new")
+	commitFileAt(t, fixture.local, "new.txt", "new\n", "new branch")
+	result := NewProgressService(service).SyncWithProgress(fixture.local, "first-publication", false, false)
+	if !result.Success {
+		t.Fatalf("publication failed: %+v", result)
+	}
+	if got := revParse(t, fixture.remote, "refs/heads/feature/new"); got != revParse(t, fixture.local, "HEAD") {
+		t.Fatal("no-upstream publication changed destination")
+	}
+	if len(service.ListSessions(fixture.local)) != 0 {
+		t.Fatal("publication without pull left a recovery session")
+	}
+}
+
+func TestUnknownSyncRefusesUnsavedFilesAndUnresolvedRoutes(t *testing.T) {
+	for _, problem := range []string{"unsaved", "simple-name-mismatch", "push-nothing"} {
+		t.Run(problem, func(t *testing.T) {
+			service := newTestIntegrationService(t)
+			fixture := newDefaultSyncFixture(t, false)
+			before := revParse(t, fixture.local, "HEAD")
+			commitFileAt(t, fixture.peer, "remote.txt", "incoming\n", "remote change")
+			runGitCmd(t, fixture.peer, "push", "origin", "release")
+			switch problem {
+			case "unsaved":
+				if err := os.WriteFile(filepath.Join(fixture.local, "shared.txt"), []byte("unsaved\n"), 0644); err != nil {
+					t.Fatal(err)
+				}
+			case "simple-name-mismatch":
+				runGitCmd(t, fixture.local, "config", "push.default", "simple")
+			case "push-nothing":
+				runGitCmd(t, fixture.local, "config", "push.default", "nothing")
+			}
+			result := NewProgressService(service).SyncWithProgress(fixture.local, "blocked-sync", false, false)
+			if result.Success || revParse(t, fixture.local, "HEAD") != before {
+				t.Fatalf("unsafe Sync changed local work: %+v", result)
+			}
+		})
+	}
+}
+
+func TestUnknownSyncPullFailureLeavesNoRecoveryIntent(t *testing.T) {
+	service := newTestIntegrationService(t)
+	fixture := newDefaultSyncFixture(t, false)
+	before := revParse(t, fixture.local, "HEAD")
+	runGitCmd(t, fixture.local, "remote", "set-url", "company", filepath.Join(t.TempDir(), "unavailable.git"))
+	result := NewProgressService(service).SyncWithProgress(fixture.local, "failed-pull", false, false)
+	if result.Success || revParse(t, fixture.local, "HEAD") != before {
+		t.Fatalf("failed pull changed saved work: %+v", result)
+	}
+	if len(service.ListSessions(fixture.local)) != 0 {
+		t.Fatal("failed pull became an explicit-share checkpoint")
 	}
 }

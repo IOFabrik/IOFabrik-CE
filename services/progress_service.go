@@ -21,17 +21,8 @@ type ProgressService struct {
 	app          *application.App
 	runner       *CommandRunner
 	bus          *RepoEventBus
-	syncSessions syncSessionLifecycle
+	syncSessions *IntegrationSessionService
 	mu           sync.Mutex
-}
-
-// syncSessionLifecycle lets ProgressService keep ownership of CLI execution
-// while IntegrationSessionService owns crash-safe default-branch Sync state.
-type syncSessionLifecycle interface {
-	BeginDefaultBranchSync(repoPath string) (sessionID string, eligible bool, err error)
-	ReconcileSyncPull(sessionID string) (needsDecisions bool, err error)
-	CompleteSyncShare(sessionID string) error
-	FailSync(sessionID string, cause error)
 }
 
 const (
@@ -51,7 +42,7 @@ type SyncResult struct {
 }
 
 // NewProgressService creates a new ProgressService instance
-func NewProgressService(syncSessions ...syncSessionLifecycle) *ProgressService {
+func NewProgressService(syncSessions ...*IntegrationSessionService) *ProgressService {
 	service := &ProgressService{
 		runner: NewCommandRunner(),
 	}
@@ -185,14 +176,18 @@ func (p *ProgressService) SyncWithProgress(repoPath, operationID string, prune b
 	p.emitProgress(ProgressUpdate{OperationID: operationID, Phase: "starting", Percent: -1, Message: "Starting sync..."})
 
 	sessionID := ""
-	if hasUpstream && p.syncSessions != nil {
-		var beginErr error
-		sessionID, _, beginErr = p.syncSessions.BeginDefaultBranchSync(repoPath)
-		if beginErr != nil {
-			errMsg := beginErr.Error()
-			p.emitProgress(ProgressUpdate{OperationID: operationID, Phase: "error", Percent: 0, Message: errMsg, IsComplete: true, Success: false, Error: errMsg})
-			return failedSync(errMsg)
-		}
+	var target syncTarget
+	var beginErr error
+	if hasUpstream {
+		target, beginErr = resolveSyncTarget(p.runner, repoPath)
+	}
+	if beginErr == nil && p.syncSessions != nil {
+		sessionID, beginErr = p.syncSessions.beginSync(repoPath, target)
+	}
+	if beginErr != nil {
+		errMsg := beginErr.Error()
+		p.emitProgress(ProgressUpdate{OperationID: operationID, Phase: "error", Percent: 0, Message: errMsg, IsComplete: true, Success: false, Error: errMsg})
+		return failedSync(errMsg)
 	}
 
 	if hasUpstream {
@@ -204,9 +199,10 @@ func (p *ProgressService) SyncWithProgress(repoPath, operationID string, prune b
 			pullArgs = append(pullArgs, "--tags")
 		}
 
+		pullArgs = append(pullArgs, target.pullRemoteName, "+"+target.pullRef+":"+target.remoteTrackingRef)
 		pullResult := p.runGitWithProgress(runner, repoPath, operationID, pullArgs)
 		if sessionID != "" {
-			needsDecisions, reconcileErr := p.syncSessions.ReconcileSyncPull(sessionID)
+			needsDecisions, reconcileErr := p.syncSessions.ReconcileSyncPull(sessionID, pullResult.Success)
 			if needsDecisions {
 				return SyncResult{
 					Outcome: syncOutcomeNeedsDecisions,
@@ -215,7 +211,7 @@ func (p *ProgressService) SyncWithProgress(repoPath, operationID string, prune b
 			}
 			if reconcileErr != nil && pullResult.Success {
 				p.syncSessions.FailSync(sessionID, reconcileErr)
-				errMsg := "Failed to verify the default-branch sync: " + reconcileErr.Error()
+				errMsg := "Sync could not verify the downloaded changes. Refresh the project and check its recovery options."
 				p.emitProgress(ProgressUpdate{OperationID: operationID, Phase: "error", Percent: 0, Message: errMsg, IsComplete: true, Success: false, Error: errMsg})
 				return failedSync(errMsg)
 			}
@@ -223,7 +219,7 @@ func (p *ProgressService) SyncWithProgress(repoPath, operationID string, prune b
 		if !pullResult.Success {
 			errMsg := pullResult.Error
 			if sessionID != "" {
-				p.syncSessions.FailSync(sessionID, fmt.Errorf("pull default branch: %s", errMsg))
+				p.syncSessions.FailSync(sessionID, fmt.Errorf("Sync pull: %s", errMsg))
 			}
 			p.emitProgress(ProgressUpdate{OperationID: operationID, Phase: "error", Percent: 0, Message: errMsg, IsComplete: true, Success: false, Error: errMsg})
 			if strings.Contains(errMsg, "no tracking information") || strings.Contains(errMsg, "no upstream") {
@@ -241,7 +237,7 @@ func (p *ProgressService) SyncWithProgress(repoPath, operationID string, prune b
 
 	var pushArgs []string
 	if hasUpstream {
-		pushArgs = []string{"push", "--progress"}
+		pushArgs = []string{"push", "--progress", target.pushRemoteName, target.sourceRef + ":" + target.shareRef}
 	} else {
 		branchName := p.getCurrentBranch(repoPath)
 		if branchName == "" {
@@ -259,7 +255,8 @@ func (p *ProgressService) SyncWithProgress(repoPath, operationID string, prune b
 	if !pushResult.Success {
 		errMsg := pushResult.Error
 		if sessionID != "" {
-			p.syncSessions.FailSync(sessionID, fmt.Errorf("push default branch: %s", errMsg))
+			p.syncSessions.FailSync(sessionID, fmt.Errorf("Sync push: %s", errMsg))
+			errMsg = "Your work is saved on this computer. Check your connection and access, then choose Continue Sync."
 		}
 		p.emitProgress(ProgressUpdate{OperationID: operationID, Phase: "error", Percent: 0, Message: errMsg, IsComplete: true, Success: false, Error: errMsg})
 		if strings.Contains(errMsg, "does not appear to be a git repository") || strings.Contains(errMsg, "No configured push destination") {

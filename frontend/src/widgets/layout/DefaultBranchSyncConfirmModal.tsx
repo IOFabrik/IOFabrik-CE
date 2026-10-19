@@ -32,10 +32,9 @@ function DefaultBranchSyncConfirmModal(): JSX.Element | null {
     >
       <AlertDialogContent>
         <AlertDialogHeader>
-          <AlertDialogTitle>Push changes on the default branch?</AlertDialogTitle>
+          <AlertDialogTitle>Sync {defaultBranchSyncPrompt.branch}?</AlertDialogTitle>
           <AlertDialogDescription>
-            {defaultBranchSyncPrompt.branch} is this repository&apos;s shared default branch.
-            Sync will pull your team&apos;s latest work before pushing. If the same files changed,
+            Sync gets updates from this branch&apos;s connection, then shares your saved work. If the same files changed,
             you&apos;ll review those decisions before anything is shared.
           </AlertDialogDescription>
         </AlertDialogHeader>

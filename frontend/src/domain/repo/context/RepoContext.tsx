@@ -123,7 +123,7 @@ import { useStatusPolling } from '../polling/useStatusPolling';
 import { useGitHubAuthStatus } from '../polling/useGitHubAuthStatus';
 import { useAuth } from '../../auth/context/AuthContext';
 import { WatchDirectory, StopWatching } from '../../../../bindings/iofabrik/services/filewatcherservice';
-import { IsDefaultBranchSyncEligible } from '../../../../bindings/iofabrik/services/integrationsessionservice';
+import { RequiresSyncConfirmation } from '../../../../bindings/iofabrik/services/integrationsessionservice';
 import { onEvent } from '../../../shared/runtime/events';
 import { addRecentFolder } from '../../../shared/utils/recentFolders';
 import { clearViewerCache } from '../../../viewers/registry/viewer-cache';
@@ -1080,6 +1080,8 @@ export function RepoProvider({ children }: RepoProviderProps) {
     resolveDefaultBranchSyncPrompt(false);
   }, [resolveDefaultBranchSyncPrompt]);
 
+  useEffect(() => () => resolveDefaultBranchSyncPrompt(false), [repoPath, resolveDefaultBranchSyncPrompt]);
+
   /**
    * Start tracking a folder with version control.
    * This is the main entry point for the "Start Tracking" button.
@@ -1255,15 +1257,17 @@ const generateOperationId = useCallback((): string => {
       return false;
     }
     
-    let isDefaultBranchSync = false;
+    const session = repoRefreshSession.current;
+    let needsConfirmation = true;
     try {
-      isDefaultBranchSync = await IsDefaultBranchSyncEligible(repoPath);
+      needsConfirmation = await RequiresSyncConfirmation(repoPath);
     } catch {
-      // Missing remote-default metadata intentionally keeps the existing Sync path.
+      // A failed classification must not bypass confirmation.
     }
-    if (isDefaultBranchSync) {
-      const confirmed = await promptForDefaultBranchSync(repoInfo?.branch || 'default branch');
-      if (!confirmed) {
+    if (session !== repoRefreshSession.current) return false;
+    if (needsConfirmation) {
+      const confirmed = await promptForDefaultBranchSync(repoInfo?.branch || 'the current branch');
+      if (!confirmed || session !== repoRefreshSession.current) {
         return false;
       }
     }
