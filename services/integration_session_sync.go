@@ -56,10 +56,10 @@ func (s *IntegrationSessionService) BeginDefaultBranchSync(repoPath string) (str
 			return existing.SessionID, true, nil
 		}
 		if integrationSessionIsUsable(existing) {
-			return "", true, fmt.Errorf("another update is already active for this project")
+			return "", true, fmt.Errorf("another review is already active for this project")
 		}
 		if err := s.store.delete(existing.SessionID); err != nil {
-			return "", true, fmt.Errorf("couldn't replace the previous update record: %w", err)
+			return "", true, fmt.Errorf("couldn't replace the previous Sync record: %w", err)
 		}
 	}
 

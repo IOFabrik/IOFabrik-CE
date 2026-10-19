@@ -36,7 +36,7 @@ IOFabrik is a simplified desktop Git client for **non-technical users** in indus
 - [ProgressService](technical/backend/services/ProgressService.md) — Git operation progress streaming
 - [FileWatcherService](technical/backend/services/FileWatcherService.md) — Filesystem monitoring
 - [ConflictQueueService](technical/backend/services/ConflictQueueService.md) — Queue of files still needing a conflict decision
-- [IntegrationSessionService](technical/backend/services/IntegrationSessionService.md) — Isolated readiness, conflict decisions, and guarded Finish
+- [IntegrationSessionService](technical/backend/services/IntegrationSessionService.md) — Interrupted Sync, conflict decisions, and recovery
 - [FileSystemService](technical/backend/services/FileSystemService.md) — File operations & directory listing
 - [ImageDiffService](technical/backend/services/Other%20Services.md#imagediffservice) — Pixel-level image comparison
 - [AuthService](technical/backend/services/Other%20Services.md#authservice) — Supabase session keychain persistence

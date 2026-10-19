@@ -54,7 +54,7 @@ import type {
   TextConflictDraft,
 } from '../../conflict';
 import { ConflictQueue } from '../../conflict';
-import MergeFinishModal from './MergeFinishModal';
+import SyncReviewModal from '../../integration/components/SyncReviewModal';
 import { useIntegrationSession } from '../../integration';
 import { MergeReviewFileList } from './modal/MergeReviewPane';
 import MergeReviewPreview from './modal/MergeReviewPreview';
@@ -1309,8 +1309,7 @@ function LegacyExplorerMergeModal({ open, onOpenChange }: ExplorerMergeModalProp
   );
 }
 
-// The two flows are kept as separate components rather than branches inside
-// one: Phase 5 deletes the legacy one whole.
+// Sync and migrated merge recovery use captured sessions; new Merge uses explicit branch selection.
 function ExplorerMergeModal({ open, onOpenChange }: ExplorerMergeModalProps): JSX.Element {
   const { session } = useIntegrationSession();
   const [showSession, setShowSession] = useState(Boolean(session));
@@ -1324,7 +1323,7 @@ function ExplorerMergeModal({ open, onOpenChange }: ExplorerMergeModalProps): JS
   }, [open, session, showSession, onOpenChange]);
 
   return session || showSession
-    ? <MergeFinishModal open={open} onOpenChange={onOpenChange} />
+    ? <SyncReviewModal open={open} onOpenChange={onOpenChange} />
     : <LegacyExplorerMergeModal open={open} onOpenChange={onOpenChange} />;
 }
 

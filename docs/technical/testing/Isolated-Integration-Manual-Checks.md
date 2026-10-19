@@ -2,9 +2,13 @@
 
 Manual checks for [IntegrationSessionService](../backend/services/IntegrationSessionService.md).
 
-Windows is verified manually. There is no Windows CI for this feature, so this
-checklist is the only evidence that the isolated integration mechanics hold on
-the primary target platform.
+These checks cover the retained legacy isolated-workspace helpers, whose
+save-event scheduler is not attached by the application. For current product
+flows, use the [Sync and Merge test script](Isolated-Integration-User-Test-Script.md).
+The feature-branch Update workflow has been removed.
+
+There is no Windows CI for these mechanics. Record executed Windows checks in
+the run log; this checklist alone is not evidence that they passed.
 
 ## Scope
 

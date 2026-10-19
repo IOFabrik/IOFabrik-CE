@@ -60,17 +60,15 @@ interface ExplorerStatusPanelProps {
   hasUpstream?: boolean;
   hasRemote?: boolean;
   totalLocalCommits?: number;
-  /** The opted-in update for this feature branch, when one is active. */
-  review?: { state: string; message: string; error?: string; conflictCount: number };
-  isUpdateBusy?: boolean;
-  updateDisabledReason?: string;
+  /** An interrupted Sync review, when one is active. */
+  review?: { state: string; updateKind?: string; message: string; error?: string; conflictCount: number };
+  isSyncReviewBusy?: boolean;
   onInitialize?: () => void;
   onInstallRequiredPackages?: () => Promise<boolean>;
   onSync?: () => void;
   onConnectGitHub?: () => void;
   onPublishToGitHub?: (name: string, isPrivate: boolean, owner: string) => Promise<void>;
   onOpenCombineChanges?: () => void;
-  onRetryUpdate?: () => void;
   onCreateChangeRequest?: () => void;
   /** True when the current synced feature branch may open a Change Request. */
   canCreateChangeRequest?: boolean;
@@ -157,15 +155,13 @@ function ExplorerStatusPanel({
   hasRemote = true,
   totalLocalCommits = 0,
   review,
-  isUpdateBusy = false,
-  updateDisabledReason = '',
+  isSyncReviewBusy = false,
   onInitialize,
   onInstallRequiredPackages,
   onSync,
   onConnectGitHub,
   onPublishToGitHub,
   onOpenCombineChanges,
-  onRetryUpdate,
   onCreateChangeRequest,
   canCreateChangeRequest = false,
   changeRequestDisabledReason,
@@ -204,7 +200,7 @@ function ExplorerStatusPanel({
   }, [onOpenCombineChanges]);
 
   const mergeAction = canShowMergeAction && (
-    <Button onClick={handleOpenCombineChanges} disabled={operationInProgress || isSyncing || isUpdateBusy} size="sm" variant="secondary" className="w-full">
+    <Button onClick={handleOpenCombineChanges} disabled={operationInProgress || isSyncing || isSyncReviewBusy} size="sm" variant="secondary" className="w-full">
       <Merge style={ICON_STYLES.sm as CSSProperties} />
       Merge into another branch
     </Button>
@@ -345,49 +341,50 @@ function ExplorerStatusPanel({
       const needsDecisions = review?.state === 'needs-decisions';
       const isBlocked = review?.state === 'blocked';
       const isFailed = review?.state === 'failed';
+      const isRecovery = review?.updateKind === 'merge-recovery';
 
-      const title = isUpdated
-        ? 'Your work is up to date'
-        : needsDecisions
-          ? 'Some files need a decision'
-          : isBlocked || isFailed
-            ? 'Update needs attention'
-            : isChecking
-              ? review?.state === 'sharing' ? 'Sharing updated work' : 'Checking for shared updates'
-              : 'Branch synced';
+      const title = isRecovery && !needsDecisions
+        ? 'Interrupted merge'
+        : isUpdated
+          ? 'Ready to finish Sync'
+          : needsDecisions
+            ? 'Some files need a decision'
+            : isBlocked || isFailed
+              ? 'Sync needs attention'
+              : isChecking
+                ? review?.state === 'sharing' ? 'Sharing changes' : 'Syncing changes'
+                : 'Branch synced';
 
-      const actionLabel = isUpdated
-        ? 'Share updated work'
-        : needsDecisions
-          ? 'Open Conflict Review'
-          : isBlocked
-            ? 'Check again'
-            : isFailed
-              ? 'Review update'
-            : isChecking
-              ? 'Working...'
-              : 'I am ready to merge';
+      const actionLabel = isRecovery && !needsDecisions
+        ? isChecking ? 'Working...' : 'Review merge'
+        : isUpdated
+          ? 'Continue Sync'
+          : needsDecisions
+            ? 'Open Conflict Review'
+            : isBlocked || isFailed
+              ? 'Review Sync'
+              : isChecking
+                ? 'Working...'
+                : 'I am ready to merge';
 
-      const showUpdateAction = Boolean(review) || canShowMergeAction;
-      const handleAction = isBlocked ? onRetryUpdate : handleOpenCombineChanges;
+      const showReviewAction = Boolean(review) || canShowMergeAction;
 
       return (
         <PanelLayout
           type="featureBranch"
           title={title}
-          subtitle={<><span>{branchName}</span> is up to date</>}
+          subtitle={isRecovery ? <>Reviewing <span>{branchName}</span></> : <><span>{branchName}</span> is up to date</>}
         >
           {review && (
             <p className={`text-xs mb-3 text-left ${review.error ? 'text-red-400' : 'text-theme-muted'}`}>
               {review.error || review.message}
             </p>
           )}
-          {showUpdateAction && (
+          {showReviewAction && (
             <Button
-              onClick={handleAction}
-              title={isBlocked ? updateDisabledReason : undefined}
-              disabled={operationInProgress || isChecking || isUpdateBusy || (isBlocked && Boolean(updateDisabledReason))}
-              loading={isChecking || isUpdateBusy}
+              onClick={handleOpenCombineChanges}
+              disabled={operationInProgress || isChecking || isSyncReviewBusy}
+              loading={isChecking || isSyncReviewBusy}
               size="sm"
               variant="secondary"
               className="w-full"
