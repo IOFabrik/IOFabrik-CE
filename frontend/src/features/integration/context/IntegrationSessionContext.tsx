@@ -1,4 +1,4 @@
-/** IntegrationSessionContext mirrors the opted-in update for the open project. */
+/** IntegrationSessionContext mirrors interrupted Sync and migrated merge recovery for the open project. */
 import {
   createContext,
   useCallback,
@@ -12,6 +12,7 @@ import {
 
 import {
   CancelSession,
+  FinishSession,
   GetSessionConflictResolutionData,
   GetSessionConflicts,
   ListSessions,
@@ -19,7 +20,6 @@ import {
   ResolveSessionConflictWithDecisions,
   ResolveSessionConflictWithSide,
   ShareSession,
-  UpdateFeatureFromDestination,
 } from '../../../../bindings/iofabrik/services/integrationsessionservice';
 import type {
   ConflictQueueEntry,
@@ -27,7 +27,6 @@ import type {
   OperationResult,
   SessionConflictSnapshot,
 } from '../../../../bindings/iofabrik/services/models';
-import { toast } from 'sonner';
 import { useRepo } from '../../../context';
 import { onEvent } from '../../../shared/runtime/events';
 import {
@@ -52,7 +51,7 @@ const SAVE_BLOCKING_STATES = new Set([
 ]);
 
 function isVisibleSession(snapshot: IntegrationSessionSnapshot): boolean {
-  if (!snapshot.sessionId || FINISHED_STATES.has(snapshot.state)) {
+  if (!['default-sync', 'merge-recovery'].includes(snapshot.updateKind ?? '') || !snapshot.sessionId || FINISHED_STATES.has(snapshot.state)) {
     return false;
   }
   return snapshot.state === 'failed' || snapshot.active;
@@ -67,17 +66,16 @@ interface IntegrationSessionContextValue {
   entries: ConflictQueueEntry[];
   /** Set when the last scan failed. */
   error: string | null;
-  /** True while a readiness action is running. */
+  /** True while a Sync review action is running. */
   isBusy: boolean;
-  /** True while saving would interfere with the active update. */
+  /** True while saving would interfere with the interrupted Sync. */
   isSaveBlocked: boolean;
-  updateDisabledReason: string;
-  /** Fetch shared work and update the checked-out feature. */
-  startUpdate: () => Promise<IntegrationSessionSnapshot | null>;
-  /** Push the unchanged completed feature revision after confirmation. */
-  shareUpdate: () => Promise<OperationResult | null>;
-  /** Abort an interrupted update and restore the feature. */
-  cancelUpdate: () => Promise<OperationResult | null>;
+  /** Finish sharing the resolved Sync result after confirmation. */
+  continueSync: () => Promise<OperationResult | null>;
+  /** Save a fully resolved, recovered merge locally. */
+  finishRecovery: () => Promise<OperationResult | null>;
+  /** Cancel an interrupted Sync and restore the project. */
+  cancelSync: () => Promise<OperationResult | null>;
   /** Re-read the review and its files from the backend. */
   refresh: () => Promise<void>;
   /** Load one session file for the existing conflict visualizer. */
@@ -111,10 +109,9 @@ const NO_SESSION: IntegrationSessionContextValue = {
   error: null,
   isBusy: false,
   isSaveBlocked: false,
-  updateDisabledReason: 'Open a project to use Update.',
-  startUpdate: async () => null,
-  shareUpdate: async () => null,
-  cancelUpdate: async () => null,
+  continueSync: async () => null,
+  finishRecovery: async () => null,
+  cancelSync: async () => null,
   refresh: async () => {},
   loadConflictResolutionData: async () => null,
   resolveConflictWithDecisions: async () => null,
@@ -129,11 +126,7 @@ interface IntegrationSessionProviderProps {
 }
 
 export function IntegrationSessionProvider({ children }: IntegrationSessionProviderProps): JSX.Element {
-  const { repoPath, repoInfo, projectDefaultBranch, refreshAll } = useRepo();
-  const updateDisabledReason = projectDefaultBranch?.identity !== 'known'
-    ? 'No default branch is known. Open Repository Settings to choose a fallback before using Update.'
-    : !repoInfo?.branch ? 'Switch to a branch before using Update.'
-      : repoInfo.branch === projectDefaultBranch.effectiveBranch ? 'You are on the default branch. Use Sync to get its shared changes.' : '';
+  const { repoPath, refreshAll } = useRepo();
   const enabled = Boolean(repoPath);
 
   const [session, setSession] = useState<IntegrationSessionSnapshot | null>(null);
@@ -272,7 +265,11 @@ export function IntegrationSessionProvider({ children }: IntegrationSessionProvi
 
       setIsBusy(true);
       try {
-        return await action(sessionId);
+        const result = await action(sessionId);
+        if (result.success && session?.updateKind === 'merge-recovery' && latestRepoPathRef.current === repoPath) {
+          await refreshAll();
+        }
+        return result;
       } catch {
         return null;
       } finally {
@@ -282,47 +279,10 @@ export function IntegrationSessionProvider({ children }: IntegrationSessionProvi
         await refresh();
       }
     },
-    [repoPath, refresh],
+    [repoPath, refresh, refreshAll, session?.updateKind],
   );
 
-  const startUpdate = useCallback(async (): Promise<IntegrationSessionSnapshot | null> => {
-    if (!enabled || !repoPath || updateDisabledReason) {
-      return null;
-    }
-
-    const generation = ++refreshGenerationRef.current;
-    const requestedRepoPath = repoPath;
-    setIsBusy(true);
-    try {
-      const operation = await UpdateFeatureFromDestination(repoPath);
-      if (!operation.success) toast.error(operation.error || 'Update could not start. Refresh the project and try again.');
-      const sessions = await ListSessions(repoPath);
-      if (generation !== refreshGenerationRef.current || latestRepoPathRef.current !== requestedRepoPath) {
-        return null;
-      }
-      const updated = [...sessions].reverse().find(isVisibleSession) ?? null;
-      if (!updated) {
-        return null;
-      }
-
-      applySession(updated, requestedRepoPath);
-      if (updated.state === SESSION_NEEDS_DECISIONS) {
-        const incoming = await GetSessionConflicts(updated.sessionId);
-        if (generation === refreshGenerationRef.current && latestRepoPathRef.current === requestedRepoPath) {
-          applyConflicts(incoming);
-        }
-      }
-      return updated;
-    } catch {
-      return null;
-    } finally {
-      if (latestRepoPathRef.current === requestedRepoPath) {
-        setIsBusy(false);
-      }
-    }
-  }, [enabled, repoPath, updateDisabledReason, applySession, applyConflicts]);
-
-  const shareUpdate = useCallback(async (): Promise<OperationResult | null> => {
+  const continueSync = useCallback(async (): Promise<OperationResult | null> => {
     const result = await runSessionAction(ShareSession);
     if (result?.success && latestRepoPathRef.current === repoPath) {
       await refreshAll();
@@ -330,8 +290,13 @@ export function IntegrationSessionProvider({ children }: IntegrationSessionProvi
     return result;
   }, [repoPath, refreshAll, runSessionAction]);
 
-  const cancelUpdate = useCallback(
+  const cancelSync = useCallback(
     () => runSessionAction(CancelSession),
+    [runSessionAction],
+  );
+
+  const finishRecovery = useCallback(
+    () => runSessionAction(FinishSession),
     [runSessionAction],
   );
 
@@ -387,11 +352,11 @@ export function IntegrationSessionProvider({ children }: IntegrationSessionProvi
       entries: needsDecisions && conflicts ? conflicts.entries : EMPTY_ENTRIES,
       error: conflicts?.error ? conflicts.error : null,
       isBusy,
-      updateDisabledReason,
-      isSaveBlocked: Boolean(session?.state && SAVE_BLOCKING_STATES.has(session.state)),
-      startUpdate,
-      shareUpdate,
-      cancelUpdate,
+      isSaveBlocked: Boolean(session?.state && (SAVE_BLOCKING_STATES.has(session.state)
+        || (session.updateKind === 'merge-recovery' && session.state === 'ready'))),
+      continueSync,
+      finishRecovery,
+      cancelSync,
       refresh,
       loadConflictResolutionData,
       resolveConflictWithDecisions,
@@ -403,10 +368,9 @@ export function IntegrationSessionProvider({ children }: IntegrationSessionProvi
     session,
     conflicts,
     isBusy,
-    updateDisabledReason,
-    startUpdate,
-    shareUpdate,
-    cancelUpdate,
+    continueSync,
+    finishRecovery,
+    cancelSync,
     refresh,
     loadConflictResolutionData,
     resolveConflictWithDecisions,
