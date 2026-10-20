@@ -36,7 +36,7 @@ import type { GitHubAuthStatus, GitHubOrganizationsResult } from '../../../conte
 // Types
 // ============================================================================
 
-type StatusType = 'noRepo' | 'synced' | 'push' | 'featureBranch';
+type StatusType = 'noRepo' | 'synced' | 'push' | 'ready';
 
 interface PanelConfig {
   Icon: LucideIcon;
@@ -70,7 +70,7 @@ interface ExplorerStatusPanelProps {
   onPublishToGitHub?: (name: string, isPrivate: boolean, owner: string) => Promise<void>;
   onOpenCombineChanges?: () => void;
   onCreateChangeRequest?: () => void;
-  /** True when the current synced feature branch may open a Change Request. */
+  /** True when the current synced branch may open a Change Request. */
   canCreateChangeRequest?: boolean;
   /** Reason Create Change Request is unavailable, shown on the disabled button. */
   changeRequestDisabledReason?: string;
@@ -112,7 +112,7 @@ const PANEL_CONFIGS: Record<StatusType, PanelConfig> = {
     iconBg: 'bg-blue-500/10',
     iconColor: 'text-blue-400',
   },
-  featureBranch: {
+  ready: {
     Icon: CloudCheck,
     iconBg: 'bg-green-500/10',
     iconColor: 'text-green-400',
@@ -261,7 +261,7 @@ function ExplorerStatusPanel({
       if (canShowMergeAction) {
         return (
           <PanelLayout
-            type="featureBranch"
+            type="ready"
             title="Branch synced"
             subtitle={<><span>{branchName}</span> is up to date</>}
           >
@@ -333,7 +333,7 @@ function ExplorerStatusPanel({
       );
     }
 
-    case 'featureBranch': {
+    case 'ready': {
       const isChecking = review
         ? ['scheduled', 'fetching', 'starting', 'committing', 'sharing', 'cancelling'].includes(review.state)
         : false;
@@ -371,7 +371,7 @@ function ExplorerStatusPanel({
 
       return (
         <PanelLayout
-          type="featureBranch"
+          type="ready"
           title={title}
           subtitle={isRecovery ? <>Reviewing <span>{branchName}</span></> : <><span>{branchName}</span> is up to date</>}
         >

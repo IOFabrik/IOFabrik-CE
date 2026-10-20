@@ -212,14 +212,6 @@ export const FILE_BROWSER_TAB: ExplorerTab = {
 };
 
 // ============================================================================
-// PROTECTED BRANCHES
-// Default protected branch names. These branches trigger nudges/warnings.
-// Can be overridden by repository settings.
-// ============================================================================
-// Main branches where merge requests aren't suggested
-export const MAIN_BRANCHES: string[] = ['main', 'master'];
-
-// ============================================================================
 // FILE EXTENSION COLORS
 // Color classes for file icons based on extension.
 // ============================================================================

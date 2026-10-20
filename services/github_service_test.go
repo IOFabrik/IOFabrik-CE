@@ -454,7 +454,7 @@ func TestCreateChangeRequestValidatesInput(t *testing.T) {
 		{"missing title", GitHubCreateChangeRequestOptions{SourceBranch: "work", TargetBranch: "main"}},
 		{"missing source", GitHubCreateChangeRequestOptions{Title: "Update", TargetBranch: "main"}},
 		{"missing target", GitHubCreateChangeRequestOptions{Title: "Update", SourceBranch: "work"}},
-		{"same branch", GitHubCreateChangeRequestOptions{Title: "Update", SourceBranch: "work", TargetBranch: "WORK"}},
+		{"same branch", GitHubCreateChangeRequestOptions{Title: "Update", SourceBranch: "work", TargetBranch: "work"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

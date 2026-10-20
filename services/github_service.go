@@ -68,6 +68,7 @@ const (
 	GitHubChangeRequestErrorNetworkUnavailable    GitHubChangeRequestErrorCode = "network_unavailable"
 	GitHubChangeRequestErrorRateLimited           GitHubChangeRequestErrorCode = "rate_limited"
 	GitHubChangeRequestErrorBranchNotSynced       GitHubChangeRequestErrorCode = "branch_not_synced"
+	GitHubChangeRequestErrorTargetUnavailable     GitHubChangeRequestErrorCode = "target_unavailable"
 	GitHubChangeRequestErrorDuplicateRequest      GitHubChangeRequestErrorCode = "duplicate_request"
 	GitHubChangeRequestErrorSnapshotUnavailable   GitHubChangeRequestErrorCode = "snapshot_unavailable"
 	GitHubChangeRequestErrorSnapshotStale         GitHubChangeRequestErrorCode = "snapshot_stale"
@@ -380,7 +381,11 @@ func (g *GitHubService) GetChangeRequestRepository(repoPath string) GitHubChange
 		}
 	}
 
-	result := g.runner.Run(repoPath, GhPath(), "repo", "view", "--json", "nameWithOwner,defaultBranchRef,url,owner")
+	repository := originGitHubRepository(remoteURL)
+	if repository == "" {
+		return GitHubChangeRequestRepositoryResult{Error: "Check this project's origin GitHub connection and try again.", ErrorCode: GitHubChangeRequestErrorRepositoryUnresolved}
+	}
+	result := g.runner.Run(repoPath, GhPath(), "repo", "view", repository, "--json", "nameWithOwner,defaultBranchRef,url,owner")
 	if !result.Success {
 		message := strings.ToLower(strings.Join([]string{result.Stderr, result.Stdout, result.Error}, "\n"))
 		if strings.Contains(message, "could not resolve to a repository") || strings.Contains(message, "repository not found") {
@@ -526,7 +531,16 @@ func (g *GitHubService) ListChangeRequestTargets(repoPath string) GitHubChangeRe
 		}
 	}
 
-	defaultBranch := strings.TrimSpace(repositoryResult.Repository.DefaultBranch)
+	identity := (&RepositorySettingsService{runner: g.runner}).GetProjectDefaultBranch(repoPath)
+	defaultBranch := ""
+	if identity.Identity == ProjectDefaultKnown {
+		for _, branch := range remoteBranches {
+			if branch.Name == identity.EffectiveBranch {
+				defaultBranch = branch.Name
+				break
+			}
+		}
+	}
 	branches := make([]GitHubChangeRequestBranch, 0, len(remoteBranches))
 	for _, branch := range remoteBranches {
 		branches = append(branches, GitHubChangeRequestBranch{
@@ -633,7 +647,7 @@ func (g *GitHubService) CreateChangeRequest(repoPath string, options GitHubCreat
 			ErrorCode: GitHubChangeRequestErrorInternal,
 		}
 	}
-	if strings.EqualFold(sourceBranch, targetBranch) {
+	if sourceBranch == targetBranch {
 		return GitHubCreateChangeRequestResult{
 			Error:     "The source and target branch must be different.",
 			ErrorCode: GitHubChangeRequestErrorInternal,
@@ -647,12 +661,6 @@ func (g *GitHubService) CreateChangeRequest(repoPath string, options GitHubCreat
 			ErrorCode: repositoryResult.ErrorCode,
 		}
 	}
-	if strings.EqualFold(sourceBranch, strings.TrimSpace(repositoryResult.Repository.DefaultBranch)) {
-		return GitHubCreateChangeRequestResult{
-			Error:     "Change Requests are created from a separate work branch, not the main project branch.",
-			ErrorCode: GitHubChangeRequestErrorInternal,
-		}
-	}
 
 	// Acquire the backend per-repository lock so RepositorySettingsService
 	// timers cannot advance the branch between the sync check and creation.
@@ -663,6 +671,24 @@ func (g *GitHubService) CreateChangeRequest(repoPath string, options GitHubCreat
 	// than trusting the state that existed when the dialog opened.
 	if code, message, ok := g.verifyBranchSyncedForChangeRequest(repoPath, sourceBranch); !ok {
 		return GitHubCreateChangeRequestResult{Error: message, ErrorCode: code}
+	}
+
+	if !g.runner.RunGit(repoPath, "check-ref-format", "refs/heads/"+targetBranch).Success {
+		return GitHubCreateChangeRequestResult{Error: "Choose a valid destination branch.", ErrorCode: GitHubChangeRequestErrorTargetUnavailable}
+	}
+	targets, err := NewGitService().OriginRemoteBranches(repoPath)
+	if err != nil {
+		return GitHubCreateChangeRequestResult{Error: "The destination could not be checked. Refresh branches and try again.", ErrorCode: GitHubChangeRequestErrorTargetUnavailable}
+	}
+	validTarget := false
+	for _, target := range targets {
+		if target.Name == targetBranch {
+			validTarget = true
+			break
+		}
+	}
+	if !validTarget {
+		return GitHubCreateChangeRequestResult{Error: "The selected destination is no longer available. Refresh branches and choose a destination.", ErrorCode: GitHubChangeRequestErrorTargetUnavailable}
 	}
 
 	// Deterministic duplicate lookup before attempting creation.

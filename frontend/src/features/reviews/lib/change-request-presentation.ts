@@ -183,6 +183,8 @@ export function changeRequestErrorCopy(code: GitHubChangeRequestErrorCode): Chan
         title: 'GitHub is temporarily limiting requests',
         detail: 'Wait a moment, then refresh Change Requests.',
       };
+    case 'target_unavailable':
+      return { title: 'Choose an available destination', detail: 'Refresh branches in the Change Request form and explicitly choose a destination.' };
     case 'snapshot_unavailable':
       return {
         title: 'The changed files could not be downloaded',

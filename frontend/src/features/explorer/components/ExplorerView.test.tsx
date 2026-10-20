@@ -164,10 +164,10 @@ describe('ExplorerView', () => {
   });
 
   it.each([
-    ['release/2026', 'release/2026', 'synced'],
-    ['main', 'release/2026', 'featureBranch'],
-    ['master', 'trunk', 'featureBranch'],
-    ['Release/2026', 'release/2026', 'featureBranch'],
+    ['release/2026', 'release/2026', 'ready'],
+    ['main', 'release/2026', 'ready'],
+    ['master', 'trunk', 'ready'],
+    ['Release/2026', 'release/2026', 'ready'],
     ['', 'trunk', 'synced'],
   ])('classifies %s against %s without inventing a current branch', (branch, effectiveBranch, status) => {
     repoStore.current = createRepoValue({
@@ -178,6 +178,16 @@ describe('ExplorerView', () => {
     render(<ExplorerView />);
     expect(screen.getByRole('button', { name: 'Open merge modal' })).toHaveAttribute('data-status', status);
     expect(screen.getByRole('button', { name: 'Open merge modal' })).toHaveAttribute('data-branch', branch);
+  });
+
+  it.each([null, { identity: 'unknown', effectiveBranch: '' }])('offers a ready branch without requiring default identity', (projectDefaultBranch) => {
+    const checkEligibility = vi.fn();
+    repoStore.current = createRepoValue({ projectDefaultBranch, checkChangeRequestCreateEligibility: checkEligibility });
+    layoutStore.current = createLayoutValue();
+    render(<ExplorerView />);
+    expect(screen.getByRole('button', { name: 'Open merge modal' })).toHaveAttribute('data-status', 'ready');
+    expect(checkEligibility).toHaveBeenCalledWith('feature/tank-logic');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
   it('keeps an unknown branch unknown while showing unsaved work', () => {

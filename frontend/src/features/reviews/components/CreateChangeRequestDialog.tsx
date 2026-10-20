@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { GitPullRequest } from 'lucide-react';
 import { toast } from 'sonner';
 
@@ -25,8 +25,6 @@ interface CreateChangeRequestDialogProps {
   onOpenChange: (open: boolean) => void;
   /** The current branch. Change Requests always originate from it. */
   sourceBranch: string;
-  /** Preferred default target, typically the repository's default branch. */
-  defaultTargetBranch?: string;
 }
 
 /**
@@ -39,10 +37,9 @@ function CreateChangeRequestDialog({
   open,
   onOpenChange,
   sourceBranch,
-  defaultTargetBranch,
 }: CreateChangeRequestDialogProps): JSX.Element {
   const { setActiveView } = useLayout();
-  const { loadChangeRequestTargets, createChangeRequest, isCreatingChangeRequest } = useRepo();
+  const { repoPath, loadChangeRequestTargets, createChangeRequest, isCreatingChangeRequest } = useRepo();
 
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
@@ -51,46 +48,42 @@ function CreateChangeRequestDialog({
   const [isLoadingTargets, setIsLoadingTargets] = useState(false);
   const [targetsError, setTargetsError] = useState<string | null>(null);
 
-  // Reset inputs and load the selectable target branches each time the dialog
-  // opens so the form never shows stale state from a prior branch.
+  const targetsRequest = useRef(0);
+  const loadTargets = useCallback(async (suggestDefault = false): Promise<void> => {
+    const request = ++targetsRequest.current;
+    setIsLoadingTargets(true);
+    setTargetsError(null);
+    try {
+      const result = await loadChangeRequestTargets();
+      if (request !== targetsRequest.current) return;
+      if (!result.success) {
+        setTargetsError(result.error || 'Unable to load destinations. Refresh branches to try again.');
+        return;
+      }
+      const available = (result.branches ?? []).filter((branch) => branch.name !== sourceBranch);
+      setBranches(available);
+      setTargetBranch((current) => {
+        const candidate = suggestDefault ? result.defaultBranch : current;
+        return available.some((branch) => branch.name === candidate) ? candidate : '';
+      });
+    } catch {
+      if (request === targetsRequest.current) setTargetsError('Unable to load destinations. Refresh branches to try again.');
+    } finally {
+      if (request === targetsRequest.current) setIsLoadingTargets(false);
+    }
+  }, [loadChangeRequestTargets, sourceBranch]);
+
+  // Default identity supplies one suggestion per form. Refreshing destinations
+  // preserves the choice when still valid and never substitutes another branch.
   useEffect(() => {
     if (!open) return;
-
     setTitle('');
     setDescription('');
     setTargetBranch('');
     setBranches([]);
-    setTargetsError(null);
-    setIsLoadingTargets(true);
-
-    let cancelled = false;
-    void (async () => {
-      try {
-        const result = await loadChangeRequestTargets();
-        if (cancelled) return;
-        if (!result.success) {
-          setTargetsError(result.error || 'Unable to load target branches.');
-          return;
-        }
-
-        const available = (result.branches ?? []).filter((branch) => branch.name !== sourceBranch);
-        setBranches(available);
-
-        const preferred = [result.defaultBranch, defaultTargetBranch, 'main']
-          .find((name) => name && name !== sourceBranch && available.some((branch) => branch.name === name));
-        setTargetBranch(preferred ?? available[0]?.name ?? '');
-      } catch (error) {
-        if (cancelled) return;
-        setTargetsError(error instanceof Error ? error.message : 'Unable to load target branches.');
-      } finally {
-        if (!cancelled) setIsLoadingTargets(false);
-      }
-    })();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [open, sourceBranch, defaultTargetBranch, loadChangeRequestTargets]);
+    void loadTargets(true);
+    return () => { targetsRequest.current += 1; };
+  }, [open, repoPath, loadTargets]);
 
   const targetOptions = useMemo((): SelectOption[] =>
     branches.map((branch) => ({
@@ -99,10 +92,11 @@ function CreateChangeRequestDialog({
     })), [branches]);
 
   const trimmedTitle = title.trim();
-  const canSubmit = Boolean(trimmedTitle) && Boolean(targetBranch) && targetBranch !== sourceBranch && !isCreatingChangeRequest;
+  const canSubmit = Boolean(trimmedTitle) && branches.some((branch) => branch.name === targetBranch)
+    && targetBranch !== sourceBranch && !isLoadingTargets && !targetsError && !isCreatingChangeRequest;
 
   const handleSubmit = useCallback(async (): Promise<void> => {
-    if (!trimmedTitle || !targetBranch || targetBranch === sourceBranch) return;
+    if (!canSubmit) return;
 
     const result = await createChangeRequest({
       sourceBranch,
@@ -120,8 +114,11 @@ function CreateChangeRequestDialog({
       return;
     }
 
+    if (result.errorCode === 'target_unavailable') {
+      setTargetsError(result.error || 'The destination is unavailable. Refresh branches and choose a destination.');
+    }
     toast.error(result.error || 'Unable to create the Change Request.');
-  }, [trimmedTitle, targetBranch, sourceBranch, description, createChangeRequest, setActiveView, onOpenChange]);
+  }, [canSubmit, trimmedTitle, targetBranch, sourceBranch, description, createChangeRequest, setActiveView, onOpenChange]);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -176,7 +173,8 @@ function CreateChangeRequestDialog({
             </div>
           </div>
 
-          {targetsError && <p className="text-sm text-red-400">{targetsError}</p>}
+          {targetsError && <p role="alert" className="text-sm text-red-400">{targetsError}</p>}
+          <Button variant="ghost" size="sm" onClick={() => void loadTargets()} disabled={isLoadingTargets || isCreatingChangeRequest}>Refresh branches</Button>
         </div>
 
         <DialogFooter className="border-t border-theme-default px-6 py-4">
