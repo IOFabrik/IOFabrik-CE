@@ -1,10 +1,10 @@
-# Licensed ACD pairing
+# ACD pairing
 
 When `SettingsService.GetFeatures().ldsdk.enabled` is true, Save treats each eligible ACD and its generated output as one selection. It generates missing/stale output and reuses complete matching output without an SDK call. Every accepted candidate tree must contain a valid group for every eligible ACD, including unchanged tracked sources. An untouched inconsistent group blocks Save; it is not silently enrolled. Ignored required files fail without force-adding them or changing ignore/LFS rules.
 
-## License boundary
+## Feature policy
 
-`SetLDSDKLicenseProvider` is a native integration seam for a trusted application-license validator. It has no Wails binding, environment override or writable settings field. Missing/unavailable/invalid entitlement must return false. The provider owns validity/offline policy. Sign-in and installed Rockwell software do not grant access. Production remains disabled until the separate license-validation dependency supplies this provider.
+LDSDK features are enabled by default when no application-license provider is registered. `SetLDSDKLicenseProvider` lets a native application-license validator override this default. A registered provider controls access through its return value and must return false for missing, unavailable, or invalid entitlement. It has no Wails binding, environment override, or writable settings field. The provider owns validity and offline policy. Preview generation still requires Windows x64 and the compatible SDK helper.
 
 The frontend reads `GetFeatures` at startup and operation transitions. Backend operations capture the effective policy; changing entitlement during generation does not stop SDK cleanup or bypass the final Save gate. With the feature disabled, normal Git, existing files, and generic L5X/text viewing remain available. Pairing is not enforced. The standalone verifier is independent of entitlement.
 

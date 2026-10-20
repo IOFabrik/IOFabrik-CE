@@ -63,7 +63,7 @@ func TestPairedMissingManifestRegeneration(t *testing.T) {
 }
 
 func TestPairedPullKeepsNetworkContext(t *testing.T) {
-	SetLDSDKLicenseProvider(nil)
+	SetLDSDKLicenseProvider(func() bool { return false })
 	t.Cleanup(func() { SetLDSDKLicenseProvider(nil) })
 	repo := newFeatureBranchRepo(t)
 	remote := t.TempDir()
@@ -103,7 +103,7 @@ func TestPairedMissingManifestRename(t *testing.T) {
 	if err := os.Remove(filepath.Join(repo, "Controller.preview/manifest.json")); err != nil {
 		t.Fatal(err)
 	}
-	SetLDSDKLicenseProvider(nil)
+	SetLDSDKLicenseProvider(func() bool { return false })
 	runGitCmd(t, repo, "add", ".")
 	runGitCmd(t, repo, "commit", "-m", "unsigned generated preview")
 	runGitCmd(t, repo, "mv", "Controller.ACD", "Renamed.ACD")
@@ -141,7 +141,7 @@ func TestPairedVerifierUsesBoundedGitProcesses(t *testing.T) {
 	if err := previewWriteJSON(manifestPath, manifest); err != nil {
 		t.Fatal(err)
 	}
-	SetLDSDKLicenseProvider(nil)
+	SetLDSDKLicenseProvider(func() bool { return false })
 	runGitCmd(t, repo, "add", ".")
 	runGitCmd(t, repo, "commit", "-m", "large valid pair")
 	SetLDSDKLicenseProvider(func() bool { return true })

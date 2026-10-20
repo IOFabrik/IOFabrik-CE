@@ -4,7 +4,7 @@
 
 `internal/ldsdkprotocol` defines protocol version 3 for the Windows x64 conversion helper. The compatible helper version is `0.3.0`, vendor revision is `923a9675a53637515c8a5088ff7eed41a9b3eb82`, and exploded format version is `2`.
 
-The helper implementation is maintained privately. All app LDSDK behavior is licensed through the backend capability described in [ACD pairing](ACD%20Pairing.md); production defaults off until a trusted application-license provider is integrated. The app's Generate preview action invokes it on Windows x64, validates its result, and publishes a sibling `<stem>.preview` folder. Installer redistribution remains a separate release prerequisite.
+The helper implementation is maintained privately. App LDSDK features are enabled by default through the backend capability described in [ACD pairing](ACD%20Pairing.md). A registered application-license provider can override that default. The app's Generate preview action invokes the helper on Windows x64, validates its result, and publishes a sibling `<stem>.preview` folder. Installer redistribution remains a separate release prerequisite.
 
 ## Invocation and storage
 

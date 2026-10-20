@@ -253,7 +253,7 @@ func TestPreviewAttributesPreserveVendorBytesAndIgnoredSource(t *testing.T) {
 		t.Fatal("saved generated output without its ignored ACD")
 	}
 	// Turning the master feature off restores ordinary Git behavior.
-	SetLDSDKLicenseProvider(nil)
+	SetLDSDKLicenseProvider(func() bool { return false })
 	result := NewGitService().CommitAll(root, "Save generated project files")
 	if !result.Success {
 		t.Fatalf("ordinary save failed: %+v", result)
