@@ -1436,7 +1436,7 @@ func (g *GitService) GetCommitGraph(repoPath string, limit int) CommitGraphResul
 	// Format: hash|short_hash|parents|refs|message|author|email|date|relative_date
 	// %P = parent hashes (space-separated), %D = ref names
 	format := "%H|%h|%P|%D|%s|%an|%ae|%ci|%cr"
-	cmdResult := g.runner.RunGit(repoPath, "log", "-n", strconv.Itoa(limit), "--pretty=format:"+format, "--all")
+	cmdResult := g.runner.RunGit(repoPath, "log", "-n", strconv.Itoa(limit), "--pretty=format:"+format, "--decorate=full", "--all")
 	if !cmdResult.Success {
 		result.HasError = true
 		result.Error = cmdResult.Stderr

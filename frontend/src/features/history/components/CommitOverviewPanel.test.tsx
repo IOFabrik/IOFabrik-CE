@@ -1,8 +1,8 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
-import type { CommitDetail } from '../../../context';
+import type { CommitDetail, GraphCommit } from '../../../context';
 vi.mock('../../../viewers/components/shared/DiffRenderer', () => ({ DiffRenderer: () => null }));
-import CommitOverviewPanel from './CommitOverviewPanel';
+import CommitOverviewPanel, { resolveCommitBranchName } from './CommitOverviewPanel';
 
 it('keeps history previews available while disabling snapshot and file restoration', () => {
   const selectFile = vi.fn();
@@ -36,3 +36,13 @@ it('keeps history previews available while disabling snapshot and file restorati
   await waitFor(() => expect(restoreFile).toHaveBeenCalledExactlyOnceWith(commit.hash, 'logic.txt'));
   expect(restoreCommit).not.toHaveBeenCalled();
  });
+
+it.each([
+  ['refs/heads/Release/2026', 'Release/2026'],
+  ['refs/remotes/origin/work', 'origin/work'],
+  ['refs/tags/v1.0', 'v1.0'],
+])('keeps the commit branch label readable for %s', (ref, expected) => {
+  const commit = { hash: 'tip' } as CommitDetail;
+  const graph = { hash: 'tip', refs: [ref] } as GraphCommit;
+  expect(resolveCommitBranchName({ commit, graphCommits: [graph], branches: null, repoStatus: null, repoInfo: null })).toBe(expected);
+});

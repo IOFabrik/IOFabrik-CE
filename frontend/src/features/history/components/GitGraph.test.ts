@@ -11,7 +11,7 @@ describe('computeGraphLayout', () => {
         message: 'Feature work 2',
         author: 'Tester',
         relativeDate: '1 hour ago',
-        refs: ['feature/tank-logic'],
+        refs: ['refs/heads/feature/tank-logic'],
         parents: ['feature-base'],
       },
       {
@@ -29,7 +29,7 @@ describe('computeGraphLayout', () => {
         message: 'Master branch tip',
         author: 'Tester',
         relativeDate: '3 hours ago',
-        refs: ['master'],
+        refs: ['refs/heads/master'],
         parents: ['base'],
       },
       {
@@ -43,7 +43,7 @@ describe('computeGraphLayout', () => {
       },
     ];
 
-    const { nodes } = computeGraphLayout(commits);
+    const { nodes } = computeGraphLayout(commits, 'master');
 
     const featureTip = nodes.find((node) => node.hash === 'feature-tip');
     const featureBase = nodes.find((node) => node.hash === 'feature-base');
@@ -69,7 +69,7 @@ describe('computeGraphLayout', () => {
         message: 'Latest master commit',
         author: 'Tester',
         relativeDate: '1 hour ago',
-        refs: ['master'],
+        refs: ['refs/heads/master'],
         parents: ['master-parent'],
       },
       {
@@ -83,7 +83,7 @@ describe('computeGraphLayout', () => {
       },
     ];
 
-    const { nodes } = computeGraphLayout(commits);
+    const { nodes } = computeGraphLayout(commits, 'master');
 
     expect(nodes.every((node) => node.color === '#3b82f6')).toBe(true);
   });
@@ -96,7 +96,7 @@ describe('computeGraphLayout', () => {
         message: 'Feature A head',
         author: 'Tester',
         relativeDate: '1 hour ago',
-        refs: ['feature/a'],
+        refs: ['refs/heads/feature/a'],
         parents: ['shared-base'],
       },
       {
@@ -105,7 +105,7 @@ describe('computeGraphLayout', () => {
         message: 'Feature B head',
         author: 'Tester',
         relativeDate: '2 hours ago',
-        refs: ['feature/b'],
+        refs: ['refs/heads/feature/b'],
         parents: ['shared-base'],
       },
       {
@@ -114,7 +114,7 @@ describe('computeGraphLayout', () => {
         message: 'Feature C head',
         author: 'Tester',
         relativeDate: '3 hours ago',
-        refs: ['feature/c'],
+        refs: ['refs/heads/feature/c'],
         parents: ['shared-base'],
       },
       {
@@ -123,7 +123,7 @@ describe('computeGraphLayout', () => {
         message: 'Main head',
         author: 'Tester',
         relativeDate: '4 hours ago',
-        refs: ['main'],
+        refs: ['refs/heads/main'],
         parents: ['shared-base'],
       },
       {
@@ -145,4 +145,55 @@ describe('computeGraphLayout', () => {
 
     expect(new Set(branchTipColors).size).toBe(branchTipColors.length);
   });
+});
+const commit = (hash: string, refs: string[], parents: string[] = []) => ({
+  hash, shortHash: hash, message: hash, author: 'Tester', relativeDate: '1 hour ago', refs, parents,
+});
+
+describe('effective default emphasis', () => {
+  const commits = [
+    commit('decoy', ['refs/heads/main'], ['base']),
+    commit('default', ['refs/heads/master', 'refs/heads/Release/2026', 'refs/remotes/origin/Release/2026'], ['base']),
+    commit('case', ['refs/heads/release/2026'], ['base']),
+    commit('base', []),
+  ];
+  it('prioritizes a custom default among other labels and preserves layout', () => {
+    const known = computeGraphLayout(commits, 'Release/2026');
+    const neutral = computeGraphLayout(commits);
+    expect(known.nodes[1].color).toBe('#3b82f6');
+    expect(known.nodes[0].color).not.toBe('#3b82f6');
+    expect(known.nodes[2].color).not.toBe('#3b82f6');
+    expect(known.nodes.map(({ hash, row, column }) => ({ hash, row, column })))
+      .toEqual(neutral.nodes.map(({ hash, row, column }) => ({ hash, row, column })));
+  });
+  it('treats conventional names like any other ref when identity is unknown', () => {
+    const conventional = computeGraphLayout([commit('tip', ['main']), commit('other', ['master'])]);
+    const ordinary = computeGraphLayout([commit('tip', ['work']), commit('other', ['other'])]);
+    expect(conventional.nodes.map(node => node.color)).toEqual(ordinary.nodes.map(node => node.color));
+  });
+  it('does not fabricate data or promote a tag/other remote for an absent default', () => {
+    const loaded = [commit('tag', ['refs/tags/Release/2026']), commit('upstream', ['refs/remotes/upstream/Release/2026'])];
+    const graph = computeGraphLayout(loaded, 'Release/2026');
+    expect(graph).toEqual(computeGraphLayout(loaded));
+    expect(graph.nodes).toHaveLength(2);
+    expect(graph.connections).toHaveLength(0);
+    expect(computeGraphLayout([], 'missing').nodes).toEqual([]);
+  });
+  it('preserves a local branch named origin/trunk and distinguishes it from a remote trunk', () => {
+    const graph = computeGraphLayout([commit('local', ['refs/heads/origin/trunk']), commit('remote', ['refs/remotes/origin/trunk'])], 'origin/trunk');
+    expect(graph.nodes[0].color).toBe('#3b82f6');
+    expect(graph.nodes[1].color).not.toBe('#3b82f6');
+  });
+  it.each(['refs/tags/release', 'refs/remotes/upstream/release'])(
+    'keeps the default branch named %s distinct from that full ref',
+    (defaultBranch) => {
+      const branch = commit('default', [`refs/heads/${defaultBranch}`]);
+      const other = commit('other', [defaultBranch]);
+      for (const commits of [[branch, other], [other, branch]]) {
+        const { nodes } = computeGraphLayout(commits, defaultBranch);
+        expect(nodes.find(node => node.hash === 'default')?.color).toBe('#3b82f6');
+        expect(nodes.find(node => node.hash === 'other')?.color).not.toBe('#3b82f6');
+      }
+    },
+  );
 });

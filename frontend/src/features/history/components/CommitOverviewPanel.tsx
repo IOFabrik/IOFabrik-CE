@@ -23,6 +23,7 @@ import type {
   RepoInfo,
   RepoStatus,
 } from '../../../context';
+import { displayRefName } from '../utils/refs';
 import LoadingState from '../../../shared/ui/LoadingState';
 import { DiffRenderer } from '../../../viewers/components/shared/DiffRenderer';
 import { buildCommitDiffRequest } from '../../../viewers/registry/diff-request-adapters';
@@ -115,7 +116,7 @@ export function resolveCommitBranchName({
     return currentBranchName;
   }
 
-  const refs = graphCommit.refs.filter((ref) => ref && !ref.endsWith('/HEAD'));
+  const refs = graphCommit.refs.filter((ref) => ref && !ref.endsWith('/HEAD')).map((ref) => displayRefName(ref));
   if (refs.length === 0) {
     return currentBranchName;
   }

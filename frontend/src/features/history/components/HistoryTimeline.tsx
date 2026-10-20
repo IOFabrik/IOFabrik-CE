@@ -29,8 +29,9 @@ function HistoryTimeline({
   selectedHash: selectedHashOverride,
   onSelectCommit: onSelectCommitOverride,
 }: HistoryTimelineProps): JSX.Element {
-  const { repoPath, graphCommits, selectedCommit, selectCommit } = useRepo();
+  const { repoPath, graphCommits, selectedCommit, selectCommit, projectDefaultBranch } = useRepo();
   const [viewMode, setViewMode] = useState<ViewMode>('graph');
+  const defaultBranch = projectDefaultBranch?.identity === 'known' ? projectDefaultBranch.effectiveBranch : '';
   const selectedHash = selectedHashOverride ?? selectedCommit?.hash;
 
   const handleSelect = useCallback((hash: string | null): void => {
@@ -104,6 +105,7 @@ function HistoryTimeline({
         {viewMode === 'list' ? (
           <CommitList
             commits={graphCommits}
+            defaultBranch={defaultBranch}
             selectedHash={selectedHash}
             onSelectCommit={handleSelect}
             className="py-1"
@@ -111,6 +113,7 @@ function HistoryTimeline({
         ) : (
           <GitGraph
             commits={graphCommits}
+            defaultBranch={defaultBranch}
             selectedHash={selectedHash}
             onSelectCommit={handleSelect}
             className="py-2"
