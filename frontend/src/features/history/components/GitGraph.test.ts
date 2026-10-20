@@ -184,4 +184,16 @@ describe('effective default emphasis', () => {
     expect(graph.nodes[0].color).toBe('#3b82f6');
     expect(graph.nodes[1].color).not.toBe('#3b82f6');
   });
+  it.each(['refs/tags/release', 'refs/remotes/upstream/release'])(
+    'keeps the default branch named %s distinct from that full ref',
+    (defaultBranch) => {
+      const branch = commit('default', [`refs/heads/${defaultBranch}`]);
+      const other = commit('other', [defaultBranch]);
+      for (const commits of [[branch, other], [other, branch]]) {
+        const { nodes } = computeGraphLayout(commits, defaultBranch);
+        expect(nodes.find(node => node.hash === 'default')?.color).toBe('#3b82f6');
+        expect(nodes.find(node => node.hash === 'other')?.color).not.toBe('#3b82f6');
+      }
+    },
+  );
 });

@@ -102,6 +102,11 @@ interface GraphLayout {
 
 type RefColorMap = Map<string, string>;
 
+function refColorKey(ref: string): string {
+  const branch = branchNameFromRef(ref);
+  return branch === null ? `ref:${ref}` : `branch:${branch}`;
+}
+
 function generateFallbackColor(index: number): string {
   const hue = Math.round((index * 137.508) % 360);
   return `hsl(${hue} 68% 52%)`;
@@ -114,7 +119,7 @@ function buildRefColorMap(commits: Commit[], defaultBranch: string): RefColorMap
 
   for (const commit of commits) {
     for (const ref of commit.refs ?? []) {
-      const normalizedRef = branchNameFromRef(ref) ?? ref;
+      const normalizedRef = refColorKey(ref);
       if (!normalizedRef || refColors.has(normalizedRef)) {
         continue;
       }
@@ -176,7 +181,7 @@ function getCommitRefColor(refs: string[] | undefined, refColors: RefColorMap, d
   }
 
   const prioritizedRef = refs.find((ref) => defaultBranch !== '' && branchNameFromRef(ref) === defaultBranch) ?? refs[0];
-  return refColors.get(branchNameFromRef(prioritizedRef) ?? prioritizedRef) ?? null;
+  return refColors.get(refColorKey(prioritizedRef)) ?? null;
 }
 
 /**
