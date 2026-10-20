@@ -3,7 +3,6 @@ package services
 import (
 	"bytes"
 	"iofabrik/internal/acdpair"
-	"iofabrik/internal/ldsdkprotocol"
 	"os"
 	"path/filepath"
 	"testing"
@@ -34,24 +33,23 @@ func forgePreviewHashes(t *testing.T, root string) {
 	}
 }
 
-func TestPairedSignatureFailureRegeneratesAndGitRefusesForgery(t *testing.T) {
-	svc, preview, repo := pairedSaveFixture(t)
+func TestPreviewSignatureDiagnosticDoesNotGateSave(t *testing.T) {
+	svc, _, repo := pairedSaveFixture(t)
 	forgePreviewHashes(t, filepath.Join(repo, "Controller.preview"))
 	runGitCmd(t, repo, "add", ".")
 	var output bytes.Buffer
 	if handled, code := RunLDSDKCommand([]string{"--ldsdk-verify", "--repo", repo, "--staged"}, &output, &output, &output); !handled || code == 0 {
-		t.Fatal("Git verifier accepted recomputed hashes with an invalid signature")
+		t.Fatal("standalone diagnostic accepted recomputed hashes with an invalid signature")
 	}
-	calls := 0
-	preview.runHelper = previewFakeHelper(t, func(_ ldsdkprotocol.Request) { calls++ })
-	if result := svc.CommitFiles(repo, "regenerate authenticated preview", []string{"Controller.ACD"}); !result.Success {
+	path := "Controller.preview/RSLogix5000Content/Routine.xml"
+	if result := svc.CommitFiles(repo, "Save edited preview", []string{path}); !result.Success {
 		t.Fatal(result.Error)
 	}
-	if calls != 1 {
-		t.Fatalf("wanted one regeneration, got %d", calls)
+	if got := actionGit(t, repo, "show", "HEAD:"+path); got != "independently edited generated content" {
+		t.Fatalf("Save changed the selected preview: %q", got)
 	}
-	if err := verifyACDRevision(svc.runner, repo, "HEAD"); err != nil {
-		t.Fatal(err)
+	if got := actionGit(t, repo, "ls-tree", "-r", "--name-only", "HEAD", "Controller.ACD"); got != "" {
+		t.Fatalf("Save expanded the preview selection: %q", got)
 	}
 }
 

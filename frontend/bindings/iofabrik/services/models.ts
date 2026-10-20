@@ -1720,7 +1720,6 @@ export class FileEntry {
 export class FileStatus {
     "path": string;
     "oldPath"?: string;
-    "saveGroup"?: string;
     "name": string;
 
     /**

@@ -446,7 +446,7 @@ type integrationTarget struct {
 // decision. It re-scans authoritatively rather than trusting the caller, then
 // runs git commit --no-edit in the open project so the real merge finishes.
 func (s *IntegrationSessionService) completeOpenProjectMerge(session *integrationSession) error {
-	runner := s.git.withLDSDKPolicy()
+	runner := s.git
 	repo := session.OpenProjectPath
 	if sessionIsMergeRecovery(*session) {
 		if err := validateRecoveryMerge(s.git, *session); err != nil {
@@ -712,7 +712,7 @@ func integrationResultMessage(session integrationSession) string {
 
 // finish is the ten-step protocol. Numbered comments map to the plan.
 func (s *IntegrationSessionService) finish(session *integrationSession) OperationResult {
-	runner := s.git.withLDSDKPolicy()
+	runner := s.git
 	// 1. The session must hold a prepared result.
 	if session.State != integrationStateReady && session.State != integrationStateBlocked {
 		return failedOp(s.messageFor(session.State))

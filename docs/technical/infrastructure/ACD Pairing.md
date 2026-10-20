@@ -1,44 +1,40 @@
-# ACD pairing
+# Optional ACD previews
 
-When `SettingsService.GetFeatures().ldsdk.enabled` is true, Save treats each eligible ACD and its generated output as one selection. It generates missing/stale output and reuses complete matching output without an SDK call. Every accepted candidate tree must contain a valid group for every eligible ACD, including unchanged tracked sources. An untouched inconsistent group blocks Save; it is not silently enrolled. Ignored required files fail without force-adding them or changing ignore/LFS rules.
+The `.ACD` is the source of truth. Exploded previews are optional, versioned files. Save does not generate, repair, authenticate, or require them. Missing, stale, edited, unsigned, malformed, incomplete, and orphaned previews are ordinary Git content.
 
-## Feature policy
+## Save and Git operations
 
-LDSDK features are enabled by default when no application-license provider is registered. `SetLDSDKLicenseProvider` lets a native application-license validator override this default. A registered provider controls access through its return value and must return false for missing, unavailable, or invalid entitlement. It has no Wails binding, environment override, or writable settings field. The provider owns validity and offline policy. Preview generation still requires Windows x64 and the compatible SDK helper.
+Each changed file has its own Save checkbox. Users can save an ACD alone, one preview file, a preview-only deletion, or previews without a tracked ACD. Save does not expand the selection, restore deleted previews, force-add ignored content, or change existing ACD LFS rules. Deleting or renaming an ACD leaves the old preview folder untouched.
 
-The frontend reads `GetFeatures` at startup and operation transitions. Backend operations capture the effective policy; changing entitlement during generation does not stop SDK cleanup or bypass the final Save gate. With the feature disabled, normal Git, existing files, and generic L5X/text viewing remain available. Pairing is not enforced. The standalone verifier is independent of entitlement.
+Selected Save uses an isolated candidate index while preserving unrelated staged entries and working-copy changes. Captured branch/ref and parent identities constrain the transaction. A Save-only reference guard rejects hook changes outside the selection or to the captured branch; it does not inspect preview validity. After success, selected index entries come from the accepted commit; later working-copy edits remain unsaved.
 
-## Stored contract
+IOFabrik no longer applies LDSDK acceptance checks to final objects, branch/reference updates, incoming destinations, merge continuations, or outgoing pushes. Existing repository hooks still run, including their refusals. Selected Save's scoped hook delegates those hooks. Conflict handling, branch policies, recovery flows, and ordinary Git protections continue to apply.
 
-For `Projects/Controller.ACD`, the group owns `Projects/Controller.preview/manifest.json`, `.gitattributes`, and the whole `RSLogix5000Content/` subtree. Other wrapper siblings remain ordinary files. Basenames must contain exactly one dot and a nonempty stem with a case-insensitive `.acd` extension. Backup names with additional dots are excluded.
+Text, XML, and L5X viewers display previews as ordinary files. There are no preview freshness, verification, or ACD-mismatch indicators. Unreadable files use the viewer's usual error handling.
 
-The signed schema-2 manifest records the repository-relative source path, raw SHA-256 and byte size, helper/vendor/format/configuration identities, and a sorted complete inventory of generated files plus attributes. Inventory paths are relative to the wrapper. The manifest excludes itself. Serialization is deterministic; timestamps, operation IDs and machine paths are not tracked. Generated vendor files are unchanged.
+## Explicit generation and folder ownership
 
-Protocol v3 supplies the signed manifest for the actual private ACD snapshot exported and the complete output inventory. The helper owns the record, including the byte-preservation attributes. The app sets only the mutable source locator and independently validates the signature and bytes before journaled publication. See [Signed preview format](Signed%20Preview%20Format.md). A source change before staging aborts Save; a later Studio save remains an unsaved working-copy change. There is no retry loop. Publication uses the existing replacement/rollback journal, not a claim that several file renames are one atomic filesystem operation.
+Only **Generate preview** invokes the helper. For `Projects/Controller.ACD`, it targets the sibling `Projects/Controller.preview/` directory. Generation stages nothing and creates no commit. A renamed ACD targets its new sibling location on the next explicit request.
 
-Ordinary Git ACD blobs are hashed directly. Canonical LFS pointers are compared using their payload OID and size. Save also checks the locally stored payload under the `LocalMediaDir` reported by `git lfs env`, respecting custom storage. Pointer-only working files cannot be sent to the SDK. Snapshot verification does not prove remote LFS availability.
+The entire target folder is disposable generated content. Successful regeneration replaces it completely, removing manual additions, edits, obsolete files, and old metadata. Existing manifests, options, and attributes are not prerequisites for replacement. Physical-path, link, containment, and regular-file checks still protect publication. ACD files inside preview folders cannot themselves be generation sources.
 
-Immutable generated blobs are streamed through one Git batch process per snapshot, with digests shared by object ID within that snapshot. Large outputs do not require one process per generated file or buffering their contents in memory.
+The helper copies, exports, and explodes privately; IOFabrik validates compatible helper results and owns publication. Signed metadata authenticates newly generated artifacts, not permission to save existing files. See [Signed preview format](Signed%20Preview%20Format.md) and [LDSDK helper protocol](LDSDK%20Helper%20Protocol.md).
 
-Known renames move verified output and update the manifest path without another conversion when source bytes match. Source deletion removes owned output; wrapper notes remain. Output-only deletion is repaired on Save. Historical-file restoration may leave a temporarily stale working tree. Merge resolution, implode, and ACD reconstruction are outside this feature.
+Publication prepares complete output and uses directory renames with journaled rollback. Failures before publication commits restore the previous folder, or leave no published folder when none existed. Rollback and startup recovery include arbitrary old wrapper content. After publication commits, recovery retains the complete new folder and finishes cleanup; cleanup failure can still return an operation failure and require reconciliation. This commit/cleanup boundary remains part of the recovery follow-up. Several filesystem renames are not one atomic operation.
 
-Unsigned or unsupported manifests are invalid. Save or Generate preview can regenerate an owned preview from its ACD; there is no metadata migration or unsigned fallback. Unrecognized folders and custom attributes remain protected.
+## Current coordination boundary
 
-## Commit and destination gate
+This is the first implementation increment of [#145](https://github.com/IOFabrik/IOFabrik-CE/issues/145). Active generation still holds repository mutation guards, and interrupted publication journals still require reconciliation before mutations. SDK cleanup uncertainty can prevent further generation. Existing UI operation locks also remain.
 
-Save extends the selected-file transaction from #121 / PR #124: an isolated candidate index includes all selected group changes and removals, while the real index remains locked and unrelated staged entries are preserved. A captured branch/ref and parent constrain the final transaction. Hook changes outside the selection are rejected. After success, selected index entries come from the accepted commit; edits after Git freezes its tree remain unsaved.
+The remaining increment must let user operations proceed during generation, invalidate affected output on source/context/destination changes, and keep recovery from undoing a later user action. Removing the guards alone is unsafe: publication staging currently lives inside the working tree, and late output could recreate deleted content. Windows SDK/GUI concurrency and recovery validation remains required before #145 is complete.
 
-While enabled, `CommandRunner` composes a temporary `core.hooksPath` for commit/ref-changing and push operations. It delegates existing hooks through Git, including arguments and standard input. No persistent hook or repository configuration is changed. The `reference-transaction` prepared phase validates final immutable objects after commit hooks and before branch advancement; pre-push validates outgoing tips. Original hook failures retain their refusal behavior. Aborted prepared transactions may leave Git recovery state or unsaved files, but do not advance the user branch.
+## Capability and licensing
 
-Branch switching and merge destinations are checked before adoption. Pull fetches first, resolves the fetched commit once, verifies it, and merges that exact OID; it does not refetch a potentially different tip. The final reference gate also covers fast-forwards, continuation, revert and integration-result publication. Fetch and history reads remain available. Existing pending operations retain their usual recovery UI.
+`SettingsService.GetFeatures().ldsdk.enabled` controls explicit generation availability. LDSDK is enabled by default; a trusted native application-license provider can override it. There is no settings field, environment override, or Wails setter for licensing. Git and file selection do not depend on this capability.
 
-The fetch retains its caller's cancellation deadline and progress streams, including the five-minute network allowance used by Update. Git cancellation terminates its process tree so hooks and transports do not continue after the operation releases its lease. All runner commands bound the wait for inherited output pipes after cancellation or process exit. SDK helpers retain their separate cleanup policy.
+## Diagnostic verification
 
-The scoped hook dispatcher runs in the app executable before GUI startup. The standalone verifier uses the same entry point and validation code. Git must support `reference-transaction` and `git hook run --to-stdin` (the managed Git distribution does). Errors refuse the operation; unsupported hooks are not silently bypassed.
-
-## Independent verification
-
-Build the noninteractive verifier using the application’s Go build environment (no Rockwell software is needed):
+The standalone verifier remains available for inspecting helper provenance. Its stricter pairing diagnostics are not an IOFabrik acceptance requirement; valid ordinary Git content can fail those diagnostics.
 
 ```sh
 go build -o ldsdk-verify ./cmd/ldsdk-verify
@@ -47,30 +43,10 @@ ldsdk-verify --repo /path/to/project --commit HEAD
 ldsdk-verify --repo /path/to/project --tree <tree-oid> --parent <old-commit>
 ```
 
-The desktop executable accepts the same arguments prefixed by `--ldsdk-verify`. Exit 0 means valid; exit 1 means invalid data, unavailable objects or invalid arguments, with path-specific diagnostics on stderr. Staged mode rejects an unmerged index and compares HEAD ownership. Commit mode includes every actual parent; explicit trees should supply `--parent` for transition checks. Parent ownership prevents leftover files from disappearing from discovery when a source/manifest is removed.
-
-An optional pre-commit hook can run:
-
-```sh
-#!/bin/sh
-exec ldsdk-verify --staged
-```
-
-For pre-push, inspect every nondeleted local OID supplied on stdin:
-
-```sh
-#!/bin/sh
-while read local_ref local_oid remote_ref remote_oid; do
-  case "$local_oid" in *[!0]*) ldsdk-verify --commit "$local_oid" || exit 1;; esac
-done
-```
-
-For CI, check out the proposed commit with its parents available, install/build the verifier, then run `ldsdk-verify --commit HEAD`. This requires Git objects, not the Rockwell SDK or hydrated LFS payloads. Hooks can be bypassed; CI can refuse integration but cannot prevent local commits. Nothing installs hooks or changes CI automatically.
-
-Ed25519 authentication binds source identity, generated inventory and configuration to the approved helper key. Rewriting files and hashes invalidates the signature. Extracted signing keys, determined reverse engineering and patched verifiers are outside scope. This is not a semantic-equivalence or deterministic-export guarantee. Verification remains offline and license-independent; app updates carry trusted-key rotation and revocation policy.
+The desktop executable accepts the same arguments prefixed by `--ldsdk-verify`. Exit 0 means the diagnostic passed; exit 1 means invalid data, unavailable objects, or invalid arguments, with diagnostics on stderr. No Rockwell software is needed. IOFabrik does not install verifier hooks or require this command in CI. Any repository hooks installed by users remain their own policy.
 
 ## Validation
 
-`internal/acdpair` tests validate inventories, malformed JSON, orphans, path collisions, and LFS identities. Service tests use real Git repositories and hooks for final-tree checks, selected-index preservation, regeneration, source changes, license policy, rename/delete, LFS possession and incoming/push refusal. Frontend tests cover grouped selection and hidden disabled actions. Private-helper tests cover captured provenance, inventory and private-source mutation.
+SDK-free service tests cover independent selection, malformed/unrelated previews, retained staged content, ignores/LFS, ACD rename/delete, incoming and outgoing Git operations, and ordinary hooks. Publication tests cover whole-folder replacement, unsafe paths, failure rollback, and startup recovery. Frontend tests cover individual preview selection and unrelated selections.
 
-`TestPreviewWindowsSDKIntegration` is opt-in with `LDSDK_TEST_SOURCE` and `LDSDK_TEST_HELPER_DIR`. The Windows helper smoke script checks the pinned payload against offline projects, source races, locking and cleanup. Cross-compilation and SDK-free tests do not replace real Windows SDK/Studio and GUI validation.
+`internal/acdpair` retains manifest and diagnostic-verifier tests. `TestPreviewWindowsSDKIntegration` is opt-in with `LDSDK_TEST_SOURCE` and `LDSDK_TEST_HELPER_DIR`. Cross-builds and SDK-free tests do not establish Windows SDK/GUI behavior.

@@ -8,7 +8,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"iofabrik/internal/acdpair"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -30,20 +29,15 @@ var (
 type GitService struct {
 	runner  *CommandRunner
 	bus     *RepoEventBus
-	preview *PreviewGenerationService
 	reviews *sync.Map // working-copy path -> immutable *mergeReview
 }
 
 // NewGitService creates a new GitService instance
-func NewGitService(previews ...*PreviewGenerationService) *GitService {
-	g := &GitService{
+func NewGitService() *GitService {
+	return &GitService{
 		runner:  NewCommandRunner(),
 		reviews: &sync.Map{},
 	}
-	if len(previews) > 0 {
-		g.preview = previews[0]
-	}
-	return g
 }
 
 func (g *GitService) forGitOperation() *GitService {
@@ -364,11 +358,10 @@ func unquoteGitPath(path string) string {
 
 // FileStatus represents the status of a changed file
 type FileStatus struct {
-	Path      string `json:"path"`
-	OldPath   string `json:"oldPath,omitempty"`
-	SaveGroup string `json:"saveGroup,omitempty"`
-	Name      string `json:"name"`
-	Status    string `json:"status"` // "added", "modified", "deleted", "renamed", "untracked"
+	Path    string `json:"path"`
+	OldPath string `json:"oldPath,omitempty"`
+	Name    string `json:"name"`
+	Status  string `json:"status"` // "added", "modified", "deleted", "renamed", "untracked"
 }
 
 // RepoStatus contains the current state of a repository
@@ -533,27 +526,6 @@ func (g *GitService) Status(repoPath string) RepoStatus {
 	mu.Unlock()
 
 	result.ChangedFiles = parseFileChanges(statusResult.Stdout)
-	if g.runner.ldsdkActive() {
-		sources, err := knownACDSources(g.runner, repoPath, result.ChangedFiles)
-		if err != nil {
-			result.HasError = true
-			result.Error = "Project groups could not be checked. Refresh the project."
-			return result
-		}
-		renames := map[string]string{}
-		for _, file := range result.ChangedFiles {
-			if file.OldPath != "" && acdpair.Eligible(filepath.Base(file.Path)) && acdpair.Eligible(filepath.Base(file.OldPath)) {
-				renames[file.OldPath] = file.Path
-			}
-		}
-		for i := range result.ChangedFiles {
-			group := acdGroupFor(result.ChangedFiles[i].Path, sources)
-			if renamed := renames[group]; renamed != "" {
-				group = renamed
-			}
-			result.ChangedFiles[i].SaveGroup = group
-		}
-	}
 
 	result.HasChanges = len(result.ChangedFiles) > 0
 	return result
@@ -599,18 +571,6 @@ type OperationResult struct {
 // This is a composite operation that combines AddAll + Commit.
 // For finer control, use AddAll() and Commit() separately.
 func (g *GitService) CommitAll(repoPath string, message string) (opResult OperationResult) {
-	g = g.withLDSDKPolicy()
-	if g.runner.ldsdkActive() {
-		status := g.runner.RunGit(repoPath, "status", "--porcelain=v1", "-z", "--untracked-files=all")
-		if !status.Success {
-			return failedOp("The changed files could not be checked. Refresh the project and try again.")
-		}
-		var paths []string
-		for _, file := range parseFileChanges(status.Stdout) {
-			paths = append(paths, file.Path)
-		}
-		return g.CommitFiles(repoPath, message, paths)
-	}
 	previewRelease, previewErr := previewMutationLease(repoPath)
 	if previewErr != nil {
 		return failedOp(previewErr.Error())
@@ -659,9 +619,6 @@ func (g *GitService) CommitAll(repoPath string, message string) (opResult Operat
 
 // getErrorMessage extracts the most informative error message from a command result.
 func getErrorMessage(result CommandResult) string {
-	if strings.Contains(result.Stderr, "IOFABRIK_ACD_GATE:") || strings.Contains(result.Error, "IOFABRIK_ACD_GATE:") {
-		return acdPairMessage
-	}
 	errMsg := ""
 	if result.Stderr != "" {
 		errMsg = result.Stderr
@@ -991,7 +948,6 @@ func (g *GitService) CleanDryRun(repoPath string) ([]string, error) {
 // Does NOT auto-stage anything - use Add/AddAll first.
 // Equivalent to: git commit -m <message>
 func (g *GitService) Commit(repoPath string, message string) (opResult OperationResult) {
-	g = g.withLDSDKPolicy()
 	defer g.publishRepoMutation(repoPath, RepoMutationCommit)
 	done := LogMethod("GitService.Commit", map[string]interface{}{"repoPath": repoPath, "message": message})
 	defer func() { done(opResult, nil) }()
@@ -1129,7 +1085,6 @@ func (g *GitService) ResetHard(repoPath string, ref string) OperationResult {
 // ResetSoft resets HEAD to a specific commit but keeps all changes staged.
 // Equivalent to: git reset --soft <ref>
 func (g *GitService) ResetSoft(repoPath string, ref string) OperationResult {
-	g = g.withLDSDKPolicy()
 	if ref == "" {
 		return failedOp("Reference is required")
 	}
@@ -1144,7 +1099,6 @@ func (g *GitService) ResetSoft(repoPath string, ref string) OperationResult {
 // This is the default git reset behavior.
 // Equivalent to: git reset <ref>
 func (g *GitService) ResetMixed(repoPath string, ref string) OperationResult {
-	g = g.withLDSDKPolicy()
 	defer g.publishRepoMutation(repoPath, RepoMutationOther)
 	if ref == "" {
 		ref = "HEAD"
@@ -4270,7 +4224,6 @@ func safeRepoRelativePath(repoPath string, relativePath string) (string, error) 
 // Prefer using CompleteMerge which auto-detects the merge type and delegates here
 // for squash merges. This method is kept public for backward compatibility.
 func (g *GitService) CompleteSquashMerge(repoPath string, message string) OperationResult {
-	g = g.withLDSDKPolicy()
 	previewRelease, previewErr := previewMutationLease(repoPath)
 	if previewErr != nil {
 		return failedOp(previewErr.Error())
@@ -4351,7 +4304,6 @@ func (g *GitService) AbortMerge(repoPath string) (operation OperationResult) {
 // AbortCherryPick aborts the current cherry-pick operation.
 // Runs: git cherry-pick --abort
 func (g *GitService) AbortCherryPick(repoPath string) OperationResult {
-	g = g.withLDSDKPolicy()
 	previewRelease, previewErr := previewMutationLease(repoPath)
 	if previewErr != nil {
 		return failedOp(previewErr.Error())
@@ -4375,7 +4327,6 @@ func (g *GitService) AbortCherryPick(repoPath string) OperationResult {
 // ContinueCherryPick continues the cherry-pick after conflicts are resolved.
 // Runs: git cherry-pick --continue
 func (g *GitService) ContinueCherryPick(repoPath string) OperationResult {
-	g = g.withLDSDKPolicy()
 	previewRelease, previewErr := previewMutationLease(repoPath)
 	if previewErr != nil {
 		return failedOp(previewErr.Error())
@@ -4422,7 +4373,6 @@ func (g *GitService) ContinueCherryPick(repoPath string) OperationResult {
 // SkipCherryPickCommit skips the current commit in a cherry-pick sequence.
 // Runs: git cherry-pick --skip
 func (g *GitService) SkipCherryPickCommit(repoPath string) OperationResult {
-	g = g.withLDSDKPolicy()
 	previewRelease, previewErr := previewMutationLease(repoPath)
 	if previewErr != nil {
 		return failedOp(previewErr.Error())
@@ -4652,7 +4602,6 @@ func (g *GitService) AbortRevert(repoPath string) OperationResult {
 // ContinueRevert continues the revert after conflicts are resolved.
 // Runs: git revert --continue
 func (g *GitService) ContinueRevert(repoPath string) OperationResult {
-	g = g.withLDSDKPolicy()
 	previewRelease, previewErr := previewMutationLease(repoPath)
 	if previewErr != nil {
 		return failedOp(previewErr.Error())
@@ -4700,7 +4649,6 @@ func (g *GitService) ContinueRevert(repoPath string) OperationResult {
 // SkipRevertCommit skips the current commit in a revert sequence.
 // Runs: git revert --skip
 func (g *GitService) SkipRevertCommit(repoPath string) OperationResult {
-	g = g.withLDSDKPolicy()
 	previewRelease, previewErr := previewMutationLease(repoPath)
 	if previewErr != nil {
 		return failedOp(previewErr.Error())
@@ -4734,7 +4682,6 @@ func (g *GitService) SkipRevertCommit(repoPath string) OperationResult {
 // AbortBisect aborts the current bisect session.
 // Runs: git bisect reset
 func (g *GitService) AbortBisect(repoPath string) OperationResult {
-	g = g.withLDSDKPolicy()
 	previewRelease, previewErr := previewMutationLease(repoPath)
 	if previewErr != nil {
 		return failedOp(previewErr.Error())
@@ -4811,7 +4758,6 @@ func (g *GitService) GetBisectState(repoPath string) map[string]interface{} {
 // AbortAM aborts the current AM (patch application) operation.
 // Runs: git am --abort
 func (g *GitService) AbortAM(repoPath string) OperationResult {
-	g = g.withLDSDKPolicy()
 	previewRelease, previewErr := previewMutationLease(repoPath)
 	if previewErr != nil {
 		return failedOp(previewErr.Error())
@@ -4835,7 +4781,6 @@ func (g *GitService) AbortAM(repoPath string) OperationResult {
 // SkipAMPatch skips the current patch in an AM sequence.
 // Runs: git am --skip
 func (g *GitService) SkipAMPatch(repoPath string) OperationResult {
-	g = g.withLDSDKPolicy()
 	previewRelease, previewErr := previewMutationLease(repoPath)
 	if previewErr != nil {
 		return failedOp(previewErr.Error())

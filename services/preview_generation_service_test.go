@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -15,7 +16,6 @@ import (
 	"iofabrik/internal/acdpair"
 	"iofabrik/internal/acdpairtest"
 	"iofabrik/internal/ldsdkprotocol"
-	"sort"
 )
 
 func previewTestService(t *testing.T) (*PreviewGenerationService, string, string) {
@@ -188,50 +188,108 @@ func TestPreviewEligibilityAndContainment(t *testing.T) {
 	if os.Symlink(outside, link) == nil && generateTestPreview(t, s, root, link).Success {
 		t.Fatal("accepted linked source")
 	}
+	for _, folder := range []string{"Other.preview", "Other.PREVIEW/nested", "Other.preview/RSLogix5000Content"} {
+		path := filepath.Join(root, filepath.FromSlash(folder), "Nested.ACD")
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("nested source"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if generateTestPreview(t, s, root, path).Success {
+			t.Fatalf("accepted source inside disposable preview: %s", folder)
+		}
+	}
 }
 
-func TestPreviewRegenerationPreservesSiblingsAndDeletesOldGeneratedFiles(t *testing.T) {
+func TestPreviewRegenerationReplacesWholeFolder(t *testing.T) {
 	s, root, source := previewTestService(t)
 	requirePreviewSuccess(t, generateTestPreview(t, s, root, source))
 	dest := filepath.Join(root, "Controller.preview")
-	_ = os.WriteFile(filepath.Join(dest, "notes.txt"), []byte("unrelated sibling"), 0600)
-	_ = os.WriteFile(filepath.Join(dest, "RSLogix5000Content", "deleted.xml"), []byte("old generated"), 0600)
-	requirePreviewSuccess(t, generateTestPreview(t, s, root, source))
-	if _, err := os.Stat(filepath.Join(dest, "RSLogix5000Content", "deleted.xml")); !os.IsNotExist(err) {
-		t.Fatal("obsolete generated file survived")
+	for _, path := range []string{"notes.txt", "Nested.ACD", "nested/notes.txt", "RSLogix5000Content/deleted.xml"} {
+		writeActionFile(t, root, "Controller.preview/"+path, []byte("disposable old content"))
 	}
-	notes, _ := os.ReadFile(filepath.Join(dest, "notes.txt"))
-	if string(notes) != "unrelated sibling" {
-		t.Fatal("unrelated sibling changed")
+	requirePreviewSuccess(t, generateTestPreview(t, s, root, source))
+	for _, path := range []string{"notes.txt", "Nested.ACD", "nested", "RSLogix5000Content/deleted.xml"} {
+		if _, err := os.Stat(filepath.Join(dest, filepath.FromSlash(path))); !os.IsNotExist(err) {
+			t.Fatalf("obsolete preview content survived: %s", path)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dest, "RSLogix5000Content", "Routine.xml")); err != nil {
+		t.Fatal("replacement output is missing", err)
 	}
 }
 
-func TestPreviewRefusesUnrelatedOrCustomDestinations(t *testing.T) {
-	for _, kind := range []string{"unrelated", "custom-options", "custom-attributes", "junction"} {
+func TestPreviewReplacesIncompleteOrCustomDestinations(t *testing.T) {
+	for _, kind := range []string{"ordinary-folder", "missing-manifest", "invalid-manifest", "custom-options", "custom-attributes"} {
 		t.Run(kind, func(t *testing.T) {
 			s, root, source := previewTestService(t)
 			dest := filepath.Join(root, "Controller.preview")
-			if kind == "unrelated" {
+			if kind == "ordinary-folder" {
 				_ = os.Mkdir(dest, 0700)
-				_ = os.WriteFile(filepath.Join(dest, "keep.txt"), []byte("keep"), 0600)
-			} else if kind == "junction" {
-				if err := os.Symlink(t.TempDir(), dest); err != nil {
-					t.Skip("symlink privilege unavailable")
-				}
 			} else {
 				writePreviewFixture(t, dest, "old")
-				if kind == "custom-options" {
+				switch kind {
+				case "invalid-manifest":
+					_ = os.WriteFile(filepath.Join(dest, acdpair.ManifestName), []byte("invalid manifest"), 0600)
+				case "custom-options":
 					_ = os.WriteFile(filepath.Join(dest, "RSLogix5000Content", "export-options.yaml"), []byte("schema_version: 3\n"), 0600)
-				} else {
+				case "custom-attributes":
 					_ = os.WriteFile(filepath.Join(dest, ".gitattributes"), []byte("* text\n"), 0600)
 				}
 			}
+			_ = os.WriteFile(filepath.Join(dest, "notes.txt"), []byte("old notes"), 0600)
+			requirePreviewSuccess(t, generateTestPreview(t, s, root, source))
+			if _, err := os.Stat(filepath.Join(dest, "notes.txt")); !os.IsNotExist(err) {
+				t.Fatal("old folder content survived")
+			}
+			data, err := os.ReadFile(filepath.Join(dest, acdpair.ManifestName))
+			var manifest acdpair.Manifest
+			if err != nil || acdpair.Decode(data, &manifest) != nil {
+				t.Fatal("replacement manifest is invalid", err)
+			}
+			if err := ldsdkprotocol.ValidateArtifacts(dest, manifest); err != nil {
+				t.Fatal("replacement output is invalid", err)
+			}
+		})
+	}
+}
+
+func TestPreviewRefusesUnsafeDestinations(t *testing.T) {
+	for _, kind := range []string{"file", "linked-folder", "linked-content"} {
+		t.Run(kind, func(t *testing.T) {
+			s, root, source := previewTestService(t)
+			dest := filepath.Join(root, "Controller.preview")
+			external := filepath.Join(t.TempDir(), "external.txt")
+			if err := os.WriteFile(external, []byte("keep external bytes"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			switch kind {
+			case "file":
+				if err := os.WriteFile(dest, []byte("keep file"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			case "linked-folder":
+				if err := os.Symlink(filepath.Dir(external), dest); err != nil {
+					t.Skip("symlink privilege unavailable")
+				}
+			case "linked-content":
+				if err := os.Mkdir(dest, 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(external, filepath.Join(dest, "linked.txt")); err != nil {
+					t.Skip("symlink privilege unavailable")
+				}
+			}
 			s.runHelper = func(context.Context, string, io.Writer, io.Writer, string, ...string) CommandResult {
-				t.Fatal("helper ran for incompatible destination")
+				t.Fatal("helper ran for unsafe destination")
 				return CommandResult{}
 			}
 			if generateTestPreview(t, s, root, source).Success {
-				t.Fatal("replaced unrelated or incompatible output")
+				t.Fatal("replaced unsafe destination")
+			}
+			if data, err := os.ReadFile(external); err != nil || string(data) != "keep external bytes" {
+				t.Fatal("external content changed", err)
 			}
 		})
 	}
@@ -249,11 +307,6 @@ func TestPreviewAttributesPreserveVendorBytesAndIgnoredSource(t *testing.T) {
 	requirePreviewSuccess(t, generateTestPreview(t, s, root, source))
 	rel := "Controller.preview/RSLogix5000Content/Routine.xml"
 	before, _ := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
-	if result := NewGitService(s).CommitAll(root, "Incomplete pair"); result.Success {
-		t.Fatal("saved generated output without its ignored ACD")
-	}
-	// Turning the master feature off restores ordinary Git behavior.
-	SetLDSDKLicenseProvider(func() bool { return false })
 	result := NewGitService().CommitAll(root, "Save generated project files")
 	if !result.Success {
 		t.Fatalf("ordinary save failed: %+v", result)
@@ -298,9 +351,16 @@ func TestPreviewPublicationFaultsRollback(t *testing.T) {
 	for _, stage := range []string{"staged", "prepared", "moved-previous", "installed"} {
 		t.Run(stage, func(t *testing.T) {
 			s, root, source := previewTestService(t)
-			requirePreviewSuccess(t, generateTestPreview(t, s, root, source))
-			routine := filepath.Join(root, "Controller.preview", "RSLogix5000Content", "Routine.xml")
-			_ = os.WriteFile(routine, []byte("previous complete"), 0600)
+			previous := map[string]string{
+				"notes.txt":              "previous notes",
+				"nested/Other.ACD":       "previous ordinary file",
+				"manifest.json":          "invalid old manifest",
+				".gitattributes":         "* text\n",
+				"RSLogix5000Content/old": "previous partial output",
+			}
+			for path, data := range previous {
+				writeActionFile(t, root, "Controller.preview/"+path, []byte(data))
+			}
 			s.publicationFault = func(current string) error {
 				if current == stage {
 					return fmt.Errorf("injected rename failure")
@@ -310,9 +370,11 @@ func TestPreviewPublicationFaultsRollback(t *testing.T) {
 			if generateTestPreview(t, s, root, source).Success {
 				t.Fatal("fault reported success")
 			}
-			data, _ := os.ReadFile(routine)
-			if string(data) != "previous complete" {
-				t.Fatal("previous complete output was lost")
+			for path, want := range previous {
+				data, err := os.ReadFile(filepath.Join(root, "Controller.preview", filepath.FromSlash(path)))
+				if err != nil || string(data) != want {
+					t.Fatalf("previous folder content was lost: %s (%v)", path, err)
+				}
 			}
 			if _, err := os.Stat(previewJournalPath(s.stateDir, root)); !os.IsNotExist(err) {
 				t.Fatal("rollback journal not reconciled")
@@ -327,6 +389,7 @@ func TestPreviewInterruptedPublicationRecoversBeforeAppWrites(t *testing.T) {
 	destination := filepath.Join(root, "Controller.preview")
 	routine := filepath.Join(destination, "RSLogix5000Content", "Routine.xml")
 	_ = os.WriteFile(routine, []byte("previous complete"), 0600)
+	writeActionFile(t, root, "Controller.preview/nested/notes.txt", []byte("previous notes"))
 	before, err := capturePreviewContext(s.runner, root, destination)
 	if err != nil {
 		t.Fatal(err)
@@ -365,6 +428,9 @@ func TestPreviewInterruptedPublicationRecoversBeforeAppWrites(t *testing.T) {
 	data, _ = os.ReadFile(routine)
 	if string(data) != "previous complete" {
 		t.Fatal("startup did not restore prior complete output")
+	}
+	if data, err := os.ReadFile(filepath.Join(destination, "nested", "notes.txt")); err != nil || string(data) != "previous notes" {
+		t.Fatal("startup did not restore previous wrapper files", err)
 	}
 	if _, err := os.Stat(previewJournalPath(s.stateDir, root)); !os.IsNotExist(err) {
 		t.Fatal("startup did not clear journal")

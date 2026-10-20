@@ -26,7 +26,7 @@ func TestPreviewLinkedCacheAllowsOrdinaryMutations(t *testing.T) {
 	}
 	previewStateDirectory = func() string { return filepath.Join(link, "IOFabrik", "LDSDK") }
 	requirePreviewSuccess(t, generateTestPreview(t, s, root, source))
-	if result := NewGitService(s).CommitAll(root, "Save with linked cache"); !result.Success {
+	if result := NewGitService().CommitAll(root, "Save with linked cache"); !result.Success {
 		t.Fatalf("ordinary save blocked: %+v", result)
 	}
 	if result := NewGitService().CheckoutNewBranch(root, "linked-cache"); !result.Success {

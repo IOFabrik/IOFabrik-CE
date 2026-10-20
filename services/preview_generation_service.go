@@ -63,7 +63,7 @@ func NewPreviewGenerationService() *PreviewGenerationService {
 
 func (s *PreviewGenerationService) SetApp(app *application.App) {
 	s.app = app
-	if !s.runner.ldsdkActive() {
+	if !licensedLDSDK() {
 		return
 	}
 	if !filepath.IsAbs(s.stateDir) {
@@ -197,13 +197,9 @@ func (s *PreviewGenerationService) reconcileSDK(boot string) error {
 // GeneratePreview is explicit and synchronous: a second request is refused,
 // never queued. The UI supplies a UUID before subscribing to stage events.
 func (s *PreviewGenerationService) GeneratePreview(repoPath, sourcePath, operationID string) OperationResult {
-	if !s.runner.ldsdkActive() {
+	if !licensedLDSDK() {
 		return failedOp("LDSDK features are disabled. A valid application license is required to generate previews.")
 	}
-	return s.generatePreview(repoPath, sourcePath, operationID, false)
-}
-
-func (s *PreviewGenerationService) generatePreview(repoPath, sourcePath, operationID string, coordinated bool) OperationResult {
 	activeLDSDKOperations.Add(1)
 	defer activeLDSDKOperations.Add(-1)
 	s.mu.Lock()
@@ -264,10 +260,8 @@ func (s *PreviewGenerationService) generatePreview(repoPath, sourcePath, operati
 		return fail("Another preview is being generated. Wait for it to finish, then try again.", nil)
 	}
 	defer globalRelease()
-	if !coordinated {
-		coordinatorRelease := sharedRepositoryCoordinator.lockKey(repositoryLockKey(s.runner, root))
-		defer coordinatorRelease()
-	}
+	coordinatorRelease := sharedRepositoryCoordinator.lockKey(repositoryLockKey(s.runner, root))
+	defer coordinatorRelease()
 	repoRelease, err := acquirePreviewLock(filepath.Join(s.stateDir, "repo-locks", previewPathKey(common)+".lock"), true)
 	if err != nil {
 		return fail("Another project operation is running. Wait for it to finish, then generate the preview.", nil)
@@ -277,8 +271,8 @@ func (s *PreviewGenerationService) generatePreview(repoPath, sourcePath, operati
 	if err := recoverPreviewPublication(s.stateDir, root); err != nil {
 		return fail("The previous preview could not be restored safely. Check project folder permissions and restart the app before saving changes.", err)
 	}
-	if err := validatePreviewDestination(s.runner, root, destination); err != nil {
-		return fail("The preview folder contains unrelated or incompatible content. Move that folder aside, then select Generate preview again.", err)
+	if err := validatePreviewDestination(destination); err != nil {
+		return fail("The preview folder cannot be replaced safely. Check its permissions and remove links or special files, then select Generate preview again.", err)
 	}
 	before, err := capturePreviewContext(s.runner, root, destination)
 	if err != nil {

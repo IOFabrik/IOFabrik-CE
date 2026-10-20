@@ -233,7 +233,6 @@ export interface RepoInfo {
  * FileStatus - Status of a changed file from git status
  */
 export interface FileStatus {
-  saveGroup?: string;
   path: string;
   name: string;
   status: FileStatusType;

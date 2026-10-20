@@ -6,10 +6,7 @@ import (
 )
 
 func main() {
-	args := os.Args[1:]
-	if len(args) == 0 || args[0] != "--ldsdk-hook" {
-		args = append([]string{"--ldsdk-verify"}, args...)
-	}
+	args := append([]string{"--ldsdk-verify"}, os.Args[1:]...)
 	_, code := services.RunLDSDKCommand(args, os.Stdin, os.Stdout, os.Stderr)
 	os.Exit(code)
 }

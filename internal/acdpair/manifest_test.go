@@ -117,6 +117,14 @@ func TestPathsAndEligibility(t *testing.T) {
 	if !Eligible("Controller.AcD") {
 		t.Fatal("case-insensitive extension")
 	}
+	for _, p := range []string{"Controller.preview/Other.ACD", "Controller.PREVIEW/nested/Other.ACD", "Controller.preview/RSLogix5000Content/Other.ACD"} {
+		if SafeSourcePath(p) {
+			t.Errorf("source inside disposable preview: %q", p)
+		}
+	}
+	if !SafeSourcePath("Line.1/Controller.AcD") {
+		t.Fatal("ordinary nested source rejected")
+	}
 }
 
 func TestNestedProjectOwnership(t *testing.T) {

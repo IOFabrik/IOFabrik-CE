@@ -33,26 +33,3 @@ type AppFeatures struct {
 func (s *SettingsService) GetFeatures() AppFeatures {
 	return AppFeatures{LDSDK: LDSDKFeatures{Enabled: licensedLDSDK()}}
 }
-
-func (r *CommandRunner) ldsdkActive() bool {
-	if r.ldsdkEnabled != nil {
-		return *r.ldsdkEnabled
-	}
-	return licensedLDSDK()
-}
-
-func (r *CommandRunner) withLDSDKPolicy() *CommandRunner {
-	if r.ldsdkEnabled != nil {
-		return r
-	}
-	copy := *r
-	enabled := licensedLDSDK()
-	copy.ldsdkEnabled = &enabled
-	return &copy
-}
-
-func (g *GitService) withLDSDKPolicy() *GitService {
-	operation := *g
-	operation.runner = g.runner.withLDSDKPolicy()
-	return &operation
-}

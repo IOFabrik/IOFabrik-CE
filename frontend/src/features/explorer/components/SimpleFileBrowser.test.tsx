@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => ({
   generatePreview: vi.fn(),
   generationBusy: false,
   ldsdkEnabled: true,
+  repoPath: '/projects/Line.1',
   openExternalUrl: vi.fn(),
   toastInfo: vi.fn(),
   toastSuccess: vi.fn(),
@@ -54,7 +55,7 @@ vi.mock('@wailsio/runtime', async (importOriginal) => ({
 }));
 
 vi.mock('../../../context', () => ({
-  useRepo: () => ({ repoStatus: mocks.repoStatus, syncRepo: mocks.syncRepo, isSyncing: false, refreshProjectDefaultBranch: vi.fn(), generatePreview: mocks.generatePreview, operationInProgress: mocks.generationBusy, ldsdkEnabled: mocks.ldsdkEnabled }),
+  useRepo: () => ({ repoPath: mocks.repoPath, repoStatus: mocks.repoStatus, syncRepo: mocks.syncRepo, isSyncing: false, refreshProjectDefaultBranch: vi.fn(), generatePreview: mocks.generatePreview, operationInProgress: mocks.generationBusy, ldsdkEnabled: mocks.ldsdkEnabled }),
   useLayout: () => ({ openExplorerTab: mocks.openExplorerTab }),
 }));
 
@@ -126,6 +127,7 @@ describe.each<Layout>(['grid', 'list'])('File browser in the %s layout', { timeo
     mocks.repoStatus.changedFiles = [];
     mocks.generationBusy = false;
     mocks.ldsdkEnabled = true;
+    mocks.repoPath = '/projects/Line.1';
     mocks.generatePreview.mockResolvedValue(true);
     mocks.getGitUser.mockResolvedValue('Engineer');
     mocks.lfsLsFiles.mockResolvedValue([]);
@@ -209,6 +211,19 @@ describe.each<Layout>(['grid', 'list'])('File browser in the %s layout', { timeo
   });
 
   it.each(['/projects/Line.1', 'C:\\Projects\\Line.1'])('uses the basename under %s', async (directory) => {
+    await renderBrowser(layout, [fileEntry('Controller.ACD', directory)], directory);
+    expect(await openFileMenu(layout, 'Controller.ACD')).not.toHaveAttribute('aria-disabled', 'true');
+  });
+
+  it.each(['Controller.preview', 'Controller.PREVIEW/nested'])('disables generation inside %s', async (folder) => {
+    await renderBrowser(layout, [fileEntry('Nested.ACD', `/projects/Line.1/${folder}`)]);
+    expect(await openFileMenu(layout, 'Nested.ACD')).toHaveAttribute('aria-disabled', 'true');
+    expect(mocks.generatePreview).not.toHaveBeenCalled();
+  });
+
+  it('allows generation when the repository root itself ends in .preview', async () => {
+    const directory = '/projects/Line.preview';
+    mocks.repoPath = directory;
     await renderBrowser(layout, [fileEntry('Controller.ACD', directory)], directory);
     expect(await openFileMenu(layout, 'Controller.ACD')).not.toHaveAttribute('aria-disabled', 'true');
   });

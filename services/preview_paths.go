@@ -10,10 +10,7 @@ import (
 	"strings"
 
 	"iofabrik/internal/acdpair"
-	"iofabrik/internal/ldsdkprotocol"
 )
-
-const previewAttributes = acdpair.Attributes
 
 type previewContext struct {
 	Root          string
@@ -88,7 +85,7 @@ func capturePreviewContext(runner *CommandRunner, root, destination string) (pre
 	return c, err
 }
 
-func validatePreviewDestination(runner *CommandRunner, repo, path string) error {
+func validatePreviewDestination(path string) error {
 	info, err := os.Lstat(path)
 	if os.IsNotExist(err) {
 		return nil
@@ -102,50 +99,12 @@ func validatePreviewDestination(runner *CommandRunner, repo, path string) error 
 	if err := previewPhysicalPath(path); err != nil {
 		return err
 	}
-	entries, err := os.ReadDir(path)
-	if err != nil {
-		return err
-	}
-	if len(entries) == 0 {
-		return nil
-	}
-	// A known group may be incomplete or edited: regeneration repairs its owned
-	// files. Unrecognized folders must still pass the content ownership check.
-	relative, err := filepath.Rel(repo, path)
-	if err != nil {
-		return err
-	}
-	manifestPath := filepath.ToSlash(relative) + "/" + acdpair.ManifestName
-	data, _ := os.ReadFile(filepath.Join(path, acdpair.ManifestName))
-	var manifest acdpair.Manifest
-	owned := acdpair.Decode(data, &manifest) == nil && acdpair.Preview(manifest.Source.Path) == filepath.ToSlash(relative)
-	if !owned {
-		data, err = runner.RunGitRaw(repo, "show", "HEAD:"+manifestPath)
-		owned = err == nil && acdpair.Decode(data, &manifest) == nil && acdpair.Preview(manifest.Source.Path) == filepath.ToSlash(relative)
-	}
-	if !owned {
-		if err := ldsdkprotocol.ValidateContent(filepath.Join(path, "RSLogix5000Content")); err != nil {
-			return err
-		}
-		if attrs, err := os.ReadFile(filepath.Join(path, ".gitattributes")); err == nil && string(attrs) != previewAttributes {
-			return fmt.Errorf("destination has custom attributes")
-		} else if err != nil && !os.IsNotExist(err) {
-			return err
-		}
-	}
 	return filepath.WalkDir(path, func(p string, entry os.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
 		if !entry.IsDir() && !entry.Type().IsRegular() {
 			return fmt.Errorf("destination contains a linked or special file")
-		}
-		rel, err := filepath.Rel(repo, p)
-		if err != nil {
-			return err
-		}
-		if !entry.IsDir() && acdpair.Eligible(entry.Name()) && !acdpair.SafeSourcePath(filepath.ToSlash(rel)) {
-			return fmt.Errorf("destination contains an authoritative ACD inside generated output")
 		}
 		return previewPhysicalPath(p)
 	})

@@ -129,8 +129,6 @@ func TestCommandRunnerBoundsInheritedPipes(t *testing.T) {
 		t.Run(fmt.Sprintf("stdin=%v", withStdin), func(t *testing.T) {
 			repo := t.TempDir()
 			runner := NewCommandRunner()
-			disabled := false
-			runner.ldsdkEnabled = &disabled
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			done := make(chan CommandResult, 1)
