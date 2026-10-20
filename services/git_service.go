@@ -2929,8 +2929,10 @@ func (g *GitService) RenameBranch(repoPath string, oldName string, newName strin
 	}
 
 	nameValidation := g.runner.RunGit(repoPath, "check-ref-format", "--branch", newName)
-	if !nameValidation.Success {
-		return failedOp("Invalid new branch name: " + getErrorMessage(nameValidation))
+	// --branch expands checkout shorthand such as @{-1}. Only accept the exact
+	// name checked above, so Git cannot substitute a protected destination.
+	if !nameValidation.Success || trimOutput(nameValidation.Stdout) != newName {
+		return failedOp("Choose a valid new branch name. Enter the branch name directly instead of using a shortcut.")
 	}
 
 	if !g.localBranchExists(repoPath, oldName) {

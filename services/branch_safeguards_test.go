@@ -178,3 +178,23 @@ func TestRenameBranchCannotOverwriteAnUnfetchedDefault(t *testing.T) {
 		t.Fatal("blocked rename changed refs")
 	}
 }
+
+func TestRenameBranchRejectsCheckoutShorthandForDefaultDestination(t *testing.T) {
+	repo := defaultBranchTestRepo(t, "trunk")
+	runGitCmd(t, repo, "checkout", "trunk")
+	runGitCmd(t, repo, "checkout", "main")
+	runGitCmd(t, repo, "branch", "-D", "trunk")
+	runGitCmd(t, repo, "remote", "add", "origin", "https://github.com/factory/project.git")
+	settings := NewRepositorySettingsService()
+	if saved := settings.WriteRepoPersonalConfig(repo, RepoPersonalConfig{DefaultBranch: ProjectDefaultBranchPreference{AutomaticBranch: "trunk", AutomaticOrigin: "factory/project"}}); !saved.Success {
+		t.Fatal(saved.Error)
+	}
+	before := runGitOutput(t, repo, "show-ref")
+	got := NewGitService().RenameBranch(repo, "main", "@{-1}", true)
+	if got.Success {
+		t.Fatal("checkout shorthand bypassed default destination protection")
+	}
+	if before != runGitOutput(t, repo, "show-ref") {
+		t.Fatal("blocked rename changed refs")
+	}
+}
