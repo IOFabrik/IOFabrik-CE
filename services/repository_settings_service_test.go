@@ -585,7 +585,7 @@ func TestRepositorySettingsService_ApplyGitignoreTemplate_Rockwell(t *testing.T)
 			if !strings.HasPrefix(string(content), tc.existing) {
 				t.Fatal("existing rules were changed")
 			}
-			for _, pattern := range []string{"*.sem", "*.wrk", "*.BAK[0-9][0-9][0-9].ACD"} {
+			for _, pattern := range []string{"*.sem", "*.wrk", "*.BAK[0-9][0-9][0-9].ACD", "*.acd.*"} {
 				count := 0
 				for _, line := range strings.Split(string(content), "\n") {
 					if strings.TrimSpace(line) == pattern {
@@ -625,6 +625,9 @@ func TestRepositorySettingsService_ApplyGitignoreTemplate_Rockwell(t *testing.T)
 				{"Controller.BAK", true},
 				{"Controller.ACD.bak", true},
 				{"Controller.L5X.bak", true},
+				{"Controller.acd.cache", true},
+				{"Projects/Controller.acd.cache", true},
+				{"Controller.acd", false},
 				{"Controller.ACD", false},
 				{"Controller.L5X", false},
 				{"Controller.L5K", false},

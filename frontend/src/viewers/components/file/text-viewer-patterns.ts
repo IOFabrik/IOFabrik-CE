@@ -25,7 +25,7 @@ export const TEXT_VIEWER_EXTENSIONS = [
   // Other
   'sql', 'graphql', 'gql', 'vue', 'svelte', 'astro',
   // Industrial automation exports (text fallback/editing support)
-  'l5x', 'l5k',
+  'l5x', 'l5k', 'st',
   // Make/Build
   'makefile', 'cmake', 'gradle',
 ] as const;
