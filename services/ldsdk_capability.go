@@ -2,7 +2,8 @@ package services
 
 import "sync"
 
-// The application-license integration supplies this trusted native callback.
+// LDSDK is enabled by default. An application-license integration can override
+// that default with this trusted native callback.
 // There is deliberately no settings field, environment override or Wails setter.
 var ldsdkLicense struct {
 	sync.RWMutex
@@ -19,7 +20,7 @@ func licensedLDSDK() bool {
 	ldsdkLicense.RLock()
 	provider := ldsdkLicense.provider
 	ldsdkLicense.RUnlock()
-	return provider != nil && provider()
+	return provider == nil || provider()
 }
 
 type LDSDKFeatures struct {

@@ -18,7 +18,16 @@ func TestMain(m *testing.M) {
 	if handled, code := RunLDSDKCommand(os.Args[1:], os.Stdin, os.Stdout, os.Stderr); handled {
 		os.Exit(code)
 	}
-	os.Exit(m.Run())
+	state, err := os.MkdirTemp("", "iofabrik-ldsdk-test-*")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	// Default-enabled operations must not share the installed app's SDK locks.
+	previewStateDirectory = func() string { return state }
+	code := m.Run()
+	os.RemoveAll(state)
+	os.Exit(code)
 }
 
 func pairedSaveFixture(t *testing.T) (*GitService, *PreviewGenerationService, string) {
@@ -112,16 +121,32 @@ func TestPairedGatePreservesReferenceHookInput(t *testing.T) {
 	}
 }
 
-func TestLicenseGateAndCapturedPolicy(t *testing.T) {
+func TestLDSDKDefaultsEnablePreviewAndPairedSave(t *testing.T) {
+	preview, repo, source := previewTestService(t)
 	SetLDSDKLicenseProvider(nil)
+	if !(&SettingsService{}).GetFeatures().LDSDK.Enabled || !NewCommandRunner().ldsdkActive() {
+		t.Fatal("LDSDK features must be enabled without a license provider")
+	}
+	requirePreviewSuccess(t, generateTestPreview(t, preview, repo, source))
+	svc := NewGitService(preview)
+	if result := svc.CommitFiles(repo, "Save default LDSDK pair", []string{"Controller.ACD"}); !result.Success {
+		t.Fatal(result.Error)
+	}
+	if err := verifyACDRevision(svc.runner, repo, "HEAD"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestLicenseGateAndCapturedPolicy(t *testing.T) {
+	SetLDSDKLicenseProvider(func() bool { return false })
 	t.Cleanup(func() { SetLDSDKLicenseProvider(nil) })
 	svc := NewPreviewGenerationService()
 	svc.platformReady = func() error { t.Fatal("disabled SDK probe"); return nil }
 	if svc.GeneratePreview("missing", "Controller.ACD", newPreviewOperationID()).Success {
-		t.Fatal("enabled without license")
+		t.Fatal("enabled despite provider denial")
 	}
 	if (&SettingsService{}).GetFeatures().LDSDK.Enabled {
-		t.Fatal("default enabled")
+		t.Fatal("provider denial did not disable features")
 	}
 	disabled := NewCommandRunner().withLDSDKPolicy()
 	SetLDSDKLicenseProvider(func() bool { return true })
@@ -140,7 +165,7 @@ func TestPairedVerifierIndependentOfLicense(t *testing.T) {
 	if result := svc.CommitFiles(repo, "paired", []string{"Controller.ACD"}); !result.Success {
 		t.Fatal(result.Error)
 	}
-	SetLDSDKLicenseProvider(nil)
+	SetLDSDKLicenseProvider(func() bool { return false })
 	var out, errout bytes.Buffer
 	if handled, code := RunLDSDKCommand([]string{"--ldsdk-verify", "--repo", repo, "--commit", "HEAD"}, strings.NewReader(""), &out, &errout); !handled || code != 0 {
 		t.Fatal(errout.String())
@@ -236,7 +261,7 @@ func TestPairedSaveSourceChangeAndPolicyChange(t *testing.T) {
 	before := actionGit(t, repo, "rev-parse", "HEAD")
 	os.RemoveAll(filepath.Join(repo, "Controller.preview"))
 	preview.runHelper = previewFakeHelper(t, func(_ ldsdkprotocol.Request) {
-		SetLDSDKLicenseProvider(nil)
+		SetLDSDKLicenseProvider(func() bool { return false })
 		writeActionFile(t, repo, "Controller.ACD", []byte("later Studio save"))
 	})
 	result := svc.CommitFiles(repo, "racing source", []string{"Controller.ACD"})
@@ -305,7 +330,7 @@ func TestPairedGateUnbornBranchAndDisabledUserHooks(t *testing.T) {
 func TestPairedIncomingAndDisabledBehavior(t *testing.T) {
 	svc, _, repo := pairedSaveFixture(t)
 	before := actionGit(t, repo, "rev-parse", "HEAD")
-	SetLDSDKLicenseProvider(nil)
+	SetLDSDKLicenseProvider(func() bool { return false })
 	runGitCmd(t, repo, "checkout", "-b", "external")
 	runGitCmd(t, repo, "add", "Controller.ACD")
 	runGitCmd(t, repo, "commit", "-m", "invalid external snapshot")
@@ -320,7 +345,7 @@ func TestPairedIncomingAndDisabledBehavior(t *testing.T) {
 		}
 	}
 	// Fetch/history and ordinary Git remain accessible with the gate disabled.
-	SetLDSDKLicenseProvider(nil)
+	SetLDSDKLicenseProvider(func() bool { return false })
 	if result := svc.runner.RunGit(repo, "checkout", "external"); !result.Success {
 		t.Fatal(result.Stderr)
 	}
@@ -392,7 +417,7 @@ func TestPairedSaveRejectsUnselectedHookEdits(t *testing.T) {
 
 func TestPairedGateRejectsInvalidPush(t *testing.T) {
 	svc, _, repo := pairedSaveFixture(t)
-	SetLDSDKLicenseProvider(nil)
+	SetLDSDKLicenseProvider(func() bool { return false })
 	runGitCmd(t, repo, "add", "Controller.ACD")
 	runGitCmd(t, repo, "commit", "-m", "invalid")
 	remote := t.TempDir()
@@ -422,7 +447,7 @@ func TestPairedGateSurvivesLicenseLossDuringGeneration(t *testing.T) {
 	if err := os.RemoveAll(filepath.Join(repo, "Controller.preview")); err != nil {
 		t.Fatal(err)
 	}
-	preview.runHelper = previewFakeHelper(t, func(_ ldsdkprotocol.Request) { SetLDSDKLicenseProvider(nil) })
+	preview.runHelper = previewFakeHelper(t, func(_ ldsdkprotocol.Request) { SetLDSDKLicenseProvider(func() bool { return false }) })
 	hooks, _ := gitAdminPath(svc.runner, repo, "hooks")
 	if err := os.WriteFile(filepath.Join(hooks, "pre-commit"), []byte("#!/bin/sh\nprintf later > Controller.ACD\ngit add -- Controller.ACD\n"), 0700); err != nil {
 		t.Fatal(err)
@@ -507,7 +532,7 @@ func TestPairedProgressUpdateAndSync(t *testing.T) {
 	for _, sync := range []bool{false, true} {
 		for _, invalid := range []bool{false, true} {
 			t.Run(fmt.Sprintf("sync=%v/invalid=%v", sync, invalid), func(t *testing.T) {
-				SetLDSDKLicenseProvider(nil)
+				SetLDSDKLicenseProvider(func() bool { return false })
 				t.Cleanup(func() { SetLDSDKLicenseProvider(nil) })
 				repo := newFeatureBranchRepo(t)
 				remote := t.TempDir()
@@ -550,7 +575,7 @@ func TestPairedProgressUpdateAndSync(t *testing.T) {
 }
 
 func TestPairedFinishCapturesLicenseBeforeCheckingSession(t *testing.T) {
-	SetLDSDKLicenseProvider(nil)
+	SetLDSDKLicenseProvider(func() bool { return false })
 	t.Cleanup(func() { SetLDSDKLicenseProvider(nil) })
 	service := newTestIntegrationService(t)
 	repo := newFeatureBranchRepo(t)
