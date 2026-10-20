@@ -38,6 +38,16 @@ return <AllSyncedScreen />;
   - Right-click context menu (open, preview, generate preview, copy path, reveal in Finder/Explorer)
   - File status indicators (green=added, yellow=modified, red=deleted)
 
+**Show hidden files** controls both grid and list layouts through
+`FileSystemService.ListDirectoryWithOptions`. The backend hides dot-prefixed
+files and folders, plus entries with the Windows Hidden attribute. The browser
+uses the returned listing without a separate visibility rule.
+
+Navigation, toggle changes, and **Reload** read current visibility metadata.
+After changing only the Hidden attribute outside IOFabrik on Windows, click
+**Reload**. The current watcher does not request attribute-change notifications.
+Browser visibility does not filter Git status, Save, history, or conflicts.
+
 **Generate preview** appears for every file in both layouts. Each menu opening checks the file's basename: a nonempty name followed by exactly one dot and `ACD`, without regard to letter case. For example, `Controller.AcD` is eligible; `Controller.BAK042.ACD`, `Controller.acd.something`, and `.ACD` are disabled. Dots in parent directories and Git tracking or ignore status do not change this result.
 
 This is a Phase 1 placeholder. Selecting an eligible file's action only shows “Preview generation is not available yet.” It does not start an SDK process, create files, or open a viewer. Working generation and installed Windows release verification are separate work.

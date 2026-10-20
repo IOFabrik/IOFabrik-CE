@@ -46,7 +46,7 @@ func (f *FileSystemService) ListDirectory(path string) DirectoryContents {
 }
 
 // ListDirectoryWithOptions lists the contents of a directory with options
-// includeHidden: if true, includes hidden files (starting with .)
+// includeHidden: if true, includes dot-prefixed entries and Windows Hidden entries.
 func (f *FileSystemService) ListDirectoryWithOptions(path string, includeHidden bool) DirectoryContents {
 	result := DirectoryContents{
 		Path:          path,
@@ -83,7 +83,8 @@ func (f *FileSystemService) ListDirectoryWithOptions(path string, includeHidden 
 	var files []FileEntry
 
 	for _, entry := range entries {
-		isHidden := strings.HasPrefix(entry.Name(), ".")
+		fileInfo, _ := entry.Info()
+		isHidden := isHiddenEntry(entry.Name(), fileInfo)
 
 		// Skip hidden files unless includeHidden is true
 		if isHidden && !includeHidden {
@@ -99,7 +100,7 @@ func (f *FileSystemService) ListDirectoryWithOptions(path string, includeHidden 
 		}
 
 		// Get file info for size and mod time
-		if fileInfo, err := entry.Info(); err == nil {
+		if fileInfo != nil {
 			fe.ModTime = fileInfo.ModTime().UnixMilli()
 			if !entry.IsDir() {
 				fe.Size = fileInfo.Size()
@@ -130,6 +131,10 @@ func (f *FileSystemService) ListDirectoryWithOptions(path string, includeHidden 
 	result.Entries = append(dirs, files...)
 
 	return result
+}
+
+func isHiddenEntry(name string, info os.FileInfo) bool {
+	return strings.HasPrefix(name, ".") || hasHiddenAttribute(info)
 }
 
 // OpenFileResult contains the result of opening a file

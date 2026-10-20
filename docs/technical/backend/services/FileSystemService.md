@@ -22,6 +22,7 @@ No `CommandRunner` needed — uses Go standard library directly.
 | Method | Purpose |
 |--------|---------|
 | `ListDirectory(path)` | List directory contents with file metadata |
+| `ListDirectoryWithOptions(path, includeHidden)` | List directory contents with optional hidden entries |
 | `ListDirectoryRecursive(path, maxDepth)` | Recursive listing with depth limit |
 | `GetDirectorySize(path)` | Calculate total directory size |
 | `CreateDirectory(path)` | Create directory (with parents) |
@@ -53,24 +54,41 @@ No `CommandRunner` needed — uses Go standard library directly.
 ## Key Types
 
 ```go
-type DirectoryEntry struct {
-    Name       string `json:"name"`
-    Path       string `json:"path"`
-    IsDir      bool   `json:"isDir"`
-    Size       int64  `json:"size"`
-    ModifiedAt string `json:"modifiedAt"`
-    Extension  string `json:"extension"`
+type FileEntry struct {
+    Name        string `json:"name"`
+    Path        string `json:"path"`
+    IsDirectory bool   `json:"isDirectory"`
+    Size        int64  `json:"size"`
+    Extension   string `json:"extension"`
+    ModTime     int64  `json:"modTime"` // Unix milliseconds
+    IsHidden    bool   `json:"isHidden"`
 }
 
-type FileInfo struct {
-    Name       string `json:"name"`
-    Path       string `json:"path"`
-    Size       int64  `json:"size"`
-    IsDir      bool   `json:"isDir"`
-    ModifiedAt string `json:"modifiedAt"`
-    Permissions string `json:"permissions"`
+type DirectoryContents struct {
+    Path          string      `json:"path"`
+    Entries       []FileEntry `json:"entries"`
+    Error         string      `json:"error,omitempty"`
+    IncludeHidden bool        `json:"includeHidden"`
 }
 ```
+
+## Hidden entries
+
+An entry is hidden when its name starts with `.` or, on Windows, its metadata
+contains `FILE_ATTRIBUTE_HIDDEN`. Other Windows attributes alone do not hide it.
+The same classification controls filtering and `FileEntry.IsHidden` for files
+and directories. `ListDirectory` excludes hidden entries. Setting
+`includeHidden` to `true` includes them.
+
+The listing reads each entry's metadata once for visibility, size, and modification
+time. If metadata is unavailable, visibility falls back to the name rule and
+size and modification time remain zero. Listing does not change file attributes.
+
+Each listing reads current metadata. The Explorer reloads on navigation, toggle
+changes, and **Reload**. An attribute-only change on Windows does not trigger
+automatic refresh because the current watcher does not request attribute
+notifications. This filter applies to the file browser only. Git status, Save,
+history, conflict handling, and watcher coverage keep their existing behavior.
 
 ## Usage Notes
 
