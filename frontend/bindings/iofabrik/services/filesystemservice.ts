@@ -41,7 +41,7 @@ export function ListDirectory(path: string): $CancellablePromise<$models.Directo
 
 /**
  * ListDirectoryWithOptions lists the contents of a directory with options
- * includeHidden: if true, includes hidden files (starting with .)
+ * includeHidden: if true, includes dot-prefixed entries and Windows Hidden entries.
  */
 export function ListDirectoryWithOptions(path: string, includeHidden: boolean): $CancellablePromise<$models.DirectoryContents> {
     return $Call.ByID(987064382, path, includeHidden).then(($result: any) => {

@@ -79,27 +79,69 @@ func TestListDirectory_ValidDirectory(t *testing.T) {
 	}
 }
 
-func TestListDirectory_HiddenFilesExcluded(t *testing.T) {
-	tmpDir, err := os.MkdirTemp("", "test-hidden-*")
-	if err != nil {
-		t.Fatalf("Failed to create temp dir: %v", err)
+func TestListDirectory_HiddenEntries(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"visible.txt", ".hidden"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("content"), 0644); err != nil {
+			t.Fatal(err)
+		}
 	}
-	defer os.RemoveAll(tmpDir)
-
-	os.WriteFile(filepath.Join(tmpDir, ".hidden"), []byte("hidden"), 0644)
-	os.WriteFile(filepath.Join(tmpDir, "visible.txt"), []byte("visible"), 0644)
+	for _, name := range []string{"folder", ".hidden-folder"} {
+		if err := os.Mkdir(filepath.Join(dir, name), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	svc := NewFileSystemService()
-	result := svc.ListDirectory(tmpDir)
+	for _, tc := range []struct {
+		name          string
+		list          func(string) DirectoryContents
+		includeHidden bool
+	}{
+		{"default", svc.ListDirectory, false},
+		{"exclude", func(path string) DirectoryContents { return svc.ListDirectoryWithOptions(path, false) }, false},
+		{"include", func(path string) DirectoryContents { return svc.ListDirectoryWithOptions(path, true) }, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			result := tc.list(dir)
+			if result.Error != "" {
+				t.Fatal(result.Error)
+			}
+			want := map[string]bool{"visible.txt": false, "folder": false}
+			if tc.includeHidden {
+				want[".hidden"] = true
+				want[".hidden-folder"] = true
+			}
+			if len(result.Entries) != len(want) || result.IncludeHidden != tc.includeHidden {
+				t.Fatalf("unexpected listing: %+v", result)
+			}
+			for _, entry := range result.Entries {
+				hidden, exists := want[entry.Name]
+				if !exists || entry.IsHidden != hidden {
+					t.Errorf("unexpected entry: %+v", entry)
+				}
+			}
+		})
+	}
+}
 
-	if result.Error != "" {
-		t.Errorf("Unexpected error: %s", result.Error)
-	}
-	if len(result.Entries) != 1 {
-		t.Errorf("Expected 1 entry (hidden excluded), got %d", len(result.Entries))
-	}
-	if len(result.Entries) > 0 && result.Entries[0].Name == ".hidden" {
-		t.Error("Hidden files should be excluded")
+type fileInfoWithoutAttributes struct{ os.FileInfo }
+
+func (fileInfoWithoutAttributes) Sys() any { return nil }
+
+func TestIsHiddenEntry_WithoutMetadata(t *testing.T) {
+	for _, info := range []os.FileInfo{nil, fileInfoWithoutAttributes{}} {
+		for _, tc := range []struct {
+			name   string
+			hidden bool
+		}{
+			{".hidden", true},
+			{"visible.txt", false},
+		} {
+			if got := isHiddenEntry(tc.name, info); got != tc.hidden {
+				t.Errorf("isHiddenEntry(%q, %T) = %v, want %v", tc.name, info, got, tc.hidden)
+			}
+		}
 	}
 }
 
