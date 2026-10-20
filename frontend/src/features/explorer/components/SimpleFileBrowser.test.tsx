@@ -119,7 +119,7 @@ async function closeFileMenu() {
   await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument());
 }
 
-describe.each<Layout>(['grid', 'list'])('Generate preview in the %s layout', { timeout: 15_000 }, (layout) => {
+describe.each<Layout>(['grid', 'list'])('File browser in the %s layout', { timeout: 15_000 }, (layout) => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
@@ -138,6 +138,39 @@ describe.each<Layout>(['grid', 'list'])('Generate preview in the %s layout', { t
   afterEach(() => {
     cleanup();
     vi.unstubAllGlobals();
+  });
+
+  it('uses backend visibility when toggling hidden files, navigating, and reloading', async () => {
+    const directory = '/projects/Line.1';
+    const hiddenFile = new FileEntry({ ...fileEntry('Hidden.txt'), isHidden: true });
+    const hiddenFolder = new FileEntry({ ...fileEntry('Hidden folder', directory, true), isHidden: true });
+    const child = fileEntry('Child.txt', hiddenFolder.path);
+    mocks.listDirectory.mockImplementation(async (path: string, includeHidden: boolean) => ({
+      entries: (path === directory ? [fileEntry('Visible.txt'), hiddenFile, hiddenFolder] : [child])
+        .filter((entry) => includeHidden || !entry.isHidden),
+    }));
+    render(<SimpleFileBrowser repoPath={directory} />);
+    await screen.findByText('Visible.txt');
+    if (layout === 'grid') fireEvent.click(screen.getByRole('button', { name: 'Grid view' }));
+    expect(mocks.listDirectory).toHaveBeenLastCalledWith(directory, false);
+    expect(screen.queryByText(hiddenFile.name)).not.toBeInTheDocument();
+    expect(screen.queryByText(hiddenFolder.name)).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show hidden files' }));
+    await screen.findByText(hiddenFile.name);
+    expect(mocks.listDirectory).toHaveBeenLastCalledWith(directory, true);
+    fireEvent.doubleClick(await screen.findByText(hiddenFolder.name));
+    await screen.findByText(child.name);
+    expect(mocks.listDirectory).toHaveBeenLastCalledWith(hiddenFolder.path, true);
+
+    child.isHidden = true;
+    fireEvent.click(screen.getByRole('button', { name: 'Hide hidden files' }));
+    await waitFor(() => expect(screen.queryByText(child.name)).not.toBeInTheDocument());
+    expect(mocks.listDirectory).toHaveBeenLastCalledWith(hiddenFolder.path, false);
+    child.isHidden = false;
+    fireEvent.click(screen.getByRole('button', { name: 'Reload' }));
+    await screen.findByText(child.name);
+    expect(mocks.listDirectory).toHaveBeenLastCalledWith(hiddenFolder.path, false);
   });
 
   it('hides LDSDK actions without an entitled license while retaining file actions', async () => {
