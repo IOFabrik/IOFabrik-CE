@@ -255,6 +255,7 @@ function LegacyExplorerMergeModal({ open, onOpenChange }: ExplorerMergeModalProp
     effectiveSource,
     branchToCleanUp,
     canDeleteMergedBranch,
+    cleanupMessage,
     hasActiveMerge: hasActiveMergeFromController,
     defaultMergeMessage: defaultMergeMessageFromController,
     mergeOutcomeState,
@@ -1210,6 +1211,7 @@ function LegacyExplorerMergeModal({ open, onOpenChange }: ExplorerMergeModalProp
 
             {displayedOutcomeState === 'success' && (
               <div className="max-w-3xl mx-auto space-y-4">
+                {cleanupMessage && <p className="text-sm text-theme-secondary">{cleanupMessage}</p>}
                 {canDeleteMergedBranch && (
                   <Card>
                     <CardContent className="p-6 flex items-start justify-between gap-4 flex-col md:flex-row md:items-center">

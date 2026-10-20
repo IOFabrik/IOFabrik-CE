@@ -256,6 +256,10 @@ func TestDeleteBranch_RestrictedRefspec_RemovesRemote(t *testing.T) {
 	runGitCmd(t, repoPath, "checkout", "main")
 
 	svc := NewGitService()
+	if selected := NewRepositorySettingsService().SetProjectDefaultBranch(repoPath, "main", testProjectDefaultOrigin(repoPath)); !selected.Success {
+		t.Fatal(selected.Error)
+	}
+
 	if res := svc.DeleteBranch(repoPath, featureBranch, true); !res.Success {
 		t.Fatalf("expected DeleteBranch to succeed, got: %s", res.Error)
 	}
@@ -1379,6 +1383,10 @@ func TestRenameBranch_Success_LocalAndRemote(t *testing.T) {
 	runGitCmd(t, repoPath, "checkout", "-b", "feature/alpha")
 	runGitCmd(t, repoPath, "push", "-u", "origin", "feature/alpha")
 
+	if selected := NewRepositorySettingsService().SetProjectDefaultBranch(repoPath, baseBranch, testProjectDefaultOrigin(repoPath)); !selected.Success {
+		t.Fatal(selected.Error)
+	}
+
 	result := svc.RenameBranch(repoPath, "feature/alpha", "feature/beta", true)
 	if !result.Success {
 		t.Fatalf("Expected rename success, got error: %s", result.Error)
@@ -1416,11 +1424,9 @@ func TestRenameBranch_ProtectedBranchBlocked(t *testing.T) {
 	}
 	svc.CommitAll(repoPath, "Initial commit")
 
-	// Determine default branch
-	branches := svc.Branches(repoPath)
-	protected := branches.Current
-	if protected != "main" && protected != "master" {
-		protected = "master"
+	protected := svc.Branches(repoPath).Current
+	if selected := NewRepositorySettingsService().SetProjectDefaultBranch(repoPath, protected, testProjectDefaultOrigin(repoPath)); !selected.Success {
+		t.Fatal(selected.Error)
 	}
 
 	result := svc.RenameBranch(repoPath, protected, "renamed-default", true)
@@ -1471,6 +1477,10 @@ func TestDeleteBranch_Success_LocalAndRemote(t *testing.T) {
 	runGitCmd(t, repoPath, "push", "-u", "origin", "feature/delete-me")
 	runGitCmd(t, repoPath, "checkout", baseBranch)
 
+	if selected := NewRepositorySettingsService().SetProjectDefaultBranch(repoPath, baseBranch, testProjectDefaultOrigin(repoPath)); !selected.Success {
+		t.Fatal(selected.Error)
+	}
+
 	result := svc.DeleteBranch(repoPath, "feature/delete-me", true)
 	if !result.Success {
 		t.Fatalf("Expected delete success, got error: %s", result.Error)
@@ -1487,32 +1497,15 @@ func TestDeleteBranch_Success_LocalAndRemote(t *testing.T) {
 }
 
 func TestDeleteBranch_BlocksCurrentAndProtected(t *testing.T) {
-	repoPath := createSaveTestRepo(t)
-	defer cleanupTestRepo(t, repoPath)
-
+	repo := defaultBranchTestRepo(t, "work", "trunk")
+	runGitCmd(t, repo, "checkout", "work")
+	if selected := NewRepositorySettingsService().SetProjectDefaultBranch(repo, "trunk", ""); !selected.Success {
+		t.Fatal(selected.Error)
+	}
 	svc := NewGitService()
-
-	// Create initial commit
-	testFile := filepath.Join(repoPath, "test.txt")
-	if err := os.WriteFile(testFile, []byte("content"), 0644); err != nil {
-		t.Fatalf("Failed to create test file: %v", err)
-	}
-	svc.CommitAll(repoPath, "Initial commit")
-
-	branches := svc.Branches(repoPath)
-	current := branches.Current
-
-	// current branch must be blocked
-	currentResult := svc.DeleteBranch(repoPath, current, true)
-	if currentResult.Success {
-		t.Fatal("Expected deleting current branch to fail")
-	}
-
-	// protected names blocked
-	for _, protected := range []string{"main", "master"} {
-		result := svc.DeleteBranch(repoPath, protected, true)
-		if result.Success {
-			t.Fatalf("Expected deleting protected branch '%s' to fail", protected)
+	for _, branch := range []string{"work", "trunk"} {
+		if result := svc.DeleteBranch(repo, branch, true); result.Success {
+			t.Fatalf("deleted restricted branch %s", branch)
 		}
 	}
 }

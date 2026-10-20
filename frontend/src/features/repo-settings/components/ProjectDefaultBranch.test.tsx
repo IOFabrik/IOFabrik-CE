@@ -125,7 +125,7 @@ describe('Project default branch Settings and chooser', () => {
     await screen.findByText('Unknown', { selector: 'strong' });
     expect(bindings.ClearProjectDefaultFallback).toHaveBeenCalledWith('/project-a', 'github:factory/project');
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    expect(screen.getByText(/Update and branch rename/)).toBeInTheDocument();
+    expect(screen.getByText(/Branch rename/)).toBeInTheDocument();
   });
 
   it('shows an unfetched GitHub identity and an inactive unavailable fallback', async () => {

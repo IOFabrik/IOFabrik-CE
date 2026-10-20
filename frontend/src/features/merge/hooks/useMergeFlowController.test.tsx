@@ -14,6 +14,7 @@ import { useMergeFlowController } from './useMergeFlowController';
 function createRepoValue(overrides: Record<string, unknown> = {}) {
   return {
     repoPath: null,
+    projectDefaultBranch: { identity: 'unknown', effectiveBranch: '' },
     repoInfo: { branch: 'feature/tank-logic' },
     branches: null,
     conflictedFiles: [],
@@ -93,6 +94,31 @@ describe('useMergeFlowController', () => {
     const { result } = renderHook(() => useMergeFlowController());
     await act(async () => { await result.current.handleStartMerge(); });
     expect(repo.startMerge).toHaveBeenCalledWith('release/2026', 'work', expect.any(Object));
+  });
+
+  it.each(['main', 'current'])('uses refreshed checkout identity for cleanup of %s while preserving the reviewed merge', async (sourceBranch) => {
+    let repo = createRepoValue({
+      repoPath: '/project', repoInfo: { branch: 'destination' },
+      projectDefaultBranch: { identity: 'known', effectiveBranch: 'trunk' },
+      // The branch list may still describe the checkout before an automatic merge.
+      branches: { local: [{ name: sourceBranch, isCurrent: true }, { name: 'destination', isCurrent: false }] },
+      conflictCheckResult: { success: true, targetBranch: 'destination', sourceBranch, autoCompleted: true },
+    });
+    useRepoMock.mockImplementation(() => repo);
+    const { result, rerender } = renderHook(() => useMergeFlowController());
+    expect(result.current.canDeleteMergedBranch).toBe(true);
+    for (const effectiveBranch of [sourceBranch, '']) {
+      repo = { ...repo, projectDefaultBranch: { identity: effectiveBranch ? 'known' : 'unknown', effectiveBranch } };
+      rerender();
+      expect(result.current.canDeleteMergedBranch).toBe(false);
+      await act(async () => { expect(await result.current.handleDeleteMergedBranch()).toBe(false); });
+      expect(repo.deleteBranch).not.toHaveBeenCalled();
+      expect(result.current.effectiveTarget).toBe('destination');
+      expect(result.current.mergeOutcomeState).toBe('success');
+    }
+    repo = { ...repo, projectDefaultBranch: { identity: 'known', effectiveBranch: 'trunk' }, repoInfo: { branch: sourceBranch } };
+    rerender();
+    expect(result.current.canDeleteMergedBranch).toBe(false);
   });
 
   it('skips repository setup work when disabled', () => {
