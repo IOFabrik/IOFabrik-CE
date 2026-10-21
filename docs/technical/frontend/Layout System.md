@@ -46,6 +46,11 @@ Vertical icon navigation on the left edge. Each icon maps to a [view](Layout%20S
 
 Clicking an icon sets `activeView` in [LayoutContext](Context%20Providers.md#layoutcontext).
 
+The Resources action opens the Resources modal. Its **User onboarding** entry
+opens the existing onboarding flow with its normal reopen behavior. First-run
+onboarding still opens automatically; the activity bar has no separate onboarding
+action.
+
 ### Sidebar (`widgets/layout/Sidebar.tsx`)
 
 Renders the view component for the current `activeView`:
@@ -129,6 +134,7 @@ WelcomePage
 | LFSAutoTrackModal | `features/explorer/components/LFSAutoTrackModal.tsx` | Pre-commit LFS detection |
 | PublishToCloudModal | `features/welcome/components/PublishToCloudModal.tsx` | Publish to GitHub |
 | GitHubDeviceFlowModal | `features/auth/components/GitHubDeviceFlowModal.tsx` | GitHub device auth |
+| ResourcesModal | `widgets/layout/ResourcesModal.tsx` | Resources action in the activity bar |
 
 ## Adding a New View
 

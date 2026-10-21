@@ -40,16 +40,15 @@ Additional rules:
 src/
 ├── app/                          # Application bootstrap
 │   ├── App.tsx                   # Root component (auth gate, providers)
-│   ├── main.tsx                  # Entry point (PostHog, React root)
+│   ├── main.tsx                  # Entry point (React root)
 │   ├── bootstrap/                # Startup-specific setup logic
-│   └── providers/                # Provider wrappers (Auth, Repo, Analytics)
+│   └── providers/                # Provider wrappers (Auth, Repo)
 │
 ├── context/                      # Context facade barrel
 │   ├── index.ts                  # Re-exports from domain/ + LayoutContext
 │   └── LayoutContext.tsx          # UI state (365 lines — sidebar, theme, tabs)
 │
 ├── domain/                       # Business domain logic
-│   ├── analytics/                # PostHog analytics helpers
 │   ├── auth/
 │   │   ├── context/              # AuthContext (Supabase session)
 │   │   └── services/             # Auth service helpers
@@ -78,7 +77,7 @@ src/
 │
 ├── shared/                       # Cross-cutting reusable code
 │   ├── constants/                # VIEWS, ICON_SIZES, FILE_STATUS, file-types
-│   ├── hooks/                    # useWindowSize, useLoginTheme, useAnalytics
+│   ├── hooks/                    # useWindowSize, useLoginTheme
 │   ├── icons/                    # Custom icon components (GitLabIcon)
 │   ├── runtime/                  # Wails wrappers (events.ts, browser.ts)
 │   ├── test/                     # Shared test utilities

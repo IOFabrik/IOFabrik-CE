@@ -1,17 +1,12 @@
 /**
- * GeneralSettings - App preferences including theme selection and analytics consent.
+ * GeneralSettings - App preferences including theme selection and developer tools.
  */
 import { memo, useCallback, useEffect, useState, type CSSProperties, type JSX } from 'react';
-import { BarChart3, Code2, FolderTree, Info, LogOut, Palette, RefreshCw } from 'lucide-react';
+import { Code2, FolderTree, Info, LogOut, Palette, RefreshCw } from 'lucide-react';
 import { toast } from 'sonner';
 import { useLayout, useAuth, type Theme } from '../../../context';
 import { ICON_SIZES, VIEWS } from '../../../shared/constants';
 import { isWindowsDesktop } from '../../../shared/runtime/window';
-import { 
-  getAnalyticsConsent, 
-  setAnalyticsConsent, 
-  type AnalyticsConsent 
-} from '../../../domain/analytics/analytics';
 import {
   Button,
   AlertDialog,
@@ -62,36 +57,7 @@ const THEME_OPTIONS: ThemeOption[] = [
   { id: 'system', label: 'System' },
 ];
 
-interface AnalyticsOption {
-  id: AnalyticsConsent;
-  label: string;
-  description: string;
-}
-
-const ANALYTICS_OPTIONS: AnalyticsOption[] = [
-  { 
-    id: 'minimal', 
-    label: 'Minimal', 
-    description: 'Only track errors to help fix bugs' 
-  },
-  { 
-    id: 'standard', 
-    label: 'Standard', 
-    description: 'Track usage patterns to improve features' 
-  },
-  { 
-    id: 'full', 
-    label: 'Full', 
-    description: 'Includes session replay for UX research' 
-  },
-];
-
 const THEME_SELECT_OPTIONS = THEME_OPTIONS.map(({ id, label }) => ({
-  value: id,
-  label,
-}));
-
-const ANALYTICS_SELECT_OPTIONS = ANALYTICS_OPTIONS.map(({ id, label }) => ({
   value: id,
   label,
 }));
@@ -105,7 +71,6 @@ function GeneralSettings(): JSX.Element {
     setActiveView,
   } = useLayout();
   const { isAuthenticated, userEmail, logout } = useAuth();
-  const [analyticsConsent, setAnalyticsConsentState] = useState<AnalyticsConsent>(getAnalyticsConsent);
   const [isSigningOut, setIsSigningOut] = useState(false);
   const [dataLocations, setDataLocations] = useState<DataLocations | null>(null);
   const [appSettings, setAppSettings] = useState<AppSettings | null>(null);
@@ -119,12 +84,6 @@ function GeneralSettings(): JSX.Element {
   const handleThemeChange = useCallback((value: string) => {
     setTheme(value as Theme);
   }, [setTheme]);
-
-  const handleAnalyticsChange = useCallback((value: string) => {
-    const level = value as AnalyticsConsent;
-    setAnalyticsConsent(level);
-    setAnalyticsConsentState(level);
-  }, []);
 
   useEffect(() => {
     GetCurrentVersion()
@@ -275,35 +234,6 @@ function GeneralSettings(): JSX.Element {
             />
           </div>
 
-          <div className="border-t border-theme-default" />
-
-          <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_240px] lg:items-start">
-            <div>
-              <div className="flex items-center gap-2 mb-2">
-                <BarChart3 style={iconStyle} className="text-theme-secondary" />
-                <label className="block text-theme-primary text-sm font-medium">
-                  Analytics
-                </label>
-              </div>
-              <p className="text-theme-muted text-sm">
-                Choose what anonymous app data can be shared.
-              </p>
-              <p className="text-theme-muted text-xs mt-2">
-                No personal information or file contents are ever collected.
-              </p>
-            </div>
-            <div className="space-y-2">
-              <Select
-                value={analyticsConsent}
-                onValueChange={handleAnalyticsChange}
-                options={ANALYTICS_SELECT_OPTIONS}
-                placeholder="Select analytics"
-              />
-              <p className="text-theme-muted text-xs">
-                {ANALYTICS_OPTIONS.find(({ id }) => id === analyticsConsent)?.description}
-              </p>
-            </div>
-          </div>
         </div>
 
         {/* Account */}

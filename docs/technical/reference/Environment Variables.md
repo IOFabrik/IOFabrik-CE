@@ -8,8 +8,6 @@ Set in `.env` or CI environment:
 
 | Variable | Purpose | Required |
 |----------|---------|----------|
-| `VITE_PUBLIC_POSTHOG_KEY` | PostHog analytics API key | Optional |
-| `VITE_PUBLIC_POSTHOG_HOST` | PostHog API host URL | Optional |
 | `VITE_SUPABASE_URL` | Supabase project URL | For account sign-in |
 | `VITE_SUPABASE_PUBLISHABLE_DEFAULT_KEY` | Supabase publishable key | For account sign-in |
 

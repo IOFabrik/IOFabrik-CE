@@ -31,7 +31,6 @@ const {
   WatchDirectory,
   StopWatching,
   CheckoutBranch,
-  analyticsMocks,
   toastMocks,
 } = vi.hoisted(() => ({
   DetectRepo: vi.fn(),
@@ -62,30 +61,6 @@ const {
   WatchDirectory: vi.fn(),
   StopWatching: vi.fn(),
   CheckoutBranch: vi.fn(),
-  analyticsMocks: {
-    trackRepoOpened: vi.fn(),
-    trackRepoClosed: vi.fn(),
-    trackRepoInitialized: vi.fn(),
-    trackCommitCreated: vi.fn(),
-    trackCommitBranchAndSave: vi.fn(),
-    trackCommitUndone: vi.fn(),
-    trackChangesDiscarded: vi.fn(),
-    trackSyncStarted: vi.fn(),
-    trackSyncCompleted: vi.fn(),
-    trackSyncFailed: vi.fn(),
-    trackBranchSwitched: vi.fn(),
-    trackBranchCreated: vi.fn(),
-    trackConflictDetected: vi.fn(),
-    trackConflictResolved: vi.fn(),
-    trackMergeCompleted: vi.fn(),
-    trackMergeAborted: vi.fn(),
-    trackErrorShown: vi.fn(),
-    trackProjectSetupStarted: vi.fn(),
-    trackProjectSetupCompleted: vi.fn(),
-    trackProjectPublishAttempted: vi.fn(),
-    trackProjectPublishFailed: vi.fn(),
-    trackProjectPublishCompleted: vi.fn(),
-  },
   toastMocks: {
     success: vi.fn(),
     error: vi.fn(),
@@ -199,8 +174,6 @@ vi.mock('../../auth/context/AuthContext', () => ({
     userEmail: 'test@iofabrik.com',
   }),
 }));
-
-vi.mock('../../analytics/analytics', () => analyticsMocks);
 
 vi.mock('../../../../bindings/iofabrik/services/filewatcherservice', () => ({
   WatchDirectory,

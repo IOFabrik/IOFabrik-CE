@@ -198,31 +198,6 @@ vi.mock('../../auth/context/AuthContext', () => ({
   }),
 }));
 
-vi.mock('../../analytics/analytics', () => ({
-  trackRepoOpened: vi.fn(),
-  trackRepoClosed: vi.fn(),
-  trackRepoInitialized: vi.fn(),
-  trackCommitCreated: vi.fn(),
-  trackCommitBranchAndSave: vi.fn(),
-  trackCommitUndone: vi.fn(),
-  trackChangesDiscarded: vi.fn(),
-  trackSyncStarted: vi.fn(),
-  trackSyncCompleted: vi.fn(),
-  trackSyncFailed: vi.fn(),
-  trackBranchSwitched: vi.fn(),
-  trackBranchCreated: vi.fn(),
-  trackConflictDetected: vi.fn(),
-  trackConflictResolved: vi.fn(),
-  trackMergeCompleted: vi.fn(),
-  trackMergeAborted: vi.fn(),
-  trackErrorShown: vi.fn(),
-  trackProjectSetupStarted: vi.fn(),
-  trackProjectSetupCompleted: vi.fn(),
-  trackProjectPublishAttempted: vi.fn(),
-  trackProjectPublishFailed: vi.fn(),
-  trackProjectPublishCompleted: vi.fn(),
-}));
-
 vi.mock('../../../../bindings/iofabrik/services/filewatcherservice', () => ({
   WatchDirectory,
   StopWatching,
@@ -253,7 +228,6 @@ import IntegrationsSettings from '../../../features/settings/components/Integrat
 import GitHubStatusBanner from '../../../widgets/layout/GitHubStatusBanner';
 import { GetProjectDefaultBranch, RefreshProjectDefaultBranch, SetProjectDefaultBranch } from '../../../../bindings/iofabrik/services/repositorysettingsservice';
 import { StashAndSwitchBranch } from '../services/repo-commands';
-import { trackCommitBranchAndSave, trackCommitCreated } from '../../analytics/analytics';
 import { ProjectDefaultBranchIdentity, ProjectDefaultBranchResult } from '../../../../bindings/iofabrik/services/models';
 
 const defaultResult = (branch = 'main') => new ProjectDefaultBranchResult({
@@ -433,7 +407,7 @@ describe('RepoContext identity and GitHub authentication', () => {
     expect(onStepChange.mock.calls).toEqual([[0]]);
   });
 
-  it.each(['save', 'branch-save'])('allows unknown-default %s without a Settings chooser and reports unknown analytics', async (action) => {
+  it.each(['save', 'branch-save'])('allows unknown-default %s without a Settings chooser', async (action) => {
     GetUserProfile.mockResolvedValue({ name: 'Engineer', email: 'engineer@example.com' });
     vi.mocked(GetProjectDefaultBranch).mockResolvedValue(defaultResult(''));
     let api!: ReturnType<typeof useRepo>;
@@ -443,8 +417,6 @@ describe('RepoContext identity and GitHub authentication', () => {
     expect(api.projectDefaultBranchPrompt).toBeNull();
     expect(CommitAll).toHaveBeenCalledExactlyOnceWith('/tmp/repo', 'Pending message');
     expect(SetProjectDefaultBranch).not.toHaveBeenCalled();
-    if (action === 'save') expect(trackCommitCreated).toHaveBeenCalledWith(expect.objectContaining({ isProtectedBranch: null }));
-    else expect(trackCommitBranchAndSave).toHaveBeenCalledWith(expect.objectContaining({ wasOnProtectedBranch: null }));
   });
 
   it('allows one Save while rejecting overlapping requests without waiting for Settings', async () => {
@@ -464,15 +436,15 @@ describe('RepoContext identity and GitHub authentication', () => {
     expect(api.projectDefaultBranchPrompt).toBeNull();
   });
 
-  it('cancels Save when the project changes during local classification', async () => {
+  it('cancels Save when the project changes during the author lookup', async () => {
     let api!: ReturnType<typeof useRepo>;
     renderHarness(value => { api = value; });
     await act(async () => { await api.openRepo('/tmp/first'); });
-    let finish!: (value: ProjectDefaultBranchResult) => void;
-    vi.mocked(GetProjectDefaultBranch).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }) as ReturnType<typeof GetProjectDefaultBranch>);
+    let finish!: (value: { name: string; email: string }) => void;
+    GetUserProfile.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
     let saving!: Promise<boolean>;
     act(() => { saving = api.commitChanges('First project only'); });
-    await act(async () => { await api.openRepo('/tmp/second'); finish(defaultResult('')); });
+    await act(async () => { await api.openRepo('/tmp/second'); finish({ name: 'Engineer', email: 'engineer@example.com' }); });
     expect(await saving).toBe(false);
     expect(api.projectDefaultBranchPrompt).toBeNull();
     expect(CommitAll).not.toHaveBeenCalled();
@@ -491,7 +463,7 @@ describe('RepoContext identity and GitHub authentication', () => {
     expect(api.projectDefaultBranchPrompt).toBeNull();
   });
 
-  it.each(['', 'HEAD'])('reports unavailable classification when Save fails with detached branch %j', async (branch) => {
+  it.each(['', 'HEAD'])('reports a Save failure on a detached branch %j', async (branch) => {
     GetUserProfile.mockResolvedValue({ name: 'Engineer', email: 'engineer@example.com' });
     DetectRepo.mockResolvedValue({ path: '/tmp/repo', isRepo: true, branch, hasError: false });
     CommitAll.mockResolvedValue({ success: false, message: '', error: 'Switch to a branch, then save again.' });
@@ -499,7 +471,9 @@ describe('RepoContext identity and GitHub authentication', () => {
     renderHarness(value => { api = value; });
     await act(async () => { await api.openRepo('/tmp/repo'); });
     await act(async () => { expect(await api.commitChanges('Keep work')).toBe(false); });
-    expect(trackCommitCreated).toHaveBeenCalledWith(expect.objectContaining({ success: false, branchName: branch, isProtectedBranch: null }));
+    expect(CommitAll).toHaveBeenCalledExactlyOnceWith('/tmp/repo', 'Keep work');
+    expect(toastMocks.error).toHaveBeenCalledWith('Switch to a branch, then save again.', expect.any(Object));
+    expect(api.isCommitting).toBe(false);
   });
 
   it('rejects branch-and-save on detached HEAD before switching or staging', async () => {
@@ -540,21 +514,6 @@ describe('RepoContext identity and GitHub authentication', () => {
     await act(async () => { await api.openRepo('/tmp/second'); });
     await act(async () => { finishRefresh({ hasError: false, commits: [] }); });
     expect(await saving).toBe(false);
-  });
-
-  it.each([
-    ['release/2026', true], ['main', false], ['master', false], ['Release/2026', false],
-  ])('classifies branch-and-save analytics from %s using the effective default', async (branch, expected) => {
-    GetUserProfile.mockResolvedValue({ name: 'Engineer', email: 'engineer@example.com' });
-    DetectRepo.mockResolvedValue({ path: '/tmp/repo', isRepo: true, branch, hasError: false });
-    vi.mocked(GetProjectDefaultBranch).mockResolvedValue(defaultResult('release/2026'));
-    let api!: ReturnType<typeof useRepo>;
-    renderHarness(value => { api = value; });
-    await act(async () => { await api.openRepo('/tmp/repo'); });
-    await act(async () => { expect(await api.branchAndCommit('new-work', 'Save work')).toBe(true); });
-    expect(trackCommitBranchAndSave).toHaveBeenCalledWith(expect.objectContaining({ wasOnProtectedBranch: expected }));
-    await act(async () => { expect(await api.commitChanges('Save again')).toBe(true); });
-    expect(trackCommitCreated).toHaveBeenCalledWith(expect.objectContaining({ isProtectedBranch: expected }));
   });
 
   it.each([

@@ -1,9 +1,8 @@
 import { memo, useCallback, type CSSProperties } from 'react';
-import { BookOpen, ExternalLink, Map, MessagesSquare, type LucideIcon } from 'lucide-react';
+import { BookOpen, ExternalLink, ListChecks, MessagesSquare, type LucideIcon } from 'lucide-react';
 import { ICON_SIZES } from '../../shared/constants';
 import { openExternalUrl } from '../../shared/runtime/browser';
 import {
-  Badge,
   Button,
   Dialog,
   DialogContent,
@@ -21,14 +20,15 @@ const externalLinkIconStyle: CSSProperties = { width: ICON_SIZES.sm, height: ICO
 interface ResourcesModalProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  onOpenOnboarding: () => void;
 }
 
 interface ResourceOptionProps {
   title: string;
   description: string;
   Icon: LucideIcon;
-  onClick?: () => void;
-  comingSoon?: boolean;
+  onClick: () => void;
+  external?: boolean;
 }
 
 function ResourceOption({
@@ -36,14 +36,13 @@ function ResourceOption({
   description,
   Icon,
   onClick,
-  comingSoon = false,
+  external = false,
 }: ResourceOptionProps): JSX.Element {
   return (
     <button
       type="button"
       onClick={onClick}
-      disabled={comingSoon}
-      className="group flex w-full items-center gap-3 rounded-md border border-theme-default bg-theme-elevated p-3 text-left transition-colors hover:bg-theme-hover disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:bg-theme-elevated"
+      className="group flex w-full items-center gap-3 rounded-md border border-theme-default bg-theme-elevated p-3 text-left transition-colors hover:bg-theme-hover"
     >
       <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-blue-500/10 text-blue-500 dark:text-blue-400">
         <Icon style={iconStyle} aria-hidden="true" />
@@ -51,11 +50,10 @@ function ResourceOption({
       <span className="min-w-0 flex-1">
         <span className="flex items-center gap-2">
           <span className="text-sm font-medium text-theme-primary">{title}</span>
-          {comingSoon ? <Badge variant="warning">Coming Soon</Badge> : null}
         </span>
         <span className="mt-0.5 block text-xs text-theme-secondary">{description}</span>
       </span>
-      {!comingSoon ? (
+      {external ? (
         <ExternalLink
           style={externalLinkIconStyle}
           className="shrink-0 text-theme-muted transition-colors group-hover:text-theme-primary"
@@ -66,11 +64,16 @@ function ResourceOption({
   );
 }
 
-function ResourcesModal({ open, onOpenChange }: ResourcesModalProps): JSX.Element {
+function ResourcesModal({ open, onOpenChange, onOpenOnboarding }: ResourcesModalProps): JSX.Element {
   const handleOpenResource = useCallback((url: string): void => {
     void openExternalUrl(url);
     onOpenChange(false);
   }, [onOpenChange]);
+
+  const handleOpenOnboarding = useCallback((): void => {
+    onOpenChange(false);
+    onOpenOnboarding();
+  }, [onOpenChange, onOpenOnboarding]);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -88,18 +91,20 @@ function ResourcesModal({ open, onOpenChange }: ResourcesModalProps): JSX.Elemen
             description="Browse guides and product documentation."
             Icon={BookOpen}
             onClick={() => handleOpenResource(DOCUMENTATION_URL)}
+            external
           />
           <ResourceOption
             title="Community Forum"
             description="Ask questions and share ideas with the community."
             Icon={MessagesSquare}
             onClick={() => handleOpenResource(COMMUNITY_FORUM_URL)}
+            external
           />
           <ResourceOption
-            title="Guided tour"
-            description="Take a quick tour of the IOFabrik workflow."
-            Icon={Map}
-            comingSoon
+            title="User onboarding"
+            description="Open Getting started to set up your project."
+            Icon={ListChecks}
+            onClick={handleOpenOnboarding}
           />
         </div>
 
