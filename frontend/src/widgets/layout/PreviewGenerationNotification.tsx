@@ -19,7 +19,7 @@ function PreviewCountdown({ startedAt }: { startedAt: number }): JSX.Element {
     return () => clearInterval(timer);
   }, [startedAt]);
 
-  // This estimate never completes the operation or releases its action lock.
+  // The estimate never completes generation; the backend result does.
   if (seconds === 0) return (
     <div role="img" aria-label="Taking longer than estimated; still generating preview" className="flex h-12 w-12 shrink-0 items-center justify-center text-theme-secondary">
       <Spinner size={ICON_SIZES.lg} />

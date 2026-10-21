@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Call } from '@wailsio/runtime';
 import { FileEntry } from '../../../../bindings/iofabrik/services/models';
+import type { PreviewNotificationState } from '../../../domain/repo/hooks/usePreviewGeneration';
 
 const mocks = vi.hoisted(() => ({
   listDirectory: vi.fn(),
@@ -18,7 +19,8 @@ const mocks = vi.hoisted(() => ({
   openExplorerTab: vi.fn(),
   syncRepo: vi.fn(),
   generatePreview: vi.fn(),
-  generationBusy: false,
+  operationBusy: false,
+  previewNotification: null as PreviewNotificationState | null,
   ldsdkEnabled: true,
   repoPath: '/projects/Line.1',
   openExternalUrl: vi.fn(),
@@ -55,7 +57,7 @@ vi.mock('@wailsio/runtime', async (importOriginal) => ({
 }));
 
 vi.mock('../../../context', () => ({
-  useRepo: () => ({ repoPath: mocks.repoPath, repoStatus: mocks.repoStatus, syncRepo: mocks.syncRepo, isSyncing: false, refreshProjectDefaultBranch: vi.fn(), generatePreview: mocks.generatePreview, operationInProgress: mocks.generationBusy, ldsdkEnabled: mocks.ldsdkEnabled }),
+  useRepo: () => ({ repoPath: mocks.repoPath, repoStatus: mocks.repoStatus, syncRepo: mocks.syncRepo, isSyncing: false, refreshProjectDefaultBranch: vi.fn(), generatePreview: mocks.generatePreview, operationInProgress: mocks.operationBusy, previewNotification: mocks.previewNotification, ldsdkEnabled: mocks.ldsdkEnabled }),
   useLayout: () => ({ openExplorerTab: mocks.openExplorerTab }),
 }));
 
@@ -125,7 +127,8 @@ describe.each<Layout>(['grid', 'list'])('File browser in the %s layout', { timeo
     vi.clearAllMocks();
     vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
     mocks.repoStatus.changedFiles = [];
-    mocks.generationBusy = false;
+    mocks.operationBusy = false;
+    mocks.previewNotification = null;
     mocks.ldsdkEnabled = true;
     mocks.repoPath = '/projects/Line.1';
     mocks.generatePreview.mockResolvedValue(true);
@@ -285,7 +288,7 @@ describe.each<Layout>(['grid', 'list'])('File browser in the %s layout', { timeo
   });
 
   it('disables generation while a project operation is running', async () => {
-    mocks.generationBusy = true;
+    mocks.operationBusy = true;
     await renderBrowser(layout, [fileEntry('Controller.ACD')]);
     const item = await openFileMenu(layout, 'Controller.ACD');
     expect(item).toHaveAttribute('aria-disabled', 'true');
@@ -296,6 +299,22 @@ describe.each<Layout>(['grid', 'list'])('File browser in the %s layout', { timeo
     }
     expect(screen.getByRole('menuitem', { name: /^Open/ })).not.toHaveAttribute('aria-disabled', 'true');
     expect(screen.getByRole('menuitem', { name: 'Copy Name' })).not.toHaveAttribute('aria-disabled', 'true');
+  });
+
+  it('keeps file deletion available while a preview runs and prevents another generation request', async () => {
+    mocks.moveToTrash.mockResolvedValue({ success: true });
+    mocks.previewNotification = {
+      operationId: 'preview', startedAt: Date.now(), repoPath: mocks.repoPath,
+      filePath: `${mocks.repoPath}/Controller.ACD`, status: 'running', message: 'Exporting…',
+    };
+    await renderBrowser(layout, [fileEntry('Controller.ACD')]);
+    const item = await openFileMenu(layout, 'Controller.ACD');
+    expect(item).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByRole('menuitem', { name: /^Move to Trash/ })).not.toHaveAttribute('aria-disabled', 'true');
+    fireEvent.click(screen.getByRole('menuitem', { name: /^Move to Trash/ }));
+    await waitFor(() => expect(mocks.moveToTrash).toHaveBeenCalledExactlyOnceWith('/projects/Line.1/Controller.ACD'));
+    await waitFor(() => expect(mocks.toastSuccess).toHaveBeenCalledWith("Moved 'Controller.ACD' to trash"));
+    expect(mocks.generatePreview).not.toHaveBeenCalled();
   });
 
   it('does not offer generation for a directory named Controller.ACD', async () => {

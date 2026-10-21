@@ -125,6 +125,7 @@ vi.mock('../services/repo-queries', () => ({
 
 vi.mock('../services/repo-commands', () => ({
   GeneratePreview,
+  DiscardPreview: vi.fn(),
   CommitAll,
   CommitFiles,
   RestoreFileAtCommit,
@@ -252,7 +253,7 @@ import { RepoProvider, useRepo } from './RepoContext';
 import IntegrationsSettings from '../../../features/settings/components/IntegrationsSettings';
 import GitHubStatusBanner from '../../../widgets/layout/GitHubStatusBanner';
 import { GetProjectDefaultBranch, RefreshProjectDefaultBranch, SetProjectDefaultBranch } from '../../../../bindings/iofabrik/services/repositorysettingsservice';
-import { StashAndSwitchBranch } from '../services/repo-commands';
+import { CheckoutBranch, DeleteBranch, DiscardAll, DiscardPreview, RenameBranch, RevertCommit, StartMergeWithOptions, StashAndSwitchBranch } from '../services/repo-commands';
 import { trackCommitBranchAndSave, trackCommitCreated } from '../../analytics/analytics';
 import { ProjectDefaultBranchIdentity, ProjectDefaultBranchResult } from '../../../../bindings/iofabrik/services/models';
 
@@ -285,6 +286,7 @@ describe('RepoContext identity and GitHub authentication', () => {
     vi.mocked(RefreshProjectDefaultBranch).mockReset().mockResolvedValue(defaultResult());
     vi.mocked(SetProjectDefaultBranch).mockResolvedValue({ success: true, message: '', error: '' });
     vi.mocked(StashAndSwitchBranch).mockResolvedValue({ success: true, message: '', error: '' });
+    vi.mocked(DiscardPreview).mockResolvedValue({ success: true, message: '', error: '' });
 
     DetectRepo.mockResolvedValue({ path: '/tmp/repo', isRepo: true, branch: 'main', hasError: false });
     Status.mockResolvedValue({
@@ -332,42 +334,78 @@ describe('RepoContext identity and GitHub authentication', () => {
     StopWatching.mockResolvedValue({ success: true });
   });
 
-  it('keeps the current project and rejects conflicting actions while a preview runs', async () => {
-    let finish!: (value: { success: boolean }) => void;
+  it('keeps Save, switch, merge, restore, deletion, and publishing available while a preview runs', async () => {
+    let finish!: (value: { success: boolean; error?: string }) => void;
     GeneratePreview.mockReturnValue(new Promise(resolve => { finish = resolve; }));
+    GetUserProfile.mockResolvedValue({ name: 'Engineer', email: 'engineer@example.com' });
+    for (const command of [CheckoutBranch, RenameBranch, DeleteBranch, RevertCommit, DiscardAll]) {
+      vi.mocked(command).mockResolvedValue({ success: true, message: 'ok', error: '' });
+    }
+    vi.mocked(StartMergeWithOptions).mockResolvedValue({ success: true, message: 'Merged', error: 'auto_completed' });
+    RepoCreateFromLocal.mockResolvedValue({ success: true });
     let api: ReturnType<typeof useRepo> | null = null;
     renderHarness(value => { api = value; });
     await waitFor(() => expect(api?.gitInstalled).toBe(true));
     await act(async () => { await api!.openRepo('/tmp/repo'); });
-    const detectsBefore = DetectRepo.mock.calls.length;
     let generation!: Promise<boolean>;
     act(() => { generation = api!.generatePreview('/tmp/repo/Controller.ACD'); });
-    expect(api!.operationInProgress).toBe(true);
+    expect(api!.operationInProgress).toBe(false);
+    expect(api!.operationLabel).toBeNull();
     expect(api!.progressModal.isOpen).toBe(false);
-    const operationId = GeneratePreview.mock.calls[0][2];
-    Status.mockResolvedValueOnce({ branch: 'main', hasChanges: true, changedFiles: [
-      { path: `.iofabrik-preview-${operationId}/new`, status: 'untracked' },
-      { path: 'README.txt', status: 'modified' },
-    ] });
-    await act(async () => { await api!.refreshStatus(); });
-    expect(api!.repoStatus?.changedFiles.map(file => file.path)).toEqual(['README.txt']);
     await act(async () => {
-      await api!.closeRepo();
-      expect(await api!.openRepo('/tmp/other')).toBe(false);
-      expect(await api!.openFolder('/tmp/other')).toBe(false);
-      expect(await api!.commitChanges('Save during preview')).toBe(false);
-      expect(await api!.revertCommit('snapshot')).toBe(false);
+      expect(await api!.commitChanges('Save during preview', false, ['Controller.ACD'])).toBe(true);
+      expect(await api!.switchBranch('work')).toBe(true);
+      expect(await api!.renameBranch('other', 'renamed')).toBe(true);
+      expect(await api!.deleteBranch('renamed')).toBe(true);
+      expect(await api!.revertCommit('snapshot')).toBe(true);
+      expect(await api!.restoreFileAtCommit('snapshot', 'Controller.ACD')).toBe(true);
+      expect(await api!.startMerge('main', 'work')).toMatchObject({ success: true });
+      expect(await api!.discardAllChanges()).toBe(true);
+      expect(await api!.publishToGitHub('project', '', true)).toMatchObject({ success: true });
       expect(await api!.generatePreview('/tmp/repo/Other.ACD')).toBe(false);
     });
-    expect(api!.repoPath).toBe('/tmp/repo');
-    expect(DetectRepo).toHaveBeenCalledTimes(detectsBefore);
-    expect(CommitAll).not.toHaveBeenCalled();
+    expect(CommitFiles).toHaveBeenCalledExactlyOnceWith('/tmp/repo', 'Save during preview', ['Controller.ACD']);
+    expect(CheckoutBranch).toHaveBeenCalledExactlyOnceWith('/tmp/repo', 'work');
+    expect(DeleteBranch).toHaveBeenCalledExactlyOnceWith('/tmp/repo', 'renamed', true);
+    expect(RestoreFileAtCommit).toHaveBeenCalledExactlyOnceWith('/tmp/repo', 'snapshot', 'Controller.ACD');
     expect(GeneratePreview).toHaveBeenCalledTimes(1);
-    await act(async () => { finish({ success: true }); expect(await generation).toBe(true); });
+    expect(api!.previewNotification?.status).toBe('running');
+    await act(async () => {
+      finish({ success: false, error: 'The project changed. Generate the preview again when ready.' });
+      expect(await generation).toBe(false);
+    });
     expect(api!.operationInProgress).toBe(false);
-    expect(api!.previewNotification?.status).toBe('success');
-    await act(async () => { await api!.closeRepo(); });
-    expect(api!.repoPath).toBeNull();
+    expect(api!.previewNotification?.status).toBe('error');
+  });
+
+  it.each(['close', 'open', 'open-folder', 'close-after-bridge-error'])('changes project context without waiting for generation with %s', async action => {
+    let finish!: (value: { success: boolean; error: string }) => void;
+    GeneratePreview.mockReturnValue(new Promise(resolve => { finish = resolve; }));
+    let api!: ReturnType<typeof useRepo>;
+    renderHarness(value => { api = value; });
+    await waitFor(() => expect(api.gitInstalled).toBe(true));
+    await act(async () => { await api.openRepo('/tmp/repo'); });
+    let generation!: Promise<boolean>;
+    act(() => { generation = api.generatePreview('/tmp/repo/Controller.ACD'); });
+    if (action === 'close-after-bridge-error') vi.mocked(DiscardPreview).mockRejectedValueOnce(new Error('bridge unavailable'));
+    DetectRepo.mockImplementation(async path => ({ path, isRepo: true, branch: 'work', hasError: false }));
+    await act(async () => {
+      if (action.startsWith('close')) await api.closeRepo();
+      else if (action === 'open') expect(await api.openRepo('/tmp/other')).toBe(true);
+      else expect(await api.openFolder('/tmp/other')).toBe(true);
+    });
+    const expectedPath = action.startsWith('close') ? null : '/tmp/other';
+    expect(api.repoPath).toBe(expectedPath);
+    expect(DiscardPreview).toHaveBeenCalledExactlyOnceWith('/tmp/repo');
+    expect(vi.mocked(DiscardPreview).mock.invocationCallOrder[0]).toBeLessThan(StopBackgroundTasks.mock.invocationCallOrder[0]);
+    Status.mockClear();
+    await act(async () => {
+      finish({ success: false, error: 'The project changed. Generate the preview again when ready.' });
+      expect(await generation).toBe(false);
+    });
+    expect(Status).not.toHaveBeenCalled();
+    expect(api.repoPath).toBe(expectedPath);
+    expect(api.previewNotification?.status).toBe('error');
   });
 
   it.each([true, false])('does not prepare project settings just by opening a folder (isRepo=%s)', async (isRepo) => {

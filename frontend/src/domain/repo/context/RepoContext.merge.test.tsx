@@ -129,6 +129,7 @@ vi.mock('../services/repo-queries', () => ({
 }));
 
 vi.mock('../services/repo-commands', () => ({
+  DiscardPreview: vi.fn(),
   CommitAll: vi.fn(),
   CheckoutBranch,
   CreateBranchAndCheckout: vi.fn(),

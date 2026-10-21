@@ -13,12 +13,15 @@ func platformPreviewStateDirectory() string {
 	return filepath.Join(GetDataLocationsSnapshot().LocalDataDir, "LDSDK")
 }
 
-func lockPreviewFile(file *os.File, exclusive bool) error {
+func lockPreviewFile(file *os.File, exclusive, wait bool) error {
 	mode := unix.LOCK_SH
 	if exclusive {
 		mode = unix.LOCK_EX
 	}
-	return unix.Flock(int(file.Fd()), mode|unix.LOCK_NB)
+	if !wait {
+		mode |= unix.LOCK_NB
+	}
+	return unix.Flock(int(file.Fd()), mode)
 }
 
 func previewFileIdentity(path string) (string, error) {

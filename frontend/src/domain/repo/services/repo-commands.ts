@@ -83,4 +83,4 @@ export {
   RevealInFinder,
   OpenInTerminal,
 } from '../../../../bindings/iofabrik/services/filesystemservice';
-export { GeneratePreview } from '../../../../bindings/iofabrik/services/previewgenerationservice';
+export { GeneratePreview, DiscardPreview } from '../../../../bindings/iofabrik/services/previewgenerationservice';

@@ -24,8 +24,11 @@ func platformPreviewStateDirectory() string {
 	return filepath.Join(root, "IOFabrik", "LDSDK")
 }
 
-func lockPreviewFile(file *os.File, exclusive bool) error {
-	flags := uint32(windows.LOCKFILE_FAIL_IMMEDIATELY)
+func lockPreviewFile(file *os.File, exclusive, wait bool) error {
+	flags := uint32(0)
+	if !wait {
+		flags |= windows.LOCKFILE_FAIL_IMMEDIATELY
+	}
 	if exclusive {
 		flags |= windows.LOCKFILE_EXCLUSIVE_LOCK
 	}

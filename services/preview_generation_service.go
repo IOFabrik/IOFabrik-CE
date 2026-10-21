@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -13,7 +14,6 @@ import (
 	"runtime"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -24,7 +24,6 @@ import (
 const previewSDKCleanupMessage = "A previous SDK operation was interrupted. Restart Windows, then select Generate preview again."
 
 var previewOperationPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
-var activeLDSDKOperations atomic.Int64
 
 func validPreviewOperationID(id string) bool { return previewOperationPattern.MatchString(id) }
 
@@ -194,14 +193,20 @@ func (s *PreviewGenerationService) reconcileSDK(boot string) error {
 	return nil
 }
 
+// DiscardPreview prevents an in-flight request from publishing after the user
+// closes or changes the open project. SDK cleanup finishes independently.
+func (s *PreviewGenerationService) DiscardPreview(repoPath string) OperationResult {
+	release, _ := previewMutationLease(repoPath)
+	defer release()
+	return successOp("Pending preview discarded")
+}
+
 // GeneratePreview is explicit and synchronous: a second request is refused,
 // never queued. The UI supplies a UUID before subscribing to stage events.
 func (s *PreviewGenerationService) GeneratePreview(repoPath, sourcePath, operationID string) OperationResult {
 	if !licensedLDSDK() {
 		return failedOp("LDSDK features are disabled. A valid application license is required to generate previews.")
 	}
-	activeLDSDKOperations.Add(1)
-	defer activeLDSDKOperations.Add(-1)
 	s.mu.Lock()
 	if s.closing {
 		s.mu.Unlock()
@@ -260,21 +265,20 @@ func (s *PreviewGenerationService) GeneratePreview(repoPath, sourcePath, operati
 		return fail("Another preview is being generated. Wait for it to finish, then try again.", nil)
 	}
 	defer globalRelease()
-	coordinatorRelease := sharedRepositoryCoordinator.lockKey(repositoryLockKey(s.runner, root))
-	defer coordinatorRelease()
+	s.emit(operationID, "starting")
 	repoRelease, err := acquirePreviewLock(filepath.Join(s.stateDir, "repo-locks", previewPathKey(common)+".lock"), true)
 	if err != nil {
-		return fail("Another project operation is running. Wait for it to finish, then generate the preview.", nil)
+		return fail("The project is changing. Finish the current operation, then generate the preview again.", err)
 	}
-	defer repoRelease()
-	s.emit(operationID, "starting")
-	if err := recoverPreviewPublication(s.stateDir, root); err != nil {
-		return fail("The previous preview could not be restored safely. Check project folder permissions and restart the app before saving changes.", err)
+	recoveryErr := recoverPreviewPublication(s.stateDir, root)
+	repoRelease()
+	if recoveryErr != nil {
+		return fail("A previous preview needs recovery. Check the project and retained recovery files before generating another preview.", recoveryErr)
 	}
 	if err := validatePreviewDestination(destination); err != nil {
 		return fail("The preview folder cannot be replaced safely. Check its permissions and remove links or special files, then select Generate preview again.", err)
 	}
-	before, err := capturePreviewContext(s.runner, root, destination)
+	before, err := capturePreviewContext(s.runner, root, destination, sourcePath)
 	if err != nil {
 		return fail("Cannot verify the project location. Reopen the project and try again.", err)
 	}
@@ -338,6 +342,9 @@ func (s *PreviewGenerationService) GeneratePreview(repoPath, sourcePath, operati
 		return fail(message, fmt.Errorf("helper failure %s; diagnostics: %s; %s", result.FailureCode, diagnostics, stderr.String()))
 	}
 	manifest := *result.Manifest
+	if manifest.Source.SHA256 != before.SourceHash {
+		return fail("The ACD changed during generation. Generate the preview again for the current file.", nil)
+	}
 	manifest.Source.Path = filepath.ToSlash(relativeSource)
 
 	if err := previewWriteJSON(filepath.Join(result.OutputRoot, acdpair.ManifestName), manifest); err != nil {
@@ -346,6 +353,9 @@ func (s *PreviewGenerationService) GeneratePreview(repoPath, sourcePath, operati
 	s.emit(operationID, "publish")
 	if err := s.publishPreview(before, result.OutputRoot, operationID); err != nil {
 		message := "The complete preview could not be published. Check free disk space and folder permissions, then try again."
+		if errors.Is(err, errPreviewDiscarded) {
+			message = "Preview discarded because the project changed. Generate it again for the current file."
+		}
 		if strings.Contains(err.Error(), "attribute") {
 			message = "Project attributes would change the generated files. Remove overriding rules for this preview from local attributes, then try again."
 		}

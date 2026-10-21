@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"iofabrik/internal/ldsdkprotocol"
 )
@@ -32,18 +33,7 @@ func TestPreviewLinkedCacheAllowsOrdinaryMutations(t *testing.T) {
 	if result := NewGitService().CheckoutNewBranch(root, "linked-cache"); !result.Success {
 		t.Fatalf("ordinary checkout blocked: %+v", result)
 	}
-	common, err := gitCommonDirPath(s.runner, root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	release, err := acquirePreviewLock(filepath.Join(cache, "IOFabrik", "LDSDK", "repo-locks", previewPathKey(common)+".lock"), true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer release()
-	if result := NewCommandRunner().RunGit(root, "add", "."); result.Success {
-		t.Fatal("linked and physical cache paths did not share the same lock")
-	}
+
 }
 
 func TestPreviewPublicationWithReadOnlyProjectParent(t *testing.T) {
@@ -104,42 +94,7 @@ func TestPreviewReadQueriesDuringGeneration(t *testing.T) {
 				t.Errorf("query %v blocked: %+v", args, result)
 			}
 		}
-		for _, args := range [][]string{
-			{"branch", "-D", "main"}, {"branch", "-m", "other"},
-			{"remote", "remove", "origin"}, {"remote", "set-url", "origin", "other"},
-			{"config", "--local", "user.name", "other"}, {"config", "--local", "--unset", "user.name"},
-			{"symbolic-ref", "HEAD", "refs/heads/other"}, {"stash", "clear"},
-			{"symbolic-ref", "--quiet", "HEAD", "refs/heads/other"},
-			{"reflog", "expire", "--all"}, {"clean", "-fd"}, {"lfs", "prune"}, {"lfs", "track", "*.ACD"},
-		} {
-			release, err := NewCommandRunner().previewCommandLease(root, GitPath(), args)
-			if err == nil {
-				release()
-				t.Errorf("mutation %v bypassed guard", args)
-			}
-		}
-		for name, mutate := range map[string]func() OperationResult{
-			"add":          func() OperationResult { return g.Add(root, "Controller.ACD") },
-			"add all":      func() OperationResult { return g.AddAll(root) },
-			"add files":    func() OperationResult { return g.AddFiles(root, []string{"Controller.ACD"}) },
-			"unstage":      func() OperationResult { return g.Unstage(root, "Controller.ACD") },
-			"unstage all":  func() OperationResult { return g.UnstageAll(root) },
-			"restore":      func() OperationResult { return g.Restore(root, "Controller.ACD") },
-			"restore all":  func() OperationResult { return g.RestoreAll(root) },
-			"clean":        func() OperationResult { return g.Clean(root) },
-			"commit":       func() OperationResult { return g.Commit(root, "blocked") },
-			"checkout":     func() OperationResult { return g.Checkout(root, "main") },
-			"new branch":   func() OperationResult { return g.CheckoutNewBranch(root, "blocked") },
-			"reset hard":   func() OperationResult { return g.ResetHard(root, "HEAD") },
-			"reset soft":   func() OperationResult { return g.ResetSoft(root, "HEAD") },
-			"reset mixed":  func() OperationResult { return g.ResetMixed(root, "HEAD") },
-			"set config":   func() OperationResult { return settings.SetGitConfig(root, "user.name", "other") },
-			"unset config": func() OperationResult { return settings.UnsetGitConfig(root, "user.name") },
-		} {
-			if result := mutate(); result.Success || !strings.Contains(result.Error, previewBusyMessage) {
-				t.Errorf("%s bypassed command guard: %+v", name, result)
-			}
-		}
+
 	})
 	requirePreviewSuccess(t, generateTestPreview(t, s, root, source))
 }
@@ -150,7 +105,8 @@ func TestPreviewPublicationRetainsJournalUntilStageRemoved(t *testing.T) {
 	}
 	s, root, source := previewTestService(t)
 	id := newPreviewOperationID()
-	stage := previewStagePath(filepath.Join(root, "Controller.preview"), id)
+	gitDir, _ := gitDirPath(s.runner, root)
+	stage := previewPrivateStagePath(gitDir, id)
 	s.publicationFault = func(phase string) error {
 		if phase == "installed" {
 			if err := os.Chmod(stage, 0500); err != nil {
@@ -160,14 +116,18 @@ func TestPreviewPublicationRetainsJournalUntilStageRemoved(t *testing.T) {
 		return nil
 	}
 	t.Cleanup(func() { _ = os.Chmod(stage, 0700) })
-	if result := s.GeneratePreview(root, source, id); result.Success {
-		t.Error("cleanup failure reported success")
+	if result := s.GeneratePreview(root, source, id); !result.Success {
+		t.Error("completed publication reported failure", result)
 	}
 	if _, err := os.Stat(previewJournalPath(s.stateDir, root)); err != nil {
 		t.Error("journal discarded before staging cleanup", err)
 	}
-	if result := NewGitService().CommitAll(root, "must not save staging"); result.Success {
-		t.Error("ordinary save included retained staging")
+	configurePreviewSave(t, root)
+	if result := NewGitService().CommitAll(root, "Save after completed publication"); !result.Success {
+		t.Error("private cleanup blocked Save", result)
+	}
+	if files := runGitOutput(t, root, "ls-files"); strings.Contains(files, "iofabrik-previews") {
+		t.Fatal("private staging entered Save")
 	}
 	if err := os.Chmod(stage, 0700); err != nil {
 		t.Fatal(err)
@@ -226,12 +186,13 @@ func TestPreviewCanStopBackgroundTasksDuringGeneration(t *testing.T) {
 	requirePreviewSuccess(t, generateTestPreview(t, s, root, source))
 }
 
-func TestPreviewInterruptedStagingBlocksSaveUntilRecovery(t *testing.T) {
+func TestPreviewInterruptedPrivateStagingDoesNotBlockSave(t *testing.T) {
 	s, root, source := previewTestService(t)
 	id := newPreviewOperationID()
-	stage := previewStagePath(filepath.Join(root, "Controller.preview"), id)
+	gitDir, _ := gitDirPath(s.runner, root)
+	stage := previewPrivateStagePath(gitDir, id)
 	s.publicationFault = func(phase string) error {
-		if phase == "staged" {
+		if phase == "prepared" {
 			panic("process lost while preparing output")
 		}
 		return nil
@@ -247,8 +208,12 @@ func TestPreviewInterruptedStagingBlocksSaveUntilRecovery(t *testing.T) {
 	if _, err := os.Stat(previewJournalPath(s.stateDir, root)); err != nil {
 		t.Fatal("staging was not journaled", err)
 	}
-	if result := NewGitService().CommitAll(root, "must not save staging"); result.Success {
-		t.Fatal("staging could be saved")
+	configurePreviewSave(t, root)
+	if result := NewGitService().CommitAll(root, "Save during preview recovery"); !result.Success {
+		t.Fatal("interrupted preview blocked Save", result)
+	}
+	if files := runGitOutput(t, root, "ls-files"); strings.Contains(files, "iofabrik-previews") {
+		t.Fatal("private staging entered Save")
 	}
 	if err := recoverPreviewPublication(s.stateDir, root); err != nil {
 		t.Fatal(err)
@@ -263,7 +228,6 @@ func TestPreviewRecoveryAcceptsLegacyAndAlreadyCleanedStages(t *testing.T) {
 		t.Run(layout, func(t *testing.T) {
 			s, root, source := previewTestService(t)
 			id := newPreviewOperationID()
-			destination := filepath.Join(root, "Controller.preview")
 			s.publicationFault = func(phase string) error {
 				if phase == "installed" {
 					panic("process lost")
@@ -287,12 +251,14 @@ func TestPreviewRecoveryAcceptsLegacyAndAlreadyCleanedStages(t *testing.T) {
 			if err := json.Unmarshal(data, &record); err != nil {
 				t.Fatal(err)
 			}
-			stage := previewStagePath(destination, id)
+			gitDir, _ := gitDirPath(s.runner, root)
+			stage := previewPrivateStagePath(gitDir, id)
 			if layout == "legacy" {
 				if err := os.Rename(stage, previewStagePath(root, id)); err != nil {
 					t.Fatal(err)
 				}
 				record.StageInProject = false
+				record.StageInGitDir = false
 			} else {
 				record.Committed = true
 				if err := os.RemoveAll(stage); err != nil {
@@ -307,6 +273,140 @@ func TestPreviewRecoveryAcceptsLegacyAndAlreadyCleanedStages(t *testing.T) {
 			}
 			if _, err := os.Stat(journal); !os.IsNotExist(err) {
 				t.Fatal("journal survived recovery")
+			}
+		})
+	}
+}
+
+func configurePreviewSave(t *testing.T, root string) {
+	t.Helper()
+	branch := strings.TrimSpace(runGitOutput(t, root, "symbolic-ref", "--short", "HEAD"))
+	if result := NewRepositorySettingsService().SetProjectDefaultBranch(root, branch, testProjectDefaultOrigin(root)); !result.Success {
+		t.Fatal(result)
+	}
+}
+
+func TestPreviewUserOperationsDiscardPendingOutput(t *testing.T) {
+	for _, operation := range []string{"save", "switch-back", "delete-source", "rename-source", "delete-project", "edit-source", "edit-preview", "delete-preview", "close-project"} {
+		t.Run(operation, func(t *testing.T) {
+			s, root, source := previewTestService(t)
+			writeActionFile(t, root, "Controller.preview/notes.txt", []byte("previous preview"))
+			writeActionFile(t, root, "notes.txt", []byte("base"))
+			runGitCmd(t, root, "add", ".")
+			runGitCmd(t, root, "commit", "-m", "Base")
+			configurePreviewSave(t, root)
+			branch := strings.TrimSpace(runGitOutput(t, root, "branch", "--show-current"))
+			runGitCmd(t, root, "branch", "other")
+			entered := make(chan struct{})
+			resume := make(chan struct{})
+			finished := make(chan OperationResult, 1)
+			s.runHelper = previewFakeHelper(t, func(ldsdkprotocol.Request) { close(entered); <-resume })
+			go func() { finished <- generateTestPreview(t, s, root, source) }()
+			<-entered
+			mutated := make(chan struct{})
+			go func() {
+				defer close(mutated)
+				g := NewGitService()
+				switch operation {
+				case "save":
+					writeActionFile(t, root, "notes.txt", []byte("saved during SDK export"))
+					if result := g.CommitFiles(root, "Save during generation", []string{"notes.txt"}); !result.Success {
+						t.Error(result)
+					}
+				case "switch-back":
+					if result := g.Checkout(root, "other"); !result.Success {
+						t.Error(result)
+					}
+					if result := g.Checkout(root, branch); !result.Success {
+						t.Error(result)
+					}
+				case "delete-source":
+					if err := os.Remove(source); err != nil {
+						t.Error(err)
+					}
+				case "rename-source":
+					if err := os.Rename(source, filepath.Join(root, "Renamed.ACD")); err != nil {
+						t.Error(err)
+					}
+				case "delete-project":
+					if err := os.RemoveAll(root); err != nil {
+						t.Error(err)
+					}
+				case "edit-source":
+					writeActionFile(t, root, "Controller.ACD", []byte("new source"))
+				case "edit-preview":
+					writeActionFile(t, root, "Controller.preview/notes.txt", []byte("later user edit"))
+				case "delete-preview":
+					if err := os.RemoveAll(filepath.Join(root, "Controller.preview")); err != nil {
+						t.Error(err)
+					}
+				case "close-project":
+					if result := s.DiscardPreview(root); !result.Success {
+						t.Error(result)
+					}
+				}
+			}()
+			select {
+			case <-mutated:
+			case <-time.After(45 * time.Second):
+				close(resume)
+				<-mutated
+				<-finished
+				t.Fatal("user operation waited for SDK work")
+			}
+			close(resume)
+			if result := <-finished; result.Success {
+				t.Fatal("changed context published pending output")
+			}
+			if _, err := os.Stat(filepath.Join(root, "Controller.preview", "RSLogix5000Content")); !os.IsNotExist(err) {
+				t.Fatal("late output appeared", err)
+			}
+			if operation == "delete-project" {
+				if _, err := os.Stat(root); !os.IsNotExist(err) {
+					t.Fatal("deleted project recreated")
+				}
+			} else if operation != "delete-preview" {
+				want := "previous preview"
+				if operation == "edit-preview" {
+					want = "later user edit"
+				}
+				if got, err := os.ReadFile(filepath.Join(root, "Controller.preview", "notes.txt")); err != nil || string(got) != want {
+					t.Fatal("later user content changed", string(got), err)
+				}
+			}
+			if _, err := os.Stat(filepath.Join(s.stateDir, "app-inflight.json")); !os.IsNotExist(err) {
+				t.Fatal("confirmed SDK cleanup was lost", err)
+			}
+		})
+	}
+}
+
+func TestPreviewRecoveryStateNeverBlocksOrdinaryGit(t *testing.T) {
+	for _, state := range []string{"malformed-journal", "uncertain-sdk", "unwritable-storage"} {
+		t.Run(state, func(t *testing.T) {
+			s, root, _ := previewTestService(t)
+			configurePreviewSave(t, root)
+			switch state {
+			case "malformed-journal":
+				if err := previewWriteJSON(previewJournalPath(s.stateDir, root), "not a transaction"); err != nil {
+					t.Fatal(err)
+				}
+			case "uncertain-sdk":
+				if err := previewWriteJSON(filepath.Join(s.stateDir, "app-inflight.json"), previewSDKState{OperationID: newPreviewOperationID(), BootID: "boot-one"}); err != nil {
+					t.Fatal(err)
+				}
+			case "unwritable-storage":
+				storage := filepath.Join(t.TempDir(), "file")
+				if err := os.WriteFile(storage, []byte("not a directory"), 0600); err != nil {
+					t.Fatal(err)
+				}
+				previewStateDirectory = func() string { return storage }
+			}
+			if result := NewGitService().CommitAll(root, "Save without preview recovery"); !result.Success {
+				t.Fatal(result)
+			}
+			if result := NewGitService().CheckoutNewBranch(root, "available"); !result.Success {
+				t.Fatal(result)
 			}
 		})
 	}

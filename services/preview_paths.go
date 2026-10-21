@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,17 +14,22 @@ import (
 )
 
 type previewContext struct {
-	Root          string
-	GitDir        string
-	CommonDir     string
-	RootID        string
-	GitID         string
-	CommonID      string
-	ParentID      string
-	DestinationID string
-	Destination   string
-	Revision      string
-	IndexHash     string
+	Root            string
+	GitDir          string
+	CommonDir       string
+	RootID          string
+	GitID           string
+	CommonID        string
+	ParentID        string
+	DestinationID   string
+	Destination     string
+	Revision        string
+	IndexHash       string
+	Source          string
+	SourceID        string
+	SourceHash      string
+	DestinationHash string
+	MutationID      string
 }
 
 func eligiblePreviewName(name string) bool {
@@ -35,7 +41,7 @@ func previewWithin(root, path string) bool {
 	return err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
 }
 
-func capturePreviewContext(runner *CommandRunner, root, destination string) (previewContext, error) {
+func capturePreviewContext(runner *CommandRunner, root, destination string, source ...string) (previewContext, error) {
 	c := previewContext{Root: root, Destination: destination}
 	var err error
 	if err = previewPhysicalPath(root); err != nil {
@@ -71,6 +77,29 @@ func capturePreviewContext(runner *CommandRunner, root, destination string) (pre
 	if c.DestinationID, err = previewFileIdentity(destination); err != nil && !os.IsNotExist(err) {
 		return c, err
 	}
+	if c.DestinationHash, err = previewHashTree(destination); err != nil {
+		return c, err
+	}
+	if len(source) > 0 && source[0] != "" {
+		c.Source = source[0]
+		if err = previewPhysicalPath(c.Source); err != nil {
+			return c, err
+		}
+		if c.SourceID, err = previewFileIdentity(c.Source); err != nil {
+			return c, err
+		}
+		if c.SourceHash, err = previewHashFile(c.Source); err != nil {
+			return c, err
+		}
+	}
+	if _, failed := previewMutationErrors.Load(normalizeRepositoryKey(c.CommonDir)); failed {
+		return c, fmt.Errorf("preview invalidation could not be recorded")
+	}
+	stamp, err := previewReadLimited(previewMutationStampPath(c.CommonDir), 1024)
+	if err != nil && !os.IsNotExist(err) {
+		return c, err
+	}
+	c.MutationID = string(stamp)
 	head := runner.RunGit(root, "rev-parse", "--verify", "HEAD")
 	branch := runner.RunGit(root, "symbolic-ref", "-q", "HEAD")
 	c.Revision = strings.TrimSpace(head.Stdout) + "\x00" + strings.TrimSpace(branch.Stdout)
@@ -123,6 +152,43 @@ func previewHashFile(path string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
+// A directory identity alone misses edits and deletes inside the same folder.
+// Hash names and bytes so later user changes invalidate publication/recovery.
+func previewHashTree(path string) (string, error) {
+	if _, err := os.Lstat(path); os.IsNotExist(err) {
+		return "", nil
+	} else if err != nil {
+		return "", err
+	}
+	h := sha256.New()
+	err := filepath.WalkDir(path, func(file string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if err := previewPhysicalPath(file); err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(path, file)
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() {
+			fmt.Fprintf(h, "d:%q\n", filepath.ToSlash(rel))
+			return nil
+		}
+		if !entry.Type().IsRegular() {
+			return fmt.Errorf("preview contains a linked or special file")
+		}
+		digest, err := previewHashFile(file)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(h, "f:%q:%s\n", filepath.ToSlash(rel), digest)
+		return nil
+	})
+	return hex.EncodeToString(h.Sum(nil)), err
+}
+
 func copyPreviewTree(source, target string) error {
 	if err := previewPhysicalPath(source); err != nil {
 		return err
@@ -140,7 +206,7 @@ func copyPreviewTree(source, target string) error {
 		}
 		dest := filepath.Join(target, rel)
 		if entry.IsDir() {
-			return os.MkdirAll(dest, 0700)
+			return os.Mkdir(dest, 0700)
 		}
 		if !entry.Type().IsRegular() {
 			return fmt.Errorf("not a regular generated file")

@@ -110,6 +110,11 @@ vi.mock('../../auth/context/AuthContext', () => ({
 
 vi.mock('../../analytics/analytics', () => analyticsMocks);
 
+vi.mock('../../../../bindings/iofabrik/services/previewgenerationservice', () => ({
+  GeneratePreview: vi.fn(),
+  DiscardPreview: vi.fn(),
+}));
+
 vi.mock('../../../../bindings/iofabrik/services/gitservice', () => ({
   DetectRepo,
   Status,

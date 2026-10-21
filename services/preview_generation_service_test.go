@@ -383,14 +383,14 @@ func TestPreviewPublicationFaultsRollback(t *testing.T) {
 	}
 }
 
-func TestPreviewInterruptedPublicationRecoversBeforeAppWrites(t *testing.T) {
+func TestPreviewInterruptedPublicationRecoversWithoutLaterAction(t *testing.T) {
 	s, root, source := previewTestService(t)
 	requirePreviewSuccess(t, generateTestPreview(t, s, root, source))
 	destination := filepath.Join(root, "Controller.preview")
 	routine := filepath.Join(destination, "RSLogix5000Content", "Routine.xml")
 	_ = os.WriteFile(routine, []byte("previous complete"), 0600)
 	writeActionFile(t, root, "Controller.preview/nested/notes.txt", []byte("previous notes"))
-	before, err := capturePreviewContext(s.runner, root, destination)
+	before, err := capturePreviewContext(s.runner, root, destination, source)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -420,9 +420,6 @@ func TestPreviewInterruptedPublicationRecoversBeforeAppWrites(t *testing.T) {
 		}()
 		_ = s.publishPreview(before, output, newPreviewOperationID())
 	}()
-	if result := NewGitService().CommitAll(root, "must not save interrupted output"); result.Success || !strings.Contains(result.Error, "interrupted") {
-		t.Fatalf("save was not guarded %+v", result)
-	}
 	restarted := NewPreviewGenerationService()
 	restarted.SetApp(nil)
 	data, _ = os.ReadFile(routine)
@@ -437,10 +434,21 @@ func TestPreviewInterruptedPublicationRecoversBeforeAppWrites(t *testing.T) {
 	}
 }
 
-func TestPreviewBusyBlocksMutationsAndNormalExitWaits(t *testing.T) {
+func TestPreviewGenerationPrioritizesMutationsAndNormalExitWaits(t *testing.T) {
 	s, root, source := previewTestService(t)
+	branch := strings.TrimSpace(runGitOutput(t, root, "symbolic-ref", "--short", "HEAD"))
+	if result := NewRepositorySettingsService().SetProjectDefaultBranch(root, branch, testProjectDefaultOrigin(root)); !result.Success {
+		t.Fatal(result)
+	}
 	entered := make(chan struct{})
 	release := make(chan struct{})
+	t.Cleanup(func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	})
 	finished := make(chan OperationResult, 1)
 	var calls atomic.Int32
 	s.runHelper = previewFakeHelper(t, func(ldsdkprotocol.Request) { calls.Add(1); close(entered); <-release })
@@ -452,14 +460,14 @@ func TestPreviewBusyBlocksMutationsAndNormalExitWaits(t *testing.T) {
 	if result.Success || !strings.Contains(result.Error, "Another preview") {
 		t.Fatalf("second conversion was not refused %+v", result)
 	}
-	if result := NewGitService().CommitAll(root, "must not save"); result.Success || !strings.Contains(result.Error, "preview") {
-		t.Fatalf("save not refused %+v", result)
+	if result := NewGitService().CommitAll(root, "Save while generating preview"); !result.Success {
+		t.Fatalf("save blocked by private conversion %+v", result)
 	}
-	if result := NewCommandRunner().RunGit(root, "add", "."); result.Success {
-		t.Fatal("direct/background mutation bypassed guard")
+	if result := NewCommandRunner().RunGit(root, "add", "."); !result.Success {
+		t.Fatal("direct/background mutation blocked by private conversion")
 	}
-	if result := NewCommandRunner().RunGit(root, "symbolic-ref", "HEAD", "refs/heads/other"); result.Success {
-		t.Fatal("direct reference mutation bypassed guard")
+	if result := NewCommandRunner().RunGit(root, "symbolic-ref", "HEAD", "refs/heads/"+branch); !result.Success {
+		t.Fatal("direct reference mutation blocked by private conversion")
 	}
 	if result := NewCommandRunner().RunGit(root, "status", "--porcelain"); !result.Success {
 		t.Fatal("read-only status was blocked")
@@ -467,8 +475,8 @@ func TestPreviewBusyBlocksMutationsAndNormalExitWaits(t *testing.T) {
 	if result := NewCommandRunner().RunGit(root, "branch", "--show-current"); !result.Success {
 		t.Fatal("read-only branch query was blocked")
 	}
-	if result := NewGitService().CheckoutNewBranch(root, "must-not-switch"); result.Success {
-		t.Fatal("branch changed during conversion")
+	if result := NewGitService().CheckoutNewBranch(root, "during-generation"); !result.Success {
+		t.Fatalf("branch switch blocked by private conversion %+v", result)
 	}
 	closed := make(chan struct{})
 	go func() { _ = s.ServiceShutdown(); close(closed) }()
@@ -478,7 +486,9 @@ func TestPreviewBusyBlocksMutationsAndNormalExitWaits(t *testing.T) {
 	case <-time.After(20 * time.Millisecond):
 	}
 	close(release)
-	requirePreviewSuccess(t, <-finished)
+	if result := <-finished; result.Success {
+		t.Fatal("published generation after a user operation")
+	}
 	select {
 	case <-closed:
 	case <-time.After(5 * time.Second):
@@ -486,6 +496,12 @@ func TestPreviewBusyBlocksMutationsAndNormalExitWaits(t *testing.T) {
 	}
 	if calls.Load() != 1 {
 		t.Fatal("second request invoked helper")
+	}
+	if _, err := os.Stat(filepath.Join(root, "Controller.preview")); !os.IsNotExist(err) {
+		t.Fatal("late generation installed a preview")
+	}
+	if _, err := os.Stat(filepath.Join(s.stateDir, "app-inflight.json")); !os.IsNotExist(err) {
+		t.Fatal("invalidated generation left settled SDK recovery state")
 	}
 }
 
