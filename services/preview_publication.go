@@ -257,23 +257,44 @@ func (s *PreviewGenerationService) publishPreview(before previewContext, output,
 	if err != nil || current != before {
 		return errPreviewDiscarded
 	}
-	stage := previewPrivateStagePath(before.GitDir, id)
-	if err := os.Mkdir(filepath.Dir(stage), 0700); err != nil && !os.IsExist(err) {
+	stage := previewStagePath(before.Destination, id)
+	relativeStage, _ := filepath.Rel(before.Root, stage)
+	tracked := s.runner.RunGit(before.Root, "--literal-pathspecs", "ls-files", "-z", "--", filepath.ToSlash(relativeStage))
+	if !tracked.Success || tracked.Stdout != "" {
+		return fmt.Errorf("cannot reserve untracked preview staging")
+	}
+	bootstrap := stage + ".prepare"
+	if err := os.Mkdir(bootstrap, 0700); err != nil {
 		return err
 	}
-	if err := previewPhysicalPath(filepath.Dir(stage)); err != nil {
+	defer os.RemoveAll(bootstrap)
+	if err := previewPhysicalPath(bootstrap); err != nil {
 		return err
 	}
-	if err := os.Mkdir(stage, 0700); err != nil {
+	if err := setPreviewHidden(bootstrap); err != nil {
 		return err
 	}
+	// Git never stages reserved .git paths. The final stage appears only after
+	// it has a complete self-ignoring rule, which also protects recovery backups
+	// from ordinary clean. Both locations stay on the destination filesystem.
+	prepared := filepath.Join(bootstrap, ".git")
+	if err := os.Mkdir(prepared, 0700); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(prepared, ".gitignore"), []byte("*\n"), 0600); err != nil {
+		return err
+	}
+	if err := setPreviewHidden(prepared); err != nil {
+		return err
+	}
+	stageCreated := false
 	journalWritten := false
 	var release func()
 	defer func() {
 		if release != nil {
 			defer release()
 		}
-		if !journalWritten {
+		if stageCreated && !journalWritten {
 			_ = os.RemoveAll(stage)
 		}
 		if err != nil && journalWritten {
@@ -282,7 +303,7 @@ func (s *PreviewGenerationService) publishPreview(before previewContext, output,
 			}
 		}
 	}()
-	newRoot := filepath.Join(stage, "new")
+	newRoot := filepath.Join(prepared, "new")
 	if err := os.Mkdir(newRoot, 0700); err != nil {
 		return err
 	}
@@ -315,7 +336,7 @@ func (s *PreviewGenerationService) publishPreview(before previewContext, output,
 	if err := ldsdkprotocol.ValidateArtifacts(newRoot, manifest); err != nil {
 		return err
 	}
-	if err := verifyPreviewAttributes(s.runner, before.Root, before.Destination, newRoot, filepath.Join(stage, "attributes")); err != nil {
+	if err := verifyPreviewAttributes(s.runner, before.Root, before.Destination, newRoot, filepath.Join(prepared, "attributes")); err != nil {
 		return fmt.Errorf("attribute policy: %w", err)
 	}
 	if err := setPreviewHidden(newRoot); err != nil {
@@ -342,9 +363,18 @@ func (s *PreviewGenerationService) publishPreview(before previewContext, output,
 	if err := validatePreviewDestination(before.Destination); err != nil {
 		return err
 	}
+	if _, err := os.Lstat(stage); !os.IsNotExist(err) {
+		return fmt.Errorf("preview staging destination is unavailable")
+	}
+	if err := os.Rename(prepared, stage); err != nil {
+		return err
+	}
+	stageCreated = true
+	newRoot = filepath.Join(stage, "new")
+	_ = os.RemoveAll(bootstrap)
 	rel, _ := filepath.Rel(before.Root, before.Destination)
 	record := previewTransaction{OperationID: id, Root: before.Root, GitDir: before.GitDir, RootID: before.RootID, GitID: before.GitID,
-		RelativeDestination: rel, PreviousID: before.DestinationID, NewID: newID, NewHash: newHash, StageInGitDir: true, Context: &before}
+		RelativeDestination: rel, PreviousID: before.DestinationID, NewID: newID, NewHash: newHash, StageInProject: true, Context: &before}
 	journal := previewJournalPath(s.stateDir, before.Root)
 	if err := previewWriteJSON(journal, record); err != nil {
 		return err

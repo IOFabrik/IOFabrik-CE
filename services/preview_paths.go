@@ -41,6 +41,17 @@ func previewWithin(root, path string) bool {
 	return err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
 }
 
+func previewMutationID(common string) (string, error) {
+	if _, failed := previewMutationErrors.Load(normalizeRepositoryKey(common)); failed {
+		return "", fmt.Errorf("preview invalidation could not be recorded")
+	}
+	stamp, err := previewReadLimited(previewMutationStampPath(common), 1024)
+	if os.IsNotExist(err) {
+		err = nil
+	}
+	return string(stamp), err
+}
+
 func capturePreviewContext(runner *CommandRunner, root, destination string, source ...string) (previewContext, error) {
 	c := previewContext{Root: root, Destination: destination}
 	var err error
@@ -60,6 +71,9 @@ func capturePreviewContext(runner *CommandRunner, root, destination string, sour
 		return c, err
 	}
 	if err = previewPhysicalPath(c.CommonDir); err != nil {
+		return c, err
+	}
+	if c.MutationID, err = previewMutationID(c.CommonDir); err != nil {
 		return c, err
 	}
 	if c.RootID, err = previewFileIdentity(root); err != nil {
@@ -92,14 +106,6 @@ func capturePreviewContext(runner *CommandRunner, root, destination string, sour
 			return c, err
 		}
 	}
-	if _, failed := previewMutationErrors.Load(normalizeRepositoryKey(c.CommonDir)); failed {
-		return c, fmt.Errorf("preview invalidation could not be recorded")
-	}
-	stamp, err := previewReadLimited(previewMutationStampPath(c.CommonDir), 1024)
-	if err != nil && !os.IsNotExist(err) {
-		return c, err
-	}
-	c.MutationID = string(stamp)
 	head := runner.RunGit(root, "rev-parse", "--verify", "HEAD")
 	branch := runner.RunGit(root, "symbolic-ref", "-q", "HEAD")
 	c.Revision = strings.TrimSpace(head.Stdout) + "\x00" + strings.TrimSpace(branch.Stdout)

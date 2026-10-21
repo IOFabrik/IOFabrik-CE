@@ -265,22 +265,29 @@ func (s *PreviewGenerationService) GeneratePreview(repoPath, sourcePath, operati
 		return fail("Another preview is being generated. Wait for it to finish, then try again.", nil)
 	}
 	defer globalRelease()
-	s.emit(operationID, "starting")
 	repoRelease, err := acquirePreviewLock(filepath.Join(s.stateDir, "repo-locks", previewPathKey(common)+".lock"), true)
 	if err != nil {
 		return fail("The project is changing. Finish the current operation, then generate the preview again.", err)
 	}
 	recoveryErr := recoverPreviewPublication(s.stateDir, root)
+	requestMutation, mutationErr := previewMutationID(common)
 	repoRelease()
 	if recoveryErr != nil {
 		return fail("A previous preview needs recovery. Check the project and retained recovery files before generating another preview.", recoveryErr)
 	}
+	if mutationErr != nil {
+		return fail("Cannot verify the project location. Reopen the project and try again.", mutationErr)
+	}
+	s.emit(operationID, "starting")
 	if err := validatePreviewDestination(destination); err != nil {
 		return fail("The preview folder cannot be replaced safely. Check its permissions and remove links or special files, then select Generate preview again.", err)
 	}
 	before, err := capturePreviewContext(s.runner, root, destination, sourcePath)
 	if err != nil {
 		return fail("Cannot verify the project location. Reopen the project and try again.", err)
+	}
+	if before.MutationID != requestMutation {
+		return fail("Preview discarded because the project changed. Generate it again for the current file.", errPreviewDiscarded)
 	}
 	helper, err := s.resolveHelper()
 	if err != nil {

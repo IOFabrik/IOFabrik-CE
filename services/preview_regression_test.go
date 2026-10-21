@@ -105,8 +105,7 @@ func TestPreviewPublicationRetainsJournalUntilStageRemoved(t *testing.T) {
 	}
 	s, root, source := previewTestService(t)
 	id := newPreviewOperationID()
-	gitDir, _ := gitDirPath(s.runner, root)
-	stage := previewPrivateStagePath(gitDir, id)
+	stage := previewStagePath(filepath.Join(root, "Controller.preview"), id)
 	s.publicationFault = func(phase string) error {
 		if phase == "installed" {
 			if err := os.Chmod(stage, 0500); err != nil {
@@ -126,7 +125,7 @@ func TestPreviewPublicationRetainsJournalUntilStageRemoved(t *testing.T) {
 	if result := NewGitService().CommitAll(root, "Save after completed publication"); !result.Success {
 		t.Error("private cleanup blocked Save", result)
 	}
-	if files := runGitOutput(t, root, "ls-files"); strings.Contains(files, "iofabrik-previews") {
+	if files := runGitOutput(t, root, "ls-files"); strings.Contains(files, ".iofabrik-preview-") {
 		t.Fatal("private staging entered Save")
 	}
 	if err := os.Chmod(stage, 0700); err != nil {
@@ -189,8 +188,7 @@ func TestPreviewCanStopBackgroundTasksDuringGeneration(t *testing.T) {
 func TestPreviewInterruptedPrivateStagingDoesNotBlockSave(t *testing.T) {
 	s, root, source := previewTestService(t)
 	id := newPreviewOperationID()
-	gitDir, _ := gitDirPath(s.runner, root)
-	stage := previewPrivateStagePath(gitDir, id)
+	stage := previewStagePath(filepath.Join(root, "Controller.preview"), id)
 	s.publicationFault = func(phase string) error {
 		if phase == "prepared" {
 			panic("process lost while preparing output")
@@ -212,7 +210,7 @@ func TestPreviewInterruptedPrivateStagingDoesNotBlockSave(t *testing.T) {
 	if result := NewGitService().CommitAll(root, "Save during preview recovery"); !result.Success {
 		t.Fatal("interrupted preview blocked Save", result)
 	}
-	if files := runGitOutput(t, root, "ls-files"); strings.Contains(files, "iofabrik-previews") {
+	if files := runGitOutput(t, root, "ls-files"); strings.Contains(files, ".iofabrik-preview-") {
 		t.Fatal("private staging entered Save")
 	}
 	if err := recoverPreviewPublication(s.stateDir, root); err != nil {
@@ -224,7 +222,7 @@ func TestPreviewInterruptedPrivateStagingDoesNotBlockSave(t *testing.T) {
 }
 
 func TestPreviewRecoveryAcceptsLegacyAndAlreadyCleanedStages(t *testing.T) {
-	for _, layout := range []string{"legacy", "already-cleaned"} {
+	for _, layout := range []string{"legacy", "git-dir", "already-cleaned"} {
 		t.Run(layout, func(t *testing.T) {
 			s, root, source := previewTestService(t)
 			id := newPreviewOperationID()
@@ -251,14 +249,23 @@ func TestPreviewRecoveryAcceptsLegacyAndAlreadyCleanedStages(t *testing.T) {
 			if err := json.Unmarshal(data, &record); err != nil {
 				t.Fatal(err)
 			}
-			gitDir, _ := gitDirPath(s.runner, root)
-			stage := previewPrivateStagePath(gitDir, id)
+			stage := previewStagePath(filepath.Join(root, "Controller.preview"), id)
 			if layout == "legacy" {
 				if err := os.Rename(stage, previewStagePath(root, id)); err != nil {
 					t.Fatal(err)
 				}
 				record.StageInProject = false
 				record.StageInGitDir = false
+			} else if layout == "git-dir" {
+				oldStage := previewPrivateStagePath(record.GitDir, id)
+				if err := os.MkdirAll(filepath.Dir(oldStage), 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Rename(stage, oldStage); err != nil {
+					t.Fatal(err)
+				}
+				record.StageInProject = false
+				record.StageInGitDir = true
 			} else {
 				record.Committed = true
 				if err := os.RemoveAll(stage); err != nil {

@@ -103,7 +103,7 @@ func TestPreviewPublicationRechecksDestinationLinks(t *testing.T) {
 }
 
 func TestPreviewRecoveryPreservesLaterUserActions(t *testing.T) {
-	for _, action := range []string{"save", "save-unrelated", "edit-preview", "delete-preview", "edit-source", "switch-away-and-back"} {
+	for _, action := range []string{"save", "save-unrelated", "clean", "edit-preview", "delete-preview", "edit-source", "switch-away-and-back"} {
 		t.Run(action, func(t *testing.T) {
 			s, root, source := previewTestService(t)
 			branch := strings.TrimSpace(runGitOutput(t, root, "symbolic-ref", "--short", "HEAD"))
@@ -148,6 +148,10 @@ func TestPreviewRecoveryPreservesLaterUserActions(t *testing.T) {
 				if result := NewGitService().CommitFiles(root, "Save unrelated notes", []string{"notes.txt"}); !result.Success {
 					t.Fatal("selected Save was blocked by preview recovery", result)
 				}
+			case "clean":
+				if result := NewGitService().Clean(root); !result.Success {
+					t.Fatal(result)
+				}
 			case "edit-preview":
 				want = "later user edit"
 				if err := os.WriteFile(routine, []byte(want), 0600); err != nil {
@@ -187,7 +191,7 @@ func TestPreviewRecoveryPreservesLaterUserActions(t *testing.T) {
 			if err := acdpair.Decode(data, &record); err != nil {
 				t.Fatal(err)
 			}
-			previous := filepath.Join(previewPrivateStagePath(record.GitDir, record.OperationID), "previous")
+			previous := filepath.Join(previewStagePath(destination, record.OperationID), "previous")
 			if data, err := os.ReadFile(filepath.Join(previous, "old-notes.txt")); err != nil || string(data) != "previous notes" {
 				t.Fatal("recovery discarded prior wrapper content", err)
 			}
