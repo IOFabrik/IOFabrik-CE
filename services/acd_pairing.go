@@ -7,14 +7,11 @@ import (
 	"fmt"
 	"io"
 	"iofabrik/internal/acdpair"
-	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
 )
-
-const acdPairMessage = "The ACD and its generated files could not be verified. Select the complete project and save again on Windows with the preview tools installed."
 
 type gitACDSnapshot struct {
 	runner     *CommandRunner
@@ -26,8 +23,6 @@ type gitACDSnapshot struct {
 
 func readACDTree(runner *CommandRunner, repo, revision string) (*gitACDSnapshot, error) {
 	read := *runner
-	disabled := false
-	read.ldsdkEnabled = &disabled
 	read.previewOwner = true
 	resolved := read.RunGit(repo, "rev-parse", "--verify", "--end-of-options", revision+"^{tree}")
 	if !resolved.Success {
@@ -180,7 +175,7 @@ func verifyACDRevision(runner *CommandRunner, repo, revision string, parents ...
 		return err
 	}
 	// Include every actual commit parent, even when checking an explicit commit
-	// independently or adopting an externally created merge.
+	// independently, including externally created merges.
 	ancestry := snapshot.runner.RunGit(repo, "rev-list", "--parents", "-n", "1", revision, "--")
 	if ancestry.Success {
 		fields := strings.Fields(ancestry.Stdout)
@@ -225,113 +220,4 @@ func verifyACDRevision(runner *CommandRunner, repo, revision string, parents ...
 		}
 	}
 	return acdpair.ValidateTransition(snapshot, previous)
-}
-
-type workingACDSnapshot struct {
-	root  string
-	files map[string]acdpair.Entry
-}
-
-func (s *workingACDSnapshot) Entries() map[string]acdpair.Entry { return s.files }
-func (s *workingACDSnapshot) Read(p string) ([]byte, error) {
-	entry, ok := s.files[p]
-	if !ok || entry.Size > acdpair.MaxManifestBytes {
-		return nil, fmt.Errorf("file unavailable or too large")
-	}
-	return os.ReadFile(filepath.Join(s.root, filepath.FromSlash(p)))
-}
-func (s *workingACDSnapshot) Digest(p string) (acdpair.Digest, error) {
-	file, err := os.Open(filepath.Join(s.root, filepath.FromSlash(p)))
-	if err != nil {
-		return acdpair.Digest{}, err
-	}
-	defer file.Close()
-	return acdpair.Hash(file)
-}
-
-func workingACDGroup(root, source string) (*workingACDSnapshot, error) {
-	s := &workingACDSnapshot{root: root, files: map[string]acdpair.Entry{}}
-	add := func(p string, info os.FileInfo) error {
-		if !info.Mode().IsRegular() || previewPhysicalPath(p) != nil {
-			return fmt.Errorf("unsupported project file")
-		}
-		rel, err := filepath.Rel(root, p)
-		if err != nil {
-			return err
-		}
-		s.files[filepath.ToSlash(rel)] = acdpair.Entry{Mode: "100644", Size: info.Size()}
-		return nil
-	}
-	sourcePath := filepath.Join(root, filepath.FromSlash(source))
-	info, err := os.Lstat(sourcePath)
-	if err != nil {
-		return nil, err
-	}
-	if err := add(sourcePath, info); err != nil {
-		return nil, err
-	}
-	preview := filepath.Join(root, filepath.FromSlash(acdpair.Preview(source)))
-	err = filepath.Walk(preview, func(p string, info os.FileInfo, err error) error {
-		if err != nil {
-			return err
-		}
-		if info.IsDir() {
-			return previewPhysicalPath(p)
-		}
-		return add(p, info)
-	})
-	return s, err
-}
-
-// A pointer proves identity, not possession. Saving requires the local LFS
-// object too; SDK-free history/destination checks deliberately skip this step.
-func verifyACDLocalPayloads(runner *CommandRunner, repo, revision string) error {
-	snapshot, err := readACDTree(runner, repo, revision)
-	if err != nil {
-		return err
-	}
-	mediaDir := ""
-	for p, entry := range snapshot.files {
-		if !acdpair.Eligible(filepath.Base(p)) || entry.Size > 1024 {
-			continue
-		}
-		data, err := snapshot.Read(p)
-		if err != nil {
-			return err
-		}
-		digest, pointer, err := acdpair.LFSPointer(data)
-		if err != nil {
-			return err
-		}
-		if !pointer {
-			continue
-		}
-		if mediaDir == "" {
-			environment := runner.RunGit(repo, "lfs", "env")
-			if environment.Success {
-				for _, line := range strings.Split(environment.Stdout, "\n") {
-					if value, ok := strings.CutPrefix(strings.TrimSuffix(line, "\r"), "LocalMediaDir="); ok {
-						mediaDir = value
-					}
-				}
-			}
-			if !filepath.IsAbs(mediaDir) {
-				return fmt.Errorf("%s: cannot locate the local Git LFS payload", p)
-			}
-		}
-		location := filepath.Join(mediaDir, digest.SHA256[:2], digest.SHA256[2:4], digest.SHA256)
-		if err := previewPhysicalPath(location); err != nil {
-			return err
-		}
-		file, err := os.Open(location)
-		if err != nil {
-			return err
-		}
-		actual, err := acdpair.Hash(file)
-		file.Close()
-		if err != nil || actual != digest {
-			return fmt.Errorf("%s: local Git LFS payload is missing or changed", p)
-		}
-	}
-	return nil
 }

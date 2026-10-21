@@ -24,12 +24,11 @@ type CommandResult struct {
 
 // CommandRunner executes shell commands with working directory support
 type CommandRunner struct {
-	Timeout      time.Duration
-	credentials  *gitCredentialProfile
-	previewOwner bool
-	ldsdkEnabled *bool
-	acdSave      *acdSaveContext
-	indexFile    string // Operation-local alternate index; never changes process environment.
+	Timeout       time.Duration
+	credentials   *gitCredentialProfile
+	previewOwner  bool
+	saveSelection *saveSelection
+	indexFile     string // Operation-local alternate index; never changes process environment.
 }
 
 // NewCommandRunner creates a new CommandRunner with default timeout
@@ -46,11 +45,11 @@ func (r *CommandRunner) runWithStderr(ctx context.Context, stderr io.Writer, nam
 	return r.runWithWriters(ctx, "", io.Discard, stderr, name, args...)
 }
 
-func (r *CommandRunner) prepare(ctx context.Context, workDir, name string, args []string, stdout, stderr io.Writer) (*exec.Cmd, func()) {
+func (r *CommandRunner) prepare(ctx context.Context, workDir, name string, args []string) (*exec.Cmd, func()) {
 	cleanup := func() {}
-	var gateErr error
+	var selectionErr error
 	if name == GitPath() || name == "git" {
-		args, cleanup, gateErr = r.prepareLDSDKGit(ctx, workDir, args, stdout, stderr)
+		args, cleanup, selectionErr = r.prepareSaveSelection(workDir, args)
 	}
 	if r.credentials != nil && (name == GitPath() || name == "git") {
 		args = r.credentials.gitArgs(args)
@@ -59,8 +58,8 @@ func (r *CommandRunner) prepare(ctx context.Context, workDir, name string, args 
 	// Hooks and transports can inherit output pipes. A cancelled command must
 	// not keep the caller waiting indefinitely for a descendant to close them.
 	cmd.WaitDelay = 2 * time.Second
-	if gateErr != nil {
-		cmd.Err = gateErr
+	if selectionErr != nil {
+		cmd.Err = selectionErr
 	}
 	cmd.Dir = workDir
 	cmd.SysProcAttr = hideWindowAttr()
@@ -100,7 +99,7 @@ func (r *CommandRunner) runWithInput(ctx context.Context, workDir string, stdin 
 		return CommandResult{ExitCode: -1, Error: guardErr.Error(), Stderr: guardErr.Error()}
 	}
 	defer release()
-	cmd, cleanup := r.prepare(ctx, workDir, name, args, stdout, stderr)
+	cmd, cleanup := r.prepare(ctx, workDir, name, args)
 	defer cleanup()
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
@@ -139,7 +138,7 @@ func (r *CommandRunner) RunWithContext(ctx context.Context, workDir string, name
 	start := time.Now()
 
 	var stdout, stderr bytes.Buffer
-	cmd, cleanup := r.prepare(ctx, workDir, name, args, &stdout, &stderr)
+	cmd, cleanup := r.prepare(ctx, workDir, name, args)
 	defer cleanup()
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
@@ -216,7 +215,7 @@ func (r *CommandRunner) RunGitRaw(repoPath string, args ...string) ([]byte, erro
 
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	cmd, cleanup := r.prepare(ctx, repoPath, GitPath(), args, &stdout, &stderr)
+	cmd, cleanup := r.prepare(ctx, repoPath, GitPath(), args)
 	defer cleanup()
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
@@ -317,7 +316,7 @@ func (r *CommandRunner) RunWithContextAndStdin(ctx context.Context, workDir stri
 	start := time.Now()
 
 	var stdout, stderr bytes.Buffer
-	cmd, cleanup := r.prepare(ctx, workDir, name, args, &stdout, &stderr)
+	cmd, cleanup := r.prepare(ctx, workDir, name, args)
 	defer cleanup()
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
@@ -523,4 +522,18 @@ func setEnvCaseInsensitive(env []string, key string, value string) []string {
 		}
 	}
 	return append(env, entry)
+}
+
+func gitVerb(args []string) (string, []string) {
+	for i := 0; i < len(args); i++ {
+		if args[i] == "-c" || args[i] == "-C" || args[i] == "--git-dir" || args[i] == "--work-tree" {
+			i++
+			continue
+		}
+		if strings.HasPrefix(args[i], "-") {
+			continue
+		}
+		return args[i], args[i+1:]
+	}
+	return "", nil
 }

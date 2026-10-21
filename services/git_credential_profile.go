@@ -17,7 +17,6 @@ type gitCredentialProfile struct {
 // forGitOperation captures authentication once without changing the shared
 // runner. Nested phases reuse the same profile; local-only callers keep r.
 func (r *CommandRunner) forGitOperation(usable ...bool) *CommandRunner {
-	r = r.withLDSDKPolicy()
 	if r.credentials != nil {
 		return r
 	}

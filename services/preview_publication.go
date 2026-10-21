@@ -262,27 +262,6 @@ func (s *PreviewGenerationService) publishPreview(before previewContext, output,
 	if err := os.Mkdir(newRoot, 0700); err != nil {
 		return err
 	}
-	if before.DestinationID != "" {
-		entries, err := os.ReadDir(before.Destination)
-		if err != nil {
-			return err
-		}
-		for _, entry := range entries {
-			if entry.Name() == "RSLogix5000Content" || entry.Name() == ".gitattributes" || entry.Name() == acdpair.ManifestName {
-				continue
-			}
-			source := filepath.Join(before.Destination, entry.Name())
-			target := filepath.Join(newRoot, entry.Name())
-			if entry.IsDir() {
-				err = copyPreviewTree(source, target)
-			} else {
-				err = copyFile(source, target)
-			}
-			if err != nil {
-				return err
-			}
-		}
-	}
 	if err := copyPreviewTree(filepath.Join(output, "RSLogix5000Content"), filepath.Join(newRoot, "RSLogix5000Content")); err != nil {
 		return err
 	}
@@ -322,7 +301,7 @@ func (s *PreviewGenerationService) publishPreview(before previewContext, output,
 	if err != nil || after != before {
 		return fmt.Errorf("project context changed during generation")
 	}
-	if err := validatePreviewDestination(s.runner, before.Root, before.Destination); err != nil {
+	if err := validatePreviewDestination(before.Destination); err != nil {
 		return err
 	}
 	newID, err := previewFileIdentity(newRoot)

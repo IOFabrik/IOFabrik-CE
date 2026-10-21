@@ -75,25 +75,25 @@ func TestPreviewWindowsSDKIntegration(t *testing.T) {
 			}
 		}
 	}
-	if notes, err := os.ReadFile(filepath.Join(destination, "notes.txt")); err != nil || string(notes) != "keep me" {
-		t.Fatalf("regeneration lost unrelated preview content: %v", err)
+	if _, err := os.Lstat(filepath.Join(destination, "notes.txt")); !os.IsNotExist(err) {
+		t.Fatalf("regeneration retained manually added preview content: %v", err)
 	}
 	for _, name := range []string{"app-inflight.json", "sdk-interrupted.json"} {
 		if _, err := os.Lstat(filepath.Join(s.stateDir, name)); !os.IsNotExist(err) {
 			t.Fatalf("SDK recovery state remains after successful generation: %s (%v)", name, err)
 		}
 	}
-	// The same complete output must save without another SDK invocation.
+	// Saving the source does not enroll the generated preview files.
 	if err := os.Remove(filepath.Join(root, ".gitignore")); err != nil {
 		t.Fatal(err)
 	}
-	runGitCmd(t, root, "checkout", "-b", "feat/paired-sdk-test")
-	git := NewGitService(s)
-	if result := git.CommitFiles(root, "Save paired SDK output", []string{"Controller.ACD"}); !result.Success {
+	runGitCmd(t, root, "checkout", "-b", "feat/optional-sdk-test")
+	git := NewGitService()
+	if result := git.CommitFiles(root, "Save ACD without preview", []string{"Controller.ACD"}); !result.Success {
 		t.Fatal(result.Error)
 	}
-	if err := verifyACDRevision(git.runner, root, "HEAD"); err != nil {
-		t.Fatal(err)
+	if got := actionGit(t, root, "ls-tree", "-r", "--name-only", "HEAD", "Controller.preview"); got != "" {
+		t.Fatalf("Save expanded the source selection: %q", got)
 	}
-	t.Log("Real SDK generation and regeneration preserved source/index bytes, unrelated content, and Hidden attributes")
+	t.Log("Real SDK generation replaced the whole preview folder while preserving source/index bytes and Hidden attributes")
 }

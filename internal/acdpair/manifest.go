@@ -70,15 +70,15 @@ func Eligible(name string) bool {
 
 func Preview(source string) string { return strings.TrimSuffix(source, path.Ext(source)) + ".preview" }
 
-// A source may live beside another preview's owned subtree, but never inside
-// it: regeneration and deletion replace that entire subtree.
+// Preview folders are disposable. An authoritative source must live outside
+// them because regeneration replaces the entire folder.
 func SafeSourcePath(source string) bool {
 	if !SafePath(source) || !Eligible(path.Base(source)) {
 		return false
 	}
 	parts := strings.Split(source, "/")
-	for i := 0; i+2 < len(parts); i++ {
-		if strings.HasSuffix(strings.ToLower(parts[i]), ".preview") && strings.EqualFold(parts[i+1], ContentRoot) {
+	for _, part := range parts[:len(parts)-1] {
+		if strings.HasSuffix(strings.ToLower(part), ".preview") {
 			return false
 		}
 	}

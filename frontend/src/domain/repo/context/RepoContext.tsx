@@ -3697,10 +3697,9 @@ const generateOperationId = useCallback((): string => {
   const displayRepoStatus = useMemo(() => {
     if (!repoStatus?.changedFiles) return repoStatus;
     const changedFiles = repoStatus.changedFiles
-      .filter(file => !isActivePreviewStagingPath(file.path, previewNotification))
-      .map(file => !ldsdkEnabled && file.saveGroup ? { ...file, saveGroup: undefined } : file);
+      .filter(file => !isActivePreviewStagingPath(file.path, previewNotification));
     return { ...repoStatus, changedFiles, hasChanges: changedFiles.length > 0 };
-  }, [repoStatus, previewNotification, ldsdkEnabled]);
+  }, [repoStatus, previewNotification]);
 
   // ===== Memoized Context Value =====
   const value = useMemo<RepoContextValue>(() => ({

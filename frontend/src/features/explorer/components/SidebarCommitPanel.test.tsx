@@ -371,18 +371,18 @@ describe('SidebarCommitPanel save workflow', () => {
     { path: 'one.txt', name: 'one.txt', status: 'modified' },
     { path: 'two.txt', name: 'two.txt', status: 'added' },
   ];
-  it('shows the current generation stage while Save is running', () => {
-    repoStore.operationLabel = 'Exporting the copied project with Logix Designer…';
+  it('shows the current operation while Save is running', () => {
+    repoStore.operationLabel = 'Saving changes…';
     renderPanel({ isCommitting: true });
     expect(screen.getByRole('status')).toHaveTextContent(repoStore.operationLabel);
     expect(screen.getByRole('button', { name: 'Save Changes' })).toBeDisabled();
     repoStore.operationLabel = null;
   });
-  it('uncovers generation progress after the Save location has been chosen', async () => {
+  it('uncovers save progress after the Save location has been chosen', async () => {
     const { rerender } = renderPanel({ currentBranch: 'main', repoPath: '/generation-progress' });
     await enterMessageAndSave();
     expect(screen.getByRole('heading', { name: 'Save on the default branch?' })).toBeInTheDocument();
-    repoStore.operationLabel = 'Exporting the copied project with Logix Designer…';
+    repoStore.operationLabel = 'Saving changes…';
     rerender({ isCommitting: true });
     expect(screen.queryByRole('heading', { name: 'Save on the default branch?' })).not.toBeInTheDocument();
     expect(screen.getByRole('status')).toHaveTextContent(repoStore.operationLabel);
@@ -424,20 +424,29 @@ describe('SidebarCommitPanel save workflow', () => {
       expect(onCommit).not.toHaveBeenCalled();
     }
   });
-  it('selects every changed project member through one checkbox', async () => {
-    const group: FileStatus[] = [
-      { path: 'Controller.ACD', name: 'Controller.ACD', status: 'modified', saveGroup: 'Controller.ACD' },
-      { path: 'Controller.preview/manifest.json', name: 'manifest.json', status: 'modified', saveGroup: 'Controller.ACD' },
-      { path: 'Controller.preview/RSLogix5000Content/old.xml', name: 'old.xml', status: 'deleted', saveGroup: 'Controller.ACD' },
+  it.each([
+    'Controller.ACD',
+    'Controller.preview/manifest.json',
+    'Controller.preview/RSLogix5000Content/old.xml',
+  ])('saves %s independently and preserves unrelated selections', async (selectedPath) => {
+    const projectFiles: FileStatus[] = [
+      { path: 'Controller.ACD', name: 'Controller.ACD', status: 'modified' },
+      { path: 'Controller.preview/manifest.json', name: 'manifest.json', status: 'modified' },
+      { path: 'Controller.preview/RSLogix5000Content/old.xml', name: 'old.xml', status: 'deleted' },
     ];
-    const { onCommit } = renderPanel({ changedFiles: [...group, files[0]] });
-    expect(screen.getAllByRole('checkbox', { name: /Include .* in Save/ })).toHaveLength(2);
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Include Controller.ACD project in Save' }));
+    const { onCommit } = renderPanel({ changedFiles: [...projectFiles, files[0], files[1]] });
+    expect(screen.getAllByRole('checkbox', { name: /Include .* in Save/ })).toHaveLength(5);
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Include two.txt in Save' }));
+    for (const file of projectFiles) {
+      if (file.path !== selectedPath) {
+        fireEvent.click(screen.getByRole('checkbox', { name: `Include ${file.path} in Save` }));
+      }
+    }
+    await enterMessageAndSave();
+    expect(onCommit).toHaveBeenLastCalledWith('Update valve timing', false, [selectedPath, 'one.txt']);
+    fireEvent.click(screen.getByRole('checkbox', { name: `Include ${selectedPath} in Save` }));
     await enterMessageAndSave();
     expect(onCommit).toHaveBeenLastCalledWith('Update valve timing', false, ['one.txt']);
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Include Controller.ACD project in Save' }));
-    await enterMessageAndSave();
-    expect(onCommit).toHaveBeenLastCalledWith('Update valve timing', false, [...group.map(file => file.path), 'one.txt']);
   });
 
  });

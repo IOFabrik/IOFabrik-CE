@@ -1,12 +1,12 @@
 # Signed preview format
 
-Schema 2 authenticates the complete ACD/output pair with Ed25519. Raw SHA-256 and byte sizes remain the content identifiers, including Git LFS payload identities. The Windows helper creates the signed record; public app and standalone verification need no SDK, license provider, signing secret, or server.
+Schema 2 authenticates helper-generated artifacts with Ed25519. Raw SHA-256 and byte sizes remain the content identifiers, including Git LFS payload identities. The Windows helper creates the signed record; public app and standalone verification need no SDK, license provider, signing secret, or server. This validation applies to explicit generation results and diagnostic verification. Preview metadata and validity are not conditions for Git operations.
 
 ## Manifest and ownership
 
 `manifest.json` contains `schemaVersion`, `source` (`path`, `sha256`, `sizeBytes`), `generator` (`helperVersion`, `vendorRevision`, `formatVersion`, `configurationSha256`), sorted `files` (`path`, `sha256`, `sizeBytes`), and `signature` (`algorithm`, `keyId`, `value`). The helper returns an empty `source.path`; the app sets that mutable locator and validates it against the actual source and enclosing preview. All other fields are authenticated except the signature value itself.
 
-Files include the complete `RSLogix5000Content/` subtree and the prescribed `.gitattributes`. The manifest excludes itself. The helper writes attributes; publication copies them and independently checks their exact bytes and effective Git rules. Unrelated wrapper siblings are outside this ownership contract. Inventory paths use `/`, are strictly increasing by UTF-8 bytes, and must satisfy existing safe-path and case-collision checks. Source and inventory digests are 64 lowercase hexadecimal SHA-256 characters; sizes are nonnegative signed 64-bit integers. Configuration identity is the digest of `RSLogix5000Content/export-options.yaml`.
+Files include the complete `RSLogix5000Content/` subtree and the prescribed `.gitattributes`. The manifest excludes itself. The helper writes attributes; publication copies them and independently checks their exact bytes and effective Git rules. The entire destination wrapper is disposable: explicit regeneration replaces all old contents, including files outside the signed inventory. Inventory paths use `/`, are strictly increasing by UTF-8 bytes, and must satisfy existing safe-path and case-collision checks. Source and inventory digests are 64 lowercase hexadecimal SHA-256 characters; sizes are nonnegative signed 64-bit integers. Configuration identity is the digest of `RSLogix5000Content/export-options.yaml`.
 
 Repository location, source filename, preview-wrapper name, operation IDs, timestamps, and machine identity are excluded from signing. An intact pair can move or be renamed without SDK work. Internal generated paths, source bytes, and all generator/configuration metadata remain bound. Identical signed fields and key produce identical signatures; this does not promise deterministic SDK exports.
 
@@ -35,6 +35,6 @@ This prevents manual edits and independent scripts from repairing provenance by 
 
 ## Validation and recovery
 
-Verify the signature, source identity, required options and attributes, full inventory, physical paths, and actual bytes. Recheck staged artifacts before publication; immutable Git validation uses the same manifest verifier. Save regenerates missing/invalid previews through the supported helper flow. CLI verification and Git gates reject invalid/unsigned pairs; they do not regenerate. Regeneration requires Windows and the complete supported preview tools.
+Explicit generation verifies the signature, source identity, required options and attributes, full inventory, physical paths, and actual bytes. It rechecks staged artifacts before publication. The standalone diagnostic verifier also uses this manifest verifier. Save and other Git operations neither invoke it nor regenerate previews. Regeneration requires an explicit request on Windows with the complete supported preview tools.
 
-Schema 1 and older helper protocols are rejected. There is no metadata migration or unsigned fallback. Users can regenerate an owned preview from its ACD. Source changes after the helper's capture remain separate snapshots and cannot acquire the old signature.
+New generation results using schema 1 or older helper protocols are rejected. There is no metadata migration or unsigned helper fallback. Existing previews with absent, invalid, or older metadata can still be saved normally or replaced through explicit regeneration. Source changes after the helper's capture remain separate snapshots and cannot acquire the old signature.

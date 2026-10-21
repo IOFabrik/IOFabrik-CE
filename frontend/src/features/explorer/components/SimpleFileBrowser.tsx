@@ -669,12 +669,14 @@ function Toolbar({
   );
 }
 
-const GeneratePreviewMenuItem = memo(function GeneratePreviewMenuItem({ fileName, onGenerate }: { fileName: string; onGenerate: () => void }) {
-  const { operationInProgress, ldsdkEnabled } = useRepo();
+const GeneratePreviewMenuItem = memo(function GeneratePreviewMenuItem({ file, onGenerate }: { file: FileEntry; onGenerate: () => void }) {
+  const { operationInProgress, ldsdkEnabled, repoPath } = useRepo();
   if (!ldsdkEnabled) return null;
-  // Menu content mounts on open, so eligibility uses the current file's basename.
-  const parts = fileName.split('.');
-  const eligible = parts.length === 2 && parts[0].length > 0 && parts[1].toLowerCase() === 'acd';
+  // Preview contents are disposable and cannot be authoritative generation sources.
+  const parts = file.name.split('.');
+  const inPreview = getRelativePathFromRoot(file.path, repoPath).replace(/\\/g, '/').split('/').slice(0, -1)
+    .some(part => part.toLowerCase().endsWith('.preview'));
+  const eligible = !inPreview && parts.length === 2 && parts[0].length > 0 && parts[1].toLowerCase() === 'acd';
 
   return (
     <ContextMenuItem disabled={!eligible || operationInProgress} onSelect={onGenerate}>
@@ -769,7 +771,7 @@ function FileItemGrid({ file, gitStatus, isLfs, lockOwner, isOwnLock, isSelected
             <ContextMenuShortcut>␣</ContextMenuShortcut>
           </ContextMenuItem>
         )}
-        {!file.isDirectory && <GeneratePreviewMenuItem fileName={file.name} onGenerate={() => onContextAction?.('generate-preview', file)} />}
+        {!file.isDirectory && <GeneratePreviewMenuItem file={file} onGenerate={() => onContextAction?.('generate-preview', file)} />}
         <ContextMenuSeparator />
         <ContextMenuItem
           disabled={operationInProgress || lockDisabled}
@@ -999,7 +1001,7 @@ const FileTableRow = memo(function FileTableRow({ file, gitStatus, isLfs, lockOw
             <ContextMenuShortcut>␣</ContextMenuShortcut>
           </ContextMenuItem>
         )}
-        {!file.isDirectory && <GeneratePreviewMenuItem fileName={file.name} onGenerate={() => onContextAction?.('generate-preview', file)} />}
+        {!file.isDirectory && <GeneratePreviewMenuItem file={file} onGenerate={() => onContextAction?.('generate-preview', file)} />}
         <ContextMenuSeparator />
         <ContextMenuItem
           disabled={operationInProgress || lockDisabled}

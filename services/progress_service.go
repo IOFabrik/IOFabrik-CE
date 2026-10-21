@@ -104,10 +104,6 @@ func parseGitProgress(line string) (phase string, percent int, message string) {
 	if line == "" {
 		return "", -1, ""
 	}
-	if strings.Contains(line, "IOFABRIK_ACD_GATE:") {
-		return "error", -1, acdPairMessage
-	}
-
 	if matches := progressPercentRegex.FindStringSubmatch(line); matches != nil {
 		phase = strings.TrimSpace(strings.ToLower(matches[1]))
 		if pct, err := strconv.Atoi(matches[2]); err == nil {
