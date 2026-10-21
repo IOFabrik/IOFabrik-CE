@@ -3,7 +3,7 @@ import { useAuth } from '../context';
 import { AppLayout } from '../widgets/layout';
 import Spinner from '../shared/ui/Spinner';
 import { useLoginTheme } from '../shared/hooks/useLoginTheme';
-import { AnalyticsProvider, AuthProvider, RepoProvider } from './providers';
+import { AuthProvider, RepoProvider } from './providers';
 import { ConflictQueueProvider } from '../features/conflict';
 import { IntegrationSessionProvider } from '../features/integration';
 import { LayoutProvider } from '../context';
@@ -11,9 +11,7 @@ import { LayoutProvider } from '../context';
 function App(): JSX.Element {
   return (
     <AuthProvider>
-      <AnalyticsProvider>
-        <AuthGate />
-      </AnalyticsProvider>
+      <AuthGate />
     </AuthProvider>
   );
 }

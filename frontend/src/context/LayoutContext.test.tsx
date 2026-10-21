@@ -11,11 +11,6 @@ const settingsServiceMock = vi.hoisted(() => ({
 
 vi.mock('../../bindings/iofabrik/services/settingsservice', () => settingsServiceMock);
 
-vi.mock('../domain/analytics/analytics', () => ({
-  trackViewChanged: vi.fn(),
-  trackSettingsOpened: vi.fn(),
-}));
-
 vi.mock('../shared/hooks/useWindowSize', () => ({
   useWindowSize: () => ({ shouldCollapseSidebar: () => false }),
 }));

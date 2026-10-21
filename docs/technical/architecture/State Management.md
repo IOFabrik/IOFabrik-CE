@@ -25,11 +25,10 @@ Priority 3: Polling (Fallback)
 ```
 App.tsx
 └── AuthProvider (AuthContext)        ← Supabase session
-    └── AnalyticsProvider             ← PostHog wrapper
-        └── AuthGate                  ← Routes: Login or Main App
-            └── RepoProvider (RepoContext)  ← Git state machine
-                └── LayoutProvider (LayoutContext) ← UI state
-                    └── AppLayout     ← VS Code-like shell
+    └── AuthGate                      ← Session hydration
+        └── RepoProvider (RepoContext)  ← Git state machine
+            └── LayoutProvider (LayoutContext) ← UI state
+                └── AppLayout         ← VS Code-like shell
 ```
 
 ### RepoContext — Git State Machine

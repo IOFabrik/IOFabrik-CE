@@ -17,7 +17,7 @@ install and optional local-library override.
 ## Local configuration
 
 Copy `frontend/.env.example` to `frontend/.env.local` only if you need optional
-account or analytics integrations. Use your own project values. Missing account
+account integration. Use your own project values. Missing account
 configuration disables account sign-in; never put server secrets in `VITE_*`
 variables because these are embedded in the desktop frontend.
 

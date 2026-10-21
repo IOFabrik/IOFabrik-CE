@@ -6,15 +6,13 @@
 
 ```tsx
 <AuthProvider>           // Session, login/logout
-  <AnalyticsProvider>    // PostHog tracking
-    <AuthGate>           // Routes to Login or Main App
-      <RepoProvider>     // Git state machine
-        <LayoutProvider> // UI state (sidebar, tabs, theme)
-          <AppLayout />  // VS Code-like shell
-        </LayoutProvider>
-      </RepoProvider>
-    </AuthGate>
-  </AnalyticsProvider>
+  <AuthGate>             // Session hydration
+    <RepoProvider>       // Git state machine
+      <LayoutProvider>   // UI state (sidebar, tabs, theme)
+        <AppLayout />    // VS Code-like shell
+      </LayoutProvider>
+    </RepoProvider>
+  </AuthGate>
 </AuthProvider>
 ```
 

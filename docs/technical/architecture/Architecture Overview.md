@@ -94,7 +94,6 @@ The frontend combines events with a 30-second polling fallback and immediate ref
 | State Management | React Context | — | 3 providers (Repo, Layout, Auth) |
 | Auth | Supabase | Latest | User authentication |
 | Session Storage | go-keyring | — | OS keychain (macOS/Windows/Linux) |
-| Analytics | PostHog | posthog-js | Event tracking |
 | Notifications | sonner | — | Toast notifications |
 | Virtualization | @tanstack/react-virtual | — | Large list performance |
 | File Diffing | react-diff-view | — | Unified/split diff rendering |
@@ -117,7 +116,7 @@ services/                ← ALL backend logic lives here
 
 frontend/src/
   ├── app/               ← Bootstrap (App.tsx, main.tsx, providers)
-  ├── domain/            ← Business logic (auth, repo, analytics)
+  ├── domain/            ← Business logic (auth, repo)
   ├── features/          ← User-facing feature modules
   ├── shared/            ← Cross-cutting reusables (UI, hooks, constants)
   ├── viewers/           ← Pluggable file/diff viewer system

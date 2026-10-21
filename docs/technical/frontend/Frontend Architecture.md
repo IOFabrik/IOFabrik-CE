@@ -10,12 +10,11 @@ The frontend follows a **feature-sliced** architecture with clear ownership boun
 frontend/src/
 ├── app/               # Application bootstrap
 │   ├── App.tsx        # Root component (AuthGate → Login or Main App)
-│   ├── main.tsx       # Entry point (PostHog, viewer registration)
+│   ├── main.tsx       # Entry point (React root, viewer registration)
 │   ├── bootstrap/     # Startup logic
-│   └── providers/     # Provider wrappers (Auth, Repo, Analytics)
+│   └── providers/     # Provider wrappers (Auth, Repo)
 │
 ├── domain/            # Business logic (non-UI)
-│   ├── analytics/     # PostHog tracking helpers
 │   ├── auth/          # Supabase auth context & services
 │   └── repo/          # Git state machine (RepoContext, queries, commands)
 │
@@ -32,7 +31,7 @@ frontend/src/
 │
 ├── shared/            # Cross-cutting reusables
 │   ├── constants/     # VIEWS, ICON_SIZES, FILE_STATUS, etc.
-│   ├── hooks/         # useWindowSize, useLoginTheme, useAnalytics
+│   ├── hooks/         # useWindowSize, useLoginTheme
 │   ├── icons/         # Custom icons (GitLab)
 │   ├── runtime/       # Browser utils, Wails event helpers
 │   ├── ui/            # shadcn-style Radix primitives

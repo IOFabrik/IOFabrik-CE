@@ -128,30 +128,6 @@ import { onEvent } from '../../../shared/runtime/events';
 import { addRecentFolder } from '../../../shared/utils/recentFolders';
 import { clearViewerCache } from '../../../viewers/registry/viewer-cache';
 import { clearAllTabStates } from '../../../viewers/components/file/l5x';
-import {
-  trackRepoOpened,
-  trackRepoClosed,
-  trackRepoInitialized,
-  trackCommitCreated,
-  trackCommitBranchAndSave,
-  trackCommitUndone,
-  trackChangesDiscarded,
-  trackSyncStarted,
-  trackSyncCompleted,
-  trackSyncFailed,
-  trackBranchSwitched,
-  trackBranchCreated,
-  trackConflictDetected,
-  trackConflictResolved,
-  trackMergeCompleted,
-  trackMergeAborted,
-  trackErrorShown,
-  trackProjectSetupStarted,
-  trackProjectSetupCompleted,
-  trackProjectPublishAttempted,
-  trackProjectPublishFailed,
-  trackProjectPublishCompleted,
-} from '../../analytics/analytics';
 
 import type {
   RepoContextValue,
@@ -237,7 +213,6 @@ const LIVE_CONFLICT_RETRY_DELAY_MS = 150;
 // Global UI events consumed by LayoutContext for explorer tab cleanup
 const CLOSE_ALL_PREVIEW_TABS_EVENT = 'iofabrik:explorer-close-all-previews';
 const CLOSE_FILE_PREVIEW_TABS_EVENT = 'iofabrik:explorer-close-file-previews';
-const REPO_OPEN_SUCCESS_EVENT = 'iofabrik:repo-open-success';
 
 function getGitIdentityPromptMessage(reason: GitIdentityPromptReason): {
   successLocal: string;
@@ -374,12 +349,10 @@ export function RepoProvider({ children }: RepoProviderProps) {
   
   // ===== Refs =====
   const operationIdCounter = useRef(0);
-  const repoOpenTimeRef = useRef<number>(0);
   const repoRefreshSession = useRef<{ path: string | null }>({ path: null });
   const projectDefaultState = useProjectDefaultBranch(repoPath, repoRefreshSession);
   const { clearProjectDefaultBranch, refreshProjectDefaultBranch } = projectDefaultState;
   const savePendingRef = useRef(false);
-  const syncStartTimeRef = useRef<number | null>(null);
   const startupAutoPullDueRef = useRef(false);
   const startupAutoPullDoneRef = useRef(false);
   const startupAutoPullDeadlineRef = useRef<number>(Date.now() + STARTUP_AUTO_PULL_DELAY_MS);
@@ -766,12 +739,6 @@ export function RepoProvider({ children }: RepoProviderProps) {
     // Previous-project responses must not repopulate state after closing.
     repoRefreshSession.current = { path: null };
     clearProjectDefaultBranch();
-    // Track repo closed event
-    if (repoOpenTimeRef.current > 0) {
-      const sessionDuration = Math.round((Date.now() - repoOpenTimeRef.current) / 1000);
-      trackRepoClosed({ sessionDurationSeconds: sessionDuration });
-      repoOpenTimeRef.current = 0;
-    }
 
     // Stop background tasks for the current repo before clearing state
     if (repoPath) {
@@ -838,12 +805,10 @@ export function RepoProvider({ children }: RepoProviderProps) {
       }
       if (repoPath) await closeRepo();
       repoRefreshSession.current = { path };
-      let hasRemoteConfigured: boolean | null = info.isRepo ? null : false;
       
       setRepoPath(path);
       setRepoInfo(info as RepoInfo);
       addRecentFolder(path);
-      repoOpenTimeRef.current = Date.now();
       
       try {
         const currentSettings = await GetAppSettings();
@@ -856,11 +821,9 @@ export function RepoProvider({ children }: RepoProviderProps) {
         // Check if repo has remotes configured
         try {
           const remotes = await GetRemotes(path);
-          hasRemoteConfigured = !!(remotes && remotes.length > 0);
-          setHasRemote(hasRemoteConfigured);
+          setHasRemote(!!(remotes && remotes.length > 0));
         } catch (err) {
           console.error('Failed to check remotes:', err);
-          hasRemoteConfigured = null;
           setHasRemote(false);
         }
         
@@ -884,13 +847,6 @@ export function RepoProvider({ children }: RepoProviderProps) {
         setHasRemote(false);
       }
 
-      // Track repo opened event after remote detection to ensure payload correctness.
-      trackRepoOpened({
-        isGitRepo: info.isRepo,
-        hasRemote: hasRemoteConfigured,
-        branchName: info.branch || 'unknown',
-      });
-      
       try {
         await WatchDirectory(path);
       } catch (err) {
@@ -910,18 +866,10 @@ export function RepoProvider({ children }: RepoProviderProps) {
         }
       }
 
-      window.dispatchEvent(new CustomEvent(REPO_OPEN_SUCCESS_EVENT, {
-        detail: { path },
-      }));
-      
       setIsLoading(false);
       return true;
     } catch (err) {
       const error = err as Error;
-      trackErrorShown({
-        errorContext: 'repo_open',
-        actionAttempted: 'open_repo',
-      });
       showMessage('error', `Failed to open folder: ${error.message || err}`);
       setIsLoading(false);
       return false;
@@ -1092,7 +1040,7 @@ export function RepoProvider({ children }: RepoProviderProps) {
 
   // ===== Commit & Sync Operations =====
 
-  // Save on the active branch with default identity used only for analytics classification.
+  // Save on the active branch.
   const commitChanges = useCallback(async (message: string, _force = false, paths?: string[]): Promise<boolean> => {
     if (paths?.length === 0) return false;
     if (!repoPath) {
@@ -1110,9 +1058,6 @@ export function RepoProvider({ children }: RepoProviderProps) {
     try {
       const session = repoRefreshSession.current;
       if (session.path !== repoPath) return false;
-      const identity = await refreshProjectDefaultBranch();
-      const effectiveDefault = identity?.identity === 'known' ? identity.effectiveBranch : '';
-      if (session !== repoRefreshSession.current) return false;
       const hasIdentity = await promptForGitIdentityIfMissing(repoPath, 'save');
       if (!hasIdentity || session !== repoRefreshSession.current) {
         return false;
@@ -1120,42 +1065,16 @@ export function RepoProvider({ children }: RepoProviderProps) {
 
       const result = await withOperationLock('Saving changes', async () => {
         if (session !== repoRefreshSession.current) return false;
-        const info = await DetectRepo(repoPath);
-        if (session !== repoRefreshSession.current) return false;
-        const currentBranch = info.branch || '';
-        const isProtectedBranch = effectiveDefault && currentBranch && currentBranch !== 'HEAD' && !info.hasError
-          ? currentBranch === effectiveDefault : null;
-
         setIsCommitting(true);
-        const startTime = Date.now();
-        const filesChanged = paths?.length ?? repoStatus?.changedFiles?.length ?? 0;
 
         try {
           const result = await (paths ? CommitFiles(repoPath, message, paths) : CommitAll(repoPath, message));
           if (session !== repoRefreshSession.current) return false;
 
           if (!result.success) {
-            trackCommitCreated({
-              success: false,
-              filesChanged,
-              branchName: currentBranch,
-              messageLength: message.length,
-              isProtectedBranch,
-              durationMs: Date.now() - startTime,
-              errorType: 'git_error',
-            });
             showMessage('error', result.error || 'Failed to save changes');
             return false;
           }
-
-          trackCommitCreated({
-            success: true,
-            filesChanged,
-            branchName: currentBranch,
-            messageLength: message.length,
-            isProtectedBranch,
-            durationMs: Date.now() - startTime,
-          });
 
           closeAllExplorerPreviews();
 
@@ -1164,15 +1083,6 @@ export function RepoProvider({ children }: RepoProviderProps) {
           return session === repoRefreshSession.current;
         } catch (err) {
           const error = err as Error;
-          trackCommitCreated({
-            success: false,
-            filesChanged,
-            branchName: currentBranch,
-            messageLength: message.length,
-            isProtectedBranch,
-            durationMs: Date.now() - startTime,
-            errorType: 'exception',
-          });
           showMessage('error', `Failed to save: ${error.message || err}`);
           return false;
         } finally {
@@ -1183,7 +1093,7 @@ export function RepoProvider({ children }: RepoProviderProps) {
     } finally {
       savePendingRef.current = false;
     }
-  }, [repoPath, repoStatus, refreshProjectDefaultBranch, showMessage, refreshAll, closeAllExplorerPreviews, withOperationLock, promptForGitIdentityIfMissing]);
+  }, [repoPath, showMessage, refreshAll, closeAllExplorerPreviews, withOperationLock, promptForGitIdentityIfMissing]);
 
   // Generate unique operation ID
 
@@ -1223,25 +1133,13 @@ const generateOperationId = useCallback((): string => {
 
   // Handle progress modal completion
   const handleProgressComplete = useCallback((success: boolean, error?: string) => {
-    const startedAt = syncStartTimeRef.current;
-    const durationMs = startedAt ? Math.max(1, Date.now() - startedAt) : 1;
-    syncStartTimeRef.current = null;
-
     closeProgressModal();
     setIsSyncing(false);
     
     if (success) {
-      trackSyncCompleted({
-        success: true,
-        durationMs,
-      });
       showMessage('success', 'Synced successfully');
       refreshAll();
     } else if (error) {
-      trackSyncFailed({
-        errorType: 'sync_error',
-        hadConflicts: error.toLowerCase().includes('conflict'),
-      });
       showMessage('error', error);
     }
   }, [closeProgressModal, showMessage, refreshAll]);
@@ -1270,18 +1168,7 @@ const generateOperationId = useCallback((): string => {
 
     const result = await withOperationLock('Syncing', async () => {
       const operationId = generateOperationId();
-      const currentBranch = repoInfo?.branch || 'unknown';
-      const localAhead = repoStatus?.ahead ?? 0;
-      const localBehind = repoStatus?.behind ?? 0;
-      syncStartTimeRef.current = Date.now();
-      
-      // Track sync started
-      trackSyncStarted({
-        branchName: currentBranch,
-        localAhead,
-        localBehind,
-      });
-      
+
       setIsSyncing(true);
       setProgressModal({
         isOpen: true,
@@ -1296,7 +1183,6 @@ const generateOperationId = useCallback((): string => {
         const syncResult = await SyncWithProgress(repoPath, operationId, prune, tags);
 
         if (syncResult.outcome === 'needs-decisions') {
-          syncStartTimeRef.current = null;
           closeProgressModal();
           setIsSyncing(false);
           await refreshAll();
@@ -1315,11 +1201,6 @@ const generateOperationId = useCallback((): string => {
         return true;
       } catch (err) {
         const error = err as Error;
-        syncStartTimeRef.current = null;
-        trackSyncFailed({
-          errorType: 'exception',
-          hadConflicts: false,
-        });
         closeProgressModal();
         setIsSyncing(false);
         showMessage('error', `Sync failed: ${error.message || err}`);
@@ -1327,7 +1208,7 @@ const generateOperationId = useCallback((): string => {
       }
     });
     return result ?? false;
-  }, [repoPath, repoInfo, repoStatus, repoSettings, showMessage, generateOperationId, closeProgressModal, withOperationLock, refreshAll, promptForDefaultBranchSync]);
+  }, [repoPath, repoInfo, repoSettings, showMessage, generateOperationId, closeProgressModal, withOperationLock, refreshAll, promptForDefaultBranchSync]);
 
   // ===== Diff Operations =====
 
@@ -1441,8 +1322,6 @@ const generateOperationId = useCallback((): string => {
     }
     
     const result = await withOperationLock('Switching branch', async () => {
-      const fromBranch = repoInfo?.branch || 'unknown';
-      
       try {
         const result = await CheckoutBranch(repoPath, branchName);
         
@@ -1450,12 +1329,6 @@ const generateOperationId = useCallback((): string => {
           showMessage('error', result.error || 'Failed to switch branch');
           return false;
         }
-        
-        trackBranchSwitched({
-          fromBranch,
-          toBranch: branchName,
-          usedStash: false,
-        });
 
         closeAllExplorerPreviews();
         
@@ -1471,7 +1344,7 @@ const generateOperationId = useCallback((): string => {
       }
     });
     return result ?? false;
-  }, [repoPath, repoInfo, showMessage, clearSelection, refreshAll, refreshBranches, closeAllExplorerPreviews, withOperationLock]);
+  }, [repoPath, showMessage, clearSelection, refreshAll, refreshBranches, closeAllExplorerPreviews, withOperationLock]);
 
   // Create new branch and switch to it
   const createBranch = useCallback(async (branchName: string): Promise<boolean> => {
@@ -1481,8 +1354,6 @@ const generateOperationId = useCallback((): string => {
     }
     
     const result = await withOperationLock('Creating branch', async () => {
-      const fromBranch = repoInfo?.branch || 'unknown';
-      
       try {
         const result = await CreateBranchAndCheckout(repoPath, branchName);
         
@@ -1490,12 +1361,6 @@ const generateOperationId = useCallback((): string => {
           showMessage('error', result.error || 'Failed to create branch');
           return false;
         }
-        
-        trackBranchCreated({
-          branchName,
-          fromBranch,
-          movedUncommittedChanges: false,
-        });
 
         closeAllExplorerPreviews();
         
@@ -1511,7 +1376,7 @@ const generateOperationId = useCallback((): string => {
       }
     });
     return result ?? false;
-  }, [repoPath, repoInfo, showMessage, clearSelection, refreshAll, refreshBranches, closeAllExplorerPreviews, withOperationLock]);
+  }, [repoPath, showMessage, clearSelection, refreshAll, refreshBranches, closeAllExplorerPreviews, withOperationLock]);
 
   // Rename an existing branch (local + remote when upstream exists)
   const renameBranch = useCallback(async (oldName: string, newName: string): Promise<boolean> => {
@@ -1586,9 +1451,6 @@ const generateOperationId = useCallback((): string => {
     try {
       const session = repoRefreshSession.current;
       if (session.path !== repoPath) return false;
-      const identity = await refreshProjectDefaultBranch();
-      const effectiveDefault = identity?.identity === 'known' ? identity.effectiveBranch : '';
-      if (session !== repoRefreshSession.current) return false;
       const hasIdentity = await promptForGitIdentityIfMissing(repoPath, 'branch-save');
       if (!hasIdentity || session !== repoRefreshSession.current) {
         return false;
@@ -1609,8 +1471,6 @@ const generateOperationId = useCallback((): string => {
           showMessage('error', 'Switch to a branch before branching and saving.');
           return false;
         }
-        const wasOnProtectedBranch = effectiveDefault ? fromBranch === effectiveDefault : null;
-        const filesChanged = paths?.length ?? repoStatus?.changedFiles?.length ?? 0;
 
         setIsCommitting(true);
         try {
@@ -1629,12 +1489,6 @@ const generateOperationId = useCallback((): string => {
             showMessage('error', commitResult.error || 'Branch created but failed to save changes');
             return false;
           }
-
-          trackCommitBranchAndSave({
-            newBranchName: branchName,
-            filesChanged,
-            wasOnProtectedBranch,
-          });
 
           closeAllExplorerPreviews();
 
@@ -1656,8 +1510,7 @@ const generateOperationId = useCallback((): string => {
     } finally {
       savePendingRef.current = false;
     }
-  }, [repoPath, repoStatus, refreshProjectDefaultBranch, showMessage, clearSelection, refreshAll, refreshBranches, closeAllExplorerPreviews, withOperationLock, promptForGitIdentityIfMissing]);
-
+  }, [repoPath, showMessage, clearSelection, refreshAll, refreshBranches, closeAllExplorerPreviews, withOperationLock, promptForGitIdentityIfMissing]);
 
 // ===== Recovery Operations =====
 
@@ -1676,9 +1529,7 @@ const generateOperationId = useCallback((): string => {
           showMessage('error', result.error || 'Failed to undo last commit');
           return false;
         }
-        
-        trackCommitUndone({ commitsResetCount: 1 });
-        
+
         showMessage('success', result.message || 'Undid last commit');
         clearSelection();
         await refreshAll();
@@ -1700,8 +1551,6 @@ const generateOperationId = useCallback((): string => {
     }
     
     const result = await withOperationLock('Discarding changes', async () => {
-      const filesDiscarded = repoStatus?.changedFiles?.length ?? 0;
-      
       try {
         const result = await DiscardAll(repoPath, true);
         
@@ -1709,12 +1558,7 @@ const generateOperationId = useCallback((): string => {
           showMessage('error', result.error || 'Failed to discard changes');
           return false;
         }
-        
-        trackChangesDiscarded({
-          filesDiscarded,
-          wasPartial: false,
-        });
-        
+
         showMessage('success', result.message || 'All changes discarded');
         clearSelection();
         await refreshAll();
@@ -1726,7 +1570,7 @@ const generateOperationId = useCallback((): string => {
       }
     });
     return result ?? false;
-  }, [repoPath, repoStatus, showMessage, clearSelection, refreshAll, withOperationLock]);
+  }, [repoPath, showMessage, clearSelection, refreshAll, withOperationLock]);
 
   // Rewind to last snapshot
   const rewindToLastSnapshot = useCallback(async (): Promise<boolean> => {
@@ -1772,12 +1616,7 @@ const generateOperationId = useCallback((): string => {
           showMessage('error', result.error || 'Failed to discard file changes');
           return false;
         }
-        
-        trackChangesDiscarded({
-          filesDiscarded: 1,
-          wasPartial: true,
-        });
-        
+
         showMessage('success', result.message || `Discarded changes to ${filePath}`);
         setSelectedFileIndex(null);
         setCurrentDiff(null);
@@ -1913,13 +1752,7 @@ const generateOperationId = useCallback((): string => {
       
       if (result.hasConflicts) {
         setConflictedFiles((result.conflictedFiles || []) as ConflictedFile[]);
-        
-        // Track conflict detected
-        trackConflictDetected({
-          conflictedFilesCount: result.conflictedFiles?.length || 0,
-          conflictSource: 'merge',
-        });
-        
+
         showMessage('info', `Found ${result.conflictedFiles?.length || 0} potential conflict(s) when merging ${source} → ${target}`);
       }
       
@@ -2127,8 +1960,6 @@ const generateOperationId = useCallback((): string => {
         return false;
       }
 
-      trackConflictResolved({ resolutionStrategy: 'manual' });
-
       const reconciledMerge = await reconcileLiveMergeState(
         conflictCheckResult?.targetBranch || conflictCheckResult?.parentBranch || '',
         conflictCheckResult?.sourceBranch || repoInfo?.branch || '',
@@ -2184,11 +2015,6 @@ const generateOperationId = useCallback((): string => {
         setIsResolvingConflict(false);
         return false;
       }
-
-      // Track conflict resolution
-      trackConflictResolved({
-        resolutionStrategy: strategy === 'mine' ? 'ours' : strategy === 'theirs' ? 'theirs' : 'both',
-      });
 
       setFileResolutions(prev => ({ ...prev, [filePath]: strategy }));
 
@@ -2258,7 +2084,6 @@ const generateOperationId = useCallback((): string => {
       return false;
     }
 
-    const conflictsRemaining = conflictedFiles.length;
     // Remember the original branch so we can switch back after abort
     const originalBranch = conflictCheckResult?.sourceBranch;
 
@@ -2269,8 +2094,6 @@ const generateOperationId = useCallback((): string => {
         showMessage('error', result.error || result.message || 'Failed to abort merge');
         return false;
       }
-
-      trackMergeAborted({ conflictsRemaining });
 
       // Switch back to the original branch (merge checks out target, so we need to go back)
       if (originalBranch) {
@@ -2299,7 +2122,7 @@ const generateOperationId = useCallback((): string => {
       showMessage('error', `Failed to abort merge: ${error.message || err}`);
       return false;
     }
-  }, [repoPath, conflictedFiles, conflictCheckResult, showMessage, clearConflicts, refreshStatus, refreshBranches]);
+  }, [repoPath, conflictCheckResult, showMessage, clearConflicts, refreshStatus, refreshBranches]);
 
   // Complete the merge with a commit message
   const completeMerge = useCallback(async (message: string): Promise<boolean> => {
@@ -2314,8 +2137,6 @@ const generateOperationId = useCallback((): string => {
       return false;
     }
 
-    const totalConflicts = conflictedFiles.length;
-    const strategiesUsed = Object.values(fileResolutions).filter(Boolean) as string[];
     const liveTargetBranch = conflictCheckResult?.targetBranch || conflictCheckResult?.parentBranch || '';
     const liveSourceBranch = conflictCheckResult?.sourceBranch || repoInfo?.branch || '';
 
@@ -2348,12 +2169,6 @@ const generateOperationId = useCallback((): string => {
         showMessage('error', result.error || result.message || 'Failed to complete merge');
         return false;
       }
-
-      // Track merge completed
-      trackMergeCompleted({
-        totalConflicts,
-        resolutionStrategiesUsed: strategiesUsed,
-      });
 
       showMessage('success', 'Branch is merged and available to the team');
       clearConflicts();
@@ -3162,53 +2977,24 @@ const generateOperationId = useCallback((): string => {
       };
     }
 
-    const publishStartTime = Date.now();
-
-    // Track publish attempt (Phase 13.2)
-    trackProjectPublishAttempted({
-      repoName: name,
-      isPrivate,
-      hasOrganization: !!owner && owner.length > 0,
-      source: 'setup_banner',
-    });
-    
     try {
       const result = await RepoCreateFromLocal(repoPath, name, description, isPrivate, owner || '');
       if (result.success) {
         const displayName = owner ? `${owner}/${name}` : name;
         showMessage('success', `Repository published to GitHub as ${result.repo?.fullName || displayName}`);
 
-        // Track publish completed (Phase 13.2)
-        trackProjectPublishCompleted({
-          repoName: name,
-          isPrivate,
-          durationMs: Date.now() - publishStartTime,
-        });
-
         // Refresh status to update remote info
         await refreshStatus();
       } else {
         showMessage('error', 'Publishing did not finish. Your local snapshot is safe. Check GitHub connection, permissions, and the project remote before retrying.');
-        // Track publish failure (Phase 13.2)
-        trackProjectPublishFailed({
-          errorType: result.error || 'unknown_error',
-          repoName: name,
-        });
       }
       return result as GitHubRepoCreateResult;
-    } catch (err) {
-      const error = err as Error;
+    } catch {
       const result: GitHubRepoCreateResult = {
         success: false,
         error: 'Publishing did not finish. Your local snapshot is safe. Check GitHub connection, permissions, and the project remote before retrying.',
       };
       showMessage('error', result.error!);
-
-      // Track publish failure (Phase 13.2)
-      trackProjectPublishFailed({
-        errorType: error.message || 'exception',
-        repoName: name,
-      });
 
       return result;
     }
@@ -3246,7 +3032,6 @@ const generateOperationId = useCallback((): string => {
   const createProject = useCallback(async (options: CreateProjectOptions): Promise<CreateProjectResult> => {
     return (await withOperationLock('Setting up project', async (): Promise<CreateProjectResult> => {
       const { path, remote, onStepChange, gitignoreTemplateId } = options;
-      const createStartTime = Date.now();
 
       if (!gitInstalled || !lfsInstalled || (!remote.skip && !ghInstalled)) {
         const installed = await installRequiredPackages(!remote.skip);
@@ -3257,13 +3042,6 @@ const generateOperationId = useCallback((): string => {
           };
         }
       }
-
-      // Track setup started (Phase 13.2)
-      trackProjectSetupStarted({
-        projectState: 'new-project',
-        source: 'new_project_page',
-        hasFiles: false, // New project page — may or may not have files
-      });
 
       try {
         // ── Step 0: Initialize ──────────────────────────────────────────
@@ -3335,15 +3113,6 @@ const generateOperationId = useCallback((): string => {
         if (!remote.skip && remote.repoName && !(await GetRemotes(path)).length) {
           onStepChange?.(2);
 
-          // Track publish attempt (Phase 13.2)
-          trackProjectPublishAttempted({
-            repoName: remote.repoName,
-            isPrivate: remote.isPrivate ?? true,
-            hasOrganization: !!remote.owner && remote.owner.length > 0,
-            source: 'new_project_page',
-          });
-
-          const publishStart = Date.now();
           const pubResult = await RepoCreateFromLocal(
             path,
             remote.repoName,
@@ -3360,25 +3129,12 @@ const generateOperationId = useCallback((): string => {
             const errorMsg = `Project created locally, but publishing "${displayName}" failed: ${pubResult.error}`;
             showMessage('warning', errorMsg, 8000);
 
-            // Track publish failure (Phase 13.2)
-            trackProjectPublishFailed({
-              errorType: pubResult.error || 'unknown_error',
-              repoName: remote.repoName,
-            });
-
             // Still open the project so the user isn't stuck
             onStepChange?.(3);
             await openRepo(path, true);
 
             return { success: false, error: errorMsg };
           }
-
-          // Track publish completed (Phase 13.2)
-          trackProjectPublishCompleted({
-            repoName: remote.repoName,
-            isPrivate: remote.isPrivate ?? true,
-            durationMs: Date.now() - publishStart,
-          });
 
           showMessage('success', `Repository published to GitHub as ${pubResult.repo?.fullName || remote.repoName}`);
         }
@@ -3387,27 +3143,10 @@ const generateOperationId = useCallback((): string => {
         onStepChange?.(3);
         await openRepo(path, true);
 
-        trackRepoInitialized({
-          lfsEnabled: true,
-          initialCommitMade: needsFirstSnapshot,
-        });
-
-        // Track project setup completed (Phase 13.2)
-        trackProjectSetupCompleted({
-          projectState: 'new-project',
-          lfsEnabled: true,
-          initialCommitMade: needsFirstSnapshot,
-          durationMs: Date.now() - createStartTime,
-        });
-
         return { success: true };
       } catch (err) {
         const msg = 'Project setup could not finish. Check supporting tools and folder permissions, then retry from Getting started.';
         console.warn('Project setup failed:', err);
-        trackErrorShown({
-          errorContext: 'create_project',
-          actionAttempted: 'create_project',
-        });
         showMessage('error', `Failed to create project: ${msg}`);
         return { success: false, error: msg };
       } finally {

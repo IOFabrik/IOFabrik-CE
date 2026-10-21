@@ -59,7 +59,7 @@ Selecting an eligible file invokes the explicit Windows SDK generation flow and 
 
 ## Default branch and Save
 
-Save prompts, Explorer actions, and Save analytics compare the active branch's
+Save prompts and Explorer actions compare the active branch's
 exact name with the shared project default from `RepoContext`. A selected
 `release/2026` receives the default-branch Save choices; an unrelated `main` or
 `master` follows the work-branch path. A remembered Save choice belongs to one
@@ -74,8 +74,7 @@ invalidate a pending Save preparation.
 
 Save and LFS preparation never open the Settings fallback dialog. Project
 creation and direct backend commits also work without default identity. Local
-classification is used only for the choices and analytics; it makes no network
-request. Analytics records `null` for default classification when unavailable.
+classification is used only for the choices; it makes no network request.
 Explorer keeps the real current branch and does not offer default-dependent
 work-branch actions while classification is unknown.
 

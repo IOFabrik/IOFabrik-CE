@@ -3,7 +3,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ReactNode } from 'react';
 
 const {
-  analyticsMocks,
   DetectRepo,
   Status,
   CommitAll,
@@ -40,30 +39,6 @@ const {
   GetProjectDefaultBranch,
   RefreshProjectDefaultBranch,
 } = vi.hoisted(() => ({
-  analyticsMocks: {
-    trackRepoOpened: vi.fn(),
-    trackRepoClosed: vi.fn(),
-    trackRepoInitialized: vi.fn(),
-    trackCommitCreated: vi.fn(),
-    trackCommitBranchAndSave: vi.fn(),
-    trackCommitUndone: vi.fn(),
-    trackChangesDiscarded: vi.fn(),
-    trackSyncStarted: vi.fn(),
-    trackSyncCompleted: vi.fn(),
-    trackSyncFailed: vi.fn(),
-    trackBranchSwitched: vi.fn(),
-    trackBranchCreated: vi.fn(),
-    trackConflictDetected: vi.fn(),
-    trackConflictResolved: vi.fn(),
-    trackMergeCompleted: vi.fn(),
-    trackMergeAborted: vi.fn(),
-    trackErrorShown: vi.fn(),
-    trackProjectSetupStarted: vi.fn(),
-    trackProjectSetupCompleted: vi.fn(),
-    trackProjectPublishAttempted: vi.fn(),
-    trackProjectPublishFailed: vi.fn(),
-    trackProjectPublishCompleted: vi.fn(),
-  },
   DetectRepo: vi.fn(),
   Status: vi.fn(),
   CommitAll: vi.fn(),
@@ -107,8 +82,6 @@ vi.mock('../../auth/context/AuthContext', () => ({
     userEmail: 'test@iofabrik.com',
   }),
 }));
-
-vi.mock('../../analytics/analytics', () => analyticsMocks);
 
 vi.mock('../../../../bindings/iofabrik/services/previewgenerationservice', () => ({
   GeneratePreview: vi.fn(),
@@ -264,6 +237,7 @@ vi.mock('sonner', () => ({
 }));
 
 import { RepoProvider, useRepo } from './RepoContext';
+import { toast } from 'sonner';
 
 function CaptureRepoApi({ onReady }: { onReady: (api: ReturnType<typeof useRepo>) => void }): null {
   const api = useRepo();
@@ -280,7 +254,7 @@ function renderHarness(onReady: (api: ReturnType<typeof useRepo>) => void): void
   );
 }
 
-describe('RepoContext analytics validation', () => {
+describe('RepoContext project operations', () => {
   beforeEach(() => {
     vi.clearAllMocks();
 
@@ -336,27 +310,7 @@ describe('RepoContext analytics validation', () => {
     EnsureIOFabrikDir.mockResolvedValue({ success: true });
   });
 
-  it('fires project_setup_started once per startTracking() call', async () => {
-    let api: ReturnType<typeof useRepo> | null = null;
-    renderHarness((value) => {
-      api = value;
-    });
-
-    await waitFor(() => expect(api).not.toBeNull());
-
-    DetectRepo.mockResolvedValueOnce({ path: '/tmp/non-git', isRepo: false, branch: '', hasError: false });
-    await act(async () => {
-      await api!.openRepo('/tmp/non-git');
-    });
-
-    await act(async () => {
-      await api!.startTracking('status_bar_nudge');
-    });
-
-    expect(analyticsMocks.trackProjectSetupStarted).toHaveBeenCalledTimes(1);
-  });
-
-  it('emits repo_opened with has_remote=true when remote exists', async () => {
+  it('detects the remote when opening a project', async () => {
     let api: ReturnType<typeof useRepo> | null = null;
     renderHarness((value) => {
       api = value;
@@ -368,9 +322,8 @@ describe('RepoContext analytics validation', () => {
       await api!.openRepo('/tmp/repo-with-remote');
     });
 
-    expect(analyticsMocks.trackRepoOpened).toHaveBeenCalledWith(
-      expect.objectContaining({ hasRemote: true }),
-    );
+    expect(api!.hasRemote).toBe(true);
+    expect(WatchDirectory).toHaveBeenCalledWith('/tmp/repo-with-remote');
   });
 
   it('cleans up the previous project and immediately loads the newly opened project', async () => {
@@ -485,7 +438,7 @@ describe('RepoContext analytics validation', () => {
     expect(api!.repoStatus?.branch).toBe('/tmp/project-b');
   });
 
-  it('emits repo_opened with has_remote=null when remote detection fails', async () => {
+  it('opens a project when remote detection fails', async () => {
     let api: ReturnType<typeof useRepo> | null = null;
     renderHarness((value) => {
       api = value;
@@ -498,12 +451,12 @@ describe('RepoContext analytics validation', () => {
       await api!.openRepo('/tmp/repo-remote-error');
     });
 
-    expect(analyticsMocks.trackRepoOpened).toHaveBeenCalledWith(
-      expect.objectContaining({ hasRemote: null }),
-    );
+    expect(api!.repoPath).toBe('/tmp/repo-remote-error');
+    expect(api!.hasRemote).toBe(false);
+    expect(WatchDirectory).toHaveBeenCalledWith('/tmp/repo-remote-error');
   });
 
-  it('emits sync_completed with non-zero duration_ms', async () => {
+  it('closes progress and refreshes the project after a successful Sync', async () => {
     let api: ReturnType<typeof useRepo> | null = null;
     renderHarness((value) => {
       api = value;
@@ -520,14 +473,13 @@ describe('RepoContext analytics validation', () => {
     });
 
     await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 5));
       api!.handleProgressComplete(true);
     });
 
-    expect(analyticsMocks.trackSyncCompleted).toHaveBeenCalled();
-    const calls = analyticsMocks.trackSyncCompleted.mock.calls;
-    const args = calls[calls.length - 1]?.[0] as { durationMs: number };
-    expect(args.durationMs).toBeGreaterThan(0);
+    expect(api!.progressModal.isOpen).toBe(false);
+    expect(api!.isSyncing).toBe(false);
+    expect(toast.success).toHaveBeenCalledWith('Synced successfully', expect.any(Object));
+    expect(Status).toHaveBeenCalledWith('/tmp/repo-sync');
   });
 
   it('requires confirmation before syncing the actual default branch', async () => {
@@ -605,7 +557,7 @@ describe('RepoContext analytics validation', () => {
     expect(SyncWithProgress).not.toHaveBeenCalled();
   });
 
-  it('closes Sync progress without success or failure analytics when decisions are needed', async () => {
+  it('closes Sync progress without completion messages when decisions are needed', async () => {
     let api: ReturnType<typeof useRepo> | null = null;
     renderHarness((value) => {
       api = value;
@@ -631,8 +583,9 @@ describe('RepoContext analytics validation', () => {
     });
 
     expect(api!.progressModal.isOpen).toBe(false);
-    expect(analyticsMocks.trackSyncCompleted).not.toHaveBeenCalled();
-    expect(analyticsMocks.trackSyncFailed).not.toHaveBeenCalled();
+    expect(api!.isSyncing).toBe(false);
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(toast.error).not.toHaveBeenCalled();
   });
 
   it('preserves merge review target and source refs from the backend payload', async () => {

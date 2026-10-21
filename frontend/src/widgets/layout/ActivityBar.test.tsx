@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import ActivityBar from './ActivityBar';
 
@@ -30,6 +30,8 @@ describe('ActivityBar Developer Mode', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     layoutMock.developerModeEnabled = false;
+    layoutMock.activeView = 'explorer';
+    layoutMock.sidebarCollapsed = false;
   });
 
   it('shows Debug Logs only when Developer Mode is enabled', () => {
@@ -52,7 +54,24 @@ describe('ActivityBar Developer Mode', () => {
     expect(await screen.findByRole('dialog')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Documentation/ })).toBeEnabled();
     expect(screen.getByRole('button', { name: /Community Forum/ })).toBeEnabled();
-    expect(screen.getByRole('button', { name: /Guided tour.*Coming Soon/ })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /User onboarding/ })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: /Guided tour/ })).not.toBeInTheDocument();
+  });
+
+  it.each(['explorer', 'getting-started'])('opens existing onboarding from Resources while viewing %s', async (activeView) => {
+    layoutMock.activeView = activeView;
+    layoutMock.sidebarCollapsed = true;
+    render(<ActivityBar />);
+
+    const navigation = within(screen.getByRole('navigation'));
+    expect(navigation.queryByRole('button', { name: /Getting started|User onboarding/i })).not.toBeInTheDocument();
+    fireEvent.click(navigation.getByRole('button', { name: 'Resources' }));
+    fireEvent.click(await screen.findByRole('button', { name: /User onboarding/ }));
+
+    expect(layoutMock.setActiveView).toHaveBeenCalledWith('getting-started');
+    expect(layoutMock.setSidebarCollapsed).toHaveBeenCalledWith(false);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(openExternalUrlMock).not.toHaveBeenCalled();
   });
 
   it('closes the resources modal from its Close button', async () => {
