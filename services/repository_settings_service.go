@@ -1441,7 +1441,7 @@ var gitignoreTemplates = []gitignoreTemplate{
 		},
 		lines: []string{
 			"*.BAK", "*.ACD.bak", "*.L5X.bak", "*.tmp", "*.log", "*.err", "*.rpt",
-			"*.sem", "*.wrk", "*.BAK[0-9][0-9][0-9].ACD",
+			"*.sem", "*.wrk", "*.BAK[0-9][0-9][0-9].ACD", "*.acd.*",
 			"_Archive/", "_Backup/", "_Temp/", "RSLogix5000 Cache/",
 		},
 	},
