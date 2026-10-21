@@ -65,7 +65,7 @@ func TestPreviewStagingRejectsForgedHashes(t *testing.T) {
 		if stage != "staged" {
 			return nil
 		}
-		matches, err := filepath.Glob(filepath.Join(repo, ".iofabrik-preview-*", "new"))
+		matches, err := filepath.Glob(filepath.Join(repo, ".iofabrik-preview-*.prepare", ".git", "new"))
 		if err != nil || len(matches) != 1 {
 			t.Fatalf("missing staging directory: %v", err)
 		}

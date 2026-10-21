@@ -6,10 +6,10 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 )
 
-const previewBusyMessage = "A preview is being generated for this project. Wait for it to finish, then try again."
-const previewRecoveryMessage = "A preview was interrupted. Select Generate preview again to restore complete project files before saving."
+const previewRecoveryMessage = "Preview recovery needs attention. Check the project folder before generating another preview."
 
 // Match the helper's Windows Known Folder, including when a launcher overrides
 // LOCALAPPDATA for UI settings. SDK coordination must remain per Windows user.
@@ -20,6 +20,10 @@ func previewPathKey(path string) string {
 }
 
 func acquirePreviewLock(path string, exclusive bool) (func(), error) {
+	return acquirePreviewFileLock(path, exclusive, false)
+}
+
+func acquirePreviewFileLock(path string, exclusive, wait bool) (func(), error) {
 	if !filepath.IsAbs(path) {
 		return nil, fmt.Errorf("cannot resolve preview storage")
 	}
@@ -38,7 +42,7 @@ func acquirePreviewLock(path string, exclusive bool) (func(), error) {
 		return nil, err
 	}
 	if err = previewPhysicalPath(path); err == nil {
-		err = lockPreviewFile(file, exclusive)
+		err = lockPreviewFile(file, exclusive, wait)
 	}
 	if err != nil {
 		file.Close()
@@ -66,37 +70,39 @@ func previewRoot(runner gitAdminPathRunner, repo string) (string, error) {
 	return filepath.Clean(strings.TrimSpace(result.Stdout)), nil
 }
 
-// Shared mutation leases span composite app operations; command-level leases
-// also protect background Git work. The exclusive generation lease is held
-// through conversion, publication and recovery, across app processes.
+// User operations invalidate pending output and share only the short directory
+// publication lease. SDK work never owns this lease. Preview storage and recovery
+// failures cannot make ordinary repository operations unavailable.
+var previewMutationErrors sync.Map
+
+func previewMutationStampPath(common string) string {
+	return filepath.Join(previewStateDirectory(), "repo-locks", previewPathKey(common)+".mutation.json")
+}
+
 func previewMutationLease(repo string) (func(), error) {
-	if !licensedLDSDK() && activeLDSDKOperations.Load() == 0 {
-		return func() {}, nil
-	}
+	noop := func() {}
 	if repo == "" {
-		return func() {}, nil
+		return noop, nil
 	}
 	if info, err := os.Stat(repo); err == nil && !info.IsDir() {
 		repo = filepath.Dir(repo)
 	}
 	runner := NewCommandRunner()
-	runner.previewOwner = true // identity queries must not recurse through this guard
-	root, err := previewRoot(runner, repo)
+	runner.previewOwner = true
+	common, err := gitCommonDirPath(runner, repo)
 	if err != nil {
-		return func() {}, nil
-	} // initialization/non-repository operations
-	identity, err := gitCommonDirPath(runner, root)
-	if err != nil {
-		return nil, fmt.Errorf("Cannot check whether a preview is running. Reopen the project and try again.")
+		return noop, nil
 	}
-	release, err := acquirePreviewLock(filepath.Join(previewStateDirectory(), "repo-locks", previewPathKey(identity)+".lock"), false)
+	key := normalizeRepositoryKey(common)
+	release, err := acquirePreviewFileLock(filepath.Join(previewStateDirectory(), "repo-locks", previewPathKey(common)+".lock"), false, true)
 	if err != nil {
-		return nil, fmt.Errorf("%s", previewBusyMessage)
+		previewMutationErrors.Store(key, err)
+		return noop, nil
 	}
-	journal := filepath.Join(previewStateDirectory(), "transactions", previewPathKey(root)+".json")
-	if _, err := os.Lstat(journal); !os.IsNotExist(err) {
-		release()
-		return nil, fmt.Errorf("%s", previewRecoveryMessage)
+	if err := previewWriteJSON(previewMutationStampPath(common), newPreviewOperationID()); err != nil {
+		previewMutationErrors.Store(key, err)
+	} else {
+		previewMutationErrors.Delete(key)
 	}
 	return release, nil
 }

@@ -14,7 +14,7 @@ func TestPreviewRunnerPreservesNativeSDKProfile(t *testing.T) {
 	t.Setenv("LOCALAPPDATA", t.TempDir())
 	runner := NewCommandRunner()
 	runner.previewOwner = true
-	command, cleanup := runner.prepare(context.Background(), "", "unused-helper.exe", nil, nil, nil)
+	command, cleanup := runner.prepare(context.Background(), "", "unused-helper.exe", nil)
 	defer cleanup()
 	for _, value := range command.Env {
 		if key, value, ok := strings.Cut(value, "="); ok && strings.EqualFold(key, "LOCALAPPDATA") {

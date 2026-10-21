@@ -14,24 +14,16 @@ function deferred<T>() {
 describe('preview generation lifecycle', () => {
   beforeEach(() => { vi.resetAllMocks(); mocks.onEvent.mockReturnValue(mocks.unsubscribe); });
 
-  it('keeps the lock through refresh, filters events, and exposes the final result', async () => {
+  it('tracks generation through refresh, filters events, and prevents duplicate SDK requests', async () => {
     const backend = deferred<{ success: boolean }>();
     const refresh = deferred<void>();
-    let locked = false;
-    const lock = async <T,>(_label: string, operation: () => Promise<T>) => {
-      if (locked) return null;
-      locked = true;
-      try { return await operation(); } finally { locked = false; }
-    };
     mocks.generate.mockImplementation(() => {
       expect(mocks.onEvent).toHaveBeenCalled();
       return backend.promise;
     });
-    const { result } = renderHook(() => usePreviewGeneration('C:\\Project', lock, () => refresh.promise));
+    const { result } = renderHook(() => usePreviewGeneration('C:\\Project', () => refresh.promise));
     let task!: Promise<boolean>;
     act(() => { task = result.current.generatePreview('C:\\Project\\Controller.ACD'); });
-    expect(locked).toBe(true);
-    expect(result.current.previewRunningRef.current).toBe(true);
     expect(result.current.previewNotification?.status).toBe('running');
     const event = mocks.onEvent.mock.calls[0][1];
     act(() => event({ data: { operationId: 'different', message: 'Wrong operation' } }));
@@ -43,11 +35,8 @@ describe('preview generation lifecycle', () => {
     await act(async () => { expect(await result.current.generatePreview('Other.ACD')).toBe(false); });
     expect(mocks.generate).toHaveBeenCalledTimes(1);
     await act(async () => { backend.resolve({ success: true }); });
-    expect(locked).toBe(true);
     expect(result.current.previewNotification?.message).toBe('Refreshing project files…');
     await act(async () => { refresh.resolve(); expect(await task).toBe(true); });
-    expect(locked).toBe(false);
-    expect(result.current.previewRunningRef.current).toBe(false);
     expect(result.current.previewNotification?.status).toBe('success');
     expect(mocks.unsubscribe).toHaveBeenCalledTimes(1);
   });
@@ -58,12 +47,10 @@ describe('preview generation lifecycle', () => {
       return { success: kind === 'refresh', error: 'Choose another ACD and try again.' };
     });
     const refresh = vi.fn(async () => { if (kind === 'refresh') throw new Error('refresh failed'); });
-    const lock = async <T,>(_label: string, operation: () => Promise<T>) => operation();
-    const { result } = renderHook(() => usePreviewGeneration('/Project', lock, refresh));
+    const { result } = renderHook(() => usePreviewGeneration('/Project', refresh));
     await act(async () => { expect(await result.current.generatePreview('/Project/Controller.ACD')).toBe(false); });
     expect(result.current.previewNotification?.status).toBe('error');
     expect(result.current.previewNotification?.message).not.toContain('internal details');
-    expect(result.current.previewRunningRef.current).toBe(false);
     expect(mocks.unsubscribe).toHaveBeenCalledTimes(1);
     expect(refresh).toHaveBeenCalledTimes(1);
     act(() => result.current.dismissPreviewNotification());

@@ -70,9 +70,8 @@ func (r *CommandRunner) prepare(ctx context.Context, workDir, name string, args 
 	if r.indexFile != "" && (name == GitPath() || name == "git") {
 		cmd.Env = setEnvCaseInsensitive(cmd.Env, "GIT_INDEX_FILE", r.indexFile)
 	}
-	// Status queries may run during generation, but must not refresh the index
-	// behind the exclusive publication lease. Required mutation locks are
-	// unaffected by disabling Git's optional locks.
+	// Read-only queries must not refresh the index while a preview context is
+	// being captured. Required Git mutation locks remain enabled.
 	if r.previewOwner || name == GitPath() || name == "git" {
 		cmd.Env = setEnvCaseInsensitive(cmd.Env, "GIT_OPTIONAL_LOCKS", "0")
 	}

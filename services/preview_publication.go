@@ -2,6 +2,7 @@ package services
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -11,17 +12,22 @@ import (
 	"iofabrik/internal/ldsdkprotocol"
 )
 
+var errPreviewDiscarded = errors.New("project changed while preview was being generated")
+
 type previewTransaction struct {
-	OperationID         string `json:"operationId"`
-	Root                string `json:"root"`
-	GitDir              string `json:"gitDir"`
-	RootID              string `json:"rootId"`
-	GitID               string `json:"gitId"`
-	RelativeDestination string `json:"relativeDestination"`
-	PreviousID          string `json:"previousId"`
-	NewID               string `json:"newId"`
-	Committed           bool   `json:"committed"`
-	StageInProject      bool   `json:"stageInProject,omitempty"`
+	OperationID         string          `json:"operationId"`
+	Root                string          `json:"root"`
+	GitDir              string          `json:"gitDir"`
+	RootID              string          `json:"rootId"`
+	GitID               string          `json:"gitId"`
+	RelativeDestination string          `json:"relativeDestination"`
+	PreviousID          string          `json:"previousId"`
+	NewID               string          `json:"newId"`
+	NewHash             string          `json:"newHash,omitempty"`
+	Committed           bool            `json:"committed"`
+	StageInProject      bool            `json:"stageInProject,omitempty"`
+	StageInGitDir       bool            `json:"stageInGitDir,omitempty"`
+	Context             *previewContext `json:"context,omitempty"`
 }
 
 func previewWriteJSON(path string, value any) error {
@@ -58,8 +64,12 @@ func previewStagePath(destination, id string) string {
 	return filepath.Join(filepath.Dir(destination), ".iofabrik-preview-"+id)
 }
 
-// Recovery uses recorded filesystem identities, never a marker in tracked
-// output. Until its journal is removed, ordinary app mutations remain blocked.
+func previewPrivateStagePath(gitDir, id string) string {
+	return filepath.Join(gitDir, "iofabrik-previews", id)
+}
+
+// Recovery only restores the prior folder while the recorded project context
+// still matches. A later user action always takes precedence over preview work.
 func recoverPreviewPublication(state, root string) error {
 	journal := previewJournalPath(state, root)
 	data, err := os.ReadFile(journal)
@@ -83,9 +93,6 @@ func recoverPreviewPublication(state, root string) error {
 	if !previewWithin(root, destination) || filepath.Ext(destination) != ".preview" {
 		return fmt.Errorf("invalid publication destination")
 	}
-	if err := previewPhysicalPath(filepath.Dir(destination)); err != nil {
-		return err
-	}
 	rootID, err := previewFileIdentity(root)
 	if err != nil || rootID != record.RootID {
 		return fmt.Errorf("project identity changed")
@@ -102,48 +109,70 @@ func recoverPreviewPublication(state, root string) error {
 	}
 	// Older journals locate staging beside the project rather than inside it.
 	stage := previewStagePath(root, record.OperationID)
-	if record.StageInProject {
+	if record.StageInGitDir {
+		stage = previewPrivateStagePath(record.GitDir, record.OperationID)
+	} else if record.StageInProject {
 		stage = previewStagePath(destination, record.OperationID)
 	}
 	if err := previewPhysicalPath(stage); err != nil && !os.IsNotExist(err) {
 		return err
 	}
-	liveID, liveErr := previewFileIdentity(destination)
-	if liveErr != nil && !os.IsNotExist(liveErr) {
-		return liveErr
-	}
-	previous := filepath.Join(stage, "previous")
-	previousID, previousErr := previewFileIdentity(previous)
-	if previousErr != nil && !os.IsNotExist(previousErr) {
-		return previousErr
-	}
-	if record.Committed {
-		if liveID != record.NewID {
-			return fmt.Errorf("completed output was replaced externally")
+	// Old records lack the evidence needed to distinguish an interrupted swap
+	// from a later user action. Never restore them over the current destination.
+	if !record.Committed && record.Context != nil {
+		before := *record.Context
+		if before.Root != root || before.GitDir != record.GitDir || before.Destination != destination || before.DestinationID != record.PreviousID {
+			return fmt.Errorf("invalid publication context")
 		}
-	} else {
-		if record.NewID != "" && liveID == record.NewID {
-			// Keep the complete replacement available while restoring the prior
-			// complete wrapper. Both renames stay on the destination filesystem.
-			if err := os.Rename(destination, filepath.Join(stage, "new")); err != nil {
-				return err
+		after, contextErr := capturePreviewContext(runner, root, destination, before.Source)
+		if contextErr == nil {
+			previous := filepath.Join(stage, "previous")
+			oldIsLive := after.DestinationID == before.DestinationID && after.DestinationHash == before.DestinationHash
+			newIsLive := record.NewID != "" && after.DestinationID == record.NewID && after.DestinationHash == record.NewHash
+			liveIsAbsent := after.DestinationID == ""
+			if liveIsAbsent && !oldIsLive {
+				// An absent destination is an interrupted swap only while the
+				// replacement is still staged. Once installed, deleting it is a
+				// later user action and must never resurrect the prior folder.
+				stagedNew := filepath.Join(stage, "new")
+				stagedID, identityErr := previewFileIdentity(stagedNew)
+				stagedHash, hashErr := previewHashTree(stagedNew)
+				liveIsAbsent = identityErr == nil && hashErr == nil && stagedID == record.NewID && stagedHash == record.NewHash
 			}
-			liveID = ""
-		}
-		if record.PreviousID != "" {
-			if liveID == "" && previousID == record.PreviousID {
-				if err := os.Rename(previous, destination); err != nil {
-					return err
+			previousIsIntact := before.DestinationID == ""
+			if !previousIsIntact && (newIsLive || liveIsAbsent) {
+				previousID, identityErr := previewFileIdentity(previous)
+				previousHash, hashErr := previewHashTree(previous)
+				previousIsIntact = identityErr == nil && hashErr == nil && previousID == before.DestinationID && previousHash == before.DestinationHash
+			}
+			if oldIsLive || ((newIsLive || liveIsAbsent) && previousIsIntact) {
+				after.DestinationID, after.DestinationHash = before.DestinationID, before.DestinationHash
+				if after == before && !oldIsLive {
+					if newIsLive {
+						if err := os.Rename(destination, filepath.Join(stage, "new")); err != nil {
+							return err
+						}
+					}
+					if before.DestinationID != "" {
+						if err := os.Rename(previous, destination); err != nil {
+							return err
+						}
+					}
 				}
-			} else if liveID != record.PreviousID {
-				return fmt.Errorf("previous output ownership changed")
 			}
-		} else if liveID != "" {
-			return fmt.Errorf("destination was created externally")
 		}
 	}
-	// Staging is in the working tree. Keep saves blocked until it is gone;
-	// recovery also accepts a missing stage if cleanup finished before a crash.
+	if !record.Committed {
+		previous := filepath.Join(stage, "previous")
+		if _, err := os.Lstat(previous); err == nil {
+			// A failed generation cannot discard the old folder just because
+			// a later action made automatic restoration unsafe. Keep both the
+			// current user state and the private backup for manual recovery.
+			return fmt.Errorf("previous preview retained for recovery at %s", previous)
+		} else if !os.IsNotExist(err) {
+			return err
+		}
+	}
 	if err := os.RemoveAll(stage); err != nil {
 		return err
 	}
@@ -154,41 +183,32 @@ func verifyPreviewAttributes(runner *CommandRunner, root, destination, staged, s
 	workTree := root
 	if shadow != "" {
 		workTree = shadow
-		if err := os.MkdirAll(shadow, 0700); err != nil {
+		if err := os.Mkdir(shadow, 0700); err != nil {
 			return err
 		}
-		parent := filepath.Dir(destination)
-		for {
-			rel, err := filepath.Rel(root, parent)
-			if err != nil {
-				return err
-			}
+		rel, err := filepath.Rel(root, destination)
+		if err != nil || !previewWithin(root, destination) {
+			return fmt.Errorf("invalid attribute destination")
+		}
+		parent, shadowParent := root, shadow
+		for _, component := range strings.Split(rel, string(filepath.Separator)) {
 			attrs := filepath.Join(parent, ".gitattributes")
 			if _, err := os.Lstat(attrs); err == nil {
 				if err := previewPhysicalPath(attrs); err != nil {
 					return err
 				}
-				target := filepath.Join(shadow, rel, ".gitattributes")
-				if err := os.MkdirAll(filepath.Dir(target), 0700); err != nil {
-					return err
-				}
-				if err := copyFile(attrs, target); err != nil {
+				if err := copyFile(attrs, filepath.Join(shadowParent, ".gitattributes")); err != nil {
 					return err
 				}
 			} else if !os.IsNotExist(err) {
 				return err
 			}
-			if parent == root {
-				break
+			parent, shadowParent = filepath.Join(parent, component), filepath.Join(shadowParent, component)
+			if err := os.Mkdir(shadowParent, 0700); err != nil {
+				return err
 			}
-			parent = filepath.Dir(parent)
 		}
-		rel, _ := filepath.Rel(root, destination)
-		attrs := filepath.Join(shadow, rel, ".gitattributes")
-		if err := os.MkdirAll(filepath.Dir(attrs), 0700); err != nil {
-			return err
-		}
-		if err := copyFile(filepath.Join(staged, ".gitattributes"), attrs); err != nil {
+		if err := copyFile(filepath.Join(staged, ".gitattributes"), filepath.Join(shadowParent, ".gitattributes")); err != nil {
 			return err
 		}
 	}
@@ -233,13 +253,48 @@ func verifyPreviewAttributes(runner *CommandRunner, root, destination, staged, s
 }
 
 func (s *PreviewGenerationService) publishPreview(before previewContext, output, id string) (err error) {
+	current, err := capturePreviewContext(s.runner, before.Root, before.Destination, before.Source)
+	if err != nil || current != before {
+		return errPreviewDiscarded
+	}
 	stage := previewStagePath(before.Destination, id)
-	if err := os.Mkdir(stage, 0700); err != nil {
+	relativeStage, _ := filepath.Rel(before.Root, stage)
+	tracked := s.runner.RunGit(before.Root, "--literal-pathspecs", "ls-files", "-z", "--", filepath.ToSlash(relativeStage))
+	if !tracked.Success || tracked.Stdout != "" {
+		return fmt.Errorf("cannot reserve untracked preview staging")
+	}
+	bootstrap := stage + ".prepare"
+	if err := os.Mkdir(bootstrap, 0700); err != nil {
 		return err
 	}
+	defer os.RemoveAll(bootstrap)
+	if err := previewPhysicalPath(bootstrap); err != nil {
+		return err
+	}
+	if err := setPreviewHidden(bootstrap); err != nil {
+		return err
+	}
+	// Git never stages reserved .git paths. The final stage appears only after
+	// it has a complete self-ignoring rule, which also protects recovery backups
+	// from ordinary clean. Both locations stay on the destination filesystem.
+	prepared := filepath.Join(bootstrap, ".git")
+	if err := os.Mkdir(prepared, 0700); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(prepared, ".gitignore"), []byte("*\n"), 0600); err != nil {
+		return err
+	}
+	if err := setPreviewHidden(prepared); err != nil {
+		return err
+	}
+	stageCreated := false
 	journalWritten := false
+	var release func()
 	defer func() {
-		if !journalWritten {
+		if release != nil {
+			defer release()
+		}
+		if stageCreated && !journalWritten {
 			_ = os.RemoveAll(stage)
 		}
 		if err != nil && journalWritten {
@@ -248,17 +303,7 @@ func (s *PreviewGenerationService) publishPreview(before previewContext, output,
 			}
 		}
 	}()
-	rel, _ := filepath.Rel(before.Root, before.Destination)
-	record := previewTransaction{OperationID: id, Root: before.Root, GitDir: before.GitDir, RootID: before.RootID, GitID: before.GitID,
-		RelativeDestination: rel, PreviousID: before.DestinationID, StageInProject: true}
-	journal := previewJournalPath(s.stateDir, before.Root)
-	// Record ownership before copying any files into the working tree, so an
-	// interrupted preparation cannot be included in an ordinary save.
-	if err := previewWriteJSON(journal, record); err != nil {
-		return err
-	}
-	journalWritten = true
-	newRoot := filepath.Join(stage, "new")
+	newRoot := filepath.Join(prepared, "new")
 	if err := os.Mkdir(newRoot, 0700); err != nil {
 		return err
 	}
@@ -291,27 +336,50 @@ func (s *PreviewGenerationService) publishPreview(before previewContext, output,
 	if err := ldsdkprotocol.ValidateArtifacts(newRoot, manifest); err != nil {
 		return err
 	}
-	if err := verifyPreviewAttributes(s.runner, before.Root, before.Destination, newRoot, filepath.Join(stage, "attributes")); err != nil {
+	if err := verifyPreviewAttributes(s.runner, before.Root, before.Destination, newRoot, filepath.Join(prepared, "attributes")); err != nil {
 		return fmt.Errorf("attribute policy: %w", err)
 	}
 	if err := setPreviewHidden(newRoot); err != nil {
-		return err
-	}
-	after, err := capturePreviewContext(s.runner, before.Root, before.Destination)
-	if err != nil || after != before {
-		return fmt.Errorf("project context changed during generation")
-	}
-	if err := validatePreviewDestination(before.Destination); err != nil {
 		return err
 	}
 	newID, err := previewFileIdentity(newRoot)
 	if err != nil {
 		return err
 	}
-	record.NewID = newID
+	newHash, err := previewHashTree(newRoot)
+	if err != nil {
+		return err
+	}
+	// Private preparation may take time. Only the final context check and
+	// directory swap exclude ordinary project operations.
+	release, err = acquirePreviewLock(filepath.Join(s.stateDir, "repo-locks", previewPathKey(before.CommonDir)+".lock"), true)
+	if err != nil {
+		return errPreviewDiscarded
+	}
+	after, err := capturePreviewContext(s.runner, before.Root, before.Destination, before.Source)
+	if err != nil || after != before {
+		return errPreviewDiscarded
+	}
+	if err := validatePreviewDestination(before.Destination); err != nil {
+		return err
+	}
+	if _, err := os.Lstat(stage); !os.IsNotExist(err) {
+		return fmt.Errorf("preview staging destination is unavailable")
+	}
+	if err := os.Rename(prepared, stage); err != nil {
+		return err
+	}
+	stageCreated = true
+	newRoot = filepath.Join(stage, "new")
+	_ = os.RemoveAll(bootstrap)
+	rel, _ := filepath.Rel(before.Root, before.Destination)
+	record := previewTransaction{OperationID: id, Root: before.Root, GitDir: before.GitDir, RootID: before.RootID, GitID: before.GitID,
+		RelativeDestination: rel, PreviousID: before.DestinationID, NewID: newID, NewHash: newHash, StageInProject: true, Context: &before}
+	journal := previewJournalPath(s.stateDir, before.Root)
 	if err := previewWriteJSON(journal, record); err != nil {
 		return err
 	}
+	journalWritten = true
 	if s.publicationFault != nil {
 		if err := s.publicationFault("prepared"); err != nil {
 			return err
@@ -345,5 +413,8 @@ func (s *PreviewGenerationService) publishPreview(before previewContext, output,
 	if err := previewWriteJSON(journal, record); err != nil {
 		return err
 	}
-	return recoverPreviewPublication(s.stateDir, before.Root)
+	if cleanupErr := recoverPreviewPublication(s.stateDir, before.Root); cleanupErr != nil {
+		GetDebugLogger().Log(LogLevelError, LogCategoryError, "PreviewGenerationService.Cleanup", "Preview generated; private publication cleanup will be retried.", LogDetails{Error: cleanupErr.Error()}, 0)
+	}
+	return nil
 }

@@ -14,6 +14,16 @@ import * as application$0 from "../../github.com/wailsapp/wails/v3/pkg/applicati
 import * as $models from "./models.js";
 
 /**
+ * DiscardPreview prevents an in-flight request from publishing after the user
+ * closes or changes the open project. SDK cleanup finishes independently.
+ */
+export function DiscardPreview(repoPath: string): $CancellablePromise<$models.OperationResult> {
+    return $Call.ByID(701156096, repoPath).then(($result: any) => {
+        return $$createType0($result);
+    });
+}
+
+/**
  * GeneratePreview is explicit and synchronous: a second request is refused,
  * never queued. The UI supplies a UUID before subscribing to stage events.
  */

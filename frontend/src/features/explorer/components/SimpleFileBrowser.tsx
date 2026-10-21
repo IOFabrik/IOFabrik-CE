@@ -1,4 +1,3 @@
-import { isActivePreviewStagingPath } from '../../../domain/repo/utils/preview-staging';
 /**
  * SimpleFileBrowser - A lightweight file browser component.
  * 
@@ -670,7 +669,7 @@ function Toolbar({
 }
 
 const GeneratePreviewMenuItem = memo(function GeneratePreviewMenuItem({ file, onGenerate }: { file: FileEntry; onGenerate: () => void }) {
-  const { operationInProgress, ldsdkEnabled, repoPath } = useRepo();
+  const { operationInProgress, ldsdkEnabled, repoPath, previewNotification } = useRepo();
   if (!ldsdkEnabled) return null;
   // Preview contents are disposable and cannot be authoritative generation sources.
   const parts = file.name.split('.');
@@ -679,7 +678,7 @@ const GeneratePreviewMenuItem = memo(function GeneratePreviewMenuItem({ file, on
   const eligible = !inPreview && parts.length === 2 && parts[0].length > 0 && parts[1].toLowerCase() === 'acd';
 
   return (
-    <ContextMenuItem disabled={!eligible || operationInProgress} onSelect={onGenerate}>
+    <ContextMenuItem disabled={!eligible || operationInProgress || previewNotification?.status === 'running'} onSelect={onGenerate}>
       <FileSearch size={ICON_SIZES.sm} className="mr-2" />
       <span>Generate preview</span>
     </ContextMenuItem>
@@ -1469,7 +1468,7 @@ function SimpleFileBrowser({ repoPath }: SimpleFileBrowserProps) {
   const showDetailsPanel = width >= DETAILS_PANEL_BREAKPOINT;
 
   const [currentPath, setCurrentPath] = useState<string | null>(repoPath);
-  const [listedFiles, setFiles] = useState<FileEntry[] | null>(null);
+  const [files, setFiles] = useState<FileEntry[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [showHidden, setShowHidden] = useState(false);
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('list');
@@ -1493,10 +1492,8 @@ function SimpleFileBrowser({ repoPath }: SimpleFileBrowserProps) {
     owner: '',
   });
   
-  const { repoStatus, syncRepo, isSyncing, refreshProjectDefaultBranch, generatePreview, operationInProgress, previewNotification } = useRepo();
+  const { repoStatus, syncRepo, isSyncing, refreshProjectDefaultBranch, generatePreview, operationInProgress } = useRepo();
   const { openExplorerTab } = useLayout();
-
-  const files = useMemo(() => listedFiles?.filter(file => !isActivePreviewStagingPath(file.path, previewNotification)) ?? null, [listedFiles, previewNotification]);
 
   const isOwnLockByName = useMemo(() => {
     const out: Record<string, boolean> = {};

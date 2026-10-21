@@ -47,7 +47,7 @@ describe('ExplorerStatusPanel Sync review', () => {
     else expect(action).not.toBeInTheDocument();
   });
 
-  it('disables publishing a local project during a preview operation', () => {
+  it('disables publishing a local project during a repository operation', () => {
     render(<ExplorerStatusPanel status="push" hasRemote={false} operationInProgress />);
     expect(screen.getByRole('button', { name: 'Publish to Cloud' })).toBeDisabled();
   });
