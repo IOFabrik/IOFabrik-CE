@@ -567,54 +567,23 @@ type OperationResult struct {
 	LFSAvailable *bool  `json:"lfsAvailable,omitempty"`
 }
 
-// CommitAll stages all changes and commits with the given message.
-// This is a composite operation that combines AddAll + Commit.
-// For finer control, use AddAll() and Commit() separately.
-func (g *GitService) CommitAll(repoPath string, message string) (opResult OperationResult) {
-	previewRelease, previewErr := previewMutationLease(repoPath)
-	if previewErr != nil {
-		return failedOp(previewErr.Error())
-	}
-	defer previewRelease()
-
-	defer g.publishRepoMutation(repoPath, RepoMutationCommit)
-	done := LogMethod("GitService.CommitAll", map[string]interface{}{"repoPath": repoPath, "message": message})
-	defer func() { done(opResult, nil) }()
+// CommitAll saves every changed file through the same transaction as selected Save.
+func (g *GitService) CommitAll(repoPath string, message string) OperationResult {
 	if message == "" {
-		opResult = failedOp("Commit message is required")
-		return
+		return failedOp("Commit message is required")
 	}
-	if readiness := g.requireSaveBranch(repoPath); !readiness.Success {
-		return readiness
+	status := g.runner.RunGit(repoPath, "status", "--porcelain=v1", "-z", "--untracked-files=all")
+	if !status.Success {
+		return failedOp("The changed files could not be checked. Refresh the project and try again.")
 	}
-
-	// Check if there are any changes to commit
-	hasChanges, err := g.HasChanges(repoPath)
-	if err != nil {
-		opResult = failedOp("Failed to check status: " + err.Error())
-		return
+	var paths []string
+	for _, file := range parseFileChanges(status.Stdout) {
+		paths = append(paths, file.Path)
 	}
-	if !hasChanges {
-		opResult = failedOp("No changes to commit")
-		return
+	if len(paths) == 0 {
+		return failedOp("No changes to commit")
 	}
-
-	// Stage all changes using primitive
-	addResult := g.AddAll(repoPath)
-	if !addResult.Success {
-		opResult = addResult
-		return
-	}
-
-	// Commit using primitive
-	commitResult := g.Commit(repoPath, message)
-	if !commitResult.Success {
-		opResult = commitResult
-		return
-	}
-
-	opResult = successOp("Changes saved successfully")
-	return
+	return g.CommitFiles(repoPath, message, paths)
 }
 
 // getErrorMessage extracts the most informative error message from a command result.

@@ -253,9 +253,7 @@ export function Commit(repoPath: string, message: string): $CancellablePromise<$
 }
 
 /**
- * CommitAll stages all changes and commits with the given message.
- * This is a composite operation that combines AddAll + Commit.
- * For finer control, use AddAll() and Commit() separately.
+ * CommitAll saves every changed file through the same transaction as selected Save.
  */
 export function CommitAll(repoPath: string, message: string): $CancellablePromise<$models.OperationResult> {
     return $Call.ByID(1248234152, repoPath, message).then(($result: any) => {
