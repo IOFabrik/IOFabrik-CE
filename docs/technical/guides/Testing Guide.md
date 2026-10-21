@@ -139,9 +139,8 @@ Tests configured in `frontend/vitest.config.ts`:
 ```
 frontend/src/
 ├── domain/
-│   ├── analytics/analytics.test.ts
 │   ├── auth/context/AuthContext.test.tsx
-│   └── repo/context/RepoContext.analytics.test.tsx
+│   └── repo/context/RepoContext.identity.test.tsx
 ├── features/
 │   └── auth/components/LoginView.test.tsx
 └── viewers/

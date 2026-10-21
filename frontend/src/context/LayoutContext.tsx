@@ -26,7 +26,6 @@ import {
   type ViewType, 
   type ExplorerTab 
 } from '../shared/constants';
-import { trackViewChanged, trackSettingsOpened } from '../domain/analytics/analytics';
 import { useWindowSize } from '../shared/hooks/useWindowSize';
 import { readMigratedStorage } from '../shared/utils/migratedStorage';
 import { GetAppSettings, SaveAppSettings } from '../../bindings/iofabrik/services/settingsservice';
@@ -121,7 +120,6 @@ export function LayoutProvider({ children }: LayoutProviderProps): JSX.Element {
   
   // Sidebar state
   const [activeView, _setActiveView] = useState<ViewType>(VIEWS.EXPLORER);
-  const previousView = useRef<ViewType>(VIEWS.EXPLORER);
   const [sidebarCollapsed, _setSidebarCollapsed] = useState(false);
   const [sidebarWidth, setSidebarWidth] = useState(DEFAULT_SIDEBAR_WIDTH);
   const [developerModeEnabled, setDeveloperModeEnabledState] = useState(false);
@@ -220,25 +218,12 @@ export function LayoutProvider({ children }: LayoutProviderProps): JSX.Element {
     }
   }, [shouldCollapseSidebar, sidebarWidth]);
   
-  // Wrap setActiveView to track view changes
+  // Keep developer-only views unavailable until Developer Mode is enabled
   const setActiveView = useCallback((view: ViewType) => {
     if (view === VIEWS.DEBUG && !developerModeEnabled) {
       return;
     }
 
-    if (view !== previousView.current) {
-      trackViewChanged({
-        fromView: previousView.current,
-        toView: view,
-      });
-      
-      // Track settings opened specifically
-      if (view === VIEWS.SETTINGS) {
-        trackSettingsOpened({ category: 'general' });
-      }
-      
-      previousView.current = view;
-    }
     _setActiveView(view);
   }, [developerModeEnabled]);
   

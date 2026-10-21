@@ -56,11 +56,6 @@ vi.mock('../../../context', () => ({
 
 vi.mock('../../../shared/runtime/window', () => runtimeWindowMock);
 
-vi.mock('../../../domain/analytics/analytics', () => ({
-  getAnalyticsConsent: () => 'minimal',
-  setAnalyticsConsent: vi.fn(),
-}));
-
 vi.mock('../../../../bindings/iofabrik/services/settingsservice', () => settingsServiceMock);
 vi.mock('../../../../bindings/iofabrik/services/appupdateservice', () => updateServiceMock);
 vi.mock('../../../../bindings/iofabrik/services/debugservice', () => debugServiceMock);
@@ -157,6 +152,8 @@ describe('GeneralSettings', () => {
 
     expect(await screen.findByText('v0.13.0-beta')).toBeInTheDocument();
     expect(updateServiceMock.GetCurrentVersion).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText('Analytics')).not.toBeInTheDocument();
+    expect(screen.queryByRole('combobox', { name: 'Select analytics' })).not.toBeInTheDocument();
   });
 
   it('shows the update action only in production Windows builds', async () => {

@@ -26,7 +26,7 @@ guided workflows with clear messages and recovery options.
 
 The application uses a Go backend with Wails v3 and a React/TypeScript frontend.
 Git operations run through CLI tools. Optional account integration uses Supabase;
-session persistence uses the OS keychain. Analytics integration uses PostHog.
+session persistence uses the OS keychain.
 
 See [User-Facing Terminology](User-Facing%20Terminology.md) for interface wording and
 [Architecture Overview](../technical/architecture/Architecture%20Overview.md) for the application architecture.
