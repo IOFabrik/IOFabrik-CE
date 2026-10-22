@@ -15,10 +15,13 @@ import type {
   NormalizedTag,
   RoutineDiff,
   TagDiff,
+  TaskDiff,
+  ParameterDiff,
+  ProgramDiff,
 } from 'ladder-visualizer';
 
-export type L5XDiffNavigatorSectionKind = 'routines' | 'controller-tags' | 'program-tags' | 'program-local-tags' | 'metadata';
-export type L5XDiffTabKind = 'routine' | 'controller-tags' | 'program-tags' | 'program-local-tags' | 'metadata';
+export type L5XDiffNavigatorSectionKind = 'routines' | 'controller-tags' | 'program-tags' | 'program-local-tags' | 'metadata' | 'task' | 'parameter';
+export type L5XDiffTabKind = 'routine' | 'controller-tags' | 'program-tags' | 'program-local-tags' | 'metadata' | 'task' | 'parameter';
 export type L5XDiffAggregateChangeKind = ChangeKind | 'mixed';
 
 export interface L5XDiffNavigatorItem {
@@ -119,6 +122,20 @@ export interface L5XDiffMetadataEntity extends L5XDiffEntityBase {
   propertyChanges: PropertyChange[];
   memberDiffs?: DataTypeMemberDiff[];
   aoiDiff?: AOIDiff;
+  programDiff?: ProgramDiff;
+}
+
+export interface L5XDiffTaskEntity extends L5XDiffEntityBase {
+  kind: 'task';
+  changeKind: ChangeKind;
+  taskDiff: TaskDiff;
+}
+
+export interface L5XDiffParameterEntity extends L5XDiffEntityBase {
+  kind: 'parameter';
+  changeKind: ChangeKind;
+  programName: string;
+  parameterDiff: ParameterDiff;
 }
 
 export type L5XDiffRenderableEntity =
@@ -126,6 +143,8 @@ export type L5XDiffRenderableEntity =
   | L5XDiffControllerTagsEntity
   | L5XDiffProgramTagsEntity
   | L5XDiffLocalTagsEntity
+  | L5XDiffTaskEntity
+  | L5XDiffParameterEntity
   | L5XDiffMetadataEntity;
 
 export interface L5XDiffUnsupportedChanges {

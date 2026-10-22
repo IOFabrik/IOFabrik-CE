@@ -39,8 +39,8 @@ describe('entity comparisons from the public diff contract', () => {
     expect(screen.getByRole('table', { name: 'Changed fields' })).toHaveTextContent('descriptionNot suppliedUpdated controller');
     view.unmount();
     show(items[1]);
-    expect(screen.getByRole('row', { name: 'disabled true false' })).toBeVisible();
-    expect(within(screen.getByRole('region', { name: 'Current version' })).getByRole('row', { name: 'Last scan time 0' })).toBeVisible();
+    expect(screen.getByRole('row', { name: 'Disabled true false' })).toBeVisible();
+    expect(screen.getByRole('row', { name: 'Last scan time Not exported 0' })).toBeVisible();
     expect(screen.queryByRole('row', { name: 'lastScanTime Not supplied 0' })).not.toBeInTheDocument();
   });
 
@@ -69,6 +69,11 @@ describe('entity comparisons from the public diff contract', () => {
     for (const target of ['program', 'data-type', 'module', 'aoi']) {
       const entity = items.find(item => item.kind === 'metadata' && item.target.kind === target);
       const view = show(entity);
+      if (target === 'program') {
+        expect(screen.getByRole('row', { name: kind === 'added' ? 'Name Not present Shared' : 'Name Shared Not present' })).toBeVisible();
+        view.unmount();
+        continue;
+      }
       const present = within(screen.getByRole('region', { name: kind === 'added' ? 'Current version' : 'Previous version' }));
       expect(present.getAllByRole('table').length).toBeGreaterThan(0);
       expect(screen.getByRole('region', { name: kind === 'added' ? 'Previous version' : 'Current version' })).toHaveTextContent('Not present');

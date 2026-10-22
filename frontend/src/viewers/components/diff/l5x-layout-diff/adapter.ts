@@ -18,6 +18,8 @@ import type {
   L5XDiffControllerTagsEntity,
   L5XDiffLayoutViewModel,
   L5XDiffMetadataEntity,
+  L5XDiffTaskEntity,
+  L5XDiffParameterEntity,
   L5XDiffLocalTagsEntity,
   L5XDiffNavigatorItem,
   L5XDiffNavigatorSection,
@@ -263,7 +265,7 @@ function buildEntityInspections(oldController: NormalizedController, newControll
   const entities: Array<L5XDiffMetadataEntity | L5XDiffLocalTagsEntity> = [];
   const addMetadata = (target: L5XDiffMetadataEntity['target'], changeKind: ChangeKind,
     propertyChanges: L5XDiffMetadataEntity['propertyChanges'] = [],
-    extra: Pick<L5XDiffMetadataEntity, 'memberDiffs' | 'aoiDiff'> = {}) => {
+    extra: Pick<L5XDiffMetadataEntity, 'memberDiffs' | 'aoiDiff' | 'programDiff'> = {}) => {
     const key = target.kind === 'module' && !target.name ? `id:${target.moduleId}`
       : encodeSegment(target.kind === 'controller' ? '' : target.name);
     const semanticId = `metadata:${target.kind}:${key}`;
@@ -277,8 +279,8 @@ function buildEntityInspections(oldController: NormalizedController, newControll
   };
   if (diff.controllerInfo.changes.length) addMetadata({ kind: 'controller' }, 'modified', diff.controllerInfo.changes);
   for (const program of sortByName(diff.programs)) {
-    if (program.kind !== 'modified' || program.propertyChanges?.length)
-      addMetadata({ kind: 'program', name: program.name }, program.kind, program.propertyChanges);
+    if (program.kind !== 'modified' || program.propertyChanges?.length || program.parameterDiffs?.length)
+      addMetadata({ kind: 'program', name: program.name }, program.kind, program.propertyChanges, { programDiff: program });
     if (program.localTagDiffs?.length) {
       const semanticId = `program-local-tags:${encodeSegment(program.name)}`;
       entities.push({ kind: 'program-local-tags', semanticId, navigatorItemId: buildNavigatorItemId(semanticId),
@@ -319,6 +321,47 @@ function buildInspectionSections(entities: Array<L5XDiffMetadataEntity | L5XDiff
   return [...groups.values()];
 }
 
+function buildTaskAndParameterInspections(diff: BuildL5XDiffLayoutViewModelInput['diff']): {
+  entities: Array<L5XDiffTaskEntity | L5XDiffParameterEntity>;
+  sections: L5XDiffNavigatorSection[];
+} {
+  const entities: Array<L5XDiffTaskEntity | L5XDiffParameterEntity> = [];
+  const sections: L5XDiffNavigatorSection[] = [];
+  const addSection = (kind: 'task' | 'parameter', id: string, title: string,
+    entries: Array<L5XDiffTaskEntity | L5XDiffParameterEntity>) => {
+    if (!entries.length) return;
+    entities.push(...entries);
+    sections.push({ id, kind, title, itemCount: entries.length, items: entries.map(entity => ({
+      id: entity.navigatorItemId, semanticId: entity.semanticId, tabId: entity.tab.id,
+      kind: entity.kind, title: entity.tab.title, changeKind: entity.changeKind, changedCount: 1,
+    })) });
+  };
+  const occurrences = new Map<string, number>();
+  const nextId = (key: string) => {
+    const occurrence = occurrences.get(key) ?? 0;
+    occurrences.set(key, occurrence + 1);
+    return `${key}:${occurrence}`;
+  };
+  addSection('task', 'section:tasks', 'Tasks', sortByName(diff.tasks ?? []).map(taskDiff => {
+    const semanticId = nextId(`task:${encodeSegment(taskDiff.name)}`);
+    return { kind: 'task', semanticId, navigatorItemId: buildNavigatorItemId(semanticId),
+      tab: { id: buildTabId(semanticId), semanticId, kind: 'task', title: taskDiff.name, subtitle: 'Task' },
+      changeKind: taskDiff.kind, taskDiff };
+  }));
+  sortByName(diff.programs).forEach(program => {
+    const programId = nextId(`program:${encodeSegment(program.name)}`);
+    addSection('parameter', `section:parameters:${programId}`,
+      `${program.name} Parameters`, (program.parameterDiffs ?? []).map(parameterDiff => {
+        const semanticId = nextId(`parameter:${programId}:${encodeSegment(parameterDiff.name)}`);
+        return { kind: 'parameter', semanticId, navigatorItemId: buildNavigatorItemId(semanticId),
+          tab: { id: buildTabId(semanticId), semanticId, kind: 'parameter', title: parameterDiff.name,
+            subtitle: `Program ${program.name}` },
+          changeKind: parameterDiff.kind, programName: program.name, parameterDiff };
+      }));
+  });
+  return { entities, sections };
+}
+
 function toEntityMap(entities: L5XDiffRenderableEntity[]): Record<string, L5XDiffRenderableEntity> {
   return Object.fromEntries(entities.map((entity) => [entity.tab.id, entity]));
 }
@@ -352,12 +395,14 @@ export function buildL5XDiffLayoutViewModel({
     .map((programDiff) => buildProgramTagsEntity(oldController, newController, programDiff))
     .filter((entity): entity is L5XDiffProgramTagsEntity => entity !== null);
 
+  const taskAndParameters = buildTaskAndParameterInspections(diff);
   const inspections = buildEntityInspections(oldController, newController, diff);
   const entities: L5XDiffRenderableEntity[] = [
     ...routineEntities,
     ...(controllerTagsEntity ? [controllerTagsEntity] : []),
     ...programTagsEntities,
     ...inspections,
+    ...taskAndParameters.entities,
   ];
 
   const navigatorSections = [
@@ -365,6 +410,7 @@ export function buildL5XDiffLayoutViewModel({
     buildControllerTagsSection(controllerTagsEntity),
     buildProgramTagsSection(programTagsEntities),
     ...buildInspectionSections(inspections),
+    ...taskAndParameters.sections,
   ].filter((section): section is L5XDiffNavigatorSection => section !== null);
 
   const tabs: L5XDiffTabDescriptor[] = entities.map((entity) => entity.tab);

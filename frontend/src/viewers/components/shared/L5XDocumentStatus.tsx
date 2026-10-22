@@ -20,9 +20,10 @@ const STATUS_LABELS = {
 };
 
 /** Source locations are shown for inspection, never used as comparison keys. */
-function L5XDocumentStatus({ result, label, onShowRaw, records, onOpen }: {
+function L5XDocumentStatus({ result, label, unavailable, onShowRaw, records, onOpen }: {
   result: L5XDocumentResult | null;
   label?: string;
+  unavailable?: boolean;
   onShowRaw?: () => void;
   records?: DocumentRecord[];
   onOpen?: (data: TabData, title: string) => void;
@@ -38,7 +39,7 @@ function L5XDocumentStatus({ result, label, onShowRaw, records, onOpen }: {
       <div className="flex items-center justify-between gap-2">
         <p className={result?.status === 'failed' ? 'text-theme-error' : 'text-theme-primary'}>
           {label && <span className="font-medium">{label}: </span>}
-          {result ? result.status === 'partial' && onOpen ? 'Some content needs source inspection' : STATUS_LABELS[result.status] : 'File absent'}
+          {result ? result.status === 'partial' && onOpen ? 'Some content needs source inspection' : STATUS_LABELS[result.status] : unavailable ? 'File unavailable' : 'File absent'}
         </p>
         {onShowRaw && <Button size="sm" variant="ghost" onClick={onShowRaw}>View Raw</Button>}
       </div>

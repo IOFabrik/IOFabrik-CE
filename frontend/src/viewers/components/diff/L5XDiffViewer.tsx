@@ -1,5 +1,6 @@
 import { lazy, memo, useCallback, useEffect, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
+import type { DocumentDiff } from 'ladder-visualizer';
 import { ICON_SIZES } from '../../../shared/constants';
 import LoadingState from '../../../shared/ui/LoadingState';
 import { Button } from '../../../shared/ui/button';
@@ -8,6 +9,7 @@ import type { DiffRenderRequest } from '../../registry/diff-registry';
 import L5XModeViewer from '../shared/L5XModeViewer';
 import TextDiffViewer, { type TextDiffViewerProps } from './TextDiffViewer';
 import { loadTextSide, serializeDiffSide } from './diff-side-loaders';
+import { L5XOriginalSource } from './L5XOriginalSource';
 
 const L5XLayoutDiffViewer = lazy(() => import('./l5x-layout-diff/L5XLayoutDiffViewer'));
 
@@ -49,6 +51,7 @@ const RawL5XDiff = memo(function RawL5XDiff({ request, reloadToken }: {
 function L5XDiffSession(request: DiffRenderRequest): JSX.Element {
   const { repoPath, filePath, oldSide, newSide } = request;
   const [reloadToken, setReloadToken] = useState(0);
+  const [comparison, setComparison] = useState<DocumentDiff | null>(null);
   const reload = useCallback(() => setReloadToken(value => value + 1), []);
 
   useEffect(() => onEvent('files-changed', (event: {
@@ -73,9 +76,12 @@ function L5XDiffSession(request: DiffRenderRequest): JSX.Element {
         <L5XLayoutDiffViewer
           repoPath={repoPath ?? ''} filePath={filePath} oldSide={oldSide} newSide={newSide}
           fileStatus={request.fileStatus ?? 'modified'} reloadToken={reloadToken} onShowRaw={onShowRaw}
+          onComparison={setComparison}
         />
       ) : <TextDiffViewer {...request} fileDiff={request.fileDiff as TextDiffViewerProps['fileDiff']} repoPath={repoPath ?? ''} showHeader={false} reloadToken={reloadToken} />}
-      raw={<RawL5XDiff key={reloadToken} request={request} reloadToken={reloadToken} />}
+      raw={comparison ? <L5XOriginalSource comparison={comparison}
+        patch={<RawL5XDiff key={reloadToken} request={request} reloadToken={reloadToken} />} />
+        : <RawL5XDiff key={reloadToken} request={request} reloadToken={reloadToken} />}
     />
   );
 }

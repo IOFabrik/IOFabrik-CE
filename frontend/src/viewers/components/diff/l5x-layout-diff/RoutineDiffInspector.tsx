@@ -298,7 +298,9 @@ export const RoutineDiffInspector = memo(function RoutineDiffInspector({ entity,
         {change.property}: {String(change.oldValue ?? '(empty)')} → {String(change.newValue ?? '(empty)')}
       </span>)}
     </div>
-    <div className="min-h-0 flex-1">{useRll ? <RLLRoutineDiffInspector entity={entity} isDarkMode={isDarkMode} />
+    <div className="min-h-0 flex-1">{entity.routineDiff.bodyComparison === 'unavailable'
+      ? <p className="p-4 text-sm text-theme-secondary">Structured body comparison is unavailable. Use Raw to inspect the original source.</p>
+      : useRll ? <RLLRoutineDiffInspector entity={entity} isDarkMode={isDarkMode} />
       : <RoutineContentDiff entity={entity} />}</div>
   </section>;
 });
