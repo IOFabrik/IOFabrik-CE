@@ -23,7 +23,7 @@ function OrderedItems<T>({ items, label, summary, summaryHeader = 'Entry', colum
   return <section aria-label={label} className="min-w-0 space-y-2">
     {items.length === 0 && <p className="px-3 py-2 text-xs text-theme-secondary">None</p>}
     <div className="overflow-hidden rounded-md border border-theme-default">
-    <Table aria-label={label} className={`table-fixed text-xs ${columns.length >= 3 ? 'min-w-[30rem]' : ''}`}>
+    <Table aria-label={label} className={`table-grid table-fixed text-xs ${columns.length >= 3 ? 'min-w-[30rem]' : ''}`}>
       <TableHeader className="bg-theme-elevated"><TableRow>
         <TableHead scope="col" className={`h-auto py-2 ${columns.length ? 'w-2/5' : ''}`}>{summaryHeader}</TableHead>
         {columns.map(column => <TableHead key={column.header} scope="col" className={`h-auto break-words py-2 ${column.className ?? ''}`}>{column.header}</TableHead>)}

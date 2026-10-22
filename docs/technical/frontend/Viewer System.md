@@ -188,7 +188,9 @@ order. The organizer virtualizes inventories above 50 visible rows and supports
 finding entries in collapsed branches. Inspectors show at most 50 fields per page.
 
 `OrderedItems.tsx` presents source-ordered collections as compact app-themed
-tables, with optional columns and expandable details. It owns 50-row paging,
+tables, with optional columns and expandable details. Collections and metadata
+property tables share `table-grid` styling, with visible row and column borders
+using the app's divider color in both themes. It owns 50-row paging,
 renders descendants only when expanded, and resets paging and expansion when
 the collection changes. Declarations and nested defaults use its single summary
 column. Trends add Description, Sample period, and Pens count columns; expanded
