@@ -187,6 +187,24 @@ Member declarations, task schedules, ports, and connections retain source
 order. The organizer virtualizes inventories above 50 visible rows and supports
 finding entries in collapsed branches. Inspectors show at most 50 fields per page.
 
+`OrderedItems.tsx` presents source-ordered collections as compact app-themed
+tables, with optional columns and expandable details. Collections and metadata
+property tables share `table-grid` styling, with visible row and column borders
+using the app's divider color in both themes. It owns 50-row paging,
+renders descendants only when expanded, and resets paging and expansion when
+the collection changes. Declarations and nested defaults use its single summary
+column. Trends add Description, Sample period, and Pens count columns; expanded
+trends show the pens before their full settings. Pens expose Visible, Minimum,
+Maximum, and Engineering units, with their remaining settings in details.
+Quick Watch Lists show watch-tag counts and expand to Tag / Source scope tables,
+so all watch entries on the current page can be read together without opening
+each entry. Column labels and detail fields use the same definitions and value
+formatting. Sample-period
+units and missing watch scopes are not inferred.
+
+Component previews using sanitized fixture data: [light theme](../../assets/l5x-collections-light.png)
+and [dark theme](../../assets/l5x-collections-dark.png).
+
 Metadata tabs use unique source program UIDs when available and entity names
 otherwise. Partial documents with duplicate UIDs identify each program by its
 UID and name, and ambiguous parent UID references stay as text. Routine links

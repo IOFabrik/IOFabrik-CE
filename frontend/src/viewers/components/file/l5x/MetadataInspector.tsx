@@ -10,7 +10,7 @@ export const MetadataPropertyList = memo(function MetadataPropertyList({ fields,
   fields: MetadataField[];
   onOpen?: (data: TabData, title: string) => void;
 }) {
-  return <Table className="table-fixed text-xs" aria-label="Metadata fields"><TableBody>
+  return <Table className="table-grid table-fixed text-xs" aria-label="Metadata fields"><TableBody>
     {fields.map((field, index) => <TableRow key={index}>
       <TableHead scope="row" className="h-auto w-2/5 break-words px-3 py-2 align-top">{field.label}</TableHead>
       <TableCell className="whitespace-pre-wrap break-words px-3 py-2 align-top [overflow-wrap:anywhere]">

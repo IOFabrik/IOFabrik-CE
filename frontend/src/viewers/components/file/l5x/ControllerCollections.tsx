@@ -28,28 +28,39 @@ const penFields: Array<[keyof NormalizedTrendPen, string]> = [
   ['width', 'Width'], ['type', 'Type'], ['style', 'Style'], ['marker', 'Marker'],
   ['min', 'Minimum'], ['max', 'Maximum'], ['engineeringUnits', 'Engineering units'],
 ];
+const trendColumns = [
+  ...trendFields.filter(([key]) => key === 'description' || key === 'samplePeriod')
+    .map(([key, header]) => ({ header, render: (trend: NormalizedTrend) => formatMetadataValue(trend[key]) })),
+  { header: 'Pens', render: (trend: NormalizedTrend) => trend.pens.length, className: 'text-right tabular-nums' },
+];
+const penColumnFields = penFields.filter(([key]) => ['visible', 'min', 'max', 'engineeringUnits'].includes(key));
+const penColumns = penColumnFields.map(([key, header]) => ({
+  header, render: (pen: NormalizedTrendPen) => formatMetadataValue(pen[key]),
+  className: key === 'min' || key === 'max' ? 'text-right tabular-nums' : undefined,
+}));
+const penDetails = penFields.filter(([key]) => key !== 'name' && !penColumnFields.some(([columnKey]) => columnKey === key));
 
 function ControllerCollections({ controller, type, onOpen }: {
   controller: NormalizedController; type: 'trends' | 'watch-lists';
   onOpen: (data: TabData, title: string) => void;
 }) {
-  return type === 'trends' ? <OrderedItems items={controller.trends ?? []} label="Trends"
-    summary={trend => formatMetadataValue(trend.name)}>
+  return type === 'trends' ? <OrderedItems items={controller.trends ?? []} label="Trends" summaryHeader="Name"
+    summary={trend => formatMetadataValue(trend.name)} columns={trendColumns}>
     {trend => <>
-      <MetadataPropertyList fields={trendFields.map(([key, label]) => ({ label, value: trend[key] }))} onOpen={onOpen} />
       <h3 className="text-xs font-semibold">Pens</h3>
-      <OrderedItems items={trend.pens} label="Pens" summary={pen => formatMetadataValue(pen.name)}>
-        {pen => <MetadataPropertyList fields={penFields.map(([key, label]) => ({ label, value: pen[key] }))} onOpen={onOpen} />}
+      <OrderedItems items={trend.pens} label="Pens" summaryHeader="Name" summary={pen => formatMetadataValue(pen.name)} columns={penColumns}>
+        {pen => <MetadataPropertyList fields={penDetails.map(([key, label]) => ({ label, value: pen[key] }))} onOpen={onOpen} />}
       </OrderedItems>
+      <h3 className="text-xs font-semibold">Trend settings</h3>
+      <MetadataPropertyList fields={trendFields.map(([key, label]) => ({ label, value: trend[key] }))} onOpen={onOpen} />
     </>}
-  </OrderedItems> : <OrderedItems items={controller.quickWatchLists ?? []} label="Quick Watch Lists"
-    summary={list => formatMetadataValue(list.name)}>
+  </OrderedItems> : <OrderedItems items={controller.quickWatchLists ?? []} label="Quick Watch Lists" summaryHeader="Name"
+    summary={list => formatMetadataValue(list.name)}
+    columns={[{ header: 'Watch tags', render: list => list.watchTags.length, className: 'text-right tabular-nums' }]}>
     {list => <>
-      <MetadataPropertyList fields={[{ label: 'Name', value: list.name }]} onOpen={onOpen} />
       <h3 className="text-xs font-semibold">Watch tags</h3>
-      <OrderedItems items={list.watchTags} label="Watch tags" summary={tag => formatMetadataValue(tag.specifier)}>
-        {tag => <MetadataPropertyList fields={[{ label: 'Tag', value: tag.specifier }, { label: 'Source scope', value: tag.scope }]} onOpen={onOpen} />}
-      </OrderedItems>
+      <OrderedItems items={list.watchTags} label="Watch tags" summaryHeader="Tag" summary={tag => formatMetadataValue(tag.specifier)}
+        columns={[{ header: 'Source scope', render: tag => formatMetadataValue(tag.scope) }]} />
     </>}
   </OrderedItems>;
 }

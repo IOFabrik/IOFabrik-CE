@@ -349,6 +349,14 @@ input[type="checkbox"] {
   border-color: var(--color-shell-divider);
 }
 
+@utility table-grid {
+  border-collapse: collapse;
+
+  & > :is(thead, tbody, tfoot) > tr > :is(th, td) {
+    border: 1px solid var(--color-shell-divider);
+  }
+}
+
 @utility bg-theme-base-50 {
   background-color: color-mix(in srgb, var(--color-bg-base) 50%, transparent);
 }
