@@ -1,145 +1,142 @@
-# Layout System
+# Layout system
 
-> VS Code-like shell built with React components.
+`frontend/src/widgets/layout/` contains the application shell. `LayoutContext`
+selects the active view; `RepoContext` supplies repository state and operations.
 
 ## Architecture
 
-```
+```text
 AppLayout
-├── TopBar                 (app header: project name, branch switcher, sync/push buttons)
-├── RecoveryBanner         (stuck state detection and recovery UI)
-├── Toaster                (sonner toast notifications)
-├── ProgressModal          (git progress streaming overlay)
-├── Modals                 (NonGitFolderPrompt, AdditionalPackages, etc.)
-│
-├── <main flex container>
-│   ├── ActivityBar        (left: vertical icon navigation)
-│   ├── Sidebar            (middle: view content panel, resizable)
-│   └── MainArea           (right: primary content with tabs)
-│
-└── StatusBar              (bottom: repo status, branch, file count)
+├── TopBar                  # Project, branch, Sync, Undo, and Windows controls
+├── RecoveryBanner          # Interrupted-operation recovery
+├── Toaster                 # Toast notifications
+├── ProgressModal           # Git operation progress
+├── Shared modals           # Setup, identity, default branch, and combine changes
+├── PreviewGenerationNotification
+├── Workspace
+│   ├── ActivityBar         # Navigation and Resources
+│   ├── Sidebar             # Active view's controls and lists
+│   └── MainArea            # Active view's page
+└── GitHubStatusBanner      # GitHub connection state
 ```
+
+See [`AppLayout.tsx`](../../../frontend/src/widgets/layout/AppLayout.tsx) for the
+mounted components.
 
 ## Components
 
-### TopBar (`widgets/layout/TopBar.tsx`)
+### TopBar
 
-The header bar showing:
-- Project name (clickable → RepoSwitcher)
-- Current branch name (clickable → BranchModal)
-- Action buttons: Sync, Push, Settings
-- GitHub connection status
+`widgets/layout/TopBar.tsx` renders the project switcher, branch selector, Sync,
+and Undo Last Save. On compact layouts, Undo moves into an actions menu. Windows
+builds also show window controls and support title-bar dragging.
 
-### ActivityBar (`widgets/layout/ActivityBar.tsx`)
+Sync shows incoming and outgoing saved-change counts. The incoming count is
+unavailable until the branch tracks a remote branch. The controls disable
+repository mutations while an operation is running.
 
-Vertical icon navigation on the left edge. Each icon maps to a [view](Layout%20System.md#view-registry):
+### ActivityBar
 
-| Icon | View | Constant |
-|------|------|----------|
-| FolderOpen | Explorer | `VIEWS.EXPLORER` |
-| Clock | History | `VIEWS.HISTORY` |
-| GitMerge | Merge Changes | `VIEWS.MERGE_CHANGES` |
-| Settings | Settings | `VIEWS.SETTINGS` |
-| FolderCog | Repo Settings | `VIEWS.REPO_SETTINGS` |
-| User | Profile | `VIEWS.PROFILE` |
-| Bug | Debug | `VIEWS.DEBUG` |
+`widgets/layout/ActivityBar.tsx` sets `activeView` in
+[LayoutContext](Context%20Providers.md#layoutcontext). View IDs come from `VIEWS`
+in `shared/constants/index.ts`.
 
-Clicking an icon sets `activeView` in [LayoutContext](Context%20Providers.md#layoutcontext).
+The registered pages are Home, Getting started, Reviews, Repository Settings,
+Settings, and Debug. Visibility can depend on repository state or Developer Mode.
+Account actions open the shared account dialog rather than a separate page.
 
-The Resources action opens the Resources modal. Its **User onboarding** entry
-opens the existing onboarding flow with its normal reopen behavior. First-run
-onboarding still opens automatically; the activity bar has no separate onboarding
-action.
+The Resources action opens `ResourcesModal`. Its User onboarding entry reopens
+the existing onboarding flow. First-run onboarding still opens automatically.
 
-### Sidebar (`widgets/layout/Sidebar.tsx`)
+### Sidebar
 
-Renders the view component for the current `activeView`:
-- Collapsible (toggle via ActivityBar click or responsive auto-collapse)
-- Resizable width (drag handle, stored in LayoutContext)
-- Minimum width: ~200px, default: 400px
+`widgets/layout/Sidebar.tsx` maps the active view to its sidebar component through
+`VIEW_CONFIG`. When Home has no open project, it shows `WelcomeView`.
 
-### MainArea (`widgets/layout/MainArea.tsx`)
+The sidebar can collapse, and its drag handle resizes it between 150 and
+400 pixels. `LayoutContext` stores its width. Getting started hides the sidebar.
 
-The primary content area. Renders in two modes:
+### MainArea
 
-1. **View page mode:** Dispatches to the page component from the [#View Registry](Layout%20System.md#view-registry)
-2. **Explorer tab mode:** When `activeView` is Explorer, shows file browser tabs with the [Viewer System](Viewer%20System.md)
+`widgets/layout/MainArea.tsx` uses the [view registry](#view-registry) to select a
+page and falls back to `ExplorerPage` for an unregistered view. It also renders
+`WorkflowTip` above the page.
 
-Explorer tabs:
-- Pinned "Files" tab (always visible)
-- File viewer tabs (opened by clicking files in the file browser)
-- Tab bar with close buttons
+`ExplorerPage` owns file browser, file, diff, and commit tabs. Its pinned file
+browser tab stays open. Inactive file, diff, and commit tabs remain mounted to
+retain viewer state.
 
-### StatusBar (`widgets/layout/StatusBar.tsx`)
+### GitHubStatusBanner
 
-Bottom bar showing:
-- Repository root path
-- Current branch
-- File change count
-- LFS lock indicator (when locks present)
-- Sync status indicators
+`widgets/layout/GitHubStatusBanner.tsx` displays GitHub connection state below
+the workspace.
 
-## View Registry
+## View registry
 
 `widgets/layout/view-registry.ts` maps view IDs to page components:
 
 ```tsx
 export const VIEW_REGISTRY: Partial<Record<ViewType, ComponentType>> = {
     [VIEWS.EXPLORER]: ExplorerPage,
-    [VIEWS.HISTORY]: HistoryPage,
-    [VIEWS.MERGE_CHANGES]: MergeChangesPage,
+    [VIEWS.GETTING_STARTED]: GettingStartedPage,
+    [VIEWS.REVIEWS]: ReviewsPage,
     [VIEWS.REPO_SETTINGS]: RepoSettingsPage,
     [VIEWS.SETTINGS]: SettingsPage,
-    [VIEWS.PROFILE]: ProfilePage,
     [VIEWS.DEBUG]: DebugPage,
 };
 ```
 
-Each page component has a corresponding sidebar view component rendered in the Sidebar.
+Pages with a sidebar also need an entry in `Sidebar.tsx`'s `VIEW_CONFIG`.
+Getting started has no sidebar.
 
-## Explorer Page Sub-Screens
+## Explorer page and sidebar
 
-The Explorer page shows different screens based on the repo state:
+The main area keeps file browsing and open viewers separate from workflow
+controls. `ExplorerView` selects the sidebar's primary panel from repository
+state:
 
-```
-ExplorerPage
-├── AllSyncedScreen       ← No pending changes, everything pushed
-├── CommitScreen          ← Has uncommitted changes → "Save Changes" flow
-├── ReadyToPushScreen     ← Changes committed but not pushed → "Share" flow
-└── MergeRequestScreen    ← Active merge in progress → conflict resolution
-```
+| Condition | Sidebar content |
+|-----------|-----------------|
+| Folder is not a Git repository | Setup actions |
+| Uncommitted changes exist | `SidebarCommitPanel` |
+| Saved changes need publication | Share or Sync actions |
+| Attached branch is clean and shared | Ready panel and eligible Change Request actions |
 
-## Welcome Page Sub-Pages
+The [conflict queue](features/Conflict%20Queue%20Sidebar.md) and Timeline appear
+below the primary panel. The combine-changes modal handles local merge review
+and conflict decisions.
 
-When no repo is open, the Welcome page shows:
+## Welcome pages
 
-```
-WelcomePage
-├── RecentProjectsPage   ← List of recently opened repos
-├── NewProjectPage        ← Create a new git repo
-├── CloneProjectPage      ← Clone from GitHub
-└── OpenFolderPage        ← Open existing folder
-```
+When no project is open, `ExplorerPage` selects a welcome page from
+`selectedWelcomeCategory`:
 
-## Modal Components
+| Page | Purpose |
+|------|---------|
+| `RecentProjectsPage` | Reopen a recent project |
+| `NewProjectPage` | Create a local project |
+| `CloneProjectPage` | Clone a GitHub project |
+| `OpenFolderPage` | Open an existing folder |
+
+## Modal components
 
 | Modal | Location | Trigger |
 |-------|----------|---------|
-| BranchModal | `widgets/layout/BranchModal.tsx` | Branch indicator click |
-| BranchNameModal | `widgets/layout/BranchNameModal.tsx` | New branch creation |
-| RewindConfirmModal | `widgets/layout/RewindConfirmModal.tsx` | Undo last save |
-| SwitchProjectModal | `widgets/layout/SwitchProjectModal.tsx` | Project switcher |
-| NonGitFolderPromptModal | `widgets/layout/NonGitFolderPromptModal.tsx` | Opening non-git folder |
-| AdditionalPackagesModal | `widgets/layout/AdditionalPackagesModal.tsx` | Missing dependencies |
-| LFSAutoTrackModal | `features/explorer/components/LFSAutoTrackModal.tsx` | Pre-commit LFS detection |
-| PublishToCloudModal | `features/welcome/components/PublishToCloudModal.tsx` | Publish to GitHub |
-| GitHubDeviceFlowModal | `features/auth/components/GitHubDeviceFlowModal.tsx` | GitHub device auth |
-| ResourcesModal | `widgets/layout/ResourcesModal.tsx` | Resources action in the activity bar |
+| `BranchModal` | `widgets/layout/BranchModal.tsx` | Create branch action |
+| `BranchNameModal` | `widgets/layout/BranchNameModal.tsx` | New branch name |
+| `RewindConfirmModal` | `widgets/layout/RewindConfirmModal.tsx` | Rewind action |
+| `SwitchProjectModal` | `widgets/layout/SwitchProjectModal.tsx` | Project switcher |
+| `NonGitFolderPromptModal` | `widgets/layout/NonGitFolderPromptModal.tsx` | Open a folder without Git tracking |
+| `AdditionalPackagesModal` | `widgets/layout/AdditionalPackagesModal.tsx` | Missing dependencies |
+| `LFSAutoTrackModal` | `features/explorer/components/LFSAutoTrackModal.tsx` | Untracked non-text patterns before Save |
+| `GitHubDeviceFlowModal` | `features/auth/components/GitHubDeviceFlowModal.tsx` | Connect GitHub |
+| `ResourcesModal` | `widgets/layout/ResourcesModal.tsx` | Resources action |
+| `ExplorerMergeModal` | `features/merge/components/ExplorerMergeModal.tsx` | Combine changes or select a conflict |
 
-## Adding a New View
+## Adding a new view
 
-See [Adding a New View](../guides/Adding%20a%20New%20View.md) for the step-by-step guide.
+Follow [Adding a new view](../guides/Adding%20a%20New%20View.md) to register the ID,
+page, sidebar, and navigation action.
 
----
-
-**Related:** [Frontend Architecture](Frontend%20Architecture.md) | [Context Providers](Context%20Providers.md) | [Viewer System](Viewer%20System.md)
+Related: [Frontend architecture](Frontend%20Architecture.md) |
+[Context providers](Context%20Providers.md) | [Viewer system](Viewer%20System.md)

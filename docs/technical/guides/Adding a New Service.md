@@ -1,21 +1,28 @@
-# Adding a New Service
+# Adding a new service
 
-> Step-by-step guide for adding a new Go backend service.
+Add a service only after checking `services/` and the generated bindings for an
+existing method. This guide covers service registration, event wiring, bindings,
+and tests.
 
 ## Prerequisites
 
-- Go development environment set up
-- Understanding of [Backend Architecture](../backend/Backend%20Architecture.md) and [Services Index](../backend/Services%20Index.md)
-- Wails CLI installed (`wails3`)
+- A working Go development environment
+- Read [Backend Architecture](../backend/Backend%20Architecture.md) and [Services Index](../backend/Services%20Index.md)
+- The `wails3` CLI installed
 
 ## Steps
 
-### 1. Create the Service File
+### 1. Create the service file
 
-Create `services/myservice.go`:
+Create `services/myservice.go`. This is a template: replace `some-command` with
+the operation's actual Git command. Keep external commands inside `CommandRunner`
+and return `OperationResult` for mutations. Queries should return typed data.
+Remove the `app` field, import, and `SetApp` method if the service emits no events:
 
 ```go
 package services
+
+import "github.com/wailsapp/wails/v3/pkg/application"
 
 // MyService handles <description>.
 type MyService struct {
@@ -41,7 +48,7 @@ func (s *MyService) SetApp(app *application.App) {
 func (s *MyService) DoSomething(repoPath string, param string) OperationResult {
     result := s.runner.RunGit(repoPath, "some-command", param)
     if !result.Success {
-        return failedOp(result.Error)
+        return failedOp("The operation failed. Check the project and try again.")
     }
     return successOp("Operation completed")
 }
@@ -49,7 +56,7 @@ func (s *MyService) DoSomething(repoPath string, param string) OperationResult {
 
 ### 2. Register in main.go
 
-Add to the `Services` slice:
+Add the service to the `Services` slice in `main.go`:
 
 ```go
 app := application.New(application.Options{
@@ -60,7 +67,8 @@ app := application.New(application.Options{
 })
 ```
 
-If the service emits events, add `SetApp()` call after app creation:
+If the service emits events, keep its instance and call `SetApp()` after creating
+the application:
 
 ```go
 myService := services.NewMyService()
@@ -69,7 +77,7 @@ myService := services.NewMyService()
 myService.SetApp(app)
 ```
 
-### 3. Register Events (if applicable)
+### 3. Register any events
 
 If your service emits events, register them in `main.go`:
 
@@ -77,15 +85,15 @@ If your service emits events, register them in `main.go`:
 application.RegisterEvent[services.MyEventPayload]("my-event-name")
 ```
 
-### 4. Generate Bindings
+### 4. Generate bindings
 
 ```bash
 task common:generate:bindings
 ```
 
-Or just run `task dev` — bindings auto-regenerate in dev mode.
+`task dev` also regenerates bindings. Never edit `frontend/bindings/` by hand.
 
-### 5. Use in Frontend
+### 5. Use in frontend
 
 Import the generated binding:
 
@@ -101,9 +109,14 @@ if (result.success) {
 }
 ```
 
-### 6. Write Tests
+Before showing an error, translate CLI output into a plain-language message with
+a recovery action. The backend example uses a fixed message for illustration.
+Use the operation's actual failure categories in a real service.
 
-Create `services/myservice_test.go`:
+### 6. Write tests
+
+Create `services/myservice_test.go`. Cover the expected result and failure cases;
+use table-driven tests when the method accepts several input forms:
 
 ```go
 package services
@@ -113,10 +126,10 @@ import "testing"
 func TestDoSomething(t *testing.T) {
     repo := createTestRepo(t)
     defer cleanupTestRepo(t, repo)
-    
+
     service := NewMyService()
     result := service.DoSomething(repo, "test-param")
-    
+
     if !result.Success {
         t.Errorf("Expected success, got error: %s", result.Error)
     }
@@ -125,16 +138,14 @@ func TestDoSomething(t *testing.T) {
 
 ## Checklist
 
-- [ ] Service struct with constructor (`NewMyService()`)
-- [ ] `CommandRunner` usage (if running CLI commands)
+- [ ] Service struct with a `NewMyService()` constructor
+- [ ] `CommandRunner` used for CLI commands
 - [ ] `OperationResult` return for mutations
 - [ ] Registered in `main.go` `Services` slice
-- [ ] `SetApp()` wired (if emitting events)
-- [ ] Events registered (if applicable)
+- [ ] `SetApp()` wired when the service emits events
+- [ ] Any emitted events registered
 - [ ] Bindings generated
 - [ ] Tests written
 - [ ] Documentation page created in `docs/technical/backend/services/`
 
----
-
-**Related:** [Backend Architecture](../backend/Backend%20Architecture.md) | [Services Index](../backend/Services%20Index.md) | [Testing Guide](Testing%20Guide.md)
+Related: [Backend Architecture](../backend/Backend%20Architecture.md) | [Services Index](../backend/Services%20Index.md) | [Testing Guide](Testing%20Guide.md)

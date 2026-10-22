@@ -1,10 +1,10 @@
-# Product Overview
+# Product overview
 
 > IOFabrik helps industrial automation teams manage project revisions and review changes.
 
 IOFabrik is a desktop Git client for PLC engineers, HMI designers, and teams
 working with configuration files. It presents common repository operations as
-guided workflows with clear messages and recovery options.
+guided workflows for saving, syncing, and reviewing changes.
 
 ## Capabilities
 
@@ -22,11 +22,8 @@ guided workflows with clear messages and recovery options.
 - Keep local repository workflows available without requiring a cloud account.
 - Reuse Git's existing storage and tooling for interoperability.
 
-## Technical overview
+## Learn more
 
-The application uses a Go backend with Wails v3 and a React/TypeScript frontend.
-Git operations run through CLI tools. Optional account integration uses Supabase;
-session persistence uses the OS keychain.
+Read [Change Requests](Change%20Requests.md) to submit work for team review. The [terminology guide](User-Facing%20Terminology.md) lists the labels used in the app.
 
-See [User-Facing Terminology](User-Facing%20Terminology.md) for interface wording and
-[Architecture Overview](../technical/architecture/Architecture%20Overview.md) for the application architecture.
+For implementation details, see the [architecture overview](../technical/architecture/Architecture%20Overview.md).

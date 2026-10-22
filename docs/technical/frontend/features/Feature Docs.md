@@ -1,139 +1,117 @@
-# History Feature
+# History feature
 
-> `features/history/` — Commit history and visual git graph.
-
-## Overview
-
-The History view shows the commit timeline with an interactive visual graph. Users can browse past saves, view diffs, and understand the project's evolution.
+`features/history/` contains the commit timeline, branch graph, and commit
+overview components. Explorer uses them to browse saved snapshots and open diffs.
 
 ## Components
 
-### Sidebar
-- **HistoryView** — Commit list with search/filter
+`ExplorerTimelineSection` places `HistoryTimeline` at the bottom of the Explorer
+sidebar. The section can collapse or resize. `HistoryTimeline` switches between
+`CommitList` and `GitGraph` and reads `graphCommits` from `RepoContext`.
 
-### Main Area
-- **HistoryPage** — Full-width commit detail view + git graph
+`CommitList` displays commit messages, authors, dates, and branch references.
+`GitGraph` displays parent relationships and branch or merge points. Both share
+the selected commit and the project default-branch identity.
 
-### Core Components
-- **CommitList** — Virtualized list of commits using `@tanstack/react-virtual`
-  - Each row shows: commit hash, message, author, date, branch refs
-  - Click to view commit details and diff
-  - Efficient — handles repos with thousands of commits
-- **GitGraph** — Visual git graph showing branch/merge topology
-  - Color-coded branches
-  - Merge/fork points highlighted
-  - Synchronized scrolling with CommitList
+Selecting a Timeline entry opens an Explorer commit tab.
+`ExplorerCommitTabContent` renders `CommitOverviewPanel`, where the user can
+inspect the selected snapshot and its file changes.
 
-## Data Flow
+## Data flow
 
-```
-HistoryPage mounts
-  → RepoContext.getCommitLog(limit)
-  → Backend: git log --oneline --graph --all
-  → Parse into CommitInfo[] and graph data
-  → Render CommitList (virtualized) + GitGraph
+```text
+RepoContext loads commit graph data
+  → HistoryTimeline renders CommitList or GitGraph
+  → The user selects a commit
+  → Explorer opens a commit tab
+  → CommitOverviewPanel shows the snapshot and file changes
 ```
 
----
+Related: [GitService](../../backend/services/GitService.md) |
+[Layout system](../Layout%20System.md)
 
-**Related:** [GitService](../../backend/services/GitService.md) (commit log methods) | [Layout System](../Layout%20System.md)
+# Merge feature
 
-
----
-
-# Merge Feature
-
-> `features/merge/` — Branch merging and conflict resolution.
-
-## Overview
-
-The Merge feature handles the complete merge workflow — selecting branches, previewing changes, resolving conflicts, and completing the merge.
+`features/merge/` contains local merge review and conflict resolution. Users
+choose a destination, review changed files, make conflict decisions, and finish
+or cancel the merge.
 
 ## Components
 
-### Sidebar
-- **MergeChangesView** — Shows merge-related files and conflict status
+`ExplorerMergeModal` presents the workflow and loads only while open.
+`useMergeFlowController` coordinates branch selection, preflight, file review,
+conflict decisions, and completion. `MergeReviewDiffModal` and the components in
+`components/modal/` render file comparisons and destination choices.
 
-### Main Area
-- **MergeChangesPage** — Full merge workflow UI
-- **MergeReviewDiffModal** — Preview diffs before merging
+The Explorer conflict queue opens the same combine-changes modal. Sync review
+also uses the integration-session provider and its review components.
 
-## Merge Workflow
+## Merge workflow
 
-```
-User selects source branch in BranchModal
-  → RepoContext.startMerge(source, { isSquashMerge: true })
-    → GitService.StartMergeWithOptions()
-      → git merge --squash <source>
-  → If clean merge:
-    → Auto-commit with merge message
-    → Switch to Explorer → ReadyToPushScreen
-  → If conflicts:
-    → Set mergeState in RepoContext
-    → Explorer shows MergeRequestScreen
-    → Per-file conflict resolution:
-      → "Keep My Changes" (--ours)
-      → "Keep Their Changes" (--theirs)
-      → "Keep Both" (export both with _COPY_ suffix)
-    → When all resolved: complete merge
+```text
+Open the combine-changes modal
+  → Choose the source and destination
+  → Check the destination and preview the merge
+  → Review changed files
+  → Start the merge with the selected options
+  → Resolve conflicts, if any
+  → Complete the merge, or cancel it
 ```
 
-## Merge Strategy
+`RepoContext.startMerge` accepts the target branch, source branch, and merge
+options. The backend `StartMergeWithOptions` checks repository state and prepares
+the target before applying changes. It rejects a changed review baseline so the
+user can review again.
 
-| Setting | Value | Rationale |
-|---------|-------|-----------|
-| Default merge type | Squash (`--squash`) | Clean, linear history |
-| Rebase | Never used | Too complex for non-technical users |
-| Fast-forward | Allowed when possible | Simplifies history |
+## Merge strategy
 
----
+The app uses merge workflows. A squash merge combines the source changes into
+one saved snapshot; a regular merge preserves the source history. The selected
+options determine which backend path runs. Recovery for an interrupted Git
+operation does not make that operation an app workflow.
 
-**Related:** [GitService](../../backend/services/GitService.md) (merge methods) | [Explorer Feature](Explorer%20Feature.md) | [Git Workflows](../../guides/Git%20Workflows.md)
+Related: [GitService](../../backend/services/GitService.md) |
+[Explorer feature](Explorer%20Feature.md) | [Git workflows](../../guides/Git%20Workflows.md)
 
+# Welcome feature
 
----
+`features/welcome/` contains the pages shown when no repository is open, project
+creation, and GitHub cloning.
 
-# Welcome Feature
-
-> `features/welcome/` — Welcome screen, project creation, and cloning.
-
-## Overview
-
-The Welcome screen is shown when no repository is open. It provides four paths to get started:
-
-## Sub-Pages
+## Pages
 
 ### RecentProjectsPage
-- List of recently opened repositories (from [SettingsService](../../backend/services/SettingsService.md))
-- Click to reopen
-- Remove from recents
+
+Lists recent repositories from
+[SettingsService](../../backend/services/SettingsService.md). Users can reopen a
+project or remove it from the recent list.
 
 ### NewProjectPage
-- **ProjectCreationStepper** — Wizard for creating a new git repo:
-  1. Choose folder location
-  2. Set project name
-  3. Initialize git repo
-  4. Optional: create GitHub repo ([GitHubService](../../backend/services/GitHubService.md))
-  5. Optional: configure LFS patterns
+
+Uses `ProjectCreationStepper` to choose a folder and project name, initialize a
+Git repository, and optionally publish it to GitHub or configure LFS patterns.
 
 ### CloneProjectPage
-- GitHub authentication check
-- List of user's GitHub repos (from [GitHubService](../../backend/services/GitHubService.md))
-- Choose destination folder
-- Clone with progress ([ProgressService](../../backend/services/ProgressService.md))
+
+Checks GitHub authentication, lists accessible repositories through
+[GitHubService](../../backend/services/GitHubService.md), and clones the selected
+repository to the chosen destination with
+[ProgressService](../../backend/services/ProgressService.md).
 
 ### OpenFolderPage
-- Native folder picker (from [FileDialogService](../../backend/services/Other%20Services.md#filedialogservice))
-- Opens existing git repo
-- If not a git repo → NonGitFolderPromptModal (offer to initialize)
+
+Uses [FileDialogService](../../backend/services/Other%20Services.md#filedialogservice)
+to select a folder. If the folder is not a Git repository,
+`NonGitFolderPromptModal` offers to initialize it.
 
 ## Components
 
-- **WelcomeView** — Sidebar with navigation between sub-pages
-- **RepoSwitcher** — Quick project switching dropdown
-- **PublishToCloudModal** — Create GitHub repo from local project
-- **ProjectCreationStepper** — Multi-step project wizard
+| Component | Purpose |
+|-----------|---------|
+| `WelcomeView` | Sidebar navigation between welcome pages |
+| `RepoSwitcher` | Project switching dropdown |
+| `ProjectCreationStepper` | Project creation wizard |
 
----
-
-**Related:** [GitHubService](../../backend/services/GitHubService.md) | [SettingsService](../../backend/services/SettingsService.md) | [FileDialogService](../../backend/services/Other%20Services.md#filedialogservice)
+Related: [GitHubService](../../backend/services/GitHubService.md) |
+[SettingsService](../../backend/services/SettingsService.md) |
+[FileDialogService](../../backend/services/Other%20Services.md#filedialogservice)

@@ -1,10 +1,6 @@
 # FileWatcherService
 
-> `services/file_watcher_service.go` — ~291 lines. Filesystem monitoring with event batching.
-
-## Overview
-
-FileWatcherService watches the open repository's directory for file changes using `fsnotify`. It batches rapid filesystem events (editor saves, build outputs) into a single notification with a 300ms debounce.
+`services/file_watcher_service.go` uses `fsnotify` to monitor the open repository. `FileWatcherService` groups rapid events, such as editor saves and build outputs, into a single notification after a 300 ms quiet period.
 
 ## Constructor
 
@@ -17,74 +13,75 @@ func NewFileWatcherService() *FileWatcherService {
 }
 ```
 
-Requires `SetApp()` for event emission.
+Call `SetApp()` before the service emits events.
 
-## Key Methods
+## Key methods
 
 | Method | Purpose |
 |--------|---------|
-| `Watch(repoPath)` | Start watching a directory |
-| `Unwatch()` | Stop watching current directory |
-| `IsWatching()` | Check if actively watching |
+| `WatchDirectory(repoPath)` | Start watching a directory |
+| `StopWatching()` | Stop watching current directory |
+| `GetWatchedPath()` | Return the watched directory, or an empty string when stopped |
 
-## Watch Strategy
+## Watch strategy
 
-- Watches **root directory + immediate subdirectories** (1 level deep for performance)
-- Skips: `.git`, `node_modules`, hidden directories, editor swap files (`*.swp`, `#*`)
-- **Auto-adds** newly created subdirectories to watch list
-- **Auto-removes** deleted subdirectories from watch list
+- Watch the repository root and its immediate subdirectories.
+- Skip `.git`, `node_modules`, `vendor`, `__pycache__`, hidden directories, and editor swap files matching dot-prefixed `*.swp` or `*.swx` files, files ending in `~`, or files starting with `#`.
+- Add new subdirectories to the watch list.
+- Remove deleted subdirectories from the watch list.
 
-## Event Batching
+## Event batching
 
-Filesystem operations often generate multiple events in rapid succession (rename = delete + create, editor save = write + rename). The service coalesces these:
+A single action can generate several filesystem events. A rename can produce delete and create events, and an editor save can produce write and rename events. The service combines events by path:
 
-```
+```text
 Event received → Added to pendingBatch map (keyed by path)
   → Reset 300ms timer
-  → After 300ms quiet period → Emit batch as "file-changes" event
+  → After 300ms quiet period → Publish a repository mutation
+  → Emit one "files-changed" event for each path in the batch
 ```
 
-## Emitted Event
+## Emitted event
 
 ```go
 type FileChangeEvent struct {
-    Path      string `json:"path"`      // File path relative to repo root
+    Path      string `json:"path"`      // Absolute file path
     EventType string `json:"eventType"` // "create", "write", "remove", "rename"
     IsDir     bool   `json:"isDir"`
     Timestamp int64  `json:"timestamp"` // Unix milliseconds
 }
 ```
 
-Event name: `"file-changes"` — emits array of `FileChangeEvent`.
+Each `files-changed` event carries one `FileChangeEvent`. The service also publishes a repository mutation through `RepoEventBus` when it flushes a batch.
 
-## Frontend Consumption
+## Frontend consumption
 
-The frontend's [RepoContext](../../frontend/Context%20Providers.md#repocontext) subscribes to `file-changes` events:
+The frontend's [RepoContext](../../frontend/Context%20Providers.md#repocontext) subscribes to `files-changed` events:
 
 ```tsx
-Events.On("file-changes", () => {
+Events.On("files-changed", () => {
     // Trigger git status refresh
     refreshStatus();
 });
 ```
 
-This is the **primary** state sync mechanism. See [State Management](../../architecture/State%20Management.md) for the full sync strategy.
+These events trigger repository refreshes. See [State management](../../architecture/State%20Management.md) for refreshes after operations and fallback polling.
 
 ## Lifecycle
 
-```
-Repo opened → Watch(repoPath)
+```text
+Repo opened → WatchDirectory(repoPath)
   → Creates fsnotify.Watcher
   → Starts event loop goroutine
-  → Starts batch flush goroutine
+  → Creates a timer when events arrive
   
-Repo closed → Unwatch()
-  → Stops goroutines
+Repo closed → StopWatching()
+  → Stops the pending timer and clears pending events
   → Closes fsnotify.Watcher
 
-Repo changed → Unwatch() + Watch(newPath)
+Repo changed → StopWatching() + WatchDirectory(newPath)
 ```
 
 ---
 
-**Related:** [State Management](../../architecture/State%20Management.md) | [Event System](../../architecture/Event%20System.md) | [Context Providers](../../frontend/Context%20Providers.md)
+Related: [State Management](../../architecture/State%20Management.md) | [Event System](../../architecture/Event%20System.md) | [Context Providers](../../frontend/Context%20Providers.md)

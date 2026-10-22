@@ -1,10 +1,6 @@
 # LFSService
 
-> `services/lfs_service.go` — ~889 lines. Git Large File Storage operations.
-
-## Overview
-
-LFSService manages Git LFS (Large File Storage) for tracking large binary files common in industrial automation — images, PDFs, 3D models, and proprietary PLC files.
+`services/lfs_service.go` manages Git Large File Storage for binary files used in industrial automation, including images, PDFs, 3D models, and proprietary PLC files. `LFSService` handles tracking patterns, locks, transfers, and local cleanup.
 
 ## Constructor
 
@@ -16,106 +12,98 @@ func NewLFSService() *LFSService {
 }
 ```
 
-## Key Methods
+## Key methods
 
-### LFS Status & Setup
+### LFS status & setup
+
 | Method | Purpose |
 |--------|---------|
 | `IsLFSInstalled()` | Check if git-lfs CLI is available |
-| `IsLFSInitialized(repoPath)` | Check if LFS is set up in this repo |
-| `InitLFS(repoPath)` | Run `git lfs install` in repo |
+| `IsLFSEnabled(repoPath)` | Check if LFS is set up in this repo |
+| `InitializeLFS(repoPath)` | Run `git lfs install` in repo |
 
-### Track / Untrack Patterns
+### Track / untrack patterns
+
 | Method | Git Command | Purpose |
 |--------|------------|---------|
 | `TrackPattern(repoPath, pattern)` | `git lfs track "<pattern>"` | Add LFS tracking pattern |
 | `UntrackPattern(repoPath, pattern)` | `git lfs untrack "<pattern>"` | Remove LFS tracking pattern |
 | `GetTrackedPatterns(repoPath)` | Parse `.gitattributes` | List all LFS-tracked patterns |
-| `TrackPresetPatterns(repoPath, presetID)` | Multiple `git lfs track` calls | Apply preset pattern group |
+| `GetPresetPatterns()` | No CLI call | List preset patterns and their categories |
 
-### LFS Presets
+### LFS presets
 
-Pre-defined pattern groups for common industrial file types:
+`GetPresetPatterns()` returns individual patterns with descriptions and categories. The list includes industrial project files, archives, CAD models, images, and documents. For the complete list, read `presetPatterns` in `services/lfs_service.go`. Apply a selected pattern through `TrackPattern()`.
 
-| Preset ID | Name | Patterns |
-|-----------|------|----------|
-| `images` | Images | `*.png`, `*.jpg`, `*.jpeg`, `*.gif`, `*.bmp`, `*.tiff`, `*.webp`, `*.svg`, `*.ico` |
-| `cad-3d` | CAD/3D Models | `*.stl`, `*.obj`, `*.step`, `*.stp`, `*.3mf`, `*.iges`, `*.fbx`, `*.blend` |
-| `plc` | PLC/Industrial | `*.L5X`, `*.L5K`, `*.ACD`, `*.RSS`, `*.MER`, `*.AP*` |
-| `documents` | Documents | `*.pdf`, `*.docx`, `*.xlsx`, `*.pptx` |
-| `archives` | Archives | `*.zip`, `*.tar.gz`, `*.7z`, `*.rar` |
+### Lock management
 
-### Lock Management
 | Method | Git Command | Purpose |
 |--------|------------|---------|
-| `LockFile(repoPath, path)` | `git lfs lock <path>` | Lock a file for exclusive editing |
-| `UnlockFile(repoPath, path)` | `git lfs unlock <path>` | Release lock |
-| `GetLocks(repoPath)` | `git lfs locks` | List all current locks |
-| `GetLocksVerify(repoPath)` | `git lfs locks --verify` | Verify lock ownership |
+| `LFSLock(repoPath, path)` | `git lfs lock <path>` | Lock a file for exclusive editing |
+| `LFSUnlock(repoPath, path, force)` | `git lfs unlock <path>` | Release lock |
+| `LFSLocks(repoPath)` | `git lfs locks` | List all current locks |
+| `GetOwnLocks(repoPath)` | Read and filter LFS locks | List locks owned by the configured Git user |
 
-### Fetch / Push / Prune
+### Fetch / push / prune
+
 | Method | Git Command | Purpose |
 |--------|------------|---------|
-| `LFSFetch(repoPath)` | `git lfs fetch` | Download LFS objects |
-| `LFSFetchRecent(repoPath)` | `git lfs fetch --recent` | Download recent LFS objects only |
-| `LFSPull(repoPath)` | `git lfs pull` | Download + checkout LFS files |
-| `LFSPush(repoPath)` | `git lfs push --all origin` | Upload LFS objects |
+| `LFSFetch(repoPath, remote, refs...)` | `git lfs fetch <remote> [refs...]` | Download selected LFS objects |
+| `LFSFetchAll(repoPath)` | `git lfs fetch --all` | Download all LFS objects |
+| `LFSPull(repoPath, remote)` | `git lfs pull <remote>` | Download and check out LFS files |
+| `LFSPush(repoPath, remote, ref)` | `git lfs push <remote> <ref>` | Upload LFS objects for a ref |
+| `LFSPushAll(repoPath, remote)` | `git lfs push --all <remote>` | Upload all LFS objects |
 | `LFSPrune(repoPath)` | `git lfs prune` | Remove old local LFS objects |
 
-### Large File Detection
+### Large file detection
+
 | Method | Purpose |
 |--------|---------|
-| `DetectLargeFiles(repoPath, thresholdBytes)` | Scan for untracked files above size threshold |
-| `GetLFSFileStatus(repoPath)` | Get LFS tracking status for all files |
+| `GetUntrackedLargeFiles(repoPath, thresholdMB)` | Find new untracked or staged files above the size threshold in megabytes |
+| `LFSStatus(repoPath)` | Read LFS tracking status |
 
-## Auto-Track Flow
+## Auto-track flow
 
-Before each "Save Changes" (commit), the frontend can intercept with the LFS auto-track modal:
+Before saving, `useLfsAutoTrackBeforeSave` reads the tracked patterns and calls `getLFSAutoTrackCandidates(changedFiles, patterns)`. It selects added or untracked files with non-text extensions that LFS does not already track. This flow does not inspect file sizes.
 
+```text
+User selects Save Changes
+  → Read tracked patterns with GetTrackedPatterns()
+  → Find candidates with getLFSAutoTrackCandidates()
+  → If candidates exist, show LFSAutoTrackModal
+  → User confirms the files to track
+  → Apply each selected pattern with TrackPattern()
+  → Include .gitattributes in the selected Save paths
+  → Run the pending Save action
 ```
-User clicks "Save Changes"
-  → useLfsAutoTrackBeforeSave hook
-    → DetectLargeFiles(repoPath, threshold)
-    → If large files found:
-      → Show LFSAutoTrackModal
-      → User selects patterns to track
-      → TrackPattern() for each selected
-    → Proceed with CommitAll()
-```
 
-See [Explorer Feature](../../frontend/features/Explorer%20Feature.md) for the frontend integration.
+Cancelling the dialog cancels the pending Save. The hook rejects late work after the project changes. `GetUntrackedLargeFiles()` is a separate API for size-based detection.
 
-## Key Types
+See [Explorer feature](../../frontend/features/Explorer%20Feature.md) for the frontend integration.
+
+## Key types
 
 ```go
-type LFSPattern struct {
-    Pattern   string `json:"pattern"`
-    Filter    string `json:"filter"`     // "lfs"
-    Diff      string `json:"diff"`
-    Merge     string `json:"merge"`
+type PresetPattern struct {
+	Pattern     string `json:"pattern"`
+	Description string `json:"description"`
+	Category    string `json:"category"` // e.g., "industrial", "media", "documents"
 }
 
 type LFSLock struct {
-    Path    string `json:"path"`
-    Owner   string `json:"owner"`
-    ID      string `json:"id"`
-    LockedAt string `json:"lockedAt"`
+	Path   string `json:"path"`
+	Owner  string `json:"owner"`
+	ID     string `json:"id"`
+	Locked string `json:"locked"` // Timestamp
 }
 
-type LFSPreset struct {
-    ID       string   `json:"id"`
-    Name     string   `json:"name"`
-    Patterns []string `json:"patterns"`
-    Category string   `json:"category"`
-}
-
-type LargeFileInfo struct {
-    Path     string `json:"path"`
-    Size     int64  `json:"size"`
-    IsTracked bool  `json:"isTracked"`
+type UntrackedLargeFile struct {
+	Path     string `json:"path"`     // Relative to repo root
+	Size     int64  `json:"size"`     // Size in bytes
+	IsBinary bool   `json:"isBinary"` // True if content detected as non-text
 }
 ```
 
 ---
 
-**Related:** [GitService](GitService.md) | [RepositorySettingsService](RepositorySettingsService.md) (LFS background fetch task) | [Explorer Feature](../../frontend/features/Explorer%20Feature.md)
+Related: [GitService](GitService.md) | [RepositorySettingsService](RepositorySettingsService.md) | [Explorer Feature](../../frontend/features/Explorer%20Feature.md)

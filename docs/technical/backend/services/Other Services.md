@@ -1,35 +1,31 @@
-# Remaining Services
+# Other services
 
-> Smaller services that don't warrant individual pages.
+These services handle image comparison, native dialogs, session storage, debug logging, portable tools, and ACD previews.
 
 ## ImageDiffService
 
-`services/image_diff_service.go` — ~327 lines
-
-Performs pixel-level image comparison between git revisions. Used by the [ImageDiffViewer](../../frontend/Viewer%20System.md).
+`services/image_diff_service.go` compares images pixel by pixel between Git revisions. The [ImageDiffViewer](../../frontend/Viewer%20System.md) uses it to display image changes.
 
 | Method | Purpose |
 |--------|---------|
-| `CompareImages(repoPath, filePath, oldRef, newRef)` | Generate pixel diff between two revisions |
-| `GetImageAtRef(repoPath, filePath, ref)` | Get base64-encoded image at a specific git ref |
+| `ImageDiff(repoPath, filePath, oldRevision, newRevision)` | Compare two revisions |
+| `ImageDiffWorking(repoPath, filePath)` | Compare the working image against HEAD |
+| `ImageDiffCommit(repoPath, filePath, commitHash)` | Compare an image commit against its parent |
+| `IsImageFile(filePath)` | Check whether the extension supports image diffing |
 
-Uses the `imgdiff` Go library for pixel comparison. Returns diff image as base64 PNG with highlighted changes.
+The service uses the `imgdiff` Go library and returns a base64-encoded PNG with the changed pixels highlighted.
 
 ## FileDialogService
 
-`services/file_dialog_service.go` — ~67 lines
-
-Native OS folder picker dialog. Wails v3 provides this API.
+`services/file_dialog_service.go` opens the native OS folder picker through Wails v3.
 
 | Method | Purpose |
 |--------|---------|
-| `OpenDirectoryDialog(title)` | Show native folder picker, return selected path |
+| `OpenFolderDialog()` | Show the native folder picker and return the selection result |
 
 ## AuthService
 
-`services/auth_service.go` — ~95 lines
-
-Supabase session persistence via OS keychain. **This is separate from GitHub auth** (which uses [GitHubService](GitHubService.md)).
+`services/auth_service.go` stores Supabase sessions in the OS keychain. [GitHubService](GitHubService.md) handles GitHub authentication separately.
 
 ```go
 const (
@@ -44,71 +40,74 @@ const (
 | `LoadSession()` | Retrieve session from keychain |
 | `ClearSession()` | Delete session from keychain |
 
-**Platform support** via `go-keyring`:
-- macOS: Keychain
-- Windows: Credential Manager
-- Linux: Secret Service / libsecret
+`go-keyring` selects the platform keychain:
+
+- macOS uses Keychain.
+- Windows uses Credential Manager.
+- Linux uses Secret Service or libsecret.
 
 ## DebugService
 
-`services/debug_service.go` — ~67 lines
-
-Frontend facade for the [Debug Logger](../../infrastructure/Debug%20Logger.md) singleton.
+`services/debug_service.go` exposes the [debug logger](../../infrastructure/Debug%20Logger.md) singleton to the frontend.
 
 | Method | Purpose |
 |--------|---------|
 | `IsEnabled()` | Check if debug logging is active |
 | `SetEnabled(enabled)` | Toggle debug logging |
-| `GetLogs(limit)` | Get recent log entries |
+| `GetLogs(filter)` | Get recent log entries |
 | `ExportLogs()` | Export to timestamped JSON file |
 | `ClearLogs()` | Clear ring buffer |
 
-Requires `SetApp()` to emit `debug:new-log` events for live log streaming.
+`main.go` passes the Wails app to `GetDebugLogger().SetApp(app)` so the logger can emit `debug:new-log` events.
 
 ## LocalBinService
 
-`services/local_bin_service.go` — ~505 lines
+`services/local_bin_service.go` validates the portable tools supplied by the Windows offline installer. It does not download or replace tools at runtime.
 
-**Windows only.** Downloads and manages portable CLI tools for users who don't have git installed.
+### Portable tools
 
-### Portable Tools
+The full installer supplies MinGit, GitHub CLI, and git-lfs. Missing tools or BusyBox MinGit cause validation to fail with instructions to reinstall using the full installer.
 
-| Tool | Version | Source |
-|------|---------|--------|
-| MinGit | 2.48.1 | GitHub releases |
-| gh (GitHub CLI) | 2.71.2 | GitHub releases |
-| git-lfs | 3.7.1 | GitHub releases |
-
-### Key Methods
+### Key methods
 
 | Method | Purpose |
 |--------|---------|
-| `EnsurePortableToolchainIfNeeded()` | Check if tools needed, download if missing |
-| `GetToolchainStatus()` | Report installed/missing tools |
-| `DownloadTool(toolName)` | Download specific tool |
+| `GetStatus()` | Report the managed tool paths and whether each tool exists |
+| `EnsurePortableToolchainIfNeeded()` | Validate and prepare the installed toolchain |
+| `EnsurePortableToolchain()` | Validate tools, refresh CLI paths, and initialize LFS without network access |
 
-### Progress Event
+On other platforms, preparation returns without changing tools. On Windows, successful preparation refreshes the CLI resolver and runs `git lfs install --skip-repo`.
 
-Emits `local-bin:progress` with download progress:
+### Progress event
+
+The service emits `local-bin:progress` when preparation completes successfully:
 
 ```go
 type LocalBinProgress struct {
-    Tool    string  `json:"tool"`     // "git", "gh", "git-lfs"
-    Phase   string  `json:"phase"`    // "downloading", "extracting", "complete"
-    Percent int     `json:"percent"`  // 0-100
-    Error   string  `json:"error"`
+	Component  string  `json:"component"`
+	Phase      string  `json:"phase"`
+	Message    string  `json:"message"`
+	Downloaded int64   `json:"downloaded"`
+	Total      int64   `json:"total"`
+	Percent    float64 `json:"percent"`
+	Success    bool    `json:"success"`
+	Error      string  `json:"error,omitempty"`
 }
 ```
 
-### BusyBox Detection
+The completion event uses `Component: "toolchain"`, `Phase: "done"`, `Percent: 100`, and `Success: true`.
 
-Detects BusyBox MinGit (which breaks Windows credential helpers) and replaces it with regular MinGit. Configurable download URLs via env vars:
-- `IOFABRIK_PORTABLE_GIT_URL`
-- `IOFABRIK_PORTABLE_GH_URL`
-- `IOFABRIK_PORTABLE_LFS_URL`
+## PreviewGenerationService
 
-After installation, calls `RefreshCLIPaths()` on the [CLI Resolver](../../infrastructure/CLI%20Resolver.md) to pick up new binaries.
+`services/preview_generation_service.go` generates a preview from an ACD through the Logix Designer SDK helper. The service checks the LDSDK capability gate and requires Windows x64 and the SDK service. It runs one generation request at a time and emits `preview-progress` events for the current stage.
+
+| Method | Purpose |
+|--------|---------|
+| `GeneratePreview(repoPath, sourcePath, operationID)` | Validate the project, run the SDK helper, and publish the completed preview |
+| `DiscardPreview(repoPath)` | Prevent a pending request from publishing after the project changes or closes |
+
+The service validates the source and preview destination, checks for interrupted SDK work, and coordinates publication with repository mutations. `SetApp()` reconciles interrupted preview publication at startup. `ServiceShutdown()` waits for active work to finish.
 
 ---
 
-**Related:** [Services Index](../Services%20Index.md) | [Backend Architecture](../Backend%20Architecture.md)
+Related: [Services Index](../Services%20Index.md) | [Backend Architecture](../Backend%20Architecture.md)

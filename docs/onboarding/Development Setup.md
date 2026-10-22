@@ -1,25 +1,25 @@
-# Development Setup
+# Development setup
 
-> Get your local environment running for IOFabrik Desktop development.
+> Install the development tools and run IOFabrik locally.
 
 ## Prerequisites
 
 | Tool | Version | Purpose |
 |---|---|---|
-| **Go** | 1.26+ | Backend language |
-| **Node.js** | 20+ (LTS) | Frontend build tooling |
-| **npm** | 10+ | Package manager (comes with Node) |
-| **Wails CLI** | v3.0.0-beta.16 | Desktop app framework |
-| **Git** | 2.40+ | Version control (also used by the app itself) |
-| **Task** | 3.x | Task runner ([taskfile.dev](https://taskfile.dev)) |
+| Go | 1.26+ | Backend language |
+| Node.js | 20+ LTS | Frontend build tooling |
+| npm | 10+ | Frontend package manager, included with Node |
+| Wails CLI | v3.0.0-beta.16 | Desktop app framework |
+| Git | 2.40+ | Version control, also used by the app |
+| Task | 3.x | [Task runner](https://taskfile.dev) |
 
-### Optional
+### Tools for optional workflows
 
 | Tool | Purpose |
 |---|---|
-| **gh** (GitHub CLI) | Required for GitHub integration features |
-| **git-lfs** | Required for LFS features |
-| **Docker** | Cross-compilation for Windows from macOS/Linux |
+| `gh` | GitHub integration |
+| `git-lfs` | Git Large File Storage |
+| Docker | Windows cross-compilation with CGO from macOS or Linux |
 
 ## Install Wails v3
 
@@ -27,12 +27,13 @@
 go install github.com/wailsapp/wails/v3/cmd/wails3@v3.0.0-beta.16
 ```
 
-Verify:
+Check the installed version:
+
 ```bash
 wails3 version
 ```
 
-## Install Task Runner
+## Install the Task runner
 
 ```bash
 # macOS
@@ -42,7 +43,7 @@ brew install go-task
 go install github.com/go-task/task/v3/cmd/task@latest
 ```
 
-## Clone & Setup
+## Clone and install dependencies
 
 ```bash
 # Clone the repository
@@ -53,13 +54,13 @@ cd IOFabrik-CE
 go mod download
 
 # Install frontend dependencies
-cd frontend && npm ci && cd ..
+npm --prefix frontend ci
 
 # Generate TypeScript bindings from Go services
 task common:generate:bindings
 ```
 
-## Run in Development Mode
+## Run in development mode
 
 ```bash
 task dev
@@ -68,15 +69,12 @@ task dev
 The native development build uses `DEV=true` and omits the `production` Go tag,
 so it does not check for application updates.
 
-This starts:
-1. **Wails dev server** — watches Go files, rebuilds on change
-2. **Vite dev server** — hot-reloads frontend on port `9245`
-3. **Desktop window** — opens the app with live reload
+The Wails development server watches Go files and rebuilds the backend when they change. Vite reloads the frontend on port `9245`. The desktop window opens with live reload enabled.
 
-## First Build Verification
+## Verify the setup
 
 ```bash
-# Build for current OS (production)
+# Build for the current OS
 task build
 
 # Run backend tests
@@ -89,20 +87,20 @@ npm run lint        # Hygiene lint
 npm test            # Vitest tests
 ```
 
-## Project Structure Quick Reference
+## Find project files
 
-```
-main.go                  → App entry point, 13 service registrations
-services/                → All Go backend services
-frontend/src/            → React + TypeScript frontend
-frontend/bindings/       → Auto-generated Wails bindings (DO NOT EDIT)
-build/config.yml         → App identity (name, version)
-Taskfile.yml             → Build orchestration
-```
+| Path | Purpose |
+|---|---|
+| `main.go` | Application entry point and service registration |
+| `services/` | Go backend services |
+| `frontend/src/` | React and TypeScript frontend |
+| `frontend/bindings/` | Generated Wails bindings. Do not edit these by hand. |
+| `build/config.yml` | Application name and version |
+| `Taskfile.yml` | Build tasks |
 
-See [Architecture Overview](../technical/architecture/Architecture%20Overview.md) for the full architecture diagram.
+See [Architecture overview](../technical/architecture/Architecture%20Overview.md) for the full architecture diagram.
 
-## Common Tasks
+## Common tasks
 
 | Task | Command |
 |---|---|
@@ -116,12 +114,11 @@ See [Architecture Overview](../technical/architecture/Architecture%20Overview.md
 | Frontend type check | `cd frontend && npm run typecheck` |
 | Frontend lint | `cd frontend && npm run lint` |
 
-## Ladder Visualizer Package
+## Use the ladder visualizer dependency
 
 The `ladder-visualizer` package is pinned to an immutable upstream Git commit:
 
-```json
-// frontend/package.json
+```text
 "ladder-visualizer": "git+https://github.com/IOFabrik/ladder-visualizer.git#<full-commit>"
 ```
 
@@ -143,27 +140,21 @@ npm install --no-save --package-lock=false ../../ladder-visualizer
 
 Run `npm ci` again to restore the pinned package before validation or committing.
 
-## IDE Setup
+## Configure your editor
 
-### VS Code (Recommended)
+### VS Code
 
-- Open the repository folder in your editor
-- Install recommended extensions: Go, ESLint, Tailwind CSS IntelliSense, Prettier
-- Keep personal editor settings and multi-repository workspace files local
+Open the repository folder in VS Code. The Go, ESLint, Tailwind CSS IntelliSense, and Prettier extensions support the languages and styles used here. Keep personal editor settings and multi-repository workspace files local.
 
-### Go Configuration
+### Go
 
-Ensure your Go tooling points to the correct module:
-
-```
-Module: iofabrik (see go.mod)
-```
+Point Go tooling at the `iofabrik` module declared in `go.mod`.
 
 ### TypeScript
 
 The frontend uses strict TypeScript. Check `frontend/tsconfig.json` for compiler options.
 
-## Troubleshooting
+## Troubleshoot setup problems
 
 ### Bindings out of date
 
@@ -175,7 +166,7 @@ task common:generate:bindings
 
 ### Wails build fails
 
-Ensure Wails v3 beta.16 is installed:
+Check that the installed CLI matches the version pinned in `go.mod`. To install beta.16:
 
 ```bash
 go install github.com/wailsapp/wails/v3/cmd/wails3@v3.0.0-beta.16
@@ -183,14 +174,18 @@ go install github.com/wailsapp/wails/v3/cmd/wails3@v3.0.0-beta.16
 
 ### Port 9245 in use
 
-Kill any existing Vite dev server or change `WAILS_VITE_PORT` in Taskfile.yml.
+Stop the Vite server using that port, or set `WAILS_VITE_PORT` to another port when running Task.
 
 ### Frontend dependencies fail
 
+Run a clean install from the repository lockfile:
+
 ```bash
-cd frontend && rm -rf node_modules && npm install
+npm --prefix frontend ci
 ```
+
+Check the error output for a missing tool or a failed fetch of the pinned dependency before retrying. Keep the manifest and lockfile unchanged during setup.
 
 ---
 
-**Related:** [Onboarding Guide](Onboarding%20Guide.md) | [Architecture Overview](../technical/architecture/Architecture%20Overview.md) | [Build and Release](../technical/guides/Build%20and%20Release.md)
+Related: [Onboarding guide](Onboarding%20Guide.md) | [Architecture overview](../technical/architecture/Architecture%20Overview.md) | [Build and release](../technical/guides/Build%20and%20Release.md)

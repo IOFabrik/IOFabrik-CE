@@ -1,122 +1,92 @@
-# Development Workflow
+# Development workflow
 
-> How we develop, branch, review, and merge code.
+> Create a focused branch, validate the change, and merge it through a reviewed pull request.
 
-## Branch Strategy
+## Branch from main
 
-### Branch Naming
+Create a branch from the latest `main`. Do not commit directly to `main`. Pull requests target `main`; `release/*` branches are reserved for releases when needed.
 
-```
-feat/<short-description>      → New features
-fix/<short-description>       → Bug fixes
-refactor/<short-description>  → Code restructuring
-docs/<short-description>      → Documentation changes
-chore/<short-description>     → Maintenance, deps, CI
-```
+Choose a prefix that describes the change:
 
-### Protected Branches
+| Prefix | Use |
+|---|---|
+| `feat/` | New functionality |
+| `fix/` | Bug fixes |
+| `refactor/` | Code restructuring |
+| `docs/` | Documentation |
+| `chore/` | Dependencies, tooling, or maintenance |
 
-- `main` — Production-ready code. All PRs merge here
-- `release/*` — Release branches (when applicable)
+Make focused commits, push the branch, and open a pull request. Address review feedback before squash merging into `main`.
 
-Never commit directly to `main`. Always use feature branches.
+## Write commit messages
 
-### Workflow
+Use `<type>: <description>`. Supported types are `feat`, `fix`, `refactor`, `docs`, `chore`, `test`, and `style`.
 
-```
-main ← PR ← feat/my-feature
-```
-
-1. Create a branch from `main`
-2. Make changes, commit frequently with descriptive messages
-3. Push branch, open PR
-4. Get review, address feedback
-5. Squash merge into `main`
-
-## Commit Messages
-
-Use clear, descriptive commit messages:
-
-```
+```text
 feat: add PDF diff viewer for side-by-side comparison
 fix: resolve stash apply failure when conflicts exist
 refactor: extract CommandRunner timeout logic
-docs: update onboarding guide with new setup steps
+docs: update onboarding setup steps
 chore: upgrade Wails
 ```
 
-Format: `<type>: <description>`
+## Validate the change
 
-Types: `feat`, `fix`, `refactor`, `docs`, `chore`, `test`, `style`
+For application changes, run these checks from the repository root:
 
-## Pull Request Process
-
-### Before Opening a PR
-
-1. **Run all checks locally:**
-   ```bash
-   go test ./services/... -v
-   cd frontend && npm run ci:guards && npm test
-   ```
-2. **Regenerate bindings** if you changed Go service methods:
-   ```bash
-   task common:generate:bindings
-   ```
-3. **Test the feature manually** in `task dev` mode
-
-### PR Template
-
-- **What:** Brief description of the change
-- **Why:** What problem this solves
-- **How:** Key implementation decisions
-- **Testing:** How you verified it works
-- **Screenshots:** For UI changes
-
-### Review Process
-
-- At least one approval required before merge
-- Reviewer checks: correctness, edge cases, user-facing terminology ([User-Facing Terminology](../product/User-Facing%20Terminology.md)), performance
-- For UI changes: verify on both macOS and Windows if possible
-
-## Code Quality Standards
-
-### Backend (Go)
-
-- All exported methods must have clear names matching their purpose
-- Mutation operations return `OperationResult{Success, Message, Error}`
-- Use [CommandRunner](../technical/infrastructure/CommandRunner.md) for all CLI execution — never use `exec.Command` directly
-- Add tests for new services and complex logic (see [Testing Guide](../technical/guides/Testing%20Guide.md))
-
-### Frontend (TypeScript/React)
-
-- Strict TypeScript — no `any` types unless absolutely necessary
-- Components should be wrapped with `memo()` when appropriate
-- Use `useCallback` for event handlers passed as props
-- Follow [UI Components](../technical/frontend/UI%20Components.md) patterns — use shadcn-style primitives from `components/ui/`
-- Icons: `lucide-react` only, sized via `ICON_SIZES` constant
-
-### User-Facing Text
-
-- Never use raw Git jargon in the UI
-- Always consult [User-Facing Terminology](../product/User-Facing%20Terminology.md) for label mapping
-- Error messages should tell the user what happened AND what to do
-
-## Feature Development Checklist
-
-```
-□ Branch created from latest main
-□ Backend service methods added/modified
-□ Bindings regenerated
-□ Frontend components/views created
-□ Tests written (backend and/or frontend)
-□ Manual testing in dev mode
-□ User-facing text follows terminology guide
-□ PR opened with description
-□ CI checks pass
-□ Code review approved
-□ Squash merged to main
+```bash
+go build ./...
+go test . ./services/...
+npm --prefix frontend run ci:guards
+npm --prefix frontend test
+npm --prefix frontend run build
+python3 scripts/check-publication.py
 ```
 
----
+If you change an exported Go service interface, regenerate its bindings:
 
-**Related:** [Development Setup](../onboarding/Development%20Setup.md) | [Testing Guide](../technical/guides/Testing%20Guide.md) | [Build and Release](../technical/guides/Build%20and%20Release.md) | [Documentation Standards](Documentation%20Standards.md)
+```bash
+task common:generate:bindings
+```
+
+Test changed application workflows in `task dev`. For interface changes, verify Windows and macOS behavior where possible. See the [testing guide](../technical/guides/Testing%20Guide.md) for focused tests and platform limits.
+
+For documentation-only changes, check relative links and section anchors, run `git diff --check`, and run the publication check. Run additional checks if you change executable examples or build instructions.
+
+## Open and review the pull request
+
+Describe the problem and the resulting behavior. Explain implementation choices that a reviewer needs to assess, record validation results, and disclose checks you could not run. Include screenshots for interface changes.
+
+At least one approval is required before merge. Reviewers check correctness, edge cases, terminology, and performance. Complete CI checks and address review feedback before squash merging.
+
+Keep credentials, customer project files, generated output, and unrelated changes out of the pull request.
+
+## Follow implementation conventions
+
+### Backend
+
+Give exported methods names that describe their purpose. Mutation operations return `OperationResult{Success, Message, Error}`; queries return typed results.
+
+Use [CommandRunner](../technical/infrastructure/CommandRunner.md) and the CLI resolver for external tools. Follow the merge-only Git workflows. Add tests for new services and complex behavior.
+
+### Frontend
+
+Use strict TypeScript and avoid `any` unless the type cannot be expressed safely. Use `memo()` where it avoids unnecessary rendering and `useCallback` for callbacks passed to child components when appropriate.
+
+Reuse the [shared UI components](../technical/frontend/UI%20Components.md). Use `lucide-react` icons and `ICON_SIZES` for icon dimensions. Do not edit generated Wails bindings by hand.
+
+### User-facing text
+
+Use [user-facing terminology](../product/User-Facing%20Terminology.md) for labels and messages. Errors must explain what happened and what the user can do next. Translate CLI failures into those messages before displaying them.
+
+## Check before merge
+
+- [ ] The branch started from the latest `main`.
+- [ ] The change is focused and includes relevant documentation.
+- [ ] Changed behavior has appropriate tests and manual checks.
+- [ ] Changed service interfaces have regenerated bindings.
+- [ ] User-facing text follows the terminology guide.
+- [ ] The pull request records validation and any limits.
+- [ ] CI checks pass and the review is approved.
+
+Related: [Development setup](../onboarding/Development%20Setup.md) | [Testing guide](../technical/guides/Testing%20Guide.md) | [Build and release](../technical/guides/Build%20and%20Release.md) | [Documentation standards](Documentation%20Standards.md)

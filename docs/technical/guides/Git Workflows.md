@@ -1,176 +1,156 @@
-# Git Workflows
+# Git workflows
 
-> Complete decision trees for all git operations in IOFabrik.
+This page maps Save, Sync, Share, branch changes, and recovery to their backend
+operations. The diagrams describe the main decisions. The linked service methods
+and frontend types define the full contracts.
 
-## Design Principles
+## Design principles
 
-1. **Merge-only** — No rebase. Ever. Too complex for non-technical users.
-2. **Squash by default** — Produces linear, readable history.
-3. **Auto-stage** — `git add .` before every commit. Users don't understand staging.
-4. **Per-file conflict resolution** — Three simple options, no manual text editing.
-5. **Recovery-first** — Always provide a way out of stuck states.
+Use merge workflows and keep staging inside the application. Save can include all
+changed files or an explicit file selection. Local merge review defaults to
+squash mode, which combines the source changes into one saved snapshot.
 
-## Save Changes (Commit)
+Require confirmation before destructive actions. Distinguish operations that
+keep file contents from operations that discard them, and provide recovery
+actions for interrupted work.
 
-```
-User clicks "Save Changes"
-  │
-  ├── Protected branch check
-  │   ├── If protected + warn mode → Show warning banner, allow save
-  │   └── If protected + block mode → Show MainBranchSaveChoiceModal
-  │       ├── "Start New Task" → Create branch, then save
-  │       └── "Save Here" → Proceed with save (if allowed)
-  │
-  ├── LFS auto-track check (useLfsAutoTrackBeforeSave)
-  │   ├── DetectLargeFiles(threshold)
-  │   ├── If large files found → Show LFSAutoTrackModal
-  │   │   ├── User selects patterns → TrackPattern() for each
-  │   │   └── Proceed
-  │   └── If no large files → Proceed
-  │
-  ├── git add .
-  ├── git commit -m "<message>"
-  │
-  ├── If success → toast "Changes saved" → Refresh status
-  └── If failure → toast error with message
+## Save changes
+
+`SidebarCommitPanel` prepares the Save choice and LFS tracking. `RepoContext`
+checks the author identity and runs `CommitFiles` for an explicit selection or
+`CommitAll` when no selection is supplied.
+
+```text
+The user chooses Save Changes
+  → Determine whether to save here or on a new work branch
+  → Check LFS tracking choices for new non-text extensions
+  → Check author identity and the current repository session
+  → CommitFiles saves the selected paths, or CommitAll collects changed paths
+  → On success, close previews and refresh repository state
+  → On failure, keep the user's work and show a recovery action
 ```
 
-## Sync (Pull + Push)
+The backend uses the same selected-path transaction for `CommitFiles` and
+`CommitAll`. Do not describe Save as an unconditional `git add .` followed by a
+commit. Preview files are independent files and follow the same selection rules.
 
-```
-User clicks "Sync"
-  │
-  ├── ProgressService.SyncWithProgress()
-  │   ├── Show ProgressModal
-  │   ├── git pull --no-rebase --progress
-  │   │   ├── If conflicts → Set mergeState, show MergeRequestScreen
-  │   │   ├── If up-to-date → Continue to push
-  │   │   └── If error → Show error, abort
-  │   │
-  │   └── git push --progress
-  │       ├── If success → toast "Synced" → ProgressModal dismisses
-  │       ├── If rejected (remote ahead) → Retry pull first
-  │       └── If error → Show error with recovery options
-  │
-  └── Refresh all state
-```
+Default-branch identity affects the Save choices, not whether a repository can
+save. Unknown-default choices are never remembered. Saving requires an attached
+branch. See [Explorer feature](../frontend/features/Explorer%20Feature.md#default-branch-and-save)
+for first-save behavior and pending-choice invalidation.
 
-## Push (Share)
+## Sync
 
-```
-User clicks "Share"
-  │
-  ├── Check if remote exists
-  │   └── If no remote → Show PublishToCloudModal (create GitHub repo)
-  │
-  ├── Check if upstream set
-  │   └── If no upstream → git push -u origin <branch>
-  │
-  ├── ProgressService.PushWithProgress()
-  │   ├── git push --progress
-  │   ├── Show ProgressModal
-  │   └── Handle result
-  │
-  └── Refresh all state
+`ProgressService.SyncWithProgress` coordinates remote updates and publication.
+A branch with an upstream pulls with merge behavior, then pushes to the resolved
+remote target. A branch without an upstream skips the pull and publishes with
+upstream tracking.
+
+```text
+The user chooses Sync
+  → Verify a remote exists
+  → Resolve the tracking target, if configured
+  → Start the integration session
+  → With an upstream, pull shared changes
+      → If decisions are needed, pause for Sync review
+      → If the pull fails, report the failure
+  → Push saved work
+      → If publication fails, retain recoverable Sync state
+  → Complete the session and refresh repository state
 ```
 
-## Branch Operations
+Sync uses `git pull --no-rebase --progress` with the resolved remote and refspec.
+When a push fails after session creation, the saved work remains local and the
+user can use Continue Sync. A rejected push requires another Sync attempt;
+the method does not silently retry the pull.
 
-### Create Branch (New Task)
-```
-User opens BranchModal → enters name
-  │
-  ├── Check for uncommitted changes
-  │   ├── If changes exist → Ask "Move changes to new branch?"
-  │   │   ├── Yes → git stash, create branch, git stash pop
-  │   │   └── No → Commit first, then create branch
-  │   └── No changes → Proceed
-  │
-  ├── git checkout -b <name>
-  └── Refresh state
-```
+## Share
 
-### Switch Branch
-```
-User selects branch in BranchModal
-  │
-  ├── Check for uncommitted changes
-  │   ├── If changes → Prompt: "Save changes first?"
-  │   │   ├── Stash → git stash, switch, attempt stash pop
-  │   │   ├── Discard → git restore ., switch
-  │   │   └── Cancel → Abort switch
-  │   └── No changes → Proceed
-  │
-  ├── Check for LFS locks on current branch
-  │   └── If locked files → Warn user
-  │
-  ├── git checkout <branch>
-  └── Refresh state
-```
+`ProgressService.PushWithProgress` publishes saved work and reports progress.
+A project without a remote first needs a publication destination. If the branch
+has no upstream, publication establishes one. Do not assume every project uses
+`origin`; use the remote resolution implemented by the service.
+
+## Branch operations
+
+### Create a branch
+
+`RepoContext.createBranch` calls `CreateBranchAndCheckout`. This path requires a
+clean working tree, validates the name, and creates and checks out the new branch.
+
+Saving on a new work branch uses a separate `branchAndCommit` path. It calls
+`StashAndSwitchBranch` before saving the chosen paths. For an unborn repository,
+branch creation preserves the index and working tree without stashing, because
+Git cannot stash before the first commit.
+
+### Switch a branch
+
+The TopBar branch selector calls `RepoContext.switchBranch`, which delegates to
+`CheckoutBranch`. The backend rejects a dirty working tree. After a successful
+switch, the context closes previews, clears selection, and refreshes repository
+state and branches.
 
 ## Merge
 
-```
-User selects source branch → clicks "Merge"
-  │
-  ├── Options:
-  │   ├── isSquashMerge: true (default) → git merge --squash
-  │   └── isSquashMerge: false → git merge
-  │
-  ├── git merge [--squash] <source>
-  │   ├── Clean merge:
-  │   │   ├── If squash → Auto-commit with merge message
-  │   │   └── Done → Explorer shows ReadyToPushScreen
-  │   │
-  │   └── Conflicts:
-  │       ├── Set mergeState in RepoContext
-  │       ├── Show conflict files in MergeRequestScreen
-  │       ├── Per-file resolution:
-  │       │   ├── "Keep My Changes"    → git checkout --ours <file> && git add <file>
-  │       │   ├── "Keep Their Changes" → git checkout --theirs <file> && git add <file>
-  │       │   └── "Keep Both"          → Export both versions with _COPY_ suffix
-  │       ├── When all resolved → git commit (complete merge)
-  │       └── Or: "Cancel Merge" → git merge --abort
-  │
-  └── Refresh state
+The combine-changes modal owns local merge review. It uses `useMergeFlowController`
+and the existing `RepoContext` methods.
+
+```text
+Choose a source and destination
+  → Check repository state and prepare the destination
+  → Preview changed files against the checked baseline
+  → Start the merge with the chosen options
+      → If the baseline changed, review it again
+      → If conflicts remain, make file or region decisions
+  → Complete the merge, or cancel it
+  → Refresh repository state
 ```
 
-## Undo Operations
+`StartMergeWithOptions` accepts the repository, target branch, source branch, and
+`MergeOptions`. Squash mode combines the changes into one snapshot; regular merge
+mode preserves source history. A clean result can complete automatically.
+Conflicted results remain in review until the required decisions are complete.
 
-### Rewind (Undo Last Save)
-```
-User clicks "Rewind"
-  → Show UndoLastSaveDialog (confirmation)
-  → git reset --soft HEAD~1
-  → Changes return to working tree (not lost)
-  → Refresh status
-```
+The current modal's whole-file fallback offers Current or Incoming.
+`GitService.ResolveConflictKeepBoth` also supports retaining both files at the
+backend, but the fallback does not expose that option. Where supported,
+conflict review accepts region decisions. Files that cannot use structured
+resolution remain available for a whole-file choice in the
+[conflict queue](../frontend/features/Conflict%20Queue%20Sidebar.md).
 
-### Discard All
-```
-User clicks "Discard All"
-  → Show confirmation dialog (destructive!)
-  → git restore .
-  → git restore --staged .
-  → All local changes permanently removed
-  → Refresh status
-```
+## Undo and discard
 
-## Stuck State Recovery
+These operations have different effects. Confirm the consequences before calling
+any destructive backend method.
 
-GitService detects stuck states by checking for marker files in `.git/`:
+| Action | Backend method | Effect |
+|--------|----------------|--------|
+| Undo Last Save | `ResetSoftHead(repoPath, 1, true)` | Moves back one saved snapshot and keeps its changes staged |
+| Rewind | `ResetHardHead(repoPath, true)` | Returns tracked files to the last snapshot and removes untracked files |
+| Discard all | `DiscardAll(repoPath, true)` | Unstages changes, restores tracked files, and removes untracked files |
+| Discard a file | `DiscardFile(repoPath, filePath, true)` | Restores a tracked file or deletes an untracked file |
+
+Rewind discards uncommitted work. It is not Undo Last Save. Undo Last Save uses
+`git reset --soft HEAD~1` and keeps the file contents.
+
+## Interrupted-operation recovery
+
+`GitService.GetMergeState` checks Git administrative paths. Resolve those paths
+through Git rather than assuming `.git` is a directory, because linked worktrees
+can use a `.git` file.
 
 | State | Marker | Recovery |
 |-------|--------|----------|
-| Merge | `.git/MERGE_HEAD` | Abort or complete |
-| Cherry-pick | `.git/CHERRY_PICK_HEAD` | Abort, continue, or skip |
-| Revert | `.git/REVERT_HEAD` | Abort, continue, or skip |
-| Rebase | `.git/rebase-merge/` or `.git/rebase-apply/` | Abort, continue, or skip |
-| AM (patch) | `.git/rebase-apply/applying` | Abort or skip |
-| Bisect | `.git/BISECT_LOG` | Reset (abort) |
+| Merge | `MERGE_HEAD` | Abort or complete |
+| Cherry-pick | `CHERRY_PICK_HEAD` | Abort, continue, or skip |
+| Revert | `REVERT_HEAD` | Abort, continue, or skip |
+| Rebase started outside the app | `rebase-merge/` or `rebase-apply/` | Abort |
+| Patch application | `rebase-apply/applying` | Abort or skip |
+| Bisect | `BISECT_LOG` or `BISECT_START` | Reset |
 
-The `RecoveryBanner` component shows when a stuck state is detected, with one-click recovery actions.
+`RecoveryBanner` shows the available recovery actions. Detecting an operation
+started outside IOFabrik does not make it an app workflow.
 
----
-
-**Related:** [GitService](../backend/services/GitService.md) | [ProgressService](../backend/services/ProgressService.md) | [User-Facing Terminology](../../product/User-Facing%20Terminology.md)
+Related: [GitService](../backend/services/GitService.md) |
+[ProgressService](../backend/services/ProgressService.md) |
+[User-facing terminology](../../product/User-Facing%20Terminology.md)

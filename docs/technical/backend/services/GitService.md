@@ -1,10 +1,6 @@
 # GitService
 
-> `services/git_service.go` — ~5,185 lines, 115+ methods. The largest service in the app.
-
-## Overview
-
-GitService is the core of IOFabrik. It wraps every git CLI operation the app needs — from basic status checks to complex merge workflows, bisect, cherry-pick, and lock file management.
+`services/git_service.go` runs repository operations through the Git CLI. `GitService` handles status, commits, branches, sync, merges, conflicts, stashes, diffs, and recovery.
 
 ## Constructor
 
@@ -16,154 +12,165 @@ func NewGitService() *GitService {
 }
 ```
 
-No event emission — all methods are synchronous request/response. For progress-streamed versions, see [ProgressService](ProgressService.md).
+Methods return their results synchronously. Repository mutations also publish to `RepoEventBus` so dependent services can refresh. For operations that stream progress to the frontend, see [ProgressService](ProgressService.md).
 
-## Method Categories
+## Method categories
 
-### Repository Operations
-| Method | Git Command | Returns |
-|--------|------------|---------|
-| `IsGitRepo(path)` | `git rev-parse --git-dir` | `bool` |
-| `InitRepo(path)` | `git init` | `OperationResult` |
-| `GetRepoRoot(path)` | `git rev-parse --show-toplevel` | `string` |
-| `GetRemoteURL(repoPath)` | `git remote get-url origin` | `string` |
-| `SetRemoteURL(repoPath, url)` | `git remote set-url origin <url>` | `OperationResult` |
-| `AddRemote(repoPath, name, url)` | `git remote add <name> <url>` | `OperationResult` |
+The tables below list the main methods. Read `services/git_service.go` and the generated bindings for the full API and result types.
 
-### Status & Changes
-| Method | Git Command | Returns |
-|--------|------------|---------|
-| `GetStatus(repoPath)` | `git status --porcelain -uall` | `[]FileStatus` |
-| `GetStatusSummary(repoPath)` | `git status --porcelain` | `StatusSummary` |
-| `HasUncommittedChanges(repoPath)` | `git status --porcelain` | `bool` |
-| `HasUntrackedFiles(repoPath)` | `git ls-files --others --exclude-standard` | `bool` |
-| `GetStagedFiles(repoPath)` | `git diff --cached --name-status` | `[]FileStatus` |
+### Repository operations
 
-### Commit Operations
-| Method | Git Command | User Label |
-|--------|------------|-----------|
-| `CommitAll(repoPath, message)` | `git add . && git commit -m "..."` | "Save Changes" |
-| `CommitStaged(repoPath, message)` | `git commit -m "..."` | — |
-| `GetCommitLog(repoPath, limit)` | `git log --oneline -n <limit>` | — |
-| `GetCommitDetails(repoPath, hash)` | `git show <hash>` | — |
-| `GetCommitGraph(repoPath, limit)` | `git log --graph --all --oneline` | — |
+| Method | Purpose |
+|--------|---------|
+| `DetectRepo(path)` | Inspect a folder and return repository information |
+| `InitRepo(path)` | Initialize a repository |
+| `InitRepoWithLFS(path)` | Initialize a repository with LFS |
+| `GetRemoteURL(repoPath)` | Read a remote URL |
+| `OriginRemoteURL(repoPath)` | Read the origin URL |
+| `OriginRemoteBranches(repoPath)` | List branches advertised by origin |
 
-### Branch Operations
-| Method | Git Command | User Label |
-|--------|------------|-----------|
-| `GetCurrentBranch(repoPath)` | `git branch --show-current` | — |
-| `GetBranches(repoPath)` | `git branch -a` | — |
-| `CreateBranch(repoPath, name)` | `git checkout -b <name>` | "New Task" |
-| `SwitchBranch(repoPath, name)` | `git checkout <name>` | "Switch Task" |
-| `DeleteBranch(repoPath, name, confirm)` | Delete locally and, if tracked, remotely | Known default required; default/current branches protected |
-| `RenameBranch(repoPath, old, new, confirm)` | Rename locally and, if tracked, remotely | Known default required; default protected; rollback on remote failure |
-| `GetBranchTrackingInfo(repoPath)` | `git for-each-ref --format=...` | — |
+### Status and changes
 
-### Sync Operations
-| Method | Git Command | User Label |
-|--------|------------|-----------|
-| `Pull(repoPath)` | `git pull --no-rebase` | "Sync" (part 1) |
-| `Push(repoPath)` | `git push` | "Share" |
-| `PushWithSetUpstream(repoPath, branch)` | `git push -u origin <branch>` | "Share" (first time) |
-| `Fetch(repoPath)` | `git fetch --all` | — |
+| Method | Purpose |
+|--------|---------|
+| `Status(repoPath)` | Return branch, upstream, and changed-file status |
+| `HasChanges(repoPath)` | Check for local changes |
+| `HasStagedChanges(repoPath)` | Check for staged changes |
+| `AddFiles(repoPath, paths)` | Stage selected files |
+| `Unstage(repoPath, path)` | Unstage a file |
 
-### Merge Operations
-| Method | Git Command | User Label |
-|--------|------------|-----------|
-| `StartMergeWithOptions(repoPath, source, opts)` | `git merge [--squash] <source>` | "Merge" |
-| `AbortMerge(repoPath)` | `git merge --abort` | "Cancel Merge" |
-| `ContinueMerge(repoPath)` | `git merge --continue` | — |
-| `GetMergeState(repoPath)` | Checks `.git/MERGE_HEAD` | — |
-| `GetConflictFiles(repoPath)` | `git diff --name-only --diff-filter=U` | — |
+### Commit operations
 
-### Conflict Resolution
-| Method | Git Command | User Label |
-|--------|------------|-----------|
-| `ResolveConflictOurs(repoPath, file)` | `git checkout --ours <file>` | "Keep My Changes" |
-| `ResolveConflictTheirs(repoPath, file)` | `git checkout --theirs <file>` | "Keep Their Changes" |
-| `ResolveConflictBoth(repoPath, file)` | Custom: exports both versions | "Keep Both" |
+| Method | Purpose |
+|--------|---------|
+| `CommitAll(repoPath, message)` | Collect changed paths and save them through the selected-path transaction |
+| `CommitFiles(repoPath, message, paths)` | Save selected paths through the transaction in `services/git_file_actions.go` |
+| `Commit(repoPath, message)` | Save staged changes |
+| `GetRecentCommits(repoPath, limit)` | Read recent commit history |
+| `ShowCommit(repoPath, hash)` | Read commit details |
+| `GetCommitGraph(repoPath, limit)` | Read the commit graph |
 
-### Stash Operations
-| Method | Git Command | User Label |
-|--------|------------|-----------|
-| `StashSave(repoPath, message)` | `git stash push -m "..."` | "Save Work" |
-| `StashPop(repoPath)` | `git stash pop` | "Restore Work" |
-| `StashList(repoPath)` | `git stash list` | "Saved Work" |
-| `StashDrop(repoPath, index)` | `git stash drop stash@{n}` | — |
+### Branch operations
 
-### Undo / Reset
-| Method | Git Command | User Label |
-|--------|------------|-----------|
-| `ResetSoftHead(repoPath)` | `git reset --soft HEAD~1` | "Rewind" |
-| `DiscardAll(repoPath)` | `git restore . && git restore --staged .` | "Discard All" |
-| `DiscardFile(repoPath, file)` | `git restore <file>` | "Discard" |
+| Method | Purpose |
+|--------|---------|
+| `GetCurrentBranch(repoPath)` | Read the checked-out branch name |
+| `Branches(repoPath)` | List local and remote branches |
+| `CreateBranchAndCheckout(repoPath, branchName)` | Create and switch to a branch |
+| `CheckoutBranch(repoPath, branchName)` | Switch to an existing branch |
+| `DeleteBranch(repoPath, branchName, confirm)` | Delete a local branch and its tracked remote branch after checks |
+| `RenameBranch(repoPath, oldName, newName, confirm)` | Rename locally and remotely, with rollback on remote failure |
 
-### Diff Operations
-| Method | Git Command | Returns |
-|--------|------------|---------|
-| `GetDiff(repoPath)` | `git diff` | `string` (unified diff) |
-| `GetStagedDiff(repoPath)` | `git diff --cached` | `string` |
-| `GetFileDiff(repoPath, file)` | `git diff -- <file>` | `string` |
-| `GetCommitDiff(repoPath, hash)` | `git diff <hash>^..<hash>` | `string` |
-| `GetBranchDiff(repoPath, base, compare)` | `git diff <base>...<compare>` | `string` |
+### Sync operations
 
-### Stuck State Recovery
-| Method | Git Command | Purpose |
-|--------|------------|---------|
-| `GetStuckState(repoPath)` | Checks `.git/` markers | Detect merge/cherry-pick/revert/AM/bisect states |
-| `AbortCherryPick(repoPath)` | `git cherry-pick --abort` | Recovery |
-| `AbortRevert(repoPath)` | `git revert --abort` | Recovery |
-| `AbortRebase(repoPath)` | `git rebase --abort` | Recovery |
+| Method | Purpose |
+|--------|---------|
+| `Pull(repoPath)` | Pull changes using a merge |
+| `Push(repoPath)` | Push changes |
+| `Fetch(repoPath, remote, branch)` | Fetch a branch from a remote |
+| `FetchAll(repoPath)` | Fetch all remotes |
 
-## Key Types
+The app uses `ProgressService.SyncWithProgress` for Sync. It does not expose a separate `GitService.Sync` action.
+
+### Merge operations
+
+| Method | Purpose |
+|--------|---------|
+| `CheckBranchConflicts(repoPath, targetBranch, sourceBranch...)` | Analyze an explicit merge target and source |
+| `StartMergeWithOptions(repoPath, targetBranch, sourceBranch, options)` | Start a merge with the selected options |
+| `AbortMerge(repoPath)` | Cancel an unfinished merge |
+| `CompleteMerge(repoPath, message)` | Save a completed merge |
+| `GetMergeState(repoPath)` | Inspect active or interrupted repository operations |
+| `GetConflictedFiles(repoPath)` | List files with unresolved conflicts |
+
+### Conflict resolution
+
+| Method | Purpose |
+|--------|---------|
+| `ResolveConflictKeepOurs(repoPath, filePath)` | Keep the current version |
+| `ResolveConflictKeepTheirs(repoPath, filePath)` | Keep the incoming version |
+| `ResolveConflictKeepBoth(repoPath, filePath)` | Keep both versions |
+| `MarkResolved(repoPath, filePath)` | Stage a resolved file |
+
+The conflict viewer also uses token-checked content and region-decision APIs. See the [conflict queue documentation](ConflictQueueService.md).
+
+### Stash operations
+
+| Method | Purpose |
+|--------|---------|
+| `StashPush(repoPath, message)` | Store working changes in a stash |
+| `StashPop(repoPath)` | Restore the latest stash |
+| `StashList(repoPath)` | List saved stashes |
+| `StashDrop(repoPath, index, confirm)` | Delete a stash after confirmation |
+
+### Undo and reset
+
+| Method | Purpose |
+|--------|---------|
+| `ResetSoftHead(repoPath, n, confirm)` | Undo saved snapshots while keeping their changes staged |
+| `ResetHardHead(repoPath, confirm)` | Discard uncommitted work, reset to the latest save, and remove untracked files after confirmation |
+| `DiscardAll(repoPath, confirm)` | Unstage changes, restore tracked files, and remove untracked files after confirmation |
+| `DiscardFile(repoPath, filePath, confirm)` | Discard one file's changes after confirmation |
+
+### Diffs and file contents
+
+| Method | Purpose |
+|--------|---------|
+| `DiffWorkingRaw(repoPath, filePath)` | Read a working-file diff |
+| `DiffCommitFileRaw(repoPath, hash, filePath)` | Read a file diff for a commit |
+| `DiffMergeReviewFileRaw(repoPath, targetBranch, sourceBranch, filePath)` | Read a file diff for merge review |
+| `ReadFileAtRevision(repoPath, filePath, revision)` | Read text at a revision |
+| `GetFileAtRevisionBase64(repoPath, filePath, revision)` | Read binary contents at a revision |
+
+### Interrupted operation recovery
+
+| Method | Purpose |
+|--------|---------|
+| `GetMergeState(repoPath)` | Detect merge, cherry-pick, revert, bisect, patch-application, detached-HEAD, and lock states |
+| `AbortCurrentOperation(repoPath)` | Abort the detected interrupted operation |
+| `AbortCherryPick(repoPath)` | Cancel an interrupted cherry-pick |
+| `AbortRevert(repoPath)` | Cancel an interrupted revert |
+| `CheckForStaleLocks(repoPath)` | List stale lock files |
+
+## Key types
 
 ```go
 type FileStatus struct {
-    Path      string `json:"path"`
-    Status    string `json:"status"`    // "added", "modified", "deleted", "renamed", "untracked"
-    Staged    bool   `json:"staged"`
-    OldPath   string `json:"oldPath"`   // For renames
+	Path    string `json:"path"`
+	OldPath string `json:"oldPath,omitempty"`
+	Name    string `json:"name"`
+	Status  string `json:"status"` // "added", "modified", "deleted", "renamed", "untracked"
 }
 
 type CommitInfo struct {
-    Hash        string `json:"hash"`
-    ShortHash   string `json:"shortHash"`
-    Message     string `json:"message"`
-    Author      string `json:"author"`
-    AuthorEmail string `json:"authorEmail"`
-    Date        string `json:"date"`
-    Refs        string `json:"refs"`
+	Hash         string `json:"hash"`
+	ShortHash    string `json:"shortHash"`
+	Message      string `json:"message"`
+	Author       string `json:"author"`
+	AuthorEmail  string `json:"authorEmail"`
+	Date         string `json:"date"`
+	RelativeDate string `json:"relativeDate"`
 }
 
 type BranchInfo struct {
-    Name      string `json:"name"`
-    IsCurrent bool   `json:"isCurrent"`
-    IsRemote  bool   `json:"isRemote"`
-    Upstream  string `json:"upstream"`
-}
-
-type StuckState struct {
-    IsStuck    bool   `json:"isStuck"`
-    State      string `json:"state"`      // "merge", "cherry-pick", "revert", "rebase", "am", "bisect"
-    CanAbort   bool   `json:"canAbort"`
-    CanContinue bool  `json:"canContinue"`
+	Name            string `json:"name"`
+	IsCurrent       bool   `json:"isCurrent"`
+	IsRemote        bool   `json:"isRemote"`
+	Upstream        string `json:"upstream,omitempty"`        // Remote tracking branch
+	LastUpdatedUnix int64  `json:"lastUpdatedUnix,omitempty"` // Last commit timestamp on this branch (unix seconds)
 }
 ```
 
-## Workflow Decisions
+`RepoStatus` contains branch, upstream, and changed-file state. `MergeState` contains active operation and recovery state. Read their definitions in `services/git_service.go` for all fields.
 
-| Decision | Choice | Rationale |
-|----------|--------|-----------|
-| Merge strategy | `--no-rebase` | Simpler for non-technical users |
-| Default merge type | Squash (`--squash`) | Linear history is easier to understand |
-| Staging | Auto-stage all (`git add .`) | Users don't understand staging |
-| Conflict resolution | Per-file, 3 options | "Keep Mine", "Keep Theirs", "Keep Both" |
-| Protected branches | Warn or require confirmation | Prevent accidental commits to main |
+## Workflow decisions
 
-See [Git Workflows](../../guides/Git%20Workflows.md) for complete workflow decision trees.
+Pulls use merges. The frontend defaults explicit merge review to a squash merge. Save Changes uses an isolated candidate index to commit selected files while preserving unrelated staged entries. Users do not need a separate staging step.
 
----
+### Default branch protection
 
-**Related:** [ProgressService](ProgressService.md) (progress-wrapped versions) | [LFSService](LFSService.md) | [Git Workflows](../../guides/Git%20Workflows.md)
+Rename, deletion, and post-merge cleanup use the shared effective default and preserve branch-name case. Conventional branch names receive no special protection. Each mutation validates current personal settings and origin locally, without GitHub discovery or a selection dialog.
 
-Rename, deletion, and post-merge cleanup use the shared effective default, preserving exact branch case. Conventional names have no special protection. Each mutation validates current personal settings and origin locally; it does not perform GitHub discovery or open a chooser. A known GitHub default remains protected even before its commits are fetched. An origin upstream pointing at that default is protected too. If identity becomes unknown, establish it in Repository Settings before managing branches. Merge targets already under review remain unchanged.
+A known GitHub default remains protected before its commits are fetched. An origin upstream that points to that default is also protected. If default identity becomes unknown, establish it in Repository Settings before managing branches. Changing the setting does not change a merge target already under review.
+
+Related: [ProgressService](ProgressService.md), [LFSService](LFSService.md), and [Git workflows](../../guides/Git%20Workflows.md).

@@ -1,91 +1,86 @@
-# IOFabrik Documentation
+# IOFabrik documentation
 
-> **Version:** v0.13.0-beta | **Platform:** Windows (primary), macOS | **Stack:** Wails v3 + Go 1.26 + React 18 + TypeScript
+IOFabrik is a desktop Git client for industrial automation teams. It helps PLC engineers and HMI designers save project revisions and review changes to configuration files, ladder logic, and hardware schematics.
 
-IOFabrik is a simplified desktop Git client for **non-technical users** in industrial automation — PLC engineers, HMI designers, and automation teams who work with binary config files, ladder logic, and hardware schematics.
+## Get started
 
----
+- [Installation](onboarding/Installation.md) explains how to install and update the Windows application.
+- [Product overview](product/Product%20Overview.md) describes the application and its users.
+- [Onboarding guide](onboarding/Onboarding%20Guide.md) gives developers a reading order and a map of the codebase.
+- [Development setup](onboarding/Development%20Setup.md) lists the tools and commands needed to run the app locally.
 
-## Quick Navigation
+## Product workflows and language
 
-### 🏁 Getting Started
-- [Installation](onboarding/Installation.md) — Windows download, setup, and updates
-- [Onboarding Guide](onboarding/Onboarding%20Guide.md) — Start here if you're new to the team
-- [Development Setup](onboarding/Development%20Setup.md) — Get your local environment running
-- [Architecture Overview](technical/architecture/Architecture%20Overview.md) — Understand how the app is built
+- [Change Requests](product/Change%20Requests.md) explains how to submit work for team review.
+- [User-facing terminology](product/User-Facing%20Terminology.md) maps Git operations to the labels used in the app.
 
-### 📦 Product
-- [Product Overview](product/Product%20Overview.md) — What IOFabrik is and who it's for
-- [User-Facing Terminology](product/User-Facing%20Terminology.md) — How we map Git concepts to plain English
+## Architecture
 
-### 🏗 Technical — Architecture
-- [Architecture Overview](technical/architecture/Architecture%20Overview.md) — System-level architecture (Wails, Go, React)
-- [Backend Architecture](technical/backend/Backend%20Architecture.md) — Go services, CLI execution, data paths
-- [Frontend Architecture](technical/frontend/Frontend%20Architecture.md) — React contexts, layout, component structure
-- [Event System](technical/architecture/Event%20System.md) — Backend ↔ Frontend communication
-- [State Management](technical/architecture/State%20Management.md) — How app state flows through contexts
-- [Viewer System](technical/frontend/Viewer%20System.md) — Pluggable file viewer & diff viewer registry
+- [Architecture overview](technical/architecture/Architecture%20Overview.md) describes how Go, Wails, and React fit together.
+- [Backend architecture](technical/backend/Backend%20Architecture.md) covers services, command execution, and storage.
+- [Frontend architecture](technical/frontend/Frontend%20Architecture.md) covers component organization and shared state.
+- [Event system](technical/architecture/Event%20System.md) describes communication between the backend and frontend.
+- [State management](technical/architecture/State%20Management.md) explains how the frontend reads and updates application state.
 
-### 🔧 Technical — Backend Services
-- [Services Index](technical/backend/Services%20Index.md) — All 16 registered services at a glance
-- [GitService](technical/backend/services/GitService.md) — Core git operations (115+ methods)
-- [LFSService](technical/backend/services/LFSService.md) — Git Large File Storage
-- [GitHubService](technical/backend/services/GitHubService.md) — GitHub CLI wrapper & device-flow auth
-- [RepositorySettingsService](technical/backend/services/RepositorySettingsService.md) — Per-repo config & background tasks
-- [SettingsService](technical/backend/services/SettingsService.md) — App settings & git identity
-- [ProgressService](technical/backend/services/ProgressService.md) — Git operation progress streaming
-- [FileWatcherService](technical/backend/services/FileWatcherService.md) — Filesystem monitoring
-- [ConflictQueueService](technical/backend/services/ConflictQueueService.md) — Queue of files still needing a conflict decision
-- [IntegrationSessionService](technical/backend/services/IntegrationSessionService.md) — Interrupted Sync, conflict decisions, and recovery
-- [FileSystemService](technical/backend/services/FileSystemService.md) — File operations & directory listing
-- [ImageDiffService](technical/backend/services/Other%20Services.md#imagediffservice) — Pixel-level image comparison
-- [AuthService](technical/backend/services/Other%20Services.md#authservice) — Supabase session keychain persistence
-- [DebugService](technical/backend/services/Other%20Services.md#debugservice) — Runtime debug logging
-- [LocalBinService](technical/backend/services/Other%20Services.md#localbinservice) — Windows portable CLI toolchain
+## Backend services
 
-### ⚙️ Technical — Infrastructure
-- [CommandRunner](technical/infrastructure/CommandRunner.md) — CLI execution engine
-- [CLI Resolver](technical/infrastructure/CLI%20Resolver.md) — Binary path resolution strategy
-- [LDSDK Helper Protocol](technical/infrastructure/LDSDK%20Helper%20Protocol.md) — Versioned manual-conversion helper contract and artifact validation
-- [Data Paths](technical/infrastructure/Data%20Paths.md) — XDG-compliant storage layout
-- [Debug Logger](technical/infrastructure/Debug%20Logger.md) — Ring-buffer logging system
-- [Auto-Updater](technical/infrastructure/Auto-Updater.md) — Wails updater for production Windows x64
+Start with the [services index](technical/backend/Services%20Index.md) for registration and responsibilities.
 
-### 🖥 Technical — Frontend
-- [Frontend Architecture](technical/frontend/Frontend%20Architecture.md) — Component organization & patterns
-- [Layout System](technical/frontend/Layout%20System.md) — VS Code-like shell (AppLayout, ActivityBar, Sidebar, MainArea)
-- [Context Providers](technical/frontend/Context%20Providers.md) — RepoContext, LayoutContext, AuthContext
-- [UI Components](technical/frontend/UI%20Components.md) — shadcn-style Radix primitives
-- [Viewer System](technical/frontend/Viewer%20System.md) — File viewer & diff viewer registry
-- Feature docs: [Explorer Feature](technical/frontend/features/Explorer%20Feature.md), [Conflict Queue Sidebar](technical/frontend/features/Conflict%20Queue%20Sidebar.md), [History Feature](technical/frontend/features/Feature%20Docs.md#history-feature), [Merge Feature](technical/frontend/features/Feature%20Docs.md#merge-feature), [Welcome Feature](technical/frontend/features/Feature%20Docs.md#welcome-feature)
+| Service | Responsibility |
+|---|---|
+| [GitService](technical/backend/services/GitService.md) | Repository operations |
+| [LFSService](technical/backend/services/LFSService.md) | Git Large File Storage |
+| [GitHubService](technical/backend/services/GitHubService.md) | GitHub CLI integration and authentication |
+| [RepositorySettingsService](technical/backend/services/RepositorySettingsService.md) | Project settings and background tasks |
+| [SettingsService](technical/backend/services/SettingsService.md) | Application settings and Git identity |
+| [ProgressService](technical/backend/services/ProgressService.md) | Operation progress events |
+| [FileWatcherService](technical/backend/services/FileWatcherService.md) | Filesystem monitoring |
+| [ConflictQueueService](technical/backend/services/ConflictQueueService.md) | Files awaiting conflict decisions |
+| [IntegrationSessionService](technical/backend/services/IntegrationSessionService.md) | Sync conflict review and recovery |
+| [FileSystemService](technical/backend/services/FileSystemService.md) | File operations and directory listings |
+| [AppUpdateService](technical/backend/services/AppUpdateService.md) | Application updates |
+| [Other services](technical/backend/services/Other%20Services.md) | Image comparison, account sessions, debugging, and portable CLI tools |
 
-### 📖 Guides
-- [Adding a New Service](technical/guides/Adding%20a%20New%20Service.md) — Step-by-step guide for new Go services
-- [Adding a New View](technical/guides/Adding%20a%20New%20View.md) — Adding sidebar views & main area pages
-- [Adding a New Viewer](technical/guides/Adding%20a%20New%20Viewer.md) — Creating file/diff viewers
-- [Git Workflows](technical/guides/Git%20Workflows.md) — All git operations with decision trees
-- [Build and Release](technical/guides/Build%20and%20Release.md) — Build, package, sign, distribute
-- [Testing Guide](technical/guides/Testing%20Guide.md) — Backend & frontend testing patterns
+## Infrastructure
 
-### 🔁 Processes
-- [Development Workflow](processes/Development%20Workflow.md) — Branch strategy, PR process, code review
-- [Documentation Standards](processes/Documentation%20Standards.md) — How to maintain these docs
+- [CommandRunner](technical/infrastructure/CommandRunner.md) runs external tools.
+- [CLI resolver](technical/infrastructure/CLI%20Resolver.md) locates tool executables.
+- [LDSDK helper protocol](technical/infrastructure/LDSDK%20Helper%20Protocol.md) defines manual conversion and artifact validation.
+- [ACD pairing](technical/infrastructure/ACD%20Pairing.md) explains how IOFabrik tracks ACD files and generated previews.
+- [Signed preview format](technical/infrastructure/Signed%20Preview%20Format.md) defines signed preview records and verification.
+- [Data paths](technical/infrastructure/Data%20Paths.md) describes application storage locations.
+- [Debug logger](technical/infrastructure/Debug%20Logger.md) explains diagnostic logging.
+- [Auto-updater](technical/infrastructure/Auto-Updater.md) describes updates for production Windows x64 builds.
 
-### 📋 Reference
-- [Environment Variables](technical/reference/Environment%20Variables.md) — All configurable env vars
-- [Event Reference](technical/reference/Event%20Reference.md) — Complete event name catalog
-- [Constants Reference](technical/reference/Constants%20Reference.md) — Frontend constants & view IDs
-- [Data Storage Reference](technical/reference/Data%20Storage%20Reference.md) — File paths per platform
+## Frontend
 
----
+- [Layout system](technical/frontend/Layout%20System.md) describes the application window and view registry.
+- [Context providers](technical/frontend/Context%20Providers.md) documents shared frontend state.
+- [UI components](technical/frontend/UI%20Components.md) covers shared Radix components.
+- [Viewer system](technical/frontend/Viewer%20System.md) explains file and diff viewer registration.
+- [Explorer feature](technical/frontend/features/Explorer%20Feature.md) covers the save and sync workflow.
+- [Conflict queue sidebar](technical/frontend/features/Conflict%20Queue%20Sidebar.md) covers files that need conflict decisions.
+- [Feature docs](technical/frontend/features/Feature%20Docs.md) covers History, Merge, Welcome, and the other feature modules.
 
-## Documentation Conventions
+## Development guides
 
-- **Cross-links** use relative Markdown links compatible with GitHub
-- **Code references** link to specific files: `services/git_service.go`
-- **Architecture Decision Records** start with the date and context
-- All user-facing text must use [User-Facing Terminology](product/User-Facing%20Terminology.md) — never raw Git jargon
+- [Adding a new service](technical/guides/Adding%20a%20New%20Service.md)
+- [Adding a new view](technical/guides/Adding%20a%20New%20View.md)
+- [Adding a new viewer](technical/guides/Adding%20a%20New%20Viewer.md)
+- [Git workflows](technical/guides/Git%20Workflows.md)
+- [Build and release](technical/guides/Build%20and%20Release.md)
+- [Testing guide](technical/guides/Testing%20Guide.md)
 
----
+The [Sync and Merge user test script](technical/testing/Isolated-Integration-User-Test-Script.md) defines manual acceptance cases. [Manual Windows checks](technical/testing/Isolated-Integration-Manual-Checks.md) covers the retained isolated-workspace helpers. These documents describe checks to run, not completed test results.
 
-*Last updated: September 2026*
+## Reference
+
+- [Environment variables](technical/reference/Environment%20Variables.md)
+- [Event reference](technical/reference/Event%20Reference.md)
+- [Constants reference](technical/reference/Constants%20Reference.md)
+- [Data storage reference](technical/reference/Data%20Storage%20Reference.md)
+
+## Repository workflow
+
+- [Development workflow](processes/Development%20Workflow.md) describes branches, pull requests, and review.
+- [Documentation standards](processes/Documentation%20Standards.md) explains how to write and maintain these pages.

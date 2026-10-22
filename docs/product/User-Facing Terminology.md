@@ -1,35 +1,37 @@
-# User-Facing Terminology
+# User-facing terminology
 
-> **Golden rule:** If a non-technical user wouldn't understand the label, rewrite it.
+> Use labels that automation engineers can understand without Git training.
 
-IOFabrik maps Git operations to plain-English labels. Every engineer must use this terminology in all user-facing text — buttons, toasts, error messages, tooltips, and documentation shown to end users.
+Use these terms in buttons, toasts, errors, tooltips, and documentation shown to app users. Technical documentation can name the underlying Git operation when developers need it.
 
-## Operation Labels
+## Operation labels
 
-| User Label | Git Operation | Backend Method | Notes |
+| User label | Operation | Backend method | Notes |
 |------------|--------------|----------------|-------|
-| **Save Changes** | Save selected whole files using a temporary index | `GitService.CommitFiles()` | All changed files selected by default; unselected changes stay pending. Also applies to Branch and save. |
-| **Restore** (History file row) | `git restore --source=<snapshot> --worktree -- <file>` | `GitService.RestoreFileAtCommit()` | Restore exact historical contents for review before saving; blocked if that file has unsaved changes. Missing historical paths and restoration across renames are out of scope. |
-| **Sync** | `git pull --no-rebase && git push` | `ProgressService.SyncWithProgress()` | Two-way sync with remote |
+| **Save Changes** | Save selected whole files using a temporary index | `GitService.CommitFiles()` | All changed files are selected by default. Unselected changes stay pending. Also applies to Branch and save. |
+| **Restore** in a History file row | `git restore --source=<snapshot> --worktree -- <file>` | `GitService.RestoreFileAtCommit()` | Restore exact historical contents for review before saving; blocked if that file has unsaved changes. Missing historical paths and restoration across renames are out of scope. |
+| **Sync** | Pull with merging, then push. Without an upstream, publish the branch. | `ProgressService.SyncWithProgress()` | Pull changes from the configured upstream, then share saved work. Conflict review pauses sharing until Continue Sync. |
 | **Share** / **Push** | `git push` | `ProgressService.PushWithProgress()` | One-way upload to remote |
-| **Rewind** | `git reset --soft HEAD~1` | `GitService.ResetSoftHead()` | Undo last save, keep changes |
-| **Discard All** | `git restore . && git restore --staged .` | `GitService.DiscardAll()` | Permanently remove local changes |
+| **Rewind** | Reset to `HEAD` and clean untracked files | `GitService.ResetHardHead()` | Discard uncommitted work and return to the last saved snapshot. Requires confirmation. |
+| **Undo last save** | `git reset --soft HEAD~1` | `GitService.ResetSoftHead()` | Remove the latest save and keep its changes staged for editing. Requires confirmation. |
+| **Discard All** | Unstage, restore tracked files, and clean untracked files | `GitService.DiscardAll()` | Permanently remove local changes |
 | **Merge** | `git merge --squash` | `GitService.StartMergeWithOptions()` | Squash merge by default |
-| **New Task** / **New Branch** | `git checkout -b <name>` | `GitService.CreateBranch()` | Create a new line of work |
-| **Switch Task** | `git checkout <branch>` | `GitService.SwitchBranch()` | Move to different line of work |
-| **Saved Work** | `git stash` | `GitService.StashSave()` | Temporarily set aside changes |
-| **Connect to GitHub** | `gh auth login` (device flow) | `GitHubService.AuthLoginStart()` | GitHub authentication |
+| **New Task** / **New Branch** | `git checkout -b <name>` | `GitService.CreateBranchAndCheckout()` | Create a new line of work |
+| **Switch Task** | `git checkout <branch>` | `GitService.CheckoutBranch()` | Move to a different line of work |
+| **Saved Work** | `git stash` | `GitService.StashPush()` | Temporarily set aside changes |
+| **Connect to GitHub** | `gh auth login` using device authentication | `GitHubService.AuthLoginStart()` | GitHub authentication |
 | **Create Change Request** | `gh pr create` | `GitHubService.CreateChangeRequest()` | Submit a task for team review. See [Change Requests](Change%20Requests.md) |
-## Concept Mapping
 
-| Git Concept | IOFabrik Term | Where Used |
+## Concept mapping
+
+| Git concept | IOFabrik term | Where used |
 |-------------|-------------------|-----------|
 | Repository | Project | Welcome screen, TopBar |
 | Commit | Save / Saved change | Explorer, History |
 | Branch | Task / Line of work | Branch modal, TopBar |
 | Pull | Download / Sync | Sync button |
 | Push | Share / Upload | Push button |
-| Stage | (hidden) | Auto-staged on save |
+| Stage | Hidden | Save Changes saves the selected whole files |
 | Merge conflict | Conflicting changes | Conflict resolution page |
 | Stash | Saved Work | Branch modal |
 | Remote | Cloud / GitHub | Settings, publish modal |
@@ -37,29 +39,35 @@ IOFabrik maps Git operations to plain-English labels. Every engineer must use th
 | HEAD | Latest save | Implicit |
 | Pull request | Change Request | Reviews view, Explorer |
 
-## Conflict Resolution Labels
+## Conflict review labels
 
-| Action | Git Operation | What It Does (User Text) |
-|--------|--------------|--------------------------|
-| **Keep My Changes** | `git checkout --ours <file>` | Keep your version of the file |
-| **Keep Their Changes** | `git checkout --theirs <file>` | Accept the other person's version |
-| **Keep Both** | Export both with `_COPY_<timestamp>` | Save both versions side by side |
+Current is the work on the branch being resolved. Incoming is the work being brought into it. Use these labels consistently in text and L5X conflict review.
 
-## Error Message Guidelines
+| Action | What it does |
+|---|---|
+| **Use Current** | Select the Current version of a text conflict block or L5X region. |
+| **Use Incoming** | Select the Incoming version of a text conflict block or L5X region. |
+| **Keep Current File** | Keep the complete Current file, replacing any section choices. |
+| **Keep Incoming File** | Keep the complete Incoming file, replacing any section choices. |
 
-- ❌ `"HEAD is detached at 3fa2b1c"` → ✅ `"You're viewing an older version of this project"`
-- ❌ `"Merge conflict in src/main.go"` → ✅ `"Some files have conflicting changes that need your attention"`
-- ❌ `"Cannot fast-forward"` → ✅ `"Your project has changes that need to be synced"`
-- ❌ `"fatal: not a git repository"` → ✅ `"This folder isn't set up as a project yet. Would you like to create one?"`
+## Error messages
 
-## Implementation Checklist
+Explain what happened and what the user can do next. Translate CLI errors before displaying them. These examples show the change in wording:
 
-When adding any user-facing text:
-- [ ] Does it avoid Git jargon?
+| Technical message | Plain-language explanation |
+|---|---|
+| `HEAD is detached at 3fa2b1c` | You're viewing an older version of this project. |
+| `Merge conflict in src/main.go` | Some files have conflicting changes that need your attention. |
+| `Cannot fast-forward` | Your project has changes that need to be synced. |
+| `fatal: not a git repository` | This folder isn't set up as a project yet. Would you like to create one? |
+
+Add the recovery action that matches the workflow, such as opening Conflict Review or setting up the folder as a project. Do not suggest an action the current screen cannot perform.
+
+## Check new text
+
+- [ ] Does it avoid unexplained Git jargon?
 - [ ] Would a PLC engineer understand it without Git training?
-- [ ] Does it match the terminology in this table?
-- [ ] Does the error message explain what happened AND what to do next?
+- [ ] Does it match the terms in this guide?
+- [ ] Does an error explain what happened and what to do next?
 
----
-
-See also: [Product Overview](Product%20Overview.md), [Explorer Feature](../technical/frontend/features/Explorer%20Feature.md)
+Related: [Product overview](Product%20Overview.md) | [Explorer feature](../technical/frontend/features/Explorer%20Feature.md)

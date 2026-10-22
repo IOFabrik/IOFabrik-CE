@@ -1,15 +1,16 @@
-# Adding a New Viewer
+# Adding a new viewer
 
-> Step-by-step guide for creating file viewers and diff viewers.
+Add a file viewer to the registry when a format needs its own display. Add a
+diff viewer separately if the format also needs a comparison view.
 
 ## Prerequisites
 
 - Understanding of [Viewer System](../frontend/Viewer%20System.md)
 - Familiarity with [Frontend Architecture](../frontend/Frontend%20Architecture.md)
 
-## Steps for a File Viewer
+## Steps for a file viewer
 
-### 1. Create the Viewer Component
+### 1. Create the viewer component
 
 Create `frontend/src/viewers/components/file/MyFormatViewer.tsx`:
 
@@ -31,7 +32,7 @@ function MyFormatViewer({ filePath }: ViewerProps) {
 export default memo(MyFormatViewer);
 ```
 
-### 2. Register the Viewer
+### 2. Register the viewer
 
 Edit `frontend/src/viewers/registry/builtins.ts`:
 
@@ -57,13 +58,17 @@ registerViewer({
 });
 ```
 
-### 3. (Optional) Add a Diff Viewer
+### 3. Add a diff viewer if needed
 
-Create `frontend/src/viewers/components/diff/MyFormatDiffViewer.tsx` and register in `diff-builtins.tsx` with the same pattern.
+Create `frontend/src/viewers/components/diff/MyFormatDiffViewer.tsx` and register
+it in `diff-builtins.tsx`. Diff components and their `canHandle` functions receive
+`DiffRenderRequest`, not `ViewerProps`. Check `diff-registry.ts` and use the
+existing request adapters to preserve working-tree, commit, and ref comparisons.
 
-## canHandle Function
+## canHandle function
 
-The `canHandle` function determines if this viewer can display a file:
+Return `true` from `canHandle` for files the viewer supports. Match extensions
+without regard to case, or inspect the optional content bytes:
 
 ```tsx
 // Simple extension matching
@@ -85,21 +90,25 @@ canHandle: (fileName, contentPeek) => {
 
 ## Priority
 
-- **Higher priority** = checked first
-- Built-in viewers use priority 0
-- L5X viewer uses priority 1 (takes precedence over text viewer for .L5X files)
-- `UnsupportedViewer` uses priority -1 (fallback)
-- Use priority > 0 to override built-in viewers
+- The registry checks higher priorities first.
+- Text, image, and PDF file viewers use priority 0.
+- L5X and 3D file viewers use priority 10.
+- `UnsupportedViewer` uses priority -1000 as the fallback.
+- To override an existing viewer, use a priority higher than that viewer.
 
-## Lazy Loading
+Diff viewers have their own priorities. Check `diff-builtins.tsx` before
+registering a replacement.
 
-For heavy viewers (PDF, 3D, L5X), use `React.lazy()`:
+## Lazy loading
+
+Use `React.lazy()` for viewers with large dependencies, as the PDF, 3D, and L5X
+viewers do:
 
 ```tsx
 const HeavyViewer = lazy(() => import('../components/file/HeavyViewer'));
 ```
 
-The viewer system wraps lazy components in `<Suspense>` with a loading spinner automatically.
+The viewer renderer wraps lazy components in `<Suspense>` with a loading spinner.
 
 ## ViewerProps
 
@@ -119,12 +128,10 @@ import { ReadTextFile, ReadFileBase64 } from '../../../bindings/iofabrik/service
 
 - [ ] Viewer component created in `viewers/components/file/`
 - [ ] Registered in `builtins.ts` with correct `canHandle` and priority
-- [ ] Uses `React.lazy()` if heavy (large dependencies)
-- [ ] Uses `memo()` for performance
+- [ ] Uses `React.lazy()` when it has large dependencies
+- [ ] Uses `memo()` where stable props allow the viewer to skip renders
 - [ ] Error boundary handles failures gracefully
-- [ ] (Optional) Diff viewer created and registered
+- [ ] A diff viewer created and registered when needed
 - [ ] Tested with sample files
 
----
-
-**Related:** [Viewer System](../frontend/Viewer%20System.md) | [Frontend Architecture](../frontend/Frontend%20Architecture.md) | [FileSystemService](../backend/services/FileSystemService.md)
+Related: [Viewer System](../frontend/Viewer%20System.md) | [Frontend Architecture](../frontend/Frontend%20Architecture.md) | [FileSystemService](../backend/services/FileSystemService.md)

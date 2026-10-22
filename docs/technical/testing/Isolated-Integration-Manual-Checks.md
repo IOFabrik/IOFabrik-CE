@@ -1,14 +1,15 @@
-# Isolated Integration — Manual Windows Checks
+# Isolated integration manual Windows checks
 
-Manual checks for [IntegrationSessionService](../backend/services/IntegrationSessionService.md).
+> Check Windows behavior in the retained isolated-workspace helpers.
+
+These checks exercise [IntegrationSessionService](../backend/services/IntegrationSessionService.md).
 
 These checks cover the retained legacy isolated-workspace helpers, whose
 save-event scheduler is not attached by the application. For current product
 flows, use the [Sync and Merge test script](Isolated-Integration-User-Test-Script.md).
 The feature-branch Update workflow has been removed.
 
-There is no Windows CI for these mechanics. Record executed Windows checks in
-the run log; this checklist alone is not evidence that they passed.
+Windows CI does not cover these mechanics. Record each Windows run in the log below. This checklist defines checks to run; it does not record a passing result.
 
 ## Scope
 
@@ -66,10 +67,10 @@ previous rows.
 ### 5. Case sensitivity
 
 - [ ] Confirm two repositories whose paths differ only in letter case are
-      treated as one repository, so only one isolated review can be active.
+      treated as one repository. Only one isolated review should be active.
 
 ## Run log
 
 | Date | Windows build | Git version | Result | Notes |
 | --- | --- | --- | --- | --- |
-| _pending_ | | | | Phase 0 exit criteria require one recorded run before Phase 1 begins. |
+| Not run | | | | Record an executed run here before claiming Windows validation. |

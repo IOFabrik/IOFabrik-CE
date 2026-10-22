@@ -1,22 +1,43 @@
 # LDSDK helper protocol
 
-> The manual-conversion helper's versioned request, progress, result and artifact contract.
+`internal/ldsdkprotocol` defines the request, progress, result and artifact
+contract for the Windows x64 conversion helper. The current protocol version
+is `3`, compatible helper version is `0.3.0`, vendor revision is
+`923a9675a53637515c8a5088ff7eed41a9b3eb82`, and exploded format version is `2`.
 
-`internal/ldsdkprotocol` defines protocol version 3 for the Windows x64 conversion helper. The compatible helper version is `0.3.0`, vendor revision is `923a9675a53637515c8a5088ff7eed41a9b3eb82`, and exploded format version is `2`.
+The helper implementation is private. The app enables LDSDK by default through
+the backend capability described in [Optional ACD previews](ACD%20Pairing.md).
+A registered application-license provider can override that default.
 
-The helper implementation is maintained privately. App LDSDK features are enabled by default through the backend capability described in [Optional ACD previews](ACD%20Pairing.md). A registered application-license provider can override that default. Only the app's explicit Generate preview action invokes the helper on Windows x64, validates its result, and publishes a sibling `<stem>.preview` folder. Save and other Git operations do not invoke the helper or require preview validity. Installer redistribution remains a separate release prerequisite.
+Only **Generate preview** invokes the helper. On Windows x64, the app validates
+the result and publishes a sibling `<stem>.preview` folder. Save and other Git
+operations do not invoke the helper or require valid previews. Installer
+redistribution remains a separate release prerequisite.
 
 ## Invocation and storage
 
-The app resolves the pinned, checksum-verified managed helper (or the complete `helper` directory beside the executable) and launches it through `CommandRunner`:
+The app resolves the pinned, checksum-verified managed helper, or uses the
+complete `helper` directory beside the executable. It launches the helper
+through `CommandRunner`:
 
 ```text
 LDSDK.Helper.exe --request <absolute request.json path>
 ```
 
-Each invocation has one request and one final result. Before invocation, create a fresh operation directory at `%LOCALAPPDATA%\IOFabrik\LDSDK\operations\<operationId>`. Use a UUID in canonical `D` format, and write UTF-8 JSON without a byte-order mark to `request.json` there. The helper rejects reused artifact directories, relative paths, symlinks and Windows junctions.
+Each invocation has one request and one final result. Before invocation:
 
-The helper writes only in private operation storage and its per-user coordination directory. The app must independently establish that the selected input and destination are physically inside the open repository before invocation. Neither this contract nor a successful helper result authorizes publishing files.
+1. Create a fresh directory at
+   `%LOCALAPPDATA%\IOFabrik\LDSDK\operations\<operationId>`.
+2. Use a UUID in canonical `D` format for the operation ID.
+3. Write `request.json` there as UTF-8 JSON without a byte-order mark.
+
+The helper rejects reused artifact directories, relative paths, symlinks and
+Windows junctions.
+
+The helper writes only in private operation storage and its per-user coordination
+directory. Before invocation, the app must independently verify that the selected
+input and destination are physically inside the open repository. A successful
+helper result does not authorize publication.
 
 ## Request
 
@@ -30,11 +51,21 @@ The helper writes only in private operation storage and its per-user coordinatio
 }
 ```
 
-The helper captures `input.ACD` through a short source read handle denying concurrent writes/replacement during copying, exports that copy to `export.L5X`, and directly calls the pinned vendor exploder with its default configuration and persistence service. It never rereads the original source after copying, stages files, creates commits, or publishes a preview folder.
+The helper opens a short-lived read handle that denies concurrent writes and
+replacement while it copies the source to `input.ACD`. It exports the private
+copy to `export.L5X`, then calls the pinned vendor exploder with its default
+configuration and persistence service.
+
+After copying, the helper never rereads the original source. It does not stage
+files, create commits or publish a preview folder.
 
 ## Progress and final result
 
-Stdout contains newline-delimited JSON progress records with `protocolVersion`, `operationId` and `stage`. Helper stages are `copy`, `export` and `explode`. They carry no percentage. Publication is owned by the app. SDK messages and exceptions go to `diagnostics.log` in private operation storage, separately from stdout.
+Stdout contains newline-delimited JSON records with `protocolVersion`,
+`operationId` and `stage`. The helper reports `copy`, `export` and `explode`
+stages without percentages. The app handles publication. SDK messages and
+exceptions go to `diagnostics.log` in private operation storage, separate from
+stdout.
 
 On success, the helper flushes `result.json.tmp` and renames it to `result.json`:
 
@@ -65,15 +96,45 @@ On success, the helper flushes `result.json.tmp` and renames it to `result.json`
 }
 ```
 
-The illustrated inventory is abbreviated and is not a valid signed record. The [signed preview format](Signed%20Preview%20Format.md) defines exact signing bytes and complete reference vectors. `manifest.source` hashes the private input actually exported, checked again after settled export; it never identifies the later live file. `manifest.files` is the complete sorted inventory of regular output files, including vendor options and helper-written `.gitattributes`, with raw SHA-256 and byte sizes. The app rejects missing, extra, changed, duplicate or unsafe entries and independently hashes every artifact.
+This example abbreviates the inventory and is not a valid signed record. The
+[signed preview format](Signed%20Preview%20Format.md) defines the exact signing
+bytes and complete reference vectors.
 
-`outputRoot` must equal `<workDirectory>\output` and contain only `.gitattributes` and the `RSLogix5000Content` vendor subtree, its root XML document, vendor options and generated components. The options must select schema 2, XML, no pretty attributes, omitted export date and no dependency-check bypass. Temporary ACD and complete L5X files are removed after settled SDK work; they are never output artifacts.
+`manifest.source` hashes the private input that the helper exported. The helper
+checks it again after export settles. It does not identify the later live file.
+`manifest.files` is the complete, sorted inventory of regular output files,
+including vendor options and helper-written `.gitattributes`. Each entry has a
+raw SHA-256 digest and byte size. The app hashes every artifact independently and
+rejects missing, extra, changed, duplicate or unsafe entries.
 
-`ValidateResult` checks the bounded JSON result, process outcome, compatible identities, Ed25519 signature, artifact location, physical file tree, root document and selected options. A zero process exit without a valid result and complete artifacts is insufficient. Successful validation must still be followed by app checks for unchanged repository/source/destination context, effective Git attributes and complete-output publication. Old preview metadata does not establish ownership: the entire target folder is disposable generated content.
+`outputRoot` must equal `<workDirectory>\output`. It may contain only
+`.gitattributes` and the `RSLogix5000Content` vendor subtree, including its root
+XML document, options and generated components. The options must select schema
+2 and XML, with no pretty attributes, no export date and no dependency-check
+bypass.
+
+After SDK work settles, the helper removes the temporary ACD and complete L5X
+files. They are never output artifacts.
+
+`ValidateResult` checks the size-limited JSON result, process outcome, compatible
+identities, Ed25519 signature, artifact location, physical file tree, root
+document and selected options. A zero process exit is insufficient without a
+valid result and complete artifacts.
+
+After validation, the app must still check that the repository, source and
+destination are unchanged, verify effective Git attributes, and publish complete
+output. The entire target folder is disposable generated content. Old preview
+metadata does not establish ownership.
 
 ## Failure and interruption
 
-Exit code `0` means success, `1` means a structured operation failure, and `2` means invocation or envelope rejection before a trusted result location was available. A failure result has no manifest, `success: false`, a nonempty `failureCode`, no output root, and usually `diagnosticReference: "diagnostics.log"`. Paths and raw diagnostics must not be displayed as user-facing error copy.
+Exit `0` means success. Exit `1` means a structured operation failure. Exit `2`
+means invocation or envelope rejection before a trusted result location was
+available.
+
+A failure result has `success: false`, a nonempty `failureCode`, no manifest and
+no output root. It usually has `diagnosticReference: "diagnostics.log"`. Keep
+paths and raw diagnostics out of user-facing error messages.
 
 | Code | Meaning |
 | --- | --- |
@@ -85,36 +146,154 @@ Exit code `0` means success, `1` means a structured operation failure, and `2` m
 | `sourceChanged` | The private ACD changed during export; no provenance or output is accepted. |
 | `invalidExport`, `invalidOutput` | The completed artifacts did not satisfy the pinned contract. |
 
-A per-user share-denying file handle permits only one helper at a time. Immediately before SDK entry, the helper flushes an interruption record outside repository content. It clears that record only after SDK project disposal returns. Open/disposal failures and forced termination retain the record and any potentially active private inputs. Process exit or a running SDK service does not establish cleanup.
+A per-user file handle denies sharing so only one helper can run at a time.
+Immediately before entering the SDK, the helper flushes an interruption record
+outside repository content. It clears the record only after SDK project disposal
+returns. Failed opening or disposal, and forced termination, retain the record
+and any private inputs that may still be active. Process exit or a running SDK
+service does not prove cleanup.
 
-The helper provides no reset command. The app records the native Windows kernel startup event before invocation; uncertain SDK state refuses further generation until a different startup is established. Git and filesystem operations remain available. The environment GUID alone can survive a restart and is insufficient. Legacy records acquire the new evidence conservatively and require a subsequent restart. The app never kills Rockwell processes or infers cleanup from process exit. Normal exit waits for generation. The SDK operation has a five-minute timeout, preserving uncertain state without changing the runner's ordinary timeout.
+The helper has no reset command. Before invocation, the app records the native
+Windows kernel startup event. If SDK cleanup is uncertain, the app refuses
+further generation until it establishes a different startup. Git and filesystem
+operations remain available. An environment GUID can survive a restart and is
+not sufficient evidence. Legacy records acquire the new startup evidence
+conservatively and require a subsequent restart.
 
-Coordination storage and the SDK child process use the Windows user's native app-data profile, matching the helper and its authentication adapter even when a launcher redirects UI settings through environment variables.
+The app never kills Rockwell processes or infers cleanup from process exit.
+Normal app exit waits for generation. SDK work has a five-minute timeout. A
+timeout preserves uncertain state and does not change the runner's ordinary
+timeout.
+
+Coordination storage and the SDK child process use the Windows user's native
+app-data profile. This matches the helper and its authentication adapter even
+when a launcher redirects UI settings through environment variables.
 
 ## App publication and coordination
 
-Generation accepts physically repository-local regular ACD files with a single-dot basename, including untracked and ignored files, outside preview folders. It does not stage, save, change user ignore rules, or configure LFS. Before starting progress and destination validation, the request captures a mutation stamp that remains fixed through publication. The app also captures repository/branch/index state, source hash and file identity, and destination contents and identity. It rechecks that context before publication and discards output if it changed. It sets only the manifest source locator, preserves the helper's authenticated fields, and rechecks the signed staged bytes before replacement.
+### Input and context capture
 
-A per-user operation lock refuses overlapping generation requests and coordinates SDK cleanup. Generation holds no repository lock during copying, export or explosion. Ordinary app mutations invalidate pending output and use short shared publication coordination; preview-storage errors do not refuse those operations. An exclusive lease covers only the final replacement and rollback. Mutation tracking catches context changed away and back, and closing a project explicitly discards its pending output. SDK work may finish cleanup after its output is discarded, without delaying the user operation.
+Generation accepts regular ACD files physically inside the repository and
+outside preview folders. Files must have a single-dot basename. They may be
+untracked or ignored. Generation does not stage, save, change user ignore rules
+or configure LFS.
 
-Publication prepares complete output beside the destination at `.iofabrik-preview-<operationId>.prepare/.git/`. Git's reserved `.git` paths keep preparation out of ordinary status and Save. Under the final publication lease, that prepared directory becomes `.iofabrik-preview-<operationId>/` through one rename, already containing a complete `.gitignore` with `*`. This prevents a partially written ignore rule from exposing temporary content and protects recovery backups from ordinary cleanup. Existing tracked staging paths are refused. User ignore rules and the published preview receive no staging ignore file. Keeping staging on the destination filesystem supports separate Git directories and linked worktrees on another volume.
+Before progress starts or destination validation runs, the request captures a
+mutation stamp that stays fixed through publication. The app also captures
+repository, branch and index state, source hash and file identity, and destination
+contents and identity. It rechecks that context before publication and discards
+output if anything changed.
 
-Directory swaps use journaled rollback. Successful generation replaces the entire destination folder, including arbitrary old wrapper siblings and metadata. Old manifest validity is not required; linked paths, non-directory destinations, and nonregular contents are refused. Failure before publication commits restores the complete old folder, or publishes nothing when none existed, only while the captured context remains unchanged. Recovery abandons an interrupted publication after context changes, without overwriting later user work. Once publication commits, generation reports success; cleanup failures are logged and recovery retains complete new output while finishing cleanup. Recovery also recognizes older publication layouts, including Git-directory staging. The wrapper receives the Windows Hidden attribute; it remains browsable with Show hidden files. Scoped `.gitattributes` preserve generated bytes and enable text comparisons; effective rules, including local overrides, are checked before and after publication.
+The app sets only the manifest's source locator. It preserves the helper's
+authenticated fields and rechecks the signed staged bytes before replacement.
 
-A persistent, nonmodal notification at the bottom right displays copy, export, generation and publication stages without invented percentages. It identifies the selected file and project, stays visible through the final status refresh, and does not move focus or open a viewer. Success dismisses after five seconds; failures retain recovery guidance until dismissed. Save, Sync, branch and project switching, restoration, file deletion, LFS lock changes, project settings, browsing and history remain available. Additional generation requests remain unavailable until the active request settles. There is no cancellation control for SDK work.
+### Locks and concurrent user operations
 
-Preview journals and SDK interruption records can restrict the next generation request, but never Git or filesystem deletion. After context changes, recovery retains any private previous-folder backup and its journal for inspection; it neither restores that backup over later work nor deletes its contents. Abandoned work with no previous backup can be removed safely. Neither recovery nor late SDK completion may recreate deleted source/project locations or undo subsequent user operations. Preview contents and pairing metadata impose no Git acceptance gate.
+A per-user operation lock refuses overlapping generation requests and coordinates
+SDK cleanup. Generation holds no repository lock during copying, export or
+explosion. Ordinary app mutations invalidate pending output and use short shared
+publication coordination. Preview-storage errors do not block those operations.
+
+An exclusive lease covers only the final replacement and rollback. Mutation
+tracking catches context that changed away and back. Closing a project discards
+its pending output. SDK cleanup may continue after output is discarded, without
+delaying the user operation.
+
+### Temporary output and replacement
+
+Publication prepares complete output beside the destination at
+`.iofabrik-preview-<operationId>.prepare/.git/`. Git's reserved `.git` paths keep
+preparation out of ordinary status and Save. Under the final publication lease,
+one rename turns that prepared directory into `.iofabrik-preview-<operationId>/`.
+It already contains a complete `.gitignore` with `*`.
+
+The complete ignore rule prevents temporary content from becoming visible during
+a partial write and protects recovery backups from ordinary cleanup. The app
+refuses staging paths that are already tracked. It does not change user ignore
+rules or add a staging ignore file to the published preview. Staging on the
+destination filesystem supports separate Git directories and linked worktrees
+on another volume.
+
+Directory swaps use a rollback journal. Successful generation replaces the
+entire destination folder, including old sibling files and metadata outside the
+generated subtree. It does not require a valid old manifest. It refuses linked
+paths, non-directory destinations and nonregular contents.
+
+Before publication commits, failure restores the complete old folder, or
+publishes nothing when none existed. This rollback requires unchanged captured
+context. After context changes, recovery abandons interrupted publication without
+overwriting later user work.
+
+Once publication commits, generation reports success. Cleanup failures are
+logged. Recovery keeps the complete new output and finishes cleanup. It also
+recognizes older publication layouts, including Git-directory staging.
+
+The preview folder receives the Windows Hidden attribute. Users can browse it
+with Show hidden files enabled. Scoped `.gitattributes` preserve generated bytes
+and enable text comparisons. The app checks effective rules, including local
+overrides, before and after publication.
+
+### Progress and available actions
+
+A persistent notification at the bottom right shows copy, export, generation and
+publication stages without percentages. It identifies the selected file and
+project, stays visible through the final status refresh, and does not move focus
+or open a viewer. Success dismisses after five seconds. Failure guidance stays
+until the user dismisses it.
+
+Save, Sync, branch and project switching, restoration, deletion, LFS lock changes,
+project settings, browsing and history remain available. Another generation
+request must wait until the active request settles. SDK work has no cancellation
+control.
+
+### Recovery after context changes
+
+Preview journals and SDK interruption records can restrict the next generation
+request. They never block Git or filesystem deletion. After context changes,
+recovery keeps any private backup of the previous folder and its journal for
+inspection. It neither restores the backup over later work nor deletes its
+contents. Abandoned work without a previous backup can be removed.
+
+Recovery and late SDK completion must not recreate deleted source or project
+locations, or undo later user operations. Preview contents and pairing metadata
+do not gate Git operations.
 
 ## Runtime and packaging boundary
 
-The development helper targets .NET 10 and pins `RockwellAutomation.LogixDesigner.CSClient` to `2.1.974` and `BouncyCastle.Cryptography` to `2.7.0`. Its published dependency directory includes the client package's `FtspAdapter.exe`, managed dependencies and both dependency notices. A framework-dependent build requires a compatible installed .NET runtime.
+The development helper targets .NET 10. It pins
+`RockwellAutomation.LogixDesigner.CSClient` to `2.1.974` and
+`BouncyCastle.Cryptography` to `2.7.0`. Its published dependency directory includes
+the client package's `FtspAdapter.exe`, managed dependencies and both dependency
+notices. A framework-dependent build requires a compatible installed .NET runtime.
 
-These pins identify the tested development combination; they do not establish that all SDK or Studio versions are supported. SDK-client redistribution permissions and the complete installer payload remain release prerequisites. No helper payload is added to the app installer by this contract.
+These pins identify the tested development combination. They do not establish
+support for every SDK or Studio version. SDK-client redistribution permission
+and a complete installer payload remain release prerequisites. This contract
+does not add a helper payload to the app installer.
 
 ## Opt-in Windows integration check
 
-`TestPreviewWindowsSDKIntegration` exercises the real SDK through the app service. Set `LDSDK_TEST_SOURCE` to an approved offline ACD fixture and `LDSDK_TEST_HELPER_DIR` to the complete pinned helper directory, then run `go test ./services -run '^TestPreviewWindowsSDKIntegration$' -v -timeout 10m` on Windows. The test copies the fixture into a disposable repository and verifies generation, regeneration, source/index byte preservation, whole-folder replacement and the Hidden attribute. It uses native per-user SDK coordination, refuses existing recovery records and never clears them to force a test run. Without both environment variables, the test skips.
+`TestPreviewWindowsSDKIntegration` exercises the real SDK through the app service.
+Set `LDSDK_TEST_SOURCE` to an approved offline ACD fixture and
+`LDSDK_TEST_HELPER_DIR` to the complete pinned helper directory, then run on
+Windows:
 
-This sequential SDK test does not establish concurrent app/SDK behavior. [#145](https://github.com/IOFabrik/IOFabrik-CE/issues/145) also requires real Windows app checks for successful and failed regeneration, concurrent Save/switch/delete, and recovery with offline projects. Record the exact app and helper commits, fixtures, actions and observed outcomes separately from SDK-free tests and cross-builds.
+```sh
+go test ./services -run '^TestPreviewWindowsSDKIntegration$' -v -timeout 10m
+```
 
-**Related:** [CommandRunner](CommandRunner.md), [CLI Resolver](CLI%20Resolver.md), [Testing Guide](../guides/Testing%20Guide.md)
+The test copies the fixture into a disposable repository. It verifies generation,
+regeneration, source and index byte preservation, whole-folder replacement and
+the Hidden attribute. It uses native per-user SDK coordination and refuses
+existing recovery records. It never clears them to force a run. Without both
+environment variables, the test skips.
+
+The sequential test does not establish concurrent app and SDK behavior.
+[#145](https://github.com/IOFabrik/IOFabrik-CE/issues/145) also requires real
+Windows app checks for successful and failed regeneration, concurrent Save,
+switch and delete operations, and recovery with offline projects. Record the
+exact app and helper commits, fixtures, actions and observed outcomes separately
+from SDK-free tests and cross-builds.
+
+See [CommandRunner](CommandRunner.md), [CLI resolver](CLI%20Resolver.md) and the
+[testing guide](../guides/Testing%20Guide.md) for execution and validation guidance.

@@ -1,10 +1,6 @@
 # GitHubService
 
-> `services/github_service.go` — ~1,184 lines. GitHub CLI (`gh`) wrapper for authentication and repository management.
-
-## Overview
-
-GitHubService wraps the `gh` CLI to provide GitHub integration without requiring users to understand git remotes, SSH keys, or personal access tokens. Uses GitHub's device flow for zero-friction authentication.
+`services/github_service.go` wraps the GitHub CLI, `gh`, for authentication, repository management, and Change Requests. `GitHubService` uses GitHub's device flow so users can sign in through a browser.
 
 ## Constructor
 
@@ -16,137 +12,146 @@ func NewGitHubService() *GitHubService {
 }
 ```
 
-## Authentication — Device Flow
+## Authentication, device flow
 
-The device flow lets users authenticate by visiting a URL and entering a code, rather than pasting tokens:
+To sign in, the user visits the verification URL and enters the code shown by the app:
 
-```
+```text
 Frontend calls AuthLoginStart()
   → gh auth login --web (starts device flow)
-  → Returns DeviceFlowResponse{UserCode, VerificationURI}
+  → Returns GitHubDeviceFlowResult{UserCode, VerificationURL}
   → User opens URL, enters code in browser
-  → Frontend polls AuthLoginStatus() until complete
-  → gh auth status confirms login
+  → Frontend polls AuthLoginComplete() until complete
+  → AuthStatus() confirms login
 ```
 
-### Auth Methods
+### Auth methods
+
 | Method | Purpose |
 |--------|---------|
-| `AuthLoginStart()` | Start device flow, return code + URL |
-| `AuthLoginStatus()` | Check if user completed browser auth |
+| `AuthLoginStart()` | Start or join the device flow and return its code and URL |
+| `AuthLoginComplete()` | Check whether the user completed sign-in in the browser |
+| `AuthLoginCancel()` | Cancel the current sign-in attempt and wait for its process to exit |
 | `AuthLogout()` | Sign out of GitHub CLI |
-| `GetAuthStatus()` | Check current auth state (logged in, account, scopes) |
-| `GetAuthToken()` | Get the current auth token (for API calls) |
+| `AuthStatus()` | Return the current authentication state |
 
-### Key Types
+### Key types
+
 ```go
-type DeviceFlowResponse struct {
-    UserCode        string `json:"userCode"`
-    VerificationURI string `json:"verificationURI"`
+type GitHubDeviceFlowResult struct {
+	Cancelled       bool   `json:"cancelled,omitempty"`
+	Success         bool   `json:"success"`
+	UserCode        string `json:"userCode,omitempty"`        // The one-time code user needs to enter
+	VerificationURL string `json:"verificationUrl,omitempty"` // URL to visit for authentication
+	Error           string `json:"error,omitempty"`
 }
 
-type AuthStatus struct {
-    IsLoggedIn bool   `json:"isLoggedIn"`
-    Username   string `json:"username"`
-    Protocol   string `json:"protocol"`   // "https" or "ssh"
-    Scopes     string `json:"scopes"`
+type GitHubAuthStatus struct {
+	LoggedIn    bool                         `json:"loggedIn"`
+	Username    string                       `json:"username,omitempty"`
+	AccountType string                       `json:"accountType,omitempty"` // "user" or "org"
+	Protocol    string                       `json:"protocol,omitempty"`    // "https" or "ssh"
+	Host        string                       `json:"host,omitempty"`        // e.g., "github.com"
+	Token       string                       `json:"token,omitempty"`       // Masked or partial token
+	Scopes      string                       `json:"scopes,omitempty"`      // Token scopes
+	Error       string                       `json:"error,omitempty"`
+	ErrorCode   GitHubChangeRequestErrorCode `json:"errorCode,omitempty"`
 }
 ```
 
-## Repository Operations
+## Repository operations
 
-### List / Search
-| Method | `gh` Command | Purpose |
-|--------|-------------|---------|
-| `ListRepos(limit)` | `gh repo list --limit N --json ...` | List user's repos |
-| `ListOrgRepos(org, limit)` | `gh repo list <org> --limit N` | List org repos |
-| `SearchRepos(query)` | `gh repo list --json ... \| filter` | Search/filter repos |
+### List and create repositories
 
-### Create / Clone
-| Method | `gh` Command | Purpose |
-|--------|-------------|---------|
-| `CreateRepo(name, visibility, desc)` | `gh repo create <name> --private/--public` | Create new GitHub repo |
-| `CloneRepo(repoURL, destPath)` | `gh repo clone <url> <path>` | Clone repo to local |
-| `ForkRepo(repoURL)` | `gh repo fork <url>` | Fork a repository |
-
-### Organizations
-| Method | `gh` Command | Purpose |
-|--------|-------------|---------|
-| `ListOrgs()` | `gh org list` | List user's organizations |
-
-### Repository Info
 | Method | Purpose |
 |--------|---------|
-| `GetRepoInfo(repoPath)` | Get remote repo details (name, owner, visibility, URL) |
-| `IsGitHubRepo(repoPath)` | Check if remote is a GitHub URL |
+| `RepoList(limit, visibility)` | List repositories for the authenticated user |
+| `RepoListForOrg(org, limit)` | List repositories in an organization |
+| `RepoCreate(options)` | Create a GitHub repository and optionally clone it |
+| `RepoCreateFromLocal(localPath, name, description, private, owner)` | Publish a local project to a new GitHub repository |
+| `RepoClone(repo, destPath, shallow)` | Clone a repository to a local folder |
+| `ListUserOrganizations()` | List the user's organizations |
+| `CheckRepoNameExists(owner, name)` | Check whether the owner already has a repository with that name |
 
-## Key Types
+## Key types
 
 ```go
 type GitHubRepo struct {
-    Name        string `json:"name"`
-    FullName    string `json:"fullName"`    // "owner/name"
-    Description string `json:"description"`
-    IsPrivate   bool   `json:"isPrivate"`
-    CloneURL    string `json:"cloneUrl"`
-    SSHURL      string `json:"sshUrl"`
-    UpdatedAt   string `json:"updatedAt"`
-    Owner       string `json:"owner"`
+	Name            string `json:"name"`
+	FullName        string `json:"fullName"` // owner/repo format
+	Description     string `json:"description"`
+	URL             string `json:"url"`
+	SSHURL          string `json:"sshUrl"`
+	CloneURL        string `json:"cloneUrl"`
+	Private         bool   `json:"private"`
+	Fork            bool   `json:"fork"`
+	Archived        bool   `json:"archived"`
+	DefaultBranch   string `json:"defaultBranch"`
+	Language        string `json:"language"`
+	StargazersCount int    `json:"stargazersCount"`
+	ForksCount      int    `json:"forksCount"`
+	UpdatedAt       string `json:"updatedAt"`
+	CreatedAt       string `json:"createdAt"`
 }
 
-type GitHubOrg struct {
-    Login       string `json:"login"`
-    Description string `json:"description"`
+type GitHubOrganization struct {
+	Login       string `json:"login"`       // Organization slug/name
+	Name        string `json:"name"`        // Display name
+	Description string `json:"description"` // Organization description
 }
 ```
 
-## Frontend Integration
+## Frontend integration
 
-The primary frontend touchpoints:
-- **GitHubDeviceFlowModal** — Guides user through auth flow
-- **CloneProjectPage** — Lists repos, allows cloning
-- **PublishToCloudModal** — Creates GitHub repo from local project
-- **WelcomeView** — Shows "Connect to GitHub" CTA if not authenticated
+These frontend components call the service:
+
+- `GitHubDeviceFlowModal` guides the user through sign-in.
+- `CloneProjectPage` lists repositories and lets the user clone one.
+- `PublishToCloudModal` creates a GitHub repository from a local project.
+- `WelcomeView` shows "Connect to GitHub" when the user is not authenticated.
 
 See [Welcome Feature](../../frontend/features/Feature%20Docs.md#welcome-feature) and [Explorer Feature](../../frontend/features/Explorer%20Feature.md) for frontend details.
 
-## Change Requests
+## Change requests
 
-GitHubService also owns the Change Requests feature (GitHub pull requests, surfaced to users as "Change Requests"). See the [Change Requests](../../../product/Change%20Requests.md) for the full contract.
+GitHubService manages GitHub pull requests under the app's "Change Requests" name. See [Change Requests](../../../product/Change%20Requests.md) for the behavior and safety requirements.
 
-### Create Flow Methods
+### Create flow methods
+
 | Method | `gh` / `git` Command | Purpose |
 |--------|----------------------|---------|
 | `ListChangeRequestTargets(repoPath)` | `GetChangeRequestRepository` + `OriginRemoteBranches` | Origin branches a request may target, with the default marked. Symbolic `origin/HEAD` is excluded. |
-| `FindOpenChangeRequestForBranch(repoPath, source)` | `gh pr list --head <source> --state open --limit 1 --json ...` | Deterministic duplicate lookup. Cross-repository (fork) results are skipped. |
+| `FindOpenChangeRequestForBranch(repoPath, source)` | `gh pr list --head <source> --state open --limit 1 --json ...` | Deterministic duplicate lookup. Results from forks are skipped. |
 | `CreateChangeRequest(repoPath, options)` | `gh pr create --base <target> --head <source> ...` | Opens exactly one request after every preflight check passes. |
 
-### Create Safety Contract
+### Create safety contract
 
-`CreateChangeRequest` never pushes implicitly and never retries. In order:
+`CreateChangeRequest` does not push the branch or retry creation. It performs these checks in order:
 
-1. Validate title, source, and target; reject when source equals target or the repository default branch.
-2. Acquire the backend per-repository lock (`lockChangeRequestRepo`) so `RepositorySettingsService` Go timers cannot advance the branch mid-create.
-3. Re-verify the synced-branch rule with `verifyBranchSyncedForChangeRequest` — clean tree and index, an `origin/<branch>` upstream, and a local `HEAD` OID equal to the `ls-remote origin` OID. The origin OID is read without mutating any local ref.
+1. Validate title, source, and target; reject when source equals target. A request may use the project default as its source.
+2. Acquire `lockChangeRequestRepo`, the backend lock for the repository, so `RepositorySettingsService` timers cannot advance the branch during creation.
+3. Use `verifyBranchSyncedForChangeRequest` to recheck that the tree and index are clean, the upstream is `origin/<branch>`, and the local `HEAD` OID equals the `ls-remote origin` OID. Reading the origin OID does not change local refs.
 4. Run `FindOpenChangeRequestForBranch`; a match returns `duplicate_request` routed to the existing request.
-5. On a create-time duplicate race (HTTP 422 or GitHub's "already exists" message), re-run the lookup and route to the discovered request. Never retry `gh pr create`.
+5. If creation reports HTTP 422 or GitHub's "already exists" message, repeat the lookup and open the existing request. Never retry `gh pr create`.
 
-All failures carry a stable `GitHubChangeRequestErrorCode` (never a raw CLI string) plus a user-safe `error` message. `extractChangeRequestURL` and `changeRequestNumberFromURL` parse `gh`'s success output; the created number is used to reload full detail via `GetChangeRequest`.
+Each failure returns a stable `GitHubChangeRequestErrorCode` and a user-facing `error` message without raw CLI output. `extractChangeRequestURL` and `changeRequestNumberFromURL` parse successful `gh` output. The service uses the created number to load the full request through `GetChangeRequest`.
 
-### gh CLI Field Contract
+### gh CLI field contract
 
-Decode `gh --json` output into the internal `changeRequestJSON` struct before mapping to exported types, so GitHub's field spelling and nullability stay isolated from the Wails contract. `changeRequestListJSONFields` / `changeRequestDetailJSONFields` are the single field sets used across list, detail, and lookup calls — keep them in sync when adding a field.
+Decode `gh --json` output into the internal `changeRequestJSON` struct before mapping it to exported types. This keeps GitHub field names and nullability separate from the Wails types. All list, detail, and lookup calls use `changeRequestListJSONFields` and `changeRequestDetailJSONFields`. Update these field sets when adding a field.
 
-### Generated Bindings
+### Generated bindings
 
-`CreateChangeRequest`, `FindOpenChangeRequestForBranch`, `ListChangeRequestTargets`, and the `GitHub*ChangeRequest*` result models are exposed to the frontend through generated bindings. After changing any exported signature or model, regenerate with `task common:generate:bindings` (never edit `frontend/bindings/` by hand). The frontend consumes them through `RepoContext` actions (`checkChangeRequestCreateEligibility`, `loadChangeRequestTargets`, `findOpenChangeRequestForBranch`, `createChangeRequest`) so layout navigation stays out of the repo state machine.
+Generated bindings expose `CreateChangeRequest`, `FindOpenChangeRequestForBranch`, `ListChangeRequestTargets`, and the `GitHub*ChangeRequest*` result models to the frontend. After changing an exported signature or model, run `task common:generate:bindings`. Never edit `frontend/bindings/` by hand.
 
-### Diff-Ref Assumptions
+The frontend calls these bindings through the `RepoContext` actions `checkChangeRequestCreateEligibility`, `loadChangeRequestTargets`, `findOpenChangeRequestForBranch`, and `createChangeRequest`. Layout navigation remains outside the repository state machine.
 
-Created requests reuse the same snapshot-ref pipeline as browsing: the viewer compares immutable local ref names (merge-base `baseRef`..`headRef`), not raw OIDs, so specialized viewers behave identically to merge review. See `services/change_request_snapshot.go`.
+### Diff-ref assumptions
 
-See [Welcome Feature](../../frontend/features/Feature%20Docs.md#welcome-feature) and the Reviews feature (`frontend/src/features/reviews/`) for frontend details.
+Created requests use the same snapshot refs as request browsing. The viewer compares immutable local ref names with merge-base `baseRef`..`headRef`, which gives specialized viewers the same inputs as merge review. See `services/change_request_snapshot.go`.
+
+See [Welcome Feature](../../frontend/features/Feature%20Docs.md#welcome-feature) and the Reviews feature in `frontend/src/features/reviews/` for frontend details.
 
 ---
 
-**Related:** [AuthService](Other%20Services.md#authservice) (Supabase, separate from GitHub) | [CLI Resolver](../../infrastructure/CLI%20Resolver.md) (gh binary resolution)
+Related: [AuthService](Other%20Services.md#authservice) | [CLI Resolver](../../infrastructure/CLI%20Resolver.md)

@@ -1,62 +1,57 @@
-# Services Index
+# Services index
 
-> Registered backend services and the detailed documentation available for each one.
+Use this index to find a backend service, its source file, and its documentation. `main.go` registers the services listed below.
 
-## Registered Services
+## Registered services
 
-| # | Service | File | Lines | Purpose | Emits Events? |
-|---|---------|------|-------|---------|---------------|
-| 1 | [GitService](services/GitService.md) | `services/git_service.go` | ~5,185 | Core git: status, commit, branches, merge, conflicts, stash, diff, reset, cherry-pick, revert, bisect, lock files | No |
-| 2 | [LFSService](services/LFSService.md) | `services/lfs_service.go` | ~889 | Git LFS: track/untrack, locks, fetch/pull/push, prune, presets, large file detection | No |
-| 3 | [GitHubService](services/GitHubService.md) | `services/github_service.go` | ~1,184 | GitHub CLI wrapper: device-flow auth, repo CRUD, clone, org listing | No |
-| 4 | [ImageDiffService](services/Other%20Services.md#imagediffservice) | `services/image_diff_service.go` | ~327 | Pixel-level image comparison between git revisions | No |
-| 5 | [SettingsService](services/SettingsService.md) | `services/settings_service.go` | ~354 | App settings (theme, last repo), recent folders, git identity | No |
-| 6 | [FileSystemService](services/FileSystemService.md) | `services/filesystem_service.go` | ~734 | Directory listing, file reading (text/base64), open file/URL, clipboard, trash | No |
-| 7 | [FileDialogService](services/Other%20Services.md#filedialogservice) | `services/file_dialog_service.go` | ~67 | Native OS folder picker dialog | No |
-| 8 | [ProgressService](services/ProgressService.md) | `services/progress_service.go` | ~411 | Git operations with progress streaming | Yes (`git-progress`) |
-| 9 | [RepositorySettingsService](services/RepositorySettingsService.md) | `services/repository_settings_service.go` | ~1,578 | Per-repo config, background tasks, diagnostics, recovery, gitignore templates | Yes (`background-task-completed`) |
-| 10 | [FileWatcherService](services/FileWatcherService.md) | `services/file_watcher_service.go` | ~291 | Filesystem watcher (fsnotify) with 300ms debounce | Yes (`file-changes`) |
-| 11 | [AuthService](services/Other%20Services.md#authservice) | `services/auth_service.go` | ~95 | Supabase session persistence via OS keychain | No |
-| 12 | [DebugService](services/Other%20Services.md#debugservice) | `services/debug_service.go` | ~67 | Runtime debug logging facade (toggle, export) | Yes (`debug:new-log`) |
-| 13 | [LocalBinService](services/Other%20Services.md#localbinservice) | `services/local_bin_service.go` | ~505 | Windows portable CLI toolchain download | Yes (`local-bin:progress`) |
-| 14 | [ConflictQueueService](services/ConflictQueueService.md) | `services/conflict_queue_service.go` | ~230 | Authoritative queue of conflicted files for the open repository | Yes (`conflictQueue:changed`) |
-| 15 | [IntegrationSessionService](services/IntegrationSessionService.md) | `services/integration_session_service.go` | ~950 | Interrupted Sync, conflict decisions, and recovery | Yes (`integrationSession:changed`, `integrationSession:conflicts`) |
-| 16 | [AppUpdateService](services/AppUpdateService.md) | `services/app_update_service.go` | ~186 | Windows x64 update checks, update UI coordination, and lifecycle scheduling | No |
+| Service | Source | Purpose | Wails events |
+|---------|--------|---------|--------------|
+| [GitService](services/GitService.md) | `services/git_service.go` | Repository status, commits, branches, merges, conflicts, stashes, diffs, and recovery | None directly; publishes repository mutations to `RepoEventBus` |
+| [LFSService](services/LFSService.md) | `services/lfs_service.go` | Git LFS tracking, locks, transfers, cleanup, and large file detection | None |
+| [GitHubService](services/GitHubService.md) | `services/github_service.go` | GitHub authentication, repositories, organizations, and Change Requests | None |
+| [ImageDiffService](services/Other%20Services.md#imagediffservice) | `services/image_diff_service.go` | Compare images between Git revisions | None |
+| [SettingsService](services/SettingsService.md) | `services/settings_service.go` | App preferences, recent folders, and Git identity | None |
+| [FileSystemService](services/FileSystemService.md) | `services/filesystem_service.go` | Directory listings, file reads, OS integration, clipboard access, and trash | None |
+| [FileDialogService](services/Other%20Services.md#filedialogservice) | `services/file_dialog_service.go` | Native folder picker | None |
+| [ProgressService](services/ProgressService.md) | `services/progress_service.go` | Git operations with progress updates | `git-progress` |
+| [RepositorySettingsService](services/RepositorySettingsService.md) | `services/repository_settings_service.go` | Repository configuration, background tasks, diagnostics, recovery, and gitignore templates | `background-task-completed` |
+| [FileWatcherService](services/FileWatcherService.md) | `services/file_watcher_service.go` | Filesystem monitoring with a 300 ms debounce | `files-changed`, `files-watcher-error` |
+| [AuthService](services/Other%20Services.md#authservice) | `services/auth_service.go` | Supabase session persistence in the OS keychain | None |
+| [DebugService](services/Other%20Services.md#debugservice) | `services/debug_service.go` | Debug logging controls and export | Logger emits `debug:new-log` |
+| [LocalBinService](services/Other%20Services.md#localbinservice) | `services/local_bin_service.go` | Validate and prepare the Windows offline toolchain | `local-bin:progress` |
+| [ConflictQueueService](services/ConflictQueueService.md) | `services/conflict_queue_service.go` | Track conflicts in the open repository | `conflictQueue:changed` |
+| [IntegrationSessionService](services/IntegrationSessionService.md) | `services/integration_session_service.go` | Interrupted Sync, conflict decisions, and recovery | `integrationSession:changed`, `integrationSession:conflicts` |
+| [AppUpdateService](services/AppUpdateService.md) | `services/app_update_service.go` | Windows x64 update checks, update UI, and background scheduling | None |
+| [PreviewGenerationService](services/Other%20Services.md#previewgenerationservice) | `services/preview_generation_service.go` | ACD preview generation and interrupted publication recovery | `preview-progress` |
 
-## Infrastructure (Not Registered, But Critical)
+## Infrastructure
 
-| File | Purpose | Docs |
-|------|---------|------|
-| `services/runner.go` | [CommandRunner](../infrastructure/CommandRunner.md) — All CLI execution, timeout, debug logging | [CommandRunner](../infrastructure/CommandRunner.md) |
-| `services/cli_resolver.go` | [CLI Resolver](../infrastructure/CLI%20Resolver.md) — Resolves git/gh/lfs binary paths | [CLI Resolver](../infrastructure/CLI%20Resolver.md) |
-| `services/data_paths.go` | [Data Paths](../infrastructure/Data%20Paths.md) — XDG-compliant storage layout + migration | [Data Paths](../infrastructure/Data%20Paths.md) |
-| `services/debug_logger.go` | [Debug Logger](../infrastructure/Debug%20Logger.md) — Thread-safe ring-buffer singleton | [Debug Logger](../infrastructure/Debug%20Logger.md) |
-| `services/repo_events.go` | RepoEventBus — In-process repository mutation events | [ConflictQueueService](services/ConflictQueueService.md) |
-| `services/conflict_queue_classifier.go` | Conflict classification (kind, file kind, eligibility) | [ConflictQueueService](services/ConflictQueueService.md) |
-| `services/local_bin_paths.go` | Platform-specific portable tool storage paths | — |
-| `services/sysproc_windows.go` | Windows: hides console windows | — |
-| `services/sysproc_unix.go` | Unix: process group attributes | — |
-| `services/github_credentials.go` | GitHub credential helpers | — |
+These helpers support services without registering separate frontend bindings.
 
-## Dependency Graph
+| Source | Purpose | Documentation |
+|--------|---------|---------------|
+| `services/runner.go` | CLI execution, timeouts, and command logging | [CommandRunner](../infrastructure/CommandRunner.md) |
+| `services/cli_resolver.go` | Resolve Git, GitHub CLI, and Git LFS executable paths | [CLI resolver](../infrastructure/CLI%20Resolver.md) |
+| `services/data_paths.go` | Configuration and cache directories, with legacy migration | [Data paths](../infrastructure/Data%20Paths.md) |
+| `services/debug_logger.go` | Thread-safe singleton ring buffer | [Debug logger](../infrastructure/Debug%20Logger.md) |
+| `services/repo_events.go` | Publish repository mutations within the Go process | [ConflictQueueService](services/ConflictQueueService.md) |
+| `services/conflict_queue_classifier.go` | Classify conflict kinds, file kinds, and resolution eligibility | [ConflictQueueService](services/ConflictQueueService.md) |
+| `services/local_bin_paths.go` | Portable tool storage paths | See source |
+| `services/sysproc_windows.go` | Hide Windows console windows | See source |
+| `services/sysproc_unix.go` | Unix process group attributes | See source |
 
-```
-main.go
-      └── Registered services (each instantiated with NewXxxService())
-        └── CommandRunner (shared CLI executor)
-              └── CLI Resolver (cached binary paths)
-              └── Debug Logger (optional logging)
-        └── Data Paths (storage locations)
-```
+## Dependencies
 
-Most services only depend on `CommandRunner`. Special dependencies:
-- `SettingsService` reads/writes to `DataLocations` paths
-- `RepositorySettingsService` uses `DataLocations` for per-repo config storage
-- `ProgressService` wraps `GitService` methods with progress streaming
-- `LocalBinService` uses `CLI Resolver` + `DataLocations` for tool management
-- `IntegrationSessionService` uses `GitService` conflict helpers, `RepoEventBus`, and the shared repository coordinator
-- `AppUpdateService` wraps Wails' application updater and owns its cancellable background schedule
+Services use `CommandRunner` for CLI execution. The runner uses the CLI resolver and debug logger. Services use `DataLocations` for storage paths.
 
-## Adding a New Service
+Other dependencies include:
 
-See [Adding a New Service](../guides/Adding%20a%20New%20Service.md) for the step-by-step guide.
+- `ProgressService` uses `IntegrationSessionService` for Sync recovery.
+- `LocalBinService` validates installed tools and refreshes CLI resolution.
+- `IntegrationSessionService` uses `GitService` conflict helpers, `RepoEventBus`, and the shared repository coordinator.
+- `AppUpdateService` wraps the Wails application updater and manages a background schedule that supports cancellation.
+- `PreviewGenerationService` runs the Logix Designer SDK helper through `CommandRunner` and coordinates preview publication and recovery.
+
+## Adding a new service
+
+Follow [Adding a new service](../guides/Adding%20a%20New%20Service.md) to implement and register a service.

@@ -1,10 +1,12 @@
-# Testing Guide
+# Testing guide
 
-> Backend and frontend testing patterns.
+Use Go tests for backend behavior and Vitest for frontend behavior. This guide
+shows where tests live, how to run them, and how to isolate external tools and
+Wails bindings.
 
-## Backend Testing (Go)
+## Backend testing with Go
 
-### Running Tests
+### Running tests
 
 ```bash
 # All tests
@@ -20,10 +22,10 @@ go test ./services/ -run TestGitService -v
 go test ./services/... -short
 ```
 
-### Test Organization
+### Test organization
 
-Test files live alongside the code they test:
-```
+Keep test files beside the code they exercise:
+```text
 services/
 ├── git_service.go
 ├── git_service_test.go       # Tests for GitService
@@ -34,40 +36,30 @@ services/
 └── ...
 ```
 
-### Test Helpers
+### Test helpers
 
-```go
-// Create a temporary git repo for testing
-func createTestRepo(t *testing.T) string {
-    t.Helper()
-    dir := t.TempDir()
-    // Runs git init, creates initial commit
-    return dir
-}
+Reuse `createTestRepo(t)` and `cleanupTestRepo(t, path)` from
+[`git_service_test.go`](../../../services/git_service_test.go). The setup helper
+initializes an empty repository and configures a test identity. It does not
+create a commit. Add the files and initial history required by the test.
 
-// Cleanup (usually deferred)
-func cleanupTestRepo(t *testing.T, path string) {
-    t.Helper()
-    os.RemoveAll(path)
-}
-```
+Replace `MyMethod` in this template with the service method under test:
 
-Usage:
 ```go
 func TestMyMethod(t *testing.T) {
     repo := createTestRepo(t)
     defer cleanupTestRepo(t, repo)
-    
+
     service := NewGitService()
     result := service.MyMethod(repo)
-    
+
     if !result.Success {
         t.Errorf("expected success, got: %s", result.Error)
     }
 }
 ```
 
-### Test Categories
+### Test categories
 
 | Category | Pattern | Example |
 |----------|---------|---------|
@@ -76,52 +68,51 @@ func TestMyMethod(t *testing.T) {
 | CLI-dependent | Skip if CLI missing | `t.Skip("git not found")` |
 | Table-driven | Multiple inputs/outputs | Status parsing, branch listing |
 
-### Table-Driven Test Example
+### Table-driven test example
 
 ```go
-func TestParseStatus(t *testing.T) {
+func TestParseGitStatus(t *testing.T) {
     tests := []struct {
         name     string
         input    string
-        expected []FileStatus
+        expected string
     }{
-        {"empty", "", nil},
-        {"modified file", " M file.txt", []FileStatus{{Path: "file.txt", Status: "modified"}}},
-        {"added file", "?? new.txt", []FileStatus{{Path: "new.txt", Status: "untracked"}}},
+        {"modified file", " M", "modified"},
+        {"untracked file", "??", "untracked"},
+        {"staged addition", "A ", "added"},
     }
-    
+
     for _, tt := range tests {
         t.Run(tt.name, func(t *testing.T) {
-            result := parseStatus(tt.input)
-            // assertions...
+            if result := parseGitStatus(tt.input); result != tt.expected {
+                t.Errorf("parseGitStatus(%q) = %q, want %q", tt.input, result, tt.expected)
+            }
         })
     }
 }
 ```
 
-### Skip Pattern for Missing Tools
+### Skip pattern for missing tools
 
 ```go
 func TestGitHubAuth(t *testing.T) {
-    if _, err := exec.LookPath("gh"); err != nil {
-        t.Skip("gh CLI not installed, skipping")
+    service := NewGitHubService()
+    if !service.IsGHInstalled() {
+        t.Skip("gh CLI is not installed")
     }
     // test body...
 }
 ```
 
-### Current Test Coverage
+### Current test coverage
 
-39+ tests across services:
-- `GitService` — Status, commit, branch, merge, stash
-- `SettingsService` — Load/save settings, identity
-- `FileSystemService` — File reading, directory listing
-- `CommandRunner` — Execution, timeout, parsing
-- `LFSService` — Pattern tracking, presets
+Service tests cover repository operations, settings, filesystem access, command
+execution, LFS, and other backend behavior. Read the test files beside a service
+for its current cases. A test count does not describe which workflows are covered.
 
-## Frontend Testing (Vitest)
+## Frontend testing with Vitest
 
-### Running Tests
+### Running tests
 
 ```bash
 cd frontend && npm test
@@ -129,14 +120,15 @@ cd frontend && npm test
 
 ### Configuration
 
-Tests configured in `frontend/vitest.config.ts`:
+The configuration in `frontend/vitest.config.ts` uses:
+
 - Test framework: Vitest
 - Environment: jsdom
 - Setup file: `src/shared/test/setup.ts`
 
-### Test Files
+### Test files
 
-```
+```text
 frontend/src/
 ├── domain/
 │   ├── auth/context/AuthContext.test.tsx
@@ -148,10 +140,13 @@ frontend/src/
     └── components/shared/ViewerRenderer.test.tsx
 ```
 
-### Frontend Test Patterns
+### Frontend test patterns
+
+Replace `MyComponent` and its expected text with the component under test.
+Test interactions through the rendered controls:
 
 ```tsx
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, it, expect, vi } from 'vitest';
 
 describe('MyComponent', () => {
@@ -159,33 +154,34 @@ describe('MyComponent', () => {
         render(<MyComponent />);
         expect(screen.getByText('Expected Text')).toBeInTheDocument();
     });
-    
-    it('handles click', async () => {
+
+    it('handles click', () => {
         const onClick = vi.fn();
         render(<MyComponent onClick={onClick} />);
-        await userEvent.click(screen.getByRole('button'));
+        fireEvent.click(screen.getByRole('button'));
         expect(onClick).toHaveBeenCalled();
     });
 });
 ```
 
-### Mocking Wails Bindings
+### Mocking Wails bindings
 
 ```tsx
 vi.mock('../../bindings/iofabrik/services/gitservice', () => ({
-    GetStatus: vi.fn().mockResolvedValue([]),
+    Status: vi.fn().mockResolvedValue({ changedFiles: [], hasChanges: false }),
     CommitAll: vi.fn().mockResolvedValue({ success: true }),
 }));
 ```
 
-## Writing Good Tests
+## Writing useful tests
 
-1. **Test behavior, not implementation** — What does the user/caller see?
-2. **One assertion per concept** — Test names describe expected behavior
-3. **Use test helpers** — `createTestRepo()` for consistent setup
-4. **Test error cases** — What happens when things fail?
-5. **Skip gracefully** — Use `t.Skip()` when dependencies are missing
+Name each test after an observable result. Assert the result returned to a caller
+or shown to a user, and include relevant failure cases. Use shared helpers such
+as `createTestRepo()` for repository setup.
 
----
+Use `t.Skip()` when an optional CLI dependency is missing, with a message that
+names the missing tool. Review skipped tests before treating a workflow as
+validated. Frontend tests in jsdom do not validate the Wails desktop layout or
+platform clipboard behavior.
 
-**Related:** [Adding a New Service](Adding%20a%20New%20Service.md) | [Build and Release](Build%20and%20Release.md)
+Related: [Adding a New Service](Adding%20a%20New%20Service.md) | [Build and Release](Build%20and%20Release.md)

@@ -1,6 +1,7 @@
-# Adding a New View
+# Adding a new view
 
-> Step-by-step guide for adding a new sidebar view and main area page.
+A view needs an ID, a main page, and navigation. Add a sidebar component only if
+the view needs one. Register each part in the existing layout components.
 
 ## Prerequisites
 
@@ -9,7 +10,7 @@
 
 ## Steps
 
-### 1. Define View ID
+### 1. Define the view ID
 
 Add to `frontend/src/shared/constants/index.ts`:
 
@@ -20,7 +21,7 @@ export const VIEWS = {
 } as const;
 ```
 
-### 2. Create Sidebar View Component
+### 2. Create the sidebar view component
 
 Create `frontend/src/features/my-feature/components/MyFeatureView.tsx`:
 
@@ -43,7 +44,7 @@ function MyFeatureView() {
 export default memo(MyFeatureView);
 ```
 
-### 3. Create Main Area Page Component
+### 3. Create main area page component
 
 Create `frontend/src/features/my-feature/pages/MyFeaturePage.tsx`:
 
@@ -62,7 +63,7 @@ function MyFeaturePage() {
 export default memo(MyFeaturePage);
 ```
 
-### 4. Create Page Index
+### 4. Create page index
 
 Create `frontend/src/features/my-feature/pages/index.ts`:
 
@@ -70,7 +71,7 @@ Create `frontend/src/features/my-feature/pages/index.ts`:
 export { default as MyFeaturePage } from './MyFeaturePage';
 ```
 
-### 5. Register in View Registry
+### 5. Register in view registry
 
 Edit `frontend/src/widgets/layout/view-registry.ts`:
 
@@ -83,11 +84,12 @@ export const VIEW_REGISTRY: Partial<Record<ViewType, ComponentType>> = {
 };
 ```
 
-### 6. Register Sidebar View in Sidebar
+### 6. Register the sidebar view
 
-Edit `frontend/src/widgets/layout/Sidebar.tsx` to render `MyFeatureView` when `activeView === VIEWS.MY_VIEW`.
+Add `MyFeatureView` to `VIEW_CONFIG` in
+`frontend/src/widgets/layout/Sidebar.tsx` under `VIEWS.MY_VIEW`.
 
-### 7. Add ActivityBar Icon
+### 7. Add ActivityBar icon
 
 Edit `frontend/src/widgets/layout/ActivityBar.tsx`:
 
@@ -102,11 +104,11 @@ import { Wrench } from 'lucide-react';
 }
 ```
 
-### 8. (Optional) Add Feature Directory Structure
+### 8. Organize the feature files
 
-Following conventions:
+Use the feature directory convention and omit unused directories:
 
-```
+```text
 features/my-feature/
 ├── README.md
 ├── components/
@@ -129,9 +131,7 @@ features/my-feature/
 - [ ] Registered in view registry
 - [ ] Sidebar dispatches to new view
 - [ ] ActivityBar icon added
-- [ ] Feature uses `memo()` for performance
-- [ ] Follows existing styling patterns (Tailwind, theme classes)
+- [ ] Use `memo()` where stable props allow the component to skip renders
+- [ ] Uses existing Tailwind styles and theme classes
 
----
-
-**Related:** [Layout System](../frontend/Layout%20System.md) | [Frontend Architecture](../frontend/Frontend%20Architecture.md) | [UI Components](../frontend/UI%20Components.md)
+Related: [Layout System](../frontend/Layout%20System.md) | [Frontend Architecture](../frontend/Frontend%20Architecture.md) | [UI Components](../frontend/UI%20Components.md)
