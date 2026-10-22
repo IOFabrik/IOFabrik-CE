@@ -1,62 +1,52 @@
 # ProgressService
 
-> `services/progress_service.go` — ~411 lines. Git operations with real-time progress streaming.
-
-## Overview
-
-ProgressService wraps long-running git operations (push, pull, sync, clone) with real-time progress parsing. It reads git's stderr output line-by-line and emits `git-progress` events to the frontend for UI updates.
+`services/progress_service.go` runs push, pull, and sync with progress updates. `ProgressService` reads Git's stderr line by line, parses progress, and sends `git-progress` events to the frontend.
 
 ## Constructor
 
 ```go
-func NewProgressService() *ProgressService {
-    return &ProgressService{
-        runner: NewCommandRunner(),
-    }
-}
+progressService := services.NewProgressService(integrationSessionService)
+progressService.SetApp(app)
 ```
 
-Requires `SetApp()` for event emission.
+The constructor accepts an optional `IntegrationSessionService` for Sync recovery. Call `SetApp()` before the service emits events.
 
 ## Methods
 
-| Method | Wraps | Progress Source |
-|--------|-------|----------------|
-| `PushWithProgress(repoPath)` | `git push --progress` | stderr |
-| `PullWithProgress(repoPath)` | `git pull --no-rebase --progress` | stderr |
-| `SyncWithProgress(repoPath)` | Pull + Push with progress; adopts an owned default/unknown-identity pull conflict into an integration session | stderr plus structured `synced`, `needs-decisions`, or `failed` outcome |
-| `CloneWithProgress(url, destPath)` | `git clone --progress` | stderr |
-| `FetchWithProgress(repoPath)` | `git fetch --all --progress` | stderr |
+| Method | Behavior |
+|--------|----------|
+| `PushWithProgress(repoPath, operationID)` | Push with progress events |
+| `PullWithProgress(repoPath, operationID)` | Pull with a merge and progress events |
+| `SyncWithProgress(repoPath, operationID, prune, tags)` | Pull and push with captured routes and structured `synced`, `needs-decisions`, or `failed` outcomes |
 
-## Progress Event
+## Progress event
 
 ```go
-type GitProgress struct {
-    Operation  string  `json:"operation"`   // "push", "pull", "clone", "fetch"
-    Phase      string  `json:"phase"`       // "Counting objects", "Compressing", "Writing objects"
-    Percent    int     `json:"percent"`     // 0-100
-    Current    int     `json:"current"`     // Objects processed
-    Total      int     `json:"total"`       // Total objects
-    BytesTotal string  `json:"bytesTotal"`  // Transfer size
-    Done       bool    `json:"done"`        // Operation complete
-    Error      string  `json:"error"`       // Error message if failed
+type ProgressUpdate struct {
+	OperationID string `json:"operationId"`
+	Phase       string `json:"phase"`      // "starting", "enumerating", "counting", "compressing", "writing", "receiving", "resolving", "done", "error"
+	Percent     int    `json:"percent"`    // 0-100, -1 for indeterminate
+	Message     string `json:"message"`    // Human-readable status
+	IsComplete  bool   `json:"isComplete"` // True when operation finished
+	Success     bool   `json:"success"`    // True if completed successfully
+	Error       string `json:"error"`      // Error message if failed
 }
 ```
 
-Emitted as: `app.Event.Emit("git-progress", progressData)`
+Emit an update with `app.Event.Emit("git-progress", progressData)`.
 
-## Progress Parsing
+## Progress parsing
 
 Git writes progress to stderr in formats like:
-```
+```text
 Counting objects: 100% (42/42), done.
 Compressing objects: 100% (35/35), done.
 Writing objects: 100% (42/42), 12.34 MiB | 5.67 MiB/s, done.
 ```
 
-ProgressService parses these lines with regex to extract phase, percent, and byte counts.
+ProgressService uses regular expressions to extract the phase, percentage, and status message from these lines.
 
-## Frontend Integration
+## Frontend integration
 
 The frontend subscribes to progress events and displays a `ProgressModal`:
 
@@ -70,13 +60,8 @@ useEffect(() => {
 }, []);
 ```
 
-The `ProgressModal` component shows:
-- Operation name (e.g., "Syncing...")
-- Progress bar with percentage
-- Phase description
-- Transfer size info
-- Auto-dismisses on completion
+`ProgressModal` displays updates for the active operation ID. An update with `Percent` set to `-1` indicates indeterminate progress. `IsComplete` marks completion, and `Success` distinguishes completion from failure.
 
 ---
 
-**Related:** [GitService](GitService.md) (non-progress versions) | [Event System](../../architecture/Event%20System.md) | [Context Providers](../../frontend/Context%20Providers.md)
+Related: [GitService](GitService.md) | [Event System](../../architecture/Event%20System.md) | [Context Providers](../../frontend/Context%20Providers.md)

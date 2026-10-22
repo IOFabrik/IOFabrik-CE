@@ -1,19 +1,22 @@
-# Constants Reference
+# Constants reference
 
-> Frontend constants defined in `frontend/src/shared/constants/index.ts`.
+`frontend/src/shared/constants/index.ts` defines shared navigation IDs, icon
+sizes, file-status values and Explorer tab types. Import these definitions
+instead of repeating their values in components. The source file contains the
+complete declarations.
 
 ## VIEWS
 
-View IDs used by the [view registry](../frontend/Layout%20System.md) and [LayoutContext](../frontend/Context%20Providers.md#layoutcontext):
+The [view registry](../frontend/Layout%20System.md) and
+[LayoutContext](../frontend/Context%20Providers.md#layoutcontext) use these IDs:
 
 ```tsx
 export const VIEWS = {
     EXPLORER: 'explorer',
-    HISTORY: 'history',
-    MERGE_CHANGES: 'merge-changes',
+    GETTING_STARTED: 'getting-started',
+    REVIEWS: 'reviews',
     REPO_SETTINGS: 'repo-settings',
     SETTINGS: 'settings',
-    PROFILE: 'profile',
     DEBUG: 'debug',
 } as const;
 
@@ -22,88 +25,79 @@ export type ViewType = typeof VIEWS[keyof typeof VIEWS];
 
 ## ICON_SIZES
 
-Standard icon sizes for `lucide-react`:
+Use `ICON_SIZES` for `lucide-react` icons.
 
-```tsx
-export const ICON_SIZES = {
-    xs: 14,   // Status indicators, inline icons
-    sm: 16,   // Default for most UI elements
-    md: 20,   // Activity bar, prominent actions
-    lg: 28,   // Profile avatars, feature highlights
-} as const;
-```
+| Key | Pixels | Typical use |
+| --- | --- | --- |
+| `xs` | 14 | Status indicators and inline icons |
+| `sm` | 16 | Most UI controls |
+| `md` | 20 | Activity bar and prominent actions |
+| `lg` | 28 | Profile avatars and main visual elements |
 
 ## FILE_STATUS
 
-Git file status types and associated colors:
+`FILE_STATUS` defines the Git file-status values. `FILE_STATUS_COLORS` maps those
+values to Tailwind text classes.
 
-```tsx
-export const FILE_STATUS = {
-    ADDED: 'added',         // text-green-400
-    MODIFIED: 'modified',   // text-yellow-400
-    DELETED: 'deleted',     // text-red-400
-    RENAMED: 'renamed',     // text-blue-400
-    UNTRACKED: 'untracked', // text-gray-400
-} as const;
-```
+| Constant | Value | Color class |
+| --- | --- | --- |
+| `ADDED` | `added` | `text-green-400` |
+| `MODIFIED` | `modified` | `text-yellow-400` |
+| `DELETED` | `deleted` | `text-red-400` |
+| `RENAMED` | `renamed` | `text-blue-400` |
+| `UNTRACKED` | `untracked` | `text-gray-400` |
 
-## SETTINGS_CATEGORIES
+`FileStatusType` is the union of these values. `EXTENSION_COLORS` supplies
+file-icon colors by extension.
 
-App settings navigation:
+## Settings and welcome navigation
 
-```tsx
-export const SETTINGS_CATEGORIES = [
-    { id: 'general', name: 'General', description: 'App preferences' },
-    { id: 'git-config', name: 'Git Configuration', description: 'Name and email for commits' },
-];
-```
+`SETTINGS_CATEGORIES` contains `general`, `git-config` and `integrations`.
+`REPO_SETTINGS_CATEGORIES` defines the repository settings sections.
 
-## WELCOME_CATEGORIES
+`WELCOME_CATEGORIES` defines the navigation shown when no repository is open:
 
-Welcome page navigation:
+| ID | Label |
+| --- | --- |
+| `recent-projects` | Recent Projects |
+| `new-project` | New Project |
+| `clone-project` | Clone Project |
+| `open-folder` | Open Folder |
 
-```tsx
-export const WELCOME_CATEGORIES = [
-    { id: 'recent-projects', name: 'Recent Projects' },
-    { id: 'new-project', name: 'New Project' },
-    { id: 'clone-project', name: 'Clone Project' },
-    { id: 'open-folder', name: 'Open Folder' },
-];
-```
+Each entry implements `SettingsCategory` with `id`, `name` and `description`
+fields. `WelcomeCategoryId` derives its type from `WELCOME_CATEGORIES`.
 
 ## ExplorerTab
 
-Tab type for the Explorer's file viewer tabs:
+`ExplorerTab` describes a file browser, file, diff or commit tab. Its required
+fields are `id`, `title` and `type`. Optional fields include `filePath`,
+`isPinned`, `viewerId`, `diffContext` and `commitContext`.
 
 ```tsx
-export interface ExplorerTab {
-    id: string
-    name: string
-    filePath?: string
-    diffContext?: DiffContext
-    isPinned?: boolean
-}
-
 export const FILE_BROWSER_TAB: ExplorerTab = {
     id: 'file-browser',
-    name: 'Files',
+    title: 'File Browser',
+    type: 'file-browser',
     isPinned: true,
 };
 ```
 
-## DiffContext
+`diffContext.type` is `working` or `commit`. Working-file context can include
+`relativePath`, `absolutePath` and `status`. Commit context can include
+`commitHash`, `parentHash` and `oldPath`. The context is nested in `ExplorerTab`;
+the constants file does not export a separate `DiffContext` interface.
 
-Context for diff viewers:
+`TIMELINE_HEIGHT` sets the default Explorer Timeline height to 160 pixels and
+its limits to 80 and 320 pixels.
 
-```tsx
-export interface DiffContext {
-    filePath: string
-    oldRef: string      // e.g., "HEAD~1", commit hash
-    newRef: string      // e.g., "HEAD", "working"
-    diffType: string    // "commit", "staged", "unstaged", "branch"
-}
-```
+## Project setup state
 
----
+`PROJECT_STATES` defines the states derived from repository detection, file
+status and remotes. `PROJECT_STATE_CONFIGS` maps each state to its title,
+subtitle and optional action label. `ProjectState` and `ProjectStateConfig`
+provide the corresponding types.
 
-**Related:** [Frontend Architecture](../frontend/Frontend%20Architecture.md) | [Layout System](../frontend/Layout%20System.md) | [UI Components](../frontend/UI%20Components.md)
+See [Frontend architecture](../frontend/Frontend%20Architecture.md),
+[Layout system](../frontend/Layout%20System.md) and
+[UI components](../frontend/UI%20Components.md) for how components use these
+constants.

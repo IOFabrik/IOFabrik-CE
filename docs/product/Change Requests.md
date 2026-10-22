@@ -1,61 +1,48 @@
 # Change Requests
 
-> A Change Request is how you ask your team to review the work on your task before it becomes part of the main project.
+> Ask your team to review saved work before it becomes part of another branch.
 
-IOFabrik calls GitHub pull requests **Change Requests**. You do not need to know any Git or GitHub terminology to use them. This guide is written for the people doing the work — machine builders, controls engineers, and integrators — not for developers.
+A Change Request lets a teammate inspect your work and approve it before merging it into the destination you choose. IOFabrik uses GitHub pull requests for this review.
 
-## What a Change Request does
+## Connect your project
 
-When you finish a task on your own line of work, a Change Request lets a teammate look at exactly what changed and approve it before it is merged into the main project. Nothing is changed in the main project until the review is complete.
+Your project must have a direct connection to its own GitHub project. Sign in with **Connect to GitHub**. Projects without a GitHub connection and projects copied from someone else's GitHub project cannot use Change Requests in this release.
 
-## Before you can create one
+If a requirement is missing, **Create Change Request** is disabled. Hover over the button to see what to fix.
 
-Change Requests only work when your project is **connected to GitHub**.
+## Prepare your work
 
-- Your project must be connected directly to its own GitHub project (the primary connection).
-- You must be signed in with **Connect to GitHub**.
-- Projects that are not on GitHub, or that were copied from someone else's GitHub project (a fork), cannot use Change Requests in this release.
+Before creating a request:
 
-If any of these is missing, the **Create Change Request** button is shown but disabled, and hovering over it explains what to fix.
+- Save all changes.
+- Sync the current branch to GitHub so nothing is waiting to be shared.
+- Choose a destination branch that differs from the current branch. You can submit work from any branch, including the project default.
 
-## When you can create one
+If work still needs to be synced, IOFabrik offers **Sync** as the next step. Creating a Change Request does not share pending work automatically.
 
-IOFabrik only offers **Create Change Request** when the work is genuinely ready:
+## Create the request
 
-- You are on a branch, including the project default, and choose a different destination branch.
-- Everything is saved — there are no unsaved changes.
-- Your task is fully synced to GitHub — nothing is waiting to be shared.
+Open **Create Change Request** from the next-step panel in Explorer or from the **Reviews** view.
 
-If your work is not synced yet, IOFabrik shows **Sync** as the next step instead. It never shares your work silently when you create a Change Request.
+| Field | What to enter |
+|---|---|
+| Title | A short description, such as "Update mixer sequence". This field is required. |
+| Description | Optional notes about what changed and why. |
+| From branch | The current branch. You cannot change it in this form. |
+| Into branch | The destination for the reviewed work. |
 
-## How to create one
+IOFabrik suggests the project default as the destination when it is available on GitHub and differs from the current branch. Otherwise, the destination starts blank and you must choose one. An unknown default or a default that exists only on this computer does not prevent you from creating a request.
 
-You can start a Change Request from two places:
+Your choice applies to this request. It stays fixed if the project default changes. If the destination disappears, choose **Refresh branches** and select an available destination. IOFabrik does not publish a missing destination automatically.
 
-1. The **next-step panel** on the left of the Explorer, when your task is ready.
-2. The **Reviews** view.
+Choose **Create Request** to submit or **Cancel** to close the form.
 
-Either way, a short form opens with four fields:
+## Review the result
 
-| Field | What it means |
-|-------|---------------|
-| **Title** | A short name for the change, for example "Update mixer sequence". Required. |
-| **Description** | Optional notes explaining what you changed and why. |
-| **From branch** | The task you are submitting. This is fixed to your current task and cannot be changed. |
-| **Into branch** | Where the change should go. The known project default is suggested only when available on GitHub and different from the source. Otherwise, choose a destination explicitly. |
+After submission, IOFabrik opens **Reviews** with the new request selected. If an open request already exists for the current branch, IOFabrik opens that request instead of creating a duplicate.
 
-Choose **Create Request** to submit, or **Cancel** to close without submitting. An unknown default or a local-only fallback does not prevent creation; the destination starts blank. Your choice applies only to this request and stays fixed if the project default changes. If the destination disappears, use **Refresh branches** and explicitly choose a valid destination. The app never publishes a missing destination automatically.
+Use the file viewers to inspect changes, including supported ladder logic, images, PDFs, and 3D models.
 
-## After you submit
+GitHub controls approvals, required reviewers, permissions, and branch protection rules. IOFabrik displays review status and follows those rules.
 
-- IOFabrik confirms the request was created and takes you to the **Reviews** view with your new request selected.
-- If an open Change Request already exists for your task, IOFabrik opens that existing request instead of creating a duplicate.
-- You can inspect every changed file — including ladder logic, images, PDFs, and 3D models — using the same viewers you already use.
-
-## What IOFabrik does not decide
-
-Approvals, required reviewers, and protected-branch rules are controlled by **GitHub**, not by IOFabrik. IOFabrik shows you the current review status, but it cannot override your team's GitHub permissions or protection settings.
-
----
-
-**Related:** [User-Facing Terminology](User-Facing%20Terminology.md) · [Product Overview](Product%20Overview.md)
+Related: [User-facing terminology](User-Facing%20Terminology.md) | [Product overview](Product%20Overview.md)

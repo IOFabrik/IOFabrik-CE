@@ -1,106 +1,91 @@
-# Documentation Standards
+# Documentation standards
 
-> How we write and maintain IOFabrik documentation.
+> Write pages that help readers use the app, change the code, or look up a contract.
 
-## Structure
+## Choose the right location
 
-Public documentation lives in `docs/` with this structure:
+Public documentation lives in `docs/`. Start with [HOME](../HOME.md) to find related pages before adding one.
 
+| Directory | Content |
+|---|---|
+| `product/` | Product behavior and instructions for app users |
+| `onboarding/` | Installation and developer setup |
+| `processes/` | Development and documentation workflows |
+| `technical/architecture/` | System design and shared patterns |
+| `technical/backend/` | Backend architecture and service documentation |
+| `technical/frontend/` | Frontend architecture, components, viewers, and features |
+| `technical/infrastructure/` | Command execution, storage, logging, and integration contracts |
+| `technical/guides/` | Development tasks and worked examples |
+| `technical/reference/` | Events, constants, environment variables, and stored data |
+| `technical/testing/` | Manual test procedures and acceptance criteria |
+
+Keep working plans, internal reviews, incident reports, release operations, and machine-specific setup outside this public repository. Preserve superseded internal material privately.
+
+## Write for the reader's task
+
+Product pages should explain what users can do, what they need first, and how to recover from a failure. Use the app's labels from [user-facing terminology](../product/User-Facing%20Terminology.md). Explain technical terms only when readers need them to make a decision.
+
+Technical pages should name the relevant files and contracts. Explain why a constraint exists and show the commands or code needed to follow it. Check claims against the implementation, dependency pins, and build tasks. Distinguish implemented behavior, planned work, and recorded test results.
+
+## Organize each page
+
+Start with a sentence case title and a short description of the page's purpose. A blockquote summary is useful for a guide or reference page; an index can open with a paragraph.
+
+Put prerequisites before steps and recovery advice beside the step that can fail. Use headings to help readers find a task or topic. Use a table for comparisons, parameters, or reference values, and a list for steps or parallel items.
+
+Link to related pages where they help the reader continue. Add a short related-links line at the end when the body does not already provide those links. Avoid repeating the same explanation across pages.
+
+## Use plain language
+
+- Name the actor and the action. Write "The helper validates the result" rather than "Validation is performed."
+- Keep one main idea per sentence. Split sentences that require readers to backtrack.
+- Use concrete behavior, commands, and limits. Remove claims such as "seamless" or "powerful" that do not explain anything.
+- Prefer familiar words such as "use" and "check." Cut filler and unnecessary adverbs.
+- Use the same term for the same concept across linked pages.
+- Use sentence case headings, straight quotes, and periods or commas to separate thoughts.
+- Reserve bold text for labels that readers must find in the app. Remove decorative emojis and repeated bold lead-ins.
+- Preserve exact identifiers, protocol fields, UI labels, paths, and code syntax when editing prose.
+
+## Link to existing files and sections
+
+Use relative Markdown links so pages work on GitHub and in local editors. Encode spaces in link targets as `%20`.
+
+```markdown
+[Development setup](../onboarding/Development%20Setup.md)
 ```
-docs/
-  HOME.md                          → Main index (start here)
-  product/                         → Non-technical product docs
-  technical/
-    architecture/                  → System design & patterns
-    backend/                       → Go backend docs
-      services/                    → Individual service docs
-    frontend/                      → React frontend docs
-      features/                    → Feature-specific docs
-    infrastructure/                → CLI runner, data paths, logging
-    guides/                        → How-to guides
-    reference/                     → Constants, events, env vars
-  onboarding/                      → New engineer docs
-  processes/                       → Public contribution workflow
-```
 
-## Writing Guidelines
+Check that each target exists. When a heading changes, update links to its section anchor. Prefer a page link if the section has no stable anchor. Keep existing file paths when a writing change does not require moving a page.
 
-### Audience
+Existing filenames use title case with spaces, such as `Adding a New Service.md`. Follow that convention for new pages and use sentence case for their displayed headings.
 
-- **Product docs** (`product/`): Written for anyone. No code, no Git jargon.
-- **Technical docs** (`technical/`, `onboarding/`, `processes/`): Written for engineers. Code is expected, but explain *why*, not just *what*.
+## Keep examples usable
 
-### Format
-
-Every documentation page should include:
-
-1. **Title** — `# Page Name` (matches the filename)
-2. **Summary** — One-line blockquote below the title: `> What this page covers`
-3. **Body** — Content organized with `##` and `###` headings
-4. **Related links** — At the bottom: `**Related:** [Page title](relative-path.md)`
-
-### Cross-Linking
-
-Use relative Markdown links so documentation works on GitHub and in local editors.
-Encode spaces in link targets as `%20`. Link only to public files that exist and
-prefer a page link when a stable section anchor is unavailable.
-
-### Code Blocks
-
-Always specify the language:
+Specify a language on every fenced code block. Use `text` for directory trees and plain output.
 
 ````markdown
-```go
-func (g *GitService) CommitAll(repoPath, message string) OperationResult {
-```
-
-```tsx
-const { status } = useRepo();
-```
-
 ```bash
 task dev
 ```
 ````
 
-### Tables
+Use current import paths, methods, and task names. Do not include credentials, customer project files, or personal workspace paths. Examples must follow the same error handling and command execution rules as application code.
 
-Use tables for reference data, parameter lists, and comparisons:
+## Update related documentation
 
-```markdown
-| Parameter | Type | Description |
-|---|---|---|
-| `repoPath` | `string` | Absolute path to the repository |
-| `message` | `string` | Commit message |
-```
-
-## When to Update Docs
-
-| Change | Documentation Action |
+| Change | Pages to check |
 |---|---|
-| New Go service | Add to [Services Index](../technical/backend/Services%20Index.md), create service page in `backend/services/` |
-| New service method | Update the relevant service doc |
-| New frontend view | Update [Layout System](../technical/frontend/Layout%20System.md), create feature doc if substantial |
-| New viewer | Update [Viewer System](../technical/frontend/Viewer%20System.md), follow [Adding a New Viewer](../technical/guides/Adding%20a%20New%20Viewer.md) |
-| New event | Update [Event Reference](../technical/reference/Event%20Reference.md) and [Event System](../technical/architecture/Event%20System.md) |
-| New constant | Update [Constants Reference](../technical/reference/Constants%20Reference.md) |
-| Changed env var | Update [Environment Variables](../technical/reference/Environment%20Variables.md) |
-| New build step | Update [Build and Release](../technical/guides/Build%20and%20Release.md) and [Development Setup](../onboarding/Development%20Setup.md) |
-| Architecture decision | Update relevant architecture doc |
+| New Go service or method | [Services index](../technical/backend/Services%20Index.md) and the relevant page in `technical/backend/services/` |
+| New frontend view | [Layout system](../technical/frontend/Layout%20System.md) and feature documentation |
+| New viewer | [Viewer system](../technical/frontend/Viewer%20System.md) and [adding a new viewer](../technical/guides/Adding%20a%20New%20Viewer.md) |
+| New event | [Event reference](../technical/reference/Event%20Reference.md) and [event system](../technical/architecture/Event%20System.md) |
+| New constant | [Constants reference](../technical/reference/Constants%20Reference.md) |
+| Changed environment variable | [Environment variables](../technical/reference/Environment%20Variables.md) |
+| Changed build step | [Build and release](../technical/guides/Build%20and%20Release.md) and [development setup](../onboarding/Development%20Setup.md) |
+| Architecture decision | The affected architecture pages and their examples |
+| New or moved documentation page | [HOME](../HOME.md) and pages that link to it |
 
-## File Naming
+## Review before publishing
 
-- Use **Title Case with spaces**: `Adding a New Service.md`, not `adding-a-new-service.md`
-- Encode spaces in Markdown link targets
-- Keep names concise but descriptive
+Read each affected page in full. Check relative links and section anchors, run `git diff --check`, and run `python3 scripts/check-publication.py` from the repository root. Run any additional checks required by changed code, commands, or build instructions.
 
-## Maintenance
-
-- Review docs quarterly for accuracy
-- After major refactors, audit affected pages
-- Keep working plans, internal reviews, incident reports, and release operations in private storage outside this repository.
-- Preserve superseded internal material privately; maintain current public guides here.
-
----
-
-**Related:** [HOME](../HOME.md) | [Onboarding Guide](../onboarding/Onboarding%20Guide.md) | [Development Workflow](Development%20Workflow.md)
+Review documentation quarterly and after major refactors. Keep current public guides here rather than retaining conflicting instructions.

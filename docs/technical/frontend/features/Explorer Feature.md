@@ -1,42 +1,43 @@
-# Explorer Feature
+# Explorer feature
 
-> `features/explorer/` — The primary working screen for daily git operations.
-
-## Overview
-
-The Explorer is the main feature users interact with. It shows the file browser, changed files, and drives the commit/push/sync workflow. The Explorer's main area changes based on the current git state.
+`features/explorer/` contains file browsing, open viewer tabs, and the sidebar
+controls for Save, Share, and Sync.
 
 ## Components
 
 ### Sidebar
-- **ExplorerView** — Sidebar entry point, shows status panel
-- **ExplorerStatusPanel** — Changed files list, staging controls, quick actions
-- **SidebarCommitPanel** — Commit message input, "Save Changes" button
 
-### Main Area Pages (Sub-Screens)
+`ExplorerView` selects a primary panel from repository state.
+`SidebarCommitPanel` shows changed files, a message field, and Save controls.
+`ExplorerStatusPanel` handles setup, publication, Sync, and ready states.
+The conflict queue and Timeline appear below the primary panel.
 
-The Explorer page shows different screens based on the repo state:
+| Condition | Primary panel |
+|-----------|---------------|
+| The folder is not a Git repository | Setup actions |
+| Files have uncommitted changes | Save controls |
+| Saved changes need publication | Share or Sync controls |
+| An attached branch is clean and shared | Ready panel |
 
-| Screen | Condition | Purpose |
-|--------|-----------|---------|
-| `AllSyncedScreen` | No pending changes, pushed up to date | "Everything is saved and shared" |
-| `CommitScreen` | Has uncommitted changes | "Save Changes" flow — commit message + save |
-| `ReadyToPushScreen` | Commits exist that aren't pushed | "Share" flow — push to remote |
-| `MergeRequestScreen` | Active merge in progress | Merge conflict resolution |
+An active integration review uses the ready panel with review status and actions.
+Change Request availability depends on GitHub connection, authentication, and
+publication state. The dialog gets one target suggestion from the shared project
+default. If no valid suggestion exists, it requires an explicit remote target.
+A default refresh preserves the user's selection.
 
-State-based routing in `ExplorerPage.tsx`:
-```tsx
-if (mergeState) return <MergeRequestScreen />;
-if (hasUnpushedCommits) return <ReadyToPushScreen />;
-if (hasChanges) return <CommitScreen />;
-return <AllSyncedScreen />;
-```
+### Main area tabs
 
-### File Browser
-- **SimpleFileBrowser** — Grid and virtualized list layouts of repo files
-  - Double-click opens a file in its default application or navigates into a folder
-  - Right-click context menu (open, preview, generate preview, copy path, reveal in Finder/Explorer)
-  - File status indicators (green=added, yellow=modified, red=deleted)
+`ExplorerPage` renders the file browser and open file, diff, or commit tabs.
+Inactive tabs stay mounted to preserve their viewer state. With no open folder,
+it renders the selected welcome page.
+
+### File browser
+
+`SimpleFileBrowser` has grid and virtualized list layouts. Double-clicking a file
+opens its default application; double-clicking a folder enters it. The context
+menu offers Open, Preview, Generate preview, Copy path, and Reveal in
+Finder/Explorer. Status indicators use green for added files, yellow for modified
+files, and red for deleted files.
 
 **Show hidden files** controls both grid and list layouts through
 `FileSystemService.ListDirectoryWithOptions`. The backend hides dot-prefixed
@@ -52,18 +53,19 @@ Browser visibility does not filter Git status, Save, history, or conflicts.
 
 Selecting an eligible file invokes the explicit Windows SDK generation flow and reports its progress in a nonmodal notification. Successful generation replaces the entire sibling `<stem>.preview` folder, including manual additions and edits. It stages nothing, creates no snapshot, and does not open a viewer. Save and other Git operations treat preview files independently. See [Optional ACD previews](../../infrastructure/ACD%20Pairing.md) for ownership, coordination, and validation limits.
 
-### Modals
-- **LFSAutoTrackModal** — Intercepts commit flow when large files detected (see below)
-- **MainBranchSaveChoiceModal** — Save choices on the effective default or when the default is unknown
-- **ProjectSetupBanner** — Banner for repos needing initial setup
+### Save and setup components
 
-## Default branch and Save
+`LFSAutoTrackModal` asks which non-text file patterns to track before saving.
+`MainBranchSaveChoiceModal` offers Save choices on the effective default or when
+the default is unknown. `ProjectSetupBanner` offers initial setup actions.
+
+## Default branch and save
 
 Save prompts and Explorer actions compare the active branch's
 exact name with the shared project default from `RepoContext`. A selected
 `release/2026` receives the default-branch Save choices; an unrelated `main` or
 `master` follows the work-branch path. A remembered Save choice belongs to one
-project and its effective default, and is cleared when that default changes.
+project and its effective default, and clears when that default changes.
 
 When identity is unknown, each Save offers **Save here** or **Save on a new work
 branch**. These choices are never remembered and cannot reuse a known-default
@@ -74,15 +76,16 @@ invalidate a pending Save preparation.
 
 Save and LFS preparation never open the Settings fallback dialog. Project
 creation and direct backend commits also work without default identity. Local
-classification is used only for the choices; it makes no network request.
-Explorer keeps the real current branch and does not offer default-dependent
-work-branch actions while classification is unknown.
+classification determines the choices and makes no network request.
+Explorer keeps the real current branch and hides actions that depend on a
+known default while classification is unknown. A clean, shared attached branch
+uses the ready panel even when default identity is unknown.
 
 Both app-created and imported unborn repositories can make their first Save.
 The normal first Save on a known initialized default stays on that branch.
 Unknown-default users can choose a new work branch even before the first
-snapshot: branch creation preserves the index and working tree without trying
-to stash (Git cannot stash before a first commit). No Save choice writes a
+snapshot. Branch creation preserves the index and working tree without trying
+to stash, which Git cannot do before a first commit. No Save choice writes a
 fallback preference.
 
 Backend Save checks require an attached branch before staging or committing,
@@ -90,32 +93,35 @@ but do not require a default. Detached HEAD recovery still requires switching
 to or creating a branch. The UI never substitutes a conventional branch name
 for missing current-branch identity.
 
-## LFS Auto-Track Flow
+## LFS auto-track flow
 
-The `useLfsAutoTrackBeforeSave` hook intercepts the commit flow:
+The `useLfsAutoTrackBeforeSave` hook reads existing patterns through
+`GetTrackedPatterns`. `getLFSAutoTrackCandidates` selects added or untracked
+files whose extensions are not text-viewer formats and do not already have a
+simple matching tracking pattern. This check does not use file sizes.
 
+```text
+The user chooses Save Changes
+  → Read existing LFS patterns
+  → Find candidate non-text extensions among changed files
+  → If candidates exist, show LFSAutoTrackModal
+      → The user selects files whose patterns should be tracked
+      → Apply each unique pattern with TrackPattern
+      → Include .gitattributes in the pending Save selection
+  → Continue the prepared Save
 ```
-User clicks "Save Changes"
-  → Hook calls LFSService.DetectLargeFiles()
-  → If large untracked files found:
-    → Show LFSAutoTrackModal
-    → User selects which patterns to track
-    → Apply tracking patterns
-    → Proceed with commit
-  → If no large files: proceed immediately
-```
 
-## Explorer Tab System
+Canceling the dialog cancels the pending Save. A tracking failure leaves the
+dialog open for recovery. The separate backend `GetUntrackedLargeFiles` method
+supports size-based scans, but this hook does not call it.
+
+## Explorer tab system
 
 Files opened from the file browser appear as tabs in the main area:
 
-- **Files tab** (pinned, always visible) — Shows SimpleFileBrowser
-- **File viewer tabs** — One per opened file, uses [Viewer System](../Viewer%20System.md) to render
-- Tabs dedup by file path (opening same file focuses existing tab)
-- Close button on each tab
+The pinned file browser tab shows `SimpleFileBrowser`. File tabs use the
+[viewer system](../Viewer%20System.md); diff and commit tabs display comparisons
+and snapshot details. Opening an existing file focuses its tab. Other tabs have
+close buttons.
 
----
-
-**Related:** [Layout System](../Layout%20System.md) | [RepoContext](../Context%20Providers.md#repocontext) | [Viewer System](../Viewer%20System.md) | [GitService](../../backend/services/GitService.md)
-
-A clean, shared attached branch uses the `ready` panel regardless of whether it is the project default or whether default identity is known. Change Request availability depends on GitHub connection/authentication and publication state, not branch classification. The request dialog obtains one target suggestion from shared identity, requires a valid explicit remote target otherwise, and preserves the user's selection through default refreshes.
+Related: [Layout System](../Layout%20System.md) | [RepoContext](../Context%20Providers.md#repocontext) | [Viewer System](../Viewer%20System.md) | [GitService](../../backend/services/GitService.md)

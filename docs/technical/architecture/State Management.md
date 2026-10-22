@@ -1,151 +1,104 @@
-# State Management
+# State management
 
-> How application state flows through contexts, events, and the Wails bridge.
+React contexts hold repository, layout, authentication, and conflict recovery state. The frontend calls Go services through generated Wails bindings and subscribes to events for changes that happen outside those calls.
 
-## Three-Layer Sync Strategy
+## Three-layer sync strategy
 
-IOFabrik uses three mechanisms to keep the frontend in sync with the git repository:
+Repository refreshes use these mechanisms:
 
-```
-Priority 1: Event-Driven (Primary)
-  FileWatcherService detects changes → emits "file-changes"
-  → RepoContext refreshes git status immediately
+1. FileWatcherService coalesces filesystem changes with a 300 ms debounce, then emits one `files-changed` event per changed path. RepoContext applies another 300 ms debounce before refreshing status.
+2. Actions refresh the relevant state after Git operations. For example, saving changes refreshes repository status and commit history.
+3. `useStatusPolling` refreshes status every 30 seconds while a repository is open and a commit is not in progress.
 
-Priority 2: Post-Operation Refresh
-  After every git operation (commit, push, merge, etc.)
-  → RepoContext manually calls refreshAll()
+## Context architecture
 
-Priority 3: Polling (Fallback)
-  Every 30 seconds, RepoContext polls git status
-  → Catches anything events might miss
-```
+`frontend/src/app/App.tsx` composes the providers in this order:
 
-## Context Architecture
-
-```
-App.tsx
-└── AuthProvider (AuthContext)        ← Supabase session
-    └── AuthGate                      ← Session hydration
-        └── RepoProvider (RepoContext)  ← Git state machine
-            └── LayoutProvider (LayoutContext) ← UI state
-                └── AppLayout         ← VS Code-like shell
+```text
+App
+└── AuthProvider
+    └── AuthGate
+        └── RepoProvider
+            └── LayoutProvider
+                └── IntegrationSessionProvider
+                    └── ConflictQueueProvider
+                        └── AppLayout
 ```
 
-### RepoContext — Git State Machine
+`AuthGate` waits for session hydration before mounting the remaining providers. LayoutProvider sits above the conflict providers because the conflict queue reads Developer Mode from layout state.
 
-> `frontend/src/domain/repo/context/RepoContext.tsx` — ~3,052 lines
+### RepoContext, Git state machine
 
-The largest context. Manages the complete git state:
+`frontend/src/domain/repo/context/RepoContext.tsx` holds repository state and coordinates backend calls. Its state includes:
 
-**State includes:**
-- `repoPath` — Current repo path
-- `repoStatus` — Working tree status (files, staged, unstaged)
-- `currentBranch` — Active branch name
-- `branches` — All local and remote branches
-- `commits` — Commit history
-- `stashes` — Stash list
-- `mergeState` — Active merge/conflict state
-- `stuckState` — Detected stuck states (merge, cherry-pick, revert, etc.)
-- `lfsStatus` — LFS file tracking info
-- `githubStatus` — GitHub auth and repo info
-- `isLoading` — Various loading states
-- `error` — Current error state
+| State | Purpose |
+|-------|---------|
+| `repoPath`, `repoInfo` | The open folder and repository metadata |
+| `repoStatus` | The current branch, changed files, and upstream status |
+| `graphCommits`, `branches` | Commit history and local and remote branches |
+| `conflictedFiles`, `mergeState`, `fileResolutions` | Live merge review and conflict decisions |
+| `ghAuthStatus`, `changeRequests` | GitHub authentication and Change Requests |
+| `isLoading`, `isSyncing`, `isCommitting` | Work in progress |
+| `operationInProgress`, `operationLabel` | The mutation lock and the operation shown in the UI |
 
-**Key actions:**
-- `refreshAll()` — Full state refresh (calls multiple backend methods)
-- `refreshStatus()` — Quick status-only refresh
-- `commitAll(message)` — Save changes
-- `sync()` — Pull + push with progress
-- `push()` — Push with progress
-- `createBranch(name)` — Create and switch to new branch
-- `switchBranch(name)` — Switch branches
-- `startMerge(source, options)` — Begin merge
-- `resolveConflict(file, strategy)` — Resolve merge conflict
+The context uses `useState` for state and memoizes its exposed value with `useMemo`. Actions call backend bindings, update state, and report results through the app's notification helpers.
 
-**Dispatch pattern:**
-```tsx
-const [state, dispatch] = useReducer(repoReducer, initialState);
-// dispatch({ type: 'REPO_LOADED', payload: {...} })
-// dispatch({ type: 'STATUS_UPDATED', payload: {...} })
+| Action | Purpose |
+|--------|---------|
+| `refreshAll()` | Refresh repository status, history, and project-default identity |
+| `refreshStatus()` | Refresh repository status |
+| `commitChanges(message)` | Save changes |
+| `syncRepo()` | Pull and push with progress and recovery handling |
+| `createBranch(name)`, `switchBranch(name)` | Create or switch the working branch |
+| `startMerge(...)` | Begin an explicit merge review |
+| `resolveConflict(file, strategy)` | Resolve a file conflict |
+
+### LayoutContext, UI state
+
+`frontend/src/context/LayoutContext.tsx` controls the active view, sidebar layout, file viewer tabs, theme, and selected Settings and Welcome categories. The sidebar collapses for narrow windows while respecting a manual toggle.
+
+### AuthContext, Supabase session
+
+`frontend/src/domain/auth/context/AuthContext.tsx` restores the Supabase session from the OS keychain and exposes `loginWithPassword`, `logout`, and `refreshSession`.
+
+At startup, the context calls `AuthService.LoadSession()` and validates the stored session. It persists a valid refreshed session through `SaveSession()`. It clears a rejected session through `ClearSession()`. A keychain or storage failure preserves the stored credential for retry and lets the app continue in guest mode.
+
+### Recovery and conflict contexts
+
+`IntegrationSessionContext` holds interrupted Sync and merge recovery sessions. `ConflictQueueContext` supplies the active conflict queue. Their backend services publish complete snapshots so the frontend can replace its current snapshot without combining partial updates.
+
+See [IntegrationSessionService](../backend/services/IntegrationSessionService.md) and [ConflictQueueService](../backend/services/ConflictQueueService.md) for session and queue guarantees.
+
+## Data flow
+
+### Write path
+
+```text
+User selects Save Changes
+  → RepoContext.commitChanges(message)
+  → Generated Wails binding calls GitService.CommitAll()
+  → CommandRunner runs the Git commands
+  → Backend returns OperationResult
+  → Frontend reports the result and refreshes repository state
 ```
 
-### LayoutContext — UI State
+### Read path
 
-> `frontend/src/context/LayoutContext.tsx` — ~365 lines
-
-Controls all non-git UI state:
-
-- `activeView` — Which sidebar view is shown (explorer, history, merge, settings, etc.)
-- `sidebarCollapsed` / `sidebarWidth` — Sidebar layout
-- `explorerTabs` — Open file viewer tabs
-- `activeExplorerTab` — Currently focused tab
-- `theme` — light / dark / system
-- `selectedSettingsCategory` — Active settings panel
-- `selectedWelcomeCategory` — Active welcome sub-page
-
-**Responsive auto-collapse:**
-```tsx
-// Auto-collapse sidebar on narrow windows
-useWindowSize() → if width < threshold → setSidebarCollapsed(true)
-// But respects manual toggle (user intent tracking)
+```text
+External editor saves a file
+  → fsnotify detects the change
+  → FileWatcherService groups events for 300 ms
+  → It publishes a repository mutation and emits "files-changed" per path
+  → RepoContext debounces the events and calls refreshStatus()
+  → The Status binding returns current repository state
+  → React renders the updated file list
 ```
 
-### AuthContext — Supabase Session
+## Performance considerations
 
-> `frontend/src/domain/auth/context/AuthContext.tsx` — ~188 lines
+- Components use `React.memo()`, handlers use `useCallback`, and derived state uses `useMemo` to avoid repeated work.
+- File lists use `@tanstack/react-virtual` to render the visible rows.
+- React 18 batches state changes.
+- Debounced filesystem events reduce repeated repository refreshes.
 
-Manages Supabase authentication:
-
-- `isAuthenticated` — Whether user is logged in
-- `isLoading` — Session hydration in progress
-- `userEmail` / `userName` — Current user info
-- `loginWithPassword(email, password)` — Sign in
-- `logout()` — Sign out
-- `refreshSession()` — Token refresh
-
-**Session hydration flow:**
-```
-App mounts → useEffect calls hydrateFromKeychain()
-  → AuthService.LoadSession() (OS keychain)
-  → If valid: set session, call SaveSession() (refresh)
-  → If invalid: ClearSession(), show login
-```
-
-## Data Flow
-
-### Write Path (User Action → Backend → UI Update)
-
-```
-User clicks "Save Changes"
-  → RepoContext.commitAll(message)
-    → CommitAll binding → Go GitService.CommitAll()
-      → CommandRunner.RunGit("add", ".") + RunGit("commit", "-m", msg)
-      → Returns OperationResult{Success: true}
-    → If success: dispatch({type: 'COMMIT_CREATED'})
-    → refreshStatus() → GetStatus() binding → dispatch({type: 'STATUS_UPDATED'})
-    → Toast notification ("Changes saved")
-```
-
-### Read Path (Filesystem → Event → UI Update)
-
-```
-External editor saves file
-  → fsnotify fires event
-  → FileWatcherService batches (300ms)
-  → Emits "file-changes" event
-  → RepoContext event listener fires
-  → refreshStatus() → GetStatus() binding
-  → dispatch({type: 'STATUS_UPDATED'})
-  → UI re-renders with updated file list
-```
-
-## Performance Considerations
-
-- **Memoization:** Components use `React.memo()`, handlers use `useCallback`, derived state uses `useMemo`
-- **Virtualization:** Large lists (commit history, file lists) use `@tanstack/react-virtual`
-- **Batched updates:** Multiple state changes batched via React 18's automatic batching
-- **Debounced events:** FileWatcherService's 300ms debounce prevents UI thrashing
-
----
-
-**Related:** [Event System](Event%20System.md) | [Context Providers](../frontend/Context%20Providers.md) | [Frontend Architecture](../frontend/Frontend%20Architecture.md)
+Related: [Event system](Event%20System.md), [Context providers](../frontend/Context%20Providers.md), and [Frontend architecture](../frontend/Frontend%20Architecture.md).

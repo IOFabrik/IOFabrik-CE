@@ -1,76 +1,53 @@
-# CLI Resolver
+# CLI resolver
 
-> `services/cli_resolver.go` — Binary path resolution with caching.
+`services/cli_resolver.go` locates `git`, `gh` and `git-lfs` for backend services.
+Use its path functions with [CommandRunner](CommandRunner.md) instead of choosing
+an executable path in each service.
 
-## Overview
+## Resolution order
 
-CLI Resolver finds the correct paths for `git`, `gh` (GitHub CLI), and `git-lfs` binaries. It searches in priority order and caches results using `sync.Once` for zero-overhead subsequent calls.
+The resolver checks each tool in this order:
 
-## Resolution Priority
+1. On Windows, managed binaries under `%LOCALAPPDATA%\IOFabrik\tools\bin`.
+   Git candidates include `git\cmd\git.exe` and `git\bin\git.exe`.
+2. On macOS, binaries in the app bundle's `Contents/Resources` directory.
+   Git and LFS use `git/bin/`; GitHub CLI uses `gh/bin/`.
+3. The system `PATH`, through `exec.LookPath`.
+4. On Windows, common installation directories under Program Files, local
+   Programs and Scoop's `apps/<tool>/current` directory.
+5. The bare command name, so command execution can make a final `PATH` lookup.
 
-```
-1. Platform-local managed binaries
-   └── Windows: %LOCALAPPDATA%\IOFabrik\tools\bin\git.exe
-   └── macOS: N/A
+Windows uses managed tools instead of app-bundle resources. Linux uses the
+system `PATH` and bare-name fallback.
 
-2. Bundled app resources
-   └── macOS: .app/Contents/Resources/git/bin/git
-   └── macOS: .app/Contents/Resources/gh/bin/gh
-   └── Windows: N/A (uses portable tools instead)
-
-3. System PATH
-   └── exec.LookPath("git")
-
-4. Common install paths (Windows fallback)
-   └── C:\Program Files\Git\bin\git.exe
-   └── %USERPROFILE%\scoop\shims\git.exe
-   └── C:\Program Files\GitHub CLI\gh.exe
-
-5. Bare command fallback
-   └── "git" — lets OS do final lookup
-```
-
-## Functions
+## Path functions
 
 ```go
-func GitPath() string   // Returns resolved git path or "git"
-func GhPath() string    // Returns resolved gh path or "gh"
-func LfsPath() string   // Returns resolved git-lfs path or "git-lfs"
+func GitPath() string // Resolved Git path, or "git"
+func GhPath() string  // Resolved GitHub CLI path, or "gh"
+func LfsPath() string // Resolved LFS path, or "git-lfs"
 
-func RefreshCLIPaths()  // Clear cache — call after installing new tools
+func RefreshCLIPaths() // Clear the cache and resolve all paths again
 ```
 
-## Caching
+The resolver shares one `sync.Once` cache across all three tools. The first path
+request resolves them together. Later requests reuse those results until
+`RefreshCLIPaths()` resets the cache.
 
-Each resolver uses `sync.Once` so the filesystem search happens exactly once per app lifecycle:
+[LocalBinService](../backend/services/Other%20Services.md#localbinservice) calls
+`RefreshCLIPaths()` when preparing the toolchain supplied by the Windows
+installer. Call it after tools change at runtime. Ordinary commands can use the
+cached paths.
 
-```go
-var gitOnce sync.Once
-var gitPath string
+## Diagnosing resolution problems
 
-func GitPath() string {
-    gitOnce.Do(func() {
-        gitPath = resolveGit()  // Searches priority order
-    })
-    return gitPath
-}
-```
+If a tool is missing or the app runs the wrong version:
 
-Call `RefreshCLIPaths()` to reset the cache — used by [LocalBinService](../backend/services/Other%20Services.md#localbinservice) after downloading portable tools.
+1. Check the startup log for `[cli_resolver]` to see the selected paths.
+2. Check command entries in the [debug log](Debug%20Logger.md) to see which
+   executable the runner used.
+3. Use `GitService.GetGitVersion()` and `LFSService.GetLFSVersion()` to inspect
+   the detected versions. `RepositorySettingsService.DiagnoseRepository()`
+   reports repository recovery state.
 
-## When to Call RefreshCLIPaths
-
-- After [LocalBinService](../backend/services/Other%20Services.md#localbinservice) downloads portable tools (Windows)
-- After user manually installs git/gh and reports it's not detected
-- Never called during normal operation
-
-## Debugging
-
-When a binary isn't found or the wrong version is used, check:
-1. Debug logs → search for `"CommandRunner"` category
-2. `RepositorySettingsService.RunDiagnostics()` → reports git/gh/lfs versions
-3. `GetGitVersion()`, `GetLFSVersion()` → version strings
-
----
-
-**Related:** [CommandRunner](CommandRunner.md) | [LocalBinService](../backend/services/Other%20Services.md#localbinservice) | [Data Paths](Data%20Paths.md)
+See [Data paths](Data%20Paths.md) for the managed-tools directory.

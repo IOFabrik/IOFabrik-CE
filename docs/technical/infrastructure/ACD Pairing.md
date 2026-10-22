@@ -1,42 +1,115 @@
 # Optional ACD previews
 
-The `.ACD` is the source of truth. Exploded previews are optional, versioned files. Save does not generate, repair, authenticate, or require them. Missing, stale, edited, unsigned, malformed, incomplete, and orphaned previews are ordinary Git content.
+The `.ACD` file is the source of truth. Exploded previews are optional files
+stored in Git. Use **Generate preview** to create or replace them. Save does not
+generate, repair, authenticate or require previews. Missing, stale, edited,
+unsigned, malformed, incomplete and orphaned previews are ordinary Git content.
 
-## Save and Git operations
+## Saving files and using Git
 
-Each changed file has its own Save checkbox. Users can save an ACD alone, one preview file, a preview-only deletion, or previews without a tracked ACD. Save does not expand the selection, restore deleted previews, force-add ignored content, or change existing ACD LFS rules. Deleting or renaming an ACD leaves the old preview folder untouched.
+Each changed file has its own Save checkbox. Users can save an ACD alone, one
+preview file, a preview-only deletion or previews without a tracked ACD. Save
+keeps the user's selection. It does not restore deleted previews, force-add
+ignored content or change existing ACD LFS rules. Deleting or renaming an ACD
+leaves its old preview folder untouched.
 
-Selected Save uses an isolated candidate index while preserving unrelated staged entries and working-copy changes. Captured branch/ref and parent identities constrain the transaction. A Save-only reference guard rejects hook changes outside the selection or to the captured branch; it does not inspect preview validity. After success, selected index entries come from the accepted commit; later working-copy edits remain unsaved.
+Selected Save builds an isolated candidate index and preserves unrelated staged
+entries and working-copy changes. The transaction checks the captured branch,
+reference and parent identities. Its reference guard rejects hook changes
+outside the selection or to the captured branch. The guard does not inspect
+preview validity. After success, selected index entries come from the accepted
+commit. Later working-copy edits remain unsaved.
 
-IOFabrik no longer applies LDSDK acceptance checks to final objects, branch/reference updates, incoming destinations, merge continuations, or outgoing pushes. Existing repository hooks still run, including their refusals. Selected Save's scoped hook delegates those hooks. Conflict handling, branch policies, recovery flows, and ordinary Git protections continue to apply.
+IOFabrik does not apply LDSDK acceptance checks to final objects, branch or
+reference updates, incoming destinations, merge continuations or outgoing
+pushes. Existing repository hooks still run and can refuse an operation.
+Selected Save's scoped hook delegates to those hooks. Conflict handling, branch
+policies, recovery flows and ordinary Git protections still apply.
 
-Text, XML, and L5X viewers display previews as ordinary files. There are no preview freshness, verification, or ACD-mismatch indicators. Unreadable files use the viewer's usual error handling.
+Text, XML and L5X viewers display previews as ordinary files. They have no
+freshness, verification or ACD-mismatch indicators. Unreadable files use the
+viewer's usual error handling.
 
-## Explicit generation and folder ownership
+## Generating a preview
 
-Only **Generate preview** invokes the helper. For `Projects/Controller.ACD`, it targets the sibling `Projects/Controller.preview/` directory. Generation stages nothing and creates no commit. A renamed ACD targets its new sibling location on the next explicit request.
+Only **Generate preview** invokes the helper. For `Projects/Controller.ACD`, the
+action targets the sibling `Projects/Controller.preview/` directory. Generation
+stages nothing and creates no commit. After an ACD rename, the next request uses
+the new sibling location.
 
-The entire target folder is disposable generated content. Successful regeneration replaces it completely, removing manual additions, edits, obsolete files, and old metadata. Existing manifests, options, and attributes are not prerequisites for replacement. Physical-path, link, containment, and regular-file checks still protect publication. ACD files inside preview folders cannot themselves be generation sources.
+The entire target folder is disposable generated content. Successful generation
+replaces every file in it, including manual additions, edits, obsolete files and
+old metadata. Existing manifests, options and attributes are not prerequisites
+for replacement. Physical-path, link, containment and regular-file checks still
+protect publication. An ACD inside a preview folder cannot be a generation source.
 
-The helper copies, exports, and explodes privately; IOFabrik validates compatible helper results and owns publication. Signed metadata authenticates newly generated artifacts, not permission to save existing files. See [Signed preview format](Signed%20Preview%20Format.md) and [LDSDK helper protocol](LDSDK%20Helper%20Protocol.md).
+The helper copies, exports and explodes the ACD in private storage. IOFabrik
+validates compatible results and publishes the output. Signed metadata
+authenticates newly generated artifacts. Users do not need valid metadata to
+save existing files. See [Signed preview format](Signed%20Preview%20Format.md)
+and [LDSDK helper protocol](LDSDK%20Helper%20Protocol.md).
 
-Publication prepares complete output beside the destination, supporting worktrees whose Git directory is on another volume. Reserved `.git` paths keep preparation out of ordinary Save; the complete publication stage appears atomically with its own ignore rule protecting temporary output and recovery backups. User ignore rules and the published preview are unchanged by this staging policy. Directory renames use journaled rollback. Failures before publication commits restore the previous folder, or leave no published folder when none existed, provided the captured context is unchanged. Rollback and startup recovery never restore content over a later user operation. After publication commits, generation reports success; cleanup failures are logged and recovery finishes cleanup while retaining the complete new folder. Several filesystem renames are not one atomic operation.
+## Publishing the complete folder
 
-## User operations take priority
+IOFabrik prepares complete output beside the destination, so publication also
+works when a worktree's Git directory is on another volume. Reserved `.git`
+paths keep preparation out of ordinary Save. The complete publication stage
+appears atomically with an ignore rule that protects temporary output and
+recovery backups. This staging rule does not change user ignore rules or the
+published preview.
 
-Save, Sync, branch and project switching, restoration, deletion, and other user operations remain available during SDK work. App mutations invalidate pending output before proceeding. Closing or switching projects also discards pending output. The helper can finish cleanup safely after output has been discarded; user operations do not wait for SDK completion.
+Directory renames use a rollback journal. A failure before publication commits
+restores the previous folder, or leaves no published folder if none existed.
+That rollback is allowed only while the captured context is unchanged. Rollback
+and startup recovery never overwrite a later user operation.
 
-The request keeps the mutation stamp captured before starting progress and destination validation. Actions during preparation invalidate it, including a branch switched away and back. Immediately before replacement, generation also checks the captured repository, branch, index, source bytes and file identity, and destination contents and identity. Changed context discards the output, preventing late publication or recreation of a deleted or renamed location. Short publication coordination covers the final swap and rollback, without holding a repository lock through SDK work.
+After publication commits, generation reports success. Cleanup failures go to
+the log, and recovery finishes cleanup while retaining the complete new folder.
+The individual filesystem renames do not form one atomic operation.
 
-Interrupted preview journals, preview-storage errors, and uncertain SDK cleanup do not block Git or filesystem deletion. Recovery abandons publication when its captured context has changed. If an interrupted swap holds a previous preview folder privately, recovery retains that backup and its journal for inspection rather than deleting it or restoring it over later work. Abandoned work without a previous backup can be cleaned up. SDK exclusivity, unresolved preview recovery, and cleanup uncertainty may prevent another Generate preview request.
+## User operations during generation
+
+Save, Sync, branch and project switching, restoration, deletion and other user
+operations remain available during SDK work. App mutations invalidate pending
+output before proceeding. Closing or switching projects also discards pending
+output. The helper may finish SDK cleanup after output is discarded. User
+operations do not wait for it.
+
+The request captures a mutation stamp before starting progress and validating
+the destination. Actions during preparation invalidate that stamp, including
+switching away from a branch and back. Before replacement, generation also
+checks the captured repository, branch, index, source bytes and file identity,
+and destination contents and identity.
+
+If that context changed, IOFabrik discards the output. Late SDK completion cannot
+publish it or recreate a deleted or renamed location. Short publication
+coordination covers the final swap and rollback. Generation does not hold a
+repository lock during SDK work.
+
+## Interrupted work and recovery
+
+Preview journals, storage errors and uncertain SDK cleanup do not block Git or
+filesystem deletion. Recovery abandons publication when its captured context
+changes.
+
+If an interrupted swap holds a previous preview folder in private storage,
+recovery keeps that backup and its journal for inspection. It does not delete
+the backup or restore it over later work. Abandoned work without a previous
+backup can be cleaned up. SDK exclusivity, unresolved preview recovery or
+uncertain cleanup may block another **Generate preview** request.
 
 ## Capability and licensing
 
-`SettingsService.GetFeatures().ldsdk.enabled` controls explicit generation availability. LDSDK is enabled by default; a trusted native application-license provider can override it. There is no settings field, environment override, or Wails setter for licensing. Git and file selection do not depend on this capability.
+`SettingsService.GetFeatures().ldsdk.enabled` controls generation availability.
+LDSDK is enabled by default. A trusted native application-license provider can
+override it. Licensing has no settings field, environment override or Wails
+setter. Git and file selection do not depend on this capability.
 
 ## Diagnostic verification
 
-The standalone verifier remains available for inspecting helper provenance. Its stricter pairing diagnostics are not an IOFabrik acceptance requirement; valid ordinary Git content can fail those diagnostics.
+The standalone verifier inspects helper provenance. Its stricter pairing
+diagnostics are not an IOFabrik acceptance requirement. Ordinary Git content can
+fail those diagnostics and still be saved.
 
 ```sh
 go build -o ldsdk-verify ./cmd/ldsdk-verify
@@ -45,10 +118,26 @@ ldsdk-verify --repo /path/to/project --commit HEAD
 ldsdk-verify --repo /path/to/project --tree <tree-oid> --parent <old-commit>
 ```
 
-The desktop executable accepts the same arguments prefixed by `--ldsdk-verify`. Exit 0 means the diagnostic passed; exit 1 means invalid data, unavailable objects, or invalid arguments, with diagnostics on stderr. No Rockwell software is needed. IOFabrik does not install verifier hooks or require this command in CI. Any repository hooks installed by users remain their own policy.
+The desktop executable accepts the same arguments prefixed by `--ldsdk-verify`.
+Exit `0` means the diagnostic passed. Exit `1` means invalid data, unavailable
+objects or invalid arguments, with diagnostics on stderr. No Rockwell software
+is needed. IOFabrik does not install verifier hooks or require this command in
+CI. Users can still enforce their own repository-hook policy.
 
-## Validation
+## Validation coverage
 
-SDK-free service tests cover independent selection, malformed/unrelated previews, retained staged content, ignores/LFS, ACD rename/delete, incoming and outgoing Git operations, and ordinary hooks. Publication tests cover whole-folder replacement, unsafe paths, failure rollback, concurrent mutations, and startup recovery. Frontend tests cover individual preview selection and user operations during generation.
+SDK-free service tests cover independent file selection, malformed and unrelated
+previews, retained staged content, ignores and LFS, ACD renames and deletion,
+incoming and outgoing Git operations, and ordinary hooks. Publication tests
+cover whole-folder replacement, unsafe paths, rollback, concurrent mutations
+and startup recovery. Frontend tests cover individual preview selection and
+user operations during generation. `internal/acdpair` retains manifest and
+diagnostic-verifier tests.
 
-`internal/acdpair` retains manifest and diagnostic-verifier tests. `TestPreviewWindowsSDKIntegration` is opt-in with `LDSDK_TEST_SOURCE` and `LDSDK_TEST_HELPER_DIR`. It exercises sequential SDK generation and regeneration. Real Windows app/SDK checks for successful and failed regeneration, concurrent Save/switch/delete, and recovery remain required for [#145](https://github.com/IOFabrik/IOFabrik-CE/issues/145). Record exact app/helper commits and offline fixtures with those results. Cross-builds and SDK-free tests do not establish Windows SDK/GUI behavior.
+`TestPreviewWindowsSDKIntegration` is opt-in with `LDSDK_TEST_SOURCE` and
+`LDSDK_TEST_HELPER_DIR`. It covers sequential SDK generation and regeneration.
+[#145](https://github.com/IOFabrik/IOFabrik-CE/issues/145) still requires real
+Windows app and SDK checks for successful and failed regeneration, concurrent
+Save, switch and delete operations, and recovery. Record the exact app and
+helper commits and offline fixtures with those results. Cross-builds and
+SDK-free tests do not establish Windows SDK or GUI behavior.

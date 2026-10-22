@@ -1,14 +1,8 @@
 # ConflictQueueService
 
-> `services/conflict_queue_service.go` — the authoritative queue of conflicted files for the open repository.
+`services/conflict_queue_service.go` tracks conflicted files in the open repository and identifies the decisions available for each file.
 
-## Overview
-
-ConflictQueueService answers one question: **which files still need a conflict decision, and what can be done with each of them?**
-
-It is a stateful service. It holds the queue for the currently open repository, recomputes it when a git operation may have changed the unmerged set, and pushes a full snapshot to the frontend. The frontend subscribes; it never reconciles deltas and never polls.
-
-The service does not resolve conflicts. Resolution is a separate concern, so the queue has no dependency on the resolution workflow.
+The service recomputes the queue when a Git operation may have changed the unmerged files. It sends a full snapshot to the frontend, which subscribes to updates without polling or combining partial changes. The resolution workflow resolves conflicts independently of the queue.
 
 ## Architecture
 
@@ -20,9 +14,9 @@ GitService operation (merge, pull, cherry-pick, revert, stash, abort, continue, 
               → Wails event `conflictQueue:changed`
 ```
 
-See [RepoEventBus](../../../../services/repo_events.go) in `services/repo_events.go` for the bus. It is a minimal in-process publish/subscribe type that exists so `GitService` does not need to know the queue exists.
+[RepoEventBus](../../../../services/repo_events.go) publishes repository mutations within the Go process. `GitService` publishes to the bus without depending on `ConflictQueueService`.
 
-## Constructor and Wiring
+## Constructor and wiring
 
 ```go
 repoEventBus := services.NewRepoEventBus()
@@ -35,18 +29,18 @@ conflictQueueService.AttachToBus(repoEventBus)
 conflictQueueService.SetApp(app) // required for event emission
 ```
 
-## Bound Methods
+## Bound methods
 
 | Method | Purpose |
 |--------|---------|
 | `SetRepository(repoPath)` | Bind the queue to a repository, clear prior state, scan once |
 | `GetConflictQueue()` | Return the current snapshot without rescanning |
-| `Refresh()` | Force an immediate rescan (coalesced with any running scan) |
+| `Refresh()` | Request an immediate rescan, coalesced with any running scan |
 | `ClearRepository()` | Unbind and emit an empty snapshot |
 
-Call `Refresh()` after any action the backend cannot observe through the bus — most notably after a file is resolved and staged by the resolution workflow.
+Call `Refresh()` after an action the backend cannot observe through the bus. For example, refresh after the resolution workflow resolves and stages a file.
 
-## Snapshot Contract
+## Snapshot contract
 
 ```go
 type ConflictQueueSnapshot struct {
@@ -82,7 +76,7 @@ type ConflictQueueEntry struct {
 
 `services/conflict_queue_classifier.go` reads `git ls-files -u -z` and resolves every referenced blob size in a single `git cat-file --batch-check` call.
 
-**Conflict kinds** — derived from which index stages are present:
+The index stages determine the conflict kind:
 
 | Stages present | Kind |
 |---|---|
@@ -94,9 +88,9 @@ type ConflictQueueEntry struct {
 | theirs | `added-by-them` |
 | base | `both-deleted` |
 
-**File kinds** — `text`, `l5x`, `image`, `binary`, `submodule`, `symlink`, `unknown`. Determined by mode first, then extension, then a bounded 8 KB content sniff of the most representative stage.
+The file kind is `text`, `l5x`, `image`, `binary`, `submodule`, `symlink`, or `unknown`. Classification checks the mode first, then the extension, then up to 8 KB of content from the most representative stage.
 
-**Ineligible reasons** — `submodule`, `symlink`, `unsupported-mode`, `too-large` (over 50 MB, or an unreadable size), `image`, `binary`, `not-utf8`, `one-sided`.
+Ineligible reasons are `submodule`, `symlink`, `unsupported-mode`, `too-large`, `image`, `binary`, `not-utf8`, and `one-sided`. `too-large` applies when a file exceeds 50 MB or its size cannot be read.
 
 Classification never parses conflict regions. Scan cost is proportional to the number of conflicted files, not repository size.
 
@@ -106,10 +100,8 @@ Classification never parses conflict regions. Scan cost is proportional to the n
 - Scans are serialized. A scan already superseded by another waiting scan is dropped instead of duplicating work.
 - A scan whose repository changed while it was running is discarded.
 
-## Non-Goals
+## Scope
 
-- Resolving conflicts, or parsing conflict regions.
-- Persisting the queue across restarts. Repository state is authoritative.
-- Watching the filesystem, polling, or holding queues for multiple repositories. The API is shaped so these can be added later without a breaking change.
+The service tracks one open repository. It does not resolve conflicts, parse conflict regions, watch the filesystem, or poll. It rebuilds the queue from Git state after a restart rather than persisting a separate copy.
 
-**Related:** [GitService](GitService.md) | [FileWatcherService](FileWatcherService.md) | [Event Reference](../../reference/Event%20Reference.md)
+Related: [GitService](GitService.md) | [FileWatcherService](FileWatcherService.md) | [Event Reference](../../reference/Event%20Reference.md)

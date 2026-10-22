@@ -1,28 +1,28 @@
-# Event System
+# Event system
 
-> Backend → Frontend communication via Wails events.
+IOFabrik uses Wails events to send asynchronous updates from Go services to the React frontend. This page lists the events and shows how to emit and subscribe to them.
 
-## Overview
-
-IOFabrik uses Wails' event system for asynchronous communication from the Go backend to the React frontend. Events are one-directional (backend → frontend) and typed.
-
-## Event Catalog
+## Event catalog
 
 | Event Name | Direction | Payload | Emitter | Purpose |
 |------------|-----------|---------|---------|---------|
-| `folder-selected` | Backend → Frontend | `string` (path) | `main.go` (File menu) | User opened a repo via File menu |
-| `folder-closed` | Backend → Frontend | `string` | `main.go` (File menu) | User closed current repo |
-| `file-changes` | Backend → Frontend | `[]FileChangeEvent` | [FileWatcherService](../backend/services/FileWatcherService.md) | Filesystem changes detected |
-| `git-progress` | Backend → Frontend | `GitProgress` | [ProgressService](../backend/services/ProgressService.md) | Git operation progress update |
-| `local-bin:progress` | Backend → Frontend | `LocalBinProgress` | [LocalBinService](../backend/services/Other%20Services.md#localbinservice) | Portable tool download progress |
-| `file:reveal-in-finder` | Backend → Frontend | — | `main.go` (File menu) | File menu action |
-| `file:open-in-terminal` | Backend → Frontend | — | `main.go` (File menu) | File menu action |
-| `background-task-completed` | Backend → Frontend | `BackgroundTaskStatus` | [RepositorySettingsService](../backend/services/RepositorySettingsService.md) | Background task finished |
+| `folder-selected` | Backend → Frontend | Path string | `main.go`, File menu | User opened a repo via File menu |
+| `folder-closed` | Backend → Frontend | `string` | `main.go`, File menu | User closed current repo |
+| `files-changed` | Backend → Frontend | `FileChangeEvent` | [FileWatcherService](../backend/services/FileWatcherService.md) | Filesystem changes detected |
+| `git-progress` | Backend → Frontend | `ProgressUpdate` | [ProgressService](../backend/services/ProgressService.md) | Git operation progress update |
+| `local-bin:progress` | Backend → Frontend | `LocalBinProgress` | [LocalBinService](../backend/services/Other%20Services.md#localbinservice) | Portable tool preparation status |
+| `file:reveal-in-finder` | Backend → Frontend | Not applicable | `main.go`, File menu | File menu action |
+| `file:open-in-terminal` | Backend → Frontend | Not applicable | `main.go`, File menu | File menu action |
+| `background-task-completed` | Backend → Frontend | `taskType`, `repoPath`, `success`, `message`, `error` | [RepositorySettingsService](../backend/services/RepositorySettingsService.md) | Background task finished |
 | `debug:new-log` | Backend → Frontend | `LogEntry` | [Debug Logger](../infrastructure/Debug%20Logger.md) | New debug log entry |
+| `conflictQueue:changed` | Backend → Frontend | `ConflictQueueSnapshot` | [ConflictQueueService](../backend/services/ConflictQueueService.md) | Complete conflict queue snapshot |
+| `integrationSession:changed` | Backend → Frontend | `IntegrationSessionSnapshot` | [IntegrationSessionService](../backend/services/IntegrationSessionService.md) | Recovery session changed |
+| `integrationSession:conflicts` | Backend → Frontend | `SessionConflictSnapshot` | [IntegrationSessionService](../backend/services/IntegrationSessionService.md) | Recovery conflicts changed |
+| `preview-progress` | Backend → Frontend | `ProgressUpdate` | [PreviewGenerationService](../backend/services/Other%20Services.md#previewgenerationservice) | ACD preview generation stage |
 
-## Event Registration
+## Event registration
 
-Events are registered in `main.go` for type safety:
+Register typed events in `main.go`. For example:
 
 ```go
 application.RegisterEvent[string]("folder-selected", "folder-closed",
@@ -30,9 +30,9 @@ application.RegisterEvent[string]("folder-selected", "folder-closed",
 application.RegisterEvent[services.LocalBinProgress]("local-bin:progress")
 ```
 
-## Emitting Events (Backend)
+## Emitting events in the backend
 
-Services with `SetApp()` can emit events:
+Pass the Wails app to a service through `SetApp()` before emitting events:
 
 ```go
 func (s *FileWatcherService) SetApp(app *application.App) {
@@ -40,16 +40,16 @@ func (s *FileWatcherService) SetApp(app *application.App) {
 }
 
 // Later, in a goroutine:
-s.app.Event.Emit("file-changes", batchEvents)
+s.app.Event.Emit("files-changed", fileChangeEvent)
 ```
 
-## Subscribing to Events (Frontend)
+## Subscribing to events in the frontend
 
 ```tsx
 import { Events } from '@wailsio/runtime';
 
 useEffect(() => {
-    const unsubscribe = Events.On("file-changes", (event) => {
+    const unsubscribe = Events.On("files-changed", (event) => {
         // Handle filesystem changes
         refreshStatus();
     });
@@ -57,21 +57,23 @@ useEffect(() => {
 }, []);
 ```
 
-## Event Flow Diagrams
+## Event flow diagrams
 
-### File Change Detection
-```
+### File change detection
+
+```text
 User edits file in external editor
   → fsnotify detects change
   → FileWatcherService batches (300ms debounce)
-  → Emit "file-changes" event
+  → Emit one "files-changed" event per changed path
   → RepoContext receives event
   → Triggers git status refresh
   → UI updates (file list, status indicators)
 ```
 
-### Git Progress Streaming
-```
+### Git progress streaming
+
+```text
 User clicks "Sync"
   → Frontend calls ProgressService.SyncWithProgress()
   → ProgressService spawns git with --progress flag
@@ -79,28 +81,31 @@ User clicks "Sync"
   → Parses progress format (regex)
   → Emits "git-progress" event per update
   → Frontend updates ProgressModal
-  → On completion: emits final "git-progress" with done=true
+  → On completion: emits final "git-progress" with isComplete=true
   → ProgressModal auto-dismisses
 ```
 
-### Portable Tool Installation (Windows)
-```
-App starts on Windows without git
+### Portable tool preparation on Windows
+
+```text
+App starts with tools supplied by the offline installer
   → LocalBinService.EnsurePortableToolchainIfNeeded()
-  → Downloads MinGit, gh, git-lfs
-  → Emits "local-bin:progress" per tool
-  → Frontend shows download progress banner
-  → On complete: RefreshCLIPaths()
-  → App ready for git operations
+  → Validate managed Git, gh, and git-lfs
+  → Reject missing tools or BusyBox MinGit with reinstall guidance
+  → RefreshCLIPaths()
+  → Initialize LFS with git lfs install --skip-repo
+  → Emit "local-bin:progress" with phase="done"
 ```
+
+The service does not download or replace tools. The full installer supplies them.
 
 ## Guidelines
 
-- **Never poll** when an event exists — use events as the primary mechanism
-- **Batch events** to avoid flooding the frontend (see FileWatcherService's 300ms debounce)
-- **Always emit typed payloads** — register event types in `main.go`
-- The 30-second polling in RepoContext is a **fallback**, not the primary sync mechanism
+- Subscribe to events as the primary source of updates.
+- Batch frequent events before sending them to the frontend. FileWatcherService uses a 300 ms debounce.
+- Register payload types in `main.go` and emit typed payloads.
+- Keep RepoContext's 30-second polling as a fallback for missed filesystem changes.
 
 ---
 
-**Related:** [State Management](State%20Management.md) | [FileWatcherService](../backend/services/FileWatcherService.md) | [ProgressService](../backend/services/ProgressService.md) | [Context Providers](../frontend/Context%20Providers.md)
+Related: [State Management](State%20Management.md) | [FileWatcherService](../backend/services/FileWatcherService.md) | [ProgressService](../backend/services/ProgressService.md) | [Context Providers](../frontend/Context%20Providers.md)

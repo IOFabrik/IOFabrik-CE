@@ -1,10 +1,6 @@
 # SettingsService
 
-> `services/settings_service.go` — ~354 lines. App-wide settings and git identity management.
-
-## Overview
-
-SettingsService handles app-level preferences (theme, recent folders) and git user identity configuration. Distinct from [RepositorySettingsService](RepositorySettingsService.md) which handles per-repo config.
+`services/settings_service.go` manages app preferences, including the theme and recent folders, and configures the Git user identity. [RepositorySettingsService](RepositorySettingsService.md) manages settings for individual repositories.
 
 ## Constructor
 
@@ -19,40 +15,41 @@ func NewSettingsService() *SettingsService {
 }
 ```
 
-## App Settings
+## App settings
 
-Stored at `<config>/settings.json`:
+The service stores app settings at `<config>/settings.json`:
 
 ```go
 type AppSettings struct {
-    Theme                string   `json:"theme"`                // "dark", "light", "system"
-    LastRepoPath         string   `json:"lastRepoPath"`
-    RecentFolders        []string `json:"recentFolders"`        // Max 10, most recent first
-    DeveloperModeEnabled bool     `json:"developerModeEnabled"` // Enables internal developer tools
+	OnboardingStatus     string   `json:"onboardingStatus"` // empty (first launch), active, paused
+	OnboardingTipsSeen   []string `json:"onboardingTipsSeen"`
+	Theme                string   `json:"theme"`                // "dark", "light", "system"
+	LastRepoPath         string   `json:"lastRepoPath"`         // Last opened repository path
+	RecentFolders        []string `json:"recentFolders"`        // Recently opened folders (max 10)
+	DeveloperModeEnabled bool     `json:"developerModeEnabled"` // Show internal developer tools and diagnostics
+	TimelineHeight       int      `json:"timelineHeight"`       // Preferred Explorer Timeline height in pixels
 }
 ```
 
 | Method | Purpose |
 |--------|---------|
-| `GetSettings()` | Load settings from disk |
-| `SaveSettings(settings)` | Write settings to disk |
-| `GetTheme()` | Current theme preference |
-| `SetTheme(theme)` | Update theme |
+| `GetAppSettings()` | Load app preferences |
+| `SaveAppSettings(settings)` | Write app preferences |
+| `GetDataLocations()` | Return the resolved storage paths |
 
-## Recent Folders
+## Recent folders
 
 | Method | Purpose |
 |--------|---------|
 | `GetRecentFolders()` | List of recently opened repo paths |
 | `AddRecentFolder(path)` | Add/promote path to top of list |
-| `RemoveRecentFolder(path)` | Remove path from recents |
 | `ClearRecentFolders()` | Clear all recents |
 
-Recent folders capped at 10 entries. Adding a folder that already exists promotes it to position 0.
+The recent-folders list holds up to 10 entries. Adding an existing folder moves it to the first position.
 
-## Git Identity
+## Git identity
 
-Manages git `user.name` and `user.email` configuration:
+The service reads and writes Git's `user.name` and `user.email` settings:
 
 ```go
 type UserProfile struct {
@@ -71,23 +68,21 @@ type DetectedIdentity struct {
 
 | Method | Purpose |
 |--------|---------|
-| `GetGitProfile(repoPath)` | Get local + global identity |
-| `SetGitProfile(repoPath, profile)` | Set local repo identity |
-| `SetGlobalGitProfile(profile)` | Set global git identity |
-| `DetectIdentity(repoPath)` | Detect effective identity with source info |
-| `EnsureIdentity(repoPath, name, email)` | Set identity if not already configured |
+| `GetUserProfile(repoPath)` | Read the configured identity |
+| `SetUserProfile(repoPath, profile, global)` | Write the local or global identity |
+| `EnsureIdentity(repoPath, fallbackName, fallbackEmail)` | Resolve identity and fill missing values in local configuration |
 
-### Identity Priority
+### Identity priority
 
-```
+```text
 1. Local repo config (git config --local user.name)
 2. Global config (git config --global user.name)
 3. Fallback: auto-set from Supabase session data
 ```
 
-`EnsureIdentity` only writes to **local** repo config — never modifies global settings.
+`EnsureIdentity` writes only to the local repository configuration. It leaves global settings unchanged.
 
-### Parallel Config Reads
+### Parallel config reads
 
 Identity detection reads local and global config in parallel:
 
@@ -100,10 +95,8 @@ wg.Wait()
 ```
 
 Application updates are coordinated by [AppUpdateService](AppUpdateService.md).
-General Settings shows
-the current version and a single **Check for updates** action on production Windows
-builds. Update download preferences and skipped versions are not persisted in settings.
+General Settings shows the current version and a Check for updates action on production Windows builds. Update download preferences and skipped versions are not persisted in settings.
 
 ---
 
-**Related:** [RepositorySettingsService](RepositorySettingsService.md) (per-repo) | [AuthService](Other%20Services.md#authservice) (Supabase session) | [AppUpdateService](AppUpdateService.md)
+Related: [RepositorySettingsService](RepositorySettingsService.md) | [AuthService](Other%20Services.md#authservice) | [AppUpdateService](AppUpdateService.md)

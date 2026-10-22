@@ -1,50 +1,38 @@
 # CommandRunner
 
-> `services/runner.go` — ~422 lines. The universal CLI execution engine used by every service.
+`services/runner.go` is the shared execution path for Git, GitHub CLI, Git LFS
+and other external tools. Services use it to apply working directories,
+timeouts, platform handling and diagnostic logging consistently.
 
-## Overview
+## Choosing a method
 
-CommandRunner is the single point of CLI execution in IOFabrik. Every call to `git`, `gh`, `git-lfs`, or any external binary goes through this layer. It centralizes timeout management, environment sanitization, debug logging, and platform-specific behavior.
-
-## Constructor
+`NewCommandRunner()` creates a runner with a 30-second timeout.
 
 ```go
-func NewCommandRunner() *CommandRunner {
-    return &CommandRunner{
-        Timeout: 30 * time.Second,
-    }
-}
-```
+func NewCommandRunner() *CommandRunner
 
-Each service creates its own `CommandRunner` instance, but they all share the same behavior.
-
-## Methods
-
-### Standard Execution
-```go
-// Run any CLI command with default 30s timeout
+// Use the runner's timeout.
 func (r *CommandRunner) Run(workDir, name string, args ...string) CommandResult
-
-// Run with custom context (for longer operations like auth flows)
-func (r *CommandRunner) RunWithContext(ctx context.Context, workDir, name string, args ...string) CommandResult
-
-// Run with stdin injection (e.g., passphrase entry)
 func (r *CommandRunner) RunWithStdin(workDir, stdinInput, name string, args ...string) CommandResult
-```
 
-### Git-Specific
-```go
-// Run git command using resolved git binary path
+// Let the caller's context control the deadline and cancellation.
+func (r *CommandRunner) RunWithContext(ctx context.Context, workDir, name string, args ...string) CommandResult
+func (r *CommandRunner) RunWithContextAndStdin(ctx context.Context, workDir, stdinInput, name string, args ...string) CommandResult
+
+// Resolve the tool through cli_resolver.go.
 func (r *CommandRunner) RunGit(repoPath string, args ...string) CommandResult
-
-// Run GitHub CLI using resolved gh binary path
 func (r *CommandRunner) RunGh(workDir string, args ...string) CommandResult
+func (r *CommandRunner) RunGitWithStdin(repoPath, stdinInput string, args ...string) CommandResult
 
-// Run git command returning raw bytes (for binary content: images, PDFs)
+// Read binary Git output without converting it to text.
 func (r *CommandRunner) RunGitRaw(repoPath string, args ...string) ([]byte, error)
 ```
 
-## CommandResult
+Pass the executable and each argument separately. `RunGit()` and `RunGh()` use
+the [CLI resolver](CLI%20Resolver.md). Use `LfsPath()` when invoking `git-lfs`
+directly. Each service can keep its own runner instance.
+
+## Results and errors
 
 ```go
 type CommandResult struct {
@@ -52,73 +40,67 @@ type CommandResult struct {
     Stderr   string `json:"stderr"`
     ExitCode int    `json:"exitCode"`
     Success  bool   `json:"success"`
-    Error    string `json:"error"`
+    Error    string `json:"error,omitempty"`
 }
 ```
 
-- `Success` is `true` when exit code is 0
-- `Error` contains stderr content or timeout/exec failure message
-- `Stdout` and `Stderr` are trimmed of trailing whitespace
+The text methods return stdout and stderr without trimming whitespace.
+`Success` is true when the process finishes without an execution error.
+`ExitCode` is the process exit code when available, or `-1` for another execution
+failure. `Error` contains the execution error, or the context error after a
+cancellation or deadline.
 
-## Environment Sanitization
+Keep raw command output in diagnostics. Translate failures into an
+`OperationResult` with a user-facing message and recovery action before returning
+them to the UI.
 
-Before every command execution, CommandRunner applies environment overrides:
+## Timeouts and cancellation
 
-```go
-// Force non-interactive git operations
-env["GIT_TERMINAL_PROMPT"] = "0"
-env["GCM_INTERACTIVE"] = "never"
-env["GIT_SSH_COMMAND"] = "ssh -o BatchMode=yes"
+`Run()`, `RunWithStdin()` and `RunGitRaw()` use `runner.Timeout`, which defaults
+to 30 seconds. The context methods use the supplied context instead. Give long
+operations, such as authentication or large transfers, an explicit deadline.
+
+When a context expires, the command fails and the text methods report the context
+error. The runner sets a two-second `WaitDelay` to bound waits on inherited output
+pipes. Git execution also uses the runner's process-tree cancellation handling.
+
+## Child-process environment
+
+On Windows, the runner removes these inherited prompt handlers:
+
+- `GIT_ASKPASS`
+- `SSH_ASKPASS`
+- `VSCODE_GIT_ASKPASS_MAIN`
+- `VSCODE_GIT_ASKPASS_NODE`
+- `VSCODE_GIT_ASKPASS_EXTRA_ARGS`
+
+It also sets non-interactive credential behavior:
+
+```text
+GIT_TERMINAL_PROMPT=0
+GCM_INTERACTIVE=never
+GIT_SSH_COMMAND=ssh -o BatchMode=yes
 ```
 
-### Windows-Specific
+The Windows child `PATH` starts with the executable's own directory when known,
+then available managed-tool and resolved-tool directories. This lets tools such
+as `gh` find Git and its supporting binaries. The runner hides child console
+windows on Windows. Other platforms inherit the process environment without
+these Windows prompt and `PATH` adjustments.
 
-On Windows, the runner also:
-- **Removes `ASKPASS` variables** — IDE-injected ASKPASS handlers break credential helpers
-- **Hides console windows** — `SysProcAttr = hideWindowAttr()` prevents command prompt flash
-- **Sanitizes PATH** — Ensures portable tool paths are prioritized
+Git commands set `GIT_OPTIONAL_LOCKS=0` so read-only queries do not refresh the
+index while preview generation captures repository state. Required mutation locks
+remain enabled. A runner with an operation-local index sets `GIT_INDEX_FILE` for
+that child process only.
 
-Variables removed: `GIT_ASKPASS`, `SSH_ASKPASS`, `VSCODE_GIT_ASKPASS_*`, `ELECTRON_RUN_AS_NODE`
+## Diagnostic logging
 
-## Debug Logging
+When [debug logging](Debug%20Logger.md) is enabled, the text execution methods log
+the command, arguments, working directory, exit status, elapsed time and output.
+They limit each stdout and stderr field to 2,048 bytes before appending a
+truncation marker. `RunGitRaw()` logs the output byte count instead of binary
+contents. The logger redacts recognized credential patterns.
 
-When debug logging is enabled ([Debug Logger](Debug%20Logger.md)), every command execution is logged:
-
-```go
-logger.LogCommand("CommandRunner", LogDetails{
-    Command:  name,
-    Args:     args,
-    Stdout:   truncate(result.Stdout, 2048),
-    Stderr:   truncate(result.Stderr, 2048),
-    ExitCode: result.ExitCode,
-    Duration: elapsed.Milliseconds(),
-})
-```
-
-Output is truncated to 2,048 characters to prevent log bloat.
-
-## Timeout Behavior
-
-- **Default:** 30 seconds
-- **Override:** Use `RunWithContext()` with a custom deadline
-- **On timeout:** Returns `CommandResult{Success: false, Error: "command timed out after 30s"}`
-
-Some operations need longer timeouts:
-- GitHub device auth flow: 5+ minutes
-- Clone of large repos: configurable
-- LFS fetch: configurable
-
-## Binary Path Resolution
-
-`RunGit()` and `RunGh()` use the [CLI Resolver](CLI%20Resolver.md) to find the correct binary:
-
-```go
-func (r *CommandRunner) RunGit(repoPath string, args ...string) CommandResult {
-    gitPath := GitPath()  // Resolved via cli_resolver.go
-    return r.Run(repoPath, gitPath, args...)
-}
-```
-
----
-
-**Related:** [CLI Resolver](CLI%20Resolver.md) | [Debug Logger](Debug%20Logger.md) | [Backend Architecture](../backend/Backend%20Architecture.md)
+Streaming methods leave output parsing and redacted diagnostic logging to their
+callers. See [Backend architecture](../backend/Backend%20Architecture.md) for
+service conventions.

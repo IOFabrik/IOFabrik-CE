@@ -1,29 +1,20 @@
 # IntegrationSessionService
 
-`IntegrationSessionService` preserves conflict decisions and recovery state for
-an interrupted **Sync** on the effective default or when default identity is unknown. Saving work does not start a shared-change
-check. The former feature-branch **Update** action and its frontend binding have
-been removed.
+`IntegrationSessionService` preserves conflict decisions and recovery state when Sync is interrupted on the effective default branch or when default identity is unknown. Saving work does not start a check for shared changes. The former Update action for feature branches and its frontend binding have been removed.
 
 ## Sync confirmation and routing
 
 The frontend confirms Sync when the checked-out branch is the effective project
-default or default identity is unknown. A failed classification also requires
-confirmation. Cancelling starts no pull or push; no default-selection dialog
-interrupts Sync. Known work branches retain ordinary Sync behavior. The unused `GitService.Sync`
-entry point has been removed; the app uses `ProgressService.SyncWithProgress`.
+default or default identity is unknown. A failed classification also requires confirmation. Cancelling starts no pull or push. Sync does not open a default-selection dialog. Known work branches retain ordinary Sync behavior. The app uses `ProgressService.SyncWithProgress`; the unused `GitService.Sync` entry point has been removed.
 
 `ProgressService.SyncWithProgress` uses the shared project-default identity/cache
 for recovery classification, without querying GitHub on each action. It captures
 the local revision, configured upstream and publication destination independently
 of that identity. Local remote-HEAD references do not classify the branch.
 
-Merge and Sync share publication resolution independently of fetch mappings,
-including narrow fetches, renamed tracking refs, explicit push refspecs and
-separate pull/push remotes. Sync executes the captured upstream and push target;
+Merge and Sync resolve the publication destination independently of fetch mappings. This supports narrow fetches, renamed tracking refs, explicit push refspecs, and separate pull and push remotes. Sync executes the captured upstream and push target;
 subsequent default or routing changes cannot repoint an existing review.
-Unresolvable sharing configuration is reported before pulling rather than falling
-back to a different destination. A branch without an upstream keeps the existing
+If the service cannot resolve the sharing configuration, it reports the problem before pulling. It does not choose another destination. A branch without an upstream keeps the existing
 same-name publication behavior and does not start a pull recovery session.
 
 A conflict-free Sync keeps the normal pull-and-push behavior. When a pull leaves
@@ -32,31 +23,27 @@ one compatible conflicted merge, the service adopts it only after verifying
 operation. An unrelated or incompatible operation stays with ordinary repository
 recovery.
 
-The frontend shows **Conflict Review** using the existing conflict viewer and
-Current/Incoming decisions. Decisions operate on the open project's real merge.
+The frontend opens Conflict Review with the existing conflict viewer and Current and Incoming decisions. Decisions operate on the open project's real merge.
 The final decision creates the merge commit and verifies its captured parents.
-The resolved result remains local until the user chooses **Continue Sync**.
-Sharing uses the captured remote and an explicit revision-to-branch refspec;
-failed sharing preserves the local result for retry, including after a conflict-free pull.
-If the remote has advanced or the saved result has changed, **Close review**
+The resolved result remains local until the user chooses Continue Sync.
+Sharing uses the captured remote and an explicit revision-to-branch refspec. If sharing fails, the local result remains available for retry, including after a conflict-free pull.
+If the remote has advanced or the saved result has changed, Close review
 discards the completed review record while preserving all saved work. A new
 Sync can then get the latest updates before sharing again.
 
-While the merge is unfinished, **Cancel Sync** aborts it and verifies restoration
+While the merge is unfinished, Cancel Sync aborts it and verifies restoration
 to the captured local revision. Cancellation does not undo an already completed
 merge commit. Busy and unresolved sessions block Save to avoid interfering with
 the operation.
 
 ## Persistence and recovery
 
-Records live in the resolved application data directory under
-`integration/sessions`. Session IDs are validated opaque hex strings; writes use
-a temporary file and atomic replacement. Records identify the repository by its
+The service stores records under `integration/sessions` in the resolved application data directory. It validates session IDs as opaque hex strings and writes records through a temporary file and atomic replacement. Records identify the repository by its
 common Git directory so linked worktrees share operation coordination.
 
 The persisted schema remains version 2. The `updateKind: "default-sync"`
 discriminator and the `updated` state are retained for compatibility with existing
-Sync records, including new unknown-default sessions. `updated` means the saved result is ready for **Continue Sync**.
+Sync records, including new unknown-default sessions. `updated` means the saved result is ready for Continue Sync.
 
 Startup recovery checks persisted operations against Git state. It can recover
 an interrupted conflicted pull or offer Continue Sync after a conflict-free pull
@@ -70,14 +57,14 @@ completed records and converts unfinished merges into
 and staged decisions. Recovery validates the current branch, local revision, and
 incoming merge revision before resolving, finishing, or cancelling. It never
 fetches, starts another merge, or publishes. The last decision saves the merge
-locally; an already staged merge offers **Finish merge**. A failed save can be
-retried, and **Cancel merge** restores the captured local revision. Startup
+locally; an already staged merge offers Finish merge. A failed save can be
+retried, and Cancel merge restores the captured local revision. Startup
 notifies the frontend of migrated reviews even when the project is already open.
 Older schema-1 isolated-workspace cleanup remains separate.
 
 ## Explicit Merge and internal compatibility
 
-The **Merge** action uses `GitService.CheckBranchConflicts` and
+The Merge action uses `GitService.CheckBranchConflicts` and
 `StartMergeWithOptions` with a user-selected target. It remains available when
 the project default is unknown.
 
@@ -101,7 +88,7 @@ Enabling Developer Mode does not schedule a shared-change check after Save.
 | `ListSessions(repoPath)` / `GetSessionState(sessionID)` | Read retained session snapshots |
 | `GetSessionConflicts(sessionID)` / `GetSessionConflictResolutionData(...)` | Read conflicts through the shared resolver |
 | `ResolveSessionConflictWithSide/Content/Decisions(...)` | Apply decisions and finish the merge after the last conflict |
-| `FinishSession(sessionID)` | Save a resolved recovery merge locally (also retains legacy isolated Finish) |
+| `FinishSession(sessionID)` | Save a resolved recovery merge locally; also retain legacy isolated Finish |
 | `ShareSession(sessionID)` | Continue Sync by publishing the saved result |
 | `CancelSession(sessionID)` | Restore an unfinished merge, or close a completed Sync review and keep saved work |
 | `RecoverSessions()` | Reconcile persisted sessions at startup |

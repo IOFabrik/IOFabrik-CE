@@ -1,10 +1,10 @@
-# Backend Architecture
+# Backend architecture
 
-> All backend logic lives in `services/*.go`. This document covers the patterns, conventions, and infrastructure that backend services build upon.
+Backend services live in `services/*.go`. Use this page when adding or changing a service to follow the shared conventions for CLI execution, storage, concurrency, and error handling.
 
-## Service Pattern
+## Service pattern
 
-Every backend service follows the same pattern:
+A service that runs CLI commands and emits events follows this pattern:
 
 ```go
 // services/my_service.go
@@ -29,22 +29,23 @@ func (s *MyService) SetApp(app *application.App) {
 func (s *MyService) DoSomething(repoPath string) OperationResult {
     result := s.runner.RunGit(repoPath, "status", "--porcelain")
     if !result.Success {
-        return failedOp(result.Error)
+        return failedOp("The project status could not be read. Check the folder and try again.")
     }
     return successOp("Done")
 }
 ```
 
-### Key Rules
-1. **Constructor** always named `New<ServiceName>()`
-2. **CLI execution** always through `CommandRunner` — never `exec.Command()` directly
-3. **Mutations** return `OperationResult{Success, Message, Error}`
-4. **Queries** return typed structs (auto-serialized to TypeScript)
-5. **Event emission** requires `SetApp()` callback wired in `main.go`
+### Key rules
 
-## OperationResult — Standard Return Type
+1. Name the constructor `New<ServiceName>()`.
+2. Run CLI commands through `CommandRunner`. Do not call `exec.Command()` directly.
+3. Return `OperationResult{Success, Message, Error}` from mutations.
+4. Return typed structs from queries so Wails can serialize them for TypeScript.
+5. Pass the Wails app through `SetApp()` in `main.go` when a service emits events.
 
-All mutation operations (commit, push, merge, etc.) return this type:
+## OperationResult, standard return type
+
+Mutation methods, such as commit, push, and merge, use this return type:
 
 ```go
 type OperationResult struct {
@@ -58,9 +59,9 @@ func successOp(msg string) OperationResult
 func failedOp(errMsg string) OperationResult
 ```
 
-The frontend checks `.Success` and displays `.Message` (success toast) or `.Error` (error toast).
+Generated bindings use the JSON field names. The frontend checks `.success` and displays `.message` in a success toast or `.error` in an error toast.
 
-## Service Registration
+## Service registration
 
 All services are registered in `main.go`:
 
@@ -70,7 +71,7 @@ app := application.New(application.Options{
         application.NewService(services.NewGitService()),
         application.NewService(services.NewLFSService()),
         application.NewService(services.NewGitHubService()),
-        // ... 12 more in the initial registration
+        // ... 13 more in the initial registration
     },
 })
 
@@ -78,41 +79,43 @@ appUpdateService := services.NewAppUpdateService(Version, app)
 app.RegisterService(application.NewService(appUpdateService))
 ```
 
-After app creation, services needing event emission get wired:
+After creating the app, pass it to services that need to emit events. For example:
 
 ```go
 progressService.SetApp(app)
 fileWatcherService.SetApp(app)
 repoSettingsService.SetApp(app)
-debugService.SetApp(app)
+services.GetDebugLogger().SetApp(app)
 localBinService.SetApp(app)
 ```
 
 See [Services Index](Services%20Index.md) for the complete list.
 
-## CommandRunner — CLI Execution Engine
+## CommandRunner, CLI execution engine
 
-> Full details: [CommandRunner](../infrastructure/CommandRunner.md)
+See [CommandRunner](../infrastructure/CommandRunner.md) for details.
 
-All CLI execution goes through `CommandRunner` (`services/runner.go`). This centralizes:
-- Timeout management (30s default)
-- Platform-specific env sanitization (Windows ASKPASS removal)
-- Non-interactive mode forcing (`GIT_TERMINAL_PROMPT=0`)
-- Debug logging of every command
-- Console window hiding (Windows)
+Run CLI commands through `CommandRunner` in `services/runner.go`. It handles:
 
-**Key methods:**
+- Timeouts, with a 30-second default.
+- Platform-specific environment cleanup, including Windows ASKPASS removal.
+- Non-interactive execution with `GIT_TERMINAL_PROMPT=0`.
+- Debug logging for each command.
+- Hidden console windows on Windows.
+
+Use these methods to run commands:
 
 | Method | Use Case |
 |--------|----------|
 | `RunGit(repoPath, args...)` | Standard git commands |
 | `RunGh(workDir, args...)` | GitHub CLI commands |
-| `RunGitRaw(repoPath, args...)` | Binary output (images, PDFs) |
+| `RunGitRaw(repoPath, args...)` | Binary output for images and PDFs |
 | `Run(workDir, name, args...)` | Arbitrary CLI commands |
-| `RunWithContext(ctx, ...)` | Custom timeout (auth flows) |
+| `RunWithContext(ctx, ...)` | Custom timeout for authentication flows |
 | `RunWithStdin(workDir, stdin, name, args...)` | Stdin injection |
 
-**CommandResult:**
+Most calls return a `CommandResult`. `RunGitRaw` returns bytes and an error.
+
 ```go
 type CommandResult struct {
     Stdout   string
@@ -123,51 +126,46 @@ type CommandResult struct {
 }
 ```
 
-## CLI Resolver — Binary Path Resolution
+## CLI resolver, binary path resolution
 
-> Full details: [CLI Resolver](../infrastructure/CLI%20Resolver.md)
+See [CLI Resolver](../infrastructure/CLI%20Resolver.md) for details.
 
-`services/cli_resolver.go` resolves `git`, `gh`, and `git-lfs` binaries in priority order:
+`services/cli_resolver.go` resolves `git`, `gh`, and `git-lfs` binaries in this order:
 
-1. **Platform-local managed binaries** — Windows `%LOCALAPPDATA%\IOFabrik\tools\bin`
-2. **Bundled app resources** — macOS `.app/Contents/Resources/`
-3. **System PATH** — `exec.LookPath()`
-4. **Common install paths** — Windows Program Files, scoop, etc.
-5. **Bare command fallback** — `"git"` (lets OS do final lookup)
+1. Managed binaries in Windows `%LOCALAPPDATA%\IOFabrik\tools\bin`.
+2. Bundled macOS app resources in `.app/Contents/Resources/`.
+3. The system `PATH`, using `exec.LookPath()`.
+4. Common installation paths, including Windows Program Files and Scoop.
+5. A bare command name such as `"git"`, which leaves the final lookup to the OS.
 
-Results are **cached via `sync.Once`**. Call `RefreshCLIPaths()` after installing new tools.
+The resolver caches results with `sync.Once`. Call `RefreshCLIPaths()` after installing tools.
 
-## Data Paths — Storage Layout
+## Data paths, storage layout
 
-> Full details: [Data Paths](../infrastructure/Data%20Paths.md)
+See [Data Paths](../infrastructure/Data%20Paths.md) for details.
 
-All data storage follows XDG conventions via `services/data_paths.go`:
+`services/data_paths.go` defines configuration, log, and tool directories:
 
 | Data | Windows | macOS |
 |------|---------|-------|
-| Settings | `%APPDATA%\IOFabrik\config\settings.json` | `~/.config/IOFabrik/config/settings.json` |
-| Repo settings | `%APPDATA%\IOFabrik\config\repositories\` | `~/.config/IOFabrik/config/repositories/` |
+| Settings | `%LOCALAPPDATA%\IOFabrik\config\settings.json` | `~/Library/Application Support/IOFabrik/config/settings.json` |
+| Repo settings | `%LOCALAPPDATA%\IOFabrik\config\repositories\` | `~/Library/Application Support/IOFabrik/config/repositories/` |
 | Logs | `%LOCALAPPDATA%\IOFabrik\logs\` | `~/Library/Caches/IOFabrik/logs/` |
 | Portable tools | `%LOCALAPPDATA%\IOFabrik\tools\bin\` | N/A |
 
-On startup, `RunDataLayoutMigration()` migrates legacy `iofabrik` paths to canonical `IOFabrik` paths (non-destructive, one-time).
+At startup, `RunDataLayoutMigration()` moves legacy `iofabrik` paths to the canonical `IOFabrik` paths. The migration runs once and preserves existing data.
 
-## Debug Logger — Ring-Buffer Logging
+## Debug logger, ring-buffer logging
 
-> Full details: [Debug Logger](../infrastructure/Debug%20Logger.md)
+See [Debug Logger](../infrastructure/Debug%20Logger.md) for details.
 
-`services/debug_logger.go` provides a thread-safe, singleton ring-buffer logger:
+`services/debug_logger.go` holds up to 5,000 entries in a thread-safe singleton ring buffer. Entries use the `command`, `method`, `event`, `error`, and `lifecycle` categories.
 
-- **Capacity:** 5,000 entries (circular buffer)
-- **Categories:** `command`, `method`, `event`, `error`, `lifecycle`
-- **Toggle:** Near-zero cost when disabled (`atomic.Bool`)
-- **Redaction:** GitHub PATs and URL passwords automatically masked
-- **Export:** JSON files in logs dir; auto-cleanup after 7 days
-- **Live streaming:** New entries emitted via `debug:new-log` event
+An `atomic.Bool` flag controls logging. The logger masks GitHub personal access tokens and URL passwords, exports JSON files to the log directory, and removes exports after seven days. It emits new entries through `debug:new-log`.
 
-## Concurrency Patterns
+## Concurrency patterns
 
-Services use standard Go concurrency where it makes sense:
+Use Go concurrency for independent operations, such as parallel configuration reads:
 
 ```go
 // Parallel git config reads (SettingsService)
@@ -178,20 +176,19 @@ go func() { defer wg.Done(); globalName = s.runner.RunGit(...) }()
 wg.Wait()
 ```
 
-**Rules:**
-- Use `sync.WaitGroup` for parallel CLI calls
-- Use `sync.Once` for one-time initialization (CLI resolver)
-- Use `sync.Mutex` for shared mutable state (debug logger, file watcher)
-- Use `atomic.Bool` for flags (debug toggle)
-- Background goroutines (file watcher, background tasks) must be stoppable via context cancellation
+- Use `sync.WaitGroup` to wait for parallel CLI calls.
+- Use `sync.Once` for one-time initialization, such as CLI resolution.
+- Use `sync.Mutex` to protect shared mutable state in services such as the debug logger and file watcher.
+- Use `atomic.Bool` for flags, such as the debug toggle.
+- Support context cancellation for background goroutines, including file watchers and maintenance tasks.
 
-## Error Handling
+## Error handling
 
-- **CLI failures:** Check `CommandResult.Success` → return `failedOp(result.Error)`
-- **Parse errors:** Return meaningful message, not raw parse errors
-- **Timeouts:** 30s default; configurable per-call via context
-- **User-facing errors:** Must follow [User-Facing Terminology](../../product/User-Facing%20Terminology.md) guidelines
+- Check `CommandResult.Success` after a CLI call. Translate failures into a message the user can act on before returning `failedOp(...)`.
+- Explain parse failures without exposing raw parser output.
+- Use the default 30-second timeout or set a per-call timeout through a context.
+- Follow the [user-facing terminology](../../product/User-Facing%20Terminology.md) guidelines for all displayed errors.
 
 ---
 
-**Next:** [Services Index](Services%20Index.md) | [CommandRunner](../infrastructure/CommandRunner.md) | [CLI Resolver](../infrastructure/CLI%20Resolver.md) | [Data Paths](../infrastructure/Data%20Paths.md)
+Next: [Services Index](Services%20Index.md) | [CommandRunner](../infrastructure/CommandRunner.md) | [CLI Resolver](../infrastructure/CLI%20Resolver.md) | [Data Paths](../infrastructure/Data%20Paths.md)

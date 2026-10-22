@@ -1,10 +1,6 @@
 # FileSystemService
 
-> `services/filesystem_service.go` — ~734 lines. File operations, directory listing, and OS integration.
-
-## Overview
-
-FileSystemService provides file I/O operations that the frontend needs — reading file contents (text or base64-encoded binary), listing directories, opening files in the OS default app, and clipboard operations.
+`services/filesystem_service.go` provides file and directory access for the frontend. `FileSystemService` reads text and base64-encoded files, lists directories, opens files with the OS default application, and accesses the clipboard.
 
 ## Constructor
 
@@ -14,29 +10,26 @@ func NewFileSystemService() *FileSystemService {
 }
 ```
 
-No `CommandRunner` needed — uses Go standard library directly.
+The constructor has no dependencies. File reads and directory listings use the Go standard library.
 
-## Key Methods
+## Key methods
 
-### Directory Operations
+### Directory operations
+
 | Method | Purpose |
 |--------|---------|
 | `ListDirectory(path)` | List directory contents with file metadata |
 | `ListDirectoryWithOptions(path, includeHidden)` | List directory contents with optional hidden entries |
-| `ListDirectoryRecursive(path, maxDepth)` | Recursive listing with depth limit |
-| `GetDirectorySize(path)` | Calculate total directory size |
-| `CreateDirectory(path)` | Create directory (with parents) |
 
-### File Reading
+### File reading
+
 | Method | Purpose |
 |--------|---------|
 | `ReadTextFile(path)` | Read file as UTF-8 text |
-| `ReadFileBase64(path)` | Read file as base64-encoded string (for binary files) |
-| `GetFileInfo(path)` | File metadata (size, modified, permissions) |
-| `FileExists(path)` | Check if path exists |
-| `IsDirectory(path)` | Check if path is a directory |
+| `ReadFileBase64(path)` | Read a binary file as a base64-encoded string |
 
-### OS Integration
+### OS integration
+
 | Method | Purpose |
 |--------|---------|
 | `OpenFile(path)` | Open file in OS default application |
@@ -46,12 +39,12 @@ No `CommandRunner` needed — uses Go standard library directly.
 | `MoveToTrash(path)` | Move file to Trash/Recycle Bin |
 
 ### Clipboard
+
 | Method | Purpose |
 |--------|---------|
 | `CopyToClipboard(text)` | Copy text to system clipboard |
-| `ReadFromClipboard()` | Read text from system clipboard |
 
-## Key Types
+## Key types
 
 ```go
 type FileEntry struct {
@@ -85,17 +78,17 @@ time. If metadata is unavailable, visibility falls back to the name rule and
 size and modification time remain zero. Listing does not change file attributes.
 
 Each listing reads current metadata. The Explorer reloads on navigation, toggle
-changes, and **Reload**. An attribute-only change on Windows does not trigger
+changes, and Reload. An attribute-only change on Windows does not trigger
 automatic refresh because the current watcher does not request attribute
 notifications. This filter applies to the file browser only. Git status, Save,
 history, conflict handling, and watcher coverage keep their existing behavior.
 
-## Usage Notes
+## Usage notes
 
-- **Text vs Binary:** Use `ReadTextFile` for source code, config files. Use `ReadFileBase64` for images, PDFs, and binary files displayed in [viewers](../../frontend/Viewer%20System.md).
-- **Path handling:** All paths should be absolute. The frontend gets repo root from [GitService](GitService.md) and constructs full paths.
-- **Security:** File operations are sandboxed to user-accessible paths only. No symlink following outside the repo.
+- Use `ReadTextFile` for source code and configuration files. Use `ReadFileBase64` for images, PDFs, and binary files displayed in [viewers](../../frontend/Viewer%20System.md).
+- Pass absolute paths. The frontend gets the repository root from [GitService](GitService.md) and constructs full paths.
+- File access uses the running user's OS permissions. The file readers do not enforce a repository boundary or reject symlinks.
 
 ---
 
-**Related:** [FileDialogService](Other%20Services.md#filedialogservice) | [Viewer System](../../frontend/Viewer%20System.md)
+Related: [FileDialogService](Other%20Services.md#filedialogservice) | [Viewer System](../../frontend/Viewer%20System.md)

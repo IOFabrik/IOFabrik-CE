@@ -1,57 +1,61 @@
-# UI Components
+# UI components
 
-> shadcn-style Radix-based primitives in `frontend/src/shared/ui/`.
+Reuse the components in `frontend/src/shared/ui/` before creating new controls.
+They combine app-owned components with Radix-based menus, popovers, and tooltips.
+Tailwind classes supply styling; `cva`, `clsx`, and `tailwind-merge` handle variants
+and class composition.
 
-## Overview
+## Available components
 
-All reusable UI components live in `shared/ui/`. They follow the [shadcn/ui](https://ui.shadcn.com/) pattern: Radix UI headless primitives wrapped with Tailwind CSS styling using `cva` (class-variance-authority), `clsx`, and `tailwind-merge`.
+### Form controls
 
-## Available Components
-
-### Form Controls
 | Component | File | Based On |
 |-----------|------|----------|
-| `Button` | `button.tsx` | Custom (cva variants) |
+| `Button` | `button.tsx` | Custom cva variants |
 | `ButtonGroup` | `button-group.tsx` | Custom |
 | `Input` | `input.tsx` | HTML input + Tailwind |
 | `Textarea` | `textarea.tsx` | HTML textarea + Tailwind |
-| `Label` | `label.tsx` | Radix Label |
-| `Select` | `select.tsx` | Radix Select |
-| `Switch` | `switch.tsx` | Radix Switch |
+| `Label` | `label.tsx` | HTML label + Tailwind |
+| `Select` | `select.tsx` | App-owned control using Popover |
+| `Switch` | `switch.tsx` | App-owned button with switch semantics |
 
 ### Feedback
+
 | Component | File | Based On |
 |-----------|------|----------|
-| `Badge` | `badge.tsx` | Custom (cva variants) |
-| `Progress` | `progress.tsx` | Radix Progress |
-| `ProgressModal` | `progress-modal.tsx` | Custom (Radix Dialog + Progress) |
+| `Badge` | `badge.tsx` | Custom cva variants |
+| `Progress` | `progress.tsx` | App-owned progress indicator |
+| `ProgressModal` | `progress-modal.tsx` | App-owned dialog + Progress |
 | `Spinner` | `Spinner.tsx` | Custom SVG animation |
 | `Toaster` | `sonner.tsx` | sonner library |
 | `Tooltip` | `tooltip.tsx` | Radix Tooltip |
 
 ### Layout
+
 | Component | File | Based On |
 |-----------|------|----------|
-| `Card` | `card.tsx` | Custom (Tailwind) |
+| `Card` | `card.tsx` | Custom Tailwind component |
 | `Table` | `table.tsx` | HTML table + Tailwind |
 
 ### Overlays
+
 | Component | File | Based On |
 |-----------|------|----------|
-| `AlertDialog` | `alert-dialog.tsx` | Radix AlertDialog |
+| `AlertDialog` | `alert-dialog.tsx` | Shared app-owned dialog base |
 | `ContextMenu` | `context-menu.tsx` | Radix ContextMenu |
 | `DropdownMenu` | `dropdown-menu.tsx` | Radix DropdownMenu |
 | `Popover` | `popover.tsx` | Radix Popover |
 
-### State Displays
+### State displays
+
 | Component | File | Purpose |
 |-----------|------|---------|
 | `EmptyState` | `EmptyState.tsx` | Empty list/page placeholder |
 | `LoadingState` | `LoadingState.tsx` | Loading indicator with message |
 | `RecoveryBanner` | `RecoveryBanner.tsx` | Stuck state recovery UI |
-| `UndoLastSaveDialog` | `UndoLastSaveDialog.tsx` | Rewind confirmation |
+| `UndoLastSaveDialog` | `UndoLastSaveDialog.tsx` | Undo Last Save confirmation |
 
-## Usage Pattern
+## Usage pattern
 
 ```tsx
 import { Button } from '../shared/ui/button';
@@ -70,14 +74,14 @@ import { AlertDialog, AlertDialogTrigger, AlertDialogContent } from '../shared/u
 </Card>
 ```
 
-## Button Variants
+## Button variants
 
 ```tsx
 <Button variant="default">Primary Action</Button>
 <Button variant="destructive">Delete</Button>
 <Button variant="outline">Secondary</Button>
 <Button variant="ghost">Subtle</Button>
-<Button variant="link">Link Style</Button>
+<Button variant="secondary">Secondary</Button>
 
 <Button size="sm">Small</Button>
 <Button size="default">Default</Button>
@@ -85,26 +89,24 @@ import { AlertDialog, AlertDialogTrigger, AlertDialogContent } from '../shared/u
 <Button size="icon">Icon Only</Button>
 ```
 
-## Icon Usage
+## Icon usage
 
-All icons from `lucide-react` (v0.562):
+Use `lucide-react` and the shared `ICON_SIZES` constants:
 
 ```tsx
 import { FolderOpen, GitBranch, Settings } from 'lucide-react';
 import { ICON_SIZES } from '../shared/constants';
 
-<FolderOpen size={ICON_SIZES.xs} />  // 14px — status indicators
-<FolderOpen size={ICON_SIZES.sm} />  // 16px — default
-<FolderOpen size={ICON_SIZES.md} />  // 20px — activity bar
-<FolderOpen size={ICON_SIZES.lg} />  // 28px — profile avatars
+<FolderOpen size={ICON_SIZES.xs} />  // 14px, status indicators
+<FolderOpen size={ICON_SIZES.sm} />  // 16px, default
+<FolderOpen size={ICON_SIZES.md} />  // 20px, activity bar
+<FolderOpen size={ICON_SIZES.lg} />  // 28px, profile avatars
 ```
 
-**Rules:**
-- Use `lucide-react` exclusively — no other icon libraries
-- Always use `ICON_SIZES` constant — never hardcode pixel values
-- Match icon size to context (see table above)
+Use `lucide-react` for icons. Set sizes with `ICON_SIZES` rather than hardcoded
+pixel values, and match the size to its role as shown above.
 
-## Theme Integration
+## Theme integration
 
 Components use theme-aware CSS custom properties:
 
@@ -116,11 +118,9 @@ Components use theme-aware CSS custom properties:
 :root { --color-theme-base: #0a0a0a; --color-theme-primary: #e0e0e0; }
 ```
 
-Components reference these via Tailwind classes:
+Use the tokens through Tailwind classes:
 ```tsx
 className="bg-theme-base text-theme-primary border-theme-muted"
 ```
 
----
-
-**Related:** [Frontend Architecture](Frontend%20Architecture.md) | [Layout System](Layout%20System.md)
+Related: [Frontend Architecture](Frontend%20Architecture.md) | [Layout System](Layout%20System.md)

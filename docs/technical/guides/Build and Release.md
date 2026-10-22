@@ -1,6 +1,7 @@
-# Build and Release
+# Build and release
 
-> Build and package a local IOFabrik desktop application.
+This guide covers local builds, platform packages, Windows release artifacts,
+and offline installer contents. Run repository tasks from the repository root.
 
 ## Prerequisites
 
@@ -150,13 +151,13 @@ numeric file version `0.0.2.0` and product version `0.0.2`.
 Run `node --test scripts/generate-windows-version-info.test.mjs` to check this
 metadata generation, including development versions and invalid inputs.
 
-**Related:** [Development Setup](../../onboarding/Development%20Setup.md) | [Architecture Overview](../architecture/Architecture%20Overview.md) | [Auto-Updater](../infrastructure/Auto-Updater.md) | [Testing Guide](Testing%20Guide.md)
+Related: [Development Setup](../../onboarding/Development%20Setup.md) | [Architecture Overview](../architecture/Architecture%20Overview.md) | [Auto-Updater](../infrastructure/Auto-Updater.md) | [Testing Guide](Testing%20Guide.md)
 
 ## Offline Windows tools and storage
 
 Windows NSIS installers include regular MinGit, GitHub CLI, and Git LFS, with
-support files and licenses. WebView2 is **not** included or downloaded: the target
-machine must already have the WebView2 Runtime (normally supplied by Windows 11).
+support files and licenses. The installer does not include or download WebView2. The target
+machine must already have the WebView2 Runtime, which Windows 11 normally supplies.
 The standalone application executable is an update/development artifact, not a
 complete offline installation package.
 
@@ -189,9 +190,9 @@ A package includes one architecture; use the matching tools and application.
 The application never downloads missing tools; users repair an incomplete
 installation by rerunning the full installer.
 
-The default Windows footprint is `%LOCALAPPDATA%\IOFabrik`:
+The default Windows storage directory is `%LOCALAPPDATA%\IOFabrik`:
 
-- `app`: application and uninstaller (the installer still permits a custom path).
+- `app`: application and uninstaller. The installer also permits a custom path.
 - `tools\bin\git`, `tools\bin\gh`, `tools\bin\lfs`: installer-managed tools.
 - `config`: app settings and `repositories` settings.
 - `logs`, `cache`, `integration`: diagnostics and working data.
@@ -200,8 +201,8 @@ The default Windows footprint is `%LOCALAPPDATA%\IOFabrik`:
 
 Startup migrates earlier roaming settings, repository settings, logs, browser
 profile, and legacy tools when appropriate. Existing destination files win;
-conflicting historical files are retained. The v2 marker runs even if v1 already
-completed. New settings no longer roam between Windows machines. macOS and Linux
+conflicting historical files are retained. The current migration uses `migrations/data-layout-v3.json` and runs even when
+an earlier migration completed. New settings no longer roam between Windows machines. macOS and Linux
 retain their existing OS-specific config/cache locations. Shared Git identity,
 GitHub CLI authentication/configuration, OS keychain entries, and project folders
 remain in their existing locations; IOFabrik does not take ownership of them.
@@ -212,7 +213,8 @@ folder; custom installation folders are not recursively removed. Uninstall remov
 application files and bundled tools. Settings, logs, cache, integration state, and
 browser data are retained unless the user selects **Remove user data**.
 
-Before distribution, use a clean Windows VM with networking disabled: install,
-launch, create a local project, save a change, and verify Git LFS initialization.
+Before distribution, disable networking in a clean Windows VM. Install and
+launch the app, create a local project, save a change, and verify Git LFS
+initialization.
 Repeat with prior-version settings and with the optional data-removal uninstall
 choice. NSIS compilation and cross-compilation alone do not replace this test.

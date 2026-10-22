@@ -1,9 +1,10 @@
 # Sync and Merge user test script
 
-These manual acceptance cases cover the workflows retained after removal of the
-feature-branch Update action. This document defines checks, not execution results.
-Run them in disposable repositories with a local bare remote and a second clone
-for simulating team changes. Record the source commit, platform, and outcome.
+> Check saving, Sync conflict review, explicit Merge, and recovery from older Update sessions.
+
+These cases cover the current workflows after removal of the feature-branch Update action. They define acceptance criteria, not execution results.
+
+Run the cases in disposable repositories with a local bare remote and a second clone to simulate team changes. Record the source commit, platform, and outcome.
 
 ## Save and explicit Merge
 
@@ -48,7 +49,7 @@ for simulating team changes. Record the source commit, platform, and outcome.
 
 ## Unknown defaults and routing
 
-Repeat the Sync conflict, cancellation, sharing-failure and restart checks above
+Repeat the Sync conflict, cancellation, sharing failure, and restart checks above
 with no known GitHub default and no fallback. Confirm Sync offers confirmation,
 never a default chooser. Cancel the initial confirmation and verify neither the
 local nor remote branch changed. Switch projects while confirmation is open and
@@ -61,8 +62,7 @@ renamed fetch mappings. Change the project default and branch routing while a
 conflict review is open; Continue Sync must retain its original publication target.
 
 Also check no-upstream same-name publication, unsaved-file refusal, failed pulls,
-and failed pushes after a conflict-free pull. The latter must offer Continue Sync
-for the saved result, including after restarting, without another automatic pull.
+and failed pushes after a conflict-free pull. A failed push after a conflict-free pull must offer Continue Sync for the saved result. Confirm that this remains available after restarting and does not trigger another automatic pull.
 Advance the remote before retrying a failed push. After the push-only retry is
 rejected, choose **Close review** and confirm. Verify local and remote revisions
 are unchanged, then use Sync to include and share the latest remote work.

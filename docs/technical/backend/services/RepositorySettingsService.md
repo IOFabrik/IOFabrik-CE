@@ -1,10 +1,6 @@
 # RepositorySettingsService
 
-> `services/repository_settings_service.go` — ~1,578 lines. Per-repository configuration, background tasks, diagnostics, and recovery tools.
-
-## Overview
-
-RepositorySettingsService manages per-repo settings (separate from app-wide [SettingsService](SettingsService.md)), runs background maintenance tasks, provides diagnostic tools, and offers recovery mechanisms for stuck git states.
+`services/repository_settings_service.go` manages settings for individual repositories. `RepositorySettingsService` also runs background tasks, checks repository health, and provides recovery tools for interrupted Git operations. [SettingsService](SettingsService.md) manages app-wide settings.
 
 ## Constructor
 
@@ -18,11 +14,11 @@ func NewRepositorySettingsService() *RepositorySettingsService {
 }
 ```
 
-Requires `SetApp()` for event emission (`background-task-completed`).
+Call `SetApp()` to enable `background-task-completed` events.
 
-## Repository Settings
+## Repository settings
 
-Each repo gets its own settings file, identified by a unique ID derived from the repo path:
+The service derives a repository ID from its path and uses that ID for the settings filename:
 
 ```go
 // Repo ID = first 16 hex chars of SHA-256(repoPath)
@@ -32,9 +28,9 @@ func generateRepoID(repoPath string) string {
 }
 ```
 
-Settings stored at: `<config>/repositories/<repoID>.json`
+Settings are stored at `<config>/repositories/<repoID>.json`.
 
-### RepositorySettings Structure
+### RepositorySettings structure
 
 ```go
 type RepositorySettings struct {
@@ -56,9 +52,9 @@ type RepositorySettings struct {
 }
 ```
 
-## Background Tasks
+## Background tasks
 
-Three types of background tasks run automatically per-repo:
+Each repository can run these background tasks:
 
 | Task | Default Interval | Git Command | Purpose |
 |------|-----------------|-------------|---------|
@@ -66,10 +62,10 @@ Three types of background tasks run automatically per-repo:
 | `TaskLFSFetch` | 10 min | `git lfs fetch --recent` | Pre-download recent LFS objects |
 | `TaskMaintenance` | 30 min | `git maintenance run` | Pack refs, commit graph, loose objects |
 
-### Task Lifecycle
+### Task lifecycle
 
-```
-Repo opened → LoadOrCreateSettings()
+```text
+Repo opened → GetSettings(repoPath)
   → StartBackgroundTasks()
     → For each enabled task:
       → Start goroutine with ticker at configured interval
@@ -78,7 +74,7 @@ Repo opened → LoadOrCreateSettings()
 Repo closed → StopBackgroundTasks()
 ```
 
-### Task Status Tracking
+### Task status tracking
 
 ```go
 type BackgroundTaskStatus struct {
@@ -92,11 +88,11 @@ type BackgroundTaskStatus struct {
 }
 ```
 
-## In-Repo Config Files
+## In-Repo config files
 
-Settings that should be shared with collaborators are stored inside the repo:
+The repository contains shared and personal settings:
 
-```
+```text
 .iofabrik/
 ├── config.json    ← Shared (committed): CreatedAt, CreatedBy, AppVersion
 └── local.json     ← Personal (gitignored): LocalOnlyMode, DefaultBranch
@@ -109,15 +105,11 @@ precedence. Writes use `.iofabrik/` and add `.iofabrik/local.json` and
 also protects atomic-write temporary files from a simultaneous Save.
 The legacy shared files remain available for older clients.
 
-## Project Default Branch
+## Project default branch
 
-Repository Settings shows the effective identity and its source: GitHub, local
-fallback, or unknown. GitHub's default (including cached identity) is authoritative
-and cannot be overridden. **Choose fallback** is available only without a known
-GitHub default. **Use as fallback** confirms the preference in a single dialog;
-it changes neither the checkout nor GitHub. **Clear fallback** removes the
-preference without requiring a replacement. Cancelled and failed writes retain
-the previous setting. An unavailable fallback keeps its exact name in Settings.
+Repository Settings shows the effective default-branch identity and whether it comes from GitHub, a local fallback, or neither source. A known GitHub default, including a cached identity, takes precedence over the fallback.
+
+Choose fallback is available only when the GitHub default is unknown. Use as fallback confirms the preference in one dialog without changing the checkout or GitHub. Clear fallback removes the preference without requiring a replacement. Cancelled or failed writes keep the previous setting. Settings keeps the exact name of an unavailable fallback.
 
 | Method | Behavior |
 | --- | --- |
@@ -131,14 +123,11 @@ the previous setting. An unavailable fallback keeps its exact name in Settings.
 lookup diagnostics. A GitHub default with no fetched commits remains identified.
 Each operation must validate the refs and commits it needs. `fallbackBranch` and
 `fallbackStatus` describe the saved preference independently of the active source.
-The obsolete `mode` and universal `availability` fields have been removed.
-Consumers use identity for classification and validate each operation's own
-requirements independently.
+Consumers classify the branch by identity and validate the requirements of each operation. The result no longer has the obsolete `mode` and universal `availability` fields.
 
 Discovery runs on project open and explicit refresh, using
 `gh repo view <origin-repository> --json nameWithOwner,defaultBranchRef`.
-GitHub may return a canonical repository name after a rename or transfer; discovery
-accepts that response and keeps the cache bound to the explicitly requested origin.
+GitHub may return a canonical repository name after a rename or transfer. Discovery accepts that response and keeps the cache bound to the requested origin.
 Tool/authentication/network failures and malformed, missing, or invalid
 metadata retain the last successful same-origin identity. A valid response with
 an explicit `defaultBranchRef: null` clears automatic identity, exposing the
@@ -149,8 +138,7 @@ Personal settings in `.iofabrik/local.json` bind the automatic cache and fallbac
 to origin identity. Equivalent GitHub SSH/HTTPS URLs share an identity. A different
 origin invalidates both preferences, including during discovery; switching back
 does not restore them. Non-GitHub origins use a digest so remote credentials are
-not persisted. Legacy manual selections migrate to subordinate fallbacks, bound
-to the stored automatic origin where available (otherwise the current origin).
+not persisted. Legacy manual selections migrate to fallbacks bound to the stored automatic origin. If that origin is unavailable, migration uses the current origin.
 Legacy initialization records are bound to no origin. Writes replace the file
 atomically and preserve unrelated personal settings.
 
@@ -159,43 +147,29 @@ first Save. Imported repositories receive no inferred default, but the current
 unborn branch is available for explicit selection. A disappeared fallback remains
 configured and unavailable; it supplies no effective identity.
 
-The existing `RepoContext` owns Settings state. Project sessions reject late
-responses and cancel a prior project's dialog. Selection and clearing carry the
-observed origin identity; a delayed confirmation cannot change a new origin's
-preference. This is a Settings-only selection dialog: no operation waits for or
-resumes from it. Save offers its own per-operation choices when identity is
-unknown and never requires fallback selection. Merge uses an explicit operation target and only
-suggests an available default. Saving does not start a shared-change check. Active operations keep their captured targets
-when this setting changes. The remaining #103 slices cover Sync, safeguards,
-Change Request, and History behavior.
+`RepoContext` owns the Settings state. Project sessions reject late responses and cancel a previous project's dialog. Selection and clearing include the observed origin identity, so a delayed confirmation cannot change the preference for a new origin.
 
-## Diagnostics
+Operations do not wait for or resume from the Settings selection dialog. When identity is unknown, Save offers choices for that operation without requiring a fallback. Merge uses an explicit target and suggests the default only when it is available. Saving does not start a check for shared changes. Changing the setting does not alter the targets captured by active operations.
+
+## Diagnostics and recovery
 
 | Method | Purpose |
 |--------|---------|
-| `RunDiagnostics(repoPath)` | Comprehensive repo health check |
-| `GetRepoSize(repoPath)` | Total size of repo + LFS objects |
-| `GetGitVersion()` | Git CLI version |
-| `GetLFSVersion()` | git-lfs CLI version |
-| `CheckRemoteConnectivity(repoPath)` | Test connection to remote |
+| `DiagnoseRepository(repoPath)` | Inspect repository state and recovery options |
+| `RepairRepository(repoPath)` | Run repository repair checks and maintenance |
+| `ResetHard(repoPath, ref, confirm)` | Reset to a chosen revision after confirmation |
+| `RemoveStaleLocks(repoPath)` | Remove stale lock files |
+| `GetReflog(repoPath, limit)` | Read recovery entries |
+| `RecoverToReflogEntry(repoPath, hash, createBranch, branchName)` | Recover a saved revision |
 
-## Recovery Tools
-
-| Method | Purpose |
-|--------|---------|
-| `RepairRepo(repoPath)` | Run `git fsck` + `git gc` |
-| `ResetToRemote(repoPath, branch)` | Hard reset to `origin/<branch>` |
-| `CleanupLocks(repoPath)` | Remove stale lock files |
-
-## Gitignore Templates
+## Gitignore templates
 
 | Method | Purpose |
 |--------|---------|
 | `GetGitignoreTemplates()` | List available `.gitignore` templates |
-| `ApplyGitignoreTemplate(repoPath, templateID)` | Apply template to repo |
-| `GetCurrentGitignore(repoPath)` | Read current `.gitignore` |
-| `UpdateGitignore(repoPath, content)` | Write new `.gitignore` content |
+| `ApplyGitignoreTemplate(repoPath, templateID)` | Apply a template to the repository |
+
 
 ---
 
-**Related:** [SettingsService](SettingsService.md) (app-wide) | [GitService](GitService.md) | [FileWatcherService](FileWatcherService.md)
+Related: [SettingsService](SettingsService.md) | [GitService](GitService.md) | [FileWatcherService](FileWatcherService.md)

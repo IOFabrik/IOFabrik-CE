@@ -1,168 +1,98 @@
-# Context Providers
+# Context providers
 
-> Three React Contexts manage all application state.
+The application providers separate account state, repository operations, layout,
+and conflict review. Extend `RepoContext` or `LayoutContext` for new shared state;
+do not add another React Context.
 
-## Provider Hierarchy
+## Provider hierarchy
+
+[`App.tsx`](../../../frontend/src/app/App.tsx) mounts the providers in this order:
 
 ```tsx
-<AuthProvider>           // Session, login/logout
-  <AuthGate>             // Session hydration
-    <RepoProvider>       // Git state machine
-      <LayoutProvider>   // UI state (sidebar, tabs, theme)
-        <AppLayout />    // VS Code-like shell
+<AuthProvider>
+  <AuthGate>
+    <RepoProvider>
+      <LayoutProvider>
+        <IntegrationSessionProvider>
+          <ConflictQueueProvider>
+            <AppLayout />
+          </ConflictQueueProvider>
+        </IntegrationSessionProvider>
       </LayoutProvider>
     </RepoProvider>
   </AuthGate>
 </AuthProvider>
 ```
 
+`AuthGate` waits for session hydration before mounting the shell. The app also
+supports guest mode. `LayoutProvider` sits above the conflict providers because
+the conflict queue reads the Developer Mode setting.
+
 ## RepoContext
 
-> `frontend/src/domain/repo/context/RepoContext.tsx` — ~3,052 lines
+[`RepoContext.tsx`](../../../frontend/src/domain/repo/context/RepoContext.tsx)
+coordinates repository state and backend operations. Its
+[type definitions](../../../frontend/src/domain/repo/context/RepoContext.types.ts)
+are the reference for available fields and method signatures.
 
-The largest and most complex context. Manages the entire git state machine.
+### State shape
 
-### State Shape
+| State | Purpose |
+|-------|---------|
+| Repository identity and status | Open path, detected repository, current branch, changed files, and remote tracking |
+| Branches and history | Local and remote branches, commits, and graph data |
+| Merge and recovery | Merge state, conflicted files, and interrupted operations |
+| LFS | Tool availability, initialization, tracking patterns, and locks |
+| GitHub | Authentication, repository information, and Change Requests |
+| Operation state | Loading, saving, syncing, progress, and errors |
+| Project default | Known or unknown default-branch identity and related prompts |
 
-```tsx
-interface RepoState {
-    // Repository
-    repoPath: string | null
-    repoRoot: string | null
-    isGitRepo: boolean
-    
-    // Working Tree
-    status: FileStatus[]
-    stagedFiles: FileStatus[]
-    hasChanges: boolean
-    hasUntrackedFiles: boolean
-    
-    // Branches
-    currentBranch: string
-    branches: BranchInfo[]
-    trackingInfo: BranchTrackingInfo
-    
-    // History
-    commits: CommitInfo[]
-    commitGraph: GraphData
-    
-    // Merge & Conflicts
-    mergeState: MergeState | null
-    conflictFiles: string[]
-    stuckState: StuckState | null
-    
-    // Stash
-    stashes: StashEntry[]
-    
-    // LFS
-    lfsInstalled: boolean
-    lfsInitialized: boolean
-    trackedPatterns: LFSPattern[]
-    locks: LFSLock[]
-    
-    // GitHub
-    isGithubAuthenticated: boolean
-    githubUsername: string | null
-    isGithubRepo: boolean
-    
-    // Loading States
-    isLoading: boolean
-    isSyncing: boolean
-    isPushing: boolean
-    isCommitting: boolean
-    
-    // Error
-    error: string | null
-}
-```
+### Key actions
 
-### Key Actions
+Use the context's existing operations rather than duplicating backend calls in a
+component. For example, `openFolder` opens a project, `commitChanges` saves work,
+`syncRepo` coordinates Sync, and `switchBranch` changes the active branch.
+`startMerge` and the related review methods coordinate local merges.
 
-```tsx
-interface RepoActions {
-    // Lifecycle
-    openRepo: (path: string) => Promise<void>
-    closeRepo: () => void
-    refreshAll: () => Promise<void>
-    refreshStatus: () => Promise<void>
-    
-    // Commit
-    commitAll: (message: string) => Promise<OperationResult>
-    
-    // Sync
-    sync: () => Promise<OperationResult>
-    push: () => Promise<OperationResult>
-    
-    // Branches
-    createBranch: (name: string) => Promise<OperationResult>
-    switchBranch: (name: string) => Promise<OperationResult>
-    deleteBranch: (name: string) => Promise<OperationResult>
-    
-    // Merge
-    startMerge: (source: string, options: MergeOptions) => Promise<OperationResult>
-    abortMerge: () => Promise<OperationResult>
-    resolveConflict: (file: string, strategy: ConflictStrategy) => Promise<OperationResult>
-    
-    // Stash
-    stashSave: (message: string) => Promise<OperationResult>
-    stashPop: () => Promise<OperationResult>
-    
-    // Undo
-    rewind: () => Promise<OperationResult>
-    discardAll: () => Promise<OperationResult>
-    discardFile: (file: string) => Promise<OperationResult>
-}
-```
+The TypeScript context methods may return booleans or workflow-specific results.
+Do not assume they all return the backend `OperationResult` type. Check the type
+definition before adding a caller.
 
 ### Hook
 
 ```tsx
-const { status, currentBranch, commitAll, sync, push } = useRepo();
+const { repoStatus, commitChanges, syncRepo, switchBranch } = useRepo();
 ```
 
 ## LayoutContext
 
-> `frontend/src/context/LayoutContext.tsx` — ~365 lines
+[`LayoutContext.tsx`](../../../frontend/src/context/LayoutContext.tsx) owns UI
+state separately from repository state.
 
-Controls UI state independently of git state.
+### State shape
 
-### State Shape
+| State | Purpose |
+|-------|---------|
+| Navigation | Active view and selected settings or welcome category |
+| Sidebar and Timeline | Collapse state, sidebar width, and Timeline height |
+| Explorer tabs | Open tabs, active tab, and the combine-changes modal |
+| Appearance | Light, dark, or system theme |
+| Account and onboarding | Account dialog, Getting started progress, and seen tips |
+| Project creation | Prefilled folder path |
 
-```tsx
-interface LayoutState {
-    // Sidebar
-    activeView: ViewType
-    sidebarCollapsed: boolean
-    sidebarWidth: number          // Default 400px
-    
-    // Explorer Tabs
-    explorerTabs: ExplorerTab[]
-    activeExplorerTab: string
-    
-    // Sub-navigation
-    selectedSettingsCategory: string
-    selectedRepoSettingsCategory: string
-    selectedWelcomeCategory: string
-    
-    // Theme
-    theme: 'light' | 'dark' | 'system'
-    
-    // Project creation
-    newProjectPrefillPath: string
-}
-```
+The sidebar starts at 400 pixels wide. `Sidebar.tsx` constrains resizing to
+150 through 400 pixels.
 
-### ExplorerTab Type
+### ExplorerTab type
 
-```tsx
-interface ExplorerTab {
-    id: string              // Unique tab ID
-    name: string            // Display name
-    filePath?: string       // File path for viewer
-    diffContext?: DiffContext  // For diff viewers
-    isPinned?: boolean      // true for the Files tab
-}
-```
+`ExplorerTab` is defined in
+[`shared/constants/index.ts`](../../../frontend/src/shared/constants/index.ts).
+Each tab has an `id`, a `title`, and a `type`. The supported types are
+`file-browser`, `file`, `diff`, and `commit`.
+
+File tabs can specify a `filePath` and `viewerId`. Diff tabs carry `diffContext`;
+commit tabs carry `commitContext`. `isPinned` keeps the file browser tab open.
+Use the shared type rather than copying its definition into a feature.
 
 ### Hook
 
@@ -170,48 +100,39 @@ interface ExplorerTab {
 const { activeView, setActiveView, theme, setTheme, openExplorerTab } = useLayout();
 ```
 
-### Responsive Behavior
+### Responsive behavior
 
-`useWindowSize()` hook triggers auto-collapse:
-- When window width drops below threshold → `setSidebarCollapsed(true)`
-- When width exceeds threshold → `setSidebarCollapsed(false)` (unless user manually collapsed)
-- User intent tracking prevents auto-collapse from fighting manual toggles
+`useWindowSize()` supplies the sidebar collapse threshold. `LayoutProvider`
+tracks manual toggles so responsive changes respect the user's sidebar choice.
 
 ## AuthContext
 
-> `frontend/src/domain/auth/context/AuthContext.tsx` — ~188 lines
+[`AuthContext.tsx`](../../../frontend/src/domain/auth/context/AuthContext.tsx)
+manages optional Supabase authentication and persists sessions through the
+backend OS keychain service.
 
-Manages Supabase authentication with OS keychain persistence.
+### State shape
 
-### State Shape
-
-```tsx
-interface AuthState {
-    isLoading: boolean
-    isAuthenticated: boolean
-    userEmail: string | null
-    userName: string | null
-    authError: string | null
-}
-```
+The context exposes `isLoading`, `isAuthenticated`, `isGuest`, `isAuthAvailable`,
+`userEmail`, `userName`, and `authError`. `isAuthAvailable` indicates whether the
+build has account configuration.
 
 ### Actions
 
-```tsx
-interface AuthActions {
-    loginWithPassword: (email: string, password: string) => Promise<AuthResult>
-    logout: () => Promise<AuthResult>
-    refreshSession: () => Promise<AuthResult>
-}
-```
+`loginWithPassword`, `logout`, and `refreshSession` return a result with
+`success` and `error` fields. Account authentication is separate from the GitHub
+CLI connection used for remote repository operations.
 
-### Session Hydration
+### Session hydration
 
-On app mount:
-1. `hydrateFromKeychain()` → calls `AuthService.LoadSession()`
-2. If session in keychain → deserialize, validate with Supabase
-3. Valid → set authenticated state, refresh keychain
-4. Invalid → clear keychain, show login screen
+On app mount, `hydrateFromKeychain()` follows these steps:
+
+1. If account configuration is absent, continue in guest mode.
+2. Call `AuthService.LoadSession()` and validate any stored session with Supabase.
+3. For a valid session, set authenticated state and refresh the keychain copy.
+4. For a rejected session, clear the keychain entry and continue in guest mode.
+5. For a keychain or storage failure, keep the saved credential for a later retry
+   and continue in guest mode with an error message.
 
 ### Hook
 
@@ -219,6 +140,5 @@ On app mount:
 const { isAuthenticated, isLoading, userEmail, loginWithPassword, logout } = useAuth();
 ```
 
----
-
-**Related:** [State Management](../architecture/State%20Management.md) | [Frontend Architecture](Frontend%20Architecture.md) | [Layout System](Layout%20System.md)
+Related: [State management](../architecture/State%20Management.md) |
+[Frontend architecture](Frontend%20Architecture.md) | [Layout system](Layout%20System.md)
