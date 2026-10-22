@@ -368,7 +368,7 @@ describe('L5XViewer refresh behavior', () => {
       fireEvent.click(metadataView(owner).getByRole('button', { name: `Open ${label}: 1` }));
       const declaration = declarationView(title).getByRole('button', { name: /1\. Shared DINT/ });
       fireEvent.click(declaration);
-      expect(within(declaration.parentElement!).getByRole('row', { name: `Description ${description}` })).toBeVisible();
+      expect(within(document.getElementById(declaration.getAttribute('aria-controls')!)!).getByRole('row', { name: `Description ${description}` })).toBeVisible();
       expect(mainTabs().getByRole('tab', { name: new RegExp(title) })).toHaveAttribute('aria-selected', 'true');
     }
     const tabCount = mainTabs().getAllByRole('tab').length;
@@ -402,7 +402,7 @@ describe('L5XViewer refresh behavior', () => {
     expect(await screen.findByRole('heading', { name: `Renamed ${title}` })).toBeVisible();
     const declaration = declarationView(`Renamed ${title}`).getByRole('button', { name: /1\. Shared DINT/ });
     fireEvent.click(declaration);
-    expect(within(declaration.parentElement!).getByRole('row', { name: 'Program Renamed' })).toBeVisible();
+    expect(within(document.getElementById(declaration.getAttribute('aria-controls')!)!).getByRole('row', { name: 'Program Renamed' })).toBeVisible();
     mounted.unmount();
     render(<L5XViewer filePath={path} />);
     expect(await screen.findByRole('heading', { name: `Renamed ${title}` })).toBeVisible();
