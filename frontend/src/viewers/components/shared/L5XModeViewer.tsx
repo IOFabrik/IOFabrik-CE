@@ -1,5 +1,6 @@
 import { memo, Suspense, useCallback, useState, type ReactNode } from 'react';
 import { Cpu } from 'lucide-react';
+import { useLayout } from '../../../context/LayoutContext';
 import LoadingState from '../../../shared/ui/LoadingState';
 import { Button } from '../../../shared/ui/button';
 import { ViewerHeader } from './ViewerHeader';
@@ -8,13 +9,15 @@ import L5XBetaNotice from './L5XBetaNotice';
 
 interface L5XModeViewerProps {
   filePath: string;
-  pretty: ReactNode | ((onShowRaw: () => void) => ReactNode);
+  pretty: ReactNode | ((onShowRaw: () => void, onParserNoticesChange: (notices: ReactNode) => void, onShowPretty: () => void) => ReactNode);
   raw: ReactNode;
   actions?: ReactNode;
 }
 
 /** Owns presentation selection; the individual viewers only render their content. */
 function L5XModeViewer({ filePath, pretty, raw, actions }: L5XModeViewerProps): JSX.Element {
+  const { developerModeEnabled } = useLayout();
+  const [parserNotices, setParserNotices] = useState<ReactNode>(null);
   const [mode, setMode] = useState<'pretty' | 'raw'>('pretty');
   const selectPretty = useCallback(() => setMode('pretty'), []);
   const selectRaw = useCallback(() => setMode('raw'), []);
@@ -33,7 +36,7 @@ function L5XModeViewer({ filePath, pretty, raw, actions }: L5XModeViewerProps): 
       {/* Keep structured navigation and sheet selections while inspecting source. */}
       <div className="min-h-0 flex-1 overflow-hidden" hidden={mode !== 'pretty'}>
         <ViewerErrorBoundary filePath={filePath}>
-          <Suspense fallback={<LoadingState message="Loading viewer…" />}>{typeof pretty === 'function' ? pretty(selectRaw) : pretty}</Suspense>
+          <Suspense fallback={<LoadingState message="Loading viewer…" />}>{typeof pretty === 'function' ? pretty(selectRaw, setParserNotices, selectPretty) : pretty}</Suspense>
         </ViewerErrorBoundary>
       </div>
       {mode === 'raw' && (
@@ -41,7 +44,9 @@ function L5XModeViewer({ filePath, pretty, raw, actions }: L5XModeViewerProps): 
           <ViewerErrorBoundary filePath={filePath}>{raw}</ViewerErrorBoundary>
         </div>
       )}
-      <L5XBetaNotice />
+      <L5XBetaNotice onShowRaw={mode === 'pretty' ? selectRaw : undefined}>
+        {developerModeEnabled && parserNotices}
+      </L5XBetaNotice>
     </div>
   );
 }

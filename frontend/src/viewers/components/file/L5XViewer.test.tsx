@@ -25,6 +25,7 @@ const {
   tagTableMock: vi.fn((_props: unknown) => <div>Tag Table</div>),
   testState: {
     theme: 'light' as 'light' | 'dark',
+    developerModeEnabled: false,
     themeListeners: new Set<() => void>(),
   },
 }));
@@ -45,6 +46,7 @@ vi.mock('../../../context/LayoutContext', async () => {
   const React = await import('react');
   return {
     useLayout: () => ({
+      developerModeEnabled: testState.developerModeEnabled,
       theme: React.useSyncExternalStore(
         (listener) => {
           testState.themeListeners.add(listener);
@@ -308,6 +310,7 @@ describe('L5XViewer refresh behavior', () => {
   beforeEach(() => {
     filesChangedHandler = null;
     testState.theme = 'light';
+    testState.developerModeEnabled = false;
     testState.themeListeners.clear();
     clearViewerCache();
     clearAllTabStates();
@@ -809,11 +812,13 @@ describe('L5XViewer refresh behavior', () => {
   });
 
   it('keeps partial content usable and shows source locations with a working Raw action', async () => {
+    testState.developerModeEnabled = true;
     readTextFileMock.mockResolvedValue({ success: true, content: 'partial source' });
     controllerResultMock.mockReturnValue({ success: true, status: 'partial', data: makeController('partial'),
       warnings: [{ message: 'Unsupported declaration dimensions.', location: { line: 12, column: 4, path: '/Controller[1]/Tags[1]' } }] });
     render(<L5XFileViewer filePath="/repo/Programs/Main.L5X" />);
-    await screen.findByText('Some content needs source inspection');
+    await screen.findByText('1 parser notice');
+    expect(screen.queryByText('Some content needs source inspection')).not.toBeInTheDocument();
     openProgramRoutine();
     expect(await screen.findByText('RLL:RoutineA@partial')).toBeVisible();
     fireEvent.click(screen.getByText('1 parser notice'));
@@ -1269,14 +1274,15 @@ describe('L5XViewer refresh behavior', () => {
     });
   });
 
-  it('surfaces fatal FBD online-edit rejection through the existing parse error path', async () => {
+  it('surfaces fatal FBD online-edit rejection in developer notices', async () => {
+    testState.developerModeEnabled = true;
     queueSuccessfulRead(['online-edit']);
     controllerResultMock.mockReturnValue({
       success: false,
       errors: [{ message: 'Unsupported FBD online-edit representation.' }],
     });
 
-    render(<L5XViewer filePath="/repo/Programs/Main.L5X" />);
+    render(<L5XFileViewer filePath="/repo/Programs/Main.L5X" />);
 
     expect(await screen.findByText('Cannot parse L5X file')).toBeInTheDocument();
     expect(screen.getByText(/Unsupported FBD online-edit representation\./)).toBeInTheDocument();

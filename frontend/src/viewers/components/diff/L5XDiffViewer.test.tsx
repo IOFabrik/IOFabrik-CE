@@ -6,6 +6,7 @@ import { DiffCommitFileRaw, DiffMergeReviewFileRaw, DiffWorkingRaw, ReadFileAtRe
 import { OpenFile, ReadTextFile } from '../../../../bindings/iofabrik/services/filesystemservice';
 
 const events = vi.hoisted(() => ({ listener: undefined as undefined | ((event: unknown) => void) }));
+vi.mock('../../../context/LayoutContext', () => ({ useLayout: () => ({ developerModeEnabled: false }) }));
 vi.mock('../../../shared/runtime/events', () => ({ onEvent: (_name: string, handler: (event: unknown) => void) => { events.listener = handler; return vi.fn(); } }));
 vi.mock('./l5x-layout-diff/L5XLayoutDiffViewer', () => ({ default: () => <div>Cannot generate L5X diff</div> }));
 vi.mock('../../../../bindings/iofabrik/services/gitservice', () => ({

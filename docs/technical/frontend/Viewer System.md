@@ -150,6 +150,14 @@ for reference only, and links to the IOFabrik GitHub Discussions through the
 shared external-browser helper. The notice remains visible in Pretty and Raw
 modes and while file/comparison content loads or shows an error.
 
+The footer also owns the file/comparison **View Raw** action. The former top
+parser-status banner is removed. Parser notice counts and expandable details
+appear in this footer only while Developer Mode is enabled, including while
+viewing Raw. Comparison notices keep their Previous version / Current version
+labels. The structured viewers supply their existing notices to the shell's
+footer slot without parsing again; reloads and unmounts clear that slot. Inspecting
+a source record from Raw switches back to Pretty and opens the record.
+
 The L5X registry entries load `L5XFileViewer` and `L5XDiffViewer`. Both use
 `L5XModeViewer` to own the shared header and Pretty / Raw selection. The mode is
 local to the open tab and starts at Pretty on each mount. The structured viewer
