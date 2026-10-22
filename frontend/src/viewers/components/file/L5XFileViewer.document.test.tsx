@@ -7,7 +7,9 @@ import { parseDocumentString } from 'ladder-visualizer';
 import { clearViewerCache, getCachedContent } from '../../registry/viewer-cache';
 import { clearAllTabStates } from './l5x/useTabs';
 import L5XFileViewer from './L5XFileViewer';
+import { openExternalUrl } from '../../../shared/runtime/browser';
 
+vi.mock('../../../shared/runtime/browser', () => ({ openExternalUrl: vi.fn() }));
 vi.mock('../../../../bindings/iofabrik/services/filesystemservice', () => ({ ReadTextFile: vi.fn() }));
 vi.mock('../../../shared/runtime/events', () => ({ onEvent: () => vi.fn() }));
 vi.mock('../shared/ViewerHeader', () => ({ ViewerHeader: ({ extraContent }: { extraContent: React.ReactNode }) => <div>{extraContent}</div> }));
@@ -36,7 +38,9 @@ describe('L5X file document results', () => {
   ])('loads and caches the complete %s result once', async (name, status) => {
     vi.mocked(ReadTextFile).mockResolvedValue({ success: true, content: fixture(name) });
     const view = render(<L5XFileViewer filePath={filePath} />);
+    expect(screen.getByText(/This viewer is intended for reference only/)).toBeVisible();
     await screen.findByText(status);
+    expect(screen.getAllByRole('link', { name: 'report observed bugs here' })).toHaveLength(1);
     expect(parseDocumentString).toHaveBeenCalledTimes(1);
     expect(getCachedContent(`l5x:${filePath}`)).toHaveProperty('status');
     view.unmount();
@@ -56,5 +60,10 @@ describe('L5X file document results', () => {
     const textBox = await screen.findByRole('textbox', { name: 'File content' });
     expect(EditorView.findFromDOM(textBox)!.state.sliceDoc()).toBe(content);
     expect(screen.getByRole('button', { name: 'Raw' })).toHaveAttribute('aria-pressed', 'true');
+    const reportLink = screen.getByRole('link', { name: 'report observed bugs here' });
+    expect(reportLink).toBeVisible();
+    expect(reportLink).toHaveAttribute('href', 'https://github.com/orgs/IOFabrik/discussions');
+    fireEvent.click(reportLink);
+    expect(openExternalUrl).toHaveBeenCalledWith('https://github.com/orgs/IOFabrik/discussions');
   });
 });

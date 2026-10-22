@@ -4,6 +4,7 @@ import LoadingState from '../../../shared/ui/LoadingState';
 import { Button } from '../../../shared/ui/button';
 import { ViewerHeader } from './ViewerHeader';
 import ViewerErrorBoundary from './ViewerErrorBoundary';
+import L5XBetaNotice from './L5XBetaNotice';
 
 interface L5XModeViewerProps {
   filePath: string;
@@ -40,6 +41,7 @@ function L5XModeViewer({ filePath, pretty, raw, actions }: L5XModeViewerProps): 
           <ViewerErrorBoundary filePath={filePath}>{raw}</ViewerErrorBoundary>
         </div>
       )}
+      <L5XBetaNotice />
     </div>
   );
 }

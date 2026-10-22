@@ -21,6 +21,7 @@ import type {
 } from '../../types';
 import { areConflictDecisionsComplete } from '../../types';
 import { classifyL5XRegion } from '../../lib/l5x-region-classification';
+import L5XBetaNotice from '../../../../viewers/components/shared/L5XBetaNotice';
 import L5XVisualRegionCard from './L5XVisualRegionCard';
 import TextConflictBlock from './TextConflictBlock';
 
@@ -193,6 +194,8 @@ function L5XConflictResolver({
           </Button>
         </div>
       </div>
+
+      <L5XBetaNotice />
 
       <AlertDialog open={pending !== null} onOpenChange={(open) => !open && setPending(null)}>
         <AlertDialogContent>

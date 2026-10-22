@@ -159,6 +159,8 @@ describe('L5XConflictResolver', () => {
     expect(screen.getByText('Programs/Main.L5X')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Keep Current File' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Keep Incoming File' })).toBeInTheDocument();
+    expect(screen.getByText(/This viewer is intended for reference only/)).toBeVisible();
+    expect(screen.getAllByRole('link', { name: 'report observed bugs here' })).toHaveLength(1);
 
     expect(screen.queryByText(/Resolve ladder logic conflicts/)).toBeNull();
     expect(screen.queryByText(/decided/)).toBeNull();

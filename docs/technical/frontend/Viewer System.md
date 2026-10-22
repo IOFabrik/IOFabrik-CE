@@ -139,6 +139,17 @@ ReactDOM.createRoot(rootElement).render(<App />);
 
 ## L5X Pretty and Raw modes
 
+The beta viewer offers best-effort support for offline Studio 5000 L5X exports
+from versions 17–38. Version metadata alone does not block parsing or add warnings;
+existing content diagnostics and XML/resource guards still apply. Tested export
+shapes are recorded separately in the library's compatibility matrix.
+
+`L5XBetaNotice` stays at the bottom of file, comparison, and conflict-review views,
+outside their scrolling content. It identifies the viewer as beta and intended
+for reference only, and links to the IOFabrik GitHub Discussions through the
+shared external-browser helper. The notice remains visible in Pretty and Raw
+modes and while file/comparison content loads or shows an error.
+
 The L5X registry entries load `L5XFileViewer` and `L5XDiffViewer`. Both use
 `L5XModeViewer` to own the shared header and Pretty / Raw selection. The mode is
 local to the open tab and starts at Pretty on each mount. The structured viewer
