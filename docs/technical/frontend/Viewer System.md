@@ -153,6 +153,25 @@ ReactDOM.createRoot(rootElement).render(<App />);
 
 ## L5X Pretty and Raw modes
 
+The beta viewer offers best-effort support for offline Studio 5000 L5X exports
+from versions 17–38. Version metadata alone does not block parsing or add warnings;
+existing content diagnostics and XML/resource guards still apply. Tested export
+shapes are recorded separately in the library's compatibility matrix.
+
+`L5XBetaNotice` stays at the bottom of file, comparison, and conflict-review views,
+outside their scrolling content. It identifies the viewer as beta and intended
+for reference only, and links to the IOFabrik GitHub Discussions through the
+shared external-browser helper. The notice remains visible in Pretty and Raw
+modes and while file/comparison content loads or shows an error.
+
+The footer also owns the file/comparison **View Raw** action. The former top
+parser-status banner is removed. Parser notice counts and expandable details
+appear in this footer only while Developer Mode is enabled, including while
+viewing Raw. Comparison notices keep their Previous version / Current version
+labels. The structured viewers supply their existing notices to the shell's
+footer slot without parsing again; reloads and unmounts clear that slot. Inspecting
+a source record from Raw switches back to Pretty and opens the record.
+
 The L5X registry entries load `L5XFileViewer` and `L5XDiffViewer`. Both use
 `L5XModeViewer` for the shared header and Pretty and Raw selection. The mode is
 local to the open tab and starts at Pretty on each mount. The structured viewer
@@ -176,7 +195,9 @@ comparison, including failed parses and source-only changes. The existing
 `TextDiffViewer` unified display remains available under **Text diff**, with its
 Git text conversion behavior. Original-text status preserves decoded whitespace,
 line endings, comments, CDATA and attribute order independently of typed counts.
-Comparison limits and Raw access remain visible when typed changes are present.
+Original-source status, comparison limits and Raw access share the same bottom
+footer and remain visible in ordinary use, including when typed changes are
+present or Raw is selected. Parser diagnostics alone require Developer Mode.
 Neither zero typed changes nor identical text certifies project equivalence.
 
 Request adapters retain `textDiffSource` separately from

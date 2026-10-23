@@ -10,6 +10,7 @@ import L5XModeViewer from '../shared/L5XModeViewer';
 import TextDiffViewer, { type TextDiffViewerProps } from './TextDiffViewer';
 import { loadTextSide, serializeDiffSide } from './diff-side-loaders';
 import { L5XOriginalSource } from './L5XOriginalSource';
+import { DocumentComparisonStatus } from './l5x-layout-diff/DocumentComparisonStatus';
 
 const L5XLayoutDiffViewer = lazy(() => import('./l5x-layout-diff/L5XLayoutDiffViewer'));
 
@@ -72,10 +73,11 @@ function L5XDiffSession(request: DiffRenderRequest): JSX.Element {
     <L5XModeViewer
       filePath={absolutePath}
       actions={<Button variant="ghost" size="sm" aria-label="Reload diff" onClick={reload}><RefreshCw size={ICON_SIZES.sm} /></Button>}
-      pretty={(onShowRaw) => oldSide && newSide ? (
+      footerContent={comparison && <DocumentComparisonStatus comparison={comparison} onRetry={reload} />}
+      pretty={(_onShowRaw, onParserNoticesChange) => oldSide && newSide ? (
         <L5XLayoutDiffViewer
           repoPath={repoPath ?? ''} filePath={filePath} oldSide={oldSide} newSide={newSide}
-          fileStatus={request.fileStatus ?? 'modified'} reloadToken={reloadToken} onShowRaw={onShowRaw}
+          fileStatus={request.fileStatus ?? 'modified'} reloadToken={reloadToken} onParserNoticesChange={onParserNoticesChange}
           onComparison={setComparison}
         />
       ) : <TextDiffViewer {...request} fileDiff={request.fileDiff as TextDiffViewerProps['fileDiff']} repoPath={repoPath ?? ''} showHeader={false} reloadToken={reloadToken} />}

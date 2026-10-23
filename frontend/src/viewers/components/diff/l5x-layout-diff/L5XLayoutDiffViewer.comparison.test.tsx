@@ -5,6 +5,8 @@ import type { DocumentDiff } from 'ladder-visualizer';
 import L5XLayoutDiffViewer, { clearL5XLayoutDiffCache } from './L5XLayoutDiffViewer';
 import { clearCachedL5XDiffTabState } from './useDiffTabs';
 import { loadTextSide } from '../diff-side-loaders';
+import L5XDiffViewer from '../L5XDiffViewer';
+import { EditorView } from '@codemirror/view';
 
 vi.mock('../../../../context/LayoutContext', () => ({ useLayout: () => ({ theme: 'light' }) }));
 vi.mock('../diff-side-loaders', async original => ({ ...await original<typeof import('../diff-side-loaders')>(), loadTextSide: vi.fn() }));
@@ -63,30 +65,34 @@ it('reports parameter renames as a removal and addition with explicit missing-si
 it('keeps source-only changes and their exact original revisions visible with zero typed changes', async () => {
   const previous = document('<Security Code="before" />');
   const current = previous.replace('before', 'after') + '\r\n';
-  const received = vi.fn<(comparison: DocumentDiff | null) => void>();
-  const raw = vi.fn();
   vi.mocked(loadTextSide).mockResolvedValueOnce(previous).mockResolvedValueOnce(current);
-  render(<L5XLayoutDiffViewer {...props} onShowRaw={raw} onComparison={received} />);
+  render(<L5XDiffViewer {...props} />);
   await screen.findByText('No changes in supported comparisons');
   expect(screen.getByRole('region', { name: 'Comparison coverage' })).toHaveTextContent('Original source text differs');
-  fireEvent.click(screen.getByRole('button', { name: 'Inspect original source' }));
-  expect(raw).toHaveBeenCalledOnce();
-  const result = received.mock.calls[received.mock.calls.length - 1]?.[0];
-  expect(result?.oldRevision).toMatchObject({ state: 'present', source: previous });
-  expect(result?.newRevision).toMatchObject({ state: 'present', source: current });
-  expect(result?.typed?.summary.totalChanges).toBe(0);
+  const footer = screen.getByRole('contentinfo');
+  expect(within(footer).getByRole('region', { name: 'Comparison coverage' })).toBeVisible();
+  expect(within(footer).getByRole('link', { name: 'report observed bugs here' })).toBeVisible();
+  expect(screen.queryByText(/parser notices?/)).not.toBeInTheDocument();
+  fireEvent.click(within(footer).getByRole('button', { name: 'View Raw' }));
+  const before = await within(screen.getByRole('region', { name: 'Previous version original source' })).findByRole('textbox', { name: 'File content' });
+  const after = within(screen.getByRole('region', { name: 'Current version original source' })).getByRole('textbox', { name: 'File content' });
+  expect(EditorView.findFromDOM(before)!.state.sliceDoc()).toBe(previous);
+  expect(EditorView.findFromDOM(after)!.state.sliceDoc()).toBe(current);
+  expect(screen.getAllByRole('contentinfo')).toHaveLength(1);
 });
 
 it('retains source inspection alongside task changes and opaque content', async () => {
   const previous = taskSource(false).replace('</Controller>', '<Security Code="before" /></Controller>');
   const current = taskSource(true).replace('</Controller>', '<Security Code="after" /></Controller>');
-  const raw = vi.fn();
   vi.mocked(loadTextSide).mockResolvedValueOnce(previous).mockResolvedValueOnce(current);
-  render(<L5XLayoutDiffViewer {...props} onShowRaw={raw} />);
+  render(<L5XDiffViewer {...props} />);
   await screen.findByRole('button', { name: 'Tasks / Periodic' });
   expect(screen.getByRole('region', { name: 'Comparison coverage' })).toHaveTextContent('Original source text differs');
-  fireEvent.click(screen.getByRole('button', { name: 'Inspect original source' }));
-  expect(raw).toHaveBeenCalledOnce();
+  const footer = screen.getByRole('contentinfo');
+  expect(within(footer).getByRole('region', { name: 'Comparison coverage' })).toBeVisible();
+  expect(screen.queryByText(/parser notices?/)).not.toBeInTheDocument();
+  fireEvent.click(within(footer).getByRole('button', { name: 'View Raw' }));
+  expect(await within(screen.getByRole('region', { name: 'Current version original source' })).findByRole('textbox', { name: 'File content' })).toHaveAttribute('aria-readonly', 'true');
 });
 
 it('preserves insertion correspondence from the new package instead of cascading rung changes', async () => {

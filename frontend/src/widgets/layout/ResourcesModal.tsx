@@ -1,6 +1,6 @@
 import { memo, useCallback, type CSSProperties } from 'react';
 import { BookOpen, ExternalLink, ListChecks, MessagesSquare, type LucideIcon } from 'lucide-react';
-import { ICON_SIZES } from '../../shared/constants';
+import { COMMUNITY_FORUM_URL, ICON_SIZES } from '../../shared/constants';
 import { openExternalUrl } from '../../shared/runtime/browser';
 import {
   Button,
@@ -13,7 +13,6 @@ import {
 } from '../../shared/ui';
 
 const DOCUMENTATION_URL = 'https://iofabrik.com/docs/';
-const COMMUNITY_FORUM_URL = 'https://github.com/orgs/IOFabrik/discussions';
 const iconStyle: CSSProperties = { width: ICON_SIZES.md, height: ICON_SIZES.md };
 const externalLinkIconStyle: CSSProperties = { width: ICON_SIZES.sm, height: ICON_SIZES.sm };
 

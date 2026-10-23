@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import L5XLayoutDiffViewer, { clearL5XLayoutDiffCache } from './L5XLayoutDiffViewer';
 import { clearCachedL5XDiffTabState } from './useDiffTabs';
@@ -25,7 +25,7 @@ beforeEach(() => {
 it('navigates property-only changes, preserves active metadata through theme, reload and cached reopen, and prunes removed entries', async () => {
   const view = render(<L5XLayoutDiffViewer {...props} />);
   const program = await screen.findByRole('button', { name: 'Program Properties / Shared Program' });
-  expect(program).toHaveAttribute('aria-pressed', 'true');
+  await waitFor(() => expect(program).toHaveAttribute('aria-pressed', 'true'));
   expect(screen.getByRole('row', { name: 'Disabled false true' })).toBeVisible();
   const module = screen.getByRole('button', { name: 'Modules / Device Module' });
   fireEvent.click(module);

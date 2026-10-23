@@ -32,6 +32,8 @@ export const ICON_SIZES: IconSizes = {
   lg: 28,  // Large - profile avatars, main visual elements
 } as const;
 
+export const COMMUNITY_FORUM_URL = 'https://github.com/orgs/IOFabrik/discussions';
+
 // ============================================================================
 // VIEW TYPES
 // Identifiers for sidebar views. Used by LayoutContext and navigation.
