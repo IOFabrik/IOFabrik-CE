@@ -1,4 +1,4 @@
-import { memo, useState, useEffect, useMemo, useCallback } from 'react';
+import { memo, useState, useEffect, useMemo, useCallback, type ReactNode } from 'react';
 import {
   AlertCircle,
   ChevronLeft,
@@ -53,7 +53,7 @@ export interface L5XLayoutDiffViewerProps {
   oldSide: DiffSide;
   newSide: DiffSide;
   reloadToken?: number;
-  onShowRaw?: () => void;
+  onParserNoticesChange?: (notices: ReactNode) => void;
   fileStatus: 'added' | 'modified' | 'deleted' | 'renamed' | string;
 }
 
@@ -179,13 +179,21 @@ function L5XLayoutDiffViewer({
   oldSide,
   newSide,
   reloadToken = 0,
-  onShowRaw,
+  onParserNoticesChange,
 }: L5XLayoutDiffViewerProps): JSX.Element {
   const { theme } = useLayout();
   const [loadState, setLoadState] = useState<LoadState>({ phase: 'idle' });
   const [bundle, setBundle] = useState<CachedDiffBundle | null>(null);
   const [retryCount, setRetryCount] = useState(0);
   const [showNavigator, setShowNavigator] = useState(true);
+
+  useEffect(() => {
+    onParserNoticesChange?.(bundle && loadState.phase === 'done' ? <>
+      <L5XDocumentStatus result={bundle.oldDocument} label="Previous version" />
+      <L5XDocumentStatus result={bundle.newDocument} label="Current version" />
+    </> : null);
+    return () => onParserNoticesChange?.(null);
+  }, [bundle, loadState.phase, onParserNoticesChange]);
 
   const isDarkMode = useMemo(() => {
     if (theme === 'dark') {
@@ -398,10 +406,6 @@ function L5XLayoutDiffViewer({
   if (!viewModel || !bundle) {
     return (
       <div className="flex h-full flex-col bg-theme-surface text-theme-secondary">
-        {bundle && <>
-          <L5XDocumentStatus result={bundle.oldDocument} label="Previous version" onShowRaw={onShowRaw} />
-          <L5XDocumentStatus result={bundle.newDocument} label="Current version" onShowRaw={onShowRaw} />
-        </>}
         <p className="p-4 text-sm">A structured comparison is unavailable. Use Raw to inspect the changes.</p>
       </div>
     );
@@ -409,8 +413,6 @@ function L5XLayoutDiffViewer({
 
   return (
     <div className="flex flex-col h-full min-h-0 bg-theme-surface">
-      <L5XDocumentStatus result={bundle.oldDocument} label="Previous version" onShowRaw={onShowRaw} />
-      <L5XDocumentStatus result={bundle.newDocument} label="Current version" onShowRaw={onShowRaw} />
       {viewModel.unsupportedChanges.otherRoutineCount > 0 && <p role="status" className="shrink-0 border-b border-shell-divider px-3 py-2 text-xs text-theme-secondary">
         {viewModel.unsupportedChanges.otherRoutineCount} routine comparisons are unsupported. Use Raw to inspect their source.
       </p>}

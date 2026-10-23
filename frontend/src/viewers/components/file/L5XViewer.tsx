@@ -15,7 +15,7 @@
  * 
  * Supports both light and dark themes via CSS custom properties.
  */
-import { memo, useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { memo, useState, useEffect, useCallback, useMemo, useRef, type ReactNode } from 'react';
 import { Cpu, AlertCircle, ChevronLeft, ChevronRight } from 'lucide-react';
 import { ReadTextFile } from '../../../../bindings/iofabrik/services/filesystemservice';
 import { ICON_SIZES } from '../../../shared/constants';
@@ -76,7 +76,7 @@ interface L5XViewerUIState {
  * Part of the multi-viewer architecture.
  * Uses cached parsed data to persist across tab switches.
  */
-function L5XViewer({ filePath, onShowRaw }: ViewerProps & { onShowRaw?: () => void }): JSX.Element {
+function L5XViewer({ filePath, onShowRaw, onParserNoticesChange, onShowPretty }: ViewerProps & { onShowRaw?: () => void; onParserNoticesChange?: (notices: ReactNode) => void; onShowPretty?: () => void }): JSX.Element {
   // UI state (not cached - should reset on new file)
   const [uiState, setUIState] = useState<L5XViewerUIState>({
     showNavigator: true,
@@ -172,7 +172,14 @@ function L5XViewer({ filePath, onShowRaw }: ViewerProps & { onShowRaw?: () => vo
     const existing = selectionId && tabs.find(tab => tab.type === data.type &&
       organizerSelectionId(controller!, tab.data, ambiguousProgramUids) === selectionId);
     openTab(data, data.type === 'data-type' ? data.dataTypeName : title, existing ? existing.id : undefined);
-  }, [controller, ambiguousProgramUids, tabs, openTab]);
+    onShowPretty?.();
+  }, [controller, ambiguousProgramUids, tabs, openTab, onShowPretty]);
+
+  useEffect(() => {
+    onParserNoticesChange?.(!isLoading && !error && documentResult
+      ? <L5XDocumentStatus result={documentResult} records={documentRecords} onOpen={handleOpen} /> : null);
+    return () => onParserNoticesChange?.(null);
+  }, [onParserNoticesChange, documentResult, documentRecords, handleOpen, isLoading, error]);
 
   // Initialize component exports once. Cached tabs and user selections survive refresh.
   useEffect(() => {
@@ -424,8 +431,12 @@ function L5XViewer({ filePath, onShowRaw }: ViewerProps & { onShowRaw?: () => vo
   if (!document || documentResult?.status === 'failed') {
     return (
       <div className="flex h-full flex-col bg-theme-surface text-theme-secondary">
-        {documentResult && <L5XDocumentStatus result={documentResult} onShowRaw={onShowRaw} />}
-        {documentResult?.status !== 'failed' && (
+        {documentResult?.status === 'failed' ? (
+          <div className="p-4 text-sm">
+            <p className="text-theme-error">Cannot parse L5X file</p>
+            <p>Use Raw to inspect the file, or export it again from Studio 5000.</p>
+          </div>
+        ) : (
           <p className="p-4 text-sm">No structured view is available for this export target. Use Raw to inspect the file.</p>
         )}
       </div>
@@ -438,7 +449,6 @@ function L5XViewer({ filePath, onShowRaw }: ViewerProps & { onShowRaw?: () => vo
 
   return (
     <div className="h-full flex flex-col overflow-hidden bg-theme-surface">
-      <L5XDocumentStatus result={documentResult} onShowRaw={onShowRaw} records={documentRecords} onOpen={handleOpen} />
       {/* Main content area */}
       <div className="min-h-0 min-w-0 flex-1 flex overflow-hidden">
         {/* Navigator sidebar */}

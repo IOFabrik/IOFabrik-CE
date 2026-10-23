@@ -6,6 +6,7 @@ import { DiffCommitFileRaw, DiffMergeReviewFileRaw, DiffWorkingRaw, ReadFileAtRe
 import { OpenFile, ReadTextFile } from '../../../../bindings/iofabrik/services/filesystemservice';
 
 const events = vi.hoisted(() => ({ listener: undefined as undefined | ((event: unknown) => void) }));
+vi.mock('../../../context/LayoutContext', () => ({ useLayout: () => ({ developerModeEnabled: false }) }));
 vi.mock('../../../shared/runtime/events', () => ({ onEvent: (_name: string, handler: (event: unknown) => void) => { events.listener = handler; return vi.fn(); } }));
 vi.mock('./l5x-layout-diff/L5XLayoutDiffViewer', () => ({ default: () => <div>Cannot generate L5X diff</div> }));
 vi.mock('../../../../bindings/iofabrik/services/gitservice', () => ({
@@ -37,10 +38,13 @@ describe('L5X diff mode through the shared renderer', () => {
       : buildChangeRequestDiffRequest({ ...input, baseRef: 'refs/iofabrik/base', headRef: 'refs/iofabrik/head' });
     render(<DiffRenderer {...request} />);
     await screen.findByText('Cannot generate L5X diff');
+    const reportLink = screen.getByRole('link', { name: 'report observed bugs here' });
+    expect(reportLink).toBeVisible();
     expect(ReadFileAtRevisionLarge).not.toHaveBeenCalled();
     expect(DiffWorkingRaw).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
     expect(await screen.findByText('new XML')).toBeVisible();
+    expect(reportLink).toBeVisible();
     expect(screen.getByText('old XML')).toBeVisible();
     expect(screen.getAllByRole('button', { name: 'Open in Default App' })).toHaveLength(1);
     if (context === 'working') expect(DiffWorkingRaw).toHaveBeenCalledWith(input.repoPath, input.filePath);
@@ -49,6 +53,7 @@ describe('L5X diff mode through the shared renderer', () => {
     if (context === 'change request') expect(DiffMergeReviewFileRaw).toHaveBeenCalledWith(input.repoPath, 'refs/iofabrik/base', 'refs/iofabrik/head', input.filePath);
     fireEvent.click(screen.getByRole('button', { name: 'Pretty' }));
     expect(screen.getByText('Cannot generate L5X diff')).toBeVisible();
+    expect(screen.getAllByRole('link', { name: 'report observed bugs here' })).toEqual([reportLink]);
   });
 
   it('blocks oversized revision text before loading a patch and keeps the toggle usable', async () => {

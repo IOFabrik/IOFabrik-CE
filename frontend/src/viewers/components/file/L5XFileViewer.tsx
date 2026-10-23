@@ -10,7 +10,7 @@ function L5XFileViewer(props: ViewerProps): JSX.Element {
     <L5XModeViewer
       key={props.filePath}
       filePath={props.filePath}
-      pretty={(onShowRaw) => <L5XViewer {...props} onShowRaw={onShowRaw} />}
+      pretty={(onShowRaw, onParserNoticesChange, onShowPretty) => <L5XViewer {...props} onShowRaw={onShowRaw} onParserNoticesChange={onParserNoticesChange} onShowPretty={onShowPretty} />}
       raw={<TextViewer {...props} />}
     />
   );
