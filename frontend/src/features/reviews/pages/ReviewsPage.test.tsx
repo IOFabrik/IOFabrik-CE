@@ -1,4 +1,5 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { useSyncExternalStore } from 'react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
   ChangeRequestSnapshot,
@@ -18,7 +19,6 @@ const { startDeviceFlow, loadChangeRequests, closeDeviceFlow, openExternalUrl, e
 const repoState: {
   repoPath: string;
   repoStatus: { branch: string };
-  changeRequestRepository: null;
   changeRequests: GitHubChangeRequest[];
   changeRequestViewerLogin: string;
   changeRequestsMayHaveMore: boolean;
@@ -42,7 +42,6 @@ const repoState: {
 } = {
   repoPath: '/tmp/plant-project',
   repoStatus: { branch: 'main' },
-  changeRequestRepository: null,
   changeRequests: [],
   changeRequestViewerLogin: 'current-user',
   changeRequestsMayHaveMore: false,
@@ -65,6 +64,17 @@ const repoState: {
   isInstallingPackages: false,
 };
 
+const repoListeners = new Set<() => void>();
+let repoRevision = 0;
+const subscribeToRepo = (listener: () => void): (() => void) => {
+  repoListeners.add(listener);
+  return () => { repoListeners.delete(listener); };
+};
+const updateRepo = (): void => act(() => {
+  repoRevision += 1;
+  repoListeners.forEach((listener) => listener());
+});
+
 vi.mock('../../../domain/repo/services/repo-commands', () => ({
   EnsureChangeRequestFileContent: (...args: unknown[]) => ensureFileContent(...args),
 }));
@@ -76,7 +86,10 @@ vi.mock('../../../viewers/components/shared/DiffRenderer', () => ({
 }));
 
 vi.mock('../../../context', () => ({
-  useRepo: () => repoState,
+  useRepo: () => {
+    useSyncExternalStore(subscribeToRepo, () => repoRevision);
+    return repoState;
+  },
 }));
 
 vi.mock('../../../shared/runtime/browser', () => ({
@@ -100,6 +113,26 @@ vi.mock('../components/CreateChangeRequestDialog', () => ({ default: ({ open }: 
 
 import ReviewsPage from './ReviewsPage';
 
+const mixerRequest: GitHubChangeRequest = {
+  number: 42,
+  title: 'Update mixer sequence',
+  body: 'Adds the requested mixer interlock.',
+  url: 'https://github.com/iofabrik/plant-project/pull/42',
+  state: 'OPEN',
+  isDraft: false,
+  author: { login: 'operator' },
+  headRefName: 'work/mixer-interlock',
+  headRefOid: 'head-oid',
+  baseRefName: 'main',
+  baseRefOid: 'base-oid',
+  reviewDecision: '',
+  mergeStateStatus: 'CLEAN',
+  isCrossRepository: false,
+  createdAt: '2026-07-20T10:00:00Z',
+  updatedAt: '2026-07-21T10:00:00Z',
+  reviewers: [{ login: 'reviewer', name: 'Review Engineer' }],
+};
+
 describe('ReviewsPage', () => {
   it.each(['main', 'master', 'Release/2026', 'work'])('allows a request from branch %s', (branch) => {
     repoState.repoStatus = { branch };
@@ -118,6 +151,7 @@ describe('ReviewsPage', () => {
     repoState.selectedChangeRequest = null;
     repoState.selectedChangeRequestFilePath = null;
     repoState.changeRequests = [];
+    repoState.isLoadingChangeRequests = false;
     repoState.changeRequestFiles = [];
     repoState.isLoadingChangeRequestDetail = false;
     repoState.changeRequestDetailError = null;
@@ -135,27 +169,85 @@ describe('ReviewsPage', () => {
     expect(startDeviceFlow).toHaveBeenCalledOnce();
   });
 
+  it('keeps the table and filters available while the initial list loads', () => {
+    repoState.changeRequestError = null;
+    repoState.isLoadingChangeRequests = true;
+
+    render(<ReviewsPage />);
+
+    expect(screen.getByRole('table')).toHaveAttribute('aria-busy', 'true');
+    expect(screen.getByRole('status')).toHaveTextContent('Loading Change Requests');
+    expect(screen.getByRole('textbox', { name: 'Search Change Requests' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Refresh Change Requests' })).toBeDisabled();
+    expect(screen.getAllByRole('columnheader').map((heading) => heading.textContent)).toEqual([
+      'Change Request', 'Author', 'Branch', 'Review', 'Updated',
+    ]);
+    expect(screen.queryByText(/No Change Requests match/)).not.toBeInTheDocument();
+  });
+
+  it('replaces initial loading with the returned requests', () => {
+    repoState.changeRequestError = null;
+    repoState.isLoadingChangeRequests = true;
+    render(<ReviewsPage />);
+
+    repoState.changeRequests = [mixerRequest];
+    repoState.isLoadingChangeRequests = false;
+    updateRepo();
+
+    expect(screen.getByRole('table')).toHaveAttribute('aria-busy', 'false');
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Update mixer sequence/ }));
+    expect(repoState.selectChangeRequest).toHaveBeenCalledWith(42);
+  });
+
+  it('shows the empty state only after the list finishes loading', () => {
+    repoState.changeRequestError = null;
+    repoState.isLoadingChangeRequests = true;
+    render(<ReviewsPage />);
+
+    repoState.isLoadingChangeRequests = false;
+    updateRepo();
+
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    expect(screen.getByText(/No Change Requests match/)).toBeInTheDocument();
+  });
+
+  it('replaces loading with the existing recovery action when the request fails', () => {
+    repoState.changeRequestError = null;
+    repoState.isLoadingChangeRequests = true;
+    render(<ReviewsPage />);
+
+    repoState.isLoadingChangeRequests = false;
+    repoState.changeRequestError = { code: 'auth_required' };
+    updateRepo();
+
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    expect(screen.queryByRole('table')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Connect GitHub' }));
+    expect(startDeviceFlow).toHaveBeenCalledOnce();
+  });
+
+  it('keeps cached requests and the current filter usable during refresh', () => {
+    repoState.changeRequestError = null;
+    repoState.changeRequests = [mixerRequest];
+    render(<ReviewsPage />);
+    const search = screen.getByRole('textbox', { name: 'Search Change Requests' });
+    fireEvent.change(search, { target: { value: 'mixer' } });
+    const request = screen.getByRole('button', { name: /Update mixer sequence/ });
+
+    repoState.isLoadingChangeRequests = true;
+    updateRepo();
+
+    expect(search).toHaveValue('mixer');
+    expect(screen.getByRole('status')).toHaveTextContent('Loading Change Requests');
+    expect(screen.getByRole('button', { name: /Update mixer sequence/ })).toBe(request);
+    fireEvent.click(request);
+    expect(repoState.selectChangeRequest).toHaveBeenCalledWith(42);
+  });
+
   it('filters the table locally and loads a selected Change Request', () => {
     repoState.changeRequestError = null;
-    repoState.changeRequests = [{
-      number: 42,
-      title: 'Update mixer sequence',
-      body: 'Adds the requested mixer interlock.',
-      url: 'https://github.com/iofabrik/plant-project/pull/42',
-      state: 'OPEN',
-      isDraft: false,
-      author: { login: 'operator' },
-      headRefName: 'work/mixer-interlock',
-      headRefOid: 'head-oid',
-      baseRefName: 'main',
-      baseRefOid: 'base-oid',
-      reviewDecision: '',
-      mergeStateStatus: 'CLEAN',
-      isCrossRepository: false,
-      createdAt: '2026-07-20T10:00:00Z',
-      updatedAt: '2026-07-21T10:00:00Z',
-      reviewers: [{ login: 'reviewer', name: 'Review Engineer' }],
-    }];
+    repoState.changeRequests = [mixerRequest];
 
     render(<ReviewsPage />);
 
