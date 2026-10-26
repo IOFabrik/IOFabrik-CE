@@ -2,6 +2,7 @@ import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import { AlertCircle, ArrowLeft, ChevronDown, ChevronUp, ExternalLink, Github, GitPullRequest, Loader2, RefreshCw, Search } from 'lucide-react';
 
 import { Badge, Button, Input, Select, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../../shared/ui';
+import Skeleton from '../../../shared/ui/Skeleton';
 import { ICON_SIZES } from '../../../shared/constants';
 import { useRepo } from '../../../context';
 import { openExternalUrl } from '../../../shared/runtime/browser';
@@ -29,7 +30,6 @@ function ReviewsPage(): JSX.Element {
   const {
     repoPath,
     repoStatus,
-    changeRequestRepository,
     changeRequests,
     changeRequestViewerLogin,
     changeRequestsMayHaveMore,
@@ -104,15 +104,6 @@ function ReviewsPage(): JSX.Element {
   const currentBranch = repoStatus?.branch ?? '';
   const canCreateChangeRequest = Boolean(currentBranch);
   const createDisabledReason = 'Switch to a branch to open a Change Request.';
-
-  if (isLoadingChangeRequests && !changeRequestRepository && !changeRequestError) {
-    return (
-      <div className="flex h-full items-center justify-center gap-2 text-sm text-theme-muted">
-        <Loader2 size={ICON_SIZES.sm} className="animate-spin" />
-        Loading Change Requests
-      </div>
-    );
-  }
 
   if (changeRequestError) {
     const copy = changeRequestErrorCopy(changeRequestError.code);
@@ -248,7 +239,7 @@ function ReviewsPage(): JSX.Element {
               onClick={() => void loadChangeRequests()}
               disabled={isLoadingChangeRequests}
             >
-              <RefreshCw size={ICON_SIZES.sm} className={isLoadingChangeRequests ? 'animate-spin' : ''} />
+              <RefreshCw size={ICON_SIZES.sm} className={isLoadingChangeRequests ? 'animate-spin motion-reduce:animate-none' : ''} />
             </Button>
             <span title={!canCreateChangeRequest ? createDisabledReason : undefined}>
               <Button
@@ -262,8 +253,9 @@ function ReviewsPage(): JSX.Element {
             </span>
           </div>
 
+          {isLoadingChangeRequests && <span role="status" className="sr-only">Loading Change Requests</span>}
           <div className="min-h-0 flex-1 overflow-auto rounded-lg border border-theme-default bg-theme-surface p-6">
-            <Table className="bg-theme-surface">
+            <Table className="bg-theme-surface" aria-busy={isLoadingChangeRequests}>
               <TableHeader className="sticky top-0 bg-theme-surface">
                 <TableRow className="hover:bg-theme-surface">
                   <TableHead>Change Request</TableHead>
@@ -274,9 +266,15 @@ function ReviewsPage(): JSX.Element {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {isLoadingChangeRequests && changeRequests.length === 0 ? (
-                  <TableRow><TableCell colSpan={5} className="py-10 text-center text-theme-muted"><span className="inline-flex items-center gap-2"><Loader2 size={ICON_SIZES.sm} className="animate-spin" /> Loading Change Requests</span></TableCell></TableRow>
-                ) : filteredRequests.length === 0 ? (
+                {isLoadingChangeRequests && changeRequests.length === 0 ? ['w-3/4', 'w-2/3', 'w-5/6', 'w-1/2', 'w-2/3'].map((width, index) => (
+                  <TableRow key={index} aria-hidden="true">
+                    <TableCell className="min-w-64"><Skeleton className={`h-4 ${width}`} /></TableCell>
+                    <TableCell><Skeleton className="h-4 w-20" /></TableCell>
+                    <TableCell><Skeleton className="h-4 w-36" /></TableCell>
+                    <TableCell><Skeleton className="h-5 w-24 rounded-full" /></TableCell>
+                    <TableCell><Skeleton className="h-4 w-20" /></TableCell>
+                  </TableRow>
+                )) : filteredRequests.length === 0 ? (
                   <TableRow><TableCell colSpan={5} className="py-10 text-center text-theme-muted">No Change Requests match the current search and filters.</TableCell></TableRow>
                 ) : filteredRequests.map((request) => <ChangeRequestRow key={request.number} request={request} onSelect={selectChangeRequest} />)}
               </TableBody>

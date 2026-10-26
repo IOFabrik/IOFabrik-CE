@@ -52,8 +52,14 @@ and class composition.
 |-----------|------|---------|
 | `EmptyState` | `EmptyState.tsx` | Empty list/page placeholder |
 | `LoadingState` | `LoadingState.tsx` | Loading indicator with message |
+| `Skeleton` | `Skeleton.tsx` | Theme-aware shimmer placeholder, static with reduced motion |
 | `RecoveryBanner` | `RecoveryBanner.tsx` | Stuck state recovery UI |
 | `UndoLastSaveDialog` | `UndoLastSaveDialog.tsx` | Undo Last Save confirmation |
+
+The Change Requests list uses decorative skeleton rows while its first results
+load, keeping the filters and table headers visible. Refreshing an existing list
+keeps its requests available. A loading status announces the pending update, and
+the table exposes `aria-busy` until it finishes.
 
 ## Usage pattern
 
