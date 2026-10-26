@@ -110,6 +110,8 @@ describe('unified Windows top bar', () => {
     expect(screen.getByRole('button', { name: 'Minimize window' })).toBeEnabled();
     const sync = screen.getByRole('button', { name: 'Sync Changes' });
     expect(sync).toBeDisabled();
+    expect(within(sync).queryByLabelText(/incoming saved changes/)).not.toBeInTheDocument();
+    expect(within(sync).queryByLabelText(/outgoing saved changes/)).not.toBeInTheDocument();
     fireEvent.click(sync);
     expect(mocks.repo.syncRepo).not.toHaveBeenCalled();
     expect(screen.getByRole('button', { name: 'Undo Last Save' })).toBeDisabled();

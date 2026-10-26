@@ -65,9 +65,9 @@ function TopBar(): JSX.Element {
       .map(name => ({ value: name, label: name })),
     [repoInfo?.branch, branches?.local]
   );
-  const tracking = repoStatus?.hasUpstream ?? false;
+  const tracking = isGitRepo && (repoStatus?.hasUpstream ?? false);
   const incoming = tracking ? (repoStatus?.behind ?? 0) : null;
-  const outgoing = tracking ? (repoStatus?.ahead ?? 0) : (repoStatus?.totalLocalCommits ?? 0);
+  const outgoing = !isGitRepo ? 0 : tracking ? (repoStatus?.ahead ?? 0) : (repoStatus?.totalLocalCommits ?? 0);
   const syncDisabled = !isGitRepo || !hasRemote || busy;
   const undoDisabled = !isGitRepo || !commits?.length || busy;
   const syncDescription = !isGitRepo
