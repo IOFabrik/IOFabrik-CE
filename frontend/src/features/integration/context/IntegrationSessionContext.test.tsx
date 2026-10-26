@@ -109,7 +109,8 @@ describe('IntegrationSessionProvider', () => {
     expect(screen.getByTestId('paths')).toHaveTextContent('a.txt');
   });
 
-  it('uses the opening snapshot before the first project paint without rereading recovery', async () => {
+  it('uses the opening snapshot immediately while rechecking recovery after subscribing', async () => {
+    bindings.ListSessions.mockReturnValue(new Promise(() => {}));
     repoStore.current = {
       repoPath: '/repo',
       initialProjectData: {
@@ -120,11 +121,12 @@ describe('IntegrationSessionProvider', () => {
     expect(screen.getByTestId('state')).toHaveTextContent('needs-decisions');
     expect(screen.getByTestId('paths')).toHaveTextContent('ready.ACD');
     expect(screen.getByTestId('save-blocked')).toHaveTextContent('true');
-    expect(bindings.ListSessions).not.toHaveBeenCalled();
+    expect(bindings.ListSessions).toHaveBeenCalledExactlyOnceWith('/repo');
     expect(bindings.GetSessionConflicts).not.toHaveBeenCalled();
   });
 
   it('keeps newer recovery state when an unrelated repository context render reuses the opening snapshot', async () => {
+    bindings.ListSessions.mockReturnValue(new Promise(() => {}));
     repoStore.current = {
       repoPath: '/repo',
       initialProjectData: {
@@ -141,7 +143,40 @@ describe('IntegrationSessionProvider', () => {
     view.rerender(<IntegrationSessionProvider><Probe /></IntegrationSessionProvider>);
     expect(screen.getByTestId('state')).toHaveTextContent('ready');
     expect(screen.getByTestId('paths')).toHaveTextContent('');
-    expect(bindings.ListSessions).not.toHaveBeenCalled();
+    expect(bindings.ListSessions).toHaveBeenCalledTimes(1);
+  });
+
+  it('discovers recovery migrated after the opening snapshot but before subscription', async () => {
+    repoStore.current = {
+      repoPath: '/repo',
+      initialProjectData: { path: '/repo', files: [], session: null, conflicts: null },
+    };
+    bindings.ListSessions.mockImplementation(async () => {
+      expect(eventBus.handlers.has('integrationSession:changed')).toBe(true);
+      return [session('needs-decisions')];
+    });
+    await renderProvider();
+    expect(screen.getByTestId('state')).toHaveTextContent('needs-decisions');
+    expect(screen.getByTestId('paths')).toHaveTextContent('a.txt');
+    expect(screen.getByTestId('save-blocked')).toHaveTextContent('true');
+  });
+
+  it('keeps a newer session event when the post-subscription read finishes late', async () => {
+    repoStore.current = {
+      repoPath: '/repo',
+      initialProjectData: {
+        path: '/repo', files: [], session: session('needs-decisions'), conflicts: conflicts(10, ['ready.ACD']),
+      },
+    };
+    let finishReading!: (value: IntegrationSessionSnapshot[]) => void;
+    bindings.ListSessions.mockReturnValue(new Promise(resolve => { finishReading = resolve; }));
+    await renderProvider();
+    await act(async () => {
+      eventBus.handlers.get('integrationSession:changed')?.({ data: session('ready') });
+      finishReading([session('needs-decisions')]);
+    });
+    expect(screen.getByTestId('state')).toHaveTextContent('ready');
+    expect(screen.getByTestId('paths')).toHaveTextContent('');
   });
 
   it('ignores retired feature Update records without blocking Save', async () => {

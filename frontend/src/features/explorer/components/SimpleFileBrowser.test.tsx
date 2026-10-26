@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Call } from '@wailsio/runtime';
 import { StrictMode } from 'react';
@@ -26,6 +26,7 @@ const mocks = vi.hoisted(() => ({
   ldsdkEnabled: true,
   repoPath: '/projects/Line.1',
   initialProjectData: null as InitialProjectData | null,
+  projectWatcherReady: false,
   openExternalUrl: vi.fn(),
   toastInfo: vi.fn(),
   toastSuccess: vi.fn(),
@@ -60,7 +61,7 @@ vi.mock('@wailsio/runtime', async (importOriginal) => ({
 }));
 
 vi.mock('../../../context', () => ({
-  useRepo: () => ({ repoPath: mocks.repoPath, repoStatus: mocks.repoStatus, initialProjectData: mocks.initialProjectData, syncRepo: mocks.syncRepo, isSyncing: false, refreshProjectDefaultBranch: vi.fn(), generatePreview: mocks.generatePreview, operationInProgress: mocks.operationBusy, previewNotification: mocks.previewNotification, ldsdkEnabled: mocks.ldsdkEnabled }),
+  useRepo: () => ({ repoPath: mocks.repoPath, repoStatus: mocks.repoStatus, initialProjectData: mocks.initialProjectData, projectWatcherReady: mocks.projectWatcherReady, syncRepo: mocks.syncRepo, isSyncing: false, refreshProjectDefaultBranch: vi.fn(), generatePreview: mocks.generatePreview, operationInProgress: mocks.operationBusy, previewNotification: mocks.previewNotification, ldsdkEnabled: mocks.ldsdkEnabled }),
   useLayout: () => ({ openExplorerTab: mocks.openExplorerTab }),
 }));
 
@@ -128,6 +129,7 @@ async function closeFileMenu() {
 describe.each<Layout>(['grid', 'list'])('File browser in the %s layout', { timeout: 15_000 }, (layout) => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.listDirectory.mockReset();
     vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
     mocks.repoStatus.changedFiles = [];
     mocks.operationBusy = false;
@@ -135,6 +137,7 @@ describe.each<Layout>(['grid', 'list'])('File browser in the %s layout', { timeo
     mocks.ldsdkEnabled = true;
     mocks.repoPath = '/projects/Line.1';
     mocks.initialProjectData = null;
+    mocks.projectWatcherReady = false;
     mocks.generatePreview.mockResolvedValue(true);
     mocks.getGitUser.mockResolvedValue('Engineer');
     mocks.lfsLsFiles.mockResolvedValue([]);
@@ -171,6 +174,28 @@ describe.each<Layout>(['grid', 'list'])('File browser in the %s layout', { timeo
     view.rerender(<StrictMode><SimpleFileBrowser repoPath={mocks.repoPath} /></StrictMode>);
     expect(screen.getByText('Controller.ACD')).toBeInTheDocument();
     expect(mocks.listDirectory).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])('refreshes files missed before watcher attachment (already attached: %s)', async alreadyAttached => {
+    mocks.initialProjectData = {
+      path: mocks.repoPath, files: [fileEntry('Before.ACD')], session: null, conflicts: null,
+    };
+    mocks.projectWatcherReady = alreadyAttached;
+    let finishListing!: (value: { entries: FileEntry[] }) => void;
+    mocks.listDirectory.mockReturnValueOnce(new Promise(resolve => { finishListing = resolve; }));
+    const view = render(<SimpleFileBrowser repoPath={mocks.repoPath} />);
+    if (layout === 'grid') fireEvent.click(screen.getByRole('button', { name: 'Grid view' }));
+    expect(screen.getByText('Before.ACD')).toBeInTheDocument();
+    if (!alreadyAttached) {
+      expect(mocks.listDirectory).not.toHaveBeenCalled();
+      mocks.projectWatcherReady = true;
+      view.rerender(<SimpleFileBrowser repoPath={mocks.repoPath} />);
+    }
+    await waitFor(() => expect(mocks.listDirectory).toHaveBeenCalledExactlyOnceWith(mocks.repoPath, false));
+    expect(screen.getByText('Before.ACD')).toBeInTheDocument();
+    await act(async () => { finishListing({ entries: [fileEntry('After.ACD')] }); });
+    expect(screen.getByText('After.ACD')).toBeInTheDocument();
+    expect(screen.queryByText('Before.ACD')).not.toBeInTheDocument();
   });
 
   it('fetches folder navigation and revisits the root after consuming its opening files once', async () => {

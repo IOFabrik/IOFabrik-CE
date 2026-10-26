@@ -269,6 +269,7 @@ export function RepoProvider({ children }: RepoProviderProps) {
   const [branches, setBranches] = useState<BranchList | null>(null);
   const [projectOpening, setProjectOpening] = useState<ProjectOpening>({ status: 'restoring', path: null, error: null });
   const [initialProjectData, setInitialProjectData] = useState<InitialProjectData | null>(null);
+  const [projectWatcherReady, setProjectWatcherReady] = useState(false);
   const [sharedUpdateStatus, setSharedUpdateStatus] = useState<RepoContextValue['sharedUpdateStatus']>('pending');
   
   // ===== Selection State (v2) =====
@@ -789,6 +790,9 @@ export function RepoProvider({ children }: RepoProviderProps) {
     if (hadProject) closeAllExplorerPreviews();
     clearChangeRequestState();
     setInitialProjectData(null);
+    setProjectWatcherReady(false);
+    setProgressModal({ isOpen: false, operationId: null, title: '' });
+    setIsSyncing(false);
     setSharedUpdateStatus('pending');
     gitIdentityPromptResolverRef.current?.(false);
     gitIdentityPromptResolverRef.current = null;
@@ -898,8 +902,10 @@ export function RepoProvider({ children }: RepoProviderProps) {
           console.error('Failed to save project settings:', err);
         }
         if (session !== repoRefreshSession.current) return;
-        try { await WatchDirectory(path); }
-        catch (err) { console.error('Failed to start file watcher:', err); }
+        try {
+          const watched = await WatchDirectory(path);
+          if (session === repoRefreshSession.current && watched.success) setProjectWatcherReady(true);
+        } catch (err) { console.error('Failed to start file watcher:', err); }
         if (session !== repoRefreshSession.current || !info.isRepo) return;
         await StartBackgroundTasks(path);
       });
@@ -3493,6 +3499,7 @@ const generateOperationId = useCallback((): string => {
     // State
     projectOpening,
     initialProjectData,
+    projectWatcherReady,
     sharedUpdateStatus,
     repoPath,
     repoInfo,
@@ -3690,7 +3697,7 @@ const generateOperationId = useCallback((): string => {
     // Project creation (Welcome Screen)
     createProject,
   }), [
-    projectOpening, initialProjectData, sharedUpdateStatus,
+    projectOpening, initialProjectData, projectWatcherReady, sharedUpdateStatus,
     repoPath, repoInfo, repoStatus, graphCommits, historyStatus, branches, selectedFileIndex,
     selectedCommit, selectedCommitFile, currentDiff,
     isLoading, isSyncing, isCommitting, isDiffLoading,

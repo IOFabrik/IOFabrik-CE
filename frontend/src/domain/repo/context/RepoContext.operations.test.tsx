@@ -375,6 +375,60 @@ describe('RepoContext project operations', () => {
     expect(api!.projectOpening.status).toBe('ready');
   });
 
+  it('reports watcher readiness only after observation attaches to the current project', async () => {
+    let api: ReturnType<typeof useRepo> | null = null;
+    let finishWatching!: (value: { success: boolean }) => void;
+    WatchDirectory.mockReturnValueOnce(new Promise(resolve => { finishWatching = resolve; }));
+    renderHarness(value => { api = value; });
+    await act(async () => { await api!.openRepo('/tmp/project'); });
+    expect(api!.projectOpening.status).toBe('ready');
+    expect(api!.projectWatcherReady).toBe(false);
+    await act(async () => { finishWatching({ success: true }); });
+    expect(api!.projectWatcherReady).toBe(true);
+    await act(async () => { await api!.closeRepo(); });
+    expect(api!.projectWatcherReady).toBe(false);
+  });
+
+  it('does not mark another project watched when an old attachment finishes late', async () => {
+    let api: ReturnType<typeof useRepo> | null = null;
+    let finishWatching!: (value: { success: boolean }) => void;
+    WatchDirectory.mockReturnValueOnce(new Promise(resolve => { finishWatching = resolve; }));
+    WatchDirectory.mockResolvedValueOnce({ success: false });
+    renderHarness(value => { api = value; });
+    await act(async () => { await api!.openRepo('/tmp/first'); });
+    await act(async () => { await api!.openRepo('/tmp/second'); });
+    await act(async () => { finishWatching({ success: true }); });
+    expect(api!.repoPath).toBe('/tmp/second');
+    expect(api!.projectWatcherReady).toBe(false);
+  });
+
+  it.each(['needs-decisions', 'rejection'] as const)('clears progress when a closed project finishes Sync with %s', async outcome => {
+    let api: ReturnType<typeof useRepo> | null = null;
+    let finishSync!: (value: { success: boolean; outcome: string }) => void;
+    let rejectSync!: (reason: Error) => void;
+    SyncWithProgress.mockReturnValueOnce(new Promise((resolve, reject) => {
+      finishSync = resolve;
+      rejectSync = reject;
+    }));
+    renderHarness(value => { api = value; });
+    await act(async () => { await api!.openRepo('/tmp/project'); });
+    let syncing!: Promise<boolean>;
+    act(() => { syncing = api!.syncRepo(); });
+    await waitFor(() => expect(SyncWithProgress).toHaveBeenCalled());
+    expect(api!.progressModal.isOpen).toBe(true);
+    await act(async () => { await api!.closeRepo(); });
+    expect(api!.progressModal.isOpen).toBe(false);
+    expect(api!.isSyncing).toBe(false);
+    await act(async () => {
+      if (outcome === 'rejection') rejectSync(new Error('closed project'));
+      else finishSync({ success: false, outcome });
+      expect(await syncing).toBe(false);
+    });
+    expect(api!.progressModal.isOpen).toBe(false);
+    expect(api!.isSyncing).toBe(false);
+    expect(api!.repoPath).toBeNull();
+  });
+
   it('keeps a later project when an earlier opening finishes last', async () => {
     let api: ReturnType<typeof useRepo> | null = null;
     let finishFirst!: (value: DirectoryContents) => void;
