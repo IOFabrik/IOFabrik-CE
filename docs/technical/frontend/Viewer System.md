@@ -182,8 +182,25 @@ File Raw mode uses `TextViewer`. Parsed L5X controllers use a `l5x:` cache key
 prefix to keep them separate from raw text cached by file path. Both views refresh
 when the working file changes.
 
-Diff Raw mode uses the existing `TextDiffViewer` unified display and Git text
-conversion behavior. Request adapters retain `textDiffSource` separately from
+Pretty comparisons use the pinned library's `diffDocuments` entry point. Each
+original revision is parsed once per comparison and stays attached to that
+comparison's source text. Typed task schedules, program metadata and parameters
+open in the existing navigator and Inspector tabs. Numeric group badges count
+their own entries; parent/child counts and original-source differences are not
+summed into another total. Failed reads remain unavailable rather than becoming
+file deletions or empty routine implementations.
+
+Diff Raw mode offers read-only previous/current original text from the same
+comparison, including failed parses and source-only changes. The existing
+`TextDiffViewer` unified display remains available under **Text diff**, with its
+Git text conversion behavior. Original-text status preserves decoded whitespace,
+line endings, comments, CDATA and attribute order independently of typed counts.
+Original-source status, comparison limits and Raw access share the same bottom
+footer and remain visible in ordinary use, including when typed changes are
+present or Raw is selected. Parser diagnostics alone require Developer Mode.
+Neither zero typed changes nor identical text certifies project equivalence.
+
+Request adapters retain `textDiffSource` separately from
 the file sides so additions and deletions still identify the intended working,
 commit, or ref comparison. Before displaying a raw L5X diff, the shared text-side
 loaders check that both present sides can be read within the text viewer limit.

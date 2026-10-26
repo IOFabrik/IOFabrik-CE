@@ -4,6 +4,7 @@ import { ChevronDown, ChevronRight, FileCode, Tags, List } from 'lucide-react';
 import { Button } from '../../../../shared/ui/button';
 import { Input } from '../../../../shared/ui/input';
 import { ICON_SIZES } from '../../../../shared/constants';
+import { ChangeCountBadge } from 'ladder-visualizer';
 import type { L5XDiffNavigatorItem, L5XDiffNavigatorSection } from './types';
 
 type Row = { section: L5XDiffNavigatorSection; item?: L5XDiffNavigatorItem };
@@ -38,7 +39,7 @@ export const L5XDiffNavigator = memo(function L5XDiffNavigator({ sections, activ
     <div ref={scrollRef} className="min-h-0 flex-1 overflow-auto">
       <nav aria-label="Changed project entries" className="relative" style={rows.length > 50 ? { height: virtualizer.getTotalSize() } : undefined}>
         {visible.map(({ section, item, start }) => {
-          const Icon = item?.kind === 'routine' ? FileCode : item?.kind === 'metadata' ? List : Tags;
+          const Icon = item?.kind === 'routine' ? FileCode : ['metadata', 'task', 'parameter'].includes(item?.kind ?? '') ? List : Tags;
           const Chevron = collapsed.has(section.id) && !query ? ChevronRight : ChevronDown;
           return <div key={item?.id ?? section.id} className={start === undefined ? '' : 'absolute left-0 top-0 w-full'}
             style={start === undefined ? undefined : { transform: `translateY(${start}px)` }}>
@@ -47,14 +48,15 @@ export const L5XDiffNavigator = memo(function L5XDiffNavigator({ sections, activ
               aria-pressed={activeTabId === item.tabId} onClick={() => onSelect(item.tabId)}>
               <Icon size={ICON_SIZES.sm} className="shrink-0 text-theme-secondary" />
               <span className="truncate">{item.title}</span>
-              <span className="ml-auto shrink-0 text-theme-muted">{item.badge}</span>
+              <span className="ml-auto shrink-0 text-theme-muted">{['controller-tags', 'program-tags', 'program-local-tags'].includes(item.kind)
+                ? <ChangeCountBadge count={item.changedCount} label={`changed declarations in ${item.title}`} /> : item.badge}</span>
               <span className={item.changeKind === 'added' ? 'text-theme-added' : item.changeKind === 'removed' ? 'text-theme-removed' : 'text-theme-modified'}>
                 {item.changeKind === 'mixed' ? 'Changed' : item.changeKind.charAt(0).toUpperCase() + item.changeKind.slice(1)}
               </span>
             </Button> : <Button variant="ghost" size="sm" className="h-8 w-full justify-start gap-1.5 rounded-none text-xs font-semibold"
               aria-expanded={!collapsed.has(section.id) || !!query} onClick={() => toggle(section.id)}>
               <Chevron size={ICON_SIZES.xs} className="shrink-0" /><span className="truncate">{section.title}</span>
-              <span className="ml-auto text-theme-muted">{section.itemCount} changed</span>
+              <span className="ml-auto"><ChangeCountBadge count={section.itemCount} label={`changed entries in ${section.title}`} /></span>
             </Button>}
           </div>;
         })}

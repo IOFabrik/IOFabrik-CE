@@ -13,7 +13,11 @@ export interface L5XDocumentResult extends ParseResult<PlcDocument> {
 }
 
 export function parseL5XDocument(content: string): L5XDocumentResult {
-  const result = parseDocumentString(content, 'l5x');
+  return toL5XDocumentResult(parseDocumentString(content, 'l5x'));
+}
+
+/** Adapt the result owned by a document comparison without parsing it again. */
+export function toL5XDocumentResult(result: ParseResult<PlcDocument>): L5XDocumentResult {
   const resource = result.data?.resources.find(item => item.kind === 'controller');
   return {
     ...result,

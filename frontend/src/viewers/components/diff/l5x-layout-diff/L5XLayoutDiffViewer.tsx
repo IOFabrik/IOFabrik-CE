@@ -7,8 +7,9 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import {
-  diffControllers,
-  type L5XDiff,
+  diffDocuments,
+  type DocumentDiff,
+  type DocumentRevisionInput,
   type NormalizedController,
 } from 'ladder-visualizer';
 
@@ -18,7 +19,7 @@ import { TabBar } from '../../file/l5x';
 import { getPathFileName } from '../../shared/path-utils';
 import L5XProjectOrganizer from '../../shared/L5XProjectOrganizer';
 import L5XDocumentStatus from '../../shared/L5XDocumentStatus';
-import { hasEncodedOnlyTargets, parseL5XDocument, type L5XDocumentResult } from '../../shared/l5x-document';
+import { toL5XDocumentResult, type L5XDocumentResult } from '../../shared/l5x-document';
 import type { DiffSide } from '../../../registry/diff-registry';
 import { loadTextSide, serializeDiffSide } from '../diff-side-loaders';
 import { buildL5XDiffLayoutViewModel } from './adapter';
@@ -29,12 +30,13 @@ import type { L5XDiffRenderableEntity } from './types';
 import { useDiffTabs } from './useDiffTabs';
 
 interface CachedDocument {
-  document: L5XDocumentResult;
+  document: DocumentRevisionInput;
   timestamp: number;
 }
 
 interface CachedDiffBundle {
-  diff: L5XDiff | null;
+  comparison: DocumentDiff;
+  diff: DocumentDiff['typed'] | null;
   oldDocument: L5XDocumentResult | null;
   newDocument: L5XDocumentResult | null;
   oldController: NormalizedController;
@@ -53,6 +55,7 @@ export interface L5XLayoutDiffViewerProps {
   oldSide: DiffSide;
   newSide: DiffSide;
   reloadToken?: number;
+  onComparison?: (comparison: DocumentDiff | null) => void;
   onParserNoticesChange?: (notices: ReactNode) => void;
   fileStatus: 'added' | 'modified' | 'deleted' | 'renamed' | string;
 }
@@ -90,7 +93,7 @@ function buildDiffCacheKey(repoPath: string, oldSide: DiffSide, newSide: DiffSid
   return `${repoPath}|${serializeDiffSide(oldSide)}|${serializeDiffSide(newSide)}`;
 }
 
-function getCachedDocument(key: string): L5XDocumentResult | undefined {
+function getCachedDocument(key: string): DocumentRevisionInput | undefined {
   const entry = documentCache.get(key);
   if (!entry) {
     return undefined;
@@ -102,7 +105,7 @@ function getCachedDocument(key: string): L5XDocumentResult | undefined {
   return entry.document;
 }
 
-function setCachedDocument(key: string, document: L5XDocumentResult): void {
+function setCachedDocument(key: string, document: DocumentRevisionInput): void {
   if (documentCache.size >= MAX_CACHE_ENTRIES) {
     let oldestKey: string | undefined;
     let oldestTime = Infinity;
@@ -179,6 +182,7 @@ function L5XLayoutDiffViewer({
   oldSide,
   newSide,
   reloadToken = 0,
+  onComparison,
   onParserNoticesChange,
 }: L5XLayoutDiffViewerProps): JSX.Element {
   const { theme } = useLayout();
@@ -249,6 +253,7 @@ function L5XLayoutDiffViewer({
       const cachedBundle = getCachedDiffBundle(cacheKeys.diff);
       if (cachedBundle) {
         setBundle(cachedBundle);
+        onComparison?.(cachedBundle.comparison);
         setLoadState({ phase: 'done' });
         return;
       }
@@ -256,41 +261,41 @@ function L5XLayoutDiffViewer({
       try {
         setLoadState({ phase: 'loading-old' });
         setBundle(null);
+        onComparison?.(null);
 
-        const loadDocument = async (side: DiffSide, key: string): Promise<L5XDocumentResult | null> => {
-          if (side.kind === 'missing') return null;
+        const loadDocument = async (side: DiffSide, key: string): Promise<DocumentRevisionInput> => {
+          if (side.kind === 'missing') return { state: 'absent' };
           const cached = getCachedDocument(key);
           if (cached) return cached;
-          const content = await loadTextSide(repoPath, side);
-          if (cancelled || content === null) return null;
-          setLoadState({ phase: 'parsing' });
-          const document = parseL5XDocument(content);
-          setCachedDocument(key, document);
-          return document;
+          try {
+            const content = await loadTextSide(repoPath, side);
+            // Only the caller's explicit missing side establishes absence. A failed
+            // read (including a formerly present file) cannot establish deletion.
+            if (content === null) return { state: 'unavailable', reason: 'This revision could not be read. Reload to try again.' };
+            const revision: DocumentRevisionInput = { state: 'present', source: content };
+            if (!cancelled) setCachedDocument(key, revision);
+            return revision;
+          } catch (error) {
+            if (error instanceof Error && error.message.includes('max 10MB')) throw error;
+            return { state: 'unavailable', reason: 'This revision could not be read. Reload to try again.' };
+          }
         };
-        const oldDocument = await loadDocument(oldSide, cacheKeys.oldController);
-
+        const oldInput = await loadDocument(oldSide, cacheKeys.oldController);
         if (cancelled) return;
-
         setLoadState({ phase: 'loading-new' });
-
-        const newDocument = await loadDocument(newSide, cacheKeys.newController);
-
+        const newInput = await loadDocument(newSide, cacheKeys.newController);
         if (cancelled) return;
-
-        const oldController = oldDocument?.controller;
-        const newController = newDocument?.controller;
-
         setLoadState({ phase: 'diffing' });
-
-        const resolvedOldController = oldController ?? emptyController;
-        const resolvedNewController = newController ?? emptyController;
-        // Empty controllers are comparison inputs only for known absent sides.
-        // A failed or encoded-only document must never look like a deletion.
-        const canCompare = [oldDocument, newDocument].every(document =>
-          document === null || (document.status !== 'failed' && document.controller && !hasEncodedOnlyTargets(document)));
-        const diff = canCompare ? diffControllers(resolvedOldController, resolvedNewController) : null;
+        const comparison = diffDocuments(oldInput, newInput);
+        const documentResult = (revision: DocumentDiff['oldRevision']) => revision.state === 'present'
+          ? toL5XDocumentResult(revision.parseResult) : null;
+        const oldDocument = documentResult(comparison.oldRevision);
+        const newDocument = documentResult(comparison.newRevision);
+        const resolvedOldController = oldDocument?.controller ?? emptyController;
+        const resolvedNewController = newDocument?.controller ?? emptyController;
+        const diff = comparison.typed ?? null;
         const nextBundle = {
+          comparison,
           diff,
           oldDocument,
           newDocument,
@@ -302,12 +307,14 @@ function L5XLayoutDiffViewer({
 
         setCachedDiffBundle(cacheKeys.diff, nextBundle);
         setBundle({ ...nextBundle, timestamp: Date.now() });
+        onComparison?.(comparison);
         setLoadState({ phase: 'done' });
       } catch (error) {
         if (!cancelled) {
           const message = error instanceof Error ? error.message : String(error);
           console.error('[L5XLayoutDiffViewer] Error:', message);
           setBundle(null);
+          onComparison?.(null);
           setLoadState({ phase: 'error', error: message.includes('max 10MB')
             ? 'This file exceeds the 10 MB text viewer limit. Open it in the default app to inspect it.'
             : 'Cannot load the comparison. Check that the files are available, then retry.' });
@@ -320,7 +327,7 @@ function L5XLayoutDiffViewer({
     return () => {
       cancelled = true;
     };
-  }, [cacheKeys, newSide, oldSide, repoPath, retryCount]);
+  }, [cacheKeys, newSide, oldSide, repoPath, retryCount, onComparison]);
 
   const viewModel = useMemo(() => {
     if (!bundle?.diff) {

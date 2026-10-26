@@ -7,6 +7,7 @@ import DeclarationView from '../../file/l5x/DeclarationView';
 import OrderedItems from '../../file/l5x/OrderedItems';
 import { formatMetadataValue } from '../../file/l5x/metadata-model';
 import type { L5XDiffAggregateChangeKind, L5XDiffMetadataEntity, L5XDiffRenderableEntity } from './types';
+import { TaskProgramInspector } from './TaskProgramInspector';
 
 type Entity = Exclude<L5XDiffRenderableEntity, { kind: 'routine' }>;
 type TagsEntity = Extract<Entity, { kind: 'controller-tags' | 'program-tags' }>;
@@ -143,7 +144,9 @@ export const EntityDiffInspector = memo(function EntityDiffInspector({ entity }:
       <h2 className="font-semibold">{entity.tab.title}</h2>
       <span className={changeTone(entity.changeKind)}>{changeLabel(entity.changeKind)}</span>
     </header>
-    {entity.kind === 'metadata' ? <MetadataComparison entity={entity} />
+    {entity.kind === 'task' || entity.kind === 'parameter' || (entity.kind === 'metadata' && entity.programDiff)
+      ? <TaskProgramInspector entity={entity} />
+      : entity.kind === 'metadata' ? <MetadataComparison entity={entity} />
       : entity.kind === 'program-local-tags' ? <OrderedItems items={entity.changedLocalTagDiffs} label="Changed local tags"
         summary={tag => <span className={changeTone(tag.kind)}>{tag.name}: {changeLabel(tag.kind)}</span>}>
         {tag => <>

@@ -23,6 +23,17 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
+it('shows routine metadata changes when its RLL body is unavailable', async () => {
+  const xml = (description: string) => sourceXml('program',
+    `<Routine Name="Logic" Type="RLL"><Description><![CDATA[${description}]]></Description></Routine>`);
+  vi.mocked(loadTextSide).mockReset().mockResolvedValueOnce(xml('Old description')).mockResolvedValueOnce(xml('New description'));
+  render(<L5XLayoutDiffViewer {...props} />);
+  const comparison = await screen.findByRole('region', { name: 'Program Shared / Logic comparison' });
+  expect(comparison).toHaveTextContent('Structured body comparison is unavailable');
+  expect(comparison).toHaveTextContent('Old description');
+  expect(comparison).toHaveTextContent('New description');
+});
+
 it('navigates same-name program/AOI routines, preserves FBD sheet and mode across tabs/theme changes, and reads each file side only once', async () => {
   const view = render(<L5XLayoutDiffViewer {...props} />);
   const program = await screen.findByRole('button', { name: 'Program Shared / Logic', pressed: true });
@@ -42,7 +53,7 @@ it('navigates same-name program/AOI routines, preserves FBD sheet and mode acros
   state.theme = 'dark';
   view.rerender(<L5XLayoutDiffViewer {...props} />);
   expect(screen.getByRole('button', { name: 'Side by side' })).toHaveAttribute('aria-pressed', 'true');
-  expect(screen.getAllByText('1 changed')).toHaveLength(2);
+  expect(screen.getAllByRole('img', { name: /1 changed entries in (Program|AOI) Shared/ })).toHaveLength(2);
   expect(loadTextSide).toHaveBeenCalledTimes(2);
   fireEvent.change(screen.getByRole('textbox', { name: 'Find changed entry' }), { target: { value: 'AOI' } });
   expect(screen.queryByRole('button', { name: 'Program Shared / Logic' })).not.toBeInTheDocument();
@@ -58,8 +69,8 @@ it('retains added and deleted owner context in the organizer with one routine co
   const added = screen.getByRole('button', { name: 'AOI AddedOwner / Logic' });
   expect(removed).toHaveTextContent('Removed');
   expect(added).toHaveTextContent('Added');
-  expect(within(screen.getByRole('button', { name: /Program DeletedOwner.*1 changed/ })).getByText('1 changed')).toBeVisible();
-  expect(within(screen.getByRole('button', { name: /AOI AddedOwner.*1 changed/ })).getByText('1 changed')).toBeVisible();
+  expect(within(screen.getByRole('button', { name: /Program DeletedOwner.*1 changed/ })).getByRole('img')).toBeVisible();
+  expect(within(screen.getByRole('button', { name: /AOI AddedOwner.*1 changed/ })).getByRole('img')).toBeVisible();
   fireEvent.click(added);
   expect(screen.getByRole('region', { name: 'AOI AddedOwner / Logic comparison' })).toHaveTextContent('Added');
   expect(loadTextSide).toHaveBeenCalledTimes(2);
