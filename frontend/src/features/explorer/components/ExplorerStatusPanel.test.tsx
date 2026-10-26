@@ -11,6 +11,27 @@ const baseProps = {
 };
 
 describe('ExplorerStatusPanel Sync review', () => {
+  it.each([
+    ['pending', 'Shared updates have not been checked yet.'],
+    ['checking', 'Checking for shared updates…'],
+    ['ready', 'Shared updates checked.'],
+    ['error', 'Shared updates could not be checked. Try Sync again.'],
+    ['offline', "You're offline. Shared updates are unavailable."],
+  ] as const)('separates saved local work from shared updates that are %s', (sharedUpdateStatus, message) => {
+    render(<ExplorerStatusPanel {...baseProps} sharedUpdateStatus={sharedUpdateStatus} />);
+
+    expect(screen.getByText('All changes saved locally')).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent(message);
+    expect(screen.queryByText(/Branch synced|All caught up|is up to date/)).not.toBeInTheDocument();
+  });
+
+  it('describes a local-only project without implying an online check', () => {
+    render(<ExplorerStatusPanel status="synced" hasRemote={false} sharedUpdateStatus="pending" />);
+
+    expect(screen.getByText('No local changes')).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('This project is stored locally.');
+  });
+
   it('opens recovery for a staged merge without offering Sync', () => {
     const onOpenCombineChanges = vi.fn();
     render(<ExplorerStatusPanel {...baseProps} onOpenCombineChanges={onOpenCombineChanges}

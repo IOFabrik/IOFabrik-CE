@@ -6,8 +6,7 @@
  * - Not a git repo: Initialize option via ExplorerStatusPanel
  * - Has changes: Commit form with changed files
  * - Needs push: Sync/publish prompt with GitHub integration
- * - Feature branch synced: Merge request option
- * - Main branch synced: All caught up
+ * - Clean branch: Local saved state and shared-update check status
  */
 import { memo, useState, useCallback, useMemo, useEffect } from 'react';
 import { toast } from 'sonner';
@@ -73,6 +72,8 @@ function ExplorerView(): JSX.Element {
     operationInProgress,
     // Remote state
     hasRemote,
+    sharedUpdateStatus,
+    isOffline,
     refreshRemotes,
     // GitHub state
     gitInstalled,
@@ -201,7 +202,7 @@ function ExplorerView(): JSX.Element {
     openExplorerMergeModal();
   }, [openExplorerMergeModal]);
 
-  // The synced feature branch is the only state that can open a Change Request.
+  // A clean branch is the only local state that can open a Change Request.
   const readyBranch = panelState.type === 'ready' ? panelState.branchName : null;
 
   const reviewStatus = useMemo(() => (
@@ -330,6 +331,7 @@ function ExplorerView(): JSX.Element {
         ahead={panelState.type === 'push' ? panelState.ahead : undefined}
         hasUpstream={panelState.type === 'push' ? panelState.hasUpstream : undefined}
         hasRemote={hasRemote}
+        sharedUpdateStatus={isOffline ? 'offline' : sharedUpdateStatus}
         totalLocalCommits={panelState.type === 'push' ? panelState.totalLocalCommits : undefined}
         review={reviewStatus}
         isSyncReviewBusy={isSyncReviewBusy}

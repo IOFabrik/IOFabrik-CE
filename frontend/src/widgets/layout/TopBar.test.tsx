@@ -34,6 +34,7 @@ const mocks = vi.hoisted(() => ({
     isLoading: false,
     isSyncing: false,
     hasRemote: true,
+    projectOpening: { status: 'ready', path: '/tmp/repo', error: null },
   },
   layout: {
     sidebarCollapsed: false,
@@ -69,6 +70,7 @@ beforeEach(() => {
   mocks.repo.isSyncing = false;
   mocks.repo.hasRemote = true;
   mocks.repo.repoPath = '/tmp/repo';
+  mocks.repo.projectOpening.status = 'ready';
   mocks.repo.repoInfo = { branch: 'main', isRepo: true };
   mocks.repo.repoStatus = {
     hasUpstream: true,
@@ -100,6 +102,25 @@ afterEach(() => {
 });
 
 describe('unified Windows top bar', () => {
+  it('allows project selection and window actions while project mutations are unavailable', async () => {
+    mocks.repo.projectOpening.status = 'loading';
+    mocks.repo.isLoading = true;
+    render(<TopBar />);
+    expect(screen.getByRole('button', { name: 'Switch project' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Minimize window' })).toBeEnabled();
+    const sync = screen.getByRole('button', { name: 'Sync Changes' });
+    expect(sync).toBeDisabled();
+    expect(within(sync).queryByLabelText(/incoming saved changes/)).not.toBeInTheDocument();
+    expect(within(sync).queryByLabelText(/outgoing saved changes/)).not.toBeInTheDocument();
+    fireEvent.click(sync);
+    expect(mocks.repo.syncRepo).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Undo Last Save' })).toBeDisabled();
+    expect(screen.queryByRole('combobox', { name: 'Switch branch' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Switch project' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Open another project' }));
+    expect(mocks.repo.closeRepo).toHaveBeenCalled();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
   it('keeps project, branch and actions mounted when the sidebar collapses or changes width', async () => {
     const { rerender } = render(<TopBar />);
     const sync = screen.getByRole('button', { name: 'Sync Changes' });
@@ -227,6 +248,20 @@ describe('unified Windows top bar', () => {
     fireEvent.click(await screen.findByRole('option', { name: 'Create branch' }));
     expect(await screen.findByRole('dialog')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Create Branch' })).toBeInTheDocument();
+  });
+
+  it('closes project action dialogs when another opening begins', async () => {
+    const { rerender } = render(<TopBar />);
+    fireEvent.click(screen.getByRole('combobox', { name: 'Switch branch' }));
+    fireEvent.click(await screen.findByRole('option', { name: 'Create branch' }));
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
+    mocks.repo.projectOpening.status = 'loading';
+    rerender(<TopBar data-revision="opening" />);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    mocks.repo.projectOpening.status = 'ready';
+    rerender(<TopBar data-revision="ready" />);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(mocks.repo.createBranch).not.toHaveBeenCalled();
   });
 
   it('loads recent projects and opens them through the existing folder safeguards', async () => {

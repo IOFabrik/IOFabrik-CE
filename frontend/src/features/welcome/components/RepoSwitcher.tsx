@@ -60,14 +60,16 @@ function gitUrlToWebUrl(gitUrl: string): string {
 // ============================================================================
 
 function RepoSwitcher({ onSwitchProjects }: { onSwitchProjects: () => void }): JSX.Element {
-  const { repoPath, openFolder, operationInProgress, isLoading } = useRepo();
+  const { repoPath, openFolder, operationInProgress, isLoading, projectOpening } = useRepo();
   const { setActiveView } = useLayout();
 
   const [isOpen, setIsOpen] = useState(false);
   const [recentFolders, setRecentFolders] = useState<string[]>([]);
   const [loadingRecent, setLoadingRecent] = useState(false);
-  const [opening, setOpening] = useState(false);
-  const busy = operationInProgress || isLoading || opening;
+  const isOpening = projectOpening?.status === 'restoring' || projectOpening?.status === 'loading';
+  const projectReady = Boolean(repoPath && (!projectOpening || projectOpening.status === 'ready'));
+  const busy = operationInProgress || (isLoading && !isOpening);
+  const displayedPath = projectOpening?.path || (projectReady ? repoPath : null);
   useEffect(() => {
     if (!isOpen) return;
     let cancelled = false;
@@ -85,8 +87,7 @@ function RepoSwitcher({ onSwitchProjects }: { onSwitchProjects: () => void }): J
 
   const handleOpenRecent = useCallback(
     async (folder: string) => {
-      if (busy || folder === repoPath) return;
-      setOpening(true);
+      if (busy || folder === displayedPath) return;
       try {
         if (await openFolder(folder)) {
           setActiveView(VIEWS.EXPLORER);
@@ -94,21 +95,18 @@ function RepoSwitcher({ onSwitchProjects }: { onSwitchProjects: () => void }): J
         }
       } catch {
         toast.error('This project could not be opened. Try opening its folder again.');
-      } finally {
-        setOpening(false);
       }
     },
-    [busy, openFolder, repoPath, setActiveView]
+    [busy, displayedPath, openFolder, setActiveView]
   );
 
   // Derive repo display values
-  const repoName = repoPath ? getFolderNameFromPath(repoPath) : 'No repository';
+  const repoName = displayedPath
+    ? getFolderNameFromPath(displayedPath)
+    : isOpening ? 'Opening project…' : 'No repository';
 
   const handleOpenInFileManager = useCallback(async () => {
-    if (!repoPath) {
-      toast.error('No folder is currently open');
-      return;
-    }
+    if (!projectReady || !repoPath) return;
 
     try {
       const result = await RevealInFinder(repoPath);
@@ -121,13 +119,10 @@ function RepoSwitcher({ onSwitchProjects }: { onSwitchProjects: () => void }): J
       console.error('Failed to open in file manager:', error);
       toast.error(`Failed to open in ${FILE_MANAGER_NAME}`);
     }
-  }, [repoPath]);
+  }, [projectReady, repoPath]);
 
   const handleOpenInBrowser = useCallback(async () => {
-    if (!repoPath) {
-      toast.error('No folder is currently open');
-      return;
-    }
+    if (!projectReady || !repoPath) return;
 
     try {
       const remoteUrl = await GetRemoteURL(repoPath);
@@ -153,7 +148,7 @@ function RepoSwitcher({ onSwitchProjects }: { onSwitchProjects: () => void }): J
       console.error('Failed to open repository in browser:', error);
       toast.error('Failed to open repository in browser');
     }
-  }, [repoPath]);
+  }, [projectReady, repoPath]);
 
   const handleSwitchProjects = useCallback(() => {
     setIsOpen(false);
@@ -161,13 +156,10 @@ function RepoSwitcher({ onSwitchProjects }: { onSwitchProjects: () => void }): J
   }, [onSwitchProjects]);
 
   const handleProjectSettings = useCallback(() => {
-    if (!repoPath) {
-      toast.error('No folder is currently open');
-      return;
-    }
+    if (!projectReady || !repoPath) return;
     setActiveView(VIEWS.REPO_SETTINGS);
     setIsOpen(false);
-  }, [repoPath, setActiveView]);
+  }, [projectReady, repoPath, setActiveView]);
 
   return (
     <Popover open={isOpen} onOpenChange={setIsOpen}>
@@ -177,7 +169,7 @@ function RepoSwitcher({ onSwitchProjects }: { onSwitchProjects: () => void }): J
           disabled={busy}
           aria-label="Switch project"
           className="w-44 max-w-[22vw] min-w-0 justify-start"
-          title={repoPath || 'Open a folder'}
+          title={displayedPath || 'Open a folder'}
         >
           <FolderGit2 style={iconStyle} className="text-theme-muted shrink-0" />
           <span className="truncate text-theme-primary">{repoName}</span>
@@ -205,13 +197,13 @@ function RepoSwitcher({ onSwitchProjects }: { onSwitchProjects: () => void }): J
                   key={folder}
                   variant="ghost"
                   className="h-auto w-full justify-start py-2 text-left"
-                  disabled={busy || folder === repoPath}
+                  disabled={busy || folder === displayedPath}
                   onClick={() => void handleOpenRecent(folder)}
                   title={folder}
                 >
                   <FolderGit2 style={iconStyle} className="shrink-0" />
                   <span className="min-w-0 flex-1 truncate">{getFolderNameFromPath(folder)}</span>
-                  {folder === repoPath && <Check style={iconStyle} className="shrink-0" />}
+                  {folder === displayedPath && <Check style={iconStyle} className="shrink-0" />}
                 </Button>
               ))
             )}
@@ -231,6 +223,7 @@ function RepoSwitcher({ onSwitchProjects }: { onSwitchProjects: () => void }): J
               <Button
                 variant="ghost"
                 size="sm"
+                disabled={!projectReady}
                 onClick={handleOpenInFileManager}
                 className="w-full justify-start gap-2 text-xs"
               >
@@ -240,6 +233,7 @@ function RepoSwitcher({ onSwitchProjects }: { onSwitchProjects: () => void }): J
               <Button
                 variant="ghost"
                 size="sm"
+                disabled={!projectReady}
                 onClick={handleOpenInBrowser}
                 className="w-full justify-start gap-2 text-xs"
               >
@@ -249,6 +243,7 @@ function RepoSwitcher({ onSwitchProjects }: { onSwitchProjects: () => void }): J
               <Button
                 variant="ghost"
                 size="sm"
+                disabled={!projectReady}
                 onClick={handleProjectSettings}
                 className="w-full justify-start gap-2 text-xs"
               >

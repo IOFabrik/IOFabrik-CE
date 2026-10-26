@@ -11,8 +11,10 @@ const commits = [
   { hash: 'decoy', shortHash: 'decoy', message: 'Main tip', author: 'Engineer', relativeDate: '2 hours ago', refs: ['refs/heads/main'], parents: [] },
 ];
 const selectCommit = vi.fn();
+const refreshCommits = vi.fn();
 function repo(branch = 'Release/2026', path = '/project') {
   return { repoPath: path, graphCommits: commits, selectedCommit: null, selectCommit,
+    historyStatus: 'ready' as 'loading' | 'ready' | 'error', refreshCommits,
     projectDefaultBranch: { identity: branch ? 'known' : 'unknown', effectiveBranch: branch, hasLocalRef: false },
   };
 }
@@ -26,6 +28,20 @@ beforeEach(() => {
 });
 
 describe('History identity and selection', () => {
+  it('keeps pending history distinct from confirmed empty history and offers retry after failure', () => {
+    useRepoMock.mockReturnValue({ ...repo(), graphCommits: [], historyStatus: 'loading' });
+    const view = render(<Harness />);
+    expect(screen.getByRole('status', { name: 'Loading Timeline' })).toBeInTheDocument();
+    expect(screen.queryByText('No commit history')).not.toBeInTheDocument();
+    useRepoMock.mockReturnValue({ ...repo(), graphCommits: [], historyStatus: 'error' });
+    view.rerender(<Harness />);
+    expect(screen.getByText('Timeline could not be loaded.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry Timeline' }));
+    expect(refreshCommits).toHaveBeenCalledOnce();
+    useRepoMock.mockReturnValue({ ...repo(), graphCommits: [], historyStatus: 'ready' });
+    view.rerender(<Harness />);
+    expect(screen.getByText('No commit history')).toBeInTheDocument();
+  });
   it('updates emphasis across authoritative/fallback changes, clearing, and projects without disturbing selection', () => {
     useRepoMock.mockReturnValue(repo());
     const view = render(<Harness />);

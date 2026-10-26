@@ -380,6 +380,17 @@ type RepoStatus struct {
 // Status returns the current status of the repository
 // Uses concurrent goroutines to fetch branch, ahead/behind, and status in parallel
 func (g *GitService) Status(repoPath string) RepoStatus {
+	return g.status(repoPath, true)
+}
+
+// LocalStatus returns repository status using local data only. Configured
+// upstreams are recognized even when their remote-tracking ref is missing,
+// but ahead/behind counts are not resolved against the remote in that case.
+func (g *GitService) LocalStatus(repoPath string) RepoStatus {
+	return g.status(repoPath, false)
+}
+
+func (g *GitService) status(repoPath string, allowRemoteLookup bool) RepoStatus {
 	result := RepoStatus{
 		ChangedFiles: []FileStatus{},
 	}
@@ -453,8 +464,11 @@ func (g *GitService) Status(repoPath string) RepoStatus {
 				// Resolve the remote tip directly to compute ahead/behind without
 				// relying on a (missing) remote-tracking ref. This is the only path
 				// that touches the network, and only in this degraded state.
-				lsRemote := g.runner.forGitOperation().RunGit(repoPath, "ls-remote", "--heads", remoteName, mergeRef)
-				remoteSha := firstLsRemoteSha(lsRemote)
+				remoteSha := ""
+				if allowRemoteLookup {
+					lsRemote := g.runner.forGitOperation().RunGit(repoPath, "ls-remote", "--heads", remoteName, mergeRef)
+					remoteSha = firstLsRemoteSha(lsRemote)
+				}
 				if remoteSha != "" {
 					abResult := g.runner.RunGit(repoPath, "rev-list", "--left-right", "--count", remoteSha+"...HEAD")
 					if abResult.Success {

@@ -58,6 +58,18 @@ describe('LayoutContext Developer Mode', () => {
     });
   });
 
+  it('keeps user-selected Settings open when delayed startup preferences arrive', async () => {
+    let resolveSettings!: (value: object) => void;
+    settingsServiceMock.GetAppSettings.mockReturnValue(new Promise(resolve => { resolveSettings = resolve; }));
+    render(<LayoutProvider><LayoutProbe /></LayoutProvider>);
+    expect(layout?.layoutReady).toBe(false);
+    act(() => { layout!.setActiveView(VIEWS.SETTINGS); });
+    await act(async () => { resolveSettings({ onboardingStatus: '', timelineHeight: 224 }); });
+    expect(layout?.layoutReady).toBe(true);
+    expect(layout?.activeView).toBe(VIEWS.SETTINGS);
+    expect(layout?.timelineHeight).toBe(224);
+  });
+
   it('blocks Debug Logs navigation until Developer Mode is enabled', async () => {
     settingsServiceMock.GetAppSettings.mockResolvedValue({ developerModeEnabled: false, onboardingStatus: 'paused' });
 

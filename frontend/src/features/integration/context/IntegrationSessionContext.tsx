@@ -4,6 +4,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -29,6 +30,8 @@ import type {
 } from '../../../../bindings/iofabrik/services/models';
 import { useRepo } from '../../../context';
 import { onEvent } from '../../../shared/runtime/events';
+import { isVisibleSession, SESSION_NEEDS_DECISIONS } from '../session-state';
+export { SESSION_NEEDS_DECISIONS } from '../session-state';
 import {
   mapConflictResolutionData,
   toConflictDecisionPayload,
@@ -36,10 +39,6 @@ import {
   type ConflictResolutionData,
 } from '../../conflict/types';
 
-/** States a review can still be acted on from. */
-export const SESSION_NEEDS_DECISIONS = 'needs-decisions';
-
-const FINISHED_STATES = new Set(['shared', 'completed', 'cancelled', 'obsolete']);
 const SAVE_BLOCKING_STATES = new Set([
   'fetching',
   'starting',
@@ -49,13 +48,6 @@ const SAVE_BLOCKING_STATES = new Set([
   'cancelling',
   'failed',
 ]);
-
-function isVisibleSession(snapshot: IntegrationSessionSnapshot): boolean {
-  if (!['default-sync', 'merge-recovery'].includes(snapshot.updateKind ?? '') || !snapshot.sessionId || FINISHED_STATES.has(snapshot.state)) {
-    return false;
-  }
-  return snapshot.state === 'failed' || snapshot.active;
-}
 
 interface IntegrationSessionContextValue {
   /** True when the session path is the active source of conflict decisions. */
@@ -126,7 +118,7 @@ interface IntegrationSessionProviderProps {
 }
 
 export function IntegrationSessionProvider({ children }: IntegrationSessionProviderProps): JSX.Element {
-  const { repoPath, refreshAll } = useRepo();
+  const { repoPath, refreshAll, initialProjectData } = useRepo();
   const enabled = Boolean(repoPath);
 
   const [session, setSession] = useState<IntegrationSessionSnapshot | null>(null);
@@ -208,10 +200,17 @@ export function IntegrationSessionProvider({ children }: IntegrationSessionProvi
     }
   }, [enabled, repoPath, applySession, applyConflicts]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     setIsBusy(false);
-    void refresh();
-  }, [refresh]);
+    refreshGenerationRef.current += 1;
+    if (initialProjectData?.path === repoPath) {
+      // Install the already-read recovery before the first project paint.
+      applySession(initialProjectData.session, repoPath ?? '');
+      applyConflicts(initialProjectData.conflicts);
+    } else {
+      applySession(null);
+    }
+  }, [initialProjectData, repoPath, refresh, applySession, applyConflicts]);
 
   useEffect(() => {
     if (!enabled) {
@@ -231,12 +230,17 @@ export function IntegrationSessionProvider({ children }: IntegrationSessionProvi
           && event.data?.sessionId
           && event.data.sessionId === sessionIdRef.current
         ) {
+          // An event is newer than a read started before it arrived.
+          refreshGenerationRef.current += 1;
           applySession(event.data, repoPath);
           return;
         }
         void refresh();
       },
     );
+    // Startup migration can finish between the opening read and subscribing.
+    // Keep the snapshot visible while closing that observation gap.
+    void refresh();
     return () => unsubscribe();
   }, [enabled, repoPath, applySession, refresh]);
 

@@ -1,8 +1,10 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Call } from '@wailsio/runtime';
+import { StrictMode } from 'react';
 import { FileEntry } from '../../../../bindings/iofabrik/services/models';
 import type { PreviewNotificationState } from '../../../domain/repo/hooks/usePreviewGeneration';
+import type { InitialProjectData } from '../../../domain/repo/context/RepoContext.types';
 
 const mocks = vi.hoisted(() => ({
   listDirectory: vi.fn(),
@@ -23,6 +25,8 @@ const mocks = vi.hoisted(() => ({
   previewNotification: null as PreviewNotificationState | null,
   ldsdkEnabled: true,
   repoPath: '/projects/Line.1',
+  initialProjectData: null as InitialProjectData | null,
+  projectWatcherReady: false,
   openExternalUrl: vi.fn(),
   toastInfo: vi.fn(),
   toastSuccess: vi.fn(),
@@ -57,7 +61,7 @@ vi.mock('@wailsio/runtime', async (importOriginal) => ({
 }));
 
 vi.mock('../../../context', () => ({
-  useRepo: () => ({ repoPath: mocks.repoPath, repoStatus: mocks.repoStatus, syncRepo: mocks.syncRepo, isSyncing: false, refreshProjectDefaultBranch: vi.fn(), generatePreview: mocks.generatePreview, operationInProgress: mocks.operationBusy, previewNotification: mocks.previewNotification, ldsdkEnabled: mocks.ldsdkEnabled }),
+  useRepo: () => ({ repoPath: mocks.repoPath, repoStatus: mocks.repoStatus, initialProjectData: mocks.initialProjectData, projectWatcherReady: mocks.projectWatcherReady, syncRepo: mocks.syncRepo, isSyncing: false, refreshProjectDefaultBranch: vi.fn(), generatePreview: mocks.generatePreview, operationInProgress: mocks.operationBusy, previewNotification: mocks.previewNotification, ldsdkEnabled: mocks.ldsdkEnabled }),
   useLayout: () => ({ openExplorerTab: mocks.openExplorerTab }),
 }));
 
@@ -125,12 +129,15 @@ async function closeFileMenu() {
 describe.each<Layout>(['grid', 'list'])('File browser in the %s layout', { timeout: 15_000 }, (layout) => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.listDirectory.mockReset();
     vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
     mocks.repoStatus.changedFiles = [];
     mocks.operationBusy = false;
     mocks.previewNotification = null;
     mocks.ldsdkEnabled = true;
     mocks.repoPath = '/projects/Line.1';
+    mocks.initialProjectData = null;
+    mocks.projectWatcherReady = false;
     mocks.generatePreview.mockResolvedValue(true);
     mocks.getGitUser.mockResolvedValue('Engineer');
     mocks.lfsLsFiles.mockResolvedValue([]);
@@ -143,6 +150,94 @@ describe.each<Layout>(['grid', 'list'])('File browser in the %s layout', { timeo
   afterEach(() => {
     cleanup();
     vi.unstubAllGlobals();
+  });
+
+  it('shows the opening files immediately without rereading them while metadata is pending', () => {
+    mocks.initialProjectData = {
+      path: mocks.repoPath,
+      files: [fileEntry('Controller.ACD')],
+      session: null,
+      conflicts: null,
+    };
+    mocks.getGitUser.mockReturnValue(new Promise(() => {}));
+    mocks.lfsLsFiles.mockReturnValue(new Promise(() => {}));
+    mocks.lfsLocks.mockReturnValue(new Promise(() => {}));
+    const view = render(<StrictMode><SimpleFileBrowser repoPath={mocks.repoPath} /></StrictMode>);
+    if (layout === 'grid') fireEvent.click(screen.getByRole('button', { name: 'Grid view' }));
+
+    expect(screen.getByText('Controller.ACD')).toBeInTheDocument();
+    expect(screen.queryByText('Loading...')).not.toBeInTheDocument();
+    expect(screen.queryByText('This folder is empty')).not.toBeInTheDocument();
+    expect(mocks.listDirectory).not.toHaveBeenCalled();
+
+    mocks.operationBusy = true;
+    view.rerender(<StrictMode><SimpleFileBrowser repoPath={mocks.repoPath} /></StrictMode>);
+    expect(screen.getByText('Controller.ACD')).toBeInTheDocument();
+    expect(mocks.listDirectory).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])('refreshes files missed before watcher attachment (already attached: %s)', async alreadyAttached => {
+    mocks.initialProjectData = {
+      path: mocks.repoPath, files: [fileEntry('Before.ACD')], session: null, conflicts: null,
+    };
+    mocks.projectWatcherReady = alreadyAttached;
+    let finishListing!: (value: { entries: FileEntry[] }) => void;
+    mocks.listDirectory.mockReturnValueOnce(new Promise(resolve => { finishListing = resolve; }));
+    const view = render(<SimpleFileBrowser repoPath={mocks.repoPath} />);
+    if (layout === 'grid') fireEvent.click(screen.getByRole('button', { name: 'Grid view' }));
+    expect(screen.getByText('Before.ACD')).toBeInTheDocument();
+    if (!alreadyAttached) {
+      expect(mocks.listDirectory).not.toHaveBeenCalled();
+      mocks.projectWatcherReady = true;
+      view.rerender(<SimpleFileBrowser repoPath={mocks.repoPath} />);
+    }
+    await waitFor(() => expect(mocks.listDirectory).toHaveBeenCalledExactlyOnceWith(mocks.repoPath, false));
+    expect(screen.getByText('Before.ACD')).toBeInTheDocument();
+    await act(async () => { finishListing({ entries: [fileEntry('After.ACD')] }); });
+    expect(screen.getByText('After.ACD')).toBeInTheDocument();
+    expect(screen.queryByText('Before.ACD')).not.toBeInTheDocument();
+  });
+
+  it('fetches folder navigation and revisits the root after consuming its opening files once', async () => {
+    const folder = fileEntry('Programs', mocks.repoPath, true);
+    const child = fileEntry('Child.txt', folder.path);
+    mocks.initialProjectData = {
+      path: mocks.repoPath, files: [folder], session: null, conflicts: null,
+    };
+    mocks.listDirectory.mockImplementation(async (path: string) => ({
+      entries: path === folder.path ? [child] : [fileEntry('Fresh.txt')],
+    }));
+    render(<SimpleFileBrowser repoPath={mocks.repoPath} />);
+    if (layout === 'grid') fireEvent.click(screen.getByRole('button', { name: 'Grid view' }));
+    expect(mocks.listDirectory).not.toHaveBeenCalled();
+
+    fireEvent.doubleClick(screen.getByText('Programs'));
+    await screen.findByText('Child.txt');
+    expect(mocks.listDirectory).toHaveBeenCalledExactlyOnceWith(folder.path, false);
+
+    fireEvent.click(screen.getByTitle('Go to root'));
+    await screen.findByText('Fresh.txt');
+    expect(screen.queryByText('Programs')).not.toBeInTheDocument();
+    expect(mocks.listDirectory.mock.calls).toEqual([[folder.path, false], [mocks.repoPath, false]]);
+  });
+
+  it('reads current files when returning from another view instead of replaying the opening snapshot', async () => {
+    mocks.initialProjectData = {
+      path: mocks.repoPath, files: [fileEntry('Original.ACD')], session: null, conflicts: null,
+    };
+    const firstView = render(<SimpleFileBrowser repoPath={mocks.repoPath} />);
+    if (layout === 'grid') fireEvent.click(screen.getByRole('button', { name: 'Grid view' }));
+    expect(screen.getByText('Original.ACD')).toBeInTheDocument();
+    expect(mocks.listDirectory).not.toHaveBeenCalled();
+    firstView.unmount();
+
+    mocks.listDirectory.mockResolvedValue({ entries: [fileEntry('Updated.ACD')] });
+    render(<SimpleFileBrowser repoPath={mocks.repoPath} />);
+    expect(screen.queryByText('Original.ACD')).not.toBeInTheDocument();
+    await screen.findByText('Updated.ACD');
+    if (layout === 'grid') fireEvent.click(screen.getByRole('button', { name: 'Grid view' }));
+    expect(screen.getByText('Updated.ACD')).toBeInTheDocument();
+    expect(mocks.listDirectory).toHaveBeenCalledExactlyOnceWith(mocks.repoPath, false);
   });
 
   it('uses backend visibility when toggling hidden files, navigating, and reloading', async () => {

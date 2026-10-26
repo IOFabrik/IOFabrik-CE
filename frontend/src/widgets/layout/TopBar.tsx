@@ -1,5 +1,5 @@
 /** Windows application/title bar, independent of sidebar visibility and width. */
-import { memo, useCallback, useMemo, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import { ArrowDown, ArrowUp, GitBranch, Menu, RefreshCw, Undo2 } from 'lucide-react';
 import { useLayout, useRepo } from '../../context';
 import { VIEWS } from '../../shared/constants';
@@ -23,6 +23,7 @@ import WindowControls, {
   windowControlProps,
   windowDragStyle,
 } from './WindowControls';
+import Skeleton from '../../shared/ui/Skeleton';
 
 function TopBar(): JSX.Element {
   const {
@@ -40,6 +41,7 @@ function TopBar(): JSX.Element {
     syncRepo,
     switchBranch,
     refreshBranches,
+    projectOpening,
   } = useRepo();
   const { setActiveView, setSidebarCollapsed } = useLayout();
   const { isCompactTopBar } = useWindowSize();
@@ -47,15 +49,25 @@ function TopBar(): JSX.Element {
   const [undoOpen, setUndoOpen] = useState(false);
   const [switchProjectOpen, setSwitchProjectOpen] = useState(false);
   const isWindows = isWindowsDesktop();
-  const isGitRepo = Boolean(repoPath && repoInfo?.isRepo);
-  const busy = operationInProgress || isLoading || isSyncing;
+  const projectUnavailable = Boolean(projectOpening && !['ready', 'idle'].includes(projectOpening.status));
+  useEffect(() => {
+    if (projectUnavailable) {
+      setCreateBranchOpen(false);
+      setUndoOpen(false);
+      setSwitchProjectOpen(false);
+    }
+  }, [projectUnavailable]);
+  const isGitRepo = Boolean(repoPath && repoInfo?.isRepo && !projectUnavailable);
+  const busy = operationInProgress || isLoading || isSyncing || projectUnavailable;
   const branchOptions = useMemo(
-    () => (branches?.local || []).map((branch) => ({ value: branch.name, label: branch.name })),
-    [branches?.local]
+    () => [...new Set([repoInfo?.branch, ...(branches?.local || []).map(branch => branch.name)])]
+      .filter((name): name is string => Boolean(name))
+      .map(name => ({ value: name, label: name })),
+    [repoInfo?.branch, branches?.local]
   );
-  const tracking = repoStatus?.hasUpstream ?? false;
+  const tracking = isGitRepo && (repoStatus?.hasUpstream ?? false);
   const incoming = tracking ? (repoStatus?.behind ?? 0) : null;
-  const outgoing = tracking ? (repoStatus?.ahead ?? 0) : (repoStatus?.totalLocalCommits ?? 0);
+  const outgoing = !isGitRepo ? 0 : tracking ? (repoStatus?.ahead ?? 0) : (repoStatus?.totalLocalCommits ?? 0);
   const syncDisabled = !isGitRepo || !hasRemote || busy;
   const undoDisabled = !isGitRepo || !commits?.length || busy;
   const syncDescription = !isGitRepo
@@ -65,11 +77,11 @@ function TopBar(): JSX.Element {
       : `Sync pulls shared updates and pushes saved work as needed. ${incoming === null ? 'Incoming count is unavailable until this branch tracks a remote branch.' : `${incoming} incoming saved changes, based on the last check.`} ${outgoing} outgoing saved changes. Counts describe saved snapshots, not uncommitted files.`;
 
   const handleSwitchProject = useCallback(async () => {
-    if (busy) return;
+    if (operationInProgress || isSyncing) return;
     await closeRepo();
     setActiveView(VIEWS.EXPLORER);
     setSidebarCollapsed(false);
-  }, [busy, closeRepo, setActiveView, setSidebarCollapsed]);
+  }, [operationInProgress, isSyncing, closeRepo, setActiveView, setSidebarCollapsed]);
   const handleUndo = useCallback(async () => {
     await undoLastCommit();
   }, [undoLastCommit]);
@@ -83,8 +95,12 @@ function TopBar(): JSX.Element {
     setCreateBranchOpen(true);
   }, []);
   const handleOpenSwitchProject = useCallback(() => {
+    if (projectUnavailable) {
+      void handleSwitchProject();
+      return;
+    }
     setSwitchProjectOpen(true);
-  }, []);
+  }, [projectUnavailable, handleSwitchProject]);
   const handleDoubleClick = useCallback(
     (event: React.MouseEvent<HTMLElement>) => {
       if (isWindows) handleWindowTitleDoubleClick(event);
@@ -106,7 +122,7 @@ function TopBar(): JSX.Element {
           <span className="shrink-0 text-sm leading-5 font-normal text-theme-secondary">Repository:</span>
           <RepoSwitcher onSwitchProjects={handleOpenSwitchProject} />
           <span className="ml-1 shrink-0 text-sm leading-5 font-normal text-theme-secondary">Branch:</span>
-          <Combobox
+          {projectUnavailable ? <Skeleton className="h-8 w-44 max-w-[24vw]" /> : <Combobox
             value={isGitRepo ? repoInfo?.branch || '' : ''}
             options={branchOptions}
             label="Switch branch"
@@ -117,7 +133,7 @@ function TopBar(): JSX.Element {
             onOpen={handleRefreshBranches}
             action={{ label: 'Create branch', onSelect: handleCreateBranch }}
             className="w-44 max-w-[24vw]"
-          />
+          />}
         </div>
         <span
           role="separator"
@@ -200,6 +216,7 @@ function TopBar(): JSX.Element {
           </div>
         ) : null}
       </header>
+      {!projectUnavailable && <>
       <BranchModal
         open={createBranchOpen}
         onOpenChange={setCreateBranchOpen}
@@ -211,6 +228,7 @@ function TopBar(): JSX.Element {
         onOpenChange={setSwitchProjectOpen}
         onConfirm={handleSwitchProject}
       />
+      </>}
     </>
   );
 }

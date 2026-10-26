@@ -7,7 +7,9 @@ import { GitBranch, List } from 'lucide-react';
 import { useRepo } from '../../../context';
 import CommitList from './CommitList';
 import GitGraph from './GitGraph';
+import Skeleton from '../../../shared/ui/Skeleton';
 import {
+  Button,
   Tooltip,
   TooltipContent,
   TooltipProvider,
@@ -29,7 +31,7 @@ function HistoryTimeline({
   selectedHash: selectedHashOverride,
   onSelectCommit: onSelectCommitOverride,
 }: HistoryTimelineProps): JSX.Element {
-  const { repoPath, graphCommits, selectedCommit, selectCommit, projectDefaultBranch } = useRepo();
+  const { repoPath, graphCommits, selectedCommit, selectCommit, projectDefaultBranch, historyStatus = 'ready', refreshCommits } = useRepo();
   const [viewMode, setViewMode] = useState<ViewMode>('graph');
   const defaultBranch = projectDefaultBranch?.identity === 'known' ? projectDefaultBranch.effectiveBranch : '';
   const selectedHash = selectedHashOverride ?? selectedCommit?.hash;
@@ -102,7 +104,19 @@ function HistoryTimeline({
       </div>
 
       <div className="flex-1 overflow-auto min-h-0">
-        {viewMode === 'list' ? (
+        {graphCommits.length === 0 && historyStatus === 'loading' ? (
+          <div role="status" aria-label="Loading Timeline" className="space-y-3 p-3">
+            <span className="sr-only">Loading Timeline…</span>
+            <Skeleton className="h-3 w-5/6" />
+            <Skeleton className="h-3 w-2/3" />
+            <Skeleton className="h-3 w-3/4" />
+          </div>
+        ) : graphCommits.length === 0 && historyStatus === 'error' ? (
+          <div className="space-y-2 p-3 text-sm text-theme-muted">
+            <p role="status">Timeline could not be loaded.</p>
+            <Button variant="secondary" size="sm" onClick={() => void refreshCommits()}>Retry Timeline</Button>
+          </div>
+        ) : viewMode === 'list' ? (
           <CommitList
             commits={graphCommits}
             defaultBranch={defaultBranch}

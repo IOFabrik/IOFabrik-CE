@@ -60,6 +60,8 @@ interface ExplorerStatusPanelProps {
   hasUpstream?: boolean;
   hasRemote?: boolean;
   totalLocalCommits?: number;
+  /** Result of a real shared-update check, separate from local file readiness. */
+  sharedUpdateStatus?: 'pending' | 'checking' | 'ready' | 'error' | 'offline';
   /** An interrupted Sync review, when one is active. */
   review?: { state: string; updateKind?: string; message: string; error?: string; conflictCount: number };
   isSyncReviewBusy?: boolean;
@@ -70,7 +72,7 @@ interface ExplorerStatusPanelProps {
   onPublishToGitHub?: (name: string, isPrivate: boolean, owner: string) => Promise<void>;
   onOpenCombineChanges?: () => void;
   onCreateChangeRequest?: () => void;
-  /** True when the current synced branch may open a Change Request. */
+  /** True when the current branch may open a Change Request. */
   canCreateChangeRequest?: boolean;
   /** Reason Create Change Request is unavailable, shown on the disabled button. */
   changeRequestDisabledReason?: string;
@@ -154,6 +156,7 @@ function ExplorerStatusPanel({
   hasUpstream = true,
   hasRemote = true,
   totalLocalCommits = 0,
+  sharedUpdateStatus = 'pending',
   review,
   isSyncReviewBusy = false,
   onInitialize,
@@ -206,9 +209,10 @@ function ExplorerStatusPanel({
     </Button>
   );
 
+  let panel: JSX.Element;
   switch (status) {
     case 'noRepo':
-      return (
+      panel = (
         <PanelLayout
           type="noRepo"
           title="No Version Control"
@@ -226,13 +230,14 @@ function ExplorerStatusPanel({
           </Button>
         </PanelLayout>
       );
+      break;
 
     case 'push': {
       const pendingCount = hasUpstream ? ahead : totalLocalCommits;
       
       // Case 1: Remote exists - show Push Changes / Sync button
       if (hasRemote) {
-        return (
+        panel = (
           <PanelLayout
             type="push"
             title={`${pendingCount} snapshot${pendingCount !== 1 ? 's' : ''} pending`}
@@ -255,15 +260,16 @@ function ExplorerStatusPanel({
             {mergeAction && <div className="mt-2">{mergeAction}</div>}
           </PanelLayout>
         );
+        break;
       }
       
       // Case 2: No remote + feature branch - prioritize merge flow
       if (canShowMergeAction) {
-        return (
+        panel = (
           <PanelLayout
             type="ready"
-            title="Branch synced"
-            subtitle={<><span>{branchName}</span> is up to date</>}
+            title="Saved on this computer"
+            subtitle={<>On <span>{branchName}</span></>}
           >
             <Button
               onClick={handleOpenCombineChanges}
@@ -279,10 +285,11 @@ function ExplorerStatusPanel({
             </p>
           </PanelLayout>
         );
+        break;
       }
 
       // Case 3: No remote - show simple publish guidance + modal flow (same as setup banner)
-      return (
+      panel = (
         <>
           <div className="p-4 text-center">
             <div className="inline-flex items-center justify-center w-12 h-12 rounded-full bg-blue-500/10 mb-3">
@@ -331,6 +338,7 @@ function ExplorerStatusPanel({
           />
         </>
       );
+      break;
     }
 
     case 'ready': {
@@ -353,7 +361,7 @@ function ExplorerStatusPanel({
               ? 'Sync needs attention'
               : isChecking
                 ? review?.state === 'sharing' ? 'Sharing changes' : 'Syncing changes'
-                : 'Branch synced';
+                : 'All changes saved locally';
 
       const actionLabel = isRecovery && !needsDecisions
         ? isChecking ? 'Working...' : 'Review merge'
@@ -369,11 +377,15 @@ function ExplorerStatusPanel({
 
       const showReviewAction = Boolean(review) || canShowMergeAction;
 
-      return (
+      panel = (
         <PanelLayout
           type="ready"
           title={title}
-          subtitle={isRecovery ? <>Reviewing <span>{branchName}</span></> : <><span>{branchName}</span> is up to date</>}
+          subtitle={isRecovery
+            ? <>Reviewing <span>{branchName}</span></>
+            : review
+              ? <>On <span>{branchName}</span></>
+              : <>No local changes in <span>{branchName}</span></>}
         >
           {review && (
             <p className={`text-xs mb-3 text-left ${review.error ? 'text-red-400' : 'text-theme-muted'}`}>
@@ -412,22 +424,45 @@ function ExplorerStatusPanel({
           )}
         </PanelLayout>
       );
+      break;
     }
 
     case 'synced':
     default: {
       const displayName = repoPath ? getFolderNameFromPath(repoPath) : 'Repository';
-      return (
+      panel = (
         <PanelLayout
           type="synced"
-          title="All caught up"
+          title="No local changes"
           subtitle={<>No changes in <span className="font-medium">{displayName}</span></>}
         >
           {mergeAction}
         </PanelLayout>
       );
+      break;
     }
   }
+
+  const sharedUpdateMessage = !hasRemote
+    ? 'This project is stored locally.'
+    : {
+      pending: 'Shared updates have not been checked yet.',
+      checking: 'Checking for shared updates…',
+      ready: 'Shared updates checked.',
+      error: 'Shared updates could not be checked. Try Sync again.',
+      offline: "You're offline. Shared updates are unavailable.",
+    }[sharedUpdateStatus];
+
+  return (
+    <>
+      {panel}
+      {status !== 'noRepo' && (
+        <p role="status" className="mx-4 mb-4 flex h-12 items-center text-xs text-theme-muted">
+          {sharedUpdateMessage}
+        </p>
+      )}
+    </>
+  );
 }
 
 export default memo(ExplorerStatusPanel);
