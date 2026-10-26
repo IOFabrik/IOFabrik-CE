@@ -50,14 +50,19 @@ type PreviewGenerationService struct {
 	runHelper        func(context.Context, string, io.Writer, io.Writer, string, ...string) CommandResult
 	publicationFault func(string) error
 	onProgress       func(ProgressUpdate)
+	fileWatcher      *FileWatcherService
 }
 
-func NewPreviewGenerationService() *PreviewGenerationService {
+func NewPreviewGenerationService(watchers ...*FileWatcherService) *PreviewGenerationService {
 	runner := NewCommandRunner()
 	runner.previewOwner = true
-	return &PreviewGenerationService{runner: runner, stateDir: previewStateDirectory(),
+	s := &PreviewGenerationService{runner: runner, stateDir: previewStateDirectory(),
 		platformReady: previewPlatformReady, resolveHelper: resolvePreviewHelper, bootID: previewBootID,
 		runHelper: runner.runWithWriters}
+	if len(watchers) != 0 {
+		s.fileWatcher = watchers[0]
+	}
+	return s
 }
 
 func (s *PreviewGenerationService) SetApp(app *application.App) {
