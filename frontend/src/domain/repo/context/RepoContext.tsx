@@ -790,7 +790,6 @@ export function RepoProvider({ children }: RepoProviderProps) {
     clearChangeRequestState();
     setInitialProjectData(null);
     setProjectWatcherReady(false);
-    setProgressModal({ isOpen: false, operationId: null, title: '' });
     setIsSyncing(false);
     setSharedUpdateStatus('pending');
     gitIdentityPromptResolverRef.current?.(false);
