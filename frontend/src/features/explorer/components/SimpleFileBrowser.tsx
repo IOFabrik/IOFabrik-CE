@@ -1479,7 +1479,7 @@ const consumedOpeningListings = new WeakSet<InitialProjectData>();
 function SimpleFileBrowser({ repoPath }: SimpleFileBrowserProps) {
   const { width } = useWindowSize();
   const showDetailsPanel = width >= DETAILS_PANEL_BREAKPOINT;
-  const { repoStatus, syncRepo, isSyncing, refreshProjectDefaultBranch, generatePreview, operationInProgress, initialProjectData } = useRepo();
+  const { repoStatus, syncRepo, isSyncing, refreshProjectDefaultBranch, generatePreview, operationInProgress, initialProjectData, projectWatcherReady } = useRepo();
   const initialListing = useMemo(() => (
     initialProjectData && initialProjectData.path === repoPath
       && !consumedOpeningListings.has(initialProjectData) ? initialProjectData : null
@@ -1689,10 +1689,14 @@ function SimpleFileBrowser({ repoPath }: SimpleFileBrowserProps) {
       if (initialListing && initialListingActive.current
           && currentPath === initialListing.path && !showHidden && refreshTrigger === 0) {
         consumedOpeningListings.add(initialListing);
-        setFiles(sortDirectoryEntries(initialListing.files));
-        lastLoadedPathRef.current = currentPath;
-        setError(null);
-        return;
+        // Changes between the opening snapshot and watcher attachment have no
+        // event. Once observation is live, reconcile without hiding the files.
+        if (!projectWatcherReady) {
+          setFiles(sortDirectoryEntries(initialListing.files));
+          lastLoadedPathRef.current = currentPath;
+          setError(null);
+          return;
+        }
       }
       initialListingActive.current = false;
 
@@ -1727,7 +1731,7 @@ function SimpleFileBrowser({ repoPath }: SimpleFileBrowserProps) {
 
     loadDirectory();
     return () => { aborted = true; };
-  }, [currentPath, showHidden, refreshTrigger, initialListing]);
+  }, [currentPath, showHidden, refreshTrigger, initialListing, projectWatcherReady]);
 
   // Handle navigation
   const handleNavigate = useCallback((path: string) => {

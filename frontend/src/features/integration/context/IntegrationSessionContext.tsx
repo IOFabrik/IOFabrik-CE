@@ -202,14 +202,13 @@ export function IntegrationSessionProvider({ children }: IntegrationSessionProvi
 
   useLayoutEffect(() => {
     setIsBusy(false);
+    refreshGenerationRef.current += 1;
     if (initialProjectData?.path === repoPath) {
       // Install the already-read recovery before the first project paint.
-      // A subsequent event refreshes it through the usual generation guards.
-      refreshGenerationRef.current += 1;
       applySession(initialProjectData.session, repoPath ?? '');
       applyConflicts(initialProjectData.conflicts);
     } else {
-      void refresh();
+      applySession(null);
     }
   }, [initialProjectData, repoPath, refresh, applySession, applyConflicts]);
 
@@ -231,12 +230,17 @@ export function IntegrationSessionProvider({ children }: IntegrationSessionProvi
           && event.data?.sessionId
           && event.data.sessionId === sessionIdRef.current
         ) {
+          // An event is newer than a read started before it arrived.
+          refreshGenerationRef.current += 1;
           applySession(event.data, repoPath);
           return;
         }
         void refresh();
       },
     );
+    // Startup migration can finish between the opening read and subscribing.
+    // Keep the snapshot visible while closing that observation gap.
+    void refresh();
     return () => unsubscribe();
   }, [enabled, repoPath, applySession, refresh]);
 

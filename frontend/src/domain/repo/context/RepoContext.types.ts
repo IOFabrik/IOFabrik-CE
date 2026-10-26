@@ -577,6 +577,7 @@ export interface RepoContextValue {
   // ===== State =====
   projectOpening: ProjectOpening;
   initialProjectData: InitialProjectData | null;
+  projectWatcherReady: boolean;
   sharedUpdateStatus: 'pending' | 'checking' | 'ready' | 'error';
   repoPath: string | null;
   repoInfo: RepoInfo | null;
