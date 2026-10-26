@@ -55,6 +55,19 @@ and class composition.
 | `RecoveryBanner` | `RecoveryBanner.tsx` | Stuck state recovery UI |
 | `UndoLastSaveDialog` | `UndoLastSaveDialog.tsx` | Undo Last Save confirmation |
 
+## Sync progress
+
+`ProgressModal` shows a spinner and a friendly status sentence while Sync runs.
+**View logs** expands the live command output; **Hide logs** collapses it.
+The dialog keeps completed logs available when they are being read and keeps
+failures open until **Close**. Repository completion is independent of dismissal.
+
+Component previews with sample log output:
+
+![Compact Sync status](../../assets/sync-modal-compact.png)
+
+![Expanded Sync logs](../../assets/sync-modal-logs.png)
+
 ## Usage pattern
 
 ```tsx
