@@ -107,7 +107,7 @@ function ProgressModal({ open, operationId, logs, result, onClose }: ProgressMod
           role="region"
           aria-label="Sync logs"
           hidden={!logsVisible}
-          tabIndex={0}
+          tabIndex={logsVisible ? 0 : -1}
           onScroll={trackLogScroll}
           className="max-h-[min(50dvh,20rem)] min-h-0 min-w-0 overflow-auto whitespace-pre-wrap break-words rounded-md bg-theme-muted p-3 font-mono text-xs text-theme-primary [overflow-wrap:anywhere]"
         >

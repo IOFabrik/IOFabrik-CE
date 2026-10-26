@@ -9,6 +9,30 @@ describe('sync progress modal', () => {
     vi.useRealTimers();
   });
 
+  it('keeps keyboard focus on visible controls while logs are collapsed', () => {
+    const { rerender } = render(<ProgressModal open operationId="sync" logs="Output" onClose={vi.fn()} />);
+    act(() => vi.advanceTimersByTime(20));
+    const toggle = screen.getByRole('button', { name: 'View logs' });
+    expect(toggle).toHaveFocus();
+    fireEvent.keyDown(document, { key: 'Tab' });
+    expect(toggle).toHaveFocus();
+
+    fireEvent.click(toggle);
+    const logs = screen.getByRole('region', { name: 'Sync logs' });
+    toggle.focus();
+    fireEvent.keyDown(document, { key: 'Tab' });
+    expect(logs).toHaveFocus();
+    toggle.focus();
+    fireEvent.click(toggle);
+    fireEvent.keyDown(document, { key: 'Tab' });
+    expect(toggle).toHaveFocus();
+
+    rerender(<ProgressModal open operationId="sync" logs="Output" result={{ success: false }} onClose={vi.fn()} />);
+    screen.getByRole('button', { name: 'Close' }).focus();
+    fireEvent.keyDown(document, { key: 'Tab' });
+    expect(toggle).toHaveFocus();
+  });
+
   it('rotates the agreed messages every four seconds and stops on completion', () => {
     const onClose = vi.fn();
     const { rerender } = render(<ProgressModal open operationId="sync" logs="" onClose={onClose} />);
