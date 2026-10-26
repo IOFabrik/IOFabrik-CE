@@ -57,6 +57,7 @@ import { GetRemoteURL } from '../../../../bindings/iofabrik/services/gitservice'
 import { GetGitUser, LFSLsFiles, LFSLock, LFSLocks, LFSUnlock } from '../../../../bindings/iofabrik/services/lfsservice';
 import { FileEntry } from '../../../../bindings/iofabrik/services/models';
 import { useRepo, useLayout } from '../../../context';
+import type { InitialProjectData } from '../../../domain/repo/context/RepoContext.types';
 import { useWindowSize } from '../../../shared/hooks';
 import { openExternalUrl } from '../../../shared/runtime/browser';
 import { toast } from 'sonner';
@@ -1463,12 +1464,30 @@ function VirtualizedFileTable({
 /**
  * Main SimpleFileBrowser component
  */
+function sortDirectoryEntries(entries: FileEntry[]): FileEntry[] {
+  return [...entries].sort((a, b) => {
+    if (a.isDirectory && !b.isDirectory) return -1;
+    if (!a.isDirectory && b.isDirectory) return 1;
+    return a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
+  });
+}
+
+// The opening snapshot belongs to the project's first browser mount. Returning
+// from another view must read current files rather than replay that snapshot.
+const consumedOpeningListings = new WeakSet<InitialProjectData>();
+
 function SimpleFileBrowser({ repoPath }: SimpleFileBrowserProps) {
   const { width } = useWindowSize();
   const showDetailsPanel = width >= DETAILS_PANEL_BREAKPOINT;
+  const { repoStatus, syncRepo, isSyncing, refreshProjectDefaultBranch, generatePreview, operationInProgress, initialProjectData } = useRepo();
+  const initialListing = useMemo(() => (
+    initialProjectData && initialProjectData.path === repoPath
+      && !consumedOpeningListings.has(initialProjectData) ? initialProjectData : null
+  ), [initialProjectData, repoPath]);
+  const initialListingActive = useRef(true);
 
   const [currentPath, setCurrentPath] = useState<string | null>(repoPath);
-  const [files, setFiles] = useState<FileEntry[] | null>(null);
+  const [files, setFiles] = useState<FileEntry[] | null>(() => initialListing ? sortDirectoryEntries(initialListing.files) : null);
   const [error, setError] = useState<string | null>(null);
   const [showHidden, setShowHidden] = useState(false);
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('list');
@@ -1492,7 +1511,6 @@ function SimpleFileBrowser({ repoPath }: SimpleFileBrowserProps) {
     owner: '',
   });
   
-  const { repoStatus, syncRepo, isSyncing, refreshProjectDefaultBranch, generatePreview, operationInProgress } = useRepo();
   const { openExplorerTab } = useLayout();
 
   const isOwnLockByName = useMemo(() => {
@@ -1653,7 +1671,7 @@ function SimpleFileBrowser({ repoPath }: SimpleFileBrowserProps) {
 
   // Track the last successfully loaded path so we can distinguish
   // "navigating to a new directory" from "in-place refresh of the same directory".
-  const lastLoadedPathRef = useRef<string | null>(null);
+  const lastLoadedPathRef = useRef<string | null>(initialListing?.path ?? null);
 
   // Load directory contents.
   // Key anti-flicker strategy: only show the loading spinner when navigating
@@ -1668,6 +1686,15 @@ function SimpleFileBrowser({ repoPath }: SimpleFileBrowserProps) {
         lastLoadedPathRef.current = null;
         return;
       }
+      if (initialListing && initialListingActive.current
+          && currentPath === initialListing.path && !showHidden && refreshTrigger === 0) {
+        consumedOpeningListings.add(initialListing);
+        setFiles(sortDirectoryEntries(initialListing.files));
+        lastLoadedPathRef.current = currentPath;
+        setError(null);
+        return;
+      }
+      initialListingActive.current = false;
 
       const isNewDirectory = currentPath !== lastLoadedPathRef.current;
 
@@ -1686,11 +1713,7 @@ function SimpleFileBrowser({ repoPath }: SimpleFileBrowserProps) {
           setFiles([]);
         } else {
           // Sort: directories first, then files (alphabetically)
-          const entries = (result.entries || []).sort((a: FileEntry, b: FileEntry) => {
-            if (a.isDirectory && !b.isDirectory) return -1;
-            if (!a.isDirectory && b.isDirectory) return 1;
-            return a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
-          });
+          const entries = sortDirectoryEntries(result.entries || []);
           setFiles(entries);
           lastLoadedPathRef.current = currentPath;
         }
@@ -1704,7 +1727,7 @@ function SimpleFileBrowser({ repoPath }: SimpleFileBrowserProps) {
 
     loadDirectory();
     return () => { aborted = true; };
-  }, [currentPath, showHidden, refreshTrigger]);
+  }, [currentPath, showHidden, refreshTrigger, initialListing]);
 
   // Handle navigation
   const handleNavigate = useCallback((path: string) => {

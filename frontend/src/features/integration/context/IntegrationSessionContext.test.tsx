@@ -8,9 +8,10 @@ import {
   SessionConflictSnapshot,
 } from '../../../../bindings/iofabrik/services/models';
 import { IntegrationSessionProvider, useIntegrationSession } from './IntegrationSessionContext';
+import type { InitialProjectData } from '../../../domain/repo/context/RepoContext.types';
 
 const { repoStore, repoRefresh, bindings, eventBus } = vi.hoisted(() => ({
-  repoStore: { current: { repoPath: '/repo' } },
+  repoStore: { current: { repoPath: '/repo' } as { repoPath: string; initialProjectData?: InitialProjectData } },
   repoRefresh: vi.fn(),
   bindings: {
     ListSessions: vi.fn(),
@@ -106,6 +107,41 @@ describe('IntegrationSessionProvider', () => {
     expect(bindings.ListSessions).toHaveBeenCalledWith('/repo');
     expect(screen.getByTestId('state')).toHaveTextContent('needs-decisions');
     expect(screen.getByTestId('paths')).toHaveTextContent('a.txt');
+  });
+
+  it('uses the opening snapshot before the first project paint without rereading recovery', async () => {
+    repoStore.current = {
+      repoPath: '/repo',
+      initialProjectData: {
+        path: '/repo', files: [], session: session('needs-decisions'), conflicts: conflicts(10, ['ready.ACD']),
+      },
+    };
+    await renderProvider();
+    expect(screen.getByTestId('state')).toHaveTextContent('needs-decisions');
+    expect(screen.getByTestId('paths')).toHaveTextContent('ready.ACD');
+    expect(screen.getByTestId('save-blocked')).toHaveTextContent('true');
+    expect(bindings.ListSessions).not.toHaveBeenCalled();
+    expect(bindings.GetSessionConflicts).not.toHaveBeenCalled();
+  });
+
+  it('keeps newer recovery state when an unrelated repository context render reuses the opening snapshot', async () => {
+    repoStore.current = {
+      repoPath: '/repo',
+      initialProjectData: {
+        path: '/repo', files: [], session: session('needs-decisions'), conflicts: conflicts(10, ['ready.ACD']),
+      },
+    };
+    const view = render(<IntegrationSessionProvider><Probe /></IntegrationSessionProvider>);
+    await act(async () => {
+      eventBus.handlers.get('integrationSession:changed')?.({ data: session('ready') });
+    });
+    expect(screen.getByTestId('state')).toHaveTextContent('ready');
+
+    repoStore.current = { ...repoStore.current };
+    view.rerender(<IntegrationSessionProvider><Probe /></IntegrationSessionProvider>);
+    expect(screen.getByTestId('state')).toHaveTextContent('ready');
+    expect(screen.getByTestId('paths')).toHaveTextContent('');
+    expect(bindings.ListSessions).not.toHaveBeenCalled();
   });
 
   it('ignores retired feature Update records without blocking Save', async () => {

@@ -17,15 +17,14 @@ Repository refreshes use these mechanisms:
 ```text
 App
 └── AuthProvider
-    └── AuthGate
-        └── RepoProvider
-            └── LayoutProvider
-                └── IntegrationSessionProvider
-                    └── ConflictQueueProvider
-                        └── AppLayout
+    └── RepoProvider
+        └── LayoutProvider
+            └── IntegrationSessionProvider
+                └── ConflictQueueProvider
+                    └── AppLayout
 ```
 
-`AuthGate` waits for session hydration before mounting the remaining providers. LayoutProvider sits above the conflict providers because the conflict queue reads Developer Mode from layout state.
+The shell mounts immediately, including during session hydration. Local project restoration runs independently of optional account hydration, which may use the network. Automatic toolchain checks wait for hydration to settle. LayoutProvider sits above the conflict providers because the conflict queue reads Developer Mode from layout state.
 
 ### RepoContext, Git state machine
 
@@ -39,9 +38,21 @@ App
 | `conflictedFiles`, `mergeState`, `fileResolutions` | Live merge review and conflict decisions |
 | `ghAuthStatus`, `changeRequests` | GitHub authentication and Change Requests |
 | `isLoading`, `isSyncing`, `isCommitting` | Work in progress |
+| `projectOpening`, `initialProjectData` | Project-opening lifecycle and the first local directory/recovery snapshot |
+| `sharedUpdateStatus` | Pending, checking, ready or failed shared-update check, independently of local readiness |
 | `operationInProgress`, `operationLabel` | The mutation lock and the operation shown in the UI |
 
 The context uses `useState` for state and memoizes its exposed value with `useMemo`. Actions call backend bindings, update state, and report results through the app's notification helpers.
+
+#### Initial project reveal
+
+`projectOpening` distinguishes restoring settings, loading a project, ready, idle and error. Opening prepares repository identity, `LocalStatus`, the root directory listing, local remote configuration and interrupted merge/review state before publishing the new project. `LocalStatus` uses local configuration and tracking refs without querying the remote. Empty results are valid; failed essential reads produce an actionable error.
+
+AppLayout keeps the frame and navigation mounted and replaces project content with shimmer skeletons until the project and saved layout are ready. Settings and project selection remain available. Reduced-motion preferences disable shimmer, and ready content appears without a minimum delay. Initial directory and recovery snapshots seed their consumers, avoiding a second loading phase immediately after reveal.
+
+Each open or close invalidates the previous repository session. Late results cannot publish a discarded project, and watcher/task changes and settings writes are serialized. Online discovery and shared updates run after the local reveal and report their own status in reserved space. Polling and routine updates retain the usable project view.
+
+Timeline history loads separately inside its existing panel. `historyStatus` distinguishes pending history from confirmed empty history and supplies a local retry on failure, without holding back the initial files.
 
 | Action | Purpose |
 |--------|---------|

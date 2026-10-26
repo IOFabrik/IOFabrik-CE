@@ -46,6 +46,24 @@ describe('persistent GitHub status banner', () => {
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
   });
 
+  it('reserves the same footer space before online checks and after their result', () => {
+    repo.ghAuthStatus = null;
+    const { rerender } = render(<GitHubStatusBanner />);
+    const slot = screen.getByTestId('github-status-slot');
+    expect(slot).toHaveClass('h-10', 'shrink-0');
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+
+    repo.ghAuthStatus = { loggedIn: false };
+    rerender(<GitHubStatusBanner data-revision="authentication-needed" />);
+    expect(screen.getByTestId('github-status-slot')).toBe(slot);
+    expect(screen.getByRole('status')).toHaveTextContent('GitHub authentication required.');
+
+    repo.ghAuthStatus = { loggedIn: true };
+    rerender(<GitHubStatusBanner data-revision="authenticated" />);
+    expect(screen.getByTestId('github-status-slot')).toBe(slot);
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+  });
+
   it('prioritizes the offline message and restores the authentication action on reconnection', () => {
     repo.isOffline = true;
     const { rerender } = render(<GitHubStatusBanner />);

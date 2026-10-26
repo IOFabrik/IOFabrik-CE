@@ -1,9 +1,10 @@
 import { act, render, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ReactNode } from 'react';
 
 const {
+  authState,
   DetectRepo,
+  LocalStatus,
   Status,
   CommitAll,
   GetCommitGraph,
@@ -39,7 +40,9 @@ const {
   GetProjectDefaultBranch,
   RefreshProjectDefaultBranch,
 } = vi.hoisted(() => ({
+  authState: { isLoading: false },
   DetectRepo: vi.fn(),
+  LocalStatus: vi.fn(),
   Status: vi.fn(),
   CommitAll: vi.fn(),
   GetCommitGraph: vi.fn(),
@@ -78,6 +81,7 @@ const {
 
 vi.mock('../../auth/context/AuthContext', () => ({
   useAuth: () => ({
+    ...authState,
     userName: 'Test User',
     userEmail: 'test@iofabrik.com',
   }),
@@ -90,6 +94,7 @@ vi.mock('../../../../bindings/iofabrik/services/previewgenerationservice', () =>
 
 vi.mock('../../../../bindings/iofabrik/services/gitservice', () => ({
   DetectRepo,
+  LocalStatus,
   Status,
   CommitAll,
   GetCommitGraph,
@@ -172,6 +177,8 @@ vi.mock('../../../../bindings/iofabrik/services/progressservice', () => ({
 
 vi.mock('../../../../bindings/iofabrik/services/integrationsessionservice', () => ({
   RequiresSyncConfirmation,
+  ListSessions: vi.fn().mockResolvedValue([]),
+  GetSessionConflicts: vi.fn().mockResolvedValue(null),
 }));
 
 vi.mock('../../../../bindings/iofabrik/services/settingsservice', () => ({
@@ -202,6 +209,7 @@ vi.mock('../../../../bindings/iofabrik/services/repositorysettingsservice', () =
 }));
 
 vi.mock('../../../../bindings/iofabrik/services/filesystemservice', () => ({
+  ListDirectoryWithOptions: vi.fn().mockResolvedValue({ entries: [], error: '' }),
   RevealInFinder: vi.fn(),
   OpenInTerminal: vi.fn(),
 }));
@@ -238,6 +246,9 @@ vi.mock('sonner', () => ({
 
 import { RepoProvider, useRepo } from './RepoContext';
 import { toast } from 'sonner';
+import { ListDirectoryWithOptions } from '../../../../bindings/iofabrik/services/filesystemservice';
+import { ListSessions, GetSessionConflicts } from '../../../../bindings/iofabrik/services/integrationsessionservice';
+import { DirectoryContents, FileEntry, IntegrationSessionSnapshot, SessionConflictSnapshot } from '../../../../bindings/iofabrik/services/models';
 
 function CaptureRepoApi({ onReady }: { onReady: (api: ReturnType<typeof useRepo>) => void }): null {
   const api = useRepo();
@@ -245,19 +256,20 @@ function CaptureRepoApi({ onReady }: { onReady: (api: ReturnType<typeof useRepo>
   return null;
 }
 
-function renderHarness(onReady: (api: ReturnType<typeof useRepo>) => void): void {
-  const Wrapper = ({ children }: { children: ReactNode }) => <RepoProvider>{children}</RepoProvider>;
-  render(
-    <Wrapper>
+function renderHarness(onReady: (api: ReturnType<typeof useRepo>) => void): ReturnType<typeof render> {
+  return render(
+    <RepoProvider>
       <CaptureRepoApi onReady={onReady} />
-    </Wrapper>,
+    </RepoProvider>,
   );
 }
 
 describe('RepoContext project operations', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    authState.isLoading = false;
 
+    LocalStatus.mockImplementation((path: string) => Status.getMockImplementation()?.(path));
     DetectRepo.mockResolvedValue({ path: '/tmp/repo', isRepo: true, branch: 'main', hasError: false });
     Status.mockResolvedValue({
       branch: 'main',
@@ -308,6 +320,153 @@ describe('RepoContext project operations', () => {
     StartBackgroundTasks.mockResolvedValue({ success: true });
     StopBackgroundTasks.mockResolvedValue({ success: true });
     EnsureIOFabrikDir.mockResolvedValue({ success: true });
+    vi.mocked(ListDirectoryWithOptions).mockResolvedValue(new DirectoryContents({ entries: [] }));
+    vi.mocked(ListSessions).mockResolvedValue([]);
+    vi.mocked(GetSessionConflicts).mockResolvedValue(new SessionConflictSnapshot());
+  });
+
+  it('reveals one local view with status, files and recovery while online checks are pending', async () => {
+    let api: ReturnType<typeof useRepo> | null = null;
+    let finishListing!: (value: DirectoryContents) => void;
+    const listing = new Promise<DirectoryContents>((resolve) => { finishListing = resolve; });
+    vi.mocked(ListDirectoryWithOptions).mockReturnValueOnce(listing as ReturnType<typeof ListDirectoryWithOptions>);
+    LocalStatus.mockResolvedValueOnce({ branch: 'machine-2', hasChanges: true, changedFiles: [{ path: 'Controller.ACD', status: 'modified' }] });
+    Status.mockReturnValue(new Promise(() => {}));
+    GetCommitGraph.mockReturnValue(new Promise(() => {}));
+    RefreshProjectDefaultBranch.mockReturnValue(new Promise(() => {}));
+    const recovery = new IntegrationSessionSnapshot({ sessionId: 'recovery', updateKind: 'merge-recovery', state: 'needs-decisions', active: true });
+    const conflictData = new SessionConflictSnapshot({ sessionId: 'recovery', scannedAt: 1 });
+    vi.mocked(ListSessions).mockResolvedValueOnce([recovery]);
+    vi.mocked(GetSessionConflicts).mockResolvedValueOnce(conflictData);
+    renderHarness((value) => { api = value; });
+
+    let opening!: Promise<boolean>;
+    act(() => { opening = api!.openRepo('/tmp/project'); });
+    await waitFor(() => expect(ListDirectoryWithOptions).toHaveBeenCalledWith('/tmp/project', false));
+    expect(api!.projectOpening.status).toBe('loading');
+    expect(api!.repoPath).toBeNull();
+    expect(api!.repoStatus).toBeNull();
+
+    await act(async () => {
+      finishListing(new DirectoryContents({ entries: [new FileEntry({ path: '/tmp/project/Controller.ACD', name: 'Controller.ACD' })] }));
+      expect(await opening).toBe(true);
+    });
+    expect(api!.projectOpening.status).toBe('ready');
+    expect(api!.repoInfo?.branch).toBe('machine-2');
+    expect(api!.repoStatus?.hasChanges).toBe(true);
+    expect(api!.initialProjectData?.files[0].name).toBe('Controller.ACD');
+    expect(api!.initialProjectData?.session).toBe(recovery);
+    expect(api!.initialProjectData?.conflicts).toBe(conflictData);
+    expect(api!.sharedUpdateStatus).toBe('pending');
+    expect(api!.historyStatus).toBe('loading');
+  });
+
+  it('reports unreadable local data as an error and retries the same project', async () => {
+    let api: ReturnType<typeof useRepo> | null = null;
+    LocalStatus.mockRejectedValueOnce(new Error('fatal: private diagnostic'));
+    renderHarness((value) => { api = value; });
+    await act(async () => { expect(await api!.openRepo('/tmp/project')).toBe(false); });
+    expect(api!.projectOpening.status).toBe('error');
+    expect(api!.projectOpening.path).toBe('/tmp/project');
+    expect(api!.projectOpening.error).not.toContain('fatal');
+    expect(api!.repoStatus).toBeNull();
+    expect(api!.initialProjectData).toBeNull();
+    await act(async () => { expect(await api!.openRepo('/tmp/project', true)).toBe(true); });
+    expect(api!.projectOpening.status).toBe('ready');
+  });
+
+  it('keeps a later project when an earlier opening finishes last', async () => {
+    let api: ReturnType<typeof useRepo> | null = null;
+    let finishFirst!: (value: DirectoryContents) => void;
+    const listing = new Promise<DirectoryContents>((resolve) => { finishFirst = resolve; });
+    vi.mocked(ListDirectoryWithOptions).mockReturnValueOnce(listing as ReturnType<typeof ListDirectoryWithOptions>);
+    renderHarness((value) => { api = value; });
+    let first!: Promise<boolean>;
+    act(() => { first = api!.openFolder('/tmp/first'); });
+    await waitFor(() => expect(ListDirectoryWithOptions).toHaveBeenCalledWith('/tmp/first', false));
+    await act(async () => { expect(await api!.openFolder('/tmp/second')).toBe(true); });
+    await act(async () => {
+      finishFirst(new DirectoryContents({ entries: [new FileEntry({ name: 'old.ACD' })] }));
+      expect(await first).toBe(false);
+    });
+    expect(api!.projectOpening).toEqual({ status: 'ready', path: '/tmp/second', error: null });
+    expect(api!.initialProjectData?.path).toBe('/tmp/second');
+    expect(api!.initialProjectData?.files).toEqual([]);
+  });
+
+  it('stays closed when pending project reads finish', async () => {
+    let api: ReturnType<typeof useRepo> | null = null;
+    let finishListing!: (value: DirectoryContents) => void;
+    const listing = new Promise<DirectoryContents>((resolve) => { finishListing = resolve; });
+    vi.mocked(ListDirectoryWithOptions).mockReturnValueOnce(listing as ReturnType<typeof ListDirectoryWithOptions>);
+    renderHarness((value) => { api = value; });
+    let opening!: Promise<boolean>;
+    act(() => { opening = api!.openRepo('/tmp/project'); });
+    await waitFor(() => expect(ListDirectoryWithOptions).toHaveBeenCalled());
+    await act(async () => { await api!.closeRepo(); });
+    await act(async () => {
+      finishListing(new DirectoryContents({ entries: [] }));
+      expect(await opening).toBe(false);
+    });
+    expect(api!.projectOpening.status).toBe('idle');
+    expect(api!.repoPath).toBeNull();
+    expect(WatchDirectory).not.toHaveBeenCalled();
+  });
+
+  it('does not pull the previous project while a new project is being detected', async () => {
+    vi.useFakeTimers();
+    try {
+      let api: ReturnType<typeof useRepo> | null = null;
+      renderHarness((value) => { api = value; });
+      await act(async () => { await api!.openRepo('/tmp/first'); });
+      let finishDetection!: (value: { path: string; isRepo: boolean; branch: string; hasError: boolean }) => void;
+      DetectRepo.mockReturnValueOnce(new Promise((resolve) => { finishDetection = resolve; }));
+      let opening!: Promise<boolean>;
+      act(() => { opening = api!.openRepo('/tmp/second'); });
+      await act(async () => { vi.advanceTimersByTime(10000); });
+      expect(Pull).not.toHaveBeenCalled();
+      await act(async () => {
+        finishDetection({ path: '/tmp/second', isRepo: true, branch: 'main', hasError: false });
+        await opening;
+      });
+      expect(Pull).toHaveBeenCalledWith('/tmp/second');
+      expect(Pull).not.toHaveBeenCalledWith('/tmp/first');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('restores the local project while account hydration stays pending and defers toolchain checks', async () => {
+    let api: ReturnType<typeof useRepo> | null = null;
+    authState.isLoading = true;
+    GetAppSettings.mockResolvedValue({ lastRepoPath: '/tmp/saved-project' });
+    const capture = (value: ReturnType<typeof useRepo>) => { api = value; };
+    const view = renderHarness(capture);
+    expect(api!.projectOpening.status).toBe('restoring');
+    expect(GetAppSettings).toHaveBeenCalled();
+    expect(GetGitVersion).not.toHaveBeenCalled();
+    await waitFor(() => expect(api!.projectOpening.status).toBe('ready'));
+    expect(authState.isLoading).toBe(true);
+    expect(api!.repoPath).toBe('/tmp/saved-project');
+    expect(api!.repoStatus?.branch).toBe('main');
+    expect(api!.initialProjectData?.files).toEqual([]);
+    expect(GetGitVersion).not.toHaveBeenCalled();
+    authState.isLoading = false;
+    view.rerender(<RepoProvider><CaptureRepoApi onReady={capture} /></RepoProvider>);
+    await waitFor(() => expect(GetGitVersion).toHaveBeenCalled());
+    expect(api!.repoPath).toBe('/tmp/saved-project');
+    expect(DetectRepo).toHaveBeenCalledTimes(1);
+  });
+
+  it('ignores a late saved-project lookup after an explicit project choice', async () => {
+    let api: ReturnType<typeof useRepo> | null = null;
+    let finishSettings!: (value: { lastRepoPath: string }) => void;
+    GetAppSettings.mockReturnValueOnce(new Promise((resolve) => { finishSettings = resolve; }));
+    renderHarness((value) => { api = value; });
+    await act(async () => { await api!.openRepo('/tmp/chosen'); });
+    await act(async () => { finishSettings({ lastRepoPath: '/tmp/old' }); });
+    expect(api!.repoPath).toBe('/tmp/chosen');
+    expect(DetectRepo).not.toHaveBeenCalledWith('/tmp/old');
   });
 
   it('detects the remote when opening a project', async () => {
@@ -438,7 +597,7 @@ describe('RepoContext project operations', () => {
     expect(api!.repoStatus?.branch).toBe('/tmp/project-b');
   });
 
-  it('opens a project when remote detection fails', async () => {
+  it('keeps local remote configuration failures distinct from an unconnected project', async () => {
     let api: ReturnType<typeof useRepo> | null = null;
     renderHarness((value) => {
       api = value;
@@ -451,9 +610,9 @@ describe('RepoContext project operations', () => {
       await api!.openRepo('/tmp/repo-remote-error');
     });
 
-    expect(api!.repoPath).toBe('/tmp/repo-remote-error');
-    expect(api!.hasRemote).toBe(false);
-    expect(WatchDirectory).toHaveBeenCalledWith('/tmp/repo-remote-error');
+    expect(api!.projectOpening.status).toBe('error');
+    expect(api!.repoPath).toBeNull();
+    expect(WatchDirectory).not.toHaveBeenCalled();
   });
 
   it('closes progress and refreshes the project after a successful Sync', async () => {

@@ -21,13 +21,16 @@ function WorkflowTip(): JSX.Element | null {
     : 'edit';
   const acknowledge = useCallback(() => updateOnboarding('active', key), [key, updateOnboarding]);
   const dismiss = useCallback(() => updateOnboarding('paused'), [updateOnboarding]);
-  if (activeView !== VIEWS.EXPLORER || onboardingStatus !== 'active' || !repoInfo?.isRepo || !commits.length || onboardingTipsSeen.includes(key)) return null;
+  if (activeView !== VIEWS.EXPLORER || onboardingStatus !== 'active' || !repoInfo?.isRepo) return null;
+  const showTip = commits.length > 0 && !onboardingTipsSeen.includes(key);
   const [title, detail] = TIPS[key];
-  return <aside aria-label="Workflow guidance" className="border-b border-theme-default bg-theme-surface px-4 py-3 flex items-start gap-4">
-    <div className="flex-1"><p className="text-sm font-medium">{title}</p><p className="text-xs text-theme-secondary mt-1">{detail}</p></div>
-    <Button size="sm" variant="secondary" onClick={acknowledge}>Got it</Button>
-    <Button size="sm" variant="ghost" onClick={dismiss}>Hide guidance</Button>
-  </aside>;
+  return <div className="h-24 shrink-0 overflow-y-auto border-b border-theme-default bg-theme-surface" data-testid="workflow-guidance-slot">
+    {showTip && <aside aria-label="Workflow guidance" className="px-4 py-3 flex items-start gap-4">
+      <div className="min-w-0 flex-1"><p className="text-sm font-medium">{title}</p><p className="text-xs text-theme-secondary mt-1">{detail}</p></div>
+      <Button size="sm" variant="secondary" className="shrink-0" onClick={acknowledge}>Got it</Button>
+      <Button size="sm" variant="ghost" className="shrink-0" onClick={dismiss}>Hide guidance</Button>
+    </aside>}
+  </div>;
 }
 
 export default memo(WorkflowTip);

@@ -1,6 +1,9 @@
 import type { PreviewNotificationState } from '../hooks/usePreviewGeneration';
 import type { ProjectDefaultBranchPrompt } from '../hooks/useProjectDefaultBranch';
 import type {
+  FileEntry,
+  IntegrationSessionSnapshot,
+  SessionConflictSnapshot,
   ProjectDefaultBranchResult,
   GitHubChangeRequest as GitHubChangeRequestModel,
   GitHubChangeRequestFile as GitHubChangeRequestFileModel,
@@ -555,13 +558,31 @@ export interface CreateProjectResult {
 // Context Value Type
 // ============================================================================
 
+export interface ProjectOpening {
+  status: 'restoring' | 'loading' | 'ready' | 'idle' | 'error';
+  path: string | null;
+  error: string | null;
+}
+
+/** Local data used for the first coherent project view, before online checks. */
+export interface InitialProjectData {
+  path: string;
+  files: FileEntry[];
+  session: IntegrationSessionSnapshot | null;
+  conflicts: SessionConflictSnapshot | null;
+}
+
 export interface RepoContextValue {
   // ===== State =====
+  projectOpening: ProjectOpening;
+  initialProjectData: InitialProjectData | null;
+  sharedUpdateStatus: 'pending' | 'checking' | 'ready' | 'error';
   repoPath: string | null;
   repoInfo: RepoInfo | null;
   repoStatus: RepoStatus | null;
   commits: GraphCommit[]; // Alias for graphCommits
   graphCommits: GraphCommit[];
+  historyStatus: 'loading' | 'ready' | 'error';
   branches: BranchList | null;
   selectedFileIndex: number | null;
   setSelectedFileIndex: Dispatch<SetStateAction<number | null>>;
@@ -634,7 +655,7 @@ export interface RepoContextValue {
   cancelDefaultBranchSync: () => void;
 
   // ===== Actions =====
-  openRepo: (path: string) => Promise<boolean>;
+  openRepo: (path: string, reload?: boolean) => Promise<boolean>;
   openFolder: (path: string) => Promise<boolean>;
   closeRepo: () => Promise<void>;
   startTracking: (source?: ProjectSetupStartSource) => Promise<boolean>;

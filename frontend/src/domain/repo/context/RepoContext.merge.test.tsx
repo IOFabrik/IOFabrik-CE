@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 
 const {
   DetectRepo,
+  LocalStatus,
   Status,
   GetCommitGraph,
   Branches,
@@ -34,6 +35,7 @@ const {
   toastMocks,
 } = vi.hoisted(() => ({
   DetectRepo: vi.fn(),
+  LocalStatus: vi.fn(),
   Status: vi.fn(),
   GetCommitGraph: vi.fn(),
   Branches: vi.fn(),
@@ -77,6 +79,7 @@ vi.mock('../../../../bindings/iofabrik/services/repositorysettingsservice', () =
 
 vi.mock('../services/repo-queries', () => ({
   DetectRepo,
+  LocalStatus,
   Status,
   GetCommitGraph,
   ShowCommit: vi.fn(),
@@ -165,6 +168,16 @@ vi.mock('../services/repo-commands', () => ({
   OpenInTerminal: vi.fn(),
 }));
 
+vi.mock('../../../../bindings/iofabrik/services/filesystemservice', () => ({
+  ListDirectoryWithOptions: vi.fn().mockResolvedValue({ entries: [], error: '' }),
+}));
+
+vi.mock('../../../../bindings/iofabrik/services/integrationsessionservice', () => ({
+  RequiresSyncConfirmation: vi.fn().mockResolvedValue(false),
+  ListSessions: vi.fn().mockResolvedValue([]),
+  GetSessionConflicts: vi.fn().mockResolvedValue(null),
+}));
+
 vi.mock('../polling/useStatusPolling', () => ({
   useStatusPolling: vi.fn(),
 }));
@@ -236,6 +249,7 @@ describe('RepoContext merge completion guards', () => {
   beforeEach(() => {
     vi.clearAllMocks();
 
+    LocalStatus.mockImplementation((path: string) => Status.getMockImplementation()?.(path));
     DetectRepo.mockResolvedValue({ path: '/tmp/repo', isRepo: true, branch: 'main', hasError: false });
     Status.mockResolvedValue({
       branch: 'main',

@@ -650,6 +650,17 @@ export function ListMergeReviewFiles(repoPath: string, targetBranch: string, sou
 }
 
 /**
+ * LocalStatus returns repository status using local data only. Configured
+ * upstreams are recognized even when their remote-tracking ref is missing,
+ * but ahead/behind counts are not resolved against the remote in that case.
+ */
+export function LocalStatus(repoPath: string): $CancellablePromise<$models.RepoStatus> {
+    return $Call.ByID(3782345337, repoPath).then(($result: any) => {
+        return $$createType24($result);
+    });
+}
+
+/**
  * MarkResolved marks a file as resolved after manual editing.
  * Runs: git add <path>
  */
@@ -675,7 +686,7 @@ export function MoveFile(repoPath: string, source: string, destination: string):
  */
 export function OriginRemoteBranches(repoPath: string): $CancellablePromise<$models.RemoteBranch[]> {
     return $Call.ByID(565200448, repoPath).then(($result: any) => {
-        return $$createType25($result);
+        return $$createType26($result);
     });
 }
 
@@ -719,7 +730,7 @@ export function Push(repoPath: string): $CancellablePromise<$models.OperationRes
  */
 export function ReadFileAtRevision(repoPath: string, filePath: string, revision: string): $CancellablePromise<$models.FileContentResult> {
     return $Call.ByID(3100954298, repoPath, filePath, revision).then(($result: any) => {
-        return $$createType26($result);
+        return $$createType27($result);
     });
 }
 
@@ -729,7 +740,7 @@ export function ReadFileAtRevision(repoPath: string, filePath: string, revision:
  */
 export function ReadFileAtRevisionLarge(repoPath: string, filePath: string, revision: string): $CancellablePromise<$models.FileContentResult> {
     return $Call.ByID(681730373, repoPath, filePath, revision).then(($result: any) => {
-        return $$createType26($result);
+        return $$createType27($result);
     });
 }
 
@@ -967,7 +978,7 @@ export function SetRepoEventBus(bus: $models.RepoEventBus | null): $CancellableP
  */
 export function ShowCommit(repoPath: string, hash: string): $CancellablePromise<$models.CommitDetail> {
     return $Call.ByID(2156221748, repoPath, hash).then(($result: any) => {
-        return $$createType27($result);
+        return $$createType28($result);
     });
 }
 
@@ -1073,7 +1084,7 @@ export function StashDrop(repoPath: string, index: number, confirm: boolean): $C
  */
 export function StashList(repoPath: string): $CancellablePromise<$models.StashEntry[]> {
     return $Call.ByID(1996596753, repoPath).then(($result: any) => {
-        return $$createType29($result);
+        return $$createType30($result);
     });
 }
 
@@ -1102,7 +1113,7 @@ export function StashPush(repoPath: string, message: string): $CancellablePromis
  */
 export function Status(repoPath: string): $CancellablePromise<$models.RepoStatus> {
     return $Call.ByID(494893774, repoPath).then(($result: any) => {
-        return $$createType30($result);
+        return $$createType24($result);
     });
 }
 
@@ -1158,10 +1169,10 @@ const $$createType20 = $models.CommitInfo.createFrom;
 const $$createType21 = $Create.Array($$createType20);
 const $$createType22 = $models.MergeReviewFile.createFrom;
 const $$createType23 = $Create.Array($$createType22);
-const $$createType24 = $models.RemoteBranch.createFrom;
-const $$createType25 = $Create.Array($$createType24);
-const $$createType26 = $models.FileContentResult.createFrom;
-const $$createType27 = $models.CommitDetail.createFrom;
-const $$createType28 = $models.StashEntry.createFrom;
-const $$createType29 = $Create.Array($$createType28);
-const $$createType30 = $models.RepoStatus.createFrom;
+const $$createType24 = $models.RepoStatus.createFrom;
+const $$createType25 = $models.RemoteBranch.createFrom;
+const $$createType26 = $Create.Array($$createType25);
+const $$createType27 = $models.FileContentResult.createFrom;
+const $$createType28 = $models.CommitDetail.createFrom;
+const $$createType29 = $models.StashEntry.createFrom;
+const $$createType30 = $Create.Array($$createType29);
