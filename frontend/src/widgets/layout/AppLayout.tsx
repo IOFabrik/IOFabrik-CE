@@ -1,5 +1,6 @@
-import { lazy, memo, Suspense } from 'react';
+import { lazy, memo, Suspense, useCallback, useEffect } from 'react';
 import { useLayout, useRepo } from '../../context';
+import { VIEWS } from '../../shared/constants';
 import { Toaster, ProgressModal } from '../../shared/ui';
 import RecoveryBanner from '../../shared/ui/RecoveryBanner';
 import TopBar from './TopBar';
@@ -13,22 +14,35 @@ import GitIdentityPromptModal from './GitIdentityPromptModal';
 import ProjectDefaultBranchModal from './ProjectDefaultBranchModal';
 import DefaultBranchSyncConfirmModal from './DefaultBranchSyncConfirmModal';
 import PreviewGenerationNotification from './PreviewGenerationNotification';
+import ProjectLoadingWorkspace from './ProjectLoadingWorkspace';
 
 // Mounted only while open so the merge/conflict bundle (including the ladder
 // visualizer) is fetched on demand and unrelated repo updates cannot re-render it.
 const ExplorerMergeModal = lazy(() => import('../../features/merge/components/ExplorerMergeModal'));
 
-/**
- * AppLayoutInner - Inner component that has access to RepoContext and LayoutContext.
- */
-function AppLayoutInner(): JSX.Element {
-  const { progressModal, dismissSyncProgress } = useRepo();
-  const { explorerMergeModalOpen, setExplorerMergeModalOpen } = useLayout();
+/** Keep the shell mounted while project content loads or needs recovery. */
+function AppLayout(): JSX.Element {
+  const { progressModal, dismissSyncProgress, projectOpening, openRepo, closeRepo } = useRepo();
+  const { explorerMergeModalOpen, setExplorerMergeModalOpen, activeView, setActiveView, setSidebarCollapsed, layoutReady } = useLayout();
+  const projectUnavailable = Boolean(projectOpening && !['ready', 'idle'].includes(projectOpening.status));
+  useEffect(() => {
+    if (projectUnavailable && explorerMergeModalOpen) setExplorerMergeModalOpen(false);
+  }, [projectUnavailable, explorerMergeModalOpen, setExplorerMergeModalOpen]);
+  const showProjectLoading = (projectUnavailable || layoutReady === false)
+    && activeView !== VIEWS.SETTINGS && activeView !== VIEWS.DEBUG;
+  const retry = useCallback(() => {
+    if (projectOpening?.path) void openRepo(projectOpening.path, true);
+  }, [projectOpening?.path, openRepo]);
+  const chooseAnother = useCallback(() => {
+    void closeRepo();
+    setActiveView(VIEWS.EXPLORER);
+    setSidebarCollapsed(false);
+  }, [closeRepo, setActiveView, setSidebarCollapsed]);
 
   return (
     <div className="h-screen w-screen flex flex-col bg-theme-elevated text-theme-primary overflow-hidden">
       <TopBar />
-      <RecoveryBanner />
+      {!projectUnavailable && <RecoveryBanner />}
       <Toaster />
       
       {/* Progress Modal for git operations */}
@@ -44,10 +58,12 @@ function AppLayoutInner(): JSX.Element {
       <NonGitFolderPromptModal />
       <PreviewGenerationNotification />
       <AdditionalPackagesModal />
-      <GitIdentityPromptModal />
-      <DefaultBranchSyncConfirmModal />
-      <ProjectDefaultBranchModal />
-      {explorerMergeModalOpen && (
+      {!projectUnavailable && <>
+        <GitIdentityPromptModal />
+        <DefaultBranchSyncConfirmModal />
+        <ProjectDefaultBranchModal />
+      </>}
+      {!projectUnavailable && explorerMergeModalOpen && (
         <Suspense fallback={null}>
           <ExplorerMergeModal
             open={explorerMergeModalOpen}
@@ -59,22 +75,24 @@ function AppLayoutInner(): JSX.Element {
       <div className="flex-1 flex overflow-hidden min-h-0 pb-2 pr-2 pt-1">
         <ActivityBar />
         <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden rounded-2xl bg-theme-surface" data-testid="workspace-container">
-          <Sidebar />
-          <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
-            <MainArea />
-          </div>
+          {showProjectLoading ? (
+            <ProjectLoadingWorkspace
+              key={`${projectOpening?.status}:${projectOpening?.path}`}
+              error={projectOpening?.error ?? null}
+              onRetry={projectOpening?.path ? retry : undefined}
+              onChooseAnother={chooseAnother}
+            />
+          ) : <>
+            <Sidebar />
+            <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
+              <MainArea />
+            </div>
+          </>}
         </div>
       </div>
       <GitHubStatusBanner />
     </div>
   );
-}
-
-/**
- * AppLayout - Root layout component for the application
- */
-function AppLayout(): JSX.Element {
-  return <AppLayoutInner />;
 }
 
 export default memo(AppLayout);

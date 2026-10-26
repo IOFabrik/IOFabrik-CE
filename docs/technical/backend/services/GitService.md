@@ -34,10 +34,15 @@ The tables below list the main methods. Read `services/git_service.go` and the g
 | Method | Purpose |
 |--------|---------|
 | `Status(repoPath)` | Return branch, upstream, and changed-file status |
+| `LocalStatus(repoPath)` | Read branch and changes from local data for project opening, without remote lookup |
 | `HasChanges(repoPath)` | Check for local changes |
 | `HasStagedChanges(repoPath)` | Check for staged changes |
 | `AddFiles(repoPath, paths)` | Stage selected files |
 | `Unstage(repoPath, path)` | Unstage a file |
+
+`LocalStatus` recognizes configured upstreams even when their remote-tracking
+refs are absent. In that case, ahead/behind counts remain unresolved until a
+later online check; local readiness must not imply that shared work is current.
 
 ### Commit operations
 

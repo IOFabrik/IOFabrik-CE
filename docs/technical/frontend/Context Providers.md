@@ -10,22 +10,22 @@ do not add another React Context.
 
 ```tsx
 <AuthProvider>
-  <AuthGate>
-    <RepoProvider>
-      <LayoutProvider>
-        <IntegrationSessionProvider>
-          <ConflictQueueProvider>
-            <AppLayout />
-          </ConflictQueueProvider>
-        </IntegrationSessionProvider>
-      </LayoutProvider>
-    </RepoProvider>
-  </AuthGate>
+  <RepoProvider>
+    <LayoutProvider>
+      <IntegrationSessionProvider>
+        <ConflictQueueProvider>
+          <AppLayout />
+        </ConflictQueueProvider>
+      </IntegrationSessionProvider>
+    </LayoutProvider>
+  </RepoProvider>
 </AuthProvider>
 ```
 
-`AuthGate` waits for session hydration before mounting the shell. The app also
-supports guest mode. `LayoutProvider` sits above the conflict providers because
+The shell stays mounted during session hydration and project opening. Local
+project restoration runs independently of optional account hydration, and the
+app also supports guest mode.
+`LayoutProvider` sits above the conflict providers because
 the conflict queue reads the Developer Mode setting.
 
 ## RepoContext
@@ -45,6 +45,8 @@ are the reference for available fields and method signatures.
 | LFS | Tool availability, initialization, tracking patterns, and locks |
 | GitHub | Authentication, repository information, and Change Requests |
 | Operation state | Loading, saving, syncing, progress, and errors |
+| Project opening | Restoring/loading/ready/idle/error state and a first local directory/recovery snapshot |
+| Shared updates | Pending/checking/ready/error state, independent of local project readiness |
 | Project default | Known or unknown default-branch identity and related prompts |
 
 ### Key actions
@@ -74,6 +76,7 @@ state separately from repository state.
 | State | Purpose |
 |-------|---------|
 | Navigation | Active view and selected settings or welcome category |
+| Initial layout | `layoutReady` settles after saved preferences load or fall back to defaults |
 | Sidebar and Timeline | Collapse state, sidebar width, and Timeline height |
 | Explorer tabs | Open tabs, active tab, and the combine-changes modal |
 | Appearance | Light, dark, or system theme |

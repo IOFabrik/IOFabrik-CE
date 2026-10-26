@@ -1,6 +1,7 @@
 export {
   DetectRepo,
   Status,
+  LocalStatus,
   GetCommitGraph,
   ShowCommit,
   DiffWorkingRaw,

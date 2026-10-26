@@ -6,6 +6,7 @@ import type { GitHubDeviceFlowResult } from './RepoContext.types';
 const {
   GeneratePreview,
   DetectRepo,
+  LocalStatus,
   Status,
   CommitAll,
   CommitFiles,
@@ -45,6 +46,7 @@ const {
 } = vi.hoisted(() => ({
   GeneratePreview: vi.fn(),
   DetectRepo: vi.fn(),
+  LocalStatus: vi.fn(),
   Status: vi.fn(),
   CommitAll: vi.fn(),
   CommitFiles: vi.fn(),
@@ -96,6 +98,7 @@ vi.mock('../../../../bindings/iofabrik/services/repositorysettingsservice', () =
 
 vi.mock('../services/repo-queries', () => ({
   DetectRepo,
+  LocalStatus,
   Status,
   GetCommitGraph,
   ShowCommit: vi.fn(),
@@ -188,6 +191,16 @@ vi.mock('../services/repo-commands', () => ({
   OpenInTerminal: vi.fn(),
 }));
 
+vi.mock('../../../../bindings/iofabrik/services/filesystemservice', () => ({
+  ListDirectoryWithOptions: vi.fn().mockResolvedValue({ entries: [], error: '' }),
+}));
+
+vi.mock('../../../../bindings/iofabrik/services/integrationsessionservice', () => ({
+  RequiresSyncConfirmation: vi.fn().mockResolvedValue(false),
+  ListSessions: vi.fn().mockResolvedValue([]),
+  GetSessionConflicts: vi.fn().mockResolvedValue(null),
+}));
+
 vi.mock('../polling/useStatusPolling', () => ({
   useStatusPolling: vi.fn(),
 }));
@@ -262,6 +275,7 @@ describe('RepoContext identity and GitHub authentication', () => {
     vi.mocked(StashAndSwitchBranch).mockResolvedValue({ success: true, message: '', error: '' });
     vi.mocked(DiscardPreview).mockResolvedValue({ success: true, message: '', error: '' });
 
+    LocalStatus.mockImplementation((path: string) => Status.getMockImplementation()?.(path));
     DetectRepo.mockResolvedValue({ path: '/tmp/repo', isRepo: true, branch: 'main', hasError: false });
     Status.mockResolvedValue({
       branch: 'main',

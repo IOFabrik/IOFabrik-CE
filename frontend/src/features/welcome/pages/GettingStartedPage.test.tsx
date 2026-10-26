@@ -107,4 +107,20 @@ describe('Getting started', () => {
     view.rerender(<WorkflowTip key="reviewing" />);
     expect(screen.getByText('Save a local snapshot')).toBeInTheDocument();
   });
+
+  it('leaves no guidance space before history arrives or after the tip is acknowledged', () => {
+    mocks.repo = { ...mocks.repo, commits: [] };
+    const { container, rerender } = render(<WorkflowTip />);
+    expect(container).toBeEmptyDOMElement();
+    expect(screen.queryByLabelText('Workflow guidance')).not.toBeInTheDocument();
+
+    mocks.repo = { ...mocks.repo, commits: [{ hash: 'saved' }] };
+    rerender(<WorkflowTip data-revision="history-loaded" />);
+    expect(screen.getByLabelText('Workflow guidance')).toBeInTheDocument();
+
+    mocks.layout = { ...mocks.layout, onboardingTipsSeen: ['edit'] };
+    rerender(<WorkflowTip data-revision="tip-seen" />);
+    expect(container).toBeEmptyDOMElement();
+    expect(screen.queryByLabelText('Workflow guidance')).not.toBeInTheDocument();
+  });
 });

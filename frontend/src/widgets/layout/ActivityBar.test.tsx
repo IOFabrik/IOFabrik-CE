@@ -15,6 +15,7 @@ const layoutMock = vi.hoisted(() => ({
 const repoMock = vi.hoisted(() => ({
   repoInfo: { isRepo: true },
   repoStatus: { hasChanges: false },
+  projectOpening: { status: 'ready', path: '/tmp/project', error: null },
 }));
 
 vi.mock('../../context', () => ({
@@ -32,6 +33,18 @@ describe('ActivityBar Developer Mode', () => {
     layoutMock.developerModeEnabled = false;
     layoutMock.activeView = 'explorer';
     layoutMock.sidebarCollapsed = false;
+    repoMock.projectOpening.status = 'ready';
+  });
+
+  it('keeps settings available while project views wait for a coherent project', () => {
+    repoMock.projectOpening.status = 'loading';
+    render(<ActivityBar />);
+
+    expect(screen.getByRole('button', { name: 'Reviews' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Repository Settings' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Home' })).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+    expect(layoutMock.setActiveView).toHaveBeenCalledWith('settings');
   });
 
   it('shows Debug Logs only when Developer Mode is enabled', () => {

@@ -40,6 +40,7 @@ export type OnboardingStatus = '' | 'active' | 'paused';
 export type Theme = 'light' | 'dark' | 'system';
 
 interface LayoutContextValue {
+  layoutReady: boolean;
   // Sidebar
   activeView: ViewType;
   setActiveView: (view: ViewType) => void;
@@ -110,6 +111,7 @@ const CLOSE_ALL_PREVIEW_TABS_EVENT = 'iofabrik:explorer-close-all-previews';
 const CLOSE_FILE_PREVIEW_TABS_EVENT = 'iofabrik:explorer-close-file-previews';
 
 export function LayoutProvider({ children }: LayoutProviderProps): JSX.Element {
+  const [layoutReady, setLayoutReady] = useState(false);
   // Responsive window size tracking
   const { shouldCollapseSidebar } = useWindowSize();
   
@@ -120,6 +122,7 @@ export function LayoutProvider({ children }: LayoutProviderProps): JSX.Element {
   
   // Sidebar state
   const [activeView, _setActiveView] = useState<ViewType>(VIEWS.EXPLORER);
+  const viewChanged = useRef(false);
   const [sidebarCollapsed, _setSidebarCollapsed] = useState(false);
   const [sidebarWidth, setSidebarWidth] = useState(DEFAULT_SIDEBAR_WIDTH);
   const [developerModeEnabled, setDeveloperModeEnabledState] = useState(false);
@@ -174,7 +177,7 @@ export function LayoutProvider({ children }: LayoutProviderProps): JSX.Element {
             const tips = settings.onboardingTipsSeen || [];
             tipsSeenRef.current = tips;
             setOnboardingTipsSeen(tips);
-            if (!status) _setActiveView(VIEWS.GETTING_STARTED);
+            if (!status && !viewChanged.current) _setActiveView(VIEWS.GETTING_STARTED);
           }
           const savedHeight = settings.timelineHeight;
           if (!timelineResized.current && Number.isFinite(savedHeight)
@@ -185,6 +188,9 @@ export function LayoutProvider({ children }: LayoutProviderProps): JSX.Element {
       })
       .catch(() => {
         // Keep developer-only tools hidden when settings cannot be loaded.
+      })
+      .finally(() => {
+        if (!cancelled) setLayoutReady(true);
       });
 
     return () => {
@@ -224,6 +230,7 @@ export function LayoutProvider({ children }: LayoutProviderProps): JSX.Element {
       return;
     }
 
+    viewChanged.current = true;
     _setActiveView(view);
   }, [developerModeEnabled]);
   
@@ -386,6 +393,7 @@ export function LayoutProvider({ children }: LayoutProviderProps): JSX.Element {
 
   // Memoized context value to prevent unnecessary re-renders
   const value = useMemo<LayoutContextValue>(() => ({
+    layoutReady,
     // Sidebar
     activeView,
     setActiveView,
@@ -436,6 +444,7 @@ export function LayoutProvider({ children }: LayoutProviderProps): JSX.Element {
     theme,
     setTheme,
   }), [
+    layoutReady,
     activeView, 
     onboardingStatus, onboardingTipsSeen, updateOnboarding,
     sidebarCollapsed, 

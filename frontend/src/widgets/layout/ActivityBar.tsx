@@ -72,7 +72,7 @@ function NavButton({ item, isActive, onClick, disabled, showNotificationDot = fa
   return (
     <button
       onClick={onClick}
-      title={disabled ? `${label} (requires version control)` : label}
+      title={disabled ? `${label} (available when the project is ready)` : label}
       aria-label={label}
       aria-pressed={isActive}
       disabled={disabled}
@@ -109,10 +109,11 @@ function ActivityBar(): JSX.Element {
     setSidebarCollapsed,
     developerModeEnabled,
   } = useLayout();
-  const { repoInfo, repoStatus } = useRepo();
+  const { repoInfo, repoStatus, projectOpening } = useRepo();
   
   // Check if we have an active git repository
-  const isGitRepo = repoInfo?.isRepo ?? false;
+  const isGitRepo = (repoInfo?.isRepo ?? false)
+    && (!projectOpening || projectOpening.status === 'ready');
   const hasUncommittedChanges = isGitRepo && (repoStatus?.hasChanges ?? false);
 
   // Toggle sidebar: clicking active view collapses, clicking inactive opens
@@ -144,7 +145,7 @@ function ActivityBar(): JSX.Element {
           showNotificationDot={item.id === VIEWS.EXPLORER && hasUncommittedChanges}
         />
       );
-    }), [activeView, sidebarCollapsed, handleNavClick, isGitRepo]
+    }), [activeView, sidebarCollapsed, handleNavClick, isGitRepo, hasUncommittedChanges]
   );
 
   const bottomNavButtons = useMemo(() =>
