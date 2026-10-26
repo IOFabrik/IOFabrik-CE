@@ -514,6 +514,8 @@ describe('RepoContext project operations', () => {
       await pending;
     });
     expect(api!.progressModal.logs).toBe('Beginning\n100%\nlast partial');
+    await act(async () => receive({ data: { operationId, output: 'late completed output' } }));
+    expect(api!.progressModal.logs).toBe('Beginning\n100%\nlast partial');
     const subscription = On.mock.calls.findIndex(([name]) => name === 'git-progress');
     expect(On.mock.results[subscription].value).toHaveBeenCalledTimes(1);
 

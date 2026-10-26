@@ -1165,7 +1165,7 @@ const generateOperationId = useCallback((): string => {
         unsubscribe = onEvent('git-progress', (event: { data: { operationId: string; output?: string } }) => {
           if (event.data.operationId !== operationId || !event.data.output || session !== repoRefreshSession.current) return;
           logs = appendOutput(event.data.output);
-          setProgressModal((current) => current.operationId === operationId
+          setProgressModal((current) => current.operationId === operationId && !current.result
             ? { ...current, logs }
             : current);
         });
