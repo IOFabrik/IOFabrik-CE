@@ -20,6 +20,12 @@ type FileWatcherService struct {
 	bus     *RepoEventBus
 	watcher *fsnotify.Watcher
 	mu      sync.Mutex
+	// Lifecycle changes must not hold mu while native watcher operations wait
+	// for the event loop to drain. Suspensions also serialize their removal step.
+	lifecycleMu     sync.Mutex
+	suspensions     map[*fileWatchSuspension]struct{}
+	pendingAdds     map[*fileWatchAdd]struct{}
+	deferredWatches map[string]struct{}
 
 	// Coalescing batch: accumulate FS events, emit after a quiet period.
 	// This prevents event storms on Windows where fsnotify/ReadDirectoryChangesW
@@ -44,8 +50,11 @@ type FileChangeEvent struct {
 // NewFileWatcherService creates a new FileWatcherService instance
 func NewFileWatcherService() *FileWatcherService {
 	return &FileWatcherService{
-		batchDelay:   300 * time.Millisecond, // Coalesce events within 300ms quiet period
-		pendingBatch: make(map[string]FileChangeEvent),
+		batchDelay:      300 * time.Millisecond, // Coalesce events within 300ms quiet period
+		pendingBatch:    make(map[string]FileChangeEvent),
+		suspensions:     make(map[*fileWatchSuspension]struct{}),
+		pendingAdds:     make(map[*fileWatchAdd]struct{}),
+		deferredWatches: make(map[string]struct{}),
 	}
 }
 
@@ -64,24 +73,9 @@ func (f *FileWatcherService) SetRepoEventBus(bus *RepoEventBus) {
 // WatchDirectory starts watching a directory for changes
 // Returns an error if the directory cannot be watched
 func (f *FileWatcherService) WatchDirectory(path string) OperationResult {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-
-	// Stop existing watcher if any
-	if f.watcher != nil {
-		f.watcher.Close()
-		f.watcher = nil
-		f.watchedPath = ""
-	}
-
-	// Cancel any pending batch from previous watcher
-	f.batchMu.Lock()
-	if f.batchTimer != nil {
-		f.batchTimer.Stop()
-		f.batchTimer = nil
-	}
-	f.pendingBatch = make(map[string]FileChangeEvent)
-	f.batchMu.Unlock()
+	f.lifecycleMu.Lock()
+	defer f.lifecycleMu.Unlock()
+	f.stopWatcher()
 
 	// Validate path
 	info, err := os.Stat(path)
@@ -107,23 +101,23 @@ func (f *FileWatcherService) WatchDirectory(path string) OperationResult {
 		}
 	}
 
+	f.mu.Lock()
 	f.watcher = watcher
 	f.watchedPath = path
+	f.mu.Unlock()
+	// Start draining before Add: Windows watcher operations share the native
+	// reader thread with event delivery.
+	go f.eventLoop(watcher)
 
 	// Add the root directory and immediate subdirectories (non-recursive for performance)
-	err = f.addWatchPath(path)
+	err = f.addWatchPath(watcher, path)
 	if err != nil {
-		f.watcher.Close()
-		f.watcher = nil
-		f.watchedPath = ""
+		f.stopWatcher()
 		return OperationResult{
 			Success: false,
 			Error:   "Failed to watch directory: " + err.Error(),
 		}
 	}
-
-	// Start the event loop
-	go f.eventLoop()
 
 	return OperationResult{
 		Success: true,
@@ -132,9 +126,9 @@ func (f *FileWatcherService) WatchDirectory(path string) OperationResult {
 }
 
 // addWatchPath adds a path and its immediate subdirectories to the watcher
-func (f *FileWatcherService) addWatchPath(path string) error {
+func (f *FileWatcherService) addWatchPath(watcher *fsnotify.Watcher, path string) error {
 	// Add the root path
-	err := f.watcher.Add(path)
+	err := f.addWatch(watcher, path)
 	if err != nil {
 		return err
 	}
@@ -149,11 +143,11 @@ func (f *FileWatcherService) addWatchPath(path string) error {
 		if entry.IsDir() {
 			name := entry.Name()
 			// Skip hidden directories and common large directories
-			if strings.HasPrefix(name, ".") || name == "node_modules" || name == "vendor" || name == "__pycache__" {
+			if skipWatchDirectory(name) {
 				continue
 			}
 			subPath := filepath.Join(path, name)
-			_ = f.watcher.Add(subPath) // Ignore errors for subdirectories
+			_ = f.addWatch(watcher, subPath) // Ignore errors for subdirectories
 		}
 	}
 
@@ -162,22 +156,9 @@ func (f *FileWatcherService) addWatchPath(path string) error {
 
 // StopWatching stops watching the current directory
 func (f *FileWatcherService) StopWatching() OperationResult {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-
-	// Cancel pending batch timer
-	f.batchMu.Lock()
-	if f.batchTimer != nil {
-		f.batchTimer.Stop()
-		f.batchTimer = nil
-	}
-	f.pendingBatch = make(map[string]FileChangeEvent)
-	f.batchMu.Unlock()
-
-	if f.watcher != nil {
-		f.watcher.Close()
-		f.watcher = nil
-		f.watchedPath = ""
+	f.lifecycleMu.Lock()
+	defer f.lifecycleMu.Unlock()
+	if f.stopWatcher() {
 		return OperationResult{
 			Success: true,
 			Message: "Stopped watching",
@@ -198,16 +179,16 @@ func (f *FileWatcherService) GetWatchedPath() string {
 }
 
 // eventLoop processes file system events and emits them to the frontend
-func (f *FileWatcherService) eventLoop() {
+func (f *FileWatcherService) eventLoop(watcher *fsnotify.Watcher) {
 	for {
 		select {
-		case event, ok := <-f.watcher.Events:
+		case event, ok := <-watcher.Events:
 			if !ok {
 				return // Watcher closed
 			}
-			f.handleEvent(event)
+			f.handleEvent(watcher, event)
 
-		case err, ok := <-f.watcher.Errors:
+		case err, ok := <-watcher.Errors:
 			if !ok {
 				return // Watcher closed
 			}
@@ -222,7 +203,7 @@ func (f *FileWatcherService) eventLoop() {
 // handleEvent processes a single file system event using coalescing batch.
 // Events are accumulated and emitted together after a quiet period, preventing
 // the event storms that cause UI flickering on Windows.
-func (f *FileWatcherService) handleEvent(event fsnotify.Event) {
+func (f *FileWatcherService) handleEvent(watcher *fsnotify.Watcher, event fsnotify.Event) {
 	// Determine event type
 	var eventType string
 	switch {
@@ -258,12 +239,21 @@ func (f *FileWatcherService) handleEvent(event fsnotify.Event) {
 	// If a new directory was created, start watching it
 	if eventType == "create" && isDir {
 		dirName := filepath.Base(event.Name)
-		if !strings.HasPrefix(dirName, ".") && dirName != "node_modules" && dirName != "vendor" && dirName != "__pycache__" {
-			_ = f.watcher.Add(event.Name)
+		if !skipWatchDirectory(dirName) {
+			// Register before dispatching so a suspension can wait for every
+			// already-admitted Add. Keep this reader available to drain events.
+			if add, _ := f.beginWatchAdd(watcher, event.Name); add != nil {
+				go func() { _ = f.finishWatchAdd(add) }()
+			}
 		}
 	}
 
 	// Add to coalescing batch (dedupes by path — latest event type wins)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.watcher != watcher || f.watchSuspendedLocked(event.Name) {
+		return
+	}
 	f.batchMu.Lock()
 	f.pendingBatch[event.Name] = FileChangeEvent{
 		Path:      event.Name,
@@ -275,23 +265,30 @@ func (f *FileWatcherService) handleEvent(event fsnotify.Event) {
 	if f.batchTimer != nil {
 		f.batchTimer.Stop()
 	}
-	f.batchTimer = time.AfterFunc(f.batchDelay, f.flushBatch)
+	f.batchTimer = time.AfterFunc(f.batchDelay, func() { f.flushBatch(watcher) })
 	f.batchMu.Unlock()
 }
 
 // flushBatch emits all accumulated file change events to the frontend.
 // Called after the coalescing quiet period expires.
-func (f *FileWatcherService) flushBatch() {
+func (f *FileWatcherService) flushBatch(watcher *fsnotify.Watcher) {
+	f.mu.Lock()
+	if f.watcher != watcher {
+		f.mu.Unlock()
+		return
+	}
+	watchedPath := f.watchedPath
 	f.batchMu.Lock()
 	batch := f.pendingBatch
 	f.pendingBatch = make(map[string]FileChangeEvent)
 	f.batchMu.Unlock()
+	f.mu.Unlock()
 
 	if len(batch) == 0 {
 		return
 	}
 
-	if watchedPath := f.GetWatchedPath(); watchedPath != "" {
+	if watchedPath != "" {
 		f.bus.Publish(RepoMutated{RepoPath: watchedPath, Reason: RepoMutationWorkingTree})
 	}
 

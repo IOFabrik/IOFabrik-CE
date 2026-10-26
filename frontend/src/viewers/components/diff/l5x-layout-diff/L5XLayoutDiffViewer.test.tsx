@@ -1,13 +1,14 @@
 import { readFileSync } from 'node:fs';
-import type { ComponentProps } from 'react';
+import { useCallback, useState, type ComponentProps } from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { parseDocumentString, diffControllers } from 'ladder-visualizer';
+import { diffDocuments, type DocumentDiff } from 'ladder-visualizer';
 import type { DiffSide } from '../../../registry/diff-registry';
 import { loadTextSide } from '../diff-side-loaders';
 import L5XLayoutDiffViewer, { clearL5XLayoutDiffCache } from './L5XLayoutDiffViewer';
 import { clearCachedL5XDiffTabState } from './useDiffTabs';
 import L5XModeViewer from '../../shared/L5XModeViewer';
+import { DocumentComparisonStatus } from './DocumentComparisonStatus';
 
 const layout = vi.hoisted(() => ({ theme: 'light', developerModeEnabled: true }));
 vi.mock('../../../../context/LayoutContext', () => ({ useLayout: () => layout }));
@@ -16,7 +17,7 @@ vi.mock('../diff-side-loaders', async importOriginal => ({
 }));
 vi.mock('ladder-visualizer', async importOriginal => {
   const actual = await importOriginal<typeof import('ladder-visualizer')>();
-  return { ...actual, parseDocumentString: vi.fn(actual.parseDocumentString), diffControllers: vi.fn(actual.diffControllers) };
+  return { ...actual, diffDocuments: vi.fn(actual.diffDocuments) };
 });
 vi.mock('./RoutineDiffInspector', () => ({
   RoutineDiffInspector: ({ entity }: { entity: { newRoutine?: { rungs: Array<{ raw: string }> }; oldRoutine?: { rungs: Array<{ raw: string }> } } }) =>
@@ -32,9 +33,13 @@ const props = { repoPath: '/repo', filePath: 'Main.L5X', oldSide, newSide, fileS
 const notices = (label: string) => screen.getByRole('region', { name: `${label} parser status` });
 
 function DiffViewer(props: ComponentProps<typeof L5XLayoutDiffViewer>): JSX.Element {
+  const [comparison, setComparison] = useState<DocumentDiff | null>(null);
+  const [retry, setRetry] = useState(0);
+  const onComparison = useCallback((next: DocumentDiff | null) => setComparison(next), []);
   return <L5XModeViewer filePath={props.filePath} raw={<p>Raw comparison</p>}
+    footerContent={comparison && <DocumentComparisonStatus comparison={comparison} onRetry={() => setRetry(value => value + 1)} />}
     pretty={(_onShowRaw, onParserNoticesChange) => (
-      <L5XLayoutDiffViewer {...props} onParserNoticesChange={onParserNoticesChange} />
+      <L5XLayoutDiffViewer {...props} reloadToken={(props.reloadToken ?? 0) + retry} onComparison={onComparison} onParserNoticesChange={onParserNoticesChange} />
     )} />;
 }
 
@@ -62,7 +67,7 @@ describe('L5X document diff loading', () => {
     expect(notices('Previous version')).not.toHaveTextContent('Error:');
     expect(notices('Current version')).toHaveTextContent('Error:');
     expect(notices('Current version')).toHaveTextContent(/Line \d+, column \d+/);
-    expect(diffControllers).not.toHaveBeenCalled();
+    expect(vi.mocked(diffDocuments).mock.results[0].value.typed).toBeUndefined();
     expect(screen.queryByText('Some content is available only in Raw')).not.toBeInTheDocument();
     expect(screen.queryByText('Cannot parse L5X file')).not.toBeInTheDocument();
     expect(screen.getAllByRole('button', { name: 'View Raw' })).toHaveLength(1);
@@ -78,11 +83,11 @@ describe('L5X document diff loading', () => {
     expect(screen.queryByRole('region', { name: `${status === 'added' ? 'Previous version' : 'Current version'} parser status` })).not.toBeInTheDocument();
     expect(screen.queryByText('File absent')).not.toBeInTheDocument();
     expect(loadTextSide).toHaveBeenCalledTimes(1);
-    expect(parseDocumentString).toHaveBeenCalledTimes(1);
-    expect(diffControllers).toHaveBeenCalledOnce();
-    const [before, after] = vi.mocked(diffControllers).mock.calls[0];
-    expect((status === 'added' ? before : after).programs).toEqual([]);
-    expect((status === 'added' ? after : before).programs.length).toBeGreaterThan(0);
+    expect(diffDocuments).toHaveBeenCalledOnce();
+    const [before, after] = vi.mocked(diffDocuments).mock.calls[0];
+    expect((status === 'added' ? before : after).state).toBe('absent');
+    expect((status === 'added' ? after : before).state).toBe('present');
+    expect(vi.mocked(diffDocuments).mock.results[0].value.typed?.programs.length).toBeGreaterThan(0);
   });
 
   it('retains encoded targets in each cached result and avoids a misleading empty comparison', async () => {
@@ -96,8 +101,8 @@ describe('L5X document diff loading', () => {
     render(<DiffViewer {...props} />);
     await screen.findByText(/A structured comparison is unavailable/);
     expect(loadTextSide).toHaveBeenCalledTimes(2);
-    expect(parseDocumentString).toHaveBeenCalledTimes(2);
-    expect(diffControllers).not.toHaveBeenCalled();
+    expect(diffDocuments).toHaveBeenCalledOnce();
+    expect(vi.mocked(diffDocuments).mock.results[0].value.typed).toBeUndefined();
   });
 
   it('shows parser notices only while Developer Mode is enabled without reloading the comparison', async () => {
@@ -121,8 +126,7 @@ describe('L5X document diff loading', () => {
     expect(screen.queryByRole('region', { name: 'Previous version parser status' })).not.toBeInTheDocument();
     expect(screen.queryByRole('region', { name: 'Current version parser status' })).not.toBeInTheDocument();
     expect(loadTextSide).toHaveBeenCalledTimes(2);
-    expect(parseDocumentString).toHaveBeenCalledTimes(2);
-    expect(diffControllers).not.toHaveBeenCalled();
+    expect(diffDocuments).toHaveBeenCalledOnce();
   });
 
   it('reloads both sides and preserves the active routine selection', async () => {
@@ -135,7 +139,7 @@ describe('L5X document diff loading', () => {
     view.rerender(<DiffViewer {...props} reloadToken={1} />);
     await screen.findByText(/OTE\(ReloadedOutput\)/);
     expect(loadTextSide).toHaveBeenCalledTimes(4);
-    expect(parseDocumentString).toHaveBeenCalledTimes(4);
+    expect(diffDocuments).toHaveBeenCalledTimes(2);
     expect(screen.queryByText(/OTE\(UpdatedOutput\)/)).not.toBeInTheDocument();
   });
 
@@ -146,10 +150,10 @@ describe('L5X document diff loading', () => {
     view.unmount();
     vi.mocked(loadTextSide).mockResolvedValueOnce(fixture('document-envelope-v35'));
     render(<DiffViewer {...props} newSide={{ kind: 'ref', ref: 'after', path: 'Main.L5X' }} />);
-    await waitFor(() => expect(diffControllers).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(diffDocuments).toHaveBeenCalledTimes(2));
     expect(loadTextSide).toHaveBeenCalledTimes(3);
-    const [before, after] = vi.mocked(diffControllers).mock.calls[1];
-    expect(before.dataTypes[0].name).not.toBe(after.dataTypes[0].name);
+    const result = vi.mocked(diffDocuments).mock.results[1].value;
+    expect(result.typed?.dataTypes.length).toBeGreaterThan(0);
     expect(screen.queryByRole('region', { name: 'Previous version parser status' })?.textContent ?? '').not.toContain('FixtureOwner');
     expectNoticeSummary('Current version');
   });
@@ -161,25 +165,28 @@ describe('L5X document diff loading', () => {
     view.rerender(<DiffViewer {...props} oldSide={{ ...oldSide, ref: 'different' } as DiffSide} />);
     await screen.findByText(/No changes in supported comparisons/);
     await act(async () => resolveOld(fixture('malformed-truncated-v35')));
+    expect(diffDocuments).toHaveBeenCalledOnce();
     expect(screen.queryByRole('region', { name: 'Previous version parser status' })?.textContent ?? '').not.toContain('Error:');
     expect(screen.queryByText('Supported content loaded')).not.toBeInTheDocument();
-    expect(parseDocumentString).toHaveBeenCalledTimes(2);
     expect(screen.queryByText('Cannot parse L5X file')).not.toBeInTheDocument();
   });
 
-  it('handles a backend-reported missing side without attaching the other side’s notices', async () => {
+  it('keeps a failed formerly present read unavailable rather than fabricating a deletion', async () => {
     vi.mocked(loadTextSide).mockResolvedValueOnce(null).mockResolvedValueOnce(fixture('document-envelope-v35'));
     render(<DiffViewer {...props} />);
-    await screen.findByText('Changed items');
+    await screen.findByText(/A structured comparison is unavailable/);
     expect(screen.queryByRole('region', { name: 'Previous version parser status' })).not.toBeInTheDocument();
     expectNoticeSummary('Current version');
-    expect(parseDocumentString).toHaveBeenCalledTimes(1);
+    const result = vi.mocked(diffDocuments).mock.results[0].value;
+    expect(result.typed).toBeUndefined();
+    expect(result.oldRevision.state).toBe('unavailable');
+    expect(screen.getByRole('region', { name: 'Comparison coverage' })).toHaveTextContent('Original source comparison is unavailable');
   });
 
   it('shows a recovery message for read errors and retries the same comparison', async () => {
     vi.mocked(loadTextSide).mockRejectedValueOnce(new Error('fatal: raw backend failure'));
     render(<DiffViewer {...props} />);
-    await screen.findByText('Cannot generate L5X diff');
+    await screen.findByText(/A structured comparison is unavailable/);
     expect(screen.queryByText(/raw backend failure/)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     await screen.findByText(/No changes in supported comparisons/);

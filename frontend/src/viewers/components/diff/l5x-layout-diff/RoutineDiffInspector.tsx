@@ -294,11 +294,13 @@ export const RoutineDiffInspector = memo(function RoutineDiffInspector({ entity,
     <div className="shrink-0 border-b border-theme-default px-3 py-2 text-xs text-theme-primary">
       <span className="font-medium">{entity.tab.subtitle} / {entity.routineName}</span>
       <span className="ml-3 text-theme-secondary">{entity.changeKind.charAt(0).toUpperCase() + entity.changeKind.slice(1)}</span>
-      {!useRll && (entity.routineDiff.propertyChanges ?? []).map(change => <span key={change.property} className="ml-3 text-theme-secondary">
+      {(!useRll || entity.routineDiff.bodyComparison === 'unavailable') && (entity.routineDiff.propertyChanges ?? []).map(change => <span key={change.property} className="ml-3 text-theme-secondary">
         {change.property}: {String(change.oldValue ?? '(empty)')} → {String(change.newValue ?? '(empty)')}
       </span>)}
     </div>
-    <div className="min-h-0 flex-1">{useRll ? <RLLRoutineDiffInspector entity={entity} isDarkMode={isDarkMode} />
+    <div className="min-h-0 flex-1">{entity.routineDiff.bodyComparison === 'unavailable'
+      ? <p className="p-4 text-sm text-theme-secondary">Structured body comparison is unavailable. Use Raw to inspect the original source.</p>
+      : useRll ? <RLLRoutineDiffInspector entity={entity} isDarkMode={isDarkMode} />
       : <RoutineContentDiff entity={entity} />}</div>
   </section>;
 });

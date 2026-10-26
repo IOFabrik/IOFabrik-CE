@@ -12,10 +12,11 @@ interface L5XModeViewerProps {
   pretty: ReactNode | ((onShowRaw: () => void, onParserNoticesChange: (notices: ReactNode) => void, onShowPretty: () => void) => ReactNode);
   raw: ReactNode;
   actions?: ReactNode;
+  footerContent?: ReactNode;
 }
 
 /** Owns presentation selection; the individual viewers only render their content. */
-function L5XModeViewer({ filePath, pretty, raw, actions }: L5XModeViewerProps): JSX.Element {
+function L5XModeViewer({ filePath, pretty, raw, actions, footerContent }: L5XModeViewerProps): JSX.Element {
   const { developerModeEnabled } = useLayout();
   const [parserNotices, setParserNotices] = useState<ReactNode>(null);
   const [mode, setMode] = useState<'pretty' | 'raw'>('pretty');
@@ -45,6 +46,7 @@ function L5XModeViewer({ filePath, pretty, raw, actions }: L5XModeViewerProps): 
         </div>
       )}
       <L5XBetaNotice onShowRaw={mode === 'pretty' ? selectRaw : undefined}>
+        {footerContent}
         {developerModeEnabled && parserNotices}
       </L5XBetaNotice>
     </div>

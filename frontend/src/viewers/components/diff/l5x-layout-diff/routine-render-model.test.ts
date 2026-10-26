@@ -80,6 +80,24 @@ function getRoutineEntity(oldController: NormalizedController, newController: No
 }
 
 describe('buildRoutineDiffRenderModel', () => {
+  it('preserves removals and additions sharing display numbers after alignment', () => {
+    const controller = (names: string[]) => makeController({
+      programs: [makeProgram('Main', {
+        routines: [makeRoutine('Motor', names.map((name, index) => makeRung(index, `XIC(${name})OTE(Output);`)))],
+      })],
+    });
+    const entity = getRoutineEntity(controller(['A', 'B', 'C', 'D']), controller(['C', 'X', 'D']), 'Main', 'Motor');
+    const model = buildRoutineDiffRenderModel(entity);
+
+    expect(model.rows.map(row => [row.rungNumber, row.state, (row.newRung ?? row.oldRung)?.raw])).toEqual([
+      [0, 'removed', 'XIC(A)OTE(Output);'],
+      [1, 'removed', 'XIC(B)OTE(Output);'],
+      [1, 'added', 'XIC(X)OTE(Output);'],
+    ]);
+    expect(new Set(model.rows.map(row => row.key)).size).toBe(3);
+    expect(model.counts).toEqual({ unchanged: 2, added: 1, removed: 2, modified: 0 });
+  });
+
   it('returns only changed rows for modified routines', () => {
     const oldController = makeController({
       programs: [makeProgram('Main', {

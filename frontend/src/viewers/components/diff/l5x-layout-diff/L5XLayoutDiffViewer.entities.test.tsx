@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import L5XLayoutDiffViewer, { clearL5XLayoutDiffCache } from './L5XLayoutDiffViewer';
 import { clearCachedL5XDiffTabState } from './useDiffTabs';
@@ -25,8 +25,8 @@ beforeEach(() => {
 it('navigates property-only changes, preserves active metadata through theme, reload and cached reopen, and prunes removed entries', async () => {
   const view = render(<L5XLayoutDiffViewer {...props} />);
   const program = await screen.findByRole('button', { name: 'Program Properties / Shared Program' });
-  expect(program).toHaveAttribute('aria-pressed', 'true');
-  expect(screen.getByRole('row', { name: 'disabled false true' })).toBeVisible();
+  await waitFor(() => expect(program).toHaveAttribute('aria-pressed', 'true'));
+  expect(screen.getByRole('row', { name: 'Disabled false true' })).toBeVisible();
   const module = screen.getByRole('button', { name: 'Modules / Device Module' });
   fireEvent.click(module);
   expect(screen.getByRole('region', { name: 'Device Module comparison' })).toHaveTextContent('NewDevice');
@@ -49,6 +49,6 @@ it('navigates property-only changes, preserves active metadata through theme, re
   vi.mocked(loadTextSide).mockResolvedValueOnce(source(false)).mockResolvedValueOnce(source(false).replace('Disabled="false"', 'Disabled="true"'));
   reopened.rerender(<L5XLayoutDiffViewer {...props} reloadToken={3} />);
   const comparison = await screen.findByRole('region', { name: 'Shared Program comparison' });
-  expect(within(comparison).getByRole('row', { name: 'disabled false true' })).toBeVisible();
+  expect(within(comparison).getByRole('row', { name: 'Disabled false true' })).toBeVisible();
   expect(screen.queryByRole('button', { name: 'Modules / Device Module' })).not.toBeInTheDocument();
 });

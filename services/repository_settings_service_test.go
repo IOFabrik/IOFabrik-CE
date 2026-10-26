@@ -560,7 +560,7 @@ func TestRepositorySettingsService_ApplyGitignoreTemplate_Rockwell(t *testing.T)
 		{name: "new file"},
 		{
 			name:     "existing rules with no final newline",
-			existing: "# Project rules\r\ncustom-cache/\r\n*.sem\r\n*.BAK[0-9][0-9][0-9].ACD",
+			existing: "# Project rules\r\ncustom-cache/\r\n*.sem\r\n*.wrk\r\n*.BAK[0-9][0-9][0-9].ACD",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -585,7 +585,7 @@ func TestRepositorySettingsService_ApplyGitignoreTemplate_Rockwell(t *testing.T)
 			if !strings.HasPrefix(string(content), tc.existing) {
 				t.Fatal("existing rules were changed")
 			}
-			for _, pattern := range []string{"*.sem", "*.wrk", "*.BAK[0-9][0-9][0-9].ACD", "*.acd.*"} {
+			for _, pattern := range []string{"*.[sS][eE][mM]", "*.[wW][rR][kK]", "*.BAK[0-9][0-9][0-9].ACD", "*.acd.*"} {
 				count := 0
 				for _, line := range strings.Split(string(content), "\n") {
 					if strings.TrimSpace(line) == pattern {
@@ -615,12 +615,24 @@ func TestRepositorySettingsService_ApplyGitignoreTemplate_Rockwell(t *testing.T)
 				ignored bool
 			}{
 				{"Controller.sem", true},
+				{"Controller.Sem", true},
+				{"Controller.SEM", true},
+				{"Controller.sEm", true},
 				{"Controller.wrk", true},
+				{"Controller.Wrk", true},
+				{"Controller.WRK", true},
+				{"Controller.wRk", true},
 				{"Controller.BAK000.ACD", true},
 				{"Controller.BAK123.ACD", true},
 				{"Controller.BAK999.ACD", true},
 				{"Projects/Controller.sem", true},
+				{"Projects/Controller.Sem", true},
+				{"Projects/Controller.SEM", true},
+				{"Projects/Controller.sEm", true},
 				{"Projects/Controller.wrk", true},
+				{"Projects/Controller.Wrk", true},
+				{"Projects/Controller.WRK", true},
+				{"Projects/Controller.wRk", true},
 				{"Projects/Controller.BAK042.ACD", true},
 				{"Controller.BAK", true},
 				{"Controller.ACD.bak", true},
@@ -631,6 +643,8 @@ func TestRepositorySettingsService_ApplyGitignoreTemplate_Rockwell(t *testing.T)
 				{"Controller.ACD", false},
 				{"Controller.L5X", false},
 				{"Controller.L5K", false},
+				{"Controller.Sem.txt", false},
+				{"Controller.Wrk.txt", false},
 				{"Controller.BAK12.ACD", false},
 				{"Controller.BAK1234.ACD", false},
 				{"Controller.BAKabc.ACD", false},

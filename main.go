@@ -72,7 +72,7 @@ func main() {
 	// The repository event bus lets state-holding services react to git
 	// operations without those operations depending on the services.
 	repoEventBus := services.NewRepoEventBus()
-	previewGenerationService := services.NewPreviewGenerationService()
+	previewGenerationService := services.NewPreviewGenerationService(fileWatcherService)
 	gitService := services.NewGitService()
 	gitService.SetRepoEventBus(repoEventBus)
 	fileWatcherService.SetRepoEventBus(repoEventBus)
