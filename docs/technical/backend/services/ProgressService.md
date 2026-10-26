@@ -1,6 +1,6 @@
 # ProgressService
 
-`services/progress_service.go` runs push, pull, and sync with progress updates. `ProgressService` reads Git's stderr line by line, parses progress, and sends `git-progress` events to the frontend.
+`services/progress_service.go` runs push, pull, and sync with progress updates. `ProgressService` streams Git's stdout and stderr in `git-progress` events and parses the latest stderr progress separately from the raw output.
 
 ## Constructor
 
@@ -19,6 +19,8 @@ The constructor accepts an optional `IntegrationSessionService` for Sync recover
 | `PullWithProgress(repoPath, operationID)` | Pull with a merge and progress events |
 | `SyncWithProgress(repoPath, operationID, prune, tags)` | Pull and push with captured routes and structured `synced`, `needs-decisions`, or `failed` outcomes |
 
+`SyncResult.Output` (`output` in JSON) contains the complete raw stdout/stderr transcript for the Sync commands that ran. The frontend replaces its live accumulation with this final snapshot when the call returns, so output events still in transit cannot truncate the retained logs.
+
 ## Progress event
 
 ```go
@@ -30,6 +32,7 @@ type ProgressUpdate struct {
 	IsComplete  bool   `json:"isComplete"` // True when operation finished
 	Success     bool   `json:"success"`    // True if completed successfully
 	Error       string `json:"error"`      // Error message if failed
+	Output      string `json:"output,omitempty"` // Raw stdout and stderr for the log view
 }
 ```
 
@@ -44,23 +47,17 @@ Compressing objects: 100% (35/35), done.
 Writing objects: 100% (42/42), 12.34 MiB | 5.67 MiB/s, done.
 ```
 
-ProgressService uses regular expressions to extract the phase, percentage, and status message from these lines.
+ProgressService uses regular expressions to extract the phase, percentage, and status message from the latest stderr line, including progress rewritten with carriage returns. Raw stdout and stderr are batched every 100 ms, with a final flush before the command returns. Throttling progress events does not discard command output.
 
 ## Frontend integration
 
-The frontend subscribes to progress events and displays a `ProgressModal`:
+`RepoContext` subscribes through `onEvent("git-progress", ...)` before invoking `SyncWithProgress`. It matches the active operation ID and captures output from the start, including while logs are hidden. The log transcript normalizes carriage returns so progress updates do not become one oversized wrapped message.
 
-```tsx
-// In RepoContext
-useEffect(() => {
-  const unsubscribe = Events.On("git-progress", (event) => {
-    setProgress(event.data);
-  });
-  return unsubscribe;
-}, []);
-```
+The Sync modal initially shows a spinner, a short status line that rotates every four seconds, and **View logs**. The toggle reveals a bounded, scrollable, read-only monospace log view and changes to **Hide logs**. Raw command output is kept out of the compact status and error summary.
 
-`ProgressModal` displays updates for the active operation ID. An update with `Percent` set to `-1` indicates indeterminate progress. `IsComplete` marks completion, and `Success` distinguishes completion from failure.
+The `SyncWithProgress` return value determines completion; event delivery and modal dismissal do not control repository completion. Busy state and repository refresh settle when Sync finishes, even if the modal remains open. A successful Sync auto-closes when logs are hidden; visible success logs remain available until **Close**. Failures remain open with a concise summary and optional logs. The existing `needs-decisions` result closes the progress modal and hands off to conflict review.
+
+The event's existing progress fields remain available to other consumers: `Percent` is `-1` for indeterminate progress, `IsComplete` marks completion, and `Success` distinguishes completion from failure. Preview generation continues to use its separate `preview-progress` flow.
 
 ---
 

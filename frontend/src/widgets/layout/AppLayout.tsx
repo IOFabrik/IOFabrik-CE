@@ -22,7 +22,7 @@ const ExplorerMergeModal = lazy(() => import('../../features/merge/components/Ex
  * AppLayoutInner - Inner component that has access to RepoContext and LayoutContext.
  */
 function AppLayoutInner(): JSX.Element {
-  const { progressModal, handleProgressComplete } = useRepo();
+  const { progressModal, dismissSyncProgress } = useRepo();
   const { explorerMergeModalOpen, setExplorerMergeModalOpen } = useLayout();
 
   return (
@@ -33,10 +33,12 @@ function AppLayoutInner(): JSX.Element {
       
       {/* Progress Modal for git operations */}
       <ProgressModal
+        key={progressModal.operationId}
         open={progressModal.isOpen}
         operationId={progressModal.operationId || ''}
-        title={progressModal.title}
-        onComplete={handleProgressComplete}
+        logs={progressModal.logs}
+        result={progressModal.result}
+        onClose={dismissSyncProgress}
       />
 
       <NonGitFolderPromptModal />

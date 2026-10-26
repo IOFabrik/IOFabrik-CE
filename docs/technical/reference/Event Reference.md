@@ -12,7 +12,7 @@ name union; payload declarations live with their backend services.
 | `folder-selected` | Repository path string | `main.go` | Open a folder selected through the native menu |
 | `folder-closed` | Empty string | `main.go` | Close the current repository through the native menu |
 | `files-changed` | `FileChangeEvent` | FileWatcherService | Report one filesystem change after coalescing |
-| `git-progress` | `ProgressUpdate` | ProgressService | Report a Git operation's progress |
+| `git-progress` | `ProgressUpdate` | ProgressService | Report Git progress and raw output for optional logs |
 | `preview-progress` | `ProgressUpdate` | PreviewGenerationService | Report preview-generation stages without percentages |
 | `local-bin:progress` | `LocalBinProgress` | LocalBinService | Report supporting-tool preparation |
 | `file:reveal-in-finder` | Empty string | `main.go` | Handle the native reveal-folder menu action |
@@ -56,12 +56,24 @@ type ProgressUpdate struct {
     IsComplete  bool   `json:"isComplete"`
     Success     bool   `json:"success"`
     Error       string `json:"error"`
+    Output      string `json:"output,omitempty"`
 }
 ```
 
 `Percent` is 0 to 100, or `-1` for indeterminate progress. Match `operationId`
 to the operation shown by the UI. Preview generation reports stages through
 `preview-progress`; the invoking service call returns its final result.
+
+For `git-progress`, optional `output` carries raw stdout and stderr in batches
+every 100 ms, with a final flush before the command returns. Capture these
+batches from the operation's start, even when logs are hidden, and normalize
+carriage-return progress updates for display. The existing progress fields are
+unchanged. Sync uses its service return value for completion independently of
+whether its terminal modal stays open for log inspection.
+
+`SyncResult.Output` (`output` in JSON) returns the complete raw Sync transcript.
+On return, the frontend replaces its live event accumulation with this snapshot
+so final output is retained even if its event has not arrived yet.
 
 ## LocalBinProgress
 

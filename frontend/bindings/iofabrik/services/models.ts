@@ -4987,6 +4987,7 @@ export class SyncResult {
     "outcome": string;
     "message": string;
     "error"?: string;
+    "output": string;
 
     /** Creates a new SyncResult instance. */
     constructor($$source: Partial<SyncResult> = {}) {
@@ -4998,6 +4999,9 @@ export class SyncResult {
         }
         if (!("message" in $$source)) {
             this["message"] = "";
+        }
+        if (!("output" in $$source)) {
+            this["output"] = "";
         }
 
         Object.assign(this, $$source);

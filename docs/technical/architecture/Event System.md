@@ -9,7 +9,7 @@ IOFabrik uses Wails events to send asynchronous updates from Go services to the 
 | `folder-selected` | Backend → Frontend | Path string | `main.go`, File menu | User opened a repo via File menu |
 | `folder-closed` | Backend → Frontend | `string` | `main.go`, File menu | User closed current repo |
 | `files-changed` | Backend → Frontend | `FileChangeEvent` | [FileWatcherService](../backend/services/FileWatcherService.md) | Filesystem changes detected |
-| `git-progress` | Backend → Frontend | `ProgressUpdate` | [ProgressService](../backend/services/ProgressService.md) | Git operation progress update |
+| `git-progress` | Backend → Frontend | `ProgressUpdate` | [ProgressService](../backend/services/ProgressService.md) | Git progress and raw output for optional logs |
 | `local-bin:progress` | Backend → Frontend | `LocalBinProgress` | [LocalBinService](../backend/services/Other%20Services.md#localbinservice) | Portable tool preparation status |
 | `file:reveal-in-finder` | Backend → Frontend | Not applicable | `main.go`, File menu | File menu action |
 | `file:open-in-terminal` | Backend → Frontend | Not applicable | `main.go`, File menu | File menu action |
@@ -75,14 +75,18 @@ User edits file in external editor
 
 ```text
 User clicks "Sync"
+  → RepoContext subscribes to "git-progress" for the operation ID
   → Frontend calls ProgressService.SyncWithProgress()
   → ProgressService spawns git with --progress flag
-  → Reads stderr line by line
-  → Parses progress format (regex)
-  → Emits "git-progress" event per update
-  → Frontend updates ProgressModal
-  → On completion: emits final "git-progress" with isComplete=true
-  → ProgressModal auto-dismisses
+  → Batches raw stdout and stderr every 100 ms
+  → Parses the latest stderr progress, including carriage-return updates
+  → Emits "git-progress" with optional output for the log transcript
+  → Frontend captures logs while the compact modal shows friendly status
+  → Final output is flushed; the service returns the Sync outcome
+  → Frontend replaces live logs with the complete SyncResult.output transcript
+  → RepoContext settles busy state and refreshes repository state
+  → Success auto-closes with logs hidden; visible logs or failure stay open
+  → A needs-decisions outcome hands off to the existing conflict review
 ```
 
 ### Portable tool preparation on Windows

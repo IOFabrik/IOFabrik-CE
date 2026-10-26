@@ -25,7 +25,7 @@ and class composition.
 |-----------|------|----------|
 | `Badge` | `badge.tsx` | Custom cva variants |
 | `Progress` | `progress.tsx` | App-owned progress indicator |
-| `ProgressModal` | `progress-modal.tsx` | App-owned dialog + Progress |
+| `ProgressModal` | `progress-modal.tsx` | App-owned Sync dialog, spinner, and optional logs |
 | `Spinner` | `Spinner.tsx` | Custom SVG animation |
 | `Toaster` | `sonner.tsx` | sonner library |
 | `Tooltip` | `tooltip.tsx` | Radix Tooltip |

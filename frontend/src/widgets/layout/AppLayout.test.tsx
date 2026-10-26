@@ -2,7 +2,7 @@ import { render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('../../context', () => ({
-  useRepo: () => ({ progressModal: { isOpen: false }, handleProgressComplete: vi.fn() }),
+  useRepo: () => ({ progressModal: { isOpen: false, logs: '' }, dismissSyncProgress: vi.fn() }),
   useLayout: () => ({ explorerMergeModalOpen: false, setExplorerMergeModalOpen: vi.fn() }),
 }));
 vi.mock('../../shared/ui', () => ({ Toaster: () => null, ProgressModal: () => null }));

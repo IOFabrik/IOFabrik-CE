@@ -480,7 +480,8 @@ export interface BisectState {
 export interface ProgressModalState {
   isOpen: boolean;
   operationId: string | null;
-  title: string;
+  logs: string;
+  result?: { success: boolean };
 }
 
 // ============================================================================
@@ -613,7 +614,7 @@ export interface RepoContextValue {
 
   // Progress modal state
   progressModal: ProgressModalState;
-  handleProgressComplete: (success: boolean, error?: string) => void;
+  dismissSyncProgress: () => void;
   ldsdkEnabled: boolean;
   generatePreview: (filePath: string) => Promise<boolean>;
   previewNotification: PreviewNotificationState | null;

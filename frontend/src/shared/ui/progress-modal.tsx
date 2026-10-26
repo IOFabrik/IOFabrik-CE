@@ -1,186 +1,125 @@
-/**
- * ProgressModal - Modal overlay for git/lfs operations with progress bar.
- * Blocks all user interaction while operation is in progress.
- * Shows indeterminate spinner initially, then progress bar when percentage is available.
- */
-import { memo, useEffect, useState, useRef } from "react";
-import { Loader2, CheckCircle, XCircle } from "lucide-react";
-import { onEvent, type AppEvent } from "../runtime/events";
-import { cn } from "../utils/misc";
-import { Progress } from "./progress";
-import { BlockingDialog, DialogContent } from "./dialog";
+import { memo, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { CheckCircle, XCircle } from "lucide-react";
+import { ICON_SIZES } from "../constants";
+import { Button } from "./button";
+import { BlockingDialog, DialogContent, DialogTitle } from "./dialog";
+import Spinner from "./Spinner";
 
-// Debounce interval for progress updates (ms)
-const DEBOUNCE_MS = 50;
-
-interface ProgressEventData {
-  operationId: string;
-  phase?: string;
-  percent?: number;
-  message?: string;
-  isComplete?: boolean;
-  success?: boolean;
-  error?: string;
-}
+const SYNC_MESSAGES = [
+  "Getting your project in sync…",
+  "Bringing the latest work together…",
+  "A little teamwork behind the scenes…",
+  "Still syncing. View logs for the details.",
+];
 
 interface ProgressModalProps {
   open: boolean;
   operationId: string;
-  title?: string;
-  onComplete?: (success: boolean, error?: string) => void;
-  eventName?: AppEvent;
+  logs: string;
+  result?: { success: boolean };
+  onClose: () => void;
 }
 
-/**
- * ProgressModal - Displays a blocking modal during git operations.
- */
-function ProgressModal({ open, operationId, title = "Processing...", onComplete, eventName = "git-progress" }: ProgressModalProps) {
-  const [phase, setPhase] = useState("starting");
-  const [percent, setPercent] = useState(-1); // -1 = indeterminate
-  const [message, setMessage] = useState("Initializing...");
-  const [isComplete, setIsComplete] = useState(false);
-  const [success, setSuccess] = useState(false);
-  const [error, setError] = useState("");
+/** A blocking sync summary with optional live diagnostics. Key by operationId. */
+function ProgressModal({ open, operationId, logs, result, onClose }: ProgressModalProps) {
+  const [messageIndex, setMessageIndex] = useState(0);
+  const [logsVisible, setLogsVisible] = useState(false);
+  const retainSuccess = useRef(false);
+  const followLogs = useRef(true);
+  const logsRef = useRef<HTMLPreElement>(null);
+  const titleId = useId();
+  const logsId = `${titleId}-logs`;
+  const running = result === undefined;
 
-  // Debounce ref
-  const lastUpdateRef = useRef(0);
-  const pendingUpdateRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  // Reset state when modal opens with new operation
   useEffect(() => {
-    if (open && operationId) {
-      setPhase("starting");
-      setPercent(-1);
-      setMessage("Initializing...");
-      setIsComplete(false);
-      setSuccess(false);
-      setError("");
-    }
+    setMessageIndex(0);
+    setLogsVisible(false);
+    retainSuccess.current = false;
+    followLogs.current = true;
   }, [open, operationId]);
 
-  // Listen for progress events
   useEffect(() => {
-    if (!open || !operationId) return;
+    if (!open || !running) return;
 
-    const handleProgress = (event: { data: ProgressEventData }) => {
-      const data = event.data;
+    const timer = setInterval(() => {
+      setMessageIndex((index) => (index + 1) % SYNC_MESSAGES.length);
+    }, 4000);
+    return () => clearInterval(timer);
+  }, [open, operationId, running]);
 
-      // Only handle events for our operation
-      if (data.operationId !== operationId) return;
-
-      // Debounce non-completion updates
-      if (!data.isComplete) {
-        const now = Date.now();
-        if (now - lastUpdateRef.current < DEBOUNCE_MS) {
-          // Schedule a delayed update
-          if (pendingUpdateRef.current) {
-            clearTimeout(pendingUpdateRef.current);
-          }
-          pendingUpdateRef.current = setTimeout(() => {
-            if (data.phase) setPhase(data.phase);
-            if (data.percent !== undefined) setPercent(data.percent);
-            if (data.message) setMessage(data.message);
-            lastUpdateRef.current = Date.now();
-          }, DEBOUNCE_MS);
-          return;
-        }
-        lastUpdateRef.current = now;
-      }
-
-      // Apply update
-      if (data.phase) setPhase(data.phase);
-      if (data.percent !== undefined) setPercent(data.percent);
-      if (data.message) setMessage(data.message);
-
-      // Handle completion
-      if (data.isComplete) {
-        setIsComplete(true);
-        setSuccess(data.success ?? false);
-        if (data.error) setError(data.error);
-
-        // Clear any pending debounced update
-        if (pendingUpdateRef.current) {
-          clearTimeout(pendingUpdateRef.current);
-        }
-      }
-    };
-
-    const unsubscribe = onEvent(eventName, handleProgress);
-
-    return () => {
-      unsubscribe();
-      if (pendingUpdateRef.current) {
-        clearTimeout(pendingUpdateRef.current);
-      }
-    };
-  }, [open, operationId, eventName]);
-
-  // Call onComplete after showing result briefly
   useEffect(() => {
-    if (isComplete && onComplete) {
-      const timer = setTimeout(() => {
-        onComplete(success, error || undefined);
-      }, success ? 800 : 1500); // Show success briefly, error a bit longer
+    if (!open || !result?.success) return;
 
-      return () => clearTimeout(timer);
+    // Once a completed log is being read, hiding it must not dismiss the result.
+    if (logsVisible) retainSuccess.current = true;
+    if (retainSuccess.current) return;
+
+    const timer = setTimeout(onClose, 800);
+    return () => clearTimeout(timer);
+  }, [open, operationId, result?.success, logsVisible, onClose]);
+
+  useLayoutEffect(() => {
+    if (open && logsVisible && followLogs.current && logsRef.current) {
+      logsRef.current.scrollTop = logsRef.current.scrollHeight;
     }
-  }, [isComplete, success, error, onComplete]);
+  }, [open, logs, logsVisible]);
 
-  const isIndeterminate = percent < 0;
-  const displayPercent = isIndeterminate ? 0 : Math.min(100, Math.max(0, percent));
+  const toggleLogs = useCallback(() => setLogsVisible((visible) => !visible), []);
+  const trackLogScroll = useCallback(() => {
+    const panel = logsRef.current;
+    if (panel) {
+      followLogs.current = panel.scrollHeight - panel.scrollTop - panel.clientHeight <= 24;
+    }
+  }, []);
+
+  const title = running ? "Syncing…" : result.success ? "Sync complete" : "Sync couldn’t finish";
 
   return (
     <BlockingDialog open={open}>
-      <DialogContent size="md" overlayTone="emphasized" className="p-6 shadow-2xl">
-        <div className="mb-4 flex items-center gap-3">
-          {isComplete ? (
-            success ? (
-              <CheckCircle className="w-6 h-6 text-green-600 dark:text-green-400 shrink-0" />
-            ) : (
-              <XCircle className="w-6 h-6 text-red-600 dark:text-red-400 shrink-0" />
-            )
+      <DialogContent
+        size="md"
+        overlayTone="emphasized"
+        aria-labelledby={titleId}
+        className="flex max-h-[calc(100dvh-2rem)] min-h-0 min-w-0 flex-col gap-4 overflow-y-auto p-6 shadow-2xl"
+      >
+        <div className="flex shrink-0 items-center gap-3">
+          {running ? (
+            <Spinner size={ICON_SIZES.md} className="shrink-0" />
+          ) : result.success ? (
+            <CheckCircle size={ICON_SIZES.md} className="shrink-0 text-green-600 dark:text-green-400" aria-hidden="true" />
           ) : (
-            <Loader2 className="w-6 h-6 text-blue-600 dark:text-blue-400 animate-spin shrink-0" />
+            <XCircle size={ICON_SIZES.md} className="shrink-0 text-red-600 dark:text-red-400" aria-hidden="true" />
           )}
-          <h2 className="text-lg font-medium text-theme-primary">{title}</h2>
+          <DialogTitle id={titleId}>{title}</DialogTitle>
         </div>
 
-        <div className="mb-4">
-          {isIndeterminate && !isComplete ? (
-            <div className="relative h-2 w-full overflow-hidden rounded-full bg-theme-muted">
-              <div className="absolute inset-0 bg-gradient-to-r from-transparent via-blue-500 to-transparent animate-indeterminate" />
-            </div>
-          ) : (
-            <Progress
-              value={isComplete && success ? 100 : displayPercent}
-              variant={isComplete ? (success ? "success" : "error") : "default"}
-            />
-          )}
-        </div>
+        <p className="shrink-0 text-sm text-theme-secondary">
+          {running
+            ? SYNC_MESSAGES[messageIndex]
+            : result.success
+              ? "Your project is in sync."
+              : "View logs for details."}
+        </p>
 
-        <div className="text-sm text-theme-secondary capitalize mb-2">
-          {phase.replace(/-/g, " ")}
-        </div>
-
-        <div
-          className={cn(
-            "text-sm break-words",
-            isComplete && !success ? "text-red-600 dark:text-red-400" : "text-theme-secondary"
-          )}
+        <pre
+          ref={logsRef}
+          id={logsId}
+          role="region"
+          aria-label="Sync logs"
+          hidden={!logsVisible}
+          tabIndex={0}
+          onScroll={trackLogScroll}
+          className="max-h-[min(50dvh,20rem)] min-h-0 min-w-0 overflow-auto whitespace-pre-wrap break-words rounded-md bg-theme-muted p-3 font-mono text-xs text-theme-primary [overflow-wrap:anywhere]"
         >
-          {isComplete && error ? error : message}
-        </div>
+          {logs || "Waiting for progress…"}
+        </pre>
 
-        {isComplete && (
-          <div
-            className={cn(
-              "mt-4 text-sm font-medium text-center",
-              success ? "text-green-600 dark:text-green-400" : "text-red-600 dark:text-red-400"
-            )}
-          >
-            {success ? "Complete!" : "Operation failed"}
-          </div>
-        )}
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
+          <Button variant="ghost" onClick={toggleLogs} aria-expanded={logsVisible} aria-controls={logsId}>
+            {logsVisible ? "Hide logs" : "View logs"}
+          </Button>
+          {!running && <Button onClick={onClose}>Close</Button>}
+        </div>
       </DialogContent>
     </BlockingDialog>
   );
