@@ -129,6 +129,7 @@ import { ListSessions, GetSessionConflicts } from '../../../../bindings/iofabrik
 import { ListDirectoryWithOptions } from '../../../../bindings/iofabrik/services/filesystemservice';
 import { isVisibleSession, SESSION_NEEDS_DECISIONS } from '../../../features/integration/session-state';
 import { onEvent } from '../../../shared/runtime/events';
+import { createSyncOutput, formatSyncOutput } from '../lib/sync-output';
 import { addRecentFolder } from '../../../shared/utils/recentFolders';
 import { clearViewerCache } from '../../../viewers/registry/viewer-cache';
 import { clearAllTabStates } from '../../../viewers/components/file/l5x';
@@ -215,6 +216,7 @@ function normalizeMergeReviewDiffResult(
 const STATUS_POLL_INTERVAL = 30000;
 const STARTUP_AUTO_PULL_DELAY_MS = 10000;
 const LIVE_CONFLICT_RETRY_DELAY_MS = 150;
+const CLOSED_SYNC_PROGRESS: ProgressModalState = { isOpen: false, operationId: null, logs: '' };
 
 // Global UI events consumed by LayoutContext for explorer tab cleanup
 const CLOSE_ALL_PREVIEW_TABS_EVENT = 'iofabrik:explorer-close-all-previews';
@@ -352,11 +354,7 @@ export function RepoProvider({ children }: RepoProviderProps) {
   const [isCreatingChangeRequest, setIsCreatingChangeRequest] = useState(false);
   
   // ===== Progress Modal State =====
-  const [progressModal, setProgressModal] = useState<ProgressModalState>({
-    isOpen: false,
-    operationId: null,
-    title: '',
-  });
+  const [progressModal, setProgressModal] = useState<ProgressModalState>(CLOSED_SYNC_PROGRESS);
   
   // ===== Refs =====
   const operationIdCounter = useRef(0);
@@ -774,6 +772,7 @@ export function RepoProvider({ children }: RepoProviderProps) {
   const clearRepository = useCallback((): void => {
     const hadProject = activeRepoPath.current !== null;
     activeRepoPath.current = null;
+    setProgressModal(CLOSED_SYNC_PROGRESS);
     clearProjectDefaultBranch();
     setRepoPath(null);
     setRepoInfo(null);
@@ -792,7 +791,6 @@ export function RepoProvider({ children }: RepoProviderProps) {
     clearChangeRequestState();
     setInitialProjectData(null);
     setProjectWatcherReady(false);
-    setProgressModal({ isOpen: false, operationId: null, title: '' });
     setIsSyncing(false);
     setSharedUpdateStatus('pending');
     gitIdentityPromptResolverRef.current?.(false);
@@ -1145,9 +1143,9 @@ const generateOperationId = useCallback((): string => {
     return `op-${Date.now()}-${operationIdCounter.current}`;
   }, []);
 
-  // Close progress modal
-  const closeProgressModal = useCallback(() => {
-    setProgressModal({ isOpen: false, operationId: null, title: '' });
+  // Dismiss only the presentation of a completed Sync, never the operation.
+  const dismissSyncProgress = useCallback(() => {
+    setProgressModal((current) => current.result ? CLOSED_SYNC_PROGRESS : current);
   }, []);
 
   const runStartupAutoPull = useCallback(async (): Promise<void> => {
@@ -1182,19 +1180,6 @@ const generateOperationId = useCallback((): string => {
     }
   }, [repoPath, repoInfo?.isRepo, hasRemote, projectOpening.status, withOperationLock, refreshAll]);
 
-  // Handle progress modal completion
-  const handleProgressComplete = useCallback((success: boolean, error?: string) => {
-    closeProgressModal();
-    setIsSyncing(false);
-    
-    if (success) {
-      showMessage('success', 'Synced successfully');
-      refreshAll();
-    } else if (error) {
-      showMessage('error', error);
-    }
-  }, [closeProgressModal, showMessage, refreshAll]);
-
   // Sync repository with progress
   const syncRepo = useCallback(async (): Promise<boolean> => {
     if (projectOpening.status !== 'ready' || projectOpenRequest.current.pending) return false;
@@ -1223,54 +1208,64 @@ const generateOperationId = useCallback((): string => {
     const result = await withOperationLock('Syncing', async () => {
       const session = repoRefreshSession.current;
       const operationId = generateOperationId();
-
       setSharedUpdateStatus('checking');
+      let logs = '';
+      const appendOutput = createSyncOutput();
       setIsSyncing(true);
-      setProgressModal({
-        isOpen: true,
-        operationId,
-        title: 'Syncing with remote',
-      });
-      
+      setProgressModal({ isOpen: true, operationId, logs: '' });
+      let unsubscribe = () => {};
+      let syncResult: { success: boolean; outcome?: string; error?: string; output?: string };
       try {
+        // Subscribe before invoking the backend, including for very fast commands.
+        unsubscribe = onEvent('git-progress', (event: { data: { operationId: string; output?: string } }) => {
+          if (event.data.operationId !== operationId || !event.data.output || session !== repoRefreshSession.current) return;
+          logs = appendOutput(event.data.output);
+          setProgressModal((current) => current.operationId === operationId && !current.result
+            ? { ...current, logs }
+            : current);
+        });
         // Apply fetch settings from repo configuration (prune stale branches, fetch tags)
         const prune = repoSettings?.fetchPrune ?? true;
         const tags = repoSettings?.fetchTags ?? true;
-        const syncResult = await SyncWithProgress(repoPath, operationId, prune, tags);
-        if (session !== repoRefreshSession.current) return false;
-
-        if (syncResult.outcome === 'needs-decisions') {
-          setSharedUpdateStatus('ready');
-          closeProgressModal();
-          setIsSyncing(false);
-          await refreshAll();
-          return false;
-        }
-        
-        if (!syncResult.success) {
-          setSharedUpdateStatus('error');
-          return false;
-        }
-
-        // Refresh immediately on successful backend completion so sidebar status
-        // does not remain in a stale "Push Changes" state if completion events
-        // are delayed on some platforms.
-        await refreshAll();
-        if (session === repoRefreshSession.current) setSharedUpdateStatus('ready');
-        
-        return true;
+        syncResult = await SyncWithProgress(repoPath, operationId, prune, tags);
       } catch (err) {
-        if (session !== repoRefreshSession.current) return false;
-        setSharedUpdateStatus('error');
-        const error = err as Error;
-        closeProgressModal();
+        syncResult = { success: false, error: err instanceof Error ? err.message : String(err) };
+      } finally {
+        unsubscribe();
         setIsSyncing(false);
-        showMessage('error', `Sync failed: ${error.message || err}`);
+      }
+
+      if (session !== repoRefreshSession.current) {
+        setProgressModal((current) => current.operationId === operationId ? CLOSED_SYNC_PROGRESS : current);
         return false;
       }
+
+      if (syncResult.outcome === 'needs-decisions') {
+        setSharedUpdateStatus('ready');
+        setProgressModal(CLOSED_SYNC_PROGRESS);
+        await refreshAll();
+        return false;
+      }
+
+      // The final snapshot covers events still in transit when the call returns.
+      if (syncResult.output !== undefined) logs = formatSyncOutput(syncResult.output);
+      const error = formatSyncOutput(syncResult.error ?? '');
+      if (!syncResult.success && error && !logs.includes(error)) {
+        logs += `${logs ? '\n' : ''}${error}`;
+      }
+      setProgressModal((current) => current.operationId === operationId
+        ? { ...current, logs, result: { success: syncResult.success } }
+        : current);
+      if (!syncResult.success) setSharedUpdateStatus('error');
+      showMessage(syncResult.success ? 'success' : 'error', syncResult.success
+        ? 'Synced successfully'
+        : 'Sync could not finish. View logs for details.');
+      await refreshAll();
+      if (syncResult.success && session === repoRefreshSession.current) setSharedUpdateStatus('ready');
+      return syncResult.success;
     });
     return result ?? false;
-  }, [repoPath, repoInfo, repoSettings, projectOpening.status, showMessage, generateOperationId, closeProgressModal, withOperationLock, refreshAll, promptForDefaultBranchSync]);
+  }, [repoPath, repoInfo, repoSettings, projectOpening.status, showMessage, generateOperationId, withOperationLock, refreshAll, promptForDefaultBranchSync]);
 
   // ===== Diff Operations =====
 
@@ -3559,7 +3554,7 @@ const generateOperationId = useCallback((): string => {
     ldsdkEnabled,
     previewNotification,
     dismissPreviewNotification,
-    handleProgressComplete,
+    dismissSyncProgress,
     
     // Feedback
     showMessage,
@@ -3718,7 +3713,7 @@ const generateOperationId = useCallback((): string => {
     operationInProgress, operationLabel,
     hasRemote, refreshRemotes,
     repoSettings, refreshRepoSettings, projectDefaultState,
-    progressModal, handleProgressComplete, generatePreview, ldsdkEnabled, previewNotification, dismissPreviewNotification,
+    progressModal, dismissSyncProgress, generatePreview, ldsdkEnabled, previewNotification, dismissPreviewNotification,
     showMessage,
     nonGitFolderPromptPath, dismissNonGitFolderPrompt,
     gitIdentityPrompt, configureGitIdentity, submitGitIdentityPrompt, cancelGitIdentityPrompt,

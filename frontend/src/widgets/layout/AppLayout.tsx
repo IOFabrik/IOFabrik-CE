@@ -22,7 +22,7 @@ const ExplorerMergeModal = lazy(() => import('../../features/merge/components/Ex
 
 /** Keep the shell mounted while project content loads or needs recovery. */
 function AppLayout(): JSX.Element {
-  const { progressModal, handleProgressComplete, projectOpening, openRepo, closeRepo } = useRepo();
+  const { progressModal, dismissSyncProgress, projectOpening, openRepo, closeRepo } = useRepo();
   const { explorerMergeModalOpen, setExplorerMergeModalOpen, activeView, setActiveView, setSidebarCollapsed, layoutReady } = useLayout();
   const projectUnavailable = Boolean(projectOpening && !['ready', 'idle'].includes(projectOpening.status));
   useEffect(() => {
@@ -47,10 +47,12 @@ function AppLayout(): JSX.Element {
       
       {/* Progress Modal for git operations */}
       <ProgressModal
+        key={progressModal.operationId}
         open={progressModal.isOpen}
         operationId={progressModal.operationId || ''}
-        title={progressModal.title}
-        onComplete={handleProgressComplete}
+        logs={progressModal.logs}
+        result={progressModal.result}
+        onClose={dismissSyncProgress}
       />
 
       <NonGitFolderPromptModal />

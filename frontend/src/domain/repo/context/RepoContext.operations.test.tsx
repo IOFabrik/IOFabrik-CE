@@ -39,6 +39,7 @@ const {
   RequiresSyncConfirmation,
   GetProjectDefaultBranch,
   RefreshProjectDefaultBranch,
+  On,
 } = vi.hoisted(() => ({
   authState: { isLoading: false },
   DetectRepo: vi.fn(),
@@ -77,6 +78,7 @@ const {
   RequiresSyncConfirmation: vi.fn(),
   GetProjectDefaultBranch: vi.fn(),
   RefreshProjectDefaultBranch: vi.fn(),
+  On: vi.fn(),
 }));
 
 vi.mock('../../auth/context/AuthContext', () => ({
@@ -231,7 +233,7 @@ vi.mock('@wailsio/runtime', async (importOriginal) => {
   return {
     ...actual,
     Events: {
-      On: vi.fn(() => () => {}),
+      On,
     },
   };
 });
@@ -268,6 +270,7 @@ describe('RepoContext project operations', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     authState.isLoading = false;
+    On.mockImplementation(() => vi.fn());
 
     LocalStatus.mockImplementation((path: string) => Status.getMockImplementation()?.(path));
     DetectRepo.mockResolvedValue({ path: '/tmp/repo', isRepo: true, branch: 'main', hasError: false });
@@ -753,7 +756,7 @@ describe('RepoContext project operations', () => {
     expect(WatchDirectory).not.toHaveBeenCalled();
   });
 
-  it('closes progress and refreshes the project after a successful Sync', async () => {
+  it('settles Sync and refreshes independently of retained logs and dismissal', async () => {
     let api: ReturnType<typeof useRepo> | null = null;
     renderHarness((value) => {
       api = value;
@@ -769,14 +772,83 @@ describe('RepoContext project operations', () => {
       await api!.syncRepo();
     });
 
-    await act(async () => {
-      api!.handleProgressComplete(true);
-    });
-
-    expect(api!.progressModal.isOpen).toBe(false);
+    expect(api!.progressModal.isOpen).toBe(true);
+    expect(api!.progressModal.result).toEqual({ success: true });
+    expect(api!.sharedUpdateStatus).toBe('ready');
     expect(api!.isSyncing).toBe(false);
+    expect(api!.operationInProgress).toBe(false);
     expect(toast.success).toHaveBeenCalledWith('Synced successfully', expect.any(Object));
     expect(Status).toHaveBeenCalledWith('/tmp/repo-sync');
+    const refreshCount = Status.mock.calls.length;
+    await act(async () => api!.dismissSyncProgress());
+    expect(api!.progressModal.isOpen).toBe(false);
+    expect(Status).toHaveBeenCalledTimes(refreshCount);
+    expect(toast.success).toHaveBeenCalledTimes(1);
+  });
+
+  it('captures logs before calling Sync and uses the final snapshot for undelivered output', async () => {
+    let api: ReturnType<typeof useRepo> | null = null;
+    renderHarness((value) => { api = value; });
+    await act(async () => api!.openRepo('/tmp/repo-sync'));
+    let finish: (value: object) => void = () => {};
+    let receive: (event: { data: { operationId: string; output: string } }) => void = () => {};
+    let operationId = '';
+    SyncWithProgress.mockImplementationOnce((_path, id) => {
+      operationId = id;
+      receive = On.mock.calls.find(([name]) => name === 'git-progress')![1];
+      receive({ data: { operationId: 'old-sync', output: 'wrong operation' } });
+      receive({ data: { operationId: id, output: 'Beginning\n10%\r20%\r' } });
+      return new Promise((resolve) => { finish = resolve; });
+    });
+    let pending!: Promise<boolean>;
+    await act(async () => { pending = api!.syncRepo(); });
+    expect(api!.progressModal.logs).toBe('Beginning\n20%');
+    expect(api!.sharedUpdateStatus).toBe('checking');
+    expect(api!.isSyncing).toBe(true);
+    await act(async () => api!.dismissSyncProgress());
+    expect(api!.progressModal.isOpen).toBe(true);
+
+    await act(async () => {
+      finish({ success: true, output: 'Beginning\n100%\nlast partial' });
+      await pending;
+    });
+    expect(api!.progressModal.logs).toBe('Beginning\n100%\nlast partial');
+    await act(async () => receive({ data: { operationId, output: 'late completed output' } }));
+    expect(api!.progressModal.logs).toBe('Beginning\n100%\nlast partial');
+    const subscription = On.mock.calls.findIndex(([name]) => name === 'git-progress');
+    expect(On.mock.results[subscription].value).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      await api!.syncRepo();
+      receive({ data: { operationId, output: 'late old output' } });
+    });
+    expect(api!.progressModal.logs).not.toContain('late old output');
+    expect(api!.progressModal.logs).not.toContain('Beginning');
+  });
+
+  it.each(['result', 'exception', 'subscription'])('retains failed Sync diagnostics without raw error toasts (%s)', async (failure) => {
+    let api: ReturnType<typeof useRepo> | null = null;
+    renderHarness((value) => { api = value; });
+    await act(async () => api!.openRepo('/tmp/repo-sync'));
+    const rawError = 'fatal: could not authenticate private remote';
+    if (failure === 'result') {
+      SyncWithProgress.mockResolvedValueOnce({ success: false, outcome: 'failed', error: rawError, output: rawError });
+    } else if (failure === 'exception') {
+      SyncWithProgress.mockRejectedValueOnce(new Error(rawError));
+    } else {
+      On.mockImplementationOnce(() => { throw new Error(rawError); });
+    }
+    const refreshCount = Status.mock.calls.length;
+    await act(async () => { expect(await api!.syncRepo()).toBe(false); });
+    expect(api!.progressModal).toMatchObject({ isOpen: true, result: { success: false }, logs: rawError });
+    expect(api!.sharedUpdateStatus).toBe('error');
+    expect(api!.isSyncing).toBe(false);
+    expect(api!.operationInProgress).toBe(false);
+    expect(Status.mock.calls.length).toBeGreaterThan(refreshCount);
+    expect(toast.error).toHaveBeenCalledWith('Sync could not finish. View logs for details.', expect.any(Object));
+    expect(JSON.stringify(vi.mocked(toast.error).mock.calls)).not.toContain(rawError);
+    await act(async () => api!.closeRepo());
+    expect(api!.progressModal).toMatchObject({ isOpen: false, logs: '' });
   });
 
   it('requires confirmation before syncing the actual default branch', async () => {
@@ -881,6 +953,7 @@ describe('RepoContext project operations', () => {
 
     expect(api!.progressModal.isOpen).toBe(false);
     expect(api!.isSyncing).toBe(false);
+    expect(api!.sharedUpdateStatus).toBe('ready');
     expect(toast.success).not.toHaveBeenCalled();
     expect(toast.error).not.toHaveBeenCalled();
   });

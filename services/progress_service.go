@@ -3,15 +3,14 @@
 package services
 
 import (
-	"bufio"
 	"context"
 	"fmt"
-	"io"
 	"regexp"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
@@ -39,6 +38,7 @@ type SyncResult struct {
 	Outcome string `json:"outcome"`
 	Message string `json:"message"`
 	Error   string `json:"error,omitempty"`
+	Output  string `json:"output"`
 }
 
 // NewProgressService creates a new ProgressService instance
@@ -73,12 +73,13 @@ func (p *ProgressService) publishRepoMutation(repoPath string, reason RepoMutati
 // ProgressUpdate represents a progress event sent to the frontend
 type ProgressUpdate struct {
 	OperationID string `json:"operationId"`
-	Phase       string `json:"phase"`      // "starting", "enumerating", "counting", "compressing", "writing", "receiving", "resolving", "done", "error"
-	Percent     int    `json:"percent"`    // 0-100, -1 for indeterminate
-	Message     string `json:"message"`    // Human-readable status
-	IsComplete  bool   `json:"isComplete"` // True when operation finished
-	Success     bool   `json:"success"`    // True if completed successfully
-	Error       string `json:"error"`      // Error message if failed
+	Phase       string `json:"phase"`            // "starting", "enumerating", "counting", "compressing", "writing", "receiving", "resolving", "done", "error"
+	Percent     int    `json:"percent"`          // 0-100, -1 for indeterminate
+	Message     string `json:"message"`          // Human-readable status
+	IsComplete  bool   `json:"isComplete"`       // True when operation finished
+	Success     bool   `json:"success"`          // True if completed successfully
+	Error       string `json:"error"`            // Error message if failed
+	Output      string `json:"output,omitempty"` // Raw command output for the optional log view
 }
 
 // Pre-compiled regex for parsing git progress
@@ -149,7 +150,10 @@ func parseGitProgress(line string) (phase string, percent int, message string) {
 // For branches without an upstream, it skips pull and just pushes with --set-upstream
 // prune: if true, adds --prune to remove stale remote-tracking branches
 // tags: if true, adds --tags to fetch all tags
-func (p *ProgressService) SyncWithProgress(repoPath, operationID string, prune bool, tags bool) SyncResult {
+func (p *ProgressService) SyncWithProgress(repoPath, operationID string, prune bool, tags bool) (result SyncResult) {
+	var output strings.Builder
+	defer func() { result.Output = output.String() }()
+
 	previewRelease, previewErr := previewMutationLease(repoPath)
 	if previewErr != nil {
 		return failedSync(previewErr.Error())
@@ -197,6 +201,7 @@ func (p *ProgressService) SyncWithProgress(repoPath, operationID string, prune b
 
 		pullArgs = append(pullArgs, target.pullRemoteName, "+"+target.pullRef+":"+target.remoteTrackingRef)
 		pullResult := p.runGitWithProgress(runner, repoPath, operationID, pullArgs)
+		output.WriteString(pullResult.output)
 		if sessionID != "" {
 			needsDecisions, reconcileErr := p.syncSessions.ReconcileSyncPull(sessionID, pullResult.Success)
 			if needsDecisions {
@@ -248,6 +253,7 @@ func (p *ProgressService) SyncWithProgress(repoPath, operationID string, prune b
 	}
 
 	pushResult := p.runGitWithProgress(runner, repoPath, operationID, pushArgs)
+	output.WriteString(pushResult.output)
 	if !pushResult.Success {
 		errMsg := pushResult.Error
 		if sessionID != "" {
@@ -407,42 +413,120 @@ func (p *ProgressService) PushWithProgress(repoPath, operationID string) Operati
 	return successOp("Push complete")
 }
 
-// runGitWithProgress executes through the common runner and parses stderr.
-func (p *ProgressService) runGitWithProgress(runner *CommandRunner, repoPath, operationID string, args []string) CommandResult {
+// gitProgressOutput batches stdout and stderr without dropping command output
+// when progress updates are throttled. Both streams may write concurrently.
+type gitProgressOutput struct {
+	mu          sync.Mutex
+	stdout      strings.Builder
+	stderr      strings.Builder
+	pending     strings.Builder
+	transcript  strings.Builder
+	operationID string
+	emit        func(ProgressUpdate)
+}
+
+type gitProgressWriter struct {
+	output  *gitProgressOutput
+	stderr  bool
+	partial []byte
+}
+
+func (w *gitProgressWriter) Write(data []byte) (int, error) {
+	w.output.mu.Lock()
+	defer w.output.mu.Unlock()
+	n := len(data)
+	if w.stderr {
+		w.output.stderr.Write(data)
+	} else {
+		w.output.stdout.Write(data)
+	}
+	if len(w.partial) > 0 {
+		data = append(w.partial, data...)
+	}
+	// A process write can split a rune. Keep its incomplete suffix in this
+	// stream so JSON encoding and interleaved stderr cannot corrupt it.
+	end := len(data)
+	for start := end - 1; start >= 0 && end-start < utf8.UTFMax; start-- {
+		if utf8.RuneStart(data[start]) {
+			if !utf8.FullRune(data[start:]) {
+				end = start
+			}
+			break
+		}
+	}
+	w.output.pending.Write(data[:end])
+	w.partial = append(w.partial[:0], data[end:]...)
+	return n, nil
+}
+
+func (w *gitProgressWriter) finish() {
+	w.output.mu.Lock()
+	defer w.output.mu.Unlock()
+	// Preserve a genuinely incomplete final rune; JSON applies its usual
+	// replacement semantics now that no more bytes can complete it.
+	w.output.pending.Write(w.partial)
+	w.partial = nil
+}
+
+func (o *gitProgressOutput) flush() {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.pending.Len() == 0 {
+		return
+	}
+	// Git rewrites progress with carriage returns, often without a newline.
+	// Preserve the complete output for logs while reporting the latest line.
+	line := strings.TrimRight(o.stderr.String(), "\r\n")
+	line = line[strings.LastIndexAny(line, "\r\n")+1:]
+	phase, percent, message := parseGitProgress(line)
+	chunk := o.pending.String()
+	o.transcript.WriteString(chunk)
+	o.emit(ProgressUpdate{
+		OperationID: o.operationID,
+		Phase:       phase,
+		Percent:     percent,
+		Message:     message,
+		Output:      chunk,
+	})
+	o.pending.Reset()
+}
+
+type gitProgressResult struct {
+	CommandResult
+	output string
+}
+
+// runGitWithProgress executes through the common runner, streaming raw output
+// and the latest parsed stderr progress at most every 100 milliseconds.
+func (p *ProgressService) runGitWithProgress(runner *CommandRunner, repoPath, operationID string, args []string) gitProgressResult {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	var stdoutBuf, stderrBuf strings.Builder
-	reader, writer := io.Pipe()
-	parsed := make(chan struct{})
+	output := &gitProgressOutput{operationID: operationID, emit: p.emitProgress}
+	done, flushed := make(chan struct{}), make(chan struct{})
 	go func() {
-		defer close(parsed)
-		defer reader.Close()
-		input := bufio.NewReader(reader)
-		var lastUpdate time.Time
+		defer close(flushed)
+		ticker := time.NewTicker(100 * time.Millisecond)
+		defer ticker.Stop()
 		for {
-			line, err := input.ReadString('\n')
-			if line != "" {
-				stderrBuf.WriteString(line)
-				now := time.Now()
-				if now.Sub(lastUpdate) >= 100*time.Millisecond {
-					lastUpdate = now
-					phase, percent, message := parseGitProgress(line)
-					if phase != "" || message != "" {
-						p.emitProgress(ProgressUpdate{OperationID: operationID, Phase: phase, Percent: percent, Message: strings.TrimSpace(message)})
-					}
-				}
-			}
-			if err != nil {
+			select {
+			case <-ticker.C:
+				output.flush()
+			case <-done:
+				output.flush()
 				return
 			}
 		}
 	}()
-	result := runner.runWithWriters(ctx, repoPath, &stdoutBuf, writer, GitPath(), args...)
-	writer.Close()
-	<-parsed
-	result.Stdout, result.Stderr = stdoutBuf.String(), stderrBuf.String()
+	stdout := &gitProgressWriter{output: output}
+	stderr := &gitProgressWriter{output: output, stderr: true}
+	result := runner.runWithWriters(ctx, repoPath, stdout, stderr, GitPath(), args...)
+	stdout.finish()
+	stderr.finish()
+	close(done)
+	<-flushed
+	result.Stdout, result.Stderr = output.stdout.String(), output.stderr.String()
 	if !result.Success && result.Stderr != "" {
 		result.Error = getErrorMessage(result)
 	}
-	return result
+	return gitProgressResult{CommandResult: result, output: output.transcript.String()}
 }

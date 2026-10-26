@@ -40,9 +40,9 @@ func TestGitPullKeepsNetworkContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	begin := time.Now()
-	result = p.runner.RunWithContext(ctx, repo, GitPath(), "pull", "--no-rebase")
-	if result.Success || result.Error != context.Canceled.Error() || time.Since(begin) >= time.Second {
-		t.Fatalf("cancelled Update started a fetch: %+v", result)
+	canceled := p.runner.RunWithContext(ctx, repo, GitPath(), "pull", "--no-rebase")
+	if canceled.Success || canceled.Error != context.Canceled.Error() || time.Since(begin) >= time.Second {
+		t.Fatalf("cancelled Update started a fetch: %+v", canceled)
 	}
 }
 
