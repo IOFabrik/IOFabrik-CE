@@ -42,25 +42,24 @@ describe('persistent GitHub status banner', () => {
 
   it.each([null, { loggedIn: true }])('hides the banner for unknown or authenticated status: %s', (status) => {
     repo.ghAuthStatus = status;
-    render(<GitHubStatusBanner />);
+    const { container } = render(<GitHubStatusBanner />);
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    expect(container).toBeEmptyDOMElement();
   });
 
-  it('reserves the same footer space before online checks and after their result', () => {
+  it('renders footer space only while an authentication message is visible', () => {
     repo.ghAuthStatus = null;
-    const { rerender } = render(<GitHubStatusBanner />);
-    const slot = screen.getByTestId('github-status-slot');
-    expect(slot).toHaveClass('h-10', 'shrink-0');
+    const { container, rerender } = render(<GitHubStatusBanner />);
+    expect(container).toBeEmptyDOMElement();
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
 
     repo.ghAuthStatus = { loggedIn: false };
     rerender(<GitHubStatusBanner data-revision="authentication-needed" />);
-    expect(screen.getByTestId('github-status-slot')).toBe(slot);
     expect(screen.getByRole('status')).toHaveTextContent('GitHub authentication required.');
 
     repo.ghAuthStatus = { loggedIn: true };
     rerender(<GitHubStatusBanner data-revision="authenticated" />);
-    expect(screen.getByTestId('github-status-slot')).toBe(slot);
+    expect(container).toBeEmptyDOMElement();
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
   });
 
@@ -80,6 +79,16 @@ describe('persistent GitHub status banner', () => {
     repo.ghAuthStatus = { loggedIn: true };
     render(<GitHubStatusBanner />);
     expect(screen.getByRole('status')).toHaveTextContent("You're offline.");
+  });
+
+  it('leaves no empty footer after an authenticated user reconnects', () => {
+    repo.isOffline = true;
+    repo.ghAuthStatus = { loggedIn: true };
+    const { container, rerender } = render(<GitHubStatusBanner />);
+    expect(screen.getByRole('status')).toHaveTextContent("You're offline.");
+    repo.isOffline = false;
+    rerender(<GitHubStatusBanner data-revision="reconnected" />);
+    expect(container).toBeEmptyDOMElement();
   });
 
   it('opens the existing device flow and keeps the banner after cancellation', async () => {

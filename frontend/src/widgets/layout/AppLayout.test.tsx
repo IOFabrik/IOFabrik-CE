@@ -6,6 +6,8 @@ const mocks = vi.hoisted(() => ({
     progressModal: { isOpen: false }, handleProgressComplete: vi.fn(),
     projectOpening: { status: 'ready', path: '/project' as string | null, error: null as string | null },
     openRepo: vi.fn(), closeRepo: vi.fn(),
+    ghInstalled: true, ghAuthStatus: { loggedIn: true } as { loggedIn: boolean } | null,
+    isOffline: false, startGitHubLogin: vi.fn(),
   },
   layout: {
     explorerMergeModalOpen: false, setExplorerMergeModalOpen: vi.fn(),
@@ -23,7 +25,7 @@ vi.mock('../../shared/ui/RecoveryBanner', () => ({ default: () => null }));
 vi.mock('./TopBar', () => ({ default: () => <header data-testid="unified-top-bar" /> }));
 vi.mock('./ActivityBar', () => ({ default: () => null }));
 vi.mock('./Sidebar', () => ({ default: () => <aside data-testid="sidebar" /> }));
-vi.mock('./GitHubStatusBanner', () => ({ default: () => <footer data-testid="github-status-banner" /> }));
+vi.mock('../../features/auth/components/GitHubDeviceFlowModal', () => ({ default: () => null }));
 vi.mock('./MainArea', () => ({ default: () => <main data-testid="main-area" /> }));
 vi.mock('./NonGitFolderPromptModal', () => ({ default: () => null }));
 vi.mock('./AdditionalPackagesModal', () => ({ default: () => null }));
@@ -39,6 +41,9 @@ beforeEach(() => {
   mocks.repo.projectOpening = { status: 'ready', path: '/project', error: null };
   mocks.layout.activeView = 'explorer';
   mocks.layout.layoutReady = true;
+  mocks.repo.ghInstalled = true;
+  mocks.repo.ghAuthStatus = { loggedIn: true };
+  mocks.repo.isOffline = false;
 });
 
 describe('Windows app shell', () => {
@@ -54,11 +59,27 @@ describe('Windows app shell', () => {
     ).toBeTruthy();
   });
   it('keeps the GitHub status banner at the bottom, outside the scrolling workspace', () => {
+    mocks.repo.ghAuthStatus = { loggedIn: false };
     render(<AppLayout />);
     const workspace = screen.getByTestId('workspace-container');
-    const banner = screen.getByTestId('github-status-banner');
-    expect(banner.parentElement).toBe(workspace.parentElement?.parentElement);
-    expect(banner.parentElement?.lastElementChild).toBe(banner);
+    const banner = screen.getByRole('status');
+    expect(banner).toHaveTextContent('GitHub authentication required.');
+    expect(workspace).not.toContainElement(banner);
+    expect(workspace.parentElement?.parentElement?.lastElementChild).toContainElement(banner);
+  });
+
+  it.each([
+    { name: 'authenticated', installed: true, status: { loggedIn: true }, phase: 'ready' },
+    { name: 'authentication unknown', installed: true, status: null, phase: 'ready' },
+    { name: 'GitHub CLI unavailable', installed: false, status: { loggedIn: false }, phase: 'ready' },
+    { name: 'project loading', installed: true, status: null, phase: 'loading' },
+  ])('leaves no empty footer below the workspace when $name', ({ installed, status, phase }) => {
+    mocks.repo.ghInstalled = installed;
+    mocks.repo.ghAuthStatus = status;
+    mocks.repo.projectOpening.status = phase;
+    render(<AppLayout />);
+    expect(screen.queryByRole('status', { name: '' })).not.toBeInTheDocument();
+    expect(screen.getByTestId('workspace-container').parentElement?.nextElementSibling).toBeNull();
   });
 
   it.each(['restoring', 'loading'])('keeps the shell and replaces project content while %s', status => {
