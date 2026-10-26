@@ -290,9 +290,13 @@ func (s *PreviewGenerationService) publishPreview(before previewContext, output,
 	stageCreated := false
 	journalWritten := false
 	var release func()
+	var resumeWatching func()
 	defer func() {
 		if release != nil {
 			defer release()
+		}
+		if resumeWatching != nil {
+			defer resumeWatching()
 		}
 		if stageCreated && !journalWritten {
 			_ = os.RemoveAll(stage)
@@ -355,6 +359,12 @@ func (s *PreviewGenerationService) publishPreview(before previewContext, output,
 	release, err = acquirePreviewLock(filepath.Join(s.stateDir, "repo-locks", previewPathKey(before.CommonDir)+".lock"), true)
 	if err != nil {
 		return errPreviewDiscarded
+	}
+	if s.fileWatcher != nil {
+		resumeWatching, err = s.fileWatcher.suspendSubtree(before.Destination)
+		if err != nil {
+			return err
+		}
 	}
 	after, err := capturePreviewContext(s.runner, before.Root, before.Destination, before.Source)
 	if err != nil || after != before {
