@@ -359,10 +359,11 @@ export function RepoProvider({ children }: RepoProviderProps) {
   // ===== Refs =====
   const operationIdCounter = useRef(0);
   const repoRefreshSession = useRef<{ path: string | null }>({ path: null });
+  const projectOpenRequest = useRef<{ pending: boolean; path: string | null }>({ pending: false, path: null });
   const activeRepoPath = useRef<string | null>(null);
   const repositoryLifecycle = useRef<Promise<void>>(Promise.resolve());
   const startupRestoreStarted = useRef(false);
-  const startupRestoreSession = useRef(repoRefreshSession.current);
+  const startupRestoreSession = useRef(projectOpenRequest.current);
   const toolchainInitializationStarted = useRef(false);
   const projectDefaultState = useProjectDefaultBranch(repoPath, repoRefreshSession);
   const { clearProjectDefaultBranch, refreshProjectDefaultBranch } = projectDefaultState;
@@ -818,6 +819,7 @@ export function RepoProvider({ children }: RepoProviderProps) {
   const closeRepo = useCallback(async (): Promise<void> => {
     const previousPath = activeRepoPath.current;
     const session = { path: null };
+    projectOpenRequest.current = { pending: false, path: null };
     repoRefreshSession.current = session;
     clearRepository();
     setIsLoading(false);
@@ -834,19 +836,22 @@ export function RepoProvider({ children }: RepoProviderProps) {
   // One owner prepares the first local view. The optional tracking prompt is
   // used only by openFolder; explicit opens also support untracked folders.
   const openRepo = useCallback(async (path: string, reload = false, promptForTracking = false): Promise<boolean> => {
-    if (path === activeRepoPath.current && repoRefreshSession.current.path === path && !reload) return true;
+    if (!projectOpenRequest.current.pending && projectOpenRequest.current.path === path
+        && path === activeRepoPath.current && repoRefreshSession.current.path === path && !reload) return true;
+    const request = { pending: true, path: path as string | null };
+    projectOpenRequest.current = request;
     const session = { path };
-    repoRefreshSession.current = session;
     setProjectOpening({ status: 'loading', path, error: null });
     setIsLoading(true);
     setNonGitFolderPromptPath(null);
 
     try {
       const info = await DetectRepo(path);
-      if (session !== repoRefreshSession.current) return false;
+      if (request !== projectOpenRequest.current) return false;
       if (!info || info.hasError) throw new Error('Project detection failed');
       if (promptForTracking && !info.isRepo) {
-        repoRefreshSession.current = { path: activeRepoPath.current };
+        request.pending = false;
+        request.path = activeRepoPath.current;
         setNonGitFolderPromptPath(path);
         setProjectOpening({ status: activeRepoPath.current ? 'ready' : 'idle', path: activeRepoPath.current, error: null });
         setIsLoading(false);
@@ -854,6 +859,9 @@ export function RepoProvider({ children }: RepoProviderProps) {
       }
 
       const previousPath = activeRepoPath.current;
+      // A tracking prompt can leave the current project open. Retire its
+      // reads and queued watcher setup only once a replacement is accepted.
+      repoRefreshSession.current = session;
       clearRepository();
       queueRepositoryLifecycle(() => stopRepository(previousPath));
 
@@ -866,7 +874,7 @@ export function RepoProvider({ children }: RepoProviderProps) {
         info.isRepo ? GetMergeState(path) : Promise.resolve(null),
         info.isRepo ? ListSessions(path) : Promise.resolve([]),
       ]);
-      if (session !== repoRefreshSession.current) return false;
+      if (request !== projectOpenRequest.current) return false;
       if ((info.isRepo && (!status || status.hasError)) || !directory || directory.error) {
         throw new Error('Local project data is unavailable');
       }
@@ -875,9 +883,10 @@ export function RepoProvider({ children }: RepoProviderProps) {
         recovery?.state === SESSION_NEEDS_DECISIONS ? GetSessionConflicts(recovery.sessionId) : Promise.resolve(null),
         state?.hasConflicts ? GetConflictedFiles(path) : Promise.resolve([]),
       ]);
-      if (session !== repoRefreshSession.current) return false;
+      if (request !== projectOpenRequest.current) return false;
       if (sessionConflicts?.error) throw new Error('Local recovery data is unavailable');
 
+      request.pending = false;
       activeRepoPath.current = path;
       setRepoPath(path);
       setRepoInfo({ ...info, branch: status?.branch || info.branch } as RepoInfo);
@@ -912,7 +921,8 @@ export function RepoProvider({ children }: RepoProviderProps) {
       }
       return true;
     } catch (err) {
-      if (session !== repoRefreshSession.current) return false;
+      if (request !== projectOpenRequest.current) return false;
+      request.pending = false;
       console.error('Failed to read local project:', err);
       setProjectOpening({ status: 'error', path, error: 'This project could not be loaded. Try again or choose another project.' });
       setIsLoading(false);
@@ -1086,10 +1096,11 @@ export function RepoProvider({ children }: RepoProviderProps) {
     if (savePendingRef.current) return false;
     savePendingRef.current = true;
     try {
+      const request = projectOpenRequest.current;
       const session = repoRefreshSession.current;
-      if (session.path !== repoPath) return false;
+      if (request.pending || session.path !== repoPath) return false;
       const hasIdentity = await promptForGitIdentityIfMissing(repoPath, 'save');
-      if (!hasIdentity || session !== repoRefreshSession.current) {
+      if (!hasIdentity || request !== projectOpenRequest.current || session !== repoRefreshSession.current) {
         return false;
       }
 
@@ -1142,7 +1153,7 @@ const generateOperationId = useCallback((): string => {
     if (!repoPath || !repoInfo?.isRepo || !hasRemote) return;
 
     const session = repoRefreshSession.current;
-    if (session.path !== repoPath || projectOpening.status !== 'ready') return;
+    if (session.path !== repoPath || projectOpening.status !== 'ready' || projectOpenRequest.current.pending) return;
     const lockResult = await withOperationLock('Pulling latest changes', async () => {
       if (session !== repoRefreshSession.current || session.path !== activeRepoPath.current) return false;
       setSharedUpdateStatus('checking');
@@ -1171,7 +1182,7 @@ const generateOperationId = useCallback((): string => {
 
   // Sync repository with progress
   const syncRepo = useCallback(async (): Promise<boolean> => {
-    if (projectOpening.status !== 'ready') return false;
+    if (projectOpening.status !== 'ready' || projectOpenRequest.current.pending) return false;
     if (!repoPath) {
       showMessage('error', 'No repository open');
       return false;
@@ -1179,16 +1190,17 @@ const generateOperationId = useCallback((): string => {
     
     const session = repoRefreshSession.current;
     if (session.path !== repoPath) return false;
+    const request = projectOpenRequest.current;
     let needsConfirmation = true;
     try {
       needsConfirmation = await RequiresSyncConfirmation(repoPath);
     } catch {
       // A failed classification must not bypass confirmation.
     }
-    if (session !== repoRefreshSession.current) return false;
+    if (request !== projectOpenRequest.current || session !== repoRefreshSession.current) return false;
     if (needsConfirmation) {
       const confirmed = await promptForDefaultBranchSync(repoInfo?.branch || 'the current branch');
-      if (!confirmed || session !== repoRefreshSession.current) {
+      if (!confirmed || request !== projectOpenRequest.current || session !== repoRefreshSession.current) {
         return false;
       }
     }
@@ -1494,10 +1506,11 @@ const generateOperationId = useCallback((): string => {
     if (savePendingRef.current) return false;
     savePendingRef.current = true;
     try {
+      const request = projectOpenRequest.current;
       const session = repoRefreshSession.current;
-      if (session.path !== repoPath) return false;
+      if (request.pending || session.path !== repoPath) return false;
       const hasIdentity = await promptForGitIdentityIfMissing(repoPath, 'branch-save');
-      if (!hasIdentity || session !== repoRefreshSession.current) {
+      if (!hasIdentity || request !== projectOpenRequest.current || session !== repoRefreshSession.current) {
         return false;
       }
 
@@ -3296,18 +3309,18 @@ const generateOperationId = useCallback((): string => {
     if (startupRestoreStarted.current) return;
     startupRestoreStarted.current = true;
     const session = startupRestoreSession.current;
-    if (session !== repoRefreshSession.current) return;
+    if (session !== projectOpenRequest.current) return;
     const loadLastRepo = async () => {
       try {
         const settings = await GetAppSettings();
-        if (session !== repoRefreshSession.current) return;
+        if (session !== projectOpenRequest.current) return;
         if (settings.lastRepoPath) {
           await openRepo(settings.lastRepoPath);
         } else {
           setProjectOpening({ status: 'idle', path: null, error: null });
         }
       } catch (err) {
-        if (session !== repoRefreshSession.current) return;
+        if (session !== projectOpenRequest.current) return;
         console.error('Failed to load last repo:', err);
         setProjectOpening({ status: 'error', path: null, error: 'Recent project settings could not be loaded. Choose a project to continue.' });
       }

@@ -542,6 +542,90 @@ describe('RepoContext project operations', () => {
     expect(WatchDirectory).toHaveBeenCalledWith('/tmp/repo-with-remote');
   });
 
+  it.each(['during detection', 'after the prompt'])('preserves current project initialization when choosing an untracked folder (%s)', async timing => {
+    let api: ReturnType<typeof useRepo> | null = null;
+    let finishSettings!: (value: object) => void;
+    let finishHistory!: (value: object) => void;
+    GetAppSettings.mockResolvedValueOnce({ lastRepoPath: '' });
+    GetAppSettings.mockReturnValueOnce(new Promise(resolve => { finishSettings = resolve; }));
+    GetCommitGraph.mockReturnValueOnce(new Promise(resolve => { finishHistory = resolve; }));
+    renderHarness(value => { api = value; });
+    await act(async () => { await api!.openRepo('/tmp/current'); });
+    expect(api!.historyStatus).toBe('loading');
+    expect(WatchDirectory).not.toHaveBeenCalled();
+
+    let finishDetection!: (value: object) => void;
+    DetectRepo.mockReturnValueOnce(new Promise(resolve => { finishDetection = resolve; }));
+    let opening!: Promise<boolean>;
+    act(() => { opening = api!.openFolder('/tmp/untracked'); });
+    const finishInitialization = async () => {
+      await act(async () => {
+        finishSettings({ lastRepoPath: '' });
+        finishHistory({ hasError: false, commits: [{ hash: 'current-history', message: 'Saved work' }] });
+      });
+    };
+    if (timing === 'during detection') await finishInitialization();
+    await act(async () => {
+      finishDetection({ path: '/tmp/untracked', isRepo: false, hasError: false });
+      expect(await opening).toBe(false);
+    });
+    if (timing === 'after the prompt') await finishInitialization();
+    act(() => api!.dismissNonGitFolderPrompt());
+    expect(api!.repoPath).toBe('/tmp/current');
+    expect(api!.projectOpening.status).toBe('ready');
+    expect(api!.historyStatus).toBe('ready');
+    expect(api!.graphCommits[0]?.hash).toBe('current-history');
+    expect(api!.projectWatcherReady).toBe(true);
+    expect(WatchDirectory).toHaveBeenCalledExactlyOnceWith('/tmp/current');
+    expect(StartBackgroundTasks).toHaveBeenCalledExactlyOnceWith('/tmp/current');
+    expect(StopWatching).not.toHaveBeenCalled();
+  });
+
+  it('can return to the current project while another folder is still being detected', async () => {
+    let api: ReturnType<typeof useRepo> | null = null;
+    renderHarness(value => { api = value; });
+    await act(async () => { await api!.openRepo('/tmp/current'); });
+    let finishDetection!: (value: object) => void;
+    DetectRepo.mockReturnValueOnce(new Promise(resolve => { finishDetection = resolve; }));
+    let abandoned!: Promise<boolean>;
+    act(() => { abandoned = api!.openFolder('/tmp/other'); });
+    await act(async () => { expect(await api!.openFolder('/tmp/current')).toBe(true); });
+    await act(async () => {
+      finishDetection({ path: '/tmp/other', isRepo: true, hasError: false });
+      expect(await abandoned).toBe(false);
+    });
+    expect(api!.repoPath).toBe('/tmp/current');
+    expect(api!.projectOpening.status).toBe('ready');
+  });
+
+  it('can reopen the current project after another folder fails detection', async () => {
+    let api: ReturnType<typeof useRepo> | null = null;
+    renderHarness(value => { api = value; });
+    await act(async () => { await api!.openRepo('/tmp/current'); });
+    DetectRepo.mockRejectedValueOnce(new Error('unavailable folder'));
+    await act(async () => { expect(await api!.openFolder('/tmp/other')).toBe(false); });
+    expect(api!.projectOpening.status).toBe('error');
+    await act(async () => { expect(await api!.openFolder('/tmp/current')).toBe(true); });
+    expect(api!.projectOpening).toEqual({ status: 'ready', path: '/tmp/current', error: null });
+  });
+
+  it('cancels pending Sync classification when a new folder choice begins', async () => {
+    let api: ReturnType<typeof useRepo> | null = null;
+    renderHarness(value => { api = value; });
+    await act(async () => { await api!.openRepo('/tmp/current'); });
+    let finishClassification!: (value: boolean) => void;
+    RequiresSyncConfirmation.mockReturnValueOnce(new Promise(resolve => { finishClassification = resolve; }));
+    let syncing!: Promise<boolean>;
+    act(() => { syncing = api!.syncRepo(); });
+    DetectRepo.mockResolvedValueOnce({ path: '/tmp/untracked', isRepo: false, hasError: false });
+    await act(async () => { await api!.openFolder('/tmp/untracked'); });
+    await act(async () => {
+      finishClassification(false);
+      expect(await syncing).toBe(false);
+    });
+    expect(SyncWithProgress).not.toHaveBeenCalled();
+  });
+
   it('cleans up the previous project and immediately loads the newly opened project', async () => {
     let api: ReturnType<typeof useRepo> | null = null;
     const closedPreviews = vi.fn();
