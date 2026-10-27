@@ -12,7 +12,8 @@ export function comparisonSelectionId(data: TabData): string {
   const identity = 'programIndex' in normalized ? { ...normalized, programUid: undefined, programUidAmbiguous: undefined }
     : normalized.type === 'metadata' && normalized.target.kind === 'program'
       ? { ...normalized, target: { ...normalized.target, uid: undefined, ambiguousUid: undefined } } : normalized;
-  return `navigation:${generateTabId(identity)}`;
+  const view = identity.type === 'data-type' && identity.view === 'table' ? ':table' : '';
+  return `navigation:${generateTabId(identity)}${view}`;
 }
 
 function matchingChanges(data: TabData, controller: NormalizedController, changes: L5XDiffChangeEntity[]): L5XDiffChangeEntity[] {
@@ -58,29 +59,40 @@ export function withComparisonOrganizer(model: L5XDiffLayoutViewModel, oldDocume
   const ambiguousUids = collectAmbiguousProgramUids(model.newController.programs,
     collectAmbiguousProgramUids(model.oldController.programs, new Set()));
   const destinations = new Map<string, L5XDiffNavigationEntity>();
+  const destination = (data: TabData, title: string, side: 'old' | 'new') => {
+    const id = comparisonSelectionId(data);
+    const entity: L5XDiffNavigationEntity = destinations.get(id) ?? {
+      kind: 'navigation', semanticId: id, navigatorItemId: id,
+      tab: { id, semanticId: id, kind: 'navigation', title },
+      oldController: model.oldController, newController: model.newController, oldDocument, newDocument, changes: [],
+    };
+    if (side === 'old') entity.oldData = data;
+    else { entity.newData = data; entity.tab.title = title; }
+    destinations.set(id, entity);
+    return entity;
+  };
   const decorate = (nodes: OrganizerNode[], side: 'old' | 'new', controller: NormalizedController): OrganizerNode[] => nodes.map(node => {
     const children = node.children ? decorate(node.children, side, controller) : undefined;
     if (!node.data) return { ...node, children };
-    const id = comparisonSelectionId(node.data);
-    const entity = destinations.get(id) ?? {
-      kind: 'navigation', semanticId: id, navigatorItemId: id,
-      tab: { id, semanticId: id, kind: 'navigation', title: node.label },
-      oldController: model.oldController, newController: model.newController, oldDocument, newDocument, changes: [],
-    };
-    if (side === 'old') entity.oldData = node.data;
-    else { entity.newData = node.data; entity.tab.title = node.label; }
+    const entity = destination(node.data, node.label, side);
+    const id = entity.tab.id;
     for (const change of matchingChanges(node.data, controller, changes)) {
       if (!entity.changes.some(existing => existing.tab.id === change.tab.id)) entity.changes.push(change);
     }
-    destinations.set(id, entity);
+    if (node.data.type === 'metadata' && node.data.target.kind === 'module') {
+      const name = node.data.target.name;
+      const modules = controller.modules.filter(module => module.name === name);
+      if (modules.length === 1) destination({ type: 'module', moduleName: modules[0].name, moduleId: modules[0].id }, `${modules[0].name} configuration`, side);
+    }
+    if (node.data.type === 'data-type') destination({ ...node.data, view: 'table' }, `${node.data.dataTypeName} members`, side);
     const accessibleLabel = node.data.type === 'routine' ? `Program ${node.data.programName} / ${node.label}`
       : node.data.type === 'aoi-routine' ? `AOI ${node.data.aoiName} / ${node.label}` : node.label;
     return { ...node, key: id, children, selectionId: id, accessibleLabel };
   });
   const present = (controller: NormalizedController) => controller.name !== '' || controller.programs.length + controller.tags.length
     + controller.modules.length + controller.aois.length + controller.dataTypes.length > 0;
-  const previous = decorate(present(model.oldController) ? buildOrganizerTree(model.oldController, ambiguousUids, oldDocument) : [], 'old', model.oldController);
-  const current = decorate(present(model.newController) ? buildOrganizerTree(model.newController, ambiguousUids, newDocument) : [], 'new', model.newController);
+  const previous = decorate(present(model.oldController) ? buildOrganizerTree(model.oldController, ambiguousUids, oldDocument, { focusTargets: false }) : [], 'old', model.oldController);
+  const current = decorate(present(model.newController) ? buildOrganizerTree(model.newController, ambiguousUids, newDocument, { focusTargets: false }) : [], 'new', model.newController);
   const changeCounts = new Map(model.navigatorSections.flatMap(section => section.items.map(item => [item.tabId, item.changedCount] as const)));
   const badge = (node: OrganizerNode): OrganizerNode => {
     const entries = node.selectionId ? destinations.get(node.selectionId)?.changes ?? [] : [];

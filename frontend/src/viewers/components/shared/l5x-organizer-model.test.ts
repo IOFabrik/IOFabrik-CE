@@ -86,4 +86,15 @@ describe('Studio 5000 organizer hierarchy', () => {
       expect(tree.some(node => node.key === 'motion-groups')).toBe(false);
       expect(flatten(tree).some(node => !!node.data)).toBe(true);
     });
+
+  it.each(['Routine', 'Rung'])('keeps AOI-owned %s export targets reachable', targetType => {
+    const source = readFileSync('src/viewers/components/shared/__fixtures__/l5x/aoi-v35.L5X', 'utf8')
+      .replace('TargetName="FixtureAOI" TargetType="AddOnInstructionDefinition"', `TargetName="Logic" TargetType="${targetType}"`)
+      .replace('<Routine Name="Logic"', '<Routine Use="Target" Name="Logic"')
+      .replace('<Rung Number="0"', '<Rung Use="Target" Number="0"');
+    const { controller, document } = navigationDocument(source);
+    const nodes = flatten(buildOrganizerTree(controller, undefined, document));
+    expect(nodes.filter(node => node.data?.type === 'aoi-routine').map(node => node.label)).toEqual(['Logic']);
+    expect(nodes.some(node => node.key === 'motion-groups')).toBe(false);
+  });
 });

@@ -24,7 +24,8 @@ const folder = (key: string, label: string, children: OrganizerNode[], defaultEx
   ({ key, label, icon: 'folder', children, defaultExpanded });
 
 /** Build the existing organizer hierarchy from public normalized data. */
-export function buildOrganizerTree(controller: NormalizedController, ambiguousProgramUids?: ReadonlySet<string>, document?: PlcDocument): OrganizerNode[] {
+export function buildOrganizerTree(controller: NormalizedController, ambiguousProgramUids?: ReadonlySet<string>, document?: PlcDocument,
+  { focusTargets = true }: { focusTargets?: boolean } = {}): OrganizerNode[] {
   const programNodes = controller.programs.map((program, programIndex) => {
     const identity = programIdentity(controller.programs, program, ambiguousProgramUids);
     return entity(program.name, 'program', metadata({ kind: 'program', ...identity }), [
@@ -84,7 +85,7 @@ export function buildOrganizerTree(controller: NormalizedController, ambiguousPr
       ? 'Not included in this export.' : !node.data && !node.children?.length ? 'No entries in this export.' : undefined),
     children: node.children?.map(annotate) });
   const annotated = tree.map(annotate);
-  if (!document || document.source.targetType === 'Controller') return annotated;
+  if (!focusTargets || !document || document.source.targetType === 'Controller') return annotated;
   const targets = document.resources.filter(resource => resource.role === 'target');
   const isTarget = (node: OrganizerNode): boolean => {
     const data = node.data;
@@ -95,6 +96,12 @@ export function buildOrganizerTree(controller: NormalizedController, ambiguousPr
       if (data.type === 'data-type') return target.kind === 'dataType' && target.data.name === data.dataTypeName;
       if (data.type === 'routine') return (target.kind === 'routine' && target.data === controller.programs[data.programIndex]?.routines[data.routineIndex])
         || (target.kind === 'rung' && controller.programs[data.programIndex]?.routines[data.routineIndex]?.rungs.includes(target.data));
+      if (data.type === 'aoi-routine') {
+        const owners = controller.aois.filter(aoi => aoi.name === data.aoiName);
+        const routine = owners.length === 1 ? owners[0].routines[data.routineIndex] : undefined;
+        return (target.kind === 'routine' && target.data === routine)
+          || (target.kind === 'rung' && !!routine?.rungs.includes(target.data));
+      }
       if (data.type === 'controller-tags' || data.type === 'tag') return target.kind === 'tag' && controller.tags.includes(target.data);
       if (data.type === 'program-declarations') return target.kind === 'tag' && controller.programs[data.programIndex]?.tags.includes(target.data);
       return false;

@@ -1,9 +1,10 @@
-import { memo } from 'react';
-import { TagTable, type PlcDocument, type NormalizedController } from 'ladder-visualizer';
+import { memo, useMemo } from 'react';
+import { createInstructionContextFromController, ModuleInfoTable, TagTable, type PlcDocument, type NormalizedController } from 'ladder-visualizer';
 import MetadataInspector from '../../file/l5x/MetadataInspector';
 import DeclarationView from '../../file/l5x/DeclarationView';
 import ControllerCollections, { TrendDetails } from '../../file/l5x/ControllerCollections';
 import { L5XRoutineViewer } from '../../file/l5x/L5XRoutineViewer';
+import { DataTypeTable } from '../../file/l5x/DataTypeTable';
 import type { TabData } from '../../file/l5x/useTabs';
 import { EntityDiffInspector } from './EntityDiffInspector';
 import { SourceAttributeComparison } from './SourceAttributeComparison';
@@ -28,10 +29,23 @@ function ContextDetails({ controller, data, onOpen, document }: {
   controller: NormalizedController; data?: TabData; document?: PlcDocument; onOpen: (data: TabData, title: string) => void;
 }) {
   const catalog = controller.dataTypeCatalog ?? controller.dataTypes;
+  const instructionContext = useMemo(() => data?.type === 'routine' || data?.type === 'aoi-routine'
+    ? createInstructionContextFromController(controller) : undefined, [controller, data?.type]);
   if (!data) return <p className="text-xs text-theme-secondary">No viewable entry in this revision.</p>;
   switch (data.type) {
     case 'metadata': return <MetadataInspector document={document} controller={controller} target={data.target} onOpen={onOpen} />;
-    case 'data-type': return <MetadataInspector document={document} controller={controller} target={{ kind: 'data-type', name: data.dataTypeName }} onOpen={onOpen} />;
+    case 'data-type': {
+      if (data.view !== 'table') return <MetadataInspector document={document} controller={controller} target={{ kind: 'data-type', name: data.dataTypeName }} onOpen={onOpen} />;
+      const matches = catalog.filter(type => type.name === data.dataTypeName);
+      return matches.length === 1 ? <div className="h-96"><DataTypeTable dataType={matches[0]} allDataTypes={catalog}
+        onDataTypeSelect={type => onOpen({ type: 'data-type', dataTypeName: type.name, view: 'table' }, type.name)} /></div>
+        : <p>This data type is missing or ambiguous. Select another entry in the Project Organizer.</p>;
+    }
+    case 'module': {
+      const modules = controller.modules.filter(module => module.name === data.moduleName);
+      return modules.length === 1 ? <ModuleInfoTable document={document} module={modules[0]} tableOnly pinName className="l5x-attribute-table" />
+        : <p>This module is missing or ambiguous. Select another entry in the Project Organizer.</p>;
+    }
     case 'controller-tags': return <TagTable tags={controller.tags} dataTypes={catalog} />;
     case 'tag': return <MetadataInspector document={document} controller={controller} target={{ kind: 'tag', name: data.name }} onOpen={onOpen} />;
     case 'watch-lists': return <ControllerCollections controller={controller} type="watch-lists" document={document} />;
@@ -42,7 +56,7 @@ function ContextDetails({ controller, data, onOpen, document }: {
     case 'routine':
     case 'aoi-routine': {
       const routine = contextRoutine(controller, data);
-      return routine ? <div className="h-96"><L5XRoutineViewer document={document} routine={routine} /></div> : <p>This routine is missing or ambiguous.</p>;
+      return routine ? <div className="h-96"><L5XRoutineViewer document={document} routine={routine} instructionContext={instructionContext} /></div> : <p>This routine is missing or ambiguous.</p>;
     }
     case 'aoi-parameters':
     case 'aoi-local-tags': {

@@ -1,4 +1,5 @@
 import { fireEvent, render, screen } from '@testing-library/react';
+import { readFileSync } from 'node:fs';
 import { diffControllers } from 'ladder-visualizer';
 import { describe, expect, it, vi } from 'vitest';
 import { navigationDocument, navigationSource } from '../../shared/l5x-navigation.test-support';
@@ -85,5 +86,24 @@ describe('shared comparison hierarchy', () => {
       expect(comparisonDeclarationRows(entity).map(row => row.change)).toEqual([node.change!.kind, node.change!.kind, node.change!.kind]);
       expect(Boolean(entity.oldData)).not.toBe(Boolean(entity.newData));
     }
+  });
+
+  it('retains supported context changes in component export comparisons', () => {
+    const before = readFileSync('src/viewers/components/shared/__fixtures__/l5x/program-rll-v35.L5X', 'utf8')
+      .replace('</Controller>', '<Tags><Tag Name="ContextTag" TagType="Base" DataType="BOOL" /></Tags><DataTypes><DataType Name="Dependency" Family="NoFamily" Class="User"><Members><Member Name="Value" DataType="BOOL" Dimension="0" Radix="Decimal" Hidden="false" /></Members></DataType></DataTypes></Controller>');
+    const after = before.replace(/DataType="BOOL"/g, 'DataType="DINT"');
+    const { base, model } = compare(before, after);
+    const nodes = flatten(changedOrganizerTree(model.navigationTree!));
+    const reachable = new Set(nodes.flatMap(node => node.selectionId
+      ? (model.entitiesByTabId[node.selectionId] as L5XDiffNavigationEntity).changes.map(change => change.tab.id) : []));
+    expect(base.entitiesByTabId['tab:controller-tags']).toBeDefined();
+    expect(base.entitiesByTabId['tab:metadata:data-type:Dependency']).toBeDefined();
+    expect(Object.keys(base.entitiesByTabId).filter(id => !reachable.has(id))).toEqual([]);
+    expect(model.initialTabId).not.toBeNull();
+    const select = vi.fn();
+    render(<L5XDiffNavigator tree={model.navigationTree!} activeTabId={model.initialTabId} onSelect={select} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Controller Tags' }));
+    expect(select).toHaveBeenCalledWith(nodes.find(node => node.data?.type === 'controller-tags')!.selectionId);
+    expect(screen.getByRole('button', { name: 'Dependency' })).toBeVisible();
   });
 });

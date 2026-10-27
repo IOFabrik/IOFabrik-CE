@@ -95,6 +95,62 @@ it('retains source inspection alongside task changes and opaque content', async 
   expect(await within(screen.getByRole('region', { name: 'Current version original source' })).findByRole('textbox', { name: 'File content' })).toHaveAttribute('aria-readonly', 'true');
 });
 
+it('opens reported context changes from component exports', async () => {
+  const previous = readFileSync('src/viewers/components/shared/__fixtures__/l5x/program-rll-v35.L5X', 'utf8')
+    .replace('</Controller>', '<Tags><Tag Name="ContextTag" TagType="Base" DataType="BOOL" /></Tags></Controller>');
+  vi.mocked(loadTextSide).mockResolvedValueOnce(previous)
+    .mockResolvedValueOnce(previous.replace('Name="ContextTag" TagType="Base" DataType="BOOL"', 'Name="ContextTag" TagType="Base" DataType="DINT"'));
+  render(<L5XLayoutDiffViewer {...props} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Controller Tags' }));
+  expect(screen.getByRole('region', { name: 'Controller Tags comparison' })).toHaveTextContent('ContextTag');
+  expect(screen.queryByText(/No changes in supported comparisons\./)).not.toBeInTheDocument();
+});
+
+it('opens module configuration links from unchanged context on both revisions', async () => {
+  const source = readFileSync('src/viewers/components/shared/__fixtures__/l5x/module-v35.L5X', 'utf8');
+  vi.mocked(loadTextSide).mockResolvedValue(source);
+  render(<L5XLayoutDiffViewer {...props} />);
+  await screen.findByText(/No changes in supported comparisons\./);
+  fireEvent.click(screen.getByRole('button', { name: 'Show unchanged context' }));
+  const moduleButton = screen.getByRole('button', { name: /1756-IB16 FixtureModule$/ });
+  fireEvent.click(moduleButton);
+  const links = screen.getAllByRole('button', { name: 'Open Module configuration: FixtureModule' });
+  expect(links).toHaveLength(2);
+  fireEvent.click(links[0]);
+  const configuration = screen.getByRole('region', { name: 'FixtureModule configuration context' });
+  for (const side of ['Previous version', 'Current version']) {
+    expect(within(within(configuration).getByRole('region', { name: side })).getByRole('row', { name: 'CatalogNumber 1756-IB16' })).toBeVisible();
+  }
+  fireEvent.click(moduleButton);
+  fireEvent.click(screen.getAllByRole('button', { name: 'Open Module configuration: FixtureModule' })[1]);
+  expect(screen.getByRole('region', { name: 'FixtureModule configuration context' })).toBeVisible();
+});
+
+it('opens unchanged datatype members and their nested types from either revision', async () => {
+  const source = readFileSync('src/viewers/components/shared/__fixtures__/l5x/datatype-v35.L5X', 'utf8')
+    .replace('DataType="REAL"', 'DataType="Nested"')
+    .replace('</DataTypes>', '<DataType Name="Nested" Family="NoFamily" Class="User"><Members><Member Name="Value" DataType="DINT" Dimension="0" Radix="Decimal" Hidden="false" /></Members></DataType></DataTypes>');
+  vi.mocked(loadTextSide).mockResolvedValue(source);
+  render(<L5XLayoutDiffViewer {...props} />);
+  await screen.findByText(/No changes in supported comparisons\./);
+  fireEvent.click(screen.getByRole('button', { name: 'Show unchanged context' }));
+  fireEvent.change(screen.getByRole('textbox', { name: 'Find changed entry' }), { target: { value: 'FixtureType' } });
+  const typeButton = screen.getByRole('button', { name: 'FixtureType' });
+  fireEvent.click(typeButton);
+  const links = screen.getAllByRole('button', { name: 'Open Member structure: 2' });
+  fireEvent.click(links[0]);
+  const members = screen.getByRole('region', { name: 'FixtureType members context' });
+  for (const side of ['Previous version', 'Current version']) {
+    expect(within(within(members).getByRole('region', { name: side })).getByRole('row', { name: 'Setpoint Nested —' })).toBeVisible();
+  }
+  fireEvent.click(screen.getAllByRole('button', { name: 'Open Nested' })[0]);
+  const nested = screen.getByRole('region', { name: 'Nested members context' });
+  expect(within(nested).getAllByRole('row', { name: 'Value DINT —' })).toHaveLength(2);
+  fireEvent.click(typeButton);
+  fireEvent.click(screen.getAllByRole('button', { name: 'Open Member structure: 2' })[1]);
+  expect(screen.getByRole('region', { name: 'FixtureType members context' })).toBeVisible();
+});
+
 it('preserves insertion correspondence from the new package instead of cascading rung changes', async () => {
   const rung = (number: number, operand: string) => `<Rung Number="${number}" Type="N"><Text><![CDATA[XIC(${operand})OTE(Output);]]></Text></Rung>`;
   const program = (rungs: string) => document(`<Programs><Program Name="Main"><Routines><Routine Name="Logic" Type="RLL"><RLLContent>${rungs}</RLLContent></Routine></Routines></Program></Programs>`);

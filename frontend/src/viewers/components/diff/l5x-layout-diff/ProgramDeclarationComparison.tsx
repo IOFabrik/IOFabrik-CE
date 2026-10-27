@@ -19,6 +19,18 @@ export function comparisonDeclarationRows(entity: L5XDiffNavigationEntity): Row[
   const previous = oldProgram ? programDeclarationRows(oldProgram, entity.oldDocument) : [];
   const current = newProgram ? programDeclarationRows(newProgram, entity.newDocument) : [];
   const key = (row: ProgramDeclarationRow) => JSON.stringify([row.kind, row.value.name]);
+  const index = (items: ProgramDeclarationRow[]) => {
+    const byKey = new Map<string, ProgramDeclarationRow[]>();
+    for (const row of items) {
+      const rowKey = key(row);
+      const matches = byKey.get(rowKey);
+      if (matches) matches.push(row);
+      else byKey.set(rowKey, [row]);
+    }
+    return byKey;
+  };
+  const previousByKey = index(previous);
+  const currentByKey = index(current);
   const changes = new Map<string, ChangeKind>();
   for (const entityChange of entity.changes) {
     if (entityChange.kind === 'program-tags') for (const diff of entityChange.changedTagDiffs) changes.set(JSON.stringify(['tag', diff.name]), diff.kind);
@@ -27,19 +39,20 @@ export function comparisonDeclarationRows(entity: L5XDiffNavigationEntity): Row[
   }
   const paired = new Set<ProgramDeclarationRow>();
   const rows: Row[] = current.map(row => {
-    const old = previous.filter(candidate => key(candidate) === key(row));
-    const unique = old.length === 1 && current.filter(candidate => key(candidate) === key(row)).length === 1
-      && changes.get(JSON.stringify([row.kind, row.value.name])) !== 'added'
-      && changes.get(JSON.stringify([old[0].kind, old[0].value.name])) !== 'removed';
+    const rowKey = key(row);
+    const old = previousByKey.get(rowKey) ?? [];
+    const change = changes.get(rowKey);
+    const unique = old.length === 1 && currentByKey.get(rowKey)?.length === 1
+      && change !== 'added' && change !== 'removed';
     if (unique) paired.add(old[0]);
     return { current: row, previous: unique ? old[0] : undefined };
   });
   previous.filter(row => !paired.has(row)).forEach(row => rows.push({ previous: row }));
   for (const row of rows) {
     const value = row.current ?? row.previous!;
-    const count = (items: ProgramDeclarationRow[]) => items.filter(candidate => candidate.kind === value.kind && candidate.value.name === value.value.name).length;
+    const rowKey = key(value);
     // Do not attach a name-based comparison result to ambiguous declarations.
-    if (count(previous) <= 1 && count(current) <= 1) row.change = changes.get(JSON.stringify([value.kind, value.value.name]));
+    if ((previousByKey.get(rowKey)?.length ?? 0) <= 1 && (currentByKey.get(rowKey)?.length ?? 0) <= 1) row.change = changes.get(rowKey);
   }
   return rows;
 }

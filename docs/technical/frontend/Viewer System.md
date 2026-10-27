@@ -236,7 +236,8 @@ defaults, and properties. The Usage index is scoped to the original program and
 XML collection; equal names across collections are not merged.
 
 Full controller exports retain section headings and identify omitted collections.
-Component exports focus on their targets. Trends expands to individual entries;
+The file viewer focuses component exports on their targets, including routines
+and rungs owned by Add-On Instructions. Trends expands to individual entries;
 the folder does not open a collection view. Logical Model uses exported program
 UID relationships, and I/O uses exported parent, port, and slot relationships.
 Missing, cyclic, or ambiguous relationships remain reachable. Chassis labels use
@@ -252,6 +253,11 @@ to show unchanged context. They reuse existing comparison results for markers
 and counts, retain previous-revision paths for removed entries, and label context
 without claiming unsupported data was compared. New navigation branches do not
 introduce semantic comparison algorithms.
+Component comparisons retain supported changes to exported context dependencies
+as well as targets. Module configuration links open the original configuration
+for both revisions as context. Data type member links open the member tables and
+nested type references. Unchanged ladder routines use each revision's instruction
+context so AOI parameter labels match that revision's definitions.
 
 Synthetic navigation previews: file [light](../../assets/l5x-navigation-light.png)
 and [dark](../../assets/l5x-navigation-dark.png), comparison
