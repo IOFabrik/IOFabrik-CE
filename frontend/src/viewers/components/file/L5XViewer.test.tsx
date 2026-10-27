@@ -67,7 +67,8 @@ vi.mock('../shared/ViewerHeader', () => ({
   ViewerHeader: ({ filePath, extraContent }: { filePath: string; extraContent?: React.ReactNode }) => <div data-testid="viewer-header">{filePath}{extraContent}</div>,
 }));
 
-vi.mock('ladder-visualizer', () => {
+vi.mock('ladder-visualizer', async importOriginal => {
+  const actual = await importOriginal<typeof import('ladder-visualizer')>();
   fbdDiagramMock.mockImplementation(({
     body,
     onDiagnostics,
@@ -103,6 +104,7 @@ vi.mock('ladder-visualizer', () => {
   });
 
   return {
+    ...actual,
     parseDocumentString: (content: string, format: string) => {
       const result = controllerResultMock(content, format);
       return {

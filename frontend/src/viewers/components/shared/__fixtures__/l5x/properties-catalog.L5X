@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Synthetic integration fixture; not a Studio export or PLC runtime evidence. -->
+<RSLogix5000Content SchemaRevision="1.0" SoftwareRevision="35.01" TargetType="Controller" TargetName="Properties">
+  <Controller Name="Properties" ProcessorType="1756-L85E" FutureController="  exact &amp; value  ">
+    <DataTypes><DataType Name="Declared" Family="NoFamily" Class="User" FutureType="type-value">
+      <Members><Member Name="Words" DataType="DINT" Dimension="3" Radix="Decimal" Hidden="false" /></Members>
+    </DataType></DataTypes>
+    <Tags>
+      <Tag Name="Motion" TagType="Base" DataType="MOTION_GROUP"><Data Format="MotionGroup"><MotionGroupParameters CoarseUpdatePeriod="010.0" /></Data></Tag>
+      <Tag Name="Axis" TagType="Base" DataType="AXIS_SERVO_DRIVE" FutureTag="tag-value"><Data Format="Axis"><AxisParameters MotionGroup="Motion" MaxSpeed="010.0" FutureAxis="" /></Data></Tag>
+      <Tag Name="Orphan" TagType="Base" DataType="COORDINATE_SYSTEM"><Data Format="CoordinateSystem"><CoordinateSystemParameters MotionGroupInstance="Missing" /></Data></Tag>
+      <Tag Name="Message" TagType="Base" DataType="MESSAGE"><Data Format="Message"><MessageParameters MessageType="CIP" FutureMessage="old" /></Data></Tag>
+      <Tag Name="Same" TagType="Base" DataType="DINT" Marker="controller" />
+    </Tags>
+    <Tasks><Task Name="Cycle" Type="Periodic" Rate="010.0" Priority="10" Watchdog="500" FutureTask="task-value"><ScheduledPrograms><ScheduledProgram Name="Main" /></ScheduledPrograms></Task></Tasks>
+    <Programs><Program Name="Main" UId="100" MainRoutineName="Logic" FutureProgram="program-value">
+      <Tags><Tag Name="Same" TagType="Base" DataType="DINT" Marker="program" /></Tags>
+      <Routines><Routine Name="Logic" Type="ST" FutureRoutine="routine-value"><STContent><Line Number="0"><![CDATA[Value := 1;]]></Line></STContent></Routine></Routines>
+    </Program></Programs>
+    <AddOnInstructionDefinitions><AddOnInstructionDefinition Name="Drive" Revision="1.0" FutureAOI="aoi-value"><Parameters /><LocalTags /><Routines /></AddOnInstructionDefinition></AddOnInstructionDefinitions>
+    <Modules><Module Name="Rack" CatalogNumber="1756-L85E" Vendor="1" ProductType="14" ProductCode="1" Major="35" Minor="1" ParentModule="Local" ParentModPortId="1" Inhibited="false" MajorFault="false" FutureModule="module-value">
+      <Ports><Port Id="1" Type="ICP" Address="0" Upstream="false" FuturePort="nested-value" /></Ports>
+    </Module></Modules>
+  </Controller>
+</RSLogix5000Content>

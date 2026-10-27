@@ -36,6 +36,7 @@ import {
   registerAOIsFromController,
   clearAOIs,
   type NormalizedDataType,
+  type NormalizedTag,
   type NormalizedController,
 } from 'ladder-visualizer';
 
@@ -51,7 +52,7 @@ import DeclarationView from './l5x/DeclarationView';
 import ControllerCollections from './l5x/ControllerCollections';
 import EmptyState from '../../../shared/ui/EmptyState';
 import { Button } from '../../../shared/ui/button';
-import { findProgram } from './l5x/program-identity';
+import { findProgram, programIdentity } from './l5x/program-identity';
 
 function resolveProgram(controller: NormalizedController, data: { programIndex: number; programName?: string; programUid?: string; programUidAmbiguous?: boolean }, ambiguousProgramUids: ReadonlySet<string>) {
   return findProgram(controller.programs, { uid: data.programUid, name: data.programName, index: data.programIndex, ambiguousUid: data.programUidAmbiguous }, ambiguousProgramUids);
@@ -197,6 +198,13 @@ function L5XViewer({ filePath, onShowRaw, onParserNoticesChange, onShowPretty }:
     );
   }, [handleOpen]);
 
+  const handleTagSelect = useCallback((tag: NormalizedTag) => {
+    const program = controller?.programs.find(owner => owner.tags.includes(tag));
+    const identity = program && controller ? programIdentity(controller.programs, program, ambiguousProgramUids) : undefined;
+    handleOpen({ type: 'metadata', target: { kind: 'tag', name: tag.name,
+      programName: program?.name, programUid: identity?.uid, ambiguousUid: identity?.ambiguousUid } }, `${tag.name} Properties`);
+  }, [controller, ambiguousProgramUids, handleOpen]);
+
   const activeTabData = useMemo(() => {
     if (!activeTabId) return null;
     const tab = tabs.find(t => t.id === activeTabId);
@@ -225,14 +233,14 @@ function L5XViewer({ filePath, onShowRaw, onParserNoticesChange, onShowPretty }:
       case 'metadata':
         return <div key={tabId} className={containerClass}>
           <div className="min-h-0 flex-1 overflow-auto">
-            <MetadataInspector controller={controller} target={tabData.target} onOpen={handleOpen} onShowRaw={onShowRaw} ambiguousProgramUids={ambiguousProgramUids} />
+            <MetadataInspector document={document} controller={controller} target={tabData.target} onOpen={handleOpen} onShowRaw={onShowRaw} ambiguousProgramUids={ambiguousProgramUids} />
           </div>
         </div>;
       case 'controller-tags':
         return (
           <div key="controller-tags" className={containerClass}>
             <div className="flex-1 overflow-auto p-4">
-              <TagTable tags={controller.tags} dataTypes={dataTypes} />
+              <TagTable tags={controller.tags} dataTypes={dataTypes} onTagSelect={handleTagSelect} />
             </div>
           </div>
         );
@@ -244,7 +252,7 @@ function L5XViewer({ filePath, onShowRaw, onParserNoticesChange, onShowPretty }:
           <div key={tabId} className={containerClass}>
             <div className="flex-1 overflow-auto p-4">
               {!program ? <p className="text-center text-theme-secondary py-10">This program is no longer in the file. Select another item in the Project Organizer.</p> : tags.length > 0 ? (
-                <TagTable tags={tags} dataTypes={dataTypes} />
+                <TagTable tags={tags} dataTypes={dataTypes} onTagSelect={handleTagSelect} />
               ) : (
                 <p className="text-center text-theme-secondary py-10">No program-specific tags defined</p>
               )}
@@ -257,14 +265,14 @@ function L5XViewer({ filePath, onShowRaw, onParserNoticesChange, onShowPretty }:
         return (
           <div key="controller-info" className={containerClass}>
             <div className="flex-1 overflow-auto p-4">
-              <ControllerInfo controller={controller} className="max-w-2xl" />
+              <ControllerInfo document={document} controller={controller} />
             </div>
           </div>
         );
 
       case 'data-type': {
         return <div key={tabId} className={containerClass}>
-          <DataTypeView controller={controller} dataTypeName={tabData.dataTypeName} view={tabData.view}
+          <DataTypeView document={document} controller={controller} dataTypeName={tabData.dataTypeName} view={tabData.view}
             onViewChange={view => openTab({ ...tabData, view }, tabData.dataTypeName, tabId)}
             onDataTypeSelect={handleDataTypeSelect} onOpen={handleOpen} onShowRaw={onShowRaw} />
         </div>;
@@ -309,6 +317,7 @@ function L5XViewer({ filePath, onShowRaw, onParserNoticesChange, onShowPretty }:
             <div key={tabId} className={containerClass}>
               <div className={ladderContentClass}>
                 <L5XRoutineViewer
+                  document={document}
                   routine={routine}
                   fbdSheetIndex={fbdSheetIndices[routineKey] ?? 0}
                   onFbdSheetIndexChange={(sheetIndex) => {
@@ -335,6 +344,7 @@ function L5XViewer({ filePath, onShowRaw, onParserNoticesChange, onShowPretty }:
             <div key={tabId} className={containerClass}>
               <div className={ladderContentClass}>
                 <L5XRoutineViewer
+                  document={document}
                   routine={routine}
                   fbdSheetIndex={fbdSheetIndices[routineKey] ?? 0}
                   onFbdSheetIndexChange={(sheetIndex) => {
@@ -358,7 +368,7 @@ function L5XViewer({ filePath, onShowRaw, onParserNoticesChange, onShowPretty }:
           return (
             <div key={tabId} className={containerClass}>
               <div className="flex-1 overflow-auto p-4">
-                <ModuleInfoTable module={module} />
+                <ModuleInfoTable document={document} module={module} />
               </div>
             </div>
           );
@@ -373,7 +383,7 @@ function L5XViewer({ filePath, onShowRaw, onParserNoticesChange, onShowPretty }:
       default:
         return null;
     }
-  }, [document, documentRecords, controller, ambiguousProgramUids, fbdSheetIndices, handleDataTypeSelect, normalizedFilePath, handleOpen, onShowRaw, openTab]);
+  }, [document, documentRecords, controller, ambiguousProgramUids, fbdSheetIndices, handleTagSelect, handleDataTypeSelect, normalizedFilePath, handleOpen, onShowRaw, openTab]);
 
   // ============================================================================
   // Main Content Rendering

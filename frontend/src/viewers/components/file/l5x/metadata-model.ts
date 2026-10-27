@@ -1,9 +1,10 @@
-import type { NormalizedController } from 'ladder-visualizer';
+import type { NormalizedController, NormalizedTagData } from 'ladder-visualizer';
 import type { TabData } from './useTabs';
 import { findProgram, programIdentity, programIdentityKey } from './program-identity';
 
 export type MetadataTarget =
   | { kind: 'controller' }
+  | { kind: 'tag'; name: string; programName?: string; programUid?: string; ambiguousUid?: boolean }
   | { kind: 'program'; name: string; uid?: string; ambiguousUid?: boolean }
   | { kind: 'task' | 'aoi' | 'data-type'; name: string } | { kind: 'module'; name: string; moduleId?: number };
 
@@ -13,12 +14,13 @@ export interface MetadataField {
   link?: TabData;
 }
 export interface MetadataGroup { title: string; fields: MetadataField[] }
-export interface MetadataModel { title: string; groups: MetadataGroup[] }
+export interface MetadataModel { value: object; configurationData?: NormalizedTagData[]; title: string; groups: MetadataGroup[] }
 
 /** Names and source UIDs survive reordering. Document-local module indexes do not. */
 export function metadataTargetId(target: MetadataTarget): string {
   return JSON.stringify(['metadata', target.kind, target.kind === 'controller' ? '' :
-    target.kind === 'program' ? programIdentityKey(target) : ['name', target.name]]);
+    target.kind === 'tag' ? [target.programName === undefined ? 'controller' : programIdentityKey({ name: target.programName, uid: target.programUid, ambiguousUid: target.ambiguousUid }), target.name]
+      : target.kind === 'program' ? programIdentityKey(target) : ['name', target.name]]);
 }
 
 /** Shared by file inspectors and future comparison inspectors. No units are inferred. */
@@ -73,11 +75,22 @@ export function buildMetadataModel(controller: NormalizedController, target: Met
     return program ? metadataLink({ kind: 'program', ...programIdentity(controller.programs, program, ambiguousProgramUids) }) : undefined;
   };
   switch (target.kind) {
+    case 'tag': {
+      const tags = target.programName === undefined ? controller.tags
+        : findProgram(controller.programs, { name: target.programName, uid: target.programUid, ambiguousUid: target.ambiguousUid }, ambiguousProgramUids)?.tags;
+      const matches = tags?.filter(tag => tag.name === target.name);
+      if (matches?.length !== 1) return null;
+      const tag = matches[0];
+      return { value: tag, configurationData: tag.data, title: `${tag.name} Properties`, groups: [
+        { title: 'Tag', fields: [...fields(tag, [['name', 'Name'], ['description', 'Description'], ['tagType', 'Tag type']]),
+          { label: 'Data type', value: tag.dataType, link: typeLink(tag.dataType) }] },
+      ] };
+    }
     case 'controller': {
       const scalarMetadata = Object.entries(controller.vendorMetadata ?? {})
         .filter(([, value]) => ['string', 'number', 'boolean'].includes(typeof value))
         .sort(([left], [right]) => left.localeCompare(right));
-      return { title: `${controller.name} Metadata`, groups: [
+      return { value: controller, title: `${controller.name} Metadata`, groups: [
         { title: 'Controller', fields: fields(controller, [
           ['name', 'Name'], ['description', 'Description'], ['commPath', 'Communication path'],
           ['processorType', 'Processor type'], ['serialNumber', 'Serial number'],
@@ -127,7 +140,7 @@ export function buildMetadataModel(controller: NormalizedController, target: Met
           if (parent) field.link = metadataLink({ kind: 'program', ...programIdentity(controller.programs, parent, ambiguousProgramUids) });
         }
       }
-      return { title: `${program.name} Metadata`, groups: [{ title: 'Program', fields: properties },
+      return { value: program, title: `${program.name} Metadata`, groups: [{ title: 'Program', fields: properties },
         { title: 'Views', fields: [{ label: 'Program tags', value: program.tags.length,
           link: { type: 'program-tags', programIndex, programName: program.name, programUid: identity.uid, programUidAmbiguous: identity.ambiguousUid } },
           { label: 'Local tags', value: program.localTags.length,
@@ -138,7 +151,7 @@ export function buildMetadataModel(controller: NormalizedController, target: Met
     case 'task': {
       const task = controller.tasks?.find(candidate => candidate.name === target.name);
       if (!task) return null;
-      return { title: `${task.name} Metadata`, groups: [
+      return { value: task, title: `${task.name} Metadata`, groups: [
         { title: 'Task', fields: fields(task, [['name', 'Name'], ['type', 'Type'], ['class', 'Class'],
           ['description', 'Description'], ['rate', 'Rate'], ['priority', 'Priority'], ['watchdog', 'Watchdog'],
           ['inhibited', 'Inhibited'], ['verified', 'Verified'], ['disableUpdateOutputs', 'Disable output updates']]) },
@@ -150,7 +163,7 @@ export function buildMetadataModel(controller: NormalizedController, target: Met
     case 'aoi': {
       const aoi = controller.aois.find(candidate => candidate.name === target.name);
       if (!aoi) return null;
-      return { title: `${aoi.name} Metadata`, groups: [
+      return { value: aoi, title: `${aoi.name} Metadata`, groups: [
         { title: 'AOI definition', fields: fields(aoi, [['name', 'Name'], ['description', 'Description'],
           ['revision', 'Revision'], ['revisionExtension', 'Revision extension'], ['vendor', 'Vendor'],
           ['class', 'Class'], ['createdDate', 'Created date'], ['createdBy', 'Created by'],
@@ -168,10 +181,10 @@ export function buildMetadataModel(controller: NormalizedController, target: Met
     case 'data-type': {
       const type = catalog.find(candidate => candidate.name === target.name);
       if (!type) return null;
-      return { title: `${type.name} Metadata`, groups: [
+      return { value: type, title: `${type.name} Metadata`, groups: [
         { title: 'Data type', fields: [...fields(type, [['name', 'Name'], ['description', 'Description'],
           ['family', 'Family'], ['class', 'Class'], ['category', 'Category'], ['resolution', 'Resolution'],
-          ['usage', 'Usage'], ['provenance', 'Provenance']]),
+          ['usage', 'Usage'], ['sizeInBytes', 'Reported size (bytes)'], ['provenance', 'Provenance']]),
           { label: 'Member structure', value: type.members.length, link: { type: 'data-type', dataTypeName: type.name, view: 'table' } }] },
         ...type.members.map((member, index) => ({ title: `Member ${index + 1}: ${member.name}`, fields: [
           { label: 'Data type', value: member.dataType, link: typeLink(member.dataType) },
@@ -179,7 +192,7 @@ export function buildMetadataModel(controller: NormalizedController, target: Met
           ...fields(member, [['name', 'Name'], ['description', 'Description'], ['radix', 'Radix'],
             ['hidden', 'Hidden'], ['externalAccess', 'External access'], ['usage', 'Usage'],
             ['tagType', 'Tag type'], ['required', 'Required'], ['visible', 'Visible'],
-            ['defaultValue', 'Default value'], ['storageTarget', 'Storage target'], ['bitNumber', 'Bit number']]),
+            ['defaultValue', 'Default value'], ['provenance', 'Provenance'], ['storageTarget', 'Storage target'], ['bitNumber', 'Bit number']]),
         ] })),
       ] };
     }
@@ -201,7 +214,7 @@ export function buildMetadataModel(controller: NormalizedController, target: Met
         if (parent && ['Parent ID', 'Parent module'].includes(field.label) && field.value !== undefined)
           field.link = metadataLink({ kind: 'module', name: parent.name });
       }
-      return { title: `${module.name} Metadata`, groups: [{ title: 'Module', fields: properties },
+      return { value: module, title: `${module.name} Metadata`, groups: [{ title: 'Module', fields: properties },
         { title: 'Views', fields: [{ label: 'Module configuration', value: module.name,
           link: { type: 'module', moduleId: module.id, moduleName: module.name } }] },
         ...module.ports.map((port, index) => ({ title: `Port ${index + 1}`, fields: fields(port,

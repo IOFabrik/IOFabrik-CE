@@ -1,13 +1,15 @@
 import { memo, useCallback, useMemo, useState, type CSSProperties } from 'react';
-import { TagTable, type ColumnDefinition, type NormalizedTag, type PropertyChange } from 'ladder-visualizer';
+import { ConfigurationTable, TagTable, type ColumnDefinition, type NormalizedTag, type PropertyChange } from 'ladder-visualizer';
 import { Button } from '../../../../shared/ui/button';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../../../shared/ui/table';
 import MetadataInspector, { MetadataPropertyList } from '../../file/l5x/MetadataInspector';
 import DeclarationView from '../../file/l5x/DeclarationView';
 import OrderedItems from '../../file/l5x/OrderedItems';
-import { formatMetadataValue } from '../../file/l5x/metadata-model';
+import { buildMetadataModel, formatMetadataValue } from '../../file/l5x/metadata-model';
 import type { L5XDiffAggregateChangeKind, L5XDiffMetadataEntity, L5XDiffRenderableEntity } from './types';
 import { TaskProgramInspector } from './TaskProgramInspector';
+
+import { SourceAttributeComparison, type SourceDocuments } from './SourceAttributeComparison';
 
 type Entity = Exclude<L5XDiffRenderableEntity, { kind: 'routine' }>;
 type TagsEntity = Extract<Entity, { kind: 'controller-tags' | 'program-tags' }>;
@@ -54,7 +56,7 @@ const PropertyChanges = memo(function PropertyChanges({ changes }: { changes: Pr
   </div>;
 });
 
-const TagComparison = memo(function TagComparison({ entity }: { entity: TagsEntity }) {
+const TagComparison = memo(function TagComparison({ entity, ...documents }: { entity: TagsEntity } & SourceDocuments) {
   const [selection, setSelection] = useState<string | null>(null);
   const diffs = useMemo(() => new Map(entity.changedTagDiffs.map(diff => [diff.name, diff])), [entity.changedTagDiffs]);
   const columns = useMemo<ColumnDefinition<NormalizedTag>[]>(() => [
@@ -88,17 +90,23 @@ const TagComparison = memo(function TagComparison({ entity }: { entity: TagsEnti
     </div>
     {selected ? <section aria-label={`${selected.name} changed fields`}>
       <h3 className="mb-2 text-xs font-semibold">{selected.name}: {changeLabel(selected.kind)}</h3>
+      <SourceAttributeComparison {...documents} oldValue={selected.oldTag} newValue={selected.newTag} />
+      {[selected.oldTag, selected.newTag].some(tag => tag?.data?.some(data => data.values.some(value => value.kind === 'configuration'))) &&
+        <ConfigurationTable previousData={selected.oldTag?.data} data={selected.newTag?.data} compare />}
       <PropertyChanges changes={selected.propertyChanges ?? []} />
     </section> : <p className="text-xs text-theme-secondary">Select a tag to inspect its changed fields.</p>}
   </>;
 });
 
-const MetadataComparison = memo(function MetadataComparison({ entity }: { entity: L5XDiffMetadataEntity }) {
+const MetadataComparison = memo(function MetadataComparison({ entity, ...documents }: { entity: L5XDiffMetadataEntity } & SourceDocuments) {
   const sides = useMemo(() => [
-    { label: 'Previous version', controller: entity.oldController, aoi: entity.aoiDiff?.oldAOI },
-    { label: 'Current version', controller: entity.newController, aoi: entity.aoiDiff?.newAOI },
-  ], [entity]);
+    { label: 'Previous version', document: documents.oldDocument, controller: entity.oldController, aoi: entity.aoiDiff?.oldAOI },
+    { label: 'Current version', document: documents.newDocument, controller: entity.newController, aoi: entity.aoiDiff?.newAOI },
+  ], [entity, documents.oldDocument, documents.newDocument]);
   return <>
+    <SourceAttributeComparison {...documents}
+      oldValue={entity.oldController ? buildMetadataModel(entity.oldController, entity.target)?.value : undefined}
+      newValue={entity.newController ? buildMetadataModel(entity.newController, entity.target)?.value : undefined} />
     <PropertyChanges changes={entity.propertyChanges} />
     {entity.aoiDiff && <section aria-label="AOI declaration summary" className="space-y-2 text-xs">
       {[['Parameters', entity.aoiDiff.parameterSummary], ['Local tags', entity.aoiDiff.localTagSummary]].map(([label, summary]) =>
@@ -125,7 +133,7 @@ const MetadataComparison = memo(function MetadataComparison({ entity }: { entity
       {sides.map(side => <section key={side.label} aria-label={side.label} className="min-w-0 space-y-3 rounded border border-theme-default p-3">
         <h3 className="text-xs font-semibold">{side.label}</h3>
         {side.controller ? <>
-          <MetadataInspector controller={side.controller} target={entity.target} />
+          <MetadataInspector document={side.document} controller={side.controller} target={entity.target} />
           {side.aoi && <>
             <h4 className="text-xs font-semibold">Parameters</h4>
             <DeclarationView declarations={side.aoi.parameters} catalog={side.controller.dataTypeCatalog ?? side.controller.dataTypes} />
@@ -138,15 +146,15 @@ const MetadataComparison = memo(function MetadataComparison({ entity }: { entity
   </>;
 });
 
-export const EntityDiffInspector = memo(function EntityDiffInspector({ entity }: { entity: Entity }) {
+export const EntityDiffInspector = memo(function EntityDiffInspector({ entity, ...documents }: { entity: Entity } & SourceDocuments) {
   return <section aria-label={`${entity.tab.title} comparison`} className="h-full min-w-0 space-y-4 overflow-auto p-4 text-theme-primary">
     <header className="flex flex-wrap items-center gap-3 text-sm">
       <h2 className="font-semibold">{entity.tab.title}</h2>
       <span className={changeTone(entity.changeKind)}>{changeLabel(entity.changeKind)}</span>
     </header>
     {entity.kind === 'task' || entity.kind === 'parameter' || (entity.kind === 'metadata' && entity.programDiff)
-      ? <TaskProgramInspector entity={entity} />
-      : entity.kind === 'metadata' ? <MetadataComparison entity={entity} />
+      ? <TaskProgramInspector entity={entity} {...documents} />
+      : entity.kind === 'metadata' ? <MetadataComparison entity={entity} {...documents} />
       : entity.kind === 'program-local-tags' ? <OrderedItems items={entity.changedLocalTagDiffs} label="Changed local tags"
         summary={tag => <span className={changeTone(tag.kind)}>{tag.name}: {changeLabel(tag.kind)}</span>}>
         {tag => <>
@@ -161,6 +169,6 @@ export const EntityDiffInspector = memo(function EntityDiffInspector({ entity }:
               </section>)}
           </div>
         </>}
-      </OrderedItems> : <TagComparison entity={entity} />}
+      </OrderedItems> : <TagComparison entity={entity} {...documents} />}
   </section>;
 });

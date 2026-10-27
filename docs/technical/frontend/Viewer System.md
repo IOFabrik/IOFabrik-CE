@@ -228,14 +228,43 @@ The separate metadata list is removed. Dedicated tags, AOI interface, routine,
 and module configuration views remain accessible through child entries or
 inspector links. Comparison views retain the public library navigator.
 
-`metadata-model.ts` maps normalized fields and resolvable references into
-property groups. `MetadataInspector.tsx` renders those groups with shared
-table and button primitives and central theme tokens. Missing values display
-as "Not supplied". Zero and false remain values, program UIDs stay strings,
-dates display in ISO UTC, and task and scan-time units are not inferred.
-Member declarations, task schedules, ports, and connections retain source
-order. The organizer virtualizes inventories above 50 visible rows and supports
-finding entries in collapsed branches. Inspectors show at most 50 fields per page.
+`MetadataInspector.tsx` uses the public `SourceAttributeInspector` from
+ladder-visualizer for exported properties. It receives the original normalized
+object and its document, preserving unfamiliar names, empty strings, whitespace
+and exact values such as `010.0`. The inspector also browses nested XML headers.
+Normalized details and relationship links remain available through **Show
+normalized details and links**; they are labeled separately from exported values.
+Routine tabs include expandable Properties, and selecting a tag opens its
+properties with its controller or program scope retained across refreshes.
+
+Motion Groups lists controller-scoped motion groups and their axis/coordinate
+system members. Missing, conflicting or ambiguous group references appear under
+Unresolved references. Motion/message data and declaration defaults use the
+package's shared configuration tables. Supported tag/parameter comparisons show
+configuration attributes with previous/current values. Existing matched entities
+also show exact header comparisons; unavailable headers never imply additions or
+removals. Unknown fields are inspectable but do not add typed entity detection;
+whole-file Raw remains available for source-only changes.
+
+The pinned package includes the Studio 5000 predefined datatype reference
+catalog. The app browses it through the existing datatype categories and keeps
+its three-column member table, including array extents and nested type links.
+Reference definitions expose provenance and reported byte sizes in their details.
+Exported declarations and observed member structures supersede bundled layouts,
+including empty declarations. Reference types do not become source resources or
+datatype changes. The catalog does not establish a type layout for every Studio
+version.
+
+`metadata-model.ts` supplies the normalized details and resolvable links. Missing
+values display as "Not supplied"; zero and false remain values. Program UIDs stay
+strings, dates display in ISO UTC, and task/scan-time units are not inferred.
+The organizer virtualizes inventories above 50 visible rows. Normalized details
+show at most 50 fields per page; source tables use the package's filtering and
+bounded rendering, with colors inherited from the central theme bridge.
+
+Synthetic component previews: [light theme](../../assets/l5x-properties-light.png)
+and [dark theme](../../assets/l5x-properties-dark.png). These are browser previews,
+not Studio export or native Windows acceptance evidence.
 
 `OrderedItems.tsx` renders collections in source order with optional table
 columns and expandable details. Collections and metadata

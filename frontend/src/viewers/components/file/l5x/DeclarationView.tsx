@@ -1,3 +1,4 @@
+import { ConfigurationTable } from 'ladder-visualizer';
 import { memo, useMemo, useState } from 'react';
 import type {
   AOILocalTag, AOIParameter, NormalizedController, NormalizedDecoratedTagValue,
@@ -32,6 +33,7 @@ export function declarationFields(declaration: Declaration, catalog: Catalog): M
 const DecoratedValue = memo(function DecoratedValue({ value, catalog, onOpen }: {
   value: NormalizedDecoratedTagValue; catalog: Catalog; onOpen?: OpenView;
 }) {
+  if (value.kind === 'configuration') return <ConfigurationTable data={[{ values: [value] }]} />;
   const fields: MetadataField[] = value.kind === 'alarm'
     ? [{ label: 'Alarm type', value: value.alarmType }, { label: 'Alarm class', value: value.alarmClass },
       { label: 'HMI command', value: value.hmiCommand }]
@@ -65,7 +67,7 @@ const DecoratedValue = memo(function DecoratedValue({ value, catalog, onOpen }: 
 const DecoratedValues = memo(function DecoratedValues({ values, catalog, onOpen, label }: {
   values: NormalizedDecoratedTagValue[]; catalog: Catalog; onOpen?: OpenView; label: string;
 }) {
-  return <OrderedItems items={values} label={label} summary={value => value.kind === 'alarm' ? `${value.alarmType} alarm`
+  return <OrderedItems items={values} label={label} summary={value => value.kind === 'configuration' ? value.elementName : value.kind === 'alarm' ? `${value.alarmType} alarm`
     : `${value.name ?? value.dataType ?? value.kind}${value.kind === 'atomic' ? ` = ${formatMetadataValue(value.value)}` : ''}`}>
     {value => <DecoratedValue value={value} catalog={catalog} onOpen={onOpen} />}
   </OrderedItems>;

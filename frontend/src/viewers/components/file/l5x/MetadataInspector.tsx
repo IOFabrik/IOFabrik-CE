@@ -1,5 +1,5 @@
 import { memo, useId, useMemo, useState } from 'react';
-import type { NormalizedController } from 'ladder-visualizer';
+import { ConfigurationTable, SourceAttributeInspector, type PlcDocument, type NormalizedController } from 'ladder-visualizer';
 import { Button } from '../../../../shared/ui/button';
 import { Table, TableBody, TableCell, TableHead, TableRow } from '../../../../shared/ui/table';
 import { buildMetadataModel, formatMetadataValue, metadataLinkTitle, type MetadataField, type MetadataTarget } from './metadata-model';
@@ -24,7 +24,8 @@ export const MetadataPropertyList = memo(function MetadataPropertyList({ fields,
   </TableBody></Table>;
 });
 
-function MetadataInspector({ controller, target, onOpen, onShowRaw, ambiguousProgramUids }: {
+function MetadataInspector({ controller, document, target, onOpen, onShowRaw, ambiguousProgramUids }: {
+  document?: PlcDocument;
   controller: NormalizedController;
   target: MetadataTarget;
   ambiguousProgramUids?: ReadonlySet<string>;
@@ -34,6 +35,7 @@ function MetadataInspector({ controller, target, onOpen, onShowRaw, ambiguousPro
   const headingId = useId();
   const model = useMemo(() => buildMetadataModel(controller, target, ambiguousProgramUids), [controller, target, ambiguousProgramUids]);
   const [page, setPage] = useState(0);
+  const [showNormalized, setShowNormalized] = useState(false);
   // Bound rendering of long member/port/schedule inventories while preserving source order.
   const rows = useMemo(() => model?.groups.flatMap(group => group.fields.length
     ? group.fields.map(field => ({ group: group.title, field }))
@@ -54,8 +56,21 @@ function MetadataInspector({ controller, target, onOpen, onShowRaw, ambiguousPro
     {onShowRaw && <Button variant="ghost" size="sm" onClick={onShowRaw}>View Raw</Button>}
   </section>;
 
+  const referenceType = target.kind === 'data-type' && 'resolution' in model.value
+    && ['Predefined', 'Atomic'].includes(String(model.value.resolution));
+
   return <section aria-labelledby={headingId} className="min-w-0 space-y-4 p-4 text-theme-primary">
     <h2 id={headingId} className="break-words text-sm font-semibold">{model.title}</h2>
+    {model.configurationData?.some(data => data.values.some(value => value.kind === 'configuration')) &&
+      <ConfigurationTable data={model.configurationData} />}
+    {referenceType && <p className="text-xs text-theme-secondary">Bundled reference definition. Exported declarations take precedence.</p>}
+    {document && !referenceType && <>
+      <div className="h-[28rem] min-h-0"><SourceAttributeInspector document={document} value={model.value} /></div>
+      <Button variant="ghost" size="sm" aria-expanded={showNormalized} onClick={() => setShowNormalized(value => !value)}>
+        {showNormalized ? 'Hide normalized details' : 'Show normalized details and links'}
+      </Button>
+    </>}
+    {(!document?.sourceElements?.length || referenceType || showNormalized) && <>
     {groups.map((group, index) => <section key={index} className="overflow-hidden rounded-md border border-theme-default">
       <h3 className="bg-theme-elevated px-3 py-2 text-xs font-semibold [overflow-wrap:anywhere]">{group.title}</h3>
       <MetadataPropertyList fields={group.fields} onOpen={onOpen} />
@@ -65,6 +80,7 @@ function MetadataInspector({ controller, target, onOpen, onShowRaw, ambiguousPro
       <span>Page {currentPage + 1} of {pageCount}</span>
       <Button size="sm" variant="ghost" disabled={currentPage === pageCount - 1} onClick={() => setPage(currentPage + 1)}>Next fields</Button>
     </nav>}
+    </>}
   </section>;
 }
 
