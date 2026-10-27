@@ -18,10 +18,13 @@ import type {
   TaskDiff,
   ParameterDiff,
   ProgramDiff,
+  PlcDocument,
 } from 'ladder-visualizer';
+import type { OrganizerNode } from '../../shared/l5x-organizer-model';
+import type { TabData } from '../../file/l5x/useTabs';
 
 export type L5XDiffNavigatorSectionKind = 'routines' | 'controller-tags' | 'program-tags' | 'program-local-tags' | 'metadata' | 'task' | 'parameter';
-export type L5XDiffTabKind = 'routine' | 'controller-tags' | 'program-tags' | 'program-local-tags' | 'metadata' | 'task' | 'parameter';
+export type L5XDiffTabKind = 'routine' | 'controller-tags' | 'program-tags' | 'program-local-tags' | 'metadata' | 'task' | 'parameter' | 'navigation';
 export type L5XDiffAggregateChangeKind = ChangeKind | 'mixed';
 
 export interface L5XDiffNavigatorItem {
@@ -107,6 +110,7 @@ export interface L5XDiffProgramTagsEntity extends L5XDiffEntityBase {
 
 export interface L5XDiffLocalTagsEntity extends L5XDiffEntityBase {
   kind: 'program-local-tags';
+  programName: string;
   changeKind: L5XDiffAggregateChangeKind;
   changedLocalTagDiffs: ProgramLocalTagDiff[];
   oldDataTypes: NormalizedDataType[];
@@ -138,7 +142,7 @@ export interface L5XDiffParameterEntity extends L5XDiffEntityBase {
   parameterDiff: ParameterDiff;
 }
 
-export type L5XDiffRenderableEntity =
+export type L5XDiffChangeEntity =
   | L5XDiffRoutineEntity
   | L5XDiffControllerTagsEntity
   | L5XDiffProgramTagsEntity
@@ -146,6 +150,19 @@ export type L5XDiffRenderableEntity =
   | L5XDiffTaskEntity
   | L5XDiffParameterEntity
   | L5XDiffMetadataEntity;
+
+export interface L5XDiffNavigationEntity extends L5XDiffEntityBase {
+  kind: 'navigation';
+  oldData?: TabData;
+  newData?: TabData;
+  oldController: NormalizedController;
+  newController: NormalizedController;
+  oldDocument?: PlcDocument;
+  newDocument?: PlcDocument;
+  changes: L5XDiffChangeEntity[];
+}
+
+export type L5XDiffRenderableEntity = L5XDiffChangeEntity | L5XDiffNavigationEntity;
 
 export interface L5XDiffUnsupportedChanges {
   otherRoutineCount: number;
@@ -156,6 +173,7 @@ export interface L5XDiffLayoutViewModel {
   oldController: NormalizedController;
   newController: NormalizedController;
   navigatorSections: L5XDiffNavigatorSection[];
+  navigationTree?: OrganizerNode[];
   tabs: L5XDiffTabDescriptor[];
   entitiesByTabId: Record<string, L5XDiffRenderableEntity>;
   initialTabId: string | null;

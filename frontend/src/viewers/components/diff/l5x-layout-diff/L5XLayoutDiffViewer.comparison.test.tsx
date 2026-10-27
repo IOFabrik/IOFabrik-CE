@@ -28,38 +28,38 @@ beforeEach(() => {
 it('opens task-only settings and schedules with one accessible numeric group count', async () => {
   vi.mocked(loadTextSide).mockResolvedValueOnce(taskSource(false)).mockResolvedValueOnce(taskSource(true));
   render(<L5XLayoutDiffViewer {...props} />);
-  fireEvent.click(await screen.findByRole('button', { name: 'Tasks / Periodic' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Periodic' }));
   const fields = within(screen.getByRole('table', { name: 'Periodic fields' }));
   expect(fields.getByRole('row', { name: 'Priority 10 12' })).toBeVisible();
   expect(fields.getByRole('row', { name: 'Rate 100 50' })).toBeVisible();
   const sequences = within(screen.getByRole('table', { name: 'Scheduled program order' })).getAllByRole('list');
   expect(within(sequences[0]).getAllByRole('listitem').map(item => item.textContent)).toEqual(['First', 'Second']);
   expect(within(sequences[1]).getAllByRole('listitem').map(item => item.textContent)).toEqual(['Second', 'First']);
-  expect(screen.getByRole('img', { name: '1 changed entries in Tasks' })).toHaveTextContent(/^1$/);
+  expect(screen.getByRole('img', { name: '1 changed entries in Periodic' })).toHaveTextContent(/^1$/);
   expect(screen.queryByText('1 changed')).not.toBeInTheDocument();
 });
 
-it('shows exact parameter defaults and keeps parameter counts separate from their parent program', async () => {
+it('shows parameter defaults in the consolidated table and retains supported change counts', async () => {
   vi.mocked(loadTextSide).mockResolvedValueOnce(parameters).mockResolvedValueOnce(parameters.replace('Value="7"', 'Value="0"'));
   render(<L5XLayoutDiffViewer {...props} />);
-  fireEvent.click(await screen.findByRole('button', { name: 'ProgramParamsV35 Parameters / Recipe' }));
-  const table = screen.getByRole('table', { name: 'Recipe fields' });
-  expect(table).toHaveTextContent('Default data');
-  expect(table).toHaveTextContent('7');
-  expect(table).toHaveTextContent('0');
-  expect(screen.getByRole('img', { name: '1 changed entries in ProgramParamsV35 Parameters' })).toHaveTextContent(/^1$/);
-  expect(screen.getByRole('img', { name: '1 changed entries in Program Properties' })).toHaveTextContent(/^1$/);
-  expect(screen.getByRole('region', { name: 'Recipe comparison' })).toHaveTextContent('Program ProgramParamsV35 / Parameter Recipe');
+  fireEvent.click(await screen.findByRole('button', { name: 'Parameters and Local Tags' }));
+  const table = within(screen.getByRole('table', { name: 'Program declaration changes' }));
+  expect(table.getByRole('row', { name: /Recipe modified/ })).toBeVisible();
+  fireEvent.click(table.getByRole('button', { name: /Recipe/ }));
+  expect(screen.getByRole('region', { name: 'Previous version' })).toHaveTextContent('7');
+  expect(screen.getByRole('region', { name: 'Current version' })).toHaveTextContent('0');
+  expect(screen.getByRole('img', { name: '1 changed entries in Parameters and Local Tags' })).toHaveTextContent(/^1$/);
+  expect(screen.getByRole('img', { name: '1 changed entries in ProgramParamsV35' })).toHaveTextContent(/^1$/);
 });
 
-it('reports parameter renames as a removal and addition with explicit missing-side values', async () => {
+it('preserves comparator-reported removals and additions even when a renamed parameter retains its UID', async () => {
   vi.mocked(loadTextSide).mockResolvedValueOnce(parameters).mockResolvedValueOnce(parameters.replace('Name="Recipe"', 'Name="NewRecipe"'));
   render(<L5XLayoutDiffViewer {...props} />);
-  fireEvent.click(await screen.findByRole('button', { name: 'ProgramParamsV35 Parameters / Recipe' }));
-  expect(screen.getByRole('row', { name: 'Name Recipe Not present' })).toBeVisible();
-  fireEvent.click(screen.getByRole('button', { name: 'ProgramParamsV35 Parameters / NewRecipe' }));
-  expect(screen.getByRole('row', { name: 'Name Not present NewRecipe' })).toBeVisible();
-  expect(screen.getByRole('img', { name: '2 changed entries in ProgramParamsV35 Parameters' })).toHaveTextContent(/^2$/);
+  fireEvent.click(await screen.findByRole('button', { name: 'Parameters and Local Tags' }));
+  const table = within(screen.getByRole('table', { name: 'Program declaration changes' }));
+  expect(table.getByRole('row', { name: /NewRecipe added Not present → InOut/ })).toBeVisible();
+  expect(table.getByRole('row', { name: /Recipe removed InOut → Not present/ })).toBeVisible();
+  expect(screen.getByRole('img', { name: '2 changed entries in Parameters and Local Tags' })).toHaveTextContent(/^2$/);
 });
 
 it('keeps source-only changes and their exact original revisions visible with zero typed changes', async () => {
@@ -67,7 +67,7 @@ it('keeps source-only changes and their exact original revisions visible with ze
   const current = previous.replace('before', 'after') + '\r\n';
   vi.mocked(loadTextSide).mockResolvedValueOnce(previous).mockResolvedValueOnce(current);
   render(<L5XDiffViewer {...props} />);
-  await screen.findByText('No changes in supported comparisons');
+  await screen.findByText(/No changes in supported comparisons\./);
   expect(screen.getByRole('region', { name: 'Comparison coverage' })).toHaveTextContent('Original source text differs');
   const footer = screen.getByRole('contentinfo');
   expect(within(footer).getByRole('region', { name: 'Comparison coverage' })).toBeVisible();
@@ -86,7 +86,7 @@ it('retains source inspection alongside task changes and opaque content', async 
   const current = taskSource(true).replace('</Controller>', '<Security Code="after" /></Controller>');
   vi.mocked(loadTextSide).mockResolvedValueOnce(previous).mockResolvedValueOnce(current);
   render(<L5XDiffViewer {...props} />);
-  await screen.findByRole('button', { name: 'Tasks / Periodic' });
+  await screen.findByRole('button', { name: 'Periodic' });
   expect(screen.getByRole('region', { name: 'Comparison coverage' })).toHaveTextContent('Original source text differs');
   const footer = screen.getByRole('contentinfo');
   expect(within(footer).getByRole('region', { name: 'Comparison coverage' })).toBeVisible();

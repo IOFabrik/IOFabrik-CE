@@ -9,7 +9,7 @@ import type { TabData } from './useTabs';
 import OrderedItems from './OrderedItems';
 import { Input } from '../../../../shared/ui/input';
 
-type Declaration = AOIParameter | AOILocalTag | NormalizedProgramLocalTag | NormalizedProgramParameter;
+export type Declaration = AOIParameter | AOILocalTag | NormalizedProgramLocalTag | NormalizedProgramParameter;
 type OpenView = (data: TabData, title: string) => void;
 type Catalog = NormalizedController['dataTypes'];
 
@@ -32,6 +32,7 @@ export function declarationFields(declaration: Declaration, catalog: Catalog): M
 const DecoratedValue = memo(function DecoratedValue({ value, catalog, onOpen }: {
   value: NormalizedDecoratedTagValue; catalog: Catalog; onOpen?: OpenView;
 }) {
+  if (value.kind === 'configuration') return <MetadataPropertyList fields={Object.entries(value.attributes).map(([label, entry]) => ({ label, value: entry }))} onOpen={onOpen} />;
   const fields: MetadataField[] = value.kind === 'alarm'
     ? [{ label: 'Alarm type', value: value.alarmType }, { label: 'Alarm class', value: value.alarmClass },
       { label: 'HMI command', value: value.hmiCommand }]
@@ -66,7 +67,7 @@ const DecoratedValues = memo(function DecoratedValues({ values, catalog, onOpen,
   values: NormalizedDecoratedTagValue[]; catalog: Catalog; onOpen?: OpenView; label: string;
 }) {
   return <OrderedItems items={values} label={label} summary={value => value.kind === 'alarm' ? `${value.alarmType} alarm`
-    : `${value.name ?? value.dataType ?? value.kind}${value.kind === 'atomic' ? ` = ${formatMetadataValue(value.value)}` : ''}`}>
+    : value.kind === 'configuration' ? value.elementName : `${value.name ?? value.dataType ?? value.kind}${value.kind === 'atomic' ? ` = ${formatMetadataValue(value.value)}` : ''}`}>
     {value => <DecoratedValue value={value} catalog={catalog} onOpen={onOpen} />}
   </OrderedItems>;
 });
@@ -86,7 +87,7 @@ const DeclarationComments = memo(function DeclarationComments({ comments, onOpen
   </OrderedItems>;
 });
 
-const DeclarationDetails = memo(function DeclarationDetails({ declaration, catalog, onOpen }: {
+export const DeclarationDetails = memo(function DeclarationDetails({ declaration, catalog, onOpen }: {
   declaration: Declaration; catalog: Catalog; onOpen?: OpenView;
 }) {
   const fields = useMemo(() => declarationFields(declaration, catalog), [declaration, catalog]);

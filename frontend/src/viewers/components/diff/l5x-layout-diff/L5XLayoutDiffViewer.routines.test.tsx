@@ -39,7 +39,7 @@ it('navigates same-name program/AOI routines, preserves FBD sheet and mode acros
   const program = await screen.findByRole('button', { name: 'Program Shared / Logic', pressed: true });
   const aoi = screen.getByRole('button', { name: 'AOI Shared / Logic' });
   expect(program).toHaveAttribute('aria-pressed', 'true');
-  expect(aoi).toHaveTextContent('FBDModified');
+  expect(aoi).toHaveTextContent('Modified');
   fireEvent.click(aoi);
   const sheets = screen.getByRole('combobox', { name: 'FBD comparison' });
   fireEvent.change(sheets, { target: { value: within(sheets).getAllByRole('option')[1].getAttribute('value') } });
@@ -55,7 +55,7 @@ it('navigates same-name program/AOI routines, preserves FBD sheet and mode acros
   expect(screen.getByRole('button', { name: 'Side by side' })).toHaveAttribute('aria-pressed', 'true');
   expect(screen.getAllByRole('img', { name: /1 changed entries in (Program|AOI) Shared/ })).toHaveLength(2);
   expect(loadTextSide).toHaveBeenCalledTimes(2);
-  fireEvent.change(screen.getByRole('textbox', { name: 'Find changed entry' }), { target: { value: 'AOI' } });
+  fireEvent.change(screen.getByRole('textbox', { name: 'Find changed entry' }), { target: { value: 'Add-On Instructions' } });
   expect(screen.queryByRole('button', { name: 'Program Shared / Logic' })).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'AOI Shared / Logic' })).toBeInTheDocument();
 });
@@ -69,8 +69,8 @@ it('retains added and deleted owner context in the organizer with one routine co
   const added = screen.getByRole('button', { name: 'AOI AddedOwner / Logic' });
   expect(removed).toHaveTextContent('Removed');
   expect(added).toHaveTextContent('Added');
-  expect(within(screen.getByRole('button', { name: /Program DeletedOwner.*1 changed/ })).getByRole('img')).toBeVisible();
-  expect(within(screen.getByRole('button', { name: /AOI AddedOwner.*1 changed/ })).getByRole('img')).toBeVisible();
+  expect(within(removed).getByRole('img')).toHaveTextContent('1');
+  expect(within(added).getByRole('img')).toHaveTextContent('1');
   fireEvent.click(added);
   expect(screen.getByRole('region', { name: 'AOI AddedOwner / Logic comparison' })).toHaveTextContent('Added');
   expect(loadTextSide).toHaveBeenCalledTimes(2);

@@ -9,7 +9,7 @@ import { formatMetadataValue } from '../../file/l5x/metadata-model';
 import type { L5XDiffAggregateChangeKind, L5XDiffMetadataEntity, L5XDiffRenderableEntity } from './types';
 import { TaskProgramInspector } from './TaskProgramInspector';
 
-type Entity = Exclude<L5XDiffRenderableEntity, { kind: 'routine' }>;
+type Entity = Exclude<L5XDiffRenderableEntity, { kind: 'routine' | 'navigation' }>;
 type TagsEntity = Extract<Entity, { kind: 'controller-tags' | 'program-tags' }>;
 const changeTone = (kind: L5XDiffAggregateChangeKind) => kind === 'added' ? 'text-theme-added'
   : kind === 'removed' ? 'text-theme-removed' : 'text-theme-modified';

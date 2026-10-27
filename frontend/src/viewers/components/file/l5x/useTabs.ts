@@ -21,6 +21,9 @@ export type TabType =
   | 'program-tags' 
   | 'program-local-tags'
   | 'program-parameters'
+  | 'program-declarations'
+  | 'trend'
+  | 'tag'
   | 'trends'
   | 'watch-lists'
   | 'controller-info' 
@@ -42,7 +45,9 @@ export interface Tab {
 export type TabData = 
   | { type: 'routine'; programIndex: number; routineIndex: number; programName?: string; programUid?: string; programUidAmbiguous?: boolean; routineName?: string }
   | { type: 'controller-tags' }
-  | { type: 'program-tags' | 'program-local-tags' | 'program-parameters'; programIndex: number; programName: string; programUid?: string; programUidAmbiguous?: boolean }
+  | { type: 'program-tags' | 'program-local-tags' | 'program-parameters' | 'program-declarations'; programIndex: number; programName: string; programUid?: string; programUidAmbiguous?: boolean }
+  | { type: 'trend'; name: string; uid?: string }
+  | { type: 'tag'; name: string }
   | { type: 'trends' | 'watch-lists' }
   | { type: 'controller-info' }
   | { type: 'data-type'; dataTypeName: string; view?: DataTypeViewMode }
@@ -112,7 +117,10 @@ export function generateTabId(data: TabData): string {
     case 'program-tags':
     case 'program-local-tags':
     case 'program-parameters':
+    case 'program-declarations':
       return JSON.stringify([data.type, programIdentityKey({ name: data.programName, uid: data.programUid, ambiguousUid: data.programUidAmbiguous })]);
+    case 'trend': return JSON.stringify(['trend', data.uid ?? data.name]);
+    case 'tag': return JSON.stringify(['tag', data.name]);
     case 'trends':
     case 'watch-lists':
       return data.type;
@@ -158,14 +166,14 @@ function refreshProgramOwners(tabs: Tab[], programs: NormalizedController['progr
   const updated = tabs.map(tab => {
     const data = tab.data;
     const target = data.type === 'metadata' && data.target.kind === 'program' ? data.target : undefined;
-    const view = data.type === 'routine' || data.type === 'program-tags' || data.type === 'program-local-tags' || data.type === 'program-parameters' ? data : undefined;
+    const view = data.type === 'routine' || data.type === 'program-tags' || data.type === 'program-local-tags' || data.type === 'program-parameters' || data.type === 'program-declarations' ? data : undefined;
     const uid = target?.uid ?? view?.programUid;
     if (uid === undefined || ambiguousUids.has(uid) || target?.ambiguousUid || view?.programUidAmbiguous) return tab;
     const program = findProgram(programs, { uid });
     if (!program || program.name === (target?.name ?? view?.programName)) return tab;
     changed = true;
     if (target) return { ...tab, title: `${program.name} Metadata`, data: { type: 'metadata' as const, target: { ...target, name: program.name } } };
-    if (view) return { ...tab, title: view.type === 'routine' ? tab.title : `${program.name} ${view.type === 'program-tags' ? 'Tags' : view.type === 'program-local-tags' ? 'Local Tags' : 'Parameters'}`,
+    if (view) return { ...tab, title: view.type === 'routine' ? tab.title : `${program.name} ${view.type === 'program-declarations' ? 'Parameters and Local Tags' : view.type === 'program-tags' ? 'Tags' : view.type === 'program-local-tags' ? 'Local Tags' : 'Parameters'}`,
       data: { ...view, programName: program.name } };
     return tab;
   });

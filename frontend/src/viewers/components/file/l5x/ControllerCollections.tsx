@@ -40,20 +40,26 @@ const penColumns = penColumnFields.map(([key, header]) => ({
 }));
 const penDetails = penFields.filter(([key]) => key !== 'name' && !penColumnFields.some(([columnKey]) => columnKey === key));
 
+export const TrendDetails = memo(function TrendDetails({ trend, onOpen }: {
+  trend: NormalizedTrend; onOpen: (data: TabData, title: string) => void;
+}) {
+  return <>
+    <h3 className="text-xs font-semibold">Pens</h3>
+    <OrderedItems items={trend.pens} label="Pens" summaryHeader="Name" summary={pen => formatMetadataValue(pen.name)} columns={penColumns}>
+      {pen => <MetadataPropertyList fields={penDetails.map(([key, label]) => ({ label, value: pen[key] }))} onOpen={onOpen} />}
+    </OrderedItems>
+    <h3 className="text-xs font-semibold">Trend settings</h3>
+    <MetadataPropertyList fields={trendFields.map(([key, label]) => ({ label, value: trend[key] }))} onOpen={onOpen} />
+  </>;
+});
+
 function ControllerCollections({ controller, type, onOpen }: {
   controller: NormalizedController; type: 'trends' | 'watch-lists';
   onOpen: (data: TabData, title: string) => void;
 }) {
   return type === 'trends' ? <OrderedItems items={controller.trends ?? []} label="Trends" summaryHeader="Name"
     summary={trend => formatMetadataValue(trend.name)} columns={trendColumns}>
-    {trend => <>
-      <h3 className="text-xs font-semibold">Pens</h3>
-      <OrderedItems items={trend.pens} label="Pens" summaryHeader="Name" summary={pen => formatMetadataValue(pen.name)} columns={penColumns}>
-        {pen => <MetadataPropertyList fields={penDetails.map(([key, label]) => ({ label, value: pen[key] }))} onOpen={onOpen} />}
-      </OrderedItems>
-      <h3 className="text-xs font-semibold">Trend settings</h3>
-      <MetadataPropertyList fields={trendFields.map(([key, label]) => ({ label, value: trend[key] }))} onOpen={onOpen} />
-    </>}
+    {trend => <TrendDetails trend={trend} onOpen={onOpen} />}
   </OrderedItems> : <OrderedItems items={controller.quickWatchLists ?? []} label="Quick Watch Lists" summaryHeader="Name"
     summary={list => formatMetadataValue(list.name)}
     columns={[{ header: 'Watch tags', render: list => list.watchTags.length, className: 'text-right tabular-nums' }]}>

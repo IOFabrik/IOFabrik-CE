@@ -53,6 +53,9 @@ export function metadataLinkTitle(data: TabData): string {
     case 'program-tags': return `${data.programName} Tags`;
     case 'program-local-tags': return `${data.programName} Local Tags`;
     case 'program-parameters': return `${data.programName} Parameters`;
+    case 'program-declarations': return `${data.programName} Parameters and Local Tags`;
+    case 'tag': return data.name;
+    case 'trend': return data.name;
     case 'trends': return 'Trends';
     case 'watch-lists': return 'Quick Watch Lists';
     case 'aoi-parameters': return `${data.aoiName} Parameters`;
@@ -90,7 +93,7 @@ export function buildMetadataModel(controller: NormalizedController, target: Met
           { label: 'Tasks', value: controller.tasks?.length ?? 0 },
           { label: 'AOI definitions', value: controller.aois.length },
           { label: 'Data types', value: catalog.length }, { label: 'Modules', value: controller.modules.length },
-          { label: 'Trends', value: controller.trends?.length ?? 0, link: { type: 'trends' } },
+          { label: 'Trends', value: controller.trends?.length ?? 0 },
           { label: 'Quick-watch lists', value: controller.quickWatchLists?.length ?? 0, link: { type: 'watch-lists' } },
         ] },
         { title: 'Vendor metadata', fields: scalarMetadata.map(([label, value]) => ({ label, value })) },
@@ -129,11 +132,11 @@ export function buildMetadataModel(controller: NormalizedController, target: Met
       }
       return { title: `${program.name} Metadata`, groups: [{ title: 'Program', fields: properties },
         { title: 'Views', fields: [{ label: 'Program tags', value: program.tags.length,
-          link: { type: 'program-tags', programIndex, programName: program.name, programUid: identity.uid, programUidAmbiguous: identity.ambiguousUid } },
+          link: { type: 'program-declarations', programIndex, programName: program.name, programUid: identity.uid, programUidAmbiguous: identity.ambiguousUid } },
           { label: 'Local tags', value: program.localTags.length,
-            link: { type: 'program-local-tags', programIndex, programName: program.name, programUid: identity.uid, programUidAmbiguous: identity.ambiguousUid } },
+            link: { type: 'program-declarations', programIndex, programName: program.name, programUid: identity.uid, programUidAmbiguous: identity.ambiguousUid } },
           { label: 'Parameters', value: program.parameters.length,
-            link: { type: 'program-parameters', programIndex, programName: program.name, programUid: identity.uid, programUidAmbiguous: identity.ambiguousUid } }] }] };
+            link: { type: 'program-declarations', programIndex, programName: program.name, programUid: identity.uid, programUidAmbiguous: identity.ambiguousUid } }] }] };
     }
     case 'task': {
       const task = controller.tasks?.find(candidate => candidate.name === target.name);
@@ -184,8 +187,9 @@ export function buildMetadataModel(controller: NormalizedController, target: Met
       ] };
     }
     case 'module': {
-      const module = controller.modules.find(candidate => target.name || target.moduleId === undefined
+      const matches = controller.modules.filter(candidate => target.name || target.moduleId === undefined
         ? candidate.name === target.name : candidate.id === target.moduleId);
+      const module = matches.length === 1 ? matches[0] : undefined;
       if (!module) return null;
       const properties = fields(module, [['name', 'Name'], ['id', 'Module ID'], ['description', 'Description'],
         ['catalogNumber', 'Catalog number'], ['category', 'Category'], ['usage', 'Usage'],
