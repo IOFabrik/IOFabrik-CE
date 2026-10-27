@@ -1,5 +1,5 @@
 import { memo, useCallback, useId, useMemo, useRef, type KeyboardEvent } from 'react';
-import type { NormalizedController, NormalizedDataType } from 'ladder-visualizer';
+import type { NormalizedController, NormalizedDataType, PlcDocument } from 'ladder-visualizer';
 import { Button } from '../../../../shared/ui/button';
 import { DataTypeTable } from './DataTypeTable';
 import MetadataInspector from './MetadataInspector';
@@ -7,8 +7,9 @@ import type { DataTypeViewMode, TabData } from './useTabs';
 
 const views: DataTypeViewMode[] = ['table', 'other'];
 
-const DataTypeView = memo(function DataTypeView({ controller, dataTypeName, view = 'table', onViewChange, onDataTypeSelect, onOpen, onShowRaw }: {
+const DataTypeView = memo(function DataTypeView({ controller, document, dataTypeName, view = 'table', onViewChange, onDataTypeSelect, onOpen, onShowRaw }: {
   controller: NormalizedController;
+  document?: PlcDocument;
   dataTypeName: string;
   view?: DataTypeViewMode;
   onViewChange: (view: DataTypeViewMode) => void;
@@ -52,7 +53,7 @@ const DataTypeView = memo(function DataTypeView({ controller, dataTypeName, view
     </div>
     <div role="tabpanel" id={`${id}-other-panel`} aria-labelledby={`${id}-other-tab`} hidden={view !== 'other'}
       tabIndex={0} className={`min-h-0 flex-1 overflow-auto ${view !== 'other' ? 'hidden' : ''}`}>
-      <MetadataInspector controller={controller} target={{ kind: 'data-type', name: dataTypeName }} onOpen={onOpen} onShowRaw={onShowRaw} />
+      <MetadataInspector document={document} controller={controller} target={{ kind: 'data-type', name: dataTypeName }} onOpen={onOpen} onShowRaw={onShowRaw} />
     </div>
   </div>;
 });

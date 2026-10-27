@@ -29,9 +29,9 @@ it('opens task-only settings and schedules with one accessible numeric group cou
   vi.mocked(loadTextSide).mockResolvedValueOnce(taskSource(false)).mockResolvedValueOnce(taskSource(true));
   render(<L5XLayoutDiffViewer {...props} />);
   fireEvent.click(await screen.findByRole('button', { name: 'Tasks / Periodic' }));
-  const fields = within(screen.getByRole('table', { name: 'Periodic fields' }));
-  expect(fields.getByRole('row', { name: 'Priority 10 12' })).toBeVisible();
-  expect(fields.getByRole('row', { name: 'Rate 100 50' })).toBeVisible();
+  const fields = within(screen.getByRole('table', { name: 'Exported property changes' }));
+  expect(fields.getByRole('row', { name: 'Priority modified 10 12' })).toBeVisible();
+  expect(fields.getByRole('row', { name: 'Rate modified 100 50' })).toBeVisible();
   const sequences = within(screen.getByRole('table', { name: 'Scheduled program order' })).getAllByRole('list');
   expect(within(sequences[0]).getAllByRole('listitem').map(item => item.textContent)).toEqual(['First', 'Second']);
   expect(within(sequences[1]).getAllByRole('listitem').map(item => item.textContent)).toEqual(['Second', 'First']);
@@ -43,10 +43,14 @@ it('shows exact parameter defaults and keeps parameter counts separate from thei
   vi.mocked(loadTextSide).mockResolvedValueOnce(parameters).mockResolvedValueOnce(parameters.replace('Value="7"', 'Value="0"'));
   render(<L5XLayoutDiffViewer {...props} />);
   fireEvent.click(await screen.findByRole('button', { name: 'ProgramParamsV35 Parameters / Recipe' }));
-  const table = screen.getByRole('table', { name: 'Recipe fields' });
-  expect(table).toHaveTextContent('Default data');
-  expect(table).toHaveTextContent('7');
-  expect(table).toHaveTextContent('0');
+  expect(screen.getByRole('row', { name: 'Dimensions unchanged [2,3] [2,3]' })).toBeVisible();
+  for (const [label, value] of [['Previous defaults', '7'], ['Current defaults', '0']]) {
+    const side = within(screen.getByRole('region', { name: label }));
+    fireEvent.click(side.getByRole('button', { name: '1. Recipe DINT InOut' }));
+    fireEvent.click(side.getByRole('button', { name: '1. Decorated' }));
+    fireEvent.click(side.getByRole('button', { name: '1. DINT' }));
+    expect(side.getByRole('button', { name: `1. [0,0] = ${value}` })).toBeVisible();
+  }
   expect(screen.getByRole('img', { name: '1 changed entries in ProgramParamsV35 Parameters' })).toHaveTextContent(/^1$/);
   expect(screen.getByRole('img', { name: '1 changed entries in Program Properties' })).toHaveTextContent(/^1$/);
   expect(screen.getByRole('region', { name: 'Recipe comparison' })).toHaveTextContent('Program ProgramParamsV35 / Parameter Recipe');
@@ -56,9 +60,9 @@ it('reports parameter renames as a removal and addition with explicit missing-si
   vi.mocked(loadTextSide).mockResolvedValueOnce(parameters).mockResolvedValueOnce(parameters.replace('Name="Recipe"', 'Name="NewRecipe"'));
   render(<L5XLayoutDiffViewer {...props} />);
   fireEvent.click(await screen.findByRole('button', { name: 'ProgramParamsV35 Parameters / Recipe' }));
-  expect(screen.getByRole('row', { name: 'Name Recipe Not present' })).toBeVisible();
+  expect(screen.getByRole('row', { name: 'Name removed Recipe Not present' })).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: 'ProgramParamsV35 Parameters / NewRecipe' }));
-  expect(screen.getByRole('row', { name: 'Name Not present NewRecipe' })).toBeVisible();
+  expect(screen.getByRole('row', { name: 'Name added Not present NewRecipe' })).toBeVisible();
   expect(screen.getByRole('img', { name: '2 changed entries in ProgramParamsV35 Parameters' })).toHaveTextContent(/^2$/);
 });
 

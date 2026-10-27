@@ -1,7 +1,9 @@
 import { memo, useCallback, useState } from "react";
 import { AlertCircle, TriangleAlert } from "lucide-react";
 import {
+  SourceAttributeInspector,
   FBDDiagram,
+  type PlcDocument,
   StructuredTextViewer,
   RawRoutineViewer,
   VirtualizedLadderDiagram,
@@ -16,6 +18,7 @@ import { IOFABRIK_LADDER_THEME } from "./theme";
 
 interface L5XRoutineViewerProps {
   routine: NormalizedRoutine;
+  document?: PlcDocument;
   instructionContext?: InstructionContext;
   fbdSheetIndex?: number;
   onFbdSheetIndexChange?: (sheetIndex: number) => void;
@@ -126,7 +129,7 @@ function FBDRoutineViewer({
 }
 
 /** Shared routine renderer used by program-owned and AOI-owned tabs. */
-export const L5XRoutineViewer = memo(function L5XRoutineViewer({
+const RoutineContent = memo(function RoutineContent({
   routine,
   instructionContext,
   fbdSheetIndex,
@@ -164,4 +167,16 @@ export const L5XRoutineViewer = memo(function L5XRoutineViewer({
   }
 
   return <UnsupportedRoutine routineType={routine.type} />;
+});
+
+export const L5XRoutineViewer = memo(function L5XRoutineViewer(props: L5XRoutineViewerProps) {
+  const [showProperties, setShowProperties] = useState(false);
+  return <div className="flex h-full min-h-0 flex-col">
+    {props.document && <details className="shrink-0 border-b border-theme-default p-3 text-xs text-theme-primary"
+      onToggle={event => setShowProperties(event.currentTarget.open)}>
+      <summary className="cursor-pointer">Properties</summary>
+      {showProperties && <div className="h-80 py-3"><SourceAttributeInspector tableOnly pinName className="l5x-attribute-table" document={props.document} value={props.routine} /></div>}
+    </details>}
+    <div className="min-h-0 flex-1"><RoutineContent {...props} /></div>
+  </div>;
 });

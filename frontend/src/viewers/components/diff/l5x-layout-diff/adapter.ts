@@ -264,7 +264,6 @@ function buildEntityInspections(oldController: NormalizedController, newControll
   diff: BuildL5XDiffLayoutViewModelInput['diff']): Array<L5XDiffMetadataEntity | L5XDiffLocalTagsEntity> {
   const entities: Array<L5XDiffMetadataEntity | L5XDiffLocalTagsEntity> = [];
   const addMetadata = (target: L5XDiffMetadataEntity['target'], changeKind: ChangeKind,
-    propertyChanges: L5XDiffMetadataEntity['propertyChanges'] = [],
     extra: Pick<L5XDiffMetadataEntity, 'memberDiffs' | 'aoiDiff' | 'programDiff'> = {}) => {
     const key = target.kind === 'module' && !target.name ? `id:${target.moduleId}`
       : encodeSegment(target.kind === 'controller' ? '' : target.name);
@@ -273,14 +272,14 @@ function buildEntityInspections(oldController: NormalizedController, newControll
     entities.push({ kind: 'metadata', semanticId, navigatorItemId: buildNavigatorItemId(semanticId),
       tab: { id: buildTabId(semanticId), semanticId, kind: 'metadata',
         title: target.kind === 'controller' ? 'Controller properties' : `${target.name || (target.kind === 'module' ? target.moduleId : '')} ${labels[target.kind]}` },
-      target, changeKind, propertyChanges, ...extra,
+      target, changeKind, ...extra,
       oldController: changeKind === 'added' ? undefined : oldController,
       newController: changeKind === 'removed' ? undefined : newController });
   };
-  if (diff.controllerInfo.changes.length) addMetadata({ kind: 'controller' }, 'modified', diff.controllerInfo.changes);
+  if (diff.controllerInfo.changes.length) addMetadata({ kind: 'controller' }, 'modified');
   for (const program of sortByName(diff.programs)) {
     if (program.kind !== 'modified' || program.propertyChanges?.length || program.parameterDiffs?.length)
-      addMetadata({ kind: 'program', name: program.name }, program.kind, program.propertyChanges, { programDiff: program });
+      addMetadata({ kind: 'program', name: program.name }, program.kind, { programDiff: program });
     if (program.localTagDiffs?.length) {
       const semanticId = `program-local-tags:${encodeSegment(program.name)}`;
       entities.push({ kind: 'program-local-tags', semanticId, navigatorItemId: buildNavigatorItemId(semanticId),
@@ -290,15 +289,15 @@ function buildEntityInspections(oldController: NormalizedController, newControll
     }
   }
   for (const type of sortByName(diff.dataTypes))
-    addMetadata({ kind: 'data-type', name: type.name }, type.kind, type.propertyChanges, { memberDiffs: type.memberDiffs });
+    addMetadata({ kind: 'data-type', name: type.name }, type.kind, { memberDiffs: type.memberDiffs });
   for (const module of sortByName(diff.modules))
-    addMetadata({ kind: 'module', name: module.name, moduleId: module.id }, module.kind, module.propertyChanges);
+    addMetadata({ kind: 'module', name: module.name, moduleId: module.id }, module.kind);
   for (const aoi of sortByName(diff.aois)) {
     const hasSummaryChanges = [aoi.parameterSummary, aoi.localTagSummary].some(summary =>
       summary && summary.added + summary.removed + summary.modified > 0);
     // Routine-only changes already have their own entries and counts.
     if (aoi.kind !== 'modified' || aoi.propertyChanges?.length || hasSummaryChanges)
-      addMetadata({ kind: 'aoi', name: aoi.name }, aoi.kind, aoi.propertyChanges, { aoiDiff: aoi });
+      addMetadata({ kind: 'aoi', name: aoi.name }, aoi.kind, { aoiDiff: aoi });
   }
   return entities;
 }

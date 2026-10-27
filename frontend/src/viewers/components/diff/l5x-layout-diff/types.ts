@@ -2,7 +2,6 @@ import type {
   AOIDiff,
   DataTypeMemberDiff,
   ProgramLocalTagDiff,
-  PropertyChange,
   ChangeKind,
   InstructionContext,
   NormalizedAOI,
@@ -119,7 +118,6 @@ export interface L5XDiffMetadataEntity extends L5XDiffEntityBase {
   target: { kind: 'controller' } | { kind: 'program' | 'aoi' | 'data-type'; name: string } | { kind: 'module'; name: string; moduleId?: number };
   oldController?: NormalizedController;
   newController?: NormalizedController;
-  propertyChanges: PropertyChange[];
   memberDiffs?: DataTypeMemberDiff[];
   aoiDiff?: AOIDiff;
   programDiff?: ProgramDiff;

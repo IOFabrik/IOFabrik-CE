@@ -26,6 +26,7 @@ import { buildL5XDiffLayoutViewModel } from './adapter';
 import { RoutineDiffInspector } from './RoutineDiffInspector';
 import { L5XDiffNavigator } from './L5XDiffNavigator';
 import { EntityDiffInspector } from './EntityDiffInspector';
+import { SourceAttributeComparison, type SourceDocuments } from './SourceAttributeComparison';
 import type { L5XDiffRenderableEntity } from './types';
 import { useDiffTabs } from './useDiffTabs';
 
@@ -161,19 +162,24 @@ export function clearL5XLayoutDiffCache(): void {
 function RenderEntityDetails({
   entity,
   isDarkMode,
+  ...documents
 }: {
   entity: L5XDiffRenderableEntity;
   isDarkMode: boolean;
-}): JSX.Element {
+} & SourceDocuments): JSX.Element {
   if (entity.kind === 'routine') {
     return (
-      <div className="h-full min-h-0">
-        <RoutineDiffInspector entity={entity} isDarkMode={isDarkMode} />
+      <div className="flex h-full min-h-0 flex-col">
+        <details className="shrink-0 border-b border-theme-default p-3 text-xs text-theme-primary">
+          <summary className="cursor-pointer">Properties</summary>
+          <SourceAttributeComparison {...documents} oldValue={entity.oldRoutine} newValue={entity.newRoutine} />
+        </details>
+        <div className="min-h-0 flex-1"><RoutineDiffInspector entity={entity} isDarkMode={isDarkMode} /></div>
       </div>
     );
   }
 
-  return <EntityDiffInspector entity={entity} />;
+  return <EntityDiffInspector entity={entity} {...documents} />;
 }
 
 function L5XLayoutDiffViewer({
@@ -464,10 +470,12 @@ function L5XLayoutDiffViewer({
 
               <div className="relative flex-1 min-h-0 overflow-hidden">
                 {fbdEntities.map(entity => <div key={entity.tab.id} className={entity.tab.id === activeTabId ? 'h-full' : 'hidden'}>
-                  <RoutineDiffInspector entity={entity} isDarkMode={isDarkMode} />
+                  <RenderEntityDetails entity={entity} isDarkMode={isDarkMode}
+                    oldDocument={bundle?.oldDocument?.data} newDocument={bundle?.newDocument?.data} />
                 </div>)}
                 {activeFbd ? null : activeEntity ? (
-                  <RenderEntityDetails key={activeEntity.tab.id} entity={activeEntity} isDarkMode={isDarkMode} />
+                  <RenderEntityDetails key={activeEntity.tab.id} entity={activeEntity} isDarkMode={isDarkMode}
+                    oldDocument={bundle?.oldDocument?.data} newDocument={bundle?.newDocument?.data} />
                 ) : (
                   <div className="flex h-full items-center justify-center bg-theme-surface text-theme-secondary">
                     Select a changed entry in the navigator.
