@@ -253,6 +253,12 @@ and counts, retain previous-revision paths for removed entries, and label contex
 without claiming unsupported data was compared. New navigation branches do not
 introduce semantic comparison algorithms.
 
+Synthetic navigation previews: file [light](../../assets/l5x-navigation-light.png)
+and [dark](../../assets/l5x-navigation-dark.png), comparison
+[light](../../assets/l5x-navigation-comparison-light.png) and
+[dark](../../assets/l5x-navigation-comparison-dark.png). These show browser components with
+synthetic exports, not native Windows or Studio acceptance tests.
+
 `MetadataInspector.tsx` uses ladder-visualizer's public `SourceAttributeInspector`
 with `tableOnly` and `pinName` for exported properties. Controller and module
 views use the same options on `ControllerInfo` and `ModuleInfoTable`. It receives the
