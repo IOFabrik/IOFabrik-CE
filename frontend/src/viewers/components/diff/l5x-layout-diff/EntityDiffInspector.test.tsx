@@ -1,8 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { fireEvent, render, screen, within } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { diffControllers, parseString, type NormalizedController, type NormalizedDataType, type NormalizedProgram,
-  type NormalizedProgramLocalTag, type NormalizedTag } from 'ladder-visualizer';
+  type NormalizedProgramLocalTag, type NormalizedTag, type PlcDocument } from 'ladder-visualizer';
+import { parseL5XDocument } from '../../shared/l5x-document';
 import { buildL5XDiffLayoutViewModel } from './adapter';
 import { EntityDiffInspector } from './EntityDiffInspector';
 import type { L5XDiffRenderableEntity } from './types';
@@ -19,9 +20,9 @@ const datatype = (member: string): NormalizedDataType => ({ name: 'Record', clas
 function entities(oldController: NormalizedController, newController: NormalizedController) {
   return Object.values(buildL5XDiffLayoutViewModel({ oldController, newController, diff: diffControllers(oldController, newController) }).entitiesByTabId);
 }
-function show(entity: L5XDiffRenderableEntity | undefined) {
+function show(entity: L5XDiffRenderableEntity | undefined, documents: { oldDocument?: PlcDocument; newDocument?: PlcDocument } = {}) {
   if (!entity || entity.kind === 'routine') throw new Error('Expected an entity inspector');
-  return render(<EntityDiffInspector entity={entity} />);
+  return render(<EntityDiffInspector entity={entity} {...documents} />);
 }
 function fixture(name: string) {
   const result = parseString(readFileSync(`src/viewers/components/shared/__fixtures__/l5x/${name}.L5X`, 'utf8'), 'l5x');
@@ -30,21 +31,24 @@ function fixture(name: string) {
 }
 
 describe('entity comparisons from the public diff contract', () => {
-  it('shows controller and program property-only changes with exact false, zero and absent values', () => {
-    const old = controller({ programs: [program('Shared', { disabled: true })] });
-    const current = controller({ description: 'Updated controller', programs: [program('Shared', { disabled: false, lastScanTime: 0 })] });
-    const items = entities(old, current);
-    expect(items.map(item => item.kind)).toEqual(['metadata', 'metadata']);
-    const view = show(items[0]);
-    expect(screen.getByRole('table', { name: 'Changed fields' })).toHaveTextContent('descriptionNot suppliedUpdated controller');
+  it('shows a single exact attribute comparison for controller and program changes', () => {
+    const source = readFileSync('src/viewers/components/shared/__fixtures__/l5x/properties-catalog.L5X', 'utf8');
+    const old = parseL5XDocument(source.replace('FutureProgram="program-value"', 'Disabled="true"'));
+    const current = parseL5XDocument(source.replace('1756-L85E', '1756-L84E').replace('FutureProgram="program-value"', 'Disabled="false" LastScanTime="0"'));
+    const items = entities(old.controller!, current.controller!);
+    const documents = { oldDocument: old.data, newDocument: current.data };
+    const view = show(items.find(item => item.kind === 'metadata' && item.target.kind === 'controller'), documents);
+    expect(screen.getByRole('table', { name: 'Exported property changes' })).toHaveTextContent('ProcessorTypemodified1756-L85E1756-L84E');
+    expect(screen.queryByRole('table', { name: 'Changed fields' })).not.toBeInTheDocument();
     view.unmount();
-    show(items[1]);
-    expect(screen.getByRole('row', { name: 'Disabled true false' })).toBeVisible();
-    expect(screen.getByRole('row', { name: 'Last scan time Not exported 0' })).toBeVisible();
-    expect(screen.queryByRole('row', { name: 'lastScanTime Not supplied 0' })).not.toBeInTheDocument();
+    show(items.find(item => item.kind === 'metadata' && item.target.kind === 'program'), documents);
+    expect(screen.getByRole('row', { name: 'Disabled modified true false' })).toBeVisible();
+    expect(screen.getByRole('row', { name: 'LastScanTime added Not present 0' })).toBeVisible();
+    expect(screen.getAllByRole('table')).toHaveLength(1);
+    expect(screen.queryByRole('button', { name: /unchanged fields/ })).not.toBeInTheDocument();
   });
 
-  it('keeps removed members inspectable beside added and unchanged members', () => {
+  it('keeps removed members inspectable beside added and unchanged members', async () => {
     const oldType = datatype('RemovedMember');
     const newType = datatype('AddedMember');
     oldType.members.push({ name: 'StableMember', dataType: 'BOOL', dimension: 0 });
@@ -54,7 +58,9 @@ describe('entity comparisons from the public diff contract', () => {
     fireEvent.click(changed.getByRole('button', { name: /RemovedMember: Removed/ }));
     expect(screen.getByRole('region', { name: 'Previous member' })).toHaveTextContent('RemovedMember');
     expect(screen.getByRole('region', { name: 'Current member' })).toHaveTextContent('Not present');
-    expect(screen.getByRole('region', { name: 'Current version' })).toHaveTextContent('StableMember');
+    fireEvent.click(within(screen.getByRole('region', { name: 'Current version' })).getByText('members', { selector: 'summary' }));
+    fireEvent.click(await within(screen.getByRole('region', { name: 'Current version' })).findByText('1', { selector: 'summary' }));
+    expect(await within(screen.getByRole('region', { name: 'Current version' })).findByRole('row', { name: 'name StableMember' })).toBeVisible();
     expect(screen.getByRole('region', { name: 'Current version' })).not.toHaveTextContent('RemovedMember');
     expect(changed.getByRole('button', { name: /AddedMember: Added/ })).toBeVisible();
   });
@@ -70,7 +76,7 @@ describe('entity comparisons from the public diff contract', () => {
       const entity = items.find(item => item.kind === 'metadata' && item.target.kind === target);
       const view = show(entity);
       if (target === 'program') {
-        expect(screen.getByRole('row', { name: kind === 'added' ? 'Name Not present Shared' : 'Name Shared Not present' })).toBeVisible();
+        expect(screen.getByText(/Exported attributes are unavailable/)).toBeVisible();
         view.unmount();
         continue;
       }
@@ -81,21 +87,17 @@ describe('entity comparisons from the public diff contract', () => {
     }
   });
 
-  it('shows emitted module properties and lazily inspects nested port changes', () => {
-    const old = controller({ modules: [{ id: 2, name: 'Device', inhibited: true, majorFault: false, safetyEnabled: false, slot: 1, ports: [], connections: [] }] });
-    const current = structuredClone(old);
-    current.modules[0].inhibited = false;
-    current.modules[0].slot = 0;
-    current.modules[0].ports = [{ id: 1, type: 'Ethernet', upstream: false, address: '192.0.2.1' }];
-    show(entities(old, current)[0]);
-    expect(screen.getByRole('row', { name: 'inhibited true false' })).toBeVisible();
-    expect(screen.getByRole('row', { name: 'slot 1 0' })).toBeVisible();
-    const portRow = within(screen.getByRole('row', { name: /ports Inspect value Inspect value/ }));
-    fireEvent.click(portRow.getAllByRole('button', { name: 'Inspect value' })[1]);
-    fireEvent.click(portRow.getByRole('button', { name: '1. Item 1' }));
-    fireEvent.click(portRow.getAllByRole('button', { name: 'Inspect value' })[1]);
-    fireEvent.click(portRow.getByRole('button', { name: /\d+\. address/ }));
-    expect(portRow.getByText('192.0.2.1')).toBeVisible();
+  it('uses source navigation for nested module attributes instead of a second normalized grid', () => {
+    const source = readFileSync('src/viewers/components/shared/__fixtures__/l5x/properties-catalog.L5X', 'utf8');
+    const old = parseL5XDocument(source);
+    const current = parseL5XDocument(source.replace('Inhibited="false"', 'Inhibited="true"').replace('Address="0"', 'Address="1"'));
+    show(entities(old.controller!, current.controller!).find(item => item.kind === 'metadata' && item.target.kind === 'module'), { oldDocument: old.data, newDocument: current.data });
+    expect(screen.getByRole('row', { name: 'Inhibited modified false true' })).toBeVisible();
+    const side = within(screen.getByRole('region', { name: 'Current version' }));
+    fireEvent.click(side.getByRole('button', { name: /^Ports / }));
+    fireEvent.click(side.getByRole('button', { name: /^Port / }));
+    expect(side.getByRole('row', { name: 'Address 1' })).toBeVisible();
+    expect(screen.queryByRole('table', { name: 'Changed fields' })).not.toBeInTheDocument();
   });
 
   it('keeps same-name controller tags, program tags and locals under different owners separate', () => {
@@ -111,14 +113,14 @@ describe('entity comparisons from the public diff contract', () => {
     const entity = items.find(item => item.kind === 'program-local-tags' && item.tab.title === 'Other Local Tags');
     show(entity);
     fireEvent.click(screen.getByRole('button', { name: /Shared: Modified/ }));
-    expect(screen.getByRole('row', { name: 'defaultValue Not supplied false' })).toBeVisible();
+    expect(screen.getByText(/Exported attributes are unavailable/)).toBeVisible();
     const previous = within(screen.getByRole('region', { name: 'Previous version' }));
     const currentSide = within(screen.getByRole('region', { name: 'Current version' }));
     fireEvent.click(previous.getByRole('button', { name: /Shared BOOL/ }));
     fireEvent.click(currentSide.getByRole('button', { name: /Shared BOOL/ }));
     expect(previous.getByRole('row', { name: 'Default value Not supplied' })).toBeVisible();
     expect(currentSide.getByRole('row', { name: 'Default value false' })).toBeVisible();
-    expect(currentSide.getByRole('row', { name: 'Program Other' })).toBeVisible();
+    expect(currentSide.getByRole('row', { name: 'programName Other' })).toBeVisible();
   });
 
   it('retains removed locals when new locals remain and does not invent a current declaration', () => {
@@ -152,7 +154,7 @@ describe('entity comparisons from the public diff contract', () => {
     inspect.focus();
     expect(inspect).toHaveFocus();
     fireEvent.click(inspect);
-    expect(screen.getByRole('region', { name: 'RecordTag changed fields' })).toHaveTextContent('descriptionNot suppliedUpdated');
+    expect(screen.getByRole('region', { name: 'RecordTag changed fields' })).toHaveTextContent('Exported attributes are unavailable');
     fireEvent.change(previous.getByRole('textbox'), { target: { value: 'Removed' } });
     expect(previous.queryByText('RecordTag')).not.toBeInTheDocument();
     expect(next.getByText('RecordTag')).toBeVisible();
@@ -170,7 +172,7 @@ describe('entity comparisons from the public diff contract', () => {
     for (const [label, value] of [['Previous version', old.aois[0].parameters[0].constant], ['Current version', parameter.constant]] as const) {
       const side = within(screen.getByRole('region', { name: label }));
       fireEvent.click(side.getByRole('button', { name: new RegExp(`1\\. ${parameter.name} `) }));
-      expect(side.getByRole('row', { name: `Constant ${value ?? 'Not supplied'}` })).toBeVisible();
+      expect(side.getByRole('row', { name: `constant ${value}` })).toBeVisible();
     }
   });
 
@@ -180,8 +182,8 @@ describe('entity comparisons from the public diff contract', () => {
     const current = controller({ modules: [module(1), { ...module(2), inhibited: true }] });
     const item = entities(old, current)[0];
     show(item);
-    expect(within(screen.getByRole('region', { name: 'Current version' })).getByRole('row', { name: 'Module ID 2' })).toBeVisible();
-    expect(screen.getByRole('row', { name: 'inhibited false true' })).toBeVisible();
+    expect(within(screen.getByRole('region', { name: 'Current version' })).getByRole('row', { name: 'id 2' })).toBeVisible();
+    expect(screen.getByText(/Exported attributes are unavailable/)).toBeVisible();
     const removed = entities(old, controller());
     expect(new Set(removed.map(entity => entity.tab.id)).size).toBe(2);
   });
@@ -206,18 +208,4 @@ describe('entity comparisons from the public diff contract', () => {
     }
   });
 
-  it('does not traverse nested changed values until inspected, and pages their children', () => {
-    const entity = entities(controller(), controller({ description: 'Changed' }))[0];
-    if (entity.kind !== 'metadata') throw new Error('Expected metadata');
-    const read = vi.fn(() => Array.from({ length: 123 }, (_, i) => i));
-    entity.propertyChanges = [{ property: 'source', oldValue: undefined, newValue: { get values() { return read(); } } }];
-    show(entity);
-    expect(read).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: 'Inspect value' }));
-    fireEvent.click(screen.getByRole('button', { name: '1. values' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Inspect value' }));
-    expect(screen.queryByRole('button', { name: '51. Item 51' })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
-    expect(screen.getByRole('button', { name: '51. Item 51' })).toBeVisible();
-  });
 });

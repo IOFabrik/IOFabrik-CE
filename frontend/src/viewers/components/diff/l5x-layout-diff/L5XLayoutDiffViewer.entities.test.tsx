@@ -26,7 +26,7 @@ it('navigates property-only changes, preserves active metadata through theme, re
   const view = render(<L5XLayoutDiffViewer {...props} />);
   const program = await screen.findByRole('button', { name: 'Program Properties / Shared Program' });
   await waitFor(() => expect(program).toHaveAttribute('aria-pressed', 'true'));
-  expect(screen.getByRole('row', { name: 'Disabled false true' })).toBeVisible();
+  expect(screen.getByRole('row', { name: 'Disabled modified false true' })).toBeVisible();
   const module = screen.getByRole('button', { name: 'Modules / Device Module' });
   fireEvent.click(module);
   expect(screen.getByRole('region', { name: 'Device Module comparison' })).toHaveTextContent('NewDevice');
@@ -35,20 +35,20 @@ it('navigates property-only changes, preserves active metadata through theme, re
   expect(module).toHaveAttribute('aria-pressed', 'true');
   vi.mocked(loadTextSide).mockResolvedValueOnce(source(false)).mockResolvedValueOnce(source(true, 'ReloadedDevice'));
   view.rerender(<L5XLayoutDiffViewer {...props} reloadToken={1} />);
-  await screen.findByRole('row', { name: 'catalogNumber OldDevice ReloadedDevice' });
+  await screen.findByRole('row', { name: 'CatalogNumber modified OldDevice ReloadedDevice' });
   expect(screen.getByRole('button', { name: 'Modules / Device Module' })).toHaveAttribute('aria-pressed', 'true');
   expect(loadTextSide).toHaveBeenCalledTimes(4);
   view.unmount();
   const reopened = render(<L5XLayoutDiffViewer {...props} />);
-  await screen.findByRole('row', { name: 'catalogNumber OldDevice ReloadedDevice' });
+  await screen.findByRole('row', { name: 'CatalogNumber modified OldDevice ReloadedDevice' });
   expect(loadTextSide).toHaveBeenCalledTimes(4);
   vi.mocked(loadTextSide).mockResolvedValueOnce(source(false)).mockResolvedValueOnce(source(true));
   reopened.rerender(<L5XLayoutDiffViewer {...props} reloadToken={2} />);
-  await screen.findByRole('row', { name: 'inhibited false true' });
+  await screen.findByRole('row', { name: 'Inhibited modified false true' });
   // Remove the module change while retaining program metadata.
   vi.mocked(loadTextSide).mockResolvedValueOnce(source(false)).mockResolvedValueOnce(source(false).replace('Disabled="false"', 'Disabled="true"'));
   reopened.rerender(<L5XLayoutDiffViewer {...props} reloadToken={3} />);
   const comparison = await screen.findByRole('region', { name: 'Shared Program comparison' });
-  expect(within(comparison).getByRole('row', { name: 'Disabled false true' })).toBeVisible();
+  expect(within(comparison).getByRole('row', { name: 'Disabled modified false true' })).toBeVisible();
   expect(screen.queryByRole('button', { name: 'Modules / Device Module' })).not.toBeInTheDocument();
 });

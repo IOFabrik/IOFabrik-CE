@@ -373,14 +373,14 @@ describe('L5XViewer refresh behavior', () => {
       fireEvent.click(metadataView(owner).getByRole('button', { name: `Open ${label}: 1` }));
       const declaration = declarationView(title).getByRole('button', { name: /1\. Shared DINT/ });
       fireEvent.click(declaration);
-      expect(within(document.getElementById(declaration.getAttribute('aria-controls')!)!).getByRole('row', { name: `Description ${description}` })).toBeVisible();
+      expect(within(document.getElementById(declaration.getAttribute('aria-controls')!)!).getByText(description)).toBeVisible();
       expect(mainTabs().getByRole('tab', { name: new RegExp(title) })).toHaveAttribute('aria-selected', 'true');
     }
     const tabCount = mainTabs().getAllByRole('tab').length;
     clickEntry('MainProgram');
     fireEvent.click(metadataView('MainProgram').getByRole('button', { name: 'Open Local tags: 1' }));
     expect(mainTabs().getAllByRole('tab')).toHaveLength(tabCount);
-    expect(declarationView('MainProgram Local Tags').getByRole('row', { name: 'Description Program local v1' })).toBeVisible();
+    expect(declarationView('MainProgram Local Tags').getByText('Program local v1')).toBeVisible();
   }, 15000);
 
   it.each(['Local tags', 'Parameters'])('retains %s ownership and cached tabs across rename, reorder and removal', async label => {
@@ -407,7 +407,7 @@ describe('L5XViewer refresh behavior', () => {
     expect(await screen.findByRole('heading', { name: `Renamed ${title}` })).toBeVisible();
     const declaration = declarationView(`Renamed ${title}`).getByRole('button', { name: /1\. Shared DINT/ });
     fireEvent.click(declaration);
-    expect(within(document.getElementById(declaration.getAttribute('aria-controls')!)!).getByRole('row', { name: 'Program Renamed' })).toBeVisible();
+    expect(within(document.getElementById(declaration.getAttribute('aria-controls')!)!).getByText(label === 'Local tags' ? 'Program local v2' : 'Program parameter v2')).toBeVisible();
     mounted.unmount();
     render(<L5XViewer filePath={path} />);
     expect(await screen.findByRole('heading', { name: `Renamed ${title}` })).toBeVisible();
@@ -938,8 +938,8 @@ describe('L5XViewer refresh behavior', () => {
     expect(view.getByRole('row', { name: 'Mode DINT State code.' })).toBeInTheDocument();
     fireEvent.click(view.getByRole('tab', { name: 'other' }));
     expect(view.getByRole('heading', { name: 'PumpState Metadata' })).toBeVisible();
-    expect(view.getByRole('row', { name: 'Category UserDefined' })).toBeVisible();
-    expect(view.getByRole('row', { name: 'Dimensions Scalar' })).toBeVisible();
+    expect(view.getByText(/Exported attributes are unavailable/)).toBeVisible();
+    expect(view.queryByRole('table', { name: 'Metadata fields' })).not.toBeInTheDocument();
     fireEvent.click(view.getByRole('button', { name: 'Open Member structure: 1' }));
     expect(view.getByRole('tab', { name: 'table' })).toHaveAttribute('aria-selected', 'true');
     expect(mainTabs().getAllByRole('tab')).toHaveLength(1);
@@ -961,7 +961,7 @@ describe('L5XViewer refresh behavior', () => {
     clickEntry('PumpState');
     expect(dataTypeView('PumpState').getByRole('tab', { name: 'other' })).toHaveAttribute('aria-selected', 'true');
     await emitFilesChanged('/repo/Programs/Main.L5X', 'write');
-    expect(await dataTypeView('PumpState').findByRole('row', { name: 'Description Description v2' })).toBeVisible();
+    expect(await within(dataTypeView('PumpState').getByRole('tabpanel', { name: 'other' })).findByText('Description v2')).toBeVisible();
     expect(dataTypeView('PumpState').getByRole('tab', { name: 'other' })).toHaveAttribute('aria-selected', 'true');
     viewer.unmount();
     render(<L5XViewer filePath="/repo/Programs/Main.L5X" />);
@@ -1017,7 +1017,8 @@ describe('L5XViewer refresh behavior', () => {
       else if (category === 'ModuleDefined') expect(view.getByText(/its member structure is not included in the L5X export/)).toBeVisible();
       else expect(view.getByText('No members are defined for this data type.')).toBeVisible();
       fireEvent.click(view.getByRole('tab', { name: 'other' }));
-      expect(view.getByRole('row', { name: `Category ${category}` })).toBeVisible();
+      if (category === 'Predefined' || category === 'ModuleDefined') expect(view.getByRole('row', { name: `category ${category}` })).toBeVisible();
+      else expect(view.getByText(/Exported attributes are unavailable/)).toBeVisible();
     }
     expect(mainTabs().getAllByRole('tab')).toHaveLength(categories.length);
   });

@@ -9,7 +9,7 @@ import MetadataInspector from './MetadataInspector';
 const wrap = (body = '') => `<RSLogix5000Content SchemaRevision="1.0" SoftwareRevision="35.01" TargetType="Controller" TargetName="C"><Controller Name="C">${body}</Controller></RSLogix5000Content>`;
 
 describe('predefined catalog through the application package', () => {
-  it('exposes reference types in navigation without fabricating source resources or diffs', () => {
+  it('exposes reference types in navigation without fabricating source resources or diffs', async () => {
     const parsed = parseL5XDocument(wrap());
     const catalog = parsed.controller!.dataTypeCatalog!;
     expect(catalog).toHaveLength(169);
@@ -19,8 +19,9 @@ describe('predefined catalog through the application package', () => {
     expect(types.children?.find(node => node.label === 'Predefined')?.children?.some(node => node.label === 'MESSAGE')).toBe(true);
     expect(diffControllers(parsed.controller!, parseL5XDocument(wrap()).controller!).dataTypes).toEqual([]);
     render(<MetadataInspector controller={parsed.controller!} document={parsed.data} target={{ kind: 'data-type', name: 'MESSAGE' }} />);
-    expect(screen.getByText(/Bundled reference definition/)).toBeVisible();
-    expect(screen.getAllByRole('row', { name: /Provenance.*\.pdf/ })[0]).toBeVisible();
+    expect(screen.getByText(/Catalog definition \(Predefined\)/)).toBeVisible();
+    fireEvent.click(screen.getByText('provenance', { selector: 'summary' }));
+    expect((await screen.findAllByRole('row', { name: /\.pdf/ }))[0]).toBeVisible();
   });
 
   it('preserves exported empty declarations over bundled structures', () => {

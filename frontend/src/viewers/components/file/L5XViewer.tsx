@@ -294,7 +294,7 @@ function L5XViewer({ filePath, onShowRaw, onParserNoticesChange, onShowPretty }:
             <EmptyState customMessage="This owner is missing or ambiguous. Select another item in the Project Organizer." />
             {onShowRaw && <Button variant="ghost" size="sm" onClick={onShowRaw}>View Raw</Button>}
           </> : !declarations?.length ? <EmptyState customMessage="No declarations in this collection. Select another item in the Project Organizer." />
-            : <DeclarationView declarations={declarations} catalog={dataTypes} onOpen={handleOpen} />}
+            : <DeclarationView document={document} declarations={declarations} catalog={dataTypes} onOpen={handleOpen} />}
         </section></div>;
       }
 
@@ -304,7 +304,7 @@ function L5XViewer({ filePath, onShowRaw, onParserNoticesChange, onShowPretty }:
         return <div key={tabId} className={containerClass}><section className="min-h-0 flex-1 space-y-4 overflow-auto p-4 text-theme-primary">
           <h2 className="break-words text-sm font-semibold">{controller.name} {tabData.type === 'trends' ? 'Trends' : 'Quick Watch Lists'}</h2>
           {!count ? <EmptyState customMessage="No entries in this collection. Select another item in the Project Organizer." />
-            : <ControllerCollections controller={controller} type={tabData.type} onOpen={handleOpen} />}
+            : <ControllerCollections document={document} controller={controller} type={tabData.type} />}
         </section></div>;
       }
 

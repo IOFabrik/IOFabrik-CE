@@ -1,4 +1,4 @@
-import { ConfigurationTable } from 'ladder-visualizer';
+import { ConfigurationTable, SourceAttributeInspector, type PlcDocument } from 'ladder-visualizer';
 import { memo, useMemo, useState } from 'react';
 import type {
   AOILocalTag, AOIParameter, NormalizedController, NormalizedDecoratedTagValue,
@@ -8,27 +8,13 @@ import { MetadataPropertyList } from './MetadataInspector';
 import { formatMetadataDimensions, formatMetadataValue, type MetadataField } from './metadata-model';
 import type { TabData } from './useTabs';
 import OrderedItems from './OrderedItems';
+import { Button } from '../../../../shared/ui/button';
+import { findL5XSourceElement } from '../../shared/l5x-document';
 import { Input } from '../../../../shared/ui/input';
 
 type Declaration = AOIParameter | AOILocalTag | NormalizedProgramLocalTag | NormalizedProgramParameter;
 type OpenView = (data: TabData, title: string) => void;
 type Catalog = NormalizedController['dataTypes'];
-
-export function declarationFields(declaration: Declaration, catalog: Catalog): MetadataField[] {
-  const definitions = [
-    ['name', 'Name'], ['uid', 'UID'], ['parentUid', 'Parent UID'], ['dataTypeUid', 'Data type UID'],
-    ['scope', 'Scope'], ['programName', 'Program'], ['usage', 'Usage'], ['tagType', 'Tag type'],
-    ['radix', 'Radix'], ['externalAccess', 'External access'], ['verified', 'Verified'],
-    ['required', 'Required'], ['visible', 'Visible'], ['constant', 'Constant'], ['description', 'Description'],
-  ] as const;
-  return [
-    { label: 'Data type', value: declaration.dataType,
-      link: catalog.filter(type => type.name === declaration.dataType).length === 1
-        ? { type: 'data-type', dataTypeName: declaration.dataType } : undefined },
-    { label: 'Dimensions', value: formatMetadataDimensions(declaration.dimensions) },
-    ...definitions.map(([key, label]) => ({ label, value: key in declaration ? declaration[key as keyof Declaration] : undefined })),
-  ];
-}
 
 const DecoratedValue = memo(function DecoratedValue({ value, catalog, onOpen }: {
   value: NormalizedDecoratedTagValue; catalog: Catalog; onOpen?: OpenView;
@@ -88,14 +74,17 @@ const DeclarationComments = memo(function DeclarationComments({ comments, onOpen
   </OrderedItems>;
 });
 
-const DeclarationDetails = memo(function DeclarationDetails({ declaration, catalog, onOpen }: {
-  declaration: Declaration; catalog: Catalog; onOpen?: OpenView;
+const DeclarationDetails = memo(function DeclarationDetails({ declaration, catalog, onOpen, document }: {
+  declaration: Declaration; catalog: Catalog; onOpen?: OpenView; document?: PlcDocument;
 }) {
-  const fields = useMemo(() => declarationFields(declaration, catalog), [declaration, catalog]);
   const defaults: NormalizedTagData[] | undefined = useMemo(() => declaration.defaultData === undefined ? undefined
     : Array.isArray(declaration.defaultData) ? declaration.defaultData : [declaration.defaultData], [declaration]);
   return <>
-    <MetadataPropertyList fields={fields} onOpen={onOpen} />
+    <div className="h-80"><SourceAttributeInspector document={document} value={declaration} initialPath={findL5XSourceElement(document, declaration)?.sourcePath} /></div>
+    {document && declaration.description && <p className="whitespace-pre-wrap break-words text-xs">{declaration.description}</p>}
+    {onOpen && catalog.filter(type => type.name === declaration.dataType).length === 1 &&
+      <Button variant="ghost" size="sm" aria-label={`Open Data type: ${declaration.dataType}`}
+        onClick={() => onOpen({ type: 'data-type', dataTypeName: declaration.dataType }, declaration.dataType)}>Data type: {declaration.dataType}</Button>}
     <h3 className="text-xs font-semibold">Comments</h3>
     <DeclarationComments comments={declaration.comments} onOpen={onOpen} />
     <h3 className="text-xs font-semibold">Defaults</h3>
@@ -113,8 +102,8 @@ const DeclarationDetails = memo(function DeclarationDetails({ declaration, catal
   </>;
 });
 
-function DeclarationView({ declarations, catalog, onOpen }: {
-  declarations: readonly Declaration[]; catalog: Catalog; onOpen?: OpenView;
+function DeclarationView({ declarations, catalog, onOpen, document }: {
+  declarations: readonly Declaration[]; catalog: Catalog; onOpen?: OpenView; document?: PlcDocument;
 }) {
   const [search, setSearch] = useState('');
   const filtered = useMemo(() => {
@@ -131,7 +120,7 @@ function DeclarationView({ declarations, catalog, onOpen }: {
     <span className="text-theme-secondary">{declaration.dataType}</span>
     {'usage' in declaration && <>{' '}<span className="text-theme-secondary">{declaration.usage}</span></>}
   </span>}>
-    {declaration => <DeclarationDetails declaration={declaration} catalog={catalog} onOpen={onOpen} />}
+    {declaration => <DeclarationDetails document={document} declaration={declaration} catalog={catalog} onOpen={onOpen} />}
   </OrderedItems></div>;
 }
 

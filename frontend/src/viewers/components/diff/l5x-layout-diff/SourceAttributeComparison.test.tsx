@@ -36,6 +36,47 @@ describe('exported configuration comparisons', () => {
     expect(configuration).toHaveTextContent(kind === 'changed' ? 'oldnew' : kind === 'added' ? 'Not presentnew' : 'oldNot present');
   });
 
+  it('compares datatype member attributes while retaining the original member objects', () => {
+    const old = parseL5XDocument(source);
+    const current = parseL5XDocument(source.replace('Dimension="3"', 'Dimension="4"'));
+    const model = buildL5XDiffLayoutViewModel({ oldController: old.controller!, newController: current.controller!,
+      diff: diffControllers(old.controller!, current.controller!) });
+    const entity = Object.values(model.entitiesByTabId).find(entity => entity.kind === 'metadata' && entity.target.kind === 'data-type');
+    if (!entity || entity.kind !== 'metadata') throw new Error('Expected datatype comparison');
+    render(<EntityDiffInspector entity={entity} oldDocument={old.data} newDocument={current.data} />);
+    fireEvent.click(screen.getByRole('button', { name: /Words: Modified/ }));
+    expect(within(screen.getByRole('region', { name: 'Changed members' })).getByRole('row', { name: 'Dimension modified 3 4' })).toBeVisible();
+  });
+
+  it('preserves description text separately from exported header attributes', () => {
+    const old = parseL5XDocument(source.replace('<Tags>', '<Description><![CDATA[Before]]></Description><Tags>'));
+    const current = parseL5XDocument(source.replace('<Tags>', '<Description><![CDATA[After]]></Description><Tags>'));
+    render(<SourceAttributeComparison oldDocument={old.data} newDocument={current.data} oldValue={old.controller!} newValue={current.controller!} />);
+    expect(screen.getByRole('region', { name: 'Previous description' })).toHaveTextContent('Before');
+    expect(screen.getByRole('region', { name: 'Current description' })).toHaveTextContent('After');
+    expect(screen.getAllByRole('table')).toHaveLength(1);
+  });
+
+  it('resolves unmapped declarations within their own program after reordering', () => {
+    const program = (name: string, marker: string) => `<Program Name="${name}"><Parameters><Parameter Name="Shared" Usage="Input" DataType="DINT" FutureParameter="${marker}" /></Parameters></Program>`;
+    const wrap = (programs: string) => `<RSLogix5000Content SchemaRevision="1.0" SoftwareRevision="35.01" TargetType="Controller" TargetName="C"><Controller Name="C"><Programs>${programs}</Programs></Controller></RSLogix5000Content>`;
+    const old = parseL5XDocument(wrap(program('A', 'old') + program('B', 'unrelated')));
+    const current = parseL5XDocument(wrap(program('B', 'unrelated') + program('RenamedA', 'new')));
+    render(<SourceAttributeComparison oldDocument={old.data} newDocument={current.data}
+      oldValue={old.controller!.programs[0].parameters[0]} newValue={current.controller!.programs[1].parameters[0]} />);
+    expect(screen.getByRole('row', { name: 'FutureParameter modified old new' })).toBeVisible();
+    expect(screen.queryByText('unrelated')).not.toBeInTheDocument();
+  });
+
+  it('leaves duplicate declaration names unavailable instead of selecting an arbitrary header', () => {
+    const source = `<RSLogix5000Content SchemaRevision="1.0" SoftwareRevision="35.01" TargetType="Controller" TargetName="C"><Controller Name="C"><Programs><Program Name="A"><Parameters><Parameter Name="Shared" Usage="Input" DataType="DINT" /><Parameter Name="Shared" Usage="Input" DataType="BOOL" /></Parameters></Program></Programs></Controller></RSLogix5000Content>`;
+    const parsed = parseL5XDocument(source);
+    render(<SourceAttributeComparison oldDocument={parsed.data} newDocument={parsed.data}
+      oldValue={parsed.controller!.programs[0].parameters[0]} newValue={parsed.controller!.programs[0].parameters[0]} />);
+    expect(screen.getByText(/Exported attributes are unavailable/)).toBeVisible();
+    expect(screen.queryByRole('table')).not.toBeInTheDocument();
+  });
+
   it('does not turn unavailable headers or cloned objects into additions and removals', () => {
     const parsed = parseL5XDocument(source);
     const task = parsed.controller!.tasks![0];

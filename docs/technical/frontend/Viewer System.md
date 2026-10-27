@@ -232,8 +232,11 @@ inspector links. Comparison views retain the public library navigator.
 ladder-visualizer for exported properties. It receives the original normalized
 object and its document, preserving unfamiliar names, empty strings, whitespace
 and exact values such as `010.0`. The inspector also browses nested XML headers.
-Normalized details and relationship links remain available through **Show
-normalized details and links**; they are labeled separately from exported values.
+Entity, declaration, trend and pen headers share this inspector. Relationship
+links are separate navigation controls; descriptions and structured defaults
+remain content views. There is no second normalized attribute table or fallback
+toggle for an exported entity. Missing headers show the package's unavailable
+state instead of substituting a handpicked set of normalized fields.
 Routine tabs include expandable Properties, and selecting a tag opens its
 properties with its controller or program scope retained across refreshes.
 
@@ -249,18 +252,24 @@ whole-file Raw remains available for source-only changes.
 The pinned package includes the Studio 5000 predefined datatype reference
 catalog. The app browses it through the existing datatype categories and keeps
 its three-column member table, including array extents and nested type links.
-Reference definitions expose provenance and reported byte sizes in their details.
+Catalog definitions without exported declarations use the package's generic
+normalized inspector, including provenance and reported byte sizes; they are
+explicitly labeled as catalog information. Member structures retain the dedicated
+datatype table and its nested type links.
 Exported declarations and observed member structures supersede bundled layouts,
 including empty declarations. Reference types do not become source resources or
 datatype changes. The catalog does not establish a type layout for every Studio
 version.
 
-`metadata-model.ts` supplies the normalized details and resolvable links. Missing
-values display as "Not supplied"; zero and false remain values. Program UIDs stay
-strings, dates display in ISO UTC, and task/scan-time units are not inferred.
-The organizer virtualizes inventories above 50 visible rows. Normalized details
-show at most 50 fields per page; source tables use the package's filtering and
-bounded rendering, with colors inherited from the central theme bridge.
+`metadata-model.ts` resolves each selection to its original object and builds
+related-view links; it does not enumerate display attributes. Program UIDs remain
+strings and task/scan-time units are not inferred. Comparisons pair original
+objects through the existing diff engine and render one shared `AttributeTable`
+for their headers. Declarations missing package field mappings resolve within
+their original owner and XML collection; duplicate names remain unavailable. Task schedules, tag values, declaration defaults and member
+structures retain their specialized views. The organizer virtualizes inventories
+above 50 visible rows; source tables use the package's filtering and bounded
+rendering, with colors inherited from the central theme bridge.
 
 Synthetic component previews: [light theme](../../assets/l5x-properties-light.png)
 and [dark theme](../../assets/l5x-properties-dark.png). These are browser previews,
@@ -273,12 +282,14 @@ using the app's divider color in both themes. It handles 50-row paging,
 renders descendants only when expanded, and resets paging and expansion when
 the collection changes. Declarations and nested defaults use its single summary
 column. Trends add Description, Sample period, and Pens count columns; expanded
-trends show the pens before their full settings. Pens expose Visible, Minimum,
-Maximum, and Engineering units, with their remaining settings in details.
+trends show the pens before the shared source inspector for their full settings.
+Pens expose Visible, Minimum, Maximum, and Engineering units, with exported
+attributes available through the same inspector.
 Quick Watch Lists show watch-tag counts and expand to Tag / Source scope tables,
 so all watch entries on the current page can be read together without opening
-each entry. Column labels and detail fields use the same definitions and value
-formatting. The viewer does not infer sample-period units or missing watch scopes.
+each entry. Collection columns summarize normalized values; expanded attribute
+tables preserve their exact XML names and values. The viewer does not infer
+sample-period units or missing watch scopes.
 
 Component previews using sanitized fixture data: [light theme](../../assets/l5x-collections-light.png)
 and [dark theme](../../assets/l5x-collections-dark.png).
