@@ -49,10 +49,12 @@ import MetadataInspector from './l5x/MetadataInspector';
 import DocumentInspector from './l5x/DocumentInspector';
 import { buildDocumentRecords } from './l5x/document-model';
 import DeclarationView from './l5x/DeclarationView';
-import ControllerCollections from './l5x/ControllerCollections';
+import ControllerCollections, { TrendDetails } from './l5x/ControllerCollections';
+import ProgramDeclarations from './l5x/ProgramDeclarations';
 import EmptyState from '../../../shared/ui/EmptyState';
 import { Button } from '../../../shared/ui/button';
 import { findProgram, programIdentity } from './l5x/program-identity';
+import { useLayout } from '../../../context/LayoutContext';
 
 function resolveProgram(controller: NormalizedController, data: { programIndex: number; programName?: string; programUid?: string; programUidAmbiguous?: boolean }, ambiguousProgramUids: ReadonlySet<string>) {
   return findProgram(controller.programs, { uid: data.programUid, name: data.programName, index: data.programIndex, ambiguousUid: data.programUidAmbiguous }, ambiguousProgramUids);
@@ -78,6 +80,7 @@ interface L5XViewerUIState {
  * Uses cached parsed data to persist across tab switches.
  */
 function L5XViewer({ filePath, onShowRaw, onParserNoticesChange, onShowPretty }: ViewerProps & { onShowRaw?: () => void; onParserNoticesChange?: (notices: ReactNode) => void; onShowPretty?: () => void }): JSX.Element {
+  const { developerModeEnabled } = useLayout();
   // UI state (not cached - should reset on new file)
   const [uiState, setUIState] = useState<L5XViewerUIState>({
     showNavigator: true,
@@ -230,6 +233,27 @@ function L5XViewer({ filePath, onShowRaw, onParserNoticesChange, onShowPretty }:
     const dataTypes = controller.dataTypeCatalog ?? controller.dataTypes;
 
     switch (tabData.type) {
+      case 'program-declarations': {
+        const program = resolveProgram(controller, tabData, ambiguousProgramUids);
+        return <div key={tabId} className={containerClass}><section className="min-h-0 flex-1 space-y-3 overflow-auto p-4 text-theme-primary">
+          <h2 className="text-sm font-semibold">{program?.name ?? tabData.programName} Parameters and Local Tags</h2>
+          {program ? <ProgramDeclarations program={program} document={document} catalog={dataTypes} onOpen={handleOpen} onTagSelect={handleTagSelect} />
+            : <EmptyState customMessage="This program is no longer in the file or its identity is ambiguous. Select another item in the Project Organizer." />}
+        </section></div>;
+      }
+      case 'trend': {
+        const matches = controller.trends?.filter(trend => tabData.uid !== undefined ? trend.uid === tabData.uid : trend.name === tabData.name) ?? [];
+        const trend = matches.length === 1 ? matches[0] : undefined;
+        return <div key={tabId} className={containerClass}><section className="min-h-0 flex-1 space-y-3 overflow-auto p-4 text-theme-primary">
+          <h2 className="text-sm font-semibold">{trend?.name ?? tabData.name}</h2>
+          {trend ? <TrendDetails trend={trend} document={document} /> : <EmptyState customMessage="This trend is missing or ambiguous. Select another trend in the Project Organizer." />}
+        </section></div>;
+      }
+      case 'tag': {
+        return <div key={tabId} className={containerClass}><div className="min-h-0 flex-1 overflow-auto">
+          <MetadataInspector document={document} controller={controller} target={{ kind: 'tag', name: tabData.name }} onOpen={handleOpen} onShowRaw={onShowRaw} />
+        </div></div>;
+      }
       case 'metadata':
         return <div key={tabId} className={containerClass}>
           <div className="min-h-0 flex-1 overflow-auto">
@@ -464,16 +488,19 @@ function L5XViewer({ filePath, onShowRaw, onParserNoticesChange, onShowPretty }:
         {/* Navigator sidebar */}
         {uiState.showNavigator && (
           <div className="w-64 bg-theme-surface overflow-hidden flex flex-col">
-            <Button size="sm" variant="ghost" className="m-2 shrink-0 justify-start"
-              onClick={() => openTab({ type: 'document', selection: { kind: 'source' } }, 'Document')}>Document</Button>
             {controller && <L5XProjectOrganizer
               controller={controller}
+              document={document}
               programs={controller.programs}
               onOpen={handleOpen}
               activeTabData={activeTabData}
               ambiguousProgramUids={ambiguousProgramUids}
               className="flex-1"
             />}
+            {developerModeEnabled && <div className="mt-auto shrink-0 border-t border-shell-divider p-2" role="group" aria-label="Developer navigation">
+              <Button size="sm" variant="ghost" className="w-full justify-start"
+                onClick={() => openTab({ type: 'document', selection: { kind: 'source' } }, 'Document')}>Document</Button>
+            </div>}
           </div>
         )}
 

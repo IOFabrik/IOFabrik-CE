@@ -28,42 +28,38 @@ beforeEach(() => {
 it('opens task-only settings and schedules with one accessible numeric group count', async () => {
   vi.mocked(loadTextSide).mockResolvedValueOnce(taskSource(false)).mockResolvedValueOnce(taskSource(true));
   render(<L5XLayoutDiffViewer {...props} />);
-  fireEvent.click(await screen.findByRole('button', { name: 'Tasks / Periodic' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Periodic' }));
   const fields = within(screen.getByRole('table', { name: 'Exported property changes' }));
   expect(fields.getByRole('row', { name: 'Priority modified 10 12' })).toBeVisible();
   expect(fields.getByRole('row', { name: 'Rate modified 100 50' })).toBeVisible();
   const sequences = within(screen.getByRole('table', { name: 'Scheduled program order' })).getAllByRole('list');
   expect(within(sequences[0]).getAllByRole('listitem').map(item => item.textContent)).toEqual(['First', 'Second']);
   expect(within(sequences[1]).getAllByRole('listitem').map(item => item.textContent)).toEqual(['Second', 'First']);
-  expect(screen.getByRole('img', { name: '1 changed entries in Tasks' })).toHaveTextContent(/^1$/);
+  expect(screen.getByRole('img', { name: '1 changed entries in Periodic' })).toHaveTextContent(/^1$/);
   expect(screen.queryByText('1 changed')).not.toBeInTheDocument();
 });
 
-it('shows exact parameter defaults and keeps parameter counts separate from their parent program', async () => {
+it('shows parameter defaults in the consolidated table and retains supported change counts', async () => {
   vi.mocked(loadTextSide).mockResolvedValueOnce(parameters).mockResolvedValueOnce(parameters.replace('Value="7"', 'Value="0"'));
   render(<L5XLayoutDiffViewer {...props} />);
-  fireEvent.click(await screen.findByRole('button', { name: 'ProgramParamsV35 Parameters / Recipe' }));
-  expect(screen.getByRole('row', { name: 'Dimensions unchanged [2,3] [2,3]' })).toBeVisible();
-  for (const [label, value] of [['Previous defaults', '7'], ['Current defaults', '0']]) {
-    const side = within(screen.getByRole('region', { name: label }));
-    fireEvent.click(side.getByRole('button', { name: '1. Recipe DINT InOut' }));
-    fireEvent.click(side.getByRole('button', { name: '1. Decorated' }));
-    fireEvent.click(side.getByRole('button', { name: '1. DINT' }));
-    expect(side.getByRole('button', { name: `1. [0,0] = ${value}` })).toBeVisible();
-  }
-  expect(screen.getByRole('img', { name: '1 changed entries in ProgramParamsV35 Parameters' })).toHaveTextContent(/^1$/);
-  expect(screen.getByRole('img', { name: '1 changed entries in Program Properties' })).toHaveTextContent(/^1$/);
-  expect(screen.getByRole('region', { name: 'Recipe comparison' })).toHaveTextContent('Program ProgramParamsV35 / Parameter Recipe');
+  fireEvent.click(await screen.findByRole('button', { name: 'Parameters and Local Tags' }));
+  const table = within(screen.getByRole('table', { name: 'Program declaration changes' }));
+  expect(table.getByRole('row', { name: /Recipe modified/ })).toBeVisible();
+  fireEvent.click(table.getByRole('button', { name: /Recipe/ }));
+  expect(screen.getByRole('region', { name: 'Previous version' })).toHaveTextContent('7');
+  expect(screen.getByRole('region', { name: 'Current version' })).toHaveTextContent('0');
+  expect(screen.getByRole('img', { name: '1 changed entries in Parameters and Local Tags' })).toHaveTextContent(/^1$/);
+  expect(screen.getByRole('img', { name: '1 changed entries in ProgramParamsV35' })).toHaveTextContent(/^1$/);
 });
 
-it('reports parameter renames as a removal and addition with explicit missing-side values', async () => {
+it('preserves comparator-reported removals and additions even when a renamed parameter retains its UID', async () => {
   vi.mocked(loadTextSide).mockResolvedValueOnce(parameters).mockResolvedValueOnce(parameters.replace('Name="Recipe"', 'Name="NewRecipe"'));
   render(<L5XLayoutDiffViewer {...props} />);
-  fireEvent.click(await screen.findByRole('button', { name: 'ProgramParamsV35 Parameters / Recipe' }));
-  expect(screen.getByRole('row', { name: 'Name removed Recipe Not present' })).toBeVisible();
-  fireEvent.click(screen.getByRole('button', { name: 'ProgramParamsV35 Parameters / NewRecipe' }));
-  expect(screen.getByRole('row', { name: 'Name added Not present NewRecipe' })).toBeVisible();
-  expect(screen.getByRole('img', { name: '2 changed entries in ProgramParamsV35 Parameters' })).toHaveTextContent(/^2$/);
+  fireEvent.click(await screen.findByRole('button', { name: 'Parameters and Local Tags' }));
+  const table = within(screen.getByRole('table', { name: 'Program declaration changes' }));
+  expect(table.getByRole('row', { name: /NewRecipe added Not present → InOut/ })).toBeVisible();
+  expect(table.getByRole('row', { name: /Recipe removed InOut → Not present/ })).toBeVisible();
+  expect(screen.getByRole('img', { name: '2 changed entries in Parameters and Local Tags' })).toHaveTextContent(/^2$/);
 });
 
 it('keeps source-only changes and their exact original revisions visible with zero typed changes', async () => {
@@ -71,7 +67,7 @@ it('keeps source-only changes and their exact original revisions visible with ze
   const current = previous.replace('before', 'after') + '\r\n';
   vi.mocked(loadTextSide).mockResolvedValueOnce(previous).mockResolvedValueOnce(current);
   render(<L5XDiffViewer {...props} />);
-  await screen.findByText('No changes in supported comparisons');
+  await screen.findByText(/No changes in supported comparisons\./);
   expect(screen.getByRole('region', { name: 'Comparison coverage' })).toHaveTextContent('Original source text differs');
   const footer = screen.getByRole('contentinfo');
   expect(within(footer).getByRole('region', { name: 'Comparison coverage' })).toBeVisible();
@@ -90,13 +86,69 @@ it('retains source inspection alongside task changes and opaque content', async 
   const current = taskSource(true).replace('</Controller>', '<Security Code="after" /></Controller>');
   vi.mocked(loadTextSide).mockResolvedValueOnce(previous).mockResolvedValueOnce(current);
   render(<L5XDiffViewer {...props} />);
-  await screen.findByRole('button', { name: 'Tasks / Periodic' });
+  await screen.findByRole('button', { name: 'Periodic' });
   expect(screen.getByRole('region', { name: 'Comparison coverage' })).toHaveTextContent('Original source text differs');
   const footer = screen.getByRole('contentinfo');
   expect(within(footer).getByRole('region', { name: 'Comparison coverage' })).toBeVisible();
   expect(screen.queryByText(/parser notices?/)).not.toBeInTheDocument();
   fireEvent.click(within(footer).getByRole('button', { name: 'View Raw' }));
   expect(await within(screen.getByRole('region', { name: 'Current version original source' })).findByRole('textbox', { name: 'File content' })).toHaveAttribute('aria-readonly', 'true');
+});
+
+it('opens reported context changes from component exports', async () => {
+  const previous = readFileSync('src/viewers/components/shared/__fixtures__/l5x/program-rll-v35.L5X', 'utf8')
+    .replace('</Controller>', '<Tags><Tag Name="ContextTag" TagType="Base" DataType="BOOL" /></Tags></Controller>');
+  vi.mocked(loadTextSide).mockResolvedValueOnce(previous)
+    .mockResolvedValueOnce(previous.replace('Name="ContextTag" TagType="Base" DataType="BOOL"', 'Name="ContextTag" TagType="Base" DataType="DINT"'));
+  render(<L5XLayoutDiffViewer {...props} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Controller Tags' }));
+  expect(screen.getByRole('region', { name: 'Controller Tags comparison' })).toHaveTextContent('ContextTag');
+  expect(screen.queryByText(/No changes in supported comparisons\./)).not.toBeInTheDocument();
+});
+
+it('opens module configuration links from unchanged context on both revisions', async () => {
+  const source = readFileSync('src/viewers/components/shared/__fixtures__/l5x/module-v35.L5X', 'utf8');
+  vi.mocked(loadTextSide).mockResolvedValue(source);
+  render(<L5XLayoutDiffViewer {...props} />);
+  await screen.findByText(/No changes in supported comparisons\./);
+  fireEvent.click(screen.getByRole('button', { name: 'Show unchanged context' }));
+  const moduleButton = screen.getByRole('button', { name: /1756-IB16 FixtureModule$/ });
+  fireEvent.click(moduleButton);
+  const links = screen.getAllByRole('button', { name: 'Open Module configuration: FixtureModule' });
+  expect(links).toHaveLength(2);
+  fireEvent.click(links[0]);
+  const configuration = screen.getByRole('region', { name: 'FixtureModule configuration context' });
+  for (const side of ['Previous version', 'Current version']) {
+    expect(within(within(configuration).getByRole('region', { name: side })).getByRole('row', { name: 'CatalogNumber 1756-IB16' })).toBeVisible();
+  }
+  fireEvent.click(moduleButton);
+  fireEvent.click(screen.getAllByRole('button', { name: 'Open Module configuration: FixtureModule' })[1]);
+  expect(screen.getByRole('region', { name: 'FixtureModule configuration context' })).toBeVisible();
+});
+
+it('opens unchanged datatype members and their nested types from either revision', async () => {
+  const source = readFileSync('src/viewers/components/shared/__fixtures__/l5x/datatype-v35.L5X', 'utf8')
+    .replace('DataType="REAL"', 'DataType="Nested"')
+    .replace('</DataTypes>', '<DataType Name="Nested" Family="NoFamily" Class="User"><Members><Member Name="Value" DataType="DINT" Dimension="0" Radix="Decimal" Hidden="false" /></Members></DataType></DataTypes>');
+  vi.mocked(loadTextSide).mockResolvedValue(source);
+  render(<L5XLayoutDiffViewer {...props} />);
+  await screen.findByText(/No changes in supported comparisons\./);
+  fireEvent.click(screen.getByRole('button', { name: 'Show unchanged context' }));
+  fireEvent.change(screen.getByRole('textbox', { name: 'Find changed entry' }), { target: { value: 'FixtureType' } });
+  const typeButton = screen.getByRole('button', { name: 'FixtureType' });
+  fireEvent.click(typeButton);
+  const links = screen.getAllByRole('button', { name: 'Open Member structure: 2' });
+  fireEvent.click(links[0]);
+  const members = screen.getByRole('region', { name: 'FixtureType members context' });
+  for (const side of ['Previous version', 'Current version']) {
+    expect(within(within(members).getByRole('region', { name: side })).getByRole('row', { name: 'Setpoint Nested —' })).toBeVisible();
+  }
+  fireEvent.click(screen.getAllByRole('button', { name: 'Open Nested' })[0]);
+  const nested = screen.getByRole('region', { name: 'Nested members context' });
+  expect(within(nested).getAllByRole('row', { name: 'Value DINT —' })).toHaveLength(2);
+  fireEvent.click(typeButton);
+  fireEvent.click(screen.getAllByRole('button', { name: 'Open Member structure: 2' })[1]);
+  expect(screen.getByRole('region', { name: 'FixtureType members context' })).toBeVisible();
 });
 
 it('preserves insertion correspondence from the new package instead of cascading rung changes', async () => {

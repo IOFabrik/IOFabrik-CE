@@ -122,6 +122,7 @@ vi.mock('ladder-visualizer', async importOriginal => {
     FBDDiagram: fbdDiagramMock,
     ProgramNavigator: () => <div>Library comparison tree</div>,
     TagTable: tagTableMock,
+    findSourceElement: () => undefined,
     StructuredTextViewer: ({ routine }: { routine: { name: string; versionTag?: string } }) => (
       <div>{`ST:${routine.name}@${routine.versionTag ?? 'unknown'}`}</div>
     ),
@@ -353,33 +354,33 @@ describe('L5XViewer refresh behavior', () => {
     };
   }
 
-  it('keeps ordinary tags, program locals, program parameters and AOI declarations in distinct tabs', async () => {
+  it('consolidates program declarations without merging equal names and retains AOI declaration views', async () => {
     const data = declarationController('v1');
     readTextFileMock.mockResolvedValue({ success: true, content: 'v1' });
     controllerResultMock.mockReturnValue({ success: true, data });
     await renderLoadedViewer();
-    clickEntry('MainProgram');
-    fireEvent.click(metadataView('MainProgram').getByRole('button', { name: 'Open Program tags: 1' }));
+    expandEntry('MainProgram');
+    clickEntry('Parameters and Local Tags');
+    const table = () => within(screen.getByRole('table', { name: 'Program declarations' }));
+    expect(table().getAllByRole('button')).toHaveLength(3);
+    fireEvent.click(table().getByRole('button', { name: '1. Shared' }));
     expect(tagTableMock.mock.calls[tagTableMock.mock.calls.length - 1]?.[0]).toMatchObject({ tags: data.programs[0].tags });
-    for (const [owner, label, title, description] of [
-      ['MainProgram', 'Local tags', 'MainProgram Local Tags', 'Program local v1'],
-      ['MainProgram', 'Parameters', 'MainProgram Parameters', 'Program parameter v1'],
-      ['MixerAOI', 'Local tags', 'MixerAOI Local Tags', 'AOI local'],
-      ['MixerAOI', 'Parameters', 'MixerAOI Parameters', 'AOI parameter'],
-    ]) {
-      clickEntry(owner);
-      fireEvent.click(metadataView(owner).getByRole('button', { name: `Open ${label}: 1` }));
-      const declaration = declarationView(title).getByRole('button', { name: /1\. Shared DINT/ });
-      fireEvent.click(declaration);
-      expect(within(document.getElementById(declaration.getAttribute('aria-controls')!)!).getByText(description)).toBeVisible();
-      expect(mainTabs().getByRole('tab', { name: new RegExp(title) })).toHaveAttribute('aria-selected', 'true');
+    for (const [index, description] of [[2, 'Program local v1'], [3, 'Program parameter v1']]) {
+      fireEvent.click(table().getByRole('button', { name: `${index}. Shared` }));
+      expect(screen.getByText(description)).toBeVisible();
     }
-    const tabCount = mainTabs().getAllByRole('tab').length;
-    clickEntry('MainProgram');
-    fireEvent.click(metadataView('MainProgram').getByRole('button', { name: 'Open Local tags: 1' }));
-    expect(mainTabs().getAllByRole('tab')).toHaveLength(tabCount);
-    expect(declarationView('MainProgram Local Tags').getByText('Program local v1')).toBeVisible();
-  }, 15000);
+    for (const label of ['Program tags', 'Local tags', 'Parameters']) {
+      clickEntry('MainProgram');
+      fireEvent.click(metadataView('MainProgram').getByRole('button', { name: `Open ${label}: 1` }));
+      expect(mainTabs().getAllByRole('tab', { name: /MainProgram Parameters and Local Tags/ })).toHaveLength(1);
+    }
+    for (const [label, title, description] of [['Local tags', 'MixerAOI Local Tags', 'AOI local'], ['Parameters', 'MixerAOI Parameters', 'AOI parameter']]) {
+      clickEntry('MixerAOI');
+      fireEvent.click(metadataView('MixerAOI').getByRole('button', { name: `Open ${label}: 1` }));
+      fireEvent.click(declarationView(title).getByRole('button', { name: /1\. Shared DINT/ }));
+      expect(screen.getByText(description)).toBeVisible();
+    }
+  });
 
   it.each(['Local tags', 'Parameters'])('retains %s ownership and cached tabs across rename, reorder and removal', async label => {
     queueSuccessfulRead(['v1', 'v2', 'v3']);
@@ -398,12 +399,13 @@ describe('L5XViewer refresh behavior', () => {
     const mounted = render(<L5XViewer filePath={path} />);
     await screen.findByText('No Content Selected');
     clickEntry('MainProgram');
-    const title = label === 'Local tags' ? 'Local Tags' : label;
+    const title = 'Parameters and Local Tags';
+    const entry = label === 'Local tags' ? '2. Shared' : '3. Shared';
     fireEvent.click(metadataView('MainProgram').getByRole('button', { name: `Open ${label}: 1` }));
-    fireEvent.click(declarationView(`MainProgram ${title}`).getByRole('button', { name: /1\. Shared DINT/ }));
+    fireEvent.click(declarationView(`MainProgram ${title}`).getByRole('button', { name: entry }));
     await emitFilesChanged(path, 'write');
     expect(await screen.findByRole('heading', { name: `Renamed ${title}` })).toBeVisible();
-    const declaration = declarationView(`Renamed ${title}`).getByRole('button', { name: /1\. Shared DINT/ });
+    const declaration = declarationView(`Renamed ${title}`).getByRole('button', { name: entry });
     fireEvent.click(declaration);
     expect(within(document.getElementById(declaration.getAttribute('aria-controls')!)!).getByText(label === 'Local tags' ? 'Program local v2' : 'Program parameter v2')).toBeVisible();
     mounted.unmount();
@@ -415,7 +417,7 @@ describe('L5XViewer refresh behavior', () => {
     fireEvent.click(metadataView('Renamed').getByRole('button', { name: `Open ${label}: 1` }));
     expect(mainTabs().getAllByRole('tab')).toHaveLength(count);
     await emitFilesChanged(path, 'write');
-    expect(await screen.findByText(/This owner is missing or ambiguous/)).toBeVisible();
+    expect(await screen.findByText(/This program is no longer in the file/)).toBeVisible();
   });
 
   it.each(['Local tags', 'Parameters'])('does not redirect %s to another program after a duplicate UID disappears', async label => {
@@ -430,22 +432,22 @@ describe('L5XViewer refresh behavior', () => {
     clickEntry('MainProgram');
     fireEvent.click(metadataView('MainProgram').getByRole('button', { name: `Open ${label}: 1` }));
     await emitFilesChanged('/repo/Programs/Main.L5X', 'write');
-    expect(await screen.findByText(/This owner is missing or ambiguous/)).toBeVisible();
+    expect(await screen.findByText(/This program is no longer in the file/)).toBeVisible();
     expect(screen.queryByRole('button', { name: /1\. Shared DINT/ })).not.toBeInTheDocument();
   });
 
-  it('opens trends and watch lists from both organizer entries and metadata links, including empty collections', async () => {
+  it('keeps an empty Trends heading without a collection destination and retains watch-list links', async () => {
     readTextFileMock.mockResolvedValue({ success: true, content: 'v1' });
     controllerResultMock.mockReturnValue({ success: true, data: declarationController('v1') });
     await renderLoadedViewer();
-    for (const [entry, link] of [['Trends', 'Trends'], ['Quick Watch Lists', 'Quick-watch lists']]) {
-      clickEntry(entry);
-      expect(within(screen.getByRole('heading', { name: `Controller v1 ${entry}` }).parentElement!).getByText(/No entries in this collection/)).toBeVisible();
-      clickEntry('Controller Controller v1');
-      const count = mainTabs().getAllByRole('tab').length;
-      fireEvent.click(metadataView('Controller v1').getByRole('button', { name: `Open ${link}: 0` }));
-      expect(mainTabs().getAllByRole('tab')).toHaveLength(count);
-    }
+    expect(organizer().getByRole('button', { name: 'Trends' })).toBeDisabled();
+    clickEntry('Controller Controller v1');
+    expect(metadataView('Controller v1').queryByRole('button', { name: 'Open Trends: 0' })).not.toBeInTheDocument();
+    clickEntry('Quick Watch Lists');
+    expect(screen.getByText(/No entries in this collection/)).toBeVisible();
+    clickEntry('Controller Controller v1');
+    fireEvent.click(metadataView('Controller v1').getByRole('button', { name: 'Open Quick-watch lists: 0' }));
+    expect(mainTabs().getAllByRole('tab')).toHaveLength(2);
   });
 
   it('opens six entity families from the organizer, defaulting datatypes to table without duplicate tabs', async () => {
@@ -536,14 +538,16 @@ describe('L5XViewer refresh behavior', () => {
     await renderLoadedViewer();
     clickEntry('MainProgram');
     fireEvent.click(metadataView('MainProgram').getByRole('button', { name: 'Open Program tags: 1' }));
+    { const entry = screen.getByRole('table', { name: 'Program declarations' }).querySelector('button')!; if (entry.getAttribute('aria-expanded') !== 'true') fireEvent.click(entry); }
     expect(tagTableMock).toHaveBeenLastCalledWith(expect.objectContaining({ tags: [{ name: 'OriginalTag', dataType: 'BOOL' }] }), expect.anything());
     await emitFilesChanged('/repo/Programs/Main.L5X', 'write');
     await waitFor(() => expect(screen.getByRole('button', { name: 'Renamed' })).toBeInTheDocument());
+    { const entry = screen.getByRole('table', { name: 'Program declarations' }).querySelector('button')!; if (entry.getAttribute('aria-expanded') !== 'true') fireEvent.click(entry); }
     expect(tagTableMock).toHaveBeenLastCalledWith(expect.objectContaining({ tags: [{ name: 'OriginalTag', dataType: 'BOOL' }] }), expect.anything());
     clickEntry('Renamed');
     expect(mainTabs().getByRole('tab', { name: /Renamed Metadata/ })).toBeVisible();
     fireEvent.click(metadataView('Renamed').getByRole('button', { name: 'Open Program tags: 1' }));
-    expect(mainTabs().getByRole('tab', { name: /Renamed Tags/ })).toBeVisible();
+    expect(mainTabs().getByRole('tab', { name: /Renamed Parameters and Local Tags/ })).toBeVisible();
     expect(mainTabs().getAllByRole('tab')).toHaveLength(2);
     await emitFilesChanged('/repo/Programs/Main.L5X', 'write');
     expect(await screen.findByText(/This program is no longer in the file/)).toBeVisible();
@@ -561,7 +565,8 @@ describe('L5XViewer refresh behavior', () => {
     });
     await renderLoadedViewer();
     expandEntry('DuplicateB');
-    clickEntry('Program Tags');
+    clickEntry('Parameters and Local Tags');
+    { const entry = screen.getByRole('table', { name: 'Program declarations' }).querySelector('button')!; if (entry.getAttribute('aria-expanded') !== 'true') fireEvent.click(entry); }
     expect(tagTableMock).toHaveBeenLastCalledWith(expect.objectContaining({ tags: [{ name: 'DuplicateBTag', dataType: 'BOOL' }] }), expect.anything());
     openProgramRoutine('DuplicateB');
     expect(screen.getByText('RLL:RoutineA@DuplicateB-v1')).toBeVisible();
@@ -579,6 +584,7 @@ describe('L5XViewer refresh behavior', () => {
     clickEntry('DuplicateB');
     fireEvent.click(metadataView('DuplicateB').getByRole('button', { name: 'Open Program tags: 1' }));
     expect(mainTabs().getAllByRole('tab')).toHaveLength(5);
+    { const entry = screen.getByRole('table', { name: 'Program declarations' }).querySelector('button')!; if (entry.getAttribute('aria-expanded') !== 'true') fireEvent.click(entry); }
     expect(tagTableMock).toHaveBeenLastCalledWith(expect.objectContaining({ tags: [{ name: 'DuplicateBTag', dataType: 'BOOL' }] }), expect.anything());
     await emitFilesChanged('/repo/Programs/Main.L5X', 'write');
     expect(await screen.findByText(/This program is no longer in the file/)).toBeVisible();
@@ -612,7 +618,7 @@ describe('L5XViewer refresh behavior', () => {
     expect(await screen.findByText(/This entity is no longer in the file/)).toBeVisible();
     fireEvent.click(mainTabs().getByRole('tab', { name: /RoutineA/ }));
     expect(screen.getByText('Routine not found')).toBeVisible();
-    fireEvent.click(mainTabs().getByRole('tab', { name: /Original Tags/ }));
+    fireEvent.click(mainTabs().getByRole('tab', { name: /Original Parameters and Local Tags/ }));
     expect(screen.getByText(/This program is no longer in the file/)).toBeVisible();
   });
 
@@ -643,6 +649,7 @@ describe('L5XViewer refresh behavior', () => {
     }
     await emitFilesChanged('/repo/Programs/Main.L5X', 'write');
     await screen.findByRole('button', { name: 'Original' });
+    { const entry = screen.getByRole('table', { name: 'Program declarations' }).querySelector('button')!; if (entry.getAttribute('aria-expanded') !== 'true') fireEvent.click(entry); }
     expect(tagTableMock).toHaveBeenLastCalledWith(expect.objectContaining({ tags: [{ name: 'OwnedTag', dataType: 'BOOL' }] }), expect.anything());
     fireEvent.click(mainTabs().getByRole('tab', { name: /RoutineA/ }));
     expect(screen.getByText('RLL:RoutineA@owned-v3')).toBeVisible();
@@ -684,6 +691,7 @@ describe('L5XViewer refresh behavior', () => {
     expect(screen.getByText(/This entity is no longer in the file/)).toBeVisible();
     openOriginalViews();
     expect(mainTabs().getAllByRole('tab')).toHaveLength(6);
+    { const entry = screen.getByRole('table', { name: 'Program declarations' }).querySelector('button')!; if (entry.getAttribute('aria-expanded') !== 'true') fireEvent.click(entry); }
     expect(tagTableMock).toHaveBeenLastCalledWith(expect.objectContaining({ tags: [{ name: 'ReplacementTag', dataType: 'BOOL' }] }), expect.anything());
   });
 
@@ -711,6 +719,7 @@ describe('L5XViewer refresh behavior', () => {
     clickEntry('DuplicateB');
     fireEvent.click(metadataView('DuplicateB').getByRole('button', { name: 'Open Program tags: 1' }));
     expect(mainTabs().getAllByRole('tab')).toHaveLength(3);
+    { const entry = screen.getByRole('table', { name: 'Program declarations' }).querySelector('button')!; if (entry.getAttribute('aria-expanded') !== 'true') fireEvent.click(entry); }
     expect(tagTableMock).toHaveBeenLastCalledWith(expect.objectContaining({ tags: [{ name: 'DuplicateBTag', dataType: 'BOOL' }] }), expect.anything());
   });
 
@@ -750,13 +759,13 @@ describe('L5XViewer refresh behavior', () => {
     await renderLoadedViewer();
     clickEntry('MainProgram');
     expect(screen.getByRole('heading', { name: 'MainProgram Metadata' })).toBeVisible();
-    expect(organizer().queryByRole('button', { name: 'Program Tags' })).not.toBeInTheDocument();
+    expect(organizer().queryByRole('button', { name: 'Parameters and Local Tags' })).not.toBeInTheDocument();
     expandEntry('MainProgram');
     expect(mainTabs().getAllByRole('tab')).toHaveLength(1);
-    clickEntry('Program Tags');
-    expect(screen.getByText('No program-specific tags defined')).toBeVisible();
+    clickEntry('Parameters and Local Tags');
+    expect(screen.getByText(/No matching declarations/)).toBeVisible();
     fireEvent.click(organizer().getByRole('button', { name: 'Collapse MainProgram' }));
-    expect(mainTabs().getByRole('tab', { name: /MainProgram Tags/ })).toHaveAttribute('aria-selected', 'true');
+    expect(mainTabs().getByRole('tab', { name: /MainProgram Parameters and Local Tags/ })).toHaveAttribute('aria-selected', 'true');
     clickEntry('Tasks');
     expect(organizer().queryByRole('button', { name: 'MainProgram' })).not.toBeInTheDocument();
     expect(mainTabs().getAllByRole('tab')).toHaveLength(2);
@@ -1078,7 +1087,8 @@ describe('L5XViewer refresh behavior', () => {
     });
 
     expandEntry('MainProgram');
-    clickEntry('Program Tags');
+    clickEntry('Parameters and Local Tags');
+    fireEvent.click(within(screen.getByRole('table', { name: 'Program declarations' })).getByRole('button'));
     expect(tagTableMock.mock.calls[tagTableMock.mock.calls.length - 1]?.[0]).toMatchObject({
       tags: controller.programs[0].tags,
       dataTypes: controller.dataTypeCatalog,

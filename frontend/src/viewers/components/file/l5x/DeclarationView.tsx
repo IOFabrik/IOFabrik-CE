@@ -11,7 +11,7 @@ import OrderedItems from './OrderedItems';
 import { Button } from '../../../../shared/ui/button';
 import { Input } from '../../../../shared/ui/input';
 
-type Declaration = AOIParameter | AOILocalTag | NormalizedProgramLocalTag | NormalizedProgramParameter;
+export type Declaration = AOIParameter | AOILocalTag | NormalizedProgramLocalTag | NormalizedProgramParameter;
 type OpenView = (data: TabData, title: string) => void;
 type Catalog = NormalizedController['dataTypes'];
 
@@ -73,13 +73,13 @@ const DeclarationComments = memo(function DeclarationComments({ comments, onOpen
   </OrderedItems>;
 });
 
-const DeclarationDetails = memo(function DeclarationDetails({ declaration, catalog, onOpen, document }: {
-  declaration: Declaration; catalog: Catalog; onOpen?: OpenView; document?: PlcDocument;
+export const DeclarationDetails = memo(function DeclarationDetails({ declaration, catalog, onOpen, document, sourcePath }: {
+  declaration: Declaration; catalog: Catalog; onOpen?: OpenView; document?: PlcDocument; sourcePath?: string;
 }) {
   const defaults: NormalizedTagData[] | undefined = useMemo(() => declaration.defaultData === undefined ? undefined
     : Array.isArray(declaration.defaultData) ? declaration.defaultData : [declaration.defaultData], [declaration]);
   return <>
-    <div className="h-80"><SourceAttributeInspector tableOnly pinName className="l5x-attribute-table" document={document} value={declaration} /></div>
+    <div className="h-80"><SourceAttributeInspector tableOnly pinName className="l5x-attribute-table" document={document} value={declaration} initialPath={sourcePath} /></div>
     {document && declaration.description && <p className="whitespace-pre-wrap break-words text-xs">{declaration.description}</p>}
     {onOpen && catalog.filter(type => type.name === declaration.dataType).length === 1 &&
       <Button variant="ghost" size="sm" aria-label={`Open Data type: ${declaration.dataType}`}

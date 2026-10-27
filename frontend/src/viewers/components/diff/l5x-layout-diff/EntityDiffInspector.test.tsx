@@ -21,7 +21,7 @@ function entities(oldController: NormalizedController, newController: Normalized
   return Object.values(buildL5XDiffLayoutViewModel({ oldController, newController, diff: diffControllers(oldController, newController) }).entitiesByTabId);
 }
 function show(entity: L5XDiffRenderableEntity | undefined, documents: { oldDocument?: PlcDocument; newDocument?: PlcDocument } = {}) {
-  if (!entity || entity.kind === 'routine') throw new Error('Expected an entity inspector');
+  if (!entity || (entity.kind === 'routine' || entity.kind === 'navigation')) throw new Error('Expected an entity inspector');
   return render(<EntityDiffInspector entity={entity} {...documents} />);
 }
 function fixture(name: string) {

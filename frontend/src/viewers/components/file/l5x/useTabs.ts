@@ -21,6 +21,9 @@ export type TabType =
   | 'program-tags' 
   | 'program-local-tags'
   | 'program-parameters'
+  | 'program-declarations'
+  | 'trend'
+  | 'tag'
   | 'trends'
   | 'watch-lists'
   | 'controller-info' 
@@ -42,7 +45,9 @@ export interface Tab {
 export type TabData = 
   | { type: 'routine'; programIndex: number; routineIndex: number; programName?: string; programUid?: string; programUidAmbiguous?: boolean; routineName?: string }
   | { type: 'controller-tags' }
-  | { type: 'program-tags' | 'program-local-tags' | 'program-parameters'; programIndex: number; programName: string; programUid?: string; programUidAmbiguous?: boolean }
+  | { type: 'program-tags' | 'program-local-tags' | 'program-parameters' | 'program-declarations'; programIndex: number; programName: string; programUid?: string; programUidAmbiguous?: boolean }
+  | { type: 'trend'; name: string; uid?: string }
+  | { type: 'tag'; name: string }
   | { type: 'trends' | 'watch-lists' }
   | { type: 'controller-info' }
   | { type: 'data-type'; dataTypeName: string; view?: DataTypeViewMode }
@@ -57,6 +62,7 @@ export type DataTypeViewMode = 'table' | 'other';
 
 /** Older metadata links and cached tabs resolve to the same datatype view. */
 export function normalizeTabData(data: TabData): TabData {
+  if (data.type === 'tag') return { type: 'metadata', target: { kind: 'tag', name: data.name } };
   return data.type === 'metadata' && data.target.kind === 'data-type'
     ? { type: 'data-type', dataTypeName: data.target.name, view: 'other' } : data;
 }
@@ -112,7 +118,10 @@ export function generateTabId(data: TabData): string {
     case 'program-tags':
     case 'program-local-tags':
     case 'program-parameters':
+    case 'program-declarations':
       return JSON.stringify([data.type, programIdentityKey({ name: data.programName, uid: data.programUid, ambiguousUid: data.programUidAmbiguous })]);
+    case 'trend': return JSON.stringify(['trend', data.uid ?? data.name]);
+    case 'tag': return JSON.stringify(['tag', data.name]);
     case 'trends':
     case 'watch-lists':
       return data.type;
@@ -158,7 +167,7 @@ function refreshProgramOwners(tabs: Tab[], programs: NormalizedController['progr
   const updated = tabs.map(tab => {
     const data = tab.data;
     const target = data.type === 'metadata' && data.target.kind === 'program' ? data.target : undefined;
-    const view = data.type === 'routine' || data.type === 'program-tags' || data.type === 'program-local-tags' || data.type === 'program-parameters' ? data : undefined;
+    const view = data.type === 'routine' || data.type === 'program-tags' || data.type === 'program-local-tags' || data.type === 'program-parameters' || data.type === 'program-declarations' ? data : undefined;
     const tag = data.type === 'metadata' && data.target.kind === 'tag' ? data.target : undefined;
     const uid = target?.uid ?? view?.programUid ?? tag?.programUid;
     if (uid === undefined || ambiguousUids.has(uid) || target?.ambiguousUid || view?.programUidAmbiguous || tag?.ambiguousUid) return tab;
@@ -167,7 +176,7 @@ function refreshProgramOwners(tabs: Tab[], programs: NormalizedController['progr
     changed = true;
     if (tag) return { ...tab, data: { type: 'metadata' as const, target: { ...tag, programName: program.name } } };
     if (target) return { ...tab, title: `${program.name} Metadata`, data: { type: 'metadata' as const, target: { ...target, name: program.name } } };
-    if (view) return { ...tab, title: view.type === 'routine' ? tab.title : `${program.name} ${view.type === 'program-tags' ? 'Tags' : view.type === 'program-local-tags' ? 'Local Tags' : 'Parameters'}`,
+    if (view) return { ...tab, title: view.type === 'routine' ? tab.title : `${program.name} ${view.type === 'program-declarations' ? 'Parameters and Local Tags' : view.type === 'program-tags' ? 'Tags' : view.type === 'program-local-tags' ? 'Local Tags' : 'Parameters'}`,
       data: { ...view, programName: program.name } };
     return tab;
   });

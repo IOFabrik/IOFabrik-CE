@@ -62,6 +62,7 @@ describe('L5X document diff loading', () => {
       .mockResolvedValueOnce(fixture('malformed-truncated-v35'));
     render(<DiffViewer {...props} />);
     await screen.findByText(/A structured comparison is unavailable/);
+    await screen.findByRole('region', { name: 'Previous version parser status' });
     expectNoticeSummary('Previous version');
     expectNoticeSummary('Current version');
     expect(notices('Previous version')).not.toHaveTextContent('Error:');

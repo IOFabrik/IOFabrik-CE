@@ -1,15 +1,20 @@
-import type { NormalizedController, NormalizedProgram } from 'ladder-visualizer';
+import type { NormalizedController, NormalizedProgram, PlcDocument } from 'ladder-visualizer';
 import { metadataLinkTitle, type MetadataTarget } from '../file/l5x/metadata-model';
 import { programIdentity, findProgram } from '../file/l5x/program-identity';
 import { generateTabId, type TabData } from '../file/l5x/useTabs';
+import { ioNodes, logicalNodes, motionNodes } from './l5x-hierarchy';
 
 export interface OrganizerNode {
   key: string;
   label: string;
+  accessibleLabel?: string;
   icon: 'folder' | 'controller' | 'task' | 'program' | 'aoi' | 'type' | 'module' | 'tags' | 'routine';
   data?: TabData;
   children?: OrganizerNode[];
   defaultExpanded?: boolean;
+  notice?: string;
+  selectionId?: string;
+  change?: { kind: 'added' | 'removed' | 'modified' | 'mixed'; count: number };
 }
 
 const metadata = (target: MetadataTarget): TabData => ({ type: 'metadata', target });
@@ -19,13 +24,12 @@ const folder = (key: string, label: string, children: OrganizerNode[], defaultEx
   ({ key, label, icon: 'folder', children, defaultExpanded });
 
 /** Build the existing organizer hierarchy from public normalized data. */
-export function buildOrganizerTree(controller: NormalizedController, ambiguousProgramUids?: ReadonlySet<string>): OrganizerNode[] {
+export function buildOrganizerTree(controller: NormalizedController, ambiguousProgramUids?: ReadonlySet<string>, document?: PlcDocument,
+  { focusTargets = true }: { focusTargets?: boolean } = {}): OrganizerNode[] {
   const programNodes = controller.programs.map((program, programIndex) => {
     const identity = programIdentity(controller.programs, program, ambiguousProgramUids);
     return entity(program.name, 'program', metadata({ kind: 'program', ...identity }), [
-      entity('Program Tags', 'tags', { type: 'program-tags', programIndex, programName: program.name, programUid: identity.uid, programUidAmbiguous: identity.ambiguousUid }),
-      entity('Local Tags', 'tags', { type: 'program-local-tags', programIndex, programName: program.name, programUid: identity.uid, programUidAmbiguous: identity.ambiguousUid }),
-      entity('Parameters', 'tags', { type: 'program-parameters', programIndex, programName: program.name, programUid: identity.uid, programUidAmbiguous: identity.ambiguousUid }),
+      entity('Parameters and Local Tags', 'tags', { type: 'program-declarations', programIndex, programName: program.name, programUid: identity.uid, programUidAmbiguous: identity.ambiguousUid }),
       ...program.routines.map((routine, routineIndex) => entity(routine.name, 'routine', {
         type: 'routine', programIndex, programName: program.name, programUid: identity.uid, programUidAmbiguous: identity.ambiguousUid, routineIndex, routineName: routine.name,
       })).sort((left, right) => left.label.localeCompare(right.label)),
@@ -48,32 +52,14 @@ export function buildOrganizerTree(controller: NormalizedController, ambiguousPr
   const typeCategory = (type: typeof types[number]) => type.category ?? (type.family === 'StringFamily' ? 'String'
     : type.class === 'AddOnDefined' ? 'AddOnDefined' : type.class === 'ModuleDefined' ? 'ModuleDefined'
       : type.class === 'User' ? 'UserDefined' : 'Predefined');
-  const motionTags = controller.tags.filter(tag => /^(MOTION_GROUP$|AXIS_|COORDINATE_SYSTEM$)/i.test(tag.dataType ?? ''));
-  const groups = motionTags.filter(tag => tag.dataType?.toUpperCase() === 'MOTION_GROUP');
-  const members = new Map(groups.map(group => [group, [] as OrganizerNode[]]));
-  const unresolved: OrganizerNode[] = [];
-  const motionNode = (tag: typeof controller.tags[number]) => entity(tag.name, 'tags', metadata({ kind: 'tag', name: tag.name }));
-  for (const tag of motionTags.filter(tag => !groups.includes(tag))) {
-    const references = new Set((tag.data ?? []).flatMap(data => data.values).flatMap(value => {
-      if (value.kind !== 'configuration') return [];
-      const reference = value.elementName === 'AxisParameters' ? value.attributes.MotionGroup
-        : value.elementName === 'CoordinateSystemParameters' ? value.attributes.MotionGroupInstance : undefined;
-      return reference === undefined ? [] : [reference.trim().toLowerCase()];
-    }));
-    const matches = references.size === 1 ? groups.filter(group => references.has(group.name.toLowerCase())) : [];
-    (matches.length === 1 ? members.get(matches[0])! : unresolved).push(motionNode(tag));
-  }
-  return [
+  const tree = [
     { ...entity(`Controller ${controller.name}`, 'controller', metadata({ kind: 'controller' }),
       [entity('Controller Tags', 'tags', { type: 'controller-tags' }),
-        entity('Trends', 'tags', { type: 'trends' }),
         entity('Quick Watch Lists', 'tags', { type: 'watch-lists' })]), defaultExpanded: true },
     folder('tasks', 'Tasks', [...tasks,
       folder('unscheduled', 'Unscheduled', programNodes.filter((_, index) => !scheduled.has(index)))]),
-    folder('motion-groups', 'Motion Groups', [
-      ...groups.map(group => ({ ...motionNode(group), children: members.get(group) })),
-      ...(unresolved.length ? [folder('unresolved-motion', 'Unresolved references', unresolved)] : []),
-    ]),
+    folder('motion-groups', 'Motion Groups', motionNodes(controller.tags)),
+    folder('assets', 'Assets', [
     folder('aois', 'Add-On Instructions', controller.aois.map(aoi => entity(aoi.name, 'aoi',
       metadata({ kind: 'aoi', name: aoi.name }), [
         entity('Parameters', 'tags', { type: 'aoi-parameters', aoiName: aoi.name }),
@@ -85,10 +71,48 @@ export function buildOrganizerTree(controller: NormalizedController, ambiguousPr
     folder('data-types', 'Data Types', typeCategories.map(([category, label]) => folder(`types:${category}`, label,
       types.filter(type => typeCategory(type) === category).map(type => entity(type.name, 'type',
         { type: 'data-type', dataTypeName: type.name })), false))),
-    folder('io', 'I/O Configuration', controller.modules.map(module => entity(
-      module.catalogNumber ? `${module.name} (${module.catalogNumber})` : module.name, 'module',
-      metadata({ kind: 'module', name: module.name })))),
+    folder('trends', 'Trends', (controller.trends ?? []).map(trend => entity(trend.name ?? 'Unnamed trend', 'tags',
+      { type: 'trend', name: trend.name ?? '', uid: trend.uid })), false),
+    ]),
+    folder('logical-model', 'Logical Model', logicalNodes(controller, programNodes), false),
+    folder('io', 'I/O Configuration', ioNodes(controller)),
   ];
+  const collections: Record<string, string> = { tasks: 'Tasks', aois: 'AddOnInstructionDefinitions', 'data-types': 'DataTypes', trends: 'Trends', io: 'Modules', 'motion-groups': 'Tags', 'logical-model': 'Programs' };
+  const controllerPath = document?.resources.find(resource => resource.kind === 'controller')?.sourcePath;
+  const annotate = (node: OrganizerNode): OrganizerNode => ({ ...node,
+    notice: node.notice ?? (document?.sourceElements && controllerPath && collections[node.key]
+      && !document.sourceElements.some(element => element.parentPath === controllerPath && element.name === collections[node.key])
+      ? 'Not included in this export.' : !node.data && !node.children?.length ? 'No entries in this export.' : undefined),
+    children: node.children?.map(annotate) });
+  const annotated = tree.map(annotate);
+  if (!focusTargets || !document || document.source.targetType === 'Controller') return annotated;
+  const targets = document.resources.filter(resource => resource.role === 'target');
+  const isTarget = (node: OrganizerNode): boolean => {
+    const data = node.data;
+    if (!data) return false;
+    return targets.some(target => {
+      if (data.type === 'metadata') return target.kind === data.target.kind
+        && ('name' in data.target ? data.target.name === ('name' in target.data ? target.data.name : undefined) : true);
+      if (data.type === 'data-type') return target.kind === 'dataType' && target.data.name === data.dataTypeName;
+      if (data.type === 'routine') return (target.kind === 'routine' && target.data === controller.programs[data.programIndex]?.routines[data.routineIndex])
+        || (target.kind === 'rung' && controller.programs[data.programIndex]?.routines[data.routineIndex]?.rungs.includes(target.data));
+      if (data.type === 'aoi-routine') {
+        const owners = controller.aois.filter(aoi => aoi.name === data.aoiName);
+        const routine = owners.length === 1 ? owners[0].routines[data.routineIndex] : undefined;
+        return (target.kind === 'routine' && target.data === routine)
+          || (target.kind === 'rung' && !!routine?.rungs.includes(target.data));
+      }
+      if (data.type === 'controller-tags' || data.type === 'tag') return target.kind === 'tag' && controller.tags.includes(target.data);
+      if (data.type === 'program-declarations') return target.kind === 'tag' && controller.programs[data.programIndex]?.tags.includes(target.data);
+      return false;
+    });
+  };
+  const focus = (nodes: OrganizerNode[]): OrganizerNode[] => nodes.flatMap(node => {
+    if (isTarget(node)) return [node];
+    const children = focus(node.children ?? []);
+    return children.length ? [{ ...node, children }] : [];
+  });
+  return focus(annotated);
 }
 
 export function organizerTabTitle(data: TabData): string {
@@ -114,7 +138,7 @@ export function organizerSelectionId(controller: NormalizedController, data?: Ta
     const program = findProgram(controller.programs, data.target, ambiguousProgramUids);
     return program ? generateTabId(metadata({ kind: 'program', ...programIdentity(controller.programs, program, ambiguousProgramUids) })) : undefined;
   }
-  if (data.type === 'routine' || data.type === 'program-tags' || data.type === 'program-local-tags' || data.type === 'program-parameters') {
+  if (data.type === 'routine' || data.type === 'program-tags' || data.type === 'program-local-tags' || data.type === 'program-parameters' || data.type === 'program-declarations') {
     const program = findProgram(controller.programs, { uid: data.programUid, name: data.programName, index: data.programIndex, ambiguousUid: data.programUidAmbiguous }, ambiguousProgramUids);
     if (!program) return undefined;
     if (data.type !== 'routine') return generateTabId({ ...data, ...programData(program) });

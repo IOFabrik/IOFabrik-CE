@@ -9,7 +9,7 @@ import { TaskProgramInspector } from './TaskProgramInspector';
 
 import { SourceAttributeComparison, type SourceDocuments } from './SourceAttributeComparison';
 
-type Entity = Exclude<L5XDiffRenderableEntity, { kind: 'routine' }>;
+type Entity = Exclude<L5XDiffRenderableEntity, { kind: 'routine' | 'navigation' }>;
 type TagsEntity = Extract<Entity, { kind: 'controller-tags' | 'program-tags' }>;
 const changeTone = (kind: L5XDiffAggregateChangeKind) => kind === 'added' ? 'text-theme-added'
   : kind === 'removed' ? 'text-theme-removed' : 'text-theme-modified';

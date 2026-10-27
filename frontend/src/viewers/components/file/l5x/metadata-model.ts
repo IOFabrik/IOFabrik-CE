@@ -47,6 +47,9 @@ export function metadataLinkTitle(data: TabData): string {
     case 'program-tags': return `${data.programName} Tags`;
     case 'program-local-tags': return `${data.programName} Local Tags`;
     case 'program-parameters': return `${data.programName} Parameters`;
+    case 'program-declarations': return `${data.programName} Parameters and Local Tags`;
+    case 'tag': return `${data.name} Properties`;
+    case 'trend': return data.name;
     case 'trends': return 'Trends';
     case 'watch-lists': return 'Quick Watch Lists';
     case 'aoi-parameters': return `${data.aoiName} Parameters`;
@@ -80,7 +83,7 @@ export function resolveMetadataTarget(controller: NormalizedController, target: 
     }
     case 'controller': return { value: controller, title: `${controller.name} Metadata`, links: [
       { label: 'Controller tags', value: controller.tags.length, link: { type: 'controller-tags' } },
-      { label: 'Trends', value: controller.trends?.length ?? 0, link: { type: 'trends' } },
+      { label: 'Trends', value: controller.trends?.length ?? 0 },
       { label: 'Quick-watch lists', value: controller.quickWatchLists?.length ?? 0, link: { type: 'watch-lists' } },
     ] };
     case 'program': {
@@ -101,9 +104,9 @@ export function resolveMetadataTarget(controller: NormalizedController, target: 
             ? { type: 'metadata' as const, target: { kind: 'task' as const, name: program.executingTaskName } } : undefined }]),
         ...(program.parentUid === undefined ? [] : [{ label: 'Parent UID', value: program.parentUid,
           link: parent ? { type: 'metadata' as const, target: { kind: 'program' as const, ...programIdentity(controller.programs, parent, ambiguousProgramUids) } } : undefined }]),
-        { label: 'Program tags', value: program.tags.length, link: { type: 'program-tags', ...owner } },
-        { label: 'Local tags', value: program.localTags.length, link: { type: 'program-local-tags', ...owner } },
-        { label: 'Parameters', value: program.parameters.length, link: { type: 'program-parameters', ...owner } },
+        { label: 'Program tags', value: program.tags.length, link: { type: 'program-declarations', ...owner } },
+        { label: 'Local tags', value: program.localTags.length, link: { type: 'program-declarations', ...owner } },
+        { label: 'Parameters', value: program.parameters.length, link: { type: 'program-declarations', ...owner } },
       ];
       return { value: program, title: `${program.name} Metadata`, links };
     }
@@ -128,8 +131,9 @@ export function resolveMetadataTarget(controller: NormalizedController, target: 
       ] } : null;
     }
     case 'module': {
-      const module = controller.modules.find(candidate => target.name || target.moduleId === undefined
+      const matches = controller.modules.filter(candidate => target.name || target.moduleId === undefined
         ? candidate.name === target.name : candidate.id === target.moduleId);
+      const module = matches.length === 1 ? matches[0] : undefined;
       if (!module) return null;
       const parent = module.parentModuleName !== undefined
         ? controller.modules.find(candidate => candidate.name === module.parentModuleName)

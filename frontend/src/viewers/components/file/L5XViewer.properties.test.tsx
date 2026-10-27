@@ -59,7 +59,7 @@ describe('exported properties in IOFabrik', () => {
     render(<L5XViewer filePath={filePath} />);
     await screen.findByRole('navigation', { name: 'Project entries' });
     fireEvent.change(screen.getByRole('textbox', { name: 'Find organizer entry' }), { target: { value: 'Rack' } });
-    open('Rack (1756-L85E)');
+    open('[0] 1756-L85E Rack');
     fireEvent.click(screen.getByRole('button', { name: 'Open Module configuration: Rack' }));
     const table = screen.getAllByRole('table', { name: 'Module: Rack attributes' }).find(item => !item.closest('.hidden'))!;
     expect(within(table).getByRole('row', { name: 'FutureModule module-value' })).toBeVisible();
@@ -82,23 +82,26 @@ describe('exported properties in IOFabrik', () => {
     expect(screen.getByRole('region', { name: 'CoordinateSystemParameters' })).toHaveTextContent('MotionGroupInstanceMissing');
     const tree = buildOrganizerTree(parseL5XDocument(source).controller!);
     const motion = tree.find(node => node.label === 'Motion Groups')!;
-    expect(motion.children?.find(node => node.label === 'Unresolved references')?.children?.map(node => node.label)).toEqual(['Orphan']);
+    expect(motion.children?.find(node => node.label === 'Unresolved Axes')?.children?.map(node => node.label)).toEqual(['Orphan']);
   });
 
   it('keeps same-name controller and program tags separate and resolves them after refresh', async () => {
+    const properties = () => within(screen.getAllByRole('region', { name: 'Same Properties' })
+      .find(region => !region.closest('.hidden'))!);
     render(<L5XViewer filePath={filePath} />);
     await screen.findByRole('navigation', { name: 'Project entries' });
     open('Controller Tags');
     fireEvent.click(screen.getAllByRole('row', { name: /^Same\s/ }).slice(-1)[0]);
-    expect(screen.getByRole('row', { name: 'Marker controller' })).toBeVisible();
+    expect(properties().getByRole('row', { name: 'Marker controller' })).toBeVisible();
     fireEvent.click(organizer().getByRole('button', { name: 'Expand Main' }));
-    open('Program Tags');
+    open('Parameters and Local Tags');
+    fireEvent.click(within(screen.getByRole('table', { name: 'Program declarations' })).getByRole('button', { name: /Same/ }));
     fireEvent.click(screen.getAllByRole('row', { name: /^Same\s/ }).slice(-1)[0]);
-    expect(screen.getByRole('row', { name: 'Marker program' })).toBeVisible();
+    expect(properties().getByRole('row', { name: 'Marker program' })).toBeVisible();
     vi.mocked(ReadTextFile).mockResolvedValue({ success: true, content: source.replace('Marker="program"', 'Marker="refreshed"') });
     const listener = vi.mocked(onEvent).mock.calls.find(call => call[0] === 'files-changed')![1];
     await act(async () => listener({ data: { path: filePath, eventType: 'write', isDir: false } }));
-    expect(await screen.findByRole('row', { name: 'Marker refreshed' })).toBeVisible();
+    expect(await properties().findByRole('row', { name: 'Marker refreshed' })).toBeVisible();
   });
 
   it('retains a tag owner through a rename followed by a UID collision', () => {

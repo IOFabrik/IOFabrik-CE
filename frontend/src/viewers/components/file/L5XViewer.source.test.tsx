@@ -13,6 +13,14 @@ import { parseL5XDocument } from '../shared/l5x-document';
 import L5XFileViewer from './L5XFileViewer';
 
 vi.mock('../../../../bindings/iofabrik/services/filesystemservice', () => ({ ReadTextFile: vi.fn() }));
+const layout = vi.hoisted(() => ({ developerModeEnabled: true, listeners: new Set<() => void>() }));
+vi.mock('../../../context/LayoutContext', async () => {
+  const { useSyncExternalStore } = await import('react');
+  return { useLayout: () => ({ theme: 'light', developerModeEnabled: useSyncExternalStore(
+    listener => { layout.listeners.add(listener); return () => layout.listeners.delete(listener); },
+    () => layout.developerModeEnabled,
+  ) }) };
+});
 vi.mock('../../../shared/runtime/events', () => ({ onEvent: vi.fn(() => vi.fn()) }));
 vi.mock('../shared/ViewerHeader', () => ({ ViewerHeader: ({ extraContent }: { extraContent: React.ReactNode }) => <div>{extraContent}</div> }));
 vi.mock('ladder-visualizer', async importOriginal => {
@@ -43,9 +51,38 @@ function openRecord(title: string) { fireEvent.click(overview().getByRole('butto
 
 describe('L5X document source inspection', () => {
   beforeEach(() => {
+    layout.developerModeEnabled = true;
     clearViewerCache();
     clearAllTabStates();
     vi.clearAllMocks();
+  });
+
+  it('pins Document outside tree search and hides only its shortcut when developer mode changes', async () => {
+    const view = await load(fixture('controller-rll-v35'));
+    openDocument();
+    const footer = screen.getByRole('group', { name: 'Developer navigation' });
+    expect(footer).toContainElement(screen.getByRole('button', { name: 'Document' }));
+    expect(screen.getByRole('navigation', { name: 'Project entries' })).not.toContainElement(footer);
+    expect(footer).toBe(footer.parentElement!.lastElementChild);
+    fireEvent.change(screen.getByRole('textbox', { name: 'Find organizer entry' }), { target: { value: 'No matching tree item' } });
+    expect(screen.getByRole('button', { name: 'Document' })).toBeVisible();
+    act(() => { layout.developerModeEnabled = false; layout.listeners.forEach(listener => listener()); });
+    expect(screen.queryByRole('button', { name: 'Document' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('group', { name: 'Developer navigation' })).not.toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Document export and source' })).toBeVisible();
+    view.unmount();
+    render(<L5XFileViewer filePath={filePath} />);
+    expect(await screen.findByRole('region', { name: 'Document export and source' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Document' })).not.toBeInTheDocument();
+    expect(ReadTextFile).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens a standalone export target with developer mode off', async () => {
+    layout.developerModeEnabled = false;
+    vi.mocked(ReadTextFile).mockResolvedValue({ success: true, content: fixture('program-rll-v35') });
+    render(<L5XFileViewer filePath={filePath} />);
+    expect(await screen.findByRole('heading', { name: /FixtureProgramV35.*\(Program\)$/ })).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Document' })).not.toBeInTheDocument();
   });
 
   it.each(['controller-rll-v35', 'program-rll-v35', 'routine-rll-v35', 'rung-rll-v35', 'tags-v35', 'datatype-v35', 'aoi-v35', 'module-v35'])(

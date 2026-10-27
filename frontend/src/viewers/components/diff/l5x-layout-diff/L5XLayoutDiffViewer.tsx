@@ -29,6 +29,9 @@ import { EntityDiffInspector } from './EntityDiffInspector';
 import { SourceAttributeComparison, type SourceDocuments } from './SourceAttributeComparison';
 import type { L5XDiffRenderableEntity } from './types';
 import { useDiffTabs } from './useDiffTabs';
+import { comparisonSelectionId, withComparisonOrganizer } from './comparison-organizer';
+import { isFbdNavigation, NavigationComparisonInspector } from './NavigationComparisonInspector';
+import type { TabData } from '../../file/l5x/useTabs';
 
 interface CachedDocument {
   document: DocumentRevisionInput;
@@ -162,11 +165,14 @@ export function clearL5XLayoutDiffCache(): void {
 function RenderEntityDetails({
   entity,
   isDarkMode,
+  onOpen,
   ...documents
 }: {
   entity: L5XDiffRenderableEntity;
   isDarkMode: boolean;
+  onOpen: (data: TabData, title: string) => void;
 } & SourceDocuments): JSX.Element {
+  if (entity.kind === 'navigation') return <NavigationComparisonInspector entity={entity} isDarkMode={isDarkMode} onOpen={onOpen} />;
   if (entity.kind === 'routine') {
     return (
       <div className="flex h-full min-h-0 flex-col">
@@ -340,11 +346,11 @@ function L5XLayoutDiffViewer({
       return null;
     }
 
-    return buildL5XDiffLayoutViewModel({
+    return withComparisonOrganizer(buildL5XDiffLayoutViewModel({
       oldController: bundle.oldController,
       newController: bundle.newController,
       diff: bundle.diff,
-    });
+    }), bundle.oldDocument?.data ?? undefined, bundle.newDocument?.data ?? undefined);
   }, [bundle]);
 
   useEffect(() => {
@@ -359,7 +365,7 @@ function L5XLayoutDiffViewer({
     if (!viewModel || (activeTabId && viewModel.entitiesByTabId[activeTabId])) return;
     // A refreshed comparison may remove the active entry while other tabs remain.
     const fallback = tabs.find(tab => viewModel.entitiesByTabId[tab.id]) ?? viewModel.tabs[0];
-    if (fallback) openTab(fallback);
+    if (fallback && (activeTabId || viewModel.initialTabId)) openTab(fallback);
   }, [activeTabId, openTab, tabs, viewModel]);
 
   const handleOpenItem = useCallback((tabId: string) => {
@@ -375,11 +381,14 @@ function L5XLayoutDiffViewer({
     openTab(entity.tab);
   }, [openTab, viewModel]);
 
+  const handleOpenContext = useCallback((data: TabData) => handleOpenItem(comparisonSelectionId(data)), [handleOpenItem]);
+
   const activeEntity = activeTabId && viewModel ? viewModel.entitiesByTabId[activeTabId] : undefined;
   // Keep opened FBD comparisons mounted so library sheet, view and viewport state survives tab switches.
   const fbdEntities = useMemo(() => tabs.map(tab => viewModel?.entitiesByTabId[tab.id]).filter(
-    (entity): entity is Extract<L5XDiffRenderableEntity, { kind: 'routine' }> => entity?.kind === 'routine'
-      && (entity.routineType === 'FBD' || entity.oldRoutine?.type === 'FBD'),
+    (entity): entity is L5XDiffRenderableEntity => !!entity && (entity.kind === 'routine'
+      ? entity.routineType === 'FBD' || entity.oldRoutine?.type === 'FBD'
+      : entity.kind === 'navigation' && isFbdNavigation(entity)),
   ), [tabs, viewModel]);
   const activeFbd = fbdEntities.some(entity => entity.tab.id === activeTabId);
 
@@ -430,19 +439,11 @@ function L5XLayoutDiffViewer({
         {viewModel.unsupportedChanges.otherRoutineCount} routine comparisons are unsupported. Use Raw to inspect their source.
       </p>}
       <div className="flex-1 min-h-0 overflow-hidden">
-        {viewModel.navigatorSections.length === 0 ? (
-          <div className="flex h-full items-center justify-center text-theme-secondary">
-            <div className="text-center">
-              <p className="text-sm font-medium text-theme-primary">No changes in supported comparisons</p>
-              <p className="mt-1 text-xs text-theme-muted">Use Raw to inspect content outside the supported comparisons.</p>
-            </div>
-          </div>
-        ) : (
           <div className="flex h-full min-h-0 overflow-hidden">
             {showNavigator ? (
               <aside className="w-72 min-h-0 overflow-hidden bg-theme-surface shrink-0">
                 <L5XProjectOrganizer programs={[]} className="h-full border-0">
-                  <L5XDiffNavigator sections={viewModel.navigatorSections} activeTabId={activeTabId} onSelect={handleOpenItem} />
+                  <L5XDiffNavigator tree={viewModel.navigationTree ?? []} activeTabId={activeTabId} onSelect={handleOpenItem} />
                 </L5XProjectOrganizer>
               </aside>
             ) : null}
@@ -470,21 +471,18 @@ function L5XLayoutDiffViewer({
 
               <div className="relative flex-1 min-h-0 overflow-hidden">
                 {fbdEntities.map(entity => <div key={entity.tab.id} className={entity.tab.id === activeTabId ? 'h-full' : 'hidden'}>
-                  <RenderEntityDetails entity={entity} isDarkMode={isDarkMode}
-                    oldDocument={bundle?.oldDocument?.data} newDocument={bundle?.newDocument?.data} />
+                  <RenderEntityDetails entity={entity} isDarkMode={isDarkMode} onOpen={handleOpenContext} oldDocument={bundle.oldDocument?.data ?? undefined} newDocument={bundle.newDocument?.data ?? undefined} />
                 </div>)}
                 {activeFbd ? null : activeEntity ? (
-                  <RenderEntityDetails key={activeEntity.tab.id} entity={activeEntity} isDarkMode={isDarkMode}
-                    oldDocument={bundle?.oldDocument?.data} newDocument={bundle?.newDocument?.data} />
+                  <RenderEntityDetails key={activeEntity.tab.id} entity={activeEntity} isDarkMode={isDarkMode} onOpen={handleOpenContext} oldDocument={bundle.oldDocument?.data ?? undefined} newDocument={bundle.newDocument?.data ?? undefined} />
                 ) : (
                   <div className="flex h-full items-center justify-center bg-theme-surface text-theme-secondary">
-                    Select a changed entry in the navigator.
+                    {viewModel.initialTabId ? 'Select an entry in the navigator.' : 'No changes in supported comparisons. Show unchanged context or use Raw to inspect other content.'}
                   </div>
                 )}
               </div>
             </main>
           </div>
-        )}
       </div>
     </div>
   );

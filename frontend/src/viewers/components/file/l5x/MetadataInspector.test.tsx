@@ -129,11 +129,11 @@ describe('metadata values and relationships', () => {
     }
     const first = resolveMetadataTarget(controller, { kind: 'program', name: 'DuplicateA', uid: '10' })!;
     const second = resolveMetadataTarget(controller, { kind: 'program', name: 'DuplicateB', uid: '10' })!;
-    const linkedViews = (model: typeof first) => model.links.filter(field => field.link?.type === 'routine' || field.link?.type === 'program-tags').map(field => field.link!);
-    expect(linkedViews(second).map(link => link.type)).toEqual(['routine', 'program-tags']);
+    const linkedViews = (model: typeof first) => model.links.filter(field => field.link?.type === 'routine' || field.link?.type === 'program-declarations').map(field => field.link!);
+    expect(linkedViews(second).map(link => link.type)).toEqual(['routine', 'program-declarations', 'program-declarations', 'program-declarations']);
     expect(linkedViews(second)).toEqual(expect.arrayContaining([
       expect.objectContaining({ type: 'routine', programName: 'DuplicateB' }),
-      expect.objectContaining({ type: 'program-tags', programName: 'DuplicateB' }),
+      expect.objectContaining({ type: 'program-declarations', programName: 'DuplicateB' }),
     ]));
     expect(linkedViews(first).map(generateTabId)).not.toEqual(linkedViews(second).map(generateTabId));
   });

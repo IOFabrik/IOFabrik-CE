@@ -15,7 +15,8 @@ describe('predefined catalog through the application package', () => {
     expect(catalog).toHaveLength(169);
     expect(parsed.controller!.dataTypes).toEqual([]);
     expect(parsed.data!.resources.filter(resource => resource.kind === 'dataType')).toEqual([]);
-    const types = buildOrganizerTree(parsed.controller!).find(node => node.label === 'Data Types')!;
+    const assets = buildOrganizerTree(parsed.controller!).find(node => node.label === 'Assets')!;
+    const types = assets.children?.find(node => node.label === 'Data Types')!;
     expect(types.children?.find(node => node.label === 'Predefined')?.children?.some(node => node.label === 'MESSAGE')).toBe(true);
     expect(diffControllers(parsed.controller!, parseL5XDocument(wrap()).controller!).dataTypes).toEqual([]);
     render(<MetadataInspector controller={parsed.controller!} document={parsed.data} target={{ kind: 'data-type', name: 'MESSAGE' }} />);

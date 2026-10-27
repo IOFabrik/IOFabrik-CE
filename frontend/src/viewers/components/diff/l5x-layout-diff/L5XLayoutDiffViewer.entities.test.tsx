@@ -24,10 +24,10 @@ beforeEach(() => {
 
 it('navigates property-only changes, preserves active metadata through theme, reload and cached reopen, and prunes removed entries', async () => {
   const view = render(<L5XLayoutDiffViewer {...props} />);
-  const program = await screen.findByRole('button', { name: 'Program Properties / Shared Program' });
+  const program = await screen.findByRole('button', { name: 'Shared' });
   await waitFor(() => expect(program).toHaveAttribute('aria-pressed', 'true'));
   expect(screen.getByRole('row', { name: 'Disabled modified false true' })).toBeVisible();
-  const module = screen.getByRole('button', { name: 'Modules / Device Module' });
+  const module = screen.getByRole('button', { name: /^(NewDevice|ReloadedDevice|OldDevice) Device$/ });
   fireEvent.click(module);
   expect(screen.getByRole('region', { name: 'Device Module comparison' })).toHaveTextContent('NewDevice');
   state.theme = 'dark';
@@ -36,7 +36,7 @@ it('navigates property-only changes, preserves active metadata through theme, re
   vi.mocked(loadTextSide).mockResolvedValueOnce(source(false)).mockResolvedValueOnce(source(true, 'ReloadedDevice'));
   view.rerender(<L5XLayoutDiffViewer {...props} reloadToken={1} />);
   await screen.findByRole('row', { name: 'CatalogNumber modified OldDevice ReloadedDevice' });
-  expect(screen.getByRole('button', { name: 'Modules / Device Module' })).toHaveAttribute('aria-pressed', 'true');
+  expect(screen.getByRole('button', { name: /^(NewDevice|ReloadedDevice|OldDevice) Device$/ })).toHaveAttribute('aria-pressed', 'true');
   expect(loadTextSide).toHaveBeenCalledTimes(4);
   view.unmount();
   const reopened = render(<L5XLayoutDiffViewer {...props} />);
@@ -48,7 +48,8 @@ it('navigates property-only changes, preserves active metadata through theme, re
   // Remove the module change while retaining program metadata.
   vi.mocked(loadTextSide).mockResolvedValueOnce(source(false)).mockResolvedValueOnce(source(false).replace('Disabled="false"', 'Disabled="true"'));
   reopened.rerender(<L5XLayoutDiffViewer {...props} reloadToken={3} />);
-  const comparison = await screen.findByRole('region', { name: 'Shared Program comparison' });
-  expect(within(comparison).getByRole('row', { name: 'Disabled modified false true' })).toBeVisible();
-  expect(screen.queryByRole('button', { name: 'Modules / Device Module' })).not.toBeInTheDocument();
+  await screen.findByRole('region', { name: 'OldDevice Device context' });
+  fireEvent.click(screen.getByRole('button', { name: 'Shared' }));
+  expect(within(screen.getByRole('region', { name: 'Shared Program comparison' })).getByRole('row', { name: 'Disabled modified false true' })).toBeVisible();
+  expect(screen.queryByRole('button', { name: /^(NewDevice|ReloadedDevice|OldDevice) Device$/ })).not.toBeInTheDocument();
 });

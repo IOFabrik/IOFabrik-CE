@@ -226,7 +226,44 @@ cached metadata and member-table tabs merge into one datatype tab.
 Expansion arrows work separately; grouping folders only expand or collapse.
 The separate metadata list is removed. Dedicated tags, AOI interface, routine,
 and module configuration views remain accessible through child entries or
-inspector links. Comparison views retain the public library navigator.
+inspector links. File and comparison viewers share the app-owned navigation tree,
+ordered as Controller, Tasks, Motion Groups, Assets, Logical Model, and I/O
+Configuration. Assets contains Add-On Instructions, Data Types, and Trends.
+Program children begin with one Parameters and Local Tags entry before routines.
+Its paged table retains ordinary tags, local declarations, and parameters as
+distinct rows, with exact exported Usage filtering and expandable values,
+defaults, and properties. The Usage index is scoped to the original program and
+XML collection; equal names across collections are not merged.
+
+Full controller exports retain section headings and identify omitted collections.
+The file viewer focuses component exports on their targets, including routines
+and rungs owned by Add-On Instructions. Trends expands to individual entries;
+the folder does not open a collection view. Logical Model uses exported program
+UID relationships, and I/O uses exported parent, port, and slot relationships.
+Missing, cyclic, or ambiguous relationships remain reachable. Chassis labels use
+exported bus sizes without inferring an unexported chassis catalog number.
+
+The file viewer's Document shortcut appears only in Developer Mode, in a pinned
+footer outside the scrolling and searchable tree. Disabling Developer Mode hides
+the shortcut without closing inspector tabs or restricting component-export,
+source, coverage, or Raw views. Comparison navigation has no Document shortcut.
+
+Comparisons show changed entries and their ancestors by default, with an option
+to show unchanged context. They reuse existing comparison results for markers
+and counts, retain previous-revision paths for removed entries, and label context
+without claiming unsupported data was compared. New navigation branches do not
+introduce semantic comparison algorithms.
+Component comparisons retain supported changes to exported context dependencies
+as well as targets. Module configuration links open the original configuration
+for both revisions as context. Data type member links open the member tables and
+nested type references. Unchanged ladder routines use each revision's instruction
+context so AOI parameter labels match that revision's definitions.
+
+Synthetic navigation previews: file [light](../../assets/l5x-navigation-light.png)
+and [dark](../../assets/l5x-navigation-dark.png), comparison
+[light](../../assets/l5x-navigation-comparison-light.png) and
+[dark](../../assets/l5x-navigation-comparison-dark.png). These show browser components with
+synthetic exports, not native Windows or Studio acceptance tests.
 
 `MetadataInspector.tsx` uses ladder-visualizer's public `SourceAttributeInspector`
 with `tableOnly` and `pinName` for exported properties. Controller and module
@@ -239,8 +276,8 @@ list are omitted. Tables use the viewer's grid dividers, compact cell spacing an
 theme colors, including comparison tables. All attribute/configuration tables keep
 `Name` first after sorting (`name` for normalized catalog data). Filtering still
 hides rows that do not match. Source lookup, including unmapped declarations
-within their original owner, belongs to the library; the app has no table adapter
-or separate source lookup.
+within their original owner, belongs to the library. The combined declaration
+table also passes its indexed source path when inspecting a row.
 Entity, declaration, trend and pen headers share this inspector. Relationship
 links are separate navigation controls; descriptions and structured defaults
 remain content views. There is no second normalized attribute table or fallback
@@ -251,7 +288,8 @@ properties with its controller or program scope retained across refreshes.
 
 Motion Groups lists controller-scoped motion groups and their axis/coordinate
 system members. Missing, conflicting or ambiguous group references appear under
-Unresolved references. Motion/message data and declaration defaults use the
+Unresolved Axes; explicitly empty memberships appear under Ungrouped Axes.
+Motion/message data and declaration defaults use the
 package's shared configuration tables. Supported tag/parameter comparisons show
 configuration attributes with previous/current values. Existing matched entities
 also show exact header comparisons; unavailable headers never imply additions or

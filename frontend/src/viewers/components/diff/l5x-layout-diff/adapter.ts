@@ -282,7 +282,7 @@ function buildEntityInspections(oldController: NormalizedController, newControll
       addMetadata({ kind: 'program', name: program.name }, program.kind, { programDiff: program });
     if (program.localTagDiffs?.length) {
       const semanticId = `program-local-tags:${encodeSegment(program.name)}`;
-      entities.push({ kind: 'program-local-tags', semanticId, navigatorItemId: buildNavigatorItemId(semanticId),
+      entities.push({ kind: 'program-local-tags', programName: program.name, semanticId, navigatorItemId: buildNavigatorItemId(semanticId),
         tab: { id: buildTabId(semanticId), semanticId, kind: 'program-local-tags', title: `${program.name} Local Tags` },
         changeKind: aggregateChangeKind(program.localTagDiffs), changedLocalTagDiffs: sortByName(program.localTagDiffs),
         oldDataTypes: getDataTypes(oldController), newDataTypes: getDataTypes(newController) });
