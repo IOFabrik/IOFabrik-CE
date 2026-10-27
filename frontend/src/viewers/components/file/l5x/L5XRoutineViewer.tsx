@@ -1,6 +1,7 @@
 import { memo, useCallback, useState } from "react";
 import { AlertCircle, TriangleAlert } from "lucide-react";
 import {
+  SourceAttributeInspector,
   FBDDiagram,
   type PlcDocument,
   StructuredTextViewer,
@@ -12,7 +13,6 @@ import {
   type NormalizedRoutine,
 } from "ladder-visualizer";
 
-import ElementProperties from './ElementProperties';
 import { ICON_SIZES } from "../../../../shared/constants";
 import { IOFABRIK_LADDER_THEME } from "./theme";
 
@@ -175,7 +175,7 @@ export const L5XRoutineViewer = memo(function L5XRoutineViewer(props: L5XRoutine
     {props.document && <details className="shrink-0 border-b border-theme-default p-3 text-xs text-theme-primary"
       onToggle={event => setShowProperties(event.currentTarget.open)}>
       <summary className="cursor-pointer">Properties</summary>
-      {showProperties && <div className="h-80 py-3"><ElementProperties document={props.document} value={props.routine} /></div>}
+      {showProperties && <div className="h-80 py-3"><SourceAttributeInspector tableOnly pinName className="l5x-attribute-table" document={props.document} value={props.routine} /></div>}
     </details>}
     <div className="min-h-0 flex-1"><RoutineContent {...props} /></div>
   </div>;

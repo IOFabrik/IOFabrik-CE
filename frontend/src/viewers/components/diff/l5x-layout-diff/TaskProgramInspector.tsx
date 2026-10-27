@@ -16,7 +16,7 @@ export const TaskProgramInspector = memo(function TaskProgramInspector({ entity,
     <SourceAttributeComparison {...documents} oldValue={previous} newValue={current} />
     {entity.kind === 'parameter' && [entity.parameterDiff.oldParameter, entity.parameterDiff.newParameter]
       .some(parameter => parameter?.defaultData?.values.some(value => value.kind === 'configuration')) &&
-      <ConfigurationTable previousData={entity.parameterDiff.oldParameter?.defaultData ? [entity.parameterDiff.oldParameter.defaultData] : undefined}
+      <ConfigurationTable pinName previousData={entity.parameterDiff.oldParameter?.defaultData ? [entity.parameterDiff.oldParameter.defaultData] : undefined}
         data={entity.parameterDiff.newParameter?.defaultData ? [entity.parameterDiff.newParameter.defaultData] : undefined} compare />}
     {entity.kind === 'parameter' && <p className="text-xs text-theme-secondary">Program {entity.programName} / Parameter {entity.parameterDiff.name}</p>}
     {entity.kind === 'parameter' && <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">

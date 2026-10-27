@@ -228,14 +228,19 @@ The separate metadata list is removed. Dedicated tags, AOI interface, routine,
 and module configuration views remain accessible through child entries or
 inspector links. Comparison views retain the public library navigator.
 
-`MetadataInspector.tsx` uses the app's `ElementProperties` with the public
-`AttributeTable` from ladder-visualizer for exported properties. It receives the
+`MetadataInspector.tsx` uses ladder-visualizer's public `SourceAttributeInspector`
+with `tableOnly` and `pinName` for exported properties. Controller and module
+views use the same options on `ControllerInfo` and `ModuleInfoTable`. It receives the
 original normalized object and its document, preserving unfamiliar names, empty
 strings, whitespace and exact values such as `010.0`. Property views show only the
 selected element's attribute table. The source-browser heading, XML path,
 parent/export-root navigation, element search and child-element
 list are omitted. Tables use the viewer's grid dividers, compact cell spacing and
-theme colors, including comparison tables.
+theme colors, including comparison tables. All attribute/configuration tables keep
+`Name` first after sorting (`name` for normalized catalog data). Filtering still
+hides rows that do not match. Source lookup, including unmapped declarations
+within their original owner, belongs to the library; the app has no table adapter
+or separate source lookup.
 Entity, declaration, trend and pen headers share this inspector. Relationship
 links are separate navigation controls; descriptions and structured defaults
 remain content views. There is no second normalized attribute table or fallback

@@ -1,5 +1,4 @@
-import { ConfigurationTable, type PlcDocument } from 'ladder-visualizer';
-import ElementProperties from './ElementProperties';
+import { SourceAttributeInspector, ConfigurationTable, type PlcDocument } from 'ladder-visualizer';
 import { memo, useMemo, useState } from 'react';
 import type {
   AOILocalTag, AOIParameter, NormalizedController, NormalizedDecoratedTagValue,
@@ -19,7 +18,7 @@ type Catalog = NormalizedController['dataTypes'];
 const DecoratedValue = memo(function DecoratedValue({ value, catalog, onOpen }: {
   value: NormalizedDecoratedTagValue; catalog: Catalog; onOpen?: OpenView;
 }) {
-  if (value.kind === 'configuration') return <ConfigurationTable data={[{ values: [value] }]} />;
+  if (value.kind === 'configuration') return <ConfigurationTable pinName data={[{ values: [value] }]} />;
   const fields: MetadataField[] = value.kind === 'alarm'
     ? [{ label: 'Alarm type', value: value.alarmType }, { label: 'Alarm class', value: value.alarmClass },
       { label: 'HMI command', value: value.hmiCommand }]
@@ -80,7 +79,7 @@ const DeclarationDetails = memo(function DeclarationDetails({ declaration, catal
   const defaults: NormalizedTagData[] | undefined = useMemo(() => declaration.defaultData === undefined ? undefined
     : Array.isArray(declaration.defaultData) ? declaration.defaultData : [declaration.defaultData], [declaration]);
   return <>
-    <div className="h-80"><ElementProperties document={document} value={declaration} /></div>
+    <div className="h-80"><SourceAttributeInspector tableOnly pinName className="l5x-attribute-table" document={document} value={declaration} /></div>
     {document && declaration.description && <p className="whitespace-pre-wrap break-words text-xs">{declaration.description}</p>}
     {onOpen && catalog.filter(type => type.name === declaration.dataType).length === 1 &&
       <Button variant="ghost" size="sm" aria-label={`Open Data type: ${declaration.dataType}`}

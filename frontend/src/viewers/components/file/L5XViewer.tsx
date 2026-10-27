@@ -31,6 +31,8 @@ import { parseL5XDocument, type L5XDocumentResult } from '../shared/l5x-document
 // Import ladder-visualizer components and parsers
 import {
   TagTable,
+  ControllerInfo,
+  ModuleInfoTable,
   registerAOIsFromController,
   clearAOIs,
   type NormalizedDataType,
@@ -44,7 +46,6 @@ import { normalizeTabData } from './l5x/useTabs';
 import DataTypeView from './l5x/DataTypeView';
 import { L5XRoutineViewer } from './l5x/L5XRoutineViewer';
 import MetadataInspector from './l5x/MetadataInspector';
-import ElementProperties from './l5x/ElementProperties';
 import DocumentInspector from './l5x/DocumentInspector';
 import { buildDocumentRecords } from './l5x/document-model';
 import DeclarationView from './l5x/DeclarationView';
@@ -264,13 +265,7 @@ function L5XViewer({ filePath, onShowRaw, onParserNoticesChange, onShowPretty }:
         return (
           <div key="controller-info" className={containerClass}>
             <div className="flex-1 overflow-auto p-4">
-              <dl aria-label="Project summary" className="mb-3 flex flex-wrap gap-4 text-xs">
-                {Object.entries({ Programs: controller.programs.length, Routines: controller.programs.reduce((sum, program) => sum + program.routines.length, 0),
-                  Tags: controller.tags.length, 'Data Types': (controller.dataTypeCatalog ?? controller.dataTypes).length,
-                  AOIs: controller.aois.length, 'I/O Modules': controller.modules.length }).map(([label, count]) =>
-                  <div key={label}><dt>{label}</dt><dd>{count}</dd></div>)}
-              </dl>
-              <MetadataInspector document={document} controller={controller} target={{ kind: 'controller' }} onOpen={handleOpen} onShowRaw={onShowRaw} />
+              <ControllerInfo document={document} controller={controller} tableOnly pinName className="l5x-attribute-table" />
             </div>
           </div>
         );
@@ -373,9 +368,7 @@ function L5XViewer({ filePath, onShowRaw, onParserNoticesChange, onShowPretty }:
           return (
             <div key={tabId} className={containerClass}>
               <div className="flex-1 overflow-auto p-4">
-                <p className="mb-3 text-xs text-theme-secondary">{module.category}{module.slot !== undefined && ` · Slot ${module.slot}`}</p>
-                <p className="mb-3 whitespace-pre-wrap break-words text-xs">{module.description}</p>
-                <div className="h-full"><ElementProperties document={document} value={module} /></div>
+                <ModuleInfoTable document={document} module={module} tableOnly pinName className="l5x-attribute-table" />
               </div>
             </div>
           );

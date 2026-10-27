@@ -20,6 +20,8 @@ describe('exported configuration comparisons', () => {
     const table = within(screen.getByRole('table', { name: 'Exported property changes' }));
     expect(table.getByRole('row', { name: 'Rate modified 010.0 020.0' })).toBeVisible();
     expect(table.getByRole('row', { name: 'FutureTask modified task-value changed' })).toBeVisible();
+    fireEvent.click(table.getByRole('columnheader', { name: /Current/ }));
+    expect(table.getAllByRole('row')[1]).toHaveTextContent('NameunchangedCycleCycle');
   });
 
   it.each(['changed', 'added', 'removed'] as const)('shows %s message configuration attributes', kind => {

@@ -1,6 +1,5 @@
 import { memo, useCallback, useMemo, useState, type CSSProperties } from 'react';
-import { ConfigurationTable, TagTable, type ColumnDefinition, type NormalizedTag } from 'ladder-visualizer';
-import ElementProperties from '../../file/l5x/ElementProperties';
+import { SourceAttributeInspector, ConfigurationTable, TagTable, type ColumnDefinition, type NormalizedTag } from 'ladder-visualizer';
 import { Button } from '../../../../shared/ui/button';
 import DeclarationView from '../../file/l5x/DeclarationView';
 import OrderedItems from '../../file/l5x/OrderedItems';
@@ -52,7 +51,7 @@ const TagComparison = memo(function TagComparison({ entity, ...documents }: { en
       <h3 className="mb-2 text-xs font-semibold">{selected.name}: {changeLabel(selected.kind)}</h3>
       <SourceAttributeComparison {...documents} oldValue={selected.oldTag} newValue={selected.newTag} />
       {[selected.oldTag, selected.newTag].some(tag => tag?.data?.some(data => data.values.some(value => value.kind === 'configuration'))) &&
-        <ConfigurationTable previousData={selected.oldTag?.data} data={selected.newTag?.data} compare />}
+        <ConfigurationTable pinName previousData={selected.oldTag?.data} data={selected.newTag?.data} compare />}
     </section> : <p className="text-xs text-theme-secondary">Select a tag to inspect its changed fields.</p>}
   </>;
 });
@@ -80,7 +79,7 @@ const MetadataComparison = memo(function MetadataComparison({ entity, ...documen
           {[{ label: 'Previous member', value: member.oldMember, document: documents.oldDocument }, { label: 'Current member', value: member.newMember, document: documents.newDocument }].map(side =>
             <section key={side.label} aria-label={side.label} className="min-w-0">
               <h4 className="mb-2 text-xs font-semibold">{side.label}</h4>
-              {side.value ? <div className="h-80"><ElementProperties document={side.document} value={side.value} /></div>
+              {side.value ? <div className="h-80"><SourceAttributeInspector tableOnly pinName className="l5x-attribute-table" document={side.document} value={side.value} /></div>
                 : <p className="text-xs text-theme-secondary">Not present</p>}
             </section>)}
         </div>
@@ -90,7 +89,7 @@ const MetadataComparison = memo(function MetadataComparison({ entity, ...documen
       {sides.map(side => <section key={side.label} aria-label={side.label} className="min-w-0 space-y-3 rounded border border-theme-default p-3">
         <h3 className="text-xs font-semibold">{side.label}</h3>
         {side.controller && side.model ? <>
-          <div className="h-[28rem]"><ElementProperties document={side.document} value={side.model.value} /></div>
+          <div className="h-[28rem]"><SourceAttributeInspector tableOnly pinName className="l5x-attribute-table" document={side.document} value={side.model.value} /></div>
           {side.aoi && <>
             <h4 className="text-xs font-semibold">Parameters</h4>
             <DeclarationView document={side.document} declarations={side.aoi.parameters} catalog={side.controller.dataTypeCatalog ?? side.controller.dataTypes} />

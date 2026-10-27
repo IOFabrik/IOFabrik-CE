@@ -38,7 +38,12 @@ describe('exported properties in IOFabrik', () => {
   ])('uses original document objects for %j', (target, attribute) => {
     const parsed = parseL5XDocument(source);
     render(<MetadataInspector controller={parsed.controller!} document={parsed.data} target={target} />);
-    expect(screen.getByRole('cell', { name: attribute })).toBeVisible();
+    const field = screen.getByRole('cell', { name: attribute });
+    expect(field).toBeVisible();
+    const table = within(field.closest('table')!);
+    expect(table.getAllByRole('row')[1].firstElementChild).toHaveTextContent(/^Name$/);
+    fireEvent.click(table.getByRole('columnheader', { name: /Attribute/ }));
+    expect(table.getAllByRole('row')[1].firstElementChild).toHaveTextContent(/^Name$/);
     expect(screen.queryByRole('button', { name: 'Parent element' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Export root' })).not.toBeInTheDocument();
     expect(screen.queryByRole('textbox', { name: 'Find exported element' })).not.toBeInTheDocument();
@@ -58,6 +63,7 @@ describe('exported properties in IOFabrik', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Open Module configuration: Rack' }));
     const table = screen.getAllByRole('table', { name: 'Module: Rack attributes' }).find(item => !item.closest('.hidden'))!;
     expect(within(table).getByRole('row', { name: 'FutureModule module-value' })).toBeVisible();
+    expect(within(table).getAllByRole('row')[1].firstElementChild).toHaveTextContent(/^Name$/);
     expect(screen.queryByRole('button', { name: /Ports/ })).not.toBeInTheDocument();
     expect(screen.queryByText('FuturePort')).not.toBeInTheDocument();
     expect(screen.queryByText('FutureController')).not.toBeInTheDocument();
@@ -120,7 +126,9 @@ describe('exported properties in IOFabrik', () => {
     const details = screen.getByText('Properties').closest('details')!;
     details.open = true;
     fireEvent(details, new Event('toggle'));
-    expect(await screen.findByRole('row', { name: 'FutureRoutine routine-value' })).toBeVisible();
+    const row = await screen.findByRole('row', { name: 'FutureRoutine routine-value' });
+    expect(row).toBeVisible();
+    expect(within(row.closest('table')!).getAllByRole('row')[1].firstElementChild).toHaveTextContent(/^Name$/);
     expect(screen.getByText('Value', { selector: 'span' })).toBeVisible();
     expect(screen.queryByRole('heading', { name: 'Routine: Logic' })).not.toBeInTheDocument();
     expect(screen.queryByText(/\/RSLogix5000Content/)).not.toBeInTheDocument();

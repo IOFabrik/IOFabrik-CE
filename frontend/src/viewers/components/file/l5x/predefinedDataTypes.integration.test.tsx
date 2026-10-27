@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { diffControllers, TagTable } from 'ladder-visualizer';
 import { parseL5XDocument } from '../../shared/l5x-document';
@@ -20,6 +20,8 @@ describe('predefined catalog through the application package', () => {
     expect(diffControllers(parsed.controller!, parseL5XDocument(wrap()).controller!).dataTypes).toEqual([]);
     render(<MetadataInspector controller={parsed.controller!} document={parsed.data} target={{ kind: 'data-type', name: 'MESSAGE' }} />);
     expect(screen.getByText(/Catalog definition \(Predefined\)/)).toBeVisible();
+    const table = within(screen.getByRole('table', { name: 'Normalized properties' }));
+    expect(table.getAllByRole('row')[1]).toHaveTextContent('nameMESSAGE');
     fireEvent.click(screen.getByText('provenance', { selector: 'summary' }));
     expect((await screen.findAllByRole('row', { name: /\.pdf/ }))[0]).toBeVisible();
   });
