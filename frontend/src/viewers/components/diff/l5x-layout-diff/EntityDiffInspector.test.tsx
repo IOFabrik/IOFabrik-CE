@@ -87,16 +87,20 @@ describe('entity comparisons from the public diff contract', () => {
     }
   });
 
-  it('uses source navigation for nested module attributes instead of a second normalized grid', () => {
+  it('shows only selected module attributes without an export browser', () => {
     const source = readFileSync('src/viewers/components/shared/__fixtures__/l5x/properties-catalog.L5X', 'utf8');
     const old = parseL5XDocument(source);
     const current = parseL5XDocument(source.replace('Inhibited="false"', 'Inhibited="true"').replace('Address="0"', 'Address="1"'));
     show(entities(old.controller!, current.controller!).find(item => item.kind === 'metadata' && item.target.kind === 'module'), { oldDocument: old.data, newDocument: current.data });
     expect(screen.getByRole('row', { name: 'Inhibited modified false true' })).toBeVisible();
     const side = within(screen.getByRole('region', { name: 'Current version' }));
-    fireEvent.click(side.getByRole('button', { name: /^Ports / }));
-    fireEvent.click(side.getByRole('button', { name: /^Port / }));
-    expect(side.getByRole('row', { name: 'Address 1' })).toBeVisible();
+    expect(side.getByRole('row', { name: 'Inhibited true' })).toBeVisible();
+    expect(side.queryByRole('button', { name: /Ports/ })).not.toBeInTheDocument();
+    expect(side.queryByText('Address')).not.toBeInTheDocument();
+    expect(side.queryByText(/\/RSLogix5000Content/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Parent element' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Export root' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('textbox', { name: 'Find exported element' })).not.toBeInTheDocument();
     expect(screen.queryByRole('table', { name: 'Changed fields' })).not.toBeInTheDocument();
   });
 

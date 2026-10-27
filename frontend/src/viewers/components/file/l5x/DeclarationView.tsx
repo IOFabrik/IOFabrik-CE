@@ -1,4 +1,5 @@
-import { ConfigurationTable, SourceAttributeInspector, type PlcDocument } from 'ladder-visualizer';
+import { ConfigurationTable, type PlcDocument } from 'ladder-visualizer';
+import ElementProperties from './ElementProperties';
 import { memo, useMemo, useState } from 'react';
 import type {
   AOILocalTag, AOIParameter, NormalizedController, NormalizedDecoratedTagValue,
@@ -9,7 +10,6 @@ import { formatMetadataDimensions, formatMetadataValue, type MetadataField } fro
 import type { TabData } from './useTabs';
 import OrderedItems from './OrderedItems';
 import { Button } from '../../../../shared/ui/button';
-import { findL5XSourceElement } from '../../shared/l5x-document';
 import { Input } from '../../../../shared/ui/input';
 
 type Declaration = AOIParameter | AOILocalTag | NormalizedProgramLocalTag | NormalizedProgramParameter;
@@ -80,7 +80,7 @@ const DeclarationDetails = memo(function DeclarationDetails({ declaration, catal
   const defaults: NormalizedTagData[] | undefined = useMemo(() => declaration.defaultData === undefined ? undefined
     : Array.isArray(declaration.defaultData) ? declaration.defaultData : [declaration.defaultData], [declaration]);
   return <>
-    <div className="h-80"><SourceAttributeInspector document={document} value={declaration} initialPath={findL5XSourceElement(document, declaration)?.sourcePath} /></div>
+    <div className="h-80"><ElementProperties document={document} value={declaration} /></div>
     {document && declaration.description && <p className="whitespace-pre-wrap break-words text-xs">{declaration.description}</p>}
     {onOpen && catalog.filter(type => type.name === declaration.dataType).length === 1 &&
       <Button variant="ghost" size="sm" aria-label={`Open Data type: ${declaration.dataType}`}

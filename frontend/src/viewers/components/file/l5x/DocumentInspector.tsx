@@ -1,5 +1,6 @@
 import { lazy, memo, Suspense, useMemo, useState } from 'react';
-import { TagTable, SourceAttributeInspector, type PlcDocument, type NormalizedController } from 'ladder-visualizer';
+import { TagTable, type PlcDocument, type NormalizedController } from 'ladder-visualizer';
+import ElementProperties from './ElementProperties';
 import { Button } from '../../../../shared/ui/button';
 import LoadingState from '../../../../shared/ui/LoadingState';
 import MetadataInspector, { MetadataPropertyList } from './MetadataInspector';
@@ -103,7 +104,7 @@ function DocumentInspector({ document, records, controller, selection, onOpen, o
     <div className="min-h-0 min-w-0 flex-1 overflow-hidden">
       {content !== undefined ? <Suspense fallback={<LoadingState message="Loading source viewer..." />}><CodeMirrorTextViewer content={content} /></Suspense>
         : resource?.kind === 'routine' ? <L5XRoutineViewer document={document} routine={resource.data} fbdSheetIndex={fbdSheetIndex} onFbdSheetIndexChange={onFbdSheetIndexChange} />
-          : resource?.kind === 'tag' ? <div className="h-full overflow-auto p-4"><div className="h-96"><SourceAttributeInspector document={document} value={resource.data} /></div><div className="h-80"><TagTable tags={[resource.data]} dataTypes={controller?.dataTypeCatalog ?? controller?.dataTypes} /></div></div>
+          : resource?.kind === 'tag' ? <div className="h-full overflow-auto p-4"><div className="h-96"><ElementProperties document={document} value={resource.data} /></div><div className="h-80"><TagTable tags={[resource.data]} dataTypes={controller?.dataTypeCatalog ?? controller?.dataTypes} /></div></div>
             : controller && metadataTarget ? <div className="h-full overflow-auto"><MetadataInspector document={document} controller={controller} target={metadataTarget} onOpen={onOpen} onShowRaw={onShowRaw} /></div>
               : null}
     </div>

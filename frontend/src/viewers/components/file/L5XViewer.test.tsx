@@ -121,7 +121,6 @@ vi.mock('ladder-visualizer', async importOriginal => {
     ),
     FBDDiagram: fbdDiagramMock,
     ProgramNavigator: () => <div>Library comparison tree</div>,
-    ControllerInfo: () => <div>Controller Info</div>,
     TagTable: tagTableMock,
     StructuredTextViewer: ({ routine }: { routine: { name: string; versionTag?: string } }) => (
       <div>{`ST:${routine.name}@${routine.versionTag ?? 'unknown'}`}</div>
@@ -131,7 +130,6 @@ vi.mock('ladder-visualizer', async importOriginal => {
     ),
     AOIParameterTable: () => <div>AOI Parameters</div>,
     AOILocalTagTable: () => <div>AOI Local Tags</div>,
-    ModuleInfoTable: () => <div>Module Info</div>,
     registerAOIsFromController: registerAOIsFromControllerMock,
     clearAOIs: clearAOIsMock,
     DARK_THEME: { name: 'dark-theme' },
@@ -519,7 +517,7 @@ describe('L5XViewer refresh behavior', () => {
     expect(screen.getByRole('heading', { name: 'PumpState' })).toBeVisible();
     clickEntry('Rack');
     fireEvent.click(metadataView('Rack').getByRole('button', { name: 'Open Module configuration: Rack' }));
-    expect(screen.getByText('Module Info')).toBeVisible();
+    expect(mainTabs().getByRole('tab', { name: /^Rack$/ })).toHaveAttribute('aria-selected', 'true');
   });
 
   it('retains program-tag ownership and deduplication after UID-preserving rename and name reuse', async () => {

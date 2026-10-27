@@ -228,14 +228,18 @@ The separate metadata list is removed. Dedicated tags, AOI interface, routine,
 and module configuration views remain accessible through child entries or
 inspector links. Comparison views retain the public library navigator.
 
-`MetadataInspector.tsx` uses the public `SourceAttributeInspector` from
-ladder-visualizer for exported properties. It receives the original normalized
-object and its document, preserving unfamiliar names, empty strings, whitespace
-and exact values such as `010.0`. The inspector also browses nested XML headers.
+`MetadataInspector.tsx` uses the app's `ElementProperties` with the public
+`AttributeTable` from ladder-visualizer for exported properties. It receives the
+original normalized object and its document, preserving unfamiliar names, empty
+strings, whitespace and exact values such as `010.0`. Property views show only the
+selected element's attribute table. The source-browser heading, XML path,
+parent/export-root navigation, element search and child-element
+list are omitted. Tables use the viewer's grid dividers, compact cell spacing and
+theme colors, including comparison tables.
 Entity, declaration, trend and pen headers share this inspector. Relationship
 links are separate navigation controls; descriptions and structured defaults
 remain content views. There is no second normalized attribute table or fallback
-toggle for an exported entity. Missing headers show the package's unavailable
+toggle for an exported entity. Missing headers show an unavailable
 state instead of substituting a handpicked set of normalized fields.
 Routine tabs include expandable Properties, and selecting a tag opens its
 properties with its controller or program scope retained across refreshes.

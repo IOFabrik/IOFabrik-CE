@@ -1,5 +1,6 @@
 import { memo, useId, useMemo, useState } from 'react';
-import { ConfigurationTable, SourceAttributeInspector, findSourceElement, type PlcDocument, type NormalizedController } from 'ladder-visualizer';
+import { ConfigurationTable, findSourceElement, type PlcDocument, type NormalizedController } from 'ladder-visualizer';
+import ElementProperties from './ElementProperties';
 import { Button } from '../../../../shared/ui/button';
 import { Table, TableBody, TableCell, TableHead, TableRow } from '../../../../shared/ui/table';
 import { resolveMetadataTarget, formatMetadataValue, metadataLinkTitle, type MetadataField, type MetadataTarget } from './metadata-model';
@@ -51,7 +52,7 @@ function MetadataInspector({ controller, document, target, onOpen, onShowRaw, am
     {model.configurationData?.some(data => data.values.some(value => value.kind === 'configuration')) &&
       <ConfigurationTable data={model.configurationData} />}
     {referenceType && <p className="text-xs text-theme-secondary">Catalog definition ({model.catalogType?.resolution}). Exported declarations take precedence.</p>}
-    <div className="h-[28rem] min-h-0"><SourceAttributeInspector document={referenceType ? undefined : document} value={model.value} /></div>
+    <div className="h-[28rem] min-h-0"><ElementProperties document={referenceType ? undefined : document} value={model.value} /></div>
     {!!model.links.length && onOpen && <nav aria-label={target.kind === 'task' ? 'Program schedule' : 'Related views'}
       className="flex max-h-64 flex-wrap items-start gap-2 overflow-auto text-xs">
       {model.links.slice(0, visibleLinks).map((item, index) => item.link ? <Button key={index} variant="ghost" size="sm"

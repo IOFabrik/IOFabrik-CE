@@ -39,16 +39,30 @@ describe('exported properties in IOFabrik', () => {
     const parsed = parseL5XDocument(source);
     render(<MetadataInspector controller={parsed.controller!} document={parsed.data} target={target} />);
     expect(screen.getByRole('cell', { name: attribute })).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Parent element' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Export root' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('textbox', { name: 'Find exported element' })).not.toBeInTheDocument();
+    expect(screen.queryByText('SchemaRevision')).not.toBeInTheDocument();
+    expect(screen.queryByText(/\/RSLogix5000Content/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: /^(Controller|Task|Program|AddOnInstructionDefinition|DataType|Module|Tag):/ })).not.toBeInTheDocument();
+    expect(screen.queryByText('SoftwareRevision')).not.toBeInTheDocument();
     if (target.kind === 'controller') expect(screen.getByText('exact & value').textContent).toBe('  exact & value  ');
     if (target.kind === 'task') expect(screen.getByRole('row', { name: 'Rate 010.0' })).toBeVisible();
   });
 
-  it('browses unknown nested port properties through the module selection', () => {
-    const parsed = parseL5XDocument(source);
-    render(<MetadataInspector controller={parsed.controller!} document={parsed.data} target={{ kind: 'module', name: 'Rack' }} />);
-    fireEvent.click(screen.getByRole('button', { name: /^Ports / }));
-    fireEvent.click(screen.getByRole('button', { name: /^Port / }));
-    expect(screen.getByRole('row', { name: 'FuturePort nested-value' })).toBeVisible();
+  it('keeps the module configuration view inside the selected module', async () => {
+    render(<L5XViewer filePath={filePath} />);
+    await screen.findByRole('navigation', { name: 'Project entries' });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Find organizer entry' }), { target: { value: 'Rack' } });
+    open('Rack (1756-L85E)');
+    fireEvent.click(screen.getByRole('button', { name: 'Open Module configuration: Rack' }));
+    const table = screen.getAllByRole('table', { name: 'Module: Rack attributes' }).find(item => !item.closest('.hidden'))!;
+    expect(within(table).getByRole('row', { name: 'FutureModule module-value' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: /Ports/ })).not.toBeInTheDocument();
+    expect(screen.queryByText('FuturePort')).not.toBeInTheDocument();
+    expect(screen.queryByText('FutureController')).not.toBeInTheDocument();
+    expect(screen.queryByText('FutureTask')).not.toBeInTheDocument();
+    expect(screen.queryByText('SoftwareRevision')).not.toBeInTheDocument();
   });
 
   it('opens motion members and keeps unresolved references selectable', async () => {
@@ -108,5 +122,8 @@ describe('exported properties in IOFabrik', () => {
     fireEvent(details, new Event('toggle'));
     expect(await screen.findByRole('row', { name: 'FutureRoutine routine-value' })).toBeVisible();
     expect(screen.getByText('Value', { selector: 'span' })).toBeVisible();
+    expect(screen.queryByRole('heading', { name: 'Routine: Logic' })).not.toBeInTheDocument();
+    expect(screen.queryByText(/\/RSLogix5000Content/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('textbox', { name: 'Find exported element' })).not.toBeInTheDocument();
   });
 });

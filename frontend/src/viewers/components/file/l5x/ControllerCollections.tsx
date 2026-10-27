@@ -1,5 +1,6 @@
 import { memo } from 'react';
-import { SourceAttributeInspector, type PlcDocument, type NormalizedController, type NormalizedTrend, type NormalizedTrendPen } from 'ladder-visualizer';
+import { type PlcDocument, type NormalizedController, type NormalizedTrend, type NormalizedTrendPen } from 'ladder-visualizer';
+import ElementProperties from './ElementProperties';
 import { formatMetadataValue } from './metadata-model';
 import OrderedItems from './OrderedItems';
 
@@ -21,10 +22,10 @@ function ControllerCollections({ controller, type, document }: {
     {trend => <>
       <h3 className="text-xs font-semibold">Pens</h3>
       <OrderedItems items={trend.pens} label="Pens" summaryHeader="Name" summary={pen => formatMetadataValue(pen.name)} columns={penColumns}>
-        {pen => <div className="h-80"><SourceAttributeInspector document={document} value={pen} /></div>}
+        {pen => <div className="h-80"><ElementProperties document={document} value={pen} /></div>}
       </OrderedItems>
       <h3 className="text-xs font-semibold">Trend settings</h3>
-      <div className="h-80"><SourceAttributeInspector document={document} value={trend} /></div>
+      <div className="h-80"><ElementProperties document={document} value={trend} /></div>
     </>}
   </OrderedItems> : <OrderedItems items={controller.quickWatchLists ?? []} label="Quick Watch Lists" summaryHeader="Name"
     summary={list => formatMetadataValue(list.name)}
