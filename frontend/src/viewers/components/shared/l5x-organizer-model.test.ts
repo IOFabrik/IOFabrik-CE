@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { buildOrganizerTree, type OrganizerNode } from './l5x-organizer-model';
-import { navigationDocument } from './l5x-navigation.test-support';
+import { navigationDocument, navigationSource } from './l5x-navigation.test-support';
 import { ioNodes, logicalNodes } from './l5x-hierarchy';
 
 const flatten = (nodes: OrganizerNode[]): OrganizerNode[] => nodes.flatMap(node => [node, ...flatten(node.children ?? [])]);
@@ -42,6 +42,13 @@ describe('Studio 5000 organizer hierarchy', () => {
     expect(flatten(logicalNodes(controller, controller.programs.map(program => ({ key: program.name, label: program.name, icon: 'program' })))).filter(node => node.icon === 'program')).toHaveLength(2);
   });
 
+  it('resolves coordinate systems using their exported MotionGroupInstance', () => {
+    const source = navigationSource().replace('DataType="AXIS_VIRTUAL"', 'DataType="coordinate_system"')
+      .replace('Format="Axis"><AxisParameters MotionGroup="MotionGroup"', 'Format="CoordinateSystem"><CoordinateSystemParameters MotionGroupInstance=" motiongroup "');
+    const { controller } = navigationDocument(source);
+    expect(buildOrganizerTree(controller)[2].children?.[0].children?.map(node => node.label)).toContain('AxisX');
+  });
+
   it('builds the exported backplane with controller and module slots and retains orphan modules', () => {
     const { controller } = navigationDocument();
     const io = ioNodes(controller);
@@ -57,6 +64,8 @@ describe('Studio 5000 organizer hierarchy', () => {
     expect(tree[3].children![0].notice).toBe('No entries in this export.');
     document.sourceElements = document.sourceElements?.filter(element => element.name !== 'AddOnInstructionDefinitions');
     expect(buildOrganizerTree(controller, undefined, document)[3].children![0].notice).toBe('Not included in this export.');
+    document.sourceElements = document.sourceElements?.filter(element => element.name !== 'Tasks');
+    expect(buildOrganizerTree(controller, undefined, document)[1].notice).toBe('Not included in this export.');
   });
 
   it('retains cyclic I/O references and does not guess a processor backplane from an unresolved port', () => {

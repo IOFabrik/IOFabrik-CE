@@ -2,15 +2,16 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import { parseString, type AOILocalTag, type NormalizedArrayTagValue } from 'ladder-visualizer';
+import { type AOILocalTag, type NormalizedArrayTagValue } from 'ladder-visualizer';
+import { parseL5XDocument } from '../../shared/l5x-document';
 import DeclarationView from './DeclarationView';
 import ControllerCollections from './ControllerCollections';
 
 function fixture(name: string) {
   const source = readFileSync(resolve('src/viewers/components/shared/__fixtures__/l5x', `${name}.L5X`), 'utf8');
-  const result = parseString(source, 'l5x');
-  if (!result.data) throw new Error(`No controller in ${name}`);
-  return result.data;
+  const result = parseL5XDocument(source);
+  if (!result.controller) throw new Error(`No controller in ${name}`);
+  return { ...result.controller, document: result.data };
 }
 function open(name: string | RegExp, scope: ReturnType<typeof within> = screen) {
   const button = scope.getByRole('button', { name });
@@ -23,15 +24,14 @@ describe('L5X declaration details', () => {
   it('shows exact program local identity, declared order, comments, source defaults and type links', () => {
     const controller = fixture('program-local-tags-v35');
     const onOpen = vi.fn();
-    render(<DeclarationView declarations={controller.programs[0].localTags}
+    render(<DeclarationView document={controller.document} declarations={controller.programs[0].localTags}
       catalog={controller.dataTypeCatalog ?? controller.dataTypes} onOpen={onOpen} />);
     expect(screen.getAllByRole('button').map(button => button.textContent?.trim())).toEqual(['1. Hidden DINT', '2. Buffer DINT']);
     open(/1\. Hidden/);
-    expect(screen.getByRole('row', { name: 'UID 18446744073709551615' })).toBeVisible();
-    expect(screen.getByRole('row', { name: 'Parent UID 4' })).toBeVisible();
-    expect(screen.getByRole('row', { name: 'Data type UID 5' })).toBeVisible();
-    expect(screen.getByRole('row', { name: 'Program ProgramLocals' })).toBeVisible();
-    expect(screen.getByRole('row', { name: 'External access ReadOnly' })).toBeVisible();
+    expect(screen.getByRole('row', { name: 'UId 18446744073709551615' })).toBeVisible();
+    expect(screen.getByRole('row', { name: 'ParentUId 4' })).toBeVisible();
+    expect(screen.getByRole('row', { name: 'DataTypeUId 5' })).toBeVisible();
+    expect(screen.getByRole('row', { name: 'ExternalAccess Read Only' })).toBeVisible();
     open('Open Data type: DINT');
     expect(onOpen).toHaveBeenCalledWith({ type: 'data-type', dataTypeName: 'DINT' }, 'DINT');
     open(/Operand: Empty string/);
@@ -47,24 +47,24 @@ describe('L5X declaration details', () => {
 
   it('shows optional flags and multidimensional defaults on program parameters', () => {
     const controller = fixture('program-parameters-v35');
-    render(<DeclarationView declarations={controller.programs[0].parameters} catalog={[]} onOpen={vi.fn()} />);
+    render(<DeclarationView document={controller.document} declarations={controller.programs[0].parameters} catalog={[]} onOpen={vi.fn()} />);
     open(/1\. Recipe/);
     expect(screen.getByRole('row', { name: 'Constant false' })).toBeVisible();
-    expect(screen.getByRole('row', { name: 'Dimensions [2][3]' })).toBeVisible();
+    expect(screen.getByRole('row', { name: 'Dimensions [2,3]' })).toBeVisible();
     expect(screen.getByRole('row', { name: 'Usage InOut' })).toBeVisible();
     open('1. Decorated');
     open('1. DINT');
     expect(screen.getByRole('button', { name: '1. [0,0] = 7' })).toBeVisible();
     expect(screen.getByRole('button', { name: '2. [1,2] = 9' })).toBeVisible();
     open(/2\. Scratch/);
-    expect(screen.getByRole('row', { name: 'Constant Not supplied' })).toBeVisible();
+    expect(screen.getAllByRole('table').some(table => table.textContent?.includes('ConstantNot supplied'))).toBe(false);
     expect(screen.getByRole('row', { name: 'Default value Not supplied' })).toBeVisible();
   });
 
   it('shows AOI Constant metadata and ordered operand comments from a v34 export', () => {
     const controller = fixture('aoi-interface-metadata-v34');
     const aoi = controller.aois[0];
-    render(<DeclarationView declarations={aoi.parameters} catalog={[]} onOpen={vi.fn()} />);
+    render(<DeclarationView document={controller.document} declarations={aoi.parameters} catalog={[]} onOpen={vi.fn()} />);
     const constant = aoi.parameters.findIndex(parameter => parameter.constant !== undefined);
     open(new RegExp(`${constant + 1}\\. ${aoi.parameters[constant].name}`));
     expect(screen.getByRole('row', { name: `Constant ${aoi.parameters[constant].constant}` })).toBeVisible();
@@ -133,9 +133,9 @@ describe('L5X declaration details', () => {
     expect(collection.getAllByRole('button', { expanded: false })).toHaveLength(50);
     fireEvent.click(within(collection.getByRole('navigation', { name: 'Declarations pages' })).getByRole('button', { name: 'Next' }));
     const details = open('51. Local50 DINT', collection);
-    expect(details.getByRole('row', { name: 'Name Local50' })).toBeVisible();
+    expect(details.getByRole('row', { name: 'name Local50' })).toBeVisible();
     rerender(<DeclarationView declarations={[...declarations].reverse()} catalog={[]} onOpen={vi.fn()} />);
-    expect(collection.queryByRole('row', { name: 'Name Local50' })).not.toBeInTheDocument();
+    expect(collection.queryByRole('row', { name: 'name Local50' })).not.toBeInTheDocument();
     expect(collection.getByRole('button', { name: '1. Local119 DINT' })).toHaveAttribute('aria-expanded', 'false');
     fireEvent.change(screen.getByRole('textbox', { name: 'Filter declarations' }), { target: { value: 'Local11' } });
     expect(collection.getAllByRole('button', { expanded: false }).map(button => button.textContent?.trim())).toEqual([
@@ -151,7 +151,7 @@ describe('controller collections', () => {
     const controller = fixture('trends-watch-lists-v33');
     controller.trends[0].pens.push({ name: 'Spare', visible: false, min: 0, max: 0, engineeringUnits: '' });
     controller.quickWatchLists[0].watchTags.push({ specifier: 'Unscoped', scope: '' }, {});
-    const { rerender } = render(<ControllerCollections controller={controller} type="trends" onOpen={vi.fn()} />);
+    const { rerender } = render(<ControllerCollections document={controller.document} controller={controller} type="trends" />);
     const trends = within(screen.getByRole('region', { name: 'Trends' }));
     expect(trends.getAllByRole('columnheader').map(header => header.textContent)).toEqual(['Name', 'Description', 'Sample period', 'Pens']);
     expect(trends.getByRole('cell', { name: 'Process trend description' })).toBeVisible();
@@ -159,9 +159,9 @@ describe('controller collections', () => {
     expect(trends.getByRole('cell', { name: '2' })).toBeVisible();
     expect(screen.queryByRole('region', { name: 'Pens' })).not.toBeInTheDocument();
     open('1. ProcessTrend');
-    expect(screen.getByRole('row', { name: 'UID 18446744073709551615' })).toBeVisible();
-    expect(screen.getByRole('row', { name: 'Start trigger target tag 2 PermitTarget' })).toBeVisible();
-    expect(screen.getByRole('row', { name: 'Post-samples 25' })).toBeVisible();
+    expect(screen.getByRole('row', { name: 'UId 18446744073709551615' })).toBeVisible();
+    expect(screen.getByRole('row', { name: 'StartTriggerTargetTag2 PermitTarget' })).toBeVisible();
+    expect(screen.getByRole('row', { name: 'PostSamples 25' })).toBeVisible();
     const pens = within(screen.getByRole('region', { name: 'Pens' }));
     expect(pens.getAllByRole('columnheader').map(header => header.textContent))
       .toEqual(['Name', 'Visible', 'Minimum', 'Maximum', 'Engineering units']);
@@ -172,7 +172,7 @@ describe('controller collections', () => {
     expect(pens.getByRole('row', { name: 'Width 2' })).toBeVisible();
     expect(pens.getByRole('row', { name: 'Color #ff0000' })).toBeVisible();
     expect(pens.getByRole('row', { name: 'Style 1' })).toBeVisible();
-    rerender(<ControllerCollections controller={controller} type="watch-lists" onOpen={vi.fn()} />);
+    rerender(<ControllerCollections document={controller.document} controller={controller} type="watch-lists" />);
     const lists = within(screen.getByRole('region', { name: 'Quick Watch Lists' }));
     expect(lists.getAllByRole('columnheader').map(header => header.textContent)).toEqual(['Name', 'Watch tags']);
     expect(lists.getByRole('cell', { name: '3' })).toBeVisible();
@@ -187,11 +187,11 @@ describe('controller collections', () => {
 
   it('shows missing trend fields and empty pen/watch collections without inventing values', () => {
     const controller = fixture('trends-watch-lists-v35');
-    const { rerender } = render(<ControllerCollections controller={controller} type="trends" onOpen={vi.fn()} />);
+    const { rerender } = render(<ControllerCollections document={controller.document} controller={controller} type="trends" />);
     open('1. Minimal');
-    expect(screen.getByRole('row', { name: 'Sample period Not supplied' })).toBeVisible();
+    expect(screen.queryByRole('row', { name: /SamplePeriod/ })).not.toBeInTheDocument();
     expect(screen.getByRole('region', { name: 'Pens' })).toHaveTextContent('None');
-    rerender(<ControllerCollections controller={controller} type="watch-lists" onOpen={vi.fn()} />);
+    rerender(<ControllerCollections document={controller.document} controller={controller} type="watch-lists" />);
     open('1. Empty');
     expect(screen.getByRole('region', { name: 'Watch tags' })).toHaveTextContent('None');
   });
@@ -206,12 +206,12 @@ describe('controller collections', () => {
     const readSpecifier = vi.fn(() => specifier);
     Object.defineProperty(pen, 'name', { get: readPenName });
     Object.defineProperty(tag, 'specifier', { get: readSpecifier });
-    const { rerender } = render(<ControllerCollections controller={controller} type="trends" onOpen={vi.fn()} />);
+    const { rerender } = render(<ControllerCollections document={controller.document} controller={controller} type="trends" />);
     expect(within(screen.getByRole('region', { name: 'Trends' })).getByRole('cell', { name: '1' })).toBeVisible();
     expect(readPenName).not.toHaveBeenCalled();
     open('1. ProcessTrend');
     expect(readPenName).toHaveBeenCalled();
-    rerender(<ControllerCollections controller={controller} type="watch-lists" onOpen={vi.fn()} />);
+    rerender(<ControllerCollections document={controller.document} controller={controller} type="watch-lists" />);
     expect(within(screen.getByRole('region', { name: 'Quick Watch Lists' })).getByRole('cell', { name: '1' })).toBeVisible();
     expect(readSpecifier).not.toHaveBeenCalled();
     open('1. Operators');

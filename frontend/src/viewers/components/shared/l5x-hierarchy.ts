@@ -42,8 +42,8 @@ export function logicalNodes(controller: NormalizedController, programs: Organiz
 export function motionNodes(tags: NormalizedTag[]): OrganizerNode[] {
   const configuration = (tag: NormalizedTag, name: string) => tag.data?.flatMap(data => data.values)
     .filter(value => value.kind === 'configuration' && value.elementName === name) ?? [];
-  const groups = tags.filter(tag => tag.dataType === 'MOTION_GROUP' || configuration(tag, 'MotionGroupParameters').length);
-  const axes = tags.filter(tag => /^AXIS_|^COORDINATE_SYSTEM$/.test(tag.dataType)
+  const groups = tags.filter(tag => tag.dataType.toUpperCase() === 'MOTION_GROUP' || configuration(tag, 'MotionGroupParameters').length);
+  const axes = tags.filter(tag => /^AXIS_|^COORDINATE_SYSTEM$/i.test(tag.dataType)
     || configuration(tag, 'AxisParameters').length || configuration(tag, 'CoordinateSystemParameters').length);
   const leaf = (tag: NormalizedTag): OrganizerNode => ({ key: JSON.stringify(['motion', tag.name, tags.filter(candidate => candidate.name === tag.name).length > 1 ? tags.indexOf(tag) : null]), label: tag.name,
     icon: 'tags', data: { type: 'tag', name: tag.name } });
@@ -52,9 +52,12 @@ export function motionNodes(tags: NormalizedTag[]): OrganizerNode[] {
   const unresolved: OrganizerNode[] = [];
   for (const tag of axes) {
     const references = [...configuration(tag, 'AxisParameters'), ...configuration(tag, 'CoordinateSystemParameters')]
-      .flatMap(value => value.kind === 'configuration' && value.attributes.MotionGroup !== undefined ? [value.attributes.MotionGroup] : []);
+      .flatMap(value => {
+        const reference = value.kind === 'configuration' ? value.attributes[value.elementName === 'CoordinateSystemParameters' ? 'MotionGroupInstance' : 'MotionGroup'] : undefined;
+        return reference === undefined ? [] : [reference.trim().toLowerCase()];
+      });
     const unique = [...new Set(references)];
-    const matches = unique.length === 1 ? groups.flatMap((group, index) => group.name === unique[0] ? [index] : []) : [];
+    const matches = unique.length === 1 ? groups.flatMap((group, index) => group.name.toLowerCase() === unique[0] ? [index] : []) : [];
     if (unique.length === 1 && unique[0] === '') ungrouped.push(leaf(tag));
     else if (matches.length === 1) nodes[matches[0]].children.push(leaf(tag));
     else unresolved.push({ ...leaf(tag), notice: unique.length ? 'The exported motion group could not be resolved.' : 'Motion group membership was not supplied.' });

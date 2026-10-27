@@ -226,16 +226,89 @@ cached metadata and member-table tabs merge into one datatype tab.
 Expansion arrows work separately; grouping folders only expand or collapse.
 The separate metadata list is removed. Dedicated tags, AOI interface, routine,
 and module configuration views remain accessible through child entries or
-inspector links. Comparison views retain the public library navigator.
+inspector links. File and comparison viewers share the app-owned navigation tree,
+ordered as Controller, Tasks, Motion Groups, Assets, Logical Model, and I/O
+Configuration. Assets contains Add-On Instructions, Data Types, and Trends.
+Program children begin with one Parameters and Local Tags entry before routines.
+Its paged table retains ordinary tags, local declarations, and parameters as
+distinct rows, with exact exported Usage filtering and expandable values,
+defaults, and properties. The Usage index is scoped to the original program and
+XML collection; equal names across collections are not merged.
 
-`metadata-model.ts` maps normalized fields and resolvable references into
-property groups. `MetadataInspector.tsx` renders those groups with shared
-table and button primitives and central theme tokens. Missing values display
-as "Not supplied". Zero and false remain values, program UIDs stay strings,
-dates display in ISO UTC, and task and scan-time units are not inferred.
-Member declarations, task schedules, ports, and connections retain source
-order. The organizer virtualizes inventories above 50 visible rows and supports
-finding entries in collapsed branches. Inspectors show at most 50 fields per page.
+Full controller exports retain section headings and identify omitted collections.
+Component exports focus on their targets. Trends expands to individual entries;
+the folder does not open a collection view. Logical Model uses exported program
+UID relationships, and I/O uses exported parent, port, and slot relationships.
+Missing, cyclic, or ambiguous relationships remain reachable. Chassis labels use
+exported bus sizes without inferring an unexported chassis catalog number.
+
+The file viewer's Document shortcut appears only in Developer Mode, in a pinned
+footer outside the scrolling and searchable tree. Disabling Developer Mode hides
+the shortcut without closing inspector tabs or restricting component-export,
+source, coverage, or Raw views. Comparison navigation has no Document shortcut.
+
+Comparisons show changed entries and their ancestors by default, with an option
+to show unchanged context. They reuse existing comparison results for markers
+and counts, retain previous-revision paths for removed entries, and label context
+without claiming unsupported data was compared. New navigation branches do not
+introduce semantic comparison algorithms.
+
+`MetadataInspector.tsx` uses ladder-visualizer's public `SourceAttributeInspector`
+with `tableOnly` and `pinName` for exported properties. Controller and module
+views use the same options on `ControllerInfo` and `ModuleInfoTable`. It receives the
+original normalized object and its document, preserving unfamiliar names, empty
+strings, whitespace and exact values such as `010.0`. Property views show only the
+selected element's attribute table. The source-browser heading, XML path,
+parent/export-root navigation, element search and child-element
+list are omitted. Tables use the viewer's grid dividers, compact cell spacing and
+theme colors, including comparison tables. All attribute/configuration tables keep
+`Name` first after sorting (`name` for normalized catalog data). Filtering still
+hides rows that do not match. Source lookup, including unmapped declarations
+within their original owner, belongs to the library. The combined declaration
+table also passes its indexed source path when inspecting a row.
+Entity, declaration, trend and pen headers share this inspector. Relationship
+links are separate navigation controls; descriptions and structured defaults
+remain content views. There is no second normalized attribute table or fallback
+toggle for an exported entity. Missing headers show an unavailable
+state instead of substituting a handpicked set of normalized fields.
+Routine tabs include expandable Properties, and selecting a tag opens its
+properties with its controller or program scope retained across refreshes.
+
+Motion Groups lists controller-scoped motion groups and their axis/coordinate
+system members. Missing, conflicting or ambiguous group references appear under
+Unresolved Axes; explicitly empty memberships appear under Ungrouped Axes.
+Motion/message data and declaration defaults use the
+package's shared configuration tables. Supported tag/parameter comparisons show
+configuration attributes with previous/current values. Existing matched entities
+also show exact header comparisons; unavailable headers never imply additions or
+removals. Unknown fields are inspectable but do not add typed entity detection;
+whole-file Raw remains available for source-only changes.
+
+The pinned package includes the Studio 5000 predefined datatype reference
+catalog. The app browses it through the existing datatype categories and keeps
+its three-column member table, including array extents and nested type links.
+Catalog definitions without exported declarations use the package's generic
+normalized inspector, including provenance and reported byte sizes; they are
+explicitly labeled as catalog information. Member structures retain the dedicated
+datatype table and its nested type links.
+Exported declarations and observed member structures supersede bundled layouts,
+including empty declarations. Reference types do not become source resources or
+datatype changes. The catalog does not establish a type layout for every Studio
+version.
+
+`metadata-model.ts` resolves each selection to its original object and builds
+related-view links; it does not enumerate display attributes. Program UIDs remain
+strings and task/scan-time units are not inferred. Comparisons pair original
+objects through the existing diff engine and render one shared `AttributeTable`
+for their headers. Declarations missing package field mappings resolve within
+their original owner and XML collection; duplicate names remain unavailable. Task schedules, tag values, declaration defaults and member
+structures retain their specialized views. The organizer virtualizes inventories
+above 50 visible rows; source tables use the package's filtering and bounded
+rendering, with colors inherited from the central theme bridge.
+
+Synthetic component previews: [light theme](../../assets/l5x-properties-light.png)
+and [dark theme](../../assets/l5x-properties-dark.png). These are browser previews,
+not Studio export or native Windows acceptance evidence.
 
 `OrderedItems.tsx` renders collections in source order with optional table
 columns and expandable details. Collections and metadata
@@ -244,12 +317,14 @@ using the app's divider color in both themes. It handles 50-row paging,
 renders descendants only when expanded, and resets paging and expansion when
 the collection changes. Declarations and nested defaults use its single summary
 column. Trends add Description, Sample period, and Pens count columns; expanded
-trends show the pens before their full settings. Pens expose Visible, Minimum,
-Maximum, and Engineering units, with their remaining settings in details.
+trends show the pens before the shared source inspector for their full settings.
+Pens expose Visible, Minimum, Maximum, and Engineering units, with exported
+attributes available through the same inspector.
 Quick Watch Lists show watch-tag counts and expand to Tag / Source scope tables,
 so all watch entries on the current page can be read together without opening
-each entry. Column labels and detail fields use the same definitions and value
-formatting. The viewer does not infer sample-period units or missing watch scopes.
+each entry. Collection columns summarize normalized values; expanded attribute
+tables preserve their exact XML names and values. The viewer does not infer
+sample-period units or missing watch scopes.
 
 Component previews using sanitized fixture data: [light theme](../../assets/l5x-collections-light.png)
 and [dark theme](../../assets/l5x-collections-dark.png).

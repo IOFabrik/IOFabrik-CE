@@ -30,13 +30,13 @@ import { parseL5XDocument, type L5XDocumentResult } from '../shared/l5x-document
 
 // Import ladder-visualizer components and parsers
 import {
-  ControllerInfo,
   TagTable,
-  findSourceElement,
+  ControllerInfo,
   ModuleInfoTable,
   registerAOIsFromController,
   clearAOIs,
   type NormalizedDataType,
+  type NormalizedTag,
   type NormalizedController,
 } from 'ladder-visualizer';
 
@@ -45,7 +45,7 @@ import { TabBar, useTabs, type TabData } from './l5x';
 import { normalizeTabData } from './l5x/useTabs';
 import DataTypeView from './l5x/DataTypeView';
 import { L5XRoutineViewer } from './l5x/L5XRoutineViewer';
-import MetadataInspector, { MetadataPropertyList } from './l5x/MetadataInspector';
+import MetadataInspector from './l5x/MetadataInspector';
 import DocumentInspector from './l5x/DocumentInspector';
 import { buildDocumentRecords } from './l5x/document-model';
 import DeclarationView from './l5x/DeclarationView';
@@ -53,7 +53,7 @@ import ControllerCollections, { TrendDetails } from './l5x/ControllerCollections
 import ProgramDeclarations from './l5x/ProgramDeclarations';
 import EmptyState from '../../../shared/ui/EmptyState';
 import { Button } from '../../../shared/ui/button';
-import { findProgram } from './l5x/program-identity';
+import { findProgram, programIdentity } from './l5x/program-identity';
 import { useLayout } from '../../../context/LayoutContext';
 
 function resolveProgram(controller: NormalizedController, data: { programIndex: number; programName?: string; programUid?: string; programUidAmbiguous?: boolean }, ambiguousProgramUids: ReadonlySet<string>) {
@@ -201,6 +201,13 @@ function L5XViewer({ filePath, onShowRaw, onParserNoticesChange, onShowPretty }:
     );
   }, [handleOpen]);
 
+  const handleTagSelect = useCallback((tag: NormalizedTag) => {
+    const program = controller?.programs.find(owner => owner.tags.includes(tag));
+    const identity = program && controller ? programIdentity(controller.programs, program, ambiguousProgramUids) : undefined;
+    handleOpen({ type: 'metadata', target: { kind: 'tag', name: tag.name,
+      programName: program?.name, programUid: identity?.uid, ambiguousUid: identity?.ambiguousUid } }, `${tag.name} Properties`);
+  }, [controller, ambiguousProgramUids, handleOpen]);
+
   const activeTabData = useMemo(() => {
     if (!activeTabId) return null;
     const tab = tabs.find(t => t.id === activeTabId);
@@ -230,7 +237,7 @@ function L5XViewer({ filePath, onShowRaw, onParserNoticesChange, onShowPretty }:
         const program = resolveProgram(controller, tabData, ambiguousProgramUids);
         return <div key={tabId} className={containerClass}><section className="min-h-0 flex-1 space-y-3 overflow-auto p-4 text-theme-primary">
           <h2 className="text-sm font-semibold">{program?.name ?? tabData.programName} Parameters and Local Tags</h2>
-          {program ? <ProgramDeclarations program={program} document={document} catalog={dataTypes} onOpen={handleOpen} />
+          {program ? <ProgramDeclarations program={program} document={document} catalog={dataTypes} onOpen={handleOpen} onTagSelect={handleTagSelect} />
             : <EmptyState customMessage="This program is no longer in the file or its identity is ambiguous. Select another item in the Project Organizer." />}
         </section></div>;
       }
@@ -239,30 +246,25 @@ function L5XViewer({ filePath, onShowRaw, onParserNoticesChange, onShowPretty }:
         const trend = matches.length === 1 ? matches[0] : undefined;
         return <div key={tabId} className={containerClass}><section className="min-h-0 flex-1 space-y-3 overflow-auto p-4 text-theme-primary">
           <h2 className="text-sm font-semibold">{trend?.name ?? tabData.name}</h2>
-          {trend ? <TrendDetails trend={trend} onOpen={handleOpen} /> : <EmptyState customMessage="This trend is missing or ambiguous. Select another trend in the Project Organizer." />}
+          {trend ? <TrendDetails trend={trend} document={document} /> : <EmptyState customMessage="This trend is missing or ambiguous. Select another trend in the Project Organizer." />}
         </section></div>;
       }
       case 'tag': {
-        const matches = controller.tags.filter(tag => tag.name === tabData.name);
-        const tag = matches.length === 1 ? matches[0] : undefined;
-        return <div key={tabId} className={containerClass}><section className="min-h-0 flex-1 space-y-3 overflow-auto p-4 text-theme-primary">
-          <h2 className="text-sm font-semibold">{tabData.name}</h2>
-          {tag ? <><TagTable tags={[tag]} dataTypes={dataTypes} />
-            <MetadataPropertyList fields={Object.entries(findSourceElement(document, tag)?.attributes ?? {}).map(([label, value]) => ({ label, value }))} onOpen={handleOpen} /></>
-            : <EmptyState customMessage="This tag is missing or ambiguous. Select another item in the Project Organizer." />}
-        </section></div>;
+        return <div key={tabId} className={containerClass}><div className="min-h-0 flex-1 overflow-auto">
+          <MetadataInspector document={document} controller={controller} target={{ kind: 'tag', name: tabData.name }} onOpen={handleOpen} onShowRaw={onShowRaw} />
+        </div></div>;
       }
       case 'metadata':
         return <div key={tabId} className={containerClass}>
           <div className="min-h-0 flex-1 overflow-auto">
-            <MetadataInspector controller={controller} target={tabData.target} onOpen={handleOpen} onShowRaw={onShowRaw} ambiguousProgramUids={ambiguousProgramUids} />
+            <MetadataInspector document={document} controller={controller} target={tabData.target} onOpen={handleOpen} onShowRaw={onShowRaw} ambiguousProgramUids={ambiguousProgramUids} />
           </div>
         </div>;
       case 'controller-tags':
         return (
           <div key="controller-tags" className={containerClass}>
             <div className="flex-1 overflow-auto p-4">
-              <TagTable tags={controller.tags} dataTypes={dataTypes} />
+              <TagTable tags={controller.tags} dataTypes={dataTypes} onTagSelect={handleTagSelect} />
             </div>
           </div>
         );
@@ -274,7 +276,7 @@ function L5XViewer({ filePath, onShowRaw, onParserNoticesChange, onShowPretty }:
           <div key={tabId} className={containerClass}>
             <div className="flex-1 overflow-auto p-4">
               {!program ? <p className="text-center text-theme-secondary py-10">This program is no longer in the file. Select another item in the Project Organizer.</p> : tags.length > 0 ? (
-                <TagTable tags={tags} dataTypes={dataTypes} />
+                <TagTable tags={tags} dataTypes={dataTypes} onTagSelect={handleTagSelect} />
               ) : (
                 <p className="text-center text-theme-secondary py-10">No program-specific tags defined</p>
               )}
@@ -287,14 +289,14 @@ function L5XViewer({ filePath, onShowRaw, onParserNoticesChange, onShowPretty }:
         return (
           <div key="controller-info" className={containerClass}>
             <div className="flex-1 overflow-auto p-4">
-              <ControllerInfo controller={controller} className="max-w-2xl" />
+              <ControllerInfo document={document} controller={controller} tableOnly pinName className="l5x-attribute-table" />
             </div>
           </div>
         );
 
       case 'data-type': {
         return <div key={tabId} className={containerClass}>
-          <DataTypeView controller={controller} dataTypeName={tabData.dataTypeName} view={tabData.view}
+          <DataTypeView document={document} controller={controller} dataTypeName={tabData.dataTypeName} view={tabData.view}
             onViewChange={view => openTab({ ...tabData, view }, tabData.dataTypeName, tabId)}
             onDataTypeSelect={handleDataTypeSelect} onOpen={handleOpen} onShowRaw={onShowRaw} />
         </div>;
@@ -316,7 +318,7 @@ function L5XViewer({ filePath, onShowRaw, onParserNoticesChange, onShowPretty }:
             <EmptyState customMessage="This owner is missing or ambiguous. Select another item in the Project Organizer." />
             {onShowRaw && <Button variant="ghost" size="sm" onClick={onShowRaw}>View Raw</Button>}
           </> : !declarations?.length ? <EmptyState customMessage="No declarations in this collection. Select another item in the Project Organizer." />
-            : <DeclarationView declarations={declarations} catalog={dataTypes} onOpen={handleOpen} />}
+            : <DeclarationView document={document} declarations={declarations} catalog={dataTypes} onOpen={handleOpen} />}
         </section></div>;
       }
 
@@ -326,7 +328,7 @@ function L5XViewer({ filePath, onShowRaw, onParserNoticesChange, onShowPretty }:
         return <div key={tabId} className={containerClass}><section className="min-h-0 flex-1 space-y-4 overflow-auto p-4 text-theme-primary">
           <h2 className="break-words text-sm font-semibold">{controller.name} {tabData.type === 'trends' ? 'Trends' : 'Quick Watch Lists'}</h2>
           {!count ? <EmptyState customMessage="No entries in this collection. Select another item in the Project Organizer." />
-            : <ControllerCollections controller={controller} type={tabData.type} onOpen={handleOpen} />}
+            : <ControllerCollections document={document} controller={controller} type={tabData.type} />}
         </section></div>;
       }
 
@@ -339,6 +341,7 @@ function L5XViewer({ filePath, onShowRaw, onParserNoticesChange, onShowPretty }:
             <div key={tabId} className={containerClass}>
               <div className={ladderContentClass}>
                 <L5XRoutineViewer
+                  document={document}
                   routine={routine}
                   fbdSheetIndex={fbdSheetIndices[routineKey] ?? 0}
                   onFbdSheetIndexChange={(sheetIndex) => {
@@ -365,6 +368,7 @@ function L5XViewer({ filePath, onShowRaw, onParserNoticesChange, onShowPretty }:
             <div key={tabId} className={containerClass}>
               <div className={ladderContentClass}>
                 <L5XRoutineViewer
+                  document={document}
                   routine={routine}
                   fbdSheetIndex={fbdSheetIndices[routineKey] ?? 0}
                   onFbdSheetIndexChange={(sheetIndex) => {
@@ -388,7 +392,7 @@ function L5XViewer({ filePath, onShowRaw, onParserNoticesChange, onShowPretty }:
           return (
             <div key={tabId} className={containerClass}>
               <div className="flex-1 overflow-auto p-4">
-                <ModuleInfoTable module={module} />
+                <ModuleInfoTable document={document} module={module} tableOnly pinName className="l5x-attribute-table" />
               </div>
             </div>
           );
@@ -403,7 +407,7 @@ function L5XViewer({ filePath, onShowRaw, onParserNoticesChange, onShowPretty }:
       default:
         return null;
     }
-  }, [document, documentRecords, controller, ambiguousProgramUids, fbdSheetIndices, handleDataTypeSelect, normalizedFilePath, handleOpen, onShowRaw, openTab]);
+  }, [document, documentRecords, controller, ambiguousProgramUids, fbdSheetIndices, handleTagSelect, handleDataTypeSelect, normalizedFilePath, handleOpen, onShowRaw, openTab]);
 
   // ============================================================================
   // Main Content Rendering

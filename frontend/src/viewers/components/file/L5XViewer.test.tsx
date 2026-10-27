@@ -67,7 +67,8 @@ vi.mock('../shared/ViewerHeader', () => ({
   ViewerHeader: ({ filePath, extraContent }: { filePath: string; extraContent?: React.ReactNode }) => <div data-testid="viewer-header">{filePath}{extraContent}</div>,
 }));
 
-vi.mock('ladder-visualizer', () => {
+vi.mock('ladder-visualizer', async importOriginal => {
+  const actual = await importOriginal<typeof import('ladder-visualizer')>();
   fbdDiagramMock.mockImplementation(({
     body,
     onDiagnostics,
@@ -103,6 +104,7 @@ vi.mock('ladder-visualizer', () => {
   });
 
   return {
+    ...actual,
     parseDocumentString: (content: string, format: string) => {
       const result = controllerResultMock(content, format);
       return {
@@ -119,7 +121,6 @@ vi.mock('ladder-visualizer', () => {
     ),
     FBDDiagram: fbdDiagramMock,
     ProgramNavigator: () => <div>Library comparison tree</div>,
-    ControllerInfo: () => <div>Controller Info</div>,
     TagTable: tagTableMock,
     findSourceElement: () => undefined,
     StructuredTextViewer: ({ routine }: { routine: { name: string; versionTag?: string } }) => (
@@ -130,7 +131,6 @@ vi.mock('ladder-visualizer', () => {
     ),
     AOIParameterTable: () => <div>AOI Parameters</div>,
     AOILocalTagTable: () => <div>AOI Local Tags</div>,
-    ModuleInfoTable: () => <div>Module Info</div>,
     registerAOIsFromController: registerAOIsFromControllerMock,
     clearAOIs: clearAOIsMock,
     DARK_THEME: { name: 'dark-theme' },
@@ -367,7 +367,7 @@ describe('L5XViewer refresh behavior', () => {
     expect(tagTableMock.mock.calls[tagTableMock.mock.calls.length - 1]?.[0]).toMatchObject({ tags: data.programs[0].tags });
     for (const [index, description] of [[2, 'Program local v1'], [3, 'Program parameter v1']]) {
       fireEvent.click(table().getByRole('button', { name: `${index}. Shared` }));
-      expect(screen.getByRole('row', { name: `Description ${description}` })).toBeVisible();
+      expect(screen.getByText(description)).toBeVisible();
     }
     for (const label of ['Program tags', 'Local tags', 'Parameters']) {
       clickEntry('MainProgram');
@@ -378,7 +378,7 @@ describe('L5XViewer refresh behavior', () => {
       clickEntry('MixerAOI');
       fireEvent.click(metadataView('MixerAOI').getByRole('button', { name: `Open ${label}: 1` }));
       fireEvent.click(declarationView(title).getByRole('button', { name: /1\. Shared DINT/ }));
-      expect(screen.getByRole('row', { name: `Description ${description}` })).toBeVisible();
+      expect(screen.getByText(description)).toBeVisible();
     }
   });
 
@@ -407,7 +407,7 @@ describe('L5XViewer refresh behavior', () => {
     expect(await screen.findByRole('heading', { name: `Renamed ${title}` })).toBeVisible();
     const declaration = declarationView(`Renamed ${title}`).getByRole('button', { name: entry });
     fireEvent.click(declaration);
-    expect(within(document.getElementById(declaration.getAttribute('aria-controls')!)!).getByRole('row', { name: 'Program Renamed' })).toBeVisible();
+    expect(within(document.getElementById(declaration.getAttribute('aria-controls')!)!).getByText(label === 'Local tags' ? 'Program local v2' : 'Program parameter v2')).toBeVisible();
     mounted.unmount();
     render(<L5XViewer filePath={path} />);
     expect(await screen.findByRole('heading', { name: `Renamed ${title}` })).toBeVisible();
@@ -519,7 +519,7 @@ describe('L5XViewer refresh behavior', () => {
     expect(screen.getByRole('heading', { name: 'PumpState' })).toBeVisible();
     clickEntry('Rack');
     fireEvent.click(metadataView('Rack').getByRole('button', { name: 'Open Module configuration: Rack' }));
-    expect(screen.getByText('Module Info')).toBeVisible();
+    expect(mainTabs().getByRole('tab', { name: /^Rack$/ })).toHaveAttribute('aria-selected', 'true');
   });
 
   it('retains program-tag ownership and deduplication after UID-preserving rename and name reuse', async () => {
@@ -945,8 +945,8 @@ describe('L5XViewer refresh behavior', () => {
     expect(view.getByRole('row', { name: 'Mode DINT State code.' })).toBeInTheDocument();
     fireEvent.click(view.getByRole('tab', { name: 'other' }));
     expect(view.getByRole('heading', { name: 'PumpState Metadata' })).toBeVisible();
-    expect(view.getByRole('row', { name: 'Category UserDefined' })).toBeVisible();
-    expect(view.getByRole('row', { name: 'Dimensions Scalar' })).toBeVisible();
+    expect(view.getByText(/Exported attributes are unavailable/)).toBeVisible();
+    expect(view.queryByRole('table', { name: 'Metadata fields' })).not.toBeInTheDocument();
     fireEvent.click(view.getByRole('button', { name: 'Open Member structure: 1' }));
     expect(view.getByRole('tab', { name: 'table' })).toHaveAttribute('aria-selected', 'true');
     expect(mainTabs().getAllByRole('tab')).toHaveLength(1);
@@ -968,7 +968,7 @@ describe('L5XViewer refresh behavior', () => {
     clickEntry('PumpState');
     expect(dataTypeView('PumpState').getByRole('tab', { name: 'other' })).toHaveAttribute('aria-selected', 'true');
     await emitFilesChanged('/repo/Programs/Main.L5X', 'write');
-    expect(await dataTypeView('PumpState').findByRole('row', { name: 'Description Description v2' })).toBeVisible();
+    expect(await within(dataTypeView('PumpState').getByRole('tabpanel', { name: 'other' })).findByText('Description v2')).toBeVisible();
     expect(dataTypeView('PumpState').getByRole('tab', { name: 'other' })).toHaveAttribute('aria-selected', 'true');
     viewer.unmount();
     render(<L5XViewer filePath="/repo/Programs/Main.L5X" />);
@@ -1024,7 +1024,8 @@ describe('L5XViewer refresh behavior', () => {
       else if (category === 'ModuleDefined') expect(view.getByText(/its member structure is not included in the L5X export/)).toBeVisible();
       else expect(view.getByText('No members are defined for this data type.')).toBeVisible();
       fireEvent.click(view.getByRole('tab', { name: 'other' }));
-      expect(view.getByRole('row', { name: `Category ${category}` })).toBeVisible();
+      if (category === 'Predefined' || category === 'ModuleDefined') expect(view.getByRole('row', { name: `category ${category}` })).toBeVisible();
+      else expect(view.getByText(/Exported attributes are unavailable/)).toBeVisible();
     }
     expect(mainTabs().getAllByRole('tab')).toHaveLength(categories.length);
   });

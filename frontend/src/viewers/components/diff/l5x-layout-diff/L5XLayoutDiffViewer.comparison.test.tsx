@@ -29,9 +29,9 @@ it('opens task-only settings and schedules with one accessible numeric group cou
   vi.mocked(loadTextSide).mockResolvedValueOnce(taskSource(false)).mockResolvedValueOnce(taskSource(true));
   render(<L5XLayoutDiffViewer {...props} />);
   fireEvent.click(await screen.findByRole('button', { name: 'Periodic' }));
-  const fields = within(screen.getByRole('table', { name: 'Periodic fields' }));
-  expect(fields.getByRole('row', { name: 'Priority 10 12' })).toBeVisible();
-  expect(fields.getByRole('row', { name: 'Rate 100 50' })).toBeVisible();
+  const fields = within(screen.getByRole('table', { name: 'Exported property changes' }));
+  expect(fields.getByRole('row', { name: 'Priority modified 10 12' })).toBeVisible();
+  expect(fields.getByRole('row', { name: 'Rate modified 100 50' })).toBeVisible();
   const sequences = within(screen.getByRole('table', { name: 'Scheduled program order' })).getAllByRole('list');
   expect(within(sequences[0]).getAllByRole('listitem').map(item => item.textContent)).toEqual(['First', 'Second']);
   expect(within(sequences[1]).getAllByRole('listitem').map(item => item.textContent)).toEqual(['Second', 'First']);

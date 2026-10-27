@@ -76,10 +76,12 @@ export function buildOrganizerTree(controller: NormalizedController, ambiguousPr
     folder('logical-model', 'Logical Model', logicalNodes(controller, programNodes), false),
     folder('io', 'I/O Configuration', ioNodes(controller)),
   ];
-  const collections: Record<string, string> = { tasks: 'Tasks', aois: 'AddOnInstructionDefinitions', 'data-types': 'DataTypes', trends: 'Trends', io: 'Modules' };
+  const collections: Record<string, string> = { tasks: 'Tasks', aois: 'AddOnInstructionDefinitions', 'data-types': 'DataTypes', trends: 'Trends', io: 'Modules', 'motion-groups': 'Tags', 'logical-model': 'Programs' };
+  const controllerPath = document?.resources.find(resource => resource.kind === 'controller')?.sourcePath;
   const annotate = (node: OrganizerNode): OrganizerNode => ({ ...node,
-    notice: node.notice ?? (!node.data && !node.children?.length ? (document?.sourceElements && collections[node.key]
-      && !document.sourceElements.some(element => element.name === collections[node.key]) ? 'Not included in this export.' : 'No entries in this export.') : undefined),
+    notice: node.notice ?? (document?.sourceElements && controllerPath && collections[node.key]
+      && !document.sourceElements.some(element => element.parentPath === controllerPath && element.name === collections[node.key])
+      ? 'Not included in this export.' : !node.data && !node.children?.length ? 'No entries in this export.' : undefined),
     children: node.children?.map(annotate) });
   const annotated = tree.map(annotate);
   if (!document || document.source.targetType === 'Controller') return annotated;
@@ -107,7 +109,7 @@ export function buildOrganizerTree(controller: NormalizedController, ambiguousPr
 }
 
 export function organizerTabTitle(data: TabData): string {
-  return data.type === 'metadata' ? `${data.target.kind === 'controller' ? 'Controller' : data.target.name} Metadata`
+  return data.type === 'metadata' && data.target.kind === 'tag' ? `${data.target.name} Properties` : data.type === 'metadata' ? `${data.target.kind === 'controller' ? 'Controller' : data.target.name} Metadata`
     : metadataLinkTitle(data);
 }
 
@@ -118,6 +120,13 @@ export function organizerSelectionId(controller: NormalizedController, data?: Ta
     const identity = programIdentity(controller.programs, program, ambiguousProgramUids);
     return { programIndex: controller.programs.indexOf(program), programName: program.name, programUid: identity.uid, programUidAmbiguous: identity.ambiguousUid };
   };
+  if (data.type === 'metadata' && data.target.kind === 'tag' && data.target.programName !== undefined) {
+    const program = findProgram(controller.programs, { name: data.target.programName, uid: data.target.programUid,
+      ambiguousUid: data.target.ambiguousUid }, ambiguousProgramUids);
+    if (!program) return undefined;
+    const identity = programIdentity(controller.programs, program, ambiguousProgramUids);
+    return generateTabId(metadata({ ...data.target, programName: program.name, programUid: identity.uid, ambiguousUid: identity.ambiguousUid }));
+  }
   if (data.type === 'metadata' && data.target.kind === 'program') {
     const program = findProgram(controller.programs, data.target, ambiguousProgramUids);
     return program ? generateTabId(metadata({ kind: 'program', ...programIdentity(controller.programs, program, ambiguousProgramUids) })) : undefined;

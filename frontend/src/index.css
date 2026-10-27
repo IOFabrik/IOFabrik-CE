@@ -382,6 +382,20 @@ input[type="checkbox"] {
   }
 }
 
+/* Match the attribute tables to the viewer's compact themed grids. */
+.l5x-attribute-table {
+  --table-header-border: var(--color-shell-divider);
+  --table-header-border-right: var(--color-shell-divider);
+  --table-cell-border: var(--color-shell-divider);
+  --table-cell-border-right: var(--color-shell-divider);
+
+  & table { table-layout: fixed; }
+  & th, & td { padding: 0.5rem 0.75rem !important; }
+  & th { font-weight: 500 !important; }
+  & input { border-radius: var(--radius-md) !important; }
+  & > div:last-child { border-radius: var(--radius-md); }
+}
+
 @utility bg-theme-base-50 {
   background-color: color-mix(in srgb, var(--color-bg-base) 50%, transparent);
 }

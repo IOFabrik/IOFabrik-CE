@@ -19,12 +19,14 @@ export const DataTypeTable = memo(function DataTypeTable({
   className = '',
 }: DataTypeTableProps) {
   const renderTypeReference = (member: NormalizedDataTypeMember): ReactNode => {
+    const dimensions = member.dimensions ?? (member.dimension ? [member.dimension] : []);
+    const label = member.dataType + dimensions.map(size => `[${size}]`).join('');
     const target = allDataTypes.find(
       (candidate) => candidate.name === member.dataType && candidate.name !== dataType.name,
     );
 
     if (!target || !onDataTypeSelect) {
-      return member.dataType;
+      return label;
     }
 
     return (
@@ -36,7 +38,7 @@ export const DataTypeTable = memo(function DataTypeTable({
         title={`Open ${target.name}`}
         aria-label={`Open ${target.name}`}
       >
-        {member.dataType}
+        {label}
       </button>
     );
   };

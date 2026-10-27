@@ -1,9 +1,8 @@
 import { memo, useMemo, useState } from 'react';
-import { findSourceElement, TagTable, type NormalizedController, type NormalizedProgram, type NormalizedTag, type PlcDocument } from 'ladder-visualizer';
+import { findSourceElement, SourceAttributeInspector, TagTable, type NormalizedController, type NormalizedProgram, type NormalizedTag, type PlcDocument } from 'ladder-visualizer';
 import { Input } from '../../../../shared/ui/input';
 import { Select } from '../../../../shared/ui/select';
 import { DeclarationDetails, type Declaration } from './DeclarationView';
-import { MetadataPropertyList } from './MetadataInspector';
 import { formatMetadataValue } from './metadata-model';
 import OrderedItems from './OrderedItems';
 import type { TabData } from './useTabs';
@@ -12,7 +11,7 @@ export type ProgramDeclarationRow = ({
   kind: 'tag'; value: NormalizedTag; usage?: string;
 } | {
   kind: 'local' | 'parameter'; value: Declaration; usage?: string;
-}) & { sourceAttributes?: Record<string, string> };
+}) & { sourceAttributes?: Record<string, string>; sourcePath?: string };
 
 /** Preserve source collections and object identities: equal names are not duplicates. */
 export function programDeclarationRows(program: NormalizedProgram, document?: PlcDocument): ProgramDeclarationRow[] {
@@ -30,11 +29,11 @@ export function programDeclarationRows(program: NormalizedProgram, document?: Pl
     if (!parentPath) return undefined;
     const candidates = (declarations.get(JSON.stringify([collection, name])) ?? [])
       .filter(element => uid === undefined || element.attributes.UId === uid);
-    return candidates.length === 1 ? candidates[0].attributes : undefined;
+    return candidates.length === 1 ? candidates[0] : undefined;
   };
   const attributes = (value: { name: string; uid?: string }, collection: string) => {
-    const sourceAttributes = source(collection, value.name, value.uid);
-    return { sourceAttributes, usage: sourceAttributes?.Usage };
+    const element = source(collection, value.name, value.uid);
+    return { sourceAttributes: element?.attributes, sourcePath: element?.sourcePath, usage: element?.attributes.Usage };
   };
   return [
     ...program.tags.map(value => ({ kind: 'tag' as const, value, ...attributes(value, 'Tags') })),
@@ -54,21 +53,22 @@ export function declarationSummaryValue(row?: ProgramDeclarationRow): string {
   return formatMetadataValue(value);
 }
 
-export const ProgramDeclarationDetails = memo(function ProgramDeclarationDetails({ row, document, catalog, onOpen }: {
+export const ProgramDeclarationDetails = memo(function ProgramDeclarationDetails({ row, document, catalog, onOpen, onTagSelect }: {
   row: ProgramDeclarationRow; document?: PlcDocument; catalog: NormalizedController['dataTypes'];
   onOpen?: (data: TabData, title: string) => void;
+  onTagSelect?: (tag: NormalizedTag) => void;
 }) {
   return <>
-    {row.kind === 'tag' ? <TagTable tags={[row.value]} dataTypes={catalog} />
-      : <DeclarationDetails declaration={row.value} catalog={catalog} onOpen={onOpen} />}
-    {document && <MetadataPropertyList fields={Object.entries(row.sourceAttributes ?? {})
-      .map(([label, value]) => ({ label, value }))} onOpen={onOpen} />}
+    {row.kind === 'tag' ? <><TagTable tags={[row.value]} dataTypes={catalog} onTagSelect={onTagSelect} />
+      <div className="h-80"><SourceAttributeInspector tableOnly pinName className="l5x-attribute-table" document={document} value={row.value} initialPath={row.sourcePath} /></div></>
+      : <DeclarationDetails declaration={row.value} catalog={catalog} onOpen={onOpen} document={document} sourcePath={row.sourcePath} />}
   </>;
 });
 
-function ProgramDeclarations({ program, document, catalog, onOpen }: {
+function ProgramDeclarations({ program, document, catalog, onOpen, onTagSelect }: {
   program: NormalizedProgram; document?: PlcDocument; catalog: NormalizedController['dataTypes'];
   onOpen?: (data: TabData, title: string) => void;
+  onTagSelect?: (tag: NormalizedTag) => void;
 }) {
   const [query, setQuery] = useState('');
   const [usage, setUsage] = useState('all');
@@ -91,7 +91,7 @@ function ProgramDeclarations({ program, document, catalog, onOpen }: {
       { header: 'Usage', render: row => formatMetadataValue(row.usage) },
       { header: 'Value / default', render: declarationSummaryValue },
     ]}>
-      {row => <ProgramDeclarationDetails row={row} document={document} catalog={catalog} onOpen={onOpen} />}
+      {row => <ProgramDeclarationDetails row={row} document={document} catalog={catalog} onOpen={onOpen} onTagSelect={onTagSelect} />}
     </OrderedItems>
     {!filtered.length && <p className="text-xs text-theme-secondary">No matching declarations. Change the filters or select another program.</p>}
   </section>;

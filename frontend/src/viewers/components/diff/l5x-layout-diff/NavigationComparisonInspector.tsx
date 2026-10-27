@@ -1,11 +1,12 @@
 import { memo } from 'react';
-import { TagTable, type NormalizedController } from 'ladder-visualizer';
+import { TagTable, type PlcDocument, type NormalizedController } from 'ladder-visualizer';
 import MetadataInspector from '../../file/l5x/MetadataInspector';
 import DeclarationView from '../../file/l5x/DeclarationView';
 import ControllerCollections, { TrendDetails } from '../../file/l5x/ControllerCollections';
 import { L5XRoutineViewer } from '../../file/l5x/L5XRoutineViewer';
 import type { TabData } from '../../file/l5x/useTabs';
 import { EntityDiffInspector } from './EntityDiffInspector';
+import { SourceAttributeComparison } from './SourceAttributeComparison';
 import { RoutineDiffInspector } from './RoutineDiffInspector';
 import { declarationProgram, ProgramDeclarationComparison } from './ProgramDeclarationComparison';
 import type { L5XDiffNavigationEntity } from './types';
@@ -23,31 +24,31 @@ export function isFbdNavigation(entity: L5XDiffNavigationEntity): boolean {
     || contextRoutine(entity.newController, entity.newData)?.type === 'FBD';
 }
 
-function ContextDetails({ controller, data, onOpen }: {
-  controller: NormalizedController; data?: TabData; onOpen: (data: TabData, title: string) => void;
+function ContextDetails({ controller, data, onOpen, document }: {
+  controller: NormalizedController; data?: TabData; document?: PlcDocument; onOpen: (data: TabData, title: string) => void;
 }) {
   const catalog = controller.dataTypeCatalog ?? controller.dataTypes;
   if (!data) return <p className="text-xs text-theme-secondary">No viewable entry in this revision.</p>;
   switch (data.type) {
-    case 'metadata': return <MetadataInspector controller={controller} target={data.target} onOpen={onOpen} />;
-    case 'data-type': return <MetadataInspector controller={controller} target={{ kind: 'data-type', name: data.dataTypeName }} onOpen={onOpen} />;
+    case 'metadata': return <MetadataInspector document={document} controller={controller} target={data.target} onOpen={onOpen} />;
+    case 'data-type': return <MetadataInspector document={document} controller={controller} target={{ kind: 'data-type', name: data.dataTypeName }} onOpen={onOpen} />;
     case 'controller-tags': return <TagTable tags={controller.tags} dataTypes={catalog} />;
-    case 'tag': return <TagTable tags={controller.tags.filter(tag => tag.name === data.name)} dataTypes={catalog} />;
-    case 'watch-lists': return <ControllerCollections controller={controller} type="watch-lists" onOpen={onOpen} />;
+    case 'tag': return <MetadataInspector document={document} controller={controller} target={{ kind: 'tag', name: data.name }} onOpen={onOpen} />;
+    case 'watch-lists': return <ControllerCollections controller={controller} type="watch-lists" document={document} />;
     case 'trend': {
       const matches = controller.trends?.filter(trend => data.uid === undefined ? trend.name === data.name : trend.uid === data.uid) ?? [];
-      return matches.length === 1 ? <TrendDetails trend={matches[0]} onOpen={onOpen} /> : <p>This trend is missing or ambiguous.</p>;
+      return matches.length === 1 ? <TrendDetails trend={matches[0]} document={document} /> : <p>This trend is missing or ambiguous.</p>;
     }
     case 'routine':
     case 'aoi-routine': {
       const routine = contextRoutine(controller, data);
-      return routine ? <div className="h-96"><L5XRoutineViewer routine={routine} /></div> : <p>This routine is missing or ambiguous.</p>;
+      return routine ? <div className="h-96"><L5XRoutineViewer document={document} routine={routine} /></div> : <p>This routine is missing or ambiguous.</p>;
     }
     case 'aoi-parameters':
     case 'aoi-local-tags': {
       const matches = controller.aois.filter(aoi => aoi.name === data.aoiName);
       const aoi = matches.length === 1 ? matches[0] : undefined;
-      return aoi ? <DeclarationView declarations={data.type === 'aoi-parameters' ? aoi.parameters : aoi.localTags} catalog={catalog} onOpen={onOpen} /> : <p>This instruction is missing or ambiguous.</p>;
+      return aoi ? <DeclarationView document={document} declarations={data.type === 'aoi-parameters' ? aoi.parameters : aoi.localTags} catalog={catalog} onOpen={onOpen} /> : <p>This instruction is missing or ambiguous.</p>;
     }
     default: return <p className="text-xs text-theme-secondary">Use the available source views to inspect this entry.</p>;
   }
@@ -59,18 +60,22 @@ export const NavigationComparisonInspector = memo(function NavigationComparisonI
   if (entity.oldData?.type === 'program-declarations' || entity.newData?.type === 'program-declarations') return <ProgramDeclarationComparison entity={entity} />;
   if (entity.changes.length) return <div className="h-full min-h-0 overflow-auto">
     {entity.changes.map(change => <div key={change.tab.id} className={entity.changes.length === 1 ? 'h-full min-h-0' : 'min-h-96 border-b border-shell-divider'}>
-      {change.kind === 'routine' ? <RoutineDiffInspector entity={change} isDarkMode={isDarkMode} /> : <EntityDiffInspector entity={change} />}
+      {change.kind === 'routine' ? <div className="flex h-full min-h-0 flex-col">
+        <details className="shrink-0 border-b border-theme-default p-3 text-xs text-theme-primary"><summary className="cursor-pointer">Properties</summary>
+          <SourceAttributeComparison oldDocument={entity.oldDocument} newDocument={entity.newDocument} oldValue={change.oldRoutine} newValue={change.newRoutine} />
+        </details><div className="min-h-0 flex-1"><RoutineDiffInspector entity={change} isDarkMode={isDarkMode} /></div>
+      </div> : <EntityDiffInspector entity={change} oldDocument={entity.oldDocument} newDocument={entity.newDocument} />}
     </div>)}
   </div>;
   return <section className="h-full space-y-3 overflow-auto p-4 text-theme-primary" aria-label={`${entity.tab.title} context`}>
     <h2 className="text-sm font-semibold">{entity.tab.title}</h2>
     <p className="text-xs text-theme-secondary">Context only. No change was reported by supported comparisons for this entry; some exported fields may not be compared.</p>
     <div className="grid min-w-0 grid-cols-1 gap-4 xl:grid-cols-2">
-      {[{ label: 'Previous version', controller: entity.oldController, data: entity.oldData },
-        { label: 'Current version', controller: entity.newController, data: entity.newData }].map(side =>
+      {[{ label: 'Previous version', controller: entity.oldController, data: entity.oldData, document: entity.oldDocument },
+        { label: 'Current version', controller: entity.newController, data: entity.newData, document: entity.newDocument }].map(side =>
         <section className="min-w-0 space-y-2" key={side.label} aria-label={side.label}>
           <h3 className="text-xs font-semibold">{side.label}</h3>
-          <ContextDetails controller={side.controller} data={side.data} onOpen={onOpen} />
+          <ContextDetails document={side.document} controller={side.controller} data={side.data} onOpen={onOpen} />
         </section>)}
     </div>
   </section>;

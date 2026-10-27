@@ -62,6 +62,7 @@ export type DataTypeViewMode = 'table' | 'other';
 
 /** Older metadata links and cached tabs resolve to the same datatype view. */
 export function normalizeTabData(data: TabData): TabData {
+  if (data.type === 'tag') return { type: 'metadata', target: { kind: 'tag', name: data.name } };
   return data.type === 'metadata' && data.target.kind === 'data-type'
     ? { type: 'data-type', dataTypeName: data.target.name, view: 'other' } : data;
 }
@@ -167,11 +168,13 @@ function refreshProgramOwners(tabs: Tab[], programs: NormalizedController['progr
     const data = tab.data;
     const target = data.type === 'metadata' && data.target.kind === 'program' ? data.target : undefined;
     const view = data.type === 'routine' || data.type === 'program-tags' || data.type === 'program-local-tags' || data.type === 'program-parameters' || data.type === 'program-declarations' ? data : undefined;
-    const uid = target?.uid ?? view?.programUid;
-    if (uid === undefined || ambiguousUids.has(uid) || target?.ambiguousUid || view?.programUidAmbiguous) return tab;
+    const tag = data.type === 'metadata' && data.target.kind === 'tag' ? data.target : undefined;
+    const uid = target?.uid ?? view?.programUid ?? tag?.programUid;
+    if (uid === undefined || ambiguousUids.has(uid) || target?.ambiguousUid || view?.programUidAmbiguous || tag?.ambiguousUid) return tab;
     const program = findProgram(programs, { uid });
-    if (!program || program.name === (target?.name ?? view?.programName)) return tab;
+    if (!program || program.name === (target?.name ?? view?.programName ?? tag?.programName)) return tab;
     changed = true;
+    if (tag) return { ...tab, data: { type: 'metadata' as const, target: { ...tag, programName: program.name } } };
     if (target) return { ...tab, title: `${program.name} Metadata`, data: { type: 'metadata' as const, target: { ...target, name: program.name } } };
     if (view) return { ...tab, title: view.type === 'routine' ? tab.title : `${program.name} ${view.type === 'program-declarations' ? 'Parameters and Local Tags' : view.type === 'program-tags' ? 'Tags' : view.type === 'program-local-tags' ? 'Local Tags' : 'Parameters'}`,
       data: { ...view, programName: program.name } };
