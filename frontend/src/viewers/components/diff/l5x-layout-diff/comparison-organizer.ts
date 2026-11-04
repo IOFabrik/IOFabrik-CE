@@ -1,4 +1,4 @@
-import type { NormalizedController, PlcDocument } from 'ladder-visualizer';
+import type { AOIDiff, NormalizedController, PlcDocument } from 'ladder-visualizer';
 import { buildOrganizerTree, type OrganizerNode } from '../../shared/l5x-organizer-model';
 import { generateTabId, type TabData } from '../../file/l5x/useTabs';
 import { collectAmbiguousProgramUids, findProgram } from '../../file/l5x/program-identity';
@@ -16,6 +16,15 @@ export function comparisonSelectionId(data: TabData): string {
   return `navigation:${generateTabId(identity)}${view}`;
 }
 
+function aoiDeclarationCount(data: TabData | undefined, diff: AOIDiff) {
+  if (data?.type !== 'aoi-parameters' && data?.type !== 'aoi-local-tags') return undefined;
+  const parameters = data.type === 'aoi-parameters';
+  const summary = parameters ? diff.parameterSummary : diff.localTagSummary;
+  if (summary) return summary.added + summary.removed + summary.modified;
+  const aoi = diff.newAOI ?? diff.oldAOI;
+  return (parameters ? aoi?.parameters : aoi?.localTags)?.length ?? 0;
+}
+
 function matchingChanges(data: TabData, controller: NormalizedController, changes: L5XDiffChangeEntity[]): L5XDiffChangeEntity[] {
   return changes.flatMap<L5XDiffChangeEntity>(change => {
     if (data.type === 'metadata') {
@@ -31,6 +40,10 @@ function matchingChanges(data: TabData, controller: NormalizedController, change
     }
     if (data.type === 'aoi-routine') return change.kind === 'routine' && change.ownerKind === 'aoi'
       && change.ownerName === data.aoiName && change.routineName === data.routineName ? [change] : [];
+    if (data.type === 'aoi-parameters' || data.type === 'aoi-local-tags') {
+      return change.kind === 'metadata' && change.aoiDiff?.name === data.aoiName
+        && aoiDeclarationCount(data, change.aoiDiff) ? [change] : [];
+    }
     if (data.type === 'controller-tags') return change.kind === 'controller-tags' ? [change] : [];
     if (data.type === 'program-declarations') return ['program-tags', 'program-local-tags', 'parameter'].includes(change.kind)
       && 'programName' in change && change.programName === data.programName ? [change] : [];
@@ -97,8 +110,12 @@ export function withComparisonOrganizer(model: L5XDiffLayoutViewModel, oldDocume
   const badge = (node: OrganizerNode): OrganizerNode => {
     const entries = node.selectionId ? destinations.get(node.selectionId)?.changes ?? [] : [];
     const kinds = new Set(entries.map(change => change.changeKind));
-    const count = entries.reduce((sum, change) => sum + (change.kind === 'controller-tags' || change.kind === 'program-tags' ? change.changedTagDiffs.length
-      : change.kind === 'program-local-tags' ? change.changedLocalTagDiffs.length : changeCounts.get(change.tab.id) ?? 1), 0);
+    const count = entries.reduce((sum, change) => {
+      if (change.kind === 'controller-tags' || change.kind === 'program-tags') return sum + change.changedTagDiffs.length;
+      if (change.kind === 'program-local-tags') return sum + change.changedLocalTagDiffs.length;
+      const declarations = change.kind === 'metadata' && change.aoiDiff ? aoiDeclarationCount(node.data, change.aoiDiff) : undefined;
+      return sum + (declarations ?? changeCounts.get(change.tab.id) ?? 1);
+    }, 0);
     return { ...node, children: node.children?.map(badge),
       change: count ? { kind: kinds.size === 1 ? entries[0].changeKind : 'mixed', count } : undefined };
   };

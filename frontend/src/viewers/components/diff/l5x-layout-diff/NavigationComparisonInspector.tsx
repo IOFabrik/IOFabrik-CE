@@ -1,7 +1,8 @@
+import { TagChangeTable } from './TagChangeTable';
+import { pairDeclarations } from './tag-diff-rows';
 import { memo, useMemo } from 'react';
 import { createInstructionContextFromController, ModuleInfoTable, TagTable, type PlcDocument, type NormalizedController } from 'ladder-visualizer';
 import MetadataInspector from '../../file/l5x/MetadataInspector';
-import DeclarationView from '../../file/l5x/DeclarationView';
 import ControllerCollections, { TrendDetails } from '../../file/l5x/ControllerCollections';
 import { L5XRoutineViewer } from '../../file/l5x/L5XRoutineViewer';
 import { DataTypeTable } from '../../file/l5x/DataTypeTable';
@@ -58,12 +59,6 @@ function ContextDetails({ controller, data, onOpen, document }: {
       const routine = contextRoutine(controller, data);
       return routine ? <div className="h-96"><L5XRoutineViewer document={document} routine={routine} instructionContext={instructionContext} /></div> : <p>This routine is missing or ambiguous.</p>;
     }
-    case 'aoi-parameters':
-    case 'aoi-local-tags': {
-      const matches = controller.aois.filter(aoi => aoi.name === data.aoiName);
-      const aoi = matches.length === 1 ? matches[0] : undefined;
-      return aoi ? <DeclarationView document={document} declarations={data.type === 'aoi-parameters' ? aoi.parameters : aoi.localTags} catalog={catalog} onOpen={onOpen} /> : <p>This instruction is missing or ambiguous.</p>;
-    }
     default: return <p className="text-xs text-theme-secondary">Use the available source views to inspect this entry.</p>;
   }
 }
@@ -72,6 +67,17 @@ export const NavigationComparisonInspector = memo(function NavigationComparisonI
   entity: L5XDiffNavigationEntity; isDarkMode: boolean; onOpen: (data: TabData, title: string) => void;
 }) {
   if (entity.oldData?.type === 'program-declarations' || entity.newData?.type === 'program-declarations') return <ProgramDeclarationComparison entity={entity} />;
+  const data = entity.newData ?? entity.oldData;
+  if (data?.type === 'aoi-parameters' || data?.type === 'aoi-local-tags') {
+    const parameters = data.type === 'aoi-parameters';
+    const collection = (controller: NormalizedController) => {
+      const matches = controller.aois.filter(aoi => aoi.name === data.aoiName);
+      if (matches.length === 1) return parameters ? matches[0].parameters : matches[0].localTags;
+    };
+    return <div className="h-full overflow-auto p-4"><TagChangeTable title={parameters ? 'AOI parameter changes' : 'AOI local tag changes'}
+      pairs={pairDeclarations(collection(entity.oldController), collection(entity.newController))}
+      oldDocument={entity.oldDocument} newDocument={entity.newDocument} /></div>;
+  }
   if (entity.changes.length) return <div className="h-full min-h-0 overflow-auto">
     {entity.changes.map(change => <div key={change.tab.id} className={entity.changes.length === 1 ? 'h-full min-h-0' : 'min-h-96 border-b border-shell-divider'}>
       {change.kind === 'routine' ? <div className="flex h-full min-h-0 flex-col">

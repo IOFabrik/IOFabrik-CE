@@ -44,12 +44,25 @@ it('shows parameter defaults in the consolidated table and retains supported cha
   render(<L5XLayoutDiffViewer {...props} />);
   fireEvent.click(await screen.findByRole('button', { name: 'Parameters and Local Tags' }));
   const table = within(screen.getByRole('table', { name: 'Program declaration changes' }));
-  expect(table.getByRole('row', { name: /Recipe modified/ })).toBeVisible();
-  fireEvent.click(table.getByRole('button', { name: /Recipe/ }));
-  expect(screen.getByRole('region', { name: 'Previous version' })).toHaveTextContent('7');
-  expect(screen.getByRole('region', { name: 'Current version' })).toHaveTextContent('0');
+  expect(table.getAllByRole('row')).toHaveLength(3);
+  expect(table.getByRole('row', { name: /Previous.*Recipe\[0,0\].*7/ })).toBeVisible();
+  expect(table.getByRole('row', { name: /Current.*Recipe\[0,0\].*0/ })).toBeVisible();
   expect(screen.getByRole('img', { name: '1 changed entries in Parameters and Local Tags' })).toHaveTextContent(/^1$/);
   expect(screen.getByRole('img', { name: '1 changed entries in ProgramParamsV35' })).toHaveTextContent(/^1$/);
+});
+
+it('opens the changed AOI local declaration from the organizer at its exact array index', async () => {
+  const before = readFileSync('src/viewers/components/shared/__fixtures__/l5x/aoi-defaults-v17.L5X', 'utf8');
+  const after = before.replace('Index="[1]" Value="0"', 'Index="[1]" Value="42"');
+  vi.mocked(loadTextSide).mockResolvedValueOnce(before).mockResolvedValueOnce(after);
+  render(<L5XLayoutDiffViewer {...props} />);
+  const nav = await screen.findByRole('navigation', { name: 'Changed project entries' });
+  fireEvent.click(await within(nav).findByRole('button', { name: 'Local Tags' }));
+  const table = within(screen.getByRole('table', { name: 'AOI local tag changes' }));
+  expect(table.getAllByRole('row')).toHaveLength(3);
+  expect(table.getByRole('row', { name: /Previous.*CurrentTS\[1\].*0/ })).toBeVisible();
+  expect(table.getByRole('row', { name: /Current.*CurrentTS\[1\].*42/ })).toBeVisible();
+  expect(table.queryByText('CurrentTS', { exact: true })).not.toBeInTheDocument();
 });
 
 it('preserves comparator-reported removals and additions even when a renamed parameter retains its UID', async () => {
@@ -57,8 +70,8 @@ it('preserves comparator-reported removals and additions even when a renamed par
   render(<L5XLayoutDiffViewer {...props} />);
   fireEvent.click(await screen.findByRole('button', { name: 'Parameters and Local Tags' }));
   const table = within(screen.getByRole('table', { name: 'Program declaration changes' }));
-  expect(table.getByRole('row', { name: /NewRecipe added Not present → InOut/ })).toBeVisible();
-  expect(table.getByRole('row', { name: /Recipe removed InOut → Not present/ })).toBeVisible();
+  expect(table.getByRole('row', { name: /Current.*NewRecipe\[0,0\].*InOut/ })).toBeVisible();
+  expect(table.getByRole('row', { name: /Previous.*Recipe\[0,0\].*InOut/ })).toBeVisible();
   expect(screen.getByRole('img', { name: '2 changed entries in Parameters and Local Tags' })).toHaveTextContent(/^2$/);
 });
 

@@ -235,11 +235,14 @@ distinct rows, with exact exported Usage filtering and expandable values,
 defaults, and properties. The Usage index is scoped to the original program and
 XML collection; equal names across collections are not merged.
 
-Tag grids in file and comparison views share the Routine Properties font, cell
-spacing, and themed borders. Tag columns size to their contents so expanded tag
-paths and comparison actions remain readable in narrow panes.
+Tag grids use the Routine Properties font, cell spacing, and themed borders.
+In a comparison, each changed member has a previous row followed immediately by
+its current row. The tag path includes its structure and array indices. Added
+and removed members have one row each. Parent rows show changes to the parent's
+own properties or an exported value with no finer detail. Filtering, sorting,
+and paging keep each pair together.
 See the [expanded controller tag](../../assets/l5x-tags-light.png) and
-[side-by-side tag comparison](../../assets/l5x-tag-comparison-dark.png).
+[stacked tag comparison](../../assets/l5x-tag-comparison-dark.png).
 
 Full controller exports retain section headings and identify omitted collections.
 The file viewer focuses component exports on their targets, including routines
