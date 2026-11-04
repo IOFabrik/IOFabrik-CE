@@ -240,7 +240,9 @@ In a comparison, each changed member has a previous row followed immediately by
 its current row. The tag path includes its structure and array indices. Added
 and removed members have one row each. Parent rows show changes to the parent's
 own properties or an exported value with no finer detail. Filtering, sorting,
-and paging keep each pair together.
+and paging keep each pair together. Select a changed path to inspect the owning
+declaration’s exported properties. Unchanged declaration collections remain
+browsable through Show unchanged context.
 See the [expanded controller tag](../../assets/l5x-tags-light.png) and
 [stacked tag comparison](../../assets/l5x-tag-comparison-dark.png).
 

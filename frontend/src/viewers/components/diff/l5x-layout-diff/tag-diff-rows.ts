@@ -1,4 +1,4 @@
-import { matchByKey, valuesEqual, type NormalizedDecoratedTagValue, type NormalizedTag, type NormalizedTagData } from 'ladder-visualizer';
+import { matchByKey, valuesEqual, type NormalizedDecoratedTagValue, type NormalizedTag, type NormalizedTagData, type NormalizedTagComment } from 'ladder-visualizer';
 import type { Declaration } from '../../file/l5x/DeclarationView';
 
 type Tag = Declaration | NormalizedTag;
@@ -69,14 +69,28 @@ function snapshot(tag: Tag, usage?: string) {
           node(child(path, '.' + value.elementName + '.@' + name)).cells.value = attribute;
         }
         break;
-      case 'alarm':
-        Object.assign(cells, { alarmType: value.alarmType, alarmClass: value.alarmClass, hmiCommand: value.hmiCommand, messages: value.messages });
-        for (const [name, parameter] of Object.entries(value.parameters)) node(child(path, '.' + name)).cells.value = parameter;
+      case 'alarm': {
+        const element = { analog: 'AlarmAnalogParameters', digital: 'AlarmDigitalParameters', config: 'AlarmConfig' }[value.alarmType];
+        const alarm = child(path, '.' + element);
+        node(alarm);
+        for (const [name, parameter] of Object.entries(value.parameters)) node(child(alarm, '.@' + name)).cells.value = parameter;
+        if (value.alarmClass !== undefined) node(child(alarm, '.AlarmClass')).cells.value = value.alarmClass;
+        if (value.hmiCommand !== undefined) node(child(alarm, '.HMICmd')).cells.value = value.hmiCommand;
+        const occurrences = new Map<string, number>();
+        for (const message of value.messages ?? []) {
+          const key = JSON.stringify([message.id, message.type, message.language]);
+          const occurrence = (occurrences.get(key) ?? 0) + 1;
+          occurrences.set(key, occurrence);
+          const suffix = '.Messages' + key + (occurrence === 1 ? '' : '#' + occurrence);
+          node(child(alarm, suffix)).cells.value = message.text;
+        }
         break;
+      }
     }
   }
   function plain(value: unknown, path: string) {
     if (value !== null && typeof value === 'object') {
+      node(path);
       for (const [key, member] of Object.entries(value)) {
         plain(member, child(path, Array.isArray(value) ? '[' + key + ']' : '.' + key));
       }
@@ -90,12 +104,13 @@ function snapshot(tag: Tag, usage?: string) {
   const values = representations.flatMap(rep => rep.values);
   const fallback = 'value' in tag ? tag.value : 'defaultValue' in tag ? tag.defaultValue : undefined;
   const raw = representations.filter(rep => rep.text !== undefined);
+  const primary = values.length ? undefined : raw.find(rep => rep.format === 'String') ?? raw.find(rep => rep.format === 'L5K') ?? raw[0];
   if (values.length) {
     values.forEach(value => decorated(value, name));
-  } else if (raw.length) {
-    const primary = raw.find(rep => rep.format === 'String') ?? raw.find(rep => rep.format === 'L5K') ?? raw[0];
+  } else if (primary) {
     root.cells.value = primary.text;
     root.cells.format = primary.format ?? 'Raw';
+    root.cells.length = primary.length;
   } else {
     plain(fallback, name);
   }
@@ -106,15 +121,19 @@ function snapshot(tag: Tag, usage?: string) {
   if (usage !== undefined) root.cells.usage = usage;
   if ('forceData' in tag && tag.forceData?.length) {
     root.cells.forceValue = tag.forceData.length === 1 ? tag.forceData[0].value : tag.forceData;
+    if (tag.forceData.length === 1) root.cells.forceFormat = tag.forceData[0].format;
   }
-  const hasChildren = nodes.size > 1;
+  const annotations = new Map<string, NormalizedTagComment[]>();
   for (const comment of comments ?? []) {
     const operand = comment.operand ?? '';
-    const path = operand ? child(name, /^[.\[]/.test(operand) ? operand : '.' + operand) : name;
-    const cells = node(path).cells;
-    cells.comments = [...(cells.comments as unknown[] ?? []), comment];
+    const path = operand && !/^[.\[]/.test(operand) ? name + '.' + operand : name + operand;
+    const entries = annotations.get(path) ?? [];
+    entries.push(comment);
+    annotations.set(path, entries);
   }
-  return { nodes, raw, hasChildren, unresolved: !values.length && (raw.length > 0 || fallback === undefined) };
+  const secondary = raw.filter(rep => rep !== primary).map(({ format, length, text }) => ({ format, length, text }));
+  const headers = representations.filter(rep => rep.text === undefined).map(({ format, length }) => ({ format, length }));
+  return { nodes, annotations, secondary, headers, values, unresolved: !values.length && (primary !== undefined || fallback === undefined) };
 }
 
 export function tagChanges(pair: TagPair): TagChange[] {
@@ -123,33 +142,44 @@ export function tagChanges(pair: TagPair): TagChange[] {
   const after = pair.current && snapshot(pair.current, pair.currentUsage);
   const name = (pair.current ?? pair.previous)!.name;
   const changes: TagChange[] = [];
+  if (before && after && !valuesEqual(before.headers, after.headers)) {
+    before.nodes.get(name)!.cells.representations = before.headers;
+    after.nodes.get(name)!.cells.representations = after.headers;
+  }
   // A raw payload cannot prove that a member visible only on the other side was added or removed.
-  const unresolved = before && after && ((before.unresolved && after.hasChildren) || (after.unresolved && before.hasChildren));
-  const paths = unresolved ? [name] : new Set([...(after?.nodes.keys() ?? []), ...(before?.nodes.keys() ?? [])]);
+  const unresolved = before && after && ((before.unresolved && after.nodes.size > 1) || (after.unresolved && before.nodes.size > 1));
+  const paths = new Set([
+    ...(unresolved ? [name] : [...(after?.nodes.keys() ?? []), ...(before?.nodes.keys() ?? [])]),
+    ...(after?.annotations.keys() ?? []), ...(before?.annotations.keys() ?? []),
+  ]);
+  const cellsAt = (side: typeof before, path: string) => {
+    if (!side) return undefined;
+    const payload = unresolved && path !== name ? undefined : side.nodes.get(path)?.cells;
+    const comments = side.annotations.get(path);
+    if (!payload && !comments) return undefined;
+    const cells = { ...payload };
+    if (comments) cells.comments = comments;
+    if (unresolved && path === name && !side.unresolved) cells.value = 'Structured data';
+    return cells;
+  };
   for (const path of paths) {
-    const oldNode = before?.nodes.get(path);
-    const newNode = after?.nodes.get(path);
-    if ((!oldNode && newNode?.branch) || (!newNode && oldNode?.branch)) continue;
-    const previous = oldNode?.cells;
-    const current = newNode?.cells;
-    if (unresolved) {
-      if (previous && !before?.unresolved) previous.value = 'Structured data';
-      if (current && !after?.unresolved) current.value = 'Structured data';
-    }
+    const previous = cellsAt(before, path);
+    const current = cellsAt(after, path);
+    if ((!previous && after?.nodes.get(path)?.branch) || (!current && before?.nodes.get(path)?.branch)) continue;
     const fields = [...new Set([...Object.keys(previous ?? {}), ...Object.keys(current ?? {})])]
       .filter(key => !valuesEqual(previous?.[key], current?.[key]));
     if (fields.length || !previous || !current) changes.push({ path, pair, previous, current, fields });
   }
-  // Alternative serializations often repeat decorated values. Show raw-only changes once.
-  if (before && after && !valuesEqual(before.raw, after.raw) && !changes.some(change => change.path !== name || change.fields.includes('value'))) {
+  // A raw mirror often repeats a decorated edit. Independent changes to secondary
+  // representations still matter when only a comment or declaration field changed.
+  if (before && after && !valuesEqual(before.secondary, after.secondary) && valuesEqual(before.values, after.values)) {
     let root = changes.find(change => change.path === name);
     if (!root) {
-      root = { path: name, pair, previous: before.nodes.get(name)!.cells, current: after.nodes.get(name)!.cells, fields: [] };
+      root = { path: name, pair, previous: cellsAt(before, name)!, current: cellsAt(after, name)!, fields: [] };
       changes.push(root);
     }
-    const rawText = (data: NormalizedTagData[]) => data.map(rep => (rep.format ?? 'Raw') + ': ' + rep.text);
-    root.previous!.sourceData = rawText(before.raw);
-    root.current!.sourceData = rawText(after.raw);
+    root.previous!.sourceData = before.secondary;
+    root.current!.sourceData = after.secondary;
     root.fields.push('sourceData');
   }
   return changes;

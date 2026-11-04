@@ -36,6 +36,14 @@ describe('stacked tag changes', () => {
     expect(rows().map(row => row[3])).toEqual(['0100', '0120']);
   });
 
+  it('keeps exported tag properties reachable from child-only diffs across a rerender', () => {
+    const view = render(<TagChangeTable pairs={[{ previous, current }]} title="Tag changes" />);
+    fireEvent.click(screen.getAllByRole('button', { name: 'Inspect Mixer properties for Mixer.Speed' })[0]);
+    view.rerender(<TagChangeTable pairs={[{ previous, current }]} title="Tag changes" />);
+    expect(screen.getByText(/Exported attributes are unavailable/)).toBeVisible();
+    expect(screen.getAllByRole('row')).toHaveLength(7);
+  });
+
   it('uses only exported leaves on a whole addition or removal and keeps true parent edits', () => {
     const paths = ['Mixer.Speed', 'Mixer.Mode', 'Mixer.Limits[0,0]', 'Mixer.Limits[1,1]', 'Mixer.Stable'];
     expect(tagChanges({ current }).map(line => line.path)).toEqual(paths);
@@ -57,6 +65,61 @@ describe('stacked tag changes', () => {
     const rows = tagChanges({ previous: member('0', '1'), current: member('1', '0') });
     expect(rows.map(row => row.path)).toEqual(['Mixer[3].Enabled']);
     expect(rows[0].fields).toEqual(['value', 'forceValue']);
+  });
+
+  it('retains the scalar value when an added DINT also has a bit comment', () => {
+    const counter = { ...previous, name: 'Counter', dataType: 'DINT', data: undefined, value: 12,
+      comments: [{ operand: '.0', values: ['Enabled'], localizedTexts: [] }] };
+    const rows = tagChanges({ current: counter });
+    expect(rows.map(row => row.path)).toEqual(['Counter', 'Counter.0']);
+    expect(rows[0].current?.value).toBe(12);
+  });
+
+  it('keeps operand comments inspectable when only one revision exports decorated values', () => {
+    const comment = (text: string) => [{ operand: '.Speed', values: [text], localizedTexts: [] }];
+    const raw = { ...previous, data: [{ format: 'Raw', text: '00', values: [] }], comments: comment('Old') };
+    const rows = tagChanges({ previous: raw, current: { ...current, comments: comment('New') } });
+    expect(rows.map(row => row.path)).toEqual(['Mixer', 'Mixer.Speed']);
+    expect(rows[1].fields).toEqual(['comments']);
+    expect(rows[1].previous?.value).toBeUndefined();
+    expect(rows[1].current?.value).toBeUndefined();
+  });
+
+  it('shows the actual length and force format when the exported payload is identical', () => {
+    const value = (length: number, format: string) => ({ ...previous,
+      data: [{ format: 'String', text: 'abc', length, values: [] }], forceData: [{ format, value: '0' }] });
+    const rows = tagChanges({ previous: value(3, 'Raw'), current: value(4, 'L5K') });
+    expect(rows).toHaveLength(1);
+    expect(rows[0].previous).toMatchObject({ length: 3, forceFormat: 'Raw' });
+    expect(rows[0].current).toMatchObject({ length: 4, forceFormat: 'L5K' });
+    expect(rows[0].fields).toEqual(expect.arrayContaining(['length', 'forceFormat']));
+    expect(rows[0].fields).not.toContain('sourceData');
+  });
+
+  it('keeps localized alarm messages, class, and parameters separate when an entire alarm is added', () => {
+    const alarm = (text: string) => parseL5XDocument(`<RSLogix5000Content SchemaRevision="1.0" SoftwareRevision="35.01" TargetType="Controller" TargetName="C">
+      <Controller Name="C"><Tags><Tag Name="Trip" TagType="Base" DataType="ALARM_DIGITAL"><Data Format="Alarm">
+      <AlarmDigitalParameters Severity="750"/><AlarmConfig><Messages>
+      <Message Type="Condition" ID="1"><Text Lang="en-US">${text}</Text></Message>
+      <Message Type="Condition" ID="1"><Text Lang="de-DE">Motor</Text></Message>
+      </Messages><AlarmClass>Process</AlarmClass></AlarmConfig></Data></Tag></Tags></Controller></RSLogix5000Content>`).controller!.tags[0];
+    const previous = alarm('Motor'), current = alarm('Motor trip');
+    const added = tagChanges({ current });
+    expect(added.map(row => row.current?.value)).toEqual(expect.arrayContaining(['750', 'Process', 'Motor trip', 'Motor']));
+    const changed = tagChanges({ previous, current });
+    expect(changed).toHaveLength(1);
+    expect(changed[0].path).toContain('Trip.AlarmConfig.Messages');
+    expect(changed[0].path).toContain('en-US');
+    expect(changed[0].previous?.value).toBe('Motor');
+    expect(changed[0].current?.value).toBe('Motor trip');
+  });
+
+  it('shows a representation header change even when no text or child values were exported', () => {
+    const record = (format: string) => ({ ...previous, data: [{ format, values: [] }], value: undefined });
+    const rows = tagChanges({ previous: record('Raw'), current: record('L5K') });
+    expect(rows).toHaveLength(1);
+    expect(rows[0].previous?.representations).toEqual([{ format: 'Raw' }]);
+    expect(rows[0].current?.representations).toEqual([{ format: 'L5K' }]);
   });
 
   it('shows a raw-only change without guessing which member changed', () => {

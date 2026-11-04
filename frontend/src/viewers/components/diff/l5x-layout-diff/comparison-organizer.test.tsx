@@ -38,8 +38,8 @@ describe('shared comparison hierarchy', () => {
     const { model } = compare();
     const entry = Object.values(model.entitiesByTabId).find((entity): entity is L5XDiffNavigationEntity => entity.kind === 'navigation' && entity.newData?.type === 'program-declarations' && entity.newData.programName === 'MainProgram')!;
     const rows = comparisonDeclarationRows(entry);
-    expect(rows).toHaveLength(3);
-    expect(rows.map(row => row.change)).toEqual(['modified', undefined, undefined]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].change).toBe('modified');
     expect(rows[0].previous?.value).toMatchObject({ value: 7 });
     expect(rows[0].current?.value).toMatchObject({ value: 9 });
   });

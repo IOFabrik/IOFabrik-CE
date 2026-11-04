@@ -65,13 +65,14 @@ export const TagChangeTable = memo(function TagChangeTable({ pairs, title, filte
             const previous = side === 'previous';
             const display = { ...cells };
             if (filterUsage) display.usage = previous ? change.pair.previousUsage : change.pair.currentUsage;
-            const root = (change.pair.current ?? change.pair.previous)!.name === change.path;
+            const owner = (change.pair.current ?? change.pair.previous)!.name;
             return <TableRow key={side} className={previous ? 'bg-theme-removed-subtle' : 'bg-theme-added-subtle'}>
               <TableCell className={'w-px whitespace-nowrap px-3 py-2 font-medium ' + (previous ? 'text-theme-removed' : 'text-theme-added')}>
                 {previous ? '− Previous' : '+ Current'}</TableCell>
               <TableCell className="px-3 py-2">
-                {root ? <button className="text-left hover:underline" aria-label={'Inspect changes for ' + change.path}
-                  onClick={() => setSelected(change.pair)}>{change.path}</button> : change.path}
+                <button className="text-left hover:underline" aria-label={owner === change.path
+                  ? 'Inspect changes for ' + owner : 'Inspect ' + owner + ' properties for ' + change.path}
+                  onClick={() => setSelected(change.pair)}>{change.path}</button>
                 {change.pair.collection && <small className="block text-theme-secondary">{change.pair.collection}</small>}
               </TableCell>
               {columns.map(key => <TableCell key={key} className={'whitespace-pre-wrap break-words px-3 py-2 ' +
@@ -87,6 +88,6 @@ export const TagChangeTable = memo(function TagChangeTable({ pairs, title, filte
       <span>Page {currentPage + 1} of {last + 1}</span>
       <Button size="sm" variant="ghost" disabled={currentPage === last} onClick={() => setPage(currentPage + 1)}>Next page</Button>
     </div>}
-    {selected && visible.some(change => change.pair === selected) && <SourceAttributeComparison {...documents} oldValue={selected.previous} newValue={selected.current} />}
+    {selected && visible.some(({ pair }) => pair.previous === selected.previous && pair.current === selected.current) && <SourceAttributeComparison {...documents} oldValue={selected.previous} newValue={selected.current} />}
   </section>;
 });

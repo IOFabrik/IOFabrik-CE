@@ -63,3 +63,18 @@ describe('unchanged routine comparison context', () => {
     expect(getInstructionParameterLabels('Shared')).toContain('UnrelatedParameter');
   });
 });
+
+it.each(['aoi-parameters', 'program-declarations'] as const)('keeps unchanged %s browsable when the organizer shows context', type => {
+  const controller = revision('RunInput', 'program');
+  controller.programs[0].tags = [{ name: 'RunInput', scope: 'Program', tagType: 'Base', dataType: 'BOOL' }];
+  const data = type === 'aoi-parameters' ? { type, aoiName: 'Shared' } : { type, programName: 'Main', programIndex: 0 };
+  const entity: L5XDiffNavigationEntity = {
+    kind: 'navigation', semanticId: 'context', navigatorItemId: 'context',
+    tab: { id: 'context', semanticId: 'context', kind: 'navigation', title: 'Declarations' },
+    oldController: controller, newController: controller, oldData: data, newData: data, changes: [],
+  };
+  render(<NavigationComparisonInspector entity={entity} isDarkMode={false} onOpen={vi.fn()} />);
+  for (const name of ['Previous version', 'Current version']) {
+    expect(within(screen.getByRole('region', { name })).getByText('RunInput')).toBeVisible();
+  }
+});
