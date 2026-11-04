@@ -324,8 +324,6 @@ func previewFailureMessage(code string) string {
 	switch code {
 	case "busy":
 		return "Another SDK preview is running. Wait for it to finish, then try again."
-	case "sdkCleanupRequired":
-		return "The installed preview helper found an old SDK record. Check app storage permissions, then select Generate preview again."
 	case "sourceChanged":
 		return "The copied ACD changed during export. Wait for Studio to finish saving, then generate the preview again."
 	case "copyFailed":

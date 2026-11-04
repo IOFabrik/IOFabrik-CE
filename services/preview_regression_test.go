@@ -377,15 +377,13 @@ func TestPreviewUserOperationsDiscardPendingOutput(t *testing.T) {
 					t.Fatal("later user content changed", string(got), err)
 				}
 			}
-			if _, err := os.Stat(filepath.Join(s.stateDir, "app-inflight.json")); !os.IsNotExist(err) {
-				t.Fatal("confirmed SDK cleanup was lost", err)
-			}
+			requireNoPendingPreviewWork(t, s.stateDir)
 		})
 	}
 }
 
 func TestPreviewRecoveryStateNeverBlocksOrdinaryGit(t *testing.T) {
-	for _, state := range []string{"malformed-journal", "uncertain-sdk", "unwritable-storage"} {
+	for _, state := range []string{"malformed-journal", "pending-app-work", "unwritable-storage"} {
 		t.Run(state, func(t *testing.T) {
 			s, root, _ := previewTestService(t)
 			configurePreviewSave(t, root)
@@ -394,8 +392,8 @@ func TestPreviewRecoveryStateNeverBlocksOrdinaryGit(t *testing.T) {
 				if err := previewWriteJSON(previewJournalPath(s.stateDir, root), "not a transaction"); err != nil {
 					t.Fatal(err)
 				}
-			case "uncertain-sdk":
-				if err := previewWriteJSON(filepath.Join(s.stateDir, "app-inflight.json"), map[string]string{"operationId": newPreviewOperationID(), "bootId": "boot-one"}); err != nil {
+			case "pending-app-work":
+				if err := previewWriteJSON(filepath.Join(s.stateDir, "app-work", newPreviewOperationID()), "private-directory-id"); err != nil {
 					t.Fatal(err)
 				}
 			case "unwritable-storage":
@@ -449,40 +447,6 @@ func TestPreviewRetryRemembersUnremovablePrivateWork(t *testing.T) {
 	requirePreviewSuccess(t, generateTestPreview(t, s, root, source))
 	if _, err := os.Stat(work); !os.IsNotExist(err) {
 		t.Fatal("orphaned private ACD after writable directory was restored", err)
-	}
-}
-
-func TestPreviewLegacyObservationPreservesStandaloneWork(t *testing.T) {
-	// A legacy app wrote observed=true when it discovered a standalone
-	// helper. Migrating its boot evidence later rewrote observed to false.
-	for _, test := range []struct {
-		name     string
-		boot     string
-		observed bool
-	}{
-		{"observed helper", "legacy-boot", true},
-		{"migrated observation", "kernel-event-v1:test:12", false},
-		{"incomplete record", "", false},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			s, root, source := previewTestService(t)
-			id := newPreviewOperationID()
-			work := filepath.Join(s.stateDir, "operations", id)
-			writeActionFile(t, work, "diagnostics.log", []byte("standalone diagnostics"))
-			legacy := filepath.Join(s.stateDir, "app-inflight.json")
-			if err := previewWriteJSON(legacy, map[string]any{
-				"operationId": id, "bootId": test.boot, "observed": test.observed,
-			}); err != nil {
-				t.Fatal(err)
-			}
-			requirePreviewSuccess(t, generateTestPreview(t, s, root, source))
-			if data, err := os.ReadFile(filepath.Join(work, "diagnostics.log")); err != nil || string(data) != "standalone diagnostics" {
-				t.Fatalf("retry changed another caller's workspace: %q, %v", data, err)
-			}
-			if _, err := os.Lstat(legacy); !os.IsNotExist(err) {
-				t.Fatalf("legacy marker remains: %v", err)
-			}
-		})
 	}
 }
 

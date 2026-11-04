@@ -2,7 +2,7 @@
 
 `internal/ldsdkprotocol` defines the request, progress, result and artifact
 contract for the Windows x64 conversion helper. The current protocol version
-is `3`, compatible helper version is `0.3.0`, vendor revision is
+is `3`, compatible helper version is `0.3.1`, vendor revision is
 `923a9675a53637515c8a5088ff7eed41a9b3eb82`, and exploded format version is `2`.
 
 The helper implementation is private. The app enables LDSDK by default through
@@ -82,7 +82,7 @@ On success, the helper flushes `result.json.tmp` and renames it to `result.json`
     "schemaVersion": 2,
     "source": { "path": "", "sha256": "<64 lowercase hex digits>", "sizeBytes": 123456 },
     "generator": {
-      "helperVersion": "0.3.0",
+      "helperVersion": "0.3.1",
       "vendorRevision": "923a9675a53637515c8a5088ff7eed41a9b3eb82",
       "formatVersion": 2,
       "configurationSha256": "<SHA-256 of export-options.yaml>"
@@ -139,7 +139,6 @@ paths and raw diagnostics out of user-facing error messages.
 | Code | Meaning |
 | --- | --- |
 | `busy` | Another helper holds the per-user operation guard; this request takes no copy and is not queued. |
-| `sdkCleanupRequired` | Legacy helpers can report a retained interruption record. A fresh request reconciles it under the live lock. |
 | `platformUnavailable` | Conversion requires Windows x64. |
 | `invalidRequest`, `invalidWorkDirectory`, `invalidSource`, `unsafePath` | Validation refused the request. |
 | `validateFailed`, `copyFailed`, `exportFailed`, `explodeFailed` | The named stage failed; consult private diagnostics. |
@@ -147,17 +146,11 @@ paths and raw diagnostics out of user-facing error messages.
 | `invalidExport`, `invalidOutput` | The completed artifacts did not satisfy the pinned contract. |
 
 A per-user file handle denies sharing so only one helper can run at a time.
-Before retiring an earlier attempt's marker, the app acquires the same lock
-file for read/write access, which conflicts with a live helper's share-denying
-handle. It releases this handle before launching the next helper. Concurrent
-helpers still compete for exclusive ownership. Each attempt uses a new work
-directory and snapshots the current source. The app keeps a separate cleanup
-record for each of its work directories until deletion succeeds. Older apps
-also recorded operations they observed from standalone helpers. An upgrade
-discards the legacy marker and preserves the directory it names. An `app-work` claim authorizes
-deletion only while the directory has its recorded filesystem identity. A
-replacement at the same operation path belongs to its new caller. The next attempt can proceed on
-the same Windows boot, including after reopening the app.
+The app acquires that lock before reclaiming its private work and releases it
+before launching the helper. Each request snapshots the current source into
+a fresh directory. An `app-work` record authorizes deletion only while the
+directory has its recorded filesystem identity. The next attempt can proceed
+on the same Windows boot, including after reopening the app.
 
 A returned SDK error can supply a recognized, safe reason for the notification.
 A missing result after helper exit and a five-minute timeout have separate retry

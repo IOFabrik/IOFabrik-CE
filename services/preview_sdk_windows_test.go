@@ -12,7 +12,7 @@ import (
 )
 
 // Explicit opt-in: this exercises the installed SDK and its native per-user
-// recovery storage. It never removes an existing interruption record.
+// operation storage. Start only when no app work is pending.
 func TestPreviewWindowsSDKIntegration(t *testing.T) {
 	source := os.Getenv("LDSDK_TEST_SOURCE")
 	helper := os.Getenv("LDSDK_TEST_HELPER_DIR")
@@ -30,18 +30,7 @@ func TestPreviewWindowsSDKIntegration(t *testing.T) {
 	previewStateDirectory = platformPreviewStateDirectory
 	t.Cleanup(func() { previewStateDirectory = previousState })
 	s := NewPreviewGenerationService()
-	for _, name := range []string{"app-inflight.json", "sdk-interrupted.json", "sdk-interrupted.json.tmp"} {
-		if _, err := os.Lstat(filepath.Join(s.stateDir, name)); !os.IsNotExist(err) {
-			t.Fatalf("SDK recovery state must be settled before testing: %s (%v)", name, err)
-		}
-	}
-	pending, err := os.ReadDir(filepath.Join(s.stateDir, "app-work"))
-	if err != nil && !os.IsNotExist(err) {
-		t.Fatal(err)
-	}
-	if len(pending) != 0 {
-		t.Fatal("preserve existing app work before running the native integration test")
-	}
+	requireNoPendingPreviewWork(t, s.stateDir)
 	s.resolveHelper = func() (string, error) { return filepath.Join(helper, "LDSDK.Helper.exe"), nil }
 	root := createTestRepo(t)
 	t.Cleanup(func() { cleanupTestRepo(t, root) })
@@ -108,11 +97,7 @@ func TestPreviewWindowsSDKIntegration(t *testing.T) {
 	if _, err := os.Lstat(filepath.Join(destination, "notes.txt")); !os.IsNotExist(err) {
 		t.Fatalf("regeneration retained manually added preview content: %v", err)
 	}
-	for _, name := range []string{"app-inflight.json", "sdk-interrupted.json", "sdk-interrupted.json.tmp"} {
-		if _, err := os.Lstat(filepath.Join(s.stateDir, name)); !os.IsNotExist(err) {
-			t.Fatalf("SDK recovery state remains after successful generation: %s (%v)", name, err)
-		}
-	}
+	requireNoPendingPreviewWork(t, s.stateDir)
 	// Saving the source does not enroll the generated preview files.
 	if err := os.Remove(filepath.Join(root, ".gitignore")); err != nil {
 		t.Fatal(err)

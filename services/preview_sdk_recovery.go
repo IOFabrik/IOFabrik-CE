@@ -7,7 +7,7 @@ import (
 )
 
 // The caller owns app-operation.lock. Holding sdk.lock also excludes live
-// standalone helpers, including older builds that require marker removal.
+// standalone helpers while the app reclaims its private work.
 func (s *PreviewGenerationService) recoverSDKWork() error {
 	if err := previewPhysicalPath(s.stateDir); err != nil {
 		return err
@@ -17,16 +17,6 @@ func (s *PreviewGenerationService) recoverSDKWork() error {
 		return err
 	}
 	defer release()
-	// Legacy records could describe a standalone helper. Retire the markers
-	// themselves, but only app-work records authorize directory cleanup.
-	for _, name := range []string{"app-inflight.json", "sdk-interrupted.json", "sdk-interrupted.json.tmp"} {
-		if err := os.Remove(filepath.Join(s.stateDir, name)); err != nil && !os.IsNotExist(err) {
-			// Current helpers can proceed. A pinned older helper will report
-			// sdkCleanupRequired if it still needs the marker removed.
-			GetDebugLogger().Log(LogLevelError, LogCategoryError, "PreviewGenerationService.Recover", "Could not retire an old SDK record.", LogDetails{Error: err.Error()}, 0)
-		}
-	}
-
 	// Keep one record per app attempt. A locked old file remains eligible for
 	// cleanup on later retries without blocking a new operation. Standalone
 	// callers own their own directories and never create these records.

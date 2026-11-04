@@ -38,10 +38,6 @@ func TestPreviewRetryHonorsWindowsHelperShareMode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	marker := filepath.Join(s.stateDir, "sdk-interrupted.json")
-	if err := os.WriteFile(marker, []byte("legacy marker"), 0600); err != nil {
-		t.Fatal(err)
-	}
 	handle, err := windows.CreateFile(path, windows.GENERIC_READ|windows.GENERIC_WRITE, 0, nil, windows.OPEN_ALWAYS, 0, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -51,14 +47,8 @@ func TestPreviewRetryHonorsWindowsHelperShareMode(t *testing.T) {
 	if !previewLockBusy(err) {
 		t.Fatalf("live helper not reported: %v", err)
 	}
-	if _, err := os.Stat(marker); err != nil {
-		t.Fatal("active marker touched", err)
-	}
 	if err := s.recoverSDKWork(); err != nil {
 		t.Fatal(err)
-	}
-	if _, err := os.Stat(marker); !os.IsNotExist(err) {
-		t.Fatal("stale marker survived retry", err)
 	}
 }
 

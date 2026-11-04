@@ -147,9 +147,7 @@ func TestPreviewGenerationPreservesSourceAndUnrelatedStaging(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(root, "Controller.preview", "RSLogix5000Content", "Routine.xml")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(filepath.Join(s.stateDir, "app-inflight.json")); !os.IsNotExist(err) {
-		t.Fatal("settled SDK state was retained")
-	}
+	requireNoPendingPreviewWork(t, s.stateDir)
 	entries, _ := os.ReadDir(filepath.Join(s.stateDir, "operations"))
 	if len(entries) != 0 {
 		t.Fatal("successful private work was retained")
@@ -499,9 +497,7 @@ func TestPreviewGenerationPrioritizesMutationsAndNormalExitWaits(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(root, "Controller.preview")); !os.IsNotExist(err) {
 		t.Fatal("late generation installed a preview")
 	}
-	if _, err := os.Stat(filepath.Join(s.stateDir, "app-inflight.json")); !os.IsNotExist(err) {
-		t.Fatal("invalidated generation left settled SDK recovery state")
-	}
+	requireNoPendingPreviewWork(t, s.stateDir)
 }
 
 func TestPreviewRetryAfterHelperExit(t *testing.T) {
@@ -556,10 +552,6 @@ func TestPreviewRetryAfterMissingLogixVersion(t *testing.T) {
 	writeActionFile(t, root, "Controller.preview/notes.txt", []byte("last good preview"))
 	s.runHelper = func(_ context.Context, work string, _, _ io.Writer, _ string, _ ...string) CommandResult {
 		id := filepath.Base(work)
-		// The shipped helper retains this marker after OpenLogixProjectAsync fails.
-		if err := previewWriteJSON(filepath.Join(s.stateDir, "sdk-interrupted.json"), map[string]string{"operationId": id}); err != nil {
-			t.Fatal(err)
-		}
 		err := os.WriteFile(filepath.Join(work, "diagnostics.log"), []byte("RockwellAutomation.LogixDesigner.OperationFailedException: Required Logix Designer version: 30.2 is not installed. (private path)\n   at private stack frame"), 0600)
 		if err != nil {
 			t.Fatal(err)
@@ -580,11 +572,7 @@ func TestPreviewRetryAfterMissingLogixVersion(t *testing.T) {
 		t.Fatal("failure changed previous preview", err)
 	}
 	writeActionFile(t, root, "Controller.ACD", []byte("compatible saved ACD"))
-	s.runHelper = previewFakeHelper(t, func(_ ldsdkprotocol.Request) {
-		if _, err := os.Stat(filepath.Join(s.stateDir, "sdk-interrupted.json")); !os.IsNotExist(err) {
-			t.Fatal("previous helper marker still present")
-		}
-	})
+	s.runHelper = previewFakeHelper(t, nil)
 	requirePreviewSuccess(t, generateTestPreview(t, s, root, source))
 }
 func previewFixtureInventory(t *testing.T, output string) []acdpair.File {
@@ -624,27 +612,13 @@ func TestPreviewMissingRuntimeGivesInstallAction(t *testing.T) {
 	}
 }
 
-func TestPreviewRetryWithUnremovableLegacyMarker(t *testing.T) {
-	s, root, source := previewTestService(t)
-	// Model an undeletable legacy path without changing platform-specific ACLs.
-	marker := filepath.Join(s.stateDir, "sdk-interrupted.json")
-	writeActionFile(t, marker, "keep", []byte("unrelated contents"))
-	s.runHelper = func(_ context.Context, work string, _, _ io.Writer, _ string, _ ...string) CommandResult {
-		if err := previewWriteJSON(filepath.Join(work, "result.json"), ldsdkprotocol.Result{
-			ProtocolVersion: ldsdkprotocol.Version, OperationID: filepath.Base(work), FailureCode: "sdkCleanupRequired",
-		}); err != nil {
-			t.Fatal(err)
-		}
-		return CommandResult{ExitCode: 1}
+func requireNoPendingPreviewWork(t *testing.T, stateDir string) {
+	t.Helper()
+	entries, err := os.ReadDir(filepath.Join(stateDir, "app-work"))
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
 	}
-	first := generateTestPreview(t, s, root, source)
-	if first.Success || !strings.Contains(first.Error, "installed preview helper found an old SDK record") {
-		t.Fatalf("legacy helper refusal: %+v", first)
-	}
-	// The updated helper takes the same live lock but ignores the obsolete marker.
-	s.runHelper = previewFakeHelper(t, nil)
-	requirePreviewSuccess(t, generateTestPreview(t, s, root, source))
-	if _, err := os.Stat(filepath.Join(marker, "keep")); err != nil {
-		t.Fatal("unexpected marker contents removed", err)
+	if len(entries) != 0 {
+		t.Fatalf("unexpected pending preview work: %v", entries)
 	}
 }

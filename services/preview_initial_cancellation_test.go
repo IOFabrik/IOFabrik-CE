@@ -52,9 +52,7 @@ func TestPreviewStartingActionsInvalidateInitialContext(t *testing.T) {
 			if data, err := os.ReadFile(filepath.Join(root, "Controller.preview", "notes.txt")); err != nil || string(data) != "previous preview notes" {
 				t.Fatal("invalidated initial request changed the prior preview", err)
 			}
-			if _, err := os.Stat(filepath.Join(s.stateDir, "app-inflight.json")); !os.IsNotExist(err) {
-				t.Fatal("invalidated initial request started SDK recovery state")
-			}
+			requireNoPendingPreviewWork(t, s.stateDir)
 		})
 	}
 }
