@@ -40,3 +40,5 @@ func setPreviewHidden(string) error { return nil }
 
 func previewPlatformReady() error    { return fmt.Errorf("Windows x64 is required") }
 func previewLockBusy(err error) bool { return errors.Is(err, unix.EWOULDBLOCK) }
+
+func previewSDKServiceProblem() string { return "" }

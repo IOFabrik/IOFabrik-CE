@@ -38,12 +38,12 @@ func TestPreviewRetryHonorsWindowsHelperShareMode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	handle, err := windows.CreateFile(path, windows.GENERIC_READ|windows.GENERIC_WRITE, 0, nil, windows.OPEN_ALWAYS, 0, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
 	marker := filepath.Join(s.stateDir, "sdk-interrupted.json")
 	if err := os.WriteFile(marker, []byte("legacy marker"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	handle, err := windows.CreateFile(path, windows.GENERIC_READ|windows.GENERIC_WRITE, 0, nil, windows.OPEN_ALWAYS, 0, 0)
+	if err != nil {
 		t.Fatal(err)
 	}
 	err = s.recoverSDKWork()
@@ -59,5 +59,42 @@ func TestPreviewRetryHonorsWindowsHelperShareMode(t *testing.T) {
 	}
 	if _, err := os.Stat(marker); !os.IsNotExist(err) {
 		t.Fatal("stale marker survived retry", err)
+	}
+}
+
+func TestPreviewCleanupAfterWindowsReleasesPrivateCopy(t *testing.T) {
+	s := &PreviewGenerationService{stateDir: t.TempDir()}
+	id := newPreviewOperationID()
+	work := filepath.Join(s.stateDir, "operations", id)
+	input := filepath.Join(work, "input.ACD")
+	writeActionFile(t, work, "input.ACD", []byte("private test copy"))
+	record := filepath.Join(s.stateDir, "app-work", id)
+	if err := previewWriteJSON(record, struct{}{}); err != nil {
+		t.Fatal(err)
+	}
+	p, err := windows.UTF16PtrFromString(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	func() {
+		h, err := windows.CreateFile(p, windows.GENERIC_READ, windows.FILE_SHARE_READ, nil, windows.OPEN_EXISTING, 0, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer windows.CloseHandle(h)
+		if err := s.recoverSDKWork(); err != nil {
+			t.Fatal("locked old copy blocked a new request", err)
+		}
+		if _, err := os.Stat(record); err != nil {
+			t.Fatal("cleanup lost ownership of the locked input", err)
+		}
+	}()
+	if err := s.recoverSDKWork(); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{work, record} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatal("old operation not reclaimed", path, err)
+		}
 	}
 }

@@ -75,3 +75,26 @@ func previewPlatformReady() error {
 func previewLockBusy(err error) bool {
 	return errors.Is(err, windows.ERROR_SHARING_VIOLATION) || errors.Is(err, windows.ERROR_LOCK_VIOLATION)
 }
+
+// Query the service only after a native failure, so the SDK gets every retry.
+func previewSDKServiceProblem() string {
+	manager, err := windows.OpenSCManager(nil, nil, windows.SC_MANAGER_CONNECT)
+	if err != nil {
+		return ""
+	}
+	defer windows.CloseServiceHandle(manager)
+	name, _ := windows.UTF16PtrFromString("LdSdkService")
+	service, err := windows.OpenService(manager, name, windows.SERVICE_QUERY_STATUS)
+	if errors.Is(err, windows.ERROR_SERVICE_DOES_NOT_EXIST) {
+		return "The Logix Designer SDK service is not installed. Install the SDK, then try again."
+	}
+	if err != nil {
+		return ""
+	}
+	defer windows.CloseServiceHandle(service)
+	var status windows.SERVICE_STATUS
+	if windows.QueryServiceStatus(service, &status) == nil && status.CurrentState == windows.SERVICE_STOPPED {
+		return "The Logix Designer SDK service is stopped. Start the service, then select Generate preview again."
+	}
+	return ""
+}

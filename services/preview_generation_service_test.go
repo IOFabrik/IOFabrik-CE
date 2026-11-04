@@ -611,3 +611,40 @@ func previewFixtureInventory(t *testing.T, output string) []acdpair.File {
 	sort.Slice(files, func(i, j int) bool { return files[i].Path < files[j].Path })
 	return files
 }
+
+func TestPreviewMissingRuntimeGivesInstallAction(t *testing.T) {
+	s, root, source := previewTestService(t)
+	s.runHelper = func(_ context.Context, _ string, _, stderr io.Writer, _ string, _ ...string) CommandResult {
+		_, _ = io.WriteString(stderr, "You must install or update .NET to run this application.\nApp: private-path\n")
+		return CommandResult{ExitCode: 1}
+	}
+	result := generateTestPreview(t, s, root, source)
+	if result.Success || !strings.Contains(result.Error, ".NET 10 x64 runtime") || strings.Contains(result.Error, "private-path") {
+		t.Fatalf("unexpected guidance: %+v", result)
+	}
+}
+
+func TestPreviewRetryWithUnremovableLegacyMarker(t *testing.T) {
+	s, root, source := previewTestService(t)
+	// Model an undeletable legacy path without changing platform-specific ACLs.
+	marker := filepath.Join(s.stateDir, "sdk-interrupted.json")
+	writeActionFile(t, marker, "keep", []byte("unrelated contents"))
+	s.runHelper = func(_ context.Context, work string, _, _ io.Writer, _ string, _ ...string) CommandResult {
+		if err := previewWriteJSON(filepath.Join(work, "result.json"), ldsdkprotocol.Result{
+			ProtocolVersion: ldsdkprotocol.Version, OperationID: filepath.Base(work), FailureCode: "sdkCleanupRequired",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return CommandResult{ExitCode: 1}
+	}
+	first := generateTestPreview(t, s, root, source)
+	if first.Success || !strings.Contains(first.Error, "installed preview helper found an old SDK record") {
+		t.Fatalf("legacy helper refusal: %+v", first)
+	}
+	// The updated helper takes the same live lock but ignores the obsolete marker.
+	s.runHelper = previewFakeHelper(t, nil)
+	requirePreviewSuccess(t, generateTestPreview(t, s, root, source))
+	if _, err := os.Stat(filepath.Join(marker, "keep")); err != nil {
+		t.Fatal("unexpected marker contents removed", err)
+	}
+}

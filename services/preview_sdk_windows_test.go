@@ -30,10 +30,17 @@ func TestPreviewWindowsSDKIntegration(t *testing.T) {
 	previewStateDirectory = platformPreviewStateDirectory
 	t.Cleanup(func() { previewStateDirectory = previousState })
 	s := NewPreviewGenerationService()
-	for _, name := range []string{"app-inflight.json", "sdk-interrupted.json"} {
+	for _, name := range []string{"app-inflight.json", "sdk-interrupted.json", "sdk-interrupted.json.tmp"} {
 		if _, err := os.Lstat(filepath.Join(s.stateDir, name)); !os.IsNotExist(err) {
 			t.Fatalf("SDK recovery state must be settled before testing: %s (%v)", name, err)
 		}
+	}
+	pending, err := os.ReadDir(filepath.Join(s.stateDir, "app-work"))
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	if len(pending) != 0 {
+		t.Fatal("preserve existing app work before running the native integration test")
 	}
 	s.resolveHelper = func() (string, error) { return filepath.Join(helper, "LDSDK.Helper.exe"), nil }
 	root := createTestRepo(t)
@@ -101,7 +108,7 @@ func TestPreviewWindowsSDKIntegration(t *testing.T) {
 	if _, err := os.Lstat(filepath.Join(destination, "notes.txt")); !os.IsNotExist(err) {
 		t.Fatalf("regeneration retained manually added preview content: %v", err)
 	}
-	for _, name := range []string{"app-inflight.json", "sdk-interrupted.json"} {
+	for _, name := range []string{"app-inflight.json", "sdk-interrupted.json", "sdk-interrupted.json.tmp"} {
 		if _, err := os.Lstat(filepath.Join(s.stateDir, name)); !os.IsNotExist(err) {
 			t.Fatalf("SDK recovery state remains after successful generation: %s (%v)", name, err)
 		}

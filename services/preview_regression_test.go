@@ -414,3 +414,68 @@ func TestPreviewRecoveryStateNeverBlocksOrdinaryGit(t *testing.T) {
 		})
 	}
 }
+
+func TestPreviewRetryRemembersUnremovablePrivateWork(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("covered by native sharing-violation test")
+	}
+	s, root, source := previewTestService(t)
+	id := newPreviewOperationID()
+	s.runHelper = func(_ context.Context, work string, _, _ io.Writer, _ string, _ ...string) CommandResult {
+		if err := os.WriteFile(filepath.Join(work, "input.ACD"), []byte("private copy"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		return CommandResult{ExitCode: -1}
+	}
+	if result := s.GeneratePreview(root, source, id); result.Success {
+		t.Fatal("failed helper reported success")
+	}
+	work := filepath.Join(s.stateDir, "operations", id)
+	if err := os.Chmod(work, 0500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(work, 0700) })
+	if os.Geteuid() == 0 {
+		t.Skip("requires enforced directory permissions")
+	}
+	s.runHelper = previewFakeHelper(t, nil)
+	requirePreviewSuccess(t, generateTestPreview(t, s, root, source))
+	if _, err := os.Stat(filepath.Join(work, "input.ACD")); err != nil {
+		t.Fatal("expected first copy to remain locked", err)
+	}
+	if err := os.Chmod(work, 0700); err != nil {
+		t.Fatal(err)
+	}
+	requirePreviewSuccess(t, generateTestPreview(t, s, root, source))
+	if _, err := os.Stat(work); !os.IsNotExist(err) {
+		t.Fatal("orphaned private ACD after writable directory was restored", err)
+	}
+}
+
+func TestPreviewMigrateOnlyOwnedLegacyWork(t *testing.T) {
+	for _, test := range []struct {
+		name, boot string
+		remove     bool
+	}{
+		{"legacy app", "kernel-event-v1:test:12", true},
+		{"incomplete identity", "", false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			s, root, source := previewTestService(t)
+			id := newPreviewOperationID()
+			work := filepath.Join(s.stateDir, "operations", id)
+			writeActionFile(t, work, "input.ACD", []byte("older private input"))
+			record := filepath.Join(s.stateDir, "app-inflight.json")
+			if err := previewWriteJSON(record, map[string]string{"operationId": id, "bootId": test.boot}); err != nil {
+				t.Fatal(err)
+			}
+			requirePreviewSuccess(t, generateTestPreview(t, s, root, source))
+			if _, err := os.Stat(filepath.Join(work, "input.ACD")); test.remove && !os.IsNotExist(err) || !test.remove && err != nil {
+				t.Fatalf("unexpected ownership cleanup: %v", err)
+			}
+			if _, err := os.Stat(record); !os.IsNotExist(err) {
+				t.Fatal("legacy record not retired", err)
+			}
+		})
+	}
+}

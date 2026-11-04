@@ -128,44 +128,6 @@ func (s *PreviewGenerationService) emit(id, stage string) {
 	}
 }
 
-// The app lock serializes app instances. Standalone and orphaned helpers also
-// hold sdk.lock with FileShare.None, so acquire it before touching legacy state.
-// Release it before launching the helper, which takes its own lock atomically.
-func (s *PreviewGenerationService) recoverSDKWork() error {
-	release, err := acquirePreviewLock(filepath.Join(s.stateDir, "sdk.lock"), true)
-	if err != nil {
-		return err
-	}
-	defer release()
-	if err := previewPhysicalPath(s.stateDir); err != nil {
-		return err
-	}
-	// Pinned v3 helpers refuse a stale marker and create the temporary file
-	// exclusively. A forced exit can leave either one behind.
-	for _, name := range []string{"sdk-interrupted.json", "sdk-interrupted.json.tmp"} {
-		if err := os.Remove(filepath.Join(s.stateDir, name)); err != nil && !os.IsNotExist(err) {
-			return err
-		}
-	}
-	// Only reclaim work named by the app's own record. Standalone helpers
-	// can retain separate operations in this directory.
-	path := filepath.Join(s.stateDir, "app-inflight.json")
-	if err := previewPhysicalPath(path); err == nil {
-		var prior struct {
-			OperationID string `json:"operationId"`
-		}
-		if data, err := previewReadLimited(path, 4096); err == nil && json.Unmarshal(data, &prior) == nil && validPreviewOperationID(prior.OperationID) {
-			work := filepath.Join(s.stateDir, "operations", prior.OperationID)
-			if previewPhysicalPath(work) == nil {
-				if err := os.RemoveAll(work); err != nil {
-					GetDebugLogger().Log(LogLevelError, LogCategoryError, "PreviewGenerationService.Recover", "Could not remove temporary preview files.", LogDetails{Error: err.Error()}, 0)
-				}
-			}
-		}
-	}
-	return nil
-}
-
 // DiscardPreview prevents an in-flight request from publishing after the user
 // closes or changes the open project. SDK cleanup finishes independently.
 func (s *PreviewGenerationService) DiscardPreview(repoPath string) OperationResult {
@@ -282,15 +244,16 @@ func (s *PreviewGenerationService) GeneratePreview(repoPath, sourcePath, operati
 	if err := previewPhysicalPath(work); err != nil {
 		return fail("App storage contains an unsupported link. Reinstall the app in a regular folder.", err)
 	}
+	// Record ownership before the helper can copy private project data.
+	appRecord := filepath.Join(s.stateDir, "app-work", operationID)
+	if err := previewWriteJSON(appRecord, struct{}{}); err != nil {
+		_ = os.Remove(work) // still empty
+		return fail("Cannot record the preview request. Check app storage permissions and try again.", err)
+	}
 	request := ldsdkprotocol.Request{ProtocolVersion: ldsdkprotocol.Version, OperationID: operationID, Operation: "exportExplode", SourceACDPath: sourcePath, WorkDirectory: work}
 	requestPath := filepath.Join(work, "request.json")
 	if err := previewWriteJSON(requestPath, request); err != nil {
 		return fail("Cannot write the preview request. Check free disk space and try again.", err)
-	}
-	appRecord := filepath.Join(s.stateDir, "app-inflight.json")
-	// Older app versions require a nonempty bootId to migrate this record.
-	if err := previewWriteJSON(appRecord, map[string]string{"operationId": operationID, "bootId": "helper-lock-v1"}); err != nil {
-		return fail("Cannot record the preview request. Check app storage permissions and try again.", err)
 	}
 	stdout := &previewProgressWriter{id: operationID, emit: s.emit}
 	stderr := &previewLimitedWriter{limit: 8192}
@@ -304,7 +267,13 @@ func (s *PreviewGenerationService) GeneratePreview(repoPath, sourcePath, operati
 	}
 	data, readErr := previewReadLimited(filepath.Join(work, "result.json"), acdpair.MaxManifestBytes)
 	if readErr != nil {
-		return fail("The preview helper stopped without returning a result. Select Generate preview to try again.", fmt.Errorf("helper: %s; %s; result: %v", process.Error, stderr.String(), readErr))
+		message := "The preview helper stopped without returning a result. Try again. If this continues, check the .NET 10 and Logix Designer SDK installations."
+		if !os.IsNotExist(readErr) {
+			message = "The preview result could not be read. Check app storage and try again."
+		} else if strings.Contains(stderr.String(), "You must install or update .NET") || strings.Contains(stderr.String(), "You must install .NET") {
+			message = "The preview helper requires the .NET 10 x64 runtime. Install it, then select Generate preview again."
+		}
+		return fail(message, fmt.Errorf("helper: %s; %s; result: %v", process.Error, stderr.String(), readErr))
 	}
 	result, resultErr := ldsdkprotocol.ValidateResult(data, request, process.Success)
 	if resultErr != nil || stdout.invalid || stdout.buffer.Len() != 0 {
@@ -318,12 +287,13 @@ func (s *PreviewGenerationService) GeneratePreview(repoPath, sourcePath, operati
 		if result.FailureCode == "exportFailed" {
 			if match := missingLogixVersion.FindSubmatch(diagnostics); match != nil {
 				message = fmt.Sprintf("Logix Designer version %s is not installed. Use that version or select a compatible ACD.", match[1])
+			} else if detail := previewSDKServiceProblem(); detail != "" {
+				message = detail
 			}
 		}
 		return fail(message, fmt.Errorf("helper failure %s; diagnostics: %s; %s", result.FailureCode, diagnostics, stderr.String()))
 	}
-	defer os.Remove(appRecord)
-	defer os.RemoveAll(work)
+	defer s.cleanupSDKWork(operationID, appRecord)
 	manifest := *result.Manifest
 	if manifest.Source.SHA256 != before.SourceHash {
 		return fail("The ACD changed during generation. Generate the preview again for the current file.", nil)
@@ -354,7 +324,7 @@ func previewFailureMessage(code string) string {
 	case "busy":
 		return "Another SDK preview is running. Wait for it to finish, then try again."
 	case "sdkCleanupRequired":
-		return "The SDK helper could not start this attempt. Select Generate preview to try again."
+		return "The installed preview helper found an old SDK record. Check app storage permissions, then select Generate preview again."
 	case "sourceChanged":
 		return "The copied ACD changed during export. Wait for Studio to finish saving, then generate the preview again."
 	case "copyFailed":
