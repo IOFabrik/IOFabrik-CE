@@ -116,68 +116,47 @@ describe('entity comparisons from the public diff contract', () => {
     expect(new Set(items.map(item => item.tab.id)).size).toBe(4);
     const entity = items.find(item => item.kind === 'program-local-tags' && item.tab.title === 'Other Local Tags');
     show(entity);
-    fireEvent.click(screen.getByRole('button', { name: /Shared: Modified/ }));
-    expect(screen.getByText(/Exported attributes are unavailable/)).toBeVisible();
-    const previous = within(screen.getByRole('region', { name: 'Previous version' }));
-    const currentSide = within(screen.getByRole('region', { name: 'Current version' }));
-    fireEvent.click(previous.getByRole('button', { name: /Shared BOOL/ }));
-    fireEvent.click(currentSide.getByRole('button', { name: /Shared BOOL/ }));
-    expect(previous.getByRole('row', { name: 'Default value Not supplied' })).toBeVisible();
-    expect(currentSide.getByRole('row', { name: 'Default value false' })).toBeVisible();
-    expect(currentSide.getByRole('row', { name: 'programName Other' })).toBeVisible();
+    const rows = within(screen.getByRole('table', { name: 'Local tag changes' })).getAllByRole('row');
+    expect(rows).toHaveLength(3);
+    expect(rows[1]).toHaveTextContent('− PreviousSharedBOOL—');
+    expect(rows[2]).toHaveTextContent('+ CurrentSharedBOOLfalse');
   });
 
-  it('retains removed locals when new locals remain and does not invent a current declaration', () => {
+  it('shows added and removed locals once and omits unchanged locals', () => {
     const old = controller({ programs: [program('Shared', { localTags: [local('Removed'), local('Stable')] })] });
     const current = controller({ programs: [program('Shared', { localTags: [local('Added'), local('Stable')] })] });
     show(entities(old, current)[0]);
-    fireEvent.click(screen.getByRole('button', { name: /Removed: Removed/ }));
-    expect(screen.getByRole('region', { name: 'Current version' })).toHaveTextContent('Not present');
-    expect(screen.getByRole('region', { name: 'Previous version' })).toHaveTextContent('Removed');
-    expect(screen.getByRole('button', { name: /Added: Added/ })).toBeVisible();
+    expect(screen.getByRole('row', { name: /Previous.*Removed/ })).toBeVisible();
+    expect(screen.getByRole('row', { name: /Current.*Added/ })).toBeVisible();
+    expect(screen.getAllByRole('row')).toHaveLength(3);
   });
 
-  it('uses each side’s catalog for mixed tag removals/additions and preserves table filtering and selection', () => {
+  it('keeps a raw tag description change on its own row pair without expanding inferred members', () => {
     const rawTag = { ...tag('RecordTag', 'Record'), dimensions: [1], data: [{ format: 'Raw', text: '00 00 00 00', values: [] }] };
     const old = controller({ tags: [rawTag, tag('Removed')], dataTypeCatalog: [datatype('OldField')] });
     const current = controller({ tags: [{ ...rawTag, description: 'Updated' }, tag('Added')], dataTypeCatalog: [datatype('NewField')] });
     show(entities(old, current).find(item => item.kind === 'controller-tags'));
-    const previous = within(screen.getByRole('region', { name: 'Previous version' }));
-    const next = within(screen.getByRole('region', { name: 'Current version' }));
-    expect(previous.getAllByText('Removed')[0]).toBeVisible();
-    expect(next.getAllByText('Added')[0]).toBeVisible();
-    for (const side of [previous, next]) {
-      fireEvent.click(side.getByRole('button', { name: 'Expand RecordTag' }));
-      fireEvent.click(side.getByRole('button', { name: 'Expand RecordTag[0]' }));
-    }
-    expect(previous.getByText('RecordTag[0].OldField')).toBeVisible();
-    expect(previous.queryByText('RecordTag[0].NewField')).not.toBeInTheDocument();
-    expect(next.getByText('RecordTag[0].NewField')).toBeVisible();
-    expect(next.queryByText('RecordTag[0].OldField')).not.toBeInTheDocument();
-    const inspect = within(next.getByText('RecordTag').closest('tr')!).getByRole('button', { name: 'Inspect changes for RecordTag' });
-    inspect.focus();
-    expect(inspect).toHaveFocus();
-    fireEvent.click(inspect);
-    expect(screen.getByRole('region', { name: 'RecordTag changed fields' })).toHaveTextContent('Exported attributes are unavailable');
-    fireEvent.change(previous.getByRole('textbox'), { target: { value: 'Removed' } });
-    expect(previous.queryByText('RecordTag')).not.toBeInTheDocument();
-    expect(next.getByText('RecordTag')).toBeVisible();
+    expect(screen.getByRole('row', { name: /Current.*Added/ })).toBeVisible();
+    expect(screen.getByRole('row', { name: /Previous.*Removed/ })).toBeVisible();
+    fireEvent.change(screen.getByRole('textbox', { name: 'Filter tag changes' }), { target: { value: 'RecordTag' } });
+    expect(screen.getAllByRole('row')).toHaveLength(3);
+    expect(screen.getByRole('row', { name: /Current.*Updated/ })).toBeVisible();
+    expect(screen.queryByText(/OldField|NewField/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getAllByRole('button', { name: 'Inspect changes for RecordTag' })[0]);
+    expect(screen.getByText(/Exported attributes are unavailable/)).toBeVisible();
   });
 
-  it('shows AOI summary-only changes with full old/new defaults without claiming per-field diffs', () => {
+  it('shows a modified AOI parameter in adjacent revision rows', () => {
     const old = fixture('aoi-interface-metadata-v34');
     const current = structuredClone(old);
     const parameter = current.aois[0].parameters[0];
     parameter.constant = !parameter.constant;
-    const entity = entities(old, current).find(item => item.kind === 'metadata' && item.target.kind === 'aoi');
-    show(entity);
-    expect(screen.getByRole('region', { name: 'AOI declaration summary' })).toHaveTextContent('Parameters: 0 added, 0 removed, 1 modified');
-    expect(screen.queryByRole('table', { name: 'Changed fields' })).not.toBeInTheDocument();
-    for (const [label, value] of [['Previous version', old.aois[0].parameters[0].constant], ['Current version', parameter.constant]] as const) {
-      const side = within(screen.getByRole('region', { name: label }));
-      fireEvent.click(side.getByRole('button', { name: new RegExp(`1\\. ${parameter.name} `) }));
-      expect(side.getByRole('row', { name: `constant ${value}` })).toBeVisible();
-    }
+    show(entities(old, current).find(item => item.kind === 'metadata' && item.target.kind === 'aoi'));
+    const rows = within(screen.getByRole('table', { name: 'AOI parameter changes' })).getAllByRole('row');
+    expect(rows).toHaveLength(3);
+    expect(rows[1]).toHaveTextContent('− Previous' + parameter.name);
+    expect(rows[2]).toHaveTextContent('+ Current' + parameter.name);
+    expect(rows[0]).toHaveTextContent('Constant');
   });
 
   it('matches unnamed modules by their emitted IDs without collapsing their tabs or side context', () => {
@@ -200,16 +179,12 @@ describe('entity comparisons from the public diff contract', () => {
     expect(screen.getByRole('region', { name: 'AOI declaration summary' })).toHaveTextContent('Parameters: 0 added, 0 removed, 1 modified');
     expect(screen.getByRole('region', { name: 'AOI declaration summary' })).toHaveTextContent('Local tags: 0 added, 0 removed, 1 modified');
     expect(screen.queryByRole('table', { name: 'Changed fields' })).not.toBeInTheDocument();
-    for (const [label, scalar, element] of [['Previous version', '5', '0'], ['Current version', '0', '42']]) {
-      const side = within(screen.getByRole('region', { name: label }));
-      fireEvent.click(side.getByRole('button', { name: '1. Input DINT Input' }));
-      fireEvent.click(side.getByRole('button', { name: '1. L5K' }));
-      expect(side.getByRole('region', { name: 'Source default text' })).toHaveTextContent(scalar);
-      fireEvent.click(side.getByRole('button', { name: '1. CurrentTS DINT' }));
-      fireEvent.click(side.getByRole('button', { name: '2. Decorated' }));
-      fireEvent.click(side.getByRole('button', { name: '1. DINT' }));
-      expect(side.getByRole('button', { name: `2. [1] = ${element}` })).toBeVisible();
-    }
+    const params = within(screen.getByRole('table', { name: 'AOI parameter changes' }));
+    const locals = within(screen.getByRole('table', { name: 'AOI local tag changes' }));
+    expect(params.getByRole('row', { name: /Previous.*Input.*5/ })).toBeVisible();
+    expect(params.getByRole('row', { name: /Current.*Input.*0/ })).toBeVisible();
+    expect(locals.getAllByRole('row')).toHaveLength(3);
+    expect(locals.getByRole('row', { name: /Previous.*CurrentTS\[1\].*0/ })).toBeVisible();
+    expect(locals.getByRole('row', { name: /Current.*CurrentTS\[1\].*42/ })).toBeVisible();
   });
-
 });

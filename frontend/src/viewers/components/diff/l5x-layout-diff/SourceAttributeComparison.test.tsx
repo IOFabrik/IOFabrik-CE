@@ -32,10 +32,11 @@ describe('exported configuration comparisons', () => {
       diff: diffControllers(old.controller!, current.controller!) });
     const entity = Object.values(model.entitiesByTabId).find(entity => entity.kind === 'controller-tags')!;
     render(<EntityDiffInspector entity={entity} oldDocument={old.data} newDocument={current.data} />);
-    fireEvent.click(screen.getAllByRole('button', { name: 'Inspect changes for Message' })[0]);
-    const configuration = screen.getByRole('region', { name: 'MessageParameters' });
-    expect(configuration).toHaveTextContent(`FutureMessage${kind === 'changed' ? 'modified' : kind}`);
-    expect(configuration).toHaveTextContent(kind === 'changed' ? 'oldnew' : kind === 'added' ? 'Not presentnew' : 'oldNot present');
+    const table = within(screen.getByRole('table', { name: 'Tag changes' }));
+    const rows = table.getAllByRole('row').filter(row => row.textContent?.includes('Message.MessageParameters.@FutureMessage'));
+    expect(rows).toHaveLength(kind === 'changed' ? 2 : 1);
+    if (kind !== 'added') expect(rows[0]).toHaveTextContent(/Previous.*old/);
+    if (kind !== 'removed') expect(rows[rows.length - 1]).toHaveTextContent(/Current.*new/);
   });
 
   it('compares datatype member attributes while retaining the original member objects', () => {

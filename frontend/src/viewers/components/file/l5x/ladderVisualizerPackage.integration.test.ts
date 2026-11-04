@@ -184,6 +184,8 @@ describe('pinned ladder-visualizer package', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Expand RawEvents[0]' }));
       expect(screen.getByText('RawEvents[0].Events')).toBeInTheDocument();
       const enabledName = screen.getByText('RawEvents[0].Enabled');
+      // The app applies its properties-table theme at the package's tag grid root.
+      expect(enabledName.closest('.tag-table-container')).toContainElement(screen.getByRole('table'));
       expect(enabledName.closest('tr')).toHaveTextContent('BOOL');
       expect(screen.queryByText('RawEvents[0].ZZZZZZZZZZSOE_Data0')).not.toBeInTheDocument();
     },
