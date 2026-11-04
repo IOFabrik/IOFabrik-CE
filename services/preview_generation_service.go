@@ -241,12 +241,13 @@ func (s *PreviewGenerationService) GeneratePreview(repoPath, sourcePath, operati
 	if err := os.Mkdir(work, 0700); err != nil {
 		return fail("Cannot prepare this request. Select Generate preview again and check free disk space.", err)
 	}
-	if err := previewPhysicalPath(work); err != nil {
+	workID, err := sdkWorkspaceIdentity(work)
+	if err != nil {
 		return fail("App storage contains an unsupported link. Reinstall the app in a regular folder.", err)
 	}
 	// Record ownership before the helper can copy private project data.
 	appRecord := filepath.Join(s.stateDir, "app-work", operationID)
-	if err := previewWriteJSON(appRecord, struct{}{}); err != nil {
+	if err := previewWriteJSON(appRecord, workID); err != nil {
 		_ = os.Remove(work) // still empty
 		return fail("Cannot record the preview request. Check app storage permissions and try again.", err)
 	}
@@ -293,7 +294,7 @@ func (s *PreviewGenerationService) GeneratePreview(repoPath, sourcePath, operati
 		}
 		return fail(message, fmt.Errorf("helper failure %s; diagnostics: %s; %s", result.FailureCode, diagnostics, stderr.String()))
 	}
-	defer s.cleanupSDKWork(operationID, appRecord)
+	defer s.cleanupSDKWork(appRecord)
 	manifest := *result.Manifest
 	if manifest.Source.SHA256 != before.SourceHash {
 		return fail("The ACD changed during generation. Generate the preview again for the current file.", nil)

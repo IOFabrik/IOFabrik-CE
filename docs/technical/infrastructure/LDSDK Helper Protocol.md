@@ -152,8 +152,11 @@ file for read/write access, which conflicts with a live helper's share-denying
 handle. It releases this handle before launching the next helper. Concurrent
 helpers still compete for exclusive ownership. Each attempt uses a new work
 directory and snapshots the current source. The app keeps a separate cleanup
-record for each of its work directories until deletion succeeds. Standalone
-helper output stays under its caller's control. The next attempt can proceed on
+record for each of its work directories until deletion succeeds. Older apps
+also recorded operations they observed from standalone helpers. An upgrade
+discards the legacy marker and preserves the directory it names. An `app-work` claim authorizes
+deletion only while the directory has its recorded filesystem identity. A
+replacement at the same operation path belongs to its new caller. The next attempt can proceed on
 the same Windows boot, including after reopening the app.
 
 A returned SDK error can supply a recognized, safe reason for the notification.

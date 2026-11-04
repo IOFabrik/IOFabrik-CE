@@ -452,30 +452,64 @@ func TestPreviewRetryRemembersUnremovablePrivateWork(t *testing.T) {
 	}
 }
 
-func TestPreviewMigrateOnlyOwnedLegacyWork(t *testing.T) {
+func TestPreviewLegacyObservationPreservesStandaloneWork(t *testing.T) {
+	// A legacy app wrote observed=true when it discovered a standalone
+	// helper. Migrating its boot evidence later rewrote observed to false.
 	for _, test := range []struct {
-		name, boot string
-		remove     bool
+		name     string
+		boot     string
+		observed bool
 	}{
-		{"legacy app", "kernel-event-v1:test:12", true},
-		{"incomplete identity", "", false},
+		{"observed helper", "legacy-boot", true},
+		{"migrated observation", "kernel-event-v1:test:12", false},
+		{"incomplete record", "", false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			s, root, source := previewTestService(t)
 			id := newPreviewOperationID()
 			work := filepath.Join(s.stateDir, "operations", id)
-			writeActionFile(t, work, "input.ACD", []byte("older private input"))
-			record := filepath.Join(s.stateDir, "app-inflight.json")
-			if err := previewWriteJSON(record, map[string]string{"operationId": id, "bootId": test.boot}); err != nil {
+			writeActionFile(t, work, "diagnostics.log", []byte("standalone diagnostics"))
+			legacy := filepath.Join(s.stateDir, "app-inflight.json")
+			if err := previewWriteJSON(legacy, map[string]any{
+				"operationId": id, "bootId": test.boot, "observed": test.observed,
+			}); err != nil {
 				t.Fatal(err)
 			}
 			requirePreviewSuccess(t, generateTestPreview(t, s, root, source))
-			if _, err := os.Stat(filepath.Join(work, "input.ACD")); test.remove && !os.IsNotExist(err) || !test.remove && err != nil {
-				t.Fatalf("unexpected ownership cleanup: %v", err)
+			if data, err := os.ReadFile(filepath.Join(work, "diagnostics.log")); err != nil || string(data) != "standalone diagnostics" {
+				t.Fatalf("retry changed another caller's workspace: %q, %v", data, err)
 			}
-			if _, err := os.Stat(record); !os.IsNotExist(err) {
-				t.Fatal("legacy record not retired", err)
+			if _, err := os.Lstat(legacy); !os.IsNotExist(err) {
+				t.Fatalf("legacy marker remains: %v", err)
 			}
 		})
+	}
+}
+
+func TestPreviewCleanupPreservesReplacementWorkspace(t *testing.T) {
+	s, root, source := previewTestService(t)
+	id := newPreviewOperationID()
+	s.runHelper = func(context.Context, string, io.Writer, io.Writer, string, ...string) CommandResult {
+		return CommandResult{ExitCode: -1}
+	}
+	if result := s.GeneratePreview(root, source, id); result.Success {
+		t.Fatal("expected an unfinished attempt")
+	}
+
+	// Archive a failed attempt, then replay the same request ID in a fresh
+	// directory, as permitted by the standalone helper protocol.
+	work := filepath.Join(s.stateDir, "operations", id)
+	if err := os.Rename(work, work+"-saved"); err != nil {
+		t.Fatal(err)
+	}
+	writeActionFile(t, work, "result.json", []byte("standalone replay"))
+	s.runHelper = previewFakeHelper(t, nil)
+	requirePreviewSuccess(t, generateTestPreview(t, s, root, source))
+
+	if data, err := os.ReadFile(filepath.Join(work, "result.json")); err != nil || string(data) != "standalone replay" {
+		t.Fatalf("stale claim deleted replacement workspace: %q, %v", data, err)
+	}
+	if _, err := os.Stat(filepath.Join(s.stateDir, "app-work", id)); !os.IsNotExist(err) {
+		t.Fatalf("stale claim remains: %v", err)
 	}
 }

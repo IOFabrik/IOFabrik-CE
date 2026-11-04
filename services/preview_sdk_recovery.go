@@ -17,15 +17,15 @@ func (s *PreviewGenerationService) recoverSDKWork() error {
 		return err
 	}
 	defer release()
-	for _, name := range []string{"sdk-interrupted.json", "sdk-interrupted.json.tmp"} {
+	// Legacy records could describe a standalone helper. Retire the markers
+	// themselves, but only app-work records authorize directory cleanup.
+	for _, name := range []string{"app-inflight.json", "sdk-interrupted.json", "sdk-interrupted.json.tmp"} {
 		if err := os.Remove(filepath.Join(s.stateDir, name)); err != nil && !os.IsNotExist(err) {
 			// Current helpers can proceed. A pinned older helper will report
 			// sdkCleanupRequired if it still needs the marker removed.
 			GetDebugLogger().Log(LogLevelError, LogCategoryError, "PreviewGenerationService.Recover", "Could not retire an old SDK record.", LogDetails{Error: err.Error()}, 0)
 		}
 	}
-
-	s.recoverLegacySDKWork()
 
 	// Keep one record per app attempt. A locked old file remains eligible for
 	// cleanup on later retries without blocking a new operation. Standalone
@@ -43,42 +43,31 @@ func (s *PreviewGenerationService) recoverSDKWork() error {
 	}
 	for _, entry := range entries {
 		if entry.Type().IsRegular() && validPreviewOperationID(entry.Name()) {
-			s.cleanupSDKWork(entry.Name(), filepath.Join(records, entry.Name()))
+			s.cleanupSDKWork(filepath.Join(records, entry.Name()))
 		}
 	}
 	return nil
 }
 
-// Only legacy records with both fields came from an app attempt. Retire a
-// corrupt record without following its operation ID into another caller's work.
-func (s *PreviewGenerationService) recoverLegacySDKWork() {
-	path := filepath.Join(s.stateDir, "app-inflight.json")
-	info, err := os.Lstat(path)
-	if err != nil || !info.Mode().IsRegular() || previewPhysicalPath(path) != nil {
-		return
+// Use the same physical identity as preview publication. The operation UUID
+// locates a path; it does not identify the directory currently occupying it.
+func sdkWorkspaceIdentity(work string) (string, error) {
+	if err := previewPhysicalPath(filepath.Dir(work)); err != nil {
+		return "", err
 	}
-	if info.Size() <= 4096 {
-		data, err := previewReadLimited(path, 4096)
-		if err != nil {
-			return
-		}
-		var prior struct {
-			OperationID string `json:"operationId"`
-			BootID      string `json:"bootId"`
-		}
-		if json.Unmarshal(data, &prior) == nil && prior.BootID != "" && validPreviewOperationID(prior.OperationID) {
-			s.cleanupSDKWork(prior.OperationID, path)
-			return
-		}
-	}
-	_ = os.Remove(path)
+	return previewFileIdentity(work)
 }
 
-func (s *PreviewGenerationService) cleanupSDKWork(id, record string) {
-	work := filepath.Join(s.stateDir, "operations", id)
-	err := previewPhysicalPath(work)
-	if err == nil {
-		err = os.RemoveAll(work)
+func (s *PreviewGenerationService) cleanupSDKWork(record string) {
+	work := filepath.Join(s.stateDir, "operations", filepath.Base(record))
+	data, err := previewReadLimited(record, 256)
+	var expected string
+	if err == nil && json.Unmarshal(data, &expected) == nil && expected != "" {
+		var current string
+		current, err = sdkWorkspaceIdentity(work)
+		if err == nil && current == expected {
+			err = os.RemoveAll(work)
+		}
 	}
 	if err == nil || os.IsNotExist(err) {
 		err = os.Remove(record)

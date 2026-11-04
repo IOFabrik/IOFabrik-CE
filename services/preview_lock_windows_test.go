@@ -69,7 +69,11 @@ func TestPreviewCleanupAfterWindowsReleasesPrivateCopy(t *testing.T) {
 	input := filepath.Join(work, "input.ACD")
 	writeActionFile(t, work, "input.ACD", []byte("private test copy"))
 	record := filepath.Join(s.stateDir, "app-work", id)
-	if err := previewWriteJSON(record, struct{}{}); err != nil {
+	workID, err := previewFileIdentity(work)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := previewWriteJSON(record, workID); err != nil {
 		t.Fatal(err)
 	}
 	p, err := windows.UTF16PtrFromString(input)
