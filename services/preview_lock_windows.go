@@ -3,15 +3,11 @@
 package services
 
 import (
-	"encoding/xml"
+	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"runtime"
-	"strconv"
-	"strings"
-	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
@@ -73,82 +69,32 @@ func previewPlatformReady() error {
 	if runtime.GOARCH != "amd64" {
 		return fmt.Errorf("Windows x64 is required")
 	}
+	return nil
+}
+
+func previewLockBusy(err error) bool {
+	return errors.Is(err, windows.ERROR_SHARING_VIOLATION) || errors.Is(err, windows.ERROR_LOCK_VIOLATION)
+}
+
+// Query the service only after a native failure, so the SDK gets every retry.
+func previewSDKServiceProblem() string {
 	manager, err := windows.OpenSCManager(nil, nil, windows.SC_MANAGER_CONNECT)
 	if err != nil {
-		return err
+		return ""
 	}
 	defer windows.CloseServiceHandle(manager)
 	name, _ := windows.UTF16PtrFromString("LdSdkService")
 	service, err := windows.OpenService(manager, name, windows.SERVICE_QUERY_STATUS)
+	if errors.Is(err, windows.ERROR_SERVICE_DOES_NOT_EXIST) {
+		return "The Logix Designer SDK service is not installed. Install the SDK, then try again."
+	}
 	if err != nil {
-		return err
+		return ""
 	}
 	defer windows.CloseServiceHandle(service)
 	var status windows.SERVICE_STATUS
-	if err := windows.QueryServiceStatus(service, &status); err != nil {
-		return err
+	if windows.QueryServiceStatus(service, &status) == nil && status.CurrentState == windows.SERVICE_STOPPED {
+		return "The Logix Designer SDK service is stopped. Start the service, then select Generate preview again."
 	}
-	if status.CurrentState != windows.SERVICE_RUNNING {
-		return fmt.Errorf("SDK service is stopped")
-	}
-	return nil
-}
-
-// The environment GUID can survive a Windows restart. Combine it with the
-// kernel's latest startup event record, which is stable during this boot and
-// independent of wall-clock adjustments. Missing/cleared evidence fails closed.
-func previewBootID() (string, error) {
-	var environment [32]byte
-	var length uint32
-	err := windows.NtQuerySystemInformation(windows.SystemBootEnvironmentInformation,
-		unsafe.Pointer(&environment[0]), uint32(len(environment)), &length)
-	if err != nil {
-		return "", err
-	}
-	if length < 16 {
-		return "", fmt.Errorf("missing boot identity")
-	}
-	systemDirectory, err := windows.GetSystemDirectory()
-	if err != nil {
-		return "", err
-	}
-	runner := NewCommandRunner()
-	runner.previewOwner = true
-	result := runner.Run("", filepath.Join(systemDirectory, "wevtutil.exe"), "qe", "System",
-		"/q:*[System[Provider[@Name='Microsoft-Windows-Kernel-General'] and EventID=12]]",
-		"/rd:true", "/c:1", "/f:xml", "/uni:false")
-	if !result.Success || len(result.Stdout) > 65536 {
-		return "", fmt.Errorf("cannot read kernel startup evidence")
-	}
-	decoder := xml.NewDecoder(strings.NewReader(result.Stdout))
-	for {
-		token, err := decoder.Token()
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			return "", err
-		}
-		start, ok := token.(xml.StartElement)
-		if !ok || start.Name.Local != "Event" {
-			continue
-		}
-		var event struct {
-			System struct {
-				Provider struct {
-					Name string `xml:"Name,attr"`
-				}
-				EventID       uint32
-				EventRecordID uint64
-			}
-		}
-		if err := decoder.DecodeElement(&event, &start); err != nil {
-			return "", err
-		}
-		if event.System.Provider.Name != "Microsoft-Windows-Kernel-General" || event.System.EventID != 12 || event.System.EventRecordID == 0 {
-			return "", fmt.Errorf("invalid kernel startup evidence")
-		}
-		return fmt.Sprintf("kernel-event-v1:%x:%s", environment[:16], strconv.FormatUint(event.System.EventRecordID, 10)), nil
-	}
-	return "", fmt.Errorf("missing kernel startup evidence")
+	return ""
 }

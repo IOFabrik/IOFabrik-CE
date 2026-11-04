@@ -3,6 +3,7 @@
 package services
 
 import (
+	"errors"
 	"fmt"
 	"golang.org/x/sys/unix"
 	"os"
@@ -38,4 +39,6 @@ func previewFileIdentity(path string) (string, error) {
 func setPreviewHidden(string) error { return nil }
 
 func previewPlatformReady() error    { return fmt.Errorf("Windows x64 is required") }
-func previewBootID() (string, error) { return "test-boot", nil }
+func previewLockBusy(err error) bool { return errors.Is(err, unix.EWOULDBLOCK) }
+
+func previewSDKServiceProblem() string { return "" }

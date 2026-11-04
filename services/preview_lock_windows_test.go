@@ -4,6 +4,8 @@ package services
 
 import (
 	"context"
+	"golang.org/x/sys/windows"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -27,14 +29,66 @@ func TestPreviewRunnerPreservesNativeSDKProfile(t *testing.T) {
 	t.Fatal("SDK profile missing")
 }
 
-func TestPreviewNativeBootEvidence(t *testing.T) {
-	first, err := previewBootID()
+func TestPreviewRetryHonorsWindowsHelperShareMode(t *testing.T) {
+	s := &PreviewGenerationService{stateDir: t.TempDir()}
+	if err := os.MkdirAll(s.stateDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	path, err := windows.UTF16PtrFromString(filepath.Join(s.stateDir, "sdk.lock"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := previewBootID()
-	if err != nil || first != second || !strings.HasPrefix(first, "kernel-event-v1:") {
-		t.Fatalf("unstable startup evidence: %q %q %v", first, second, err)
+	handle, err := windows.CreateFile(path, windows.GENERIC_READ|windows.GENERIC_WRITE, 0, nil, windows.OPEN_ALWAYS, 0, 0)
+	if err != nil {
+		t.Fatal(err)
 	}
-	t.Log(first)
+	err = s.recoverSDKWork()
+	windows.CloseHandle(handle)
+	if !previewLockBusy(err) {
+		t.Fatalf("live helper not reported: %v", err)
+	}
+	if err := s.recoverSDKWork(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPreviewCleanupAfterWindowsReleasesPrivateCopy(t *testing.T) {
+	s := &PreviewGenerationService{stateDir: t.TempDir()}
+	id := newPreviewOperationID()
+	work := filepath.Join(s.stateDir, "operations", id)
+	input := filepath.Join(work, "input.ACD")
+	writeActionFile(t, work, "input.ACD", []byte("private test copy"))
+	record := filepath.Join(s.stateDir, "app-work", id)
+	workID, err := previewFileIdentity(work)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := previewWriteJSON(record, workID); err != nil {
+		t.Fatal(err)
+	}
+	p, err := windows.UTF16PtrFromString(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	func() {
+		h, err := windows.CreateFile(p, windows.GENERIC_READ, windows.FILE_SHARE_READ, nil, windows.OPEN_EXISTING, 0, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer windows.CloseHandle(h)
+		if err := s.recoverSDKWork(); err != nil {
+			t.Fatal("locked old copy blocked a new request", err)
+		}
+		if _, err := os.Stat(record); err != nil {
+			t.Fatal("cleanup lost ownership of the locked input", err)
+		}
+	}()
+	if err := s.recoverSDKWork(); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{work, record} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatal("old operation not reclaimed", path, err)
+		}
+	}
 }

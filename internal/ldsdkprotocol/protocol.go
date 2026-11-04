@@ -18,7 +18,7 @@ import (
 
 const (
 	Version        = 3
-	HelperVersion  = "0.3.0"
+	HelperVersion  = "0.3.1"
 	FormatVersion  = 2
 	VendorRevision = "923a9675a53637515c8a5088ff7eed41a9b3eb82"
 	maxResultBytes = acdpair.MaxManifestBytes

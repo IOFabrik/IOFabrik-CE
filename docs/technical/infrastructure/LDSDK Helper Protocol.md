@@ -2,7 +2,7 @@
 
 `internal/ldsdkprotocol` defines the request, progress, result and artifact
 contract for the Windows x64 conversion helper. The current protocol version
-is `3`, compatible helper version is `0.3.0`, vendor revision is
+is `3`, compatible helper version is `0.3.1`, vendor revision is
 `923a9675a53637515c8a5088ff7eed41a9b3eb82`, and exploded format version is `2`.
 
 The helper implementation is private. The app enables LDSDK by default through
@@ -82,7 +82,7 @@ On success, the helper flushes `result.json.tmp` and renames it to `result.json`
     "schemaVersion": 2,
     "source": { "path": "", "sha256": "<64 lowercase hex digits>", "sizeBytes": 123456 },
     "generator": {
-      "helperVersion": "0.3.0",
+      "helperVersion": "0.3.1",
       "vendorRevision": "923a9675a53637515c8a5088ff7eed41a9b3eb82",
       "formatVersion": 2,
       "configurationSha256": "<SHA-256 of export-options.yaml>"
@@ -139,7 +139,6 @@ paths and raw diagnostics out of user-facing error messages.
 | Code | Meaning |
 | --- | --- |
 | `busy` | Another helper holds the per-user operation guard; this request takes no copy and is not queued. |
-| `sdkCleanupRequired` | An earlier interrupted SDK operation has not been reconciled; no new SDK work starts. |
 | `platformUnavailable` | Conversion requires Windows x64. |
 | `invalidRequest`, `invalidWorkDirectory`, `invalidSource`, `unsafePath` | Validation refused the request. |
 | `validateFailed`, `copyFailed`, `exportFailed`, `explodeFailed` | The named stage failed; consult private diagnostics. |
@@ -147,23 +146,17 @@ paths and raw diagnostics out of user-facing error messages.
 | `invalidExport`, `invalidOutput` | The completed artifacts did not satisfy the pinned contract. |
 
 A per-user file handle denies sharing so only one helper can run at a time.
-Immediately before entering the SDK, the helper flushes an interruption record
-outside repository content. It clears the record only after SDK project disposal
-returns. Failed opening or disposal, and forced termination, retain the record
-and any private inputs that may still be active. Process exit or a running SDK
-service does not prove cleanup.
+The app acquires that lock before reclaiming its private work and releases it
+before launching the helper. Each request snapshots the current source into
+a fresh directory. An `app-work` record authorizes deletion only while the
+directory has its recorded filesystem identity. The next attempt can proceed
+on the same Windows boot, including after reopening the app.
 
-The helper has no reset command. Before invocation, the app records the native
-Windows kernel startup event. If SDK cleanup is uncertain, the app refuses
-further generation until it establishes a different startup. Git and filesystem
-operations remain available. An environment GUID can survive a restart and is
-not sufficient evidence. Legacy records acquire the new startup evidence
-conservatively and require a subsequent restart.
-
-The app never kills Rockwell processes or infers cleanup from process exit.
-Normal app exit waits for generation. SDK work has a five-minute timeout. A
-timeout preserves uncertain state and does not change the runner's ordinary
-timeout.
+A returned SDK error can supply a recognized, safe reason for the notification.
+A missing result after helper exit and a five-minute timeout have separate retry
+guidance. A timed-out attempt cannot publish. Normal app exit still waits for
+generation. The last published preview stays available until a replacement
+passes validation and publication succeeds.
 
 Coordination storage and the SDK child process use the Windows user's native
 app-data profile. This matches the helper and its authentication adapter even
@@ -248,7 +241,7 @@ control.
 
 ### Recovery after context changes
 
-Preview journals and SDK interruption records can restrict the next generation
+Unresolved preview publication journals can restrict the next generation
 request. They never block Git or filesystem deletion. After context changes,
 recovery keeps any private backup of the previous folder and its journal for
 inspection. It neither restores the backup over later work nor deletes its

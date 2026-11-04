@@ -152,15 +152,11 @@ func TestPreviewRecoveryRemovesAbandonedWork(t *testing.T) {
 	if generateTestPreview(t, s, root, source).Success {
 		t.Fatal("interruption accepted")
 	}
-	if err := s.reconcileSDK("boot-one"); err == nil {
-		t.Fatal("uncertain SDK state cleared")
-	}
 	if _, err := os.Stat(abandoned); err != nil {
-		t.Fatal("work removed before SDK recovery")
+		t.Fatal("failure diagnostics were discarded before retry", err)
 	}
-	if err := s.reconcileSDK("boot-two"); err != nil {
-		t.Fatal(err)
-	}
+	s.runHelper = previewFakeHelper(t, nil)
+	requirePreviewSuccess(t, generateTestPreview(t, s, root, source))
 	if _, err := os.Stat(abandoned); !os.IsNotExist(err) {
 		t.Fatal("private source copy retained after confirmed recovery")
 	}
@@ -381,15 +377,13 @@ func TestPreviewUserOperationsDiscardPendingOutput(t *testing.T) {
 					t.Fatal("later user content changed", string(got), err)
 				}
 			}
-			if _, err := os.Stat(filepath.Join(s.stateDir, "app-inflight.json")); !os.IsNotExist(err) {
-				t.Fatal("confirmed SDK cleanup was lost", err)
-			}
+			requireNoPendingPreviewWork(t, s.stateDir)
 		})
 	}
 }
 
 func TestPreviewRecoveryStateNeverBlocksOrdinaryGit(t *testing.T) {
-	for _, state := range []string{"malformed-journal", "uncertain-sdk", "unwritable-storage"} {
+	for _, state := range []string{"malformed-journal", "pending-app-work", "unwritable-storage"} {
 		t.Run(state, func(t *testing.T) {
 			s, root, _ := previewTestService(t)
 			configurePreviewSave(t, root)
@@ -398,8 +392,8 @@ func TestPreviewRecoveryStateNeverBlocksOrdinaryGit(t *testing.T) {
 				if err := previewWriteJSON(previewJournalPath(s.stateDir, root), "not a transaction"); err != nil {
 					t.Fatal(err)
 				}
-			case "uncertain-sdk":
-				if err := previewWriteJSON(filepath.Join(s.stateDir, "app-inflight.json"), previewSDKState{OperationID: newPreviewOperationID(), BootID: "boot-one"}); err != nil {
+			case "pending-app-work":
+				if err := previewWriteJSON(filepath.Join(s.stateDir, "app-work", newPreviewOperationID()), "private-directory-id"); err != nil {
 					t.Fatal(err)
 				}
 			case "unwritable-storage":
@@ -416,5 +410,70 @@ func TestPreviewRecoveryStateNeverBlocksOrdinaryGit(t *testing.T) {
 				t.Fatal(result)
 			}
 		})
+	}
+}
+
+func TestPreviewRetryRemembersUnremovablePrivateWork(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("covered by native sharing-violation test")
+	}
+	s, root, source := previewTestService(t)
+	id := newPreviewOperationID()
+	s.runHelper = func(_ context.Context, work string, _, _ io.Writer, _ string, _ ...string) CommandResult {
+		if err := os.WriteFile(filepath.Join(work, "input.ACD"), []byte("private copy"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		return CommandResult{ExitCode: -1}
+	}
+	if result := s.GeneratePreview(root, source, id); result.Success {
+		t.Fatal("failed helper reported success")
+	}
+	work := filepath.Join(s.stateDir, "operations", id)
+	if err := os.Chmod(work, 0500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(work, 0700) })
+	if os.Geteuid() == 0 {
+		t.Skip("requires enforced directory permissions")
+	}
+	s.runHelper = previewFakeHelper(t, nil)
+	requirePreviewSuccess(t, generateTestPreview(t, s, root, source))
+	if _, err := os.Stat(filepath.Join(work, "input.ACD")); err != nil {
+		t.Fatal("expected first copy to remain locked", err)
+	}
+	if err := os.Chmod(work, 0700); err != nil {
+		t.Fatal(err)
+	}
+	requirePreviewSuccess(t, generateTestPreview(t, s, root, source))
+	if _, err := os.Stat(work); !os.IsNotExist(err) {
+		t.Fatal("orphaned private ACD after writable directory was restored", err)
+	}
+}
+
+func TestPreviewCleanupPreservesReplacementWorkspace(t *testing.T) {
+	s, root, source := previewTestService(t)
+	id := newPreviewOperationID()
+	s.runHelper = func(context.Context, string, io.Writer, io.Writer, string, ...string) CommandResult {
+		return CommandResult{ExitCode: -1}
+	}
+	if result := s.GeneratePreview(root, source, id); result.Success {
+		t.Fatal("expected an unfinished attempt")
+	}
+
+	// Archive a failed attempt, then replay the same request ID in a fresh
+	// directory, as permitted by the standalone helper protocol.
+	work := filepath.Join(s.stateDir, "operations", id)
+	if err := os.Rename(work, work+"-saved"); err != nil {
+		t.Fatal(err)
+	}
+	writeActionFile(t, work, "result.json", []byte("standalone replay"))
+	s.runHelper = previewFakeHelper(t, nil)
+	requirePreviewSuccess(t, generateTestPreview(t, s, root, source))
+
+	if data, err := os.ReadFile(filepath.Join(work, "result.json")); err != nil || string(data) != "standalone replay" {
+		t.Fatalf("stale claim deleted replacement workspace: %q, %v", data, err)
+	}
+	if _, err := os.Stat(filepath.Join(s.stateDir, "app-work", id)); !os.IsNotExist(err) {
+		t.Fatalf("stale claim remains: %v", err)
 	}
 }

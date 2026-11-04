@@ -33,13 +33,13 @@ export function usePreviewGeneration(repoPath: string | null, refreshAll: () => 
         ? { ...current, message: data.message! } : current);
     });
     let success = false;
-    let message = 'The preview did not finish. Reopen the app, check the SDK installation, then try again.';
+    let message = 'The preview did not finish. Select Generate preview to try again.';
     try {
       const generated = await GeneratePreview(repoPath, filePath, operationId);
       success = generated.success;
       message = success ? 'The preview is ready.' : generated.error || 'Check the selected ACD and try generating the preview again.';
     } catch {
-      // An unconfirmed SDK result must retain the recovery guidance above.
+      // The backend did not return a result. Keep the retry guidance.
     } finally {
       unsubscribe();
       setPreviewNotification(current => current ? { ...current, message: 'Refreshing project files…' } : current);
