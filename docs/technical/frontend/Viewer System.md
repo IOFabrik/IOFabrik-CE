@@ -235,6 +235,12 @@ distinct rows, with exact exported Usage filtering and expandable values,
 defaults, and properties. The Usage index is scoped to the original program and
 XML collection; equal names across collections are not merged.
 
+Tag grids in file and comparison views share the Routine Properties font, cell
+spacing, and themed borders. Tag columns size to their contents so expanded tag
+paths and comparison actions remain readable in narrow panes.
+See the [expanded controller tag](../../assets/l5x-tags-light.png) and
+[side-by-side tag comparison](../../assets/l5x-tag-comparison-dark.png).
+
 Full controller exports retain section headings and identify omitted collections.
 The file viewer focuses component exports on their targets, including routines
 and rungs owned by Add-On Instructions. Trends expands to individual entries;

@@ -376,23 +376,29 @@ input[type="checkbox"] {
 
 @utility table-grid {
   border-collapse: collapse;
+  font-family: var(--lv-font-family);
 
   & > :is(thead, tbody, tfoot) > tr > :is(th, td) {
     border: 1px solid var(--color-shell-divider);
   }
 }
 
-/* Match the attribute tables to the viewer's compact themed grids. */
-.l5x-attribute-table {
+/* Keep tag columns content-sized so expanded paths and comparison actions fit. */
+.l5x-attribute-table table { table-layout: fixed; }
+
+.tag-table-container { --lv-font-mono: var(--lv-font-family); }
+
+.l5x-attribute-table,
+.tag-table-container {
+  --table-container-border: var(--color-shell-divider);
   --table-header-border: var(--color-shell-divider);
   --table-header-border-right: var(--color-shell-divider);
   --table-cell-border: var(--color-shell-divider);
   --table-cell-border-right: var(--color-shell-divider);
 
-  & table { table-layout: fixed; }
   & th, & td { padding: 0.5rem 0.75rem !important; }
   & th { font-weight: 500 !important; }
-  & input { border-radius: var(--radius-md) !important; }
+  & input[type="text"] { border-radius: var(--radius-md) !important; }
   & > div:last-child { border-radius: var(--radius-md); }
 }
 

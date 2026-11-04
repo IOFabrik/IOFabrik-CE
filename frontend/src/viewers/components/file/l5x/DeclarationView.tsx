@@ -115,7 +115,7 @@ function DeclarationView({ declarations, catalog, onOpen, document }: {
       value={search} onChange={event => setSearch(event.target.value)} />
     {filtered.length === 0 && search && <p className="text-xs text-theme-secondary">No matching declarations. Try another name, type, or usage.</p>}
     <OrderedItems items={filtered} label="Declarations" summary={declaration => <span className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
-    <span className="font-mono font-medium">{declaration.name}</span>{' '}
+    <span className="font-medium">{declaration.name}</span>{' '}
     <span className="text-theme-secondary">{declaration.dataType}</span>
     {'usage' in declaration && <>{' '}<span className="text-theme-secondary">{declaration.usage}</span></>}
   </span>}>
