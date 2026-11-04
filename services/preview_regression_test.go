@@ -152,15 +152,11 @@ func TestPreviewRecoveryRemovesAbandonedWork(t *testing.T) {
 	if generateTestPreview(t, s, root, source).Success {
 		t.Fatal("interruption accepted")
 	}
-	if err := s.reconcileSDK("boot-one"); err == nil {
-		t.Fatal("uncertain SDK state cleared")
-	}
 	if _, err := os.Stat(abandoned); err != nil {
-		t.Fatal("work removed before SDK recovery")
+		t.Fatal("failure diagnostics were discarded before retry", err)
 	}
-	if err := s.reconcileSDK("boot-two"); err != nil {
-		t.Fatal(err)
-	}
+	s.runHelper = previewFakeHelper(t, nil)
+	requirePreviewSuccess(t, generateTestPreview(t, s, root, source))
 	if _, err := os.Stat(abandoned); !os.IsNotExist(err) {
 		t.Fatal("private source copy retained after confirmed recovery")
 	}
@@ -399,7 +395,7 @@ func TestPreviewRecoveryStateNeverBlocksOrdinaryGit(t *testing.T) {
 					t.Fatal(err)
 				}
 			case "uncertain-sdk":
-				if err := previewWriteJSON(filepath.Join(s.stateDir, "app-inflight.json"), previewSDKState{OperationID: newPreviewOperationID(), BootID: "boot-one"}); err != nil {
+				if err := previewWriteJSON(filepath.Join(s.stateDir, "app-inflight.json"), map[string]string{"operationId": newPreviewOperationID(), "bootId": "boot-one"}); err != nil {
 					t.Fatal(err)
 				}
 			case "unwritable-storage":

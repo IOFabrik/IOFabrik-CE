@@ -153,7 +153,6 @@ func TestPreviewWindowsGenerationWithDynamicWatcher(t *testing.T) {
 			s.stateDir = t.TempDir()
 			s.platformReady = func() error { return nil }
 			s.resolveHelper = func() (string, error) { return "replay-only", nil }
-			s.bootID = func() (string, error) { return "private-watcher-test", nil }
 			s.runHelper = previewFakeHelper(t, nil)
 			paused := false
 			s.publicationFault = func(phase string) error {

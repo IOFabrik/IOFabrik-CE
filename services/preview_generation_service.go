@@ -21,7 +21,7 @@ import (
 	"iofabrik/internal/ldsdkprotocol"
 )
 
-const previewSDKCleanupMessage = "A previous SDK operation was interrupted. Restart Windows, then select Generate preview again."
+const previewBusyMessage = "Another preview is being generated. Wait for it to finish, then try again."
 
 var previewOperationPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 
@@ -46,7 +46,7 @@ type PreviewGenerationService struct {
 	active           sync.WaitGroup
 	platformReady    func() error
 	resolveHelper    func() (string, error)
-	bootID           func() (string, error)
+	helperTimeout    time.Duration
 	runHelper        func(context.Context, string, io.Writer, io.Writer, string, ...string) CommandResult
 	publicationFault func(string) error
 	onProgress       func(ProgressUpdate)
@@ -57,7 +57,7 @@ func NewPreviewGenerationService(watchers ...*FileWatcherService) *PreviewGenera
 	runner := NewCommandRunner()
 	runner.previewOwner = true
 	s := &PreviewGenerationService{runner: runner, stateDir: previewStateDirectory(),
-		platformReady: previewPlatformReady, resolveHelper: resolvePreviewHelper, bootID: previewBootID,
+		platformReady: previewPlatformReady, resolveHelper: resolvePreviewHelper, helperTimeout: 5 * time.Minute,
 		runHelper: runner.runWithWriters}
 	if len(watchers) != 0 {
 		s.fileWatcher = watchers[0]
@@ -128,72 +128,40 @@ func (s *PreviewGenerationService) emit(id, stage string) {
 	}
 }
 
-type previewSDKState struct {
-	OperationID string `json:"operationId"`
-	BootID      string `json:"bootId"`
-	Observed    bool   `json:"observed"`
-}
-
-func (s *PreviewGenerationService) reconcileSDK(boot string) error {
-	path := filepath.Join(s.stateDir, "app-inflight.json")
-	marker := filepath.Join(s.stateDir, "sdk-interrupted.json")
-	var vendor struct {
-		OperationID string `json:"operationId"`
-	}
-	markerBytes, markerErr := os.ReadFile(marker)
-	if markerErr != nil && !os.IsNotExist(markerErr) {
-		return markerErr
-	}
-	if markerErr == nil {
-		if err := json.Unmarshal(markerBytes, &vendor); err != nil || !validPreviewOperationID(vendor.OperationID) {
-			return fmt.Errorf("invalid SDK cleanup record")
-		}
-	}
-	data, err := os.ReadFile(path)
-	if err == nil {
-		var prior previewSDKState
-		if err := json.Unmarshal(data, &prior); err != nil || prior.BootID == "" || !validPreviewOperationID(prior.OperationID) {
-			return fmt.Errorf("invalid SDK operation record")
-		}
-		if strings.HasPrefix(boot, "kernel-event-v1:") && !strings.HasPrefix(prior.BootID, "kernel-event-v1:") {
-			// Older builds stored only the environment GUID. Establish the new
-			// evidence now, then require a further boot; changing formats alone
-			// must never be treated as proof that an SDK operation stopped.
-			prior.BootID = boot
-			prior.Observed = false
-			if err := previewWriteJSON(path, prior); err != nil {
-				return err
-			}
-			return fmt.Errorf("fresh kernel startup evidence is required")
-		}
-		if prior.BootID == boot && !(prior.Observed && os.IsNotExist(markerErr)) {
-			return fmt.Errorf("SDK cleanup remains uncertain")
-		}
-		if markerErr == nil && prior.OperationID != vendor.OperationID {
-			return fmt.Errorf("SDK operation ownership changed")
-		}
-		work := filepath.Join(s.stateDir, "operations", prior.OperationID)
-		if err := previewPhysicalPath(work); err != nil && !os.IsNotExist(err) {
-			return err
-		}
-		if err := os.RemoveAll(work); err != nil {
-			return err
-		}
-		if markerErr == nil {
-			if err := os.Remove(marker); err != nil {
-				return err
-			}
-		}
-		return os.Remove(path)
-	}
-	if !os.IsNotExist(err) {
+// The app lock serializes app instances. Standalone and orphaned helpers also
+// hold sdk.lock with FileShare.None, so acquire it before touching legacy state.
+// Release it before launching the helper, which takes its own lock atomically.
+func (s *PreviewGenerationService) recoverSDKWork() error {
+	release, err := acquirePreviewLock(filepath.Join(s.stateDir, "sdk.lock"), true)
+	if err != nil {
 		return err
 	}
-	if markerErr == nil {
-		if err := previewWriteJSON(path, previewSDKState{OperationID: vendor.OperationID, BootID: boot, Observed: true}); err != nil {
+	defer release()
+	if err := previewPhysicalPath(s.stateDir); err != nil {
+		return err
+	}
+	// Pinned v3 helpers refuse a stale marker and create the temporary file
+	// exclusively. A forced exit can leave either one behind.
+	for _, name := range []string{"sdk-interrupted.json", "sdk-interrupted.json.tmp"} {
+		if err := os.Remove(filepath.Join(s.stateDir, name)); err != nil && !os.IsNotExist(err) {
 			return err
 		}
-		return fmt.Errorf("SDK cleanup remains uncertain")
+	}
+	// Only reclaim work named by the app's own record. Standalone helpers
+	// can retain separate operations in this directory.
+	path := filepath.Join(s.stateDir, "app-inflight.json")
+	if err := previewPhysicalPath(path); err == nil {
+		var prior struct {
+			OperationID string `json:"operationId"`
+		}
+		if data, err := previewReadLimited(path, 4096); err == nil && json.Unmarshal(data, &prior) == nil && validPreviewOperationID(prior.OperationID) {
+			work := filepath.Join(s.stateDir, "operations", prior.OperationID)
+			if previewPhysicalPath(work) == nil {
+				if err := os.RemoveAll(work); err != nil {
+					GetDebugLogger().Log(LogLevelError, LogCategoryError, "PreviewGenerationService.Recover", "Could not remove temporary preview files.", LogDetails{Error: err.Error()}, 0)
+				}
+			}
+		}
 	}
 	return nil
 }
@@ -236,7 +204,7 @@ func (s *PreviewGenerationService) GeneratePreview(repoPath, sourcePath, operati
 		return fail("Preview generation requires Windows x64 with Logix Designer SDK installed.", nil)
 	}
 	if err := s.platformReady(); err != nil {
-		return fail("Preview generation requires Windows x64 and the Logix Designer SDK service running. Check the installation and try again.", err)
+		return fail("Preview generation requires Windows x64.", err)
 	}
 	root, err := previewRoot(s.runner, repoPath)
 	if err != nil {
@@ -267,7 +235,7 @@ func (s *PreviewGenerationService) GeneratePreview(repoPath, sourcePath, operati
 	}
 	globalRelease, err := acquirePreviewLock(filepath.Join(s.stateDir, "app-operation.lock"), true)
 	if err != nil {
-		return fail("Another preview is being generated. Wait for it to finish, then try again.", nil)
+		return fail(previewBusyMessage, nil)
 	}
 	defer globalRelease()
 	repoRelease, err := acquirePreviewLock(filepath.Join(s.stateDir, "repo-locks", previewPathKey(common)+".lock"), true)
@@ -298,12 +266,11 @@ func (s *PreviewGenerationService) GeneratePreview(repoPath, sourcePath, operati
 	if err != nil {
 		return fail("The preview tools are missing or changed. Reinstall the complete app build, including its helper folder, then try again.", err)
 	}
-	boot, err := s.bootID()
-	if err != nil {
-		return fail("Cannot establish Windows recovery state. Restart Windows and try again.", err)
-	}
-	if err := s.reconcileSDK(boot); err != nil {
-		return fail(previewSDKCleanupMessage, err)
+	if err := s.recoverSDKWork(); err != nil {
+		if previewLockBusy(err) {
+			return fail(previewBusyMessage, err)
+		}
+		return fail("Cannot prepare temporary preview files. Check app storage permissions and try again.", err)
 	}
 	work := filepath.Join(s.stateDir, "operations", operationID)
 	if err := os.MkdirAll(filepath.Dir(work), 0700); err != nil {
@@ -321,38 +288,42 @@ func (s *PreviewGenerationService) GeneratePreview(repoPath, sourcePath, operati
 		return fail("Cannot write the preview request. Check free disk space and try again.", err)
 	}
 	appRecord := filepath.Join(s.stateDir, "app-inflight.json")
-	if err := previewWriteJSON(appRecord, previewSDKState{OperationID: operationID, BootID: boot}); err != nil {
-		return fail("Cannot prepare safe SDK recovery. Check app folder permissions and try again.", err)
+	// Older app versions require a nonempty bootId to migrate this record.
+	if err := previewWriteJSON(appRecord, map[string]string{"operationId": operationID, "bootId": "helper-lock-v1"}); err != nil {
+		return fail("Cannot record the preview request. Check app storage permissions and try again.", err)
 	}
 	stdout := &previewProgressWriter{id: operationID, emit: s.emit}
 	stderr := &previewLimitedWriter{limit: 8192}
 	// The verified samples took 26–57 seconds. Give this SDK operation five
 	// minutes, without changing the ordinary CommandRunner timeout.
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), s.helperTimeout)
 	defer cancel()
 	process := s.runHelper(ctx, work, stdout, stderr, helper, "--request", requestPath)
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return fail("The preview timed out waiting for Logix Designer SDK. Select Generate preview to try again.", ctx.Err())
+	}
 	data, readErr := previewReadLimited(filepath.Join(work, "result.json"), acdpair.MaxManifestBytes)
 	if readErr != nil {
-		return fail("The SDK did not finish the preview. Check that .NET 10 and Logix Designer SDK are installed, restart Windows, then try again.", fmt.Errorf("helper: %s; %s; result: %v", process.Error, stderr.String(), readErr))
+		return fail("The preview helper stopped without returning a result. Select Generate preview to try again.", fmt.Errorf("helper: %s; %s; result: %v", process.Error, stderr.String(), readErr))
 	}
 	result, resultErr := ldsdkprotocol.ValidateResult(data, request, process.Success)
 	if resultErr != nil || stdout.invalid || stdout.buffer.Len() != 0 {
-		return fail("The preview tools returned an incomplete result. Restart Windows and reinstall the complete app build before trying again.", resultErr)
-	}
-	if result.SDKCleanupConfirmed {
-		if err := os.Remove(appRecord); err != nil {
-			return fail("The preview finished but recovery state could not be updated. Check app permissions and restart Windows before trying again.", err)
-		}
-		defer os.RemoveAll(work)
+		return fail("The preview helper returned an incomplete result. Try again. If this continues, reinstall the complete app build.", resultErr)
 	}
 	if !result.Success {
+		// Keep this attempt's diagnostics until the next request. Never show
+		// arbitrary log text, which can contain paths and authentication data.
 		diagnostics, _ := previewReadLimited(filepath.Join(work, "diagnostics.log"), 16384)
 		message := previewFailureMessage(result.FailureCode)
-		if !result.SDKCleanupConfirmed {
-			message = previewSDKCleanupMessage
+		if result.FailureCode == "exportFailed" {
+			if match := missingLogixVersion.FindSubmatch(diagnostics); match != nil {
+				message = fmt.Sprintf("Logix Designer version %s is not installed. Use that version or select a compatible ACD.", match[1])
+			}
 		}
 		return fail(message, fmt.Errorf("helper failure %s; diagnostics: %s; %s", result.FailureCode, diagnostics, stderr.String()))
 	}
+	defer os.Remove(appRecord)
+	defer os.RemoveAll(work)
 	manifest := *result.Manifest
 	if manifest.Source.SHA256 != before.SourceHash {
 		return fail("The ACD changed during generation. Generate the preview again for the current file.", nil)
@@ -376,12 +347,14 @@ func (s *PreviewGenerationService) GeneratePreview(repoPath, sourcePath, operati
 	return successOp("Preview generated")
 }
 
+var missingLogixVersion = regexp.MustCompile(`OperationFailedException: Required Logix Designer version: ([0-9]{1,3}(?:\.[0-9]{1,3}){0,3}) is not installed\.`)
+
 func previewFailureMessage(code string) string {
 	switch code {
 	case "busy":
 		return "Another SDK preview is running. Wait for it to finish, then try again."
 	case "sdkCleanupRequired":
-		return previewSDKCleanupMessage
+		return "The SDK helper could not start this attempt. Select Generate preview to try again."
 	case "sourceChanged":
 		return "The copied ACD changed during export. Wait for Studio to finish saving, then generate the preview again."
 	case "copyFailed":

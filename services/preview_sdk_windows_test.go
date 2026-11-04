@@ -5,6 +5,7 @@ package services
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"golang.org/x/sys/windows"
@@ -23,6 +24,11 @@ func TestPreviewWindowsSDKIntegration(t *testing.T) {
 	}
 	SetLDSDKLicenseProvider(func() bool { return true })
 	t.Cleanup(func() { SetLDSDKLicenseProvider(nil) })
+	// TestMain isolates ordinary service tests. The real helper validates its
+	// request against the Windows user's native operation directory.
+	previousState := previewStateDirectory
+	previewStateDirectory = platformPreviewStateDirectory
+	t.Cleanup(func() { previewStateDirectory = previousState })
 	s := NewPreviewGenerationService()
 	for _, name := range []string{"app-inflight.json", "sdk-interrupted.json"} {
 		if _, err := os.Lstat(filepath.Join(s.stateDir, name)); !os.IsNotExist(err) {
@@ -56,6 +62,23 @@ func TestPreviewWindowsSDKIntegration(t *testing.T) {
 	}
 	sourceHash, indexHash := hash(source), hash(filepath.Join(root, ".git", "index"))
 	destination := filepath.Join(root, "Controller.preview")
+	// Optionally reproduce a missing version and retry the same selected path
+	// with supported bytes, using the bundled helper and real SDK service.
+	if unsupported := os.Getenv("LDSDK_TEST_MISSING_VERSION_SOURCE"); unsupported != "" {
+		if err := copyFile(unsupported, selected); err != nil {
+			t.Fatal(err)
+		}
+		result := generateTestPreview(t, s, root, selected)
+		if result.Success || !strings.Contains(result.Error, "is not installed") {
+			t.Fatalf("missing version not reported: %+v", result)
+		}
+		if _, err := os.Stat(destination); !os.IsNotExist(err) {
+			t.Fatal("failed conversion published output", err)
+		}
+		if err := copyFile(source, selected); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for attempt := 0; attempt < 2; attempt++ {
 		requirePreviewSuccess(t, generateTestPreview(t, s, root, selected))
 		if hash(source) != sourceHash || hash(selected) != sourceHash || hash(filepath.Join(root, ".git", "index")) != indexHash {

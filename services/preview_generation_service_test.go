@@ -39,7 +39,6 @@ func previewTestService(t *testing.T) (*PreviewGenerationService, string, string
 	s := NewPreviewGenerationService()
 	s.platformReady = func() error { return nil }
 	s.resolveHelper = func() (string, error) { return "test-helper", nil }
-	s.bootID = func() (string, error) { return "boot-one", nil }
 	s.runHelper = previewFakeHelper(t, nil)
 	return s, root, source
 }
@@ -505,19 +504,36 @@ func TestPreviewGenerationPrioritizesMutationsAndNormalExitWaits(t *testing.T) {
 	}
 }
 
-func TestPreviewSDKUncertaintyRequiresVerifiedReboot(t *testing.T) {
+func TestPreviewRetryAfterHelperExit(t *testing.T) {
 	s, root, source := previewTestService(t)
 	s.runHelper = func(context.Context, string, io.Writer, io.Writer, string, ...string) CommandResult {
-		return CommandResult{Error: "forced exit"}
+		return CommandResult{ExitCode: -1, Error: "forced exit"}
 	}
-	if generateTestPreview(t, s, root, source).Success {
-		t.Fatal("missing result accepted")
+	first := generateTestPreview(t, s, root, source)
+	if first.Success || !strings.Contains(first.Error, "stopped") {
+		t.Fatalf("unexpected exit guidance: %+v", first)
 	}
 	s.runHelper = previewFakeHelper(t, nil)
-	if result := generateTestPreview(t, s, root, source); result.Error != previewSDKCleanupMessage {
-		t.Fatalf("uncertain operation reran %+v", result)
+	requirePreviewSuccess(t, generateTestPreview(t, s, root, source))
+}
+
+func TestPreviewTimeoutDiscardsLateSuccessAndAllowsRetry(t *testing.T) {
+	s, root, source := previewTestService(t)
+	writeActionFile(t, root, "Controller.preview/notes.txt", []byte("previous preview"))
+	build := s.runHelper
+	s.helperTimeout = time.Millisecond
+	s.runHelper = func(ctx context.Context, work string, stdout, stderr io.Writer, helper string, args ...string) CommandResult {
+		<-ctx.Done()
+		return build(ctx, work, stdout, stderr, helper, args...)
 	}
-	s.bootID = func() (string, error) { return "boot-two", nil }
+	if result := generateTestPreview(t, s, root, source); result.Success || !strings.Contains(result.Error, "timed out") {
+		t.Fatalf("late success was not reported as a timeout: %+v", result)
+	}
+	if b, err := os.ReadFile(filepath.Join(root, "Controller.preview", "notes.txt")); err != nil || string(b) != "previous preview" {
+		t.Fatal("timed out attempt replaced last good preview", err)
+	}
+	s.helperTimeout = time.Minute
+	s.runHelper = build
 	requirePreviewSuccess(t, generateTestPreview(t, s, root, source))
 }
 
@@ -535,45 +551,42 @@ func TestPreviewExternalIndexChangeRefusesPublication(t *testing.T) {
 	}
 }
 
-func TestPreviewStructuredSDKFailureRequiresRestart(t *testing.T) {
+func TestPreviewRetryAfterMissingLogixVersion(t *testing.T) {
 	s, root, source := previewTestService(t)
+	writeActionFile(t, root, "Controller.preview/notes.txt", []byte("last good preview"))
 	s.runHelper = func(_ context.Context, work string, _, _ io.Writer, _ string, _ ...string) CommandResult {
-		requestData, _ := os.ReadFile(filepath.Join(work, "request.json"))
-		var request ldsdkprotocol.Request
-		_ = json.Unmarshal(requestData, &request)
-		result := ldsdkprotocol.Result{ProtocolVersion: ldsdkprotocol.Version, OperationID: request.OperationID,
-			FailureCode: "exportFailed", SDKCleanupConfirmed: false}
-		if err := previewWriteJSON(filepath.Join(work, "result.json"), result); err != nil {
+		id := filepath.Base(work)
+		// The shipped helper retains this marker after OpenLogixProjectAsync fails.
+		if err := previewWriteJSON(filepath.Join(s.stateDir, "sdk-interrupted.json"), map[string]string{"operationId": id}); err != nil {
+			t.Fatal(err)
+		}
+		err := os.WriteFile(filepath.Join(work, "diagnostics.log"), []byte("RockwellAutomation.LogixDesigner.OperationFailedException: Required Logix Designer version: 30.2 is not installed. (private path)\n   at private stack frame"), 0600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := previewWriteJSON(filepath.Join(work, "result.json"), ldsdkprotocol.Result{
+			ProtocolVersion: ldsdkprotocol.Version, OperationID: id, FailureCode: "exportFailed",
+			DiagnosticReference: "diagnostics.log", SDKCleanupConfirmed: false,
+		}); err != nil {
 			t.Fatal(err)
 		}
 		return CommandResult{ExitCode: 1}
 	}
-	if result := generateTestPreview(t, s, root, source); result.Error != previewSDKCleanupMessage {
-		t.Fatalf("SDK uncertainty did not explain required restart: %+v", result)
+	first := generateTestPreview(t, s, root, source)
+	if first.Success || !strings.Contains(first.Error, "30.2 is not installed") || strings.Contains(first.Error, "private") {
+		t.Fatalf("missing version guidance: %+v", first)
 	}
-	if _, err := os.Stat(filepath.Join(s.stateDir, "app-inflight.json")); err != nil {
-		t.Fatal("SDK recovery state was discarded")
+	if b, err := os.ReadFile(filepath.Join(root, "Controller.preview", "notes.txt")); err != nil || string(b) != "last good preview" {
+		t.Fatal("failure changed previous preview", err)
 	}
-}
-
-func TestPreviewLegacyBootEvidenceRequiresAnotherRestart(t *testing.T) {
-	s, root, source := previewTestService(t)
-	s.runHelper = func(context.Context, string, io.Writer, io.Writer, string, ...string) CommandResult {
-		return CommandResult{Error: "interrupted"}
-	}
-	_ = generateTestPreview(t, s, root, source)
-	s.bootID = func() (string, error) { return "kernel-event-v1:machine:100", nil }
-	s.runHelper = previewFakeHelper(t, nil)
-	if result := generateTestPreview(t, s, root, source); result.Error != previewSDKCleanupMessage {
-		t.Fatalf("format migration bypassed recovery: %+v", result)
-	}
-	if result := generateTestPreview(t, s, root, source); result.Error != previewSDKCleanupMessage {
-		t.Fatalf("same startup bypassed recovery: %+v", result)
-	}
-	s.bootID = func() (string, error) { return "kernel-event-v1:machine:200", nil }
+	writeActionFile(t, root, "Controller.ACD", []byte("compatible saved ACD"))
+	s.runHelper = previewFakeHelper(t, func(_ ldsdkprotocol.Request) {
+		if _, err := os.Stat(filepath.Join(s.stateDir, "sdk-interrupted.json")); !os.IsNotExist(err) {
+			t.Fatal("previous helper marker still present")
+		}
+	})
 	requirePreviewSuccess(t, generateTestPreview(t, s, root, source))
 }
-
 func previewFixtureInventory(t *testing.T, output string) []acdpair.File {
 	t.Helper()
 	var files []acdpair.File

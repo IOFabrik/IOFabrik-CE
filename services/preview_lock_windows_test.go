@@ -4,6 +4,8 @@ package services
 
 import (
 	"context"
+	"golang.org/x/sys/windows"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -27,14 +29,35 @@ func TestPreviewRunnerPreservesNativeSDKProfile(t *testing.T) {
 	t.Fatal("SDK profile missing")
 }
 
-func TestPreviewNativeBootEvidence(t *testing.T) {
-	first, err := previewBootID()
+func TestPreviewRetryHonorsWindowsHelperShareMode(t *testing.T) {
+	s := &PreviewGenerationService{stateDir: t.TempDir()}
+	if err := os.MkdirAll(s.stateDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	path, err := windows.UTF16PtrFromString(filepath.Join(s.stateDir, "sdk.lock"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := previewBootID()
-	if err != nil || first != second || !strings.HasPrefix(first, "kernel-event-v1:") {
-		t.Fatalf("unstable startup evidence: %q %q %v", first, second, err)
+	handle, err := windows.CreateFile(path, windows.GENERIC_READ|windows.GENERIC_WRITE, 0, nil, windows.OPEN_ALWAYS, 0, 0)
+	if err != nil {
+		t.Fatal(err)
 	}
-	t.Log(first)
+	marker := filepath.Join(s.stateDir, "sdk-interrupted.json")
+	if err := os.WriteFile(marker, []byte("legacy marker"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	err = s.recoverSDKWork()
+	windows.CloseHandle(handle)
+	if !previewLockBusy(err) {
+		t.Fatalf("live helper not reported: %v", err)
+	}
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatal("active marker touched", err)
+	}
+	if err := s.recoverSDKWork(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatal("stale marker survived retry", err)
+	}
 }
