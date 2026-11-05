@@ -2,6 +2,8 @@ package acdpair_test
 
 import (
 	"bytes"
+	"crypto/ed25519"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"maps"
@@ -15,6 +17,23 @@ import (
 
 // Captured before any test init installs the fixture key.
 var productTrust = maps.Clone(TrustedKeys)
+
+func TestProductKeyRotationPreservesHistory(t *testing.T) {
+	legacy := productTrust["d360eda778bed420363ace2d972f02f59f513a82cca7df2400a4b26aedd25ed1"]
+	if legacy.Revoked || legacy.PublicKey != "9a8f131dcf62fd7f54d4eb831eaa6d11dbd469b99c5013512fd28b7d62072bbd" {
+		t.Fatal("routine rotation must retain the historical product key")
+	}
+	for id, key := range productTrust {
+		public, err := hex.DecodeString(key.PublicKey)
+		if err != nil || len(public) != ed25519.PublicKeySize {
+			t.Fatalf("invalid product public key %s", id)
+		}
+		digest := sha256.Sum256(public)
+		if hex.EncodeToString(digest[:]) != id {
+			t.Fatalf("product key ID does not match its public key: %s", id)
+		}
+	}
+}
 
 func signedVector(t *testing.T) Manifest {
 	t.Helper()
