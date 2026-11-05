@@ -27,6 +27,9 @@ type VerificationKey struct {
 // application builds contain only the product keys below. Retain retired keys
 // for history, and set Revoked when a key is compromised.
 var TrustedKeys = map[string]VerificationKey{
+	"e3458de63a89403a96aa22fb127b2ae5401a38b2dea6bc23b305bb3ae32d371e": {
+		PublicKey: "e50a1a83a596858e90f91f9e80762a87530a530f7e4397c22c6cef25fa30c03f",
+	},
 	"d360eda778bed420363ace2d972f02f59f513a82cca7df2400a4b26aedd25ed1": {
 		PublicKey: "9a8f131dcf62fd7f54d4eb831eaa6d11dbd469b99c5013512fd28b7d62072bbd",
 	},
