@@ -181,19 +181,31 @@ func TestWorkingCopyACDPreviewRejectsHardlinkedSource(t *testing.T) {
 }
 
 func TestWorkingCopyACDPreviewRejectsCaseCollision(t *testing.T) {
-	project, preview, _ := browsePreviewFixture(t)
-	collision := filepath.Join(preview, acdpair.ContentRoot, "routine.xml")
-	file, err := os.OpenFile(collision, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-	if os.IsExist(err) {
-		t.Skip("case-insensitive filesystem")
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	file.Close()
-	result := NewFileSystemService().ReadWorkingCopyACDPreview(t.Context(), project, browseACD)
-	if result.Status != ACDPreviewUnsafe {
-		t.Fatalf("case collision returned %q", result.Status)
+	for _, pair := range [][2]string{{"Routine.xml", "routine.xml"}, {"K.xml", "K.xml"}} {
+		t.Run(pair[1], func(t *testing.T) {
+			project, preview, _ := browsePreviewFixture(t)
+			first := acdpair.ContentRoot + "/" + pair[0]
+			second := acdpair.ContentRoot + "/" + pair[1]
+			writeActionFile(t, preview, first, []byte("first spelling"))
+			collision := filepath.Join(preview, filepath.FromSlash(second))
+			file, err := os.OpenFile(collision, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+			if os.IsExist(err) {
+				t.Skip("filesystem does not distinguish these spellings")
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			file.Close()
+			result := NewFileSystemService().ReadWorkingCopyACDPreview(t.Context(), project, browseACD)
+			if result.Status != ACDPreviewUnsafe {
+				t.Fatalf("case collision returned %q", result.Status)
+			}
+			for _, file := range result.Files {
+				if file.Path == first || file.Path == second {
+					t.Errorf("Raw exposed ambiguous path %q", file.Path)
+				}
+			}
+		})
 	}
 }
 

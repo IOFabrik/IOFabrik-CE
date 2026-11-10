@@ -30,3 +30,31 @@ func TestWorkingCopyACDPreviewWindowsHiddenAndJunction(t *testing.T) {
 		t.Fatalf("junction returned %q with %d files", result.Status, len(result.Files))
 	}
 }
+
+func TestWorkingCopyACDPreviewWindowsRetriesWhileSourceIsOpenForWrite(t *testing.T) {
+	project, preview, _ := browsePreviewFixture(t)
+	source := filepath.Join(project, filepath.FromSlash(browseACD))
+	writer, err := os.OpenFile(source, os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+	svc := NewFileSystemService()
+	// The bytes and last-write time still match the manifest. The open writer
+	// must be refused because it can change the ACD during verification.
+	result := svc.ReadWorkingCopyACDPreview(t.Context(), project, browseACD)
+	if result.Status != ACDPreviewChanged || len(result.Files) != 0 {
+		t.Fatalf("open ACD writer returned %q with %d files", result.Status, len(result.Files))
+	}
+	if _, err := writer.WriteAt([]byte("edited ACD bytes"), 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	result = svc.ReadWorkingCopyACDPreview(t.Context(), project, browseACD)
+	if result.Status != ACDPreviewStale {
+		t.Fatalf("same-size edit returned %q", result.Status)
+	}
+	assertBrowseRawBytes(t, preview, result.Files)
+}

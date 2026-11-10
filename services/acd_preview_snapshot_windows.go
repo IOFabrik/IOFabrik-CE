@@ -5,9 +5,35 @@ import (
 	"io/fs"
 	"os"
 	"syscall"
+
+	"golang.org/x/sys/windows"
 )
 
 const previewSnapshotReadFlags = os.O_RDONLY
+
+var reopenPreviewFile = windows.NewLazySystemDLL("kernel32.dll").NewProc("ReOpenFile")
+
+func openStablePreviewSource(root *os.Root, name string, expected fs.FileInfo) (*os.File, error) {
+	file, err := openObservedPreviewFile(root, name, expected)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	// Hold a handle that denies writes through the final snapshot check.
+	// Windows can defer updating LastWriteTime while another handle writes.
+	handle, _, err := reopenPreviewFile.Call(file.Fd(), windows.GENERIC_READ,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_DELETE, windows.FILE_FLAG_OPEN_REPARSE_POINT)
+	if windows.Handle(handle) == windows.InvalidHandle {
+		return nil, err
+	}
+	stable := os.NewFile(handle, file.Name())
+	opened, err := stable.Stat()
+	if err != nil || previewSnapshotReparse(opened) || !samePreviewEntry(expected, opened) {
+		stable.Close()
+		return nil, previewScanFailure(ACDPreviewChanged)
+	}
+	return stable, nil
+}
 
 func previewSnapshotReparse(info fs.FileInfo) bool {
 	return info.Sys().(*syscall.Win32FileAttributeData).FileAttributes&syscall.FILE_ATTRIBUTE_REPARSE_POINT != 0

@@ -12,6 +12,10 @@ import (
 // A FIFO substituted after Lstat must not block the reader.
 const previewSnapshotReadFlags = syscall.O_RDONLY | syscall.O_NONBLOCK
 
+func openStablePreviewSource(root *os.Root, name string, expected fs.FileInfo) (*os.File, error) {
+	return openObservedPreviewFile(root, name, expected)
+}
+
 func previewSnapshotReparse(_ fs.FileInfo) bool { return false }
 
 func previewSnapshotHardlink(_ *os.File, info fs.FileInfo) (bool, error) {

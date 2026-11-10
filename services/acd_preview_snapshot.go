@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"unicode"
 
 	"iofabrik/internal/acdpair"
 )
@@ -111,7 +112,7 @@ func openWorkingPreviewProject(projectPath, acdPath string) (*os.Root, ACDPrevie
 	volume := filepath.VolumeName(projectPath) + string(os.PathSeparator)
 	root, err := os.OpenRoot(volume)
 	if err != nil {
-		return nil, ACDPreviewUnreadable
+		return nil, previewReadStatus(err)
 	}
 	relative, err := filepath.Rel(volume, projectPath)
 	if err != nil {
@@ -185,25 +186,28 @@ func scanWorkingPreview(ctx context.Context, root *os.Root, source string) previ
 	dirs := []string{preview}
 	for visited := 0; visited < len(dirs); visited++ {
 		dir := dirs[visited]
-		seen := make(map[string]bool)
+		seen := make(map[string]string)
 		err := visitPreviewDirectory(ctx, root, dir, inventory.paths[dir], func(entry fs.DirEntry) error {
 			name := entry.Name()
-			folded := strings.ToUpper(name)
+			folded := previewCaseKey(name)
 			if dir == preview {
 				switch folded {
 				case "MANIFEST.JSON", ".GITATTRIBUTES", "RSLOGIX5000CONTENT":
-					if name != acdpair.ManifestName && name != ".gitattributes" && name != acdpair.ContentRoot {
-						return previewScanFailure(ACDPreviewUnsafe)
-					}
 				default:
 					return nil
 				}
 			}
 			full := path.Join(dir, name)
-			if seen[folded] || !acdpair.SafePath(full) {
+			if previous, collision := seen[folded]; collision {
+				// Neither spelling is unambiguous in Raw.
+				delete(inventory.paths, previous)
+				inventory.files = slices.DeleteFunc(inventory.files, func(file string) bool { return file == previous })
 				return previewScanFailure(ACDPreviewUnsafe)
 			}
-			seen[folded] = true
+			if !acdpair.SafePath(full) || dir == preview && name != acdpair.ManifestName && name != ".gitattributes" && name != acdpair.ContentRoot {
+				return previewScanFailure(ACDPreviewUnsafe)
+			}
+			seen[folded] = full
 			isDir := entry.IsDir()
 			if dir == preview && isDir != (name == acdpair.ContentRoot) {
 				return previewScanFailure(ACDPreviewUnsafe)
@@ -238,13 +242,24 @@ func scanWorkingPreview(ctx context.Context, root *os.Root, source string) previ
 	return inventory
 }
 
+// Use the same Unicode equivalence classes as strings.EqualFold.
+func previewCaseKey(name string) string {
+	return strings.Map(func(r rune) rune {
+		key := r
+		for other := unicode.SimpleFold(r); other != r; other = unicode.SimpleFold(other) {
+			key = min(key, other)
+		}
+		return key
+	}, name)
+}
+
 func observePreviewEntry(root *os.Root, name string, directory bool, paths map[string]fs.FileInfo) (fs.FileInfo, ACDPreviewStatus) {
 	info, err := root.Lstat(filepath.FromSlash(name))
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, ACDPreviewMissing
 		}
-		return nil, ACDPreviewUnreadable
+		return nil, previewReadStatus(err)
 	}
 	if previewSnapshotReparse(info) || directory && !info.IsDir() || !directory && !info.Mode().IsRegular() {
 		return nil, ACDPreviewUnsafe
@@ -277,7 +292,7 @@ func previewReadStatus(err error) ACDPreviewStatus {
 	if errors.As(err, &failure) {
 		return ACDPreviewStatus(failure)
 	}
-	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, context.Canceled) {
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, context.Canceled) || previewLockBusy(err) {
 		return ACDPreviewChanged
 	}
 	return ACDPreviewUnreadable
@@ -346,7 +361,14 @@ func captureWorkingPreview(ctx context.Context, root *os.Root, source string, in
 	}
 	if result.Status == ACDPreviewVerified {
 		if _, found := captured.files[acdpair.Preview(source)+"/"+acdpair.ManifestName]; found {
-			result.Status = captured.verify(ctx, root, inventory.paths[source])
+			expected := inventory.paths[source]
+			file, err := openStablePreviewSource(root, source, expected)
+			if err != nil {
+				result.Status = previewReadStatus(err)
+			} else {
+				defer file.Close()
+				result.Status = captured.verify(ctx, file, expected.Size())
+			}
 		} else {
 			result.Status = ACDPreviewMissing
 		}
@@ -435,20 +457,16 @@ func (c capturedPreview) SourceDigest(string) (acdpair.Digest, error) {
 	return c.sourceDigest, nil
 }
 
-func (c *capturedPreview) verify(ctx context.Context, root *os.Root, expected fs.FileInfo) ACDPreviewStatus {
-	file, err := openObservedPreviewFile(root, c.source, expected)
+func (c *capturedPreview) verify(ctx context.Context, file *os.File, size int64) ACDPreviewStatus {
+	digest, err := acdpair.Hash(io.LimitReader(previewContextReader{ctx, file}, size+1))
 	if err != nil {
 		return previewReadStatus(err)
 	}
-	defer file.Close()
-	c.sourceDigest, err = acdpair.Hash(io.LimitReader(previewContextReader{ctx, file}, expected.Size()+1))
-	if err != nil {
-		return previewReadStatus(err)
-	}
-	if c.sourceDigest.SizeBytes != expected.Size() {
+	if digest.SizeBytes != size {
 		return ACDPreviewChanged
 	}
-	c.entries[c.source] = acdpair.Entry{Mode: "100644", Size: expected.Size()}
+	c.sourceDigest = digest
+	c.entries[c.source] = acdpair.Entry{Mode: "100644", Size: size}
 	_, err = acdpair.ValidateGroup(c, c.source)
 	switch {
 	case err == nil:
