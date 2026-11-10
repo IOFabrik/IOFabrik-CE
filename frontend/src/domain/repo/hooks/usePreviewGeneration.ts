@@ -9,6 +9,7 @@ export interface PreviewNotificationState {
   repoPath: string;
   status: 'running' | 'success' | 'error';
   message: string;
+  published?: boolean;
 }
 
 export function usePreviewGeneration(repoPath: string | null, refreshAll: () => Promise<void>) {
@@ -42,7 +43,8 @@ export function usePreviewGeneration(repoPath: string | null, refreshAll: () => 
       // The backend did not return a result. Keep the retry guidance.
     } finally {
       unsubscribe();
-      setPreviewNotification(current => current ? { ...current, message: 'Refreshing project files…' } : current);
+      const published = success;
+      setPreviewNotification(current => current ? { ...current, published, message: 'Refreshing project files…' } : current);
       try {
         await refreshAll();
       } catch {
@@ -50,7 +52,7 @@ export function usePreviewGeneration(repoPath: string | null, refreshAll: () => 
         success = false;
       }
       previewRunningRef.current = false;
-      setPreviewNotification({ ...initial, status: success ? 'success' : 'error', message });
+      setPreviewNotification({ ...initial, published, status: success ? 'success' : 'error', message });
     }
     return success;
   }, [repoPath, refreshAll]);

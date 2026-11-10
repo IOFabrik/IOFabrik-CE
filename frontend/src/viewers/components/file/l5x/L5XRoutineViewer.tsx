@@ -1,4 +1,4 @@
-import { memo, useCallback, useState } from "react";
+import { memo, useCallback, useState, type ReactNode } from "react";
 import { AlertCircle, TriangleAlert } from "lucide-react";
 import {
   SourceAttributeInspector,
@@ -20,6 +20,7 @@ interface L5XRoutineViewerProps {
   routine: NormalizedRoutine;
   document?: PlcDocument;
   instructionContext?: InstructionContext;
+  sourceAction?: ReactNode;
   fbdSheetIndex?: number;
   onFbdSheetIndexChange?: (sheetIndex: number) => void;
 }
@@ -177,6 +178,7 @@ export const L5XRoutineViewer = memo(function L5XRoutineViewer(props: L5XRoutine
       <summary className="cursor-pointer">Properties</summary>
       {showProperties && <div className="h-80 py-3"><SourceAttributeInspector tableOnly pinName className="l5x-attribute-table" document={props.document} value={props.routine} /></div>}
     </details>}
+    {props.sourceAction && <div className="shrink-0 border-b border-theme-default px-2 py-1">{props.sourceAction}</div>}
     <div className="min-h-0 flex-1"><RoutineContent {...props} /></div>
   </div>;
 });

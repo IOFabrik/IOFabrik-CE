@@ -36,6 +36,7 @@ describe('preview generation lifecycle', () => {
     expect(mocks.generate).toHaveBeenCalledTimes(1);
     await act(async () => { backend.resolve({ success: true }); });
     expect(result.current.previewNotification?.message).toBe('Refreshing project files…');
+    expect(result.current.previewNotification?.published).toBe(true);
     await act(async () => { refresh.resolve(); expect(await task).toBe(true); });
     expect(result.current.previewNotification?.status).toBe('success');
     expect(mocks.unsubscribe).toHaveBeenCalledTimes(1);
@@ -50,6 +51,7 @@ describe('preview generation lifecycle', () => {
     const { result } = renderHook(() => usePreviewGeneration('/Project', refresh));
     await act(async () => { expect(await result.current.generatePreview('/Project/Controller.ACD')).toBe(false); });
     expect(result.current.previewNotification?.status).toBe('error');
+    expect(result.current.previewNotification?.published).toBe(kind === 'refresh');
     expect(result.current.previewNotification?.message).not.toContain('internal details');
     expect(mocks.unsubscribe).toHaveBeenCalledTimes(1);
     expect(refresh).toHaveBeenCalledTimes(1);

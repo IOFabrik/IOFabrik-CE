@@ -38,6 +38,7 @@ import {
   type NormalizedDataType,
   type NormalizedTag,
   type NormalizedController,
+  type NormalizedRoutine,
 } from 'ladder-visualizer';
 
 // Import local tab components
@@ -74,21 +75,19 @@ interface L5XViewerUIState {
 // L5XViewer Component
 // ============================================================================
 
+interface L5XViewActions {
+  onShowRaw?: () => void;
+  onParserNoticesChange?: (notices: ReactNode) => void;
+  onShowPretty?: () => void;
+}
+
 /**
  * L5XViewer - Displays Rockwell Automation L5X ladder logic files.
  * Part of the multi-viewer architecture.
  * Uses cached parsed data to persist across tab switches.
  */
-function L5XViewer({ filePath, onShowRaw, onParserNoticesChange, onShowPretty }: ViewerProps & { onShowRaw?: () => void; onParserNoticesChange?: (notices: ReactNode) => void; onShowPretty?: () => void }): JSX.Element {
-  const { developerModeEnabled } = useLayout();
-  // UI state (not cached - should reset on new file)
-  const [uiState, setUIState] = useState<L5XViewerUIState>({
-    showNavigator: true,
-  });
+function L5XViewer({ filePath, ...actions }: ViewerProps & L5XViewActions): JSX.Element {
   const [refreshCounter, setRefreshCounter] = useState(0);
-  const [fbdSheetIndices, setFbdSheetIndices] = useState<Record<string, number>>({});
-
-  // Tab management - internal to L5X viewer, cached by filePath
 
   const normalizedFilePath = useMemo(() => filePath.replace(/\\/g, '/'), [filePath]);
 
@@ -146,6 +145,31 @@ function L5XViewer({ filePath, onShowRaw, onParserNoticesChange, onShowPretty }:
     loadAndParseFile,
     [refreshCounter]
   );
+  return <L5XDocumentViewer filePath={filePath} documentResult={documentResult}
+    isLoading={isLoading} error={error} {...actions} />;
+}
+
+interface L5XDocumentViewerProps extends L5XViewActions {
+  filePath: string;
+  documentResult: L5XDocumentResult | null;
+  isLoading?: boolean;
+  error?: string | null;
+  renderRoutineSource?: (routine: NormalizedRoutine) => ReactNode;
+}
+
+/** Displays a parsed controller or export regardless of its storage format. */
+export const L5XDocumentViewer = memo(function L5XDocumentViewer({
+  filePath, documentResult, isLoading, error, onShowRaw, onParserNoticesChange, onShowPretty, renderRoutineSource,
+}: L5XDocumentViewerProps): JSX.Element {
+  const { developerModeEnabled } = useLayout();
+  // UI state (not cached - should reset on new file)
+  const [uiState, setUIState] = useState<L5XViewerUIState>({
+    showNavigator: true,
+  });
+  const [fbdSheetIndices, setFbdSheetIndices] = useState<Record<string, number>>({});
+  const normalizedFilePath = filePath.replace(/\\/g, '/');
+
+  // Tab management - internal to L5X viewer, cached by filePath
   const document = documentResult?.data;
   const initializedFile = useRef<string | null>(null);
   const controller = documentResult?.controller ?? null;
@@ -343,6 +367,7 @@ function L5XViewer({ filePath, onShowRaw, onParserNoticesChange, onShowPretty }:
                 <L5XRoutineViewer
                   document={document}
                   routine={routine}
+                  sourceAction={renderRoutineSource?.(routine)}
                   fbdSheetIndex={fbdSheetIndices[routineKey] ?? 0}
                   onFbdSheetIndexChange={(sheetIndex) => {
                     setFbdSheetIndices((current) => ({ ...current, [routineKey]: sheetIndex }));
@@ -370,6 +395,7 @@ function L5XViewer({ filePath, onShowRaw, onParserNoticesChange, onShowPretty }:
                 <L5XRoutineViewer
                   document={document}
                   routine={routine}
+                  sourceAction={renderRoutineSource?.(routine)}
                   fbdSheetIndex={fbdSheetIndices[routineKey] ?? 0}
                   onFbdSheetIndexChange={(sheetIndex) => {
                     setFbdSheetIndices((current) => ({ ...current, [routineKey]: sheetIndex }));
@@ -407,7 +433,7 @@ function L5XViewer({ filePath, onShowRaw, onParserNoticesChange, onShowPretty }:
       default:
         return null;
     }
-  }, [document, documentRecords, controller, ambiguousProgramUids, fbdSheetIndices, handleTagSelect, handleDataTypeSelect, normalizedFilePath, handleOpen, onShowRaw, openTab]);
+  }, [document, documentRecords, controller, ambiguousProgramUids, fbdSheetIndices, handleTagSelect, handleDataTypeSelect, normalizedFilePath, handleOpen, onShowRaw, openTab, renderRoutineSource]);
 
   // ============================================================================
   // Main Content Rendering
@@ -535,6 +561,6 @@ function L5XViewer({ filePath, onShowRaw, onParserNoticesChange, onShowPretty }:
       </div>
     </div>
   );
-}
+});
 
 export default memo(L5XViewer);

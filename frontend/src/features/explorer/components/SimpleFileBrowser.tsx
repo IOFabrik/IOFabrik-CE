@@ -57,6 +57,7 @@ import { GetRemoteURL } from '../../../../bindings/iofabrik/services/gitservice'
 import { GetGitUser, LFSLsFiles, LFSLock, LFSLocks, LFSUnlock } from '../../../../bindings/iofabrik/services/lfsservice';
 import { FileEntry } from '../../../../bindings/iofabrik/services/models';
 import { useRepo, useLayout } from '../../../context';
+import { getACDPreviewSourcePath } from '../../../domain/repo/preview-path';
 import type { InitialProjectData } from '../../../domain/repo/context/RepoContext.types';
 import { useWindowSize } from '../../../shared/hooks';
 import { openExternalUrl } from '../../../shared/runtime/browser';
@@ -672,11 +673,7 @@ function Toolbar({
 const GeneratePreviewMenuItem = memo(function GeneratePreviewMenuItem({ file, onGenerate }: { file: FileEntry; onGenerate: () => void }) {
   const { operationInProgress, ldsdkEnabled, repoPath, previewNotification } = useRepo();
   if (!ldsdkEnabled) return null;
-  // Preview contents are disposable and cannot be authoritative generation sources.
-  const parts = file.name.split('.');
-  const inPreview = getRelativePathFromRoot(file.path, repoPath).replace(/\\/g, '/').split('/').slice(0, -1)
-    .some(part => part.toLowerCase().endsWith('.preview'));
-  const eligible = !inPreview && parts.length === 2 && parts[0].length > 0 && parts[1].toLowerCase() === 'acd';
+  const eligible = !!getACDPreviewSourcePath(file.path, repoPath);
 
   return (
     <ContextMenuItem disabled={!eligible || operationInProgress || previewNotification?.status === 'running'} onSelect={onGenerate}>
@@ -685,6 +682,14 @@ const GeneratePreviewMenuItem = memo(function GeneratePreviewMenuItem({ file, on
     </ContextMenuItem>
   );
 });
+
+function getExplorerFileViewer(file: FileEntry, repoPath: string | null) {
+  if (file.isDirectory) return;
+  const viewer = getViewerForFile(file.name);
+  if (viewer?.id === 'unsupported') return;
+  if (viewer?.id === 'acd-preview' && !getACDPreviewSourcePath(file.path, repoPath)) return;
+  return viewer;
+}
 
 interface FileItemGridProps {
   file: FileEntry;
@@ -703,16 +708,12 @@ interface FileItemGridProps {
  * File item component for grid view
  */
 function FileItemGrid({ file, gitStatus, isLfs, lockOwner, isOwnLock, isSelected, onSelect, onDoubleClick, onPreview, onContextAction }: FileItemGridProps) {
-  const { operationInProgress } = useRepo();
+  const { operationInProgress, repoPath } = useRepo();
   const Icon = getFileIcon(file.name, file.isDirectory);
   // Only apply git status color to files, not folders
   const statusColor = (gitStatus && !file.isDirectory) ? GIT_STATUS_COLORS[gitStatus] : '';
 
-  const hasViewer = useMemo(() => {
-    if (file.isDirectory) return false;
-    const viewer = getViewerForFile(file.name);
-    return viewer && viewer.id !== 'unsupported';
-  }, [file.name, file.isDirectory]);
+  const hasViewer = !!getExplorerFileViewer(file, repoPath);
 
   const isLocked = !!lockOwner;
 
@@ -876,7 +877,7 @@ const GitStatusIcon = memo(function GitStatusIcon({ status }: { status?: string 
  * File item component for table view (used in virtualized list)
  */
 const FileTableRow = memo(function FileTableRow({ file, gitStatus, isLfs, lockOwner, isOwnLock, columnVisibility = { showSize: true, showModified: true }, onDoubleClick, isSelected, onSelect, onPreview, onContextAction }: FileItemListProps) {
-  const { operationInProgress } = useRepo();
+  const { operationInProgress, repoPath } = useRepo();
   const Icon = getFileIcon(file.name, file.isDirectory);
   const statusColor = (gitStatus && !file.isDirectory) ? GIT_STATUS_COLORS[gitStatus] : '';
   
@@ -891,11 +892,7 @@ const FileTableRow = memo(function FileTableRow({ file, gitStatus, isLfs, lockOw
   }, [onPreview]);
   
   // Check if this file has a viewer available (for preview button)
-  const hasViewer = useMemo(() => {
-    if (file.isDirectory) return false;
-    const viewer = getViewerForFile(file.name);
-    return viewer && viewer.id !== 'unsupported';
-  }, [file.name, file.isDirectory]);
+  const hasViewer = !!getExplorerFileViewer(file, repoPath);
 
   const isLocked = !!lockOwner;
 
@@ -991,10 +988,7 @@ const FileTableRow = memo(function FileTableRow({ file, gitStatus, isLfs, lockOw
           <span>Open</span>
            <ContextMenuShortcut>⏎</ContextMenuShortcut>
         </ContextMenuItem>
-        {!file.isDirectory && (() => {
-          const viewer = getViewerForFile(file.name);
-          return viewer && viewer.id !== 'unsupported';
-        })() && (
+        {hasViewer && (
           <ContextMenuItem onClick={() => onContextAction?.('preview', file)}>
             <Eye className="mr-2 h-4 w-4" />
             <span>Preview</span>
@@ -1141,17 +1135,13 @@ interface FileDetailsSidebarProps {
  * Right sidebar showing file details and actions
  */
 const FileDetailsSidebar = memo(function FileDetailsSidebar({ file, gitStatus, isLfs, lockOwner, isOwnLock, onClose, onPreview, onOpenInApp, onMoveToTrash, onLockLfs, onUnlockLfs }: FileDetailsSidebarProps) {
-  const { operationInProgress } = useRepo();
+  const { operationInProgress, repoPath } = useRepo();
   const Icon = file ? getFileIcon(file.name, file.isDirectory) : File;
   const statusColor = gitStatus ? GIT_STATUS_COLORS[gitStatus] : '';
   const statusLabel = gitStatus ? GIT_STATUS_LABELS[gitStatus] : '';
 
   // Check if this file has a viewer available
-  const hasViewer = useMemo(() => {
-    if (!file || file.isDirectory) return false;
-    const viewer = getViewerForFile(file.name);
-    return viewer && viewer.id !== 'unsupported';
-  }, [file]);
+  const hasViewer = !!file && !!getExplorerFileViewer(file, repoPath);
 
   const handleRevealInFileManager = useCallback(async () => {
     if (!file) return;
@@ -1747,11 +1737,8 @@ function SimpleFileBrowser({ repoPath }: SimpleFileBrowserProps) {
   const handlePreview = useCallback((file: FileEntry) => {
     if (file.isDirectory) return;
     
-    // Find a viewer for this file
-    const viewer = getViewerForFile(file.name);
-    
-    // Only open in tab if we have a real viewer (not the unsupported fallback)
-    if (viewer && viewer.id !== 'unsupported') {
+    const viewer = getExplorerFileViewer(file, repoPath);
+    if (viewer) {
       // Open in a tab with explicit viewerId
       const tab: ExplorerTab = {
         id: file.path,
@@ -1765,7 +1752,7 @@ function SimpleFileBrowser({ repoPath }: SimpleFileBrowserProps) {
     } else {
       toast.info('Preview not available for this file type');
     }
-  }, [openExplorerTab]);
+  }, [openExplorerTab, repoPath]);
 
   // Handle open in default app (from sidebar)
   const handleOpenInApp = useCallback(async (file: FileEntry) => {
