@@ -26,6 +26,7 @@ import L5XProjectOrganizer from '../shared/L5XProjectOrganizer';
 import type { OrganizerNode } from '../shared/l5x-organizer-model';
 import { getPathFileName } from '../shared/path-utils';
 import CodeMirrorTextViewer from '../text/CodeMirrorTextViewer';
+import ACDSelectedRoutine from './ACDSelectedRoutine';
 
 type PreviewContent = {
   files: ACDPreviewFile[];
@@ -113,7 +114,7 @@ function PreviewRawFile({ file, source, children }: {
       </div>
       <div className="min-h-0 flex-1 overflow-hidden">
         {!result && <LoadingState message="Loading original…" />}
-        {result && !bytes && <p role="status" className="p-4 text-sm text-theme-secondary">The original file could not be read. Retry the preview to capture it again.</p>}
+        {result && !bytes && <p role="status" className="p-4 text-sm text-theme-secondary">The original file could not be read. Close and reopen the preview to capture it again.</p>}
         {bytes && (text === undefined
           ? <p className="p-4 text-sm text-theme-secondary">Download this file to inspect its original bytes.</p>
           : <CodeMirrorTextViewer content={text} />)}
@@ -217,18 +218,14 @@ function PreviewPanel({ filePath, content, eligible, canRegenerate, regenerating
       )}
       pretty={showRaw => {
         if (reason) return null;
-        if (!content?.index) return <CheckingPreview />;
+        if (!content?.index || !content.source) return <CheckingPreview />;
         return <PreviewOrganizer index={content.index} selected={selected} onSelect={routine => {
           setSelected(routine);
           setRawPath(routine.structuredTextPath ?? routine.sourcePath);
         }}>
-          {selected ? (
-            <div className="space-y-2 p-4 text-sm text-theme-secondary">
-              <h3 className="font-semibold text-theme-primary">{selected.name}</h3>
-              {selected.type !== 'RLL' && selected.type !== 'ST' && <p>Graphical preview is unavailable for {selected.type} routines.</p>}
-              <Button size="sm" variant="secondary" onClick={showRaw}>View original</Button>
-            </div>
-          ) : <p className="p-4 text-sm text-theme-secondary">Select a routine in the Project Organizer.</p>}
+          {selected
+            ? <ACDSelectedRoutine key={selected.id} index={content.index} source={content.source} selection={selected} showRaw={showRaw} />
+            : <p className="p-4 text-sm text-theme-secondary">Select a routine in the Project Organizer.</p>}
         </PreviewOrganizer>;
       }}
       raw={content || reason ? <PreviewRaw content={content} path={rawPath} onSelect={setRawPath} /> : <CheckingPreview />}

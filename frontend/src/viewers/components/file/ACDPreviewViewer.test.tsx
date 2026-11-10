@@ -67,7 +67,7 @@ const skeleton = root + '/' + root + '.xml';
 const routines = root + '/Programs/P/Routines/';
 const aoiRoutines = root + '/AddOnInstructionDefinitions/Valve/Routines/';
 const originalST = 'Count := 9;\r\n';
-const originalXML = '<Routine Name="Sequence" Type="RLL"><RLLContent/></Routine>\r\n';
+const originalXML = '<Routine Name="Sequence" Type="RLL"><RLLContent><Rung Number="0" Type="N"><Text><![CDATA[XIC(MissingContact);]]></Text></Rung></RLLContent></Routine>\r\n';
 const original = (path: string, text: string) => ({
   path,
   size: Buffer.byteLength(text),
@@ -165,6 +165,89 @@ describe('Explorer ACD preview', () => {
     fireEvent.click(screen.getByRole('button', { name: 'View original' }));
     expect((await screen.findByLabelText('Original content')).textContent).toBe(fbd);
     expect(mocks.file).toHaveBeenCalledWith('C:\\Project', 'Controls/Fixture.ACD', 'snapshot', fbdPath, 0, Buffer.byteLength(fbd));
+  });
+
+  it('ignores an ST body arriving after the user selects another routine', async () => {
+    const data = fixture();
+    mocks.read.mockResolvedValue(capture(data));
+    const read = mocks.file.getMockImplementation()!;
+    let completeST: (value: string) => void = () => {};
+    mocks.file.mockImplementation((...args) => args[3] === routines + 'Logic.st'
+      ? new Promise(resolve => { completeST = resolve; }) : read(...args));
+
+    render(<ACDPreviewViewer filePath={acdPath} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Expand P' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Logic' }));
+    await waitFor(() => expect(mocks.file).toHaveBeenCalledWith(
+      'C:\\Project', 'Controls/Fixture.ACD', 'snapshot', routines + 'Logic.st', 0, Buffer.byteLength(originalST),
+    ));
+    fireEvent.click(screen.getByRole('button', { name: 'Sequence' }));
+    await act(async () => completeST(Buffer.from(originalST).toString('base64')));
+    expect(screen.getByRole('button', { name: 'Sequence' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.queryByText('Count := 9;')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
+    expect(await screen.findByRole('combobox', { name: 'Preview file' })).toHaveValue(routines + 'Sequence.xml');
+    expect((await screen.findByLabelText('Original content')).textContent).toBe(originalXML);
+  });
+
+  it('renders selected program and AOI routines and keeps unresolved operands visible', async () => {
+    const aoiLadder = '<Routine Name="Coil" Type="RLL"><RLLContent><Rung Number="0" Type="N"><Text><![CDATA[XIC(AOISensor);]]></Text></Rung></RLLContent></Routine>';
+    const unrelated = root + '/Tags/Large.xml';
+    const data = fixture({
+      [aoiRoutines + 'Coil.xml']: aoiLadder,
+      [unrelated]: '<Tag Name="Large" DataType="DINT"><Data>' + '0'.repeat(2 << 20) + '</Data></Tag>',
+    });
+    mocks.read.mockResolvedValue(capture(data));
+
+    render(<ACDPreviewViewer filePath={acdPath} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Expand P' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Logic' }));
+    expect(await screen.findByText('Count', { exact: true })).toBeVisible();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Sequence' }));
+    expect(await screen.findByText('Could not resolve MissingContact in this routine.')).toBeVisible();
+    expect(screen.queryByText('The routine could not be displayed.')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Expand Valve' }));
+    const sameNameRoutines = screen.getAllByRole('button', { name: 'Logic' });
+    expect(sameNameRoutines).toHaveLength(2);
+    fireEvent.click(sameNameRoutines[1]);
+    expect(await screen.findByText('Command', { exact: true })).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'View original' }));
+    expect(screen.getByRole('combobox', { name: 'Preview file' })).toHaveValue(aoiRoutines + 'Logic.st');
+    expect((await screen.findByLabelText('Original content')).textContent).toBe('Command := 1;\r\n');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Pretty' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Coil' }));
+    expect(await screen.findByText('Could not resolve AOISensor in this routine.')).toBeVisible();
+    expect(mocks.header.mock.calls.some(call => call[3] === unrelated)).toBe(true);
+    expect(mocks.file.mock.calls.some(call => call[3] === unrelated)).toBe(false);
+  });
+
+  it('cannot restore a routine result from the snapshot that regeneration replaced', async () => {
+    const data = fixture();
+    mocks.read.mockResolvedValueOnce(capture(data, 'old')).mockResolvedValue(capture(data, 'new'));
+    const read = mocks.file.getMockImplementation()!;
+    let complete: (value: string) => void = () => {};
+    mocks.file.mockImplementation((...args) => args[2] === 'old' && args[3] === routines + 'Logic.st'
+      ? new Promise(resolve => { complete = resolve; }) : read(...args));
+
+    render(<ACDPreviewViewer filePath={acdPath} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Expand P' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Logic' }));
+    await waitFor(() => expect(mocks.file).toHaveBeenCalledWith(
+      'C:\\Project', 'Controls/Fixture.ACD', 'old', routines + 'Logic.st', 0, Buffer.byteLength(originalST),
+    ));
+    act(() => {
+      mocks.notification = { status: 'success', published: true, repoPath: 'C:\\Project',
+        filePath: acdPath, startedAt: 0, operationId: 'replaced', message: '' };
+      mocks.subscribers.forEach(notify => notify());
+    });
+    await waitFor(() => expect(mocks.read).toHaveBeenCalledTimes(2));
+    await act(async () => complete(Buffer.from(originalST).toString('base64')));
+    expect(await screen.findByRole('button', { name: 'Controller Fixture' })).toBeVisible();
+    expect(screen.queryByRole('heading', { name: 'Logic' })).not.toBeInTheDocument();
+    expect(screen.queryByText('Count', { exact: true })).not.toBeInTheDocument();
   });
 
   it('browses the verified controller offline and opens the exact ST and XML for the selected routines', async () => {
