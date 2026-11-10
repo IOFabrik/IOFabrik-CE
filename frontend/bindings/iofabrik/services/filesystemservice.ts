@@ -31,6 +31,13 @@ export function GetParentDirectory(path: string): $CancellablePromise<string> {
 }
 
 /**
+ * GetWorkingCopyACDPreviewRevision checks metadata without opening or hashing file contents.
+ */
+export function GetWorkingCopyACDPreviewRevision(projectPath: string, acdPath: string): $CancellablePromise<string> {
+    return $Call.ByID(1031738342, projectPath, acdPath);
+}
+
+/**
  * ListDirectory lists the contents of a directory (excludes hidden files by default)
  */
 export function ListDirectory(path: string): $CancellablePromise<$models.DirectoryContents> {
@@ -107,6 +114,15 @@ export function ReadTextFile(path: string): $CancellablePromise<$models.ReadText
 }
 
 /**
+ * ReadWorkingCopyACDPreview captures and verifies a sibling preview without the SDK or Git.
+ */
+export function ReadWorkingCopyACDPreview(projectPath: string, acdPath: string): $CancellablePromise<$models.ACDPreviewSnapshot> {
+    return $Call.ByID(3132348905, projectPath, acdPath).then(($result: any) => {
+        return $$createType4($result);
+    });
+}
+
+/**
  * RevealInFinder opens the containing folder in the system file manager and selects the file
  */
 export function RevealInFinder(path: string): $CancellablePromise<$models.OpenFileResult> {
@@ -120,3 +136,4 @@ const $$createType0 = $models.OpenFileResult.createFrom;
 const $$createType1 = $models.DirectoryContents.createFrom;
 const $$createType2 = $models.ReadFileBase64Result.createFrom;
 const $$createType3 = $models.ReadTextFileResult.createFrom;
+const $$createType4 = $models.ACDPreviewSnapshot.createFrom;

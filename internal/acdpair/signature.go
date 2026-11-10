@@ -7,9 +7,12 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"strings"
 )
+
+var ErrUntrustedManifest = errors.New("untrusted manifest")
 
 type Signature struct {
 	Algorithm string `json:"algorithm"`
@@ -93,17 +96,17 @@ func VerifyManifest(m Manifest) error {
 	}
 	key, ok := TrustedKeys[m.Signature.KeyID]
 	if !ok || key.Revoked || m.Signature.Algorithm != "Ed25519" {
-		return fmt.Errorf("unknown or revoked manifest signing key or algorithm")
+		return fmt.Errorf("%w: unknown or revoked signing key or algorithm", ErrUntrustedManifest)
 	}
 	public, err := hex.DecodeString(key.PublicKey)
 	id := sha256.Sum256(public)
 	if err != nil || len(public) != ed25519.PublicKeySize || hex.EncodeToString(id[:]) != m.Signature.KeyID {
-		return fmt.Errorf("invalid manifest trust configuration")
+		return fmt.Errorf("%w: invalid trust configuration", ErrUntrustedManifest)
 	}
 	signature, err := base64.StdEncoding.Strict().DecodeString(m.Signature.Value)
 	if err != nil || len(signature) != ed25519.SignatureSize || base64.StdEncoding.EncodeToString(signature) != m.Signature.Value ||
 		!ed25519.Verify(public, SigningBytes(m), signature) {
-		return fmt.Errorf("invalid manifest signature")
+		return fmt.Errorf("%w: invalid signature", ErrUntrustedManifest)
 	}
 	return nil
 }

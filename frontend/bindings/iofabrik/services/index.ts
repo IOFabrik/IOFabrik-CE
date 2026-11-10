@@ -39,6 +39,9 @@ export {
 };
 
 export {
+    ACDPreviewFile,
+    ACDPreviewSnapshot,
+    ACDPreviewStatus,
     AppFeatures,
     AppSettings,
     BackgroundTaskConfig,
