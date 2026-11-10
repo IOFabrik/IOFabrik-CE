@@ -84,6 +84,8 @@ export interface ViewerConfig {
    * @default false
    */
   managesOwnHeader?: boolean;
+  /** Release the viewer's resources when another Explorer tab becomes active. */
+  unmountWhenInactive?: boolean;
 }
 
 // ============================================================================

@@ -105,6 +105,7 @@ registerViewer({
   priority: 10,
   builtIn: true,
   managesOwnHeader: true,
+  unmountWhenInactive: true,
   canHandle: fileName => isWindowsDesktop() && isACDPreviewSourceName(fileName),
   component: lazy(() => import('../components/file/ACDPreviewViewer')),
 });

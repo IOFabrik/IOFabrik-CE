@@ -138,8 +138,7 @@ function ExplorerPage(): JSX.Element {
   // Check if file browser is active
   const isFileBrowserActive = activeExplorerTab === 'file-browser';
 
-  // Memoize rendered file tabs to avoid recreating elements on every render
-  // This keeps viewer components mounted and their caches intact
+  // Keep file viewers mounted while inactive unless they need to release resources.
   // Must be called before any conditional returns (Rules of Hooks)
   const renderedFileTabs = useMemo(() => {
     return fileTabs.map(tab => {
@@ -150,6 +149,7 @@ function ExplorerPage(): JSX.Element {
       if (!viewer || !tab.filePath) return null;
       
       const isActive = tab.id === activeExplorerTab;
+      if (!isActive && viewer.unmountWhenInactive) return null;
       
       return (
         <div 
