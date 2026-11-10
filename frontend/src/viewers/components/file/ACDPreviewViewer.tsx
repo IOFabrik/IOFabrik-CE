@@ -1,30 +1,38 @@
-import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { openExplodedPreview, type ExplodedPreviewRevision, type NormalizedRoutine } from 'ladder-visualizer';
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import {
+  indexExplodedPreview,
+  type ExplodedPreviewIndex,
+  type ExplodedPreviewOwner,
+  type ExplodedPreviewRoutineEntry,
+  type VerifiedExplodedPreviewSource,
+} from 'ladder-visualizer';
 import {
   GetWorkingCopyACDPreviewRevision,
   ReadWorkingCopyACDPreview,
+  ReadWorkingCopyACDPreviewFile,
+  ReadWorkingCopyACDPreviewXMLHeader,
+  ReleaseWorkingCopyACDPreview,
 } from '../../../../bindings/iofabrik/services/filesystemservice';
-import type { ACDPreviewFile, ACDPreviewStatus } from '../../../../bindings/iofabrik/services/models';
+import type { ACDPreviewFile, ACDPreviewSnapshot, ACDPreviewStatus } from '../../../../bindings/iofabrik/services/models';
 import { useRepo } from '../../../context';
 import { getACDPreviewSourcePath } from '../../../domain/repo/preview-path';
 import { onEvent } from '../../../shared/runtime/events';
 import { Button } from '../../../shared/ui/button';
 import LoadingState from '../../../shared/ui/LoadingState';
 import type { ViewerProps } from '../../registry/viewer-registry';
-import L5XDocumentStatus from '../shared/L5XDocumentStatus';
+import { L5XNavigationTree } from '../shared/L5XEntityNavigator';
 import L5XModeViewer from '../shared/L5XModeViewer';
-import { toL5XDocumentResult, type L5XDocumentResult } from '../shared/l5x-document';
+import L5XProjectOrganizer from '../shared/L5XProjectOrganizer';
+import type { OrganizerNode } from '../shared/l5x-organizer-model';
 import { getPathFileName } from '../shared/path-utils';
 import CodeMirrorTextViewer from '../text/CodeMirrorTextViewer';
-import { L5XDocumentViewer } from './L5XViewer';
 
-type PreviewFiles = ACDPreviewFile[];
 type PreviewContent = {
-  files: PreviewFiles;
+  files: ACDPreviewFile[];
+  source?: VerifiedExplodedPreviewSource;
+  index?: ExplodedPreviewIndex;
   reason?: string;
   recovery?: string;
-  document?: L5XDocumentResult;
-  revision?: ExplodedPreviewRevision;
 };
 
 const captureFailures = {
@@ -36,6 +44,7 @@ const captureFailures = {
   unsafe: 'The preview contains an unsafe path or file.',
   changed: 'The ACD or preview changed while it was being read.',
   unreadable: 'The ACD or preview could not be read.',
+  busy: 'Too many ACD previews are open. Close a preview and try again.',
   '': 'The ACD or preview could not be read.',
 } satisfies Record<Exclude<ACDPreviewStatus, ACDPreviewStatus.ACDPreviewVerified>, string>;
 
@@ -45,50 +54,35 @@ function decodeBytes(base64: string) {
   return Uint8Array.from(atob(base64), byte => byte.charCodeAt(0));
 }
 
-async function parsePreview(files: PreviewFiles, signal: AbortSignal): Promise<PreviewContent> {
-  if (!globalThis.crypto?.subtle) {
-    return {
-      files,
-      reason: 'This app window cannot check the preview file hashes.',
-      recovery: 'Use Open in Default App to inspect the ACD.',
-    };
-  }
-  const byPath = new Map(files.map(file => [file.path, file.dataBase64]));
-  try {
-    const revision = await openExplodedPreview({
-      entries: files.map(file => ({ path: file.path, sizeBytes: file.size })),
-      async readBytes(path) {
-        const base64 = byPath.get(path);
-        if (base64 === undefined) throw new Error('Missing snapshot file');
-        return decodeBytes(base64);
-      },
-    }, { signal });
-    const document = toL5XDocumentResult(revision.parseResult);
-    if (!revision.layout.available) return { files, document, reason: 'This preview uses an unsupported layout.' };
-    if (document.status === 'failed' || !document.controller) {
-      return { files, document, reason: 'The preview could not be read as a controller project.' };
-    }
-    return { files, document, revision };
-  } catch {
-    return { files, reason: 'The preview could not be read as a controller project.' };
-  }
+function createSource(project: string, acd: string, snapshot: ACDPreviewSnapshot, signal: AbortSignal): VerifiedExplodedPreviewSource {
+  return {
+    entries: snapshot.files.map(file => ({ path: file.path, sizeBytes: file.size })),
+    async readBytes(path, { offset, length }) {
+      return decodeBytes(await ReadWorkingCopyACDPreviewFile(project, acd, snapshot.snapshotId, path, offset, length).cancelOn(signal));
+    },
+    async readXmlHeader(path, maxBytes) {
+      return decodeBytes(await ReadWorkingCopyACDPreviewXMLHeader(project, acd, snapshot.snapshotId, path, maxBytes).cancelOn(signal));
+    },
+  };
 }
 
-function getRoutineSource(revision: ExplodedPreviewRevision, routine: NormalizedRoutine): string | undefined {
-  const resource = revision.parseResult.data?.resources.find(item => item.kind === 'routine' && item.data === routine);
-  if (!resource) return;
-  for (let index = 0; index < (routine.stContent?.length ?? 0); index++) {
-    const origin = revision.resolveSource({ resourceId: resource.id, field: 'stContent.' + index + '.text' })
-      .find(location => location.kind === 'structured-text');
-    if (origin) return origin.filePath;
-  }
-  return revision.resolveSource(resource.sourcePath)[0]?.filePath;
-}
+function PreviewRawFile({ file, source, children }: {
+  file: ACDPreviewFile;
+  source: VerifiedExplodedPreviewSource;
+  children: ReactNode;
+}) {
+  const [result, setResult] = useState<{ bytes: Uint8Array } | { error: true }>();
+  useEffect(() => {
+    let current = true;
+    void source.readBytes(file.path, { offset: 0, length: file.size }).then(bytes => {
+      if (current) setResult({ bytes });
+    }, () => {
+      if (current) setResult({ error: true });
+    });
+    return () => { current = false; };
+  }, [file, source]);
 
-function PreviewRaw({ files, path, onSelect }: { files: PreviewFiles; path: string; onSelect: (path: string) => void }) {
-  const selectId = useId();
-  const selected = files.find(file => file.path === path) ?? files[0];
-  const bytes = useMemo(() => selected && decodeBytes(selected.dataBase64), [selected]);
+  const bytes = result && 'bytes' in result ? result.bytes : undefined;
   const text = useMemo(() => {
     if (!bytes) return;
     const encoding = bytes[0] === 0xff && bytes[1] === 0xfe ? 'utf-16le'
@@ -102,33 +96,150 @@ function PreviewRaw({ files, path, onSelect }: { files: PreviewFiles; path: stri
   }, [bytes]);
 
   function downloadOriginal() {
-    if (!selected || !bytes) return;
-    const url = URL.createObjectURL(new Blob([bytes], { type: 'application/octet-stream' }));
+    if (!bytes) return;
+    const url = URL.createObjectURL(new Blob([bytes.slice()], { type: 'application/octet-stream' }));
     const link = document.createElement('a');
     link.href = url;
-    link.download = getPathFileName(selected.path);
+    link.download = getPathFileName(file.path);
     link.click();
     window.setTimeout(() => URL.revokeObjectURL(url), 0);
   }
 
-  if (!selected || !bytes) return <p className="p-4 text-sm text-theme-secondary">No captured preview files to inspect.</p>;
-
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden">
       <div className="flex shrink-0 items-center gap-2 border-b border-theme-default bg-viewer-header px-3 py-2">
-        <label htmlFor={selectId} className="shrink-0 text-xs text-theme-secondary">Preview file</label>
-        <select id={selectId} value={selected.path} onChange={event => onSelect(event.target.value)}
-          className="min-w-0 flex-1 rounded border border-theme-default bg-theme-surface px-2 py-1 text-sm text-theme-primary">
-          {files.map(file => <option key={file.path} value={file.path}>{file.path}</option>)}
-        </select>
-        <Button size="sm" variant="secondary" className="shrink-0" onClick={downloadOriginal}>Download original</Button>
+        {children}
+        <Button size="sm" variant="secondary" className="shrink-0" disabled={!bytes} onClick={downloadOriginal}>Download original</Button>
       </div>
       <div className="min-h-0 flex-1 overflow-hidden">
-        {text === undefined
+        {!result && <LoadingState message="Loading original…" />}
+        {result && !bytes && <p role="status" className="p-4 text-sm text-theme-secondary">The original file could not be read. Retry the preview to capture it again.</p>}
+        {bytes && (text === undefined
           ? <p className="p-4 text-sm text-theme-secondary">Download this file to inspect its original bytes.</p>
-          : <CodeMirrorTextViewer content={text} />}
+          : <CodeMirrorTextViewer content={text} />)}
       </div>
     </div>
+  );
+}
+
+function PreviewRaw({ content, path, onSelect }: { content?: PreviewContent; path: string; onSelect: (path: string) => void }) {
+  const selectId = useId();
+  const selected = content?.files.find(file => file.path === path) ?? content?.files[0];
+  if (!selected || !content?.source) return <p className="p-4 text-sm text-theme-secondary">No captured preview files to inspect.</p>;
+
+  return (
+    <PreviewRawFile key={selected.path} file={selected} source={content.source}>
+      <label htmlFor={selectId} className="shrink-0 text-xs text-theme-secondary">Preview file</label>
+      <select id={selectId} value={selected.path} onChange={event => onSelect(event.target.value)}
+        className="min-w-0 flex-1 rounded border border-theme-default bg-theme-surface px-2 py-1 text-sm text-theme-primary">
+        {content.files.map(file => <option key={file.path} value={file.path}>{file.path}</option>)}
+      </select>
+    </PreviewRawFile>
+  );
+}
+
+function ownerNode(owner: ExplodedPreviewOwner): OrganizerNode {
+  return {
+    key: owner.sourcePath, label: owner.name, icon: owner.kind,
+    children: owner.routines.map(routine => ({
+      key: routine.id, label: routine.name, icon: 'routine', selectionId: routine.id,
+    })),
+  };
+}
+
+function PreviewOrganizer({ index, selected, onSelect, children }: {
+  index: ExplodedPreviewIndex;
+  selected?: ExplodedPreviewRoutineEntry;
+  onSelect: (routine: ExplodedPreviewRoutineEntry) => void;
+  children: ReactNode;
+}) {
+  const { tree, routines } = useMemo(() => {
+    const programs = new Map(index.programs.map(owner => [owner.name.toUpperCase(), ownerNode(owner)]));
+    const tree: OrganizerNode[] = [
+      { key: 'controller', label: index.controllerName ? `Controller ${index.controllerName}` : 'Controller', icon: 'controller' },
+      { key: 'tasks', label: 'Tasks', icon: 'folder', defaultExpanded: true, children: [
+        ...index.tasks.map(task => ({
+          key: task.sourcePath, label: task.name, icon: 'task' as const, defaultExpanded: true,
+          children: [...new Set(task.scheduledPrograms.map(name => name.toUpperCase()))].flatMap(name => programs.get(name) ?? []),
+        })),
+        { key: 'unscheduled', label: 'Unscheduled', icon: 'folder', defaultExpanded: true, children: index.unscheduledPrograms.map(ownerNode) },
+      ] },
+      { key: 'aois', label: 'Add-On Instructions', icon: 'folder', defaultExpanded: true, children: index.aois.map(ownerNode) },
+    ];
+    return { tree, routines: new Map([...index.programs, ...index.aois].flatMap(owner => owner.routines.map(routine => [routine.id, routine]))) };
+  }, [index]);
+
+  return (
+    <div className="flex h-full min-h-0 overflow-hidden">
+      <L5XProjectOrganizer programs={[]} className="w-64 shrink-0 border-r border-shell-divider">
+        <L5XNavigationTree tree={tree} selectedId={selected?.id} onSelect={node => {
+          const routine = routines.get(node.key);
+          if (routine) onSelect(routine);
+        }} />
+      </L5XProjectOrganizer>
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">{children}</div>
+    </div>
+  );
+}
+
+function CheckingPreview() {
+  return <div className="flex h-full"><LoadingState message="Checking preview…" /></div>;
+}
+
+function PreviewPanel({ filePath, content, eligible, canRegenerate, regenerating, generate, retry }: {
+  filePath: string;
+  content?: PreviewContent;
+  eligible: boolean;
+  canRegenerate: boolean;
+  regenerating: boolean;
+  generate: () => void;
+  retry: () => void;
+}) {
+  const [selected, setSelected] = useState<ExplodedPreviewRoutineEntry>();
+  const [rawPath, setRawPath] = useState('');
+  const reason = eligible ? content?.reason : captureFailures.unsafe;
+
+  return (
+    <L5XModeViewer filePath={filePath}
+      actions={canRegenerate && (
+        <Button size="sm" variant="secondary" onClick={generate} disabled={regenerating}>
+          {reason && reason !== captureFailures.missing ? 'Regenerate preview' : 'Generate preview'}
+        </Button>
+      )}
+      notice={reason && (
+        <div role="status" className="shrink-0 space-y-1 border-b border-theme-default p-3 text-sm text-theme-secondary">
+          <p className="font-medium text-theme-primary">Cannot open ACD preview</p>
+          <p>{reason}</p>
+          {!!content?.files.length && <p>Use Raw to inspect the captured files.</p>}
+          {content?.recovery && <p>{content.recovery}</p>}
+          {eligible && <Button size="sm" variant="secondary" onClick={retry}>Retry</Button>}
+        </div>
+      )}
+      pretty={showRaw => {
+        if (reason) return null;
+        if (!content?.index) return <CheckingPreview />;
+        return <PreviewOrganizer index={content.index} selected={selected} onSelect={routine => {
+          setSelected(routine);
+          setRawPath(routine.structuredTextPath ?? routine.sourcePath);
+        }}>
+          {selected ? (
+            <div className="space-y-2 p-4 text-sm text-theme-secondary">
+              <h3 className="font-semibold text-theme-primary">{selected.name}</h3>
+              {selected.type !== 'RLL' && selected.type !== 'ST' && <p>Graphical preview is unavailable for {selected.type} routines.</p>}
+              <Button size="sm" variant="secondary" onClick={showRaw}>View original</Button>
+            </div>
+          ) : <p className="p-4 text-sm text-theme-secondary">Select a routine in the Project Organizer.</p>}
+        </PreviewOrganizer>;
+      }}
+      raw={content || reason ? <PreviewRaw content={content} path={rawPath} onSelect={setRawPath} /> : <CheckingPreview />}
+      footerContent={!!content?.index?.diagnostics.length && (
+        <details>
+          <summary>Preview notices</summary>
+          <ul>{content.index.diagnostics.map((diagnostic, index) =>
+            <li key={index}>{diagnostic.path} · {diagnostic.message}</li>)}</ul>
+        </details>
+      )}
+    />
   );
 }
 
@@ -140,7 +251,6 @@ function ACDPreviewViewer({ filePath }: ViewerProps) {
   const [refresh, setRefresh] = useState(0);
   const requestKey = JSON.stringify([repoPath, filePath, refresh]);
   const [loaded, setLoaded] = useState<{ key: string; content: PreviewContent }>();
-  const [rawPath, setRawPath] = useState('');
   const active = useRef<AbortController>();
   const invalidate = useCallback(() => {
     active.current?.abort();
@@ -161,6 +271,9 @@ function ACDPreviewViewer({ filePath }: ViewerProps) {
   useEffect(() => {
     if (!repoPath || !acdPath) return;
     const getRevision = () => GetWorkingCopyACDPreviewRevision(repoPath, acdPath);
+    const release = (id: string) => {
+      if (id) void ReleaseWorkingCopyACDPreview(repoPath, acdPath, id).catch(() => {});
+    };
     const controller = new AbortController();
     const { signal } = controller;
     active.current = controller;
@@ -168,8 +281,7 @@ function ACDPreviewViewer({ filePath }: ViewerProps) {
       if (!signal.aborted) setLoaded({ key: requestKey, content });
     };
 
-    // Metadata polling covers nested files and Windows directory replacements
-    // without keeping directory handles open or rehashing the ACD on every poll.
+    let snapshotId = '';
     let baseline: string | undefined;
     let timer: number;
     async function poll() {
@@ -197,21 +309,34 @@ function ACDPreviewViewer({ filePath }: ViewerProps) {
     });
 
     const load = async () => {
+      const project = repoPath;
+      const acd = acdPath;
       try {
-        const snapshot = await ReadWorkingCopyACDPreview(repoPath, acdPath).cancelOn(signal);
-        if (signal.aborted) return;
+        // Let the capture return its handle even if the viewer closes first.
+        const snapshot = await ReadWorkingCopyACDPreview(project, acd);
+        if (signal.aborted) {
+          release(snapshot.snapshotId);
+          return;
+        }
+        snapshotId = snapshot.snapshotId;
         baseline = snapshot.revision || baseline;
-        const files = snapshot.files ?? [];
-        if (snapshot.status !== 'verified') {
+        const files = snapshot.files;
+        const source = snapshotId ? createSource(project, acd, snapshot, signal) : undefined;
+        if (snapshot.status !== 'verified' || !source) {
           const recovery = snapshot.status === 'changed' || snapshot.status === 'unreadable'
             ? 'Check that the project files are accessible, then try again.'
             : snapshot.status === 'oversized' || snapshot.status === 'unsafe'
               ? 'Use Open in Default App to inspect the ACD.'
               : undefined;
-          save({ files, reason: captureFailures[snapshot.status] ?? captureFailures.unreadable, recovery });
+          save({ files, source, reason: snapshot.status === 'verified' ? captureFailures.unreadable : captureFailures[snapshot.status], recovery });
           return;
         }
-        save(await parsePreview(files, signal));
+        try {
+          const index = await indexExplodedPreview(source, { signal });
+          save({ files, source, index, reason: index.available ? undefined : 'This preview uses an unsupported layout.' });
+        } catch {
+          save({ files, source, reason: 'The preview metadata could not be read.' });
+        }
       } catch {
         save({ files: [], reason: captureFailures.unreadable });
       }
@@ -223,55 +348,14 @@ function ACDPreviewViewer({ filePath }: ViewerProps) {
       unsubscribe();
       controller.abort();
       window.clearTimeout(timer);
+      release(snapshotId);
     };
   }, [repoPath, acdPath, requestKey, absolutePath, previewPath, invalidate]);
 
-  const content = loaded?.key === requestKey ? loaded.content : undefined;
-  const reason = acdPath ? content?.reason : captureFailures.unsafe;
-
-  return (
-    <L5XModeViewer key={filePath} filePath={filePath}
-      actions={ldsdkEnabled && acdPath && (
-        <Button size="sm" variant="secondary" onClick={() => void generatePreview(filePath)}
-          disabled={operationInProgress || previewNotification?.status === 'running'}>Generate preview</Button>
-      )}
-      notice={reason && (
-        <div role="status" className="shrink-0 space-y-1 border-b border-theme-default p-3 text-sm text-theme-secondary">
-          <p className="font-medium text-theme-primary">Cannot open ACD preview</p>
-          <p>{reason}</p>
-          {!!content?.files.length && <p>Use Raw to inspect the captured files.</p>}
-          <p>{acdPath
-            ? content?.recovery ?? 'Generate a fresh preview where the SDK is available, then try again.'
-            : 'Select an eligible ACD in this project.'}</p>
-          {acdPath && <Button size="sm" variant="secondary" onClick={invalidate}>Retry</Button>}
-        </div>
-      )}
-      pretty={(showRaw, _, showPretty) => {
-        if (reason) return null;
-        if (!content?.document || !content.revision) {
-          return <div className="flex h-full"><LoadingState message="Checking ACD preview…" /></div>;
-        }
-        const revision = content.revision;
-        return <L5XDocumentViewer filePath={filePath} documentResult={content.document} onShowRaw={showRaw}
-          onShowPretty={showPretty} renderRoutineSource={routine => {
-            const path = getRoutineSource(revision, routine);
-            return path && <Button size="sm" variant="ghost" onClick={() => {
-              setRawPath(path);
-              showRaw();
-            }}>View original</Button>;
-          }} />;
-      }}
-      raw={content || reason
-        ? <PreviewRaw files={content?.files ?? []} path={rawPath} onSelect={setRawPath} />
-        : <div className="flex h-full"><LoadingState message="Checking ACD preview…" /></div>}
-      footerContent={content?.document && (
-        <>
-          {content.document.status === 'partial' && <p>This preview shows part of the project. Some items may be unavailable.</p>}
-          <L5XDocumentStatus result={content.document} label="ACD preview" />
-        </>
-      )}
-    />
-  );
+  return <PreviewPanel key={requestKey} filePath={filePath} content={loaded?.key === requestKey ? loaded.content : undefined}
+    eligible={!!acdPath} canRegenerate={!!(ldsdkEnabled && acdPath)}
+    regenerating={operationInProgress || previewNotification?.status === 'running'}
+    generate={() => void generatePreview(filePath)} retry={invalidate} />;
 }
 
 export default memo(ACDPreviewViewer);

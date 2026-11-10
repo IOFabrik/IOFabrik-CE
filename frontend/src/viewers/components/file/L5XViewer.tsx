@@ -38,7 +38,6 @@ import {
   type NormalizedDataType,
   type NormalizedTag,
   type NormalizedController,
-  type NormalizedRoutine,
 } from 'ladder-visualizer';
 
 // Import local tab components
@@ -154,12 +153,11 @@ interface L5XDocumentViewerProps extends L5XViewActions {
   documentResult: L5XDocumentResult | null;
   isLoading?: boolean;
   error?: string | null;
-  renderRoutineSource?: (routine: NormalizedRoutine) => ReactNode;
 }
 
 /** Displays a parsed controller or export regardless of its storage format. */
 export const L5XDocumentViewer = memo(function L5XDocumentViewer({
-  filePath, documentResult, isLoading, error, onShowRaw, onParserNoticesChange, onShowPretty, renderRoutineSource,
+  filePath, documentResult, isLoading, error, onShowRaw, onParserNoticesChange, onShowPretty,
 }: L5XDocumentViewerProps): JSX.Element {
   const { developerModeEnabled } = useLayout();
   // UI state (not cached - should reset on new file)
@@ -367,7 +365,6 @@ export const L5XDocumentViewer = memo(function L5XDocumentViewer({
                 <L5XRoutineViewer
                   document={document}
                   routine={routine}
-                  sourceAction={renderRoutineSource?.(routine)}
                   fbdSheetIndex={fbdSheetIndices[routineKey] ?? 0}
                   onFbdSheetIndexChange={(sheetIndex) => {
                     setFbdSheetIndices((current) => ({ ...current, [routineKey]: sheetIndex }));
@@ -395,7 +392,6 @@ export const L5XDocumentViewer = memo(function L5XDocumentViewer({
                 <L5XRoutineViewer
                   document={document}
                   routine={routine}
-                  sourceAction={renderRoutineSource?.(routine)}
                   fbdSheetIndex={fbdSheetIndices[routineKey] ?? 0}
                   onFbdSheetIndexChange={(sheetIndex) => {
                     setFbdSheetIndices((current) => ({ ...current, [routineKey]: sheetIndex }));
@@ -433,7 +429,7 @@ export const L5XDocumentViewer = memo(function L5XDocumentViewer({
       default:
         return null;
     }
-  }, [document, documentRecords, controller, ambiguousProgramUids, fbdSheetIndices, handleTagSelect, handleDataTypeSelect, normalizedFilePath, handleOpen, onShowRaw, openTab, renderRoutineSource]);
+  }, [document, documentRecords, controller, ambiguousProgramUids, fbdSheetIndices, handleTagSelect, handleDataTypeSelect, normalizedFilePath, handleOpen, onShowRaw, openTab]);
 
   // ============================================================================
   // Main Content Rendering
