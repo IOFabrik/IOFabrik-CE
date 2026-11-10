@@ -309,6 +309,7 @@ describe.each<Layout>(['grid', 'list'])('File browser in the %s layout', { timeo
   });
 
   it.each(['/projects/Line.1', 'C:\\Projects\\Line.1'])('uses the basename under %s', async (directory) => {
+    mocks.repoPath = directory;
     await renderBrowser(layout, [fileEntry('Controller.ACD', directory)], directory);
     expect(await openFileMenu(layout, 'Controller.ACD')).not.toHaveAttribute('aria-disabled', 'true');
   });

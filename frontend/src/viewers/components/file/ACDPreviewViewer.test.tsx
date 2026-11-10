@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   revision: vi.fn(),
   generate: vi.fn(),
   notification: null as PreviewNotificationState | null,
+  subscribers: new Set<() => void>(),
   sdkEnabled: false,
   events: new Set<(event: { data: { path: string; eventType: string } }) => void>(),
 }));
@@ -25,15 +26,22 @@ vi.mock('../../../../bindings/iofabrik/services/filesystemservice', () => ({
     } };
   },
 }));
-vi.mock('../../../context', () => ({
-  useRepo: () => ({
-    repoPath: 'C:\\Project',
-    ldsdkEnabled: mocks.sdkEnabled,
-    operationInProgress: false,
-    generatePreview: mocks.generate,
-    previewNotification: mocks.notification,
-  }),
-}));
+vi.mock('../../../context', async () => {
+  const { useSyncExternalStore } = await import('react');
+  const subscribe = (callback: () => void) => {
+    mocks.subscribers.add(callback);
+    return () => mocks.subscribers.delete(callback);
+  };
+  return {
+    useRepo: () => ({
+      repoPath: 'C:\\Project',
+      ldsdkEnabled: mocks.sdkEnabled,
+      operationInProgress: false,
+      generatePreview: mocks.generate,
+      previewNotification: useSyncExternalStore(subscribe, () => mocks.notification),
+    }),
+  };
+});
 vi.mock('../../../context/LayoutContext', () => ({ useLayout: () => ({ developerModeEnabled: false }) }));
 vi.mock('../../../shared/runtime/events', () => ({
   onEvent: (_name: string, callback: (event: { data: { path: string; eventType: string } }) => void) => {
@@ -95,6 +103,7 @@ describe('Explorer ACD preview', () => {
   beforeEach(() => {
     vi.resetAllMocks();
     vi.stubGlobal('crypto', webcrypto);
+    vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
     mocks.sdkEnabled = false;
     mocks.notification = null;
     mocks.revision.mockResolvedValue('first');
@@ -123,6 +132,7 @@ describe('Explorer ACD preview', () => {
       expect(screen.getByRole('combobox', { name: 'Preview file' })).toHaveValue(routines + file);
       expect(screen.getByLabelText('Original content').textContent).toBe(text);
       fireEvent.click(screen.getByRole('button', { name: 'Pretty' }));
+      fireEvent.click(within(screen.getByRole('tab', { selected: true })).getByTitle('Close tab'));
     }
   });
 
@@ -184,14 +194,18 @@ describe('Explorer ACD preview', () => {
 
   it('reloads after generation publishes even when project refresh fails', async () => {
     mocks.read.mockResolvedValueOnce({ status: 'missing', revision: 'first', files: [] }).mockResolvedValue(fixture());
-    const view = render(<ACDPreviewViewer filePath={acdPath} />);
+    render(<ACDPreviewViewer filePath={acdPath} />);
     expect(await screen.findByText('No generated preview was found for this ACD.')).toBeVisible();
-    mocks.notification = { status: 'error', published: true, repoPath: 'C:\\Project',
-      filePath: acdPath, startedAt: 0, operationId: 'published', message: '' };
-    view.rerender(<ACDPreviewViewer filePath={acdPath} />);
+    act(() => {
+      mocks.notification = { status: 'error', published: true, repoPath: 'C:\\Project',
+        filePath: acdPath, startedAt: 0, operationId: 'published', message: '' };
+      mocks.subscribers.forEach(notify => notify());
+    });
     expect(await screen.findByRole('button', { name: 'Controller Fixture' })).toBeVisible();
-    mocks.notification = null;
-    view.rerender(<ACDPreviewViewer filePath={acdPath} />);
+    act(() => {
+      mocks.notification = null;
+      mocks.subscribers.forEach(notify => notify());
+    });
     expect(mocks.read).toHaveBeenCalledTimes(2);
   });
 
