@@ -114,12 +114,36 @@ export function ReadTextFile(path: string): $CancellablePromise<$models.ReadText
 }
 
 /**
- * ReadWorkingCopyACDPreview captures and verifies a sibling preview without the SDK or Git.
+ * ReadWorkingCopyACDPreview verifies a sibling preview and returns its inventory.
+ * The captured bytes stay in Go until requested for this snapshot.
  */
 export function ReadWorkingCopyACDPreview(projectPath: string, acdPath: string): $CancellablePromise<$models.ACDPreviewSnapshot> {
     return $Call.ByID(3132348905, projectPath, acdPath).then(($result: any) => {
         return $$createType4($result);
     });
+}
+
+/**
+ * ReadWorkingCopyACDPreviewFile returns the requested byte range from a capture.
+ * A full-file read uses offset zero and the size from the inventory.
+ */
+export function ReadWorkingCopyACDPreviewFile(projectPath: string, acdPath: string, snapshotID: string, path: string, offset: number, length: number): $CancellablePromise<string> {
+    return $Call.ByID(300716495, projectPath, acdPath, snapshotID, path, offset, length);
+}
+
+/**
+ * ReadWorkingCopyACDPreviewXMLHeader returns the exact prefix through the first
+ * XML opening tag. This keeps tag values and routine bodies out of the WebView.
+ */
+export function ReadWorkingCopyACDPreviewXMLHeader(projectPath: string, acdPath: string, snapshotID: string, path: string, maxBytes: number): $CancellablePromise<string> {
+    return $Call.ByID(2051477611, projectPath, acdPath, snapshotID, path, maxBytes);
+}
+
+/**
+ * ReleaseWorkingCopyACDPreview makes a closed view's snapshot eligible for eviction.
+ */
+export function ReleaseWorkingCopyACDPreview(projectPath: string, acdPath: string, snapshotID: string): $CancellablePromise<void> {
+    return $Call.ByID(199576, projectPath, acdPath, snapshotID);
 }
 
 /**

@@ -3,7 +3,6 @@ package services
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
@@ -35,23 +34,43 @@ const (
 	ACDPreviewUnsafe     ACDPreviewStatus = "unsafe"
 	ACDPreviewChanged    ACDPreviewStatus = "changed"
 	ACDPreviewUnreadable ACDPreviewStatus = "unreadable"
+	ACDPreviewBusy       ACDPreviewStatus = "busy"
 )
 
 type ACDPreviewFile struct {
-	Path       string `json:"path"`
-	Size       int64  `json:"size"`
-	DataBase64 string `json:"dataBase64"`
+	Path string `json:"path"`
+	Size int64  `json:"size"`
 }
 
 type ACDPreviewSnapshot struct {
-	Status   ACDPreviewStatus `json:"status"`
-	Revision string           `json:"revision"`
-	Files    []ACDPreviewFile `json:"files"`
+	Status     ACDPreviewStatus `json:"status"`
+	Revision   string           `json:"revision"`
+	SnapshotID string           `json:"snapshotId"`
+	Files      []ACDPreviewFile `json:"files"`
 }
 
-// ReadWorkingCopyACDPreview captures and verifies a sibling preview without the SDK or Git.
+// ReadWorkingCopyACDPreview verifies a sibling preview and returns its inventory.
+// The captured bytes stay in Go until requested for this snapshot.
 func (f *FileSystemService) ReadWorkingCopyACDPreview(ctx context.Context, projectPath, acdPath string) ACDPreviewSnapshot {
-	return readWorkingCopyACDPreview(ctx, projectPath, acdPath)
+	root, status := openWorkingPreviewProject(projectPath, acdPath)
+	if root == nil {
+		return ACDPreviewSnapshot{Status: status, Revision: string(status), Files: []ACDPreviewFile{}}
+	}
+	defer root.Close()
+	capture := captureWorkingPreview(ctx, root, acdPath, scanWorkingPreview(ctx, root, acdPath))
+	result := capture.ACDPreviewSnapshot
+	if len(capture.files) == 0 {
+		return result
+	}
+	if ctx.Err() != nil {
+		return ACDPreviewSnapshot{Status: ACDPreviewChanged, Files: []ACDPreviewFile{}}
+	}
+	scope := acdPreviewScope{filepath.Clean(projectPath), acdPath}
+	result.SnapshotID = f.acdPreviews.store(scope, capture.files)
+	if result.SnapshotID == "" {
+		return ACDPreviewSnapshot{Status: ACDPreviewBusy, Revision: result.Revision, Files: []ACDPreviewFile{}}
+	}
+	return result
 }
 
 // GetWorkingCopyACDPreviewRevision checks metadata without opening or hashing file contents.
@@ -323,17 +342,15 @@ func visitPreviewDirectory(ctx context.Context, root *os.Root, name string, expe
 	}
 }
 
-func readWorkingCopyACDPreview(ctx context.Context, projectPath, source string) ACDPreviewSnapshot {
-	root, status := openWorkingPreviewProject(projectPath, source)
-	if root == nil {
-		return ACDPreviewSnapshot{Status: status, Revision: string(status), Files: []ACDPreviewFile{}}
-	}
-	defer root.Close()
-	return captureWorkingPreview(ctx, root, source, scanWorkingPreview(ctx, root, source))
+type workingPreviewCapture struct {
+	ACDPreviewSnapshot
+	files map[string][]byte
 }
 
-func captureWorkingPreview(ctx context.Context, root *os.Root, source string, inventory previewInventory) ACDPreviewSnapshot {
-	result := ACDPreviewSnapshot{Status: inventory.status, Revision: inventory.revision(), Files: []ACDPreviewFile{}}
+func captureWorkingPreview(ctx context.Context, root *os.Root, source string, inventory previewInventory) workingPreviewCapture {
+	result := workingPreviewCapture{ACDPreviewSnapshot: ACDPreviewSnapshot{
+		Status: inventory.status, Revision: inventory.revision(), Files: []ACDPreviewFile{},
+	}}
 	captured := capturedPreview{
 		source:  source,
 		entries: make(map[string]acdpair.Entry, len(inventory.files)+1),
@@ -386,12 +403,12 @@ func captureWorkingPreview(ctx context.Context, root *os.Root, source string, in
 		return result
 	}
 	prefix := acdpair.Preview(source) + "/"
+	result.files = make(map[string][]byte, len(captured.files))
 	for _, name := range inventory.files {
 		if data, ok := captured.files[name]; ok {
-			result.Files = append(result.Files, ACDPreviewFile{
-				Path: strings.TrimPrefix(name, prefix), Size: int64(len(data)),
-				DataBase64: base64.StdEncoding.EncodeToString(data),
-			})
+			relative := strings.TrimPrefix(name, prefix)
+			result.Files = append(result.Files, ACDPreviewFile{Path: relative, Size: int64(len(data))})
+			result.files[relative] = data
 		}
 	}
 	return result
