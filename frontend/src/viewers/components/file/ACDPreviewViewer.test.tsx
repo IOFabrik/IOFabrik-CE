@@ -77,7 +77,8 @@ const skeleton = root + '/' + root + '.xml';
 const routines = root + '/Programs/P/Routines/';
 const aoiRoutines = root + '/AddOnInstructionDefinitions/Valve/Routines/';
 const originalST = 'Count := 9;\r\n';
-const originalXML = '<Routine Name="Sequence" Type="RLL"><RLLContent/></Routine>\r\n';
+const aoiOriginalST = '/* ExportedComment */\r\nCommand := 1;\r\n';
+const originalXML = '<Routine Name="Sequence" Type="RLL"><RLLContent><Rung Number="0" Type="N"><Text><![CDATA[CPT(Destination,MissingContact+1);]]></Text></Rung></RLLContent></Routine>\r\n';
 const original = (path: string, text: string) => ({
   path,
   size: Buffer.byteLength(text),
@@ -98,7 +99,7 @@ function fixture(extra: Record<string, string> = {}) {
     [routines + 'Logic.st']: originalST,
     [routines + 'Sequence.xml']: originalXML,
     [aoiRoutines + 'Logic.xml']: '<Routine Name="Logic" Type="ST"><STContent/></Routine>',
-    [aoiRoutines + 'Logic.st']: 'Command := 1;\r\n',
+    [aoiRoutines + 'Logic.st']: aoiOriginalST,
     ...extra,
   };
   const manifest = JSON.stringify({
@@ -173,7 +174,7 @@ describe('Explorer ACD preview', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Expand ActualValve' }));
     fireEvent.click(screen.getByRole('button', { name: 'Logic' }));
     fireEvent.click(screen.getByRole('button', { name: 'View original' }));
-    expect((await screen.findByLabelText('Original content')).textContent).toBe('Command := 1;\r\n');
+    expect((await screen.findByLabelText('Original content')).textContent).toBe(aoiOriginalST);
   });
 
   it.each(['Pending', 'Original', ''])('opens the exact %s ST sidecar for a selected routine', async variant => {
@@ -194,12 +195,12 @@ describe('Explorer ACD preview', () => {
     expect((await screen.findByLabelText('Original content')).textContent).toBe(text);
   });
 
-  it('opens the Organizer without transferring unrelated tag bodies and opens an unsupported routine in Raw', async () => {
-    const fbdPath = routines + 'Diagram.xml';
-    const fbd = '<Routine Name="Diagram" Type="FBD"><FBDContent/></Routine>\r\n';
+  it.each(['FBD', 'SFC'])('opens %s in Raw without transferring unrelated tag bodies', async type => {
+    const descriptorPath = routines + 'Diagram.xml';
+    const descriptor = `<Routine Name="Diagram" Type="${type}"><${type}Content/></Routine>\r\n`;
     const unrelated = root + '/Tags/Large.xml';
     const data = fixture({
-      [fbdPath]: fbd,
+      [descriptorPath]: descriptor,
       [unrelated]: '<Tag Name="Large" DataType="DINT"><Data>' + '0'.repeat(2 << 20) + '</Data></Tag>',
     });
     mocks.read.mockResolvedValue(capture(data));
@@ -214,8 +215,153 @@ describe('Explorer ACD preview', () => {
     expect(mocks.header.mock.calls.some(call => call[3] === unrelated)).toBe(true);
     expect(mocks.file.mock.calls.some(call => call[3] === unrelated)).toBe(false);
     fireEvent.click(screen.getByRole('button', { name: 'View original' }));
-    expect((await screen.findByLabelText('Original content')).textContent).toBe(fbd);
-    expect(mocks.file).toHaveBeenCalledWith('C:\\Project', 'Controls/Fixture.ACD', 'snapshot', fbdPath, 0, Buffer.byteLength(fbd));
+    expect((await screen.findByLabelText('Original content')).textContent).toBe(descriptor);
+    expect(mocks.file).toHaveBeenCalledWith('C:\\Project', 'Controls/Fixture.ACD', 'snapshot', descriptorPath, 0, Buffer.byteLength(descriptor));
+  });
+
+  it('renders every ST online-edit body and keeps each original available in Raw', async () => {
+    const originalPath = routines + 'Logic.Original.st';
+    const pendingPath = routines + 'Logic.Pending.st';
+    const original = 'OriginalCounter := 1;\r\n';
+    const pending = 'PendingCounter := 2;\r\n';
+    const descriptor = '<Routine Name="Logic" Type="ST"><STContent OnlineEditType="Original"/><STContent OnlineEditType="Pending"/></Routine>';
+    const data = fixture({
+      [routines + 'Logic.xml']: descriptor,
+      [originalPath]: original,
+      [pendingPath]: pending,
+    });
+    data.files = data.files.filter(file => file.path !== routines + 'Logic.st');
+    mocks.read.mockResolvedValue(capture(data));
+    render(<ACDPreviewViewer filePath={acdPath} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Expand P' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Logic' }));
+    expect(await screen.findByText('OriginalCounter', { exact: true })).toBeVisible();
+    expect(await screen.findByText('PendingCounter', { exact: true })).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'View original' }));
+    expect(screen.getByRole('combobox', { name: 'Preview file' })).toHaveValue(routines + 'Logic.xml');
+    for (const [path, text] of [[originalPath, original], [pendingPath, pending]]) {
+      fireEvent.change(screen.getByRole('combobox', { name: 'Preview file' }), { target: { value: path } });
+      expect((await screen.findByLabelText('Original content')).textContent).toBe(text);
+    }
+  });
+
+  it('loads referenced module schemas for I/O and ordinary tags without transferring values', async () => {
+    const modulePath = root + '/Modules/SchemaDrive.xml';
+    const open = '<Module Name="SchemaDrive"><Communications><Connections><Connection Name="Read"><InputTag ExternalAccess="Read/Write"><Data Format="Decorated"><Structure DataType="AB:SchemaDrive:I:0">';
+    const close = '</Structure></Data></InputTag></Connection></Connections></Communications></Module>';
+    const member = '<ArrayMember Name="Data" DataType="INT" Dimensions="20000">';
+    const schema = open + member + '</ArrayMember>' + close;
+    const metadata = open + close;
+    const elements = Array.from({ length: 20000 }, (_, index) => `<Element Index="${index}" Value="123"/>`).join('');
+    const original = open + member + elements + '</ArrayMember>' + close;
+    const data = fixture({
+      [modulePath]: original,
+      [routines + 'Logic.xml']: '<Routine Name="Logic" Type="RLL"><RLLContent><Rung Number="0" Type="N"><Text><![CDATA[XIC(SchemaDrive:I.Data[0].0)XIC(Buffer.Data[1].0)OTE(Ready);]]></Text></Rung></RLLContent></Routine>',
+      [root + '/Programs/P/Tags/Ready.xml']: '<Tag Name="Ready" DataType="BOOL" TagType="Base"/>',
+      [root + '/Tags/Buffer.xml']: '<Tag Name="Buffer" DataType="AB:SchemaDrive:I:0" TagType="Base"/>',
+    });
+    mocks.read.mockResolvedValue(capture(data));
+    const readMetadata = mocks.metadata.getMockImplementation()!;
+    mocks.metadata.mockImplementation(async (...args) => args[3] === modulePath
+      ? Buffer.from(metadata).toString('base64') : readMetadata(...args));
+    mocks.schema.mockResolvedValue(Buffer.from(schema).toString('base64'));
+    render(<ACDPreviewViewer filePath={acdPath} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Expand P' }));
+    expect(mocks.schema).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Logic' }));
+    await waitFor(() => expect(mocks.schema).toHaveBeenCalledWith(
+      'C:\\Project', 'Controls/Fixture.ACD', 'snapshot', modulePath, 256 << 10,
+    ));
+    await waitFor(() => expect(screen.queryByText('Loading routine…')).not.toBeInTheDocument());
+    expect(mocks.schema).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText(/Could not resolve (?:SchemaDrive|Buffer)/)).not.toBeInTheDocument();
+    expect(mocks.file.mock.calls.some(call => call[3] === root + '/Tags/Buffer.xml')).toBe(false);
+    expect(screen.queryByText(/The routine could not be displayed/)).not.toBeInTheDocument();
+    expect(mocks.file.mock.calls.some(call => call[3] === modulePath)).toBe(false);
+  });
+
+  it('ignores an ST body arriving after the user selects another routine', async () => {
+    const data = fixture();
+    mocks.read.mockResolvedValue(capture(data));
+    const read = mocks.file.getMockImplementation()!;
+    let completeST: (value: string) => void = () => {};
+    mocks.file.mockImplementation((...args) => args[3] === routines + 'Logic.st'
+      ? new Promise(resolve => { completeST = resolve; }) : read(...args));
+
+    render(<ACDPreviewViewer filePath={acdPath} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Expand P' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Logic' }));
+    await waitFor(() => expect(mocks.file).toHaveBeenCalledWith(
+      'C:\\Project', 'Controls/Fixture.ACD', 'snapshot', routines + 'Logic.st', 0, Buffer.byteLength(originalST),
+    ));
+    fireEvent.click(screen.getByRole('button', { name: 'Sequence' }));
+    await act(async () => completeST(Buffer.from(originalST).toString('base64')));
+    expect(screen.getByRole('button', { name: 'Sequence' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.queryByText('Count := 9;')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
+    expect(await screen.findByRole('combobox', { name: 'Preview file' })).toHaveValue(routines + 'Sequence.xml');
+    expect((await screen.findByLabelText('Original content')).textContent).toBe(originalXML);
+  });
+
+  it('renders selected program and AOI routines and keeps unresolved operands visible', async () => {
+    const aoiLadder = '<Routine Name="Coil" Type="RLL"><RLLContent><Rung Number="0" Type="N"><Text><![CDATA[XIC(AOISensor);]]></Text></Rung></RLLContent></Routine>';
+    const unrelated = root + '/Tags/Large.xml';
+    const data = fixture({
+      [aoiRoutines + 'Coil.xml']: aoiLadder,
+      [unrelated]: '<Tag Name="Large" DataType="DINT"><Data>' + '0'.repeat(2 << 20) + '</Data></Tag>',
+    });
+    mocks.read.mockResolvedValue(capture(data));
+
+    render(<ACDPreviewViewer filePath={acdPath} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Expand P' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Logic' }));
+    expect(await screen.findByText('Count', { exact: true })).toBeVisible();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Sequence' }));
+    expect(await screen.findByText('Could not resolve MissingContact in this routine.')).toBeVisible();
+    expect(screen.queryByText('The routine could not be displayed.')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Expand Valve' }));
+    const sameNameRoutines = screen.getAllByRole('button', { name: 'Logic' });
+    expect(sameNameRoutines).toHaveLength(2);
+    fireEvent.click(sameNameRoutines[1]);
+    expect(await screen.findByText('Command', { exact: true })).toBeVisible();
+    expect(screen.queryByText('Could not resolve ExportedComment in this routine.')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'View original' }));
+    expect(screen.getByRole('combobox', { name: 'Preview file' })).toHaveValue(aoiRoutines + 'Logic.st');
+    expect((await screen.findByLabelText('Original content')).textContent).toBe(aoiOriginalST);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Pretty' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Coil' }));
+    expect(await screen.findByText('Could not resolve AOISensor in this routine.')).toBeVisible();
+    expect(mocks.header.mock.calls.some(call => call[3] === unrelated)).toBe(true);
+    expect(mocks.file.mock.calls.some(call => call[3] === unrelated)).toBe(false);
+  });
+
+  it('cannot restore a routine result from the snapshot that regeneration replaced', async () => {
+    const data = fixture();
+    mocks.read.mockResolvedValueOnce(capture(data, 'old')).mockResolvedValue(capture(data, 'new'));
+    const read = mocks.file.getMockImplementation()!;
+    let complete: (value: string) => void = () => {};
+    mocks.file.mockImplementation((...args) => args[2] === 'old' && args[3] === routines + 'Logic.st'
+      ? new Promise(resolve => { complete = resolve; }) : read(...args));
+
+    render(<ACDPreviewViewer filePath={acdPath} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Expand P' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Logic' }));
+    await waitFor(() => expect(mocks.file).toHaveBeenCalledWith(
+      'C:\\Project', 'Controls/Fixture.ACD', 'old', routines + 'Logic.st', 0, Buffer.byteLength(originalST),
+    ));
+    act(() => {
+      mocks.notification = { status: 'success', published: true, repoPath: 'C:\\Project',
+        filePath: acdPath, startedAt: 0, operationId: 'replaced', message: '' };
+      mocks.subscribers.forEach(notify => notify());
+    });
+    await waitFor(() => expect(mocks.read).toHaveBeenCalledTimes(2));
+    await act(async () => complete(Buffer.from(originalST).toString('base64')));
+    expect(await screen.findByRole('button', { name: 'Controller Fixture' })).toBeVisible();
+    expect(screen.queryByRole('heading', { name: 'Logic' })).not.toBeInTheDocument();
+    expect(screen.queryByText('Count', { exact: true })).not.toBeInTheDocument();
   });
 
   it('browses the verified controller offline and opens the exact ST and XML for the selected routines', async () => {

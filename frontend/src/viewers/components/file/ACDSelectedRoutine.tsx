@@ -1,0 +1,64 @@
+import { useEffect, useState } from 'react';
+import {
+  loadExplodedPreviewRoutine,
+  type ExplodedPreviewIndex,
+  type ExplodedPreviewRoutineEntry,
+  type ExplodedPreviewRoutineResult,
+  type VerifiedExplodedPreviewSource,
+} from 'ladder-visualizer';
+import { Button } from '../../../shared/ui/button';
+import LoadingState from '../../../shared/ui/LoadingState';
+import { L5XRoutineViewer } from './l5x/L5XRoutineViewer';
+
+export default function ACDSelectedRoutine({ index, source, selection, showRaw }: {
+  index: ExplodedPreviewIndex;
+  source: VerifiedExplodedPreviewSource;
+  selection: ExplodedPreviewRoutineEntry;
+  showRaw: () => void;
+}) {
+  const renderable = selection.type === 'RLL' || selection.type === 'ST';
+  const [result, setResult] = useState<ExplodedPreviewRoutineResult | 'unreadable'>();
+  useEffect(() => {
+    if (!renderable) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    void loadExplodedPreviewRoutine(source, index, selection.id, { signal }).then(routine => {
+      if (!signal.aborted) setResult(routine);
+    }, () => {
+      if (!signal.aborted) setResult('unreadable');
+    });
+    return () => controller.abort();
+  }, [index, source, selection.id, renderable]);
+
+  return (
+    <>
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-theme-default px-3 py-2">
+        <h3 className="min-w-0 truncate text-sm font-semibold text-theme-primary">{selection.name}</h3>
+        <Button size="sm" variant="secondary" className="shrink-0" onClick={showRaw}>View original</Button>
+      </div>
+      {!renderable ? (
+        <p className="p-4 text-sm text-theme-secondary">Graphical preview is unavailable for {selection.type} routines.</p>
+      ) : !result ? (
+        <LoadingState message="Loading routine…" />
+      ) : (
+        <>
+          {(result === 'unreadable' || !result.routine) && (
+            <p role="status" className="p-4 text-sm text-theme-secondary">The routine could not be displayed. Use Raw to inspect the original.</p>
+          )}
+          {result !== 'unreadable' && !!result.diagnostics.length && (
+            <div role="status" className="max-h-24 shrink-0 overflow-auto border-b border-theme-default px-3 py-2 text-xs text-theme-secondary">
+              <ul className="list-disc space-y-1 pl-4">
+                {result.diagnostics.map((diagnostic, index) => <li key={index}>{diagnostic.message}</li>)}
+              </ul>
+            </div>
+          )}
+          {result !== 'unreadable' && result.routine && (
+            <div className="min-h-0 flex-1 overflow-hidden">
+              <L5XRoutineViewer routine={result.routine} instructionContext={result.instructionContext} />
+            </div>
+          )}
+        </>
+      )}
+    </>
+  );
+}
