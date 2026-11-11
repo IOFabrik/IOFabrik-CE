@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { repoStore } = vi.hoisted(() => ({
@@ -11,6 +11,7 @@ const { repoStore } = vi.hoisted(() => ({
 const { layoutStore } = vi.hoisted(() => ({
   layoutStore: {
     current: null as Record<string, unknown> | null,
+    listeners: new Set<() => void>(),
   },
 }));
 
@@ -27,7 +28,17 @@ vi.mock('../../../context', () => ({
       () => repoStore.current,
     );
   },
-  useLayout: () => layoutStore.current,
+  useLayout: () => {
+    const { useSyncExternalStore } = require('react') as typeof import('react');
+    return useSyncExternalStore(
+      listener => {
+        layoutStore.listeners.add(listener);
+        return () => layoutStore.listeners.delete(listener);
+      },
+      () => layoutStore.current,
+      () => layoutStore.current,
+    );
+  },
 }));
 
 vi.mock('../../../../bindings/iofabrik/services/filedialogservice', () => ({
@@ -62,7 +73,7 @@ vi.mock('../components/ProjectSetupBanner', () => ({
 }));
 
 vi.mock('../../../viewers/components/shared/ViewerRenderer', () => ({
-  ViewerRenderer: () => <div>Viewer</div>,
+  ViewerRenderer: ({ filePath }: { filePath: string }) => <div>{filePath}</div>,
   getViewerForFile: vi.fn(),
   getViewerById: vi.fn(),
 }));
@@ -83,6 +94,7 @@ vi.mock('../../auth/components/GitHubDeviceFlowModal', () => ({
 }));
 
 import ExplorerPage from './ExplorerPage';
+import { getViewerById } from '../../../viewers/components/shared/ViewerRenderer';
 
 function createRepoValue(overrides: Record<string, unknown> = {}) {
   return {
@@ -125,8 +137,36 @@ describe('ExplorerPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     repoStore.listeners.clear();
+    layoutStore.listeners.clear();
     repoStore.current = null;
     layoutStore.current = null;
+  });
+
+  it('unmounts the ACD preview when another Explorer tab is active', () => {
+    repoStore.current = createRepoValue();
+    const explorerTabs = [
+      { id: 'file-browser', type: 'file-browser', title: 'File Browser', isPinned: true },
+      { id: 'acd', type: 'file', title: 'Controller.ACD', filePath: '/tmp/repo/Controller.ACD', viewerId: 'acd-preview' },
+      { id: 'text', type: 'file', title: 'README.md', filePath: '/tmp/repo/README.md', viewerId: 'text' },
+    ];
+    vi.mocked(getViewerById).mockImplementation(id => ({
+      id, name: id, canHandle: () => true, component: () => null, unmountWhenInactive: id === 'acd-preview',
+    }));
+    layoutStore.current = createLayoutValue({ explorerTabs, activeExplorerTab: 'acd' });
+    render(<ExplorerPage />);
+    expect(screen.getByText('/tmp/repo/Controller.ACD')).toBeVisible();
+    expect(screen.getByText('/tmp/repo/README.md')).toBeInTheDocument();
+
+    const activate = (tab: string) => act(() => {
+      layoutStore.current = createLayoutValue({ explorerTabs, activeExplorerTab: tab });
+      layoutStore.listeners.forEach(listener => listener());
+    });
+    activate('text');
+    expect(screen.queryByText('/tmp/repo/Controller.ACD')).not.toBeInTheDocument();
+    expect(screen.getByText('/tmp/repo/README.md')).toBeVisible();
+
+    activate('acd');
+    expect(screen.getByText('/tmp/repo/Controller.ACD')).toBeVisible();
   });
 
   it('opens the GitHub device flow modal from the publish banner when auth starts', async () => {

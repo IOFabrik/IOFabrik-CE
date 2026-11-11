@@ -16,7 +16,7 @@ func TestWorkingCopyACDPreviewWindowsHiddenAndJunction(t *testing.T) {
 	if result.Status != ACDPreviewVerified {
 		t.Fatalf("hidden signed preview returned %q", result.Status)
 	}
-	assertBrowseRawBytes(t, preview, result.Files)
+	assertBrowseRawBytes(t, svc, project, preview, result)
 	target := "Backing"
 	if err := os.Rename(preview, filepath.Join(filepath.Dir(preview), target)); err != nil {
 		t.Fatal(err)
@@ -56,5 +56,5 @@ func TestWorkingCopyACDPreviewWindowsRetriesWhileSourceIsOpenForWrite(t *testing
 	if result.Status != ACDPreviewStale {
 		t.Fatalf("same-size edit returned %q", result.Status)
 	}
-	assertBrowseRawBytes(t, preview, result.Files)
+	assertBrowseRawBytes(t, svc, project, preview, result)
 }

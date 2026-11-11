@@ -50,22 +50,26 @@ func writeBrowseManifest(t *testing.T, preview string, manifest acdpair.Manifest
 	}
 }
 
-func assertBrowseRawBytes(t *testing.T, preview string, files []ACDPreviewFile) {
+func assertBrowseRawBytes(t *testing.T, svc *FileSystemService, project, preview string, snapshot ACDPreviewSnapshot) {
 	t.Helper()
 	var total int64
-	for _, file := range files {
+	for _, file := range snapshot.Files {
 		if !acdpair.SafePath(file.Path) || !acdpair.Owned(file.Path) {
 			t.Fatalf("unexpected path in Raw: %q", file.Path)
 		}
-		data, err := base64.StdEncoding.DecodeString(file.DataBase64)
+		encoded, err := svc.ReadWorkingCopyACDPreviewFile(t.Context(), project, browseACD, snapshot.SnapshotID, file.Path, 0, file.Size)
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := base64.StdEncoding.DecodeString(encoded)
 		want, readErr := os.ReadFile(filepath.Join(preview, filepath.FromSlash(file.Path)))
 		if err != nil || readErr != nil || int64(len(data)) != file.Size || !bytes.Equal(data, want) {
 			t.Fatalf("captured bytes for %q differ from original: %v %v", file.Path, err, readErr)
 		}
 		total += file.Size
 	}
-	if len(files) > maxWorkingPreviewFiles || total > maxWorkingPreviewBytes {
-		t.Fatalf("capture exceeded bounds: %d files, %d bytes", len(files), total)
+	if len(snapshot.Files) > maxWorkingPreviewFiles || total > maxWorkingPreviewBytes {
+		t.Fatalf("capture exceeded bounds: %d files, %d bytes", len(snapshot.Files), total)
 	}
 }
 
@@ -120,11 +124,12 @@ func TestWorkingCopyACDPreviewVerification(t *testing.T) {
 			if test.change != nil {
 				test.change(t, project, preview, manifest)
 			}
-			result := NewFileSystemService().ReadWorkingCopyACDPreview(t.Context(), project, browseACD)
+			svc := NewFileSystemService()
+			result := svc.ReadWorkingCopyACDPreview(t.Context(), project, browseACD)
 			if result.Status != test.status || len(result.Files) == 0 {
 				t.Fatalf("capture returned status %q with %d files, expected %q and Raw", result.Status, len(result.Files), test.status)
 			}
-			assertBrowseRawBytes(t, preview, result.Files)
+			assertBrowseRawBytes(t, svc, project, preview, result)
 			if test.status == ACDPreviewVerified && len(result.Files) != len(manifest.Files)+1 {
 				t.Fatalf("verified capture omitted files: %d", len(result.Files))
 			}
@@ -173,11 +178,12 @@ func TestWorkingCopyACDPreviewRejectsHardlinkedSource(t *testing.T) {
 	if err := os.Link(source, source+".linked"); err != nil {
 		t.Fatalf("create test hardlink: %v", err)
 	}
-	result := NewFileSystemService().ReadWorkingCopyACDPreview(t.Context(), project, browseACD)
+	svc := NewFileSystemService()
+	result := svc.ReadWorkingCopyACDPreview(t.Context(), project, browseACD)
 	if result.Status != ACDPreviewUnsafe || len(result.Files) == 0 {
 		t.Fatalf("hardlinked ACD returned %q with %d files", result.Status, len(result.Files))
 	}
-	assertBrowseRawBytes(t, preview, result.Files)
+	assertBrowseRawBytes(t, svc, project, preview, result)
 }
 
 func TestWorkingCopyACDPreviewRejectsCaseCollision(t *testing.T) {

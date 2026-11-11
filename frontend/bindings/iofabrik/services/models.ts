@@ -8,7 +8,6 @@ import { Create as $Create } from "@wailsio/runtime";
 export class ACDPreviewFile {
     "path": string;
     "size": number;
-    "dataBase64": string;
 
     /** Creates a new ACDPreviewFile instance. */
     constructor($$source: Partial<ACDPreviewFile> = {}) {
@@ -17,9 +16,6 @@ export class ACDPreviewFile {
         }
         if (!("size" in $$source)) {
             this["size"] = 0;
-        }
-        if (!("dataBase64" in $$source)) {
-            this["dataBase64"] = "";
         }
 
         Object.assign(this, $$source);
@@ -37,6 +33,7 @@ export class ACDPreviewFile {
 export class ACDPreviewSnapshot {
     "status": ACDPreviewStatus;
     "revision": string;
+    "snapshotId": string;
     "files": ACDPreviewFile[];
 
     /** Creates a new ACDPreviewSnapshot instance. */
@@ -46,6 +43,9 @@ export class ACDPreviewSnapshot {
         }
         if (!("revision" in $$source)) {
             this["revision"] = "";
+        }
+        if (!("snapshotId" in $$source)) {
+            this["snapshotId"] = "";
         }
         if (!("files" in $$source)) {
             this["files"] = [];
@@ -58,10 +58,10 @@ export class ACDPreviewSnapshot {
      * Creates a new ACDPreviewSnapshot instance from a string or object.
      */
     static createFrom($$source: any = {}): ACDPreviewSnapshot {
-        const $$createField2_0 = $$createType1;
+        const $$createField3_0 = $$createType1;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("files" in $$parsedSource) {
-            $$parsedSource["files"] = $$createField2_0($$parsedSource["files"]);
+            $$parsedSource["files"] = $$createField3_0($$parsedSource["files"]);
         }
         return new ACDPreviewSnapshot($$parsedSource as Partial<ACDPreviewSnapshot>);
     }
@@ -82,6 +82,7 @@ export enum ACDPreviewStatus {
     ACDPreviewUnsafe = "unsafe",
     ACDPreviewChanged = "changed",
     ACDPreviewUnreadable = "unreadable",
+    ACDPreviewBusy = "busy",
 };
 
 export class AppFeatures {

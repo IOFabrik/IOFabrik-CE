@@ -5,6 +5,11 @@ import type { PreviewNotificationState } from '../../../domain/repo/hooks/usePre
 
 const mocks = vi.hoisted(() => ({
   read: vi.fn(),
+  file: vi.fn(),
+  header: vi.fn(),
+  metadata: vi.fn(),
+  schema: vi.fn(),
+  release: vi.fn(),
   revision: vi.fn(),
   generate: vi.fn(),
   notification: null as PreviewNotificationState | null,
@@ -18,13 +23,24 @@ vi.mock('../../../../bindings/iofabrik/services/filesystemservice', () => ({
     const result = mocks.revision(...args);
     return { cancelOn: () => result };
   },
-  ReadWorkingCopyACDPreview: (...args: unknown[]) => {
-    const result = mocks.read(...args);
-    return { cancelOn: (signal: AbortSignal) => {
-      if (result.cancel) signal.addEventListener('abort', result.cancel, { once: true });
-      return result;
-    } };
+  ReadWorkingCopyACDPreview: (...args: unknown[]) => mocks.read(...args),
+  ReadWorkingCopyACDPreviewFile: (...args: unknown[]) => {
+    const result = mocks.file(...args);
+    return Object.assign(result, { cancelOn: () => result });
   },
+  ReadWorkingCopyACDPreviewXMLHeader: (...args: unknown[]) => {
+    const result = mocks.header(...args);
+    return Object.assign(result, { cancelOn: () => result });
+  },
+  ReadWorkingCopyACDPreviewXMLMetadata: (...args: unknown[]) => {
+    const result = mocks.metadata(...args);
+    return Object.assign(result, { cancelOn: () => result });
+  },
+  ReadWorkingCopyACDPreviewXMLSchema: (...args: unknown[]) => {
+    const result = mocks.schema(...args);
+    return Object.assign(result, { cancelOn: () => result });
+  },
+  ReleaseWorkingCopyACDPreview: (...args: unknown[]) => mocks.release(...args),
 }));
 vi.mock('../../../context', async () => {
   const { useSyncExternalStore } = await import('react');
@@ -59,6 +75,7 @@ const acdPath = 'C:\\Project\\Controls\\Fixture.ACD';
 const root = 'RSLogix5000Content';
 const skeleton = root + '/' + root + '.xml';
 const routines = root + '/Programs/P/Routines/';
+const aoiRoutines = root + '/AddOnInstructionDefinitions/Valve/Routines/';
 const originalST = 'Count := 9;\r\n';
 const originalXML = '<Routine Name="Sequence" Type="RLL"><RLLContent/></Routine>\r\n';
 const original = (path: string, text: string) => ({
@@ -74,10 +91,14 @@ function fixture(extra: Record<string, string> = {}) {
     '.gitattributes': '* -text\n',
     [root + '/export-options.yaml']: options,
     [skeleton]: '<RSLogix5000Content TargetName="Fixture" TargetType="Controller" SoftwareRevision="34.01"><Controller Name="Fixture"><Programs/></Controller></RSLogix5000Content>',
+    [root + '/Tasks/MainTask.xml']: '<Task Name="MainTask" Type="CONTINUOUS"><ScheduledPrograms><ScheduledProgram Name="P"/></ScheduledPrograms></Task>',
     [root + '/Programs/P/P.xml']: '<Program Name="P" MainRoutineName="Logic"><Routines/></Program>',
+    [root + '/AddOnInstructionDefinitions/Valve/Valve.xml']: '<AddOnInstructionDefinition Name="Valve"><Routines/></AddOnInstructionDefinition>',
     [routines + 'Logic.xml']: '<Routine Name="Logic" Type="ST"><STContent/></Routine>',
     [routines + 'Logic.st']: originalST,
     [routines + 'Sequence.xml']: originalXML,
+    [aoiRoutines + 'Logic.xml']: '<Routine Name="Logic" Type="ST"><STContent/></Routine>',
+    [aoiRoutines + 'Logic.st']: 'Command := 1;\r\n',
     ...extra,
   };
   const manifest = JSON.stringify({
@@ -99,6 +120,24 @@ function fixture(extra: Record<string, string> = {}) {
   };
 }
 
+function capture(data: ReturnType<typeof fixture>, snapshotId = 'snapshot') {
+  const readFile = (path: string, offset: number, length: number) => {
+    const original = data.files.find(file => file.path === path);
+    if (!original) throw new Error('Unknown captured file');
+    return Buffer.from(original.dataBase64, 'base64').subarray(offset, offset + length).toString('base64');
+  };
+  mocks.file.mockImplementation(async (_project, _acd, _snapshot, path, offset, length) => readFile(path, offset, length));
+  mocks.header.mockImplementation(async (_project, _acd, _snapshot, path, limit) => {
+    const prefix = Buffer.from(readFile(path, 0, limit), 'base64').toString('utf8');
+    const header = /^<[\w:.-]+(?:[^"'<>]|"[^"]*"|'[^']*')*>/.exec(prefix)?.[0];
+    if (!header) throw new Error('Unreadable fixture header');
+    return Buffer.from(header).toString('base64');
+  });
+  mocks.metadata.mockImplementation(async (_project, _acd, _snapshot, path, _paths, limit) => readFile(path, 0, limit));
+  mocks.schema.mockImplementation(async (_project, _acd, _snapshot, path, limit) => readFile(path, 0, limit));
+  return { ...data, snapshotId, files: data.files.map(({ path, size }) => ({ path, size })) };
+}
+
 describe('Explorer ACD preview', () => {
   beforeEach(() => {
     vi.resetAllMocks();
@@ -107,6 +146,7 @@ describe('Explorer ACD preview', () => {
     mocks.sdkEnabled = false;
     mocks.notification = null;
     mocks.revision.mockResolvedValue('first');
+    mocks.release.mockResolvedValue(undefined);
   });
 
   afterEach(() => {
@@ -115,8 +155,71 @@ describe('Explorer ACD preview', () => {
     vi.unstubAllGlobals();
   });
 
+  it('requests compact owner metadata without transferring a large inline default', async () => {
+    const ownerPath = root + '/AddOnInstructionDefinitions/Valve/Valve.xml';
+    const metadata = '<AddOnInstructionDefinition Name="ActualValve"><LocalTags><LocalTag Name="Counter" DataType="DINT"></LocalTag><LocalTag Name="After" DataType="BOOL"/></LocalTags></AddOnInstructionDefinition>';
+    const descriptor = metadata.replace('</LocalTag>', '<DefaultData>' + 'opaque'.repeat(70000) + '</DefaultData></LocalTag>');
+    const data = fixture({ [ownerPath]: descriptor });
+    mocks.read.mockResolvedValue(capture(data));
+    const readMetadata = mocks.metadata.getMockImplementation()!;
+    mocks.metadata.mockImplementation(async (...args) => args[3] === ownerPath
+      ? Buffer.from(metadata).toString('base64') : readMetadata(...args));
+
+    render(<ACDPreviewViewer filePath={acdPath} />);
+    expect(await screen.findByRole('button', { name: 'ActualValve' })).toBeVisible();
+    expect(mocks.metadata).toHaveBeenCalledWith('C:\\Project', 'Controls/Fixture.ACD', 'snapshot', ownerPath,
+      ['Tags/Tag', 'Parameters/Parameter', 'LocalTags/LocalTag'], 256 << 10);
+    expect(mocks.file.mock.calls.some(call => call[3] === ownerPath)).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: 'Expand ActualValve' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Logic' }));
+    fireEvent.click(screen.getByRole('button', { name: 'View original' }));
+    expect((await screen.findByLabelText('Original content')).textContent).toBe('Command := 1;\r\n');
+  });
+
+  it.each(['Pending', 'Original', ''])('opens the exact %s ST sidecar for a selected routine', async variant => {
+    const sidecar = routines + 'Logic.' + variant + '.st';
+    const text = 'Count := 42;\r\n';
+    const data = fixture({
+      [routines + 'Logic.xml']: `<Routine Name="Logic" Type="ST"><STContent OnlineEditType="${variant}"/></Routine>`,
+      [sidecar]: text,
+    });
+    data.files = data.files.filter(file => file.path !== routines + 'Logic.st');
+    mocks.read.mockResolvedValue(capture(data));
+    render(<ACDPreviewViewer filePath={acdPath} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Expand P' }));
+    expect(mocks.file.mock.calls.some(call => String(call[3]).endsWith('.st'))).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: 'Logic' }));
+    fireEvent.click(screen.getByRole('button', { name: 'View original' }));
+    expect(screen.getByRole('combobox', { name: 'Preview file' })).toHaveValue(sidecar);
+    expect((await screen.findByLabelText('Original content')).textContent).toBe(text);
+  });
+
+  it('opens the Organizer without transferring unrelated tag bodies and opens an unsupported routine in Raw', async () => {
+    const fbdPath = routines + 'Diagram.xml';
+    const fbd = '<Routine Name="Diagram" Type="FBD"><FBDContent/></Routine>\r\n';
+    const unrelated = root + '/Tags/Large.xml';
+    const data = fixture({
+      [fbdPath]: fbd,
+      [unrelated]: '<Tag Name="Large" DataType="DINT"><Data>' + '0'.repeat(2 << 20) + '</Data></Tag>',
+    });
+    mocks.read.mockResolvedValue(capture(data));
+
+    render(<ACDPreviewViewer filePath={acdPath} />);
+    expect(await screen.findByRole('button', { name: 'Controller Fixture' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'MainTask' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Valve' })).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Expand P' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Diagram' }));
+    expect(await screen.findByText(/graphical preview is unavailable/i)).toBeVisible();
+    expect(mocks.header.mock.calls.some(call => call[3] === unrelated)).toBe(true);
+    expect(mocks.file.mock.calls.some(call => call[3] === unrelated)).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: 'View original' }));
+    expect((await screen.findByLabelText('Original content')).textContent).toBe(fbd);
+    expect(mocks.file).toHaveBeenCalledWith('C:\\Project', 'Controls/Fixture.ACD', 'snapshot', fbdPath, 0, Buffer.byteLength(fbd));
+  });
+
   it('browses the verified controller offline and opens the exact ST and XML for the selected routines', async () => {
-    mocks.read.mockResolvedValue(fixture());
+    mocks.read.mockResolvedValue(capture(fixture()));
     render(<ACDPreviewViewer filePath={acdPath} />);
     expect(await screen.findByRole('button', { name: 'Controller Fixture' })).toBeVisible();
     expect(mocks.read).toHaveBeenCalledWith('C:\\Project', 'Controls/Fixture.ACD');
@@ -130,9 +233,8 @@ describe('Explorer ACD preview', () => {
       fireEvent.click(screen.getByRole('button', { name: routine }));
       fireEvent.click(screen.getByRole('button', { name: 'View original' }));
       expect(screen.getByRole('combobox', { name: 'Preview file' })).toHaveValue(routines + file);
-      expect(screen.getByLabelText('Original content').textContent).toBe(text);
+      expect((await screen.findByLabelText('Original content')).textContent).toBe(text);
       fireEvent.click(screen.getByRole('button', { name: 'Pretty' }));
-      fireEvent.click(within(screen.getByRole('tab', { selected: true })).getByTitle('Close tab'));
     }
   });
 
@@ -142,41 +244,41 @@ describe('Explorer ACD preview', () => {
     ['unreadable', 'The ACD or preview could not be read.'],
   ])('shows %s with recovery and any captured files', async (status, reason) => {
     mocks.sdkEnabled = true;
-    mocks.read.mockResolvedValue({ status, revision: 'first', files: [original('manifest.json', '{"captured":true}')] });
+    mocks.read.mockResolvedValue(capture({ status, revision: 'first', files: [original('manifest.json', '{"captured":true}')] }));
     render(<ACDPreviewViewer filePath={acdPath} />);
     expect(await screen.findByText(reason)).toBeVisible();
     expect(screen.queryByRole('button', { name: /Controller Fixture/ })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Generate preview' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Regenerate preview' }));
     expect(mocks.generate).toHaveBeenCalledWith(acdPath);
     fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
-    expect(screen.getByLabelText('Original content').textContent).toBe('{"captured":true}');
+    expect((await screen.findByLabelText('Original content')).textContent).toBe('{"captured":true}');
     expect(screen.getByText(reason)).toBeVisible();
   });
 
   it('keeps the original from an unsupported layout', async () => {
     const path = root + '/FutureCollection/Item.xml';
-    mocks.read.mockResolvedValue(fixture({ [path]: '<Future/>' }));
+    mocks.read.mockResolvedValue(capture(fixture({ [path]: '<Future/>' })));
     render(<ACDPreviewViewer filePath={acdPath} />);
     expect(await screen.findByText('This preview uses an unsupported layout.')).toBeVisible();
     expect(screen.queryByRole('button', { name: 'Controller Fixture' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
     fireEvent.change(screen.getByRole('combobox', { name: 'Preview file' }), { target: { value: path } });
-    expect(screen.getByLabelText('Original content').textContent).toBe('<Future/>');
+    expect((await screen.findByLabelText('Original content')).textContent).toBe('<Future/>');
   });
 
-  it('keeps Raw when the app window has no Web Crypto', async () => {
+  it('opens the verified Organizer and Raw when the app window has no Web Crypto', async () => {
     vi.stubGlobal('crypto', {});
-    mocks.read.mockResolvedValue(fixture());
+    mocks.read.mockResolvedValue(capture(fixture()));
     render(<ACDPreviewViewer filePath={acdPath} />);
-    expect(await screen.findByText('This app window cannot check the preview file hashes.')).toBeVisible();
+    expect(await screen.findByRole('button', { name: 'Controller Fixture' })).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
     expect(screen.getByRole('combobox', { name: 'Preview file' })).toHaveValue('manifest.json');
+    expect(await screen.findByLabelText('Original content')).toBeVisible();
   });
 
   it('discards a superseded load when a nested preview file changes', async () => {
-    let finish: (snapshot: ReturnType<typeof fixture>) => void = () => {};
-    const cancel = vi.fn();
-    mocks.read.mockReturnValueOnce(Object.assign(new Promise(resolve => { finish = resolve; }), { cancel }));
+    let finish: (snapshot: ReturnType<typeof capture>) => void = () => {};
+    mocks.read.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
     mocks.read.mockResolvedValue({ status: 'stale', revision: 'next', files: [] });
     render(<ACDPreviewViewer filePath={acdPath} />);
     await waitFor(() => expect(mocks.read).toHaveBeenCalledTimes(1));
@@ -187,13 +289,13 @@ describe('Explorer ACD preview', () => {
       } });
     });
     expect(await screen.findByText('The preview belongs to a different version of this ACD.')).toBeVisible();
-    expect(cancel).toHaveBeenCalledOnce();
-    await act(async () => finish(fixture()));
+    await act(async () => finish(capture(fixture(), 'discarded')));
+    expect(mocks.release).toHaveBeenCalledWith('C:\\Project', 'Controls/Fixture.ACD', 'discarded');
     expect(screen.queryByRole('button', { name: 'Controller Fixture' })).not.toBeInTheDocument();
   });
 
   it('reloads after generation publishes even when project refresh fails', async () => {
-    mocks.read.mockResolvedValueOnce({ status: 'missing', revision: 'first', files: [] }).mockResolvedValue(fixture());
+    mocks.read.mockResolvedValueOnce({ status: 'missing', revision: 'first', files: [] }).mockResolvedValue(capture(fixture()));
     render(<ACDPreviewViewer filePath={acdPath} />);
     expect(await screen.findByText('No generated preview was found for this ACD.')).toBeVisible();
     act(() => {
@@ -207,6 +309,31 @@ describe('Explorer ACD preview', () => {
       mocks.subscribers.forEach(notify => notify());
     });
     expect(mocks.read).toHaveBeenCalledTimes(2);
+  });
+
+  it('clears the routine and resets Pretty mode while checking a regenerated preview', async () => {
+    let finish: (snapshot: ReturnType<typeof capture>) => void = () => {};
+    mocks.read.mockResolvedValueOnce(capture(fixture(), 'old'))
+      .mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    render(<ACDPreviewViewer filePath={acdPath} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Expand P' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Logic' }));
+    fireEvent.click(screen.getByRole('button', { name: 'View original' }));
+    expect(await screen.findByLabelText('Original content')).toBeVisible();
+
+    act(() => {
+      mocks.notification = { status: 'success', published: true, repoPath: 'C:\\Project',
+        filePath: acdPath, startedAt: 0, operationId: 'replacement', message: '' };
+      mocks.subscribers.forEach(notify => notify());
+    });
+    expect(await screen.findByText('Checking preview…')).toBeVisible();
+    expect(screen.queryByLabelText('Original content')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Controller Fixture' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Pretty' })).toHaveAttribute('aria-pressed', 'true');
+    expect(mocks.release).toHaveBeenCalledWith('C:\\Project', 'Controls/Fixture.ACD', 'old');
+    await act(async () => finish(capture(fixture(), 'new')));
+    expect(await screen.findByRole('button', { name: 'Controller Fixture' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'View original' })).not.toBeInTheDocument();
   });
 
   it('reloads when an unobserved disk change advances the captured revision', async () => {

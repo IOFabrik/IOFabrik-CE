@@ -11,7 +11,9 @@ import (
 )
 
 // FileSystemService provides file system operations
-type FileSystemService struct{}
+type FileSystemService struct {
+	acdPreviews acdPreviewCache
+}
 
 // NewFileSystemService creates a new FileSystemService
 func NewFileSystemService() *FileSystemService {
