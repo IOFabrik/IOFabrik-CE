@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   file: vi.fn(),
   header: vi.fn(),
   metadata: vi.fn(),
+  schema: vi.fn(),
   release: vi.fn(),
   revision: vi.fn(),
   generate: vi.fn(),
@@ -33,6 +34,10 @@ vi.mock('../../../../bindings/iofabrik/services/filesystemservice', () => ({
   },
   ReadWorkingCopyACDPreviewXMLMetadata: (...args: unknown[]) => {
     const result = mocks.metadata(...args);
+    return Object.assign(result, { cancelOn: () => result });
+  },
+  ReadWorkingCopyACDPreviewXMLSchema: (...args: unknown[]) => {
+    const result = mocks.schema(...args);
     return Object.assign(result, { cancelOn: () => result });
   },
   ReleaseWorkingCopyACDPreview: (...args: unknown[]) => mocks.release(...args),
@@ -130,6 +135,7 @@ function capture(data: ReturnType<typeof fixture>, snapshotId = 'snapshot') {
     return Buffer.from(header).toString('base64');
   });
   mocks.metadata.mockImplementation(async (_project, _acd, _snapshot, path, _paths, limit) => readFile(path, 0, limit));
+  mocks.schema.mockImplementation(async (_project, _acd, _snapshot, path, limit) => readFile(path, 0, limit));
   return { ...data, snapshotId, files: data.files.map(({ path, size }) => ({ path, size })) };
 }
 
@@ -237,6 +243,38 @@ describe('Explorer ACD preview', () => {
       fireEvent.change(screen.getByRole('combobox', { name: 'Preview file' }), { target: { value: path } });
       expect((await screen.findByLabelText('Original content')).textContent).toBe(text);
     }
+  });
+
+  it('loads referenced module I/O schema without transferring its value payload', async () => {
+    const modulePath = root + '/Modules/SchemaDrive.xml';
+    const open = '<Module Name="SchemaDrive"><Communications><Connections><Connection Name="Read"><InputTag ExternalAccess="Read/Write"><Data Format="Decorated"><Structure DataType="AB:SchemaDrive:I:0">';
+    const close = '</Structure></Data></InputTag></Connection></Connections></Communications></Module>';
+    const member = '<ArrayMember Name="Data" DataType="INT" Dimensions="20000">';
+    const schema = open + member + '</ArrayMember>' + close;
+    const metadata = open + close;
+    const elements = Array.from({ length: 20000 }, (_, index) => `<Element Index="${index}" Value="123"/>`).join('');
+    const original = open + member + elements + '</ArrayMember>' + close;
+    const data = fixture({
+      [modulePath]: original,
+      [routines + 'Logic.xml']: '<Routine Name="Logic" Type="RLL"><RLLContent><Rung Number="0" Type="N"><Text><![CDATA[XIC(SchemaDrive:I.Data[0].0)OTE(Ready);]]></Text></Rung></RLLContent></Routine>',
+      [root + '/Programs/P/Tags/Ready.xml']: '<Tag Name="Ready" DataType="BOOL" TagType="Base"/>',
+    });
+    mocks.read.mockResolvedValue(capture(data));
+    const readMetadata = mocks.metadata.getMockImplementation()!;
+    mocks.metadata.mockImplementation(async (...args) => args[3] === modulePath
+      ? Buffer.from(metadata).toString('base64') : readMetadata(...args));
+    mocks.schema.mockResolvedValue(Buffer.from(schema).toString('base64'));
+    render(<ACDPreviewViewer filePath={acdPath} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Expand P' }));
+    expect(mocks.schema).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Logic' }));
+    await waitFor(() => expect(mocks.schema).toHaveBeenCalledWith(
+      'C:\\Project', 'Controls/Fixture.ACD', 'snapshot', modulePath, 256 << 10,
+    ));
+    await waitFor(() => expect(screen.queryByText('Loading routine…')).not.toBeInTheDocument());
+    expect(screen.queryByText(/Could not resolve SchemaDrive/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/The routine could not be displayed/)).not.toBeInTheDocument();
+    expect(mocks.file.mock.calls.some(call => call[3] === modulePath)).toBe(false);
   });
 
   it('ignores an ST body arriving after the user selects another routine', async () => {
