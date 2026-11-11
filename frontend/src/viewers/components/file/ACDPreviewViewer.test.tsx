@@ -195,6 +195,32 @@ describe('Explorer ACD preview', () => {
     expect(mocks.file).toHaveBeenCalledWith('C:\\Project', 'Controls/Fixture.ACD', 'snapshot', descriptorPath, 0, Buffer.byteLength(descriptor));
   });
 
+  it('renders every ST online-edit body and keeps each original available in Raw', async () => {
+    const originalPath = routines + 'Logic.Original.st';
+    const pendingPath = routines + 'Logic.Pending.st';
+    const original = 'OriginalCounter := 1;\r\n';
+    const pending = 'PendingCounter := 2;\r\n';
+    const descriptor = '<Routine Name="Logic" Type="ST"><STContent OnlineEditType="Original"/><STContent OnlineEditType="Pending"/></Routine>';
+    const data = fixture({
+      [routines + 'Logic.xml']: descriptor,
+      [originalPath]: original,
+      [pendingPath]: pending,
+    });
+    data.files = data.files.filter(file => file.path !== routines + 'Logic.st');
+    mocks.read.mockResolvedValue(capture(data));
+    render(<ACDPreviewViewer filePath={acdPath} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Expand P' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Logic' }));
+    expect(await screen.findByText('OriginalCounter', { exact: true })).toBeVisible();
+    expect(await screen.findByText('PendingCounter', { exact: true })).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'View original' }));
+    expect(screen.getByRole('combobox', { name: 'Preview file' })).toHaveValue(routines + 'Logic.xml');
+    for (const [path, text] of [[originalPath, original], [pendingPath, pending]]) {
+      fireEvent.change(screen.getByRole('combobox', { name: 'Preview file' }), { target: { value: path } });
+      expect((await screen.findByLabelText('Original content')).textContent).toBe(text);
+    }
+  });
+
   it('ignores an ST body arriving after the user selects another routine', async () => {
     const data = fixture();
     mocks.read.mockResolvedValue(capture(data));
