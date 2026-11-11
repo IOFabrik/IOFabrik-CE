@@ -245,7 +245,7 @@ describe('Explorer ACD preview', () => {
     }
   });
 
-  it('loads referenced module I/O schema without transferring its value payload', async () => {
+  it('loads referenced module schemas for I/O and ordinary tags without transferring values', async () => {
     const modulePath = root + '/Modules/SchemaDrive.xml';
     const open = '<Module Name="SchemaDrive"><Communications><Connections><Connection Name="Read"><InputTag ExternalAccess="Read/Write"><Data Format="Decorated"><Structure DataType="AB:SchemaDrive:I:0">';
     const close = '</Structure></Data></InputTag></Connection></Connections></Communications></Module>';
@@ -256,8 +256,9 @@ describe('Explorer ACD preview', () => {
     const original = open + member + elements + '</ArrayMember>' + close;
     const data = fixture({
       [modulePath]: original,
-      [routines + 'Logic.xml']: '<Routine Name="Logic" Type="RLL"><RLLContent><Rung Number="0" Type="N"><Text><![CDATA[XIC(SchemaDrive:I.Data[0].0)OTE(Ready);]]></Text></Rung></RLLContent></Routine>',
+      [routines + 'Logic.xml']: '<Routine Name="Logic" Type="RLL"><RLLContent><Rung Number="0" Type="N"><Text><![CDATA[XIC(SchemaDrive:I.Data[0].0)XIC(Buffer.Data[1].0)OTE(Ready);]]></Text></Rung></RLLContent></Routine>',
       [root + '/Programs/P/Tags/Ready.xml']: '<Tag Name="Ready" DataType="BOOL" TagType="Base"/>',
+      [root + '/Tags/Buffer.xml']: '<Tag Name="Buffer" DataType="AB:SchemaDrive:I:0" TagType="Base"/>',
     });
     mocks.read.mockResolvedValue(capture(data));
     const readMetadata = mocks.metadata.getMockImplementation()!;
@@ -272,7 +273,9 @@ describe('Explorer ACD preview', () => {
       'C:\\Project', 'Controls/Fixture.ACD', 'snapshot', modulePath, 256 << 10,
     ));
     await waitFor(() => expect(screen.queryByText('Loading routine…')).not.toBeInTheDocument());
-    expect(screen.queryByText(/Could not resolve SchemaDrive/)).not.toBeInTheDocument();
+    expect(mocks.schema).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText(/Could not resolve (?:SchemaDrive|Buffer)/)).not.toBeInTheDocument();
+    expect(mocks.file.mock.calls.some(call => call[3] === root + '/Tags/Buffer.xml')).toBe(false);
     expect(screen.queryByText(/The routine could not be displayed/)).not.toBeInTheDocument();
     expect(mocks.file.mock.calls.some(call => call[3] === modulePath)).toBe(false);
   });
