@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"iofabrik/internal/acdpair"
@@ -83,6 +84,63 @@ func TestACDPreviewXMLHeaderStopsBeforeTagValue(t *testing.T) {
 	newSnapshot := svc.ReadWorkingCopyACDPreview(t.Context(), project, browseACD)
 	if _, err := svc.ReadWorkingCopyACDPreviewXMLHeader(t.Context(), project, browseACD, newSnapshot.SnapshotID, largeBrowseTag, 16<<10); err == nil {
 		t.Fatal("accepted an XML header with a DTD")
+	}
+}
+
+func TestACDPreviewXMLMetadataSkipsLargeInlineDefaults(t *testing.T) {
+	project, preview, manifest := browsePreviewFixture(t)
+	owner := acdpair.ContentRoot + "/AddOnInstructionDefinitions/PathAOI/PathAOI.xml"
+	prefix := "\xef\xbb\xbf<?xml version=\"1.0\" encoding=\"utf-8\"?>\r\n<!-- metadata --><AddOnInstructionDefinition Name=\"ActualAOI\" xmlns:x=\"urn:fixture\">"
+	parameters := "<Parameters><Parameter Name=\"Input\" DataType=\"DINT\" Usage=\"Input\"/></Parameters>"
+	before := "<LocalTags><LocalTag Name=\"Counter\" DataType=\"DINT\" Description=\"a &amp; b\">"
+	after := "</LocalTag><LocalTag Name=\"After\" DataType=\"BOOL\"/></LocalTags></AddOnInstructionDefinition>"
+	body := "<DefaultData>" + string(bytes.Repeat([]byte("<Data Value=\"opaque\"/>"), 20000)) + "</DefaultData>"
+	original := []byte(prefix + parameters + before + body + after)
+	writeActionFile(t, preview, owner, original)
+	manifest.Files = slices.DeleteFunc(previewFixtureInventory(t, preview), func(file acdpair.File) bool {
+		return file.Path == acdpair.ManifestName
+	})
+	acdpairtest.Sign(&manifest)
+	writeBrowseManifest(t, preview, manifest)
+	svc := NewFileSystemService()
+	snapshot := svc.ReadWorkingCopyACDPreview(t.Context(), project, browseACD)
+	if snapshot.Status != ACDPreviewVerified {
+		t.Fatalf("capture returned %q", snapshot.Status)
+	}
+	paths := []string{"Parameters/Parameter", "LocalTags/LocalTag"}
+	got, err := svc.ReadWorkingCopyACDPreviewXMLMetadata(t.Context(), project, browseACD, snapshot.SnapshotID, owner, paths, 256<<10)
+	want := base64.StdEncoding.EncodeToString([]byte(prefix + parameters + before + after))
+	if err != nil || got != want {
+		t.Fatalf("metadata = %q, %v, want %q", got, err, want)
+	}
+	if _, err := svc.ReadWorkingCopyACDPreviewXMLMetadata(t.Context(), project, browseACD, snapshot.SnapshotID, owner, paths, 16); err == nil {
+		t.Fatal("accepted metadata beyond the response size limit")
+	}
+	if _, err := svc.ReadWorkingCopyACDPreviewXMLMetadata(t.Context(), t.TempDir(), browseACD, snapshot.SnapshotID, owner, paths, 256<<10); err == nil {
+		t.Fatal("accepted a snapshot from another project")
+	}
+	raw, err := svc.ReadWorkingCopyACDPreviewFile(t.Context(), project, browseACD, snapshot.SnapshotID, owner, 0, int64(len(original)))
+	if err != nil || raw != base64.StdEncoding.EncodeToString(original) {
+		t.Fatal("metadata projection changed the captured original")
+	}
+}
+
+func TestACDPreviewXMLMetadataRejectsUnsafeXML(t *testing.T) {
+	for _, content := range []string{
+		"<!DOCTYPE Program [<!ENTITY data 'value'>]><Program Name=\"&data;\"/>",
+		"<Program><LocalTags><LocalTag Name=\"Tag\"><Data></LocalTag></LocalTags></Program>",
+		"<Program/><Program/>",
+		"<Program/><?xml version=\"1.0\"?>",
+		"<Program>" + strings.Repeat("<Data>", 300) + strings.Repeat("</Data>", 300) + "</Program>",
+	} {
+		t.Run(content[:min(len(content), 32)], func(t *testing.T) {
+			svc := NewFileSystemService()
+			scope := acdPreviewScope{t.TempDir(), browseACD}
+			id := svc.acdPreviews.store(scope, map[string][]byte{"owner.xml": []byte(content)})
+			if _, err := svc.ReadWorkingCopyACDPreviewXMLMetadata(t.Context(), scope.project, browseACD, id, "owner.xml", []string{"LocalTags/LocalTag"}, 256<<10); err == nil {
+				t.Fatal("accepted invalid or over-depth source XML")
+			}
+		})
 	}
 }
 

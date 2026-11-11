@@ -32,7 +32,7 @@
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "cmdk": "^1.1.1",
-    "ladder-visualizer": "git+https://github.com/IOFabrik/ladder-visualizer.git#304e3c8aae6211f3c3ee89cdc714427545da0274",
+    "ladder-visualizer": "git+https://github.com/IOFabrik/ladder-visualizer.git#32eb6372e74d392f8dfe8fbb03d66f9bdb1f4305",
     "lucide-react": "^0.562.0",
     "online-3d-viewer": "^0.18.0",
     "pixelmatch": "^7.1.0",
