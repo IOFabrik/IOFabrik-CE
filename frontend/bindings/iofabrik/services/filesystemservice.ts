@@ -140,6 +140,14 @@ export function ReadWorkingCopyACDPreviewXMLHeader(projectPath: string, acdPath:
 }
 
 /**
+ * ReadWorkingCopyACDPreviewXMLMetadata returns the root and requested element
+ * attributes from a capture. Original text, values, and unrelated children stay in Go.
+ */
+export function ReadWorkingCopyACDPreviewXMLMetadata(projectPath: string, acdPath: string, snapshotID: string, path: string, selectedPaths: string[], maxBytes: number): $CancellablePromise<string> {
+    return $Call.ByID(2083901831, projectPath, acdPath, snapshotID, path, selectedPaths, maxBytes);
+}
+
+/**
  * ReleaseWorkingCopyACDPreview makes a closed view's snapshot eligible for eviction.
  */
 export function ReleaseWorkingCopyACDPreview(projectPath: string, acdPath: string, snapshotID: string): $CancellablePromise<void> {

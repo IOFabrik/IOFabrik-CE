@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   read: vi.fn(),
   file: vi.fn(),
   header: vi.fn(),
+  metadata: vi.fn(),
   release: vi.fn(),
   revision: vi.fn(),
   generate: vi.fn(),
@@ -28,6 +29,10 @@ vi.mock('../../../../bindings/iofabrik/services/filesystemservice', () => ({
   },
   ReadWorkingCopyACDPreviewXMLHeader: (...args: unknown[]) => {
     const result = mocks.header(...args);
+    return Object.assign(result, { cancelOn: () => result });
+  },
+  ReadWorkingCopyACDPreviewXMLMetadata: (...args: unknown[]) => {
+    const result = mocks.metadata(...args);
     return Object.assign(result, { cancelOn: () => result });
   },
   ReleaseWorkingCopyACDPreview: (...args: unknown[]) => mocks.release(...args),
@@ -123,6 +128,7 @@ function capture(data: ReturnType<typeof fixture>, snapshotId = 'snapshot') {
     if (!header) throw new Error('Unreadable fixture header');
     return Buffer.from(header).toString('base64');
   });
+  mocks.metadata.mockImplementation(async (_project, _acd, _snapshot, path, _paths, limit) => readFile(path, 0, limit));
   return { ...data, snapshotId, files: data.files.map(({ path, size }) => ({ path, size })) };
 }
 
@@ -141,6 +147,27 @@ describe('Explorer ACD preview', () => {
     cleanup();
     vi.useRealTimers();
     vi.unstubAllGlobals();
+  });
+
+  it('requests compact owner metadata without transferring a large inline default', async () => {
+    const ownerPath = root + '/AddOnInstructionDefinitions/Valve/Valve.xml';
+    const metadata = '<AddOnInstructionDefinition Name="ActualValve"><LocalTags><LocalTag Name="Counter" DataType="DINT"></LocalTag><LocalTag Name="After" DataType="BOOL"/></LocalTags></AddOnInstructionDefinition>';
+    const descriptor = metadata.replace('</LocalTag>', '<DefaultData>' + 'opaque'.repeat(70000) + '</DefaultData></LocalTag>');
+    const data = fixture({ [ownerPath]: descriptor });
+    mocks.read.mockResolvedValue(capture(data));
+    const readMetadata = mocks.metadata.getMockImplementation()!;
+    mocks.metadata.mockImplementation(async (...args) => args[3] === ownerPath
+      ? Buffer.from(metadata).toString('base64') : readMetadata(...args));
+
+    render(<ACDPreviewViewer filePath={acdPath} />);
+    expect(await screen.findByRole('button', { name: 'ActualValve' })).toBeVisible();
+    expect(mocks.metadata).toHaveBeenCalledWith('C:\\Project', 'Controls/Fixture.ACD', 'snapshot', ownerPath,
+      ['Tags/Tag', 'Parameters/Parameter', 'LocalTags/LocalTag'], 256 << 10);
+    expect(mocks.file.mock.calls.some(call => call[3] === ownerPath)).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: 'Expand ActualValve' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Logic' }));
+    fireEvent.click(screen.getByRole('button', { name: 'View original' }));
+    expect((await screen.findByLabelText('Original content')).textContent).toBe('Command := 1;\r\n');
   });
 
   it('opens the Organizer without transferring unrelated tag bodies and opens an unsupported routine in Raw', async () => {

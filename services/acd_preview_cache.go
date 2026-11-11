@@ -8,15 +8,18 @@ import (
 	"encoding/base64"
 	"encoding/xml"
 	"errors"
+	"io"
 	"path/filepath"
 	"strings"
 	"sync"
 )
 
 const (
-	maxCachedACDPreviewBytes = 64 << 20
-	maxCachedACDPreviews     = 128
-	maxACDPreviewHeaderBytes = 16 << 10
+	maxCachedACDPreviewBytes   = 64 << 20
+	maxCachedACDPreviews       = 128
+	maxACDPreviewHeaderBytes   = 16 << 10
+	maxACDPreviewMetadataBytes = 256 << 10
+	maxACDPreviewXMLDepth      = 256
 )
 
 type acdPreviewScope struct {
@@ -130,6 +133,98 @@ func (f *FileSystemService) ReadWorkingCopyACDPreviewXMLHeader(ctx context.Conte
 			}
 		}
 	}
+}
+
+// ReadWorkingCopyACDPreviewXMLMetadata returns the root and requested element
+// attributes from a capture. Original text, values, and unrelated children stay in Go.
+func (f *FileSystemService) ReadWorkingCopyACDPreviewXMLMetadata(ctx context.Context, projectPath, acdPath, snapshotID, path string, selectedPaths []string, maxBytes int64) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	scope := acdPreviewScope{filepath.Clean(projectPath), acdPath}
+	data, ok := f.acdPreviews.file(scope, snapshotID, path)
+	if !ok || maxBytes <= 0 || maxBytes > maxACDPreviewMetadataBytes {
+		return "", errors.New("the requested preview metadata is unavailable")
+	}
+	wanted := map[string]bool{"": true}
+	for _, selected := range selectedPaths {
+		parts := strings.Split(selected, "/")
+		for index, part := range parts {
+			if part == "" || part == "." || part == ".." {
+				return "", errors.New("the requested preview metadata path is invalid")
+			}
+			wanted[strings.Join(parts[:index+1], "/")] = true
+		}
+	}
+	xmlData := bytes.TrimPrefix(data, []byte("\xef\xbb\xbf"))
+	bomSize := int64(len(data) - len(xmlData))
+	decoder := xml.NewDecoder(previewContextReader{ctx, bytes.NewReader(xmlData)})
+	var stack []string
+	var retained []bool
+	var metadata []byte
+	rootClosed := false
+	for {
+		start := bomSize + decoder.InputOffset()
+		token, err := decoder.Token()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return "", errors.New("the preview metadata XML could not be read")
+		}
+		end := bomSize + decoder.InputOffset()
+		var part []byte
+		switch token := token.(type) {
+		case xml.StartElement:
+			if rootClosed || len(stack) >= maxACDPreviewXMLDepth {
+				return "", errors.New("the preview metadata XML has an invalid root or depth")
+			}
+			name := token.Name.Local
+			if token.Name.Space != "" {
+				name = "{" + token.Name.Space + "}" + name
+			}
+			stack = append(stack, name)
+			keep := wanted[strings.Join(stack[1:], "/")]
+			retained = append(retained, keep)
+			if len(stack) == 1 {
+				if end > maxACDPreviewHeaderBytes {
+					return "", errors.New("the preview XML header exceeds the size limit")
+				}
+				part = data[:end]
+			} else if keep {
+				part = data[start:end]
+			}
+		case xml.EndElement:
+			last := len(stack) - 1
+			if last < 0 {
+				return "", errors.New("the preview metadata XML has an invalid closing tag")
+			}
+			if retained[last] {
+				// A self-closing element has a synthetic end token with no bytes.
+				part = data[start:end]
+			}
+			stack, retained = stack[:last], retained[:last]
+			rootClosed = len(stack) == 0
+		case xml.Directive:
+			return "", errors.New("the preview metadata XML contains a directive")
+		case xml.CharData:
+			if len(stack) == 0 && strings.Trim(string(token), " \t\r\n") != "" {
+				return "", errors.New("the preview metadata XML contains text outside its root")
+			}
+		case xml.ProcInst:
+			if (len(stack) != 0 || rootClosed) && strings.EqualFold(token.Target, "xml") {
+				return "", errors.New("the preview metadata XML contains an unexpected declaration")
+			}
+		}
+		if int64(len(part)) > maxBytes-int64(len(metadata)) {
+			return "", errors.New("the preview metadata exceeds the response size limit")
+		}
+		metadata = append(metadata, part...)
+	}
+	if !rootClosed || len(stack) != 0 {
+		return "", errors.New("the preview metadata XML has no complete root")
+	}
+	return base64.StdEncoding.EncodeToString(metadata), nil
 }
 
 // ReleaseWorkingCopyACDPreview makes a closed view's snapshot eligible for eviction.
