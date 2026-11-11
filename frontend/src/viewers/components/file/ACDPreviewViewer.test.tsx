@@ -171,6 +171,24 @@ describe('Explorer ACD preview', () => {
     expect((await screen.findByLabelText('Original content')).textContent).toBe(aoiOriginalST);
   });
 
+  it.each(['Pending', 'Original', ''])('opens the exact %s ST sidecar for a selected routine', async variant => {
+    const sidecar = routines + 'Logic.' + variant + '.st';
+    const text = 'Count := 42;\r\n';
+    const data = fixture({
+      [routines + 'Logic.xml']: `<Routine Name="Logic" Type="ST"><STContent OnlineEditType="${variant}"/></Routine>`,
+      [sidecar]: text,
+    });
+    data.files = data.files.filter(file => file.path !== routines + 'Logic.st');
+    mocks.read.mockResolvedValue(capture(data));
+    render(<ACDPreviewViewer filePath={acdPath} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Expand P' }));
+    expect(mocks.file.mock.calls.some(call => String(call[3]).endsWith('.st'))).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: 'Logic' }));
+    fireEvent.click(screen.getByRole('button', { name: 'View original' }));
+    expect(screen.getByRole('combobox', { name: 'Preview file' })).toHaveValue(sidecar);
+    expect((await screen.findByLabelText('Original content')).textContent).toBe(text);
+  });
+
   it.each(['FBD', 'SFC'])('opens %s in Raw without transferring unrelated tag bodies', async type => {
     const descriptorPath = routines + 'Diagram.xml';
     const descriptor = `<Routine Name="Diagram" Type="${type}"><${type}Content/></Routine>\r\n`;
