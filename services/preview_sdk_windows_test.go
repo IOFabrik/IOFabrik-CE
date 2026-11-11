@@ -76,7 +76,20 @@ func TestPreviewWindowsSDKIntegration(t *testing.T) {
 		}
 	}
 	for attempt := 0; attempt < 2; attempt++ {
+		// Match Studio's persistent writer while permitting shared readers.
+		writer, err := os.OpenFile(selected, os.O_WRONLY, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { writer.Close() })
 		requirePreviewSuccess(t, generateTestPreview(t, s, root, selected))
+		snapshot := NewFileSystemService().ReadWorkingCopyACDPreview(t.Context(), root, "Controller.ACD")
+		if snapshot.Status != ACDPreviewVerified || len(snapshot.Files) == 0 {
+			t.Fatalf("generated preview with source writer open returned %q with %d files", snapshot.Status, len(snapshot.Files))
+		}
+		if err := writer.Close(); err != nil {
+			t.Fatal(err)
+		}
 		if hash(source) != sourceHash || hash(selected) != sourceHash || hash(filepath.Join(root, ".git", "index")) != indexHash {
 			t.Fatal("generation changed the fixture, selected source, or unrelated staging")
 		}
