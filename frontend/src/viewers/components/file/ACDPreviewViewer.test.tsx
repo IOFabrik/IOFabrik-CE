@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   file: vi.fn(),
   header: vi.fn(),
   metadata: vi.fn(),
+  schema: vi.fn(),
   release: vi.fn(),
   revision: vi.fn(),
   generate: vi.fn(),
@@ -33,6 +34,10 @@ vi.mock('../../../../bindings/iofabrik/services/filesystemservice', () => ({
   },
   ReadWorkingCopyACDPreviewXMLMetadata: (...args: unknown[]) => {
     const result = mocks.metadata(...args);
+    return Object.assign(result, { cancelOn: () => result });
+  },
+  ReadWorkingCopyACDPreviewXMLSchema: (...args: unknown[]) => {
+    const result = mocks.schema(...args);
     return Object.assign(result, { cancelOn: () => result });
   },
   ReleaseWorkingCopyACDPreview: (...args: unknown[]) => mocks.release(...args),
@@ -129,6 +134,7 @@ function capture(data: ReturnType<typeof fixture>, snapshotId = 'snapshot') {
     return Buffer.from(header).toString('base64');
   });
   mocks.metadata.mockImplementation(async (_project, _acd, _snapshot, path, _paths, limit) => readFile(path, 0, limit));
+  mocks.schema.mockImplementation(async (_project, _acd, _snapshot, path, limit) => readFile(path, 0, limit));
   return { ...data, snapshotId, files: data.files.map(({ path, size }) => ({ path, size })) };
 }
 
