@@ -67,7 +67,8 @@ const skeleton = root + '/' + root + '.xml';
 const routines = root + '/Programs/P/Routines/';
 const aoiRoutines = root + '/AddOnInstructionDefinitions/Valve/Routines/';
 const originalST = 'Count := 9;\r\n';
-const originalXML = '<Routine Name="Sequence" Type="RLL"><RLLContent><Rung Number="0" Type="N"><Text><![CDATA[XIC(MissingContact);]]></Text></Rung></RLLContent></Routine>\r\n';
+const aoiOriginalST = '/* ExportedComment */\r\nCommand := 1;\r\n';
+const originalXML = '<Routine Name="Sequence" Type="RLL"><RLLContent><Rung Number="0" Type="N"><Text><![CDATA[CPT(Destination,MissingContact+1);]]></Text></Rung></RLLContent></Routine>\r\n';
 const original = (path: string, text: string) => ({
   path,
   size: Buffer.byteLength(text),
@@ -88,7 +89,7 @@ function fixture(extra: Record<string, string> = {}) {
     [routines + 'Logic.st']: originalST,
     [routines + 'Sequence.xml']: originalXML,
     [aoiRoutines + 'Logic.xml']: '<Routine Name="Logic" Type="ST"><STContent/></Routine>',
-    [aoiRoutines + 'Logic.st']: 'Command := 1;\r\n',
+    [aoiRoutines + 'Logic.st']: aoiOriginalST,
     ...extra,
   };
   const manifest = JSON.stringify({
@@ -143,12 +144,12 @@ describe('Explorer ACD preview', () => {
     vi.unstubAllGlobals();
   });
 
-  it('opens the Organizer without transferring unrelated tag bodies and opens an unsupported routine in Raw', async () => {
-    const fbdPath = routines + 'Diagram.xml';
-    const fbd = '<Routine Name="Diagram" Type="FBD"><FBDContent/></Routine>\r\n';
+  it.each(['FBD', 'SFC'])('opens %s in Raw without transferring unrelated tag bodies', async type => {
+    const descriptorPath = routines + 'Diagram.xml';
+    const descriptor = `<Routine Name="Diagram" Type="${type}"><${type}Content/></Routine>\r\n`;
     const unrelated = root + '/Tags/Large.xml';
     const data = fixture({
-      [fbdPath]: fbd,
+      [descriptorPath]: descriptor,
       [unrelated]: '<Tag Name="Large" DataType="DINT"><Data>' + '0'.repeat(2 << 20) + '</Data></Tag>',
     });
     mocks.read.mockResolvedValue(capture(data));
@@ -163,8 +164,8 @@ describe('Explorer ACD preview', () => {
     expect(mocks.header.mock.calls.some(call => call[3] === unrelated)).toBe(true);
     expect(mocks.file.mock.calls.some(call => call[3] === unrelated)).toBe(false);
     fireEvent.click(screen.getByRole('button', { name: 'View original' }));
-    expect((await screen.findByLabelText('Original content')).textContent).toBe(fbd);
-    expect(mocks.file).toHaveBeenCalledWith('C:\\Project', 'Controls/Fixture.ACD', 'snapshot', fbdPath, 0, Buffer.byteLength(fbd));
+    expect((await screen.findByLabelText('Original content')).textContent).toBe(descriptor);
+    expect(mocks.file).toHaveBeenCalledWith('C:\\Project', 'Controls/Fixture.ACD', 'snapshot', descriptorPath, 0, Buffer.byteLength(descriptor));
   });
 
   it('ignores an ST body arriving after the user selects another routine', async () => {
@@ -213,9 +214,10 @@ describe('Explorer ACD preview', () => {
     expect(sameNameRoutines).toHaveLength(2);
     fireEvent.click(sameNameRoutines[1]);
     expect(await screen.findByText('Command', { exact: true })).toBeVisible();
+    expect(screen.queryByText('Could not resolve ExportedComment in this routine.')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'View original' }));
     expect(screen.getByRole('combobox', { name: 'Preview file' })).toHaveValue(aoiRoutines + 'Logic.st');
-    expect((await screen.findByLabelText('Original content')).textContent).toBe('Command := 1;\r\n');
+    expect((await screen.findByLabelText('Original content')).textContent).toBe(aoiOriginalST);
 
     fireEvent.click(screen.getByRole('button', { name: 'Pretty' }));
     fireEvent.click(screen.getByRole('button', { name: 'Coil' }));
