@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
   notification: null as PreviewNotificationState | null,
   subscribers: new Set<() => void>(),
   sdkEnabled: false,
+  busy: false,
   events: new Set<(event: { data: { path: string; eventType: string } }) => void>(),
 }));
 
@@ -52,7 +53,7 @@ vi.mock('../../../context', async () => {
     useRepo: () => ({
       repoPath: 'C:\\Project',
       ldsdkEnabled: mocks.sdkEnabled,
-      operationInProgress: false,
+      operationInProgress: mocks.busy,
       generatePreview: mocks.generate,
       previewNotification: useSyncExternalStore(subscribe, () => mocks.notification),
     }),
@@ -145,6 +146,7 @@ describe('Explorer ACD preview', () => {
     vi.stubGlobal('crypto', webcrypto);
     vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
     mocks.sdkEnabled = false;
+    mocks.busy = false;
     mocks.notification = null;
     mocks.revision.mockResolvedValue('first');
     mocks.release.mockResolvedValue(undefined);
@@ -394,11 +396,63 @@ describe('Explorer ACD preview', () => {
     render(<ACDPreviewViewer filePath={acdPath} />);
     expect(await screen.findByText(reason)).toBeVisible();
     expect(screen.queryByRole('button', { name: /Controller Fixture/ })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Regenerate preview' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Generate Preview' }));
     expect(mocks.generate).toHaveBeenCalledWith(acdPath);
     fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
     expect((await screen.findByLabelText('Original content')).textContent).toBe('{"captured":true}');
-    expect(screen.getByText(reason)).toBeVisible();
+    expect(within(screen.getByRole('status')).getByText(reason)).toBeVisible();
+  });
+
+  it('offers primary generation and secondary Retry in the recovery panel', async () => {
+    mocks.sdkEnabled = true;
+    mocks.read.mockResolvedValueOnce({ status: 'missing', revision: 'first', files: [] })
+      .mockResolvedValue(capture(fixture()));
+    render(<ACDPreviewViewer filePath={acdPath} />);
+    const panel = await screen.findByRole('status');
+    const generate = within(panel).getByRole('button', { name: 'Generate Preview' });
+    const retry = within(panel).getByRole('button', { name: 'Retry' });
+    expect(generate).toHaveClass('bg-blue-600');
+    expect(retry).toHaveClass('bg-theme-muted');
+    fireEvent.click(generate);
+    expect(mocks.generate).toHaveBeenCalledExactlyOnceWith(acdPath);
+    expect(mocks.read).toHaveBeenCalledTimes(1);
+    fireEvent.click(retry);
+    expect(await screen.findByRole('button', { name: 'Controller Fixture' })).toBeVisible();
+    expect(mocks.read).toHaveBeenCalledTimes(2);
+    expect(mocks.generate).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps recovery available in Raw when there are no captured files', async () => {
+    mocks.sdkEnabled = true;
+    mocks.read.mockResolvedValue({ status: 'missing', revision: 'first', files: [] });
+    render(<ACDPreviewViewer filePath={acdPath} />);
+    await screen.findByText('Cannot open ACD preview');
+    fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
+    const panel = screen.getByRole('status');
+    expect(within(panel).getByText('Cannot open ACD preview')).toBeVisible();
+    fireEvent.click(within(panel).getByRole('button', { name: 'Generate Preview' }));
+    expect(mocks.generate).toHaveBeenCalledExactlyOnceWith(acdPath);
+  });
+
+  it('disables generation while another operation is running', async () => {
+    mocks.sdkEnabled = true;
+    mocks.busy = true;
+    mocks.read.mockResolvedValue({ status: 'missing', revision: 'first', files: [] });
+    render(<ACDPreviewViewer filePath={acdPath} />);
+    const panel = await screen.findByRole('status');
+    const generate = within(panel).getByRole('button', { name: 'Generate Preview' });
+    expect(generate).toBeDisabled();
+    fireEvent.click(generate);
+    expect(mocks.generate).not.toHaveBeenCalled();
+    expect(within(panel).getByRole('button', { name: 'Retry' })).toBeEnabled();
+  });
+
+  it('keeps Retry available when generation is unavailable', async () => {
+    mocks.read.mockResolvedValue({ status: 'missing', revision: 'first', files: [] });
+    render(<ACDPreviewViewer filePath={acdPath} />);
+    const panel = await screen.findByRole('status');
+    expect(within(panel).queryByRole('button', { name: /generate preview/i })).not.toBeInTheDocument();
+    expect(within(panel).getByRole('button', { name: 'Retry' })).toBeEnabled();
   });
 
   it('keeps the original from an unsupported layout', async () => {
