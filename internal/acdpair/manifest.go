@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"path"
@@ -14,6 +15,8 @@ import (
 	"strings"
 	"unicode/utf8"
 )
+
+var ErrSourceMismatch = errors.New("ACD no longer matches its generated files")
 
 const (
 	SchemaVersion    = 2
@@ -193,6 +196,9 @@ func SourceDigest(s Snapshot, p string) (Digest, error) {
 	if !ok || entry.Mode != "100644" && entry.Mode != "100755" {
 		return Digest{}, fmt.Errorf("%s: source must be a regular tracked file", p)
 	}
+	if exact, ok := s.(interface{ SourceDigest(string) (Digest, error) }); ok {
+		return exact.SourceDigest(p)
+	}
 	if entry.Size <= 1024 {
 		data, err := s.Read(p)
 		if err != nil {
@@ -231,14 +237,14 @@ func ValidateGroup(s Snapshot, source string) (Manifest, error) {
 		return fail("incompatible pairing manifest")
 	}
 	if err := VerifyManifest(m); err != nil {
-		return fail(err.Error())
+		return m, fmt.Errorf("%s: %w", source, err)
 	}
 	sourceDigest, err := SourceDigest(s, source)
 	if err != nil {
 		return m, err
 	}
 	if sourceDigest != m.Source.Digest {
-		return fail("ACD no longer matches its generated files")
+		return m, fmt.Errorf("%s: %w", source, ErrSourceMismatch)
 	}
 	expected := map[string]bool{}
 	previous := ""

@@ -66,6 +66,7 @@ interface ViewerConfig {
 | `PDFViewer` | `.pdf` | 0 | Yes |
 | `Model3DViewer` | `.stl`, `.obj`, `.step`, `.stp`, `.3mf`, `.iges`, `.fbx`, `.blend` | 10 | Yes |
 | `L5XFileViewer` | `.L5X`, `.L5K` | 10 | Yes |
+| `ACDPreviewViewer` | Eligible `.ACD` files on Windows | 10 | Yes |
 | `UnsupportedViewer` | Fallback, matches everything | -1000 | No |
 
 ## Built-in diff viewers
@@ -209,6 +210,22 @@ LFS content. The wrapper owns diff reload actions and working-file subscriptions
 
 The mode controls sit outside the content error boundaries. Raw remains
 accessible if structured parsing or rendering fails.
+
+## Browse ACD previews on Windows
+
+Choose **Preview** in Explorer to inspect the generated files beside an ACD.
+**Open** and double-click launch the default app. You can browse a verified
+preview offline without installing or licensing the Logix Designer SDK.
+
+The backend captures at most 2,048 files and 10 MiB from the sibling
+`.preview` folder. It checks the publisher signature, file inventory, and ACD
+digest. The viewer passes verified files to Ladder Visualizer and uses the
+existing L5X organizer. Usable partial previews show a coverage notice.
+
+Choose **View original** in a routine to open its source file in **Raw**.
+Raw also lists safely captured files when the structured preview is unavailable.
+**Download original** preserves the file bytes. The viewer refreshes when the
+ACD or preview changes, including after **Generate preview** publishes new files.
 
 ## L5X metadata inspectors
 

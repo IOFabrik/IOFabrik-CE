@@ -4,6 +4,7 @@ import {
   buildInlineDiffModel,
   diffControllers,
   measureRoutineDiffRowHeight,
+  parseString,
   type Instruction,
   type NormalizedController,
   type NormalizedProgram,
@@ -162,38 +163,25 @@ describe('RoutineDiffInspector', () => {
   });
 
   it('renders modified rungs with the shared inline diff surface instead of split old and new cards', () => {
-    const oldController = makeController({
-      programs: [makeProgram('Main', {
-        routines: [makeRoutine('Motor', [
-          makeRung(
-            0,
-            'XIC(Local:1:I.Data.0)MOV(Source_A,DestTag)',
-            [
-              instruction('XIC', 'input', ['Local:1:I.Data.0']),
-              instruction('MOV', 'math', ['Source_A', 'DestTag']),
-            ],
-            'Original permissive comment',
-          ),
-        ])],
-      })],
-    });
+    function revision(contact: string, source: string, comment: string): NormalizedController {
+      const result = parseString(`
+        <RSLogix5000Content TargetName="Controller" TargetType="Controller" SoftwareRevision="34.01">
+          <Controller Name="Controller" ProcessorType="1756-L73">
+            <Programs><Program Name="Main"><Routines><Routine Name="Motor" Type="RLL">
+              <RLLContent><Rung Number="0" Type="N">
+                <Comment><![CDATA[${comment}]]></Comment>
+                <Text><![CDATA[XIC(${contact})MOV(${source},DestTag);]]></Text>
+              </Rung></RLLContent>
+            </Routine></Routines></Program></Programs>
+          </Controller>
+        </RSLogix5000Content>
+      `, 'l5x');
+      if (!result.data) throw new Error('Fixture did not parse');
+      return result.data;
+    }
 
-    const newController = makeController({
-      programs: [makeProgram('Main', {
-        routines: [makeRoutine('Motor', [
-          makeRung(
-            0,
-            'XIC(Local:2:I.Data.1)MOV(Source_B,DestTag)',
-            [
-              instruction('XIC', 'input', ['Local:2:I.Data.1']),
-              instruction('MOV', 'math', ['Source_B', 'DestTag']),
-            ],
-            'Updated permissive comment for operators',
-          ),
-        ])],
-      })],
-    });
-
+    const oldController = revision('Local:1:I.Data.0', 'Source_A', 'Original permissive comment');
+    const newController = revision('Local:2:I.Data.1', 'Source_B', 'Updated permissive comment for operators');
     const entity = getRoutineEntity(oldController, newController, 'Main', 'Motor');
     const { container } = render(<RoutineDiffInspector entity={entity} isDarkMode={false} />);
 

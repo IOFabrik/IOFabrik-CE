@@ -18,6 +18,8 @@ import { TEXT_VIEWER_EXTENSIONS } from '../components/file/text-viewer-patterns'
 import { IMAGE_EXTENSIONS, L5X_EXTENSIONS, MODEL_3D_EXTENSIONS, PDF_EXTENSIONS } from '../../shared/constants/file-types';
 import TextViewer from '../components/file/TextViewer';
 import ImageViewer from '../components/file/ImageViewer';
+import { isACDPreviewSourceName } from '../../domain/repo/preview-path';
+import { isWindowsDesktop } from '../../shared/runtime/window';
 import UnsupportedViewer from '../components/file/UnsupportedViewer';
 
 // ============================================================================
@@ -94,6 +96,17 @@ registerViewer({
   managesOwnHeader: true, // L5X mode wrapper owns the common header
   canHandle: extMatch([...L5X_EXTENSIONS]),
   component: lazy(() => import('../components/file/L5XFileViewer')),
+});
+
+registerViewer({
+  id: 'acd-preview',
+  name: 'ACD Preview',
+  icon: Cpu,
+  priority: 10,
+  builtIn: true,
+  managesOwnHeader: true,
+  canHandle: fileName => isWindowsDesktop() && isACDPreviewSourceName(fileName),
+  component: lazy(() => import('../components/file/ACDPreviewViewer')),
 });
 
 // ============================================================================

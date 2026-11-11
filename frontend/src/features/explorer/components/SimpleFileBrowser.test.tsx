@@ -71,7 +71,7 @@ vi.mock('sonner', () => ({
   toast: { info: mocks.toastInfo, success: mocks.toastSuccess, error: mocks.toastError },
 }));
 vi.mock('../../../viewers/registry/viewer-registry', () => ({
-  getViewerForFile: (name: string) => ({ id: name.endsWith('.txt') ? 'text' : 'unsupported' }),
+  getViewerForFile: (name: string) => ({ id: name.endsWith('.txt') ? 'text' : /^[^.]+\.acd$/i.test(name) ? 'acd-preview' : 'unsupported' }),
 }));
 
 vi.mock('@tanstack/react-virtual', async (importOriginal) => {
@@ -309,6 +309,7 @@ describe.each<Layout>(['grid', 'list'])('File browser in the %s layout', { timeo
   });
 
   it.each(['/projects/Line.1', 'C:\\Projects\\Line.1'])('uses the basename under %s', async (directory) => {
+    mocks.repoPath = directory;
     await renderBrowser(layout, [fileEntry('Controller.ACD', directory)], directory);
     expect(await openFileMenu(layout, 'Controller.ACD')).not.toHaveAttribute('aria-disabled', 'true');
   });
@@ -316,6 +317,7 @@ describe.each<Layout>(['grid', 'list'])('File browser in the %s layout', { timeo
   it.each(['Controller.preview', 'Controller.PREVIEW/nested'])('disables generation inside %s', async (folder) => {
     await renderBrowser(layout, [fileEntry('Nested.ACD', `/projects/Line.1/${folder}`)]);
     expect(await openFileMenu(layout, 'Nested.ACD')).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.queryByRole('menuitem', { name: /^Preview/ })).not.toBeInTheDocument();
     expect(mocks.generatePreview).not.toHaveBeenCalled();
   });
 
@@ -420,6 +422,23 @@ describe.each<Layout>(['grid', 'list'])('File browser in the %s layout', { timeo
     fireEvent.contextMenu(trigger);
     await screen.findByRole('menu');
     expect(screen.queryByRole('menuitem', { name: 'Generate preview' })).not.toBeInTheDocument();
+  });
+
+  it('previews an ACD explicitly and keeps Open and double-click in the default app', async () => {
+    const file = fileEntry('Controller.ACD');
+    await renderBrowser(layout, [file]);
+    await openFileMenu(layout, file.name);
+    fireEvent.click(screen.getByRole('menuitem', { name: /^Preview/ }));
+    expect(mocks.openExplorerTab).toHaveBeenCalledWith(expect.objectContaining({ filePath: file.path, viewerId: 'acd-preview' }));
+    await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument());
+    await openFileMenu(layout, file.name);
+    fireEvent.click(screen.getByRole('menuitem', { name: /^Open/ }));
+    await waitFor(() => expect(mocks.openFile).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument());
+    fireEvent.doubleClick(screen.getByText(file.name));
+    await waitFor(() => expect(mocks.openFile).toHaveBeenCalledTimes(2));
+    expect(mocks.openFile).toHaveBeenLastCalledWith(file.path);
+    expect(mocks.openExplorerTab).toHaveBeenCalledTimes(1);
   });
 
   it('preserves Open, Preview, and Copy Name actions', async () => {
