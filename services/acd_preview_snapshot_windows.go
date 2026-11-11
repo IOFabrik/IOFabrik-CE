@@ -19,10 +19,10 @@ func openStablePreviewSource(root *os.Root, name string, expected fs.FileInfo) (
 		return nil, err
 	}
 	defer file.Close()
-	// Hold a handle that denies writes through the final snapshot check.
-	// Windows can defer updating LastWriteTime while another handle writes.
+	// Studio keeps a writable handle open between saves. Allow that handle and
+	// compare actual source bytes twice instead of relying on LastWriteTime.
 	handle, _, err := reopenPreviewFile.Call(file.Fd(), windows.GENERIC_READ,
-		windows.FILE_SHARE_READ|windows.FILE_SHARE_DELETE, windows.FILE_FLAG_OPEN_REPARSE_POINT)
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, windows.FILE_FLAG_OPEN_REPARSE_POINT)
 	if windows.Handle(handle) == windows.InvalidHandle {
 		return nil, err
 	}

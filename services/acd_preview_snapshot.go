@@ -482,6 +482,19 @@ func (c *capturedPreview) verify(ctx context.Context, file *os.File, size int64)
 	if digest.SizeBytes != size {
 		return ACDPreviewChanged
 	}
+	// A writer can keep LastWriteTime unchanged until its handle closes. Check
+	// the complete content again to detect observed writes during verification.
+	// Matching reads remain a best-effort check, not a completed-save guarantee.
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		return previewReadStatus(err)
+	}
+	confirmed, err := acdpair.Hash(io.LimitReader(previewContextReader{ctx, file}, size+1))
+	if err != nil {
+		return previewReadStatus(err)
+	}
+	if confirmed != digest {
+		return ACDPreviewChanged
+	}
 	c.sourceDigest = digest
 	c.entries[c.source] = acdpair.Entry{Mode: "100644", Size: size}
 	_, err = acdpair.ValidateGroup(c, c.source)

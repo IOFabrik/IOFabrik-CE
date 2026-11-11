@@ -575,6 +575,35 @@ func TestPreviewRetryAfterMissingLogixVersion(t *testing.T) {
 	s.runHelper = previewFakeHelper(t, nil)
 	requirePreviewSuccess(t, generateTestPreview(t, s, root, source))
 }
+
+func TestPreviewCaptureSourceChangedOffersSaveAndRetry(t *testing.T) {
+	s, root, source := previewTestService(t)
+	writeActionFile(t, root, "Controller.preview/notes.txt", []byte("last good preview"))
+	s.runHelper = func(_ context.Context, work string, _, _ io.Writer, _ string, _ ...string) CommandResult {
+		if err := os.WriteFile(filepath.Join(work, "diagnostics.log"), []byte("private capture details"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := previewWriteJSON(filepath.Join(work, "result.json"), ldsdkprotocol.Result{
+			ProtocolVersion: ldsdkprotocol.Version, OperationID: filepath.Base(work), FailureCode: "sourceChanged",
+			DiagnosticReference: "diagnostics.log", SDKCleanupConfirmed: true,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return CommandResult{ExitCode: 1}
+	}
+	result := generateTestPreview(t, s, root, source)
+	want := "The ACD changed while preparing the preview. Wait for Studio to finish saving, then generate the preview again."
+	if result.Success || result.Error != want {
+		t.Fatalf("source capture recovery guidance: %+v", result)
+	}
+	if contents, err := os.ReadFile(filepath.Join(root, "Controller.preview", "notes.txt")); err != nil || string(contents) != "last good preview" {
+		t.Fatal("capture failure changed the previous preview", err)
+	}
+	if contents, err := os.ReadFile(source); err != nil || string(contents) != "original ACD bytes" {
+		t.Fatal("capture failure changed the source ACD", err)
+	}
+}
+
 func previewFixtureInventory(t *testing.T, output string) []acdpair.File {
 	t.Helper()
 	var files []acdpair.File

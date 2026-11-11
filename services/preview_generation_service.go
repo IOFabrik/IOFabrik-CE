@@ -325,7 +325,7 @@ func previewFailureMessage(code string) string {
 	case "busy":
 		return "Another SDK preview is running. Wait for it to finish, then try again."
 	case "sourceChanged":
-		return "The copied ACD changed during export. Wait for Studio to finish saving, then generate the preview again."
+		return "The ACD changed while preparing the preview. Wait for Studio to finish saving, then generate the preview again."
 	case "copyFailed":
 		return "The ACD could not be copied. Close programs locking the file, check free disk space, and try again."
 	case "exportFailed", "invalidExport":
