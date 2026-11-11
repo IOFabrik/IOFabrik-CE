@@ -12,6 +12,7 @@ import {
   ReadWorkingCopyACDPreviewFile,
   ReadWorkingCopyACDPreviewXMLHeader,
   ReadWorkingCopyACDPreviewXMLMetadata,
+  ReadWorkingCopyACDPreviewXMLSchema,
   ReleaseWorkingCopyACDPreview,
 } from '../../../../bindings/iofabrik/services/filesystemservice';
 import type { ACDPreviewFile, ACDPreviewSnapshot, ACDPreviewStatus } from '../../../../bindings/iofabrik/services/models';
@@ -67,6 +68,9 @@ function createSource(project: string, acd: string, snapshot: ACDPreviewSnapshot
     },
     async readXmlMetadata(path, selectedPaths, maxBytes) {
       return decodeBytes(await ReadWorkingCopyACDPreviewXMLMetadata(project, acd, snapshot.snapshotId, path, [...selectedPaths], maxBytes).cancelOn(signal));
+    },
+    async readXmlSchema(path, maxBytes) {
+      return decodeBytes(await ReadWorkingCopyACDPreviewXMLSchema(project, acd, snapshot.snapshotId, path, maxBytes).cancelOn(signal));
     },
   };
 }
