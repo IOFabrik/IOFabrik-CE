@@ -2,7 +2,7 @@
 
 `internal/ldsdkprotocol` defines the request, progress, result and artifact
 contract for the Windows x64 conversion helper. The current protocol version
-is `3`, compatible helper version is `0.3.1`, vendor revision is
+is `3`, compatible helper version is `0.3.2`, vendor revision is
 `923a9675a53637515c8a5088ff7eed41a9b3eb82`, and exploded format version is `2`.
 
 The helper implementation is private. The app enables LDSDK by default through
@@ -82,7 +82,7 @@ On success, the helper flushes `result.json.tmp` and renames it to `result.json`
     "schemaVersion": 2,
     "source": { "path": "", "sha256": "<64 lowercase hex digits>", "sizeBytes": 123456 },
     "generator": {
-      "helperVersion": "0.3.1",
+      "helperVersion": "0.3.2",
       "vendorRevision": "923a9675a53637515c8a5088ff7eed41a9b3eb82",
       "formatVersion": 2,
       "configurationSha256": "<SHA-256 of export-options.yaml>"
