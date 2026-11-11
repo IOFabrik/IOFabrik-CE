@@ -1,6 +1,6 @@
 {
-  "version": "0.3.0",
-  "commit": "9c4b7f3c2ae215ce936469d840bc17351ae616ad",
+  "version": "0.3.1",
+  "commit": "3fae20bdc66803bcda96289da2e5ea400cef3539",
   "files": [
     {
       "path": "BouncyCastle.Cryptography.dll",
@@ -35,42 +35,42 @@
     {
       "path": "L5xploderLib.dll",
       "bytes": 65536,
-      "sha256": "ce26c7b26edcaf2b5df98e2223b422cc833488ca01370ca67cb3e36904b71af4"
+      "sha256": "4a6e3b0471c14202c8364554caa30b5c4a6556c5b08d7affab070c9a2d54c76f"
     },
     {
       "path": "L5xploderLib.pdb",
-      "bytes": 30256,
-      "sha256": "729f67450d327cd4e388b7f08408eb76acca4897ea667bebd87f3832f967c874"
+      "bytes": 30268,
+      "sha256": "90bba1141ceb1a6629b5520480a9477bcbff73724d7779a88839cd39e07dd3c0"
     },
     {
       "path": "LDSDK.Core.dll",
-      "bytes": 38400,
-      "sha256": "5c44cec48f84d941eb49db3d027daa7118443ca10484c9a8bfe894a50faca1f7"
+      "bytes": 36352,
+      "sha256": "9fe68990eaf4434567d12ddf8a763a6ad29b66dbd7fb2bdbc05629bf17bbad9d"
     },
     {
       "path": "LDSDK.Core.pdb",
-      "bytes": 17856,
-      "sha256": "7c5faba12bb6381c4f7c92a38ca2a231ab0dbebb9ecd822872bfd28d60d1703b"
+      "bytes": 17684,
+      "sha256": "5123d94e36122e6f135a63078c44d37f7af6a54c0d98e6c4fc55314190990867"
     },
     {
       "path": "LDSDK.Helper.deps.json",
       "bytes": 14535,
-      "sha256": "6f8d1ab732d66f560af9f7ea27eab516e351d4fadce78e1f7685d0ba732c7a18"
+      "sha256": "ae56ceca67257509664d65ff2f7407bfe976d4e2f01c35562eb03752768e611b"
     },
     {
       "path": "LDSDK.Helper.dll",
-      "bytes": 10240,
-      "sha256": "b1df8fe1e04559a79502447b68adae9e7fe303adf1bf0626c57fd8a8239ec62c"
+      "bytes": 10752,
+      "sha256": "be0a4b7b972288171f63a21ddee85fe28418618f792b4508633155e95ef85445"
     },
     {
       "path": "LDSDK.Helper.exe",
       "bytes": 162304,
-      "sha256": "7f654d1aae45b9e441f2edec3c8e85d6a3416a3913bb147ff6f37374db431578"
+      "sha256": "60dde01b2d0e95a8871e8bc02ae35fcb7fad33a4376fa19077400842433ed237"
     },
     {
       "path": "LDSDK.Helper.pdb",
-      "bytes": 14260,
-      "sha256": "6c075894c086edf1d7956a198317a715dcd62db92fb5e0e763064bad0f864376"
+      "bytes": 14272,
+      "sha256": "564c8347f29c6371f3954215c4904a9116f202cd2010827a5e0f9cdae8e2c370"
     },
     {
       "path": "LDSDK.Helper.runtimeconfig.json",
