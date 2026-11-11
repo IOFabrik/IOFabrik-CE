@@ -207,25 +207,33 @@ function PreviewPanel({ filePath, content, eligible, canRegenerate, regenerating
   const [selected, setSelected] = useState<ExplodedPreviewRoutineEntry>();
   const [rawPath, setRawPath] = useState('');
   const reason = eligible ? content?.reason : captureFailures.unsafe;
+  const recoveryActions = (
+    <div className="flex flex-wrap justify-center gap-2 pt-2">
+      {canRegenerate && <Button onClick={generate} disabled={regenerating}>Generate Preview</Button>}
+      {eligible && <Button variant="secondary" onClick={retry}>Retry</Button>}
+    </div>
+  );
+  const problem = reason && (
+    <div className="flex h-full min-h-0 overflow-auto p-6">
+      <div role="status" className="m-auto w-full max-w-md shrink-0 space-y-2 text-center text-sm text-theme-secondary">
+        <p className="font-medium text-theme-primary">Cannot open ACD preview</p>
+        <p>{reason}</p>
+        {!!content?.files.length && <p>Use Raw to inspect the captured files.</p>}
+        {content?.recovery && <p>{content.recovery}</p>}
+        {recoveryActions}
+      </div>
+    </div>
+  );
 
   return (
     <L5XModeViewer filePath={filePath}
-      actions={canRegenerate && (
+      actions={canRegenerate && !reason && (
         <Button size="sm" variant="secondary" onClick={generate} disabled={regenerating}>
-          {reason && reason !== captureFailures.missing ? 'Regenerate preview' : 'Generate preview'}
+          Generate preview
         </Button>
       )}
-      notice={reason && (
-        <div role="status" className="shrink-0 space-y-1 border-b border-theme-default p-3 text-sm text-theme-secondary">
-          <p className="font-medium text-theme-primary">Cannot open ACD preview</p>
-          <p>{reason}</p>
-          {!!content?.files.length && <p>Use Raw to inspect the captured files.</p>}
-          {content?.recovery && <p>{content.recovery}</p>}
-          {eligible && <Button size="sm" variant="secondary" onClick={retry}>Retry</Button>}
-        </div>
-      )}
       pretty={showRaw => {
-        if (reason) return null;
+        if (reason) return problem;
         if (!content?.index || !content.source) return <CheckingPreview />;
         return <PreviewOrganizer index={content.index} selected={selected} onSelect={routine => {
           setSelected(routine);
@@ -236,7 +244,19 @@ function PreviewPanel({ filePath, content, eligible, canRegenerate, regenerating
             : <p className="p-4 text-sm text-theme-secondary">Select a routine in the Project Organizer.</p>}
         </PreviewOrganizer>;
       }}
-      raw={content || reason ? <PreviewRaw content={content} path={rawPath} onSelect={setRawPath} /> : <CheckingPreview />}
+      raw={content || reason ? (
+        reason && !content?.files.length ? problem : (
+          <div className="flex h-full min-h-0 flex-col overflow-hidden">
+            {reason && <div role="status" className="shrink-0 border-b border-theme-default p-3 text-center text-sm text-theme-secondary">
+              <p>{reason}</p>
+              {recoveryActions}
+            </div>}
+            <div className="min-h-0 flex-1 overflow-hidden">
+              <PreviewRaw content={content} path={rawPath} onSelect={setRawPath} />
+            </div>
+          </div>
+        )
+      ) : <CheckingPreview />}
       footerContent={!!content?.index?.diagnostics.length && (
         <details>
           <summary>Preview notices</summary>

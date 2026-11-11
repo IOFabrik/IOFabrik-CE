@@ -16,9 +16,10 @@ import (
 var previewHelperManifest []byte
 
 type previewHelperPayload struct {
-	Version string `json:"version"`
-	Commit  string `json:"commit"`
-	Files   []struct {
+	Version    string `json:"version"`
+	Commit     string `json:"commit"`
+	CoreCommit string `json:"coreCommit,omitempty"`
+	Files      []struct {
 		Path   string `json:"path"`
 		Bytes  int64  `json:"bytes"`
 		SHA256 string `json:"sha256"`

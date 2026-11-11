@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -14,6 +15,80 @@ import (
 	"iofabrik/internal/acdpair"
 	"iofabrik/internal/acdpairtest"
 )
+
+type previewMutationContext struct {
+	context.Context
+	file   *os.File
+	mutate func()
+	done   bool
+}
+
+func (c *previewMutationContext) Err() error {
+	position, err := c.file.Seek(0, io.SeekCurrent)
+	if err != nil {
+		return err
+	}
+	// The first read has consumed the source. Mutate before the EOF read so
+	// a one-pass hash still sees the original bytes and a second pass differs.
+	if !c.done && position > 0 {
+		c.done = true
+		c.mutate()
+	}
+	return c.Context.Err()
+}
+
+func TestWorkingCopyACDPreviewDetectsSourceWriteDuringVerification(t *testing.T) {
+	project, preview, _ := browsePreviewFixture(t)
+	source := filepath.Join(project, filepath.FromSlash(browseACD))
+	file, err := os.Open(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	before, err := file.Stat()
+	if err != nil {
+		t.Fatal(err)
+	}
+	captured := capturedPreview{source: browseACD, entries: map[string]acdpair.Entry{}, files: map[string][]byte{}}
+	for _, entry := range previewFixtureInventory(t, preview) {
+		name := acdpair.Preview(browseACD) + "/" + entry.Path
+		data, readErr := os.ReadFile(filepath.Join(preview, filepath.FromSlash(entry.Path)))
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		captured.entries[name] = acdpair.Entry{Mode: "100644", Size: int64(len(data))}
+		captured.files[name] = data
+	}
+	manifestPath := acdpair.Preview(browseACD) + "/" + acdpair.ManifestName
+	manifest, err := os.ReadFile(filepath.Join(preview, acdpair.ManifestName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	captured.entries[manifestPath] = acdpair.Entry{Mode: "100644", Size: int64(len(manifest))}
+	captured.files[manifestPath] = manifest
+	ctx := &previewMutationContext{Context: t.Context(), file: file, mutate: func() {
+		writer, openErr := os.OpenFile(source, os.O_WRONLY, 0)
+		if openErr != nil {
+			t.Fatal(openErr)
+		}
+		if _, writeErr := writer.WriteAt([]byte("edited ACD bytes"), 0); writeErr != nil {
+			writer.Close()
+			t.Fatal(writeErr)
+		}
+		if closeErr := writer.Close(); closeErr != nil {
+			t.Fatal(closeErr)
+		}
+		if timeErr := os.Chtimes(source, before.ModTime(), before.ModTime()); timeErr != nil {
+			t.Fatal(timeErr)
+		}
+	}}
+	if status := captured.verify(ctx, file, before.Size()); status != ACDPreviewChanged {
+		t.Fatalf("source write during verification returned %q", status)
+	}
+	if !ctx.done {
+		t.Fatal("source mutation was not exercised")
+	}
+}
 
 const browseACD = "Projects/Controller.ACD"
 

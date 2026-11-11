@@ -1,6 +1,7 @@
 {
-  "version": "0.3.1",
+  "version": "0.3.2",
   "commit": "3fae20bdc66803bcda96289da2e5ea400cef3539",
+  "coreCommit": "36358892de2363afaa15f1e248bbdb7ac0d88d74",
   "files": [
     {
       "path": "BouncyCastle.Cryptography.dll",
@@ -44,13 +45,13 @@
     },
     {
       "path": "LDSDK.Core.dll",
-      "bytes": 36352,
-      "sha256": "9fe68990eaf4434567d12ddf8a763a6ad29b66dbd7fb2bdbc05629bf17bbad9d"
+      "bytes": 40448,
+      "sha256": "e932536d9750791fcf9e3a1cc8860fa9849f50dbe5f929792257253cc960a340"
     },
     {
       "path": "LDSDK.Core.pdb",
-      "bytes": 17684,
-      "sha256": "5123d94e36122e6f135a63078c44d37f7af6a54c0d98e6c4fc55314190990867"
+      "bytes": 18832,
+      "sha256": "5504c3565edb8e7a2851723c23dbd33f7e625464afa5ebde374179e61c764841"
     },
     {
       "path": "LDSDK.Helper.deps.json",

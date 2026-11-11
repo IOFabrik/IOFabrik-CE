@@ -124,3 +124,9 @@ There is no metadata migration or unsigned helper fallback. Existing previews
 with absent, invalid or older metadata can still be saved or replaced through
 explicit regeneration. Source changes after the helper's capture are separate
 snapshots and cannot acquire the earlier signature.
+
+Working-copy preview verification permits Studio's idle writable handle. It
+compares two complete source reads and rechecks the named tree before returning
+the captured preview bytes. Observed source changes require a fresh check.
+Matching reads are a best-effort consistency check and do not prove that Studio
+has completed a save or that unsaved editor changes are included.
