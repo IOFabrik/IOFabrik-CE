@@ -181,10 +181,43 @@ describe('selected ACD declarations', () => {
     render(<ACDPreviewDiffViewer {...request('history')} />);
     fireEvent.click(await screen.findByRole('button', { name: labels[6] }));
     const added = await screen.findByRole('region', { name: 'Added data type' });
-    expect(within(added).getByText('Record')).toBeVisible();
-    expect(within(added).getByText('Value')).toBeVisible();
-    expect(within(added).getByText('REAL')).toBeVisible();
+    expect(within(added).getByRole('heading', { name: 'Record' })).toBeVisible();
+    expect(within(added).getByRole('cell', { name: 'Value' })).toBeVisible();
+    expect(within(added).getByRole('cell', { name: 'REAL' })).toBeVisible();
     expect(mocks.compare.mock.calls[0][0]).toEqual({ kind: 'absent' });
+  });
+
+  it.each([
+    ['working', 'added'], ['history', 'added'], ['working', 'removed'], ['history', 'removed'],
+  ] as const)('keeps all supported %s %s data type headers and member properties inspectable', async (mode, change) => {
+    const type = entries[6];
+    const absent = change === 'added' ? 'previous' : 'current';
+    const present = change === 'added' ? 'current' : 'previous';
+    replaceCapturedOriginal(present, type.sourcePath, text => text
+      .replace('Family="NoFamily"', 'Family="StringFamily"')
+      .replace('Hidden="false"', 'Hidden="true" Radix="Hex" Target="Storage" BitNumber="2" ExternalAccess="None"'));
+    const index = indexes.get(absent)!;
+    indexes.set(absent, { ...index, declarations: index.declarations.filter(entry => entry !== type) });
+    captures.get(absent)!.files = captures.get(absent)!.files.filter(file => file.path !== type.sourcePath);
+    bodies.get(absent)!.delete(type.sourcePath);
+    render(<ACDPreviewDiffViewer {...request(mode)} />);
+    fireEvent.click(await screen.findByRole('button', { name: labels[6] }));
+    const details = await screen.findByRole('region', { name: `${change === 'added' ? 'Added' : 'Removed'} data type` });
+    const diff = mocks.compare.mock.results[0].value.declarationDiffs[0].diff;
+    const model = diff.newDataType ?? diff.oldDataType;
+    expect(model).toMatchObject({ family: 'StringFamily', class: 'User', members: [
+      { radix: 'Hex', hidden: true, storageTarget: 'Storage', bitNumber: 2, externalAccess: 'None' },
+    ] });
+    expect(within(details).getByText('StringFamily')).toBeVisible();
+    expect(within(details).getByText('User')).toBeVisible();
+    fireEvent.click(within(details).getByText('members', { selector: 'summary' }));
+    fireEvent.click(await within(details).findByText('0', { selector: 'summary' }));
+    const member = await within(details).findByRole('row', { name: /storageTarget Storage/ });
+    expect(member).toBeVisible();
+    expect(within(details).getByRole('row', { name: /radix Hex/ })).toBeVisible();
+    expect(within(details).getByRole('row', { name: /hidden true/ })).toBeVisible();
+    expect(within(details).getByRole('row', { name: /bitNumber 2/ })).toBeVisible();
+    expect(within(details).getByRole('row', { name: /externalAccess None/ })).toBeVisible();
   });
 
   it('retains supported force values, flags, descriptions and comments in the existing tag comparison table', async () => {
@@ -201,6 +234,49 @@ describe('selected ACD declarations', () => {
     const fields = mocks.compare.mock.results[0].value.declarationDiffs[0].diff.propertyChanges.map((change: { property: string }) => change.property);
     expect(fields).toEqual(expect.arrayContaining(['data', 'forceData', 'constant', 'canForce', 'description', 'comments']));
     expect(mocks.file.mock.calls.every(call => call[3] === entries[0].sourcePath)).toBe(true);
+  });
+
+  it.each([
+    ['working', 0, 'data', false], ['history', 0, 'data', false],
+    ['working', 5, 'defaultData', false], ['history', 5, 'defaultData', false],
+    ['working', 0, 'data', true], ['history', 5, 'defaultData', true],
+  ] as const)('retains %s selected declaration %s %s changes alongside visible leaf changes: %s', async (mode, selectedIndex, field, metadataChange) => {
+    const current = fixture('current', 10);
+    mocks.working.mockResolvedValue(current);
+    mocks.git.mockImplementation(async (_project: string, _acd: string, revision: string) => revision === 'selected-oid' ? current : captures.get('previous'));
+    const selected = entries[selectedIndex];
+    const element = selected.kind === 'tag' ? 'Tag' : 'LocalTag';
+    const data = selected.kind === 'tag' ? 'Data' : 'DefaultData';
+    const raw = `<${data} Format="L5K"><![CDATA[10]]></${data}>`;
+    for (const id of ['previous', 'current']) {
+      const reorder = (text: string) => id === 'previous'
+        ? text.replace(`<${data} Format="Decorated">`, `${raw}<${data} Format="Decorated">`)
+        : text.replace(`</${data}>`, `</${data}>${raw}`);
+      const change = (text: string) => reorder(metadataChange && id === 'current'
+        ? text.replace(`Selected ${selected.name}`, 'Changed description') : text);
+      replaceCapturedOriginal(id, selected.sourcePath, text => {
+        const declaration = text.match(new RegExp(`<${element} Name="${selected.name}"[\\s\\S]*?<\\/${element}>`))![0];
+        return text.replace(declaration, change(declaration));
+      });
+      if ('inline' in selected) {
+        const key = JSON.stringify([id, selected.sourcePath, selected.kind, selected.name]);
+        projections.set(key, change(projections.get(key)!));
+      }
+    }
+    render(<ACDPreviewDiffViewer {...request(mode)} />);
+    fireEvent.click(await screen.findByRole('button', { name: labels[selectedIndex] }));
+    if (metadataChange) {
+      fireEvent.click(await screen.findByRole('button', { name: new RegExp(`^\\d+\\. ${field}$`) }));
+      expect(screen.getByText('Changed description')).toBeVisible();
+    }
+    const fields = await screen.findByRole('table', { name: metadataChange ? `${field} changes` : 'Declaration field changes' });
+    const row = within(fields).getByRole('row', { name: new RegExp(`^${field} `) });
+    const values = within(row).getAllByRole('cell');
+    expect(values[0].textContent!.indexOf('L5K')).toBeLessThan(values[0].textContent!.indexOf('Decorated'));
+    expect(values[1].textContent!.indexOf('Decorated')).toBeLessThan(values[1].textContent!.indexOf('L5K'));
+    expect(screen.queryByText('No tag or declaration changes.')).not.toBeInTheDocument();
+    expect(mocks.compare.mock.results[0].value.declarationDiffs[0].diff.propertyChanges.map((change: { property: string }) => change.property)).toContain(field);
+    if ('inline' in selected) expect(mocks.file).not.toHaveBeenCalled();
   });
 
   it('reports module-generated tags unavailable without reading their module value bodies', async () => {

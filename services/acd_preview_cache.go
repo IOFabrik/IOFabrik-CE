@@ -156,6 +156,9 @@ func (f *FileSystemService) ReadWorkingCopyACDPreviewXMLMetadata(ctx context.Con
 			wanted[strings.Join(parts[:index+1], "/")] = true
 		}
 	}
+	// An unreadable collection cannot establish that its declarations are absent.
+	declarationElements := map[string]string{"Tags": "Tag", "Parameters": "Parameter", "LocalTags": "LocalTag"}
+	declarationMetadata := wanted["Tags"] || wanted["Parameters"] || wanted["LocalTags"]
 	xmlData := bytes.TrimPrefix(data, []byte("\xef\xbb\xbf"))
 	bomSize := int64(len(data) - len(xmlData))
 	decoder := xml.NewDecoder(previewContextReader{ctx, bytes.NewReader(xmlData)})
@@ -185,6 +188,20 @@ func (f *FileSystemService) ReadWorkingCopyACDPreviewXMLMetadata(ctx context.Con
 					parentPath == "ScheduledPrograms" && (token.Name.Local != "ScheduledProgram" || token.Name.Space != "") ||
 					parentPath == "ScheduledPrograms/ScheduledProgram" {
 					return "", errors.New("the task schedule metadata contains unsupported content")
+				}
+			}
+			if declarationMetadata && len(stack) > 0 && (stack[0] == "Program" || stack[0] == "AddOnInstructionDefinition") {
+				if len(stack) == 1 {
+					collection := wanted[token.Name.Local] && declarationElements[token.Name.Local] != ""
+					protected := token.Name.Local == "EncodedData" || token.Name.Local == "EncryptedData" || token.Name.Local == "ExternalContent"
+					if collection && token.Name.Space != "" || protected {
+						return "", errors.New("the declaration collection cannot be read. Inspect its original file")
+					}
+				}
+				if len(stack) == 2 && wanted[stack[1]] {
+					if element := declarationElements[stack[1]]; element != "" && (token.Name.Space != "" || token.Name.Local != element) {
+						return "", errors.New("the declaration collection cannot be read. Inspect its original file")
+					}
 				}
 			}
 			name := token.Name.Local
@@ -224,6 +241,9 @@ func (f *FileSystemService) ReadWorkingCopyACDPreviewXMLMetadata(ctx context.Con
 				if path == "" || path == "ScheduledPrograms" || path == "ScheduledPrograms/ScheduledProgram" {
 					return "", errors.New("the task schedule metadata contains unavailable text")
 				}
+			}
+			if len(stack) == 2 && (stack[0] == "Program" || stack[0] == "AddOnInstructionDefinition") && wanted[stack[1]] && declarationElements[stack[1]] != "" && strings.Trim(string(token), " \t\r\n") != "" {
+				return "", errors.New("the declaration collection contains unreadable text. Inspect its original file")
 			}
 		case xml.ProcInst:
 			if (len(stack) != 0 || rootClosed) && strings.EqualFold(token.Target, "xml") {

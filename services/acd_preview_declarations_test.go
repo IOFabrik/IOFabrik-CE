@@ -102,3 +102,48 @@ func TestACDPreviewSelectedDeclarationRejectsAmbiguousMalformedOrWrongScope(t *t
 		t.Fatal("read an evicted capture")
 	}
 }
+
+func TestACDPreviewDeclarationMetadataRejectsUnsupportedCollections(t *testing.T) {
+	paths := []string{"Tags/Tag", "Parameters/Parameter", "LocalTags/LocalTag"}
+	for _, owner := range []string{"Program", "AddOnInstructionDefinition"} {
+		for _, collection := range []struct{ wrapper, element string }{{"Tags", "Tag"}, {"Parameters", "Parameter"}, {"LocalTags", "LocalTag"}} {
+			for _, body := range []string{
+				`<` + collection.wrapper + ` xmlns="urn:foreign"><` + collection.element + ` Name="Value"/></` + collection.wrapper + `>`,
+				`<` + collection.wrapper + `><` + collection.element + ` xmlns="urn:foreign" Name="Value"/></` + collection.wrapper + `>`,
+				`<` + collection.wrapper + `><EncryptedData>opaque declarations</EncryptedData></` + collection.wrapper + `>`,
+				`<` + collection.wrapper + `><![CDATA[opaque declarations]]></` + collection.wrapper + `>`,
+			} {
+				t.Run(owner+"/"+collection.wrapper+"/"+body, func(t *testing.T) {
+					original := `<` + owner + ` Name="P">` + body + `</` + owner + `>`
+					service, scope, id := selectedSchemaCapture(t, original)
+					got, err := service.ReadWorkingCopyACDPreviewXMLMetadata(t.Context(), scope.project, scope.acd, id, "owner.xml", paths, 262144)
+					if err == nil || got != "" {
+						t.Fatalf("unsupported declaration content became empty metadata: %q %v", got, err)
+					}
+					raw, err := service.ReadWorkingCopyACDPreviewFile(t.Context(), scope.project, scope.acd, id, "owner.xml", 0, int64(len(original)))
+					if err != nil || raw != base64.StdEncoding.EncodeToString([]byte(original)) {
+						t.Fatal("unsupported content lost its exact original")
+					}
+				})
+			}
+		}
+		for _, element := range []string{"EncodedData", "EncryptedData", "ExternalContent"} {
+			original := `<` + owner + ` Name="P"><` + element + `>opaque declarations</` + element + `></` + owner + `>`
+			service, scope, id := selectedSchemaCapture(t, original)
+			if got, err := service.ReadWorkingCopyACDPreviewXMLMetadata(t.Context(), scope.project, scope.acd, id, "owner.xml", paths, 262144); err == nil || got != "" {
+				t.Errorf("opaque owner content became empty metadata: %s", element)
+			}
+		}
+	}
+}
+
+func TestACDPreviewDeclarationMetadataKeepsKnownAbsenceUsable(t *testing.T) {
+	for _, owner := range []string{"Program", "AddOnInstructionDefinition"} {
+		for _, body := range []string{"", "<Tags/><Parameters/><LocalTags/>", "<Description>owner description</Description><Tags> \t\r\n</Tags><Routines><Routine Name=\"Main\"><EncryptedData>unrelated routine</EncryptedData></Routine></Routines>"} {
+			service, scope, id := selectedSchemaCapture(t, `<`+owner+` Name="P">`+body+`</`+owner+`>`)
+			if _, err := service.ReadWorkingCopyACDPreviewXMLMetadata(t.Context(), scope.project, scope.acd, id, "owner.xml", []string{"Tags/Tag", "Parameters/Parameter", "LocalTags/LocalTag"}, 262144); err != nil {
+				t.Fatalf("known absence became unavailable: %s %v", owner, err)
+			}
+		}
+	}
+}
