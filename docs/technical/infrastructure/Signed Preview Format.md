@@ -162,3 +162,5 @@ Active captures cannot be evicted to make room for another view.
 or manifest. `unavailable` identifies missing or unreadable Git objects. These
 states remain separate from integrity failures such as `stale`, `untrusted`, and
 `invalid`. Safely captured originals remain readable when verification fails.
+Later read failures or cache pressure do not replace a proven integrity failure.
+A changed working-copy observation still requires a fresh capture.

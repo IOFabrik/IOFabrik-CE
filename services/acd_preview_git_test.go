@@ -425,3 +425,88 @@ func TestGitACDPreviewRejectsCompleteBlobWithWrongObjectIdentity(t *testing.T) {
 		})
 	}
 }
+
+func TestGitACDPreviewRetainsUnsafeStatusAfterMissingObject(t *testing.T) {
+	project, preview, _ := gitBrowseFixture(t)
+	const routine = acdpair.ContentRoot + "/Routine.xml"
+	object := strings.TrimSpace(runGitOutput(t, project, "rev-parse", ":"+acdpair.Preview(browseACD)+"/"+routine))
+	runGitCmd(t, project, "update-index", "--add", "--cacheinfo", "120000,"+object+","+acdpair.Preview(browseACD)+"/"+acdpair.ContentRoot+"/Extra.xml")
+	tree := strings.TrimSpace(runGitOutput(t, project, "write-tree"))
+	if err := os.Remove(filepath.Join(project, ".git", "objects", object[:2], object[2:])); err != nil {
+		t.Fatal(err)
+	}
+	service := NewFileSystemService()
+	snapshot := service.ReadGitACDPreview(t.Context(), project, browseACD, tree)
+	if snapshot.Status != ACDPreviewUnsafe || snapshot.SnapshotID == "" {
+		t.Fatalf("missing object downgraded a proven unsafe path: %+v", snapshot)
+	}
+	assertGitPreviewPathUnavailable(t, service, project, snapshot, acdpair.ContentRoot+"/Extra.xml")
+	assertGitPreviewPathUnavailable(t, service, project, snapshot, routine)
+	assertBrowseRawBytes(t, service, project, preview, snapshot)
+}
+
+func TestACDPreviewRetainsIntegrityFailureWhenCaptureCacheIsFull(t *testing.T) {
+	for _, git := range []bool{false, true} {
+		t.Run(fmt.Sprintf("git=%t", git), func(t *testing.T) {
+			project, preview, _ := gitBrowseFixture(t)
+			service := NewFileSystemService()
+			read := func() ACDPreviewSnapshot {
+				if git {
+					return service.ReadGitACDPreview(t.Context(), project, browseACD, "HEAD")
+				}
+				return service.ReadWorkingCopyACDPreview(t.Context(), project, browseACD)
+			}
+			active := read()
+			if active.Status != ACDPreviewVerified || active.SnapshotID == "" {
+				t.Fatalf("cannot construct active capture: %+v", active)
+			}
+			service.acdPreviews.byteLimit = service.acdPreviews.used
+			if healthy := read(); healthy.Status != ACDPreviewBusy || healthy.SnapshotID != "" || len(healthy.Files) != 0 {
+				t.Fatalf("healthy capture did not report cache saturation: %+v", healthy)
+			}
+			original := readGitBrowseFile(t, service, project, browseACD, active, acdpair.ContentRoot+"/Routine.xml")
+			writeActionFile(t, preview, acdpair.ContentRoot+"/Routine.xml", []byte("invalid inventory bytes"))
+			if git {
+				commitGitBrowse(t, project)
+			}
+			invalid := read()
+			if invalid.Status != ACDPreviewInvalid || invalid.SnapshotID != "" || len(invalid.Files) != 0 {
+				t.Fatalf("full cache hid a proven integrity failure: %+v", invalid)
+			}
+			if got := readGitBrowseFile(t, service, project, browseACD, active, acdpair.ContentRoot+"/Routine.xml"); !bytes.Equal(got, original) {
+				t.Fatal("failed cache reservation changed an existing active capture")
+			}
+		})
+	}
+}
+
+func TestGitACDPreviewRetainsInvalidPointerStatusAfterCorruptRoutine(t *testing.T) {
+	project, preview, _ := gitBrowseFixture(t)
+	writeActionFile(t, project, browseACD, []byte("version https://git-lfs.github.com/spec/v1\noid sha256:invalid\nsize 16\n"))
+	runGitCmd(t, project, "add", "--", browseACD)
+	tree := strings.TrimSpace(runGitOutput(t, project, "write-tree"))
+	const routine = acdpair.ContentRoot + "/Routine.xml"
+	object := strings.TrimSpace(runGitOutput(t, project, "rev-parse", ":"+acdpair.Preview(browseACD)+"/"+routine))
+	var corrupt bytes.Buffer
+	compressed := zlib.NewWriter(&corrupt)
+	if _, err := compressed.Write([]byte("blob 100\x00short")); err != nil {
+		t.Fatal(err)
+	}
+	if err := compressed.Close(); err != nil {
+		t.Fatal(err)
+	}
+	loose := filepath.Join(project, ".git", "objects", object[:2], object[2:])
+	if err := os.Chmod(loose, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(loose, corrupt.Bytes(), 0600); err != nil {
+		t.Fatal(err)
+	}
+	service := NewFileSystemService()
+	snapshot := service.ReadGitACDPreview(t.Context(), project, browseACD, tree)
+	if snapshot.Status != ACDPreviewInvalid || snapshot.SnapshotID == "" || snapshot.SourceSHA256 != "" {
+		t.Fatalf("later corrupt body hid an authenticated invalid pointer: %+v", snapshot)
+	}
+	assertGitPreviewPathUnavailable(t, service, project, snapshot, routine)
+	assertBrowseRawBytes(t, service, project, preview, snapshot)
+}

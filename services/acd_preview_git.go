@@ -107,13 +107,9 @@ func (f *FileSystemService) ReadGitACDPreview(ctx context.Context, projectPath, 
 		return result
 	}
 	files, scanStatus := scanGitPreview(ctx, runner, projectPath, previewPath, preview.object)
-	if scanStatus != ACDPreviewVerified && result.Status == ACDPreviewVerified {
-		result.Status = scanStatus
-	}
+	result.Status = mergeACDPreviewStatus(result.Status, scanStatus)
 	sizeStatus := sizeGitPreviewBlobs(ctx, runner, projectPath, &source, files)
-	if sizeStatus != ACDPreviewVerified {
-		result.Status = sizeStatus
-	}
+	result.Status = mergeACDPreviewStatus(result.Status, sizeStatus)
 	captured := capturedPreview{source: acdPath, entries: make(map[string]acdpair.Entry, len(files)+1), files: make(map[string][]byte, len(files))}
 	if source.object != "" {
 		captured.entries[acdPath] = acdpair.Entry{Mode: source.mode, Size: source.size}
@@ -124,9 +120,7 @@ func (f *FileSystemService) ReadGitACDPreview(ctx context.Context, projectPath, 
 		captured.entries[name] = acdpair.Entry{Mode: "100644", Size: entry.size}
 	}
 	readStatus := captureGitPreviewBlobs(ctx, runner, projectPath, acdPath, source, files, &captured)
-	if readStatus != ACDPreviewVerified {
-		result.Status = readStatus
-	}
+	result.Status = mergeACDPreviewStatus(result.Status, readStatus)
 	if captured.sourceDigest.Valid() {
 		result.SourceSHA256, result.SourceSizeBytes = captured.sourceDigest.SHA256, captured.sourceDigest.SizeBytes
 	}
@@ -147,7 +141,7 @@ func (f *FileSystemService) ReadGitACDPreview(ctx context.Context, projectPath, 
 		}
 	}
 	if ctx.Err() != nil {
-		result.Status, result.Files = ACDPreviewUnavailable, []ACDPreviewFile{}
+		result.Status, result.Files = mergeACDPreviewStatus(result.Status, ACDPreviewUnavailable), []ACDPreviewFile{}
 		return result
 	}
 	cacheFiles := make(map[string][]byte, len(captured.files))
@@ -160,7 +154,7 @@ func (f *FileSystemService) ReadGitACDPreview(ctx context.Context, projectPath, 
 	if len(cacheFiles) != 0 {
 		result.SnapshotID = f.acdPreviews.store(acdPreviewScope{filepath.Clean(projectPath), acdPath}, cacheFiles)
 		if result.SnapshotID == "" {
-			result.Status, result.Files = ACDPreviewBusy, []ACDPreviewFile{}
+			result.Status, result.Files = mergeACDPreviewStatus(result.Status, ACDPreviewBusy), []ACDPreviewFile{}
 		}
 	}
 	return result
@@ -286,7 +280,7 @@ func scanGitPreview(ctx context.Context, runner *CommandRunner, repo, root, tree
 			return directory.name != root || strings.EqualFold(name, acdpair.ManifestName) || strings.EqualFold(name, ".gitattributes") || strings.EqualFold(name, acdpair.ContentRoot)
 		})
 		if readStatus != ACDPreviewVerified {
-			return files, readStatus
+			return files, mergeACDPreviewStatus(status, readStatus)
 		}
 		counts := make(map[string]int, len(entries))
 		for _, entry := range entries {
@@ -302,13 +296,13 @@ func scanGitPreview(ctx context.Context, runner *CommandRunner, repo, root, tree
 			entry.name = name
 			if entry.kind == "tree" {
 				if len(directories) >= maxWorkingPreviewFiles {
-					return files, ACDPreviewOversized
+					return files, mergeACDPreviewStatus(status, ACDPreviewOversized)
 				}
 				directories = append(directories, entry)
 				continue
 			}
 			if len(files) >= maxWorkingPreviewFiles {
-				return files, ACDPreviewOversized
+				return files, mergeACDPreviewStatus(status, ACDPreviewOversized)
 			}
 			files[name] = entry
 		}
@@ -415,11 +409,7 @@ func captureGitPreviewBlobs(ctx context.Context, runner *CommandRunner, repo, so
 		}
 		batches++
 		read := captureGitPreviewBatch(ctx, runner, repo, batch, sourcePath, source, files, captured)
-		if read.status == ACDPreviewInvalid {
-			status = ACDPreviewInvalid
-		} else if read.status != ACDPreviewVerified && status != ACDPreviewInvalid {
-			status = read.status
-		}
+		status = mergeACDPreviewStatus(status, read.status)
 		if read.completed < len(batch) {
 			name := batch[read.completed]
 			entry := files[name]
@@ -437,9 +427,7 @@ func captureGitPreviewBlobs(ctx context.Context, runner *CommandRunner, repo, so
 		}
 	}
 	if len(pending) != 0 || ctx.Err() != nil {
-		if status != ACDPreviewInvalid {
-			return ACDPreviewUnavailable
-		}
+		return mergeACDPreviewStatus(status, ACDPreviewUnavailable)
 	}
 	return status
 }
@@ -468,8 +456,8 @@ func captureGitPreviewBatch(ctx context.Context, runner *CommandRunner, repo str
 	command := runner.runWithInput(ctx, repo, strings.NewReader(strings.Join(objects, "\n")+"\n"), writer, io.Discard, GitPath(), "--no-replace-objects", "cat-file", "--batch")
 	_ = writer.Close()
 	read := <-parsed
-	if !command.Success && read.status != ACDPreviewInvalid {
-		read.status = ACDPreviewUnavailable
+	if !command.Success {
+		read.status = mergeACDPreviewStatus(read.status, ACDPreviewUnavailable)
 	}
 	return read
 }
@@ -485,7 +473,7 @@ func readGitPreviewBlobs(input io.Reader, names []string, sourcePath string, sou
 		header, err := reader.ReadString('\n')
 		fields := strings.Fields(header)
 		if err != nil || len(fields) != 3 || fields[0] != entry.object || fields[1] != "blob" || fields[2] != strconv.FormatInt(entry.size, 10) {
-			return gitPreviewBatchRead{ACDPreviewUnavailable, index}
+			return gitPreviewBatchRead{mergeACDPreviewStatus(status, ACDPreviewUnavailable), index}
 		}
 		objectHash := sha1.New()
 		if len(entry.object) == 64 {
@@ -494,21 +482,22 @@ func readGitPreviewBlobs(input io.Reader, names []string, sourcePath string, sou
 		_, _ = io.WriteString(objectHash, "blob "+strconv.FormatInt(entry.size, 10)+"\x00")
 		var data []byte
 		var sourceDigest acdpair.Digest
+		invalidPointer := false
 		if name == sourcePath && entry.size > 1024 {
 			sourceDigest, err = acdpair.Hash(io.TeeReader(io.LimitReader(reader, entry.size), objectHash))
 			if err != nil || sourceDigest.SizeBytes != entry.size {
-				return gitPreviewBatchRead{ACDPreviewUnavailable, index}
+				return gitPreviewBatchRead{mergeACDPreviewStatus(status, ACDPreviewUnavailable), index}
 			}
 		} else {
 			data = make([]byte, int(entry.size))
 			if _, err := io.ReadFull(reader, data); err != nil {
-				return gitPreviewBatchRead{ACDPreviewUnavailable, index}
+				return gitPreviewBatchRead{mergeACDPreviewStatus(status, ACDPreviewUnavailable), index}
 			}
 			_, _ = objectHash.Write(data)
 			if name == sourcePath {
 				if digest, pointer, err := acdpair.LFSPointer(data); pointer {
 					if err != nil {
-						status = ACDPreviewInvalid
+						invalidPointer = true
 					} else {
 						sourceDigest = digest
 					}
@@ -518,12 +507,15 @@ func readGitPreviewBlobs(input io.Reader, names []string, sourcePath string, sou
 			}
 		}
 		if end, err := reader.ReadByte(); err != nil || end != '\n' {
-			return gitPreviewBatchRead{ACDPreviewUnavailable, index}
+			return gitPreviewBatchRead{mergeACDPreviewStatus(status, ACDPreviewUnavailable), index}
 		}
 		if hex.EncodeToString(objectHash.Sum(nil)) != entry.object {
 			// Complete, framed bytes with the wrong object identity prove an
 			// integrity failure, even when closing the stream aborts Git.
-			return gitPreviewBatchRead{ACDPreviewInvalid, index}
+			return gitPreviewBatchRead{mergeACDPreviewStatus(status, ACDPreviewInvalid), index}
+		}
+		if invalidPointer {
+			status = mergeACDPreviewStatus(status, ACDPreviewInvalid)
 		}
 		if name == sourcePath {
 			captured.sourceDigest = sourceDigest
@@ -532,7 +524,7 @@ func readGitPreviewBlobs(input io.Reader, names []string, sourcePath string, sou
 		}
 	}
 	if _, err := reader.ReadByte(); err != io.EOF {
-		return gitPreviewBatchRead{ACDPreviewUnavailable, len(names)}
+		return gitPreviewBatchRead{mergeACDPreviewStatus(status, ACDPreviewUnavailable), len(names)}
 	}
 	return gitPreviewBatchRead{status, len(names)}
 }

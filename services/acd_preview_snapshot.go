@@ -39,6 +39,19 @@ const (
 	ACDPreviewUnavailable   ACDPreviewStatus = "unavailable"
 )
 
+// A later read or cache failure cannot clear a known integrity failure from
+// the same snapshot. Working-copy races still discard the superseded capture.
+func mergeACDPreviewStatus(current, next ACDPreviewStatus) ACDPreviewStatus {
+	switch current {
+	case ACDPreviewUnsafe, ACDPreviewInvalid, ACDPreviewStale, ACDPreviewUntrusted:
+		return current
+	}
+	if next == ACDPreviewVerified {
+		return current
+	}
+	return next
+}
+
 type ACDPreviewFile struct {
 	Path   string `json:"path"`
 	Size   int64  `json:"size"`
@@ -74,7 +87,7 @@ func (f *FileSystemService) ReadWorkingCopyACDPreview(ctx context.Context, proje
 	scope := acdPreviewScope{filepath.Clean(projectPath), acdPath}
 	result.SnapshotID = f.acdPreviews.store(scope, capture.files)
 	if result.SnapshotID == "" {
-		return ACDPreviewSnapshot{Status: ACDPreviewBusy, Revision: result.Revision, Files: []ACDPreviewFile{}}
+		result.Status, result.Files = mergeACDPreviewStatus(result.Status, ACDPreviewBusy), []ACDPreviewFile{}
 	}
 	return result
 }
