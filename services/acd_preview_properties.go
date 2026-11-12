@@ -63,6 +63,10 @@ type acdPropertyFrame struct {
 	filtered bool
 }
 
+func opaqueACDPropertyElement(name string) bool {
+	return name == "EncodedData" || name == "EncryptedData" || name == "ExternalContent"
+}
+
 func projectACDProperties(ctx context.Context, data []byte, root string, paths map[string]bool, limit int64) ([]byte, error) {
 	source := bytes.TrimPrefix(data, []byte("\xef\xbb\xbf"))
 	decoder := xml.NewDecoder(previewContextReader{ctx, bytes.NewReader(source)})
@@ -109,6 +113,25 @@ func projectACDProperties(ctx context.Context, data []byte, root string, paths m
 					frame.path = parent.path + "/" + frame.path
 				}
 				full, allowed := paths[frame.path]
+				if parent.keep && !parent.full {
+					// Losing an unsupported supported field would turn unavailable
+					// evidence into a valid-looking missing field or empty collection.
+					if allowed && token.Name.Space != "" || !parent.filtered && opaqueACDPropertyElement(token.Name.Local) {
+						return nil, errors.New("the selected project properties contain unsupported content")
+					}
+					expected := ""
+					switch parent.path {
+					case "ScheduledPrograms":
+						expected = "ScheduledProgram"
+					case "Ports":
+						expected = "Port"
+					case "Communications/Connections":
+						expected = "Connection"
+					}
+					if expected != "" && (token.Name.Space != "" || token.Name.Local != expected) {
+						return nil, errors.New("the selected project property collection is unavailable")
+					}
+				}
 				frame.keep = parent.keep && (parent.full || token.Name.Space == "" && allowed)
 				frame.full = frame.keep && (parent.full || full)
 				if root == "RSLogix5000Content" && depth == 1 && token.Name.Space == "" && token.Name.Local == "Controller" {
@@ -162,6 +185,11 @@ func projectACDProperties(ctx context.Context, data []byte, root string, paths m
 			}
 			if len(stack) > 0 && stack[len(stack)-1].full {
 				part = source[offset:decoder.InputOffset()]
+			} else if len(stack) > 0 {
+				frame := stack[len(stack)-1]
+				if frame.keep && !frame.filtered && strings.Trim(string(token), " \t\r\n") != "" {
+					return nil, errors.New("the selected project properties contain unavailable text")
+				}
 			}
 		case xml.Comment:
 			if len(stack) > 0 && stack[len(stack)-1].full {
