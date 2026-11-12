@@ -1341,6 +1341,10 @@ const generateOperationId = useCallback((): string => {
     setSelectedCommitFile(filePath);
     
     try {
+      if (isWindowsDesktop() && getACDPreviewSourcePath(`${repoPath}/${filePath}`, repoPath)) {
+        setCurrentDiff({ path: filePath, status: 'modified', binary: true, rawDiff: '', hasError: false });
+        return;
+      }
       const diff = await DiffCommitFileRaw(repoPath, selectedCommit.hash, filePath);
       setCurrentDiff(diff as FileDiff);
     } catch (err) {

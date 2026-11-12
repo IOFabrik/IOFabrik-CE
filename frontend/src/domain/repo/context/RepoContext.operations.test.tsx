@@ -17,6 +17,8 @@ const {
   ListMergeReviewFiles,
   DiffMergeReviewFileRaw,
   DiffWorkingRaw,
+  DiffCommitFileRaw,
+  ShowCommit,
   Branches,
   GetMergeState,
   GetConflictedFiles,
@@ -57,6 +59,8 @@ const {
   ListMergeReviewFiles: vi.fn(),
   DiffMergeReviewFileRaw: vi.fn(),
   DiffWorkingRaw: vi.fn(),
+  DiffCommitFileRaw: vi.fn(),
+  ShowCommit: vi.fn(),
   Branches: vi.fn(),
   GetMergeState: vi.fn(),
   GetConflictedFiles: vi.fn(),
@@ -108,9 +112,9 @@ vi.mock('../../../../bindings/iofabrik/services/gitservice', () => ({
   Status,
   CommitAll,
   GetCommitGraph,
-  ShowCommit: vi.fn(),
+  ShowCommit,
   DiffWorkingRaw,
-  DiffCommitFileRaw: vi.fn(),
+  DiffCommitFileRaw,
   ListMergeReviewFiles,
   DiffMergeReviewFileRaw,
   Branches,
@@ -298,6 +302,8 @@ describe('RepoContext project operations', () => {
     ListMergeReviewFiles.mockResolvedValue([]);
     DiffMergeReviewFileRaw.mockResolvedValue(null);
     DiffWorkingRaw.mockResolvedValue({ path: 'notes.txt', status: 'modified', rawDiff: '', hasError: false });
+    DiffCommitFileRaw.mockResolvedValue({ path: 'notes.txt', status: 'modified', rawDiff: '', hasError: false });
+    ShowCommit.mockResolvedValue({ hash: 'a'.repeat(40), message: 'Saved snapshot', parentHashes: ['b'.repeat(40)], files: [], hasError: false });
     Branches.mockResolvedValue({ hasError: false, current: 'main', local: [], remote: [] });
     GetMergeState.mockResolvedValue({ inMerge: false, inRebase: false, hasConflicts: false });
     GetConflictedFiles.mockResolvedValue([]);
@@ -351,6 +357,23 @@ describe('RepoContext project operations', () => {
     previewPlatform.windows = false;
     await act(async () => { await api.loadWorkingDiff('Controller.ACD'); });
     expect(DiffWorkingRaw).toHaveBeenCalledWith('/tmp/repo', 'Controller.ACD');
+    view.unmount();
+  });
+
+  it('opens eligible Windows History ACD comparison without preloading a textconv or LFS diff', async () => {
+    let api!: ReturnType<typeof useRepo>;
+    const view = renderHarness(value => { api = value; });
+    await act(async () => { await api.openRepo('/tmp/repo'); });
+    await act(async () => { await api.selectCommit('a'.repeat(40)); });
+    await act(async () => { await api.loadCommitFileDiff('Line.1/Controller.ACD'); });
+    expect(DiffCommitFileRaw).not.toHaveBeenCalled();
+    expect(api.currentDiff).toMatchObject({ path: 'Line.1/Controller.ACD', binary: true, hasError: false });
+    await act(async () => { await api.loadCommitFileDiff('Controller.preview/Tags/Value.xml'); });
+    expect(DiffCommitFileRaw).toHaveBeenCalledWith('/tmp/repo', 'a'.repeat(40), 'Controller.preview/Tags/Value.xml');
+    DiffCommitFileRaw.mockClear();
+    previewPlatform.windows = false;
+    await act(async () => { await api.loadCommitFileDiff('Controller.ACD'); });
+    expect(DiffCommitFileRaw).toHaveBeenCalledWith('/tmp/repo', 'a'.repeat(40), 'Controller.ACD');
     view.unmount();
   });
 
