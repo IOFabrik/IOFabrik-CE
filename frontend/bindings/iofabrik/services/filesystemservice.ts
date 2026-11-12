@@ -186,6 +186,15 @@ export function ReadWorkingCopyACDPreviewXMLMetadata(projectPath: string, acdPat
 }
 
 /**
+ * ReadWorkingCopyACDPreviewXMLProperties returns the selected entity's supported
+ * property envelope. Declaration values and unrelated owner bodies remain in
+ * the capture, whose exact original can be opened separately.
+ */
+export function ReadWorkingCopyACDPreviewXMLProperties(projectPath: string, acdPath: string, snapshotID: string, path: string, kind: string, maxBytes: number): $CancellablePromise<string> {
+    return $Call.ByID(3371727743, projectPath, acdPath, snapshotID, path, kind, maxBytes);
+}
+
+/**
  * ReadWorkingCopyACDPreviewXMLSchema returns module I/O declarations from an
  * immutable capture. Values and all unrelated XML remain outside the WebView.
  */
