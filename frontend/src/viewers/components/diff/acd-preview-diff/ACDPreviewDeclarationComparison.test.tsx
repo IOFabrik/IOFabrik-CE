@@ -1,0 +1,239 @@
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ExplodedPreviewDeclaration, ExplodedPreviewIndex, VerifiedExplodedPreviewSource } from 'ladder-visualizer';
+import { ACDPreviewSnapshot, ACDPreviewStatus } from '../../../../../bindings/iofabrik/services/models';
+import { buildCommitDiffRequest, buildWorkingTreeDiffRequest } from '../../../registry/diff-request-adapters';
+
+const mocks = vi.hoisted(() => ({ git: vi.fn(), working: vi.fn(), file: vi.fn(), header: vi.fn(), projection: vi.fn(), release: vi.fn(), index: vi.fn(), load: vi.fn(), compare: vi.fn() }));
+const cancellable = <T,>(promise: Promise<T>) => Object.assign(promise, { cancelOn: () => promise });
+vi.mock('../../../../../bindings/iofabrik/services/filesystemservice', () => ({
+  ReadGitACDPreview: (...args: unknown[]) => mocks.git(...args), ReadWorkingCopyACDPreview: (...args: unknown[]) => mocks.working(...args),
+  ReadWorkingCopyACDPreviewFile: (...args: unknown[]) => cancellable(mocks.file(...args)),
+  ReadWorkingCopyACDPreviewXMLHeader: (...args: unknown[]) => cancellable(mocks.header(...args)),
+  ReadWorkingCopyACDPreviewXMLDeclaration: (...args: unknown[]) => cancellable(mocks.projection(...args)),
+  ReadWorkingCopyACDPreviewXMLMetadata: vi.fn(), ReadWorkingCopyACDPreviewXMLSchema: vi.fn(), ReadWorkingCopyACDPreviewXMLDeclarationSchema: vi.fn(),
+  GetGitACDPreviewRevision: () => cancellable(Promise.resolve('git-revision')), GetWorkingCopyACDPreviewRevision: () => cancellable(Promise.resolve('working-revision')),
+  ReleaseWorkingCopyACDPreview: (...args: unknown[]) => mocks.release(...args), OpenFile: vi.fn(),
+}));
+vi.mock('../../../../context', () => ({ useRepo: () => ({ repoPath: 'C:/Project', ldsdkEnabled: false, operationInProgress: false, previewNotification: null }) }));
+vi.mock('../../../../context/LayoutContext', () => ({ useLayout: () => ({ developerModeEnabled: false, theme: 'dark' }) }));
+vi.mock('../../../../shared/runtime/events', () => ({ onEvent: () => () => {} }));
+vi.mock('../../text/CodeMirrorTextViewer', () => ({ default: ({ content }: { content: string }) => <pre data-testid="owning-original">{content}</pre> }));
+vi.mock('ladder-visualizer', async importOriginal => ({ ...await importOriginal<typeof import('ladder-visualizer')>(),
+  indexExplodedPreview: (...args: unknown[]) => mocks.index(...args), loadExplodedPreviewDeclaration: (...args: unknown[]) => mocks.load(...args),
+  compareExplodedPreviewDeclarations: (...args: unknown[]) => mocks.compare(...args),
+}));
+import ACDPreviewDiffViewer from './ACDPreviewDiffViewer';
+
+const root = 'RSLogix5000Content';
+const skeleton = `${root}/${root}.xml`;
+const programPath = `${root}/Programs/P/P.xml`, aoiPath = `${root}/AddOnInstructionDefinitions/A/A.xml`;
+const bodies = new Map<string, Map<string, string>>(), projections = new Map<string, string>(), indexes = new Map<string, ExplodedPreviewIndex>();
+const captures = new Map<string, ACDPreviewSnapshot>();
+const entries = [
+  { kind: 'tag', scope: 'controller', name: 'Counter', sourcePath: `${root}/Tags/Counter.xml`, attributes: {} },
+  { kind: 'tag', scope: 'program', name: 'Counter', ownerPath: programPath, sourcePath: `${root}/Programs/P/Tags/Counter.xml`, attributes: {} },
+  { kind: 'parameter', scope: 'program', name: 'Setpoint', ownerPath: programPath, sourcePath: programPath, inline: true, attributes: {} },
+  { kind: 'localTag', scope: 'program', name: 'State', ownerPath: programPath, sourcePath: programPath, inline: true, attributes: {} },
+  { kind: 'parameter', scope: 'aoi', name: 'Input', ownerPath: aoiPath, sourcePath: aoiPath, inline: true, attributes: {} },
+  { kind: 'localTag', scope: 'aoi', name: 'Memory', ownerPath: aoiPath, sourcePath: aoiPath, inline: true, attributes: {} },
+  { kind: 'dataType', scope: 'controller', name: 'Record', sourcePath: `${root}/DataTypes/Record.xml`, attributes: {} },
+] satisfies ExplodedPreviewDeclaration[];
+const labels = ['Controller / Tag Counter', 'Program P / Tag Counter', 'Program P / Parameter Setpoint', 'Program P / Local tag State',
+  'AOI A / Parameter Input', 'AOI A / Local tag Memory', 'Data type Record'];
+
+function fixture(id: string, value: number, status = ACDPreviewStatus.ACDPreviewVerified, extra = '') {
+  const files = new Map<string, string>([[skeleton, `<RSLogix5000Content><Controller Name="Fixture"/></RSLogix5000Content>`]]);
+  const program: string[] = [], aoi: string[] = [];
+  for (const entry of entries) {
+    const element = entry.kind === 'tag' ? 'Tag' : entry.kind === 'parameter' ? 'Parameter' : entry.kind === 'localTag' ? 'LocalTag' : 'DataType';
+    const xml = entry.kind === 'dataType'
+      ? `<DataType Name="Record" Family="NoFamily" Class="User"><Members><Member Name="Value" DataType="${value === 10 ? 'DINT' : 'REAL'}" Dimension="0" Hidden="false"/></Members></DataType>`
+      : `<${element} Name="${entry.name}" DataType="DINT" TagType="Base" Usage="Input" Required="true" Visible="true" ${extra}><Description>Selected ${entry.name}</Description><${entry.kind === 'tag' ? 'Data' : 'DefaultData'} Format="Decorated"><DataValue DataType="DINT" Radix="Decimal" Value="${value}"/></${entry.kind === 'tag' ? 'Data' : 'DefaultData'}></${element}>`;
+    if ('inline' in entry) {
+      const wrapper = entry.scope === 'program' ? 'Program' : 'AddOnInstructionDefinition';
+      const collection = entry.kind === 'parameter' ? 'Parameters' : 'LocalTags';
+      projections.set(JSON.stringify([id, entry.sourcePath, entry.kind, entry.name]), `<${wrapper} Name="${entry.scope === 'program' ? 'P' : 'A'}"><${collection}>${xml}</${collection}></${wrapper}>`);
+      (entry.scope === 'program' ? program : aoi).push(`<${collection}>${xml}</${collection}>`);
+    } else files.set(entry.sourcePath, xml);
+  }
+  const unrelated = '<LocalTag Name="Unrelated" DataType="STRING"><DefaultData Format="L5K"><![CDATA[' + 'unrelated values'.repeat(1000) + ']]></DefaultData></LocalTag>';
+  files.set(programPath, `<Program Name="P">${program.join('').replace('</LocalTags>', unrelated + '</LocalTags>')}</Program>`);
+  files.set(aoiPath, `<AddOnInstructionDefinition Name="A">${aoi.join('').replace('</LocalTags>', unrelated + '</LocalTags>')}</AddOnInstructionDefinition>`);
+  bodies.set(id, files);
+  indexes.set(id, { available: true, controllerName: id, programs: [{ kind: 'program', name: 'P', sourcePath: programPath, routines: [] }],
+    aois: [{ kind: 'aoi', name: 'A', sourcePath: aoiPath, routines: [] }], declarations: [...entries,
+      { kind: 'localTag', scope: 'program', name: 'Unrelated', ownerPath: programPath, sourcePath: programPath, inline: true, attributes: {} },
+      { kind: 'localTag', scope: 'aoi', name: 'Unrelated', ownerPath: aoiPath, sourcePath: aoiPath, inline: true, attributes: {} }],
+    tasks: [], unscheduledPrograms: [], diagnostics: [] });
+  const capture = new ACDPreviewSnapshot({ snapshotId: id, status, revision: `${id}-revision`, sourcePath: 'Plant.ACD',
+    files: [...files].map(([path, text]) => ({ path, size: Buffer.byteLength(text), sha256: `${path}:${text}` })) });
+  captures.set(id, capture);
+  return capture;
+}
+const request = (mode: 'working' | 'history' = 'working') => mode === 'working'
+  ? buildWorkingTreeDiffRequest({ repoPath: 'C:/Project', filePath: 'Plant.ACD', absoluteFilePath: 'C:/Project/Plant.ACD', fileStatus: 'modified' })
+  : buildCommitDiffRequest({ repoPath: 'C:/Project', filePath: 'Plant.ACD', commitHash: 'selected-oid', parentHash: 'parent-oid' });
+function replaceCapturedOriginal(id: string, path: string, change: (text: string) => string) {
+  const text = change(bodies.get(id)!.get(path)!);
+  bodies.get(id)!.set(path, text);
+  const file = captures.get(id)!.files.find(file => file.path === path)!;
+  file.size = Buffer.byteLength(text); file.sha256 = `${path}:${text}`;
+}
+
+describe('selected ACD declarations', () => {
+  beforeEach(async () => {
+    vi.resetAllMocks(); bodies.clear(); projections.clear(); indexes.clear(); captures.clear();
+    vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+    const library = await vi.importActual<typeof import('ladder-visualizer')>('ladder-visualizer');
+    mocks.load.mockImplementation(library.loadExplodedPreviewDeclaration); mocks.compare.mockImplementation(library.compareExplodedPreviewDeclarations);
+    const previous = fixture('previous', 10), current = fixture('current', 20);
+    mocks.git.mockImplementation(async (_project: string, _acd: string, revision: string) => revision === 'selected-oid' ? current : previous);
+    mocks.working.mockResolvedValue(current); mocks.release.mockResolvedValue(undefined);
+    mocks.header.mockImplementation(async (_project: string, _acd: string, id: string) => Buffer.from(id).toString('base64'));
+    mocks.index.mockImplementation(async (source: VerifiedExplodedPreviewSource) => indexes.get(new TextDecoder().decode(await source.readXmlHeader!(skeleton, 16384))));
+    mocks.file.mockImplementation(async (_project: string, _acd: string, id: string, path: string, offset: number, length: number) => Buffer.from(bodies.get(id)!.get(path)!).subarray(offset, offset + length).toString('base64'));
+    mocks.projection.mockImplementation(async (_project: string, _acd: string, id: string, path: string, kind: string, name: string) => Buffer.from(projections.get(JSON.stringify([id, path, kind, name]))!).toString('base64'));
+  });
+  afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+  it.each(labels)('compares only selected %s through the public declaration API', async label => {
+    render(<ACDPreviewDiffViewer {...request()} />);
+    const button = await screen.findByRole('button', { name: label });
+    expect(mocks.load).not.toHaveBeenCalled(); expect(mocks.file).not.toHaveBeenCalled();
+    fireEvent.click(button);
+    const changes = await screen.findByRole('region', { name: 'Selected declaration changes' });
+    expect(changes).toBeVisible();
+    if (label !== 'Data type Record') {
+      expect(within(changes).getAllByText('10').length).toBeGreaterThan(0);
+      expect(within(changes).getAllByText('20').length).toBeGreaterThan(0);
+    } else {
+      fireEvent.click(within(changes).getByRole('button', { name: /Value: modified/ }));
+      expect(within(changes).getAllByText('DINT').length).toBeGreaterThan(0);
+      expect(within(changes).getAllByText('REAL').length).toBeGreaterThan(0);
+    }
+    expect(mocks.load).toHaveBeenCalledTimes(2);
+    expect(screen.getByText(/1 of 9 declarations inspected/)).toBeVisible();
+    expect(screen.getByText(/1 of 9 indexed items inspected/)).toBeVisible();
+    const selected = entries[labels.indexOf(label)];
+    expect(mocks.load.mock.calls.every(call => call[2] === selected)).toBe(true);
+    if ('inline' in selected) {
+      expect(mocks.file).not.toHaveBeenCalled();
+      expect(mocks.projection.mock.calls.every(call => call[3] === selected.sourcePath && call[4] === selected.kind && call[5] === selected.name && call[6] === 8 * 1024 * 1024)).toBe(true);
+    } else expect(mocks.file.mock.calls.every(call => call[3] === selected.sourcePath)).toBe(true);
+  });
+
+  it.each(['working', 'history'] as const)('blocks paired declaration changes for invalid evidence in %s while retaining healthy selected browsing', async mode => {
+    const previous = fixture('previous', 10, ACDPreviewStatus.ACDPreviewInvalid);
+    mocks.git.mockImplementation(async (_project: string, _acd: string, revision: string) => revision === 'selected-oid' ? fixture('current', 20) : previous);
+    render(<ACDPreviewDiffViewer {...request(mode)} />);
+    fireEvent.click(await screen.findByRole('button', { name: labels[2] }));
+    expect(await screen.findByRole('region', { name: 'Current verified declaration' })).toBeVisible();
+    expect(screen.getByText('Cannot show diff as code integrity cannot be verified.')).toBeVisible();
+    expect(mocks.compare).not.toHaveBeenCalled(); expect(mocks.file).not.toHaveBeenCalled();
+  });
+
+  it('selects the real changed owning original for source-only changes without transferring unrelated values until explicitly opened', async () => {
+    mocks.working.mockResolvedValue(fixture('current', 10, ACDPreviewStatus.ACDPreviewVerified, 'VendorFlag="new"'));
+    render(<ACDPreviewDiffViewer {...request()} />);
+    fireEvent.click(await screen.findByRole('button', { name: labels[2] }));
+    expect(await screen.findByText(/0 supported changes in this declaration/)).toBeVisible();
+    expect(mocks.file).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Open owning originals' }));
+    const originals = await screen.findAllByTestId('owning-original');
+    expect(originals).toHaveLength(2);
+    expect(originals[0]).toHaveTextContent('unrelated values');
+    expect(mocks.file.mock.calls.every(call => call[3] === programPath)).toBe(true);
+  });
+
+  it('never treats an omitted declaration in a partial index as an added value', async () => {
+    const previous = indexes.get('previous')!;
+    indexes.set('previous', { ...previous, declarations: previous.declarations.filter(entry => entry !== entries[2]),
+      diagnostics: [{ code: 'MISSING_PREVIEW_OWNER_DESCRIPTOR', path: programPath, message: 'Owner metadata is incomplete.' }] });
+    render(<ACDPreviewDiffViewer {...request()} />);
+    fireEvent.click(await screen.findByRole('button', { name: labels[2] }));
+    expect(await screen.findByRole('region', { name: 'Current verified declaration' })).toBeVisible();
+    await waitFor(() => expect(mocks.compare).toHaveBeenCalled());
+    expect(mocks.compare.mock.calls[0][0]).toEqual({ kind: 'unavailable' });
+    expect(screen.queryByRole('region', { name: 'Selected declaration changes' })).not.toBeInTheDocument();
+  });
+
+  it('compares an explicitly absent declaration inside a verified complete shared owner', async () => {
+    const previous = indexes.get('previous')!;
+    indexes.set('previous', { ...previous, declarations: previous.declarations.filter(entry => entry !== entries[2]) });
+    const owner = bodies.get('previous')!.get(programPath)!.replace(/<Parameters>[\s\S]*?<\/Parameters>/, '');
+    bodies.get('previous')!.set(programPath, owner);
+    const file = captures.get('previous')!.files.find(file => file.path === programPath)!;
+    file.size = Buffer.byteLength(owner); file.sha256 = `${programPath}:${owner}`;
+    render(<ACDPreviewDiffViewer {...request()} />);
+    fireEvent.click(await screen.findByRole('button', { name: labels[2] }));
+    expect(await screen.findByRole('region', { name: 'Selected declaration changes' })).toBeVisible();
+    expect(mocks.compare.mock.calls[0][0]).toEqual({ kind: 'absent' });
+    expect(mocks.projection).toHaveBeenCalledTimes(1);
+    expect(mocks.file).not.toHaveBeenCalled();
+  });
+
+  it('shows a selected added data type with its actual headers and members', async () => {
+    const previous = indexes.get('previous')!, type = entries[6];
+    indexes.set('previous', { ...previous, declarations: previous.declarations.filter(entry => entry !== type) });
+    captures.get('previous')!.files = captures.get('previous')!.files.filter(file => file.path !== type.sourcePath);
+    bodies.get('previous')!.delete(type.sourcePath);
+    render(<ACDPreviewDiffViewer {...request('history')} />);
+    fireEvent.click(await screen.findByRole('button', { name: labels[6] }));
+    const added = await screen.findByRole('region', { name: 'Added data type' });
+    expect(within(added).getByText('Record')).toBeVisible();
+    expect(within(added).getByText('Value')).toBeVisible();
+    expect(within(added).getByText('REAL')).toBeVisible();
+    expect(mocks.compare.mock.calls[0][0]).toEqual({ kind: 'absent' });
+  });
+
+  it('retains supported force values, flags, descriptions and comments in the existing tag comparison table', async () => {
+    for (const id of ['previous', 'current']) replaceCapturedOriginal(id, entries[0].sourcePath, text => text
+      .replace('Usage="Input"', `Usage="Input" Constant="${id === 'previous' ? 'false' : 'true'}" CanForce="${id === 'previous' ? 'true' : 'false'}"`)
+      .replace('Selected Counter', id === 'previous' ? 'Old description' : 'New description')
+      .replace('<DataValue ', `<DataValue ForceValue="${id === 'previous' ? '11' : '21'}" `)
+      .replace('</Tag>', `<ForceData Format="L5K"><![CDATA[${id === 'previous' ? '11' : '21'}]]></ForceData><Comments><Comment Operand=".PRE"><![CDATA[${id === 'previous' ? 'Old comment' : 'New comment'}]]></Comment></Comments></Tag>`));
+    render(<ACDPreviewDiffViewer {...request()} />);
+    fireEvent.click(await screen.findByRole('button', { name: labels[0] }));
+    const changes = await screen.findByRole('region', { name: 'Selected declaration changes' });
+    expect(within(changes).getByText('Old description')).toBeVisible();
+    expect(within(changes).getByText('New description')).toBeVisible();
+    const fields = mocks.compare.mock.results[0].value.declarationDiffs[0].diff.propertyChanges.map((change: { property: string }) => change.property);
+    expect(fields).toEqual(expect.arrayContaining(['data', 'forceData', 'constant', 'canForce', 'description', 'comments']));
+    expect(mocks.file.mock.calls.every(call => call[3] === entries[0].sourcePath)).toBe(true);
+  });
+
+  it('reports module-generated tags unavailable without reading their module value bodies', async () => {
+    const entry: ExplodedPreviewDeclaration = { kind: 'tag', scope: 'controller', name: 'Local:I', sourcePath: `${root}/Modules/Local.xml`, attributes: {},
+      moduleTag: { moduleName: 'Local', direction: 'I', suffix: ':I' } };
+    for (const id of ['previous', 'current']) {
+      indexes.set(id, { ...indexes.get(id)!, declarations: [...indexes.get(id)!.declarations, entry] });
+      const xml = '<Module Name="Local"><Value>Unrelated module values</Value></Module>';
+      bodies.get(id)!.set(entry.sourcePath, xml);
+      captures.get(id)!.files.push({ path: entry.sourcePath, size: Buffer.byteLength(xml), sha256: xml });
+    }
+    render(<ACDPreviewDiffViewer {...request()} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Controller / Tag Local:I' }));
+    expect(await screen.findByText(/Selected declaration comparison is unavailable/)).toBeVisible();
+    expect(mocks.file).not.toHaveBeenCalled(); expect(mocks.projection).not.toHaveBeenCalled();
+    expect(screen.queryByRole('region', { name: 'Selected declaration changes' })).not.toBeInTheDocument();
+  });
+
+  it('discards a declaration load arriving after selection changes without increasing inspected counts', async () => {
+    const load = mocks.load.getMockImplementation()!;
+    let finish!: () => void;
+    mocks.load.mockImplementationOnce(async (...args: unknown[]) => {
+      const result = await load(...args);
+      await new Promise<void>(resolve => { finish = resolve; });
+      return result;
+    });
+    render(<ACDPreviewDiffViewer {...request()} />);
+    fireEvent.click(await screen.findByRole('button', { name: labels[0] }));
+    await waitFor(() => expect(finish).toBeDefined());
+    fireEvent.click(screen.getByRole('button', { name: labels[2] }));
+    await screen.findByRole('region', { name: 'Selected declaration changes' });
+    await act(async () => finish());
+    expect(screen.getByText(/1 of 9 declarations inspected/)).toBeVisible();
+    expect(screen.getByRole('button', { name: labels[0] })).toHaveTextContent('Not compared');
+  });
+});

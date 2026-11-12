@@ -79,21 +79,28 @@ function OriginalPane({ side, path, label, loaded }: {
   </section>;
 }
 
-function CapturedOriginals({ comparison, selection, options, initialSourceId }: {
-  comparison: CapturedComparison; selection: OriginalSelection; options?: OriginalOption[]; initialSourceId?: string;
+function CapturedOriginals({ comparison, selection, options, initialSourceId, deferRead }: {
+  comparison: CapturedComparison; selection: OriginalSelection; options?: OriginalOption[]; initialSourceId?: string; deferRead?: boolean;
 }) {
   const [mode, setMode] = useState<'original' | 'diff'>('original');
   const [sourceId, setSourceId] = useState(initialSourceId ?? 'descriptor');
+  const [opened, setOpened] = useState(!deferRead);
+  const readable = opened || !deferRead;
   const selected = options?.find(option => option.id === sourceId)?.selection ?? selection;
-  const previous = useOriginal(comparison.previous, selected.previous), current = useOriginal(comparison.current, selected.current);
+  const previous = useOriginal(comparison.previous, readable ? selected.previous : undefined), current = useOriginal(comparison.current, readable ? selected.current : undefined);
   const verified = comparison.previous.snapshot.status === 'verified' && comparison.current.snapshot.status === 'verified';
   const beforePresent = !!comparison.previous.snapshot.files.find(file => file.path === selected.previous);
   const afterPresent = !!comparison.current.snapshot.files.find(file => file.path === selected.current);
   const ready = (!beforePresent || !!previous?.original) && (!afterPresent || !!current?.original);
-  const readable = (!beforePresent || previous?.original?.text !== undefined) && (!afterPresent || current?.original?.text !== undefined);
+  const textReadable = (!beforePresent || previous?.original?.text !== undefined) && (!afterPresent || current?.original?.text !== undefined);
   const before = previous?.original?.text ?? '', after = current?.original?.text ?? '';
   const bounded = before.length + after.length <= 256 * 1024 && before.split('\n').length + after.split('\n').length <= 5000;
   const patch = useMemo(() => verified && ready && bounded && before !== after ? capturedPatch(before, after) : '', [verified, ready, bounded, before, after]);
+  if (!readable) return <div className="space-y-3 p-4 text-sm text-theme-secondary">
+    <p>This declaration's owning original changed. It may include values from other declarations.</p>
+    <p className="break-all">{selected.previous} {selected.current !== selected.previous ? selected.current : ''}</p>
+    <Button size="sm" variant="secondary" onClick={() => setOpened(true)}>Open owning originals</Button>
+  </div>;
   return <div className="flex h-full min-h-0 flex-col">
     <div className="flex shrink-0 gap-1 border-b border-theme-default px-3 py-1" role="group" aria-label="Original display">
       <Button size="sm" variant={mode === 'original' ? 'secondary' : 'ghost'} aria-pressed={mode === 'original'} onClick={() => setMode('original')}>Original text</Button>
@@ -106,7 +113,7 @@ function CapturedOriginals({ comparison, selection, options, initialSourceId }: 
     {mode === 'diff' && verified ? previous?.error || current?.error ? <p role="status" className="p-4 text-sm text-theme-secondary">{previous?.error ?? current?.error}</p>
       : !ready ? <LoadingState message="Reading captured originals…" />
       : !bounded ? <p className="p-4 text-sm text-theme-secondary">This original is too large for Text diff. Use Original text or download each version.</p>
-        : !readable ? <p className="p-4 text-sm text-theme-secondary">Text diff is unavailable for this encoding. Download the original bytes to inspect them.</p>
+        : !textReadable ? <p className="p-4 text-sm text-theme-secondary">Text diff is unavailable for this encoding. Download the original bytes to inspect them.</p>
         : before === after ? <p className="p-4 text-sm text-theme-secondary">The selected originals have identical text.</p>
           : before.replace(/\r\n/g, '\n').replace(/\n$/, '') === after.replace(/\r\n/g, '\n').replace(/\n$/, '')
             ? <p className="p-4 text-sm text-theme-secondary">Line endings or the final newline differ. Original text preserves each version.</p>

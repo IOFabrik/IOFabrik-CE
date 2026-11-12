@@ -1,7 +1,7 @@
 import type { VerifiedExplodedPreviewSource } from 'ladder-visualizer';
 import {
   ReadWorkingCopyACDPreviewFile, ReadWorkingCopyACDPreviewXMLHeader, ReadWorkingCopyACDPreviewXMLMetadata,
-  ReadWorkingCopyACDPreviewXMLSchema, ReadWorkingCopyACDPreviewXMLDeclarationSchema,
+  ReadWorkingCopyACDPreviewXMLSchema, ReadWorkingCopyACDPreviewXMLDeclarationSchema, ReadWorkingCopyACDPreviewXMLDeclaration,
 } from '../../../../../bindings/iofabrik/services/filesystemservice';
 import type { ACDPreviewSnapshot } from '../../../../../bindings/iofabrik/services/models';
 
@@ -25,6 +25,9 @@ export function capturedSource(project: string, acd: string, snapshot: ACDPrevie
     },
     async readXmlDeclarationSchema(path, kind, name, maxBytes) {
       return decode(await ReadWorkingCopyACDPreviewXMLDeclarationSchema(project, acd, snapshot.snapshotId, path, kind, name, maxBytes).cancelOn(signal));
+    },
+    async readXmlDeclaration(path, kind, name, maxBytes) {
+      return decode(await ReadWorkingCopyACDPreviewXMLDeclaration(project, acd, snapshot.snapshotId, path, kind, name, maxBytes).cancelOn(signal));
     },
   };
 }
