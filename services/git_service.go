@@ -1690,12 +1690,26 @@ func (g *GitService) DiffCommitFileRaw(repoPath string, hash string, filePath st
 
 	g = g.forGitOperation()
 
-	// Use git show with --textconv so filters like Git LFS can provide real content.
-	args := []string{"show", "--textconv", "--diff-merges=first-parent", "-M", "--pretty=format:", hash, "--", filePath}
+	// Keep ordinary file text conversion and explicit LFS recovery, while using
+	// the inventory's actual stored parent and replacement policy.
+	runner := *g.runner
+	runner.offlineGit = true
+	g.runner = &runner
+	oid, parents, err := readHistoryCommitIdentity(g.runner, repoPath, hash)
+	if err != nil {
+		result.HasError, result.Error = true, err.Error()
+		return result
+	}
+	args := []string{"--no-replace-objects", "--literal-pathspecs"}
+	if len(parents) == 0 {
+		args = append(args, "diff-tree", "--root", "-p", "--no-commit-id", "-r", "--no-ext-diff", "--textconv", "-M", oid, "--", filePath)
+	} else {
+		args = append(args, "diff", "--no-ext-diff", "--textconv", "-M", parents[0], oid, "--", filePath)
+	}
 	diffResult := g.runner.RunGit(repoPath, args...)
 	if !diffResult.Success {
 		result.HasError = true
-		result.Error = "Failed to get diff: " + diffResult.Stderr
+		result.Error = "This file comparison is unavailable. Check that its saved versions and required tools are available, then retry."
 		return result
 	}
 
@@ -1710,7 +1724,11 @@ func (g *GitService) DiffCommitFileRaw(repoPath string, hash string, filePath st
 	}
 
 	if containsLFSPointerDiff(diffResult.Stdout) {
-		if g.tryFetchLFSForFile(repoPath, filePath, hash, hash+"^") {
+		refs := []string{oid}
+		if len(parents) > 0 {
+			refs = append(refs, parents[0])
+		}
+		if g.tryFetchLFSForFile(repoPath, filePath, refs...) {
 			retryResult := g.runner.RunGit(repoPath, args...)
 			if retryResult.Success {
 				if strings.Contains(retryResult.Stdout, "Binary files") || strings.Contains(retryResult.Stdout, "GIT binary patch") {
