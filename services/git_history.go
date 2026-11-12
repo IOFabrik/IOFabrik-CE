@@ -22,20 +22,13 @@ func (g *GitService) ShowCommit(repoPath string, hash string) CommitDetail {
 	// to the query rather than changing the service's shared runner.
 	runner := *g.runner
 	runner.offlineGit = true
-	resolved := runner.RunGit(repoPath, "--no-replace-objects", "rev-parse", "--verify", "--end-of-options", hash+"^{commit}")
-	oid := strings.TrimSpace(resolved.Stdout)
-	if !resolved.Success || !gitPreviewObjectID(oid) {
-		result.HasError, result.Error = true, "This saved snapshot is unavailable offline. Restore the missing history and retry."
-		return result
-	}
+	oid, parents, err := readHistoryCommitIdentity(&runner, repoPath, hash)
 	result.Hash = oid
-	commit := runner.RunGit(repoPath, "--no-replace-objects", "cat-file", "commit", oid)
-	parents, err := historyCommitParents(commit.Stdout)
-	if !commit.Success || err != nil {
-		result.HasError, result.Error = true, "This saved snapshot could not be read. Restore the missing history and retry."
+	result.ParentHashes = parents
+	if err != nil {
+		result.HasError, result.Error = true, err.Error()
 		return result
 	}
-	result.ParentHashes = parents
 
 	var wg sync.WaitGroup
 	var metadata, stats, names CommandResult
@@ -86,6 +79,22 @@ func (g *GitService) ShowCommit(repoPath string, hash string) CommitDetail {
 		result.Stats.Deletions += file.Deletions
 	}
 	return result
+}
+
+// Resolve once and read stored headers without replacement or shallow-history
+// rewriting. Both the inventory and each file patch use these same identities.
+func readHistoryCommitIdentity(runner *CommandRunner, repoPath, revision string) (string, []string, error) {
+	resolved := runner.RunGit(repoPath, "--no-replace-objects", "rev-parse", "--verify", "--end-of-options", revision+"^{commit}")
+	oid := strings.TrimSpace(resolved.Stdout)
+	if !resolved.Success || !gitPreviewObjectID(oid) {
+		return "", nil, errors.New("This saved snapshot is unavailable offline. Restore the missing history and retry.")
+	}
+	commit := runner.RunGit(repoPath, "--no-replace-objects", "cat-file", "commit", oid)
+	parents, err := historyCommitParents(commit.Stdout)
+	if !commit.Success || err != nil {
+		return oid, nil, errors.New("This saved snapshot could not be read. Restore the missing history and retry.")
+	}
+	return oid, parents, nil
 }
 
 func historyCommitParents(content string) ([]string, error) {

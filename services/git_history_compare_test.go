@@ -174,9 +174,14 @@ func TestShowCommitNeverFetchesMissingPromisorHistory(t *testing.T) {
 	trace := filepath.Join(t.TempDir(), "history-trace.jsonl")
 	t.Setenv("GIT_TRACE2_EVENT", trace)
 	t.Setenv("GIT_NO_LAZY_FETCH", "0")
-	detail := NewGitService().ShowCommit(repo, head)
+	service := NewGitService()
+	detail := service.ShowCommit(repo, head)
 	if !detail.HasError || len(detail.ParentHashes) != 1 || detail.ParentHashes[0] != parent || len(detail.Files) != 0 {
 		t.Fatalf("missing promisor parent became fabricated history evidence: %+v", detail)
+	}
+	patch := service.DiffCommitFileRaw(repo, head, "Controller.ACD")
+	if !patch.HasError || patch.RawDiff != "" {
+		t.Fatalf("missing promisor parent became a fabricated patch: %+v", patch)
 	}
 	data, err := os.ReadFile(trace)
 	if err != nil {
