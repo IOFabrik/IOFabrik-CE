@@ -8,6 +8,7 @@ import { Create as $Create } from "@wailsio/runtime";
 export class ACDPreviewFile {
     "path": string;
     "size": number;
+    "sha256": string;
 
     /** Creates a new ACDPreviewFile instance. */
     constructor($$source: Partial<ACDPreviewFile> = {}) {
@@ -16,6 +17,9 @@ export class ACDPreviewFile {
         }
         if (!("size" in $$source)) {
             this["size"] = 0;
+        }
+        if (!("sha256" in $$source)) {
+            this["sha256"] = "";
         }
 
         Object.assign(this, $$source);
@@ -35,6 +39,9 @@ export class ACDPreviewSnapshot {
     "revision": string;
     "snapshotId": string;
     "files": ACDPreviewFile[];
+    "sourcePath": string;
+    "sourceSha256": string;
+    "sourceSizeBytes": number;
 
     /** Creates a new ACDPreviewSnapshot instance. */
     constructor($$source: Partial<ACDPreviewSnapshot> = {}) {
@@ -49,6 +56,15 @@ export class ACDPreviewSnapshot {
         }
         if (!("files" in $$source)) {
             this["files"] = [];
+        }
+        if (!("sourcePath" in $$source)) {
+            this["sourcePath"] = "";
+        }
+        if (!("sourceSha256" in $$source)) {
+            this["sourceSha256"] = "";
+        }
+        if (!("sourceSizeBytes" in $$source)) {
+            this["sourceSizeBytes"] = 0;
         }
 
         Object.assign(this, $$source);
@@ -83,6 +99,8 @@ export enum ACDPreviewStatus {
     ACDPreviewChanged = "changed",
     ACDPreviewUnreadable = "unreadable",
     ACDPreviewBusy = "busy",
+    ACDPreviewSourceMissing = "source-missing",
+    ACDPreviewUnavailable = "unavailable",
 };
 
 export class AppFeatures {

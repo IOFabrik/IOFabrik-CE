@@ -27,6 +27,7 @@ type CommandRunner struct {
 	Timeout       time.Duration
 	credentials   *gitCredentialProfile
 	previewOwner  bool
+	offlineGit    bool // Captured revision reads must never fetch missing promisor objects.
 	saveSelection *saveSelection
 	indexFile     string // Operation-local alternate index; never changes process environment.
 }
@@ -67,6 +68,9 @@ func (r *CommandRunner) prepare(ctx context.Context, workDir, name string, args 
 		r.cancelGitProcessTree(cmd)
 	}
 	cmd.Env = buildCommandEnv(name)
+	if r.offlineGit && (name == GitPath() || name == "git") {
+		cmd.Env = setEnvCaseInsensitive(cmd.Env, "GIT_NO_LAZY_FETCH", "1")
+	}
 	if r.indexFile != "" && (name == GitPath() || name == "git") {
 		cmd.Env = setEnvCaseInsensitive(cmd.Env, "GIT_INDEX_FILE", r.indexFile)
 	}

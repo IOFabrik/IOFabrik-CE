@@ -93,6 +93,11 @@ index while preview generation captures repository state. Required mutation lock
 remain enabled. A runner with an operation-local index sets `GIT_INDEX_FILE` for
 that child process only.
 
+The Git preview reader uses an operation-local runner with `offlineGit` enabled.
+That runner sets `GIT_NO_LAZY_FETCH=1` for each Git child process, even when the
+parent environment permits lazy fetches. The reader also passes
+`--no-replace-objects` so stored revision identities select their original bytes.
+
 ## Diagnostic logging
 
 When [debug logging](Debug%20Logger.md) is enabled, the text execution methods log

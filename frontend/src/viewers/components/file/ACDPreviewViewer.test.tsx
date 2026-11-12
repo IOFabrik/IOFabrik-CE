@@ -389,6 +389,8 @@ describe('Explorer ACD preview', () => {
   it.each([
     ['stale', 'The preview belongs to a different version of this ACD.'],
     ['untrusted', 'The preview has no trusted publisher signature.'],
+    ['source-missing', 'The ACD is missing from this snapshot.'],
+    ['unavailable', 'The saved ACD or preview files are unavailable offline.'],
     ['unreadable', 'The ACD or preview could not be read.'],
   ])('shows %s with recovery and any captured files', async (status, reason) => {
     mocks.sdkEnabled = true;

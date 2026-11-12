@@ -105,11 +105,22 @@ export function ReadFileBase64(path: string): $CancellablePromise<$models.ReadFi
 }
 
 /**
+ * ReadGitACDPreview captures a selected ACD and preview from one immutable Git
+ * tree. It reads raw objects offline and shares the bounded capture registry
+ * with working-copy previews; subsequent ranged reads never resolve the ref.
+ */
+export function ReadGitACDPreview(projectPath: string, acdPath: string, revision: string): $CancellablePromise<$models.ACDPreviewSnapshot> {
+    return $Call.ByID(2903010679, projectPath, acdPath, revision).then(($result: any) => {
+        return $$createType3($result);
+    });
+}
+
+/**
  * ReadTextFile reads the content of a text file
  */
 export function ReadTextFile(path: string): $CancellablePromise<$models.ReadTextFileResult> {
     return $Call.ByID(2530448028, path).then(($result: any) => {
-        return $$createType3($result);
+        return $$createType4($result);
     });
 }
 
@@ -119,7 +130,7 @@ export function ReadTextFile(path: string): $CancellablePromise<$models.ReadText
  */
 export function ReadWorkingCopyACDPreview(projectPath: string, acdPath: string): $CancellablePromise<$models.ACDPreviewSnapshot> {
     return $Call.ByID(3132348905, projectPath, acdPath).then(($result: any) => {
-        return $$createType4($result);
+        return $$createType3($result);
     });
 }
 
@@ -175,5 +186,5 @@ export function RevealInFinder(path: string): $CancellablePromise<$models.OpenFi
 const $$createType0 = $models.OpenFileResult.createFrom;
 const $$createType1 = $models.DirectoryContents.createFrom;
 const $$createType2 = $models.ReadFileBase64Result.createFrom;
-const $$createType3 = $models.ReadTextFileResult.createFrom;
-const $$createType4 = $models.ACDPreviewSnapshot.createFrom;
+const $$createType3 = $models.ACDPreviewSnapshot.createFrom;
+const $$createType4 = $models.ReadTextFileResult.createFrom;

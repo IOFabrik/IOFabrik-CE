@@ -130,3 +130,29 @@ compares two complete source reads and rechecks the named tree before returning
 the captured preview bytes. Observed source changes require a fresh check.
 Matching reads are a best-effort consistency check and do not prove that Studio
 has completed a save or that unsaved editor changes are included.
+
+## Captured Git previews
+
+`FileSystemService.ReadGitACDPreview` resolves the requested revision once to a
+tree object and uses the supplied repository-relative ACD path for that side.
+All source and preview reads use raw objects from that tree. Replacement objects,
+working-copy filters, LFS hydration, and automatic missing-object fetches cannot
+supply comparison bytes. An LFS pointer identifies its payload by SHA-256 and
+size, so verification does not require the payload on disk.
+
+The query verifies the complete selected inventory before returning `verified`.
+The capture uses the same 2,048-file and 10 MiB preview limits as working-copy
+browsing. Source ACD hashes stream separately from the preview byte limit.
+Symlinks, submodules, unsafe paths, and case collisions cannot become readable
+preview entries.
+
+The response contains an immutable tree ID, source identity, file sizes and
+SHA-256 hashes, and a snapshot handle. Captured contents remain in the bounded
+Go cache. Existing ranged reads and XML projections use the handle without
+resolving the revision again. Callers release the handle when its view closes.
+Active captures cannot be evicted to make room for another view.
+
+`source-missing` identifies an absent ACD. `missing` identifies an absent preview
+or manifest. `unavailable` identifies missing or unreadable Git objects. These
+states remain separate from integrity failures such as `stale`, `untrusted`, and
+`invalid`. Safely captured originals remain readable when verification fails.

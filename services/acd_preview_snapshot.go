@@ -25,28 +25,34 @@ const (
 type ACDPreviewStatus string
 
 const (
-	ACDPreviewVerified   ACDPreviewStatus = "verified"
-	ACDPreviewMissing    ACDPreviewStatus = "missing"
-	ACDPreviewStale      ACDPreviewStatus = "stale"
-	ACDPreviewUntrusted  ACDPreviewStatus = "untrusted"
-	ACDPreviewInvalid    ACDPreviewStatus = "invalid"
-	ACDPreviewOversized  ACDPreviewStatus = "oversized"
-	ACDPreviewUnsafe     ACDPreviewStatus = "unsafe"
-	ACDPreviewChanged    ACDPreviewStatus = "changed"
-	ACDPreviewUnreadable ACDPreviewStatus = "unreadable"
-	ACDPreviewBusy       ACDPreviewStatus = "busy"
+	ACDPreviewVerified      ACDPreviewStatus = "verified"
+	ACDPreviewMissing       ACDPreviewStatus = "missing"
+	ACDPreviewStale         ACDPreviewStatus = "stale"
+	ACDPreviewUntrusted     ACDPreviewStatus = "untrusted"
+	ACDPreviewInvalid       ACDPreviewStatus = "invalid"
+	ACDPreviewOversized     ACDPreviewStatus = "oversized"
+	ACDPreviewUnsafe        ACDPreviewStatus = "unsafe"
+	ACDPreviewChanged       ACDPreviewStatus = "changed"
+	ACDPreviewUnreadable    ACDPreviewStatus = "unreadable"
+	ACDPreviewBusy          ACDPreviewStatus = "busy"
+	ACDPreviewSourceMissing ACDPreviewStatus = "source-missing"
+	ACDPreviewUnavailable   ACDPreviewStatus = "unavailable"
 )
 
 type ACDPreviewFile struct {
-	Path string `json:"path"`
-	Size int64  `json:"size"`
+	Path   string `json:"path"`
+	Size   int64  `json:"size"`
+	SHA256 string `json:"sha256"`
 }
 
 type ACDPreviewSnapshot struct {
-	Status     ACDPreviewStatus `json:"status"`
-	Revision   string           `json:"revision"`
-	SnapshotID string           `json:"snapshotId"`
-	Files      []ACDPreviewFile `json:"files"`
+	Status          ACDPreviewStatus `json:"status"`
+	Revision        string           `json:"revision"`
+	SnapshotID      string           `json:"snapshotId"`
+	Files           []ACDPreviewFile `json:"files"`
+	SourcePath      string           `json:"sourcePath"`
+	SourceSHA256    string           `json:"sourceSha256"`
+	SourceSizeBytes int64            `json:"sourceSizeBytes"`
 }
 
 // ReadWorkingCopyACDPreview verifies a sibling preview and returns its inventory.
@@ -349,7 +355,7 @@ type workingPreviewCapture struct {
 
 func captureWorkingPreview(ctx context.Context, root *os.Root, source string, inventory previewInventory) workingPreviewCapture {
 	result := workingPreviewCapture{ACDPreviewSnapshot: ACDPreviewSnapshot{
-		Status: inventory.status, Revision: inventory.revision(), Files: []ACDPreviewFile{},
+		Status: inventory.status, Revision: inventory.revision(), SourcePath: source, Files: []ACDPreviewFile{},
 	}}
 	captured := capturedPreview{
 		source:  source,
@@ -385,6 +391,9 @@ func captureWorkingPreview(ctx context.Context, root *os.Root, source string, in
 			} else {
 				defer file.Close()
 				result.Status = captured.verify(ctx, file, expected.Size())
+				if captured.sourceDigest.Valid() {
+					result.SourceSHA256, result.SourceSizeBytes = captured.sourceDigest.SHA256, captured.sourceDigest.SizeBytes
+				}
 			}
 		} else {
 			result.Status = ACDPreviewMissing
@@ -407,7 +416,7 @@ func captureWorkingPreview(ctx context.Context, root *os.Root, source string, in
 	for _, name := range inventory.files {
 		if data, ok := captured.files[name]; ok {
 			relative := strings.TrimPrefix(name, prefix)
-			result.Files = append(result.Files, ACDPreviewFile{Path: relative, Size: int64(len(data))})
+			result.Files = append(result.Files, ACDPreviewFile{Path: relative, Size: int64(len(data)), SHA256: acdpair.HashBytes(data).SHA256})
 			result.files[relative] = data
 		}
 	}

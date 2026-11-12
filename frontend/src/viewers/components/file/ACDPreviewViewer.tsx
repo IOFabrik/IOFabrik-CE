@@ -40,6 +40,8 @@ type PreviewContent = {
 
 const captureFailures = {
   missing: 'No generated preview was found for this ACD.',
+  'source-missing': 'The ACD is missing from this snapshot.',
+  unavailable: 'The saved ACD or preview files are unavailable offline.',
   stale: 'The preview belongs to a different version of this ACD.',
   untrusted: 'The preview has no trusted publisher signature.',
   invalid: 'The preview files do not match the signed manifest.',
