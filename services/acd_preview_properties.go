@@ -147,6 +147,9 @@ func projectACDProperties(ctx context.Context, data []byte, root string, paths m
 				if frame.filtered {
 					start := xml.StartElement{Name: xml.Name{Local: token.Name.Local}}
 					for _, attr := range token.Attr {
+						if attr.Name.Local == "DataType" && attr.Name.Space != "" {
+							return nil, errors.New("the selected connection data type is unavailable")
+						}
 						if attr.Name.Space == "" && attr.Name.Local == "DataType" {
 							start.Attr = append(start.Attr, attr)
 						}

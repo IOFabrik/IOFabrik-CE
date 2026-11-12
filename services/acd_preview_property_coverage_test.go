@@ -28,6 +28,8 @@ func TestACDPreviewPropertiesDoNotEraseUnsupportedEvidence(t *testing.T) {
 		{"module", `<Module Name="M"><Communications><Connections><EncodedData>opaque</EncodedData></Connections></Communications></Module>`},
 		{"module", `<Module Name="M"><Communications><Connections><![CDATA[opaque]]></Connections></Communications></Module>`},
 		{"module", `<Module Name="M"><Communications><Connections><Connection Name="C"><InputTag xmlns="urn:foreign" DataType="DINT"/></Connection></Connections></Communications></Module>`},
+		{"module", `<Module Name="M"><Communications><Connections><Connection Name="C"><InputTag xmlns:d="urn:foreign" d:DataType="DINT"/></Connection></Connections></Communications></Module>`},
+		{"module", `<Module Name="M"><Communications><Connections><Connection Name="C"><OutputTag xmlns:d="urn:foreign" d:DataType="REAL"/></Connection></Connections></Communications></Module>`},
 	} {
 		t.Run(tc.kind+"/"+tc.source, func(t *testing.T) {
 			service, scope, id := selectedSchemaCapture(t, tc.source)
