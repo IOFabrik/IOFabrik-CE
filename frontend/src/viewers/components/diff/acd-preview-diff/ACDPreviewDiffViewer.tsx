@@ -11,9 +11,11 @@ import SelectedRoutineComparison, { type RoutineOutcome } from './SelectedRoutin
 import { buildFileGroups, buildRoutinePairs, captureMessages, hasIntegrityFailure, integrityMessage, normalizeCapturePath } from './model';
 import { useACDComparison } from './useACDComparison';
 import { buildDeclarationPairs, declarationLabel } from './declaration-model';
+import { buildPropertyPairs, propertyLabel } from './property-model';
 
 const SelectedDeclarationComparison = lazy(() => import('./SelectedDeclarationComparison'));
-type Selection = { kind: 'routine' | 'declaration'; id: string } | { kind: 'original'; path: string };
+const SelectedPropertyComparison = lazy(() => import('./SelectedPropertyComparison'));
+type Selection = { kind: 'routine' | 'declaration' | 'property'; id: string } | { kind: 'original'; path: string };
 
 /** Each comparison owns immutable captures; selecting a routine loads only that routine. */
 function ACDPreviewDiffViewer(request: DiffRenderRequest) {
@@ -36,11 +38,13 @@ function ACDPreviewDiffViewer(request: DiffRenderRequest) {
   }, [publicationId, invalidate]);
   const routines = useMemo(() => buildRoutinePairs(comparison?.previous.index, comparison?.current.index), [comparison]);
   const declarations = useMemo(() => buildDeclarationPairs(comparison?.previous.index, comparison?.current.index), [comparison]);
+  const properties = useMemo(() => buildPropertyPairs(comparison?.previous.index, comparison?.current.index), [comparison]);
   const groups = useMemo(() => buildFileGroups(comparison?.previous.snapshot, comparison?.current.snapshot), [comparison]);
   const inspected = outcomes?.key === comparison?.key ? outcomes?.entries ?? {} : {};
   const selectedRoutine = selection?.kind === 'routine' ? routines.find(pair => pair.id === selection.id) : undefined;
   const selectedDeclaration = selection?.kind === 'declaration' ? declarations.find(pair => pair.id === selection.id) : undefined;
-  const selectedItem = selectedRoutine ?? selectedDeclaration;
+  const selectedProperty = selection?.kind === 'property' ? properties.find(pair => pair.id === selection.id) : undefined;
+  const selectedItem = selectedRoutine ?? selectedDeclaration ?? selectedProperty;
   const originalSelection = useMemo((): OriginalSelection => {
     if (selectedItem) {
       const previous = selectedItem.previous?.sourcePath ?? selectedItem.current?.sourcePath;
@@ -73,8 +77,8 @@ function ACDPreviewDiffViewer(request: DiffRenderRequest) {
       const current = comparison.current.snapshot.files.find(file => file.path === option.selection.current);
       return previous?.path !== current?.path || previous?.sha256 !== current?.sha256;
     });
-    setInlineOriginal({ key: JSON.stringify([comparison.key, selectedItem.id]), sourceId: changed?.id ?? 'descriptor', deferRead: !!selectedDeclaration });
-  }, [comparison, selectedItem, originalOptions, selectedDeclaration]);
+    setInlineOriginal({ key: JSON.stringify([comparison.key, selectedItem.id]), sourceId: changed?.id ?? 'descriptor', deferRead: !!(selectedDeclaration || selectedProperty) });
+  }, [comparison, selectedItem, originalOptions, selectedDeclaration, selectedProperty]);
   const onInspected = useCallback((key: string, id: string, outcome: RoutineOutcome) => {
     setOutcomes(previous => ({ key, entries: { ...(previous?.key === key ? previous.entries : {}), [id]: outcome } }));
   }, []);
@@ -83,7 +87,8 @@ function ACDPreviewDiffViewer(request: DiffRenderRequest) {
     if (!node.selectionId) return;
     setInlineOriginal(undefined);
     setSelection(node.key.startsWith('routine:') ? { kind: 'routine', id: node.selectionId }
-      : node.key.startsWith('declaration:') ? { kind: 'declaration', id: node.selectionId } : { kind: 'original', path: node.selectionId });
+      : node.key.startsWith('declaration:') ? { kind: 'declaration', id: node.selectionId }
+        : node.key.startsWith('property:') ? { kind: 'property', id: node.selectionId } : { kind: 'original', path: node.selectionId });
   }, []);
   const tree = useMemo((): OrganizerNode[] => [
     { key: 'supported', label: 'Supported project changes', icon: 'folder', defaultExpanded: true,
@@ -97,6 +102,13 @@ function ACDPreviewDiffViewer(request: DiffRenderRequest) {
         accessibleLabel: declarationLabel(pair), icon: pair.kind === 'dataType' ? 'type' : 'tags',
         notice: pair.ambiguous ? 'Declaration owner or identity is ambiguous. Inspect the original source.'
           : pair.previous?.moduleTag || pair.current?.moduleTag ? 'Module-generated tag comparison is unavailable. Inspect the original source.' : undefined,
+      })),
+      ...properties.map((pair): OrganizerNode => ({ key: `property:${pair.id}`, selectionId: pair.id,
+        label: `${propertyLabel(pair)} · ${inspected[pair.id] ? inspected[pair.id].available
+          ? inspected[pair.id].changed ? 'Changed' : '0 supported changes' : 'Comparison unavailable' : 'Not compared'}`,
+        accessibleLabel: propertyLabel(pair), icon: pair.kind === 'controller' ? 'controller' : pair.kind === 'program' ? 'program'
+          : pair.kind === 'aoi' ? 'aoi' : pair.kind === 'task' ? 'task' : 'module',
+        notice: pair.ambiguous ? 'Property identity is unavailable or ambiguous. Inspect the captured original.' : undefined,
       }))] },
     { key: 'originals', label: 'Original XML and ST', icon: 'folder', defaultExpanded: false,
       children: groups.originals.map(file => ({ key: `original:${file.path}`, selectionId: file.path, label: file.path, icon: 'routine',
@@ -106,7 +118,7 @@ function ACDPreviewDiffViewer(request: DiffRenderRequest) {
       children: groups.metadata.map(file => ({ key: `metadata:${file.path}`, selectionId: file.path, label: file.path, icon: 'routine',
         notice: file.change === 'unavailable' ? 'File comparison unavailable.' : undefined,
         change: file.change === 'unavailable' ? undefined : { kind: file.change, count: 1 } })) },
-  ], [routines, declarations, groups, inspected]);
+  ], [routines, declarations, properties, groups, inspected]);
   const messages = comparison ? [...new Set([comparison.previous, comparison.current].flatMap(side => [
     ...(historical && side === comparison.previous && side.side.kind === 'missing' ? ['This snapshot has no parent.']
       : side.snapshot.status !== 'verified' ? [captureMessages[side.snapshot.status] ?? 'The preview is unavailable.'] : []),
@@ -126,19 +138,23 @@ function ACDPreviewDiffViewer(request: DiffRenderRequest) {
           label="ACD comparison entries" searchLabel="Find preview entry" />
       </aside>
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-        {selectedOutcome?.available && !selectedOutcome.changed && inline && <p role="status" className="shrink-0 border-b border-theme-default p-3 text-xs text-theme-secondary">0 supported changes in this {selectedDeclaration ? 'declaration' : 'routine'}. Inspect the changed original source.</p>}
+        {selectedOutcome?.available && !selectedOutcome.changed && inline && <p role="status" className="shrink-0 border-b border-theme-default p-3 text-xs text-theme-secondary">{selectedProperty
+          ? '0 supported changes in these properties.' : `0 supported changes in this ${selectedDeclaration ? 'declaration' : 'routine'}.`} Inspect the changed original source.</p>}
         {selection?.kind === 'original' || inline ? <CapturedOriginals key={JSON.stringify([comparison.key, originalSelection])} comparison={comparison}
           selection={originalSelection} options={originalOptions} initialSourceId={inline ? inlineOriginal?.sourceId : undefined} deferRead={inline ? inlineOriginal?.deferRead : undefined} />
+          : selectedProperty ? <SelectedPropertyComparison key={JSON.stringify([comparison.key, selectedProperty.id])} comparison={comparison} pair={selectedProperty}
+            showOriginal={showOriginal} showChangedOriginal={showChangedOriginal} onInspected={onInspected} />
           : selectedDeclaration ? <SelectedDeclarationComparison key={JSON.stringify([comparison.key, selectedDeclaration.id])} comparison={comparison} pair={selectedDeclaration}
             showOriginal={showOriginal} showChangedOriginal={showChangedOriginal} onInspected={onInspected} />
           : selectedRoutine ? <SelectedRoutineComparison key={JSON.stringify([comparison.key, selectedRoutine.id])} comparison={comparison} pair={selectedRoutine}
             showOriginal={showOriginal} showChangedOriginal={showChangedOriginal} onInspected={onInspected} />
-            : <div className="flex h-full items-center justify-center p-6 text-sm text-theme-secondary"><p>{routines.length || declarations.length
+            : <div className="flex h-full items-center justify-center p-6 text-sm text-theme-secondary"><p>{routines.length || declarations.length || properties.length
               ? 'Select an item to compare. Other items remain Not compared.' : 'Structured comparison is unavailable. Use Raw to inspect captured originals.'}</p></div>}
       </div>
     </div>;
   const count = Object.keys(inspected).length, compared = Object.values(inspected).filter(outcome => outcome.available).length;
   const routineCount = routines.filter(pair => inspected[pair.id]).length, declarationCount = declarations.filter(pair => inspected[pair.id]).length;
+  const propertyCount = properties.filter(pair => inspected[pair.id]).length;
   const actions = <>
     <Button size="sm" variant="ghost" onClick={invalidate}>Retry</Button>
     {working && sameRepo && ldsdkEnabled && <Button size="sm" variant="secondary" disabled={operationInProgress || previewNotification?.status === 'running'}
@@ -147,6 +163,6 @@ function ACDPreviewDiffViewer(request: DiffRenderRequest) {
   return <L5XModeViewer filePath={working?.absolutePath ?? request.filePath} canOpenInDefaultApp={!historical} actions={actions} notice={notice} pretty={content}
     raw={checking ? <LoadingState message="Checking ACD previews…" /> : comparison ? <CapturedOriginals key={JSON.stringify([comparison.key, originalSelection])}
       comparison={comparison} selection={originalSelection} options={originalOptions} initialSourceId={inline ? inlineOriginal?.sourceId : undefined} /> : null}
-    footerContent={<span>{routineCount} of {routines.length} routines inspected. {declarationCount} of {declarations.length} declarations inspected. {count} of {routines.length + declarations.length} indexed items inspected. {compared} compared. Uninspected items are Not compared.</span>} />;
+    footerContent={<span>{routineCount} of {routines.length} routines inspected. {declarationCount} of {declarations.length} declarations inspected. {propertyCount} of {properties.length} property items inspected. {count} of {routines.length + declarations.length + properties.length} indexed items inspected. {compared} compared. Uninspected items are Not compared.</span>} />;
 }
 export default memo(ACDPreviewDiffViewer);

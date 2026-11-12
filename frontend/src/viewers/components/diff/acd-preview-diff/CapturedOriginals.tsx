@@ -97,7 +97,7 @@ function CapturedOriginals({ comparison, selection, options, initialSourceId, de
   const bounded = before.length + after.length <= 256 * 1024 && before.split('\n').length + after.split('\n').length <= 5000;
   const patch = useMemo(() => verified && ready && bounded && before !== after ? capturedPatch(before, after) : '', [verified, ready, bounded, before, after]);
   if (!readable) return <div className="space-y-3 p-4 text-sm text-theme-secondary">
-    <p>This declaration's owning original changed. It may include values from other declarations.</p>
+    <p>The owning original changed. It may include values from other declarations.</p>
     <p className="break-all">{selected.previous} {selected.current !== selected.previous ? selected.current : ''}</p>
     <Button size="sm" variant="secondary" onClick={() => setOpened(true)}>Open owning originals</Button>
   </div>;
