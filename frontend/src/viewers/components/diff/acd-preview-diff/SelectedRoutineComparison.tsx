@@ -26,7 +26,13 @@ function SelectedRoutineComparison({ comparison, pair, showOriginal, showChanged
     const controller = new AbortController(), { signal } = controller;
     const load = async (side: CapturedSide, entry: RoutinePair['previous']): Promise<ExplodedPreviewRoutineComparisonSide> => {
       if (pair.ambiguous || side.snapshot.status !== 'verified' || !side.index?.available || !side.source) return { kind: 'unavailable' };
-      if (!entry) return { kind: 'absent' };
+      if (!entry) {
+        // A partial index can omit an owner or fall back to a physical name.
+        // Neither case establishes that the selected logical routine is absent.
+        const other = pair.previous ?? pair.current;
+        const hasOriginal = !!other && side.snapshot.files.some(file => file.path === other.sourcePath);
+        return { kind: side.index.diagnostics.length || hasOriginal ? 'unavailable' : 'absent' };
+      }
       try { return { kind: 'loaded', result: await loadExplodedPreviewRoutine(side.source, side.index, entry.id, { signal }) }; }
       catch { return { kind: 'unavailable' }; }
     };

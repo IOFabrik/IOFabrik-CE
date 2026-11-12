@@ -138,6 +138,20 @@ describe('selected ACD preview comparison', () => {
 
   afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
+  it.each(['MISSING_PREVIEW_OWNER_DESCRIPTOR', 'UNREADABLE_PREVIEW_ROUTINE_METADATA'])(
+    'does not infer routine absence from a partial index with %s', async code => {
+      const index = indexes.get('git-1')!;
+      indexes.set('git-1', { ...index, programs: [], diagnostics: [{ code, path: logic, message: 'Selected owner metadata is unavailable.' }] });
+      render(<ACDPreviewDiffViewer {...request} />);
+      await selectRoutine();
+      await waitFor(() => expect(mocks.compare).toHaveBeenCalledWith(
+        expect.objectContaining({ kind: 'unavailable' }), expect.objectContaining({ kind: 'loaded' }),
+      ));
+      expect(await screen.findByText('Captured routine Logic')).toBeVisible();
+      expect(screen.queryByRole('region', { name: 'Supported routine changes' })).not.toBeInTheDocument();
+    },
+  );
+
   it('loads only the selected routine, preserves side contexts and opens exact captured originals', async () => {
     render(<ACDPreviewDiffViewer {...request} />);
     await screen.findByRole('button', { name: 'Program P / Logic' });
@@ -199,6 +213,10 @@ describe('selected ACD preview comparison', () => {
   });
 
   it('uses explicit selected-routine absence only within a verified usable index', async () => {
+    const snapshot = fixture('working-1');
+    snapshot.files = snapshot.files.filter(file => file.path !== logic);
+    bodies.get('working-1')!.delete(logic);
+    mocks.working.mockResolvedValue(snapshot);
     const current = indexes.get('working-1')!;
     indexes.set('working-1', { ...current, programs: current.programs.map(owner => ({ ...owner,
       routines: owner.routines.filter(routine => routine.name !== 'Logic'),
