@@ -1,5 +1,6 @@
 import type { DiffRenderRequest, DiffSide } from './diff-registry';
 import { getACDPreviewSourcePath } from '../../domain/repo/preview-path';
+import { isWindowsDesktop } from '../../shared/runtime/window';
 
 interface BaseDiffRequestInput {
   repoPath?: string | null;
@@ -107,6 +108,7 @@ export function buildWorkingTreeDiffRequest({
   binary,
   showHeader,
 }: WorkingTreeDiffRequestInput): DiffRenderRequest {
+  const preview = getACDPreviewSourcePath(absoluteFilePath, repoPath ?? null) && isWindowsDesktop();
   const { viewerFilePath, normalizedStatus, oldSide, newSide } = buildDiffSides(
     filePath,
     oldPath,
@@ -119,8 +121,10 @@ export function buildWorkingTreeDiffRequest({
     textDiffSource: { kind: 'working' },
     repoPath,
     filePath: viewerFilePath,
-    oldSide,
-    newSide,
+    // A row's added/deleted status can become stale while its tab stays open.
+    // Keep both live sources observable and let each capture report absence.
+    oldSide: preview ? { kind: 'ref', ref: 'HEAD', path: oldPath ?? filePath } : oldSide,
+    newSide: preview ? { kind: 'working', absolutePath: absoluteFilePath, path: filePath } : newSide,
     oldPath,
     fileStatus: normalizedStatus,
     fileDiff,
