@@ -9,6 +9,14 @@ import { resolveDiffViewer } from './diff-registry';
 describe('diff-builtins', () => {
   afterEach(() => { platform.windows = true; });
 
+  it.each(['C:/', 'D:\\', 'C:/Project/'])('routes ACD comparisons at repository root %s', repoPath => {
+    expect(resolveDiffViewer({
+      textDiffSource: { kind: 'working' }, repoPath, filePath: 'Controller.ACD', binary: true,
+      oldSide: { kind: 'ref', ref: 'HEAD', path: 'Controller.ACD' },
+      newSide: { kind: 'working', path: 'Controller.ACD', absolutePath: `${repoPath}/Controller.ACD` },
+    })?.id).toBe('acd-preview');
+  });
+
   it('routes eligible Working Changes ACD rows to selected preview comparison on Windows', () => {
     expect(resolveDiffViewer({
       textDiffSource: { kind: 'working' }, repoPath: 'C:/Project', filePath: 'Line.1/Controller.ACD', binary: true,

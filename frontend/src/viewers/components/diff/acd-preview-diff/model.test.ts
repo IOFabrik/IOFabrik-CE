@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ExplodedPreviewIndex } from 'ladder-visualizer';
 import { ACDPreviewSnapshot, ACDPreviewStatus } from '../../../../../bindings/iofabrik/services/models';
-import { buildFileGroups, buildRoutinePairs, hasIntegrityFailure, isTransientCaptureStatus } from './model';
+import { buildFileGroups, buildRoutinePairs, hasIntegrityFailure, isTransientCaptureStatus, normalizeCapturePath } from './model';
 
 const capture = (status: ACDPreviewStatus, files: Array<{ path: string; sha256: string; size: number }>) => new ACDPreviewSnapshot({ status, files });
 const index = (program: string, routine: string, sourcePath: string): ExplodedPreviewIndex => ({
@@ -11,6 +11,13 @@ const index = (program: string, routine: string, sourcePath: string): ExplodedPr
 });
 
 describe('ACD captured comparison evidence', () => {
+  it.each([
+    ['C://Controller.ACD', 'C:/Controller.ACD'],
+    ['D:\\\\Controller.ACD', 'D:\\Controller.ACD'],
+    ['\\\\server\\share\\/Controller.ACD', '\\\\server\\share\\Controller.ACD'],
+  ])('matches capture events for equivalent separator spelling %s', (captured, changed) => {
+    expect(normalizeCapturePath(captured)).toBe(normalizeCapturePath(changed));
+  });
   it('groups only changed authenticated originals and metadata using inventory hashes', () => {
     const previous = capture(ACDPreviewStatus.ACDPreviewVerified, [
       { path: 'manifest.json', sha256: 'old', size: 20 },
