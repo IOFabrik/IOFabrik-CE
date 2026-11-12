@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ExplodedPreviewIndex, ExplodedPreviewRoutineResult, NormalizedRoutineType } from 'ladder-visualizer';
 import type { DiffRenderRequest } from '../../../registry/diff-registry';
+import { buildCommitDiffRequest } from '../../../registry/diff-request-adapters';
 import type { L5XDiffRoutineEntity } from '../l5x-layout-diff/types';
 import { ACDPreviewSnapshot, ACDPreviewStatus } from '../../../../../bindings/iofabrik/services/models';
 
@@ -144,6 +145,7 @@ describe('selected ACD preview comparison', () => {
     expect(mocks.load).not.toHaveBeenCalled();
     expect(mocks.compare).not.toHaveBeenCalled();
     expect(screen.getByText(/0 of 2 routines inspected/)).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Open in Default App' })).toBeVisible();
     await selectRoutine();
     expect(await screen.findByRole('region', { name: 'Supported routine changes' })).toHaveTextContent('1 modified rung');
     const entity = mocks.inspector.mock.calls[mocks.inspector.mock.calls.length - 1][0] as L5XDiffRoutineEntity;
@@ -440,5 +442,82 @@ describe('selected ACD preview comparison', () => {
     expect(mocks.generate).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Generate preview' }));
     expect(mocks.generate).toHaveBeenCalledWith('C:\\Project\\Controls\\New.ACD');
+  });
+
+  it('compares renamed History ACD captures, hides disk actions and keeps captures unchanged when disk or refs move', async () => {
+    mocks.sdk = true;
+    const library = await vi.importActual<typeof import('ladder-visualizer')>('ladder-visualizer');
+    mocks.load.mockImplementation(library.loadExplodedPreviewRoutine);
+    mocks.compare.mockImplementation(library.compareExplodedPreviewRoutines);
+    const previous = fixture('git-parent'), current = fixture('git-selected');
+    for (const snapshot of [previous, current]) replaceOriginal(snapshot, logic,
+      `<Routine Name="Logic" Type="RLL"><Description><![CDATA[${snapshot.snapshotId}]]></Description><RLLContent><Rung Number="0" Type="N"><Text><![CDATA[${snapshot === previous ? 'XIC' : 'XIO'}(Input)OTE(Output);]]></Text></Rung></RLLContent></Routine>`);
+    mocks.git.mockImplementation(async (_project: string, _path: string, revision: string) => revision === 'first-parent-oid' ? previous : current);
+    render(<ACDPreviewDiffViewer {...buildCommitDiffRequest({ repoPath: 'C:\\Project', filePath: 'New/Plant.ACD', oldPath: 'Old/Plant.ACD',
+      fileStatus: 'renamed', commitHash: 'selected-oid', parentHash: 'first-parent-oid' })} />);
+    await selectRoutine();
+    expect(await screen.findByRole('region', { name: 'Supported routine changes' })).toHaveTextContent('1 modified rung');
+    expect(mocks.git.mock.calls).toEqual([['C:\\Project', 'Old/Plant.ACD', 'first-parent-oid'], ['C:\\Project', 'New/Plant.ACD', 'selected-oid']]);
+    expect(mocks.working).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: 'Open in Default App' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Generate preview' })).not.toBeInTheDocument();
+    expect(mocks.events.size).toBe(0);
+    fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
+    const originals = await screen.findAllByTestId('captured-original');
+    expect(originals[0]).toHaveTextContent('git-parent');
+    expect(originals[1]).toHaveTextContent('git-selected');
+    vi.useFakeTimers();
+    mocks.gitRevision.mockResolvedValue('moved-ref'); mocks.workingRevision.mockResolvedValue('edited-disk');
+    act(() => mocks.events.forEach(callback => callback({ data: { path: 'C:\\Project\\New\\Plant.ACD' } })));
+    await act(async () => { await vi.advanceTimersByTimeAsync(10000); });
+    expect(mocks.git).toHaveBeenCalledTimes(2);
+    expect(mocks.gitRevision).not.toHaveBeenCalled();
+    expect(mocks.workingRevision).not.toHaveBeenCalled();
+  });
+
+  it('shows a root snapshot without a parent rather than creating a project-wide addition list', async () => {
+    mocks.git.mockResolvedValue(fixture('git-root'));
+    render(<ACDPreviewDiffViewer {...buildCommitDiffRequest({ repoPath: 'C:\\Project', filePath: 'Root.ACD',
+      commitHash: 'root-oid', parentHash: null, fileStatus: 'added' })} />);
+    await selectRoutine();
+    expect(await screen.findByText('Captured routine Logic')).toBeVisible();
+    expect(screen.getByText('This snapshot has no parent.')).toBeVisible();
+    expect(mocks.git.mock.calls).toEqual([['C:\\Project', 'Root.ACD', 'root-oid']]);
+    expect(mocks.compare).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
+    expect(screen.queryByRole('button', { name: 'Text diff' })).not.toBeInTheDocument();
+  });
+
+  it('keeps an unavailable parent distinct from a root even when the History row says added', async () => {
+    mocks.git.mockImplementation(async (_project: string, _path: string, revision: string) => revision === 'unavailable-parent-oid'
+      ? new ACDPreviewSnapshot({ status: ACDPreviewStatus.ACDPreviewUnavailable }) : fixture('git-selected'));
+    render(<ACDPreviewDiffViewer {...buildCommitDiffRequest({ repoPath: 'C:\\Project', filePath: 'Plant.ACD',
+      commitHash: 'selected-oid', parentHash: 'unavailable-parent-oid', fileStatus: 'added' })} />);
+    await selectRoutine();
+    expect(await screen.findByText('Captured routine Logic')).toBeVisible();
+    expect(screen.getByText(/saved ACD or preview files are unavailable offline/i)).toBeVisible();
+    expect(screen.queryByText('This snapshot has no parent.')).not.toBeInTheDocument();
+    expect(mocks.git).toHaveBeenCalledWith('C:\\Project', 'Plant.ACD', 'unavailable-parent-oid');
+    expect(mocks.compare).not.toHaveBeenCalled();
+  });
+
+  it('releases superseded History captures, including a parent capture arriving late', async () => {
+    const late = defer<ACDPreviewSnapshot>();
+    mocks.git.mockImplementation(async (_project: string, _path: string, revision: string) => revision === 'old-parent-oid' ? late.promise
+      : fixture(revision === 'old-oid' ? 'git-old' : revision === 'new-parent-oid' ? 'git-new-parent' : 'git-new'));
+    const view = render(<ACDPreviewDiffViewer {...buildCommitDiffRequest({ repoPath: 'C:\\Project', filePath: 'Old.ACD',
+      commitHash: 'old-oid', parentHash: 'old-parent-oid' })} />);
+    await act(async () => { await Promise.resolve(); });
+    view.rerender(<ACDPreviewDiffViewer {...buildCommitDiffRequest({ repoPath: 'D:\\OtherProject', filePath: 'New.ACD',
+      commitHash: 'new-oid', parentHash: 'new-parent-oid' })} />);
+    await selectRoutine();
+    await screen.findByRole('region', { name: 'Supported routine changes' });
+    await act(async () => late.resolve(fixture('git-late-parent')));
+    expect(mocks.release).toHaveBeenCalledWith('C:\\Project', 'Old.ACD', 'git-old');
+    expect(mocks.release).toHaveBeenCalledWith('C:\\Project', 'Old.ACD', 'git-late-parent');
+    expect(mocks.file.mock.calls.some(call => call[2] === 'git-old' || call[2] === 'git-late-parent')).toBe(false);
+    view.unmount();
+    expect(mocks.release).toHaveBeenCalledWith('D:\\OtherProject', 'New.ACD', 'git-new-parent');
+    expect(mocks.release).toHaveBeenCalledWith('D:\\OtherProject', 'New.ACD', 'git-new');
   });
 });

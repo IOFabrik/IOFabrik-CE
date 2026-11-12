@@ -132,8 +132,9 @@ export function useACDComparison(request: DiffRenderRequest) {
         if (!signal.aborted) timer = setTimeout(poll, 2000);
       }
     };
-    const working = [previous, current].filter((side): side is Extract<DiffSide, { kind: 'working' }> => side.kind === 'working');
-    const unsubscribe = onEvent('files-changed', ({ data }: { data?: { path?: string; eventType?: string } }) => {
+    const working = request.textDiffSource?.kind === 'working'
+      ? [previous, current].filter((side): side is Extract<DiffSide, { kind: 'working' }> => side.kind === 'working') : [];
+    const unsubscribe = working.length ? onEvent('files-changed', ({ data }: { data?: { path?: string; eventType?: string } }) => {
       if (!data?.path) return;
       const changed = normalizeCapturePath(data.path);
       if (working.some(side => {
@@ -141,7 +142,7 @@ export function useACDComparison(request: DiffRenderRequest) {
         return changed === acd || changed === preview || changed.startsWith(preview + '/')
           || ((data.eventType === 'remove' || data.eventType === 'rename') && acd.startsWith(changed + '/'));
       })) invalidate();
-    });
+    }) : () => {};
     void load();
     if (working.length || request.textDiffSource?.kind === 'working') timer = setTimeout(poll, 2000);
     return () => { controller.abort(); unsubscribe(); if (timer !== undefined) clearTimeout(timer); releaseAll(); };

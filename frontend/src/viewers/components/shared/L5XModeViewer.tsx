@@ -14,10 +14,11 @@ interface L5XModeViewerProps {
   actions?: ReactNode;
   notice?: ReactNode;
   footerContent?: ReactNode;
+  canOpenInDefaultApp?: boolean;
 }
 
 /** Owns presentation selection; the individual viewers only render their content. */
-function L5XModeViewer({ filePath, pretty, raw, actions, notice, footerContent }: L5XModeViewerProps): JSX.Element {
+function L5XModeViewer({ filePath, pretty, raw, actions, notice, footerContent, canOpenInDefaultApp }: L5XModeViewerProps): JSX.Element {
   const { developerModeEnabled } = useLayout();
   const [parserNotices, setParserNotices] = useState<ReactNode>(null);
   const [mode, setMode] = useState<'pretty' | 'raw'>('pretty');
@@ -26,7 +27,7 @@ function L5XModeViewer({ filePath, pretty, raw, actions, notice, footerContent }
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden">
-      <ViewerHeader filePath={filePath} icon={Cpu} extraContent={(
+      <ViewerHeader filePath={filePath} icon={Cpu} canOpenInDefaultApp={canOpenInDefaultApp} extraContent={(
         <>
           {actions}
           <div role="group" aria-label="File display mode" className="flex shrink-0 gap-1">

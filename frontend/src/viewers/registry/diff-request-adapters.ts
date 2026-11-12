@@ -1,4 +1,5 @@
 import type { DiffRenderRequest, DiffSide } from './diff-registry';
+import { getACDPreviewSourcePath } from '../../domain/repo/preview-path';
 
 interface BaseDiffRequestInput {
   repoPath?: string | null;
@@ -147,13 +148,19 @@ export function buildCommitDiffRequest({
     (path) => ({ kind: 'ref', ref: previousRevision, path }),
     (path) => ({ kind: 'ref', ref: commitHash, path }),
   );
+  const preview = !!repoPath && !!getACDPreviewSourcePath(`${repoPath}/${viewerFilePath}`, repoPath);
+  // Only explicit null proves that this snapshot has no parent. Capture ACD
+  // refs even for added/deleted rows, so an unavailable object remains evidence
+  // that could not be read rather than a fabricated empty project.
+  const previousSide: DiffSide = parentHash === null ? { kind: 'missing', path: oldPath ?? filePath }
+    : preview || parentHash === undefined ? { kind: 'ref', ref: previousRevision, path: oldPath ?? filePath } : oldSide;
 
   return {
     textDiffSource: { kind: 'commit', commit: commitHash },
     repoPath,
     filePath: viewerFilePath,
-    oldSide,
-    newSide,
+    oldSide: previousSide,
+    newSide: preview ? { kind: 'ref', ref: commitHash, path: filePath } : newSide,
     oldPath,
     fileStatus: normalizedStatus,
     fileDiff,

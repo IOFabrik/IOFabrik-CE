@@ -90,4 +90,22 @@ describe('diff-request-adapters', () => {
     expect(request).not.toHaveProperty('commitHash');
     expect(request).not.toHaveProperty('parentHash');
   });
+
+  it('keeps the exact first parent and renamed ACD path', () => {
+    const request = buildCommitDiffRequest({ repoPath: 'C:/Project', filePath: 'New/Plant.ACD', oldPath: 'Old/Plant.ACD',
+      fileStatus: 'renamed', commitHash: 'selected-oid', parentHash: 'first-parent-oid' });
+    expect(request.oldSide).toEqual({ kind: 'ref', ref: 'first-parent-oid', path: 'Old/Plant.ACD' });
+    expect(request.newSide).toEqual({ kind: 'ref', ref: 'selected-oid', path: 'New/Plant.ACD' });
+  });
+
+  it('uses explicit null as a root commit with no parent, including an ACD row without added status', () => {
+    const request = buildCommitDiffRequest({ repoPath: 'C:/Project', filePath: 'Plant.ACD', commitHash: 'root-oid', parentHash: null });
+    expect(request.oldSide).toEqual({ kind: 'missing', path: 'Plant.ACD' });
+    expect(request.newSide).toEqual({ kind: 'ref', ref: 'root-oid', path: 'Plant.ACD' });
+  });
+
+  it.each([undefined, 'unavailable-parent-oid'])('probes a non-root parent %s rather than inferring empty ACD evidence from added status', parentHash => {
+    const request = buildCommitDiffRequest({ repoPath: 'C:/Project', filePath: 'Plant.ACD', fileStatus: 'added', commitHash: 'selected-oid', parentHash });
+    expect(request.oldSide).toEqual({ kind: 'ref', ref: parentHash ?? 'selected-oid^', path: 'Plant.ACD' });
+  });
 });

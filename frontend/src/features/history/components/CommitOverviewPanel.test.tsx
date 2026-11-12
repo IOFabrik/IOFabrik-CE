@@ -1,8 +1,24 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import type { CommitDetail, GraphCommit } from '../../../context';
-vi.mock('../../../viewers/components/shared/DiffRenderer', () => ({ DiffRenderer: () => null }));
+import type { DiffRenderRequest } from '../../../viewers/registry/diff-registry';
+const diffRenderer = vi.hoisted(() => vi.fn());
+vi.mock('../../../viewers/components/shared/DiffRenderer', () => ({ DiffRenderer: (props: DiffRenderRequest) => { diffRenderer(props); return null; } }));
 import CommitOverviewPanel, { resolveCommitBranchName } from './CommitOverviewPanel';
+
+it.each([
+  { parents: ['first-parent-oid', 'second-parent-oid'], expected: { kind: 'ref', ref: 'first-parent-oid', path: 'Old/Plant.ACD' } },
+  { parents: [], expected: { kind: 'missing', path: 'Old/Plant.ACD' } },
+  { parents: undefined, expected: { kind: 'ref', ref: 'selected-oid^', path: 'Old/Plant.ACD' } },
+])('keeps selected History parent evidence distinct: $parents', ({ parents, expected }) => {
+  diffRenderer.mockClear();
+  const commit = { hash: 'selected-oid', parentHashes: parents, files: [{ path: 'New/Plant.ACD', oldPath: 'Old/Plant.ACD', status: 'renamed' }] } as unknown as CommitDetail;
+  render(<CommitOverviewPanel repoPath="C:/Project" commit={commit} selectedFilePath="New/Plant.ACD" onSelectFile={vi.fn()}
+    onRestoreCommit={vi.fn()} onRestoreFile={vi.fn()} />);
+  const request = diffRenderer.mock.calls[0][0] as DiffRenderRequest;
+  expect(request.oldSide).toEqual(expected);
+  expect(request.newSide).toEqual({ kind: 'ref', ref: 'selected-oid', path: 'New/Plant.ACD' });
+});
 
 it('keeps history previews available while disabling snapshot and file restoration', () => {
   const selectFile = vi.fn();

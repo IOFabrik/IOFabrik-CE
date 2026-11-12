@@ -13,13 +13,14 @@ import { useACDComparison } from './useACDComparison';
 
 type Selection = { kind: 'routine'; id: string } | { kind: 'original'; path: string };
 
-/** Working Changes comparison owns immutable captures; selecting a routine loads only that routine. */
+/** Each comparison owns immutable captures; selecting a routine loads only that routine. */
 function ACDPreviewDiffViewer(request: DiffRenderRequest) {
   const { repoPath, ldsdkEnabled, operationInProgress, generatePreview, previewNotification } = useRepo();
   const { comparison, checking, invalidate } = useACDComparison(request);
   const [selection, setSelection] = useState<Selection>();
   const [outcomes, setOutcomes] = useState<{ key: string; entries: Record<string, RoutineOutcome> }>();
-  const working = request.newSide?.kind === 'working' ? request.newSide : request.oldSide?.kind === 'working' ? request.oldSide : undefined;
+  const historical = request.textDiffSource?.kind === 'commit';
+  const working = historical ? undefined : request.newSide?.kind === 'working' ? request.newSide : request.oldSide?.kind === 'working' ? request.oldSide : undefined;
   const sameRepo = !!request.repoPath && normalizeCapturePath(request.repoPath) === normalizeCapturePath(repoPath ?? '');
   const publicationId = working && (previewNotification?.published || previewNotification?.status === 'success')
     && normalizeCapturePath(previewNotification.repoPath) === normalizeCapturePath(request.repoPath ?? '')
@@ -94,7 +95,8 @@ function ACDPreviewDiffViewer(request: DiffRenderRequest) {
         change: file.change === 'unavailable' ? undefined : { kind: file.change, count: 1 } })) },
   ], [routines, groups, inspected]);
   const messages = comparison ? [...new Set([comparison.previous, comparison.current].flatMap(side => [
-    ...(side.snapshot.status !== 'verified' ? [captureMessages[side.snapshot.status] ?? 'The preview is unavailable.'] : []),
+    ...(historical && side === comparison.previous && side.side.kind === 'missing' ? ['This snapshot has no parent.']
+      : side.snapshot.status !== 'verified' ? [captureMessages[side.snapshot.status] ?? 'The preview is unavailable.'] : []),
     ...(side.parseFailure ? [side.parseFailure] : []),
     ...(side.index?.diagnostics.map(diagnostic => diagnostic.message) ?? []),
   ]))] : [];
@@ -126,7 +128,7 @@ function ACDPreviewDiffViewer(request: DiffRenderRequest) {
     {working && sameRepo && ldsdkEnabled && <Button size="sm" variant="secondary" disabled={operationInProgress || previewNotification?.status === 'running'}
       onClick={() => void generatePreview(working.absolutePath)}>Generate preview</Button>}
   </>;
-  return <L5XModeViewer filePath={working?.absolutePath ?? request.filePath} actions={actions} notice={notice} pretty={content}
+  return <L5XModeViewer filePath={working?.absolutePath ?? request.filePath} canOpenInDefaultApp={!historical} actions={actions} notice={notice} pretty={content}
     raw={checking ? <LoadingState message="Checking ACD previews…" /> : comparison ? <CapturedOriginals key={JSON.stringify([comparison.key, originalSelection])}
       comparison={comparison} selection={originalSelection} options={originalOptions} initialSourceId={inline ? inlineOriginal?.sourceId : undefined} /> : null}
     footerContent={<span>{count} of {routines.length} routines inspected. {compared} compared. Uninspected items are Not compared.</span>} />;

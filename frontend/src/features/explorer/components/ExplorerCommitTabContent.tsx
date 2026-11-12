@@ -1,7 +1,9 @@
-import { memo, useCallback, useEffect, useState } from 'react';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { DiffCommitFileRaw, ShowCommit } from '../../../../bindings/iofabrik/services/gitservice';
 import { useRepo, type CommitDetail, type FileDiff } from '../../../context';
 import LoadingState from '../../../shared/ui/LoadingState';
+import { getACDPreviewSourcePath } from '../../../domain/repo/preview-path';
+import { isWindowsDesktop } from '../../../shared/runtime/window';
 import CommitOverviewPanel from '../../history/components/CommitOverviewPanel';
 
 interface ExplorerCommitTabContentProps {
@@ -25,15 +27,21 @@ function ExplorerCommitTabContent({ commitHash }: ExplorerCommitTabContentProps)
   const [isLoading, setIsLoading] = useState(true);
   const [isDiffLoading, setIsDiffLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadedFor, setLoadedFor] = useState<string>();
+  const identity = JSON.stringify([repoPath, commitHash]);
+  const diffRequest = useRef(0);
 
   useEffect(() => {
     let cancelled = false;
+    diffRequest.current++;
+    setIsDiffLoading(false);
 
     const loadCommit = async (): Promise<void> => {
       if (!repoPath || !commitHash) {
         setCommit(null);
         setLoadError('No repository open');
         setIsLoading(false);
+        setLoadedFor(identity);
         return;
       }
 
@@ -66,6 +74,7 @@ function ExplorerCommitTabContent({ commitHash }: ExplorerCommitTabContentProps)
       } finally {
         if (!cancelled) {
           setIsLoading(false);
+          setLoadedFor(identity);
         }
       }
     };
@@ -74,34 +83,44 @@ function ExplorerCommitTabContent({ commitHash }: ExplorerCommitTabContentProps)
 
     return () => {
       cancelled = true;
+      diffRequest.current++;
     };
-  }, [repoPath, commitHash]);
+  }, [repoPath, commitHash, identity]);
 
   const handleSelectFile = useCallback(async (filePath: string): Promise<void> => {
     if (!repoPath || !commit) {
       return;
     }
 
-    setIsDiffLoading(true);
+    const requestNumber = ++diffRequest.current;
     setSelectedFilePath(filePath);
+    setCurrentDiff(null);
+    if (isWindowsDesktop() && getACDPreviewSourcePath(`${repoPath}/${filePath}`, repoPath)) {
+      // ACD comparison captures raw Git objects through its own offline reader.
+      setIsDiffLoading(false);
+      return;
+    }
+    setIsDiffLoading(true);
 
     try {
       const diff = await DiffCommitFileRaw(repoPath, commit.hash, filePath);
-      setCurrentDiff(diff as FileDiff);
+      if (requestNumber === diffRequest.current) setCurrentDiff(diff as FileDiff);
     } catch (err) {
       const error = err as Error;
-      setCurrentDiff({ hasError: true, error: error.message || 'Failed to load diff' } as FileDiff);
+      if (requestNumber === diffRequest.current) setCurrentDiff({ hasError: true, error: error.message || 'Failed to load diff' } as FileDiff);
     } finally {
-      setIsDiffLoading(false);
+      if (requestNumber === diffRequest.current) setIsDiffLoading(false);
     }
   }, [repoPath, commit]);
 
   const handleBackToCommit = useCallback((): void => {
+    diffRequest.current++;
     setSelectedFilePath(null);
     setCurrentDiff(null);
+    setIsDiffLoading(false);
   }, []);
 
-  if (isLoading) {
+  if (isLoading || loadedFor !== identity) {
     return <LoadingState />;
   }
 

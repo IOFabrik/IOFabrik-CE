@@ -17,7 +17,15 @@ describe('diff-builtins', () => {
     })?.id).toBe('acd-preview');
   });
 
-  it('keeps other platforms, History, and Change Requests outside the initial ACD comparison route', () => {
+  it('routes History ACD captures on Windows while keeping other platforms outside the route', () => {
+    const request = { textDiffSource: { kind: 'commit' as const, commit: 'selected-oid' }, repoPath: 'C:/Project', filePath: 'Plant.ACD', binary: true,
+      oldSide: { kind: 'ref' as const, ref: 'parent-oid', path: 'Old/Plant.ACD' }, newSide: { kind: 'ref' as const, ref: 'selected-oid', path: 'Plant.ACD' } };
+    expect(resolveDiffViewer(request)?.id).toBe('acd-preview');
+    platform.windows = false;
+    expect(resolveDiffViewer(request)?.id).toBe('binary-fallback');
+  });
+
+  it('keeps other platforms, invalid mixed History sides, and Change Requests outside the ACD comparison route', () => {
     const request = {
       textDiffSource: { kind: 'working' as const }, repoPath: 'C:/Project', filePath: 'Controller.ACD', binary: true,
       oldSide: { kind: 'ref' as const, ref: 'HEAD', path: 'Controller.ACD' },
@@ -34,6 +42,9 @@ describe('diff-builtins', () => {
     expect(resolveDiffViewer({ textDiffSource: { kind: 'working' }, repoPath: 'C:/Project', filePath,
       oldSide: { kind: 'ref', ref: 'HEAD', path: filePath },
       newSide: { kind: 'working', path: filePath, absolutePath: `C:/Project/${filePath}` },
+    })?.id).toBe('text');
+    expect(resolveDiffViewer({ textDiffSource: { kind: 'commit', commit: 'selected-oid' }, repoPath: 'C:/Project', filePath,
+      oldSide: { kind: 'ref', ref: 'parent-oid', path: filePath }, newSide: { kind: 'ref', ref: 'selected-oid', path: filePath },
     })?.id).toBe('text');
   });
 

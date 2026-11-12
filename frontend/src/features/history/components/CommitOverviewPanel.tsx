@@ -533,7 +533,7 @@ function CommitOverviewPanel({
               repoPath,
               filePath: selectedFilePath,
               commitHash: commit.hash,
-              parentHash: commit.parentHashes?.[0] ?? null,
+              parentHash: commit.parentHashes ? commit.parentHashes[0] ?? null : undefined,
               oldPath: selectedFileInfo?.oldPath,
               fileStatus: selectedFileInfo?.status,
               fileDiff: currentDiff as any,

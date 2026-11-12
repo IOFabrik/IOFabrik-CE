@@ -102,7 +102,8 @@ export function ensureBuiltInDiffViewersRegistered(): void {
     name: 'ACD Preview Comparison',
     builtIn: true,
     priority: 70,
-    canHandle: (request) => isWindowsDesktop() && request.textDiffSource?.kind === 'working'
+    canHandle: (request) => isWindowsDesktop() && (request.textDiffSource?.kind === 'working'
+      || request.textDiffSource?.kind === 'commit' && request.oldSide?.kind !== 'working' && request.newSide?.kind !== 'working')
       && !!request.repoPath && !!request.oldSide && !!request.newSide
       && !!getACDPreviewSourcePath(`${request.repoPath}/${request.filePath}`, request.repoPath),
     component: ACDPreviewDiffEntry,
