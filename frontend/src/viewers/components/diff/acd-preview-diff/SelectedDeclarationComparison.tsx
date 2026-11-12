@@ -1,4 +1,4 @@
-import { memo, useEffect, useState } from 'react';
+import { memo, useEffect, useMemo, useState } from 'react';
 import {
   compareExplodedPreviewDeclarations, loadExplodedPreviewDeclaration, ComparisonPropertyGrid, SourceAttributeInspector, TagTable,
   type ExplodedPreviewDeclarationComparison, type ExplodedPreviewDeclarationComparisonSide, type ExplodedPreviewDeclarationModel,
@@ -6,6 +6,7 @@ import {
 import { Button } from '../../../../shared/ui/button';
 import LoadingState from '../../../../shared/ui/LoadingState';
 import { TagChangeTable } from '../l5x-layout-diff/TagChangeTable';
+import { tagChanges } from '../l5x-layout-diff/tag-diff-rows';
 import { DataTypeTable } from '../../file/l5x/DataTypeTable';
 import { DeclarationDetails } from '../../file/l5x/DeclarationView';
 import OrderedItems from '../../file/l5x/OrderedItems';
@@ -14,7 +15,7 @@ import type { CapturedComparison, CapturedSide } from './useACDComparison';
 
 interface Loaded { previous: ExplodedPreviewDeclarationComparisonSide; current: ExplodedPreviewDeclarationComparisonSide; comparison?: ExplodedPreviewDeclarationComparison }
 function SelectedModel({ model }: { model: ExplodedPreviewDeclarationModel }) {
-  return model.kind === 'dataType' ? <DataTypeTable dataType={model.value} /> : model.kind === 'tag'
+  return model.kind === 'dataType' ? <><div className="h-80"><SourceAttributeInspector tableOnly value={model.value} /></div><DataTypeTable dataType={model.value} /></> : model.kind === 'tag'
     ? <><div className="h-80"><SourceAttributeInspector tableOnly value={model.value} /></div><TagTable tags={[model.value]} /></>
     : <DeclarationDetails declaration={model.value} catalog={[]} />;
 }
@@ -56,6 +57,12 @@ function SelectedDeclarationComparison({ comparison, pair, showOriginal, showCha
   }, [comparison, pair, onInspected, showChangedOriginal]);
   const before = loaded?.previous.kind === 'loaded' ? loaded.previous.result : undefined;
   const after = loaded?.current.kind === 'loaded' ? loaded.current.result : undefined;
+  const valuePair = useMemo(() => ({
+    previous: before?.model?.kind !== 'dataType' ? before?.model?.value : undefined,
+    current: after?.model?.kind !== 'dataType' ? after?.model?.value : undefined,
+    collection: pair.kind === 'tag' ? 'Tag' : pair.kind === 'parameter' ? 'Parameter' : 'Local tag',
+  }), [before?.model, after?.model, pair.kind]);
+  const hasValueChanges = useMemo(() => tagChanges(valuePair).length > 0, [valuePair]);
   const notices = [...new Set([...(before?.diagnostics ?? []), ...(after?.diagnostics ?? []), ...(loaded?.comparison?.diagnostics ?? [])].map(diagnostic => diagnostic.message))];
   const coverage = (side: ExplodedPreviewDeclarationComparisonSide) => side.kind === 'loaded' ? side.result.model ? 'available' : 'unavailable' : side.kind;
   return <div className="flex h-full min-h-0 flex-col">
@@ -71,7 +78,7 @@ function SelectedDeclarationComparison({ comparison, pair, showOriginal, showCha
       {loaded.comparison?.available ? loaded.comparison.declarationDiffs.length ? <section aria-label="Selected declaration changes" className="min-h-0 flex-1 space-y-4 overflow-auto p-4">
         {loaded.comparison.declarationDiffs.map((entry, index) => entry.kind === 'dataType' ? <div key={index} className="space-y-4">
           {entry.diff.kind !== 'modified' && <section aria-label={`${entry.diff.kind === 'added' ? 'Added' : 'Removed'} data type`}>
-            {(entry.diff.newDataType ?? entry.diff.oldDataType) && <DataTypeTable dataType={(entry.diff.newDataType ?? entry.diff.oldDataType)!} />}
+            {(entry.diff.newDataType ?? entry.diff.oldDataType) && <SelectedModel model={{ kind: 'dataType', value: (entry.diff.newDataType ?? entry.diff.oldDataType)! }} />}
           </section>}
           <ComparisonPropertyGrid rows={entry.diff.propertyChanges ?? []} label="Data type header changes" />
           <OrderedItems items={entry.diff.memberDiffs} label="Changed members" summary={member => `${member.name}: ${member.kind}`}>
@@ -80,11 +87,14 @@ function SelectedDeclarationComparison({ comparison, pair, showOriginal, showCha
                 <SourceAttributeInspector tableOnly value={value} />
               </div>)}</div></>}
           </OrderedItems>
-        </div> : <TagChangeTable key={index} title="Declaration value changes" pairs={[{
-          previous: before?.model?.kind !== 'dataType' ? before?.model?.value : undefined,
-          current: after?.model?.kind !== 'dataType' ? after?.model?.value : undefined,
-          collection: pair.kind === 'tag' ? 'Tag' : pair.kind === 'parameter' ? 'Parameter' : 'Local tag',
-        }]} />)}
+        </div> : <div key={index} className="space-y-4">
+          {hasValueChanges && <TagChangeTable title="Declaration value changes" pairs={[valuePair]} />}
+          {!!entry.diff.propertyChanges?.length && (hasValueChanges
+            ? <OrderedItems items={entry.diff.propertyChanges} label="Declaration field changes" summary={change => change.property}>
+              {change => <ComparisonPropertyGrid rows={[change]} label={`${change.property} changes`} />}
+            </OrderedItems>
+            : <ComparisonPropertyGrid rows={entry.diff.propertyChanges} label="Declaration field changes" />)}
+        </div>)}
       </section> : <p role="status" className="p-4 text-sm text-theme-secondary">0 supported changes in this declaration. Owning originals may still differ.</p>
         : <><p role="status" className="shrink-0 p-3 text-sm text-theme-secondary">Selected declaration comparison is unavailable. Verified values can be inspected independently.</p>
           <div className="flex min-h-0 flex-1 divide-x divide-theme-default">{[before, after].map((result, index) => <section key={index}
