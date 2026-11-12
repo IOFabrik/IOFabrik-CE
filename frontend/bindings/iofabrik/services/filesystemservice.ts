@@ -24,6 +24,14 @@ export function CopyToClipboard(text: string): $CancellablePromise<$models.OpenF
 }
 
 /**
+ * GetGitACDPreviewRevision observes an immutable tree identity without opening
+ * preview bodies. Captured reads continue to use their own snapshot handles.
+ */
+export function GetGitACDPreviewRevision(projectPath: string, revision: string): $CancellablePromise<string> {
+    return $Call.ByID(1723696476, projectPath, revision);
+}
+
+/**
  * GetParentDirectory returns the parent directory of the given path
  */
 export function GetParentDirectory(path: string): $CancellablePromise<string> {
@@ -140,6 +148,15 @@ export function ReadWorkingCopyACDPreview(projectPath: string, acdPath: string):
  */
 export function ReadWorkingCopyACDPreviewFile(projectPath: string, acdPath: string, snapshotID: string, path: string, offset: number, length: number): $CancellablePromise<string> {
     return $Call.ByID(300716495, projectPath, acdPath, snapshotID, path, offset, length);
+}
+
+/**
+ * ReadWorkingCopyACDPreviewXMLDeclarationSchema returns only one declaration's
+ * decorated type structure. Unrelated declarations and all scalar values stay
+ * in the immutable Go capture, including for Git snapshots.
+ */
+export function ReadWorkingCopyACDPreviewXMLDeclarationSchema(projectPath: string, acdPath: string, snapshotID: string, path: string, kind: string, name: string, maxBytes: number): $CancellablePromise<string> {
+    return $Call.ByID(642494525, projectPath, acdPath, snapshotID, path, kind, name, maxBytes);
 }
 
 /**
