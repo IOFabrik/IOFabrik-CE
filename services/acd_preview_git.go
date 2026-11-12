@@ -75,16 +75,21 @@ func (f *FileSystemService) ReadGitACDPreview(ctx context.Context, projectPath, 
 	}
 	source, sourceStatus := selectGitPreviewEntry(entries, sourceName)
 	preview, previewStatus := selectGitPreviewEntry(entries, previewName)
-	if sourceStatus == ACDPreviewUnsafe || previewStatus == ACDPreviewUnsafe {
+	if previewStatus == ACDPreviewUnsafe {
 		result.Status = ACDPreviewUnsafe
 		return result
 	}
 	result.Status = ACDPreviewVerified
-	if sourceStatus == ACDPreviewMissing {
+	if sourceStatus == ACDPreviewUnsafe {
+		result.Status = ACDPreviewUnsafe
+		source = gitPreviewEntry{}
+	} else if sourceStatus == ACDPreviewMissing {
 		result.Status = ACDPreviewSourceMissing
 	} else if source.kind != "blob" || source.mode != "100644" && source.mode != "100755" {
 		result.Status = ACDPreviewUnsafe
-		return result
+		// An unsafe ACD cannot supply source bytes or an identity. Ordinary
+		// preview blobs remain independently inspectable as unverified Raw.
+		source = gitPreviewEntry{}
 	}
 	if previewStatus == ACDPreviewMissing {
 		if result.Status == ACDPreviewVerified {

@@ -208,3 +208,36 @@ func TestGitACDPreviewInvalidIntegrityRetainsSafeCapturedOriginals(t *testing.T)
 		t.Fatal("invalid capture lost its exact original bytes")
 	}
 }
+
+func TestGitACDPreviewUnsafeSourceRetainsSafeCapturedOriginals(t *testing.T) {
+	for _, scenario := range []string{"symlink", "submodule", "source case collision"} {
+		t.Run(scenario, func(t *testing.T) {
+			project, preview, manifest := gitBrowseFixture(t)
+			object := strings.TrimSpace(runGitOutput(t, project, "rev-parse", ":"+browseACD))
+			switch scenario {
+			case "symlink":
+				runGitCmd(t, project, "update-index", "--cacheinfo", "120000,"+object+","+browseACD)
+			case "submodule":
+				object = strings.TrimSpace(runGitOutput(t, project, "rev-parse", "HEAD"))
+				runGitCmd(t, project, "update-index", "--cacheinfo", "160000,"+object+","+browseACD)
+			case "source case collision":
+				runGitCmd(t, project, "update-index", "--add", "--cacheinfo", "100644,"+object+",Projects/controller.acd")
+			}
+			tree := strings.TrimSpace(runGitOutput(t, project, "write-tree"))
+			// Even an unavailable unsafe source must not prevent independent
+			// reads of the ordinary preview blobs beside it.
+			if err := os.Remove(filepath.Join(project, ".git", "objects", object[:2], object[2:])); err != nil {
+				t.Fatal(err)
+			}
+			service := NewFileSystemService()
+			snapshot := service.ReadGitACDPreview(t.Context(), project, browseACD, tree)
+			if snapshot.Status != ACDPreviewUnsafe || snapshot.SnapshotID == "" || len(snapshot.Files) != len(manifest.Files)+1 {
+				t.Fatalf("unsafe source discarded safe preview originals: %+v", snapshot)
+			}
+			if snapshot.SourcePath != browseACD || snapshot.SourceSHA256 != "" || snapshot.SourceSizeBytes != 0 {
+				t.Fatalf("unsafe source supplied a captured payload identity: %+v", snapshot)
+			}
+			assertBrowseRawBytes(t, service, project, preview, snapshot)
+		})
+	}
+}
