@@ -2,6 +2,7 @@ package services
 
 import (
 	"bytes"
+	"compress/zlib"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -236,6 +237,189 @@ func TestGitACDPreviewUnsafeSourceRetainsSafeCapturedOriginals(t *testing.T) {
 			}
 			if snapshot.SourcePath != browseACD || snapshot.SourceSHA256 != "" || snapshot.SourceSizeBytes != 0 {
 				t.Fatalf("unsafe source supplied a captured payload identity: %+v", snapshot)
+			}
+			assertBrowseRawBytes(t, service, project, preview, snapshot)
+		})
+	}
+}
+
+func TestGitACDPreviewCorruptBlobRetainsHealthyCapturedOriginals(t *testing.T) {
+	const routine = acdpair.ContentRoot + "/Routine.xml"
+	for _, scenario := range []struct {
+		name, file string
+		size       int
+	}{
+		{"source", browseACD, 100},
+		{"streamed source", browseACD, 4096},
+		{"routine", acdpair.Preview(browseACD) + "/" + routine, 100},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			project, preview, manifest := gitBrowseFixture(t)
+			tree := strings.TrimSpace(runGitOutput(t, project, "rev-parse", "HEAD^{tree}"))
+			object := strings.TrimSpace(runGitOutput(t, project, "rev-parse", ":"+scenario.file))
+			var corrupt bytes.Buffer
+			compressed := zlib.NewWriter(&corrupt)
+			if _, err := fmt.Fprintf(compressed, "blob %d\x00short", scenario.size); err != nil {
+				t.Fatal(err)
+			}
+			if err := compressed.Close(); err != nil {
+				t.Fatal(err)
+			}
+			loose := filepath.Join(project, ".git", "objects", object[:2], object[2:])
+			if err := os.Chmod(loose, 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(loose, corrupt.Bytes(), 0600); err != nil {
+				t.Fatal(err)
+			}
+			// The header remains readable, while the body is shorter than its
+			// claimed size. Git aborts a shared content batch at this object.
+			if got := strings.TrimSpace(runGitOutput(t, project, "cat-file", "-s", object)); got != fmt.Sprint(scenario.size) {
+				t.Fatalf("corrupt fixture lost readable size metadata: %q", got)
+			}
+			service := NewFileSystemService()
+			snapshot := service.ReadGitACDPreview(t.Context(), project, browseACD, tree)
+			wantFiles := len(manifest.Files) + 1
+			if scenario.file != browseACD {
+				wantFiles--
+			}
+			if snapshot.Status != ACDPreviewUnavailable || snapshot.SnapshotID == "" || len(snapshot.Files) != wantFiles {
+				t.Fatalf("corrupt blob discarded healthy originals: %+v, want %d files", snapshot, wantFiles)
+			}
+			if scenario.file == browseACD && (snapshot.SourceSHA256 != "" || snapshot.SourceSizeBytes != 0) {
+				t.Fatalf("incomplete source supplied a captured identity: %+v", snapshot)
+			}
+			for _, file := range snapshot.Files {
+				if scenario.file != browseACD && file.Path == routine {
+					t.Fatal("incomplete routine body became a readable original")
+				}
+			}
+			assertBrowseRawBytes(t, service, project, preview, snapshot)
+		})
+	}
+}
+
+func TestGitACDPreviewCorruptBlobRecoveryBoundsProcesses(t *testing.T) {
+	project, preview, _ := gitBrowseFixture(t)
+	for index := range 64 {
+		writeActionFile(t, preview, fmt.Sprintf("%s/Corrupt%03d.xml", acdpair.ContentRoot, index), []byte(fmt.Sprintf("distinct original %03d", index)))
+	}
+	runGitCmd(t, project, "add", "-f", "--all")
+	tree := strings.TrimSpace(runGitOutput(t, project, "write-tree"))
+	indexed := runGitOutput(t, project, "ls-files", "--stage", "--", acdpair.Preview(browseACD)+"/"+acdpair.ContentRoot+"/Corrupt*")
+	var corrupt bytes.Buffer
+	compressed := zlib.NewWriter(&corrupt)
+	if _, err := compressed.Write([]byte("blob 100\x00short")); err != nil {
+		t.Fatal(err)
+	}
+	if err := compressed.Close(); err != nil {
+		t.Fatal(err)
+	}
+	objects := 0
+	for _, line := range strings.Split(strings.TrimSpace(indexed), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) != 4 {
+			t.Fatalf("invalid corrupt-object fixture index: %q", line)
+		}
+		object := fields[1]
+		loose := filepath.Join(project, ".git", "objects", object[:2], object[2:])
+		if err := os.Chmod(loose, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(loose, corrupt.Bytes(), 0600); err != nil {
+			t.Fatal(err)
+		}
+		objects++
+	}
+	if objects != 64 {
+		t.Fatalf("constructed %d corrupt objects, want 64", objects)
+	}
+	trace := filepath.Join(t.TempDir(), "trace.jsonl")
+	t.Setenv("GIT_TRACE2_EVENT", trace)
+	service := NewFileSystemService()
+	snapshot := service.ReadGitACDPreview(t.Context(), project, browseACD, tree)
+	if snapshot.Status != ACDPreviewUnavailable || snapshot.SnapshotID == "" {
+		t.Fatalf("bounded recovery lost every healthy original: %+v", snapshot)
+	}
+	// The manifest follows all damaged routines in sorted batch order. It
+	// must remain inspectable without starting one process per bad object.
+	readGitBrowseFile(t, service, project, browseACD, snapshot, acdpair.ManifestName)
+	for _, file := range snapshot.Files {
+		if strings.Contains(file.Path, "Corrupt") {
+			t.Fatalf("corrupt object became a readable original: %q", file.Path)
+		}
+	}
+	assertBrowseRawBytes(t, service, project, preview, snapshot)
+	data, err := os.ReadFile(trace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	batches := 0
+	for _, line := range bytes.Split(data, []byte{'\n'}) {
+		if len(line) == 0 {
+			continue
+		}
+		var event struct {
+			Event string   `json:"event"`
+			Argv  []string `json:"argv"`
+		}
+		if err := json.Unmarshal(line, &event); err != nil {
+			t.Fatal(err)
+		}
+		if event.Event == "start" && strings.Contains(strings.Join(event.Argv, " "), "cat-file --batch") && !strings.Contains(strings.Join(event.Argv, " "), "--batch-check") {
+			batches++
+		}
+	}
+	if batches < 2 || batches > 16 {
+		t.Fatalf("corrupt-object recovery started %d content processes, want 2 through 16", batches)
+	}
+}
+
+func TestGitACDPreviewRejectsCompleteBlobWithWrongObjectIdentity(t *testing.T) {
+	for _, source := range []bool{false, true} {
+		t.Run(fmt.Sprintf("source=%t", source), func(t *testing.T) {
+			project, preview, manifest := gitBrowseFixture(t)
+			file := acdpair.Preview(browseACD) + "/" + acdpair.ContentRoot + "/Routine.xml"
+			if source {
+				file = browseACD
+			}
+			original, err := os.ReadFile(filepath.Join(project, filepath.FromSlash(file)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			object := strings.TrimSpace(runGitOutput(t, project, "rev-parse", ":"+file))
+			tree := strings.TrimSpace(runGitOutput(t, project, "rev-parse", "HEAD^{tree}"))
+			var corrupt bytes.Buffer
+			compressed := zlib.NewWriter(&corrupt)
+			if _, err := fmt.Fprintf(compressed, "blob %d\x00%s", len(original), bytes.Repeat([]byte{'X'}, len(original))); err != nil {
+				t.Fatal(err)
+			}
+			if err := compressed.Close(); err != nil {
+				t.Fatal(err)
+			}
+			loose := filepath.Join(project, ".git", "objects", object[:2], object[2:])
+			if err := os.Chmod(loose, 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(loose, corrupt.Bytes(), 0600); err != nil {
+				t.Fatal(err)
+			}
+			service := NewFileSystemService()
+			snapshot := service.ReadGitACDPreview(t.Context(), project, browseACD, tree)
+			wantFiles := len(manifest.Files) + 1
+			if !source {
+				wantFiles--
+			}
+			if snapshot.Status != ACDPreviewInvalid || snapshot.SnapshotID == "" || len(snapshot.Files) != wantFiles {
+				t.Fatalf("proven Git object mismatch lost its integrity failure or healthy originals: %+v", snapshot)
+			}
+			if source && snapshot.SourceSHA256 != "" {
+				t.Fatal("unauthenticated source body supplied an identity")
+			}
+			for _, captured := range snapshot.Files {
+				if !source && captured.Path == acdpair.ContentRoot+"/Routine.xml" {
+					t.Fatal("a blob with the wrong object identity became readable")
+				}
 			}
 			assertBrowseRawBytes(t, service, project, preview, snapshot)
 		})

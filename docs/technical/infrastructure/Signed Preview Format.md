@@ -140,6 +140,12 @@ working-copy filters, LFS hydration, and automatic missing-object fetches cannot
 supply comparison bytes. An LFS pointer identifies its payload by SHA-256 and
 size, so verification does not require the payload on disk.
 
+Each complete blob must also match its Git object ID before its bytes or source
+identity enter the capture. A corrupt blob cannot supply a partial original.
+Recovery can read healthy remaining objects in at most 16 content batches within
+the original capture deadline. A proven object-ID mismatch returns `invalid`.
+An unreadable or incomplete object returns `unavailable`.
+
 The query verifies the complete selected inventory before returning `verified`.
 The capture uses the same 2,048-file and 10 MiB preview limits as working-copy
 browsing. Source ACD hashes stream separately from the preview byte limit.

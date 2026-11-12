@@ -4,6 +4,9 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha1"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"io"
 	"path"
@@ -14,6 +17,8 @@ import (
 
 	"iofabrik/internal/acdpair"
 )
+
+const maxGitPreviewReadBatches = 16
 
 type gitPreviewEntry struct {
 	name, mode, kind, object string
@@ -389,9 +394,62 @@ func captureGitPreviewBlobs(ctx context.Context, runner *CommandRunner, repo, so
 	if source.object != "" {
 		names = append([]string{sourcePath}, names...)
 	}
-	if len(names) == 0 {
-		return ACDPreviewVerified
+	status := ACDPreviewVerified
+	pending := [][]string{names}
+	failed := make(map[string]bool)
+	// One corrupt object can terminate cat-file before later healthy blobs.
+	// Recover disjoint remaining regions, skipping failed OIDs. Sixteen total
+	// batches and the original capture deadline bound even widespread damage.
+	for batches := 0; len(pending) != 0 && batches < maxGitPreviewReadBatches && ctx.Err() == nil; {
+		batch := pending[len(pending)-1]
+		pending = pending[:len(pending)-1]
+		batch = slices.DeleteFunc(batch, func(name string) bool {
+			entry := files[name]
+			if name == sourcePath {
+				entry = source
+			}
+			return failed[entry.object]
+		})
+		if len(batch) == 0 {
+			continue
+		}
+		batches++
+		read := captureGitPreviewBatch(ctx, runner, repo, batch, sourcePath, source, files, captured)
+		if read.status == ACDPreviewInvalid {
+			status = ACDPreviewInvalid
+		} else if read.status != ACDPreviewVerified && status != ACDPreviewInvalid {
+			status = read.status
+		}
+		if read.completed < len(batch) {
+			name := batch[read.completed]
+			entry := files[name]
+			if name == sourcePath {
+				entry = source
+			}
+			failed[entry.object] = true
+			remaining := batch[read.completed+1:]
+			if len(remaining) > 1 {
+				middle := len(remaining) / 2
+				pending = append(pending, remaining[:middle], remaining[middle:])
+			} else if len(remaining) != 0 {
+				pending = append(pending, remaining)
+			}
+		}
 	}
+	if len(pending) != 0 || ctx.Err() != nil {
+		if status != ACDPreviewInvalid {
+			return ACDPreviewUnavailable
+		}
+	}
+	return status
+}
+
+type gitPreviewBatchRead struct {
+	status    ACDPreviewStatus
+	completed int
+}
+
+func captureGitPreviewBatch(ctx context.Context, runner *CommandRunner, repo string, names []string, sourcePath string, source gitPreviewEntry, files map[string]gitPreviewEntry, captured *capturedPreview) gitPreviewBatchRead {
 	objects := make([]string, len(names))
 	for index, name := range names {
 		entry := files[name]
@@ -401,7 +459,7 @@ func captureGitPreviewBlobs(ctx context.Context, runner *CommandRunner, repo, so
 		objects[index] = entry.object
 	}
 	reader, writer := io.Pipe()
-	parsed := make(chan ACDPreviewStatus, 1)
+	parsed := make(chan gitPreviewBatchRead, 1)
 	go func() {
 		status := readGitPreviewBlobs(reader, names, sourcePath, source, files, captured)
 		_ = reader.Close()
@@ -409,17 +467,17 @@ func captureGitPreviewBlobs(ctx context.Context, runner *CommandRunner, repo, so
 	}()
 	command := runner.runWithInput(ctx, repo, strings.NewReader(strings.Join(objects, "\n")+"\n"), writer, io.Discard, GitPath(), "--no-replace-objects", "cat-file", "--batch")
 	_ = writer.Close()
-	status := <-parsed
-	if !command.Success {
-		return ACDPreviewUnavailable
+	read := <-parsed
+	if !command.Success && read.status != ACDPreviewInvalid {
+		read.status = ACDPreviewUnavailable
 	}
-	return status
+	return read
 }
 
-func readGitPreviewBlobs(input io.Reader, names []string, sourcePath string, source gitPreviewEntry, files map[string]gitPreviewEntry, captured *capturedPreview) ACDPreviewStatus {
+func readGitPreviewBlobs(input io.Reader, names []string, sourcePath string, source gitPreviewEntry, files map[string]gitPreviewEntry, captured *capturedPreview) gitPreviewBatchRead {
 	reader := bufio.NewReader(input)
 	status := ACDPreviewVerified
-	for _, name := range names {
+	for index, name := range names {
 		entry := files[name]
 		if name == sourcePath {
 			entry = source
@@ -427,38 +485,54 @@ func readGitPreviewBlobs(input io.Reader, names []string, sourcePath string, sou
 		header, err := reader.ReadString('\n')
 		fields := strings.Fields(header)
 		if err != nil || len(fields) != 3 || fields[0] != entry.object || fields[1] != "blob" || fields[2] != strconv.FormatInt(entry.size, 10) {
-			return ACDPreviewUnavailable
+			return gitPreviewBatchRead{ACDPreviewUnavailable, index}
 		}
+		objectHash := sha1.New()
+		if len(entry.object) == 64 {
+			objectHash = sha256.New()
+		}
+		_, _ = io.WriteString(objectHash, "blob "+strconv.FormatInt(entry.size, 10)+"\x00")
+		var data []byte
+		var sourceDigest acdpair.Digest
 		if name == sourcePath && entry.size > 1024 {
-			captured.sourceDigest, err = acdpair.Hash(io.LimitReader(reader, entry.size))
-			if err != nil || captured.sourceDigest.SizeBytes != entry.size {
-				return ACDPreviewUnavailable
+			sourceDigest, err = acdpair.Hash(io.TeeReader(io.LimitReader(reader, entry.size), objectHash))
+			if err != nil || sourceDigest.SizeBytes != entry.size {
+				return gitPreviewBatchRead{ACDPreviewUnavailable, index}
 			}
 		} else {
-			data := make([]byte, int(entry.size))
+			data = make([]byte, int(entry.size))
 			if _, err := io.ReadFull(reader, data); err != nil {
-				return ACDPreviewUnavailable
+				return gitPreviewBatchRead{ACDPreviewUnavailable, index}
 			}
+			_, _ = objectHash.Write(data)
 			if name == sourcePath {
 				if digest, pointer, err := acdpair.LFSPointer(data); pointer {
 					if err != nil {
 						status = ACDPreviewInvalid
 					} else {
-						captured.sourceDigest = digest
+						sourceDigest = digest
 					}
 				} else {
-					captured.sourceDigest = acdpair.HashBytes(data)
+					sourceDigest = acdpair.HashBytes(data)
 				}
-			} else {
-				captured.files[name] = data
 			}
 		}
 		if end, err := reader.ReadByte(); err != nil || end != '\n' {
-			return ACDPreviewUnavailable
+			return gitPreviewBatchRead{ACDPreviewUnavailable, index}
+		}
+		if hex.EncodeToString(objectHash.Sum(nil)) != entry.object {
+			// Complete, framed bytes with the wrong object identity prove an
+			// integrity failure, even when closing the stream aborts Git.
+			return gitPreviewBatchRead{ACDPreviewInvalid, index}
+		}
+		if name == sourcePath {
+			captured.sourceDigest = sourceDigest
+		} else {
+			captured.files[name] = data
 		}
 	}
 	if _, err := reader.ReadByte(); err != io.EOF {
-		return ACDPreviewUnavailable
+		return gitPreviewBatchRead{ACDPreviewUnavailable, len(names)}
 	}
-	return status
+	return gitPreviewBatchRead{status, len(names)}
 }
