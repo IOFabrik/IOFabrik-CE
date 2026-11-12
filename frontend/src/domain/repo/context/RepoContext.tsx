@@ -21,6 +21,8 @@ import {
   useRef 
 } from 'react';
 import { toast } from 'sonner';
+import { getACDPreviewSourcePath } from '../preview-path';
+import { isWindowsDesktop } from '../../../shared/runtime/window';
 import { 
   DetectRepo,
   Status,
@@ -1281,6 +1283,12 @@ const generateOperationId = useCallback((): string => {
     setSelectedCommitFile(null);
     
     try {
+      if (isWindowsDesktop() && getACDPreviewSourcePath(`${repoPath}/${filePath}`, repoPath)) {
+        // The preview viewer owns offline captures. A textconv prefetch could
+        // hydrate LFS or invoke external filters before that viewer opens.
+        setCurrentDiff({ path: filePath, status: 'modified', binary: true, rawDiff: '', hasError: false });
+        return;
+      }
       const diff = await DiffWorkingRaw(repoPath, filePath);
       setCurrentDiff(diff as FileDiff);
     } catch (err) {

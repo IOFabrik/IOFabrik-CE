@@ -1,6 +1,12 @@
 import { act, render, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+const previewPlatform = vi.hoisted(() => ({ windows: true }));
+vi.mock('../../../shared/runtime/window', async importOriginal => ({
+  ...await importOriginal<typeof import('../../../shared/runtime/window')>(),
+  isWindowsDesktop: () => previewPlatform.windows,
+}));
+
 const {
   authState,
   DetectRepo,
@@ -10,6 +16,7 @@ const {
   GetCommitGraph,
   ListMergeReviewFiles,
   DiffMergeReviewFileRaw,
+  DiffWorkingRaw,
   Branches,
   GetMergeState,
   GetConflictedFiles,
@@ -49,6 +56,7 @@ const {
   GetCommitGraph: vi.fn(),
   ListMergeReviewFiles: vi.fn(),
   DiffMergeReviewFileRaw: vi.fn(),
+  DiffWorkingRaw: vi.fn(),
   Branches: vi.fn(),
   GetMergeState: vi.fn(),
   GetConflictedFiles: vi.fn(),
@@ -101,7 +109,7 @@ vi.mock('../../../../bindings/iofabrik/services/gitservice', () => ({
   CommitAll,
   GetCommitGraph,
   ShowCommit: vi.fn(),
-  DiffWorkingRaw: vi.fn(),
+  DiffWorkingRaw,
   DiffCommitFileRaw: vi.fn(),
   ListMergeReviewFiles,
   DiffMergeReviewFileRaw,
@@ -269,6 +277,7 @@ function renderHarness(onReady: (api: ReturnType<typeof useRepo>) => void): Retu
 describe('RepoContext project operations', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    previewPlatform.windows = true;
     authState.isLoading = false;
     On.mockImplementation(() => vi.fn());
 
@@ -288,6 +297,7 @@ describe('RepoContext project operations', () => {
     GetCommitGraph.mockResolvedValue({ hasError: false, commits: [] });
     ListMergeReviewFiles.mockResolvedValue([]);
     DiffMergeReviewFileRaw.mockResolvedValue(null);
+    DiffWorkingRaw.mockResolvedValue({ path: 'notes.txt', status: 'modified', rawDiff: '', hasError: false });
     Branches.mockResolvedValue({ hasError: false, current: 'main', local: [], remote: [] });
     GetMergeState.mockResolvedValue({ inMerge: false, inRebase: false, hasConflicts: false });
     GetConflictedFiles.mockResolvedValue([]);
@@ -326,6 +336,22 @@ describe('RepoContext project operations', () => {
     vi.mocked(ListDirectoryWithOptions).mockResolvedValue(new DirectoryContents({ entries: [] }));
     vi.mocked(ListSessions).mockResolvedValue([]);
     vi.mocked(GetSessionConflicts).mockResolvedValue(new SessionConflictSnapshot());
+  });
+
+  it('opens eligible Windows ACD comparison without preloading a textconv or LFS diff', async () => {
+    let api!: ReturnType<typeof useRepo>;
+    const view = renderHarness(value => { api = value; });
+    await act(async () => { await api.openRepo('/tmp/repo'); });
+    await act(async () => { await api.loadWorkingDiff('Line.1/Controller.ACD'); });
+    expect(DiffWorkingRaw).not.toHaveBeenCalled();
+    expect(api.currentDiff).toMatchObject({ path: 'Line.1/Controller.ACD', binary: true, hasError: false });
+    await act(async () => { await api.loadWorkingDiff('Controller.preview/Tags/Value.xml'); });
+    expect(DiffWorkingRaw).toHaveBeenCalledWith('/tmp/repo', 'Controller.preview/Tags/Value.xml');
+    DiffWorkingRaw.mockClear();
+    previewPlatform.windows = false;
+    await act(async () => { await api.loadWorkingDiff('Controller.ACD'); });
+    expect(DiffWorkingRaw).toHaveBeenCalledWith('/tmp/repo', 'Controller.ACD');
+    view.unmount();
   });
 
   it('reveals one local view with status, files and recovery while online checks are pending', async () => {
