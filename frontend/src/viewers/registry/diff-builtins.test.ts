@@ -1,9 +1,42 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+const platform = vi.hoisted(() => ({ windows: true }));
+vi.mock('../../shared/runtime/window', () => ({ isWindowsDesktop: () => platform.windows }));
 
 import './diff-builtins';
 import { resolveDiffViewer } from './diff-registry';
 
 describe('diff-builtins', () => {
+  afterEach(() => { platform.windows = true; });
+
+  it('routes eligible Working Changes ACD rows to selected preview comparison on Windows', () => {
+    expect(resolveDiffViewer({
+      textDiffSource: { kind: 'working' }, repoPath: 'C:/Project', filePath: 'Line.1/Controller.ACD', binary: true,
+      oldSide: { kind: 'ref', ref: 'HEAD', path: 'Old/Controller.ACD' },
+      newSide: { kind: 'working', path: 'Line.1/Controller.ACD', absolutePath: 'C:/Project/Line.1/Controller.ACD' },
+    })?.id).toBe('acd-preview');
+  });
+
+  it('keeps other platforms, History, and Change Requests outside the initial ACD comparison route', () => {
+    const request = {
+      textDiffSource: { kind: 'working' as const }, repoPath: 'C:/Project', filePath: 'Controller.ACD', binary: true,
+      oldSide: { kind: 'ref' as const, ref: 'HEAD', path: 'Controller.ACD' },
+      newSide: { kind: 'working' as const, path: 'Controller.ACD', absolutePath: 'C:/Project/Controller.ACD' },
+    };
+    platform.windows = false;
+    expect(resolveDiffViewer(request)?.id).toBe('binary-fallback');
+    platform.windows = true;
+    expect(resolveDiffViewer({ ...request, textDiffSource: { kind: 'commit', commit: 'abc' } })?.id).toBe('binary-fallback');
+    expect(resolveDiffViewer({ ...request, textDiffSource: { kind: 'refs', oldRef: 'base', newRef: 'head' } })?.id).toBe('binary-fallback');
+  });
+
+  it.each(['Controller.bak.ACD', 'Controller.preview/manifest.json', 'Controller.preview/Embedded.ACD'])('keeps %s in ordinary file comparison', filePath => {
+    expect(resolveDiffViewer({ textDiffSource: { kind: 'working' }, repoPath: 'C:/Project', filePath,
+      oldSide: { kind: 'ref', ref: 'HEAD', path: filePath },
+      newSide: { kind: 'working', path: filePath, absolutePath: `C:/Project/${filePath}` },
+    })?.id).toBe('text');
+  });
+
   it('resolves the unified L5X viewer for merge-review snapshot diffs', () => {
     const viewer = resolveDiffViewer({
       repoPath: '/repo',

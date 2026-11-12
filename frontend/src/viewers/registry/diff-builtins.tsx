@@ -1,11 +1,14 @@
 import { lazy } from 'react';
 
+import { getACDPreviewSourcePath } from '../../domain/repo/preview-path';
 import { fileKindFromPath } from '../../shared/constants/file-types';
 import { isImageFile } from '../../shared/constants/file-utils';
+import { isWindowsDesktop } from '../../shared/runtime/window';
 import TextDiffViewer from '../components/diff/TextDiffViewer';
 import { registerDiffViewer, type DiffRenderRequest } from './diff-registry';
 
 const L5XDiffViewer = lazy(() => import('../components/diff/L5XDiffViewer'));
+const ACDPreviewDiffViewer = lazy(() => import('../components/diff/acd-preview-diff/ACDPreviewDiffViewer'));
 const ImageDiffViewer = lazy(() => import('../components/diff/ImageDiffViewer'));
 const PDFDiffViewer = lazy(() => import('../components/diff/PDFDiffViewer'));
 const Model3DDiffViewer = lazy(() => import('../components/diff/Model3DDiffViewer'));
@@ -28,6 +31,10 @@ function TextDiffEntry(request: DiffRenderRequest): JSX.Element {
 
 function L5XDiffEntry(request: DiffRenderRequest): JSX.Element {
   return <L5XDiffViewer {...request} />;
+}
+
+function ACDPreviewDiffEntry(request: DiffRenderRequest): JSX.Element {
+  return <ACDPreviewDiffViewer {...request} />;
 }
 
 function ImageDiffEntry(request: DiffRenderRequest): JSX.Element {
@@ -89,6 +96,17 @@ export function ensureBuiltInDiffViewersRegistered(): void {
   if (builtInsRegistered) {
     return;
   }
+
+  registerDiffViewer({
+    id: 'acd-preview',
+    name: 'ACD Preview Comparison',
+    builtIn: true,
+    priority: 70,
+    canHandle: (request) => isWindowsDesktop() && request.textDiffSource?.kind === 'working'
+      && !!request.repoPath && !!request.oldSide && !!request.newSide
+      && !!getACDPreviewSourcePath(`${request.repoPath}/${request.filePath}`, request.repoPath),
+    component: ACDPreviewDiffEntry,
+  });
 
   registerDiffViewer({
     id: 'l5x',
