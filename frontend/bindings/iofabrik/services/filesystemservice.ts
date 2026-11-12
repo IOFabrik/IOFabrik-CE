@@ -151,6 +151,16 @@ export function ReadWorkingCopyACDPreviewFile(projectPath: string, acdPath: stri
 }
 
 /**
+ * ReadWorkingCopyACDPreviewXMLDeclaration returns one selected declaration,
+ * including its supported values and its owner envelope. Other declarations'
+ * value bodies remain in the immutable Go capture. Git captures use this same
+ * scoped cache, and the complete original remains available separately.
+ */
+export function ReadWorkingCopyACDPreviewXMLDeclaration(projectPath: string, acdPath: string, snapshotID: string, path: string, kind: string, name: string, maxBytes: number): $CancellablePromise<string> {
+    return $Call.ByID(310725490, projectPath, acdPath, snapshotID, path, kind, name, maxBytes);
+}
+
+/**
  * ReadWorkingCopyACDPreviewXMLDeclarationSchema returns only one declaration's
  * decorated type structure. Unrelated declarations and all scalar values stay
  * in the immutable Go capture, including for Git snapshots.
