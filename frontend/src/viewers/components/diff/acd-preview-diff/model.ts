@@ -4,7 +4,7 @@ import type { ACDPreviewFile, ACDPreviewSnapshot } from '../../../../../bindings
 export const integrityMessage = 'Cannot show diff as code integrity cannot be verified.';
 export const hasIntegrityFailure = (status: string) => ['stale', 'untrusted', 'invalid', 'unsafe'].includes(status);
 export const isTransientCaptureStatus = (status: string) => ['changed', 'busy', 'unreadable'].includes(status);
-export const normalizeCapturePath = (path: string) => path.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+export const normalizeCapturePath = (path: string) => path.replace(/\\/g, '/').replace(/([^/])\/{2,}/g, '$1/').replace(/\/+$/, '').toLowerCase();
 
 export const captureMessages: Readonly<Record<string, string>> = {
   missing: 'No generated preview was found for this ACD.',

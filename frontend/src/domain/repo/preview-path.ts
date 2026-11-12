@@ -8,7 +8,7 @@ export function getACDPreviewSourcePath(filePath: string, projectPath: string | 
   const file = filePath.replace(/\\/g, '/');
   const root = projectPath.replace(/\\/g, '/').replace(/\/+$/, '');
   if (!file.toLowerCase().startsWith(root.toLowerCase() + '/')) return;
-  const relative = file.slice(root.length + 1);
+  const relative = file.slice(root.length + 1).replace(/^\/+/, '');
   const parts = relative.split('/');
   const name = parts.pop() ?? '';
   const invalidParent = parts.some(part => {

@@ -294,6 +294,24 @@ describe('selected ACD preview comparison', () => {
     expect(mocks.file.mock.calls.every(call => call[3] === logic)).toBe(true);
   });
 
+  it('keeps a routine unavailable when its owner name comes only from a physical filename', async () => {
+    const library = await vi.importActual<typeof import('ladder-visualizer')>('ladder-visualizer');
+    mocks.load.mockImplementation(library.loadExplodedPreviewRoutine);
+    mocks.compare.mockImplementation(library.compareExplodedPreviewRoutines);
+    const previous = fixture('git-1'), current = fixture('working-1');
+    for (const snapshot of [previous, current]) replaceOriginal(snapshot, logic,
+      `<Routine Name="Logic" Type="RLL"><RLLContent><Rung Number="0" Type="N"><Text><![CDATA[${snapshot === previous ? 'XIC' : 'XIO'}(Input)OTE(Output);]]></Text></Rung></RLLContent></Routine>`);
+    const index = indexes.get('git-1')!;
+    indexes.set('git-1', { ...index, programs: index.programs.map(owner => ({ ...owner, nameAvailable: false })) });
+    mocks.git.mockResolvedValue(previous); mocks.working.mockResolvedValue(current);
+    render(<ACDPreviewDiffViewer {...request} />);
+    await selectRoutine();
+    expect(await screen.findByText(/Selected routine comparison is unavailable/)).toBeVisible();
+    expect(await screen.findByText('Captured routine Logic')).toBeVisible();
+    expect(mocks.inspector).not.toHaveBeenCalled();
+    expect(mocks.file.mock.calls.every(call => call[2] !== 'git-1')).toBe(true);
+  });
+
   it('opens changed original source for zero supported changes without declaring the project unchanged', async () => {
     mocks.zeroChanges = true;
     render(<ACDPreviewDiffViewer {...request} />);
