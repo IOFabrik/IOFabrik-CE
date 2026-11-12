@@ -1,5 +1,5 @@
 import { Annotation, ChangeSet, EditorSelection, EditorState } from '@codemirror/state';
-import { EditorView, drawSelection, keymap, lineNumbers, type KeyBinding } from '@codemirror/view';
+import { EditorView, drawSelection, highlightSpecialChars, keymap, lineNumbers, type KeyBinding } from '@codemirror/view';
 import { standardKeymap } from '@codemirror/commands';
 import { getSearchQuery, search } from '@codemirror/search';
 
@@ -36,6 +36,15 @@ export function createReadOnlyEditor(
         EditorState.lineSeparator.of('\n'),
         EditorState.transactionFilter.of(transaction => transaction.docChanged && !transaction.annotation(fileRefresh) ? [] : transaction),
         lineNumbers(),
+        // Keep CRLF blank lines visible and navigable without changing source text.
+        highlightSpecialChars({
+          specialChars: /\r$/g,
+          render: () => {
+            const placeholder = document.createElement('span');
+            placeholder.textContent = '\u200b';
+            return placeholder;
+          },
+        }),
         drawSelection(),
         theme,
         search(),
