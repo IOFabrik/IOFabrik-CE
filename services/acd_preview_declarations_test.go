@@ -70,6 +70,7 @@ func TestACDPreviewSelectedDeclarationRejectsAmbiguousMalformedOrWrongScope(t *t
 		`<Tag Name="State">` + strings.Repeat("<Data>", 300) + strings.Repeat("</Data>", 300) + `</Tag>`,
 		`<?XML version="1.0"?><Tag Name="State"/>`,
 		`<Tag Name="State"/>trailing text`,
+		"\u00a0<Tag Name=\"State\"/>", `<Tag Name="State"/>` + "\u00a0",
 	} {
 		t.Run(content[:min(len(content), 40)], func(t *testing.T) {
 			service, scope, id := selectedSchemaCapture(t, content)

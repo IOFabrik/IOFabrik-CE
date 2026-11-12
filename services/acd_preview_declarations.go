@@ -121,7 +121,7 @@ func projectACDDeclaration(ctx context.Context, data []byte, element, wrapper, n
 		case xml.Directive:
 			return nil, errors.New("the declaration XML contains a directive")
 		case xml.CharData:
-			if len(stack) == 0 && strings.TrimSpace(string(token)) != "" {
+			if len(stack) == 0 && strings.Trim(string(token), " \t\r\n") != "" {
 				return nil, errors.New("the declaration XML contains text outside its root")
 			}
 		case xml.ProcInst:
