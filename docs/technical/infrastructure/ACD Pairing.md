@@ -5,6 +5,45 @@ stored in Git. Use **Generate preview** to create or replace them. Save does not
 generate, repair, authenticate or require previews. Missing, stale, edited,
 unsigned, malformed, incomplete and orphaned previews are ordinary Git content.
 
+## Browsing a verified preview
+
+Explorer opens a verified immutable ACD preview in the Project Organizer.
+The initial index reads compact metadata. Selecting an entry loads its bounded
+details from the same capture, without loading unrelated tag or default values.
+
+The Organizer includes controller and program tags, program and AOI parameters
+and local declarations, data type members, exported controller, task, program,
+routine, AOI and module properties, and Motion Groups. Motion navigation uses
+exported axis and coordinate-system membership. Missing or ambiguous membership
+remains visible under **Unresolved Motion Members**.
+
+RLL, ST and supported FBD routines use their existing renderers. FBD keeps its
+sheets, connections, scoped operands and referenced AOI context. Missing context
+produces diagnostics or placeholders. Unsupported or protected content keeps
+independent navigation and original inspection available; SFC charts are not
+rendered graphically.
+
+Property tables show exported attributes, including nested supported module
+ports and connections. Normalized defaults are not presented as exported values.
+A selected projection is a partial source index, and does not claim full L5X
+coverage. Structures and arrays expand only within the selected-content budget.
+
+**View original** opens the selected entry's captured owning file in **Raw**.
+**Download original** preserves its bytes. Complete owners load only when opened
+explicitly. Switching entries cancels prior detail requests. File changes and
+regeneration invalidate the capture and release its handle.
+
+Windows is the initial qualification target. Browsing does not require an SDK
+connection when a trusted verified preview already exists.
+
+These browser examples use authored fixtures and a mocked immutable bridge.
+They illustrate the interface; they do not qualify Windows execution.
+
+![ACD FBD browsing](../../assets/acd-browsing-fbd-light.png)
+
+![ACD structure and array inspection](../../assets/acd-browsing-tag-light.png)
+
+
 ## Saving files and using Git
 
 Each changed file has its own Save checkbox. Users can save an ACD alone, one

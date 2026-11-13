@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
-  loadExplodedPreviewRoutine,
+  loadExplodedPreviewRoutine, SourceAttributeInspector,
   type ExplodedPreviewIndex,
   type ExplodedPreviewRoutineEntry,
   type ExplodedPreviewRoutineResult,
@@ -16,10 +16,9 @@ export default function ACDSelectedRoutine({ index, source, selection, showRaw }
   selection: ExplodedPreviewRoutineEntry;
   showRaw: () => void;
 }) {
-  const renderable = selection.type === 'RLL' || selection.type === 'ST';
+  const renderable = selection.type === 'RLL' || selection.type === 'ST' || selection.type === 'FBD';
   const [result, setResult] = useState<ExplodedPreviewRoutineResult | 'unreadable'>();
   useEffect(() => {
-    if (!renderable) return;
     const controller = new AbortController();
     const { signal } = controller;
     void loadExplodedPreviewRoutine(source, index, selection.id, { signal }).then(routine => {
@@ -36,13 +35,12 @@ export default function ACDSelectedRoutine({ index, source, selection, showRaw }
         <h3 className="min-w-0 truncate text-sm font-semibold text-theme-primary">{selection.name}</h3>
         <Button size="sm" variant="secondary" className="shrink-0" onClick={showRaw}>View original</Button>
       </div>
-      {!renderable ? (
-        <p className="p-4 text-sm text-theme-secondary">Graphical preview is unavailable for {selection.type} routines.</p>
-      ) : !result ? (
+      {!renderable && <p className="p-4 text-sm text-theme-secondary">Graphical preview is unavailable for {selection.type} routines.</p>}
+      {!result ? (
         <LoadingState message="Loading routine…" />
       ) : (
         <>
-          {(result === 'unreadable' || !result.routine) && (
+          {(result === 'unreadable' || (!result.routine && renderable)) && (
             <p role="status" className="p-4 text-sm text-theme-secondary">The routine could not be displayed. Use Raw to inspect the original.</p>
           )}
           {result !== 'unreadable' && !!result.diagnostics.length && (
@@ -51,6 +49,12 @@ export default function ACDSelectedRoutine({ index, source, selection, showRaw }
                 {result.diagnostics.map((diagnostic, index) => <li key={index}>{diagnostic.message}</li>)}
               </ul>
             </div>
+          )}
+          {result !== 'unreadable' && result.sourceElements && result.sourceElementPath && (
+            <details className="shrink-0 border-b border-theme-default px-3 py-2 text-xs text-theme-secondary">
+              <summary>Routine properties</summary>
+              <div className="h-80"><SourceAttributeInspector pinName sourceElements={result.sourceElements} initialPath={result.sourceElementPath} /></div>
+            </details>
           )}
           {result !== 'unreadable' && result.routine && (
             <div className="min-h-0 flex-1 overflow-hidden">
