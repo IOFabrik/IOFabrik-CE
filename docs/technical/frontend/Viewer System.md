@@ -38,6 +38,72 @@ viewers/
         └── DiffRenderer.tsx     # Renders correct diff viewer
 ```
 
+## PLC viewer ownership
+
+### Current responsibilities
+
+IOFabrik owns the production viewer shell, theme, navigation interactions, tabs,
+and composition of entity views. The app also owns repository state, Wails
+bindings, filesystem access, SDK actions, preview verification, and snapshot
+lifetime.
+
+Ladder Visualizer owns Rockwell parsing and normalization, declaration metadata,
+source provenance, instruction contexts, and reusable diagrams and inspection
+components. Its selected-routine reader works through a supplied read-only source.
+The library does not authenticate a preview publisher or pair a preview with an
+ACD. Those checks belong to the app before it supplies a verified snapshot.
+
+The current L5X module hierarchy in `l5x-hierarchy.ts` is the reference for
+Rockwell navigation. It uses exported parent, port, bus, and slot relationships.
+Missing, cyclic, or ambiguous relationships remain reachable rather than becoming
+guessed topology. The current ACD viewer reuses navigation components but builds
+its own reduced routine tree; it does not yet expose the complete L5X organizer.
+
+### Internal library test bench
+
+The library's `demo/` directory and browser preview pages are internal test
+benches for developing and testing library changes. They are not products,
+application architecture references, or authorities for IOFabrik's design and UX.
+Their navigation and controls provide ways to exercise library APIs and renderers.
+Test-bench checks do not replace application integration or native acceptance.
+See the library's [ownership and internal test-bench guidance](https://github.com/IOFabrik/ladder-visualizer#ownership-and-internal-test-bench).
+
+### Planned common shell
+
+The common PLC shell and expanded ACD entity browsing are planned work, not
+capabilities introduced by this documentation. The app will retain its themed
+shell, navigation and tab behavior, host integration, and project lifecycle.
+L5X and captured ACD preview adapters will supply one Rockwell navigation and
+detail model. The library will own selected-entity readers and the shared pure
+Rockwell topology model, extracted from the current application hierarchy.
+Project-session orchestration will reuse existing app providers rather than add
+another React Context.
+
+Future vendors can supply their own entity kinds, relationships, and renderers.
+They do not need artificial Rockwell tasks, programs, or AOIs to use the shell.
+This boundary does not require new packages or a universal PLC model. The test
+bench remains a library test tool throughout the migration.
+
+### Export-based validation
+
+Use compatible real projects from [AB-samples](https://github.com/IOFabrik/AB-samples)
+and [proj_1-studio5000](https://github.com/nikteworks/proj_1-studio5000) for spot
+checks. Select files by their actual contents and Logix software/export versions,
+not by their names alone. Exercise FBD behavior only with files containing FBD
+routines. Use the appropriate installed Logix and SDK versions for native checks.
+
+Record the source revision, project or export version, application and library
+commits, and behavior actually checked. Verify the original project, its export,
+and any generated preview refer to the intended revision before comparing them.
+Preserve original files and keep generated outputs separate. Do not commit
+customer projects, credentials, or proprietary data.
+
+Reduced export-derived fixtures and synthetic cases support repeatable tests.
+Fixtures or test-bench results alone do not establish supported export behavior,
+application integration, Studio importability, or native GUI/SDK acceptance.
+Application validation uses the installed immutable library package. Native
+checks remain separate evidence; an unrun check is not a pass.
+
 ## ViewerConfig interface
 
 ```tsx
@@ -219,8 +285,11 @@ preview offline without installing or licensing the Logix Designer SDK.
 
 The backend captures at most 2,048 files and 10 MiB from the sibling
 `.preview` folder. It checks the publisher signature, file inventory, and ACD
-digest. The viewer passes verified files to Ladder Visualizer and uses the
-existing L5X organizer. Usable partial previews show a coverage notice.
+digest. The viewer adapts the verified immutable snapshot to Ladder Visualizer's
+metadata index. It reuses L5X navigation components but currently builds a reduced
+organizer containing tasks, programs, AOIs, and their selectable routines.
+Indexed declarations do not yet provide Pretty tag, datatype, or module views.
+Usable partial previews retain their notices and original-source access.
 
 Choose **View original** in a routine to open its source file in **Raw**.
 Raw also lists safely captured files when the structured preview is unavailable.
