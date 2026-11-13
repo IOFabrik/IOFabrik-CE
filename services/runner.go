@@ -55,6 +55,11 @@ func (r *CommandRunner) prepare(ctx context.Context, workDir, name string, args 
 	if r.credentials != nil && (name == GitPath() || name == "git") {
 		args = r.credentials.gitArgs(args)
 	}
+	if r.offlineGit && (name == GitPath() || name == "git") {
+		// Unsupported Git versions fail before reading objects, rather than
+		// silently ignoring an environment-only guard and starting a fetch.
+		args = append([]string{"--no-lazy-fetch"}, args...)
+	}
 	cmd := exec.CommandContext(ctx, name, args...)
 	// Hooks and transports can inherit output pipes. A cancelled command must
 	// not keep the caller waiting indefinitely for a descendant to close them.
@@ -70,6 +75,7 @@ func (r *CommandRunner) prepare(ctx context.Context, workDir, name string, args 
 	cmd.Env = buildCommandEnv(name)
 	if r.offlineGit && (name == GitPath() || name == "git") {
 		cmd.Env = setEnvCaseInsensitive(cmd.Env, "GIT_NO_LAZY_FETCH", "1")
+		cmd.Env = setEnvCaseInsensitive(cmd.Env, "GIT_ALLOW_PROTOCOL", "")
 	}
 	if r.indexFile != "" && (name == GitPath() || name == "git") {
 		cmd.Env = setEnvCaseInsensitive(cmd.Env, "GIT_INDEX_FILE", r.indexFile)
