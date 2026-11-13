@@ -10,6 +10,66 @@ function currentView(container: HTMLElement): EditorView {
 afterEach(() => vi.restoreAllMocks());
 
 describe('CodeMirror text surface', () => {
+  it.each([
+    { ending: 'LF', content: '\n\tfirst\n\n\n  second\n\n' },
+    { ending: 'CRLF', content: '\r\n\tfirst\r\n\r\n\r\n  second\r\n\r\n' },
+    { ending: 'mixed', content: '\r\n\tfirst\n\r\n\n  second\r\n\n' },
+  ])('renders $ending blank lines without changing full or partial copy', ({ content }) => {
+    const { container } = render(<CodeMirrorTextViewer content={content} />);
+    const view = currentView(container);
+    expect(view.state.sliceDoc()).toBe(content);
+    expect(view.state.doc.lines).toBe(content.split('\n').length);
+    // Guard the raw-CR DOM regression; actual row geometry requires a browser.
+    expect(view.contentDOM.textContent).not.toContain('\r');
+    const setData = vi.fn();
+    for (const [anchor, head] of [[0, content.length], [content.indexOf('first'), content.indexOf('second')]]) {
+      act(() => {
+        view.focus();
+        view.dispatch({ selection: { anchor, head } });
+      });
+      fireEvent.copy(view.contentDOM, { clipboardData: { clearData: vi.fn(), setData } });
+      expect(setData).toHaveBeenLastCalledWith('text/plain', content.slice(anchor, head));
+    }
+    expect(view.state.sliceDoc()).toBe(content);
+    expect(view.state.readOnly).toBe(true);
+  });
+
+  it('refreshes blank-line endings without recreating the editor or moving the selection', () => {
+    const { container, rerender } = render(<CodeMirrorTextViewer content="first\n\nsecond" />);
+    const view = currentView(container);
+    act(() => view.dispatch({ selection: { anchor: 1, head: 4 } }));
+    for (const content of ['first\r\n\r\n\r\nsecond\r\n', 'first\nsecond', 'first\r\n\nsecond\r\n\n']) {
+      rerender(<CodeMirrorTextViewer content={content} />);
+      expect(currentView(container)).toBe(view);
+      expect(view.state.sliceDoc()).toBe(content);
+      expect(view.contentDOM.textContent).not.toContain('\r');
+      expect(view.state.selection.main.anchor).toBe(1);
+      expect(view.state.selection.main.head).toBe(4);
+      expect(view.state.readOnly).toBe(true);
+      expect(view.contentDOM).toHaveAttribute('contenteditable', 'false');
+    }
+  });
+
+  it('refreshes carriage-return rendering when neighboring text is removed or added', () => {
+    const { container, rerender } = render(<CodeMirrorTextViewer content={'\rX\nnext'} />);
+    const view = currentView(container);
+    const setData = vi.fn();
+    for (const content of ['\r\nnext', '\rX\nnext', '\r\nnext']) {
+      rerender(<CodeMirrorTextViewer content={content} />);
+      expect(currentView(container)).toBe(view);
+      expect(view.state.sliceDoc()).toBe(content);
+      expect(view.contentDOM.textContent).not.toContain('\r');
+      for (const head of [content.length, 1]) {
+        act(() => {
+          view.focus();
+          view.dispatch({ selection: { anchor: 0, head } });
+        });
+        fireEvent.copy(view.contentDOM, { clipboardData: { clearData: vi.fn(), setData } });
+        expect(setData).toHaveBeenLastCalledWith('text/plain', content.slice(0, head));
+      }
+    }
+  });
+
   it('blocks edits, paste, cut and drop while copying the complete offscreen selection verbatim', () => {
     const content = 'first\r\n' + 'middle\n'.repeat(10000) + 'last\r\n';
     const { container } = render(<CodeMirrorTextViewer content={content} />);
