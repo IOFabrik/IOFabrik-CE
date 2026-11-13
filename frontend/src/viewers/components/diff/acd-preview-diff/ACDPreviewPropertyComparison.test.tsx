@@ -12,7 +12,7 @@ vi.mock('../../../../../bindings/iofabrik/services/filesystemservice', () => ({
   ReadWorkingCopyACDPreviewXMLHeader: (...args: unknown[]) => cancellable(mocks.header(...args)),
   ReadWorkingCopyACDPreviewXMLProperties: (...args: unknown[]) => cancellable(mocks.projection(...args)),
   ReadWorkingCopyACDPreviewXMLMetadata: vi.fn(), ReadWorkingCopyACDPreviewXMLSchema: vi.fn(), ReadWorkingCopyACDPreviewXMLDeclarationSchema: vi.fn(), ReadWorkingCopyACDPreviewXMLDeclaration: vi.fn(),
-  GetGitACDPreviewRevision: () => cancellable(Promise.resolve('git-revision')), GetWorkingCopyACDPreviewRevision: () => cancellable(Promise.resolve('working-revision')),
+  GetGitACDPreviewRevision: () => cancellable(Promise.resolve('previous-revision')), GetWorkingCopyACDPreviewRevision: () => cancellable(Promise.resolve('current-revision')),
   ReleaseWorkingCopyACDPreview: (...args: unknown[]) => mocks.release(...args), OpenFile: vi.fn(),
 }));
 vi.mock('../../../../context', () => ({ useRepo: () => ({ repoPath: 'C:/Project', ldsdkEnabled: false, operationInProgress: false, previewNotification: null }) }));
@@ -66,8 +66,15 @@ function fixture(id: string, status = ACDPreviewStatus.ACDPreviewVerified, sourc
 const request = (mode: 'working' | 'history' = 'working') => mode === 'working'
   ? buildWorkingTreeDiffRequest({ repoPath: 'C:/Project', filePath: 'Plant.ACD', absoluteFilePath: 'C:/Project/Plant.ACD', fileStatus: 'modified' })
   : buildCommitDiffRequest({ repoPath: 'C:/Project', filePath: 'Plant.ACD', commitHash: 'selected-oid', parentHash: 'parent-oid' });
+const nodeLabel = (kind: typeof kinds[number]) => labels[kinds.indexOf(kind)];
+const openProperties = async (kind: typeof kinds[number]) => {
+  const button = await screen.findByRole('button', { name: nodeLabel(kind) });
+  await act(async () => { fireEvent.click(button); });
+};
+const completed = () => screen.findByText(/6 of 6 property items inspected.*Scan complete/);
+const propertyCall = (kind: typeof kinds[number]) => mocks.compare.mock.calls.find(([, current]) => current.kind === 'loaded' && current.result.model?.kind === kind);
 
-describe('selected ACD properties', () => {
+describe('automatic ACD properties', () => {
   beforeEach(async () => {
     vi.resetAllMocks(); bodies.clear(); projections.clear(); indexes.clear(); captures.clear();
     vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
@@ -83,34 +90,50 @@ describe('selected ACD properties', () => {
   });
   afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
-  it.each(labels)('compares selected %s with property-only projections through the public API', async label => {
+  it.each(['working', 'history'] as const)('automatically compares every property item before any selection in %s', async mode => {
+    render(<ACDPreviewDiffViewer {...request(mode)} />);
+    await completed();
+    expect(mocks.load).toHaveBeenCalledTimes(12);
+    expect(mocks.compare).toHaveBeenCalledTimes(6);
+    expect(mocks.projection).toHaveBeenCalledTimes(12);
+    expect(new Set(mocks.projection.mock.calls.map(call => call[4]))).toEqual(new Set(kinds));
+    expect(mocks.projection.mock.calls.every(call => call[5] === 8 * 1024 * 1024)).toBe(true);
+    expect(mocks.projection.mock.calls.filter(call => call[3] === `${root}/Programs/Q/Q.xml`)).toHaveLength(2);
+    expect(mocks.file).not.toHaveBeenCalled();
+    expect(screen.getByText('Select a project entry. Supported items are compared automatically.')).toBeVisible();
+    expect(screen.queryByRole('region', { name: 'Selected property changes' })).not.toBeInTheDocument();
+    if (mode === 'history') expect(mocks.working).not.toHaveBeenCalled();
+  });
+
+  it.each(labels)('opens %s from the L5X hierarchy using cached property-only projections', async label => {
     render(<ACDPreviewDiffViewer {...request()} />);
-    const button = await screen.findByRole('button', { name: label });
-    expect(mocks.load).not.toHaveBeenCalled(); expect(mocks.file).not.toHaveBeenCalled();
-    fireEvent.click(button);
+    await completed();
+    const kind = kinds[labels.indexOf(label)];
+    await openProperties(kind);
     const changes = await screen.findByRole('region', { name: 'Selected property changes' });
     expect(within(changes).getAllByText('Previous description').length).toBeGreaterThan(0);
     expect(within(changes).getAllByText('Current description').length).toBeGreaterThan(0);
-    const kind = kinds[labels.indexOf(label)];
-    expect(mocks.projection).toHaveBeenCalledTimes(2);
-    expect(mocks.projection.mock.calls.every(call => call[3] === paths[kind] && call[4] === kind && call[5] === 8 * 1024 * 1024)).toBe(true);
+    expect(mocks.projection).toHaveBeenCalledTimes(12);
+    expect(mocks.projection.mock.calls.filter(call => call[3] === paths[kind] && call[4] === kind)).toHaveLength(2);
     expect(mocks.file).not.toHaveBeenCalled();
-    expect(screen.getByText(/1 of 6 property items inspected/)).toBeVisible();
-    expect(screen.getByText(/1 of 6 indexed items inspected/)).toBeVisible();
+    expect(screen.getByText(/6 of 6 property items inspected/)).toBeVisible();
+    expect(screen.getByText(/6 of 6 indexed items inspected/)).toBeVisible();
   });
 
   it('compares the controller logical name within its single controller property item', async () => {
     render(<ACDPreviewDiffViewer {...request('history')} />);
-    fireEvent.click(await screen.findByRole('button', { name: labels[0] }));
+    await openProperties('controller');
     const changes = await screen.findByRole('region', { name: 'Selected property changes' });
     expect(within(changes).getAllByText('OriginalController').length).toBeGreaterThan(0);
     expect(within(changes).getAllByText('RenamedController').length).toBeGreaterThan(0);
-    expect(mocks.compare.mock.results[0].value.propertyDiffs).toHaveLength(1);
+    const call = propertyCall('controller')!;
+    expect(call[0].kind).toBe('loaded');
+    expect(mocks.compare.mock.results[mocks.compare.mock.calls.indexOf(call)].value.propertyDiffs).toHaveLength(1);
   });
 
   it('shows exported schedule order with explicit assignment coverage', async () => {
     render(<ACDPreviewDiffViewer {...request()} />);
-    fireEvent.click(await screen.findByRole('button', { name: labels[3] }));
+    await openProperties('task');
     const order = await screen.findByRole('table', { name: 'Scheduled program order' });
     const versions = within(order).getAllByRole('list');
     expect(within(versions[0]).getAllByRole('listitem').map(item => item.textContent)).toEqual(['P', 'Q']);
@@ -129,7 +152,7 @@ describe('selected ACD properties', () => {
     const projectionKey = JSON.stringify(['current', paths.program, 'program']);
     projections.set(projectionKey, projections.get(projectionKey)!.replace('ExecutingTaskName="T"', 'ExecutingTaskName="OtherTask"'));
     render(<ACDPreviewDiffViewer {...request()} />);
-    fireEvent.click(await screen.findByRole('button', { name: labels[3] }));
+    await openProperties('task');
     expect(await screen.findByRole('region', { name: 'Selected property changes' })).toBeVisible();
     expect(screen.getByText(/Task assignment coverage: previous available; current partial/)).toBeVisible();
     expect(screen.getByText(/does not uniquely agree/)).toBeVisible();
@@ -140,7 +163,7 @@ describe('selected ACD properties', () => {
     const current = indexes.get('current')!;
     indexes.set('current', { ...current, propertyEntries: current.propertyEntries!.filter(entry => entry.kind !== 'program' || entry.name !== 'Q') });
     render(<ACDPreviewDiffViewer {...request()} />);
-    fireEvent.click(await screen.findByRole('button', { name: labels[3] }));
+    await openProperties('task');
     expect(await screen.findByRole('region', { name: 'Selected property changes' })).toBeVisible();
     expect(screen.getByText(/Task assignment coverage: previous available; current unavailable/)).toBeVisible();
     expect(screen.getByText(/assignments could not be checked/)).toBeVisible();
@@ -151,7 +174,7 @@ describe('selected ACD properties', () => {
     const invalid = fixture('previous', ACDPreviewStatus.ACDPreviewInvalid);
     mocks.git.mockImplementation(async (_project: string, _acd: string, revision: string) => revision === 'selected-oid' ? captures.get('current') : invalid);
     render(<ACDPreviewDiffViewer {...request(mode)} />);
-    fireEvent.click(await screen.findByRole('button', { name: labels[1] }));
+    await openProperties('program');
     expect(await screen.findByRole('region', { name: 'Current verified properties' })).toBeVisible();
     expect(screen.getByText('Cannot show diff as code integrity cannot be verified.')).toBeVisible();
     expect(mocks.compare).not.toHaveBeenCalled(); expect(mocks.file).not.toHaveBeenCalled();
@@ -160,8 +183,12 @@ describe('selected ACD properties', () => {
   it('selects changed owning originals for unsupported source-only changes and waits for explicit opening', async () => {
     mocks.working.mockResolvedValue(fixture('current', ACDPreviewStatus.ACDPreviewVerified, true));
     render(<ACDPreviewDiffViewer {...request()} />);
-    fireEvent.click(await screen.findByRole('button', { name: labels[2] }));
-    expect(await screen.findByText(/0 supported changes in these properties/)).toBeVisible();
+    await completed();
+    expect(screen.getByRole('button', { name: nodeLabel('aoi') })).toHaveAttribute('title', 'A: Source changed');
+    expect(within(screen.getByRole('navigation', { name: 'ACD comparison entries' })).queryByText('Modified')).not.toBeInTheDocument();
+    expect(screen.getByText('Select a project entry. Supported items are compared automatically.')).toBeVisible();
+    await openProperties('aoi');
+    expect(await screen.findByText(/0 supported changes\. Source changed/)).toBeVisible();
     expect(mocks.file).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Open owning originals' }));
     const originals = await screen.findAllByTestId('property-original');
@@ -175,33 +202,58 @@ describe('selected ACD properties', () => {
     indexes.set('previous', { ...previous, propertyEntries: previous.propertyEntries!.filter(entry => entry.kind !== 'module'),
       diagnostics: [{ code: 'UNREADABLE_PREVIEW_HEADER', path: paths.module, message: 'Module identity is unavailable.' }] });
     render(<ACDPreviewDiffViewer {...request()} />);
-    fireEvent.click(await screen.findByRole('button', { name: labels[4] }));
+    await openProperties('module');
     expect(await screen.findByRole('region', { name: 'Current verified properties' })).toBeVisible();
     await waitFor(() => expect(mocks.compare).toHaveBeenCalled());
-    expect(mocks.compare.mock.calls[0][0]).toEqual({ kind: 'unavailable' });
+    expect(propertyCall('module')?.[0]).toEqual({ kind: 'unavailable' });
     expect(screen.queryByRole('region', { name: 'Selected property changes' })).not.toBeInTheDocument();
   });
 
-  it('discards property loads arriving after selection changes', async () => {
+  it('finishes independent properties after one parse fails and keeps the failed item visible', async () => {
+    const load = mocks.load.getMockImplementation()!;
+    mocks.load.mockImplementation(async (...args: unknown[]) => {
+      const [, index, entry] = args as [VerifiedExplodedPreviewSource, ExplodedPreviewIndex, ExplodedPreviewPropertyEntry];
+      if (index === indexes.get('current') && entry.kind === 'program' && entry.name === 'P') throw new Error('Unreadable selected program');
+      return load(...args);
+    });
+    render(<ACDPreviewDiffViewer {...request()} />);
+    await completed();
+    expect(screen.getByText(/Scan complete with partial coverage\. 1 unavailable/)).toBeVisible();
+    expect(mocks.load).toHaveBeenCalledTimes(12);
+    expect(mocks.compare).toHaveBeenCalledTimes(6);
+    expect(screen.getByRole('button', { name: nodeLabel('program') })).toHaveAttribute('title', 'P: Comparison unavailable');
+    await openProperties('program');
+    expect(screen.getByRole('region', { name: 'Previous verified properties' })).toBeVisible();
+    expect(within(screen.getByRole('region', { name: 'Current verified properties' })).getByText('Supported properties unavailable. Inspect its original source.')).toBeVisible();
+    expect(screen.queryByRole('region', { name: 'Selected property changes' })).not.toBeInTheDocument();
+    await openProperties('module');
+    expect(screen.getByRole('region', { name: 'Selected property changes' })).toBeVisible();
+    expect(mocks.file).not.toHaveBeenCalled();
+  });
+
+  it('retains automatic results without allowing a late result to replace the selected property', async () => {
     const load = mocks.load.getMockImplementation()!;
     let finish!: () => void;
     mocks.load.mockImplementationOnce(async (...args: unknown[]) => { const result = await load(...args); await new Promise<void>(resolve => { finish = resolve; }); return result; });
     render(<ACDPreviewDiffViewer {...request()} />);
-    fireEvent.click(await screen.findByRole('button', { name: labels[0] }));
+    await openProperties('controller');
     await waitFor(() => expect(finish).toBeDefined());
-    fireEvent.click(screen.getByRole('button', { name: labels[1] }));
-    await screen.findByRole('region', { name: 'Selected property changes' });
+    await openProperties('program');
     await act(async () => finish());
-    expect(screen.getByText(/1 of 6 property items inspected/)).toBeVisible();
-    expect(screen.getByRole('button', { name: labels[0] })).toHaveTextContent('Not compared');
+    await screen.findByRole('region', { name: 'Selected property changes' });
+    await completed();
+    expect(screen.getByRole('heading', { name: 'Program P properties' })).toBeVisible();
+    expect(screen.getByRole('button', { name: nodeLabel('program') })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: nodeLabel('controller') })).toHaveAttribute('aria-pressed', 'false');
+    expect(mocks.load).toHaveBeenCalledTimes(12);
   });
 
   it('keeps an older index without property metadata unavailable instead of inferring additions', async () => {
     indexes.set('previous', { ...indexes.get('previous')!, propertyEntries: undefined });
     render(<ACDPreviewDiffViewer {...request()} />);
-    fireEvent.click(await screen.findByRole('button', { name: labels[1] }));
+    await openProperties('program');
     expect(await screen.findByRole('region', { name: 'Current verified properties' })).toBeVisible();
-    expect(mocks.compare.mock.calls[0][0]).toEqual({ kind: 'unavailable' });
+    expect(propertyCall('program')?.[0]).toEqual({ kind: 'unavailable' });
     expect(screen.queryByRole('region', { name: 'Selected property changes' })).not.toBeInTheDocument();
   });
 
@@ -209,11 +261,33 @@ describe('selected ACD properties', () => {
     const previous = indexes.get('previous')!;
     indexes.set('previous', { ...previous, propertyEntries: previous.propertyEntries!.map(entry => entry.kind === 'controller' ? { ...entry, attributes: {} } : entry) });
     render(<ACDPreviewDiffViewer {...request('history')} />);
-    fireEvent.click(await screen.findByRole('button', { name: labels[0] }));
+    await openProperties('controller');
     expect(await screen.findByRole('region', { name: 'Current verified properties' })).toBeVisible();
-    expect(mocks.projection).toHaveBeenCalledTimes(1);
-    expect(mocks.projection.mock.calls[0][2]).toBe('current');
+    expect(mocks.projection.mock.calls.filter(call => call[4] === 'controller')).toHaveLength(1);
+    expect(mocks.projection.mock.calls.find(call => call[4] === 'controller')?.[2]).toBe('current');
     expect(screen.queryByRole('region', { name: 'Selected property changes' })).not.toBeInTheDocument();
+  });
+
+  it('keeps every duplicate property definition available for original-source recovery', async () => {
+    const extraPath = `${root}/Modules/Other/Other.xml`;
+    const original = '<Module Name="M"><Description>Second duplicate original</Description></Module>';
+    for (const id of ['previous', 'current']) {
+      const index = indexes.get(id)!;
+      indexes.set(id, { ...index, propertyEntries: [...index.propertyEntries!,
+        { kind: 'module', name: 'M', sourcePath: extraPath, attributes: { Name: 'M' } }] });
+      bodies.get(id)!.set(extraPath, original);
+      captures.get(id)!.files.push({ path: extraPath, size: Buffer.byteLength(original), sha256: `duplicate:${id}` });
+    }
+    render(<ACDPreviewDiffViewer {...request()} />);
+    await openProperties('module');
+    const definitions = await screen.findByRole('group', { name: 'Property definitions in this entry' });
+    fireEvent.click(within(definitions).getByRole('button', { name: `Previous version: ${extraPath}` }));
+    fireEvent.click(await screen.findByRole('button', { name: 'View original' }));
+    const originals = await screen.findAllByTestId('property-original');
+    expect(originals).toHaveLength(2);
+    expect(originals[0]).toHaveTextContent('Second duplicate original');
+    expect(originals[1]).toHaveTextContent('Second duplicate original');
+    expect(mocks.file.mock.calls.filter(call => call[3] === extraPath)).toHaveLength(2);
   });
 
   it('identifies a verified selected module addition and shows its real properties', async () => {
@@ -222,12 +296,12 @@ describe('selected ACD properties', () => {
     captures.get('previous')!.files = captures.get('previous')!.files.filter(file => file.path !== paths.module);
     bodies.get('previous')!.delete(paths.module);
     render(<ACDPreviewDiffViewer {...request('history')} />);
-    fireEvent.click(await screen.findByRole('button', { name: labels[4] }));
+    await openProperties('module');
     const changes = await screen.findByRole('region', { name: 'Selected property changes' });
     expect(within(changes).getByText('Added')).toBeVisible();
     expect(within(changes).getByText('This definition is absent from this verified preview.')).toBeVisible();
     expect(within(changes).getByText('1756-OB16E')).toBeVisible();
-    expect(mocks.compare.mock.calls[0][0]).toEqual({ kind: 'absent' });
+    expect(propertyCall('module')?.[0]).toEqual({ kind: 'absent' });
     expect(mocks.file).not.toHaveBeenCalled();
   });
 });

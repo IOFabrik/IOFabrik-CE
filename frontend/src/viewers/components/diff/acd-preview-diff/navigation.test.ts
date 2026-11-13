@@ -9,7 +9,7 @@ import type { CapturedComparison } from './useACDComparison';
 import { buildRoutinePairs } from './model';
 import { buildDeclarationPairs } from './declaration-model';
 import { buildPropertyPairs } from './property-model';
-import { buildACDNavigation, type ACDNavigationSummary } from './navigation';
+import { applyACDNavigationSummaries, buildACDNavigation, type ACDNavigationSummary } from './navigation';
 
 const owner = (name: string): ExplodedPreviewOwner => ({ kind: 'program', name, sourcePath: `${name}.xml`, routines: [
   { id: `${name}/Logic.xml`, sourcePath: `${name}/Logic.xml`, name: 'Logic', type: 'RLL' },
@@ -140,6 +140,50 @@ describe('ACD metadata organizer', () => {
     expect(entries.some(node => node.label === 'Main' && node.selectionId)).toBe(true);
     expect(entries.some(node => node.label === 'Valve' && node.selectionId)).toBe(true);
     expect(buildPropertyPairs(partial, partial).every(property => ids.has(property.id))).toBe(true);
+  });
+
+  it('reuses captured navigation without rereading metadata and clears old annotations', () => {
+    const comparison = pair();
+    const base = buildACDNavigation(comparison, {}, { complete: false });
+    const summaries = settled(comparison);
+    const routineId = buildRoutinePairs(comparison.previous.index, comparison.current.index)[0].id;
+    for (const side of [comparison.previous, comparison.current]) Object.defineProperty(side, 'index', {
+      get: () => { throw new Error('Progress must not rebuild captured metadata'); },
+    });
+    const changed = applyACDNavigationSummaries(base, { [routineId]: { available: true, changed: 3, sourceChanged: false } }, { complete: false });
+    expect(changed.destinations).toBe(base.destinations);
+    expect(flatten(changed.tree).find(node => node.selectionId === routineId)?.change?.count).toBe(1);
+    const unchanged = applyACDNavigationSummaries(changed, summaries, { complete: false });
+    const node = flatten(unchanged.tree).find(entry => entry.selectionId === routineId)!;
+    expect(node.change).toBeUndefined();
+    expect(node.statusLabel).toBeUndefined();
+    expect(node.notice).toBeUndefined();
+    expect(flatten(base.tree).find(entry => entry.selectionId === routineId)?.statusLabel).toBe('Pending');
+  });
+
+  it('applies changed-only filtering to cached metadata while retaining unavailable and source-only destinations', () => {
+    const comparison = pair(), summaries = settled(comparison);
+    const base = buildACDNavigation(comparison, {}, { complete: true, showUnchanged: true });
+    const routines = buildRoutinePairs(comparison.previous.index, comparison.current.index);
+    summaries[routines[0].id] = { available: true, changed: 0, sourceChanged: true };
+    summaries[routines[1].id] = { available: false, changed: 0, sourceChanged: false };
+    const result = applyACDNavigationSummaries(base, summaries, { complete: true });
+    expect(flatten(result.tree).some(node => node.label === 'Controller Tags')).toBe(false);
+    expect(flatten(result.tree).some(node => node.statusLabel === 'Source changed')).toBe(true);
+    expect(flatten(result.tree).some(node => node.statusLabel === 'Unavailable')).toBe(true);
+    const context = applyACDNavigationSummaries(result, summaries, { complete: true, showUnchanged: true });
+    expect(flatten(context.tree).some(node => node.label === 'Controller Tags')).toBe(true);
+  });
+
+  it('preserves relationship notices through repeated summary updates', () => {
+    const original = index();
+    const properties = original.propertyEntries!.map(entry => entry.kind === 'program' && entry.name === 'Spare'
+      ? { ...entry, attributes: { ...entry.attributes, ParentUId: 'unknown' } } : entry);
+    const comparison = pair({ ...original, propertyEntries: properties }, { ...original, propertyEntries: properties });
+    const base = buildACDNavigation(comparison, {}, { complete: true, showUnchanged: true });
+    const updated = applyACDNavigationSummaries(base, settled(comparison), { complete: true, showUnchanged: true });
+    const unresolved = flatten(updated.tree).find(node => node.label === 'Unresolved relationships')!;
+    expect(unresolved.children?.find(node => node.label === 'Spare')?.notice).toMatch(/parent could not be resolved/);
   });
 
   it('keeps ambiguous declarations reachable without assigning them to an unrelated owner', () => {

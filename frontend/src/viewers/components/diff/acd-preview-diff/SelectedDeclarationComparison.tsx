@@ -1,7 +1,8 @@
-import { memo, useEffect, useMemo, useState } from 'react';
+import type { DeclarationLoaded } from './comparison-loaders';
+import { memo, useMemo } from 'react';
 import {
-  compareExplodedPreviewDeclarations, loadExplodedPreviewDeclaration, ComparisonPropertyGrid, SourceAttributeInspector, TagTable,
-  type ExplodedPreviewDeclarationComparison, type ExplodedPreviewDeclarationComparisonSide, type ExplodedPreviewDeclarationModel,
+  ComparisonPropertyGrid, SourceAttributeInspector, TagTable,
+  type ExplodedPreviewDeclarationComparisonSide, type ExplodedPreviewDeclarationModel,
 } from 'ladder-visualizer';
 import { Button } from '../../../../shared/ui/button';
 import LoadingState from '../../../../shared/ui/LoadingState';
@@ -10,51 +11,18 @@ import { tagChanges } from '../l5x-layout-diff/tag-diff-rows';
 import { DataTypeTable } from '../../file/l5x/DataTypeTable';
 import { DeclarationDetails } from '../../file/l5x/DeclarationView';
 import OrderedItems from '../../file/l5x/OrderedItems';
-import { declarationLabel, declarationSourcesDiffer, type DeclarationPair } from './declaration-model';
-import type { CapturedComparison, CapturedSide } from './useACDComparison';
+import { declarationLabel, type DeclarationPair } from './declaration-model';
+import type { CapturedComparison } from './useACDComparison';
 
-interface Loaded { previous: ExplodedPreviewDeclarationComparisonSide; current: ExplodedPreviewDeclarationComparisonSide; comparison?: ExplodedPreviewDeclarationComparison }
 function SelectedModel({ model }: { model: ExplodedPreviewDeclarationModel }) {
   return model.kind === 'dataType' ? <><div className="h-80"><SourceAttributeInspector tableOnly value={model.value} /></div><DataTypeTable dataType={model.value} /></> : model.kind === 'tag'
     ? <><div className="h-80"><SourceAttributeInspector tableOnly value={model.value} /></div><TagTable tags={[model.value]} /></>
     : <DeclarationDetails declaration={model.value} catalog={[]} />;
 }
-function SelectedDeclarationComparison({ comparison, pair, showOriginal, showChangedOriginal, onInspected }: {
-  comparison: CapturedComparison; pair: DeclarationPair; showOriginal: () => void; showChangedOriginal: () => void;
-  onInspected: (key: string, id: string, outcome: { available: boolean; changed: number }) => void;
+function SelectedDeclarationComparison({ comparison, pair, showOriginal, loaded }: {
+  comparison: CapturedComparison; pair: DeclarationPair; showOriginal: () => void; loaded?: DeclarationLoaded;
 }) {
-  const [loaded, setLoaded] = useState<Loaded>();
-  useEffect(() => {
-    const controller = new AbortController(), { signal } = controller;
-    const load = async (side: CapturedSide, entry: DeclarationPair['previous']): Promise<ExplodedPreviewDeclarationComparisonSide> => {
-      if (pair.ambiguous || side.snapshot.status !== 'verified' || !side.index?.available || !side.source) return { kind: 'unavailable' };
-      if (!entry) {
-        const other = pair.previous ?? pair.current;
-        if (side.index.diagnostics.length || !other) return { kind: 'unavailable' };
-        const owners = [...side.index.programs, ...side.index.aois].filter(owner => owner.kind === pair.scope && owner.name === pair.ownerName);
-        if (pair.scope !== 'controller' && owners.length !== 1) return { kind: 'unavailable' };
-        const hasOriginal = side.snapshot.files.some(file => file.path === other.sourcePath);
-        // A known shared owner can remain after one declaration was removed.
-        // An otherwise unindexed original cannot establish logical absence.
-        const describedOriginal = other.inline || side.index.declarations.some(candidate => candidate.sourcePath === other.sourcePath);
-        return { kind: hasOriginal && !describedOriginal ? 'unavailable' : 'absent' };
-      }
-      try { return { kind: 'loaded', result: await loadExplodedPreviewDeclaration(side.source, side.index, entry, { signal }) }; }
-      catch { return { kind: 'unavailable' }; }
-    };
-    void Promise.all([load(comparison.previous, pair.previous), load(comparison.current, pair.current)]).then(([previous, current]) => {
-      if (signal.aborted) return;
-      const permitted = comparison.previous.snapshot.status === 'verified' && comparison.current.snapshot.status === 'verified'
-        && comparison.previous.index?.available && comparison.current.index?.available && !pair.ambiguous;
-      let result: ExplodedPreviewDeclarationComparison | undefined;
-      try { if (permitted) result = compareExplodedPreviewDeclarations(previous, current); }
-      catch { /* Keep independently loaded values and exact originals available. */ }
-      setLoaded({ previous, current, comparison: result });
-      onInspected(comparison.key, pair.id, { available: result?.available ?? false, changed: result?.declarationDiffs.length ?? 0 });
-      if (result?.available && !result.declarationDiffs.length && declarationSourcesDiffer(pair, comparison.previous.snapshot, comparison.current.snapshot)) showChangedOriginal();
-    });
-    return () => controller.abort();
-  }, [comparison, pair, onInspected, showChangedOriginal]);
+
   const before = loaded?.previous.kind === 'loaded' ? loaded.previous.result : undefined;
   const after = loaded?.current.kind === 'loaded' ? loaded.current.result : undefined;
   const valuePair = useMemo(() => ({
@@ -71,7 +39,7 @@ function SelectedDeclarationComparison({ comparison, pair, showOriginal, showCha
       <Button size="sm" variant="secondary" onClick={showOriginal}>View original</Button>
     </div>
     {!loaded ? <LoadingState message="Comparing selected declaration…" /> : <>
-      <p className="shrink-0 border-b border-theme-default px-3 py-1 text-xs text-theme-secondary">Selected declaration coverage: previous {coverage(loaded.previous)}; current {coverage(loaded.current)}. Only supported fields are compared. Uninspected items are Not compared.</p>
+      <p className="shrink-0 border-b border-theme-default px-3 py-1 text-xs text-theme-secondary">Selected declaration coverage: previous {coverage(loaded.previous)}; current {coverage(loaded.current)}. Only supported fields are compared.</p>
       {!!notices.length && <div role="status" className="max-h-28 shrink-0 overflow-auto border-b border-theme-default p-3 text-xs text-theme-secondary">
         <ul className="list-disc pl-4">{notices.map(message => <li key={message}>{message}</li>)}</ul>
       </div>}

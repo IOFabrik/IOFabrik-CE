@@ -1,20 +1,20 @@
-import { memo, useEffect, useState } from 'react';
+import type { PropertyLoaded } from './comparison-loaders';
+import { memo } from 'react';
 import {
-  compareExplodedPreviewProperties, loadExplodedPreviewProperties, ComparisonPropertyGrid, ComparisonSequence, SourceAttributeInspector,
-  type ExplodedPreviewPropertyComparison, type ExplodedPreviewPropertyComparisonSide, type ExplodedPreviewPropertyResult,
+  ComparisonPropertyGrid, ComparisonSequence, SourceAttributeInspector,
+  type ExplodedPreviewPropertyComparisonSide, type ExplodedPreviewPropertyResult,
 } from 'ladder-visualizer';
 import { Button } from '../../../../shared/ui/button';
 import LoadingState from '../../../../shared/ui/LoadingState';
-import { propertyLabel, propertySourcesDiffer, type PropertyPair } from './property-model';
-import type { CapturedComparison, CapturedSide } from './useACDComparison';
+import { propertyLabel, type PropertyPair } from './property-model';
+import type { CapturedComparison } from './useACDComparison';
 
-interface Loaded { previous: ExplodedPreviewPropertyComparisonSide; current: ExplodedPreviewPropertyComparisonSide; comparison?: ExplodedPreviewPropertyComparison }
 const partialAssignmentCodes = new Set(['INCONSISTENT_TASK_ASSIGNMENT', 'MISSING_TASK_PROGRAM', 'DUPLICATE_TASK_PROGRAM_REFERENCE']);
 function assignmentCoverage(result?: ExplodedPreviewPropertyResult): string {
   if (!result?.assignmentContext?.available) return 'unavailable';
   return result.diagnostics.some(issue => partialAssignmentCodes.has(issue.code)) ? 'partial' : 'available';
 }
-function PropertySides({ loaded, comparison }: { loaded: Loaded; comparison: CapturedComparison }) {
+function PropertySides({ loaded, comparison }: { loaded: PropertyLoaded; comparison: CapturedComparison }) {
   return <div className="grid min-h-0 grid-cols-1 gap-4 xl:grid-cols-2">{[loaded.previous, loaded.current].map((side, index) => {
     const result = side.kind === 'loaded' ? side.result : undefined;
     return <section key={index} aria-label={`${index === 0 ? 'Previous' : 'Current'} ${(index === 0 ? comparison.previous : comparison.current).snapshot.status === 'verified' ? 'verified ' : ''}properties`}
@@ -25,40 +25,10 @@ function PropertySides({ loaded, comparison }: { loaded: Loaded; comparison: Cap
     </section>;
   })}</div>;
 }
-function SelectedPropertyComparison({ comparison, pair, showOriginal, showChangedOriginal, onInspected }: {
-  comparison: CapturedComparison; pair: PropertyPair; showOriginal: () => void; showChangedOriginal: () => void;
-  onInspected: (key: string, id: string, outcome: { available: boolean; changed: number }) => void;
+function SelectedPropertyComparison({ comparison, pair, showOriginal, loaded }: {
+  comparison: CapturedComparison; pair: PropertyPair; showOriginal: () => void; loaded?: PropertyLoaded;
 }) {
-  const [loaded, setLoaded] = useState<Loaded>();
-  useEffect(() => {
-    const controller = new AbortController(), { signal } = controller;
-    const load = async (side: CapturedSide, entry: PropertyPair['previous'], unavailable?: boolean): Promise<ExplodedPreviewPropertyComparisonSide> => {
-      if (unavailable || side.snapshot.status !== 'verified' || !side.index?.available || !side.source) return { kind: 'unavailable' };
-      if (!entry) {
-        const other = pair.previous ?? pair.current, entries = side.index.propertyEntries;
-        if (pair.kind === 'controller' || !entries || !other || side.index.diagnostics.length
-          || entries.some(candidate => candidate.kind === pair.kind && candidate.name === pair.name)) return { kind: 'unavailable' };
-        const hasOriginal = side.snapshot.files.some(file => file.path === other.sourcePath);
-        const describedOriginal = entries.some(candidate => candidate.kind === pair.kind && candidate.sourcePath === other.sourcePath
-          && candidate.attributes.Name === candidate.name && !!candidate.attributes.Name?.trim());
-        return { kind: hasOriginal && !describedOriginal ? 'unavailable' : 'absent' };
-      }
-      try { return { kind: 'loaded', result: await loadExplodedPreviewProperties(side.source, side.index, entry, { signal }) }; }
-      catch { return { kind: 'unavailable' }; }
-    };
-    void Promise.all([load(comparison.previous, pair.previous, pair.unavailablePrevious), load(comparison.current, pair.current, pair.unavailableCurrent)]).then(([previous, current]) => {
-      if (signal.aborted) return;
-      const permitted = comparison.previous.snapshot.status === 'verified' && comparison.current.snapshot.status === 'verified'
-        && comparison.previous.index?.available && comparison.current.index?.available;
-      let result: ExplodedPreviewPropertyComparison | undefined;
-      try { if (permitted) result = compareExplodedPreviewProperties(previous, current); }
-      catch { /* Keep independent properties and exact captured originals available. */ }
-      setLoaded({ previous, current, comparison: result });
-      onInspected(comparison.key, pair.id, { available: result?.available ?? false, changed: result?.propertyDiffs.length ?? 0 });
-      if (result?.available && !result.propertyDiffs.length && propertySourcesDiffer(pair, comparison.previous.snapshot, comparison.current.snapshot)) showChangedOriginal();
-    });
-    return () => controller.abort();
-  }, [comparison, pair, onInspected, showChangedOriginal]);
+
   const before = loaded?.previous.kind === 'loaded' ? loaded.previous.result : undefined;
   const after = loaded?.current.kind === 'loaded' ? loaded.current.result : undefined;
   const notices = [...new Set([...(before?.diagnostics ?? []), ...(after?.diagnostics ?? []), ...(loaded?.comparison?.diagnostics ?? [])].map(issue => issue.message))];
@@ -69,7 +39,7 @@ function SelectedPropertyComparison({ comparison, pair, showOriginal, showChange
       <Button size="sm" variant="secondary" onClick={showOriginal}>View original</Button>
     </div>
     {!loaded ? <LoadingState message="Comparing selected properties…" /> : <>
-      <p className="shrink-0 border-b border-theme-default px-3 py-1 text-xs text-theme-secondary">Selected property coverage: previous {coverage(loaded.previous)}; current {coverage(loaded.current)}. Uninspected items are Not compared.</p>
+      <p className="shrink-0 border-b border-theme-default px-3 py-1 text-xs text-theme-secondary">Selected property coverage: previous {coverage(loaded.previous)}; current {coverage(loaded.current)}.</p>
       {(pair.kind === 'task' || pair.kind === 'program') && <p className="shrink-0 border-b border-theme-default px-3 py-1 text-xs text-theme-secondary">
         Task assignment coverage: previous {assignmentCoverage(before)}; current {assignmentCoverage(after)}.
       </p>}

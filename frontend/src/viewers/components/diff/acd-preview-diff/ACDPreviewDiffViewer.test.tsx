@@ -100,11 +100,16 @@ function defer<T>() {
   return { promise, resolve };
 }
 
+async function expandProgram() {
+  if (!screen.queryByRole('button', { name: 'Program P / Logic' })) fireEvent.click(await screen.findByRole('button', { name: 'Expand P' }));
+}
+
 async function selectRoutine() {
+  await expandProgram();
   fireEvent.click(await screen.findByRole('button', { name: 'Program P / Logic' }));
 }
 
-describe('selected ACD preview comparison', () => {
+describe('automatic ACD preview comparison', () => {
   beforeEach(() => {
     vi.resetAllMocks(); bodies.clear(); indexes.clear(); results.clear(); mocks.events.clear();
     mocks.sdk = false; mocks.busy = false; mocks.zeroChanges = false;
@@ -153,26 +158,27 @@ describe('selected ACD preview comparison', () => {
     },
   );
 
-  it('loads only the selected routine, preserves side contexts and opens exact captured originals', async () => {
+  it('automatically compares every routine, preserves side contexts and opens exact captured originals', async () => {
     render(<ACDPreviewDiffViewer {...request} />);
+    await expandProgram();
     await screen.findByRole('button', { name: 'Program P / Logic' });
-    expect(mocks.load).not.toHaveBeenCalled();
-    expect(mocks.compare).not.toHaveBeenCalled();
-    expect(screen.getByText(/0 of 2 routines inspected/)).toBeVisible();
+    await waitFor(() => expect(mocks.load).toHaveBeenCalledTimes(4));
+    expect(mocks.compare).toHaveBeenCalledTimes(2);
+    expect(screen.getByText(/2 of 2 routines inspected/)).toBeVisible();
     expect(screen.getByRole('button', { name: 'Open in Default App' })).toBeVisible();
     await selectRoutine();
     expect(await screen.findByRole('region', { name: 'Supported routine changes' })).toHaveTextContent('1 modified rung');
     const entity = mocks.inspector.mock.calls[mocks.inspector.mock.calls.length - 1][0] as L5XDiffRoutineEntity;
     expect(entity.oldInstructionContext).toBe(results.get('git-1')!.instructionContext);
     expect(entity.newInstructionContext).toBe(results.get('working-1')!.instructionContext);
-    expect(mocks.file.mock.calls.every(call => call[3] === logic)).toBe(true);
+    expect(mocks.file.mock.calls.every(call => call[3] === logic || call[3] === other)).toBe(true);
     fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
     expect(await within(screen.getByRole('region', { name: 'Previous version original' })).findByTestId('captured-original'))
       .toHaveTextContent('git-1');
     expect(await within(screen.getByRole('region', { name: 'Current version original' })).findByTestId('captured-original'))
       .toHaveTextContent('working-1');
     expect(screen.getByRole('button', { name: 'Original text' })).toHaveAttribute('aria-pressed', 'true');
-    expect(mocks.file.mock.calls.some(call => call[3] === tag || call[3] === other)).toBe(false);
+    expect(mocks.file.mock.calls.some(call => call[3] === tag)).toBe(false);
   });
 
   it.each([ACDPreviewStatus.ACDPreviewInvalid, ACDPreviewStatus.ACDPreviewStale, ACDPreviewStatus.ACDPreviewUnsafe, ACDPreviewStatus.ACDPreviewUntrusted])(
@@ -228,7 +234,7 @@ describe('selected ACD preview comparison', () => {
     await waitFor(() => expect(mocks.compare).toHaveBeenCalled());
     expect(mocks.compare.mock.calls[0][0]).toEqual({ kind: 'loaded', result: results.get('git-1') });
     expect(mocks.compare.mock.calls[0][1]).toEqual({ kind: 'absent' });
-    expect(mocks.load).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(mocks.load).toHaveBeenCalledTimes(3));
   });
 
   it('does not substitute the other revision context when a present routine has no context', async () => {
@@ -274,7 +280,7 @@ describe('selected ACD preview comparison', () => {
     expect(entity.oldRoutine?.stContent?.[0].text).toBe('Output := Input;');
     expect(entity.newRoutine?.stContent?.[0].text).toBe('Output := OtherInput;');
     expect(mocks.compare.mock.calls[0][0].result.instructionContext).toBeUndefined();
-    expect(mocks.file.mock.calls.every(call => call[3] === logic || call[3] === st)).toBe(true);
+    expect(mocks.file.mock.calls.every(call => call[3] === logic || call[3] === st || call[3] === other)).toBe(true);
   });
 
   it('wires one contact change through the installed public RLL loader and comparator', async () => {
@@ -291,7 +297,7 @@ describe('selected ACD preview comparison', () => {
     const entity = mocks.inspector.mock.calls[mocks.inspector.mock.calls.length - 1][0] as L5XDiffRoutineEntity;
     expect(entity.oldInstructionContext).toBe(mocks.compare.mock.calls[0][0].result.instructionContext);
     expect(entity.newInstructionContext).toBe(mocks.compare.mock.calls[0][1].result.instructionContext);
-    expect(mocks.file.mock.calls.every(call => call[3] === logic)).toBe(true);
+    expect(mocks.file.mock.calls.every(call => call[3] === logic || call[3] === other)).toBe(true);
   });
 
   it('keeps a routine unavailable when its owner name comes only from a physical filename', async () => {
@@ -316,9 +322,10 @@ describe('selected ACD preview comparison', () => {
     mocks.zeroChanges = true;
     render(<ACDPreviewDiffViewer {...request} />);
     await selectRoutine();
-    expect(await screen.findByText(/0 supported changes in this routine/)).toBeVisible();
+    expect(await screen.findByText(/0 supported changes\. Source changed/)).toBeVisible();
     expect(await screen.findAllByTestId('captured-original')).toHaveLength(2);
-    expect(screen.getByText(/Uninspected items are Not compared/)).toBeVisible();
+    expect(screen.getByText(/Current ACD coverage only/)).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Program P / Logic' })).toHaveTextContent('Source changed');
     expect(screen.queryByText(/project is unchanged/i)).not.toBeInTheDocument();
   });
 
@@ -338,7 +345,7 @@ describe('selected ACD preview comparison', () => {
     expect(screen.getByText(/Line endings or the final newline differ/)).toBeVisible();
   });
 
-  it('opens the selected ST sidecar without loading unrelated routines or declarations', async () => {
+  it('opens the selected ST sidecar while automatically comparing other routines', async () => {
     const previous = fixture('git-1', { type: 'ST' }), current = fixture('working-1', { type: 'ST' });
     const st = logic.replace(/\.xml$/, '.st');
     for (const snapshot of [previous, current]) {
@@ -356,7 +363,7 @@ describe('selected ACD preview comparison', () => {
     const originals = await screen.findAllByTestId('captured-original');
     expect(originals[0].textContent).toBe('// git-1\r\nOutput := Input;\r\n');
     expect(originals[1].textContent).toBe('// working-1\r\nOutput := Input;\r\n');
-    expect(mocks.file.mock.calls.some(call => call[3] === tag || call[3] === other)).toBe(false);
+    expect(mocks.file.mock.calls.some(call => call[3] === tag)).toBe(false);
   });
 
   it('opens the changed sidecar for source-only ST changes when the routine XML is identical', async () => {
@@ -372,40 +379,46 @@ describe('selected ACD preview comparison', () => {
     mocks.git.mockResolvedValue(previous); mocks.working.mockResolvedValue(current);
     render(<ACDPreviewDiffViewer {...request} />);
     await selectRoutine();
-    expect(await screen.findByText(/0 supported changes in this routine/)).toBeVisible();
+    expect(await screen.findByText(/0 supported changes\. Source changed/)).toBeVisible();
     expect(screen.getByRole('combobox', { name: 'Original source' })).toHaveValue(st);
     const originals = await screen.findAllByTestId('captured-original');
     expect(originals[0].textContent).toBe('Output := Input;\r\n');
     expect(originals[1].textContent).toBe('Output := Input;\n');
   });
 
-  it('retries explicit transient statuses within the bound and releases the discarded captures', async () => {
+  it('stops a changed capture and retries transient failures only after explicit Refresh', async () => {
     mocks.working.mockResolvedValueOnce(fixture('working-race', { status: ACDPreviewStatus.ACDPreviewChanged }))
       .mockResolvedValueOnce(fixture('working-busy', { status: ACDPreviewStatus.ACDPreviewBusy }))
       .mockResolvedValue(fixture('working-1'));
     render(<ACDPreviewDiffViewer {...request} />);
+    expect((await screen.findAllByText(/changed while being read/)).length).toBeGreaterThan(0);
+    expect(mocks.working).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+    await expandProgram();
     await screen.findByRole('button', { name: 'Program P / Logic' });
     expect(mocks.working).toHaveBeenCalledTimes(3);
     expect(mocks.release).toHaveBeenCalledWith('C:\\Project', 'Controls/Fixture.ACD', 'working-race');
     expect(mocks.release).toHaveBeenCalledWith('C:\\Project', 'Controls/Fixture.ACD', 'working-busy');
   });
 
-  it('refreshes for HEAD changes, hides old paired output, preserves selection and binds all reads to replacement handles', async () => {
-    vi.useFakeTimers();
+  it('stops for saved-version changes, hides paired output and waits for explicit Refresh', async () => {
     const view = render(<ACDPreviewDiffViewer {...request} />);
-    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
-    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Program P / Logic' })));
-    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
-    expect(screen.getByRole('region', { name: 'Supported routine changes' })).toBeVisible();
-    const replacement = defer<ACDPreviewSnapshot>();
-    mocks.git.mockReturnValueOnce(replacement.promise);
+    await selectRoutine();
+    expect(await screen.findByRole('region', { name: 'Supported routine changes' })).toBeVisible();
     mocks.gitRevision.mockResolvedValue('tree-git-2');
-    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Supported routine changes' })).not.toBeInTheDocument(), { timeout: 3000 });
     expect(screen.queryByRole('region', { name: 'Supported routine changes' })).not.toBeInTheDocument();
-    expect(screen.getByText('Checking ACD previews…')).toBeVisible();
-    await act(async () => replacement.resolve(fixture('git-2')));
-    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
-    expect(screen.getByRole('region', { name: 'Supported routine changes' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Program P / Logic' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Program P / Logic' })).not.toHaveTextContent('Modified');
+    expect(mocks.git).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
+    expect(screen.queryByRole('button', { name: 'Text diff' })).not.toBeInTheDocument();
+    expect(screen.getAllByText(/saved version changed/).length).toBeGreaterThan(0);
+    mocks.git.mockResolvedValue(fixture('git-2'));
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Pretty' }));
+    await selectRoutine();
+    expect(await screen.findByRole('region', { name: 'Supported routine changes' })).toBeVisible();
     expect(mocks.file.mock.calls.some(call => call[2] === 'git-2' && call[3] === logic)).toBe(true);
     view.unmount();
     expect(mocks.release).toHaveBeenCalledWith('C:\\Project', 'Controls/Fixture.ACD', 'git-1');
@@ -419,16 +432,20 @@ describe('selected ACD preview comparison', () => {
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
     await act(async () => { await vi.advanceTimersByTimeAsync(10000); });
     expect(mocks.git).toHaveBeenCalledTimes(1);
-    expect(screen.getByRole('button', { name: 'Retry' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Refresh' })).toBeEnabled();
   });
 
-  it('refreshes an initial unavailable HEAD when it resolves before the first metadata poll', async () => {
+  it('requires Refresh when an initially unavailable saved version becomes available', async () => {
     vi.useFakeTimers();
     mocks.git.mockResolvedValueOnce(new ACDPreviewSnapshot({ status: ACDPreviewStatus.ACDPreviewUnavailable }));
     render(<ACDPreviewDiffViewer {...request} />);
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
     expect(mocks.git).toHaveBeenCalledTimes(1);
     await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    expect(mocks.git).toHaveBeenCalledTimes(1);
+    expect(screen.getAllByText(/saved version changed/).length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(50); });
     expect(mocks.git).toHaveBeenCalledTimes(2);
     expect(screen.queryByText(/saved ACD or preview files are unavailable offline/i)).not.toBeInTheDocument();
   });
@@ -454,14 +471,16 @@ describe('selected ACD preview comparison', () => {
     expect(mocks.release).toHaveBeenCalledWith('C:\\Project', 'Controls/Fixture.ACD', 'working-1');
   });
 
-  it('refreshes immediately when a captured preview path changes', async () => {
+  it('stops immediately when a captured preview path changes without recapturing', async () => {
     render(<ACDPreviewDiffViewer {...request} />);
     await selectRoutine();
     await screen.findByRole('region', { name: 'Supported routine changes' });
     const late = defer<ACDPreviewSnapshot>(); mocks.working.mockReturnValueOnce(late.promise);
     act(() => mocks.events.forEach(callback => callback({ data: { path: 'C:\\Project\\Controls\\Fixture.preview\\RSLogix5000Content\\Routine.xml' } })));
     expect(screen.queryByRole('region', { name: 'Supported routine changes' })).not.toBeInTheDocument();
-    expect(screen.getByText('Checking ACD previews…')).toBeVisible();
+    expect(screen.getAllByText(/ACD preview changed/).length).toBeGreaterThan(0);
+    expect(mocks.working).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
     await act(async () => late.resolve(fixture('working-2')));
     expect(await screen.findByRole('region', { name: 'Supported routine changes' })).toBeVisible();
   });

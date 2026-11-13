@@ -21,6 +21,8 @@ export interface ACDNavigationDestination {
 export interface ACDNavigation {
   tree: OrganizerNode[];
   destinations: Map<string, ACDNavigationDestination>;
+  /** Pristine hierarchy retained for repeated progress updates and filter changes. */
+  metadataTree?: OrganizerNode[];
 }
 const folder = (key: string, label: string, children: OrganizerNode[], defaultExpanded = true): OrganizerNode =>
   ({ key, label, icon: 'folder', children, defaultExpanded });
@@ -34,24 +36,9 @@ export function buildACDNavigation(comparison: CapturedComparison, summaries: Re
   const after = comparison.current.index?.available ? comparison.current.index : undefined;
   const routines = buildRoutinePairs(before, after), declarations = buildDeclarationPairs(before, after), properties = buildPropertyPairs(before, after);
   const destinations = new Map<string, ACDNavigationDestination>();
-  const retain = new Set<string>();
   const destination = (id: string, label: string, icon: OrganizerNode['icon'], kind: ACDNavigationDestination['kind'], pairIds: string[], children?: OrganizerNode[], accessibleLabel = label): OrganizerNode => {
     destinations.set(id, { id, label, kind, pairIds });
-    const entries = pairIds.map(pairId => summaries[pairId]);
-    const pending = entries.some(entry => !entry);
-    const unavailable = entries.some(entry => entry && !entry.available);
-    const sourceChanged = entries.some(entry => entry?.available && entry.changed === 0 && entry.sourceChanged);
-    const changes = entries.filter((entry): entry is ACDNavigationSummary => !!entry?.available && entry.changed > 0);
-    // A routine and a property owner each count as one destination. A declarations collection counts changed declarations.
-    const count = kind === 'declarations' ? changes.length : changes.length ? 1 : 0;
-    const kinds = new Set(changes.map(entry => entry.kind ?? 'modified'));
-    const changeKind = kinds.size > 1 ? 'mixed' : changes[0]?.kind ?? 'modified';
-    const notice = unavailable ? 'Comparison unavailable' : pending ? 'Not compared' : sourceChanged ? 'Source changed' : undefined;
-    if (pending || unavailable || sourceChanged || count) retain.add(id);
-    return { key: id, selectionId: id, label, icon, children, notice,
-      statusLabel: unavailable ? 'Unavailable' : pending ? 'Pending' : sourceChanged ? 'Source changed' : undefined,
-      accessibleLabel,
-      change: count ? { kind: changeKind, count } : undefined };
+    return { key: id, selectionId: id, label, icon, children, accessibleLabel };
   };
   const collection = (id: string, label: string, pairs: DeclarationPair[], accessibleLabel = label): OrganizerNode => pairs.length
     ? destination(id, label, 'tags', 'declarations', pairs.map(pair => pair.id), undefined, accessibleLabel)
@@ -126,11 +113,35 @@ export function buildACDNavigation(comparison: CapturedComparison, summaries: Re
     ...(unresolved.length ? [folder('unresolved-declarations', 'Unresolved declarations', unresolved.map(pair =>
       destination(pair.id, pair.name, 'tags', 'declarations', [pair.id], undefined, declarationLabel(pair))))] : []),
   ];
-  const filter = (nodes: OrganizerNode[]): OrganizerNode[] => nodes.flatMap(node => {
-    const children = filter(node.children ?? []);
-    return retain.has(node.selectionId ?? '') || children.length ? [{ ...node, children: node.children ? children : undefined }] : [];
+  return applyACDNavigationSummaries({ tree, destinations }, summaries, { complete, showUnchanged });
+}
+
+/** Update progress without pairing metadata or rebuilding the captured destination hierarchy. */
+export function applyACDNavigationSummaries(base: ACDNavigation, summaries: Readonly<Record<string, ACDNavigationSummary>>,
+  { complete, showUnchanged = false }: { complete: boolean; showUnchanged?: boolean }): ACDNavigation {
+  const metadataTree = base.metadataTree ?? base.tree;
+  const changedOnly = complete && !showUnchanged;
+  const annotate = (nodes: OrganizerNode[]): OrganizerNode[] => nodes.flatMap(node => {
+    const children = node.children ? annotate(node.children) : undefined;
+    const destination = node.selectionId ? base.destinations.get(node.selectionId) : undefined;
+    if (!destination) return changedOnly && !children?.length ? [] : [{ ...node, children }];
+    const entries = destination.pairIds.map(pairId => summaries[pairId]);
+    const pending = entries.some(entry => !entry);
+    const unavailable = entries.some(entry => entry && !entry.available);
+    const sourceChanged = entries.some(entry => entry?.available && entry.changed === 0 && entry.sourceChanged);
+    const changes = entries.filter((entry): entry is ACDNavigationSummary => !!entry?.available && entry.changed > 0);
+    // A routine and a property owner each count as one destination. A declarations collection counts changed declarations.
+    const count = destination.kind === 'declarations' ? changes.length : changes.length ? 1 : 0;
+    const kinds = new Set(changes.map(entry => entry.kind ?? 'modified'));
+    const changeKind = kinds.size > 1 ? 'mixed' : changes[0]?.kind ?? 'modified';
+    if (changedOnly && !pending && !unavailable && !sourceChanged && !count && !children?.length) return [];
+    const statusNotice = unavailable ? 'Comparison unavailable' : pending ? 'Not compared' : sourceChanged ? 'Source changed' : undefined;
+    const notice = statusNotice && node.notice ? `${statusNotice}. ${node.notice}` : statusNotice ?? node.notice;
+    return [{ ...node, children, notice,
+      statusLabel: unavailable ? 'Unavailable' : pending ? 'Pending' : sourceChanged ? 'Source changed' : undefined,
+      change: count ? { kind: changeKind, count } : undefined }];
   });
-  return { tree: complete && !showUnchanged ? filter(tree) : tree, destinations };
+  return { tree: annotate(metadataTree), metadataTree, destinations: base.destinations };
 }
 
 /** Logical Model can reuse exported root attributes without loading declaration values or comparison details. */
