@@ -188,6 +188,9 @@ describe('automatic ACD preview comparison', () => {
       expect(await screen.findByText('Cannot show diff as code integrity cannot be verified.')).toBeVisible();
       await selectRoutine();
       expect(await screen.findByText('Captured routine Logic')).toBeVisible();
+      expect(screen.getByRole('region', { name: 'Previous routine' })).toBeVisible();
+      expect(screen.getByRole('region', { name: 'Current verified routine' })).toBeVisible();
+      expect(screen.queryByRole('region', { name: 'Previous verified routine' })).not.toBeInTheDocument();
       expect(mocks.compare).not.toHaveBeenCalled();
       expect(mocks.inspector).not.toHaveBeenCalled();
       fireEvent.click(screen.getByRole('button', { name: 'Raw' }));

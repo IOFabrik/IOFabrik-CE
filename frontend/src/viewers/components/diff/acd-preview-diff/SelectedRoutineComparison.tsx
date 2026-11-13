@@ -56,7 +56,7 @@ function SelectedRoutineComparison({ pair, showOriginal, loaded }: {
         : <><p className="shrink-0 p-3 text-sm text-theme-secondary">Selected routine comparison is unavailable. Each verified version can be inspected independently.</p>
           <div className="flex min-h-0 flex-1 divide-x divide-theme-default">{([loaded.previous, loaded.current] as const).map((side, index) => {
             const result: ExplodedPreviewRoutineResult | undefined = side.kind === 'loaded' ? side.result : undefined;
-            return <section key={index} aria-label={`${index === 0 ? 'Previous' : 'Current'} verified routine`} className="flex min-h-0 min-w-0 flex-1 flex-col">
+            return <section key={index} aria-label={`${index === 0 ? 'Previous' : 'Current'} ${side.kind === 'loaded' ? 'verified ' : ''}routine`} className="flex min-h-0 min-w-0 flex-1 flex-col">
               <p className="border-b border-theme-default p-2 text-xs text-theme-secondary">{index === 0 ? 'Previous version' : 'Current version'}</p>
               {result?.routine && (!needsInstructionContext(result) || result.instructionContext) ? <Suspense fallback={<LoadingState message="Opening routine…" />}><L5XRoutineViewer routine={result.routine} instructionContext={result.instructionContext} /></Suspense>
                 : result?.routine ? <p className="p-4 text-sm text-theme-secondary">This version's instruction context is unavailable. Use its original source.</p>
