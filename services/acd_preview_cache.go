@@ -179,6 +179,14 @@ func (f *FileSystemService) ReadWorkingCopyACDPreviewXMLMetadata(ctx context.Con
 			if rootClosed || len(stack) >= maxACDPreviewXMLDepth {
 				return "", errors.New("the preview metadata XML has an invalid root or depth")
 			}
+			if len(stack) > 0 && stack[0] == "Task" && wanted["ScheduledPrograms/ScheduledProgram"] {
+				parentPath := strings.Join(stack[1:], "/")
+				if len(stack) == 1 && (token.Name.Local == "ScheduledPrograms" && token.Name.Space != "" || opaqueACDPropertyElement(token.Name.Local)) ||
+					parentPath == "ScheduledPrograms" && (token.Name.Local != "ScheduledProgram" || token.Name.Space != "") ||
+					parentPath == "ScheduledPrograms/ScheduledProgram" {
+					return "", errors.New("the task schedule metadata contains unsupported content")
+				}
+			}
 			name := token.Name.Local
 			if token.Name.Space != "" {
 				name = "{" + token.Name.Space + "}" + name
@@ -210,6 +218,12 @@ func (f *FileSystemService) ReadWorkingCopyACDPreviewXMLMetadata(ctx context.Con
 		case xml.CharData:
 			if len(stack) == 0 && strings.Trim(string(token), " \t\r\n") != "" {
 				return "", errors.New("the preview metadata XML contains text outside its root")
+			}
+			if len(stack) > 0 && stack[0] == "Task" && wanted["ScheduledPrograms/ScheduledProgram"] && strings.Trim(string(token), " \t\r\n") != "" {
+				path := strings.Join(stack[1:], "/")
+				if path == "" || path == "ScheduledPrograms" || path == "ScheduledPrograms/ScheduledProgram" {
+					return "", errors.New("the task schedule metadata contains unavailable text")
+				}
 			}
 		case xml.ProcInst:
 			if (len(stack) != 0 || rootClosed) && strings.EqualFold(token.Target, "xml") {
