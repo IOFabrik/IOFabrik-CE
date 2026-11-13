@@ -117,3 +117,27 @@ func TestGitACDPreviewRejectsMalformedTreeComponents(t *testing.T) {
 		})
 	}
 }
+
+func TestGitACDPreviewRejectsMalformedAncestorComponents(t *testing.T) {
+	for _, ancestor := range []string{"ACD parent", "project root"} {
+		t.Run(ancestor, func(t *testing.T) {
+			project, _, _ := gitBrowseFixture(t)
+			blob := writeGitPreviewRawObject(t, project, "blob", []byte("extra unauthenticated ancestor alias bytes"))
+			revision, name := "HEAD:Projects", "Controller.preview/"+acdpair.ContentRoot+"/Routine.xml"
+			if ancestor == "project root" {
+				revision, name = "HEAD^{tree}", "Projects/"+name
+			}
+			data := []byte(runGitOutput(t, project, "cat-file", "tree", revision))
+			data = append(data, []byte("100644 "+name+"\x00")...)
+			data = append(data, blob...)
+			rootObject := writeGitPreviewRawObject(t, project, "tree", data)
+			if ancestor == "ACD parent" {
+				rootObject = replaceGitPreviewRawTreeEntry(t, project, "HEAD^{tree}", "Projects", rootObject)
+			}
+			capture := NewFileSystemService().ReadGitACDPreview(t.Context(), project, browseACD, hex.EncodeToString(rootObject))
+			if capture.Status != ACDPreviewUnsafe || capture.SnapshotID != "" || len(capture.Files) != 0 {
+				t.Fatalf("malformed %s name returned %+v, want unsafe before reading preview blobs", ancestor, capture)
+			}
+		})
+	}
+}

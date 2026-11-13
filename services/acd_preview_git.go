@@ -233,7 +233,14 @@ func (w *gitPreviewTreeWriter) Write(data []byte) (int, error) {
 
 func listGitPreviewTree(ctx context.Context, runner *CommandRunner, repo, tree string, wanted func(string) bool) ([]gitPreviewEntry, ACDPreviewStatus) {
 	var entries []gitPreviewEntry
+	status := ACDPreviewVerified
 	writer := &gitPreviewTreeWriter{visit: func(entry gitPreviewEntry) error {
+		// A raw Git tree name must be one component. Validating only the
+		// joined path would let a slash-named blob alias a nested original.
+		if !gitPreviewTreeComponent(entry.name) {
+			status = ACDPreviewUnsafe
+			return nil
+		}
 		if wanted(entry.name) {
 			if len(entries) >= maxWorkingPreviewFiles {
 				return previewScanFailure(ACDPreviewOversized)
@@ -249,7 +256,7 @@ func listGitPreviewTree(ctx context.Context, runner *CommandRunner, repo, tree s
 	if !ok || len(writer.pending) != 0 {
 		return entries, ACDPreviewUnavailable
 	}
-	return entries, ACDPreviewVerified
+	return entries, status
 }
 
 func selectGitPreviewEntry(entries []gitPreviewEntry, name string) (gitPreviewEntry, ACDPreviewStatus) {
@@ -282,22 +289,17 @@ func scanGitPreview(ctx context.Context, runner *CommandRunner, repo, root, tree
 	for visited := 0; visited < len(directories); visited++ {
 		directory := directories[visited]
 		entries, readStatus := listGitPreviewTree(ctx, runner, repo, directory.object, func(name string) bool {
-			return directory.name != root || !gitPreviewTreeComponent(name) || strings.EqualFold(name, acdpair.ManifestName) || strings.EqualFold(name, ".gitattributes") || strings.EqualFold(name, acdpair.ContentRoot)
+			return directory.name != root || strings.EqualFold(name, acdpair.ManifestName) || strings.EqualFold(name, ".gitattributes") || strings.EqualFold(name, acdpair.ContentRoot)
 		})
-		if readStatus != ACDPreviewVerified {
+		if readStatus != ACDPreviewVerified && readStatus != ACDPreviewUnsafe {
 			return files, mergeACDPreviewStatus(status, readStatus)
 		}
+		status = mergeACDPreviewStatus(status, readStatus)
 		counts := make(map[string]int, len(entries))
 		for _, entry := range entries {
 			counts[previewCaseKey(entry.name)]++
 		}
 		for _, entry := range entries {
-			// A raw Git tree name must be one component. Validating only the
-			// joined path would let a slash-named blob alias a nested original.
-			if !gitPreviewTreeComponent(entry.name) {
-				status = ACDPreviewUnsafe
-				continue
-			}
 			name := directory.name + "/" + entry.name
 			canonical := directory.name != root || entry.name == acdpair.ManifestName || entry.name == ".gitattributes" || entry.name == acdpair.ContentRoot
 			if counts[previewCaseKey(entry.name)] != 1 || !canonical || !acdpair.SafePath(name) || entry.kind != "tree" && entry.kind != "blob" || entry.kind == "blob" && entry.mode != "100644" && entry.mode != "100755" || entry.kind == "tree" && entry.mode != "040000" || directory.name == root && (entry.kind == "tree") != (entry.name == acdpair.ContentRoot) {
