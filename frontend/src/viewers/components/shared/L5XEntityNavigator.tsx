@@ -78,16 +78,17 @@ export const L5XNavigationTree = memo(function L5XNavigationTree({ tree, selecte
               aria-label={`${expanded ? 'Collapse' : 'Expand'} ${node.label}`} aria-expanded={expanded}
               onClick={() => toggle(row)}><Chevron size={ICON_SIZES.xs} /></Button> : <span className="w-6 shrink-0" />}
             <Button type="button" variant="ghost" size="sm" className="h-7 min-w-0 flex-1 justify-start gap-1.5 px-1 text-xs"
-              title={node.notice ? `${node.label}: ${node.notice}` : node.label} aria-label={node.accessibleLabel ?? node.label} aria-pressed={selectable ? selected : undefined}
+              title={node.notice ? `${node.label}: ${node.notice}` : node.label} aria-label={node.accessibleLabel ?? node.label} aria-description={node.statusLabel} aria-pressed={selectable ? selected : undefined}
               aria-expanded={!selectable && expandable ? expanded : undefined} disabled={!selectable && !expandable}
               onClick={() => selectable ? onSelect(node) : toggle(row)}>
               <Icon size={ICON_SIZES.sm} className="shrink-0 text-theme-secondary" />
               <span className="truncate">{node.label}</span>
+              {node.statusLabel && <span className="ml-auto shrink-0 text-theme-secondary">{node.statusLabel}</span>}
               {node.change && <span className={cn('ml-auto flex shrink-0 items-center gap-1', node.change.kind === 'added' ? 'text-theme-added' : node.change.kind === 'removed' ? 'text-theme-removed' : 'text-theme-modified')}>
                 <span>{node.change.kind === 'mixed' ? 'Mixed' : node.change.kind[0].toUpperCase() + node.change.kind.slice(1)}</span>
                 <ChangeCountBadge count={node.change.count} label={`changed entries in ${node.accessibleLabel ?? node.label}`} />
               </span>}
-              {node.notice && <span className="shrink-0 text-theme-muted" title={node.notice} aria-label={node.notice}><Info size={ICON_SIZES.xs} /></span>}
+              {node.notice && !node.statusLabel && <span className="shrink-0 text-theme-muted" title={node.notice} aria-label={node.notice}><Info size={ICON_SIZES.xs} /></span>}
             </Button>
           </div>;
         })}

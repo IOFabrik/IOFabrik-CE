@@ -13,6 +13,8 @@ export interface OrganizerNode {
   children?: OrganizerNode[];
   defaultExpanded?: boolean;
   notice?: string;
+  /** Optional visible state, independent of the PLC change badge. */
+  statusLabel?: string;
   selectionId?: string;
   change?: { kind: 'added' | 'removed' | 'modified' | 'mixed'; count: number };
 }
