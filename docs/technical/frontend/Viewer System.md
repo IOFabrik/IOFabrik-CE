@@ -246,7 +246,7 @@ from versions 17–38. Version metadata alone does not block parsing or add warn
 existing content diagnostics and XML/resource guards still apply. Tested export
 shapes are recorded separately in the library's compatibility matrix.
 
-`L5XBetaNotice` stays at the bottom of file, comparison, and conflict-review views,
+`PlcBetaNotice` stays at the bottom of file, comparison, and conflict-review views,
 outside their scrolling content. It identifies the viewer as beta and intended
 for reference only, and links to the IOFabrik GitHub Discussions through the
 shared external-browser helper. The notice remains visible in Pretty and Raw
@@ -261,7 +261,7 @@ footer slot without parsing again; reloads and unmounts clear that slot. Inspect
 a source record from Raw switches back to Pretty and opens the record.
 
 The L5X registry entries load `L5XFileViewer` and `L5XDiffViewer`. Both use
-`L5XModeViewer` for the shared header and Pretty and Raw selection. The mode is
+`PlcModeViewer` for the shared header and Pretty and Raw selection. The mode is
 local to the open tab and starts at Pretty on each mount. The structured viewer
 stays mounted while Raw is shown so its routine, navigator, and sheet selections
 survive switching modes. Raw content is loaded only when selected.
