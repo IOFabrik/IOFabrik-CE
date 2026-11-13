@@ -1,7 +1,6 @@
 /**
  * L5X Viewer internal components
  */
-export { TabBar } from './TabBar';
 export { DataTypeTable, type DataTypeTableProps } from './DataTypeTable';
 export { 
   useTabs, 

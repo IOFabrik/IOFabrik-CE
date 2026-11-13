@@ -5,9 +5,9 @@ import LoadingState from '../../../shared/ui/LoadingState';
 import { Button } from '../../../shared/ui/button';
 import { ViewerHeader } from './ViewerHeader';
 import ViewerErrorBoundary from './ViewerErrorBoundary';
-import L5XBetaNotice from './L5XBetaNotice';
+import PlcBetaNotice from './PlcBetaNotice';
 
-interface L5XModeViewerProps {
+interface PlcModeViewerProps {
   filePath: string;
   pretty: ReactNode | ((onShowRaw: () => void, onParserNoticesChange: (notices: ReactNode) => void, onShowPretty: () => void) => ReactNode);
   raw: ReactNode;
@@ -17,7 +17,7 @@ interface L5XModeViewerProps {
 }
 
 /** Owns presentation selection; the individual viewers only render their content. */
-function L5XModeViewer({ filePath, pretty, raw, actions, notice, footerContent }: L5XModeViewerProps): JSX.Element {
+function PlcModeViewer({ filePath, pretty, raw, actions, notice, footerContent }: PlcModeViewerProps): JSX.Element {
   const { developerModeEnabled } = useLayout();
   const [parserNotices, setParserNotices] = useState<ReactNode>(null);
   const [mode, setMode] = useState<'pretty' | 'raw'>('pretty');
@@ -47,12 +47,12 @@ function L5XModeViewer({ filePath, pretty, raw, actions, notice, footerContent }
           <ViewerErrorBoundary filePath={filePath}>{raw}</ViewerErrorBoundary>
         </div>
       )}
-      <L5XBetaNotice onShowRaw={mode === 'pretty' ? selectRaw : undefined}>
+      <PlcBetaNotice onShowRaw={mode === 'pretty' ? selectRaw : undefined}>
         {footerContent}
         {developerModeEnabled && parserNotices}
-      </L5XBetaNotice>
+      </PlcBetaNotice>
     </div>
   );
 }
 
-export default memo(L5XModeViewer);
+export default memo(PlcModeViewer);

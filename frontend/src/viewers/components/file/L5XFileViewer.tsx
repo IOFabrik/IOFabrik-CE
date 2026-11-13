@@ -1,13 +1,13 @@
 import { lazy, memo } from 'react';
 import type { ViewerProps } from '../../registry/viewer-registry';
-import L5XModeViewer from '../shared/L5XModeViewer';
+import PlcModeViewer from '../shared/PlcModeViewer';
 import TextViewer from './TextViewer';
 
 const L5XViewer = lazy(() => import('./L5XViewer'));
 
 function L5XFileViewer(props: ViewerProps): JSX.Element {
   return (
-    <L5XModeViewer
+    <PlcModeViewer
       key={props.filePath}
       filePath={props.filePath}
       pretty={(onShowRaw, onParserNoticesChange, onShowPretty) => <L5XViewer {...props} onShowRaw={onShowRaw} onParserNoticesChange={onParserNoticesChange} onShowPretty={onShowPretty} />}

@@ -16,7 +16,7 @@
  * Supports both light and dark themes via CSS custom properties.
  */
 import { memo, useState, useEffect, useCallback, useMemo, useRef, type ReactNode } from 'react';
-import { Cpu, AlertCircle, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Cpu, AlertCircle } from 'lucide-react';
 import { ReadTextFile } from '../../../../bindings/iofabrik/services/filesystemservice';
 import { ICON_SIZES } from '../../../shared/constants';
 import { onEvent } from '../../../shared/runtime/events';
@@ -24,6 +24,7 @@ import type { ViewerProps } from '../../registry/viewer-registry';
 import { invalidateCachedContent, useCachedContent } from '../../registry/viewer-cache';
 import { getPathFileName } from '../shared/path-utils';
 import L5XProjectOrganizer from '../shared/L5XProjectOrganizer';
+import PlcViewerShell from '../shared/PlcViewerShell';
 import { organizerSelectionId } from '../shared/l5x-organizer-model';
 import L5XDocumentStatus from '../shared/L5XDocumentStatus';
 import { parseL5XDocument, type L5XDocumentResult } from '../shared/l5x-document';
@@ -41,7 +42,7 @@ import {
 } from 'ladder-visualizer';
 
 // Import local tab components
-import { TabBar, useTabs, type TabData } from './l5x';
+import { useTabs, type TabData } from './l5x';
 import { normalizeTabData } from './l5x/useTabs';
 import DataTypeView from './l5x/DataTypeView';
 import { L5XRoutineViewer } from './l5x/L5XRoutineViewer';
@@ -65,10 +66,6 @@ function resolveProgram(controller: NormalizedController, data: { programIndex: 
 // ============================================================================
 // Types
 // ============================================================================
-
-interface L5XViewerUIState {
-  showNavigator: boolean;
-}
 
 // ============================================================================
 // L5XViewer Component
@@ -160,10 +157,9 @@ export const L5XDocumentViewer = memo(function L5XDocumentViewer({
   filePath, documentResult, isLoading, error, onShowRaw, onParserNoticesChange, onShowPretty,
 }: L5XDocumentViewerProps): JSX.Element {
   const { developerModeEnabled } = useLayout();
-  // UI state (not cached - should reset on new file)
-  const [uiState, setUIState] = useState<L5XViewerUIState>({
-    showNavigator: true,
-  });
+  // Keep visibility with the document owner through loading and error renders.
+  const [showNavigator, setShowNavigator] = useState(true);
+  const toggleNavigator = useCallback(() => setShowNavigator(current => !current), []);
   const [fbdSheetIndices, setFbdSheetIndices] = useState<Record<string, number>>({});
   const normalizedFilePath = filePath.replace(/\\/g, '/');
 
@@ -182,11 +178,6 @@ export const L5XDocumentViewer = memo(function L5XDocumentViewer({
       registerAOIsFromController(controller);
     }
   }, [controller]);
-
-  // Toggle navigator visibility
-  const toggleNavigator = useCallback(() => {
-    setUIState(prev => ({ ...prev, showNavigator: !prev.showNavigator }));
-  }, []);
 
   // ============================================================================
   // Navigator Event Handlers
@@ -504,58 +495,25 @@ export const L5XDocumentViewer = memo(function L5XDocumentViewer({
   // ============================================================================
 
   return (
-    <div className="h-full flex flex-col overflow-hidden bg-theme-surface">
-      {/* Main content area */}
-      <div className="min-h-0 min-w-0 flex-1 flex overflow-hidden">
-        {/* Navigator sidebar */}
-        {uiState.showNavigator && (
-          <div className="w-64 bg-theme-surface overflow-hidden flex flex-col">
-            {controller && <L5XProjectOrganizer
-              controller={controller}
-              document={document}
-              programs={controller.programs}
-              onOpen={handleOpen}
-              activeTabData={activeTabData}
-              ambiguousProgramUids={ambiguousProgramUids}
-              className="flex-1"
-            />}
-            {developerModeEnabled && <div className="mt-auto shrink-0 border-t border-shell-divider p-2" role="group" aria-label="Developer navigation">
-              <Button size="sm" variant="ghost" className="w-full justify-start"
-                onClick={() => openTab({ type: 'document', selection: { kind: 'source' } }, 'Document')}>Document</Button>
-            </div>}
-          </div>
-        )}
-
-        {/* Toggle button for navigator */}
-        <button
-          onClick={toggleNavigator}
-          className="flex items-center justify-center w-5 bg-theme-surface border-r border-shell-divider hover:bg-theme-muted transition-colors"
-          title={uiState.showNavigator ? 'Hide navigator' : 'Show navigator'}
-        >
-          {uiState.showNavigator ? (
-            <ChevronLeft size={ICON_SIZES.xs} className="text-theme-secondary" />
-          ) : (
-            <ChevronRight size={ICON_SIZES.xs} className="text-theme-secondary" />
-          )}
-        </button>
-
-        {/* Content area with tabs */}
-        <div className="min-h-0 min-w-0 flex-1 flex flex-col overflow-hidden">
-          {/* Tab bar */}
-          <TabBar
-            tabs={tabs}
-            activeTabId={activeTabId}
-            onTabSelect={selectTab}
-            onTabClose={closeTab}
-          />
-          
-          {/* Tab content */}
-          <div className="flex-1 overflow-hidden relative">
-            {renderMainContent()}
-          </div>
-        </div>
-      </div>
-    </div>
+    <PlcViewerShell tabs={tabs} activeTabId={activeTabId} onTabSelect={selectTab} onTabClose={closeTab}
+      showNavigator={showNavigator} onToggleNavigator={toggleNavigator}
+      tabsLabel="L5X views" navigator={<>
+        {controller && <L5XProjectOrganizer
+          controller={controller}
+          document={document}
+          programs={controller.programs}
+          onOpen={handleOpen}
+          activeTabData={activeTabData}
+          ambiguousProgramUids={ambiguousProgramUids}
+          className="flex-1"
+        />}
+        {developerModeEnabled && <div className="mt-auto shrink-0 border-t border-shell-divider p-2" role="group" aria-label="Developer navigation">
+          <Button size="sm" variant="ghost" className="w-full justify-start"
+            onClick={() => openTab({ type: 'document', selection: { kind: 'source' } }, 'Document')}>Document</Button>
+        </div>}
+      </>}>
+      {renderMainContent()}
+    </PlcViewerShell>
   );
 });
 

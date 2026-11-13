@@ -3,7 +3,7 @@ import { COMMUNITY_FORUM_URL } from '../../../shared/constants';
 import { openExternalUrl } from '../../../shared/runtime/browser';
 import { Button } from '../../../shared/ui/button';
 
-function L5XBetaNotice({ onShowRaw, children }: { onShowRaw?: () => void; children?: ReactNode }): JSX.Element {
+function PlcBetaNotice({ onShowRaw, children }: { onShowRaw?: () => void; children?: ReactNode }): JSX.Element {
   const reportBug = useCallback((event: MouseEvent<HTMLAnchorElement>) => {
     event.preventDefault();
     void openExternalUrl(COMMUNITY_FORUM_URL);
@@ -25,4 +25,4 @@ function L5XBetaNotice({ onShowRaw, children }: { onShowRaw?: () => void; childr
   );
 }
 
-export default memo(L5XBetaNotice);
+export default memo(PlcBetaNotice);

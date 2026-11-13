@@ -1,12 +1,12 @@
 /**
- * TabBar component for L5XViewer
+ * Shared PLC tab presentation
  * Displays a horizontal tab bar with closeable tabs
  */
 import { memo, useState, useCallback } from 'react';
 import { X } from 'lucide-react';
-import { ICON_SIZES } from '../../../../shared/constants';
+import { ICON_SIZES } from '../../../shared/constants';
 
-export interface TabBarTab {
+export interface PlcTab {
   id: string;
   title: string;
 }
@@ -16,7 +16,7 @@ export interface TabBarTab {
 // ============================================================================
 
 interface TabItemProps {
-  tab: TabBarTab;
+  tab: PlcTab;
   isActive: boolean;
   onSelect: () => void;
   onClose: () => void;
@@ -81,19 +81,21 @@ const TabItem = memo(function TabItem({
 // TAB BAR
 // ============================================================================
 
-interface TabBarProps {
-  tabs: TabBarTab[];
+interface PlcTabBarProps {
+  tabs: PlcTab[];
+  label?: string;
   activeTabId: string | null;
   onTabSelect: (tabId: string) => void;
   onTabClose: (tabId: string) => void;
 }
 
-export const TabBar = memo(function TabBar({ 
+export const PlcTabBar = memo(function PlcTabBar({
   tabs, 
   activeTabId, 
   onTabSelect, 
-  onTabClose 
-}: TabBarProps) {
+  onTabClose,
+  label = 'PLC views'
+}: PlcTabBarProps) {
   const handleMiddleClick = useCallback((e: React.MouseEvent, tabId: string) => {
     if (e.button === 1) {
       e.preventDefault();
@@ -106,7 +108,7 @@ export const TabBar = memo(function TabBar({
   }
 
   return (
-    <div role="tablist" aria-label="L5X views" className="flex items-end bg-theme-elevated border-b border-theme-default overflow-x-auto scrollbar-thin">
+    <div role="tablist" aria-label={label} className="flex items-end bg-theme-elevated border-b border-theme-default overflow-x-auto scrollbar-thin">
       {tabs.map((tab) => (
         <TabItem
           key={tab.id}

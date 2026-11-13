@@ -23,7 +23,7 @@ import { Button } from '../../../shared/ui/button';
 import LoadingState from '../../../shared/ui/LoadingState';
 import type { ViewerProps } from '../../registry/viewer-registry';
 import { L5XNavigationTree } from '../shared/L5XEntityNavigator';
-import L5XModeViewer from '../shared/L5XModeViewer';
+import PlcModeViewer from '../shared/PlcModeViewer';
 import L5XProjectOrganizer from '../shared/L5XProjectOrganizer';
 import type { OrganizerNode } from '../shared/l5x-organizer-model';
 import { getPathFileName } from '../shared/path-utils';
@@ -226,7 +226,7 @@ function PreviewPanel({ filePath, content, eligible, canRegenerate, regenerating
   );
 
   return (
-    <L5XModeViewer filePath={filePath}
+    <PlcModeViewer filePath={filePath}
       actions={canRegenerate && !reason && (
         <Button size="sm" variant="secondary" onClick={generate} disabled={regenerating}>
           Generate preview

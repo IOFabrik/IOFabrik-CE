@@ -7,7 +7,7 @@ import type { DiffSide } from '../../../registry/diff-registry';
 import { loadTextSide } from '../diff-side-loaders';
 import L5XLayoutDiffViewer, { clearL5XLayoutDiffCache } from './L5XLayoutDiffViewer';
 import { clearCachedL5XDiffTabState } from './useDiffTabs';
-import L5XModeViewer from '../../shared/L5XModeViewer';
+import PlcModeViewer from '../../shared/PlcModeViewer';
 import { DocumentComparisonStatus } from './DocumentComparisonStatus';
 
 const layout = vi.hoisted(() => ({ theme: 'light', developerModeEnabled: true }));
@@ -36,7 +36,7 @@ function DiffViewer(props: ComponentProps<typeof L5XLayoutDiffViewer>): JSX.Elem
   const [comparison, setComparison] = useState<DocumentDiff | null>(null);
   const [retry, setRetry] = useState(0);
   const onComparison = useCallback((next: DocumentDiff | null) => setComparison(next), []);
-  return <L5XModeViewer filePath={props.filePath} raw={<p>Raw comparison</p>}
+  return <PlcModeViewer filePath={props.filePath} raw={<p>Raw comparison</p>}
     footerContent={comparison && <DocumentComparisonStatus comparison={comparison} onRetry={() => setRetry(value => value + 1)} />}
     pretty={(_onShowRaw, onParserNoticesChange) => (
       <L5XLayoutDiffViewer {...props} reloadToken={(props.reloadToken ?? 0) + retry} onComparison={onComparison} onParserNoticesChange={onParserNoticesChange} />
