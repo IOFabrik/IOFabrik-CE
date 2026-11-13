@@ -6,7 +6,7 @@ import LoadingState from '../../../shared/ui/LoadingState';
 import { Button } from '../../../shared/ui/button';
 import { onEvent } from '../../../shared/runtime/events';
 import type { DiffRenderRequest } from '../../registry/diff-registry';
-import L5XModeViewer from '../shared/L5XModeViewer';
+import PlcModeViewer from '../shared/PlcModeViewer';
 import TextDiffViewer, { type TextDiffViewerProps } from './TextDiffViewer';
 import { loadTextSide, serializeDiffSide } from './diff-side-loaders';
 import { L5XOriginalSource } from './L5XOriginalSource';
@@ -70,7 +70,7 @@ function L5XDiffSession(request: DiffRenderRequest): JSX.Element {
     : `${repoPath?.replace(/[\\/]+$/, '') ?? ''}/${filePath}`;
 
   return (
-    <L5XModeViewer
+    <PlcModeViewer
       filePath={absolutePath}
       actions={<Button variant="ghost" size="sm" aria-label="Reload diff" onClick={reload}><RefreshCw size={ICON_SIZES.sm} /></Button>}
       footerContent={comparison && <DocumentComparisonStatus comparison={comparison} onRetry={reload} />}

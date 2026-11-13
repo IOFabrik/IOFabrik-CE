@@ -5,6 +5,8 @@ import { clearViewerCache } from '../../registry/viewer-cache';
 import { navigationSource } from '../shared/l5x-navigation.test-support';
 import { clearAllTabStates } from './l5x/useTabs';
 import L5XFileViewer from './L5XFileViewer';
+import { L5XDocumentViewer } from './L5XViewer';
+import { parseL5XDocument } from '../shared/l5x-document';
 
 vi.mock('../../../../bindings/iofabrik/services/filesystemservice', () => ({ ReadTextFile: vi.fn() }));
 vi.mock('../../../context/LayoutContext', () => ({ useLayout: () => ({ developerModeEnabled: false }) }));
@@ -13,7 +15,7 @@ vi.mock('../shared/ViewerHeader', () => ({ ViewerHeader: ({ extraContent }: { ex
 
 const navigation = () => within(screen.getByRole('navigation', { name: 'Project entries' }));
 const tabs = () => within(screen.getByRole('tablist', { name: 'L5X views' }));
-const click = (name: string) => fireEvent.click(navigation().getByRole('button', { name, exact: true }));
+const click = (name: string) => fireEvent.click(navigation().getByRole('button', { name }));
 
 describe('L5X shell acceptance', () => {
   afterEach(() => vi.unstubAllGlobals());
@@ -59,13 +61,13 @@ describe('L5X shell acceptance', () => {
   it('preserves search, selection and mounted declarations through Raw and navigator collapse', async () => {
     await open();
     fireEvent.change(screen.getByRole('textbox', { name: 'Find organizer entry' }), { target: { value: 'Parameters and Local Tags' } });
-    fireEvent.click(navigation().getAllByRole('button', { name: 'Parameters and Local Tags', exact: true })[0]);
+    fireEvent.click(navigation().getAllByRole('button', { name: 'Parameters and Local Tags' })[0]);
     const declaration = screen.getByRole('table', { name: 'Program declarations' });
-    fireEvent.click(screen.getByRole('button', { name: 'Raw', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
     await screen.findByRole('textbox', { name: 'File content' });
     expect(declaration).toBeInTheDocument();
     expect(declaration).not.toBeVisible();
-    fireEvent.click(screen.getByRole('button', { name: 'Pretty', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'Pretty' }));
     expect(declaration).toBeVisible();
     expect(screen.getByRole('textbox', { name: 'Find organizer entry' })).toHaveValue('Parameters and Local Tags');
     fireEvent.click(screen.getByRole('button', { name: 'Hide navigator' }));
@@ -90,5 +92,17 @@ describe('L5X shell acceptance', () => {
     fireEvent.mouseDown(program, { button: 1 });
     expect(screen.queryByRole('tablist', { name: 'L5X views' })).not.toBeInTheDocument();
     expect(screen.getByText('No Content Selected')).toBeVisible();
+  });
+
+  it('retains navigator visibility when the document refreshes through loading and failure states', () => {
+    const documentResult = parseL5XDocument(navigationSource());
+    const props = { filePath: '/repo/Shell.L5X', documentResult };
+    const view = render(<L5XDocumentViewer {...props} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Hide navigator' }));
+    view.rerender(<L5XDocumentViewer {...props} isLoading />);
+    view.rerender(<L5XDocumentViewer {...props} error="Fixture refresh failed" />);
+    view.rerender(<L5XDocumentViewer {...props} />);
+    expect(screen.getByRole('button', { name: 'Show navigator' })).toBeVisible();
+    expect(screen.queryByRole('navigation', { name: 'Project entries' })).not.toBeInTheDocument();
   });
 });

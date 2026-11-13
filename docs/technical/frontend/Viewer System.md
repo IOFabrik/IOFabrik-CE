@@ -68,10 +68,31 @@ Their navigation and controls provide ways to exercise library APIs and renderer
 Test-bench checks do not replace application integration or native acceptance.
 See the library's [ownership and internal test-bench guidance](https://github.com/IOFabrik/ladder-visualizer#ownership-and-internal-test-bench).
 
-### Planned common shell
+### Common shell components
 
-The common PLC shell and expanded ACD entity browsing are planned work, not
-capabilities introduced by this documentation. The app will retain its themed
+The app's `components/shared/` directory contains the PLC presentation components:
+
+- `PlcModeViewer` owns the file header, Pretty/Raw selection, notices, and viewer
+  error boundaries. Pretty content stays mounted while Raw is visible. Raw mounts
+  on demand. `PlcBetaNotice` supplies the shared reference notice.
+- `PlcViewerShell` composes the collapsible navigator, `PlcTabBar`, and content
+  pane. Callers supply tab IDs, titles, selection and close callbacks, and content.
+- `PlcNavigationTree` owns search, expansion, row virtualization, and navigation
+  buttons. Callers supply nodes, selection IDs, icons, and optional decorations.
+  Repeated entries have separate expansion paths and can share a selection ID.
+
+These components do not import Rockwell entity types. `L5XNavigationTree` adapts
+Rockwell nodes to the shared tree. `L5XDocumentViewer` supplies the organizer and
+renders every open tab, keeping inactive views mounted. `file/l5x/useTabs.ts` and
+`program-identity.ts` retain L5X identity, rename, and ambiguity policies.
+
+L5X files use all these shared components. ACD previews use the shared mode and
+navigation components but retain their reduced routine tree and single content
+pane. L5X comparisons reuse the shared mode, navigation, and tab presentation.
+
+### Planned entity parity
+
+Expanded ACD entity browsing remains planned work. The app retains its themed
 shell, navigation and tab behavior, host integration, and project lifecycle.
 L5X and captured ACD preview adapters will supply one Rockwell navigation and
 detail model. The library will own selected-entity readers and the shared pure

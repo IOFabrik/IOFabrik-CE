@@ -15,7 +15,7 @@ import {
 
 import { useLayout } from '../../../../context/LayoutContext';
 import { ICON_SIZES } from '../../../../shared/constants';
-import { TabBar } from '../../file/l5x';
+import { PlcTabBar } from '../../shared/PlcTabBar';
 import { getPathFileName } from '../../shared/path-utils';
 import L5XProjectOrganizer from '../../shared/L5XProjectOrganizer';
 import L5XDocumentStatus from '../../shared/L5XDocumentStatus';
@@ -462,7 +462,7 @@ function L5XLayoutDiffViewer({
             </button>
 
             <main className="flex h-full flex-1 min-h-0 flex-col overflow-hidden bg-theme-surface">
-              <TabBar
+              <PlcTabBar label="L5X views"
                 tabs={tabs.map((tab) => ({ id: tab.id, title: tab.subtitle ? `${tab.title} (${tab.subtitle})` : tab.title }))}
                 activeTabId={activeTabId}
                 onTabSelect={selectTab}
