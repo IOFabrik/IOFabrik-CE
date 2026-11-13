@@ -50,6 +50,26 @@ describe('CodeMirror text surface', () => {
     }
   });
 
+  it('refreshes carriage-return rendering when neighboring text is removed or added', () => {
+    const { container, rerender } = render(<CodeMirrorTextViewer content={'\rX\nnext'} />);
+    const view = currentView(container);
+    const setData = vi.fn();
+    for (const content of ['\r\nnext', '\rX\nnext', '\r\nnext']) {
+      rerender(<CodeMirrorTextViewer content={content} />);
+      expect(currentView(container)).toBe(view);
+      expect(view.state.sliceDoc()).toBe(content);
+      expect(view.contentDOM.textContent).not.toContain('\r');
+      for (const head of [content.length, 1]) {
+        act(() => {
+          view.focus();
+          view.dispatch({ selection: { anchor: 0, head } });
+        });
+        fireEvent.copy(view.contentDOM, { clipboardData: { clearData: vi.fn(), setData } });
+        expect(setData).toHaveBeenLastCalledWith('text/plain', content.slice(0, head));
+      }
+    }
+  });
+
   it('blocks edits, paste, cut and drop while copying the complete offscreen selection verbatim', () => {
     const content = 'first\r\n' + 'middle\n'.repeat(10000) + 'last\r\n';
     const { container } = render(<CodeMirrorTextViewer content={content} />);

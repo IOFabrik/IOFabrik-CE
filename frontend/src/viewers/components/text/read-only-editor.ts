@@ -38,7 +38,7 @@ export function createReadOnlyEditor(
         lineNumbers(),
         // Keep CRLF blank lines visible and navigable without changing source text.
         highlightSpecialChars({
-          specialChars: /\r$/g,
+          specialChars: /\r/g,
           render: () => {
             const placeholder = document.createElement('span');
             placeholder.textContent = '\u200b';
