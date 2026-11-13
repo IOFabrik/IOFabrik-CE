@@ -9,6 +9,7 @@ import { Button } from '../../../shared/ui/button';
 import LoadingState from '../../../shared/ui/LoadingState';
 import { DataTypeTable } from './l5x/DataTypeTable';
 import { DeclarationDetails } from './l5x/DeclarationView';
+import { MetadataPropertyList } from './l5x/MetadataInspector';
 
 export type ACDContentSelection =
   | { readonly kind: 'declaration'; readonly entry: ExplodedPreviewDeclaration }
@@ -53,9 +54,17 @@ function SelectedDeclaration({ result }: { result: ExplodedPreviewDeclarationRes
 }
 
 function SelectedProperties({ result }: { result: ExplodedPreviewPropertyResult }) {
-  if (result.model?.kind !== 'module' || !result.sourceElements || !result.sourceElementPath) return <ExportedProperties result={result} />;
-  return <div className="h-[28rem] min-h-0"><ModuleInfoTable pinName className="l5x-attribute-table"
-    module={result.model.value} sourceElements={result.sourceElements} initialPath={result.sourceElementPath} /></div>;
+  const model = result.model;
+  const documentation = [{ label: 'Description', value: model?.value.description },
+    ...(model?.kind === 'aoi' ? [{ label: 'Revision note', value: model.value.revisionNote }, { label: 'Additional help text', value: model.value.helpText }] : []),
+  ].filter(field => field.value !== undefined);
+  return <>
+    {!!documentation.length && <MetadataPropertyList fields={documentation} />}
+    {model?.kind === 'module' && result.sourceElements && result.sourceElementPath
+      ? <div className="h-[28rem] min-h-0"><ModuleInfoTable pinName className="l5x-attribute-table"
+        module={model.value} sourceElements={result.sourceElements} initialPath={result.sourceElementPath} /></div>
+      : <ExportedProperties result={result} />}
+  </>;
 }
 
 function ACDSelectedContent({ index, source, selection, showRaw }: {

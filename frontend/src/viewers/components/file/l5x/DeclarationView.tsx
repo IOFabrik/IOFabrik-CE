@@ -82,7 +82,8 @@ export const DeclarationDetails = memo(function DeclarationDetails({ declaration
   return <>
     <div className="h-80"><SourceAttributeInspector tableOnly={!browseExportedAttributes} pinName className="l5x-attribute-table"
       document={document} sourceElements={sourceElements} value={declaration} initialPath={sourcePath} /></div>
-    {document && declaration.description && <p className="whitespace-pre-wrap break-words text-xs">{declaration.description}</p>}
+    {(document || sourceElements) && declaration.description !== undefined &&
+      <MetadataPropertyList fields={[{ label: 'Description', value: declaration.description }]} />}
     {onOpen && catalog.filter(type => type.name === declaration.dataType).length === 1 &&
       <Button variant="ghost" size="sm" aria-label={`Open Data type: ${declaration.dataType}`}
         onClick={() => onOpen({ type: 'data-type', dataTypeName: declaration.dataType }, declaration.dataType)}>Data type: {declaration.dataType}</Button>}

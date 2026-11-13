@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ExplodedPreviewIndex, PlcSourceElement, VerifiedExplodedPreviewSource } from 'ladder-visualizer';
+import type { ExplodedPreviewDeclaration, ExplodedPreviewIndex, ExplodedPreviewPropertyEntry, PlcSourceElement, VerifiedExplodedPreviewSource } from 'ladder-visualizer';
 import ACDSelectedContent, { type ACDContentSelection } from './ACDSelectedContent';
 
 const mocks = vi.hoisted(() => ({ declaration: vi.fn(), properties: vi.fn() }));
@@ -45,6 +45,83 @@ beforeEach(() => { vi.clearAllMocks(); });
 afterEach(cleanup);
 
 describe('selected ACD content', () => {
+  it.each(['controller', 'task', 'program', 'aoi', 'module'] as const)('displays exported %s documentation from the real bounded property loader', async kind => {
+    const actual = await vi.importActual<typeof import('ladder-visualizer')>('ladder-visualizer');
+    mocks.properties.mockImplementation(actual.loadExplodedPreviewProperties);
+    const description = `  ${kind} description & exact\nsecond line  `;
+    const text = `<Description><![CDATA[${description}]]></Description>`;
+    const revision = '  Revision note & retained\nrevision line 2  ', help = '  Additional help & retained\nhelp line 2  ';
+    const bodies = {
+      controller: `<RSLogix5000Content><Controller Name="Definition">${text}</Controller></RSLogix5000Content>`,
+      task: `<Task Name="Definition" Type="CONTINUOUS">${text}<ScheduledPrograms/></Task>`,
+      program: `<Program Name="Definition">${text}</Program>`,
+      aoi: `<AddOnInstructionDefinition Name="Definition">${text}<RevisionNote><![CDATA[${revision}]]></RevisionNote><AdditionalHelpText><Value><![CDATA[${help}]]></Value></AdditionalHelpText></AddOnInstructionDefinition>`,
+      module: `<Module Name="Definition" CatalogNumber="1756-L85E">${text}<Ports/></Module>`,
+    };
+    const paths = { controller: 'RSLogix5000Content/RSLogix5000Content.xml', task: 'RSLogix5000Content/Tasks/Definition.xml',
+      program: 'RSLogix5000Content/Programs/Definition/Definition.xml', aoi: 'RSLogix5000Content/AddOnInstructionDefinitions/Definition/Definition.xml', module: 'RSLogix5000Content/Modules/Definition.xml' };
+    const entry: ExplodedPreviewPropertyEntry = { kind, name: 'Definition', sourcePath: paths[kind], attributes: { Name: 'Definition' } };
+    const scopedIndex: ExplodedPreviewIndex = { available: true, propertyEntries: [entry], declarations: [], diagnostics: [], unscheduledPrograms: [],
+      programs: kind === 'program' ? [{ kind: 'program', name: 'Definition', sourcePath: entry.sourcePath, routines: [] }] : [],
+      aois: kind === 'aoi' ? [{ kind: 'aoi', name: 'Definition', sourcePath: entry.sourcePath, routines: [] }] : [],
+      tasks: kind === 'task' ? [{ name: 'Definition', sourcePath: entry.sourcePath, scheduledPrograms: [] }] : [],
+    };
+    const bytes = Uint8Array.from(new TextEncoder().encode(bodies[kind]));
+    const projectedSource: VerifiedExplodedPreviewSource = { entries: [{ path: entry.sourcePath, sizeBytes: bytes.length }],
+      readBytes: vi.fn(() => Promise.reject(new Error('Unexpected complete-owner read'))), readXmlProperties: vi.fn(async () => bytes),
+    };
+    render(<ACDSelectedContent index={scopedIndex} source={projectedSource} selection={{ kind: 'properties', entry }} showRaw={showRaw} />);
+    await act(async () => {
+      const loaded = await mocks.properties.mock.results[0].value;
+      expect(loaded.model?.value.description).toBe(description);
+    });
+    expect(await screen.findByText(description, { normalizer: value => value })).toBeVisible();
+    if (kind === 'aoi') {
+      expect(screen.getByText(revision, { normalizer: value => value })).toBeVisible();
+      expect(screen.getByText(help, { normalizer: value => value })).toBeVisible();
+    }
+    expect(projectedSource.readBytes).not.toHaveBeenCalled();
+    expect(screen.queryByText('Normalized properties')).not.toBeInTheDocument();
+  });
+
+  it.each(['programParameter', 'programLocalTag', 'aoiParameter', 'aoiLocalTag'] as const)('displays exported %s descriptions without a complete document', async kind => {
+    const actual = await vi.importActual<typeof import('ladder-visualizer')>('ladder-visualizer');
+    mocks.declaration.mockImplementation(actual.loadExplodedPreviewDeclaration);
+    const scope = kind.startsWith('program') ? 'program' : 'aoi';
+    const owner = scope === 'program' ? 'Program' : 'AddOnInstructionDefinition';
+    const parameter = kind.endsWith('Parameter'), element = parameter ? 'Parameter' : 'LocalTag', collection = parameter ? 'Parameters' : 'LocalTags';
+    const description = `  ${kind} exported description & exact\nnext line  `;
+    const sourcePath = `RSLogix5000Content/${scope === 'program' ? 'Programs' : 'AddOnInstructionDefinitions'}/Owner/Owner.xml`;
+    const xml = `<${owner} Name="Owner"><${collection}><${element} Name="Demand" DataType="DINT"${parameter ? ' Usage="Input"' : ''}><Description><![CDATA[${description}]]></Description></${element}></${collection}></${owner}>`;
+    const entry: ExplodedPreviewDeclaration = { kind: parameter ? 'parameter' : 'localTag', scope, name: 'Demand',
+      ownerPath: sourcePath, sourcePath, inline: true, dataType: 'DINT', attributes: { Name: 'Demand', DataType: 'DINT', ...(parameter ? { Usage: 'Input' } : {}) } };
+    const scopedIndex: ExplodedPreviewIndex = { available: true, declarations: [entry], diagnostics: [], tasks: [], unscheduledPrograms: [],
+      programs: scope === 'program' ? [{ kind: 'program', name: 'Owner', sourcePath, routines: [] }] : [],
+      aois: scope === 'aoi' ? [{ kind: 'aoi', name: 'Owner', sourcePath, routines: [] }] : [],
+    };
+    const bytes = Uint8Array.from(new TextEncoder().encode(xml));
+    const projectedSource: VerifiedExplodedPreviewSource = { entries: [{ path: sourcePath, sizeBytes: bytes.length }],
+      readBytes: vi.fn(() => Promise.reject(new Error('Unexpected complete-owner read'))), readXmlDeclaration: vi.fn(async () => bytes),
+    };
+    render(<ACDSelectedContent index={scopedIndex} source={projectedSource} selection={{ kind: 'declaration', entry }} showRaw={showRaw} />);
+    await act(async () => {
+      const loaded = await mocks.declaration.mock.results[0].value;
+      expect(loaded.model?.value.description).toBe(description);
+    });
+    expect(await screen.findByText(description, { normalizer: value => value })).toBeVisible();
+    expect(projectedSource.readBytes).not.toHaveBeenCalled();
+    expect(screen.queryByText('Normalized properties')).not.toBeInTheDocument();
+  });
+
+  it('retains the existing datatype description presentation', async () => {
+    mocks.declaration.mockResolvedValue({ model: { kind: 'dataType', value: {
+      name: 'Described', description: '  Existing datatype description\nnext line  ', resolution: 'Declared', members: [],
+    } }, sourceElementPath: '/DataType', sourceElements: [element('DataType', '/DataType', { Name: 'Described' }),
+      element('Members', '/DataType/Members', {}, '/DataType')], diagnostics: [] });
+    render(<ACDSelectedContent index={index} source={source} selection={dataType('Described')} showRaw={showRaw} />);
+    expect(await screen.findByText('  Existing datatype description\nnext line  ', { normalizer: value => value })).toBeVisible();
+  });
+
   it('loads one scoped declaration and expands its supported structures and arrays', async () => {
     mocks.declaration.mockResolvedValue(tagResult());
     const selection = declaration();

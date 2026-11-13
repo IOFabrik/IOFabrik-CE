@@ -9,6 +9,7 @@ import {
 import { Button } from '../../../shared/ui/button';
 import LoadingState from '../../../shared/ui/LoadingState';
 import { L5XRoutineViewer } from './l5x/L5XRoutineViewer';
+import { MetadataPropertyList } from './l5x/MetadataInspector';
 
 export default function ACDSelectedRoutine({ index, source, selection, showRaw }: {
   index: ExplodedPreviewIndex;
@@ -48,6 +49,11 @@ export default function ACDSelectedRoutine({ index, source, selection, showRaw }
               <ul className="list-disc space-y-1 pl-4">
                 {result.diagnostics.map((diagnostic, index) => <li key={index}>{diagnostic.message}</li>)}
               </ul>
+            </div>
+          )}
+          {renderable && result !== 'unreadable' && result.routine?.description !== undefined && (
+            <div className="max-h-32 shrink-0 overflow-auto px-3 py-2">
+              <MetadataPropertyList fields={[{ label: 'Description', value: result.routine.description }]} />
             </div>
           )}
           {result !== 'unreadable' && result.sourceElements && result.sourceElementPath && (
