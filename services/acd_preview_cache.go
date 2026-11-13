@@ -163,6 +163,16 @@ func (f *FileSystemService) ReadWorkingCopyACDPreviewXMLMetadata(ctx context.Con
 	var retained []bool
 	var metadata []byte
 	rootClosed := false
+	// Unsupported collection structure must not become an empty declaration scope.
+	// Value bodies inside known declarations remain excluded from metadata.
+	declarationCollections := make(map[string]string)
+	for _, collection := range []struct{ name, entry string }{{"Tags", "Tag"}, {"Parameters", "Parameter"}, {"LocalTags", "LocalTag"}} {
+		if wanted[collection.name+"/"+collection.entry] {
+			declarationCollections[collection.name] = collection.entry
+		}
+	}
+	seenDeclarationCollections := make(map[string]bool)
+	declarationOwner := false
 	for {
 		start := bomSize + decoder.InputOffset()
 		token, err := decoder.Token()
@@ -178,6 +188,24 @@ func (f *FileSystemService) ReadWorkingCopyACDPreviewXMLMetadata(ctx context.Con
 		case xml.StartElement:
 			if rootClosed || len(stack) >= maxACDPreviewXMLDepth {
 				return "", errors.New("the preview metadata XML has an invalid root or depth")
+			}
+			if len(stack) == 0 {
+				declarationOwner = token.Name.Space == "" && (token.Name.Local == "Program" || token.Name.Local == "AddOnInstructionDefinition") && len(declarationCollections) > 0
+			}
+			if declarationOwner {
+				if len(stack) == 1 {
+					_, requested := declarationCollections[token.Name.Local]
+					if opaqueACDPropertyElement(token.Name.Local) || requested && (token.Name.Space != "" || seenDeclarationCollections[token.Name.Local]) {
+						return "", errors.New("the declaration scope metadata contains unsupported content")
+					}
+					if requested {
+						seenDeclarationCollections[token.Name.Local] = true
+					}
+				} else if len(stack) == 2 {
+					if entry, requested := declarationCollections[stack[1]]; requested && (token.Name.Local != entry || token.Name.Space != "") {
+						return "", errors.New("the declaration scope metadata contains unsupported content")
+					}
+				}
 			}
 			if len(stack) > 0 && stack[0] == "Task" && wanted["ScheduledPrograms/ScheduledProgram"] {
 				parentPath := strings.Join(stack[1:], "/")
@@ -224,6 +252,9 @@ func (f *FileSystemService) ReadWorkingCopyACDPreviewXMLMetadata(ctx context.Con
 				if path == "" || path == "ScheduledPrograms" || path == "ScheduledPrograms/ScheduledProgram" {
 					return "", errors.New("the task schedule metadata contains unavailable text")
 				}
+			}
+			if declarationOwner && strings.Trim(string(token), " \t\r\n") != "" && (len(stack) == 1 || len(stack) == 2 && declarationCollections[stack[1]] != "") {
+				return "", errors.New("the declaration scope metadata contains unavailable text")
 			}
 		case xml.ProcInst:
 			if (len(stack) != 0 || rootClosed) && strings.EqualFold(token.Target, "xml") {
