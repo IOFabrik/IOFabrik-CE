@@ -270,14 +270,19 @@ func selectGitPreviewEntry(entries []gitPreviewEntry, name string) (gitPreviewEn
 	return found, ACDPreviewVerified
 }
 
+func gitPreviewTreeComponent(name string) bool {
+	return name != "" && name != "." && name != ".." && !strings.ContainsAny(name, `/\`)
+}
+
 func scanGitPreview(ctx context.Context, runner *CommandRunner, repo, root, tree string) (map[string]gitPreviewEntry, ACDPreviewStatus) {
 	files := make(map[string]gitPreviewEntry)
+	seenPaths := make(map[string]struct{})
 	directories := []gitPreviewEntry{{name: root, object: tree}}
 	status := ACDPreviewVerified
 	for visited := 0; visited < len(directories); visited++ {
 		directory := directories[visited]
 		entries, readStatus := listGitPreviewTree(ctx, runner, repo, directory.object, func(name string) bool {
-			return directory.name != root || strings.EqualFold(name, acdpair.ManifestName) || strings.EqualFold(name, ".gitattributes") || strings.EqualFold(name, acdpair.ContentRoot)
+			return directory.name != root || !gitPreviewTreeComponent(name) || strings.EqualFold(name, acdpair.ManifestName) || strings.EqualFold(name, ".gitattributes") || strings.EqualFold(name, acdpair.ContentRoot)
 		})
 		if readStatus != ACDPreviewVerified {
 			return files, mergeACDPreviewStatus(status, readStatus)
@@ -287,12 +292,24 @@ func scanGitPreview(ctx context.Context, runner *CommandRunner, repo, root, tree
 			counts[previewCaseKey(entry.name)]++
 		}
 		for _, entry := range entries {
+			// A raw Git tree name must be one component. Validating only the
+			// joined path would let a slash-named blob alias a nested original.
+			if !gitPreviewTreeComponent(entry.name) {
+				status = ACDPreviewUnsafe
+				continue
+			}
 			name := directory.name + "/" + entry.name
 			canonical := directory.name != root || entry.name == acdpair.ManifestName || entry.name == ".gitattributes" || entry.name == acdpair.ContentRoot
 			if counts[previewCaseKey(entry.name)] != 1 || !canonical || !acdpair.SafePath(name) || entry.kind != "tree" && entry.kind != "blob" || entry.kind == "blob" && entry.mode != "100644" && entry.mode != "100755" || entry.kind == "tree" && entry.mode != "040000" || directory.name == root && (entry.kind == "tree") != (entry.name == acdpair.ContentRoot) {
 				status = ACDPreviewUnsafe
 				continue
 			}
+			if _, duplicate := seenPaths[name]; duplicate {
+				status = ACDPreviewUnsafe
+				delete(files, name)
+				continue
+			}
+			seenPaths[name] = struct{}{}
 			entry.name = name
 			if entry.kind == "tree" {
 				if len(directories) >= maxWorkingPreviewFiles {
