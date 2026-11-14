@@ -1,4 +1,4 @@
-import type { NormalizedController, NormalizedTag } from 'ladder-visualizer';
+import { buildModuleHierarchy, type ModuleHierarchyNode, type NormalizedController, type NormalizedModule, type NormalizedTag } from 'ladder-visualizer';
 import type { OrganizerNode } from './l5x-organizer-model';
 
 const folder = (key: string, label: string, children: OrganizerNode[], notice?: string): OrganizerNode =>
@@ -67,44 +67,21 @@ export function motionNodes(tags: NormalizedTag[]): OrganizerNode[] {
 }
 
 export function ioNodes(controller: NormalizedController): OrganizerNode[] {
-  const modules = controller.modules;
-  const unresolved = new Set<number>();
-  const parents = modules.map((module, index) => {
-    if (!module.parentModuleName) return undefined;
-    const matches = modules.flatMap((parent, parentIndex) => parent.name === module.parentModuleName ? [parentIndex] : []);
-    // Rockwell's local processor points to its own chassis port.
-    if (matches.length === 1 && matches[0] === index && module.category === 'Processor'
-      && module.ports.some(port => port.busSize !== undefined && port.id === module.parentPortId)) return undefined;
-    if (matches.length !== 1) { unresolved.add(index); return undefined; }
-    return matches[0];
-  });
-  const nodes: OrganizerNode[] = modules.map((module, index) => ({
-    key: JSON.stringify(['module', module.name, modules.filter(candidate => candidate.name === module.name).length > 1 ? index : null]),
-    label: `${module.slot !== undefined ? `[${module.slot}] ` : ''}${module.catalogNumber ? `${module.catalogNumber} ` : ''}${module.name === 'Local' && module.category === 'Processor' ? controller.name : module.name}`,
-    icon: 'module', data: { type: 'metadata', target: { kind: 'module', name: module.name } },
-  }));
-  const nested = nestOrganizerNodes(nodes, parents, unresolved);
-  const byKey = new Map(modules.map((module, index) => [nodes[index].key, module]));
-  const withPorts = (node: OrganizerNode): OrganizerNode => {
-    const children = node.children?.map(withPorts) ?? [];
-    const module = byKey.get(node.key);
-    const buses = module?.ports.filter(port => port.busSize !== undefined && ['ICP', 'Backplane', 'PointIO'].includes(port.type)) ?? [];
-    if (!module || !buses.length) return { ...node, children };
-    const rest = [...children];
-    const ports = buses.map(port => {
-      const members = rest.filter(child => byKey.get(child.key)?.parentPortId === port.id);
-      for (const child of members) rest.splice(rest.indexOf(child), 1);
-      members.sort((left, right) => (byKey.get(left.key)?.slot ?? Infinity) - (byKey.get(right.key)?.slot ?? Infinity));
-      const label = `${port.type === 'PointIO' ? 'Point I/O' : 'Backplane'} (${port.busSize} slots)`;
-      return folder(`${node.key}:port:${port.id}`, label, members);
-    });
-    const ownBus = ports[buses.findIndex(port => port.id === module.parentPortId)];
-    if (module.category === 'Processor' && module.parentModuleName === module.name && ownBus && !unresolved.has(modules.indexOf(module))) {
-      ownBus.children!.unshift({ ...node, children: rest });
-      ownBus.children!.sort((left, right) => (byKey.get(left.key)?.slot ?? Infinity) - (byKey.get(right.key)?.slot ?? Infinity));
-      return ports.length === 1 ? ownBus : folder(`${node.key}:buses`, 'Backplanes', ports);
-    }
-    return { ...node, children: [...rest, ...ports] };
+  const moduleKey = (module: NormalizedModule) => JSON.stringify(['module', module.name,
+    controller.modules.filter(candidate => candidate.name === module.name).length > 1 ? controller.modules.indexOf(module) : null]);
+  const present = (node: ModuleHierarchyNode): OrganizerNode => {
+    const children = node.children.map(present);
+    if (node.kind === 'unresolved') return folder('unresolved', 'Unresolved relationships', children);
+    const key = moduleKey(node.module);
+    if (node.kind === 'bus') return folder(`${key}:port:${node.port.id}`,
+      `${node.port.type === 'PointIO' ? 'Point I/O' : 'Backplane'} (${node.port.busSize} slots)`, children);
+    if (node.kind === 'buses') return folder(`${key}:buses`, 'Backplanes', children);
+    const module = node.module;
+    return {
+      key, label: `${module.slot !== undefined ? `[${module.slot}] ` : ''}${module.catalogNumber ? `${module.catalogNumber} ` : ''}${module.name === 'Local' && module.category === 'Processor' ? controller.name : module.name}`,
+      icon: 'module', data: { type: 'metadata', target: { kind: 'module', name: module.name } }, children,
+      ...(node.unresolved ? { notice: 'The exported parent could not be resolved. Inspect this entry for details.' } : {}),
+    };
   };
-  return nested.map(withPorts);
+  return buildModuleHierarchy(controller.modules).map(present);
 }

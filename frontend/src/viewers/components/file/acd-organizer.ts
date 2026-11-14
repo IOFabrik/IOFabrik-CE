@@ -5,11 +5,37 @@ import type {
 } from 'ladder-visualizer';
 import type { OrganizerNode } from '../shared/l5x-organizer-model';
 import type { ACDContentSelection } from './ACDSelectedContent';
+import { DATA_TYPE_CATEGORIES, dataTypeCategory } from '../shared/data-type-category';
 
 export type ACDBrowseSelection = ACDContentSelection | { readonly kind: 'routine'; readonly entry: ExplodedPreviewRoutineEntry };
 export interface ACDBrowseEntry { readonly id: string; readonly selection: ACDBrowseSelection }
 
 const upper = (value: string) => value.trim().toUpperCase();
+
+/** Identity belongs to the semantic destination, independent of its tree occurrence. */
+export function acdBrowseEntry(index: ExplodedPreviewIndex, selection: ACDBrowseSelection): ACDBrowseEntry {
+  if (selection.kind === 'collection') return { selection,
+    id: JSON.stringify(['collection', selection.scope, selection.ownerPath, selection.kinds]) };
+  if (selection.kind === 'routine') return { selection, id: selection.entry.id };
+  if (selection.kind === 'properties') return { selection, id: JSON.stringify(['properties', selection.entry.kind, selection.entry.sourcePath]) };
+  const declaration = selection.entry;
+  const peers = index.declarations.filter(candidate => candidate.kind === declaration.kind && candidate.scope === declaration.scope
+    && candidate.ownerPath === declaration.ownerPath && candidate.sourcePath === declaration.sourcePath && candidate.name === declaration.name);
+  return { selection, id: JSON.stringify(['declaration', declaration.scope, declaration.ownerPath, declaration.kind,
+    declaration.sourcePath, declaration.name, peers.length > 1 ? peers.indexOf(declaration) : null]) };
+}
+
+export function acdSelectionTitle(selection: ACDBrowseSelection): string {
+  return selection.kind === 'collection' ? selection.name
+    : selection.kind === 'properties' ? `${selection.entry.kind === 'controller' ? 'Controller' : selection.entry.name} Properties`
+      : selection.entry.name;
+}
+
+export function acdSelectionSource(index: ExplodedPreviewIndex, selection: ACDBrowseSelection): string | undefined {
+  if (selection.kind === 'routine') return selection.entry.structuredTextPath ?? selection.entry.sourcePath;
+  if (selection.kind !== 'collection') return selection.entry.sourcePath;
+  return selection.ownerPath || index.declarations.find(entry => entry.scope === selection.scope && selection.kinds.includes(entry.kind))?.sourcePath;
+}
 
 /** Every selection keeps its physical owner in the same immutable capture. */
 export function buildACDOrganizer(index: ExplodedPreviewIndex) {
@@ -31,7 +57,7 @@ export function buildACDOrganizer(index: ExplodedPreviewIndex) {
   const declaration = (entry: ExplodedPreviewDeclaration, accessibleLabel?: string): OrganizerNode => {
     const owner = entry.scope === 'controller' ? 'Controller'
       : (entry.scope === 'program' ? 'Program ' : 'AOI ') + ([...index.programs, ...index.aois].find(owner => owner.sourcePath === entry.ownerPath)?.name ?? entry.ownerPath);
-    const id = JSON.stringify(['declaration', entry.scope, entry.ownerPath, entry.kind, entry.sourcePath, entry.name, index.declarations.indexOf(entry)]);
+    const { id } = acdBrowseEntry(index, { kind: 'declaration', entry });
     return select(id, { kind: 'declaration', entry }, {
       key: id, label: entry.name, icon: entry.kind === 'dataType' ? 'type' : 'tags',
       accessibleLabel: accessibleLabel ?? (entry.kind === 'dataType' ? entry.name
@@ -41,13 +67,21 @@ export function buildACDOrganizer(index: ExplodedPreviewIndex) {
   const declarations = (kind: ExplodedPreviewDeclaration['kind'], owner?: ExplodedPreviewOwner) =>
     index.declarations.filter(entry => entry.kind === kind && (owner
       ? entry.scope === owner.kind && entry.ownerPath === owner.sourcePath : entry.scope === 'controller'));
+  const collection = (name: string, kinds: readonly ExplodedPreviewDeclaration['kind'][], owner?: ExplodedPreviewOwner): OrganizerNode => {
+    const selection: ACDContentSelection = { kind: 'collection', scope: owner?.kind ?? 'controller', ownerPath: owner?.sourcePath ?? '', kinds,
+      name: owner ? `${owner.name} ${name}` : name };
+    const { id } = acdBrowseEntry(index, selection);
+    return select(id, selection, { key: id, label: name, icon: 'tags',
+      children: kinds.flatMap(kind => declarations(kind, owner)).map(entry => declaration(entry)) });
+  };
   const ownerNode = (owner: ExplodedPreviewOwner): OrganizerNode => {
     const key = JSON.stringify([owner.kind, owner.sourcePath]);
     const children = [
-      ...(['tag', 'parameter', 'localTag'] as const).flatMap(kind => {
+      ...(owner.kind === 'program' ? [collection('Parameters and Local Tags', ['tag', 'parameter', 'localTag'], owner)]
+        : (['tag', 'parameter', 'localTag'] as const).flatMap(kind => {
         const entries = declarations(kind, owner);
         return entries.length ? [folder(key + ':' + kind, kind === 'tag' ? 'Tags' : kind === 'parameter' ? 'Parameters' : 'Local Tags', entries.map(entry => declaration(entry)))] : [];
-      }),
+      })),
       ...owner.routines.map(entry => select(entry.id, { kind: 'routine', entry }, {
         key: entry.id, label: entry.name, icon: 'routine',
       })),
@@ -92,7 +126,7 @@ export function buildACDOrganizer(index: ExplodedPreviewIndex) {
   const tree: OrganizerNode[] = [
     property(properties('controller'), {
       key: 'controller', label: index.controllerName ? 'Controller ' + index.controllerName : 'Controller', icon: 'controller',
-      defaultExpanded: true, children: [folder('controller-tags', 'Controller Tags', declarations('tag').map(entry => declaration(entry)))],
+      defaultExpanded: true, children: [collection('Controller Tags', ['tag'])],
     }),
     folder('tasks', 'Tasks', [...tasks, folder('unscheduled', 'Unscheduled', index.programs.filter(owner => !scheduled.has(owner.sourcePath)).map(ownerNode), true)], true),
     folder('motion-groups', 'Motion Groups', [
@@ -102,7 +136,12 @@ export function buildACDOrganizer(index: ExplodedPreviewIndex) {
         entry.motion?.membership === 'named' ? 'The exported motion group is missing or has more than one match.' : 'Motion group membership was not supplied.')))] : []),
     ]),
     folder('aois', 'Add-On Instructions', index.aois.map(ownerNode), true),
-    folder('data-types', 'Data Types', declarations('dataType').map(entry => declaration(entry))),
+    folder('data-types', 'Data Types', declarations('dataType').length ? DATA_TYPE_CATEGORIES.map(([category, label]) =>
+      folder(`types:${category}`, label, declarations('dataType').filter(entry => dataTypeCategory({
+        // Indexed DataType files are declared definitions, matching normalizeDataType.
+        category: entry.attributes.Family === 'StringFamily' ? 'String' : 'UserDefined',
+      }) === category).map(entry => declaration(entry)))) : []),
+    folder('logical-model', 'Logical Model', index.programs.map(ownerNode)),
     folder('io', 'I/O Configuration', (index.propertyEntries ?? []).filter(entry => entry.kind === 'module').map(entry =>
       property(entry, { key: entry.sourcePath, label: entry.name, icon: 'module' }))),
   ];

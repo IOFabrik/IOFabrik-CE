@@ -3,6 +3,7 @@ import { metadataLinkTitle, type MetadataTarget } from '../file/l5x/metadata-mod
 import { programIdentity, findProgram } from '../file/l5x/program-identity';
 import { generateTabId, type TabData } from '../file/l5x/useTabs';
 import { ioNodes, logicalNodes, motionNodes } from './l5x-hierarchy';
+import { DATA_TYPE_CATEGORIES, dataTypeCategory } from './data-type-category';
 
 export interface OrganizerNode {
   key: string;
@@ -44,14 +45,7 @@ export function buildOrganizerTree(controller: NormalizedController, ambiguousPr
     return { ...entity(task.name, 'task', metadata({ kind: 'task', name: task.name }),
       programIndices.map(index => programNodes[index])), defaultExpanded: true };
   });
-  const typeCategories = [
-    ['UserDefined', 'User Defined'], ['String', 'Strings'], ['AddOnDefined', 'Add-On Defined'],
-    ['Predefined', 'Predefined'], ['ModuleDefined', 'Module Defined'],
-  ];
   const types = controller.dataTypeCatalog ?? controller.dataTypes;
-  const typeCategory = (type: typeof types[number]) => type.category ?? (type.family === 'StringFamily' ? 'String'
-    : type.class === 'AddOnDefined' ? 'AddOnDefined' : type.class === 'ModuleDefined' ? 'ModuleDefined'
-      : type.class === 'User' ? 'UserDefined' : 'Predefined');
   const tree = [
     { ...entity(`Controller ${controller.name}`, 'controller', metadata({ kind: 'controller' }),
       [entity('Controller Tags', 'tags', { type: 'controller-tags' }),
@@ -68,8 +62,8 @@ export function buildOrganizerTree(controller: NormalizedController, ambiguousPr
           entity(routine.name, 'routine', { type: 'aoi-routine', aoiName: aoi.name, routineIndex, routineName: routine.name }))
           .sort((left, right) => left.label.localeCompare(right.label)), false),
       ]))),
-    folder('data-types', 'Data Types', typeCategories.map(([category, label]) => folder(`types:${category}`, label,
-      types.filter(type => typeCategory(type) === category).map(type => entity(type.name, 'type',
+    folder('data-types', 'Data Types', DATA_TYPE_CATEGORIES.map(([category, label]) => folder(`types:${category}`, label,
+      types.filter(type => dataTypeCategory(type) === category).map(type => entity(type.name, 'type',
         { type: 'data-type', dataTypeName: type.name })), false))),
     folder('trends', 'Trends', (controller.trends ?? []).map(trend => entity(trend.name ?? 'Unnamed trend', 'tags',
       { type: 'trend', name: trend.name ?? '', uid: trend.uid })), false),

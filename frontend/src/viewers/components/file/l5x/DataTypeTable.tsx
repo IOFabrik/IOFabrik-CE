@@ -1,11 +1,13 @@
 import { memo, type ReactNode } from 'react';
 import type { NormalizedDataType, NormalizedDataTypeMember } from 'ladder-visualizer';
+import { findReferencedDataType } from './data-type-reference';
 
 export interface DataTypeTableProps {
   dataType: NormalizedDataType;
   allDataTypes?: NormalizedDataType[];
   onDataTypeSelect?: (dataType: NormalizedDataType) => void;
   className?: string;
+  referenceNotice?: (name: string) => string | undefined;
 }
 
 /**
@@ -16,17 +18,17 @@ export const DataTypeTable = memo(function DataTypeTable({
   dataType,
   allDataTypes = [],
   onDataTypeSelect,
+  referenceNotice,
   className = '',
 }: DataTypeTableProps) {
   const renderTypeReference = (member: NormalizedDataTypeMember): ReactNode => {
     const dimensions = member.dimensions ?? (member.dimension ? [member.dimension] : []);
     const label = member.dataType + dimensions.map(size => `[${size}]`).join('');
-    const target = allDataTypes.find(
-      (candidate) => candidate.name === member.dataType && candidate.name !== dataType.name,
-    );
+    const target = findReferencedDataType(allDataTypes, member.dataType);
 
     if (!target || !onDataTypeSelect) {
-      return label;
+      const notice = referenceNotice?.(member.dataType);
+      return notice ? <span>{label}<span role="status" className="block text-theme-secondary">{notice}</span></span> : label;
     }
 
     return (
@@ -105,6 +107,9 @@ function DataCell({ children, className = '' }: { children: ReactNode; className
 }
 
 function emptyStateText(dataType: NormalizedDataType): string {
+  if (dataType.resolution === 'Conflict') {
+    return 'Conflicting definitions were supplied for this data type. Inspect the originals to resolve the conflict.';
+  }
   if (dataType.resolution === 'Atomic') {
     return 'This is an atomic data type with no member structure.';
   }

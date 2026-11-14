@@ -10,6 +10,7 @@ import type { TabData } from './useTabs';
 import OrderedItems from './OrderedItems';
 import { Button } from '../../../../shared/ui/button';
 import { Input } from '../../../../shared/ui/input';
+import { findReferencedDataType } from './data-type-reference';
 
 export type Declaration = AOIParameter | AOILocalTag | NormalizedProgramLocalTag | NormalizedProgramParameter;
 type OpenView = (data: TabData, title: string) => void;
@@ -19,12 +20,12 @@ const DecoratedValue = memo(function DecoratedValue({ value, catalog, onOpen }: 
   value: NormalizedDecoratedTagValue; catalog: Catalog; onOpen?: OpenView;
 }) {
   if (value.kind === 'configuration') return <ConfigurationTable pinName data={[{ values: [value] }]} />;
+  const referencedType = value.kind === 'alarm' ? undefined : findReferencedDataType(catalog, value.dataType);
   const fields: MetadataField[] = value.kind === 'alarm'
     ? [{ label: 'Alarm type', value: value.alarmType }, { label: 'Alarm class', value: value.alarmClass },
       { label: 'HMI command', value: value.hmiCommand }]
     : [{ label: 'Name', value: value.name }, { label: 'Data type', value: value.dataType,
-      link: catalog.filter(type => type.name === value.dataType).length === 1
-        ? { type: 'data-type', dataTypeName: value.dataType! } : undefined },
+      link: referencedType ? { type: 'data-type', dataTypeName: referencedType.name } : undefined },
     ...('radix' in value ? [{ label: 'Radix', value: value.radix }] : [])];
   if (value.kind === 'atomic') fields.push({ label: 'Value', value: value.value }, { label: 'Force value', value: value.forceValue });
   if (value.kind === 'array') fields.push({ label: 'Dimensions', value: formatMetadataDimensions(value.dimensions) });
@@ -49,7 +50,7 @@ const DecoratedValue = memo(function DecoratedValue({ value, catalog, onOpen }: 
   </>;
 });
 
-const DecoratedValues = memo(function DecoratedValues({ values, catalog, onOpen, label }: {
+export const DecoratedValues = memo(function DecoratedValues({ values, catalog, onOpen, label }: {
   values: NormalizedDecoratedTagValue[]; catalog: Catalog; onOpen?: OpenView; label: string;
 }) {
   return <OrderedItems items={values} label={label} summary={value => value.kind === 'configuration' ? value.elementName : value.kind === 'alarm' ? `${value.alarmType} alarm`
@@ -73,34 +74,42 @@ const DeclarationComments = memo(function DeclarationComments({ comments, onOpen
   </OrderedItems>;
 });
 
+/** Preserve each exported value representation through the same detail presentation. */
+export const DataRepresentations = memo(function DataRepresentations({ data, catalog, onOpen, label = 'Default representations' }: {
+  data: readonly NormalizedTagData[]; catalog: Catalog; onOpen?: OpenView; label?: string;
+}) {
+  return <OrderedItems items={data} label={label} summary={entry => formatMetadataValue(entry.format)}>
+    {entry => <>
+      <MetadataPropertyList fields={[{ label: 'Format', value: entry.format }, { label: 'Length', value: entry.length }]} onOpen={onOpen} />
+      {entry.text !== undefined && <section aria-label={label === 'Default representations' ? 'Source default text' : 'Source value text'}>
+        <h4 className="mb-2 text-xs font-medium">Source text</h4>
+        <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded bg-theme-elevated p-3 text-xs [overflow-wrap:anywhere]">{formatMetadataValue(entry.text)}</pre>
+      </section>}
+      <DecoratedValues values={entry.values} catalog={catalog} onOpen={onOpen} label="Decorated values" />
+    </>}
+  </OrderedItems>;
+});
+
 export const DeclarationDetails = memo(function DeclarationDetails({ declaration, catalog, onOpen, document, sourcePath, sourceElements, browseExportedAttributes = false }: {
   declaration: Declaration; catalog: Catalog; onOpen?: OpenView; document?: PlcDocument; sourcePath?: string;
   sourceElements?: readonly PlcSourceElement[]; browseExportedAttributes?: boolean;
 }) {
   const defaults: NormalizedTagData[] | undefined = useMemo(() => declaration.defaultData === undefined ? undefined
     : Array.isArray(declaration.defaultData) ? declaration.defaultData : [declaration.defaultData], [declaration]);
+  const referencedType = findReferencedDataType(catalog, declaration.dataType);
   return <>
     <div className="h-80"><SourceAttributeInspector tableOnly={!browseExportedAttributes} pinName className="l5x-attribute-table"
       document={document} sourceElements={sourceElements} value={declaration} initialPath={sourcePath} /></div>
     {(document || sourceElements) && declaration.description !== undefined &&
       <MetadataPropertyList fields={[{ label: 'Description', value: declaration.description }]} />}
-    {onOpen && catalog.filter(type => type.name === declaration.dataType).length === 1 &&
+    {onOpen && referencedType &&
       <Button variant="ghost" size="sm" aria-label={`Open Data type: ${declaration.dataType}`}
-        onClick={() => onOpen({ type: 'data-type', dataTypeName: declaration.dataType }, declaration.dataType)}>Data type: {declaration.dataType}</Button>}
+        onClick={() => onOpen({ type: 'data-type', dataTypeName: referencedType.name }, referencedType.name)}>Data type: {declaration.dataType}</Button>}
     <h3 className="text-xs font-semibold">Comments</h3>
     <DeclarationComments comments={declaration.comments} onOpen={onOpen} />
     <h3 className="text-xs font-semibold">Defaults</h3>
     {defaults === undefined ? <MetadataPropertyList fields={[{ label: 'Default value', value: 'defaultValue' in declaration ? declaration.defaultValue : undefined }]} onOpen={onOpen} />
-      : <OrderedItems items={defaults} label="Default representations" summary={data => formatMetadataValue(data.format)}>
-        {data => <>
-          <MetadataPropertyList fields={[{ label: 'Format', value: data.format }, { label: 'Length', value: data.length }]} onOpen={onOpen} />
-          {data.text !== undefined && <section aria-label="Source default text">
-            <h4 className="mb-2 text-xs font-medium">Source text</h4>
-            <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded bg-theme-elevated p-3 text-xs [overflow-wrap:anywhere]">{formatMetadataValue(data.text)}</pre>
-          </section>}
-          <DecoratedValues values={data.values} catalog={catalog} onOpen={onOpen} label="Decorated values" />
-        </>}
-      </OrderedItems>}
+      : <DataRepresentations data={defaults} catalog={catalog} onOpen={onOpen} />}
   </>;
 });
 
