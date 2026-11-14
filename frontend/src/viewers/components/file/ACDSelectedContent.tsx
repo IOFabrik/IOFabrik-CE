@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  ConfigurationTable, loadExplodedPreviewDeclaration, loadExplodedPreviewProperties,
+  ConfigurationTable, hasUnavailableOwnerDeclarations, loadExplodedPreviewDeclaration, loadExplodedPreviewProperties,
   ModuleInfoTable, SourceAttributeInspector, TagTable,
   type ExplodedPreviewDeclaration, type ExplodedPreviewDeclarationResult, type ExplodedPreviewIndex,
   type ExplodedPreviewPropertyEntry, type ExplodedPreviewPropertyResult, type NormalizedDataType,
@@ -181,10 +181,11 @@ function ACDCollection({ index, source, selection, showRaw, onOpen }: {
     && (entry.ownerPath ?? '') === selection.ownerPath && selection.kinds.includes(entry.kind)).map(entry => ({
       entry, selection: { kind: 'declaration' as const, entry }, name: entry.name, dataType: entry.dataType, usage: entry.attributes.Usage,
       collection: entry.kind === 'tag' ? 'Tags' : entry.kind === 'parameter' ? 'Parameters' : entry.kind === 'localTag' ? 'Local Tags' : 'Data Types',
-      valueSummary: 'Not loaded',
+      valueSummary: 'Inspect value',
     })), [index, selection]);
   const owners = [...index.programs, ...index.aois].filter(owner => owner.kind === selection.scope && owner.sourcePath === selection.ownerPath);
   const supplied = owners.length === 1 ? owners[0].declarationCollections : undefined;
+  const unavailable = owners.length === 1 && hasUnavailableOwnerDeclarations(index, owners[0]);
   const collectionLabel = (kind: ExplodedPreviewDeclaration['kind']) => kind === 'tag' ? 'Tags' : kind === 'parameter' ? 'Parameters' : kind === 'localTag' ? 'Local Tags' : 'Data Types';
   const missingKinds = selection.kinds.filter(kind => !rows.some(row => row.entry.kind === kind));
   const original = selection.ownerPath || index.propertyEntries?.find(entry => entry.kind === 'controller')?.sourcePath;
@@ -194,10 +195,12 @@ function ACDCollection({ index, source, selection, showRaw, onOpen }: {
       {original && <Button size="sm" variant="secondary" onClick={() => showRaw(original)}>View collection original</Button>}
     </div>
     <div className="min-h-0 flex-1 space-y-4 overflow-auto p-4">
+      {unavailable && <p role="status" className="text-sm text-theme-secondary">Some declaration metadata is unavailable. View the owning original to inspect the captured collection.</p>}
       {rows.length > 0 && <DeclarationCollection rows={rows} label={selection.scope === 'controller' ? selection.name : 'Program declarations'}>
         {row => <SelectedEntity index={index} source={source} selection={row.selection} showRaw={showRaw} onOpen={onOpen} />}
       </DeclarationCollection>}
-      {missingKinds.map(kind => <p key={kind} role="status" className="text-sm text-theme-secondary">{collectionLabel(kind)}: {supplied === undefined
+      {missingKinds.map(kind => <p key={kind} role="status" className="text-sm text-theme-secondary">{collectionLabel(kind)}: {unavailable
+        ? 'Unavailable. The indexed declarations may be incomplete.' : supplied === undefined
         ? 'Availability not supplied. View the owning original to inspect the captured collection.'
         : kind !== 'dataType' && supplied.includes(kind) ? 'Empty in the exported owner.' : 'Not supplied in the exported owner.'}</p>)}
     </div>

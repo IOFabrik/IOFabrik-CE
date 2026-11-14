@@ -138,7 +138,8 @@ export function buildACDOrganizer(index: ExplodedPreviewIndex) {
     folder('aois', 'Add-On Instructions', index.aois.map(ownerNode), true),
     folder('data-types', 'Data Types', declarations('dataType').length ? DATA_TYPE_CATEGORIES.map(([category, label]) =>
       folder(`types:${category}`, label, declarations('dataType').filter(entry => dataTypeCategory({
-        family: entry.attributes.Family, class: entry.attributes.Class,
+        // Indexed DataType files are declared definitions, matching normalizeDataType.
+        category: entry.attributes.Family === 'StringFamily' ? 'String' : 'UserDefined',
       }) === category).map(entry => declaration(entry)))) : []),
     folder('logical-model', 'Logical Model', index.programs.map(ownerNode)),
     folder('io', 'I/O Configuration', (index.propertyEntries ?? []).filter(entry => entry.kind === 'module').map(entry =>

@@ -27,13 +27,45 @@ beforeEach(() => { vi.clearAllMocks(); });
 afterEach(cleanup);
 
 describe('captured ACD declaration collections', () => {
+  it.each(['unnamed inline declaration', 'unreadable split declaration'])('keeps %s distinct from an exported empty collection', async failure => {
+    const actual = await vi.importActual<typeof import('ladder-visualizer')>('ladder-visualizer');
+    const root = 'RSLogix5000Content', broken = root + '/Programs/Main/Tags/Broken.xml';
+    const files: Record<string, string> = {
+      [root + '/export-options.yaml']: 'schema_version: 2\nserialization_format: Xml\nxml_attribute_per_line: false\nomit_export_date: true\nunsafe_skip_dependency_check: false\n',
+      [root + '/' + root + '.xml']: '<RSLogix5000Content SoftwareRevision="34.01"><Controller Name="C"><Programs/></Controller></RSLogix5000Content>',
+      [owner]: `<Program Name="Main"><Tags>${failure.startsWith('unnamed') ? '<Tag DataType="DINT"/>' : ''}</Tags><Routines/></Program>`,
+      ...(failure.startsWith('unreadable') ? { [broken]: '<Tag Name="Broken" DataType="DINT"/>' } : {}),
+    };
+    const captured: VerifiedExplodedPreviewSource = {
+      entries: Object.entries(files).map(([path, text]) => ({ path, sizeBytes: new TextEncoder().encode(text).length })),
+      readBytes: async (path, range) => {
+        if (path === broken) throw new Error('Captured declaration is unreadable');
+        return Uint8Array.from(new TextEncoder().encode(files[path])).slice(range.offset, range.offset + range.length);
+      },
+    };
+    const selected = await actual.indexExplodedPreview(captured);
+    expect(selected.programs[0].declarationCollections).toContain('tag');
+    expect(selected.diagnostics.length).toBeGreaterThan(0);
+    render(<ACDSelectedContent index={selected} source={captured} selection={collection('program', owner, ['tag'])} showRaw={vi.fn()} />);
+    expect(screen.queryByText('Tags: Empty in the exported owner.')).not.toBeInTheDocument();
+    expect(screen.getByText(/Some declaration metadata is unavailable/)).toBeVisible();
+  });
+
+  it('does not label an inspected scalar value as unloaded', async () => {
+    mocks.declaration.mockResolvedValue(tagResult('Value', '42'));
+    render(<ACDSelectedContent index={index([entry('Value')])} source={source} selection={collection()} showRaw={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: /Value/ }));
+    expect(await screen.findByRole('cell', { name: '42' })).toBeVisible();
+    expect(screen.queryByText('Not loaded')).not.toBeInTheDocument();
+  });
+
   it('shows every controller record once, sorts and filters without transferring value bodies', () => {
     const selected = index([entry('Zulu'), entry('Alpha'), entry('Alpha', 'tag', 'program', owner)]);
     render(<ACDSelectedContent index={selected} source={source} selection={collection()} showRaw={vi.fn()} />);
     const rows = screen.getByRole('table', { name: 'Controller Tags' });
     expect(within(rows).getAllByText('Alpha')).toHaveLength(1);
     expect(within(rows).getAllByText('Zulu')).toHaveLength(1);
-    expect(within(rows).getAllByText('Not loaded')).toHaveLength(2);
+    expect(within(rows).getAllByText('Inspect value')).toHaveLength(2);
     fireEvent.click(screen.getByRole('button', { name: 'Sort by name' }));
     expect(within(rows).getAllByRole('row')[1]).toHaveTextContent('Alpha');
     fireEvent.change(screen.getByRole('textbox', { name: 'Find program declaration' }), { target: { value: 'Zulu' } });

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { ExplodedPreviewDeclaration, ExplodedPreviewIndex, ExplodedPreviewOwner } from 'ladder-visualizer';
 import type { OrganizerNode } from '../shared/l5x-organizer-model';
 import { acdBrowseEntry, buildACDOrganizer } from './acd-organizer';
+import { parseL5XDocument } from '../shared/l5x-document';
 
 const owner = (name: string, sourcePath: string, kind: 'program' | 'aoi' = 'program'): ExplodedPreviewOwner =>
   ({ name, sourcePath, kind, routines: [{ id: sourcePath + '/Logic.xml', name: 'Logic', type: 'RLL', sourcePath: sourcePath + '/Logic.xml' }] });
@@ -14,6 +15,23 @@ const tag = (name: string, motion?: ExplodedPreviewDeclaration['motion']): Explo
 const descendants = (nodes: OrganizerNode[]): OrganizerNode[] => nodes.flatMap(node => [node, ...descendants(node.children ?? [])]);
 
 describe('ACD Organizer selection identities and motion relationships', () => {
+  it('matches normalized L5X categories for supported declared type headers', () => {
+    const headers: Record<string, string>[] = [
+      { Name: 'NoClass' }, { Name: 'Product', Class: 'ProductDefined' },
+      { Name: 'InputOutput', Class: 'IO' }, { Name: 'Text', Family: 'StringFamily', Class: 'User' },
+    ];
+    const xml = headers.map(attributes => `<DataType ${Object.entries(attributes).map(([key, value]) => `${key}="${value}"`).join(' ')}><Members/></DataType>`).join('');
+    const parsed = parseL5XDocument(`<RSLogix5000Content SchemaRevision="1.0" SoftwareRevision="35.00" TargetType="Controller" TargetName="C"><Controller Name="C"><DataTypes>${xml}</DataTypes></Controller></RSLogix5000Content>`);
+    expect(parsed.success).toBe(true);
+    const declared = parsed.controller!.dataTypes;
+    const expected = Object.fromEntries(declared.map(type => [type.name, type.category]));
+    const { tree } = buildACDOrganizer(index({ declarations: headers.map(attributes => ({
+      kind: 'dataType', name: attributes.Name, scope: 'controller', sourcePath: `DataTypes/${attributes.Name}.xml`, attributes,
+    })) }));
+    const actual = Object.fromEntries(tree.find(node => node.label === 'Data Types')!.children!.flatMap(category =>
+      category.children!.map(type => [type.label, category.key.replace('types:', '')])));
+    expect(actual).toEqual(expected);
+  });
   it('opens owner-scoped collection destinations without conflating equal program names', () => {
     const first = owner('Main', 'Programs/A/A.xml'), second = owner('Main', 'Programs/B/B.xml');
     const data = index({ programs: [first, second] });
@@ -32,11 +50,11 @@ describe('ACD Organizer selection identities and motion relationships', () => {
     });
     const { tree } = buildACDOrganizer(index({ declarations: [
       type('Packet', { Class: 'User' }), type('Text', { Class: 'User', Family: 'StringFamily' }),
-      type('Valve', { Class: 'AddOnDefined' }), type('Timer', { Class: 'Predefined' }), type('IO', { Class: 'ModuleDefined' }),
+      type('Product', { Class: 'ProductDefined' }), type('IO', { Class: 'IO' }),
     ] }));
     expect(tree.find(node => node.label === 'Data Types')!.children!.map(node => [node.label, node.children!.map(child => child.label)])).toEqual([
-      ['User Defined', ['Packet']], ['Strings', ['Text']], ['Add-On Defined', ['Valve']],
-      ['Predefined', ['Timer']], ['Module Defined', ['IO']],
+      ['User Defined', ['Packet', 'Product', 'IO']], ['Strings', ['Text']], ['Add-On Defined', []],
+      ['Predefined', []], ['Module Defined', []],
     ]);
   });
   it('keeps equal names in controller, program and AOI scopes tied to their captured physical owners', () => {
