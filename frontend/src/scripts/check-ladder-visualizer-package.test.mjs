@@ -19,7 +19,7 @@ async function runFixture({ linked = false, installedRevision = revision } = {})
     await mkdir(scripts, { recursive: true });
     await mkdir(installed, { recursive: true });
     await mkdir(resolve(directory, 'node_modules'), { recursive: true });
-    if (linked) await symlink(installed, resolve(directory, 'node_modules/ladder-visualizer'), 'dir');
+    if (linked) await symlink(installed, resolve(directory, 'node_modules/ladder-visualizer'), process.platform === 'win32' ? 'junction' : 'dir');
     const json = (file, value) => writeFile(resolve(directory, file), JSON.stringify(value));
     await json('package.json', { dependencies: { 'ladder-visualizer': dependency } });
     await json('package-lock.json', { packages: {
