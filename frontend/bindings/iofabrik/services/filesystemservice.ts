@@ -132,6 +132,25 @@ export function ReadWorkingCopyACDPreviewFile(projectPath: string, acdPath: stri
 }
 
 /**
+ * ReadWorkingCopyACDPreviewXMLDeclaration returns one selected declaration,
+ * including its supported values and its owner envelope. Other declarations'
+ * value bodies remain in the immutable Go capture. The complete original
+ * remains available separately.
+ */
+export function ReadWorkingCopyACDPreviewXMLDeclaration(projectPath: string, acdPath: string, snapshotID: string, path: string, kind: string, name: string, maxBytes: number): $CancellablePromise<string> {
+    return $Call.ByID(310725490, projectPath, acdPath, snapshotID, path, kind, name, maxBytes);
+}
+
+/**
+ * ReadWorkingCopyACDPreviewXMLDeclarationSchema returns only one declaration's
+ * decorated type structure. Unrelated declarations and all scalar values stay
+ * in the immutable Go capture.
+ */
+export function ReadWorkingCopyACDPreviewXMLDeclarationSchema(projectPath: string, acdPath: string, snapshotID: string, path: string, kind: string, name: string, maxBytes: number): $CancellablePromise<string> {
+    return $Call.ByID(642494525, projectPath, acdPath, snapshotID, path, kind, name, maxBytes);
+}
+
+/**
  * ReadWorkingCopyACDPreviewXMLHeader returns the exact prefix through the first
  * XML opening tag. This keeps tag values and routine bodies out of the WebView.
  */
@@ -145,6 +164,15 @@ export function ReadWorkingCopyACDPreviewXMLHeader(projectPath: string, acdPath:
  */
 export function ReadWorkingCopyACDPreviewXMLMetadata(projectPath: string, acdPath: string, snapshotID: string, path: string, selectedPaths: string[], maxBytes: number): $CancellablePromise<string> {
     return $Call.ByID(2083901831, projectPath, acdPath, snapshotID, path, selectedPaths, maxBytes);
+}
+
+/**
+ * ReadWorkingCopyACDPreviewXMLProperties returns the selected entity's supported
+ * property envelope. Declaration values and unrelated owner bodies remain in
+ * the capture, whose exact original can be opened separately.
+ */
+export function ReadWorkingCopyACDPreviewXMLProperties(projectPath: string, acdPath: string, snapshotID: string, path: string, kind: string, maxBytes: number): $CancellablePromise<string> {
+    return $Call.ByID(3371727743, projectPath, acdPath, snapshotID, path, kind, maxBytes);
 }
 
 /**

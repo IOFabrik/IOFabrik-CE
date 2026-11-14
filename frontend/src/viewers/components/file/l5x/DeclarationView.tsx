@@ -2,7 +2,7 @@ import { SourceAttributeInspector, ConfigurationTable, type PlcDocument } from '
 import { memo, useMemo, useState } from 'react';
 import type {
   AOILocalTag, AOIParameter, NormalizedController, NormalizedDecoratedTagValue,
-  NormalizedProgramLocalTag, NormalizedProgramParameter, NormalizedTagComment, NormalizedTagData,
+  NormalizedProgramLocalTag, NormalizedProgramParameter, NormalizedTagComment, NormalizedTagData, PlcSourceElement,
 } from 'ladder-visualizer';
 import { MetadataPropertyList } from './MetadataInspector';
 import { formatMetadataDimensions, formatMetadataValue, type MetadataField } from './metadata-model';
@@ -73,14 +73,17 @@ const DeclarationComments = memo(function DeclarationComments({ comments, onOpen
   </OrderedItems>;
 });
 
-export const DeclarationDetails = memo(function DeclarationDetails({ declaration, catalog, onOpen, document, sourcePath }: {
+export const DeclarationDetails = memo(function DeclarationDetails({ declaration, catalog, onOpen, document, sourcePath, sourceElements, browseExportedAttributes = false }: {
   declaration: Declaration; catalog: Catalog; onOpen?: OpenView; document?: PlcDocument; sourcePath?: string;
+  sourceElements?: readonly PlcSourceElement[]; browseExportedAttributes?: boolean;
 }) {
   const defaults: NormalizedTagData[] | undefined = useMemo(() => declaration.defaultData === undefined ? undefined
     : Array.isArray(declaration.defaultData) ? declaration.defaultData : [declaration.defaultData], [declaration]);
   return <>
-    <div className="h-80"><SourceAttributeInspector tableOnly pinName className="l5x-attribute-table" document={document} value={declaration} initialPath={sourcePath} /></div>
-    {document && declaration.description && <p className="whitespace-pre-wrap break-words text-xs">{declaration.description}</p>}
+    <div className="h-80"><SourceAttributeInspector tableOnly={!browseExportedAttributes} pinName className="l5x-attribute-table"
+      document={document} sourceElements={sourceElements} value={declaration} initialPath={sourcePath} /></div>
+    {(document || sourceElements) && declaration.description !== undefined &&
+      <MetadataPropertyList fields={[{ label: 'Description', value: declaration.description }]} />}
     {onOpen && catalog.filter(type => type.name === declaration.dataType).length === 1 &&
       <Button variant="ghost" size="sm" aria-label={`Open Data type: ${declaration.dataType}`}
         onClick={() => onOpen({ type: 'data-type', dataTypeName: declaration.dataType }, declaration.dataType)}>Data type: {declaration.dataType}</Button>}

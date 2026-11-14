@@ -1,7 +1,11 @@
 import { createHash, webcrypto } from 'node:crypto';
+import { Blob as NodeBlob } from 'node:buffer';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PreviewNotificationState } from '../../../domain/repo/hooks/usePreviewGeneration';
+// Authored redistributable fixture from ladder-visualizer's fbd-context/cases.json.
+// Its README documents the sanitized topology and cross-scope reference cases.
+import fbdContext from './__fixtures__/acd-fbd-context.json';
 
 const mocks = vi.hoisted(() => ({
   read: vi.fn(),
@@ -9,6 +13,9 @@ const mocks = vi.hoisted(() => ({
   header: vi.fn(),
   metadata: vi.fn(),
   schema: vi.fn(),
+  declaration: vi.fn(),
+  declarationSchema: vi.fn(),
+  properties: vi.fn(),
   release: vi.fn(),
   revision: vi.fn(),
   generate: vi.fn(),
@@ -39,6 +46,18 @@ vi.mock('../../../../bindings/iofabrik/services/filesystemservice', () => ({
   },
   ReadWorkingCopyACDPreviewXMLSchema: (...args: unknown[]) => {
     const result = mocks.schema(...args);
+    return Object.assign(result, { cancelOn: () => result });
+  },
+  ReadWorkingCopyACDPreviewXMLDeclaration: (...args: unknown[]) => {
+    const result = mocks.declaration(...args);
+    return Object.assign(result, { cancelOn: () => result });
+  },
+  ReadWorkingCopyACDPreviewXMLDeclarationSchema: (...args: unknown[]) => {
+    const result = mocks.declarationSchema(...args);
+    return Object.assign(result, { cancelOn: () => result });
+  },
+  ReadWorkingCopyACDPreviewXMLProperties: (...args: unknown[]) => {
+    const result = mocks.properties(...args);
     return Object.assign(result, { cancelOn: () => result });
   },
   ReleaseWorkingCopyACDPreview: (...args: unknown[]) => mocks.release(...args),
@@ -135,8 +154,71 @@ function capture(data: ReturnType<typeof fixture>, snapshotId = 'snapshot') {
     if (!header) throw new Error('Unreadable fixture header');
     return Buffer.from(header).toString('base64');
   });
-  mocks.metadata.mockImplementation(async (_project, _acd, _snapshot, path, _paths, limit) => readFile(path, 0, limit));
   mocks.schema.mockImplementation(async (_project, _acd, _snapshot, path, limit) => readFile(path, 0, limit));
+  const xml = (path: string) => new DOMParser().parseFromString(Buffer.from(
+    data.files.find(file => file.path === path)!.dataBase64, 'base64').toString(), 'text/xml').documentElement;
+  const serialize = (element: Element, limit: number) => {
+    const text = new XMLSerializer().serializeToString(element);
+    if (Buffer.byteLength(text) > limit) throw new Error('Projection exceeds bound');
+    return Buffer.from(text).toString('base64');
+  };
+  mocks.metadata.mockImplementation(async (_project, _acd, _snapshot, path, selectedPaths: string[], limit) => {
+    const original = xml(path);
+    const project = (element: Element, current = ''): Element => {
+      const copy = element.cloneNode(false) as Element;
+      for (const child of element.children) {
+        const childPath = current ? current + '/' + child.tagName : child.tagName;
+        if (selectedPaths.some(selected => selected === childPath || selected.startsWith(childPath + '/'))) {
+          copy.appendChild(project(child, childPath));
+        }
+      }
+      return copy;
+    };
+    return serialize(project(original), limit);
+  });
+  const projectDeclaration = (path: string, kind: string, name: string) => {
+    const element = xml(path), tag = kind === 'tag' ? 'Tag' : kind === 'localTag' ? 'LocalTag' : 'Parameter';
+    if (element.tagName === tag) return element;
+    const wrapper = tag === 'Tag' ? 'Tags' : tag === 'LocalTag' ? 'LocalTags' : 'Parameters';
+    const matches = [...element.children].filter(child => child.tagName === wrapper).flatMap(child => [...child.children])
+      .filter(child => child.tagName === tag && child.getAttribute('Name')?.toUpperCase() === name.toUpperCase());
+    if (matches.length !== 1) throw new Error('Missing or ambiguous declaration');
+    const owner = element.cloneNode(false) as Element;
+    const collection = element.ownerDocument.createElement(wrapper);
+    collection.appendChild(matches[0].cloneNode(true));
+    owner.appendChild(collection);
+    return owner;
+  };
+  mocks.declaration.mockImplementation(async (_project, _acd, _snapshot, path, kind, name, limit) =>
+    serialize(projectDeclaration(path, kind, name), limit));
+  mocks.declarationSchema.mockImplementation(async (_project, _acd, _snapshot, path, kind, name, limit) => {
+    const element = projectDeclaration(path, kind, name);
+    const prune = (node: Element) => {
+      node.removeAttribute('Value');
+      node.removeAttribute('ForceValue');
+      for (const child of [...node.childNodes]) {
+        if (child.nodeType !== Node.ELEMENT_NODE || (child as Element).tagName === 'Element') child.remove();
+        else prune(child as Element);
+      }
+    };
+    prune(element);
+    return serialize(element, limit);
+  });
+  mocks.properties.mockImplementation(async (_project, _acd, _snapshot, path, kind, limit) => {
+    const element = xml(path);
+    const allowed: Record<string, string[]> = {
+      controller: ['Controller', 'Description'],
+      program: ['Description'], aoi: ['Description', 'RevisionNote', 'AdditionalHelpText'],
+      task: ['Description', 'EventInfo', 'ScheduledPrograms', 'ScheduledProgram'],
+      module: ['Description', 'EKey', 'Ports', 'Port', 'Bus', 'Communications', 'Connections', 'Connection', 'InputTag', 'OutputTag'],
+    };
+    const prune = (node: Element) => [...node.children].forEach(child => {
+      if (!allowed[kind].includes(child.tagName)) child.remove();
+      else prune(child);
+    });
+    prune(element);
+    return serialize(element, limit);
+  });
   return { ...data, snapshotId, files: data.files.map(({ path, size }) => ({ path, size })) };
 }
 
@@ -156,6 +238,208 @@ describe('Explorer ACD preview', () => {
     cleanup();
     vi.useRealTimers();
     vi.unstubAllGlobals();
+  });
+
+  it.each([
+    ['Controller Fixture', skeleton],
+    ['MainTask', root + '/Tasks/MainTask.xml'],
+    ['P', root + '/Programs/P/P.xml'],
+    ['Valve', root + '/AddOnInstructionDefinitions/Valve/Valve.xml'],
+    ['Controller tag Counter', root + '/Tags/Counter.xml'],
+    ['Program P tag Counter', root + '/Programs/P/Tags/Counter.xml'],
+    ['Program P parameter Speed', root + '/Programs/P/P.xml'],
+    ['AOI Valve local tag State', root + '/AddOnInstructionDefinitions/Valve/Valve.xml'],
+    ['Packet', root + '/DataTypes/Packet.xml'],
+    ['Drive', root + '/Modules/Drive.xml'],
+  ])('selects %s offline and opens its captured owner original', async (label, path) => {
+    const data = fixture({
+      [root + '/Tags/Counter.xml']: '<Tag Name="Counter" TagType="Base" DataType="DINT"><Data Format="Decorated"><DataValue DataType="DINT" Radix="Decimal" Value="42"/></Data></Tag>',
+      [root + '/Programs/P/Tags/Counter.xml']: '<Tag Name="Counter" TagType="Base" DataType="BOOL"><Data Format="Decorated"><DataValue DataType="BOOL" Radix="Decimal" Value="1"/></Data></Tag>',
+      [root + '/Programs/P/P.xml']: '<Program Name="P" MainRoutineName="Logic"><Parameters><Parameter Name="Speed" DataType="REAL" Usage="Input"><DefaultData Format="Decorated"><DataValue DataType="REAL" Radix="Float" Value="2.5"/></DefaultData></Parameter></Parameters><Routines/></Program>',
+      [root + '/AddOnInstructionDefinitions/Valve/Valve.xml']: '<AddOnInstructionDefinition Name="Valve"><LocalTags><LocalTag Name="State" DataType="DINT"><DefaultData Format="Decorated"><DataValue DataType="DINT" Radix="Decimal" Value="7"/></DefaultData></LocalTag></LocalTags><Routines/></AddOnInstructionDefinition>',
+      [root + '/DataTypes/Packet.xml']: '<DataType Name="Packet" Family="NoFamily" Class="User"><Members><Member Name="Enabled" DataType="BOOL" Dimension="0" Radix="Decimal" Hidden="false" ExternalAccess="Read/Write"/></Members></DataType>',
+      [root + '/Modules/Drive.xml']: '<Module Name="Drive" CatalogNumber="1756-EN2T"><Ports><Port Id="1" Address="3"><Bus Size="17"/></Port></Ports></Module>',
+    });
+    mocks.read.mockResolvedValue(capture(data));
+    render(<ACDPreviewViewer filePath={acdPath} />);
+    await screen.findByRole('button', { name: 'Controller Fixture' });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Find organizer entry' }), { target: { value: label.split(' ').slice(-1)[0] } });
+    fireEvent.click(screen.getByRole('button', { name: label }));
+    expect(await screen.findByRole('button', { name: 'View original' })).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'View original' }));
+    expect(screen.getByRole('combobox', { name: 'Preview file' })).toHaveValue(path);
+    expect((await screen.findByLabelText('Original content')).textContent).toBe(Buffer.from(data.files.find(file => file.path === path)!.dataBase64, 'base64').toString());
+  });
+
+  it('renders actual FBD sheets, scoped block ports and referenced AOIs without unrelated values', async () => {
+    const programPath = root + '/Programs/ProcessSimulation/Routines/MainFBD.xml';
+    const scopedBlock = root + '/Programs/ProcessSimulation/Tags/SharedBlock.xml';
+    const aoiOwner = root + '/AddOnInstructionDefinitions/ZValve/ZValve.xml';
+    const extra: Record<string, string> = { ...fbdContext,
+      [programPath]: fbdContext[programPath as keyof typeof fbdContext].replace('</FBDContent>',
+        '<Sheet Number="2"><IRef ID="200" X="20" Y="20" Operand="FlowInput"/><ORef ID="201" X="200" Y="20" Operand="FinalOutput"/><Wire FromID="200" ToID="201"/></Sheet></FBDContent>'),
+      [scopedBlock]: fbdContext[scopedBlock as keyof typeof fbdContext].replace('Value="0"', 'Value="private-program-value"'),
+      [aoiOwner]: fbdContext[aoiOwner as keyof typeof fbdContext].replace('</LocalTags>',
+        '<LocalTag Name="UnrelatedDefault" DataType="DINT"><DefaultData><![CDATA[' + 'unrelated-private-value'.repeat(20000) + ']]></DefaultData></LocalTag></LocalTags>'),
+    };
+    mocks.read.mockResolvedValue(capture(fixture(extra)));
+    const { container } = render(<ACDPreviewViewer filePath={acdPath} />);
+    await screen.findByRole('button', { name: 'Controller AuthoredFBD' });
+    expect(mocks.declarationSchema).not.toHaveBeenCalled();
+    expect(mocks.file.mock.calls.some(call => String(call[3]).includes('/Routines/'))).toBe(false);
+    fireEvent.change(screen.getByRole('textbox', { name: 'Find organizer entry' }), { target: { value: 'ProcessSimulation' } });
+    fireEvent.click(screen.getByRole('button', { name: 'MainFBD' }));
+    expect(await screen.findByRole('tab', { name: 'Sheet 1' })).toHaveAttribute('aria-selected', 'true');
+    const sheet = screen.getByRole('tabpanel', { name: 'Sheet 1' });
+    expect(sheet).toHaveTextContent('4 elements and 2 connections.');
+    expect(sheet.querySelector('.fbd-instruction-title[aria-label="ADD"]')).not.toBeNull();
+    expect(sheet.querySelector('.fbd-instruction-title[aria-label="ValveAOI"]')).not.toBeNull();
+    expect(sheet.querySelector('[data-port-id="SourceA"][data-port-direction="input"]')).not.toBeNull();
+    expect(sheet.querySelector('[data-port-id="Running"][data-port-direction="output"]')).not.toBeNull();
+    expect(sheet.querySelector('[data-port-id="WrongControllerInput"]')).toBeNull();
+    expect(sheet.querySelector('[data-port-id="HiddenStatus"]')).toBeNull();
+    expect(mocks.declarationSchema).toHaveBeenCalledWith('C:\\Project', 'Controls/Fixture.ACD', 'snapshot', scopedBlock, 'tag', 'SharedBlock', 256 << 10);
+    expect(mocks.file.mock.calls.some(call => call[3] === aoiOwner || call[3] === scopedBlock
+      || call[3] === root + '/Tags/SharedBlock.xml' || call[3] === root + '/Programs/Other/Tags/SharedBlock.xml')).toBe(false);
+    const projected = await Promise.all([...mocks.metadata.mock.results, ...mocks.declarationSchema.mock.results].map(result => result.value));
+    expect(projected.map(value => Buffer.from(value, 'base64').toString()).join('')).not.toMatch(/private-program-value|unrelated-private-value/);
+    fireEvent.keyDown(screen.getByRole('tab', { name: 'Sheet 1' }), { key: 'ArrowRight' });
+    expect(screen.getByRole('tab', { name: 'Sheet 2' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tabpanel', { name: 'Sheet 2' })).toHaveTextContent('2 elements and 1 connections.');
+    expect(container.querySelector('.fbd-diagram')).toHaveAttribute('data-sheet-number', '2');
+    expect(screen.getByRole('tab', { name: 'Sheet 2' })).toHaveFocus();
+    expect(mocks.file.mock.calls.filter(call => call[3] === programPath)).toHaveLength(1);
+    expect(mocks.generate).not.toHaveBeenCalled();
+  });
+
+  it('keeps FBD unavailable-context diagnostics, another sheet and original inspection usable', async () => {
+    const path = root + '/Programs/ProcessSimulation/Routines/MainFBD.xml';
+    const data = fixture({ ...fbdContext,
+      [path]: fbdContext[path as keyof typeof fbdContext].replace('</FBDContent>', '<Sheet Number="2"><IRef ID="100" X="20" Y="20" Operand="FlowInput"/></Sheet></FBDContent>'),
+    });
+    mocks.read.mockResolvedValue(capture(data));
+    mocks.declarationSchema.mockRejectedValue(new Error('unavailable captured schema'));
+    render(<ACDPreviewViewer filePath={acdPath} />);
+    await screen.findByRole('button', { name: 'Controller AuthoredFBD' });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Find organizer entry' }), { target: { value: 'ProcessSimulation' } });
+    fireEvent.click(screen.getByRole('button', { name: 'MainFBD' }));
+    expect(await screen.findByRole('tab', { name: 'Sheet 1' })).toBeVisible();
+    expect(screen.getAllByRole('status').some(status => /schema|metadata|unavailable/i.test(status.textContent ?? ''))).toBe(true);
+    expect(screen.getByRole('tabpanel', { name: 'Sheet 1' }).querySelectorAll('.fbd-element-placeholder')).toHaveLength(1);
+    fireEvent.click(screen.getByRole('tab', { name: 'Sheet 2' }));
+    expect(screen.getByRole('tabpanel', { name: 'Sheet 2' })).toHaveTextContent('1 elements and 0 connections.');
+    expect(mocks.file.mock.calls.some(call => String(call[3]).includes('/Tags/'))).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: 'View original' }));
+    expect(screen.getByRole('combobox', { name: 'Preview file' })).toHaveValue(path);
+    expect((await screen.findByLabelText('Original content')).textContent).toBe(Buffer.from(data.files.find(file => file.path === path)!.dataBase64, 'base64').toString());
+  });
+
+  it('navigates exported motion groups and unresolved members and loads configuration only when selected', async () => {
+    const data = fixture({
+      [root + '/Tags/Motion.xml']: '<Tag Name="Motion" TagType="Base" DataType="MOTION_GROUP"><Data Format="MotionGroup"><MotionGroupParameters CoarseUpdatePeriod="010.0"/></Data></Tag>',
+      [root + '/Tags/Axis.xml']: '<Tag Name="Axis" TagType="Base" DataType="AXIS_VIRTUAL"><Data Format="Axis"><AxisParameters MotionGroup="Motion" MaxSpeed="010.0"/></Data></Tag>',
+      [root + '/Tags/FreeAxis.xml']: '<Tag Name="FreeAxis" TagType="Base" DataType="AXIS_VIRTUAL"><Data Format="Axis"><AxisParameters MotionGroup=""/></Data></Tag>',
+      [root + '/Tags/Orphan.xml']: '<Tag Name="Orphan" TagType="Base" DataType="COORDINATE_SYSTEM"><Data Format="CoordinateSystem"><CoordinateSystemParameters MotionGroupInstance="Missing" DimensionCount="3"/></Data></Tag>',
+    });
+    mocks.read.mockResolvedValue(capture(data));
+    render(<ACDPreviewViewer filePath={acdPath} />);
+    await screen.findByRole('button', { name: 'Controller Fixture' });
+    expect(mocks.file.mock.calls.some(call => String(call[3]).includes('/Tags/'))).toBe(false);
+    fireEvent.change(screen.getByRole('textbox', { name: 'Find organizer entry' }), { target: { value: 'Motion Groups' } });
+    expect(screen.getByRole('button', { name: 'Motion axis Axis' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Ungrouped Axes' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Unresolved Motion Members' })).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Motion axis Axis' }));
+    expect(await screen.findByRole('region', { name: 'AxisParameters' })).toHaveTextContent('MaxSpeed010.0');
+    expect(mocks.file.mock.calls.filter(call => String(call[3]).includes('/Tags/')).map(call => call[3])).toEqual([root + '/Tags/Axis.xml']);
+    fireEvent.click(screen.getByRole('button', { name: 'Motion coordinate system Orphan' }));
+    expect(await screen.findByRole('region', { name: 'CoordinateSystemParameters' })).toHaveTextContent('MotionGroupInstanceMissing');
+    expect(screen.getByRole('button', { name: 'Motion coordinate system Orphan' }).title).toMatch(/missing or has more than one match/);
+    fireEvent.click(screen.getByRole('button', { name: 'View original' }));
+    expect(screen.getByRole('combobox', { name: 'Preview file' })).toHaveValue(root + '/Tags/Orphan.xml');
+    expect((await screen.findByLabelText('Original content')).textContent).toContain('MotionGroupInstance="Missing"');
+  });
+
+  it('selects same-named controller and program declarations without accepting a late result from another scope', async () => {
+    const owner = root + '/Programs/P/P.xml';
+    const data = fixture({
+      [root + '/Tags/Same.xml']: '<Tag Name="Same" TagType="Base" DataType="DINT" ScopeMarker="controller"><Data Format="Decorated"><DataValue DataType="DINT" Value="11"/></Data></Tag>',
+      [owner]: '<Program Name="P"><Tags><Tag Name="Same" TagType="Base" DataType="DINT" ScopeMarker="program"><Data Format="Decorated"><DataValue DataType="DINT" Value="22"/></Data></Tag></Tags><Routines/></Program>',
+    });
+    mocks.read.mockResolvedValue(capture(data));
+    const project = mocks.declaration.getMockImplementation()!;
+    let finish: (value: string) => void = () => {};
+    mocks.declaration.mockImplementation((...args) => args[3] === owner ? new Promise(resolve => { finish = resolve; }) : project(...args));
+    render(<ACDPreviewViewer filePath={acdPath} />);
+    await screen.findByRole('button', { name: 'Controller Fixture' });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Find organizer entry' }), { target: { value: 'Same' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Controller tag Same' }));
+    expect(await screen.findByRole('row', { name: 'ScopeMarker controller' })).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Program P tag Same' }));
+    await waitFor(() => expect(mocks.declaration).toHaveBeenCalledWith('C:\\Project', 'Controls/Fixture.ACD', 'snapshot', owner, 'tag', 'Same', 8 << 20));
+    expect(screen.queryByRole('row', { name: 'ScopeMarker controller' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Controller tag Same' }));
+    expect(await screen.findByRole('row', { name: 'ScopeMarker controller' })).toBeVisible();
+    const late = await project('C:\\Project', 'Controls/Fixture.ACD', 'snapshot', owner, 'tag', 'Same', 8 << 20);
+    await act(async () => finish(late));
+    expect(screen.queryByRole('row', { name: 'ScopeMarker program' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Controller tag Same' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('releases a replaced capture and rejects its late selected declaration', async () => {
+    const owner = root + '/Programs/P/P.xml';
+    const data = fixture({ [owner]: '<Program Name="P"><Parameters><Parameter Name="Demand" DataType="DINT" Usage="Input" OldCaptureMarker="old"/></Parameters><Routines/></Program>' });
+    mocks.read.mockResolvedValueOnce(capture(data, 'old')).mockResolvedValue(capture(data, 'new'));
+    const project = mocks.declaration.getMockImplementation()!;
+    let finish: (value: string) => void = () => {};
+    mocks.declaration.mockImplementation((...args) => args[2] === 'old' ? new Promise(resolve => { finish = resolve; }) : project(...args));
+    const { unmount } = render(<ACDPreviewViewer filePath={acdPath} />);
+    await screen.findByRole('button', { name: 'Controller Fixture' });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Find organizer entry' }), { target: { value: 'Demand' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Program P parameter Demand' }));
+    await waitFor(() => expect(mocks.declaration).toHaveBeenCalled());
+    act(() => {
+      mocks.notification = { status: 'success', published: true, repoPath: 'C:\\Project', filePath: acdPath,
+        startedAt: 0, operationId: 'new-declarations', message: '' };
+      mocks.subscribers.forEach(notify => notify());
+    });
+    await waitFor(() => expect(mocks.release).toHaveBeenCalledWith('C:\\Project', 'Controls/Fixture.ACD', 'old'));
+    await screen.findByRole('button', { name: 'Controller Fixture' });
+    const late = await project('C:\\Project', 'Controls/Fixture.ACD', 'old', owner, 'parameter', 'Demand', 8 << 20);
+    await act(async () => finish(late));
+    expect(screen.queryByRole('row', { name: 'OldCaptureMarker old' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'View original' })).not.toBeInTheDocument();
+    unmount();
+    expect(mocks.release).toHaveBeenCalledWith('C:\\Project', 'Controls/Fixture.ACD', 'new');
+    expect(mocks.release.mock.calls.filter(call => call[2] === 'old')).toHaveLength(1);
+  });
+
+  it('downloads the exact captured owning bytes rather than serialized declaration XML', async () => {
+    const owner = root + '/Programs/P/P.xml';
+    const text = '<Program Name="P" ExportedMarker=" exact &amp; text ">\r\n<!-- température -->\r\n<Tags><Tag Name="Same" TagType="Base" DataType="DINT"><Data Format="Decorated"><DataValue DataType="DINT" Value="3"/></Data></Tag></Tags><Routines/>\r\n</Program>\r\n';
+    mocks.read.mockResolvedValue(capture(fixture({ [owner]: text })));
+    render(<ACDPreviewViewer filePath={acdPath} />);
+    await screen.findByRole('button', { name: 'Controller Fixture' });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Find organizer entry' }), { target: { value: 'Same' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Program P tag Same' }));
+    fireEvent.click(screen.getByRole('button', { name: 'View original' }));
+    expect(screen.getByRole('combobox', { name: 'Preview file' })).toHaveValue(owner);
+    expect((await screen.findByLabelText('Original content')).textContent).toBe(text);
+    const create = vi.fn((_blob: unknown) => 'blob:captured-original'), revoke = vi.fn();
+    vi.stubGlobal('Blob', NodeBlob);
+    vi.stubGlobal('URL', class extends URL { static createObjectURL = create; static revokeObjectURL = revoke; });
+    const downloads: HTMLAnchorElement[] = [];
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) { downloads.push(this); });
+    try {
+      fireEvent.click(screen.getByRole('button', { name: 'Download original' }));
+      expect(create).toHaveBeenCalledOnce();
+      const blob = create.mock.calls[0][0] as NodeBlob;
+      expect(Buffer.from(await blob.arrayBuffer())).toEqual(Buffer.from(text));
+      expect(downloads[0].download).toBe('P.xml');
+      await waitFor(() => expect(revoke).toHaveBeenCalledWith('blob:captured-original'));
+    } finally {
+      click.mockRestore();
+    }
   });
 
   it('requests compact owner metadata without transferring a large inline default', async () => {
@@ -213,7 +497,8 @@ describe('Explorer ACD preview', () => {
     expect(screen.getByRole('button', { name: 'Valve' })).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: 'Expand P' }));
     fireEvent.click(screen.getByRole('button', { name: 'Diagram' }));
-    expect(await screen.findByText(/graphical preview is unavailable/i)).toBeVisible();
+    if (type === 'SFC') expect(await screen.findByText(/graphical preview is unavailable/i)).toBeVisible();
+    else await waitFor(() => expect(screen.queryByText('Loading routine…')).not.toBeInTheDocument());
     expect(mocks.header.mock.calls.some(call => call[3] === unrelated)).toBe(true);
     expect(mocks.file.mock.calls.some(call => call[3] === unrelated)).toBe(false);
     fireEvent.click(screen.getByRole('button', { name: 'View original' }));

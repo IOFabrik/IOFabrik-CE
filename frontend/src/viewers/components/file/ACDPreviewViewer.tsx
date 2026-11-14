@@ -2,8 +2,6 @@ import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, type Re
 import {
   indexExplodedPreview,
   type ExplodedPreviewIndex,
-  type ExplodedPreviewOwner,
-  type ExplodedPreviewRoutineEntry,
   type VerifiedExplodedPreviewSource,
 } from 'ladder-visualizer';
 import {
@@ -13,6 +11,7 @@ import {
   ReadWorkingCopyACDPreviewXMLHeader,
   ReadWorkingCopyACDPreviewXMLMetadata,
   ReadWorkingCopyACDPreviewXMLSchema,
+  ReadWorkingCopyACDPreviewXMLDeclaration, ReadWorkingCopyACDPreviewXMLDeclarationSchema, ReadWorkingCopyACDPreviewXMLProperties,
   ReleaseWorkingCopyACDPreview,
 } from '../../../../bindings/iofabrik/services/filesystemservice';
 import type { ACDPreviewFile, ACDPreviewSnapshot, ACDPreviewStatus } from '../../../../bindings/iofabrik/services/models';
@@ -25,10 +24,11 @@ import type { ViewerProps } from '../../registry/viewer-registry';
 import { L5XNavigationTree } from '../shared/L5XEntityNavigator';
 import PlcModeViewer from '../shared/PlcModeViewer';
 import L5XProjectOrganizer from '../shared/L5XProjectOrganizer';
-import type { OrganizerNode } from '../shared/l5x-organizer-model';
 import { getPathFileName } from '../shared/path-utils';
 import CodeMirrorTextViewer from '../text/CodeMirrorTextViewer';
 import ACDSelectedRoutine from './ACDSelectedRoutine';
+import ACDSelectedContent from './ACDSelectedContent';
+import { buildACDOrganizer, type ACDBrowseEntry } from './acd-organizer';
 
 type PreviewContent = {
   files: ACDPreviewFile[];
@@ -68,6 +68,15 @@ function createSource(project: string, acd: string, snapshot: ACDPreviewSnapshot
     },
     async readXmlMetadata(path, selectedPaths, maxBytes) {
       return decodeBytes(await ReadWorkingCopyACDPreviewXMLMetadata(project, acd, snapshot.snapshotId, path, [...selectedPaths], maxBytes).cancelOn(signal));
+    },
+    async readXmlDeclaration(path, kind, name, maxBytes) {
+      return decodeBytes(await ReadWorkingCopyACDPreviewXMLDeclaration(project, acd, snapshot.snapshotId, path, kind, name, maxBytes).cancelOn(signal));
+    },
+    async readXmlDeclarationSchema(path, kind, name, maxBytes) {
+      return decodeBytes(await ReadWorkingCopyACDPreviewXMLDeclarationSchema(project, acd, snapshot.snapshotId, path, kind, name, maxBytes).cancelOn(signal));
+    },
+    async readXmlProperties(path, kind, maxBytes) {
+      return decodeBytes(await ReadWorkingCopyACDPreviewXMLProperties(project, acd, snapshot.snapshotId, path, kind, maxBytes).cancelOn(signal));
     },
     async readXmlSchema(path, maxBytes) {
       return decodeBytes(await ReadWorkingCopyACDPreviewXMLSchema(project, acd, snapshot.snapshotId, path, maxBytes).cancelOn(signal));
@@ -147,43 +156,19 @@ function PreviewRaw({ content, path, onSelect }: { content?: PreviewContent; pat
   );
 }
 
-function ownerNode(owner: ExplodedPreviewOwner): OrganizerNode {
-  return {
-    key: owner.sourcePath, label: owner.name, icon: owner.kind,
-    children: owner.routines.map(routine => ({
-      key: routine.id, label: routine.name, icon: 'routine', selectionId: routine.id,
-    })),
-  };
-}
-
 function PreviewOrganizer({ index, selected, onSelect, children }: {
   index: ExplodedPreviewIndex;
-  selected?: ExplodedPreviewRoutineEntry;
-  onSelect: (routine: ExplodedPreviewRoutineEntry) => void;
+  selected?: ACDBrowseEntry;
+  onSelect: (selection: ACDBrowseEntry) => void;
   children: ReactNode;
 }) {
-  const { tree, routines } = useMemo(() => {
-    const programs = new Map(index.programs.map(owner => [owner.name.toUpperCase(), ownerNode(owner)]));
-    const tree: OrganizerNode[] = [
-      { key: 'controller', label: index.controllerName ? `Controller ${index.controllerName}` : 'Controller', icon: 'controller' },
-      { key: 'tasks', label: 'Tasks', icon: 'folder', defaultExpanded: true, children: [
-        ...index.tasks.map(task => ({
-          key: task.sourcePath, label: task.name, icon: 'task' as const, defaultExpanded: true,
-          children: [...new Set(task.scheduledPrograms.map(name => name.toUpperCase()))].flatMap(name => programs.get(name) ?? []),
-        })),
-        { key: 'unscheduled', label: 'Unscheduled', icon: 'folder', defaultExpanded: true, children: index.unscheduledPrograms.map(ownerNode) },
-      ] },
-      { key: 'aois', label: 'Add-On Instructions', icon: 'folder', defaultExpanded: true, children: index.aois.map(ownerNode) },
-    ];
-    return { tree, routines: new Map([...index.programs, ...index.aois].flatMap(owner => owner.routines.map(routine => [routine.id, routine]))) };
-  }, [index]);
-
+  const { tree, selections } = useMemo(() => buildACDOrganizer(index), [index]);
   return (
     <div className="flex h-full min-h-0 overflow-hidden">
       <L5XProjectOrganizer programs={[]} className="w-64 shrink-0 border-r border-shell-divider">
         <L5XNavigationTree tree={tree} selectedId={selected?.id} onSelect={node => {
-          const routine = routines.get(node.key);
-          if (routine) onSelect(routine);
+          const selection = node.selectionId && selections.get(node.selectionId);
+          if (selection) onSelect(selection);
         }} />
       </L5XProjectOrganizer>
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">{children}</div>
@@ -204,7 +189,7 @@ function PreviewPanel({ filePath, content, eligible, canRegenerate, regenerating
   generate: () => void;
   retry: () => void;
 }) {
-  const [selected, setSelected] = useState<ExplodedPreviewRoutineEntry>();
+  const [selected, setSelected] = useState<ACDBrowseEntry>();
   const [rawPath, setRawPath] = useState('');
   const reason = eligible ? content?.reason : captureFailures.unsafe;
   const recoveryActions = (
@@ -235,13 +220,16 @@ function PreviewPanel({ filePath, content, eligible, canRegenerate, regenerating
       pretty={showRaw => {
         if (reason) return problem;
         if (!content?.index || !content.source) return <CheckingPreview />;
-        return <PreviewOrganizer index={content.index} selected={selected} onSelect={routine => {
-          setSelected(routine);
-          setRawPath(routine.structuredTextPath ?? routine.sourcePath);
+        return <PreviewOrganizer index={content.index} selected={selected} onSelect={selected => {
+          setSelected(selected);
+          const selection = selected.selection;
+          setRawPath(selection.kind === 'routine' ? selection.entry.structuredTextPath ?? selection.entry.sourcePath : selection.entry.sourcePath);
         }}>
           {selected
-            ? <ACDSelectedRoutine key={selected.id} index={content.index} source={content.source} selection={selected} showRaw={showRaw} />
-            : <p className="p-4 text-sm text-theme-secondary">Select a routine in the Project Organizer.</p>}
+            ? selected.selection.kind === 'routine'
+              ? <ACDSelectedRoutine key={selected.id} index={content.index} source={content.source} selection={selected.selection.entry} showRaw={showRaw} />
+              : <ACDSelectedContent key={selected.id} index={content.index} source={content.source} selection={selected.selection} showRaw={showRaw} />
+            : <p className="p-4 text-sm text-theme-secondary">Select an entry in the Project Organizer.</p>}
         </PreviewOrganizer>;
       }}
       raw={content || reason ? (
