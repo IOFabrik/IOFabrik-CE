@@ -13,8 +13,9 @@
     "lint:hygiene": "node ./src/scripts/enforce-frontend-hygiene.mjs",
     "typecheck": "tsc --noEmit",
     "ci:guards": "npm run lint && npm run check:ladder-visualizer && npm run typecheck",
-    "check:ladder-visualizer": "node ./src/scripts/check-ladder-visualizer-package.mjs",
+    "check:ladder-visualizer": "node --test ./src/scripts/check-ladder-visualizer-package.test.mjs && node ./src/scripts/check-ladder-visualizer-package.mjs",
     "test": "vitest run",
+    "test:plc-journeys": "node ./src/scripts/check-plc-viewer-journeys.mjs",
     "test:watch": "vitest"
   },
   "dependencies": {
@@ -32,7 +33,7 @@
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "cmdk": "^1.1.1",
-    "ladder-visualizer": "git+https://github.com/IOFabrik/ladder-visualizer.git#828cb3a0fe228394793613df1b60ad11f95eb367",
+    "ladder-visualizer": "git+https://github.com/IOFabrik/ladder-visualizer.git#fda7231ea3b5af9038c56748fac332950c6ff976",
     "lucide-react": "^0.562.0",
     "online-3d-viewer": "^0.18.0",
     "pixelmatch": "^7.1.0",

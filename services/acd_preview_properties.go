@@ -48,7 +48,7 @@ func acdPropertyPaths(kind string) (string, map[string]bool) {
 	case "module":
 		return "Module", map[string]bool{
 			"Description": true, "EKey": false, "Ports": false, "Ports/Port": false, "Ports/Port/Bus": false,
-			"Communications": false, "Communications/Connections": false, "Communications/Connections/Connection": false,
+			"Communications": false, "Communications/ConfigTag": false, "Communications/Connections": false, "Communications/Connections/Connection": false,
 			"Communications/Connections/Connection/InputTag": false, "Communications/Connections/Connection/OutputTag": false,
 		}
 	}

@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { readFile, realpath } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -10,10 +10,12 @@ const immutableDependencyPattern = new RegExp(
 const npmLockResolutionPattern =
   /^git\+(?:https:\/\/github\.com\/|ssh:\/\/git@github\.com\/)IOFabrik\/ladder-visualizer\.git#[0-9a-f]{40}$/;
 
-const [packageJson, packageLock, visualizerPackage] = await Promise.all([
+const [packageJson, packageLock, visualizerPackage, installedLock, installedPath] = await Promise.all([
   readJson(resolve(frontendRoot, 'package.json')),
   readJson(resolve(frontendRoot, 'package-lock.json')),
   readJson(resolve(frontendRoot, 'node_modules/ladder-visualizer/package.json')),
+  readJson(resolve(frontendRoot, 'node_modules/.package-lock.json')),
+  realpath(resolve(frontendRoot, 'node_modules/ladder-visualizer')),
 ]);
 
 const dependency = packageJson.dependencies?.['ladder-visualizer'];
@@ -37,6 +39,18 @@ assert(
 assert(
   typeof lockedPackage?.integrity === 'string' && lockedPackage.integrity.startsWith('sha512-'),
   'frontend/package-lock.json must record package integrity for ladder-visualizer.',
+);
+
+assert(
+  installedPath === resolve(frontendRoot, 'node_modules/ladder-visualizer'),
+  'PLC journeys require the installed package, not a linked source checkout.',
+);
+const installedPackage = installedLock.packages?.['node_modules/ladder-visualizer'];
+assert(
+  typeof installedPackage?.resolved === 'string' &&
+    npmLockResolutionPattern.test(installedPackage.resolved) &&
+    installedPackage.resolved.slice(-40) === dependency.slice(-40),
+  'The installed ladder-visualizer package must resolve to the same pinned Git commit.',
 );
 
 assert(

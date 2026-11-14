@@ -6,6 +6,7 @@ import type {
 import type { OrganizerNode } from '../shared/l5x-organizer-model';
 import type { ACDContentSelection } from './ACDSelectedContent';
 import { DATA_TYPE_CATEGORIES, dataTypeCategory } from '../shared/data-type-category';
+import { acdModuleNodes } from './acd-module-hierarchy';
 
 export type ACDBrowseSelection = ACDContentSelection | { readonly kind: 'routine'; readonly entry: ExplodedPreviewRoutineEntry };
 export interface ACDBrowseEntry { readonly id: string; readonly selection: ACDBrowseSelection }
@@ -78,10 +79,11 @@ export function buildACDOrganizer(index: ExplodedPreviewIndex) {
     const key = JSON.stringify([owner.kind, owner.sourcePath]);
     const children = [
       ...(owner.kind === 'program' ? [collection('Parameters and Local Tags', ['tag', 'parameter', 'localTag'], owner)]
-        : (['tag', 'parameter', 'localTag'] as const).flatMap(kind => {
-        const entries = declarations(kind, owner);
-        return entries.length ? [folder(key + ':' + kind, kind === 'tag' ? 'Tags' : kind === 'parameter' ? 'Parameters' : 'Local Tags', entries.map(entry => declaration(entry)))] : [];
-      })),
+        : [
+          ...(declarations('tag', owner).length ? [collection('Tags', ['tag'], owner)] : []),
+          collection('Parameters', ['parameter'], owner),
+          collection('Local Tags', ['localTag'], owner),
+        ]),
       ...owner.routines.map(entry => select(entry.id, { kind: 'routine', entry }, {
         key: entry.id, label: entry.name, icon: 'routine',
       })),
@@ -142,8 +144,7 @@ export function buildACDOrganizer(index: ExplodedPreviewIndex) {
         category: entry.attributes.Family === 'StringFamily' ? 'String' : 'UserDefined',
       }) === category).map(entry => declaration(entry)))) : []),
     folder('logical-model', 'Logical Model', index.programs.map(ownerNode)),
-    folder('io', 'I/O Configuration', (index.propertyEntries ?? []).filter(entry => entry.kind === 'module').map(entry =>
-      property(entry, { key: entry.sourcePath, label: entry.name, icon: 'module' }))),
+    folder('io', 'I/O Configuration', acdModuleNodes(index, property)),
   ];
   return { tree, selections };
 }

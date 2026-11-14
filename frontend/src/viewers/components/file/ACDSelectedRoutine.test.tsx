@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ExplodedPreviewIndex, VerifiedExplodedPreviewSource } from 'ladder-visualizer';
 import ACDSelectedRoutine from './ACDSelectedRoutine';
@@ -39,5 +39,27 @@ describe('selected ACD routine descriptions', () => {
     expect(screen.getByRole('button', { name: 'View original' })).toBeVisible();
     expect(screen.queryByText('Selected routine body')).not.toBeInTheDocument();
     expect(source.readBytes).not.toHaveBeenCalled();
+  });
+
+  it.each(['success', 'failure'])('hides the old source immediately and ignores its late %s after replacement', async outcome => {
+    const routine = { name: 'Logic', type: 'ST', description: 'old captured description' };
+    load.mockResolvedValueOnce({ routine, diagnostics: [] });
+    const selection = { id: 'routine.xml', sourcePath: 'routine.xml', name: 'Logic', type: 'ST' };
+    const view = render(<ACDSelectedRoutine index={index} source={source} selection={selection} showRaw={vi.fn()} />);
+    expect(await screen.findByText('old captured description')).toBeVisible();
+    let finish!: (value: unknown) => void;
+    let fail!: (reason: unknown) => void;
+    load.mockReturnValueOnce(new Promise((resolve, reject) => { finish = resolve; fail = reject; }));
+    const replacement = { ...source };
+    view.rerender(<ACDSelectedRoutine index={index} source={replacement} selection={selection} showRaw={vi.fn()} />);
+    expect(screen.queryByText('old captured description')).not.toBeInTheDocument();
+    expect(screen.getByText('Loading routine…')).toBeVisible();
+    view.unmount();
+    await act(async () => {
+      if (outcome === 'success') finish({ routine, diagnostics: [] });
+      else fail(new Error('discarded old request'));
+    });
+    expect(screen.queryByText('Selected routine body')).not.toBeInTheDocument();
+    expect(load.mock.calls[1][3].signal.aborted).toBe(true);
   });
 });

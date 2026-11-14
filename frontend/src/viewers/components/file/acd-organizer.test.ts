@@ -131,9 +131,11 @@ describe('ACD Organizer selection identities and motion relationships', () => {
       { kind: 'controller', name: 'Controller', sourcePath: 'RSLogix5000Content.xml', attributes: { Name: 'Controller' } },
       { kind: 'module', name: 'Drive', sourcePath: 'Modules/Physical.xml', attributes: { Name: 'Drive' } },
     ] }));
-    const module = tree.find(node => node.label === 'I/O Configuration')!.children![0];
+    const module = descendants(tree.find(node => node.label === 'I/O Configuration')!.children ?? [])
+      .find(node => node.label === 'Drive')!;
     const selection = selections.get(module.selectionId!)?.selection;
     expect(selection?.kind === 'properties' && selection.entry.sourcePath).toBe('Modules/Physical.xml');
+    expect(module.notice).toContain('Module relationships are unavailable');
     expect(tree.find(node => node.label === 'Data Types')?.notice).toBe('No browsable entries were found. Use Raw to inspect the captured files.');
   });
 });

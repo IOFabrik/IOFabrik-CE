@@ -75,8 +75,8 @@ export interface DeclarationCollectionRow {
 }
 
 /** Shared list controls for normalized L5X rows and bounded ACD index rows. */
-function DeclarationCollectionView<Row extends DeclarationCollectionRow>({ rows, label = 'Program declarations', children }: {
-  rows: readonly Row[]; label?: string; children: (row: Row) => ReactNode;
+function DeclarationCollectionView<Row extends DeclarationCollectionRow>({ rows, label = 'Program declarations', searchLabel = 'Find program declaration', children }: {
+  rows: readonly Row[]; label?: string; searchLabel?: string; children: (row: Row) => ReactNode;
 }) {
   const [query, setQuery] = useState('');
   const [usage, setUsage] = useState('all');
@@ -95,7 +95,7 @@ function DeclarationCollectionView<Row extends DeclarationCollectionRow>({ rows,
   const collections = rows.some(row => row.collection !== undefined);
   return <section aria-label={label === 'Program declarations' ? 'Parameters and Local Tags' : label} className="space-y-3">
     <div className="flex flex-wrap gap-2">
-      <Input aria-label="Find program declaration" placeholder="Find a name or data type" className="h-9 min-w-40 flex-1 text-xs"
+      <Input aria-label={searchLabel} placeholder="Find a name or data type" className="h-9 min-w-40 flex-1 text-xs"
         value={query} onChange={event => setQuery(event.target.value)} />
       <div className="min-w-40" role="group" aria-label="Filter by Usage"><Select value={usage} onValueChange={setUsage} options={options} /></div>
       <Button size="sm" variant="secondary" aria-label="Sort by name" onClick={() => setSort(sort === 'ascending' ? 'descending' : 'ascending')}>
@@ -110,7 +110,7 @@ function DeclarationCollectionView<Row extends DeclarationCollectionRow>({ rows,
     ]}>
       {children}
     </OrderedItems>
-    {!filtered.length && <p className="text-xs text-theme-secondary">No matching declarations. Change the filters or select another program.</p>}
+    {!filtered.length && <p className="text-xs text-theme-secondary">No matching declarations. Change the filters or select another collection.</p>}
   </section>;
 }
 

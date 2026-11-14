@@ -173,6 +173,7 @@ func (f *FileSystemService) ReadWorkingCopyACDPreviewXMLMetadata(ctx context.Con
 	}
 	seenDeclarationCollections := make(map[string]bool)
 	declarationOwner := false
+	modulePortsSeen, moduleBusSeen := false, false
 	for {
 		start := bomSize + decoder.InputOffset()
 		token, err := decoder.Token()
@@ -215,6 +216,24 @@ func (f *FileSystemService) ReadWorkingCopyACDPreviewXMLMetadata(ctx context.Con
 					return "", errors.New("the task schedule metadata contains unsupported content")
 				}
 			}
+			if len(stack) > 0 && stack[0] == "Module" && wanted["Ports/Port/Bus"] {
+				parentPath := strings.Join(stack[1:], "/")
+				if len(stack) == 1 && (opaqueACDPropertyElement(token.Name.Local) || token.Name.Local == "Ports" && (token.Name.Space != "" || modulePortsSeen)) ||
+					parentPath == "Ports" && (token.Name.Local != "Port" || token.Name.Space != "") ||
+					parentPath == "Ports/Port" && (token.Name.Local != "Bus" || token.Name.Space != "" || moduleBusSeen) ||
+					parentPath == "Ports/Port/Bus" {
+					return "", errors.New("the module topology metadata contains unsupported content")
+				}
+				if len(stack) == 1 && token.Name.Local == "Ports" {
+					modulePortsSeen = true
+				}
+				if parentPath == "Ports" {
+					moduleBusSeen = false
+				}
+				if parentPath == "Ports/Port" {
+					moduleBusSeen = true
+				}
+			}
 			name := token.Name.Local
 			if token.Name.Space != "" {
 				name = "{" + token.Name.Space + "}" + name
@@ -255,6 +274,12 @@ func (f *FileSystemService) ReadWorkingCopyACDPreviewXMLMetadata(ctx context.Con
 			}
 			if declarationOwner && strings.Trim(string(token), " \t\r\n") != "" && (len(stack) == 1 || len(stack) == 2 && declarationCollections[stack[1]] != "") {
 				return "", errors.New("the declaration scope metadata contains unavailable text")
+			}
+			if len(stack) > 0 && stack[0] == "Module" && wanted["Ports/Port/Bus"] && strings.Trim(string(token), " \t\r\n") != "" {
+				path := strings.Join(stack[1:], "/")
+				if path == "" || path == "Ports" || path == "Ports/Port" || path == "Ports/Port/Bus" {
+					return "", errors.New("the module topology metadata contains unavailable text")
+				}
 			}
 		case xml.ProcInst:
 			if (len(stack) != 0 || rootClosed) && strings.EqualFold(token.Target, "xml") {
