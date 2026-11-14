@@ -555,7 +555,7 @@ describe('Explorer ACD preview', () => {
     fireEvent.click(firstOrganizerEntry(family === 'routine' ? 'Logic' : family === 'properties' ? 'MainTask' : 'Program P parameter Demand'));
     await waitFor(() => expect(pendingArgs.length).toBeGreaterThan(0));
     const signals = family === 'routine' ? mocks.fileSignals : family === 'properties' ? mocks.propertySignals : mocks.declarationSignals;
-    const signal = signals.at(-1)!;
+    const signal = signals[signals.length - 1]!;
     expect(signal.aborted).toBe(false);
     const tabName = family === 'routine' ? 'Logic' : family === 'properties' ? 'MainTask Properties' : 'Demand';
     fireEvent.click(within(screen.getByRole('tab', { name: tabName })).getByRole('button', { name: 'Close tab' }));

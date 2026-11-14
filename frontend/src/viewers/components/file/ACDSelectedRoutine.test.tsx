@@ -44,7 +44,7 @@ describe('selected ACD routine descriptions', () => {
   it.each(['success', 'failure'])('hides the old source immediately and ignores its late %s after replacement', async outcome => {
     const routine = { name: 'Logic', type: 'ST', description: 'old captured description' };
     load.mockResolvedValueOnce({ routine, diagnostics: [] });
-    const selection = { id: 'routine.xml', sourcePath: 'routine.xml', name: 'Logic', type: 'ST' };
+    const selection = { id: 'routine.xml', sourcePath: 'routine.xml', name: 'Logic', type: 'ST' as const };
     const view = render(<ACDSelectedRoutine index={index} source={source} selection={selection} showRaw={vi.fn()} />);
     expect(await screen.findByText('old captured description')).toBeVisible();
     let finish!: (value: unknown) => void;
