@@ -1,4 +1,5 @@
 import { createHash, webcrypto } from 'node:crypto';
+import { StrictMode } from 'react';
 import { Blob as NodeBlob } from 'node:buffer';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -16,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   declaration: vi.fn(),
   declarationSchema: vi.fn(),
   properties: vi.fn(),
+  propertySignals: [] as AbortSignal[],
   release: vi.fn(),
   revision: vi.fn(),
   generate: vi.fn(),
@@ -58,7 +60,7 @@ vi.mock('../../../../bindings/iofabrik/services/filesystemservice', () => ({
   },
   ReadWorkingCopyACDPreviewXMLProperties: (...args: unknown[]) => {
     const result = mocks.properties(...args);
-    return Object.assign(result, { cancelOn: () => result });
+    return Object.assign(result, { cancelOn: (signal: AbortSignal) => { mocks.propertySignals.push(signal); return result; } });
   },
   ReleaseWorkingCopyACDPreview: (...args: unknown[]) => mocks.release(...args),
 }));
@@ -105,6 +107,8 @@ const original = (path: string, text: string) => ({
   dataBase64: Buffer.from(text).toString('base64'),
 });
 const sha256 = (data: string) => createHash('sha256').update(data).digest('hex');
+// Tasks and Logical Model intentionally expose the same semantic destination.
+const firstOrganizerEntry = (name: string) => within(screen.getByRole('navigation', { name: 'Project entries' })).getAllByRole('button', { name })[0];
 
 function fixture(extra: Record<string, string> = {}) {
   const options = 'schema_version: 2\nserialization_format: Xml\nxml_attribute_per_line: false\nomit_export_date: true\nunsafe_skip_dependency_check: false\n';
@@ -227,6 +231,7 @@ describe('Explorer ACD preview', () => {
     vi.resetAllMocks();
     vi.stubGlobal('crypto', webcrypto);
     vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+    mocks.propertySignals.length = 0;
     mocks.sdkEnabled = false;
     mocks.busy = false;
     mocks.notification = null;
@@ -238,6 +243,90 @@ describe('Explorer ACD preview', () => {
     cleanup();
     vi.useRealTimers();
     vi.unstubAllGlobals();
+  });
+
+  it('opens controller, task and program properties in reusable common-shell tabs with independent expansion', async () => {
+    mocks.read.mockResolvedValue(capture(fixture()));
+    render(<ACDPreviewViewer filePath={acdPath} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Controller Fixture' }));
+    expect(await screen.findByRole('tab', { name: 'Controller Properties' })).toHaveAttribute('aria-selected', 'true');
+    expect(await screen.findByRole('row', { name: 'Name Fixture' })).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse MainTask' }));
+    expect(screen.getByRole('tab', { name: 'Controller Properties' })).toHaveAttribute('aria-selected', 'true');
+    fireEvent.click(screen.getByRole('button', { name: 'MainTask' }));
+    expect(await screen.findByRole('tab', { name: 'MainTask Properties' })).toHaveAttribute('aria-selected', 'true');
+    expect(await screen.findByRole('row', { name: 'Type CONTINUOUS' })).toBeVisible();
+    fireEvent.click(await screen.findByRole('button', { name: 'Open scheduled program P' }));
+    expect(await screen.findByRole('tab', { name: 'P Properties' })).toHaveAttribute('aria-selected', 'true');
+    expect(await screen.findByRole('row', { name: 'MainRoutineName Logic' })).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Controller Fixture' }));
+    expect(screen.getAllByRole('tab', { name: 'Controller Properties' })).toHaveLength(1);
+    expect(screen.getAllByRole('tab')).toHaveLength(3);
+    fireEvent.click(screen.getByRole('button', { name: 'Hide navigator' }));
+    expect(screen.queryByRole('textbox', { name: 'Find organizer entry' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Show navigator' }));
+    expect(screen.getByRole('textbox', { name: 'Find organizer entry' })).toBeVisible();
+  });
+
+  it('loads properties with live request scopes under the application StrictMode', async () => {
+    mocks.read.mockResolvedValue(capture(fixture()));
+    const view = render(<StrictMode><ACDPreviewViewer filePath={acdPath} /></StrictMode>);
+    fireEvent.click(await screen.findByRole('button', { name: 'Controller Fixture' }));
+    expect(await screen.findByRole('row', { name: 'Name Fixture' })).toBeVisible();
+    expect(mocks.propertySignals.some(signal => !signal.aborted)).toBe(true);
+    view.unmount();
+    expect(mocks.propertySignals.every(signal => signal.aborted)).toBe(true);
+  });
+
+  it('reuses one program properties tab across task and logical model occurrences', async () => {
+    mocks.read.mockResolvedValue(capture(fixture()));
+    render(<ACDPreviewViewer filePath={acdPath} />);
+    await screen.findByRole('button', { name: 'Controller Fixture' });
+    fireEvent.click(screen.getByRole('button', { name: 'P' }));
+    expect(await screen.findByRole('tab', { name: 'P Properties' })).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Expand Logical Model' }));
+    const programs = screen.getAllByRole('button', { name: 'P' });
+    expect(programs).toHaveLength(2);
+    fireEvent.click(programs[1]);
+    expect(screen.getAllByRole('tab', { name: 'P Properties' })).toHaveLength(1);
+    expect(mocks.properties.mock.calls.filter(call => call[4] === 'program')).toHaveLength(1);
+  });
+
+  it('cannot revive a closed properties tab with a delayed result and keeps another tab usable', async () => {
+    mocks.read.mockResolvedValue(capture(fixture()));
+    const properties = mocks.properties.getMockImplementation()!;
+    let finish: (value: string) => void = () => {};
+    mocks.properties.mockImplementation((...args) => args[4] === 'controller'
+      ? new Promise(resolve => { finish = resolve; }) : properties(...args));
+    render(<ACDPreviewViewer filePath={acdPath} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Controller Fixture' }));
+    const controller = await screen.findByRole('tab', { name: 'Controller Properties' });
+    await waitFor(() => expect(mocks.properties).toHaveBeenCalled());
+    fireEvent.click(within(controller).getByRole('button', { name: 'Close tab' }));
+    expect(mocks.propertySignals[0].aborted).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'MainTask' }));
+    expect(await screen.findByRole('row', { name: 'Type CONTINUOUS' })).toBeVisible();
+    await act(async () => finish(await properties('C:\\Project', 'Controls/Fixture.ACD', 'snapshot', skeleton, 'controller', 8 << 20)));
+    expect(screen.queryByRole('tab', { name: 'Controller Properties' })).not.toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'MainTask Properties' })).toHaveAttribute('aria-selected', 'true');
+    expect(mocks.propertySignals[mocks.propertySignals.length - 1].aborted).toBe(false);
+    expect(mocks.release).not.toHaveBeenCalled();
+  });
+
+  it('keeps two viewer sessions isolated and releases each exact capture on close', async () => {
+    const data = fixture();
+    mocks.read.mockResolvedValueOnce(capture(data, 'first-session')).mockResolvedValueOnce(capture(data, 'second-session'));
+    const first = render(<ACDPreviewViewer filePath={acdPath} />);
+    const second = render(<ACDPreviewViewer filePath={'C:\\Project\\Other.ACD'} />);
+    await waitFor(() => expect(screen.getAllByRole('button', { name: 'Controller Fixture' })).toHaveLength(2));
+    fireEvent.click(within(first.container).getByRole('button', { name: 'Controller Fixture' }));
+    expect(await within(first.container).findByRole('tab', { name: 'Controller Properties' })).toBeVisible();
+    expect(within(second.container).queryByRole('tab')).not.toBeInTheDocument();
+    first.unmount();
+    expect(mocks.release).toHaveBeenCalledWith('C:\\Project', 'Controls/Fixture.ACD', 'first-session');
+    expect(mocks.release.mock.calls.some(call => call[2] === 'second-session')).toBe(false);
+    second.unmount();
+    expect(mocks.release).toHaveBeenCalledWith('C:\\Project', 'Other.ACD', 'second-session');
   });
 
   it.each([
@@ -264,7 +353,7 @@ describe('Explorer ACD preview', () => {
     render(<ACDPreviewViewer filePath={acdPath} />);
     await screen.findByRole('button', { name: 'Controller Fixture' });
     fireEvent.change(screen.getByRole('textbox', { name: 'Find organizer entry' }), { target: { value: label.split(' ').slice(-1)[0] } });
-    fireEvent.click(screen.getByRole('button', { name: label }));
+    fireEvent.click(firstOrganizerEntry(label));
     expect(await screen.findByRole('button', { name: 'View original' })).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: 'View original' }));
     expect(screen.getByRole('combobox', { name: 'Preview file' })).toHaveValue(path);
@@ -288,7 +377,7 @@ describe('Explorer ACD preview', () => {
     expect(mocks.declarationSchema).not.toHaveBeenCalled();
     expect(mocks.file.mock.calls.some(call => String(call[3]).includes('/Routines/'))).toBe(false);
     fireEvent.change(screen.getByRole('textbox', { name: 'Find organizer entry' }), { target: { value: 'ProcessSimulation' } });
-    fireEvent.click(screen.getByRole('button', { name: 'MainFBD' }));
+    fireEvent.click(firstOrganizerEntry('MainFBD'));
     expect(await screen.findByRole('tab', { name: 'Sheet 1' })).toHaveAttribute('aria-selected', 'true');
     const sheet = screen.getByRole('tabpanel', { name: 'Sheet 1' });
     expect(sheet).toHaveTextContent('4 elements and 2 connections.');
@@ -322,7 +411,7 @@ describe('Explorer ACD preview', () => {
     render(<ACDPreviewViewer filePath={acdPath} />);
     await screen.findByRole('button', { name: 'Controller AuthoredFBD' });
     fireEvent.change(screen.getByRole('textbox', { name: 'Find organizer entry' }), { target: { value: 'ProcessSimulation' } });
-    fireEvent.click(screen.getByRole('button', { name: 'MainFBD' }));
+    fireEvent.click(firstOrganizerEntry('MainFBD'));
     expect(await screen.findByRole('tab', { name: 'Sheet 1' })).toBeVisible();
     expect(screen.getAllByRole('status').some(status => /schema|metadata|unavailable/i.test(status.textContent ?? ''))).toBe(true);
     expect(screen.getByRole('tabpanel', { name: 'Sheet 1' }).querySelectorAll('.fbd-element-placeholder')).toHaveLength(1);
@@ -375,7 +464,7 @@ describe('Explorer ACD preview', () => {
     fireEvent.change(screen.getByRole('textbox', { name: 'Find organizer entry' }), { target: { value: 'Same' } });
     fireEvent.click(screen.getByRole('button', { name: 'Controller tag Same' }));
     expect(await screen.findByRole('row', { name: 'ScopeMarker controller' })).toBeVisible();
-    fireEvent.click(screen.getByRole('button', { name: 'Program P tag Same' }));
+    fireEvent.click(firstOrganizerEntry('Program P tag Same'));
     await waitFor(() => expect(mocks.declaration).toHaveBeenCalledWith('C:\\Project', 'Controls/Fixture.ACD', 'snapshot', owner, 'tag', 'Same', 8 << 20));
     expect(screen.queryByRole('row', { name: 'ScopeMarker controller' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Controller tag Same' }));
@@ -396,7 +485,7 @@ describe('Explorer ACD preview', () => {
     const { unmount } = render(<ACDPreviewViewer filePath={acdPath} />);
     await screen.findByRole('button', { name: 'Controller Fixture' });
     fireEvent.change(screen.getByRole('textbox', { name: 'Find organizer entry' }), { target: { value: 'Demand' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Program P parameter Demand' }));
+    fireEvent.click(firstOrganizerEntry('Program P parameter Demand'));
     await waitFor(() => expect(mocks.declaration).toHaveBeenCalled());
     act(() => {
       mocks.notification = { status: 'success', published: true, repoPath: 'C:\\Project', filePath: acdPath,
@@ -421,7 +510,7 @@ describe('Explorer ACD preview', () => {
     render(<ACDPreviewViewer filePath={acdPath} />);
     await screen.findByRole('button', { name: 'Controller Fixture' });
     fireEvent.change(screen.getByRole('textbox', { name: 'Find organizer entry' }), { target: { value: 'Same' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Program P tag Same' }));
+    fireEvent.click(firstOrganizerEntry('Program P tag Same'));
     fireEvent.click(screen.getByRole('button', { name: 'View original' }));
     expect(screen.getByRole('combobox', { name: 'Preview file' })).toHaveValue(owner);
     expect((await screen.findByLabelText('Original content')).textContent).toBe(text);

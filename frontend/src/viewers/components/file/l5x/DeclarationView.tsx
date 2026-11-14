@@ -49,7 +49,7 @@ const DecoratedValue = memo(function DecoratedValue({ value, catalog, onOpen }: 
   </>;
 });
 
-const DecoratedValues = memo(function DecoratedValues({ values, catalog, onOpen, label }: {
+export const DecoratedValues = memo(function DecoratedValues({ values, catalog, onOpen, label }: {
   values: NormalizedDecoratedTagValue[]; catalog: Catalog; onOpen?: OpenView; label: string;
 }) {
   return <OrderedItems items={values} label={label} summary={value => value.kind === 'configuration' ? value.elementName : value.kind === 'alarm' ? `${value.alarmType} alarm`
@@ -73,6 +73,22 @@ const DeclarationComments = memo(function DeclarationComments({ comments, onOpen
   </OrderedItems>;
 });
 
+/** Preserve each exported value representation through the same detail presentation. */
+export const DataRepresentations = memo(function DataRepresentations({ data, catalog, onOpen, label = 'Default representations' }: {
+  data: readonly NormalizedTagData[]; catalog: Catalog; onOpen?: OpenView; label?: string;
+}) {
+  return <OrderedItems items={data} label={label} summary={entry => formatMetadataValue(entry.format)}>
+    {entry => <>
+      <MetadataPropertyList fields={[{ label: 'Format', value: entry.format }, { label: 'Length', value: entry.length }]} onOpen={onOpen} />
+      {entry.text !== undefined && <section aria-label={label === 'Default representations' ? 'Source default text' : 'Source value text'}>
+        <h4 className="mb-2 text-xs font-medium">Source text</h4>
+        <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded bg-theme-elevated p-3 text-xs [overflow-wrap:anywhere]">{formatMetadataValue(entry.text)}</pre>
+      </section>}
+      <DecoratedValues values={entry.values} catalog={catalog} onOpen={onOpen} label="Decorated values" />
+    </>}
+  </OrderedItems>;
+});
+
 export const DeclarationDetails = memo(function DeclarationDetails({ declaration, catalog, onOpen, document, sourcePath, sourceElements, browseExportedAttributes = false }: {
   declaration: Declaration; catalog: Catalog; onOpen?: OpenView; document?: PlcDocument; sourcePath?: string;
   sourceElements?: readonly PlcSourceElement[]; browseExportedAttributes?: boolean;
@@ -91,16 +107,7 @@ export const DeclarationDetails = memo(function DeclarationDetails({ declaration
     <DeclarationComments comments={declaration.comments} onOpen={onOpen} />
     <h3 className="text-xs font-semibold">Defaults</h3>
     {defaults === undefined ? <MetadataPropertyList fields={[{ label: 'Default value', value: 'defaultValue' in declaration ? declaration.defaultValue : undefined }]} onOpen={onOpen} />
-      : <OrderedItems items={defaults} label="Default representations" summary={data => formatMetadataValue(data.format)}>
-        {data => <>
-          <MetadataPropertyList fields={[{ label: 'Format', value: data.format }, { label: 'Length', value: data.length }]} onOpen={onOpen} />
-          {data.text !== undefined && <section aria-label="Source default text">
-            <h4 className="mb-2 text-xs font-medium">Source text</h4>
-            <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded bg-theme-elevated p-3 text-xs [overflow-wrap:anywhere]">{formatMetadataValue(data.text)}</pre>
-          </section>}
-          <DecoratedValues values={data.values} catalog={catalog} onOpen={onOpen} label="Decorated values" />
-        </>}
-      </OrderedItems>}
+      : <DataRepresentations data={defaults} catalog={catalog} onOpen={onOpen} />}
   </>;
 });
 

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ExplodedPreviewDeclaration, ExplodedPreviewIndex, ExplodedPreviewOwner } from 'ladder-visualizer';
 import type { OrganizerNode } from '../shared/l5x-organizer-model';
-import { buildACDOrganizer } from './acd-organizer';
+import { acdBrowseEntry, buildACDOrganizer } from './acd-organizer';
 
 const owner = (name: string, sourcePath: string, kind: 'program' | 'aoi' = 'program'): ExplodedPreviewOwner =>
   ({ name, sourcePath, kind, routines: [{ id: sourcePath + '/Logic.xml', name: 'Logic', type: 'RLL', sourcePath: sourcePath + '/Logic.xml' }] });
@@ -14,6 +14,31 @@ const tag = (name: string, motion?: ExplodedPreviewDeclaration['motion']): Explo
 const descendants = (nodes: OrganizerNode[]): OrganizerNode[] => nodes.flatMap(node => [node, ...descendants(node.children ?? [])]);
 
 describe('ACD Organizer selection identities and motion relationships', () => {
+  it('opens owner-scoped collection destinations without conflating equal program names', () => {
+    const first = owner('Main', 'Programs/A/A.xml'), second = owner('Main', 'Programs/B/B.xml');
+    const data = index({ programs: [first, second] });
+    const { tree, selections } = buildACDOrganizer(data);
+    const collections = [...selections.values()].filter(item => item.selection.kind === 'collection');
+    expect(collections).toHaveLength(3);
+    expect(new Set(collections.map(item => item.id)).size).toBe(3);
+    const controller = descendants(tree).find(node => node.label === 'Controller Tags')!;
+    expect(selections.get(controller.selectionId!)?.selection).toMatchObject({ kind: 'collection', scope: 'controller', kinds: ['tag'] });
+    for (const item of collections) expect(acdBrowseEntry(data, item.selection).id).toBe(item.id);
+  });
+
+  it('categorizes actual exported type metadata using the production L5X categories', () => {
+    const type = (name: string, attributes: Record<string, string>): ExplodedPreviewDeclaration => ({
+      kind: 'dataType', name, scope: 'controller', sourcePath: `DataTypes/${name}.xml`, attributes,
+    });
+    const { tree } = buildACDOrganizer(index({ declarations: [
+      type('Packet', { Class: 'User' }), type('Text', { Class: 'User', Family: 'StringFamily' }),
+      type('Valve', { Class: 'AddOnDefined' }), type('Timer', { Class: 'Predefined' }), type('IO', { Class: 'ModuleDefined' }),
+    ] }));
+    expect(tree.find(node => node.label === 'Data Types')!.children!.map(node => [node.label, node.children!.map(child => child.label)])).toEqual([
+      ['User Defined', ['Packet']], ['Strings', ['Text']], ['Add-On Defined', ['Valve']],
+      ['Predefined', ['Timer']], ['Module Defined', ['IO']],
+    ]);
+  });
   it('keeps equal names in controller, program and AOI scopes tied to their captured physical owners', () => {
     const program = owner('Main', 'Programs/physical-program/Main.xml');
     const other = owner('Main', 'Programs/other/Main.xml');
@@ -89,7 +114,8 @@ describe('ACD Organizer selection identities and motion relationships', () => {
       { kind: 'module', name: 'Drive', sourcePath: 'Modules/Physical.xml', attributes: { Name: 'Drive' } },
     ] }));
     const module = tree.find(node => node.label === 'I/O Configuration')!.children![0];
-    expect(selections.get(module.selectionId!)?.selection.entry.sourcePath).toBe('Modules/Physical.xml');
+    const selection = selections.get(module.selectionId!)?.selection;
+    expect(selection?.kind === 'properties' && selection.entry.sourcePath).toBe('Modules/Physical.xml');
     expect(tree.find(node => node.label === 'Data Types')?.notice).toBe('No browsable entries were found. Use Raw to inspect the captured files.');
   });
 });

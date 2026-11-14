@@ -53,11 +53,10 @@ components. Its selected-routine reader works through a supplied read-only sourc
 The library does not authenticate a preview publisher or pair a preview with an
 ACD. Those checks belong to the app before it supplies a verified snapshot.
 
-The current L5X module hierarchy in `l5x-hierarchy.ts` is the reference for
-Rockwell navigation. It uses exported parent, port, bus, and slot relationships.
-Missing, cyclic, or ambiguous relationships remain reachable rather than becoming
-guessed topology. The current ACD viewer reuses navigation components but builds
-its own reduced routine tree; it does not yet expose the complete L5X organizer.
+The library's pure `buildModuleHierarchy` helper preserves the production L5X
+module hierarchy. The app adapts its module references and exported port, bus,
+and slot relationships in `l5x-hierarchy.ts`. Missing, cyclic, or ambiguous
+relationships remain reachable. ACD module hierarchy parity remains separate work.
 
 ### Internal library test bench
 
@@ -86,19 +85,25 @@ Rockwell nodes to the shared tree. `L5XDocumentViewer` supplies the organizer an
 renders every open tab, keeping inactive views mounted. `file/l5x/useTabs.ts` and
 `program-identity.ts` retain L5X identity, rename, and ambiguity policies.
 
-L5X files use all these shared components. ACD previews use the shared mode and
-navigation components but retain their reduced routine tree and single content
-pane. L5X comparisons reuse the shared mode, navigation, and tab presentation.
+L5X files and ACD previews use all these shared components. Each ACD preview
+owns semantic entity tabs within its captured revision. Task and Logical Model
+occurrences open the same program tab. Inactive tabs stay mounted. Closing a tab
+cancels its selected reads, and replacing the capture unmounts every old view.
+L5X comparisons reuse the shared mode, navigation, and tab presentation.
 
-### Planned entity parity
+### ACD entity views and remaining parity
 
-Expanded ACD entity browsing remains planned work. The app retains its themed
-shell, navigation and tab behavior, host integration, and project lifecycle.
-L5X and captured ACD preview adapters will supply one Rockwell navigation and
-detail model. The library will own selected-entity readers and the shared pure
-Rockwell topology model, extracted from the current application hierarchy.
-Project-session orchestration will reuse existing app providers rather than add
-another React Context.
+Verified ACD previews expose controller, task, and program properties, scoped tag
+and program declaration collections, structured values, and categorized datatype
+definitions. Collection rows retain physical source and declaration kind. Values
+load when a row opens. Datatype links resolve an unambiguous indexed definition
+and reuse its tab. Absent, empty, unreadable, and unloaded content remain distinct.
+
+The library owns selected-entity readers and the shared pure module hierarchy.
+The app retains its theme, view composition, host integration, and snapshot
+lifetime. Full AOI, module, and graphical-language parity, installed-package
+journeys, and native qualification retain their separate tracker slices.
+Project-session orchestration uses existing app providers.
 
 Future vendors can supply their own entity kinds, relationships, and renderers.
 They do not need artificial Rockwell tasks, programs, or AOIs to use the shell.
@@ -307,12 +312,17 @@ preview offline without installing or licensing the Logix Designer SDK.
 The backend captures at most 2,048 files and 10 MiB from the sibling
 `.preview` folder. It checks the publisher signature, file inventory, and ACD
 digest. The viewer adapts the verified immutable snapshot to Ladder Visualizer's
-metadata index. It reuses L5X navigation components but currently builds a reduced
-organizer containing tasks, programs, AOIs, and their selectable routines.
-Indexed declarations do not yet provide Pretty tag, datatype, or module views.
+metadata index. The common PLC shell provides a collapsible organizer and
+reusable content tabs. Controller, task, and program names open actual exported
+properties. Expand controls reveal children without changing the active tab.
+Controller Tags and each program's Parameters and Local Tags show scoped
+collections with filters, source order, and name sorting. Opening a row loads its
+selected value or default and preserves structured members and array indexes.
+Categorized datatype definitions expose exported members and type links.
 Usable partial previews retain their notices and original-source access.
 
-Choose **View original** in a routine to open its source file in **Raw**.
+Choose **View original** in an entity or declaration to open its owning source
+file in **Raw**. Routine originals retain their exported ST or XML source.
 Raw also lists safely captured files when the structured preview is unavailable.
 **Download original** preserves the file bytes. The viewer refreshes when the
 ACD or preview changes, including after **Generate preview** publishes new files.

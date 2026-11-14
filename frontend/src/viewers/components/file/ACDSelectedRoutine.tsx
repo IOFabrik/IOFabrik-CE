@@ -4,16 +4,16 @@ import {
   type ExplodedPreviewIndex,
   type ExplodedPreviewRoutineEntry,
   type ExplodedPreviewRoutineResult,
-  type VerifiedExplodedPreviewSource,
 } from 'ladder-visualizer';
 import { Button } from '../../../shared/ui/button';
 import LoadingState from '../../../shared/ui/LoadingState';
 import { L5XRoutineViewer } from './l5x/L5XRoutineViewer';
 import { MetadataPropertyList } from './l5x/MetadataInspector';
+import type { CapturedACDSource } from './acd-source';
 
 export default function ACDSelectedRoutine({ index, source, selection, showRaw }: {
   index: ExplodedPreviewIndex;
-  source: VerifiedExplodedPreviewSource;
+  source: CapturedACDSource;
   selection: ExplodedPreviewRoutineEntry;
   showRaw: () => void;
 }) {
@@ -22,7 +22,8 @@ export default function ACDSelectedRoutine({ index, source, selection, showRaw }
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
-    void loadExplodedPreviewRoutine(source, index, selection.id, { signal }).then(routine => {
+    const selectedSource = source.withSignal?.(signal) ?? source;
+    void loadExplodedPreviewRoutine(selectedSource, index, selection.id, { signal }).then(routine => {
       if (!signal.aborted) setResult(routine);
     }, () => {
       if (!signal.aborted) setResult('unreadable');

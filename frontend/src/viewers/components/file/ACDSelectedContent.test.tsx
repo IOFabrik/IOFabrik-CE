@@ -180,8 +180,9 @@ describe('selected ACD content', () => {
       sourceElementPath: '/DataType[1]', diagnostics: [],
     });
     render(<ACDSelectedContent index={index} source={source} selection={dataType('Pair')} showRaw={showRaw} />);
-    expect(await screen.findByRole('row', { name: 'FutureType exact' })).toBeVisible();
-    expect(screen.getByRole('row', { name: /Count DINT/ })).toBeVisible();
+    expect(await screen.findByRole('row', { name: /Count DINT/ })).toBeVisible();
+    fireEvent.click(screen.getByRole('tab', { name: 'other' }));
+    expect(screen.getByRole('row', { name: 'FutureType exact' })).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: /Members/ }));
     fireEvent.click(screen.getByRole('button', { name: /Member: Count/ }));
     expect(screen.getByRole('row', { name: 'FutureMember 010.0' })).toBeVisible();

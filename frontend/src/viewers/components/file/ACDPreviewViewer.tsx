@@ -28,7 +28,10 @@ import { getPathFileName } from '../shared/path-utils';
 import CodeMirrorTextViewer from '../text/CodeMirrorTextViewer';
 import ACDSelectedRoutine from './ACDSelectedRoutine';
 import ACDSelectedContent from './ACDSelectedContent';
-import { buildACDOrganizer, type ACDBrowseEntry } from './acd-organizer';
+import { acdBrowseEntry, acdSelectionSource, acdSelectionTitle, buildACDOrganizer, type ACDBrowseEntry } from './acd-organizer';
+import type { ACDContentSelection } from './ACDSelectedContent';
+import PlcViewerShell from '../shared/PlcViewerShell';
+import type { CapturedACDSource } from './acd-source';
 
 type PreviewContent = {
   files: ACDPreviewFile[];
@@ -57,8 +60,9 @@ function decodeBytes(base64: string) {
   return Uint8Array.from(atob(base64), byte => byte.charCodeAt(0));
 }
 
-function createSource(project: string, acd: string, snapshot: ACDPreviewSnapshot, signal: AbortSignal): VerifiedExplodedPreviewSource {
+function createSource(project: string, acd: string, snapshot: ACDPreviewSnapshot, signal: AbortSignal): CapturedACDSource {
   return {
+    withSignal: selectedSignal => createSource(project, acd, snapshot, AbortSignal.any([signal, selectedSignal])),
     entries: snapshot.files.map(file => ({ path: file.path, sizeBytes: file.size })),
     async readBytes(path, { offset, length }) {
       return decodeBytes(await ReadWorkingCopyACDPreviewFile(project, acd, snapshot.snapshotId, path, offset, length).cancelOn(signal));
@@ -156,24 +160,17 @@ function PreviewRaw({ content, path, onSelect }: { content?: PreviewContent; pat
   );
 }
 
-function PreviewOrganizer({ index, selected, onSelect, children }: {
+function PreviewTab({ index, source, entry, showRaw, onOpen }: {
   index: ExplodedPreviewIndex;
-  selected?: ACDBrowseEntry;
-  onSelect: (selection: ACDBrowseEntry) => void;
-  children: ReactNode;
+  source: VerifiedExplodedPreviewSource;
+  entry: ACDBrowseEntry;
+  showRaw: (path?: string) => void;
+  onOpen: (selection: ACDContentSelection) => void;
 }) {
-  const { tree, selections } = useMemo(() => buildACDOrganizer(index), [index]);
-  return (
-    <div className="flex h-full min-h-0 overflow-hidden">
-      <L5XProjectOrganizer programs={[]} className="w-64 shrink-0 border-r border-shell-divider">
-        <L5XNavigationTree tree={tree} selectedId={selected?.id} onSelect={node => {
-          const selection = node.selectionId && selections.get(node.selectionId);
-          if (selection) onSelect(selection);
-        }} />
-      </L5XProjectOrganizer>
-      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">{children}</div>
-    </div>
-  );
+  const { selection } = entry;
+  return selection.kind === 'routine'
+    ? <ACDSelectedRoutine index={index} source={source} selection={selection.entry} showRaw={() => showRaw(acdSelectionSource(index, selection))} />
+    : <ACDSelectedContent index={index} source={source} selection={selection} showRaw={path => showRaw(path ?? acdSelectionSource(index, selection))} onOpen={onOpen} />;
 }
 
 function CheckingPreview() {
@@ -189,7 +186,28 @@ function PreviewPanel({ filePath, content, eligible, canRegenerate, regenerating
   generate: () => void;
   retry: () => void;
 }) {
-  const [selected, setSelected] = useState<ACDBrowseEntry>();
+  const [tabs, setTabs] = useState<ACDBrowseEntry[]>([]);
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const [showNavigator, setShowNavigator] = useState(true);
+  const organizer = useMemo(() => content?.index ? buildACDOrganizer(content.index) : undefined, [content?.index]);
+  const open = useCallback((entry: ACDBrowseEntry) => {
+    setTabs(current => current.some(tab => tab.id === entry.id) ? current : [...current, entry]);
+    setActiveId(entry.id);
+    if (content?.index) setRawPath(acdSelectionSource(content.index, entry.selection) ?? '');
+  }, [content?.index]);
+  const onOpen = useCallback((selection: ACDContentSelection) => {
+    if (content?.index) open(acdBrowseEntry(content.index, selection));
+  }, [content?.index, open]);
+  const close = useCallback((id: string) => {
+    const position = tabs.findIndex(tab => tab.id === id);
+    const remaining = tabs.filter(tab => tab.id !== id);
+    setTabs(remaining);
+    if (activeId === id) {
+      const next = remaining[Math.max(0, position - 1)];
+      setActiveId(next?.id ?? null);
+      if (next && content?.index) setRawPath(acdSelectionSource(content.index, next.selection) ?? '');
+    }
+  }, [tabs, activeId, content?.index]);
   const [rawPath, setRawPath] = useState('');
   const reason = eligible ? content?.reason : captureFailures.unsafe;
   const recoveryActions = (
@@ -220,17 +238,23 @@ function PreviewPanel({ filePath, content, eligible, canRegenerate, regenerating
       pretty={showRaw => {
         if (reason) return problem;
         if (!content?.index || !content.source) return <CheckingPreview />;
-        return <PreviewOrganizer index={content.index} selected={selected} onSelect={selected => {
-          setSelected(selected);
-          const selection = selected.selection;
-          setRawPath(selection.kind === 'routine' ? selection.entry.structuredTextPath ?? selection.entry.sourcePath : selection.entry.sourcePath);
-        }}>
-          {selected
-            ? selected.selection.kind === 'routine'
-              ? <ACDSelectedRoutine key={selected.id} index={content.index} source={content.source} selection={selected.selection.entry} showRaw={showRaw} />
-              : <ACDSelectedContent key={selected.id} index={content.index} source={content.source} selection={selected.selection} showRaw={showRaw} />
-            : <p className="p-4 text-sm text-theme-secondary">Select an entry in the Project Organizer.</p>}
-        </PreviewOrganizer>;
+        const index = content.index, source = content.source;
+        const navigator = <L5XProjectOrganizer programs={[]} className="flex-1">
+          <L5XNavigationTree tree={organizer?.tree ?? []} selectedId={activeId} onSelect={node => {
+            const entry = node.selectionId && organizer?.selections.get(node.selectionId);
+            if (entry) open(entry);
+          }} />
+        </L5XProjectOrganizer>;
+        return <PlcViewerShell navigator={navigator} showNavigator={showNavigator} onToggleNavigator={() => setShowNavigator(value => !value)}
+          tabs={tabs.map(tab => ({ id: tab.id, title: acdSelectionTitle(tab.selection) }))} activeTabId={activeId}
+          onTabSelect={id => { const tab = tabs.find(tab => tab.id === id); if (tab) open(tab); }} onTabClose={close}>
+          {tabs.map(tab => <div key={tab.id} hidden={tab.id !== activeId} className="h-full min-h-0 flex-col overflow-hidden"
+            style={{ display: tab.id === activeId ? 'flex' : 'none' }}>
+            <PreviewTab index={index} source={source} entry={tab} onOpen={onOpen}
+              showRaw={path => { if (path) setRawPath(path); showRaw(); }} />
+          </div>)}
+          {!tabs.length && <p className="p-4 text-sm text-theme-secondary">Select an entry in the Project Organizer.</p>}
+        </PlcViewerShell>;
       }}
       raw={content || reason ? (
         reason && !content?.files.length ? problem : (
@@ -346,7 +370,8 @@ function ACDPreviewViewer({ filePath }: ViewerProps) {
         }
         try {
           const index = await indexExplodedPreview(source, { signal });
-          save({ files, source, index, reason: index.available ? undefined : 'This preview uses an unsupported layout.' });
+          save({ files, source, index,
+            reason: index.available ? undefined : 'This preview uses an unsupported layout.' });
         } catch {
           save({ files, source, reason: 'The preview metadata could not be read.' });
         }

@@ -6,6 +6,7 @@ export interface DataTypeTableProps {
   allDataTypes?: NormalizedDataType[];
   onDataTypeSelect?: (dataType: NormalizedDataType) => void;
   className?: string;
+  referenceNotice?: (name: string) => string | undefined;
 }
 
 /**
@@ -16,17 +17,18 @@ export const DataTypeTable = memo(function DataTypeTable({
   dataType,
   allDataTypes = [],
   onDataTypeSelect,
+  referenceNotice,
   className = '',
 }: DataTypeTableProps) {
   const renderTypeReference = (member: NormalizedDataTypeMember): ReactNode => {
     const dimensions = member.dimensions ?? (member.dimension ? [member.dimension] : []);
     const label = member.dataType + dimensions.map(size => `[${size}]`).join('');
-    const target = allDataTypes.find(
-      (candidate) => candidate.name === member.dataType && candidate.name !== dataType.name,
-    );
+    const matches = allDataTypes.filter(candidate => candidate.name === member.dataType);
+    const target = matches.length === 1 ? matches[0] : undefined;
 
     if (!target || !onDataTypeSelect) {
-      return label;
+      const notice = referenceNotice?.(member.dataType);
+      return notice ? <span>{label}<span role="status" className="block text-theme-secondary">{notice}</span></span> : label;
     }
 
     return (
@@ -105,6 +107,9 @@ function DataCell({ children, className = '' }: { children: ReactNode; className
 }
 
 function emptyStateText(dataType: NormalizedDataType): string {
+  if (dataType.resolution === 'Conflict') {
+    return 'Conflicting definitions were supplied for this data type. Inspect the originals to resolve the conflict.';
+  }
   if (dataType.resolution === 'Atomic') {
     return 'This is an atomic data type with no member structure.';
   }
