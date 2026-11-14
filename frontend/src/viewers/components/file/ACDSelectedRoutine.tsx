@@ -11,22 +11,27 @@ import { L5XRoutineViewer } from './l5x/L5XRoutineViewer';
 import { MetadataPropertyList } from './l5x/MetadataInspector';
 import type { CapturedACDSource } from './acd-source';
 
-export default function ACDSelectedRoutine({ index, source, selection, showRaw }: {
+export default function ACDSelectedRoutine({ index, source, selection, showRaw, fbdSheetIndex, onFbdSheetIndexChange }: {
   index: ExplodedPreviewIndex;
   source: CapturedACDSource;
   selection: ExplodedPreviewRoutineEntry;
   showRaw: () => void;
+  fbdSheetIndex?: number;
+  onFbdSheetIndexChange?: (sheetIndex: number) => void;
 }) {
   const renderable = selection.type === 'RLL' || selection.type === 'ST' || selection.type === 'FBD';
-  const [result, setResult] = useState<ExplodedPreviewRoutineResult | 'unreadable'>();
+  const [loaded, setLoaded] = useState<{
+    index: ExplodedPreviewIndex; source: CapturedACDSource; id: string; result: ExplodedPreviewRoutineResult | 'unreadable';
+  }>();
+  const result = loaded?.index === index && loaded.source === source && loaded.id === selection.id ? loaded.result : undefined;
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
     const selectedSource = source.withSignal?.(signal) ?? source;
     void loadExplodedPreviewRoutine(selectedSource, index, selection.id, { signal }).then(routine => {
-      if (!signal.aborted) setResult(routine);
+      if (!signal.aborted) setLoaded({ index, source, id: selection.id, result: routine });
     }, () => {
-      if (!signal.aborted) setResult('unreadable');
+      if (!signal.aborted) setLoaded({ index, source, id: selection.id, result: 'unreadable' });
     });
     return () => controller.abort();
   }, [index, source, selection.id, renderable]);
@@ -65,7 +70,8 @@ export default function ACDSelectedRoutine({ index, source, selection, showRaw }
           )}
           {result !== 'unreadable' && result.routine && (
             <div className="min-h-0 flex-1 overflow-hidden">
-              <L5XRoutineViewer routine={result.routine} instructionContext={result.instructionContext} />
+              <L5XRoutineViewer routine={result.routine} instructionContext={result.instructionContext}
+                fbdSheetIndex={fbdSheetIndex} onFbdSheetIndexChange={onFbdSheetIndexChange} />
             </div>
           )}
         </>

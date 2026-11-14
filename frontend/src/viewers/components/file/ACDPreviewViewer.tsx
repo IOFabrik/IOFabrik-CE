@@ -160,16 +160,20 @@ function PreviewRaw({ content, path, onSelect }: { content?: PreviewContent; pat
   );
 }
 
-function PreviewTab({ index, source, entry, showRaw, onOpen }: {
+function PreviewTab({ index, source, entry, showRaw, onOpen, fbdSheetIndex, onFbdSheetIndexChange }: {
   index: ExplodedPreviewIndex;
   source: VerifiedExplodedPreviewSource;
   entry: ACDBrowseEntry;
   showRaw: (path?: string) => void;
   onOpen: (selection: ACDContentSelection) => void;
+  fbdSheetIndex?: number;
+  onFbdSheetIndexChange: (id: string, sheetIndex: number) => void;
 }) {
   const { selection } = entry;
+  const changeSheet = useCallback((sheetIndex: number) => onFbdSheetIndexChange(entry.id, sheetIndex), [entry.id, onFbdSheetIndexChange]);
   return selection.kind === 'routine'
-    ? <ACDSelectedRoutine index={index} source={source} selection={selection.entry} showRaw={() => showRaw(acdSelectionSource(index, selection))} />
+    ? <ACDSelectedRoutine index={index} source={source} selection={selection.entry} showRaw={() => showRaw(acdSelectionSource(index, selection))}
+      fbdSheetIndex={fbdSheetIndex} onFbdSheetIndexChange={changeSheet} />
     : <ACDSelectedContent index={index} source={source} selection={selection} showRaw={path => showRaw(path ?? acdSelectionSource(index, selection))} onOpen={onOpen} />;
 }
 
@@ -177,8 +181,9 @@ function CheckingPreview() {
   return <div className="flex h-full"><LoadingState message="Checking preview…" /></div>;
 }
 
-function PreviewPanel({ filePath, content, eligible, canRegenerate, regenerating, generate, retry }: {
+function PreviewPanel({ filePath, revisionKey, content, eligible, canRegenerate, regenerating, generate, retry }: {
   filePath: string;
+  revisionKey: string;
   content?: PreviewContent;
   eligible: boolean;
   canRegenerate: boolean;
@@ -186,12 +191,16 @@ function PreviewPanel({ filePath, content, eligible, canRegenerate, regenerating
   generate: () => void;
   retry: () => void;
 }) {
-  const [tabs, setTabs] = useState<ACDBrowseEntry[]>([]);
+  // Keep only UI descriptors across revisions. Resolve every entity in the new index.
+  const [tabs, setTabs] = useState<{ id: string; title: string; fbdSheetIndex?: number }[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [showNavigator, setShowNavigator] = useState(true);
   const organizer = useMemo(() => content?.index ? buildACDOrganizer(content.index) : undefined, [content?.index]);
+  const changeSheet = useCallback((id: string, fbdSheetIndex: number) => {
+    setTabs(current => current.map(tab => tab.id === id && tab.fbdSheetIndex !== fbdSheetIndex ? { ...tab, fbdSheetIndex } : tab));
+  }, []);
   const open = useCallback((entry: ACDBrowseEntry) => {
-    setTabs(current => current.some(tab => tab.id === entry.id) ? current : [...current, entry]);
+    setTabs(current => current.some(tab => tab.id === entry.id) ? current : [...current, { id: entry.id, title: acdSelectionTitle(entry.selection) }]);
     setActiveId(entry.id);
     if (content?.index) setRawPath(acdSelectionSource(content.index, entry.selection) ?? '');
   }, [content?.index]);
@@ -205,9 +214,10 @@ function PreviewPanel({ filePath, content, eligible, canRegenerate, regenerating
     if (activeId === id) {
       const next = remaining[Math.max(0, position - 1)];
       setActiveId(next?.id ?? null);
-      if (next && content?.index) setRawPath(acdSelectionSource(content.index, next.selection) ?? '');
+      const entry = next && organizer?.selections.get(next.id);
+      if (entry && content?.index) setRawPath(acdSelectionSource(content.index, entry.selection) ?? '');
     }
-  }, [tabs, activeId, content?.index]);
+  }, [tabs, activeId, content?.index, organizer]);
   const [rawPath, setRawPath] = useState('');
   const reason = eligible ? content?.reason : captureFailures.unsafe;
   const recoveryActions = (
@@ -229,7 +239,7 @@ function PreviewPanel({ filePath, content, eligible, canRegenerate, regenerating
   );
 
   return (
-    <PlcModeViewer filePath={filePath}
+    <PlcModeViewer key={revisionKey} filePath={filePath}
       actions={canRegenerate && !reason && (
         <Button size="sm" variant="secondary" onClick={generate} disabled={regenerating}>
           Generate preview
@@ -246,12 +256,14 @@ function PreviewPanel({ filePath, content, eligible, canRegenerate, regenerating
           }} />
         </L5XProjectOrganizer>;
         return <PlcViewerShell navigator={navigator} showNavigator={showNavigator} onToggleNavigator={() => setShowNavigator(value => !value)}
-          tabs={tabs.map(tab => ({ id: tab.id, title: acdSelectionTitle(tab.selection) }))} activeTabId={activeId}
-          onTabSelect={id => { const tab = tabs.find(tab => tab.id === id); if (tab) open(tab); }} onTabClose={close}>
+          tabs={tabs.map(tab => ({ id: tab.id, title: organizer?.selections.has(tab.id) ? acdSelectionTitle(organizer.selections.get(tab.id)!.selection) : tab.title }))} activeTabId={activeId}
+          onTabSelect={id => { const entry = organizer?.selections.get(id); if (entry) open(entry); else setActiveId(id); }} onTabClose={close}>
           {tabs.map(tab => <div key={tab.id} hidden={tab.id !== activeId} className="h-full min-h-0 flex-col overflow-hidden"
             style={{ display: tab.id === activeId ? 'flex' : 'none' }}>
-            <PreviewTab index={index} source={source} entry={tab} onOpen={onOpen}
+            {organizer?.selections.has(tab.id) ? <PreviewTab index={index} source={source} entry={organizer.selections.get(tab.id)!} onOpen={onOpen}
+              fbdSheetIndex={tab.fbdSheetIndex} onFbdSheetIndexChange={changeSheet}
               showRaw={path => { if (path) setRawPath(path); showRaw(); }} />
+              : <p role="status" className="p-4 text-sm text-theme-secondary">This entry is unavailable in the current preview. Select another entry or close this tab.</p>}
           </div>)}
           {!tabs.length && <p className="p-4 text-sm text-theme-secondary">Select an entry in the Project Organizer.</p>}
         </PlcViewerShell>;
@@ -390,7 +402,7 @@ function ACDPreviewViewer({ filePath }: ViewerProps) {
     };
   }, [repoPath, acdPath, requestKey, absolutePath, previewPath, invalidate]);
 
-  return <PreviewPanel key={requestKey} filePath={filePath} content={loaded?.key === requestKey ? loaded.content : undefined}
+  return <PreviewPanel key={JSON.stringify([repoPath, filePath])} filePath={filePath} revisionKey={requestKey} content={loaded?.key === requestKey ? loaded.content : undefined}
     eligible={!!acdPath} canRegenerate={!!(ldsdkEnabled && acdPath)}
     regenerating={operationInProgress || previewNotification?.status === 'running'}
     generate={() => void generatePreview(filePath)} retry={invalidate} />;

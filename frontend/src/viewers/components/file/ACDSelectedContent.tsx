@@ -197,7 +197,8 @@ function ACDCollection({ index, source, selection, showRaw, onOpen }: {
     </div>
     <div className="min-h-0 flex-1 space-y-4 overflow-auto p-4">
       {unavailable && <p role="status" className="text-sm text-theme-secondary">Some declaration metadata is unavailable. View the owning original to inspect the captured collection.</p>}
-      {rows.length > 0 && <DeclarationCollection rows={rows} label={selection.scope === 'controller' ? selection.name : 'Program declarations'}>
+      {rows.length > 0 && <DeclarationCollection rows={rows} label={selection.scope === 'program' ? 'Program declarations' : selection.name}
+        searchLabel={selection.scope === 'aoi' ? 'Find AOI declaration' : undefined}>
         {row => <SelectedEntity index={index} source={source} selection={row.selection} showRaw={showRaw} onOpen={onOpen} />}
       </DeclarationCollection>}
       {missingKinds.map(kind => <p key={kind} role="status" className="text-sm text-theme-secondary">{collectionLabel(kind)}: {unavailable

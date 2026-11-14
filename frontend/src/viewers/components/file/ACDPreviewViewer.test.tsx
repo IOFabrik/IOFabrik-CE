@@ -18,6 +18,8 @@ const mocks = vi.hoisted(() => ({
   declarationSchema: vi.fn(),
   properties: vi.fn(),
   propertySignals: [] as AbortSignal[],
+  declarationSignals: [] as AbortSignal[],
+  fileSignals: [] as AbortSignal[],
   release: vi.fn(),
   revision: vi.fn(),
   generate: vi.fn(),
@@ -36,7 +38,7 @@ vi.mock('../../../../bindings/iofabrik/services/filesystemservice', () => ({
   ReadWorkingCopyACDPreview: (...args: unknown[]) => mocks.read(...args),
   ReadWorkingCopyACDPreviewFile: (...args: unknown[]) => {
     const result = mocks.file(...args);
-    return Object.assign(result, { cancelOn: () => result });
+    return Object.assign(result, { cancelOn: (signal: AbortSignal) => { mocks.fileSignals.push(signal); return result; } });
   },
   ReadWorkingCopyACDPreviewXMLHeader: (...args: unknown[]) => {
     const result = mocks.header(...args);
@@ -52,7 +54,7 @@ vi.mock('../../../../bindings/iofabrik/services/filesystemservice', () => ({
   },
   ReadWorkingCopyACDPreviewXMLDeclaration: (...args: unknown[]) => {
     const result = mocks.declaration(...args);
-    return Object.assign(result, { cancelOn: () => result });
+    return Object.assign(result, { cancelOn: (signal: AbortSignal) => { mocks.declarationSignals.push(signal); return result; } });
   },
   ReadWorkingCopyACDPreviewXMLDeclarationSchema: (...args: unknown[]) => {
     const result = mocks.declarationSchema(...args);
@@ -232,6 +234,8 @@ describe('Explorer ACD preview', () => {
     vi.stubGlobal('crypto', webcrypto);
     vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
     mocks.propertySignals.length = 0;
+    mocks.declarationSignals.length = 0;
+    mocks.fileSignals.length = 0;
     mocks.sdkEnabled = false;
     mocks.busy = false;
     mocks.notification = null;
@@ -351,7 +355,7 @@ describe('Explorer ACD preview', () => {
     ['Program P parameter Speed', root + '/Programs/P/P.xml'],
     ['AOI Valve local tag State', root + '/AddOnInstructionDefinitions/Valve/Valve.xml'],
     ['Packet', root + '/DataTypes/Packet.xml'],
-    ['Drive', root + '/Modules/Drive.xml'],
+    ['1756-EN2T Drive', root + '/Modules/Drive.xml'],
   ])('selects %s offline and opens its captured owner original', async (label, path) => {
     const data = fixture({
       [root + '/Tags/Counter.xml']: '<Tag Name="Counter" TagType="Base" DataType="DINT"><Data Format="Decorated"><DataValue DataType="DINT" Radix="Decimal" Value="42"/></Data></Tag>',
@@ -410,6 +414,23 @@ describe('Explorer ACD preview', () => {
     expect(container.querySelector('.fbd-diagram')).toHaveAttribute('data-sheet-number', '2');
     expect(screen.getByRole('tab', { name: 'Sheet 2' })).toHaveFocus();
     expect(mocks.file.mock.calls.filter(call => call[3] === programPath)).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Pretty' }));
+    expect(screen.getByRole('tab', { name: 'Sheet 2' })).toHaveAttribute('aria-selected', 'true');
+    fireEvent.change(screen.getByRole('textbox', { name: 'Find organizer entry' }), { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Controller AuthoredFBD' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'MainFBD' }));
+    expect(screen.getByRole('tab', { name: 'Sheet 2' })).toHaveAttribute('aria-selected', 'true');
+    fireEvent.change(screen.getByRole('textbox', { name: 'Find organizer entry' }), { target: { value: 'ValveAOI' } });
+    fireEvent.click(firstOrganizerEntry('Logic'));
+    const aoiSheet = await screen.findByRole('tabpanel', { name: 'Sheet 1' });
+    expect(aoiSheet.querySelector('.fbd-instruction-title[aria-label="SRTP"]')).not.toBeNull();
+    expect(aoiSheet.querySelector('[data-port-id="LocalIn"][data-port-direction="input"]')).not.toBeNull();
+    expect(aoiSheet.querySelector('[data-port-id="SourceA"]')).toBeNull();
+    fireEvent.click(screen.getByRole('tab', { name: 'MainFBD' }));
+    expect(screen.getByRole('tab', { name: 'Sheet 2' })).toHaveAttribute('aria-selected', 'true');
+    // One selected render plus the explicitly requested original. Tab switches reuse the render.
+    expect(mocks.file.mock.calls.filter(call => call[3] === programPath)).toHaveLength(2);
     expect(mocks.generate).not.toHaveBeenCalled();
   });
 
@@ -490,7 +511,7 @@ describe('Explorer ACD preview', () => {
   it('releases a replaced capture and rejects its late selected declaration', async () => {
     const owner = root + '/Programs/P/P.xml';
     const data = fixture({ [owner]: '<Program Name="P"><Parameters><Parameter Name="Demand" DataType="DINT" Usage="Input" OldCaptureMarker="old"/></Parameters><Routines/></Program>' });
-    mocks.read.mockResolvedValueOnce(capture(data, 'old')).mockResolvedValue(capture(data, 'new'));
+    mocks.read.mockResolvedValueOnce(capture(data, 'old')).mockImplementation(async () => capture(fixture(), 'new'));
     const project = mocks.declaration.getMockImplementation()!;
     let finish: (value: string) => void = () => {};
     mocks.declaration.mockImplementation((...args) => args[2] === 'old' ? new Promise(resolve => { finish = resolve; }) : project(...args));
@@ -510,9 +531,43 @@ describe('Explorer ACD preview', () => {
     await act(async () => finish(late));
     expect(screen.queryByRole('row', { name: 'OldCaptureMarker old' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'View original' })).not.toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Demand' })).toBeVisible();
+    expect(screen.getByText('This entry is unavailable in the current preview. Select another entry or close this tab.')).toBeVisible();
     unmount();
     expect(mocks.release).toHaveBeenCalledWith('C:\\Project', 'Controls/Fixture.ACD', 'new');
     expect(mocks.release.mock.calls.filter(call => call[2] === 'old')).toHaveLength(1);
+  });
+
+  it.each(['routine', 'properties', 'declaration'] as const)('cancels only a closed %s selection and rejects its late completion', async family => {
+    const path = root + '/Programs/P/P.xml';
+    mocks.read.mockResolvedValue(capture(fixture({ [path]: '<Program Name="P"><Parameters><Parameter Name="Demand" DataType="DINT" Usage="Input"/></Parameters><Routines/></Program>' })));
+    const read = family === 'routine' ? mocks.file : family === 'properties' ? mocks.properties : mocks.declaration;
+    const project = read.getMockImplementation()!;
+    const target = family === 'routine' ? routines + 'Logic.st' : family === 'properties' ? root + '/Tasks/MainTask.xml' : path;
+    let finish!: (value: string) => void;
+    let pendingArgs: unknown[] = [];
+    read.mockImplementation((...args) => args[3] === target ? new Promise(resolve => { finish = resolve; pendingArgs = args; }) : project(...args));
+    const view = render(<ACDPreviewViewer filePath={acdPath} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Controller Fixture' }));
+    expect(await screen.findByRole('row', { name: 'Name Fixture' })).toBeVisible();
+    if (family === 'routine') fireEvent.click(screen.getByRole('button', { name: 'Expand P' }));
+    else if (family === 'declaration') fireEvent.change(screen.getByRole('textbox', { name: 'Find organizer entry' }), { target: { value: 'Demand' } });
+    fireEvent.click(firstOrganizerEntry(family === 'routine' ? 'Logic' : family === 'properties' ? 'MainTask' : 'Program P parameter Demand'));
+    await waitFor(() => expect(pendingArgs.length).toBeGreaterThan(0));
+    const signals = family === 'routine' ? mocks.fileSignals : family === 'properties' ? mocks.propertySignals : mocks.declarationSignals;
+    const signal = signals[signals.length - 1]!;
+    expect(signal.aborted).toBe(false);
+    const tabName = family === 'routine' ? 'Logic' : family === 'properties' ? 'MainTask Properties' : 'Demand';
+    fireEvent.click(within(screen.getByRole('tab', { name: tabName })).getByRole('button', { name: 'Close tab' }));
+    expect(signal.aborted).toBe(true);
+    expect(screen.getByRole('tab', { name: 'Controller Properties' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('row', { name: 'Name Fixture' })).toBeVisible();
+    await act(async () => finish(await project(...pendingArgs)));
+    expect(screen.queryByRole('tab', { name: tabName })).not.toBeInTheDocument();
+    expect(mocks.release).not.toHaveBeenCalled();
+    view.unmount();
+    expect(mocks.release).toHaveBeenCalledTimes(1);
+    expect(mocks.release).toHaveBeenCalledWith('C:\\Project', 'Controls/Fixture.ACD', 'snapshot');
   });
 
   it('downloads the exact captured owning bytes rather than serialized declaration XML', async () => {
@@ -728,7 +783,8 @@ describe('Explorer ACD preview', () => {
 
   it('cannot restore a routine result from the snapshot that regeneration replaced', async () => {
     const data = fixture();
-    mocks.read.mockResolvedValueOnce(capture(data, 'old')).mockResolvedValue(capture(data, 'new'));
+    const replacement = fixture({ [routines + 'Logic.st']: 'NewCount := 42;\r\n' });
+    mocks.read.mockResolvedValueOnce(capture(data, 'old')).mockImplementation(async () => capture(replacement, 'new'));
     const read = mocks.file.getMockImplementation()!;
     let complete: (value: string) => void = () => {};
     mocks.file.mockImplementation((...args) => args[2] === 'old' && args[3] === routines + 'Logic.st'
@@ -748,7 +804,7 @@ describe('Explorer ACD preview', () => {
     await waitFor(() => expect(mocks.read).toHaveBeenCalledTimes(2));
     await act(async () => complete(Buffer.from(originalST).toString('base64')));
     expect(await screen.findByRole('button', { name: 'Controller Fixture' })).toBeVisible();
-    expect(screen.queryByRole('heading', { name: 'Logic' })).not.toBeInTheDocument();
+    expect(await screen.findByText('NewCount', { exact: true })).toBeVisible();
     expect(screen.queryByText('Count', { exact: true })).not.toBeInTheDocument();
   });
 
@@ -897,7 +953,7 @@ describe('Explorer ACD preview', () => {
     expect(mocks.read).toHaveBeenCalledTimes(2);
   });
 
-  it('clears the routine and resets Pretty mode while checking a regenerated preview', async () => {
+  it('re-resolves open tabs after regeneration and resets Pretty while rejecting obsolete content', async () => {
     let finish: (snapshot: ReturnType<typeof capture>) => void = () => {};
     mocks.read.mockResolvedValueOnce(capture(fixture(), 'old'))
       .mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
@@ -917,9 +973,10 @@ describe('Explorer ACD preview', () => {
     expect(screen.queryByRole('button', { name: 'Controller Fixture' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Pretty' })).toHaveAttribute('aria-pressed', 'true');
     expect(mocks.release).toHaveBeenCalledWith('C:\\Project', 'Controls/Fixture.ACD', 'old');
-    await act(async () => finish(capture(fixture(), 'new')));
+    await act(async () => finish(capture(fixture({ [routines + 'Logic.st']: 'NewCount := 42;\r\n' }), 'new')));
     expect(await screen.findByRole('button', { name: 'Controller Fixture' })).toBeVisible();
-    expect(screen.queryByRole('button', { name: 'View original' })).not.toBeInTheDocument();
+    expect(await screen.findByRole('tab', { name: 'Logic' })).toHaveAttribute('aria-selected', 'true');
+    expect(await screen.findByText('NewCount', { exact: true })).toBeVisible();
   });
 
   it('reloads when an unobserved disk change advances the captured revision', async () => {

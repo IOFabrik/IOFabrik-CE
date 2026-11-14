@@ -89,20 +89,34 @@ L5X files and ACD previews use all these shared components. Each ACD preview
 owns semantic entity tabs within its captured revision. Task and Logical Model
 occurrences open the same program tab. Inactive tabs stay mounted. Closing a tab
 cancels its selected reads, and replacing the capture unmounts every old view.
+Tab identifiers and FBD sheet choices survive a replacement. Each tab resolves
+its entity in the new index before loading content. A removed entity displays an
+unavailable state instead of retaining its old captured result.
 L5X comparisons reuse the shared mode, navigation, and tab presentation.
 
-### ACD entity views and remaining parity
+### ACD entity views
 
 Verified ACD previews expose controller, task, and program properties, scoped tag
-and program declaration collections, structured values, and categorized datatype
+and owner-scoped declaration collections, structured values, and categorized datatype
 definitions. Collection rows retain physical source and declaration kind. Values
 load when a row opens. Datatype links resolve an unambiguous indexed definition
 and reuse its tab. Absent, empty, unreadable, and unloaded content remain distinct.
+AOI definitions expose their exported properties and separate Parameters and
+Local Tags collections. Equal names in different owners or declaration kinds
+remain separate selections. Defaults load only when their declaration opens.
+
+Program and AOI FBD routines use the same selected routine loader and renderer
+as the existing L5X views. Each tab keeps its own sheet choice through tab and
+Pretty/Raw switches. Instruction context belongs to the selected project and
+owner. RLL, ST sidecars, and explicit unsupported-source fallbacks remain available.
 
 The library owns selected-entity readers and the shared pure module hierarchy.
 The app retains its theme, view composition, host integration, and snapshot
-lifetime. Full AOI, module, and graphical-language parity, installed-package
-journeys, and native qualification retain their separate tracker slices.
+lifetime. Module navigation consumes the library's bounded topology metadata and
+canonical hierarchy. Selected module properties expose exported ports,
+connections, and configuration headers. Original bytes remain available through
+Raw. Missing topology and ambiguous exports retain explicit notices.
+Native qualification retains its separate tracker slice.
 Project-session orchestration uses existing app providers.
 
 Future vendors can supply their own entity kinds, relationships, and renderers.
@@ -129,6 +143,13 @@ Fixtures or test-bench results alone do not establish supported export behavior,
 application integration, Studio importability, or native GUI/SDK acceptance.
 Application validation uses the installed immutable library package. Native
 checks remain separate evidence; an unrun check is not a pass.
+
+Run `npm --prefix frontend run test:plc-journeys` for the required installed-package
+application journeys. The command verifies the immutable package, requires each
+of the seven layers, and rejects skipped or missing journeys. Wails transport is
+modeled in these tests. Passing them does not qualify the Windows GUI or SDK.
+The [qualification procedure](../testing/PLC%20Viewer%20Qualification.md) defines
+source compatibility, native journeys, capture cleanup, and measurement evidence.
 
 ## ViewerConfig interface
 
