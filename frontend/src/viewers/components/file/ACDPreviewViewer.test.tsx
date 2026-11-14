@@ -292,6 +292,18 @@ describe('Explorer ACD preview', () => {
     expect(mocks.properties.mock.calls.filter(call => call[4] === 'program')).toHaveLength(1);
   });
 
+  it('resolves padded schedule names through the same program identity as the organizer', async () => {
+    mocks.read.mockResolvedValue(capture(fixture({
+      [root + '/Tasks/MainTask.xml']: '<Task Name="MainTask" Type="CONTINUOUS"><ScheduledPrograms><ScheduledProgram Name=" p "/></ScheduledPrograms></Task>',
+    })));
+    render(<ACDPreviewViewer filePath={acdPath} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'MainTask' }));
+    fireEvent.click(await screen.findByRole('button', { name: /Open scheduled program.*p/i }));
+    expect(await screen.findByRole('tab', { name: 'P Properties' })).toHaveAttribute('aria-selected', 'true');
+    fireEvent.click(firstOrganizerEntry('P'));
+    expect(screen.getAllByRole('tab', { name: 'P Properties' })).toHaveLength(1);
+  });
+
   it('cannot revive a closed properties tab with a delayed result and keeps another tab usable', async () => {
     mocks.read.mockResolvedValue(capture(fixture()));
     const properties = mocks.properties.getMockImplementation()!;

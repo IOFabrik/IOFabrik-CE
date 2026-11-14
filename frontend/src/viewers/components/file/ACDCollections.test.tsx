@@ -27,6 +27,36 @@ beforeEach(() => { vi.clearAllMocks(); });
 afterEach(cleanup);
 
 describe('captured ACD declaration collections', () => {
+  it('opens canonical datatype targets from mixed-case declaration and default references', async () => {
+    const parameter = entry('Input', 'parameter', 'program', owner), type = entry('Pair', 'dataType');
+    const onOpen = vi.fn();
+    mocks.declaration.mockResolvedValue({ model: { kind: 'programParameter', value: {
+      name: 'Input', dataType: 'pair', usage: 'Input',
+      defaultData: [{ format: 'Decorated', values: [{ kind: 'structure', dataType: 'pair', members: [] }] }],
+    } }, dataTypeCatalog: [{ name: 'Pair', class: 'User', resolution: 'Declared', members: [] }], diagnostics: [] });
+    render(<ACDSelectedContent index={index([parameter, type])} source={source} selection={{ kind: 'declaration', entry: parameter }} showRaw={vi.fn()} onOpen={onOpen} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Open Data type: pair' }));
+    expect(onOpen).toHaveBeenCalledWith({ kind: 'declaration', entry: type });
+    fireEvent.click(screen.getByRole('button', { name: /Decorated/ }));
+    fireEvent.click(within(screen.getByRole('table', { name: 'Decorated values' })).getByRole('button'));
+    const links = screen.getAllByRole('button', { name: 'Open Data type: pair' });
+    expect(links).toHaveLength(2);
+    fireEvent.click(links[1]);
+    expect(onOpen).toHaveBeenLastCalledWith({ kind: 'declaration', entry: type });
+  });
+
+  it('links a mixed-case self member to its actual indexed definition', async () => {
+    const actual = await vi.importActual<typeof import('ladder-visualizer')>('ladder-visualizer');
+    mocks.declaration.mockImplementation(actual.loadExplodedPreviewDeclaration);
+    const declaration: ExplodedPreviewDeclaration = { kind: 'dataType', name: 'Node', scope: 'controller', sourcePath: 'RSLogix5000Content/DataTypes/Node.xml', attributes: { Name: 'Node', Class: 'User' } };
+    const bytes = Uint8Array.from(new TextEncoder().encode('<DataType Name="Node" Class="User"><Members><Member Name="Next" DataType="node" Dimension="0"/></Members></DataType>'));
+    const captured: VerifiedExplodedPreviewSource = { entries: [{ path: declaration.sourcePath, sizeBytes: bytes.length }], readBytes: async (_path, range) => bytes.slice(range.offset, range.offset + range.length) };
+    const onOpen = vi.fn();
+    render(<ACDSelectedContent index={index([declaration])} source={captured} selection={{ kind: 'declaration', entry: declaration }} showRaw={vi.fn()} onOpen={onOpen} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Open Node' }));
+    expect(onOpen).toHaveBeenCalledWith({ kind: 'declaration', entry: declaration });
+  });
+
   it.each(['unnamed inline declaration', 'unreadable split declaration'])('keeps %s distinct from an exported empty collection', async failure => {
     const actual = await vi.importActual<typeof import('ladder-visualizer')>('ladder-visualizer');
     const root = 'RSLogix5000Content', broken = root + '/Programs/Main/Tags/Broken.xml';

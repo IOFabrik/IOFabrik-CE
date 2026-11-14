@@ -10,6 +10,7 @@ import type { TabData } from './useTabs';
 import OrderedItems from './OrderedItems';
 import { Button } from '../../../../shared/ui/button';
 import { Input } from '../../../../shared/ui/input';
+import { findReferencedDataType } from './data-type-reference';
 
 export type Declaration = AOIParameter | AOILocalTag | NormalizedProgramLocalTag | NormalizedProgramParameter;
 type OpenView = (data: TabData, title: string) => void;
@@ -19,12 +20,12 @@ const DecoratedValue = memo(function DecoratedValue({ value, catalog, onOpen }: 
   value: NormalizedDecoratedTagValue; catalog: Catalog; onOpen?: OpenView;
 }) {
   if (value.kind === 'configuration') return <ConfigurationTable pinName data={[{ values: [value] }]} />;
+  const referencedType = value.kind === 'alarm' ? undefined : findReferencedDataType(catalog, value.dataType);
   const fields: MetadataField[] = value.kind === 'alarm'
     ? [{ label: 'Alarm type', value: value.alarmType }, { label: 'Alarm class', value: value.alarmClass },
       { label: 'HMI command', value: value.hmiCommand }]
     : [{ label: 'Name', value: value.name }, { label: 'Data type', value: value.dataType,
-      link: catalog.filter(type => type.name === value.dataType).length === 1
-        ? { type: 'data-type', dataTypeName: value.dataType! } : undefined },
+      link: referencedType ? { type: 'data-type', dataTypeName: referencedType.name } : undefined },
     ...('radix' in value ? [{ label: 'Radix', value: value.radix }] : [])];
   if (value.kind === 'atomic') fields.push({ label: 'Value', value: value.value }, { label: 'Force value', value: value.forceValue });
   if (value.kind === 'array') fields.push({ label: 'Dimensions', value: formatMetadataDimensions(value.dimensions) });
@@ -95,14 +96,15 @@ export const DeclarationDetails = memo(function DeclarationDetails({ declaration
 }) {
   const defaults: NormalizedTagData[] | undefined = useMemo(() => declaration.defaultData === undefined ? undefined
     : Array.isArray(declaration.defaultData) ? declaration.defaultData : [declaration.defaultData], [declaration]);
+  const referencedType = findReferencedDataType(catalog, declaration.dataType);
   return <>
     <div className="h-80"><SourceAttributeInspector tableOnly={!browseExportedAttributes} pinName className="l5x-attribute-table"
       document={document} sourceElements={sourceElements} value={declaration} initialPath={sourcePath} /></div>
     {(document || sourceElements) && declaration.description !== undefined &&
       <MetadataPropertyList fields={[{ label: 'Description', value: declaration.description }]} />}
-    {onOpen && catalog.filter(type => type.name === declaration.dataType).length === 1 &&
+    {onOpen && referencedType &&
       <Button variant="ghost" size="sm" aria-label={`Open Data type: ${declaration.dataType}`}
-        onClick={() => onOpen({ type: 'data-type', dataTypeName: declaration.dataType }, declaration.dataType)}>Data type: {declaration.dataType}</Button>}
+        onClick={() => onOpen({ type: 'data-type', dataTypeName: referencedType.name }, referencedType.name)}>Data type: {declaration.dataType}</Button>}
     <h3 className="text-xs font-semibold">Comments</h3>
     <DeclarationComments comments={declaration.comments} onOpen={onOpen} />
     <h3 className="text-xs font-semibold">Defaults</h3>

@@ -1,5 +1,6 @@
 import { memo, type ReactNode } from 'react';
 import type { NormalizedDataType, NormalizedDataTypeMember } from 'ladder-visualizer';
+import { findReferencedDataType } from './data-type-reference';
 
 export interface DataTypeTableProps {
   dataType: NormalizedDataType;
@@ -23,8 +24,7 @@ export const DataTypeTable = memo(function DataTypeTable({
   const renderTypeReference = (member: NormalizedDataTypeMember): ReactNode => {
     const dimensions = member.dimensions ?? (member.dimension ? [member.dimension] : []);
     const label = member.dataType + dimensions.map(size => `[${size}]`).join('');
-    const matches = allDataTypes.filter(candidate => candidate.name === member.dataType);
-    const target = matches.length === 1 ? matches[0] : undefined;
+    const target = findReferencedDataType(allDataTypes, member.dataType);
 
     if (!target || !onDataTypeSelect) {
       const notice = referenceNotice?.(member.dataType);
