@@ -44,6 +44,23 @@ They illustrate the interface; they do not qualify Windows execution.
 ![ACD structure and array inspection](../../assets/acd-browsing-tag-light.png)
 
 
+## Planned comparison contract
+
+The [agreed eager comparison design](../frontend/Viewer%20System.md#agreed-eager-comparison-design)
+is pending under [#225](https://github.com/IOFabrik/IOFabrik-CE/issues/225).
+It changes comparison loading, not the selected-content browsing contract above.
+
+Git diff records select changed files. Each revision's complete preview directory
+provides the organizer, definitions, and unchanged context. Opening that PLC
+comparison loads all diffs and context eagerly. Manifest and `.gitattributes`
+files remain ordinary text diffs outside the bundled preview.
+
+An uninterpretable file keeps Raw access and a Pretty notice. Other usable files
+remain Pretty. A missing historical preview produces an unavailable-side notice,
+without a fabricated diff or historical generation. **Generate preview** remains
+an explicit action on the working ACD. Successful generation marks an open
+comparison outdated. Only **Refresh** replaces its captured pair.
+
 ## Saving files and using Git
 
 Each changed file has its own Save checkbox. Users can save an ACD alone, one

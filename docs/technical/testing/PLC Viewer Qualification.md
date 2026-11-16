@@ -1,6 +1,7 @@
-# Qualify PLC viewer browsing
+# Qualify PLC viewers
 
-Use this procedure for the seven layers tracked in [#201](https://github.com/IOFabrik/IOFabrik-CE/issues/201).
+Use the browsing procedure for the seven layers tracked in [#201](https://github.com/IOFabrik/IOFabrik-CE/issues/201).
+The comparison procedure below is pending implementation and qualification.
 Keep automated application evidence separate from native Windows qualification.
 An unavailable prerequisite leaves the affected check unverified.
 
@@ -52,6 +53,7 @@ If a corpus has no compatible example, record the missing coverage and its reaso
 ## Build and identify the Windows artifact
 
 1. Use the configured development environment and repository task.
+   On a Linux Toolbox host, run the task inside the configured development container.
 
    ```bash
 	task windows:build ARCH=amd64 CGO_ENABLED=0
@@ -115,3 +117,117 @@ Keep one evidence ledger with artifact identity, corpus revisions, selected enti
 observed results, measurements, screenshots, and cleanup evidence.
 Mark each case passed, failed, or unverified with a reason.
 Close [#220](https://github.com/IOFabrik/IOFabrik-CE/issues/220) only after the required native journeys pass.
+
+## Qualify the planned comparison experience
+
+This procedure is pending under [#225](https://github.com/IOFabrik/IOFabrik-CE/issues/225)
+and [#230](https://github.com/IOFabrik/IOFabrik-CE/issues/230).
+It defines required checks, not passing results or implemented comparison behavior.
+Use the [agreed eager comparison design](../frontend/Viewer%20System.md#agreed-eager-comparison-design)
+as the behavior contract.
+
+The existing `test:plc-journeys` command runs browsing journeys only.
+Do not report that command as evidence of comparison coverage.
+Record the actual comparison checks added during implementation instead of assuming a comparison command exists.
+
+### Establish independent comparison expectations
+
+1. Select compatible real cases from both AB-samples and proj_1-studio5000.
+   Inspect the actual file contents, export versions, and installed Logix support before selecting each case.
+   Record both corpus commits, paths, file hashes, source revisions, export profiles, and generation options.
+2. Record the app commit, lockfile library pin, installed library revision, helper commit, and relevant runtime versions.
+   Keep initial and final hashes for every original ACD, L5X, XML, and ST input used by the case.
+3. Write expected results before running the comparison.
+   Establish the changed paths and statuses independently with Git.
+   Read the exported values and relationships directly to establish the expected PLC result.
+   Do not derive expectations from the comparator or copy its output into snapshots.
+4. Include exact tag member paths, indexes, declarations, task schedules, routine bodies, and module relationships in the relevant expectations.
+   Identify which differences affect exported content and which entries provide unchanged context.
+   For ST, record expected changed lines. For FBD, record expected blocks, ports, and connections.
+5. Use copies when a case requires an edit or SDK generation.
+   Label controlled mutations separately from real Studio exports and record each deliberate edit.
+   A controlled mutation does not establish native export compatibility.
+
+Keep originals unchanged and keep private project contents, credentials, and local evidence outside public commits.
+Record expected and observed results separately.
+If either corpus lacks a compatible required case, leave that coverage unverified and state the missing prerequisite.
+Synthetic fixtures alone do not satisfy the two-corpus requirement.
+
+### Add failing tests before implementation
+
+For each behavior change, first run a test that fails for the intended behavioral reason.
+Record that failure, implement the change, and rerun the test with relevant regressions.
+A missing tool, skipped test, or broken test setup does not establish the required failure.
+
+Require these observable results:
+
+- Opening a PLC comparison loads both complete project contexts and calculates all Git-scoped diffs eagerly.
+  Selecting items does not trigger deferred file delivery, selected-item parsing, or SDK generation.
+- The changed-file subjects come from the selected Git comparison.
+  Pretty, Raw, original-source inspection, and the changed-file list use the same captured revision pair.
+  For Working Changes, that pair is HEAD to the working copy, including staged and unstaged edits together.
+  Cover additions, removals, renames, root commits, empty files, and unavailable content.
+- The merged organizer retains both revisions' hierarchy and unchanged context.
+  Selection and tabs follow the established L5X interaction rules without replacing the selected item during background events.
+  Every Git-reported changed file remains reachable, including source differences without a supported typed comparison.
+- A changed ST sidecar with an unchanged XML descriptor opens the correct routine comparison.
+  A direct AOI definition edit does not label an unchanged caller file as changed through derived instruction context.
+  The caller's context remains available on both revisions.
+- Both L5X and ACD ST comparisons highlight the independently expected changed lines.
+  Supported RLL and FBD comparisons retain the correct instruction definitions from each revision.
+- A file parse failure shows a notice and offers Raw for that file while healthy files retain Pretty.
+  Missing definitions retain the available Pretty content with a notice.
+  Ambiguous identities or content variants do not cause guessed matches, overwritten entries, or arbitrary version selection.
+  Retain the independent source versions in Raw when a comparison is ambiguous.
+- Module changes expose the actual old and current parent, port, bus, slot, and address context.
+  Cover a nested port-address edit and a module move with both hierarchy locations retained.
+  Distinguish unavailable relationships from known absence.
+- A missing preview in the older snapshot produces an unavailable-content notice.
+  It does not trigger historical SDK generation or substitute the current preview for the older revision.
+  Generating a missing or stale current preview requires the explicit **Generate preview** action when generation is available.
+- `manifest.json` and the generated preview's `.gitattributes` remain outside the bundled PLC comparison.
+  Selecting either file directly still opens its ordinary text diff.
+- The comparison shows no numeric change, coverage, progress, or diagnostic counters.
+  Remove calculations used only for counters while retaining actual PLC values such as rung numbers, addresses, and slot numbers.
+- An open review remains fixed when its inputs change and shows an outdated notice.
+  Cover deep preview-file changes, HEAD changes, branch changes, successful generation, focus recovery, and cached reopen.
+  Late results cannot replace the fixed review.
+- Explicit **Refresh** replaces the Git list, both complete contexts, Pretty results, and Raw sources together.
+  A failed refresh retains the previous review and permits retry.
+  Rendering and tab changes do not repeat SDK calls, file verification, or revision polling.
+
+### Collect separate package, browser, and native evidence
+
+1. Run the implemented comparison checks against the public package installed from the committed lockfile.
+   Verify the installed revision and package contents. Do not substitute a sibling source checkout or source alias.
+   Record the exact commands, assertions, failures, and rerun results.
+2. Exercise the comparison in a browser and collect actual layout and console observations.
+   Check light and dark themes, a narrow window, keyboard selection, tab retention, and original-source inspection.
+   Label mocked Wails transport and component assertions as application evidence.
+3. Build and identify the Windows artifact using the procedure above.
+   Run the comparison journeys in the packaged desktop application with compatible offline projects from both corpora.
+   Verify native file notifications, focus recovery, old and current module context, and exact displayed addresses.
+4. Verify a real command-line SDK operation on a compatible offline ACD.
+   Exercise the app's explicit **Generate preview** action separately and record its progress, publication, and cleanup.
+   Verify that generation targets only the current working ACD and marks the existing review outdated.
+   Keep the review fixed until **Refresh**. Do not generate a preview for the historical snapshot.
+5. Rehash the originals and compare the results with the initial hashes.
+   Record unexpected file changes, retained processes, and cleanup failures.
+
+A package check, component test, browser screenshot, cross-build, or artifact transfer does not establish native desktop or SDK acceptance.
+Record SDK and Logix versions, the actual command-line invocation, executable hashes, and guest runtime observations with the native evidence.
+Leave any case with missing source content, software, activation, or desktop access unverified.
+
+### Complete independent review and qualification
+
+1. Complete three actual independent review and fix cycles against the latest cumulative change.
+   Use a fresh, independent reviewer for each cycle and record the reviewed revision, findings, fixes, and rerun evidence.
+2. Close each cycle only after resolving its P1 and P2 findings, including findings carried from earlier cycles.
+   Resolve every P1 and P2 finding from every cycle before declaring the work complete.
+   Rerun affected checks after each fix and run the required checks against the final cumulative state.
+   Fixes made during the third cycle require further independent review.
+   Continue until those fixes have been reviewed and no P1 or P2 finding remains open.
+3. Keep one evidence ledger covering both corpora, independent expectations, observed results, package identity,
+   browser checks, native checks, SDK execution, original hashes, and review closure.
+   Mark each requirement passed, failed, or unverified with its reason.
+   Complete comparison qualification only after all required checks pass and all review findings meet the closure rule above.

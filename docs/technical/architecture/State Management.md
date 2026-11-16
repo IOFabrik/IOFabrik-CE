@@ -105,6 +105,25 @@ External editor saves a file
   → React renders the updated file list
 ```
 
+## Planned comparison lifetime
+
+The [agreed eager comparison design](../frontend/Viewer%20System.md#agreed-eager-comparison-design)
+adds a fixed review lifetime within the existing app providers. Implementation
+is pending under [#229](https://github.com/IOFabrik/IOFabrik-CE/issues/229).
+
+Opening a PLC comparison captures its revision identities, Git file list, both
+complete contexts, results, and originals together. Repository events and
+successful preview generation mark the review outdated. File writes and branch
+changes preserve that loaded review instead of closing it or replacing a side.
+Closing the project still ends its comparison lifetime.
+
+**Refresh** prepares a replacement and publishes the complete review together.
+If preparation fails, the old review remains visible and outdated with retry.
+Late completion cannot publish into a closed, replaced, or different-project
+review. Selection resolves against the new capture only after replacement.
+This contract is separate from ordinary repository status refresh and full-file
+viewer invalidation described elsewhere.
+
 ## Performance considerations
 
 - Components use `React.memo()`, handlers use `useCallback`, and derived state uses `useMemo` to avoid repeated work.

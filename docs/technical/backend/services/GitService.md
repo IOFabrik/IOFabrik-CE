@@ -127,6 +127,21 @@ The conflict viewer also uses token-checked content and region-decision APIs. Se
 | `ReadFileAtRevision(repoPath, filePath, revision)` | Read text at a revision |
 | `GetFileAtRevisionBase64(repoPath, filePath, revision)` | Read binary contents at a revision |
 
+#### Current and planned Working Changes semantics
+
+Currently, `DiffWorkingRaw` first requests the Git diff from the index to the
+working file. If that diff is empty, it tries the staged diff. L5X Pretty instead
+reads `HEAD` and the working file. A file with staged and unstaged edits can
+therefore show different revision pairs in the two presentations.
+
+The [agreed comparison design](../../frontend/Viewer%20System.md#agreed-eager-comparison-design)
+requires one captured `HEAD`-to-working pair for the Git file list, Pretty, Raw,
+and original inspection. Staged and unstaged edits contribute to the final
+working contents. Git records retain old and new paths for additions, removals,
+and renames. Unavailable reads remain distinct from known absence.
+This correction is pending under
+[#226](https://github.com/IOFabrik/IOFabrik-CE/issues/226).
+
 ### Interrupted operation recovery
 
 | Method | Purpose |
