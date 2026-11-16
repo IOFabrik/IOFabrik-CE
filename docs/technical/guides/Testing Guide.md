@@ -184,4 +184,7 @@ names the missing tool. Review skipped tests before treating a workflow as
 validated. Frontend tests in jsdom do not validate the Wails desktop layout or
 platform clipboard behavior.
 
+For the existing PLC browsing procedure and pending comparison qualification,
+see [PLC viewer qualification](../testing/PLC%20Viewer%20Qualification.md).
+
 Related: [Adding a New Service](Adding%20a%20New%20Service.md) | [Build and Release](Build%20and%20Release.md)

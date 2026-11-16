@@ -122,7 +122,7 @@ Project-session orchestration uses existing app providers.
 Future vendors can supply their own entity kinds, relationships, and renderers.
 They do not need artificial Rockwell tasks, programs, or AOIs to use the shell.
 This boundary does not require new packages or a universal PLC model. The test
-bench remains a library test tool throughout the migration.
+bench remains a library test tool.
 
 ### Export-based validation
 
@@ -150,6 +150,135 @@ of the seven layers, and rejects skipped or missing journeys. Wails transport is
 modeled in these tests. Passing them does not qualify the Windows GUI or SDK.
 The [qualification procedure](../testing/PLC%20Viewer%20Qualification.md) defines
 source compatibility, native journeys, capture cleanup, and measurement evidence.
+
+## Agreed eager comparison design
+
+This section records the approved design tracked by
+[#225](https://github.com/IOFabrik/IOFabrik-CE/issues/225). Implementation and
+comparison qualification remain pending. The other sections describe current
+behavior, including selected-content loading for full-file ACD browsing.
+The comparison design replaces earlier proposals for on-demand ACD diff delivery.
+
+### Revision pair and changed-file scope
+
+A comparison owns one captured pair of revisions. In Working Changes, both
+**Pretty** and **Raw** compare the last snapshot (`HEAD`) with current working
+files. Staged and unstaged edits contribute to that final working state.
+The Git file list, original sources, and both presentations use the same pair.
+This requirement applies to L5X as well as ACD previews
+([#226](https://github.com/IOFabrik/IOFabrik-CE/issues/226)).
+
+Git diff records define which files have changes. The complete L5X file or ACD
+preview directory on each side supplies navigation, definitions, and other
+context. An ACD comparison uses that revision's preview directory, rather than
+an independently exported sibling L5X. Manifest and `.gitattributes` files stay
+outside the bundled PLC preview. Their ordinary file entries open text diffs.
+The app can still read the manifest internally to validate a preview.
+
+Opening a selected PLC comparison eagerly captures both complete contexts and
+loads all comparison results and original sources. Opening the repository's
+changed-file list does not load every PLC comparison. Navigation, tab selection,
+and switching to **Raw** require no further source reads, directory scans, or
+SDK calls. This replaces comparison-specific selected-content delivery and
+transport optimizations. It does not change full-file browsing or remove capture
+size limits, path checks, or resource guards
+([#227](https://github.com/IOFabrik/IOFabrik-CE/issues/227)).
+
+### Navigation, detail, and identity
+
+The comparison reuses the L5X organizer order, shell, tabs, search, expansion,
+and selection behavior. Selecting an entity opens its comparison with context.
+The combined tree shows changed entries and their ancestors by default.
+**Show unchanged context** exposes the rest of the captured project.
+Removed and moved entries retain their previous paths.
+
+Entity tabs retain exported controller, tag, task, program, datatype, AOI, and
+module details. Original inspection identifies the owning physical file on each
+side and uses captured sources, including when interpretation fails.
+An unavailable side remains distinct from an added or removed entity.
+
+Identity uses reliable exported identifiers and owner-scoped source provenance.
+Duplicate names and ambiguous matches remain separate entries and tabs.
+The comparison does not infer a rename from name similarity or silently pair
+ambiguous entities. Unreliable pairing falls back to **Raw**. Reordering remains
+visible in original sources even when a supported typed comparison treats order
+as insignificant.
+
+Comparison totals, group counters, numeric change badges, and count-only models
+are removed. **Added**, **Removed**, and **Modified** labels remain.
+Rung and line numbers, slot numbers, dimensions, and virtualizer item sizes keep
+their domain or layout meaning
+([#228](https://github.com/IOFabrik/IOFabrik-CE/issues/228)).
+
+### Source changes and context
+
+Highlights describe direct edits to the files reported by Git. Each side renders
+with its own captured definitions. A changed AOI definition can alter a caller's
+derived FBD ports without changing the caller's source. That caller remains
+context rather than acquiring a fabricated source edit. A simultaneous whitespace
+edit in the caller must not turn those derived ports into direct changes.
+File ownership alone is therefore insufficient evidence for a highlight.
+
+RLL keeps rung-level comparison. ST uses a shared presentation that highlights
+changed lines in L5X and ACD comparisons. Supported FBD keeps sheets, connections,
+and side-specific instruction context. Missing definitions retain supported
+**Pretty** content with a notice, without invented operands or port details.
+Active, pending, and original edit versions compare separately only when they
+can be matched reliably. Unreliable version matching uses **Raw** instead of
+combining versions into an apparent executable routine.
+
+Module navigation follows the canonical L5X hierarchy and preserves exported
+parent, port, bus, and slot context on both sides. Missing, cyclic, or ambiguous
+relationships remain reachable with a notice. A flat list of changed module
+files cannot replace that hierarchy.
+
+### Availability and refresh
+
+A file that cannot be interpreted has a **Pretty** notice and **View Raw**
+access to its captured original. Healthy files remain available in **Pretty**.
+This file-level fallback does not establish that a preview belongs to the ACD
+revision under review. Stale or mismatched pairing, failed validation, and missing
+required root context leave the affected comparison unavailable. Readable
+originals remain inspectable. Unavailable evidence cannot support a conclusion
+that the ACD has no PLC changes.
+Unsupported or protected routine representations explain their limitation and
+retain original inspection. A failed read or parse does not become an empty
+routine, deletion, or claim that no change occurred.
+
+If a historical preview is missing, that side shows an unavailable notice.
+The viewer does not manufacture an empty project or display a fabricated diff.
+Historical preview generation is out of scope. The existing **Generate preview**
+action remains explicit and operates only on the working ACD.
+Opening a comparison or selecting a tab never starts generation.
+
+Once loaded, a comparison remains fixed. File changes, preview generation, and
+Git mutations mark it outdated without replacing its contents or closing it.
+**Refresh** replaces the Git file list, both contexts, results, and original
+sources together. A failed refresh retains the previous outdated comparison and
+offers retry. Late requests cannot update a closed or replaced comparison.
+Usable selections survive refresh through reliable identity resolution
+([#229](https://github.com/IOFabrik/IOFabrik-CE/issues/229)).
+
+### Ownership and qualification
+
+The app owns Git and filesystem access, SDK actions, validated capture,
+comparison lifetime, navigation interactions, and recovery. Ladder Visualizer
+owns Rockwell parsing, matching, provenance, typed changes, canonical hierarchy,
+and reusable entity and routine presentations. The internal test bench exercises
+production library APIs with independently expected results.
+
+Full-file and comparison views share the shell, metadata inspectors, source
+inspection, hierarchy, and supported routine renderers. Revision pairing,
+change attribution, ambiguity handling, and fixed-review refresh remain specific
+to comparison. Vendor-specific adapters can use these components without a
+universal PLC model. Direct replacement needs no migration or compatibility shim.
+
+Implementation follows tests-first development and three independent review
+and fix cycles, with every P1 and P2 finding resolved. The
+[comparison qualification requirements](../testing/PLC%20Viewer%20Qualification.md#qualify-the-planned-comparison-experience)
+define independent fixtures, real projects from both required repositories,
+installed-package checks, and separate native acceptance
+([#230](https://github.com/IOFabrik/IOFabrik-CE/issues/230)).
 
 ## ViewerConfig interface
 
