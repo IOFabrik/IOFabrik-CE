@@ -194,7 +194,7 @@ Removed and moved entries retain their previous paths.
 
 Entity tabs retain exported controller, tag, task, program, datatype, AOI, and
 module details. Original inspection identifies the owning physical file on each
-side and uses captured bytes, including when interpretation fails.
+side and uses captured sources, including when interpretation fails.
 An unavailable side remains distinct from an added or removed entity.
 
 Identity uses reliable exported identifiers and owner-scoped source provenance.
@@ -236,6 +236,11 @@ files cannot replace that hierarchy.
 
 A file that cannot be interpreted has a **Pretty** notice and **View Raw**
 access to its captured original. Healthy files remain available in **Pretty**.
+This file-level fallback does not establish that a preview belongs to the ACD
+revision under review. Stale or mismatched pairing, failed validation, and missing
+required root context leave the affected comparison unavailable. Readable
+originals remain inspectable. Unavailable evidence cannot support a conclusion
+that the ACD has no PLC changes.
 Unsupported or protected routine representations explain their limitation and
 retain original inspection. A failed read or parse does not become an empty
 routine, deletion, or claim that no change occurred.

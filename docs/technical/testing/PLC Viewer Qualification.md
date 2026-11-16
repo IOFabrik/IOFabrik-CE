@@ -181,6 +181,10 @@ Require these observable results:
   Missing definitions retain the available Pretty content with a notice.
   Ambiguous identities or content variants do not cause guessed matches, overwritten entries, or arbitrary version selection.
   Retain the independent source versions in Raw when a comparison is ambiguous.
+- Stale or mismatched ACD previews, failed validation, and missing required root context produce unavailable comparison evidence.
+  Retain readable originals in Raw. Do not conclude that the ACD has no PLC changes.
+  Cover an ACD edit with only its older preview available and a sibling L5X with different exported values.
+  Neither that older preview nor the sibling L5X can substitute for the affected revision's authoritative context.
 - Module changes expose the actual old and current parent, port, bus, slot, and address context.
   Cover a nested port-address edit and a module move with both hierarchy locations retained.
   Distinguish unavailable relationships from known absence.
@@ -189,6 +193,7 @@ Require these observable results:
   Generating a missing or stale current preview requires the explicit **Generate preview** action when generation is available.
 - `manifest.json` and the generated preview's `.gitattributes` remain outside the bundled PLC comparison.
   Selecting either file directly still opens its ordinary text diff.
+  Other Git-reported files, including `export-options.yaml`, remain reachable in the bundled comparison.
 - The comparison shows no totals, group counters, or numeric change badges.
   Remove count-only calculations while retaining actual PLC values such as rung numbers, addresses, and slot numbers.
   Progress for the separate explicit **Generate preview** action remains available.
