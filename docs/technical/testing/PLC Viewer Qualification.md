@@ -173,6 +173,8 @@ Require these observable results:
 - A changed ST sidecar with an unchanged XML descriptor opens the correct routine comparison.
   A direct AOI definition edit does not label an unchanged caller file as changed through derived instruction context.
   The caller's context remains available on both revisions.
+  Also combine the AOI edit with a whitespace-only edit in the caller.
+  The caller retains its source-only difference without highlighting dependency-derived ports as direct routine changes.
 - Both L5X and ACD ST comparisons highlight the independently expected changed lines.
   Supported RLL and FBD comparisons retain the correct instruction definitions from each revision.
 - A file parse failure shows a notice and offers Raw for that file while healthy files retain Pretty.
@@ -187,8 +189,9 @@ Require these observable results:
   Generating a missing or stale current preview requires the explicit **Generate preview** action when generation is available.
 - `manifest.json` and the generated preview's `.gitattributes` remain outside the bundled PLC comparison.
   Selecting either file directly still opens its ordinary text diff.
-- The comparison shows no numeric change, coverage, progress, or diagnostic counters.
-  Remove calculations used only for counters while retaining actual PLC values such as rung numbers, addresses, and slot numbers.
+- The comparison shows no totals, group counters, or numeric change badges.
+  Remove count-only calculations while retaining actual PLC values such as rung numbers, addresses, and slot numbers.
+  Progress for the separate explicit **Generate preview** action remains available.
 - An open review remains fixed when its inputs change and shows an outdated notice.
   Cover deep preview-file changes, HEAD changes, branch changes, successful generation, focus recovery, and cached reopen.
   Late results cannot replace the fixed review.

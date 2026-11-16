@@ -122,7 +122,7 @@ Project-session orchestration uses existing app providers.
 Future vendors can supply their own entity kinds, relationships, and renderers.
 They do not need artificial Rockwell tasks, programs, or AOIs to use the shell.
 This boundary does not require new packages or a universal PLC model. The test
-bench remains a library test tool throughout the migration.
+bench remains a library test tool.
 
 ### Export-based validation
 
