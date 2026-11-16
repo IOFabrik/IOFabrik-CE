@@ -539,7 +539,27 @@ func (g *GitService) status(repoPath string, allowRemoteLookup bool) RepoStatus 
 	}
 	mu.Unlock()
 
-	result.ChangedFiles = parseFileChanges(statusResult.Stdout)
+	// The Working Changes list uses the same snapshot/current scope as its
+	// comparisons. Porcelain's index-only edits are not current source edits.
+	old, _, pairErr := g.comparisonPair(repoPath, FileComparisonRequest{Kind: "working"})
+	files, listErr := g.comparisonFiles(repoPath, old, "")
+	checkOld, _, checkErr := g.comparisonPair(repoPath, FileComparisonRequest{Kind: "working"})
+	if pairErr != nil || listErr != nil || checkErr != nil || checkOld != old {
+		result.HasError = true
+		result.Error = "The changed files could not be checked. Refresh the project and try again."
+		return result
+	}
+	// Keep the untracked label used by existing save flows.
+	labels := map[string]string{}
+	for _, file := range parseFileChanges(statusResult.Stdout) {
+		labels[file.Path] = file.Status
+	}
+	for i := range files {
+		if labels[files[i].Path] == "untracked" && files[i].Status == "added" {
+			files[i].Status = labels[files[i].Path]
+		}
+	}
+	result.ChangedFiles = files
 
 	result.HasChanges = len(result.ChangedFiles) > 0
 	return result
@@ -1801,8 +1821,14 @@ func (g *GitService) DiffWorkingRaw(repoPath string, filePath string) RawDiffRes
 
 	g = g.forGitOperation()
 
-	// Get the diff (use --textconv so filters like Git LFS can provide real content)
-	diffResult := g.runner.RunGit(repoPath, "diff", "--textconv", "--", filePath)
+	// Working Changes compare the last snapshot directly with the current file.
+	// The index can hold a different version and must not choose this baseline.
+	head, err := g.comparisonCommit(repoPath, "HEAD")
+	if err != nil {
+		return g.CaptureFileComparison(repoPath, FileComparisonRequest{Kind: "working", Path: filePath}).FileDiff
+	}
+	diffArgs := []string{"diff", "--textconv", head, "--", filePath}
+	diffResult := g.runner.RunGit(repoPath, diffArgs...)
 	if !diffResult.Success {
 		// Try diff for untracked files (compare with /dev/null)
 		diffResult = g.runner.RunGit(repoPath, "diff", "--textconv", "--no-index", "/dev/null", filePath)
@@ -1812,14 +1838,6 @@ func (g *GitService) DiffWorkingRaw(repoPath string, filePath string) RawDiffRes
 			return result
 		}
 		result.Status = "added"
-	}
-
-	// Also try staged diff if working tree diff is empty
-	if diffResult.Stdout == "" {
-		stagedResult := g.runner.RunGit(repoPath, "diff", "--textconv", "--cached", "--", filePath)
-		if stagedResult.Success && stagedResult.Stdout != "" {
-			diffResult = stagedResult
-		}
 	}
 
 	if diffResult.Stdout == "" {
@@ -1845,14 +1863,8 @@ func (g *GitService) DiffWorkingRaw(repoPath string, filePath string) RawDiffRes
 
 	if containsLFSPointerDiff(diffResult.Stdout) {
 		if g.tryPullLFSForFile(repoPath, filePath) {
-			retryResult := g.runner.RunGit(repoPath, "diff", "--textconv", "--", filePath)
+			retryResult := g.runner.RunGit(repoPath, diffArgs...)
 			if retryResult.Success || retryResult.ExitCode == 1 {
-				if retryResult.Stdout == "" {
-					stagedResult := g.runner.RunGit(repoPath, "diff", "--textconv", "--cached", "--", filePath)
-					if stagedResult.Success && stagedResult.Stdout != "" {
-						retryResult = stagedResult
-					}
-				}
 
 				if !containsLFSPointerDiff(retryResult.Stdout) {
 					if strings.Contains(retryResult.Stdout, "Binary files") || strings.Contains(retryResult.Stdout, "GIT binary patch") {

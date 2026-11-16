@@ -2,16 +2,29 @@ import { readFileSync } from 'node:fs';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import type { DocumentDiff } from 'ladder-visualizer';
-import L5XLayoutDiffViewer, { clearL5XLayoutDiffCache } from './L5XLayoutDiffViewer';
+import L5XLayoutDiffViewer from './L5XLayoutDiffViewer';
 import { clearCachedL5XDiffTabState } from './useDiffTabs';
-import { loadTextSide } from '../diff-side-loaders';
+import type { DocumentRevisionInput } from 'ladder-visualizer';
 import L5XDiffViewer from '../L5XDiffViewer';
+import { CaptureFileComparison } from '../../../../../bindings/iofabrik/services/gitservice';
+vi.mock('../../../../../bindings/iofabrik/services/gitservice', () => ({ CaptureFileComparison: vi.fn(), DiffCommitFileRaw: vi.fn(), DiffMergeReviewFileRaw: vi.fn(), DiffWorkingRaw: vi.fn() }));
 import { EditorView } from '@codemirror/view';
 
 vi.mock('../../../../context/LayoutContext', () => ({ useLayout: () => ({ theme: 'light' }) }));
-vi.mock('../diff-side-loaders', async original => ({ ...await original<typeof import('../diff-side-loaders')>(), loadTextSide: vi.fn() }));
 
-const props = { repoPath: '/comparison', filePath: 'Test.L5X', fileStatus: 'modified',
+let oldInput: DocumentRevisionInput;
+let newInput: DocumentRevisionInput;
+function setSources(previous: string, current = previous): void {
+  oldInput = { state: 'present', source: previous };
+  newInput = { state: 'present', source: current };
+  vi.mocked(CaptureFileComparison).mockResolvedValue({ identity: 'fixture',
+    oldRevision: { state: 'present', content: previous, path: 'Test.L5X', revision: 'old', error: '' },
+    newRevision: { state: 'present', content: current, path: 'Test.L5X', revision: 'new', error: '' },
+    files: [], fileDiff: { path: 'Test.L5X', status: 'modified', rawDiff: '', binary: false, hasError: false, error: '' },
+    hasError: false, error: '',
+  } as Awaited<ReturnType<typeof CaptureFileComparison>>);
+}
+const props = { get oldInput() { return oldInput; }, get newInput() { return newInput; }, repoPath: '/comparison', filePath: 'Test.L5X', fileStatus: 'modified',
   oldSide: { kind: 'ref' as const, ref: 'before', path: 'Test.L5X' },
   newSide: { kind: 'working' as const, absolutePath: '/comparison/Test.L5X', path: 'Test.L5X' } };
 const document = (content: string) => `<RSLogix5000Content SchemaRevision="1.0" SoftwareRevision="35.01" TargetName="Controller" TargetType="Controller" ContainsContext="false"><Controller Use="Target" Name="Controller">${content}</Controller></RSLogix5000Content>`;
@@ -20,13 +33,12 @@ const taskSource = (current: boolean) => document(`<Tasks><Task Name="Periodic" 
 const parameters = readFileSync('src/viewers/components/shared/__fixtures__/l5x/program-parameters-v35.L5X', 'utf8');
 
 beforeEach(() => {
-  clearL5XLayoutDiffCache();
   clearCachedL5XDiffTabState('/comparison|Test.L5X');
-  vi.mocked(loadTextSide).mockReset();
+  setSources('');
 });
 
 it('opens task-only settings and schedules with one accessible numeric group count', async () => {
-  vi.mocked(loadTextSide).mockResolvedValueOnce(taskSource(false)).mockResolvedValueOnce(taskSource(true));
+  setSources(taskSource(false), taskSource(true));
   render(<L5XLayoutDiffViewer {...props} />);
   fireEvent.click(await screen.findByRole('button', { name: 'Periodic' }));
   const fields = within(screen.getByRole('table', { name: 'Exported property changes' }));
@@ -40,7 +52,7 @@ it('opens task-only settings and schedules with one accessible numeric group cou
 });
 
 it('shows parameter defaults in the consolidated table and retains supported change counts', async () => {
-  vi.mocked(loadTextSide).mockResolvedValueOnce(parameters).mockResolvedValueOnce(parameters.replace('Value="7"', 'Value="0"'));
+  setSources(parameters, parameters.replace('Value="7"', 'Value="0"'));
   render(<L5XLayoutDiffViewer {...props} />);
   fireEvent.click(await screen.findByRole('button', { name: 'Parameters and Local Tags' }));
   const table = within(screen.getByRole('table', { name: 'Program declaration changes' }));
@@ -54,7 +66,7 @@ it('shows parameter defaults in the consolidated table and retains supported cha
 it('opens the changed AOI local declaration from the organizer at its exact array index', async () => {
   const before = readFileSync('src/viewers/components/shared/__fixtures__/l5x/aoi-defaults-v17.L5X', 'utf8');
   const after = before.replace('Index="[1]" Value="0"', 'Index="[1]" Value="42"');
-  vi.mocked(loadTextSide).mockResolvedValueOnce(before).mockResolvedValueOnce(after);
+  setSources(before, after);
   render(<L5XLayoutDiffViewer {...props} />);
   const nav = await screen.findByRole('navigation', { name: 'Changed project entries' });
   fireEvent.click(await within(nav).findByRole('button', { name: 'Local Tags' }));
@@ -66,7 +78,7 @@ it('opens the changed AOI local declaration from the organizer at its exact arra
 });
 
 it('preserves comparator-reported removals and additions even when a renamed parameter retains its UID', async () => {
-  vi.mocked(loadTextSide).mockResolvedValueOnce(parameters).mockResolvedValueOnce(parameters.replace('Name="Recipe"', 'Name="NewRecipe"'));
+  setSources(parameters, parameters.replace('Name="Recipe"', 'Name="NewRecipe"'));
   render(<L5XLayoutDiffViewer {...props} />);
   fireEvent.click(await screen.findByRole('button', { name: 'Parameters and Local Tags' }));
   const table = within(screen.getByRole('table', { name: 'Program declaration changes' }));
@@ -78,7 +90,7 @@ it('preserves comparator-reported removals and additions even when a renamed par
 it('keeps source-only changes and their exact original revisions visible with zero typed changes', async () => {
   const previous = document('<Security Code="before" />');
   const current = previous.replace('before', 'after') + '\r\n';
-  vi.mocked(loadTextSide).mockResolvedValueOnce(previous).mockResolvedValueOnce(current);
+  setSources(previous, current);
   render(<L5XDiffViewer {...props} />);
   await screen.findByText(/No changes in supported comparisons\./);
   expect(screen.getByRole('region', { name: 'Comparison coverage' })).toHaveTextContent('Original source text differs');
@@ -97,7 +109,7 @@ it('keeps source-only changes and their exact original revisions visible with ze
 it('retains source inspection alongside task changes and opaque content', async () => {
   const previous = taskSource(false).replace('</Controller>', '<Security Code="before" /></Controller>');
   const current = taskSource(true).replace('</Controller>', '<Security Code="after" /></Controller>');
-  vi.mocked(loadTextSide).mockResolvedValueOnce(previous).mockResolvedValueOnce(current);
+  setSources(previous, current);
   render(<L5XDiffViewer {...props} />);
   await screen.findByRole('button', { name: 'Periodic' });
   expect(screen.getByRole('region', { name: 'Comparison coverage' })).toHaveTextContent('Original source text differs');
@@ -111,8 +123,7 @@ it('retains source inspection alongside task changes and opaque content', async 
 it('opens reported context changes from component exports', async () => {
   const previous = readFileSync('src/viewers/components/shared/__fixtures__/l5x/program-rll-v35.L5X', 'utf8')
     .replace('</Controller>', '<Tags><Tag Name="ContextTag" TagType="Base" DataType="BOOL" /></Tags></Controller>');
-  vi.mocked(loadTextSide).mockResolvedValueOnce(previous)
-    .mockResolvedValueOnce(previous.replace('Name="ContextTag" TagType="Base" DataType="BOOL"', 'Name="ContextTag" TagType="Base" DataType="DINT"'));
+  setSources(previous, previous.replace('Name="ContextTag" TagType="Base" DataType="BOOL"', 'Name="ContextTag" TagType="Base" DataType="DINT"'));
   render(<L5XLayoutDiffViewer {...props} />);
   fireEvent.click(await screen.findByRole('button', { name: 'Controller Tags' }));
   expect(screen.getByRole('region', { name: 'Controller Tags comparison' })).toHaveTextContent('ContextTag');
@@ -121,7 +132,7 @@ it('opens reported context changes from component exports', async () => {
 
 it('opens module configuration links from unchanged context on both revisions', async () => {
   const source = readFileSync('src/viewers/components/shared/__fixtures__/l5x/module-v35.L5X', 'utf8');
-  vi.mocked(loadTextSide).mockResolvedValue(source);
+  setSources(source);
   render(<L5XLayoutDiffViewer {...props} />);
   await screen.findByText(/No changes in supported comparisons\./);
   fireEvent.click(screen.getByRole('button', { name: 'Show unchanged context' }));
@@ -143,7 +154,7 @@ it('opens unchanged datatype members and their nested types from either revision
   const source = readFileSync('src/viewers/components/shared/__fixtures__/l5x/datatype-v35.L5X', 'utf8')
     .replace('DataType="REAL"', 'DataType="Nested"')
     .replace('</DataTypes>', '<DataType Name="Nested" Family="NoFamily" Class="User"><Members><Member Name="Value" DataType="DINT" Dimension="0" Radix="Decimal" Hidden="false" /></Members></DataType></DataTypes>');
-  vi.mocked(loadTextSide).mockResolvedValue(source);
+  setSources(source);
   render(<L5XLayoutDiffViewer {...props} />);
   await screen.findByText(/No changes in supported comparisons\./);
   fireEvent.click(screen.getByRole('button', { name: 'Show unchanged context' }));
@@ -167,8 +178,7 @@ it('opens unchanged datatype members and their nested types from either revision
 it('preserves insertion correspondence from the new package instead of cascading rung changes', async () => {
   const rung = (number: number, operand: string) => `<Rung Number="${number}" Type="N"><Text><![CDATA[XIC(${operand})OTE(Output);]]></Text></Rung>`;
   const program = (rungs: string) => document(`<Programs><Program Name="Main"><Routines><Routine Name="Logic" Type="RLL"><RLLContent>${rungs}</RLLContent></Routine></Routines></Program></Programs>`);
-  vi.mocked(loadTextSide).mockResolvedValueOnce(program(rung(0, 'Original')))
-    .mockResolvedValueOnce(program(rung(0, 'Inserted') + rung(1, 'Original')));
+  setSources(program(rung(0, 'Original')), program(rung(0, 'Inserted') + rung(1, 'Original')));
   const received = vi.fn<(comparison: DocumentDiff | null) => void>();
   render(<L5XLayoutDiffViewer {...props} onComparison={received} />);
   await screen.findByRole('button', { name: 'Program Main / Logic' });

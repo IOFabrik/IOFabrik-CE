@@ -81,7 +81,7 @@ func TestLocalStatusUsesOnlyLocalCommands(t *testing.T) {
 				}
 				starts++
 				switch event.Argv[1] {
-				case "branch", "remote", "status", "rev-list", "rev-parse", "config":
+				case "branch", "remote", "status", "rev-list", "rev-parse", "config", "diff", "ls-files", "ls-tree", "hash-object", "symbolic-ref", "show-ref":
 				default:
 					t.Fatalf("LocalStatus started a command outside local status queries: %q", event.Argv)
 				}

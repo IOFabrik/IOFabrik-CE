@@ -32,7 +32,7 @@ export const L5XOriginalSource = memo(function L5XOriginalSource({ comparison, p
                 <CodeMirrorTextViewer content={revision.source} />
               </Suspense></div>
               : <p className="p-4 text-sm text-theme-secondary">{revision.state === 'absent'
-                ? 'File absent in this revision.' : 'This revision is unavailable. Reload to try again.'}</p>}
+                ? 'File absent in this revision.' : `This revision is unavailable. ${revision.reason}`}</p>}
           </section>)}
       </div>}
   </div>;

@@ -116,6 +116,16 @@ export function Branches(repoPath: string): $CancellablePromise<$models.BranchLi
 }
 
 /**
+ * CaptureFileComparison resolves one pair and verifies it before publishing any content.
+ * Opening a new review captures again; no symbolic-ref or working-path cache survives it.
+ */
+export function CaptureFileComparison(repoPath: string, request: $models.FileComparisonRequest): $CancellablePromise<$models.FileComparisonCapture> {
+    return $Call.ByID(245895809, repoPath, request).then(($result: any) => {
+        return $$createType2($result);
+    });
+}
+
+/**
  * CheckBranchConflicts checks for potential merge conflicts when merging the source branch
  * INTO the target branch without actually performing the merge.
  * This uses `git merge-tree --write-tree` which performs a merge simulation.
@@ -143,7 +153,7 @@ export function Branches(repoPath: string): $CancellablePromise<$models.BranchLi
  */
 export function CheckBranchConflicts(repoPath: string, targetBranch: string, ...sourceBranch: string[]): $CancellablePromise<$models.BranchConflictCheckResult> {
     return $Call.ByID(2351781399, repoPath, targetBranch, sourceBranch).then(($result: any) => {
-        return $$createType2($result);
+        return $$createType3($result);
     });
 }
 
@@ -152,7 +162,7 @@ export function CheckBranchConflicts(repoPath: string, targetBranch: string, ...
  */
 export function CheckForStaleLocks(repoPath: string): $CancellablePromise<string[]> {
     return $Call.ByID(2385205872, repoPath).then(($result: any) => {
-        return $$createType3($result);
+        return $$createType4($result);
     });
 }
 
@@ -163,7 +173,7 @@ export function CheckForStaleLocks(repoPath: string): $CancellablePromise<string
  */
 export function CheckLockFile(repoPath: string): $CancellablePromise<$models.LockFileInfo> {
     return $Call.ByID(4209163741, repoPath).then(($result: any) => {
-        return $$createType4($result);
+        return $$createType5($result);
     });
 }
 
@@ -216,7 +226,7 @@ export function Clean(repoPath: string): $CancellablePromise<$models.OperationRe
  */
 export function CleanDryRun(repoPath: string): $CancellablePromise<string[]> {
     return $Call.ByID(2863610719, repoPath).then(($result: any) => {
-        return $$createType3($result);
+        return $$createType4($result);
     });
 }
 
@@ -350,7 +360,7 @@ export function DeleteBranch(repoPath: string, branchName: string, confirm: bool
  */
 export function DetectRepo(path: string): $CancellablePromise<$models.RepoInfo> {
     return $Call.ByID(2184584787, path).then(($result: any) => {
-        return $$createType5($result);
+        return $$createType6($result);
     });
 }
 
@@ -359,13 +369,13 @@ export function DetectRepo(path: string): $CancellablePromise<$models.RepoInfo> 
  */
 export function DiffCommitFileRaw(repoPath: string, hash: string, filePath: string): $CancellablePromise<$models.RawDiffResult> {
     return $Call.ByID(3381989266, repoPath, hash, filePath).then(($result: any) => {
-        return $$createType6($result);
+        return $$createType7($result);
     });
 }
 
 export function DiffMergeReviewFileRaw(repoPath: string, targetBranch: string, sourceBranch: string, filePath: string): $CancellablePromise<$models.RawDiffResult> {
     return $Call.ByID(3724123451, repoPath, targetBranch, sourceBranch, filePath).then(($result: any) => {
-        return $$createType6($result);
+        return $$createType7($result);
     });
 }
 
@@ -375,7 +385,7 @@ export function DiffMergeReviewFileRaw(repoPath: string, targetBranch: string, s
  */
 export function DiffWorkingRaw(repoPath: string, filePath: string): $CancellablePromise<$models.RawDiffResult> {
     return $Call.ByID(2385466092, repoPath, filePath).then(($result: any) => {
-        return $$createType6($result);
+        return $$createType7($result);
     });
 }
 
@@ -419,7 +429,7 @@ export function DiscardFile(repoPath: string, filePath: string, confirm: boolean
  */
 export function EnsureChangeRequestFileContent(repoPath: string, oldRef: string, oldPath: string, newRef: string, newPath: string): $CancellablePromise<$models.ChangeRequestFileContentResult> {
     return $Call.ByID(2627836410, repoPath, oldRef, oldPath, newRef, newPath).then(($result: any) => {
-        return $$createType7($result);
+        return $$createType8($result);
     });
 }
 
@@ -440,7 +450,7 @@ export function EnsureChangeRequestFileContent(repoPath: string, oldRef: string,
  */
 export function EnsureChangeRequestSnapshotsLocal(repoPath: string, $number: number, baseRefName: string, expectedHeadOID: string, isCrossRepository: boolean): $CancellablePromise<$models.ChangeRequestSnapshotResult> {
     return $Call.ByID(1121982635, repoPath, $number, baseRefName, expectedHeadOID, isCrossRepository).then(($result: any) => {
-        return $$createType8($result);
+        return $$createType9($result);
     });
 }
 
@@ -492,7 +502,7 @@ export function FetchAll(repoPath: string): $CancellablePromise<$models.Operatio
  */
 export function GetBisectState(repoPath: string): $CancellablePromise<{ [_ in string]?: any }> {
     return $Call.ByID(492372479, repoPath).then(($result: any) => {
-        return $$createType9($result);
+        return $$createType10($result);
     });
 }
 
@@ -501,13 +511,13 @@ export function GetBisectState(repoPath: string): $CancellablePromise<{ [_ in st
  */
 export function GetCommitGraph(repoPath: string, limit: number): $CancellablePromise<$models.CommitGraphResult> {
     return $Call.ByID(2306091647, repoPath, limit).then(($result: any) => {
-        return $$createType10($result);
+        return $$createType11($result);
     });
 }
 
 export function GetConflictResolutionData(repoPath: string, filePath: string): $CancellablePromise<$models.ConflictResolutionData> {
     return $Call.ByID(2137015968, repoPath, filePath).then(($result: any) => {
-        return $$createType11($result);
+        return $$createType12($result);
     });
 }
 
@@ -520,7 +530,7 @@ export function GetConflictResolutionData(repoPath: string, filePath: string): $
  */
 export function GetConflictSidesInfo(repoPath: string, parentBranch: string): $CancellablePromise<$models.ConflictSidesInfo> {
     return $Call.ByID(364789014, repoPath, parentBranch).then(($result: any) => {
-        return $$createType12($result);
+        return $$createType13($result);
     });
 }
 
@@ -529,7 +539,7 @@ export function GetConflictSidesInfo(repoPath: string, parentBranch: string): $C
  */
 export function GetConflictedFiles(repoPath: string): $CancellablePromise<$models.ConflictedFile[]> {
     return $Call.ByID(1124214106, repoPath).then(($result: any) => {
-        return $$createType14($result);
+        return $$createType15($result);
     });
 }
 
@@ -549,7 +559,7 @@ export function GetCurrentBranch(repoPath: string): $CancellablePromise<string> 
  */
 export function GetFileAtRevisionBase64(repoPath: string, filePath: string, revision: string): $CancellablePromise<$models.FileBase64Result> {
     return $Call.ByID(1055253069, repoPath, filePath, revision).then(($result: any) => {
-        return $$createType15($result);
+        return $$createType16($result);
     });
 }
 
@@ -559,7 +569,7 @@ export function GetFileAtRevisionBase64(repoPath: string, filePath: string, revi
  */
 export function GetGitVersion(): $CancellablePromise<$models.GitVersion | null> {
     return $Call.ByID(2970963900).then(($result: any) => {
-        return $$createType17($result);
+        return $$createType18($result);
     });
 }
 
@@ -569,7 +579,7 @@ export function GetGitVersion(): $CancellablePromise<$models.GitVersion | null> 
  */
 export function GetMergeState(repoPath: string): $CancellablePromise<$models.MergeState> {
     return $Call.ByID(1215814305, repoPath).then(($result: any) => {
-        return $$createType18($result);
+        return $$createType19($result);
     });
 }
 
@@ -579,7 +589,7 @@ export function GetMergeState(repoPath: string): $CancellablePromise<$models.Mer
  */
 export function GetParentBranch(repoPath: string): $CancellablePromise<$models.ParentBranchResult> {
     return $Call.ByID(3624278064, repoPath).then(($result: any) => {
-        return $$createType19($result);
+        return $$createType20($result);
     });
 }
 
@@ -588,7 +598,7 @@ export function GetParentBranch(repoPath: string): $CancellablePromise<$models.P
  */
 export function GetRecentCommits(repoPath: string, limit: number): $CancellablePromise<$models.CommitInfo[]> {
     return $Call.ByID(3126670883, repoPath, limit).then(($result: any) => {
-        return $$createType21($result);
+        return $$createType22($result);
     });
 }
 
@@ -645,7 +655,7 @@ export function IsDetachedHead(repoPath: string): $CancellablePromise<boolean> {
 
 export function ListMergeReviewFiles(repoPath: string, targetBranch: string, sourceBranch: string): $CancellablePromise<$models.MergeReviewFile[]> {
     return $Call.ByID(2807147219, repoPath, targetBranch, sourceBranch).then(($result: any) => {
-        return $$createType23($result);
+        return $$createType24($result);
     });
 }
 
@@ -656,7 +666,7 @@ export function ListMergeReviewFiles(repoPath: string, targetBranch: string, sou
  */
 export function LocalStatus(repoPath: string): $CancellablePromise<$models.RepoStatus> {
     return $Call.ByID(3782345337, repoPath).then(($result: any) => {
-        return $$createType24($result);
+        return $$createType25($result);
     });
 }
 
@@ -686,7 +696,7 @@ export function MoveFile(repoPath: string, source: string, destination: string):
  */
 export function OriginRemoteBranches(repoPath: string): $CancellablePromise<$models.RemoteBranch[]> {
     return $Call.ByID(565200448, repoPath).then(($result: any) => {
-        return $$createType26($result);
+        return $$createType27($result);
     });
 }
 
@@ -730,7 +740,7 @@ export function Push(repoPath: string): $CancellablePromise<$models.OperationRes
  */
 export function ReadFileAtRevision(repoPath: string, filePath: string, revision: string): $CancellablePromise<$models.FileContentResult> {
     return $Call.ByID(3100954298, repoPath, filePath, revision).then(($result: any) => {
-        return $$createType27($result);
+        return $$createType28($result);
     });
 }
 
@@ -740,7 +750,7 @@ export function ReadFileAtRevision(repoPath: string, filePath: string, revision:
  */
 export function ReadFileAtRevisionLarge(repoPath: string, filePath: string, revision: string): $CancellablePromise<$models.FileContentResult> {
     return $Call.ByID(681730373, repoPath, filePath, revision).then(($result: any) => {
-        return $$createType27($result);
+        return $$createType28($result);
     });
 }
 
@@ -978,7 +988,7 @@ export function SetRepoEventBus(bus: $models.RepoEventBus | null): $CancellableP
  */
 export function ShowCommit(repoPath: string, hash: string): $CancellablePromise<$models.CommitDetail> {
     return $Call.ByID(2156221748, repoPath, hash).then(($result: any) => {
-        return $$createType28($result);
+        return $$createType29($result);
     });
 }
 
@@ -1084,7 +1094,7 @@ export function StashDrop(repoPath: string, index: number, confirm: boolean): $C
  */
 export function StashList(repoPath: string): $CancellablePromise<$models.StashEntry[]> {
     return $Call.ByID(1996596753, repoPath).then(($result: any) => {
-        return $$createType30($result);
+        return $$createType31($result);
     });
 }
 
@@ -1113,7 +1123,7 @@ export function StashPush(repoPath: string, message: string): $CancellablePromis
  */
 export function Status(repoPath: string): $CancellablePromise<$models.RepoStatus> {
     return $Call.ByID(494893774, repoPath).then(($result: any) => {
-        return $$createType24($result);
+        return $$createType25($result);
     });
 }
 
@@ -1147,32 +1157,33 @@ export function UnstageAll(repoPath: string): $CancellablePromise<$models.Operat
 // Private type creation functions
 const $$createType0 = $models.OperationResult.createFrom;
 const $$createType1 = $models.BranchList.createFrom;
-const $$createType2 = $models.BranchConflictCheckResult.createFrom;
-const $$createType3 = $Create.Array($Create.Any);
-const $$createType4 = $models.LockFileInfo.createFrom;
-const $$createType5 = $models.RepoInfo.createFrom;
-const $$createType6 = $models.RawDiffResult.createFrom;
-const $$createType7 = $models.ChangeRequestFileContentResult.createFrom;
-const $$createType8 = $models.ChangeRequestSnapshotResult.createFrom;
-const $$createType9 = $Create.Map($Create.Any, $Create.Any);
-const $$createType10 = $models.CommitGraphResult.createFrom;
-const $$createType11 = $models.ConflictResolutionData.createFrom;
-const $$createType12 = $models.ConflictSidesInfo.createFrom;
-const $$createType13 = $models.ConflictedFile.createFrom;
-const $$createType14 = $Create.Array($$createType13);
-const $$createType15 = $models.FileBase64Result.createFrom;
-const $$createType16 = $models.GitVersion.createFrom;
-const $$createType17 = $Create.Nullable($$createType16);
-const $$createType18 = $models.MergeState.createFrom;
-const $$createType19 = $models.ParentBranchResult.createFrom;
-const $$createType20 = $models.CommitInfo.createFrom;
-const $$createType21 = $Create.Array($$createType20);
-const $$createType22 = $models.MergeReviewFile.createFrom;
-const $$createType23 = $Create.Array($$createType22);
-const $$createType24 = $models.RepoStatus.createFrom;
-const $$createType25 = $models.RemoteBranch.createFrom;
-const $$createType26 = $Create.Array($$createType25);
-const $$createType27 = $models.FileContentResult.createFrom;
-const $$createType28 = $models.CommitDetail.createFrom;
-const $$createType29 = $models.StashEntry.createFrom;
-const $$createType30 = $Create.Array($$createType29);
+const $$createType2 = $models.FileComparisonCapture.createFrom;
+const $$createType3 = $models.BranchConflictCheckResult.createFrom;
+const $$createType4 = $Create.Array($Create.Any);
+const $$createType5 = $models.LockFileInfo.createFrom;
+const $$createType6 = $models.RepoInfo.createFrom;
+const $$createType7 = $models.RawDiffResult.createFrom;
+const $$createType8 = $models.ChangeRequestFileContentResult.createFrom;
+const $$createType9 = $models.ChangeRequestSnapshotResult.createFrom;
+const $$createType10 = $Create.Map($Create.Any, $Create.Any);
+const $$createType11 = $models.CommitGraphResult.createFrom;
+const $$createType12 = $models.ConflictResolutionData.createFrom;
+const $$createType13 = $models.ConflictSidesInfo.createFrom;
+const $$createType14 = $models.ConflictedFile.createFrom;
+const $$createType15 = $Create.Array($$createType14);
+const $$createType16 = $models.FileBase64Result.createFrom;
+const $$createType17 = $models.GitVersion.createFrom;
+const $$createType18 = $Create.Nullable($$createType17);
+const $$createType19 = $models.MergeState.createFrom;
+const $$createType20 = $models.ParentBranchResult.createFrom;
+const $$createType21 = $models.CommitInfo.createFrom;
+const $$createType22 = $Create.Array($$createType21);
+const $$createType23 = $models.MergeReviewFile.createFrom;
+const $$createType24 = $Create.Array($$createType23);
+const $$createType25 = $models.RepoStatus.createFrom;
+const $$createType26 = $models.RemoteBranch.createFrom;
+const $$createType27 = $Create.Array($$createType26);
+const $$createType28 = $models.FileContentResult.createFrom;
+const $$createType29 = $models.CommitDetail.createFrom;
+const $$createType30 = $models.StashEntry.createFrom;
+const $$createType31 = $Create.Array($$createType30);

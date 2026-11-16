@@ -1,0 +1,305 @@
+package services
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+func TestDiffWorkingRaw_UsesSnapshotInsteadOfIndex(t *testing.T) {
+	repo := createTestRepo(t)
+	defer cleanupTestRepo(t, repo)
+	path := filepath.Join(repo, "project.L5X")
+	write := func(content string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("snapshot A\n")
+	runGitCmd(t, repo, "add", ".")
+	runGitCmd(t, repo, "commit", "-m", "snapshot A")
+	write("staged B\n")
+	runGitCmd(t, repo, "add", ".")
+	write("working C\n")
+	result := NewGitService().DiffWorkingRaw(repo, "project.L5X")
+	if result.HasError || !strings.Contains(result.RawDiff, "-snapshot A\n+working C\n") || strings.Contains(result.RawDiff, "staged B") {
+		t.Fatalf("Working Changes must compare A with C: %#v", result)
+	}
+}
+
+func TestCaptureFileComparison_SnapshotWorkingPair(t *testing.T) {
+	repo := createTestRepo(t)
+	defer cleanupTestRepo(t, repo)
+	name := "quoted \"PLC\" ü.L5X"
+	writeComparisonFile(t, repo, name, "snapshot A\n")
+	runGitCmd(t, repo, "add", ".")
+	runGitCmd(t, repo, "commit", "-m", "A")
+	oldOID := strings.TrimSpace(runGitOutput(t, repo, "rev-parse", "HEAD"))
+	writeComparisonFile(t, repo, name, "staged B\n")
+	runGitCmd(t, repo, "add", ".")
+	writeComparisonFile(t, repo, name, "working C\n")
+	request := FileComparisonRequest{Kind: "working", Path: name}
+	svc := NewGitService()
+	got := svc.CaptureFileComparison(repo, request)
+	if got.HasError || got.OldRevision.State != "present" || got.NewRevision.State != "present" {
+		t.Fatalf("capture failed: %#v", got)
+	}
+	if got.OldRevision.Content != "snapshot A\n" || got.NewRevision.Content != "working C\n" || got.OldRevision.Revision != oldOID {
+		t.Fatalf("wrong captured pair: %#v", got)
+	}
+	if len(got.Files) != 1 || got.Files[0].Path != name || got.FileDiff.HasError || !strings.Contains(got.FileDiff.RawDiff, "-snapshot A\n+working C\n") {
+		t.Fatalf("list or Raw disagrees: %#v", got)
+	}
+	// A capture owns its bytes after subsequent writes. Reopening must not reuse it.
+	writeComparisonFile(t, repo, name, "working D\n")
+	next := svc.CaptureFileComparison(repo, request)
+	if next.HasError || next.Identity == got.Identity || next.NewRevision.Content != "working D\n" || got.NewRevision.Content != "working C\n" {
+		t.Fatalf("reopened capture reused old bytes: %#v", next)
+	}
+	runGitCmd(t, repo, "add", ".")
+	runGitCmd(t, repo, "commit", "-m", "D")
+	last := svc.CaptureFileComparison(repo, request)
+	if last.HasError || last.OldRevision.Content != "working D\n" || last.OldRevision.Revision == oldOID || len(last.Files) != 0 {
+		t.Fatalf("reopened capture reused HEAD: %#v", last)
+	}
+}
+
+func TestCaptureFileComparison_AbsencePathsAndSurfaces(t *testing.T) {
+	repo := createTestRepo(t)
+	defer cleanupTestRepo(t, repo)
+	writeComparisonFile(t, repo, "old file.L5X", "unchanged body\n")
+	runGitCmd(t, repo, "add", ".")
+	runGitCmd(t, repo, "commit", "-m", "root")
+	rootOID := strings.TrimSpace(runGitOutput(t, repo, "rev-parse", "HEAD"))
+	svc := NewGitService()
+	root := svc.CaptureFileComparison(repo, FileComparisonRequest{Kind: "commit", Path: "old file.L5X", NewRef: rootOID})
+	if root.HasError || root.OldRevision.State != "absent" || root.NewRevision.Content != "unchanged body\n" || root.FileDiff.Status != "added" {
+		t.Fatalf("root commit must prove absence: %#v", root)
+	}
+	runGitCmd(t, repo, "mv", "old file.L5X", "new file.L5X")
+	rename := svc.CaptureFileComparison(repo, FileComparisonRequest{Kind: "working", Path: "new file.L5X"})
+	if rename.HasError || rename.OldRevision.Path != "old file.L5X" || rename.NewRevision.Path != "new file.L5X" || rename.FileDiff.Status != "renamed" || rename.FileDiff.OldPath != "old file.L5X" {
+		t.Fatalf("rename lost source path: %#v", rename)
+	}
+	writeComparisonFile(t, repo, "copy.L5X", "unchanged body\n")
+	runGitCmd(t, repo, "add", ".")
+	runGitCmd(t, repo, "commit", "-m", "rename and copy")
+	tipOID := strings.TrimSpace(runGitOutput(t, repo, "rev-parse", "HEAD"))
+	for _, kind := range []string{"commit", "refs"} {
+		t.Run(kind, func(t *testing.T) {
+			got := svc.CaptureFileComparison(repo, FileComparisonRequest{Kind: kind, Path: "new file.L5X", OldRef: rootOID, NewRef: tipOID})
+			if got.HasError || got.OldRevision.Path != "old file.L5X" || got.OldRevision.Content != "unchanged body\n" || got.NewRevision.Revision != tipOID || got.FileDiff.OldPath != "old file.L5X" {
+				t.Fatalf("immutable adapter lost pair: %#v", got)
+			}
+		})
+	}
+	copy := svc.CaptureFileComparison(repo, FileComparisonRequest{Kind: "refs", Path: "copy.L5X", OldRef: rootOID, NewRef: tipOID})
+	if copy.HasError || copy.FileDiff.Status != "copied" || copy.OldRevision.Path != "old file.L5X" || copy.NewRevision.Content != "unchanged body\n" {
+		t.Fatalf("copy lost its source: %#v", copy)
+	}
+	if err := os.Remove(filepath.Join(repo, "new file.L5X")); err != nil {
+		t.Fatal(err)
+	}
+	deleted := svc.CaptureFileComparison(repo, FileComparisonRequest{Kind: "working", Path: "new file.L5X"})
+	if deleted.HasError || deleted.OldRevision.State != "present" || deleted.NewRevision.State != "absent" || deleted.FileDiff.Status != "deleted" {
+		t.Fatalf("delete did not retain proven absence: %#v", deleted)
+	}
+	writeComparisonFile(t, repo, "empty.L5X", "")
+	added := svc.CaptureFileComparison(repo, FileComparisonRequest{Kind: "working", Path: "empty.L5X"})
+	if added.HasError || added.OldRevision.State != "absent" || added.NewRevision.State != "present" || added.NewRevision.Content != "" || added.FileDiff.Status != "added" {
+		t.Fatalf("empty untracked file confused with absence: %#v", added)
+	}
+}
+
+func TestCaptureFileComparison_UnbornAndUnavailable(t *testing.T) {
+	repo := createTestRepo(t)
+	defer cleanupTestRepo(t, repo)
+	writeComparisonFile(t, repo, "first.L5X", "first body")
+	svc := NewGitService()
+	got := svc.CaptureFileComparison(repo, FileComparisonRequest{Kind: "working", Path: "first.L5X"})
+	if got.HasError || got.OldRevision.State != "absent" || got.NewRevision.Content != "first body" || len(got.Files) != 1 {
+		t.Fatalf("unborn repository: %#v", got)
+	}
+	invalid := svc.CaptureFileComparison(repo, FileComparisonRequest{Kind: "refs", Path: "first.L5X", OldRef: "missing", NewRef: "missing"})
+	if !invalid.HasError || invalid.OldRevision.State == "absent" || invalid.NewRevision.State == "absent" {
+		t.Fatalf("invalid refs became absence: %#v", invalid)
+	}
+	for _, path := range []string{"../outside.L5X", ".git/config", ":(glob)*"} {
+		got := svc.CaptureFileComparison(repo, FileComparisonRequest{Kind: "working", Path: path})
+		if !got.HasError {
+			t.Fatalf("accepted invalid path %q: %#v", path, got)
+		}
+	}
+	runGitCmd(t, repo, "add", ".")
+	runGitCmd(t, repo, "commit", "-m", "first")
+	if err := os.Remove(filepath.Join(repo, "first.L5X")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(repo, "first.L5X"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	got = svc.CaptureFileComparison(repo, FileComparisonRequest{Kind: "working", Path: "first.L5X"})
+	if got.HasError || got.NewRevision.State != "unavailable" || !got.FileDiff.HasError || got.FileDiff.Status == "deleted" {
+		t.Fatalf("unreadable current content became deletion: %#v", got)
+	}
+}
+
+func TestCaptureFileComparison_RejectsChangesDuringCapture(t *testing.T) {
+	repo := createTestRepo(t)
+	defer cleanupTestRepo(t, repo)
+	writeComparisonFile(t, repo, "project.L5X", "A\n")
+	runGitCmd(t, repo, "add", ".")
+	runGitCmd(t, repo, "commit", "-m", "A")
+	writeComparisonFile(t, repo, "project.L5X", "B\n")
+	svc := NewGitService()
+	got := svc.captureFileComparison(repo, FileComparisonRequest{Kind: "working", Path: "project.L5X"}, func() { writeComparisonFile(t, repo, "project.L5X", "C\n") })
+	if !got.HasError || got.Identity != "" || got.FileDiff.RawDiff != "" {
+		t.Fatalf("published mixed working capture: %#v", got)
+	}
+	got = svc.captureFileComparison(repo, FileComparisonRequest{Kind: "working", Path: "project.L5X"}, func() {
+		runGitCmd(t, repo, "add", ".")
+		runGitCmd(t, repo, "commit", "-m", "C")
+	})
+	if !got.HasError || got.Identity != "" {
+		t.Fatalf("published mixed HEAD capture: %#v", got)
+	}
+}
+
+func TestLocalStatus_UsesSnapshotWorkingScope(t *testing.T) {
+	repo := createTestRepo(t)
+	defer cleanupTestRepo(t, repo)
+	writeComparisonFile(t, repo, "project.L5X", "A\n")
+	runGitCmd(t, repo, "add", ".")
+	runGitCmd(t, repo, "commit", "-m", "A")
+	writeComparisonFile(t, repo, "project.L5X", "B\n")
+	runGitCmd(t, repo, "add", ".")
+	writeComparisonFile(t, repo, "project.L5X", "A\n")
+	got := NewGitService().LocalStatus(repo)
+	if got.HasError || got.HasChanges || len(got.ChangedFiles) != 0 {
+		t.Fatalf("index-only edits must not appear as current source changes: %#v", got)
+	}
+	// Removing a file only from the index does not remove its current bytes.
+	runGitCmd(t, repo, "rm", "--cached", "-f", "--", "project.L5X")
+	got = NewGitService().LocalStatus(repo)
+	if got.HasError || got.HasChanges || len(got.ChangedFiles) != 0 {
+		t.Fatalf("index membership must not invent deletion of current bytes: %#v", got)
+	}
+}
+
+func TestLocalStatus_IndexRemovalWithConvertedContent(t *testing.T) {
+	for _, mode := range []string{"crlf", "lfs"} {
+		t.Run(mode, func(t *testing.T) {
+			repo := createTestRepo(t)
+			defer cleanupTestRepo(t, repo)
+			if mode == "crlf" {
+				runGitCmd(t, repo, "config", "core.autocrlf", "true")
+			} else {
+				if !NewCommandRunner().RunGit(repo, "lfs", "version").Success {
+					t.Skip("git-lfs is required for filter identity acceptance")
+				}
+				runGitCmd(t, repo, "lfs", "install", "--local")
+				writeComparisonFile(t, repo, ".gitattributes", "*.L5X filter=lfs diff=lfs merge=lfs -text\n")
+			}
+			writeComparisonFile(t, repo, "project.L5X", "unchanged source\r\n")
+			runGitCmd(t, repo, "add", ".")
+			runGitCmd(t, repo, "commit", "-m", "baseline")
+			runGitCmd(t, repo, "rm", "--cached", "--", "project.L5X")
+			svc := NewGitService()
+			status := svc.LocalStatus(repo)
+			capture := svc.CaptureFileComparison(repo, FileComparisonRequest{Kind: "working", Path: "project.L5X"})
+			if status.HasError || status.HasChanges || len(status.ChangedFiles) != 0 || capture.HasError || len(capture.Files) != 0 || capture.FileDiff.RawDiff != "" {
+				t.Fatal("unchanged converted source must not be reported as a current edit")
+			}
+		})
+	}
+}
+
+func TestCaptureFileComparison_ShallowParentIsUnavailable(t *testing.T) {
+	repo := createTestRepo(t)
+	defer cleanupTestRepo(t, repo)
+	writeComparisonFile(t, repo, "project.L5X", "previous\n")
+	runGitCmd(t, repo, "add", ".")
+	runGitCmd(t, repo, "commit", "-m", "root")
+	writeComparisonFile(t, repo, "project.L5X", "current\n")
+	runGitCmd(t, repo, "add", ".")
+	runGitCmd(t, repo, "commit", "-m", "non-root")
+	destination := filepath.Join(t.TempDir(), "shallow")
+	runGitCmd(t, repo, "clone", "--depth=1", "--no-local", repo, destination)
+	got := NewGitService().CaptureFileComparison(destination, FileComparisonRequest{Kind: "commit", Path: "project.L5X", NewRef: "HEAD"})
+	if !got.HasError || got.OldRevision.State == "absent" || got.FileDiff.Status == "added" {
+		t.Fatal("a shallow boundary must not invent absence of the previous snapshot")
+	}
+}
+
+func TestCaptureFileComparison_RealCorpus(t *testing.T) {
+	// Private input paths are opt-in. Originals never enter this repository.
+	var cases []struct{ Name, A, B, C string }
+	manifest := os.Getenv("IOFABRIK_COMPARISON_CORPUS")
+	if manifest == "" {
+		t.Skip("set IOFABRIK_COMPARISON_CORPUS to the inspected private corpus manifest")
+	}
+	data, err := os.ReadFile(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(data, &cases); err != nil {
+		t.Fatal(err)
+	}
+	if len(cases) < 2 {
+		t.Fatal("both inspected corpora are required")
+	}
+	for _, c := range cases {
+		t.Run(c.Name, func(t *testing.T) {
+			a, err := os.ReadFile(c.A)
+			if err != nil {
+				t.Fatal(err)
+			}
+			b, err := os.ReadFile(c.B)
+			if err != nil {
+				t.Fatal(err)
+			}
+			current, err := os.ReadFile(c.C)
+			if err != nil {
+				t.Fatal(err)
+			}
+			repo := createTestRepo(t)
+			defer cleanupTestRepo(t, repo)
+			writeComparisonFile(t, repo, "project.L5X", string(a))
+			runGitCmd(t, repo, "add", ".")
+			runGitCmd(t, repo, "commit", "-m", "A")
+			writeComparisonFile(t, repo, "project.L5X", string(b))
+			runGitCmd(t, repo, "add", ".")
+			writeComparisonFile(t, repo, "project.L5X", string(current))
+			got := NewGitService().CaptureFileComparison(repo, FileComparisonRequest{Kind: "working", Path: "project.L5X"})
+			if got.HasError || got.FileDiff.HasError || got.OldRevision.Content != string(a) || got.NewRevision.Content != string(current) {
+				t.Fatal("real-corpus pair differs from independently read original bytes")
+			}
+			if reflect.DeepEqual(a, current) {
+				t.Fatal("acceptance pair must contain an independently inspected edit")
+			}
+			for _, path := range []string{c.A, c.B, c.C} {
+				before, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if path == c.A && string(before) != string(a) || path == c.B && string(before) != string(b) || path == c.C && string(before) != string(current) {
+					t.Fatal("original changed")
+				}
+			}
+		})
+	}
+}
+
+func writeComparisonFile(t *testing.T, repo, name, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(filepath.Join(repo, name)), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, name), []byte(content), 0600); err != nil {
+		t.Fatal(err)
+	}
+}

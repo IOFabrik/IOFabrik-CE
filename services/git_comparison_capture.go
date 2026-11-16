@@ -1,0 +1,482 @@
+package services
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"reflect"
+	"sort"
+	"strconv"
+	"strings"
+)
+
+// FileComparisonRequest describes a comparison surface, before mutable refs are resolved.
+// A working comparison always uses the last snapshot and the current file, never the index.
+type FileComparisonRequest struct {
+	Kind    string `json:"kind"` // working, commit, refs
+	Path    string `json:"path"`
+	OldPath string `json:"oldPath"`
+	OldRef  string `json:"oldRef"`
+	NewRef  string `json:"newRef"`
+}
+
+// ComparisonRevision distinguishes readable empty files, proven absence, and failed reads.
+type ComparisonRevision struct {
+	State    string `json:"state"` // present, absent, unavailable
+	Path     string `json:"path"`
+	Revision string `json:"revision"`
+	Content  string `json:"content"`
+	Error    string `json:"error"`
+}
+
+// FileComparisonCapture owns every byte used by a file review, including its Raw patch.
+type FileComparisonCapture struct {
+	Identity    string             `json:"identity"`
+	OldRevision ComparisonRevision `json:"oldRevision"`
+	NewRevision ComparisonRevision `json:"newRevision"`
+	Files       []FileStatus       `json:"files"`
+	FileDiff    RawDiffResult      `json:"fileDiff"`
+	HasError    bool               `json:"hasError"`
+	Error       string             `json:"error"`
+}
+
+// CaptureFileComparison resolves one pair and verifies it before publishing any content.
+// Opening a new review captures again; no symbolic-ref or working-path cache survives it.
+func (g *GitService) CaptureFileComparison(repoPath string, request FileComparisonRequest) FileComparisonCapture {
+	return g.captureFileComparison(repoPath, request, nil)
+}
+
+func failedFileCapture(message string) FileComparisonCapture {
+	return FileComparisonCapture{
+		HasError: true, Error: message, Files: []FileStatus{},
+		OldRevision: ComparisonRevision{State: "unavailable", Error: message},
+		NewRevision: ComparisonRevision{State: "unavailable", Error: message},
+		FileDiff:    RawDiffResult{HasError: true, Error: message},
+	}
+}
+
+func comparisonPath(repoPath, name string) (string, error) {
+	rel, err := toRepoRelativePath(repoPath, name)
+	if err != nil || rel == "" || strings.ContainsRune(rel, 0) || strings.HasPrefix(rel, ":") {
+		return "", fmt.Errorf("invalid comparison path")
+	}
+	for _, part := range strings.Split(rel, "/") {
+		if strings.EqualFold(part, ".git") {
+			return "", fmt.Errorf("invalid comparison path")
+		}
+	}
+	return rel, nil
+}
+
+func (g *GitService) comparisonCommit(repoPath, ref string) (string, error) {
+	if ref == "" {
+		return "", fmt.Errorf("missing revision")
+	}
+	result := g.runner.RunGit(repoPath, "rev-parse", "--verify", "--end-of-options", ref+"^{commit}")
+	if !result.Success {
+		return "", fmt.Errorf("unavailable revision")
+	}
+	return strings.TrimSpace(result.Stdout), nil
+}
+
+func (g *GitService) comparisonPair(repoPath string, request FileComparisonRequest) (old, current string, err error) {
+	switch request.Kind {
+	case "working":
+		old, err = g.comparisonCommit(repoPath, "HEAD")
+		if err != nil {
+			// Only a valid symbolic HEAD with a missing branch proves an unborn repository.
+			branch := g.runner.RunGit(repoPath, "symbolic-ref", "-q", "HEAD")
+			if branch.Success {
+				exists := g.runner.RunGit(repoPath, "show-ref", "--verify", "--quiet", strings.TrimSpace(branch.Stdout))
+				if exists.ExitCode == 1 {
+					err = nil
+				}
+			}
+		}
+		return old, "", err
+	case "commit", "refs":
+		current, err = g.comparisonCommit(repoPath, request.NewRef)
+		if err != nil {
+			return
+		}
+		if request.Kind == "commit" && request.OldRef == "" {
+			// History traversal hides parents at shallow boundaries. Read the actual
+			// commit header so only a real root can establish previous-side absence.
+			commit := g.runner.RunGit(repoPath, "cat-file", "-p", current)
+			if !commit.Success {
+				return "", "", fmt.Errorf("unavailable parent")
+			}
+			header, _, _ := strings.Cut(commit.Stdout, "\n\n")
+			for _, line := range strings.Split(header, "\n") {
+				if parent, ok := strings.CutPrefix(line, "parent "); ok {
+					old, err = g.comparisonCommit(repoPath, parent)
+					return
+				}
+			}
+			return "", current, nil
+		}
+		old, err = g.comparisonCommit(repoPath, request.OldRef)
+		return
+	default:
+		return "", "", fmt.Errorf("unsupported comparison")
+	}
+}
+
+func (g *GitService) comparisonFiles(repoPath, old, current string) ([]FileStatus, error) {
+	files := []FileStatus{}
+	if old != "" {
+		args := []string{"diff", "--no-ext-diff", "--name-status", "-z", "-M", "-C", "--find-copies-harder", old}
+		if current != "" {
+			args = append(args, current)
+		}
+		result := g.runner.RunGit(repoPath, append(args, "--")...)
+		if !result.Success {
+			return nil, fmt.Errorf("unavailable file list")
+		}
+		records := strings.Split(result.Stdout, "\x00")
+		for i := 0; i < len(records) && records[i] != ""; {
+			code := records[i]
+			i++
+			if i >= len(records) || records[i] == "" {
+				return nil, fmt.Errorf("invalid file list")
+			}
+			name := records[i]
+			i++
+			file := FileStatus{Path: name, Status: "modified"}
+			switch code[0] {
+			case 'A':
+				file.Status = "added"
+			case 'D':
+				file.Status = "deleted"
+			case 'R', 'C':
+				if i >= len(records) || records[i] == "" {
+					return nil, fmt.Errorf("invalid file list")
+				}
+				file.OldPath, file.Path = name, records[i]
+				i++
+				if code[0] == 'R' {
+					file.Status = "renamed"
+				} else {
+					file.Status = "copied"
+				}
+			}
+			file.Name = filepath.Base(file.Path)
+			files = append(files, file)
+		}
+	} else if current != "" {
+		result := g.runner.RunGit(repoPath, "ls-tree", "-r", "--name-only", "-z", current)
+		if !result.Success {
+			return nil, fmt.Errorf("unavailable file list")
+		}
+		for _, name := range strings.Split(result.Stdout, "\x00") {
+			if name != "" {
+				files = append(files, FileStatus{Path: name, Name: filepath.Base(name), Status: "added"})
+			}
+		}
+	}
+	if current == "" {
+		oldBlobs := map[string]string{}
+		if old != "" {
+			tree := g.runner.RunGit(repoPath, "ls-tree", "-r", "-z", old)
+			if !tree.Success {
+				return nil, fmt.Errorf("unavailable saved file list")
+			}
+			for _, entry := range strings.Split(tree.Stdout, "\x00") {
+				header, name, ok := strings.Cut(entry, "\t")
+				fields := strings.Fields(header)
+				if ok && len(fields) == 3 && fields[1] == "blob" && fields[0] != "120000" {
+					oldBlobs[name] = fields[2]
+				}
+			}
+		}
+		args := []string{"ls-files", "--others", "--exclude-standard", "-z"}
+		if old == "" {
+			args = append(args, "--cached")
+		}
+		result := g.runner.RunGit(repoPath, args...)
+		if !result.Success {
+			return nil, fmt.Errorf("unavailable working file list")
+		}
+		// Git can report a staged deletion while the same path still exists as
+		// an untracked file. Establish its current source before calling it removed.
+		net := files[:0]
+		for _, file := range files {
+			if file.Status == "deleted" {
+				if _, err := os.Lstat(filepath.Join(repoPath, filepath.FromSlash(file.Path))); err == nil {
+					if g.matchesComparisonBlob(repoPath, file.Path, oldBlobs[file.Path]) {
+						continue
+					}
+					file.Status = "modified"
+				}
+			}
+			if file.Status == "renamed" {
+				if info, err := os.Lstat(filepath.Join(repoPath, filepath.FromSlash(file.OldPath))); err == nil && info.Mode().IsRegular() {
+					file.Status = "copied"
+				}
+			}
+			net = append(net, file)
+		}
+		files = net
+		seen := map[string]bool{}
+		for _, file := range files {
+			seen[file.Path] = true
+		}
+		for _, name := range strings.Split(result.Stdout, "\x00") {
+			if name == "" || seen[name] {
+				continue
+			}
+			if _, err := os.Lstat(filepath.Join(repoPath, filepath.FromSlash(name))); os.IsNotExist(err) {
+				continue
+			}
+			seen[name] = true
+			status := "added"
+			if blob := oldBlobs[name]; blob != "" {
+				if g.matchesComparisonBlob(repoPath, name, blob) {
+					continue
+				}
+				status = "modified"
+			}
+			files = append(files, FileStatus{Path: name, Name: filepath.Base(name), Status: status})
+		}
+	}
+	sort.Slice(files, func(i, j int) bool { return files[i].Path < files[j].Path })
+	return files, nil
+}
+
+// Check Git's clean-content identity without reading through smudge filters or
+// fetching LFS content. This preserves CRLF and LFS identity after index-only removal.
+func (g *GitService) matchesComparisonBlob(repoPath, name, oid string) bool {
+	if oid == "" {
+		return false
+	}
+	root, err := os.OpenRoot(repoPath)
+	if err != nil {
+		return false
+	}
+	defer root.Close()
+	file, err := root.Open(filepath.FromSlash(name))
+	if err != nil {
+		return false
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), g.runner.Timeout)
+	defer cancel()
+	var stdout, stderr bytes.Buffer
+	result := g.runner.runWithInput(ctx, repoPath, file, &stdout, &stderr, GitPath(), "hash-object", "--path="+name, "--stdin")
+	return result.Success && strings.TrimSpace(stdout.String()) == oid
+}
+
+func (g *GitService) comparisonRevision(repoPath, name, revision string, working bool) ComparisonRevision {
+	result := ComparisonRevision{State: "unavailable", Path: name, Revision: revision,
+		Error: "This version could not be read. Check that the file is available, then reload."}
+	if working {
+		result.Revision = "working"
+		root, err := os.OpenRoot(repoPath)
+		if err != nil {
+			return result
+		}
+		defer root.Close()
+		info, err := root.Lstat(filepath.FromSlash(name))
+		if os.IsNotExist(err) {
+			result.State, result.Error = "absent", ""
+			return result
+		}
+		if err != nil || !info.Mode().IsRegular() {
+			return result
+		}
+		file, err := root.Open(filepath.FromSlash(name))
+		if err != nil {
+			return result
+		}
+		defer file.Close()
+		data, err := io.ReadAll(io.LimitReader(file, maxTextViewerSize+1))
+		if err != nil {
+			return result
+		}
+		if len(data) > maxTextViewerSize {
+			result.Error = "This file exceeds the 10 MB text viewer limit. Open it in the default app to inspect it."
+			return result
+		}
+		if isLFSPointer(data) {
+			result.Error = "This file's content is unavailable. Download the project files, then reload."
+			return result
+		}
+		result.State, result.Content, result.Error = "present", string(data), ""
+		return result
+	}
+	if revision == "" {
+		result.State, result.Error = "absent", ""
+		return result
+	}
+	entry := g.runner.RunGit(repoPath, "ls-tree", "-z", revision, "--", ":(literal)"+name)
+	if !entry.Success {
+		return result
+	}
+	if entry.Stdout == "" {
+		result.State, result.Error = "absent", ""
+		return result
+	}
+	header, path, ok := strings.Cut(strings.TrimSuffix(entry.Stdout, "\x00"), "\t")
+	fields := strings.Fields(header)
+	if !ok || path != name || len(fields) != 3 || fields[1] != "blob" || fields[0] == "120000" {
+		return result
+	}
+	content := g.ReadFileAtRevisionLarge(repoPath, name, revision)
+	if content.HasError {
+		if strings.Contains(content.Error, "max 10MB") {
+			result.Error = "This file exceeds the 10 MB text viewer limit. Open it in the default app to inspect it."
+		}
+		return result
+	}
+	result.State, result.Content, result.Error = "present", content.Content, ""
+	return result
+}
+
+func (g *GitService) captureFileComparison(repoPath string, request FileComparisonRequest, afterRead func()) FileComparisonCapture {
+	const retry = "The project changed while the comparison loaded. Reload to compare the current files."
+	name, err := comparisonPath(repoPath, request.Path)
+	if err != nil {
+		return failedFileCapture("This file cannot be compared. Select a file within the project and try again.")
+	}
+	request.Path = name
+	if request.OldPath != "" {
+		if _, err := comparisonPath(repoPath, request.OldPath); err != nil {
+			return failedFileCapture("This file cannot be compared. Select a file within the project and try again.")
+		}
+	}
+	old, current, err := g.comparisonPair(repoPath, request)
+	if err != nil {
+		return failedFileCapture("The saved versions could not be read. Refresh the project and try again.")
+	}
+	files, err := g.comparisonFiles(repoPath, old, current)
+	if err != nil {
+		return failedFileCapture("The changed files could not be read. Refresh the project and try again.")
+	}
+	previous := name
+	status := "modified"
+	for _, file := range files {
+		if file.Path == name {
+			status = file.Status
+			if file.OldPath != "" {
+				previous = file.OldPath
+			}
+			break
+		}
+	}
+	result := FileComparisonCapture{Files: files,
+		OldRevision: g.comparisonRevision(repoPath, previous, old, false),
+		NewRevision: g.comparisonRevision(repoPath, name, current, request.Kind == "working")}
+	if afterRead != nil {
+		afterRead()
+	}
+	// Check the file scope, mutable refs, and current bytes again. Never publish a
+	// patch from a later read alongside Pretty or originals from an earlier read.
+	checkOld, checkCurrent, err := g.comparisonPair(repoPath, request)
+	if err != nil || checkOld != old || checkCurrent != current {
+		return failedFileCapture(retry)
+	}
+	checkFiles, err := g.comparisonFiles(repoPath, old, current)
+	if err != nil || !reflect.DeepEqual(files, checkFiles) {
+		return failedFileCapture(retry)
+	}
+	if request.Kind == "working" && result.NewRevision != g.comparisonRevision(repoPath, name, "", true) {
+		return failedFileCapture(retry)
+	}
+	if result.OldRevision.State == "absent" && result.NewRevision.State == "present" {
+		status = "added"
+	}
+	if result.OldRevision.State == "present" && result.NewRevision.State == "absent" {
+		status = "deleted"
+	}
+	if result.OldRevision.State == "unavailable" || result.NewRevision.State == "unavailable" {
+		status = "modified"
+	}
+	result.FileDiff = g.capturedTextPatch(result.OldRevision, result.NewRevision, status)
+	identity, _ := json.Marshal(struct {
+		Old, New ComparisonRevision
+		Files    []FileStatus
+	}{result.OldRevision, result.NewRevision, files})
+	result.Identity = fmt.Sprintf("%x", sha256.Sum256(identity))
+	return result
+}
+
+// capturedTextPatch compares only privately captured bytes. Git never rereads a
+// working file, symbolic ref, filter, or user index while constructing this patch.
+func (g *GitService) capturedTextPatch(old, current ComparisonRevision, status string) RawDiffResult {
+	result := RawDiffResult{Path: current.Path, Status: status, TargetRef: old.Revision, SourceRef: current.Revision}
+	if old.Path != current.Path {
+		result.OldPath = old.Path
+	}
+	if old.State == "unavailable" || current.State == "unavailable" {
+		result.HasError, result.Error = true, "The text comparison is unavailable because a version could not be read. Reload to try again."
+		return result
+	}
+	if strings.IndexByte(old.Content, 0) >= 0 || strings.IndexByte(current.Content, 0) >= 0 {
+		result.Binary = true
+		return result
+	}
+	if old.Content == current.Content && old.State == current.State && old.Path == current.Path {
+		return result
+	}
+	dir, err := os.MkdirTemp("", "iofabrik-comparison-")
+	if err != nil {
+		result.HasError, result.Error = true, "The text comparison could not be prepared. Check available disk space and reload."
+		return result
+	}
+	defer os.RemoveAll(dir)
+	previous, next := filepath.Join(dir, "previous"), filepath.Join(dir, "current")
+	if err := os.WriteFile(previous, []byte(old.Content), 0600); err != nil {
+		result.HasError = true
+	}
+	if err := os.WriteFile(next, []byte(current.Content), 0600); err != nil {
+		result.HasError = true
+	}
+	if result.HasError {
+		result.Error = "The text comparison could not be prepared. Check available disk space and reload."
+		return result
+	}
+	patch := g.runner.RunGit(dir, "diff", "--no-index", "--no-ext-diff", "--no-textconv", "--no-color", "--", previous, next)
+	if !patch.Success && patch.ExitCode != 1 {
+		result.HasError, result.Error = true, "The text comparison could not be prepared. Reload to try again."
+		return result
+	}
+	quote := func(path string) string {
+		if strings.ContainsAny(path, "\"\\\t\r\n") {
+			return strconv.Quote(path)
+		}
+		return path
+	}
+	oldLabel, newLabel := quote("a/"+old.Path), quote("b/"+current.Path)
+	var header strings.Builder
+	fmt.Fprintf(&header, "diff --git %s %s\n", oldLabel, newLabel)
+	if old.State == "absent" {
+		header.WriteString("new file mode 100644\n")
+		oldLabel = "/dev/null"
+	}
+	if current.State == "absent" {
+		header.WriteString("deleted file mode 100644\n")
+		newLabel = "/dev/null"
+	}
+	if old.Path != current.Path {
+		prefix := "rename"
+		if status == "copied" {
+			prefix = "copy"
+		}
+		fmt.Fprintf(&header, "%s from %s\n%s to %s\n", prefix, quote(old.Path), prefix, quote(current.Path))
+	}
+	fmt.Fprintf(&header, "--- %s\n+++ %s\n", oldLabel, newLabel)
+	if at := strings.Index(patch.Stdout, "\n@@ "); at >= 0 {
+		header.WriteString(patch.Stdout[at+1:])
+	}
+	result.RawDiff = header.String()
+	return result
+}
