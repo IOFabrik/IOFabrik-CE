@@ -123,7 +123,14 @@ func samePreviewEntry(before, after fs.FileInfo) bool {
 }
 
 func openWorkingPreviewProject(projectPath, acdPath string) (*os.Root, ACDPreviewStatus) {
-	if !filepath.IsAbs(projectPath) || !acdpair.SafeSourcePath(acdPath) {
+	if !acdpair.SafeSourcePath(acdPath) {
+		return nil, ACDPreviewUnsafe
+	}
+	return openPreviewProjectRoot(projectPath)
+}
+
+func openPreviewProjectRoot(projectPath string) (*os.Root, ACDPreviewStatus) {
+	if !filepath.IsAbs(projectPath) {
 		return nil, ACDPreviewUnsafe
 	}
 	projectPath = filepath.Clean(projectPath)

@@ -133,6 +133,9 @@ func (s *acdComparisonSide) finish(status ACDPreviewStatus, digest acdpair.Diges
 
 // A physical preview path establishes its source root. Only actual sibling ACD
 // entries can establish the source spelling; a sibling L5X is never substituted.
+var errACDSourceMissing = errors.New("project source is unavailable")
+var errACDSourceAmbiguous = errors.New("ambiguous project source")
+
 func acdSourceForPath(selected string, entries map[string]acdpair.Entry) (string, error) {
 	if acdpair.SafeSourcePath(selected) {
 		return selected, nil
@@ -147,7 +150,7 @@ func acdSourceForPath(selected string, entries map[string]acdpair.Entry) (string
 		for name := range entries {
 			if acdpair.SafeSourcePath(name) && acdpair.Preview(name) == root {
 				if found != "" {
-					return "", fmt.Errorf("ambiguous project source")
+					return "", errACDSourceAmbiguous
 				}
 				found = name
 			}
@@ -155,7 +158,7 @@ func acdSourceForPath(selected string, entries map[string]acdpair.Entry) (string
 		if found != "" {
 			return found, nil
 		}
-		return "", fmt.Errorf("project source is unavailable")
+		return "", errACDSourceMissing
 	}
 	return "", fmt.Errorf("not an ACD comparison")
 }
@@ -430,8 +433,11 @@ func (s acdComparisonSide) rawRevision(name string) ComparisonRevision {
 }
 
 func belongsACDComparison(name string, old, current acdComparisonSide) bool {
+	if name == "" {
+		return false
+	}
 	for _, side := range []acdComparisonSide{old, current} {
-		if name == side.revision.SourcePath || strings.HasPrefix(name, side.revision.PreviewPath+"/") && acdpair.Owned(strings.TrimPrefix(name, side.revision.PreviewPath+"/")) {
+		if side.revision.SourcePath != "" && name == side.revision.SourcePath || side.revision.PreviewPath != "" && strings.HasPrefix(name, side.revision.PreviewPath+"/") && acdpair.Owned(strings.TrimPrefix(name, side.revision.PreviewPath+"/")) {
 			return true
 		}
 	}
@@ -520,10 +526,12 @@ func (g *GitService) captureACDComparison(ctx context.Context, repo string, requ
 		}
 	}
 	newSource, err := acdSourceForPath(name, entries)
-	if err != nil && oldTree != nil {
+	if errors.Is(err, errACDSourceMissing) && oldTree != nil {
 		newSource, err = acdSourceForPath(name, oldTree.files)
 	}
-	if err != nil {
+	newUnknown := err != nil
+	newSourceError := err
+	if newUnknown && acdPhysicalPreviewRoot(name) == "" {
 		return fail()
 	}
 	oldEntries := entries
@@ -531,11 +539,15 @@ func (g *GitService) captureACDComparison(ctx context.Context, repo string, requ
 		oldEntries = oldTree.files
 	}
 	oldSource, err := acdSourceForPath(previous, oldEntries)
-	if err != nil {
+	oldUnknown := errors.Is(err, errACDSourceAmbiguous) || (err != nil && newUnknown)
+	if err != nil && !oldUnknown {
 		oldSource = newSource
 	}
+	if oldUnknown && acdPhysicalPreviewRoot(previous) == "" {
+		return fail()
+	}
 	var oldAmbiguous, newAmbiguous bool
-	if previous == name {
+	if previous == name && !oldUnknown && !newUnknown {
 		oldSource, newSource, oldAmbiguous, newAmbiguous = resolveACDComparisonSources(files, oldSource, newSource, func(source string) bool {
 			if currentTree != nil {
 				_, exists := currentTree.files[source]
@@ -550,9 +562,23 @@ func (g *GitService) captureACDComparison(ctx context.Context, repo string, requ
 			return !comparisonPathAbsent(err)
 		})
 	}
-	previousSide := g.captureHistoricalACD(ctx, oldTree, oldSource, old)
+	var previousSide acdComparisonSide
+	if oldUnknown {
+		previousSide = unavailableACDPhysicalContext(repo, old, previous, oldTree, false)
+	} else {
+		previousSide = g.captureHistoricalACD(ctx, oldTree, oldSource, old)
+	}
 	var currentSide acdComparisonSide
-	if request.Kind == "working" {
+	if newUnknown {
+		revision := current
+		if request.Kind == "working" {
+			revision = "working"
+		}
+		currentSide = unavailableACDPhysicalContext(repo, revision, name, currentTree, request.Kind == "working")
+		if errors.Is(newSourceError, errACDSourceAmbiguous) {
+			currentSide.revision.Status = ACDPreviewUnreadable
+		}
+	} else if request.Kind == "working" {
 		currentSide = g.captureCurrentACD(ctx, repo, newSource)
 	} else {
 		currentSide = g.captureHistoricalACD(ctx, currentTree, newSource, current)
@@ -577,6 +603,8 @@ func (g *GitService) captureACDComparison(ctx context.Context, repo string, requ
 		currentSide.revision.Error = "The current project counterpart is ambiguous. Select its ACD source file to compare it."
 	}
 	result := ACDComparisonCapture{OldRevision: previousSide.revision, NewRevision: currentSide.revision, Files: append([]FileStatus{}, files...), FileDiffs: []ACDComparisonFileDiff{}}
+	budget := acdPhysicalBudget{}
+	workingPhysical := map[string]acdPhysicalSource{}
 	for _, file := range files {
 		if !belongsACDComparison(file.Path, previousSide, currentSide) && !belongsACDComparison(file.OldPath, previousSide, currentSide) {
 			continue
@@ -586,14 +614,26 @@ func (g *GitService) captureACDComparison(ctx context.Context, repo string, requ
 			oldPath = file.OldPath
 		}
 		previousRevision, nextRevision := previousSide.rawRevision(oldPath), currentSide.rawRevision(file.Path)
+		var previousPhysical, currentPhysical acdPhysicalSource
 		raw := RawDiffResult{Path: file.Path, OldPath: file.OldPath, Status: file.Status, TargetRef: old, SourceRef: current}
-		if acdpair.Eligible(path.Base(file.Path)) || acdpair.Eligible(path.Base(oldPath)) {
+		if acdpair.SafeSourcePath(file.Path) || acdpair.SafeSourcePath(oldPath) {
 			raw.Binary = true
 		} else {
+			previousPhysical = g.captureACDPhysicalSource(ctx, repo, oldTree, previousSide, oldPath, &budget)
+			currentPhysical = g.captureACDPhysicalSource(ctx, repo, currentTree, currentSide, file.Path, &budget)
+			if previousPhysical.changed || currentPhysical.changed {
+				return fail()
+			}
+			previousRevision, nextRevision = previousPhysical.revision, currentPhysical.revision
+			if request.Kind == "working" {
+				if _, inContext := currentSide.bytes[file.Path]; !inContext {
+					workingPhysical[file.Path] = currentPhysical
+				}
+			}
 			raw = g.capturedTextPatch(ctx, previousRevision, nextRevision, file.Status)
 		}
 		result.FileDiffs = append(result.FileDiffs, ACDComparisonFileDiff{File: file, OldRevision: previousRevision, NewRevision: nextRevision, FileDiff: raw,
-			OldContentBase64: base64.StdEncoding.EncodeToString(previousSide.bytes[oldPath]), NewContentBase64: base64.StdEncoding.EncodeToString(currentSide.bytes[file.Path])})
+			OldContentBase64: previousPhysical.encoded, NewContentBase64: currentPhysical.encoded})
 	}
 	if afterRead != nil {
 		afterRead()
@@ -618,10 +658,22 @@ func (g *GitService) captureACDComparison(ctx context.Context, repo string, requ
 	if !reflect.DeepEqual(files, checkFiles) {
 		return fail()
 	}
-	if request.Kind == "working" {
+	if request.Kind == "working" && !newUnknown {
 		confirmed := g.captureCurrentACD(ctx, repo, newSource)
 		if !reflect.DeepEqual(currentCapturedRevision, confirmed.revision) {
 			return fail()
+		}
+	}
+	if request.Kind == "working" {
+		checkBudget := acdPhysicalBudget{}
+		for name, previous := range workingPhysical {
+			if previous.limited {
+				continue
+			} // No bytes or absence were published for this entry.
+			confirmed := g.captureACDPhysicalSource(ctx, repo, nil, currentSide, name, &checkBudget)
+			if previous != confirmed {
+				return fail()
+			}
 		}
 	}
 	if ctx.Err() != nil {
