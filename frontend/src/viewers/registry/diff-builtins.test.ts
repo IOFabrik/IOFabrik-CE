@@ -4,6 +4,29 @@ import './diff-builtins';
 import { resolveDiffViewer } from './diff-registry';
 
 describe('diff-builtins', () => {
+  it.each([
+    'Projects/Plant.ACD',
+    'Projects/Plant.preview/RSLogix5000Content/Programs/P/Routines/Logic.xml',
+    'Projects/Plant.preview/RSLogix5000Content/Programs/P/Routines/Logic.st',
+    'Projects/Plant.preview/RSLogix5000Content/export-options.yaml',
+    'Projects/Plant.preview/RSLogix5000Content/Trends/Future.json',
+  ])('routes the selected ACD project subject %s through complete preview context', filePath => {
+    expect(resolveDiffViewer({ repoPath: '/repo', filePath, binary: filePath.endsWith('.ACD'),
+      textDiffSource: { kind: 'working' } })?.id).toBe('acd');
+  });
+
+  it.each([
+    'Projects/Plant.preview/manifest.json',
+    'Projects/Plant.preview/.gitattributes',
+    'Projects/Plant.preview/RSLogix5000Content/Programs/.gitattributes',
+    'Projects/Plant.preview/RSLogix5000Content/.GITATTRIBUTES',
+    'Projects/Plant.bak.ACD',
+    'Docs/Controller.xml',
+    '../Plant.preview/RSLogix5000Content/Tags/T.xml',
+  ])('keeps metadata and ordinary files on their text path: %s', filePath => {
+    expect(resolveDiffViewer({ repoPath: '/repo', filePath, textDiffSource: { kind: 'working' } })?.id).toBe('text');
+  });
+
   it('resolves the unified L5X viewer for merge-review snapshot diffs', () => {
     const viewer = resolveDiffViewer({
       repoPath: '/repo',

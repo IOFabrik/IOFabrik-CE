@@ -3,9 +3,11 @@ import { lazy } from 'react';
 import { fileKindFromPath } from '../../shared/constants/file-types';
 import { isImageFile } from '../../shared/constants/file-utils';
 import TextDiffViewer from '../components/diff/TextDiffViewer';
+import { acdComparisonPath } from '../components/diff/acd-comparison-path';
 import { registerDiffViewer, type DiffRenderRequest } from './diff-registry';
 
 const L5XDiffViewer = lazy(() => import('../components/diff/L5XDiffViewer'));
+const ACDDiffViewer = lazy(() => import('../components/diff/ACDDiffViewer'));
 const ImageDiffViewer = lazy(() => import('../components/diff/ImageDiffViewer'));
 const PDFDiffViewer = lazy(() => import('../components/diff/PDFDiffViewer'));
 const Model3DDiffViewer = lazy(() => import('../components/diff/Model3DDiffViewer'));
@@ -89,6 +91,15 @@ export function ensureBuiltInDiffViewersRegistered(): void {
   if (builtInsRegistered) {
     return;
   }
+
+  registerDiffViewer({
+    id: 'acd',
+    name: 'ACD Diff Viewer',
+    builtIn: true,
+    priority: 60,
+    canHandle: request => !!request.repoPath && !!acdComparisonPath(request.filePath),
+    component: ACDDiffViewer,
+  });
 
   registerDiffViewer({
     id: 'l5x',

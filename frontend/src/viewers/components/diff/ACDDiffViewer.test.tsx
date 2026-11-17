@@ -1,0 +1,141 @@
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { compareExplodedPreviews, openExplodedPreview } from 'ladder-visualizer';
+import { DiffRenderer } from '../shared/DiffRenderer';
+import { resolveDiffViewer } from '../../registry/diff-registry';
+import { buildChangeRequestDiffRequest, buildCommitDiffRequest, buildMergeReviewDiffRequest, buildWorkingTreeDiffRequest } from '../../registry/diff-request-adapters';
+import { brokenPath, capture, revision, stPath } from './acd-comparison-fixtures.test-support';
+
+const bridge = vi.hoisted(() => ({ capture: vi.fn(), other: vi.fn(), cancel: vi.fn() }));
+vi.mock('../../../../bindings/iofabrik/services/gitservice', () => ({
+  CaptureACDComparison: bridge.capture, CaptureFileComparison: bridge.other, ReadFileAtRevisionLarge: bridge.other,
+  DiffWorkingRaw: bridge.other, DiffCommitFileRaw: bridge.other, DiffMergeReviewFileRaw: bridge.other,
+}));
+vi.mock('../../../../bindings/iofabrik/services/filesystemservice', () => ({
+  OpenFile: vi.fn(), ReadTextFile: bridge.other, ReadWorkingCopyACDPreview: bridge.other,
+  ReadWorkingCopyACDPreviewFile: bridge.other, ReadWorkingCopyACDPreviewXMLHeader: bridge.other,
+  ReadWorkingCopyACDPreviewXMLMetadata: bridge.other, ReadWorkingCopyACDPreviewXMLDeclaration: bridge.other,
+  ReadWorkingCopyACDPreviewXMLProperties: bridge.other, ReadWorkingCopyACDPreviewXMLSchema: bridge.other,
+}));
+vi.mock('../../../context/LayoutContext', () => ({ useLayout: () => ({ developerModeEnabled: false, theme: 'light' }) }));
+vi.mock('../../../shared/runtime/events', () => ({ onEvent: () => vi.fn() }));
+vi.mock('../text/CodeMirrorTextViewer', () => ({ default: ({ content }: { content: string }) => <pre>{content}</pre> }));
+vi.mock('ladder-visualizer', async importOriginal => {
+  const actual = await importOriginal<typeof import('ladder-visualizer')>();
+  return { ...actual, openExplodedPreview: vi.fn(actual.openExplodedPreview), compareExplodedPreviews: vi.fn(actual.compareExplodedPreviews) };
+});
+
+const working = (filePath = `Projects/Plant.preview/${stPath}`) => buildWorkingTreeDiffRequest({
+  repoPath: '/repo', filePath, absoluteFilePath: `/repo/${filePath}`, fileStatus: 'modified',
+});
+function open(request = working()) {
+  // Before this feature, the real public routing sends these subjects to ordinary text/binary fallback.
+  expect(resolveDiffViewer(request)?.id).toBe('acd');
+  return render(<DiffRenderer {...request} />);
+}
+beforeEach(() => {
+  vi.clearAllMocks();
+  bridge.capture.mockImplementation(() => Object.assign(Promise.resolve(capture()), { cancel: bridge.cancel }));
+});
+
+describe('eager captured ACD comparison', () => {
+  it('loads all complete contexts and subjects once, then selects Pretty and exact Raw without bridge reads', async () => {
+    open();
+    expect(await screen.findByRole('table', { name: 'Structured Text comparison' })).toHaveTextContent('Value := 1;');
+    expect(screen.getByRole('table', { name: 'Structured Text comparison' })).toHaveTextContent('Value := 2;');
+    expect(openExplodedPreview).toHaveBeenCalledTimes(2);
+    expect(compareExplodedPreviews).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole('button', { name: new RegExp(`Select file .*Value.xml`) }));
+    expect(await screen.findByRole('region', { name: 'PLC file comparison' })).toHaveTextContent('Value');
+    fireEvent.click(screen.getByRole('button', { name: new RegExp(`Select file .*Logic.st`) }));
+    fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
+    expect(await within(screen.getByRole('region', { name: 'Previous version original source' })).findByText('Value := 1;')).toBeVisible();
+    expect(within(screen.getByRole('region', { name: 'Current version original source' })).getByText('Value := 2;')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Pretty' }));
+    expect(screen.getByRole('table', { name: 'Structured Text comparison' })).toBeVisible();
+    expect(bridge.capture).toHaveBeenCalledOnce(); expect(bridge.other).not.toHaveBeenCalled();
+    expect(openExplodedPreview).toHaveBeenCalledTimes(2); expect(compareExplodedPreviews).toHaveBeenCalledOnce();
+  });
+
+  it.each(['working', 'history', 'merge', 'change request'])('preserves the captured request pair for %s', async surface => {
+    const base = { repoPath: '/repo', filePath: 'Projects/Plant.ACD', fileStatus: 'modified', binary: true };
+    const request = surface === 'working' ? buildWorkingTreeDiffRequest({ ...base, absoluteFilePath: '/repo/Projects/Plant.ACD' })
+      : surface === 'history' ? buildCommitDiffRequest({ ...base, commitHash: 'tip', parentHash: 'parent' })
+        : surface === 'merge' ? buildMergeReviewDiffRequest({ ...base, targetRef: 'target', sourceRef: 'source' })
+          : buildChangeRequestDiffRequest({ ...base, baseRef: 'base', headRef: 'head' });
+    open(request);
+    await screen.findByRole('table', { name: 'Structured Text comparison' });
+    const refs = surface === 'working' ? { kind: 'working', oldRef: '', newRef: '' }
+      : surface === 'history' ? { kind: 'commit', oldRef: 'parent', newRef: 'tip' }
+        : surface === 'merge' ? { kind: 'refs', oldRef: 'target', newRef: 'source' } : { kind: 'refs', oldRef: 'base', newRef: 'head' };
+    expect(bridge.capture).toHaveBeenCalledWith('/repo', { ...refs, path: 'Projects/Plant.ACD', oldPath: '', status: 'modified' });
+    expect(bridge.other).not.toHaveBeenCalled();
+  });
+
+  it('keeps missing historical context unavailable without opening an invented empty preview', async () => {
+    const pair = capture(); pair.oldRevision = { ...pair.oldRevision, state: 'unavailable', status: 'missing', files: [], error: 'private raw backend diagnostic' };
+    bridge.capture.mockResolvedValueOnce(pair);
+    open();
+    expect(await screen.findByText(/Previous version:.*No generated preview/)).toBeVisible();
+    expect(screen.queryByText(/private raw backend diagnostic/)).not.toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'PLC file comparison' })).toHaveTextContent(/comparison is unavailable/i);
+    expect(openExplodedPreview).toHaveBeenCalledOnce(); expect(compareExplodedPreviews).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
+    expect(await within(screen.getByRole('region', { name: 'Current version original source' })).findByText('Value := 2;')).toBeVisible();
+  });
+
+  it.each(['renamed', 'copied'])('maps exact Git paths through independent preview roots for %s files', async status => {
+    const pair = capture(revision(1, 'Before/Plant.ACD'), revision(2, 'After/Plant.ACD'), [stPath]);
+    pair.files[0] = { ...pair.files[0], status, oldPath: `Before/Plant.preview/${stPath}` };
+    pair.fileDiffs[0] = { ...pair.fileDiffs[0], file: pair.files[0],
+      oldRevision: { ...pair.fileDiffs[0].oldRevision, state: 'present', path: pair.files[0].oldPath, content: 'Value := 1;\n' } };
+    bridge.capture.mockResolvedValueOnce(pair);
+    open(buildMergeReviewDiffRequest({ repoPath: '/repo', filePath: pair.files[0].path, oldPath: pair.files[0].oldPath,
+      fileStatus: status, targetRef: 'before', sourceRef: 'after' }));
+    await screen.findByRole('table', { name: 'Structured Text comparison' });
+    expect(compareExplodedPreviews).toHaveBeenCalledWith(expect.anything(), expect.anything(), [{ path: stPath, oldPath: stPath, status }]);
+    fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
+    expect(screen.getByRole('region', { name: 'Previous version original source' })).toHaveTextContent(pair.files[0].oldPath);
+    expect(screen.getByRole('region', { name: 'Current version original source' })).toHaveTextContent(pair.files[0].path);
+  });
+
+  it('does not borrow another root same-relative file for an added physical Git subject', async () => {
+    const pair = capture(revision(1, 'Before/Plant.ACD'), revision(2, 'After/Plant.ACD'), [stPath]);
+    pair.files[0].status = 'added'; pair.fileDiffs[0].oldRevision.state = 'absent';
+    bridge.capture.mockResolvedValueOnce(pair); open(working(pair.files[0].path));
+    expect(await screen.findByRole('region', { name: 'PLC file comparison' })).toHaveTextContent(/comparison is unavailable/i);
+    expect(screen.queryByRole('table', { name: 'Structured Text comparison' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
+    expect(screen.getByRole('region', { name: 'Previous version original source' })).toHaveTextContent('File absent');
+    expect(screen.getByRole('region', { name: 'Previous version original source' })).not.toHaveTextContent('Value := 1;');
+  });
+
+  it('keeps an independently healthy ST subject Pretty beside a malformed captured file', async () => {
+    const pair = capture(revision(1, undefined, { [brokenPath]: '<Tag Name="Broken" DataType="DINT"/>' }),
+      revision(2, undefined, { [brokenPath]: '<Tag' }), [stPath, brokenPath]);
+    bridge.capture.mockResolvedValueOnce(pair); open();
+    await screen.findByRole('table', { name: 'Structured Text comparison' });
+    fireEvent.click(screen.getByRole('button', { name: /Select file .*Broken.xml/ }));
+    expect(screen.getByRole('region', { name: 'PLC file comparison' })).toHaveTextContent(/unavailable/i);
+    fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
+    expect(await within(screen.getByRole('region', { name: 'Current version original source' })).findByText('<Tag')).toBeVisible();
+    expect(bridge.capture).toHaveBeenCalledOnce(); expect(bridge.other).not.toHaveBeenCalled();
+  });
+
+  it('cancels a closed capture and rejects its late completion', async () => {
+    let finish!: (value: ReturnType<typeof capture>) => void;
+    bridge.capture.mockImplementationOnce(() => Object.assign(new Promise(resolve => { finish = resolve; }), { cancel: bridge.cancel }));
+    const view = open(); view.unmount(); expect(bridge.cancel).toHaveBeenCalledOnce();
+    await act(async () => finish(capture()));
+    expect(openExplodedPreview).not.toHaveBeenCalled();
+  });
+
+  it('shows a retry after capture failure without exposing technical errors or reading another patch', async () => {
+    bridge.capture.mockRejectedValueOnce(new Error('fatal: secret repository diagnostic'));
+    open(); expect(await screen.findByText(/Cannot load the comparison/)).toBeVisible();
+    expect(screen.queryByText(/secret repository diagnostic/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh comparison' }));
+    await screen.findByRole('table', { name: 'Structured Text comparison' });
+    expect(bridge.capture).toHaveBeenCalledTimes(2); expect(bridge.other).not.toHaveBeenCalled();
+  });
+});

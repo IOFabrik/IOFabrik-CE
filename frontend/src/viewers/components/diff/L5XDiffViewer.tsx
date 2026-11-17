@@ -13,6 +13,7 @@ import TextDiffViewer from './TextDiffViewer';
 import { serializeDiffSide } from './diff-side-loaders';
 import { L5XOriginalSource } from './L5XOriginalSource';
 import { DocumentComparisonStatus } from './l5x-layout-diff/DocumentComparisonStatus';
+import { fileComparisonRequest } from './comparison-request';
 
 const L5XLayoutDiffViewer = lazy(() => import('./l5x-layout-diff/L5XLayoutDiffViewer'));
 const CAPTURE_ERROR = 'Cannot load the comparison. Check that the files are available, then reload to try again.';
@@ -33,23 +34,15 @@ interface CapturedPair {
 }
 
 function L5XDiffSession(request: DiffRenderRequest): JSX.Element {
-  const { repoPath, filePath, oldSide, newSide, textDiffSource } = request;
+  const { repoPath, filePath, oldSide, newSide } = request;
   const [reloadToken, setReloadToken] = useState(0);
   const [state, setState] = useState<{ pair?: CapturedPair; error?: string }>({});
   const [comparison, setComparison] = useState<DocumentDiff | null>(null);
   const reload = useCallback(() => setReloadToken(value => value + 1), []);
 
-  const kind = textDiffSource?.kind ?? (newSide?.kind === 'working' ? 'working'
-    : oldSide?.kind === 'ref' && newSide?.kind === 'ref' ? 'refs' : newSide?.kind === 'ref' ? 'commit' : '');
-  const currentRef = textDiffSource?.kind === 'commit' ? textDiffSource.commit
-    : textDiffSource?.kind === 'refs' ? textDiffSource.newRef : newSide?.kind === 'ref' ? newSide.ref : '';
-  const previousRef = textDiffSource?.kind === 'refs' ? textDiffSource.oldRef : oldSide?.kind === 'ref' ? oldSide.ref : '';
-  // Let the backend establish the first parent, including proven absence for a root commit.
-  const oldRef = kind === 'working' || (kind === 'commit' && previousRef === `${currentRef}^`) ? '' : previousRef;
-  const newRef = kind === 'working' ? '' : currentRef;
-  const oldPath = request.oldPath ?? (oldSide && oldSide.path !== filePath ? oldSide.path : '');
-  const status = request.fileStatus ?? '';
-  const captureRequest = useMemo<FileComparisonRequest>(() => ({ kind, path: filePath, oldPath, oldRef, newRef, status }), [kind, filePath, oldPath, oldRef, newRef, status]);
+  const normalizedRequest = fileComparisonRequest(request);
+  const { kind, path, oldPath, oldRef, newRef, status } = normalizedRequest;
+  const captureRequest = useMemo<FileComparisonRequest>(() => normalizedRequest, [kind, path, oldPath, oldRef, newRef, status]);
 
   useEffect(() => {
     let cancelled = false;
