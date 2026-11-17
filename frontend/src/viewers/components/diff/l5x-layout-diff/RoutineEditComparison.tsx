@@ -21,7 +21,7 @@ export function RoutineEditComparison({ entity, children }: {
     bodyComparison: edit.state === 'unavailable' ? 'unavailable' : edit.diff?.bodyComparison,
     propertyChanges: edit.diff?.propertyChanges ?? entity.routineDiff.propertyChanges,
   };
-  const selected = { ...entity, oldRoutine: edit.previous, newRoutine: edit.current, routineType,
+  const selected = { ...entity, changeKind: body.kind, oldRoutine: edit.previous, newRoutine: edit.current, routineType,
     routineDiff: body, changedRungNumbers: body.rungDiffs?.map(rung => rung.rungNumber) ?? [] };
   return <div className="flex h-full min-h-0 flex-col">
     <label className="shrink-0 border-b border-theme-default p-3 text-xs text-theme-primary">Routine edit body

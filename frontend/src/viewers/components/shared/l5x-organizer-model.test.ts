@@ -114,3 +114,13 @@ describe('Studio 5000 organizer hierarchy', () => {
     expect(nodes.some(node => node.key === 'motion-groups')).toBe(false);
   });
 });
+
+it('keeps an unnamed motion group original separate from unresolved named references', () => {
+  const { controller, document } = navigationDocument(navigationSource().replace('Name="MotionGroup" DataType="MOTION_GROUP"', 'DataType="MOTION_GROUP"'));
+  const group = controller.tags.find(tag => tag.dataType === 'MOTION_GROUP')!;
+  expect(group.name).toBeUndefined();
+  const motion = buildOrganizerTree(controller, undefined, document).find(node => node.label === 'Motion Groups')!;
+  expect(motion.children!.find(node => node.value === group)?.label).toMatch(/^Unnamed entry/);
+  const unresolved = motion.children!.find(node => node.label === 'Unresolved Axes')!;
+  expect(unresolved.children!.some(node => node.value === controller.tags.find(tag => tag.name === 'AxisX'))).toBe(true);
+});

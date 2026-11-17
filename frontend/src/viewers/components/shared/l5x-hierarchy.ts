@@ -57,7 +57,7 @@ export function motionNodes(tags: NormalizedTag[]): OrganizerNode[] {
         return reference === undefined ? [] : [reference.trim().toLowerCase()];
       });
     const unique = [...new Set(references)];
-    const matches = unique.length === 1 ? groups.flatMap((group, index) => group.name.toLowerCase() === unique[0] ? [index] : []) : [];
+    const matches = unique.length === 1 ? groups.flatMap((group, index) => typeof group.name === 'string' && group.name.toLowerCase() === unique[0] ? [index] : []) : [];
     if (unique.length === 1 && unique[0] === '') ungrouped.push(leaf(tag));
     else if (matches.length === 1) nodes[matches[0]].children.push(leaf(tag));
     else unresolved.push({ ...leaf(tag), notice: unique.length ? 'The exported motion group could not be resolved.' : 'Motion group membership was not supplied.' });

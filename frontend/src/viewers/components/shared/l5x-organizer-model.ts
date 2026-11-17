@@ -1,4 +1,4 @@
-import type { NormalizedController, NormalizedProgram, PlcDocument } from 'ladder-visualizer';
+import { findSourceElement, type NormalizedController, type NormalizedProgram, type PlcDocument } from 'ladder-visualizer';
 import { metadataLinkTitle, type MetadataTarget } from '../file/l5x/metadata-model';
 import { programIdentity, findProgram } from '../file/l5x/program-identity';
 import { generateTabId, type TabData } from '../file/l5x/useTabs';
@@ -23,7 +23,7 @@ export interface OrganizerNode {
 
 const metadata = (target: MetadataTarget): TabData => ({ type: 'metadata', target });
 const entity = (label: string, icon: OrganizerNode['icon'], data: TabData, children?: OrganizerNode[], value?: object, owner?: object): OrganizerNode =>
-  ({ key: generateTabId(data), label, icon, data, children, value, owner });
+  ({ key: generateTabId(data), label: typeof label === 'string' ? label : '', icon, data, children, value, owner });
 const folder = (key: string, label: string, children: OrganizerNode[], defaultExpanded = true): OrganizerNode =>
   ({ key, label, icon: 'folder', children, defaultExpanded });
 
@@ -82,11 +82,14 @@ export function buildOrganizerTree(controller: NormalizedController, ambiguousPr
   ];
   const collections: Record<string, string> = { tasks: 'Tasks', aois: 'AddOnInstructionDefinitions', 'data-types': 'DataTypes', trends: 'Trends', io: 'Modules', 'motion-groups': 'Tags', 'logical-model': 'Programs' };
   const controllerPath = document?.resources.find(resource => resource.kind === 'controller')?.sourcePath;
-  const annotate = (node: OrganizerNode): OrganizerNode => ({ ...node,
-    notice: node.notice ?? (document?.sourceElements && controllerPath && collections[node.key]
+  const annotate = (node: OrganizerNode): OrganizerNode => {
+    const sourcePath = !node.label?.trim() && node.value ? findSourceElement(document, node.value)?.sourcePath : undefined;
+    return { ...node, label: node.label?.trim() ? node.label : `Unnamed entry${sourcePath ? ` · ${sourcePath}` : ''}`,
+      notice: node.notice ?? (document?.sourceElements && controllerPath && collections[node.key]
       && !document.sourceElements.some(element => element.parentPath === controllerPath && element.name === collections[node.key])
       ? 'Not included in this export.' : !node.data && !node.children?.length ? 'No entries in this export.' : undefined),
-    children: node.children?.map(annotate) });
+      children: node.children?.map(annotate) };
+  };
   const peers = new Map<string, object[]>();
   const collect = (nodes: OrganizerNode[]) => nodes.forEach(node => {
     if (node.value) {

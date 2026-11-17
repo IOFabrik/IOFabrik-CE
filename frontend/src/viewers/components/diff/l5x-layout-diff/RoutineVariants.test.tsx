@@ -1,10 +1,18 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { diffDocuments, type NormalizedController } from 'ladder-visualizer';
-import { expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { RoutineDiffInspector } from './RoutineDiffInspector';
 import { buildL5XDiffLayoutViewModel } from './adapter';
 import { RoutineContentDiff } from './RoutineContentDiff';
 import { NavigationComparisonInspector } from './NavigationComparisonInspector';
 import { buildComparisonOrganizer } from './comparison-organizer';
+
+// JSDOM has no viewport measurements; expose actual rows supplied to virtualization.
+vi.mock('@tanstack/react-virtual', () => ({ useVirtualizer: ({ count }: { count: number }) => ({
+  getTotalSize: () => count * 300,
+  getVirtualItems: () => Array.from({ length: count }, (_, index) => ({ index, key: index, start: index * 300 })),
+  measureElement: () => {},
+}) }));
 
 // Controlled native/foreign and online-edit probes, not claimed as Studio exports.
 const source = (body: string) => `<RSLogix5000Content TargetType="Controller" TargetName="C" SoftwareRevision="34.01"><Controller Name="C">${body}</Controller></RSLogix5000Content>`;
@@ -77,3 +85,38 @@ it('uses reported AOI declaration records in organizer navigation and leaves for
   expect(table).toHaveTextContent('REAL');
   expect(table).not.toHaveTextContent('Foreign');
 });
+
+beforeEach(() => vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} }));
+afterEach(() => vi.unstubAllGlobals());
+
+for (const type of ['ST', 'RLL'] as const) it.each(['added', 'removed'] as const)(
+  `highlights an explicitly %s ${type} edit body using its own public change kind`, kind => {
+    const body = (label: string, number: number, text: string) => type === 'ST'
+      ? `<STContent OnlineEditType="${label}"><Line Number="${number}"><![CDATA[${text}]]></Line></STContent>`
+      : `<RLLContent OnlineEditType="${label}"><Rung Number="${number}" Type="N"><Text><![CDATA[${text}]]></Text></Rung></RLLContent>`;
+    const current = body('Current', 7, type === 'ST' ? 'CurrentBody := 1;' : 'OTE(CurrentBody);');
+    const pending = body('PendingEdits', 12, type === 'ST' ? 'PendingBody := 2;' : 'OTE(PendingBody);');
+    const routine = (contents: string) => `<Programs><Program Name="P"><Routines><Routine Name="Logic" Type="${type}">${contents}</Routine></Routines></Program></Programs>`;
+    const { model } = compare(routine(current + (kind === 'removed' ? pending : '')),
+      routine(current + (kind === 'added' ? pending : '')));
+    const entity = Object.values(model.entitiesByTabId).find(item => item.kind === 'routine');
+    if (!entity || entity.kind !== 'routine') throw new Error('Expected a routine comparison');
+    expect(entity.changeKind).toBe('modified');
+    const edit = entity.routineDiff.editComparisons!.find(edit => edit.onlineEditType === 'PendingEdits')!;
+    expect(edit.state).toBe('changed');
+    expect(edit.diff!.kind).toBe(kind);
+    if (type === 'ST') expect(edit.diff!.stDiff).toBeUndefined();
+    render(<RoutineDiffInspector entity={entity} isDarkMode={false} />);
+    const selector = screen.getByRole('combobox', { name: 'Routine edit body' });
+    const option = within(selector).getByRole('option', { name: 'PendingEdits' });
+    fireEvent.change(selector, { target: { value: option.getAttribute('value') } });
+    if (type === 'ST') {
+      const table = screen.getByRole('table', { name: 'Structured Text comparison' });
+      expect(table).toHaveTextContent('PendingBody := 2;');
+      expect(table.querySelector(`[data-change="${kind}"]`)).not.toBeNull();
+    } else {
+      expect(screen.getByText('Rung #12')).toBeVisible();
+      expect(screen.getByText(kind, { exact: true })).toBeVisible();
+    }
+  },
+);
