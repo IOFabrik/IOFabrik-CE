@@ -197,7 +197,7 @@ function TextDiffViewer({
 
   useEffect(() => {
     // If caller provides diff, just render it.
-    if (fileDiff && (reloadToken === 0 || !fetcher)) {
+    if (fileDiff) {
       setDiff(applyOverrides(fileDiff));
       setIsLoading(false);
       setError(null);

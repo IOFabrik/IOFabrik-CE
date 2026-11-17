@@ -910,6 +910,49 @@ export class CommitStats {
     }
 }
 
+/**
+ * ComparisonRevision distinguishes readable empty files, proven absence, and failed reads.
+ */
+export class ComparisonRevision {
+    /**
+     * present, absent, unavailable
+     */
+    "state": string;
+    "path": string;
+    "revision": string;
+    "content": string;
+    "error": string;
+
+    /** Creates a new ComparisonRevision instance. */
+    constructor($$source: Partial<ComparisonRevision> = {}) {
+        if (!("state" in $$source)) {
+            this["state"] = "";
+        }
+        if (!("path" in $$source)) {
+            this["path"] = "";
+        }
+        if (!("revision" in $$source)) {
+            this["revision"] = "";
+        }
+        if (!("content" in $$source)) {
+            this["content"] = "";
+        }
+        if (!("error" in $$source)) {
+            this["error"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ComparisonRevision instance from a string or object.
+     */
+    static createFrom($$source: any = {}): ComparisonRevision {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new ComparisonRevision($$parsedSource as Partial<ComparisonRevision>);
+    }
+}
+
 export class ConflictBlob {
     "present": boolean;
     "oid"?: string;
@@ -1714,6 +1757,118 @@ export class FileBase64Result {
 }
 
 /**
+ * FileComparisonCapture owns every byte used by a file review, including its Raw patch.
+ */
+export class FileComparisonCapture {
+    "identity": string;
+    "oldRevision": ComparisonRevision;
+    "newRevision": ComparisonRevision;
+    "files": FileStatus[];
+    "fileDiff": RawDiffResult;
+    "hasError": boolean;
+    "error": string;
+
+    /** Creates a new FileComparisonCapture instance. */
+    constructor($$source: Partial<FileComparisonCapture> = {}) {
+        if (!("identity" in $$source)) {
+            this["identity"] = "";
+        }
+        if (!("oldRevision" in $$source)) {
+            this["oldRevision"] = (new ComparisonRevision());
+        }
+        if (!("newRevision" in $$source)) {
+            this["newRevision"] = (new ComparisonRevision());
+        }
+        if (!("files" in $$source)) {
+            this["files"] = [];
+        }
+        if (!("fileDiff" in $$source)) {
+            this["fileDiff"] = (new RawDiffResult());
+        }
+        if (!("hasError" in $$source)) {
+            this["hasError"] = false;
+        }
+        if (!("error" in $$source)) {
+            this["error"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new FileComparisonCapture instance from a string or object.
+     */
+    static createFrom($$source: any = {}): FileComparisonCapture {
+        const $$createField1_0 = $$createType27;
+        const $$createField2_0 = $$createType27;
+        const $$createField3_0 = $$createType29;
+        const $$createField4_0 = $$createType30;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("oldRevision" in $$parsedSource) {
+            $$parsedSource["oldRevision"] = $$createField1_0($$parsedSource["oldRevision"]);
+        }
+        if ("newRevision" in $$parsedSource) {
+            $$parsedSource["newRevision"] = $$createField2_0($$parsedSource["newRevision"]);
+        }
+        if ("files" in $$parsedSource) {
+            $$parsedSource["files"] = $$createField3_0($$parsedSource["files"]);
+        }
+        if ("fileDiff" in $$parsedSource) {
+            $$parsedSource["fileDiff"] = $$createField4_0($$parsedSource["fileDiff"]);
+        }
+        return new FileComparisonCapture($$parsedSource as Partial<FileComparisonCapture>);
+    }
+}
+
+/**
+ * FileComparisonRequest describes a comparison surface, before mutable refs are resolved.
+ * A working comparison always uses the last snapshot and the current file, never the index.
+ */
+export class FileComparisonRequest {
+    /**
+     * working, commit, refs
+     */
+    "kind": string;
+    "path": string;
+    "oldPath": string;
+    "status": string;
+    "oldRef": string;
+    "newRef": string;
+
+    /** Creates a new FileComparisonRequest instance. */
+    constructor($$source: Partial<FileComparisonRequest> = {}) {
+        if (!("kind" in $$source)) {
+            this["kind"] = "";
+        }
+        if (!("path" in $$source)) {
+            this["path"] = "";
+        }
+        if (!("oldPath" in $$source)) {
+            this["oldPath"] = "";
+        }
+        if (!("status" in $$source)) {
+            this["status"] = "";
+        }
+        if (!("oldRef" in $$source)) {
+            this["oldRef"] = "";
+        }
+        if (!("newRef" in $$source)) {
+            this["newRef"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new FileComparisonRequest instance from a string or object.
+     */
+    static createFrom($$source: any = {}): FileComparisonRequest {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new FileComparisonRequest($$parsedSource as Partial<FileComparisonRequest>);
+    }
+}
+
+/**
  * FileContentResult contains the content of a file at a specific git revision
  */
 export class FileContentResult {
@@ -1962,7 +2117,7 @@ export class GitHubAuthenticatedUserResult {
      * Creates a new GitHubAuthenticatedUserResult instance from a string or object.
      */
     static createFrom($$source: any = {}): GitHubAuthenticatedUserResult {
-        const $$createField1_0 = $$createType27;
+        const $$createField1_0 = $$createType31;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("user" in $$parsedSource) {
             $$parsedSource["user"] = $$createField1_0($$parsedSource["user"]);
@@ -2070,8 +2225,8 @@ export class GitHubChangeRequest {
      * Creates a new GitHubChangeRequest instance from a string or object.
      */
     static createFrom($$source: any = {}): GitHubChangeRequest {
-        const $$createField6_0 = $$createType28;
-        const $$createField16_0 = $$createType30;
+        const $$createField6_0 = $$createType32;
+        const $$createField16_0 = $$createType34;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("author" in $$parsedSource) {
             $$parsedSource["author"] = $$createField6_0($$parsedSource["author"]);
@@ -2138,7 +2293,7 @@ export class GitHubChangeRequestDetailResult {
      * Creates a new GitHubChangeRequestDetailResult instance from a string or object.
      */
     static createFrom($$source: any = {}): GitHubChangeRequestDetailResult {
-        const $$createField1_0 = $$createType31;
+        const $$createField1_0 = $$createType35;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("changeRequest" in $$parsedSource) {
             $$parsedSource["changeRequest"] = $$createField1_0($$parsedSource["changeRequest"]);
@@ -2245,7 +2400,7 @@ export class GitHubChangeRequestFilesResult {
      * Creates a new GitHubChangeRequestFilesResult instance from a string or object.
      */
     static createFrom($$source: any = {}): GitHubChangeRequestFilesResult {
-        const $$createField1_0 = $$createType33;
+        const $$createField1_0 = $$createType37;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("files" in $$parsedSource) {
             $$parsedSource["files"] = $$createField1_0($$parsedSource["files"]);
@@ -2289,8 +2444,8 @@ export class GitHubChangeRequestListResult {
      * Creates a new GitHubChangeRequestListResult instance from a string or object.
      */
     static createFrom($$source: any = {}): GitHubChangeRequestListResult {
-        const $$createField1_0 = $$createType34;
-        const $$createField2_0 = $$createType35;
+        const $$createField1_0 = $$createType38;
+        const $$createField2_0 = $$createType39;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("repository" in $$parsedSource) {
             $$parsedSource["repository"] = $$createField1_0($$parsedSource["repository"]);
@@ -2354,7 +2509,7 @@ export class GitHubChangeRequestRepositoryResult {
      * Creates a new GitHubChangeRequestRepositoryResult instance from a string or object.
      */
     static createFrom($$source: any = {}): GitHubChangeRequestRepositoryResult {
-        const $$createField1_0 = $$createType34;
+        const $$createField1_0 = $$createType38;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("repository" in $$parsedSource) {
             $$parsedSource["repository"] = $$createField1_0($$parsedSource["repository"]);
@@ -2397,7 +2552,7 @@ export class GitHubChangeRequestTargetsResult {
      * Creates a new GitHubChangeRequestTargetsResult instance from a string or object.
      */
     static createFrom($$source: any = {}): GitHubChangeRequestTargetsResult {
-        const $$createField1_0 = $$createType37;
+        const $$createField1_0 = $$createType41;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("branches" in $$parsedSource) {
             $$parsedSource["branches"] = $$createField1_0($$parsedSource["branches"]);
@@ -2527,7 +2682,7 @@ export class GitHubCreateChangeRequestResult {
      * Creates a new GitHubCreateChangeRequestResult instance from a string or object.
      */
     static createFrom($$source: any = {}): GitHubCreateChangeRequestResult {
-        const $$createField1_0 = $$createType31;
+        const $$createField1_0 = $$createType35;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("changeRequest" in $$parsedSource) {
             $$parsedSource["changeRequest"] = $$createField1_0($$parsedSource["changeRequest"]);
@@ -2603,7 +2758,7 @@ export class GitHubFindChangeRequestResult {
      * Creates a new GitHubFindChangeRequestResult instance from a string or object.
      */
     static createFrom($$source: any = {}): GitHubFindChangeRequestResult {
-        const $$createField2_0 = $$createType31;
+        const $$createField2_0 = $$createType35;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("changeRequest" in $$parsedSource) {
             $$parsedSource["changeRequest"] = $$createField2_0($$parsedSource["changeRequest"]);
@@ -2691,7 +2846,7 @@ export class GitHubOrganizationsResult {
      * Creates a new GitHubOrganizationsResult instance from a string or object.
      */
     static createFrom($$source: any = {}): GitHubOrganizationsResult {
-        const $$createField2_0 = $$createType39;
+        const $$createField2_0 = $$createType43;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("organizations" in $$parsedSource) {
             $$parsedSource["organizations"] = $$createField2_0($$parsedSource["organizations"]);
@@ -2879,7 +3034,7 @@ export class GitHubRepoCreateResult {
      * Creates a new GitHubRepoCreateResult instance from a string or object.
      */
     static createFrom($$source: any = {}): GitHubRepoCreateResult {
-        const $$createField1_0 = $$createType40;
+        const $$createField1_0 = $$createType44;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("repo" in $$parsedSource) {
             $$parsedSource["repo"] = $$createField1_0($$parsedSource["repo"]);
@@ -2912,7 +3067,7 @@ export class GitHubRepoListResult {
      * Creates a new GitHubRepoListResult instance from a string or object.
      */
     static createFrom($$source: any = {}): GitHubRepoListResult {
-        const $$createField1_0 = $$createType41;
+        const $$createField1_0 = $$createType45;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("repos" in $$parsedSource) {
             $$parsedSource["repos"] = $$createField1_0($$parsedSource["repos"]);
@@ -3738,7 +3893,7 @@ export class LogEntry {
      * Creates a new LogEntry instance from a string or object.
      */
     static createFrom($$source: any = {}): LogEntry {
-        const $$createField6_0 = $$createType42;
+        const $$createField6_0 = $$createType46;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("details" in $$parsedSource) {
             $$parsedSource["details"] = $$createField6_0($$parsedSource["details"]);
@@ -4764,7 +4919,7 @@ export class RepoPersonalConfig {
      * Creates a new RepoPersonalConfig instance from a string or object.
      */
     static createFrom($$source: any = {}): RepoPersonalConfig {
-        const $$createField1_0 = $$createType43;
+        const $$createField1_0 = $$createType47;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("defaultBranch" in $$parsedSource) {
             $$parsedSource["defaultBranch"] = $$createField1_0($$parsedSource["defaultBranch"]);
@@ -4829,7 +4984,7 @@ export class RepoStatus {
      * Creates a new RepoStatus instance from a string or object.
      */
     static createFrom($$source: any = {}): RepoStatus {
-        const $$createField3_0 = $$createType45;
+        const $$createField3_0 = $$createType29;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("changedFiles" in $$parsedSource) {
             $$parsedSource["changedFiles"] = $$createField3_0($$parsedSource["changedFiles"]);
@@ -4917,12 +5072,12 @@ export class RepositorySettings {
      * Creates a new RepositorySettings instance from a string or object.
      */
     static createFrom($$source: any = {}): RepositorySettings {
-        const $$createField2_0 = $$createType46;
-        const $$createField3_0 = $$createType46;
-        const $$createField4_0 = $$createType46;
-        const $$createField5_0 = $$createType47;
-        const $$createField6_0 = $$createType48;
-        const $$createField7_0 = $$createType49;
+        const $$createField2_0 = $$createType48;
+        const $$createField3_0 = $$createType48;
+        const $$createField4_0 = $$createType48;
+        const $$createField5_0 = $$createType49;
+        const $$createField6_0 = $$createType50;
+        const $$createField7_0 = $$createType51;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("fetchTask" in $$parsedSource) {
             $$parsedSource["fetchTask"] = $$createField2_0($$parsedSource["fetchTask"]);
@@ -5224,26 +5379,28 @@ const $$createType23 = $Create.Array($$createType22);
 const $$createType24 = ConflictCommitInfo.createFrom;
 const $$createType25 = FileEntry.createFrom;
 const $$createType26 = $Create.Array($$createType25);
-const $$createType27 = GitHubAuthenticatedUser.createFrom;
-const $$createType28 = GitHubChangeAuthor.createFrom;
-const $$createType29 = GitHubChangeReviewer.createFrom;
-const $$createType30 = $Create.Array($$createType29);
-const $$createType31 = GitHubChangeRequest.createFrom;
-const $$createType32 = GitHubChangeRequestFile.createFrom;
-const $$createType33 = $Create.Array($$createType32);
-const $$createType34 = GitHubChangeRequestRepository.createFrom;
-const $$createType35 = $Create.Array($$createType31);
-const $$createType36 = GitHubChangeRequestBranch.createFrom;
+const $$createType27 = ComparisonRevision.createFrom;
+const $$createType28 = FileStatus.createFrom;
+const $$createType29 = $Create.Array($$createType28);
+const $$createType30 = RawDiffResult.createFrom;
+const $$createType31 = GitHubAuthenticatedUser.createFrom;
+const $$createType32 = GitHubChangeAuthor.createFrom;
+const $$createType33 = GitHubChangeReviewer.createFrom;
+const $$createType34 = $Create.Array($$createType33);
+const $$createType35 = GitHubChangeRequest.createFrom;
+const $$createType36 = GitHubChangeRequestFile.createFrom;
 const $$createType37 = $Create.Array($$createType36);
-const $$createType38 = GitHubOrganization.createFrom;
-const $$createType39 = $Create.Array($$createType38);
-const $$createType40 = GitHubRepo.createFrom;
+const $$createType38 = GitHubChangeRequestRepository.createFrom;
+const $$createType39 = $Create.Array($$createType35);
+const $$createType40 = GitHubChangeRequestBranch.createFrom;
 const $$createType41 = $Create.Array($$createType40);
-const $$createType42 = LogDetails.createFrom;
-const $$createType43 = ProjectDefaultBranchPreference.createFrom;
-const $$createType44 = FileStatus.createFrom;
+const $$createType42 = GitHubOrganization.createFrom;
+const $$createType43 = $Create.Array($$createType42);
+const $$createType44 = GitHubRepo.createFrom;
 const $$createType45 = $Create.Array($$createType44);
-const $$createType46 = BackgroundTaskConfig.createFrom;
-const $$createType47 = FetchSettings.createFrom;
-const $$createType48 = LFSSettings.createFrom;
-const $$createType49 = MaintenanceSettings.createFrom;
+const $$createType46 = LogDetails.createFrom;
+const $$createType47 = ProjectDefaultBranchPreference.createFrom;
+const $$createType48 = BackgroundTaskConfig.createFrom;
+const $$createType49 = FetchSettings.createFrom;
+const $$createType50 = LFSSettings.createFrom;
+const $$createType51 = MaintenanceSettings.createFrom;
