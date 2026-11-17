@@ -12,6 +12,7 @@ import { IOFABRIK_LADDER_THEME } from '../../file/l5x/theme';
 import { buildRoutineDiffRenderModel, type L5XDiffRoutineRow } from './routine-render-model';
 import type { L5XDiffRoutineEntity } from './types';
 import { RoutineContentDiff } from './RoutineContentDiff';
+import { RoutineEditComparison } from './RoutineEditComparison';
 
 const OVERSCAN_ROWS = 6;
 
@@ -164,9 +165,6 @@ const RoutineDiffRowCard = memo(function RoutineDiffRowCard({
             {row.state}
           </span>
         </div>
-        {row.propertyChanges.length > 0 ? (
-          <span className="text-[11px] text-theme-muted">{row.propertyChanges.length} field changes</span>
-        ) : null}
       </div>
 
       {row.propertyChanges.length > 0 ? (
@@ -288,6 +286,9 @@ const RLLRoutineDiffInspector = memo(function RLLRoutineDiffInspector({
 export const RoutineDiffInspector = memo(function RoutineDiffInspector({ entity, isDarkMode }: {
   entity: L5XDiffRoutineEntity; isDarkMode: boolean;
 }) {
+  if (entity.routineDiff.editComparisons?.length) return <RoutineEditComparison entity={entity}>
+    {selected => <RoutineDiffInspector entity={selected} isDarkMode={isDarkMode} />}
+  </RoutineEditComparison>;
   const typeChanged = entity.oldRoutine && entity.newRoutine && entity.oldRoutine.type !== entity.newRoutine.type;
   const useRll = !typeChanged && entity.routineType === 'RLL';
   return <section aria-label={`${entity.tab.subtitle} / ${entity.routineName} comparison`} className="flex h-full min-h-0 flex-col bg-theme-surface">

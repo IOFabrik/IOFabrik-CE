@@ -4,6 +4,7 @@ import CodeMirrorTextViewer from '../../text/CodeMirrorTextViewer';
 import { L5XRoutineViewer } from '../../file/l5x/L5XRoutineViewer';
 import { IOFABRIK_LADDER_THEME } from '../../file/l5x/theme';
 import type { L5XDiffRoutineEntity } from './types';
+import { RoutineEditComparison } from './RoutineEditComparison';
 
 const SourceVersion = memo(function SourceVersion({ label, routine, text, instructionContext }: {
   label: string; routine?: NormalizedRoutine; text?: string; instructionContext: InstructionContext;
@@ -63,6 +64,9 @@ const FBDRoutineComparison = memo(function FBDRoutineComparison({ entity }: { en
 });
 
 export const RoutineContentDiff = memo(function RoutineContentDiff({ entity }: { entity: L5XDiffRoutineEntity }) {
+  if (entity.routineDiff.editComparisons?.length) return <RoutineEditComparison entity={entity}>
+    {selected => <RoutineContentDiff entity={selected} />}
+  </RoutineEditComparison>;
   const typeChanged = entity.oldRoutine && entity.newRoutine && entity.oldRoutine.type !== entity.newRoutine.type;
   if (!typeChanged && entity.routineType === 'FBD') return <FBDRoutineComparison entity={entity} />;
   if (!typeChanged && entity.routineType === 'ST') {

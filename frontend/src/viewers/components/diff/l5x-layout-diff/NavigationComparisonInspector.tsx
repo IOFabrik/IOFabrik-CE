@@ -1,7 +1,6 @@
 import DeclarationView from '../../file/l5x/DeclarationView';
 import ProgramDeclarations from '../../file/l5x/ProgramDeclarations';
 import { TagChangeTable } from './TagChangeTable';
-import { pairDeclarations } from './tag-diff-rows';
 import { memo, useMemo } from 'react';
 import { createInstructionContextFromController, ModuleInfoTable, TagTable, type PlcDocument, type NormalizedController } from 'ladder-visualizer';
 import MetadataInspector from '../../file/l5x/MetadataInspector';
@@ -86,9 +85,9 @@ export const NavigationComparisonInspector = memo(function NavigationComparisonI
     const change = entity.changes.find(entry => entry.kind === 'metadata' && entry.aoiDiff?.name === data.aoiName);
     const diff = change?.kind === 'metadata' ? change.aoiDiff : undefined;
     const parameters = data.type === 'aoi-parameters';
-    const collection = parameters ? 'parameters' : 'localTags';
     return <div className="h-full overflow-auto p-4"><TagChangeTable title={parameters ? 'AOI parameter changes' : 'AOI local tag changes'}
-      pairs={pairDeclarations(diff?.oldAOI?.[collection], diff?.newAOI?.[collection])}
+      pairs={parameters ? (diff?.parameterDiffs ?? []).map(item => ({ previous: item.oldParameter, current: item.newParameter }))
+        : (diff?.localTagDiffs ?? []).map(item => ({ previous: item.oldTag, current: item.newTag }))}
       oldDocument={entity.oldDocument} newDocument={entity.newDocument} /></div>;
   }
   if (entity.changes.length) return <div className="h-full min-h-0 overflow-auto">
