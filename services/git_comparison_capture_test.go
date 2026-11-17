@@ -352,45 +352,83 @@ func TestSaveDisplayedCopyKeepsRecreatedOriginal(t *testing.T) {
 }
 
 func TestCaseOnlyRenameAndIndependentHardlinkSource(t *testing.T) {
-	for _, folded := range []bool{true, false} {
-		t.Run(map[bool]string{true: "controlled case alias", false: "independent hardlink"}[folded], func(t *testing.T) {
+	for _, mode := range []string{"rename", "hardlink", "case hardlink"} {
+		t.Run(mode, func(t *testing.T) {
 			repo := createSaveTestRepo(t)
 			defer cleanupTestRepo(t, repo)
 			writeComparisonFile(t, repo, "Original.L5X", "source\n")
 			runGitCmd(t, repo, "add", ".")
 			runGitCmd(t, repo, "commit", "-m", "baseline")
 			destination, expected := "Copy.L5X", "copied"
-			if folded {
-				destination, expected = "original.L5X", "renamed"
+			if mode != "hardlink" {
+				destination = "original.L5X"
+			}
+			if mode == "rename" {
+				expected = "renamed"
 			}
 			runGitCmd(t, repo, "mv", "Original.L5X", destination)
-			// On Linux this controlled same-inode alias models case-insensitive
-			// lookup with Git's ignorecase contract. It is not native Windows proof.
-			if _, err := os.Lstat(filepath.Join(repo, "Original.L5X")); os.IsNotExist(err) {
+			if mode != "rename" {
+				if _, err := os.Lstat(filepath.Join(repo, "Original.L5X")); err == nil {
+					t.Skip("separate case-variant entries require a case-sensitive filesystem")
+				}
 				if err := os.Link(filepath.Join(repo, destination), filepath.Join(repo, "Original.L5X")); err != nil {
 					t.Skipf("hardlinks unavailable: %v", err)
 				}
 			}
-			runGitCmd(t, repo, "config", "core.ignorecase", map[bool]string{true: "true", false: "false"}[folded])
+			// Git configuration cannot change whether two literal directory entries exist.
+			// These are Linux filesystem tests, not native Windows alias qualification.
+			runGitCmd(t, repo, "config", "core.ignorecase", "true")
 			svc := NewGitService()
 			files := svc.LocalStatus(repo).ChangedFiles
 			if len(files) != 1 || files[0].Status != expected {
-				t.Fatal("case alias and independent source must retain their different Git identities")
+				t.Fatal("literal directory entries must determine recreated-source identity")
 			}
 			if result := svc.CommitFiles(repo, "save destination", []string{destination}); !result.Success {
 				t.Fatal(result.Error)
 			}
 			paths := strings.Split(strings.TrimSpace(runGitOutput(t, repo, "ls-tree", "--name-only", "HEAD")), "\n")
-			if folded && (len(paths) != 1 || paths[0] != destination) {
+			if mode == "rename" && (len(paths) != 1 || paths[0] != destination) {
 				t.Fatal("case-only rename was not saved")
 			}
-			if !folded && len(paths) != 2 {
+			if mode != "rename" && len(paths) != 2 {
 				t.Fatal("independent hardlink source disappeared from the snapshot")
 			}
 			if got := svc.ReadFileAtRevisionLarge(repo, destination, "HEAD"); got.HasError || got.Content != "source\n" {
 				t.Fatal("destination source was not saved")
 			}
 		})
+	}
+}
+
+func TestRenamedSourceWithParentReplacedByFile(t *testing.T) {
+	repo := createSaveTestRepo(t)
+	defer cleanupTestRepo(t, repo)
+	writeComparisonFile(t, repo, "Folder/Original.L5X", "source\n")
+	runGitCmd(t, repo, "add", ".")
+	runGitCmd(t, repo, "commit", "-m", "baseline")
+	runGitCmd(t, repo, "mv", "Folder/Original.L5X", "Copy.L5X")
+	if err := os.Remove(filepath.Join(repo, "Folder")); err != nil {
+		t.Fatal(err)
+	}
+	writeComparisonFile(t, repo, "Folder", "unselected current file\n")
+	svc := NewGitService()
+	if status := svc.LocalStatus(repo); status.HasError || len(status.ChangedFiles) != 2 {
+		t.Fatal("non-directory parent must prove the old path is absent")
+	}
+	if capture := svc.CaptureFileComparison(repo, FileComparisonRequest{Kind: "working", Path: "Copy.L5X"}); capture.HasError || capture.FileDiff.Status != "renamed" {
+		t.Fatal("valid rename comparison became unavailable")
+	}
+	if result := svc.CommitFiles(repo, "save rename", []string{"Copy.L5X"}); !result.Success {
+		t.Fatal(result.Error)
+	}
+	if got := svc.ReadFileAtRevisionLarge(repo, "Copy.L5X", "HEAD"); got.HasError || got.Content != "source\n" {
+		t.Fatal("rename was not saved")
+	}
+	if got := runGitOutput(t, repo, "ls-tree", "--name-only", "HEAD"); strings.TrimSpace(got) != "Copy.L5X" {
+		t.Fatal("saved the unselected replacement parent")
+	}
+	if current, err := os.ReadFile(filepath.Join(repo, "Folder")); err != nil || string(current) != "unselected current file\n" {
+		t.Fatal("changed the unselected replacement parent")
 	}
 }
 

@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 )
 
 // FileComparisonRequest describes a comparison surface, before mutable refs are resolved.
@@ -257,7 +259,7 @@ func (g *GitService) comparisonFiles(repoPath, old, current string) ([]FileStatu
 // Only an independent current entry establishes a recreated copy source.
 func (g *GitService) recreatedRenameSource(repoPath, oldPath, newPath string) (bool, error) {
 	oldInfo, err := os.Lstat(filepath.Join(repoPath, filepath.FromSlash(oldPath)))
-	if os.IsNotExist(err) {
+	if os.IsNotExist(err) || errors.Is(err, syscall.ENOTDIR) {
 		return false, nil
 	}
 	if err != nil {
@@ -267,7 +269,7 @@ func (g *GitService) recreatedRenameSource(repoPath, oldPath, newPath string) (b
 		return false, nil
 	}
 	newInfo, err := os.Lstat(filepath.Join(repoPath, filepath.FromSlash(newPath)))
-	if os.IsNotExist(err) {
+	if os.IsNotExist(err) || errors.Is(err, syscall.ENOTDIR) {
 		return true, nil
 	}
 	if err != nil {
@@ -276,17 +278,8 @@ func (g *GitService) recreatedRenameSource(repoPath, oldPath, newPath string) (b
 	if !os.SameFile(oldInfo, newInfo) {
 		return true, nil
 	}
-	if strings.EqualFold(oldPath, newPath) {
-		ignoreCase := g.runner.RunGit(repoPath, "config", "--bool", "--get", "core.ignorecase")
-		if ignoreCase.Success && strings.TrimSpace(ignoreCase.Stdout) == "true" {
-			return false, nil
-		}
-		if !ignoreCase.Success && ignoreCase.ExitCode != 1 {
-			return false, fmt.Errorf("unavailable path identity")
-		}
-	}
-	// Respect actual directory entries even if core.ignorecase is unset or
-	// misconfigured. Two exact hardlink entries on a sensitive filesystem remain copies.
+	// Git configuration cannot establish filesystem identity. Two exact
+	// hardlink entries remain copies; one case-folded directory entry is an alias.
 	for _, name := range []string{oldPath, newPath} {
 		directory := repoPath
 		for _, part := range strings.Split(name, "/") {

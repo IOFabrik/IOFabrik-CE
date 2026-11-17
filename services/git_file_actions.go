@@ -132,7 +132,9 @@ func (g *GitService) CommitFiles(repoPath, message string, paths []string) Opera
 	if len(removals) > 0 && !save.RunGitWithStdin(repoPath, strings.Join(removals, "\x00")+"\x00", "update-index", "--force-remove", "-z", "--stdin").Success {
 		return failedOp("The selected files could not be prepared. Refresh the project and try again.")
 	}
-	if len(additions) > 0 && !save.RunGitWithStdin(repoPath, strings.Join(additions, "\x00")+"\x00", "--literal-pathspecs", "add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul").Success {
+	// Stage the exact selected Git paths. A repository's ignorecase setting
+	// must not collapse two independently verified current directory entries.
+	if len(additions) > 0 && !save.RunGitWithStdin(repoPath, strings.Join(additions, "\x00")+"\x00", "-c", "core.ignorecase=false", "--literal-pathspecs", "add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul").Success {
 		return failedOp("The selected files could not be prepared. Refresh the project and try again.")
 	}
 	changed := save.RunGit(repoPath, "diff", "--cached", "--name-only", "--no-renames", "-z", strings.TrimSpace(before.Stdout))
