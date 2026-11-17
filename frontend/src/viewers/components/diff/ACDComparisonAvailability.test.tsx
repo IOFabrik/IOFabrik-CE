@@ -8,7 +8,7 @@ import { NavigationComparisonInspector } from './l5x-layout-diff/NavigationCompa
 
 vi.mock('../../../context/LayoutContext', () => ({ useLayout: () => ({ theme: 'light' }) }));
 
-it.each(['physical file', 'context entry'] as const)('keeps per-side missing definition notices beside supported %s details', async view => {
+it.each(['physical file', 'context entry', 'tag collection'] as const)('keeps per-side missing definition notices beside supported %s details', async view => {
   const tag = (description: string) => `<Tag Name="Value" TagType="Base" DataType="UnavailableUDT"><Description>${description}</Description></Tag>`;
   const pair = await openCapturedACDComparison(ACDComparisonCapture.createFrom(capture(
     revision(1, 'Projects/Plant.ACD', { [tagPath]: tag('Before') }),
@@ -21,7 +21,9 @@ it.each(['physical file', 'context entry'] as const)('keeps per-side missing def
   const entity = entries[0];
   render(view === 'physical file'
     ? <ACDSubjectComparison subject={subject} entities={entries} onOpen={vi.fn()} onOpenData={vi.fn()} />
-    : <NavigationComparisonInspector entity={{ ...entity, changes: [] }} isDarkMode={false} onOpen={vi.fn()} />);
+    : <NavigationComparisonInspector entity={view === 'context entry' ? { ...entity, changes: [] }
+      : Object.values(navigation.entitiesByTabId).find(candidate => candidate.newSelection?.data.type === 'controller-tags')!}
+      isDarkMode={false} onOpen={vi.fn()} />);
 
   for (const [label, revision] of [['Previous version', pair.previous], ['Current version', pair.current]] as const) {
     const availability = revision.preview!.availability.find(file => file.path === tagPath)!;

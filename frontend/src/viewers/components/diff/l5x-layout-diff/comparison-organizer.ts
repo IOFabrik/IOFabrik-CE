@@ -1,4 +1,4 @@
-import { findSourceElement, type CorrespondenceIssue, type PlcDocument, type PlcResource, type PlcSourceMapping, type PreviewResourcePair } from 'ladder-visualizer';
+import { findSourceElement, type CorrespondenceIssue, type NormalizedAOI, type NormalizedProgram, type PlcDocument, type PlcResource, type PlcSourceMapping, type PreviewResourcePair } from 'ladder-visualizer';
 import { buildOrganizerTree, type OrganizerNode } from '../../shared/l5x-organizer-model';
 import type { TabData } from '../../file/l5x/useTabs';
 import type { L5XComparisonContext, L5XComparisonSelection, L5XDiffChangeEntity, L5XDiffNavigationEntity, L5XDiffTabDescriptor } from './types';
@@ -111,28 +111,40 @@ export function buildComparisonOrganizer({ oldContext, newContext, changes, pair
   inspect(oldTree, oldContext); inspect(newTree, newContext);
   const selections = { old: new Map<object, string[]>(), new: new Map<object, string[]>() };
   const destinations = new Map<string, L5XDiffNavigationEntity>();
-  const sourceCache = { old: new Map<object, Pick<L5XComparisonSelection, 'sourcePath' | 'origins'>>(), new: new Map<object, Pick<L5XComparisonSelection, 'sourcePath' | 'origins'>>() };
+  type SelectionSource = Pick<L5XComparisonSelection, 'sourcePath' | 'origins'>;
+  const sourceCache = { old: new Map<object, Map<string, SelectionSource>>(), new: new Map<object, Map<string, SelectionSource>>() };
   const original = (node: OrganizerNode, context: L5XComparisonContext, side: Side): L5XComparisonSelection => {
-    const cached = sourceCache[side].get(node.value!);
+    const selectedView = view(node.data!);
+    const cached = sourceCache[side].get(node.value!)?.get(selectedView);
     if (cached) return { data: node.data!, value: node.value!, owner: node.owner, ...cached };
     const document = context.state === 'available' ? context.document ?? context.preview?.parseResult.data : undefined;
     const records = document && recordsFor(document);
     const resource = records?.resources.get(node.value!);
     const sourcePath = resource?.sourcePath ?? findSourceElement(document, node.value!)?.sourcePath;
     const preview = context.state === 'available' ? context.preview : undefined;
-    const origins = new Set(sourcePath ? preview?.resolveSource(sourcePath) ?? [] : []);
-    if (document && preview) {
-      const ids = new Set(resource ? [resource.id] : []);
+    const program = node.value as NormalizedProgram, aoi = node.value as NormalizedAOI;
+    const contained = node.data?.type === 'controller-tags' && context.state === 'available' ? context.controller.tags
+      : node.data?.type === 'program-declarations' ? [...program.tags, ...(program.localTags ?? []), ...(program.parameters ?? [])]
+        : node.data?.type === 'aoi-parameters' ? aoi.parameters
+          : node.data?.type === 'aoi-local-tags' ? aoi.localTags
+            : node.data?.type === 'watch-lists' && context.state === 'available' ? context.controller.quickWatchLists ?? [] : [];
+    const origins = new Set<L5XComparisonSelection['origins'][number]>();
+    if (document && preview) for (const value of [node.value!, ...contained]) {
+      const owned = records!.resources.get(value);
+      const ownedPath = owned?.sourcePath ?? findSourceElement(document, value)?.sourcePath;
+      if (ownedPath) for (const origin of preview.resolveSource(ownedPath)) origins.add(origin);
+      const ids = new Set(owned ? [owned.id] : []);
       // A routine also owns mapped rung resources; their physical text can be detached from its descriptor.
-      if (resource?.kind === 'routine') for (const child of records!.children.get(resource.id) ?? []) ids.add(child.id);
-      const mappings = resource ? [...ids].flatMap(id => records!.mappings.get(id) ?? []) : document.mappings;
+      if (owned?.kind === 'routine') for (const child of records!.children.get(owned.id) ?? []) ids.add(child.id);
+      const mappings = owned ? [...ids].flatMap(id => records!.mappings.get(id) ?? []) : document.mappings;
       for (const mapping of mappings) {
-        if (!resource && (!sourcePath || !mapping.sourcePath.startsWith(sourcePath + '/'))) continue;
+        if (!owned && (!ownedPath || !mapping.sourcePath.startsWith(ownedPath + '/'))) continue;
         for (const origin of preview.resolveSource({ resourceId: mapping.resourceId, field: mapping.field })) origins.add(origin);
       }
     }
     const source = { sourcePath, origins: [...origins] };
-    sourceCache[side].set(node.value!, source);
+    const views = sourceCache[side].get(node.value!) ?? new Map<string, SelectionSource>();
+    views.set(selectedView, source); sourceCache[side].set(node.value!, views);
     return { data: node.data!, value: node.value!, owner: node.owner, ...source };
   };
   const matching = (node: OrganizerNode, side: Side): L5XDiffChangeEntity[] => {
