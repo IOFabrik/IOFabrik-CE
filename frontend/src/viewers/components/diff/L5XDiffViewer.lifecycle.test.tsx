@@ -69,4 +69,30 @@ describe('prepared L5X review lifetime', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
     expect(await within(screen.getByRole('region', { name: 'Current version original source' })).findByText(source(2))).toBeVisible();
   });
+
+  it('keeps the loaded Open target until Refresh publishes a captured working rename', async () => {
+    mocks.other.mockResolvedValue({ success: true });
+    mocks.other.mockResolvedValue({ success: true });
+    let resolve!: (value: FileComparisonCapture) => void;
+    render(<L5XDiffViewer {...request} />);
+    await screen.findByRole('table', { name: 'Structured Text comparison' });
+    mocks.capture.mockReturnValueOnce(new Promise<FileComparisonCapture>(done => { resolve = done; }));
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh comparison' }));
+    await waitFor(() => expect(mocks.capture).toHaveBeenCalledTimes(2));
+    fireEvent.click(screen.getByRole('button', { name: 'Open in Default App' }));
+    expect(mocks.other).toHaveBeenLastCalledWith('/repo/Main.L5X');
+
+    const replacement = pair('moved-B', 3, 4, 'lease-2');
+    replacement.newRevision.path = 'Moved/Third.L5X';
+    replacement.files[0].path = 'Moved/Third.L5X';
+    replacement.files[0].oldPath = 'Main.L5X';
+    replacement.files[0].status = 'renamed';
+    replacement.fileDiff.path = 'Moved/Third.L5X';
+    replacement.fileDiff.oldPath = 'Main.L5X';
+    replacement.fileDiff.status = 'renamed';
+    await act(async () => resolve(replacement));
+    await waitFor(() => expect(screen.getByRole('table', { name: 'Structured Text comparison' })).toHaveTextContent('Value := 4;'));
+    fireEvent.click(screen.getByRole('button', { name: 'Open in Default App' }));
+    expect(mocks.other).toHaveBeenLastCalledWith('/repo/Moved/Third.L5X');
+  });
 });

@@ -47,11 +47,16 @@ function L5XDiffSession(request: DiffRenderRequest): JSX.Element {
 
   const review = useCapturedPlcReview({ repoPath, request: captureRequest, capture: CaptureFileComparison,
     prepare: preparePair, paths: reviewPaths, reviewTabId: request.reviewTabId, isActive: request.isActive });
-  const absolutePath = newSide?.kind === 'working' ? newSide.absolutePath
+  const pair = review.value;
+  const capturedWorkingPath = captureRequest.kind === 'working' && pair?.capture.newRevision.path !== path
+    ? pair?.capture.newRevision.path : undefined;
+  const absolutePath = capturedWorkingPath
+    ? /^(?:[a-z]:[\\/]|[\\/])/i.test(capturedWorkingPath) ? capturedWorkingPath
+      : `${repoPath?.replace(/[\\/]+$/, '') ?? ''}/${capturedWorkingPath}`
+    : newSide?.kind === 'working' ? newSide.absolutePath
     : oldSide?.kind === 'working' ? oldSide.absolutePath
     : /^(?:[a-z]:[\\/]|[\\/])/i.test(filePath) ? filePath
     : `${repoPath?.replace(/[\\/]+$/, '') ?? ''}/${filePath}`;
-  const pair = review.value;
   const comparison = pair?.comparison;
   const pendingContent = review.error ? <div className="p-4 text-sm text-theme-secondary" role="status">{review.error}</div>
     : <LoadingState message="Loading comparison…" />;
