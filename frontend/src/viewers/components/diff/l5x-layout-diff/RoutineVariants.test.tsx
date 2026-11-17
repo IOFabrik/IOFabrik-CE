@@ -4,7 +4,7 @@ import { expect, it } from 'vitest';
 import { buildL5XDiffLayoutViewModel } from './adapter';
 import { RoutineContentDiff } from './RoutineContentDiff';
 import { NavigationComparisonInspector } from './NavigationComparisonInspector';
-import { withComparisonOrganizer } from './comparison-organizer';
+import { buildComparisonOrganizer } from './comparison-organizer';
 
 // Controlled native/foreign and online-edit probes, not claimed as Studio exports.
 const source = (body: string) => `<RSLogix5000Content TargetType="Controller" TargetName="C" SoftwareRevision="34.01"><Controller Name="C">${body}</Controller></RSLogix5000Content>`;
@@ -32,10 +32,11 @@ it('selects exact ST edit bodies separately without flattening Current and Pendi
   expect(table).not.toHaveTextContent('Output := 1;');
   expect(table.querySelector('[data-side="previous"] code')).toHaveAttribute('data-line-number', '12');
   fireEvent.change(screen.getByRole('combobox', { name: 'Routine edit body' }), { target: { value: '0' } });
-  const current = screen.getByRole('table', { name: 'Structured Text comparison' });
+  expect(screen.queryByRole('table', { name: 'Structured Text comparison' })).not.toBeInTheDocument();
+  const current = screen.getByRole('region', { name: 'Current version' });
   expect(current).toHaveTextContent('Output := 1;');
   expect(current).not.toHaveTextContent('Output := 3;');
-  expect(current.querySelector('[data-side="current"] code')).toHaveAttribute('data-line-number', '7');
+  expect(within(current).getByText('7')).toBeVisible();
 });
 
 it('shows Raw recovery for an unavailable body while retaining independently paired bodies', () => {
@@ -54,15 +55,20 @@ it('shows Raw recovery for an unavailable body while retaining independently pai
   expect(screen.getByText(/body comparison is unavailable.*Raw/i)).toBeVisible();
   expect(screen.queryByRole('table', { name: 'Structured Text comparison' })).not.toBeInTheDocument();
   fireEvent.change(selector, { target: { value: '0' } });
-  expect(screen.getByRole('table', { name: 'Structured Text comparison' })).toHaveTextContent('Output := 1;');
+  expect(screen.getByRole('region', { name: 'Current version' })).toHaveTextContent('Output := 1;');
 });
 
 it('uses reported AOI declaration records in organizer navigation and leaves foreign changes outside Pretty', () => {
   const definition = (type: string, usage: string) => `<AddOnInstructionDefinitions><AddOnInstructionDefinition Name="A"><Parameters><Parameter Name="Known" DataType="${type}" Usage="Input"/><Parameter xmlns="urn:foreign" Name="Foreign" DataType="DINT" Usage="${usage}"/></Parameters><Routines/></AddOnInstructionDefinition></AddOnInstructionDefinitions>`;
   const value = compare(definition('DINT', 'Input'), definition('REAL', 'Output'));
   expect(value.result.typed?.aois[0].parameterDiffs?.map(parameter => parameter.name)).toEqual(['Known']);
-  const model = withComparisonOrganizer(value.model, value.oldDocument, value.newDocument);
-  const entity = Object.values(model.entitiesByTabId).find(item => item.kind === 'navigation' && item.newData?.type === 'aoi-parameters');
+  const model = buildComparisonOrganizer({
+    oldContext: { state: 'available', controller: value.model.oldController!, document: value.oldDocument },
+    newContext: { state: 'available', controller: value.model.newController!, document: value.newDocument },
+    changes: Object.values(value.model.entitiesByTabId).filter(item => item.kind !== 'navigation'),
+    correspondence: value.result.typed?.correspondence,
+  });
+  const entity = Object.values(model.entitiesByTabId).find(item => item.newSelection?.data.type === 'aoi-parameters');
   if (!entity || entity.kind !== 'navigation') throw new Error('Expected AOI declaration navigation');
   render(<NavigationComparisonInspector entity={entity} isDarkMode={false} onOpen={() => {}} />);
   const table = screen.getByRole('table', { name: 'AOI parameter changes' });
