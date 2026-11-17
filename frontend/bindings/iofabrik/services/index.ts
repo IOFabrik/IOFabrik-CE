@@ -39,6 +39,10 @@ export {
 };
 
 export {
+    ACDComparisonCapture,
+    ACDComparisonFile,
+    ACDComparisonFileDiff,
+    ACDComparisonRevision,
     ACDPreviewFile,
     ACDPreviewSnapshot,
     ACDPreviewStatus,
