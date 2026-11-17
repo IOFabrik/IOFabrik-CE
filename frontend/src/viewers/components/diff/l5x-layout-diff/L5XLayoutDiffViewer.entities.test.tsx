@@ -2,18 +2,18 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { beforeEach, expect, it, vi } from 'vitest';
 import L5XLayoutDiffViewer from './L5XLayoutDiffViewer';
 import { clearCachedL5XDiffTabState } from './useDiffTabs';
-import type { DocumentRevisionInput } from 'ladder-visualizer';
+import { diffDocuments, type DocumentDiff } from 'ladder-visualizer';
 import { sourceXml } from './routine-fixtures.test-support';
 
 const state = vi.hoisted(() => ({ theme: 'light' }));
 vi.mock('../../../../context/LayoutContext', () => ({ useLayout: () => ({ theme: state.theme }) }));
-let oldInput: DocumentRevisionInput;
-let newInput: DocumentRevisionInput;
+let comparison: DocumentDiff;
+let captureSequence = 0;
 function setSources(previous: string, current = previous): void {
-  oldInput = { state: 'present', source: previous };
-  newInput = { state: 'present', source: current };
+  comparison = diffDocuments({ state: 'present', source: previous }, { state: 'present', source: current });
+  captureSequence++;
 }
-const props = { get oldInput() { return oldInput; }, get newInput() { return newInput; }, repoPath: '/repo', filePath: 'Entities.L5X', fileStatus: 'modified',
+const props = { get comparison() { return comparison; }, get captureIdentity() { return `${captureSequence}`; }, repoPath: '/repo', filePath: 'Entities.L5X', fileStatus: 'modified',
   oldSide: { kind: 'ref' as const, ref: 'before', path: 'Entities.L5X' },
   newSide: { kind: 'working' as const, absolutePath: '/repo/Entities.L5X', path: 'Entities.L5X' } };
 const source = (current: boolean, catalog = 'OldDevice') => sourceXml('program', '')
@@ -26,7 +26,7 @@ beforeEach(() => {
   setSources(source(false), source(true, 'NewDevice'));
 });
 
-it('navigates property-only changes, preserves active metadata through theme, reload and reopen, and prunes removed entries', async () => {
+it('preserves captured metadata through theme and reopen and prunes occurrences from a replaced capture', async () => {
   const view = render(<L5XLayoutDiffViewer {...props} />);
   const program = await screen.findByRole('button', { name: 'Shared' });
   await waitFor(() => expect(program).toHaveAttribute('aria-pressed', 'true'));
@@ -40,6 +40,9 @@ it('navigates property-only changes, preserves active metadata through theme, re
   expect(module).toHaveAttribute('aria-pressed', 'true');
   setSources(source(false), source(true, 'ReloadedDevice'));
   view.rerender(<L5XLayoutDiffViewer {...props} />);
+  await screen.findByRole('region', { name: 'Shared Program comparison' });
+  expect(screen.queryByRole('tab', { name: /Device/ })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'ReloadedDevice Device' }));
   await screen.findByRole('row', { name: 'CatalogNumber modified OldDevice ReloadedDevice' });
   expect(screen.getByRole('button', { name: 'ReloadedDevice Device' })).toHaveAttribute('aria-pressed', 'true');
   expect(screen.getByRole('button', { name: 'OldDevice Device' })).toHaveAttribute('aria-pressed', 'true');
@@ -48,6 +51,8 @@ it('navigates property-only changes, preserves active metadata through theme, re
   await screen.findByRole('row', { name: 'CatalogNumber modified OldDevice ReloadedDevice' });
   setSources(source(false), source(true));
   reopened.rerender(<L5XLayoutDiffViewer {...props} />);
+  await screen.findByRole('region', { name: 'Shared Program comparison' });
+  fireEvent.click(screen.getByRole('button', { name: 'OldDevice Device' }));
   await screen.findByRole('row', { name: 'Inhibited modified false true' });
   // Remove the module change while retaining program metadata.
   setSources(source(false), source(false).replace('Disabled="false"', 'Disabled="true"'));

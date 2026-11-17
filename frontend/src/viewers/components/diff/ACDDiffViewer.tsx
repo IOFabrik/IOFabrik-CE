@@ -3,6 +3,9 @@ import { RefreshCw } from 'lucide-react';
 import { CaptureACDComparison } from '../../../../bindings/iofabrik/services/gitservice';
 import { ICON_SIZES } from '../../../shared/constants';
 import { Button } from '../../../shared/ui/button';
+import { useRepo } from '../../../domain/repo/context/RepoContext';
+import { getACDPreviewSourcePath } from '../../../domain/repo/preview-path';
+import { useCapturedPlcReview } from './useCapturedPlcReview';
 import LoadingState from '../../../shared/ui/LoadingState';
 import type { DiffRenderRequest } from '../../registry/diff-registry';
 import PlcModeViewer from '../shared/PlcModeViewer';
@@ -19,7 +22,9 @@ import type { OrganizerNode } from '../shared/l5x-organizer-model';
 import type { TabData } from '../file/l5x/useTabs';
 import type { L5XDiffNavigationEntity, L5XDiffTabDescriptor } from './l5x-layout-diff/types';
 
-const captureError = 'Cannot load the comparison. Check that the project files are available, then refresh to try again.';
+const reviewPaths = (comparison: CapturedACDComparison) => [comparison.previous.metadata.sourcePath, comparison.previous.metadata.previewPath,
+  comparison.current.metadata.sourcePath, comparison.current.metadata.previewPath];
+const normalizePath = (path: string) => path.replace(/\\/g, '/').toLowerCase();
 const failures: Record<string, string> = {
   missing: 'No generated preview was found for this version of the ACD.',
   stale: 'The preview belongs to a different version of this ACD.',
@@ -33,33 +38,15 @@ const failures: Record<string, string> = {
 
 function ACDDiffSession(request: DiffRenderRequest) {
   const { theme } = useLayout();
+  const { generatePreview, previewNotification, operationInProgress, ldsdkEnabled } = useRepo();
   const normalized = fileComparisonRequest(request);
   const captureRequest = useMemo(() => normalized,
     [normalized.kind, normalized.path, normalized.oldPath, normalized.oldRef, normalized.newRef, normalized.status]);
-  const [refresh, setRefresh] = useState(0);
-  const [state, setState] = useState<{ comparison?: CapturedACDComparison; error?: string }>({});
   const { tabs, activeTabId, openTab, closeTab, selectTab, pruneTabs } = useDiffTabs();
   const [showNavigator, setShowNavigator] = useState(true);
-  useEffect(() => {
-    let cancelled = false;
-    const controller = new AbortController();
-    setState({}); pruneTabs(new Set());
-    if (!request.repoPath || !captureRequest.kind) { setState({ error: captureError }); return; }
-    let pending: ReturnType<typeof CaptureACDComparison> | undefined = CaptureACDComparison(request.repoPath, captureRequest);
-    void pending.then(capture => {
-      pending = undefined;
-      return openCapturedACDComparison(capture, controller.signal);
-    }).then(comparison => {
-      if (cancelled) return;
-      setState({ comparison });
-    }).catch(() => {
-      pending = undefined;
-      controller.abort();
-      if (!cancelled) setState({ error: captureError });
-    });
-    return () => { cancelled = true; controller.abort(); pending?.cancel(); };
-  }, [request.repoPath, request.filePath, captureRequest, refresh, pruneTabs]);
-  const comparison = state.comparison;
+  const review = useCapturedPlcReview({ repoPath: request.repoPath, request: captureRequest, capture: CaptureACDComparison,
+    prepare: openCapturedACDComparison, paths: reviewPaths, reviewTabId: request.reviewTabId, isActive: request.isActive });
+  const comparison = review.value;
   const navigation = useMemo(() => comparison ? buildCapturedACDNavigation(comparison) : undefined, [comparison]);
   const fileTabs = useMemo(() => comparison?.subjects.map<L5XDiffTabDescriptor>(subject => ({
     id: subject.id, semanticId: subject.id, kind: 'navigation',
@@ -69,11 +56,14 @@ function ACDDiffSession(request: DiffRenderRequest) {
   useEffect(() => {
     if (!comparison || initialized.current === comparison) return;
     initialized.current = comparison;
+    const valid = new Set([...fileTabs.map(tab => tab.id), ...Object.keys(navigation?.entitiesByTabId ?? {})]);
+    pruneTabs(valid);
+    if (activeTabId && valid.has(activeTabId)) return;
     const initial = comparison.subjects.find(subject => subject.record.file.path === request.filePath || subject.record.file.oldPath === request.filePath)
       ?? comparison.subjects[0];
     const tab = fileTabs.find(tab => tab.id === initial?.id);
     if (tab) openTab(tab);
-  }, [comparison, fileTabs, openTab, request.filePath]);
+  }, [activeTabId, comparison, fileTabs, navigation, openTab, pruneTabs, request.filePath]);
   const select = useCallback((id: string) => {
     const tab = fileTabs.find(tab => tab.id === id) ?? navigation?.entitiesByTabId[id]?.tab;
     if (tab) openTab(tab);
@@ -99,8 +89,30 @@ function ACDDiffSession(request: DiffRenderRequest) {
   const subject = comparison?.subjects.find(subject => subject.id === activeTabId);
   const activeEntity = activeTabId ? navigation?.entitiesByTabId[activeTabId] : undefined;
   const selection = activeEntity?.kind === 'navigation' ? activeEntity : undefined;
+  const sourcePath = comparison?.current.metadata.sourcePath;
+  const workingSource = sourcePath && request.repoPath && captureRequest.kind === 'working' && request.newSide?.kind === 'working'
+    && comparison.current.metadata.sourceKind === 'file'
+    ? /^(?:[a-z]:[\\/]|[\\/])/i.test(sourcePath) ? sourcePath : `${request.repoPath.replace(/[\\/]+$/, '')}/${sourcePath}` : undefined;
+  const generationPath = workingSource && getACDPreviewSourcePath(workingSource, request.repoPath ?? null) ? workingSource : undefined;
+  const [generating, setGenerating] = useState(false);
+  const generationRunning = useRef(false);
+  const generate = useCallback(async () => {
+    if (!generationPath || !ldsdkEnabled || operationInProgress || generationRunning.current
+      || previewNotification?.status === 'running') return;
+    generationRunning.current = true; setGenerating(true);
+    try { await generatePreview(generationPath); }
+    finally { generationRunning.current = false; setGenerating(false); }
+  }, [generatePreview, generationPath, ldsdkEnabled, operationInProgress, previewNotification?.status]);
+  const lastPublication = useRef(previewNotification?.published ? previewNotification.operationId : undefined);
+  useEffect(() => {
+    if (!previewNotification?.published || lastPublication.current === previewNotification.operationId) return;
+    if (!sourcePath || !request.repoPath || normalizePath(previewNotification.repoPath) !== normalizePath(request.repoPath)) return;
+    const absolute = /^(?:[a-z]:[\\/]|[\\/])/i.test(sourcePath) ? sourcePath : `${request.repoPath.replace(/[\\/]+$/, '')}/${sourcePath}`;
+    if (normalizePath(previewNotification.filePath) !== normalizePath(absolute)) return;
+    lastPublication.current = previewNotification.operationId; review.markOutdated();
+  }, [previewNotification, request.repoPath, review.markOutdated, sourcePath]);
   const isDarkMode = theme === 'dark' || theme === 'system' && document.documentElement.classList.contains('dark');
-  const pending = state.error ? <p role="status" className="p-4 text-sm text-theme-secondary">{state.error}</p>
+  const pending = review.error ? <p role="status" className="p-4 text-sm text-theme-secondary">{review.error}</p>
     : <LoadingState message="Loading complete comparison…" />;
   const notice = comparison && (['previous', 'current'] as const).flatMap(side => {
     const revision = comparison[side].metadata;
@@ -115,8 +127,10 @@ function ACDDiffSession(request: DiffRenderRequest) {
       : /^(?:[a-z]:[\\/]|[\\/])/i.test(request.filePath) ? request.filePath
         : `${request.repoPath?.replace(/[\\/]+$/, '') ?? ''}/${request.filePath}`;
   return <PlcModeViewer filePath={absolutePath}
-    actions={<Button variant="ghost" size="sm" aria-label="Refresh comparison" onClick={() => setRefresh(value => value + 1)}><RefreshCw size={ICON_SIZES.sm} /></Button>}
-    notice={notice?.length ? <div role="status" className="shrink-0 border-b border-theme-default p-3 text-sm text-theme-secondary">{notice}</div> : undefined}
+    actions={<>{generationPath && ldsdkEnabled && <Button variant="secondary" size="sm" onClick={() => void generate()}
+      disabled={generating || operationInProgress || previewNotification?.status === 'running'}>Generate preview</Button>}
+      <Button variant="ghost" size="sm" aria-label="Refresh comparison" onClick={review.refresh} aria-busy={review.refreshing}><RefreshCw size={ICON_SIZES.sm} /></Button></>}
+    notice={review.outdated || review.monitoringError || comparison && review.error || notice?.length ? <div role="status" className="shrink-0 border-b border-theme-default p-3 text-sm text-theme-secondary">{review.outdated && <p>This review is outdated. Refresh to inspect the latest project files.</p>}{review.monitoringError && <p>{review.monitoringError}</p>}{comparison && review.error && <p>{review.error}</p>}{notice}</div> : undefined}
     pretty={comparison ? <PlcViewerShell showNavigator={showNavigator} onToggleNavigator={() => setShowNavigator(value => !value)}
       navigator={<L5XDiffNavigator tree={tree} activeTabId={activeTabId} onSelect={select} />}
       tabs={tabs} tabsLabel="PLC comparisons" activeTabId={activeTabId} onTabSelect={selectTab} onTabClose={closeTab}>

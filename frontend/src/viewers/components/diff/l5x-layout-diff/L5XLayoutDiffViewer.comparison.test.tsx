@@ -1,30 +1,36 @@
 import { readFileSync } from 'node:fs';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
-import type { DocumentDiff } from 'ladder-visualizer';
 import L5XLayoutDiffViewer from './L5XLayoutDiffViewer';
 import { clearCachedL5XDiffTabState } from './useDiffTabs';
-import type { DocumentRevisionInput } from 'ladder-visualizer';
+import { diffDocuments, type DocumentDiff } from 'ladder-visualizer';
 import L5XDiffViewer from '../L5XDiffViewer';
+import { ComparisonSourceKind } from '../../../../../bindings/iofabrik/services/models';
 import { CaptureFileComparison } from '../../../../../bindings/iofabrik/services/gitservice';
 vi.mock('../../../../../bindings/iofabrik/services/gitservice', () => ({ CaptureFileComparison: vi.fn(), DiffCommitFileRaw: vi.fn(), DiffMergeReviewFileRaw: vi.fn(), DiffWorkingRaw: vi.fn() }));
 import { EditorView } from '@codemirror/view';
 
+vi.mock('../../../../../bindings/iofabrik/services/filewatcherservice', () => ({
+  AcquireComparisonWatch: vi.fn(async () => ({ leaseId: 'fixture-watch', state: 'unavailable', revision: '', identity: '', error: '' })),
+  CheckComparisonWatch: vi.fn(async () => ({ leaseId: 'fixture-watch', state: 'unavailable', revision: '', identity: '', error: '' })),
+  ReleaseComparisonWatch: vi.fn(async () => ({ success: true })),
+}));
+vi.mock('../../../../shared/runtime/events', () => ({ onEvent: () => vi.fn() }));
 vi.mock('../../../../context/LayoutContext', () => ({ useLayout: () => ({ theme: 'light' }) }));
 
-let oldInput: DocumentRevisionInput;
-let newInput: DocumentRevisionInput;
+let comparison: DocumentDiff;
+let captureSequence = 0;
 function setSources(previous: string, current = previous): void {
-  oldInput = { state: 'present', source: previous };
-  newInput = { state: 'present', source: current };
+  comparison = diffDocuments({ state: 'present', source: previous }, { state: 'present', source: current });
+  captureSequence++;
   vi.mocked(CaptureFileComparison).mockResolvedValue({ identity: 'fixture',
-    oldRevision: { state: 'present', content: previous, path: 'Test.L5X', revision: 'old', error: '' },
-    newRevision: { state: 'present', content: current, path: 'Test.L5X', revision: 'new', error: '' },
+    oldRevision: { state: 'present', sourceKind: ComparisonSourceKind.ComparisonSourceFile, content: previous, path: 'Test.L5X', revision: 'old', error: '' },
+    newRevision: { state: 'present', sourceKind: ComparisonSourceKind.ComparisonSourceFile, content: current, path: 'Test.L5X', revision: 'new', error: '' },
     files: [], fileDiff: { path: 'Test.L5X', status: 'modified', rawDiff: '', binary: false, hasError: false, error: '' },
     hasError: false, error: '',
   } as Awaited<ReturnType<typeof CaptureFileComparison>>);
 }
-const props = { get oldInput() { return oldInput; }, get newInput() { return newInput; }, repoPath: '/comparison', filePath: 'Test.L5X', fileStatus: 'modified',
+const props = { get comparison() { return comparison; }, get captureIdentity() { return `${captureSequence}`; }, repoPath: '/comparison', filePath: 'Test.L5X', fileStatus: 'modified',
   oldSide: { kind: 'ref' as const, ref: 'before', path: 'Test.L5X' },
   newSide: { kind: 'working' as const, absolutePath: '/comparison/Test.L5X', path: 'Test.L5X' } };
 const document = (content: string) => `<RSLogix5000Content SchemaRevision="1.0" SoftwareRevision="35.01" TargetName="Controller" TargetType="Controller" ContainsContext="false"><Controller Use="Target" Name="Controller">${content}</Controller></RSLogix5000Content>`;
@@ -193,10 +199,9 @@ it('preserves insertion correspondence from the new package instead of cascading
   const rung = (number: number, operand: string) => `<Rung Number="${number}" Type="N"><Text><![CDATA[XIC(${operand})OTE(Output);]]></Text></Rung>`;
   const program = (rungs: string) => document(`<Programs><Program Name="Main"><Routines><Routine Name="Logic" Type="RLL"><RLLContent>${rungs}</RLLContent></Routine></Routines></Program></Programs>`);
   setSources(program(rung(0, 'Original')), program(rung(0, 'Inserted') + rung(1, 'Original')));
-  const received = vi.fn<(comparison: DocumentDiff | null) => void>();
-  render(<L5XLayoutDiffViewer {...props} onComparison={received} />);
+  render(<L5XLayoutDiffViewer {...props} />);
   await screen.findByRole('button', { name: 'Program Main / Logic' });
-  const result = received.mock.calls[received.mock.calls.length - 1]?.[0];
+  const result = comparison;
   const edits = result?.typed?.programs[0].routineDiffs[0].rungDiffs;
   expect(edits?.map(edit => [edit.kind, edit.oldRung?.raw, edit.newRung?.raw])).toEqual([
     ['added', undefined, 'XIC(Inserted)OTE(Output);'],

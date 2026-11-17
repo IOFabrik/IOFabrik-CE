@@ -53,6 +53,12 @@ vi.mock('../../../../bindings/iofabrik/services/filesystemservice', () => ({
   ReadWorkingCopyACDPreviewXMLMetadata: bridge.other, ReadWorkingCopyACDPreviewXMLDeclaration: bridge.other,
   ReadWorkingCopyACDPreviewXMLProperties: bridge.other, ReadWorkingCopyACDPreviewXMLSchema: bridge.other,
 }));
+vi.mock('../../../../bindings/iofabrik/services/filewatcherservice', () => ({
+  AcquireComparisonWatch: vi.fn(async () => ({ leaseId: 'fixture-watch', state: 'unavailable', revision: '', identity: '', error: '' })),
+  CheckComparisonWatch: vi.fn(async () => ({ leaseId: 'fixture-watch', state: 'unavailable', revision: '', identity: '', error: '' })),
+  ReleaseComparisonWatch: vi.fn(async () => ({ success: true })),
+}));
+vi.mock('../../../domain/repo/context/RepoContext', () => ({ useRepo: () => ({ generatePreview: vi.fn(), previewNotification: null, operationInProgress: false, ldsdkEnabled: false }) }));
 vi.mock('../../../context/LayoutContext', () => ({ useLayout: () => ({ developerModeEnabled: false, theme: 'light' }) }));
 vi.mock('../../../shared/runtime/events', () => ({ onEvent: () => vi.fn() }));
 

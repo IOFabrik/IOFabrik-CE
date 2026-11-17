@@ -30,6 +30,12 @@ vi.mock('../../../../bindings/iofabrik/services/filesystemservice', () => ({
   ReadWorkingCopyACDPreviewXMLMetadata: bridge.other, ReadWorkingCopyACDPreviewXMLDeclaration: bridge.other,
   ReadWorkingCopyACDPreviewXMLProperties: bridge.other, ReadWorkingCopyACDPreviewXMLSchema: bridge.other,
 }));
+vi.mock('../../../../bindings/iofabrik/services/filewatcherservice', () => ({
+  AcquireComparisonWatch: vi.fn(async () => ({ leaseId: 'fixture-watch', state: 'unavailable', revision: '', identity: '', error: '' })),
+  CheckComparisonWatch: vi.fn(async () => ({ leaseId: 'fixture-watch', state: 'unavailable', revision: '', identity: '', error: '' })),
+  ReleaseComparisonWatch: vi.fn(async () => ({ success: true })),
+}));
+vi.mock('../../../domain/repo/context/RepoContext', () => ({ useRepo: () => ({ generatePreview: vi.fn(), previewNotification: null, operationInProgress: false, ldsdkEnabled: false }) }));
 vi.mock('../../../context/LayoutContext', () => ({ useLayout: () => ({ developerModeEnabled: false, theme: 'light' }) }));
 vi.mock('../../../shared/runtime/events', () => ({ onEvent: () => vi.fn() }));
 
@@ -61,7 +67,7 @@ async function loaded(scenario: Scenario) {
     fileStatus: 'modified', binary: true })} />);
   await screen.findByRole('table', { name: 'Structured Text comparison' }, { timeout: 4000 });
   assertChangedFiles(scenario.ownedPathsA);
-  fireEvent.click(screen.getByRole('button', { name: 'Raw', exact: true }));
+  fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
   await waitFor(() => expect(selectedEditor()).toBeDefined());
   expect(hash(selectedEditor()!.state.sliceDoc())).toBe(scenario.rawASha256);
   expect(screen.getByRole('region', { name: 'Current version original source' })).toHaveTextContent(scenario.selectedPath);
@@ -86,15 +92,15 @@ describe.skipIf(!manifestPath)('Real-project frozen ACD review lifecycle', () =>
       editorA.dispatch({ selection: { anchor: 1, head: 4 } });
       bridge.capture.mockReturnValueOnce(deferred.promise);
       fireEvent.click(screen.getByRole('button', { name: 'Refresh comparison' }));
-      expect(bridge.capture).toHaveBeenCalledTimes(2);
+      await waitFor(() => expect(bridge.capture).toHaveBeenCalledTimes(2));
       expect(selectedEditor() === editorA, 'Refresh must retain the mounted original-source investigation while B is pending').toBe(true);
       expect(editorA.state.selection.main.anchor).toBe(1); expect(editorA.state.selection.main.head).toBe(4);
       expect(hash(selectedEditor()!.state.sliceDoc())).toBe(scenario.rawASha256);
-      fireEvent.click(screen.getByRole('button', { name: 'Pretty', exact: true }));
+      fireEvent.click(screen.getByRole('button', { name: 'Pretty' }));
       assertChangedFiles(scenario.ownedPathsA);
       await act(async () => deferred.resolve(captured(scenario.captureB, scenario.captureBSha256)));
       await waitFor(() => assertChangedFiles(scenario.ownedPathsB));
-      fireEvent.click(screen.getByRole('button', { name: 'Raw', exact: true }));
+      fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
       await waitFor(() => expect(selectedEditor()).toBeDefined());
       expect(hash(selectedEditor()!.state.sliceDoc())).toBe(scenario.rawBSha256);
       expect(bridge.capture).toHaveBeenCalledTimes(2); expect(bridge.other).not.toHaveBeenCalled();
@@ -104,6 +110,7 @@ describe.skipIf(!manifestPath)('Real-project frozen ACD review lifecycle', () =>
       const editorA = await loaded(scenario), deferred = pendingCapture();
       bridge.capture.mockReturnValueOnce(deferred.promise);
       fireEvent.click(screen.getByRole('button', { name: 'Refresh comparison' }));
+      await waitFor(() => expect(bridge.capture).toHaveBeenCalledTimes(2));
       await act(async () => deferred.reject(new Error('Controlled capture failure')));
       expect(selectedEditor() === editorA, 'A failed Refresh must retain the last successful complete review').toBe(true);
       expect(hash(selectedEditor()!.state.sliceDoc())).toBe(scenario.rawASha256);

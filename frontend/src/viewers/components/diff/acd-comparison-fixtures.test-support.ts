@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { ComparisonSourceKind } from '../../../../bindings/iofabrik/services/models';
 
 export const contentRoot = 'RSLogix5000Content';
 export const descriptorPath = `${contentRoot}/Programs/P/P.xml`;
@@ -29,7 +30,7 @@ export function revision(value: number, sourcePath = 'Projects/Plant.ACD', extra
     files: Object.entries(files).map(([path, content]) => ({ path, sizeBytes: Buffer.byteLength(content), sha256: hash(content) })),
   });
   return {
-    state: 'present', status: 'verified', revision: `captured-${value}`, sourcePath,
+    state: 'present', sourceKind: ComparisonSourceKind.ComparisonSourceFile, status: 'verified', revision: `captured-${value}`, sourcePath,
     previewPath: sourcePath.replace(/\.acd$/i, '.preview'), sourceSha256, sourceSizeBytes: 16, manifestSha256: hash(manifest), error: '',
     files: Object.entries({ ...files, 'manifest.json': manifest }).map(([path, content]) => ({ path, size: Buffer.byteLength(content), contentBase64: Buffer.from(content).toString('base64') })),
   };
@@ -40,7 +41,8 @@ export function capture(previous = revision(1), current = revision(2), subjects 
   const text = (side: typeof previous, path: string) => {
     const relative = path.startsWith(`${side.previewPath}/`) ? path.slice(side.previewPath.length + 1) : undefined;
     const file = side.files.find(file => file.path === relative);
-    return { state: file ? 'present' : 'absent', path, revision: side.revision,
+    return { state: file ? 'present' : 'absent', sourceKind: file ? ComparisonSourceKind.ComparisonSourceFile : ComparisonSourceKind.ComparisonSourceAbsent,
+      path, revision: side.revision,
       content: file ? Buffer.from(file.contentBase64, 'base64').toString('utf8') : '', error: '' };
   };
   return {

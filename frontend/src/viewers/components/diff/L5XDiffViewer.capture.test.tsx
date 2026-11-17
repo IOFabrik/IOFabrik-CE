@@ -1,12 +1,17 @@
-import { useEffect } from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { diffDocuments, type DocumentDiff, type DocumentRevisionInput } from 'ladder-visualizer';
+import { type DocumentDiff } from 'ladder-visualizer';
 import { DiffRenderer } from '../shared/DiffRenderer';
 import { buildChangeRequestDiffRequest, buildCommitDiffRequest, buildMergeReviewDiffRequest, buildWorkingTreeDiffRequest } from '../../registry/diff-request-adapters';
 import { CaptureFileComparison, DiffCommitFileRaw, DiffMergeReviewFileRaw, DiffWorkingRaw, ReadFileAtRevisionLarge } from '../../../../bindings/iofabrik/services/gitservice';
 import { ReadTextFile } from '../../../../bindings/iofabrik/services/filesystemservice';
+import { ComparisonSourceKind } from '../../../../bindings/iofabrik/services/models';
 
+vi.mock('../../../../bindings/iofabrik/services/filewatcherservice', () => ({
+  AcquireComparisonWatch: vi.fn(async () => ({ leaseId: 'fixture-watch', state: 'unavailable', revision: '', identity: '', error: '' })),
+  CheckComparisonWatch: vi.fn(async () => ({ leaseId: 'fixture-watch', state: 'unavailable', revision: '', identity: '', error: '' })),
+  ReleaseComparisonWatch: vi.fn(async () => ({ success: true })),
+}));
 vi.mock('../../../context/LayoutContext', () => ({ useLayout: () => ({ developerModeEnabled: false }) }));
 vi.mock('../../../shared/runtime/events', () => ({ onEvent: () => vi.fn() }));
 vi.mock('../../../../bindings/iofabrik/services/gitservice', () => ({
@@ -15,17 +20,15 @@ vi.mock('../../../../bindings/iofabrik/services/gitservice', () => ({
 vi.mock('../../../../bindings/iofabrik/services/filesystemservice', () => ({ ReadTextFile: vi.fn(), OpenFile: vi.fn() }));
 vi.mock('../text/CodeMirrorTextViewer', () => ({ default: ({ content }: { content: string }) => <pre>{content}</pre> }));
 vi.mock('./l5x-layout-diff/L5XLayoutDiffViewer', () => ({
-  default: ({ oldInput, newInput, onComparison }: { oldInput: DocumentRevisionInput; newInput: DocumentRevisionInput; onComparison?: (comparison: DocumentDiff | null) => void }) => {
-    useEffect(() => { if (oldInput && newInput) onComparison?.(diffDocuments(oldInput, newInput)); }, [oldInput, newInput, onComparison]);
-    return <section aria-label="Captured Pretty inputs"><pre>{JSON.stringify([oldInput, newInput])}</pre></section>;
-  },
+  default: ({ comparison }: { comparison: DocumentDiff }) =>
+    <section aria-label="Captured Pretty inputs"><pre>{JSON.stringify([comparison.oldRevision, comparison.newRevision])}</pre></section>,
 }));
 
 const patch = 'diff --git a/Main.L5X b/Main.L5X\n--- a/Main.L5X\n+++ b/Main.L5X\n@@ -1 +1 @@\n-snapshot A\n+working C\n';
 const capture = (old = 'snapshot A', current = 'working C') => ({
   identity: `${old}:${current}`,
-  oldRevision: { state: 'present', path: 'Main.L5X', revision: '1111111', content: old, error: '' },
-  newRevision: { state: 'present', path: 'Main.L5X', revision: 'working', content: current, error: '' },
+  oldRevision: { state: 'present', sourceKind: ComparisonSourceKind.ComparisonSourceFile, path: 'Main.L5X', revision: '1111111', content: old, error: '' },
+  newRevision: { state: 'present', sourceKind: ComparisonSourceKind.ComparisonSourceFile, path: 'Main.L5X', revision: 'working', content: current, error: '' },
   files: [{ path: 'Main.L5X', name: 'Main.L5X', status: 'modified' }],
   fileDiff: { path: 'Main.L5X', status: 'modified', binary: false, rawDiff: patch.replace('snapshot A', old).replace('working C', current), hasError: false, error: '' },
   hasError: false, error: '',
@@ -50,7 +53,7 @@ describe('one captured L5X revision pair', () => {
       : context === 'history' ? { kind: 'commit', oldRef: 'commit-parent', newRef: 'commit-tip' }
       : context === 'merge' ? { kind: 'refs', oldRef: 'target-tip', newRef: 'source-tip' }
       : { kind: 'refs', oldRef: 'refs/iofabrik/base', newRef: 'refs/iofabrik/head' };
-    expect(CaptureFileComparison).toHaveBeenCalledWith('/repo', { ...expected, path: 'Main.L5X', oldPath: 'Previous.L5X', status: 'renamed' });
+    expect(CaptureFileComparison).toHaveBeenCalledWith('/repo', { ...expected, path: 'Main.L5X', oldPath: 'Previous.L5X', status: 'renamed', watchLeaseId: 'fixture-watch' });
     fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
     expect(await within(screen.getByRole('region', { name: 'Previous version original source' })).findByText('snapshot A')).toBeVisible();
     expect(await within(screen.getByRole('region', { name: 'Current version original source' })).findByText('working C')).toBeVisible();
@@ -79,6 +82,7 @@ describe('one captured L5X revision pair', () => {
     let finish!: (value: Awaited<ReturnType<typeof CaptureFileComparison>>) => void;
     vi.mocked(CaptureFileComparison).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }) as ReturnType<typeof CaptureFileComparison>);
     const view = render(<DiffRenderer {...workingRequest()} />);
+    await waitFor(() => expect(CaptureFileComparison).toHaveBeenCalledOnce());
     view.rerender(<DiffRenderer {...buildCommitDiffRequest({ repoPath: '/repo', filePath: 'Main.L5X', commitHash: 'newer' })} />);
     await screen.findByText(/working C/);
     await act(async () => finish(capture('obsolete', 'obsolete') as Awaited<ReturnType<typeof CaptureFileComparison>>));
@@ -102,14 +106,14 @@ describe('one captured L5X revision pair', () => {
     render(<DiffRenderer {...workingRequest()} fileDiff={capture().fileDiff} />);
     expect(await screen.findByText(/Cannot load the comparison/)).toBeVisible();
     expect(screen.queryByText(/private backend diagnostic/)).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Reload diff' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh comparison' }));
     await screen.findByText(/working C/);
     expect(CaptureFileComparison).toHaveBeenCalledTimes(2);
     expect(DiffWorkingRaw).not.toHaveBeenCalled();
   });
   it('preserves oversized-side recovery in Pretty and Raw without reading another patch', async () => {
-    const reason = 'This file exceeds the 10 MB text viewer limit. Open it in the default app to inspect it.';
-    mockCapture({ ...capture(), oldRevision: { ...capture().oldRevision, state: 'unavailable', content: '', error: reason },
+    const reason = 'This source is unavailable in the text view. Open it in the default app to inspect it.';
+    mockCapture({ ...capture(), oldRevision: { ...capture().oldRevision, state: 'unavailable', sourceKind: ComparisonSourceKind.ComparisonSourceFile, content: '', error: 'independent backend detail' },
       fileDiff: { ...capture().fileDiff, hasError: true, rawDiff: '', error: 'The text comparison is unavailable because a version could not be read. Reload to try again.' } });
     render(<DiffRenderer {...workingRequest()} />);
     expect(await screen.findByText(`Previous version: ${reason}`)).toBeVisible();
@@ -128,7 +132,7 @@ describe('one captured L5X revision pair', () => {
       oldPath, fileStatus: status || undefined, targetRef: 'before', sourceRef: 'after' });
     render(<DiffRenderer {...request} />);
     await waitFor(() => expect(CaptureFileComparison).toHaveBeenCalledWith('/repo', {
-      kind: 'refs', path: 'Main.L5X', oldPath: oldPath ?? '', oldRef: 'before', newRef: 'after', status,
+      kind: 'refs', path: 'Main.L5X', oldPath: oldPath ?? '', oldRef: 'before', newRef: 'after', status, watchLeaseId: 'fixture-watch',
     }));
   });
 

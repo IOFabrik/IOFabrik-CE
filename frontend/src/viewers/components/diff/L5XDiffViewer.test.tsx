@@ -3,8 +3,14 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { DiffRenderer } from '../shared/DiffRenderer';
 import { buildWorkingTreeDiffRequest } from '../../registry/diff-request-adapters';
 import { CaptureFileComparison } from '../../../../bindings/iofabrik/services/gitservice';
+import { ComparisonSourceKind } from '../../../../bindings/iofabrik/services/models';
 import { OpenFile } from '../../../../bindings/iofabrik/services/filesystemservice';
 
+vi.mock('../../../../bindings/iofabrik/services/filewatcherservice', () => ({
+  AcquireComparisonWatch: vi.fn(async () => ({ leaseId: 'fixture-watch', state: 'unavailable', revision: '', identity: '', error: '' })),
+  CheckComparisonWatch: vi.fn(async () => ({ leaseId: 'fixture-watch', state: 'unavailable', revision: '', identity: '', error: '' })),
+  ReleaseComparisonWatch: vi.fn(async () => ({ success: true })),
+}));
 vi.mock('../../../context/LayoutContext', () => ({ useLayout: () => ({ developerModeEnabled: false }) }));
 vi.mock('../../../shared/runtime/events', () => ({ onEvent: () => vi.fn() }));
 vi.mock('./l5x-layout-diff/L5XLayoutDiffViewer', () => ({ default: () => <div>Captured Pretty comparison</div> }));
@@ -12,8 +18,8 @@ vi.mock('../../../../bindings/iofabrik/services/gitservice', () => ({ CaptureFil
 vi.mock('../../../../bindings/iofabrik/services/filesystemservice', () => ({ OpenFile: vi.fn() }));
 
 const patch = 'diff --git a/Main.L5X b/Main.L5X\n--- a/Main.L5X\n+++ b/Main.L5X\n@@ -1 +1 @@\n-old XML\n+new XML\n';
-const result = { identity: 'captured', oldRevision: { state: 'present', content: 'old XML', path: 'Main.L5X', revision: 'old', error: '' },
-  newRevision: { state: 'present', content: 'new XML', path: 'Main.L5X', revision: 'working', error: '' }, files: [],
+const result = { identity: 'captured', oldRevision: { state: 'present', sourceKind: ComparisonSourceKind.ComparisonSourceFile, content: 'old XML', path: 'Main.L5X', revision: 'old', error: '' },
+  newRevision: { state: 'present', sourceKind: ComparisonSourceKind.ComparisonSourceFile, content: 'new XML', path: 'Main.L5X', revision: 'working', error: '' }, files: [],
   fileDiff: { path: 'Main.L5X', status: 'modified', binary: false, rawDiff: patch, hasError: false, error: '' }, hasError: false, error: '' };
 const request = () => buildWorkingTreeDiffRequest({ repoPath: '/repo', filePath: 'Main.L5X', absoluteFilePath: '/repo/Main.L5X' });
 const mockCapture = (value = result) => vi.mocked(CaptureFileComparison).mockResolvedValue(value as Awaited<ReturnType<typeof CaptureFileComparison>>);
@@ -46,6 +52,7 @@ describe('L5X captured diff presentation', () => {
     render(<DiffRenderer {...request()} />);
     await screen.findByText('Captured Pretty comparison');
     fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Text diff' }));
     expect(await screen.findByText('This file cannot be displayed as a text diff.')).toBeVisible();
     expect(screen.getAllByRole('button', { name: 'Raw' })).toHaveLength(1);
   });
@@ -64,6 +71,6 @@ describe('L5X captured diff presentation', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
     expect(screen.getByRole('status')).toHaveTextContent('Cannot load the comparison');
     expect(screen.queryByText(/backend failure/)).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Reload diff' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Refresh comparison' })).toBeVisible();
   });
 });

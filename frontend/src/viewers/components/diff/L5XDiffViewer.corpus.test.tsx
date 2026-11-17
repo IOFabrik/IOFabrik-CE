@@ -15,6 +15,11 @@ import { ReadTextFile } from '../../../../bindings/iofabrik/services/filesystems
 // Opt-in component acceptance through the installed public package and real
 // production viewer/layout. Backend capture and native desktop acceptance have
 // separate tests. No private export is copied into the application repository.
+vi.mock('../../../../bindings/iofabrik/services/filewatcherservice', () => ({
+  AcquireComparisonWatch: vi.fn(async () => ({ leaseId: 'fixture-watch', state: 'unavailable', revision: '', identity: '', error: '' })),
+  CheckComparisonWatch: vi.fn(async () => ({ leaseId: 'fixture-watch', state: 'unavailable', revision: '', identity: '', error: '' })),
+  ReleaseComparisonWatch: vi.fn(async () => ({ success: true })),
+}));
 vi.mock('../../../context/LayoutContext', () => ({ useLayout: () => ({ theme: 'light', developerModeEnabled: false }) }));
 vi.mock('../../../shared/runtime/events', () => ({ onEvent: () => vi.fn() }));
 vi.mock('../../../../bindings/iofabrik/services/gitservice', () => ({

@@ -1,14 +1,10 @@
 import { memo, useState, useEffect, useMemo, useCallback, type ReactNode, type ComponentProps } from 'react';
 import {
-  AlertCircle,
   ChevronLeft,
   ChevronRight,
-  RefreshCw,
 } from 'lucide-react';
 import {
-  diffDocuments,
   type DocumentDiff,
-  type DocumentRevisionInput,
   type NormalizedController,
 } from 'ladder-visualizer';
 
@@ -40,14 +36,9 @@ interface DiffBundle {
 }
 
 export interface L5XLayoutDiffViewerProps {
-  repoPath: string;
-  filePath: string;
-  oldInput: DocumentRevisionInput;
-  newInput: DocumentRevisionInput;
-  onComparison?: (comparison: DocumentDiff | null) => void;
+  comparison: DocumentDiff;
+  captureIdentity: string;
   onParserNoticesChange?: (notices: ReactNode) => void;
-  onReload?: () => void;
-  fileStatus: 'added' | 'modified' | 'deleted' | 'renamed' | string;
 }
 
 function comparisonContext(revision: DocumentDiff['oldRevision'], result: L5XDocumentResult | null): L5XComparisonContext {
@@ -82,33 +73,15 @@ function RenderEntityDetails({
   return <EntityDiffInspector entity={entity} {...documents} />;
 }
 
-function L5XLayoutDiffViewer({
-  repoPath,
-  filePath,
-  oldInput,
-  newInput,
-  onReload,
-  onComparison,
-  onParserNoticesChange,
-}: L5XLayoutDiffViewerProps): JSX.Element {
+function L5XLayoutDiffViewer({ comparison, captureIdentity, onParserNoticesChange }: L5XLayoutDiffViewerProps): JSX.Element {
   const { theme } = useLayout();
-  const result = useMemo<{ bundle: DiffBundle | null; error?: string }>(() => {
-    try {
-      const comparison = diffDocuments(oldInput, newInput);
-      const documentResult = (revision: DocumentDiff['oldRevision']) => revision.state === 'present'
-        ? toL5XDocumentResult(revision.parseResult) : null;
-      const oldDocument = documentResult(comparison.oldRevision);
-      const newDocument = documentResult(comparison.newRevision);
-      return { bundle: { comparison, diff: comparison.typed ?? null, oldDocument, newDocument,
-        oldController: oldDocument?.controller ?? undefined,
-        newController: newDocument?.controller ?? undefined } };
-    } catch {
-      return { bundle: null, error: 'Cannot load the comparison. Check that the files are available, then retry.' };
-    }
-  }, [oldInput, newInput]);
-  const bundle = result.bundle;
-
-  useEffect(() => { onComparison?.(bundle?.comparison ?? null); }, [bundle, onComparison]);
+  const bundle = useMemo<DiffBundle>(() => {
+    const documentResult = (revision: DocumentDiff['oldRevision']) => revision.state === 'present'
+      ? toL5XDocumentResult(revision.parseResult) : null;
+    const oldDocument = documentResult(comparison.oldRevision), newDocument = documentResult(comparison.newRevision);
+    return { comparison, diff: comparison.typed ?? null, oldDocument, newDocument,
+      oldController: oldDocument?.controller ?? undefined, newController: newDocument?.controller ?? undefined };
+  }, [comparison]);
   const [showNavigator, setShowNavigator] = useState(true);
 
   useEffect(() => {
@@ -132,7 +105,6 @@ function L5XLayoutDiffViewer({
     return false;
   }, [theme]);
 
-  const diffTabCacheKey = useMemo(() => `${repoPath}|${filePath}`, [repoPath, filePath]);
   const {
     tabs,
     activeTabId,
@@ -140,7 +112,7 @@ function L5XLayoutDiffViewer({
     closeTab,
     selectTab,
     pruneTabs,
-  } = useDiffTabs(diffTabCacheKey);
+  } = useDiffTabs(captureIdentity);
 
   const toggleNavigator = useCallback(() => {
     setShowNavigator((previousState) => !previousState);
@@ -212,26 +184,6 @@ function L5XLayoutDiffViewer({
     (entity): entity is L5XDiffNavigationEntity => !!entity && isFbdNavigation(entity),
   ), [tabs, viewModel]);
   const activeFbd = fbdEntities.some(entity => entity.tab.id === activeTabId);
-
-  if (!bundle) {
-    return (
-      <div className="flex flex-col items-center justify-center h-full gap-4 text-theme-secondary">
-        <AlertCircle size={ICON_SIZES.lg} className="text-theme-error" />
-        <div className="text-center max-w-md">
-          <p className="text-sm font-medium text-theme-primary mb-1">Cannot generate L5X diff</p>
-          <p className="text-xs text-theme-muted mb-4">{result.error}</p>
-          <button
-            type="button"
-            onClick={onReload}
-            className="inline-flex items-center gap-2 px-3 py-1.5 text-sm font-medium text-theme-primary bg-theme-elevated border border-theme-default rounded-md hover:bg-theme-muted/30 transition-colors"
-          >
-            <RefreshCw size={ICON_SIZES.sm} />
-            Retry
-          </button>
-        </div>
-      </div>
-    );
-  }
 
   if (!viewModel || !bundle) {
     return (

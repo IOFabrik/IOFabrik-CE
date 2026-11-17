@@ -2,18 +2,18 @@ import { fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import L5XLayoutDiffViewer from './L5XLayoutDiffViewer';
 import { clearCachedL5XDiffTabState } from './useDiffTabs';
-import type { DocumentRevisionInput } from 'ladder-visualizer';
+import { diffDocuments, type DocumentDiff } from 'ladder-visualizer';
 import { routineXml, sourceXml } from './routine-fixtures.test-support';
 
 const state = vi.hoisted(() => ({ theme: 'light' }));
 vi.mock('../../../../context/LayoutContext', () => ({ useLayout: () => ({ theme: state.theme }) }));
-let oldInput: DocumentRevisionInput;
-let newInput: DocumentRevisionInput;
+let comparison: DocumentDiff;
+let captureSequence = 0;
 function setSources(previous: string, current = previous): void {
-  oldInput = { state: 'present', source: previous };
-  newInput = { state: 'present', source: current };
+  comparison = diffDocuments({ state: 'present', source: previous }, { state: 'present', source: current });
+  captureSequence++;
 }
-const props = { get oldInput() { return oldInput; }, get newInput() { return newInput; }, repoPath: '/repo', filePath: 'Routines.L5X', fileStatus: 'modified',
+const props = { get comparison() { return comparison; }, get captureIdentity() { return `${captureSequence}`; }, repoPath: '/repo', filePath: 'Routines.L5X', fileStatus: 'modified',
   oldSide: { kind: 'ref' as const, ref: 'before', path: 'Routines.L5X' },
   newSide: { kind: 'ref' as const, ref: 'after', path: 'Routines.L5X' } };
 const source = (version: 'old' | 'new') => sourceXml('program', routineXml('ST', version))

@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs';
-import { useCallback, useState, type ComponentProps } from 'react';
+import { useMemo } from 'react';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { diffDocuments, type DocumentDiff, type DocumentRevisionInput } from 'ladder-visualizer';
+import { diffDocuments, type DocumentRevisionInput } from 'ladder-visualizer';
 import L5XLayoutDiffViewer from './L5XLayoutDiffViewer';
 import { clearCachedL5XDiffTabState } from './useDiffTabs';
 import PlcModeViewer from '../../shared/PlcModeViewer';
@@ -27,13 +27,13 @@ const inputs = (previous = source, current = previous) => ({ oldInput: present(p
 const props = { repoPath: '/repo', filePath: 'Main.L5X', fileStatus: 'modified' };
 const notices = (label: string) => screen.getByRole('region', { name: `${label} parser status` });
 
-function DiffViewer(props: ComponentProps<typeof L5XLayoutDiffViewer>): JSX.Element {
-  const [comparison, setComparison] = useState<DocumentDiff | null>(null);
-  const onComparison = useCallback((next: DocumentDiff | null) => setComparison(next), []);
+function DiffViewer(props: { oldInput: DocumentRevisionInput; newInput: DocumentRevisionInput; filePath: string; fileStatus?: string; repoPath?: string }): JSX.Element {
+  const comparison = useMemo(() => diffDocuments(props.oldInput, props.newInput), [props.oldInput, props.newInput]);
   return <PlcModeViewer filePath={props.filePath} raw={<p>Raw comparison</p>}
-    footerContent={comparison && <DocumentComparisonStatus comparison={comparison} />}
+    footerContent={<DocumentComparisonStatus comparison={comparison} />}
     pretty={(_onShowRaw, onParserNoticesChange) => (
-      <L5XLayoutDiffViewer {...props} onComparison={onComparison} onParserNoticesChange={onParserNoticesChange} />
+      <L5XLayoutDiffViewer comparison={comparison} captureIdentity={JSON.stringify([props.oldInput, props.newInput])}
+        onParserNoticesChange={onParserNoticesChange} />
     )} />;
 }
 
