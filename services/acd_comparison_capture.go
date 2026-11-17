@@ -160,6 +160,41 @@ func acdSourceForPath(selected string, entries map[string]acdpair.Entry) (string
 	return "", fmt.Errorf("not an ACD comparison")
 }
 
+// Project correspondence comes only from explicit ACD source records. Physical
+// preview additions/deletions retain their own paths independently of this pair.
+func resolveACDComparisonSources(files []FileStatus, previous, current string, currentSourceExists func(string) bool) (string, string, bool, bool) {
+	incoming := map[string]bool{}
+	for _, file := range files {
+		if (file.Status == "renamed" || file.Status == "copied") && acdpair.SafeSourcePath(file.OldPath) && acdpair.SafeSourcePath(file.Path) && file.Path == current {
+			incoming[file.OldPath] = true
+		}
+	}
+	if len(incoming) > 1 {
+		return previous, current, true, false
+	}
+	for source := range incoming {
+		return source, current, false, false
+	}
+	// A retained source is still its own current project. Selecting it must not
+	// collapse a copy into one of its destinations or replace a known file owner.
+	if previous != current || currentSourceExists(previous) {
+		return previous, current, false, false
+	}
+	outgoing := map[string]bool{}
+	for _, file := range files {
+		if (file.Status == "renamed" || file.Status == "copied") && acdpair.SafeSourcePath(file.OldPath) && acdpair.SafeSourcePath(file.Path) && file.OldPath == previous {
+			outgoing[file.Path] = true
+		}
+	}
+	if len(outgoing) > 1 {
+		return previous, current, false, true
+	}
+	for source := range outgoing {
+		return previous, source, false, false
+	}
+	return previous, current, false, false
+}
+
 func (g *GitService) captureHistoricalACD(ctx context.Context, tree *gitACDSnapshot, source, revision string) acdComparisonSide {
 	result := newACDComparisonSide(source, revision)
 	if tree == nil {
@@ -471,9 +506,11 @@ func (g *GitService) captureACDComparison(ctx context.Context, repo string, requ
 			if strings.HasSuffix(part, ".preview") {
 				directory := filepath.Join(repo, filepath.FromSlash(strings.Join(parts[:i], "/")))
 				siblings, e := os.ReadDir(directory)
-				if e != nil {
+				if e != nil && !comparisonPathAbsent(e) {
 					return fail()
 				}
+				// A selected deleted root may have lost its entire parent during a
+				// project move. Historical ownership and Git source edges still apply.
 				for _, entry := range siblings {
 					p := path.Join(strings.Join(parts[:i], "/"), entry.Name())
 					entries[p] = acdpair.Entry{}
@@ -497,14 +534,21 @@ func (g *GitService) captureACDComparison(ctx context.Context, repo string, requ
 	if err != nil {
 		oldSource = newSource
 	}
-	// The authoritative source rename also connects unchanged descriptors whose
-	// individual physical source records are Added/Deleted rather than Renamed.
+	var oldAmbiguous, newAmbiguous bool
 	if previous == name {
-		for _, file := range files {
-			if file.Path == newSource && file.OldPath != "" && (file.Status == "renamed" || file.Status == "copied") {
-				oldSource = file.OldPath
+		oldSource, newSource, oldAmbiguous, newAmbiguous = resolveACDComparisonSources(files, oldSource, newSource, func(source string) bool {
+			if currentTree != nil {
+				_, exists := currentTree.files[source]
+				return exists
 			}
-		}
+			root, status := openWorkingPreviewProject(repo, source)
+			if root == nil {
+				return status != ACDPreviewMissing
+			}
+			defer root.Close()
+			_, err := root.Lstat(filepath.FromSlash(source))
+			return !comparisonPathAbsent(err)
+		})
 	}
 	previousSide := g.captureHistoricalACD(ctx, oldTree, oldSource, old)
 	var currentSide acdComparisonSide
@@ -520,6 +564,17 @@ func (g *GitService) captureACDComparison(ctx context.Context, repo string, requ
 		if previousSide.rawRevision(previous).State == "absent" || currentSide.rawRevision(name).State == "absent" {
 			return fail()
 		}
+	}
+	currentCapturedRevision := currentSide.revision
+	if oldAmbiguous {
+		previousSide.revision.State = "unavailable"
+		previousSide.revision.Status = ACDPreviewUnreadable
+		previousSide.revision.Error = "The previous project counterpart is ambiguous. Select its ACD source file to compare it."
+	}
+	if newAmbiguous {
+		currentSide.revision.State = "unavailable"
+		currentSide.revision.Status = ACDPreviewUnreadable
+		currentSide.revision.Error = "The current project counterpart is ambiguous. Select its ACD source file to compare it."
 	}
 	result := ACDComparisonCapture{OldRevision: previousSide.revision, NewRevision: currentSide.revision, Files: append([]FileStatus{}, files...), FileDiffs: []ACDComparisonFileDiff{}}
 	for _, file := range files {
@@ -565,7 +620,7 @@ func (g *GitService) captureACDComparison(ctx context.Context, repo string, requ
 	}
 	if request.Kind == "working" {
 		confirmed := g.captureCurrentACD(ctx, repo, newSource)
-		if !reflect.DeepEqual(currentSide.revision, confirmed.revision) {
+		if !reflect.DeepEqual(currentCapturedRevision, confirmed.revision) {
 			return fail()
 		}
 	}

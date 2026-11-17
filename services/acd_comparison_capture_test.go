@@ -359,6 +359,145 @@ func TestCaptureACDComparisonRenamedRootsKeepExactGitPaths(t *testing.T) {
 	_ = preview
 }
 
+func TestCaptureACDComparisonSelectedPhysicalPathUsesRenamedProjectContext(t *testing.T) {
+	for _, surface := range []string{"working", "working moved parent", "commit", "refs", "reverse refs"} {
+		t.Run(surface, func(t *testing.T) {
+			repo, _ := acdComparisonFixture(t)
+			oldOID := strings.TrimSpace(actionGit(t, repo, "rev-parse", "HEAD"))
+			newSource := "Projects/Renamed.ACD"
+			if surface == "working moved parent" {
+				newSource = "Moved/Renamed.ACD"
+				if err := os.Mkdir(filepath.Join(repo, "Moved"), 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			oldRoot, newRoot := acdpair.Preview(browseACD), acdpair.Preview(newSource)
+			runGitCmd(t, repo, "mv", browseACD, newSource)
+			runGitCmd(t, repo, "mv", oldRoot, newRoot)
+			if surface == "working moved parent" {
+				if err := os.Remove(filepath.Join(repo, "Projects")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			directory := filepath.Join(repo, filepath.FromSlash(newRoot))
+			data, err := os.ReadFile(filepath.Join(directory, acdpair.ManifestName))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var manifest acdpair.Manifest
+			if err := json.Unmarshal(data, &manifest); err != nil {
+				t.Fatal(err)
+			}
+			manifest.Source.Path = newSource
+			writeActionFile(t, directory, acdpair.ContentRoot+"/Routine.xml", []byte(strings.Repeat("changed source body\r\n", 30)))
+			manifest.Files = nil
+			for _, file := range previewFixtureInventory(t, directory) {
+				if file.Path != acdpair.ManifestName {
+					manifest.Files = append(manifest.Files, file)
+				}
+			}
+			acdpairtest.Sign(&manifest)
+			writeBrowseManifest(t, directory, manifest)
+			oldSource, currentSource := browseACD, newSource
+			request := FileComparisonRequest{Kind: surface, OldRef: oldOID}
+			if surface == "working moved parent" {
+				request.Kind = "working"
+			}
+			if request.Kind != "working" {
+				runGitCmd(t, repo, "add", ".")
+				runGitCmd(t, repo, "commit", "-m", "Controlled complete project rename")
+				request.NewRef = strings.TrimSpace(actionGit(t, repo, "rev-parse", "HEAD"))
+				if surface == "reverse refs" {
+					request.Kind = "refs"
+					request.OldRef, request.NewRef = request.NewRef, request.OldRef
+					oldSource, currentSource = currentSource, oldSource
+					oldRoot, newRoot = newRoot, oldRoot
+				}
+			}
+			deletedPath, addedPath := oldRoot+"/"+acdpair.ContentRoot+"/Routine.xml", newRoot+"/"+acdpair.ContentRoot+"/Routine.xml"
+			args := []string{"diff", "--name-status", "-z", "-M", request.OldRef}
+			if request.NewRef != "" {
+				args = append(args, request.NewRef)
+			}
+			args = append(args, "--")
+			gitRecords := actionGit(t, repo, args...)
+			if !strings.Contains(gitRecords, "R100\x00"+oldSource+"\x00"+currentSource+"\x00") || !strings.Contains(gitRecords, "D\x00"+deletedPath+"\x00") || !strings.Contains(gitRecords, "A\x00"+addedPath+"\x00") {
+				t.Fatal("controlled Git source rename and physical additions/deletions were not established")
+			}
+			for _, selected := range []string{deletedPath, addedPath, oldSource, currentSource} {
+				request.Path = selected
+				got := captureACDContract(t, t.Context(), NewGitService(), repo, request)
+				if got.HasError {
+					t.Fatalf("%s selection could not load the Git-associated context: %s", selected, got.Error)
+				}
+				var sourceRenamed, selectedDeleted, selectedAdded bool
+				for _, file := range got.Files {
+					sourceRenamed = sourceRenamed || file.Path == currentSource && file.OldPath == oldSource && file.Status == "renamed"
+					selectedDeleted = selectedDeleted || file.Path == deletedPath && file.Status == "deleted"
+					selectedAdded = selectedAdded || file.Path == addedPath && file.Status == "added"
+				}
+				if !sourceRenamed || !selectedDeleted || !selectedAdded {
+					t.Fatal("independent Git records did not establish the source rename and physical addition/deletion")
+				}
+				if got.HasError || got.OldRevision.SourcePath != oldSource || got.NewRevision.SourcePath != currentSource || got.OldRevision.Status != ACDPreviewVerified || got.NewRevision.Status != ACDPreviewVerified {
+					t.Fatalf("%s selection lost complete Git-associated project contexts: old=%s/%s current=%s/%s", selected, got.OldRevision.SourcePath, got.OldRevision.Status, got.NewRevision.SourcePath, got.NewRevision.Status)
+				}
+				var deletedFound, addedFound bool
+				for _, file := range got.FileDiffs {
+					if file.File.Path == deletedPath {
+						deletedFound = true
+						if file.OldRevision.State != "present" || file.NewRevision.State != "absent" || file.NewRevision.Path != deletedPath || file.NewContentBase64 != "" {
+							t.Fatal("deleted physical Raw borrowed bytes from the renamed root")
+						}
+					}
+					if file.File.Path == addedPath {
+						addedFound = true
+						if file.OldRevision.State != "absent" || file.OldRevision.Path != addedPath || file.NewRevision.State != "present" || file.OldContentBase64 != "" {
+							t.Fatal("added physical Raw borrowed bytes from the previous root")
+						}
+					}
+				}
+				if !deletedFound || !addedFound {
+					t.Fatal("complete associated contexts omitted one physical Git subject")
+				}
+			}
+		})
+	}
+}
+
+func TestACDComparisonSourceEdgesStayUniqueAndDirectional(t *testing.T) {
+	const oldSource, newSource, otherSource = "Old.ACD", "New.ACD", "Other.ACD"
+	edge := func(old, current, status string) FileStatus {
+		return FileStatus{Path: current, OldPath: old, Status: status}
+	}
+	for _, tc := range []struct {
+		name                       string
+		files                      []FileStatus
+		old, current               string
+		exists                     bool
+		wantOld, wantCurrent       string
+		oldAmbiguous, newAmbiguous bool
+	}{
+		{"incoming rename", []FileStatus{edge(oldSource, newSource, "renamed")}, newSource, newSource, true, oldSource, newSource, false, false},
+		{"outgoing rename", []FileStatus{edge(oldSource, newSource, "renamed")}, oldSource, oldSource, false, oldSource, newSource, false, false},
+		{"incoming copy", []FileStatus{edge(oldSource, newSource, "copied")}, newSource, newSource, true, oldSource, newSource, false, false},
+		{"retained copy source", []FileStatus{edge(oldSource, newSource, "copied")}, oldSource, oldSource, true, oldSource, oldSource, false, false},
+		{"multiple copied destinations", []FileStatus{edge(oldSource, newSource, "copied"), edge(oldSource, otherSource, "copied")}, oldSource, oldSource, false, oldSource, oldSource, false, true},
+		{"multiple source candidates", []FileStatus{edge(oldSource, newSource, "renamed"), edge(otherSource, newSource, "copied")}, newSource, newSource, true, newSource, newSource, true, false},
+		{"repeated same edge", []FileStatus{edge(oldSource, newSource, "copied"), edge(oldSource, newSource, "copied")}, oldSource, oldSource, false, oldSource, newSource, false, false},
+		{"unrelated family", []FileStatus{edge("Old.xml", newSource, "renamed")}, oldSource, oldSource, false, oldSource, oldSource, false, false},
+		{"no invented source edge", []FileStatus{edge(oldSource, newSource, "added")}, oldSource, oldSource, false, oldSource, oldSource, false, false},
+		{"physical file owner pair", []FileStatus{edge(oldSource, otherSource, "renamed")}, oldSource, newSource, false, oldSource, newSource, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			old, current, oldAmbiguous, newAmbiguous := resolveACDComparisonSources(tc.files, tc.old, tc.current, func(string) bool { return tc.exists })
+			if old != tc.wantOld || current != tc.wantCurrent || oldAmbiguous != tc.oldAmbiguous || newAmbiguous != tc.newAmbiguous {
+				t.Fatalf("source edge mismatch: %s -> %s, uncertain=%t/%t", old, current, oldAmbiguous, newAmbiguous)
+			}
+		})
+	}
+}
+
 func TestCaptureACDComparisonHistoricalLFSPointerIsOfflineIdentity(t *testing.T) {
 	repo, preview := acdComparisonFixture(t)
 	data, _ := os.ReadFile(filepath.Join(preview, acdpair.ManifestName))
