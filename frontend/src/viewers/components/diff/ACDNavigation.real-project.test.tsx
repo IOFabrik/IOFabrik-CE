@@ -9,8 +9,9 @@ import { buildMergeReviewDiffRequest } from '../../registry/diff-request-adapter
 import { capturedOriginal, openCapturedACDComparison, type CapturedACDComparison, type CapturedACDRevision } from './acd-comparison';
 import { buildL5XDiffLayoutViewModel } from './l5x-layout-diff/adapter';
 import * as comparisonOrganizer from './l5x-layout-diff/comparison-organizer';
-import type { L5XDiffChangeEntity, L5XDiffRoutineEntity } from './l5x-layout-diff/types';
+import type { L5XDiffChangeEntity, L5XDiffNavigationEntity, L5XDiffRoutineEntity } from './l5x-layout-diff/types';
 import { RoutineContentDiff } from './l5x-layout-diff/RoutineContentDiff';
+import { NavigationComparisonInspector } from './l5x-layout-diff/NavigationComparisonInspector';
 import type { OrganizerNode } from '../shared/l5x-organizer-model';
 
 // Opt in with an external manifest. Private source bodies, values and names
@@ -26,7 +27,7 @@ interface Fixture {
 }
 interface Target { fixture: string; side: 'old' | 'new'; kind: string; name: string; path: string }
 interface Plan {
-  captures: Record<string, Fixture>; targets: Target[];
+  captures: Record<string, Fixture>; targets: Target[]; originalOraclePath: string;
   repeatedAOIRoutines: Array<{ name: string; owner: string; path: string; descriptorPath: string; type: string }>;
   expected: {
     modules: { module: string; path: string; oldValue: string; newValue: string; unchangedOtherPort: { value: string } };
@@ -55,7 +56,7 @@ vi.mock('../../../../bindings/iofabrik/services/filesystemservice', () => ({
 vi.mock('../../../context/LayoutContext', () => ({ useLayout: () => ({ developerModeEnabled: false, theme: 'light' }) }));
 vi.mock('../../../shared/runtime/events', () => ({ onEvent: () => vi.fn() }));
 
-interface Selection { value: object; owner?: object; origins: readonly PlcSourceOrigin[] }
+interface Selection { data: { type: string }; value: object; owner?: object; origins: readonly PlcSourceOrigin[] }
 interface Destination {
   kind: string; oldSelection?: Selection; newSelection?: Selection;
   pairing: 'matched' | 'old-only' | 'new-only' | 'uncertain';
@@ -171,6 +172,26 @@ describe.skipIf(!plan)('real captured PLC navigation, opt-in external corpus', (
       identities.push([...model.selectionIdsFor('new', routine)]);
     }
     expect(identities[0].some(id => identities[1].includes(id))).toBe(false);
+  });
+
+  it('opens a native AOI local datatype link with the exported original rather than its catalog clone', async () => {
+    const pair = await comparison('addon'), source = available(pair.current), model = navigation(pair);
+    const originals = json<{ cases: Array<{ source: { sha256: string }; dataTypes: Array<{ name: string }>; aois: Array<{ name: string; localTags: Array<{ name: string; attributes: { DataType: string } }> }> }> }>(plan!.originalOraclePath);
+    const native = originals.cases.find(item => item.source.sha256 === capture('addon').oldRevision.sourceSha256)!;
+    const expected = native.aois.flatMap(aoi => aoi.localTags.filter(tag => native.dataTypes.some(type => type.name === tag.attributes.DataType))
+      .map(tag => ({ owner: aoi.name, declaration: tag.name, type: tag.attributes.DataType })))[0];
+    const owner = source.controller.aois.find(aoi => aoi.name === expected.owner)!;
+    const declared = source.controller.dataTypes.find(type => type.name === expected.type)!;
+    expect(source.controller.dataTypeCatalog!.find(type => type.name === expected.type)).not.toBe(declared);
+    const id = model.selectionIdsFor('new', owner).find(id => model.entitiesByTabId[id].newSelection?.data.type === 'aoi-local-tags')!;
+    const open = vi.fn();
+    render(<NavigationComparisonInspector entity={model.entitiesByTabId[id] as L5XDiffNavigationEntity} isDarkMode={false} onOpen={open} />);
+    const declaration = screen.getByText(expected.declaration, { exact: true }).closest('button');
+    expect(declaration).not.toBeNull(); fireEvent.click(declaration!);
+    fireEvent.click(await screen.findByRole('button', { name: `Open Data type: ${expected.type}` }));
+    expect(open).toHaveBeenCalledOnce();
+    expect(open.mock.calls[0][2]).toBe(declared);
+    expect(open.mock.calls[0][3]).toBe('new');
   });
 
   it('retains Local slot zero, moved module ancestors and removed original modules', async () => {
@@ -342,9 +363,7 @@ describe.skipIf(!plan)('real captured PLC navigation, opt-in external corpus', (
     render(<DiffRenderer {...buildMergeReviewDiffRequest({ repoPath: input.repoPath, filePath: input.request.path,
       targetRef: input.request.oldRef, sourceRef: input.request.newRef, fileStatus: 'modified', binary: true })} />);
     await screen.findByRole('region', { name: 'PLC file comparison' });
-    const escapedName = expected.module.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const owners = await screen.findAllByRole('button', { name: new RegExp(`^Open ${escapedName}`) });
-    fireEvent.click(owners[0]);
+    // This physical file has one reliable module owner, already shown directly.
     for (const [side, address] of [['Previous', expected.oldValue], ['Current', expected.newValue]] as const) {
       const ports = await screen.findByRole('region', { name: `${side} version module ports` });
       for (const [id, value] of [[1, expected.unchangedOtherPort.value], [2, address]] as const) {
