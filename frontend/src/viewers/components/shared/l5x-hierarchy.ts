@@ -42,8 +42,8 @@ export function logicalNodes(controller: NormalizedController, programs: Organiz
 export function motionNodes(tags: NormalizedTag[]): OrganizerNode[] {
   const configuration = (tag: NormalizedTag, name: string) => tag.data?.flatMap(data => data.values)
     .filter(value => value.kind === 'configuration' && value.elementName === name) ?? [];
-  const groups = tags.filter(tag => tag.dataType.toUpperCase() === 'MOTION_GROUP' || configuration(tag, 'MotionGroupParameters').length);
-  const axes = tags.filter(tag => /^AXIS_|^COORDINATE_SYSTEM$/i.test(tag.dataType)
+  const groups = tags.filter(tag => tag.dataType?.toUpperCase() === 'MOTION_GROUP' || configuration(tag, 'MotionGroupParameters').length);
+  const axes = tags.filter(tag => typeof tag.dataType === 'string' && /^AXIS_|^COORDINATE_SYSTEM$/i.test(tag.dataType)
     || configuration(tag, 'AxisParameters').length || configuration(tag, 'CoordinateSystemParameters').length);
   const leaf = (tag: NormalizedTag): OrganizerNode => ({ key: JSON.stringify(['motion', tag.name, tags.filter(candidate => candidate.name === tag.name).length > 1 ? tags.indexOf(tag) : null]), label: tag.name,
     icon: 'tags', data: { type: 'tag', name: tag.name }, value: tag });
