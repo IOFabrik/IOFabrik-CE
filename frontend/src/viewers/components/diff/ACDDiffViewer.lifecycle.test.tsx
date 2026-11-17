@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import ACDDiffViewer from './ACDDiffViewer';
 import { ComparisonSourceKind } from '../../../../bindings/iofabrik/services/models';
 import { buildWorkingTreeDiffRequest, buildCommitDiffRequest } from '../../registry/diff-request-adapters';
-import { capture, revision, stPath, tagPath } from './acd-comparison-fixtures.test-support';
+import { capture, contentRoot, revision, stPath, tagPath } from './acd-comparison-fixtures.test-support';
 
 const bridge = vi.hoisted(() => ({ capture: vi.fn(), other: vi.fn(), generate: vi.fn(),
   repo: { previewNotification: null as null | { operationId: string; repoPath: string; filePath: string; published: boolean; status: string; message: string },
@@ -26,6 +26,31 @@ const request = buildWorkingTreeDiffRequest({ repoPath: '/repo', filePath: `Proj
 const pair = (identity: string, previous: number, current: number, paths = [stPath, tagPath]) =>
   ({ ...capture(revision(previous), revision(current), paths), identity,
     watchBaseline: { leaseId: 'fixture-watch', revision: '1', identity: 'fixture-id' } });
+
+function sourcePair(identity: string, previousSource: string, currentSource: string) {
+  return { ...pair(identity, 1, 2, []), oldRevision: revision(1, previousSource), newRevision: revision(2, currentSource),
+    files: [{ path: currentSource, oldPath: previousSource === currentSource ? '' : previousSource,
+      name: currentSource.split('/').pop()!, status: previousSource === currentSource ? 'modified' : 'renamed' }] };
+}
+
+function physicalPair(identity: string, previousSource: string, currentSource: string, status: string, localPath = stPath) {
+  const previous = revision(1, previousSource, { [localPath]: 'Value := 1;\n' });
+  const current = revision(2, currentSource, { [localPath]: 'Value := 2;\n' });
+  const oldPath = `${previous.previewPath}/${localPath}`;
+  const path = status === 'deleted' ? oldPath : `${current.previewPath}/${localPath}`;
+  const file = { path, oldPath: status === 'renamed' ? oldPath : '', name: localPath.split('/').pop()!, status };
+  const oldRevision = { state: 'present', sourceKind: ComparisonSourceKind.ComparisonSourceFile,
+    path: oldPath, revision: previous.revision, content: 'Value := 1;\n', error: '' };
+  const newRevision = { state: status === 'deleted' ? 'absent' : 'present',
+    sourceKind: status === 'deleted' ? ComparisonSourceKind.ComparisonSourceAbsent : ComparisonSourceKind.ComparisonSourceFile,
+    path, revision: current.revision, content: status === 'deleted' ? '' : 'Value := 2;\n', error: '' };
+  return { ...pair(identity, 1, 2, []), oldRevision: previous, newRevision: current, files: [file],
+    fileDiffs: [{ file, oldRevision, newRevision,
+      oldContentBase64: Buffer.from(oldRevision.content).toString('base64'),
+      newContentBase64: Buffer.from(newRevision.content).toString('base64'),
+      fileDiff: { path, oldPath: file.oldPath, status, rawDiff: '', binary: false, hasError: false, error: '' } }] };
+}
+
 function deferred() {
   let resolve!: (value: ReturnType<typeof pair>) => void, reject!: (error: Error) => void;
   const cancel = vi.fn();
@@ -34,11 +59,103 @@ function deferred() {
 }
 beforeEach(() => {
   vi.clearAllMocks(); bridge.repo.previewNotification = null; bridge.repo.operationInProgress = false; bridge.repo.ldsdkEnabled = false;
+  bridge.other.mockResolvedValue({ success: true, error: '' });
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   bridge.capture.mockImplementation(() => Object.assign(Promise.resolve(pair('review-A', 1, 2)), { cancel: vi.fn() }));
 });
 
 describe('captured ACD review lifetime', () => {
+  it('opens the captured current source and keeps that target through pending and failed Refresh', async () => {
+    const next = deferred();
+    bridge.capture.mockResolvedValueOnce(sourcePair('source-A', 'Projects/Old.ACD', 'Moved/Current.ACD'));
+    const sourceRequest = buildWorkingTreeDiffRequest({ repoPath: '/repo', filePath: 'Projects/Old.ACD',
+      absoluteFilePath: '/repo/Projects/Old.ACD', fileStatus: 'modified' });
+    render(<ACDDiffViewer {...sourceRequest} />);
+    await screen.findByText(/No changed preview files were captured for this project/);
+    fireEvent.click(screen.getByRole('button', { name: 'Open in Default App' }));
+    expect(bridge.other).toHaveBeenLastCalledWith('/repo/Moved/Current.ACD');
+
+    bridge.capture.mockReturnValueOnce(next.promise);
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh comparison' }));
+    await waitFor(() => expect(bridge.capture).toHaveBeenCalledTimes(2));
+    fireEvent.click(screen.getByRole('button', { name: 'Open in Default App' }));
+    expect(bridge.other).toHaveBeenLastCalledWith('/repo/Moved/Current.ACD');
+    await act(async () => next.reject(new Error('Controlled Refresh failure')));
+    expect(await screen.findByText(/Could not refresh the comparison/)).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Open in Default App' }));
+    expect(bridge.other).toHaveBeenLastCalledWith('/repo/Moved/Current.ACD');
+
+    bridge.capture.mockResolvedValueOnce(sourcePair('source-B', 'Projects/Old.ACD', 'Latest/Third.ACD'));
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh comparison' }));
+    await screen.findByText('/repo/Latest/Third.ACD');
+    fireEvent.click(screen.getByRole('button', { name: 'Open in Default App' }));
+    expect(bridge.other).toHaveBeenLastCalledWith('/repo/Latest/Third.ACD');
+  });
+
+  it.each([stPath, `${contentRoot}/authored.ACD`])('keeps deleted physical %s on its exact old path under a moved current project', async localPath => {
+    const report = physicalPair('deleted-physical', 'Projects/Old.ACD', 'Moved/Current.ACD', 'deleted', localPath);
+    // Both contexts retain their actual sidecar bytes. Only this old physical Git row is absent now.
+    expect(Buffer.from(report.oldRevision.files.find(file => file.path === localPath)!.contentBase64, 'base64').toString('utf8')).toBe('Value := 1;\n');
+    expect(Buffer.from(report.newRevision.files.find(file => file.path === localPath)!.contentBase64, 'base64').toString('utf8')).toBe('Value := 2;\n');
+    bridge.capture.mockResolvedValueOnce(report);
+    const deleted = buildWorkingTreeDiffRequest({ repoPath: '/repo', filePath: `Projects/Old.preview/${localPath}`,
+      absoluteFilePath: `/repo/Projects/Old.preview/${localPath}`, fileStatus: 'deleted' });
+    render(<ACDDiffViewer {...deleted} />);
+    await screen.findByRole('region', { name: 'PLC file comparison' });
+    fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
+    expect(await within(screen.getByRole('region', { name: 'Previous version original source' })).findByText('Value := 1;')).toBeVisible();
+    expect(screen.getByRole('region', { name: 'Current version original source' })).toHaveTextContent(/absent/i);
+    fireEvent.click(screen.getByRole('button', { name: 'Open in Default App' }));
+    expect(bridge.other).toHaveBeenCalledExactlyOnceWith(`/repo/Projects/Old.preview/${localPath}`);
+  });
+
+  it('follows only the explicit unique physical rename in the published capture', async () => {
+    const next = deferred();
+    bridge.capture.mockResolvedValueOnce(physicalPair('physical-A', 'Projects/Old.ACD', 'Projects/Old.ACD', 'modified'));
+    const physical = buildWorkingTreeDiffRequest({ repoPath: '/repo', filePath: `Projects/Old.preview/${stPath}`,
+      absoluteFilePath: `/repo/Projects/Old.preview/${stPath}`, fileStatus: 'modified' });
+    render(<ACDDiffViewer {...physical} />);
+    await screen.findByRole('table', { name: 'Structured Text comparison' });
+    bridge.capture.mockReturnValueOnce(next.promise);
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh comparison' }));
+    await waitFor(() => expect(bridge.capture).toHaveBeenCalledTimes(2));
+    fireEvent.click(screen.getByRole('button', { name: 'Open in Default App' }));
+    expect(bridge.other).toHaveBeenLastCalledWith(`/repo/Projects/Old.preview/${stPath}`);
+    await act(async () => next.resolve(physicalPair('physical-B', 'Projects/Old.ACD', 'Moved/Current.ACD', 'renamed')));
+    await screen.findByText(`/repo/Moved/Current.preview/${stPath}`);
+    fireEvent.click(screen.getByRole('button', { name: 'Open in Default App' }));
+    expect(bridge.other).toHaveBeenLastCalledWith(`/repo/Moved/Current.preview/${stPath}`);
+  });
+
+  it('does not choose the first physical rename when captured records disagree about its destination', async () => {
+    const report = physicalPair('ambiguous-physical', 'Projects/Old.ACD', 'Moved/Current.ACD', 'renamed');
+    const otherLocalPath = `${contentRoot}/Programs/P/Routines/Other.st`;
+    report.newRevision = revision(2, 'Moved/Current.ACD', { [otherLocalPath]: 'Value := 2;\n' });
+    const otherPath = `Moved/Current.preview/${otherLocalPath}`;
+    const first = report.fileDiffs[0];
+    const otherFile = { ...first.file, path: otherPath, name: 'Other.st' };
+    report.files.push(otherFile);
+    report.fileDiffs.push({ ...first, file: otherFile, newRevision: { ...first.newRevision, path: otherPath },
+      fileDiff: { ...first.fileDiff, path: otherPath } });
+    bridge.capture.mockResolvedValueOnce(report);
+    const physical = buildWorkingTreeDiffRequest({ repoPath: '/repo', filePath: `Projects/Old.preview/${stPath}`,
+      absoluteFilePath: `/repo/Projects/Old.preview/${stPath}`, fileStatus: 'modified' });
+    render(<ACDDiffViewer {...physical} />);
+    await screen.findByRole('button', { name: `Select file Moved/Current.preview/${stPath}` });
+    fireEvent.click(screen.getByRole('button', { name: 'Open in Default App' }));
+    expect(bridge.other).toHaveBeenCalledExactlyOnceWith(`/repo/Projects/Old.preview/${stPath}`);
+  });
+
+  it('preserves native absolute spelling for an unchanged captured working source', async () => {
+    bridge.capture.mockResolvedValueOnce(sourcePair('native-source', 'Projects/Plant.ACD', 'Projects/Plant.ACD'));
+    const native = buildWorkingTreeDiffRequest({ repoPath: 'C:\\Repo', filePath: 'Projects/Plant.ACD',
+      absoluteFilePath: 'C:\\Repo\\Projects\\Plant.ACD', fileStatus: 'modified' });
+    render(<ACDDiffViewer {...native} />);
+    await screen.findByText(/No changed preview files were captured for this project/);
+    fireEvent.click(screen.getByRole('button', { name: 'Open in Default App' }));
+    expect(bridge.other).toHaveBeenCalledExactlyOnceWith('C:\\Repo\\Projects\\Plant.ACD');
+  });
+
   it('retains the loaded sources and changed files until a complete Refresh succeeds', async () => {
     const next = deferred();
     render(<ACDDiffViewer {...request} />);
@@ -128,7 +245,7 @@ describe('captured ACD review lifetime', () => {
       absoluteFilePath: `/repo/Projects/Plant.preview/${stPath}`, fileStatus: 'deleted' });
     render(<ACDDiffViewer {...deleted} />);
     const generate = await screen.findByRole('button', { name: 'Generate preview' });
-    fireEvent.click(generate);
+    await act(async () => fireEvent.click(generate));
     expect(bridge.generate).toHaveBeenCalledExactlyOnceWith('/repo/Projects/Plant.ACD');
     expect(bridge.capture).toHaveBeenCalledOnce();
   });

@@ -122,10 +122,22 @@ function ACDDiffSession(request: DiffRenderRequest) {
     return [<p key={side}>{label}: {message}{side === 'current' && captureRequest.kind === 'working' && ['missing', 'stale'].includes(revision.status)
       ? ' Generate preview for the current ACD, then refresh this comparison.' : ''}</p>];
   });
-  const absolutePath = request.newSide?.kind === 'working' ? request.newSide.absolutePath
+  const requestedAbsolutePath = request.newSide?.kind === 'working' ? request.newSide.absolutePath
     : request.oldSide?.kind === 'working' ? request.oldSide.absolutePath
       : /^(?:[a-z]:[\\/]|[\\/])/i.test(request.filePath) ? request.filePath
         : `${request.repoPath?.replace(/[\\/]+$/, '') ?? ''}/${request.filePath}`;
+  const selectedPath = request.filePath.replace(/\\/g, '/');
+  const physicalMatches = comparison?.subjects.filter(({ record }) => record.file.path.replace(/\\/g, '/') === selectedPath
+    || record.file.oldPath?.replace(/\\/g, '/') === selectedPath);
+  const physicalFile = physicalMatches?.length === 1 ? physicalMatches[0].record.file : undefined;
+  const capturedPath = captureRequest.kind === 'working'
+    ? getACDPreviewSourcePath(requestedAbsolutePath, request.repoPath ?? null) ? sourcePath
+      : physicalFile?.status === 'renamed' && physicalFile.oldPath?.replace(/\\/g, '/') === selectedPath ? physicalFile.path : undefined
+    : undefined;
+  const absolutePath = capturedPath && capturedPath.replace(/\\/g, '/') !== selectedPath
+    ? /^(?:[a-z]:[\\/]|[\\/])/i.test(capturedPath) ? capturedPath
+      : `${request.repoPath?.replace(/[\\/]+$/, '') ?? ''}/${capturedPath}`
+    : requestedAbsolutePath;
   return <PlcModeViewer filePath={absolutePath}
     actions={<>{generationPath && ldsdkEnabled && <Button variant="secondary" size="sm" onClick={() => void generate()}
       disabled={generating || operationInProgress || previewNotification?.status === 'running'}>Generate preview</Button>}
