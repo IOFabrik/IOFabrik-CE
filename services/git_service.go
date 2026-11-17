@@ -394,7 +394,19 @@ func (g *GitService) LocalStatus(repoPath string) RepoStatus {
 	if err != nil {
 		return RepoStatus{ChangedFiles: []FileStatus{}, HasError: true, Error: "The project files could not be checked. Refresh the project and try again."}
 	}
-	return read.status(repoPath, false)
+	defer read.closeLocalRead()
+	if err := read.captureReadPolicy(context.Background(), repoPath, true); err != nil {
+		message := "The comparison policy could not be checked. Refresh the project and try again."
+		if errors.Is(err, errComparisonGitlinkScope) {
+			message = comparisonGitlinkScopeNotice
+		}
+		return RepoStatus{ChangedFiles: []FileStatus{}, HasError: true, Error: message}
+	}
+	result := read.status(repoPath, false)
+	if !result.HasError && !read.comparisonPolicyUnchanged(context.Background(), repoPath) {
+		return RepoStatus{ChangedFiles: []FileStatus{}, HasError: true, Error: "The project changed while its files were checked. Refresh the project and try again."}
+	}
+	return result
 }
 
 func (g *GitService) status(repoPath string, allowRemoteLookup bool) RepoStatus {

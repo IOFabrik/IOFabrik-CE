@@ -143,7 +143,15 @@ func (g *GitService) comparisonFiles(ctx context.Context, repoPath, old, current
 		if err != nil {
 			return nil, err
 		}
-		return read.comparisonFiles(ctx, repoPath, old, current)
+		defer read.closeLocalRead()
+		if err := read.captureReadPolicy(ctx, repoPath, current == ""); err != nil {
+			return nil, err
+		}
+		files, err := read.comparisonFiles(ctx, repoPath, old, current)
+		if err == nil && !read.comparisonPolicyUnchanged(ctx, repoPath) {
+			return nil, fmt.Errorf("comparison policy changed")
+		}
+		return files, err
 	}
 	if current == "" {
 		if err := g.comparisonFilterScope(ctx, repoPath, old); err != nil {
@@ -154,7 +162,9 @@ func (g *GitService) comparisonFiles(ctx context.Context, repoPath, old, current
 	if old != "" {
 		args := []string{"diff", "--no-ext-diff", "--name-status", "-z", "-M", old}
 		if current != "" {
-			args = append(args, current)
+			// Both explicit trees are immutable metadata; reporting a gitlink
+			// OID change does not inspect its working directory.
+			args = append(args, "--ignore-submodules=none", current)
 		}
 		result := g.comparisonGit(ctx, repoPath, append(args, "--")...)
 		if !result.Success {
@@ -455,6 +465,7 @@ func (g *GitService) captureFileComparison(repoPath string, request FileComparis
 		return failedFileCapture("The project files could not be checked. Refresh the project and try again.")
 	}
 	g = read
+	defer g.closeLocalRead()
 	const retry = "The project changed while the comparison loaded. Reload to compare the current files."
 	name, err := comparisonPath(repoPath, request.Path)
 	if err != nil {
@@ -467,6 +478,12 @@ func (g *GitService) captureFileComparison(repoPath string, request FileComparis
 		if pathErr != nil {
 			return failedFileCapture("This file cannot be compared. Select a file within the project and try again.")
 		}
+	}
+	if err := g.captureReadPolicy(ctx, repoPath, request.Kind == "working", request.Path, request.OldPath); err != nil {
+		if errors.Is(err, errComparisonGitlinkScope) {
+			return failedFileCapture(comparisonGitlinkScopeNotice)
+		}
+		return failedFileCapture("The comparison policy could not be checked. Refresh the project and try again.")
 	}
 	old, current, err := g.comparisonPair(ctx, repoPath, request)
 	if err != nil {
@@ -535,7 +552,13 @@ func (g *GitService) captureFileComparison(repoPath string, request FileComparis
 	if result.OldRevision.State == "unavailable" || result.NewRevision.State == "unavailable" {
 		status = "modified"
 	}
+	if !g.comparisonPolicyUnchanged(ctx, repoPath) {
+		return failedFileCapture(retry)
+	}
 	result.FileDiff = g.capturedTextPatch(ctx, result.OldRevision, result.NewRevision, status)
+	if !g.comparisonPolicyUnchanged(ctx, repoPath) {
+		return failedFileCapture(retry)
+	}
 	identity, _ := json.Marshal(struct {
 		Old, New ComparisonRevision
 		Files    []FileStatus

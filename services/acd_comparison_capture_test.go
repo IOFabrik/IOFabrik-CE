@@ -687,7 +687,10 @@ func TestCaptureACDComparisonCancelsEverySubprocessPhase(t *testing.T) {
 			t.Setenv("IOFABRIK_QUERY_PHASE", phase)
 			t.Setenv("IOFABRIK_QUERY_STARTED", marker)
 			t.Setenv("IOFABRIK_QUERY_SURVIVED", survived)
+			contextLog := filepath.Join(directory, "read-contexts")
+			t.Setenv("IOFABRIK_QUERY_CONTEXT_LOG", contextLog)
 			script := `#!/bin/sh
+if [ -n "$GIT_DIR" ] && [ -n "$IOFABRIK_QUERY_CONTEXT_LOG" ]; then printf '%s\n' "$GIT_DIR" >> "$IOFABRIK_QUERY_CONTEXT_LOG"; fi
 inspect() {
 while :; do
  case "$1" in
@@ -749,6 +752,24 @@ exec "$IOFABRIK_QUERY_GIT" "$@"
 			time.Sleep(1100 * time.Millisecond)
 			if _, err := os.Stat(survived); !os.IsNotExist(err) {
 				t.Fatal("canceled subprocess descendant outlived the query")
+			}
+			contexts, readErr := os.ReadFile(contextLog)
+			if phase != "rev-parse" && (readErr != nil || len(contexts) == 0) {
+				t.Fatal("controlled query did not record its private context")
+			}
+			if readErr != nil && !os.IsNotExist(readErr) {
+				t.Fatal(readErr)
+			}
+			for _, name := range strings.Split(strings.TrimSpace(string(contexts)), "\n") {
+				if name == "" {
+					continue
+				}
+				if !strings.HasPrefix(filepath.Base(name), "iofabrik-git-read-") {
+					t.Fatal("unexpected private read directory")
+				}
+				if _, err := os.Stat(name); !os.IsNotExist(err) {
+					t.Fatal("canceled query retained its private Git context")
+				}
 			}
 		})
 	}

@@ -30,7 +30,8 @@ type CommandRunner struct {
 	saveSelection     *saveSelection
 	indexFile         string // Operation-local alternate index; never changes process environment.
 	localRead         bool
-	readFilterArgs    []string
+	readView          *comparisonReadView
+	readPolicy        *comparisonReadPolicy
 	readCustomFilters map[string]bool
 }
 
@@ -50,12 +51,10 @@ func (r *CommandRunner) runWithStderr(ctx context.Context, stderr io.Writer, nam
 
 func (r *CommandRunner) prepare(ctx context.Context, workDir, name string, args []string) (*exec.Cmd, func()) {
 	cleanup := func() {}
+	filtering := comparisonFilteringCommand(args)
 	var selectionErr error
 	if name == GitPath() || name == "git" {
 		args, cleanup, selectionErr = r.prepareSaveSelection(workDir, args)
-	}
-	if r.localRead && (name == GitPath() || name == "git") {
-		args = append(append([]string{}, r.readFilterArgs...), args...)
 	}
 	if r.credentials != nil && (name == GitPath() || name == "git") {
 		args = r.credentials.gitArgs(args)
@@ -78,10 +77,6 @@ func (r *CommandRunner) prepare(ctx context.Context, workDir, name string, args 
 		// transport allow-list also denies their implicit promisor transfers.
 		cmd.Env = setEnvCaseInsensitive(cmd.Env, "GIT_NO_LAZY_FETCH", "1")
 		cmd.Env = setEnvCaseInsensitive(cmd.Env, "GIT_ALLOW_PROTOCOL", "")
-		// --config-env keeps literal subsection names (including '=') intact.
-		// Fixed values are private to this command, never global process state.
-		cmd.Env = setEnvCaseInsensitive(cmd.Env, "IOFABRIK_LOCAL_READ_EMPTY", "")
-		cmd.Env = setEnvCaseInsensitive(cmd.Env, "IOFABRIK_LOCAL_READ_FALSE", "false")
 	}
 	if r.indexFile != "" && (name == GitPath() || name == "git") {
 		cmd.Env = setEnvCaseInsensitive(cmd.Env, "GIT_INDEX_FILE", r.indexFile)
@@ -98,6 +93,9 @@ func (r *CommandRunner) prepare(ctx context.Context, workDir, name string, args 
 		if state := platformPreviewStateDirectory(); state != "" {
 			cmd.Env = setEnvCaseInsensitive(cmd.Env, "LOCALAPPDATA", filepath.Dir(filepath.Dir(state)))
 		}
+	}
+	if r.readView != nil && (name == GitPath() || name == "git") && filtering {
+		cmd.Env = r.readView.environment(cmd.Env)
 	}
 	return cmd, cleanup
 }

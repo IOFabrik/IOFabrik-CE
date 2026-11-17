@@ -169,7 +169,8 @@ func TestLocalReadRunnerPolicyRemainsOperationLocal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if read == svc || read.runner == svc.runner || svc.runner.localRead || len(svc.runner.readFilterArgs) != 0 {
+	t.Cleanup(read.closeLocalRead)
+	if read == svc || read.runner == svc.runner || svc.runner.localRead || svc.runner.readView != nil {
 		t.Fatal("query changed the shared runner")
 	}
 	remote := "file://" + repo

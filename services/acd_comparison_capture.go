@@ -458,6 +458,7 @@ func (g *GitService) captureACDComparison(ctx context.Context, repo string, requ
 		return fail()
 	}
 	g = read
+	defer g.closeLocalRead()
 	if ctx.Err() != nil {
 		return fail()
 	}
@@ -471,6 +472,12 @@ func (g *GitService) captureACDComparison(ctx context.Context, repo string, requ
 		if err != nil || !acdpair.SafePath(request.OldPath) {
 			return fail()
 		}
+	}
+	if err := g.captureReadPolicy(ctx, repo, request.Kind == "working", request.Path, request.OldPath); err != nil {
+		if errors.Is(err, errComparisonGitlinkScope) {
+			return failedACDComparison(comparisonGitlinkScopeNotice)
+		}
+		return fail()
 	}
 	old, current, err := g.comparisonPair(ctx, repo, request)
 	if err != nil {
@@ -689,6 +696,9 @@ func (g *GitService) captureACDComparison(ctx context.Context, repo string, requ
 		}
 	}
 	if ctx.Err() != nil {
+		return fail()
+	}
+	if !g.comparisonPolicyUnchanged(ctx, repo) {
 		return fail()
 	}
 	identity, _ := json.Marshal(result)

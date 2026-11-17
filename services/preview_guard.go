@@ -166,6 +166,9 @@ func (r *CommandRunner) previewCommandLease(workDir, name string, args []string)
 			return func() {}, nil
 		}
 	case "config":
+		if len(args) == 4 && args[1] == "--null" && args[2] == "--get-regexp" {
+			return func() {}, nil
+		}
 		if len(args) == 5 && args[1] == "--null" && args[2] == "--name-only" && args[3] == "--get-regexp" {
 			return func() {}, nil
 		}
