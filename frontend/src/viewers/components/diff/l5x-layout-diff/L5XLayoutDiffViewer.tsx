@@ -1,4 +1,4 @@
-import { memo, useState, useEffect, useMemo, useCallback, type ReactNode } from 'react';
+import { memo, useState, useEffect, useMemo, useCallback, type ReactNode, type ComponentProps } from 'react';
 import {
   AlertCircle,
   ChevronLeft,
@@ -23,19 +23,20 @@ import { RoutineDiffInspector } from './RoutineDiffInspector';
 import { L5XDiffNavigator } from './L5XDiffNavigator';
 import { EntityDiffInspector } from './EntityDiffInspector';
 import { SourceAttributeComparison, type SourceDocuments } from './SourceAttributeComparison';
-import type { L5XDiffRenderableEntity } from './types';
+import type { L5XComparisonContext, L5XDiffNavigationEntity, L5XDiffRenderableEntity } from './types';
 import { useDiffTabs } from './useDiffTabs';
-import { comparisonSelectionId, withComparisonOrganizer } from './comparison-organizer';
+import { buildComparisonOrganizer } from './comparison-organizer';
 import { isFbdNavigation, NavigationComparisonInspector } from './NavigationComparisonInspector';
-import type { TabData } from '../../file/l5x/useTabs';
+
+type ComparisonOpenView = ComponentProps<typeof NavigationComparisonInspector>['onOpen'];
 
 interface DiffBundle {
   comparison: DocumentDiff;
   diff: DocumentDiff['typed'] | null;
   oldDocument: L5XDocumentResult | null;
   newDocument: L5XDocumentResult | null;
-  oldController: NormalizedController;
-  newController: NormalizedController;
+  oldController?: NormalizedController;
+  newController?: NormalizedController;
 }
 
 export interface L5XLayoutDiffViewerProps {
@@ -49,17 +50,11 @@ export interface L5XLayoutDiffViewerProps {
   fileStatus: 'added' | 'modified' | 'deleted' | 'renamed' | string;
 }
 
-const emptyController: NormalizedController = {
-  name: '',
-  programs: [],
-  tags: [],
-  dataTypes: [],
-  aois: [],
-  modules: [],
-  tasks: [],
-  trends: [],
-  quickWatchLists: [],
-};
+function comparisonContext(revision: DocumentDiff['oldRevision'], result: L5XDocumentResult | null): L5XComparisonContext {
+  if (revision.state === 'absent') return { state: 'absent' };
+  if (result?.controller) return { state: 'available', controller: result.controller, document: result.data };
+  return { state: 'unavailable', reason: revision.state === 'unavailable' ? revision.reason : 'This version has no supported project context. Use Raw to inspect its source.' };
+}
 
 function RenderEntityDetails({
   entity,
@@ -69,7 +64,7 @@ function RenderEntityDetails({
 }: {
   entity: L5XDiffRenderableEntity;
   isDarkMode: boolean;
-  onOpen: (data: TabData, title: string) => void;
+  onOpen: ComparisonOpenView;
 } & SourceDocuments): JSX.Element {
   if (entity.kind === 'navigation') return <NavigationComparisonInspector entity={entity} isDarkMode={isDarkMode} onOpen={onOpen} />;
   if (entity.kind === 'routine') {
@@ -105,8 +100,8 @@ function L5XLayoutDiffViewer({
       const oldDocument = documentResult(comparison.oldRevision);
       const newDocument = documentResult(comparison.newRevision);
       return { bundle: { comparison, diff: comparison.typed ?? null, oldDocument, newDocument,
-        oldController: oldDocument?.controller ?? emptyController,
-        newController: newDocument?.controller ?? emptyController } };
+        oldController: oldDocument?.controller ?? undefined,
+        newController: newDocument?.controller ?? undefined } };
     } catch {
       return { bundle: null, error: 'Cannot load the comparison. Check that the files are available, then retry.' };
     }
@@ -156,11 +151,18 @@ function L5XLayoutDiffViewer({
       return null;
     }
 
-    return withComparisonOrganizer(buildL5XDiffLayoutViewModel({
+    const model = buildL5XDiffLayoutViewModel({
       oldController: bundle.oldController,
       newController: bundle.newController,
       diff: bundle.diff,
-    }), bundle.oldDocument?.data ?? undefined, bundle.newDocument?.data ?? undefined);
+    });
+    const organizer = buildComparisonOrganizer({
+      oldContext: comparisonContext(bundle.comparison.oldRevision, bundle.oldDocument),
+      newContext: comparisonContext(bundle.comparison.newRevision, bundle.newDocument),
+      changes: Object.values(model.entitiesByTabId).filter(entity => entity.kind !== 'navigation'),
+      correspondence: model.diff.correspondence,
+    });
+    return { ...model, ...organizer };
   }, [bundle]);
 
   useEffect(() => {
@@ -191,14 +193,23 @@ function L5XLayoutDiffViewer({
     openTab(entity.tab);
   }, [openTab, viewModel]);
 
-  const handleOpenContext = useCallback((data: TabData) => handleOpenItem(comparisonSelectionId(data)), [handleOpenItem]);
+  const handleOpenContext = useCallback<ComparisonOpenView>((data, _title, original, side) => {
+    if (!viewModel || !original) return;
+    const candidates = [...new Set((side ? [side] : ['old', 'new'] as const).flatMap(revision => viewModel.selectionIdsFor(revision, original)))];
+    const matching = candidates.filter(id => {
+      const entity = viewModel.entitiesByTabId[id];
+      if (entity?.kind !== 'navigation') return false;
+      return [entity.oldSelection, entity.newSelection].some(selection => !!selection && selection.value === original
+        && selection.data.type === data.type && (data.type !== 'data-type' || selection.data.type === 'data-type' && selection.data.view === data.view)
+        && (data.type !== 'metadata' || selection.data.type === 'metadata' && selection.data.target.kind === data.target.kind));
+    });
+    if (matching.length === 1) handleOpenItem(matching[0]);
+  }, [handleOpenItem, viewModel]);
 
   const activeEntity = activeTabId && viewModel ? viewModel.entitiesByTabId[activeTabId] : undefined;
   // Keep opened FBD comparisons mounted so library sheet, view and viewport state survives tab switches.
   const fbdEntities = useMemo(() => tabs.map(tab => viewModel?.entitiesByTabId[tab.id]).filter(
-    (entity): entity is L5XDiffRenderableEntity => !!entity && (entity.kind === 'routine'
-      ? entity.routineType === 'FBD' || entity.oldRoutine?.type === 'FBD'
-      : entity.kind === 'navigation' && isFbdNavigation(entity)),
+    (entity): entity is L5XDiffNavigationEntity => !!entity && isFbdNavigation(entity),
   ), [tabs, viewModel]);
   const activeFbd = fbdEntities.some(entity => entity.tab.id === activeTabId);
 
