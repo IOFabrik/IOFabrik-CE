@@ -1,12 +1,13 @@
-import { memo, useMemo } from 'react';
+import { memo } from 'react';
 import { SourceAttributeInspector } from 'ladder-visualizer';
 import { TagChangeTable } from './TagChangeTable';
 import OrderedItems from '../../file/l5x/OrderedItems';
-import { resolveMetadataTarget } from '../../file/l5x/metadata-model';
+import type { NormalizedModule } from 'ladder-visualizer';
 import type { L5XDiffAggregateChangeKind, L5XDiffMetadataEntity, L5XDiffRenderableEntity } from './types';
 import { TaskProgramInspector } from './TaskProgramInspector';
 
 import { SourceAttributeComparison, type SourceDocuments } from './SourceAttributeComparison';
+import { ModuleSourceDetails } from './ModuleSourceDetails';
 
 type Entity = Exclude<L5XDiffRenderableEntity, { kind: 'routine' | 'navigation' }>;
 const changeTone = (kind: L5XDiffAggregateChangeKind) => kind === 'added' ? 'text-theme-added'
@@ -14,13 +15,13 @@ const changeTone = (kind: L5XDiffAggregateChangeKind) => kind === 'added' ? 'tex
 const changeLabel = (kind: L5XDiffAggregateChangeKind) => kind === 'mixed' ? 'Changed' : kind.charAt(0).toUpperCase() + kind.slice(1);
 
 const MetadataComparison = memo(function MetadataComparison({ entity, ...documents }: { entity: L5XDiffMetadataEntity } & SourceDocuments) {
-  const sides = useMemo(() => [
-    { label: 'Previous version', document: documents.oldDocument, controller: entity.oldController },
-    { label: 'Current version', document: documents.newDocument, controller: entity.newController },
-  ].map(side => ({ ...side, model: side.controller ? resolveMetadataTarget(side.controller, entity.target) : null })), [entity, documents.oldDocument, documents.newDocument]);
+  const sides = [
+    { label: 'Previous version', document: documents.oldDocument, value: entity.oldValue },
+    { label: 'Current version', document: documents.newDocument, value: entity.newValue },
+  ];
   return <>
     <SourceAttributeComparison {...documents}
-      oldValue={sides[0].model?.value} newValue={sides[1].model?.value} />
+      oldValue={entity.oldValue} newValue={entity.newValue} />
     {entity.aoiDiff && <section aria-label="AOI declaration changes" className="space-y-2 text-xs">
       <TagChangeTable title="AOI parameter changes" pairs={(entity.aoiDiff.parameterDiffs ?? [])
         .map(diff => ({ previous: diff.oldParameter, current: diff.newParameter }))} {...documents} />
@@ -44,8 +45,9 @@ const MetadataComparison = memo(function MetadataComparison({ entity, ...documen
     <div className="grid min-w-0 grid-cols-1 gap-4 xl:grid-cols-2">
       {sides.map(side => <section key={side.label} aria-label={side.label} className="min-w-0 space-y-3 rounded border border-theme-default p-3">
         <h3 className="text-xs font-semibold">{side.label}</h3>
-        {side.controller && side.model ? (
-          <div className="h-[28rem]"><SourceAttributeInspector tableOnly pinName className="l5x-attribute-table" document={side.document} value={side.model.value} /></div>
+        {side.value ? (entity.target.kind === 'module'
+          ? <ModuleSourceDetails module={side.value as NormalizedModule} document={side.document} label={side.label} />
+          : <div className="h-[28rem]"><SourceAttributeInspector tableOnly pinName className="l5x-attribute-table" document={side.document} value={side.value} /></div>
         ) : <p className="text-xs text-theme-secondary">Not present</p>}
       </section>)}
     </div>
