@@ -53,7 +53,7 @@ function OriginalSide({ comparison, subject, selection, side }: {
     const context = side === 'previous' ? selection?.oldContext : selection?.newContext;
     if (context?.state === 'unavailable') return { files: [], missing: context.reason };
     if (!entry) return { files: [], missing: context?.state === 'absent'
-      ? 'This project is absent in this revision.' : 'This entry is absent in this revision.' };
+      ? 'This project is absent in this revision.' : 'No reliable counterpart was established in this revision. Select an original occurrence in the Project Organizer.' };
     const origins = new Map<string, Set<string>>();
     for (const origin of entry.origins) {
       const paths = origins.get(origin.filePath) ?? new Set<string>();

@@ -29,13 +29,22 @@ export function isFbdNavigation(entity: L5XDiffNavigationEntity): boolean {
     && ['routine', 'aoi-routine'].includes(selection.data.type) && (selection.value as NormalizedRoutine).type === 'FBD');
 }
 
-const SourceLocation = memo(function SourceLocation({ selection, label }: { selection?: L5XComparisonSelection; label: string }) {
+const SourceLocation = memo(function SourceLocation({ selection, context, label }: {
+  selection?: L5XComparisonSelection; context: L5XComparisonContext; label: string;
+}) {
   if (!selection) return null;
   const locations = [...new Set(selection.origins.map(origin => origin.filePath))];
+  const availability = context.state === 'available' ? context.preview?.availability.filter(file =>
+    locations.includes(file.path) && file.state !== 'available') ?? [] : [];
   return <section aria-label={`${label} source location`} className="min-w-0 space-y-1 text-xs text-theme-secondary">
     <h3 className="font-semibold">{label}</h3>
     {locations.map(path => <p key={path} className="break-all">{path}</p>)}
     {selection.sourcePath && <p className="break-all">{selection.sourcePath}</p>}
+    {availability.map(file => <section key={file.path} role="status" aria-label={`${label} ${file.path} availability`}>
+      <p>{file.state === 'partial' ? 'Some exported details are unavailable. Supported content remains inspectable.'
+        : 'Structured content is unavailable for this source. Use Raw to inspect it.'}</p>
+      <ul className="max-h-32 overflow-auto">{file.diagnostics.map((issue, index) => <li key={index}>{issue.message}</li>)}</ul>
+    </section>)}
   </section>;
 });
 
@@ -196,8 +205,8 @@ export const NavigationComparisonInspector = memo(function NavigationComparisonI
   </section>;
   return <div className="flex h-full min-h-0 flex-col overflow-hidden">
     <div className="grid shrink-0 grid-cols-1 gap-2 border-b border-theme-default p-3 xl:grid-cols-2">
-      <SourceLocation selection={entity.oldSelection} label="Previous version" />
-      <SourceLocation selection={entity.newSelection} label="Current version" />
+      <SourceLocation selection={entity.oldSelection} context={entity.oldContext} label="Previous version" />
+      <SourceLocation selection={entity.newSelection} context={entity.newContext} label="Current version" />
     </div>
     {entity.pairing === 'uncertain' && <p role="status" className="shrink-0 p-3 text-xs text-theme-secondary">This occurrence has no reliable counterpart. Inspect each original occurrence or use Raw.</p>}
     <div className="min-h-0 flex-1">{details}</div>
