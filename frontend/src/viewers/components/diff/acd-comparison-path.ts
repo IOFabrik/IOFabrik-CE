@@ -4,11 +4,12 @@ import { isACDPreviewSourceName } from '../../../domain/repo/preview-path';
 export function acdComparisonPath(path: string): { previewRoot?: string; relative?: string } | undefined {
   const normalized = path.replace(/\\/g, '/'), parts = normalized.split('/');
   if (parts.some(part => part === '..' || part === '.' || part.toLowerCase() === '.git') || normalized.includes('\0')) return;
-  if (isACDPreviewSourceName(parts[parts.length - 1] ?? '')) return {};
   const index = parts.findIndex(part => /\.preview$/i.test(part));
-  if (index < 0 || !isACDPreviewSourceName(parts[index].replace(/\.preview$/i, '.ACD')) || index === parts.length - 1) return;
+  if (index < 0) return isACDPreviewSourceName(parts[parts.length - 1] ?? '') ? {} : undefined;
+  if (!isACDPreviewSourceName(parts[index].replace(/\.preview$/i, '.ACD')) || index === parts.length - 1) return;
   const relative = parts.slice(index + 1).join('/');
-  if (relative.toLowerCase() === 'manifest.json' || parts[parts.length - 1]?.toLowerCase() === '.gitattributes') return;
+  if (!relative.startsWith('RSLogix5000Content/')) return;
+  if (parts[parts.length - 1]?.toLowerCase() === '.gitattributes') return;
   return { previewRoot: parts.slice(0, index + 1).join('/'), relative };
 }
 

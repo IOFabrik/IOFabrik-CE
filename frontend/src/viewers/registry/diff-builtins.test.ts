@@ -10,6 +10,8 @@ describe('diff-builtins', () => {
     'Projects/Plant.preview/RSLogix5000Content/Programs/P/Routines/Logic.st',
     'Projects/Plant.preview/RSLogix5000Content/export-options.yaml',
     'Projects/Plant.preview/RSLogix5000Content/Trends/Future.json',
+    'Projects/Plant.preview/RSLogix5000Content/Future.bin',
+    'Projects/Plant.preview/RSLogix5000Content/Future.ACD',
   ])('routes the selected ACD project subject %s through complete preview context', filePath => {
     expect(resolveDiffViewer({ repoPath: '/repo', filePath, binary: filePath.endsWith('.ACD'),
       textDiffSource: { kind: 'working' } })?.id).toBe('acd');
@@ -22,6 +24,9 @@ describe('diff-builtins', () => {
     'Projects/Plant.preview/RSLogix5000Content/.GITATTRIBUTES',
     'Projects/Plant.bak.ACD',
     'Docs/Controller.xml',
+    'Projects/Plant.preview/README.txt',
+    'Projects/Plant.preview/notes.xml',
+    'Projects/Plant.preview/RSLogix5000ContentSibling/notes.xml',
     '../Plant.preview/RSLogix5000Content/Tags/T.xml',
   ])('keeps metadata and ordinary files on their text path: %s', filePath => {
     expect(resolveDiffViewer({ repoPath: '/repo', filePath, textDiffSource: { kind: 'working' } })?.id).toBe('text');
@@ -66,6 +71,16 @@ describe('diff-builtins', () => {
     });
 
     expect(viewer?.id).toBe('image');
+  });
+
+  it.each([
+    ['Projects/Plant.preview/images/diagram.png', 'image'],
+    ['Projects/Plant.preview/documents/manual.pdf', 'pdf'],
+    ['Projects/Plant.preview/models/part.step', 'model-3d'],
+    ['Projects/Plant.preview/unowned/backup.ACD', 'binary-fallback'],
+  ])('keeps non-generated preview sibling %s on its ordinary viewer', (filePath, viewer) => {
+    expect(resolveDiffViewer({ repoPath: '/repo', filePath, binary: true,
+      textDiffSource: { kind: 'working' } })?.id).toBe(viewer);
   });
 
   it('resolves the PDF viewer for merge-review snapshot diffs', () => {
