@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"iofabrik/internal/acdpair"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -137,6 +138,13 @@ func (g *GitService) comparisonPair(ctx context.Context, repoPath string, reques
 }
 
 func (g *GitService) comparisonFiles(ctx context.Context, repoPath, old, current string) ([]FileStatus, error) {
+	if !g.runner.localRead {
+		read, err := g.forLocalRead(ctx, repoPath)
+		if err != nil {
+			return nil, err
+		}
+		return read.comparisonFiles(ctx, repoPath, old, current)
+	}
 	files := []FileStatus{}
 	if old != "" {
 		args := []string{"diff", "--no-ext-diff", "--name-status", "-z", "-M", old}
@@ -235,6 +243,14 @@ func (g *GitService) comparisonFiles(ctx context.Context, repoPath, old, current
 			net = append(net, file)
 		}
 		files = net
+		net = files[:0]
+		for _, file := range files {
+			if file.Status == "modified" && oldBlobs[file.Path] != "" && g.matchesComparisonBlob(ctx, repoPath, file.Path, oldBlobs[file.Path]) {
+				continue
+			}
+			net = append(net, file)
+		}
+		files = net
 		seen := map[string]bool{}
 		for _, file := range files {
 			seen[file.Path] = true
@@ -255,6 +271,11 @@ func (g *GitService) comparisonFiles(ctx context.Context, repoPath, old, current
 				status = "modified"
 			}
 			files = append(files, FileStatus{Path: name, Name: filepath.Base(name), Status: status})
+		}
+		var renameErr error
+		files, renameErr = g.comparisonLFSRenames(ctx, repoPath, files, oldBlobs)
+		if renameErr != nil {
+			return nil, renameErr
 		}
 	}
 	sort.Slice(files, func(i, j int) bool { return files[i].Path < files[j].Path })
@@ -309,8 +330,8 @@ func (g *GitService) recreatedRenameSource(repoPath, oldPath, newPath string) (b
 	return true, nil
 }
 
-// Check Git's clean-content identity without reading through smudge filters or
-// fetching LFS content. This preserves CRLF and LFS identity after index-only removal.
+// Check built-in Git content conversion with external filters disabled. A
+// canonical LFS pointer can establish hydrated payload identity without git-lfs.
 func (g *GitService) matchesComparisonBlob(ctx context.Context, repoPath, name, oid string) bool {
 	if oid == "" {
 		return false
@@ -320,20 +341,35 @@ func (g *GitService) matchesComparisonBlob(ctx context.Context, repoPath, name, 
 		return false
 	}
 	defer root.Close()
+	info, err := root.Lstat(filepath.FromSlash(name))
+	if err != nil || !info.Mode().IsRegular() {
+		return false
+	}
 	file, err := root.Open(filepath.FromSlash(name))
 	if err != nil {
 		return false
 	}
 	defer file.Close()
-	info, err := file.Stat()
-	if err != nil || !info.Mode().IsRegular() {
+	opened, err := file.Stat()
+	if err != nil || !samePreviewEntry(info, opened) {
 		return false
 	}
 	ctx, cancel := context.WithTimeout(ctx, g.runner.Timeout)
 	defer cancel()
 	var stdout, stderr bytes.Buffer
 	result := g.runner.runWithInput(ctx, repoPath, file, &stdout, &stderr, GitPath(), "hash-object", "--path="+name, "--stdin")
-	return result.Success && strings.TrimSpace(stdout.String()) == oid
+	if result.Success && strings.TrimSpace(stdout.String()) == oid {
+		return true
+	}
+	_, pointer, ok := g.comparisonLFSPointer(ctx, repoPath, oid)
+	if !ok || pointer.SizeBytes != info.Size() {
+		return false
+	}
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		return false
+	}
+	actual, err := acdpair.Hash(previewContextReader{ctx: ctx, r: file})
+	return err == nil && actual == pointer
 }
 
 func (g *GitService) comparisonRevision(repoPath, name, revision string, working bool) ComparisonRevision {
@@ -393,19 +429,27 @@ func (g *GitService) comparisonRevision(repoPath, name, revision string, working
 	if !ok || path != name || len(fields) != 3 || fields[1] != "blob" || fields[0] == "120000" {
 		return result
 	}
-	content := g.ReadFileAtRevisionLarge(repoPath, name, revision)
-	if content.HasError {
-		if strings.Contains(content.Error, "max 10MB") {
+	content, readErr := g.comparisonCheckoutContent(ctx, repoPath, revision, name, fields[2])
+	if readErr != nil {
+		if readErr.Error() == "text limit" {
 			result.Error = "This file exceeds the 10 MB text viewer limit. Open it in the default app to inspect it."
+		}
+		if readErr.Error() == "LFS payload is unavailable" {
+			result.Error = "This file's content is unavailable. Download the project files, then reload."
 		}
 		return result
 	}
-	result.State, result.Content, result.Error = "present", content.Content, ""
+	result.State, result.Content, result.Error = "present", string(content), ""
 	return result
 }
 
 func (g *GitService) captureFileComparison(repoPath string, request FileComparisonRequest, afterRead func()) FileComparisonCapture {
 	ctx := context.Background()
+	read, readErr := g.forLocalRead(ctx, repoPath)
+	if readErr != nil {
+		return failedFileCapture("The project files could not be checked. Refresh the project and try again.")
+	}
+	g = read
 	const retry = "The project changed while the comparison loaded. Reload to compare the current files."
 	name, err := comparisonPath(repoPath, request.Path)
 	if err != nil {
@@ -568,5 +612,7 @@ func (g *GitService) capturedTextPatch(ctx context.Context, old, current Compari
 func (g *GitService) comparisonGit(ctx context.Context, repo string, args ...string) CommandResult {
 	ctx, cancel := context.WithTimeout(ctx, g.runner.Timeout)
 	defer cancel()
-	return g.runner.RunWithContext(ctx, repo, GitPath(), args...)
+	read := *g.runner
+	read.localRead = true
+	return read.RunWithContext(ctx, repo, GitPath(), args...)
 }

@@ -47,6 +47,12 @@ func readACDTree(ctx context.Context, runner *CommandRunner, repo, revision stri
 			return nil, fmt.Errorf("invalid tree entry")
 		}
 		size, err := strconv.ParseInt(fields[3], 10, 64)
+		if (fields[3] == "-" || fields[3] == "BAD") && fields[1] == "blob" && read.localRead {
+			// Missing promised blobs retain their path/type metadata without
+			// becoming proven absent or triggering an implicit transfer.
+			size = -1
+			err = nil
+		}
 		if fields[1] == "commit" {
 			size = 0
 			err = nil

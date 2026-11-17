@@ -80,8 +80,23 @@ func TestLocalStatusUsesOnlyLocalCommands(t *testing.T) {
 					continue
 				}
 				starts++
-				switch event.Argv[1] {
-				case "branch", "remote", "status", "rev-list", "rev-parse", "config", "diff", "ls-files", "ls-tree", "hash-object", "symbolic-ref", "show-ref":
+				args := event.Argv[1:]
+				for len(args) > 0 {
+					if len(args) >= 2 && args[0] == "-c" {
+						args = args[2:]
+						continue
+					}
+					if strings.HasPrefix(args[0], "--config-env=") {
+						args = args[1:]
+						continue
+					}
+					break
+				}
+				if len(args) == 0 {
+					t.Fatal("missing Git subcommand")
+				}
+				switch args[0] {
+				case "branch", "remote", "status", "rev-list", "rev-parse", "config", "diff", "ls-files", "ls-tree", "hash-object", "symbolic-ref", "show-ref", "cat-file", "check-attr":
 				default:
 					t.Fatalf("LocalStatus started a command outside local status queries: %q", event.Argv)
 				}

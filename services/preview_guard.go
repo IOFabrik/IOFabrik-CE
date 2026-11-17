@@ -161,7 +161,14 @@ func (r *CommandRunner) previewCommandLease(workDir, name string, args []string)
 			(args[1] == "prune" && args[2] == "--dry-run")) {
 			return func() {}, nil
 		}
+	case "hash-object":
+		if len(args) == 3 && strings.HasPrefix(args[1], "--path=") && args[2] == "--stdin" {
+			return func() {}, nil
+		}
 	case "config":
+		if len(args) == 5 && args[1] == "--null" && args[2] == "--name-only" && args[3] == "--get-regexp" {
+			return func() {}, nil
+		}
 		if len(args) > 1 && args[1] == "--local" {
 			args = args[1:]
 		}

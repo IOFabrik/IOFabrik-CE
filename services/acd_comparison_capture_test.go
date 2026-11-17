@@ -635,6 +635,14 @@ func TestCaptureACDComparisonReadsOnlySelectedObjects(t *testing.T) {
 	t.Setenv("IOFABRIK_CAPTURE_REAL_GIT", realGit)
 	t.Setenv("IOFABRIK_CAPTURE_OID_LOG", log)
 	script := `#!/bin/sh
+inspect() {
+while :; do
+ case "$1" in
+  -c) shift 2 ;;
+  --config-env=*) shift ;;
+  *) break ;;
+ esac
+done
 if [ "$1" = "cat-file" ] && [ "$2" = "--batch" ]; then
   input=$(cat)
   printf '%s\n' "$input" >> "$IOFABRIK_CAPTURE_OID_LOG"
@@ -642,6 +650,9 @@ if [ "$1" = "cat-file" ] && [ "$2" = "--batch" ]; then
   exit $?
 fi
 if [ "$1" = "lfs" ] || [ "$2" = "--filters" ]; then exit 91; fi
+return 0
+}
+inspect "$@"
 exec "$IOFABRIK_CAPTURE_REAL_GIT" "$@"
 `
 	if err := os.WriteFile(wrapper, []byte(script), 0700); err != nil {
@@ -677,6 +688,14 @@ func TestCaptureACDComparisonCancelsEverySubprocessPhase(t *testing.T) {
 			t.Setenv("IOFABRIK_QUERY_STARTED", marker)
 			t.Setenv("IOFABRIK_QUERY_SURVIVED", survived)
 			script := `#!/bin/sh
+inspect() {
+while :; do
+ case "$1" in
+  -c) shift 2 ;;
+  --config-env=*) shift ;;
+  *) break ;;
+ esac
+done
 phase="$1"
 if [ "$1" = diff ] && [ "$2" = --no-index ]; then phase=patch; fi
 if [ "$phase" = "$IOFABRIK_QUERY_PHASE" ]; then
@@ -684,6 +703,8 @@ if [ "$phase" = "$IOFABRIK_QUERY_PHASE" ]; then
  sleep 1
  touch "$IOFABRIK_QUERY_SURVIVED"
 fi
+}
+inspect "$@"
 exec "$IOFABRIK_QUERY_GIT" "$@"
 `
 			wrapper := filepath.Join(directory, "git")

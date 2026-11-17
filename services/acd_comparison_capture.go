@@ -277,7 +277,11 @@ func (g *GitService) captureHistoricalACD(ctx context.Context, tree *gitACDSnaps
 			continue
 		}
 		count++
-		if count > maxWorkingPreviewFiles || entry.Size < 0 || entry.Size > maxWorkingPreviewBytes-total {
+		if entry.Size < 0 {
+			status = ACDPreviewUnreadable
+			continue
+		}
+		if count > maxWorkingPreviewFiles || entry.Size > maxWorkingPreviewBytes-total {
 			status = ACDPreviewOversized
 			continue
 		}
@@ -449,6 +453,11 @@ func (g *GitService) captureACDComparison(ctx context.Context, repo string, requ
 	ctx, cancel := context.WithTimeout(ctx, g.runner.Timeout)
 	defer cancel()
 	fail := func() ACDComparisonCapture { return failedACDComparison(acdComparisonRetry) }
+	read, readErr := g.forLocalRead(ctx, repo)
+	if readErr != nil {
+		return fail()
+	}
+	g = read
 	if ctx.Err() != nil {
 		return fail()
 	}

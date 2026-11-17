@@ -93,7 +93,7 @@ func (g *GitService) captureACDPhysicalSource(ctx context.Context, repo string, 
 			return result
 		}
 		oid := tree.objects[name]
-		if oid == "" || (entry.Mode != "100644" && entry.Mode != "100755") || !reserve(entry.Size) {
+		if oid == "" || entry.Size < 0 || (entry.Mode != "100644" && entry.Mode != "100755") || !reserve(entry.Size) {
 			return result
 		}
 		captured := map[string][]byte{oid: nil}

@@ -389,7 +389,11 @@ func (g *GitService) Status(repoPath string) RepoStatus {
 // upstreams are recognized even when their remote-tracking ref is missing,
 // but ahead/behind counts are not resolved against the remote in that case.
 func (g *GitService) LocalStatus(repoPath string) RepoStatus {
-	return g.status(repoPath, false)
+	read, err := g.forLocalRead(context.Background(), repoPath)
+	if err != nil {
+		return RepoStatus{ChangedFiles: []FileStatus{}, HasError: true, Error: "The project files could not be checked. Refresh the project and try again."}
+	}
+	return read.status(repoPath, false)
 }
 
 func (g *GitService) status(repoPath string, allowRemoteLookup bool) RepoStatus {
