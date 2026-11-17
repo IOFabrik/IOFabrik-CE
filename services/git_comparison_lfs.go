@@ -190,31 +190,32 @@ func (g *GitService) comparisonLFSRenames(ctx context.Context, repo string, file
 
 // comparisonCheckoutContent retains built-in checkout EOL conversion. The
 // operation-local runner disables every configured external driver beforehand.
-func (g *GitService) comparisonCheckoutContent(ctx context.Context, repo, revision, name, oid string) ([]byte, error) {
+func (g *GitService) comparisonCheckoutContent(ctx context.Context, repo, revision, name, oid string) ([]byte, ComparisonSourceKind, error) {
 	size := g.comparisonGit(ctx, repo, "cat-file", "-s", oid)
 	n, err := strconv.ParseInt(strings.TrimSpace(size.Stdout), 10, 64)
 	if !size.Success || err != nil || n < 0 {
-		return nil, fmt.Errorf("source is unavailable")
+		return nil, ComparisonSourceUnavailable, fmt.Errorf("source is unavailable")
 	}
 	if n > maxTextViewerSize {
-		return nil, fmt.Errorf("text limit")
+		return nil, ComparisonSourceUnavailable, fmt.Errorf("text limit")
 	}
 	content := g.comparisonGit(ctx, repo, "cat-file", "--filters", revision+":"+name)
 	if !content.Success {
-		return nil, fmt.Errorf("source is unavailable")
+		return nil, ComparisonSourceUnavailable, fmt.Errorf("source is unavailable")
 	}
 	if len(content.Stdout) > maxTextViewerSize {
-		return nil, fmt.Errorf("text limit")
+		return nil, ComparisonSourceUnavailable, fmt.Errorf("text limit")
 	}
 	data := []byte(content.Stdout)
 	if pointer, ok, err := acdpair.LFSPointer(data); ok {
 		if err != nil {
-			return nil, fmt.Errorf("LFS payload is unavailable")
+			return nil, ComparisonSourceUnavailable, fmt.Errorf("LFS payload is unavailable")
 		}
-		return g.comparisonLocalLFSPayload(ctx, repo, pointer)
+		payload, err := g.comparisonLocalLFSPayload(ctx, repo, pointer)
+		return payload, ComparisonSourceLFSPointer, err
 	}
 	if isLFSPointer(data) {
-		return nil, fmt.Errorf("LFS payload is unavailable")
+		return nil, ComparisonSourceUnavailable, fmt.Errorf("LFS payload is unavailable")
 	}
-	return data, nil
+	return data, ComparisonSourceFile, nil
 }

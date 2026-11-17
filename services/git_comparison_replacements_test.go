@@ -66,7 +66,7 @@ func TestComparisonCapturePreservesReplacementRefs(t *testing.T) {
 				t.Fatal("ordinary Git replacement oracle differs")
 			}
 			svc := NewGitService()
-			working := svc.CaptureFileComparison(repo, FileComparisonRequest{Kind: "working", Path: "Controller.L5X"})
+			working := svc.CaptureFileComparison(t.Context(), repo, FileComparisonRequest{Kind: "working", Path: "Controller.L5X"})
 			if working.HasError || working.OldRevision.Content != want || working.NewRevision.Content != physical || working.FileDiff.HasError || len(working.Files) != map[bool]int{true: 1, false: 0}[oracle != ""] {
 				t.Fatal("private view changed replacement scope or original bytes")
 			}
@@ -74,11 +74,11 @@ func TestComparisonCapturePreservesReplacementRefs(t *testing.T) {
 			if status.HasError || status.HasChanges != (oracle != "") || len(status.ChangedFiles) != len(working.Files) {
 				t.Fatal("replacement interpretation differs between working review and local status")
 			}
-			historical := svc.CaptureFileComparison(repo, FileComparisonRequest{Kind: "refs", Path: "Controller.L5X", OldRef: ref, NewRef: ref})
+			historical := svc.CaptureFileComparison(t.Context(), repo, FileComparisonRequest{Kind: "refs", Path: "Controller.L5X", OldRef: ref, NewRef: ref})
 			if historical.HasError || historical.OldRevision.Content != want || historical.NewRevision.Content != want || len(historical.Files) != 0 || historical.FileDiff.HasError || historical.FileDiff.RawDiff != "" {
 				t.Fatal("immutable original did not use effective replacement bytes")
 			}
-			history := svc.CaptureFileComparison(repo, FileComparisonRequest{Kind: "commit", Path: "Controller.L5X", NewRef: ref})
+			history := svc.CaptureFileComparison(t.Context(), repo, FileComparisonRequest{Kind: "commit", Path: "Controller.L5X", NewRef: ref})
 			if history.HasError || history.OldRevision.State != "absent" || history.NewRevision.Content != want || len(history.Files) != 1 || history.Files[0].Status != "added" {
 				t.Fatal("replacement root commit invented an old project or lost the source")
 			}
@@ -123,7 +123,7 @@ func TestComparisonCaptureHonorsReplacementControls(t *testing.T) {
 			if actionGit(t, repo, "diff", "--name-status", "-z", "HEAD", "--") != "" {
 				t.Fatal("ordinary controlled Git state is not clean")
 			}
-			got := NewGitService().CaptureFileComparison(repo, FileComparisonRequest{Kind: "working", Path: "Controller.L5X"})
+			got := NewGitService().CaptureFileComparison(t.Context(), repo, FileComparisonRequest{Kind: "working", Path: "Controller.L5X"})
 			if got.HasError || got.OldRevision.Content != want || got.NewRevision.Content != want || len(got.Files) != 0 || got.FileDiff.HasError || got.FileDiff.RawDiff != "" {
 				t.Fatal("inherited replacement control changed effective scope or bytes")
 			}
@@ -152,7 +152,7 @@ func TestComparisonCaptureRejectsReplacementPolicyRaces(t *testing.T) {
 					writeComparisonFile(t, repo, "Controller.L5X", "replacement\n")
 				}
 				changed := false
-				got := NewGitService().captureFileComparison(repo, FileComparisonRequest{Kind: "working", Path: "Controller.L5X"}, func() {
+				got := NewGitService().captureFileComparison(t.Context(), repo, FileComparisonRequest{Kind: "working", Path: "Controller.L5X"}, func() {
 					changed = true
 					switch change {
 					case "install":
@@ -206,7 +206,7 @@ func TestComparisonCaptureRefusesNoncanonicalReplacementBase(t *testing.T) {
 	unsetComparisonEnv(t, "GIT_REPLACE_REF_BASE")
 	repo, _, _, _ := comparisonReplacementFixture(t, "blob")
 	t.Setenv("GIT_REPLACE_REF_BASE", "refs/review-prefix")
-	got := NewGitService().CaptureFileComparison(repo, FileComparisonRequest{Kind: "working", Path: "Controller.L5X"})
+	got := NewGitService().CaptureFileComparison(t.Context(), repo, FileComparisonRequest{Kind: "working", Path: "Controller.L5X"})
 	if !got.HasError || got.Identity != "" {
 		t.Fatal("unsupported replacement namespace was treated as complete")
 	}

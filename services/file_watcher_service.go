@@ -16,10 +16,15 @@ import (
 
 // FileWatcherService watches directories for file changes and emits events
 type FileWatcherService struct {
-	app     *application.App
-	bus     *RepoEventBus
-	watcher *fsnotify.Watcher
-	mu      sync.Mutex
+	app                      *application.App
+	bus                      *RepoEventBus
+	watcher                  *fsnotify.Watcher
+	comparisonWatches        map[string]*comparisonWatch
+	comparisonGit            *GitService
+	comparisonStopped        bool
+	comparisonEmit           func(ComparisonWatchState)
+	comparisonBusUnsubscribe func()
+	mu                       sync.Mutex
 	// Lifecycle changes must not hold mu while native watcher operations wait
 	// for the event loop to drain. Suspensions also serialize their removal step.
 	lifecycleMu     sync.Mutex
@@ -67,7 +72,27 @@ func (f *FileWatcherService) SetApp(app *application.App) {
 // made outside the app (a terminal merge, an editor saving a resolved file)
 // invalidate the services that cache repository state.
 func (f *FileWatcherService) SetRepoEventBus(bus *RepoEventBus) {
+	if f.comparisonBusUnsubscribe != nil {
+		f.comparisonBusUnsubscribe()
+	}
 	f.bus = bus
+	f.comparisonBusUnsubscribe = bus.Subscribe(func(event RepoMutated) {
+		// Native scoped events cover working files; the explorer bus is broader.
+		if event.Reason == RepoMutationWorkingTree {
+			return
+		}
+		f.mu.Lock()
+		var leases []*comparisonWatch
+		for _, lease := range f.comparisonWatches {
+			if filepath.Clean(lease.repo) == filepath.Clean(event.RepoPath) {
+				leases = append(leases, lease)
+			}
+		}
+		f.mu.Unlock()
+		for _, lease := range leases {
+			f.invalidateComparisonWatch(lease)
+		}
+	})
 }
 
 // WatchDirectory starts watching a directory for changes

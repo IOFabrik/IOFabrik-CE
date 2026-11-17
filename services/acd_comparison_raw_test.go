@@ -38,7 +38,7 @@ func TestCaptureACDComparisonSourceLessPhysicalOriginals(t *testing.T) {
 				runGitCmd(t, repo, "commit", "-m", "Controlled physical preview edit")
 				request.NewRef = strings.TrimSpace(actionGit(t, repo, "rev-parse", "HEAD"))
 			}
-			control := NewGitService().CaptureFileComparison(repo, request)
+			control := NewGitService().CaptureFileComparison(t.Context(), repo, request)
 			if control.HasError || control.OldRevision.Content != string(oldBody) || control.NewRevision.Content != string(currentBody) {
 				t.Fatal("independent ordinary Raw control is not readable")
 			}

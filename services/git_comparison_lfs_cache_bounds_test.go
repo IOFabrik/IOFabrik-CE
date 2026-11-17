@@ -31,7 +31,7 @@ func TestCaptureFileComparisonLocalLFSOriginalHonorsTextLimit(t *testing.T) {
 	revision := strings.TrimSpace(actionGit(t, fixture.repo, "rev-parse", "HEAD"))
 	trace := filepath.Join(t.TempDir(), "trace")
 	t.Setenv("GIT_TRACE", trace)
-	got := NewGitService().CaptureFileComparison(fixture.repo, FileComparisonRequest{Kind: "refs", Path: "Controller.L5X", OldRef: revision, NewRef: revision})
+	got := NewGitService().CaptureFileComparison(t.Context(), fixture.repo, FileComparisonRequest{Kind: "refs", Path: "Controller.L5X", OldRef: revision, NewRef: revision})
 	if got.HasError || got.OldRevision.State != "unavailable" || got.NewRevision.State != "unavailable" || got.OldRevision.Content != "" || got.NewRevision.Content != "" || !got.FileDiff.HasError || got.FileDiff.RawDiff != "" {
 		t.Fatal("oversized cached payload escaped the text viewer bound")
 	}

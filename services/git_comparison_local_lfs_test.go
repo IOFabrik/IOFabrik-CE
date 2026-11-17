@@ -95,7 +95,7 @@ func TestCaptureFileComparisonReadsVerifiedLocalLFSOriginals(t *testing.T) {
 						request.NewRef = ""
 						oldBody, newBody = fixture.newBody, working
 					}
-					got := NewGitService().CaptureFileComparison(fixture.repo, request)
+					got := NewGitService().CaptureFileComparison(t.Context(), fixture.repo, request)
 					if got.HasError || got.OldRevision.State != "present" || got.NewRevision.State != "present" || got.OldRevision.Content != string(oldBody) || got.NewRevision.Content != string(newBody) || got.FileDiff.HasError {
 						t.Fatalf("%s lost exact already-local originals: captureError=%v old=%s new=%s patchError=%v", kind, got.HasError, got.OldRevision.State, got.NewRevision.State, got.FileDiff.HasError)
 					}
@@ -157,7 +157,7 @@ func TestCaptureFileComparisonRejectsUnverifiedLocalLFSOriginals(t *testing.T) {
 			}
 			trace := filepath.Join(t.TempDir(), "trace")
 			t.Setenv("GIT_TRACE", trace)
-			got := NewGitService().CaptureFileComparison(fixture.repo, FileComparisonRequest{Kind: "refs", Path: "Controller.L5X", OldRef: fixture.oldRef, NewRef: fixture.newRef})
+			got := NewGitService().CaptureFileComparison(t.Context(), fixture.repo, FileComparisonRequest{Kind: "refs", Path: "Controller.L5X", OldRef: fixture.oldRef, NewRef: fixture.newRef})
 			if got.HasError || got.OldRevision.State != "unavailable" || got.OldRevision.Content != "" || !got.FileDiff.HasError || got.FileDiff.RawDiff != "" {
 				t.Fatal("unverified local payload became a readable original or empty supported patch")
 			}
@@ -205,7 +205,7 @@ func TestComparisonQueriesRefuseUnknownActiveFilterScope(t *testing.T) {
 			t.Setenv("GIT_TRACE", trace)
 			service := NewGitService()
 			status := service.LocalStatus(repo)
-			got := service.CaptureFileComparison(repo, FileComparisonRequest{Kind: "working", Path: "Controller.L5X"})
+			got := service.CaptureFileComparison(t.Context(), repo, FileComparisonRequest{Kind: "working", Path: "Controller.L5X"})
 			if !status.HasError || !got.HasError || got.Identity != "" || got.OldRevision.State != "unavailable" || got.NewRevision.State != "unavailable" {
 				t.Fatal("unknown conversion silently certified unchanged source or authoritative scope")
 			}
@@ -249,7 +249,7 @@ func TestComparisonQueriesRefuseConfiguredLFSExtensionScope(t *testing.T) {
 	t.Setenv("GIT_TRACE", trace)
 	svc := NewGitService()
 	status := svc.LocalStatus(fixture.repo)
-	got := svc.CaptureFileComparison(fixture.repo, FileComparisonRequest{Kind: "working", Path: "Controller.L5X"})
+	got := svc.CaptureFileComparison(t.Context(), fixture.repo, FileComparisonRequest{Kind: "working", Path: "Controller.L5X"})
 	if !status.HasError || !got.HasError || got.Identity != "" {
 		t.Fatal("standard filter command names silently blessed unsupported extension conversion")
 	}
@@ -286,7 +286,7 @@ func TestCaptureFileComparisonDoesNotDeliverExtendedLFSPayloadAsOriginal(t *test
 	ref := strings.TrimSpace(actionGit(t, fixture.repo, "rev-parse", "HEAD"))
 	trace := filepath.Join(t.TempDir(), "trace")
 	t.Setenv("GIT_TRACE", trace)
-	got := NewGitService().CaptureFileComparison(fixture.repo, FileComparisonRequest{Kind: "refs", Path: "Controller.L5X", OldRef: ref, NewRef: ref})
+	got := NewGitService().CaptureFileComparison(t.Context(), fixture.repo, FileComparisonRequest{Kind: "refs", Path: "Controller.L5X", OldRef: ref, NewRef: ref})
 	if got.HasError || got.OldRevision.State != "unavailable" || got.NewRevision.State != "unavailable" || got.OldRevision.Content != "" || got.NewRevision.Content != "" || !got.FileDiff.HasError || got.FileDiff.RawDiff != "" {
 		t.Fatal("extended cache representation became a supported original without conversion evidence")
 	}

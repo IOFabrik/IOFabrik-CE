@@ -21,45 +21,48 @@ import (
 // FileComparisonRequest describes a comparison surface, before mutable refs are resolved.
 // A working comparison always uses the last snapshot and the current file, never the index.
 type FileComparisonRequest struct {
-	Kind    string `json:"kind"` // working, commit, refs
-	Path    string `json:"path"`
-	OldPath string `json:"oldPath"`
-	Status  string `json:"status"`
-	OldRef  string `json:"oldRef"`
-	NewRef  string `json:"newRef"`
+	WatchLeaseID string `json:"watchLeaseId,omitempty"`
+	Kind         string `json:"kind"` // working, commit, refs
+	Path         string `json:"path"`
+	OldPath      string `json:"oldPath"`
+	Status       string `json:"status"`
+	OldRef       string `json:"oldRef"`
+	NewRef       string `json:"newRef"`
 }
 
 // ComparisonRevision distinguishes readable empty files, proven absence, and failed reads.
 type ComparisonRevision struct {
-	State    string `json:"state"` // present, absent, unavailable
-	Path     string `json:"path"`
-	Revision string `json:"revision"`
-	Content  string `json:"content"`
-	Error    string `json:"error"`
+	SourceKind ComparisonSourceKind `json:"sourceKind"`
+	State      string               `json:"state"` // present, absent, unavailable
+	Path       string               `json:"path"`
+	Revision   string               `json:"revision"`
+	Content    string               `json:"content"`
+	Error      string               `json:"error"`
 }
 
 // FileComparisonCapture owns every byte used by a file review, including its Raw patch.
 type FileComparisonCapture struct {
-	Identity    string             `json:"identity"`
-	OldRevision ComparisonRevision `json:"oldRevision"`
-	NewRevision ComparisonRevision `json:"newRevision"`
-	Files       []FileStatus       `json:"files"`
-	FileDiff    RawDiffResult      `json:"fileDiff"`
-	HasError    bool               `json:"hasError"`
-	Error       string             `json:"error"`
+	WatchBaseline *ComparisonWatchBaseline `json:"watchBaseline,omitempty"`
+	Identity      string                   `json:"identity"`
+	OldRevision   ComparisonRevision       `json:"oldRevision"`
+	NewRevision   ComparisonRevision       `json:"newRevision"`
+	Files         []FileStatus             `json:"files"`
+	FileDiff      RawDiffResult            `json:"fileDiff"`
+	HasError      bool                     `json:"hasError"`
+	Error         string                   `json:"error"`
 }
 
 // CaptureFileComparison resolves one pair and verifies it before publishing any content.
 // Opening a new review captures again; no symbolic-ref or working-path cache survives it.
-func (g *GitService) CaptureFileComparison(repoPath string, request FileComparisonRequest) FileComparisonCapture {
-	return g.captureFileComparison(repoPath, request, nil)
+func (g *GitService) CaptureFileComparison(ctx context.Context, repoPath string, request FileComparisonRequest) FileComparisonCapture {
+	return g.captureFileComparison(ctx, repoPath, request, nil)
 }
 
 func failedFileCapture(message string) FileComparisonCapture {
 	return FileComparisonCapture{
 		HasError: true, Error: message, Files: []FileStatus{},
-		OldRevision: ComparisonRevision{State: "unavailable", Error: message},
-		NewRevision: ComparisonRevision{State: "unavailable", Error: message},
+		OldRevision: ComparisonRevision{SourceKind: ComparisonSourceUnavailable, State: "unavailable", Error: message},
+		NewRevision: ComparisonRevision{SourceKind: ComparisonSourceUnavailable, State: "unavailable", Error: message},
 		FileDiff:    RawDiffResult{HasError: true, Error: message},
 	}
 }
@@ -387,10 +390,10 @@ func (g *GitService) matchesComparisonBlob(ctx context.Context, repoPath, name, 
 	return err == nil && actual == pointer
 }
 
-func (g *GitService) comparisonRevision(repoPath, name, revision string, working bool) ComparisonRevision {
-	ctx, cancel := context.WithTimeout(context.Background(), g.runner.Timeout)
+func (g *GitService) comparisonRevision(ctx context.Context, repoPath, name, revision string, working bool) ComparisonRevision {
+	ctx, cancel := context.WithTimeout(ctx, g.runner.Timeout)
 	defer cancel()
-	result := ComparisonRevision{State: "unavailable", Path: name, Revision: revision,
+	result := ComparisonRevision{SourceKind: ComparisonSourceUnavailable, State: "unavailable", Path: name, Revision: revision,
 		Error: "This version could not be read. Check that the file is available, then reload."}
 	if working {
 		result.Revision = "working"
@@ -401,7 +404,7 @@ func (g *GitService) comparisonRevision(repoPath, name, revision string, working
 		defer root.Close()
 		info, err := root.Lstat(filepath.FromSlash(name))
 		if comparisonPathAbsent(err) {
-			result.State, result.Error = "absent", ""
+			result.State, result.Error, result.SourceKind = "absent", "", ComparisonSourceAbsent
 			return result
 		}
 		if err != nil || !info.Mode().IsRegular() {
@@ -420,15 +423,18 @@ func (g *GitService) comparisonRevision(repoPath, name, revision string, working
 			result.Error = "This file exceeds the 10 MB text viewer limit. Open it in the default app to inspect it."
 			return result
 		}
+		if _, pointer, pointerErr := acdpair.LFSPointer(data); pointer && pointerErr == nil {
+			result.SourceKind = ComparisonSourceLFSPointer
+		}
 		if isLFSPointer(data) {
 			result.Error = "This file's content is unavailable. Download the project files, then reload."
 			return result
 		}
-		result.State, result.Content, result.Error = "present", string(data), ""
+		result.State, result.Content, result.Error, result.SourceKind = "present", string(data), "", ComparisonSourceFile
 		return result
 	}
 	if revision == "" {
-		result.State, result.Error = "absent", ""
+		result.State, result.Error, result.SourceKind = "absent", "", ComparisonSourceAbsent
 		return result
 	}
 	entry := g.comparisonGit(ctx, repoPath, "ls-tree", "-z", revision, "--", ":(literal)"+name)
@@ -436,7 +442,7 @@ func (g *GitService) comparisonRevision(repoPath, name, revision string, working
 		return result
 	}
 	if entry.Stdout == "" {
-		result.State, result.Error = "absent", ""
+		result.State, result.Error, result.SourceKind = "absent", "", ComparisonSourceAbsent
 		return result
 	}
 	header, path, ok := strings.Cut(strings.TrimSuffix(entry.Stdout, "\x00"), "\t")
@@ -444,7 +450,8 @@ func (g *GitService) comparisonRevision(repoPath, name, revision string, working
 	if !ok || path != name || len(fields) != 3 || fields[1] != "blob" || fields[0] == "120000" {
 		return result
 	}
-	content, readErr := g.comparisonCheckoutContent(ctx, repoPath, revision, name, fields[2])
+	content, sourceKind, readErr := g.comparisonCheckoutContent(ctx, repoPath, revision, name, fields[2])
+	result.SourceKind = sourceKind
 	if readErr != nil {
 		if readErr.Error() == "text limit" {
 			result.Error = "This file exceeds the 10 MB text viewer limit. Open it in the default app to inspect it."
@@ -458,8 +465,9 @@ func (g *GitService) comparisonRevision(repoPath, name, revision string, working
 	return result
 }
 
-func (g *GitService) captureFileComparison(repoPath string, request FileComparisonRequest, afterRead func()) FileComparisonCapture {
-	ctx := context.Background()
+func (g *GitService) captureFileComparison(ctx context.Context, repoPath string, request FileComparisonRequest, afterRead func()) FileComparisonCapture {
+	ctx, cancel := context.WithTimeout(ctx, g.runner.Timeout)
+	defer cancel()
 	read, readErr := g.forLocalRead(ctx, repoPath)
 	if readErr != nil {
 		return failedFileCapture("The project files could not be checked. Refresh the project and try again.")
@@ -478,6 +486,10 @@ func (g *GitService) captureFileComparison(repoPath string, request FileComparis
 		if pathErr != nil {
 			return failedFileCapture("This file cannot be compared. Select a file within the project and try again.")
 		}
+	}
+	watchFence, watchErr := g.comparisonCaptureWatch(ctx, repoPath, request)
+	if watchErr != nil {
+		return failedFileCapture(retry)
 	}
 	if err := g.captureReadPolicy(ctx, repoPath, request.Kind == "working", request.Path, request.OldPath); err != nil {
 		if errors.Is(err, errComparisonGitlinkScope) {
@@ -522,9 +534,12 @@ func (g *GitService) captureFileComparison(repoPath string, request FileComparis
 		}
 	}
 	result := FileComparisonCapture{Files: capturedFiles,
-		OldRevision: g.comparisonRevision(repoPath, previous, old, false),
-		NewRevision: g.comparisonRevision(repoPath, name, current, request.Kind == "working")}
+		OldRevision: g.comparisonRevision(ctx, repoPath, previous, old, false),
+		NewRevision: g.comparisonRevision(ctx, repoPath, name, current, request.Kind == "working")}
 	if (request.Status == "renamed" || request.Status == "copied") && (result.OldRevision.State == "absent" || result.NewRevision.State == "absent") {
+		return failedFileCapture(retry)
+	}
+	if err := watchFence.sample(ctx); err != nil {
 		return failedFileCapture(retry)
 	}
 	if afterRead != nil {
@@ -543,7 +558,7 @@ func (g *GitService) captureFileComparison(repoPath string, request FileComparis
 	if err != nil || !reflect.DeepEqual(files, checkFiles) {
 		return failedFileCapture(retry)
 	}
-	if request.Kind == "working" && result.NewRevision != g.comparisonRevision(repoPath, name, "", true) {
+	if request.Kind == "working" && result.NewRevision != g.comparisonRevision(ctx, repoPath, name, "", true) {
 		return failedFileCapture(retry)
 	}
 	if result.OldRevision.State == "absent" && result.NewRevision.State == "present" {
@@ -567,6 +582,10 @@ func (g *GitService) captureFileComparison(repoPath string, request FileComparis
 		Files    []FileStatus
 	}{result.OldRevision, result.NewRevision, capturedFiles})
 	result.Identity = fmt.Sprintf("%x", sha256.Sum256(identity))
+	result.WatchBaseline, err = watchFence.finish(ctx)
+	if err != nil || ctx.Err() != nil {
+		return failedFileCapture(retry)
+	}
 	return result
 }
 

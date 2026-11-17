@@ -62,7 +62,7 @@ func (g *GitService) captureACDPhysicalSource(ctx context.Context, repo string, 
 	if data, ok := side.bytes[name]; ok {
 		return physicalSourceRevision(side, name, data)
 	}
-	result := acdPhysicalSource{revision: ComparisonRevision{State: "unavailable", Path: name, Revision: side.revision.Revision, Error: "This source version could not be read. Reload to try again."}}
+	result := acdPhysicalSource{revision: ComparisonRevision{SourceKind: ComparisonSourceUnavailable, State: "unavailable", Path: name, Revision: side.revision.Revision, Error: "This source version could not be read. Reload to try again."}}
 	if !acdpair.SafePath(name) || ctx.Err() != nil {
 		return result
 	}
@@ -83,12 +83,14 @@ func (g *GitService) captureACDPhysicalSource(ctx context.Context, repo string, 
 	if !side.working {
 		if tree == nil {
 			result.revision.State = "absent"
+			result.revision.SourceKind = ComparisonSourceAbsent
 			result.revision.Error = ""
 			return result
 		}
 		entry, exists := tree.files[name]
 		if !exists {
 			result.revision.State = "absent"
+			result.revision.SourceKind = ComparisonSourceAbsent
 			result.revision.Error = ""
 			return result
 		}
@@ -118,6 +120,7 @@ func (g *GitService) captureACDPhysicalSource(ctx context.Context, repo string, 
 		info, err := root.Lstat(filepath.FromSlash(prefix))
 		if comparisonPathAbsent(err) {
 			result.revision.State = "absent"
+			result.revision.SourceKind = ComparisonSourceAbsent
 			result.revision.Error = ""
 			result.observation = (previewInventory{paths: observed, status: ACDPreviewMissing}).revision()
 			return result
@@ -131,6 +134,7 @@ func (g *GitService) captureACDPhysicalSource(ctx context.Context, repo string, 
 		if i != len(parts)-1 && !info.IsDir() {
 			if info.Mode().IsRegular() {
 				result.revision.State = "absent"
+				result.revision.SourceKind = ComparisonSourceAbsent
 				result.revision.Error = ""
 			}
 			return result

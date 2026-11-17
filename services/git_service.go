@@ -30,9 +30,10 @@ const localChangesCheckError = "The project state could not be checked. Refresh 
 
 // GitService provides git operations via CLI
 type GitService struct {
-	runner  *CommandRunner
-	bus     *RepoEventBus
-	reviews *sync.Map // working-copy path -> immutable *mergeReview
+	fileWatcher *FileWatcherService
+	runner      *CommandRunner
+	bus         *RepoEventBus
+	reviews     *sync.Map // working-copy path -> immutable *mergeReview
 }
 
 // NewGitService creates a new GitService instance
@@ -1850,7 +1851,7 @@ func (g *GitService) DiffWorkingRaw(repoPath string, filePath string) RawDiffRes
 	// The index can hold a different version and must not choose this baseline.
 	head, err := g.comparisonCommit(context.Background(), repoPath, "HEAD")
 	if err != nil {
-		return g.CaptureFileComparison(repoPath, FileComparisonRequest{Kind: "working", Path: filePath}).FileDiff
+		return g.CaptureFileComparison(context.Background(), repoPath, FileComparisonRequest{Kind: "working", Path: filePath}).FileDiff
 	}
 	diffArgs := []string{"diff", "--textconv", head, "--", filePath}
 	diffResult := g.runner.RunGit(repoPath, diffArgs...)

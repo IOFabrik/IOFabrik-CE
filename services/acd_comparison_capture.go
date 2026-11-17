@@ -26,16 +26,17 @@ type ACDComparisonFile struct {
 	ContentBase64 string `json:"contentBase64"`
 }
 type ACDComparisonRevision struct {
-	State           string              `json:"state"`
-	Revision        string              `json:"revision"`
-	SourcePath      string              `json:"sourcePath"`
-	PreviewPath     string              `json:"previewPath"`
-	Status          ACDPreviewStatus    `json:"status"`
-	Files           []ACDComparisonFile `json:"files"`
-	SourceSHA256    string              `json:"sourceSha256"`
-	SourceSizeBytes int64               `json:"sourceSizeBytes"`
-	ManifestSHA256  string              `json:"manifestSha256"`
-	Error           string              `json:"error"`
+	SourceKind      ComparisonSourceKind `json:"sourceKind"`
+	State           string               `json:"state"`
+	Revision        string               `json:"revision"`
+	SourcePath      string               `json:"sourcePath"`
+	PreviewPath     string               `json:"previewPath"`
+	Status          ACDPreviewStatus     `json:"status"`
+	Files           []ACDComparisonFile  `json:"files"`
+	SourceSHA256    string               `json:"sourceSha256"`
+	SourceSizeBytes int64                `json:"sourceSizeBytes"`
+	ManifestSHA256  string               `json:"manifestSha256"`
+	Error           string               `json:"error"`
 }
 type ACDComparisonFileDiff struct {
 	File             FileStatus         `json:"file"`
@@ -46,13 +47,14 @@ type ACDComparisonFileDiff struct {
 	NewContentBase64 string             `json:"newContentBase64"`
 }
 type ACDComparisonCapture struct {
-	Identity    string                  `json:"identity"`
-	OldRevision ACDComparisonRevision   `json:"oldRevision"`
-	NewRevision ACDComparisonRevision   `json:"newRevision"`
-	Files       []FileStatus            `json:"files"`
-	FileDiffs   []ACDComparisonFileDiff `json:"fileDiffs"`
-	HasError    bool                    `json:"hasError"`
-	Error       string                  `json:"error"`
+	WatchBaseline *ComparisonWatchBaseline `json:"watchBaseline,omitempty"`
+	Identity      string                   `json:"identity"`
+	OldRevision   ACDComparisonRevision    `json:"oldRevision"`
+	NewRevision   ACDComparisonRevision    `json:"newRevision"`
+	Files         []FileStatus             `json:"files"`
+	FileDiffs     []ACDComparisonFileDiff  `json:"fileDiffs"`
+	HasError      bool                     `json:"hasError"`
+	Error         string                   `json:"error"`
 }
 
 // CaptureACDComparison owns the complete selected project pair. No browsing cache,
@@ -64,7 +66,7 @@ func (g *GitService) CaptureACDComparison(ctx context.Context, repoPath string, 
 const acdComparisonRetry = "The project changed while the comparison loaded. Reload to compare the current files."
 
 func failedACDComparison(message string) ACDComparisonCapture {
-	side := ACDComparisonRevision{State: "unavailable", Status: ACDPreviewChanged, Files: []ACDComparisonFile{}, Error: message}
+	side := ACDComparisonRevision{SourceKind: ComparisonSourceUnavailable, State: "unavailable", Status: ACDPreviewChanged, Files: []ACDComparisonFile{}, Error: message}
 	return ACDComparisonCapture{HasError: true, Error: message, OldRevision: side, NewRevision: side, Files: []FileStatus{}, FileDiffs: []ACDComparisonFileDiff{}}
 }
 
@@ -99,7 +101,7 @@ func acdComparisonNotice(status ACDPreviewStatus) string {
 }
 
 func newACDComparisonSide(source, revision string) acdComparisonSide {
-	return acdComparisonSide{revision: ACDComparisonRevision{State: "unavailable", Revision: revision, SourcePath: source,
+	return acdComparisonSide{revision: ACDComparisonRevision{SourceKind: ComparisonSourceUnavailable, State: "unavailable", Revision: revision, SourcePath: source,
 		PreviewPath: acdpair.Preview(source), Status: ACDPreviewMissing, Files: []ACDComparisonFile{}}, bytes: map[string][]byte{}, entries: map[string]acdpair.Entry{}}
 }
 func (s *acdComparisonSide) finish(status ACDPreviewStatus, digest acdpair.Digest) {
@@ -202,6 +204,7 @@ func (g *GitService) captureHistoricalACD(ctx context.Context, tree *gitACDSnaps
 	result := newACDComparisonSide(source, revision)
 	if tree == nil {
 		result.revision.State = "absent"
+		result.revision.SourceKind = ComparisonSourceAbsent
 		return result
 	}
 	result.entries = tree.files
@@ -210,6 +213,7 @@ func (g *GitService) captureHistoricalACD(ctx context.Context, tree *gitACDSnaps
 	status := ACDPreviewVerified
 	if !exists {
 		result.revision.State = "absent"
+		result.revision.SourceKind = ComparisonSourceAbsent
 		status = ACDPreviewMissing
 	}
 	// A source and its directory components must have one portable spelling.
@@ -300,12 +304,17 @@ func (g *GitService) captureHistoricalACD(ctx context.Context, tree *gitACDSnaps
 		return result
 	}
 	digest := digests[sourceOID]
+	if exists && digest.SHA256 != "" {
+		result.revision.SourceKind = ComparisonSourceFile
+	}
 	if data, ok := captured[sourceOID]; ok && sourceEntry.Size <= 1024 {
 		if identity, pointer, e := acdpair.LFSPointer(data); pointer {
 			if e != nil {
+				result.revision.SourceKind = ComparisonSourceUnavailable
 				status = ACDPreviewInvalid
 			} else {
 				digest = identity
+				result.revision.SourceKind = ComparisonSourceLFSPointer
 			}
 		}
 	}
@@ -351,6 +360,7 @@ func (g *GitService) captureCurrentACD(ctx context.Context, repo, source string)
 	inventory := scanWorkingPreview(ctx, root, source)
 	if _, err := root.Lstat(filepath.FromSlash(source)); comparisonPathAbsent(err) {
 		result.revision.State = "absent"
+		result.revision.SourceKind = ComparisonSourceAbsent
 	}
 	captured := captureWorkingPreview(ctx, root, source, inventory)
 	for name, info := range inventory.paths {
@@ -374,6 +384,9 @@ func (g *GitService) captureCurrentACD(ctx context.Context, repo, source string)
 			}
 		}
 	}
+	if digest.SHA256 != "" {
+		result.revision.SourceKind = ComparisonSourceFile
+	}
 	result.complete = inventory.status == ACDPreviewVerified
 	result.finish(captured.Status, digest)
 	if digest.SizeBytes <= 1024 && digest.SHA256 != "" {
@@ -383,7 +396,11 @@ func (g *GitService) captureCurrentACD(ctx context.Context, repo, source string)
 				data, readErr := io.ReadAll(io.LimitReader(previewContextReader{ctx, file}, 1025))
 				file.Close()
 				if readErr == nil && acdpair.HashBytes(data) == digest {
-					if _, pointer, _ := acdpair.LFSPointer(data); pointer {
+					if _, pointer, pointerErr := acdpair.LFSPointer(data); pointer {
+						result.revision.SourceKind = ComparisonSourceUnavailable
+						if pointerErr == nil {
+							result.revision.SourceKind = ComparisonSourceLFSPointer
+						}
 						result.revision.Error = "This project's content is unavailable. Download the project files, then reload."
 					}
 				}
@@ -394,8 +411,9 @@ func (g *GitService) captureCurrentACD(ctx context.Context, repo, source string)
 }
 
 func (s acdComparisonSide) rawRevision(name string) ComparisonRevision {
-	result := ComparisonRevision{State: "unavailable", Path: name, Revision: s.revision.Revision, Error: "This source version could not be read. Reload to try again."}
+	result := ComparisonRevision{SourceKind: ComparisonSourceUnavailable, State: "unavailable", Path: name, Revision: s.revision.Revision, Error: "This source version could not be read. Reload to try again."}
 	if data, ok := s.bytes[name]; ok {
+		result.SourceKind = ComparisonSourceFile
 		if !utf8.Valid(data) {
 			result.Error = "This source uses an unsupported text encoding. Inspect the original file in its default app."
 			return result
@@ -420,6 +438,7 @@ func (s acdComparisonSide) rawRevision(name string) ComparisonRevision {
 			info, readErr := root.Lstat(filepath.FromSlash(strings.Join(parts[:i+1], "/")))
 			if comparisonPathAbsent(readErr) {
 				result.State = "absent"
+				result.SourceKind = ComparisonSourceAbsent
 				result.Error = ""
 				return result
 			}
@@ -432,6 +451,7 @@ func (s acdComparisonSide) rawRevision(name string) ComparisonRevision {
 		return result
 	}
 	result.State = "absent"
+	result.SourceKind = ComparisonSourceAbsent
 	result.Error = ""
 	return result
 }
@@ -581,6 +601,14 @@ func (g *GitService) captureACDComparison(ctx context.Context, repo string, requ
 			return !comparisonPathAbsent(err)
 		})
 	}
+	var watchScopes []comparisonWatchScope
+	if request.Kind == "working" && !newUnknown {
+		watchScopes = append(watchScopes, comparisonWatchScope{path: filepath.Join(repo, filepath.FromSlash(newSource))}, comparisonWatchScope{path: filepath.Join(repo, filepath.FromSlash(acdpair.Preview(newSource))), recursive: true})
+	}
+	watchFence, watchErr := g.comparisonCaptureWatch(ctx, repo, request, watchScopes...)
+	if watchErr != nil {
+		return fail()
+	}
 	var previousSide acdComparisonSide
 	if oldUnknown {
 		previousSide = unavailableACDPhysicalContext(repo, old, previous, oldTree, false)
@@ -654,6 +682,9 @@ func (g *GitService) captureACDComparison(ctx context.Context, repo string, requ
 		result.FileDiffs = append(result.FileDiffs, ACDComparisonFileDiff{File: file, OldRevision: previousRevision, NewRevision: nextRevision, FileDiff: raw,
 			OldContentBase64: previousPhysical.encoded, NewContentBase64: currentPhysical.encoded})
 	}
+	if err := watchFence.sample(ctx); err != nil {
+		return fail()
+	}
 	if afterRead != nil {
 		afterRead()
 	}
@@ -706,5 +737,9 @@ func (g *GitService) captureACDComparison(ctx context.Context, repo string, requ
 	}
 	identity, _ := json.Marshal(result)
 	result.Identity = fmt.Sprintf("%x", sha256.Sum256(identity))
+	result.WatchBaseline, err = watchFence.finish(ctx)
+	if err != nil || ctx.Err() != nil {
+		return fail()
+	}
 	return result
 }

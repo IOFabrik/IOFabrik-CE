@@ -114,6 +114,28 @@ func (f *FileWatcherService) suspendSubtree(path string) (func(), error) {
 	suspension := &fileWatchSuspension{path: filepath.Clean(path)}
 	f.mu.Lock()
 	f.suspensions[suspension] = struct{}{}
+	// Review coverage has a gap when publication removes native handles. Close
+	// every affected owner before the swap; only a fresh lease can restore trust.
+	type suspendedComparison struct {
+		lease  *comparisonWatch
+		native *fsnotify.Watcher
+		state  ComparisonWatchState
+	}
+	var reviews []suspendedComparison
+	for _, lease := range f.comparisonWatches {
+		for _, scope := range lease.scopes {
+			if watchPathWithin(suspension.path, scope.path) || (scope.recursive && watchPathWithin(scope.path, suspension.path)) {
+				lease.unavailable = true
+				lease.identity = ""
+				lease.revision++
+				native := lease.watcher
+				lease.watcher = nil
+				lease.cancel()
+				reviews = append(reviews, suspendedComparison{lease, native, f.comparisonStateLocked(lease)})
+				break
+			}
+		}
+	}
 	watcher := f.watcher
 	var pending []chan struct{}
 	for add := range f.pendingAdds {
@@ -122,6 +144,14 @@ func (f *FileWatcherService) suspendSubtree(path string) (func(), error) {
 		}
 	}
 	f.mu.Unlock()
+	for _, review := range reviews {
+		if review.native != nil {
+			review.lease.op.Lock()
+			_ = review.native.Close()
+			review.lease.op.Unlock()
+		}
+		f.emitComparisonWatch(review.state)
+	}
 	var once sync.Once
 	resume := func() { once.Do(func() { f.resumeSubtree(suspension) }) }
 	for _, done := range pending {

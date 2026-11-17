@@ -57,7 +57,7 @@ func TestComparisonQueriesDoNotFetchPromisedBlobs(t *testing.T) {
 					t.Error("missing project objects became verified context")
 				}
 			case "L5X":
-				got := svc.CaptureFileComparison(clone, request)
+				got := svc.CaptureFileComparison(t.Context(), clone, request)
 				if !got.HasError && (got.OldRevision.State != "unavailable" || got.NewRevision.State != "unavailable" || !got.FileDiff.HasError) {
 					t.Error("missing source objects became readable text")
 				}
@@ -114,7 +114,7 @@ func TestComparisonQueriesDoNotRunCleanFilters(t *testing.T) {
 						t.Error("unknown conversion must make authoritative context scope unavailable")
 					}
 				case "L5X":
-					if got := svc.CaptureFileComparison(repo, FileComparisonRequest{Kind: "working", Path: selected}); !got.HasError || got.Identity != "" {
+					if got := svc.CaptureFileComparison(t.Context(), repo, FileComparisonRequest{Kind: "working", Path: selected}); !got.HasError || got.Identity != "" {
 						t.Error("unknown conversion must make authoritative file scope unavailable")
 					}
 				case "LocalStatus":
@@ -152,7 +152,7 @@ func TestComparisonQueriesKeepHydratedLFSIdentityWithoutFilters(t *testing.T) {
 	t.Setenv("GIT_TRACE", trace)
 	svc := NewGitService()
 	status := svc.LocalStatus(repo)
-	got := svc.CaptureFileComparison(repo, FileComparisonRequest{Kind: "working", Path: "Controller.L5X"})
+	got := svc.CaptureFileComparison(t.Context(), repo, FileComparisonRequest{Kind: "working", Path: "Controller.L5X"})
 	if status.HasError || status.HasChanges || len(status.ChangedFiles) != 0 || got.HasError || len(got.Files) != 0 {
 		t.Error("unchanged hydrated content must not become an edit")
 	}

@@ -68,7 +68,7 @@ func TestComparisonCaptureRejectsLateConversionPolicy(t *testing.T) {
 				}
 				svc := NewGitService()
 				if surface == "file" {
-					got := svc.captureFileComparison(repo, FileComparisonRequest{Kind: "working", Path: name}, afterRead)
+					got := svc.captureFileComparison(t.Context(), repo, FileComparisonRequest{Kind: "working", Path: name}, afterRead)
 					if !changed || !got.HasError || got.Identity != "" || got.OldRevision.Content != "" || got.NewRevision.Content != "" {
 						t.Error("changed conversion policy published a file capture")
 					}
@@ -126,7 +126,7 @@ exec "$IOFABRIK_POLICY_REAL_GIT" "$@"
 	resolvedGit = wrapper
 	resolveMu.Unlock()
 	t.Cleanup(RefreshCLIPaths)
-	got := NewGitService().CaptureFileComparison(repo, FileComparisonRequest{Kind: "working", Path: "Controller.L5X"})
+	got := NewGitService().CaptureFileComparison(t.Context(), repo, FileComparisonRequest{Kind: "working", Path: "Controller.L5X"})
 	if _, err := os.Stat(changed); err != nil {
 		t.Fatal("controlled command-boundary race did not run")
 	}
@@ -168,7 +168,7 @@ func TestComparisonWorkingGitlinksAreExplicitlyUnavailable(t *testing.T) {
 	writeComparisonFile(t, child, "nested.txt", "changed nested source\n")
 	svc := NewGitService()
 	status := svc.LocalStatus(repo)
-	got := svc.CaptureFileComparison(repo, FileComparisonRequest{Kind: "working", Path: "Controller.L5X"})
+	got := svc.CaptureFileComparison(t.Context(), repo, FileComparisonRequest{Kind: "working", Path: "Controller.L5X"})
 	if !status.HasError || !got.HasError || got.Identity != "" {
 		t.Error("working scope hid or inspected an unsupported nested worktree")
 	}
@@ -177,7 +177,7 @@ func TestComparisonWorkingGitlinksAreExplicitlyUnavailable(t *testing.T) {
 	} else if err != nil && !os.IsNotExist(err) {
 		t.Fatal(err)
 	}
-	historical := svc.CaptureFileComparison(repo, FileComparisonRequest{Kind: "refs", Path: "Controller.L5X", OldRef: ref, NewRef: ref})
+	historical := svc.CaptureFileComparison(t.Context(), repo, FileComparisonRequest{Kind: "refs", Path: "Controller.L5X", OldRef: ref, NewRef: ref})
 	if historical.HasError || historical.OldRevision.Content != "saved\n" || historical.NewRevision.Content != "saved\n" {
 		t.Fatal("unsupported nested worktree discarded immutable top-level tree evidence")
 	}
@@ -194,7 +194,7 @@ func TestComparisonWorkingGitlinksAreExplicitlyUnavailable(t *testing.T) {
 	if err := os.Remove(marker); err != nil && !os.IsNotExist(err) {
 		t.Fatal(err)
 	}
-	updated := svc.CaptureFileComparison(repo, FileComparisonRequest{Kind: "refs", Path: "Controller.L5X", OldRef: ref, NewRef: nextParent})
+	updated := svc.CaptureFileComparison(t.Context(), repo, FileComparisonRequest{Kind: "refs", Path: "Controller.L5X", OldRef: ref, NewRef: nextParent})
 	found := false
 	for _, file := range updated.Files {
 		if file.Path == "Nested" && file.Status == "modified" {
