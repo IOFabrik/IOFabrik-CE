@@ -9,6 +9,7 @@ import ControllerCollections, { TrendDetails } from '../../file/l5x/ControllerCo
 import OrderedItems from '../../file/l5x/OrderedItems';
 import { L5XRoutineViewer } from '../../file/l5x/L5XRoutineViewer';
 import { DataTypeTable } from '../../file/l5x/DataTypeTable';
+import { dataTypeNameKey, findReferencedDataType } from '../../file/l5x/data-type-reference';
 import type { TabData } from '../../file/l5x/useTabs';
 import { EntityDiffInspector } from './EntityDiffInspector';
 import { SourceAttributeComparison } from './SourceAttributeComparison';
@@ -45,13 +46,16 @@ const ContextDetails = memo(function ContextDetails({ context, selection, side, 
   const { controller } = context;
   const document = context.document ?? context.preview?.parseResult.data;
   const { data, value } = selection;
-  const catalog = controller.dataTypeCatalog ?? controller.dataTypes;
+  const catalog = useMemo(() => {
+    const declared = new Set(controller.dataTypes.map(type => dataTypeNameKey(type.name)));
+    return [...controller.dataTypes, ...(controller.dataTypeCatalog ?? []).filter(type => !declared.has(dataTypeNameKey(type.name)))];
+  }, [controller]);
   const [missingTarget, setMissingTarget] = useState(false);
   const instructionContext = useMemo(() => data.type === 'routine' || data.type === 'aoi-routine'
     ? createInstructionContextFromController(controller) : undefined, [controller, data.type]);
   const open = useCallback((data: TabData, title: string, original?: object) => {
     // Existing declaration views supply a source datatype reference by name, not an object.
-    const target = original ?? (data.type === 'data-type' ? unique(catalog.filter(type => type.name === data.dataTypeName)) : undefined);
+    const target = original ?? (data.type === 'data-type' ? findReferencedDataType(catalog, data.dataTypeName) : undefined);
     if (!target) { setMissingTarget(true); return; }
     setMissingTarget(false); onOpen(data, title, target, side);
   }, [catalog, onOpen, side]);
@@ -72,7 +76,7 @@ const ContextDetails = memo(function ContextDetails({ context, selection, side, 
           { type: 'metadata', target: { kind: 'module', name: module.parentModuleName ?? '' } }, unique(parents)));
         links.push(link('Module configuration', { type: 'module', moduleName: module.name, moduleId: module.id }, module));
         for (const name of new Set(module.connections.flatMap(connection => [connection.inputDataType, connection.outputDataType]))) {
-          if (name) links.push(link(`Data type: ${name}`, { type: 'data-type', dataTypeName: name }, unique(catalog.filter(type => type.name === name))));
+          if (name) links.push(link(`Data type: ${name}`, { type: 'data-type', dataTypeName: name }, findReferencedDataType(catalog, name)));
         }
         details = <><ModuleSourceDetails module={module} document={document} label={label} /><div className="flex flex-wrap gap-1">{links}</div></>;
         break;

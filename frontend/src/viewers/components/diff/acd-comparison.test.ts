@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ACDComparisonCapture } from '../../../../bindings/iofabrik/services/models';
-import { capture, contentRoot, revision, stPath } from './acd-comparison-fixtures.test-support';
+import { capture, contentRoot, revision, routinePath, stPath } from './acd-comparison-fixtures.test-support';
 import { buildCapturedACDNavigation, openCapturedACDComparison } from './acd-comparison';
 
 describe('captured ACD subject ownership', () => {
@@ -54,5 +54,24 @@ describe('captured ACD subject ownership', () => {
     expect(entity.oldContext.state).toBe('unavailable');
     expect(entity.newSelection?.value).toBe(current.programs[0]);
     expect(entity.oldSelection).toBeUndefined();
+  });
+
+  it('keeps descriptor properties and sidecar body records on their own physical file views', async () => {
+    const descriptor = (description: string) => `<Routine Name="Logic" Type="ST"><Description><![CDATA[${description}]]></Description><STContent/></Routine>`;
+    const pair = capture(revision(1, undefined, { [routinePath]: descriptor('Previous description') }),
+      revision(2, undefined, { [routinePath]: descriptor('Current description') }), [routinePath, stPath]);
+    const comparison = await openCapturedACDComparison(ACDComparisonCapture.createFrom(pair), new AbortController().signal);
+    const navigation = buildCapturedACDNavigation(comparison);
+    const changes = (id: string) => navigation.subjectEntities.get(id)!.flatMap(entity => entity.changes);
+    const descriptorChange = changes(comparison.subjects[0].id).find(change => change.kind === 'routine');
+    const sidecarChange = changes(comparison.subjects[1].id).find(change => change.kind === 'routine');
+    if (descriptorChange?.kind !== 'routine' || sidecarChange?.kind !== 'routine') throw new Error('Missing routine source records');
+    expect(descriptorChange.routineDiff.propertyChanges).toContainEqual(expect.objectContaining({
+      property: 'description', oldValue: 'Previous description', newValue: 'Current description',
+    }));
+    expect(descriptorChange.routineDiff.stDiff).toBeUndefined();
+    expect(sidecarChange.routineDiff.stDiff?.oldText).toBe('Value := 1;\n');
+    expect(sidecarChange.routineDiff.stDiff?.newText).toBe('Value := 2;\n');
+    expect(sidecarChange.routineDiff.propertyChanges).toEqual([]);
   });
 });

@@ -113,15 +113,16 @@ function comparisonContext(side: CapturedACDRevision): L5XComparisonContext {
 /** Organize already captured originals and comparison records without more parsing or comparison. */
 export function buildCapturedACDNavigation(comparison: CapturedACDComparison) {
   const oldContext = comparisonContext(comparison.previous), newContext = comparisonContext(comparison.current);
-  const changes = comparison.subjects.flatMap(subject => {
-    if (!subject.scoped?.typed) return [];
+  const subjectChanges = new Map<string, L5XDiffChangeEntity[]>(comparison.subjects.map(subject => {
+    if (!subject.scoped?.typed) return [subject.id, []] as const;
     const model = buildL5XDiffLayoutViewModel({
       oldController: oldContext.state === 'available' ? oldContext.controller : undefined,
       newController: newContext.state === 'available' ? newContext.controller : undefined,
       diff: subject.scoped.typed, scope: subject.id,
     });
-    return Object.values(model.entitiesByTabId).filter((entity): entity is L5XDiffChangeEntity => entity.kind !== 'navigation');
-  });
+    return [subject.id, Object.values(model.entitiesByTabId).filter((entity): entity is L5XDiffChangeEntity => entity.kind !== 'navigation')] as const;
+  }));
+  const changes = [...subjectChanges.values()].flat();
   const organizer = buildComparisonOrganizer({ oldContext, newContext, changes,
     pairings: comparison.subjects.flatMap(subject => subject.scoped?.entries ?? []),
     correspondence: comparison.subjects.flatMap(subject => subject.scoped?.correspondence ?? []),
@@ -146,5 +147,11 @@ export function buildCapturedACDNavigation(comparison: CapturedACDComparison) {
     }
     return [subject.id, [...ids]] as const;
   }));
-  return { ...organizer, subjectSelectionIds };
+  const subjectEntities = new Map(comparison.subjects.map(subject => {
+    const records = new Set((subjectChanges.get(subject.id) ?? []).map(change => change.tab));
+    const entities = (subjectSelectionIds.get(subject.id) ?? []).map(id => organizer.entitiesByTabId[id])
+      .filter(Boolean).map(entity => ({ ...entity, changes: entity.changes.filter(change => records.has(change.tab)) }));
+    return [subject.id, entities] as const;
+  }));
+  return { ...organizer, subjectSelectionIds, subjectEntities };
 }

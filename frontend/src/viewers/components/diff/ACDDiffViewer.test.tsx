@@ -70,6 +70,22 @@ describe('eager captured ACD comparison', () => {
     expect(bridge.capture).toHaveBeenCalledOnce(); expect(bridge.other).not.toHaveBeenCalled();
   });
 
+  it('keeps each physical file scoped when its descriptor and sidecar change together', async () => {
+    const descriptor = (description: string) => `<Routine Name="Logic" Type="ST"><Description><![CDATA[${description}]]></Description><STContent/></Routine>`;
+    const pair = capture(revision(1, undefined, { [routinePath]: descriptor('Previous description') }),
+      revision(2, undefined, { [routinePath]: descriptor('Current description') }), [routinePath, stPath]);
+    bridge.capture.mockResolvedValueOnce(pair); open(working(pair.files[0].path));
+    const file = await screen.findByRole('region', { name: 'PLC file comparison' });
+    expect(file).toHaveTextContent('Previous description');
+    expect(file).toHaveTextContent('Current description');
+    expect(within(file).queryByRole('table', { name: 'Structured Text comparison' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: `Select file Projects/Plant.preview/${stPath}` }));
+    const body = await screen.findByRole('table', { name: 'Structured Text comparison' });
+    expect(body).toHaveTextContent('Value := 1;'); expect(body).toHaveTextContent('Value := 2;');
+    expect(bridge.capture).toHaveBeenCalledOnce(); expect(bridge.other).not.toHaveBeenCalled();
+    expect(openExplodedPreview).toHaveBeenCalledTimes(2); expect(compareExplodedPreviews).toHaveBeenCalledOnce();
+  });
+
   it('loads all complete contexts and subjects once, then selects Pretty and exact Raw without bridge reads', async () => {
     open();
     expect(await screen.findByRole('table', { name: 'Structured Text comparison' })).toHaveTextContent('Value := 1;');

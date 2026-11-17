@@ -123,9 +123,7 @@ function ACDDiffSession(request: DiffRenderRequest) {
       {tabs.map(tab => {
         const item = comparison.subjects.find(subject => subject.id === tab.id);
         const entity = navigation?.entitiesByTabId[tab.id];
-        const owners = (navigation?.subjectSelectionIds.get(tab.id) ?? []).flatMap(id => {
-          const owner = navigation?.entitiesByTabId[id]; return owner?.kind === 'navigation' ? [owner] : [];
-        });
+        const owners = navigation?.subjectEntities.get(tab.id) ?? [];
         return <div key={tab.id} hidden={activeTabId !== tab.id} className="h-full min-h-0">
           {item ? <ACDSubjectComparison subject={item} entities={owners} onOpen={select} onOpenData={openData} />
             : entity?.kind === 'navigation' ? <NavigationComparisonInspector entity={entity} isDarkMode={isDarkMode} onOpen={openData} /> : null}

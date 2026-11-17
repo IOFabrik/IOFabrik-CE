@@ -82,5 +82,22 @@ describe('exact original comparison context', () => {
     const view = within(screen.getByRole('region', { name: 'Previous version' }));
     fireEvent.click(view.getByRole('button', { name: 'Parameters' }));
     expect(onOpen).toHaveBeenCalledWith({ type: 'aoi-parameters', aoiName: 'Repeated' }, 'Parameters', selected, 'old');
+    expect(onOpen.mock.calls[0][2]).toBe(selected);
+  });
+
+  it('opens the exported datatype original from a real source-backed member reference', () => {
+    const previous = parseL5XDocument(source('<DataTypes><DataType Name="Outer" Family="NoFamily" Class="User"><Members><Member Name="InnerValue" DataType="Inner" Dimension="0" Hidden="false"/></Members></DataType><DataType Name="Inner" Family="NoFamily" Class="User"><Members><Member Name="Value" DataType="DINT" Dimension="0" Hidden="false"/></Members></DataType></DataTypes>'));
+    const [outer, inner] = previous.controller!.dataTypes;
+    expect(previous.controller!.dataTypeCatalog?.find(type => type.name === 'Inner')).not.toBe(inner);
+    const onOpen = vi.fn();
+    const entity: L5XDiffNavigationEntity = { ...base,
+      oldContext: { state: 'available', controller: previous.controller!, document: previous.data }, newContext: { state: 'absent' },
+      oldSelection: { data: { type: 'data-type', dataTypeName: 'Outer', view: 'table' }, value: outer, origins: [] },
+      pairing: 'old-only', changes: [],
+    };
+    render(<NavigationComparisonInspector entity={entity} isDarkMode={false} onOpen={onOpen} />);
+    fireEvent.click(within(screen.getByRole('region', { name: 'Previous version' })).getByRole('button', { name: 'Open Inner' }));
+    expect(onOpen).toHaveBeenCalledWith({ type: 'data-type', dataTypeName: 'Inner', view: 'table' }, 'Inner', inner, 'old');
+    expect(onOpen.mock.calls[0][2]).toBe(inner);
   });
 });
