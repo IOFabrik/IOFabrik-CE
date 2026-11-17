@@ -63,6 +63,8 @@ interface ResolveCommitBranchNameParams {
 }
 
 interface CommitOverviewPanelProps {
+  reviewTabId?: string;
+  isActive?: boolean;
   repoPath: string | null;
   commit: CommitDetail;
   graphCommits?: GraphCommit[];
@@ -429,6 +431,8 @@ const CommitFileList = memo(function CommitFileList({ files, onFileSelect, onRes
 });
 
 function CommitOverviewPanel({
+  reviewTabId,
+  isActive,
   repoPath,
   commit,
   graphCommits = [],
@@ -529,6 +533,8 @@ function CommitOverviewPanel({
         />
         <div className="flex-1 overflow-hidden min-h-0">
           <DiffRenderer
+            reviewTabId={reviewTabId}
+            isActive={isActive}
             {...buildCommitDiffRequest({
               repoPath,
               filePath: selectedFilePath,
