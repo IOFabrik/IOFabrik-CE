@@ -63,6 +63,12 @@ func failedFileCapture(message string) FileComparisonCapture {
 	}
 }
 
+// A non-directory ancestor proves that its former child does not exist.
+// Permission, I/O, and integrity failures never establish absence.
+func comparisonPathAbsent(err error) bool {
+	return errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
+}
+
 func comparisonPath(repoPath, name string) (string, error) {
 	rel, err := toRepoRelativePath(repoPath, name)
 	if err != nil || rel == "" || strings.ContainsRune(rel, 0) || strings.HasPrefix(rel, ":") {
@@ -237,7 +243,7 @@ func (g *GitService) comparisonFiles(repoPath, old, current string) ([]FileStatu
 			if name == "" || seen[name] {
 				continue
 			}
-			if _, err := os.Lstat(filepath.Join(repoPath, filepath.FromSlash(name))); os.IsNotExist(err) {
+			if _, err := os.Lstat(filepath.Join(repoPath, filepath.FromSlash(name))); comparisonPathAbsent(err) {
 				continue
 			}
 			seen[name] = true
@@ -259,7 +265,7 @@ func (g *GitService) comparisonFiles(repoPath, old, current string) ([]FileStatu
 // Only an independent current entry establishes a recreated copy source.
 func (g *GitService) recreatedRenameSource(repoPath, oldPath, newPath string) (bool, error) {
 	oldInfo, err := os.Lstat(filepath.Join(repoPath, filepath.FromSlash(oldPath)))
-	if os.IsNotExist(err) || errors.Is(err, syscall.ENOTDIR) {
+	if comparisonPathAbsent(err) {
 		return false, nil
 	}
 	if err != nil {
@@ -269,7 +275,7 @@ func (g *GitService) recreatedRenameSource(repoPath, oldPath, newPath string) (b
 		return false, nil
 	}
 	newInfo, err := os.Lstat(filepath.Join(repoPath, filepath.FromSlash(newPath)))
-	if os.IsNotExist(err) || errors.Is(err, syscall.ENOTDIR) {
+	if comparisonPathAbsent(err) {
 		return true, nil
 	}
 	if err != nil {
@@ -341,7 +347,7 @@ func (g *GitService) comparisonRevision(repoPath, name, revision string, working
 		}
 		defer root.Close()
 		info, err := root.Lstat(filepath.FromSlash(name))
-		if os.IsNotExist(err) {
+		if comparisonPathAbsent(err) {
 			result.State, result.Error = "absent", ""
 			return result
 		}

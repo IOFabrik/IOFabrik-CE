@@ -432,6 +432,46 @@ func TestRenamedSourceWithParentReplacedByFile(t *testing.T) {
 	}
 }
 
+func TestComparisonAbsentChildWhenParentBecomesFile(t *testing.T) {
+	for _, committed := range []bool{true, false} {
+		t.Run(map[bool]string{true: "saved", false: "unborn"}[committed], func(t *testing.T) {
+			repo := createTestRepo(t)
+			defer cleanupTestRepo(t, repo)
+			writeComparisonFile(t, repo, "Folder/Original.L5X", "source\n")
+			runGitCmd(t, repo, "add", ".")
+			if committed {
+				runGitCmd(t, repo, "commit", "-m", "baseline")
+			}
+			if err := os.RemoveAll(filepath.Join(repo, "Folder")); err != nil {
+				t.Fatal(err)
+			}
+			writeComparisonFile(t, repo, "Folder", "current parent file\n")
+			svc := NewGitService()
+			status := svc.LocalStatus(repo)
+			if status.HasError {
+				t.Fatal("parent replacement must not disable the file list")
+			}
+			if !committed {
+				for _, file := range status.ChangedFiles {
+					if file.Path == "Folder/Original.L5X" {
+						t.Fatal("absent staged child was invented as a current addition")
+					}
+				}
+			}
+			capture := svc.CaptureFileComparison(repo, FileComparisonRequest{Kind: "working", Path: "Folder/Original.L5X"})
+			if capture.HasError || capture.FileDiff.HasError || capture.NewRevision.State != "absent" {
+				t.Fatal("non-directory ancestor must prove current child absence")
+			}
+			if committed && (capture.OldRevision.State != "present" || capture.FileDiff.Status != "deleted" || !strings.Contains(capture.FileDiff.RawDiff, "-source\n")) {
+				t.Fatal("saved child deletion lost its actual pair")
+			}
+			if !committed && (capture.OldRevision.State != "absent" || capture.FileDiff.RawDiff != "") {
+				t.Fatal("an unborn absent child must not produce an addition")
+			}
+		})
+	}
+}
+
 func TestCaptureFileComparison_RealCorpus(t *testing.T) {
 	// Private input paths are opt-in. Originals never enter this repository.
 	var cases []struct{ Name, A, B, C string }
