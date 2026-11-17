@@ -21,6 +21,7 @@ type FileComparisonRequest struct {
 	Kind    string `json:"kind"` // working, commit, refs
 	Path    string `json:"path"`
 	OldPath string `json:"oldPath"`
+	Status  string `json:"status"`
 	OldRef  string `json:"oldRef"`
 	NewRef  string `json:"newRef"`
 }
@@ -130,7 +131,7 @@ func (g *GitService) comparisonPair(repoPath string, request FileComparisonReque
 func (g *GitService) comparisonFiles(repoPath, old, current string) ([]FileStatus, error) {
 	files := []FileStatus{}
 	if old != "" {
-		args := []string{"diff", "--no-ext-diff", "--name-status", "-z", "-M", "-C", "--find-copies-harder", old}
+		args := []string{"diff", "--no-ext-diff", "--name-status", "-z", "-M", old}
 		if current != "" {
 			args = append(args, current)
 		}
@@ -349,7 +350,9 @@ func (g *GitService) captureFileComparison(repoPath string, request FileComparis
 	}
 	request.Path = name
 	if request.OldPath != "" {
-		if _, err := comparisonPath(repoPath, request.OldPath); err != nil {
+		var pathErr error
+		request.OldPath, pathErr = comparisonPath(repoPath, request.OldPath)
+		if pathErr != nil {
 			return failedFileCapture("This file cannot be compared. Select a file within the project and try again.")
 		}
 	}
@@ -363,6 +366,7 @@ func (g *GitService) captureFileComparison(repoPath string, request FileComparis
 	}
 	previous := name
 	status := "modified"
+	capturedFiles := append([]FileStatus{}, files...)
 	for _, file := range files {
 		if file.Path == name {
 			status = file.Status
@@ -372,9 +376,25 @@ func (g *GitService) captureFileComparison(repoPath string, request FileComparis
 			break
 		}
 	}
-	result := FileComparisonCapture{Files: files,
+	// Retain an explicit Git source record from the comparison surface. In
+	// particular, do not guess that an Added file is a copy of another project.
+	if request.Status == "renamed" || request.Status == "copied" {
+		if request.OldPath == "" {
+			return failedFileCapture(retry)
+		}
+		previous, status = request.OldPath, request.Status
+		for i := range capturedFiles {
+			if capturedFiles[i].Path == name {
+				capturedFiles[i].OldPath, capturedFiles[i].Status = previous, status
+			}
+		}
+	}
+	result := FileComparisonCapture{Files: capturedFiles,
 		OldRevision: g.comparisonRevision(repoPath, previous, old, false),
 		NewRevision: g.comparisonRevision(repoPath, name, current, request.Kind == "working")}
+	if (request.Status == "renamed" || request.Status == "copied") && (result.OldRevision.State == "absent" || result.NewRevision.State == "absent") {
+		return failedFileCapture(retry)
+	}
 	if afterRead != nil {
 		afterRead()
 	}
@@ -404,7 +424,7 @@ func (g *GitService) captureFileComparison(repoPath string, request FileComparis
 	identity, _ := json.Marshal(struct {
 		Old, New ComparisonRevision
 		Files    []FileStatus
-	}{result.OldRevision, result.NewRevision, files})
+	}{result.OldRevision, result.NewRevision, capturedFiles})
 	result.Identity = fmt.Sprintf("%x", sha256.Sum256(identity))
 	return result
 }

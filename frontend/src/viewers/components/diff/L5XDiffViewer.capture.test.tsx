@@ -50,7 +50,7 @@ describe('one captured L5X revision pair', () => {
       : context === 'history' ? { kind: 'commit', oldRef: 'commit-parent', newRef: 'commit-tip' }
       : context === 'merge' ? { kind: 'refs', oldRef: 'target-tip', newRef: 'source-tip' }
       : { kind: 'refs', oldRef: 'refs/iofabrik/base', newRef: 'refs/iofabrik/head' };
-    expect(CaptureFileComparison).toHaveBeenCalledWith('/repo', { ...expected, path: 'Main.L5X', oldPath: 'Previous.L5X' });
+    expect(CaptureFileComparison).toHaveBeenCalledWith('/repo', { ...expected, path: 'Main.L5X', oldPath: 'Previous.L5X', status: 'renamed' });
     fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
     expect(await within(screen.getByRole('region', { name: 'Previous version original source' })).findByText('snapshot A')).toBeVisible();
     expect(await within(screen.getByRole('region', { name: 'Current version original source' })).findByText('working C')).toBeVisible();
@@ -120,6 +120,16 @@ describe('one captured L5X revision pair', () => {
     expect(screen.getAllByText(reason).some(element => !element.closest('[hidden]'))).toBe(true);
     expect(CaptureFileComparison).toHaveBeenCalledOnce();
     expect(DiffWorkingRaw).not.toHaveBeenCalled();
+  });
+
+  it.each(['added', 'copied', 'renamed', ''])('forwards the source Git record status %s without reclassifying the file', async status => {
+    const oldPath = status === 'copied' || status === 'renamed' ? 'Previous.L5X' : undefined;
+    const request = buildMergeReviewDiffRequest({ repoPath: '/repo', filePath: 'Main.L5X',
+      oldPath, fileStatus: status || undefined, targetRef: 'before', sourceRef: 'after' });
+    render(<DiffRenderer {...request} />);
+    await waitFor(() => expect(CaptureFileComparison).toHaveBeenCalledWith('/repo', {
+      kind: 'refs', path: 'Main.L5X', oldPath: oldPath ?? '', oldRef: 'before', newRef: 'after', status,
+    }));
   });
 
 });

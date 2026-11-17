@@ -1831,6 +1831,7 @@ export class FileComparisonRequest {
     "kind": string;
     "path": string;
     "oldPath": string;
+    "status": string;
     "oldRef": string;
     "newRef": string;
 
@@ -1844,6 +1845,9 @@ export class FileComparisonRequest {
         }
         if (!("oldPath" in $$source)) {
             this["oldPath"] = "";
+        }
+        if (!("status" in $$source)) {
+            this["status"] = "";
         }
         if (!("oldRef" in $$source)) {
             this["oldRef"] = "";

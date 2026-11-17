@@ -85,20 +85,26 @@ func TestCaptureFileComparison_AbsencePathsAndSurfaces(t *testing.T) {
 	if rename.HasError || rename.OldRevision.Path != "old file.L5X" || rename.NewRevision.Path != "new file.L5X" || rename.FileDiff.Status != "renamed" || rename.FileDiff.OldPath != "old file.L5X" {
 		t.Fatalf("rename lost source path: %#v", rename)
 	}
+	runGitCmd(t, repo, "commit", "-m", "rename")
+	renameOID := strings.TrimSpace(runGitOutput(t, repo, "rev-parse", "HEAD"))
 	writeComparisonFile(t, repo, "copy.L5X", "unchanged body\n")
 	runGitCmd(t, repo, "add", ".")
 	runGitCmd(t, repo, "commit", "-m", "rename and copy")
 	tipOID := strings.TrimSpace(runGitOutput(t, repo, "rev-parse", "HEAD"))
 	for _, kind := range []string{"commit", "refs"} {
 		t.Run(kind, func(t *testing.T) {
-			got := svc.CaptureFileComparison(repo, FileComparisonRequest{Kind: kind, Path: "new file.L5X", OldRef: rootOID, NewRef: tipOID})
-			if got.HasError || got.OldRevision.Path != "old file.L5X" || got.OldRevision.Content != "unchanged body\n" || got.NewRevision.Revision != tipOID || got.FileDiff.OldPath != "old file.L5X" {
+			got := svc.CaptureFileComparison(repo, FileComparisonRequest{Kind: kind, Path: "new file.L5X", OldRef: rootOID, NewRef: renameOID})
+			if got.HasError || got.OldRevision.Path != "old file.L5X" || got.OldRevision.Content != "unchanged body\n" || got.NewRevision.Revision != renameOID || got.FileDiff.OldPath != "old file.L5X" {
 				t.Fatalf("immutable adapter lost pair: %#v", got)
 			}
 		})
 	}
-	copy := svc.CaptureFileComparison(repo, FileComparisonRequest{Kind: "refs", Path: "copy.L5X", OldRef: rootOID, NewRef: tipOID})
-	if copy.HasError || copy.FileDiff.Status != "copied" || copy.OldRevision.Path != "old file.L5X" || copy.NewRevision.Content != "unchanged body\n" {
+	copyEvidence := runGitOutput(t, repo, "diff", "--name-status", "-C", "--find-copies-harder", renameOID, tipOID, "--")
+	if !strings.Contains(copyEvidence, "C100\tnew file.L5X\tcopy.L5X") {
+		t.Fatal("Git must establish the explicit copied-file source record")
+	}
+	copy := svc.CaptureFileComparison(repo, FileComparisonRequest{Kind: "refs", Path: "copy.L5X", OldPath: "new file.L5X", Status: "copied", OldRef: renameOID, NewRef: tipOID})
+	if copy.HasError || copy.FileDiff.Status != "copied" || copy.OldRevision.Path != "new file.L5X" || copy.NewRevision.Content != "unchanged body\n" {
 		t.Fatalf("copy lost its source: %#v", copy)
 	}
 	if err := os.Remove(filepath.Join(repo, "new file.L5X")); err != nil {
@@ -232,6 +238,78 @@ func TestCaptureFileComparison_ShallowParentIsUnavailable(t *testing.T) {
 	got := NewGitService().CaptureFileComparison(destination, FileComparisonRequest{Kind: "commit", Path: "project.L5X", NewRef: "HEAD"})
 	if !got.HasError || got.OldRevision.State == "absent" || got.FileDiff.Status == "added" {
 		t.Fatal("a shallow boundary must not invent absence of the previous snapshot")
+	}
+}
+
+func TestComparisonScopeDoesNotHideIndexFromOperations(t *testing.T) {
+	for _, operation := range []string{"clean guard", "stash", "switch"} {
+		t.Run(operation, func(t *testing.T) {
+			repo := createTestRepo(t)
+			defer cleanupTestRepo(t, repo)
+			writeComparisonFile(t, repo, "project.L5X", "snapshot A\n")
+			runGitCmd(t, repo, "add", ".")
+			runGitCmd(t, repo, "commit", "-m", "A")
+			branch := strings.TrimSpace(runGitOutput(t, repo, "branch", "--show-current"))
+			runGitCmd(t, repo, "checkout", "-b", "other")
+			writeComparisonFile(t, repo, "project.L5X", "other snapshot\n")
+			runGitCmd(t, repo, "add", ".")
+			runGitCmd(t, repo, "commit", "-m", "other")
+			runGitCmd(t, repo, "checkout", branch)
+			writeComparisonFile(t, repo, "project.L5X", "index B\n")
+			runGitCmd(t, repo, "add", ".")
+			writeComparisonFile(t, repo, "project.L5X", "snapshot A\n")
+			svc := NewGitService()
+			if svc.LocalStatus(repo).HasChanges {
+				t.Fatal("comparison should have no source changes")
+			}
+			switch operation {
+			case "clean guard":
+				if svc.requireCleanWorkingTree(repo) == nil {
+					t.Fatal("mutation guard ignored the index")
+				}
+			case "stash":
+				if result := svc.StashPush(repo, "keep index"); !result.Success {
+					t.Fatal("stash ignored the index")
+				}
+			case "switch":
+				if result := svc.StashAndSwitchBranch(repo, "other", false); !result.Success {
+					t.Fatal("branch switch skipped index recovery")
+				}
+				if current, err := svc.GetCurrentBranch(repo); err != nil || current != "other" {
+					t.Fatal("branch switch did not finish")
+				}
+			}
+		})
+	}
+}
+
+func TestCaptureFileComparison_PreservesSurfaceAddition(t *testing.T) {
+	repo := createTestRepo(t)
+	defer cleanupTestRepo(t, repo)
+	writeComparisonFile(t, repo, "Existing.L5X", "same source\n")
+	runGitCmd(t, repo, "add", ".")
+	runGitCmd(t, repo, "commit", "-m", "baseline")
+	base := strings.TrimSpace(runGitOutput(t, repo, "rev-parse", "HEAD"))
+	baseBranch := strings.TrimSpace(runGitOutput(t, repo, "branch", "--show-current"))
+	runGitCmd(t, repo, "checkout", "-b", "added-project")
+	writeComparisonFile(t, repo, "Added.L5X", "same source\n")
+	runGitCmd(t, repo, "add", ".")
+	runGitCmd(t, repo, "commit", "-m", "new file")
+	tip := strings.TrimSpace(runGitOutput(t, repo, "rev-parse", "HEAD"))
+	svc := NewGitService()
+	detail := svc.ShowCommit(repo, tip)
+	if detail.HasError || len(detail.Files) != 1 || detail.Files[0].Status != "added" {
+		t.Fatal("history must establish an added file")
+	}
+	mergeFiles := svc.ListMergeReviewFiles(repo, baseBranch, "added-project")
+	if len(mergeFiles) != 1 || mergeFiles[0].Status != "added" {
+		t.Fatal("merge must establish an added file")
+	}
+	for _, kind := range []string{"commit", "refs"} {
+		got := svc.CaptureFileComparison(repo, FileComparisonRequest{Kind: kind, Path: "Added.L5X", OldRef: base, NewRef: tip})
+		if got.HasError || got.OldRevision.State != "absent" || got.NewRevision.Content != "same source\n" || got.FileDiff.Status != "added" || got.FileDiff.OldPath != "" || !strings.Contains(got.FileDiff.RawDiff, "+same source\n") {
+			t.Fatalf("%s substituted an existing source for the proven added-file pair", kind)
+		}
 	}
 }
 

@@ -25,6 +25,8 @@ var (
 	renameWithBracesRegex = regexp.MustCompile(`(.*)?\{(.*) => (.*)\}(.*)`)
 )
 
+const localChangesCheckError = "The project state could not be checked. Refresh the project and try again."
+
 // GitService provides git operations via CLI
 type GitService struct {
 	runner  *CommandRunner
@@ -667,8 +669,11 @@ func requireConfirmation(confirm bool) error {
 
 // requireCleanWorkingTree returns an error if the repo has uncommitted changes.
 func (g *GitService) requireCleanWorkingTree(repoPath string) error {
-	status := g.Status(repoPath)
-	if status.HasChanges {
+	hasChanges, err := g.HasChanges(repoPath)
+	if err != nil {
+		return fmt.Errorf("%s", localChangesCheckError)
+	}
+	if hasChanges {
 		return fmt.Errorf("you have uncommitted changes. Please save or discard your changes first")
 	}
 	return nil
@@ -3186,8 +3191,11 @@ func (g *GitService) StashPush(repoPath string, message string) OperationResult 
 
 	done := LogMethod("GitService.StashPush", map[string]interface{}{"repoPath": repoPath, "message": message})
 	defer func() { done(nil, nil) }()
-	status := g.Status(repoPath)
-	if !status.HasChanges {
+	hasChanges, err := g.HasChanges(repoPath)
+	if err != nil {
+		return failedOp(localChangesCheckError)
+	}
+	if !hasChanges {
 		return failedOp("No changes to stash")
 	}
 
@@ -3352,8 +3360,10 @@ func (g *GitService) StashAndSwitchBranch(repoPath string, targetBranch string, 
 	}
 
 	// Check if we have changes to stash
-	status := g.Status(repoPath)
-	hadChanges := status.HasChanges
+	hadChanges, err := g.HasChanges(repoPath)
+	if err != nil {
+		return failedOp(localChangesCheckError)
+	}
 
 	if hadChanges {
 		// Stash changes
@@ -3885,8 +3895,11 @@ func (g *GitService) StartMergeWithOptions(repoPath string, targetBranch string,
 	}
 
 	// Check for uncommitted changes
-	status := g.Status(repoPath)
-	if status.HasChanges {
+	hasChanges, err := g.HasChanges(repoPath)
+	if err != nil {
+		return failedOp(localChangesCheckError)
+	}
+	if hasChanges {
 		return failedOp("Cannot start merge: you have uncommitted changes. Please commit or stash your changes first.")
 	}
 
@@ -4038,8 +4051,11 @@ func (g *GitService) StartMergeWithOptions(repoPath string, targetBranch string,
 
 	// For squash merge, we're not in "merge" state but have staged changes
 	if options.Squash {
-		statusAfter := g.Status(repoPath)
-		if statusAfter.HasChanges {
+		hasChanges, err := g.HasChanges(repoPath)
+		if err != nil {
+			return failedOp(localChangesCheckError)
+		}
+		if hasChanges {
 			return OperationResult{
 				Success: true,
 				Message: "Squash merge staged - ready to commit",
@@ -4231,8 +4247,11 @@ func (g *GitService) CompleteSquashMerge(repoPath string, message string) Operat
 	}
 
 	// Check for staged changes
-	status := g.Status(repoPath)
-	if !status.HasChanges {
+	hasChanges, err := g.HasChanges(repoPath)
+	if err != nil {
+		return failedOp(localChangesCheckError)
+	}
+	if !hasChanges {
 		return failedOp("No changes to commit")
 	}
 

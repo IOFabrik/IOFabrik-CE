@@ -48,7 +48,8 @@ function L5XDiffSession(request: DiffRenderRequest): JSX.Element {
   const oldRef = kind === 'working' || (kind === 'commit' && previousRef === `${currentRef}^`) ? '' : previousRef;
   const newRef = kind === 'working' ? '' : currentRef;
   const oldPath = request.oldPath ?? (oldSide && oldSide.path !== filePath ? oldSide.path : '');
-  const captureRequest = useMemo<FileComparisonRequest>(() => ({ kind, path: filePath, oldPath, oldRef, newRef }), [kind, filePath, oldPath, oldRef, newRef]);
+  const status = request.fileStatus ?? '';
+  const captureRequest = useMemo<FileComparisonRequest>(() => ({ kind, path: filePath, oldPath, oldRef, newRef, status }), [kind, filePath, oldPath, oldRef, newRef, status]);
 
   useEffect(() => {
     let cancelled = false;
