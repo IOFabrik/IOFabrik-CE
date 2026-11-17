@@ -82,8 +82,17 @@ func (g *GitService) CommitFiles(repoPath, message string, paths []string) Opera
 			additions = append(additions, path)
 		}
 		if file.OldPath != "" {
-			selected[file.OldPath] = true
-			removals = append(removals, file.OldPath)
+			// A staged rename can have a recreated current source. The comparison
+			// then displays a copy; saving its destination must retain that source
+			// in the snapshot and leave its unselected index state alone.
+			previous, previousErr := os.Lstat(filepath.Join(repoPath, filepath.FromSlash(file.OldPath)))
+			if previousErr != nil && !os.IsNotExist(previousErr) && !errors.Is(previousErr, syscall.ENOTDIR) {
+				return failedOp("The selected files could not be read. Refresh the project and try again.")
+			}
+			if previous == nil || !previous.Mode().IsRegular() {
+				selected[file.OldPath] = true
+				removals = append(removals, file.OldPath)
+			}
 		}
 	}
 	indexResult := g.runner.RunGit(repoPath, "rev-parse", "--path-format=absolute", "--git-path", "index")

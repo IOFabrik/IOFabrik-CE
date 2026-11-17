@@ -313,6 +313,44 @@ func TestCaptureFileComparison_PreservesSurfaceAddition(t *testing.T) {
 	}
 }
 
+func TestSaveDisplayedCopyKeepsRecreatedOriginal(t *testing.T) {
+	for _, all := range []bool{false, true} {
+		t.Run(map[bool]string{false: "selected", true: "all"}[all], func(t *testing.T) {
+			repo := createSaveTestRepo(t)
+			defer cleanupTestRepo(t, repo)
+			writeComparisonFile(t, repo, "Original.L5X", "original source\n")
+			runGitCmd(t, repo, "add", ".")
+			runGitCmd(t, repo, "commit", "-m", "baseline")
+			runGitCmd(t, repo, "mv", "Original.L5X", "Copy.L5X")
+			writeComparisonFile(t, repo, "Original.L5X", "original source\n")
+			svc := NewGitService()
+			files := svc.LocalStatus(repo).ChangedFiles
+			if len(files) != 1 || files[0].Path != "Copy.L5X" || files[0].Status != "copied" {
+				t.Fatal("the current file list must identify the copy")
+			}
+			var saved OperationResult
+			if all {
+				saved = svc.CommitAll(repo, "save copy")
+			} else {
+				saved = svc.CommitFiles(repo, "save copy", []string{"Copy.L5X"})
+			}
+			if !saved.Success {
+				t.Fatal(saved.Error)
+			}
+			for _, name := range []string{"Original.L5X", "Copy.L5X"} {
+				got := svc.ReadFileAtRevisionLarge(repo, name, "HEAD")
+				if got.HasError || got.Content != "original source\n" {
+					t.Fatalf("saving the displayed copy removed %s from the snapshot", name)
+				}
+				current, err := os.ReadFile(filepath.Join(repo, name))
+				if err != nil || string(current) != "original source\n" {
+					t.Fatal("save changed original current bytes")
+				}
+			}
+		})
+	}
+}
+
 func TestCaptureFileComparison_RealCorpus(t *testing.T) {
 	// Private input paths are opt-in. Originals never enter this repository.
 	var cases []struct{ Name, A, B, C string }

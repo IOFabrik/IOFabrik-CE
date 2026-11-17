@@ -327,7 +327,7 @@ func TestRestoreFileAtCommitBlocksUnsavedDirectoryDeletion(t *testing.T) {
 	}
 }
 
-func TestCommitFilesReusedRenameSource(t *testing.T) {
+func TestCommitFilesReusedRenameSourceRetainsSnapshot(t *testing.T) {
 	repo := createSaveTestRepo(t)
 	defer cleanupTestRepo(t, repo)
 	writeActionFile(t, repo, "old.txt", []byte("original"))
@@ -335,12 +335,12 @@ func TestCommitFilesReusedRenameSource(t *testing.T) {
 	actionGit(t, repo, "commit", "-m", "base")
 	actionGit(t, repo, "mv", "old.txt", "new.txt")
 	writeActionFile(t, repo, "old.txt", []byte("unchecked replacement"))
-	result := NewGitService().CommitFiles(repo, "Rename only", []string{"new.txt"})
+	result := NewGitService().CommitFiles(repo, "Copy only", []string{"new.txt"})
 	if !result.Success {
 		t.Fatal(result.Error)
 	}
-	if got := actionGit(t, repo, "ls-tree", "--name-only", "HEAD", "old.txt"); got != "" {
-		t.Fatal("saved unchecked replacement", got)
+	if got := actionGit(t, repo, "show", "HEAD:old.txt"); got != "original" {
+		t.Fatal("changed the unselected source snapshot", got)
 	}
 	if got := actionGit(t, repo, "show", "HEAD:new.txt"); got != "original" {
 		t.Fatal(got)
