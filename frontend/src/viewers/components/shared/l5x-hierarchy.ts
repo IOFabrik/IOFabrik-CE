@@ -46,7 +46,7 @@ export function motionNodes(tags: NormalizedTag[]): OrganizerNode[] {
   const axes = tags.filter(tag => /^AXIS_|^COORDINATE_SYSTEM$/i.test(tag.dataType)
     || configuration(tag, 'AxisParameters').length || configuration(tag, 'CoordinateSystemParameters').length);
   const leaf = (tag: NormalizedTag): OrganizerNode => ({ key: JSON.stringify(['motion', tag.name, tags.filter(candidate => candidate.name === tag.name).length > 1 ? tags.indexOf(tag) : null]), label: tag.name,
-    icon: 'tags', data: { type: 'tag', name: tag.name } });
+    icon: 'tags', data: { type: 'tag', name: tag.name }, value: tag });
   const nodes = groups.map(tag => ({ ...leaf(tag), children: [] as OrganizerNode[] }));
   const ungrouped: OrganizerNode[] = [];
   const unresolved: OrganizerNode[] = [];
@@ -79,7 +79,7 @@ export function ioNodes(controller: NormalizedController): OrganizerNode[] {
     const module = node.module;
     return {
       key, label: `${module.slot !== undefined ? `[${module.slot}] ` : ''}${module.catalogNumber ? `${module.catalogNumber} ` : ''}${module.name === 'Local' && module.category === 'Processor' ? controller.name : module.name}`,
-      icon: 'module', data: { type: 'metadata', target: { kind: 'module', name: module.name } }, children,
+      icon: 'module', data: { type: 'metadata', target: { kind: 'module', name: module.name } }, value: module, owner: controller, children,
       ...(node.unresolved ? { notice: 'The exported parent could not be resolved. Inspect this entry for details.' } : {}),
     };
   };

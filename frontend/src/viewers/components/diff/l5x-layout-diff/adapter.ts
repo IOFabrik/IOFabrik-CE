@@ -1,12 +1,10 @@
-import { createInstructionContextFromController } from 'ladder-visualizer';
+import { createEmptyInstructionRegistry, createInstructionContextFromController } from 'ladder-visualizer';
 
 import type {
   AOIDiff,
   ChangeKind,
   InstructionContext,
   NormalizedController,
-  NormalizedProgram,
-  NormalizedRoutine,
   ProgramDiff,
   RoutineDiff,
   TagDiff,
@@ -27,7 +25,6 @@ import type {
   L5XDiffRenderableEntity,
   L5XDiffRoutineEntity,
   L5XDiffTabDescriptor,
-  RoutineOwner,
   RoutineOwnerKind,
 } from './types';
 
@@ -67,35 +64,21 @@ function sortByName<T extends { name: string }>(items: T[]): T[] {
   return [...items].sort((left, right) => left.name.localeCompare(right.name));
 }
 
-function getProgram(controller: NormalizedController, programName: string): NormalizedProgram | undefined {
-  return controller.programs.find((program) => program.name === programName);
-}
-
-function getRoutine(owner: RoutineOwner | undefined, routineName: string): NormalizedRoutine | undefined {
-  return owner?.routines.find((routine) => routine.name === routineName);
-}
-
-function getDataTypes(controller: NormalizedController) {
-  return controller.dataTypeCatalog ?? controller.dataTypes;
+function getDataTypes(controller: NormalizedController | undefined) {
+  return controller?.dataTypeCatalog ?? controller?.dataTypes ?? [];
 }
 
 function buildRoutineEntity(
   ownerKind: RoutineOwnerKind,
   ownerDiff: ProgramDiff | AOIDiff,
   routineDiff: RoutineDiff,
-  oldController: NormalizedController,
-  newController: NormalizedController,
   oldInstructionContext: InstructionContext,
   newInstructionContext: InstructionContext,
 ): L5XDiffRoutineEntity | null {
-  const oldOwner = 'oldAOI' in ownerDiff ? ownerDiff.oldAOI : undefined;
-  const newOwner = 'newAOI' in ownerDiff ? ownerDiff.newAOI : undefined;
-  const ownerOnSide = (controller: NormalizedController) =>
-    (ownerKind === 'program' ? controller.programs : controller.aois).find(owner => owner.name === ownerDiff.name);
-  const resolvedOldOwner = ownerDiff.kind === 'added' ? undefined : oldOwner ?? ownerOnSide(oldController);
-  const resolvedNewOwner = ownerDiff.kind === 'removed' ? undefined : newOwner ?? ownerOnSide(newController);
-  const oldRoutine = routineDiff.kind === 'added' ? undefined : routineDiff.oldRoutine ?? getRoutine(resolvedOldOwner, routineDiff.name);
-  const newRoutine = routineDiff.kind === 'removed' ? undefined : routineDiff.newRoutine ?? getRoutine(resolvedNewOwner, routineDiff.name);
+  const resolvedOldOwner = 'oldProgram' in ownerDiff ? ownerDiff.oldProgram : 'oldAOI' in ownerDiff ? ownerDiff.oldAOI : undefined;
+  const resolvedNewOwner = 'newProgram' in ownerDiff ? ownerDiff.newProgram : 'newAOI' in ownerDiff ? ownerDiff.newAOI : undefined;
+  const oldRoutine = routineDiff.oldRoutine;
+  const newRoutine = routineDiff.newRoutine;
   const routineType = newRoutine?.type ?? oldRoutine?.type ?? routineDiff.routineType;
   if (!routineType || ![oldRoutine?.type, newRoutine?.type, routineType].some(type => type && ['RLL', 'ST', 'FBD'].includes(type))) return null;
 
@@ -126,8 +109,8 @@ function buildRoutineNavigatorItem(entity: L5XDiffRoutineEntity): L5XDiffNavigat
 }
 
 function buildControllerTagsEntity(
-  oldController: NormalizedController,
-  newController: NormalizedController,
+  oldController: NormalizedController | undefined,
+  newController: NormalizedController | undefined,
   tagDiffs: TagDiff[],
 ): L5XDiffControllerTagsEntity | null {
   if (tagDiffs.length === 0) {
@@ -149,8 +132,8 @@ function buildControllerTagsEntity(
     tab,
     changeKind: aggregateChangeKind(tagDiffs),
     title: 'Controller Tags',
-    oldTags: oldController.tags,
-    newTags: newController.tags,
+    oldTags: oldController?.tags ?? [],
+    newTags: newController?.tags ?? [],
     oldDataTypes: getDataTypes(oldController),
     newDataTypes: getDataTypes(newController),
     changedTagDiffs: sortByName(tagDiffs),
@@ -158,16 +141,16 @@ function buildControllerTagsEntity(
 }
 
 function buildProgramTagsEntity(
-  oldController: NormalizedController,
-  newController: NormalizedController,
+  oldController: NormalizedController | undefined,
+  newController: NormalizedController | undefined,
   programDiff: ProgramDiff,
 ): L5XDiffProgramTagsEntity | null {
   if (programDiff.tagDiffs.length === 0) {
     return null;
   }
 
-  const oldProgram = getProgram(oldController, programDiff.name);
-  const newProgram = getProgram(newController, programDiff.name);
+  const oldProgram = programDiff.oldProgram;
+  const newProgram = programDiff.newProgram;
   const semanticId = buildProgramTagsSemanticId(programDiff.name);
   const tab: L5XDiffTabDescriptor = {
     id: buildTabId(semanticId),
@@ -249,11 +232,11 @@ function buildProgramTagsSection(entities: L5XDiffProgramTagsEntity[]): L5XDiffN
   };
 }
 
-function buildEntityInspections(oldController: NormalizedController, newController: NormalizedController,
+function buildEntityInspections(oldController: NormalizedController | undefined, newController: NormalizedController | undefined,
   diff: BuildL5XDiffLayoutViewModelInput['diff']): Array<L5XDiffMetadataEntity | L5XDiffLocalTagsEntity> {
   const entities: Array<L5XDiffMetadataEntity | L5XDiffLocalTagsEntity> = [];
   const addMetadata = (target: L5XDiffMetadataEntity['target'], changeKind: ChangeKind,
-    extra: Pick<L5XDiffMetadataEntity, 'memberDiffs' | 'aoiDiff' | 'programDiff'> = {}) => {
+    extra: Pick<L5XDiffMetadataEntity, 'memberDiffs' | 'aoiDiff' | 'programDiff' | 'oldValue' | 'newValue' | 'propertyChanges'> = {}) => {
     const key = target.kind === 'module' && !target.name ? `id:${target.moduleId}`
       : encodeSegment(target.kind === 'controller' ? '' : target.name);
     const semanticId = `metadata:${target.kind}:${key}`;
@@ -265,26 +248,26 @@ function buildEntityInspections(oldController: NormalizedController, newControll
       oldController: changeKind === 'added' ? undefined : oldController,
       newController: changeKind === 'removed' ? undefined : newController });
   };
-  if (diff.controllerInfo.changes.length) addMetadata({ kind: 'controller' }, 'modified');
+  if (diff.controllerInfo.changes.length) addMetadata({ kind: 'controller' }, 'modified', { oldValue: oldController, newValue: newController, propertyChanges: diff.controllerInfo.changes });
   for (const program of sortByName(diff.programs)) {
     if (program.kind !== 'modified' || program.propertyChanges?.length || program.parameterDiffs?.length)
-      addMetadata({ kind: 'program', name: program.name }, program.kind, { programDiff: program });
+      addMetadata({ kind: 'program', name: program.name }, program.kind, { programDiff: program, oldValue: program.oldProgram, newValue: program.newProgram, propertyChanges: program.propertyChanges });
     if (program.localTagDiffs?.length) {
       const semanticId = `program-local-tags:${encodeSegment(program.name)}`;
-      entities.push({ kind: 'program-local-tags', programName: program.name, semanticId, navigatorItemId: buildNavigatorItemId(semanticId),
+      entities.push({ kind: 'program-local-tags', programName: program.name, oldProgram: program.oldProgram, newProgram: program.newProgram, semanticId, navigatorItemId: buildNavigatorItemId(semanticId),
         tab: { id: buildTabId(semanticId), semanticId, kind: 'program-local-tags', title: `${program.name} Local Tags` },
         changeKind: aggregateChangeKind(program.localTagDiffs), changedLocalTagDiffs: sortByName(program.localTagDiffs),
         oldDataTypes: getDataTypes(oldController), newDataTypes: getDataTypes(newController) });
     }
   }
   for (const type of sortByName(diff.dataTypes))
-    addMetadata({ kind: 'data-type', name: type.name }, type.kind, { memberDiffs: type.memberDiffs });
+    addMetadata({ kind: 'data-type', name: type.name }, type.kind, { memberDiffs: type.memberDiffs, oldValue: type.oldDataType, newValue: type.newDataType, propertyChanges: type.propertyChanges });
   for (const module of sortByName(diff.modules))
-    addMetadata({ kind: 'module', name: module.name, moduleId: module.id }, module.kind);
+    addMetadata({ kind: 'module', name: module.name, moduleId: module.id }, module.kind, { oldValue: module.oldModule, newValue: module.newModule, propertyChanges: module.propertyChanges });
   for (const aoi of sortByName(diff.aois)) {
     // Routine-only changes already have their own entries.
     if (aoi.kind !== 'modified' || aoi.propertyChanges?.length || aoi.parameterDiffs?.length || aoi.localTagDiffs?.length)
-      addMetadata({ kind: 'aoi', name: aoi.name }, aoi.kind, { aoiDiff: aoi });
+      addMetadata({ kind: 'aoi', name: aoi.name }, aoi.kind, { aoiDiff: aoi, oldValue: aoi.oldAOI, newValue: aoi.newAOI, propertyChanges: aoi.propertyChanges });
   }
   return entities;
 }
@@ -339,7 +322,7 @@ function buildTaskAndParameterInspections(diff: BuildL5XDiffLayoutViewModelInput
         return { kind: 'parameter', semanticId, navigatorItemId: buildNavigatorItemId(semanticId),
           tab: { id: buildTabId(semanticId), semanticId, kind: 'parameter', title: parameterDiff.name,
             subtitle: `Program ${program.name}` },
-          changeKind: parameterDiff.kind, programName: program.name, parameterDiff };
+          changeKind: parameterDiff.kind, programName: program.name, oldProgram: program.oldProgram, newProgram: program.newProgram, parameterDiff };
       }));
   });
   return { entities, sections };
@@ -353,12 +336,13 @@ export function buildL5XDiffLayoutViewModel({
   oldController,
   newController,
   diff,
+  scope,
 }: BuildL5XDiffLayoutViewModelInput): L5XDiffLayoutViewModel {
   const sortedProgramDiffs = sortByName(diff.programs);
 
   let hasUnsupportedRoutines = false;
-  const oldInstructionContext = createInstructionContextFromController(oldController);
-  const newInstructionContext = createInstructionContextFromController(newController);
+  const oldInstructionContext = oldController ? createInstructionContextFromController(oldController) : { instructionRegistry: createEmptyInstructionRegistry() };
+  const newInstructionContext = newController ? createInstructionContextFromController(newController) : { instructionRegistry: createEmptyInstructionRegistry() };
   const routineEntities: L5XDiffRoutineEntity[] = [];
   const owners = [
     ...sortedProgramDiffs.map(ownerDiff => ({ ownerKind: 'program' as const, ownerDiff })),
@@ -366,7 +350,7 @@ export function buildL5XDiffLayoutViewModel({
   ];
   for (const { ownerKind, ownerDiff } of owners) {
     for (const routineDiff of sortByName(ownerDiff.routineDiffs ?? [])) {
-      const entity = buildRoutineEntity(ownerKind, ownerDiff, routineDiff, oldController, newController,
+      const entity = buildRoutineEntity(ownerKind, ownerDiff, routineDiff,
         oldInstructionContext, newInstructionContext);
       if (entity) routineEntities.push(entity);
       else hasUnsupportedRoutines = true;
@@ -387,6 +371,20 @@ export function buildL5XDiffLayoutViewModel({
     ...inspections,
     ...taskAndParameters.entities,
   ];
+
+  // Preserve each original record before creating a keyed map. Duplicate names are not destinations.
+  const totals = new Map<string, number>();
+  for (const entity of entities) totals.set(entity.semanticId, (totals.get(entity.semanticId) ?? 0) + 1);
+  const occurrences = new Map<string, number>();
+  for (const entity of entities) {
+    const base = entity.semanticId, occurrence = occurrences.get(base) ?? 0;
+    occurrences.set(base, occurrence + 1);
+    const local = totals.get(base)! > 1 ? `${base}:occurrence:${occurrence}` : base;
+    const id = scope === undefined ? local : JSON.stringify(['subject', scope, local]);
+    entity.semanticId = id;
+    entity.navigatorItemId = buildNavigatorItemId(id);
+    entity.tab = { ...entity.tab, id: buildTabId(id), semanticId: id };
+  }
 
   const navigatorSections = [
     ...buildRoutineSections(routineEntities),

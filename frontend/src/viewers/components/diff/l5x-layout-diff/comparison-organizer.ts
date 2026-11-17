@@ -1,119 +1,191 @@
-import type { AOIDiff, NormalizedController, PlcDocument } from 'ladder-visualizer';
+import { findSourceElement, type CorrespondenceIssue, type PreviewResourcePair } from 'ladder-visualizer';
 import { buildOrganizerTree, type OrganizerNode } from '../../shared/l5x-organizer-model';
-import { generateTabId, type TabData } from '../../file/l5x/useTabs';
-import { collectAmbiguousProgramUids, findProgram } from '../../file/l5x/program-identity';
-import type { L5XDiffChangeEntity, L5XDiffLayoutViewModel, L5XDiffNavigationEntity } from './types';
+import type { TabData } from '../../file/l5x/useTabs';
+import type { L5XComparisonContext, L5XComparisonSelection, L5XDiffChangeEntity, L5XDiffNavigationEntity, L5XDiffTabDescriptor } from './types';
 
-export function comparisonSelectionId(data: TabData): string {
-  const normalized = ['program-tags', 'program-local-tags', 'program-parameters'].includes(data.type)
-    ? { ...data, type: 'program-declarations' } as TabData : data;
-  // The supported comparator matches programs by name. Keep its reported
-  // removals/additions separate even when an export retains a UID after rename.
-  const identity = 'programIndex' in normalized ? { ...normalized, programUid: undefined, programUidAmbiguous: undefined }
-    : normalized.type === 'metadata' && normalized.target.kind === 'program'
-      ? { ...normalized, target: { ...normalized.target, uid: undefined, ambiguousUid: undefined } } : normalized;
-  const view = identity.type === 'data-type' && identity.view === 'table' ? ':table' : '';
-  return `navigation:${generateTabId(identity)}${view}`;
+type Side = 'old' | 'new';
+const objectIds = new WeakMap<object, number>();
+let nextObjectId = 0;
+const objectId = (value: object) => {
+  let id = objectIds.get(value);
+  if (id === undefined) { id = ++nextObjectId; objectIds.set(value, id); }
+  return id;
+};
+const view = (data: TabData) => data.type === 'metadata' ? `metadata:${data.target.kind}`
+  : data.type === 'data-type' ? `data-type:${data.view ?? 'other'}` : data.type;
+
+export interface ComparisonOrganizerInput {
+  oldContext: L5XComparisonContext;
+  newContext: L5XComparisonContext;
+  changes: readonly L5XDiffChangeEntity[];
+  pairings?: readonly PreviewResourcePair[];
+  correspondence?: readonly CorrespondenceIssue[];
+}
+export interface ComparisonOrganizerResult {
+  navigationTree: OrganizerNode[];
+  tabs: L5XDiffTabDescriptor[];
+  entitiesByTabId: Record<string, L5XDiffNavigationEntity>;
+  initialTabId: string | null;
+  selectionIdsFor(side: Side, original: object): readonly string[];
 }
 
-function hasAOIDeclarationChanges(data: TabData, diff: AOIDiff): boolean {
-  return data.type === 'aoi-parameters' ? !!diff.parameterDiffs?.length
-    : data.type === 'aoi-local-tags' && !!diff.localTagDiffs?.length;
-}
-
-function matchingChanges(data: TabData, controller: NormalizedController, changes: L5XDiffChangeEntity[]): L5XDiffChangeEntity[] {
-  return changes.flatMap<L5XDiffChangeEntity>(change => {
-    if (data.type === 'metadata') {
-      if (data.target.kind === 'task') return change.kind === 'task' && change.taskDiff.name === data.target.name ? [change] : [];
-      return change.kind === 'metadata' && data.target.kind === change.target.kind
-        && (data.target.kind === 'controller' || ('name' in change.target && change.target.name === data.target.name)) ? [change] : [];
-    }
-    if (data.type === 'data-type') return change.kind === 'metadata' && change.target.kind === 'data-type' && change.target.name === data.dataTypeName ? [change] : [];
-    if (data.type === 'routine') {
-      const program = findProgram(controller.programs, { name: data.programName, uid: data.programUid, index: data.programIndex, ambiguousUid: data.programUidAmbiguous });
-      return change.kind === 'routine' && change.ownerKind === 'program' && (change.oldOwner === program || change.newOwner === program)
-        && change.routineName === data.routineName ? [change] : [];
-    }
-    if (data.type === 'aoi-routine') return change.kind === 'routine' && change.ownerKind === 'aoi'
-      && change.ownerName === data.aoiName && change.routineName === data.routineName ? [change] : [];
-    if (data.type === 'aoi-parameters' || data.type === 'aoi-local-tags') {
-      return change.kind === 'metadata' && change.aoiDiff?.name === data.aoiName
-        && hasAOIDeclarationChanges(data, change.aoiDiff) ? [change] : [];
-    }
-    if (data.type === 'controller-tags') return change.kind === 'controller-tags' ? [change] : [];
-    if (data.type === 'program-declarations') return ['program-tags', 'program-local-tags', 'parameter'].includes(change.kind)
-      && 'programName' in change && change.programName === data.programName ? [change] : [];
-    if (data.type === 'tag' && change.kind === 'controller-tags') {
-      const diffs = change.changedTagDiffs.filter(diff => diff.name === data.name);
-      const kinds = new Set(diffs.map(diff => diff.kind));
-      return diffs.length ? [{ ...change, changeKind: kinds.size === 1 ? diffs[0].kind : 'mixed', oldTags: change.oldTags.filter(tag => tag.name === data.name), newTags: change.newTags.filter(tag => tag.name === data.name), changedTagDiffs: diffs }] : [];
-    }
-    return [];
-  });
-}
-
-/** Preserve both revision paths. Moved/removed entries retain their original ancestors. */
-function mergeTrees(current: OrganizerNode[], previous: OrganizerNode[]): OrganizerNode[] {
-  const merged: OrganizerNode[] = current.map(node => ({ ...node, children: node.children ? [...node.children] : undefined }));
-  for (const node of previous) {
-    const existing = merged.find(candidate => candidate.key === node.key);
-    if (existing) existing.children = mergeTrees(existing.children ?? [], node.children ?? []);
-    else merged.push({ ...node, notice: node.notice ?? 'Previous version location.' });
+/** Reuse explicit original-reference records; no name or occurrence path pairs revisions. */
+export function buildComparisonOrganizer({ oldContext, newContext, changes, pairings = [], correspondence = [] }: ComparisonOrganizerInput): ComparisonOrganizerResult {
+  const oldToNew = new Map<object, object>(), newToOld = new Map<object, object>();
+  const uncertain = new Set<object>(correspondence.flatMap(issue => [...issue.oldItems, ...issue.newItems]));
+  for (const item of pairings) if (item.state === 'unavailable') {
+    if (item.previous) uncertain.add(item.previous.data);
+    if (item.current) uncertain.add(item.current.data);
   }
-  return merged;
-}
-
-export function withComparisonOrganizer(model: L5XDiffLayoutViewModel, oldDocument?: PlcDocument, newDocument?: PlcDocument): L5XDiffLayoutViewModel {
-  const changes = Object.values(model.entitiesByTabId).filter((entity): entity is L5XDiffChangeEntity => entity.kind !== 'navigation');
-  const ambiguousUids = collectAmbiguousProgramUids(model.newController.programs,
-    collectAmbiguousProgramUids(model.oldController.programs, new Set()));
+  const pair = (previous: object | undefined, current: object | undefined) => {
+    if (!previous || !current) return;
+    const oldMatch = oldToNew.get(previous), newMatch = newToOld.get(current);
+    if (oldMatch && oldMatch !== current || newMatch && newMatch !== previous) {
+      uncertain.add(previous); uncertain.add(current);
+      if (oldMatch) uncertain.add(oldMatch); if (newMatch) uncertain.add(newMatch);
+      return;
+    }
+    oldToNew.set(previous, current); newToOld.set(current, previous);
+  };
+  for (const item of pairings) if (item.state === 'matched') pair(item.previous?.data, item.current?.data);
+  for (const change of changes) {
+    if (change.kind === 'routine') { pair(change.oldRoutine, change.newRoutine); pair(change.oldOwner, change.newOwner); }
+    if (change.kind === 'metadata') {
+      pair(change.oldValue, change.newValue);
+      for (const item of change.aoiDiff?.parameterDiffs ?? []) pair(item.oldParameter, item.newParameter);
+      for (const item of change.aoiDiff?.localTagDiffs ?? []) pair(item.oldTag, item.newTag);
+    }
+    if (change.kind === 'task') pair(change.taskDiff.oldTask, change.taskDiff.newTask);
+    if (change.kind === 'parameter') { pair(change.parameterDiff.oldParameter, change.parameterDiff.newParameter); pair(change.oldProgram, change.newProgram); }
+    if (change.kind === 'program-tags' || change.kind === 'program-local-tags') pair(change.oldProgram, change.newProgram);
+    if (change.kind === 'controller-tags' || change.kind === 'program-tags') {
+      for (const item of change.changedTagDiffs) pair(item.oldTag, item.newTag);
+      if (change.kind === 'controller-tags' && oldContext.state === 'available' && newContext.state === 'available'
+        && change.oldTags === oldContext.controller.tags && change.newTags === newContext.controller.tags) pair(oldContext.controller, newContext.controller);
+    }
+    if (change.kind === 'program-local-tags') for (const item of change.changedLocalTagDiffs) pair(item.oldTag, item.newTag);
+  }
+  const treeFor = (context: L5XComparisonContext) => context.state === 'available'
+    ? buildOrganizerTree(context.controller, undefined, context.document ?? context.preview?.parseResult.data, { focusTargets: false }) : [];
+  const oldTree = treeFor(oldContext), newTree = treeFor(newContext);
+  const inspect = (nodes: OrganizerNode[], context: L5XComparisonContext) => {
+    const peers = new Map<string, Set<object>>();
+    const document = context.state === 'available' ? context.document ?? context.preview?.parseResult.data : undefined;
+    const visit = (items: OrganizerNode[]) => items.forEach(node => {
+      if (node.value && node.data) {
+        const source = findSourceElement(document, node.value);
+        if ('name' in node.value && (typeof node.value.name !== 'string' || node.value.name.trim() === '' || source && !source.attributes.Name)) uncertain.add(node.value);
+        const key = JSON.stringify([view(node.data), node.owner ? objectId(node.owner) : null, 'name' in node.value ? node.value.name : null]);
+        const values = peers.get(key) ?? new Set<object>(); values.add(node.value); peers.set(key, values);
+      }
+      if (node.children) visit(node.children);
+    });
+    visit(nodes);
+    for (const values of peers.values()) if (values.size > 1) for (const value of values) uncertain.add(value);
+  };
+  inspect(oldTree, oldContext); inspect(newTree, newContext);
+  const selections = { old: new Map<object, string[]>(), new: new Map<object, string[]>() };
   const destinations = new Map<string, L5XDiffNavigationEntity>();
-  const destination = (data: TabData, title: string, side: 'old' | 'new') => {
-    const id = comparisonSelectionId(data);
+  const sourceCache = { old: new Map<object, Pick<L5XComparisonSelection, 'sourcePath' | 'origins'>>(), new: new Map<object, Pick<L5XComparisonSelection, 'sourcePath' | 'origins'>>() };
+  const original = (node: OrganizerNode, context: L5XComparisonContext, side: Side): L5XComparisonSelection => {
+    const cached = sourceCache[side].get(node.value!);
+    if (cached) return { data: node.data!, value: node.value!, owner: node.owner, ...cached };
+    const document = context.state === 'available' ? context.document ?? context.preview?.parseResult.data : undefined;
+    const sourcePath = findSourceElement(document, node.value!)?.sourcePath;
+    const preview = context.state === 'available' ? context.preview : undefined;
+    const origins = new Set(sourcePath ? preview?.resolveSource(sourcePath) ?? [] : []);
+    if (document && preview) {
+      const resource = document.resources.find(item => item.data === node.value);
+      const ids = new Set(resource ? [resource.id] : []);
+      // A routine also owns mapped rung resources; their physical text can be detached from its descriptor.
+      if (resource?.kind === 'routine') for (const child of document.resources) if (child.ownerId === resource.id) ids.add(child.id);
+      for (const mapping of document.mappings) {
+        if (resource ? !mapping.resourceId || !ids.has(mapping.resourceId)
+          : !sourcePath || !mapping.sourcePath.startsWith(sourcePath + '/')) continue;
+        for (const origin of preview.resolveSource({ resourceId: mapping.resourceId, field: mapping.field })) origins.add(origin);
+      }
+    }
+    const source = { sourcePath, origins: [...origins] };
+    sourceCache[side].set(node.value!, source);
+    return { data: node.data!, value: node.value!, owner: node.owner, ...source };
+  };
+  const matching = (node: OrganizerNode, side: Side): L5XDiffChangeEntity[] => {
+    const value = node.value, data = node.data;
+    if (!value || !data) return [];
+    return changes.flatMap<L5XDiffChangeEntity>(change => {
+      if (change.kind === 'routine') return (side === 'old' ? change.oldRoutine : change.newRoutine) === value ? [change] : [];
+      if (change.kind === 'task') return (side === 'old' ? change.taskDiff.oldTask : change.taskDiff.newTask) === value ? [change] : [];
+      if (change.kind === 'metadata') {
+        if ((side === 'old' ? change.oldValue : change.newValue) !== value) return [];
+        if (data.type === 'aoi-parameters') return change.aoiDiff?.parameterDiffs?.length ? [change] : [];
+        if (data.type === 'aoi-local-tags') return change.aoiDiff?.localTagDiffs?.length ? [change] : [];
+        return data.type === 'metadata' || data.type === 'data-type' || data.type === 'module' ? [change] : [];
+      }
+      if (change.kind === 'controller-tags') {
+        const context = side === 'old' ? oldContext : newContext;
+        if (data.type === 'controller-tags') return context.state === 'available' && value === context.controller ? [change] : [];
+        if (data.type === 'tag') {
+          const diffs = change.changedTagDiffs.filter(item => (side === 'old' ? item.oldTag : item.newTag) === value);
+          return diffs.length ? [{ ...change, changedTagDiffs: diffs, oldTags: diffs.flatMap(item => item.oldTag ?? []), newTags: diffs.flatMap(item => item.newTag ?? []) }] : [];
+        }
+      }
+      if (data.type === 'program-declarations' && (change.kind === 'program-tags' || change.kind === 'program-local-tags' || change.kind === 'parameter')) {
+        return (side === 'old' ? change.oldProgram : change.newProgram) === value ? [change] : [];
+      }
+      return [];
+    });
+  };
+  const decorate = (nodes: OrganizerNode[], side: Side, context: L5XComparisonContext): OrganizerNode[] => nodes.map(node => {
+    const children = node.children ? decorate(node.children, side, context) : undefined;
+    if (!node.data || !node.value) return { ...node, key: JSON.stringify([node.key, node.label]), children };
+    const value = node.value, opposite = side === 'old' ? oldToNew.get(value) : newToOld.get(value);
+    const isUncertain = uncertain.has(value) || !!node.owner && uncertain.has(node.owner) || !!opposite && uncertain.has(opposite);
+    const matched = opposite && !isUncertain;
+    const previous = side === 'old' ? value : opposite, current = side === 'new' ? value : opposite;
+    // Names label an established pair. They never establish the pair itself.
+    const label = (item: object | undefined) => item && 'name' in item ? item.name : undefined;
+    const ownerName = node.data.type === 'routine' || node.data.type === 'aoi-routine' ? node.owner && label(node.owner) : undefined;
+    const id = JSON.stringify(['navigation', matched ? 'matched' : side, view(node.data),
+      matched ? [ownerName, label(previous), label(current)] : objectId(value)]);
     const entity: L5XDiffNavigationEntity = destinations.get(id) ?? {
       kind: 'navigation', semanticId: id, navigatorItemId: id,
-      tab: { id, semanticId: id, kind: 'navigation', title },
-      oldController: model.oldController, newController: model.newController, oldDocument, newDocument, changes: [],
+      tab: { id, semanticId: id, kind: 'navigation', title: node.label },
+      oldContext, newContext, pairing: matched ? 'matched' : isUncertain ? 'uncertain' : side === 'old' ? 'old-only' : 'new-only', changes: [],
     };
-    if (side === 'old') entity.oldData = data;
-    else { entity.newData = data; entity.tab.title = title; }
+    const selection = original(node, context, side);
+    if (side === 'old') entity.oldSelection = selection;
+    else { entity.newSelection = selection; entity.tab.title = node.label; }
+    for (const change of matching(node, side)) if (!entity.changes.some(existing => existing.tab.id === change.tab.id)) entity.changes.push(change);
     destinations.set(id, entity);
-    return entity;
-  };
-  const decorate = (nodes: OrganizerNode[], side: 'old' | 'new', controller: NormalizedController): OrganizerNode[] => nodes.map(node => {
-    const children = node.children ? decorate(node.children, side, controller) : undefined;
-    if (!node.data) return { ...node, children };
-    const entity = destination(node.data, node.label, side);
-    const id = entity.tab.id;
-    for (const change of matchingChanges(node.data, controller, changes)) {
-      if (!entity.changes.some(existing => existing.tab.id === change.tab.id)) entity.changes.push(change);
-    }
-    if (node.data.type === 'metadata' && node.data.target.kind === 'module') {
-      const name = node.data.target.name;
-      const modules = controller.modules.filter(module => module.name === name);
-      if (modules.length === 1) destination({ type: 'module', moduleName: modules[0].name, moduleId: modules[0].id }, `${modules[0].name} configuration`, side);
-    }
-    if (node.data.type === 'data-type') destination({ ...node.data, view: 'table' }, `${node.data.dataTypeName} members`, side);
+    const ids = selections[side].get(value) ?? [];
+    if (!ids.includes(id)) ids.push(id);
+    selections[side].set(value, ids);
     const accessibleLabel = node.data.type === 'routine' ? `Program ${node.data.programName} / ${node.label}`
       : node.data.type === 'aoi-routine' ? `AOI ${node.data.aoiName} / ${node.label}` : node.label;
-    return { ...node, key: id, children, selectionId: id, accessibleLabel };
+    return { ...node, key: JSON.stringify([id, node.label]), selectionId: id, children, accessibleLabel,
+      notice: isUncertain ? 'This entry has no reliable counterpart. Use Raw to inspect its original.' : node.notice };
   });
-  const present = (controller: NormalizedController) => controller.name !== '' || controller.programs.length + controller.tags.length
-    + controller.modules.length + controller.aois.length + controller.dataTypes.length > 0;
-  const previous = decorate(present(model.oldController) ? buildOrganizerTree(model.oldController, ambiguousUids, oldDocument, { focusTargets: false }) : [], 'old', model.oldController);
-  const current = decorate(present(model.newController) ? buildOrganizerTree(model.newController, ambiguousUids, newDocument, { focusTargets: false }) : [], 'new', model.newController);
-  const badge = (node: OrganizerNode): OrganizerNode => {
+  const previous = decorate(oldTree, 'old', oldContext), current = decorate(newTree, 'new', newContext);
+  const merge = (next: OrganizerNode[], before: OrganizerNode[]): OrganizerNode[] => {
+    const result: OrganizerNode[] = next.map(node => ({ ...node, children: node.children ? [...node.children] : undefined }));
+    for (const node of before) {
+      const existing = result.find(item => item.key === node.key);
+      if (existing) existing.children = merge(existing.children ?? [], node.children ?? []);
+      else result.push({ ...node, notice: node.notice ?? 'Previous version location.' });
+    }
+    return result;
+  };
+  const decorateChanges = (nodes: OrganizerNode[]): OrganizerNode[] => nodes.map(node => {
     const entries = node.selectionId ? destinations.get(node.selectionId)?.changes ?? [] : [];
     const kinds = new Set(entries.map(change => change.changeKind));
-    return { ...node, children: node.children?.map(badge),
+    return { ...node, children: node.children ? decorateChanges(node.children) : undefined,
       change: entries.length ? { kind: kinds.size === 1 ? entries[0].changeKind : 'mixed' } : undefined };
-  };
-  const tree = mergeTrees(current, previous).map(badge);
-  const navigation = [...destinations.values()];
-  const tabs = [...navigation.filter(entity => entity.changes.length), ...navigation.filter(entity => !entity.changes.length)].map(entity => entity.tab);
-  return { ...model, navigationTree: tree, tabs,
-    entitiesByTabId: { ...model.entitiesByTabId, ...Object.fromEntries(navigation.map(entity => [entity.tab.id, entity])) },
-    initialTabId: navigation.find(entity => entity.changes.length)?.tab.id ?? null };
+  });
+  const entities = [...destinations.values()];
+  const ordered = [...entities.filter(entity => entity.changes.length), ...entities.filter(entity => !entity.changes.length)];
+  return { navigationTree: decorateChanges(merge(current, previous)), tabs: ordered.map(entity => entity.tab),
+    entitiesByTabId: Object.fromEntries(entities.map(entity => [entity.tab.id, entity])), initialTabId: ordered.find(entity => entity.changes.length)?.tab.id ?? null,
+    selectionIdsFor: (side, value) => selections[side].get(value) ?? [] };
 }
 
 export function changedOrganizerTree(nodes: OrganizerNode[]): OrganizerNode[] {

@@ -11,6 +11,9 @@ export interface OrganizerNode {
   accessibleLabel?: string;
   icon: 'folder' | 'controller' | 'task' | 'program' | 'aoi' | 'type' | 'module' | 'tags' | 'routine';
   data?: TabData;
+  /** Exact originals. TabData keeps ordinary browsing conventions. */
+  value?: object;
+  owner?: object;
   children?: OrganizerNode[];
   defaultExpanded?: boolean;
   notice?: string;
@@ -19,8 +22,8 @@ export interface OrganizerNode {
 }
 
 const metadata = (target: MetadataTarget): TabData => ({ type: 'metadata', target });
-const entity = (label: string, icon: OrganizerNode['icon'], data: TabData, children?: OrganizerNode[]): OrganizerNode =>
-  ({ key: generateTabId(data), label, icon, data, children });
+const entity = (label: string, icon: OrganizerNode['icon'], data: TabData, children?: OrganizerNode[], value?: object, owner?: object): OrganizerNode =>
+  ({ key: generateTabId(data), label, icon, data, children, value, owner });
 const folder = (key: string, label: string, children: OrganizerNode[], defaultExpanded = true): OrganizerNode =>
   ({ key, label, icon: 'folder', children, defaultExpanded });
 
@@ -30,43 +33,47 @@ export function buildOrganizerTree(controller: NormalizedController, ambiguousPr
   const programNodes = controller.programs.map((program, programIndex) => {
     const identity = programIdentity(controller.programs, program, ambiguousProgramUids);
     return entity(program.name, 'program', metadata({ kind: 'program', ...identity }), [
-      entity('Parameters and Local Tags', 'tags', { type: 'program-declarations', programIndex, programName: program.name, programUid: identity.uid, programUidAmbiguous: identity.ambiguousUid }),
+      entity('Parameters and Local Tags', 'tags', { type: 'program-declarations', programIndex, programName: program.name, programUid: identity.uid, programUidAmbiguous: identity.ambiguousUid }, undefined, program, controller),
       ...program.routines.map((routine, routineIndex) => entity(routine.name, 'routine', {
         type: 'routine', programIndex, programName: program.name, programUid: identity.uid, programUidAmbiguous: identity.ambiguousUid, routineIndex, routineName: routine.name,
-      })).sort((left, right) => left.label.localeCompare(right.label)),
-    ]);
+      }, undefined, routine, program)).sort((left, right) => left.label.localeCompare(right.label)),
+    ], program, controller);
   });
-  const indices = new Map(controller.programs.map((program, index) => [program.name, index]));
   const scheduled = new Set<number>();
   const tasks = (controller.tasks ?? []).map(task => {
-    const programIndices = [...new Set(task.scheduledProgramNames.map(name => indices.get(name))
-      .filter((index): index is number => index !== undefined))];
+    const unresolved: OrganizerNode[] = [];
+    const programIndices = [...new Set(task.scheduledProgramNames.flatMap((name, occurrence) => {
+      const matches = controller.programs.flatMap((program, index) => program.name === name ? [index] : []);
+      if (matches.length === 1) return matches;
+      unresolved.push({ key: `scheduled:${occurrence}`, label: name, icon: 'program', notice: 'The scheduled program is missing or ambiguous. Inspect the task original.' });
+      return [];
+    }))];
     programIndices.forEach(index => scheduled.add(index));
     return { ...entity(task.name, 'task', metadata({ kind: 'task', name: task.name }),
-      programIndices.map(index => programNodes[index])), defaultExpanded: true };
+      [...programIndices.map(index => programNodes[index]), ...unresolved], task, controller), defaultExpanded: true };
   });
   const types = controller.dataTypeCatalog ?? controller.dataTypes;
   const tree = [
     { ...entity(`Controller ${controller.name}`, 'controller', metadata({ kind: 'controller' }),
-      [entity('Controller Tags', 'tags', { type: 'controller-tags' }),
-        entity('Quick Watch Lists', 'tags', { type: 'watch-lists' })]), defaultExpanded: true },
+      [entity('Controller Tags', 'tags', { type: 'controller-tags' }, controller.tags.map(tag => entity(tag.name, 'tags', { type: 'tag', name: tag.name }, undefined, tag, controller)), controller),
+        entity('Quick Watch Lists', 'tags', { type: 'watch-lists' }, undefined, controller)], controller), defaultExpanded: true },
     folder('tasks', 'Tasks', [...tasks,
       folder('unscheduled', 'Unscheduled', programNodes.filter((_, index) => !scheduled.has(index)))]),
     folder('motion-groups', 'Motion Groups', motionNodes(controller.tags)),
     folder('assets', 'Assets', [
     folder('aois', 'Add-On Instructions', controller.aois.map(aoi => entity(aoi.name, 'aoi',
       metadata({ kind: 'aoi', name: aoi.name }), [
-        entity('Parameters', 'tags', { type: 'aoi-parameters', aoiName: aoi.name }),
-        entity('Local Tags', 'tags', { type: 'aoi-local-tags', aoiName: aoi.name }),
+        entity('Parameters', 'tags', { type: 'aoi-parameters', aoiName: aoi.name }, undefined, aoi, controller),
+        entity('Local Tags', 'tags', { type: 'aoi-local-tags', aoiName: aoi.name }, undefined, aoi, controller),
         folder(`aoi-routines:${aoi.name}`, 'Routines', aoi.routines.map((routine, routineIndex) =>
-          entity(routine.name, 'routine', { type: 'aoi-routine', aoiName: aoi.name, routineIndex, routineName: routine.name }))
+          entity(routine.name, 'routine', { type: 'aoi-routine', aoiName: aoi.name, routineIndex, routineName: routine.name }, undefined, routine, aoi))
           .sort((left, right) => left.label.localeCompare(right.label)), false),
-      ]))),
+      ], aoi, controller))),
     folder('data-types', 'Data Types', DATA_TYPE_CATEGORIES.map(([category, label]) => folder(`types:${category}`, label,
       types.filter(type => dataTypeCategory(type) === category).map(type => entity(type.name, 'type',
-        { type: 'data-type', dataTypeName: type.name })), false))),
+        { type: 'data-type', dataTypeName: type.name }, undefined, type, controller)), false))),
     folder('trends', 'Trends', (controller.trends ?? []).map(trend => entity(trend.name ?? 'Unnamed trend', 'tags',
-      { type: 'trend', name: trend.name ?? '', uid: trend.uid })), false),
+      { type: 'trend', name: trend.name ?? '', uid: trend.uid }, undefined, trend, controller)), false),
     ]),
     folder('logical-model', 'Logical Model', logicalNodes(controller, programNodes), false),
     folder('io', 'I/O Configuration', ioNodes(controller)),
@@ -78,7 +85,22 @@ export function buildOrganizerTree(controller: NormalizedController, ambiguousPr
       && !document.sourceElements.some(element => element.parentPath === controllerPath && element.name === collections[node.key])
       ? 'Not included in this export.' : !node.data && !node.children?.length ? 'No entries in this export.' : undefined),
     children: node.children?.map(annotate) });
-  const annotated = tree.map(annotate);
+  const peers = new Map<string, object[]>();
+  const collect = (nodes: OrganizerNode[]) => nodes.forEach(node => {
+    if (node.value) {
+      const values = peers.get(node.key) ?? [];
+      if (!values.includes(node.value)) values.push(node.value);
+      peers.set(node.key, values);
+    }
+    if (node.children) collect(node.children);
+  });
+  collect(tree);
+  const occurrences = (node: OrganizerNode): OrganizerNode => {
+    const values = peers.get(node.key);
+    return { ...node, key: node.value && values && values.length > 1 ? `${node.key}:occurrence:${values.indexOf(node.value)}` : node.key,
+      children: node.children?.map(occurrences) };
+  };
+  const annotated = tree.map(annotate).map(occurrences);
   if (!focusTargets || !document || document.source.targetType === 'Controller') return annotated;
   const targets = document.resources.filter(resource => resource.role === 'target');
   const isTarget = (node: OrganizerNode): boolean => {
