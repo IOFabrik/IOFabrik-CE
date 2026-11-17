@@ -90,7 +90,7 @@ function ACDDiffSession(request: DiffRenderRequest) {
   const activeEntity = activeTabId ? navigation?.entitiesByTabId[activeTabId] : undefined;
   const selection = activeEntity?.kind === 'navigation' ? activeEntity : undefined;
   const sourcePath = comparison?.current.metadata.sourcePath;
-  const workingSource = sourcePath && request.repoPath && captureRequest.kind === 'working' && request.newSide?.kind === 'working'
+  const workingSource = sourcePath && request.repoPath && captureRequest.kind === 'working'
     && comparison.current.metadata.sourceKind === 'file'
     ? /^(?:[a-z]:[\\/]|[\\/])/i.test(sourcePath) ? sourcePath : `${request.repoPath.replace(/[\\/]+$/, '')}/${sourcePath}` : undefined;
   const generationPath = workingSource && getACDPreviewSourcePath(workingSource, request.repoPath ?? null) ? workingSource : undefined;

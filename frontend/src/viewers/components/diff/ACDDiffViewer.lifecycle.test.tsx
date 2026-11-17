@@ -113,6 +113,26 @@ describe('captured ACD review lifetime', () => {
     expect(bridge.generate).toHaveBeenCalledOnce();
   });
 
+  it('offers current ACD recovery when the selected physical preview file is deleted', async () => {
+    bridge.repo.ldsdkEnabled = true;
+    const initial = pair('deleted-working-preview', 1, 2, [stPath]);
+    initial.newRevision = { ...initial.newRevision, status: 'missing', files: [] };
+    initial.files[0].status = 'deleted';
+    initial.fileDiffs[0].file.status = 'deleted';
+    initial.fileDiffs[0].fileDiff.status = 'deleted';
+    initial.fileDiffs[0].newRevision = { ...initial.fileDiffs[0].newRevision, state: 'absent',
+      sourceKind: ComparisonSourceKind.ComparisonSourceAbsent, content: '' };
+    initial.fileDiffs[0].newContentBase64 = '';
+    bridge.capture.mockResolvedValueOnce(initial);
+    const deleted = buildWorkingTreeDiffRequest({ repoPath: '/repo', filePath: `Projects/Plant.preview/${stPath}`,
+      absoluteFilePath: `/repo/Projects/Plant.preview/${stPath}`, fileStatus: 'deleted' });
+    render(<ACDDiffViewer {...deleted} />);
+    const generate = await screen.findByRole('button', { name: 'Generate preview' });
+    fireEvent.click(generate);
+    expect(bridge.generate).toHaveBeenCalledExactlyOnceWith('/repo/Projects/Plant.ACD');
+    expect(bridge.capture).toHaveBeenCalledOnce();
+  });
+
   it.each([ComparisonSourceKind.ComparisonSourceLFSPointer, ComparisonSourceKind.ComparisonSourceUnavailable,
     ComparisonSourceKind.ComparisonSourceAbsent])('does not offer generation for typed %s source evidence', async sourceKind => {
     bridge.repo.ldsdkEnabled = true;
