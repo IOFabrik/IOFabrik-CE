@@ -19,10 +19,36 @@ import * as application$0 from "../../github.com/wailsapp/wails/v3/pkg/applicati
 import * as $models from "./models.js";
 
 /**
+ * AcquireComparisonWatch arms scoped native coverage before the existing eager
+ * capture. Each caller owns its lease, including late acquisition responses.
+ */
+export function AcquireComparisonWatch(repo: string, request: $models.FileComparisonRequest): $CancellablePromise<$models.ComparisonWatchState> {
+    return $Call.ByID(2846088338, repo, request).then(($result: any) => {
+        return $$createType0($result);
+    });
+}
+
+/**
+ * CheckComparisonWatch reads refs/policy and filesystem metadata only. A native
+ * coverage error remains sticky even if metadata later looks unchanged.
+ */
+export function CheckComparisonWatch(id: string): $CancellablePromise<$models.ComparisonWatchState> {
+    return $Call.ByID(3814777714, id).then(($result: any) => {
+        return $$createType0($result);
+    });
+}
+
+/**
  * GetWatchedPath returns the currently watched path
  */
 export function GetWatchedPath(): $CancellablePromise<string> {
     return $Call.ByID(3886658643);
+}
+
+export function ReleaseComparisonWatch(id: string): $CancellablePromise<$models.OperationResult> {
+    return $Call.ByID(3399481017, id).then(($result: any) => {
+        return $$createType1($result);
+    });
 }
 
 /**
@@ -46,7 +72,7 @@ export function SetRepoEventBus(bus: $models.RepoEventBus | null): $CancellableP
  */
 export function StopWatching(): $CancellablePromise<$models.OperationResult> {
     return $Call.ByID(3189789775).then(($result: any) => {
-        return $$createType0($result);
+        return $$createType1($result);
     });
 }
 
@@ -56,9 +82,10 @@ export function StopWatching(): $CancellablePromise<$models.OperationResult> {
  */
 export function WatchDirectory(path: string): $CancellablePromise<$models.OperationResult> {
     return $Call.ByID(3950045588, path).then(($result: any) => {
-        return $$createType0($result);
+        return $$createType1($result);
     });
 }
 
 // Private type creation functions
-const $$createType0 = $models.OperationResult.createFrom;
+const $$createType0 = $models.ComparisonWatchState.createFrom;
+const $$createType1 = $models.OperationResult.createFrom;

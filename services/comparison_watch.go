@@ -42,6 +42,8 @@ type comparisonWatch struct {
 
 // SetFileWatcherService binds captures to the same native handle owner used by
 // preview publication. There is no captured-content storage in the watcher.
+//
+//wails:ignore
 func (g *GitService) SetFileWatcherService(f *FileWatcherService) {
 	g.fileWatcher = f
 	if f != nil {
