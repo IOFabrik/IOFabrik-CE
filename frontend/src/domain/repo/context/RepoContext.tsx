@@ -129,6 +129,7 @@ import { ListSessions, GetSessionConflicts } from '../../../../bindings/iofabrik
 import { ListDirectoryWithOptions } from '../../../../bindings/iofabrik/services/filesystemservice';
 import { isVisibleSession, SESSION_NEEDS_DECISIONS } from '../../../features/integration/session-state';
 import { onEvent } from '../../../shared/runtime/events';
+import { CLOSE_ALL_PREVIEW_TABS_EVENT, EXPLORER_PREVIEWS_INVALIDATED_EVENT } from '../../../shared/runtime/explorer-preview-events';
 import { createSyncOutput, formatSyncOutput } from '../lib/sync-output';
 import { addRecentFolder } from '../../../shared/utils/recentFolders';
 import { clearViewerCache } from '../../../viewers/registry/viewer-cache';
@@ -217,10 +218,6 @@ const STATUS_POLL_INTERVAL = 30000;
 const STARTUP_AUTO_PULL_DELAY_MS = 10000;
 const LIVE_CONFLICT_RETRY_DELAY_MS = 150;
 const CLOSED_SYNC_PROGRESS: ProgressModalState = { isOpen: false, operationId: null, logs: '' };
-
-// Global UI events consumed by LayoutContext for explorer tab cleanup
-const CLOSE_ALL_PREVIEW_TABS_EVENT = 'iofabrik:explorer-close-all-previews';
-const CLOSE_FILE_PREVIEW_TABS_EVENT = 'iofabrik:explorer-close-file-previews';
 
 function getGitIdentityPromptMessage(reason: GitIdentityPromptReason): {
   successLocal: string;
@@ -427,6 +424,11 @@ export function RepoProvider({ children }: RepoProviderProps) {
     }
   }, []);
 
+  const invalidateAllExplorerPreviews = useCallback(() => {
+    if (!repoPath || activeRepoPath.current !== repoPath) return;
+    window.dispatchEvent(new CustomEvent(EXPLORER_PREVIEWS_INVALIDATED_EVENT, { detail: { repoPath } }));
+  }, [repoPath]);
+
   const closeAllExplorerPreviews = useCallback(() => {
     window.dispatchEvent(new CustomEvent(CLOSE_ALL_PREVIEW_TABS_EVENT));
   }, []);
@@ -460,12 +462,12 @@ export function RepoProvider({ children }: RepoProviderProps) {
     [operationLabel],
   );
 
-  const closeExplorerPreviewsForFile = useCallback((relativePath: string) => {
-    if (!relativePath) return;
-    window.dispatchEvent(new CustomEvent(CLOSE_FILE_PREVIEW_TABS_EVENT, {
-      detail: { relativePath },
+  const invalidateExplorerPreviewsForFile = useCallback((relativePath: string) => {
+    if (!relativePath || !repoPath || activeRepoPath.current !== repoPath) return;
+    window.dispatchEvent(new CustomEvent(EXPLORER_PREVIEWS_INVALIDATED_EVENT, {
+      detail: { repoPath, relativePath },
     }));
-  }, []);
+  }, [repoPath]);
 
   const pruneResolvedConflictCache = useCallback((activeConflicts: ConflictedFile[]) => {
     const activeConflictPaths = new Set(activeConflicts.map((file) => file.path));
@@ -1117,7 +1119,7 @@ export function RepoProvider({ children }: RepoProviderProps) {
             return false;
           }
 
-          closeAllExplorerPreviews();
+          invalidateAllExplorerPreviews();
 
           showMessage('success', 'Changes saved successfully');
           await refreshAll();
@@ -1134,7 +1136,7 @@ export function RepoProvider({ children }: RepoProviderProps) {
     } finally {
       savePendingRef.current = false;
     }
-  }, [repoPath, showMessage, refreshAll, closeAllExplorerPreviews, withOperationLock, promptForGitIdentityIfMissing]);
+  }, [repoPath, showMessage, refreshAll, invalidateAllExplorerPreviews, withOperationLock, promptForGitIdentityIfMissing]);
 
   // Generate unique operation ID
 
@@ -1387,7 +1389,7 @@ const generateOperationId = useCallback((): string => {
           return false;
         }
 
-        closeAllExplorerPreviews();
+        invalidateAllExplorerPreviews();
         
         showMessage('success', result.message || `Switched to ${branchName}`);
         clearSelection();
@@ -1401,7 +1403,7 @@ const generateOperationId = useCallback((): string => {
       }
     });
     return result ?? false;
-  }, [repoPath, showMessage, clearSelection, refreshAll, refreshBranches, closeAllExplorerPreviews, withOperationLock]);
+  }, [repoPath, showMessage, clearSelection, refreshAll, refreshBranches, invalidateAllExplorerPreviews, withOperationLock]);
 
   // Create new branch and switch to it
   const createBranch = useCallback(async (branchName: string): Promise<boolean> => {
@@ -1419,7 +1421,7 @@ const generateOperationId = useCallback((): string => {
           return false;
         }
 
-        closeAllExplorerPreviews();
+        invalidateAllExplorerPreviews();
         
         showMessage('success', result.message || `Created branch ${branchName}`);
         clearSelection();
@@ -1433,7 +1435,7 @@ const generateOperationId = useCallback((): string => {
       }
     });
     return result ?? false;
-  }, [repoPath, showMessage, clearSelection, refreshAll, refreshBranches, closeAllExplorerPreviews, withOperationLock]);
+  }, [repoPath, showMessage, clearSelection, refreshAll, refreshBranches, invalidateAllExplorerPreviews, withOperationLock]);
 
   // Rename an existing branch (local + remote when upstream exists)
   const renameBranch = useCallback(async (oldName: string, newName: string): Promise<boolean> => {
@@ -1548,7 +1550,7 @@ const generateOperationId = useCallback((): string => {
             return false;
           }
 
-          closeAllExplorerPreviews();
+          invalidateAllExplorerPreviews();
 
           showMessage('success', `Created branch "${branchName}" and saved changes`);
           clearSelection();
@@ -1568,7 +1570,7 @@ const generateOperationId = useCallback((): string => {
     } finally {
       savePendingRef.current = false;
     }
-  }, [repoPath, showMessage, clearSelection, refreshAll, refreshBranches, closeAllExplorerPreviews, withOperationLock, promptForGitIdentityIfMissing]);
+  }, [repoPath, showMessage, clearSelection, refreshAll, refreshBranches, invalidateAllExplorerPreviews, withOperationLock, promptForGitIdentityIfMissing]);
 
 // ===== Recovery Operations =====
 
@@ -2413,7 +2415,7 @@ const generateOperationId = useCallback((): string => {
           showMessage('error', result.error || 'The file could not be restored. Refresh the project and try again.');
           return false;
         }
-        closeExplorerPreviewsForFile(filePath);
+        invalidateExplorerPreviewsForFile(filePath);
         showMessage('success', result.message);
         await refreshStatus();
         return true;
@@ -2422,14 +2424,14 @@ const generateOperationId = useCallback((): string => {
         return false;
       }
     }) ?? false;
-  }, [repoPath, withOperationLock, showMessage, closeExplorerPreviewsForFile, refreshStatus]);
+  }, [repoPath, withOperationLock, showMessage, invalidateExplorerPreviewsForFile, refreshStatus]);
 
   const revertCommit = useCallback(async (commitHash: string): Promise<boolean> => {
     if (!repoPath) return false;
     try {
       const result = await RevertCommit(repoPath, commitHash);
       if (result.success) {
-        closeAllExplorerPreviews();
+        invalidateAllExplorerPreviews();
         showMessage('success', result.message);
         await refreshAll();
         return true;
@@ -2441,7 +2443,7 @@ const generateOperationId = useCallback((): string => {
       showMessage('error', `Failed to revert commit: ${error.message}`);
       return false;
     }
-  }, [repoPath, showMessage, refreshAll, closeAllExplorerPreviews]);
+  }, [repoPath, showMessage, refreshAll, invalidateAllExplorerPreviews]);
 
   const abortBisect = useCallback(async (): Promise<boolean> => {
     if (!repoPath) return false;
@@ -3390,7 +3392,7 @@ const generateOperationId = useCallback((): string => {
 
           // Ignore internal git metadata updates.
           if (relativePath && !relativePath.startsWith('.git/')) {
-            closeExplorerPreviewsForFile(relativePath);
+            invalidateExplorerPreviewsForFile(relativePath);
           }
         }
       }
@@ -3413,7 +3415,7 @@ const generateOperationId = useCallback((): string => {
         unsubscribe();
       }
     };
-  }, [repoPath, repoInfo?.isRepo, isCommitting, refreshStatus, closeExplorerPreviewsForFile]);
+  }, [repoPath, repoInfo?.isRepo, isCommitting, refreshStatus, invalidateExplorerPreviewsForFile]);
 
   // Reset conflict check state when local changes are detected
   useEffect(() => {

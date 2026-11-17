@@ -30,6 +30,7 @@ import { useWindowSize } from '../shared/hooks/useWindowSize';
 import { readMigratedStorage } from '../shared/utils/migratedStorage';
 import { GetAppSettings, SaveAppSettings } from '../../bindings/iofabrik/services/settingsservice';
 import { toast } from 'sonner';
+import { CLOSE_ALL_PREVIEW_TABS_EVENT, EXPLORER_PREVIEWS_INVALIDATED_EVENT, type ExplorerPreviewsInvalidated } from '../shared/runtime/explorer-preview-events';
 
 // ============================================================================
 // Types
@@ -83,6 +84,7 @@ interface LayoutContextValue {
   openExplorerTab: (tab: ExplorerTab) => void;
   closeExplorerTab: (tabId: string) => void;
   setActiveExplorerTab: (tabId: string) => void;
+  registerPlcReview: (tabId: string, repoPath: string) => () => void;
   explorerMergeModalOpen: boolean;
   setExplorerMergeModalOpen: (open: boolean) => void;
   openExplorerMergeModal: () => void;
@@ -105,10 +107,6 @@ const LayoutContext = createContext<LayoutContextValue | null>(null);
 // Default layout values
 // Keep startup width at the current maximum allowed by Sidebar constraints.
 const DEFAULT_SIDEBAR_WIDTH = 400;
-
-// Global UI events emitted by RepoContext to keep explorer previews in sync
-const CLOSE_ALL_PREVIEW_TABS_EVENT = 'iofabrik:explorer-close-all-previews';
-const CLOSE_FILE_PREVIEW_TABS_EVENT = 'iofabrik:explorer-close-file-previews';
 
 export function LayoutProvider({ children }: LayoutProviderProps): JSX.Element {
   const [layoutReady, setLayoutReady] = useState(false);
@@ -253,8 +251,20 @@ export function LayoutProvider({ children }: LayoutProviderProps): JSX.Element {
   const [explorerTabs, setExplorerTabs] = useState<ExplorerTab[]>([FILE_BROWSER_TAB]);
   const [activeExplorerTab, setActiveExplorerTab] = useState<string>(FILE_BROWSER_TAB.id);
   const [explorerMergeModalOpen, setExplorerMergeModalOpen] = useState(false);
+  const plcReviews = useRef(new Map<string, Map<symbol, string>>());
 
   const normalizePath = useCallback((path: string): string => path.replace(/\\/g, '/'), []);
+  const registerPlcReview = useCallback((tabId: string, repoPath: string) => {
+    const token = Symbol(tabId);
+    const owners = plcReviews.current.get(tabId) ?? new Map<symbol, string>();
+    owners.set(token, normalizePath(repoPath).replace(/\/+$/, ''));
+    plcReviews.current.set(tabId, owners);
+    return () => {
+      const current = plcReviews.current.get(tabId);
+      current?.delete(token);
+      if (current?.size === 0) plcReviews.current.delete(tabId);
+    };
+  }, [normalizePath]);
 
   const tabMatchesRelativeFile = useCallback((tab: ExplorerTab, relativePath: string): boolean => {
     const normalizedRelative = normalizePath(relativePath).replace(/^\/+/, '');
@@ -276,12 +286,14 @@ export function LayoutProvider({ children }: LayoutProviderProps): JSX.Element {
     setActiveExplorerTab(FILE_BROWSER_TAB.id);
   }, []);
 
-  const closeTabsForFile = useCallback((relativePath: string) => {
-    if (!relativePath) return;
-
+  const invalidatePreviewTabs = useCallback(({ repoPath, relativePath }: ExplorerPreviewsInvalidated) => {
+    const project = normalizePath(repoPath).replace(/\/+$/, '');
+    const registeredProjects = [...plcReviews.current.values()].flatMap(owners => [...owners.values()]);
+    if (registeredProjects.length && !registeredProjects.includes(project)) return;
     setExplorerTabs(prev => {
       const toRemove = prev
-        .filter(tab => !tab.isPinned && tabMatchesRelativeFile(tab, relativePath))
+        .filter(tab => !tab.isPinned && !plcReviews.current.has(tab.id)
+          && (!relativePath || tabMatchesRelativeFile(tab, relativePath)))
         .map(tab => tab.id);
 
       if (toRemove.length === 0) {
@@ -294,7 +306,7 @@ export function LayoutProvider({ children }: LayoutProviderProps): JSX.Element {
 
       return prev.filter(tab => !toRemove.includes(tab.id));
     });
-  }, [tabMatchesRelativeFile]);
+  }, [normalizePath, tabMatchesRelativeFile]);
   
   // Theme state – read persisted value so login screen preference carries over
   const [theme, setTheme] = useState<Theme>(() => {
@@ -375,21 +387,20 @@ export function LayoutProvider({ children }: LayoutProviderProps): JSX.Element {
       closeAllPreviewTabs();
     };
 
-    const handleCloseFile = (event: Event) => {
-      const customEvent = event as CustomEvent<{ relativePath?: string }>;
-      const relativePath = customEvent.detail?.relativePath;
-      if (!relativePath) return;
-      closeTabsForFile(relativePath);
+    const handleInvalidation = (event: Event) => {
+      const detail = (event as CustomEvent<ExplorerPreviewsInvalidated>).detail;
+      if (!detail?.repoPath) return;
+      invalidatePreviewTabs(detail);
     };
 
     window.addEventListener(CLOSE_ALL_PREVIEW_TABS_EVENT, handleCloseAll);
-    window.addEventListener(CLOSE_FILE_PREVIEW_TABS_EVENT, handleCloseFile as EventListener);
+    window.addEventListener(EXPLORER_PREVIEWS_INVALIDATED_EVENT, handleInvalidation);
 
     return () => {
       window.removeEventListener(CLOSE_ALL_PREVIEW_TABS_EVENT, handleCloseAll);
-      window.removeEventListener(CLOSE_FILE_PREVIEW_TABS_EVENT, handleCloseFile as EventListener);
+      window.removeEventListener(EXPLORER_PREVIEWS_INVALIDATED_EVENT, handleInvalidation);
     };
-  }, [closeAllPreviewTabs, closeTabsForFile]);
+  }, [closeAllPreviewTabs, invalidatePreviewTabs]);
 
   // Memoized context value to prevent unnecessary re-renders
   const value = useMemo<LayoutContextValue>(() => ({
@@ -436,6 +447,7 @@ export function LayoutProvider({ children }: LayoutProviderProps): JSX.Element {
     openExplorerTab,
     closeExplorerTab,
     setActiveExplorerTab,
+    registerPlcReview,
     explorerMergeModalOpen,
     setExplorerMergeModalOpen,
     openExplorerMergeModal,
@@ -461,6 +473,7 @@ export function LayoutProvider({ children }: LayoutProviderProps): JSX.Element {
     activeExplorerTab,
     openExplorerTab,
     closeExplorerTab,
+    registerPlcReview,
     explorerMergeModalOpen,
     openExplorerMergeModal,
     theme, 

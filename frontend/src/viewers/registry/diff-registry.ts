@@ -12,6 +12,9 @@ export type TextDiffSource =
   | { kind: 'refs'; oldRef: string; newRef: string };
 
 export interface DiffRenderRequest {
+  /** Outer review ownership and activation; standalone comparisons are active by default. */
+  reviewTabId?: string;
+  isActive?: boolean;
   textDiffSource?: TextDiffSource;
   repoPath?: string | null;
   filePath: string;

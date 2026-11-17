@@ -197,7 +197,7 @@ function ExplorerPage(): JSX.Element {
           className="h-full"
           style={{ display: isActive ? 'block' : 'none' }}
         >
-          <DiffRenderer {...request} />
+          <DiffRenderer {...request} reviewTabId={tab.id} isActive={isActive} />
         </div>
       );
     }).filter(Boolean) as JSX.Element[];
