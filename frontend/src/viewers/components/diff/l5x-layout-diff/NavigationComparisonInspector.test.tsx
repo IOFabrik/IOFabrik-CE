@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { NavigationComparisonInspector } from './NavigationComparisonInspector';
 import { controller as aoiController } from './routine-fixtures.test-support';
 import type { L5XDiffNavigationEntity, RoutineOwnerKind } from './types';
+import type { TabData } from '../../file/l5x/useTabs';
 
 vi.mock('ladder-visualizer', async importOriginal => {
   const actual = await importOriginal<typeof import('ladder-visualizer')>();
@@ -42,13 +43,16 @@ describe('unchanged routine comparison context', () => {
     const current = revision('NewParameter', ownerKind);
     registerAOIsFromController(revision('UnrelatedParameter', ownerKind));
     expect(getInstructionParameterLabels('Shared')).toContain('UnrelatedParameter');
-    const data: L5XDiffNavigationEntity['oldData'] = ownerKind === 'program'
+    const data: TabData = ownerKind === 'program'
       ? { type: 'routine', programIndex: 0, routineIndex: 0, programName: 'Main', routineName: 'Logic' }
       : { type: 'aoi-routine', aoiName: 'Shared', routineIndex: 0, routineName: 'Logic' };
     const entity: L5XDiffNavigationEntity = {
       kind: 'navigation', semanticId: 'context', navigatorItemId: 'context',
       tab: { id: 'context', semanticId: 'context', kind: 'navigation', title: 'Logic' },
-      oldController: previous, newController: current, oldData: data, newData: data, changes: [],
+      oldContext: { state: 'available', controller: previous }, newContext: { state: 'available', controller: current },
+      oldSelection: { data, value: routine, owner: ownerKind === 'program' ? previous.programs[0] : previous.aois[0], origins: [] },
+      newSelection: { data, value: routine, owner: ownerKind === 'program' ? current.programs[0] : current.aois[0], origins: [] },
+      pairing: 'matched', changes: [],
     };
 
     render(<NavigationComparisonInspector entity={entity} isDarkMode={false} onOpen={vi.fn()} />);
@@ -71,7 +75,10 @@ it.each(['aoi-parameters', 'program-declarations'] as const)('keeps unchanged %s
   const entity: L5XDiffNavigationEntity = {
     kind: 'navigation', semanticId: 'context', navigatorItemId: 'context',
     tab: { id: 'context', semanticId: 'context', kind: 'navigation', title: 'Declarations' },
-    oldController: controller, newController: controller, oldData: data, newData: data, changes: [],
+    oldContext: { state: 'available', controller }, newContext: { state: 'available', controller },
+    oldSelection: { data, value: type === 'aoi-parameters' ? controller.aois[0] : controller.programs[0], origins: [] },
+    newSelection: { data, value: type === 'aoi-parameters' ? controller.aois[0] : controller.programs[0], origins: [] },
+    pairing: 'matched', changes: [],
   };
   render(<NavigationComparisonInspector entity={entity} isDarkMode={false} onOpen={vi.fn()} />);
   for (const name of ['Previous version', 'Current version']) {

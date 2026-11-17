@@ -86,7 +86,7 @@ function ACDDiffSession(request: DiffRenderRequest) {
         if (!candidates.includes(entity.tab.id)) return false;
         const selection = side === 'old' ? entity.oldSelection : entity.newSelection;
         return selection?.data.type === data.type && (data.type !== 'data-type'
-          || selection.data.type === 'data-type' && selection.data.view === data.view);
+          || selection.data.type === 'data-type' && (selection.data.view ?? 'other') === (data.view ?? 'other'));
       });
     if (matches.length === 1) select(matches[0].tab.id);
   }, [navigation, select]);
