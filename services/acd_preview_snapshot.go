@@ -344,7 +344,8 @@ func visitPreviewDirectory(ctx context.Context, root *os.Root, name string, expe
 
 type workingPreviewCapture struct {
 	ACDPreviewSnapshot
-	files map[string][]byte
+	files        map[string][]byte
+	sourceDigest acdpair.Digest
 }
 
 func captureWorkingPreview(ctx context.Context, root *os.Root, source string, inventory previewInventory) workingPreviewCapture {
@@ -367,7 +368,7 @@ func captureWorkingPreview(ctx context.Context, root *os.Root, source string, in
 			result.Status = previewReadStatus(err)
 			break
 		}
-		data, err := io.ReadAll(io.LimitReader(file, expected.Size()+1))
+		data, err := io.ReadAll(io.LimitReader(previewContextReader{ctx, file}, expected.Size()+1))
 		file.Close()
 		if err != nil || int64(len(data)) != expected.Size() {
 			result.Status = ACDPreviewChanged
@@ -402,6 +403,7 @@ func captureWorkingPreview(ctx context.Context, root *os.Root, source string, in
 		result.Status, result.Revision = ACDPreviewChanged, ""
 		return result
 	}
+	result.sourceDigest = captured.sourceDigest
 	prefix := acdpair.Preview(source) + "/"
 	result.files = make(map[string][]byte, len(captured.files))
 	for _, name := range inventory.files {

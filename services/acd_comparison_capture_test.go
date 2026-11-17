@@ -1,0 +1,635 @@
+package services
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"reflect"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+
+	"iofabrik/internal/acdpair"
+	"iofabrik/internal/acdpairtest"
+)
+
+// Public bridge-contract shapes keep the initial missing-query failure runnable.
+type acdCaptureContract struct {
+	Identity    string              `json:"identity"`
+	OldRevision acdRevisionContract `json:"oldRevision"`
+	NewRevision acdRevisionContract `json:"newRevision"`
+	Files       []FileStatus        `json:"files"`
+	FileDiffs   []struct {
+		File                               FileStatus `json:"file"`
+		OldRevision, NewRevision           ComparisonRevision
+		FileDiff                           RawDiffResult `json:"fileDiff"`
+		OldContentBase64, NewContentBase64 string
+	} `json:"fileDiffs"`
+	HasError bool   `json:"hasError"`
+	Error    string `json:"error"`
+}
+type acdRevisionContract struct {
+	State, Revision, SourcePath, PreviewPath, SourceSha256, ManifestSha256, Error string
+	Status                                                                        ACDPreviewStatus
+	SourceSizeBytes                                                               int64
+	Files                                                                         []struct {
+		Path          string
+		Size          int64
+		ContentBase64 string
+	}
+}
+
+func captureACDContract(t *testing.T, ctx context.Context, service *GitService, repo string, request FileComparisonRequest) acdCaptureContract {
+	t.Helper()
+	data, err := json.Marshal(service.CaptureACDComparison(ctx, repo, request))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var result acdCaptureContract
+	if err := json.Unmarshal(data, &result); err != nil {
+		t.Fatal(err)
+	}
+	return result
+}
+func acdComparisonFixture(t *testing.T) (string, string) {
+	t.Helper()
+	repo, preview, _ := browsePreviewFixture(t)
+	runGitCmd(t, repo, "init")
+	runGitCmd(t, repo, "config", "user.name", "Test")
+	runGitCmd(t, repo, "config", "user.email", "test@example.com")
+	runGitCmd(t, repo, "config", "core.autocrlf", "false")
+	runGitCmd(t, repo, "add", ".")
+	runGitCmd(t, repo, "commit", "-m", "Original signed project")
+	return repo, preview
+}
+func updateACDComparisonFixture(t *testing.T, repo, preview, value string) {
+	t.Helper()
+	source := []byte("ACD source " + value)
+	writeActionFile(t, repo, browseACD, source)
+	writeActionFile(t, preview, acdpair.ContentRoot+"/Routine.xml", []byte("\xef\xbb\xbf"+value+"\r\n"))
+	writeActionFile(t, preview, acdpair.ContentRoot+"/Empty.st", []byte{})
+	writeActionFile(t, preview, acdpair.ContentRoot+"/Logic.st", []byte("Value := "+value+";\r\n"))
+	var manifest acdpair.Manifest
+	data, err := os.ReadFile(filepath.Join(preview, acdpair.ManifestName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(data, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	manifest.Source.Digest = acdpair.HashBytes(source)
+	manifest.Files = nil
+	for _, entry := range previewFixtureInventory(t, preview) {
+		if entry.Path != acdpair.ManifestName {
+			manifest.Files = append(manifest.Files, entry)
+		}
+	}
+	acdpairtest.Sign(&manifest)
+	writeBrowseManifest(t, preview, manifest)
+}
+func assertACDRevisionBytes(t *testing.T, revision acdRevisionContract, wanted map[string][]byte) {
+	t.Helper()
+	got := map[string][]byte{}
+	for _, file := range revision.Files {
+		data, err := base64.StdEncoding.DecodeString(file.ContentBase64)
+		if err != nil || int64(len(data)) != file.Size {
+			t.Fatalf("incorrect captured bytes for %q", file.Path)
+		}
+		got[file.Path] = data
+	}
+	if !reflect.DeepEqual(got, wanted) {
+		t.Fatalf("capture omitted or changed original bytes: got %d files, want %d", len(got), len(wanted))
+	}
+}
+func acdFixtureBytes(t *testing.T, preview string) map[string][]byte {
+	t.Helper()
+	files := map[string][]byte{}
+	err := filepath.WalkDir(preview, func(name string, entry os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() {
+			return nil
+		}
+		relative, err := filepath.Rel(preview, name)
+		if err != nil {
+			return err
+		}
+		data, err := os.ReadFile(name)
+		if err == nil {
+			files[filepath.ToSlash(relative)] = data
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return files
+}
+
+func TestCaptureACDComparisonWorkingOwnsFullPair(t *testing.T) {
+	repo, preview := acdComparisonFixture(t)
+	original := acdFixtureBytes(t, preview)
+	old := strings.TrimSpace(actionGit(t, repo, "rev-parse", "HEAD"))
+	updateACDComparisonFixture(t, repo, preview, "B")
+	runGitCmd(t, repo, "add", ".")
+	updateACDComparisonFixture(t, repo, preview, "C")
+	current := acdFixtureBytes(t, preview)
+	service := NewGitService()
+	got := captureACDContract(t, t.Context(), service, repo, FileComparisonRequest{Kind: "working", Path: browseACD})
+	if got.HasError || got.Identity == "" || got.OldRevision.Status != ACDPreviewVerified || got.NewRevision.Status != ACDPreviewVerified || got.OldRevision.Revision != old {
+		t.Fatalf("wrong captured pair: %+v", got)
+	}
+	assertACDRevisionBytes(t, got.OldRevision, original)
+	assertACDRevisionBytes(t, got.NewRevision, current)
+	if got.OldRevision.SourcePath != browseACD || got.NewRevision.PreviewPath != acdpair.Preview(browseACD) || got.NewRevision.SourceSha256 != acdpair.HashBytes([]byte("ACD source C")).SHA256 {
+		t.Fatal("source provenance lost")
+	}
+	if len(got.FileDiffs) != len(got.Files) {
+		t.Fatal("selected project's changed files were not captured together")
+	}
+	for _, file := range got.FileDiffs {
+		if strings.HasSuffix(file.File.Path, "/Logic.st") && (!strings.Contains(file.FileDiff.RawDiff, "+Value := C;\r") || strings.Contains(file.FileDiff.RawDiff, "B;")) {
+			t.Fatal("Raw disagrees with captured A/C pair")
+		}
+		if strings.HasSuffix(file.File.Path, "/Empty.st") && (file.NewRevision.State != "present" || file.NewRevision.Content != "") {
+			t.Fatal("empty file became unavailable or absent")
+		}
+	}
+	updateACDComparisonFixture(t, repo, preview, "D")
+	reopened := captureACDContract(t, t.Context(), service, repo, FileComparisonRequest{Kind: "working", Path: browseACD})
+	if reopened.Identity == got.Identity {
+		t.Fatal("reopened capture reused old bytes")
+	}
+	assertACDRevisionBytes(t, got.NewRevision, current)
+}
+
+func TestCaptureACDComparisonImmutableSurfacesAndPhysicalSelection(t *testing.T) {
+	repo, preview := acdComparisonFixture(t)
+	old := strings.TrimSpace(actionGit(t, repo, "rev-parse", "HEAD"))
+	original := acdFixtureBytes(t, preview)
+	updateACDComparisonFixture(t, repo, preview, "2")
+	current := acdFixtureBytes(t, preview)
+	runGitCmd(t, repo, "add", ".")
+	runGitCmd(t, repo, "commit", "-m", "Second signed project")
+	next := strings.TrimSpace(actionGit(t, repo, "rev-parse", "HEAD"))
+	updateACDComparisonFixture(t, repo, preview, "3")
+	for _, kind := range []string{"commit", "refs"} {
+		for _, selected := range []string{browseACD, acdpair.Preview(browseACD) + "/" + acdpair.ContentRoot + "/Logic.st"} {
+			got := captureACDContract(t, t.Context(), NewGitService(), repo, FileComparisonRequest{Kind: kind, Path: selected, OldRef: old, NewRef: next})
+			if got.HasError || got.NewRevision.Revision != next {
+				t.Fatalf("%s/%s capture failed: %s", kind, selected, got.Error)
+			}
+			assertACDRevisionBytes(t, got.OldRevision, original)
+			assertACDRevisionBytes(t, got.NewRevision, current)
+		}
+	}
+	root := captureACDContract(t, t.Context(), NewGitService(), repo, FileComparisonRequest{Kind: "commit", Path: browseACD, NewRef: old})
+	if root.OldRevision.State != "absent" || root.NewRevision.State != "present" {
+		t.Fatal("actual root/source absence lost")
+	}
+}
+
+func TestCaptureACDComparisonMissingPreviewIsNotAbsence(t *testing.T) {
+	repo, preview := acdComparisonFixture(t)
+	if err := os.RemoveAll(preview); err != nil {
+		t.Fatal(err)
+	}
+	runGitCmd(t, repo, "add", ".")
+	runGitCmd(t, repo, "commit", "-m", "Preview missing from source revision")
+	missing := strings.TrimSpace(actionGit(t, repo, "rev-parse", "HEAD"))
+	// Restore the actual signed old preview; this is a controlled repository copy.
+	runGitCmd(t, repo, "restore", "--source=HEAD^", "--", acdpair.Preview(browseACD))
+	got := captureACDContract(t, t.Context(), NewGitService(), repo, FileComparisonRequest{Kind: "working", Path: browseACD})
+	if got.HasError || got.OldRevision.Revision != missing || got.OldRevision.State != "unavailable" || got.OldRevision.Status != ACDPreviewMissing || got.NewRevision.Status != ACDPreviewVerified {
+		t.Fatalf("missing history invented absence: %+v", got)
+	}
+}
+
+func TestCaptureACDComparisonRetainsRawForVerificationFailures(t *testing.T) {
+	for _, kind := range []string{"stale", "unsigned", "manifest", "payload", "missing-manifest", "oversized", "pointer"} {
+		t.Run(kind, func(t *testing.T) {
+			repo, preview := acdComparisonFixture(t)
+			wanted := ACDPreviewInvalid
+			switch kind {
+			case "stale":
+				writeActionFile(t, repo, browseACD, []byte("changed source"))
+				wanted = ACDPreviewStale
+			case "unsigned":
+				data, _ := os.ReadFile(filepath.Join(preview, acdpair.ManifestName))
+				var m acdpair.Manifest
+				_ = json.Unmarshal(data, &m)
+				m.Signature = acdpair.Signature{}
+				writeBrowseManifest(t, preview, m)
+				wanted = ACDPreviewUntrusted
+			case "manifest":
+				writeActionFile(t, preview, acdpair.ManifestName, []byte("{}"))
+			case "payload":
+				writeActionFile(t, preview, acdpair.ContentRoot+"/Routine.xml", []byte("broken but readable"))
+			case "missing-manifest":
+				_ = os.Remove(filepath.Join(preview, acdpair.ManifestName))
+				wanted = ACDPreviewMissing
+			case "oversized":
+				writeActionFile(t, preview, acdpair.ContentRoot+"/Big.st", bytes.Repeat([]byte("x"), maxWorkingPreviewBytes+1))
+				wanted = ACDPreviewOversized
+			case "pointer":
+				writeActionFile(t, repo, browseACD, []byte("version https://git-lfs.github.com/spec/v1\noid sha256:"+strings.Repeat("a", 64)+"\nsize 42\n"))
+				wanted = ACDPreviewStale
+			}
+			got := captureACDContract(t, t.Context(), NewGitService(), repo, FileComparisonRequest{Kind: "working", Path: browseACD})
+			if got.HasError || got.NewRevision.State != "unavailable" || got.NewRevision.Status != wanted || got.NewRevision.Error == "" {
+				t.Fatalf("verification failure became valid context: %+v", got)
+			}
+			if kind == "payload" {
+				found := false
+				for _, f := range got.FileDiffs {
+					if strings.HasSuffix(f.File.Path, "/Routine.xml") {
+						found = true
+						if f.NewRevision.Content != "broken but readable" || f.NewRevision.State != "present" {
+							t.Fatal("safe Raw bytes lost")
+						}
+					}
+				}
+				if !found {
+					t.Fatal("changed Raw source omitted")
+				}
+			}
+		})
+	}
+}
+
+func TestCaptureACDComparisonCancellationAndInvalidScope(t *testing.T) {
+	repo, _ := acdComparisonFixture(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	for _, request := range []FileComparisonRequest{{Kind: "working", Path: browseACD}, {Kind: "working", Path: "../outside.ACD"}, {Kind: "refs", Path: browseACD, OldRef: "missing", NewRef: "missing"}} {
+		got := captureACDContract(t, ctx, NewGitService(), repo, request)
+		if !got.HasError || got.Identity != "" || len(got.NewRevision.Files) != 0 || len(got.OldRevision.Files) != 0 || len(got.FileDiffs) != 0 {
+			t.Fatal("failed/cancelled query leaked a partial capture")
+		}
+	}
+}
+
+func TestCaptureACDComparisonRenamedRootsKeepExactGitPaths(t *testing.T) {
+	repo, preview := acdComparisonFixture(t)
+	old := strings.TrimSpace(actionGit(t, repo, "rev-parse", "HEAD"))
+	nextSource := "Projects/Renamed.ACD"
+	nextPreview := acdpair.Preview(nextSource)
+	runGitCmd(t, repo, "mv", browseACD, nextSource)
+	runGitCmd(t, repo, "mv", acdpair.Preview(browseACD), nextPreview)
+	data, _ := os.ReadFile(filepath.Join(repo, filepath.FromSlash(nextPreview), acdpair.ManifestName))
+	var m acdpair.Manifest
+	_ = json.Unmarshal(data, &m)
+	m.Source.Path = nextSource
+	writeBrowseManifest(t, filepath.Join(repo, filepath.FromSlash(nextPreview)), m)
+	writeActionFile(t, repo, nextPreview+"/"+acdpair.ContentRoot+"/Routine.xml", []byte("a different physical source"))
+	got := captureACDContract(t, t.Context(), NewGitService(), repo, FileComparisonRequest{Kind: "working", Path: nextSource, OldPath: browseACD, Status: "renamed"})
+	if got.HasError || got.OldRevision.SourcePath != browseACD || got.NewRevision.SourcePath != nextSource || got.OldRevision.Revision != old {
+		t.Fatalf("source root rename lost: %+v", got)
+	}
+	found := false
+	for _, f := range got.FileDiffs {
+		if f.File.Path == nextPreview+"/"+acdpair.ContentRoot+"/Routine.xml" && f.File.Status == "added" {
+			found = true
+			if f.OldRevision.State != "absent" || f.OldRevision.Path != f.File.Path {
+				t.Fatal("added source borrowed same-relative old-root bytes")
+			}
+		}
+	}
+	if !found {
+		t.Fatal("controlled changed physical file was not an added Git subject")
+	}
+	_ = preview
+}
+
+func TestCaptureACDComparisonHistoricalLFSPointerIsOfflineIdentity(t *testing.T) {
+	repo, preview := acdComparisonFixture(t)
+	data, _ := os.ReadFile(filepath.Join(preview, acdpair.ManifestName))
+	var m acdpair.Manifest
+	_ = json.Unmarshal(data, &m)
+	pointer := fmt.Sprintf("version https://git-lfs.github.com/spec/v1\noid sha256:%s\nsize %d\n", m.Source.SHA256, m.Source.SizeBytes)
+	writeActionFile(t, repo, browseACD, []byte(pointer))
+	runGitCmd(t, repo, "add", ".")
+	runGitCmd(t, repo, "commit", "-m", "Canonical source identity stored as pointer")
+	revision := strings.TrimSpace(actionGit(t, repo, "rev-parse", "HEAD"))
+	got := captureACDContract(t, t.Context(), NewGitService(), repo, FileComparisonRequest{Kind: "refs", Path: browseACD, OldRef: revision, NewRef: revision})
+	if got.HasError || got.OldRevision.Status != ACDPreviewVerified || got.NewRevision.SourceSha256 != m.Source.SHA256 {
+		t.Fatal("historical pointer did not establish offline signed source identity")
+	}
+}
+
+func TestCaptureACDComparisonAtomicBarrier(t *testing.T) {
+	for _, mutation := range []string{"source", "preview", "HEAD", "cancel"} {
+		t.Run(mutation, func(t *testing.T) {
+			repo, preview := acdComparisonFixture(t)
+			updateACDComparisonFixture(t, repo, preview, "C")
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			got := NewGitService().captureACDComparison(ctx, repo, FileComparisonRequest{Kind: "working", Path: browseACD}, func() {
+				switch mutation {
+				case "source":
+					writeActionFile(t, repo, browseACD, []byte("another source"))
+				case "preview":
+					writeActionFile(t, preview, acdpair.ContentRoot+"/Logic.st", []byte("another source"))
+				case "HEAD":
+					runGitCmd(t, repo, "add", ".")
+					runGitCmd(t, repo, "commit", "-m", "Concurrent save")
+				case "cancel":
+					cancel()
+				}
+			})
+			if !got.HasError || got.Identity != "" || len(got.OldRevision.Files) != 0 || len(got.NewRevision.Files) != 0 || len(got.FileDiffs) != 0 {
+				t.Fatal("atomic barrier published mixed or canceled bytes")
+			}
+		})
+	}
+}
+
+func TestCaptureACDComparisonRejectsUnsafeWorkingEntries(t *testing.T) {
+	for _, variant := range []string{"case", "hardlink", "symlink"} {
+		t.Run(variant, func(t *testing.T) {
+			repo, preview := acdComparisonFixture(t)
+			source := filepath.Join(preview, acdpair.ContentRoot, "Routine.xml")
+			switch variant {
+			case "case":
+				writeActionFile(t, preview, acdpair.ContentRoot+"/ROUTINE.XML", []byte("collision"))
+			case "hardlink":
+				if err := os.Link(source, filepath.Join(preview, acdpair.ContentRoot, "Linked.xml")); err != nil {
+					t.Skip(err)
+				}
+			case "symlink":
+				if err := os.Symlink(source, filepath.Join(preview, acdpair.ContentRoot, "Linked.xml")); err != nil {
+					t.Skip(err)
+				}
+			}
+			got := captureACDContract(t, t.Context(), NewGitService(), repo, FileComparisonRequest{Kind: "working", Path: browseACD})
+			if got.HasError || got.NewRevision.Status != ACDPreviewUnsafe || got.NewRevision.State != "unavailable" {
+				t.Fatal("unsafe context became a valid or empty project")
+			}
+		})
+	}
+}
+
+func TestCaptureACDComparisonHistoricalSourceCaseCollision(t *testing.T) {
+	repo, _ := acdComparisonFixture(t)
+	writeActionFile(t, repo, "Projects/controller.ACD", []byte("ambiguous source"))
+	runGitCmd(t, repo, "add", ".")
+	runGitCmd(t, repo, "commit", "-m", "Controlled ambiguous project spelling")
+	revision := strings.TrimSpace(actionGit(t, repo, "rev-parse", "HEAD"))
+	got := captureACDContract(t, t.Context(), NewGitService(), repo, FileComparisonRequest{Kind: "refs", Path: browseACD, OldRef: revision, NewRef: revision})
+	if got.HasError || got.NewRevision.Status != ACDPreviewUnsafe || got.NewRevision.State != "unavailable" {
+		t.Fatal("ambiguous historical source spelling became trusted")
+	}
+}
+
+func TestCaptureACDComparisonHistoricalUnicodeAlias(t *testing.T) {
+	repo, preview := acdComparisonFixture(t)
+	for _, name := range []string{"LongS.st", "Longſ.st"} {
+		writeActionFile(t, preview, acdpair.ContentRoot+"/"+name, []byte("same"))
+	}
+	data, _ := os.ReadFile(filepath.Join(preview, acdpair.ManifestName))
+	var manifest acdpair.Manifest
+	_ = json.Unmarshal(data, &manifest)
+	manifest.Files = nil
+	for _, file := range previewFixtureInventory(t, preview) {
+		if file.Path != acdpair.ManifestName {
+			manifest.Files = append(manifest.Files, file)
+		}
+	}
+	acdpairtest.Sign(&manifest)
+	writeBrowseManifest(t, preview, manifest)
+	runGitCmd(t, repo, "add", ".")
+	runGitCmd(t, repo, "commit", "-m", "Controlled portable-name collision")
+	revision := strings.TrimSpace(actionGit(t, repo, "rev-parse", "HEAD"))
+	got := captureACDContract(t, t.Context(), NewGitService(), repo, FileComparisonRequest{Kind: "refs", Path: browseACD, OldRef: revision, NewRef: revision})
+	if got.HasError || got.NewRevision.Status != ACDPreviewUnsafe {
+		t.Fatal("historical capture accepted an alias rejected by working capture")
+	}
+}
+
+func TestCaptureACDComparisonHistoricalLimitsCountDuplicateObjects(t *testing.T) {
+	repo, preview := acdComparisonFixture(t)
+	for i := 0; i < maxWorkingPreviewFiles+2; i++ {
+		writeActionFile(t, preview, fmt.Sprintf("%s/Repeated%05d.st", acdpair.ContentRoot, i), []byte("same"))
+	}
+	runGitCmd(t, repo, "add", ".")
+	runGitCmd(t, repo, "commit", "-m", "Controlled oversized inventory of shared objects")
+	revision := strings.TrimSpace(actionGit(t, repo, "rev-parse", "HEAD"))
+	got := captureACDContract(t, t.Context(), NewGitService(), repo, FileComparisonRequest{Kind: "refs", Path: browseACD, OldRef: revision, NewRef: revision})
+	if got.HasError || got.NewRevision.Status != ACDPreviewOversized || len(got.NewRevision.Files) > maxWorkingPreviewFiles {
+		t.Fatal("shared blob identities bypassed the per-file limit")
+	}
+}
+
+func TestCaptureACDComparisonReadsOnlySelectedObjects(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell interception is covered on Unix; native runner cancellation has separate Windows tests")
+	}
+	repo, _ := acdComparisonFixture(t)
+	writeActionFile(t, repo, "Other.ACD", []byte("unrelated project payload"))
+	writeActionFile(t, repo, "Other.preview/RSLogix5000Content/Other.xml", []byte("unrelated preview payload"))
+	runGitCmd(t, repo, "add", ".")
+	runGitCmd(t, repo, "commit", "-m", "Independent project")
+	revision := strings.TrimSpace(actionGit(t, repo, "rev-parse", "HEAD"))
+	unrelated := strings.TrimSpace(actionGit(t, repo, "rev-parse", revision+":Other.ACD"))
+	realGit := GitPath()
+	directory := t.TempDir()
+	log := filepath.Join(directory, "objects")
+	wrapper := filepath.Join(directory, "git")
+	t.Setenv("IOFABRIK_CAPTURE_REAL_GIT", realGit)
+	t.Setenv("IOFABRIK_CAPTURE_OID_LOG", log)
+	script := `#!/bin/sh
+if [ "$1" = "cat-file" ] && [ "$2" = "--batch" ]; then
+  input=$(cat)
+  printf '%s\n' "$input" >> "$IOFABRIK_CAPTURE_OID_LOG"
+  printf '%s\n' "$input" | "$IOFABRIK_CAPTURE_REAL_GIT" "$@"
+  exit $?
+fi
+if [ "$1" = "lfs" ] || [ "$2" = "--filters" ]; then exit 91; fi
+exec "$IOFABRIK_CAPTURE_REAL_GIT" "$@"
+`
+	if err := os.WriteFile(wrapper, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	resolveMu.Lock()
+	resolvedGit = wrapper
+	resolveMu.Unlock()
+	t.Cleanup(RefreshCLIPaths)
+	got := captureACDContract(t, t.Context(), NewGitService(), repo, FileComparisonRequest{Kind: "refs", Path: browseACD, OldRef: revision, NewRef: revision})
+	data, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.HasError || got.NewRevision.Status != ACDPreviewVerified || strings.Contains(string(data), unrelated) {
+		t.Fatal("capture read an unrelated project or used filtered/network content")
+	}
+}
+
+func TestCaptureACDComparisonCancelsEverySubprocessPhase(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix process wrapper; Windows runner process-tree tests remain separate")
+	}
+	for _, phase := range []string{"rev-parse", "ls-tree", "cat-file", "patch"} {
+		t.Run(phase, func(t *testing.T) {
+			repo, preview := acdComparisonFixture(t)
+			updateACDComparisonFixture(t, repo, preview, "C")
+			directory := t.TempDir()
+			marker := filepath.Join(directory, "started")
+			survived := filepath.Join(directory, "survived")
+			t.Setenv("IOFABRIK_QUERY_GIT", GitPath())
+			t.Setenv("IOFABRIK_QUERY_PHASE", phase)
+			t.Setenv("IOFABRIK_QUERY_STARTED", marker)
+			t.Setenv("IOFABRIK_QUERY_SURVIVED", survived)
+			script := `#!/bin/sh
+phase="$1"
+if [ "$1" = diff ] && [ "$2" = --no-index ]; then phase=patch; fi
+if [ "$phase" = "$IOFABRIK_QUERY_PHASE" ]; then
+ touch "$IOFABRIK_QUERY_STARTED"
+ sleep 1
+ touch "$IOFABRIK_QUERY_SURVIVED"
+fi
+exec "$IOFABRIK_QUERY_GIT" "$@"
+`
+			wrapper := filepath.Join(directory, "git")
+			if err := os.WriteFile(wrapper, []byte(script), 0700); err != nil {
+				t.Fatal(err)
+			}
+			resolveMu.Lock()
+			resolvedGit = wrapper
+			resolveMu.Unlock()
+			t.Cleanup(RefreshCLIPaths)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			finished := make(chan ACDComparisonCapture, 1)
+			go func() {
+				finished <- NewGitService().CaptureACDComparison(ctx, repo, FileComparisonRequest{Kind: "working", Path: browseACD})
+			}()
+			deadline := time.After(5 * time.Second)
+			ticker := time.NewTicker(10 * time.Millisecond)
+			defer ticker.Stop()
+		waitForPhase:
+			for {
+				select {
+				case <-deadline:
+					t.Fatal("query never reached the controlled subprocess phase")
+				case got := <-finished:
+					t.Fatalf("query exited before the controlled phase: %s", got.Error)
+				case <-ticker.C:
+					if _, err := os.Stat(marker); err == nil {
+						break waitForPhase
+					}
+				}
+			}
+			cancel()
+			select {
+			case got := <-finished:
+				if !got.HasError || got.Identity != "" || len(got.NewRevision.Files) != 0 || len(got.FileDiffs) != 0 {
+					t.Fatal("canceled subprocess published partial bytes")
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatal("query subprocess ignored caller cancellation")
+			}
+			time.Sleep(1100 * time.Millisecond)
+			if _, err := os.Stat(survived); !os.IsNotExist(err) {
+				t.Fatal("canceled subprocess descendant outlived the query")
+			}
+		})
+	}
+}
+
+func TestCaptureACDComparisonRealFixtures(t *testing.T) {
+	name := os.Getenv("IOFABRIK_ACD_COMPARISON_FIXTURES")
+	if name == "" {
+		t.Skip("external exact ACD-preview comparison fixtures are not configured")
+	}
+	data, err := os.ReadFile(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases []struct {
+		Name, RepoPath                         string
+		Request                                FileComparisonRequest
+		OldStatus, NewStatus                   ACDPreviewStatus
+		OldSourceSha256, NewSourceSha256       string
+		OldSourceSizeBytes, NewSourceSizeBytes int64
+		OldManifestSha256, NewManifestSha256   string
+		OldFiles, NewFiles                     []struct {
+			Path   string
+			Size   int64
+			SHA256 string
+		}
+		GitFiles []FileStatus
+	}
+	if err = json.Unmarshal(data, &cases); err != nil || len(cases) == 0 {
+		t.Fatal("invalid external fixture manifest")
+	}
+	for _, tc := range cases {
+		t.Run(tc.Name, func(t *testing.T) {
+			actual := NewGitService().CaptureACDComparison(t.Context(), tc.RepoPath, tc.Request)
+			encoded, err := json.Marshal(actual)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got acdCaptureContract
+			if err := json.Unmarshal(encoded, &got); err != nil {
+				t.Fatal(err)
+			}
+			if got.HasError || got.OldRevision.Status != tc.OldStatus || got.NewRevision.Status != tc.NewStatus || got.OldRevision.SourceSha256 != tc.OldSourceSha256 || got.NewRevision.SourceSha256 != tc.NewSourceSha256 {
+				t.Fatalf("external source association differs: %s (%s/%s)", got.Error, got.OldRevision.Status, got.NewRevision.Status)
+			}
+			if got.OldRevision.SourceSizeBytes != tc.OldSourceSizeBytes || got.NewRevision.SourceSizeBytes != tc.NewSourceSizeBytes || got.OldRevision.ManifestSha256 != tc.OldManifestSha256 || got.NewRevision.ManifestSha256 != tc.NewManifestSha256 {
+				t.Fatal("source or manifest provenance differs from independent original hashes")
+			}
+			if !reflect.DeepEqual(got.Files, tc.GitFiles) {
+				t.Fatal("captured Git records differ from the independently resolved pair")
+			}
+			for side, revision := range []acdRevisionContract{got.OldRevision, got.NewRevision} {
+				wanted := tc.OldFiles
+				if side == 1 {
+					wanted = tc.NewFiles
+				}
+				if len(revision.Files) != len(wanted) {
+					t.Fatal("complete external preview inventory was not transferred")
+				}
+				oracles := map[string]acdpair.Digest{}
+				for _, file := range wanted {
+					oracles[file.Path] = acdpair.Digest{SHA256: file.SHA256, SizeBytes: file.Size}
+				}
+				for _, file := range revision.Files {
+					b, e := base64.StdEncoding.DecodeString(file.ContentBase64)
+					if e != nil || int64(len(b)) != file.Size || acdpair.HashBytes(b) != oracles[file.Path] {
+						t.Fatal("captured corpus bytes differ from an independently hashed original")
+					}
+				}
+			}
+			if directory := os.Getenv("ACD_COMPARISON_REPORT_DIR"); directory != "" {
+				absolute, err := filepath.Abs(directory)
+				if err != nil {
+					t.Fatal(err)
+				}
+				checkout, err := os.Getwd()
+				if err != nil {
+					t.Fatal(err)
+				}
+				relative, err := filepath.Rel(filepath.Dir(checkout), absolute)
+				if err != nil || relative == "." || relative != ".." && !strings.HasPrefix(relative, ".."+string(os.PathSeparator)) {
+					t.Fatal("capture reports must stay outside the public checkout")
+				}
+				if filepath.Base(tc.Name) != tc.Name || tc.Name == "." || tc.Name == ".." {
+					t.Fatal("invalid external report name")
+				}
+				if err := os.MkdirAll(absolute, 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(absolute, tc.Name+".json"), encoded, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+		})
+	}
+}

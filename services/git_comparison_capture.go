@@ -82,26 +82,26 @@ func comparisonPath(repoPath, name string) (string, error) {
 	return rel, nil
 }
 
-func (g *GitService) comparisonCommit(repoPath, ref string) (string, error) {
+func (g *GitService) comparisonCommit(ctx context.Context, repoPath, ref string) (string, error) {
 	if ref == "" {
 		return "", fmt.Errorf("missing revision")
 	}
-	result := g.runner.RunGit(repoPath, "rev-parse", "--verify", "--end-of-options", ref+"^{commit}")
+	result := g.comparisonGit(ctx, repoPath, "rev-parse", "--verify", "--end-of-options", ref+"^{commit}")
 	if !result.Success {
 		return "", fmt.Errorf("unavailable revision")
 	}
 	return strings.TrimSpace(result.Stdout), nil
 }
 
-func (g *GitService) comparisonPair(repoPath string, request FileComparisonRequest) (old, current string, err error) {
+func (g *GitService) comparisonPair(ctx context.Context, repoPath string, request FileComparisonRequest) (old, current string, err error) {
 	switch request.Kind {
 	case "working":
-		old, err = g.comparisonCommit(repoPath, "HEAD")
+		old, err = g.comparisonCommit(ctx, repoPath, "HEAD")
 		if err != nil {
 			// Only a valid symbolic HEAD with a missing branch proves an unborn repository.
-			branch := g.runner.RunGit(repoPath, "symbolic-ref", "-q", "HEAD")
+			branch := g.comparisonGit(ctx, repoPath, "symbolic-ref", "-q", "HEAD")
 			if branch.Success {
-				exists := g.runner.RunGit(repoPath, "show-ref", "--verify", "--quiet", strings.TrimSpace(branch.Stdout))
+				exists := g.comparisonGit(ctx, repoPath, "show-ref", "--verify", "--quiet", strings.TrimSpace(branch.Stdout))
 				if exists.ExitCode == 1 {
 					err = nil
 				}
@@ -109,41 +109,41 @@ func (g *GitService) comparisonPair(repoPath string, request FileComparisonReque
 		}
 		return old, "", err
 	case "commit", "refs":
-		current, err = g.comparisonCommit(repoPath, request.NewRef)
+		current, err = g.comparisonCommit(ctx, repoPath, request.NewRef)
 		if err != nil {
 			return
 		}
 		if request.Kind == "commit" && request.OldRef == "" {
 			// History traversal hides parents at shallow boundaries. Read the actual
 			// commit header so only a real root can establish previous-side absence.
-			commit := g.runner.RunGit(repoPath, "cat-file", "-p", current)
+			commit := g.comparisonGit(ctx, repoPath, "cat-file", "-p", current)
 			if !commit.Success {
 				return "", "", fmt.Errorf("unavailable parent")
 			}
 			header, _, _ := strings.Cut(commit.Stdout, "\n\n")
 			for _, line := range strings.Split(header, "\n") {
 				if parent, ok := strings.CutPrefix(line, "parent "); ok {
-					old, err = g.comparisonCommit(repoPath, parent)
+					old, err = g.comparisonCommit(ctx, repoPath, parent)
 					return
 				}
 			}
 			return "", current, nil
 		}
-		old, err = g.comparisonCommit(repoPath, request.OldRef)
+		old, err = g.comparisonCommit(ctx, repoPath, request.OldRef)
 		return
 	default:
 		return "", "", fmt.Errorf("unsupported comparison")
 	}
 }
 
-func (g *GitService) comparisonFiles(repoPath, old, current string) ([]FileStatus, error) {
+func (g *GitService) comparisonFiles(ctx context.Context, repoPath, old, current string) ([]FileStatus, error) {
 	files := []FileStatus{}
 	if old != "" {
 		args := []string{"diff", "--no-ext-diff", "--name-status", "-z", "-M", old}
 		if current != "" {
 			args = append(args, current)
 		}
-		result := g.runner.RunGit(repoPath, append(args, "--")...)
+		result := g.comparisonGit(ctx, repoPath, append(args, "--")...)
 		if !result.Success {
 			return nil, fmt.Errorf("unavailable file list")
 		}
@@ -178,7 +178,7 @@ func (g *GitService) comparisonFiles(repoPath, old, current string) ([]FileStatu
 			files = append(files, file)
 		}
 	} else if current != "" {
-		result := g.runner.RunGit(repoPath, "ls-tree", "-r", "--name-only", "-z", current)
+		result := g.comparisonGit(ctx, repoPath, "ls-tree", "-r", "--name-only", "-z", current)
 		if !result.Success {
 			return nil, fmt.Errorf("unavailable file list")
 		}
@@ -191,7 +191,7 @@ func (g *GitService) comparisonFiles(repoPath, old, current string) ([]FileStatu
 	if current == "" {
 		oldBlobs := map[string]string{}
 		if old != "" {
-			tree := g.runner.RunGit(repoPath, "ls-tree", "-r", "-z", old)
+			tree := g.comparisonGit(ctx, repoPath, "ls-tree", "-r", "-z", old)
 			if !tree.Success {
 				return nil, fmt.Errorf("unavailable saved file list")
 			}
@@ -207,7 +207,7 @@ func (g *GitService) comparisonFiles(repoPath, old, current string) ([]FileStatu
 		if old == "" {
 			args = append(args, "--cached")
 		}
-		result := g.runner.RunGit(repoPath, args...)
+		result := g.comparisonGit(ctx, repoPath, args...)
 		if !result.Success {
 			return nil, fmt.Errorf("unavailable working file list")
 		}
@@ -217,7 +217,7 @@ func (g *GitService) comparisonFiles(repoPath, old, current string) ([]FileStatu
 		for _, file := range files {
 			if file.Status == "deleted" {
 				if _, err := os.Lstat(filepath.Join(repoPath, filepath.FromSlash(file.Path))); err == nil {
-					if g.matchesComparisonBlob(repoPath, file.Path, oldBlobs[file.Path]) {
+					if g.matchesComparisonBlob(ctx, repoPath, file.Path, oldBlobs[file.Path]) {
 						continue
 					}
 					file.Status = "modified"
@@ -249,7 +249,7 @@ func (g *GitService) comparisonFiles(repoPath, old, current string) ([]FileStatu
 			seen[name] = true
 			status := "added"
 			if blob := oldBlobs[name]; blob != "" {
-				if g.matchesComparisonBlob(repoPath, name, blob) {
+				if g.matchesComparisonBlob(ctx, repoPath, name, blob) {
 					continue
 				}
 				status = "modified"
@@ -311,7 +311,7 @@ func (g *GitService) recreatedRenameSource(repoPath, oldPath, newPath string) (b
 
 // Check Git's clean-content identity without reading through smudge filters or
 // fetching LFS content. This preserves CRLF and LFS identity after index-only removal.
-func (g *GitService) matchesComparisonBlob(repoPath, name, oid string) bool {
+func (g *GitService) matchesComparisonBlob(ctx context.Context, repoPath, name, oid string) bool {
 	if oid == "" {
 		return false
 	}
@@ -329,7 +329,7 @@ func (g *GitService) matchesComparisonBlob(repoPath, name, oid string) bool {
 	if err != nil || !info.Mode().IsRegular() {
 		return false
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), g.runner.Timeout)
+	ctx, cancel := context.WithTimeout(ctx, g.runner.Timeout)
 	defer cancel()
 	var stdout, stderr bytes.Buffer
 	result := g.runner.runWithInput(ctx, repoPath, file, &stdout, &stderr, GitPath(), "hash-object", "--path="+name, "--stdin")
@@ -337,6 +337,8 @@ func (g *GitService) matchesComparisonBlob(repoPath, name, oid string) bool {
 }
 
 func (g *GitService) comparisonRevision(repoPath, name, revision string, working bool) ComparisonRevision {
+	ctx, cancel := context.WithTimeout(context.Background(), g.runner.Timeout)
+	defer cancel()
 	result := ComparisonRevision{State: "unavailable", Path: name, Revision: revision,
 		Error: "This version could not be read. Check that the file is available, then reload."}
 	if working {
@@ -378,7 +380,7 @@ func (g *GitService) comparisonRevision(repoPath, name, revision string, working
 		result.State, result.Error = "absent", ""
 		return result
 	}
-	entry := g.runner.RunGit(repoPath, "ls-tree", "-z", revision, "--", ":(literal)"+name)
+	entry := g.comparisonGit(ctx, repoPath, "ls-tree", "-z", revision, "--", ":(literal)"+name)
 	if !entry.Success {
 		return result
 	}
@@ -403,6 +405,7 @@ func (g *GitService) comparisonRevision(repoPath, name, revision string, working
 }
 
 func (g *GitService) captureFileComparison(repoPath string, request FileComparisonRequest, afterRead func()) FileComparisonCapture {
+	ctx := context.Background()
 	const retry = "The project changed while the comparison loaded. Reload to compare the current files."
 	name, err := comparisonPath(repoPath, request.Path)
 	if err != nil {
@@ -416,11 +419,11 @@ func (g *GitService) captureFileComparison(repoPath string, request FileComparis
 			return failedFileCapture("This file cannot be compared. Select a file within the project and try again.")
 		}
 	}
-	old, current, err := g.comparisonPair(repoPath, request)
+	old, current, err := g.comparisonPair(ctx, repoPath, request)
 	if err != nil {
 		return failedFileCapture("The saved versions could not be read. Refresh the project and try again.")
 	}
-	files, err := g.comparisonFiles(repoPath, old, current)
+	files, err := g.comparisonFiles(ctx, repoPath, old, current)
 	if err != nil {
 		return failedFileCapture("The changed files could not be read. Refresh the project and try again.")
 	}
@@ -460,11 +463,11 @@ func (g *GitService) captureFileComparison(repoPath string, request FileComparis
 	}
 	// Check the file scope, mutable refs, and current bytes again. Never publish a
 	// patch from a later read alongside Pretty or originals from an earlier read.
-	checkOld, checkCurrent, err := g.comparisonPair(repoPath, request)
+	checkOld, checkCurrent, err := g.comparisonPair(ctx, repoPath, request)
 	if err != nil || checkOld != old || checkCurrent != current {
 		return failedFileCapture(retry)
 	}
-	checkFiles, err := g.comparisonFiles(repoPath, old, current)
+	checkFiles, err := g.comparisonFiles(ctx, repoPath, old, current)
 	if err != nil || !reflect.DeepEqual(files, checkFiles) {
 		return failedFileCapture(retry)
 	}
@@ -480,7 +483,7 @@ func (g *GitService) captureFileComparison(repoPath string, request FileComparis
 	if result.OldRevision.State == "unavailable" || result.NewRevision.State == "unavailable" {
 		status = "modified"
 	}
-	result.FileDiff = g.capturedTextPatch(result.OldRevision, result.NewRevision, status)
+	result.FileDiff = g.capturedTextPatch(ctx, result.OldRevision, result.NewRevision, status)
 	identity, _ := json.Marshal(struct {
 		Old, New ComparisonRevision
 		Files    []FileStatus
@@ -491,7 +494,7 @@ func (g *GitService) captureFileComparison(repoPath string, request FileComparis
 
 // capturedTextPatch compares only privately captured bytes. Git never rereads a
 // working file, symbolic ref, filter, or user index while constructing this patch.
-func (g *GitService) capturedTextPatch(old, current ComparisonRevision, status string) RawDiffResult {
+func (g *GitService) capturedTextPatch(ctx context.Context, old, current ComparisonRevision, status string) RawDiffResult {
 	result := RawDiffResult{Path: current.Path, Status: status, TargetRef: old.Revision, SourceRef: current.Revision}
 	if old.Path != current.Path {
 		result.OldPath = old.Path
@@ -524,7 +527,7 @@ func (g *GitService) capturedTextPatch(old, current ComparisonRevision, status s
 		result.Error = "The text comparison could not be prepared. Check available disk space and reload."
 		return result
 	}
-	patch := g.runner.RunGit(dir, "diff", "--no-index", "--no-ext-diff", "--no-textconv", "--no-color", "--", previous, next)
+	patch := g.comparisonGit(ctx, dir, "diff", "--no-index", "--no-ext-diff", "--no-textconv", "--no-color", "--", previous, next)
 	if !patch.Success && patch.ExitCode != 1 {
 		result.HasError, result.Error = true, "The text comparison could not be prepared. Reload to try again."
 		return result
@@ -559,4 +562,11 @@ func (g *GitService) capturedTextPatch(old, current ComparisonRevision, status s
 	}
 	result.RawDiff = header.String()
 	return result
+}
+
+// comparisonGit keeps read queries cancellable while retaining the runner's default bound.
+func (g *GitService) comparisonGit(ctx context.Context, repo string, args ...string) CommandResult {
+	ctx, cancel := context.WithTimeout(ctx, g.runner.Timeout)
+	defer cancel()
+	return g.runner.RunWithContext(ctx, repo, GitPath(), args...)
 }

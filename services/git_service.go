@@ -543,9 +543,9 @@ func (g *GitService) status(repoPath string, allowRemoteLookup bool) RepoStatus 
 
 	// The Working Changes list uses the same snapshot/current scope as its
 	// comparisons. Porcelain's index-only edits are not current source edits.
-	old, _, pairErr := g.comparisonPair(repoPath, FileComparisonRequest{Kind: "working"})
-	files, listErr := g.comparisonFiles(repoPath, old, "")
-	checkOld, _, checkErr := g.comparisonPair(repoPath, FileComparisonRequest{Kind: "working"})
+	old, _, pairErr := g.comparisonPair(context.Background(), repoPath, FileComparisonRequest{Kind: "working"})
+	files, listErr := g.comparisonFiles(context.Background(), repoPath, old, "")
+	checkOld, _, checkErr := g.comparisonPair(context.Background(), repoPath, FileComparisonRequest{Kind: "working"})
 	if pairErr != nil || listErr != nil || checkErr != nil || checkOld != old {
 		result.HasError = true
 		result.Error = "The changed files could not be checked. Refresh the project and try again."
@@ -1828,7 +1828,7 @@ func (g *GitService) DiffWorkingRaw(repoPath string, filePath string) RawDiffRes
 
 	// Working Changes compare the last snapshot directly with the current file.
 	// The index can hold a different version and must not choose this baseline.
-	head, err := g.comparisonCommit(repoPath, "HEAD")
+	head, err := g.comparisonCommit(context.Background(), repoPath, "HEAD")
 	if err != nil {
 		return g.CaptureFileComparison(repoPath, FileComparisonRequest{Kind: "working", Path: filePath}).FileDiff
 	}
