@@ -38,25 +38,28 @@ it('shows routine metadata changes when its RLL body is unavailable', async () =
   expect(comparison).toHaveTextContent('New description');
 });
 
-it('navigates same-name program/AOI routines, preserves FBD sheet and mode across tabs/theme changes, and reuses captured inputs', async () => {
+it('navigates same-name program/AOI routines and preserves independent FBD sheets across tabs and theme changes', async () => {
   const view = render(<L5XLayoutDiffViewer {...props} />);
   const program = await screen.findByRole('button', { name: 'Program Shared / Logic', pressed: true });
   const aoi = screen.getByRole('button', { name: 'AOI Shared / Logic' });
   expect(program).toHaveAttribute('aria-pressed', 'true');
   expect(aoi).toHaveTextContent('Modified');
   fireEvent.click(aoi);
-  const sheets = screen.getByRole('combobox', { name: 'FBD comparison' });
-  fireEvent.change(sheets, { target: { value: within(sheets).getAllByRole('option')[1].getAttribute('value') } });
-  const selectedSheet = (sheets as HTMLSelectElement).value;
-  fireEvent.click(screen.getByRole('button', { name: 'Side by side' }));
+  const previous = screen.getByRole('region', { name: 'Previous version routine' });
+  const current = screen.getByRole('region', { name: 'Current version routine' });
+  const secondSheet = within(previous).getByRole('tab', { name: 'Sheet 2' });
+  fireEvent.click(secondSheet);
+  expect(secondSheet).toHaveAttribute('aria-selected', 'true');
+  expect(within(current).getByRole('tab', { name: 'Sheet 1' })).toHaveAttribute('aria-selected', 'true');
   fireEvent.click(program);
   expect(screen.getByRole('region', { name: 'Program Shared / Logic comparison' })).toHaveTextContent('Output := 2;');
   fireEvent.click(aoi);
-  expect(screen.getByRole('combobox', { name: 'FBD comparison' })).toHaveValue(selectedSheet);
-  expect(screen.getByRole('button', { name: 'Side by side' })).toHaveAttribute('aria-pressed', 'true');
+  expect(within(screen.getByRole('region', { name: 'Previous version routine' })).getByRole('tab', { name: 'Sheet 2' })).toBe(secondSheet);
+  expect(secondSheet).toHaveAttribute('aria-selected', 'true');
   state.theme = 'dark';
   view.rerender(<L5XLayoutDiffViewer {...props} />);
-  expect(screen.getByRole('button', { name: 'Side by side' })).toHaveAttribute('aria-pressed', 'true');
+  expect(secondSheet).toHaveAttribute('aria-selected', 'true');
+  expect(within(screen.getByRole('region', { name: 'Current version routine' })).getByRole('tab', { name: 'Sheet 1' })).toHaveAttribute('aria-selected', 'true');
   expect(screen.queryByRole('img', { name: /changed entries/ })).not.toBeInTheDocument();
   fireEvent.change(screen.getByRole('textbox', { name: 'Find changed entry' }), { target: { value: 'Add-On Instructions' } });
   expect(screen.queryByRole('button', { name: 'Program Shared / Logic' })).not.toBeInTheDocument();
