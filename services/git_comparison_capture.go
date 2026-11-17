@@ -216,7 +216,11 @@ func (g *GitService) comparisonFiles(repoPath, old, current string) ([]FileStatu
 				}
 			}
 			if file.Status == "renamed" {
-				if info, err := os.Lstat(filepath.Join(repoPath, filepath.FromSlash(file.OldPath))); err == nil && info.Mode().IsRegular() {
+				recreated, err := g.recreatedRenameSource(repoPath, file.OldPath, file.Path)
+				if err != nil {
+					return nil, fmt.Errorf("unavailable rename source")
+				}
+				if recreated {
 					file.Status = "copied"
 				}
 			}
@@ -247,6 +251,63 @@ func (g *GitService) comparisonFiles(repoPath, old, current string) ([]FileStatu
 	}
 	sort.Slice(files, func(i, j int) bool { return files[i].Path < files[j].Path })
 	return files, nil
+}
+
+// A case-insensitive lookup can resolve the old spelling to the destination.
+// Only an independent current entry establishes a recreated copy source.
+func (g *GitService) recreatedRenameSource(repoPath, oldPath, newPath string) (bool, error) {
+	oldInfo, err := os.Lstat(filepath.Join(repoPath, filepath.FromSlash(oldPath)))
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if !oldInfo.Mode().IsRegular() {
+		return false, nil
+	}
+	newInfo, err := os.Lstat(filepath.Join(repoPath, filepath.FromSlash(newPath)))
+	if os.IsNotExist(err) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if !os.SameFile(oldInfo, newInfo) {
+		return true, nil
+	}
+	if strings.EqualFold(oldPath, newPath) {
+		ignoreCase := g.runner.RunGit(repoPath, "config", "--bool", "--get", "core.ignorecase")
+		if ignoreCase.Success && strings.TrimSpace(ignoreCase.Stdout) == "true" {
+			return false, nil
+		}
+		if !ignoreCase.Success && ignoreCase.ExitCode != 1 {
+			return false, fmt.Errorf("unavailable path identity")
+		}
+	}
+	// Respect actual directory entries even if core.ignorecase is unset or
+	// misconfigured. Two exact hardlink entries on a sensitive filesystem remain copies.
+	for _, name := range []string{oldPath, newPath} {
+		directory := repoPath
+		for _, part := range strings.Split(name, "/") {
+			entries, err := os.ReadDir(directory)
+			if err != nil {
+				return false, err
+			}
+			found := false
+			for _, entry := range entries {
+				if entry.Name() == part {
+					found = true
+					break
+				}
+			}
+			if !found {
+				return false, nil
+			}
+			directory = filepath.Join(directory, part)
+		}
+	}
+	return true, nil
 }
 
 // Check Git's clean-content identity without reading through smudge filters or

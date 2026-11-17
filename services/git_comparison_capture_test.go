@@ -351,6 +351,49 @@ func TestSaveDisplayedCopyKeepsRecreatedOriginal(t *testing.T) {
 	}
 }
 
+func TestCaseOnlyRenameAndIndependentHardlinkSource(t *testing.T) {
+	for _, folded := range []bool{true, false} {
+		t.Run(map[bool]string{true: "controlled case alias", false: "independent hardlink"}[folded], func(t *testing.T) {
+			repo := createSaveTestRepo(t)
+			defer cleanupTestRepo(t, repo)
+			writeComparisonFile(t, repo, "Original.L5X", "source\n")
+			runGitCmd(t, repo, "add", ".")
+			runGitCmd(t, repo, "commit", "-m", "baseline")
+			destination, expected := "Copy.L5X", "copied"
+			if folded {
+				destination, expected = "original.L5X", "renamed"
+			}
+			runGitCmd(t, repo, "mv", "Original.L5X", destination)
+			// On Linux this controlled same-inode alias models case-insensitive
+			// lookup with Git's ignorecase contract. It is not native Windows proof.
+			if _, err := os.Lstat(filepath.Join(repo, "Original.L5X")); os.IsNotExist(err) {
+				if err := os.Link(filepath.Join(repo, destination), filepath.Join(repo, "Original.L5X")); err != nil {
+					t.Skipf("hardlinks unavailable: %v", err)
+				}
+			}
+			runGitCmd(t, repo, "config", "core.ignorecase", map[bool]string{true: "true", false: "false"}[folded])
+			svc := NewGitService()
+			files := svc.LocalStatus(repo).ChangedFiles
+			if len(files) != 1 || files[0].Status != expected {
+				t.Fatal("case alias and independent source must retain their different Git identities")
+			}
+			if result := svc.CommitFiles(repo, "save destination", []string{destination}); !result.Success {
+				t.Fatal(result.Error)
+			}
+			paths := strings.Split(strings.TrimSpace(runGitOutput(t, repo, "ls-tree", "--name-only", "HEAD")), "\n")
+			if folded && (len(paths) != 1 || paths[0] != destination) {
+				t.Fatal("case-only rename was not saved")
+			}
+			if !folded && len(paths) != 2 {
+				t.Fatal("independent hardlink source disappeared from the snapshot")
+			}
+			if got := svc.ReadFileAtRevisionLarge(repo, destination, "HEAD"); got.HasError || got.Content != "source\n" {
+				t.Fatal("destination source was not saved")
+			}
+		})
+	}
+}
+
 func TestCaptureFileComparison_RealCorpus(t *testing.T) {
 	// Private input paths are opt-in. Originals never enter this repository.
 	var cases []struct{ Name, A, B, C string }
