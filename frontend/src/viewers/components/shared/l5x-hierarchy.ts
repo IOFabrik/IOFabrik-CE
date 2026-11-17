@@ -73,9 +73,9 @@ export function ioNodes(controller: NormalizedController): OrganizerNode[] {
     const children = node.children.map(present);
     if (node.kind === 'unresolved') return folder('unresolved', 'Unresolved relationships', children);
     const key = moduleKey(node.module);
-    if (node.kind === 'bus') return folder(`${key}:port:${node.port.id}`,
-      `${node.port.type === 'PointIO' ? 'Point I/O' : 'Backplane'} (${node.port.busSize} slots)`, children);
-    if (node.kind === 'buses') return folder(`${key}:buses`, 'Backplanes', children);
+    if (node.kind === 'bus') return { ...folder(`${key}:port:${node.port.id}`,
+      `${node.port.type === 'PointIO' ? 'Point I/O' : 'Backplane'} (${node.port.busSize} slots)`, children), value: node.module, owner: controller };
+    if (node.kind === 'buses') return { ...folder(`${key}:buses`, 'Backplanes', children), value: node.module, owner: controller };
     const module = node.module;
     return {
       key, label: `${module.slot !== undefined ? `[${module.slot}] ` : ''}${module.catalogNumber ? `${module.catalogNumber} ` : ''}${module.name === 'Local' && module.category === 'Processor' ? controller.name : module.name}`,

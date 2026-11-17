@@ -52,7 +52,9 @@ export function buildOrganizerTree(controller: NormalizedController, ambiguousPr
     return { ...entity(task.name, 'task', metadata({ kind: 'task', name: task.name }),
       [...programIndices.map(index => programNodes[index]), ...unresolved], task, controller), defaultExpanded: true };
   });
-  const types = controller.dataTypeCatalog ?? controller.dataTypes;
+  // Catalog provenance can copy a declared definition. Keep its original source object selectable.
+  const declaredNames = new Set(controller.dataTypes.map(type => type.name));
+  const types = [...controller.dataTypes, ...(controller.dataTypeCatalog ?? []).filter(type => !declaredNames.has(type.name))];
   const tree = [
     { ...entity(`Controller ${controller.name}`, 'controller', metadata({ kind: 'controller' }),
       [entity('Controller Tags', 'tags', { type: 'controller-tags' }, controller.tags.map(tag => entity(tag.name, 'tags', { type: 'tag', name: tag.name }, undefined, tag, controller)), controller),

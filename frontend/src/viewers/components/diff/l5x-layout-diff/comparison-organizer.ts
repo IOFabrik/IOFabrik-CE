@@ -1,4 +1,4 @@
-import { findSourceElement, type CorrespondenceIssue, type PreviewResourcePair } from 'ladder-visualizer';
+import { findSourceElement, type CorrespondenceIssue, type PlcDocument, type PlcResource, type PlcSourceMapping, type PreviewResourcePair } from 'ladder-visualizer';
 import { buildOrganizerTree, type OrganizerNode } from '../../shared/l5x-organizer-model';
 import type { TabData } from '../../file/l5x/useTabs';
 import type { L5XComparisonContext, L5XComparisonSelection, L5XDiffChangeEntity, L5XDiffNavigationEntity, L5XDiffTabDescriptor } from './types';
@@ -32,6 +32,29 @@ export interface ComparisonOrganizerResult {
 /** Reuse explicit original-reference records; no name or occurrence path pairs revisions. */
 export function buildComparisonOrganizer({ oldContext, newContext, changes, pairings = [], correspondence = [] }: ComparisonOrganizerInput): ComparisonOrganizerResult {
   const oldToNew = new Map<object, object>(), newToOld = new Map<object, object>();
+  const documents = new Map<PlcDocument, {
+    resources: Map<object, PlcResource>;
+    headers: Map<string, NonNullable<PlcDocument['sourceElements']>[number]>;
+    mappings: Map<string | undefined, PlcSourceMapping[]>;
+    children: Map<string, PlcResource[]>;
+  }>();
+  const recordsFor = (document: PlcDocument) => {
+    let records = documents.get(document);
+    if (!records) {
+      records = { resources: new Map(document.resources.map(resource => [resource.data, resource])),
+        headers: new Map(document.sourceElements?.map(element => [element.sourcePath, element]) ?? []), mappings: new Map(), children: new Map() };
+      for (const mapping of document.mappings) {
+        const fields = records.mappings.get(mapping.resourceId) ?? [];
+        fields.push(mapping); records.mappings.set(mapping.resourceId, fields);
+      }
+      for (const resource of document.resources) if (resource.ownerId) {
+        const children = records.children.get(resource.ownerId) ?? [];
+        children.push(resource); records.children.set(resource.ownerId, children);
+      }
+      documents.set(document, records);
+    }
+    return records;
+  };
   const uncertain = new Set<object>(correspondence.flatMap(issue => [...issue.oldItems, ...issue.newItems]));
   for (const item of pairings) if (item.state === 'unavailable') {
     if (item.previous) uncertain.add(item.previous.data);
@@ -73,7 +96,9 @@ export function buildComparisonOrganizer({ oldContext, newContext, changes, pair
     const document = context.state === 'available' ? context.document ?? context.preview?.parseResult.data : undefined;
     const visit = (items: OrganizerNode[]) => items.forEach(node => {
       if (node.value && node.data) {
-        const source = findSourceElement(document, node.value);
+        const records = document && recordsFor(document);
+        const resource = records?.resources.get(node.value);
+        const source = resource ? records?.headers.get(resource.sourcePath) : findSourceElement(document, node.value);
         if ('name' in node.value && (typeof node.value.name !== 'string' || node.value.name.trim() === '' || source && !source.attributes.Name)) uncertain.add(node.value);
         const key = JSON.stringify([view(node.data), node.owner ? objectId(node.owner) : null, 'name' in node.value ? node.value.name : null]);
         const values = peers.get(key) ?? new Set<object>(); values.add(node.value); peers.set(key, values);
@@ -91,17 +116,18 @@ export function buildComparisonOrganizer({ oldContext, newContext, changes, pair
     const cached = sourceCache[side].get(node.value!);
     if (cached) return { data: node.data!, value: node.value!, owner: node.owner, ...cached };
     const document = context.state === 'available' ? context.document ?? context.preview?.parseResult.data : undefined;
-    const sourcePath = findSourceElement(document, node.value!)?.sourcePath;
+    const records = document && recordsFor(document);
+    const resource = records?.resources.get(node.value!);
+    const sourcePath = resource?.sourcePath ?? findSourceElement(document, node.value!)?.sourcePath;
     const preview = context.state === 'available' ? context.preview : undefined;
     const origins = new Set(sourcePath ? preview?.resolveSource(sourcePath) ?? [] : []);
     if (document && preview) {
-      const resource = document.resources.find(item => item.data === node.value);
       const ids = new Set(resource ? [resource.id] : []);
       // A routine also owns mapped rung resources; their physical text can be detached from its descriptor.
-      if (resource?.kind === 'routine') for (const child of document.resources) if (child.ownerId === resource.id) ids.add(child.id);
-      for (const mapping of document.mappings) {
-        if (resource ? !mapping.resourceId || !ids.has(mapping.resourceId)
-          : !sourcePath || !mapping.sourcePath.startsWith(sourcePath + '/')) continue;
+      if (resource?.kind === 'routine') for (const child of records!.children.get(resource.id) ?? []) ids.add(child.id);
+      const mappings = resource ? [...ids].flatMap(id => records!.mappings.get(id) ?? []) : document.mappings;
+      for (const mapping of mappings) {
+        if (!resource && (!sourcePath || !mapping.sourcePath.startsWith(sourcePath + '/'))) continue;
         for (const origin of preview.resolveSource({ resourceId: mapping.resourceId, field: mapping.field })) origins.add(origin);
       }
     }
@@ -137,7 +163,15 @@ export function buildComparisonOrganizer({ oldContext, newContext, changes, pair
   };
   const decorate = (nodes: OrganizerNode[], side: Side, context: L5XComparisonContext): OrganizerNode[] => nodes.map(node => {
     const children = node.children ? decorate(node.children, side, context) : undefined;
-    if (!node.data || !node.value) return { ...node, key: JSON.stringify([node.key, node.label]), children };
+    if (!node.data || !node.value) {
+      if (!node.value) return { ...node, children };
+      // A canonical bus folder still belongs to an original module. Do not replace its old owner with a current one.
+      const opposite = side === 'old' ? oldToNew.get(node.value) : newToOld.get(node.value);
+      const matched = opposite && !uncertain.has(node.value) && !uncertain.has(opposite);
+      const name = (value: object | undefined) => value && 'name' in value ? value.name : undefined;
+      return { ...node, children, key: JSON.stringify([node.key, node.label, matched
+        ? ['matched', name(side === 'old' ? node.value : opposite), name(side === 'new' ? node.value : opposite)] : [side, objectId(node.value)]]) };
+    }
     const value = node.value, opposite = side === 'old' ? oldToNew.get(value) : newToOld.get(value);
     const isUncertain = uncertain.has(value) || !!node.owner && uncertain.has(node.owner) || !!opposite && uncertain.has(opposite);
     const matched = opposite && !isUncertain;
@@ -160,6 +194,13 @@ export function buildComparisonOrganizer({ oldContext, newContext, changes, pair
     const ids = selections[side].get(value) ?? [];
     if (!ids.includes(id)) ids.push(id);
     selections[side].set(value, ids);
+    if (node.data.type === 'metadata' && node.data.target.kind === 'module' && 'id' in value && typeof value.id === 'number') {
+      decorate([{ ...node, label: `${node.label} configuration`, children: undefined,
+        data: { type: 'module', moduleId: value.id, moduleName: node.data.target.name } }], side, context);
+    }
+    if (node.data.type === 'data-type' && node.data.view !== 'table') {
+      decorate([{ ...node, label: `${node.label} members`, children: undefined, data: { ...node.data, view: 'table' } }], side, context);
+    }
     const accessibleLabel = node.data.type === 'routine' ? `Program ${node.data.programName} / ${node.label}`
       : node.data.type === 'aoi-routine' ? `AOI ${node.data.aoiName} / ${node.label}` : node.label;
     return { ...node, key: JSON.stringify([id, node.label]), selectionId: id, children, accessibleLabel,
@@ -169,9 +210,10 @@ export function buildComparisonOrganizer({ oldContext, newContext, changes, pair
   const merge = (next: OrganizerNode[], before: OrganizerNode[]): OrganizerNode[] => {
     const result: OrganizerNode[] = next.map(node => ({ ...node, children: node.children ? [...node.children] : undefined }));
     for (const node of before) {
-      const existing = result.find(item => item.key === node.key);
+      const existing = result.find(item => item.key === node.key && item.label === node.label);
       if (existing) existing.children = merge(existing.children ?? [], node.children ?? []);
-      else result.push({ ...node, notice: node.notice ?? 'Previous version location.' });
+      else result.push({ ...node, key: result.some(item => item.key === node.key) ? JSON.stringify([node.key, 'old', node.label]) : node.key,
+        notice: node.notice ?? 'Previous version location.' });
     }
     return result;
   };
