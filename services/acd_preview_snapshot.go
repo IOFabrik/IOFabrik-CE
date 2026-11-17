@@ -194,7 +194,11 @@ func scanWorkingPreview(ctx context.Context, root *os.Root, source string) previ
 	}
 	if _, status := observePreviewEntry(root, source, false, inventory.paths); status != ACDPreviewVerified {
 		inventory.status = status
-		return inventory
+		// Missing ownership prevents verification, but independently readable
+		// generated sources still belong in Raw. Continue the constrained scan.
+		if status != ACDPreviewMissing {
+			return inventory
+		}
 	}
 	if _, status := observePreviewEntry(root, preview, true, inventory.paths); status != ACDPreviewVerified {
 		inventory.status = status

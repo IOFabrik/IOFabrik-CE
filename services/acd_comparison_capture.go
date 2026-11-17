@@ -105,6 +105,12 @@ func newACDComparisonSide(source, revision string) acdComparisonSide {
 func (s *acdComparisonSide) finish(status ACDPreviewStatus, digest acdpair.Digest) {
 	s.revision.Status = status
 	s.revision.Error = acdComparisonNotice(status)
+	if s.revision.Revision != "working" && status != ACDPreviewVerified {
+		s.revision.Error = "This saved preview is unavailable. Use Raw to inspect the captured source files."
+	}
+	if s.revision.State == "absent" {
+		s.revision.Error = ""
+	}
 	if status == ACDPreviewVerified {
 		s.revision.State = "present"
 	}
@@ -163,11 +169,11 @@ func (g *GitService) captureHistoricalACD(ctx context.Context, tree *gitACDSnaps
 	result.entries = tree.files
 	result.complete = true
 	sourceEntry, exists := tree.files[source]
+	status := ACDPreviewVerified
 	if !exists {
 		result.revision.State = "absent"
-		return result
+		status = ACDPreviewMissing
 	}
-	status := ACDPreviewVerified
 	// A source and its directory components must have one portable spelling.
 	for _, selected := range []string{source, result.revision.PreviewPath} {
 		wanted := strings.Split(selected, "/")
@@ -188,12 +194,14 @@ func (g *GitService) captureHistoricalACD(ctx context.Context, tree *gitACDSnaps
 	captured := map[string][]byte{}
 	selectedNames := []string{}
 	sourceOID := tree.objects[source]
-	if sourceOID == "" || (sourceEntry.Mode != "100644" && sourceEntry.Mode != "100755") {
+	if exists && (sourceOID == "" || (sourceEntry.Mode != "100644" && sourceEntry.Mode != "100755")) {
 		result.finish(ACDPreviewUnsafe, acdpair.Digest{})
 		return result
 	}
-	objects[sourceOID] = sourceEntry.Size
-	if sourceEntry.Size <= 1024 {
+	if exists {
+		objects[sourceOID] = sourceEntry.Size
+	}
+	if exists && sourceEntry.Size <= 1024 {
 		captured[sourceOID] = nil
 	}
 	var total int64
@@ -240,7 +248,11 @@ func (g *GitService) captureHistoricalACD(ctx context.Context, tree *gitACDSnaps
 		captured[tree.objects[name]] = nil
 		selectedNames = append(selectedNames, name)
 	}
-	digests, err := tree.hashBlobs(ctx, objects, captured)
+	digests := map[string]acdpair.Digest{}
+	var err error
+	if len(objects) > 0 {
+		digests, err = tree.hashBlobs(ctx, objects, captured)
+	}
 	if err != nil {
 		result.finish(ACDPreviewUnreadable, acdpair.Digest{})
 		return result
@@ -297,8 +309,6 @@ func (g *GitService) captureCurrentACD(ctx context.Context, repo, source string)
 	inventory := scanWorkingPreview(ctx, root, source)
 	if _, err := root.Lstat(filepath.FromSlash(source)); comparisonPathAbsent(err) {
 		result.revision.State = "absent"
-		result.complete = true
-		return result
 	}
 	captured := captureWorkingPreview(ctx, root, source, inventory)
 	for name, info := range inventory.paths {
@@ -324,6 +334,20 @@ func (g *GitService) captureCurrentACD(ctx context.Context, repo, source string)
 	}
 	result.complete = inventory.status == ACDPreviewVerified
 	result.finish(captured.Status, digest)
+	if digest.SizeBytes <= 1024 && digest.SHA256 != "" {
+		if expected := inventory.paths[source]; expected != nil {
+			file, err := openStablePreviewSource(root, source, expected)
+			if err == nil {
+				data, readErr := io.ReadAll(io.LimitReader(previewContextReader{ctx, file}, 1025))
+				file.Close()
+				if readErr == nil && acdpair.HashBytes(data) == digest {
+					if _, pointer, _ := acdpair.LFSPointer(data); pointer {
+						result.revision.Error = "This project's content is unavailable. Download the project files, then reload."
+					}
+				}
+			}
+		}
+	}
 	return result
 }
 
@@ -488,6 +512,14 @@ func (g *GitService) captureACDComparison(ctx context.Context, repo string, requ
 		currentSide = g.captureCurrentACD(ctx, repo, newSource)
 	} else {
 		currentSide = g.captureHistoricalACD(ctx, currentTree, newSource, current)
+	}
+	if previousSide.revision.Status == ACDPreviewChanged || currentSide.revision.Status == ACDPreviewChanged {
+		return fail()
+	}
+	if request.Status == "renamed" || request.Status == "copied" {
+		if previousSide.rawRevision(previous).State == "absent" || currentSide.rawRevision(name).State == "absent" {
+			return fail()
+		}
 	}
 	result := ACDComparisonCapture{OldRevision: previousSide.revision, NewRevision: currentSide.revision, Files: append([]FileStatus{}, files...), FileDiffs: []ACDComparisonFileDiff{}}
 	for _, file := range files {

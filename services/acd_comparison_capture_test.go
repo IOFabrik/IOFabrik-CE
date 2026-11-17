@@ -209,6 +209,9 @@ func TestCaptureACDComparisonMissingPreviewIsNotAbsence(t *testing.T) {
 	if got.HasError || got.OldRevision.Revision != missing || got.OldRevision.State != "unavailable" || got.OldRevision.Status != ACDPreviewMissing || got.NewRevision.Status != ACDPreviewVerified {
 		t.Fatalf("missing history invented absence: %+v", got)
 	}
+	if strings.Contains(got.OldRevision.Error, "Generate") {
+		t.Fatal("historical recovery offered current preview generation as a history repair")
+	}
 }
 
 func TestCaptureACDComparisonRetainsRawForVerificationFailures(t *testing.T) {
@@ -245,6 +248,9 @@ func TestCaptureACDComparisonRetainsRawForVerificationFailures(t *testing.T) {
 			if got.HasError || got.NewRevision.State != "unavailable" || got.NewRevision.Status != wanted || got.NewRevision.Error == "" {
 				t.Fatalf("verification failure became valid context: %+v", got)
 			}
+			if kind == "pointer" && !strings.Contains(got.NewRevision.Error, "Download") {
+				t.Fatal("unhydrated source lacks download recovery")
+			}
 			if kind == "payload" {
 				found := false
 				for _, f := range got.FileDiffs {
@@ -260,6 +266,52 @@ func TestCaptureACDComparisonRetainsRawForVerificationFailures(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestCaptureACDComparisonExplicitSourcesMustExist(t *testing.T) {
+	repo, _ := acdComparisonFixture(t)
+	for _, status := range []string{"renamed", "copied"} {
+		got := captureACDContract(t, t.Context(), NewGitService(), repo, FileComparisonRequest{Kind: "working", Path: browseACD, OldPath: "Missing.ACD", Status: status})
+		if !got.HasError || got.Identity != "" || len(got.FileDiffs) != 0 {
+			t.Fatal("explicit rename/copy metadata invented a missing source")
+		}
+	}
+}
+
+func TestCaptureACDComparisonAbsentSourceRetainsPhysicalRaw(t *testing.T) {
+	repo, preview := acdComparisonFixture(t)
+	if err := os.Remove(filepath.Join(repo, filepath.FromSlash(browseACD))); err != nil {
+		t.Fatal(err)
+	}
+	value := []byte("orphaned but readable original source\r\n")
+	writeActionFile(t, preview, acdpair.ContentRoot+"/Routine.xml", value)
+	for _, kind := range []string{"working", "refs"} {
+		request := FileComparisonRequest{Kind: kind, Path: browseACD}
+		if kind == "refs" {
+			old := strings.TrimSpace(actionGit(t, repo, "rev-parse", "HEAD"))
+			runGitCmd(t, repo, "add", ".")
+			runGitCmd(t, repo, "commit", "-m", "Controlled source deletion with remaining source file")
+			request.OldRef = old
+			request.NewRef = strings.TrimSpace(actionGit(t, repo, "rev-parse", "HEAD"))
+		}
+		got := captureACDContract(t, t.Context(), NewGitService(), repo, request)
+		if got.HasError || got.NewRevision.State != "absent" {
+			t.Fatal("actual source deletion lost its proven absence")
+		}
+		found := false
+		for _, file := range got.FileDiffs {
+			if strings.HasSuffix(file.File.Path, "/Routine.xml") {
+				found = true
+				decoded, err := base64.StdEncoding.DecodeString(file.NewContentBase64)
+				if err != nil || !bytes.Equal(decoded, value) || file.NewRevision.State != "present" {
+					t.Fatal("readable physical Raw disappeared with source project")
+				}
+			}
+		}
+		if !found {
+			t.Fatal("remaining changed physical file was omitted")
+		}
 	}
 }
 
