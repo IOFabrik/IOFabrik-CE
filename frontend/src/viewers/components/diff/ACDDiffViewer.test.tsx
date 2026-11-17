@@ -289,8 +289,10 @@ describe('eager captured ACD comparison', () => {
     expect(table).toHaveTextContent('OriginalValue := 10;'); expect(table).toHaveTextContent('OriginalValue := 20;');
     expect(table).not.toHaveTextContent('PendingValue');
     fireEvent.change(select, { target: { value: (screen.getByRole('option', { name: 'Pending' }) as HTMLOptionElement).value } });
-    expect(screen.getByRole('table', { name: 'Structured Text comparison' })).toHaveTextContent('PendingValue := 30;');
-    expect(screen.getByRole('table', { name: 'Structured Text comparison' })).not.toHaveTextContent('OriginalValue');
+    const pending = screen.getByRole('region', { name: 'Program P / Logic comparison' });
+    expect(pending).toHaveTextContent('PendingValue := 30;');
+    expect(pending).not.toHaveTextContent('OriginalValue');
+    expect(within(pending).queryByRole('table', { name: 'Structured Text comparison' })).not.toBeInTheDocument();
     expect(openExplodedPreview).toHaveBeenCalledTimes(2); expect(compareExplodedPreviews).toHaveBeenCalledOnce();
   });
 

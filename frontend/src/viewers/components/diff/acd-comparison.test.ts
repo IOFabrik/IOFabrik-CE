@@ -38,6 +38,13 @@ describe('captured ACD subject ownership', () => {
     expect(routine.newSelection?.origins.some(origin => origin.filePath === stPath)).toBe(true);
     expect(oldRoutine.stContent?.[0].text).toBe('Value := 1;');
     expect(newRoutine.stContent?.[0].text).toBe('Value := 2;');
+    const tagChanges = navigation.subjectEntities.get(comparison.subjects[1].id)!.flatMap(entity => entity.changes)
+      .find(change => change.kind === 'controller-tags');
+    if (tagChanges?.kind !== 'controller-tags') throw new Error('Missing exact tag source records');
+    expect(tagChanges.oldTags[0]).toBe(previous.tags[0]);
+    expect(tagChanges.newTags[0]).toBe(current.tags[0]);
+    expect(tagChanges.changedTagDiffs[0].oldTag).toBe(previous.tags[0]);
+    expect(tagChanges.changedTagDiffs[0].newTag).toBe(current.tags[0]);
   });
 
   it('retains a healthy current context when historical context is unavailable', async () => {
@@ -73,5 +80,22 @@ describe('captured ACD subject ownership', () => {
     expect(sidecarChange.routineDiff.stDiff?.oldText).toBe('Value := 1;\n');
     expect(sidecarChange.routineDiff.stDiff?.newText).toBe('Value := 2;\n');
     expect(sidecarChange.routineDiff.propertyChanges).toEqual([]);
+  });
+
+  it.each(['added', 'deleted'] as const)('retains the actual whole-routine %s descriptor record and separate sidecar source', async status => {
+    const descriptor = `${contentRoot}/Programs/P/Routines/Separate.xml`;
+    const sidecar = `${contentRoot}/Programs/P/Routines/Separate.st`;
+    const files = { [descriptor]: '<Routine Name="Separate" Type="ST"><STContent/></Routine>', [sidecar]: 'SiblingBody := 7;\n' };
+    const pair = capture(revision(1, undefined, status === 'deleted' ? files : {}),
+      revision(1, undefined, status === 'added' ? files : {}), [descriptor, sidecar]);
+    for (const file of pair.files) file.status = status;
+    for (const record of pair.fileDiffs) record.fileDiff.status = status;
+    const comparison = await openCapturedACDComparison(ACDComparisonCapture.createFrom(pair), new AbortController().signal);
+    const descriptorDiff = comparison.subjects[0].scoped!.routines[0].diff;
+    expect(descriptorDiff.kind).toBe(status === 'added' ? 'added' : 'removed');
+    expect(descriptorDiff.stDiff).toBeUndefined();
+    const original = status === 'added' ? descriptorDiff.newRoutine : descriptorDiff.oldRoutine;
+    expect(original?.stContent?.[0].text).toBe('SiblingBody := 7;');
+    expect(comparison.subjects[1].scoped!.routines).toEqual([]);
   });
 });
