@@ -1,5 +1,6 @@
 import { memo, useMemo, useState } from 'react';
-import { ComparisonPropertyGrid, SourceAttributeInspector, StructuredTextComparison, type NormalizedController, type RoutineDiff } from 'ladder-visualizer';
+import { ComparisonPropertyGrid, SourceAttributeInspector, StructuredTextComparison, type NormalizedController, type RoutineDiff,
+  type NormalizedFBDElement, type NormalizedFBDConnection, type NormalizedFBDAttachment } from 'ladder-visualizer';
 import { useLayout } from '../../../context/LayoutContext';
 import { L5XRoutineViewer } from '../file/l5x/L5XRoutineViewer';
 import { buildL5XDiffLayoutViewModel } from './l5x-layout-diff/adapter';
@@ -10,6 +11,13 @@ import type { CapturedACDComparison, CapturedACDRevision, CapturedACDSubject } f
 
 const controller = (side: CapturedACDRevision): NormalizedController | undefined =>
   side.preview?.parseResult.data?.resources.find(resource => resource.kind === 'controller')?.data;
+
+function diagramTarget(value: NormalizedFBDElement | NormalizedFBDConnection | NormalizedFBDAttachment | undefined): string {
+  if (!value) return 'absent';
+  if ('id' in value) return `ID ${value.id}`;
+  if ('from' in value) return `${value.from.elementId}${value.from.port ? `.${value.from.port}` : ''} → ${value.to.elementId}${value.to.port ? `.${value.to.port}` : ''}`;
+  return 'fromElementId' in value ? `${value.fromElementId} → ${value.toElementId}` : 'Source ID unavailable';
+}
 
 function CapturedContext({ side, path, label }: { side: CapturedACDRevision; path: string; label: string }) {
   const relative = path.startsWith(`${side.metadata.previewPath}/`) ? path.slice(side.metadata.previewPath.length + 1) : undefined;
@@ -52,9 +60,17 @@ function RoutineComparison({ entity, isDarkMode }: { entity: L5XDiffRoutineEntit
             {type === 'FBD' && body.fbdDiff && <section aria-label="Direct FBD changes" className="space-y-2 p-3 text-xs text-theme-primary">
               <h3 className="font-semibold">Direct FBD changes</h3>
               {body.fbdDiff.propertyChanges.length > 0 && <ComparisonPropertyGrid rows={body.fbdDiff.propertyChanges} />}
-              {body.fbdDiff.sheets.flatMap(sheet => [...sheet.elements, ...sheet.connections, ...sheet.attachments]).map((item, index) =>
-                <section key={index}><p>{item.kind === 'unchanged' ? 'Unchanged context' : item.kind}</p>
-                  {item.propertyChanges.length > 0 && <ComparisonPropertyGrid rows={item.propertyChanges} />}</section>)}
+              {!body.fbdDiff.complete && <p>Some diagram counterparts are uncertain. Use Raw to inspect each original.</p>}
+              {body.fbdDiff.sheets.map((sheet, index) => <section key={index} className="space-y-2">
+                <h4 className="font-semibold">Sheet {sheet.key} · {sheet.kind}</h4>
+                {sheet.propertyChanges.length > 0 && <ComparisonPropertyGrid rows={sheet.propertyChanges} />}
+                {[{ label: 'Element', items: sheet.elements }, { label: 'Connection', items: sheet.connections },
+                  { label: 'Attachment', items: sheet.attachments }].map(group => group.items.filter(item => item.kind !== 'unchanged').map((item, itemIndex) =>
+                  <section key={`${group.label}:${itemIndex}`}><p>{group.label} · {item.kind}</p>
+                    <p className="text-theme-secondary">Previous: {diagramTarget(item.oldValue)} · Current: {diagramTarget(item.newValue)}</p>
+                    {item.propertyChanges.length > 0 && <ComparisonPropertyGrid rows={item.propertyChanges} />}
+                  </section>))}
+              </section>)}
             </section>}
             <div className="grid min-h-72 grid-cols-1 gap-3 xl:grid-cols-2">
               {[{ label: 'Previous version', routine: previous, context: entity.oldInstructionContext },

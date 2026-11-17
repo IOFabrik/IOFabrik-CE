@@ -4,7 +4,7 @@ import { compareExplodedPreviews, openExplodedPreview } from 'ladder-visualizer'
 import { DiffRenderer } from '../shared/DiffRenderer';
 import { resolveDiffViewer } from '../../registry/diff-registry';
 import { buildChangeRequestDiffRequest, buildCommitDiffRequest, buildMergeReviewDiffRequest, buildWorkingTreeDiffRequest } from '../../registry/diff-request-adapters';
-import { brokenPath, capture, revision, stPath } from './acd-comparison-fixtures.test-support';
+import { brokenPath, capture, contentRoot, revision, stPath } from './acd-comparison-fixtures.test-support';
 
 const bridge = vi.hoisted(() => ({ capture: vi.fn(), other: vi.fn(), cancel: vi.fn() }));
 vi.mock('../../../../bindings/iofabrik/services/gitservice', () => ({
@@ -35,6 +35,7 @@ function open(request = working()) {
 }
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   bridge.capture.mockImplementation(() => Object.assign(Promise.resolve(capture()), { cancel: bridge.cancel }));
 });
 
@@ -65,6 +66,7 @@ describe('eager captured ACD comparison', () => {
           : buildChangeRequestDiffRequest({ ...base, baseRef: 'base', headRef: 'head' });
     open(request);
     await screen.findByRole('table', { name: 'Structured Text comparison' });
+    expect(screen.getByText('/repo/Projects/Plant.ACD')).toBeVisible();
     const refs = surface === 'working' ? { kind: 'working', oldRef: '', newRef: '' }
       : surface === 'history' ? { kind: 'commit', oldRef: 'parent', newRef: 'tip' }
         : surface === 'merge' ? { kind: 'refs', oldRef: 'target', newRef: 'source' } : { kind: 'refs', oldRef: 'base', newRef: 'head' };
@@ -120,6 +122,48 @@ describe('eager captured ACD comparison', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
     expect(await within(screen.getByRole('region', { name: 'Current version original source' })).findByText('<Tag')).toBeVisible();
     expect(bridge.capture).toHaveBeenCalledOnce(); expect(bridge.other).not.toHaveBeenCalled();
+  });
+
+  it('preserves a captured zero-byte body as an empty original instead of absence', async () => {
+    bridge.capture.mockResolvedValueOnce(capture(revision(1), revision(2, undefined, { [stPath]: '' }), [stPath]));
+    open(); await screen.findByRole('region', { name: 'PLC file comparison' });
+    fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
+    const current = screen.getByRole('region', { name: 'Current version original source' });
+    expect(await within(current).findByText('Captured empty file.')).toBeVisible();
+    expect(within(current).getByRole('button', { name: 'Download current original' })).toBeEnabled();
+    expect(current).not.toHaveTextContent('File absent');
+    expect(bridge.capture).toHaveBeenCalledOnce(); expect(bridge.other).not.toHaveBeenCalled();
+  });
+
+  it('offers exact invalid UTF-8 originals without silently replacing their bytes with text', async () => {
+    const pair = capture();
+    const file = pair.newRevision.files.find(file => file.path === stPath)!;
+    file.contentBase64 = '/wAB'; file.size = 3;
+    pair.fileDiffs[0].newContentBase64 = '/wAB';
+    pair.fileDiffs[0].newRevision.state = 'unavailable';
+    pair.fileDiffs[0].newRevision.content = '';
+    pair.fileDiffs[0].fileDiff.hasError = true;
+    bridge.capture.mockResolvedValueOnce(pair);
+    open(); await screen.findByRole('region', { name: 'PLC file comparison' });
+    fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
+    const current = screen.getByRole('region', { name: 'Current version original source' });
+    expect(await within(current).findByText('Download this file to inspect its original bytes.')).toBeVisible();
+    expect(within(current).getByRole('button', { name: 'Download current original' })).toBeEnabled();
+    expect(current).not.toHaveTextContent('\ufffd');
+    expect(bridge.capture).toHaveBeenCalledOnce(); expect(bridge.other).not.toHaveBeenCalled();
+  });
+
+  it('shows direct sheet and element properties from the scoped FBD result with complete side context', async () => {
+    const path = `${contentRoot}/Programs/P/Routines/Blocks.xml`;
+    const routine = (changed: boolean) => `<Routine Name="Blocks" Type="FBD"><FBDContent SheetSize="A4" SheetOrientation="Landscape"><Sheet Number="1" Name="${changed ? 'CurrentSheet' : 'PreviousSheet'}"><IRef ID="0" X="10" Y="20" Operand="${changed ? 'NewInput' : 'OldInput'}"/><ORef ID="1" X="100" Y="20" Operand="Value"/><Wire FromID="0" ToID="1"/></Sheet></FBDContent></Routine>`;
+    const pair = capture(revision(1, undefined, { [path]: routine(false) }), revision(2, undefined, { [path]: routine(true) }), [path]);
+    bridge.capture.mockResolvedValueOnce(pair); open(working(pair.files[0].path));
+    const changes = await screen.findByRole('region', { name: 'Direct FBD changes' });
+    expect(changes).toHaveTextContent('PreviousSheet'); expect(changes).toHaveTextContent('CurrentSheet');
+    expect(changes).toHaveTextContent('OldInput'); expect(changes).toHaveTextContent('NewInput');
+    expect(screen.getByRole('region', { name: 'Previous version routine' })).toBeVisible();
+    expect(screen.getByRole('region', { name: 'Current version routine' })).toBeVisible();
+    expect(compareExplodedPreviews).toHaveBeenCalledOnce();
   });
 
   it('cancels a closed capture and rejects its late completion', async () => {

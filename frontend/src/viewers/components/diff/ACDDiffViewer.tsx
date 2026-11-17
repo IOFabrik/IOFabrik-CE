@@ -68,7 +68,11 @@ function ACDDiffSession(request: DiffRenderRequest) {
     return [<p key={side}>{label}: {message}{side === 'current' && captureRequest.kind === 'working' && ['missing', 'stale'].includes(revision.status)
       ? ' Generate preview for the current ACD, then refresh this comparison.' : ''}</p>];
   });
-  return <PlcModeViewer filePath={request.newSide?.kind === 'working' ? request.newSide.absolutePath : request.filePath}
+  const absolutePath = request.newSide?.kind === 'working' ? request.newSide.absolutePath
+    : request.oldSide?.kind === 'working' ? request.oldSide.absolutePath
+      : /^(?:[a-z]:[\\/]|[\\/])/i.test(request.filePath) ? request.filePath
+        : `${request.repoPath?.replace(/[\\/]+$/, '') ?? ''}/${request.filePath}`;
+  return <PlcModeViewer filePath={absolutePath}
     actions={<Button variant="ghost" size="sm" aria-label="Refresh comparison" onClick={() => setRefresh(value => value + 1)}><RefreshCw size={ICON_SIZES.sm} /></Button>}
     notice={notice?.length ? <div role="status" className="shrink-0 border-b border-theme-default p-3 text-sm text-theme-secondary">{notice}</div> : undefined}
     pretty={comparison ? <PlcViewerShell showNavigator={showNavigator} onToggleNavigator={() => setShowNavigator(value => !value)}
