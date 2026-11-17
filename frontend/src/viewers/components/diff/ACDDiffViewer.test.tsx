@@ -4,7 +4,7 @@ import { compareExplodedPreviews, openExplodedPreview } from 'ladder-visualizer'
 import { DiffRenderer } from '../shared/DiffRenderer';
 import { resolveDiffViewer } from '../../registry/diff-registry';
 import { buildChangeRequestDiffRequest, buildCommitDiffRequest, buildMergeReviewDiffRequest, buildWorkingTreeDiffRequest } from '../../registry/diff-request-adapters';
-import { brokenPath, capture, contentRoot, revision, stPath } from './acd-comparison-fixtures.test-support';
+import { brokenPath, capture, contentRoot, revision, routinePath, stPath } from './acd-comparison-fixtures.test-support';
 
 const bridge = vi.hoisted(() => ({ capture: vi.fn(), other: vi.fn(), cancel: vi.fn() }));
 vi.mock('../../../../bindings/iofabrik/services/gitservice', () => ({
@@ -172,6 +172,28 @@ describe('eager captured ACD comparison', () => {
     const view = open(); view.unmount(); expect(bridge.cancel).toHaveBeenCalledOnce();
     await act(async () => finish(capture()));
     expect(openExplodedPreview).not.toHaveBeenCalled();
+  });
+
+  it('releases the settled capture before closing an already opened comparison', async () => {
+    const view = open(); await screen.findByRole('table', { name: 'Structured Text comparison' });
+    view.unmount(); expect(bridge.cancel).not.toHaveBeenCalled();
+  });
+
+  it('uses the shared exact edit-body selection without flattening the other captured bodies', async () => {
+    // Both bodies belong to this exact physical subject. Separate sidecars remain separate Git subjects.
+    const descriptor = (value: number) => `<Routine Name="Logic" Type="ST"><STContent OnlineEditType="Original"><Line Number="0"><![CDATA[OriginalValue := ${value};]]></Line></STContent><STContent OnlineEditType="Pending"><Line Number="0"><![CDATA[PendingValue := 30;]]></Line></STContent></Routine>`;
+    const pair = capture(revision(1, undefined, { [routinePath]: descriptor(10) }),
+      revision(1, undefined, { [routinePath]: descriptor(20) }), [routinePath]);
+    bridge.capture.mockResolvedValueOnce(pair); open(working(pair.files[0].path));
+    const table = await screen.findByRole('table', { name: 'Structured Text comparison' });
+    const select = screen.getByRole('combobox', { name: 'Routine edit body' });
+    expect(select).toHaveValue((screen.getByRole('option', { name: 'Original' }) as HTMLOptionElement).value);
+    expect(table).toHaveTextContent('OriginalValue := 10;'); expect(table).toHaveTextContent('OriginalValue := 20;');
+    expect(table).not.toHaveTextContent('PendingValue');
+    fireEvent.change(select, { target: { value: (screen.getByRole('option', { name: 'Pending' }) as HTMLOptionElement).value } });
+    expect(screen.getByRole('table', { name: 'Structured Text comparison' })).toHaveTextContent('PendingValue := 30;');
+    expect(screen.getByRole('table', { name: 'Structured Text comparison' })).not.toHaveTextContent('OriginalValue');
+    expect(openExplodedPreview).toHaveBeenCalledTimes(2); expect(compareExplodedPreviews).toHaveBeenCalledOnce();
   });
 
   it('shows a retry after capture failure without exposing technical errors or reading another patch', async () => {

@@ -1,11 +1,12 @@
 import { memo, useMemo, useState } from 'react';
-import { ComparisonPropertyGrid, SourceAttributeInspector, StructuredTextComparison, type NormalizedController, type RoutineDiff,
+import { ComparisonPropertyGrid, SourceAttributeInspector, StructuredTextComparison, type NormalizedController,
   type NormalizedFBDElement, type NormalizedFBDConnection, type NormalizedFBDAttachment } from 'ladder-visualizer';
 import { useLayout } from '../../../context/LayoutContext';
 import { L5XRoutineViewer } from '../file/l5x/L5XRoutineViewer';
 import { buildL5XDiffLayoutViewModel } from './l5x-layout-diff/adapter';
 import { EntityDiffInspector } from './l5x-layout-diff/EntityDiffInspector';
 import { RoutineDiffInspector } from './l5x-layout-diff/RoutineDiffInspector';
+import { RoutineEditComparison } from './l5x-layout-diff/RoutineEditComparison';
 import type { L5XDiffRoutineEntity } from './l5x-layout-diff/types';
 import type { CapturedACDComparison, CapturedACDRevision, CapturedACDSubject } from './acd-comparison';
 
@@ -30,32 +31,17 @@ function CapturedContext({ side, path, label }: { side: CapturedACDRevision; pat
   </section>;
 }
 
-/** Variant selection changes presentation only; every body and diff is already captured. */
-function RoutineComparison({ entity, isDarkMode }: { entity: L5XDiffRoutineEntity; isDarkMode: boolean }) {
-  const edits = entity.routineDiff.editComparisons;
-  const [selected, setSelected] = useState(0);
-  const preferred = edits?.find(edit => edit.state === 'changed' && edit.diff) ?? edits?.find(edit => edit.state !== 'unavailable') ?? edits?.[0];
-  const edit = selected === 0 ? preferred : edits?.[selected - 1] ?? preferred;
-  const diff = edits ? edit?.diff : entity.routineDiff;
-  const previous = edits ? edit?.previous : entity.oldRoutine, current = edits ? edit?.current : entity.newRoutine;
+/** Every displayed body and property record comes from the shared selected comparison. */
+function RoutineBodyComparison({ entity, isDarkMode }: { entity: L5XDiffRoutineEntity; isDarkMode: boolean }) {
+  const { oldRoutine: previous, newRoutine: current, routineDiff: body } = entity;
   const type = current?.type ?? previous?.type ?? entity.routineType;
-  const unavailable = entity.routineDiff.bodyComparison === 'unavailable' || edit?.state === 'unavailable' || diff?.bodyComparison === 'unavailable';
-  const body: RoutineDiff = diff ?? { name: entity.routineName, kind: 'modified', routineType: type, oldRoutine: previous, newRoutine: current };
-  const selectedEntity = { ...entity, routineType: type, oldRoutine: previous, newRoutine: current, routineDiff: body,
-    changedRungNumbers: body.rungDiffs?.map(rung => rung.rungNumber) ?? [] };
+  const typeChanged = previous && current && previous.type !== current.type;
+  const unavailable = body.bodyComparison === 'unavailable' || !typeChanged && type === 'ST'
+    && (previous && !previous.stContent || current && !current.stContent);
   return <div className="flex h-full min-h-0 flex-col">
-    {edits && <label className="shrink-0 border-b border-theme-default p-3 text-xs text-theme-primary">Routine edit body
-      <select aria-label="Routine edit body" value={selected} onChange={event => setSelected(Number(event.target.value))}
-        className="ml-2 max-w-full rounded border border-theme-default bg-theme-surface p-1">
-        <option value={0}>Selected changed body</option>
-        {edits.map((item, index) => <option key={index} value={index + 1}>
-          {item.onlineEditType === undefined ? 'Unmarked body' : item.onlineEditType === '' ? 'Empty edit label' : item.onlineEditType}
-        </option>)}
-      </select>
-    </label>}
     {unavailable ? <p className="p-4 text-sm text-theme-secondary">This routine body comparison is unavailable. Use Raw to inspect its original files.</p>
-      : type === 'ST' ? <StructuredTextComparison previous={previous?.stContent} current={current?.stContent} className="min-h-0 flex-1" />
-        : type === 'RLL' && diff ? <RoutineDiffInspector entity={selectedEntity} isDarkMode={isDarkMode} />
+      : !typeChanged && type === 'ST' ? <StructuredTextComparison previous={previous?.stContent} current={current?.stContent} className="min-h-0 flex-1" />
+        : !typeChanged && type === 'RLL' ? <RoutineDiffInspector entity={entity} isDarkMode={isDarkMode} />
           : <div className="min-h-0 flex-1 overflow-auto">
             {type === 'FBD' && body.fbdDiff && <section aria-label="Direct FBD changes" className="space-y-2 p-3 text-xs text-theme-primary">
               <h3 className="font-semibold">Direct FBD changes</h3>
@@ -111,7 +97,9 @@ export const ACDSubjectComparison = memo(function ACDSubjectComparison({ compari
       </select></label>}
     </div>
     <div className="min-h-0 flex-1 overflow-auto">
-      {entity?.kind === 'routine' ? <RoutineComparison key={entity.tab.id} entity={entity} isDarkMode={theme === 'dark'} />
+      {entity?.kind === 'routine' ? <RoutineEditComparison key={entity.tab.id} entity={entity}>
+        {selected => <RoutineBodyComparison entity={selected} isDarkMode={theme === 'dark'} />}
+      </RoutineEditComparison>
         : entity && entity.kind !== 'navigation' ? <EntityDiffInspector entity={entity}
           oldDocument={comparison.previous.preview?.parseResult.data} newDocument={comparison.current.preview?.parseResult.data} />
           : <div className="grid gap-3 p-3 xl:grid-cols-2">

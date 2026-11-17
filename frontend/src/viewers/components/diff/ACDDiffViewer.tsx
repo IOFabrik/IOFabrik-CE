@@ -38,18 +38,22 @@ function ACDDiffSession(request: DiffRenderRequest) {
     const controller = new AbortController();
     setState({}); setOpened([]); setActive(undefined);
     if (!request.repoPath || !captureRequest.kind) { setState({ error: captureError }); return; }
-    const pending = CaptureACDComparison(request.repoPath, captureRequest);
-    void pending.then(capture => openCapturedACDComparison(capture, controller.signal)).then(comparison => {
+    let pending: ReturnType<typeof CaptureACDComparison> | undefined = CaptureACDComparison(request.repoPath, captureRequest);
+    void pending.then(capture => {
+      pending = undefined;
+      return openCapturedACDComparison(capture, controller.signal);
+    }).then(comparison => {
       if (cancelled) return;
       setState({ comparison });
       const initial = comparison.subjects.find(subject => subject.record.file.path === request.filePath || subject.record.file.oldPath === request.filePath)
         ?? comparison.subjects[0];
       if (initial) { setOpened([initial.id]); setActive(initial.id); }
     }).catch(() => {
+      pending = undefined;
       controller.abort();
       if (!cancelled) setState({ error: captureError });
     });
-    return () => { cancelled = true; controller.abort(); pending.cancel?.(); };
+    return () => { cancelled = true; controller.abort(); pending?.cancel(); };
   }, [request.repoPath, request.filePath, captureRequest, refresh]);
   const comparison = state.comparison;
   const subject = comparison?.subjects.find(subject => subject.id === active);
