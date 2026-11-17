@@ -478,6 +478,9 @@ func (g *GitService) captureACDComparison(ctx context.Context, repo string, requ
 	}
 	files, err := g.comparisonFiles(ctx, repo, old, current)
 	if err != nil {
+		if errors.Is(err, errComparisonFilterScope) {
+			return failedACDComparison(comparisonFilterScopeNotice)
+		}
 		return fail()
 	}
 	var oldTree, currentTree *gitACDSnapshot

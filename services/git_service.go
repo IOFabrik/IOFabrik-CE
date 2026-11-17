@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -553,6 +554,9 @@ func (g *GitService) status(repoPath string, allowRemoteLookup bool) RepoStatus 
 	if pairErr != nil || listErr != nil || checkErr != nil || checkOld != old {
 		result.HasError = true
 		result.Error = "The changed files could not be checked. Refresh the project and try again."
+		if errors.Is(listErr, errComparisonFilterScope) {
+			result.Error = comparisonFilterScopeNotice
+		}
 		return result
 	}
 	// Keep the untracked label used by existing save flows.

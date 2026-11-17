@@ -145,6 +145,11 @@ func (g *GitService) comparisonFiles(ctx context.Context, repoPath, old, current
 		}
 		return read.comparisonFiles(ctx, repoPath, old, current)
 	}
+	if current == "" {
+		if err := g.comparisonFilterScope(ctx, repoPath, old); err != nil {
+			return nil, err
+		}
+	}
 	files := []FileStatus{}
 	if old != "" {
 		args := []string{"diff", "--no-ext-diff", "--name-status", "-z", "-M", old}
@@ -469,6 +474,9 @@ func (g *GitService) captureFileComparison(repoPath string, request FileComparis
 	}
 	files, err := g.comparisonFiles(ctx, repoPath, old, current)
 	if err != nil {
+		if errors.Is(err, errComparisonFilterScope) {
+			return failedFileCapture(comparisonFilterScopeNotice)
+		}
 		return failedFileCapture("The changed files could not be read. Refresh the project and try again.")
 	}
 	previous := name

@@ -110,16 +110,16 @@ func TestComparisonQueriesDoNotRunCleanFilters(t *testing.T) {
 				svc := NewGitService()
 				switch surface {
 				case "ACD":
-					if got := svc.CaptureACDComparison(t.Context(), repo, FileComparisonRequest{Kind: "working", Path: browseACD}); got.HasError || got.NewRevision.Status != ACDPreviewVerified {
-						t.Error("healthy full context should remain available")
+					if got := svc.CaptureACDComparison(t.Context(), repo, FileComparisonRequest{Kind: "working", Path: browseACD}); !got.HasError || got.Identity != "" {
+						t.Error("unknown conversion must make authoritative context scope unavailable")
 					}
 				case "L5X":
-					if got := svc.CaptureFileComparison(repo, FileComparisonRequest{Kind: "working", Path: selected}); got.HasError || got.NewRevision.State != "present" {
-						t.Error("local original should remain readable")
+					if got := svc.CaptureFileComparison(repo, FileComparisonRequest{Kind: "working", Path: selected}); !got.HasError || got.Identity != "" {
+						t.Error("unknown conversion must make authoritative file scope unavailable")
 					}
 				case "LocalStatus":
-					if got := svc.LocalStatus(repo); got.HasError {
-						t.Error("local status should remain available")
+					if got := svc.LocalStatus(repo); !got.HasError {
+						t.Error("unknown conversion must make authoritative status scope unavailable")
 					}
 				}
 				if data, err := os.ReadFile(marker); err == nil && len(data) > 0 {

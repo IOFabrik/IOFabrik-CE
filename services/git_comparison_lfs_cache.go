@@ -1,0 +1,96 @@
+package services
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"io/fs"
+	"path/filepath"
+	"strings"
+
+	"iofabrik/internal/acdpair"
+)
+
+// comparisonLocalLFSPayload reads the content-addressed local cache directly.
+// Git LFS storage is relative to Git's common directory, including worktrees;
+// configured absolute storage is supported without guessing another cache.
+func (g *GitService) comparisonLocalLFSPayload(ctx context.Context, repo string, pointer acdpair.Digest) ([]byte, error) {
+	unavailable := func() ([]byte, error) { return nil, fmt.Errorf("LFS payload is unavailable") }
+	if ctx.Err() != nil || !pointer.Valid() {
+		return unavailable()
+	}
+	if pointer.SizeBytes > maxTextViewerSize {
+		return nil, fmt.Errorf("text limit")
+	}
+	common := g.comparisonGit(ctx, repo, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	directory := strings.TrimSuffix(common.Stdout, "\n")
+	if !common.Success || !filepath.IsAbs(directory) || strings.ContainsAny(directory, "\r\n\x00") {
+		return unavailable()
+	}
+	configured := g.comparisonGit(ctx, repo, "config", "--get", "lfs.storage")
+	if !configured.Success && configured.ExitCode != 1 {
+		return unavailable()
+	}
+	storage := strings.TrimSuffix(configured.Stdout, "\n")
+	if strings.ContainsAny(storage, "\r\n\x00") {
+		return unavailable()
+	}
+	if storage == "" {
+		storage = "lfs"
+	}
+	if !filepath.IsAbs(storage) {
+		if filepath.VolumeName(storage) != "" {
+			return unavailable()
+		}
+		storage = filepath.Join(directory, storage)
+	}
+	objects := filepath.Join(storage, "objects")
+	root, status := openPreviewProjectRoot(objects)
+	if root == nil || status != ACDPreviewVerified {
+		return unavailable()
+	}
+	defer root.Close()
+	observed := map[string]fs.FileInfo{}
+	first, second := pointer.SHA256[:2], pointer.SHA256[2:4]
+	for _, name := range []string{first, first + "/" + second} {
+		if ctx.Err() != nil {
+			return unavailable()
+		}
+		if _, status := observePreviewEntry(root, name, true, observed); status != ACDPreviewVerified {
+			return unavailable()
+		}
+	}
+	name := first + "/" + second + "/" + pointer.SHA256
+	before, status := observePreviewEntry(root, name, false, observed)
+	if status != ACDPreviewVerified || before.Size() != pointer.SizeBytes {
+		return unavailable()
+	}
+	file, err := openObservedPreviewFile(root, name, before)
+	if err != nil {
+		return unavailable()
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(previewContextReader{ctx: ctx, r: file}, pointer.SizeBytes+1))
+	if err != nil || ctx.Err() != nil || acdpair.HashBytes(data) != pointer {
+		return unavailable()
+	}
+	after, err := file.Stat()
+	if err != nil || !samePreviewEntry(before, after) {
+		return unavailable()
+	}
+	for path, before := range observed {
+		after, err := root.Lstat(filepath.FromSlash(path))
+		if err != nil || !samePreviewEntry(before, after) {
+			return unavailable()
+		}
+	}
+	confirmed, status := openPreviewProjectRoot(objects)
+	if confirmed == nil || status != ACDPreviewVerified {
+		return unavailable()
+	}
+	defer confirmed.Close()
+	if !sameWorkingPreviewRoot(root, confirmed) || ctx.Err() != nil {
+		return unavailable()
+	}
+	return data, nil
+}

@@ -24,13 +24,14 @@ type CommandResult struct {
 
 // CommandRunner executes shell commands with working directory support
 type CommandRunner struct {
-	Timeout        time.Duration
-	credentials    *gitCredentialProfile
-	previewOwner   bool
-	saveSelection  *saveSelection
-	indexFile      string // Operation-local alternate index; never changes process environment.
-	localRead      bool
-	readFilterArgs []string
+	Timeout           time.Duration
+	credentials       *gitCredentialProfile
+	previewOwner      bool
+	saveSelection     *saveSelection
+	indexFile         string // Operation-local alternate index; never changes process environment.
+	localRead         bool
+	readFilterArgs    []string
+	readCustomFilters map[string]bool
 }
 
 // NewCommandRunner creates a new CommandRunner with default timeout

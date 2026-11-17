@@ -207,6 +207,12 @@ func (g *GitService) comparisonCheckoutContent(ctx context.Context, repo, revisi
 		return nil, fmt.Errorf("text limit")
 	}
 	data := []byte(content.Stdout)
+	if pointer, ok, err := acdpair.LFSPointer(data); ok {
+		if err != nil {
+			return nil, fmt.Errorf("LFS payload is unavailable")
+		}
+		return g.comparisonLocalLFSPayload(ctx, repo, pointer)
+	}
 	if isLFSPointer(data) {
 		return nil, fmt.Errorf("LFS payload is unavailable")
 	}
