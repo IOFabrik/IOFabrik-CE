@@ -40,6 +40,36 @@ beforeEach(() => {
 });
 
 describe('eager captured ACD comparison', () => {
+  it('uses the shared organizer for changed files and unchanged project context without navigation reads', async () => {
+    open();
+    await screen.findByRole('table', { name: 'Structured Text comparison' });
+    expect(screen.getByRole('button', { name: 'Changed files' })).toBeVisible();
+    expect(screen.queryByRole('combobox', { name: 'PLC entry' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Show unchanged context' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Find changed entry' }), { target: { value: 'P' } });
+    expect(screen.getByRole('button', { name: 'P' })).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'P' }));
+    expect(screen.getByRole('tab', { name: /P/ })).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
+    expect(await within(screen.getByRole('region', { name: 'Current version original source' }))
+      .findByText('Projects/Plant.preview/RSLogix5000Content/Programs/P/P.xml')).toBeVisible();
+    expect(bridge.capture).toHaveBeenCalledOnce(); expect(bridge.other).not.toHaveBeenCalled();
+    expect(openExplodedPreview).toHaveBeenCalledTimes(2); expect(compareExplodedPreviews).toHaveBeenCalledOnce();
+  });
+
+  it('keeps an unknown ContentRoot extension reachable in Pretty and exact Raw', async () => {
+    const path = `${contentRoot}/authored.notes`;
+    const pair = capture(revision(1, undefined, { [path]: 'Previous authored note' }),
+      revision(2, undefined, { [path]: 'Current authored note' }), [path]);
+    bridge.capture.mockResolvedValueOnce(pair); open(working(pair.files[0].path));
+    expect(await screen.findByRole('region', { name: 'PLC file comparison' })).toHaveTextContent(/structured view is unavailable/i);
+    expect(screen.getByRole('button', { name: `Select file ${pair.files[0].path}` })).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
+    expect(await within(screen.getByRole('region', { name: 'Previous version original source' })).findByText('Previous authored note')).toBeVisible();
+    expect(within(screen.getByRole('region', { name: 'Current version original source' })).getByText('Current authored note')).toBeVisible();
+    expect(bridge.capture).toHaveBeenCalledOnce(); expect(bridge.other).not.toHaveBeenCalled();
+  });
+
   it('loads all complete contexts and subjects once, then selects Pretty and exact Raw without bridge reads', async () => {
     open();
     expect(await screen.findByRole('table', { name: 'Structured Text comparison' })).toHaveTextContent('Value := 1;');
