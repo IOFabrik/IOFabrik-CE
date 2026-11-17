@@ -15,7 +15,7 @@ var errComparisonFilterScope = errors.New("active file conversion is unavailable
 
 const comparisonFilterScopeNotice = "The app cannot verify changes made with this project's file conversion. Open the project in its default app to inspect it."
 
-const comparisonPolicyConfigPattern = `^(core\.(autocrlf|eol|safecrlf|attributesfile|excludesfile|ignorecase|filemode|symlinks|precomposeunicode|sparsecheckout|sparsecheckoutcone|checkroundtripencoding|worktree)|extensions\.(objectformat|compatobjectformat)|filter\..*|lfs\.(storage|extension\..*)|diff\.(renames|renamelimit|algorithm)|status\.(renames|renamelimit)|index\.(version|sparse))$`
+const comparisonPolicyConfigPattern = `^(core\.(autocrlf|eol|safecrlf|attributesfile|excludesfile|ignorecase|filemode|symlinks|precomposeunicode|sparsecheckout|sparsecheckoutcone|checkroundtripencoding|worktree|usereplacerefs)|extensions\.(objectformat|compatobjectformat)|filter\..*|lfs\.(storage|extension\..*)|diff\.(renames|renamelimit|algorithm)|status\.(renames|renamelimit)|index\.(version|sparse))$`
 
 var errComparisonGitlinkScope = errors.New("nested working scope is unavailable")
 
@@ -69,6 +69,9 @@ func (g *GitService) comparisonConfig(ctx context.Context, repo string) (string,
 func (g *GitService) forLocalRead(ctx context.Context, repo string) (*GitService, error) {
 	if g.runner.localRead && g.runner.readView != nil {
 		return g, nil
+	}
+	if _, err := comparisonReplacementControls(); err != nil {
+		return nil, err
 	}
 	read := *g
 	runner := *g.runner
@@ -184,6 +187,9 @@ func (g *GitService) captureReadPolicy(ctx context.Context, repo string, working
 }
 func (g *GitService) comparisonPolicyUnchanged(ctx context.Context, repo string) bool {
 	policy := g.runner.readPolicy
+	if !g.comparisonReplacementPolicyUnchanged(ctx, repo) {
+		return false
+	}
 	if policy != nil && policy.working && g.comparisonGitlinks(ctx, repo) != nil {
 		return false
 	}

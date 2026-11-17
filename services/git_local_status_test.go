@@ -96,7 +96,7 @@ func TestLocalStatusUsesOnlyLocalCommands(t *testing.T) {
 					t.Fatal("missing Git subcommand")
 				}
 				switch args[0] {
-				case "branch", "remote", "status", "rev-list", "rev-parse", "config", "diff", "ls-files", "ls-tree", "hash-object", "symbolic-ref", "show-ref", "cat-file", "check-attr":
+				case "branch", "remote", "status", "rev-list", "rev-parse", "config", "diff", "ls-files", "ls-tree", "hash-object", "symbolic-ref", "show-ref", "cat-file", "check-attr", "for-each-ref":
 				default:
 					t.Fatalf("LocalStatus started a command outside local status queries: %q", event.Argv)
 				}

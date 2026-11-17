@@ -657,6 +657,9 @@ func (g *GitService) captureACDComparison(ctx context.Context, repo string, requ
 	if afterRead != nil {
 		afterRead()
 	}
+	if !g.comparisonReplacementPolicyUnchanged(ctx, repo) {
+		return fail()
+	}
 	checkOld, checkCurrent, err := g.comparisonPair(ctx, repo, request)
 	if err != nil || checkOld != old || checkCurrent != current {
 		return fail()

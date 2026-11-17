@@ -23,19 +23,24 @@ type comparisonReadMetadata struct {
 // that can otherwise launch conversion tools. Objects and the index remain at
 // their actual Git-resolved locations; refs and LFS queries use the original repo.
 type comparisonReadView struct {
-	directory string
-	repo      string
-	gitDir    string
-	commonDir string
-	index     string
-	objects   string
-	metadata  []comparisonReadMetadata
-	closeOnce sync.Once
+	directory    string
+	repo         string
+	gitDir       string
+	commonDir    string
+	index        string
+	objects      string
+	metadata     []comparisonReadMetadata
+	closeOnce    sync.Once
+	replacements comparisonReplacementState
 }
 
 func (g *GitService) newComparisonReadView(ctx context.Context, repo string, values map[string]string) (*comparisonReadView, error) {
 	unavailable := func() (*comparisonReadView, error) { return nil, fmt.Errorf("comparison read context is unavailable") }
 	if ctx.Err() != nil {
+		return unavailable()
+	}
+	replacements, err := g.comparisonReplacements(ctx, repo)
+	if err != nil {
 		return unavailable()
 	}
 	absolute, err := filepath.Abs(repo)
@@ -102,7 +107,7 @@ func (g *GitService) newComparisonReadView(ctx context.Context, repo string, val
 	if err != nil {
 		return unavailable()
 	}
-	view := &comparisonReadView{directory: directory, repo: absolute, gitDir: paths[0], commonDir: paths[1], objects: paths[2], index: paths[3]}
+	view := &comparisonReadView{directory: directory, repo: absolute, gitDir: paths[0], commonDir: paths[1], objects: paths[2], index: paths[3], replacements: replacements}
 	complete := false
 	defer func() {
 		if !complete {
@@ -115,6 +120,9 @@ func (g *GitService) newComparisonReadView(ctx context.Context, repo string, val
 		}
 	}
 	if err := os.WriteFile(filepath.Join(directory, "HEAD"), []byte(headText), 0600); err != nil {
+		return unavailable()
+	}
+	if err := replacements.write(directory); err != nil {
 		return unavailable()
 	}
 	var total int
@@ -152,7 +160,8 @@ func (g *GitService) newComparisonReadView(ctx context.Context, repo string, val
 		configValues[key] = filepath.Join(directory, target)
 	}
 	safe := map[string]bool{
-		"core.autocrlf": true, "core.eol": true, "core.safecrlf": true, "core.ignorecase": true, "core.filemode": true, "core.symlinks": true, "core.precomposeunicode": true, "core.sparsecheckout": true, "core.sparsecheckoutcone": true, "core.checkroundtripencoding": true,
+		"core.usereplacerefs": true,
+		"core.autocrlf":       true, "core.eol": true, "core.safecrlf": true, "core.ignorecase": true, "core.filemode": true, "core.symlinks": true, "core.precomposeunicode": true, "core.sparsecheckout": true, "core.sparsecheckoutcone": true, "core.checkroundtripencoding": true,
 		"extensions.objectformat": true, "extensions.compatobjectformat": true,
 		"diff.renames": true, "diff.renamelimit": true, "diff.algorithm": true, "status.renames": true, "status.renamelimit": true, "index.version": true, "index.sparse": true,
 		"core.attributesfile": true, "core.excludesfile": true,
@@ -311,7 +320,7 @@ func (v *comparisonReadView) environment(env []string) []string {
 	for key, value := range map[string]string{"GIT_DIR": v.directory, "GIT_WORK_TREE": v.repo, "GIT_INDEX_FILE": v.index, "GIT_OBJECT_DIRECTORY": v.objects, "GIT_CONFIG_GLOBAL": os.DevNull, "GIT_CONFIG_SYSTEM": os.DevNull, "GIT_CONFIG_NOSYSTEM": "1"} {
 		result = append(result, key+"="+value)
 	}
-	return result
+	return v.replacements.environment(result)
 }
 
 func (v *comparisonReadView) close() {

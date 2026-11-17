@@ -530,6 +530,9 @@ func (g *GitService) captureFileComparison(repoPath string, request FileComparis
 	if afterRead != nil {
 		afterRead()
 	}
+	if !g.comparisonReplacementPolicyUnchanged(ctx, repoPath) {
+		return failedFileCapture(retry)
+	}
 	// Check the file scope, mutable refs, and current bytes again. Never publish a
 	// patch from a later read alongside Pretty or originals from an earlier read.
 	checkOld, checkCurrent, err := g.comparisonPair(ctx, repoPath, request)
