@@ -491,6 +491,9 @@ func (g *GitService) captureFileComparison(ctx context.Context, repoPath string,
 	if watchErr != nil {
 		return failedFileCapture(retry)
 	}
+	if watchFence != nil {
+		g.localLFSDependency = watchFence.bindReadPath
+	}
 	if err := g.captureReadPolicy(ctx, repoPath, request.Kind == "working", request.Path, request.OldPath); err != nil {
 		if errors.Is(err, errComparisonGitlinkScope) {
 			return failedFileCapture(comparisonGitlinkScopeNotice)
@@ -508,11 +511,30 @@ func (g *GitService) captureFileComparison(ctx context.Context, repoPath string,
 		}
 		return failedFileCapture("The changed files could not be read. Refresh the project and try again.")
 	}
+	currentName := name
+	if request.Kind == "working" {
+		target, ambiguous := comparisonOutgoingWorkingRename(name, files)
+		if ambiguous {
+			return failedFileCapture(retry)
+		}
+		if target != name && comparisonWorkingPathAbsent(ctx, repoPath, name) {
+			currentName, err = comparisonPath(repoPath, target)
+			if err != nil || !g.comparisonPolicyUnchanged(ctx, repoPath) {
+				return failedFileCapture(retry)
+			}
+			if err = g.captureReadPolicy(ctx, repoPath, true, request.Path, request.OldPath, currentName); err != nil {
+				return failedFileCapture(retry)
+			}
+			if err = watchFence.bindWorkingPath(ctx, repoPath, currentName); err != nil {
+				return failedFileCapture(retry)
+			}
+		}
+	}
 	previous := name
 	status := "modified"
 	capturedFiles := append([]FileStatus{}, files...)
 	for _, file := range files {
-		if file.Path == name {
+		if file.Path == currentName {
 			status = file.Status
 			if file.OldPath != "" {
 				previous = file.OldPath
@@ -520,9 +542,11 @@ func (g *GitService) captureFileComparison(ctx context.Context, repoPath string,
 			break
 		}
 	}
-	// Retain an explicit Git source record from the comparison surface. In
-	// particular, do not guess that an Added file is a copy of another project.
-	if request.Status == "renamed" || request.Status == "copied" {
+	// Immutable surfaces retain their explicit Git source record. Working rows
+	// can outlive a Save; fresh correspondence and existing destinations win.
+	// An added destination can still use its explicit existing copy/rename source.
+	// In particular, do not guess that an Added file is a copy of another project.
+	if comparisonUsesExplicitSource(request, files) {
 		if request.OldPath == "" {
 			return failedFileCapture(retry)
 		}
@@ -535,8 +559,15 @@ func (g *GitService) captureFileComparison(ctx context.Context, repoPath string,
 	}
 	result := FileComparisonCapture{Files: capturedFiles,
 		OldRevision: g.comparisonRevision(ctx, repoPath, previous, old, false),
-		NewRevision: g.comparisonRevision(ctx, repoPath, name, current, request.Kind == "working")}
-	if (request.Status == "renamed" || request.Status == "copied") && (result.OldRevision.State == "absent" || result.NewRevision.State == "absent") {
+		NewRevision: g.comparisonRevision(ctx, repoPath, currentName, current, request.Kind == "working")}
+	if result.OldRevision.State == "unavailable" && result.OldRevision.SourceKind == ComparisonSourceUnavailable {
+		watchFence.immutableInputUnavailable()
+	}
+	if request.Kind != "working" && result.NewRevision.State == "unavailable" && result.NewRevision.SourceKind == ComparisonSourceUnavailable {
+		watchFence.immutableInputUnavailable()
+	}
+
+	if comparisonUsesExplicitSource(request, files) && (result.OldRevision.State == "absent" || result.NewRevision.State == "absent") {
 		return failedFileCapture(retry)
 	}
 	if err := watchFence.sample(ctx); err != nil {
@@ -558,7 +589,7 @@ func (g *GitService) captureFileComparison(ctx context.Context, repoPath string,
 	if err != nil || !reflect.DeepEqual(files, checkFiles) {
 		return failedFileCapture(retry)
 	}
-	if request.Kind == "working" && result.NewRevision != g.comparisonRevision(ctx, repoPath, name, "", true) {
+	if request.Kind == "working" && result.NewRevision != g.comparisonRevision(ctx, repoPath, currentName, "", true) {
 		return failedFileCapture(retry)
 	}
 	if result.OldRevision.State == "absent" && result.NewRevision.State == "present" {
@@ -668,4 +699,22 @@ func (g *GitService) comparisonGit(ctx context.Context, repo string, args ...str
 	read := *g.runner
 	read.localRead = true
 	return read.RunWithContext(ctx, repo, GitPath(), args...)
+}
+
+// A working row may survive a Save. Use its source hint only for a genuinely
+// added destination without a fresh Git correspondence; existing destinations
+// and actual fresh rename/copy edges always follow the current pair.
+func comparisonUsesExplicitSource(request FileComparisonRequest, files []FileStatus) bool {
+	if request.Status != "renamed" && request.Status != "copied" {
+		return false
+	}
+	if request.Kind != "working" {
+		return true
+	}
+	for _, file := range files {
+		if file.Path == request.Path {
+			return file.Status == "added" && file.OldPath == ""
+		}
+	}
+	return false
 }

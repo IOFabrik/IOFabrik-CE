@@ -269,12 +269,21 @@ func TestCaptureACDComparisonRetainsRawForVerificationFailures(t *testing.T) {
 	}
 }
 
-func TestCaptureACDComparisonExplicitSourcesMustExist(t *testing.T) {
+func TestCaptureACDComparisonExplicitSourcesFollowTheResolvedSurface(t *testing.T) {
 	repo, _ := acdComparisonFixture(t)
+	head := strings.TrimSpace(actionGit(t, repo, "rev-parse", "HEAD"))
 	for _, status := range []string{"renamed", "copied"} {
-		got := captureACDContract(t, t.Context(), NewGitService(), repo, FileComparisonRequest{Kind: "working", Path: browseACD, OldPath: "Missing.ACD", Status: status})
-		if !got.HasError || got.Identity != "" || len(got.FileDiffs) != 0 {
-			t.Fatal("explicit rename/copy metadata invented a missing source")
+		request := FileComparisonRequest{Kind: "working", Path: browseACD, OldPath: "Missing.ACD", Status: status}
+		current := NewGitService().CaptureACDComparison(t.Context(), repo, request)
+		if current.HasError || current.Identity == "" || current.OldRevision.SourcePath != browseACD || current.NewRevision.SourcePath != browseACD || current.OldRevision.Status != ACDPreviewVerified || current.NewRevision.Status != ACDPreviewVerified || len(current.Files) != 0 {
+			t.Fatal("stale working row replaced the proven current source")
+		}
+		request.Kind = "refs"
+		request.OldRef = head
+		request.NewRef = head
+		immutable := NewGitService().CaptureACDComparison(t.Context(), repo, request)
+		if !immutable.HasError || immutable.Identity != "" || len(immutable.FileDiffs) != 0 {
+			t.Fatal("immutable explicit evidence invented a missing source")
 		}
 	}
 }

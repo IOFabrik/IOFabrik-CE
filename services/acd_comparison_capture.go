@@ -523,13 +523,14 @@ func (g *GitService) captureACDComparison(ctx context.Context, repo string, requ
 			return fail()
 		}
 	}
+	explicitSource := comparisonUsesExplicitSource(request, files)
 	previous := name
 	for _, file := range files {
 		if file.Path == name && file.OldPath != "" {
 			previous = file.OldPath
 		}
 	}
-	if request.Status == "renamed" || request.Status == "copied" {
+	if explicitSource {
 		if request.OldPath == "" {
 			return fail()
 		}
@@ -603,7 +604,13 @@ func (g *GitService) captureACDComparison(ctx context.Context, repo string, requ
 	}
 	var watchScopes []comparisonWatchScope
 	if request.Kind == "working" && !newUnknown {
-		watchScopes = append(watchScopes, comparisonWatchScope{path: filepath.Join(repo, filepath.FromSlash(newSource))}, comparisonWatchScope{path: filepath.Join(repo, filepath.FromSlash(acdpair.Preview(newSource))), recursive: true})
+		if !g.comparisonPolicyUnchanged(ctx, repo) {
+			return fail()
+		}
+		if err = g.captureReadPolicy(ctx, repo, true, request.Path, request.OldPath, newSource); err != nil {
+			return fail()
+		}
+		watchScopes = comparisonRequestedScopes(repo, FileComparisonRequest{Kind: "working", Path: newSource})
 	}
 	watchFence, watchErr := g.comparisonCaptureWatch(ctx, repo, request, watchScopes...)
 	if watchErr != nil {
@@ -633,10 +640,13 @@ func (g *GitService) captureACDComparison(ctx context.Context, repo string, requ
 	if previousSide.revision.Status == ACDPreviewChanged || currentSide.revision.Status == ACDPreviewChanged {
 		return fail()
 	}
-	if request.Status == "renamed" || request.Status == "copied" {
+	if explicitSource {
 		if previousSide.rawRevision(previous).State == "absent" || currentSide.rawRevision(name).State == "absent" {
 			return fail()
 		}
+	}
+	if previousSide.revision.Status == ACDPreviewUnreadable || (request.Kind != "working" && currentSide.revision.Status == ACDPreviewUnreadable) {
+		watchFence.immutableInputUnavailable()
 	}
 	currentCapturedRevision := currentSide.revision
 	if oldAmbiguous {
@@ -672,6 +682,13 @@ func (g *GitService) captureACDComparison(ctx context.Context, repo string, requ
 				return fail()
 			}
 			previousRevision, nextRevision = previousPhysical.revision, currentPhysical.revision
+			if previousRevision.State == "unavailable" && previousRevision.SourceKind == ComparisonSourceUnavailable {
+				watchFence.immutableInputUnavailable()
+			}
+			if request.Kind != "working" && nextRevision.State == "unavailable" && nextRevision.SourceKind == ComparisonSourceUnavailable {
+				watchFence.immutableInputUnavailable()
+			}
+
 			if request.Kind == "working" {
 				if _, inContext := currentSide.bytes[file.Path]; !inContext {
 					workingPhysical[file.Path] = currentPhysical
@@ -700,7 +717,7 @@ func (g *GitService) captureACDComparison(ctx context.Context, repo string, requ
 		return fail()
 	}
 	// Surface copy metadata is explicit evidence, applied identically at both barriers.
-	if request.Status == "renamed" || request.Status == "copied" {
+	if explicitSource {
 		for i := range checkFiles {
 			if checkFiles[i].Path == name {
 				checkFiles[i].OldPath = request.OldPath

@@ -108,7 +108,9 @@ func comparisonRequestedScopes(repo string, request FileComparisonRequest) []com
 	if request.Kind != "working" {
 		return scopes
 	}
-	for _, name := range []string{request.Path, request.OldPath} {
+	// Previous working-row names are historical input, not current filesystem
+	// dependencies. Fresh captures bind any actual current project they discover.
+	for _, name := range []string{request.Path} {
 		if name == "" {
 			continue
 		}

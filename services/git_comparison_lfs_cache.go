@@ -45,6 +45,16 @@ func (g *GitService) comparisonLocalLFSPayload(ctx context.Context, repo string,
 		storage = filepath.Join(directory, storage)
 	}
 	objects := filepath.Join(storage, "objects")
+	// Cache availability is an input to this captured original. Arm the exact
+	// content-addressed path before opening it, including missing ancestors.
+	// The callback belongs only to this eager capture, never to a shared cache.
+	if g.localLFSDependency != nil {
+		name := filepath.Join(objects, pointer.SHA256[:2], pointer.SHA256[2:4], pointer.SHA256)
+		if err := g.localLFSDependency(ctx, name); err != nil {
+			return unavailable()
+		}
+	}
+
 	root, status := openPreviewProjectRoot(objects)
 	if root == nil || status != ACDPreviewVerified {
 		return unavailable()
