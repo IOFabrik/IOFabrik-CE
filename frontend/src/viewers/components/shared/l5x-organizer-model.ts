@@ -15,7 +15,7 @@ export interface OrganizerNode {
   defaultExpanded?: boolean;
   notice?: string;
   selectionId?: string;
-  change?: { kind: 'added' | 'removed' | 'modified' | 'mixed'; count: number };
+  change?: { kind: 'added' | 'removed' | 'modified' | 'mixed' };
 }
 
 const metadata = (target: MetadataTarget): TabData => ({ type: 'metadata', target });

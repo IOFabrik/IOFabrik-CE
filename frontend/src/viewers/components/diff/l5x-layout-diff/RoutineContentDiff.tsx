@@ -1,5 +1,5 @@
 import { memo, useCallback, useMemo, useState } from 'react';
-import { FBDDiffDiagram, RawRoutineViewer, type NormalizedFBDBody, type NormalizedRoutine, type InstructionContext } from 'ladder-visualizer';
+import { FBDDiffDiagram, RawRoutineViewer, StructuredTextComparison, type NormalizedFBDBody, type NormalizedRoutine, type InstructionContext } from 'ladder-visualizer';
 import CodeMirrorTextViewer from '../../text/CodeMirrorTextViewer';
 import { L5XRoutineViewer } from '../../file/l5x/L5XRoutineViewer';
 import { IOFABRIK_LADDER_THEME } from '../../file/l5x/theme';
@@ -50,7 +50,7 @@ const FBDRoutineComparison = memo(function FBDRoutineComparison({ entity }: { en
       {categories.length > 0 && <p>{categories.map(category => `${category.charAt(0).toUpperCase() + category.slice(1)} changes`).join(', ')}</p>}
       {diff?.complete === false && <p className="text-theme-warning">Comparison incomplete. Unpaired items do not establish additions or removals. Use Raw to inspect their source.</p>}
       {messages.length > 0 && <details open={diff?.complete === false}>
-        <summary className="cursor-pointer">{messages.length} comparison diagnostics</summary>
+        <summary className="cursor-pointer">Comparison diagnostics</summary>
         <ul className="max-h-32 overflow-auto py-1">{messages.map(message => <li key={message}>{message}</li>)}</ul>
       </details>}
     </div>
@@ -65,6 +65,12 @@ const FBDRoutineComparison = memo(function FBDRoutineComparison({ entity }: { en
 export const RoutineContentDiff = memo(function RoutineContentDiff({ entity }: { entity: L5XDiffRoutineEntity }) {
   const typeChanged = entity.oldRoutine && entity.newRoutine && entity.oldRoutine.type !== entity.newRoutine.type;
   if (!typeChanged && entity.routineType === 'FBD') return <FBDRoutineComparison entity={entity} />;
+  if (!typeChanged && entity.routineType === 'ST') {
+    if ((entity.oldRoutine && !entity.oldRoutine.stContent) || (entity.newRoutine && !entity.newRoutine.stContent)) {
+      return <p className="p-4 text-sm text-theme-secondary">Structured Text comparison is unavailable. Use Raw to inspect the original source.</p>;
+    }
+    return <StructuredTextComparison previous={entity.oldRoutine?.stContent} current={entity.newRoutine?.stContent} className="h-full" />;
+  }
   return <div className="flex h-full min-h-0 divide-x divide-theme-default">
     <SourceVersion label="Previous version" routine={entity.oldRoutine} instructionContext={entity.oldInstructionContext} text={entity.routineDiff.stDiff?.oldText} />
     <SourceVersion label="Current version" routine={entity.newRoutine} instructionContext={entity.newInstructionContext} text={entity.routineDiff.stDiff?.newText} />

@@ -57,21 +57,21 @@ it('navigates same-name program/AOI routines, preserves FBD sheet and mode acros
   state.theme = 'dark';
   view.rerender(<L5XLayoutDiffViewer {...props} />);
   expect(screen.getByRole('button', { name: 'Side by side' })).toHaveAttribute('aria-pressed', 'true');
-  expect(screen.getAllByRole('img', { name: /1 changed entries in (Program|AOI) Shared/ })).toHaveLength(2);
+  expect(screen.queryByRole('img', { name: /changed entries/ })).not.toBeInTheDocument();
   fireEvent.change(screen.getByRole('textbox', { name: 'Find changed entry' }), { target: { value: 'Add-On Instructions' } });
   expect(screen.queryByRole('button', { name: 'Program Shared / Logic' })).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'AOI Shared / Logic' })).toBeInTheDocument();
 });
 
-it('retains added and deleted owner context in the organizer with one routine count per owner', async () => {
+it('retains added and deleted owner context without comparison badges', async () => {
   setSources(sourceXml('program', routineXml('ST'), 'DeletedOwner'), sourceXml('aoi', routineXml('FBD'), 'AddedOwner'));
   render(<L5XLayoutDiffViewer {...props} />);
   const removed = await screen.findByRole('button', { name: 'Program DeletedOwner / Logic' });
   const added = screen.getByRole('button', { name: 'AOI AddedOwner / Logic' });
   expect(removed).toHaveTextContent('Removed');
   expect(added).toHaveTextContent('Added');
-  expect(within(removed).getByRole('img')).toHaveTextContent('1');
-  expect(within(added).getByRole('img')).toHaveTextContent('1');
+  expect(within(removed).queryByRole('img', { name: /changed entries/ })).not.toBeInTheDocument();
+  expect(within(added).queryByRole('img', { name: /changed entries/ })).not.toBeInTheDocument();
   fireEvent.click(added);
   expect(screen.getByRole('region', { name: 'AOI AddedOwner / Logic comparison' })).toHaveTextContent('Added');
 });

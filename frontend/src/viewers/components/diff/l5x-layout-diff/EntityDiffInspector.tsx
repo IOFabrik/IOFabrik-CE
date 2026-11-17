@@ -1,7 +1,6 @@
 import { memo, useMemo } from 'react';
 import { SourceAttributeInspector } from 'ladder-visualizer';
 import { TagChangeTable } from './TagChangeTable';
-import { pairDeclarations } from './tag-diff-rows';
 import OrderedItems from '../../file/l5x/OrderedItems';
 import { resolveMetadataTarget } from '../../file/l5x/metadata-model';
 import type { L5XDiffAggregateChangeKind, L5XDiffMetadataEntity, L5XDiffRenderableEntity } from './types';
@@ -22,13 +21,11 @@ const MetadataComparison = memo(function MetadataComparison({ entity, ...documen
   return <>
     <SourceAttributeComparison {...documents}
       oldValue={sides[0].model?.value} newValue={sides[1].model?.value} />
-    {entity.aoiDiff && <section aria-label="AOI declaration summary" className="space-y-2 text-xs">
-      {[['Parameters', entity.aoiDiff.parameterSummary], ['Local tags', entity.aoiDiff.localTagSummary]].map(([label, summary]) =>
-        typeof summary === 'object' && summary && <p key={String(label)}>
-          {String(label)}: {summary.added} added, {summary.removed} removed, {summary.modified} modified
-        </p>)}
-      <TagChangeTable title="AOI parameter changes" pairs={pairDeclarations(entity.aoiDiff.oldAOI?.parameters, entity.aoiDiff.newAOI?.parameters)} {...documents} />
-      <TagChangeTable title="AOI local tag changes" pairs={pairDeclarations(entity.aoiDiff.oldAOI?.localTags, entity.aoiDiff.newAOI?.localTags)} {...documents} />
+    {entity.aoiDiff && <section aria-label="AOI declaration changes" className="space-y-2 text-xs">
+      <TagChangeTable title="AOI parameter changes" pairs={(entity.aoiDiff.parameterDiffs ?? [])
+        .map(diff => ({ previous: diff.oldParameter, current: diff.newParameter }))} {...documents} />
+      <TagChangeTable title="AOI local tag changes" pairs={(entity.aoiDiff.localTagDiffs ?? [])
+        .map(diff => ({ previous: diff.oldTag, current: diff.newTag }))} {...documents} />
     </section>}
     {!!entity.memberDiffs?.length && <OrderedItems items={entity.memberDiffs} label="Changed members"
       summary={member => <span className={changeTone(member.kind)}>{member.name}: {changeLabel(member.kind)}</span>}>

@@ -17,16 +17,16 @@ beforeEach(() => vi.stubGlobal('ResizeObserver', class { observe() {} unobserve(
 afterEach(() => vi.unstubAllGlobals());
 
 for (const owner of ['program', 'aoi'] as RoutineOwnerKind[]) describe(`${owner} routine presentation`, () => {
-  it('displays supplied ST text read-only without loading routine excerpts', () => {
+  it('shares highlighted ST lines with exact source numbers and no excerpt reads', () => {
     const routine = entity(controller(owner, routineXml('ST')), controller(owner, routineXml('ST', 'new')));
-    routine.routineDiff.stDiff = { oldText: 'Supplied := OldValue;', newText: 'Supplied := NewValue;' };
+    routine.oldRoutine!.stContent = [{ number: 7, text: 'Supplied := OldValue;' }, { number: 12, text: '' }];
+    routine.newRoutine!.stContent = [{ number: 8, text: 'Supplied := NewValue;' }, { number: 13, text: '' }];
     render(<RoutineDiffInspector entity={routine} isDarkMode={false} />);
-    const old = screen.getByRole('region', { name: 'Previous version' });
-    const newer = screen.getByRole('region', { name: 'Current version' });
-    expect(old).toHaveTextContent('Supplied := OldValue;');
-    expect(newer).toHaveTextContent('Supplied := NewValue;');
-    expect(old.querySelector('.cm-content')).toHaveAttribute('contenteditable', 'false');
-    expect(newer.querySelector('.cm-content')).toHaveAttribute('contenteditable', 'false');
+    const comparison = screen.getByRole('table', { name: 'Structured Text comparison' });
+    expect(comparison.querySelector('[data-side="previous"] code[data-line-number="7"]')).toHaveTextContent('Supplied := OldValue;');
+    expect(comparison.querySelector('[data-side="current"] code[data-line-number="8"]')).toHaveTextContent('Supplied := NewValue;');
+    expect(comparison.querySelector('[data-side="previous"] code[data-line-number="12"]')).toHaveTextContent('');
+    expect(comparison.querySelector('.st-operator')).toBeInTheDocument();
     expect(screen.queryByText('Output := 1;')).not.toBeInTheDocument();
   });
 
@@ -34,9 +34,9 @@ for (const owner of ['program', 'aoi'] as RoutineOwnerKind[]) describe(`${owner}
     const old = controller(owner, kind === 'added' ? '' : routineXml('ST'));
     const newer = controller(owner, kind === 'removed' ? '' : routineXml('ST', 'new'));
     render(<RoutineDiffInspector entity={entity(old, newer)} isDarkMode={false} />);
-    expect(within(screen.getByRole('region', { name: kind === 'added' ? 'Previous version' : 'Current version' }))
-      .getByText('Routine absent in this version.')).toBeInTheDocument();
-    expect(screen.getByText(kind === 'added' ? 'Output := 2;' : 'Output := 1;')).toBeInTheDocument();
+    const comparison = screen.getByRole('table', { name: 'Structured Text comparison' });
+    expect(within(comparison).getByText('Not present')).toBeInTheDocument();
+    expect(comparison).toHaveTextContent(kind === 'added' ? 'Output := 2;' : 'Output := 1;');
   });
 
   it('renders FBD logic changes and preserves full multi-sheet context with both view modes', () => {

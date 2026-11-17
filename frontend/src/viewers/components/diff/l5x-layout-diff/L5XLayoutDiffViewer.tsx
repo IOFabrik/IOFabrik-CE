@@ -232,8 +232,8 @@ function L5XLayoutDiffViewer({
 
   return (
     <div className="flex flex-col h-full min-h-0 bg-theme-surface">
-      {viewModel.unsupportedChanges.otherRoutineCount > 0 && <p role="status" className="shrink-0 border-b border-shell-divider px-3 py-2 text-xs text-theme-secondary">
-        {viewModel.unsupportedChanges.otherRoutineCount} routine comparisons are unsupported. Use Raw to inspect their source.
+      {viewModel.unsupportedChanges.hasUnsupportedRoutines && <p role="status" className="shrink-0 border-b border-shell-divider px-3 py-2 text-xs text-theme-secondary">
+        Some routine comparisons are unsupported. Use Raw to inspect their source.
       </p>}
       <div className="flex-1 min-h-0 overflow-hidden">
           <div className="flex h-full min-h-0 overflow-hidden">

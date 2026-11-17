@@ -242,7 +242,7 @@ describe('buildL5XDiffLayoutViewModel', () => {
     expect(model.tabs).toHaveLength(1);
     const entity = model.entitiesByTabId[model.tabs[0].id];
     expect(entity.kind === 'routine' && entity.routineDiff.stDiff).toEqual({ oldText: 'x := 1;', newText: 'x := 2;' });
-    expect(model.unsupportedChanges.otherRoutineCount).toBe(0);
+    expect(model.unsupportedChanges.hasUnsupportedRoutines).toBe(false);
   });
 
   it('produces stable tab ids across repeated loads of the same diff', () => {

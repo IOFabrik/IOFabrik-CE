@@ -35,15 +35,12 @@ export interface L5XDiffNavigatorItem {
   description?: string;
   badge?: string;
   changeKind: L5XDiffAggregateChangeKind;
-  changedCount: number;
-  totalCount?: number;
 }
 
 export interface L5XDiffNavigatorSection {
   id: string;
   kind: L5XDiffNavigatorSectionKind;
   title: string;
-  itemCount: number;
   items: L5XDiffNavigatorItem[];
 }
 
@@ -163,7 +160,7 @@ export interface L5XDiffNavigationEntity extends L5XDiffEntityBase {
 export type L5XDiffRenderableEntity = L5XDiffChangeEntity | L5XDiffNavigationEntity;
 
 export interface L5XDiffUnsupportedChanges {
-  otherRoutineCount: number;
+  hasUnsupportedRoutines: boolean;
 }
 
 export interface L5XDiffLayoutViewModel {

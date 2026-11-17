@@ -122,8 +122,6 @@ function buildRoutineNavigatorItem(entity: L5XDiffRoutineEntity): L5XDiffNavigat
     kind: 'routine', title: entity.routineName, description: entity.tab.subtitle,
     badge: oldType && newType && oldType !== newType ? `${oldType} → ${newType}` : entity.routineType,
     changeKind: entity.changeKind,
-    // Count routines once, regardless of nested rungs, sheets, elements or wires.
-    changedCount: 1,
   };
 }
 
@@ -202,10 +200,9 @@ function buildRoutineSections(entities: L5XDiffRoutineEntity[]): L5XDiffNavigato
   for (const entity of entities) {
     const id = `section:${buildRoutineSemanticId(entity.ownerName, '', entity.ownerKind)}`;
     const group = groups.get(id) ?? {
-      id, kind: 'routines', title: entity.tab.subtitle!, itemCount: 0, items: [],
+      id, kind: 'routines', title: entity.tab.subtitle!, items: [],
     };
     group.items.push(buildRoutineNavigatorItem(entity));
-    group.itemCount += 1;
     groups.set(id, group);
   }
   return [...groups.values()];
@@ -220,17 +217,13 @@ function buildControllerTagsSection(entity: L5XDiffControllerTagsEntity | null):
     id: 'section:controller-tags',
     kind: 'controller-tags',
     title: 'Controller Tags',
-    itemCount: 1,
     items: [{
       id: entity.navigatorItemId,
       semanticId: entity.semanticId,
       tabId: entity.tab.id,
       kind: 'controller-tags',
       title: entity.title,
-      badge: `${entity.changedTagDiffs.length} changed`,
       changeKind: entity.changeKind,
-      changedCount: entity.changedTagDiffs.length,
-      totalCount: new Set([...entity.oldTags, ...entity.newTags].map(tag => tag.name)).size,
     }],
   };
 }
@@ -244,7 +237,6 @@ function buildProgramTagsSection(entities: L5XDiffProgramTagsEntity[]): L5XDiffN
     id: 'section:program-tags',
     kind: 'program-tags',
     title: 'Program Tags',
-    itemCount: entities.length,
     items: entities.map((entity) => ({
       id: entity.navigatorItemId,
       semanticId: entity.semanticId,
@@ -252,10 +244,7 @@ function buildProgramTagsSection(entities: L5XDiffProgramTagsEntity[]): L5XDiffN
       kind: 'program-tags',
       title: entity.title,
       description: entity.programName,
-      badge: `${entity.changedTagDiffs.length} changed`,
       changeKind: entity.changeKind,
-      changedCount: entity.changedTagDiffs.length,
-      totalCount: new Set([...entity.oldTags, ...entity.newTags].map(tag => tag.name)).size,
     })),
   };
 }
@@ -293,10 +282,8 @@ function buildEntityInspections(oldController: NormalizedController, newControll
   for (const module of sortByName(diff.modules))
     addMetadata({ kind: 'module', name: module.name, moduleId: module.id }, module.kind);
   for (const aoi of sortByName(diff.aois)) {
-    const hasSummaryChanges = [aoi.parameterSummary, aoi.localTagSummary].some(summary =>
-      summary && summary.added + summary.removed + summary.modified > 0);
-    // Routine-only changes already have their own entries and counts.
-    if (aoi.kind !== 'modified' || aoi.propertyChanges?.length || hasSummaryChanges)
+    // Routine-only changes already have their own entries.
+    if (aoi.kind !== 'modified' || aoi.propertyChanges?.length || aoi.parameterDiffs?.length || aoi.localTagDiffs?.length)
       addMetadata({ kind: 'aoi', name: aoi.name }, aoi.kind, { aoiDiff: aoi });
   }
   return entities;
@@ -309,12 +296,9 @@ function buildInspectionSections(entities: Array<L5XDiffMetadataEntity | L5XDiff
     const titles = { controller: 'Controller Properties', program: 'Program Properties', aoi: 'AOI Definitions',
       'data-type': 'Data Types', module: 'Modules', 'program-local-tags': 'Program Local Tags' };
     const section = groups.get(category) ?? { id: `section:${category}`, kind: entity.kind,
-      title: titles[category], itemCount: 0, items: [] };
-    const count = entity.kind === 'program-local-tags' ? entity.changedLocalTagDiffs.length : 1;
+      title: titles[category], items: [] };
     section.items.push({ id: entity.navigatorItemId, semanticId: entity.semanticId, tabId: entity.tab.id,
-      kind: entity.kind, title: entity.tab.title, changeKind: entity.changeKind, changedCount: count,
-      badge: entity.kind === 'program-local-tags' ? `${count} changed` : undefined });
-    section.itemCount += 1;
+      kind: entity.kind, title: entity.tab.title, changeKind: entity.changeKind });
     groups.set(category, section);
   }
   return [...groups.values()];
@@ -330,9 +314,9 @@ function buildTaskAndParameterInspections(diff: BuildL5XDiffLayoutViewModelInput
     entries: Array<L5XDiffTaskEntity | L5XDiffParameterEntity>) => {
     if (!entries.length) return;
     entities.push(...entries);
-    sections.push({ id, kind, title, itemCount: entries.length, items: entries.map(entity => ({
+    sections.push({ id, kind, title, items: entries.map(entity => ({
       id: entity.navigatorItemId, semanticId: entity.semanticId, tabId: entity.tab.id,
-      kind: entity.kind, title: entity.tab.title, changeKind: entity.changeKind, changedCount: 1,
+      kind: entity.kind, title: entity.tab.title, changeKind: entity.changeKind,
     })) });
   };
   const occurrences = new Map<string, number>();
@@ -372,7 +356,7 @@ export function buildL5XDiffLayoutViewModel({
 }: BuildL5XDiffLayoutViewModelInput): L5XDiffLayoutViewModel {
   const sortedProgramDiffs = sortByName(diff.programs);
 
-  let otherRoutineCount = 0;
+  let hasUnsupportedRoutines = false;
   const oldInstructionContext = createInstructionContextFromController(oldController);
   const newInstructionContext = createInstructionContextFromController(newController);
   const routineEntities: L5XDiffRoutineEntity[] = [];
@@ -385,7 +369,7 @@ export function buildL5XDiffLayoutViewModel({
       const entity = buildRoutineEntity(ownerKind, ownerDiff, routineDiff, oldController, newController,
         oldInstructionContext, newInstructionContext);
       if (entity) routineEntities.push(entity);
-      else otherRoutineCount += 1;
+      else hasUnsupportedRoutines = true;
     }
   }
 
@@ -423,7 +407,7 @@ export function buildL5XDiffLayoutViewModel({
     entitiesByTabId: toEntityMap(entities),
     initialTabId: tabs[0]?.id ?? null,
     unsupportedChanges: {
-      otherRoutineCount,
+      hasUnsupportedRoutines,
     },
   };
 }

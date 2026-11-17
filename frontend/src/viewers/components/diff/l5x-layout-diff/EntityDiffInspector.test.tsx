@@ -159,16 +159,19 @@ describe('entity comparisons from the public diff contract', () => {
     expect(rows[0]).toHaveTextContent('Constant');
   });
 
-  it('matches unnamed modules by their emitted IDs without collapsing their tabs or side context', () => {
+  it('retains unnamed modules as uncertain source occurrences without inferring pairs from generated IDs', () => {
     const module = (id: number) => ({ id, name: '', inhibited: false, majorFault: false, safetyEnabled: false, ports: [], connections: [] });
     const old = controller({ modules: [module(1), module(2)] });
     const current = controller({ modules: [module(1), { ...module(2), inhibited: true }] });
-    const item = entities(old, current)[0];
-    show(item);
-    expect(within(screen.getByRole('region', { name: 'Current version' })).getByRole('row', { name: 'id 2' })).toBeVisible();
-    expect(screen.getByText(/Exported attributes are unavailable/)).toBeVisible();
-    const removed = entities(old, controller());
-    expect(new Set(removed.map(entity => entity.tab.id)).size).toBe(2);
+    const diff = diffControllers(old, current);
+    expect(diff.modules).toEqual([]);
+    const uncertainty = diff.correspondence?.find(issue => issue.collection === 'modules');
+    expect(uncertainty?.reason).toBe('missing-key');
+    expect(uncertainty?.oldItems).toEqual(old.modules);
+    expect(uncertainty?.newItems).toEqual(current.modules);
+    expect(uncertainty?.oldItems[1]).toBe(old.modules[1]);
+    expect(uncertainty?.newItems[1]).toBe(current.modules[1]);
+    expect(entities(old, current)).toEqual([]);
   });
 
   it('inspects exact AOI scalar and array defaults from an older export without inventing field-level changes', () => {
@@ -176,8 +179,7 @@ describe('entity comparisons from the public diff contract', () => {
     const old = parseString(source, 'l5x').data!;
     const current = parseString(source.replace('<![CDATA[5]]>', '<![CDATA[0]]>').replace('Index="[1]" Value="0"', 'Index="[1]" Value="42"'), 'l5x').data!;
     show(entities(old, current).find(entity => entity.kind === 'metadata' && entity.target.kind === 'aoi'));
-    expect(screen.getByRole('region', { name: 'AOI declaration summary' })).toHaveTextContent('Parameters: 0 added, 0 removed, 1 modified');
-    expect(screen.getByRole('region', { name: 'AOI declaration summary' })).toHaveTextContent('Local tags: 0 added, 0 removed, 1 modified');
+    expect(screen.getByRole('region', { name: 'AOI declaration changes' })).not.toHaveTextContent(/\d+ (added|removed|modified)/);
     expect(screen.queryByRole('table', { name: 'Changed fields' })).not.toBeInTheDocument();
     const params = within(screen.getByRole('table', { name: 'AOI parameter changes' }));
     const locals = within(screen.getByRole('table', { name: 'AOI local tag changes' }));

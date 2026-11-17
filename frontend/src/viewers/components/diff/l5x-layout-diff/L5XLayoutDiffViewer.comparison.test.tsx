@@ -37,7 +37,7 @@ beforeEach(() => {
   setSources('');
 });
 
-it('opens task-only settings and schedules with one accessible numeric group count', async () => {
+it('opens task-only settings and schedules without comparison totals', async () => {
   setSources(taskSource(false), taskSource(true));
   render(<L5XLayoutDiffViewer {...props} />);
   fireEvent.click(await screen.findByRole('button', { name: 'Periodic' }));
@@ -47,11 +47,11 @@ it('opens task-only settings and schedules with one accessible numeric group cou
   const sequences = within(screen.getByRole('table', { name: 'Scheduled program order' })).getAllByRole('list');
   expect(within(sequences[0]).getAllByRole('listitem').map(item => item.textContent)).toEqual(['First', 'Second']);
   expect(within(sequences[1]).getAllByRole('listitem').map(item => item.textContent)).toEqual(['Second', 'First']);
-  expect(screen.getByRole('img', { name: '1 changed entries in Periodic' })).toHaveTextContent(/^1$/);
+  expect(screen.queryByRole('img', { name: /changed entries/ })).not.toBeInTheDocument();
   expect(screen.queryByText('1 changed')).not.toBeInTheDocument();
 });
 
-it('shows parameter defaults in the consolidated table and retains supported change counts', async () => {
+it('shows exact parameter defaults without comparison badges', async () => {
   setSources(parameters, parameters.replace('Value="7"', 'Value="0"'));
   render(<L5XLayoutDiffViewer {...props} />);
   fireEvent.click(await screen.findByRole('button', { name: 'Parameters and Local Tags' }));
@@ -59,8 +59,7 @@ it('shows parameter defaults in the consolidated table and retains supported cha
   expect(table.getAllByRole('row')).toHaveLength(3);
   expect(table.getByRole('row', { name: /Previous.*Recipe\[0,0\].*7/ })).toBeVisible();
   expect(table.getByRole('row', { name: /Current.*Recipe\[0,0\].*0/ })).toBeVisible();
-  expect(screen.getByRole('img', { name: '1 changed entries in Parameters and Local Tags' })).toHaveTextContent(/^1$/);
-  expect(screen.getByRole('img', { name: '1 changed entries in ProgramParamsV35' })).toHaveTextContent(/^1$/);
+  expect(screen.queryByRole('img', { name: /changed entries/ })).not.toBeInTheDocument();
 });
 
 it('opens the changed AOI local declaration from the organizer at its exact array index', async () => {
@@ -84,7 +83,7 @@ it('preserves comparator-reported removals and additions even when a renamed par
   const table = within(screen.getByRole('table', { name: 'Program declaration changes' }));
   expect(table.getByRole('row', { name: /Current.*NewRecipe\[0,0\].*InOut/ })).toBeVisible();
   expect(table.getByRole('row', { name: /Previous.*Recipe\[0,0\].*InOut/ })).toBeVisible();
-  expect(screen.getByRole('img', { name: '2 changed entries in Parameters and Local Tags' })).toHaveTextContent(/^2$/);
+  expect(screen.queryByRole('img', { name: /changed entries/ })).not.toBeInTheDocument();
 });
 
 it('keeps source-only changes and their exact original revisions visible with zero typed changes', async () => {
@@ -183,5 +182,8 @@ it('preserves insertion correspondence from the new package instead of cascading
   render(<L5XLayoutDiffViewer {...props} onComparison={received} />);
   await screen.findByRole('button', { name: 'Program Main / Logic' });
   const result = received.mock.calls[received.mock.calls.length - 1]?.[0];
-  expect(result?.typed?.programs[0].routineDiffs[0].summary).toEqual({ rungsAdded: 1, rungsRemoved: 0, rungsModified: 0 });
+  const edits = result?.typed?.programs[0].routineDiffs[0].rungDiffs;
+  expect(edits?.map(edit => [edit.kind, edit.oldRung?.raw, edit.newRung?.raw])).toEqual([
+    ['added', undefined, 'XIC(Inserted)OTE(Output);'],
+  ]);
 });

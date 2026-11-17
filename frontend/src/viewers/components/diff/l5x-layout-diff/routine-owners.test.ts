@@ -20,7 +20,9 @@ for (const owner of owners) describe(`${owner} routine entities`, () => {
     expect(entity.newRoutine?.type).toBe(kind === 'removed' ? undefined : type);
     expect(entity.oldOwner?.name).toBe('Shared');
     expect(entity.newOwner?.name).toBe('Shared');
-    expect(model.navigatorSections[0]).toMatchObject({ itemCount: 1, items: [{ changedCount: 1, changeKind: kind }] });
+    expect(model.navigatorSections[0].items).toMatchObject([{ changeKind: kind }]);
+    expect(model.navigatorSections[0]).not.toHaveProperty('itemCount');
+    expect(model.navigatorSections[0].items[0]).not.toHaveProperty('changedCount');
     if (type === 'FBD') expect(entity.routineDiff.fbdDiff?.sheets.length).toBeGreaterThan(1);
   });
 
@@ -31,7 +33,7 @@ for (const owner of owners) describe(`${owner} routine entities`, () => {
     const entity = Object.values(model.entitiesByTabId)[0];
     expect(entity).toMatchObject({ kind: 'routine', changeKind: 'modified', oldRoutine: { type: oldType }, newRoutine: { type: newType } });
     expect(model.navigatorSections[0].items[0].badge).toBe(`${oldType} → ${newType}`);
-    expect(model.navigatorSections[0].itemCount).toBe(1);
+    expect(model.navigatorSections[0].items).toHaveLength(1);
   });
 
   it.each(['added', 'removed'] as const)('%s owners retain the existing owner and leave the absent side empty', kind => {
@@ -56,5 +58,5 @@ it('keeps identical routine and owner names distinct between programs, AOIs and 
   expect(new Set(model.tabs.map(tab => tab.id)).size).toBe(2);
   expect(model.tabs.map(tab => tab.subtitle)).toEqual(['Program Shared', 'AOI Shared']);
   expect(buildRoutineSemanticId('a:b', 'c')).not.toBe(buildRoutineSemanticId('a', 'b:c'));
-  expect(model.navigatorSections.map(section => section.itemCount)).toEqual([1, 1]);
+  expect(model.navigatorSections.map(section => section.items.map(item => item.title))).toEqual([['Logic'], ['Logic']]);
 });
