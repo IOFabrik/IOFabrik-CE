@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { CaptureACDComparison } from '../../../../bindings/iofabrik/services/gitservice';
 import { ICON_SIZES } from '../../../shared/constants';
@@ -8,9 +8,16 @@ import type { DiffRenderRequest } from '../../registry/diff-registry';
 import PlcModeViewer from '../shared/PlcModeViewer';
 import PlcViewerShell from '../shared/PlcViewerShell';
 import { fileComparisonRequest } from './comparison-request';
-import { openCapturedACDComparison, type CapturedACDComparison } from './acd-comparison';
+import { buildCapturedACDNavigation, openCapturedACDComparison, type CapturedACDComparison } from './acd-comparison';
 import { ACDSubjectComparison } from './ACDSubjectComparison';
 import { ACDOriginalSource } from './ACDOriginalSource';
+import { L5XDiffNavigator } from './l5x-layout-diff/L5XDiffNavigator';
+import { NavigationComparisonInspector } from './l5x-layout-diff/NavigationComparisonInspector';
+import { useDiffTabs } from './l5x-layout-diff/useDiffTabs';
+import { useLayout } from '../../../context/LayoutContext';
+import type { OrganizerNode } from '../shared/l5x-organizer-model';
+import type { TabData } from '../file/l5x/useTabs';
+import type { L5XDiffNavigationEntity, L5XDiffTabDescriptor } from './l5x-layout-diff/types';
 
 const captureError = 'Cannot load the comparison. Check that the project files are available, then refresh to try again.';
 const failures: Record<string, string> = {
@@ -25,18 +32,18 @@ const failures: Record<string, string> = {
 };
 
 function ACDDiffSession(request: DiffRenderRequest) {
+  const { theme } = useLayout();
   const normalized = fileComparisonRequest(request);
   const captureRequest = useMemo(() => normalized,
     [normalized.kind, normalized.path, normalized.oldPath, normalized.oldRef, normalized.newRef, normalized.status]);
   const [refresh, setRefresh] = useState(0);
   const [state, setState] = useState<{ comparison?: CapturedACDComparison; error?: string }>({});
-  const [opened, setOpened] = useState<string[]>([]);
-  const [active, setActive] = useState<string>();
+  const { tabs, activeTabId, openTab, closeTab, selectTab, pruneTabs } = useDiffTabs();
   const [showNavigator, setShowNavigator] = useState(true);
   useEffect(() => {
     let cancelled = false;
     const controller = new AbortController();
-    setState({}); setOpened([]); setActive(undefined);
+    setState({}); pruneTabs(new Set());
     if (!request.repoPath || !captureRequest.kind) { setState({ error: captureError }); return; }
     let pending: ReturnType<typeof CaptureACDComparison> | undefined = CaptureACDComparison(request.repoPath, captureRequest);
     void pending.then(capture => {
@@ -45,23 +52,54 @@ function ACDDiffSession(request: DiffRenderRequest) {
     }).then(comparison => {
       if (cancelled) return;
       setState({ comparison });
-      const initial = comparison.subjects.find(subject => subject.record.file.path === request.filePath || subject.record.file.oldPath === request.filePath)
-        ?? comparison.subjects[0];
-      if (initial) { setOpened([initial.id]); setActive(initial.id); }
     }).catch(() => {
       pending = undefined;
       controller.abort();
       if (!cancelled) setState({ error: captureError });
     });
     return () => { cancelled = true; controller.abort(); pending?.cancel(); };
-  }, [request.repoPath, request.filePath, captureRequest, refresh]);
+  }, [request.repoPath, request.filePath, captureRequest, refresh, pruneTabs]);
   const comparison = state.comparison;
-  const subject = comparison?.subjects.find(subject => subject.id === active);
-  const select = (id: string) => { setOpened(current => current.includes(id) ? current : [...current, id]); setActive(id); };
-  const close = (id: string) => {
-    const remaining = opened.filter(item => item !== id); setOpened(remaining);
-    if (active === id) setActive(remaining[remaining.length - 1]);
-  };
+  const navigation = useMemo(() => comparison ? buildCapturedACDNavigation(comparison) : undefined, [comparison]);
+  const fileTabs = useMemo(() => comparison?.subjects.map<L5XDiffTabDescriptor>(subject => ({
+    id: subject.id, semanticId: subject.id, kind: 'navigation',
+    title: subject.record.file.path.split('/').pop() ?? subject.record.file.path,
+  })) ?? [], [comparison]);
+  const initialized = useRef<CapturedACDComparison>();
+  useEffect(() => {
+    if (!comparison || initialized.current === comparison) return;
+    initialized.current = comparison;
+    const initial = comparison.subjects.find(subject => subject.record.file.path === request.filePath || subject.record.file.oldPath === request.filePath)
+      ?? comparison.subjects[0];
+    const tab = fileTabs.find(tab => tab.id === initial?.id);
+    if (tab) openTab(tab);
+  }, [comparison, fileTabs, openTab, request.filePath]);
+  const select = useCallback((id: string) => {
+    const tab = fileTabs.find(tab => tab.id === id) ?? navigation?.entitiesByTabId[id]?.tab;
+    if (tab) openTab(tab);
+  }, [fileTabs, navigation, openTab]);
+  const openData = useCallback((data: TabData, _title: string, original?: object, side?: 'old' | 'new') => {
+    const candidates = original && side ? navigation?.selectionIdsFor(side, original) ?? [] : [];
+    const matches = Object.values(navigation?.entitiesByTabId ?? {}).filter((entity): entity is L5XDiffNavigationEntity => entity.kind === 'navigation')
+      .filter(entity => {
+        if (!original || !side) return entity.oldSelection?.data === data || entity.newSelection?.data === data;
+        if (!candidates.includes(entity.tab.id)) return false;
+        const selection = side === 'old' ? entity.oldSelection : entity.newSelection;
+        return selection?.data.type === data.type && (data.type !== 'data-type'
+          || selection.data.type === 'data-type' && selection.data.view === data.view);
+      });
+    if (matches.length === 1) select(matches[0].tab.id);
+  }, [navigation, select]);
+  const tree = useMemo<OrganizerNode[]>(() => [{ key: 'changed-files', label: 'Changed files', icon: 'folder', defaultExpanded: true,
+    children: comparison?.subjects.map(subject => ({ key: subject.id, selectionId: subject.id,
+      label: subject.record.file.path, accessibleLabel: `Select file ${subject.record.file.path}`, icon: 'routine',
+      change: { kind: subject.record.file.status === 'added' ? 'added' : ['deleted', 'removed'].includes(subject.record.file.status) ? 'removed' : 'modified' },
+    })) ?? [],
+  }, ...(navigation?.navigationTree ?? [])], [comparison, navigation]);
+  const subject = comparison?.subjects.find(subject => subject.id === activeTabId);
+  const activeEntity = activeTabId ? navigation?.entitiesByTabId[activeTabId] : undefined;
+  const selection = activeEntity?.kind === 'navigation' ? activeEntity : undefined;
+  const isDarkMode = theme === 'dark' || theme === 'system' && document.documentElement.classList.contains('dark');
   const pending = state.error ? <p role="status" className="p-4 text-sm text-theme-secondary">{state.error}</p>
     : <LoadingState message="Loading complete comparison…" />;
   const notice = comparison && (['previous', 'current'] as const).flatMap(side => {
@@ -80,21 +118,23 @@ function ACDDiffSession(request: DiffRenderRequest) {
     actions={<Button variant="ghost" size="sm" aria-label="Refresh comparison" onClick={() => setRefresh(value => value + 1)}><RefreshCw size={ICON_SIZES.sm} /></Button>}
     notice={notice?.length ? <div role="status" className="shrink-0 border-b border-theme-default p-3 text-sm text-theme-secondary">{notice}</div> : undefined}
     pretty={comparison ? <PlcViewerShell showNavigator={showNavigator} onToggleNavigator={() => setShowNavigator(value => !value)}
-      navigator={<nav aria-label="Changed preview files" className="min-h-0 overflow-auto p-2">
-        {comparison.subjects.map(item => <Button key={item.id} size="sm" variant={item.id === active ? 'secondary' : 'ghost'}
-          aria-label={`Select file ${item.record.file.path}`} onClick={() => select(item.id)} className="mb-1 h-auto w-full justify-start whitespace-normal break-all text-left text-xs">
-          {item.record.file.path}
-        </Button>)}
-      </nav>}
-      tabs={opened.flatMap(id => { const item = comparison.subjects.find(subject => subject.id === id); return item ? [{ id, title: item.record.file.path.split('/').pop() ?? item.record.file.path }] : []; })}
-      tabsLabel="PLC comparisons" activeTabId={active ?? null} onTabSelect={select} onTabClose={close}>
-      {opened.map(id => { const item = comparison.subjects.find(subject => subject.id === id); return item && <div key={id} hidden={active !== id} className="h-full min-h-0">
-        <ACDSubjectComparison comparison={comparison} subject={item} />
-      </div>; })}
-      {!opened.length && <p className="p-4 text-sm text-theme-secondary">{comparison.subjects.length
+      navigator={<L5XDiffNavigator tree={tree} activeTabId={activeTabId} onSelect={select} />}
+      tabs={tabs} tabsLabel="PLC comparisons" activeTabId={activeTabId} onTabSelect={selectTab} onTabClose={closeTab}>
+      {tabs.map(tab => {
+        const item = comparison.subjects.find(subject => subject.id === tab.id);
+        const entity = navigation?.entitiesByTabId[tab.id];
+        const owners = (navigation?.subjectSelectionIds.get(tab.id) ?? []).flatMap(id => {
+          const owner = navigation?.entitiesByTabId[id]; return owner?.kind === 'navigation' ? [owner] : [];
+        });
+        return <div key={tab.id} hidden={activeTabId !== tab.id} className="h-full min-h-0">
+          {item ? <ACDSubjectComparison subject={item} entities={owners} onOpen={select} onOpenData={openData} />
+            : entity?.kind === 'navigation' ? <NavigationComparisonInspector entity={entity} isDarkMode={isDarkMode} onOpen={openData} /> : null}
+        </div>;
+      })}
+      {!tabs.length && <p className="p-4 text-sm text-theme-secondary">{comparison.subjects.length
         ? 'Select a changed preview file.' : 'No changed preview files were captured for this project. The ACD source remains a binary file.'}</p>}
     </PlcViewerShell> : pending}
-    raw={comparison && subject ? <ACDOriginalSource comparison={comparison} subject={subject} repoPath={request.repoPath ?? ''} />
+    raw={comparison && (subject || selection) ? <ACDOriginalSource comparison={comparison} subject={subject} selection={selection} repoPath={request.repoPath ?? ''} />
       : comparison ? <p className="p-4 text-sm text-theme-secondary">Select a captured preview file to inspect its original sources.</p> : pending}
   />;
 }

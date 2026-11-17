@@ -46,7 +46,7 @@ describe('eager captured ACD comparison', () => {
     expect(screen.getByRole('button', { name: 'Changed files' })).toBeVisible();
     expect(screen.queryByRole('combobox', { name: 'PLC entry' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Show unchanged context' }));
-    fireEvent.change(screen.getByRole('textbox', { name: 'Find changed entry' }), { target: { value: 'P' } });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Find changed entry' }), { target: { value: 'Unscheduled' } });
     expect(screen.getByRole('button', { name: 'P' })).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: 'P' }));
     expect(screen.getByRole('tab', { name: /P/ })).toBeVisible();
@@ -129,6 +129,13 @@ describe('eager captured ACD comparison', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
     expect(screen.getByRole('region', { name: 'Previous version original source' })).toHaveTextContent(pair.files[0].oldPath);
     expect(screen.getByRole('region', { name: 'Current version original source' })).toHaveTextContent(pair.files[0].path);
+    fireEvent.click(screen.getByRole('button', { name: 'Pretty' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Find changed entry' }), { target: { value: 'Tasks' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Program P / Logic' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
+    expect(screen.getByRole('region', { name: 'Previous version original source' })).toHaveTextContent(`Before/Plant.preview/${stPath}`);
+    expect(screen.getByRole('region', { name: 'Current version original source' })).toHaveTextContent(`After/Plant.preview/${stPath}`);
+    expect(screen.getByRole('region', { name: 'Previous version original source' })).not.toHaveTextContent('After/Plant.preview/');
   });
 
   it('does not borrow another root same-relative file for an added physical Git subject', async () => {
@@ -216,6 +223,29 @@ describe('eager captured ACD comparison', () => {
     expect(screen.getByRole('region', { name: 'Previous version routine' })).toBeVisible();
     expect(screen.getByRole('region', { name: 'Current version routine' })).toBeVisible();
     expect(compareExplodedPreviews).toHaveBeenCalledOnce();
+  });
+
+  it('keeps the actual FBD sheet mounted through keyboard tab selection and Raw', async () => {
+    const path = `${contentRoot}/Programs/P/Routines/Blocks.xml`;
+    const routine = (operand: string) => `<Routine Name="Blocks" Type="FBD"><FBDContent SheetSize="A4" SheetOrientation="Landscape"><Sheet Number="1"><IRef ID="0" X="10" Y="20" Operand="First"/></Sheet><Sheet Number="2"><IRef ID="1" X="10" Y="20" Operand="${operand}"/></Sheet></FBDContent></Routine>`;
+    const pair = capture(revision(1, undefined, { [path]: routine('PreviousInput') }),
+      revision(2, undefined, { [path]: routine('CurrentInput') }), [path, stPath]);
+    bridge.capture.mockResolvedValueOnce(pair); open(working(pair.files[0].path));
+    const current = await screen.findByRole('region', { name: 'Current version routine' });
+    fireEvent.click(within(current).getByRole('tab', { name: 'Sheet 2' }));
+    const diagram = current.querySelector('.fbd-diagram');
+    expect(diagram).toHaveAttribute('data-sheet-number', '2');
+    fireEvent.click(screen.getByRole('button', { name: `Select file Projects/Plant.preview/${stPath}` }));
+    expect(await screen.findByRole('table', { name: 'Structured Text comparison' })).toBeVisible();
+    fireEvent.keyDown(screen.getByRole('tab', { name: 'Blocks.xml' }), { key: 'Enter' });
+    expect(current).toBeVisible();
+    expect(current.querySelector('.fbd-diagram')).toBe(diagram);
+    fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Pretty' }));
+    expect(current.querySelector('.fbd-diagram')).toBe(diagram);
+    expect(within(current).getByRole('tab', { name: 'Sheet 2' })).toHaveAttribute('aria-selected', 'true');
+    expect(bridge.capture).toHaveBeenCalledOnce(); expect(bridge.other).not.toHaveBeenCalled();
+    expect(openExplodedPreview).toHaveBeenCalledTimes(2); expect(compareExplodedPreviews).toHaveBeenCalledOnce();
   });
 
   it('cancels a closed capture and rejects its late completion', async () => {

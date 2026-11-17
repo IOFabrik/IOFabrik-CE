@@ -1,6 +1,9 @@
 import { compareExplodedPreviews, openExplodedPreview, type ExplodedPreviewRevision, type GitPreviewFileChange, type PreviewFileSubject } from 'ladder-visualizer';
 import type { ACDComparisonCapture, ACDComparisonFileDiff, ACDComparisonRevision } from '../../../../bindings/iofabrik/services/models';
 import { relativePreviewPath } from './acd-comparison-path';
+import { buildL5XDiffLayoutViewModel } from './l5x-layout-diff/adapter';
+import { buildComparisonOrganizer } from './l5x-layout-diff/comparison-organizer';
+import type { L5XComparisonContext, L5XDiffChangeEntity } from './l5x-layout-diff/types';
 
 export interface CapturedACDRevision {
   metadata: Omit<ACDComparisonRevision, 'files'>;
@@ -67,7 +70,8 @@ export async function openCapturedACDComparison(capture: ACDComparisonCapture, s
   const entries = capture.fileDiffs.flatMap((record, index) => {
     const oldPath = relativePreviewPath(record.oldRevision.path, previous.metadata.previewPath);
     const path = relativePreviewPath(record.newRevision.path, current.metadata.previewPath);
-    if (metadataFile(path) || !path && metadataFile(oldPath) || oldPath === undefined && path === undefined) return [];
+    const contentFile = (value: string | undefined) => value?.startsWith('RSLogix5000Content/') && !metadataFile(value);
+    if (metadataFile(path) || !path && metadataFile(oldPath) || !contentFile(path) && !contentFile(oldPath)) return [];
     const kind = status(record.file.status);
     const change = oldPath !== undefined && path !== undefined && kind ? {
       path, ...(oldPath !== path || record.file.oldPath ? { oldPath } : {}), status: kind,
@@ -96,4 +100,51 @@ export function capturedOriginal(comparison: CapturedACDComparison, subject: Cap
   // Only the backend's exact physical Git path supplies a fallback, including invalid UTF-8.
   const base64 = side === 'previous' ? subject.record.oldContentBase64 : subject.record.newContentBase64;
   return typeof base64 === 'string' && (base64 !== '' || record.state === 'present') ? decode(base64) : undefined;
+}
+
+function comparisonContext(side: CapturedACDRevision): L5XComparisonContext {
+  if (side.metadata.state === 'absent') return { state: 'absent' };
+  const document = side.preview?.parseResult.data;
+  const controller = document?.resources.find(resource => resource.kind === 'controller')?.data;
+  return controller ? { state: 'available', controller, document, preview: side.preview }
+    : { state: 'unavailable', reason: 'The captured project context is unavailable. Use Raw to inspect the original files.' };
+}
+
+/** Organize already captured originals and comparison records without more parsing or comparison. */
+export function buildCapturedACDNavigation(comparison: CapturedACDComparison) {
+  const oldContext = comparisonContext(comparison.previous), newContext = comparisonContext(comparison.current);
+  const changes = comparison.subjects.flatMap(subject => {
+    if (!subject.scoped?.typed) return [];
+    const model = buildL5XDiffLayoutViewModel({
+      oldController: oldContext.state === 'available' ? oldContext.controller : undefined,
+      newController: newContext.state === 'available' ? newContext.controller : undefined,
+      diff: subject.scoped.typed, scope: subject.id,
+    });
+    return Object.values(model.entitiesByTabId).filter((entity): entity is L5XDiffChangeEntity => entity.kind !== 'navigation');
+  });
+  const organizer = buildComparisonOrganizer({ oldContext, newContext, changes,
+    pairings: comparison.subjects.flatMap(subject => subject.scoped?.entries ?? []),
+    correspondence: comparison.subjects.flatMap(subject => subject.scoped?.correspondence ?? []),
+  });
+  const subjectSelectionIds = new Map(comparison.subjects.map(subject => {
+    const ids = new Set<string>();
+    for (const [side, revision, path] of [
+      ['old', comparison.previous, subject.record.oldRevision.path],
+      ['new', comparison.current, subject.record.newRevision.path],
+    ] as const) {
+      const record = side === 'old' ? subject.record.oldRevision : subject.record.newRevision;
+      // An absent physical Git side never borrows a same-relative file from another preview root.
+      if (record.state === 'absent') continue;
+      const relative = relativePreviewPath(path, revision.metadata.previewPath);
+      if (relative === undefined) continue;
+      const owners = revision.preview?.ownersOf(relative) ?? [];
+      for (const owner of owners) for (const id of organizer.selectionIdsFor(side, owner.data)) ids.add(id);
+      for (const routine of subject.scoped?.routines ?? []) {
+        const original = side === 'old' ? routine.previous : routine.current;
+        if (original) for (const id of organizer.selectionIdsFor(side, original.routine.data)) ids.add(id);
+      }
+    }
+    return [subject.id, [...ids]] as const;
+  }));
+  return { ...organizer, subjectSelectionIds };
 }

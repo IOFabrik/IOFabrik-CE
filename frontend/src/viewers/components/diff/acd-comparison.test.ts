@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { ACDComparisonCapture } from '../../../../bindings/iofabrik/services/models';
 import { capture, contentRoot, revision, stPath } from './acd-comparison-fixtures.test-support';
 import { buildCapturedACDNavigation, openCapturedACDComparison } from './acd-comparison';
 
@@ -12,7 +13,7 @@ describe('captured ACD subject ownership', () => {
     };
     const pair = capture(revision(1, undefined, extra), revision(2, undefined, extra),
       [stPath, ...Object.keys(extra), 'manifest.json', '.gitattributes']);
-    const comparison = await openCapturedACDComparison(pair, new AbortController().signal);
+    const comparison = await openCapturedACDComparison(ACDComparisonCapture.createFrom(pair), new AbortController().signal);
     expect(comparison.subjects.map(subject => subject.record.file.path)).toEqual([
       `Projects/Plant.preview/${stPath}`,
       `Projects/Plant.preview/${contentRoot}/notes.bin`,
@@ -21,7 +22,7 @@ describe('captured ACD subject ownership', () => {
   });
 
   it('keeps exact captured routine and owner objects on source-backed destinations', async () => {
-    const comparison = await openCapturedACDComparison(capture(), new AbortController().signal);
+    const comparison = await openCapturedACDComparison(ACDComparisonCapture.createFrom(capture()), new AbortController().signal);
     const navigation = buildCapturedACDNavigation(comparison);
     const previous = comparison.previous.preview!.parseResult.data!.resources.find(resource => resource.kind === 'controller')!.data;
     const current = comparison.current.preview!.parseResult.data!.resources.find(resource => resource.kind === 'controller')!.data;
@@ -42,7 +43,7 @@ describe('captured ACD subject ownership', () => {
   it('retains a healthy current context when historical context is unavailable', async () => {
     const pair = capture();
     pair.oldRevision = { ...pair.oldRevision, state: 'unavailable', status: 'missing', files: [] };
-    const comparison = await openCapturedACDComparison(pair, new AbortController().signal);
+    const comparison = await openCapturedACDComparison(ACDComparisonCapture.createFrom(pair), new AbortController().signal);
     const navigation = buildCapturedACDNavigation(comparison);
     const current = comparison.current.preview!.parseResult.data!.resources.find(resource => resource.kind === 'controller')!.data;
     const ids = navigation.selectionIdsFor('new', current.programs[0]);
