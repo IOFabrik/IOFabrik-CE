@@ -153,6 +153,28 @@ describe('eager captured ACD comparison', () => {
     expect(bridge.capture).toHaveBeenCalledOnce(); expect(bridge.other).not.toHaveBeenCalled();
   });
 
+  it('offers delivered non-text originals outside the verified previous context without inventing Pretty', async () => {
+    // The same physical current-root path can belong to an older, different source generation.
+    const pair = capture(revision(1, 'Before/Plant.ACD'), revision(2, 'After/Plant.ACD'), [stPath]);
+    pair.fileDiffs[0].oldRevision.state = 'unavailable';
+    pair.fileDiffs[0].oldRevision.content = '';
+    pair.fileDiffs[0].oldContentBase64 = '/wAB';
+    pair.fileDiffs[0].fileDiff.hasError = true;
+    pair.fileDiffs[0].fileDiff.error = 'This source uses an unsupported text encoding.';
+    bridge.capture.mockResolvedValueOnce(pair);
+    open(working(pair.files[0].path));
+    const comparison = await screen.findByRole('region', { name: 'PLC file comparison' });
+    expect(comparison).toHaveTextContent(/comparison is unavailable/i);
+    expect(screen.queryByRole('table', { name: 'Structured Text comparison' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
+    const previous = screen.getByRole('region', { name: 'Previous version original source' });
+    expect(await within(previous).findByText('Download this file to inspect its original bytes.')).toBeVisible();
+    expect(within(previous).getByRole('button', { name: 'Download previous original' })).toBeEnabled();
+    expect(previous).toHaveTextContent(`After/Plant.preview/${stPath}`);
+    expect(previous).not.toHaveTextContent('\ufffd');
+    expect(bridge.capture).toHaveBeenCalledOnce(); expect(bridge.other).not.toHaveBeenCalled();
+  });
+
   it('shows direct sheet and element properties from the scoped FBD result with complete side context', async () => {
     const path = `${contentRoot}/Programs/P/Routines/Blocks.xml`;
     const routine = (changed: boolean) => `<Routine Name="Blocks" Type="FBD"><FBDContent SheetSize="A4" SheetOrientation="Landscape"><Sheet Number="1" Name="${changed ? 'CurrentSheet' : 'PreviousSheet'}"><IRef ID="0" X="10" Y="20" Operand="${changed ? 'NewInput' : 'OldInput'}"/><ORef ID="1" X="100" Y="20" Operand="Value"/><Wire FromID="0" ToID="1"/></Sheet></FBDContent></Routine>`;
