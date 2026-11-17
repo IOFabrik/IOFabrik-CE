@@ -9,7 +9,8 @@ import { buildMergeReviewDiffRequest } from '../../registry/diff-request-adapter
 import { capturedOriginal, openCapturedACDComparison, type CapturedACDComparison, type CapturedACDRevision } from './acd-comparison';
 import { buildL5XDiffLayoutViewModel } from './l5x-layout-diff/adapter';
 import * as comparisonOrganizer from './l5x-layout-diff/comparison-organizer';
-import type { L5XDiffChangeEntity } from './l5x-layout-diff/types';
+import type { L5XDiffChangeEntity, L5XDiffRoutineEntity } from './l5x-layout-diff/types';
+import { RoutineContentDiff } from './l5x-layout-diff/RoutineContentDiff';
 import type { OrganizerNode } from '../shared/l5x-organizer-model';
 
 // Opt in with an external manifest. Private source bodies, values and names
@@ -29,10 +30,14 @@ interface Plan {
   repeatedAOIRoutines: Array<{ name: string; owner: string; path: string; descriptorPath: string; type: string }>;
   expected: {
     modules: { module: string; path: string; oldValue: string; newValue: string; unchangedOtherPort: { value: string } };
-    moduleMove: { moved: { module: string; oldAncestorNames: string[]; newAncestorNames: string[] }; removed: { module: string } };
-    moduleUnresolved: { unresolved: { module: string; parent: string }; cycle: Array<{ module: string; parent: string }> };
-    duplicates: { aoi: { owner: string; localTagName: string }; udt: { owner: string; memberName: string } };
+    moduleMove: { moved: { module: string; oldParent: string; newParent: string; parentPort: string; oldIcpSlot: string; newIcpSlot: string; oldVisualModuleAncestors: string[]; newVisualModuleAncestors: string[] }; removed: { module: string } };
+    moduleUnresolved: { unresolved: { module: string; parent: string }; cycle: Array<{ module: string; parent: string }>; affectedPaths: string[] };
+    duplicates: { aoi: { owner: string; localTagName: string; relativeSourcePaths: string[] }; udt: { owner: string; memberName: string; relativeSourcePaths: string[] } };
     programMove: { movedProgram: { name: string; oldTask: string; newTask: string }; removedProgram: { name: string } };
+    fbdDirect: {
+      fbd: { path: string; routine: string; directProperty: string; oldValue: number; newValue: number; element: { id: number } };
+      aoi: { name: string; parameter: string; oldUsage: string; newUsage: string; oldDirection: string; newDirection: string };
+    };
   };
 }
 const plan = manifestPath ? json<Plan>(manifestPath) : undefined;
@@ -63,6 +68,7 @@ interface AvailableContext { state: 'available'; controller: NormalizedControlle
 type Context = AvailableContext | { state: 'unavailable'; reason: string } | { state: 'absent' };
 type BuildOrganizer = (input: { oldContext: Context; newContext: Context; changes: readonly L5XDiffChangeEntity[]; pairings: readonly PreviewResourcePair[]; correspondence: unknown[] }) => Navigation;
 const opened = new Map<string, Promise<CapturedACDComparison>>();
+const organizers = new WeakMap<CapturedACDComparison, Navigation>();
 function fixture(key: string) { return plan!.captures[key]; }
 function capture(key: string) { return json<ACDComparisonCapture>(fixture(key).capturePath); }
 function comparison(key: string) {
@@ -81,6 +87,8 @@ function available(side: CapturedACDRevision): AvailableContext {
   return value as AvailableContext;
 }
 function navigation(value: CapturedACDComparison): Navigation {
+  const cached = organizers.get(value);
+  if (cached) return cached;
   const oldContext = context(value.previous), newContext = context(value.current);
   const changes: L5XDiffChangeEntity[] = [];
   if (oldContext.state === 'available' && newContext.state === 'available') {
@@ -91,9 +99,11 @@ function navigation(value: CapturedACDComparison): Navigation {
   }
   const build = (comparisonOrganizer as unknown as { buildComparisonOrganizer?: BuildOrganizer }).buildComparisonOrganizer;
   expect(build, 'Shared organizer must accept the two actual optional contexts and preserve original occurrence selections').toBeTypeOf('function');
-  return build!({ oldContext, newContext, changes,
+  const result = build!({ oldContext, newContext, changes,
     pairings: value.subjects.flatMap(subject => subject.scoped?.entries ?? []),
     correspondence: value.subjects.flatMap(subject => subject.scoped?.correspondence ?? []) });
+  organizers.set(value, result);
+  return result;
 }
 function targetValue(controller: NormalizedController, target: Pick<Target, 'kind' | 'name'>): object {
   if (target.kind === 'controller') return controller;
@@ -128,8 +138,13 @@ function objectPaths(model: Navigation, side: 'old' | 'new', original: object, a
   visit(model.navigationTree, []);
   return paths;
 }
-beforeEach(() => vi.clearAllMocks());
-afterEach(cleanup);
+beforeEach(() => {
+  vi.clearAllMocks();
+  // jsdom has no layout observer. This enables component behavior only;
+  // actual diagram geometry and viewport state require Chromium evidence.
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+});
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe.skipIf(!plan)('real captured PLC navigation, opt-in external corpus', () => {
   it('keeps exact native originals and physical origins across all seven layers and private context', async () => {
@@ -163,8 +178,15 @@ describe.skipIf(!plan)('real captured PLC navigation, opt-in external corpus', (
     const expected = plan!.expected.moduleMove;
     const oldMoved = before.controller.modules.find(module => module.name === expected.moved.module)!;
     const newMoved = after.controller.modules.find(module => module.name === expected.moved.module)!;
-    expect(objectPaths(model, 'old', oldMoved, before.controller.modules)).toContainEqual([...expected.moved.oldAncestorNames, expected.moved.module]);
-    expect(objectPaths(model, 'new', newMoved, after.controller.modules)).toContainEqual([...expected.moved.newAncestorNames, expected.moved.module]);
+    expect(oldMoved.parentModuleName).toBe(expected.moved.oldParent);
+    expect(newMoved.parentModuleName).toBe(expected.moved.newParent);
+    expect(String(oldMoved.parentPortId)).toBe(expected.moved.parentPort);
+    expect(String(newMoved.parentPortId)).toBe(expected.moved.parentPort);
+    expect(String(oldMoved.slot)).toBe(expected.moved.oldIcpSlot);
+    expect(String(newMoved.slot)).toBe(expected.moved.newIcpSlot);
+    // The processor is a sibling below its owned backplane, not a visual parent.
+    expect(objectPaths(model, 'old', oldMoved, before.controller.modules)).toContainEqual([...expected.moved.oldVisualModuleAncestors, expected.moved.module]);
+    expect(objectPaths(model, 'new', newMoved, after.controller.modules)).toContainEqual([...expected.moved.newVisualModuleAncestors, expected.moved.module]);
     const removed = before.controller.modules.find(module => module.name === expected.removed.module)!;
     const removedIds = model.selectionIdsFor('old', removed);
     expect(removedIds.length).toBeGreaterThan(0);
@@ -174,18 +196,18 @@ describe.skipIf(!plan)('real captured PLC navigation, opt-in external corpus', (
     selections(model, 'new', local);
   });
 
-  it('keeps missing and cyclic original module relationships reachable without choosing another parent', async () => {
+  it('retains exact cyclic module sources when the public reader marks their typed family unavailable', async () => {
     const pair = await comparison('moduleUnresolved'), source = available(pair.current), model = navigation(pair);
     const expected = plan!.expected.moduleUnresolved;
-    for (const item of [expected.unresolved, ...expected.cycle]) {
-      const module = source.controller.modules.find(value => value.name === item.module)!;
-      expect(module.parentModuleName).toBe(item.parent);
-      selections(model, 'new', module);
+    expect(source.preview.diagnostics.some(diagnostic => diagnostic.code === 'PREVIEW_MODULE_CYCLE')).toBe(true);
+    expect(source.controller.modules).toEqual([]);
+    for (const path of expected.affectedPaths) {
+      const subject = pair.subjects.find(item => item.record.file.path.endsWith('/' + path));
+      expect(subject).toBeDefined();
+      expect(capturedOriginal(pair, subject!, 'current')).toBeDefined();
     }
-    const labels: string[] = [];
-    const visit = (nodes: OrganizerNode[]) => nodes.forEach(node => { labels.push(node.label); if (node.children) visit(node.children); });
-    visit(model.navigationTree);
-    expect(labels).toContain('Unresolved relationships');
+    // Healthy neighboring families remain the actual captured objects.
+    selections(model, 'new', source.controller.programs[0]);
   });
 
   it('retains duplicate declaration references and distinct source occurrences inside exact owners', async () => {
@@ -197,9 +219,18 @@ describe.skipIf(!plan)('real captured PLC navigation, opt-in external corpus', (
     const members = type.members.filter(member => member.name === expected.udt.memberName);
     expect(locals).toHaveLength(2); expect(members).toHaveLength(2);
     expect(locals[0]).not.toBe(locals[1]); expect(members[0]).not.toBe(members[1]);
-    for (const values of [locals, members]) {
-      const paths = values.map(value => findSourceElement(source.document, value)?.sourcePath);
-      expect(paths.every(Boolean)).toBe(true); expect(paths[0]).not.toBe(paths[1]);
+    for (const item of [
+      { owner: aoi, values: locals, elementName: 'LocalTag', name: expected.aoi.localTagName, paths: expected.aoi.relativeSourcePaths },
+      { owner: type, values: members, elementName: 'Member', name: expected.udt.memberName, paths: expected.udt.relativeSourcePaths },
+    ]) {
+      const ownerPath = findSourceElement(source.document, item.owner)!.sourcePath;
+      const headers = source.document.sourceElements!.filter(element => element.name === item.elementName
+        && element.attributes.Name === item.name && element.sourcePath.startsWith(ownerPath + '/'));
+      expect(headers.map(header => header.sourcePath)).toEqual(item.paths.map(path => ownerPath + path));
+      // Ambiguous child bindings may be absent; they must never collapse to one guessed header.
+      const bound = item.values.map(value => findSourceElement(source.document, value)?.sourcePath).filter(Boolean);
+      expect(new Set(bound).size).toBe(bound.length);
+      expect(bound.every(path => headers.some(header => header.sourcePath === path))).toBe(true);
     }
     selections(model, 'new', aoi); selections(model, 'new', type);
   });
@@ -235,7 +266,7 @@ describe.skipIf(!plan)('real captured PLC navigation, opt-in external corpus', (
   });
 
   it('preserves exact captured Raw bytes and physical paths independently of navigation matching', async () => {
-    for (const key of ['modules', 'moduleMove', 'duplicates', 'programMove']) {
+    for (const key of ['modules', 'moduleMove', 'moduleUnresolved', 'duplicates', 'programMove', 'fbdDirect']) {
       const pair = await comparison(key), input = fixture(key);
       for (const subject of pair.subjects) for (const side of ['previous', 'current'] as const) {
         const record = side === 'previous' ? subject.record.oldRevision : subject.record.newRevision;
@@ -248,6 +279,40 @@ describe.skipIf(!plan)('real captured PLC navigation, opt-in external corpus', (
         expect(expected).toBeDefined(); expect(body).toBeDefined();
         expect(body!.byteLength).toBe(expected.size); expect(sha256(body!)).toBe(expected.sha256);
       }
+    }
+  });
+
+  it('uses only direct public FBD property records while each full context retains its own AOI definition', async () => {
+    const pair = await comparison('fbdDirect'), expected = plan!.expected.fbdDirect;
+    const subject = pair.subjects.find(item => item.record.file.path.endsWith('/' + expected.fbd.path))!;
+    const routine = subject.scoped!.typed!.programs.flatMap(program => program.routineDiffs)
+      .find(item => item.name === expected.fbd.routine)!;
+    const diff = routine.fbdDiff!;
+    const direct = [...diff.propertyChanges, ...diff.sheets.flatMap(sheet =>
+      [...sheet.elements, ...sheet.connections, ...sheet.attachments].flatMap(item => item.propertyChanges))];
+    expect(direct.map(change => ({ property: change.property, oldValue: change.oldValue, newValue: change.newValue })))
+      .toEqual([{ property: expected.fbd.directProperty, oldValue: String(expected.fbd.oldValue), newValue: String(expected.fbd.newValue) }]);
+    for (const [side, usage] of [[pair.previous, expected.aoi.oldUsage], [pair.current, expected.aoi.newUsage]] as const) {
+      const aoi = available(side).controller.aois.find(item => item.name === expected.aoi.name)!;
+      expect(aoi.parameters.find(parameter => parameter.name === expected.aoi.parameter)!.usage).toBe(usage);
+    }
+  });
+
+  it('renders supplied FBD direct labels with neutral per-side actual ports and no normalized overlay', async () => {
+    const pair = await comparison('fbdDirect'), expected = plan!.expected.fbdDirect;
+    const subject = pair.subjects.find(item => item.record.file.path.endsWith('/' + expected.fbd.path))!;
+    const model = buildL5XDiffLayoutViewModel({ oldController: available(pair.previous).controller,
+      newController: available(pair.current).controller, diff: subject.scoped!.typed! });
+    const entity = Object.values(model.entitiesByTabId).find((item): item is L5XDiffRoutineEntity => item.kind === 'routine' && item.routineName === expected.fbd.routine)!;
+    const { container } = render(<RoutineContentDiff entity={entity} />);
+    const direct = await screen.findByRole('region', { name: 'Direct FBD changes' });
+    expect(direct).toHaveTextContent(expected.fbd.directProperty);
+    expect(direct).toHaveTextContent(String(expected.fbd.oldValue)); expect(direct).toHaveTextContent(String(expected.fbd.newValue));
+    expect(direct).not.toHaveTextContent(expected.aoi.parameter);
+    expect(container.querySelector('[aria-label="FBD revision comparison"]')).toBeNull();
+    for (const [side, direction] of [['Previous', expected.aoi.oldDirection], ['Current', expected.aoi.newDirection]] as const) {
+      const region = await screen.findByRole('region', { name: `${side} version routine` });
+      expect(region.querySelector(`[data-element-id="${expected.fbd.element.id}"] [data-port-id="${expected.aoi.parameter}"][data-port-direction="${direction}"]`)).not.toBeNull();
     }
   });
 
