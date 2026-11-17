@@ -31,16 +31,18 @@ it('navigates property-only changes, preserves active metadata through theme, re
   const program = await screen.findByRole('button', { name: 'Shared' });
   await waitFor(() => expect(program).toHaveAttribute('aria-pressed', 'true'));
   expect(screen.getByRole('row', { name: 'Disabled modified false true' })).toBeVisible();
-  const module = screen.getByRole('button', { name: /^(NewDevice|ReloadedDevice|OldDevice) Device$/ });
+  const module = screen.getByRole('button', { name: 'NewDevice Device' });
   fireEvent.click(module);
   expect(screen.getByRole('region', { name: 'Device Module comparison' })).toHaveTextContent('NewDevice');
+  expect(screen.getByRole('button', { name: 'OldDevice Device' })).toHaveAttribute('aria-pressed', 'true');
   state.theme = 'dark';
   view.rerender(<L5XLayoutDiffViewer {...props} />);
   expect(module).toHaveAttribute('aria-pressed', 'true');
   setSources(source(false), source(true, 'ReloadedDevice'));
   view.rerender(<L5XLayoutDiffViewer {...props} />);
   await screen.findByRole('row', { name: 'CatalogNumber modified OldDevice ReloadedDevice' });
-  expect(screen.getByRole('button', { name: /^(NewDevice|ReloadedDevice|OldDevice) Device$/ })).toHaveAttribute('aria-pressed', 'true');
+  expect(screen.getByRole('button', { name: 'ReloadedDevice Device' })).toHaveAttribute('aria-pressed', 'true');
+  expect(screen.getByRole('button', { name: 'OldDevice Device' })).toHaveAttribute('aria-pressed', 'true');
   view.unmount();
   const reopened = render(<L5XLayoutDiffViewer {...props} />);
   await screen.findByRole('row', { name: 'CatalogNumber modified OldDevice ReloadedDevice' });
@@ -50,8 +52,10 @@ it('navigates property-only changes, preserves active metadata through theme, re
   // Remove the module change while retaining program metadata.
   setSources(source(false), source(false).replace('Disabled="false"', 'Disabled="true"'));
   reopened.rerender(<L5XLayoutDiffViewer {...props} />);
-  await screen.findByRole('region', { name: 'OldDevice Device context' });
-  fireEvent.click(screen.getByRole('button', { name: 'Shared' }));
-  expect(within(screen.getByRole('region', { name: 'Shared Program comparison' })).getByRole('row', { name: 'Disabled modified false true' })).toBeVisible();
+  // The module no longer has a proved comparison destination. Prune it instead of pairing unchanged names.
+  const fallback = await screen.findByRole('region', { name: 'Shared Program comparison' });
+  expect(within(fallback).getByRole('row', { name: 'Disabled modified false true' })).toBeVisible();
+  await waitFor(() => expect(screen.queryByRole('tab', { name: /Device/ })).not.toBeInTheDocument());
+  expect(screen.getByRole('button', { name: 'Shared' })).toHaveAttribute('aria-pressed', 'true');
   expect(screen.queryByRole('button', { name: /^(NewDevice|ReloadedDevice|OldDevice) Device$/ })).not.toBeInTheDocument();
 });
