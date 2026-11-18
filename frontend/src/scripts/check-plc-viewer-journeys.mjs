@@ -77,7 +77,10 @@ export const requiredComparisonJourneys = {
   ],
   sources: [
     owner('ACDDiffViewer.test.tsx', 'keeps each physical file scoped when its descriptor and sidecar change together'),
-    owner('l5x-layout-diff/RoutineContentDiff.test.tsx', 'shares highlighted ST lines with exact source numbers and no excerpt reads'),
+    ...['program', 'aoi'].map(kind => ({
+      ...owner('l5x-layout-diff/RoutineContentDiff.test.tsx', 'shares highlighted ST lines with exact source numbers and no excerpt reads'),
+      ancestorTitles: [`${kind} routine presentation`],
+    })),
     owner('l5x-layout-diff/RoutineContentDiff.authority.test.tsx', 'shows authoritative FBD field records and real sheet numbers beside complete original bodies'),
     owner('l5x-layout-diff/RoutineContentDiff.authority.test.tsx', 'keeps a sibling ST body edit neutral when the descriptor record only changes its description'),
     owner('l5x-layout-diff/RoutineContentDiff.authority.test.tsx', 'keeps complete unchanged RLL body context visible beside a direct header edit'),
@@ -110,9 +113,10 @@ function matchesSuite(actual, expected) {
   const normalized = actual?.replaceAll('\\', '/');
   return normalized === expected || normalized?.endsWith('/' + expected);
 }
-function requireAssertion(testResults, { suite, title }, label) {
+function requireAssertion(testResults, { suite, title, ancestorTitles }, label) {
   const matches = testResults.filter(result => matchesSuite(result.name, suite))
-    .flatMap(result => result.assertionResults ?? []).filter(assertion => assertion.title === title);
+    .flatMap(result => result.assertionResults ?? []).filter(assertion => assertion.title === title
+      && (!ancestorTitles || JSON.stringify(assertion.ancestorTitles) === JSON.stringify(ancestorTitles)));
   if (matches.length !== 1 || matches[0].status !== 'passed') {
     throw new Error(`Required ${label} journey did not pass exactly once in ${suite}: ${title}`);
   }
@@ -225,6 +229,15 @@ export async function loadRealCorpusInputs(env) {
     required, suites: [...new Set(required.map(item => item.suite))] };
 }
 
+/** Keep raw execution evidence even when coverage validation fails afterward. */
+export async function retainVitestReport(reportPath, evidencePath) {
+  if (!evidencePath) return;
+  const bytes = await readFile(reportPath).catch(error => {
+    if (error.code !== 'ENOENT') throw error;
+  });
+  if (bytes) await writeFile(resolve(evidencePath) + '.vitest.json', bytes, { flag: 'wx' });
+}
+
 function run(script, args = [], env = process.env) {
   const result = spawnSync(process.execPath, [script, ...args], {
     cwd: frontend,
@@ -255,8 +268,8 @@ async function main() {
     return { path, bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') };
   }));
   const temporary = await mkdtemp(resolve(tmpdir(), 'plc-viewer-journeys-'));
+  const reportPath = resolve(temporary, 'vitest.json');
   try {
-    const reportPath = resolve(temporary, 'vitest.json');
     run(resolve(frontend, 'node_modules/vitest/vitest.mjs'), [
       'run', ...suites, '--maxWorkers=1', '--testTimeout=20000', '--reporter=default', '--reporter=json', `--outputFile=${reportPath}`,
     ], real ? { ...process.env, IOFABRIK_REQUIRE_PLC_CORPUS: '1' } : process.env);
@@ -288,12 +301,13 @@ async function main() {
       results: tests.testResults,
     };
     if (process.env.PLC_JOURNEY_REPORT) {
-      await writeFile(resolve(process.env.PLC_JOURNEY_REPORT), JSON.stringify(evidence, null, 2) + '\n');
+      await writeFile(resolve(process.env.PLC_JOURNEY_REPORT), JSON.stringify(evidence, null, 2) + '\n', { flag: 'wx' });
     }
     console.log(`PLC installed-package journeys passed: ${tests.numPassedTests} tests across browsing and eager comparison journeys, no skipped journeys.`);
     console.log('Native Windows GUI and Logix SDK qualification remains a separate gate.');
   } finally {
-    await rm(temporary, { recursive: true, force: true });
+    try { await retainVitestReport(reportPath, process.env.PLC_JOURNEY_REPORT); }
+    finally { await rm(temporary, { recursive: true, force: true }); }
   }
 }
 

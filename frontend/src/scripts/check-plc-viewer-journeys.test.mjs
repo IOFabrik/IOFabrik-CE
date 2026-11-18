@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { access, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { test } from 'node:test';
@@ -18,9 +18,9 @@ const browsingOwners = {
 
 function reports(records) {
   const suites = new Map();
-  for (const { suite, title, status = 'passed' } of records) {
+  for (const { suite, title, ancestorTitles = [], status = 'passed' } of records) {
     if (!suites.has(suite)) suites.set(suite, { name: resolve(suite), status: 'passed', assertionResults: [] });
-    suites.get(suite).assertionResults.push({ title, fullName: `Production journey ${title}`, status });
+    suites.get(suite).assertionResults.push({ title, ancestorTitles, fullName: [...ancestorTitles, title].join(' '), status });
   }
   return [...suites.values()];
 }
@@ -67,6 +67,32 @@ for (const mutation of ['missing', 'failed', 'pending', 'duplicate', 'wrong owne
 test('rejects a skipped duplicate even when one copy of a required assertion passed', () => {
   const records = complete(); records.push({ ...records[0], status: 'pending' });
   assert.throws(() => journeys.verifyRequiredJourneys(reports(records)), /shell/i);
+});
+
+test('requires the program and AOI ST presentations as separate declared owners', () => {
+  const suite = 'src/viewers/components/diff/l5x-layout-diff/RoutineContentDiff.test.tsx';
+  const title = 'shares highlighted ST lines with exact source numbers and no excerpt reads';
+  const records = complete().filter(item => item.suite !== suite || item.title !== title);
+  records.push(...['program', 'aoi'].map(owner => ({ suite, title, ancestorTitles: [`${owner} routine presentation`] })));
+  assert.doesNotThrow(() => journeys.verifyRequiredJourneys(reports(records)));
+  records.pop();
+  assert.throws(() => journeys.verifyRequiredJourneys(reports(records)), /comparison sources/i);
+});
+
+test('preserves the exact raw Vitest report before temporary results are removed', async () => {
+  const directory = await mkdtemp(resolve(tmpdir(), 'plc-journey-report-'));
+  try {
+    const temporary = resolve(directory, 'temporary'); await mkdir(temporary);
+    const report = resolve(temporary, 'vitest.json');
+    const raw = JSON.stringify({ success: true, testResults: reports(browsing()) }) + '\n';
+    await writeFile(report, raw);
+    const evidence = resolve(directory, 'qualification.json');
+    await journeys.retainVitestReport(report, evidence);
+    await rm(temporary, { recursive: true });
+    assert.equal(await readFile(evidence + '.vitest.json', 'utf8'), raw);
+    await assert.rejects(() => access(evidence), 'A retained raw report must not claim successful qualification.');
+    await assert.rejects(() => journeys.retainVitestReport(evidence + '.vitest.json', evidence), /EEXIST/);
+  } finally { await rm(directory, { recursive: true, force: true }); }
 });
 
 const repositories = ['IOFabrik/AB-samples', 'nikteworks/proj_1-studio5000'];
