@@ -1,0 +1,122 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { resolve } from 'node:path';
+import { test } from 'node:test';
+import * as journeys from './check-plc-viewer-journeys.mjs';
+
+const fileSuite = name => `src/viewers/components/file/${name}.test.tsx`;
+const browsingOwners = {
+  shell: [fileSuite('L5XViewer.shell'), fileSuite('L5XViewer.shell'), ...Array(5).fill(fileSuite('ACDPreviewViewer'))],
+  tags: Array(2).fill(fileSuite('ACDCollections')),
+  tasks: [fileSuite('ACDPreviewViewer')],
+  programs: [fileSuite('ACDPreviewViewer'), fileSuite('ACDCollections')],
+  udts: Array(2).fill(fileSuite('ACDCollections')),
+  aois: Array(2).fill(fileSuite('ACDAOICollections')),
+  modules: [fileSuite('L5XViewer.shell'), fileSuite('ACDModules')],
+};
+
+function reports(records) {
+  const suites = new Map();
+  for (const { suite, title, status = 'passed' } of records) {
+    if (!suites.has(suite)) suites.set(suite, { name: resolve(suite), status: 'passed', assertionResults: [] });
+    suites.get(suite).assertionResults.push({ title, fullName: `Production journey ${title}`, status });
+  }
+  return [...suites.values()];
+}
+function browsing() {
+  return Object.entries(journeys.requiredJourneys).flatMap(([layer, titles]) => titles.map((title, index) => ({
+    suite: browsingOwners[layer][index], title,
+  })));
+}
+function comparisons() {
+  return Object.values(journeys.requiredComparisonJourneys ?? {}).flat();
+}
+function complete() { return [...browsing(), ...comparisons()]; }
+
+test('complete browsing-only results cannot qualify eager comparison journeys', () => {
+  assert.throws(() => journeys.verifyRequiredJourneys(reports(browsing())), /comparison/i);
+});
+
+test('a browsing title reported by a different suite does not qualify its real owner', () => {
+  const records = complete(); records[0] = { ...records[0], suite: fileSuite('ACDModules') };
+  assert.throws(() => journeys.verifyRequiredJourneys(reports(records)), /shell/i);
+});
+
+test('requires every original browsing journey and all comparison layers', () => {
+  const result = journeys.verifyRequiredJourneys(reports(complete()));
+  assert.deepEqual(Object.keys(result.browsing), Object.keys(journeys.requiredJourneys));
+  for (const layer of ['shell', 'tags', 'tasks', 'programs', 'udts', 'aois', 'modules', 'sources', 'availability', 'lifetime']) {
+    assert.ok(result.comparison[layer].length > 0, `Missing comparison layer ${layer}`);
+  }
+});
+
+for (const mutation of ['missing', 'failed', 'pending', 'duplicate', 'wrong owner']) {
+  test(`rejects a ${mutation} required comparison assertion`, () => {
+    const records = complete(); const target = comparisons()[0];
+    assert.ok(target, 'The comparison contract must contain real required assertions.');
+    const index = records.findIndex(item => item.suite === target.suite && item.title === target.title);
+    if (mutation === 'missing') records.splice(index, 1);
+    if (mutation === 'failed' || mutation === 'pending') records[index] = { ...target, status: mutation };
+    if (mutation === 'duplicate') records.push(target);
+    if (mutation === 'wrong owner') records[index] = { ...target, suite: fileSuite('ACDModules') };
+    assert.throws(() => journeys.verifyRequiredJourneys(reports(records)), /comparison/i);
+  });
+}
+
+test('rejects a skipped duplicate even when one copy of a required assertion passed', () => {
+  const records = complete(); records.push({ ...records[0], status: 'pending' });
+  assert.throws(() => journeys.verifyRequiredJourneys(reports(records)), /shell/i);
+});
+
+const repositories = ['IOFabrik/AB-samples', 'nikteworks/proj_1-studio5000'];
+const origin = repository => ({ repository, commit: 'a'.repeat(40), softwareRevision: '34.01' });
+async function corpusFixture() {
+  const directory = await mkdtemp(resolve(tmpdir(), 'plc-journey-contract-'));
+  const source = resolve(directory, 'source.L5X'); await writeFile(source, '<RSLogix5000Content/>');
+  const capture = resolve(directory, 'capture.json'); await writeFile(capture, '{}');
+  await mkdir(resolve(directory, 'captures'));
+  const l5x = repositories.map((repository, index) => ({ Name: `history-${index}`, A: source, B: source, C: source, origin: origin(repository) }));
+  const acd = repositories.map((repository, index) => ({ name: `pair-${index}`, repoPath: directory,
+    request: { kind: 'working', path: 'Source.ACD' }, expectation: { kind: 'inspected-case' }, origin: origin(repository) }));
+  for (const row of acd) await writeFile(resolve(directory, 'captures', `${row.name}.json`), '{}');
+  const nav = { captures: Object.fromEntries(repositories.map((repository, index) => [`pair-${index}`, { capturePath: capture, origin: origin(repository) }])) };
+  const lifecycle = { cases: repositories.map((repository, index) => ({ key: `project-${index}`, captureA: capture, captureB: capture, origin: origin(repository) })) };
+  const values = { IOFABRIK_COMPARISON_CORPUS: l5x, IOFABRIK_ACD_COMPARISON_CORPUS: acd,
+    IOFABRIK_PLC_NAV_CORPUS: nav, IOFABRIK_PLC_LIFECYCLE_CORPUS: lifecycle };
+  const env = {};
+  for (const [key, value] of Object.entries(values)) {
+    env[key] = resolve(directory, `${key}.json`); await writeFile(env[key], JSON.stringify(value));
+  }
+  return { directory, env, values };
+}
+
+test('required real-corpus mode rejects missing inputs before running any journeys', async () => {
+  await assert.rejects(() => journeys.loadRealCorpusInputs({}), /IOFABRIK_COMPARISON_CORPUS/);
+});
+
+test('validates all four real-corpus manifests with explicit inspected origins', async () => {
+  const fixture = await corpusFixture();
+  try {
+    const loaded = await journeys.loadRealCorpusInputs(fixture.env);
+    assert.equal(loaded.manifests.length, 4);
+    assert.deepEqual(loaded.repositories, repositories);
+    assert.ok(loaded.required.length >= 6);
+  } finally { await rm(fixture.directory, { recursive: true, force: true }); }
+});
+
+for (const mutation of ['empty', 'one corpus', 'uninspected', 'missing source', 'missing capture']) {
+  test(`rejects ${mutation} real-corpus evidence without guessing from case names`, async () => {
+    const fixture = await corpusFixture();
+    try {
+      const rows = fixture.values.IOFABRIK_COMPARISON_CORPUS;
+      if (mutation === 'empty') rows.length = 0;
+      if (mutation === 'one corpus') rows[1].origin = rows[0].origin;
+      if (mutation === 'uninspected') delete rows[1].origin.softwareRevision;
+      if (mutation === 'missing source') rows[0].A = resolve(fixture.directory, 'absent.L5X');
+      if (mutation === 'missing capture') await rm(resolve(fixture.directory, 'captures/pair-0.json'));
+      await writeFile(fixture.env.IOFABRIK_COMPARISON_CORPUS, JSON.stringify(rows));
+      await assert.rejects(() => journeys.loadRealCorpusInputs(fixture.env));
+    } finally { await rm(fixture.directory, { recursive: true, force: true }); }
+  });
+}

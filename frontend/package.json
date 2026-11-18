@@ -15,7 +15,7 @@
     "ci:guards": "npm run lint && npm run check:ladder-visualizer && npm run typecheck",
     "check:ladder-visualizer": "node --test ./src/scripts/check-ladder-visualizer-package.test.mjs && node ./src/scripts/check-ladder-visualizer-package.mjs",
     "test": "vitest run",
-    "test:plc-journeys": "node ./src/scripts/check-plc-viewer-journeys.mjs",
+    "test:plc-journeys": "node --test ./src/scripts/check-plc-viewer-journeys.test.mjs && node ./src/scripts/check-plc-viewer-journeys.mjs",
     "test:watch": "vitest"
   },
   "dependencies": {

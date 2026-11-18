@@ -11,7 +11,7 @@ const repository = 'git+https://github.com/IOFabrik/ladder-visualizer.git';
 const revision = 'a'.repeat(40);
 const dependency = `${repository}#${revision}`;
 
-async function runFixture({ linked = false, installedRevision = revision } = {}) {
+async function runFixture({ linked = false, installedRevision = revision, missingArtifact, brokenRequire = false } = {}) {
   const directory = await mkdtemp(resolve(tmpdir(), 'plc-package-guard-'));
   try {
     const scripts = resolve(directory, 'src/scripts');
@@ -31,9 +31,25 @@ async function runFixture({ linked = false, installedRevision = revision } = {})
     await json('node_modules/.package-lock.json', { packages: {
       'node_modules/ladder-visualizer': { resolved: `${repository}#${installedRevision}` },
     } });
-    await writeFile(resolve(installed, 'package.json'), JSON.stringify({
-      exports: { '.': { import: './dist/index.js' }, './styles': './dist/styles/index.css' },
+    await writeFile(resolve(installed, 'package.json'), JSON.stringify({ type: 'module',
+      exports: { '.': {
+        import: { types: './dist/index.d.ts', default: './dist/index.js' },
+        require: { types: './dist/index.d.cts', default: './dist/index.cjs' },
+      }, './styles': './dist/styles/index.css' },
     }));
+    await mkdir(resolve(installed, 'dist/styles'), { recursive: true });
+    const api = 'openExplodedPreview, compareExplodedPreviews, diffDocuments';
+    const artifacts = {
+      'dist/index.js': `export const ${api.split(', ').map(name => `${name}=()=>{}`).join(', ')};`,
+      'dist/index.cjs': brokenRequire ? 'throw new Error("Broken public require branch");'
+        : `module.exports={${api.split(', ').map(name => `${name}:()=>{}`).join(', ')}};`,
+      'dist/index.d.ts': 'export declare function diffDocuments(): unknown;',
+      'dist/index.d.cts': 'export declare function diffDocuments(): unknown;',
+      'dist/styles/index.css': '.plc-diagram { display: block; }',
+    };
+    for (const [path, content] of Object.entries(artifacts)) {
+      if (path !== missingArtifact) await writeFile(resolve(installed, path), content);
+    }
     const script = resolve(scripts, 'check-ladder-visualizer-package.mjs');
     await writeFile(script, source);
     return spawnSync(process.execPath, [script], { encoding: 'utf8' });
@@ -57,4 +73,16 @@ test('rejects an installed Git revision that differs from the committed dependen
   const result = await runFixture({ installedRevision: 'b'.repeat(40) });
   assert.notEqual(result.status, 0, 'The installed package revision was never checked.');
   assert.match(result.stderr, /installed.*same pinned Git commit/i);
+});
+
+for (const path of ['dist/index.js', 'dist/index.cjs', 'dist/index.d.ts', 'dist/index.d.cts', 'dist/styles/index.css']) {
+  test(`rejects a missing installed public artifact: ${path}`, async () => {
+    const result = await runFixture({ missingArtifact: path });
+    assert.notEqual(result.status, 0, `The missing ${path} artifact was never checked.`);
+  });
+}
+
+test('executes the public require branch instead of accepting a manifest declaration alone', async () => {
+  const result = await runFixture({ brokenRequire: true });
+  assert.notEqual(result.status, 0, 'A broken public require branch passed installed-package qualification.');
 });

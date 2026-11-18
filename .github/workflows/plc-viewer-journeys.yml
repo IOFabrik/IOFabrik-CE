@@ -1,6 +1,7 @@
 name: PLC viewer journeys
 
 on:
+  pull_request:
   push:
     branches: [main]
   workflow_dispatch:
@@ -10,7 +11,7 @@ permissions:
 
 jobs:
   installed-package-journeys:
-    name: Installed-package journeys across seven PLC layers
+    name: Installed-package browsing and comparison journeys
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -34,7 +35,7 @@ jobs:
       - name: Check frontend and installed package
         run: npm --prefix frontend run ci:guards
 
-      - name: Require the seven application journeys
+      - name: Require browsing and eager comparison journeys
         env:
           PLC_JOURNEY_REPORT: ${{ runner.temp }}/plc-viewer-journeys.json
         run: npm --prefix frontend run test:plc-journeys
