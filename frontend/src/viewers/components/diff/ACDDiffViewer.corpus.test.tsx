@@ -129,7 +129,7 @@ async function assertStructuredText(comparison: CapturedACDComparison, expected:
 }
 
 describe.skipIf(!corpusPath)('actual captured ACD pairs through the installed public package', () => {
-  it.each(cases)('$name retains the complete independent byte oracle and exposes only captured Git subjects', async oracle => {
+  it.each(cases)('retains the complete independent byte oracle and exposes only captured Git subjects for ACD corpus case %#', async oracle => {
     const capture: ACDComparisonCapture = JSON.parse(readFileSync(join(dirname(corpusPath!), 'captures', `${oracle.name}.json`), 'utf8'));
     const comparison = await openCapturedACDComparison(capture, new AbortController().signal);
     expect(capture.hasError).toBe(false);

@@ -216,8 +216,12 @@ export async function loadRealCorpusInputs(env) {
   }
   const required = [
     owner('L5XDiffViewer.corpus.test.tsx', 'uses installed public modules, declarations, and styles for both required corpora'),
-    ...l5x.data.map((_, index) => owner('L5XDiffViewer.corpus.test.tsx', `retains A-to-C source and semantic ownership for corpus case ${index}`)),
-    ...acd.data.map(row => owner('ACDDiffViewer.corpus.test.tsx', `${row.name} retains the complete independent byte oracle and exposes only captured Git subjects`)),
+    ...l5x.data.flatMap((_, index) => [
+      `retains A-to-C source and semantic ownership for corpus case ${index}`,
+      `compares genuine corpus case ${index} to itself and reverses original owner records`,
+    ].map(title => owner('L5XDiffViewer.corpus.test.tsx', title))),
+    ...acd.data.map((_, index) => owner('ACDDiffViewer.corpus.test.tsx',
+      `retains the complete independent byte oracle and exposes only captured Git subjects for ACD corpus case ${index}`)),
     ...navigationTitles.map(title => owner('ACDNavigation.real-project.test.tsx', title)),
     ...lifecycle.data.cases.flatMap(row => [
       `${row.key}: characterizes exact captured A originals before any Refresh`,

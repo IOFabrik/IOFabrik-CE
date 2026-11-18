@@ -135,6 +135,33 @@ test('validates all four real-corpus manifests with explicit inspected origins',
   } finally { await rm(fixture.directory, { recursive: true, force: true }); }
 });
 
+test('keeps long ACD case names out of formatter-dependent assertion identities', async () => {
+  const fixture = await corpusFixture();
+  try {
+    const row = fixture.values.IOFABRIK_ACD_COMPARISON_CORPUS[0];
+    row.name = 'long controlled fixture identity with quotes '.repeat(3);
+    await writeFile(resolve(fixture.directory, 'captures', `${row.name}.json`), '{}');
+    await writeFile(fixture.env.IOFABRIK_ACD_COMPARISON_CORPUS, JSON.stringify(fixture.values.IOFABRIK_ACD_COMPARISON_CORPUS));
+    const loaded = await journeys.loadRealCorpusInputs(fixture.env);
+    const acd = loaded.required.filter(item => item.suite.endsWith('/ACDDiffViewer.corpus.test.tsx'));
+    assert.deepEqual(acd.map(item => item.title), acdKinds.map((_, index) =>
+      `retains the complete independent byte oracle and exposes only captured Git subjects for ACD corpus case ${index}`));
+  } finally { await rm(fixture.directory, { recursive: true, force: true }); }
+});
+
+test('requires each genuine L5X self and reverse case as well as its forward comparison', async () => {
+  const fixture = await corpusFixture();
+  try {
+    const loaded = await journeys.loadRealCorpusInputs(fixture.env);
+    for (const index of [0, 1, 2]) {
+      const title = `compares genuine corpus case ${index} to itself and reverses original owner records`;
+      assert.ok(loaded.required.some(item => item.title === title), `Missing self/reverse case ${index}`);
+      const records = [...complete(), ...loaded.required.filter(item => item.title !== title)];
+      assert.throws(() => journeys.verifyRequiredJourneys(reports(records), loaded.required), /real corpus/);
+    }
+  } finally { await rm(fixture.directory, { recursive: true, force: true }); }
+});
+
 test('cannot qualify a real corpus after an agreed ACD scenario was filtered out', async () => {
   const fixture = await corpusFixture();
   try {
