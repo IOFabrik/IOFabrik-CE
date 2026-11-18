@@ -1,9 +1,8 @@
 import { render, screen, within } from '@testing-library/react';
-import { clearAOIs, getInstructionParameterLabels, registerAOIsFromController,
-  type Instruction, type NormalizedController, type NormalizedRoutine, type VirtualizedLadderDiagramProps } from 'ladder-visualizer';
+import { clearAOIs, getInstructionParameterLabels, parseDocumentString, registerAOIsFromController,
+  type VirtualizedLadderDiagramProps } from 'ladder-visualizer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { NavigationComparisonInspector } from './NavigationComparisonInspector';
-import { controller as aoiController } from './routine-fixtures.test-support';
 import type { L5XDiffNavigationEntity, RoutineOwnerKind } from './types';
 import type { TabData } from '../../file/l5x/useTabs';
 
@@ -19,20 +18,18 @@ vi.mock('ladder-visualizer', async importOriginal => {
   };
 });
 
-const instruction: Instruction = { mnemonic: 'Shared', category: 'aoi', operands: ['Instance', 'Value'] };
-const routine: NormalizedRoutine = {
-  name: 'Logic', type: 'RLL', rungs: [{ number: 0, raw: 'Shared(Instance,Value);',
-    elements: [instruction], instructions: [instruction],
-  }],
-};
-
-function revision(parameterName: string, ownerKind: RoutineOwnerKind): NormalizedController {
-  const controller = aoiController('aoi', '');
-  controller.aois[0].parameters = [{ name: parameterName, tagType: 'Base', dataType: 'DINT', usage: 'Input',
-    required: true, visible: true, externalAccess: 'ReadWrite' }];
-  if (ownerKind === 'aoi') controller.aois[0].routines = [routine];
-  else controller.programs = [{ name: 'Main', tags: [], parameters: [], localTags: [], routines: [routine] }];
-  return controller;
+// Controlled source-backed revisions retain exact routine resource ownership.
+function revision(parameterName: string, ownerKind: RoutineOwnerKind) {
+  const routines = '<Routines><Routine Name="Logic" Type="RLL"><RLLContent><Rung Number="0" Type="N"><Text><![CDATA[Shared(Instance,Value);]]></Text></Rung></RLLContent></Routine></Routines>';
+  const source = `<RSLogix5000Content SoftwareRevision="34.01" TargetType="Controller" TargetName="C"><Controller Name="C">
+    <AddOnInstructionDefinitions><AddOnInstructionDefinition Name="Shared"><Parameters><Parameter Name="${parameterName}" TagType="Base" DataType="DINT" Usage="Input" Required="true" Visible="true" ExternalAccess="ReadWrite" /></Parameters>
+      ${ownerKind === 'aoi' ? routines : ''}</AddOnInstructionDefinition></AddOnInstructionDefinitions>
+    ${ownerKind === 'program' ? `<Programs><Program Name="Main">${routines}</Program></Programs>` : ''}
+  </Controller></RSLogix5000Content>`;
+  const document = parseDocumentString(source, 'l5x').data!;
+  const controller = document.resources.find(resource => resource.kind === 'controller')!.data;
+  const routine = (ownerKind === 'aoi' ? controller.aois[0] : controller.programs[0]).routines[0];
+  return { controller, document, routine };
 }
 
 afterEach(() => clearAOIs());
@@ -41,7 +38,7 @@ describe('unchanged routine comparison context', () => {
   it.each(['program', 'aoi'] as const)('renders each %s routine with the AOI labels from its own revision despite unrelated global metadata', ownerKind => {
     const previous = revision('OldParameter', ownerKind);
     const current = revision('NewParameter', ownerKind);
-    registerAOIsFromController(revision('UnrelatedParameter', ownerKind));
+    registerAOIsFromController(revision('UnrelatedParameter', ownerKind).controller);
     expect(getInstructionParameterLabels('Shared')).toContain('UnrelatedParameter');
     const data: TabData = ownerKind === 'program'
       ? { type: 'routine', programIndex: 0, routineIndex: 0, programName: 'Main', routineName: 'Logic' }
@@ -49,9 +46,10 @@ describe('unchanged routine comparison context', () => {
     const entity: L5XDiffNavigationEntity = {
       kind: 'navigation', semanticId: 'context', navigatorItemId: 'context',
       tab: { id: 'context', semanticId: 'context', kind: 'navigation', title: 'Logic' },
-      oldContext: { state: 'available', controller: previous }, newContext: { state: 'available', controller: current },
-      oldSelection: { data, value: routine, owner: ownerKind === 'program' ? previous.programs[0] : previous.aois[0], origins: [] },
-      newSelection: { data, value: routine, owner: ownerKind === 'program' ? current.programs[0] : current.aois[0], origins: [] },
+      oldContext: { state: 'available', controller: previous.controller, document: previous.document },
+      newContext: { state: 'available', controller: current.controller, document: current.document },
+      oldSelection: { data, value: previous.routine, owner: ownerKind === 'program' ? previous.controller.programs[0] : previous.controller.aois[0], origins: [] },
+      newSelection: { data, value: current.routine, owner: ownerKind === 'program' ? current.controller.programs[0] : current.controller.aois[0], origins: [] },
       pairing: 'matched', changes: [],
     };
 
@@ -69,7 +67,7 @@ describe('unchanged routine comparison context', () => {
 });
 
 it.each(['aoi-parameters', 'program-declarations'] as const)('keeps unchanged %s browsable when the organizer shows context', type => {
-  const controller = revision('RunInput', 'program');
+  const { controller } = revision('RunInput', 'program');
   controller.programs[0].tags = [{ name: 'RunInput', scope: 'Program', tagType: 'Base', dataType: 'BOOL' }];
   const data = type === 'aoi-parameters' ? { type, aoiName: 'Shared' } : { type, programName: 'Main', programIndex: 0 };
   const entity: L5XDiffNavigationEntity = {

@@ -1,7 +1,7 @@
 import { memo, useCallback, useMemo, useState, type ReactNode } from 'react';
 import { createInstructionContextFromController, findSourceElement, SourceAttributeInspector, TagTable,
   type NormalizedAOI, type NormalizedDataType, type NormalizedModule, type NormalizedProgram,
-  type NormalizedRoutine, type NormalizedTag, type NormalizedTask, type NormalizedTrend } from 'ladder-visualizer';
+  type NormalizedRoutine, type NormalizedTag, type NormalizedTask, type NormalizedTrend, type PlcDocument } from 'ladder-visualizer';
 import { Button } from '../../../../shared/ui/button';
 import DeclarationView from '../../file/l5x/DeclarationView';
 import ProgramDeclarations from '../../file/l5x/ProgramDeclarations';
@@ -46,6 +46,31 @@ const SourceLocation = memo(function SourceLocation({ selection, context, label 
       <ul className="max-h-32 overflow-auto">{file.diagnostics.map((issue, index) => <li key={index}>{issue.message}</li>)}</ul>
     </section>)}
   </section>;
+});
+
+const RoutineContext = memo(function RoutineContext({ document, routine, instructionContext }: {
+  document?: PlcDocument; routine: NormalizedRoutine;
+  instructionContext?: ReturnType<typeof createInstructionContextFromController>;
+}) {
+  const notice = useMemo(() => {
+    if (!['ST', 'RLL', 'FBD'].includes(routine.type)) return undefined;
+    const unavailable = 'This routine body is unavailable in this view. Use Raw to inspect its original source.';
+    if (!document) return unavailable;
+    const resource = unique(document.resources.filter(item => item.kind === 'routine' && item.data === routine));
+    const source = resource && unique(document.sourceElements?.filter(item => item.name === 'Routine' && item.sourcePath === resource.sourcePath) ?? []);
+    const bodies = source ? document.sourceElements?.filter(item => item.parentPath === source.sourcePath
+      && ['STContent', 'RLLContent', 'FBDContent'].includes(item.name)) ?? [] : [];
+    // Normalized ST/RLL content combines edit bodies. Only the library's changed
+    // routine records expose independent bodies, so context must retain Raw recovery.
+    if (bodies.length > 1) return 'Separate routine edit body views are unavailable here. Use Raw to inspect each original body.';
+    if (bodies.length !== 1 || bodies[0].name !== `${routine.type}Content`
+      || routine.type === 'FBD' && Object.prototype.hasOwnProperty.call(bodies[0].attributes, 'OnlineEditType')) {
+      return unavailable;
+    }
+    return undefined;
+  }, [document, routine]);
+  return notice ? <p role="status" className="p-3 text-xs text-theme-secondary">{notice}</p>
+    : <L5XRoutineViewer document={document} routine={routine} instructionContext={instructionContext} />;
 });
 
 /** All detail values are the selected originals. Symbolic related links require a unique target in this revision. */
@@ -153,7 +178,7 @@ const ContextDetails = memo(function ContextDetails({ context, selection, side, 
     case 'watch-lists': details = <ControllerCollections controller={controller} type="watch-lists" document={document} />; break;
     case 'trend': details = <TrendDetails trend={value as NormalizedTrend} document={document} />; break;
     case 'routine':
-    case 'aoi-routine': details = <div className="h-96"><L5XRoutineViewer document={document} routine={value as NormalizedRoutine} instructionContext={instructionContext} /></div>; break;
+    case 'aoi-routine': details = <div className="h-96"><RoutineContext document={document} routine={value as NormalizedRoutine} instructionContext={instructionContext} /></div>; break;
     default: details = properties;
   }
   return <>{missingTarget && <p role="status" className="text-xs text-theme-secondary">This related entry has no reliable original target. Select it in the Project Organizer.</p>}{details}</>;
