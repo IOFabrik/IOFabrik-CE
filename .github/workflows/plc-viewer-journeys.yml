@@ -27,10 +27,17 @@ jobs:
 
       - name: Install immutable dependencies
         env:
+          GH_TOKEN: ${{ secrets.LADDER_VISUALIZER_READ_TOKEN }}
           GIT_CONFIG_COUNT: '1'
           GIT_CONFIG_KEY_0: url.https://github.com/.insteadOf
           GIT_CONFIG_VALUE_0: ssh://git@github.com/
-        run: npm --prefix frontend ci
+        run: |
+          if [ -z "${GH_TOKEN:-}" ]; then
+            echo "LADDER_VISUALIZER_READ_TOKEN must grant read access to the private IOFabrik/ladder-visualizer dependency." >&2
+            exit 1
+          fi
+          gh auth setup-git --hostname github.com
+          npm --prefix frontend ci
 
       - name: Check frontend and installed package
         run: npm --prefix frontend run ci:guards
