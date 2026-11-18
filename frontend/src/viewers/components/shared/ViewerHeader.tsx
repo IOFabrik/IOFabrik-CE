@@ -55,20 +55,24 @@ function ViewerHeaderInner({
   }, [filePath]);
 
   return (
-    <div className="flex items-center gap-2 px-4 py-2 bg-viewer-header border-b border-theme-default text-sm text-theme-secondary">
-      <Icon size={ICON_SIZES.sm} className="flex-shrink-0" />
-      <span className="truncate flex-1">{filePath}</span>
-      {extraContent}
-      <Button
-        variant="secondary"
-        size="sm"
-        onClick={handleOpenInDefaultApp}
-        className="shrink-0 text-xs"
-        title="Open in default application"
-      >
-        <ExternalLink size={ICON_SIZES.xs} />
-        Open in Default App
-      </Button>
+    <div className="flex min-w-0 flex-wrap items-center gap-2 px-4 py-2 bg-viewer-header border-b border-theme-default text-sm text-theme-secondary">
+      <div className="flex min-w-0 flex-1 basis-full items-center gap-2 sm:basis-0">
+        <Icon size={ICON_SIZES.sm} className="flex-shrink-0" />
+        <span className="truncate">{filePath}</span>
+      </div>
+      <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
+        {extraContent}
+        <Button
+          variant="secondary"
+          size="sm"
+          onClick={handleOpenInDefaultApp}
+          className="shrink-0 text-xs"
+          title="Open in default application"
+        >
+          <ExternalLink size={ICON_SIZES.xs} />
+          Open in Default App
+        </Button>
+      </div>
     </div>
   );
 }
