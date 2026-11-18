@@ -603,14 +603,20 @@ func (g *GitService) captureACDComparison(ctx context.Context, repo string, requ
 		})
 	}
 	var watchScopes []comparisonWatchScope
-	if request.Kind == "working" && !newUnknown {
+	if request.Kind == "working" {
 		if !g.comparisonPolicyUnchanged(ctx, repo) {
 			return fail()
 		}
-		if err = g.captureReadPolicy(ctx, repo, true, request.Path, request.OldPath, newSource); err != nil {
+		readPaths := []string{request.Path, request.OldPath, newSource}
+		for _, file := range files {
+			readPaths = append(readPaths, file.Path, file.OldPath)
+		}
+		if err = g.captureReadPolicy(ctx, repo, true, readPaths...); err != nil {
 			return fail()
 		}
-		watchScopes = comparisonRequestedScopes(repo, FileComparisonRequest{Kind: "working", Path: newSource})
+		if !newUnknown {
+			watchScopes = comparisonRequestedScopes(repo, FileComparisonRequest{Kind: "working", Path: newSource})
+		}
 	}
 	watchFence, watchErr := g.comparisonCaptureWatch(ctx, repo, request, watchScopes...)
 	if watchErr != nil {
@@ -676,6 +682,20 @@ func (g *GitService) captureACDComparison(ctx context.Context, repo string, requ
 		if acdpair.SafeSourcePath(file.Path) || acdpair.SafeSourcePath(oldPath) {
 			raw.Binary = true
 		} else {
+			if request.Kind == "working" && acdpair.SafePath(file.Path) {
+				if _, inContext := currentSide.bytes[file.Path]; !inContext {
+					// Physical renames can leave both project contexts. Arm the exact
+					// current original and its attributes before reading any bytes.
+					for _, scope := range comparisonRequestedScopes(repo, FileComparisonRequest{Kind: "working", Path: file.Path}) {
+						if scope.recursive {
+							continue
+						}
+						if err := watchFence.bindReadPath(ctx, scope.path); err != nil {
+							return fail()
+						}
+					}
+				}
+			}
 			previousPhysical = g.captureACDPhysicalSource(ctx, repo, oldTree, previousSide, oldPath, &budget)
 			currentPhysical = g.captureACDPhysicalSource(ctx, repo, currentTree, currentSide, file.Path, &budget)
 			if previousPhysical.changed || currentPhysical.changed {

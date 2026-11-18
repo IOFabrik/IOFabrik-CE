@@ -4,6 +4,7 @@ import ACDDiffViewer from './ACDDiffViewer';
 import { ComparisonSourceKind } from '../../../../bindings/iofabrik/services/models';
 import { buildWorkingTreeDiffRequest, buildCommitDiffRequest } from '../../registry/diff-request-adapters';
 import { capture, contentRoot, revision, stPath, tagPath } from './acd-comparison-fixtures.test-support';
+import { EXPLORER_PREVIEWS_INVALIDATED_EVENT } from '../../../shared/runtime/explorer-preview-events';
 
 const bridge = vi.hoisted(() => ({ capture: vi.fn(), other: vi.fn(), generate: vi.fn(),
   repo: { previewNotification: null as null | { operationId: string; repoPath: string; filePath: string; published: boolean; status: string; message: string },
@@ -65,6 +66,36 @@ beforeEach(() => {
 });
 
 describe('captured ACD review lifetime', () => {
+  it.each(['current', 'previous'])('marks an outside-context %s physical original outdated without recapturing', async side => {
+    const report = physicalPair('cross-root-physical', 'Projects/Plant.ACD', 'Projects/Plant.ACD', 'renamed');
+    const outside = `Other/Separate.preview/${stPath}`;
+    const record = report.fileDiffs[0];
+    if (side === 'current') {
+      record.file.path = outside;
+      record.newRevision.path = outside;
+      record.fileDiff.path = outside;
+    } else {
+      record.file.oldPath = outside;
+      record.oldRevision.path = outside;
+      record.fileDiff.oldPath = outside;
+    }
+    bridge.capture.mockResolvedValueOnce(report);
+    render(<ACDDiffViewer {...request} />);
+    await screen.findByRole('region', { name: 'PLC file comparison' });
+    act(() => window.dispatchEvent(new CustomEvent(EXPLORER_PREVIEWS_INVALIDATED_EVENT,
+      { detail: { repoPath: '/repo', relativePath: `${outside}.uncaptured` } })));
+    expect(screen.queryByText(/This review is outdated/)).not.toBeInTheDocument();
+    act(() => window.dispatchEvent(new CustomEvent(EXPLORER_PREVIEWS_INVALIDATED_EVENT,
+      { detail: { repoPath: '/repo', relativePath: outside } })));
+    expect(await screen.findByText(/This review is outdated/)).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
+    expect(await within(screen.getByRole('region', { name: 'Current version original source' })).findByText('Value := 2;')).toBeVisible();
+    await act(async () => { window.dispatchEvent(new Event('focus')); });
+    expect(bridge.capture).toHaveBeenCalledOnce();
+    expect(bridge.generate).not.toHaveBeenCalled();
+    expect(bridge.other).not.toHaveBeenCalled();
+  });
+
   it('opens the captured current source and keeps that target through pending and failed Refresh', async () => {
     const next = deferred();
     bridge.capture.mockResolvedValueOnce(sourcePair('source-A', 'Projects/Old.ACD', 'Moved/Current.ACD'));

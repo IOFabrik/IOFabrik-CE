@@ -23,7 +23,8 @@ import type { TabData } from '../file/l5x/useTabs';
 import type { L5XDiffNavigationEntity, L5XDiffTabDescriptor } from './l5x-layout-diff/types';
 
 const reviewPaths = (comparison: CapturedACDComparison) => [comparison.previous.metadata.sourcePath, comparison.previous.metadata.previewPath,
-  comparison.current.metadata.sourcePath, comparison.current.metadata.previewPath];
+  comparison.current.metadata.sourcePath, comparison.current.metadata.previewPath,
+  ...comparison.subjects.flatMap(subject => [subject.record.oldRevision.path, subject.record.newRevision.path])];
 const normalizePath = (path: string) => path.replace(/\\/g, '/').toLowerCase();
 const failures: Record<string, string> = {
   missing: 'No generated preview was found for this version of the ACD.',
