@@ -141,7 +141,6 @@ const requiredACDBehaviors = ['structured-text', 'aoi-definition-context', 'hist
   'identical-snapshots', 'stale-working-source', 'direct-fbd-and-structured-text'];
 const requiredL5XBehaviors = ['temperature-control-history', 'saved-data-history', 'description-only-history'];
 const navigationTitles = [
-  'keeps exact native originals and physical origins across all seven layers and private context',
   'keeps real equal-name AOI routines distinct by exact owner and sidecar origin',
   'opens a native AOI local datatype link with the exported original rather than its catalog clone',
   'retains Local slot zero, moved module ancestors and removed original modules',
@@ -199,6 +198,18 @@ export async function loadRealCorpusInputs(env) {
   inspectedRepositories(acd.data, acd.variable);
   inspectedRepositories(Object.values(navigation.data.captures ?? {}), navigation.variable);
   inspectedRepositories(lifecycle.data.cases, lifecycle.variable);
+  const targets = navigation.data.targets;
+  const nativeLayers = ['controller', 'tag', 'task', 'program', 'data-type', 'aoi', 'module'];
+  if (!Array.isArray(targets) || !nativeLayers.every(kind => targets.some(target => target.kind === kind))) {
+    throw new Error(`${navigation.variable} requires original navigation targets for all seven layers.`);
+  }
+  if (targets.some(target => !navigation.data.captures[target.fixture]
+    || !['old', 'new'].includes(target.side) || !nativeLayers.includes(target.kind)
+    || typeof target.name !== 'string' || !target.name || typeof target.path !== 'string' || !target.path)) {
+    throw new Error(`${navigation.variable} requires navigation targets owned by inspected captures.`);
+  }
+  const originalFixtures = [...new Set(targets.map(target => target.fixture))];
+  inspectedRepositories(originalFixtures.map(key => navigation.data.captures[key]), navigation.variable);
   requireCases(l5x.data, 'Name', requiredL5XBehaviors, l5x.variable);
   requireCases(acd.data, 'name', requiredACDBehaviors, acd.variable);
   requireCases(lifecycle.data.cases, 'key', [], lifecycle.variable);
@@ -222,6 +233,10 @@ export async function loadRealCorpusInputs(env) {
     ].map(title => owner('L5XDiffViewer.corpus.test.tsx', title))),
     ...acd.data.map((_, index) => owner('ACDDiffViewer.corpus.test.tsx',
       `retains the complete independent byte oracle and exposes only captured Git subjects for ACD corpus case ${index}`)),
+    ...originalFixtures.map((_, index) => ({
+      ...owner('ACDNavigation.real-project.test.tsx', 'keeps exact native originals and physical origins across all seven layers and private context'),
+      ancestorTitles: ['real captured PLC navigation, opt-in external corpus', `native original fixture ${index}`],
+    })),
     ...navigationTitles.map(title => owner('ACDNavigation.real-project.test.tsx', title)),
     ...lifecycle.data.cases.flatMap(row => [
       `${row.key}: characterizes exact captured A originals before any Refresh`,

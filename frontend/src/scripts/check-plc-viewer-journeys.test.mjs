@@ -110,7 +110,12 @@ async function corpusFixture() {
   const acd = acdKinds.map((kind, index) => ({ name: `pair-${index}`, repoPath: directory,
     request: { kind: 'working', path: 'Source.ACD' }, expectation: { kind }, origin: origin(repositories[index % 2]) }));
   for (const row of acd) await writeFile(resolve(directory, 'captures', `${row.name}.json`), '{}');
-  const nav = { captures: Object.fromEntries(repositories.map((repository, index) => [`pair-${index}`, { capturePath: capture, origin: origin(repository) }])) };
+  const nav = {
+    captures: Object.fromEntries(repositories.map((repository, index) => [`pair-${index}`, { capturePath: capture, origin: origin(repository) }])),
+    targets: ['controller', 'tag', 'task', 'program', 'data-type', 'aoi', 'module'].map((kind, index) => ({
+      fixture: `pair-${index % 2}`, side: 'new', kind, name: `Original-${index}`, path: `Original-${index}.xml`,
+    })),
+  };
   const lifecycle = { cases: repositories.map((repository, index) => ({ key: `project-${index}`, captureA: capture, captureB: capture, origin: origin(repository) })) };
   const values = { IOFABRIK_COMPARISON_CORPUS: l5x, IOFABRIK_ACD_COMPARISON_CORPUS: acd,
     IOFABRIK_PLC_NAV_CORPUS: nav, IOFABRIK_PLC_LIFECYCLE_CORPUS: lifecycle };
@@ -159,6 +164,38 @@ test('requires each genuine L5X self and reverse case as well as its forward com
       const records = [...complete(), ...loaded.required.filter(item => item.title !== title)];
       assert.throws(() => journeys.verifyRequiredJourneys(reports(records), loaded.required), /real corpus/);
     }
+  } finally { await rm(fixture.directory, { recursive: true, force: true }); }
+});
+
+test('requires every native navigation layer before scheduling fixture-owned assertions', async () => {
+  const fixture = await corpusFixture();
+  try {
+    fixture.values.IOFABRIK_PLC_NAV_CORPUS.targets.pop();
+    await writeFile(fixture.env.IOFABRIK_PLC_NAV_CORPUS, JSON.stringify(fixture.values.IOFABRIK_PLC_NAV_CORPUS));
+    await assert.rejects(() => journeys.loadRealCorpusInputs(fixture.env), /navigation.*layer/i);
+  } finally { await rm(fixture.directory, { recursive: true, force: true }); }
+});
+
+test('requires native navigation targets to name inspected captures', async () => {
+  const fixture = await corpusFixture();
+  try {
+    fixture.values.IOFABRIK_PLC_NAV_CORPUS.targets[0].fixture = 'unknown';
+    await writeFile(fixture.env.IOFABRIK_PLC_NAV_CORPUS, JSON.stringify(fixture.values.IOFABRIK_PLC_NAV_CORPUS));
+    await assert.rejects(() => journeys.loadRealCorpusInputs(fixture.env), /navigation.*capture/i);
+  } finally { await rm(fixture.directory, { recursive: true, force: true }); }
+});
+
+test('requires each original fixture under its exact navigation ancestor', async () => {
+  const fixture = await corpusFixture();
+  try {
+    const loaded = await journeys.loadRealCorpusInputs(fixture.env);
+    const originalTitle = 'keeps exact native originals and physical origins across all seven layers and private context';
+    const originals = loaded.required.filter(row => row.title === originalTitle);
+    assert.equal(originals.length, 2);
+    assert.deepEqual(originals.map(row => row.ancestorTitles), [0, 1].map(index => [
+      'real captured PLC navigation, opt-in external corpus', `native original fixture ${index}`,
+    ]));
+    assert.throws(() => journeys.verifyRequiredJourneys(reports([...complete(), ...loaded.required.slice(1)]), loaded.required));
   } finally { await rm(fixture.directory, { recursive: true, force: true }); }
 });
 

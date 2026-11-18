@@ -154,15 +154,17 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe.skipIf(!plan)('real captured PLC navigation, opt-in external corpus', () => {
-  it('keeps exact native originals and physical origins across all seven layers and private context', async () => {
-    for (const target of plan!.targets) {
-      const pair = await comparison(target.fixture);
-      const side = target.side === 'old' ? pair.previous : pair.current;
-      const source = available(side), original = targetValue(source.controller, target);
-      const model = navigation(pair);
-      const matches = selections(model, target.side, original);
-      expect(matches.some(selection => selection.origins.some(origin => origin.filePath === target.path))).toBe(true);
-    }
+  describe.each([...new Set(plan?.targets.map(target => target.fixture) ?? [])])('native original fixture %#', key => {
+    it('keeps exact native originals and physical origins across all seven layers and private context', async () => {
+      for (const target of plan!.targets.filter(target => target.fixture === key)) {
+        const pair = await comparison(target.fixture);
+        const side = target.side === 'old' ? pair.previous : pair.current;
+        const source = available(side), original = targetValue(source.controller, target);
+        const model = navigation(pair);
+        const matches = selections(model, target.side, original);
+        expect(matches.some(selection => selection.origins.some(origin => origin.filePath === target.path))).toBe(true);
+      }
+    });
   });
 
   it('keeps real equal-name AOI routines distinct by exact owner and sidecar origin', async () => {
