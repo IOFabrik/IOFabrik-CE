@@ -70,15 +70,19 @@ test('rejects a skipped duplicate even when one copy of a required assertion pas
 });
 
 const repositories = ['IOFabrik/AB-samples', 'nikteworks/proj_1-studio5000'];
+const acdKinds = ['structured-text', 'aoi-definition-context', 'historical-preview-unavailable',
+  'identical-snapshots', 'stale-working-source', 'direct-fbd-and-structured-text'];
+const l5xKinds = ['temperature-control-history', 'saved-data-history', 'description-only-history'];
 const origin = repository => ({ repository, commit: 'a'.repeat(40), softwareRevision: '34.01' });
 async function corpusFixture() {
   const directory = await mkdtemp(resolve(tmpdir(), 'plc-journey-contract-'));
   const source = resolve(directory, 'source.L5X'); await writeFile(source, '<RSLogix5000Content/>');
   const capture = resolve(directory, 'capture.json'); await writeFile(capture, '{}');
   await mkdir(resolve(directory, 'captures'));
-  const l5x = repositories.map((repository, index) => ({ Name: `history-${index}`, A: source, B: source, C: source, origin: origin(repository) }));
-  const acd = repositories.map((repository, index) => ({ name: `pair-${index}`, repoPath: directory,
-    request: { kind: 'working', path: 'Source.ACD' }, expectation: { kind: 'inspected-case' }, origin: origin(repository) }));
+  const l5x = l5xKinds.map((kind, index) => ({ Name: `history-${index}`, A: source, B: source, C: source,
+    expectation: { kind }, origin: origin(repositories[index % 2]) }));
+  const acd = acdKinds.map((kind, index) => ({ name: `pair-${index}`, repoPath: directory,
+    request: { kind: 'working', path: 'Source.ACD' }, expectation: { kind }, origin: origin(repositories[index % 2]) }));
   for (const row of acd) await writeFile(resolve(directory, 'captures', `${row.name}.json`), '{}');
   const nav = { captures: Object.fromEntries(repositories.map((repository, index) => [`pair-${index}`, { capturePath: capture, origin: origin(repository) }])) };
   const lifecycle = { cases: repositories.map((repository, index) => ({ key: `project-${index}`, captureA: capture, captureB: capture, origin: origin(repository) })) };
@@ -105,13 +109,40 @@ test('validates all four real-corpus manifests with explicit inspected origins',
   } finally { await rm(fixture.directory, { recursive: true, force: true }); }
 });
 
+test('cannot qualify a real corpus after an agreed ACD scenario was filtered out', async () => {
+  const fixture = await corpusFixture();
+  try {
+    fixture.values.IOFABRIK_ACD_COMPARISON_CORPUS.pop();
+    await writeFile(fixture.env.IOFABRIK_ACD_COMPARISON_CORPUS, JSON.stringify(fixture.values.IOFABRIK_ACD_COMPARISON_CORPUS));
+    await assert.rejects(() => journeys.loadRealCorpusInputs(fixture.env), /expected behavior/i);
+  } finally { await rm(fixture.directory, { recursive: true, force: true }); }
+});
+
+test('cannot qualify a real corpus after an agreed L5X history was filtered out', async () => {
+  const fixture = await corpusFixture();
+  try {
+    fixture.values.IOFABRIK_COMPARISON_CORPUS.pop();
+    await writeFile(fixture.env.IOFABRIK_COMPARISON_CORPUS, JSON.stringify(fixture.values.IOFABRIK_COMPARISON_CORPUS));
+    await assert.rejects(() => journeys.loadRealCorpusInputs(fixture.env), /expected behavior/i);
+  } finally { await rm(fixture.directory, { recursive: true, force: true }); }
+});
+
+test('rejects duplicate real case identities before executing parameterized tests', async () => {
+  const fixture = await corpusFixture();
+  try {
+    fixture.values.IOFABRIK_ACD_COMPARISON_CORPUS[1].name = fixture.values.IOFABRIK_ACD_COMPARISON_CORPUS[0].name;
+    await writeFile(fixture.env.IOFABRIK_ACD_COMPARISON_CORPUS, JSON.stringify(fixture.values.IOFABRIK_ACD_COMPARISON_CORPUS));
+    await assert.rejects(() => journeys.loadRealCorpusInputs(fixture.env), /unique/i);
+  } finally { await rm(fixture.directory, { recursive: true, force: true }); }
+});
+
 for (const mutation of ['empty', 'one corpus', 'uninspected', 'missing source', 'missing capture']) {
   test(`rejects ${mutation} real-corpus evidence without guessing from case names`, async () => {
     const fixture = await corpusFixture();
     try {
       const rows = fixture.values.IOFABRIK_COMPARISON_CORPUS;
       if (mutation === 'empty') rows.length = 0;
-      if (mutation === 'one corpus') rows[1].origin = rows[0].origin;
+      if (mutation === 'one corpus') for (const row of rows) row.origin = rows[0].origin;
       if (mutation === 'uninspected') delete rows[1].origin.softwareRevision;
       if (mutation === 'missing source') rows[0].A = resolve(fixture.directory, 'absent.L5X');
       if (mutation === 'missing capture') await rm(resolve(fixture.directory, 'captures/pair-0.json'));

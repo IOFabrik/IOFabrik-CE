@@ -133,6 +133,9 @@ export function verifyRequiredJourneys(testResults, realRequired = []) {
 const corpusVariables = ['IOFABRIK_COMPARISON_CORPUS', 'IOFABRIK_ACD_COMPARISON_CORPUS',
   'IOFABRIK_PLC_NAV_CORPUS', 'IOFABRIK_PLC_LIFECYCLE_CORPUS'];
 const requiredRepositories = ['IOFabrik/AB-samples', 'nikteworks/proj_1-studio5000'];
+const requiredACDBehaviors = ['structured-text', 'aoi-definition-context', 'historical-preview-unavailable',
+  'identical-snapshots', 'stale-working-source', 'direct-fbd-and-structured-text'];
+const requiredL5XBehaviors = ['temperature-control-history', 'saved-data-history', 'description-only-history'];
 const navigationTitles = [
   'keeps exact native originals and physical origins across all seven layers and private context',
   'keeps real equal-name AOI routines distinct by exact owner and sidecar origin',
@@ -161,6 +164,15 @@ function inspectedRepositories(rows, variable) {
     throw new Error(`${variable} must exercise both inspected source repositories.`);
   }
 }
+function requireCases(rows, key, behaviors, variable) {
+  const names = rows.map(row => row[key]);
+  if (names.some(name => typeof name !== 'string' || !name) || new Set(names).size !== names.length) {
+    throw new Error(`${variable} requires unique named cases.`);
+  }
+  if (!behaviors.every(kind => rows.some(row => row.expectation?.kind === kind))) {
+    throw new Error(`${variable} must retain every required expected behavior.`);
+  }
+}
 async function requireInput(path, variable) {
   if (typeof path !== 'string' || !path || !isAbsolute(path)) throw new Error(`${variable} requires absolute input paths.`);
   const bytes = await readFile(path).catch(() => { throw new Error(`${variable} references an unavailable input.`); });
@@ -183,6 +195,9 @@ export async function loadRealCorpusInputs(env) {
   inspectedRepositories(acd.data, acd.variable);
   inspectedRepositories(Object.values(navigation.data.captures ?? {}), navigation.variable);
   inspectedRepositories(lifecycle.data.cases, lifecycle.variable);
+  requireCases(l5x.data, 'Name', requiredL5XBehaviors, l5x.variable);
+  requireCases(acd.data, 'name', requiredACDBehaviors, acd.variable);
+  requireCases(lifecycle.data.cases, 'key', [], lifecycle.variable);
   for (const row of l5x.data) for (const path of [row.A, row.B, row.C]) await requireInput(path, l5x.variable);
   for (const row of acd.data) {
     if (typeof row.name !== 'string' || !row.name || /[\\/]/.test(row.name) || !row.expectation?.kind) {
