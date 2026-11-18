@@ -36,6 +36,21 @@ installed Git revision, public exports, and absence of a source-checkout link.
 The `PLC viewer journeys` workflow runs on pull requests, pushes to `main`, and
 manual dispatch with Node.js 22.
 
+Hosted installation requires the `LADDER_VISUALIZER_READ_TOKEN` secret for the
+private `IOFabrik/ladder-visualizer` dependency. Restrict the credential to that
+repository with **Contents: read** permission. The default `github.token` covers
+the current repository and cannot supply this cross-repository access. See the
+[checkout private-repository guidance](https://github.com/actions/checkout/blob/main/README.md#checkout-multiple-repos-private).
+
+The install step supplies the secret as step-local `GH_TOKEN` and runs
+`gh auth setup-git --hostname github.com` before `npm --prefix frontend ci`.
+The command configures GitHub CLI as the Git credential helper for that host. See
+[GitHub CLI authentication](https://docs.github.com/en/github-cli/github-cli/authenticating-with-github-cli)
+and the [`gh auth setup-git` reference](https://cli.github.com/manual/gh_auth_setup-git).
+If the secret is unavailable, including in a fork pull request, the step fails
+before installation. Local installs use your existing authorized Git credentials.
+Local checks do not establish hosted credential availability or a passing hosted run.
+
 The suites model Wails transport. They do not verify native Windows behavior,
 publisher signatures through the desktop application, or SDK execution. Record
 browser layout, console observations, and native measurements separately.
