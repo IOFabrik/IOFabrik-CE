@@ -57,12 +57,13 @@ const browsingOwners = {
 // titles from another suite cannot stand in for a missing or filtered journey.
 export const requiredComparisonJourneys = {
   shell: [
-    owner('ACDDiffViewer.test.tsx', 'loads all complete contexts and subjects once, then selects Pretty and exact Raw without bridge reads'),
-    owner('ACDDiffViewer.test.tsx', 'keeps the actual FBD sheet mounted through keyboard tab selection and Raw'),
+    owner('ACDDiffViewer.test.tsx', 'captures complete contexts once and projects selected Pretty details from those bytes'),
+    owner('ACDDiffViewer.test.tsx', 'restores the FBD sheet after releasing an inactive detail and keeps it mounted through Raw'),
   ],
   tags: [
     owner('l5x-layout-diff/EntityDiffInspector.test.tsx', 'keeps same-name controller tags, program tags and locals under different owners separate'),
     owner('l5x-layout-diff/EntityDiffInspector.test.tsx', 'keeps a raw tag description change on its own row pair without expanding inferred members'),
+    owner('bounded-acd-comparison.test.ts', 'marks only the changed inline parameter while keeping its sibling and owner neutral'),
   ],
   tasks: [owner('l5x-layout-diff/L5XLayoutDiffViewer.comparison.test.tsx', 'opens task-only settings and schedules without comparison totals')],
   programs: [owner('l5x-layout-diff/comparison-organizer.occurrences.test.ts', 'retains task and logical-model move locations with the exact original program')],
@@ -77,6 +78,7 @@ export const requiredComparisonJourneys = {
   ],
   sources: [
     owner('ACDDiffViewer.test.tsx', 'keeps each physical file scoped when its descriptor and sidecar change together'),
+    owner('ACDOriginalSource.test.tsx', 'mounts only one original editor per side and reads another collection file only when selected'),
     ...['program', 'aoi'].map(kind => ({
       ...owner('l5x-layout-diff/RoutineContentDiff.test.tsx', 'shares highlighted ST lines with exact source numbers and no excerpt reads'),
       ancestorTitles: [`${kind} routine presentation`],
@@ -92,6 +94,8 @@ export const requiredComparisonJourneys = {
     owner('ACDDiffViewer.test.tsx', 'keeps missing historical context unavailable without opening an invented empty preview'),
     owner('ACDDiffViewer.test.tsx', 'keeps an independently healthy ST subject Pretty beside a malformed captured file'),
     owner('ACDDiffViewer.test.tsx', 'offers exact invalid UTF-8 originals without silently replacing their bytes with text'),
+    owner('ACDDiffViewer.test.tsx', 'shows fatal parser errors outside Developer Mode and preserves original sources'),
+    owner('ACDDiffViewer.test.tsx', 'retains both proven originals after an unchanged context detail exceeds its parsing limit'),
     owner('ACDComparisonAvailability.test.tsx', 'keeps per-side missing definition notices beside supported physical file details'),
     owner('l5x-layout-diff/comparison-organizer.occurrences.test.ts', 'keeps every ambiguous original destination side-specific instead of overwriting equal names'),
     owner('l5x-layout-diff/RoutineVariants.test.tsx', 'selects exact ST edit bodies separately without flattening Current and PendingEdits'),
@@ -99,6 +103,7 @@ export const requiredComparisonJourneys = {
   ],
   lifetime: [
     owner('ACDDiffViewer.lifecycle.test.tsx', 'retains the loaded sources and changed files until a complete Refresh succeeds'),
+    owner('ACDDiffViewer.lifecycle.test.tsx', 'keeps selected details on the published capture across tab changes until explicit Refresh'),
     owner('ACDDiffViewer.lifecycle.test.tsx', 'keeps a failed Refresh review usable and outdated until an explicit retry'),
     owner('ACDDiffViewer.lifecycle.test.tsx', 'rejects a canceled Refresh completion after a newer Refresh has succeeded'),
     owner('ACDDiffViewer.lifecycle.test.tsx', 'reuses current-source generation and marks publication outdated even after project refresh fails'),
@@ -152,7 +157,7 @@ const navigationTitles = [
   'uses only direct public FBD property records while each full context retains its own AOI definition',
   'renders supplied FBD direct labels with neutral per-side actual ports and no normalized overlay',
   'opens the real ACD organizer and unchanged context through production routing with one capture',
-  'shows both exact nested native port addresses without pairing port occurrences across sides',
+  'browses both exact nested native port addresses independently on each captured side',
 ];
 function inspectedRepositories(rows, variable) {
   if (!Array.isArray(rows) || rows.length === 0) throw new Error(`${variable} must contain inspected cases.`);
@@ -322,7 +327,7 @@ async function main() {
     if (process.env.PLC_JOURNEY_REPORT) {
       await writeFile(resolve(process.env.PLC_JOURNEY_REPORT), JSON.stringify(evidence, null, 2) + '\n', { flag: 'wx' });
     }
-    console.log(`PLC installed-package journeys passed: ${tests.numPassedTests} tests across browsing and eager comparison journeys, no skipped journeys.`);
+    console.log(`PLC installed-package journeys passed: ${tests.numPassedTests} tests across browsing and captured comparison journeys, no skipped journeys.`);
     console.log('Native Windows GUI and Logix SDK qualification remains a separate gate.');
   } finally {
     try { await retainVitestReport(reportPath, process.env.PLC_JOURNEY_REPORT); }

@@ -55,6 +55,12 @@ export interface L5XDiffTabDescriptor {
   subtitle?: string;
 }
 
+/** Small presentation state may survive when an inactive captured model is released. */
+export interface RoutineComparisonViewProps {
+  fbdSheetIndexes?: Readonly<Partial<Record<'previous' | 'current', number>>>;
+  onFbdSheetIndexChange?: (side: 'previous' | 'current', sheetIndex: number) => void;
+}
+
 interface L5XDiffEntityBase {
   kind: L5XDiffTabKind;
   semanticId: string;

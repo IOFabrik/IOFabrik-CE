@@ -10,7 +10,7 @@ export const ACDParserStatus = memo(function ACDParserStatus({ label, diagnostic
   if (!issues.length) return null;
   return <section aria-label={`${label} parser errors`} className="space-y-1 break-words">
     <p>{label}: {issues.some(issue => issue.code === 'XML_NODE_LIMIT_EXCEEDED')
-      ? 'Pretty could not load this content within the 100,000-element parsing limit. PLC changes could not be evaluated. Raw remains available.'
+      ? 'Pretty could not load this content within its parsing limit. PLC changes could not be evaluated. Raw remains available.'
       : 'Pretty could not load this content. Use Raw to inspect the captured files.'}</p>
     <details open>
       <summary>Parser error details</summary>

@@ -5,7 +5,7 @@ import { buildOrganizerTree, type OrganizerNode } from '../../shared/l5x-organiz
 import * as organizer from './comparison-organizer';
 import { buildL5XDiffLayoutViewModel } from './adapter';
 import { capture, revision, routinePath, stPath } from '../acd-comparison-fixtures.test-support';
-import { openCapturedACDComparison } from '../acd-comparison';
+import { openCapturedACDComparison } from '../complete-acd-reference.test-support';
 import { ACDComparisonCapture } from '../../../../../bindings/iofabrik/services/models';
 
 const flatten = (nodes: OrganizerNode[]): OrganizerNode[] => nodes.flatMap(node => [node, ...flatten(node.children ?? [])]);

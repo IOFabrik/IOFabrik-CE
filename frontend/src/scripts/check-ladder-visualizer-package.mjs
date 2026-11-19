@@ -72,7 +72,7 @@ for (const artifact of artifacts) {
   assert((await readFile(path)).length > 0, 'Public package artifacts must not be empty.');
 }
 const modules = [await import('ladder-visualizer'), createRequire(import.meta.url)('ladder-visualizer')];
-for (const module of modules) for (const name of ['openExplodedPreview', 'compareExplodedPreviews', 'diffDocuments']) {
+for (const module of modules) for (const name of ['openExplodedPreview', 'compareExplodedPreviews', 'prepareBoundedPreviewComparison', 'diffDocuments']) {
   assert(typeof module[name] === 'function', `Both public package modules must expose ${name}.`);
 }
 

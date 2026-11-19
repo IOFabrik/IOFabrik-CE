@@ -38,7 +38,7 @@ async function runFixture({ linked = false, installedRevision = revision, missin
       }, './styles': './dist/styles/index.css' },
     }));
     await mkdir(resolve(installed, 'dist/styles'), { recursive: true });
-    const api = 'openExplodedPreview, compareExplodedPreviews, diffDocuments';
+    const api = 'openExplodedPreview, compareExplodedPreviews, prepareBoundedPreviewComparison, diffDocuments';
     const artifacts = {
       'dist/index.js': `export const ${api.split(', ').map(name => `${name}=()=>{}`).join(', ')};`,
       'dist/index.cjs': brokenRequire ? 'throw new Error("Broken public require branch");'

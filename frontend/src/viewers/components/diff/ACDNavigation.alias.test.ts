@@ -1,25 +1,34 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { ACDComparisonCapture } from '../../../../bindings/iofabrik/services/models';
 import { capture, contentRoot, revision, stPath } from './acd-comparison-fixtures.test-support';
-import { buildCapturedACDNavigation, openCapturedACDComparison } from './acd-comparison';
+import { buildBoundedCapturedACDNavigation, openBoundedCapturedACDComparison } from './bounded-acd-comparison';
+
+vi.mock('../../../../bindings/iofabrik/services/gitservice', () => ({
+  ProjectCapturedACDPreviewXML: (...args: unknown[]) => {
+    const pending = import('./captured-projection.test-support').then(module => module.projectCapturedXMLFixture(...args as Parameters<typeof module.projectCapturedXMLFixture>));
+    return Object.assign(pending, { cancelOn: () => pending });
+  },
+}));
 
 it('keeps an exported alias without a DataType in complete project navigation', async () => {
   // Controlled native shape from the compatible AB ST_GearChange alias export.
   const path = `${contentRoot}/Tags/input_0.xml`;
   const source = '<Tag Name="input_0" TagType="Alias" AliasFor="Local:0:I.Data.0" ExternalAccess="Read/Write" />';
-  const pair = await openCapturedACDComparison(ACDComparisonCapture.createFrom(capture(
+  const pair = await openBoundedCapturedACDComparison(ACDComparisonCapture.createFrom(capture(
     revision(1, 'Projects/Plant.ACD', { [path]: source }),
     revision(2, 'Projects/Plant.ACD', { [path]: source }), [stPath],
   )), new AbortController().signal);
-  const controller = pair.current.preview!.parseResult.data!.resources.find(resource => resource.kind === 'controller')!.data;
-  const alias = controller.tags.find(tag => tag.name === 'input_0')!;
-  expect(alias.aliasFor).toBe('Local:0:I.Data.0');
-  expect(alias.dataType).toBeUndefined();
-  const navigation = buildCapturedACDNavigation(pair);
-  const selected = navigation.selectionIdsFor('new', alias).map(id => navigation.entitiesByTabId[id].newSelection!)
-    .find(selection => selection.data.type === 'tag')!;
-  expect(selected.value).toBe(alias);
-  expect(selected.origins.some(origin => origin.filePath === path)).toBe(true);
-  const routine = controller.programs[0].routines[0];
-  expect(navigation.selectionIdsFor('new', routine).length).toBeGreaterThan(0);
+  const alias = pair.current.indexed.items.find(item => item.kind === 'tag' && item.name === 'input_0')!;
+  expect(alias.path).toBe(path);
+  const navigation = buildBoundedCapturedACDNavigation(pair);
+  expect(navigation.selections.get(alias.id)?.current).toBe(alias);
+  const selected = (await pair.bounded.resolve(alias.id)).entries[0].current!;
+  expect(selected.item).toBe(alias);
+  expect(selected.declaration?.sourcePath).toBe(path);
+  const model = selected.declaration?.model;
+  if (model?.kind !== 'tag') throw new Error('Missing selected alias model');
+  expect(model.value.aliasFor).toBe('Local:0:I.Data.0');
+  expect(model.value.dataType).toBeUndefined();
+  const routine = pair.current.indexed.items.find(item => item.kind === 'routine')!;
+  expect(navigation.selections.get(routine.id)?.current).toBe(routine);
 });

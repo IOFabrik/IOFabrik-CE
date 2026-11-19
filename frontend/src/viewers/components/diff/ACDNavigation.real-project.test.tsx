@@ -6,7 +6,7 @@ import { findSourceElement, type NormalizedController, type PlcDocument, type Pl
 import type { ACDComparisonCapture } from '../../../../bindings/iofabrik/services/models';
 import { DiffRenderer } from '../shared/DiffRenderer';
 import { buildMergeReviewDiffRequest } from '../../registry/diff-request-adapters';
-import { capturedOriginal, openCapturedACDComparison, type CapturedACDComparison, type CapturedACDRevision } from './acd-comparison';
+import { capturedOriginal, openCapturedACDComparison, type CapturedACDComparison, type CapturedACDRevision } from './complete-acd-reference.test-support';
 import { buildL5XDiffLayoutViewModel } from './l5x-layout-diff/adapter';
 import * as comparisonOrganizer from './l5x-layout-diff/comparison-organizer';
 import type { L5XDiffChangeEntity, L5XDiffNavigationEntity, L5XDiffRoutineEntity } from './l5x-layout-diff/types';
@@ -44,6 +44,10 @@ interface Plan {
 const plan = manifestPath ? json<Plan>(manifestPath) : undefined;
 const bridge = vi.hoisted(() => ({ capture: vi.fn(), other: vi.fn() }));
 vi.mock('../../../../bindings/iofabrik/services/gitservice', () => ({
+  ProjectCapturedACDPreviewXML: (base64: string, request: import('../../../../bindings/iofabrik/services/models').ACDPreviewXMLProjectionRequest) => {
+    const pending = import('./captured-projection.test-support').then(({ projectCapturedXMLFixture }) => projectCapturedXMLFixture(base64, request));
+    return Object.assign(pending, { cancelOn: () => pending });
+  },
   CaptureACDComparison: bridge.capture, CaptureFileComparison: bridge.other, ReadFileAtRevisionLarge: bridge.other,
   DiffWorkingRaw: bridge.other, DiffCommitFileRaw: bridge.other, DiffMergeReviewFileRaw: bridge.other,
 }));
@@ -151,7 +155,7 @@ beforeEach(() => {
   // actual diagram geometry and viewport state require Chromium evidence.
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
 });
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); opened.clear(); vi.unstubAllGlobals(); });
 
 describe.skipIf(!plan)('real captured PLC navigation, opt-in external corpus', () => {
   describe.each([...new Set(plan?.targets.map(target => target.fixture) ?? [])])('native original fixture %#', key => {
@@ -365,18 +369,20 @@ describe.skipIf(!plan)('real captured PLC navigation, opt-in external corpus', (
     expect(bridge.capture).toHaveBeenCalledOnce(); expect(bridge.other).not.toHaveBeenCalled();
   });
 
-  it('shows both exact nested native port addresses without pairing port occurrences across sides', async () => {
+  it('browses both exact nested native port addresses independently on each captured side', async () => {
     const input = fixture('modules'), expected = plan!.expected.modules;
     bridge.capture.mockResolvedValue(capture('modules'));
     render(<DiffRenderer {...buildMergeReviewDiffRequest({ repoPath: input.repoPath, filePath: input.request.path,
       targetRef: input.request.oldRef, sourceRef: input.request.newRef, fileStatus: 'modified', binary: true })} />);
     await screen.findByRole('region', { name: 'PLC file comparison' });
-    // This physical file has one reliable module owner, already shown directly.
+    // Each side browses the selected XML projection independently; source element
+    // positions are local to that projection, never inferred cross-side pairings.
     for (const [side, address] of [['Previous', expected.oldValue], ['Current', expected.newValue]] as const) {
-      const ports = await screen.findByRole('region', { name: `${side} version module ports` });
+      const attributes = await screen.findByRole('region', { name: `${side} version exported attributes` });
       for (const [id, value] of [[1, expected.unchangedOtherPort.value], [2, address]] as const) {
-        const port = within(ports).getByRole('region', { name: new RegExp(`Port ${id} exported properties$`) });
-        const row = within(port).getAllByRole('row').find(candidate => within(candidate).queryByText('Address', { exact: true }));
+        fireEvent.change(within(attributes).getByRole('textbox', { name: 'Find exported element' }), { target: { value: 'Ports' } });
+        fireEvent.click(within(attributes).getByRole('button', { name: new RegExp(`/Port\\[${id}\\]$`) }));
+        const row = within(attributes).getAllByRole('row').find(candidate => within(candidate).queryByText('Address', { exact: true }));
         expect(row).toBeDefined();
         expect(within(row!).getByText(value, { exact: true })).toBeVisible();
       }

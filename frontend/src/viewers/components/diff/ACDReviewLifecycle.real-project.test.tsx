@@ -20,6 +20,10 @@ const hash = (bytes: string | Uint8Array) => createHash('sha256').update(bytes).
 const scenarios = manifestPath ? json<{ cases: Scenario[] }>(manifestPath).cases : [];
 const bridge = vi.hoisted(() => ({ capture: vi.fn(), other: vi.fn() }));
 vi.mock('../../../../bindings/iofabrik/services/gitservice', () => ({
+  ProjectCapturedACDPreviewXML: (base64: string, request: import('../../../../bindings/iofabrik/services/models').ACDPreviewXMLProjectionRequest) => {
+    const pending = import('./captured-projection.test-support').then(({ projectCapturedXMLFixture }) => projectCapturedXMLFixture(base64, request));
+    return Object.assign(pending, { cancelOn: () => pending });
+  },
   CaptureACDComparison: bridge.capture, CaptureFileComparison: bridge.other,
   ReadFileAtRevisionLarge: bridge.other, DiffWorkingRaw: bridge.other,
   DiffCommitFileRaw: bridge.other, DiffMergeReviewFileRaw: bridge.other,

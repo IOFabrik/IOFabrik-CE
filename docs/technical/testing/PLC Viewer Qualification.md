@@ -2,7 +2,7 @@
 
 Qualify full-file browsing across the seven layers tracked in
 [#201](https://github.com/IOFabrik/IOFabrik-CE/issues/201) and the implemented
-[eager comparisons](../frontend/Viewer%20System.md#eager-plc-comparisons) tracked
+[captured comparisons](../frontend/Viewer%20System.md#captured-plc-comparisons) tracked
 in [#225](https://github.com/IOFabrik/IOFabrik-CE/issues/225). These procedures
 define required checks. They do not certify a passing build. Keep installed-package,
 browser, native Windows, SDK, and performance evidence separate. An unavailable
@@ -77,7 +77,7 @@ corpus family. Use absolute input paths. ACD cases also supply an explicit
 
 The flag sets `IOFABRIK_REQUIRE_PLC_CORPUS=1` for the opt-in suites. Missing or
 empty inputs and missing required corpus identities fail this mode. The report
-keeps browsing in `layers`, eager comparisons in `comparisons`, and external
+keeps browsing in `layers`, captured comparisons in `comparisons`, and external
 manifest hashes and assertions in `realCorpus`. Default CI does not depend on
 private fixtures. The entrypoint rejects extra flags and test filters. This mode adds no native or SDK acceptance.
 
@@ -181,7 +181,7 @@ Close [#220](https://github.com/IOFabrik/IOFabrik-CE/issues/220) only after the 
 
 ## Qualify the comparison experience
 
-The app implements the [eager comparison contract](../frontend/Viewer%20System.md#eager-plc-comparisons).
+The app implements the [captured comparison contract](../frontend/Viewer%20System.md#captured-plc-comparisons).
 Use the extended installed-package journey command above for its required
 application assertions. Final qualification under
 [#230](https://github.com/IOFabrik/IOFabrik-CE/issues/230) also requires real
@@ -220,9 +220,14 @@ missing tool, skipped test, or broken setup does not establish a behavioral fail
 
 Require these observable results:
 
-- Opening a PLC comparison captures each available project context completely
-  and calculates all Git-scoped diffs eagerly before publishing the review.
-  Selecting items does not trigger deferred file delivery, selected-item parsing, or SDK generation.
+- Opening an ACD comparison captures each available preview completely, indexes
+  both revisions, and prepares every Git file subject with its required context
+  before publication. Preparation releases full models between subjects.
+  Navigation retains compact results and one active selected detail pair.
+  Selecting an unchanged indexed entry can resolve its details later from the
+  same capture. Selection never rereads the working filesystem, substitutes a
+  different historical source, or invokes the SDK.
+  L5X retains its complete-file `diffDocuments` path.
 - The changed-file subjects come from the selected Git comparison.
   Pretty, Raw, original-source inspection, and the changed-file list use the same captured revision pair.
   For Working Changes, that pair is HEAD to the working copy, including staged and unstaged edits together.
@@ -238,6 +243,9 @@ Require these observable results:
 - Both L5X and ACD ST comparisons highlight the independently expected changed lines.
   Supported RLL and FBD comparisons retain the correct instruction definitions from each revision.
 - A file parse failure shows a notice and offers Raw for that file while healthy files retain Pretty.
+  For ACD, verify that the actual parser code, message, file, and affected
+  revision remain visible with Developer Mode disabled. Verification success
+  must not hide a later interpretation failure.
   Missing definitions retain the available Pretty content with a notice.
   Ambiguous identities or content variants do not cause guessed matches, overwritten entries, or arbitrary version selection.
   Keep active, pending, and original edit versions separate.
@@ -266,10 +274,13 @@ Require these observable results:
 - An open review remains fixed when its inputs change and shows an outdated notice.
   Cover deep preview-file changes, HEAD changes, branch changes, successful generation, focus recovery, and cached reopen.
   Late results cannot replace the fixed review.
-- Explicit **Refresh** replaces the Git list, both complete contexts, Pretty results, and Raw sources together.
+- Explicit **Refresh** replaces the Git list, both complete captures, their indexes, Pretty results, and Raw sources together.
   A failed refresh retains the previous review and permits retry.
-  Rendering and inner tab changes do not repeat SDK calls, file verification, or
-  revision checks. Focus, visibility recovery, and outer-tab activation use only
+  Rendering and inner tab changes do not repeat SDK calls, source verification,
+  or revision checks. ACD detail resolution uses only the captured originals
+  and bounded projections. An indexed context entry outside the Git subjects
+  exposes neutral details without deriving change markers from its dependencies.
+  Focus, visibility recovery, and outer-tab activation use only
   lightweight watch identity checks. Once outdated, repeated signals do not
   recapture or compare again.
 - Check deep preview changes, ancestor replacement, Git identity changes without
@@ -285,8 +296,17 @@ Require these observable results:
   source. A deleted physical row retains its old path, and a renamed row follows
   only its unique explicit captured Git record. A moved context alone cannot
   retarget another physical file.
+- Include a preview whose complete XML exceeds the semantic element budget
+  because of an unrelated large value body. Require a small changed routine or
+  declaration to remain Pretty without normalizing that unrelated body.
+  Then select an oversized declaration directly. Require a bounded failure,
+  its actual parser diagnostic, retained navigation, and exact Raw access.
+  Keep the 100,000-element detail budget and the separate model guard intact.
+  Whole-source streaming validation has its own byte, token, depth, time, and
+  cancellation bounds. A readable header cannot bypass a malformed suffix,
+  invalid XML character, duplicate attribute, or unsupported XML declaration.
 
-### Measure eager open and review cleanup
+### Measure preparation, selected details, and review cleanup
 
 Record comparison measurements separately from full-file selected-read latency.
 These steps define the measurement method. They do not establish a measured
@@ -295,8 +315,10 @@ baseline or passing performance bound.
 1. Record input bytes and file inventories, artifact identities, runtime versions,
    and host or container memory limits. Run cold opens in fresh browser processes
    and warm reopens separately for both compatible corpora.
-2. Measure complete open from the user action through capture, transport, eager
-   preparation, and comparison readiness. Record the stage boundaries. A modeled
+2. Measure complete open from the user action through capture, transport,
+   metadata indexing, Git-subject preparation, and comparison readiness.
+   Measure the initial selected detail and later unchanged-context selections
+   separately. Record the stage boundaries. A modeled
    bridge replay measures frontend work, not native end-to-end capture time.
 3. Sample owned process RSS while capture and parsing run. Keep browser, renderer,
    helper, backend, and development-server measurements separate. Report summed
@@ -306,6 +328,8 @@ baseline or passing performance bound.
    readiness and idle. Close only the review while the application remains alive.
    Repeat the measurements after idle and separately after forced garbage collection.
    Browser exit does not prove that closing a review releases its resources.
+   Switch repeatedly between small details and an oversized selection. Verify
+   that only the active detail pair remains cached and inactive views unmount.
 5. Repeat open and close with a no-review control to detect accumulation. Record
    canceled operations and released leases. Derive proposed bounds from measured
    repeat variance and retained control noise before judging a performance change.

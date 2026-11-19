@@ -10,7 +10,7 @@ import {
 
 import { IOFABRIK_LADDER_THEME } from '../../file/l5x/theme';
 import { buildRoutineDiffRenderModel, type L5XDiffRoutineRow } from './routine-render-model';
-import type { L5XDiffRoutineEntity } from './types';
+import type { L5XDiffRoutineEntity, RoutineComparisonViewProps } from './types';
 import { RoutineContentDiff } from './RoutineContentDiff';
 import { RoutineEditComparison } from './RoutineEditComparison';
 
@@ -284,11 +284,11 @@ const RLLRoutineDiffInspector = memo(function RLLRoutineDiffInspector({
   );
 });
 
-export const RoutineDiffInspector = memo(function RoutineDiffInspector({ entity, isDarkMode }: {
+export const RoutineDiffInspector = memo(function RoutineDiffInspector({ entity, isDarkMode, ...view }: {
   entity: L5XDiffRoutineEntity; isDarkMode: boolean;
-}) {
+} & RoutineComparisonViewProps) {
   if (entity.routineDiff.editComparisons?.length) return <RoutineEditComparison entity={entity}>
-    {selected => <RoutineDiffInspector entity={selected} isDarkMode={isDarkMode} />}
+    {selected => <RoutineDiffInspector entity={selected} isDarkMode={isDarkMode} {...view} />}
   </RoutineEditComparison>;
   const typeChanged = entity.oldRoutine && entity.newRoutine && entity.oldRoutine.type !== entity.newRoutine.type;
   const useRll = !typeChanged && entity.routineType === 'RLL';
@@ -303,6 +303,6 @@ export const RoutineDiffInspector = memo(function RoutineDiffInspector({ entity,
     <div className="min-h-0 flex-1">{entity.routineDiff.bodyComparison === 'unavailable'
       ? <p className="p-4 text-sm text-theme-secondary">Structured body comparison is unavailable. Use Raw to inspect the original source.</p>
       : useRll ? <RLLRoutineDiffInspector entity={entity} isDarkMode={isDarkMode} />
-      : <RoutineContentDiff entity={entity} />}</div>
+      : <RoutineContentDiff entity={entity} {...view} />}</div>
   </section>;
 });

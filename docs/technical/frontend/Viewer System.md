@@ -152,20 +152,23 @@ checks remain separate evidence; an unrun check is not a pass.
 
 Run `npm --prefix frontend run test:plc-journeys` for the required installed-package
 application journeys. The command verifies the immutable package and requires
-the browsing layers and eager comparison assertions. Skipped or missing required
+the browsing layers and captured comparison assertions. Skipped or missing required
 journeys fail qualification. Wails transport is modeled in these tests. Passing
 them does not qualify the Windows GUI or SDK.
 The [qualification procedure](../testing/PLC%20Viewer%20Qualification.md) defines
 source compatibility, native journeys, capture cleanup, and measurement evidence.
 
 <a id="agreed-eager-comparison-design"></a>
+<a id="eager-plc-comparisons"></a>
 
-## Eager PLC comparisons
+## Captured PLC comparisons
 
 L5X and ACD comparisons implement the captured review behavior tracked by
-[#225](https://github.com/IOFabrik/IOFabrik-CE/issues/225). Opening a comparison
-captures its complete revision pair and prepares the Git-scoped comparison
-eagerly. Full-file ACD browsing retains its selected-content readers and caches.
+[#225](https://github.com/IOFabrik/IOFabrik-CE/issues/225). A review owns complete
+immutable source captures. ACD comparison indexes both revisions and prepares
+every Git file subject before publication, then retains compact results and one
+active selected detail pair. It does not normalize two complete PLC projects.
+Full-file ACD browsing retains its selected-content readers and caches.
 Final integrated qualification, native Windows checks, SDK execution, and
 performance measurements require their own evidence under
 [#230](https://github.com/IOFabrik/IOFabrik-CE/issues/230).
@@ -188,15 +191,32 @@ file routes. Their text entries open text diffs.
 The app can still read the manifest internally to validate a preview.
 
 `CaptureFileComparison` and `CaptureACDComparison` capture the selected pair.
-The L5X parent prepares `diffDocuments` before publishing its result. ACD opens
-both captured previews and calls `compareExplodedPreviews` for the authoritative
-physical file records before publishing the review. Available contexts and
-original sources are complete for that capture. Opening the repository's
-changed-file list does not load every PLC comparison. Navigation, tab selection,
-and switching to **Raw** require no further source reads, directory scans, or
-SDK calls. Full-file browsing retains its selected-content delivery. Capture
-size limits, path checks, and resource guards also remain in effect
+The L5X parent prepares `diffDocuments` before publishing its result. ACD uses
+`prepareBoundedPreviewComparison` with verified sources from the captured pair.
+It indexes navigation and prepares each authoritative Git file subject with
+the declarations and definitions required for that subject. These jobs run
+serially and release their full models after recording compact results.
+The app publishes the review after all file subjects are prepared.
+
+Selecting a file or indexed entity resolves its bounded details from the same
+capture. An unchanged context entry can load later, without a new filesystem
+read, revision lookup, or SDK call. Only one selected detail pair remains cached.
+`ProjectCapturedACDPreviewXML` derives bounded XML projections from supplied
+captured bytes. It has no repository path, source cache, or filesystem access.
+Original bytes and their signed inventory remain unchanged.
+
+Opening the repository's changed-file list does not load every PLC comparison.
+Full-file browsing retains its selected-content delivery. Capture size limits,
+path checks, and resource guards remain in effect
 ([#227](https://github.com/IOFabrik/IOFabrik-CE/issues/227)).
+
+Each ACD detail job shares the unchanged 100,000 XML-element and 10 MiB read
+budgets across both revisions and their dependency projections. A separate
+100,000-object guard bounds retained models. Complete original XML validation
+uses a streaming scan, independently bounded by input bytes, depth, time,
+cancellation, and token visits. Scanning a large value body does not require
+materializing that body as a JavaScript object graph. A budget failure remains
+unavailable evidence with Raw access.
 
 ### Navigation, detail, and identity
 
@@ -211,12 +231,18 @@ remain reachable with a Pretty notice and exact Raw access.
 Entity tabs retain exported controller, tag, task, program, datatype, AOI, and
 module details. Original inspection identifies the owning physical file on each
 side and uses captured sources, including when interpretation fails. ACD Raw
-resolves each origin against that side's own preview root. XML descriptors and
+resolves each origin against that side's own preview root. A selection with
+multiple originals offers a file selector and mounts one source editor per
+side. Other files retain their captured bytes without creating inactive editors.
+XML descriptors and
 ST bodies retain their separate physical origins. An unavailable side remains
 distinct from an added or removed entity.
 
-The organizer uses the library's reported correspondence and exact original
-object references with owner-scoped source provenance. Related links resolve
+The organizer uses indexed identities and the library's reported correspondence.
+Change markers use the prepared `itemChanges` records. Physical file ownership
+can include unchanged inline declarations and does not mark every owner as changed.
+Selected models retain owner-scoped source provenance from their captured side.
+Related links resolve
 only unique references within their own revision. Duplicate names and ambiguous
 matches remain separate entries and tabs.
 The comparison does not infer a rename from name similarity or silently pair
@@ -224,6 +250,11 @@ ambiguous entities. Uncertain counterparts retain separate source inspection
 and explicit notices. Supported per-side context remains available. Reordering
 remains visible in original sources even when a supported typed comparison treats order
 as insignificant.
+
+An indexed selection outside the Git file subjects has `state: 'context'`.
+It supplies neutral per-side details without typed change records. A selected
+XML projection's element paths are local to that projection. They do not claim
+original-file occurrence positions or complete project source coverage.
 
 Comparisons display no totals, group counters, or numeric change badges.
 **Added**, **Removed**, and **Modified** labels remain.
@@ -271,6 +302,10 @@ that the ACD has no PLC changes.
 Unsupported or protected routine representations explain their limitation and
 retain original inspection. A failed read or parse does not become an empty
 routine, deletion, or claim that no change occurred.
+Fatal ACD parser errors appear in ordinary mode with their error code, message,
+owning file, and affected revision. Publisher verification and successful
+interpretation are separate states. A verified preview can still exceed a
+detail budget or contain unsupported PLC content.
 
 Absent files and unavailable evidence have different meanings. A proven absent
 file can establish an addition or removal. A failed read, failed parse, or
@@ -303,7 +338,7 @@ Preview publication retires affected native watches before replacing files.
 The next explicit Refresh acquires fresh coverage.
 
 **Refresh** acquires a new lease and retains the loaded review until capture and
-eager comparison preparation finish. It replaces the Git list, contexts,
+preparation of the Git file subjects finish. It replaces the Git list, indexes,
 results, and originals together. A failed refresh keeps the previous review and
 offers retry. An invalidation during Refresh remains latched even if a late
 candidate succeeds. Closing or superseding a request prevents its late success
@@ -483,12 +518,14 @@ shared external-browser helper. The notice remains visible in Pretty and Raw
 modes and while file/comparison content loads or shows an error.
 
 The footer also owns the file/comparison **View Raw** action. The former top
-parser-status banner is removed. Parser notice counts and expandable details
+parser-status banner is removed. Supplemental parser notices and expandable details
 appear in this footer only while Developer Mode is enabled, including while
 viewing Raw. Comparison notices keep their Previous version / Current version
 labels. The structured viewers supply their existing notices to the shell's
 footer slot without parsing again; reloads and unmounts clear that slot. Inspecting
 a source record from Raw switches back to Pretty and opens the record.
+Fatal ACD comparison errors use the ordinary comparison notice area and remain
+visible with Developer Mode disabled.
 
 The L5X registry entries load `L5XFileViewer` and `L5XDiffViewer`. Both use
 `PlcModeViewer` for the shared header and Pretty and Raw selection. The mode is
@@ -515,7 +552,8 @@ Git text conversion behavior. Original-text status preserves decoded whitespace,
 line endings, comments, CDATA, and attribute order independently of typed results.
 Original-source status, comparison limits and Raw access share the same bottom
 footer and remain visible in ordinary use, including when typed changes are
-present or Raw is selected. Parser diagnostics alone require Developer Mode.
+present or Raw is selected. Supplemental L5X parser diagnostics require Developer
+Mode. Fatal ACD comparison errors remain visible in ordinary mode.
 Neither zero typed changes nor identical text certifies project equivalence.
 
 Request adapters retain `textDiffSource` separately from the file sides so
@@ -605,10 +643,12 @@ the shortcut without closing inspector tabs or restricting component-export,
 source, coverage, or Raw views. Comparison navigation has no Document shortcut.
 
 Comparisons show changed entries and their ancestors by default, with an option
-to show unchanged context. They reuse captured comparison results for change
+to show unchanged context. They reuse prepared file-subject results for change
 markers, retain previous-revision paths for removed entries, and label context
 without claiming unsupported data was compared. New navigation branches do not
 introduce semantic comparison algorithms.
+ACD context details resolve through the same immutable comparison source and
+remain separate from Git-scoped change evidence.
 Component comparisons retain supported changes to exported context dependencies
 as well as targets. Module configuration links open the original configuration
 for both revisions as context. Data type member links open the member tables and

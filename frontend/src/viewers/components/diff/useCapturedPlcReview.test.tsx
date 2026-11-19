@@ -43,6 +43,36 @@ beforeEach(() => {
 });
 
 describe('frozen captured review lifecycle', () => {
+  it('disposes prepared models only after replacement or close, preserving failed refreshes', async () => {
+    const first = vi.fn(), second = vi.fn();
+    const prepareDisposable = vi.fn(async (captured: { label: string }) => ({ label: captured.label,
+      dispose: captured.label === 'A' ? first : second }));
+    const view = renderHook(() => useCapturedPlcReview({ ...options, prepare: prepareDisposable }));
+    await waitFor(() => expect(view.result.current.value?.label).toBe('A'));
+    capture.mockRejectedValueOnce(new Error('unavailable'));
+    act(() => view.result.current.refresh());
+    await waitFor(() => expect(view.result.current.refreshing).toBe(false));
+    expect(first).not.toHaveBeenCalled();
+    capture.mockImplementationOnce((_repo, next) => Promise.resolve(value('B', next.watchLeaseId!)));
+    act(() => view.result.current.refresh());
+    await waitFor(() => expect(view.result.current.value?.label).toBe('B'));
+    expect(first).toHaveBeenCalledOnce();
+    expect(second).not.toHaveBeenCalled();
+    view.unmount();
+    expect(second).toHaveBeenCalledOnce();
+  });
+
+  it('disposes a preparation that finishes after its review closed', async () => {
+    const pending = deferred<{ label: string; dispose: () => void }>();
+    const dispose = vi.fn();
+    const prepareDisposable = vi.fn(() => pending.promise);
+    const view = renderHook(() => useCapturedPlcReview({ ...options, prepare: prepareDisposable }));
+    await waitFor(() => expect(prepareDisposable).toHaveBeenCalledOnce());
+    view.unmount();
+    await act(async () => pending.resolve({ label: 'late', dispose }));
+    expect(dispose).toHaveBeenCalledOnce();
+  });
+
   it('latches relevant invalidation without more capture, preparation, or checks after becoming outdated', async () => {
     const view = renderHook(() => useCapturedPlcReview(options));
     await waitFor(() => expect(view.result.current.value).toEqual({ label: 'A' }));

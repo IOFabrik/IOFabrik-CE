@@ -6,10 +6,16 @@ import { buildWorkingTreeDiffRequest, buildCommitDiffRequest } from '../../regis
 import { capture, contentRoot, revision, stPath, tagPath } from './acd-comparison-fixtures.test-support';
 import { EXPLORER_PREVIEWS_INVALIDATED_EVENT } from '../../../shared/runtime/explorer-preview-events';
 
-const bridge = vi.hoisted(() => ({ capture: vi.fn(), other: vi.fn(), generate: vi.fn(),
+const bridge = vi.hoisted(() => ({ capture: vi.fn(), projection: vi.fn(), other: vi.fn(), generate: vi.fn(),
   repo: { previewNotification: null as null | { operationId: string; repoPath: string; filePath: string; published: boolean; status: string; message: string },
     operationInProgress: false, ldsdkEnabled: false } }));
-vi.mock('../../../../bindings/iofabrik/services/gitservice', () => ({ CaptureACDComparison: bridge.capture,
+vi.mock('../../../../bindings/iofabrik/services/gitservice', () => ({
+  ProjectCapturedACDPreviewXML: (...args: unknown[]) => {
+    bridge.projection(...args);
+    const pending = import('./captured-projection.test-support').then(module => module.projectCapturedXMLFixture(...args as Parameters<typeof module.projectCapturedXMLFixture>));
+    return Object.assign(pending, { cancelOn: () => pending });
+  },
+  CaptureACDComparison: bridge.capture,
   CaptureFileComparison: bridge.other, DiffWorkingRaw: bridge.other, DiffCommitFileRaw: bridge.other, DiffMergeReviewFileRaw: bridge.other }));
 vi.mock('../../../../bindings/iofabrik/services/filesystemservice', () => ({ OpenFile: bridge.other, ReadTextFile: bridge.other }));
 vi.mock('../../../../bindings/iofabrik/services/filewatcherservice', () => ({
@@ -205,6 +211,31 @@ describe('captured ACD review lifetime', () => {
     expect(screen.queryByRole('button', { name: `Select file Projects/Plant.preview/${stPath}` })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: `Select file Projects/Plant.preview/${tagPath}` })).toBeVisible();
     expect(bridge.capture).toHaveBeenCalledTimes(2); expect(bridge.other).not.toHaveBeenCalled();
+  });
+
+  it('keeps selected details on the published capture across tab changes until explicit Refresh', async () => {
+    const published = pair('frozen-selected-details', 1, 2);
+    const originals = new Set([...published.oldRevision.files, ...published.newRevision.files].map(file => file.contentBase64));
+    bridge.capture.mockResolvedValueOnce(published);
+    render(<ACDDiffViewer {...request} />);
+    await screen.findByRole('table', { name: 'Structured Text comparison' });
+
+    // A new capture could now return newer files, but selecting another entry must
+    // use immutable published originals rather than silently refreshing the review.
+    bridge.capture.mockResolvedValue(pair('unpublished-current-files', 7, 8));
+    bridge.other.mockRejectedValue(new Error('Filesystem and historical reads are forbidden after capture'));
+    fireEvent.click(screen.getByRole('button', { name: `Select file Projects/Plant.preview/${tagPath}` }));
+    expect(await screen.findByRole('region', { name: 'Captured PLC comparison details' })).toHaveTextContent('Value');
+    fireEvent.click(screen.getByRole('button', { name: `Select file Projects/Plant.preview/${stPath}` }));
+    const routine = await screen.findByRole('table', { name: 'Structured Text comparison' });
+    expect(routine).toHaveTextContent('Value := 1;');
+    expect(routine).toHaveTextContent('Value := 2;');
+    expect(routine).not.toHaveTextContent('Value := 8;');
+    expect(bridge.projection).toHaveBeenCalled();
+    for (const [contentBase64] of bridge.projection.mock.calls) expect(originals.has(contentBase64)).toBe(true);
+    expect(bridge.capture).toHaveBeenCalledOnce();
+    expect(bridge.other).not.toHaveBeenCalled();
+    expect(bridge.generate).not.toHaveBeenCalled();
   });
 
   it('keeps a failed Refresh review usable and outdated until an explicit retry', async () => {

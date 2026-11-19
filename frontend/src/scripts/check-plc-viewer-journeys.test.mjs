@@ -34,7 +34,7 @@ function comparisons() {
 }
 function complete() { return [...browsing(), ...comparisons()]; }
 
-test('complete browsing-only results cannot qualify eager comparison journeys', () => {
+test('complete browsing-only results cannot qualify captured comparison journeys', () => {
   assert.throws(() => journeys.verifyRequiredJourneys(reports(browsing())), /comparison/i);
 });
 

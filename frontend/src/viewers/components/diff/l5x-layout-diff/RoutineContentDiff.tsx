@@ -3,11 +3,12 @@ import { ComparisonPropertyGrid, RawRoutineViewer, StructuredTextComparison,
   type NormalizedFBDElement, type NormalizedFBDConnection, type NormalizedFBDAttachment,
   type NormalizedRoutine, type InstructionContext } from 'ladder-visualizer';
 import { L5XRoutineViewer } from '../../file/l5x/L5XRoutineViewer';
-import type { L5XDiffRoutineEntity } from './types';
+import type { L5XDiffRoutineEntity, RoutineComparisonViewProps } from './types';
 import { RoutineEditComparison } from './RoutineEditComparison';
 
-const SourceVersion = memo(function SourceVersion({ label, routine, instructionContext }: {
+const SourceVersion = memo(function SourceVersion({ label, routine, instructionContext, sheetIndex, onSheetIndexChange }: {
   label: string; routine?: NormalizedRoutine; instructionContext: InstructionContext;
+  sheetIndex?: number; onSheetIndexChange?: (sheetIndex: number) => void;
 }) {
   return <section aria-label={label} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden border-theme-default">
     <h3 className="shrink-0 border-b border-theme-default px-3 py-2 text-xs font-medium text-theme-primary">
@@ -17,7 +18,8 @@ const SourceVersion = memo(function SourceVersion({ label, routine, instructionC
       {!routine ? <p className="p-4 text-sm text-theme-secondary">Routine absent in this version.</p>
         : routine.type === 'ST' && !routine.stContent ? <p className="p-4 text-sm text-theme-secondary">Structured Text source is unavailable. Use Raw to inspect the original.</p>
           : routine.rawSource && routine.type === 'SFC' ? <RawRoutineViewer routine={routine} className="h-full" />
-            : <L5XRoutineViewer routine={routine} instructionContext={instructionContext} />}
+            : <L5XRoutineViewer routine={routine} instructionContext={instructionContext}
+              fbdSheetIndex={sheetIndex} onFbdSheetIndexChange={onSheetIndexChange} />}
     </div>
   </section>;
 });
@@ -29,7 +31,7 @@ function fbdTarget(value: NormalizedFBDElement | NormalizedFBDConnection | Norma
   return 'fromElementId' in value ? `${value.fromElementId} → ${value.toElementId}` : 'Source ID unavailable';
 }
 
-const FBDRoutineComparison = memo(function FBDRoutineComparison({ entity }: { entity: L5XDiffRoutineEntity }) {
+const FBDRoutineComparison = memo(function FBDRoutineComparison({ entity, fbdSheetIndexes, onFbdSheetIndexChange }: { entity: L5XDiffRoutineEntity } & RoutineComparisonViewProps) {
   const diff = entity.routineDiff.fbdDiff;
   // The pinned public component takes source bodies, not a precomputed diff prop.
   // Recomputing normalized differences here would highlight inherited definition changes.
@@ -72,11 +74,12 @@ const FBDRoutineComparison = memo(function FBDRoutineComparison({ entity }: { en
         })}
       </section>}
       <div className="grid min-h-96 grid-cols-1 gap-3 xl:grid-cols-2">
-        {[{ label: 'Previous version', routine: entity.oldRoutine, context: entity.oldInstructionContext },
-          { label: 'Current version', routine: entity.newRoutine, context: entity.newInstructionContext }].map(side =>
+        {[{ side: 'previous' as const, label: 'Previous version', routine: entity.oldRoutine, context: entity.oldInstructionContext },
+          { side: 'current' as const, label: 'Current version', routine: entity.newRoutine, context: entity.newInstructionContext }].map(side =>
           <section key={side.label} aria-label={`${side.label} routine`} className="min-h-96 min-w-0">
             <h3 className="p-2 text-xs font-semibold text-theme-primary">{side.label}</h3>
-            <div className="h-96">{side.routine ? <L5XRoutineViewer routine={side.routine} instructionContext={side.context} />
+            <div className="h-96">{side.routine ? <L5XRoutineViewer routine={side.routine} instructionContext={side.context}
+              fbdSheetIndex={fbdSheetIndexes?.[side.side]} onFbdSheetIndexChange={index => onFbdSheetIndexChange?.(side.side, index)} />
               : <p className="p-3 text-xs text-theme-secondary">Routine absent in this version.</p>}</div>
           </section>)}
       </div>
@@ -84,12 +87,12 @@ const FBDRoutineComparison = memo(function FBDRoutineComparison({ entity }: { en
   </div>;
 });
 
-export const RoutineContentDiff = memo(function RoutineContentDiff({ entity }: { entity: L5XDiffRoutineEntity }) {
+export const RoutineContentDiff = memo(function RoutineContentDiff({ entity, ...view }: { entity: L5XDiffRoutineEntity } & RoutineComparisonViewProps) {
   if (entity.routineDiff.editComparisons?.length) return <RoutineEditComparison entity={entity}>
-    {selected => <RoutineContentDiff entity={selected} />}
+    {selected => <RoutineContentDiff entity={selected} {...view} />}
   </RoutineEditComparison>;
   const typeChanged = entity.oldRoutine && entity.newRoutine && entity.oldRoutine.type !== entity.newRoutine.type;
-  if (!typeChanged && entity.routineType === 'FBD') return <FBDRoutineComparison entity={entity} />;
+  if (!typeChanged && entity.routineType === 'FBD') return <FBDRoutineComparison entity={entity} {...view} />;
   if (!typeChanged && entity.routineType === 'ST' && (entity.changeKind !== 'modified' || entity.routineDiff.stDiff)) {
     if ((entity.oldRoutine && !entity.oldRoutine.stContent) || (entity.newRoutine && !entity.newRoutine.stContent)) {
       return <p className="p-4 text-sm text-theme-secondary">Structured Text comparison is unavailable. Use Raw to inspect the original source.</p>;
@@ -97,7 +100,9 @@ export const RoutineContentDiff = memo(function RoutineContentDiff({ entity }: {
     return <StructuredTextComparison previous={entity.oldRoutine?.stContent} current={entity.newRoutine?.stContent} className="h-full" />;
   }
   return <div className="flex h-full min-h-0 divide-x divide-theme-default">
-    <SourceVersion label="Previous version" routine={entity.oldRoutine} instructionContext={entity.oldInstructionContext} />
-    <SourceVersion label="Current version" routine={entity.newRoutine} instructionContext={entity.newInstructionContext} />
+    <SourceVersion label="Previous version" routine={entity.oldRoutine} instructionContext={entity.oldInstructionContext}
+      sheetIndex={view.fbdSheetIndexes?.previous} onSheetIndexChange={index => view.onFbdSheetIndexChange?.('previous', index)} />
+    <SourceVersion label="Current version" routine={entity.newRoutine} instructionContext={entity.newInstructionContext}
+      sheetIndex={view.fbdSheetIndexes?.current} onSheetIndexChange={index => view.onFbdSheetIndexChange?.('current', index)} />
   </div>;
 });

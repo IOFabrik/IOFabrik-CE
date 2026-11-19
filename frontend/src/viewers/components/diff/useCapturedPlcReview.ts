@@ -12,6 +12,9 @@ interface Attempt { controller: AbortController; pending?: { cancel?: () => void
   observed?: ComparisonWatchState; monitoringLost?: boolean }
 const monitoringError = 'Changes cannot be monitored for this review. Refresh to check the project again.';
 const normalize = (path: string) => path.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+const disposePrepared = (value: unknown) => {
+  if (value && typeof value === 'object' && 'dispose' in value && typeof value.dispose === 'function') value.dispose();
+};
 
 /** One published pair survives invalidation and failed replacement attempts. */
 export function useCapturedPlcReview<C extends Capture, T>({ repoPath, request, capture, prepare, paths, reviewTabId, isActive = true }: {
@@ -26,6 +29,7 @@ export function useCapturedPlcReview<C extends Capture, T>({ repoPath, request, 
   activity.current = isActive !== false;
   const [state, setState] = useState<ReviewState<T>>({ refreshing: true, outdated: false, monitoringUnavailable: false });
   const latest = useRef(state); latest.current = state;
+  useEffect(() => () => disposePrepared(state.value), [state.value]);
   const attempt = useRef<Attempt>();
   const lease = useRef<ComparisonWatchState>();
   const baseline = useRef<ComparisonWatchBaseline>();
@@ -90,13 +94,13 @@ export function useCapturedPlcReview<C extends Capture, T>({ repoPath, request, 
         if (!active()) { releaseAttempt(operation); return; }
         if (captured.hasError) throw new Error('Comparison unavailable');
         const value = await prepare(captured, operation.controller.signal);
-        if (!active()) { releaseAttempt(operation); return; }
+        if (!active()) { disposePrepared(value); releaseAttempt(operation); return; }
         let observed = acquired;
         try {
           const checking = CheckComparisonWatch(acquired.leaseId); operation.pending = checking;
           observed = await checking; operation.pending = undefined;
         } catch { observed = { ...acquired, state: 'unavailable' } as ComparisonWatchState; }
-        if (!active()) { releaseAttempt(operation); return; }
+        if (!active()) { disposePrepared(value); releaseAttempt(operation); return; }
         const capturedBaseline = captured.watchBaseline ?? undefined;
         const unavailable = operation.monitoringLost || observed.state !== 'watching' || !capturedBaseline || capturedBaseline.leaseId !== acquired.leaseId;
         const outdated = unavailable || invalidations.current !== version || capturedBaseline?.revision !== observed.revision

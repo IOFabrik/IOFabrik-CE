@@ -1,38 +1,51 @@
-import { render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { ACDComparisonCapture } from '../../../../bindings/iofabrik/services/models';
 import { capture, revision, stPath, tagPath } from './acd-comparison-fixtures.test-support';
-import { buildCapturedACDNavigation, openCapturedACDComparison } from './acd-comparison';
-import { ACDSubjectComparison } from './ACDSubjectComparison';
-import { NavigationComparisonInspector } from './l5x-layout-diff/NavigationComparisonInspector';
+import { buildBoundedCapturedACDNavigation, openBoundedCapturedACDComparison } from './bounded-acd-comparison';
+import { ACDBoundedDetails } from './ACDBoundedDetails';
+import { ACDIndexedCollection } from './ACDIndexedCollection';
 
-vi.mock('../../../context/LayoutContext', () => ({ useLayout: () => ({ theme: 'light' }) }));
+vi.mock('../../../../bindings/iofabrik/services/gitservice', () => ({
+  ProjectCapturedACDPreviewXML: (...args: unknown[]) => {
+    const pending = import('./captured-projection.test-support').then(module => module.projectCapturedXMLFixture(...args as Parameters<typeof module.projectCapturedXMLFixture>));
+    return Object.assign(pending, { cancelOn: () => pending });
+  },
+}));
 
 it.each(['physical file', 'context entry', 'tag collection'] as const)('keeps per-side missing definition notices beside supported %s details', async view => {
   const tag = (description: string) => `<Tag Name="Value" TagType="Base" DataType="UnavailableUDT"><Description>${description}</Description></Tag>`;
-  const pair = await openCapturedACDComparison(ACDComparisonCapture.createFrom(capture(
+  const pair = await openBoundedCapturedACDComparison(ACDComparisonCapture.createFrom(capture(
     revision(1, 'Projects/Plant.ACD', { [tagPath]: tag('Before') }),
-    revision(2, 'Projects/Plant.ACD', { [tagPath]: tag('After') }), [tagPath, stPath],
+    revision(2, 'Projects/Plant.ACD', { [tagPath]: tag('After') }), view === 'context entry' ? [stPath] : [tagPath, stPath],
   )), new AbortController().signal);
-  const navigation = buildCapturedACDNavigation(pair);
-  const subject = pair.subjects[0];
-  const entries = navigation.subjectEntities.get(subject.id)!;
-  expect(subject.scoped?.state).toBe('changed');
-  const entity = entries[0];
-  render(view === 'physical file'
-    ? <ACDSubjectComparison subject={subject} entities={entries} onOpen={vi.fn()} onOpenData={vi.fn()} />
-    : <NavigationComparisonInspector entity={view === 'context entry' ? { ...entity, changes: [] }
-      : Object.values(navigation.entitiesByTabId).find(candidate => candidate.newSelection?.data.type === 'controller-tags')!}
-      isDarkMode={false} onOpen={vi.fn()} />);
-
-  for (const [label, revision] of [['Previous version', pair.previous], ['Current version', pair.current]] as const) {
-    const availability = revision.preview!.availability.find(file => file.path === tagPath)!;
-    expect(availability.state).toBe('partial');
-    const issue = availability.diagnostics.find(issue => issue.code === 'PREVIEW_MISSING_TYPE_DEFINITION')!;
-    expect(issue.message).toContain('UnavailableUDT');
-    expect(within(screen.getByRole('status', { name: `${label} ${tagPath} availability` })).getByText(issue.message)).toBeVisible();
+  const navigation = buildBoundedCapturedACDNavigation(pair);
+  const item = pair.current.indexed.items.find(entry => entry.kind === 'tag' && entry.path === tagPath)!;
+  let selectedId = view === 'physical file' ? pair.subjects[0].id : item.id;
+  if (view === 'tag collection') {
+    const collection = [...navigation.selections.values()].find(entry => entry.collection?.side === 'current' && entry.title === 'Controller Tags')!;
+    const select = vi.fn();
+    const collectionView = render(<ACDIndexedCollection selection={collection} onSelect={select} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Value' }));
+    expect(select).toHaveBeenCalledExactlyOnceWith(item.id);
+    selectedId = select.mock.calls[0][0];
+    collectionView.unmount();
   }
-  expect(screen.getByText('Before')).toBeVisible();
-  expect(screen.getByText('After')).toBeVisible();
-  expect(screen.queryByRole('status', { name: new RegExp(stPath) })).not.toBeInTheDocument();
+  const detail = await pair.bounded.resolve(selectedId);
+  expect(detail.state).toBe(view === 'context entry' ? 'context' : 'changed');
+  render(<ACDBoundedDetails detail={detail} isDarkMode={false} />);
+
+  for (const [label, value] of [['Previous version', detail.entries[0].previous], ['Current version', detail.entries[0].current]] as const) {
+    expect(value?.declaration?.model?.kind).toBe('tag');
+    const issue = value?.declaration?.diagnostics.find(issue => issue.code === 'PREVIEW_MISSING_TYPE_DEFINITION');
+    expect(issue, `${label} must retain its unresolved type notice`).toBeDefined();
+    expect(issue!.path).toBe(tagPath);
+    expect(issue!.message).toContain('UnavailableUDT');
+    const summary = screen.getByText(`${label} notices`);
+    fireEvent.click(summary);
+    expect(within(summary.closest('details')!).getByText(issue!.message)).toBeVisible();
+    expect(summary.closest('details')).not.toHaveTextContent(stPath);
+  }
+  expect(screen.getAllByText('Before').some(element => !element.closest('details:not([open])'))).toBe(true);
+  expect(screen.getAllByText('After').some(element => !element.closest('details:not([open])'))).toBe(true);
 });

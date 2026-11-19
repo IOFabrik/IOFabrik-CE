@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { diffControllers } from 'ladder-visualizer';
 import { ACDComparisonCapture } from '../../../../../bindings/iofabrik/services/models';
 import { capture, revision, routinePath, stPath } from '../acd-comparison-fixtures.test-support';
-import { openCapturedACDComparison } from '../acd-comparison';
+import { openCapturedACDComparison } from '../complete-acd-reference.test-support';
 import { controller, routineXml } from './routine-fixtures.test-support';
 import { buildL5XDiffLayoutViewModel } from './adapter';
 import { RoutineDiffInspector } from './RoutineDiffInspector';

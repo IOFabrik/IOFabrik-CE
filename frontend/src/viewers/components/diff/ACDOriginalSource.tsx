@@ -4,14 +4,14 @@ import LoadingState from '../../../shared/ui/LoadingState';
 import { getPathFileName } from '../shared/path-utils';
 import TextDiffViewer from './TextDiffViewer';
 import { capturedOriginal, type CapturedACDComparison, type CapturedACDSubject } from './acd-comparison';
-import type { L5XDiffNavigationEntity } from './l5x-layout-diff/types';
+import type { IndexedACDSelection } from './bounded-acd-comparison';
 
 const CodeMirrorTextViewer = lazy(() => import('../text/CodeMirrorTextViewer'));
 
-interface OriginalFile { path: string; bytes?: Uint8Array; sourcePaths: readonly string[] }
+interface OriginalFile { path: string; readBytes(): Uint8Array | undefined; sourcePaths: readonly string[] }
 
 const OriginalFile = memo(function OriginalFile({ file, side }: { file: OriginalFile; side: 'previous' | 'current' }) {
-  const { bytes } = file;
+  const bytes = useMemo(() => file.readBytes(), [file]);
   const text = useMemo(() => {
     if (bytes === undefined) return;
     try { return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes); }
@@ -38,7 +38,7 @@ const OriginalFile = memo(function OriginalFile({ file, side }: { file: Original
 });
 
 function OriginalSide({ comparison, subject, selection, side }: {
-  comparison: CapturedACDComparison; subject?: CapturedACDSubject; selection?: L5XDiffNavigationEntity; side: 'previous' | 'current';
+  comparison: CapturedACDComparison; subject?: CapturedACDSubject; selection?: IndexedACDSelection; side: 'previous' | 'current';
 }) {
   const label = side === 'previous' ? 'Previous version' : 'Current version';
   const sources = useMemo(() => {
@@ -46,35 +46,50 @@ function OriginalSide({ comparison, subject, selection, side }: {
     if (subject) {
       const record = side === 'previous' ? subject.record.oldRevision : subject.record.newRevision;
       return { files: record.state === 'absent' ? [] : [{ path: record.path,
-        bytes: capturedOriginal(comparison, subject, side), sourcePaths: [] }],
+        readBytes: () => capturedOriginal(comparison, subject, side), sourcePaths: [] }],
       missing: record.state === 'absent' ? 'File absent in this revision.' : undefined };
     }
-    const entry = side === 'previous' ? selection?.oldSelection : selection?.newSelection;
-    const context = side === 'previous' ? selection?.oldContext : selection?.newContext;
-    if (context?.state === 'unavailable') return { files: [], missing: context.reason };
-    if (!entry) return { files: [], missing: context?.state === 'absent'
-      ? 'This project is absent in this revision.' : 'No reliable counterpart was established in this revision. Select an original occurrence in the Project Organizer.' };
-    const origins = new Map<string, Set<string>>();
-    for (const origin of entry.origins) {
-      const paths = origins.get(origin.filePath) ?? new Set<string>();
-      // Whole bodies can map every line to one sidecar. Its original bytes stay one source view.
-      if (origin.sourcePath && (!paths.size || origin.logicalPath === entry.sourcePath)) paths.add(origin.sourcePath);
-      origins.set(origin.filePath, paths);
+    if (selection?.kind === 'indexed') {
+      if (selection.collection) {
+        const items = selection.collection.side === side ? selection.collection.items : selection.collection.counterpartItems ?? [];
+        const paths = [...new Set(items.map(item => item.path))];
+        return { files: paths.map(path => {
+          const physical = `${revision.metadata.previewPath}/${path}`;
+          return { path: physical, readBytes: () => revision.original(physical), sourcePaths: [] };
+        }), missing: paths.length ? undefined : revision.metadata.state === 'absent' ? 'This project is absent in this revision.'
+          : 'No captured declaration originals were found for this collection in this version.' };
+      }
+      const item = selection[side];
+      if (!item) return { files: [], missing: revision.metadata.state === 'absent' ? 'This project is absent in this revision.'
+        : 'Select a captured declaration or file to inspect its original. No reliable counterpart was established for this selection.' };
+      const paths = new Set([item.path]);
+      if (item.selection.type === 'routine') {
+        if (item.selection.entry.structuredTextPath) paths.add(item.selection.entry.structuredTextPath);
+        item.selection.entry.structuredTextSources?.forEach(source => paths.add(source.path));
+      }
+      return { files: [...paths].map(path => ({ path: `${revision.metadata.previewPath}/${path}`,
+        readBytes: () => revision.original(`${revision.metadata.previewPath}/${path}`), sourcePaths: [] })), missing: undefined };
     }
-    return { files: [...origins].map(([path, paths]) => {
-      const physical = `${revision.metadata.previewPath}/${path}`;
-      return { path: physical, bytes: revision.original(physical), sourcePaths: [...paths] };
-    }), missing: !origins.size ? 'An original source location is unavailable for this entry. Select its captured file in Changed files.' : undefined };
+    return { files: [], missing: 'Select a captured entry to inspect its original files.' };
   }, [comparison, subject, selection, side]);
+  const [selectedPath, setSelectedPath] = useState<string>();
+  const selected = sources.files.find(file => file.path === selectedPath) ?? sources.files[0];
   return <section aria-label={`${label} original source`} className="flex min-h-0 min-w-0 flex-col overflow-auto border-r border-shell-divider">
     <h3 className="shrink-0 border-b border-theme-default p-3 text-xs font-semibold text-theme-primary">{label}</h3>
-    {sources.files.map(file => <OriginalFile key={file.path} file={file} side={side} />)}
+    {sources.files.length > 1 && <label className="shrink-0 space-y-1 border-b border-theme-default p-3 text-xs text-theme-secondary">
+      <span>Captured original file</span>
+      <select aria-label={`${label} original file`} value={selected?.path} onChange={event => setSelectedPath(event.target.value)}
+        className="block w-full rounded border border-theme-default bg-theme-surface p-1 text-theme-primary">
+        {sources.files.map(file => <option key={file.path} value={file.path}>{file.path}</option>)}
+      </select>
+    </label>}
+    {selected && <OriginalFile key={selected.path} file={selected} side={side} />}
     {sources.missing && <p className="p-4 text-sm text-theme-secondary">{sources.missing}</p>}
   </section>;
 }
 
 export const ACDOriginalSource = memo(function ACDOriginalSource({ comparison, subject, selection, repoPath }: {
-  comparison: CapturedACDComparison; subject?: CapturedACDSubject; selection?: L5XDiffNavigationEntity; repoPath: string;
+  comparison: CapturedACDComparison; subject?: CapturedACDSubject; selection?: IndexedACDSelection; repoPath: string;
 }) {
   const [mode, setMode] = useState<'original' | 'patch'>('original');
   return <div className="flex h-full min-h-0 flex-col">
