@@ -12,7 +12,7 @@ vi.mock('../../../shared/runtime/events', () => ({ onEvent: (name: string, handl
   mocks.handlers.set(name, handler); return () => mocks.handlers.delete(name);
 } }));
 
-interface Watch { leaseId: string; state: string; revision: string; identity: string; error: string }
+interface Watch { leaseId: string; state: string; revision: string; identity: string; error: string; changed: boolean }
 const watches = new Map<string, Watch>();
 const request = { kind: 'working', path: 'Projects/Plant.ACD', oldPath: '', oldRef: '', newRef: '', status: 'modified' };
 const paths = () => ['Projects/Plant.ACD', 'Projects/Plant.preview'];
@@ -34,7 +34,7 @@ beforeEach(() => {
   mocks.register.mockReturnValue(mocks.unregister);
   mocks.acquire.mockImplementation(async () => {
     const leaseId = `lease-${watches.size + 1}`;
-    const watch = { leaseId, state: 'watching', revision: '1', identity: `identity-${leaseId}`, error: '' };
+    const watch = { leaseId, state: 'watching', revision: '1', identity: `identity-${leaseId}`, error: '', changed: false };
     watches.set(leaseId, watch); return watch;
   });
   mocks.check.mockImplementation(async (id: string) => watches.get(id));
@@ -73,17 +73,18 @@ describe('frozen captured review lifecycle', () => {
     expect(dispose).toHaveBeenCalledOnce();
   });
 
-  it('latches relevant invalidation without more capture, preparation, or checks after becoming outdated', async () => {
+  it('verifies relevant invalidation and retains the pair once a real change is proven', async () => {
     const view = renderHook(() => useCapturedPlcReview(options));
     await waitFor(() => expect(view.result.current.value).toEqual({ label: 'A' }));
     const original = view.result.current.value;
     act(() => { invalidate('/other'); invalidate('/repo', 'Other/file.xml'); });
     expect(view.result.current.outdated).toBe(false);
+    watches.set('lease-1', { ...watches.get('lease-1')!, changed: true });
     act(() => { invalidate('/repo', 'Projects/Plant.preview/RSLogix5000Content/Programs/P/Routines/Deep.st'); });
-    expect(view.result.current.outdated).toBe(true);
+    await waitFor(() => expect(view.result.current.outdated).toBe(true));
     act(() => { invalidate('/repo', 'Projects'); invalidate(); window.dispatchEvent(new Event('focus')); });
     expect(view.result.current.value).toBe(original);
-    expect(capture).toHaveBeenCalledOnce(); expect(prepare).toHaveBeenCalledOnce(); expect(mocks.check).toHaveBeenCalledOnce();
+    expect(capture).toHaveBeenCalledOnce(); expect(prepare).toHaveBeenCalledOnce(); expect(mocks.check).toHaveBeenCalledTimes(2);
   });
 
   it('ignores unrelated path invalidation when an absent side has no captured path', async () => {
@@ -104,7 +105,7 @@ describe('frozen captured review lifecycle', () => {
     expect(view.result.current.value).toEqual({ label: 'A' });
     await act(async () => next.reject(new Error('private backend diagnostic')));
     expect(view.result.current.value).toEqual({ label: 'A' });
-    expect(view.result.current.outdated).toBe(true); expect(view.result.current.error).toMatch(/Could not refresh/);
+    expect(view.result.current.outdated).toBe(false); expect(view.result.current.error).toMatch(/Could not refresh/);
     expect(mocks.release).toHaveBeenCalledWith('lease-2'); expect(mocks.release).not.toHaveBeenCalledWith('lease-1');
     capture.mockImplementationOnce((_repo: string, next: { watchLeaseId?: string }) => Promise.resolve(value('B', next.watchLeaseId!)));
     act(() => view.result.current.refresh());
@@ -115,7 +116,7 @@ describe('frozen captured review lifecycle', () => {
   it('releases a late acquired lease after closing without capturing or preparing', async () => {
     const acquired = deferred<Watch>(); mocks.acquire.mockReturnValueOnce(acquired.promise);
     const view = renderHook(() => useCapturedPlcReview(options)); view.unmount();
-    await act(async () => acquired.resolve({ leaseId: 'late', state: 'watching', revision: '1', identity: 'late-id', error: '' }));
+    await act(async () => acquired.resolve({ leaseId: 'late', state: 'watching', revision: '1', identity: 'late-id', error: '', changed: false }));
     expect(mocks.release).toHaveBeenCalledExactlyOnceWith('late');
     expect(capture).not.toHaveBeenCalled(); expect(prepare).not.toHaveBeenCalled();
   });
@@ -159,7 +160,7 @@ describe('frozen captured review lifecycle', () => {
     expect(mocks.register).toHaveBeenCalledWith('plc-tab', '/repo');
     act(() => window.dispatchEvent(new Event('focus'))); expect(mocks.check).toHaveBeenCalledOnce();
     view.rerender({ active: true }); await waitFor(() => expect(mocks.check).toHaveBeenCalledTimes(2));
-    watches.set('lease-1', { ...watches.get('lease-1')!, identity: 'new HEAD identity' });
+    watches.set('lease-1', { ...watches.get('lease-1')!, identity: 'new HEAD identity', changed: true });
     act(() => window.dispatchEvent(new Event('focus')));
     await waitFor(() => expect(view.result.current.outdated).toBe(true));
     expect(capture).toHaveBeenCalledOnce(); expect(prepare).toHaveBeenCalledOnce();
@@ -172,7 +173,7 @@ describe('frozen captured review lifecycle', () => {
     act(() => mocks.handlers.get('comparison-watch-changed')!({ data: { ...watches.get('lease-1'), leaseId: 'other', state: 'unavailable' } }));
     expect(view.result.current.outdated).toBe(false);
     act(() => mocks.handlers.get('comparison-watch-changed')!({ data: { ...watches.get('lease-1'), state: 'unavailable', error: 'private native diagnostic' } }));
-    expect(view.result.current.outdated).toBe(true);
+    expect(view.result.current.outdated).toBe(false);
     expect(view.result.current.monitoringError).toMatch(/cannot be monitored/);
     expect(view.result.current.monitoringError).not.toContain('private');
     expect(view.result.current.value).toEqual({ label: 'A' }); expect(capture).toHaveBeenCalledOnce();
@@ -182,7 +183,7 @@ describe('frozen captured review lifecycle', () => {
     capture.mockResolvedValueOnce({ label: 'useful', hasError: false });
     const view = renderHook(() => useCapturedPlcReview(options));
     await waitFor(() => expect(view.result.current.value).toEqual({ label: 'useful' }));
-    expect(view.result.current.outdated).toBe(true); expect(view.result.current.monitoringUnavailable).toBe(true);
+    expect(view.result.current.outdated).toBe(false); expect(view.result.current.monitoringUnavailable).toBe(true);
   });
 
   it.each(['changed', 'unavailable'])('retains a candidate %s event delivered before a stale Check response', async kind => {
@@ -195,11 +196,11 @@ describe('frozen captured review lifecycle', () => {
     capture.mockImplementationOnce((_repo: string, next: { watchLeaseId?: string }) => Promise.resolve(value('B', next.watchLeaseId!)));
     act(() => view.result.current.refresh());
     await waitFor(() => expect(mocks.check).toHaveBeenCalledWith('lease-2'));
-    act(() => mocks.handlers.get('comparison-watch-changed')!({ data: { ...watches.get('lease-2'), revision: '2',
+    act(() => mocks.handlers.get('comparison-watch-changed')!({ data: { ...watches.get('lease-2'), revision: '2', changed: kind === 'changed',
       state: kind === 'unavailable' ? 'unavailable' : 'watching' } }));
     await act(async () => checked.resolve(watches.get('lease-2')!));
     expect(view.result.current.value).toEqual({ label: 'B' });
-    expect(view.result.current.outdated).toBe(true);
+    expect(view.result.current.outdated).toBe(kind === 'changed');
     expect(view.result.current.monitoringUnavailable).toBe(kind === 'unavailable');
   });
 
@@ -220,13 +221,47 @@ describe('frozen captured review lifecycle', () => {
     expect(view.result.current.outdated).toBe(false);
   });
 
-  it('retains invalidation received while a Refresh candidate is being prepared', async () => {
+  it('verifies activity during preparation rather than treating notifications as changed bytes', async () => {
     const next = deferred<ReturnType<typeof value>>();
     const view = renderHook(() => useCapturedPlcReview(options));
     await waitFor(() => expect(view.result.current.value).toEqual({ label: 'A' }));
     capture.mockReturnValueOnce(next.promise); act(() => view.result.current.refresh());
     await waitFor(() => expect(capture).toHaveBeenCalledTimes(2));
     act(() => invalidate()); await act(async () => next.resolve(value('B', 'lease-2')));
-    expect(view.result.current.value).toEqual({ label: 'B' }); expect(view.result.current.outdated).toBe(true);
+    expect(view.result.current.value).toEqual({ label: 'B' }); expect(view.result.current.outdated).toBe(false);
+  });
+
+  it('ignores metadata generations during reads, renders, focus, and tab activation', async () => {
+    const view = renderHook(({ active }) => useCapturedPlcReview({ ...options, isActive: active }), { initialProps: { active: true } });
+    await waitFor(() => expect(view.result.current.value?.label).toBe('A'));
+    for (let generation = 2; generation < 5; generation++) {
+      watches.set('lease-1', { ...watches.get('lease-1')!, revision: String(generation), identity: `metadata-${generation}` });
+      act(() => mocks.handlers.get('comparison-watch-changed')!({ data: watches.get('lease-1') }));
+      await act(async () => invalidate());
+      view.rerender({ active: false });
+      await act(async () => view.rerender({ active: true }));
+    }
+    expect(view.result.current.outdated).toBe(false);
+    expect(view.result.current.monitoringUnavailable).toBe(false);
+    expect(capture).toHaveBeenCalledOnce(); expect(prepare).toHaveBeenCalledOnce();
+  });
+
+  it('retains a verified change during preparation and clears it only after successful Refresh', async () => {
+    const next = deferred<{ label: string }>();
+    prepare.mockReturnValueOnce(next.promise);
+    const view = renderHook(() => useCapturedPlcReview(options));
+    await waitFor(() => expect(prepare).toHaveBeenCalledOnce());
+    watches.set('lease-1', { ...watches.get('lease-1')!, changed: true });
+    act(() => mocks.handlers.get('comparison-watch-changed')!({ data: watches.get('lease-1') }));
+    await act(async () => next.resolve({ label: 'A' }));
+    expect(view.result.current.outdated).toBe(true);
+    act(() => mocks.handlers.get('comparison-watch-changed')!({ data: { ...watches.get('lease-1'), changed: false } }));
+    expect(view.result.current.outdated).toBe(true);
+    capture.mockRejectedValueOnce(new Error('refresh failed'));
+    act(() => view.result.current.refresh());
+    await waitFor(() => expect(view.result.current.refreshing).toBe(false));
+    expect(view.result.current.outdated).toBe(true);
+    act(() => view.result.current.refresh());
+    await waitFor(() => expect(view.result.current.outdated).toBe(false));
   });
 });

@@ -322,29 +322,38 @@ evidence and a validated current working ACD path. It reuses
 operation IDs, progress, publication, and retry. Historical sources, unresolved
 LFS pointers, unavailable sources, and absent sources do not start generation.
 Opening a comparison, selecting a tab, and **Refresh** never start the SDK.
-Successful publication marks the loaded review outdated even if the subsequent
-project refresh fails.
+Successful publication requests path-and-byte verification even if the subsequent
+project refresh fails. Publication alone does not prove that the review changed.
 
 `useCapturedPlcReview` owns one published review and its comparison watch lease.
 It subscribes before `AcquireComparisonWatch` and supplies that lease ID to the
 capture. `watchBaseline` binds the captured review to its monitoring revision
-and identity. Relevant source, preview, ancestor, and Git changes latch an
-outdated notice. Repeated notifications keep the same tree, Raw originals,
+and identity. Notification generations and metadata identity fence capture races.
+After capture completes, the lease establishes a separate path-and-byte baseline.
+Relevant notifications request bounded verification of all captured input scopes,
+including every file under the working `RSLogix5000Content` tree. Verified source,
+preview, or Git changes latch an outdated notice. Filesystem timestamps and
+same-byte rewrites leave an unchanged review current. Timestamp text changed
+inside an export counts as changed bytes. Repeated notifications keep the same tree, Raw originals,
 selected tabs, and mounted FBD sheets and viewports without another capture.
 
-A native watcher error, lost coverage, or missing baseline leaves the review
-explicitly outdated with monitoring unavailable. Usable captured content remains
-inspectable. A lightweight `CheckComparisonWatch` on focus, visibility recovery,
-or outer-tab activation checks metadata and refs without capture, parsing, or
-SDK work. A check cannot clear an outdated notice or repair a coverage gap.
+A native watcher error, lost coverage, or missing baseline shows monitoring
+uncertainty separately from proven changes. Usable captured content remains
+inspectable. `CheckComparisonWatch` on focus, visibility recovery, or outer-tab
+activation verifies paths, bytes, and refs without capture, parsing, or SDK work.
+Verification retains hashes, not another project model. A check cannot clear an
+outdated notice or repair a coverage gap.
 Preview publication retires affected native watches before replacing files.
 The next explicit Refresh acquires fresh coverage.
 
 **Refresh** acquires a new lease and retains the loaded review until capture and
 preparation of the Git file subjects finish. It replaces the Git list, indexes,
 results, and originals together. A failed refresh keeps the previous review and
-offers retry. An invalidation during Refresh remains latched even if a late
-candidate succeeds. Closing or superseding a request prevents its late success
+offers retry. Verified changes during preparation remain latched even if a late
+candidate succeeds. Notifications alone cannot mark that candidate outdated.
+An edit reverted before verification leaves the captured baseline unchanged.
+Once verified, an outdated notice remains until successful Refresh.
+Closing or superseding a request prevents its late success
 or failure from publishing. Cleanup releases only that review's owned leases,
 including a lease returned after close. Reopening captures fresh content. L5X
 tab cache keys use the captured identity. ACD comparison tab state belongs to

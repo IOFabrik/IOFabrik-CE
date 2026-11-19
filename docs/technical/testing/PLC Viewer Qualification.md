@@ -267,8 +267,9 @@ Require these observable results:
   **Generate preview** action when generation is available. Require typed `file`
   evidence for the validated current working ACD. Pointer, unavailable, and absent
   source evidence must not start generation. Preserve duplicate-operation guards
-  and operation-scoped progress. A published preview marks the review outdated
-  even if the subsequent project refresh fails.
+  and operation-scoped progress. A published preview requests path-and-byte
+  verification even if the subsequent project refresh fails. Unchanged bytes
+  do not mark the review outdated.
 - `manifest.json` and the generated preview's `.gitattributes` remain outside the bundled PLC comparison.
   Selecting either file directly still opens its ordinary text diff.
   Other Git-reported files, including `export-options.yaml`, remain reachable in the bundled comparison.
@@ -285,12 +286,20 @@ Require these observable results:
   and bounded projections. An indexed context entry outside the Git subjects
   exposes neutral details without deriving change markers from its dependencies.
   Focus, visibility recovery, and outer-tab activation use only
-  lightweight watch identity checks. Once outdated, repeated signals do not
+  bounded path-and-byte verification through the existing watch lease. Once outdated, repeated signals do not
   recapture or compare again.
 - Check deep preview changes, ancestor replacement, Git identity changes without
   a branch-name change, and native watch failures. An unavailable lease or missing
   capture baseline must show monitoring uncertainty. Refresh acquires fresh
-  coverage. A stale identity response cannot clear a later invalidation.
+  coverage. Monitoring uncertainty alone must not show an outdated notice.
+  A stale check response cannot clear a later verified change.
+- Verify untouched reviews, repeated reads, renders, scans, tab changes,
+  filesystem timestamp changes, and same-byte rewrites remain current.
+  Timestamp text changed inside a file, deep edits, additions, deletions, and
+  renames must mark the review outdated. Include edits with restored filesystem
+  timestamps and activity during capture and preparation. Preserve the separate
+  capture-race tests. Once a change is verified, reverting it does not clear the
+  warning. Successful Refresh does.
 - Close one review while another remains mounted. Verify that only the closed
   review's lease and pending work are released. Late acquisition or preparation
   cannot publish into a closed or superseded review. Repository invalidation
@@ -354,7 +363,8 @@ baseline or passing performance bound.
 4. Verify a real command-line SDK operation on compatible offline ACD copies from
    both corpora. Exercise the app's explicit **Generate preview** action separately
    and record its progress, publication, and cleanup for each compatible case.
-   Verify that generation targets only the current working ACD and marks the existing review outdated.
+   Verify that generation targets only the current working ACD and verifies the existing review's inputs.
+   An actual path or byte change marks that review outdated.
    Keep the review fixed until **Refresh**. Do not generate a preview for the historical snapshot.
 5. Rehash the originals and compare the results with the initial hashes.
    Record unexpected file changes, retained processes, and cleanup failures.

@@ -116,13 +116,15 @@ prepares each Git file subject with its required context before publication.
 It retains compact subject results and one active detail pair. Selecting an
 unchanged indexed entry can resolve its neutral details later from the same
 capture. It does not reread working files or generate historical previews.
-Repository events and
-successful preview generation mark the review outdated. File writes and branch
+Repository events and successful preview generation request verification against
+the captured path-and-byte baseline. Only verified input changes mark the review
+outdated. Filesystem timestamp changes and same-byte rewrites do not. File writes and branch
 changes preserve that loaded review instead of closing it or replacing a side.
 Closing the project still ends its comparison lifetime.
 
 **Refresh** prepares a replacement and publishes the complete review together.
-If preparation fails, the old review remains visible and outdated with retry.
+If preparation fails, the old review and its freshness state remain visible with retry.
+Monitoring failures show uncertainty without claiming changed or current inputs.
 Late completion cannot publish into a closed, replaced, or different-project
 review. Selection resolves against the new capture only after replacement.
 This contract is separate from ordinary repository status refresh and full-file
