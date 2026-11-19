@@ -105,6 +105,24 @@ func (fence *comparisonCaptureFence) finish(ctx context.Context) (*ComparisonWat
 	if err := fence.checkDependencies(ctx); err != nil {
 		return nil, err
 	}
+	// Install the byte baseline only after the captured originals and all race
+	// fences are complete. Activity during this scan cannot be acknowledged away.
+	w := fence.lease
+	w.op.Lock()
+	content, err := fence.service.comparisonContentIdentity(ctx, w)
+	fence.service.mu.Lock()
+	state = fence.service.comparisonStateLocked(w)
+	if err == nil && comparisonWatchMatches(state, fence.baseline) {
+		w.contentBaseline = content
+		w.changed = false
+	} else if err == nil {
+		err = fmt.Errorf("comparison monitoring changed")
+	}
+	fence.service.mu.Unlock()
+	w.op.Unlock()
+	if err != nil {
+		return nil, err
+	}
 	return fence.baseline, nil
 }
 

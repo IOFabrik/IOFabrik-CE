@@ -1,12 +1,13 @@
 package services
 
-// ComparisonWatchState is metadata-only monitoring evidence, never PLC delivery.
+// ComparisonWatchState separates capture sequencing from verified input changes.
 type ComparisonWatchState struct {
 	LeaseID  string `json:"leaseId"`
 	State    string `json:"state"` // watching, unavailable, released
 	Revision string `json:"revision"`
 	Identity string `json:"identity"`
 	Error    string `json:"error"`
+	Changed  bool   `json:"changed"`
 }
 type ComparisonWatchBaseline struct {
 	LeaseID  string `json:"leaseId"`
