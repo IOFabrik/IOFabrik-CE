@@ -46,7 +46,7 @@ function ExportedProperties({ result }: { result: ExplodedPreviewDeclarationResu
     Exported attributes are unavailable for this selection. View the original to inspect its captured contents.
   </p>;
   return <div className="h-[28rem] min-h-0">
-    <SourceAttributeInspector pinName className="l5x-attribute-table"
+    <SourceAttributeInspector tableOnly pinName className="l5x-attribute-table"
       sourceElements={result.sourceElements} initialPath={result.sourceElementPath} />
   </div>;
 }
@@ -73,7 +73,7 @@ function SelectedDeclaration({ result, index, onOpen }: { result: ExplodedPrevie
   if (!model) return null;
   if (model.kind !== 'tag' && model.kind !== 'dataType') return <><DeclarationDetails
     declaration={model.value} catalog={[...(onOpen ? linkCatalog : result.dataTypeCatalog ?? [])]}
-    sourceElements={result.sourceElements ?? []} sourcePath={result.sourceElementPath} browseExportedAttributes onOpen={onOpen ? openView : undefined} />
+    sourceElements={result.sourceElements ?? []} sourcePath={result.sourceElementPath} onOpen={onOpen ? openView : undefined} />
     {onOpen && referenceNotice(model.value.dataType) && <p role="status" className="text-xs text-theme-secondary">{referenceNotice(model.value.dataType)}</p>}
   </>;
   if (model.kind === 'dataType') {
@@ -95,7 +95,7 @@ function SelectedDeclaration({ result, index, onOpen }: { result: ExplodedPrevie
     {onOpen && model.value.dataType && !resolveACDDataType(index, model.value.dataType, result.dataTypeCatalog)
       && !result.dataTypeCatalog?.some(type => dataTypeNameKey(type.name) === dataTypeNameKey(model.value.dataType) && type.resolution === 'Atomic') &&
       <p role="status" className="text-xs text-theme-secondary">The data type {model.value.dataType} has no unambiguous exported definition. View the original to inspect its type reference.</p>}
-    <TagTable tags={[model.value]} dataTypes={result.dataTypeCatalog} />
+    <div className="h-80"><TagTable tags={[model.value]} dataTypes={result.dataTypeCatalog} /></div>
     {model.value.value === undefined && !model.value.data?.length &&
       <p role="status" className="text-xs text-theme-secondary">Value not supplied. View the original to inspect the captured declaration.</p>}
     {!!model.value.data?.length && <DataRepresentations data={model.value.data} catalog={[...linkCatalog]}
@@ -111,7 +111,7 @@ function SelectedProperties({ result, index, onOpen }: { result: ExplodedPreview
   return <>
     {!!documentation.length && <MetadataPropertyList fields={documentation} />}
     {model?.kind === 'module' && result.sourceElements && result.sourceElementPath
-      ? <div className="h-[28rem] min-h-0"><ModuleInfoTable pinName className="l5x-attribute-table"
+      ? <div className="h-[28rem] min-h-0"><ModuleInfoTable tableOnly pinName className="l5x-attribute-table"
         module={model.value} sourceElements={result.sourceElements} initialPath={result.sourceElementPath} /></div>
       : <ExportedProperties result={result} />}
     {model?.kind === 'task' && (result.sourceElements?.some(element => element.name === 'ScheduledPrograms' && element.parentPath === result.sourceElementPath)
@@ -179,7 +179,8 @@ function ACDCollection({ index, source, selection, showRaw, onOpen }: {
   selection: Extract<ACDContentSelection, { kind: 'collection' }>; showRaw: (path?: string) => void; onOpen?: OpenSelection;
 }) {
   const rows = useMemo(() => index.declarations.filter(entry => entry.scope === selection.scope
-    && (entry.ownerPath ?? '') === selection.ownerPath && selection.kinds.includes(entry.kind)).map(entry => ({
+    && (entry.ownerPath ?? '') === selection.ownerPath && selection.kinds.includes(entry.kind)).map((entry, occurrence) => ({
+      id: JSON.stringify([entry.sourcePath, entry.kind, entry.name, occurrence]), metadata: Object.values(entry.attributes),
       entry, selection: { kind: 'declaration' as const, entry }, name: entry.name, dataType: entry.dataType, usage: entry.attributes.Usage,
       collection: entry.kind === 'tag' ? 'Tags' : entry.kind === 'parameter' ? 'Parameters' : entry.kind === 'localTag' ? 'Local Tags' : 'Data Types',
       valueSummary: 'Inspect value',
@@ -195,7 +196,7 @@ function ACDCollection({ index, source, selection, showRaw, onOpen }: {
       <h3 className="min-w-0 truncate text-sm font-semibold text-theme-primary">{selection.name}</h3>
       {original && <Button size="sm" variant="secondary" onClick={() => showRaw(original)}>View collection original</Button>}
     </div>
-    <div className="min-h-0 flex-1 space-y-4 overflow-auto p-4">
+    <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-hidden p-4">
       {unavailable && <p role="status" className="text-sm text-theme-secondary">Some declaration metadata is unavailable. View the owning original to inspect the captured collection.</p>}
       {rows.length > 0 && <DeclarationCollection rows={rows} label={selection.scope === 'program' ? 'Program declarations' : selection.name}
         searchLabel={selection.scope === 'aoi' ? 'Find AOI declaration' : undefined}>

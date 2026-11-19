@@ -58,8 +58,8 @@ export const ProgramDeclarationComparison = memo(function ProgramDeclarationComp
     previousUsage: row.previous?.usage, currentUsage: row.current?.usage,
     collection: { tag: 'Tag', local: 'Local tag', parameter: 'Parameter' }[(row.current ?? row.previous)!.kind],
   })), [entity]);
-  return <section className="h-full overflow-auto p-4" aria-label="Parameters and Local Tags comparison">
-    <TagChangeTable title="Program declaration changes" pairs={pairs} filterUsage
+  return <section className="h-full min-h-0 overflow-hidden p-4" aria-label="Parameters and Local Tags comparison">
+    <TagChangeTable title="Program declaration changes" pairs={pairs} showUsage
       oldDocument={entity.oldContext.state === 'available' ? entity.oldContext.document ?? entity.oldContext.preview?.parseResult.data : undefined}
       newDocument={entity.newContext.state === 'available' ? entity.newContext.document ?? entity.newContext.preview?.parseResult.data : undefined} />
   </section>;

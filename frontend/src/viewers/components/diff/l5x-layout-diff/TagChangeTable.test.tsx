@@ -22,18 +22,19 @@ describe('stacked tag changes', () => {
   const previous = mixer('0100', '1', '5');
   const current = mixer('0120', '2', '0');
 
-  it('renders exactly six adjacent revision lines for three changed leaves', () => {
+  it('renders adjacent paired semantic rows in default Name order and searches metadata only', () => {
     render(<TagChangeTable pairs={[{ previous, current }]} title="Tag changes" />);
-    const rows = () => screen.getAllByRole('row').slice(1).map(row => within(row).getAllByRole('cell').map(cell => cell.textContent));
+    const rows = () => within(screen.getByRole('table', { name: 'Member changes' })).getAllByRole('row').slice(1)
+      .map(row => within(row).getAllByRole('cell').map(cell => cell.textContent));
     expect(rows()).toEqual([
-      ['− Previous', 'Mixer.Speed', 'DINT', '0100'], ['+ Current', 'Mixer.Speed', 'DINT', '0120'],
-      ['− Previous', 'Mixer.Mode', 'INT', '1'], ['+ Current', 'Mixer.Mode', 'INT', '2'],
       ['− Previous', 'Mixer.Limits[1,1]', 'DINT', '5'], ['+ Current', 'Mixer.Limits[1,1]', 'DINT', '0'],
+      ['− Previous', 'Mixer.Mode', 'INT', '1'], ['+ Current', 'Mixer.Mode', 'INT', '2'],
+      ['− Previous', 'Mixer.Speed', 'DINT', '0100'], ['+ Current', 'Mixer.Speed', 'DINT', '0120'],
     ]);
-    fireEvent.click(screen.getByRole('button', { name: 'Tag path' }));
-    expect(rows().slice(0, 2).map(row => row[1])).toEqual(['Mixer.Limits[1,1]', 'Mixer.Limits[1,1]']);
-    fireEvent.change(screen.getByRole('textbox'), { target: { value: '0120' } });
-    expect(rows().map(row => row[3])).toEqual(['0100', '0120']);
+    fireEvent.click(within(screen.getByRole('table', { name: 'Member changes' })).getByRole('button', { name: 'Sort by Tag path' }));
+    expect(rows().slice(0, 2).map(row => row[1])).toEqual(['Mixer.Speed', 'Mixer.Speed']);
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Filter tag changes' }), { target: { value: '0120' } });
+    expect(screen.queryByRole('table', { name: 'Member changes' })).not.toBeInTheDocument();
   });
 
   it('keeps exported tag properties reachable from child-only diffs across a rerender', () => {
@@ -41,7 +42,7 @@ describe('stacked tag changes', () => {
     fireEvent.click(screen.getAllByRole('button', { name: 'Inspect Mixer properties for Mixer.Speed' })[0]);
     view.rerender(<TagChangeTable pairs={[{ previous, current }]} title="Tag changes" />);
     expect(screen.getByText(/Exported attributes are unavailable/)).toBeVisible();
-    expect(screen.getAllByRole('row')).toHaveLength(7);
+    expect(within(screen.getByRole('table', { name: 'Member changes' })).getAllByRole('row')).toHaveLength(7);
   });
 
   it('uses only exported leaves on a whole addition or removal and keeps true parent edits', () => {

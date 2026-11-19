@@ -27,7 +27,7 @@ describe('L5X declaration details', () => {
     render(<DeclarationView document={controller.document} declarations={controller.programs[0].localTags}
       catalog={controller.dataTypeCatalog ?? controller.dataTypes} onOpen={onOpen} />);
     expect(screen.getAllByRole('button').map(button => button.textContent?.trim())).toEqual(['1. Hidden DINT', '2. Buffer DINT']);
-    open(/1\. Hidden/);
+    open('Expand Hidden');
     expect(screen.getByRole('row', { name: 'UId 18446744073709551615' })).toBeVisible();
     expect(screen.getByRole('row', { name: 'ParentUId 4' })).toBeVisible();
     expect(screen.getByRole('row', { name: 'DataTypeUId 5' })).toBeVisible();
@@ -48,7 +48,7 @@ describe('L5X declaration details', () => {
   it('shows optional flags and multidimensional defaults on program parameters', () => {
     const controller = fixture('program-parameters-v35');
     render(<DeclarationView document={controller.document} declarations={controller.programs[0].parameters} catalog={[]} onOpen={vi.fn()} />);
-    open(/1\. Recipe/);
+    open('Expand Recipe');
     expect(screen.getByRole('row', { name: 'Constant false' })).toBeVisible();
     expect(screen.getByRole('row', { name: 'Dimensions [2,3]' })).toBeVisible();
     expect(screen.getByRole('row', { name: 'Usage InOut' })).toBeVisible();
@@ -56,7 +56,7 @@ describe('L5X declaration details', () => {
     open('1. DINT');
     expect(screen.getByRole('button', { name: '1. [0,0] = 7' })).toBeVisible();
     expect(screen.getByRole('button', { name: '2. [1,2] = 9' })).toBeVisible();
-    open(/2\. Scratch/);
+    open('Expand Scratch');
     expect(screen.getAllByRole('table').some(table => table.textContent?.includes('ConstantNot supplied'))).toBe(false);
     expect(screen.getByRole('row', { name: 'Default value Not supplied' })).toBeVisible();
   });
@@ -66,17 +66,17 @@ describe('L5X declaration details', () => {
     const aoi = controller.aois[0];
     render(<DeclarationView document={controller.document} declarations={aoi.parameters} catalog={[]} onOpen={vi.fn()} />);
     const constant = aoi.parameters.findIndex(parameter => parameter.constant !== undefined);
-    open(new RegExp(`${constant + 1}\\. ${aoi.parameters[constant].name}`));
+    open(`Expand ${aoi.parameters[constant].name}`);
     expect(screen.getByRole('row', { name: `Constant ${aoi.parameters[constant].constant}` })).toBeVisible();
     const comments = aoi.parameters.findIndex(parameter => parameter.comments?.length);
-    if (comments !== constant) open(new RegExp(`${comments + 1}\\. ${aoi.parameters[comments].name}`));
+    if (comments !== constant) open(`Expand ${aoi.parameters[comments].name}`);
     expect(screen.getByRole('region', { name: 'Operand comments' })).toHaveTextContent(aoi.parameters[comments].comments![0].operand!);
   });
 
   it('retains raw bytes separately from recursive decorated defaults in older exports', () => {
     const aoi = fixture('aoi-defaults-v17').aois[0];
     render(<DeclarationView declarations={aoi.localTags} catalog={[]} onOpen={vi.fn()} />);
-    open(/3\. InstTracker/);
+    open('Expand InstTracker');
     open('1. Not supplied');
     expect(screen.getByRole('region', { name: 'Source default text' })).toHaveTextContent('00 00 00 00');
     expect(screen.queryByRole('row', { name: 'Default value 0' })).not.toBeInTheDocument();
@@ -97,12 +97,12 @@ describe('L5X declaration details', () => {
     ]} catalog={[]} onOpen={vi.fn()} />);
     const declarations = within(screen.getByRole('region', { name: 'Declarations' }));
     for (const [name, text] of [['Value', 'Not supplied'], ['Zero', '0'], ['False', 'false'], ['Empty', 'Empty string']]) {
-      const details = open(new RegExp(`\\d\\. ${name} BOOL`), declarations);
+      const details = open(`Expand ${name}`, declarations);
       expect(details.getByRole('row', { name: `Default value ${text}` })).toBeVisible();
     }
-    const noRepresentations = open(/5\. NoRepresentations/, declarations);
+    const noRepresentations = open('Expand NoRepresentations', declarations);
     expect(noRepresentations.getByRole('region', { name: 'Default representations' })).toHaveTextContent('None');
-    const emptySource = open(/6\. EmptySource/, declarations);
+    const emptySource = open('Expand EmptySource', declarations);
     const source = open('1. String', within(emptySource.getByRole('region', { name: 'Default representations' })));
     expect(source.getByRole('region', { name: 'Source default text' })).toHaveTextContent('Empty string');
     expect(source.getByRole('row', { name: 'Length 0' })).toBeVisible();
@@ -114,7 +114,7 @@ describe('L5X declaration details', () => {
     const declarations: AOILocalTag[] = [{ name: 'Large', dataType: 'DINT', externalAccess: 'None', defaultData: [{ format: 'Decorated', values: [array] }] }];
     render(<DeclarationView declarations={declarations} catalog={[]} onOpen={vi.fn()} />);
     expect(readElements).not.toHaveBeenCalled();
-    const declaration = open(/1\. Large/);
+    const declaration = open('Expand Large');
     const representation = open('1. Decorated', within(declaration.getByRole('region', { name: 'Default representations' })));
     expect(readElements).not.toHaveBeenCalled();
     const arrayDetails = open('1. DINT', within(representation.getByRole('region', { name: 'Decorated values' })));
@@ -126,23 +126,20 @@ describe('L5X declaration details', () => {
     expect(elements.getByText('Page 2 of 3')).toBeVisible();
   });
 
-  it('pages declarations and clears expanded positions when refresh reorders the collection', () => {
-    const declarations = Array.from({ length: 120 }, (_, index): AOILocalTag => ({ name: `Local${index}`, dataType: 'DINT', externalAccess: 'None' }));
+  it('searches the full continuous collection and preserves expanded identity when rows reorder', () => {
+    const declarations = Array.from({ length: 600 }, (_, index): AOILocalTag => ({ name: `Local${index}`, dataType: 'DINT', externalAccess: 'None' }));
     const { rerender } = render(<DeclarationView declarations={declarations} catalog={[]} onOpen={vi.fn()} />);
     const collection = within(screen.getByRole('region', { name: 'Declarations' }));
-    expect(collection.getAllByRole('button', { expanded: false })).toHaveLength(50);
-    fireEvent.click(within(collection.getByRole('navigation', { name: 'Declarations pages' })).getByRole('button', { name: 'Next' }));
-    const details = open('51. Local50 DINT', collection);
-    expect(details.getByRole('row', { name: 'name Local50' })).toBeVisible();
+    expect(collection.getAllByRole('button', { expanded: false }).length).toBeLessThan(40);
+    expect(collection.queryByRole('navigation', { name: 'Declarations pages' })).not.toBeInTheDocument();
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Filter declarations' }), { target: { value: 'Local599' } });
+    const details = open('Expand Local599', collection);
+    expect(details.getByRole('row', { name: 'name Local599' })).toBeVisible();
     rerender(<DeclarationView declarations={[...declarations].reverse()} catalog={[]} onOpen={vi.fn()} />);
-    expect(collection.queryByRole('row', { name: 'name Local50' })).not.toBeInTheDocument();
-    expect(collection.getByRole('button', { name: '1. Local119 DINT' })).toHaveAttribute('aria-expanded', 'false');
-    fireEvent.change(screen.getByRole('textbox', { name: 'Filter declarations' }), { target: { value: 'Local11' } });
-    expect(collection.getAllByRole('button', { expanded: false }).map(button => button.textContent?.trim())).toEqual([
-      ...Array.from({ length: 10 }, (_, index) => `${index + 1}. Local${119 - index} DINT`), '11. Local11 DINT',
-    ]);
-    fireEvent.change(screen.getByRole('textbox', { name: 'Filter declarations' }), { target: { value: 'Missing' } });
-    expect(screen.getByText(/No matching declarations/)).toBeVisible();
+    expect(collection.getByRole('button', { name: 'Collapse Local599' })).toBeVisible();
+    expect(collection.getByRole('row', { name: 'name Local599' })).toBeVisible();
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Filter declarations' }), { target: { value: 'Missing' } });
+    expect(screen.getByText(/No matching entries/)).toBeVisible();
   });
 });
 

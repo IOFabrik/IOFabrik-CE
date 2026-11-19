@@ -1,5 +1,5 @@
-import { SourceAttributeInspector, ConfigurationTable, type PlcDocument } from 'ladder-visualizer';
-import { memo, useMemo, useState } from 'react';
+import { SourceAttributeInspector, ConfigurationTable, MetadataTable, findSourceElement, type ContinuousColumn, type PlcDocument } from 'ladder-visualizer';
+import { memo, useMemo } from 'react';
 import type {
   AOILocalTag, AOIParameter, NormalizedController, NormalizedDecoratedTagValue,
   NormalizedProgramLocalTag, NormalizedProgramParameter, NormalizedTagComment, NormalizedTagData, PlcSourceElement,
@@ -9,7 +9,6 @@ import { formatMetadataDimensions, formatMetadataValue, type MetadataField } fro
 import type { TabData } from './useTabs';
 import OrderedItems from './OrderedItems';
 import { Button } from '../../../../shared/ui/button';
-import { Input } from '../../../../shared/ui/input';
 import { findReferencedDataType } from './data-type-reference';
 
 export type Declaration = AOIParameter | AOILocalTag | NormalizedProgramLocalTag | NormalizedProgramParameter;
@@ -90,15 +89,15 @@ export const DataRepresentations = memo(function DataRepresentations({ data, cat
   </OrderedItems>;
 });
 
-export const DeclarationDetails = memo(function DeclarationDetails({ declaration, catalog, onOpen, document, sourcePath, sourceElements, browseExportedAttributes = false }: {
+export const DeclarationDetails = memo(function DeclarationDetails({ declaration, catalog, onOpen, document, sourcePath, sourceElements }: {
   declaration: Declaration; catalog: Catalog; onOpen?: OpenView; document?: PlcDocument; sourcePath?: string;
-  sourceElements?: readonly PlcSourceElement[]; browseExportedAttributes?: boolean;
+  sourceElements?: readonly PlcSourceElement[];
 }) {
   const defaults: NormalizedTagData[] | undefined = useMemo(() => declaration.defaultData === undefined ? undefined
     : Array.isArray(declaration.defaultData) ? declaration.defaultData : [declaration.defaultData], [declaration]);
   const referencedType = findReferencedDataType(catalog, declaration.dataType);
   return <>
-    <div className="h-80"><SourceAttributeInspector tableOnly={!browseExportedAttributes} pinName className="l5x-attribute-table"
+    <div className="h-80"><SourceAttributeInspector tableOnly pinName className="l5x-attribute-table"
       document={document} sourceElements={sourceElements} value={declaration} initialPath={sourcePath} /></div>
     {(document || sourceElements) && declaration.description !== undefined &&
       <MetadataPropertyList fields={[{ label: 'Description', value: declaration.description }]} />}
@@ -113,26 +112,31 @@ export const DeclarationDetails = memo(function DeclarationDetails({ declaration
   </>;
 });
 
+const declarationIds = new WeakMap<object, number>();
+let nextDeclarationId = 0;
+const declarationKey = (declaration: Declaration) => {
+  if (!declarationIds.has(declaration)) declarationIds.set(declaration, nextDeclarationId++);
+  return String(declarationIds.get(declaration));
+};
+
 function DeclarationView({ declarations, catalog, onOpen, document }: {
   declarations: readonly Declaration[]; catalog: Catalog; onOpen?: OpenView; document?: PlcDocument;
 }) {
-  const [search, setSearch] = useState('');
-  const filtered = useMemo(() => {
-    const query = search.trim().toLowerCase();
-    return query ? declarations.filter(declaration => [declaration.name, declaration.dataType,
-      'usage' in declaration ? declaration.usage : ''].some(value => value.toLowerCase().includes(query))) : declarations;
-  }, [declarations, search]);
-  return <div className="space-y-3">
-    <Input aria-label="Filter declarations" placeholder="Filter by name, type, or usage" className="h-8 text-xs"
-      value={search} onChange={event => setSearch(event.target.value)} />
-    {filtered.length === 0 && search && <p className="text-xs text-theme-secondary">No matching declarations. Try another name, type, or usage.</p>}
-    <OrderedItems items={filtered} label="Declarations" summary={declaration => <span className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
-    <span className="font-medium">{declaration.name}</span>{' '}
-    <span className="text-theme-secondary">{declaration.dataType}</span>
-    {'usage' in declaration && <>{' '}<span className="text-theme-secondary">{declaration.usage}</span></>}
-  </span>}>
-    {declaration => <DeclarationDetails document={document} declaration={declaration} catalog={catalog} onOpen={onOpen} />}
-  </OrderedItems></div>;
+  const rows = useMemo(() => declarations.map(declaration => ({
+    declaration, id: findSourceElement(document, declaration)?.sourcePath ?? declarationKey(declaration),
+    attributes: findSourceElement(document, declaration)?.attributes,
+  })), [declarations, document]);
+  type Row = typeof rows[number];
+  const columns = useMemo<ContinuousColumn<Row>[]>(() => [
+    { key: 'name', label: 'Name', value: row => row.declaration.name },
+    { key: 'dataType', label: 'Data type', value: row => row.declaration.dataType },
+    { key: 'usage', label: 'Usage', value: row => 'usage' in row.declaration ? row.declaration.usage : undefined,
+      render: row => formatMetadataValue('usage' in row.declaration ? row.declaration.usage : undefined) },
+  ], []);
+  return <MetadataTable rows={rows} getKey={row => row.id} columns={columns} label="Declarations" searchLabel="Filter declarations"
+    searchValues={row => [row.declaration.name, row.declaration.dataType, row.declaration.description,
+      'usage' in row.declaration ? row.declaration.usage : undefined, ...Object.values(row.attributes ?? {})]}
+    renderDetail={row => <DeclarationDetails document={document} declaration={row.declaration} catalog={catalog} onOpen={onOpen} />} />;
 }
 
 export default memo(DeclarationView);
