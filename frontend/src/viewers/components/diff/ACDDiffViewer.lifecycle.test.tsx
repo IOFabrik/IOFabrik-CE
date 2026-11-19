@@ -26,7 +26,6 @@ vi.mock('../../../../bindings/iofabrik/services/filewatcherservice', () => ({
 vi.mock('../../../domain/repo/context/RepoContext', () => ({ useRepo: () => ({ ...bridge.repo, generatePreview: bridge.generate }) }));
 vi.mock('../../../context/LayoutContext', () => ({ useLayout: () => ({ developerModeEnabled: false, theme: 'light' }) }));
 vi.mock('../../../shared/runtime/events', () => ({ onEvent: () => vi.fn() }));
-vi.mock('../text/CodeMirrorTextViewer', () => ({ default: ({ content }: { content: string }) => <pre>{content}</pre> }));
 
 const request = buildWorkingTreeDiffRequest({ repoPath: '/repo', filePath: `Projects/Plant.preview/${stPath}`,
   absoluteFilePath: `/repo/Projects/Plant.preview/${stPath}`, fileStatus: 'modified' });

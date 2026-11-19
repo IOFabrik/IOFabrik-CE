@@ -3,7 +3,6 @@ import { ACDComparisonCapture } from '../../../../bindings/iofabrik/services/mod
 import { capture, contentRoot, descriptorPath, revision, tagPath } from './acd-comparison-fixtures.test-support';
 import { buildBoundedCapturedACDNavigation, openBoundedCapturedACDComparison } from './bounded-acd-comparison';
 
-vi.mock('../text/CodeMirrorTextViewer', () => ({ default: ({ content }: { content: string }) => <pre>{content}</pre> }));
 vi.mock('../../../../bindings/iofabrik/services/gitservice', () => ({
   ProjectCapturedACDPreviewXML: (...args: unknown[]) => {
     const pending = import('./captured-projection.test-support').then(module => module.projectCapturedXMLFixture(...args as Parameters<typeof module.projectCapturedXMLFixture>));
