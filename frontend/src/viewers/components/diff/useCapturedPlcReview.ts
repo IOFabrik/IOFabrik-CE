@@ -35,40 +35,34 @@ export function useCapturedPlcReview<C extends Capture, T>({ repoPath, request, 
   const baseline = useRef<ComparisonWatchBaseline>();
   const alive = useRef(false);
   const check = useRef<{ id: string; pending: Pending<ComparisonWatchState> }>();
-  const invalidations = useRef(0);
   const release = useCallback((id?: string) => { if (id) void ReleaseComparisonWatch(id).catch(() => {}); }, []);
   const releaseAttempt = useCallback((operation?: Attempt) => {
     if (!operation) return;
     const id = operation.leaseId; operation.leaseId = undefined; release(id);
   }, [release]);
-  const markOutdated = useCallback((unavailable = false) => {
-    invalidations.current++;
-    setState(previous => previous.outdated && (!unavailable || previous.monitoringUnavailable) ? previous
-      : { ...previous, outdated: true, monitoringUnavailable: previous.monitoringUnavailable || unavailable });
-  }, []);
   const observe = useCallback((observed: ComparisonWatchState) => {
     const candidate = attempt.current;
     if (candidate?.leaseId === observed.leaseId) {
-      const before = candidate.observed;
-      candidate.observed = observed;
+      candidate.observed = { ...observed, changed: !!(candidate.observed?.changed || observed.changed) };
       if (observed.state !== 'watching') candidate.monitoringLost = true;
-      if (observed.state !== 'watching' || before?.revision !== observed.revision || before?.identity !== observed.identity) markOutdated(observed.state !== 'watching');
       return;
     }
     if (observed.leaseId !== lease.current?.leaseId) return;
     lease.current = observed;
-    if (observed.state !== 'watching' || !baseline.current) markOutdated(true);
-    else if (observed.revision !== baseline.current.revision || observed.identity !== baseline.current.identity) markOutdated();
-  }, [markOutdated]);
+    setState(previous => ({ ...previous, outdated: previous.outdated || !!observed.changed,
+      monitoringUnavailable: previous.monitoringUnavailable || observed.state !== 'watching' || !baseline.current }));
+  }, []);
   const revalidate = useCallback(() => {
     const current = lease.current;
-    if (!alive.current || !activity.current || !current || latest.current.outdated || attempt.current || check.current) return;
+    if (!alive.current || !current || latest.current.outdated || attempt.current || check.current) return;
     const pending = CheckComparisonWatch(current.leaseId);
     const operation = { id: current.leaseId, pending }; check.current = operation;
     void pending.then(observed => { if (alive.current && check.current === operation) observe(observed); }).catch(() => {
-      if (alive.current && check.current === operation && lease.current?.leaseId === operation.id) markOutdated(true);
+      if (alive.current && check.current === operation && lease.current?.leaseId === operation.id) {
+        setState(previous => ({ ...previous, monitoringUnavailable: true }));
+      }
     }).finally(() => { if (check.current === operation) check.current = undefined; });
-  }, [markOutdated, observe]);
+  }, [observe]);
 
   const refresh = useCallback(() => {
     const focusCheck = check.current; check.current = undefined; focusCheck?.pending.cancel?.();
@@ -77,7 +71,6 @@ export function useCapturedPlcReview<C extends Capture, T>({ repoPath, request, 
     releaseAttempt(previousAttempt);
     const operation: Attempt = { controller: new AbortController() };
     attempt.current = operation;
-    const version = invalidations.current;
     const active = () => alive.current && attempt.current === operation && !operation.controller.signal.aborted;
     setState(previous => ({ ...previous, refreshing: true, error: undefined }));
     void (async () => {
@@ -103,8 +96,7 @@ export function useCapturedPlcReview<C extends Capture, T>({ repoPath, request, 
         if (!active()) { disposePrepared(value); releaseAttempt(operation); return; }
         const capturedBaseline = captured.watchBaseline ?? undefined;
         const unavailable = operation.monitoringLost || observed.state !== 'watching' || !capturedBaseline || capturedBaseline.leaseId !== acquired.leaseId;
-        const outdated = unavailable || invalidations.current !== version || capturedBaseline?.revision !== observed.revision
-          || capturedBaseline?.identity !== observed.identity;
+        const outdated = !!(observed.changed || operation.observed?.changed);
         const oldLease = lease.current?.leaseId;
         baseline.current = capturedBaseline; lease.current = observed;
         operation.leaseId = undefined; attempt.current = undefined;
@@ -114,7 +106,7 @@ export function useCapturedPlcReview<C extends Capture, T>({ repoPath, request, 
         operation.pending = undefined; releaseAttempt(operation);
         if (!active()) return;
         attempt.current = undefined;
-        setState(previous => ({ ...previous, refreshing: false, outdated: !!previous.value,
+        setState(previous => ({ ...previous, refreshing: false,
           error: previous.value ? 'Could not refresh the comparison. The loaded review is unchanged. Try Refresh again.'
             : 'Cannot load the comparison. Check that the project files are available, then refresh to try again.' }));
       }
@@ -127,7 +119,7 @@ export function useCapturedPlcReview<C extends Capture, T>({ repoPath, request, 
     const invalidate = (event: Event) => {
       const data = (event as CustomEvent<{ repoPath: string; relativePath?: string }>).detail;
       if (!repoPath || !data || normalize(data.repoPath) !== normalize(repoPath)) return;
-      if (!data.relativePath) { markOutdated(); return; }
+      if (!data.relativePath) { revalidate(); return; }
       const root = normalize(repoPath);
       const changed = normalize(`${root}/${data.relativePath}`);
       const relevant = latest.current.value ? paths(latest.current.value) : [request.path, request.oldPath].filter(Boolean);
@@ -135,10 +127,10 @@ export function useCapturedPlcReview<C extends Capture, T>({ repoPath, request, 
         if (!path) return false;
         const target = normalize(/^(?:[a-z]:[\\/]|[\\/])/i.test(path) ? path : `${root}/${path}`);
         return changed === target || changed.startsWith(target + '/') || target.startsWith(changed + '/');
-      })) markOutdated();
+      })) revalidate();
     };
-    const focus = () => revalidate();
-    const visible = () => { if (document.visibilityState === 'visible') revalidate(); };
+    const focus = () => { if (activity.current) revalidate(); };
+    const visible = () => { if (activity.current && document.visibilityState === 'visible') revalidate(); };
     window.addEventListener(EXPLORER_PREVIEWS_INVALIDATED_EVENT, invalidate);
     window.addEventListener('focus', focus); document.addEventListener('visibilitychange', visible);
     refresh();
@@ -151,7 +143,7 @@ export function useCapturedPlcReview<C extends Capture, T>({ repoPath, request, 
       check.current?.pending.cancel?.(); check.current = undefined;
       release(lease.current?.leaseId); lease.current = undefined;
     };
-  }, [markOutdated, observe, paths, refresh, release, releaseAttempt, repoPath, request, revalidate]);
+  }, [observe, paths, refresh, release, releaseAttempt, repoPath, request, revalidate]);
   useEffect(() => reviewTabId && repoPath ? registerPlcReview(reviewTabId, repoPath) : undefined,
     [registerPlcReview, repoPath, reviewTabId]);
   const wasActive = useRef(isActive);
@@ -159,5 +151,5 @@ export function useCapturedPlcReview<C extends Capture, T>({ repoPath, request, 
     if (isActive && !wasActive.current) revalidate();
     wasActive.current = isActive;
   }, [isActive, revalidate]);
-  return { ...state, refresh, markOutdated, monitoringError: state.monitoringUnavailable ? monitoringError : undefined };
+  return { ...state, refresh, revalidate, monitoringError: state.monitoringUnavailable ? monitoringError : undefined };
 }

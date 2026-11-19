@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/fsnotify/fsnotify"
 	"iofabrik/internal/acdpair"
@@ -26,18 +27,20 @@ type comparisonWatchScope struct {
 	recursive, admin bool
 }
 type comparisonWatch struct {
-	id, repo    string
-	request     FileComparisonRequest
-	watcher     *fsnotify.Watcher
-	cancel      context.CancelFunc
-	done        chan struct{}
-	scanDone    chan struct{}
-	rescan      chan struct{}
-	op          sync.Mutex // Native Add/Close never runs under the service state lock.
-	scopes      []comparisonWatchScope
-	revision    uint64
-	identity    string
-	unavailable bool
+	id, repo        string
+	request         FileComparisonRequest
+	watcher         *fsnotify.Watcher
+	cancel          context.CancelFunc
+	done            chan struct{}
+	scanDone        chan struct{}
+	rescan          chan struct{}
+	op              sync.Mutex // Native Add/Close never runs under the service state lock.
+	scopes          []comparisonWatchScope
+	revision        uint64
+	identity        string
+	contentBaseline string
+	changed         bool
+	unavailable     bool
 }
 
 // SetFileWatcherService binds captures to the same native handle owner used by
@@ -56,7 +59,7 @@ func (f *FileWatcherService) comparisonStateLocked(w *comparisonWatch) Compariso
 	if w == nil {
 		return ComparisonWatchState{State: "released"}
 	}
-	state := ComparisonWatchState{LeaseID: w.id, State: "watching", Revision: strconv.FormatUint(w.revision, 10), Identity: w.identity}
+	state := ComparisonWatchState{LeaseID: w.id, State: "watching", Revision: strconv.FormatUint(w.revision, 10), Identity: w.identity, Changed: w.changed}
 	if w.unavailable {
 		state.State = "unavailable"
 		state.Identity = ""
@@ -82,6 +85,10 @@ func (f *FileWatcherService) invalidateComparisonWatch(w *comparisonWatch) {
 	state := f.comparisonStateLocked(w)
 	f.mu.Unlock()
 	f.emitComparisonWatch(state)
+	select {
+	case w.rescan <- struct{}{}:
+	default:
+	}
 }
 func (f *FileWatcherService) failComparisonWatch(w *comparisonWatch) {
 	f.mu.Lock()
@@ -218,12 +225,6 @@ func (f *FileWatcherService) comparisonEventLoop(ctx context.Context, w *compari
 				continue
 			}
 			f.invalidateComparisonWatch(w) // Invalidate before any rescan or frontend coalescing.
-			if event.Op&(fsnotify.Create|fsnotify.Rename|fsnotify.Remove) != 0 {
-				select {
-				case w.rescan <- struct{}{}:
-				default:
-				}
-			}
 		case _, ok := <-native.Errors:
 			f.failComparisonWatch(w)
 			if !ok {
@@ -239,11 +240,22 @@ func (f *FileWatcherService) comparisonRescanLoop(ctx context.Context, w *compar
 		case <-ctx.Done():
 			return
 		case <-w.rescan:
-			w.op.Lock()
-			_, _, err := f.scanComparisonWatch(ctx, w, true)
-			w.op.Unlock()
-			if err != nil && ctx.Err() == nil {
-				f.failComparisonWatch(w)
+			// Reuse the watcher's event-storm delay. Generations already fence
+			// captures immediately; loaded-review verification can coalesce writes.
+			timer := time.NewTimer(f.batchDelay)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return
+			case <-timer.C:
+			}
+			select {
+			case <-w.rescan:
+			default:
+			}
+			state := f.CheckComparisonWatch(ctx, w.id)
+			if ctx.Err() == nil {
+				f.emitComparisonWatch(state)
 			}
 		}
 	}
@@ -264,7 +276,7 @@ func comparisonAdminExcluded(root, path string) bool {
 	return first == "objects" || first == "lfs" || first == "hooks" || first == "logs"
 }
 
-// CheckComparisonWatch reads refs/policy and filesystem metadata only. A native
+// CheckComparisonWatch verifies paths and bytes after capture. A native
 // coverage error remains sticky even if metadata later looks unchanged.
 func (f *FileWatcherService) CheckComparisonWatch(ctx context.Context, id string) ComparisonWatchState {
 	f.mu.Lock()
@@ -297,7 +309,29 @@ func (f *FileWatcherService) CheckComparisonWatch(ctx context.Context, id string
 			w.revision++
 		}
 		w.identity = identity
+		baseline, changed := w.contentBaseline, w.changed
 		f.mu.Unlock()
+		if baseline != "" && !changed {
+			for retry := 0; retry < 2; retry++ {
+				f.mu.Lock()
+				generation := w.revision
+				f.mu.Unlock()
+				var actual string
+				actual, err = f.comparisonContentIdentity(ctx, w)
+				f.mu.Lock()
+				if err == nil && actual != baseline {
+					w.changed = true
+				}
+				stable := generation == w.revision
+				f.mu.Unlock()
+				if err == nil && (actual != baseline || stable) {
+					break
+				}
+				if err == nil {
+					err = fmt.Errorf("comparison verification changed")
+				}
+			}
+		}
 	}
 	w.op.Unlock()
 	if err != nil {

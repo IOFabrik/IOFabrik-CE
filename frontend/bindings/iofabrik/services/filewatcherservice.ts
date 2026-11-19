@@ -29,7 +29,7 @@ export function AcquireComparisonWatch(repo: string, request: $models.FileCompar
 }
 
 /**
- * CheckComparisonWatch reads refs/policy and filesystem metadata only. A native
+ * CheckComparisonWatch verifies paths and bytes after capture. A native
  * coverage error remains sticky even if metadata later looks unchanged.
  */
 export function CheckComparisonWatch(id: string): $CancellablePromise<$models.ComparisonWatchState> {

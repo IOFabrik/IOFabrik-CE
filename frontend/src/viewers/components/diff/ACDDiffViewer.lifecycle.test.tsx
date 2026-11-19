@@ -6,7 +6,7 @@ import { buildWorkingTreeDiffRequest, buildCommitDiffRequest } from '../../regis
 import { capture, capturedFixturePatch, contentRoot, revision, stPath, tagPath } from './acd-comparison-fixtures.test-support';
 import { EXPLORER_PREVIEWS_INVALIDATED_EVENT } from '../../../shared/runtime/explorer-preview-events';
 
-const bridge = vi.hoisted(() => ({ capture: vi.fn(), projection: vi.fn(), other: vi.fn(), generate: vi.fn(),
+const bridge = vi.hoisted(() => ({ capture: vi.fn(), projection: vi.fn(), other: vi.fn(), generate: vi.fn(), changed: false,
   repo: { previewNotification: null as null | { operationId: string; repoPath: string; filePath: string; published: boolean; status: string; message: string },
     operationInProgress: false, ldsdkEnabled: false } }));
 vi.mock('../../../../bindings/iofabrik/services/gitservice', () => ({
@@ -19,8 +19,8 @@ vi.mock('../../../../bindings/iofabrik/services/gitservice', () => ({
   CaptureFileComparison: bridge.other, DiffWorkingRaw: bridge.other, DiffCommitFileRaw: bridge.other, DiffMergeReviewFileRaw: bridge.other }));
 vi.mock('../../../../bindings/iofabrik/services/filesystemservice', () => ({ OpenFile: bridge.other, ReadTextFile: bridge.other }));
 vi.mock('../../../../bindings/iofabrik/services/filewatcherservice', () => ({
-  AcquireComparisonWatch: vi.fn(async () => ({ leaseId: 'fixture-watch', state: 'watching', revision: '1', identity: 'fixture-id', error: '' })),
-  CheckComparisonWatch: vi.fn(async () => ({ leaseId: 'fixture-watch', state: 'watching', revision: '1', identity: 'fixture-id', error: '' })),
+  AcquireComparisonWatch: vi.fn(async () => ({ leaseId: 'fixture-watch', state: 'watching', revision: '1', identity: 'fixture-id', error: '', changed: false })),
+  CheckComparisonWatch: vi.fn(async () => ({ leaseId: 'fixture-watch', state: 'watching', revision: '1', identity: 'fixture-id', error: '', changed: bridge.changed })),
   ReleaseComparisonWatch: vi.fn(async () => ({ success: true })),
 }));
 vi.mock('../../../domain/repo/context/RepoContext', () => ({ useRepo: () => ({ ...bridge.repo, generatePreview: bridge.generate }) }));
@@ -64,7 +64,7 @@ function deferred() {
   return { promise, resolve, reject, cancel };
 }
 beforeEach(() => {
-  vi.clearAllMocks(); bridge.repo.previewNotification = null; bridge.repo.operationInProgress = false; bridge.repo.ldsdkEnabled = false;
+  vi.clearAllMocks(); bridge.changed = false; bridge.repo.previewNotification = null; bridge.repo.operationInProgress = false; bridge.repo.ldsdkEnabled = false;
   bridge.other.mockResolvedValue({ success: true, error: '' });
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   bridge.capture.mockImplementation(() => Object.assign(Promise.resolve(pair('review-A', 1, 2)), { cancel: vi.fn() }));
@@ -90,6 +90,7 @@ describe('captured ACD review lifetime', () => {
     act(() => window.dispatchEvent(new CustomEvent(EXPLORER_PREVIEWS_INVALIDATED_EVENT,
       { detail: { repoPath: '/repo', relativePath: `${outside}.uncaptured` } })));
     expect(screen.queryByText(/This review is outdated/)).not.toBeInTheDocument();
+    bridge.changed = true;
     act(() => window.dispatchEvent(new CustomEvent(EXPLORER_PREVIEWS_INVALIDATED_EVENT,
       { detail: { repoPath: '/repo', relativePath: outside } })));
     expect(await screen.findByText(/This review is outdated/)).toBeVisible();
@@ -240,6 +241,9 @@ describe('captured ACD review lifetime', () => {
   it('keeps a failed Refresh review usable and outdated until an explicit retry', async () => {
     render(<ACDDiffViewer {...request} />);
     await screen.findByRole('table', { name: 'Structured Text comparison' });
+    bridge.changed = true;
+    act(() => window.dispatchEvent(new Event('focus')));
+    await screen.findByText(/This review is outdated/);
     bridge.capture.mockRejectedValueOnce(new Error('private capture diagnostic'));
     fireEvent.click(screen.getByRole('button', { name: 'Refresh comparison' }));
     expect(await screen.findByText(/could not refresh/i)).toBeVisible();
@@ -267,7 +271,7 @@ describe('captured ACD review lifetime', () => {
     expect(screen.getByRole('table', { name: 'Structured Text comparison' })).not.toHaveTextContent('Value := 8;');
   });
 
-  it('reuses current-source generation and marks publication outdated even after project refresh fails', async () => {
+  it.each([false, true])('verifies published preview bytes after project refresh fails, changed=%s', async changed => {
     let finish!: (success: boolean) => void;
     bridge.generate.mockReturnValueOnce(new Promise<boolean>(resolve => { finish = resolve; }));
     bridge.repo.ldsdkEnabled = true;
@@ -283,8 +287,11 @@ describe('captured ACD review lifetime', () => {
     await waitFor(() => expect(generate).toBeEnabled());
     bridge.repo.previewNotification = { operationId: 'published', repoPath: '/repo', filePath: '/repo/Projects/Plant.ACD',
       published: true, status: 'error', message: 'The preview was generated, but the project could not refresh.' };
+    bridge.changed = changed;
     view.rerender(<ACDDiffViewer {...request} isActive />);
-    expect(await screen.findByText(/This review is outdated/)).toBeVisible();
+    await act(async () => {});
+    if (changed) expect(await screen.findByText(/This review is outdated/)).toBeVisible();
+    else expect(screen.queryByText(/This review is outdated/)).not.toBeInTheDocument();
     expect(bridge.capture).toHaveBeenCalledOnce(); expect(bridge.generate).toHaveBeenCalledOnce();
     fireEvent.click(screen.getByRole('button', { name: 'Refresh comparison' }));
     await waitFor(() => expect(bridge.capture).toHaveBeenCalledTimes(2));

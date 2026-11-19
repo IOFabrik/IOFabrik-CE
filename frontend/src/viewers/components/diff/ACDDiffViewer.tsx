@@ -156,8 +156,8 @@ function ACDDiffSession(request: DiffRenderRequest) {
     if (!sourcePath || !request.repoPath || normalizePath(previewNotification.repoPath) !== normalizePath(request.repoPath)) return;
     const absolute = /^(?:[a-z]:[\\/]|[\\/])/i.test(sourcePath) ? sourcePath : `${request.repoPath.replace(/[\\/]+$/, '')}/${sourcePath}`;
     if (normalizePath(previewNotification.filePath) !== normalizePath(absolute)) return;
-    lastPublication.current = previewNotification.operationId; review.markOutdated();
-  }, [previewNotification, request.repoPath, review.markOutdated, sourcePath]);
+    lastPublication.current = previewNotification.operationId; review.revalidate();
+  }, [previewNotification, request.repoPath, review.revalidate, sourcePath]);
   const isDarkMode = theme === 'dark' || theme === 'system' && document.documentElement.classList.contains('dark');
   const pending = review.error ? <p role="status" className="p-4 text-sm text-theme-secondary">{review.error}</p>
     : <LoadingState message="Loading complete comparison…" />;
