@@ -142,7 +142,7 @@ function ACDDiffSession(request: DiffRenderRequest) {
   const notice = comparison && (['previous', 'current'] as const).flatMap(side => {
     const revision = comparison[side].metadata;
     const label = side === 'previous' ? 'Previous version' : 'Current version';
-    const indexed = comparison[side].indexed;
+    const indexed = comparison.bounded[side];
     if (revision.state === 'present' && revision.status === 'verified') return indexed.state === 'unavailable'
       ? [<ACDParserStatus key={side} label={label} diagnostics={indexed.diagnostics} />] : [];
     const message = revision.state === 'absent' ? 'This project is absent in the captured version.' : failures[revision.status] ?? 'The project context is unavailable. Use Raw to inspect captured files.';

@@ -28,7 +28,7 @@ it.each(['controller-tags', 'program-declarations'] as const)('shows actual cont
   const otherPath = type === 'controller-tags' ? programTag : tagPath;
   expect(collection.collection!.items.some(item => item.path === selectedPath)).toBe(true);
   expect(collection.collection!.items.some(item => item.path === otherPath)).toBe(false);
-  const owner = pair.current.indexed.items.find(item => item.kind === (type === 'controller-tags' ? 'controller' : 'program'))!;
+  const owner = pair.bounded.current.items.find(item => item.kind === (type === 'controller-tags' ? 'controller' : 'program'))!;
   expect(owner.path).not.toBe(selectedPath);
   if (type === 'program-declarations') expect(owner.path).toBe(descriptorPath);
   render(<ACDOriginalSource comparison={pair} selection={collection} repoPath="/controlled" />);

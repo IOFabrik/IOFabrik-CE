@@ -21,13 +21,13 @@ it('keeps nameless original tag occurrences selectable while healthy-entry searc
   const pair = await openBoundedCapturedACDComparison(ACDComparisonCapture.createFrom(capture(
     revision(1, 'Projects/Plant.ACD', files), revision(2, 'Projects/Plant.ACD', files), [stPath],
   )), new AbortController().signal);
-  const originals = pair.current.indexed.items.filter(item => paths.includes(item.path));
+  const originals = pair.bounded.current.items.filter(item => paths.includes(item.path));
   expect(originals).toHaveLength(2);
   expect(new Set(originals.map(item => item.id)).size).toBe(2);
   const navigation = buildBoundedCapturedACDNavigation(pair);
   for (const original of originals) {
     expect(original.selection.type).toBe('file');
-    expect(pair.current.indexed.diagnostics).toContainEqual(expect.objectContaining({ code: 'UNAVAILABLE_PREVIEW_ENTITY_IDENTITY', path: original.path }));
+    expect(pair.bounded.current.diagnostics).toContainEqual(expect.objectContaining({ code: 'UNAVAILABLE_PREVIEW_ENTITY_IDENTITY', path: original.path }));
     const entry = navigation.selections.get(original.id)!;
     expect(entry.current).toBe(original);
     expect(entry.previous).toBeUndefined();

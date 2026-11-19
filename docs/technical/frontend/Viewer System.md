@@ -239,8 +239,11 @@ ST bodies retain their separate physical origins. An unavailable side remains
 distinct from an added or removed entity.
 
 The organizer uses indexed identities and the library's reported correspondence.
+The bounded comparison owns the revision indexes used by navigation and selection.
 Change markers use the prepared `itemChanges` records. Physical file ownership
 can include unchanged inline declarations and does not mark every owner as changed.
+Selecting a routine compares its logical pair once across its actual Git file
+subjects. Selecting a physical file retains that file's comparison scope.
 Selected models retain owner-scoped source provenance from their captured side.
 Related links resolve
 only unique references within their own revision. Duplicate names and ambiguous

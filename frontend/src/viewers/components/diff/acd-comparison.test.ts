@@ -31,7 +31,7 @@ describe('captured ACD subject ownership', () => {
   it('keeps exact captured routine, owner, and declaration identities on selected destinations', async () => {
     const comparison = await openBoundedCapturedACDComparison(ACDComparisonCapture.createFrom(capture()), new AbortController().signal);
     const navigation = buildBoundedCapturedACDNavigation(comparison);
-    const previous = comparison.previous.indexed, current = comparison.current.indexed;
+    const previous = comparison.bounded.previous, current = comparison.bounded.current;
     const oldRoutine = previous.items.find(item => item.kind === 'routine')!;
     const newRoutine = current.items.find(item => item.kind === 'routine')!;
     expect(comparison.subjects[0].summary?.previousIds).toContain(oldRoutine.id);
@@ -65,11 +65,11 @@ describe('captured ACD subject ownership', () => {
     pair.oldRevision = { ...pair.oldRevision, state: 'unavailable', status: 'missing', files: [] };
     const comparison = await openBoundedCapturedACDComparison(ACDComparisonCapture.createFrom(pair), new AbortController().signal);
     const navigation = buildBoundedCapturedACDNavigation(comparison);
-    const current = comparison.current.indexed.items.find(item => item.kind === 'program')!;
+    const current = comparison.bounded.current.items.find(item => item.kind === 'program')!;
     const selected = navigation.selections.get(current.id)!;
     expect(selected).toBeDefined();
-    expect(comparison.previous.indexed.state).toBe('unavailable');
-    expect(comparison.current.indexed.state).toBe('present');
+    expect(comparison.bounded.previous.state).toBe('unavailable');
+    expect(comparison.bounded.current.state).toBe('present');
     expect(selected.current).toBe(current);
     expect(selected.previous).toBeUndefined();
     const detail = await comparison.bounded.resolve(current.id);

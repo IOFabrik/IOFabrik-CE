@@ -22,7 +22,7 @@ describe('bounded captured ACD adapter', () => {
     const captured = ACDComparisonCapture.createFrom(capture(previous, current, [timerPath]));
     const comparison = await openBoundedCapturedACDComparison(captured, new AbortController().signal);
     expect(comparison.subjects[0].summary?.state).toBe('changed');
-    expect(comparison.previous.indexed.items.map(item => item.name)).toEqual(expect.arrayContaining(['MBS', 'MBS13', 'TIMER_Heartbeat']));
+    expect(comparison.bounded.previous.items.map(item => item.name)).toEqual(expect.arrayContaining(['MBS', 'MBS13', 'TIMER_Heartbeat']));
     const detail = await comparison.bounded.resolve(comparison.subjects[0].id);
     expect(detail.entries[0].previous?.declaration?.model?.value).toMatchObject({ name: 'TIMER_Heartbeat', data: [{ values: [{ members: [{ name: 'PRE', value: '500' }] }] }] });
     expect(detail.entries[0].current?.declaration?.model?.value).toMatchObject({ name: 'TIMER_Heartbeat', data: [{ values: [{ members: [{ name: 'PRE', value: '200' }] }] }] });
@@ -43,8 +43,8 @@ describe('bounded captured ACD adapter', () => {
     const pair = capture();
     pair.oldRevision = { ...pair.oldRevision, state: 'unavailable', status: 'missing', files: [] };
     const comparison = await openBoundedCapturedACDComparison(ACDComparisonCapture.createFrom(pair), new AbortController().signal);
-    expect(comparison.previous.indexed.state).toBe('unavailable');
-    expect(comparison.current.indexed.state).toBe('present');
+    expect(comparison.bounded.previous.state).toBe('unavailable');
+    expect(comparison.bounded.current.state).toBe('present');
     expect(comparison.subjects.every(subject => subject.summary?.state === 'unavailable')).toBe(true);
     comparison.dispose();
   });
@@ -57,7 +57,7 @@ describe('bounded captured ACD adapter', () => {
     )), new AbortController().signal);
     const summary = comparison.subjects[0].summary!;
     expect(summary.state).toBe('changed');
-    const items = comparison.current.indexed.items.filter(item => item.path === path);
+    const items = comparison.bounded.current.items.filter(item => item.path === path);
     const a = items.find(item => item.kind === 'parameter' && item.name === 'A')!;
     const b = items.find(item => item.kind === 'parameter' && item.name === 'B')!;
     const owner = items.find(item => item.kind === 'aoi')!;

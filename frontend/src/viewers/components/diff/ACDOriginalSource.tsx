@@ -8,7 +8,7 @@ import type { IndexedACDSelection } from './bounded-acd-comparison';
 
 const CodeMirrorTextViewer = lazy(() => import('../text/CodeMirrorTextViewer'));
 
-interface OriginalFile { path: string; readBytes(): Uint8Array | undefined; sourcePaths: readonly string[] }
+interface OriginalFile { path: string; readBytes(): Uint8Array | undefined }
 
 const OriginalFile = memo(function OriginalFile({ file, side }: { file: OriginalFile; side: 'previous' | 'current' }) {
   const bytes = useMemo(() => file.readBytes(), [file]);
@@ -26,7 +26,6 @@ const OriginalFile = memo(function OriginalFile({ file, side }: { file: Original
   return <section className="flex min-h-72 min-w-0 flex-1 flex-col overflow-hidden">
     <div className="shrink-0 space-y-1 border-b border-theme-default p-3 text-xs text-theme-primary">
       <p className="break-all">{file.path}</p>
-      {file.sourcePaths.map(path => <p key={path} className="break-all text-theme-secondary">{path}</p>)}
       <Button size="sm" variant="secondary" disabled={bytes === undefined} onClick={download}>Download {side} original</Button>
     </div>
     {bytes === undefined ? <p className="p-4 text-sm text-theme-secondary">This original file is unavailable. Refresh the comparison after the project files are available.</p>
@@ -46,16 +45,16 @@ function OriginalSide({ comparison, subject, selection, side }: {
     if (subject) {
       const record = side === 'previous' ? subject.record.oldRevision : subject.record.newRevision;
       return { files: record.state === 'absent' ? [] : [{ path: record.path,
-        readBytes: () => capturedOriginal(comparison, subject, side), sourcePaths: [] }],
+        readBytes: () => capturedOriginal(comparison, subject, side) }],
       missing: record.state === 'absent' ? 'File absent in this revision.' : undefined };
     }
-    if (selection?.kind === 'indexed') {
+    if (selection) {
       if (selection.collection) {
         const items = selection.collection.side === side ? selection.collection.items : selection.collection.counterpartItems ?? [];
         const paths = [...new Set(items.map(item => item.path))];
         return { files: paths.map(path => {
           const physical = `${revision.metadata.previewPath}/${path}`;
-          return { path: physical, readBytes: () => revision.original(physical), sourcePaths: [] };
+          return { path: physical, readBytes: () => revision.original(physical) };
         }), missing: paths.length ? undefined : revision.metadata.state === 'absent' ? 'This project is absent in this revision.'
           : 'No captured declaration originals were found for this collection in this version.' };
       }
@@ -68,7 +67,7 @@ function OriginalSide({ comparison, subject, selection, side }: {
         item.selection.entry.structuredTextSources?.forEach(source => paths.add(source.path));
       }
       return { files: [...paths].map(path => ({ path: `${revision.metadata.previewPath}/${path}`,
-        readBytes: () => revision.original(`${revision.metadata.previewPath}/${path}`), sourcePaths: [] })), missing: undefined };
+        readBytes: () => revision.original(`${revision.metadata.previewPath}/${path}`) })), missing: undefined };
     }
     return { files: [], missing: 'Select a captured entry to inspect its original files.' };
   }, [comparison, subject, selection, side]);

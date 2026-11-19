@@ -120,7 +120,7 @@ async function assertStructuredText(comparison: BoundedCapturedComparison, expec
     expect(selected.item.selection.owner.kind).toBe(expected.ownerKind);
     expect(selected.item.selection.owner.name).toBe(expected.owner);
     expect(selected.item.selection.entry.name).toBe(expected.routine);
-    expect(comparison[side].indexed.items).toContain(selected.item);
+    expect(comparison.bounded[side].items).toContain(selected.item);
     expect(selected.routine?.sourcePath).toBe(selected.item.path);
     expect(selected.routine?.structuredTextSources?.some(source => source.path === expected.relativePath)).toBe(true);
     expect(selected.routine?.routine?.stContent?.map(line => ({ number: line.number, text: line.text })))
@@ -150,8 +150,8 @@ describe.skipIf(!corpusPath)('actual captured ACD pairs through the installed pu
       expect(revision.metadata.sourceSha256).toBe(oracle[`${prefix}SourceSha256`]);
       expect(revision.metadata.sourceSizeBytes).toBe(oracle[`${prefix}SourceSizeBytes`]);
       expect(revision.metadata.manifestSha256).toBe(oracle[`${prefix}ManifestSha256`]);
-      expect(revision.indexed.state === 'present').toBe(revision.metadata.state === 'present' && revision.metadata.status === 'verified');
-      if (revision.indexed.state === 'present') expect(revision.indexed.index?.available).toBe(true);
+      expect(comparison.bounded[side].state === 'present').toBe(revision.metadata.state === 'present' && revision.metadata.status === 'verified');
+      if (comparison.bounded[side].state === 'present') expect(comparison.bounded[side].index?.available).toBe(true);
       const capturedFiles = capture[prefix === 'old' ? 'oldRevision' : 'newRevision'].files
         .map(file => ({ path: file.path, size: file.size, sha256: sha256(Buffer.from(file.contentBase64, 'base64')) }));
       const byPath = (left: OracleFile, right: OracleFile) => left.path.localeCompare(right.path);
@@ -209,7 +209,7 @@ describe.skipIf(!corpusPath)('actual captured ACD pairs through the installed pu
         expect(detail.entries.flatMap(entry => entry.routineDiff ? [entry.routineDiff] : [])).toHaveLength(0);
         for (const side of ['previous', 'current'] as const) {
           const selected = parameter[side]!;
-          expect(comparison[side].indexed.items).toContain(selected.item);
+          expect(comparison.bounded[side].items).toContain(selected.item);
           expect(selected.item.selection.type).toBe('declaration');
           if (selected.item.selection.type !== 'declaration' || selected.declaration?.model?.kind !== 'aoiParameter') throw new Error('Missing selected AOI parameter');
           expect(selected.item.selection.entry.scope).toBe('aoi');
@@ -219,7 +219,7 @@ describe.skipIf(!corpusPath)('actual captured ACD pairs through the installed pu
           const root = selected.declaration.sourceElements?.find(element => element.sourcePath === selected.declaration!.sourceElementPath);
           expect(root?.attributes.Name).toBe(expected.parameter.name);
           expect(selected.declaration.sourceIndexComplete).toBe(false);
-          const routine = comparison[side].indexed.items.find(item => item.selection.type === 'routine'
+          const routine = comparison.bounded[side].items.find(item => item.selection.type === 'routine'
             && item.selection.owner.name === expected.contextRoutine.owner && item.name === expected.contextRoutine.name)!;
           expect(routine.selection.type === 'routine' && routine.selection.entry.type).toBe('FBD');
           expect(sha256(comparison[side].original(expected.contextRoutine.path)!))
@@ -251,13 +251,13 @@ describe.skipIf(!corpusPath)('actual captured ACD pairs through the installed pu
         expect(detail.entries.every(entry => !entry.previous?.declaration && !entry.current?.declaration)).toBe(true);
         for (const side of ['previous', 'current'] as const) {
           const selected = entry[side]!;
-          expect(comparison[side].indexed.items).toContain(selected.item);
+          expect(comparison.bounded[side].items).toContain(selected.item);
           expect(selected.item.selection.type === 'routine' && selected.item.selection.owner.name).toBe(fbd.owner);
           expect((side === 'previous' ? change.oldRoutine : change.newRoutine)).toBe(selected.routine?.routine);
-          const parameterItem = comparison[side].indexed.items.find(item => item.kind === 'parameter'
+          const parameterItem = comparison.bounded[side].items.find(item => item.kind === 'parameter'
             && item.name === expected.definitionContext.parameter && item.selection.type === 'declaration'
             && item.selection.entry.scope === 'aoi'
-            && comparison[side].indexed.index!.aois.some(owner => owner.name === expected.definitionContext.owner && owner.sourcePath === item.ownerPath))!;
+            && comparison.bounded[side].index!.aois.some(owner => owner.name === expected.definitionContext.owner && owner.sourcePath === item.ownerPath))!;
           const parameterDetail = await comparison.bounded.resolve(parameterItem.id);
           const parameter = parameterDetail.entries.find(candidate => candidate[side]?.item === parameterItem)?.[side];
           expect(parameter?.declaration?.model?.kind).toBe('aoiParameter');
@@ -280,7 +280,7 @@ describe.skipIf(!corpusPath)('actual captured ACD pairs through the installed pu
         break;
       }
       case 'historical-preview-unavailable': {
-        expect(comparison.previous.indexed.state).toBe('unavailable'); expect(comparison.current.indexed.state).toBe('present');
+        expect(comparison.bounded.previous.state).toBe('unavailable'); expect(comparison.bounded.current.state).toBe('present');
         expect(screen.getByText(/Previous version:.*No generated preview/)).toBeVisible();
         const subject = subjectAt(comparison, expected.currentOriginal.path);
         selectFile(expected.currentOriginal.path);
@@ -297,13 +297,13 @@ describe.skipIf(!corpusPath)('actual captured ACD pairs through the installed pu
       case 'identical-snapshots':
         expect(oracle.request.oldRef).toBe(expected.sameExplicitCommit); expect(oracle.request.newRef).toBe(expected.sameExplicitCommit);
         expect(oracle.oldFiles).toEqual(oracle.newFiles); expect(comparison.subjects).toHaveLength(0);
-        expect(comparison.previous.indexed.state).toBe('present'); expect(comparison.current.indexed.state).toBe('present');
+        expect(comparison.bounded.previous.state).toBe('present'); expect(comparison.bounded.current.state).toBe('present');
         expect(screen.getByText(/No changed preview files were captured/)).toBeVisible();
         break;
       case 'stale-working-source':
         expect(comparison.current.metadata.sourceSha256).toBe(expected.actualWorkingSourceSha256);
         expect(expected.actualWorkingSourceSha256).not.toBe(expected.manifestDeclaredSourceSha256);
-        expect(comparison.previous.indexed.state).toBe('present'); expect(comparison.current.indexed.state).toBe('unavailable');
+        expect(comparison.bounded.previous.state).toBe('present'); expect(comparison.bounded.current.state).toBe('unavailable');
         expect(comparison.subjects).toHaveLength(0);
         expect(screen.getByText(/Current version:.*different version/)).toBeVisible();
         break;

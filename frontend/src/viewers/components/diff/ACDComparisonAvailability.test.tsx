@@ -20,7 +20,7 @@ it.each(['physical file', 'context entry', 'tag collection'] as const)('keeps pe
     revision(2, 'Projects/Plant.ACD', { [tagPath]: tag('After') }), view === 'context entry' ? [stPath] : [tagPath, stPath],
   )), new AbortController().signal);
   const navigation = buildBoundedCapturedACDNavigation(pair);
-  const item = pair.current.indexed.items.find(entry => entry.kind === 'tag' && entry.path === tagPath)!;
+  const item = pair.bounded.current.items.find(entry => entry.kind === 'tag' && entry.path === tagPath)!;
   let selectedId = view === 'physical file' ? pair.subjects[0].id : item.id;
   if (view === 'tag collection') {
     const collection = [...navigation.selections.values()].find(entry => entry.collection?.side === 'current' && entry.title === 'Controller Tags')!;

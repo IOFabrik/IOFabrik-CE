@@ -7,21 +7,15 @@ import type { CapturedACDComparison, CapturedACDRevision, CapturedACDSubject } f
 import { relativePreviewPath } from './acd-comparison-path';
 import { capturedACDSource } from './captured-acd-source';
 
-export interface BoundedCapturedRevision extends CapturedACDRevision {
-  readonly indexed: BoundedPreviewComparison['previous'];
-}
 export interface BoundedCapturedSubject extends CapturedACDSubject {
   readonly summary?: BoundedPreviewSubject;
 }
 export interface BoundedCapturedComparison extends CapturedACDComparison {
-  readonly previous: BoundedCapturedRevision;
-  readonly current: BoundedCapturedRevision;
   readonly subjects: readonly BoundedCapturedSubject[];
   readonly bounded: BoundedPreviewComparison;
   dispose(): void;
 }
 export interface IndexedACDSelection {
-  readonly kind: 'indexed';
   readonly id: string;
   readonly title: string;
   readonly previous?: BoundedPreviewItem;
@@ -69,12 +63,12 @@ export async function openBoundedCapturedACDComparison(capture: ACDComparisonCap
       return { id: summary?.id ?? `uncaptured:${entry.position}:${entry.record.file.path}`, record: entry.record, summary,
         ...(!entry.change ? { problem: 'This file comparison is unavailable because its paths do not belong to both captured project contexts. Use Raw to inspect its original files.' } : {}) };
     });
-    const side = (revision: ACDComparisonRevision, source: typeof before, indexed: BoundedPreviewComparison['previous']): BoundedCapturedRevision => {
+    const side = (revision: ACDComparisonRevision, source: typeof before): CapturedACDRevision => {
       const { files: _files, ...metadata } = revision;
-      return { metadata, original: source.original, indexed };
+      return { metadata, original: source.original };
     };
-    return { identity: capture.identity, previous: side(capture.oldRevision, before, bounded.previous),
-      current: side(capture.newRevision, after, bounded.current), subjects, bounded,
+    return { identity: capture.identity, previous: side(capture.oldRevision, before),
+      current: side(capture.newRevision, after), subjects, bounded,
       dispose() { bounded.dispose(); before.dispose(); after.dispose(); } };
   } catch (error) { before.dispose(); after.dispose(); throw error; }
 }
@@ -92,7 +86,7 @@ export function buildBoundedCapturedACDNavigation(comparison: BoundedCapturedCom
   const changed = new Map(comparison.subjects.flatMap(subject => subject.summary?.itemChanges
     .map(item => [item.id, item.kind] as const) ?? []));
   const build = (side: 'previous' | 'current') => {
-    const revision = comparison[side].indexed;
+    const revision = comparison.bounded[side];
     if (!revision.index) return [];
     const organizer = buildACDOrganizer(revision.index);
     const visit = (nodes: readonly OrganizerNode[]): OrganizerNode[] => nodes.map(node => {
@@ -101,14 +95,14 @@ export function buildBoundedCapturedACDNavigation(comparison: BoundedCapturedCom
       let selectionId: string | undefined;
       if (item) {
         selectionId = item.id;
-        selections.set(selectionId, { kind: 'indexed', id: item.id, title: item.name, [side]: item });
+        selections.set(selectionId, { id: item.id, title: item.name, [side]: item });
       } else if (selected?.selection.kind === 'collection') {
         const collection = selected.selection;
         selectionId = JSON.stringify([side, selected.id]);
         const items = revision.items.filter(candidate => candidate.selection.type === 'declaration'
           && candidate.selection.entry.scope === collection.scope && (candidate.ownerPath ?? '') === collection.ownerPath
           && collection.kinds.includes(candidate.selection.entry.kind));
-        selections.set(selectionId, { kind: 'indexed', id: selectionId, title: collection.name, collection: { side, items } });
+        selections.set(selectionId, { id: selectionId, title: collection.name, collection: { side, items } });
       }
       const kind = item && changed.get(item.id);
       const routine = item?.selection.type === 'routine' ? item.selection : undefined;
@@ -118,7 +112,7 @@ export function buildBoundedCapturedACDNavigation(comparison: BoundedCapturedCom
     const unavailablePaths = new Set(revision.diagnostics.filter(issue => issue.code === 'UNAVAILABLE_PREVIEW_ENTITY_IDENTITY').map(issue => issue.path));
     const unavailableEntries = revision.items.filter(item => item.selection.type === 'file' && unavailablePaths.has(item.path)).map(item => {
       const title = `Unnamed entry · ${item.path}`;
-      selections.set(item.id, { kind: 'indexed', id: item.id, title, [side]: item });
+      selections.set(item.id, { id: item.id, title, [side]: item });
       return { key: item.id, selectionId: item.id, label: title, accessibleLabel: title, icon: 'tags' as const,
         notice: 'The exported name is unavailable. Use Raw to inspect this captured original.' };
     });

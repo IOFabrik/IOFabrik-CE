@@ -18,7 +18,7 @@ it('keeps an exported alias without a DataType in complete project navigation', 
     revision(1, 'Projects/Plant.ACD', { [path]: source }),
     revision(2, 'Projects/Plant.ACD', { [path]: source }), [stPath],
   )), new AbortController().signal);
-  const alias = pair.current.indexed.items.find(item => item.kind === 'tag' && item.name === 'input_0')!;
+  const alias = pair.bounded.current.items.find(item => item.kind === 'tag' && item.name === 'input_0')!;
   expect(alias.path).toBe(path);
   const navigation = buildBoundedCapturedACDNavigation(pair);
   expect(navigation.selections.get(alias.id)?.current).toBe(alias);
@@ -29,6 +29,6 @@ it('keeps an exported alias without a DataType in complete project navigation', 
   if (model?.kind !== 'tag') throw new Error('Missing selected alias model');
   expect(model.value.aliasFor).toBe('Local:0:I.Data.0');
   expect(model.value.dataType).toBeUndefined();
-  const routine = pair.current.indexed.items.find(item => item.kind === 'routine')!;
+  const routine = pair.bounded.current.items.find(item => item.kind === 'routine')!;
   expect(navigation.selections.get(routine.id)?.current).toBe(routine);
 });

@@ -236,6 +236,10 @@ Require these observable results:
   Selection and tabs follow the established L5X interaction rules without replacing the selected item during background events.
   Every Git-reported changed file remains reachable, including source differences without a supported typed comparison.
 - A changed ST sidecar with an unchanged XML descriptor opens the correct routine comparison.
+  Change both files and confirm that the routine selection retains each physical
+  file's changes without duplicate entries. Inspect each file selection separately.
+  With an unchanged default ST sidecar, change an inline Original or Pending
+  edit in XML. Require that edit to remain visible in the descriptor comparison.
   A direct AOI definition edit does not label an unchanged caller file as changed through derived instruction context.
   The caller's context remains available on both revisions.
   Also combine the AOI edit with a whitespace-only edit in the caller.

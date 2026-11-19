@@ -17,15 +17,15 @@ it.each(['old', 'new'] as const)('keeps an unpaired %s controller distinct from 
   const pair = await openBoundedCapturedACDComparison(
     ACDComparisonCapture.createFrom(capture(revision(1), revision(2), [stPath])), new AbortController().signal,
   );
-  const previous = pair.previous.indexed.items.find(item => item.kind === 'controller')!;
-  const current = pair.current.indexed.items.find(item => item.kind === 'controller')!;
+  const previous = pair.bounded.previous.items.find(item => item.kind === 'controller')!;
+  const current = pair.bounded.current.items.find(item => item.kind === 'controller')!;
   expect(previous.name).toBe('C');
   expect(current.name).toBe('C');
   const original = side === 'old' ? previous : current;
   const navigation = buildBoundedCapturedACDNavigation(pair);
   const entry = navigation.selections.get(original.id)!;
-  expect(pair.previous.indexed.state).toBe('present');
-  expect(pair.current.indexed.state).toBe('present');
+  expect(pair.bounded.previous.state).toBe('present');
+  expect(pair.bounded.current.state).toBe('present');
   expect(side === 'old' ? entry.previous : entry.current).toBe(original);
   expect(side === 'old' ? entry.current : entry.previous).toBeUndefined();
 
