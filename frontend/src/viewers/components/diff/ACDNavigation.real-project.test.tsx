@@ -363,8 +363,8 @@ describe.skipIf(!plan)('real captured PLC navigation, opt-in external corpus', (
     expect(moduleButtons.length).toBeGreaterThan(0);
     expect(moduleButtons[0]).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
-    expect(screen.getByRole('region', { name: 'Previous version original source' })).toHaveTextContent(plan!.expected.modules.path);
-    expect(screen.getByRole('region', { name: 'Current version original source' })).toHaveTextContent(plan!.expected.modules.path);
+    expect(screen.getByRole('group', { name: 'Previous original' })).toHaveTextContent(plan!.expected.modules.path);
+    expect(screen.getByRole('group', { name: 'Current original' })).toHaveTextContent(plan!.expected.modules.path);
     fireEvent.click(screen.getByRole('button', { name: 'Pretty' }));
     expect(bridge.capture).toHaveBeenCalledOnce(); expect(bridge.other).not.toHaveBeenCalled();
   });

@@ -1,11 +1,11 @@
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { EditorView } from '@codemirror/view';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ACDComparisonCapture } from '../../../../bindings/iofabrik/services/models';
 import { DiffRenderer } from '../shared/DiffRenderer';
 import { buildWorkingTreeDiffRequest } from '../../registry/diff-request-adapters';
+import { downloadCapturedOriginal } from './captured-download.test-support';
 
 // Private native bodies and literal names belong only to the external corpus.
 // The captures come from the actual Go query. Deferred bridge delivery is modeled.
@@ -54,10 +54,8 @@ function pendingCapture() {
   const promise = Object.assign(new Promise<ACDComparisonCapture>((yes, no) => { resolve = yes; reject = no; }), { cancel: vi.fn() });
   return { promise, resolve, reject };
 }
-function selectedEditor(): EditorView | undefined {
-  const region = screen.queryByRole('region', { name: 'Current version original source' });
-  const element = region?.querySelector('.cm-content');
-  return element ? EditorView.findFromDOM(element as HTMLElement) ?? undefined : undefined;
+function selectedRaw(): HTMLElement | undefined {
+  return screen.queryByRole('region', { name: 'Captured file comparison' }) ?? undefined;
 }
 function assertChangedFiles(paths: readonly string[]) {
   const navigator = screen.getByRole('navigation', { name: 'Changed project entries' });
@@ -72,11 +70,11 @@ async function loaded(scenario: Scenario) {
   await screen.findByRole('table', { name: 'Structured Text comparison' }, { timeout: 4000 });
   assertChangedFiles(scenario.ownedPathsA);
   fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
-  await waitFor(() => expect(selectedEditor()).toBeDefined());
-  expect(hash(selectedEditor()!.state.sliceDoc())).toBe(scenario.rawASha256);
-  expect(screen.getByRole('region', { name: 'Current version original source' })).toHaveTextContent(scenario.selectedPath);
+  await waitFor(() => expect(selectedRaw()).toBeDefined());
+  expect(hash(await downloadCapturedOriginal('current'))).toBe(scenario.rawASha256);
+  expect(screen.getByRole('group', { name: 'Current original' })).toHaveTextContent(scenario.selectedPath);
   expect(bridge.capture).toHaveBeenCalledOnce(); expect(bridge.other).not.toHaveBeenCalled();
-  return selectedEditor()!;
+  return selectedRaw()!;
 }
 
 beforeEach(() => {
@@ -93,20 +91,21 @@ describe.skipIf(!manifestPath)('Real-project frozen ACD review lifecycle', () =>
 
     it(`${scenario.key}: retains A tree, Raw bytes and selected investigation until complete B publishes`, async () => {
       const editorA = await loaded(scenario), deferred = pendingCapture();
-      editorA.dispatch({ selection: { anchor: 1, head: 4 } });
+      const originalDownload = within(editorA).getByRole('button', { name: 'Download current original' });
+      originalDownload.focus();
       bridge.capture.mockReturnValueOnce(deferred.promise);
       fireEvent.click(screen.getByRole('button', { name: 'Refresh comparison' }));
       await waitFor(() => expect(bridge.capture).toHaveBeenCalledTimes(2));
-      expect(selectedEditor() === editorA, 'Refresh must retain the mounted original-source investigation while B is pending').toBe(true);
-      expect(editorA.state.selection.main.anchor).toBe(1); expect(editorA.state.selection.main.head).toBe(4);
-      expect(hash(selectedEditor()!.state.sliceDoc())).toBe(scenario.rawASha256);
+      expect(selectedRaw() === editorA, 'Refresh must retain the mounted original-source investigation while B is pending').toBe(true);
+      expect(originalDownload).toHaveFocus();
+      expect(hash(await downloadCapturedOriginal('current'))).toBe(scenario.rawASha256);
       fireEvent.click(screen.getByRole('button', { name: 'Pretty' }));
       assertChangedFiles(scenario.ownedPathsA);
       await act(async () => deferred.resolve(captured(scenario.captureB, scenario.captureBSha256)));
       await waitFor(() => assertChangedFiles(scenario.ownedPathsB));
       fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
-      await waitFor(() => expect(selectedEditor()).toBeDefined());
-      expect(hash(selectedEditor()!.state.sliceDoc())).toBe(scenario.rawBSha256);
+      await waitFor(() => expect(selectedRaw()).toBeDefined());
+      expect(hash(await downloadCapturedOriginal('current'))).toBe(scenario.rawBSha256);
       expect(bridge.capture).toHaveBeenCalledTimes(2); expect(bridge.other).not.toHaveBeenCalled();
     });
 
@@ -116,8 +115,8 @@ describe.skipIf(!manifestPath)('Real-project frozen ACD review lifecycle', () =>
       fireEvent.click(screen.getByRole('button', { name: 'Refresh comparison' }));
       await waitFor(() => expect(bridge.capture).toHaveBeenCalledTimes(2));
       await act(async () => deferred.reject(new Error('Controlled capture failure')));
-      expect(selectedEditor() === editorA, 'A failed Refresh must retain the last successful complete review').toBe(true);
-      expect(hash(selectedEditor()!.state.sliceDoc())).toBe(scenario.rawASha256);
+      expect(selectedRaw() === editorA, 'A failed Refresh must retain the last successful complete review').toBe(true);
+      expect(hash(await downloadCapturedOriginal('current'))).toBe(scenario.rawASha256);
       expect(screen.getByText(/Could not refresh the comparison/)).toBeVisible();
       expect(bridge.capture).toHaveBeenCalledTimes(2); expect(bridge.other).not.toHaveBeenCalled();
     });

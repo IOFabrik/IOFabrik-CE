@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
-import type { BoundedPreviewDetail } from 'ladder-visualizer';
+import type { BoundedPreviewDetail, BoundedPreviewItem } from 'ladder-visualizer';
 import { CaptureACDComparison } from '../../../../bindings/iofabrik/services/gitservice';
 import { ICON_SIZES } from '../../../shared/constants';
 import { Button } from '../../../shared/ui/button';
@@ -25,8 +25,15 @@ import type { L5XDiffTabDescriptor, RoutineComparisonViewProps } from './l5x-lay
 
 const reviewPaths = (comparison: BoundedCapturedComparison) => [comparison.previous.metadata.sourcePath, comparison.previous.metadata.previewPath,
   comparison.current.metadata.sourcePath, comparison.current.metadata.previewPath,
-  ...comparison.subjects.flatMap(subject => [subject.record.oldRevision.path, subject.record.newRevision.path])];
+  ...comparison.rawSubjects.flatMap(subject => [subject.record.oldRevision.path, subject.record.newRevision.path])];
 const normalizePath = (path: string) => path.replace(/\\/g, '/').toLowerCase();
+function originalPaths(item?: BoundedPreviewItem): string[] {
+  if (!item) return [];
+  if (item.selection.type !== 'routine') return [item.path];
+  return [item.path, item.selection.entry.structuredTextPath, ...item.selection.entry.structuredTextSources?.map(source => source.path) ?? []]
+    .filter((path): path is string => !!path);
+}
+
 const failures: Record<string, string> = {
   missing: 'No generated preview was found for this version of the ACD.',
   stale: 'The preview belongs to a different version of this ACD.',
@@ -58,6 +65,11 @@ function ACDDiffSession(request: DiffRenderRequest) {
   const review = useCapturedPlcReview({ repoPath: request.repoPath, request: captureRequest, capture: CaptureACDComparison,
     prepare: openBoundedCapturedACDComparison, paths: reviewPaths, reviewTabId: request.reviewTabId, isActive: request.isActive });
   const comparison = review.value;
+  const [rawId, setRawId] = useState<string>();
+  const rawSubject = comparison?.rawSubjects.find(subject => subject.id === rawId)
+    ?? comparison?.rawSubjects.find(subject => subject.record.file.path === request.filePath || subject.record.file.oldPath === request.filePath)
+    ?? comparison?.rawSubjects[0];
+  useEffect(() => setRawId(rawSubject?.id), [rawSubject?.id]);
   const fbdSheetIndexes = comparison && routineViews?.identity === comparison.identity ? routineViews.tabs[activeTabId ?? ''] : undefined;
   const onFbdSheetIndexChange = useCallback<NonNullable<RoutineComparisonViewProps['onFbdSheetIndexChange']>>((side, index) => {
     if (!comparison || !activeTabId) return;
@@ -111,9 +123,19 @@ function ACDDiffSession(request: DiffRenderRequest) {
     return () => controller.abort();
   }, [comparison, activeTabId, selection, subject]);
   const selectedDetail = detail && detail.comparison === comparison && detail.id === activeTabId ? detail : undefined;
-  const firstEntry = selectedDetail?.value?.entries[0];
-  const originalSelection = selection && { ...selection, previous: firstEntry?.previous?.item ?? selection.previous,
-    current: firstEntry?.current?.item ?? selection.current };
+  const showRawForSelection = useCallback((showRaw: () => void) => {
+    if (comparison) {
+      const selected = selectedDetail?.value?.entries[0];
+      const previous = selected?.previous?.item ?? selection?.previous;
+      const current = selected?.current?.item ?? selection?.current;
+      const previousPaths = originalPaths(previous).map(path => `${comparison.previous.metadata.previewPath}/${path}`);
+      const currentPaths = originalPaths(current).map(path => `${comparison.current.metadata.previewPath}/${path}`);
+      const match = comparison.rawSubjects.find(candidate => candidate.record === subject?.record
+        || previousPaths.includes(candidate.record.oldRevision.path) || currentPaths.includes(candidate.record.newRevision.path));
+      if (match) setRawId(match.id);
+    }
+    showRaw();
+  }, [comparison, selectedDetail, selection, subject]);
   const sourcePath = comparison?.current.metadata.sourcePath;
   const workingSource = sourcePath && request.repoPath && captureRequest.kind === 'working'
     && comparison.current.metadata.sourceKind === 'file'
@@ -154,7 +176,7 @@ function ACDDiffSession(request: DiffRenderRequest) {
       : /^(?:[a-z]:[\\/]|[\\/])/i.test(request.filePath) ? request.filePath
         : `${request.repoPath?.replace(/[\\/]+$/, '') ?? ''}/${request.filePath}`;
   const selectedPath = request.filePath.replace(/\\/g, '/');
-  const physicalMatches = comparison?.subjects.filter(({ record }) => record.file.path.replace(/\\/g, '/') === selectedPath
+  const physicalMatches = comparison?.rawSubjects.filter(({ record }) => record.file.path.replace(/\\/g, '/') === selectedPath
     || record.file.oldPath?.replace(/\\/g, '/') === selectedPath);
   const physicalFile = physicalMatches?.length === 1 ? physicalMatches[0].record.file : undefined;
   const capturedPath = captureRequest.kind === 'working'
@@ -170,7 +192,7 @@ function ACDDiffSession(request: DiffRenderRequest) {
       disabled={generating || operationInProgress || previewNotification?.status === 'running'}>Generate preview</Button>}
       <Button variant="ghost" size="sm" aria-label="Refresh comparison" onClick={review.refresh} aria-busy={review.refreshing}><RefreshCw size={ICON_SIZES.sm} /></Button></>}
     notice={review.outdated || review.monitoringError || comparison && review.error || notice?.length ? <div role="status" className="shrink-0 border-b border-theme-default p-3 text-sm text-theme-secondary">{review.outdated && <p>This review is outdated. Refresh to inspect the latest project files.</p>}{review.monitoringError && <p>{review.monitoringError}</p>}{comparison && review.error && <p>{review.error}</p>}{notice}</div> : undefined}
-    pretty={comparison ? <PlcViewerShell showNavigator={showNavigator} onToggleNavigator={() => setShowNavigator(value => !value)}
+    pretty={showRaw => comparison ? <PlcViewerShell showNavigator={showNavigator} onToggleNavigator={() => setShowNavigator(value => !value)}
       navigator={<L5XDiffNavigator tree={tree} activeTabId={activeTabId} onSelect={select} />}
       tabs={tabs} tabsLabel="PLC comparisons" activeTabId={activeTabId} onTabSelect={selectTab} onTabClose={closeTab}>
       {activeTabId && <div key={activeTabId} className="h-full min-h-0">
@@ -192,16 +214,15 @@ function ACDDiffSession(request: DiffRenderRequest) {
                 fbdSheetIndexes={fbdSheetIndexes} onFbdSheetIndexChange={onFbdSheetIndexChange} />
                 : subject?.problem || selectedDetail?.failed ? <p className="p-4 text-sm text-theme-secondary">A structured view is unavailable for this file. Use Raw to inspect its captured original bytes.</p>
                   : <LoadingState message="Loading captured PLC entry…" />}
+              {(subject?.problem || selectedDetail?.failed || selectedDetail?.value?.state === 'unavailable') && comparison.rawSubjects.length > 0
+                && <Button variant="secondary" size="sm" onClick={() => showRawForSelection(showRaw)}>View Raw Diff</Button>}
             </div>
           </section>}
       </div>}
       {!tabs.length && <p className="p-4 text-sm text-theme-secondary">{comparison.subjects.length
         ? 'Select a changed preview file.' : 'No changed preview files were captured for this project. The ACD source remains a binary file.'}</p>}
     </PlcViewerShell> : pending}
-    raw={comparison && (subject || selection) ? selection && !selection.collection && !selectedDetail?.value && !selectedDetail?.failed
-      ? <LoadingState message="Loading captured source counterparts…" />
-      : <ACDOriginalSource comparison={comparison} subject={subject} selection={originalSelection} repoPath={request.repoPath ?? ''} />
-      : comparison ? <p className="p-4 text-sm text-theme-secondary">Select a captured preview file to inspect its original sources.</p> : pending}
+    raw={comparison ? <ACDOriginalSource comparison={comparison} selectedId={rawSubject?.id} onSelect={setRawId} repoPath={request.repoPath ?? ''} /> : pending}
   />;
 }
 

@@ -53,6 +53,8 @@ export async function openBoundedCapturedACDComparison(capture: ACDComparisonCap
     } : undefined;
     return [{ record, position, change }];
   });
+  // Raw membership comes from physical Git records, never supported semantic changes.
+  const rawSubjects = entries.map(entry => ({ id: JSON.stringify([entry.record.oldRevision.path, entry.record.newRevision.path]), record: entry.record }));
   try {
     const bounded = await prepareBoundedPreviewComparison({ identity: capture.identity,
       previous: input(capture.oldRevision, before), current: input(capture.newRevision, after),
@@ -68,7 +70,7 @@ export async function openBoundedCapturedACDComparison(capture: ACDComparisonCap
       return { metadata, original: source.original };
     };
     return { identity: capture.identity, previous: side(capture.oldRevision, before),
-      current: side(capture.newRevision, after), subjects, bounded,
+      current: side(capture.newRevision, after), subjects, rawSubjects, bounded,
       dispose() { bounded.dispose(); before.dispose(); after.dispose(); } };
   } catch (error) { before.dispose(); after.dispose(); throw error; }
 }
