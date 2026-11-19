@@ -1,0 +1,2 @@
+# Preserve the original exported BOM and CRLF bytes on every platform.
+*.xml -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
