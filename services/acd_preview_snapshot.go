@@ -123,7 +123,14 @@ func samePreviewEntry(before, after fs.FileInfo) bool {
 }
 
 func openWorkingPreviewProject(projectPath, acdPath string) (*os.Root, ACDPreviewStatus) {
-	if !filepath.IsAbs(projectPath) || !acdpair.SafeSourcePath(acdPath) {
+	if !acdpair.SafeSourcePath(acdPath) {
+		return nil, ACDPreviewUnsafe
+	}
+	return openPreviewProjectRoot(projectPath)
+}
+
+func openPreviewProjectRoot(projectPath string) (*os.Root, ACDPreviewStatus) {
+	if !filepath.IsAbs(projectPath) {
 		return nil, ACDPreviewUnsafe
 	}
 	projectPath = filepath.Clean(projectPath)
@@ -194,7 +201,11 @@ func scanWorkingPreview(ctx context.Context, root *os.Root, source string) previ
 	}
 	if _, status := observePreviewEntry(root, source, false, inventory.paths); status != ACDPreviewVerified {
 		inventory.status = status
-		return inventory
+		// Missing ownership prevents verification, but independently readable
+		// generated sources still belong in Raw. Continue the constrained scan.
+		if status != ACDPreviewMissing {
+			return inventory
+		}
 	}
 	if _, status := observePreviewEntry(root, preview, true, inventory.paths); status != ACDPreviewVerified {
 		inventory.status = status
@@ -344,7 +355,8 @@ func visitPreviewDirectory(ctx context.Context, root *os.Root, name string, expe
 
 type workingPreviewCapture struct {
 	ACDPreviewSnapshot
-	files map[string][]byte
+	files        map[string][]byte
+	sourceDigest acdpair.Digest
 }
 
 func captureWorkingPreview(ctx context.Context, root *os.Root, source string, inventory previewInventory) workingPreviewCapture {
@@ -367,7 +379,7 @@ func captureWorkingPreview(ctx context.Context, root *os.Root, source string, in
 			result.Status = previewReadStatus(err)
 			break
 		}
-		data, err := io.ReadAll(io.LimitReader(file, expected.Size()+1))
+		data, err := io.ReadAll(io.LimitReader(previewContextReader{ctx, file}, expected.Size()+1))
 		file.Close()
 		if err != nil || int64(len(data)) != expected.Size() {
 			result.Status = ACDPreviewChanged
@@ -402,6 +414,7 @@ func captureWorkingPreview(ctx context.Context, root *os.Root, source string, in
 		result.Status, result.Revision = ACDPreviewChanged, ""
 		return result
 	}
+	result.sourceDigest = captured.sourceDigest
 	prefix := acdpair.Preview(source) + "/"
 	result.files = make(map[string][]byte, len(captured.files))
 	for _, name := range inventory.files {

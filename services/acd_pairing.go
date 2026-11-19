@@ -15,25 +15,28 @@ import (
 
 type gitACDSnapshot struct {
 	runner     *CommandRunner
+	ctx        context.Context
 	repo, tree string
 	files      map[string]acdpair.Entry
 	objects    map[string]string
 	digests    map[string]acdpair.Digest // Immutable blob OIDs, scoped to this snapshot.
 }
 
-func readACDTree(runner *CommandRunner, repo, revision string) (*gitACDSnapshot, error) {
+func readACDTree(ctx context.Context, runner *CommandRunner, repo, revision string) (*gitACDSnapshot, error) {
 	read := *runner
 	read.previewOwner = true
-	resolved := read.RunGit(repo, "rev-parse", "--verify", "--end-of-options", revision+"^{tree}")
+	queryCtx, cancel := context.WithTimeout(ctx, runner.Timeout)
+	defer cancel()
+	resolved := read.RunWithContext(queryCtx, repo, GitPath(), "rev-parse", "--verify", "--end-of-options", revision+"^{tree}")
 	if !resolved.Success {
 		return nil, fmt.Errorf("snapshot is unavailable")
 	}
 	tree := strings.TrimSpace(resolved.Stdout)
-	listed := read.RunGit(repo, "ls-tree", "-r", "-l", "-z", tree)
+	listed := read.RunWithContext(queryCtx, repo, GitPath(), "ls-tree", "-r", "-l", "-z", tree)
 	if !listed.Success {
 		return nil, fmt.Errorf("snapshot files are unavailable")
 	}
-	snapshot := &gitACDSnapshot{runner: &read, repo: repo, tree: tree, files: map[string]acdpair.Entry{}, objects: map[string]string{}}
+	snapshot := &gitACDSnapshot{runner: &read, ctx: ctx, repo: repo, tree: tree, files: map[string]acdpair.Entry{}, objects: map[string]string{}}
 	for _, record := range strings.Split(listed.Stdout, "\x00") {
 		if record == "" {
 			continue
@@ -44,6 +47,12 @@ func readACDTree(runner *CommandRunner, repo, revision string) (*gitACDSnapshot,
 			return nil, fmt.Errorf("invalid tree entry")
 		}
 		size, err := strconv.ParseInt(fields[3], 10, 64)
+		if (fields[3] == "-" || fields[3] == "BAD") && fields[1] == "blob" && read.localRead {
+			// Missing promised blobs retain their path/type metadata without
+			// becoming proven absent or triggering an implicit transfer.
+			size = -1
+			err = nil
+		}
 		if fields[1] == "commit" {
 			size = 0
 			err = nil
@@ -66,7 +75,14 @@ func (s *gitACDSnapshot) Read(p string) ([]byte, error) {
 	if !ok || entry.Size > acdpair.MaxManifestBytes {
 		return nil, fmt.Errorf("%s: file unavailable or too large", p)
 	}
-	return s.runner.RunGitRaw(s.repo, "cat-file", "blob", s.tree+":"+p)
+	ctx, cancel := context.WithTimeout(s.ctx, s.runner.Timeout)
+	defer cancel()
+	var out, diagnostic bytes.Buffer
+	result := s.runner.runWithWriters(ctx, s.repo, &out, &diagnostic, GitPath(), "cat-file", "blob", s.tree+":"+p)
+	if !result.Success {
+		return nil, fmt.Errorf("stored file is unavailable")
+	}
+	return out.Bytes(), nil
 }
 
 func (s *gitACDSnapshot) Digest(p string) (acdpair.Digest, error) {
@@ -97,9 +113,9 @@ func (s *gitACDSnapshot) Digest(p string) (acdpair.Digest, error) {
 			objects[object] = s.files[name].Size
 		}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), s.runner.Timeout)
+	ctx, cancel := context.WithTimeout(s.ctx, s.runner.Timeout)
 	defer cancel()
-	digests, err := s.hashBlobs(ctx, objects)
+	digests, err := s.hashBlobs(ctx, objects, nil)
 	if err != nil {
 		return acdpair.Digest{}, err
 	}
@@ -112,7 +128,7 @@ func (s *gitACDSnapshot) Digest(p string) (acdpair.Digest, error) {
 	return s.digests[oid], nil
 }
 
-func (s *gitACDSnapshot) hashBlobs(ctx context.Context, objects map[string]int64) (map[string]acdpair.Digest, error) {
+func (s *gitACDSnapshot) hashBlobs(ctx context.Context, objects map[string]int64, captured map[string][]byte) (map[string]acdpair.Digest, error) {
 	oids := make([]string, 0, len(objects))
 	for oid := range objects {
 		oids = append(oids, oid)
@@ -122,7 +138,7 @@ func (s *gitACDSnapshot) hashBlobs(ctx context.Context, objects map[string]int64
 	parsed := make(chan error, 1)
 	digests := make(map[string]acdpair.Digest, len(oids))
 	go func() {
-		err := readACDBlobBatch(reader, oids, objects, digests)
+		err := readACDBlobBatch(reader, oids, objects, digests, captured)
 		_ = reader.CloseWithError(err)
 		parsed <- err
 	}()
@@ -139,7 +155,7 @@ func (s *gitACDSnapshot) hashBlobs(ctx context.Context, objects map[string]int64
 	return digests, nil
 }
 
-func readACDBlobBatch(input io.Reader, oids []string, sizes map[string]int64, digests map[string]acdpair.Digest) error {
+func readACDBlobBatch(input io.Reader, oids []string, sizes map[string]int64, digests map[string]acdpair.Digest, captured map[string][]byte) error {
 	reader := bufio.NewReader(input)
 	for _, oid := range oids {
 		header, err := reader.ReadString('\n')
@@ -154,7 +170,15 @@ func readACDBlobBatch(input io.Reader, oids []string, sizes map[string]int64, di
 		if err != nil || size < 0 || size != sizes[oid] {
 			return fmt.Errorf("unexpected stored blob size")
 		}
-		digest, err := acdpair.Hash(io.LimitReader(reader, size))
+		var digest acdpair.Digest
+		if _, keep := captured[oid]; keep {
+			var data []byte
+			data, err = io.ReadAll(io.LimitReader(reader, size))
+			captured[oid] = data
+			digest = acdpair.HashBytes(data)
+		} else {
+			digest, err = acdpair.Hash(io.LimitReader(reader, size))
+		}
 		if err != nil || digest.SizeBytes != size {
 			return fmt.Errorf("incomplete stored blob")
 		}
@@ -170,7 +194,7 @@ func readACDBlobBatch(input io.Reader, oids []string, sizes map[string]int64, di
 }
 
 func verifyACDRevision(runner *CommandRunner, repo, revision string, parents ...string) error {
-	snapshot, err := readACDTree(runner, repo, revision)
+	snapshot, err := readACDTree(context.Background(), runner, repo, revision)
 	if err != nil {
 		return err
 	}
@@ -190,7 +214,7 @@ func verifyACDRevision(runner *CommandRunner, repo, revision string, parents ...
 			continue
 		}
 		seenParents[parent] = true
-		old, err := readACDTree(runner, repo, parent)
+		old, err := readACDTree(context.Background(), runner, repo, parent)
 		if err != nil {
 			return err
 		}

@@ -15,7 +15,7 @@
     "ci:guards": "npm run lint && npm run check:ladder-visualizer && npm run typecheck",
     "check:ladder-visualizer": "node --test ./src/scripts/check-ladder-visualizer-package.test.mjs && node ./src/scripts/check-ladder-visualizer-package.mjs",
     "test": "vitest run",
-    "test:plc-journeys": "node ./src/scripts/check-plc-viewer-journeys.mjs",
+    "test:plc-journeys": "node --test ./src/scripts/check-plc-viewer-journeys.test.mjs && node ./src/scripts/check-plc-viewer-journeys.mjs",
     "test:watch": "vitest"
   },
   "dependencies": {
@@ -33,7 +33,7 @@
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "cmdk": "^1.1.1",
-    "ladder-visualizer": "git+https://github.com/IOFabrik/ladder-visualizer.git#e53b5aabe953a544208ec005705d9413610f7ae0",
+    "ladder-visualizer": "git+https://github.com/IOFabrik/ladder-visualizer.git#d73f1306f304c90016b3379ccbe646c64c72fe19",
     "lucide-react": "^0.562.0",
     "online-3d-viewer": "^0.18.0",
     "pixelmatch": "^7.1.0",

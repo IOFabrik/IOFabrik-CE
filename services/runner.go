@@ -24,11 +24,15 @@ type CommandResult struct {
 
 // CommandRunner executes shell commands with working directory support
 type CommandRunner struct {
-	Timeout       time.Duration
-	credentials   *gitCredentialProfile
-	previewOwner  bool
-	saveSelection *saveSelection
-	indexFile     string // Operation-local alternate index; never changes process environment.
+	Timeout           time.Duration
+	credentials       *gitCredentialProfile
+	previewOwner      bool
+	saveSelection     *saveSelection
+	indexFile         string // Operation-local alternate index; never changes process environment.
+	localRead         bool
+	readView          *comparisonReadView
+	readPolicy        *comparisonReadPolicy
+	readCustomFilters map[string]bool
 }
 
 // NewCommandRunner creates a new CommandRunner with default timeout
@@ -47,6 +51,7 @@ func (r *CommandRunner) runWithStderr(ctx context.Context, stderr io.Writer, nam
 
 func (r *CommandRunner) prepare(ctx context.Context, workDir, name string, args []string) (*exec.Cmd, func()) {
 	cleanup := func() {}
+	filtering := comparisonFilteringCommand(args)
 	var selectionErr error
 	if name == GitPath() || name == "git" {
 		args, cleanup, selectionErr = r.prepareSaveSelection(workDir, args)
@@ -67,6 +72,12 @@ func (r *CommandRunner) prepare(ctx context.Context, workDir, name string, args 
 		r.cancelGitProcessTree(cmd)
 	}
 	cmd.Env = buildCommandEnv(name)
+	if r.localRead && (name == GitPath() || name == "git") {
+		// Older supported Git versions ignore GIT_NO_LAZY_FETCH. The empty
+		// transport allow-list also denies their implicit promisor transfers.
+		cmd.Env = setEnvCaseInsensitive(cmd.Env, "GIT_NO_LAZY_FETCH", "1")
+		cmd.Env = setEnvCaseInsensitive(cmd.Env, "GIT_ALLOW_PROTOCOL", "")
+	}
 	if r.indexFile != "" && (name == GitPath() || name == "git") {
 		cmd.Env = setEnvCaseInsensitive(cmd.Env, "GIT_INDEX_FILE", r.indexFile)
 	}
@@ -82,6 +93,9 @@ func (r *CommandRunner) prepare(ctx context.Context, workDir, name string, args 
 		if state := platformPreviewStateDirectory(); state != "" {
 			cmd.Env = setEnvCaseInsensitive(cmd.Env, "LOCALAPPDATA", filepath.Dir(filepath.Dir(state)))
 		}
+	}
+	if r.readView != nil && (name == GitPath() || name == "git") && filtering {
+		cmd.Env = r.readView.environment(cmd.Env)
 	}
 	return cmd, cleanup
 }

@@ -1,14 +1,16 @@
 import { TagChangeTable } from './TagChangeTable';
 import { memo, useMemo } from 'react';
-import type { ChangeKind, NormalizedController } from 'ladder-visualizer';
-import { findProgram } from '../../file/l5x/program-identity';
+import type { ChangeKind } from 'ladder-visualizer';
 import { programDeclarationRows, type ProgramDeclarationRow } from '../../file/l5x/ProgramDeclarations';
-import type { TabData } from '../../file/l5x/useTabs';
 import type { L5XDiffNavigationEntity } from './types';
 
 interface Row { previous?: ProgramDeclarationRow; current?: ProgramDeclarationRow; change: ChangeKind }
-export const declarationProgram = (controller: NormalizedController, data?: TabData) => data && 'programIndex' in data
-  ? findProgram(controller.programs, { name: data.programName, uid: data.programUid, index: data.programIndex, ambiguousUid: data.programUidAmbiguous }) : undefined;
+function selectedProgram(entity: L5XDiffNavigationEntity, side: 'old' | 'new') {
+  const context = side === 'old' ? entity.oldContext : entity.newContext;
+  const selection = side === 'old' ? entity.oldSelection : entity.newSelection;
+  return context.state === 'available' && selection?.data.type === 'program-declarations'
+    ? context.controller.programs.find(program => program === selection.value) : undefined;
+}
 
 // Index exported declarations once per revision. A name-only comparison can
 // resolve a unique entry; an explicit snapshot also identifies duplicates.
@@ -24,10 +26,11 @@ function declarationIndex(rows: ProgramDeclarationRow[]) {
 }
 
 export function comparisonDeclarationRows(entity: L5XDiffNavigationEntity): Row[] {
-  const oldProgram = declarationProgram(entity.oldController, entity.oldData);
-  const newProgram = declarationProgram(entity.newController, entity.newData);
-  const previous = oldProgram ? programDeclarationRows(oldProgram, entity.oldDocument) : [];
-  const current = newProgram ? programDeclarationRows(newProgram, entity.newDocument) : [];
+  const oldProgram = selectedProgram(entity, 'old'), newProgram = selectedProgram(entity, 'new');
+  const oldDocument = entity.oldContext.state === 'available' ? entity.oldContext.document ?? entity.oldContext.preview?.parseResult.data : undefined;
+  const newDocument = entity.newContext.state === 'available' ? entity.newContext.document ?? entity.newContext.preview?.parseResult.data : undefined;
+  const previous = oldProgram ? programDeclarationRows(oldProgram, oldDocument) : [];
+  const current = newProgram ? programDeclarationRows(newProgram, newDocument) : [];
   const oldEntry = declarationIndex(previous);
   const newEntry = declarationIndex(current);
   const rows = new Map<ProgramDeclarationRow, Row>();
@@ -57,6 +60,7 @@ export const ProgramDeclarationComparison = memo(function ProgramDeclarationComp
   })), [entity]);
   return <section className="h-full overflow-auto p-4" aria-label="Parameters and Local Tags comparison">
     <TagChangeTable title="Program declaration changes" pairs={pairs} filterUsage
-      oldDocument={entity.oldDocument} newDocument={entity.newDocument} />
+      oldDocument={entity.oldContext.state === 'available' ? entity.oldContext.document ?? entity.oldContext.preview?.parseResult.data : undefined}
+      newDocument={entity.newContext.state === 'available' ? entity.newContext.document ?? entity.newContext.preview?.parseResult.data : undefined} />
   </section>;
 });

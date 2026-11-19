@@ -75,6 +75,7 @@ func main() {
 	previewGenerationService := services.NewPreviewGenerationService(fileWatcherService)
 	gitService := services.NewGitService()
 	gitService.SetRepoEventBus(repoEventBus)
+	gitService.SetFileWatcherService(fileWatcherService)
 	fileWatcherService.SetRepoEventBus(repoEventBus)
 	conflictQueueService := services.NewConflictQueueService(gitService)
 	conflictQueueService.AttachToBus(repoEventBus)
@@ -93,7 +94,7 @@ func main() {
 		Windows:     application.WindowsOptions{WebviewUserDataPath: services.GetDataLocationsSnapshot().WebView2Dir},
 		Name:        "iofabrik",
 		Description: "IOFabrik",
-		OnShutdown:  func() { _ = previewGenerationService.ServiceShutdown() },
+		OnShutdown:  func() { _ = previewGenerationService.ServiceShutdown(); _ = fileWatcherService.ServiceShutdown() },
 		Services: []application.Service{
 			application.NewService(gitService),
 			application.NewService(services.NewLFSService()),

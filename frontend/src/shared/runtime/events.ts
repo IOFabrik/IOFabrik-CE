@@ -29,6 +29,7 @@ export type AppEvent =
   | 'file:open-in-terminal'
   | 'git-progress'
   | 'preview-progress'
+  | 'comparison-watch-changed'
   | 'local-bin:progress'
   | 'debug:new-log'
   | 'debug:state-changed'

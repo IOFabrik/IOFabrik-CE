@@ -10,8 +10,9 @@ import {
 
 import { IOFABRIK_LADDER_THEME } from '../../file/l5x/theme';
 import { buildRoutineDiffRenderModel, type L5XDiffRoutineRow } from './routine-render-model';
-import type { L5XDiffRoutineEntity } from './types';
+import type { L5XDiffRoutineEntity, RoutineComparisonViewProps } from './types';
 import { RoutineContentDiff } from './RoutineContentDiff';
+import { RoutineEditComparison } from './RoutineEditComparison';
 
 const OVERSCAN_ROWS = 6;
 
@@ -164,9 +165,6 @@ const RoutineDiffRowCard = memo(function RoutineDiffRowCard({
             {row.state}
           </span>
         </div>
-        {row.propertyChanges.length > 0 ? (
-          <span className="text-[11px] text-theme-muted">{row.propertyChanges.length} field changes</span>
-        ) : null}
       </div>
 
       {row.propertyChanges.length > 0 ? (
@@ -254,8 +252,9 @@ const RLLRoutineDiffInspector = memo(function RLLRoutineDiffInspector({
 
       <div className="flex-1 min-h-0 overflow-hidden">
         {model.rows.length === 0 ? (
-          <div className="flex min-h-[240px] items-center justify-center px-4 text-sm text-theme-secondary">
-            No changed rung lines are available for this routine diff.
+          <div className="flex h-full min-h-96 flex-col">
+            <p className="shrink-0 p-3 text-xs text-theme-secondary">No direct rung edits were reported. Complete bodies are shown as context.</p>
+            <div className="min-h-0 flex-1"><RoutineContentDiff entity={entity} /></div>
           </div>
         ) : (
           <div ref={parentRef} className="h-full min-h-[420px] overflow-auto bg-theme-surface">
@@ -285,9 +284,12 @@ const RLLRoutineDiffInspector = memo(function RLLRoutineDiffInspector({
   );
 });
 
-export const RoutineDiffInspector = memo(function RoutineDiffInspector({ entity, isDarkMode }: {
+export const RoutineDiffInspector = memo(function RoutineDiffInspector({ entity, isDarkMode, ...view }: {
   entity: L5XDiffRoutineEntity; isDarkMode: boolean;
-}) {
+} & RoutineComparisonViewProps) {
+  if (entity.routineDiff.editComparisons?.length) return <RoutineEditComparison entity={entity}>
+    {selected => <RoutineDiffInspector entity={selected} isDarkMode={isDarkMode} {...view} />}
+  </RoutineEditComparison>;
   const typeChanged = entity.oldRoutine && entity.newRoutine && entity.oldRoutine.type !== entity.newRoutine.type;
   const useRll = !typeChanged && entity.routineType === 'RLL';
   return <section aria-label={`${entity.tab.subtitle} / ${entity.routineName} comparison`} className="flex h-full min-h-0 flex-col bg-theme-surface">
@@ -301,6 +303,6 @@ export const RoutineDiffInspector = memo(function RoutineDiffInspector({ entity,
     <div className="min-h-0 flex-1">{entity.routineDiff.bodyComparison === 'unavailable'
       ? <p className="p-4 text-sm text-theme-secondary">Structured body comparison is unavailable. Use Raw to inspect the original source.</p>
       : useRll ? <RLLRoutineDiffInspector entity={entity} isDarkMode={isDarkMode} />
-      : <RoutineContentDiff entity={entity} />}</div>
+      : <RoutineContentDiff entity={entity} {...view} />}</div>
   </section>;
 });

@@ -6,9 +6,11 @@ import CommitOverviewPanel from '../../history/components/CommitOverviewPanel';
 
 interface ExplorerCommitTabContentProps {
   commitHash: string;
+  reviewTabId?: string;
+  isActive?: boolean;
 }
 
-function ExplorerCommitTabContent({ commitHash }: ExplorerCommitTabContentProps): JSX.Element {
+function ExplorerCommitTabContent({ commitHash, reviewTabId, isActive }: ExplorerCommitTabContentProps): JSX.Element {
   const {
     repoPath,
     graphCommits,
@@ -118,6 +120,8 @@ function ExplorerCommitTabContent({ commitHash }: ExplorerCommitTabContentProps)
 
   return (
     <CommitOverviewPanel
+      reviewTabId={reviewTabId}
+      isActive={isActive}
       repoPath={repoPath}
       commit={commit}
       graphCommits={graphCommits}

@@ -250,6 +250,7 @@ import { RepoProvider, useRepo } from './RepoContext';
 import { toast } from 'sonner';
 import { ListDirectoryWithOptions } from '../../../../bindings/iofabrik/services/filesystemservice';
 import { ListSessions, GetSessionConflicts } from '../../../../bindings/iofabrik/services/integrationsessionservice';
+import { CheckoutBranch } from '../../../../bindings/iofabrik/services/gitservice';
 import { DirectoryContents, FileEntry, IntegrationSessionSnapshot, SessionConflictSnapshot } from '../../../../bindings/iofabrik/services/models';
 
 function CaptureRepoApi({ onReady }: { onReady: (api: ReturnType<typeof useRepo>) => void }): null {
@@ -624,6 +625,26 @@ describe('RepoContext project operations', () => {
       expect(await syncing).toBe(false);
     });
     expect(SyncWithProgress).not.toHaveBeenCalled();
+  });
+
+  it('invalidates loaded previews on branch changes without sending project teardown', async () => {
+    let api: ReturnType<typeof useRepo> | null = null;
+    const invalidated = vi.fn();
+    const closed = vi.fn();
+    window.addEventListener('iofabrik:explorer-previews-invalidated', invalidated);
+    window.addEventListener('iofabrik:explorer-close-all-previews', closed);
+    vi.mocked(CheckoutBranch).mockResolvedValue({ success: true, message: '', error: '' });
+    renderHarness(value => { api = value; });
+    try {
+      await act(async () => { expect(await api!.openFolder('/tmp/project')).toBe(true); });
+      await act(async () => { expect(await api!.switchBranch('next')).toBe(true); });
+      expect(closed).not.toHaveBeenCalled();
+      expect(invalidated).toHaveBeenCalledTimes(1);
+      expect((invalidated.mock.calls[0][0] as CustomEvent).detail).toEqual({ repoPath: '/tmp/project' });
+    } finally {
+      window.removeEventListener('iofabrik:explorer-previews-invalidated', invalidated);
+      window.removeEventListener('iofabrik:explorer-close-all-previews', closed);
+    }
   });
 
   it('cleans up the previous project and immediately loads the newly opened project', async () => {

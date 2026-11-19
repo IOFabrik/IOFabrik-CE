@@ -1,0 +1,78 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { ACDComparisonCapture } from '../../../../bindings/iofabrik/services/models';
+import { buildBoundedCapturedACDNavigation, openBoundedCapturedACDComparison } from './bounded-acd-comparison';
+import { capture, contentRoot, revision } from './acd-comparison-fixtures.test-support';
+import { projectCapturedXMLFixture } from './captured-projection.test-support';
+import { changedOrganizerTree } from './l5x-layout-diff/comparison-organizer';
+import type { OrganizerNode } from '../shared/l5x-organizer-model';
+
+const bridge = vi.hoisted(() => ({ project: vi.fn() }));
+vi.mock('../../../../bindings/iofabrik/services/gitservice', () => ({ ProjectCapturedACDPreviewXML: (...args: Parameters<typeof projectCapturedXMLFixture>) => bridge.project(...args) }));
+beforeEach(() => { vi.clearAllMocks(); bridge.project.mockImplementation(projectCapturedXMLFixture); });
+
+describe('bounded captured ACD adapter', () => {
+  it('compares the timer while retaining large unrelated tags as indexed headers', async () => {
+    const timerPath = `${contentRoot}/Tags/TIMER_Heartbeat.xml`;
+    const bulkPath = `${contentRoot}/Tags/MBS.xml`, secondPath = `${contentRoot}/Tags/MBS13.xml`;
+    const values = Array.from({ length: 67_693 }, (_, index) => `<Element Index="[${index}]" Value="0"/>`).join('');
+    const large = `<Tag Name="MBS" TagType="Base" DataType="DINT" Dimensions="67693"><Data Format="Decorated"><Array DataType="DINT" Dimensions="67693">${values}</Array></Data></Tag>`;
+    const timer = (value: number) => `<Tag Name="TIMER_Heartbeat" TagType="Base" DataType="TIMER"><Data Format="Decorated"><Structure DataType="TIMER"><DataValueMember Name="PRE" DataType="DINT" Value="${value}"/></Structure></Data></Tag>`;
+    const previous = revision(1, undefined, { [bulkPath]: large, [secondPath]: large.replace('Name="MBS"', 'Name="MBS13"'), [timerPath]: timer(500) });
+    const current = revision(2, undefined, { [bulkPath]: large, [secondPath]: large.replace('Name="MBS"', 'Name="MBS13"'), [timerPath]: timer(200) });
+    const captured = ACDComparisonCapture.createFrom(capture(previous, current, [timerPath]));
+    const comparison = await openBoundedCapturedACDComparison(captured, new AbortController().signal);
+    expect(comparison.subjects[0].summary?.state).toBe('changed');
+    expect(comparison.bounded.previous.items.map(item => item.name)).toEqual(expect.arrayContaining(['MBS', 'MBS13', 'TIMER_Heartbeat']));
+    const detail = await comparison.bounded.resolve(comparison.subjects[0].id);
+    expect(detail.entries[0].previous?.declaration?.model?.value).toMatchObject({ name: 'TIMER_Heartbeat', data: [{ values: [{ members: [{ name: 'PRE', value: '500' }] }] }] });
+    expect(detail.entries[0].current?.declaration?.model?.value).toMatchObject({ name: 'TIMER_Heartbeat', data: [{ values: [{ members: [{ name: 'PRE', value: '200' }] }] }] });
+    const original = previous.files.find(file => file.path === bulkPath)!.contentBase64;
+    const bulkRequests = bridge.project.mock.calls.filter(([bytes]) => bytes === original);
+    expect(bulkRequests.length).toBeGreaterThan(0);
+    expect(bulkRequests.every(([, request]) => ['metadata', 'header'].includes(request.kind))).toBe(true);
+    const navigation = buildBoundedCapturedACDNavigation(comparison);
+    const tree = JSON.stringify(navigation.navigationTree);
+    expect(tree).toContain('TIMER_Heartbeat');
+    expect(tree).toContain('MBS13');
+    expect(new TextDecoder().decode(comparison.current.original(`${current.previewPath}/${timerPath}`))).toBe(timer(200));
+    comparison.dispose();
+    expect(comparison.current.original(`${current.previewPath}/${timerPath}`)).toBeUndefined();
+  });
+
+  it('retains unavailable historical context without inferring additions', async () => {
+    const pair = capture();
+    pair.oldRevision = { ...pair.oldRevision, state: 'unavailable', status: 'missing', files: [] };
+    const comparison = await openBoundedCapturedACDComparison(ACDComparisonCapture.createFrom(pair), new AbortController().signal);
+    expect(comparison.bounded.previous.state).toBe('unavailable');
+    expect(comparison.bounded.current.state).toBe('present');
+    expect(comparison.subjects.every(subject => subject.summary?.state === 'unavailable')).toBe(true);
+    comparison.dispose();
+  });
+
+  it('marks only the changed inline parameter while keeping its sibling and owner neutral', async () => {
+    const path = `${contentRoot}/AddOnInstructionDefinitions/Calc/Calc.xml`;
+    const source = (usage: string) => `<AddOnInstructionDefinition Name="Calc"><Parameters><Parameter Name="A" DataType="DINT" Usage="${usage}"/><Parameter Name="B" DataType="DINT" Usage="Input"/></Parameters><LocalTags/><Routines/></AddOnInstructionDefinition>`;
+    const comparison = await openBoundedCapturedACDComparison(ACDComparisonCapture.createFrom(capture(
+      revision(1, undefined, { [path]: source('Input') }), revision(2, undefined, { [path]: source('Output') }), [path],
+    )), new AbortController().signal);
+    const summary = comparison.subjects[0].summary!;
+    expect(summary.state).toBe('changed');
+    const items = comparison.bounded.current.items.filter(item => item.path === path);
+    const a = items.find(item => item.kind === 'parameter' && item.name === 'A')!;
+    const b = items.find(item => item.kind === 'parameter' && item.name === 'B')!;
+    const owner = items.find(item => item.kind === 'aoi')!;
+    expect(summary.currentIds).toEqual(expect.arrayContaining([a.id, b.id, owner.id]));
+    expect(summary.itemChanges).toContainEqual({ id: a.id, kind: 'modified' });
+    expect(summary.itemChanges.some(change => change.id === b.id || change.id === owner.id)).toBe(false);
+    const navigation = buildBoundedCapturedACDNavigation(comparison);
+    const flatten = (nodes: readonly OrganizerNode[]): OrganizerNode[] => nodes.flatMap(node => [node, ...flatten(node.children ?? [])]);
+    const all = flatten(navigation.navigationTree);
+    expect(all.map(node => node.selectionId)).toEqual(expect.arrayContaining([a.id, b.id, owner.id]));
+    expect(all.filter(node => node.selectionId === a.id).every(node => node.change?.kind === 'modified')).toBe(true);
+    expect(all.filter(node => node.selectionId === b.id || node.selectionId === owner.id).every(node => node.change === undefined)).toBe(true);
+    const changed = flatten(changedOrganizerTree(navigation.navigationTree));
+    expect(changed.some(node => node.selectionId === a.id)).toBe(true);
+    expect(changed.some(node => node.selectionId === b.id)).toBe(false);
+    comparison.dispose();
+  });
+});

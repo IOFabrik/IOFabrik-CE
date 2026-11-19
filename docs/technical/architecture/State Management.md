@@ -105,14 +105,18 @@ External editor saves a file
   → React renders the updated file list
 ```
 
-## Planned comparison lifetime
+## Captured comparison lifetime
 
-The [agreed eager comparison design](../frontend/Viewer%20System.md#agreed-eager-comparison-design)
-adds a fixed review lifetime within the existing app providers. Implementation
-is pending under [#229](https://github.com/IOFabrik/IOFabrik-CE/issues/229).
+The [captured comparison contract](../frontend/Viewer%20System.md#captured-plc-comparisons)
+uses a fixed review lifetime within the existing app providers.
 
 Opening a PLC comparison captures its revision identities, Git file list, both
-complete contexts, results, and originals together. Repository events and
+complete source sets, and originals together. ACD indexes both revisions and
+prepares each Git file subject with its required context before publication.
+It retains compact subject results and one active detail pair. Selecting an
+unchanged indexed entry can resolve its neutral details later from the same
+capture. It does not reread working files or generate historical previews.
+Repository events and
 successful preview generation mark the review outdated. File writes and branch
 changes preserve that loaded review instead of closing it or replacing a side.
 Closing the project still ends its comparison lifetime.
@@ -123,6 +127,8 @@ Late completion cannot publish into a closed, replaced, or different-project
 review. Selection resolves against the new capture only after replacement.
 This contract is separate from ordinary repository status refresh and full-file
 viewer invalidation described elsewhere.
+Superseded detail requests cannot publish into a newer selection. Closing or
+replacing an ACD review disposes its selected models and cancels pending work.
 
 ## Performance considerations
 

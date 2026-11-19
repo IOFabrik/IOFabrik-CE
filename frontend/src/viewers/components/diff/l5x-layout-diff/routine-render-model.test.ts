@@ -95,7 +95,7 @@ describe('buildRoutineDiffRenderModel', () => {
       [1, 'added', 'XIC(X)OTE(Output);'],
     ]);
     expect(new Set(model.rows.map(row => row.key)).size).toBe(3);
-    expect(model.counts).toEqual({ unchanged: 2, added: 1, removed: 2, modified: 0 });
+    expect(model).not.toHaveProperty('counts');
   });
 
   it('returns only changed rows for modified routines', () => {
@@ -125,12 +125,7 @@ describe('buildRoutineDiffRenderModel', () => {
       [1, 'modified'],
       [2, 'added'],
     ]);
-    expect(renderModel.counts).toEqual({
-      unchanged: 1,
-      added: 1,
-      removed: 0,
-      modified: 1,
-    });
+    expect(renderModel).not.toHaveProperty('counts');
   });
 
   it('marks every rung as added for newly added routines', () => {
@@ -151,7 +146,7 @@ describe('buildRoutineDiffRenderModel', () => {
     const renderModel = buildRoutineDiffRenderModel(entity);
 
     expect(renderModel.rows.map((row) => row.state)).toEqual(['added', 'added']);
-    expect(renderModel.counts.added).toBe(2);
+    expect(renderModel.rows.map(row => row.newRung?.raw)).toEqual(['XIC(A)OTE(B)', 'XIC(B)OTE(C)']);
   });
 
   it('marks every rung as removed for deleted routines', () => {
@@ -172,7 +167,7 @@ describe('buildRoutineDiffRenderModel', () => {
     const renderModel = buildRoutineDiffRenderModel(entity);
 
     expect(renderModel.rows.map((row) => row.state)).toEqual(['removed', 'removed']);
-    expect(renderModel.counts.removed).toBe(2);
+    expect(renderModel.rows.map(row => row.oldRung?.raw)).toEqual(['XIC(A)OTL(B)', 'XIC(B)OTU(C)']);
   });
 
   it('stores measured library-owned heights for modified and non-modified rows', () => {

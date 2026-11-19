@@ -82,8 +82,17 @@ func (g *GitService) CommitFiles(repoPath, message string, paths []string) Opera
 			additions = append(additions, path)
 		}
 		if file.OldPath != "" {
-			selected[file.OldPath] = true
-			removals = append(removals, file.OldPath)
+			// A staged rename can have a recreated current source. The comparison
+			// then displays a copy; saving its destination must retain that source
+			// in the snapshot and leave its unselected index state alone.
+			recreated, sourceErr := g.recreatedRenameSource(repoPath, file.OldPath, path)
+			if sourceErr != nil {
+				return failedOp("The selected files could not be read. Refresh the project and try again.")
+			}
+			if !recreated {
+				selected[file.OldPath] = true
+				removals = append(removals, file.OldPath)
+			}
 		}
 	}
 	indexResult := g.runner.RunGit(repoPath, "rev-parse", "--path-format=absolute", "--git-path", "index")
@@ -123,7 +132,9 @@ func (g *GitService) CommitFiles(repoPath, message string, paths []string) Opera
 	if len(removals) > 0 && !save.RunGitWithStdin(repoPath, strings.Join(removals, "\x00")+"\x00", "update-index", "--force-remove", "-z", "--stdin").Success {
 		return failedOp("The selected files could not be prepared. Refresh the project and try again.")
 	}
-	if len(additions) > 0 && !save.RunGitWithStdin(repoPath, strings.Join(additions, "\x00")+"\x00", "--literal-pathspecs", "add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul").Success {
+	// Stage the exact selected Git paths. A repository's ignorecase setting
+	// must not collapse two independently verified current directory entries.
+	if len(additions) > 0 && !save.RunGitWithStdin(repoPath, strings.Join(additions, "\x00")+"\x00", "-c", "core.ignorecase=false", "--literal-pathspecs", "add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul").Success {
 		return failedOp("The selected files could not be prepared. Refresh the project and try again.")
 	}
 	changed := save.RunGit(repoPath, "diff", "--cached", "--name-only", "--no-renames", "-z", strings.TrimSpace(before.Stdout))

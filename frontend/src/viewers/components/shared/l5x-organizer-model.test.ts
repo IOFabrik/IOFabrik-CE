@@ -58,6 +58,22 @@ describe('Studio 5000 organizer hierarchy', () => {
     expect(ioNodes(controller).find(node => node.label === 'Unresolved relationships')?.children?.[0].label).toContain('InputCard');
   });
 
+  it('keeps the canonical bus owner original while its processor remains a bus child at slot zero', () => {
+    const { controller } = navigationDocument();
+    const io = ioNodes(controller);
+    expect(io[0].value).toBe(controller.modules[0]);
+    expect(io[0].children?.find(node => node.value === controller.modules[0])?.label).toMatch(/^\[0\]/);
+  });
+
+  it('uses the declared UDT original when catalog provenance has copied its metadata', () => {
+    const { controller, document } = navigationDocument(navigationSource().replace('<DataTypes/>', '<DataTypes><DataType Name="T" Family="NoFamily" Class="User"><Members><Member Name="Value" DataType="DINT" Dimension="0"/></Members></DataType></DataTypes>')
+      .replace('Name="MotionGroup" DataType="MOTION_GROUP"', 'Name="MotionGroup" DataType="T"'));
+    const declared = controller.dataTypes[0];
+    expect(controller.dataTypeCatalog?.find(type => type.name === 'T')).not.toBe(declared);
+    const node = flatten(buildOrganizerTree(controller, undefined, document)).find(node => node.data?.type === 'data-type' && node.data.dataTypeName === 'T');
+    expect(node?.value).toBe(declared);
+  });
+
   it('distinguishes absent collections from exported empty collections', () => {
     const { controller, document } = navigationDocument();
     const tree = buildOrganizerTree(controller, undefined, document);
@@ -97,4 +113,14 @@ describe('Studio 5000 organizer hierarchy', () => {
     expect(nodes.filter(node => node.data?.type === 'aoi-routine').map(node => node.label)).toEqual(['Logic']);
     expect(nodes.some(node => node.key === 'motion-groups')).toBe(false);
   });
+});
+
+it('keeps an unnamed motion group original separate from unresolved named references', () => {
+  const { controller, document } = navigationDocument(navigationSource().replace('Name="MotionGroup" DataType="MOTION_GROUP"', 'DataType="MOTION_GROUP"'));
+  const group = controller.tags.find(tag => tag.dataType === 'MOTION_GROUP')!;
+  expect(group.name).toBeUndefined();
+  const motion = buildOrganizerTree(controller, undefined, document).find(node => node.label === 'Motion Groups')!;
+  expect(motion.children!.find(node => node.value === group)?.label).toMatch(/^Unnamed entry/);
+  const unresolved = motion.children!.find(node => node.label === 'Unresolved Axes')!;
+  expect(unresolved.children!.some(node => node.value === controller.tags.find(tag => tag.name === 'AxisX'))).toBe(true);
 });

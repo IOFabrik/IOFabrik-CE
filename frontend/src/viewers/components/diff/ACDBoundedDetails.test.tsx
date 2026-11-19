@@ -1,0 +1,133 @@
+import { fireEvent, render, screen, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  createInstructionContextFromController, diffControllers, findSourceElement,
+  type BoundedPreviewDetail, type BoundedPreviewDetailEntry, type BoundedPreviewValue,
+  type NormalizedRoutineType,
+} from 'ladder-visualizer';
+import { parseL5XDocument } from '../shared/l5x-document';
+import { controller, routineXml } from './l5x-layout-diff/routine-fixtures.test-support';
+import { ACDBoundedDetails } from './ACDBoundedDetails';
+
+function detail(entry: BoundedPreviewDetailEntry, state: BoundedPreviewDetail['state'] = 'changed'): BoundedPreviewDetail {
+  return { identity: 'captured-pair', id: 'selection', state, entries: [entry], diagnostics: [] };
+}
+
+function declaration(value: string, side: string): BoundedPreviewValue {
+  const document = parseL5XDocument(`<RSLogix5000Content SchemaRevision="1.0" SoftwareRevision="35.01" TargetType="Controller" TargetName="C"><Controller Name="C"><Tags>
+    <Tag Name="Delay" TagType="Base" DataType="TIMER"><Data Format="Decorated"><Structure DataType="TIMER">
+      <DataValueMember Name="PRE" DataType="DINT" Value="${value}"/>
+    </Structure></Data></Tag></Tags></Controller></RSLogix5000Content>`);
+  const model = document.controller!.tags[0];
+  const sourcePath = `RSLogix5000Content/Tags/${side}.xml`;
+  const entry = { kind: 'tag', name: 'Delay', dataType: 'TIMER', scope: 'controller', sourcePath, attributes: { Name: 'Delay', DataType: 'TIMER' } } as const;
+  return { item: { id: side, kind: 'tag', name: 'Delay', path: sourcePath, selection: { type: 'declaration', entry } },
+    declaration: { declaration: entry, model: { kind: 'tag', value: model }, diagnostics: [],
+      sourceElements: document.data!.sourceElements, sourceElementPath: findSourceElement(document.data, model)?.sourcePath } };
+}
+
+function routineEntry(type: NormalizedRoutineType): BoundedPreviewDetailEntry {
+  const previous = controller('program', routineXml(type)), current = controller('program', routineXml(type, 'new'));
+  const sourcePath = 'RSLogix5000Content/Programs/Shared/Routines/Logic.xml';
+  const entry = { id: 'Logic', name: 'Logic', type, sourcePath };
+  const owner = { kind: 'program', name: 'Shared', sourcePath: 'RSLogix5000Content/Programs/Shared/Shared.xml', routines: [entry] } as const;
+  const value = (model: typeof previous, side: string): BoundedPreviewValue => ({
+    item: { id: side, kind: 'routine', path: sourcePath, name: 'Logic', ownerPath: owner.sourcePath,
+      selection: { type: 'routine', entry, owner } },
+    routine: { routine: model.programs[0].routines[0], instructionContext: createInstructionContextFromController(model), diagnostics: [], references: [] },
+  });
+  const routineDiff = diffControllers(previous, current).programs[0].routineDiffs[0];
+  return { previous: value(previous, 'previous'), current: value(current, 'current'), changes: [], routineDiff, changeKind: 'modified' };
+}
+
+beforeEach(() => vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} }));
+afterEach(() => vi.unstubAllGlobals());
+
+describe('captured selected comparison details', () => {
+  it('reuses declaration changes and inspects each projection without inventing a complete document', () => {
+    render(<ACDBoundedDetails detail={detail({ previous: declaration('100', 'previous'), current: declaration('200', 'current'), changes: [], changeKind: 'modified' })} isDarkMode={false} />);
+    const table = screen.getByRole('table', { name: 'Declaration changes' });
+    expect(table).toHaveTextContent('Delay.PRE');
+    expect(table).toHaveTextContent('100');
+    expect(table).toHaveTextContent('200');
+    fireEvent.click(within(table).getAllByRole('button', { name: /Inspect Delay properties/ })[0]);
+    expect(screen.queryByText(/Exported attributes are unavailable for one or both selections/)).not.toBeInTheDocument();
+    expect(screen.getAllByText('RSLogix5000Content/Tags/previous.xml').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('RSLogix5000Content/Tags/current.xml').length).toBeGreaterThan(0);
+  });
+
+  it('renders the captured Structured Text lines through the existing routine comparison', () => {
+    render(<ACDBoundedDetails detail={detail(routineEntry('ST'))} isDarkMode={false} />);
+    expect(screen.getByRole('table', { name: 'Structured Text comparison' })).toHaveTextContent('Output := 1;');
+    expect(screen.getByRole('table', { name: 'Structured Text comparison' })).toHaveTextContent('Output := 2;');
+  });
+
+  it('renders direct FBD changes and both captured routine sheets', () => {
+    render(<ACDBoundedDetails detail={detail(routineEntry('FBD'))} isDarkMode={false} />);
+    expect(screen.getByRole('region', { name: 'Direct FBD changes' })).toBeVisible();
+    expect(screen.getByRole('region', { name: 'Previous version routine' })).toBeVisible();
+    expect(screen.getByRole('region', { name: 'Current version routine' })).toBeVisible();
+  });
+
+  it('shows exact side-specific parser errors in ordinary mode without claiming empty changes', () => {
+    const selected = declaration('200', 'current');
+    const current = { ...selected, declaration: { diagnostics: [{ code: 'XML_NODE_LIMIT_EXCEEDED', path: selected.item.path, message: 'The selected declaration exceeds its element budget.' }] } };
+    render(<ACDBoundedDetails detail={detail({ previous: declaration('100', 'previous'), current, changes: [] }, 'unavailable')} isDarkMode={false} />);
+    const status = screen.getByRole('region', { name: 'Current version parser errors' });
+    expect(status).toHaveTextContent('XML_NODE_LIMIT_EXCEEDED');
+    expect(status).toHaveTextContent('The selected declaration exceeds its element budget.');
+    expect(screen.queryByText('No tag or declaration changes.')).not.toBeInTheDocument();
+  });
+
+  it('does not present an unavailable counterpart as an added or removed declaration', () => {
+    render(<ACDBoundedDetails detail={detail({ previous: declaration('100', 'previous'), changes: [] }, 'unavailable')} isDarkMode={false} />);
+    expect(screen.queryByRole('table', { name: 'Declaration changes' })).not.toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('A structured view is unavailable');
+  });
+
+  it('shows captured context values neutrally without calculating declaration changes', () => {
+    render(<ACDBoundedDetails detail={detail({ previous: declaration('100', 'previous'), current: declaration('200', 'current'), changes: [] }, 'context')} isDarkMode={false} />);
+    expect(screen.getByText('Captured project context. This entry has no direct file comparison in this review.')).toBeVisible();
+    const previous = within(screen.getByRole('region', { name: 'Previous version captured context' }));
+    const current = within(screen.getByRole('region', { name: 'Current version captured context' }));
+    fireEvent.click(previous.getByRole('button', { name: 'Expand Delay' }));
+    fireEvent.click(current.getByRole('button', { name: 'Expand Delay' }));
+    expect(previous.getByText('100')).toBeVisible();
+    expect(current.getByText('200')).toBeVisible();
+    expect(screen.queryByRole('table', { name: 'Declaration changes' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('table', { name: 'Property comparison' })).not.toBeInTheDocument();
+  });
+
+  it('does not highlight dependency-derived FBD differences in a context selection', () => {
+    render(<ACDBoundedDetails detail={detail(routineEntry('FBD'), 'context')} isDarkMode={false} />);
+    expect(screen.queryByRole('region', { name: 'Direct FBD changes' })).not.toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Previous version routine source' })).toBeVisible();
+    expect(screen.getByRole('region', { name: 'Current version routine source' })).toBeVisible();
+  });
+
+  it('uses supported property changes and the selected exported attribute records', () => {
+    const value = (description: string, marker: string): BoundedPreviewValue => {
+      const sourcePath = `RSLogix5000Content/Programs/${marker}/Program.xml`;
+      const entry = { kind: 'program', name: 'Main', sourcePath, attributes: { Name: 'Main', ExportedMarker: marker } } as const;
+      return { item: { id: marker, kind: 'program', path: sourcePath, name: 'Main', selection: { type: 'properties', entry } },
+        properties: { model: { kind: 'program', value: { name: 'Main', description } }, diagnostics: [], sourceElementPath: '/Program[1]',
+          sourceElements: [{ name: 'Program', sourcePath: '/Program[1]', attributes: entry.attributes }] } };
+    };
+    render(<ACDBoundedDetails detail={detail({ previous: value('Previous description', 'previous'), current: value('Current description', 'current'),
+      changes: [{ property: 'description', oldValue: 'Previous description', newValue: 'Current description' }], changeKind: 'modified' })} isDarkMode={false} />);
+    const table = screen.getByRole('table', { name: 'Property comparison' });
+    expect(table).toHaveTextContent('Previous description');
+    expect(table).toHaveTextContent('Current description');
+    expect(screen.getByRole('table', { name: 'Exported property changes' })).toHaveTextContent('ExportedMarker');
+  });
+
+  it('keeps protected content as source-only evidence without constructing a PLC object', () => {
+    const protectedValue: BoundedPreviewValue = { item: { id: 'protected', kind: 'protected', name: 'LockedAOI',
+      path: 'RSLogix5000Content/AddOnInstructionDefinitions/LockedAOI.xml',
+      selection: { type: 'protected', attributes: { Name: 'LockedAOI', EncodedType: 'AddOnInstructionDefinition' } } } };
+    render(<ACDBoundedDetails detail={detail({ previous: protectedValue, current: protectedValue, changes: [] }, 'source-only')} isDarkMode={false} />);
+    expect(screen.getByText(/Protected PLC content/)).toBeVisible();
+    expect(screen.queryByRole('table', { name: 'Declaration changes' })).not.toBeInTheDocument();
+    screen.getAllByRole('status').forEach(status => expect(status).not.toHaveTextContent(/No tag or declaration changes|No changes|unchanged/i));
+  });
+});

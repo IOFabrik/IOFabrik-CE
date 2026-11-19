@@ -1,9 +1,12 @@
 # Qualify PLC viewers
 
-Use the browsing procedure for the seven layers tracked in [#201](https://github.com/IOFabrik/IOFabrik-CE/issues/201).
-The comparison procedure below is pending implementation and qualification.
-Keep automated application evidence separate from native Windows qualification.
-An unavailable prerequisite leaves the affected check unverified.
+Qualify full-file browsing across the seven layers tracked in
+[#201](https://github.com/IOFabrik/IOFabrik-CE/issues/201) and the implemented
+[captured comparisons](../frontend/Viewer%20System.md#captured-plc-comparisons) tracked
+in [#225](https://github.com/IOFabrik/IOFabrik-CE/issues/225). These procedures
+define required checks. They do not certify a passing build. Keep installed-package,
+browser, native Windows, SDK, and performance evidence separate. An unavailable
+prerequisite leaves the affected check unverified.
 
 ## Run the installed-package journeys
 
@@ -22,14 +25,70 @@ An unavailable prerequisite leaves the affected check unverified.
    To save the test evidence, set `PLC_JOURNEY_REPORT` to an output path outside the repository.
    The parent directory must exist.
 
-3. Check that the report names shell, tags, tasks, programs, UDTs, AOIs, and modules.
-   Require every named assertion to pass. Do not count skipped tests as coverage.
+3. Check the separate browsing and comparison coverage in the report.
+   Browsing must cover shell, tags, tasks, programs, UDTs, AOIs, and modules.
+   Require every named comparison assertion to pass as well. Missing, duplicate,
+   skipped, pending, or failed required assertions do not establish coverage.
 
-The command uses the installed public package and the app's existing Vitest suites.
-The package guard checks the immutable dependency pin, installed Git revision, and absence of a source-checkout link.
-The `PLC viewer journeys` workflow runs this gate on pull requests and on pushes to `main` with Node.js 22.
-The tests model Wails transport and do not verify Windows, publisher signatures, or SDK execution.
-Keep browser layout, console, and native measurements with their own runtime evidence.
+The command uses the installed public package and the app's existing browsing
+and comparison suites. The package guard checks the immutable dependency pin,
+installed Git revision, public exports, and absence of a source-checkout link.
+The `PLC viewer journeys` workflow runs on pull requests, pushes to `main`, and
+manual dispatch with Node.js 22.
+
+Hosted installation requires the `LADDER_VISUALIZER_READ_TOKEN` secret for the
+private `IOFabrik/ladder-visualizer` dependency. Restrict the credential to that
+repository with **Contents: read** permission. The default `github.token` covers
+the current repository and cannot supply this cross-repository access. See the
+[checkout private-repository guidance](https://github.com/actions/checkout/blob/main/README.md#checkout-multiple-repos-private).
+
+The install step supplies the secret as step-local `GH_TOKEN` and runs
+`gh auth setup-git --hostname github.com` before `npm --prefix frontend ci`.
+The command configures GitHub CLI as the Git credential helper for that host. See
+[GitHub CLI authentication](https://docs.github.com/en/github-cli/github-cli/authenticating-with-github-cli)
+and the [`gh auth setup-git` reference](https://cli.github.com/manual/gh_auth_setup-git).
+If the secret is unavailable, including in a fork pull request, the step fails
+before installation. Local installs use your existing authorized Git credentials.
+Local checks do not establish hosted credential availability or a passing hosted run.
+
+The suites model Wails transport. They do not verify native Windows behavior,
+publisher signatures through the desktop application, or SDK execution. Record
+browser layout, console observations, and native measurements separately.
+
+### Require the external real-project corpus
+
+Provide all four external input manifests before running required corpus mode:
+
+- `IOFABRIK_COMPARISON_CORPUS` supplies the L5X revision-pair cases.
+- `IOFABRIK_ACD_COMPARISON_CORPUS` supplies captured ACD cases and independent
+  byte and behavior expectations.
+- `IOFABRIK_PLC_NAV_CORPUS` supplies exact navigation, owner, and source expectations.
+- `IOFABRIK_PLC_LIFECYCLE_CORPUS` supplies frozen-review and atomic Refresh cases.
+
+Keep the manifests, source bodies, and evidence outside public commits. Each
+case records its inspected `origin.repository`, `origin.commit`, and
+`origin.softwareRevision`. Require AB-samples and proj_1-studio5000 cases in every
+corpus family. Use absolute input paths. ACD cases also supply an explicit
+`expectation.kind` instead of inferring expected behavior from a fixture name.
+
+```bash
+	npm --prefix frontend run test:plc-journeys -- --real-corpus
+```
+
+The flag sets `IOFABRIK_REQUIRE_PLC_CORPUS=1` for the opt-in suites. Missing or
+empty inputs and missing required corpus identities fail this mode. The report
+keeps browsing in `layers`, captured comparisons in `comparisons`, and external
+manifest hashes and assertions in `realCorpus`. Default CI does not depend on
+private fixtures. The entrypoint rejects extra flags and test filters. This mode adds no native or SDK acceptance.
+
+### Interpret prior browser evidence
+
+Historical installed-package browsing journeys completed all 129 tests. Separate
+optional browser attempts for `ab:DayOfWeek` timed out during preview readiness
+and navigation load. Those optional attempts did not finish, and their underlying cause is
+unproven. Reproduce the case separately with stage timings, request failures,
+a trace, a DOM capture, and a screenshot before attributing the timeout. Earlier
+browser checks and cross-builds do not qualify a packaged native application.
 
 ## Select compatible source cases
 
@@ -98,7 +157,7 @@ Distinguish an eligible original from a successful graphical renderer.
 Exercise light and dark themes, a narrow window, and keyboard controls.
 Record unexpected WebView console errors.
 
-## Verify refresh, cleanup, and measurements
+## Verify full-file browsing refresh and cleanup
 
 1. Refresh or regenerate a preview while selected reads are pending.
    Confirm that old success and failure results cannot replace the new revision.
@@ -106,7 +165,7 @@ Record unexpected WebView console errors.
    Confirm that only the closed selection is canceled.
 3. Close the outer viewer and repeat the open and close sequence.
    Verify capture release and retained memory using the actual runtime.
-4. Measure disk verification, bridge transfer, indexing, selected-view latency, and retained memory separately.
+4. Measure browsing disk verification, bridge transfer, indexing, selected-view latency, and retained memory separately.
    Record the measurement boundary, units, and runtime versions for each stage.
    Do not report a combined open duration as every stage's duration.
 5. Generate a preview through the explicit app action and verify SDK cleanup.
@@ -118,17 +177,16 @@ observed results, measurements, screenshots, and cleanup evidence.
 Mark each case passed, failed, or unverified with a reason.
 Close [#220](https://github.com/IOFabrik/IOFabrik-CE/issues/220) only after the required native journeys pass.
 
-## Qualify the planned comparison experience
+<a id="qualify-the-planned-comparison-experience"></a>
 
-This procedure is pending under [#225](https://github.com/IOFabrik/IOFabrik-CE/issues/225)
-and [#230](https://github.com/IOFabrik/IOFabrik-CE/issues/230).
-It defines required checks, not passing results or implemented comparison behavior.
-Use the [agreed eager comparison design](../frontend/Viewer%20System.md#agreed-eager-comparison-design)
-as the behavior contract.
+## Qualify the comparison experience
 
-The existing `test:plc-journeys` command runs browsing journeys only.
-Do not report that command as evidence of comparison coverage.
-Record the actual comparison checks added during implementation instead of assuming a comparison command exists.
+The app implements the [captured comparison contract](../frontend/Viewer%20System.md#captured-plc-comparisons).
+Use the extended installed-package journey command above for its required
+application assertions. Final qualification under
+[#230](https://github.com/IOFabrik/IOFabrik-CE/issues/230) also requires real
+projects from both corpora, browser observations, packaged Windows checks, SDK
+execution, and measured performance. Leave each unrun requirement unverified.
 
 ### Establish independent comparison expectations
 
@@ -153,16 +211,23 @@ Record expected and observed results separately.
 If either corpus lacks a compatible required case, leave that coverage unverified and state the missing prerequisite.
 Synthetic fixtures alone do not satisfy the two-corpus requirement.
 
-### Add failing tests before implementation
+### Verify comparison behavior
 
-For each behavior change, first run a test that fails for the intended behavioral reason.
-Record that failure, implement the change, and rerun the test with relevant regressions.
-A missing tool, skipped test, or broken test setup does not establish the required failure.
+For each behavior change, first run a test that fails for the intended behavioral
+reason. Record the failure, implement the change, and rerun relevant regressions.
+Characterize already implemented behavior without manufacturing failures. A
+missing tool, skipped test, or broken setup does not establish a behavioral failure.
 
 Require these observable results:
 
-- Opening a PLC comparison loads both complete project contexts and calculates all Git-scoped diffs eagerly.
-  Selecting items does not trigger deferred file delivery, selected-item parsing, or SDK generation.
+- Opening an ACD comparison captures each available preview completely, indexes
+  both revisions, and prepares every Git file subject with its required context
+  before publication. Preparation releases full models between subjects.
+  Navigation retains compact results and one active selected detail pair.
+  Selecting an unchanged indexed entry can resolve its details later from the
+  same capture. Selection never rereads the working filesystem, substitutes a
+  different historical source, or invokes the SDK.
+  L5X retains its complete-file `diffDocuments` path.
 - The changed-file subjects come from the selected Git comparison.
   Pretty, Raw, original-source inspection, and the changed-file list use the same captured revision pair.
   For Working Changes, that pair is HEAD to the working copy, including staged and unstaged edits together.
@@ -171,6 +236,10 @@ Require these observable results:
   Selection and tabs follow the established L5X interaction rules without replacing the selected item during background events.
   Every Git-reported changed file remains reachable, including source differences without a supported typed comparison.
 - A changed ST sidecar with an unchanged XML descriptor opens the correct routine comparison.
+  Change both files and confirm that the routine selection retains each physical
+  file's changes without duplicate entries. Inspect each file selection separately.
+  With an unchanged default ST sidecar, change an inline Original or Pending
+  edit in XML. Require that edit to remain visible in the descriptor comparison.
   A direct AOI definition edit does not label an unchanged caller file as changed through derived instruction context.
   The caller's context remains available on both revisions.
   Also combine the AOI edit with a whitespace-only edit in the caller.
@@ -178,8 +247,12 @@ Require these observable results:
 - Both L5X and ACD ST comparisons highlight the independently expected changed lines.
   Supported RLL and FBD comparisons retain the correct instruction definitions from each revision.
 - A file parse failure shows a notice and offers Raw for that file while healthy files retain Pretty.
+  For ACD, verify that the actual parser code, message, file, and affected
+  revision remain visible with Developer Mode disabled. Verification success
+  must not hide a later interpretation failure.
   Missing definitions retain the available Pretty content with a notice.
   Ambiguous identities or content variants do not cause guessed matches, overwritten entries, or arbitrary version selection.
+  Keep active, pending, and original edit versions separate.
   Retain the independent source versions in Raw when a comparison is ambiguous.
 - Stale or mismatched ACD previews, failed validation, and missing required root context produce unavailable comparison evidence.
   Retain readable originals in Raw. Do not conclude that the ACD has no PLC changes.
@@ -190,7 +263,12 @@ Require these observable results:
   Distinguish unavailable relationships from known absence.
 - A missing preview in the older snapshot produces an unavailable-content notice.
   It does not trigger historical SDK generation or substitute the current preview for the older revision.
-  Generating a missing or stale current preview requires the explicit **Generate preview** action when generation is available.
+  Generating a missing or stale current preview requires the explicit
+  **Generate preview** action when generation is available. Require typed `file`
+  evidence for the validated current working ACD. Pointer, unavailable, and absent
+  source evidence must not start generation. Preserve duplicate-operation guards
+  and operation-scoped progress. A published preview marks the review outdated
+  even if the subsequent project refresh fails.
 - `manifest.json` and the generated preview's `.gitattributes` remain outside the bundled PLC comparison.
   Selecting either file directly still opens its ordinary text diff.
   Other Git-reported files, including `export-options.yaml`, remain reachable in the bundled comparison.
@@ -200,9 +278,67 @@ Require these observable results:
 - An open review remains fixed when its inputs change and shows an outdated notice.
   Cover deep preview-file changes, HEAD changes, branch changes, successful generation, focus recovery, and cached reopen.
   Late results cannot replace the fixed review.
-- Explicit **Refresh** replaces the Git list, both complete contexts, Pretty results, and Raw sources together.
+- Explicit **Refresh** replaces the Git list, both complete captures, their indexes, Pretty results, and Raw sources together.
   A failed refresh retains the previous review and permits retry.
-  Rendering and tab changes do not repeat SDK calls, file verification, or revision polling.
+  Rendering and inner tab changes do not repeat SDK calls, source verification,
+  or revision checks. ACD detail resolution uses only the captured originals
+  and bounded projections. An indexed context entry outside the Git subjects
+  exposes neutral details without deriving change markers from its dependencies.
+  Focus, visibility recovery, and outer-tab activation use only
+  lightweight watch identity checks. Once outdated, repeated signals do not
+  recapture or compare again.
+- Check deep preview changes, ancestor replacement, Git identity changes without
+  a branch-name change, and native watch failures. An unavailable lease or missing
+  capture baseline must show monitoring uncertainty. Refresh acquires fresh
+  coverage. A stale identity response cannot clear a later invalidation.
+- Close one review while another remains mounted. Verify that only the closed
+  review's lease and pending work are released. Late acquisition or preparation
+  cannot publish into a closed or superseded review. Repository invalidation
+  retains registered PLC outer tabs. Actual project teardown closes them.
+- Verify exact physical originals against each side's own preview root and owner.
+  After successful Refresh, a working ACD source header opens its captured current
+  source. A deleted physical row retains its old path, and a renamed row follows
+  only its unique explicit captured Git record. A moved context alone cannot
+  retarget another physical file.
+- Include a preview whose complete XML exceeds the semantic element budget
+  because of an unrelated large value body. Require a small changed routine or
+  declaration to remain Pretty without normalizing that unrelated body.
+  Then select an oversized declaration directly. Require a bounded failure,
+  its actual parser diagnostic, retained navigation, and exact Raw access.
+  Keep the 100,000-element detail budget and the separate model guard intact.
+  Whole-source streaming validation has its own byte, token, depth, time, and
+  cancellation bounds. A readable header cannot bypass a malformed suffix,
+  invalid XML character, duplicate attribute, or unsupported XML declaration.
+
+### Measure preparation, selected details, and review cleanup
+
+Record comparison measurements separately from full-file selected-read latency.
+These steps define the measurement method. They do not establish a measured
+baseline or passing performance bound.
+
+1. Record input bytes and file inventories, artifact identities, runtime versions,
+   and host or container memory limits. Run cold opens in fresh browser processes
+   and warm reopens separately for both compatible corpora.
+2. Measure complete open from the user action through capture, transport,
+   metadata indexing, Git-subject preparation, and comparison readiness.
+   Measure the initial selected detail and later unchanged-context selections
+   separately. Record the stage boundaries. A modeled
+   bridge replay measures frontend work, not native end-to-end capture time.
+3. Sample owned process RSS while capture and parsing run. Keep browser, renderer,
+   helper, backend, and development-server measurements separate. Report summed
+   process RSS as RSS, without treating it as unique physical memory. Heap polls
+   alone can miss a peak while synchronous parsing blocks the browser.
+4. Record retained heap, process memory, DOM nodes, and active watch leases after
+   readiness and idle. Close only the review while the application remains alive.
+   Repeat the measurements after idle and separately after forced garbage collection.
+   Browser exit does not prove that closing a review releases its resources.
+   Switch repeatedly between small details and an oversized selection. Verify
+   that only the active detail pair remains cached and inactive views unmount.
+5. Repeat open and close with a no-review control to detect accumulation. Record
+   canceled operations and released leases. Derive proposed bounds from measured
+   repeat variance and retained control noise before judging a performance change.
+6. Keep frontend replay, actual backend capture, native desktop, and SDK timings
+   separately identified. Mark unavailable stages or unsupported metrics unverified.
 
 ### Collect separate package, browser, and native evidence
 
@@ -215,8 +351,9 @@ Require these observable results:
 3. Build and identify the Windows artifact using the procedure above.
    Run the comparison journeys in the packaged desktop application with compatible offline projects from both corpora.
    Verify native file notifications, focus recovery, old and current module context, and exact displayed addresses.
-4. Verify a real command-line SDK operation on a compatible offline ACD.
-   Exercise the app's explicit **Generate preview** action separately and record its progress, publication, and cleanup.
+4. Verify a real command-line SDK operation on compatible offline ACD copies from
+   both corpora. Exercise the app's explicit **Generate preview** action separately
+   and record its progress, publication, and cleanup for each compatible case.
    Verify that generation targets only the current working ACD and marks the existing review outdated.
    Keep the review fixed until **Refresh**. Do not generate a preview for the historical snapshot.
 5. Rehash the originals and compare the results with the initial hashes.

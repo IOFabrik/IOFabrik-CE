@@ -82,20 +82,18 @@ Repo closed → StopWatching()
 Repo changed → StopWatching() + WatchDirectory(newPath)
 ```
 
-## Planned comparison invalidation
+## Captured comparison invalidation
 
-The [agreed comparison design](../../frontend/Viewer%20System.md#agreed-eager-comparison-design)
+The [captured comparison contract](../../frontend/Viewer%20System.md#captured-plc-comparisons)
 keeps a loaded review fixed. Relevant file and Git changes mark the review
 outdated. They do not replace its results or close its tabs. Explicit **Refresh**
-captures and publishes a complete replacement. This behavior is pending under
-[#229](https://github.com/IOFabrik/IOFabrik-CE/issues/229).
+captures and prepares a complete replacement before publication.
 
-The current watch strategy alone cannot detect every relevant input change.
-Comparison invalidation must cover deep preview files and Git reference changes,
-including changes made outside the app. Focus recovery provides a fallback for
-missed notifications. These checks belong to comparison lifetime management,
-rather than tab selection or rendering. This requirement does not claim recursive
-or `.git` watching is implemented by the service above.
+Comparison-specific watch leases cover source and preview dependencies,
+ancestor replacement, and Git identity. Focus recovery checks the lease's
+identity and coverage. These checks belong to comparison lifetime management,
+rather than selected-detail parsing. Unavailable coverage keeps the review
+explicitly outdated. See [State management](../../architecture/State%20Management.md#captured-comparison-lifetime).
 
 ---
 

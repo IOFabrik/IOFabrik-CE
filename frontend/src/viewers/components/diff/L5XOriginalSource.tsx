@@ -19,7 +19,7 @@ export const L5XOriginalSource = memo(function L5XOriginalSource({ comparison, p
       </div>
       <p>{comparison.source.status === 'different' ? 'Original source text differs.'
         : comparison.source.status === 'identical' ? 'Original source text is identical.' : 'One or both revisions are unavailable.'}
-        {' '}Source differences are separate from structured change counts.</p>
+        {' '}Source differences include content outside supported structured comparisons.</p>
     </div>
     {mode === 'patch' ? <div className="min-h-0 flex-1">{patch}</div>
       : <div className="grid min-h-0 flex-1 grid-cols-1 grid-rows-2 xl:grid-cols-2 xl:grid-rows-1">
@@ -32,7 +32,7 @@ export const L5XOriginalSource = memo(function L5XOriginalSource({ comparison, p
                 <CodeMirrorTextViewer content={revision.source} />
               </Suspense></div>
               : <p className="p-4 text-sm text-theme-secondary">{revision.state === 'absent'
-                ? 'File absent in this revision.' : 'This revision is unavailable. Reload to try again.'}</p>}
+                ? 'File absent in this revision.' : `This revision is unavailable. ${revision.reason}`}</p>}
           </section>)}
       </div>}
   </div>;

@@ -1,6 +1,7 @@
 name: PLC viewer journeys
 
 on:
+  pull_request:
   push:
     branches: [main]
   workflow_dispatch:
@@ -10,7 +11,7 @@ permissions:
 
 jobs:
   installed-package-journeys:
-    name: Installed-package journeys across seven PLC layers
+    name: Installed-package browsing and comparison journeys
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -26,15 +27,22 @@ jobs:
 
       - name: Install immutable dependencies
         env:
+          GH_TOKEN: ${{ secrets.LADDER_VISUALIZER_READ_TOKEN }}
           GIT_CONFIG_COUNT: '1'
           GIT_CONFIG_KEY_0: url.https://github.com/.insteadOf
           GIT_CONFIG_VALUE_0: ssh://git@github.com/
-        run: npm --prefix frontend ci
+        run: |
+          if [ -z "${GH_TOKEN:-}" ]; then
+            echo "LADDER_VISUALIZER_READ_TOKEN must grant read access to the private IOFabrik/ladder-visualizer dependency." >&2
+            exit 1
+          fi
+          gh auth setup-git --hostname github.com
+          npm --prefix frontend ci
 
       - name: Check frontend and installed package
         run: npm --prefix frontend run ci:guards
 
-      - name: Require the seven application journeys
+      - name: Require browsing and eager comparison journeys
         env:
           PLC_JOURNEY_REPORT: ${{ runner.temp }}/plc-viewer-journeys.json
         run: npm --prefix frontend run test:plc-journeys

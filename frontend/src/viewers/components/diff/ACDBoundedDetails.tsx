@@ -1,0 +1,166 @@
+import { memo, useMemo, useState } from 'react';
+import {
+  AttributeTable, ComparisonPropertyGrid, SourceAttributeInspector, TagTable, createEmptyInstructionRegistry,
+  type BoundedPreviewDetail, type BoundedPreviewDetailEntry, type BoundedPreviewValue,
+  type PreviewDiagnostic,
+} from 'ladder-visualizer';
+import { L5XRoutineViewer } from '../file/l5x/L5XRoutineViewer';
+import { DeclarationDetails } from '../file/l5x/DeclarationView';
+import { DataTypeTable } from '../file/l5x/DataTypeTable';
+import { ACDParserStatus } from './ACDParserStatus';
+import { RoutineDiffInspector } from './l5x-layout-diff/RoutineDiffInspector';
+import { TagChangeTable } from './l5x-layout-diff/TagChangeTable';
+import type { L5XDiffRoutineEntity, RoutineComparisonViewProps } from './l5x-layout-diff/types';
+
+const diagnosticKey = (issue: PreviewDiagnostic) => JSON.stringify([issue.code, issue.path, issue.message]);
+const resultOf = (value?: BoundedPreviewValue) => value?.declaration ?? value?.properties ?? value?.routine;
+const modelOf = (value?: BoundedPreviewValue) => value?.declaration?.model ?? value?.properties?.model;
+const supported = (value?: BoundedPreviewValue) => !!(modelOf(value) || value?.routine?.routine);
+
+function ExportedAttributes({ entry, compare }: { entry: BoundedPreviewDetailEntry; compare: boolean }) {
+  const previous = resultOf(entry.previous), current = resultOf(entry.current);
+  const oldRoot = previous?.sourceElements?.find(element => element.sourcePath === previous.sourceElementPath);
+  const newRoot = current?.sourceElements?.find(element => element.sourcePath === current.sourceElementPath);
+  const oldAttributes = entry.previous?.item.selection.type === 'protected' ? entry.previous.item.selection.attributes : oldRoot?.attributes;
+  const newAttributes = entry.current?.item.selection.type === 'protected' ? entry.current.item.selection.attributes : newRoot?.attributes;
+  return <section aria-label="Captured exported attributes" className="min-w-0 space-y-3 text-xs text-theme-primary">
+    {compare && (oldAttributes || newAttributes) && <div className="h-64">
+      <AttributeTable pinName compare previousAttributes={oldAttributes} attributes={newAttributes}
+        label="Exported property changes" className="l5x-attribute-table" />
+    </div>}
+    <div className="grid min-w-0 grid-cols-1 gap-4 xl:grid-cols-2">
+      {[{ label: 'Previous version', value: entry.previous, result: previous, attributes: oldAttributes },
+        { label: 'Current version', value: entry.current, result: current, attributes: newAttributes }].map(side =>
+        <section key={side.label} aria-label={`${side.label} exported attributes`} className="min-w-0 space-y-1">
+          <h4 className="font-semibold">{side.label}</h4>
+          {side.value && <p className="break-all text-theme-secondary">{side.value.item.path}</p>}
+          {side.result?.sourceElements && side.result.sourceElementPath
+            ? <div className="h-64"><SourceAttributeInspector pinName sourceElements={side.result.sourceElements}
+              initialPath={side.result.sourceElementPath} className="l5x-attribute-table" /></div>
+            : side.attributes ? <div className="h-64"><AttributeTable attributes={side.attributes} pinName label={`${side.label} exported properties`} /></div>
+              : <p className="text-theme-secondary">{side.value
+                ? 'Exported attributes are unavailable. Use Raw to inspect the captured source.'
+                : compare ? 'Not present in this version.' : 'No corresponding selection is available.'}</p>}
+        </section>)}
+    </div>
+  </section>;
+}
+
+function SideDiagnostics({ label, value }: { label: string; value?: BoundedPreviewValue }) {
+  const diagnostics = resultOf(value)?.diagnostics ?? [];
+  if (!diagnostics.length) return null;
+  if (!supported(value)) return <ACDParserStatus label={label} diagnostics={diagnostics} />;
+  return <details className="text-xs text-theme-secondary">
+    <summary>{label} notices</summary>
+    <ul className="max-h-32 space-y-1 overflow-auto">{diagnostics.slice(0, 20).map((issue, index) => <li key={index}>
+      <code>{issue.code}</code><p>{issue.message}</p>{issue.path && <p className="break-all">{issue.path}</p>}
+    </li>)}</ul>
+  </details>;
+}
+
+function ExportedAttributeDetails({ entry, compare, initiallyOpen }: {
+  entry: BoundedPreviewDetailEntry; compare: boolean; initiallyOpen: boolean;
+}) {
+  const [open, setOpen] = useState(initiallyOpen);
+  return <details open={open} onToggle={event => setOpen(event.currentTarget.open)}>
+    <summary className="cursor-pointer text-xs text-theme-secondary">Exported attributes</summary>
+    {open && <ExportedAttributes entry={entry} compare={compare} />}
+  </details>;
+}
+
+const SelectedRoutine = memo(function SelectedRoutine({ entry, isDarkMode, compare, ...view }: {
+  entry: BoundedPreviewDetailEntry; isDarkMode: boolean; compare: boolean;
+} & RoutineComparisonViewProps) {
+  const entity = useMemo<L5XDiffRoutineEntity | undefined>(() => {
+    const previous = entry.previous?.routine, current = entry.current?.routine;
+    const selection = entry.current?.item.selection.type === 'routine' ? entry.current.item.selection
+      : entry.previous?.item.selection.type === 'routine' ? entry.previous.item.selection : undefined;
+    const routine = current?.routine ?? previous?.routine;
+    if (!compare || !entry.routineDiff || !selection || !routine) return undefined;
+    return {
+      kind: 'routine', semanticId: selection.entry.id, navigatorItemId: selection.entry.id,
+      tab: { id: selection.entry.id, semanticId: selection.entry.id, kind: 'routine', title: routine.name,
+        subtitle: `${selection.owner.kind === 'program' ? 'Program' : 'AOI'} ${selection.owner.name}` },
+      changeKind: entry.routineDiff.kind, ownerKind: selection.owner.kind, ownerName: selection.owner.name,
+      routineName: routine.name, routineType: routine.type,
+      oldRoutine: previous?.routine, newRoutine: current?.routine,
+      oldInstructionContext: previous?.instructionContext ?? { instructionRegistry: createEmptyInstructionRegistry() },
+      newInstructionContext: current?.instructionContext ?? { instructionRegistry: createEmptyInstructionRegistry() },
+      routineDiff: entry.routineDiff, changedRungNumbers: entry.routineDiff.rungDiffs?.map(rung => rung.rungNumber) ?? [],
+    };
+  }, [entry, compare]);
+  if (entity) return <div className="h-[36rem] min-h-0"><RoutineDiffInspector entity={entity} isDarkMode={isDarkMode} {...view} /></div>;
+  return <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
+    {[{ side: 'previous' as const, label: 'Previous version', value: entry.previous?.routine }, { side: 'current' as const, label: 'Current version', value: entry.current?.routine }].map(side =>
+      <section key={side.label} aria-label={`${side.label} routine source`} className="min-w-0">
+        <h4 className="text-xs font-semibold">{side.label}</h4>
+        {side.value?.routine ? <div className="h-96"><L5XRoutineViewer routine={side.value.routine} instructionContext={side.value.instructionContext}
+          fbdSheetIndex={view.fbdSheetIndexes?.[side.side]} onFbdSheetIndexChange={index => view.onFbdSheetIndexChange?.(side.side, index)} /></div>
+          : <p className="text-xs text-theme-secondary">This routine could not be displayed. Use Raw to inspect the captured source.</p>}
+      </section>)}
+  </div>;
+});
+
+function CapturedContextValues({ entry }: { entry: BoundedPreviewDetailEntry }) {
+  if (entry.previous?.routine || entry.current?.routine) return null;
+  return <div className="grid min-w-0 grid-cols-1 gap-4 xl:grid-cols-2">
+    {[{ label: 'Previous version', value: entry.previous }, { label: 'Current version', value: entry.current }].map(side => {
+      const declaration = side.value?.declaration, model = declaration?.model;
+      const properties = side.value?.properties;
+      return <section key={side.label} aria-label={`${side.label} captured context`} className="min-w-0 space-y-2">
+        <h4 className="text-xs font-semibold">{side.label}</h4>
+        {model?.kind === 'tag' ? <TagTable tags={[model.value]} dataTypes={declaration?.dataTypeCatalog} />
+          : model?.kind === 'dataType' ? <DataTypeTable dataType={model.value} allDataTypes={[...declaration?.dataTypeCatalog ?? []]} />
+            : model ? <DeclarationDetails declaration={model.value} catalog={[...declaration?.dataTypeCatalog ?? []]}
+              sourceElements={declaration?.sourceElements} sourcePath={declaration?.sourceElementPath} />
+              : properties?.sourceElements && properties.sourceElementPath ? <div className="h-64">
+                <SourceAttributeInspector sourceElements={properties.sourceElements} initialPath={properties.sourceElementPath} pinName />
+              </div> : <p className="text-xs text-theme-secondary">This context has no supported selected details. Use Raw to inspect its captured source.</p>}
+      </section>;
+    })}
+  </div>;
+}
+
+/** Selected models and projection-local attributes belong only to this captured detail pair. */
+export const ACDBoundedDetails = memo(function ACDBoundedDetails({ detail, isDarkMode, ...view }: {
+  detail: BoundedPreviewDetail; isDarkMode: boolean;
+} & RoutineComparisonViewProps) {
+  const sideIssues = new Set(detail.entries.flatMap(entry => [...resultOf(entry.previous)?.diagnostics ?? [], ...resultOf(entry.current)?.diagnostics ?? []]).map(diagnosticKey));
+  const diagnostics = detail.diagnostics.filter(issue => !sideIssues.has(diagnosticKey(issue)));
+  const groupedDiagnostics = [
+    { label: 'Previous version', issues: diagnostics.filter(issue => 'revision' in issue && issue.revision === 'previous') },
+    { label: 'Current version', issues: diagnostics.filter(issue => 'revision' in issue && issue.revision === 'current') },
+    { label: 'Comparison', issues: diagnostics.filter(issue => !('revision' in issue) || issue.revision !== 'previous' && issue.revision !== 'current') },
+  ];
+  return <section aria-label="Captured PLC comparison details" className="h-full min-w-0 space-y-4 overflow-auto p-4 text-theme-primary">
+    {detail.state === 'unavailable' && groupedDiagnostics.map(group => group.issues.length > 0
+      ? <ACDParserStatus key={group.label} label={group.label} diagnostics={group.issues} /> : null)}
+    {detail.state === 'unavailable' && <p role="status" className="text-sm text-theme-secondary">
+      A structured view is unavailable for this selection. Use Raw to inspect its captured original bytes.
+    </p>}
+    {detail.state === 'source-only' && <p role="status" className="text-xs text-theme-secondary">The captured source differs. No supported PLC field changes were established.</p>}
+    {detail.state === 'context' && <p role="status" className="text-xs text-theme-secondary">Captured project context. This entry has no direct file comparison in this review.</p>}
+    {detail.entries.map((entry, index) => {
+      const previous = entry.previous?.declaration?.model, current = entry.current?.declaration?.model;
+      const canCompare = detail.state !== 'context' && (detail.state !== 'unavailable' || entry.changeKind !== undefined);
+      const previousTag = previous?.kind !== 'dataType' ? previous?.value : undefined;
+      const currentTag = current?.kind !== 'dataType' ? current?.value : undefined;
+      const declarationPair = previousTag || currentTag;
+      const protectedContent = entry.previous?.item.kind === 'protected' || entry.current?.item.kind === 'protected';
+      return <section key={index} className="min-w-0 space-y-3">
+        <h3 className="text-sm font-semibold">{entry.current?.item.name ?? entry.previous?.item.name}</h3>
+        <SideDiagnostics label="Previous version" value={entry.previous} />
+        <SideDiagnostics label="Current version" value={entry.current} />
+        {protectedContent && <p role="status" className="text-sm text-theme-secondary">Protected PLC content is available only as captured source. Use Raw to inspect its original bytes.</p>}
+        {canCompare && !protectedContent && entry.changes.length > 0 && <ComparisonPropertyGrid rows={[...entry.changes]} />}
+        {canCompare && declarationPair && <TagChangeTable title="Declaration changes"
+          pairs={[{ previous: previousTag, current: currentTag }]}
+          sourceComparison={<ExportedAttributes entry={entry} compare />} />}
+        {detail.state === 'context' && <CapturedContextValues entry={entry} />}
+        {(entry.previous?.routine || entry.current?.routine) && <SelectedRoutine entry={entry} isDarkMode={isDarkMode} compare={canCompare} {...view} />}
+        <ExportedAttributeDetails entry={entry} compare={canCompare}
+          initiallyOpen={detail.state !== 'context' && !declarationPair && !entry.previous?.routine && !entry.current?.routine} />
+      </section>;
+    })}
+  </section>;
+});

@@ -146,4 +146,17 @@ describe('TextDiffViewer', () => {
     await waitFor(() => expect(DiffMergeReviewFileRaw).toHaveBeenCalledWith('/repo', '1111111', '2222222', 'Revisions/Main.L5X'));
     expect(DiffCommitFileRaw).not.toHaveBeenCalled();
   });
+  it('keeps a supplied captured patch authoritative across reload tokens', async () => {
+    const captured = { path: 'Docs/captured.txt', status: 'modified', binary: false,
+      rawDiff: 'captured A versus C', hasError: false, error: '' };
+    const props = { repoPath: '/repo', filePath: captured.path,
+      textDiffSource: { kind: 'working' as const }, fileDiff: captured };
+    const view = render(<TextDiffViewer {...props} reloadToken={1} />);
+    await waitFor(() => expect(diffViewerSpy).toHaveBeenLastCalledWith(expect.objectContaining({ fileDiff: expect.objectContaining({ rawDiff: captured.rawDiff }) })));
+    view.rerender(<TextDiffViewer {...props} reloadToken={2} />);
+    expect(DiffWorkingRaw).not.toHaveBeenCalled();
+    expect(DiffCommitFileRaw).not.toHaveBeenCalled();
+    expect(DiffMergeReviewFileRaw).not.toHaveBeenCalled();
+  });
+
 });

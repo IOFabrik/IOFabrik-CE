@@ -22,6 +22,10 @@ func (f *FileSystemService) ReadWorkingCopyACDPreviewXMLSchema(ctx context.Conte
 	if !ok || maxBytes <= 0 || maxBytes > maxACDPreviewMetadataBytes {
 		return "", errors.New("the requested preview schema is unavailable")
 	}
+	return projectACDModuleSchema(ctx, data, maxBytes)
+}
+
+func projectACDModuleSchema(ctx context.Context, data []byte, maxBytes int64) (string, error) {
 	xmlData := bytes.TrimPrefix(data, []byte("\xef\xbb\xbf"))
 	decoder := xml.NewDecoder(previewContextReader{ctx, bytes.NewReader(xmlData)})
 	output := acdPreviewSchemaWriter{limit: maxBytes}

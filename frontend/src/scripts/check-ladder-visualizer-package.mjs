@@ -1,5 +1,6 @@
 import { readFile, realpath } from 'node:fs/promises';
-import { dirname, resolve } from 'node:path';
+import { createRequire } from 'node:module';
+import { dirname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const frontendRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
@@ -58,6 +59,22 @@ assert(
     visualizerPackage.exports?.['./styles'] === './dist/styles/index.css',
   'The installed ladder-visualizer package must expose its root module and public stylesheet.',
 );
+
+const rootExport = visualizerPackage.exports['.'];
+const artifacts = [rootExport.import?.default, rootExport.import?.types,
+  rootExport.require?.default, rootExport.require?.types, visualizerPackage.exports['./styles']];
+for (const artifact of artifacts) {
+  assert(typeof artifact === 'string' && artifact.startsWith('./dist/'),
+    'The installed package must declare both public modules, declarations, and styles.');
+  const path = resolve(installedPath, artifact);
+  assert(path.startsWith(installedPath + sep) && await realpath(path) === path,
+    'Public package artifacts must belong to the installed package, not linked source files.');
+  assert((await readFile(path)).length > 0, 'Public package artifacts must not be empty.');
+}
+const modules = [await import('ladder-visualizer'), createRequire(import.meta.url)('ladder-visualizer')];
+for (const module of modules) for (const name of ['openExplodedPreview', 'compareExplodedPreviews', 'prepareBoundedPreviewComparison', 'diffDocuments']) {
+  assert(typeof module[name] === 'function', `Both public package modules must expose ${name}.`);
+}
 
 console.log(`ladder-visualizer dependency verified at ${dependency.slice(-40)}`);
 

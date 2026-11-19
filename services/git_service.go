@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -25,11 +26,15 @@ var (
 	renameWithBracesRegex = regexp.MustCompile(`(.*)?\{(.*) => (.*)\}(.*)`)
 )
 
+const localChangesCheckError = "The project state could not be checked. Refresh the project and try again."
+
 // GitService provides git operations via CLI
 type GitService struct {
-	runner  *CommandRunner
-	bus     *RepoEventBus
-	reviews *sync.Map // working-copy path -> immutable *mergeReview
+	fileWatcher        *FileWatcherService
+	localLFSDependency func(context.Context, string) error
+	runner             *CommandRunner
+	bus                *RepoEventBus
+	reviews            *sync.Map // working-copy path -> immutable *mergeReview
 }
 
 // NewGitService creates a new GitService instance
@@ -387,7 +392,23 @@ func (g *GitService) Status(repoPath string) RepoStatus {
 // upstreams are recognized even when their remote-tracking ref is missing,
 // but ahead/behind counts are not resolved against the remote in that case.
 func (g *GitService) LocalStatus(repoPath string) RepoStatus {
-	return g.status(repoPath, false)
+	read, err := g.forLocalRead(context.Background(), repoPath)
+	if err != nil {
+		return RepoStatus{ChangedFiles: []FileStatus{}, HasError: true, Error: "The project files could not be checked. Refresh the project and try again."}
+	}
+	defer read.closeLocalRead()
+	if err := read.captureReadPolicy(context.Background(), repoPath, true); err != nil {
+		message := "The comparison policy could not be checked. Refresh the project and try again."
+		if errors.Is(err, errComparisonGitlinkScope) {
+			message = comparisonGitlinkScopeNotice
+		}
+		return RepoStatus{ChangedFiles: []FileStatus{}, HasError: true, Error: message}
+	}
+	result := read.status(repoPath, false)
+	if !result.HasError && !read.comparisonPolicyUnchanged(context.Background(), repoPath) {
+		return RepoStatus{ChangedFiles: []FileStatus{}, HasError: true, Error: "The project changed while its files were checked. Refresh the project and try again."}
+	}
+	return result
 }
 
 func (g *GitService) status(repoPath string, allowRemoteLookup bool) RepoStatus {
@@ -539,7 +560,30 @@ func (g *GitService) status(repoPath string, allowRemoteLookup bool) RepoStatus 
 	}
 	mu.Unlock()
 
-	result.ChangedFiles = parseFileChanges(statusResult.Stdout)
+	// The Working Changes list uses the same snapshot/current scope as its
+	// comparisons. Porcelain's index-only edits are not current source edits.
+	old, _, pairErr := g.comparisonPair(context.Background(), repoPath, FileComparisonRequest{Kind: "working"})
+	files, listErr := g.comparisonFiles(context.Background(), repoPath, old, "")
+	checkOld, _, checkErr := g.comparisonPair(context.Background(), repoPath, FileComparisonRequest{Kind: "working"})
+	if pairErr != nil || listErr != nil || checkErr != nil || checkOld != old {
+		result.HasError = true
+		result.Error = "The changed files could not be checked. Refresh the project and try again."
+		if errors.Is(listErr, errComparisonFilterScope) {
+			result.Error = comparisonFilterScopeNotice
+		}
+		return result
+	}
+	// Keep the untracked label used by existing save flows.
+	labels := map[string]string{}
+	for _, file := range parseFileChanges(statusResult.Stdout) {
+		labels[file.Path] = file.Status
+	}
+	for i := range files {
+		if labels[files[i].Path] == "untracked" && files[i].Status == "added" {
+			files[i].Status = labels[files[i].Path]
+		}
+	}
+	result.ChangedFiles = files
 
 	result.HasChanges = len(result.ChangedFiles) > 0
 	return result
@@ -647,8 +691,11 @@ func requireConfirmation(confirm bool) error {
 
 // requireCleanWorkingTree returns an error if the repo has uncommitted changes.
 func (g *GitService) requireCleanWorkingTree(repoPath string) error {
-	status := g.Status(repoPath)
-	if status.HasChanges {
+	hasChanges, err := g.HasChanges(repoPath)
+	if err != nil {
+		return fmt.Errorf("%s", localChangesCheckError)
+	}
+	if hasChanges {
 		return fmt.Errorf("you have uncommitted changes. Please save or discard your changes first")
 	}
 	return nil
@@ -1801,8 +1848,14 @@ func (g *GitService) DiffWorkingRaw(repoPath string, filePath string) RawDiffRes
 
 	g = g.forGitOperation()
 
-	// Get the diff (use --textconv so filters like Git LFS can provide real content)
-	diffResult := g.runner.RunGit(repoPath, "diff", "--textconv", "--", filePath)
+	// Working Changes compare the last snapshot directly with the current file.
+	// The index can hold a different version and must not choose this baseline.
+	head, err := g.comparisonCommit(context.Background(), repoPath, "HEAD")
+	if err != nil {
+		return g.CaptureFileComparison(context.Background(), repoPath, FileComparisonRequest{Kind: "working", Path: filePath}).FileDiff
+	}
+	diffArgs := []string{"diff", "--textconv", head, "--", filePath}
+	diffResult := g.runner.RunGit(repoPath, diffArgs...)
 	if !diffResult.Success {
 		// Try diff for untracked files (compare with /dev/null)
 		diffResult = g.runner.RunGit(repoPath, "diff", "--textconv", "--no-index", "/dev/null", filePath)
@@ -1812,14 +1865,6 @@ func (g *GitService) DiffWorkingRaw(repoPath string, filePath string) RawDiffRes
 			return result
 		}
 		result.Status = "added"
-	}
-
-	// Also try staged diff if working tree diff is empty
-	if diffResult.Stdout == "" {
-		stagedResult := g.runner.RunGit(repoPath, "diff", "--textconv", "--cached", "--", filePath)
-		if stagedResult.Success && stagedResult.Stdout != "" {
-			diffResult = stagedResult
-		}
 	}
 
 	if diffResult.Stdout == "" {
@@ -1845,14 +1890,8 @@ func (g *GitService) DiffWorkingRaw(repoPath string, filePath string) RawDiffRes
 
 	if containsLFSPointerDiff(diffResult.Stdout) {
 		if g.tryPullLFSForFile(repoPath, filePath) {
-			retryResult := g.runner.RunGit(repoPath, "diff", "--textconv", "--", filePath)
+			retryResult := g.runner.RunGit(repoPath, diffArgs...)
 			if retryResult.Success || retryResult.ExitCode == 1 {
-				if retryResult.Stdout == "" {
-					stagedResult := g.runner.RunGit(repoPath, "diff", "--textconv", "--cached", "--", filePath)
-					if stagedResult.Success && stagedResult.Stdout != "" {
-						retryResult = stagedResult
-					}
-				}
 
 				if !containsLFSPointerDiff(retryResult.Stdout) {
 					if strings.Contains(retryResult.Stdout, "Binary files") || strings.Contains(retryResult.Stdout, "GIT binary patch") {
@@ -3174,8 +3213,11 @@ func (g *GitService) StashPush(repoPath string, message string) OperationResult 
 
 	done := LogMethod("GitService.StashPush", map[string]interface{}{"repoPath": repoPath, "message": message})
 	defer func() { done(nil, nil) }()
-	status := g.Status(repoPath)
-	if !status.HasChanges {
+	hasChanges, err := g.HasChanges(repoPath)
+	if err != nil {
+		return failedOp(localChangesCheckError)
+	}
+	if !hasChanges {
 		return failedOp("No changes to stash")
 	}
 
@@ -3340,8 +3382,10 @@ func (g *GitService) StashAndSwitchBranch(repoPath string, targetBranch string, 
 	}
 
 	// Check if we have changes to stash
-	status := g.Status(repoPath)
-	hadChanges := status.HasChanges
+	hadChanges, err := g.HasChanges(repoPath)
+	if err != nil {
+		return failedOp(localChangesCheckError)
+	}
 
 	if hadChanges {
 		// Stash changes
@@ -3873,8 +3917,11 @@ func (g *GitService) StartMergeWithOptions(repoPath string, targetBranch string,
 	}
 
 	// Check for uncommitted changes
-	status := g.Status(repoPath)
-	if status.HasChanges {
+	hasChanges, err := g.HasChanges(repoPath)
+	if err != nil {
+		return failedOp(localChangesCheckError)
+	}
+	if hasChanges {
 		return failedOp("Cannot start merge: you have uncommitted changes. Please commit or stash your changes first.")
 	}
 
@@ -4026,8 +4073,11 @@ func (g *GitService) StartMergeWithOptions(repoPath string, targetBranch string,
 
 	// For squash merge, we're not in "merge" state but have staged changes
 	if options.Squash {
-		statusAfter := g.Status(repoPath)
-		if statusAfter.HasChanges {
+		hasChanges, err := g.HasChanges(repoPath)
+		if err != nil {
+			return failedOp(localChangesCheckError)
+		}
+		if hasChanges {
 			return OperationResult{
 				Success: true,
 				Message: "Squash merge staged - ready to commit",
@@ -4219,8 +4269,11 @@ func (g *GitService) CompleteSquashMerge(repoPath string, message string) Operat
 	}
 
 	// Check for staged changes
-	status := g.Status(repoPath)
-	if !status.HasChanges {
+	hasChanges, err := g.HasChanges(repoPath)
+	if err != nil {
+		return failedOp(localChangesCheckError)
+	}
+	if !hasChanges {
 		return failedOp("No changes to commit")
 	}
 

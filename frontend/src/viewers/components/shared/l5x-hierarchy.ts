@@ -42,11 +42,11 @@ export function logicalNodes(controller: NormalizedController, programs: Organiz
 export function motionNodes(tags: NormalizedTag[]): OrganizerNode[] {
   const configuration = (tag: NormalizedTag, name: string) => tag.data?.flatMap(data => data.values)
     .filter(value => value.kind === 'configuration' && value.elementName === name) ?? [];
-  const groups = tags.filter(tag => tag.dataType.toUpperCase() === 'MOTION_GROUP' || configuration(tag, 'MotionGroupParameters').length);
-  const axes = tags.filter(tag => /^AXIS_|^COORDINATE_SYSTEM$/i.test(tag.dataType)
+  const groups = tags.filter(tag => tag.dataType?.toUpperCase() === 'MOTION_GROUP' || configuration(tag, 'MotionGroupParameters').length);
+  const axes = tags.filter(tag => typeof tag.dataType === 'string' && /^AXIS_|^COORDINATE_SYSTEM$/i.test(tag.dataType)
     || configuration(tag, 'AxisParameters').length || configuration(tag, 'CoordinateSystemParameters').length);
   const leaf = (tag: NormalizedTag): OrganizerNode => ({ key: JSON.stringify(['motion', tag.name, tags.filter(candidate => candidate.name === tag.name).length > 1 ? tags.indexOf(tag) : null]), label: tag.name,
-    icon: 'tags', data: { type: 'tag', name: tag.name } });
+    icon: 'tags', data: { type: 'tag', name: tag.name }, value: tag });
   const nodes = groups.map(tag => ({ ...leaf(tag), children: [] as OrganizerNode[] }));
   const ungrouped: OrganizerNode[] = [];
   const unresolved: OrganizerNode[] = [];
@@ -57,7 +57,7 @@ export function motionNodes(tags: NormalizedTag[]): OrganizerNode[] {
         return reference === undefined ? [] : [reference.trim().toLowerCase()];
       });
     const unique = [...new Set(references)];
-    const matches = unique.length === 1 ? groups.flatMap((group, index) => group.name.toLowerCase() === unique[0] ? [index] : []) : [];
+    const matches = unique.length === 1 ? groups.flatMap((group, index) => typeof group.name === 'string' && group.name.toLowerCase() === unique[0] ? [index] : []) : [];
     if (unique.length === 1 && unique[0] === '') ungrouped.push(leaf(tag));
     else if (matches.length === 1) nodes[matches[0]].children.push(leaf(tag));
     else unresolved.push({ ...leaf(tag), notice: unique.length ? 'The exported motion group could not be resolved.' : 'Motion group membership was not supplied.' });
@@ -73,13 +73,13 @@ export function ioNodes(controller: NormalizedController): OrganizerNode[] {
     const children = node.children.map(present);
     if (node.kind === 'unresolved') return folder('unresolved', 'Unresolved relationships', children);
     const key = moduleKey(node.module);
-    if (node.kind === 'bus') return folder(`${key}:port:${node.port.id}`,
-      `${node.port.type === 'PointIO' ? 'Point I/O' : 'Backplane'} (${node.port.busSize} slots)`, children);
-    if (node.kind === 'buses') return folder(`${key}:buses`, 'Backplanes', children);
+    if (node.kind === 'bus') return { ...folder(`${key}:port:${node.port.id}`,
+      `${node.port.type === 'PointIO' ? 'Point I/O' : 'Backplane'} (${node.port.busSize} slots)`, children), value: node.module, owner: controller };
+    if (node.kind === 'buses') return { ...folder(`${key}:buses`, 'Backplanes', children), value: node.module, owner: controller };
     const module = node.module;
     return {
       key, label: `${module.slot !== undefined ? `[${module.slot}] ` : ''}${module.catalogNumber ? `${module.catalogNumber} ` : ''}${module.name === 'Local' && module.category === 'Processor' ? controller.name : module.name}`,
-      icon: 'module', data: { type: 'metadata', target: { kind: 'module', name: module.name } }, children,
+      icon: 'module', data: { type: 'metadata', target: { kind: 'module', name: module.name } }, value: module, owner: controller, children,
       ...(node.unresolved ? { notice: 'The exported parent could not be resolved. Inspect this entry for details.' } : {}),
     };
   };

@@ -36,7 +36,6 @@ export interface L5XDiffRoutineRenderModel {
   routineName: string;
   rows: L5XDiffRoutineRow[];
   propertyChanges: PropertyChange[];
-  counts: Record<'unchanged' | L5XDiffRoutineRowState, number>;
 }
 
 function getMeasuredRoutineDiffRowHeight(
@@ -73,10 +72,6 @@ export function buildRoutineDiffRenderModel(entity: L5XDiffRoutineEntity): L5XDi
           rungNumber: Number.isFinite(rung.number) ? rung.number : index, kind: 'removed', oldRung: rung,
         }))
       : entity.routineDiff.rungDiffs ?? [];
-  const alignmentLength = entity.routineDiff.rungAlignment?.length
-    ?? Math.max(entity.oldRoutine?.rungs?.length ?? 0, entity.newRoutine?.rungs?.length ?? 0);
-  const unchangedCount = Math.max(0, alignmentLength - rungDiffs.length);
-  const counts: Record<L5XDiffRoutineRowState, number> = { added: 0, removed: 0, modified: 0 };
   const rows: L5XDiffRoutineRow[] = [];
 
   for (const [index, rungDiff] of rungDiffs.entries()) {
@@ -107,7 +102,6 @@ export function buildRoutineDiffRenderModel(entity: L5XDiffRoutineEntity): L5XDi
       inlineDiffModel,
       propertyChanges: rungDiff.propertyChanges ?? [],
     } satisfies L5XDiffRoutineRow;
-    counts[row.state] += 1;
     rows.push(row);
   }
 
@@ -117,9 +111,5 @@ export function buildRoutineDiffRenderModel(entity: L5XDiffRoutineEntity): L5XDi
     routineName: entity.routineName,
     rows,
     propertyChanges: entity.routineDiff.propertyChanges ?? [],
-    counts: {
-      unchanged: unchangedCount,
-      ...counts,
-    },
   };
 }

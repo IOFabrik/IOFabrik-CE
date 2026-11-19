@@ -79,7 +79,8 @@ vi.mock('../../../viewers/components/shared/ViewerRenderer', () => ({
 }));
 
 vi.mock('../../../viewers/components/shared/DiffRenderer', () => ({
-  DiffRenderer: () => <div>Diff</div>,
+  DiffRenderer: ({ reviewTabId, isActive }: { reviewTabId?: string; isActive?: boolean }) =>
+    <div data-testid={`review-${reviewTabId}`} data-active={isActive}>Diff</div>,
 }));
 
 vi.mock('../../../viewers/registry/diff-request-adapters', () => ({
@@ -140,6 +141,29 @@ describe('ExplorerPage', () => {
     layoutStore.listeners.clear();
     repoStore.current = null;
     layoutStore.current = null;
+  });
+
+  it('keeps comparison mounts while forwarding exact tab ownership and activation', () => {
+    repoStore.current = createRepoValue();
+    const explorerTabs = [
+      { id: 'file-browser', type: 'file-browser', title: 'File Browser', isPinned: true },
+      { id: 'first', type: 'diff', title: 'Controller.L5X', diffContext: { type: 'working', relativePath: 'Controller.L5X' } },
+      { id: 'second', type: 'diff', title: 'Plant.ACD', diffContext: { type: 'working', relativePath: 'Plant.ACD' } },
+    ];
+    layoutStore.current = createLayoutValue({ explorerTabs, activeExplorerTab: 'first' });
+    render(<ExplorerPage />);
+    const first = screen.getByTestId('review-first');
+    const second = screen.getByTestId('review-second');
+    expect(first).toHaveAttribute('data-active', 'true');
+    expect(second).toHaveAttribute('data-active', 'false');
+    act(() => {
+      layoutStore.current = createLayoutValue({ explorerTabs, activeExplorerTab: 'second' });
+      layoutStore.listeners.forEach(listener => listener());
+    });
+    expect(screen.getByTestId('review-first')).toBe(first);
+    expect(screen.getByTestId('review-second')).toBe(second);
+    expect(first).toHaveAttribute('data-active', 'false');
+    expect(second).toHaveAttribute('data-active', 'true');
   });
 
   it('unmounts the ACD preview when another Explorer tab is active', () => {

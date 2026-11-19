@@ -18,6 +18,9 @@ import type {
   ParameterDiff,
   ProgramDiff,
   PlcDocument,
+  ExplodedPreviewRevision,
+  PlcSourceOrigin,
+  PropertyChange,
 } from 'ladder-visualizer';
 import type { OrganizerNode } from '../../shared/l5x-organizer-model';
 import type { TabData } from '../../file/l5x/useTabs';
@@ -35,15 +38,12 @@ export interface L5XDiffNavigatorItem {
   description?: string;
   badge?: string;
   changeKind: L5XDiffAggregateChangeKind;
-  changedCount: number;
-  totalCount?: number;
 }
 
 export interface L5XDiffNavigatorSection {
   id: string;
   kind: L5XDiffNavigatorSectionKind;
   title: string;
-  itemCount: number;
   items: L5XDiffNavigatorItem[];
 }
 
@@ -53,6 +53,12 @@ export interface L5XDiffTabDescriptor {
   kind: L5XDiffTabKind;
   title: string;
   subtitle?: string;
+}
+
+/** Small presentation state may survive when an inactive captured model is released. */
+export interface RoutineComparisonViewProps {
+  fbdSheetIndexes?: Readonly<Partial<Record<'previous' | 'current', number>>>;
+  onFbdSheetIndexChange?: (side: 'previous' | 'current', sheetIndex: number) => void;
 }
 
 interface L5XDiffEntityBase {
@@ -110,6 +116,8 @@ export interface L5XDiffProgramTagsEntity extends L5XDiffEntityBase {
 export interface L5XDiffLocalTagsEntity extends L5XDiffEntityBase {
   kind: 'program-local-tags';
   programName: string;
+  oldProgram?: NormalizedProgram;
+  newProgram?: NormalizedProgram;
   changeKind: L5XDiffAggregateChangeKind;
   changedLocalTagDiffs: ProgramLocalTagDiff[];
   oldDataTypes: NormalizedDataType[];
@@ -122,6 +130,9 @@ export interface L5XDiffMetadataEntity extends L5XDiffEntityBase {
   target: { kind: 'controller' } | { kind: 'program' | 'aoi' | 'data-type'; name: string } | { kind: 'module'; name: string; moduleId?: number };
   oldController?: NormalizedController;
   newController?: NormalizedController;
+  oldValue?: object;
+  newValue?: object;
+  propertyChanges?: readonly PropertyChange[];
   memberDiffs?: DataTypeMemberDiff[];
   aoiDiff?: AOIDiff;
   programDiff?: ProgramDiff;
@@ -137,6 +148,8 @@ export interface L5XDiffParameterEntity extends L5XDiffEntityBase {
   kind: 'parameter';
   changeKind: ChangeKind;
   programName: string;
+  oldProgram?: NormalizedProgram;
+  newProgram?: NormalizedProgram;
   parameterDiff: ParameterDiff;
 }
 
@@ -149,27 +162,40 @@ export type L5XDiffChangeEntity =
   | L5XDiffParameterEntity
   | L5XDiffMetadataEntity;
 
+export type L5XComparisonContext =
+  | { state: 'available'; controller: NormalizedController; document?: PlcDocument; preview?: ExplodedPreviewRevision }
+  | { state: 'absent' }
+  | { state: 'unavailable'; reason: string };
+
+/** References belong to one original revision; occurrence paths never establish correspondence. */
+export interface L5XComparisonSelection {
+  data: TabData;
+  value: object;
+  owner?: object;
+  sourcePath?: string;
+  origins: readonly PlcSourceOrigin[];
+}
+
 export interface L5XDiffNavigationEntity extends L5XDiffEntityBase {
   kind: 'navigation';
-  oldData?: TabData;
-  newData?: TabData;
-  oldController: NormalizedController;
-  newController: NormalizedController;
-  oldDocument?: PlcDocument;
-  newDocument?: PlcDocument;
+  oldSelection?: L5XComparisonSelection;
+  newSelection?: L5XComparisonSelection;
+  oldContext: L5XComparisonContext;
+  newContext: L5XComparisonContext;
+  pairing: 'matched' | 'old-only' | 'new-only' | 'uncertain';
   changes: L5XDiffChangeEntity[];
 }
 
 export type L5XDiffRenderableEntity = L5XDiffChangeEntity | L5XDiffNavigationEntity;
 
 export interface L5XDiffUnsupportedChanges {
-  otherRoutineCount: number;
+  hasUnsupportedRoutines: boolean;
 }
 
 export interface L5XDiffLayoutViewModel {
   diff: L5XDiff;
-  oldController: NormalizedController;
-  newController: NormalizedController;
+  oldController?: NormalizedController;
+  newController?: NormalizedController;
   navigatorSections: L5XDiffNavigatorSection[];
   navigationTree?: OrganizerNode[];
   tabs: L5XDiffTabDescriptor[];
@@ -179,7 +205,9 @@ export interface L5XDiffLayoutViewModel {
 }
 
 export interface BuildL5XDiffLayoutViewModelInput {
-  oldController: NormalizedController;
-  newController: NormalizedController;
+  oldController?: NormalizedController;
+  newController?: NormalizedController;
   diff: L5XDiff;
+  /** Distinct physical Git subjects may report changes to the same owner. */
+  scope?: string;
 }

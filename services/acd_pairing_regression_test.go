@@ -91,7 +91,7 @@ func TestPreviewDiagnosticUsesBoundedGitProcesses(t *testing.T) {
 
 func TestACDBlobBatchRejectsIncompleteOutput(t *testing.T) {
 	for _, body := range []string{"", "abc missing\n", "abc tree 3\nabc\n", "abc blob 4\nabc\n", "abc blob 3\nab", "abc blob 3\nabc!", "abc blob 3\nabc\nextra"} {
-		if err := readACDBlobBatch(strings.NewReader(body), []string{"abc"}, map[string]int64{"abc": 3}, map[string]acdpair.Digest{}); err == nil {
+		if err := readACDBlobBatch(strings.NewReader(body), []string{"abc"}, map[string]int64{"abc": 3}, map[string]acdpair.Digest{}, nil); err == nil {
 			t.Fatalf("accepted invalid output %q", body)
 		}
 	}
@@ -99,7 +99,7 @@ func TestACDBlobBatchRejectsIncompleteOutput(t *testing.T) {
 	body := append([]byte("abc blob 3\n"), content...)
 	body = append(body, '\n')
 	digests := map[string]acdpair.Digest{}
-	if err := readACDBlobBatch(bytes.NewReader(body), []string{"abc"}, map[string]int64{"abc": 3}, digests); err != nil || digests["abc"] != acdpair.HashBytes(content) {
+	if err := readACDBlobBatch(bytes.NewReader(body), []string{"abc"}, map[string]int64{"abc": 3}, digests, nil); err != nil || digests["abc"] != acdpair.HashBytes(content) {
 		t.Fatalf("binary content was not hashed exactly: %v, %v", digests, err)
 	}
 }
@@ -112,7 +112,7 @@ func TestACDSnapshotHashesImmutableBinaryBlobs(t *testing.T) {
 	writeActionFile(t, repo, "Controller.preview/RSLogix5000Content/copy.xml", content)
 	runGitCmd(t, repo, "add", ".")
 	tree := strings.TrimSpace(actionGit(t, repo, "write-tree"))
-	snapshot, err := readACDTree(NewCommandRunner(), repo, tree)
+	snapshot, err := readACDTree(t.Context(), NewCommandRunner(), repo, tree)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,7 +135,7 @@ func TestACDSnapshotHashesImmutableBinaryBlobs(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := snapshot.hashBlobs(ctx, map[string]int64{snapshot.objects["Controller.ACD"]: int64(len(content))}); err == nil {
+	if _, err := snapshot.hashBlobs(ctx, map[string]int64{snapshot.objects["Controller.ACD"]: int64(len(content))}, nil); err == nil {
 		t.Fatal("cancelled blob read succeeded")
 	}
 }

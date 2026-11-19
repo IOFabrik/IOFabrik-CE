@@ -1,4 +1,4 @@
-import { Fragment, memo, useMemo, useState } from 'react';
+import { Fragment, memo, useMemo, useState, type ReactNode } from 'react';
 import { Button } from '../../../../shared/ui/button';
 import { Input } from '../../../../shared/ui/input';
 import { Select } from '../../../../shared/ui/select';
@@ -14,8 +14,8 @@ const labels: Record<string, string> = {
 const label = (key: string) => labels[key] ?? (key[0].toUpperCase() + key.slice(1)).replace(/[a-z][A-Z]/g, letters => letters[0] + ' ' + letters[1].toLowerCase());
 const pageSize = 50;
 
-export const TagChangeTable = memo(function TagChangeTable({ pairs, title, filterUsage, ...documents }: {
-  pairs: readonly TagPair[]; title: string; filterUsage?: boolean;
+export const TagChangeTable = memo(function TagChangeTable({ pairs, title, filterUsage, sourceComparison, ...documents }: {
+  pairs: readonly TagPair[]; title: string; filterUsage?: boolean; sourceComparison?: ReactNode;
 } & SourceDocuments) {
   const changes = useMemo(() => pairs.flatMap(tagChanges), [pairs]);
   const [query, setQuery] = useState('');
@@ -88,6 +88,7 @@ export const TagChangeTable = memo(function TagChangeTable({ pairs, title, filte
       <span>Page {currentPage + 1} of {last + 1}</span>
       <Button size="sm" variant="ghost" disabled={currentPage === last} onClick={() => setPage(currentPage + 1)}>Next page</Button>
     </div>}
-    {selected && visible.some(({ pair }) => pair.previous === selected.previous && pair.current === selected.current) && <SourceAttributeComparison {...documents} oldValue={selected.previous} newValue={selected.current} />}
+    {selected && visible.some(({ pair }) => pair.previous === selected.previous && pair.current === selected.current)
+      && (sourceComparison !== undefined ? sourceComparison : <SourceAttributeComparison {...documents} oldValue={selected.previous} newValue={selected.current} />)}
   </section>;
 });

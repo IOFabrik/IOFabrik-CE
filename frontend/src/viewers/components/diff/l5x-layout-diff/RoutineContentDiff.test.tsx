@@ -17,16 +17,16 @@ beforeEach(() => vi.stubGlobal('ResizeObserver', class { observe() {} unobserve(
 afterEach(() => vi.unstubAllGlobals());
 
 for (const owner of ['program', 'aoi'] as RoutineOwnerKind[]) describe(`${owner} routine presentation`, () => {
-  it('displays supplied ST text read-only without loading routine excerpts', () => {
+  it('shares highlighted ST lines with exact source numbers and no excerpt reads', () => {
     const routine = entity(controller(owner, routineXml('ST')), controller(owner, routineXml('ST', 'new')));
-    routine.routineDiff.stDiff = { oldText: 'Supplied := OldValue;', newText: 'Supplied := NewValue;' };
+    routine.oldRoutine!.stContent = [{ number: 7, text: 'Supplied := OldValue;' }, { number: 12, text: '' }];
+    routine.newRoutine!.stContent = [{ number: 8, text: 'Supplied := NewValue;' }, { number: 13, text: '' }];
     render(<RoutineDiffInspector entity={routine} isDarkMode={false} />);
-    const old = screen.getByRole('region', { name: 'Previous version' });
-    const newer = screen.getByRole('region', { name: 'Current version' });
-    expect(old).toHaveTextContent('Supplied := OldValue;');
-    expect(newer).toHaveTextContent('Supplied := NewValue;');
-    expect(old.querySelector('.cm-content')).toHaveAttribute('contenteditable', 'false');
-    expect(newer.querySelector('.cm-content')).toHaveAttribute('contenteditable', 'false');
+    const comparison = screen.getByRole('table', { name: 'Structured Text comparison' });
+    expect(comparison.querySelector('[data-side="previous"] code[data-line-number="7"]')).toHaveTextContent('Supplied := OldValue;');
+    expect(comparison.querySelector('[data-side="current"] code[data-line-number="8"]')).toHaveTextContent('Supplied := NewValue;');
+    expect(comparison.querySelector('[data-side="previous"] code[data-line-number="12"]')).toHaveTextContent('');
+    expect(comparison.querySelector('.st-operator')).toBeInTheDocument();
     expect(screen.queryByText('Output := 1;')).not.toBeInTheDocument();
   });
 
@@ -34,37 +34,33 @@ for (const owner of ['program', 'aoi'] as RoutineOwnerKind[]) describe(`${owner}
     const old = controller(owner, kind === 'added' ? '' : routineXml('ST'));
     const newer = controller(owner, kind === 'removed' ? '' : routineXml('ST', 'new'));
     render(<RoutineDiffInspector entity={entity(old, newer)} isDarkMode={false} />);
-    expect(within(screen.getByRole('region', { name: kind === 'added' ? 'Previous version' : 'Current version' }))
-      .getByText('Routine absent in this version.')).toBeInTheDocument();
-    expect(screen.getByText(kind === 'added' ? 'Output := 2;' : 'Output := 1;')).toBeInTheDocument();
+    const comparison = screen.getByRole('table', { name: 'Structured Text comparison' });
+    expect(within(comparison).getByText('Not present')).toBeInTheDocument();
+    expect(comparison).toHaveTextContent(kind === 'added' ? 'Output := 2;' : 'Output := 1;');
   });
 
-  it('renders FBD logic changes and preserves full multi-sheet context with both view modes', () => {
+  it('renders direct FBD records and preserves independent full source sheets', () => {
     const routine = entity(controller(owner, routineXml('FBD')), controller(owner, routineXml('FBD', 'new')));
     const view = render(<RoutineDiffInspector entity={routine} isDarkMode={false} />);
     expect(screen.getByText('Logic changes')).toBeInTheDocument();
-    const sheets = screen.getByRole('combobox', { name: 'FBD comparison' });
-    expect(within(sheets).getAllByRole('option')).toHaveLength(2);
-    fireEvent.change(sheets, { target: { value: within(sheets).getAllByRole('option')[1].getAttribute('value') } });
-    const selected = (sheets as HTMLSelectElement).value;
-    fireEvent.click(screen.getByRole('button', { name: 'Side by side' }));
-    expect(screen.getByRole('button', { name: 'Side by side' })).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.getByLabelText('Older version')).toBeInTheDocument();
-    expect(screen.getByLabelText('Newer version')).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Direct FBD changes' })).toHaveTextContent('operand');
+    const previous = within(screen.getByRole('region', { name: 'Previous version routine' }));
+    const current = within(screen.getByRole('region', { name: 'Current version routine' }));
+    const sheet = previous.getByRole('tab', { name: 'Sheet 2' });
+    fireEvent.click(sheet);
     view.rerender(<RoutineDiffInspector entity={routine} isDarkMode />);
-    expect(sheets).toHaveValue(selected);
-    expect(screen.getByRole('button', { name: 'Side by side' })).toHaveAttribute('aria-pressed', 'true');
-    expect(view.container.querySelector('.fbd-diff')).toHaveStyle({ '--fbd-background': 'var(--lv-bg-primary)' });
-    fireEvent.click(screen.getByRole('button', { name: 'Overlay' }));
-    expect(screen.getByLabelText('FBD overlay')).toBeInTheDocument();
+    expect(sheet).toHaveAttribute('aria-selected', 'true');
+    expect(current.getByRole('tab', { name: 'Sheet 1' })).toHaveAttribute('aria-selected', 'true');
+    expect(view.container.querySelector('.fbd-diff')).not.toBeInTheDocument();
   });
 
   it.each(['added', 'removed'] as const)('renders the available %s FBD version and its sheet context', kind => {
     const old = controller(owner, kind === 'added' ? '' : routineXml('FBD'));
     const newer = controller(owner, kind === 'removed' ? '' : routineXml('FBD', 'new'));
     render(<RoutineDiffInspector entity={entity(old, newer)} isDarkMode={false} />);
-    expect(screen.getByRole('button', { name: 'Overlay' })).toBeInTheDocument();
-    expect(within(screen.getByRole('combobox', { name: 'FBD comparison' })).getAllByRole('option')).toHaveLength(2);
+    const available = within(screen.getByRole('region', { name: `${kind === 'added' ? 'Current' : 'Previous'} version routine` }));
+    expect(available.getAllByRole('tab')).toHaveLength(2);
+    expect(screen.getByRole('region', { name: `${kind === 'added' ? 'Previous' : 'Current'} version routine` })).toHaveTextContent('Routine absent in this version.');
   });
 
   it.each([['ST', 'FBD'], ['FBD', 'ST'], ['ST', 'RLL'], ['RLL', 'ST'], ['RLL', 'FBD'], ['FBD', 'RLL']] as const)
@@ -106,5 +102,6 @@ it('surfaces selected-sheet layout diagnostics without replacing the FBD compari
   newer.programs[0].routines[0].fbd!.sheets[0].connections[0].to.elementId = 'missing';
   render(<RoutineDiffInspector entity={entity(old, newer)} isDarkMode={false} />);
   expect(screen.getAllByText(/missing/i).length).toBeGreaterThan(0);
-  expect(screen.getByRole('button', { name: 'Overlay' })).toBeInTheDocument();
+  expect(screen.getByRole('region', { name: 'Previous version routine' })).toBeVisible();
+  expect(screen.getByRole('region', { name: 'Current version routine' })).toBeVisible();
 });

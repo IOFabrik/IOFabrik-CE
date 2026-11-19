@@ -19,9 +19,11 @@ const tagChanges = (changedTagDiffs: TagDiff[]): L5XDiffProgramTagsEntity => ({
 });
 function comparison(previous?: NormalizedProgram, current?: NormalizedProgram, changes: L5XDiffNavigationEntity['changes'] = []) {
   return comparisonDeclarationRows({
-    ...base('navigation'), kind: 'navigation', oldController: controller(previous), newController: controller(current), changes,
-    oldData: previous ? { type: 'program-declarations', programIndex: 0, programName: previous.name } : undefined,
-    newData: current ? { type: 'program-declarations', programIndex: 0, programName: current.name } : undefined,
+    ...base('navigation'), kind: 'navigation', changes, pairing: previous && current ? 'matched' : previous ? 'old-only' : 'new-only',
+    oldContext: previous ? { state: 'available', controller: controller(previous) } : { state: 'absent' },
+    newContext: current ? { state: 'available', controller: controller(current) } : { state: 'absent' },
+    oldSelection: previous ? { data: { type: 'program-declarations', programIndex: 0, programName: previous.name }, value: previous, origins: [] } : undefined,
+    newSelection: current ? { data: { type: 'program-declarations', programIndex: 0, programName: current.name }, value: current, origins: [] } : undefined,
   });
 }
 

@@ -1,4 +1,4 @@
-import { matchByKey, valuesEqual, type NormalizedDecoratedTagValue, type NormalizedTag, type NormalizedTagData, type NormalizedTagComment } from 'ladder-visualizer';
+import { valuesEqual, type NormalizedDecoratedTagValue, type NormalizedTag, type NormalizedTagData, type NormalizedTagComment } from 'ladder-visualizer';
 import type { Declaration } from '../../file/l5x/DeclarationView';
 
 type Tag = Declaration | NormalizedTag;
@@ -17,16 +17,6 @@ export interface TagChange {
   previous?: Cells;
   current?: Cells;
   fields: string[];
-}
-
-export function pairDeclarations(previous: readonly Tag[] = [], current: readonly Tag[] = []): TagPair[] {
-  const matches = matchByKey([...previous], [...current], tag => tag.name);
-  return [
-    ...matches.matched.filter(({ oldItem, newItem }) => !valuesEqual(oldItem, newItem))
-      .map(({ oldItem, newItem }) => ({ previous: oldItem, current: newItem })),
-    ...matches.added.map(tag => ({ current: tag })),
-    ...matches.removed.map(tag => ({ previous: tag })),
-  ];
 }
 
 function snapshot(tag: Tag, usage?: string) {

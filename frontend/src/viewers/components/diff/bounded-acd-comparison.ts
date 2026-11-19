@@ -1,0 +1,140 @@
+import { prepareBoundedPreviewComparison, type BoundedPreviewComparison, type BoundedPreviewItem,
+  type BoundedPreviewRevisionInput, type BoundedPreviewSubject, type GitPreviewFileChange, type PreviewDiagnostic } from 'ladder-visualizer';
+import type { ACDComparisonCapture, ACDComparisonRevision } from '../../../../bindings/iofabrik/services/models';
+import { buildACDOrganizer, type ACDBrowseSelection } from '../file/acd-organizer';
+import type { OrganizerNode } from '../shared/l5x-organizer-model';
+import type { CapturedACDComparison, CapturedACDRevision, CapturedACDSubject } from './acd-comparison';
+import { relativePreviewPath } from './acd-comparison-path';
+import { capturedACDSource } from './captured-acd-source';
+
+export interface BoundedCapturedSubject extends CapturedACDSubject {
+  readonly summary?: BoundedPreviewSubject;
+}
+export interface BoundedCapturedComparison extends CapturedACDComparison {
+  readonly subjects: readonly BoundedCapturedSubject[];
+  readonly bounded: BoundedPreviewComparison;
+  dispose(): void;
+}
+export interface IndexedACDSelection {
+  readonly id: string;
+  readonly title: string;
+  readonly previous?: BoundedPreviewItem;
+  readonly current?: BoundedPreviewItem;
+  readonly collection?: { readonly side: 'previous' | 'current'; readonly items: readonly BoundedPreviewItem[];
+    readonly counterpartItems?: readonly BoundedPreviewItem[] };
+}
+
+const metadataFile = (path: string | undefined) => path?.toLowerCase() === 'manifest.json' || path?.split('/').pop()?.toLowerCase() === '.gitattributes';
+const gitStatus = (status: string): GitPreviewFileChange['status'] | undefined => status === 'deleted' ? 'removed'
+  : ['added', 'removed', 'modified', 'renamed', 'copied'].includes(status) ? status as GitPreviewFileChange['status'] : undefined;
+
+function unavailable(revision: ACDComparisonRevision): readonly PreviewDiagnostic[] {
+  return [{ code: 'PREVIEW_CONTEXT_UNAVAILABLE', path: revision.previewPath,
+    message: revision.state === 'absent' ? 'This project is absent in the captured version.' : 'A verified generated preview is unavailable for this captured version. Use Raw to inspect its original files.' }];
+}
+
+/** Prepare bounded Git subjects from delivered immutable bytes, never from current files. */
+export async function openBoundedCapturedACDComparison(capture: ACDComparisonCapture, signal: AbortSignal): Promise<BoundedCapturedComparison> {
+  if (capture.hasError) throw new Error('Captured comparison unavailable');
+  const before = capturedACDSource(capture.oldRevision, signal), after = capturedACDSource(capture.newRevision, signal);
+  const input = (revision: ACDComparisonRevision, source: typeof before): BoundedPreviewRevisionInput =>
+    revision.state === 'absent' ? { state: 'absent' } : revision.state === 'present' && revision.status === 'verified'
+      ? { state: 'present', source: source.source } : { state: 'unavailable', diagnostics: unavailable(revision) };
+  const entries = capture.fileDiffs.flatMap((record, position) => {
+    const oldPath = relativePreviewPath(record.oldRevision.path, capture.oldRevision.previewPath);
+    const path = relativePreviewPath(record.newRevision.path, capture.newRevision.previewPath);
+    const content = (value: string | undefined) => value?.startsWith('RSLogix5000Content/') && !metadataFile(value);
+    if (metadataFile(path) || !path && metadataFile(oldPath) || !content(path) && !content(oldPath)) return [];
+    const status = gitStatus(record.file.status);
+    const outsidePrevious = record.oldRevision.state === 'absent' && capture.oldRevision.files.some(file => file.path === oldPath);
+    const outsideCurrent = record.newRevision.state === 'absent' && capture.newRevision.files.some(file => file.path === path);
+    const change: GitPreviewFileChange | undefined = !outsidePrevious && !outsideCurrent && path !== undefined && oldPath !== undefined && status ? {
+      path, status, ...(oldPath !== path || record.file.oldPath ? { oldPath } : {}),
+    } : undefined;
+    return [{ record, position, change }];
+  });
+  try {
+    const bounded = await prepareBoundedPreviewComparison({ identity: capture.identity,
+      previous: input(capture.oldRevision, before), current: input(capture.newRevision, after),
+      files: entries.flatMap(entry => entry.change ? [entry.change] : []), signal });
+    let position = 0;
+    const subjects = entries.map(entry => {
+      const summary = entry.change ? bounded.subjects[position++] : undefined;
+      return { id: summary?.id ?? `uncaptured:${entry.position}:${entry.record.file.path}`, record: entry.record, summary,
+        ...(!entry.change ? { problem: 'This file comparison is unavailable because its paths do not belong to both captured project contexts. Use Raw to inspect its original files.' } : {}) };
+    });
+    const side = (revision: ACDComparisonRevision, source: typeof before): CapturedACDRevision => {
+      const { files: _files, ...metadata } = revision;
+      return { metadata, original: source.original };
+    };
+    return { identity: capture.identity, previous: side(capture.oldRevision, before),
+      current: side(capture.newRevision, after), subjects, bounded,
+      dispose() { bounded.dispose(); before.dispose(); after.dispose(); } };
+  } catch (error) { before.dispose(); after.dispose(); throw error; }
+}
+
+function selectedItem(items: readonly BoundedPreviewItem[], selection: ACDBrowseSelection): BoundedPreviewItem | undefined {
+  return items.find(item => selection.kind === 'routine' ? item.selection.type === 'routine' && item.selection.entry === selection.entry
+    : selection.kind === 'declaration' ? item.selection.type === 'declaration' && item.selection.entry === selection.entry
+      : selection.kind === 'properties' ? item.path === selection.entry.sourcePath && (item.selection.type === 'protected'
+        || item.selection.type === 'properties' && item.selection.entry === selection.entry) : false);
+}
+
+/** The index supplies navigation. Only prepared supported changes decorate its nodes. */
+export function buildBoundedCapturedACDNavigation(comparison: BoundedCapturedComparison) {
+  const selections = new Map<string, IndexedACDSelection>();
+  const changed = new Map(comparison.subjects.flatMap(subject => subject.summary?.itemChanges
+    .map(item => [item.id, item.kind] as const) ?? []));
+  const build = (side: 'previous' | 'current') => {
+    const revision = comparison.bounded[side];
+    if (!revision.index) return [];
+    const organizer = buildACDOrganizer(revision.index);
+    const visit = (nodes: readonly OrganizerNode[]): OrganizerNode[] => nodes.map(node => {
+      const selected = node.selectionId ? organizer.selections.get(node.selectionId) : undefined;
+      const item = selected ? selectedItem(revision.items, selected.selection) : undefined;
+      let selectionId: string | undefined;
+      if (item) {
+        selectionId = item.id;
+        selections.set(selectionId, { id: item.id, title: item.name, [side]: item });
+      } else if (selected?.selection.kind === 'collection') {
+        const collection = selected.selection;
+        selectionId = JSON.stringify([side, selected.id]);
+        const items = revision.items.filter(candidate => candidate.selection.type === 'declaration'
+          && candidate.selection.entry.scope === collection.scope && (candidate.ownerPath ?? '') === collection.ownerPath
+          && collection.kinds.includes(candidate.selection.entry.kind));
+        selections.set(selectionId, { id: selectionId, title: collection.name, collection: { side, items } });
+      }
+      const kind = item && changed.get(item.id);
+      const routine = item?.selection.type === 'routine' ? item.selection : undefined;
+      const accessibleLabel = routine ? `${routine.owner.kind === 'program' ? 'Program' : 'AOI'} ${routine.owner.name} / ${routine.entry.name}` : node.accessibleLabel;
+      return { ...node, accessibleLabel, selectionId, children: visit(node.children ?? []), ...(kind ? { change: { kind } } : {}) };
+    });
+    const unavailablePaths = new Set(revision.diagnostics.filter(issue => issue.code === 'UNAVAILABLE_PREVIEW_ENTITY_IDENTITY').map(issue => issue.path));
+    const unavailableEntries = revision.items.filter(item => item.selection.type === 'file' && unavailablePaths.has(item.path)).map(item => {
+      const title = `Unnamed entry · ${item.path}`;
+      selections.set(item.id, { id: item.id, title, [side]: item });
+      return { key: item.id, selectionId: item.id, label: title, accessibleLabel: title, icon: 'tags' as const,
+        notice: 'The exported name is unavailable. Use Raw to inspect this captured original.' };
+    });
+    return [...visit(organizer.tree), ...(unavailableEntries.length ? [{ key: 'unavailable-entries', label: 'Unavailable entries',
+      icon: 'folder' as const, children: unavailableEntries }] : [])];
+  };
+  const merge = (current: OrganizerNode[], previous: OrganizerNode[]): OrganizerNode[] => {
+    const result = [...current];
+    for (const old of previous) {
+      const position = result.findIndex(node => node.key === old.key);
+      if (position < 0) result.push(old);
+      else {
+        const currentSelection = selections.get(result[position].selectionId ?? '');
+        const oldSelection = selections.get(old.selectionId ?? '');
+        if (currentSelection?.collection && oldSelection?.collection) selections.set(currentSelection.id, {
+          ...currentSelection, collection: { ...currentSelection.collection, counterpartItems: oldSelection.collection.items },
+        });
+        result[position] = { ...result[position], children: merge(result[position].children ?? [], old.children ?? []),
+          change: result[position].change ?? old.change };
+      }
+    }
+    return result;
+  };
+  return { navigationTree: merge(build('current'), build('previous')), selections };
+}

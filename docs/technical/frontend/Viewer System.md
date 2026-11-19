@@ -22,6 +22,7 @@ viewers/
     │   ├── PDFViewer.tsx       # Lazy loaded
     │   ├── Model3DViewer.tsx   # Lazy loaded
     │   ├── L5XFileViewer.tsx   # Lazy-loaded mode wrapper
+    │   ├── ACDPreviewViewer.tsx # Full-file preview browsing
     │   └── UnsupportedViewer.tsx
     │
     ├── diff/                   # Diff viewer components
@@ -29,7 +30,9 @@ viewers/
     │   ├── ImageDiffViewer.tsx
     │   ├── PDFDiffViewer.tsx
     │   ├── Model3DDiffViewer.tsx
-    │   └── l5x-layout-diff/    # L5X layout diff sub-components
+    │   ├── L5XDiffViewer.tsx   # Captured L5X comparison
+    │   ├── ACDDiffViewer.tsx   # Captured ACD project comparison
+    │   └── l5x-layout-diff/    # Shared PLC comparison components
     │
     └── shared/                 # Shared utilities
         ├── ViewerRenderer.tsx   # Renders correct viewer for a file
@@ -56,7 +59,8 @@ ACD. Those checks belong to the app before it supplies a verified snapshot.
 The library's pure `buildModuleHierarchy` helper preserves the production L5X
 module hierarchy. The app adapts its module references and exported port, bus,
 and slot relationships in `l5x-hierarchy.ts`. Missing, cyclic, or ambiguous
-relationships remain reachable. ACD module hierarchy parity remains separate work.
+relationships remain reachable. L5X files, ACD previews, and their comparisons
+use this canonical hierarchy.
 
 ### Internal library test bench
 
@@ -73,7 +77,8 @@ The app's `components/shared/` directory contains the PLC presentation component
 
 - `PlcModeViewer` owns the file header, Pretty/Raw selection, notices, and viewer
   error boundaries. Pretty content stays mounted while Raw is visible. Raw mounts
-  on demand. `PlcBetaNotice` supplies the shared reference notice.
+  on demand. Comparison originals are already captured before Raw opens.
+  `PlcBetaNotice` supplies the shared reference notice.
 - `PlcViewerShell` composes the collapsible navigator, `PlcTabBar`, and content
   pane. Callers supply tab IDs, titles, selection and close callbacks, and content.
 - `PlcNavigationTree` owns search, expansion, row virtualization, and navigation
@@ -85,16 +90,17 @@ Rockwell nodes to the shared tree. `L5XDocumentViewer` supplies the organizer an
 renders every open tab, keeping inactive views mounted. `file/l5x/useTabs.ts` and
 `program-identity.ts` retain L5X identity, rename, and ambiguity policies.
 
-L5X files and ACD previews use all these shared components. Each ACD preview
-owns semantic entity tabs within its captured revision. Task and Logical Model
-occurrences open the same program tab. Inactive tabs stay mounted. Closing a tab
+L5X files and ACD previews use all these shared components. In full-file ACD
+browsing, each preview owns semantic entity tabs within its captured revision.
+Task and Logical Model occurrences open the same program tab. Inactive tabs stay mounted. Closing a tab
 cancels its selected reads, and replacing the capture unmounts every old view.
 Tab identifiers and FBD sheet choices survive a replacement. Each tab resolves
 its entity in the new index before loading content. A removed entity displays an
 unavailable state instead of retaining its old captured result.
-L5X comparisons reuse the shared mode, navigation, and tab presentation.
+L5X and ACD comparisons reuse the shared presentation with the separate
+[captured review lifetime](#availability-and-refresh).
 
-### ACD entity views
+### Full-file ACD entity views
 
 Verified ACD previews expose controller, task, and program properties, scoped tag
 and owner-scoped declaration collections, structured values, and categorized datatype
@@ -145,19 +151,27 @@ Application validation uses the installed immutable library package. Native
 checks remain separate evidence; an unrun check is not a pass.
 
 Run `npm --prefix frontend run test:plc-journeys` for the required installed-package
-application journeys. The command verifies the immutable package, requires each
-of the seven layers, and rejects skipped or missing journeys. Wails transport is
-modeled in these tests. Passing them does not qualify the Windows GUI or SDK.
+application journeys. The command verifies the immutable package and requires
+the browsing layers and captured comparison assertions. Skipped or missing required
+journeys fail qualification. Wails transport is modeled in these tests. Passing
+them does not qualify the Windows GUI or SDK.
 The [qualification procedure](../testing/PLC%20Viewer%20Qualification.md) defines
 source compatibility, native journeys, capture cleanup, and measurement evidence.
 
-## Agreed eager comparison design
+<a id="agreed-eager-comparison-design"></a>
+<a id="eager-plc-comparisons"></a>
 
-This section records the approved design tracked by
-[#225](https://github.com/IOFabrik/IOFabrik-CE/issues/225). Implementation and
-comparison qualification remain pending. The other sections describe current
-behavior, including selected-content loading for full-file ACD browsing.
-The comparison design replaces earlier proposals for on-demand ACD diff delivery.
+## Captured PLC comparisons
+
+L5X and ACD comparisons implement the captured review behavior tracked by
+[#225](https://github.com/IOFabrik/IOFabrik-CE/issues/225). A review owns complete
+immutable source captures. ACD comparison indexes both revisions and prepares
+every Git file subject before publication, then retains compact results and one
+active selected detail pair. It does not normalize two complete PLC projects.
+Full-file ACD browsing retains its selected-content readers and caches.
+Final integrated qualification, native Windows checks, SDK execution, and
+performance measurements require their own evidence under
+[#230](https://github.com/IOFabrik/IOFabrik-CE/issues/230).
 
 ### Revision pair and changed-file scope
 
@@ -169,43 +183,84 @@ This requirement applies to L5X as well as ACD previews
 ([#226](https://github.com/IOFabrik/IOFabrik-CE/issues/226)).
 
 Git diff records define which files have changes. The complete L5X file or ACD
-preview directory on each side supplies navigation, definitions, and other
-context. An ACD comparison uses that revision's preview directory, rather than
-an independently exported sibling L5X. Manifest and `.gitattributes` files stay
-outside the bundled PLC preview. Their ordinary file entries open text diffs.
+preview directory on each available side supplies navigation, definitions, and
+other context. An ACD comparison uses that revision's preview directory,
+rather than an independently exported sibling L5X. The root `manifest.json`,
+generated `.gitattributes`, and unowned preview-root siblings keep their ordinary
+file routes. Their text entries open text diffs.
 The app can still read the manifest internally to validate a preview.
 
-Opening a selected PLC comparison eagerly captures both complete contexts and
-loads all comparison results and original sources. Opening the repository's
-changed-file list does not load every PLC comparison. Navigation, tab selection,
-and switching to **Raw** require no further source reads, directory scans, or
-SDK calls. This replaces comparison-specific selected-content delivery and
-transport optimizations. It does not change full-file browsing or remove capture
-size limits, path checks, or resource guards
+`CaptureFileComparison` and `CaptureACDComparison` capture the selected pair.
+The L5X parent prepares `diffDocuments` before publishing its result. ACD uses
+`prepareBoundedPreviewComparison` with verified sources from the captured pair.
+It indexes navigation and prepares each authoritative Git file subject with
+the declarations and definitions required for that subject. These jobs run
+serially and release their full models after recording compact results.
+The app publishes the review after all file subjects are prepared.
+
+Selecting a file or indexed entity resolves its bounded details from the same
+capture. An unchanged context entry can load later, without a new filesystem
+read, revision lookup, or SDK call. Only one selected detail pair remains cached.
+`ProjectCapturedACDPreviewXML` derives bounded XML projections from supplied
+captured bytes. It has no repository path, source cache, or filesystem access.
+Original bytes and their signed inventory remain unchanged.
+
+Opening the repository's changed-file list does not load every PLC comparison.
+Full-file browsing retains its selected-content delivery. Capture size limits,
+path checks, and resource guards remain in effect
 ([#227](https://github.com/IOFabrik/IOFabrik-CE/issues/227)).
+
+Each ACD detail job shares the unchanged 100,000 XML-element and 10 MiB read
+budgets across both revisions and their dependency projections. A separate
+100,000-object guard bounds retained models. Complete original XML validation
+uses a streaming scan, independently bounded by input bytes, depth, time,
+cancellation, and token visits. Scanning a large value body does not require
+materializing that body as a JavaScript object graph. A budget failure remains
+unavailable evidence with Raw access.
 
 ### Navigation, detail, and identity
 
 The comparison reuses the L5X organizer order, shell, tabs, search, expansion,
 and selection behavior. Selecting an entity opens its comparison with context.
 The combined tree shows changed entries and their ancestors by default.
-**Show unchanged context** exposes the rest of the captured project.
-Removed and moved entries retain their previous paths.
+**Show unchanged context** exposes the rest of the captured project. Removed
+and moved entries retain their previous paths. ACD also exposes a **Changed files**
+group with each captured authoritative physical subject. Unrecognized extensions
+remain reachable with a Pretty notice and exact Raw access.
 
 Entity tabs retain exported controller, tag, task, program, datatype, AOI, and
 module details. Original inspection identifies the owning physical file on each
-side and uses captured sources, including when interpretation fails.
-An unavailable side remains distinct from an added or removed entity.
+side and uses captured sources, including when interpretation fails. ACD Raw
+resolves each origin against that side's own preview root. A selection with
+multiple originals offers a file selector and mounts one source editor per
+side. Other files retain their captured bytes without creating inactive editors.
+XML descriptors and
+ST bodies retain their separate physical origins. An unavailable side remains
+distinct from an added or removed entity.
 
-Identity uses reliable exported identifiers and owner-scoped source provenance.
-Duplicate names and ambiguous matches remain separate entries and tabs.
+The organizer uses indexed identities and the library's reported correspondence.
+The bounded comparison owns the revision indexes used by navigation and selection.
+Change markers use the prepared `itemChanges` records. Physical file ownership
+can include unchanged inline declarations and does not mark every owner as changed.
+Selecting a routine compares its logical pair once across its actual Git file
+subjects. Selecting a physical file retains that file's comparison scope.
+Selected models retain owner-scoped source provenance from their captured side.
+Related links resolve
+only unique references within their own revision. Duplicate names and ambiguous
+matches remain separate entries and tabs.
 The comparison does not infer a rename from name similarity or silently pair
-ambiguous entities. Unreliable pairing falls back to **Raw**. Reordering remains
-visible in original sources even when a supported typed comparison treats order
+ambiguous entities. Uncertain counterparts retain separate source inspection
+and explicit notices. Supported per-side context remains available. Reordering
+remains visible in original sources even when a supported typed comparison treats order
 as insignificant.
 
-Comparison totals, group counters, numeric change badges, and count-only models
-are removed. **Added**, **Removed**, and **Modified** labels remain.
+An indexed selection outside the Git file subjects has `state: 'context'`.
+It supplies neutral per-side details without typed change records. A selected
+XML projection's element paths are local to that projection. They do not claim
+original-file occurrence positions or complete project source coverage.
+
+Comparisons display no totals, group counters, or numeric change badges.
+**Added**, **Removed**, and **Modified** labels remain.
 Rung and line numbers, slot numbers, dimensions, and virtualizer item sizes keep
 their domain or layout meaning
 ([#228](https://github.com/IOFabrik/IOFabrik-CE/issues/228)).
@@ -223,9 +278,15 @@ RLL keeps rung-level comparison. ST uses a shared presentation that highlights
 changed lines in L5X and ACD comparisons. Supported FBD keeps sheets, connections,
 and side-specific instruction context. Missing definitions retain supported
 **Pretty** content with a notice, without invented operands or port details.
-Active, pending, and original edit versions compare separately only when they
-can be matched reliably. Unreliable version matching uses **Raw** instead of
-combining versions into an apparent executable routine.
+Active, pending, and original edit versions remain separate comparisons when
+the public correspondence identifies their counterparts. Unreliable version
+matching uses **Raw** instead of combining versions into an apparent executable
+routine.
+
+`RoutineContentDiff` renders the authoritative `fbdDiff` property records beside
+the actual per-side routines. It does not calculate another normalized block
+diff. An ST descriptor edit without `stDiff` shows the captured bodies as neutral
+context without changed-line highlights.
 
 Module navigation follows the canonical L5X hierarchy and preserves exported
 parent, port, bus, and slot context on both sides. Missing, cyclic, or ambiguous
@@ -244,20 +305,66 @@ that the ACD has no PLC changes.
 Unsupported or protected routine representations explain their limitation and
 retain original inspection. A failed read or parse does not become an empty
 routine, deletion, or claim that no change occurred.
+Fatal ACD parser errors appear in ordinary mode with their error code, message,
+owning file, and affected revision. Publisher verification and successful
+interpretation are separate states. A verified preview can still exceed a
+detail budget or contain unsupported PLC content.
 
-If a historical preview is missing, that side shows an unavailable notice.
+Absent files and unavailable evidence have different meanings. A proven absent
+file can establish an addition or removal. A failed read, failed parse, or
+missing project context cannot. If a historical preview is missing, that side
+shows an unavailable notice.
 The viewer does not manufacture an empty project or display a fabricated diff.
-Historical preview generation is out of scope. The existing **Generate preview**
-action remains explicit and operates only on the working ACD.
-Opening a comparison or selecting a tab never starts generation.
+`sourceKind` records observed `file`, `lfs-pointer`, `unavailable`, or `absent`
+evidence independently of preview status. **Generate preview** uses that typed
+evidence and a validated current working ACD path. It reuses
+`useRepo.generatePreview` and `usePreviewGeneration` for duplicate guards,
+operation IDs, progress, publication, and retry. Historical sources, unresolved
+LFS pointers, unavailable sources, and absent sources do not start generation.
+Opening a comparison, selecting a tab, and **Refresh** never start the SDK.
+Successful publication marks the loaded review outdated even if the subsequent
+project refresh fails.
 
-Once loaded, a comparison remains fixed. File changes, preview generation, and
-Git mutations mark it outdated without replacing its contents or closing it.
-**Refresh** replaces the Git file list, both contexts, results, and original
-sources together. A failed refresh retains the previous outdated comparison and
-offers retry. Late requests cannot update a closed or replaced comparison.
-Usable selections survive refresh through reliable identity resolution
+`useCapturedPlcReview` owns one published review and its comparison watch lease.
+It subscribes before `AcquireComparisonWatch` and supplies that lease ID to the
+capture. `watchBaseline` binds the captured review to its monitoring revision
+and identity. Relevant source, preview, ancestor, and Git changes latch an
+outdated notice. Repeated notifications keep the same tree, Raw originals,
+selected tabs, and mounted FBD sheets and viewports without another capture.
+
+A native watcher error, lost coverage, or missing baseline leaves the review
+explicitly outdated with monitoring unavailable. Usable captured content remains
+inspectable. A lightweight `CheckComparisonWatch` on focus, visibility recovery,
+or outer-tab activation checks metadata and refs without capture, parsing, or
+SDK work. A check cannot clear an outdated notice or repair a coverage gap.
+Preview publication retires affected native watches before replacing files.
+The next explicit Refresh acquires fresh coverage.
+
+**Refresh** acquires a new lease and retains the loaded review until capture and
+preparation of the Git file subjects finish. It replaces the Git list, indexes,
+results, and originals together. A failed refresh keeps the previous review and
+offers retry. An invalidation during Refresh remains latched even if a late
+candidate succeeds. Closing or superseding a request prevents its late success
+or failure from publishing. Cleanup releases only that review's owned leases,
+including a lease returned after close. Reopening captures fresh content. L5X
+tab cache keys use the captured identity. ACD comparison tab state belongs to
+the mounted review. Replacement revalidates or prunes selection IDs without
+matching new owners by name
 ([#229](https://github.com/IOFabrik/IOFabrik-CE/issues/229)).
+
+Explorer supplies `reviewTabId` and `isActive` to diff and historical commit
+reviews. The mounted comparison registers the outer tab through
+`LayoutContext.registerPlcReview`. Repository invalidation preserves registered
+PLC tabs and their active selection. Actual project teardown unmounts them and
+releases their resources. Standalone comparisons omit `reviewTabId` and treat
+an omitted `isActive` as active.
+
+For a working ACD source selection, the header's **Open in Default App** target
+uses the published current `sourcePath`. A physical preview row follows only a
+unique explicit captured rename from `record.file.oldPath` to `record.file.path`.
+A deleted row keeps its old physical path. A moved project context does not
+retarget a physical row to a guessed sibling. Pending or failed Refresh keeps
+the loaded review's header target.
 
 ### Ownership and qualification
 
@@ -273,9 +380,7 @@ change attribution, ambiguity handling, and fixed-review refresh remain specific
 to comparison. Vendor-specific adapters can use these components without a
 universal PLC model. Direct replacement needs no migration or compatibility shim.
 
-Implementation follows tests-first development and three independent review
-and fix cycles, with every P1 and P2 finding resolved. The
-[comparison qualification requirements](../testing/PLC%20Viewer%20Qualification.md#qualify-the-planned-comparison-experience)
+The [comparison qualification requirements](../testing/PLC%20Viewer%20Qualification.md#qualify-the-comparison-experience)
 define independent fixtures, real projects from both required repositories,
 installed-package checks, and separate native acceptance
 ([#230](https://github.com/IOFabrik/IOFabrik-CE/issues/230)).
@@ -320,7 +425,13 @@ interface ViewerConfig {
 | `PDFDiffViewer` | PDF | 30 |
 | `Model3DDiffViewer` | 3D model files | 30 |
 | `L5XDiffViewer` | L5X/L5K files | 60 |
+| `ACDDiffViewer` | Eligible ACD sources and preview ContentRoot files of any extension | 60 |
 | Binary fallback | Binary files without a specialized viewer | -50 |
+
+`acdComparisonPath` selects eligible ACD sources and files under
+`<name>.preview/RSLogix5000Content/`, including unrecognized extensions. The
+backend separately validates repository ownership. Root manifests, generated
+`.gitattributes`, and unowned preview-root siblings retain ordinary routes.
 
 ## Registry API
 
@@ -364,21 +475,23 @@ file is added or deleted.
 
 ```tsx
 interface ViewerProps {
-    filePath: string          // Absolute path to file
-    contentPeek?: Uint8Array  // First N bytes (for magic number detection)
+	filePath: string // Absolute path to file
+	contentPeek?: Uint8Array // First N bytes for magic number detection
 }
 
 interface DiffRenderRequest {
-    textDiffSource?: TextDiffSource
-    repoPath?: string | null
-    filePath: string
-    oldSide?: DiffSide
-    newSide?: DiffSide
-    oldPath?: string
-    fileStatus?: string
-    fileDiff?: unknown
-    binary?: boolean
-    showHeader?: boolean
+	reviewTabId?: string // Owning outer tab, when present
+	isActive?: boolean // Actual outer-tab activation; omitted means active
+	textDiffSource?: TextDiffSource
+	repoPath?: string | null
+	filePath: string
+	oldSide?: DiffSide
+	newSide?: DiffSide
+	oldPath?: string
+	fileStatus?: string
+	fileDiff?: unknown
+	binary?: boolean
+	showHeader?: boolean
 }
 ```
 
@@ -408,47 +521,52 @@ shared external-browser helper. The notice remains visible in Pretty and Raw
 modes and while file/comparison content loads or shows an error.
 
 The footer also owns the file/comparison **View Raw** action. The former top
-parser-status banner is removed. Parser notice counts and expandable details
+parser-status banner is removed. Supplemental parser notices and expandable details
 appear in this footer only while Developer Mode is enabled, including while
 viewing Raw. Comparison notices keep their Previous version / Current version
 labels. The structured viewers supply their existing notices to the shell's
 footer slot without parsing again; reloads and unmounts clear that slot. Inspecting
 a source record from Raw switches back to Pretty and opens the record.
+Fatal ACD comparison errors use the ordinary comparison notice area and remain
+visible with Developer Mode disabled.
 
 The L5X registry entries load `L5XFileViewer` and `L5XDiffViewer`. Both use
 `PlcModeViewer` for the shared header and Pretty and Raw selection. The mode is
 local to the open tab and starts at Pretty on each mount. The structured viewer
 stays mounted while Raw is shown so its routine, navigator, and sheet selections
-survive switching modes. Raw content is loaded only when selected.
+survive switching modes. Full-file Raw reads start when selected. Comparison
+Raw mounts when selected and uses the already captured originals and text diff.
 
 File Raw mode uses `TextViewer`. Parsed L5X controllers use a `l5x:` cache key
 prefix to keep them separate from raw text cached by file path. Both views refresh
 when the working file changes.
 
-Pretty comparisons use the pinned library's `diffDocuments` entry point. Each
-original revision is parsed once per comparison and stays attached to that
-comparison's source text. Typed task schedules, program metadata and parameters
-open in the existing navigator and Inspector tabs. Numeric group badges count
-their own entries; parent/child counts and original-source differences are not
-summed into another total. Failed reads remain unavailable rather than becoming
-file deletions or empty routine implementations.
+The L5X parent prepares the pinned library's `diffDocuments` result once before
+publishing the captured pair. `L5XLayoutDiffViewer` consumes that prepared
+`DocumentDiff` and does not parse or diff again. Typed task schedules, program
+metadata, and parameters open in the organizer and Inspector tabs. Comparisons
+show change markers without numeric totals or badges. Failed reads stay
+unavailable and cannot establish deletions or empty routine implementations.
 
 Diff Raw mode offers read-only previous/current original text from the same
 comparison, including failed parses and source-only changes. The existing
 `TextDiffViewer` unified display remains available under **Text diff**, with its
 Git text conversion behavior. Original-text status preserves decoded whitespace,
-line endings, comments, CDATA and attribute order independently of typed counts.
+line endings, comments, CDATA, and attribute order independently of typed results.
 Original-source status, comparison limits and Raw access share the same bottom
 footer and remain visible in ordinary use, including when typed changes are
-present or Raw is selected. Parser diagnostics alone require Developer Mode.
+present or Raw is selected. Supplemental L5X parser diagnostics require Developer
+Mode. Fatal ACD comparison errors remain visible in ordinary mode.
 Neither zero typed changes nor identical text certifies project equivalence.
 
-Request adapters retain `textDiffSource` separately from
-the file sides so additions and deletions still identify the intended working,
-commit, or ref comparison. Before displaying a raw L5X diff, the shared text-side
-loaders check that both present sides can be read within the text viewer limit.
-Working and revision text reads share the 10 MB backend limit, including resolved
-LFS content. The wrapper owns diff reload actions and working-file subscriptions.
+Request adapters retain `textDiffSource` separately from the file sides so
+additions and deletions identify the intended working, commit, or ref comparison.
+`CaptureFileComparison` supplies the originals and existing Git text diff in the
+same response. Working and revision text capture use the 10 MB backend limit,
+including resolved LFS content. Typed source evidence controls recovery messages.
+`useCapturedPlcReview` owns invalidation and explicit atomic Refresh for both L5X
+and ACD comparisons. The ordinary `TextDiffViewer` keeps its existing loaders for
+non-PLC routes.
 
 The mode controls sit outside the content error boundaries. Raw remains
 accessible if structured parsing or rendering fails.
@@ -474,8 +592,9 @@ Usable partial previews retain their notices and original-source access.
 Choose **View original** in an entity or declaration to open its owning source
 file in **Raw**. Routine originals retain their exported ST or XML source.
 Raw also lists safely captured files when the structured preview is unavailable.
-**Download original** preserves the file bytes. The viewer refreshes when the
-ACD or preview changes, including after **Generate preview** publishes new files.
+**Download original** preserves the file bytes. The file-browsing viewer refreshes
+when the ACD or preview changes, including after **Generate preview** publishes
+new files.
 
 ## L5X metadata inspectors
 
@@ -527,10 +646,12 @@ the shortcut without closing inspector tabs or restricting component-export,
 source, coverage, or Raw views. Comparison navigation has no Document shortcut.
 
 Comparisons show changed entries and their ancestors by default, with an option
-to show unchanged context. They reuse existing comparison results for markers
-and counts, retain previous-revision paths for removed entries, and label context
+to show unchanged context. They reuse prepared file-subject results for change
+markers, retain previous-revision paths for removed entries, and label context
 without claiming unsupported data was compared. New navigation branches do not
 introduce semantic comparison algorithms.
+ACD context details resolve through the same immutable comparison source and
+remain separate from Git-scoped change evidence.
 Component comparisons retain supported changes to exported context dependencies
 as well as targets. Module configuration links open the original configuration
 for both revisions as context. Data type member links open the member tables and
@@ -619,10 +740,10 @@ sample-period units or missing watch scopes.
 Component previews using sanitized fixture data: [light theme](../../assets/l5x-collections-light.png)
 and [dark theme](../../assets/l5x-collections-dark.png).
 
-Metadata tabs use unique source program UIDs when available and entity names
-otherwise. Partial documents with duplicate UIDs identify each program by its
-UID and name, and ambiguous parent UID references stay as text. Routine links
-retain owner and routine identities rather than depending on array positions.
+In full-file browsing, metadata tabs use unique source program UIDs when
+available and entity names otherwise. Partial documents with duplicate UIDs
+identify each program by its UID and name. Ambiguous parent UID references stay
+as text. Routine links retain owner and routine identities rather than depending on array positions.
 Reloads resolve each selection against the current controller. Removed entities
 show a missing-entity state with Raw access.
 The file's tab cache retains observed UID collisions, so a later refresh cannot
@@ -638,9 +759,10 @@ remain available.
 
 `TextViewer` owns backend reads, the existing 10 MB size limit, caching and the
 working-file subscription. It lazily loads `CodeMirrorTextViewer` when text is
-needed, including L5X Raw. The adapter in `components/text/read-only-editor.ts`
-owns editor creation, plain-text configuration, updates and disposal. Text diffs
-continue to use their existing renderer.
+needed, including full-file L5X Raw. PLC comparison originals use the same editor
+with captured text and do not invoke these file readers. The adapter in
+`components/text/read-only-editor.ts` owns editor creation, plain-text
+configuration, updates, and disposal. Text diffs continue to use their existing renderer.
 
 The editor renders a viewport plus a buffer, shows line numbers, and leaves
 wrapping off. It uses app theme variables and observes its container through
@@ -657,12 +779,12 @@ Line uses Ctrl+Alt+G, or Cmd+Option+G on macOS. It accepts a one-based integer w
 the document, and scrolls that line into view. Escape closes the active control
 and returns focus to the text. Shortcuts stay inside the viewer.
 
-During a watcher refresh, the editor stays mounted while content loads. It
-updates the text in place, preserves selection offsets and the scroll anchor,
+During a full-file watcher refresh, the editor stays mounted while content
+loads. It updates the text in place, preserves selection offsets and the scroll anchor,
 and clamps positions when the document shrinks. Closing or switching away from
-Raw disposes the editor. Reopening uses the existing content cache and a fresh
-editor. L5X mode selection
-continues to reset to Pretty when its tab is reopened.
+Raw disposes the editor. Full-file Raw reopens through the existing content
+cache with a fresh editor. Comparison Raw reopens from the captured review.
+L5X mode selection continues to reset to Pretty when its tab is reopened.
 
 ### Desktop validation
 

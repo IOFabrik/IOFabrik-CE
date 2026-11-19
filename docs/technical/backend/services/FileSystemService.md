@@ -89,18 +89,20 @@ history, conflict handling, and watcher coverage keep their existing behavior.
 - Pass absolute paths. The frontend gets the repository root from [GitService](GitService.md) and constructs full paths.
 - File access uses the running user's OS permissions. The file readers do not enforce a repository boundary or reject symlinks.
 
-## Planned comparison capture
+## Immutable comparison capture
 
-The [agreed eager comparison design](../../frontend/Viewer%20System.md#agreed-eager-comparison-design)
-requires a validated, fixed capture of both complete project contexts and their
-original sources. This contract is pending under
-[#227](https://github.com/IOFabrik/IOFabrik-CE/issues/227).
+The [captured comparison contract](../../frontend/Viewer%20System.md#captured-plc-comparisons)
+uses validated immutable source sets from both revisions. `GitService` owns
+comparison capture. The ordinary file-reading methods above do not establish
+the same repository containment, revision identity, or lifetime guarantees.
 
 The app owns repository containment, physical-path and file checks, resource
-limits, and capture lifetime. Ordinary file-reading methods above do not supply
-those guarantees. A comparison retains file-level read and interpretation
-failures without converting them into empty files or deletions. Navigation uses
-the captured data without further filesystem reads. Full-file ACD browsing
+limits, and capture lifetime. A comparison retains file-level read and interpretation
+failures without converting them into empty files or deletions. ACD indexes its
+captured data and prepares every Git file subject before publication. Later
+selected details derive from those same bytes without further filesystem reads.
+`GitService.ProjectCapturedACDPreviewXML` is a pure projection query, separate
+from the working-preview cache used by the browsing readers. Full-file ACD browsing
 retains its existing selected-content reader contract.
 
 ---

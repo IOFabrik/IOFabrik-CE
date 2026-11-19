@@ -127,20 +127,24 @@ The conflict viewer also uses token-checked content and region-decision APIs. Se
 | `ReadFileAtRevision(repoPath, filePath, revision)` | Read text at a revision |
 | `GetFileAtRevisionBase64(repoPath, filePath, revision)` | Read binary contents at a revision |
 
-#### Current and planned Working Changes semantics
+#### Captured Working Changes semantics
 
-Currently, `DiffWorkingRaw` first requests the Git diff from the index to the
-working file. If that diff is empty, it tries the staged diff. L5X Pretty instead
-reads `HEAD` and the working file. A file with staged and unstaged edits can
-therefore show different revision pairs in the two presentations.
-
-The [agreed comparison design](../../frontend/Viewer%20System.md#agreed-eager-comparison-design)
-requires one captured `HEAD`-to-working pair for the Git file list, Pretty, Raw,
+PLC comparisons use one captured `HEAD`-to-working pair for the Git file list, Pretty, Raw,
 and original inspection. Staged and unstaged edits contribute to the final
 working contents. Git records retain old and new paths for additions, removals,
 and renames. Unavailable reads remain distinct from known absence.
-This correction is pending under
-[#226](https://github.com/IOFabrik/IOFabrik-CE/issues/226).
+`CaptureFileComparison` and `CaptureACDComparison` own these reads and their
+consistency checks. Ordinary text-diff routes retain their existing loaders.
+See the [captured comparison contract](../../frontend/Viewer%20System.md#captured-plc-comparisons).
+
+`ProjectCapturedACDPreviewXML(contentBase64, request)` returns a bounded header,
+metadata, schema, declaration, declaration schema, or property projection.
+It accepts the comparison's supplied original bytes and performs no filesystem,
+Git, SDK, cache, or revision lookup. It validates the complete XML before
+returning a projection, including when only a header is requested. The query
+checks UTF-8, XML 1.0 characters and declarations, duplicate attributes, depth,
+input and output size, streaming work, cancellation, and its deadline.
+It leaves the supplied original and signed inventory unchanged.
 
 ### Interrupted operation recovery
 
