@@ -3,6 +3,7 @@ package services
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -57,18 +58,19 @@ func TestComparisonWatchVerifiesCapturedPathsAndBytes(t *testing.T) {
 				t.Fatal(err)
 			}
 		}},
-		{"deletion outside selection", true, func(t *testing.T, repo, file string) {
+		{"deep deletion outside selection", true, func(t *testing.T, repo, file string) {
 			if err := os.Remove(file); err != nil {
 				t.Fatal(err)
 			}
 		}},
-		{"rename outside selection", true, func(t *testing.T, repo, file string) {
+		{"deep rename outside selection", true, func(t *testing.T, repo, file string) {
 			if err := os.Rename(file, filepath.Join(filepath.Dir(file), "Renamed.xml")); err != nil {
 				t.Fatal(err)
 			}
 		}},
 		{"unrelated preview parent file", false, func(t *testing.T, repo, file string) {
-			if err := os.WriteFile(filepath.Join(filepath.Dir(filepath.Dir(file)), "unrelated.txt"), []byte("not an exported input"), 0600); err != nil {
+			preview := strings.TrimSuffix(filepath.FromSlash(browseACD), filepath.Ext(browseACD)) + ".preview"
+			if err := os.WriteFile(filepath.Join(repo, preview, "unrelated.txt"), []byte("not an exported input"), 0600); err != nil {
 				t.Fatal(err)
 			}
 		}},
@@ -90,13 +92,16 @@ func TestComparisonWatchVerifiesCapturedPathsAndBytes(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			repo, preview := acdComparisonFixture(t)
+			deep := "RSLogix5000Content/Programs/P/Routines/Deep.st"
+			writeActionFile(t, preview, deep, []byte("ExportDate := '2026-11-19';\n"))
+			comparisonWatchResignACDFixture(t, preview, browseACD)
 			git, watcher := comparisonWatchACDServices(t)
 			request := comparisonWatchAcquireACD(t, watcher, repo, FileComparisonRequest{Kind: "working", Path: browseACD})
 			captured := git.CaptureACDComparison(t.Context(), repo, request)
 			if captured.HasError || captured.WatchBaseline == nil {
 				t.Fatal("missing captured byte baseline", captured.Error)
 			}
-			file := filepath.Join(preview, "RSLogix5000Content", "Routine.xml")
+			file := filepath.Join(preview, filepath.FromSlash(deep))
 			tt.mutate(t, repo, file)
 			state := watcher.CheckComparisonWatch(t.Context(), request.WatchLeaseID)
 			if state.State != "watching" || state.Changed != tt.changed {
@@ -106,6 +111,24 @@ func TestComparisonWatchVerifiesCapturedPathsAndBytes(t *testing.T) {
 				t.Fatal("monitoring changed retained captured originals")
 			}
 		})
+	}
+}
+
+func TestComparisonWatchContentReadFailureIsUncertain(t *testing.T) {
+	repo, git, watcher, state := comparisonWatchFixture(t, "Controller.L5X")
+	request := FileComparisonRequest{Kind: "working", Path: "Controller.L5X", WatchLeaseID: state.LeaseID}
+	capture := git.CaptureFileComparison(t.Context(), repo, request)
+	if capture.HasError || capture.WatchBaseline == nil {
+		t.Fatal(capture.Error)
+	}
+	name := filepath.Join(repo, request.Path)
+	if err := os.Chmod(name, 0000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(name, 0600) })
+	checked := watcher.CheckComparisonWatch(t.Context(), state.LeaseID)
+	if checked.State != "unavailable" || checked.Changed || capture.NewRevision.Content != "previous\n" {
+		t.Fatal("read failure claimed changed/current content or discarded originals", checked)
 	}
 }
 

@@ -351,7 +351,7 @@ preparation of the Git file subjects finish. It replaces the Git list, indexes,
 results, and originals together. A failed refresh keeps the previous review and
 offers retry. Verified changes during preparation remain latched even if a late
 candidate succeeds. Notifications alone cannot mark that candidate outdated.
-An edit reverted before verification leaves the captured baseline unchanged.
+An edit reverted before verification does not mark the review outdated.
 Once verified, an outdated notice remains until successful Refresh.
 Closing or superseding a request prevents its late success
 or failure from publishing. Cleanup releases only that review's owned leases,
