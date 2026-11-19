@@ -725,6 +725,15 @@ export function OriginTrackingUpstream(repoPath: string, branch: string): $Cance
 }
 
 /**
+ * ProjectCapturedACDPreviewXML derives bounded selected content from the exact
+ * bytes already owned by a comparison. It has no filesystem, Git, SDK, cache, or
+ * revision lookup, so an older comparison cannot read a newer working file.
+ */
+export function ProjectCapturedACDPreviewXML(contentBase64: string, request: $models.ACDPreviewXMLProjectionRequest): $CancellablePromise<string> {
+    return $Call.ByID(120188784, contentBase64, request);
+}
+
+/**
  * Pull fetches and merges changes from the remote
  */
 export function Pull(repoPath: string): $CancellablePromise<$models.OperationResult> {

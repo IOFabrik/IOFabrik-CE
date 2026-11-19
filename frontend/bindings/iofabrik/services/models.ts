@@ -305,6 +305,51 @@ export enum ACDPreviewStatus {
     ACDPreviewBusy = "busy",
 };
 
+export class ACDPreviewXMLProjectionRequest {
+    "kind": string;
+    "selectedPaths": string[];
+    "declarationKind": string;
+    "name": string;
+    "propertyKind": string;
+    "maxBytes": number;
+
+    /** Creates a new ACDPreviewXMLProjectionRequest instance. */
+    constructor($$source: Partial<ACDPreviewXMLProjectionRequest> = {}) {
+        if (!("kind" in $$source)) {
+            this["kind"] = "";
+        }
+        if (!("selectedPaths" in $$source)) {
+            this["selectedPaths"] = [];
+        }
+        if (!("declarationKind" in $$source)) {
+            this["declarationKind"] = "";
+        }
+        if (!("name" in $$source)) {
+            this["name"] = "";
+        }
+        if (!("propertyKind" in $$source)) {
+            this["propertyKind"] = "";
+        }
+        if (!("maxBytes" in $$source)) {
+            this["maxBytes"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ACDPreviewXMLProjectionRequest instance from a string or object.
+     */
+    static createFrom($$source: any = {}): ACDPreviewXMLProjectionRequest {
+        const $$createField1_0 = $$createType13;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("selectedPaths" in $$parsedSource) {
+            $$parsedSource["selectedPaths"] = $$createField1_0($$parsedSource["selectedPaths"]);
+        }
+        return new ACDPreviewXMLProjectionRequest($$parsedSource as Partial<ACDPreviewXMLProjectionRequest>);
+    }
+}
+
 export class AppFeatures {
     "ldsdk": LDSDKFeatures;
 
@@ -321,7 +366,7 @@ export class AppFeatures {
      * Creates a new AppFeatures instance from a string or object.
      */
     static createFrom($$source: any = {}): AppFeatures {
-        const $$createField0_0 = $$createType13;
+        const $$createField0_0 = $$createType14;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("ldsdk" in $$parsedSource) {
             $$parsedSource["ldsdk"] = $$createField0_0($$parsedSource["ldsdk"]);
@@ -396,8 +441,8 @@ export class AppSettings {
      * Creates a new AppSettings instance from a string or object.
      */
     static createFrom($$source: any = {}): AppSettings {
-        const $$createField1_0 = $$createType14;
-        const $$createField4_0 = $$createType14;
+        const $$createField1_0 = $$createType13;
+        const $$createField4_0 = $$createType13;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("onboardingTipsSeen" in $$parsedSource) {
             $$parsedSource["onboardingTipsSeen"] = $$createField1_0($$parsedSource["onboardingTipsSeen"]);
@@ -931,7 +976,7 @@ export class CommitDetail {
      * Creates a new CommitDetail instance from a string or object.
      */
     static createFrom($$source: any = {}): CommitDetail {
-        const $$createField8_0 = $$createType14;
+        const $$createField8_0 = $$createType13;
         const $$createField9_0 = $$createType24;
         const $$createField10_0 = $$createType25;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
@@ -1583,9 +1628,9 @@ export class ConflictRegionView {
      * Creates a new ConflictRegionView instance from a string or object.
      */
     static createFrom($$source: any = {}): ConflictRegionView {
-        const $$createField1_0 = $$createType14;
-        const $$createField2_0 = $$createType14;
-        const $$createField3_0 = $$createType14;
+        const $$createField1_0 = $$createType13;
+        const $$createField2_0 = $$createType13;
+        const $$createField3_0 = $$createType13;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("current" in $$parsedSource) {
             $$parsedSource["current"] = $$createField1_0($$parsedSource["current"]);
@@ -3552,8 +3597,8 @@ export class GraphCommit {
      * Creates a new GraphCommit instance from a string or object.
      */
     static createFrom($$source: any = {}): GraphCommit {
-        const $$createField7_0 = $$createType14;
-        const $$createField8_0 = $$createType14;
+        const $$createField7_0 = $$createType13;
+        const $$createField8_0 = $$createType13;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("parents" in $$parsedSource) {
             $$parsedSource["parents"] = $$createField7_0($$parsedSource["parents"]);
@@ -4138,7 +4183,7 @@ export class LogDetails {
      * Creates a new LogDetails instance from a string or object.
      */
     static createFrom($$source: any = {}): LogDetails {
-        const $$createField1_0 = $$createType14;
+        const $$createField1_0 = $$createType13;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("args" in $$parsedSource) {
             $$parsedSource["args"] = $$createField1_0($$parsedSource["args"]);
@@ -4358,7 +4403,7 @@ export class MergeOptions {
      * Creates a new MergeOptions instance from a string or object.
      */
     static createFrom($$source: any = {}): MergeOptions {
-        const $$createField2_0 = $$createType14;
+        const $$createField2_0 = $$createType13;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("selectedFiles" in $$parsedSource) {
             $$parsedSource["selectedFiles"] = $$createField2_0($$parsedSource["selectedFiles"]);
@@ -4510,7 +4555,7 @@ export class MergeState {
      * Creates a new MergeState instance from a string or object.
      */
     static createFrom($$source: any = {}): MergeState {
-        const $$createField12_0 = $$createType14;
+        const $$createField12_0 = $$createType13;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("lockFiles" in $$parsedSource) {
             $$parsedSource["lockFiles"] = $$createField12_0($$parsedSource["lockFiles"]);
@@ -4774,7 +4819,7 @@ export class ProjectDefaultBranchResult {
      * Creates a new ProjectDefaultBranchResult instance from a string or object.
      */
     static createFrom($$source: any = {}): ProjectDefaultBranchResult {
-        const $$createField10_0 = $$createType14;
+        const $$createField10_0 = $$createType13;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("choices" in $$parsedSource) {
             $$parsedSource["choices"] = $$createField10_0($$parsedSource["choices"]);
@@ -5010,9 +5055,9 @@ export class RecoveryDiagnostics {
      * Creates a new RecoveryDiagnostics instance from a string or object.
      */
     static createFrom($$source: any = {}): RecoveryDiagnostics {
-        const $$createField10_0 = $$createType14;
-        const $$createField14_0 = $$createType14;
-        const $$createField15_0 = $$createType14;
+        const $$createField10_0 = $$createType13;
+        const $$createField14_0 = $$createType13;
+        const $$createField15_0 = $$createType13;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("staleLockFiles" in $$parsedSource) {
             $$parsedSource["staleLockFiles"] = $$createField10_0($$parsedSource["staleLockFiles"]);
@@ -5682,8 +5727,8 @@ const $$createType9 = ACDComparisonFile.createFrom;
 const $$createType10 = $Create.Array($$createType9);
 const $$createType11 = ACDPreviewFile.createFrom;
 const $$createType12 = $Create.Array($$createType11);
-const $$createType13 = LDSDKFeatures.createFrom;
-const $$createType14 = $Create.Array($Create.Any);
+const $$createType13 = $Create.Array($Create.Any);
+const $$createType14 = LDSDKFeatures.createFrom;
 const $$createType15 = OperationResult.createFrom;
 const $$createType16 = $Create.Nullable($$createType15);
 const $$createType17 = ConflictedFile.createFrom;

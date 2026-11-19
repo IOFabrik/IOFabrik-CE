@@ -46,6 +46,7 @@ export {
     ACDPreviewFile,
     ACDPreviewSnapshot,
     ACDPreviewStatus,
+    ACDPreviewXMLProjectionRequest,
     AppFeatures,
     AppSettings,
     BackgroundTaskConfig,

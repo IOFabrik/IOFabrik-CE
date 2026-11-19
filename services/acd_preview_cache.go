@@ -113,6 +113,10 @@ func (f *FileSystemService) ReadWorkingCopyACDPreviewXMLHeader(ctx context.Conte
 	if !ok || maxBytes <= 0 || maxBytes > maxACDPreviewHeaderBytes {
 		return "", errors.New("the requested preview header is unavailable")
 	}
+	return projectACDPreviewXMLHeader(data, maxBytes)
+}
+
+func projectACDPreviewXMLHeader(data []byte, maxBytes int64) (string, error) {
 	prefix := data[:min(int64(len(data)), maxBytes)]
 	xmlData := bytes.TrimPrefix(prefix, []byte("\xef\xbb\xbf"))
 	bomSize := len(prefix) - len(xmlData)
@@ -146,6 +150,10 @@ func (f *FileSystemService) ReadWorkingCopyACDPreviewXMLMetadata(ctx context.Con
 	if !ok || maxBytes <= 0 || maxBytes > maxACDPreviewMetadataBytes {
 		return "", errors.New("the requested preview metadata is unavailable")
 	}
+	return projectACDPreviewXMLMetadata(ctx, data, selectedPaths, maxBytes)
+}
+
+func projectACDPreviewXMLMetadata(ctx context.Context, data []byte, selectedPaths []string, maxBytes int64) (string, error) {
 	wanted := map[string]bool{"": true}
 	for _, selected := range selectedPaths {
 		parts := strings.Split(selected, "/")
