@@ -46,6 +46,22 @@ beforeEach(() => {
 });
 
 describe('eager captured ACD comparison', () => {
+  it('shows fatal parser errors outside Developer Mode and preserves original sources', async () => {
+    const path = `${contentRoot}/Tags/OverBudget.xml`;
+    const body = (value: number) => `<Tag Name="OverBudget" DataType="DINT"><Data>${'<Element/>'.repeat(100_001)}<Value>${value}</Value></Data></Tag>`;
+    const pair = capture(revision(1, undefined, { [path]: body(1) }), revision(2, undefined, { [path]: body(2) }), [path]);
+    bridge.capture.mockResolvedValueOnce(pair);
+    open(working(pair.files[0].path));
+    const previous = await screen.findByRole('region', { name: 'Previous version parser errors' });
+    expect(within(previous).getByText('XML_NODE_LIMIT_EXCEEDED')).toBeVisible();
+    expect(previous).toHaveTextContent(/100,000.*element|element.*100,000/);
+    expect(within(previous).getByText(path)).toBeVisible();
+    expect(screen.getByRole('region', { name: 'Current version parser errors' })).toHaveTextContent('XML_NODE_LIMIT_EXCEEDED');
+    fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
+    expect(await screen.findByRole('region', { name: 'Previous version original source' })).toHaveTextContent('OverBudget');
+    expect(screen.getByRole('region', { name: 'Current version original source' })).toHaveTextContent('OverBudget');
+  });
+
   it('uses the shared organizer for changed files and unchanged project context without navigation reads', async () => {
     open();
     await screen.findByRole('table', { name: 'Structured Text comparison' });

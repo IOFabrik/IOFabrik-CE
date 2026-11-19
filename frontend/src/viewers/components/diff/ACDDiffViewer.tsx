@@ -13,6 +13,7 @@ import PlcViewerShell from '../shared/PlcViewerShell';
 import { fileComparisonRequest } from './comparison-request';
 import { buildCapturedACDNavigation, openCapturedACDComparison, type CapturedACDComparison } from './acd-comparison';
 import { ACDSubjectComparison } from './ACDSubjectComparison';
+import { ACDParserStatus } from './ACDParserStatus';
 import { ACDOriginalSource } from './ACDOriginalSource';
 import { L5XDiffNavigator } from './l5x-layout-diff/L5XDiffNavigator';
 import { NavigationComparisonInspector } from './l5x-layout-diff/NavigationComparisonInspector';
@@ -117,8 +118,10 @@ function ACDDiffSession(request: DiffRenderRequest) {
     : <LoadingState message="Loading complete comparison…" />;
   const notice = comparison && (['previous', 'current'] as const).flatMap(side => {
     const revision = comparison[side].metadata;
-    if (revision.state === 'present' && revision.status === 'verified') return [];
     const label = side === 'previous' ? 'Previous version' : 'Current version';
+    const preview = comparison[side].preview;
+    if (revision.state === 'present' && revision.status === 'verified') return preview && !preview.parseResult.success
+      ? [<ACDParserStatus key={side} label={label} diagnostics={preview.diagnostics} />] : [];
     const message = revision.state === 'absent' ? 'This project is absent in the captured version.' : failures[revision.status] ?? 'The project context is unavailable. Use Raw to inspect captured files.';
     return [<p key={side}>{label}: {message}{side === 'current' && captureRequest.kind === 'working' && ['missing', 'stale'].includes(revision.status)
       ? ' Generate preview for the current ACD, then refresh this comparison.' : ''}</p>];
