@@ -1,9 +1,7 @@
-import { render, screen, within } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { ACDComparisonCapture } from '../../../../bindings/iofabrik/services/models';
-import { capture, contentRoot, descriptorPath, revision, stPath, tagPath } from './acd-comparison-fixtures.test-support';
+import { capture, contentRoot, descriptorPath, revision, tagPath } from './acd-comparison-fixtures.test-support';
 import { buildBoundedCapturedACDNavigation, openBoundedCapturedACDComparison } from './bounded-acd-comparison';
-import { ACDOriginalSource } from './ACDOriginalSource';
 
 vi.mock('../text/CodeMirrorTextViewer', () => ({ default: ({ content }: { content: string }) => <pre>{content}</pre> }));
 vi.mock('../../../../bindings/iofabrik/services/gitservice', () => ({
@@ -13,7 +11,7 @@ vi.mock('../../../../bindings/iofabrik/services/gitservice', () => ({
   },
 }));
 
-it.each(['controller-tags', 'program-declarations'] as const)('shows actual contained tag originals for %s without borrowing other collection sources', async type => {
+it.each(['controller-tags', 'program-declarations'] as const)('keeps %s metadata distinct while Raw retains the physical changed files', async type => {
   const programTag = `${contentRoot}/Programs/P/Tags/Local.xml`;
   const nativeTag = (value: number) => `<Tag Name="Local" TagType="Base" DataType="DINT"><Description>Local ${value}</Description></Tag>`;
   const pair = await openBoundedCapturedACDComparison(ACDComparisonCapture.createFrom(capture(
@@ -31,12 +29,8 @@ it.each(['controller-tags', 'program-declarations'] as const)('shows actual cont
   const owner = pair.bounded.current.items.find(item => item.kind === (type === 'controller-tags' ? 'controller' : 'program'))!;
   expect(owner.path).not.toBe(selectedPath);
   if (type === 'program-declarations') expect(owner.path).toBe(descriptorPath);
-  render(<ACDOriginalSource comparison={pair} selection={collection} repoPath="/controlled" />);
-  for (const label of ['Previous version', 'Current version']) {
-    const source = within(screen.getByRole('region', { name: `${label} original source` }));
-    expect(source.getByText(`Projects/Plant.preview/${selectedPath}`)).toBeVisible();
-    expect(source.queryByText(`Projects/Plant.preview/${otherPath}`)).not.toBeInTheDocument();
-    expect(source.queryByText(`Projects/Plant.preview/${stPath}`)).not.toBeInTheDocument();
-    expect(await source.findByText(/^<Tag /)).toBeVisible();
-  }
+  expect(pair.rawSubjects.map(subject => subject.record.file.path)).toEqual([
+    `Projects/Plant.preview/${tagPath}`, `Projects/Plant.preview/${programTag}`,
+  ]);
+  pair.dispose();
 });

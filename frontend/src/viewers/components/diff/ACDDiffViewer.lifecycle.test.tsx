@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import ACDDiffViewer from './ACDDiffViewer';
 import { ComparisonSourceKind } from '../../../../bindings/iofabrik/services/models';
 import { buildWorkingTreeDiffRequest, buildCommitDiffRequest } from '../../registry/diff-request-adapters';
-import { capture, contentRoot, revision, stPath, tagPath } from './acd-comparison-fixtures.test-support';
+import { capture, capturedFixturePatch, contentRoot, revision, stPath, tagPath } from './acd-comparison-fixtures.test-support';
 import { EXPLORER_PREVIEWS_INVALIDATED_EVENT } from '../../../shared/runtime/explorer-preview-events';
 
 const bridge = vi.hoisted(() => ({ capture: vi.fn(), projection: vi.fn(), other: vi.fn(), generate: vi.fn(),
@@ -55,7 +55,7 @@ function physicalPair(identity: string, previousSource: string, currentSource: s
     fileDiffs: [{ file, oldRevision, newRevision,
       oldContentBase64: Buffer.from(oldRevision.content).toString('base64'),
       newContentBase64: Buffer.from(newRevision.content).toString('base64'),
-      fileDiff: { path, oldPath: file.oldPath, status, rawDiff: '', binary: false, hasError: false, error: '' } }] };
+      fileDiff: { path, oldPath: file.oldPath, status, rawDiff: capturedFixturePatch(oldRevision.content, newRevision.content, path, oldPath), binary: false, hasError: false, error: '' } }] };
 }
 
 function deferred() {
@@ -95,7 +95,7 @@ describe('captured ACD review lifetime', () => {
       { detail: { repoPath: '/repo', relativePath: outside } })));
     expect(await screen.findByText(/This review is outdated/)).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
-    expect(await within(screen.getByRole('region', { name: 'Current version original source' })).findByText('Value := 2;')).toBeVisible();
+    expect(await within(screen.getByRole('region', { name: 'Captured file comparison' })).findByText('Value := 2;')).toBeVisible();
     await act(async () => { window.dispatchEvent(new Event('focus')); });
     expect(bridge.capture).toHaveBeenCalledOnce();
     expect(bridge.generate).not.toHaveBeenCalled();
@@ -140,8 +140,8 @@ describe('captured ACD review lifetime', () => {
     render(<ACDDiffViewer {...deleted} />);
     await screen.findByRole('region', { name: 'PLC file comparison' });
     fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
-    expect(await within(screen.getByRole('region', { name: 'Previous version original source' })).findByText('Value := 1;')).toBeVisible();
-    expect(screen.getByRole('region', { name: 'Current version original source' })).toHaveTextContent(/absent/i);
+    expect(await within(screen.getByRole('region', { name: 'Captured file comparison' })).findByText('Value := 1;')).toBeVisible();
+    expect(screen.getByRole('group', { name: 'Current original' })).toHaveTextContent(/absent/i);
     fireEvent.click(screen.getByRole('button', { name: 'Open in Default App' }));
     expect(bridge.other).toHaveBeenCalledExactlyOnceWith(`/repo/Projects/Old.preview/${localPath}`);
   });
@@ -203,10 +203,10 @@ describe('captured ACD review lifetime', () => {
     expect(previousTable).toBeVisible();
     expect(screen.getByRole('button', { name: `Select file Projects/Plant.preview/${stPath}` })).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
-    expect(await within(screen.getByRole('region', { name: 'Current version original source' })).findByText('Value := 2;')).toBeVisible();
+    expect(await within(screen.getByRole('region', { name: 'Captured file comparison' })).findByText('Value := 2;')).toBeVisible();
     await act(async () => next.resolve(pair('review-B', 3, 4, [tagPath])));
-    await waitFor(() => expect(screen.getByRole('region', { name: 'Current version original source' })).toHaveTextContent('Value="4"'));
-    expect(screen.getByRole('region', { name: 'Previous version original source' })).toHaveTextContent('Value="3"');
+    await waitFor(() => expect(screen.getByRole('region', { name: 'Captured file comparison' })).toHaveTextContent('Value="4"'));
+    expect(screen.getByRole('region', { name: 'Captured file comparison' })).toHaveTextContent('Value="3"');
     fireEvent.click(screen.getByRole('button', { name: 'Pretty' }));
     expect(screen.queryByRole('button', { name: `Select file Projects/Plant.preview/${stPath}` })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: `Select file Projects/Plant.preview/${tagPath}` })).toBeVisible();
@@ -248,7 +248,7 @@ describe('captured ACD review lifetime', () => {
     expect(screen.getByText(/outdated/i)).toBeVisible();
     expect(screen.queryByText(/private capture diagnostic/)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
-    expect(await within(screen.getByRole('region', { name: 'Current version original source' })).findByText('Value := 2;')).toBeVisible();
+    expect(await within(screen.getByRole('region', { name: 'Captured file comparison' })).findByText('Value := 2;')).toBeVisible();
     expect(bridge.capture).toHaveBeenCalledTimes(2);
   });
 

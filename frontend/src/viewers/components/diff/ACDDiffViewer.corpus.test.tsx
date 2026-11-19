@@ -1,13 +1,14 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { compareExplodedPreviews, openExplodedPreview, prepareBoundedPreviewComparison } from 'ladder-visualizer';
 import type { ACDComparisonCapture } from '../../../../bindings/iofabrik/services/models';
 import { DiffRenderer } from '../shared/DiffRenderer';
 import { buildCommitDiffRequest, buildMergeReviewDiffRequest, buildWorkingTreeDiffRequest } from '../../registry/diff-request-adapters';
 import { capturedOriginal } from './acd-comparison';
+import { downloadCapturedOriginal } from './captured-download.test-support';
 import { openBoundedCapturedACDComparison, type BoundedCapturedComparison } from './bounded-acd-comparison';
 
 const bridge = vi.hoisted(() => ({ capture: vi.fn(), other: vi.fn() }));
@@ -130,9 +131,7 @@ async function assertStructuredText(comparison: BoundedCapturedComparison, expec
   if (staged) expect(expected.current.rawSha256).not.toBe(staged.sha256);
   fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
   for (const side of ['previous', 'current'] as const) {
-    const region = screen.getByRole('region', { name: `${side === 'previous' ? 'Previous' : 'Current'} version original source` });
-    const original = await within(region).findByText((_, element) => element?.tagName === 'PRE');
-    expect(sha256(original.textContent ?? '')).toBe(expected[side].rawSha256);
+    expect(sha256(await downloadCapturedOriginal(side))).toBe(expected[side].rawSha256);
   }
 }
 
@@ -288,10 +287,8 @@ describe.skipIf(!corpusPath)('actual captured ACD pairs through the installed pu
         expect(capturedOriginal(comparison, subject, 'previous')).toBeUndefined();
         expect(sha256(capturedOriginal(comparison, subject, 'current')!)).toBe(expected.currentOriginal.sha256);
         fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
-        const source = await within(screen.getByRole('region', { name: 'Current version original source' }))
-          .findByText((_, element) => element?.tagName === 'PRE');
-        expect(sha256(source.textContent ?? '')).toBe(expected.currentOriginal.sha256);
-        expect(screen.getByRole('region', { name: 'Previous version original source' }).querySelector('pre')).toBeNull();
+        expect(sha256(await downloadCapturedOriginal('current'))).toBe(expected.currentOriginal.sha256);
+        expect(screen.getByRole('button', { name: 'Download previous original' })).toBeDisabled();
         break;
       }
       case 'identical-snapshots':

@@ -36,6 +36,15 @@ export function revision(value: number, sourcePath = 'Projects/Plant.ACD', extra
   };
 }
 
+/** Captured unified patch for these controlled text originals. No viewer reread is needed. */
+export function capturedFixturePatch(previous: string, current: string, path: string, oldPath = path) {
+  if (previous === current) return '';
+  const lines = (value: string) => value ? value.replace(/\n$/, '').split('\n') : [];
+  const before = lines(previous), after = lines(current);
+  return `diff --git a/${oldPath} b/${path}\n--- a/${oldPath}\n+++ b/${path}\n@@ -${before.length ? 1 : 0},${before.length} +${after.length ? 1 : 0},${after.length} @@\n`
+    + [...before.map(line => '-' + line), ...after.map(line => '+' + line)].join('\n') + '\n';
+}
+
 export function capture(previous = revision(1), current = revision(2), subjects = [stPath, tagPath]) {
   const files = subjects.map(path => ({ path: `${current.previewPath}/${path}`, name: path.split('/').pop()!, status: 'modified', oldPath: '' }));
   const text = (side: typeof previous, path: string) => {
@@ -50,7 +59,7 @@ export function capture(previous = revision(1), current = revision(2), subjects 
     fileDiffs: files.map(file => ({ file, oldRevision: text(previous, file.path), newRevision: text(current, file.path),
       oldContentBase64: Buffer.from(text(previous, file.path).content).toString('base64'),
       newContentBase64: Buffer.from(text(current, file.path).content).toString('base64'),
-      fileDiff: { path: file.path, oldPath: '', status: file.status, rawDiff: '', binary: false, hasError: false, error: '' } })),
+      fileDiff: { path: file.path, oldPath: '', status: file.status, rawDiff: capturedFixturePatch(text(previous, file.path).content, text(current, file.path).content, file.path), binary: false, hasError: false, error: '' } })),
     hasError: false, error: '',
   };
 }

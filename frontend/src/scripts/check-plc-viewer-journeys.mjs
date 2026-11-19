@@ -78,7 +78,10 @@ export const requiredComparisonJourneys = {
   ],
   sources: [
     owner('ACDDiffViewer.test.tsx', 'keeps each physical file scoped when its descriptor and sidecar change together'),
-    owner('ACDOriginalSource.test.tsx', 'mounts only one original editor per side and reads another collection file only when selected'),
+    owner('ACDOriginalSource.test.tsx', 'reads only selected originals even when many captured files can be searched'),
+    owner('ACDOriginalSource.test.tsx', 'uses nested changed-file paths, one inline diff and independent physical selection'),
+    owner('ACDDiffViewer.test.tsx', 'opens Raw directly before any selected Pretty model finishes loading'),
+    owner('ACDDiffViewer.test.tsx', 'preserves independent Raw selection when Pretty chooses another PLC entry'),
     ...['program', 'aoi'].map(kind => ({
       ...owner('l5x-layout-diff/RoutineContentDiff.test.tsx', 'shares highlighted ST lines with exact source numbers and no excerpt reads'),
       ancestorTitles: [`${kind} routine presentation`],
@@ -95,7 +98,8 @@ export const requiredComparisonJourneys = {
     owner('ACDDiffViewer.test.tsx', 'keeps an independently healthy ST subject Pretty beside a malformed captured file'),
     owner('ACDDiffViewer.test.tsx', 'offers exact invalid UTF-8 originals without silently replacing their bytes with text'),
     owner('ACDDiffViewer.test.tsx', 'shows fatal parser errors outside Developer Mode and preserves original sources'),
-    owner('ACDDiffViewer.test.tsx', 'retains both proven originals after an unchanged context detail exceeds its parsing limit'),
+    owner('ACDDiffViewer.test.tsx', 'keeps Raw on captured changed files after an unchanged context detail exceeds its parsing limit'),
+    owner('ACDDiffViewer.test.tsx', 'uses explicit View Raw Diff recovery to select a failed Pretty file'),
     owner('ACDComparisonAvailability.test.tsx', 'keeps per-side missing definition notices beside supported physical file details'),
     owner('l5x-layout-diff/comparison-organizer.occurrences.test.ts', 'keeps every ambiguous original destination side-specific instead of overwriting equal names'),
     owner('l5x-layout-diff/RoutineVariants.test.tsx', 'selects exact ST edit bodies separately without flattening Current and PendingEdits'),

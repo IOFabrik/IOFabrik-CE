@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   indexExplodedPreview,
   type ExplodedPreviewIndex,
@@ -26,6 +26,7 @@ import PlcModeViewer from '../shared/PlcModeViewer';
 import L5XProjectOrganizer from '../shared/L5XProjectOrganizer';
 import { getPathFileName } from '../shared/path-utils';
 import CodeMirrorTextViewer from '../text/CodeMirrorTextViewer';
+import { CapturedRawFiles, OriginalDownload } from '../shared/CapturedRawFiles';
 import ACDSelectedRoutine from './ACDSelectedRoutine';
 import ACDSelectedContent from './ACDSelectedContent';
 import { acdBrowseEntry, acdSelectionSource, acdSelectionTitle, buildACDOrganizer, type ACDBrowseEntry } from './acd-organizer';
@@ -88,20 +89,20 @@ function createSource(project: string, acd: string, snapshot: ACDPreviewSnapshot
   };
 }
 
-function PreviewRawFile({ file, source, children }: {
+const PreviewRawFile = memo(function PreviewRawFile({ file, source }: {
   file: ACDPreviewFile;
   source: VerifiedExplodedPreviewSource;
-  children: ReactNode;
 }) {
   const [result, setResult] = useState<{ bytes: Uint8Array } | { error: true }>();
   useEffect(() => {
-    let current = true;
-    void source.readBytes(file.path, { offset: 0, length: file.size }).then(bytes => {
-      if (current) setResult({ bytes });
+    const controller = new AbortController();
+    const selectedSource = source.withSignal?.(controller.signal) ?? source;
+    void selectedSource.readBytes(file.path, { offset: 0, length: file.size }).then(bytes => {
+      if (!controller.signal.aborted) setResult({ bytes });
     }, () => {
-      if (current) setResult({ error: true });
+      if (!controller.signal.aborted) setResult({ error: true });
     });
-    return () => { current = false; };
+    return () => controller.abort();
   }, [file, source]);
 
   const bytes = result && 'bytes' in result ? result.bytes : undefined;
@@ -117,21 +118,11 @@ function PreviewRawFile({ file, source, children }: {
     }
   }, [bytes]);
 
-  function downloadOriginal() {
-    if (!bytes) return;
-    const url = URL.createObjectURL(new Blob([bytes.slice()], { type: 'application/octet-stream' }));
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = getPathFileName(file.path);
-    link.click();
-    window.setTimeout(() => URL.revokeObjectURL(url), 0);
-  }
-
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden">
       <div className="flex shrink-0 items-center gap-2 border-b border-theme-default bg-viewer-header px-3 py-2">
-        {children}
-        <Button size="sm" variant="secondary" className="shrink-0" disabled={!bytes} onClick={downloadOriginal}>Download original</Button>
+        <p className="min-w-0 flex-1 break-all text-xs text-theme-primary">{file.path}</p>
+        <OriginalDownload path={file.path} bytes={bytes} />
       </div>
       <div className="min-h-0 flex-1 overflow-hidden">
         {!result && <LoadingState message="Loading original…" />}
@@ -142,23 +133,21 @@ function PreviewRawFile({ file, source, children }: {
       </div>
     </div>
   );
-}
+});
 
-function PreviewRaw({ content, path, onSelect }: { content?: PreviewContent; path: string; onSelect: (path: string) => void }) {
-  const selectId = useId();
+const PreviewRaw = memo(function PreviewRaw({ content, path, onSelect, filePath }: {
+  content?: PreviewContent; path: string; onSelect: (path: string) => void; filePath: string;
+}) {
+  const files = useMemo(() => content?.files.map(file => ({ id: file.path,
+    path: `${getPathFileName(filePath).replace(/\.acd$/i, '.preview')}/${file.path}` })) ?? [], [content?.files, filePath]);
   const selected = content?.files.find(file => file.path === path) ?? content?.files[0];
-  if (!selected || !content?.source) return <p className="p-4 text-sm text-theme-secondary">No captured preview files to inspect.</p>;
-
-  return (
-    <PreviewRawFile key={selected.path} file={selected} source={content.source}>
-      <label htmlFor={selectId} className="shrink-0 text-xs text-theme-secondary">Preview file</label>
-      <select id={selectId} value={selected.path} onChange={event => onSelect(event.target.value)}
-        className="min-w-0 flex-1 rounded border border-theme-default bg-theme-surface px-2 py-1 text-sm text-theme-primary">
-        {content.files.map(file => <option key={file.path} value={file.path}>{file.path}</option>)}
-      </select>
-    </PreviewRawFile>
-  );
-}
+  if (!selected || !content?.source) return <p role="status" className="p-4 text-sm text-theme-secondary">
+    {content?.files.length ? 'Captured preview files are unavailable. Retry after the project files are available.' : 'No captured preview files to inspect.'}
+  </p>;
+  return <CapturedRawFiles files={files} selectedId={selected.path} onSelect={onSelect}>
+    <PreviewRawFile key={selected.path} file={selected} source={content.source} />
+  </CapturedRawFiles>;
+});
 
 function PreviewTab({ index, source, entry, showRaw, onOpen, fbdSheetIndex, onFbdSheetIndexChange }: {
   index: ExplodedPreviewIndex;
@@ -202,8 +191,7 @@ function PreviewPanel({ filePath, revisionKey, content, eligible, canRegenerate,
   const open = useCallback((entry: ACDBrowseEntry) => {
     setTabs(current => current.some(tab => tab.id === entry.id) ? current : [...current, { id: entry.id, title: acdSelectionTitle(entry.selection) }]);
     setActiveId(entry.id);
-    if (content?.index) setRawPath(acdSelectionSource(content.index, entry.selection) ?? '');
-  }, [content?.index]);
+  }, []);
   const onOpen = useCallback((selection: ACDContentSelection) => {
     if (content?.index) open(acdBrowseEntry(content.index, selection));
   }, [content?.index, open]);
@@ -214,10 +202,8 @@ function PreviewPanel({ filePath, revisionKey, content, eligible, canRegenerate,
     if (activeId === id) {
       const next = remaining[Math.max(0, position - 1)];
       setActiveId(next?.id ?? null);
-      const entry = next && organizer?.selections.get(next.id);
-      if (entry && content?.index) setRawPath(acdSelectionSource(content.index, entry.selection) ?? '');
     }
-  }, [tabs, activeId, content?.index, organizer]);
+  }, [tabs, activeId]);
   const [rawPath, setRawPath] = useState('');
   const reason = eligible ? content?.reason : captureFailures.unsafe;
   const recoveryActions = (
@@ -276,7 +262,7 @@ function PreviewPanel({ filePath, revisionKey, content, eligible, canRegenerate,
               {recoveryActions}
             </div>}
             <div className="min-h-0 flex-1 overflow-hidden">
-              <PreviewRaw content={content} path={rawPath} onSelect={setRawPath} />
+              <PreviewRaw content={content} path={rawPath} onSelect={setRawPath} filePath={filePath} />
             </div>
           </div>
         )
