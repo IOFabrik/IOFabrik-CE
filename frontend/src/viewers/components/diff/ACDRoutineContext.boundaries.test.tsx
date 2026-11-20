@@ -5,6 +5,7 @@ import { buildWorkingTreeDiffRequest } from '../../registry/diff-request-adapter
 import { ACDComparisonCapture } from '../../../../bindings/iofabrik/services/models';
 import { openBoundedCapturedACDComparison } from './bounded-acd-comparison';
 import { ACDBoundedDetails } from './ACDBoundedDetails';
+import { downloadCapturedOriginal } from './captured-download.test-support';
 import { capture, contentRoot, revision, routinePath, stPath, tagPath } from './acd-comparison-fixtures.test-support';
 
 const bridge = vi.hoisted(() => ({ capture: vi.fn(), other: vi.fn() }));
@@ -29,6 +30,24 @@ beforeEach(() => {
 
 const cases = (['program', 'aoi'] as const).flatMap(owner => (['ST', 'RLL', 'FBD'] as const)
   .flatMap(language => [false, true].map(multiple => ({ owner, language, multiple }))));
+
+it('opens exact captured Raw originals for a neutral multi-body routine source change', async () => {
+  const previous = '<Routine Name="Logic" Type="RLL"><RLLContent><Rung Number="0" Type="N"><Text>OTE(CurrentOnly);</Text></Rung></RLLContent><RLLContent><Rung Number="0" Type="N"><Text>OTE(PendingOnly);</Text></Rung></RLLContent></Routine>';
+  const current = `\n${previous}\n`;
+  const pair = capture(revision(1, undefined, { [routinePath]: previous, [stPath]: 'unchanged\n' }),
+    revision(2, undefined, { [routinePath]: current, [stPath]: 'unchanged\n' }), [routinePath]);
+  bridge.capture.mockResolvedValue(pair);
+  render(<DiffRenderer {...buildWorkingTreeDiffRequest({ repoPath: '/repo', filePath: pair.files[0].path,
+    absoluteFilePath: `/repo/${pair.files[0].path}`, fileStatus: 'modified' })} />);
+  const details = await screen.findByRole('region', { name: 'PLC entry comparison' }, { timeout: 10000 });
+  await within(details).findAllByText(/Separate routine edit body views are unavailable|A structured view is unavailable/, {}, { timeout: 10000 });
+  fireEvent.click(screen.getByRole('button', { name: 'View Raw' }));
+  expect(await screen.findByRole('button', { name: 'Download current original' })).toBeVisible();
+  expect(Array.from(await downloadCapturedOriginal('previous'))).toEqual(Array.from(new TextEncoder().encode(previous)));
+  expect(Array.from(await downloadCapturedOriginal('current'))).toEqual(Array.from(new TextEncoder().encode(current)));
+  expect(bridge.capture).toHaveBeenCalledOnce();
+  expect(bridge.other).not.toHaveBeenCalled();
+});
 
 it('retains neutral RLL edit bodies in captured originals while refusing their combined apparent context', async () => {
   const source = '<Routine Name="Logic" Type="RLL"><RLLContent><Rung Number="0" Type="N"><Text>OTE(CurrentOnly);</Text></Rung></RLLContent><RLLContent><Rung Number="0" Type="N"><Text>OTE(PendingOnly);</Text></Rung></RLLContent></Routine>';
