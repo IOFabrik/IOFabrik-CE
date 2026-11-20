@@ -285,11 +285,7 @@ func (f *FileWatcherService) CheckComparisonWatch(ctx context.Context, id string
 		f.mu.Unlock()
 		return ComparisonWatchState{LeaseID: id, State: "released"}
 	}
-	if w.unavailable {
-		state := f.comparisonStateLocked(w)
-		f.mu.Unlock()
-		return state
-	}
+	unavailable := w.unavailable
 	git := f.comparisonGit
 	f.mu.Unlock()
 	if git == nil {
@@ -302,15 +298,23 @@ func (f *FileWatcherService) CheckComparisonWatch(ctx context.Context, id string
 	ctx, cancel := context.WithTimeout(ctx, git.runner.Timeout)
 	defer cancel()
 	w.op.Lock()
-	identity, _, err := f.scanComparisonWatch(ctx, w, true)
+	var identity string
+	var err error
+	if !unavailable {
+		identity, _, err = f.scanComparisonWatch(ctx, w, true)
+	}
 	if err == nil {
 		f.mu.Lock()
-		if w.identity != "" && w.identity != identity {
-			w.revision++
+		if !unavailable {
+			if w.identity != "" && w.identity != identity {
+				w.revision++
+			}
+			w.identity = identity
 		}
-		w.identity = identity
 		baseline, changed := w.contentBaseline, w.changed
 		f.mu.Unlock()
+		// Publication closes native owners. A later explicit check can still
+		// prove changed bytes, but it cannot restore continuous watch coverage.
 		if baseline != "" && !changed {
 			for retry := 0; retry < 2; retry++ {
 				f.mu.Lock()

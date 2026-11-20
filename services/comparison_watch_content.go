@@ -20,6 +20,14 @@ func (f *FileWatcherService) comparisonContentIdentity(ctx context.Context, w *c
 	f.mu.Lock()
 	scopes := append([]comparisonWatchScope(nil), w.scopes...)
 	git := f.comparisonGit
+	for suspension := range f.suspensions {
+		for _, scope := range scopes {
+			if comparisonWatchRelevant(scope, suspension.path) {
+				f.mu.Unlock()
+				return "", fmt.Errorf("comparison input publication is in progress")
+			}
+		}
+	}
 	f.mu.Unlock()
 	if git == nil {
 		return "", fmt.Errorf("comparison inputs unavailable")

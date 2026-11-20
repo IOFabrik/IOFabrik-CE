@@ -124,7 +124,7 @@ func (f *FileWatcherService) suspendSubtree(path string) (func(), error) {
 	var reviews []suspendedComparison
 	for _, lease := range f.comparisonWatches {
 		for _, scope := range lease.scopes {
-			if watchPathWithin(suspension.path, scope.path) || (scope.recursive && watchPathWithin(scope.path, suspension.path)) {
+			if comparisonWatchRelevant(scope, suspension.path) {
 				lease.unavailable = true
 				lease.identity = ""
 				lease.revision++
@@ -145,11 +145,13 @@ func (f *FileWatcherService) suspendSubtree(path string) (func(), error) {
 	}
 	f.mu.Unlock()
 	for _, review := range reviews {
+		// Drain admitted verification reads even when an earlier coverage gap
+		// already closed this owner's native handles. No file may reopen mid-swap.
+		review.lease.op.Lock()
 		if review.native != nil {
-			review.lease.op.Lock()
 			_ = review.native.Close()
-			review.lease.op.Unlock()
 		}
+		review.lease.op.Unlock()
 		f.emitComparisonWatch(review.state)
 	}
 	var once sync.Once
