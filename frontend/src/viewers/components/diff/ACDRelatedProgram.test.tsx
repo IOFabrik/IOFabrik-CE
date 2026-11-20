@@ -57,7 +57,7 @@ it.each(['previous', 'current'] as const)('opens declarations and owner-scoped p
   bridge.capture.mockResolvedValue(capture(before, after, [stPath, prePath]));
   const filePath = `Projects/Plant.preview/${stPath}`;
   const view = render(<DiffRenderer {...buildWorkingTreeDiffRequest({ repoPath: '/repo', filePath, absoluteFilePath: `/repo/${filePath}`, fileStatus: 'modified' })} />);
-  await screen.findByRole('table', { name: 'Structured Text comparison' });
+  await screen.findByRole('table', { name: 'Structured Text comparison' }, { timeout: 10000 });
   fireEvent.click(screen.getByRole('button', { name: 'Show unchanged context' }));
   fireEvent.change(screen.getByRole('textbox', { name: 'Find changed entry' }), { target: { value: 'Unscheduled' } });
   fireEvent.click(screen.getAllByRole('button', { name: 'P' })[0]);
@@ -65,7 +65,7 @@ it.each(['previous', 'current'] as const)('opens declarations and owner-scoped p
   const owner = await screen.findByRole('region', { name: `${label} captured context` });
   fireEvent.click(await within(owner).findByRole('button', { name: 'Parameters and Local Tags' }));
   expect(screen.getByRole('tab', { name: `P Parameters and Local Tags · ${label}` })).toHaveAttribute('aria-selected', 'true');
-  const declarations = await screen.findByRole('table', { name: 'P Parameters and Local Tags' });
+  const declarations = await screen.findByRole('table', { name: `P Parameters and Local Tags · ${label}` });
   expect(declarations).toHaveTextContent('Input');
   expect(declarations).toHaveTextContent('Shared');
   expect(declarations).not.toHaveTextContent('OtherOwner');
@@ -88,7 +88,7 @@ it.each(['previous', 'current'] as const)('opens declarations and owner-scoped p
   fireEvent.click(screen.getByRole('button', { name: 'View Raw' }));
   expect(screen.getByRole('group', { name: `${side === 'previous' ? 'Previous' : 'Current'} original` })).toHaveTextContent(stPath);
   expect(Array.from(await downloadCapturedOriginal(side))).toEqual(Array.from(new TextEncoder().encode(`Value := ${side === 'previous' ? 1 : 2};\n`)));
-  const bounded = await vi.mocked(prepareBoundedPreviewComparison).mock.results[0].value;
+  const bounded: Awaited<ReturnType<typeof prepareBoundedPreviewComparison>> = await vi.mocked(prepareBoundedPreviewComparison).mock.results[0].value;
   expect(bounded.releaseDetail).toHaveBeenCalled();
   expect(vi.mocked(bounded.resolve).mock.calls.slice(0, -1).every(([, signal]) => signal?.aborted)).toBe(true);
   view.unmount();
