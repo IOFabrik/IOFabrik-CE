@@ -57,6 +57,10 @@ const browsingOwners = {
 // titles from another suite cannot stand in for a missing or filtered journey.
 export const requiredComparisonJourneys = {
   shell: [
+    ...['ACD', 'L5X'].flatMap(format => [
+      `compares a controller rename once through the ${format} viewer with exact previous and current names`,
+      `keeps an unavailable previous controller unavailable through the ${format} viewer`,
+    ].map(title => owner('PLCControllerName.test.tsx', title))),
     owner('ACDDiffViewer.test.tsx', 'captures complete contexts once and projects selected Pretty details from those bytes'),
     owner('ACDDiffViewer.test.tsx', 'restores the FBD sheet after releasing an inactive detail and keeps it mounted through Raw'),
   ],
