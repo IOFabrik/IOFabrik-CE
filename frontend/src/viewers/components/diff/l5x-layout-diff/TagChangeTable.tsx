@@ -35,7 +35,7 @@ export function SelectedTagChanges({ pair, showUsage, sourceComparison, ...docum
         String(change.current?.dataType ?? change.previous?.dataType ?? '') : undefined })),
   ], [changes, showUsage]);
   const { filtered, sort, setSort } = useMetadataRows({ rows: changes, getKey: changeKey, columns, searchValues: changeMetadata });
-  return <div className="min-w-0 space-y-3">
+  return <div className="min-h-0 min-w-0 flex-1 space-y-3 overflow-auto">
     <div className="h-80 min-h-0">
       {changes.length ? <ContinuousTable count={filtered.length} rowAt={index => filtered[index]} getKey={changeKey}
         columns={columns} label="Member changes" sort={sort} onSort={setSort} estimateSize={68} renderRows={change => <Fragment>
@@ -60,8 +60,10 @@ export function SelectedTagChanges({ pair, showUsage, sourceComparison, ...docum
           })}
         </Fragment>} /> : <p className="text-theme-secondary">No tag or declaration changes.</p>}
     </div>
-    {inspect && (sourceComparison !== undefined ? sourceComparison
-      : <SourceAttributeComparison {...documents} oldValue={pair.previous} newValue={pair.current} />)}
+    {sourceComparison !== undefined ? <details open={inspect} onToggle={event => setInspect(event.currentTarget.open)}>
+      <summary className="cursor-pointer text-xs text-theme-secondary">Properties</summary>
+      {inspect && sourceComparison}
+    </details> : inspect && <SourceAttributeComparison {...documents} oldValue={pair.previous} newValue={pair.current} />}
   </div>;
 }
 

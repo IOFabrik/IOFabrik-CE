@@ -17,12 +17,6 @@ const diagnosticKey = (issue: PreviewDiagnostic) => JSON.stringify([issue.code, 
 const resultOf = (value?: BoundedPreviewValue) => value?.declaration ?? value?.properties ?? value?.routine;
 const modelOf = (value?: BoundedPreviewValue) => value?.declaration?.model ?? value?.properties?.model;
 const supported = (value?: BoundedPreviewValue) => !!(modelOf(value) || value?.routine?.routine);
-const attributeFallback = (value?: BoundedPreviewValue) => {
-  const model = modelOf(value);
-  if (!model) return;
-  return Object.fromEntries(Object.entries(model.value).filter(([key]) =>
-    !['data', 'value', 'defaultData', 'defaultValue', 'forceData'].includes(key)));
-};
 
 function ExportedAttributes({ entry, compare }: { entry: BoundedPreviewDetailEntry; compare: boolean }) {
   const previous = resultOf(entry.previous), current = resultOf(entry.current);
@@ -31,7 +25,7 @@ function ExportedAttributes({ entry, compare }: { entry: BoundedPreviewDetailEnt
   const oldAttributes = entry.previous?.item.selection.type === 'protected' ? entry.previous.item.selection.attributes : oldRoot?.attributes;
   const newAttributes = entry.current?.item.selection.type === 'protected' ? entry.current.item.selection.attributes : newRoot?.attributes;
   return <section aria-label="Captured exported attributes" className="min-w-0 space-y-3 text-xs text-theme-primary">
-    {compare && (oldAttributes || newAttributes) && <div className="h-64">
+    {compare && (oldAttributes || newAttributes) && (!entry.previous || oldAttributes) && (!entry.current || newAttributes) && <div className="h-64">
       <AttributeTable pinName compare previousAttributes={oldAttributes} attributes={newAttributes}
         label="Exported property changes" className="l5x-attribute-table" />
     </div>}
@@ -40,9 +34,8 @@ function ExportedAttributes({ entry, compare }: { entry: BoundedPreviewDetailEnt
         { label: 'Current version', value: entry.current, result: current, attributes: newAttributes }].map(side =>
         <section key={side.label} aria-label={`${side.label} exported attributes`} className="min-w-0 space-y-1">
           <h4 className="font-semibold">{side.label}</h4>
-          {(side.result?.sourceElements && side.result.sourceElementPath) || modelOf(side.value)
+          {side.attributes && side.result?.sourceElements && side.result.sourceElementPath
             ? <div className="h-64"><SourceAttributeInspector pinName tableOnly sourceElements={side.result?.sourceElements}
-              value={attributeFallback(side.value)}
               initialPath={side.result?.sourceElementPath} className="l5x-attribute-table" /></div>
             : side.attributes ? <div className="h-64"><AttributeTable attributes={side.attributes} pinName label={`${side.label} exported properties`} /></div>
               : <p className="text-theme-secondary">{side.value
@@ -180,8 +173,8 @@ export const ACDBoundedDetails = memo(function ACDBoundedDetails({ detail, isDar
           sourceComparison={<ExportedAttributes entry={entry} compare />} />}
         {detail.state === 'context' && <CapturedContextValues entry={entry} fill={declarationView} />}
         {(entry.previous?.routine || entry.current?.routine) && <SelectedRoutine entry={entry} isDarkMode={isDarkMode} compare={canCompare} {...view} />}
-        <ExportedAttributeDetails entry={entry} compare={canCompare} bounded={declarationView}
-          initiallyOpen={detail.state !== 'context' && !declarationPair && !entry.previous?.routine && !entry.current?.routine} />
+        {!(canCompare && declarationPair) && <ExportedAttributeDetails entry={entry} compare={canCompare} bounded={declarationView}
+          initiallyOpen={detail.state !== 'context' && !declarationPair && !entry.previous?.routine && !entry.current?.routine} />}
       </section>;
     })}
   </section>;
