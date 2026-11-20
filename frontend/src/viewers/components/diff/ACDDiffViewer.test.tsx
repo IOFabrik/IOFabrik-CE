@@ -5,7 +5,7 @@ import { DiffRenderer } from '../shared/DiffRenderer';
 import { ComparisonSourceKind } from '../../../../bindings/iofabrik/services/models';
 import { resolveDiffViewer } from '../../registry/diff-registry';
 import { buildChangeRequestDiffRequest, buildCommitDiffRequest, buildMergeReviewDiffRequest, buildWorkingTreeDiffRequest } from '../../registry/diff-request-adapters';
-import { brokenPath, capture, contentRoot, revision, routinePath, stPath } from './acd-comparison-fixtures.test-support';
+import { brokenPath, capture, contentRoot, revision, routinePath, stPath, tagPath } from './acd-comparison-fixtures.test-support';
 
 const bridge = vi.hoisted(() => ({ capture: vi.fn(), other: vi.fn(), cancel: vi.fn() }));
 vi.mock('../../../../bindings/iofabrik/services/gitservice', () => ({
@@ -62,6 +62,32 @@ beforeEach(() => {
 });
 
 describe('bounded captured ACD comparison', () => {
+  it('routes footer View Raw to the active declaration or routine while ordinary Raw keeps its selection', async () => {
+    open();
+    await screen.findByRole('table', { name: 'Structured Text comparison' });
+    await selectControllerTag('Value');
+    await screen.findByRole('region', { name: 'Captured PLC comparison details' });
+    fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
+    expect((await screen.findByRole('button', { name: 'Download current original' })).parentElement).toHaveTextContent(stPath);
+    fireEvent.click(screen.getByRole('button', { name: 'Pretty' }));
+    fireEvent.click(screen.getByRole('button', { name: 'View Raw' }));
+    expect(screen.getByRole('button', { name: 'Download current original' }).parentElement).toHaveTextContent(tagPath);
+    fireEvent.click(screen.getByRole('button', { name: 'Pretty' }));
+    selectRoutine();
+    await screen.findByRole('table', { name: 'Structured Text comparison' });
+    fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
+    expect(screen.getByRole('button', { name: 'Download current original' }).parentElement).toHaveTextContent(tagPath);
+    fireEvent.click(screen.getByRole('button', { name: 'Pretty' }));
+    fireEvent.click(screen.getByRole('button', { name: 'View Raw' }));
+    expect(screen.getByRole('button', { name: 'Download current original' }).parentElement).toHaveTextContent(stPath);
+    fireEvent.click(screen.getByRole('button', { name: 'Pretty' }));
+    await selectControllerTag('Value');
+    fireEvent.click(screen.getAllByRole('button', { name: 'Collapse Value' })[0]);
+    fireEvent.click(screen.getByRole('button', { name: 'View Raw' }));
+    expect(screen.getByRole('button', { name: 'Download current original' }).parentElement).toHaveTextContent(stPath);
+    expect(bridge.capture).toHaveBeenCalledOnce(); expect(bridge.other).not.toHaveBeenCalled();
+  });
+
   it('shows fatal parser errors outside Developer Mode and preserves original sources', async () => {
     const path = `${contentRoot}/Tags/OverBudget.xml`;
     const body = (value: number) => `<Tag Name="OverBudget" DataType="DINT"><Data>${'<Element/>'.repeat(100_001)}<Value>${value}</Value></Data></Tag>`;

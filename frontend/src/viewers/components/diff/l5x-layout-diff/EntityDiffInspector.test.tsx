@@ -183,9 +183,10 @@ describe('entity comparisons from the public diff contract', () => {
 
   it('inspects exact AOI scalar and array defaults from an older export without inventing field-level changes', () => {
     const source = readFileSync('src/viewers/components/shared/__fixtures__/l5x/aoi-defaults-v17.L5X', 'utf8');
-    const old = parseString(source, 'l5x').data!;
-    const current = parseString(source.replace('<![CDATA[5]]>', '<![CDATA[0]]>').replace('Index="[1]" Value="0"', 'Index="[1]" Value="42"'), 'l5x').data!;
-    show(entities(old, current).find(entity => entity.kind === 'metadata' && entity.target.kind === 'aoi'));
+    const old = parseL5XDocument(source);
+    const current = parseL5XDocument(source.replace('<![CDATA[5]]>', '<![CDATA[0]]>').replace('Index="[1]" Value="0"', 'Index="[1]" Value="42"'));
+    show(entities(old.controller!, current.controller!).find(entity => entity.kind === 'metadata' && entity.target.kind === 'aoi'),
+      { oldDocument: old.data, newDocument: current.data });
     expect(screen.getByRole('region', { name: 'AOI declaration changes' })).not.toHaveTextContent(/\d+ (added|removed|modified)/);
     expect(screen.queryByRole('table', { name: 'Changed fields' })).not.toBeInTheDocument();
     const params = within(within(screen.getByRole('table', { name: 'AOI parameter changes' })).getByRole('table', { name: 'Member changes' }));
@@ -195,5 +196,12 @@ describe('entity comparisons from the public diff contract', () => {
     expect(locals.getAllByRole('row')).toHaveLength(3);
     expect(locals.getByRole('row', { name: /Previous.*CurrentTS\[1\].*0/ })).toBeVisible();
     expect(locals.getByRole('row', { name: /Current.*CurrentTS\[1\].*42/ })).toBeVisible();
+    fireEvent.click(params.getAllByRole('button', { name: 'Inspect changes for Input' })[0]);
+    expect(within(screen.getByRole('table', { name: 'AOI parameter changes' }))
+      .getByRole('row', { name: 'DataType unchanged DINT DINT' })).toBeVisible();
+    fireEvent.click(locals.getAllByRole('button', { name: 'Inspect CurrentTS properties for CurrentTS[1]' })[0]);
+    expect(within(screen.getByRole('table', { name: 'AOI local tag changes' }))
+      .getByRole('row', { name: 'Dimensions unchanged 2 2' })).toBeVisible();
+    expect(within(screen.getByRole('region', { name: 'Current version' })).getByRole('row', { name: 'Name SampleDefaults' })).toBeVisible();
   });
 });

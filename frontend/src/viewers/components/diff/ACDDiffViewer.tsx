@@ -28,6 +28,12 @@ const reviewPaths = (comparison: BoundedCapturedComparison) => [comparison.previ
   comparison.current.metadata.sourcePath, comparison.current.metadata.previewPath,
   ...comparison.subjects.flatMap(subject => [subject.record.oldRevision.path, subject.record.newRevision.path])];
 const normalizePath = (path: string) => path.replace(/\\/g, '/').toLowerCase();
+function originalPaths(item?: BoundedPreviewItem): string[] {
+  if (!item) return [];
+  if (item.selection.type !== 'routine') return [item.path];
+  return [item.path, item.selection.entry.structuredTextPath, ...item.selection.entry.structuredTextSources?.map(source => source.path) ?? []]
+    .filter((path): path is string => !!path);
+}
 const failures: Record<string, string> = {
   missing: 'No generated preview was found for this version of the ACD.',
   stale: 'The preview belongs to a different version of this ACD.',
@@ -114,6 +120,10 @@ function ACDDiffSession(request: DiffRenderRequest) {
     return () => { controller.abort(); comparison.bounded.releaseDetail(); };
   }, [comparison, selection]);
   const selectedDetail = detail && detail.comparison === comparison && detail.id === activeTabId ? detail : undefined;
+  const [collectionSource, setCollectionSource] = useState<{ identity: string; id: string | null; path: string }>();
+  const onCollectionSelectionChange = useCallback((item?: BoundedPreviewItem) => {
+    setCollectionSource(item && comparison ? { identity: comparison.identity, id: activeTabId, path: item.path } : undefined);
+  }, [comparison, activeTabId]);
   const firstEntry = selectedDetail?.value?.entries[0];
   const originalSelection = selection && { ...selection, previous: firstEntry?.previous?.item ?? selection.previous,
     current: firstEntry?.current?.item ?? selection.current };
@@ -177,20 +187,25 @@ function ACDDiffSession(request: DiffRenderRequest) {
   const rawSubject = comparison?.subjects.find(subject => rawSelection?.identity === comparison.identity && subject.id === rawSelection.id) ?? requestedSubject;
   const showRawForSelection = useCallback((showRaw: () => void, item?: BoundedPreviewItem) => {
     if (comparison) {
-      const selected = item ?? selection?.current ?? selection?.previous;
-      const match = selected && comparison.subjects.find(subject =>
-        subject.record.newRevision.path === `${comparison.current.metadata.previewPath}/${selected.path}`
-        || subject.record.oldRevision.path === `${comparison.previous.metadata.previewPath}/${selected.path}`);
+      const expanded = collectionSource?.identity === comparison.identity && collectionSource.id === activeTabId ? collectionSource.path : undefined;
+      const previous = item ?? firstEntry?.previous?.item ?? selection?.previous;
+      const current = item ?? firstEntry?.current?.item ?? selection?.current;
+      const previousPaths = (expanded && !item ? [expanded] : originalPaths(previous)).map(path => `${comparison.previous.metadata.previewPath}/${path}`);
+      const currentPaths = (expanded && !item ? [expanded] : originalPaths(current)).map(path => `${comparison.current.metadata.previewPath}/${path}`);
+      const match = comparison.subjects.find(subject => previousPaths.includes(subject.record.oldRevision.path)
+        || currentPaths.includes(subject.record.newRevision.path)
+        || !selection && !previous && !current && (subject.record.file.path === request.filePath || subject.record.file.oldPath === request.filePath));
       if (match) setRawSelection({ identity: comparison.identity, id: match.id });
     }
     showRaw();
-  }, [comparison, selection]);
+  }, [activeTabId, collectionSource, comparison, firstEntry, request.filePath, selection]);
   const hasRaw = !!comparison?.subjects.some(subject => subject.record.oldRevision.state === 'present'
     || subject.record.newRevision.state === 'present' || subject.record.oldContentBase64 || subject.record.newContentBase64);
   const projectChange = comparison?.previous.metadata.state === 'absent' ? 'Added project'
     : comparison?.current.metadata.state === 'absent' ? 'Removed project' : undefined;
   const prettyUnavailable = !!(notice?.length || !navigation?.selections.size || !initialSelection && !tabs.length);
   return <PlcModeViewer filePath={absolutePath}
+    onViewRaw={showRawForSelection}
     actions={<>{canGenerate && !prettyUnavailable && <Button variant="secondary" size="sm" onClick={() => void generate()}
       disabled={generating || operationInProgress || previewNotification?.status === 'running'}>Generate preview</Button>}
       <Button variant="ghost" size="sm" aria-label="Refresh comparison" onClick={review.refresh} aria-busy={review.refreshing}><RefreshCw size={ICON_SIZES.sm} /></Button></>}
@@ -209,6 +224,7 @@ function ACDDiffSession(request: DiffRenderRequest) {
       {projectChange && <p role="status" className="shrink-0 border-b border-theme-default p-3 text-sm font-medium">{projectChange}</p>}
       {activeTabId && <div key={activeTabId} className="min-h-0 flex-1">
         {selection?.collection ? <ACDIndexedCollection selection={selection} comparison={comparison} isDarkMode={isDarkMode}
+          onSelectionChange={onCollectionSelectionChange}
           initialExpandedId={selection.id === initialSelection?.id ? initialTarget?.itemId : undefined}
           onShowRaw={hasRaw ? item => showRawForSelection(showRaw, item) : undefined} />
           : <section aria-label="PLC entry comparison" className="flex h-full min-h-0 flex-col">
