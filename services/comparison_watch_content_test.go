@@ -132,6 +132,38 @@ func TestComparisonWatchContentReadFailureIsUncertain(t *testing.T) {
 	}
 }
 
+func TestComparisonWatchVerifiesPublishedBytesAfterCoverageGap(t *testing.T) {
+	for _, changed := range []bool{false, true} {
+		t.Run(map[bool]string{false: "same bytes", true: "changed bytes"}[changed], func(t *testing.T) {
+			repo, preview := acdComparisonFixture(t)
+			path := "RSLogix5000Content/Programs/P/Routines/Published.st"
+			writeActionFile(t, preview, path, []byte("Value := 1;\n"))
+			comparisonWatchResignACDFixture(t, preview, browseACD)
+			git, watcher := comparisonWatchACDServices(t)
+			request := comparisonWatchAcquireACD(t, watcher, repo, FileComparisonRequest{Kind: "working", Path: browseACD})
+			captured := git.CaptureACDComparison(t.Context(), repo, request)
+			if captured.HasError || captured.WatchBaseline == nil {
+				t.Fatal("missing captured byte baseline", captured.Error)
+			}
+			resume, err := watcher.suspendSubtree(preview)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer resume()
+			content := "Value := 1;\n"
+			if changed {
+				content = "Value := 2;\n"
+			}
+			writeActionFile(t, preview, path, []byte(content))
+			resume()
+			state := watcher.CheckComparisonWatch(t.Context(), request.WatchLeaseID)
+			if state.State != "unavailable" || state.Changed != changed {
+				t.Fatalf("publication result = %#v, expected separate uncertainty and changed=%t", state, changed)
+			}
+		})
+	}
+}
+
 func mustComparisonRelative(t *testing.T, root, file string) string {
 	t.Helper()
 	name, err := filepath.Rel(root, file)
