@@ -20,7 +20,7 @@ vi.mock('ladder-visualizer', async importOriginal => {
 });
 const source = (value: number) => `<RSLogix5000Content SoftwareRevision="34.01" TargetType="Controller" TargetName="C"><Controller Name="C"><Programs><Program Name="P"><Routines><Routine Name="Logic" Type="ST"><STContent><Line Number="9"><![CDATA[Value := ${value};]]></Line></STContent></Routine></Routines></Program></Programs></Controller></RSLogix5000Content>`;
 const request = buildWorkingTreeDiffRequest({ repoPath: '/repo', filePath: 'Main.L5X', absoluteFilePath: '/repo/Main.L5X', fileStatus: 'modified' });
-const watch = (leaseId: string) => ({ leaseId, state: 'watching', revision: '1', identity: `identity-${leaseId}`, error: '' });
+const watch = (leaseId: string) => ({ leaseId, state: 'watching', revision: '1', identity: `identity-${leaseId}`, error: '', changed: false });
 function pair(identity: string, previous: number, current: number, leaseId: string) {
   return FileComparisonCapture.createFrom({ identity,
     oldRevision: { state: 'present', sourceKind: 'file', content: source(previous), path: 'Main.L5X', revision: `previous-${identity}`, error: '' },
@@ -61,7 +61,7 @@ describe('prepared L5X review lifetime', () => {
   it('marks an actual identity change outdated on focus without recapturing or reparsing the loaded text', async () => {
     render(<L5XDiffViewer {...request} />);
     await screen.findByRole('table', { name: 'Structured Text comparison' });
-    mocks.check.mockImplementationOnce(async (id: string) => ({ ...watch(id), identity: 'changed HEAD with same branch name' }));
+    mocks.check.mockImplementationOnce(async (id: string) => ({ ...watch(id), identity: 'changed HEAD with same branch name', changed: true }));
     act(() => window.dispatchEvent(new Event('focus')));
     expect(await screen.findByText(/This review is outdated/)).toBeVisible();
     expect(screen.getByRole('table', { name: 'Structured Text comparison' })).toHaveTextContent('Value := 2;');

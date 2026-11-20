@@ -77,6 +77,7 @@ type acdComparisonSide struct {
 	working  bool
 	repo     string
 	complete bool
+	siblings ACDPreviewStatus
 }
 
 func acdComparisonNotice(status ACDPreviewStatus) string {
@@ -358,6 +359,7 @@ func (g *GitService) captureCurrentACD(ctx context.Context, repo, source string)
 	}
 	defer root.Close()
 	inventory := scanWorkingPreview(ctx, root, source)
+	result.siblings = inventory.siblings
 	if _, err := root.Lstat(filepath.FromSlash(source)); comparisonPathAbsent(err) {
 		result.revision.State = "absent"
 		result.revision.SourceKind = ComparisonSourceAbsent
@@ -523,85 +525,13 @@ func (g *GitService) captureACDComparison(ctx context.Context, repo string, requ
 			return fail()
 		}
 	}
-	explicitSource := comparisonUsesExplicitSource(request, files)
-	previous := name
-	for _, file := range files {
-		if file.Path == name && file.OldPath != "" {
-			previous = file.OldPath
-		}
-	}
-	if explicitSource {
-		if request.OldPath == "" {
-			return fail()
-		}
-		previous = request.OldPath
-		for i := range files {
-			if files[i].Path == name {
-				files[i].OldPath = previous
-				files[i].Status = request.Status
-			}
-		}
-	}
-	entries := map[string]acdpair.Entry{}
-	if currentTree != nil {
-		entries = currentTree.files
-	} else {
-		// Metadata-only discovery of an actual sibling ACD spelling for physical preview selection.
-		parts := strings.Split(name, "/")
-		for i, part := range parts {
-			if strings.HasSuffix(part, ".preview") {
-				directory := filepath.Join(repo, filepath.FromSlash(strings.Join(parts[:i], "/")))
-				siblings, e := os.ReadDir(directory)
-				if e != nil && !comparisonPathAbsent(e) {
-					return fail()
-				}
-				// A selected deleted root may have lost its entire parent during a
-				// project move. Historical ownership and Git source edges still apply.
-				for _, entry := range siblings {
-					p := path.Join(strings.Join(parts[:i], "/"), entry.Name())
-					entries[p] = acdpair.Entry{}
-				}
-				break
-			}
-		}
-	}
-	newSource, err := acdSourceForPath(name, entries)
-	if errors.Is(err, errACDSourceMissing) && oldTree != nil {
-		newSource, err = acdSourceForPath(name, oldTree.files)
-	}
-	newUnknown := err != nil
-	newSourceError := err
-	if newUnknown && acdPhysicalPreviewRoot(name) == "" {
+	selection, files, err := g.acdComparisonDiscovery(ctx, repo, request, files, oldTree, currentTree)
+	if err != nil {
 		return fail()
 	}
-	oldEntries := entries
-	if oldTree != nil {
-		oldEntries = oldTree.files
-	}
-	oldSource, err := acdSourceForPath(previous, oldEntries)
-	oldUnknown := errors.Is(err, errACDSourceAmbiguous) || (err != nil && newUnknown)
-	if err != nil && !oldUnknown {
-		oldSource = newSource
-	}
-	if oldUnknown && acdPhysicalPreviewRoot(previous) == "" {
-		return fail()
-	}
-	var oldAmbiguous, newAmbiguous bool
-	if previous == name && !oldUnknown && !newUnknown {
-		oldSource, newSource, oldAmbiguous, newAmbiguous = resolveACDComparisonSources(files, oldSource, newSource, func(source string) bool {
-			if currentTree != nil {
-				_, exists := currentTree.files[source]
-				return exists
-			}
-			root, status := openWorkingPreviewProject(repo, source)
-			if root == nil {
-				return status != ACDPreviewMissing
-			}
-			defer root.Close()
-			_, err := root.Lstat(filepath.FromSlash(source))
-			return !comparisonPathAbsent(err)
-		})
-	}
+	previous, oldSource, newSource := selection.previous, selection.oldSource, selection.newSource
+	explicitSource, oldUnknown, newUnknown := selection.explicitSource, selection.oldUnknown, selection.newUnknown
+	oldAmbiguous, newAmbiguous, newSourceError := selection.oldAmbiguous, selection.newAmbiguous, selection.newSourceError
 	var watchScopes []comparisonWatchScope
 	if request.Kind == "working" {
 		if !g.comparisonPolicyUnchanged(ctx, repo) {
@@ -618,9 +548,13 @@ func (g *GitService) captureACDComparison(ctx context.Context, repo string, requ
 			watchScopes = comparisonRequestedScopes(repo, FileComparisonRequest{Kind: "working", Path: newSource})
 		}
 	}
-	watchFence, watchErr := g.comparisonCaptureWatch(ctx, repo, request, watchScopes...)
+	watchFence, watchErr := g.comparisonCaptureWatch(ctx, repo, request, true, watchScopes...)
 	if watchErr != nil {
 		return fail()
+	}
+	watchFence.capturedPair(old, current)
+	if request.Kind == "working" {
+		watchFence.capturedInput("discovery", selection.identity(request.Path, files))
 	}
 	var previousSide acdComparisonSide
 	if oldUnknown {
@@ -645,6 +579,20 @@ func (g *GitService) captureACDComparison(ctx context.Context, repo string, requ
 	}
 	if previousSide.revision.Status == ACDPreviewChanged || currentSide.revision.Status == ACDPreviewChanged {
 		return fail()
+	}
+	if request.Kind == "working" && watchFence != nil {
+		if !newUnknown {
+			watchFence.capturedInput("siblings:"+newSource, string(currentSide.siblings))
+		}
+		if currentSide.revision.SourceSHA256 != "" {
+			watchFence.capturedInput(filepath.Join(repo, filepath.FromSlash(newSource)), currentSide.revision.SourceSHA256)
+		}
+		if currentSide.revision.State == "absent" {
+			watchFence.capturedInput(filepath.Join(repo, filepath.FromSlash(newSource)), "absent")
+		}
+		for name, data := range currentSide.bytes {
+			watchFence.capturedBytes(filepath.Join(repo, filepath.FromSlash(name)), data)
+		}
 	}
 	if explicitSource {
 		if previousSide.rawRevision(previous).State == "absent" || currentSide.rawRevision(name).State == "absent" {
@@ -698,6 +646,17 @@ func (g *GitService) captureACDComparison(ctx context.Context, repo string, requ
 			}
 			previousPhysical = g.captureACDPhysicalSource(ctx, repo, oldTree, previousSide, oldPath, &budget)
 			currentPhysical = g.captureACDPhysicalSource(ctx, repo, currentTree, currentSide, file.Path, &budget)
+			if request.Kind == "working" && watchFence != nil && !currentPhysical.limited {
+				if currentPhysical.revision.SourceKind == ComparisonSourceFile {
+					data, err := base64.StdEncoding.DecodeString(currentPhysical.encoded)
+					if err != nil {
+						return fail()
+					}
+					watchFence.capturedBytes(filepath.Join(repo, filepath.FromSlash(file.Path)), data)
+				} else if currentPhysical.revision.State == "absent" {
+					watchFence.capturedInput(filepath.Join(repo, filepath.FromSlash(file.Path)), "absent")
+				}
+			}
 			if previousPhysical.changed || currentPhysical.changed {
 				return fail()
 			}
@@ -779,4 +738,156 @@ func (g *GitService) captureACDComparison(ctx context.Context, repo string, requ
 		return fail()
 	}
 	return result
+}
+
+type acdComparisonDiscovery struct {
+	previous, oldSource, newSource                                     string
+	explicitSource, oldUnknown, newUnknown, oldAmbiguous, newAmbiguous bool
+	newSourceError                                                     error
+	owners                                                             []string
+}
+
+func (d acdComparisonDiscovery) identity(selected string, files []FileStatus) string {
+	old, current := newACDComparisonSide(d.oldSource, ""), newACDComparisonSide(d.newSource, "working")
+	if d.oldUnknown {
+		old.revision.SourcePath = ""
+		old.revision.PreviewPath = acdPhysicalPreviewRoot(d.previous)
+	}
+	if d.newUnknown {
+		current.revision.SourcePath = ""
+		current.revision.PreviewPath = acdPhysicalPreviewRoot(selected)
+	}
+	edges := make([][3]string, 0)
+	for _, file := range files {
+		if belongsACDComparison(file.Path, old, current) || belongsACDComparison(file.OldPath, old, current) {
+			edges = append(edges, [3]string{file.Path, file.OldPath, file.Status})
+		}
+	}
+	data, _ := json.Marshal([]any{d.previous, d.oldSource, d.newSource, d.explicitSource, d.oldUnknown, d.newUnknown, d.oldAmbiguous, d.newAmbiguous, d.owners, edges})
+	return string(data)
+}
+func acdOwnerCandidates(selected string, entries map[string]acdpair.Entry) []string {
+	owners := []string{}
+	if acdpair.SafeSourcePath(selected) {
+		return owners
+	}
+	for name := range entries {
+		if acdpair.SafeSourcePath(name) && acdpair.Preview(name) == acdPhysicalPreviewRoot(selected) {
+			owners = append(owners, name)
+		}
+	}
+	sort.Strings(owners)
+	return owners
+}
+func (g *GitService) acdComparisonDiscovery(ctx context.Context, repo string, request FileComparisonRequest, files []FileStatus, oldTree, currentTree *gitACDSnapshot) (acdComparisonDiscovery, []FileStatus, error) {
+	var err error
+	explicitSource := comparisonUsesExplicitSource(request, files)
+	previous := request.Path
+	for _, file := range files {
+		if file.Path == request.Path && file.OldPath != "" {
+			previous = file.OldPath
+		}
+	}
+	if explicitSource {
+		if request.OldPath == "" {
+			return acdComparisonDiscovery{}, files, fmt.Errorf("comparison discovery unavailable")
+		}
+		previous = request.OldPath
+		for i := range files {
+			if files[i].Path == request.Path {
+				files[i].OldPath = previous
+				files[i].Status = request.Status
+			}
+		}
+	}
+	entries := map[string]acdpair.Entry{}
+	if currentTree != nil {
+		entries = currentTree.files
+	} else {
+		entries, err = workingACDOwnerEntries(ctx, repo, request.Path)
+		if err != nil {
+			return acdComparisonDiscovery{}, files, err
+		}
+	}
+	owners := acdOwnerCandidates(request.Path, entries)
+	newSource, err := acdSourceForPath(request.Path, entries)
+	if errors.Is(err, errACDSourceMissing) && oldTree != nil {
+		newSource, err = acdSourceForPath(request.Path, oldTree.files)
+	}
+	newUnknown := err != nil
+	newSourceError := err
+	if newUnknown && acdPhysicalPreviewRoot(request.Path) == "" {
+		return acdComparisonDiscovery{}, files, fmt.Errorf("comparison discovery unavailable")
+	}
+	oldEntries := entries
+	if oldTree != nil {
+		oldEntries = oldTree.files
+	}
+	oldSource, err := acdSourceForPath(previous, oldEntries)
+	oldUnknown := errors.Is(err, errACDSourceAmbiguous) || (err != nil && newUnknown)
+	if err != nil && !oldUnknown {
+		oldSource = newSource
+	}
+	if oldUnknown && acdPhysicalPreviewRoot(previous) == "" {
+		return acdComparisonDiscovery{}, files, fmt.Errorf("comparison discovery unavailable")
+	}
+	var oldAmbiguous, newAmbiguous bool
+	if previous == request.Path && !oldUnknown && !newUnknown {
+		oldSource, newSource, oldAmbiguous, newAmbiguous = resolveACDComparisonSources(files, oldSource, newSource, func(source string) bool {
+			if currentTree != nil {
+				_, exists := currentTree.files[source]
+				return exists
+			}
+			root, status := openWorkingPreviewProject(repo, source)
+			if root == nil {
+				return status != ACDPreviewMissing
+			}
+			defer root.Close()
+			_, err := root.Lstat(filepath.FromSlash(source))
+			return !comparisonPathAbsent(err)
+		})
+	}
+
+	return acdComparisonDiscovery{previous: previous, oldSource: oldSource, newSource: newSource, explicitSource: explicitSource, oldUnknown: oldUnknown, newUnknown: newUnknown, oldAmbiguous: oldAmbiguous, newAmbiguous: newAmbiguous, newSourceError: newSourceError, owners: owners}, files, nil
+}
+
+// Only exact owner candidates enter discovery; stream sibling names so an
+// unrelated large folder never becomes a content snapshot or an unbounded map.
+func workingACDOwnerEntries(ctx context.Context, repo, selected string) (map[string]acdpair.Entry, error) {
+	entries := map[string]acdpair.Entry{}
+	parts := strings.Split(selected, "/")
+	for i, part := range parts {
+		if !strings.HasSuffix(part, ".preview") {
+			continue
+		}
+		parent := strings.Join(parts[:i], "/")
+		preview := strings.Join(parts[:i+1], "/")
+		directory, err := os.Open(filepath.Join(repo, filepath.FromSlash(parent)))
+		if comparisonPathAbsent(err) {
+			return entries, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		defer directory.Close()
+		for {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			siblings, err := directory.ReadDir(64)
+			for _, entry := range siblings {
+				name := path.Join(parent, entry.Name())
+				if acdpair.SafeSourcePath(name) && acdpair.Preview(name) == preview {
+					entries[name] = acdpair.Entry{}
+				}
+			}
+			if err == io.EOF || comparisonPathAbsent(err) {
+				return entries, nil
+			}
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
+	return entries, nil
 }

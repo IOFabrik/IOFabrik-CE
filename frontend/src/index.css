@@ -389,7 +389,8 @@ input[type="checkbox"] {
 .tag-table-container { --lv-font-mono: var(--lv-font-family); }
 
 .l5x-attribute-table,
-.tag-table-container {
+.tag-table-container,
+.continuous-table-container {
   --table-container-border: var(--color-shell-divider);
   --table-header-border: var(--color-shell-divider);
   --table-header-border-right: var(--color-shell-divider);
@@ -398,7 +399,7 @@ input[type="checkbox"] {
 
   & th, & td { padding: 0.5rem 0.75rem !important; }
   & th { font-weight: 500 !important; }
-  & input[type="text"] { border-radius: var(--radius-md) !important; }
+  & input:is([type="text"], [type="search"]) { border-radius: var(--radius-md) !important; }
   & > div:last-child { border-radius: var(--radius-md); }
 }
 

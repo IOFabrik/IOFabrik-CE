@@ -26,6 +26,9 @@ describe('captured ACD subject ownership', () => {
       `Projects/Plant.preview/${contentRoot}/notes.bin`,
       `Projects/Plant.preview/${contentRoot}/drawing.svg`,
     ]);
+    expect(comparison.rawSubjects.map(subject => subject.record.file.path)).toEqual(comparison.subjects.map(subject => subject.record.file.path));
+    expect(comparison.current.original('Projects/Plant.preview/manifest.json')).toBeDefined();
+    expect(comparison.current.original('Projects/Plant.preview/notes.txt')).toBeDefined();
   });
 
   it('keeps exact captured routine, owner, and declaration identities on selected destinations', async () => {

@@ -198,9 +198,10 @@ the declarations and definitions required for that subject. These jobs run
 serially and release their full models after recording compact results.
 The app publishes the review after all file subjects are prepared.
 
-Selecting a file or indexed entity resolves its bounded details from the same
+Selecting an indexed entity or expanding a declaration resolves its bounded details from the same
 capture. An unchanged context entry can load later, without a new filesystem
 read, revision lookup, or SDK call. Only one selected detail pair remains cached.
+Collapsing or filtering out that declaration releases its model and pending work.
 `ProjectCapturedACDPreviewXML` derives bounded XML projections from supplied
 captured bytes. It has no repository path, source cache, or filesystem access.
 Original bytes and their signed inventory remain unchanged.
@@ -224,17 +225,36 @@ The comparison reuses the L5X organizer order, shell, tabs, search, expansion,
 and selection behavior. Selecting an entity opens its comparison with context.
 The combined tree shows changed entries and their ancestors by default.
 **Show unchanged context** exposes the rest of the captured project. Removed
-and moved entries retain their previous paths. ACD also exposes a **Changed files**
-group with each captured authoritative physical subject. Unrecognized extensions
-remain reachable with a Pretty notice and exact Raw access.
+and moved entries retain their previous paths. Tag and parameter collections are
+selectable leaves. Their declarations open in the collection table, including
+nested members, rather than as individual navigation children. Pretty has no
+physical-file fallback tree or source-path inventory.
+
+Unavailable captures, parser failures, and selected-detail failures use a centered
+problem view with the actual reason and supported recovery actions. A missing
+preview for an existing project blocks partial Pretty comparison. A proven
+absent project instead marks the available contents Added or Removed. Raw remains
+an explicit action when captured files are available; Pretty never switches modes
+automatically. SDK generation is offered only for supported Windows working sources.
 
 Entity tabs retain exported controller, tag, task, program, datatype, AOI, and
-module details. Original inspection identifies the owning physical file on each
-side and uses captured sources, including when interpretation fails. ACD Raw
-resolves each origin against that side's own preview root. A selection with
-multiple originals offers a file selector and mounts one source editor per
-side. Other files retain their captured bytes without creating inactive editors.
-XML descriptors and
+module details. ACD Raw has its own physical directory tree and selection.
+Standalone Raw lists all available captured preview files. Comparison Raw lists
+only changed files from captured Git records, including uninterpretable source,
+and retains their parent folders. Filtering this tree never prunes capture inputs.
+Ordinary single-file L5X Raw remains a single-file view.
+
+Selecting a comparison file opens one inline text diff using its captured
+`fileDiff`, without a new live Git read. Standalone preview opens one original
+text editor. Renames have one entry at the current path, with both exact paths
+above the diff. Deleted files use their previous paths. Each side retains its
+actual captured availability and original-byte download. Missing preview data
+does not imply project deletion, and an empty changed tree has its own state.
+
+Pretty and Raw retain separate selections across mode changes. Explicit **View
+Raw** selects the corresponding changed physical source when available; otherwise
+it preserves the prior Raw selection or chooses the first changed file. Raw
+does not wait for structured selection or parser success. XML descriptors and
 ST bodies retain their separate physical origins. An unavailable side remains
 distinct from an added or removed entity.
 
@@ -243,7 +263,7 @@ The bounded comparison owns the revision indexes used by navigation and selectio
 Change markers use the prepared `itemChanges` records. Physical file ownership
 can include unchanged inline declarations and does not mark every owner as changed.
 Selecting a routine compares its logical pair once across its actual Git file
-subjects. Selecting a physical file retains that file's comparison scope.
+subjects. Physical-file selection belongs to Raw.
 Selected models retain owner-scoped source provenance from their captured side.
 Related links resolve
 only unique references within their own revision. Duplicate names and ambiguous
@@ -322,29 +342,38 @@ evidence and a validated current working ACD path. It reuses
 operation IDs, progress, publication, and retry. Historical sources, unresolved
 LFS pointers, unavailable sources, and absent sources do not start generation.
 Opening a comparison, selecting a tab, and **Refresh** never start the SDK.
-Successful publication marks the loaded review outdated even if the subsequent
-project refresh fails.
+Successful publication requests path-and-byte verification even if the subsequent
+project refresh fails. Publication alone does not prove that the review changed.
 
 `useCapturedPlcReview` owns one published review and its comparison watch lease.
 It subscribes before `AcquireComparisonWatch` and supplies that lease ID to the
 capture. `watchBaseline` binds the captured review to its monitoring revision
-and identity. Relevant source, preview, ancestor, and Git changes latch an
-outdated notice. Repeated notifications keep the same tree, Raw originals,
+and identity. Notification generations and metadata identity fence capture races.
+After capture completes, the lease establishes a separate path-and-byte baseline.
+Relevant notifications request bounded verification of all captured input scopes,
+including every file under the working `RSLogix5000Content` tree. Verified source,
+preview, or Git changes latch an outdated notice. Filesystem timestamps and
+same-byte rewrites leave an unchanged review current. Timestamp text changed
+inside an export counts as changed bytes. Repeated notifications keep the same tree, Raw originals,
 selected tabs, and mounted FBD sheets and viewports without another capture.
 
-A native watcher error, lost coverage, or missing baseline leaves the review
-explicitly outdated with monitoring unavailable. Usable captured content remains
-inspectable. A lightweight `CheckComparisonWatch` on focus, visibility recovery,
-or outer-tab activation checks metadata and refs without capture, parsing, or
-SDK work. A check cannot clear an outdated notice or repair a coverage gap.
+A native watcher error, lost coverage, or missing baseline shows monitoring
+uncertainty separately from proven changes. Usable captured content remains
+inspectable. `CheckComparisonWatch` on focus, visibility recovery, or outer-tab
+activation verifies paths, bytes, and refs without capture, parsing, or SDK work.
+Verification retains hashes, not another project model. A check cannot clear an
+outdated notice or repair a coverage gap.
 Preview publication retires affected native watches before replacing files.
 The next explicit Refresh acquires fresh coverage.
 
 **Refresh** acquires a new lease and retains the loaded review until capture and
 preparation of the Git file subjects finish. It replaces the Git list, indexes,
 results, and originals together. A failed refresh keeps the previous review and
-offers retry. An invalidation during Refresh remains latched even if a late
-candidate succeeds. Closing or superseding a request prevents its late success
+offers retry. Verified changes during preparation remain latched even if a late
+candidate succeeds. Notifications alone cannot mark that candidate outdated.
+An edit reverted before verification does not mark the review outdated.
+Once verified, an outdated notice remains until successful Refresh.
+Closing or superseding a request prevents its late success
 or failure from publishing. Cleanup releases only that review's owned leases,
 including a lease returned after close. Reopening captures fresh content. L5X
 tab cache keys use the captured identity. ACD comparison tab state belongs to
@@ -616,17 +645,28 @@ inspector links. File and comparison viewers share the app-owned navigation tree
 ordered as Controller, Tasks, Motion Groups, Assets, Logical Model, and I/O
 Configuration. Assets contains Add-On Instructions, Data Types, and Trends.
 Program children begin with one Parameters and Local Tags entry before routines.
-Its paged table retains ordinary tags, local declarations, and parameters as
-distinct rows, with exact exported Usage filtering and expandable values,
-defaults, and properties. The Usage index is scoped to the original program and
+Its continuous table retains ordinary tags, local declarations, and parameters as
+distinct rows, with exported Usage cells and expandable values, defaults, and
+properties. There is no Usage filter. The Usage index is scoped to the original program and
 XML collection; equal names across collections are not merged.
+
+Tag and parameter tables share the library's `ContinuousTable` viewport and
+`MetadataTable` controls. Title, search, and column headings remain visible while
+virtualized rows scroll. Only one top-level owner expands at a time. Scrolling
+and sorting retain its nested state; filtering it out collapses and releases it.
+Search covers metadata from either revision across the complete collection,
+including unvisited rows. It does not inspect values or unloaded members.
+Metadata headings sort Current values with Previous fallback. Name defaults to
+case-insensitive natural ascending order. Value headings do not trigger eager
+model reads. Indexed ACD headers and normalized L5X adapters remain separate.
 
 Tag grids use the Routine Properties font, cell spacing, and themed borders.
 In a comparison, each changed member has a previous row followed immediately by
 its current row. The tag path includes its structure and array indices. Added
 and removed members have one row each. Parent rows show changes to the parent's
 own properties or an exported value with no finer detail. Filtering, sorting,
-and paging keep each pair together. Select a changed path to inspect the owning
+and virtualization keep each pair together. The semantic member table replaces
+duplicate generic tag `data` and aggregate `value` grids. Select a changed path to inspect the owning
 declaration’s exported properties. Unchanged declaration collections remain
 browsable through Show unchanged context.
 See the [expanded controller tag](../../assets/l5x-tags-light.png) and
@@ -726,8 +766,8 @@ columns and expandable details. Collections and metadata
 property tables share `table-grid` styling, with visible row and column borders
 using the app's divider color in both themes. It handles 50-row paging,
 renders descendants only when expanded, and resets paging and expansion when
-the collection changes. Declarations and nested defaults use its single summary
-column. Trends add Description, Sample period, and Pens count columns; expanded
+the collection changes. Tag and parameter declarations use the continuous table
+instead. Trends add Description, Sample period, and Pens count columns; expanded
 trends show the pens before the shared source inspector for their full settings.
 Pens expose Visible, Minimum, Maximum, and Engineering units, with exported
 attributes available through the same inspector.

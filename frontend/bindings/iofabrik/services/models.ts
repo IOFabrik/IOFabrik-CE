@@ -1265,7 +1265,7 @@ export class ComparisonWatchBaseline {
 }
 
 /**
- * ComparisonWatchState is metadata-only monitoring evidence, never PLC delivery.
+ * ComparisonWatchState separates capture sequencing from verified input changes.
  */
 export class ComparisonWatchState {
     "leaseId": string;
@@ -1277,6 +1277,7 @@ export class ComparisonWatchState {
     "revision": string;
     "identity": string;
     "error": string;
+    "changed": boolean;
 
     /** Creates a new ComparisonWatchState instance. */
     constructor($$source: Partial<ComparisonWatchState> = {}) {
@@ -1294,6 +1295,9 @@ export class ComparisonWatchState {
         }
         if (!("error" in $$source)) {
             this["error"] = "";
+        }
+        if (!("changed" in $$source)) {
+            this["changed"] = false;
         }
 
         Object.assign(this, $$source);

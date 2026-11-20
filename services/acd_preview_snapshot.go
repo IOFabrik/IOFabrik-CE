@@ -84,9 +84,10 @@ func (f *FileSystemService) GetWorkingCopyACDPreviewRevision(ctx context.Context
 }
 
 type previewInventory struct {
-	paths  map[string]fs.FileInfo
-	files  []string
-	status ACDPreviewStatus
+	paths    map[string]fs.FileInfo
+	files    []string
+	status   ACDPreviewStatus
+	siblings ACDPreviewStatus
 }
 
 func (i previewInventory) revision() string {
@@ -183,20 +184,10 @@ func openWorkingPreviewDirectory(parent *os.Root, name string) (*os.Root, ACDPre
 
 func scanWorkingPreview(ctx context.Context, root *os.Root, source string) previewInventory {
 	inventory := previewInventory{paths: make(map[string]fs.FileInfo), status: ACDPreviewVerified}
-	parent, preview := path.Dir(source), acdpair.Preview(source)
-	// Check each component rather than following a linked parent inside the project.
-	dir := ""
-	if parent != "." {
-		for _, part := range strings.Split(parent, "/") {
-			dir = path.Join(dir, part)
-			if _, status := observePreviewEntry(root, dir, true, inventory.paths); status != ACDPreviewVerified {
-				inventory.status = status
-				return inventory
-			}
-		}
-	}
-	if status := checkPreviewSiblings(ctx, root, parent, source, preview, inventory.paths[parent]); status != ACDPreviewVerified {
-		inventory.status = status
+	preview := acdpair.Preview(source)
+	inventory.siblings = scanPreviewSiblings(ctx, root, source, inventory.paths)
+	if inventory.siblings != ACDPreviewVerified {
+		inventory.status = inventory.siblings
 		return inventory
 	}
 	if _, status := observePreviewEntry(root, source, false, inventory.paths); status != ACDPreviewVerified {
@@ -533,4 +524,19 @@ func (r previewContextReader) Read(data []byte) (int, error) {
 		return 0, err
 	}
 	return r.r.Read(data)
+}
+
+func scanPreviewSiblings(ctx context.Context, root *os.Root, source string, paths map[string]fs.FileInfo) ACDPreviewStatus {
+	parent, preview := path.Dir(source), acdpair.Preview(source)
+	// Check each component rather than following a linked parent inside the project.
+	dir := ""
+	if parent != "." {
+		for _, part := range strings.Split(parent, "/") {
+			dir = path.Join(dir, part)
+			if _, status := observePreviewEntry(root, dir, true, paths); status != ACDPreviewVerified {
+				return status
+			}
+		}
+	}
+	return checkPreviewSiblings(ctx, root, parent, source, preview, paths[parent])
 }

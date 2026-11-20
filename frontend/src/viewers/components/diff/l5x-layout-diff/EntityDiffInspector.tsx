@@ -23,10 +23,10 @@ const MetadataComparison = memo(function MetadataComparison({ entity, ...documen
     <SourceAttributeComparison {...documents}
       oldValue={entity.oldValue} newValue={entity.newValue} />
     {entity.aoiDiff && <section aria-label="AOI declaration changes" className="space-y-2 text-xs">
-      <TagChangeTable title="AOI parameter changes" pairs={(entity.aoiDiff.parameterDiffs ?? [])
-        .map(diff => ({ previous: diff.oldParameter, current: diff.newParameter }))} {...documents} />
-      <TagChangeTable title="AOI local tag changes" pairs={(entity.aoiDiff.localTagDiffs ?? [])
-        .map(diff => ({ previous: diff.oldTag, current: diff.newTag }))} {...documents} />
+      <div className="h-96 min-h-0"><TagChangeTable title="AOI parameter changes" pairs={(entity.aoiDiff.parameterDiffs ?? [])
+        .map(diff => ({ previous: diff.oldParameter, current: diff.newParameter }))} {...documents} /></div>
+      <div className="h-96 min-h-0"><TagChangeTable title="AOI local tag changes" pairs={(entity.aoiDiff.localTagDiffs ?? [])
+        .map(diff => ({ previous: diff.oldTag, current: diff.newTag }))} {...documents} /></div>
     </section>}
     {!!entity.memberDiffs?.length && <OrderedItems items={entity.memberDiffs} label="Changed members"
       summary={member => <span className={changeTone(member.kind)}>{member.name}: {changeLabel(member.kind)}</span>}>
@@ -55,8 +55,11 @@ const MetadataComparison = memo(function MetadataComparison({ entity, ...documen
 });
 
 export const EntityDiffInspector = memo(function EntityDiffInspector({ entity, ...documents }: { entity: Entity } & SourceDocuments) {
-  return <section aria-label={`${entity.tab.title} comparison`} className="h-full min-w-0 space-y-4 overflow-auto p-4 text-theme-primary">
-    <header className="flex flex-wrap items-center gap-3 text-sm">
+  const declaration = entity.kind !== 'metadata' && entity.kind !== 'task';
+  return <section aria-label={`${entity.tab.title} comparison`} className={declaration
+    ? 'flex h-full min-h-0 min-w-0 flex-col gap-4 overflow-hidden p-4 text-theme-primary'
+    : 'h-full min-w-0 space-y-4 overflow-auto p-4 text-theme-primary'}>
+    <header className="flex shrink-0 flex-wrap items-center gap-3 text-sm">
       <h2 className="font-semibold">{entity.tab.title}</h2>
       <span className={changeTone(entity.changeKind)}>{changeLabel(entity.changeKind)}</span>
     </header>
