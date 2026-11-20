@@ -7,6 +7,7 @@ import { resolveDiffViewer } from '../../registry/diff-registry';
 import { buildChangeRequestDiffRequest, buildCommitDiffRequest, buildMergeReviewDiffRequest, buildWorkingTreeDiffRequest } from '../../registry/diff-request-adapters';
 import { brokenPath, capture, capturedFixturePatch, contentRoot, revision, routinePath, stPath, tagPath } from './acd-comparison-fixtures.test-support';
 import { downloadCapturedOriginal } from './captured-download.test-support';
+import { moduleConnectionSource, rpiConnection } from './connection-rpi.test-support';
 
 const bridge = vi.hoisted(() => ({ capture: vi.fn(), other: vi.fn(), cancel: vi.fn() }));
 vi.mock('../../../../bindings/iofabrik/services/gitservice', () => ({
@@ -62,6 +63,25 @@ beforeEach(() => {
 });
 
 describe('bounded captured ACD comparison', () => {
+  it('opens captured connection RPI once with both values and preserves each exact original', async () => {
+    const path = `${contentRoot}/Modules/Device.xml`;
+    const previous = moduleConnectionSource(rpiConnection(11111));
+    const current = moduleConnectionSource(rpiConnection(22222));
+    bridge.capture.mockImplementation(() => Object.assign(Promise.resolve(capture(
+      revision(1, undefined, { [path]: previous }), revision(2, undefined, { [path]: current }), [path],
+    )), { cancel: bridge.cancel }));
+    open(working(`Projects/Plant.preview/${path}`));
+    const comparison = within(await screen.findByRole('region', { name: 'Connection RPI comparison' }));
+    expect(comparison.getByRole('table', { name: 'Previous version connections' })).toHaveTextContent('11,111 microseconds');
+    expect(comparison.getByRole('table', { name: 'Current version connections' })).toHaveTextContent('22,222 microseconds');
+    expect(screen.queryByRole('table', { name: 'Property comparison' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'View Raw' }));
+    expect(Array.from(await downloadCapturedOriginal('previous'))).toEqual(Array.from(new TextEncoder().encode(previous)));
+    expect(Array.from(await downloadCapturedOriginal('current'))).toEqual(Array.from(new TextEncoder().encode(current)));
+    expect(bridge.capture).toHaveBeenCalledOnce();
+    expect(bridge.other).not.toHaveBeenCalled();
+  });
+
   it('routes footer View Raw to the active declaration or routine while ordinary Raw keeps its selection', async () => {
     open();
     await screen.findByRole('table', { name: 'Structured Text comparison' });

@@ -6,6 +6,7 @@ import { clearCachedL5XDiffTabState } from './useDiffTabs';
 import { diffDocuments, type DocumentDiff } from 'ladder-visualizer';
 import L5XDiffViewer from '../L5XDiffViewer';
 import { ComparisonSourceKind } from '../../../../../bindings/iofabrik/services/models';
+import { connectionDocument, moduleConnectionSource, rpiConnection } from '../connection-rpi.test-support';
 import { CaptureFileComparison } from '../../../../../bindings/iofabrik/services/gitservice';
 vi.mock('../../../../../bindings/iofabrik/services/gitservice', () => ({ CaptureFileComparison: vi.fn(), DiffCommitFileRaw: vi.fn(), DiffMergeReviewFileRaw: vi.fn(), DiffWorkingRaw: vi.fn() }));
 import { EditorView } from '@codemirror/view';
@@ -41,6 +42,23 @@ const parameters = readFileSync('src/viewers/components/shared/__fixtures__/l5x/
 beforeEach(() => {
   clearCachedL5XDiffTabState('/comparison|Test.L5X');
   setSources('');
+});
+
+it('opens changed connection RPI with both values and units through the normal L5X viewer', async () => {
+  const previous = connectionDocument(moduleConnectionSource(rpiConnection(11111)));
+  const current = connectionDocument(moduleConnectionSource(rpiConnection(22222)));
+  setSources(previous, current);
+  render(<L5XDiffViewer {...props} />);
+  fireEvent.click(await screen.findByRole('button', { name: '1756-EN2T Device' }));
+  const comparison = within(screen.getByRole('region', { name: 'Connection RPI comparison' }));
+  expect(comparison.getByRole('table', { name: 'Previous version connections' })).toHaveTextContent('11,111 microseconds');
+  expect(comparison.getByRole('table', { name: 'Current version connections' })).toHaveTextContent('22,222 microseconds');
+  fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
+  const before = await within(screen.getByRole('region', { name: 'Previous version original source' })).findByRole('textbox', { name: 'File content' });
+  const after = within(screen.getByRole('region', { name: 'Current version original source' })).getByRole('textbox', { name: 'File content' });
+  expect(EditorView.findFromDOM(before)!.state.sliceDoc()).toBe(previous);
+  expect(EditorView.findFromDOM(after)!.state.sliceDoc()).toBe(current);
+  expect(CaptureFileComparison).toHaveBeenCalled();
 });
 
 it('opens task-only settings and schedules without comparison totals', async () => {
