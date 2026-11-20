@@ -26,10 +26,11 @@ function routineTarget(comparison: BoundedCapturedComparison, side: ACDContextSi
 export function acdRelatedViews(comparison: BoundedCapturedComparison, side: ACDContextSide, item: BoundedPreviewItem): ACDRelatedView[] {
   const revision = comparison.bounded[side], index = revision.index;
   if (!index || !revision.items.includes(item) || item.selection.type !== 'properties'
-    || !['controller', 'program'].includes(item.kind)) return [];
-  const owner = item.kind === 'program' ? unique(index.programs.filter(owner => owner.sourcePath === item.path)) : undefined;
+    || !['controller', 'program', 'aoi'].includes(item.kind)) return [];
+  const owner = item.kind === 'controller' ? undefined : unique((item.kind === 'program' ? index.programs : index.aois)
+    .filter(owner => owner.sourcePath === item.path));
   const collection = (label: string, kinds: ExplodedPreviewDeclaration['kind'][]): ACDRelatedView => {
-    const selection = { kind: 'collection' as const, scope: item.kind === 'controller' ? 'controller' as const : 'program' as const,
+    const selection = { kind: 'collection' as const, scope: owner?.kind ?? 'controller' as const,
       ownerPath: owner?.sourcePath ?? '', kinds, name: owner ? `${owner.name} ${label}` : label };
     const items = revision.items.filter(candidate => candidate.selection.type === 'declaration' && candidate.selection.entry.scope === selection.scope
       && (candidate.ownerPath ?? '') === selection.ownerPath && kinds.includes(candidate.selection.entry.kind));
@@ -38,6 +39,10 @@ export function acdRelatedViews(comparison: BoundedCapturedComparison, side: ACD
   };
   if (item.kind === 'controller') return [collection('Controller Tags', ['tag'])];
   if (!owner) return [];
+  if (owner.kind === 'aoi') return [collection('Parameters', ['parameter']), collection('Local Tags', ['localTag']),
+    ...[...new Set(owner.routines.map(routine => routine.name))].map(name => ({ label: `Routine: ${name}`,
+      target: routineTarget(comparison, side, owner, name), notice: 'The related routine is missing or ambiguous in this add-on instruction.' })),
+  ];
   return [collection('Parameters and Local Tags', ['tag', 'parameter', 'localTag']),
     ...[['Main routine', 'MainRoutineName'], ['Pre-state routine', 'PreStateRoutineName'], ['Fault routine', 'FaultRoutineName']].flatMap(([label, attribute]) => {
       const name = item.selection.type === 'properties' ? item.selection.entry.attributes[attribute] : undefined;
