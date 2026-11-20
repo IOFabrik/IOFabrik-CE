@@ -44,26 +44,32 @@ function ACDDiffSession(request: DiffRenderRequest) {
     prepare: openBoundedCapturedACDComparison, paths: reviewPaths, reviewTabId: request.reviewTabId, isActive: request.isActive });
   const comparison = review.value;
   const prettyRef = useRef<ACDPrettyHandle>(null);
-  const viewRaw = useCallback((showRaw: () => void) => {
-    if (prettyRef.current) prettyRef.current.viewRaw(showRaw);
-    else showRaw();
-  }, []);
   const [rawId, setRawId] = useState<string>();
   const rawSubject = comparison?.rawSubjects.find(subject => subject.id === rawId)
     ?? comparison?.rawSubjects.find(subject => subject.record.file.path === request.filePath || subject.record.file.oldPath === request.filePath)
     ?? comparison?.rawSubjects[0];
   useEffect(() => setRawId(rawSubject?.id), [rawSubject?.id]);
+  const viewRaw = useCallback((showRaw: () => void) => {
+    if (prettyRef.current) prettyRef.current.viewRaw(showRaw);
+    else {
+      const subject = comparison?.rawSubjects.find(subject => subject.record.file.path === request.filePath || subject.record.file.oldPath === request.filePath);
+      if (subject) setRawId(subject.id);
+      showRaw();
+    }
+  }, [comparison, request.filePath]);
   const navigation = useMemo(() => comparison ? buildBoundedCapturedACDNavigation(comparison) : undefined, [comparison]);
   const initialTarget = useMemo(() => {
     if (!comparison || !navigation) return;
     const selections = [...navigation.selections.values()];
     const explicit = comparison.subjects.filter(subject => subject.record.file.path === request.filePath || subject.record.file.oldPath === request.filePath);
-    if (explicit.length === 1 && explicit[0].summary?.state !== 'unavailable') {
+    if (explicit.length) {
+      if (explicit.length !== 1) return;
       const summary = explicit[0].summary;
       for (const id of [...summary?.itemChanges.map(change => change.id) ?? [], ...summary?.currentIds ?? [], ...summary?.previousIds ?? []]) {
         const selection = navigation.selections.get(id) ?? selections.find(selection => selection.collection?.items.some(item => item.id === id));
         if (selection) return { selection, itemId: id };
       }
+      return;
     }
     const changed = new Set(comparison.subjects.flatMap(subject => subject.summary?.itemChanges.map(change => change.id) ?? []));
     for (const selection of selections) {
