@@ -622,6 +622,7 @@ func (g *GitService) captureACDComparison(ctx context.Context, repo string, requ
 	if watchErr != nil {
 		return fail()
 	}
+	watchFence.capturedPair(old, current)
 	var previousSide acdComparisonSide
 	if oldUnknown {
 		previousSide = unavailableACDPhysicalContext(repo, old, previous, oldTree, false)
@@ -645,6 +646,17 @@ func (g *GitService) captureACDComparison(ctx context.Context, repo string, requ
 	}
 	if previousSide.revision.Status == ACDPreviewChanged || currentSide.revision.Status == ACDPreviewChanged {
 		return fail()
+	}
+	if request.Kind == "working" && watchFence != nil {
+		if currentSide.revision.SourceSHA256 != "" {
+			watchFence.capturedInput(filepath.Join(repo, filepath.FromSlash(newSource)), currentSide.revision.SourceSHA256)
+		}
+		if currentSide.revision.State == "absent" {
+			watchFence.capturedInput(filepath.Join(repo, filepath.FromSlash(newSource)), "absent")
+		}
+		for name, data := range currentSide.bytes {
+			watchFence.capturedBytes(filepath.Join(repo, filepath.FromSlash(name)), data)
+		}
 	}
 	if explicitSource {
 		if previousSide.rawRevision(previous).State == "absent" || currentSide.rawRevision(name).State == "absent" {
@@ -698,6 +710,17 @@ func (g *GitService) captureACDComparison(ctx context.Context, repo string, requ
 			}
 			previousPhysical = g.captureACDPhysicalSource(ctx, repo, oldTree, previousSide, oldPath, &budget)
 			currentPhysical = g.captureACDPhysicalSource(ctx, repo, currentTree, currentSide, file.Path, &budget)
+			if request.Kind == "working" && watchFence != nil && !currentPhysical.limited {
+				if currentPhysical.revision.SourceKind == ComparisonSourceFile {
+					data, err := base64.StdEncoding.DecodeString(currentPhysical.encoded)
+					if err != nil {
+						return fail()
+					}
+					watchFence.capturedBytes(filepath.Join(repo, filepath.FromSlash(file.Path)), data)
+				} else if currentPhysical.revision.State == "absent" {
+					watchFence.capturedInput(filepath.Join(repo, filepath.FromSlash(file.Path)), "absent")
+				}
+			}
 			if previousPhysical.changed || currentPhysical.changed {
 				return fail()
 			}

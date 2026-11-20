@@ -193,6 +193,9 @@ func TestComparisonWatchVerifiedChangeLatchesUntilFreshCapture(t *testing.T) {
 		t.Fatal("reversion cleared verified stale evidence")
 	}
 	request.WatchLeaseID = ""
+	// Settle Git's stat-cache refresh for the restored original before arming
+	// the new lease. An index replacement during capture correctly rejects it.
+	runGitCmd(t, repo, "update-index", "--refresh")
 	next := watcher.AcquireComparisonWatch(t.Context(), repo, request)
 	request.WatchLeaseID = next.LeaseID
 	fresh := git.CaptureFileComparison(t.Context(), repo, request)

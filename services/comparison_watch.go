@@ -285,7 +285,6 @@ func (f *FileWatcherService) CheckComparisonWatch(ctx context.Context, id string
 		f.mu.Unlock()
 		return ComparisonWatchState{LeaseID: id, State: "released"}
 	}
-	unavailable := w.unavailable
 	git := f.comparisonGit
 	f.mu.Unlock()
 	if git == nil {
@@ -298,6 +297,14 @@ func (f *FileWatcherService) CheckComparisonWatch(ctx context.Context, id string
 	ctx, cancel := context.WithTimeout(ctx, git.runner.Timeout)
 	defer cancel()
 	w.op.Lock()
+	f.mu.Lock()
+	if f.comparisonWatches[id] != w {
+		f.mu.Unlock()
+		w.op.Unlock()
+		return ComparisonWatchState{LeaseID: id, State: "released"}
+	}
+	unavailable := w.unavailable
+	f.mu.Unlock()
 	var identity string
 	var err error
 	if !unavailable {
@@ -362,9 +369,11 @@ func (f *FileWatcherService) ReleaseComparisonWatch(id string) OperationResult {
 		w.cancel()
 	}
 	f.mu.Unlock()
-	if native != nil {
+	if w != nil {
 		w.op.Lock()
-		_ = native.Close()
+		if native != nil {
+			_ = native.Close()
+		}
 		w.op.Unlock()
 	}
 	if w != nil {
