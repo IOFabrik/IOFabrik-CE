@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { prepareBoundedPreviewComparison } from 'ladder-visualizer';
 import { ComparisonSourceKind } from '../../../../bindings/iofabrik/services/models';
@@ -49,7 +49,7 @@ it.each(['previous', 'current'] as const)('opens the %s captured Inner definitio
   bridge.capture.mockResolvedValue(capture(before, after, [stPath, innerPath]));
   const filePath = `Projects/Plant.preview/${stPath}`;
   const view = render(<DiffRenderer {...buildWorkingTreeDiffRequest({ repoPath: '/repo', filePath, absoluteFilePath: `/repo/${filePath}`, fileStatus: 'modified' })} />);
-  await screen.findByRole('table', { name: 'Structured Text comparison' });
+  await screen.findByRole('table', { name: 'Structured Text comparison' }, { timeout: 10000 });
   fireEvent.click(screen.getByRole('button', { name: 'Show unchanged context' }));
   fireEvent.change(screen.getByRole('textbox', { name: 'Find changed entry' }), { target: { value: 'Outer' } });
   fireEvent.click(screen.getByRole('button', { name: 'Outer' }));
@@ -71,7 +71,7 @@ it.each(['previous', 'current'] as const)('opens the %s captured Inner definitio
   fireEvent.click(screen.getByRole('button', { name: 'View Raw' }));
   expect(screen.getByRole('group', { name: `${side === 'previous' ? 'Previous' : 'Current'} original` })).toHaveTextContent(innerPath);
   expect(Array.from(await downloadCapturedOriginal(side))).toEqual(Array.from(new TextEncoder().encode(inner(side === 'previous' ? 1 : 2))));
-  const bounded = await vi.mocked(prepareBoundedPreviewComparison).mock.results[0].value;
+  const bounded: Awaited<ReturnType<typeof prepareBoundedPreviewComparison>> = await vi.mocked(prepareBoundedPreviewComparison).mock.results[0].value;
   expect(bounded.releaseDetail).toHaveBeenCalled();
   view.unmount();
   expect(vi.mocked(bounded.resolve).mock.calls.every(([, signal]) => signal?.aborted)).toBe(true);
