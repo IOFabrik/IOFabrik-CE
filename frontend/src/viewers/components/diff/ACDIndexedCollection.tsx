@@ -5,6 +5,7 @@ import { ACDBoundedDetails } from './ACDBoundedDetails';
 import { formatMetadataValue } from '../file/l5x/metadata-model';
 import LoadingState from '../../../shared/ui/LoadingState';
 import { PlcProblemState } from '../shared/PlcProblemState';
+import { acdContextDetail } from './acd-context-navigation';
 
 interface IndexedRow {
   id: string;
@@ -79,10 +80,10 @@ export const ACDIndexedCollection = memo(function ACDIndexedCollection({ selecti
     const controller = new AbortController();
     void comparison.bounded.resolve(capturedId, controller.signal).then(value => {
       if (!controller.signal.aborted && value.identity === comparison.identity)
-        setDetail({ identity: comparison.identity, id: activeId, value });
+        setDetail({ identity: comparison.identity, id: activeId, value: acdContextDetail(value, selection.contextSide) });
     }, () => { if (!controller.signal.aborted) setDetail({ identity: comparison.identity, id: activeId, failed: true }); });
     return () => { controller.abort(); comparison.bounded.releaseDetail(); };
-  }, [activeId, capturedId, comparison]);
+  }, [activeId, capturedId, comparison, selection.contextSide]);
   return <div className="h-full min-h-0 p-4 text-theme-primary">
     <MetadataTable rows={rows} getKey={keyOf} columns={columns} searchValues={searchValues} label={selection.title}
       searchLabel="Find a declaration" initialExpandedKey={initial} onExpandedChange={expand} renderDetail={row => {

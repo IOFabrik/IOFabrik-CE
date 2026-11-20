@@ -1,0 +1,100 @@
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { beforeEach, expect, it, vi } from 'vitest';
+import { prepareBoundedPreviewComparison } from 'ladder-visualizer';
+import { ComparisonSourceKind } from '../../../../bindings/iofabrik/services/models';
+import { buildWorkingTreeDiffRequest } from '../../registry/diff-request-adapters';
+import { DiffRenderer } from '../shared/DiffRenderer';
+import { capture, descriptorPath, revision, stPath, tagPath } from './acd-comparison-fixtures.test-support';
+import { projectCapturedXMLFixture } from './captured-projection.test-support';
+import { downloadCapturedOriginal } from './captured-download.test-support';
+
+const bridge = vi.hoisted(() => ({ capture: vi.fn(), file: vi.fn(), project: vi.fn(), other: vi.fn() }));
+vi.mock('../../../../bindings/iofabrik/services/gitservice', () => ({
+  CaptureACDComparison: bridge.capture, CaptureFileComparison: bridge.file,
+  ProjectCapturedACDPreviewXML: (...args: Parameters<typeof projectCapturedXMLFixture>) => bridge.project(...args),
+}));
+vi.mock('../../../../bindings/iofabrik/services/filesystemservice', () => ({ OpenFile: vi.fn(), ReadTextFile: bridge.other }));
+vi.mock('../../../../bindings/iofabrik/services/filewatcherservice', () => ({
+  AcquireComparisonWatch: vi.fn(async () => ({ leaseId: 'related', state: 'unavailable', revision: '', identity: '', error: '' })),
+  CheckComparisonWatch: vi.fn(async () => ({ leaseId: 'related', state: 'unavailable', revision: '', identity: '', error: '' })),
+  ReleaseComparisonWatch: vi.fn(async () => ({ success: true })),
+}));
+vi.mock('../../../domain/repo/context/RepoContext', () => ({ useRepo: () => ({ generatePreview: vi.fn(), previewNotification: null, operationInProgress: false, ldsdkEnabled: false }) }));
+vi.mock('../../../context/LayoutContext', () => ({ useLayout: () => ({ developerModeEnabled: false, theme: 'light' }) }));
+vi.mock('../../../shared/runtime/events', () => ({ onEvent: () => vi.fn() }));
+vi.mock('ladder-visualizer', async importOriginal => {
+  const actual = await importOriginal<typeof import('ladder-visualizer')>();
+  return { ...actual, prepareBoundedPreviewComparison: vi.fn(async (...args: Parameters<typeof actual.prepareBoundedPreviewComparison>) => {
+    const comparison = await actual.prepareBoundedPreviewComparison(...args);
+    return { ...comparison, resolve: vi.fn(comparison.resolve), releaseDetail: vi.fn(comparison.releaseDetail) };
+  }) };
+});
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  bridge.project.mockImplementation(projectCapturedXMLFixture);
+});
+
+it.each(['previous', 'current'] as const)('opens the %s captured Controller Tags collection and reuses its revision tab', async side => {
+  const program = '<Program Name="P"><Tags><Tag Name="Value" TagType="Base" DataType="DINT"><Data Format="Decorated"><DataValue DataType="DINT" Value="99"/></Data></Tag></Tags><Routines/></Program>';
+  const before = revision(1, undefined, { [descriptorPath]: program }), after = revision(2, undefined, { [descriptorPath]: program });
+  bridge.capture.mockResolvedValue(capture(before, after, [stPath, tagPath]));
+  const filePath = `Projects/Plant.preview/${stPath}`;
+  const view = render(<DiffRenderer {...buildWorkingTreeDiffRequest({ repoPath: '/repo', filePath, absoluteFilePath: `/repo/${filePath}`, fileStatus: 'modified' })} />);
+  await screen.findByRole('table', { name: 'Structured Text comparison' });
+  fireEvent.click(screen.getByRole('button', { name: 'Show unchanged context' }));
+  fireEvent.change(screen.getByRole('textbox', { name: 'Find changed entry' }), { target: { value: 'Controller C' } });
+  fireEvent.click(screen.getAllByRole('button', { name: 'Controller C' })[side === 'current' ? 0 : 1]);
+  const label = side === 'previous' ? 'Previous version' : 'Current version';
+  const context = await screen.findByRole('region', { name: `${label} captured context` });
+  fireEvent.click(await within(context).findByRole('button', { name: 'Controller Tags' }));
+  const title = `Controller Tags · ${label}`;
+  expect(screen.getByRole('tab', { name: title })).toHaveAttribute('aria-selected', 'true');
+  fireEvent.click(await screen.findByRole('button', { name: 'Expand Value' }));
+  const selected = await screen.findByRole('region', { name: 'Captured PLC comparison details' });
+  const values = within(selected).getByRole('region', { name: `${label} captured context` });
+  await waitFor(() => expect(within(values).getByRole('table', { name: 'Tags' })).toHaveTextContent(side === 'previous' ? '1' : '2'));
+  expect(values).not.toHaveTextContent('99');
+  expect(screen.queryByRole('button', { name: 'Quick Watch Lists' })).not.toBeInTheDocument();
+  const bounded = await vi.mocked(prepareBoundedPreviewComparison).mock.results[0].value;
+  expect(vi.mocked(bounded.resolve).mock.calls.slice(0, -1).every(([, signal]) => signal?.aborted)).toBe(true);
+  expect(bounded.releaseDetail).toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'View Raw' }));
+  expect(screen.getByRole('group', { name: `${side === 'previous' ? 'Previous' : 'Current'} original` })).toHaveTextContent(tagPath);
+  const original = (side === 'previous' ? before : after).files.find(file => file.path === tagPath)!;
+  expect(Array.from(await downloadCapturedOriginal(side))).toEqual(Array.from(Buffer.from(original.contentBase64, 'base64')));
+  fireEvent.click(screen.getByRole('button', { name: 'Pretty' }));
+  fireEvent.click(screen.getByRole('tab', { name: 'C' }));
+  fireEvent.click(await within(screen.getByRole('region', { name: `${label} captured context` })).findByRole('button', { name: 'Controller Tags' }));
+  expect(screen.getAllByRole('tab', { name: title })).toHaveLength(1);
+  expect(bridge.other).not.toHaveBeenCalled();
+  expect(bridge.file).not.toHaveBeenCalled();
+  view.unmount();
+  expect(vi.mocked(bounded.resolve).mock.calls.every(([, signal]) => signal?.aborted)).toBe(true);
+});
+
+it('keeps the paired L5X Controller Tags reference working through the normal captured diff route', async () => {
+  const tag = (value: number) => `<Tag Name="Value" TagType="Base" DataType="DINT"><Data Format="Decorated"><DataValue DataType="DINT" Value="${value}"/></Data></Tag>`;
+  const source = `<RSLogix5000Content SchemaRevision="1.0" SoftwareRevision="35.00" TargetType="Controller" TargetName="C"><Controller Name="C"><Tags>${tag(11)}</Tags><Programs><Program Name="P"><Tags>${tag(99)}</Tags><Routines/></Program></Programs></Controller></RSLogix5000Content>`;
+  const original = { state: 'present', sourceKind: ComparisonSourceKind.ComparisonSourceFile, path: 'Controller.L5X', revision: 'captured', content: source, error: '' };
+  bridge.file.mockResolvedValue({ identity: 'controller-l5x', oldRevision: original, newRevision: original, files: [],
+    fileDiff: { path: 'Controller.L5X', status: 'modified', rawDiff: '', binary: false, hasError: false, error: '' }, hasError: false, error: '' });
+  render(<DiffRenderer {...buildWorkingTreeDiffRequest({ repoPath: '/repo', filePath: 'Controller.L5X', absoluteFilePath: '/repo/Controller.L5X', fileStatus: 'modified' })} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Show unchanged context' }));
+  fireEvent.change(screen.getByRole('textbox', { name: 'Find changed entry' }), { target: { value: 'Controller C' } });
+  const visited = new Set<string>();
+  for (const controller of screen.getAllByRole('button', { name: 'Controller C' })) {
+    fireEvent.click(controller);
+    const context = screen.getByRole('region', { name: 'Controller C context' });
+    const link = within(context).getByRole('button', { name: 'Controller Tags' });
+    const side = ['Previous version', 'Current version'].find(label => within(context).getByRole('region', { name: label }).contains(link))!;
+    visited.add(side);
+    fireEvent.click(link);
+    const tags = within(screen.getByRole('region', { name: 'Controller Tags context' })).getByRole('region', { name: side });
+    expect(within(tags).getByRole('table', { name: 'Tags' })).toHaveTextContent('11');
+    expect(tags).not.toHaveTextContent('99');
+  }
+  expect([...visited].sort()).toEqual(['Current version', 'Previous version']);
+  expect(bridge.file).toHaveBeenCalledOnce();
+  expect(bridge.capture).not.toHaveBeenCalled();
+});

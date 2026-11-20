@@ -1,5 +1,6 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
-import type { BoundedPreviewDetail, BoundedPreviewItem } from 'ladder-visualizer';
+import type { BoundedPreviewDetail, BoundedPreviewItem, BoundedPreviewValue } from 'ladder-visualizer';
+import { Button } from '../../../shared/ui/button';
 import LoadingState from '../../../shared/ui/LoadingState';
 import PlcViewerShell from '../shared/PlcViewerShell';
 import { PlcProblemState } from '../shared/PlcProblemState';
@@ -9,6 +10,7 @@ import { L5XDiffNavigator } from './l5x-layout-diff/L5XDiffNavigator';
 import { useDiffTabs } from './l5x-layout-diff/useDiffTabs';
 import type { RoutineComparisonViewProps } from './l5x-layout-diff/types';
 import type { BoundedCapturedComparison, IndexedACDSelection, buildBoundedCapturedACDNavigation } from './bounded-acd-comparison';
+import { acdContextDetail, acdRelatedViews, type ACDContextSide } from './acd-context-navigation';
 
 export interface ACDPrettyHandle { viewRaw(showRaw: () => void): void }
 
@@ -31,6 +33,7 @@ export const ACDPrettyComparison = forwardRef<ACDPrettyHandle, {
   onShowRaw: () => void;
 }>(function ACDPrettyComparison({ comparison, navigation, initialTarget, requestFilePath, isDarkMode, hasRaw, onRawSelect, onShowRaw: showRaw }, ref) {
   const initialSelection = initialTarget?.selection;
+  const [relatedSelections, setRelatedSelections] = useState<Record<string, IndexedACDSelection>>({});
   const { tabs, activeTabId, openTab, closeTab: closeInnerTab, selectTab } = useDiffTabs();
   const [routineViews, setRoutineViews] = useState<Record<string, RoutineComparisonViewProps['fbdSheetIndexes']>>({});
   const closeTab = useCallback((id: string) => {
@@ -60,15 +63,27 @@ export const ACDPrettyComparison = forwardRef<ACDPrettyHandle, {
     } : undefined;
     if (tab) openTab(tab);
   }, [navigation, openTab]);
-  const selection = activeTabId ? navigation?.selections.get(activeTabId) : undefined;
+  const openRelated = useCallback((target: IndexedACDSelection) => {
+    setRelatedSelections(current => current[target.id] ? current : { ...current, [target.id]: target });
+    openTab({ id: target.id, semanticId: target.id, kind: 'navigation', title: target.title });
+  }, [openTab]);
+  const renderContextActions = useCallback((value: BoundedPreviewValue, side: ACDContextSide) => {
+    const actions = acdRelatedViews(comparison, side, value.item);
+    return actions.length ? <nav aria-label="Related views" className="flex flex-wrap gap-1">
+      {actions.map(action => action.target ? <Button key={action.label} size="sm" variant="ghost" onClick={() => openRelated(action.target!)}>{action.label}</Button>
+        : <span key={action.label} title={action.notice}>{action.label}</span>)}
+    </nav> : null;
+  }, [comparison, openRelated]);
+  const selection = activeTabId ? relatedSelections[activeTabId] ?? navigation?.selections.get(activeTabId) : undefined;
   const [detail, setDetail] = useState<{ comparison: BoundedCapturedComparison; id: string; value?: BoundedPreviewDetail; failed?: boolean }>();
   useEffect(() => {
     if (!comparison || !selection || selection.collection) { setDetail(undefined); return; }
     const controller = new AbortController();
     const id = selection.id;
     setDetail({ comparison, id });
-    void comparison.bounded.resolve(id, controller.signal).then(value => {
-      if (!controller.signal.aborted && value.identity === comparison.identity) setDetail({ comparison, id, value });
+    const capturedId = selection.contextSide ? selection[selection.contextSide]?.id ?? id : id;
+    void comparison.bounded.resolve(capturedId, controller.signal).then(value => {
+      if (!controller.signal.aborted && value.identity === comparison.identity) setDetail({ comparison, id, value: acdContextDetail(value, selection.contextSide) });
     }, () => { if (!controller.signal.aborted) setDetail({ comparison, id, failed: true }); });
     return () => { controller.abort(); comparison.bounded.releaseDetail(); };
   }, [comparison, selection]);
@@ -108,6 +123,7 @@ export const ACDPrettyComparison = forwardRef<ACDPrettyHandle, {
           : <section aria-label="PLC entry comparison" className="flex h-full min-h-0 flex-col">
             <div className="min-h-0 flex-1">
               {selectedDetail?.value ? <ACDBoundedDetails detail={selectedDetail.value} isDarkMode={isDarkMode}
+                renderContextActions={renderContextActions}
                 fbdSheetIndexes={fbdSheetIndexes} onFbdSheetIndexChange={onFbdSheetIndexChange} onShowRaw={hasRaw ? () => showRawForSelection(showRaw) : undefined} />
                 : selectedDetail?.failed ? <PlcProblemState onShowRaw={hasRaw ? () => showRawForSelection(showRaw) : undefined} rawLabel="View Raw Diff"><p>The selected PLC details could not be loaded.</p></PlcProblemState>
                   : <LoadingState message="Loading captured PLC entry…" />}
