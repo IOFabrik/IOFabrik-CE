@@ -7,6 +7,7 @@ import type { OrganizerNode } from '../shared/l5x-organizer-model';
 import type { ACDContentSelection } from './ACDSelectedContent';
 import { DATA_TYPE_CATEGORIES, dataTypeCategory } from '../shared/data-type-category';
 import { acdModuleNodes } from './acd-module-hierarchy';
+import { resolveACDProgram } from './acd-program-reference';
 
 export type ACDBrowseSelection = ACDContentSelection | { readonly kind: 'routine'; readonly entry: ExplodedPreviewRoutineEntry };
 export interface ACDBrowseEntry { readonly id: string; readonly selection: ACDBrowseSelection }
@@ -98,11 +99,11 @@ export function buildACDOrganizer(index: ExplodedPreviewIndex) {
   const scheduled = new Set<string>();
   const tasks = index.tasks.map(task => {
     const children = [...new Set(task.scheduledPrograms.map(upper))].flatMap(name => {
-      const owners = index.programs.filter(owner => owner.nameAvailable !== false && upper(owner.name) === name);
-      if (owners.length !== 1) return [{ key: task.sourcePath + ':' + name, label: name, icon: 'program' as const,
+      const owner = resolveACDProgram(index, name);
+      if (!owner) return [{ key: task.sourcePath + ':' + name, label: name, icon: 'program' as const,
         notice: 'The scheduled program is missing or has more than one match. View the task original.' }];
-      scheduled.add(owners[0].sourcePath);
-      return [ownerNode(owners[0])];
+      scheduled.add(owner.sourcePath);
+      return [ownerNode(owner)];
     });
     return property(properties('task', task.sourcePath), {
       key: task.sourcePath, label: task.name, icon: 'task', defaultExpanded: true, children,

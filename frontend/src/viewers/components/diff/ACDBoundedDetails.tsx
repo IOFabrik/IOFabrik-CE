@@ -109,8 +109,9 @@ const SelectedRoutine = memo(function SelectedRoutine({ entry, isDarkMode, compa
   </div>;
 });
 
-function CapturedContextValues({ entry, fill, renderContextActions }: { entry: BoundedPreviewDetailEntry; fill?: boolean;
-  renderContextActions?: (value: BoundedPreviewValue, side: 'previous' | 'current') => ReactNode }) {
+function CapturedContextValues({ entry, fill, renderContextActions, renderScheduledProgram }: { entry: BoundedPreviewDetailEntry; fill?: boolean;
+  renderContextActions?: (value: BoundedPreviewValue, side: 'previous' | 'current') => ReactNode;
+  renderScheduledProgram?: (value: BoundedPreviewValue, side: 'previous' | 'current', name: string) => ReactNode }) {
   if (entry.previous?.routine || entry.current?.routine) return null;
   return <div className={fill ? 'grid min-h-0 min-w-0 flex-1 grid-cols-1 gap-4 overflow-hidden xl:grid-cols-2'
     : 'grid min-w-0 grid-cols-1 gap-4 xl:grid-cols-2'}>
@@ -129,7 +130,8 @@ function CapturedContextValues({ entry, fill, renderContextActions }: { entry: B
                 <SourceAttributeInspector sourceElements={properties.sourceElements} initialPath={properties.sourceElementPath} pinName tableOnly />
               </div> : <p className="text-xs text-theme-secondary">This context has no supported selected details. Use Raw to inspect its captured source.</p>}
         {task && (properties?.sourceElements?.some(element => element.name === 'ScheduledPrograms' && element.parentPath === properties.sourceElementPath)
-          ? <OrderedItems items={task.scheduledProgramNames} label="Scheduled programs" summary={name => name} />
+          ? <OrderedItems items={task.scheduledProgramNames} label="Scheduled programs"
+            summary={name => side.value && renderScheduledProgram ? renderScheduledProgram(side.value, side.side, name) : name} />
           : <p role="status" className="text-xs text-theme-secondary">Schedule not supplied. Use Raw to inspect the captured task.</p>)}
       </section>;
     })}
@@ -137,9 +139,10 @@ function CapturedContextValues({ entry, fill, renderContextActions }: { entry: B
 }
 
 /** Selected models and projection-local attributes belong only to this captured detail pair. */
-export const ACDBoundedDetails = memo(function ACDBoundedDetails({ detail, isDarkMode, onShowRaw, renderContextActions, ...view }: {
+export const ACDBoundedDetails = memo(function ACDBoundedDetails({ detail, isDarkMode, onShowRaw, renderContextActions, renderScheduledProgram, ...view }: {
   detail: BoundedPreviewDetail; isDarkMode: boolean; onShowRaw?: () => void;
   renderContextActions?: (value: BoundedPreviewValue, side: 'previous' | 'current') => ReactNode;
+  renderScheduledProgram?: (value: BoundedPreviewValue, side: 'previous' | 'current', name: string) => ReactNode;
 } & RoutineComparisonViewProps) {
   const sideIssues = new Set(detail.entries.flatMap(entry => [...resultOf(entry.previous)?.diagnostics ?? [], ...resultOf(entry.current)?.diagnostics ?? []]).map(diagnosticKey));
   const diagnostics = detail.diagnostics.filter(issue => !sideIssues.has(diagnosticKey(issue)));
@@ -181,7 +184,8 @@ export const ACDBoundedDetails = memo(function ACDBoundedDetails({ detail, isDar
         {canCompare && declarationPair && <TagChangeTable title="Declaration changes"
           pairs={[{ previous: previousTag, current: currentTag }]}
           sourceComparison={<ExportedAttributes entry={entry} compare />} />}
-        {detail.state === 'context' && <CapturedContextValues entry={entry} fill={declarationView} renderContextActions={renderContextActions} />}
+        {detail.state === 'context' && <CapturedContextValues entry={entry} fill={declarationView}
+          renderContextActions={renderContextActions} renderScheduledProgram={renderScheduledProgram} />}
         {(entry.previous?.routine || entry.current?.routine) && <SelectedRoutine entry={entry} isDarkMode={isDarkMode} compare={canCompare} {...view} />}
         <ExportedAttributeDetails entry={entry} compare={canCompare} bounded={declarationView}
           initiallyOpen={detail.state !== 'context' && !declarationPair && !entry.previous?.routine && !entry.current?.routine} />
