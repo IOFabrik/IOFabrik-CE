@@ -44,7 +44,7 @@ it.each(['previous', 'current'] as const)('opens the %s captured Controller Tags
   await screen.findByRole('table', { name: 'Structured Text comparison' });
   fireEvent.click(screen.getByRole('button', { name: 'Show unchanged context' }));
   fireEvent.change(screen.getByRole('textbox', { name: 'Find changed entry' }), { target: { value: 'Controller C' } });
-  fireEvent.click(screen.getAllByRole('button', { name: 'Controller C' })[side === 'current' ? 0 : 1]);
+  fireEvent.click(screen.getAllByRole('button', { name: 'Controller C' })[0]);
   const label = side === 'previous' ? 'Previous version' : 'Current version';
   const context = await screen.findByRole('region', { name: `${label} captured context` });
   fireEvent.click(await within(context).findByRole('button', { name: 'Controller Tags' }));

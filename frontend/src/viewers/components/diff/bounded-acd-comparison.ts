@@ -115,8 +115,7 @@ export function buildBoundedCapturedACDNavigation(comparison: BoundedCapturedCom
         ? collectionChanges.every(change => change === collectionChanges[0]) ? collectionChanges[0] : 'mixed' as const : undefined;
       const routine = item?.selection.type === 'routine' ? item.selection : undefined;
       const accessibleLabel = routine ? `${routine.owner.kind === 'program' ? 'Program' : 'AOI'} ${routine.owner.name} / ${routine.entry.name}` : node.accessibleLabel;
-      const key = item?.kind === 'controller' ? item.id : node.key;
-      return { ...node, key, accessibleLabel, selectionId, children: visit(node.children ?? []), ...(kind ? { change: { kind } } : {}) };
+      return { ...node, accessibleLabel, selectionId, children: visit(node.children ?? []), ...(kind ? { change: { kind } } : {}) };
     });
     const unavailablePaths = new Set(revision.diagnostics.filter(issue => issue.code === 'UNAVAILABLE_PREVIEW_ENTITY_IDENTITY').map(issue => issue.path));
     const unavailableEntries = revision.items.filter(item => item.selection.type === 'file' && unavailablePaths.has(item.path)).map(item => {
