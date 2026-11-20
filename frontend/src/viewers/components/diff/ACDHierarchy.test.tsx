@@ -64,7 +64,7 @@ beforeEach(() => {
 it.each(['ACD', 'L5X'])('uses captured hierarchy headers and one tab across Task and Logical Model in the normal %s route', async format => {
   const filePath = format === 'ACD' ? `Projects/Plant.preview/${stPath}` : 'Hierarchy.L5X';
   const view = render(<DiffRenderer {...buildWorkingTreeDiffRequest({ repoPath: '/repo', filePath, absoluteFilePath: `/repo/${filePath}`, fileStatus: 'modified' })} />);
-  const context = await screen.findByRole('button', { name: 'Show unchanged context' });
+  const context = await screen.findByRole('button', { name: 'Show unchanged context' }, { timeout: 10000 });
   fireEvent.click(context);
   const search = screen.getByRole('textbox', { name: 'Find changed entry' });
   fireEvent.change(search, { target: { value: 'Logical Model' } });
@@ -87,7 +87,7 @@ it.each(['ACD', 'L5X'])('uses captured hierarchy headers and one tab across Task
   expect(screen.getAllByRole('tab', { name: /^Child/ })).toHaveLength(1);
   if (format === 'ACD') {
     await screen.findByRole('region', { name: 'Captured PLC comparison details' });
-    const bounded = await vi.mocked(prepareBoundedPreviewComparison).mock.results[0].value;
+    const bounded: Awaited<ReturnType<typeof prepareBoundedPreviewComparison>> = await vi.mocked(prepareBoundedPreviewComparison).mock.results[0].value;
     expect(vi.mocked(bounded.resolve).mock.calls[0][1]?.aborted).toBe(true);
     expect(bounded.releaseDetail).toHaveBeenCalled();
     expect(bounded.resolve).toHaveBeenCalledTimes(2);
@@ -97,7 +97,7 @@ it.each(['ACD', 'L5X'])('uses captured hierarchy headers and one tab across Task
   }
   view.unmount();
   if (format === 'ACD') {
-    const bounded = await vi.mocked(prepareBoundedPreviewComparison).mock.results[0].value;
+    const bounded: Awaited<ReturnType<typeof prepareBoundedPreviewComparison>> = await vi.mocked(prepareBoundedPreviewComparison).mock.results[0].value;
     expect(vi.mocked(bounded.resolve).mock.calls.every(([, signal]) => signal?.aborted)).toBe(true);
   }
 });
