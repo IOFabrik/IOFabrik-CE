@@ -83,8 +83,9 @@ const rowKey = (row: DeclarationCollectionRow) => row.id ?? objectKey(row);
 const searchValues = (row: DeclarationCollectionRow) => [row.name, row.dataType, row.usage, row.collection, ...row.metadata ?? []];
 
 /** Shared list controls for normalized L5X rows and bounded ACD index rows. */
-function DeclarationCollectionView<Row extends DeclarationCollectionRow>({ rows, label = 'Program declarations', searchLabel = 'Find program declaration', children }: {
+function DeclarationCollectionView<Row extends DeclarationCollectionRow>({ rows, label = 'Program declarations', searchLabel = 'Find program declaration', children, onExpandedChange }: {
   rows: readonly Row[]; label?: string; searchLabel?: string; children: (row: Row) => ReactNode;
+  onExpandedChange?: (row?: Row) => void;
 }) {
   const collections = rows.some(row => row.collection !== undefined);
   const columns = useMemo<ContinuousColumn<Row>[]>(() => [
@@ -95,7 +96,7 @@ function DeclarationCollectionView<Row extends DeclarationCollectionRow>({ rows,
     { key: 'value', label: 'Value / default', render: row => row.valueSummary },
   ], [collections]);
   return <MetadataTable rows={rows} getKey={rowKey} searchValues={searchValues} columns={columns}
-    label={label === 'Program declarations' ? 'Parameters and Local Tags' : label} searchLabel={searchLabel} renderDetail={children} />;
+    label={label === 'Program declarations' ? 'Parameters and Local Tags' : label} searchLabel={searchLabel} renderDetail={children} onExpandedChange={onExpandedChange} />;
 }
 
 export const DeclarationCollection = memo(DeclarationCollectionView) as typeof DeclarationCollectionView;

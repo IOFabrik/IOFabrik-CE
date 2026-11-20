@@ -32,9 +32,10 @@ const columns: ContinuousColumn<IndexedRow>[] = [
 ];
 
 /** Declaration collections retain metadata and one expanded captured detail pair. */
-export const ACDIndexedCollection = memo(function ACDIndexedCollection({ selection, comparison, isDarkMode, initialExpandedId, onShowRaw }: {
+export const ACDIndexedCollection = memo(function ACDIndexedCollection({ selection, comparison, isDarkMode, initialExpandedId, onShowRaw, onSelectionChange }: {
   selection: IndexedACDSelection; comparison: BoundedCapturedComparison; isDarkMode: boolean; initialExpandedId?: string;
   onShowRaw?: (item?: BoundedPreviewItem) => void;
+  onSelectionChange?: (item?: BoundedPreviewItem) => void;
 }) {
   const rows = useMemo(() => {
     const collection = selection.collection;
@@ -67,6 +68,10 @@ export const ACDIndexedCollection = memo(function ACDIndexedCollection({ selecti
   const [detail, setDetail] = useState<{ identity: string; id: string; value?: BoundedPreviewDetail; failed?: boolean }>();
   const expand = useCallback((row: IndexedRow | undefined) => setActiveId(row?.id), []);
   const activeRow = rows.find(row => row.id === activeId);
+  useEffect(() => {
+    onSelectionChange?.(activeRow?.current ?? activeRow?.previous);
+    return () => onSelectionChange?.(undefined);
+  }, [activeRow, onSelectionChange]);
   const capturedId = activeRow?.current?.id ?? activeRow?.previous?.id;
   useEffect(() => {
     setDetail(undefined);

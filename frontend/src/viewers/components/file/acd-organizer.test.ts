@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ExplodedPreviewDeclaration, ExplodedPreviewIndex, ExplodedPreviewOwner } from 'ladder-visualizer';
 import type { OrganizerNode } from '../shared/l5x-organizer-model';
-import { acdBrowseEntry, buildACDOrganizer } from './acd-organizer';
+import { acdBrowseEntry, acdSelectionSource, buildACDOrganizer } from './acd-organizer';
 import { parseL5XDocument } from '../shared/l5x-document';
 
 const owner = (name: string, sourcePath: string, kind: 'program' | 'aoi' = 'program'): ExplodedPreviewOwner =>
@@ -15,6 +15,20 @@ const tag = (name: string, motion?: ExplodedPreviewDeclaration['motion']): Explo
 const descendants = (nodes: OrganizerNode[]): OrganizerNode[] => nodes.flatMap(node => [node, ...descendants(node.children ?? [])]);
 
 describe('ACD Organizer selection identities and motion relationships', () => {
+  it('resolves a collection original only when its matching declarations share one physical source', () => {
+    const program = owner('P', 'Programs/P/P.xml'), other = owner('Other', 'Programs/Other/Other.xml');
+    const declarations: ExplodedPreviewDeclaration[] = [tag('First'), tag('Selected'), ...[program, other].flatMap(owner =>
+      ['Input', 'Output'].map(name => ({ kind: 'parameter' as const, name, scope: 'program' as const,
+        sourcePath: owner.sourcePath, ownerPath: owner.sourcePath, attributes: { Name: name } })))];
+    const data = index({ programs: [program, other], declarations });
+    const selections = [...buildACDOrganizer(data).selections.values()].map(entry => entry.selection);
+    const controller = selections.find(selection => selection.kind === 'collection' && selection.scope === 'controller')!;
+    const parameters = selections.find(selection => selection.kind === 'collection' && selection.ownerPath === program.sourcePath)!;
+    expect(acdSelectionSource(data, controller)).toBeUndefined();
+    expect(acdSelectionSource(data, parameters)).toBe(program.sourcePath);
+    expect(acdSelectionSource({ ...data, declarations: [tag('Selected')] }, controller)).toBe('Tags/Selected.xml');
+  });
+
   it('matches normalized L5X categories for supported declared type headers', () => {
     const headers: Record<string, string>[] = [
       { Name: 'NoClass' }, { Name: 'Product', Class: 'ProductDefined' },

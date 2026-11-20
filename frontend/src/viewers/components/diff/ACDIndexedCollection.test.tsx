@@ -23,13 +23,15 @@ it('searches either revision across the whole index and retains only one expande
   const tracked = { ...comparison, bounded: { ...comparison.bounded, resolve, releaseDetail: release } };
   const collection = [...buildBoundedCapturedACDNavigation(comparison).selections.values()]
     .find(selection => selection.collection?.side === 'current' && selection.title === 'Controller Tags')!;
-  const view = render(<ACDIndexedCollection selection={collection} comparison={tracked} isDarkMode={false} />);
+  const selected = vi.fn();
+  const view = render(<ACDIndexedCollection selection={collection} comparison={tracked} isDarkMode={false} onSelectionChange={selected} />);
   expect(resolve).not.toHaveBeenCalled();
   expect(screen.getAllByRole('button', { expanded: false }).length).toBeLessThan(40);
   fireEvent.change(screen.getByRole('searchbox', { name: 'Find a declaration' }), { target: { value: 'OldOnlyType' } });
   fireEvent.click(screen.getByRole('button', { name: 'Expand Tag599' }));
   await waitFor(() => expect(screen.getAllByRole('table', { name: 'Tags' })).toHaveLength(2));
   expect(resolve).toHaveBeenCalledTimes(1);
+  expect(selected).toHaveBeenLastCalledWith(expect.objectContaining({ name: 'Tag599', path: `${contentRoot}/Tags/Tag599.xml` }));
   fireEvent.change(screen.getByRole('searchbox', { name: 'Find a declaration' }), { target: { value: '' } });
   const viewport = view.container.querySelector<HTMLDivElement>('[data-continuous-viewport]')!;
   fireEvent.scroll(viewport, { target: { scrollTop: 300 * 34 } });
@@ -38,6 +40,7 @@ it('searches either revision across the whole index and retains only one expande
   fireEvent.change(screen.getByRole('searchbox', { name: 'Find a declaration' }), { target: { value: 'Tag0' } });
   await waitFor(() => expect(screen.queryByRole('table', { name: 'Tags' })).not.toBeInTheDocument());
   expect(release).toHaveBeenCalled();
+  expect(selected).toHaveBeenLastCalledWith(undefined);
   view.unmount(); comparison.dispose();
 });
 
@@ -49,11 +52,15 @@ it('retains expanded source identity across Refresh and loads the replacement ca
   const collection = (value: typeof first) => [...buildBoundedCapturedACDNavigation(value).selections.values()]
     .find(selection => selection.collection?.side === 'current' && selection.title === 'Controller Tags')!;
   const firstItem = first.bounded.current.items.find(item => item.name === 'Value')!;
-  const view = render(<ACDIndexedCollection selection={collection(first)} comparison={first} isDarkMode={false} initialExpandedId={firstItem.id} />);
+  const selected = vi.fn();
+  const view = render(<ACDIndexedCollection selection={collection(first)} comparison={first} isDarkMode={false} initialExpandedId={firstItem.id} onSelectionChange={selected} />);
   await screen.findByRole('table', { name: 'Member changes' });
   expect(screen.getAllByRole('button', { name: 'Collapse Value' })[0]).toBeInTheDocument();
-  view.rerender(<ACDIndexedCollection selection={collection(second)} comparison={second} isDarkMode={false} />);
+  view.rerender(<ACDIndexedCollection selection={collection(second)} comparison={second} isDarkMode={false} onSelectionChange={selected} />);
   await waitFor(() => expect(screen.getByRole('table', { name: 'Member changes' })).toHaveTextContent('3'));
   expect(screen.getAllByRole('button', { name: 'Collapse Value' })[0]).toBeInTheDocument();
+  expect(selected).toHaveBeenLastCalledWith(second.bounded.current.items.find(item => item.name === 'Value'));
+  fireEvent.click(screen.getAllByRole('button', { name: 'Collapse Value' })[0]);
+  expect(selected).toHaveBeenLastCalledWith(undefined);
   view.unmount(); first.dispose(); second.dispose();
 });
