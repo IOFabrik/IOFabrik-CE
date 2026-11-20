@@ -95,7 +95,7 @@ describe('exported properties in IOFabrik', () => {
     expect(properties().getByRole('row', { name: 'Marker controller' })).toBeVisible();
     fireEvent.click(organizer().getByRole('button', { name: 'Expand Main' }));
     open('Parameters and Local Tags');
-    fireEvent.click(within(screen.getByRole('table', { name: 'Program declarations' })).getByRole('button', { name: /Same/ }));
+    fireEvent.click(within(screen.getByRole('table', { name: 'Parameters and Local Tags' })).getByRole('button', { name: 'Expand Same' }));
     fireEvent.click(screen.getAllByRole('row', { name: /^Same\s/ }).slice(-1)[0]);
     expect(properties().getByRole('row', { name: 'Marker program' })).toBeVisible();
     vi.mocked(ReadTextFile).mockResolvedValue({ success: true, content: source.replace('Marker="program"', 'Marker="refreshed"') });

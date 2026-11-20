@@ -50,7 +50,7 @@ func (g *GitService) comparisonLocalLFSPayload(ctx context.Context, repo string,
 	// The callback belongs only to this eager capture, never to a shared cache.
 	if g.localLFSDependency != nil {
 		name := filepath.Join(objects, pointer.SHA256[:2], pointer.SHA256[2:4], pointer.SHA256)
-		if err := g.localLFSDependency(ctx, name); err != nil {
+		if err := g.localLFSDependency(ctx, name, ""); err != nil {
 			return unavailable()
 		}
 	}
@@ -101,6 +101,12 @@ func (g *GitService) comparisonLocalLFSPayload(ctx context.Context, repo string,
 	defer confirmed.Close()
 	if !sameWorkingPreviewRoot(root, confirmed) || ctx.Err() != nil {
 		return unavailable()
+	}
+	if g.localLFSDependency != nil {
+		name := filepath.Join(objects, pointer.SHA256[:2], pointer.SHA256[2:4], pointer.SHA256)
+		if err := g.localLFSDependency(ctx, name, pointer.SHA256); err != nil {
+			return unavailable()
+		}
 	}
 	return data, nil
 }

@@ -22,18 +22,37 @@ describe('stacked tag changes', () => {
   const previous = mixer('0100', '1', '5');
   const current = mixer('0120', '2', '0');
 
-  it('renders exactly six adjacent revision lines for three changed leaves', () => {
+  it('finds unvisited alias, dimensions and original exported header metadata without extracting values', () => {
+    const source = (marker: string) => `<RSLogix5000Content SchemaRevision="1.0" SoftwareRevision="35.01" TargetType="Controller" TargetName="C"><Controller Name="C"><Tags>${Array.from({ length: 600 }, (_, index) =>
+      `<Tag Name="Tag${index}" TagType="Alias" DataType="DINT"${index === 599 ? ` AliasFor="RemoteTarget" Dimensions="317,19" VendorFlag="${marker}"` : ' AliasFor="Other"'}/>`).join('')}</Tags></Controller></RSLogix5000Content>`;
+    const before = parseL5XDocument(source('OldHeaderOnly')), after = parseL5XDocument(source('CurrentHeaderOnly'));
+    let reads = 0;
+    for (const tag of [...before.controller!.tags, ...after.controller!.tags])
+      Object.defineProperty(tag, 'data', { configurable: true, get() { reads += 1; return []; } });
+    render(<TagChangeTable title="Tag changes" pairs={after.controller!.tags.map((current, index) => ({ current, previous: before.controller!.tags[index] }))}
+      oldDocument={before.data} newDocument={after.data} />);
+    expect(reads).toBe(0);
+    for (const value of ['OldHeaderOnly', 'RemoteTarget', '317,19']) {
+      fireEvent.change(screen.getByRole('searchbox', { name: 'Filter tag changes' }), { target: { value } });
+      expect(screen.getByRole('button', { name: 'Expand Tag599' })).toBeVisible();
+      expect(screen.queryByRole('table', { name: 'Member changes' })).not.toBeInTheDocument();
+      expect(reads).toBe(0);
+    }
+  });
+
+  it('renders adjacent paired semantic rows in default Name order and searches metadata only', () => {
     render(<TagChangeTable pairs={[{ previous, current }]} title="Tag changes" />);
-    const rows = () => screen.getAllByRole('row').slice(1).map(row => within(row).getAllByRole('cell').map(cell => cell.textContent));
+    const rows = () => within(screen.getByRole('table', { name: 'Member changes' })).getAllByRole('row').slice(1)
+      .map(row => within(row).getAllByRole('cell').map(cell => cell.textContent));
     expect(rows()).toEqual([
-      ['− Previous', 'Mixer.Speed', 'DINT', '0100'], ['+ Current', 'Mixer.Speed', 'DINT', '0120'],
-      ['− Previous', 'Mixer.Mode', 'INT', '1'], ['+ Current', 'Mixer.Mode', 'INT', '2'],
       ['− Previous', 'Mixer.Limits[1,1]', 'DINT', '5'], ['+ Current', 'Mixer.Limits[1,1]', 'DINT', '0'],
+      ['− Previous', 'Mixer.Mode', 'INT', '1'], ['+ Current', 'Mixer.Mode', 'INT', '2'],
+      ['− Previous', 'Mixer.Speed', 'DINT', '0100'], ['+ Current', 'Mixer.Speed', 'DINT', '0120'],
     ]);
-    fireEvent.click(screen.getByRole('button', { name: 'Tag path' }));
-    expect(rows().slice(0, 2).map(row => row[1])).toEqual(['Mixer.Limits[1,1]', 'Mixer.Limits[1,1]']);
-    fireEvent.change(screen.getByRole('textbox'), { target: { value: '0120' } });
-    expect(rows().map(row => row[3])).toEqual(['0100', '0120']);
+    fireEvent.click(within(screen.getByRole('table', { name: 'Member changes' })).getByRole('button', { name: 'Sort by Tag path' }));
+    expect(rows().slice(0, 2).map(row => row[1])).toEqual(['Mixer.Speed', 'Mixer.Speed']);
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Filter tag changes' }), { target: { value: '0120' } });
+    expect(screen.queryByRole('table', { name: 'Member changes' })).not.toBeInTheDocument();
   });
 
   it('keeps exported tag properties reachable from child-only diffs across a rerender', () => {
@@ -41,7 +60,7 @@ describe('stacked tag changes', () => {
     fireEvent.click(screen.getAllByRole('button', { name: 'Inspect Mixer properties for Mixer.Speed' })[0]);
     view.rerender(<TagChangeTable pairs={[{ previous, current }]} title="Tag changes" />);
     expect(screen.getByText(/Exported attributes are unavailable/)).toBeVisible();
-    expect(screen.getAllByRole('row')).toHaveLength(7);
+    expect(within(screen.getByRole('table', { name: 'Member changes' })).getAllByRole('row')).toHaveLength(7);
   });
 
   it('uses only exported leaves on a whole addition or removal and keeps true parent edits', () => {

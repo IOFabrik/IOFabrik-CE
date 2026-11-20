@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ExplodedPreviewDeclaration, ExplodedPreviewIndex, ExplodedPreviewOwner } from 'ladder-visualizer';
 import type { OrganizerNode } from '../shared/l5x-organizer-model';
-import { acdBrowseEntry, buildACDOrganizer } from './acd-organizer';
+import { acdBrowseEntry, acdSelectionSource, buildACDOrganizer } from './acd-organizer';
 import { parseL5XDocument } from '../shared/l5x-document';
 
 const owner = (name: string, sourcePath: string, kind: 'program' | 'aoi' = 'program'): ExplodedPreviewOwner =>
@@ -15,6 +15,20 @@ const tag = (name: string, motion?: ExplodedPreviewDeclaration['motion']): Explo
 const descendants = (nodes: OrganizerNode[]): OrganizerNode[] => nodes.flatMap(node => [node, ...descendants(node.children ?? [])]);
 
 describe('ACD Organizer selection identities and motion relationships', () => {
+  it('resolves a collection original only when its matching declarations share one physical source', () => {
+    const program = owner('P', 'Programs/P/P.xml'), other = owner('Other', 'Programs/Other/Other.xml');
+    const declarations: ExplodedPreviewDeclaration[] = [tag('First'), tag('Selected'), ...[program, other].flatMap(owner =>
+      ['Input', 'Output'].map(name => ({ kind: 'parameter' as const, name, scope: 'program' as const,
+        sourcePath: owner.sourcePath, ownerPath: owner.sourcePath, attributes: { Name: name } })))];
+    const data = index({ programs: [program, other], declarations });
+    const selections = [...buildACDOrganizer(data).selections.values()].map(entry => entry.selection);
+    const controller = selections.find(selection => selection.kind === 'collection' && selection.scope === 'controller')!;
+    const parameters = selections.find(selection => selection.kind === 'collection' && selection.ownerPath === program.sourcePath)!;
+    expect(acdSelectionSource(data, controller)).toBeUndefined();
+    expect(acdSelectionSource(data, parameters)).toBe(program.sourcePath);
+    expect(acdSelectionSource({ ...data, declarations: [tag('Selected')] }, controller)).toBe('Tags/Selected.xml');
+  });
+
   it('matches normalized L5X categories for supported declared type headers', () => {
     const headers: Record<string, string>[] = [
       { Name: 'NoClass' }, { Name: 'Product', Class: 'ProductDefined' },
@@ -57,7 +71,7 @@ describe('ACD Organizer selection identities and motion relationships', () => {
       ['Predefined', []], ['Module Defined', []],
     ]);
   });
-  it('keeps equal names in controller, program and AOI scopes tied to their captured physical owners', () => {
+  it('keeps controller, program and AOI declaration collections as distinct selectable leaves', () => {
     const program = owner('Main', 'Programs/physical-program/Main.xml');
     const other = owner('Main', 'Programs/other/Main.xml');
     const aoi = owner('Main', 'AddOnInstructionDefinitions/Main/Main.xml', 'aoi');
@@ -66,10 +80,13 @@ describe('ACD Organizer selection identities and motion relationships', () => {
         name: 'Same', kind, scope: owner.kind, sourcePath: owner.sourcePath, ownerPath: owner.sourcePath, inline: true as const, attributes: { Name: 'Same' },
       })))];
     const result = buildACDOrganizer(index({ programs: [program, other], aois: [aoi], declarations }));
-    const selected = [...result.selections.values()].filter(item => item.selection.kind === 'declaration');
-    expect(selected).toHaveLength(declarations.length);
-    expect(new Set(selected.map(item => item.id)).size).toBe(declarations.length);
-    expect(selected.map(item => item.selection.entry)).toEqual(expect.arrayContaining(declarations));
+    const selected = [...result.selections.values()].filter(item => item.selection.kind === 'collection');
+    expect(selected).toHaveLength(5);
+    expect(new Set(selected.map(item => item.id)).size).toBe(5);
+    expect(descendants(result.tree).filter(node => node.icon === 'tags' && node.selectionId)
+      .every(node => !node.children?.length)).toBe(true);
+    expect(descendants(result.tree).some(node => node.label === 'Same')).toBe(false);
+    expect(declarations).toHaveLength(9);
     for (const node of descendants(result.tree).filter(node => node.selectionId)) {
       expect(result.selections.has(node.selectionId!)).toBe(true);
     }

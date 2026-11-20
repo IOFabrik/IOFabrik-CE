@@ -1,5 +1,5 @@
 import { prepareBoundedPreviewComparison, type BoundedPreviewComparison, type BoundedPreviewItem,
-  type BoundedPreviewRevisionInput, type BoundedPreviewSubject, type GitPreviewFileChange, type PreviewDiagnostic } from 'ladder-visualizer';
+  type BoundedPreviewRevisionInput, type BoundedPreviewSubject, type ChangeKind, type GitPreviewFileChange, type PreviewDiagnostic } from 'ladder-visualizer';
 import type { ACDComparisonCapture, ACDComparisonRevision } from '../../../../bindings/iofabrik/services/models';
 import { buildACDOrganizer, type ACDBrowseSelection } from '../file/acd-organizer';
 import type { OrganizerNode } from '../shared/l5x-organizer-model';
@@ -21,7 +21,13 @@ export interface IndexedACDSelection {
   readonly previous?: BoundedPreviewItem;
   readonly current?: BoundedPreviewItem;
   readonly collection?: { readonly side: 'previous' | 'current'; readonly items: readonly BoundedPreviewItem[];
-    readonly counterpartItems?: readonly BoundedPreviewItem[] };
+    readonly counterpartItems?: readonly BoundedPreviewItem[]; readonly changes?: readonly IndexedACDDeclarationChange[] };
+}
+export interface IndexedACDDeclarationChange {
+  readonly subjectId: string;
+  readonly previous?: BoundedPreviewItem;
+  readonly current?: BoundedPreviewItem;
+  readonly kind: ChangeKind;
 }
 
 const metadataFile = (path: string | undefined) => path?.toLowerCase() === 'manifest.json' || path?.split('/').pop()?.toLowerCase() === '.gitattributes';
@@ -53,6 +59,8 @@ export async function openBoundedCapturedACDComparison(capture: ACDComparisonCap
     } : undefined;
     return [{ record, position, change }];
   });
+  // Raw membership comes from physical Git records, never supported semantic changes.
+  const rawSubjects = entries.map(entry => ({ id: JSON.stringify([entry.record.oldRevision.path, entry.record.newRevision.path]), record: entry.record }));
   try {
     const bounded = await prepareBoundedPreviewComparison({ identity: capture.identity,
       previous: input(capture.oldRevision, before), current: input(capture.newRevision, after),
@@ -68,7 +76,7 @@ export async function openBoundedCapturedACDComparison(capture: ACDComparisonCap
       return { metadata, original: source.original };
     };
     return { identity: capture.identity, previous: side(capture.oldRevision, before),
-      current: side(capture.newRevision, after), subjects, bounded,
+      current: side(capture.newRevision, after), subjects, rawSubjects, bounded,
       dispose() { bounded.dispose(); before.dispose(); after.dispose(); } };
   } catch (error) { before.dispose(); after.dispose(); throw error; }
 }
@@ -84,7 +92,7 @@ function selectedItem(items: readonly BoundedPreviewItem[], selection: ACDBrowse
 export function buildBoundedCapturedACDNavigation(comparison: BoundedCapturedComparison) {
   const selections = new Map<string, IndexedACDSelection>();
   const changed = new Map(comparison.subjects.flatMap(subject => subject.summary?.itemChanges
-    .map(item => [item.id, item.kind] as const) ?? []));
+    .flatMap(pair => [pair.previousId, pair.currentId].flatMap(id => id ? [[id, pair.kind] as const] : [])) ?? []));
   const build = (side: 'previous' | 'current') => {
     const revision = comparison.bounded[side];
     if (!revision.index) return [];
@@ -104,7 +112,12 @@ export function buildBoundedCapturedACDNavigation(comparison: BoundedCapturedCom
           && collection.kinds.includes(candidate.selection.entry.kind));
         selections.set(selectionId, { id: selectionId, title: collection.name, collection: { side, items } });
       }
-      const kind = item && changed.get(item.id);
+      const collectionChanges = selected?.selection.kind === 'collection'
+        ? selections.get(selectionId ?? '')?.collection?.items.flatMap(candidate => changed.get(candidate.id) ?? []) ?? [] : [];
+      const otherSide = side === 'current' ? 'previous' : 'current';
+      const kind = selectionId && comparison.bounded[otherSide].state === 'absent' ? side === 'current' ? 'added' : 'removed'
+        : item ? changed.get(item.id) : collectionChanges.length
+        ? collectionChanges.every(change => change === collectionChanges[0]) ? collectionChanges[0] : 'mixed' as const : undefined;
       const routine = item?.selection.type === 'routine' ? item.selection : undefined;
       const accessibleLabel = routine ? `${routine.owner.kind === 'program' ? 'Program' : 'AOI'} ${routine.owner.name} / ${routine.entry.name}` : node.accessibleLabel;
       return { ...node, accessibleLabel, selectionId, children: visit(node.children ?? []), ...(kind ? { change: { kind } } : {}) };
@@ -136,5 +149,17 @@ export function buildBoundedCapturedACDNavigation(comparison: BoundedCapturedCom
     }
     return result;
   };
-  return { navigationTree: merge(build('current'), build('previous')), selections };
+  const navigationTree = merge(build('current'), build('previous'));
+  const items = new Map([...comparison.bounded.previous.items, ...comparison.bounded.current.items].map(item => [item.id, item]));
+  const pairs: IndexedACDDeclarationChange[] = comparison.subjects.flatMap(subject => subject.summary?.itemChanges.map(pair => ({
+    subjectId: subject.id, kind: pair.kind, previous: pair.previousId ? items.get(pair.previousId) : undefined,
+    current: pair.currentId ? items.get(pair.currentId) : undefined,
+  })) ?? []);
+  for (const [id, selection] of selections) {
+    if (!selection.collection) continue;
+    const membership = new Set([...selection.collection.items, ...selection.collection.counterpartItems ?? []].map(item => item.id));
+    const changes = pairs.filter(pair => pair.previous && membership.has(pair.previous.id) || pair.current && membership.has(pair.current.id));
+    selections.set(id, { ...selection, collection: { ...selection.collection, changes } });
+  }
+  return { navigationTree, selections };
 }

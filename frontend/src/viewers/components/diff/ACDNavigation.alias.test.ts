@@ -21,7 +21,8 @@ it('keeps an exported alias without a DataType in complete project navigation', 
   const alias = pair.bounded.current.items.find(item => item.kind === 'tag' && item.name === 'input_0')!;
   expect(alias.path).toBe(path);
   const navigation = buildBoundedCapturedACDNavigation(pair);
-  expect(navigation.selections.get(alias.id)?.current).toBe(alias);
+  expect(navigation.selections.has(alias.id)).toBe(false);
+  expect([...navigation.selections.values()].some(selection => selection.collection?.items.includes(alias))).toBe(true);
   const selected = (await pair.bounded.resolve(alias.id)).entries[0].current!;
   expect(selected.item).toBe(alias);
   expect(selected.declaration?.sourcePath).toBe(path);

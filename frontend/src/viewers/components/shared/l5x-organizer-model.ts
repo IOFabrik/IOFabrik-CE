@@ -57,7 +57,7 @@ export function buildOrganizerTree(controller: NormalizedController, ambiguousPr
   const types = [...controller.dataTypes, ...(controller.dataTypeCatalog ?? []).filter(type => !declaredNames.has(type.name))];
   const tree = [
     { ...entity(`Controller ${controller.name}`, 'controller', metadata({ kind: 'controller' }),
-      [entity('Controller Tags', 'tags', { type: 'controller-tags' }, controller.tags.map(tag => entity(tag.name, 'tags', { type: 'tag', name: tag.name }, undefined, tag, controller)), controller),
+      [entity('Controller Tags', 'tags', { type: 'controller-tags' }, undefined, controller),
         entity('Quick Watch Lists', 'tags', { type: 'watch-lists' }, undefined, controller)], controller), defaultExpanded: true },
     folder('tasks', 'Tasks', [...tasks,
       folder('unscheduled', 'Unscheduled', programNodes.filter((_, index) => !scheduled.has(index)))]),

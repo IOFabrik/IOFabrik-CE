@@ -61,7 +61,7 @@ it('shows exact parameter defaults without comparison badges', async () => {
   setSources(parameters, parameters.replace('Value="7"', 'Value="0"'));
   render(<L5XLayoutDiffViewer {...props} />);
   fireEvent.click(await screen.findByRole('button', { name: 'Parameters and Local Tags' }));
-  const table = within(screen.getByRole('table', { name: 'Program declaration changes' }));
+  const table = within(screen.getByRole('table', { name: 'Member changes' }));
   expect(table.getAllByRole('row')).toHaveLength(3);
   expect(table.getByRole('row', { name: /Previous.*Recipe\[0,0\].*7/ })).toBeVisible();
   expect(table.getByRole('row', { name: /Current.*Recipe\[0,0\].*0/ })).toBeVisible();
@@ -75,7 +75,7 @@ it('opens the changed AOI local declaration from the organizer at its exact arra
   render(<L5XLayoutDiffViewer {...props} />);
   const nav = await screen.findByRole('navigation', { name: 'Changed project entries' });
   fireEvent.click(await within(nav).findByRole('button', { name: 'Local Tags' }));
-  const table = within(screen.getByRole('table', { name: 'AOI local tag changes' }));
+  const table = within(screen.getByRole('table', { name: 'Member changes' }));
   expect(table.getAllByRole('row')).toHaveLength(3);
   expect(table.getByRole('row', { name: /Previous.*CurrentTS\[1\].*0/ })).toBeVisible();
   expect(table.getByRole('row', { name: /Current.*CurrentTS\[1\].*42/ })).toBeVisible();
@@ -87,8 +87,10 @@ it('preserves comparator-reported removals and additions even when a renamed par
   render(<L5XLayoutDiffViewer {...props} />);
   fireEvent.click(await screen.findByRole('button', { name: 'Parameters and Local Tags' }));
   const table = within(screen.getByRole('table', { name: 'Program declaration changes' }));
-  expect(table.getByRole('row', { name: /Current.*NewRecipe\[0,0\].*InOut/ })).toBeVisible();
-  expect(table.getByRole('row', { name: /Previous.*Recipe\[0,0\].*InOut/ })).toBeVisible();
+  fireEvent.click(table.getByRole('button', { name: 'Expand NewRecipe' }));
+  expect(within(table.getByRole('table', { name: 'Member changes' })).getByRole('row', { name: /Current.*NewRecipe\[0,0\].*InOut/ })).toBeVisible();
+  fireEvent.click(table.getByRole('button', { name: 'Expand Recipe' }));
+  expect(within(table.getByRole('table', { name: 'Member changes' })).getByRole('row', { name: /Previous.*Recipe\[0,0\].*InOut/ })).toBeVisible();
   expect(screen.queryByRole('img', { name: /changed entries/ })).not.toBeInTheDocument();
 });
 

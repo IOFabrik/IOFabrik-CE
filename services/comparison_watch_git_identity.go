@@ -11,7 +11,7 @@ import (
 	"strings"
 )
 
-// comparisonWatchGitIdentity reads ref/configuration identities and metadata,
+// comparisonWatchGitIdentity reads ref/configuration identities and control bytes,
 // without running a working diff, reading PLC bodies, or constructing a capture.
 // Returned paths include native admin directories and exact external input files.
 func (g *GitService) comparisonWatchGitIdentity(ctx context.Context, repo string, request FileComparisonRequest) (string, []string, error) {
@@ -138,7 +138,18 @@ func (g *GitService) comparisonWatchGitIdentity(ctx context.Context, repo string
 		if err != nil || info.Mode()&os.ModeSymlink != 0 || previewSnapshotReparse(info) {
 			return unavailable()
 		}
-		fmt.Fprintf(hash, "input:%q:%d:%d:%d:%s\n", name, info.Mode(), info.Size(), info.ModTime().UnixNano(), previewSnapshotIdentity(info))
+		if info.IsDir() {
+			fmt.Fprintf(hash, "directory:%q:%s\n", name, previewSnapshotIdentity(info))
+			continue
+		}
+		if info.Size() > maxTextViewerSize {
+			return unavailable()
+		}
+		digest, err := comparisonContentFile(ctx, name, info)
+		if err != nil {
+			return unavailable()
+		}
+		fmt.Fprintf(hash, "input:%q:%s\n", name, digest)
 	}
 	// A focus check must not publish an identity assembled across a ref/policy
 	// change, even though native invalidation can independently mark it outdated.

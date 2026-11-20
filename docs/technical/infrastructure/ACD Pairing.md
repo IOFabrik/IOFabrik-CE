@@ -62,7 +62,8 @@ This does not reread the current filesystem or invoke the SDK. Manifest and
 An uninterpretable file keeps Raw access and a Pretty notice. Other usable files
 remain Pretty. A missing historical preview produces an unavailable-side notice,
 without a fabricated diff or historical generation. **Generate preview** remains
-an explicit action on the working ACD. Successful generation marks an open
+an explicit action on the working ACD. Successful generation requests verification
+of an open comparison's captured inputs. Actual path or byte changes mark the
 comparison outdated. Only **Refresh** replaces its captured pair.
 Fatal parser errors remain visible in ordinary mode with their code, file, and
 revision. Source verification does not establish that structured parsing will
