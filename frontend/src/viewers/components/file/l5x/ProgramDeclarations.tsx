@@ -107,7 +107,8 @@ function ProgramDeclarations({ program, document, catalog, onOpen, onTagSelect }
 }) {
   const rows = useMemo(() => programDeclarationRows(program, document).map(row => ({
     ...row, id: row.sourcePath ?? objectKey(row.value),
-    metadata: [...Object.values(row.sourceAttributes ?? {}), ...declarationMetadataValues(row.value)], name: row.value.name, dataType: row.value.dataType, valueSummary: declarationSummaryValue(row),
+    metadata: [...Object.values(row.sourceAttributes ?? {}), ...declarationMetadataValues(row.value)], name: row.value.name, dataType: row.value.dataType,
+    get valueSummary() { return declarationSummaryValue(row); },
   })), [program, document]);
   return <DeclarationCollection rows={rows}>
     {row => <ProgramDeclarationDetails row={row} document={document} catalog={catalog} onOpen={onOpen} onTagSelect={onTagSelect} />}
