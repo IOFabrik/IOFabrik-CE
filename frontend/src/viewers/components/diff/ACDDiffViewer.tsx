@@ -133,11 +133,12 @@ function ACDDiffSession(request: DiffRenderRequest) {
       const previousPaths = originalPaths(previous).map(path => `${comparison.previous.metadata.previewPath}/${path}`);
       const currentPaths = originalPaths(current).map(path => `${comparison.current.metadata.previewPath}/${path}`);
       const match = comparison.rawSubjects.find(candidate =>
-        previousPaths.includes(candidate.record.oldRevision.path) || currentPaths.includes(candidate.record.newRevision.path));
+        previousPaths.includes(candidate.record.oldRevision.path) || currentPaths.includes(candidate.record.newRevision.path)
+        || !previous && !current && (candidate.record.file.path === request.filePath || candidate.record.file.oldPath === request.filePath));
       if (match) setRawId(match.id);
     }
     showRaw();
-  }, [comparison, selectedDetail, selection]);
+  }, [comparison, request.filePath, selectedDetail, selection]);
   const sourcePath = comparison?.current.metadata.sourcePath;
   const workingSource = sourcePath && request.repoPath && captureRequest.kind === 'working'
     && comparison.current.metadata.sourceKind === 'file'
