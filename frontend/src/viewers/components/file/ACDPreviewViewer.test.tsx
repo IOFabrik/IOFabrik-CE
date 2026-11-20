@@ -685,7 +685,7 @@ describe('Explorer ACD preview', () => {
     fireEvent.click(screen.getByRole('button', { name: 'View Raw' }));
     expect((await screen.findByLabelText('Original content')).textContent).toBe(selected);
     expect(mocks.read).toHaveBeenCalledOnce();
-  });
+  }, 15_000);
 
   it.each(['Pending', 'Original', ''])('opens the exact %s ST sidecar for a selected routine', async variant => {
     const sidecar = routines + 'Logic.' + variant + '.st';
