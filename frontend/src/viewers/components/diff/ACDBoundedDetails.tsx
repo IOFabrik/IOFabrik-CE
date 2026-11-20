@@ -10,6 +10,7 @@ import { DataTypeTable } from '../file/l5x/DataTypeTable';
 import { ACDParserStatus } from './ACDParserStatus';
 import { RoutineDiffInspector } from './l5x-layout-diff/RoutineDiffInspector';
 import { SelectedTagChanges } from './l5x-layout-diff/TagChangeTable';
+import { DataTypeMemberChanges } from './l5x-layout-diff/EntityDiffInspector';
 import { PlcProblemState } from '../shared/PlcProblemState';
 import type { L5XDiffRoutineEntity, RoutineComparisonViewProps } from './l5x-layout-diff/types';
 
@@ -173,12 +174,17 @@ export const ACDBoundedDetails = memo(function ACDBoundedDetails({ detail, isDar
         <SideDiagnostics label="Current version" value={entry.current} />
         {protectedContent && <p role="status" className="text-sm text-theme-secondary">Protected PLC content is available only as captured source. Use Raw to inspect its original bytes.</p>}
         {canCompare && !protectedContent && !declarationPair && entry.changes.length > 0 && <ComparisonPropertyGrid rows={[...entry.changes]} />}
+        {canCompare && <DataTypeMemberChanges memberDiffs={entry.dataTypeDiff?.memberDiffs} />}
         {canCompare && declarationPair && <SelectedTagChanges showUsage={declaration?.scope === 'program'}
           pair={{ previous: previousTag, current: currentTag,
             collection: declaration?.scope === 'program' ? declaration.kind === 'parameter' ? 'Parameter' : declaration.kind === 'localTag' ? 'Local tag' : 'Tag' : undefined,
             previousUsage: previousDeclaration?.attributes.Usage, currentUsage: currentDeclaration?.attributes.Usage }}
           sourceComparison={<ExportedAttributes entry={entry} compare />} />}
         {detail.state === 'context' && <CapturedContextValues entry={entry} fill={declarationView} />}
+        {canCompare && entry.dataTypeDiff && <details className="text-xs text-theme-secondary">
+          <summary className="cursor-pointer">Revision context</summary>
+          <CapturedContextValues entry={entry} />
+        </details>}
         {(entry.previous?.routine || entry.current?.routine) && <SelectedRoutine entry={entry} isDarkMode={isDarkMode} compare={canCompare} {...view} />}
         <ExportedAttributeDetails entry={entry} compare={canCompare} bounded={declarationView}
           initiallyOpen={detail.state !== 'context' && !declarationPair && !entry.previous?.routine && !entry.current?.routine} />
