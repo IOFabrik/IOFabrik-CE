@@ -10,6 +10,7 @@ import { DataTypeTable } from '../file/l5x/DataTypeTable';
 import { ACDParserStatus } from './ACDParserStatus';
 import { RoutineDiffInspector } from './l5x-layout-diff/RoutineDiffInspector';
 import { TagChangeTable } from './l5x-layout-diff/TagChangeTable';
+import { TaskScheduleComparison } from './l5x-layout-diff/TaskScheduleComparison';
 import { PlcProblemState } from '../shared/PlcProblemState';
 import type { L5XDiffRoutineEntity, RoutineComparisonViewProps } from './l5x-layout-diff/types';
 
@@ -164,12 +165,18 @@ export const ACDBoundedDetails = memo(function ACDBoundedDetails({ detail, isDar
       const currentTag = current?.kind !== 'dataType' ? current?.value : undefined;
       const declarationPair = previousTag || currentTag;
       const protectedContent = entry.previous?.item.kind === 'protected' || entry.current?.item.kind === 'protected';
+      const previousProperties = entry.previous?.properties?.model, currentProperties = entry.current?.properties?.model;
+      const previousTask = previousProperties?.kind === 'task' ? previousProperties.value : undefined;
+      const currentTask = currentProperties?.kind === 'task' ? currentProperties.value : undefined;
+      const taskPair = previousTask || currentTask;
+      const changes = taskPair ? entry.changes.filter(change => change.property !== 'scheduledProgramNames') : entry.changes;
       return <section key={index} className={declarationView ? 'flex min-h-0 min-w-0 flex-1 flex-col gap-3' : 'min-w-0 space-y-3'}>
         <h3 className="text-sm font-semibold">{entry.current?.item.name ?? entry.previous?.item.name}</h3>
         <SideDiagnostics label="Previous version" value={entry.previous} />
         <SideDiagnostics label="Current version" value={entry.current} />
         {protectedContent && <p role="status" className="text-sm text-theme-secondary">Protected PLC content is available only as captured source. Use Raw to inspect its original bytes.</p>}
-        {canCompare && !protectedContent && !declarationPair && entry.changes.length > 0 && <ComparisonPropertyGrid rows={[...entry.changes]} />}
+        {canCompare && !protectedContent && !declarationPair && changes.length > 0 && <ComparisonPropertyGrid rows={[...changes]} />}
+        {canCompare && taskPair && <TaskScheduleComparison previous={previousTask} current={currentTask} />}
         {canCompare && declarationPair && <TagChangeTable title="Declaration changes"
           pairs={[{ previous: previousTag, current: currentTag }]}
           sourceComparison={<ExportedAttributes entry={entry} compare />} />}
