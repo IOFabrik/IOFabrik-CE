@@ -81,7 +81,7 @@ describe('bounded captured ACD comparison', () => {
     expect(screen.queryByRole('tab')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
     expect(screen.getByRole('group', { name: 'Current original' })).toHaveTextContent(tagPath);
-    expect(await downloadCapturedOriginal('current')).toEqual(new TextEncoder().encode(source + '\n'));
+    expect(Array.from(await downloadCapturedOriginal('current'))).toEqual(Array.from(new TextEncoder().encode(source + '\n')));
   });
 
   it('routes footer View Raw to the active declaration or routine while ordinary Raw keeps its selection', async () => {
