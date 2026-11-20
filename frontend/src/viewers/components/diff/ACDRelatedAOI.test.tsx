@@ -61,12 +61,12 @@ it.each(['previous', 'current'] as const)('opens the AOI collections and its own
     expect(table).not.toHaveTextContent('ProgramOnly');
     fireEvent.click(screen.getByRole('tab', { name: 'P' }));
   }
-  fireEvent.click(await within(screen.getByRole('region', { name: `${label} captured context` })).findByRole('button', { name: 'Routine: Logic' }));
+  fireEvent.click(await within(await screen.findByRole('region', { name: `${label} captured context` })).findByRole('button', { name: 'Routine: Logic' }));
   const routine = await screen.findByRole('region', { name: `${label} routine source` });
   await waitFor(() => expect(routine).toHaveTextContent(`AOIValue := ${side === 'previous' ? 11 : 12};`));
   expect(routine).not.toHaveTextContent('Value := 2;');
   fireEvent.click(screen.getByRole('tab', { name: 'P' }));
-  fireEvent.click(await within(screen.getByRole('region', { name: `${label} captured context` })).findByRole('button', { name: 'Routine: Logic' }));
+  fireEvent.click(await within(await screen.findByRole('region', { name: `${label} captured context` })).findByRole('button', { name: 'Routine: Logic' }));
   expect(screen.getAllByRole('tab', { name: `AOI P / Logic · ${label}` })).toHaveLength(1);
   await screen.findByRole('region', { name: `${label} routine source` });
   fireEvent.click(screen.getByRole('button', { name: 'View Raw' }));
