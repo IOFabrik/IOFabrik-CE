@@ -17,26 +17,42 @@ import (
 // comparisonContentIdentity reads no normalized models and retains only hashes.
 // Metadata and notification generations remain independent capture race fences.
 func (f *FileWatcherService) comparisonContentIdentity(ctx context.Context, w *comparisonWatch) (string, error) {
+	inputs, err := f.comparisonContentInputs(ctx, w)
+	if err != nil {
+		return "", err
+	}
+	return comparisonContentDigest(inputs), nil
+}
+
+func (f *FileWatcherService) comparisonContentInputs(ctx context.Context, w *comparisonWatch) (map[string]string, error) {
 	f.mu.Lock()
+	if f.comparisonWatches[w.id] != w {
+		f.mu.Unlock()
+		return nil, fmt.Errorf("comparison monitoring released")
+	}
 	scopes := append([]comparisonWatchScope(nil), w.scopes...)
 	git := f.comparisonGit
 	for suspension := range f.suspensions {
 		for _, scope := range scopes {
 			if comparisonWatchRelevant(scope, suspension.path) {
 				f.mu.Unlock()
-				return "", fmt.Errorf("comparison input publication is in progress")
+				return nil, fmt.Errorf("comparison input publication is in progress")
 			}
 		}
 	}
 	f.mu.Unlock()
 	if git == nil {
-		return "", fmt.Errorf("comparison inputs unavailable")
+		return nil, fmt.Errorf("comparison inputs unavailable")
 	}
 	gitIdentity, _, err := git.comparisonWatchGitIdentity(ctx, w.repo, w.request)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	records := map[string]string{}
+	old, current, err := git.comparisonPair(ctx, w.repo, w.request)
+	if err != nil {
+		return nil, err
+	}
+	records := map[string]string{"git": gitIdentity, "pair": fmt.Sprintf("%q:%q", old, current)}
 	add := func(name string, info fs.FileInfo, readErr error) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -44,7 +60,7 @@ func (f *FileWatcherService) comparisonContentIdentity(ctx context.Context, w *c
 		if _, exists := records[name]; exists {
 			return nil
 		}
-		if len(records) >= maxComparisonWatchEntries {
+		if len(records) >= maxComparisonWatchEntries+2 {
 			return fmt.Errorf("comparison verification limit")
 		}
 		if comparisonPathAbsent(readErr) {
@@ -74,7 +90,7 @@ func (f *FileWatcherService) comparisonContentIdentity(ctx context.Context, w *c
 		if !scope.recursive {
 			info, err := os.Lstat(scope.path)
 			if err = add(scope.path, info, err); err != nil {
-				return "", err
+				return nil, err
 			}
 			continue
 		}
@@ -90,21 +106,24 @@ func (f *FileWatcherService) comparisonContentIdentity(ctx context.Context, w *c
 				return add(path, info, err)
 			})
 			if err != nil {
-				return "", err
+				return nil, err
 			}
 		}
 	}
+	return records, nil
+}
+
+func comparisonContentDigest(records map[string]string) string {
 	keys := make([]string, 0, len(records))
 	for name := range records {
 		keys = append(keys, name)
 	}
 	sort.Strings(keys)
 	hash := sha256.New()
-	fmt.Fprintf(hash, "git:%s\n", gitIdentity)
 	for _, name := range keys {
 		fmt.Fprintf(hash, "%q:%s\n", name, records[name])
 	}
-	return hex.EncodeToString(hash.Sum(nil)), nil
+	return hex.EncodeToString(hash.Sum(nil))
 }
 
 func comparisonContentFile(ctx context.Context, name string, before fs.FileInfo) (string, error) {

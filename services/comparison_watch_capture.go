@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"path/filepath"
 	"reflect"
@@ -14,6 +15,7 @@ type comparisonCaptureFence struct {
 	baseline     *ComparisonWatchBaseline
 	expected     *ComparisonWatchBaseline
 	dependencies map[comparisonWatchScope]string
+	inputs       map[string]string // Hashes armed before reads; never captured-content storage.
 	changed      bool
 }
 
@@ -59,6 +61,9 @@ func (g *GitService) comparisonCaptureWatch(ctx context.Context, repo string, re
 		}
 		if checked.State == "watching" {
 			fence.expected = comparisonWatchBaseline(checked)
+			if err := fence.captureInputs(ctx); err != nil {
+				return nil, err
+			}
 		}
 
 		// Failed monitoring may still accompany inspectable immutable originals, but
@@ -105,15 +110,18 @@ func (fence *comparisonCaptureFence) finish(ctx context.Context) (*ComparisonWat
 	if err := fence.checkDependencies(ctx); err != nil {
 		return nil, err
 	}
-	// Install the byte baseline only after the captured originals and all race
-	// fences are complete. Activity during this scan cannot be acknowledged away.
+	// Verify the pre-read inputs, then install that original identity. A late
+	// live scan must never acknowledge bytes that were not returned by capture.
 	w := fence.lease
 	w.op.Lock()
-	content, err := fence.service.comparisonContentIdentity(ctx, w)
+	inputs, err := fence.service.comparisonContentInputs(ctx, w)
+	if err == nil && !reflect.DeepEqual(inputs, fence.inputs) {
+		err = fmt.Errorf("comparison inputs changed")
+	}
 	fence.service.mu.Lock()
 	state = fence.service.comparisonStateLocked(w)
-	if err == nil && comparisonWatchMatches(state, fence.baseline) {
-		w.contentBaseline = content
+	if err == nil && fence.service.comparisonWatches[w.id] == w && comparisonWatchMatches(state, fence.baseline) {
+		w.contentBaseline = comparisonContentDigest(fence.inputs)
 		w.changed = false
 	} else if err == nil {
 		err = fmt.Errorf("comparison monitoring changed")
@@ -195,6 +203,76 @@ func (fence *comparisonCaptureFence) bindInputScope(ctx context.Context, scope c
 	}
 	fence.dependencies[scope] = observed
 	fence.expected = comparisonWatchBaseline(after)
+	return fence.captureInputs(ctx)
+}
+
+// Scope expansion may add hashes, but cannot replace an already armed input.
+func (fence *comparisonCaptureFence) captureInputs(ctx context.Context) error {
+	w, service := fence.lease, fence.service
+	w.op.Lock()
+	service.mu.Lock()
+	active := service.comparisonWatches[w.id] == w && !w.unavailable
+	service.mu.Unlock()
+	if !active {
+		w.op.Unlock()
+		return nil
+	}
+	inputs, err := service.comparisonContentInputs(ctx, w)
+	w.op.Unlock()
+	if err != nil {
+		service.failComparisonWatch(w)
+		return nil
+	}
+	for name, expected := range fence.inputs {
+		if inputs[name] != expected {
+			fence.changed = true
+			return fmt.Errorf("comparison inputs changed")
+		}
+	}
+	fence.inputs = inputs
+	return nil
+}
+
+func (fence *comparisonCaptureFence) capturedInput(name, digest string) {
+	if fence != nil && fence.inputs != nil && fence.inputs[filepath.Clean(name)] != digest {
+		fence.changed = true
+	}
+}
+
+func (fence *comparisonCaptureFence) capturedBytes(name string, data []byte) {
+	if fence == nil || fence.inputs == nil {
+		return
+	}
+	fence.capturedInput(name, fmt.Sprintf("%x", sha256.Sum256(data)))
+}
+
+func (fence *comparisonCaptureFence) capturedPair(old, current string) {
+	fence.capturedInput("pair", fmt.Sprintf("%q:%q", old, current))
+}
+
+func (fence *comparisonCaptureFence) capturedRevision(repo string, revision ComparisonRevision) {
+	if fence == nil {
+		return
+	}
+	name := filepath.Join(repo, filepath.FromSlash(revision.Path))
+	if revision.State == "present" {
+		// ComparisonRevision.Content is the original Go byte string, without
+		// frontend decoding, newline conversion, or model normalization.
+		fence.capturedBytes(name, []byte(revision.Content))
+	}
+	if revision.State == "absent" {
+		fence.capturedInput(name, "absent")
+	}
+}
+
+func (fence *comparisonCaptureFence) captureLFSInput(ctx context.Context, name, digest string) error {
+	if digest == "" {
+		return fence.bindReadPath(ctx, name)
+	}
+	fence.capturedInput(name, digest)
+	if fence.changed {
+		return fmt.Errorf("comparison payload changed")
+	}
 	return nil
 }
 func (fence *comparisonCaptureFence) checkDependencies(ctx context.Context) error {
