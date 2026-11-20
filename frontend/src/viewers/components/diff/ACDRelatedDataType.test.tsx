@@ -65,7 +65,7 @@ it.each(['previous', 'current'] as const)('opens the %s captured Inner definitio
   await within(selected).findByRole('row', { name: new RegExp(`Value ${side === 'previous' ? 'DINT' : 'REAL'}`) });
   expect(screen.getByRole('tab', { name: `Inner · ${label}` })).toHaveAttribute('aria-selected', 'true');
   fireEvent.click(screen.getByRole('tab', { name: 'Outer' }));
-  fireEvent.click(await within(screen.getByRole('region', { name: `${label} captured context` })).findByRole('button', { name: 'Open Inner' }));
+  fireEvent.click(await within(await screen.findByRole('region', { name: `${label} captured context` })).findByRole('button', { name: 'Open Inner' }));
   expect(screen.getAllByRole('tab', { name: `Inner · ${label}` })).toHaveLength(1);
   await screen.findByRole('region', { name: `${label} captured context` });
   fireEvent.click(screen.getByRole('button', { name: 'View Raw' }));
