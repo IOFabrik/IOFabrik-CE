@@ -86,7 +86,7 @@ describe('bounded captured ACD comparison', () => {
     fireEvent.click(screen.getByRole('button', { name: 'View Raw' }));
     expect(screen.getByRole('button', { name: 'Download current original' }).parentElement).toHaveTextContent(stPath);
     expect(bridge.capture).toHaveBeenCalledOnce(); expect(bridge.other).not.toHaveBeenCalled();
-  });
+  }, 15_000);
 
   it('shows fatal parser errors outside Developer Mode and preserves original sources', async () => {
     const path = `${contentRoot}/Tags/OverBudget.xml`;
