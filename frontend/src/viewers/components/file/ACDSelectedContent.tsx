@@ -180,9 +180,10 @@ function SelectedEntity({ index, source, selection, showRaw, onOpen }: {
   </div>;
 }
 
-function ACDCollection({ index, source, selection, showRaw, onOpen }: {
+function ACDCollection({ index, source, selection, showRaw, onOpen, onSelectionChange }: {
   index: ExplodedPreviewIndex; source: CapturedACDSource;
   selection: Extract<ACDContentSelection, { kind: 'collection' }>; showRaw: (path?: string) => void; onOpen?: OpenSelection;
+  onSelectionChange?: (path?: string) => void;
 }) {
   const rows = useMemo(() => index.declarations.filter(entry => entry.scope === selection.scope
     && (entry.ownerPath ?? '') === selection.ownerPath && selection.kinds.includes(entry.kind)).map((entry, occurrence) => ({
@@ -191,6 +192,8 @@ function ACDCollection({ index, source, selection, showRaw, onOpen }: {
       collection: entry.kind === 'tag' ? 'Tags' : entry.kind === 'parameter' ? 'Parameters' : entry.kind === 'localTag' ? 'Local Tags' : 'Data Types',
       valueSummary: 'Inspect value',
     })), [index, selection]);
+  const expanded = useCallback((row?: typeof rows[number]) => onSelectionChange?.(row?.entry.sourcePath), [onSelectionChange]);
+  useEffect(() => () => onSelectionChange?.(undefined), [onSelectionChange]);
   const owners = [...index.programs, ...index.aois].filter(owner => owner.kind === selection.scope && owner.sourcePath === selection.ownerPath);
   const supplied = owners.length === 1 ? owners[0].declarationCollections : undefined;
   const unavailable = owners.length === 1 && hasUnavailableOwnerDeclarations(index, owners[0]);
@@ -205,6 +208,7 @@ function ACDCollection({ index, source, selection, showRaw, onOpen }: {
     <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-hidden p-4">
       {unavailable && <p role="status" className="text-sm text-theme-secondary">Some declaration metadata is unavailable. View the owning original to inspect the captured collection.</p>}
       {rows.length > 0 && <DeclarationCollection rows={rows} label={selection.scope === 'program' ? 'Program declarations' : selection.name}
+        onExpandedChange={expanded}
         searchLabel={selection.scope === 'aoi' ? 'Find AOI declaration' : undefined}>
         {row => <SelectedEntity index={index} source={source} selection={row.selection} showRaw={showRaw} onOpen={onOpen} />}
       </DeclarationCollection>}
@@ -219,6 +223,7 @@ function ACDCollection({ index, source, selection, showRaw, onOpen }: {
 function ACDSelectedContent(props: {
   index: ExplodedPreviewIndex; source: CapturedACDSource; selection: ACDContentSelection;
   showRaw: (path?: string) => void; onOpen?: OpenSelection;
+  onSelectionChange?: (path?: string) => void;
 }) {
   return props.selection.kind === 'collection'
     ? <ACDCollection {...props} selection={props.selection} />

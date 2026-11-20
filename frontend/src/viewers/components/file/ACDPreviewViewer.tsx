@@ -150,7 +150,7 @@ const PreviewRaw = memo(function PreviewRaw({ content, path, onSelect, filePath 
   </CapturedRawFiles>;
 });
 
-function PreviewTab({ index, source, entry, showRaw, onOpen, fbdSheetIndex, onFbdSheetIndexChange }: {
+function PreviewTab({ index, source, entry, showRaw, onOpen, fbdSheetIndex, onFbdSheetIndexChange, onSelectionChange }: {
   index: ExplodedPreviewIndex;
   source: VerifiedExplodedPreviewSource;
   entry: ACDBrowseEntry;
@@ -158,13 +158,14 @@ function PreviewTab({ index, source, entry, showRaw, onOpen, fbdSheetIndex, onFb
   onOpen: (selection: ACDContentSelection) => void;
   fbdSheetIndex?: number;
   onFbdSheetIndexChange: (id: string, sheetIndex: number) => void;
+  onSelectionChange?: (path?: string) => void;
 }) {
   const { selection } = entry;
   const changeSheet = useCallback((sheetIndex: number) => onFbdSheetIndexChange(entry.id, sheetIndex), [entry.id, onFbdSheetIndexChange]);
   return selection.kind === 'routine'
     ? <ACDSelectedRoutine index={index} source={source} selection={selection.entry} showRaw={() => showRaw(acdSelectionSource(index, selection))}
       fbdSheetIndex={fbdSheetIndex} onFbdSheetIndexChange={changeSheet} />
-    : <ACDSelectedContent index={index} source={source} selection={selection} showRaw={path => showRaw(path ?? acdSelectionSource(index, selection))} onOpen={onOpen} />;
+    : <ACDSelectedContent index={index} source={source} selection={selection} showRaw={path => showRaw(path ?? acdSelectionSource(index, selection))} onOpen={onOpen} onSelectionChange={onSelectionChange} />;
 }
 
 function CheckingPreview() {
@@ -206,6 +207,17 @@ function PreviewPanel({ filePath, revisionKey, content, eligible, canRegenerate,
     }
   }, [tabs, activeId]);
   const [rawPath, setRawPath] = useState('');
+  const [collectionSource, setCollectionSource] = useState<{ index?: ExplodedPreviewIndex; id: string | null; path?: string }>();
+  const onCollectionSelectionChange = useCallback((path?: string) => {
+    setCollectionSource(path ? { index: content?.index, id: activeId, path } : undefined);
+  }, [activeId, content?.index]);
+  const showRawForSelection = useCallback((showRaw: () => void, path?: string) => {
+    const entry = activeId && organizer?.selections.get(activeId);
+    const expanded = collectionSource?.index === content?.index && collectionSource?.id === activeId ? collectionSource?.path : undefined;
+    const sourcePath = path ?? expanded ?? (entry && content?.index ? acdSelectionSource(content.index, entry.selection) : undefined);
+    if (sourcePath) setRawPath(sourcePath);
+    showRaw();
+  }, [activeId, collectionSource, content?.index, organizer]);
   const reason = eligible ? content?.reason : captureFailures.unsafe;
   const recoveryActions = (
     <div className="flex flex-wrap justify-center gap-2 pt-2">
@@ -223,13 +235,14 @@ function PreviewPanel({ filePath, revisionKey, content, eligible, canRegenerate,
 
   return (
     <PlcModeViewer key={revisionKey} filePath={filePath}
+      onViewRaw={showRawForSelection}
       actions={canRegenerate && !reason && (
         <Button size="sm" variant="secondary" onClick={generate} disabled={regenerating}>
           Generate preview
         </Button>
       )}
       pretty={showRaw => {
-        if (reason) return problem(showRaw);
+        if (reason) return problem(() => showRawForSelection(showRaw));
         if (!content?.index || !content.source) return <CheckingPreview />;
         const index = content.index, source = content.source;
         const navigator = <L5XProjectOrganizer programs={[]} className="flex-1">
@@ -244,8 +257,9 @@ function PreviewPanel({ filePath, revisionKey, content, eligible, canRegenerate,
           {tabs.map(tab => <div key={tab.id} hidden={tab.id !== activeId} className="h-full min-h-0 flex-col overflow-hidden"
             style={{ display: tab.id === activeId ? 'flex' : 'none' }}>
             {organizer?.selections.has(tab.id) ? <PreviewTab index={index} source={source} entry={organizer.selections.get(tab.id)!} onOpen={onOpen}
+              onSelectionChange={tab.id === activeId ? onCollectionSelectionChange : undefined}
               fbdSheetIndex={tab.fbdSheetIndex} onFbdSheetIndexChange={changeSheet}
-              showRaw={path => { if (path) setRawPath(path); showRaw(); }} />
+              showRaw={path => showRawForSelection(showRaw, path)} />
               : <p role="status" className="p-4 text-sm text-theme-secondary">This entry is unavailable in the current preview. Select another entry or close this tab.</p>}
           </div>)}
           {!tabs.length && <p className="p-4 text-sm text-theme-secondary">Select an entry in the Project Organizer.</p>}

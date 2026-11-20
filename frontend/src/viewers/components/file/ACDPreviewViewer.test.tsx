@@ -430,8 +430,7 @@ describe('Explorer ACD preview', () => {
     expect(container.querySelector('.fbd-diagram')).toHaveAttribute('data-sheet-number', '2');
     expect(screen.getByRole('tab', { name: 'Sheet 2' })).toHaveFocus();
     expect(mocks.file.mock.calls.filter(call => call[3] === programPath)).toHaveLength(1);
-    fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Select captured file Fixture.preview/' + programPath }));
+    fireEvent.click(screen.getByRole('button', { name: 'View Raw' }));
     await screen.findByLabelText('Original content');
     fireEvent.click(screen.getByRole('button', { name: 'Pretty' }));
     expect(screen.getByRole('tab', { name: 'Sheet 2' })).toHaveAttribute('aria-selected', 'true');
@@ -636,6 +635,58 @@ describe('Explorer ACD preview', () => {
     expect((await screen.findByLabelText('Original content')).textContent).toBe(aoiOriginalST);
   });
 
+  it('routes footer View Raw to the active captured routine while ordinary Raw keeps its selection', async () => {
+    mocks.read.mockResolvedValue(capture(fixture()));
+    render(<ACDPreviewViewer filePath={acdPath} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Expand P' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Sequence' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'View original' }));
+    expect((await screen.findByLabelText('Original content')).textContent).toBe(originalXML);
+    fireEvent.click(screen.getByRole('button', { name: 'Pretty' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Logic' }));
+    await screen.findByRole('button', { name: 'View original' });
+    fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
+    expect((await screen.findByLabelText('Original content')).textContent).toBe(originalXML);
+    fireEvent.click(screen.getByRole('button', { name: 'Pretty' }));
+    fireEvent.click(screen.getByRole('button', { name: 'View Raw' }));
+    expect((await screen.findByLabelText('Original content')).textContent).toBe(originalST);
+    expect(mocks.read).toHaveBeenCalledOnce();
+  });
+
+  it('routes footer View Raw to the expanded declaration in a multi-file captured collection', async () => {
+    const selected = '<Tag Name="Selected" TagType="Base" DataType="DINT"><Data Format="L5K"><![CDATA[42]]></Data></Tag>';
+    mocks.read.mockResolvedValue(capture(fixture({
+      [root + '/Tags/A_First.xml']: '<Tag Name="First" TagType="Base" DataType="DINT"/>',
+      [root + '/Tags/Z_Selected.xml']: selected,
+    })));
+    render(<ACDPreviewViewer filePath={acdPath} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Expand P' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Logic' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'View original' }));
+    expect((await screen.findByLabelText('Original content')).textContent).toBe(originalST);
+    fireEvent.click(screen.getByRole('button', { name: 'Pretty' }));
+    await openDeclaration('Controller tag Selected');
+    await screen.findByRole('button', { name: 'View original' });
+    fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
+    expect((await screen.findByLabelText('Original content')).textContent).toBe(originalST);
+    fireEvent.click(screen.getByRole('button', { name: 'Pretty' }));
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Find program declaration' }), { target: { value: 'First' } });
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Collapse Selected' })).not.toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: 'View Raw' }));
+    expect((await screen.findByLabelText('Original content')).textContent).toBe(originalST);
+    fireEvent.click(screen.getByRole('button', { name: 'Pretty' }));
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Find program declaration' }), { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Expand Selected' }));
+    await screen.findByRole('button', { name: 'View original' });
+    fireEvent.click(screen.getByRole('button', { name: 'View Raw' }));
+    expect((await screen.findByLabelText('Original content')).textContent).toBe(selected);
+    fireEvent.click(screen.getByRole('button', { name: 'Pretty' }));
+    fireEvent.click(screen.getAllByRole('button', { name: 'Collapse Selected' })[0]);
+    fireEvent.click(screen.getByRole('button', { name: 'View Raw' }));
+    expect((await screen.findByLabelText('Original content')).textContent).toBe(selected);
+    expect(mocks.read).toHaveBeenCalledOnce();
+  });
+
   it.each(['Pending', 'Original', ''])('opens the exact %s ST sidecar for a selected routine', async variant => {
     const sidecar = routines + 'Logic.' + variant + '.st';
     const text = 'Count := 42;\r\n';
@@ -758,9 +809,8 @@ describe('Explorer ACD preview', () => {
     await act(async () => completeST(Buffer.from(originalST).toString('base64')));
     expect(screen.getByRole('button', { name: 'Sequence' })).toHaveAttribute('aria-pressed', 'true');
     expect(screen.queryByText('Count := 9;')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Select captured file Fixture.preview/' + routines + 'Sequence.xml' }));
-    expect(screen.getByRole('button', { name: 'Select captured file Fixture.preview/' + routines + 'Sequence.xml' })).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(screen.getByRole('button', { name: 'View Raw' }));
+    expect(await screen.findByRole('button', { name: 'Select captured file Fixture.preview/' + routines + 'Sequence.xml' })).toHaveAttribute('aria-pressed', 'true');
     expect((await screen.findByLabelText('Original content')).textContent).toBe(originalXML);
   });
 

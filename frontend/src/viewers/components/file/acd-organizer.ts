@@ -35,7 +35,9 @@ export function acdSelectionTitle(selection: ACDBrowseSelection): string {
 export function acdSelectionSource(index: ExplodedPreviewIndex, selection: ACDBrowseSelection): string | undefined {
   if (selection.kind === 'routine') return selection.entry.structuredTextPath ?? selection.entry.sourcePath;
   if (selection.kind !== 'collection') return selection.entry.sourcePath;
-  return selection.ownerPath || index.declarations.find(entry => entry.scope === selection.scope && selection.kinds.includes(entry.kind))?.sourcePath;
+  const paths = [...new Set(index.declarations.filter(entry => entry.scope === selection.scope
+    && (entry.ownerPath ?? '') === selection.ownerPath && selection.kinds.includes(entry.kind)).map(entry => entry.sourcePath))];
+  return paths.length === 1 ? paths[0] : undefined;
 }
 
 /** Every selection keeps its physical owner in the same immutable capture. */
