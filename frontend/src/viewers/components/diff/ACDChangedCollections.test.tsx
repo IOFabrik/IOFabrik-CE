@@ -78,7 +78,7 @@ it.each(['added', 'removed'] as const)('keeps only the applicable captured side 
 });
 
 it('keeps equal names in other owners and declaration collections as unchanged context', async () => {
-  const otherPath = aoiPath.replaceAll('Calc', 'Other');
+  const otherPath = aoiPath.replace(/Calc/g, 'Other');
   const before = definition(declaration('parameter', 'Tag10'), declaration('localTag', 'Tag10'));
   const after = definition(declaration('parameter', 'Tag10', 'REAL'), declaration('localTag', 'Tag10'));
   const other = definition(declaration('parameter', 'Tag10'), '', 'Other');
