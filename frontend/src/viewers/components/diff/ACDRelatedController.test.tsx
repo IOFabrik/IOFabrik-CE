@@ -68,7 +68,7 @@ it.each(['previous', 'current'] as const)('opens the %s captured Controller Tags
   expect(Array.from(await downloadCapturedOriginal(side))).toEqual(Array.from(Buffer.from(original.contentBase64, 'base64')));
   fireEvent.click(screen.getByRole('button', { name: 'Pretty' }));
   fireEvent.click(screen.getByRole('tab', { name: 'C' }));
-  fireEvent.click(await within(screen.getByRole('region', { name: `${label} captured context` })).findByRole('button', { name: 'Controller Tags' }));
+  fireEvent.click(await within(await screen.findByRole('region', { name: `${label} captured context` })).findByRole('button', { name: 'Controller Tags' }));
   expect(screen.getAllByRole('tab', { name: title })).toHaveLength(1);
   expect(bridge.other).not.toHaveBeenCalled();
   expect(bridge.file).not.toHaveBeenCalled();
