@@ -49,3 +49,11 @@ it('keeps an exported zero RPI distinct from a missing connection list', () => {
   expect(comparison.getByRole('region', { name: 'Previous version connection settings' })).toHaveTextContent('No connections supplied.');
   expect(comparison.getByRole('table', { name: 'Current version connections' })).toHaveTextContent('0 microseconds');
 });
+
+it('preserves empty connection settings separately from settings that were not supplied', () => {
+  const comparison = show(moduleConnectionSource('<Connection Name="Main" RPI="11111" Type=""/>'),
+    moduleConnectionSource('<Connection Name="Main" RPI="22222"/>'));
+  const cells = (side: string) => within(comparison.getByRole('table', { name: `${side} version connections` })).getAllByRole('cell');
+  expect(cells('Previous')[2]).toHaveTextContent('Empty');
+  expect(cells('Current')[2]).toHaveTextContent('Not supplied');
+});

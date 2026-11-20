@@ -18,10 +18,10 @@ export const ConnectionRpiComparison = memo(function ConnectionRpiComparison({ p
                 <thead><tr>{['Connection', 'RPI', 'Type', 'Input data type', 'Output data type', 'Unicast'].map(label =>
                   <th key={label} className="whitespace-nowrap border-b border-theme-default p-2 font-semibold">{label}</th>)}</tr></thead>
                 <tbody>{side.connections.map((connection, index) => <tr key={index}>
-                  {[connection.name || undefined,
+                  {[connection.name,
                     connection.rpiMicroseconds === undefined ? undefined : `${connection.rpiMicroseconds.toLocaleString('en-US')} microseconds`,
                     connection.type, connection.inputDataType, connection.outputDataType, connection.unicast?.toString()].map((value, column) =>
-                    <td key={column} className="whitespace-nowrap border-b border-theme-default p-2">{value ?? 'Not supplied'}</td>)}
+                    <td key={column} className="whitespace-nowrap border-b border-theme-default p-2">{value === '' ? 'Empty' : value ?? 'Not supplied'}</td>)}
                 </tr>)}</tbody>
               </table></div>}
         </section>)}
