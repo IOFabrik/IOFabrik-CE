@@ -1,11 +1,8 @@
-import { memo, useMemo, useState, type ReactNode } from 'react';
-import { findSourceElement, SourceAttributeInspector, TagTable, type NormalizedController, type NormalizedProgram, type NormalizedTag, type PlcDocument } from 'ladder-visualizer';
-import { Button } from '../../../../shared/ui/button';
-import { Input } from '../../../../shared/ui/input';
-import { Select } from '../../../../shared/ui/select';
+import { memo, useMemo, type ReactNode } from 'react';
+import { findSourceElement, MetadataTable, SourceAttributeInspector, TagTable, type ContinuousColumn, type NormalizedController, type NormalizedProgram, type NormalizedTag, type PlcDocument } from 'ladder-visualizer';
 import { DeclarationDetails, type Declaration } from './DeclarationView';
 import { formatMetadataValue } from './metadata-model';
-import OrderedItems from './OrderedItems';
+import { declarationMetadataValues } from './declaration-metadata';
 import type { TabData } from './useTabs';
 
 export type ProgramDeclarationRow = ({
@@ -60,13 +57,15 @@ export const ProgramDeclarationDetails = memo(function ProgramDeclarationDetails
   onTagSelect?: (tag: NormalizedTag) => void;
 }) {
   return <>
-    {row.kind === 'tag' ? <><TagTable tags={[row.value]} dataTypes={catalog} onTagSelect={onTagSelect} />
+    {row.kind === 'tag' ? <><div className="h-80"><TagTable tags={[row.value]} dataTypes={catalog} onTagSelect={onTagSelect} /></div>
       <div className="h-80"><SourceAttributeInspector tableOnly pinName className="l5x-attribute-table" document={document} value={row.value} initialPath={row.sourcePath} /></div></>
       : <DeclarationDetails declaration={row.value} catalog={catalog} onOpen={onOpen} document={document} sourcePath={row.sourcePath} />}
   </>;
 });
 
 export interface DeclarationCollectionRow {
+  id?: string;
+  metadata?: readonly unknown[];
   name: string;
   dataType?: string;
   usage?: string;
@@ -74,44 +73,29 @@ export interface DeclarationCollectionRow {
   valueSummary: string;
 }
 
+const rowIdentities = new WeakMap<object, string>();
+let nextRowIdentity = 0;
+const objectKey = (row: object) => {
+  if (!rowIdentities.has(row)) rowIdentities.set(row, String(nextRowIdentity++));
+  return rowIdentities.get(row)!;
+};
+const rowKey = (row: DeclarationCollectionRow) => row.id ?? objectKey(row);
+const searchValues = (row: DeclarationCollectionRow) => [row.name, row.dataType, row.usage, row.collection, ...row.metadata ?? []];
+
 /** Shared list controls for normalized L5X rows and bounded ACD index rows. */
 function DeclarationCollectionView<Row extends DeclarationCollectionRow>({ rows, label = 'Program declarations', searchLabel = 'Find program declaration', children }: {
   rows: readonly Row[]; label?: string; searchLabel?: string; children: (row: Row) => ReactNode;
 }) {
-  const [query, setQuery] = useState('');
-  const [usage, setUsage] = useState('all');
-  const [sort, setSort] = useState<'source' | 'ascending' | 'descending'>('source');
-  const usageKey = (value: string | undefined) => JSON.stringify([value ?? null]);
-  const options = useMemo(() => [
-    { value: 'all', label: 'All usages' },
-    ...Array.from(new Set(rows.map(row => row.usage))).map(value => ({ value: usageKey(value), label: formatMetadataValue(value) })),
-  ], [rows]);
-  const filtered = useMemo(() => {
-    const visible = rows.filter(row => (usage === 'all' || usageKey(row.usage) === usage)
-      && `${row.name} ${row.dataType ?? ''} ${row.usage ?? ''}`.toLowerCase().includes(query.trim().toLowerCase()));
-    if (sort !== 'source') visible.sort((left, right) => left.name.localeCompare(right.name) * (sort === 'ascending' ? 1 : -1));
-    return visible;
-  }, [rows, usage, query, sort]);
   const collections = rows.some(row => row.collection !== undefined);
-  return <section aria-label={label === 'Program declarations' ? 'Parameters and Local Tags' : label} className="space-y-3">
-    <div className="flex flex-wrap gap-2">
-      <Input aria-label={searchLabel} placeholder="Find a name or data type" className="h-9 min-w-40 flex-1 text-xs"
-        value={query} onChange={event => setQuery(event.target.value)} />
-      <div className="min-w-40" role="group" aria-label="Filter by Usage"><Select value={usage} onValueChange={setUsage} options={options} /></div>
-      <Button size="sm" variant="secondary" aria-label="Sort by name" onClick={() => setSort(sort === 'ascending' ? 'descending' : 'ascending')}>
-        Name {sort === 'ascending' ? 'ascending' : sort === 'descending' ? 'descending' : 'source order'}
-      </Button>
-    </div>
-    <OrderedItems items={filtered} label={label} summaryHeader="Name" summary={row => row.name} columns={[
-      { header: 'Data type', render: row => formatMetadataValue(row.dataType) },
-      ...(collections ? [{ header: 'Collection', render: (row: Row) => row.collection }] : []),
-      { header: 'Usage', render: row => formatMetadataValue(row.usage) },
-      { header: 'Value / default', render: row => row.valueSummary },
-    ]}>
-      {children}
-    </OrderedItems>
-    {!filtered.length && <p className="text-xs text-theme-secondary">No matching declarations. Change the filters or select another collection.</p>}
-  </section>;
+  const columns = useMemo<ContinuousColumn<Row>[]>(() => [
+    { key: 'name', label: 'Name', value: row => row.name },
+    { key: 'dataType', label: 'Data type', value: row => row.dataType, render: row => formatMetadataValue(row.dataType) },
+    ...(collections ? [{ key: 'collection', label: 'Collection', value: (row: Row) => row.collection }] : []),
+    { key: 'usage', label: 'Usage', value: row => row.usage, render: row => formatMetadataValue(row.usage) },
+    { key: 'value', label: 'Value / default', render: row => row.valueSummary },
+  ], [collections]);
+  return <MetadataTable rows={rows} getKey={rowKey} searchValues={searchValues} columns={columns}
+    label={label === 'Program declarations' ? 'Parameters and Local Tags' : label} searchLabel={searchLabel} renderDetail={children} />;
 }
 
 export const DeclarationCollection = memo(DeclarationCollectionView) as typeof DeclarationCollectionView;
@@ -122,7 +106,9 @@ function ProgramDeclarations({ program, document, catalog, onOpen, onTagSelect }
   onTagSelect?: (tag: NormalizedTag) => void;
 }) {
   const rows = useMemo(() => programDeclarationRows(program, document).map(row => ({
-    ...row, name: row.value.name, dataType: row.value.dataType, valueSummary: declarationSummaryValue(row),
+    ...row, id: row.sourcePath ?? objectKey(row.value),
+    metadata: [...Object.values(row.sourceAttributes ?? {}), ...declarationMetadataValues(row.value)], name: row.value.name, dataType: row.value.dataType,
+    get valueSummary() { return declarationSummaryValue(row); },
   })), [program, document]);
   return <DeclarationCollection rows={rows}>
     {row => <ProgramDeclarationDetails row={row} document={document} catalog={catalog} onOpen={onOpen} onTagSelect={onTagSelect} />}

@@ -16,6 +16,8 @@ export const ACDParserStatus = memo(function ACDParserStatus({ label, diagnostic
       <summary>Parser error details</summary>
       <ul className="max-h-48 space-y-2 overflow-auto">
         {issues.slice(0, 20).map((issue, index) => <li key={index}>
+          {label === 'Comparison' && 'revision' in issue && (issue.revision === 'previous' || issue.revision === 'current')
+            && <p>{issue.revision === 'previous' ? 'Previous version' : 'Current version'}</p>}
           <code>{issue.code}</code>
           <p>{issue.message}</p>
           {issue.path && <p>{issue.path}</p>}

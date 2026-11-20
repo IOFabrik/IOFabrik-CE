@@ -6,6 +6,7 @@ import { ICON_SIZES } from '../../../shared/constants';
 import { Button } from '../../../shared/ui/button';
 import { useRepo } from '../../../domain/repo/context/RepoContext';
 import { getACDPreviewSourcePath } from '../../../domain/repo/preview-path';
+import { isWindowsDesktop } from '../../../shared/runtime/window';
 import { useCapturedPlcReview } from './useCapturedPlcReview';
 import LoadingState from '../../../shared/ui/LoadingState';
 import type { DiffRenderRequest } from '../../registry/diff-registry';
@@ -18,10 +19,10 @@ import { ACDParserStatus } from './ACDParserStatus';
 import { ACDOriginalSource } from './ACDOriginalSource';
 import { L5XDiffNavigator } from './l5x-layout-diff/L5XDiffNavigator';
 import { ACDIndexedCollection } from './ACDIndexedCollection';
+import { PlcProblemState } from '../shared/PlcProblemState';
 import { useDiffTabs } from './l5x-layout-diff/useDiffTabs';
 import { useLayout } from '../../../context/LayoutContext';
-import type { OrganizerNode } from '../shared/l5x-organizer-model';
-import type { L5XDiffTabDescriptor, RoutineComparisonViewProps } from './l5x-layout-diff/types';
+import type { RoutineComparisonViewProps } from './l5x-layout-diff/types';
 
 const reviewPaths = (comparison: BoundedCapturedComparison) => [comparison.previous.metadata.sourcePath, comparison.previous.metadata.previewPath,
   comparison.current.metadata.sourcePath, comparison.current.metadata.previewPath,
@@ -79,77 +80,81 @@ function ACDDiffSession(request: DiffRenderRequest) {
     });
   }, [activeTabId, comparison]);
   const navigation = useMemo(() => comparison ? buildBoundedCapturedACDNavigation(comparison) : undefined, [comparison]);
-  const fileTabs = useMemo(() => comparison?.subjects.map<L5XDiffTabDescriptor>(subject => ({
-    id: subject.id, semanticId: subject.id, kind: 'navigation',
-    title: subject.record.file.path.split('/').pop() ?? subject.record.file.path,
-  })) ?? [], [comparison]);
+  const initialTarget = useMemo(() => {
+    if (!comparison || !navigation) return;
+    const subject = comparison.subjects.find(subject => subject.record.file.path === request.filePath || subject.record.file.oldPath === request.filePath)
+      ?? comparison.subjects.find(subject => subject.summary?.state !== 'unavailable');
+    const ids = [...subject?.summary?.itemChanges.map(change => change.id) ?? [],
+      ...subject?.summary?.currentIds ?? [], ...subject?.summary?.previousIds ?? []];
+    for (const id of ids) {
+      const selection = navigation.selections.get(id) ?? [...navigation.selections.values()].find(selection =>
+        selection.collection?.items.some(item => item.id === id));
+      if (selection) return { selection, itemId: id };
+    }
+    const selection = !subject && !comparison.subjects.length ? navigation.selections.values().next().value : undefined;
+    return selection ? { selection } : undefined;
+  }, [comparison, navigation, request.filePath]);
+  const initialSelection = initialTarget?.selection;
   const initialized = useRef<BoundedCapturedComparison>();
   useEffect(() => {
-    if (!comparison || initialized.current === comparison) return;
+    if (!comparison || !navigation || initialized.current === comparison) return;
     initialized.current = comparison;
-    const valid = new Set([...fileTabs.map(tab => tab.id), ...navigation?.selections.keys() ?? []]);
+    const valid = new Set(navigation.selections.keys());
     pruneTabs(valid);
     if (activeTabId && valid.has(activeTabId)) return;
-    const initial = comparison.subjects.find(subject => subject.record.file.path === request.filePath || subject.record.file.oldPath === request.filePath)
-      ?? comparison.subjects[0];
-    const tab = fileTabs.find(tab => tab.id === initial?.id);
-    if (tab) openTab(tab);
-  }, [activeTabId, comparison, fileTabs, navigation, openTab, pruneTabs, request.filePath]);
+    const initial = initialSelection;
+    if (initial) openTab({ id: initial.id, semanticId: initial.id, kind: 'navigation', title: initial.title });
+  }, [activeTabId, comparison, initialSelection, navigation, openTab, pruneTabs]);
   const select = useCallback((id: string) => {
     const indexed = navigation?.selections.get(id);
-    const tab = fileTabs.find(tab => tab.id === id) ?? (indexed ? {
+    const tab = indexed ? {
       id, semanticId: id, kind: 'navigation' as const, title: indexed.title,
-    } : undefined);
+    } : undefined;
     if (tab) openTab(tab);
-  }, [fileTabs, navigation, openTab]);
-  const tree = useMemo<OrganizerNode[]>(() => [{ key: 'changed-files', label: 'Changed files', icon: 'folder', defaultExpanded: true,
-    children: comparison?.subjects.map(subject => ({ key: subject.id, selectionId: subject.id,
-      label: subject.record.file.path, accessibleLabel: `Select file ${subject.record.file.path}`, icon: 'routine',
-      change: { kind: subject.record.file.status === 'added' ? 'added' : ['deleted', 'removed'].includes(subject.record.file.status) ? 'removed' : 'modified' },
-    })) ?? [],
-  }, ...(navigation?.navigationTree ?? [])], [comparison, navigation]);
-  const subject = comparison?.subjects.find(subject => subject.id === activeTabId);
+  }, [navigation, openTab]);
   const selection = activeTabId ? navigation?.selections.get(activeTabId) : undefined;
   const [detail, setDetail] = useState<{ comparison: BoundedCapturedComparison; id: string; value?: BoundedPreviewDetail; failed?: boolean }>();
   useEffect(() => {
-    if (!comparison || !activeTabId || selection?.collection || subject && !subject.summary) { setDetail(undefined); return; }
+    if (!comparison || !selection || selection.collection) { setDetail(undefined); return; }
     const controller = new AbortController();
-    const id = subject?.summary?.id ?? selection?.id;
-    if (!id) { setDetail(undefined); return; }
+    const id = selection.id;
     setDetail({ comparison, id });
     void comparison.bounded.resolve(id, controller.signal).then(value => {
       if (!controller.signal.aborted && value.identity === comparison.identity) setDetail({ comparison, id, value });
     }, () => { if (!controller.signal.aborted) setDetail({ comparison, id, failed: true }); });
-    return () => controller.abort();
-  }, [comparison, activeTabId, selection, subject]);
+    return () => { controller.abort(); comparison.bounded.releaseDetail(); };
+  }, [comparison, selection]);
   const selectedDetail = detail && detail.comparison === comparison && detail.id === activeTabId ? detail : undefined;
-  const showRawForSelection = useCallback((showRaw: () => void) => {
+  const showRawForSelection = useCallback((showRaw: () => void, item?: BoundedPreviewItem) => {
     if (comparison) {
       const selected = selectedDetail?.value?.entries[0];
-      const previous = selected?.previous?.item ?? selection?.previous;
-      const current = selected?.current?.item ?? selection?.current;
+      const previous = item ?? selected?.previous?.item ?? selection?.previous;
+      const current = item ?? selected?.current?.item ?? selection?.current;
       const previousPaths = originalPaths(previous).map(path => `${comparison.previous.metadata.previewPath}/${path}`);
       const currentPaths = originalPaths(current).map(path => `${comparison.current.metadata.previewPath}/${path}`);
-      const match = comparison.rawSubjects.find(candidate => candidate.record === subject?.record
-        || previousPaths.includes(candidate.record.oldRevision.path) || currentPaths.includes(candidate.record.newRevision.path));
+      const match = comparison.rawSubjects.find(candidate =>
+        previousPaths.includes(candidate.record.oldRevision.path) || currentPaths.includes(candidate.record.newRevision.path));
       if (match) setRawId(match.id);
     }
     showRaw();
-  }, [comparison, selectedDetail, selection, subject]);
+  }, [comparison, selectedDetail, selection]);
   const sourcePath = comparison?.current.metadata.sourcePath;
   const workingSource = sourcePath && request.repoPath && captureRequest.kind === 'working'
     && comparison.current.metadata.sourceKind === 'file'
     ? /^(?:[a-z]:[\\/]|[\\/])/i.test(sourcePath) ? sourcePath : `${request.repoPath.replace(/[\\/]+$/, '')}/${sourcePath}` : undefined;
   const generationPath = workingSource && getACDPreviewSourcePath(workingSource, request.repoPath ?? null) ? workingSource : undefined;
+  const canGenerate = isWindowsDesktop() && !!generationPath && ldsdkEnabled;
+  const canRecover = canGenerate && comparison?.current.metadata.state === 'present'
+    && ['missing', 'stale'].includes(comparison.current.metadata.status);
   const [generating, setGenerating] = useState(false);
   const generationRunning = useRef(false);
   const generate = useCallback(async () => {
-    if (!generationPath || !ldsdkEnabled || operationInProgress || generationRunning.current
+    if (!canGenerate || !generationPath || operationInProgress || generationRunning.current
       || previewNotification?.status === 'running') return;
     generationRunning.current = true; setGenerating(true);
     try { await generatePreview(generationPath); }
     finally { generationRunning.current = false; setGenerating(false); }
-  }, [generatePreview, generationPath, ldsdkEnabled, operationInProgress, previewNotification?.status]);
+  }, [canGenerate, generatePreview, generationPath, operationInProgress, previewNotification?.status]);
   const lastPublication = useRef(previewNotification?.published ? previewNotification.operationId : undefined);
   useEffect(() => {
     if (!previewNotification?.published || lastPublication.current === previewNotification.operationId) return;
@@ -159,16 +164,17 @@ function ACDDiffSession(request: DiffRenderRequest) {
     lastPublication.current = previewNotification.operationId; review.revalidate();
   }, [previewNotification, request.repoPath, review.revalidate, sourcePath]);
   const isDarkMode = theme === 'dark' || theme === 'system' && document.documentElement.classList.contains('dark');
-  const pending = review.error ? <p role="status" className="p-4 text-sm text-theme-secondary">{review.error}</p>
+  const pending = review.error ? <PlcProblemState><p>{review.error}</p></PlcProblemState>
     : <LoadingState message="Loading complete comparison…" />;
   const notice = comparison && (['previous', 'current'] as const).flatMap(side => {
     const revision = comparison[side].metadata;
     const label = side === 'previous' ? 'Previous version' : 'Current version';
     const indexed = comparison.bounded[side];
+    if (revision.state === 'absent') return [];
     if (revision.state === 'present' && revision.status === 'verified') return indexed.state === 'unavailable'
       ? [<ACDParserStatus key={side} label={label} diagnostics={indexed.diagnostics} />] : [];
-    const message = revision.state === 'absent' ? 'This project is absent in the captured version.' : failures[revision.status] ?? 'The project context is unavailable. Use Raw to inspect captured files.';
-    return [<p key={side}>{label}: {message}{side === 'current' && captureRequest.kind === 'working' && ['missing', 'stale'].includes(revision.status)
+    const message = failures[revision.status] ?? 'The project context is unavailable. Use Raw to inspect captured files.';
+    return [<p key={side}>{label}: {message}{side === 'current' && canRecover
       ? ' Generate preview for the current ACD, then refresh this comparison.' : ''}</p>];
   });
   const requestedAbsolutePath = request.newSide?.kind === 'working' ? request.newSide.absolutePath
@@ -187,40 +193,45 @@ function ACDDiffSession(request: DiffRenderRequest) {
     ? /^(?:[a-z]:[\\/]|[\\/])/i.test(capturedPath) ? capturedPath
       : `${request.repoPath?.replace(/[\\/]+$/, '') ?? ''}/${capturedPath}`
     : requestedAbsolutePath;
+  const requestedSubject = comparison?.subjects.find(subject => subject.record.file.path === request.filePath
+    || subject.record.file.oldPath === request.filePath) ?? comparison?.subjects[0];
+  const hasRaw = !!comparison?.rawSubjects.length;
+  const projectChange = comparison?.previous.metadata.state === 'absent' ? 'Added project'
+    : comparison?.current.metadata.state === 'absent' ? 'Removed project' : undefined;
+  const prettyUnavailable = !!(notice?.length || !navigation?.selections.size || !initialSelection && !tabs.length);
   return <PlcModeViewer filePath={absolutePath}
-    actions={<>{generationPath && ldsdkEnabled && <Button variant="secondary" size="sm" onClick={() => void generate()}
+    actions={<>{canGenerate && !prettyUnavailable && <Button variant="secondary" size="sm" onClick={() => void generate()}
       disabled={generating || operationInProgress || previewNotification?.status === 'running'}>Generate preview</Button>}
       <Button variant="ghost" size="sm" aria-label="Refresh comparison" onClick={review.refresh} aria-busy={review.refreshing}><RefreshCw size={ICON_SIZES.sm} /></Button></>}
-    notice={review.outdated || review.monitoringError || comparison && review.error || notice?.length ? <div role="status" className="shrink-0 border-b border-theme-default p-3 text-sm text-theme-secondary">{review.outdated && <p>This review is outdated. Refresh to inspect the latest project files.</p>}{review.monitoringError && <p>{review.monitoringError}</p>}{comparison && review.error && <p>{review.error}</p>}{notice}</div> : undefined}
-    pretty={showRaw => comparison ? <PlcViewerShell showNavigator={showNavigator} onToggleNavigator={() => setShowNavigator(value => !value)}
-      navigator={<L5XDiffNavigator tree={tree} activeTabId={activeTabId} onSelect={select} />}
+    notice={review.outdated || review.monitoringError || comparison && review.error ? <div role="status" className="shrink-0 border-b border-theme-default p-3 text-sm text-theme-secondary">{review.outdated && <p>This review is outdated. Refresh to inspect the latest project files.</p>}{review.monitoringError && <p>{review.monitoringError}</p>}{comparison && review.error && <p>{review.error}</p>}</div> : undefined}
+    pretty={showRaw => comparison ? prettyUnavailable ? <PlcProblemState onShowRaw={hasRaw ? () => showRawForSelection(showRaw) : undefined} rawLabel="View Raw Diff"
+      actions={canRecover && <Button size="sm" onClick={() => void generate()}
+        disabled={generating || operationInProgress || previewNotification?.status === 'running'}>Generate preview</Button>}>
+      {notice?.length ? notice : <>
+        <p>A structured view could not be built for these captured changes.</p>
+        {requestedSubject?.summary?.diagnostics.length ? <ACDParserStatus label="Comparison" diagnostics={requestedSubject.summary.diagnostics} /> : null}
+      </>}
+    </PlcProblemState> : <PlcViewerShell showNavigator={showNavigator} onToggleNavigator={() => setShowNavigator(value => !value)}
+      navigator={<L5XDiffNavigator tree={navigation?.navigationTree ?? []} activeTabId={activeTabId} onSelect={select} />}
       tabs={tabs} tabsLabel="PLC comparisons" activeTabId={activeTabId} onTabSelect={selectTab} onTabClose={closeTab}>
-      {activeTabId && <div key={activeTabId} className="h-full min-h-0">
-        {selection?.collection ? <ACDIndexedCollection selection={selection} onSelect={select} />
-          : <section aria-label={subject ? 'PLC file comparison' : 'PLC entry comparison'} className="flex h-full min-h-0 flex-col">
-            {subject && <div className="shrink-0 space-y-2 border-b border-theme-default p-3 text-xs">
-              <h2 className="break-all font-semibold">{subject.record.file.path}</h2>
-              <p role="status">{subject.problem ?? (subject.summary?.state === 'changed' ? 'Supported changes are available.'
-                : subject.summary?.state === 'source-only' ? 'Original source differs. No supported direct field changes were established.'
-                  : subject.summary?.state === 'unchanged' ? 'No supported direct field changes.'
-                    : 'This file comparison is unavailable. Use Raw to inspect its captured original files.')}</p>
-              {subject.summary && <div aria-label="Owning PLC entries" className="flex flex-wrap gap-1">
-                {[...subject.summary.currentIds, ...subject.summary.previousIds].map(id => navigation?.selections.get(id)).filter(Boolean).map(item =>
-                  <Button key={item!.id} variant="ghost" size="sm" onClick={() => select(item!.id)}>Open {item!.title}</Button>)}
-              </div>}
-            </div>}
+      <div className="flex h-full min-h-0 flex-col">
+      {projectChange && <p role="status" className="shrink-0 border-b border-theme-default p-3 text-sm font-medium">{projectChange}</p>}
+      {activeTabId && <div key={activeTabId} className="min-h-0 flex-1">
+        {selection?.collection ? <ACDIndexedCollection selection={selection} comparison={comparison} isDarkMode={isDarkMode}
+          initialExpandedId={selection.id === initialSelection?.id ? initialTarget?.itemId : undefined}
+          onShowRaw={hasRaw ? item => showRawForSelection(showRaw, item) : undefined} />
+          : <section aria-label="PLC entry comparison" className="flex h-full min-h-0 flex-col">
             <div className="min-h-0 flex-1">
               {selectedDetail?.value ? <ACDBoundedDetails detail={selectedDetail.value} isDarkMode={isDarkMode}
-                fbdSheetIndexes={fbdSheetIndexes} onFbdSheetIndexChange={onFbdSheetIndexChange} />
-                : subject?.problem || selectedDetail?.failed ? <p className="p-4 text-sm text-theme-secondary">A structured view is unavailable for this file. Use Raw to inspect its captured original bytes.</p>
+                fbdSheetIndexes={fbdSheetIndexes} onFbdSheetIndexChange={onFbdSheetIndexChange} onShowRaw={hasRaw ? () => showRawForSelection(showRaw) : undefined} />
+                : selectedDetail?.failed ? <PlcProblemState onShowRaw={hasRaw ? () => showRawForSelection(showRaw) : undefined} rawLabel="View Raw Diff"><p>The selected PLC details could not be loaded.</p></PlcProblemState>
                   : <LoadingState message="Loading captured PLC entry…" />}
-              {(subject?.problem || selectedDetail?.failed || selectedDetail?.value?.state === 'unavailable') && comparison.rawSubjects.length > 0
-                && <Button variant="secondary" size="sm" onClick={() => showRawForSelection(showRaw)}>View Raw Diff</Button>}
+
             </div>
           </section>}
       </div>}
-      {!tabs.length && <p className="p-4 text-sm text-theme-secondary">{comparison.subjects.length
-        ? 'Select a changed preview file.' : 'No changed preview files were captured for this project. The ACD source remains a binary file.'}</p>}
+      {!tabs.length && <p className="p-4 text-sm text-theme-secondary">Select an entry in the Project Organizer.</p>}
+      </div>
     </PlcViewerShell> : pending}
     raw={comparison ? <ACDOriginalSource comparison={comparison} selectedId={rawSubject?.id} onSelect={setRawId} repoPath={request.repoPath ?? ''} /> : pending}
   />;

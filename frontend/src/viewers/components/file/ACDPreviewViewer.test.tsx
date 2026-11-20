@@ -112,6 +112,19 @@ const sha256 = (data: string) => createHash('sha256').update(data).digest('hex')
 // Tasks and Logical Model intentionally expose the same semantic destination.
 const firstOrganizerEntry = (name: string) => within(screen.getByRole('navigation', { name: 'Project entries' })).getAllByRole('button', { name })[0];
 
+async function openDeclaration(label: string) {
+  const match = /^(Controller|Program (.+?)|AOI (.+?)) (tag|parameter|local tag) (.+)$/.exec(label);
+  if (!match) throw new Error(`Unknown declaration label: ${label}`);
+  const [, scope, program, aoi, kind, name] = match;
+  const collection = scope === 'Controller' ? 'Controller Tags' : program ? 'Parameters and Local Tags'
+    : kind === 'parameter' ? 'Parameters' : kind === 'local tag' ? 'Local Tags' : 'Tags';
+  fireEvent.change(screen.getByRole('textbox', { name: 'Find organizer entry' }), { target: { value: program || aoi || collection } });
+  fireEvent.click(firstOrganizerEntry(collection));
+  const tableName = program ? 'Parameters and Local Tags' : aoi ? `${aoi} ${collection}` : collection;
+  const table = within(await screen.findByRole('table', { name: tableName }));
+  if (!table.queryByRole('button', { name: `Collapse ${name}` })) fireEvent.click(table.getByRole('button', { name: `Expand ${name}` }));
+}
+
 function fixture(extra: Record<string, string> = {}) {
   const options = 'schema_version: 2\nserialization_format: Xml\nxml_attribute_per_line: false\nomit_export_date: true\nunsafe_skip_dependency_check: false\n';
   const files = {
@@ -368,8 +381,11 @@ describe('Explorer ACD preview', () => {
     mocks.read.mockResolvedValue(capture(data));
     render(<ACDPreviewViewer filePath={acdPath} />);
     await screen.findByRole('button', { name: 'Controller Fixture' });
-    fireEvent.change(screen.getByRole('textbox', { name: 'Find organizer entry' }), { target: { value: label.split(' ').slice(-1)[0] } });
-    fireEvent.click(firstOrganizerEntry(label));
+    if (/^(Controller|Program |AOI ).* (tag|parameter|local tag) /.test(label)) await openDeclaration(label);
+    else {
+      fireEvent.change(screen.getByRole('textbox', { name: 'Find organizer entry' }), { target: { value: label.split(' ').slice(-1)[0] } });
+      fireEvent.click(firstOrganizerEntry(label));
+    }
     expect(await screen.findByRole('button', { name: 'View original' })).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: 'View original' }));
     expect(screen.getByRole('button', { name: 'Select captured file Fixture.preview/' + (path) })).toHaveAttribute('aria-pressed', 'true');
@@ -496,18 +512,18 @@ describe('Explorer ACD preview', () => {
     mocks.declaration.mockImplementation((...args) => args[3] === owner ? new Promise(resolve => { finish = resolve; }) : project(...args));
     render(<ACDPreviewViewer filePath={acdPath} />);
     await screen.findByRole('button', { name: 'Controller Fixture' });
-    fireEvent.change(screen.getByRole('textbox', { name: 'Find organizer entry' }), { target: { value: 'Same' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Controller tag Same' }));
+    await openDeclaration('Controller tag Same');
     expect(await screen.findByRole('row', { name: 'ScopeMarker controller' })).toBeVisible();
-    fireEvent.click(firstOrganizerEntry('Program P tag Same'));
+    await openDeclaration('Program P tag Same');
     await waitFor(() => expect(mocks.declaration).toHaveBeenCalledWith('C:\\Project', 'Controls/Fixture.ACD', 'snapshot', owner, 'tag', 'Same', 8 << 20));
     expect(screen.queryByRole('row', { name: 'ScopeMarker controller' })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Controller tag Same' }));
+    await openDeclaration('Controller tag Same');
     expect(await screen.findByRole('row', { name: 'ScopeMarker controller' })).toBeVisible();
     const late = await project('C:\\Project', 'Controls/Fixture.ACD', 'snapshot', owner, 'tag', 'Same', 8 << 20);
     await act(async () => finish(late));
     expect(screen.queryByRole('row', { name: 'ScopeMarker program' })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Controller tag Same' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: 'Controller Tags' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.queryByRole('button', { name: 'Controller tag Same' })).not.toBeInTheDocument();
   });
 
   it('releases a replaced capture and rejects its late selected declaration', async () => {
@@ -519,8 +535,7 @@ describe('Explorer ACD preview', () => {
     mocks.declaration.mockImplementation((...args) => args[2] === 'old' ? new Promise(resolve => { finish = resolve; }) : project(...args));
     const { unmount } = render(<ACDPreviewViewer filePath={acdPath} />);
     await screen.findByRole('button', { name: 'Controller Fixture' });
-    fireEvent.change(screen.getByRole('textbox', { name: 'Find organizer entry' }), { target: { value: 'Demand' } });
-    fireEvent.click(firstOrganizerEntry('Program P parameter Demand'));
+    await openDeclaration('Program P parameter Demand');
     await waitFor(() => expect(mocks.declaration).toHaveBeenCalled());
     act(() => {
       mocks.notification = { status: 'success', published: true, repoPath: 'C:\\Project', filePath: acdPath,
@@ -533,8 +548,9 @@ describe('Explorer ACD preview', () => {
     await act(async () => finish(late));
     expect(screen.queryByRole('row', { name: 'OldCaptureMarker old' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'View original' })).not.toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: 'Demand' })).toBeVisible();
-    expect(screen.getByText('This entry is unavailable in the current preview. Select another entry or close this tab.')).toBeVisible();
+    expect(screen.getByRole('tab', { name: 'P Parameters and Local Tags' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Collapse Demand' })).not.toBeInTheDocument();
+    expect(screen.getByText('Parameters: Not supplied in the exported owner.')).toBeVisible();
     unmount();
     expect(mocks.release).toHaveBeenCalledWith('C:\\Project', 'Controls/Fixture.ACD', 'new');
     expect(mocks.release.mock.calls.filter(call => call[2] === 'old')).toHaveLength(1);
@@ -553,13 +569,13 @@ describe('Explorer ACD preview', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Controller Fixture' }));
     expect(await screen.findByRole('row', { name: 'Name Fixture' })).toBeVisible();
     if (family === 'routine') fireEvent.click(screen.getByRole('button', { name: 'Expand P' }));
-    else if (family === 'declaration') fireEvent.change(screen.getByRole('textbox', { name: 'Find organizer entry' }), { target: { value: 'Demand' } });
-    fireEvent.click(firstOrganizerEntry(family === 'routine' ? 'Logic' : family === 'properties' ? 'MainTask' : 'Program P parameter Demand'));
+    else if (family === 'declaration') await openDeclaration('Program P parameter Demand');
+    if (family !== 'declaration') fireEvent.click(firstOrganizerEntry(family === 'routine' ? 'Logic' : 'MainTask'));
     await waitFor(() => expect(pendingArgs.length).toBeGreaterThan(0));
     const signals = family === 'routine' ? mocks.fileSignals : family === 'properties' ? mocks.propertySignals : mocks.declarationSignals;
     const signal = signals[signals.length - 1]!;
     expect(signal.aborted).toBe(false);
-    const tabName = family === 'routine' ? 'Logic' : family === 'properties' ? 'MainTask Properties' : 'Demand';
+    const tabName = family === 'routine' ? 'Logic' : family === 'properties' ? 'MainTask Properties' : 'P Parameters and Local Tags';
     fireEvent.click(within(screen.getByRole('tab', { name: tabName })).getByRole('button', { name: 'Close tab' }));
     expect(signal.aborted).toBe(true);
     expect(screen.getByRole('tab', { name: 'Controller Properties' })).toHaveAttribute('aria-selected', 'true');
@@ -578,8 +594,7 @@ describe('Explorer ACD preview', () => {
     mocks.read.mockResolvedValue(capture(fixture({ [owner]: text })));
     render(<ACDPreviewViewer filePath={acdPath} />);
     await screen.findByRole('button', { name: 'Controller Fixture' });
-    fireEvent.change(screen.getByRole('textbox', { name: 'Find organizer entry' }), { target: { value: 'Same' } });
-    fireEvent.click(firstOrganizerEntry('Program P tag Same'));
+    await openDeclaration('Program P tag Same');
     fireEvent.click(screen.getByRole('button', { name: 'View original' }));
     expect(screen.getByRole('button', { name: 'Select captured file Fixture.preview/' + (owner) })).toHaveAttribute('aria-pressed', 'true');
     expect((await screen.findByLabelText('Original content')).textContent).toBe(text);

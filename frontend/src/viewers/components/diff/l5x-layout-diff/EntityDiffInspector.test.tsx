@@ -117,7 +117,7 @@ describe('entity comparisons from the public diff contract', () => {
     expect(new Set(items.map(item => item.tab.id)).size).toBe(4);
     const entity = items.find(item => item.kind === 'program-local-tags' && item.tab.title === 'Other Local Tags');
     show(entity);
-    const rows = within(screen.getByRole('table', { name: 'Local tag changes' })).getAllByRole('row');
+    const rows = within(screen.getByRole('table', { name: 'Member changes' })).getAllByRole('row');
     expect(rows).toHaveLength(3);
     expect(rows[1]).toHaveTextContent('− PreviousSharedBOOL—');
     expect(rows[2]).toHaveTextContent('+ CurrentSharedBOOLfalse');
@@ -127,9 +127,13 @@ describe('entity comparisons from the public diff contract', () => {
     const old = controller({ programs: [program('Shared', { localTags: [local('Removed'), local('Stable')] })] });
     const current = controller({ programs: [program('Shared', { localTags: [local('Added'), local('Stable')] })] });
     show(entities(old, current)[0]);
-    expect(screen.getByRole('row', { name: /Previous.*Removed/ })).toBeVisible();
-    expect(screen.getByRole('row', { name: /Current.*Added/ })).toBeVisible();
-    expect(screen.getAllByRole('row')).toHaveLength(3);
+    fireEvent.click(screen.getByRole('button', { name: 'Expand Added' }));
+    expect(within(screen.getByRole('table', { name: 'Member changes' })).getByRole('row', { name: /Current.*Added/ })).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Expand Removed' }));
+    const members = within(screen.getByRole('table', { name: 'Member changes' }));
+    expect(members.getByRole('row', { name: /Previous.*Removed/ })).toBeVisible();
+    expect(members.queryByRole('row', { name: /Current.*Added/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Expand Stable' })).not.toBeInTheDocument();
   });
 
   it('keeps a raw tag description change on its own row pair without expanding inferred members', () => {
@@ -137,11 +141,13 @@ describe('entity comparisons from the public diff contract', () => {
     const old = controller({ tags: [rawTag, tag('Removed')], dataTypeCatalog: [datatype('OldField')] });
     const current = controller({ tags: [{ ...rawTag, description: 'Updated' }, tag('Added')], dataTypeCatalog: [datatype('NewField')] });
     show(entities(old, current).find(item => item.kind === 'controller-tags'));
-    expect(screen.getByRole('row', { name: /Current.*Added/ })).toBeVisible();
-    expect(screen.getByRole('row', { name: /Previous.*Removed/ })).toBeVisible();
-    fireEvent.change(screen.getByRole('textbox', { name: 'Filter tag changes' }), { target: { value: 'RecordTag' } });
-    expect(screen.getAllByRole('row')).toHaveLength(3);
-    expect(screen.getByRole('row', { name: /Current.*Updated/ })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Expand Added' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Expand Removed' })).toBeVisible();
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Filter tag changes' }), { target: { value: 'RecordTag' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Expand RecordTag' }));
+    const members = within(screen.getByRole('table', { name: 'Member changes' }));
+    expect(members.getAllByRole('row')).toHaveLength(3);
+    expect(members.getByRole('row', { name: /Current.*Updated/ })).toBeVisible();
     expect(screen.queryByText(/OldField|NewField/)).not.toBeInTheDocument();
     fireEvent.click(screen.getAllByRole('button', { name: 'Inspect changes for RecordTag' })[0]);
     expect(screen.getByText(/Exported attributes are unavailable/)).toBeVisible();
@@ -153,7 +159,7 @@ describe('entity comparisons from the public diff contract', () => {
     const parameter = current.aois[0].parameters[0];
     parameter.constant = !parameter.constant;
     show(entities(old, current).find(item => item.kind === 'metadata' && item.target.kind === 'aoi'));
-    const rows = within(screen.getByRole('table', { name: 'AOI parameter changes' })).getAllByRole('row');
+    const rows = within(screen.getByRole('table', { name: 'Member changes' })).getAllByRole('row');
     expect(rows).toHaveLength(3);
     expect(rows[1]).toHaveTextContent('− Previous' + parameter.name);
     expect(rows[2]).toHaveTextContent('+ Current' + parameter.name);
@@ -182,8 +188,8 @@ describe('entity comparisons from the public diff contract', () => {
     show(entities(old, current).find(entity => entity.kind === 'metadata' && entity.target.kind === 'aoi'));
     expect(screen.getByRole('region', { name: 'AOI declaration changes' })).not.toHaveTextContent(/\d+ (added|removed|modified)/);
     expect(screen.queryByRole('table', { name: 'Changed fields' })).not.toBeInTheDocument();
-    const params = within(screen.getByRole('table', { name: 'AOI parameter changes' }));
-    const locals = within(screen.getByRole('table', { name: 'AOI local tag changes' }));
+    const params = within(within(screen.getByRole('table', { name: 'AOI parameter changes' })).getByRole('table', { name: 'Member changes' }));
+    const locals = within(within(screen.getByRole('table', { name: 'AOI local tag changes' })).getByRole('table', { name: 'Member changes' }));
     expect(params.getByRole('row', { name: /Previous.*Input.*5/ })).toBeVisible();
     expect(params.getByRole('row', { name: /Current.*Input.*0/ })).toBeVisible();
     expect(locals.getAllByRole('row')).toHaveLength(3);

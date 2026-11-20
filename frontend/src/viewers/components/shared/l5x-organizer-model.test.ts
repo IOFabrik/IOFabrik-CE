@@ -7,6 +7,17 @@ import { ioNodes, logicalNodes } from './l5x-hierarchy';
 const flatten = (nodes: OrganizerNode[]): OrganizerNode[] => nodes.flatMap(node => [node, ...flatten(node.children ?? [])]);
 
 describe('Studio 5000 organizer hierarchy', () => {
+  it.each(['navigation', 'aoi-v35'])('keeps tag and parameter collections as selectable leaves for %s', fixture => {
+    const source = fixture === 'navigation' ? navigationSource()
+      : readFileSync('src/viewers/components/shared/__fixtures__/l5x/aoi-v35.L5X', 'utf8');
+    const { controller, document } = navigationDocument(source);
+    const nodes = flatten(buildOrganizerTree(controller, undefined, document));
+    const kinds = new Set(['controller-tags', 'program-declarations', 'aoi-parameters', 'aoi-local-tags']);
+    const collections = nodes.filter(node => node.data && kinds.has(node.data.type));
+    expect(collections.length).toBeGreaterThan(0);
+    expect(collections.every(node => !node.children?.length)).toBe(true);
+  });
+
   it('matches section order and program children while keeping Trends a folder only', () => {
     const { controller, document } = navigationDocument();
     const tree = buildOrganizerTree(controller, undefined, document);
