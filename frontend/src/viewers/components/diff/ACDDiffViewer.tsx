@@ -84,7 +84,7 @@ function ACDDiffSession(request: DiffRenderRequest) {
     if (!comparison || !navigation) return;
     const subject = comparison.subjects.find(subject => subject.record.file.path === request.filePath || subject.record.file.oldPath === request.filePath)
       ?? comparison.subjects.find(subject => subject.summary?.state !== 'unavailable');
-    const ids = [...subject?.summary?.itemChanges.map(change => change.id) ?? [],
+    const ids = [...subject?.summary?.itemChanges.flatMap(pair => [pair.currentId, pair.previousId].filter((id): id is string => !!id)) ?? [],
       ...subject?.summary?.currentIds ?? [], ...subject?.summary?.previousIds ?? []];
     for (const id of ids) {
       const selection = navigation.selections.get(id) ?? [...navigation.selections.values()].find(selection =>
@@ -125,9 +125,9 @@ function ACDDiffSession(request: DiffRenderRequest) {
     return () => { controller.abort(); comparison.bounded.releaseDetail(); };
   }, [comparison, selection]);
   const selectedDetail = detail && detail.comparison === comparison && detail.id === activeTabId ? detail : undefined;
-  const [collectionSource, setCollectionSource] = useState<{ identity: string; id: string | null; path: string }>();
+  const [collectionSource, setCollectionSource] = useState<{ identity: string; id: string | null; itemId: string; path: string }>();
   const onCollectionSelectionChange = useCallback((item?: BoundedPreviewItem) => {
-    setCollectionSource(item && comparison ? { identity: comparison.identity, id: activeTabId, path: item.path } : undefined);
+    setCollectionSource(item && comparison ? { identity: comparison.identity, id: activeTabId, itemId: item.id, path: item.path } : undefined);
   }, [comparison, activeTabId]);
   const firstEntry = selectedDetail?.value?.entries[0];
   const sourcePath = comparison?.current.metadata.sourcePath;
@@ -187,14 +187,17 @@ function ACDDiffSession(request: DiffRenderRequest) {
     : requestedAbsolutePath;
   const requestedSubject = comparison?.subjects.find(subject => subject.record.file.path === request.filePath
     || subject.record.file.oldPath === request.filePath) ?? comparison?.subjects[0];
-  const showRawForSelection = useCallback((showRaw: () => void, item?: BoundedPreviewItem) => {
+  const showRawForSelection = useCallback((showRaw: () => void, item?: BoundedPreviewItem, subjectId?: string) => {
     if (comparison) {
       const expanded = collectionSource?.identity === comparison.identity && collectionSource.id === activeTabId ? collectionSource.path : undefined;
+      const selectedPair = selection?.collection?.changes?.find(pair => pair.current?.id === (item?.id ?? collectionSource?.itemId)
+        || pair.previous?.id === (item?.id ?? collectionSource?.itemId));
+      const source = comparison.subjects.find(subject => subject.id === (subjectId ?? (expanded || item ? selectedPair?.subjectId : undefined)));
       const previous = item ?? firstEntry?.previous?.item ?? selection?.previous;
       const current = item ?? firstEntry?.current?.item ?? selection?.current;
       const previousPaths = (expanded && !item ? [expanded] : originalPaths(previous)).map(path => `${comparison.previous.metadata.previewPath}/${path}`);
       const currentPaths = (expanded && !item ? [expanded] : originalPaths(current)).map(path => `${comparison.current.metadata.previewPath}/${path}`);
-      const match = comparison.rawSubjects.find(subject => previousPaths.includes(subject.record.oldRevision.path)
+      const match = comparison.rawSubjects.find(subject => source ? subject.record === source.record : previousPaths.includes(subject.record.oldRevision.path)
         || currentPaths.includes(subject.record.newRevision.path)
         || !selection && !previous && !current && (subject.record.file.path === request.filePath || subject.record.file.oldPath === request.filePath));
       if (match) setRawId(match.id);
@@ -227,7 +230,7 @@ function ACDDiffSession(request: DiffRenderRequest) {
         {selection?.collection ? <ACDIndexedCollection selection={selection} comparison={comparison} isDarkMode={isDarkMode}
           onSelectionChange={onCollectionSelectionChange}
           initialExpandedId={selection.id === initialSelection?.id ? initialTarget?.itemId : undefined}
-          onShowRaw={hasRaw ? item => showRawForSelection(showRaw, item) : undefined} />
+          onShowRaw={hasRaw ? (item, subjectId) => showRawForSelection(showRaw, item, subjectId) : undefined} />
           : <section aria-label="PLC entry comparison" className="flex h-full min-h-0 flex-col">
             <div className="min-h-0 flex-1">
               {selectedDetail?.value ? <ACDBoundedDetails detail={selectedDetail.value} isDarkMode={isDarkMode}

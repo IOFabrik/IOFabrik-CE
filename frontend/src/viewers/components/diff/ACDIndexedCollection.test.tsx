@@ -43,12 +43,13 @@ it('opens both unchanged parameter defaults through the captured collection with
   view.unmount(); comparison.dispose();
 });
 
-it('searches either revision across the whole index and retains only one expanded model across scrolling', async () => {
+it('searches either revision of changed declarations and retains only one expanded model across scrolling', async () => {
   const tags = (old: boolean) => Object.fromEntries(Array.from({ length: 600 }, (_, index) => [
     `${contentRoot}/Tags/Tag${index}.xml`, `<Tag Name="Tag${index}" TagType="Base" DataType="${old && index === 599 ? 'OldOnlyType' : 'DINT'}"><Data Format="L5K"><![CDATA[${index}]]></Data></Tag>`,
   ]));
   const comparison = await openBoundedCapturedACDComparison(ACDComparisonCapture.createFrom(capture(
     revision(1, 'Projects/Plant.ACD', tags(true)), revision(2, 'Projects/Plant.ACD', tags(false)),
+    [`${contentRoot}/Tags/Tag599.xml`],
   )), new AbortController().signal);
   const resolve = vi.fn(comparison.bounded.resolve), release = vi.fn(comparison.bounded.releaseDetail);
   const tracked = { ...comparison, bounded: { ...comparison.bounded, resolve, releaseDetail: release } };
@@ -60,16 +61,16 @@ it('searches either revision across the whole index and retains only one expande
   expect(screen.getAllByRole('button', { expanded: false }).length).toBeLessThan(40);
   fireEvent.change(screen.getByRole('searchbox', { name: 'Find a declaration' }), { target: { value: 'OldOnlyType' } });
   fireEvent.click(screen.getByRole('button', { name: 'Expand Tag599' }));
-  await waitFor(() => expect(screen.getAllByRole('table', { name: 'Tags' })).toHaveLength(2));
+  await waitFor(() => expect(screen.getAllByRole('table', { name: 'Member changes' })).toHaveLength(1));
   expect(resolve).toHaveBeenCalledTimes(1);
   expect(selected).toHaveBeenLastCalledWith(expect.objectContaining({ name: 'Tag599', path: `${contentRoot}/Tags/Tag599.xml` }));
   fireEvent.change(screen.getByRole('searchbox', { name: 'Find a declaration' }), { target: { value: '' } });
   const viewport = view.container.querySelector<HTMLDivElement>('[data-continuous-viewport]')!;
   fireEvent.scroll(viewport, { target: { scrollTop: 300 * 34 } });
-  expect(screen.getAllByRole('table', { name: 'Tags' })).toHaveLength(2);
+  expect(screen.getAllByRole('table', { name: 'Member changes' })).toHaveLength(1);
   expect(resolve).toHaveBeenCalledTimes(1);
   fireEvent.change(screen.getByRole('searchbox', { name: 'Find a declaration' }), { target: { value: 'Tag0' } });
-  await waitFor(() => expect(screen.queryByRole('table', { name: 'Tags' })).not.toBeInTheDocument());
+  await waitFor(() => expect(screen.queryByRole('table', { name: 'Member changes' })).not.toBeInTheDocument());
   expect(release).toHaveBeenCalled();
   expect(selected).toHaveBeenLastCalledWith(undefined);
   view.unmount(); comparison.dispose();
