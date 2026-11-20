@@ -155,6 +155,10 @@ func TestComparisonWatchVerifiesPublishedBytesAfterCoverageGap(t *testing.T) {
 				content = "Value := 2;\n"
 			}
 			writeActionFile(t, preview, path, []byte(content))
+			during := watcher.CheckComparisonWatch(t.Context(), request.WatchLeaseID)
+			if during.State != "unavailable" || during.Changed {
+				t.Fatal("verification inspected an unfinished publication", during)
+			}
 			resume()
 			state := watcher.CheckComparisonWatch(t.Context(), request.WatchLeaseID)
 			if state.State != "unavailable" || state.Changed != changed {
