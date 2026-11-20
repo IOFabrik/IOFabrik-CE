@@ -95,3 +95,51 @@ it('retains expanded source identity across Refresh and loads the replacement ca
   expect(selected).toHaveBeenLastCalledWith(undefined);
   view.unmount(); first.dispose(); second.dispose();
 });
+
+it('opens equal-name program declarations once with their own collection, Usage and captured source', async () => {
+  const owner = (value: number, usage: string) => `<Program Name="P"><Tags><Tag Name="Shared" TagType="Base" DataType="DINT"><Data Format="L5K">${value}</Data></Tag></Tags>
+    <Parameters><Parameter Name="Shared" DataType="DINT" Usage="${usage}"><DefaultData Format="L5K">${value + 10}</DefaultData></Parameter></Parameters>
+    <LocalTags><LocalTag Name="Shared" DataType="DINT"><DefaultData Format="L5K">${value + 20}</DefaultData></LocalTag></LocalTags><Routines/></Program>`;
+  const comparison = await openBoundedCapturedACDComparison(ACDComparisonCapture.createFrom(capture(
+    revision(1, undefined, { [descriptorPath]: owner(101, 'Input') }),
+    revision(2, undefined, { [descriptorPath]: owner(202, 'Output') }), [descriptorPath],
+  )), new AbortController().signal);
+  const resolve = vi.fn(comparison.bounded.resolve), release = vi.fn(comparison.bounded.releaseDetail);
+  const tracked = { ...comparison, bounded: { ...comparison.bounded, resolve, releaseDetail: release } };
+  const collection = [...buildBoundedCapturedACDNavigation(comparison).selections.values()]
+    .find(selection => selection.collection?.side === 'current' && selection.title === 'P Parameters and Local Tags')!;
+  const selected = vi.fn();
+  const view = render(<ACDIndexedCollection selection={collection} comparison={tracked} isDarkMode={false} onSelectionChange={selected} />);
+  expect(resolve).not.toHaveBeenCalled();
+  const expected = { tag: ['Tag', '101', '202'], parameter: ['Parameter', '111', '212'], localTag: ['Local tag', '121', '222'] };
+  const buttons = screen.getAllByRole('button', { name: 'Expand Shared' });
+  expect(buttons).toHaveLength(3);
+  for (let index = 0; index < 3; index++) {
+    fireEvent.click(buttons[index]);
+    const table = await screen.findByRole('table', { name: 'Member changes' });
+    expect(screen.getAllByRole('table', { name: 'Member changes' })).toHaveLength(1);
+    expect(screen.queryByRole('table', { name: 'Declaration changes' })).not.toBeInTheDocument();
+    const item = selected.mock.calls.at(-1)![0];
+    const kind = item.selection.entry.kind as keyof typeof expected;
+    const [collectionLabel, previous, current] = expected[kind];
+    expect(table).toHaveTextContent(collectionLabel);
+    expect(table).toHaveTextContent(previous);
+    expect(table).toHaveTextContent(current);
+    if (kind === 'parameter') {
+      const rows = within(table).getAllByRole('row').slice(1);
+      expect(rows[0]).toHaveTextContent('Input');
+      expect(rows[1]).toHaveTextContent('Output');
+    }
+    expect(item.path).toBe(descriptorPath);
+    expect(resolve).toHaveBeenCalledTimes(index + 1);
+    // Leave the active row expanded so opening another equal-name row must release it.
+  }
+  expect(new Set(resolve.mock.calls.map(call => call[0])).size).toBe(3);
+  expect(resolve.mock.calls.slice(0, -1).every(call => call[1]?.aborted)).toBe(true);
+  fireEvent.click(screen.getByRole('button', { name: 'Collapse Shared' }));
+  expect(screen.queryByRole('table', { name: 'Member changes' })).not.toBeInTheDocument();
+  expect(resolve.mock.calls.at(-1)![1]?.aborted).toBe(true);
+  expect(release).toHaveBeenCalled();
+  expect(selected).toHaveBeenLastCalledWith(undefined);
+  view.unmount(); comparison.dispose();
+});
