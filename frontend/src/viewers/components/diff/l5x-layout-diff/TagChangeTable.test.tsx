@@ -22,6 +22,24 @@ describe('stacked tag changes', () => {
   const previous = mixer('0100', '1', '5');
   const current = mixer('0120', '2', '0');
 
+  it('finds unvisited alias, dimensions and original exported header metadata without extracting values', () => {
+    const source = (marker: string) => `<RSLogix5000Content SchemaRevision="1.0" SoftwareRevision="35.01" TargetType="Controller" TargetName="C"><Controller Name="C"><Tags>${Array.from({ length: 600 }, (_, index) =>
+      `<Tag Name="Tag${index}" TagType="Alias" DataType="DINT"${index === 599 ? ` AliasFor="RemoteTarget" Dimensions="317,19" VendorFlag="${marker}"` : ' AliasFor="Other"'}/>`).join('')}</Tags></Controller></RSLogix5000Content>`;
+    const before = parseL5XDocument(source('OldHeaderOnly')), after = parseL5XDocument(source('CurrentHeaderOnly'));
+    let reads = 0;
+    for (const tag of [...before.controller!.tags, ...after.controller!.tags])
+      Object.defineProperty(tag, 'data', { configurable: true, get() { reads += 1; return []; } });
+    render(<TagChangeTable title="Tag changes" pairs={after.controller!.tags.map((current, index) => ({ current, previous: before.controller!.tags[index] }))}
+      oldDocument={before.data} newDocument={after.data} />);
+    expect(reads).toBe(0);
+    for (const value of ['OldHeaderOnly', 'RemoteTarget', '317,19']) {
+      fireEvent.change(screen.getByRole('searchbox', { name: 'Filter tag changes' }), { target: { value } });
+      expect(screen.getByRole('button', { name: 'Expand Tag599' })).toBeVisible();
+      expect(screen.queryByRole('table', { name: 'Member changes' })).not.toBeInTheDocument();
+      expect(reads).toBe(0);
+    }
+  });
+
   it('renders adjacent paired semantic rows in default Name order and searches metadata only', () => {
     render(<TagChangeTable pairs={[{ previous, current }]} title="Tag changes" />);
     const rows = () => within(screen.getByRole('table', { name: 'Member changes' })).getAllByRole('row').slice(1)

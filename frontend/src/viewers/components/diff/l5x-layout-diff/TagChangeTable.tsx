@@ -3,21 +3,23 @@ import { ContinuousTable, MetadataTable, useMetadataRows, type ContinuousColumn 
 import { formatMetadataValue } from '../../file/l5x/metadata-model';
 import { SourceAttributeComparison, type SourceDocuments } from './SourceAttributeComparison';
 import { tagChanges, type TagChange, type TagPair } from './tag-diff-rows';
+import { declarationMetadataValues } from '../../file/l5x/declaration-metadata';
+import { declarationHeaderIndex } from './declaration-header-index';
 
 const labels: Record<string, string> = {
   dataType: 'Data type', value: 'Value', forceValue: 'Force mask', radix: 'Style', sourceData: 'Source data',
   uid: 'UID', parentUid: 'Parent UID', dataTypeUid: 'Data type UID',
 };
 const label = (key: string) => labels[key] ?? (key[0].toUpperCase() + key.slice(1)).replace(/[a-z][A-Z]/g, letters => letters[0] + ' ' + letters[1].toLowerCase());
-interface PairRow { id: string; pair: TagPair }
+interface PairRow { id: string; pair: TagPair; metadata: readonly unknown[] }
 const pairKey = (row: PairRow) => row.id;
 const ownerName = (row: PairRow) => (row.pair.current ?? row.pair.previous)!.name;
 const tagUid = (tag: TagPair['current']) => tag && 'uid' in tag ? tag.uid : undefined;
 const changeKey = (change: TagChange) => change.path;
 const changeMetadata = (change: TagChange) => [change.path, change.previous?.dataType, change.current?.dataType];
-const metadataFields = ['name', 'dataType', 'description', 'radix', 'tagType', 'externalAccess', 'scope', 'programName', 'uid', 'required', 'visible', 'constant'] as const;
-const searchValues = ({ pair }: PairRow) => [pair.collection, pair.previousUsage, pair.currentUsage,
-  ...[pair.previous, pair.current].flatMap(tag => tag ? metadataFields.map(field => field in tag ? tag[field as keyof typeof tag] : undefined) : [])];
+const pairMetadata = (pair: TagPair) => [pair.collection, pair.previousUsage, pair.currentUsage,
+  ...[pair.previous, pair.current].flatMap(tag => tag ? declarationMetadataValues(tag) : [])];
+const searchValues = (row: PairRow) => row.metadata;
 
 /** Member extraction belongs to the one expanded owner, never the complete collection. */
 function SelectedTagChanges({ pair, showUsage, sourceComparison, ...documents }: {
@@ -66,9 +68,14 @@ function SelectedTagChanges({ pair, showUsage, sourceComparison, ...documents }:
 export const TagChangeTable = memo(function TagChangeTable({ pairs, title, showUsage = false, sourceComparison, ...documents }: {
   pairs: readonly TagPair[]; title: string; showUsage?: boolean; sourceComparison?: ReactNode;
 } & SourceDocuments) {
-  const rows = useMemo<PairRow[]>(() => pairs.filter(pair => pair.previous || pair.current).map((pair, occurrence) => ({
-    pair, id: JSON.stringify([pair.collection, tagUid(pair.current) ?? tagUid(pair.previous), (pair.current ?? pair.previous)!.name, occurrence]),
-  })), [pairs]);
+  const rows = useMemo<PairRow[]>(() => {
+    const previous = declarationHeaderIndex(documents.oldDocument), current = declarationHeaderIndex(documents.newDocument);
+    return pairs.filter(pair => pair.previous || pair.current).map((pair, occurrence) => ({ pair,
+      id: JSON.stringify([pair.collection, tagUid(pair.current) ?? tagUid(pair.previous), (pair.current ?? pair.previous)!.name, occurrence]),
+      metadata: [...pairMetadata(pair), ...Object.values(pair.previous && previous.get(pair.previous) || {}),
+        ...Object.values(pair.current && current.get(pair.current) || {})],
+    }));
+  }, [pairs, documents.oldDocument, documents.newDocument]);
   const columns = useMemo<ContinuousColumn<PairRow>[]>(() => [
     { key: 'name', label: 'Name', value: ownerName },
     { key: 'dataType', label: 'Data type', value: row => row.pair.current?.dataType ?? row.pair.previous?.dataType },

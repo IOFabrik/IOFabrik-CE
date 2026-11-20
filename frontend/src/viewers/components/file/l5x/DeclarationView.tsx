@@ -9,6 +9,7 @@ import { formatMetadataDimensions, formatMetadataValue, type MetadataField } fro
 import type { TabData } from './useTabs';
 import OrderedItems from './OrderedItems';
 import { Button } from '../../../../shared/ui/button';
+import { declarationMetadataValues } from './declaration-metadata';
 import { findReferencedDataType } from './data-type-reference';
 
 export type Declaration = AOIParameter | AOILocalTag | NormalizedProgramLocalTag | NormalizedProgramParameter;
@@ -134,8 +135,7 @@ function DeclarationView({ declarations, catalog, onOpen, document }: {
       render: row => formatMetadataValue('usage' in row.declaration ? row.declaration.usage : undefined) },
   ], []);
   return <MetadataTable rows={rows} getKey={row => row.id} columns={columns} label="Declarations" searchLabel="Filter declarations"
-    searchValues={row => [row.declaration.name, row.declaration.dataType, row.declaration.description,
-      'usage' in row.declaration ? row.declaration.usage : undefined, ...Object.values(row.attributes ?? {})]}
+    searchValues={row => [...declarationMetadataValues(row.declaration), ...Object.values(row.attributes ?? {})]}
     renderDetail={row => <DeclarationDetails document={document} declaration={row.declaration} catalog={catalog} onOpen={onOpen} />} />;
 }
 
