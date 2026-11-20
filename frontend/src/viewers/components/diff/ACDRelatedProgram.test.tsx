@@ -77,12 +77,12 @@ it.each(['previous', 'current'] as const)('opens declarations and owner-scoped p
   const pre = await screen.findByRole('region', { name: `${label} routine source` });
   await waitFor(() => expect(pre).toHaveTextContent(`Pre := ${side === 'previous' ? 11 : 12};`));
   fireEvent.click(screen.getByRole('tab', { name: 'P' }));
-  fireEvent.click(await within(screen.getByRole('region', { name: `${label} captured context` })).findByRole('button', { name: 'Main routine: Logic' }));
+  fireEvent.click(await within(await screen.findByRole('region', { name: `${label} captured context` })).findByRole('button', { name: 'Main routine: Logic' }));
   const selected = await screen.findByRole('region', { name: `${label} routine source` });
   await waitFor(() => expect(selected).toHaveTextContent(`Value := ${side === 'previous' ? 1 : 2};`));
   expect(selected).not.toHaveTextContent('Wrong');
   fireEvent.click(screen.getByRole('tab', { name: 'P' }));
-  fireEvent.click(await within(screen.getByRole('region', { name: `${label} captured context` })).findByRole('button', { name: 'Main routine: Logic' }));
+  fireEvent.click(await within(await screen.findByRole('region', { name: `${label} captured context` })).findByRole('button', { name: 'Main routine: Logic' }));
   expect(screen.getAllByRole('tab', { name: `Program P / Logic · ${label}` })).toHaveLength(1);
   await screen.findByRole('region', { name: `${label} routine source` });
   fireEvent.click(screen.getByRole('button', { name: 'View Raw' }));
