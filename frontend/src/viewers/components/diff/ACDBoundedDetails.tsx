@@ -12,6 +12,7 @@ import { RoutineDiffInspector } from './l5x-layout-diff/RoutineDiffInspector';
 import { SelectedTagChanges } from './l5x-layout-diff/TagChangeTable';
 import { ResolvedSourceAttributeComparison } from './l5x-layout-diff/SourceAttributeComparison';
 import { PlcProblemState } from '../shared/PlcProblemState';
+import { PropertiesDisclosure } from '../shared/PropertiesDisclosure';
 import type { L5XDiffRoutineEntity, RoutineComparisonViewProps } from './l5x-layout-diff/types';
 
 const diagnosticKey = (issue: PreviewDiagnostic) => JSON.stringify([issue.code, issue.path, issue.message]);
@@ -157,11 +158,12 @@ export const ACDBoundedDetails = memo(function ACDBoundedDetails({ detail, isDar
       const previousTag = previous?.kind !== 'dataType' ? previous?.value : undefined;
       const currentTag = current?.kind !== 'dataType' ? current?.value : undefined;
       const declarationPair = previousTag || currentTag;
-      const propertyChanges = entry.changes.filter(change => change.property !== 'description' || entry.previous?.routine || entry.current?.routine);
+      const propertyChanges = entry.changes.filter(change => change.property !== 'description');
       const previousDeclaration = entry.previous?.item.selection.type === 'declaration' ? entry.previous.item.selection.entry : undefined;
       const currentDeclaration = entry.current?.item.selection.type === 'declaration' ? entry.current.item.selection.entry : undefined;
       const declaration = currentDeclaration ?? previousDeclaration;
       const protectedContent = entry.previous?.item.kind === 'protected' || entry.current?.item.kind === 'protected';
+      const routinePair = !!(entry.previous?.routine || entry.current?.routine);
       return <section key={index} className={declarationView ? 'flex min-h-0 min-w-0 flex-1 flex-col gap-3' : 'min-w-0 space-y-3'}>
         <h3 className="text-sm font-semibold">{entry.current?.item.name ?? entry.previous?.item.name}</h3>
         <SideDiagnostics label="Previous version" value={entry.previous} />
@@ -174,8 +176,9 @@ export const ACDBoundedDetails = memo(function ACDBoundedDetails({ detail, isDar
             previousUsage: previousDeclaration?.attributes.Usage, currentUsage: currentDeclaration?.attributes.Usage }}
           sourceComparison={<ExportedAttributes entry={entry} compare />} />}
         {detail.state === 'context' && <CapturedContextValues entry={entry} fill={declarationView} />}
-        {(entry.previous?.routine || entry.current?.routine) && <SelectedRoutine entry={entry} isDarkMode={isDarkMode} compare={canCompare} {...view} />}
-        {!(canCompare && declarationPair) && <ExportedAttributeDetails entry={entry} compare={canCompare} bounded={declarationView}
+        {canCompare && routinePair && <PropertiesDisclosure><ExportedAttributes entry={entry} compare /></PropertiesDisclosure>}
+        {routinePair && <SelectedRoutine entry={entry} isDarkMode={isDarkMode} compare={canCompare} {...view} />}
+        {!(canCompare && (declarationPair || routinePair)) && <ExportedAttributeDetails entry={entry} compare={canCompare} bounded={declarationView}
           initiallyOpen={detail.state !== 'context' && !declarationPair && !entry.previous?.routine && !entry.current?.routine} />}
       </section>;
     })}

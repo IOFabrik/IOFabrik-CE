@@ -220,6 +220,7 @@ const RLLRoutineDiffInspector = memo(function RLLRoutineDiffInspector({
   isDarkMode: boolean;
 }): JSX.Element {
   const model = useMemo(() => buildRoutineDiffRenderModel(entity), [entity]);
+  const propertyChanges = model.propertyChanges.filter(change => change.property !== 'description');
   const theme = useMemo(() => buildRoutineTheme(), []);
   const parentRef = useRef<HTMLDivElement>(null);
 
@@ -235,10 +236,10 @@ const RLLRoutineDiffInspector = memo(function RLLRoutineDiffInspector({
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden bg-theme-bg">
-      {model.propertyChanges.length > 0 ? (
+      {propertyChanges.length > 0 ? (
         <div className="border-b border-theme-default bg-theme-surface px-4 py-2 text-sm text-theme-secondary">
           <div className="flex flex-wrap gap-2">
-            {model.propertyChanges.map((propertyChange) => (
+            {propertyChanges.map((propertyChange) => (
               <span
                 key={`${model.routineName}:${propertyChange.property}`}
                 className="rounded border border-theme-default bg-theme-elevated px-2 py-0.5 text-xs"
@@ -296,7 +297,7 @@ export const RoutineDiffInspector = memo(function RoutineDiffInspector({ entity,
     <div className="shrink-0 border-b border-theme-default px-3 py-2 text-xs text-theme-primary">
       <span className="font-medium">{entity.tab.subtitle} / {entity.routineName}</span>
       <span className="ml-3 text-theme-secondary">{entity.changeKind.charAt(0).toUpperCase() + entity.changeKind.slice(1)}</span>
-      {(!useRll || entity.routineDiff.bodyComparison === 'unavailable') && (entity.routineDiff.propertyChanges ?? []).map(change => <span key={change.property} className="ml-3 text-theme-secondary">
+      {(!useRll || entity.routineDiff.bodyComparison === 'unavailable') && (entity.routineDiff.propertyChanges ?? []).filter(change => change.property !== 'description').map(change => <span key={change.property} className="ml-3 text-theme-secondary">
         {change.property}: {String(change.oldValue ?? '(empty)')} → {String(change.newValue ?? '(empty)')}
       </span>)}
     </div>
