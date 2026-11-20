@@ -62,8 +62,7 @@ function ACDDiffSession(request: DiffRenderRequest) {
     if (!comparison || !navigation) return;
     const selections = [...navigation.selections.values()];
     const explicit = comparison.subjects.filter(subject => subject.record.file.path === request.filePath || subject.record.file.oldPath === request.filePath);
-    if (explicit.length) {
-      if (explicit.length !== 1) return;
+    if (explicit.length === 1) {
       const summary = explicit[0].summary;
       const ids = [...summary?.currentIds ?? [], ...summary?.previousIds ?? []];
       for (const id of [...ids.filter(id => navigation.changedIds.has(id)), ...ids]) {
