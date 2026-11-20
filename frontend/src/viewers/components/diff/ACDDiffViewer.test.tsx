@@ -62,6 +62,41 @@ beforeEach(() => {
 });
 
 describe('bounded captured ACD comparison', () => {
+  it.each([false, true])('shows each captured module port in its own revision, changed=%s', async changed => {
+    const path = `${contentRoot}/Modules/Bridge.xml`;
+    const port = (id: string, type: string, address: string, upstream: string) =>
+      `<Port Id="${id}" Type="${type}" Address="${address}" Upstream="${upstream}"/>`;
+    const module = (ports: string) => `<Module Name="Bridge" CatalogNumber="1756-CNB" ParentModule="Local" ParentModPortId="1"><Ports>${ports}</Ports></Module>`;
+    const previous = module(port('1', 'ICP', '1', 'true') + port('2', 'ControlNet', '5', 'false'));
+    const current = changed ? module(port('2', 'ControlNet', '15', 'false') + port('1', 'ICP', '1', 'true')) : previous;
+    const pair = capture(revision(1, undefined, { [path]: previous }), revision(2, undefined, { [path]: current }), changed ? [path] : [stPath]);
+    bridge.capture.mockResolvedValueOnce(pair);
+    open(working(pair.files[0].path));
+    const search = await screen.findByRole('textbox', { name: 'Find changed entry' });
+    if (!changed) fireEvent.click(screen.getByRole('button', { name: 'Show unchanged context' }));
+    fireEvent.change(search, { target: { value: 'Bridge' } });
+    fireEvent.click(await screen.findByRole('button', { name: /1756-CNB Bridge/ }));
+    for (const [side, address] of [['Previous version', '5'], ['Current version', changed ? '15' : '5']]) {
+      const ports = within(await screen.findByRole('region', { name: `${side} module ports` }));
+      const selected = within(ports.getByRole('region', { name: `${side} Port 2 exported properties` }));
+      for (const row of ['Id 2', 'Type ControlNet', `Address ${address}`, 'Upstream false'])
+        expect(selected.getByRole('row', { name: row })).toBeVisible();
+      expect(selected.getByText(path)).toBeVisible();
+      expect(selected.queryByText(/\/Module\[1\]/)).not.toBeInTheDocument();
+      expect(within(ports.getByRole('region', { name: `${side} Port 1 exported properties` })).getByRole('row', { name: 'Address 1' })).toBeVisible();
+    }
+    fireEvent.click(screen.getByRole('button', { name: 'View Raw' }));
+    if (changed) {
+      expect(screen.getByRole('button', { name: 'Download current original' }).parentElement).toHaveTextContent(path);
+      expect(Array.from(await downloadCapturedOriginal('previous'))).toEqual(Array.from(new TextEncoder().encode(previous)));
+      expect(Array.from(await downloadCapturedOriginal('current'))).toEqual(Array.from(new TextEncoder().encode(current)));
+    } else {
+      expect(screen.getByRole('button', { name: 'Raw' })).toHaveAttribute('aria-pressed', 'true');
+    }
+    expect(bridge.capture).toHaveBeenCalledOnce();
+    expect(bridge.other).not.toHaveBeenCalled();
+  });
+
   it('routes footer View Raw to the active declaration or routine while ordinary Raw keeps its selection', async () => {
     open();
     await screen.findByRole('table', { name: 'Structured Text comparison' });

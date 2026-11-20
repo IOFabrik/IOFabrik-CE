@@ -10,6 +10,7 @@ import { DataTypeTable } from '../file/l5x/DataTypeTable';
 import { ACDParserStatus } from './ACDParserStatus';
 import { RoutineDiffInspector } from './l5x-layout-diff/RoutineDiffInspector';
 import { TagChangeTable } from './l5x-layout-diff/TagChangeTable';
+import { ModuleSourceDetails } from './l5x-layout-diff/ModuleSourceDetails';
 import { PlcProblemState } from '../shared/PlcProblemState';
 import type { L5XDiffRoutineEntity, RoutineComparisonViewProps } from './l5x-layout-diff/types';
 
@@ -40,7 +41,11 @@ function ExportedAttributes({ entry, compare }: { entry: BoundedPreviewDetailEnt
         { label: 'Current version', value: entry.current, result: current, attributes: newAttributes }].map(side =>
         <section key={side.label} aria-label={`${side.label} exported attributes`} className="min-w-0 space-y-1">
           <h4 className="font-semibold">{side.label}</h4>
-          {(side.result?.sourceElements && side.result.sourceElementPath) || modelOf(side.value)
+          {side.value?.properties?.model?.kind === 'module'
+            ? <ModuleSourceDetails module={side.value.properties.model.value} label={side.label}
+              sourceElements={side.result?.sourceElements} initialPath={side.result?.sourceElementPath}
+              sourceLocation={side.value.properties.sourcePath ?? side.value.item.path} />
+            : (side.result?.sourceElements && side.result.sourceElementPath) || modelOf(side.value)
             ? <div className="h-64"><SourceAttributeInspector pinName tableOnly sourceElements={side.result?.sourceElements}
               value={attributeFallback(side.value)}
               initialPath={side.result?.sourceElementPath} className="l5x-attribute-table" /></div>
@@ -109,7 +114,8 @@ const SelectedRoutine = memo(function SelectedRoutine({ entry, isDarkMode, compa
 });
 
 function CapturedContextValues({ entry, fill }: { entry: BoundedPreviewDetailEntry; fill?: boolean }) {
-  if (entry.previous?.routine || entry.current?.routine) return null;
+  if (entry.previous?.routine || entry.current?.routine
+    || entry.previous?.properties?.model?.kind === 'module' || entry.current?.properties?.model?.kind === 'module') return null;
   return <div className={fill ? 'grid min-h-0 min-w-0 flex-1 grid-cols-1 gap-4 overflow-hidden xl:grid-cols-2'
     : 'grid min-w-0 grid-cols-1 gap-4 xl:grid-cols-2'}>
     {[{ label: 'Previous version', value: entry.previous }, { label: 'Current version', value: entry.current }].map(side => {
@@ -176,7 +182,8 @@ export const ACDBoundedDetails = memo(function ACDBoundedDetails({ detail, isDar
         {detail.state === 'context' && <CapturedContextValues entry={entry} fill={declarationView} />}
         {(entry.previous?.routine || entry.current?.routine) && <SelectedRoutine entry={entry} isDarkMode={isDarkMode} compare={canCompare} {...view} />}
         <ExportedAttributeDetails entry={entry} compare={canCompare} bounded={declarationView}
-          initiallyOpen={detail.state !== 'context' && !declarationPair && !entry.previous?.routine && !entry.current?.routine} />
+          initiallyOpen={(detail.state !== 'context' || entry.previous?.properties?.model?.kind === 'module'
+            || entry.current?.properties?.model?.kind === 'module') && !declarationPair && !entry.previous?.routine && !entry.current?.routine} />
       </section>;
     })}
   </section>;
