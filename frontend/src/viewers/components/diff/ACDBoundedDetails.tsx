@@ -9,6 +9,7 @@ import { DeclarationDetails } from '../file/l5x/DeclarationView';
 import { DataTypeTable } from '../file/l5x/DataTypeTable';
 import { ACDParserStatus } from './ACDParserStatus';
 import { RoutineDiffInspector } from './l5x-layout-diff/RoutineDiffInspector';
+import { routineBodyNotice } from './l5x-layout-diff/routine-body-availability';
 import { TagChangeTable } from './l5x-layout-diff/TagChangeTable';
 import { PlcProblemState } from '../shared/PlcProblemState';
 import type { L5XDiffRoutineEntity, RoutineComparisonViewProps } from './l5x-layout-diff/types';
@@ -98,13 +99,15 @@ const SelectedRoutine = memo(function SelectedRoutine({ entry, isDarkMode, compa
   }, [entry, compare]);
   if (entity) return <div className="h-[36rem] min-h-0"><RoutineDiffInspector entity={entity} isDarkMode={isDarkMode} {...view} /></div>;
   return <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
-    {[{ side: 'previous' as const, label: 'Previous version', value: entry.previous?.routine }, { side: 'current' as const, label: 'Current version', value: entry.current?.routine }].map(side =>
-      <section key={side.label} aria-label={`${side.label} routine source`} className="min-w-0">
+    {[{ side: 'previous' as const, label: 'Previous version', value: entry.previous?.routine }, { side: 'current' as const, label: 'Current version', value: entry.current?.routine }].map(side => {
+      const notice = side.value?.routine && routineBodyNotice(side.value.routine, side.value.sourceElements, side.value.sourceElementPath);
+      return <section key={side.label} aria-label={`${side.label} routine source`} className="min-w-0">
         <h4 className="text-xs font-semibold">{side.label}</h4>
-        {side.value?.routine ? <div className="h-96"><L5XRoutineViewer routine={side.value.routine} instructionContext={side.value.instructionContext}
+        {notice ? <p role="status" className="text-xs text-theme-secondary">{notice}</p> : side.value?.routine ? <div className="h-96"><L5XRoutineViewer routine={side.value.routine} instructionContext={side.value.instructionContext}
           fbdSheetIndex={view.fbdSheetIndexes?.[side.side]} onFbdSheetIndexChange={index => view.onFbdSheetIndexChange?.(side.side, index)} /></div>
           : <p className="text-xs text-theme-secondary">This routine could not be displayed. Use Raw to inspect the captured source.</p>}
-      </section>)}
+      </section>;
+    })}
   </div>;
 });
 

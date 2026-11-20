@@ -17,6 +17,7 @@ import { RoutineDiffInspector } from './RoutineDiffInspector';
 import { ProgramDeclarationComparison } from './ProgramDeclarationComparison';
 import { TagChangeTable } from './TagChangeTable';
 import { ModuleSourceDetails } from './ModuleSourceDetails';
+import { routineBodyNotice } from './routine-body-availability';
 import type { L5XComparisonContext, L5XComparisonSelection, L5XDiffNavigationEntity } from './types';
 
 type Side = 'old' | 'new';
@@ -53,21 +54,10 @@ const RoutineContext = memo(function RoutineContext({ document, routine, instruc
   instructionContext?: ReturnType<typeof createInstructionContextFromController>;
 }) {
   const notice = useMemo(() => {
-    if (!['ST', 'RLL', 'FBD'].includes(routine.type)) return undefined;
-    const unavailable = 'This routine body is unavailable in this view. Use Raw to inspect its original source.';
-    if (!document) return unavailable;
-    const resource = unique(document.resources.filter(item => item.kind === 'routine' && item.data === routine));
-    const source = resource && unique(document.sourceElements?.filter(item => item.name === 'Routine' && item.sourcePath === resource.sourcePath) ?? []);
-    const bodies = source ? document.sourceElements?.filter(item => item.parentPath === source.sourcePath
-      && ['STContent', 'RLLContent', 'FBDContent'].includes(item.name)) ?? [] : [];
+    const resource = document && unique(document.resources.filter(item => item.kind === 'routine' && item.data === routine));
     // Normalized ST/RLL content combines edit bodies. Only the library's changed
     // routine records expose independent bodies, so context must retain Raw recovery.
-    if (bodies.length > 1) return 'Separate routine edit body views are unavailable here. Use Raw to inspect each original body.';
-    if (bodies.length !== 1 || bodies[0].name !== `${routine.type}Content`
-      || routine.type === 'FBD' && Object.prototype.hasOwnProperty.call(bodies[0].attributes, 'OnlineEditType')) {
-      return unavailable;
-    }
-    return undefined;
+    return routineBodyNotice(routine, document?.sourceElements, resource?.sourcePath);
   }, [document, routine]);
   return notice ? <p role="status" className="p-3 text-xs text-theme-secondary">{notice}</p>
     : <L5XRoutineViewer document={document} routine={routine} instructionContext={instructionContext} />;

@@ -6,7 +6,7 @@ import {
   type NormalizedRoutineType,
 } from 'ladder-visualizer';
 import { parseL5XDocument } from '../shared/l5x-document';
-import { controller, routineXml } from './l5x-layout-diff/routine-fixtures.test-support';
+import { routineXml, sourceXml } from './l5x-layout-diff/routine-fixtures.test-support';
 import { ACDBoundedDetails } from './ACDBoundedDetails';
 
 function detail(entry: BoundedPreviewDetailEntry, state: BoundedPreviewDetail['state'] = 'changed'): BoundedPreviewDetail {
@@ -27,14 +27,18 @@ function declaration(value: string, side: string): BoundedPreviewValue {
 }
 
 function routineEntry(type: NormalizedRoutineType): BoundedPreviewDetailEntry {
-  const previous = controller('program', routineXml(type)), current = controller('program', routineXml(type, 'new'));
+  const oldDocument = parseL5XDocument(sourceXml('program', routineXml(type)));
+  const newDocument = parseL5XDocument(sourceXml('program', routineXml(type, 'new')));
+  const previous = oldDocument.controller!, current = newDocument.controller!;
   const sourcePath = 'RSLogix5000Content/Programs/Shared/Routines/Logic.xml';
   const entry = { id: 'Logic', name: 'Logic', type, sourcePath };
   const owner = { kind: 'program', name: 'Shared', sourcePath: 'RSLogix5000Content/Programs/Shared/Shared.xml', routines: [entry] } as const;
   const value = (model: typeof previous, side: string): BoundedPreviewValue => ({
     item: { id: side, kind: 'routine', path: sourcePath, name: 'Logic', ownerPath: owner.sourcePath,
       selection: { type: 'routine', entry, owner } },
-    routine: { routine: model.programs[0].routines[0], instructionContext: createInstructionContextFromController(model), diagnostics: [], references: [] },
+    routine: { routine: model.programs[0].routines[0], instructionContext: createInstructionContextFromController(model), diagnostics: [], references: [],
+      sourceElements: (side === 'previous' ? oldDocument : newDocument).data!.sourceElements,
+      sourceElementPath: findSourceElement((side === 'previous' ? oldDocument : newDocument).data, model.programs[0].routines[0])?.sourcePath },
   });
   const routineDiff = diffControllers(previous, current).programs[0].routineDiffs[0];
   return { previous: value(previous, 'previous'), current: value(current, 'current'), changes: [], routineDiff, changeKind: 'modified' };
