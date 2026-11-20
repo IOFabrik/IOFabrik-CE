@@ -487,12 +487,12 @@ func (g *GitService) captureFileComparison(ctx context.Context, repoPath string,
 			return failedFileCapture("This file cannot be compared. Select a file within the project and try again.")
 		}
 	}
-	watchFence, watchErr := g.comparisonCaptureWatch(ctx, repoPath, request)
+	watchFence, watchErr := g.comparisonCaptureWatch(ctx, repoPath, request, false)
 	if watchErr != nil {
 		return failedFileCapture(retry)
 	}
 	if watchFence != nil {
-		g.localLFSDependency = watchFence.bindReadPath
+		g.localLFSDependency = watchFence.captureLFSInput
 	}
 	if err := g.captureReadPolicy(ctx, repoPath, request.Kind == "working", request.Path, request.OldPath); err != nil {
 		if errors.Is(err, errComparisonGitlinkScope) {
@@ -504,6 +504,7 @@ func (g *GitService) captureFileComparison(ctx context.Context, repoPath string,
 	if err != nil {
 		return failedFileCapture("The saved versions could not be read. Refresh the project and try again.")
 	}
+	watchFence.capturedPair(old, current)
 	files, err := g.comparisonFiles(ctx, repoPath, old, current)
 	if err != nil {
 		if errors.Is(err, errComparisonFilterScope) {
@@ -557,9 +558,15 @@ func (g *GitService) captureFileComparison(ctx context.Context, repoPath string,
 			}
 		}
 	}
+	if request.Kind == "working" {
+		watchFence.capturedInput("discovery", comparisonSubjectIdentity(previous, currentName, status, false))
+	}
 	result := FileComparisonCapture{Files: capturedFiles,
 		OldRevision: g.comparisonRevision(ctx, repoPath, previous, old, false),
 		NewRevision: g.comparisonRevision(ctx, repoPath, currentName, current, request.Kind == "working")}
+	if request.Kind == "working" {
+		watchFence.capturedRevision(repoPath, result.NewRevision)
+	}
 	if result.OldRevision.State == "unavailable" && result.OldRevision.SourceKind == ComparisonSourceUnavailable {
 		watchFence.immutableInputUnavailable()
 	}

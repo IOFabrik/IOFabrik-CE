@@ -15,13 +15,14 @@ export interface CapturedACDComparison {
   previous: CapturedACDRevision;
   current: CapturedACDRevision;
   subjects: readonly CapturedACDSubject[];
+  rawSubjects: readonly CapturedACDSubject[];
 }
 
 function decode(base64: string): Uint8Array {
   return Uint8Array.from(atob(base64), value => value.charCodeAt(0));
 }
 
-export function capturedOriginal(comparison: CapturedACDComparison, subject: CapturedACDSubject, side: 'previous' | 'current'): Uint8Array | undefined {
+export function capturedOriginal(comparison: Pick<CapturedACDComparison, 'previous' | 'current'>, subject: CapturedACDSubject, side: 'previous' | 'current'): Uint8Array | undefined {
   const record = side === 'previous' ? subject.record.oldRevision : subject.record.newRevision;
   if (record.state === 'absent') return;
   const original = comparison[side].original(record.path);

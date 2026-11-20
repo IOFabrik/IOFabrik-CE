@@ -62,7 +62,7 @@ describe('L5X shell acceptance', () => {
     await open();
     fireEvent.change(screen.getByRole('textbox', { name: 'Find organizer entry' }), { target: { value: 'Parameters and Local Tags' } });
     fireEvent.click(navigation().getAllByRole('button', { name: 'Parameters and Local Tags' })[0]);
-    const declaration = screen.getByRole('table', { name: 'Program declarations' });
+    const declaration = screen.getByRole('table', { name: 'Parameters and Local Tags' });
     fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
     await screen.findByRole('textbox', { name: 'File content' });
     expect(declaration).toBeInTheDocument();

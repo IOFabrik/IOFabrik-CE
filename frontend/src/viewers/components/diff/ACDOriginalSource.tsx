@@ -1,106 +1,49 @@
-import { lazy, memo, Suspense, useCallback, useMemo, useState } from 'react';
-import { Button } from '../../../shared/ui/button';
-import LoadingState from '../../../shared/ui/LoadingState';
-import { getPathFileName } from '../shared/path-utils';
+import { memo, useMemo } from 'react';
+import { CapturedRawFiles, OriginalDownload, capturedRawStatusLabel } from '../shared/CapturedRawFiles';
 import TextDiffViewer from './TextDiffViewer';
 import { capturedOriginal, type CapturedACDComparison, type CapturedACDSubject } from './acd-comparison';
-import type { IndexedACDSelection } from './bounded-acd-comparison';
 
-const CodeMirrorTextViewer = lazy(() => import('../text/CodeMirrorTextViewer'));
+const physicalPath = (subject: CapturedACDSubject) => subject.record.file.status === 'deleted' || subject.record.file.status === 'removed'
+  ? subject.record.oldRevision.path : subject.record.newRevision.path;
 
-interface OriginalFile { path: string; readBytes(): Uint8Array | undefined }
-
-const OriginalFile = memo(function OriginalFile({ file, side }: { file: OriginalFile; side: 'previous' | 'current' }) {
-  const bytes = useMemo(() => file.readBytes(), [file]);
-  const text = useMemo(() => {
-    if (bytes === undefined) return;
-    try { return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes); }
-    catch { return; }
-  }, [bytes]);
-  const download = useCallback(() => {
-    if (bytes === undefined) return;
-    const url = URL.createObjectURL(new Blob([bytes.slice()], { type: 'application/octet-stream' }));
-    const link = document.createElement('a'); link.href = url; link.download = getPathFileName(file.path); link.click();
-    window.setTimeout(() => URL.revokeObjectURL(url), 0);
-  }, [bytes, file.path]);
-  return <section className="flex min-h-72 min-w-0 flex-1 flex-col overflow-hidden">
-    <div className="shrink-0 space-y-1 border-b border-theme-default p-3 text-xs text-theme-primary">
-      <p className="break-all">{file.path}</p>
-      <Button size="sm" variant="secondary" disabled={bytes === undefined} onClick={download}>Download {side} original</Button>
+const CapturedFileDiff = memo(function CapturedFileDiff({ comparison, subject, repoPath }: {
+  comparison: CapturedACDComparison; subject: CapturedACDSubject; repoPath: string;
+}) {
+  const previous = useMemo(() => capturedOriginal(comparison, subject, 'previous'), [comparison, subject]);
+  const current = useMemo(() => capturedOriginal(comparison, subject, 'current'), [comparison, subject]);
+  return <section aria-label="Captured file comparison" className="flex h-full min-h-0 flex-col overflow-hidden">
+    <div className="shrink-0 space-y-2 border-b border-theme-default p-3 text-xs text-theme-primary">
+      <p className="font-semibold">{capturedRawStatusLabel(subject.record.file.status)}</p>
+      {(['previous', 'current'] as const).map(side => {
+        const revision = side === 'previous' ? subject.record.oldRevision : subject.record.newRevision;
+        const bytes = side === 'previous' ? previous : current;
+        const label = side === 'previous' ? 'Previous' : 'Current';
+        return <div key={side} role="group" aria-label={label + ' original'} className="flex flex-wrap items-center gap-2">
+          <p className="min-w-0 flex-1 break-all">{label}: {revision.path}</p>
+          <span>{revision.state === 'absent' ? 'Absent in this version' : bytes === undefined ? 'Original unavailable' : bytes.byteLength === 0 ? 'Captured empty file' : 'Captured original'}</span>
+          <OriginalDownload path={revision.path} bytes={bytes} label={'Download ' + side + ' original'} />
+        </div>;
+      })}
     </div>
-    {bytes === undefined ? <p className="p-4 text-sm text-theme-secondary">This original file is unavailable. Refresh the comparison after the project files are available.</p>
-      : text === undefined ? <p className="p-4 text-sm text-theme-secondary">Download this file to inspect its original bytes.</p>
-        : <div className="min-h-0 flex-1">{bytes.byteLength === 0 && <p className="p-3 text-xs text-theme-secondary">Captured empty file.</p>}
-          <Suspense fallback={<LoadingState message="Loading original source…" />}><CodeMirrorTextViewer content={text} /></Suspense>
-        </div>}
+    <div className="min-h-0 flex-1">
+      <TextDiffViewer repoPath={repoPath} filePath={subject.record.file.path} oldPath={subject.record.file.oldPath}
+        fileStatus={subject.record.file.status} fileDiff={subject.record.fileDiff} showHeader={false} />
+    </div>
   </section>;
 });
 
-function OriginalSide({ comparison, subject, selection, side }: {
-  comparison: CapturedACDComparison; subject?: CapturedACDSubject; selection?: IndexedACDSelection; side: 'previous' | 'current';
+export const ACDOriginalSource = memo(function ACDOriginalSource({ comparison, selectedId, onSelect, repoPath }: {
+  comparison: CapturedACDComparison; selectedId?: string; onSelect: (id: string) => void; repoPath: string;
 }) {
-  const label = side === 'previous' ? 'Previous version' : 'Current version';
-  const sources = useMemo(() => {
-    const revision = comparison[side];
-    if (subject) {
-      const record = side === 'previous' ? subject.record.oldRevision : subject.record.newRevision;
-      return { files: record.state === 'absent' ? [] : [{ path: record.path,
-        readBytes: () => capturedOriginal(comparison, subject, side) }],
-      missing: record.state === 'absent' ? 'File absent in this revision.' : undefined };
-    }
-    if (selection) {
-      if (selection.collection) {
-        const items = selection.collection.side === side ? selection.collection.items : selection.collection.counterpartItems ?? [];
-        const paths = [...new Set(items.map(item => item.path))];
-        return { files: paths.map(path => {
-          const physical = `${revision.metadata.previewPath}/${path}`;
-          return { path: physical, readBytes: () => revision.original(physical) };
-        }), missing: paths.length ? undefined : revision.metadata.state === 'absent' ? 'This project is absent in this revision.'
-          : 'No captured declaration originals were found for this collection in this version.' };
-      }
-      const item = selection[side];
-      if (!item) return { files: [], missing: revision.metadata.state === 'absent' ? 'This project is absent in this revision.'
-        : 'Select a captured declaration or file to inspect its original. No reliable counterpart was established for this selection.' };
-      const paths = new Set([item.path]);
-      if (item.selection.type === 'routine') {
-        if (item.selection.entry.structuredTextPath) paths.add(item.selection.entry.structuredTextPath);
-        item.selection.entry.structuredTextSources?.forEach(source => paths.add(source.path));
-      }
-      return { files: [...paths].map(path => ({ path: `${revision.metadata.previewPath}/${path}`,
-        readBytes: () => revision.original(`${revision.metadata.previewPath}/${path}`) })), missing: undefined };
-    }
-    return { files: [], missing: 'Select a captured entry to inspect its original files.' };
-  }, [comparison, subject, selection, side]);
-  const [selectedPath, setSelectedPath] = useState<string>();
-  const selected = sources.files.find(file => file.path === selectedPath) ?? sources.files[0];
-  return <section aria-label={`${label} original source`} className="flex min-h-0 min-w-0 flex-col overflow-auto border-r border-shell-divider">
-    <h3 className="shrink-0 border-b border-theme-default p-3 text-xs font-semibold text-theme-primary">{label}</h3>
-    {sources.files.length > 1 && <label className="shrink-0 space-y-1 border-b border-theme-default p-3 text-xs text-theme-secondary">
-      <span>Captured original file</span>
-      <select aria-label={`${label} original file`} value={selected?.path} onChange={event => setSelectedPath(event.target.value)}
-        className="block w-full rounded border border-theme-default bg-theme-surface p-1 text-theme-primary">
-        {sources.files.map(file => <option key={file.path} value={file.path}>{file.path}</option>)}
-      </select>
-    </label>}
-    {selected && <OriginalFile key={selected.path} file={selected} side={side} />}
-    {sources.missing && <p className="p-4 text-sm text-theme-secondary">{sources.missing}</p>}
-  </section>;
-}
-
-export const ACDOriginalSource = memo(function ACDOriginalSource({ comparison, subject, selection, repoPath }: {
-  comparison: CapturedACDComparison; subject?: CapturedACDSubject; selection?: IndexedACDSelection; repoPath: string;
-}) {
-  const [mode, setMode] = useState<'original' | 'patch'>('original');
-  return <div className="flex h-full min-h-0 flex-col">
-    {subject && <div role="group" aria-label="Source display mode" className="flex shrink-0 gap-1 border-b border-theme-default p-2">
-      <Button size="sm" variant={mode === 'original' ? 'secondary' : 'ghost'} aria-pressed={mode === 'original'} onClick={() => setMode('original')}>Original text</Button>
-      <Button size="sm" variant={mode === 'patch' ? 'secondary' : 'ghost'} aria-pressed={mode === 'patch'} onClick={() => setMode('patch')}>Text diff</Button>
-    </div>}
-    {mode === 'patch' && subject ? <div className="min-h-0 flex-1"><TextDiffViewer repoPath={repoPath} filePath={subject.record.file.path}
-      fileDiff={subject.record.fileDiff} showHeader={false} /></div>
-      : <div className="grid min-h-0 flex-1 grid-cols-1 grid-rows-2 xl:grid-cols-2 xl:grid-rows-1">
-        <OriginalSide comparison={comparison} subject={subject} selection={selection} side="previous" />
-        <OriginalSide comparison={comparison} subject={subject} selection={selection} side="current" />
-      </div>}
+  const files = useMemo(() => comparison.rawSubjects.map(subject => ({ id: subject.id, path: physicalPath(subject), status: subject.record.file.status })), [comparison]);
+  const selected = comparison.rawSubjects.find(subject => subject.id === selectedId) ?? comparison.rawSubjects[0];
+  const unavailable = comparison.previous.metadata.state === 'unavailable' || comparison.current.metadata.state === 'unavailable'
+    || comparison.previous.metadata.status !== 'verified' && comparison.previous.metadata.state !== 'absent'
+    || comparison.current.metadata.status !== 'verified' && comparison.current.metadata.state !== 'absent';
+  if (!selected) return <div role="status" className="flex h-full items-center justify-center p-6 text-center text-sm text-theme-secondary">
+    {unavailable ? 'Captured preview files are unavailable. Refresh after the project files are available.' : 'No changed preview files were captured for this project.'}
   </div>;
+  return <CapturedRawFiles files={files} selectedId={selected.id} onSelect={onSelect}>
+    <CapturedFileDiff key={`${comparison.identity}:${selected.id}`} comparison={comparison} subject={selected} repoPath={repoPath} />
+  </CapturedRawFiles>;
 });
