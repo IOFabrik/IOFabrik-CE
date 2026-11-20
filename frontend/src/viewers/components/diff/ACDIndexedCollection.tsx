@@ -64,7 +64,8 @@ export const ACDIndexedCollection = memo(function ACDIndexedCollection({ selecti
     for (const item of previous) if (!used.has(item)) result.push({ id: stableId(item), name: item.name, previous: item });
     return result;
   }, [selection]);
-  const initial = rows.find(row => row.current?.id === initialExpandedId || row.previous?.id === initialExpandedId)?.id;
+  const initial = initialExpandedId === undefined ? undefined
+    : rows.find(row => row.current?.id === initialExpandedId || row.previous?.id === initialExpandedId)?.id;
   const [activeId, setActiveId] = useState<string | undefined>(initial);
   const [detail, setDetail] = useState<{ identity: string; id: string; value?: BoundedPreviewDetail; failed?: boolean }>();
   const expand = useCallback((row: IndexedRow | undefined) => setActiveId(row?.id), []);
