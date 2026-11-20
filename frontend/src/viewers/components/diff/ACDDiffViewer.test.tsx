@@ -441,7 +441,7 @@ describe('bounded captured ACD comparison', () => {
     const absent = screen.getByRole('group', { name: `${added ? 'Previous' : 'Current'} original` });
     expect(absent).toHaveTextContent('Absent in this version');
     expect(within(absent).getByRole('button', { name: /Download/ })).toBeDisabled();
-    expect(await downloadCapturedOriginal(added ? 'current' : 'previous')).toEqual(new TextEncoder().encode(added ? 'Value := 2;\n' : 'Value := 1;\n'));
+    expect(Array.from(await downloadCapturedOriginal(added ? 'current' : 'previous'))).toEqual(Array.from(new TextEncoder().encode(added ? 'Value := 2;\n' : 'Value := 1;\n')));
   });
 
 });
