@@ -5,7 +5,7 @@ import { DiffRenderer } from '../shared/DiffRenderer';
 import { ComparisonSourceKind } from '../../../../bindings/iofabrik/services/models';
 import { resolveDiffViewer } from '../../registry/diff-registry';
 import { buildChangeRequestDiffRequest, buildCommitDiffRequest, buildMergeReviewDiffRequest, buildWorkingTreeDiffRequest } from '../../registry/diff-request-adapters';
-import { brokenPath, capture, contentRoot, revision, routinePath, stPath, tagPath } from './acd-comparison-fixtures.test-support';
+import { brokenPath, capture, capturedFixturePatch, contentRoot, revision, routinePath, stPath, tagPath } from './acd-comparison-fixtures.test-support';
 import { downloadCapturedOriginal } from './captured-download.test-support';
 
 const bridge = vi.hoisted(() => ({ capture: vi.fn(), other: vi.fn(), cancel: vi.fn() }));
@@ -426,6 +426,7 @@ describe('bounded captured ACD comparison', () => {
       const absent = added ? record.oldRevision : record.newRevision;
       absent.state = 'absent'; absent.sourceKind = ComparisonSourceKind.ComparisonSourceAbsent; absent.content = '';
       if (added) record.oldContentBase64 = ''; else record.newContentBase64 = '';
+      record.fileDiff.rawDiff = capturedFixturePatch(record.oldRevision.content, record.newRevision.content, record.file.path);
     }
     bridge.capture.mockResolvedValueOnce(input);
     open();
@@ -436,6 +437,7 @@ describe('bounded captured ACD comparison', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
     const available = screen.getByRole('region', { name: 'Captured file comparison' });
     expect(await within(available).findByText(added ? 'Value := 2;' : 'Value := 1;')).toBeVisible();
+    expect(available).not.toHaveTextContent(added ? 'Value := 1;' : 'Value := 2;');
     const absent = screen.getByRole('group', { name: `${added ? 'Previous' : 'Current'} original` });
     expect(absent).toHaveTextContent('Absent in this version');
     expect(within(absent).queryByRole('button', { name: /Download/ })).not.toBeInTheDocument();
