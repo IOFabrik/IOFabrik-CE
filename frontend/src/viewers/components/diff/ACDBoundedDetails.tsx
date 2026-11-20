@@ -100,7 +100,9 @@ const SelectedRoutine = memo(function SelectedRoutine({ entry, isDarkMode, compa
   if (entity) return <div className="h-[36rem] min-h-0"><RoutineDiffInspector entity={entity} isDarkMode={isDarkMode} {...view} /></div>;
   return <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
     {[{ side: 'previous' as const, label: 'Previous version', value: entry.previous?.routine }, { side: 'current' as const, label: 'Current version', value: entry.current?.routine }].map(side => {
-      const notice = side.value?.routine && routineBodyNotice(side.value.routine, side.value.sourceElements, side.value.sourceElementPath);
+      const bodyDocument = side.value?.comparisonDocument;
+      const notice = side.value?.routine && routineBodyNotice(side.value.routine,
+        bodyDocument?.sourceElements ?? side.value.sourceElements, bodyDocument?.targetIds[0] ?? side.value.sourceElementPath);
       return <section key={side.label} aria-label={`${side.label} routine source`} className="min-w-0">
         <h4 className="text-xs font-semibold">{side.label}</h4>
         {notice ? <p role="status" className="text-xs text-theme-secondary">{notice}</p> : side.value?.routine ? <div className="h-96"><L5XRoutineViewer routine={side.value.routine} instructionContext={side.value.instructionContext}

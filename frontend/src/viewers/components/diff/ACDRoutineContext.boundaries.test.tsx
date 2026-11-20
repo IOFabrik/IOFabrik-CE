@@ -29,7 +29,9 @@ beforeEach(() => {
 });
 
 const cases = (['program', 'aoi'] as const).flatMap(owner => (['ST', 'RLL', 'FBD'] as const)
-  .flatMap(language => [false, true].map(multiple => ({ owner, language, multiple }))));
+  .flatMap(language => [false, true].map(multiple => ({ owner, language, multiple, descriptorOnly: false }))));
+cases.push(...(['program', 'aoi'] as const).flatMap(owner => [false, true]
+  .map(multiple => ({ owner, language: 'ST' as const, multiple, descriptorOnly: true }))));
 
 it('opens exact captured Raw originals for a neutral multi-body routine source change', async () => {
   const previous = '<Routine Name="Logic" Type="RLL"><RLLContent><Rung Number="0" Type="N"><Text>OTE(CurrentOnly);</Text></Rung></RLLContent><RLLContent><Rung Number="0" Type="N"><Text>OTE(PendingOnly);</Text></Rung></RLLContent></Routine>';
@@ -72,16 +74,18 @@ it('retains neutral RLL edit bodies in captured originals while refusing their c
   } finally { comparison.dispose(); }
 });
 
-it.each(cases)('preserves $owner $language context body boundaries, multiple=$multiple', async ({ owner, language, multiple }) => {
+it.each(cases)('preserves $owner $language context body boundaries, multiple=$multiple, descriptorOnly=$descriptorOnly', async ({ owner, language, multiple, descriptorOnly }) => {
   const body = (name: string) => language === 'ST' ? `<STContent><Line Number="0">${name} := 1;</Line></STContent>`
     : language === 'RLL' ? `<RLLContent><Rung Number="0" Type="N"><Text>OTE(${name});</Text></Rung></RLLContent>`
       : `<FBDContent><Sheet Number="1"><IRef ID="1" X="0" Y="0" Operand="${name}"/></Sheet></FBDContent>`;
   const path = owner === 'program' ? routinePath : `${contentRoot}/AddOnInstructionDefinitions/Calc/Routines/Logic.xml`;
-  const source = `<Routine Name="Logic" Type="${language}">${owner === 'program' && language === 'ST' && !multiple
-    ? '<STContent/>' : body('CurrentOnly') + (multiple ? body('PendingOnly') : '')}</Routine>`;
+  const source = descriptorOnly ? '<Routine Name="Logic" Type="ST"/>'
+    : `<Routine Name="Logic" Type="${language}">${owner === 'program' && language === 'ST' && !multiple
+      ? '<STContent/>' : body('CurrentOnly') + (multiple ? body('PendingOnly') : '')}</Routine>`;
   const extra = { [path]: source, [stPath]: 'CurrentOnly := 1;\n', ...(owner === 'aoi' ? {
     [`${contentRoot}/AddOnInstructionDefinitions/Calc/Calc.xml`]: '<AddOnInstructionDefinition Name="Calc" Revision="1.0"><Parameters/><LocalTags/><Routines/></AddOnInstructionDefinition>',
-  } : {}) };
+    ...(descriptorOnly ? { [path.replace(/\.xml$/, '.st')]: 'CurrentOnly := 1;\n' } : {}),
+  } : {}), ...(descriptorOnly && multiple ? { [path.replace(/\.xml$/, '.Pending.st')]: 'PendingOnly := 1;\n' } : {}) };
   bridge.capture.mockResolvedValue(capture(revision(1, undefined, extra), revision(2, undefined, extra), [tagPath]));
   render(<DiffRenderer {...buildWorkingTreeDiffRequest({ repoPath: '/repo', filePath: `Projects/Plant.preview/${tagPath}`,
     absoluteFilePath: `/repo/Projects/Plant.preview/${tagPath}`, fileStatus: 'modified' })} />);
