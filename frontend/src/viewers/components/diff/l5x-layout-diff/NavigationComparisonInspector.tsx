@@ -181,7 +181,9 @@ const ContextDetails = memo(function ContextDetails({ context, selection, side, 
     case 'aoi-routine': details = <div className="h-96"><RoutineContext document={document} routine={value as NormalizedRoutine} instructionContext={instructionContext} /></div>; break;
     default: details = properties;
   }
-  return <>{missingTarget && <p role="status" className="text-xs text-theme-secondary">This related entry has no reliable original target. Select it in the Project Organizer.</p>}{details}</>;
+  const collection = ['controller-tags', 'program-declarations', 'aoi-parameters', 'aoi-local-tags'].includes(data.type);
+  return <>{missingTarget && <p role="status" className="text-xs text-theme-secondary">This related entry has no reliable original target. Select it in the Project Organizer.</p>}
+    {collection ? <div className="h-[32rem] min-h-0 min-w-0">{details}</div> : details}</>;
 });
 
 const ContextSide = memo(function ContextSide({ context, selection, side, label, onOpen }: {
