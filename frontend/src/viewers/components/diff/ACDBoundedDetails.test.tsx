@@ -46,7 +46,8 @@ afterEach(() => vi.unstubAllGlobals());
 describe('captured selected comparison details', () => {
   it('reuses declaration changes and inspects each projection without inventing a complete document', () => {
     render(<ACDBoundedDetails detail={detail({ previous: declaration('100', 'previous'), current: declaration('200', 'current'), changes: [], changeKind: 'modified' })} isDarkMode={false} />);
-    const table = screen.getByRole('table', { name: 'Declaration changes' });
+    const table = screen.getByRole('table', { name: 'Member changes' });
+    expect(screen.queryByRole('table', { name: 'Declaration changes' })).not.toBeInTheDocument();
     expect(table).toHaveTextContent('Delay.PRE');
     expect(table).toHaveTextContent('100');
     expect(table).toHaveTextContent('200');

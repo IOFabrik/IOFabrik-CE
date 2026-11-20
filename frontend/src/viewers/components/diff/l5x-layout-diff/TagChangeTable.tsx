@@ -22,7 +22,7 @@ const pairMetadata = (pair: TagPair) => [pair.collection, pair.previousUsage, pa
 const searchValues = (row: PairRow) => row.metadata;
 
 /** Member extraction belongs to the one expanded owner, never the complete collection. */
-function SelectedTagChanges({ pair, showUsage, sourceComparison, ...documents }: {
+export function SelectedTagChanges({ pair, showUsage, sourceComparison, ...documents }: {
   pair: TagPair; showUsage: boolean; sourceComparison?: ReactNode;
 } & SourceDocuments) {
   const changes = useMemo(() => tagChanges(pair), [pair]);
