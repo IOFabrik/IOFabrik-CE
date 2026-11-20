@@ -68,11 +68,11 @@ it.each(['ACD', 'L5X'])('uses captured hierarchy headers and one tab across Task
   fireEvent.click(context);
   const search = screen.getByRole('textbox', { name: 'Find changed entry' });
   fireEvent.change(search, { target: { value: 'Logical Model' } });
-  const folder = screen.getByRole('button', { name: 'Folder' });
-  const child = screen.getByRole('button', { name: 'Child' });
-  expect(Number.parseInt(child.parentElement!.style.paddingLeft)).toBeGreaterThan(Number.parseInt(folder.parentElement!.style.paddingLeft));
+  const folders = screen.getAllByRole('button', { name: 'Folder' });
+  const children = screen.getAllByRole('button', { name: 'Child' });
+  for (const child of children) expect(Number.parseInt(child.parentElement!.style.paddingLeft)).toBeGreaterThan(Number.parseInt(folders[0].parentElement!.style.paddingLeft));
   for (const entry of ['Missing', 'CycleA', 'CycleB', 'Ambiguous', 'InvalidFolder']) {
-    expect(screen.getByRole('button', { name: entry })).toHaveAttribute('title', expect.stringContaining('parent could not be resolved'));
+    for (const occurrence of screen.getAllByRole('button', { name: entry })) expect(occurrence).toHaveAttribute('title', expect.stringContaining('parent could not be resolved'));
   }
   if (format === 'ACD') {
     const captured = bridge.capture.mock.results[0].value;
@@ -80,10 +80,10 @@ it.each(['ACD', 'L5X'])('uses captured hierarchy headers and one tab across Task
     const bytes = result.newRevision.files.find((file: { path: string }) => file.path === `${contentRoot}/Programs/Missing/Missing.xml`)!.contentBase64;
     expect(bridge.project.mock.calls.filter(([source]) => source === bytes).every(([, request]) => ['header', 'metadata'].includes(request.kind))).toBe(true);
   }
-  fireEvent.click(child);
+  fireEvent.click(children[0]);
   await waitFor(() => expect(screen.getByRole('tab', { name: /^Child/ })).toHaveAttribute('aria-selected', 'true'));
   fireEvent.change(search, { target: { value: 'Tasks' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Child' }));
+  fireEvent.click(screen.getAllByRole('button', { name: 'Child' })[0]);
   expect(screen.getAllByRole('tab', { name: /^Child/ })).toHaveLength(1);
   if (format === 'ACD') {
     await screen.findByRole('region', { name: 'Captured PLC comparison details' });
