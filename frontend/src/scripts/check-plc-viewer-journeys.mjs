@@ -57,6 +57,8 @@ const browsingOwners = {
 // titles from another suite cannot stand in for a missing or filtered journey.
 export const requiredComparisonJourneys = {
   shell: [
+    ...['ACD', 'L5X'].map(format => owner('PLCProcessorField.test.tsx',
+      `shows one processor field without mirrored vendor metadata through the ${format} viewer`)),
     owner('ACDDiffViewer.test.tsx', 'captures complete contexts once and projects selected Pretty details from those bytes'),
     owner('ACDDiffViewer.test.tsx', 'restores the FBD sheet after releasing an inactive detail and keeps it mounted through Raw'),
   ],
