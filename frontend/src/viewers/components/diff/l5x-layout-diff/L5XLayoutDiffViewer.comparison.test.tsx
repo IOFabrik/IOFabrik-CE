@@ -40,6 +40,7 @@ const taskSource = (current: boolean) => document(`<Tasks><Task Name="Periodic" 
 const parameters = readFileSync('src/viewers/components/shared/__fixtures__/l5x/program-parameters-v35.L5X', 'utf8');
 
 beforeEach(() => {
+  vi.mocked(CaptureFileComparison).mockClear();
   clearCachedL5XDiffTabState('/comparison|Test.L5X');
   setSources('');
 });

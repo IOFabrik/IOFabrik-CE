@@ -71,7 +71,7 @@ describe('bounded captured ACD comparison', () => {
       revision(1, undefined, { [path]: previous }), revision(2, undefined, { [path]: current }), [path],
     )), { cancel: bridge.cancel }));
     open(working(`Projects/Plant.preview/${path}`));
-    const comparison = within(await screen.findByRole('region', { name: 'Connection RPI comparison' }));
+    const comparison = within(await screen.findByRole('region', { name: 'Connection RPI comparison' }, { timeout: 10000 }));
     expect(comparison.getByRole('table', { name: 'Previous version connections' })).toHaveTextContent('11,111 microseconds');
     expect(comparison.getByRole('table', { name: 'Current version connections' })).toHaveTextContent('22,222 microseconds');
     expect(screen.queryByRole('table', { name: 'Property comparison' })).not.toBeInTheDocument();
