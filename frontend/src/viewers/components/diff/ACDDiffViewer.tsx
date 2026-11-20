@@ -82,16 +82,22 @@ function ACDDiffSession(request: DiffRenderRequest) {
   const navigation = useMemo(() => comparison ? buildBoundedCapturedACDNavigation(comparison) : undefined, [comparison]);
   const initialTarget = useMemo(() => {
     if (!comparison || !navigation) return;
-    const subject = comparison.subjects.find(subject => subject.record.file.path === request.filePath || subject.record.file.oldPath === request.filePath)
-      ?? comparison.subjects.find(subject => subject.summary?.state !== 'unavailable');
-    const ids = [...subject?.summary?.itemChanges.map(change => change.id) ?? [],
-      ...subject?.summary?.currentIds ?? [], ...subject?.summary?.previousIds ?? []];
-    for (const id of ids) {
-      const selection = navigation.selections.get(id) ?? [...navigation.selections.values()].find(selection =>
-        selection.collection?.items.some(item => item.id === id));
-      if (selection) return { selection, itemId: id };
+    const selections = [...navigation.selections.values()];
+    const explicit = comparison.subjects.filter(subject => subject.record.file.path === request.filePath || subject.record.file.oldPath === request.filePath);
+    if (explicit.length === 1 && explicit[0].summary?.state !== 'unavailable') {
+      const summary = explicit[0].summary;
+      for (const id of [...summary?.itemChanges.map(change => change.id) ?? [], ...summary?.currentIds ?? [], ...summary?.previousIds ?? []]) {
+        const selection = navigation.selections.get(id) ?? selections.find(selection => selection.collection?.items.some(item => item.id === id));
+        if (selection) return { selection, itemId: id };
+      }
     }
-    const selection = !subject && !comparison.subjects.length ? navigation.selections.values().next().value : undefined;
+    const changed = new Set(comparison.subjects.flatMap(subject => subject.summary?.itemChanges.map(change => change.id) ?? []));
+    for (const selection of selections) {
+      const id = [selection.current?.id, selection.previous?.id, ...selection.collection?.items.map(item => item.id) ?? []]
+        .find((id): id is string => id !== undefined && changed.has(id));
+      if (id) return { selection, itemId: id };
+    }
+    const selection = !comparison.subjects.length ? selections[0] : undefined;
     return selection ? { selection } : undefined;
   }, [comparison, navigation, request.filePath]);
   const initialSelection = initialTarget?.selection;
