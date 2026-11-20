@@ -1,5 +1,5 @@
 import { prepareBoundedPreviewComparison, type BoundedPreviewComparison, type BoundedPreviewItem,
-  type BoundedPreviewRevisionInput, type BoundedPreviewSubject, type GitPreviewFileChange, type PreviewDiagnostic } from 'ladder-visualizer';
+  type BoundedPreviewRevisionInput, type BoundedPreviewSubject, type ChangeKind, type GitPreviewFileChange, type PreviewDiagnostic } from 'ladder-visualizer';
 import type { ACDComparisonCapture, ACDComparisonRevision } from '../../../../bindings/iofabrik/services/models';
 import { buildACDOrganizer, type ACDBrowseSelection } from '../file/acd-organizer';
 import type { OrganizerNode } from '../shared/l5x-organizer-model';
@@ -21,7 +21,13 @@ export interface IndexedACDSelection {
   readonly previous?: BoundedPreviewItem;
   readonly current?: BoundedPreviewItem;
   readonly collection?: { readonly side: 'previous' | 'current'; readonly items: readonly BoundedPreviewItem[];
-    readonly counterpartItems?: readonly BoundedPreviewItem[] };
+    readonly counterpartItems?: readonly BoundedPreviewItem[]; readonly changes?: readonly IndexedACDDeclarationChange[] };
+}
+export interface IndexedACDDeclarationChange {
+  readonly subjectId: string;
+  readonly previous?: BoundedPreviewItem;
+  readonly current?: BoundedPreviewItem;
+  readonly kind: ChangeKind;
 }
 
 const metadataFile = (path: string | undefined) => path?.toLowerCase() === 'manifest.json' || path?.split('/').pop()?.toLowerCase() === '.gitattributes';
@@ -86,7 +92,7 @@ function selectedItem(items: readonly BoundedPreviewItem[], selection: ACDBrowse
 export function buildBoundedCapturedACDNavigation(comparison: BoundedCapturedComparison) {
   const selections = new Map<string, IndexedACDSelection>();
   const changed = new Map(comparison.subjects.flatMap(subject => subject.summary?.itemChanges
-    .map(item => [item.id, item.kind] as const) ?? []));
+    .flatMap(pair => [pair.previousId, pair.currentId].flatMap(id => id ? [[id, pair.kind] as const] : [])) ?? []));
   const build = (side: 'previous' | 'current') => {
     const revision = comparison.bounded[side];
     if (!revision.index) return [];
@@ -143,5 +149,17 @@ export function buildBoundedCapturedACDNavigation(comparison: BoundedCapturedCom
     }
     return result;
   };
-  return { navigationTree: merge(build('current'), build('previous')), selections };
+  const navigationTree = merge(build('current'), build('previous'));
+  const items = new Map([...comparison.bounded.previous.items, ...comparison.bounded.current.items].map(item => [item.id, item]));
+  const pairs: IndexedACDDeclarationChange[] = comparison.subjects.flatMap(subject => subject.summary?.itemChanges.map(pair => ({
+    subjectId: subject.id, kind: pair.kind, previous: pair.previousId ? items.get(pair.previousId) : undefined,
+    current: pair.currentId ? items.get(pair.currentId) : undefined,
+  })) ?? []);
+  for (const [id, selection] of selections) {
+    if (!selection.collection) continue;
+    const membership = new Set([...selection.collection.items, ...selection.collection.counterpartItems ?? []].map(item => item.id));
+    const changes = pairs.filter(pair => pair.previous && membership.has(pair.previous.id) || pair.current && membership.has(pair.current.id));
+    selections.set(id, { ...selection, collection: { ...selection.collection, changes } });
+  }
+  return { navigationTree, selections };
 }
