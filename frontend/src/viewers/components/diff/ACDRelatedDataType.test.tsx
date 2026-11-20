@@ -90,7 +90,7 @@ it('keeps nested type navigation working through the paired normal L5X route', a
   const outer = screen.getByRole('region', { name: 'Outer context' });
   fireEvent.click(within(outer).getAllByRole('button', { name: 'Member structure' })[0]);
   fireEvent.click(screen.getByRole('button', { name: 'Open Inner' }));
-  expect(screen.getAllByRole('tab', { name: /Inner/ })).toHaveLength(1);
+  expect(screen.getByRole('tab', { name: 'Inner members' })).toHaveAttribute('aria-selected', 'true');
   expect(bridge.file).toHaveBeenCalledOnce();
   expect(bridge.capture).not.toHaveBeenCalled();
 });
