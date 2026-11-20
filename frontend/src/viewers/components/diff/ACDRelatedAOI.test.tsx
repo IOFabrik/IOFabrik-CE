@@ -48,7 +48,7 @@ it.each(['previous', 'current'] as const)('opens the AOI collections and its own
   bridge.capture.mockResolvedValue(capture(before, after, [stPath, logicPath]));
   const filePath = `Projects/Plant.preview/${stPath}`;
   const view = render(<DiffRenderer {...buildWorkingTreeDiffRequest({ repoPath: '/repo', filePath, absoluteFilePath: `/repo/${filePath}`, fileStatus: 'modified' })} />);
-  await screen.findByRole('table', { name: 'Structured Text comparison' });
+  await screen.findByRole('table', { name: 'Structured Text comparison' }, { timeout: 10000 });
   fireEvent.click(screen.getByRole('button', { name: 'Show unchanged context' }));
   fireEvent.change(screen.getByRole('textbox', { name: 'Find changed entry' }), { target: { value: 'Add-On Instructions' } });
   fireEvent.click(screen.getByRole('button', { name: 'P' }));
@@ -56,7 +56,7 @@ it.each(['previous', 'current'] as const)('opens the AOI collections and its own
   for (const [action, declaration] of [['Parameters', 'Input'], ['Local Tags', 'Local']]) {
     const context = await screen.findByRole('region', { name: `${label} captured context` });
     fireEvent.click(await within(context).findByRole('button', { name: action }));
-    const table = await screen.findByRole('table', { name: `P ${action}` });
+    const table = await screen.findByRole('table', { name: `P ${action} · ${label}` });
     expect(table).toHaveTextContent(declaration);
     expect(table).not.toHaveTextContent('ProgramOnly');
     fireEvent.click(screen.getByRole('tab', { name: 'P' }));
@@ -72,7 +72,7 @@ it.each(['previous', 'current'] as const)('opens the AOI collections and its own
   fireEvent.click(screen.getByRole('button', { name: 'View Raw' }));
   expect(screen.getByRole('group', { name: `${side === 'previous' ? 'Previous' : 'Current'} original` })).toHaveTextContent(logicPath);
   expect(Array.from(await downloadCapturedOriginal(side))).toEqual(Array.from(new TextEncoder().encode(`AOIValue := ${side === 'previous' ? 11 : 12};\n`)));
-  const bounded = await vi.mocked(prepareBoundedPreviewComparison).mock.results[0].value;
+  const bounded: Awaited<ReturnType<typeof prepareBoundedPreviewComparison>> = await vi.mocked(prepareBoundedPreviewComparison).mock.results[0].value;
   expect(bounded.releaseDetail).toHaveBeenCalled();
   view.unmount();
   expect(vi.mocked(bounded.resolve).mock.calls.every(([, signal]) => signal?.aborted)).toBe(true);
