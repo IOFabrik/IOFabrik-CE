@@ -1,4 +1,4 @@
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import type { BoundedPreviewDetail, BoundedPreviewItem } from 'ladder-visualizer';
 import LoadingState from '../../../shared/ui/LoadingState';
 import PlcViewerShell from '../shared/PlcViewerShell';
