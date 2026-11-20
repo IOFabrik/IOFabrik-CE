@@ -222,7 +222,7 @@ describe('captured ACD review lifetime', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Pretty' }));
     expect(screen.queryByRole('tab', { name: 'Logic' })).not.toBeInTheDocument();
     expect(screen.getByRole('tab', { name: 'Controller Tags' })).toBeVisible();
-    expect(await screen.findByRole('table', { name: 'Declaration changes' })).toHaveTextContent('Value');
+    expect(await screen.findByRole('table', { name: 'Member changes' })).toHaveTextContent('Value');
     expect(bridge.capture).toHaveBeenCalledTimes(2); expect(bridge.other).not.toHaveBeenCalled();
   });
 
