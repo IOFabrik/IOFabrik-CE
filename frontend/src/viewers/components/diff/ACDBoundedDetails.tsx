@@ -7,6 +7,7 @@ import {
 import { L5XRoutineViewer } from '../file/l5x/L5XRoutineViewer';
 import { DeclarationDetails } from '../file/l5x/DeclarationView';
 import { DataTypeTable } from '../file/l5x/DataTypeTable';
+import OrderedItems from '../file/l5x/OrderedItems';
 import { ACDParserStatus } from './ACDParserStatus';
 import { RoutineDiffInspector } from './l5x-layout-diff/RoutineDiffInspector';
 import { TagChangeTable } from './l5x-layout-diff/TagChangeTable';
@@ -116,6 +117,7 @@ function CapturedContextValues({ entry, fill, renderContextActions }: { entry: B
     {[{ side: 'previous' as const, label: 'Previous version', value: entry.previous }, { side: 'current' as const, label: 'Current version', value: entry.current }].map(side => {
       const declaration = side.value?.declaration, model = declaration?.model;
       const properties = side.value?.properties;
+      const task = properties?.model?.kind === 'task' ? properties.model.value : undefined;
       return <section key={side.label} aria-label={`${side.label} captured context`} className={fill ? 'flex min-h-0 min-w-0 flex-col gap-2' : 'min-w-0 space-y-2'}>
         <h4 className="text-xs font-semibold">{side.label}</h4>
         {side.value && renderContextActions?.(side.value, side.side)}
@@ -126,6 +128,9 @@ function CapturedContextValues({ entry, fill, renderContextActions }: { entry: B
               : properties?.sourceElements && properties.sourceElementPath ? <div className="h-64">
                 <SourceAttributeInspector sourceElements={properties.sourceElements} initialPath={properties.sourceElementPath} pinName tableOnly />
               </div> : <p className="text-xs text-theme-secondary">This context has no supported selected details. Use Raw to inspect its captured source.</p>}
+        {task && (properties?.sourceElements?.some(element => element.name === 'ScheduledPrograms' && element.parentPath === properties.sourceElementPath)
+          ? <OrderedItems items={task.scheduledProgramNames} label="Scheduled programs" summary={name => name} />
+          : <p role="status" className="text-xs text-theme-secondary">Schedule not supplied. Use Raw to inspect the captured task.</p>)}
       </section>;
     })}
   </div>;
