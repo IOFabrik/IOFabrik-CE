@@ -143,5 +143,5 @@ export function buildBoundedCapturedACDNavigation(comparison: BoundedCapturedCom
     }
     return result;
   };
-  return { navigationTree: merge(build('current'), build('previous')), selections };
+  return { navigationTree: merge(build('current'), build('previous')), selections, changedIds: new Set(changed.keys()) };
 }
