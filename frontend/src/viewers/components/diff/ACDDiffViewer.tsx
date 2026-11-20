@@ -65,16 +65,17 @@ function ACDDiffSession(request: DiffRenderRequest) {
     if (explicit.length) {
       if (explicit.length !== 1) return;
       const summary = explicit[0].summary;
-      for (const id of [...summary?.itemChanges.map(change => change.id) ?? [], ...summary?.currentIds ?? [], ...summary?.previousIds ?? []]) {
+      const ids = [...summary?.currentIds ?? [], ...summary?.previousIds ?? []];
+      for (const id of [...ids.filter(id => navigation.changedIds.has(id)), ...ids]) {
         const selection = navigation.selections.get(id) ?? selections.find(selection => selection.collection?.items.some(item => item.id === id));
         if (selection) return { selection, itemId: id };
       }
       return;
     }
-    const changed = new Set(comparison.subjects.flatMap(subject => subject.summary?.itemChanges.map(change => change.id) ?? []));
     for (const selection of selections) {
-      const id = [selection.current?.id, selection.previous?.id, ...selection.collection?.items.map(item => item.id) ?? []]
-        .find((id): id is string => id !== undefined && changed.has(id));
+      const id = [selection.current?.id, selection.previous?.id, ...selection.collection?.items.map(item => item.id) ?? [],
+        ...selection.collection?.counterpartItems?.map(item => item.id) ?? []]
+        .find((id): id is string => id !== undefined && navigation.changedIds.has(id));
       if (id) return { selection, itemId: id };
     }
     const selection = !comparison.subjects.length ? selections[0] : undefined;
