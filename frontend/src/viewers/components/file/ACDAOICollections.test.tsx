@@ -82,8 +82,8 @@ describe('AOI collections in the shared ACD shell', () => {
     expect(source.readBytes).not.toHaveBeenCalled();
     render(<ACDSelectedContent index={index} source={source} selection={parameters.selection as Extract<typeof parameters.selection, { kind: 'collection' }>} showRaw={vi.fn()} />);
     const table = screen.getByRole('table', { name: 'First Parameters' });
-    expect(within(table).getAllByRole('row').slice(1).map(row => row.textContent)).toEqual([expect.stringContaining('Zulu'), expect.stringContaining('Alpha')]);
-    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Alpha' } });
+    expect(within(table).getAllByRole('row').slice(1).map(row => row.textContent)).toEqual([expect.stringContaining('Alpha'), expect.stringContaining('Zulu')]);
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'Alpha' } });
     expect(within(table).queryByText('Zulu')).not.toBeInTheDocument();
     expect(within(table).getByText('Alpha')).toBeVisible();
     expect(source.readBytes).not.toHaveBeenCalled();
