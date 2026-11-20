@@ -39,7 +39,7 @@ it('renders the controlled AHU07 preset edit once using the installed bounded se
         current: { dataType: 'DINT', value: '200' }, fields: ['value'] },
     ]);
     render(<ACDBoundedDetails detail={detail} isDarkMode={false} />);
-    const table = screen.getByRole('table', { name: 'Declaration changes' });
+    const table = screen.getByRole('table', { name: 'Member changes' });
     const rows = within(table).getAllByRole('row').slice(1);
     expect(rows).toHaveLength(2);
     expect(rows[0]).toHaveTextContent('Previous');

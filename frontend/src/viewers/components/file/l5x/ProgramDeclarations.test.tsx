@@ -6,7 +6,7 @@ import ProgramDeclarations, { programDeclarationRows } from './ProgramDeclaratio
 
 it('reads value summaries only for mounted rows while searching all normalized header metadata', () => {
   const visited = new Set<number>();
-  const program: NormalizedProgram = { name: 'Main', routines: [], tags: Array.from({ length: 600 }, (_, index): NormalizedTag => ({
+  const program: NormalizedProgram = { name: 'Main', routines: [], localTags: [], parameters: [], tags: Array.from({ length: 600 }, (_, index): NormalizedTag => ({
     name: `Tag${index}`, tagType: 'Alias', aliasFor: index === 599 ? 'RemoteTarget' : 'Other', dataType: 'DINT', scope: 'Program', programName: 'Main',
     get value() { visited.add(index); return 100000 + index; },
   })) };

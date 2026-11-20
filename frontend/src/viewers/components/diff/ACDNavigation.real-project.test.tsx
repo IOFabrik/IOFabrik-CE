@@ -165,7 +165,14 @@ describe.skipIf(!plan)('real captured PLC navigation, opt-in external corpus', (
         const side = target.side === 'old' ? pair.previous : pair.current;
         const source = available(side), original = targetValue(source.controller, target);
         const model = navigation(pair);
-        const matches = selections(model, target.side, original);
+        const matches = target.kind === 'tag'
+          ? selections(model, target.side, source.controller).filter(selection => selection.data.type === 'controller-tags')
+          : selections(model, target.side, original);
+        if (target.kind === 'tag') {
+          expect(source.controller.tags).toContain(original);
+          expect(model.selectionIdsFor(target.side, original)).toEqual([]);
+          expect(matches.length).toBeGreaterThan(0);
+        }
         expect(matches.some(selection => selection.origins.some(origin => origin.filePath === target.path))).toBe(true);
       }
     });
@@ -354,7 +361,7 @@ describe.skipIf(!plan)('real captured PLC navigation, opt-in external corpus', (
     bridge.capture.mockResolvedValue(capture('modules'));
     render(<DiffRenderer {...buildMergeReviewDiffRequest({ repoPath: input.repoPath, filePath: input.request.path,
       targetRef: input.request.oldRef, sourceRef: input.request.newRef, fileStatus: 'modified', binary: true })} />);
-    expect(await screen.findByRole('region', { name: 'PLC file comparison' })).toBeVisible();
+    expect(await screen.findByRole('region', { name: 'PLC entry comparison' })).toBeVisible();
     const toggle = screen.getByRole('button', { name: 'Show unchanged context' });
     fireEvent.click(toggle);
     const organizer = screen.getByRole('navigation', { name: 'Changed project entries' });
@@ -374,17 +381,19 @@ describe.skipIf(!plan)('real captured PLC navigation, opt-in external corpus', (
     bridge.capture.mockResolvedValue(capture('modules'));
     render(<DiffRenderer {...buildMergeReviewDiffRequest({ repoPath: input.repoPath, filePath: input.request.path,
       targetRef: input.request.oldRef, sourceRef: input.request.newRef, fileStatus: 'modified', binary: true })} />);
-    await screen.findByRole('region', { name: 'PLC file comparison' });
-    // Each side browses the selected XML projection independently; source element
-    // positions are local to that projection, never inferred cross-side pairings.
+    await screen.findByRole('region', { name: 'PLC entry comparison' });
+    // The attributes view contains the selected table. Nested physical source
+    // remains inspectable through the exact captured originals in Raw.
+    expect(screen.queryByRole('textbox', { name: 'Find exported element' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
     for (const [side, address] of [['Previous', expected.oldValue], ['Current', expected.newValue]] as const) {
-      const attributes = await screen.findByRole('region', { name: `${side} version exported attributes` });
+      const original = screen.getByRole('region', { name: `${side} version original source` });
+      const source = await within(original).findByText((_, element) => element?.tagName === 'PRE');
+      const xml = new DOMParser().parseFromString(source.textContent ?? '', 'text/xml');
       for (const [id, value] of [[1, expected.unchangedOtherPort.value], [2, address]] as const) {
-        fireEvent.change(within(attributes).getByRole('textbox', { name: 'Find exported element' }), { target: { value: 'Ports' } });
-        fireEvent.click(within(attributes).getByRole('button', { name: new RegExp(`/Port\\[${id}\\]$`) }));
-        const row = within(attributes).getAllByRole('row').find(candidate => within(candidate).queryByText('Address', { exact: true }));
-        expect(row).toBeDefined();
-        expect(within(row!).getByText(value, { exact: true })).toBeVisible();
+        const port = [...xml.querySelectorAll('Port')].find(port => (port.getAttribute('Id') ?? port.getAttribute('ID')) === String(id));
+        expect(port).toBeDefined();
+        expect(port!.getAttribute('Address')).toBe(value);
       }
     }
     expect(bridge.capture).toHaveBeenCalledOnce(); expect(bridge.other).not.toHaveBeenCalled();

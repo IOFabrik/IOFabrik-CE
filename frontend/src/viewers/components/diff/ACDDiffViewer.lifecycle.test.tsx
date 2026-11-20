@@ -6,7 +6,7 @@ import { buildWorkingTreeDiffRequest, buildCommitDiffRequest } from '../../regis
 import { capture, contentRoot, revision, stPath, tagPath } from './acd-comparison-fixtures.test-support';
 import { EXPLORER_PREVIEWS_INVALIDATED_EVENT } from '../../../shared/runtime/explorer-preview-events';
 
-const bridge = vi.hoisted(() => ({ capture: vi.fn(), projection: vi.fn(), other: vi.fn(), generate: vi.fn(),
+const bridge = vi.hoisted(() => ({ windowsDesktop: true, capture: vi.fn(), projection: vi.fn(), other: vi.fn(), generate: vi.fn(),
   repo: { previewNotification: null as null | { operationId: string; repoPath: string; filePath: string; published: boolean; status: string; message: string },
     operationInProgress: false, ldsdkEnabled: false } }));
 vi.mock('../../../../bindings/iofabrik/services/gitservice', () => ({
@@ -26,6 +26,7 @@ vi.mock('../../../../bindings/iofabrik/services/filewatcherservice', () => ({
 vi.mock('../../../domain/repo/context/RepoContext', () => ({ useRepo: () => ({ ...bridge.repo, generatePreview: bridge.generate }) }));
 vi.mock('../../../context/LayoutContext', () => ({ useLayout: () => ({ developerModeEnabled: false, theme: 'light' }) }));
 vi.mock('../../../shared/runtime/events', () => ({ onEvent: () => vi.fn() }));
+vi.mock('../../../shared/runtime/window', () => ({ isWindowsDesktop: () => bridge.windowsDesktop }));
 vi.mock('../text/CodeMirrorTextViewer', () => ({ default: ({ content }: { content: string }) => <pre>{content}</pre> }));
 
 const request = buildWorkingTreeDiffRequest({ repoPath: '/repo', filePath: `Projects/Plant.preview/${stPath}`,
@@ -64,8 +65,19 @@ function deferred() {
   const promise = Object.assign(new Promise<ReturnType<typeof pair>>((done, fail) => { resolve = done; reject = fail; }), { cancel });
   return { promise, resolve, reject, cancel };
 }
+async function selectControllerTag(name: string) {
+  fireEvent.change(screen.getByRole('textbox', { name: 'Find changed entry' }), { target: { value: 'Controller Tags' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Controller Tags' }));
+  fireEvent.change(await screen.findByRole('searchbox', { name: 'Find a declaration' }), { target: { value: name } });
+  const expand = screen.queryByRole('button', { name: `Expand ${name}` });
+  if (expand) fireEvent.click(expand);
+}
+function selectRoutine() {
+  fireEvent.change(screen.getByRole('textbox', { name: 'Find changed entry' }), { target: { value: 'Logic' } });
+  fireEvent.click(screen.getAllByRole('button', { name: 'Program P / Logic' })[0]);
+}
 beforeEach(() => {
-  vi.clearAllMocks(); bridge.repo.previewNotification = null; bridge.repo.operationInProgress = false; bridge.repo.ldsdkEnabled = false;
+  vi.clearAllMocks(); bridge.windowsDesktop = true; bridge.repo.previewNotification = null; bridge.repo.operationInProgress = false; bridge.repo.ldsdkEnabled = false;
   bridge.other.mockResolvedValue({ success: true, error: '' });
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   bridge.capture.mockImplementation(() => Object.assign(Promise.resolve(pair('review-A', 1, 2)), { cancel: vi.fn() }));
@@ -87,7 +99,7 @@ describe('captured ACD review lifetime', () => {
     }
     bridge.capture.mockResolvedValueOnce(report);
     render(<ACDDiffViewer {...request} />);
-    await screen.findByRole('region', { name: 'PLC file comparison' });
+    await screen.findByRole('heading', { name: 'Pretty is unavailable' });
     act(() => window.dispatchEvent(new CustomEvent(EXPLORER_PREVIEWS_INVALIDATED_EVENT,
       { detail: { repoPath: '/repo', relativePath: `${outside}.uncaptured` } })));
     expect(screen.queryByText(/This review is outdated/)).not.toBeInTheDocument();
@@ -108,7 +120,7 @@ describe('captured ACD review lifetime', () => {
     const sourceRequest = buildWorkingTreeDiffRequest({ repoPath: '/repo', filePath: 'Projects/Old.ACD',
       absoluteFilePath: '/repo/Projects/Old.ACD', fileStatus: 'modified' });
     render(<ACDDiffViewer {...sourceRequest} />);
-    await screen.findByText(/No changed preview files were captured for this project/);
+    await screen.findByRole('region', { name: 'PLC entry comparison' });
     fireEvent.click(screen.getByRole('button', { name: 'Open in Default App' }));
     expect(bridge.other).toHaveBeenLastCalledWith('/repo/Moved/Current.ACD');
 
@@ -138,7 +150,7 @@ describe('captured ACD review lifetime', () => {
     const deleted = buildWorkingTreeDiffRequest({ repoPath: '/repo', filePath: `Projects/Old.preview/${localPath}`,
       absoluteFilePath: `/repo/Projects/Old.preview/${localPath}`, fileStatus: 'deleted' });
     render(<ACDDiffViewer {...deleted} />);
-    await screen.findByRole('region', { name: 'PLC file comparison' });
+    await screen.findByRole('heading', { name: 'Pretty is unavailable' });
     fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
     expect(await within(screen.getByRole('region', { name: 'Previous version original source' })).findByText('Value := 1;')).toBeVisible();
     expect(screen.getByRole('region', { name: 'Current version original source' })).toHaveTextContent(/absent/i);
@@ -178,7 +190,7 @@ describe('captured ACD review lifetime', () => {
     const physical = buildWorkingTreeDiffRequest({ repoPath: '/repo', filePath: `Projects/Old.preview/${stPath}`,
       absoluteFilePath: `/repo/Projects/Old.preview/${stPath}`, fileStatus: 'modified' });
     render(<ACDDiffViewer {...physical} />);
-    await screen.findByRole('button', { name: `Select file Moved/Current.preview/${stPath}` });
+    await screen.findByRole('table', { name: 'Structured Text comparison' });
     fireEvent.click(screen.getByRole('button', { name: 'Open in Default App' }));
     expect(bridge.other).toHaveBeenCalledExactlyOnceWith(`/repo/Projects/Old.preview/${stPath}`);
   });
@@ -188,7 +200,7 @@ describe('captured ACD review lifetime', () => {
     const native = buildWorkingTreeDiffRequest({ repoPath: 'C:\\Repo', filePath: 'Projects/Plant.ACD',
       absoluteFilePath: 'C:\\Repo\\Projects\\Plant.ACD', fileStatus: 'modified' });
     render(<ACDDiffViewer {...native} />);
-    await screen.findByText(/No changed preview files were captured for this project/);
+    await screen.findByRole('region', { name: 'PLC entry comparison' });
     fireEvent.click(screen.getByRole('button', { name: 'Open in Default App' }));
     expect(bridge.other).toHaveBeenCalledExactlyOnceWith('C:\\Repo\\Projects\\Plant.ACD');
   });
@@ -201,15 +213,16 @@ describe('captured ACD review lifetime', () => {
     bridge.capture.mockReturnValueOnce(next.promise);
     fireEvent.click(screen.getByRole('button', { name: 'Refresh comparison' }));
     expect(previousTable).toBeVisible();
-    expect(screen.getByRole('button', { name: `Select file Projects/Plant.preview/${stPath}` })).toBeVisible();
+    expect(screen.getByRole('tab', { name: 'Logic' })).toHaveAttribute('aria-selected', 'true');
     fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
     expect(await within(screen.getByRole('region', { name: 'Current version original source' })).findByText('Value := 2;')).toBeVisible();
     await act(async () => next.resolve(pair('review-B', 3, 4, [tagPath])));
     await waitFor(() => expect(screen.getByRole('region', { name: 'Current version original source' })).toHaveTextContent('Value="4"'));
     expect(screen.getByRole('region', { name: 'Previous version original source' })).toHaveTextContent('Value="3"');
     fireEvent.click(screen.getByRole('button', { name: 'Pretty' }));
-    expect(screen.queryByRole('button', { name: `Select file Projects/Plant.preview/${stPath}` })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: `Select file Projects/Plant.preview/${tagPath}` })).toBeVisible();
+    expect(screen.queryByRole('tab', { name: 'Logic' })).not.toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Controller Tags' })).toBeVisible();
+    expect(await screen.findByRole('table', { name: 'Declaration changes' })).toHaveTextContent('Value');
     expect(bridge.capture).toHaveBeenCalledTimes(2); expect(bridge.other).not.toHaveBeenCalled();
   });
 
@@ -224,9 +237,9 @@ describe('captured ACD review lifetime', () => {
     // use immutable published originals rather than silently refreshing the review.
     bridge.capture.mockResolvedValue(pair('unpublished-current-files', 7, 8));
     bridge.other.mockRejectedValue(new Error('Filesystem and historical reads are forbidden after capture'));
-    fireEvent.click(screen.getByRole('button', { name: `Select file Projects/Plant.preview/${tagPath}` }));
+    await selectControllerTag('Value');
     expect(await screen.findByRole('region', { name: 'Captured PLC comparison details' })).toHaveTextContent('Value');
-    fireEvent.click(screen.getByRole('button', { name: `Select file Projects/Plant.preview/${stPath}` }));
+    selectRoutine();
     const routine = await screen.findByRole('table', { name: 'Structured Text comparison' });
     expect(routine).toHaveTextContent('Value := 1;');
     expect(routine).toHaveTextContent('Value := 2;');
@@ -319,7 +332,7 @@ describe('captured ACD review lifetime', () => {
     initial.newRevision = { ...initial.newRevision, status: 'missing', sourceKind };
     bridge.capture.mockResolvedValueOnce(initial);
     render(<ACDDiffViewer {...request} />);
-    await screen.findByRole('region', { name: 'PLC file comparison' });
+    await screen.findByRole('heading', { name: 'Pretty is unavailable' });
     expect(screen.queryByRole('button', { name: 'Generate preview' })).not.toBeInTheDocument();
     expect(bridge.generate).not.toHaveBeenCalled();
   });
@@ -330,8 +343,33 @@ describe('captured ACD review lifetime', () => {
     initial.newRevision = { ...initial.newRevision, status: 'missing', sourceKind: ComparisonSourceKind.ComparisonSourceFile };
     bridge.capture.mockResolvedValueOnce(initial);
     render(<ACDDiffViewer {...buildCommitDiffRequest({ repoPath: '/repo', filePath: 'Projects/Plant.ACD', commitHash: 'historical-tip', fileStatus: 'modified' })} />);
-    await screen.findByRole('region', { name: 'PLC file comparison' });
+    await screen.findByRole('heading', { name: 'Pretty is unavailable' });
     expect(screen.queryByRole('button', { name: 'Generate preview' })).not.toBeInTheDocument();
     expect(bridge.generate).not.toHaveBeenCalled();
   });
+  it('offers no SDK recovery outside the Windows desktop', async () => {
+    bridge.windowsDesktop = false;
+    bridge.repo.ldsdkEnabled = true;
+    const input = pair('linux-missing-preview', 1, 2);
+    input.newRevision = { ...input.newRevision, status: 'missing', files: [] };
+    bridge.capture.mockResolvedValueOnce(input);
+    render(<ACDDiffViewer {...request} />);
+    expect(await screen.findByRole('heading', { name: 'Pretty is unavailable' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Generate preview' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'View Raw Diff' })).toBeEnabled();
+    expect(bridge.generate).not.toHaveBeenCalled();
+  });
+
+  it('does not offer current-working generation for an unavailable historical counterpart', async () => {
+    bridge.repo.ldsdkEnabled = true;
+    const input = pair('missing-historical-preview', 1, 2);
+    input.oldRevision = { ...input.oldRevision, status: 'missing', state: 'unavailable', files: [] };
+    bridge.capture.mockResolvedValueOnce(input);
+    render(<ACDDiffViewer {...request} />);
+    expect(await screen.findByText(/Previous version:.*No generated preview/)).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Generate preview' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('table', { name: 'Structured Text comparison' })).not.toBeInTheDocument();
+    expect(bridge.generate).not.toHaveBeenCalled();
+  });
+
 });

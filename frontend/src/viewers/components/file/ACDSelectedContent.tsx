@@ -7,6 +7,8 @@ import {
 } from 'ladder-visualizer';
 import { Button } from '../../../shared/ui/button';
 import LoadingState from '../../../shared/ui/LoadingState';
+import { PlcProblemState } from '../shared/PlcProblemState';
+import { ACDParserStatus } from '../diff/ACDParserStatus';
 import { DataTypeTable } from './l5x/DataTypeTable';
 import { DataTypePanels } from './l5x/DataTypeView';
 import { DeclarationDetails, DataRepresentations } from './l5x/DeclarationView';
@@ -156,16 +158,20 @@ function SelectedEntity({ index, source, selection, showRaw, onOpen }: {
   }, [index, source, selection]);
 
   const dataType = result?.kind === 'declaration' && result.value.model?.kind === 'dataType';
+  const failed = result && (result.kind === 'unreadable' || !result.value.model);
   return <div className="flex h-full min-h-0 flex-col overflow-hidden">
     <div className="flex shrink-0 items-center justify-between gap-2 border-b border-theme-default px-3 py-2">
       <h3 className="min-w-0 truncate text-sm font-semibold text-theme-primary">{selection.entry.name}</h3>
-      <Button size="sm" variant="secondary" className="shrink-0" onClick={() => showRaw(selection.entry.sourcePath)}>View original</Button>
+      {!failed && <Button size="sm" variant="secondary" className="shrink-0" onClick={() => showRaw(selection.entry.sourcePath)}>View original</Button>}
     </div>
-    {!result ? <LoadingState message="Loading selected content…" /> : <div className={dataType ? 'flex min-h-0 flex-1 flex-col overflow-hidden' : 'min-h-0 flex-1 space-y-4 overflow-auto p-4'}>
-      {(result.kind === 'unreadable' || !result.value.model) && <p role="status" className="text-sm text-theme-secondary">
+    {!result ? <LoadingState message="Loading selected content…" /> : failed ? <PlcProblemState
+      onShowRaw={() => showRaw(selection.entry.sourcePath)}>
+      <p>
         The selected content could not be displayed. View the original to inspect its captured contents.
-      </p>}
-      {result.kind !== 'unreadable' && !!result.value.diagnostics.length && <div role="status" className="text-xs text-theme-secondary">
+      </p>
+      {result.kind !== 'unreadable' && <ACDParserStatus label="Current version" diagnostics={result.value.diagnostics} />}
+    </PlcProblemState> : <div className={dataType ? 'flex min-h-0 flex-1 flex-col overflow-hidden' : 'min-h-0 flex-1 space-y-4 overflow-auto p-4'}>
+      {!!result.value.diagnostics.length && <div role="status" className="text-xs text-theme-secondary">
         <ul className="list-disc space-y-1 pl-4">{result.value.diagnostics.map((diagnostic, index) => <li key={index}>{diagnostic.message}</li>)}</ul>
       </div>}
       {result.kind === 'declaration' && <SelectedDeclaration result={result.value} index={index} onOpen={onOpen} />}

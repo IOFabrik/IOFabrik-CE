@@ -4,6 +4,7 @@ import type { BoundedCapturedComparison, IndexedACDSelection } from './bounded-a
 import { ACDBoundedDetails } from './ACDBoundedDetails';
 import { formatMetadataValue } from '../file/l5x/metadata-model';
 import LoadingState from '../../../shared/ui/LoadingState';
+import { PlcProblemState } from '../shared/PlcProblemState';
 
 interface IndexedRow {
   id: string;
@@ -84,7 +85,8 @@ export const ACDIndexedCollection = memo(function ACDIndexedCollection({ selecti
         return <div className="h-[32rem] min-h-0">
           {selected?.value ? <ACDBoundedDetails detail={selected.value} isDarkMode={isDarkMode}
             onShowRaw={onShowRaw ? () => onShowRaw(row.current ?? row.previous) : undefined} />
-            : selected?.failed ? <p role="status" className="p-4 text-sm text-theme-secondary">This declaration could not be displayed. Use Raw to inspect its captured source.</p>
+            : selected?.failed ? <PlcProblemState onShowRaw={onShowRaw ? () => onShowRaw(row.current ?? row.previous) : undefined}
+              rawLabel="View Raw Diff"><p>This declaration could not be displayed.</p></PlcProblemState>
               : <LoadingState message="Loading declaration…" />}
         </div>;
       }} />
