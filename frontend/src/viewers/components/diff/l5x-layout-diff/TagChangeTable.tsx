@@ -12,6 +12,7 @@ const label = (key: string) => labels[key] ?? (key[0].toUpperCase() + key.slice(
 interface PairRow { id: string; pair: TagPair }
 const pairKey = (row: PairRow) => row.id;
 const ownerName = (row: PairRow) => (row.pair.current ?? row.pair.previous)!.name;
+const tagUid = (tag: TagPair['current']) => tag && 'uid' in tag ? tag.uid : undefined;
 const changeKey = (change: TagChange) => change.path;
 const changeMetadata = (change: TagChange) => [change.path, change.previous?.dataType, change.current?.dataType];
 const metadataFields = ['name', 'dataType', 'description', 'radix', 'tagType', 'externalAccess', 'scope', 'programName', 'uid', 'required', 'visible', 'constant'] as const;
@@ -40,7 +41,7 @@ function SelectedTagChanges({ pair, showUsage, sourceComparison, ...documents }:
             const cells = change[side];
             if (!cells) return null;
             const previous = side === 'previous';
-            const display = { ...cells, ...(showUsage ? { usage: previous ? pair.previousUsage : pair.currentUsage } : {}) };
+            const display: Record<string, unknown> = { ...cells, ...(showUsage ? { usage: previous ? pair.previousUsage : pair.currentUsage } : {}) };
             const owner = (pair.current ?? pair.previous)!.name;
             return <tr key={side} className={previous ? 'bg-theme-removed-subtle' : 'bg-theme-added-subtle'}>
               <td className={'whitespace-nowrap px-3 py-2 font-medium ' + (previous ? 'text-theme-removed' : 'text-theme-added')}>
@@ -66,7 +67,7 @@ export const TagChangeTable = memo(function TagChangeTable({ pairs, title, showU
   pairs: readonly TagPair[]; title: string; showUsage?: boolean; sourceComparison?: ReactNode;
 } & SourceDocuments) {
   const rows = useMemo<PairRow[]>(() => pairs.filter(pair => pair.previous || pair.current).map((pair, occurrence) => ({
-    pair, id: JSON.stringify([pair.collection, pair.current?.uid ?? pair.previous?.uid, (pair.current ?? pair.previous)!.name, occurrence]),
+    pair, id: JSON.stringify([pair.collection, tagUid(pair.current) ?? tagUid(pair.previous), (pair.current ?? pair.previous)!.name, occurrence]),
   })), [pairs]);
   const columns = useMemo<ContinuousColumn<PairRow>[]>(() => [
     { key: 'name', label: 'Name', value: ownerName },

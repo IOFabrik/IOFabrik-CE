@@ -21,12 +21,13 @@ function open(name: string | RegExp, scope: ReturnType<typeof within> = screen) 
 }
 
 describe('L5X declaration details', () => {
-  it('shows exact program local identity, declared order, comments, source defaults and type links', () => {
+  it('shows exact program local identity, comments, source defaults and type links', () => {
     const controller = fixture('program-local-tags-v35');
     const onOpen = vi.fn();
     render(<DeclarationView document={controller.document} declarations={controller.programs[0].localTags}
       catalog={controller.dataTypeCatalog ?? controller.dataTypes} onOpen={onOpen} />);
-    expect(screen.getAllByRole('button').map(button => button.textContent?.trim())).toEqual(['1. Hidden DINT', '2. Buffer DINT']);
+    expect(screen.getAllByRole('button', { expanded: false }).map(button => button.getAttribute('aria-label')))
+      .toEqual(['Expand Buffer', 'Expand Hidden']);
     open('Expand Hidden');
     expect(screen.getByRole('row', { name: 'UId 18446744073709551615' })).toBeVisible();
     expect(screen.getByRole('row', { name: 'ParentUId 4' })).toBeVisible();

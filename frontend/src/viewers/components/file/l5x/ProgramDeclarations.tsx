@@ -1,6 +1,5 @@
 import { memo, useMemo, type ReactNode } from 'react';
 import { findSourceElement, MetadataTable, SourceAttributeInspector, TagTable, type ContinuousColumn, type NormalizedController, type NormalizedProgram, type NormalizedTag, type PlcDocument } from 'ladder-visualizer';
-import { Button } from '../../../../shared/ui/button';
 import { DeclarationDetails, type Declaration } from './DeclarationView';
 import { formatMetadataValue } from './metadata-model';
 import type { TabData } from './useTabs';
