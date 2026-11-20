@@ -96,7 +96,10 @@ The existing rescan loop coalesces notifications with the watcher's event delay.
 After capture completes, the lease retains a content hash baseline. Only a
 verified difference sets `ComparisonWatchState.changed`. Metadata-only changes
 and same-byte rewrites do not. Deep paths remain relevant regardless of selection.
-Focus recovery checks the same lease and baseline without capture or parsing.
+Verification also resolves the selected Git source correspondence and the ACD
+owner and sibling-safety predicates used by capture. Unrelated sibling files and
+index stat-cache refreshes do not count as changed inputs. Focus recovery checks
+the same lease and baseline without capture or parsing.
 Unavailable coverage shows monitoring uncertainty separately from changed content.
 See [State management](../../architecture/State%20Management.md#captured-comparison-lifetime).
 

@@ -19,7 +19,7 @@ type comparisonCaptureFence struct {
 	changed      bool
 }
 
-func (g *GitService) comparisonCaptureWatch(ctx context.Context, repo string, request FileComparisonRequest, paths ...comparisonWatchScope) (*comparisonCaptureFence, error) {
+func (g *GitService) comparisonCaptureWatch(ctx context.Context, repo string, request FileComparisonRequest, acd bool, paths ...comparisonWatchScope) (*comparisonCaptureFence, error) {
 	if request.WatchLeaseID == "" {
 		return nil, nil
 	}
@@ -39,6 +39,7 @@ func (g *GitService) comparisonCaptureWatch(ctx context.Context, repo string, re
 		f.mu.Unlock()
 		return nil, fmt.Errorf("comparison monitoring scope changed")
 	}
+	w.discoverACD = acd
 	for _, scope := range paths {
 		found := false
 		for _, existing := range w.scopes {

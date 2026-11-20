@@ -487,7 +487,7 @@ func (g *GitService) captureFileComparison(ctx context.Context, repoPath string,
 			return failedFileCapture("This file cannot be compared. Select a file within the project and try again.")
 		}
 	}
-	watchFence, watchErr := g.comparisonCaptureWatch(ctx, repoPath, request)
+	watchFence, watchErr := g.comparisonCaptureWatch(ctx, repoPath, request, false)
 	if watchErr != nil {
 		return failedFileCapture(retry)
 	}
@@ -557,6 +557,9 @@ func (g *GitService) captureFileComparison(ctx context.Context, repoPath string,
 				capturedFiles[i].OldPath, capturedFiles[i].Status = previous, status
 			}
 		}
+	}
+	if request.Kind == "working" {
+		watchFence.capturedInput("discovery", comparisonSubjectIdentity(previous, currentName, status, false))
 	}
 	result := FileComparisonCapture{Files: capturedFiles,
 		OldRevision: g.comparisonRevision(ctx, repoPath, previous, old, false),

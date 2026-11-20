@@ -209,7 +209,7 @@ func TestComparisonCaptureRejectsRestoredBytesAroundDifferentOriginal(t *testing
 	armed, count := filepath.Join(directory, "armed"), filepath.Join(directory, "count")
 	wrapper := filepath.Join(directory, "git")
 	realGit := GitPath()
-	script := "#!/bin/sh\ncase \"$*\" in\n*'diff --no-ext-diff --name-status'*) if test ! -e '" + first + "'; then : > '" + first + "'; while test ! -e '" + resumeFirst + "'; do sleep 0.01; done; fi ;;\n*'diff --no-index'*) : > '" + armed + "' ;;\n*'rev-parse --path-format=absolute'*) if test -e '" + armed + "'; then n=0; if test -e '" + count + "'; then n=$(cat '" + count + "'); fi; n=$((n+1)); echo \"$n\" > '" + count + "'; if test \"$n\" = 2; then : > '" + final + "'; while test ! -e '" + resumeFinal + "'; do sleep 0.01; done; fi; fi ;;\nesac\nexec '" + realGit + "' \"$@\"\n"
+	script := "#!/bin/sh\ncase \"$*\" in\n*'cat-file --filters'*) if test ! -e '" + first + "'; then : > '" + first + "'; while test ! -e '" + resumeFirst + "'; do sleep 0.01; done; fi ;;\n*'diff --no-index'*) : > '" + armed + "' ;;\n*'rev-parse --path-format=absolute'*) if test -e '" + armed + "'; then n=0; if test -e '" + count + "'; then n=$(cat '" + count + "'); fi; n=$((n+1)); echo \"$n\" > '" + count + "'; if test \"$n\" = 2; then : > '" + final + "'; while test ! -e '" + resumeFinal + "'; do sleep 0.01; done; fi; fi ;;\nesac\nexec '" + realGit + "' \"$@\"\n"
 	if err := os.WriteFile(wrapper, []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}

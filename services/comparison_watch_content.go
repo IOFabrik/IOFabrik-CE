@@ -32,6 +32,7 @@ func (f *FileWatcherService) comparisonContentInputs(ctx context.Context, w *com
 	}
 	scopes := append([]comparisonWatchScope(nil), w.scopes...)
 	git := f.comparisonGit
+	acd := w.discoverACD
 	for suspension := range f.suspensions {
 		for _, scope := range scopes {
 			if comparisonWatchRelevant(scope, suspension.path) {
@@ -53,6 +54,16 @@ func (f *FileWatcherService) comparisonContentInputs(ctx context.Context, w *com
 		return nil, err
 	}
 	records := map[string]string{"git": gitIdentity, "pair": fmt.Sprintf("%q:%q", old, current)}
+	if w.request.Kind == "working" {
+		discovery, err := git.comparisonDiscoveryInputs(ctx, w.repo, w.request, old, acd)
+		if err != nil {
+			return nil, err
+		}
+		for name, value := range discovery {
+			records[name] = value
+		}
+	}
+	fileLimit := len(records) + maxComparisonWatchEntries
 	add := func(name string, info fs.FileInfo, readErr error) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -60,7 +71,7 @@ func (f *FileWatcherService) comparisonContentInputs(ctx context.Context, w *com
 		if _, exists := records[name]; exists {
 			return nil
 		}
-		if len(records) >= maxComparisonWatchEntries+2 {
+		if len(records) >= fileLimit {
 			return fmt.Errorf("comparison verification limit")
 		}
 		if comparisonPathAbsent(readErr) {

@@ -41,6 +41,7 @@ type comparisonWatch struct {
 	contentBaseline string
 	changed         bool
 	unavailable     bool
+	discoverACD     bool
 }
 
 // SetFileWatcherService binds captures to the same native handle owner used by
@@ -214,12 +215,16 @@ func (f *FileWatcherService) comparisonEventLoop(ctx context.Context, w *compari
 			f.mu.Lock()
 			relevant := false
 			scopes := append([]comparisonWatchScope(nil), w.scopes...)
+			acd := w.discoverACD
 			f.mu.Unlock()
 			for _, scope := range scopes {
 				if comparisonWatchRelevant(scope, event.Name) {
 					relevant = true
 					break
 				}
+			}
+			if !relevant && acd {
+				relevant = comparisonACDSiblingHint(w.repo, scopes, event.Name)
 			}
 			if !relevant {
 				continue
