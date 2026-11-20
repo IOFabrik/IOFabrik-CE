@@ -1,7 +1,7 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { ACDComparisonCapture } from '../../../../bindings/iofabrik/services/models';
-import { capture, contentRoot, revision } from './acd-comparison-fixtures.test-support';
+import { capture, contentRoot, descriptorPath, revision, stPath } from './acd-comparison-fixtures.test-support';
 import { buildBoundedCapturedACDNavigation, openBoundedCapturedACDComparison } from './bounded-acd-comparison';
 import { ACDIndexedCollection } from './ACDIndexedCollection';
 
@@ -11,6 +11,37 @@ vi.mock('../../../../bindings/iofabrik/services/gitservice', () => ({
     return Object.assign(pending, { cancelOn: () => pending });
   },
 }));
+
+it('opens both unchanged parameter defaults through the captured collection without claiming declaration changes', async () => {
+  const owner = '<Program Name="P"><Parameters><Parameter Name="Demand" DataType="DINT" Usage="Input"><DefaultData Format="L5K"><![CDATA[42]]></DefaultData></Parameter></Parameters><Routines/></Program>';
+  const extra = { [descriptorPath]: owner };
+  const comparison = await openBoundedCapturedACDComparison(ACDComparisonCapture.createFrom(capture(
+    revision(1, 'Projects/Plant.ACD', extra), revision(2, 'Projects/Plant.ACD', extra), [stPath],
+  )), new AbortController().signal);
+  const resolve = vi.fn(comparison.bounded.resolve);
+  const tracked = { ...comparison, bounded: { ...comparison.bounded, resolve } };
+  const item = comparison.bounded.current.items.find(item => item.name === 'Demand')!;
+  const collection = [...buildBoundedCapturedACDNavigation(comparison).selections.values()]
+    .find(selection => selection.collection?.side === 'current' && selection.collection.items.includes(item))!;
+  const view = render(<ACDIndexedCollection selection={collection} comparison={tracked} isDarkMode={false} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Expand Demand' }));
+  await screen.findByText('Captured project context. This entry has no direct file comparison in this review.');
+  const detail = await resolve.mock.results[0].value;
+  expect(detail.state).toBe('context');
+  expect([detail.entries[0].previous?.declaration?.model?.kind, detail.entries[0].current?.declaration?.model?.kind])
+    .toEqual(['programParameter', 'programParameter']);
+  for (const label of ['Previous version', 'Current version']) {
+    const side = within(screen.getByRole('region', { name: `${label} captured context` }));
+    fireEvent.click(within(side.getByRole('region', { name: 'Default representations' })).getByRole('button', { name: /L5K/ }));
+    expect(side.getByRole('region', { name: 'Source default text' })).toHaveTextContent('Source text42');
+    expect(side.getByRole('row', { name: 'Usage Input' })).toBeVisible();
+  }
+  expect(screen.queryByRole('table', { name: 'Declaration changes' })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Collapse Demand' }));
+  expect(screen.queryByRole('region', { name: 'Previous version captured context' })).not.toBeInTheDocument();
+  expect(resolve).toHaveBeenCalledOnce();
+  view.unmount(); comparison.dispose();
+});
 
 it('searches either revision across the whole index and retains only one expanded model across scrolling', async () => {
   const tags = (old: boolean) => Object.fromEntries(Array.from({ length: 600 }, (_, index) => [

@@ -150,7 +150,8 @@ export const ACDBoundedDetails = memo(function ACDBoundedDetails({ detail, isDar
     </div>)}
   </PlcProblemState>;
   const declarationView = detail.entries.length === 1 && [detail.entries[0].previous, detail.entries[0].current]
-    .some(value => value?.declaration?.model && value.declaration.model.kind !== 'dataType');
+    .some(value => value?.declaration?.model && value.declaration.model.kind !== 'dataType'
+      && (detail.state !== 'context' || value.declaration.model.kind === 'tag'));
   return <section aria-label="Captured PLC comparison details" className={declarationView
     ? 'flex h-full min-h-0 min-w-0 flex-col gap-3 overflow-hidden p-4 text-theme-primary'
     : 'h-full min-w-0 space-y-4 overflow-auto p-4 text-theme-primary'}>
