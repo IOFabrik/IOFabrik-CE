@@ -106,7 +106,12 @@ export function buildBoundedCapturedACDNavigation(comparison: BoundedCapturedCom
           && collection.kinds.includes(candidate.selection.entry.kind));
         selections.set(selectionId, { id: selectionId, title: collection.name, collection: { side, items } });
       }
-      const kind = item && changed.get(item.id);
+      const collectionChanges = selected?.selection.kind === 'collection'
+        ? selections.get(selectionId ?? '')?.collection?.items.flatMap(candidate => changed.get(candidate.id) ?? []) ?? [] : [];
+      const otherSide = side === 'current' ? 'previous' : 'current';
+      const kind = selectionId && comparison.bounded[otherSide].state === 'absent' ? side === 'current' ? 'added' : 'removed'
+        : item ? changed.get(item.id) : collectionChanges.length
+        ? collectionChanges.every(change => change === collectionChanges[0]) ? collectionChanges[0] : 'mixed' as const : undefined;
       const routine = item?.selection.type === 'routine' ? item.selection : undefined;
       const accessibleLabel = routine ? `${routine.owner.kind === 'program' ? 'Program' : 'AOI'} ${routine.owner.name} / ${routine.entry.name}` : node.accessibleLabel;
       return { ...node, accessibleLabel, selectionId, children: visit(node.children ?? []), ...(kind ? { change: { kind } } : {}) };

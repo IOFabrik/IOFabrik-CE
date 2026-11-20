@@ -1,30 +1,94 @@
-import { memo, useMemo, useState } from 'react';
-import { Button } from '../../../shared/ui/button';
-import { Input } from '../../../shared/ui/input';
-import type { IndexedACDSelection } from './bounded-acd-comparison';
+import { memo, useCallback, useEffect, useMemo, useState } from 'react';
+import { MetadataTable, type BoundedPreviewDetail, type BoundedPreviewItem, type ContinuousColumn } from 'ladder-visualizer';
+import type { BoundedCapturedComparison, IndexedACDSelection } from './bounded-acd-comparison';
+import { ACDBoundedDetails } from './ACDBoundedDetails';
+import { formatMetadataValue } from '../file/l5x/metadata-model';
+import LoadingState from '../../../shared/ui/LoadingState';
+import { PlcProblemState } from '../shared/PlcProblemState';
 
-/** Declaration collections show indexed headers; values load only after selection. */
-export const ACDIndexedCollection = memo(function ACDIndexedCollection({ selection, onSelect }: {
-  selection: IndexedACDSelection;
-  onSelect: (id: string) => void;
+interface IndexedRow {
+  id: string;
+  name: string;
+  previous?: BoundedPreviewItem;
+  current?: BoundedPreviewItem;
+}
+const declaration = (item?: BoundedPreviewItem) => item?.selection.type === 'declaration' ? item.selection.entry : undefined;
+const identity = (item: BoundedPreviewItem) => JSON.stringify([item.kind, item.name]);
+const uiIdentity = (item: BoundedPreviewItem, occurrence: number) => {
+  const entry = declaration(item);
+  return JSON.stringify([entry?.scope, item.ownerPath, item.path, item.kind, item.name, occurrence]);
+};
+const keyOf = (row: IndexedRow) => row.id;
+const searchValues = (row: IndexedRow) => [row.previous, row.current].flatMap(item => {
+  const entry = declaration(item);
+  return entry ? [entry.name, entry.dataType, entry.scope, entry.kind, ...Object.values(entry.attributes)] : [];
+});
+const columns: ContinuousColumn<IndexedRow>[] = [
+  { key: 'name', label: 'Name', value: row => row.name },
+  { key: 'dataType', label: 'Data type', value: row => declaration(row.current)?.dataType ?? declaration(row.previous)?.dataType,
+    render: row => formatMetadataValue(declaration(row.current)?.dataType ?? declaration(row.previous)?.dataType) },
+  { key: 'usage', label: 'Usage', value: row => declaration(row.current)?.attributes.Usage ?? declaration(row.previous)?.attributes.Usage,
+    render: row => formatMetadataValue(declaration(row.current)?.attributes.Usage ?? declaration(row.previous)?.attributes.Usage) },
+];
+
+/** Declaration collections retain metadata and one expanded captured detail pair. */
+export const ACDIndexedCollection = memo(function ACDIndexedCollection({ selection, comparison, isDarkMode, initialExpandedId, onShowRaw }: {
+  selection: IndexedACDSelection; comparison: BoundedCapturedComparison; isDarkMode: boolean; initialExpandedId?: string;
+  onShowRaw?: (item?: BoundedPreviewItem) => void;
 }) {
-  const [query, setQuery] = useState('');
-  const [page, setPage] = useState(0);
-  const items = useMemo(() => (selection.collection?.items ?? []).filter(item =>
-    !query || item.name.toLowerCase().includes(query.toLowerCase())), [query, selection]);
-  const last = Math.max(0, Math.ceil(items.length / 50) - 1), current = Math.min(page, last);
-  return <section aria-label={selection.title} className="h-full space-y-3 overflow-auto p-4 text-sm text-theme-primary">
-    <h3 className="font-semibold">{selection.title}</h3>
-    <Input aria-label="Find a declaration" placeholder="Find a declaration" value={query}
-      onChange={event => { setQuery(event.target.value); setPage(0); }} />
-    <p className="text-xs text-theme-secondary">Select a declaration to inspect its captured values.</p>
-    <ul>{items.slice(current * 50, (current + 1) * 50).map(item => <li key={item.id}>
-      <Button variant="ghost" size="sm" onClick={() => onSelect(item.id)}>{item.name}</Button>
-    </li>)}</ul>
-    {!items.length && <p>No indexed declarations match. Use Raw to inspect the captured project files.</p>}
-    {last > 0 && <div className="flex gap-2">
-      <Button size="sm" disabled={!current} onClick={() => setPage(current - 1)}>Previous page</Button>
-      <Button size="sm" disabled={current === last} onClick={() => setPage(current + 1)}>Next page</Button>
-    </div>}
-  </section>;
+  const rows = useMemo(() => {
+    const collection = selection.collection;
+    const current = collection?.side === 'current' ? collection.items : collection?.counterpartItems ?? [];
+    const previous = collection?.side === 'previous' ? collection.items : collection?.counterpartItems ?? [];
+    const groups = (items: readonly BoundedPreviewItem[]) => {
+      const result = new Map<string, BoundedPreviewItem[]>();
+      for (const item of items) result.set(identity(item), [...result.get(identity(item)) ?? [], item]);
+      return result;
+    };
+    const before = groups(previous), after = groups(current);
+    const used = new Set<BoundedPreviewItem>();
+    const occurrences = new Map<string, number>();
+    const stableId = (item: BoundedPreviewItem) => {
+      const key = uiIdentity(item, 0), occurrence = occurrences.get(key) ?? 0;
+      occurrences.set(key, occurrence + 1);
+      return uiIdentity(item, occurrence);
+    };
+    const result: IndexedRow[] = current.map(item => {
+      const old = before.get(identity(item));
+      const matched = old?.length === 1 && after.get(identity(item))?.length === 1 ? old[0] : undefined;
+      if (matched) used.add(matched);
+      return { id: stableId(item), name: item.name, current: item, previous: matched };
+    });
+    for (const item of previous) if (!used.has(item)) result.push({ id: stableId(item), name: item.name, previous: item });
+    return result;
+  }, [selection]);
+  const initial = rows.find(row => row.current?.id === initialExpandedId || row.previous?.id === initialExpandedId)?.id;
+  const [activeId, setActiveId] = useState<string | undefined>(initial);
+  const [detail, setDetail] = useState<{ identity: string; id: string; value?: BoundedPreviewDetail; failed?: boolean }>();
+  const expand = useCallback((row: IndexedRow | undefined) => setActiveId(row?.id), []);
+  const activeRow = rows.find(row => row.id === activeId);
+  const capturedId = activeRow?.current?.id ?? activeRow?.previous?.id;
+  useEffect(() => {
+    setDetail(undefined);
+    if (!activeId || !capturedId) { comparison.bounded.releaseDetail(); return; }
+    const controller = new AbortController();
+    void comparison.bounded.resolve(capturedId, controller.signal).then(value => {
+      if (!controller.signal.aborted && value.identity === comparison.identity)
+        setDetail({ identity: comparison.identity, id: activeId, value });
+    }, () => { if (!controller.signal.aborted) setDetail({ identity: comparison.identity, id: activeId, failed: true }); });
+    return () => { controller.abort(); comparison.bounded.releaseDetail(); };
+  }, [activeId, capturedId, comparison]);
+  return <div className="h-full min-h-0 p-4 text-theme-primary">
+    <MetadataTable rows={rows} getKey={keyOf} columns={columns} searchValues={searchValues} label={selection.title}
+      searchLabel="Find a declaration" initialExpandedKey={initial} onExpandedChange={expand} renderDetail={row => {
+        const selected = detail?.id === row.id && detail.identity === comparison.identity ? detail : undefined;
+        return <div className="h-[32rem] min-h-0">
+          {selected?.value ? <ACDBoundedDetails detail={selected.value} isDarkMode={isDarkMode}
+            onShowRaw={onShowRaw ? () => onShowRaw(row.current ?? row.previous) : undefined} />
+            : selected?.failed ? <PlcProblemState onShowRaw={onShowRaw ? () => onShowRaw(row.current ?? row.previous) : undefined}
+              rawLabel="View Raw Diff"><p>This declaration could not be displayed.</p></PlcProblemState>
+              : <LoadingState message="Loading declaration…" />}
+        </div>;
+      }} />
+  </div>;
 });

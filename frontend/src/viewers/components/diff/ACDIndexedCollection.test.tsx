@@ -1,0 +1,59 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { expect, it, vi } from 'vitest';
+import { ACDComparisonCapture } from '../../../../bindings/iofabrik/services/models';
+import { capture, contentRoot, revision } from './acd-comparison-fixtures.test-support';
+import { buildBoundedCapturedACDNavigation, openBoundedCapturedACDComparison } from './bounded-acd-comparison';
+import { ACDIndexedCollection } from './ACDIndexedCollection';
+
+vi.mock('../../../../bindings/iofabrik/services/gitservice', () => ({
+  ProjectCapturedACDPreviewXML: (...args: unknown[]) => {
+    const pending = import('./captured-projection.test-support').then(module => module.projectCapturedXMLFixture(...args as Parameters<typeof module.projectCapturedXMLFixture>));
+    return Object.assign(pending, { cancelOn: () => pending });
+  },
+}));
+
+it('searches either revision across the whole index and retains only one expanded model across scrolling', async () => {
+  const tags = (old: boolean) => Object.fromEntries(Array.from({ length: 600 }, (_, index) => [
+    `${contentRoot}/Tags/Tag${index}.xml`, `<Tag Name="Tag${index}" TagType="Base" DataType="${old && index === 599 ? 'OldOnlyType' : 'DINT'}"><Data Format="L5K"><![CDATA[${index}]]></Data></Tag>`,
+  ]));
+  const comparison = await openBoundedCapturedACDComparison(ACDComparisonCapture.createFrom(capture(
+    revision(1, 'Projects/Plant.ACD', tags(true)), revision(2, 'Projects/Plant.ACD', tags(false)),
+  )), new AbortController().signal);
+  const resolve = vi.fn(comparison.bounded.resolve), release = vi.fn(comparison.bounded.releaseDetail);
+  const tracked = { ...comparison, bounded: { ...comparison.bounded, resolve, releaseDetail: release } };
+  const collection = [...buildBoundedCapturedACDNavigation(comparison).selections.values()]
+    .find(selection => selection.collection?.side === 'current' && selection.title === 'Controller Tags')!;
+  const view = render(<ACDIndexedCollection selection={collection} comparison={tracked} isDarkMode={false} />);
+  expect(resolve).not.toHaveBeenCalled();
+  expect(screen.getAllByRole('button', { expanded: false }).length).toBeLessThan(40);
+  fireEvent.change(screen.getByRole('searchbox', { name: 'Find a declaration' }), { target: { value: 'OldOnlyType' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Expand Tag599' }));
+  await waitFor(() => expect(screen.getAllByRole('table', { name: 'Tags' })).toHaveLength(2));
+  expect(resolve).toHaveBeenCalledTimes(1);
+  fireEvent.change(screen.getByRole('searchbox', { name: 'Find a declaration' }), { target: { value: '' } });
+  const viewport = view.container.querySelector<HTMLDivElement>('[data-continuous-viewport]')!;
+  fireEvent.scroll(viewport, { target: { scrollTop: 300 * 34 } });
+  expect(screen.getAllByRole('table', { name: 'Tags' })).toHaveLength(2);
+  expect(resolve).toHaveBeenCalledTimes(1);
+  fireEvent.change(screen.getByRole('searchbox', { name: 'Find a declaration' }), { target: { value: 'Tag0' } });
+  await waitFor(() => expect(screen.queryByRole('table', { name: 'Tags' })).not.toBeInTheDocument());
+  expect(release).toHaveBeenCalled();
+  view.unmount(); comparison.dispose();
+});
+
+it('retains expanded source identity across Refresh and loads the replacement capture model', async () => {
+  const prepare = async (previous: number, current: number) => openBoundedCapturedACDComparison(ACDComparisonCapture.createFrom({
+    ...capture(revision(previous), revision(current)), identity: `refresh-pair-${current}`,
+  }), new AbortController().signal);
+  const first = await prepare(1, 2), second = await prepare(2, 3);
+  const collection = (value: typeof first) => [...buildBoundedCapturedACDNavigation(value).selections.values()]
+    .find(selection => selection.collection?.side === 'current' && selection.title === 'Controller Tags')!;
+  const firstItem = first.bounded.current.items.find(item => item.name === 'Value')!;
+  const view = render(<ACDIndexedCollection selection={collection(first)} comparison={first} isDarkMode={false} initialExpandedId={firstItem.id} />);
+  await screen.findByRole('table', { name: 'Member changes' });
+  expect(screen.getAllByRole('button', { name: 'Collapse Value' })[0]).toBeInTheDocument();
+  view.rerender(<ACDIndexedCollection selection={collection(second)} comparison={second} isDarkMode={false} />);
+  await waitFor(() => expect(screen.getByRole('table', { name: 'Member changes' })).toHaveTextContent('3'));
+  expect(screen.getAllByRole('button', { name: 'Collapse Value' })[0]).toBeInTheDocument();
+  view.unmount(); first.dispose(); second.dispose();
+});

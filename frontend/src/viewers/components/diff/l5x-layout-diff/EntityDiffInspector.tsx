@@ -55,8 +55,11 @@ const MetadataComparison = memo(function MetadataComparison({ entity, ...documen
 });
 
 export const EntityDiffInspector = memo(function EntityDiffInspector({ entity, ...documents }: { entity: Entity } & SourceDocuments) {
-  return <section aria-label={`${entity.tab.title} comparison`} className="h-full min-w-0 space-y-4 overflow-auto p-4 text-theme-primary">
-    <header className="flex flex-wrap items-center gap-3 text-sm">
+  const declaration = entity.kind !== 'metadata' && entity.kind !== 'task';
+  return <section aria-label={`${entity.tab.title} comparison`} className={declaration
+    ? 'flex h-full min-h-0 min-w-0 flex-col gap-4 overflow-hidden p-4 text-theme-primary'
+    : 'h-full min-w-0 space-y-4 overflow-auto p-4 text-theme-primary'}>
+    <header className="flex shrink-0 flex-wrap items-center gap-3 text-sm">
       <h2 className="font-semibold">{entity.tab.title}</h2>
       <span className={changeTone(entity.changeKind)}>{changeLabel(entity.changeKind)}</span>
     </header>

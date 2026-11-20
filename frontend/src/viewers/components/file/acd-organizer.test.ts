@@ -57,7 +57,7 @@ describe('ACD Organizer selection identities and motion relationships', () => {
       ['Predefined', []], ['Module Defined', []],
     ]);
   });
-  it('keeps equal names in controller, program and AOI scopes tied to their captured physical owners', () => {
+  it('keeps controller, program and AOI declaration collections as distinct selectable leaves', () => {
     const program = owner('Main', 'Programs/physical-program/Main.xml');
     const other = owner('Main', 'Programs/other/Main.xml');
     const aoi = owner('Main', 'AddOnInstructionDefinitions/Main/Main.xml', 'aoi');
@@ -66,10 +66,13 @@ describe('ACD Organizer selection identities and motion relationships', () => {
         name: 'Same', kind, scope: owner.kind, sourcePath: owner.sourcePath, ownerPath: owner.sourcePath, inline: true as const, attributes: { Name: 'Same' },
       })))];
     const result = buildACDOrganizer(index({ programs: [program, other], aois: [aoi], declarations }));
-    const selected = [...result.selections.values()].filter(item => item.selection.kind === 'declaration');
-    expect(selected).toHaveLength(declarations.length);
-    expect(new Set(selected.map(item => item.id)).size).toBe(declarations.length);
-    expect(selected.map(item => item.selection.entry)).toEqual(expect.arrayContaining(declarations));
+    const selected = [...result.selections.values()].filter(item => item.selection.kind === 'collection');
+    expect(selected).toHaveLength(5);
+    expect(new Set(selected.map(item => item.id)).size).toBe(5);
+    expect(descendants(result.tree).filter(node => node.icon === 'tags' && node.selectionId)
+      .every(node => !node.children?.length)).toBe(true);
+    expect(descendants(result.tree).some(node => node.label === 'Same')).toBe(false);
+    expect(declarations).toHaveLength(9);
     for (const node of descendants(result.tree).filter(node => node.selectionId)) {
       expect(result.selections.has(node.selectionId!)).toBe(true);
     }

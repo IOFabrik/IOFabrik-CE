@@ -198,9 +198,10 @@ the declarations and definitions required for that subject. These jobs run
 serially and release their full models after recording compact results.
 The app publishes the review after all file subjects are prepared.
 
-Selecting a file or indexed entity resolves its bounded details from the same
+Selecting an indexed entity or expanding a declaration resolves its bounded details from the same
 capture. An unchanged context entry can load later, without a new filesystem
 read, revision lookup, or SDK call. Only one selected detail pair remains cached.
+Collapsing or filtering out that declaration releases its model and pending work.
 `ProjectCapturedACDPreviewXML` derives bounded XML projections from supplied
 captured bytes. It has no repository path, source cache, or filesystem access.
 Original bytes and their signed inventory remain unchanged.
@@ -224,9 +225,17 @@ The comparison reuses the L5X organizer order, shell, tabs, search, expansion,
 and selection behavior. Selecting an entity opens its comparison with context.
 The combined tree shows changed entries and their ancestors by default.
 **Show unchanged context** exposes the rest of the captured project. Removed
-and moved entries retain their previous paths. ACD also exposes a **Changed files**
-group with each captured authoritative physical subject. Unrecognized extensions
-remain reachable with a Pretty notice and exact Raw access.
+and moved entries retain their previous paths. Tag and parameter collections are
+selectable leaves. Their declarations open in the collection table, including
+nested members, rather than as individual navigation children. Pretty has no
+physical-file fallback tree or source-path inventory.
+
+Unavailable captures, parser failures, and selected-detail failures use a centered
+problem view with the actual reason and supported recovery actions. A missing
+preview for an existing project blocks partial Pretty comparison. A proven
+absent project instead marks the available contents Added or Removed. Raw remains
+an explicit action when captured files are available; Pretty never switches modes
+automatically. SDK generation is offered only for supported Windows working sources.
 
 Entity tabs retain exported controller, tag, task, program, datatype, AOI, and
 module details. ACD Raw has its own physical directory tree and selection.
@@ -254,7 +263,7 @@ The bounded comparison owns the revision indexes used by navigation and selectio
 Change markers use the prepared `itemChanges` records. Physical file ownership
 can include unchanged inline declarations and does not mark every owner as changed.
 Selecting a routine compares its logical pair once across its actual Git file
-subjects. Selecting a physical file retains that file's comparison scope.
+subjects. Physical-file selection belongs to Raw.
 Selected models retain owner-scoped source provenance from their captured side.
 Related links resolve
 only unique references within their own revision. Duplicate names and ambiguous
@@ -627,17 +636,28 @@ inspector links. File and comparison viewers share the app-owned navigation tree
 ordered as Controller, Tasks, Motion Groups, Assets, Logical Model, and I/O
 Configuration. Assets contains Add-On Instructions, Data Types, and Trends.
 Program children begin with one Parameters and Local Tags entry before routines.
-Its paged table retains ordinary tags, local declarations, and parameters as
-distinct rows, with exact exported Usage filtering and expandable values,
-defaults, and properties. The Usage index is scoped to the original program and
+Its continuous table retains ordinary tags, local declarations, and parameters as
+distinct rows, with exported Usage cells and expandable values, defaults, and
+properties. There is no Usage filter. The Usage index is scoped to the original program and
 XML collection; equal names across collections are not merged.
+
+Tag and parameter tables share the library's `ContinuousTable` viewport and
+`MetadataTable` controls. Title, search, and column headings remain visible while
+virtualized rows scroll. Only one top-level owner expands at a time. Scrolling
+and sorting retain its nested state; filtering it out collapses and releases it.
+Search covers metadata from either revision across the complete collection,
+including unvisited rows. It does not inspect values or unloaded members.
+Metadata headings sort Current values with Previous fallback. Name defaults to
+case-insensitive natural ascending order. Value headings do not trigger eager
+model reads. Indexed ACD headers and normalized L5X adapters remain separate.
 
 Tag grids use the Routine Properties font, cell spacing, and themed borders.
 In a comparison, each changed member has a previous row followed immediately by
 its current row. The tag path includes its structure and array indices. Added
 and removed members have one row each. Parent rows show changes to the parent's
 own properties or an exported value with no finer detail. Filtering, sorting,
-and paging keep each pair together. Select a changed path to inspect the owning
+and virtualization keep each pair together. The semantic member table replaces
+duplicate generic tag `data` and aggregate `value` grids. Select a changed path to inspect the owning
 declaration’s exported properties. Unchanged declaration collections remain
 browsable through Show unchanged context.
 See the [expanded controller tag](../../assets/l5x-tags-light.png) and
@@ -737,8 +757,8 @@ columns and expandable details. Collections and metadata
 property tables share `table-grid` styling, with visible row and column borders
 using the app's divider color in both themes. It handles 50-row paging,
 renders descendants only when expanded, and resets paging and expansion when
-the collection changes. Declarations and nested defaults use its single summary
-column. Trends add Description, Sample period, and Pens count columns; expanded
+the collection changes. Tag and parameter declarations use the continuous table
+instead. Trends add Description, Sample period, and Pens count columns; expanded
 trends show the pens before the shared source inspector for their full settings.
 Pens expose Visible, Minimum, Maximum, and Engineering units, with exported
 attributes available through the same inspector.

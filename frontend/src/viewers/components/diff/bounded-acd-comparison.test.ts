@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { ACDComparisonCapture } from '../../../../bindings/iofabrik/services/models';
+import { ACDComparisonCapture, ComparisonSourceKind } from '../../../../bindings/iofabrik/services/models';
 import { buildBoundedCapturedACDNavigation, openBoundedCapturedACDComparison } from './bounded-acd-comparison';
 import { capture, contentRoot, revision } from './acd-comparison-fixtures.test-support';
 import { projectCapturedXMLFixture } from './captured-projection.test-support';
@@ -11,6 +11,23 @@ vi.mock('../../../../bindings/iofabrik/services/gitservice', () => ({ ProjectCap
 beforeEach(() => { vi.clearAllMocks(); bridge.project.mockImplementation(projectCapturedXMLFixture); });
 
 describe('bounded captured ACD adapter', () => {
+  it.each(['previous', 'current'] as const)('marks every available structured selection when the %s project is proven absent', async absent => {
+    const before = revision(1), after = revision(2);
+    const missing = absent === 'previous' ? before : after;
+    missing.state = 'absent';
+    missing.sourceKind = ComparisonSourceKind.ComparisonSourceAbsent;
+    missing.files = [];
+    const captured = capture(before, after);
+    captured.files.forEach(file => { file.status = absent === 'previous' ? 'added' : 'deleted'; });
+    const comparison = await openBoundedCapturedACDComparison(ACDComparisonCapture.createFrom(captured), new AbortController().signal);
+    try {
+      const flatten = (nodes: readonly OrganizerNode[]): OrganizerNode[] => nodes.flatMap(node => [node, ...flatten(node.children ?? [])]);
+      const selected = flatten(buildBoundedCapturedACDNavigation(comparison).navigationTree).filter(node => node.selectionId);
+      expect(selected.length).toBeGreaterThan(0);
+      expect(selected.every(node => node.change?.kind === (absent === 'previous' ? 'added' : 'removed'))).toBe(true);
+    } finally { comparison.dispose(); }
+  });
+
   it('compares the timer while retaining large unrelated tags as indexed headers', async () => {
     const timerPath = `${contentRoot}/Tags/TIMER_Heartbeat.xml`;
     const bulkPath = `${contentRoot}/Tags/MBS.xml`, secondPath = `${contentRoot}/Tags/MBS13.xml`;
@@ -32,8 +49,11 @@ describe('bounded captured ACD adapter', () => {
     expect(bulkRequests.every(([, request]) => ['metadata', 'header'].includes(request.kind))).toBe(true);
     const navigation = buildBoundedCapturedACDNavigation(comparison);
     const tree = JSON.stringify(navigation.navigationTree);
-    expect(tree).toContain('TIMER_Heartbeat');
-    expect(tree).toContain('MBS13');
+    expect(tree).toContain('Controller Tags');
+    expect(tree).not.toContain('TIMER_Heartbeat');
+    expect(tree).not.toContain('MBS13');
+    const collection = [...navigation.selections.values()].find(selection => selection.title === 'Controller Tags');
+    expect(collection?.collection?.items.map(item => item.name)).toEqual(expect.arrayContaining(['MBS', 'MBS13', 'TIMER_Heartbeat']));
     expect(new TextDecoder().decode(comparison.current.original(`${current.previewPath}/${timerPath}`))).toBe(timer(200));
     comparison.dispose();
     expect(comparison.current.original(`${current.previewPath}/${timerPath}`)).toBeUndefined();
@@ -67,11 +87,13 @@ describe('bounded captured ACD adapter', () => {
     const navigation = buildBoundedCapturedACDNavigation(comparison);
     const flatten = (nodes: readonly OrganizerNode[]): OrganizerNode[] => nodes.flatMap(node => [node, ...flatten(node.children ?? [])]);
     const all = flatten(navigation.navigationTree);
-    expect(all.map(node => node.selectionId)).toEqual(expect.arrayContaining([a.id, b.id, owner.id]));
-    expect(all.filter(node => node.selectionId === a.id).every(node => node.change?.kind === 'modified')).toBe(true);
-    expect(all.filter(node => node.selectionId === b.id || node.selectionId === owner.id).every(node => node.change === undefined)).toBe(true);
+    expect(all.map(node => node.selectionId)).toContain(owner.id);
+    const collection = [...navigation.selections.values()].find(selection => selection.title === 'Calc Parameters')!;
+    expect(collection.collection?.items.map(item => item.id)).toEqual(expect.arrayContaining([a.id, b.id]));
+    expect(all.find(node => node.selectionId === collection.id)?.change?.kind).toBe('modified');
+    expect(all.find(node => node.selectionId === owner.id)?.change).toBeUndefined();
     const changed = flatten(changedOrganizerTree(navigation.navigationTree));
-    expect(changed.some(node => node.selectionId === a.id)).toBe(true);
+    expect(changed.some(node => node.selectionId === collection.id)).toBe(true);
     expect(changed.some(node => node.selectionId === b.id)).toBe(false);
     comparison.dispose();
   });

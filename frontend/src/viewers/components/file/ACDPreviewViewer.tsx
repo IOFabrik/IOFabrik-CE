@@ -32,6 +32,7 @@ import ACDSelectedContent from './ACDSelectedContent';
 import { acdBrowseEntry, acdSelectionSource, acdSelectionTitle, buildACDOrganizer, type ACDBrowseEntry } from './acd-organizer';
 import type { ACDContentSelection } from './ACDSelectedContent';
 import PlcViewerShell from '../shared/PlcViewerShell';
+import { PlcProblemState } from '../shared/PlcProblemState';
 import type { CapturedACDSource } from './acd-source';
 
 type PreviewContent = {
@@ -212,16 +213,12 @@ function PreviewPanel({ filePath, revisionKey, content, eligible, canRegenerate,
       {eligible && <Button variant="secondary" onClick={retry}>Retry</Button>}
     </div>
   );
-  const problem = reason && (
-    <div className="flex h-full min-h-0 overflow-auto p-6">
-      <div role="status" className="m-auto w-full max-w-md shrink-0 space-y-2 text-center text-sm text-theme-secondary">
-        <p className="font-medium text-theme-primary">Cannot open ACD preview</p>
+  const problem = (showRaw?: () => void) => reason && (
+    <PlcProblemState title="Cannot open ACD preview"
+      onShowRaw={content?.files.length && content.source ? showRaw : undefined} actions={recoveryActions}>
         <p>{reason}</p>
-        {!!content?.files.length && <p>Use Raw to inspect the captured files.</p>}
         {content?.recovery && <p>{content.recovery}</p>}
-        {recoveryActions}
-      </div>
-    </div>
+    </PlcProblemState>
   );
 
   return (
@@ -232,7 +229,7 @@ function PreviewPanel({ filePath, revisionKey, content, eligible, canRegenerate,
         </Button>
       )}
       pretty={showRaw => {
-        if (reason) return problem;
+        if (reason) return problem(showRaw);
         if (!content?.index || !content.source) return <CheckingPreview />;
         const index = content.index, source = content.source;
         const navigator = <L5XProjectOrganizer programs={[]} className="flex-1">
@@ -255,7 +252,7 @@ function PreviewPanel({ filePath, revisionKey, content, eligible, canRegenerate,
         </PlcViewerShell>;
       }}
       raw={content || reason ? (
-        reason && !content?.files.length ? problem : (
+        reason && !content?.files.length ? problem() : (
           <div className="flex h-full min-h-0 flex-col overflow-hidden">
             {reason && <div role="status" className="shrink-0 border-b border-theme-default p-3 text-center text-sm text-theme-secondary">
               <p>{reason}</p>

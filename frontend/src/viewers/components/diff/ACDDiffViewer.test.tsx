@@ -2,9 +2,11 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { prepareBoundedPreviewComparison, type BoundedPreviewDetail } from 'ladder-visualizer';
 import { DiffRenderer } from '../shared/DiffRenderer';
+import { ComparisonSourceKind } from '../../../../bindings/iofabrik/services/models';
 import { resolveDiffViewer } from '../../registry/diff-registry';
 import { buildChangeRequestDiffRequest, buildCommitDiffRequest, buildMergeReviewDiffRequest, buildWorkingTreeDiffRequest } from '../../registry/diff-request-adapters';
-import { brokenPath, capture, contentRoot, revision, routinePath, stPath, tagPath } from './acd-comparison-fixtures.test-support';
+import { brokenPath, capture, capturedFixturePatch, contentRoot, revision, routinePath, stPath, tagPath } from './acd-comparison-fixtures.test-support';
+import { downloadCapturedOriginal } from './captured-download.test-support';
 
 const bridge = vi.hoisted(() => ({ capture: vi.fn(), other: vi.fn(), cancel: vi.fn() }));
 vi.mock('../../../../bindings/iofabrik/services/gitservice', () => ({
@@ -42,6 +44,17 @@ function open(request = working()) {
   expect(resolveDiffViewer(request)?.id).toBe('acd');
   return render(<DiffRenderer {...request} />);
 }
+async function selectControllerTag(name: string) {
+  fireEvent.change(screen.getByRole('textbox', { name: 'Find changed entry' }), { target: { value: 'Controller Tags' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Controller Tags' }));
+  fireEvent.change(await screen.findByRole('searchbox', { name: 'Find a declaration' }), { target: { value: name } });
+  const expand = screen.queryByRole('button', { name: `Expand ${name}` });
+  if (expand) fireEvent.click(expand);
+}
+function selectRoutine(name = 'Logic') {
+  fireEvent.change(screen.getByRole('textbox', { name: 'Find changed entry' }), { target: { value: name } });
+  fireEvent.click(screen.getAllByRole('button', { name: `Program P / ${name}` })[0]);
+}
 beforeEach(() => {
   vi.clearAllMocks();
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
@@ -71,7 +84,8 @@ describe('bounded captured ACD comparison', () => {
   it('uses the shared organizer for changed files and unchanged project context without navigation reads', async () => {
     open();
     await screen.findByRole('table', { name: 'Structured Text comparison' });
-    expect(screen.getByRole('button', { name: 'Changed files' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Changed files' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Select file / })).not.toBeInTheDocument();
     expect(screen.queryByRole('combobox', { name: 'PLC entry' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Show unchanged context' }));
     fireEvent.change(screen.getByRole('textbox', { name: 'Find changed entry' }), { target: { value: 'Unscheduled' } });
@@ -91,8 +105,7 @@ describe('bounded captured ACD comparison', () => {
     bridge.capture.mockResolvedValueOnce(pair); open();
     await screen.findByRole('table', { name: 'Structured Text comparison' });
     fireEvent.click(screen.getByRole('button', { name: 'Show unchanged context' }));
-    fireEvent.change(screen.getByRole('textbox', { name: 'Find changed entry' }), { target: { value: 'HugeContext' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Controller tag HugeContext' }));
+    await selectControllerTag('HugeContext');
     expect(await screen.findByRole('region', { name: 'Previous version parser errors' }, { timeout: 3000 }))
       .toHaveTextContent('XML_NODE_LIMIT_EXCEEDED');
     expect(screen.queryByRole('table', { name: 'Declaration changes' })).not.toBeInTheDocument();
@@ -108,9 +121,9 @@ describe('bounded captured ACD comparison', () => {
     const pair = capture(revision(1, undefined, { [path]: 'Previous authored note' }),
       revision(2, undefined, { [path]: 'Current authored note' }), [path]);
     bridge.capture.mockResolvedValueOnce(pair); open(working(pair.files[0].path));
-    const file = await screen.findByRole('region', { name: 'PLC file comparison' });
-    expect(await within(file).findByText(/structured view is unavailable/i)).toBeVisible();
-    expect(screen.getByRole('button', { name: `Select file ${pair.files[0].path}` })).toBeVisible();
+    expect(await screen.findByRole('heading', { name: 'Pretty is unavailable' })).toBeVisible();
+    expect(screen.getByText('A structured view could not be built for these captured changes.')).toBeVisible();
+    expect(screen.queryByRole('button', { name: `Select file ${pair.files[0].path}` })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
     expect(await within(screen.getByRole('region', { name: 'Captured file comparison' })).findByText('Previous authored note')).toBeVisible();
     expect(await within(screen.getByRole('region', { name: 'Captured file comparison' })).findByText('Current authored note')).toBeVisible();
@@ -122,15 +135,16 @@ describe('bounded captured ACD comparison', () => {
     const pair = capture(revision(1, undefined, { [routinePath]: descriptor('Previous description') }),
       revision(2, undefined, { [routinePath]: descriptor('Current description') }), [routinePath, stPath]);
     bridge.capture.mockResolvedValueOnce(pair); open(working(pair.files[0].path));
-    const file = await screen.findByRole('region', { name: 'PLC file comparison' });
+    const entry = await screen.findByRole('region', { name: 'PLC entry comparison' });
     await waitFor(() => {
-      expect(file).toHaveTextContent('Previous description');
-      expect(file).toHaveTextContent('Current description');
+      expect(entry).toHaveTextContent('Previous description');
+      expect(entry).toHaveTextContent('Current description');
     });
-    expect(within(file).queryByRole('table', { name: 'Structured Text comparison' })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: `Select file Projects/Plant.preview/${stPath}` }));
-    const body = await screen.findByRole('table', { name: 'Structured Text comparison' });
-    expect(body).toHaveTextContent('Value := 1;'); expect(body).toHaveTextContent('Value := 2;');
+    expect(await screen.findByRole('table', { name: 'Structured Text comparison' })).toHaveTextContent('Value := 2;');
+    fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
+    const original = screen.getByRole('region', { name: 'Captured file comparison' });
+    expect(await within(original).findByText(descriptor('Current description'))).toBeVisible();
+    expect(original).not.toHaveTextContent('Value := 2;');
     expect(bridge.capture).toHaveBeenCalledOnce(); expect(bridge.other).not.toHaveBeenCalled();
     expect(prepareBoundedPreviewComparison).toHaveBeenCalledOnce();
   });
@@ -141,9 +155,9 @@ describe('bounded captured ACD comparison', () => {
     expect(screen.getByRole('table', { name: 'Structured Text comparison' })).toHaveTextContent('Value := 2;');
     expect(prepareBoundedPreviewComparison).toHaveBeenCalledOnce();
 
-    fireEvent.click(screen.getByRole('button', { name: new RegExp(`Select file .*Value.xml`) }));
-    expect(await screen.findByRole('region', { name: 'PLC file comparison' })).toHaveTextContent('Value');
-    fireEvent.click(screen.getByRole('button', { name: new RegExp(`Select file .*Logic.st`) }));
+    await selectControllerTag('Value');
+    expect(await screen.findByRole('region', { name: 'Captured PLC comparison details' })).toHaveTextContent('Value');
+    selectRoutine();
     fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
     expect(await within(screen.getByRole('region', { name: 'Captured file comparison' })).findByText('Value := 1;')).toBeVisible();
     expect(within(screen.getByRole('region', { name: 'Captured file comparison' })).getByText('Value := 2;')).toBeVisible();
@@ -175,7 +189,8 @@ describe('bounded captured ACD comparison', () => {
     open();
     expect(await screen.findByText(/Previous version:.*No generated preview/)).toBeVisible();
     expect(screen.queryByText(/private raw backend diagnostic/)).not.toBeInTheDocument();
-    expect(screen.getByRole('region', { name: 'PLC file comparison' })).toHaveTextContent(/comparison is unavailable/i);
+    expect(screen.getByRole('heading', { name: 'Pretty is unavailable' })).toBeVisible();
+    expect(screen.queryByRole('table', { name: 'Structured Text comparison' })).not.toBeInTheDocument();
     expect(prepareBoundedPreviewComparison).toHaveBeenCalledWith(expect.objectContaining({ previous: expect.objectContaining({ state: 'unavailable' }) }));
     fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
     expect(await within(screen.getByRole('region', { name: 'Captured file comparison' })).findByText('Value := 2;')).toBeVisible();
@@ -207,7 +222,7 @@ describe('bounded captured ACD comparison', () => {
     const pair = capture(revision(1, 'Before/Plant.ACD'), revision(2, 'After/Plant.ACD'), [stPath]);
     pair.files[0].status = 'added'; pair.fileDiffs[0].oldRevision.state = 'absent';
     bridge.capture.mockResolvedValueOnce(pair); open(working(pair.files[0].path));
-    expect(await screen.findByRole('region', { name: 'PLC file comparison' })).toHaveTextContent(/comparison is unavailable/i);
+    expect(await screen.findByRole('heading', { name: 'Pretty is unavailable' })).toBeVisible();
     expect(screen.queryByRole('table', { name: 'Structured Text comparison' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
     expect(screen.getByRole('group', { name: 'Previous original' })).toHaveTextContent('Absent in this version');
@@ -217,19 +232,19 @@ describe('bounded captured ACD comparison', () => {
   it('keeps an independently healthy ST subject Pretty beside a malformed captured file', async () => {
     const pair = capture(revision(1, undefined, { [brokenPath]: '<Tag Name="Broken" DataType="DINT"/>' }),
       revision(2, undefined, { [brokenPath]: '<Tag' }), [stPath, brokenPath]);
-    bridge.capture.mockResolvedValueOnce(pair); open();
+    bridge.capture.mockResolvedValueOnce(pair); const view = open();
     await screen.findByRole('table', { name: 'Structured Text comparison' });
-    fireEvent.click(screen.getByRole('button', { name: /Select file .*Broken.xml/ }));
-    expect(screen.getByRole('region', { name: 'PLC file comparison' })).toHaveTextContent(/unavailable/i);
+    view.unmount();
+    bridge.capture.mockResolvedValueOnce(pair); open(working(pair.files[1].path));
+    expect(await screen.findByRole('heading', { name: 'Pretty is unavailable' })).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Select captured file Projects/Plant.preview/' + brokenPath }));
     expect(await within(screen.getByRole('region', { name: 'Captured file comparison' })).findByText('<Tag')).toBeVisible();
-    expect(bridge.capture).toHaveBeenCalledOnce(); expect(bridge.other).not.toHaveBeenCalled();
+    expect(bridge.capture).toHaveBeenCalledTimes(2); expect(bridge.other).not.toHaveBeenCalled();
   });
 
   it('preserves a captured zero-byte body as an empty original instead of absence', async () => {
     bridge.capture.mockResolvedValueOnce(capture(revision(1), revision(2, undefined, { [stPath]: '' }), [stPath]));
-    open(); await screen.findByRole('region', { name: 'PLC file comparison' });
+    open(); await screen.findByRole('region', { name: 'PLC entry comparison' });
     fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
     const current = screen.getByRole('group', { name: 'Current original' });
     expect(await within(current).findByText('Captured empty file')).toBeVisible();
@@ -247,12 +262,13 @@ describe('bounded captured ACD comparison', () => {
     pair.fileDiffs[0].newRevision.content = '';
     pair.fileDiffs[0].fileDiff.hasError = true;
     bridge.capture.mockResolvedValueOnce(pair);
-    open(); await screen.findByRole('region', { name: 'PLC file comparison' });
+    open(); await screen.findByRole('region', { name: 'PLC entry comparison' });
     fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
     const current = screen.getByRole('group', { name: 'Current original' });
     expect(await within(current).findByText('Captured original')).toBeVisible();
     expect(within(current).getByRole('button', { name: 'Download current original' })).toBeEnabled();
     expect(current).not.toHaveTextContent('\ufffd');
+    expect(await downloadCapturedOriginal('current')).toEqual(Uint8Array.from([255, 0, 1]));
     expect(bridge.capture).toHaveBeenCalledOnce(); expect(bridge.other).not.toHaveBeenCalled();
   });
 
@@ -266,8 +282,7 @@ describe('bounded captured ACD comparison', () => {
     pair.fileDiffs[0].fileDiff.error = 'This source uses an unsupported text encoding.';
     bridge.capture.mockResolvedValueOnce(pair);
     open(working(pair.files[0].path));
-    const comparison = await screen.findByRole('region', { name: 'PLC file comparison' });
-    expect(comparison).toHaveTextContent(/comparison is unavailable/i);
+    expect(await screen.findByRole('heading', { name: 'Pretty is unavailable' })).toBeVisible();
     expect(screen.queryByRole('table', { name: 'Structured Text comparison' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
     const previous = screen.getByRole('group', { name: 'Previous original' });
@@ -301,10 +316,10 @@ describe('bounded captured ACD comparison', () => {
     fireEvent.click(within(current).getByRole('tab', { name: 'Sheet 2' }));
     const diagram = current.querySelector('.fbd-diagram');
     expect(diagram).toHaveAttribute('data-sheet-number', '2');
-    fireEvent.click(screen.getByRole('button', { name: `Select file Projects/Plant.preview/${stPath}` }));
+    selectRoutine();
     expect(await screen.findByRole('table', { name: 'Structured Text comparison' })).toBeVisible();
     expect(current).not.toBeInTheDocument();
-    fireEvent.keyDown(screen.getByRole('tab', { name: 'Blocks.xml' }), { key: 'Enter' });
+    fireEvent.keyDown(screen.getByRole('tab', { name: 'Blocks' }), { key: 'Enter' });
     const restored = await screen.findByRole('region', { name: 'Current version routine' });
     const restoredDiagram = restored.querySelector('.fbd-diagram');
     expect(restoredDiagram).not.toBe(diagram);
@@ -378,7 +393,8 @@ describe('bounded captured ACD comparison', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Select captured file Projects/Plant.preview/' + tagPath }));
     expect(screen.getByRole('group', { name: 'Current original' })).toHaveTextContent(tagPath);
     fireEvent.click(screen.getByRole('button', { name: 'Pretty' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Select file Projects/Plant.preview/' + stPath }));
+    await selectControllerTag('Value');
+    selectRoutine();
     fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
     expect(screen.getByRole('group', { name: 'Current original' })).toHaveTextContent(tagPath);
     expect(screen.getByRole('button', { name: 'Select captured file Projects/Plant.preview/' + tagPath })).toHaveAttribute('aria-pressed', 'true');
@@ -388,13 +404,44 @@ describe('bounded captured ACD comparison', () => {
     const input = capture(revision(1, undefined, { [brokenPath]: '<Tag Name="Broken"/>' }),
       revision(2, undefined, { [brokenPath]: '<Tag' }), [stPath, brokenPath]);
     bridge.capture.mockResolvedValueOnce(input);
-    open();
-    await screen.findByRole('table', { name: 'Structured Text comparison' });
-    fireEvent.click(screen.getByRole('button', { name: 'Select file Projects/Plant.preview/' + brokenPath }));
+    open(working(input.files[1].path));
+    await screen.findByRole('heading', { name: 'Pretty is unavailable' });
+    fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Select captured file Projects/Plant.preview/' + stPath }));
+    fireEvent.click(screen.getByRole('button', { name: 'Pretty' }));
     fireEvent.click(await screen.findByRole('button', { name: 'View Raw Diff' }));
     expect(screen.getByRole('group', { name: 'Current original' })).toHaveTextContent(brokenPath);
     expect(screen.getByRole('button', { name: 'Select captured file Projects/Plant.preview/' + brokenPath })).toHaveAttribute('aria-pressed', 'true');
     expect(bridge.other).not.toHaveBeenCalled();
+  });
+
+  it.each(['added', 'removed'] as const)('shows available contents for a genuinely %s project', async change => {
+    const input = capture();
+    const added = change === 'added';
+    if (added) input.oldRevision = { ...input.oldRevision, state: 'absent', sourceKind: ComparisonSourceKind.ComparisonSourceAbsent, status: 'missing', files: [] };
+    else input.newRevision = { ...input.newRevision, state: 'absent', sourceKind: ComparisonSourceKind.ComparisonSourceAbsent, status: 'missing', files: [] };
+    for (const record of input.fileDiffs) {
+      record.file.status = added ? 'added' : 'deleted';
+      record.fileDiff.status = record.file.status;
+      const absent = added ? record.oldRevision : record.newRevision;
+      absent.state = 'absent'; absent.sourceKind = ComparisonSourceKind.ComparisonSourceAbsent; absent.content = '';
+      if (added) record.oldContentBase64 = ''; else record.newContentBase64 = '';
+      record.fileDiff.rawDiff = capturedFixturePatch(record.oldRevision.content, record.newRevision.content, record.file.path);
+    }
+    bridge.capture.mockResolvedValueOnce(input);
+    open();
+    expect(await screen.findByText(added ? 'Added project' : 'Removed project')).toBeVisible();
+    expect(screen.queryByRole('heading', { name: 'Pretty is unavailable' })).not.toBeInTheDocument();
+    const organizer = within(screen.getByRole('navigation', { name: 'Changed project entries' }));
+    expect(organizer.getAllByText(added ? 'Added' : 'Removed').length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
+    const available = screen.getByRole('region', { name: 'Captured file comparison' });
+    expect(await within(available).findByText(added ? 'Value := 2;' : 'Value := 1;')).toBeVisible();
+    expect(available).not.toHaveTextContent(added ? 'Value := 1;' : 'Value := 2;');
+    const absent = screen.getByRole('group', { name: `${added ? 'Previous' : 'Current'} original` });
+    expect(absent).toHaveTextContent('Absent in this version');
+    expect(within(absent).queryByRole('button', { name: /Download/ })).not.toBeInTheDocument();
+    expect(await downloadCapturedOriginal(added ? 'current' : 'previous')).toEqual(new TextEncoder().encode(added ? 'Value := 2;\n' : 'Value := 1;\n'));
   });
 
 });

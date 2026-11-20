@@ -21,19 +21,16 @@ it.each(['physical file', 'context entry', 'tag collection'] as const)('keeps pe
   )), new AbortController().signal);
   const navigation = buildBoundedCapturedACDNavigation(pair);
   const item = pair.bounded.current.items.find(entry => entry.kind === 'tag' && entry.path === tagPath)!;
-  let selectedId = view === 'physical file' ? pair.subjects[0].id : item.id;
+  const selectedId = view === 'physical file' ? pair.subjects[0].id : item.id;
   if (view === 'tag collection') {
     const collection = [...navigation.selections.values()].find(entry => entry.collection?.side === 'current' && entry.title === 'Controller Tags')!;
-    const select = vi.fn();
-    const collectionView = render(<ACDIndexedCollection selection={collection} onSelect={select} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Value' }));
-    expect(select).toHaveBeenCalledExactlyOnceWith(item.id);
-    selectedId = select.mock.calls[0][0];
-    collectionView.unmount();
+    render(<ACDIndexedCollection selection={collection} comparison={pair} isDarkMode={false} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Expand Value' }));
+    await screen.findByText('Previous version notices');
   }
   const detail = await pair.bounded.resolve(selectedId);
   expect(detail.state).toBe(view === 'context entry' ? 'context' : 'changed');
-  render(<ACDBoundedDetails detail={detail} isDarkMode={false} />);
+  if (view !== 'tag collection') render(<ACDBoundedDetails detail={detail} isDarkMode={false} />);
 
   for (const [label, value] of [['Previous version', detail.entries[0].previous], ['Current version', detail.entries[0].current]] as const) {
     expect(value?.declaration?.model?.kind).toBe('tag');

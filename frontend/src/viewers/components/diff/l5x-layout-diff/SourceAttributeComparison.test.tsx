@@ -32,7 +32,7 @@ describe('exported configuration comparisons', () => {
       diff: diffControllers(old.controller!, current.controller!) });
     const entity = Object.values(model.entitiesByTabId).find(entity => entity.kind === 'controller-tags')!;
     render(<EntityDiffInspector entity={entity} oldDocument={old.data} newDocument={current.data} />);
-    const table = within(screen.getByRole('table', { name: 'Tag changes' }));
+    const table = within(screen.getByRole('table', { name: 'Member changes' }));
     const rows = table.getAllByRole('row').filter(row => row.textContent?.includes('Message.MessageParameters.@FutureMessage'));
     expect(rows).toHaveLength(kind === 'changed' ? 2 : 1);
     if (kind !== 'added') expect(rows[0]).toHaveTextContent(/Previous.*old/);

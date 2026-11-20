@@ -207,7 +207,7 @@ export const NavigationComparisonInspector = memo(function NavigationComparisonI
   else if (entity.changes.length && (data?.type === 'aoi-parameters' || data?.type === 'aoi-local-tags')) {
     const changes = entity.changes.filter(entry => entry.kind === 'metadata');
     const parameters = data.type === 'aoi-parameters';
-    details = <div className="h-full overflow-auto p-4"><TagChangeTable title={parameters ? 'AOI parameter changes' : 'AOI local tag changes'}
+    details = <div className="h-full min-h-0 overflow-hidden p-4"><TagChangeTable title={parameters ? 'AOI parameter changes' : 'AOI local tag changes'}
       pairs={changes.flatMap(change => parameters ? (change.aoiDiff?.parameterDiffs ?? []).map(item => ({ previous: item.oldParameter, current: item.newParameter }))
         : (change.aoiDiff?.localTagDiffs ?? []).map(item => ({ previous: item.oldTag, current: item.newTag })))}
       oldDocument={oldDocument} newDocument={newDocument} /></div>;

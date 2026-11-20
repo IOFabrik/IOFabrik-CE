@@ -72,8 +72,7 @@ export function buildACDOrganizer(index: ExplodedPreviewIndex) {
     const selection: ACDContentSelection = { kind: 'collection', scope: owner?.kind ?? 'controller', ownerPath: owner?.sourcePath ?? '', kinds,
       name: owner ? `${owner.name} ${name}` : name };
     const { id } = acdBrowseEntry(index, selection);
-    return select(id, selection, { key: id, label: name, icon: 'tags',
-      children: kinds.flatMap(kind => declarations(kind, owner)).map(entry => declaration(entry)) });
+    return select(id, selection, { key: id, label: name, icon: 'tags' });
   };
   const ownerNode = (owner: ExplodedPreviewOwner): OrganizerNode => {
     const key = JSON.stringify([owner.kind, owner.sourcePath]);

@@ -248,8 +248,8 @@ export const L5XDocumentViewer = memo(function L5XDocumentViewer({
     switch (tabData.type) {
       case 'program-declarations': {
         const program = resolveProgram(controller, tabData, ambiguousProgramUids);
-        return <div key={tabId} className={containerClass}><section className="min-h-0 flex-1 space-y-3 overflow-auto p-4 text-theme-primary">
-          <h2 className="text-sm font-semibold">{program?.name ?? tabData.programName} Parameters and Local Tags</h2>
+        return <div key={tabId} className={containerClass}><section className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden p-4 text-theme-primary">
+          <h2 className="shrink-0 text-sm font-semibold">{program?.name ?? tabData.programName} Parameters and Local Tags</h2>
           {program ? <ProgramDeclarations program={program} document={document} catalog={dataTypes} onOpen={handleOpen} onTagSelect={handleTagSelect} />
             : <EmptyState customMessage="This program is no longer in the file or its identity is ambiguous. Select another item in the Project Organizer." />}
         </section></div>;
@@ -276,7 +276,7 @@ export const L5XDocumentViewer = memo(function L5XDocumentViewer({
       case 'controller-tags':
         return (
           <div key="controller-tags" className={containerClass}>
-            <div className="flex-1 overflow-auto p-4">
+            <div className="min-h-0 flex-1 overflow-hidden p-4">
               <TagTable tags={controller.tags} dataTypes={dataTypes} onTagSelect={handleTagSelect} />
             </div>
           </div>
@@ -287,7 +287,7 @@ export const L5XDocumentViewer = memo(function L5XDocumentViewer({
         const tags = program?.tags ?? [];
         return (
           <div key={tabId} className={containerClass}>
-            <div className="flex-1 overflow-auto p-4">
+            <div className="min-h-0 flex-1 overflow-hidden p-4">
               {!program ? <p className="text-center text-theme-secondary py-10">This program is no longer in the file. Select another item in the Project Organizer.</p> : tags.length > 0 ? (
                 <TagTable tags={tags} dataTypes={dataTypes} onTagSelect={handleTagSelect} />
               ) : (
@@ -324,7 +324,7 @@ export const L5XDocumentViewer = memo(function L5XDocumentViewer({
           : aois?.length === 1 ? aois[0] : undefined;
         const parameters = tabData.type === 'program-parameters' || tabData.type === 'aoi-parameters';
         const declarations = owner && (parameters ? owner.parameters : owner.localTags);
-        return <div key={tabId} className={containerClass}><section className="min-h-0 flex-1 space-y-4 overflow-auto p-4 text-theme-primary"
+        return <div key={tabId} className={containerClass}><section className="flex min-h-0 flex-1 flex-col gap-4 overflow-hidden p-4 text-theme-primary"
           aria-label="Declaration view">
           <h2 className="break-words text-sm font-semibold">{owner?.name} {parameters ? 'Parameters' : 'Local Tags'}</h2>
           {!owner ? <>
