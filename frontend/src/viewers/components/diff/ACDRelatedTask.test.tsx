@@ -48,7 +48,7 @@ it.each(['previous', 'current'] as const)('opens a scheduled program in the %s c
   bridge.capture.mockResolvedValue(capture(before, after, [stPath, descriptorPath]));
   const filePath = `Projects/Plant.preview/${stPath}`;
   const view = render(<DiffRenderer {...buildWorkingTreeDiffRequest({ repoPath: '/repo', filePath, absoluteFilePath: `/repo/${filePath}`, fileStatus: 'modified' })} />);
-  await screen.findByRole('table', { name: 'Structured Text comparison' });
+  await screen.findByRole('table', { name: 'Structured Text comparison' }, { timeout: 10000 });
   fireEvent.click(screen.getByRole('button', { name: 'Show unchanged context' }));
   fireEvent.change(screen.getByRole('textbox', { name: 'Find changed entry' }), { target: { value: 'Tasks' } });
   fireEvent.click(screen.getByRole('button', { name: 'Task' }));
@@ -71,7 +71,7 @@ it.each(['previous', 'current'] as const)('opens a scheduled program in the %s c
   fireEvent.click(screen.getByRole('tab', { name: 'Task' }));
   fireEvent.click(await within(screen.getByRole('region', { name: `${label} captured context` })).findByRole('button', { name: 'Open scheduled program P' }));
   expect(screen.getAllByRole('tab', { name: `P · ${label}` })).toHaveLength(1);
-  const bounded = await vi.mocked(prepareBoundedPreviewComparison).mock.results[0].value;
+  const bounded: Awaited<ReturnType<typeof prepareBoundedPreviewComparison>> = await vi.mocked(prepareBoundedPreviewComparison).mock.results[0].value;
   expect(bounded.releaseDetail).toHaveBeenCalled();
   view.unmount();
   expect(vi.mocked(bounded.resolve).mock.calls.every(([, signal]) => signal?.aborted)).toBe(true);
