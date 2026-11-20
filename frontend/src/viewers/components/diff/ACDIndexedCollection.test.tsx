@@ -119,7 +119,7 @@ it('opens equal-name program declarations once with their own collection, Usage 
     const table = await screen.findByRole('table', { name: 'Member changes' });
     expect(screen.getAllByRole('table', { name: 'Member changes' })).toHaveLength(1);
     expect(screen.queryByRole('table', { name: 'Declaration changes' })).not.toBeInTheDocument();
-    const item = selected.mock.calls.at(-1)![0];
+    const item = selected.mock.calls[selected.mock.calls.length - 1][0];
     const kind = item.selection.entry.kind as keyof typeof expected;
     const [collectionLabel, previous, current] = expected[kind];
     expect(table).toHaveTextContent(collectionLabel);
@@ -138,7 +138,7 @@ it('opens equal-name program declarations once with their own collection, Usage 
   expect(resolve.mock.calls.slice(0, -1).every(call => call[1]?.aborted)).toBe(true);
   fireEvent.click(screen.getByRole('button', { name: 'Collapse Shared' }));
   expect(screen.queryByRole('table', { name: 'Member changes' })).not.toBeInTheDocument();
-  expect(resolve.mock.calls.at(-1)![1]?.aborted).toBe(true);
+  expect(resolve.mock.calls[resolve.mock.calls.length - 1][1]?.aborted).toBe(true);
   expect(release).toHaveBeenCalled();
   expect(selected).toHaveBeenLastCalledWith(undefined);
   view.unmount(); comparison.dispose();
