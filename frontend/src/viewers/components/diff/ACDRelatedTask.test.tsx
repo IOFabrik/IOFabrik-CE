@@ -69,7 +69,7 @@ it.each(['previous', 'current'] as const)('opens a scheduled program in the %s c
   expect(Array.from(await downloadCapturedOriginal(side))).toEqual(Array.from(new TextEncoder().encode(program(side === 'previous' ? 1 : 2))));
   fireEvent.click(screen.getByRole('button', { name: 'Pretty' }));
   fireEvent.click(screen.getByRole('tab', { name: 'Task' }));
-  fireEvent.click(await within(screen.getByRole('region', { name: `${label} captured context` })).findByRole('button', { name: 'Open scheduled program P' }));
+  fireEvent.click(await within(await screen.findByRole('region', { name: `${label} captured context` })).findByRole('button', { name: 'Open scheduled program P' }));
   expect(screen.getAllByRole('tab', { name: `P · ${label}` })).toHaveLength(1);
   const bounded: Awaited<ReturnType<typeof prepareBoundedPreviewComparison>> = await vi.mocked(prepareBoundedPreviewComparison).mock.results[0].value;
   expect(bounded.releaseDetail).toHaveBeenCalled();
