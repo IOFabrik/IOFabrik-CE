@@ -229,12 +229,23 @@ group with each captured authoritative physical subject. Unrecognized extensions
 remain reachable with a Pretty notice and exact Raw access.
 
 Entity tabs retain exported controller, tag, task, program, datatype, AOI, and
-module details. Original inspection identifies the owning physical file on each
-side and uses captured sources, including when interpretation fails. ACD Raw
-resolves each origin against that side's own preview root. A selection with
-multiple originals offers a file selector and mounts one source editor per
-side. Other files retain their captured bytes without creating inactive editors.
-XML descriptors and
+module details. ACD Raw has its own physical directory tree and selection.
+Standalone Raw lists all available captured preview files. Comparison Raw lists
+only changed files from captured Git records, including uninterpretable source,
+and retains their parent folders. Filtering this tree never prunes capture inputs.
+Ordinary single-file L5X Raw remains a single-file view.
+
+Selecting a comparison file opens one inline text diff using its captured
+`fileDiff`, without a new live Git read. Standalone preview opens one original
+text editor. Renames have one entry at the current path, with both exact paths
+above the diff. Deleted files use their previous paths. Each side retains its
+actual captured availability and original-byte download. Missing preview data
+does not imply project deletion, and an empty changed tree has its own state.
+
+Pretty and Raw retain separate selections across mode changes. Explicit **View
+Raw** selects the corresponding changed physical source when available; otherwise
+it preserves the prior Raw selection or chooses the first changed file. Raw
+does not wait for structured selection or parser success. XML descriptors and
 ST bodies retain their separate physical origins. An unavailable side remains
 distinct from an added or removed entity.
 
