@@ -5,7 +5,7 @@ import { DiffRenderer } from '../shared/DiffRenderer';
 import { ComparisonSourceKind } from '../../../../bindings/iofabrik/services/models';
 import { resolveDiffViewer } from '../../registry/diff-registry';
 import { buildChangeRequestDiffRequest, buildCommitDiffRequest, buildMergeReviewDiffRequest, buildWorkingTreeDiffRequest } from '../../registry/diff-request-adapters';
-import { brokenPath, capture, capturedFixturePatch, contentRoot, revision, routinePath, stPath, tagPath } from './acd-comparison-fixtures.test-support';
+import { brokenPath, capture, capturedFixturePatch, contentRoot, descriptorPath, revision, routinePath, stPath, tagPath } from './acd-comparison-fixtures.test-support';
 import { downloadCapturedOriginal } from './captured-download.test-support';
 
 const bridge = vi.hoisted(() => ({ capture: vi.fn(), other: vi.fn(), cancel: vi.fn() }));
@@ -62,6 +62,28 @@ beforeEach(() => {
 });
 
 describe('bounded captured ACD comparison', () => {
+  it.each(['stable', 'changed', 'unsupplied'] as const)('retains selected program description context during a Disabled edit, %s', async mode => {
+    const source = (current: boolean) => `<Program Name="P" Disabled="${current}">${mode === 'unsupplied' ? ''
+      : `<Description>${mode === 'stable' ? 'Supplied program context' : current ? 'Current program context' : 'Previous program context'}</Description>`}<Routines/></Program>`;
+    const pair = capture(revision(1, undefined, { [descriptorPath]: source(false) }),
+      revision(2, undefined, { [descriptorPath]: source(true) }), [descriptorPath]);
+    bridge.capture.mockResolvedValueOnce(pair);
+    open(working(pair.files[0].path));
+    await screen.findByRole('region', { name: 'Captured PLC comparison details' }, { timeout: 10000 });
+    if (mode === 'unsupplied') {
+      expect(screen.queryByRole('region', { name: 'Previous description' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('region', { name: 'Current description' })).not.toBeInTheDocument();
+    } else {
+      for (const side of ['Previous', 'Current']) {
+        const description = await screen.findByRole('region', { name: `${side} description` });
+        expect(description).toHaveTextContent(mode === 'stable' ? 'Supplied program context' : `${side} program context`);
+        if (mode === 'stable') expect(description.querySelector('[class*="added"], [class*="removed"]')).not.toBeInTheDocument();
+      }
+    }
+    expect(bridge.capture).toHaveBeenCalledOnce();
+    expect(bridge.other).not.toHaveBeenCalled();
+  });
+
   it('routes footer View Raw to the active declaration or routine while ordinary Raw keeps its selection', async () => {
     open();
     await screen.findByRole('table', { name: 'Structured Text comparison' });
