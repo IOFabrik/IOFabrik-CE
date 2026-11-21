@@ -4,7 +4,7 @@ import { prepareBoundedPreviewComparison } from 'ladder-visualizer';
 import { ComparisonSourceKind } from '../../../../bindings/iofabrik/services/models';
 import { buildWorkingTreeDiffRequest } from '../../registry/diff-request-adapters';
 import { DiffRenderer } from '../shared/DiffRenderer';
-import { capture, contentRoot, descriptorPath, revision, stPath } from './acd-comparison-fixtures.test-support';
+import { capture, contentRoot, descriptorPath, revision, stPath, tagPath } from './acd-comparison-fixtures.test-support';
 import { projectCapturedXMLFixture } from './captured-projection.test-support';
 import { downloadCapturedOriginal } from './captured-download.test-support';
 
@@ -110,4 +110,48 @@ it('keeps owner-scoped Main routine navigation working in the paired normal L5X 
   const comparison = await screen.findByRole('table', { name: 'Structured Text comparison' });
   expect(comparison).toHaveTextContent('Value := 2;');
   expect(comparison).not.toHaveTextContent('Wrong');
+});
+
+it('opens a unique previous Main routine when the current revision has duplicate routine names', async () => {
+  const duplicatePath = `${contentRoot}/Programs/P/Routines/Duplicate.xml`;
+  const before = revision(1, undefined, extras(1));
+  const after = revision(2, undefined, { ...extras(2), [duplicatePath]: routine('Logic'),
+    [`${contentRoot}/Programs/P/Routines/Duplicate.st`]: 'Other := 99;\n' });
+  bridge.capture.mockResolvedValue(capture(before, after, [tagPath]));
+  const filePath = `Projects/Plant.preview/${tagPath}`;
+  render(<DiffRenderer {...buildWorkingTreeDiffRequest({ repoPath: '/repo', filePath, absoluteFilePath: `/repo/${filePath}`, fileStatus: 'modified' })} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Show unchanged context' }));
+  fireEvent.change(screen.getByRole('textbox', { name: 'Find changed entry' }), { target: { value: 'Unscheduled' } });
+  fireEvent.click(screen.getAllByRole('button', { name: 'P' })[0]);
+  const previous = await screen.findByRole('region', { name: 'Previous version captured context' });
+  fireEvent.click(await within(previous).findByRole('button', { name: 'Main routine: Logic' }));
+  const source = await screen.findByRole('region', { name: 'Previous version routine source' });
+  await waitFor(() => expect(source).toHaveTextContent('Value := 1;'));
+  expect(source).not.toHaveTextContent('Other := 99;');
+  fireEvent.click(screen.getByRole('button', { name: 'View Raw' }));
+  expect(screen.getByRole('group', { name: 'Previous original' })).toHaveTextContent(stPath);
+  expect(Array.from(await downloadCapturedOriginal('previous'))).toEqual(Array.from(new TextEncoder().encode('Value := 1;\n')));
+  expect(bridge.other).not.toHaveBeenCalled();
+});
+
+it('keeps program declaration Raw on its owner before and after a related row expands', async () => {
+  const before = revision(1, undefined, extras(1)), after = revision(2, undefined, extras(2));
+  bridge.capture.mockResolvedValue(capture(before, after, [stPath]));
+  const filePath = `Projects/Plant.preview/${stPath}`;
+  render(<DiffRenderer {...buildWorkingTreeDiffRequest({ repoPath: '/repo', filePath, absoluteFilePath: `/repo/${filePath}`, fileStatus: 'modified' })} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Show unchanged context' }));
+  fireEvent.change(screen.getByRole('textbox', { name: 'Find changed entry' }), { target: { value: 'Unscheduled' } });
+  fireEvent.click(screen.getAllByRole('button', { name: 'P' })[0]);
+  const owner = await screen.findByRole('region', { name: 'Current version captured context' });
+  fireEvent.click(await within(owner).findByRole('button', { name: 'Parameters and Local Tags' }));
+  fireEvent.click(screen.getByRole('button', { name: 'View Raw' }));
+  expect(screen.getByRole('group', { name: 'Current original' })).toHaveTextContent(descriptorPath);
+  const original = after.files.find(file => file.path === descriptorPath)!;
+  expect(Array.from(await downloadCapturedOriginal('current'))).toEqual(Array.from(Buffer.from(original.contentBase64, 'base64')));
+  fireEvent.click(screen.getByRole('button', { name: 'Pretty' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Expand Shared' }));
+  await screen.findByRole('region', { name: 'Captured PLC comparison details' });
+  fireEvent.click(screen.getByRole('button', { name: 'View Raw' }));
+  expect(screen.getByRole('group', { name: 'Current original' })).toHaveTextContent(descriptorPath);
+  expect(Array.from(await downloadCapturedOriginal('current'))).toEqual(Array.from(Buffer.from(original.contentBase64, 'base64')));
 });
