@@ -7,6 +7,8 @@ import { DiffRenderer } from '../shared/DiffRenderer';
 import { capture, contentRoot, revision, stPath } from './acd-comparison-fixtures.test-support';
 import { projectCapturedXMLFixture } from './captured-projection.test-support';
 import { downloadCapturedOriginal } from './captured-download.test-support';
+import { openBoundedCapturedACDComparison } from './bounded-acd-comparison';
+import { acdContextDataTypeTarget } from './acd-context-navigation';
 
 const bridge = vi.hoisted(() => ({ capture: vi.fn(), file: vi.fn(), project: vi.fn(), other: vi.fn() }));
 vi.mock('../../../../bindings/iofabrik/services/gitservice', () => ({
@@ -93,4 +95,66 @@ it('keeps nested type navigation working through the paired normal L5X route', a
   expect(screen.getByRole('tab', { name: 'Inner members' })).toHaveAttribute('aria-selected', 'true');
   expect(bridge.file).toHaveBeenCalledOnce();
   expect(bridge.capture).not.toHaveBeenCalled();
+});
+
+it('opens the exact captured Raw source of an unchanged nested type', async () => {
+  const unchanged = extras(1);
+  bridge.capture.mockResolvedValue(capture(revision(1, undefined, unchanged), revision(2, undefined, unchanged), [stPath]));
+  const filePath = `Projects/Plant.preview/${stPath}`;
+  render(<DiffRenderer {...buildWorkingTreeDiffRequest({ repoPath: '/repo', filePath, absoluteFilePath: `/repo/${filePath}`, fileStatus: 'modified' })} />);
+  await screen.findByRole('table', { name: 'Structured Text comparison' });
+  fireEvent.click(screen.getByRole('button', { name: 'Show unchanged context' }));
+  fireEvent.change(screen.getByRole('textbox', { name: 'Find changed entry' }), { target: { value: 'Outer' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Outer' }));
+  const outer = await screen.findByRole('region', { name: 'Current version captured context' });
+  fireEvent.click(await within(outer).findByRole('button', { name: 'Open Inner' }));
+  await screen.findByRole('tab', { name: 'Inner · Current version' });
+  const selected = await screen.findByRole('region', { name: 'Current version captured context' });
+  await within(selected).findByRole('row', { name: /Value DINT/ });
+  fireEvent.click(screen.getByRole('button', { name: 'View Raw' }));
+  expect(screen.getByRole('group', { name: 'Current original' })).toHaveTextContent(innerPath);
+  expect(Array.from(await downloadCapturedOriginal('current'))).toEqual(Array.from(new TextEncoder().encode(inner(1))));
+  expect(bridge.other).not.toHaveBeenCalled();
+});
+
+it('resolves a catalog clone by name while rejecting ambiguous and foreign captured definitions', async () => {
+  const fixture = extras(1);
+  const controller = new AbortController();
+  const comparison = await openBoundedCapturedACDComparison(capture(revision(1, undefined, fixture), revision(2, undefined, fixture), [stPath]), controller.signal);
+  try {
+    const item = comparison.bounded.previous.items.find(item => item.path === outerPath)!;
+    const detail = await comparison.bounded.resolve(item.id, controller.signal);
+    const value = detail.entries.find(entry => entry.previous?.item === item)!.previous!;
+    const clone = { ...value.declaration!.dataTypeCatalog!.find(type => type.name === 'Inner')!, name: 'inner' };
+    const target = acdContextDataTypeTarget(comparison, 'previous', value, clone.name);
+    expect(target?.previous?.path).toBe(innerPath);
+    expect(target?.previous?.selection.type === 'declaration' && target.previous.selection.entry).toBe(comparison.bounded.previous.index!.declarations.find(entry => entry.sourcePath === innerPath));
+    expect(acdContextDataTypeTarget(comparison, 'previous', value, 'Duplicate')).toBeUndefined();
+    expect(acdContextDataTypeTarget(comparison, 'previous', value, 'Ghost')).toBeUndefined();
+    expect(acdContextDataTypeTarget(comparison, 'current', value, clone.name)).toBeUndefined();
+    expect(acdContextDataTypeTarget(comparison, 'previous', { ...value, item: { ...item } }, clone.name)).toBeUndefined();
+  } finally {
+    controller.abort();
+    comparison.dispose();
+  }
+});
+
+it('opens a unique previous nested type even when the current type name is ambiguous', async () => {
+  const current = { ...extras(2), [`${contentRoot}/DataTypes/another-inner.xml`]: type('Inner', member('Other', 'DINT')) };
+  bridge.capture.mockResolvedValue(capture(revision(1, undefined, extras(1)), revision(2, undefined, current), [stPath]));
+  const filePath = `Projects/Plant.preview/${stPath}`;
+  render(<DiffRenderer {...buildWorkingTreeDiffRequest({ repoPath: '/repo', filePath, absoluteFilePath: `/repo/${filePath}`, fileStatus: 'modified' })} />);
+  await screen.findByRole('table', { name: 'Structured Text comparison' });
+  fireEvent.click(screen.getByRole('button', { name: 'Show unchanged context' }));
+  fireEvent.change(screen.getByRole('textbox', { name: 'Find changed entry' }), { target: { value: 'Outer' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Outer' }));
+  const outer = await screen.findByRole('region', { name: 'Previous version captured context' });
+  fireEvent.click(await within(outer).findByRole('button', { name: 'Open Inner' }));
+  await screen.findByRole('tab', { name: 'Inner · Previous version' });
+  const selected = await screen.findByRole('region', { name: 'Previous version captured context' });
+  await within(selected).findByRole('row', { name: /Value DINT/ });
+  expect(selected).not.toHaveTextContent('Other');
+  fireEvent.click(screen.getByRole('button', { name: 'View Raw' }));
+  expect(screen.getByRole('group', { name: 'Previous original' })).toHaveTextContent(innerPath);
+  expect(Array.from(await downloadCapturedOriginal('previous'))).toEqual(Array.from(new TextEncoder().encode(inner(1))));
 });
