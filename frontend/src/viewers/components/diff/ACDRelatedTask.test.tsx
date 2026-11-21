@@ -1,7 +1,7 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { prepareBoundedPreviewComparison } from 'ladder-visualizer';
-import { ComparisonSourceKind } from '../../../../bindings/iofabrik/services/models';
+import { ACDComparisonCapture, ComparisonSourceKind } from '../../../../bindings/iofabrik/services/models';
 import { buildWorkingTreeDiffRequest } from '../../registry/diff-request-adapters';
 import { DiffRenderer } from '../shared/DiffRenderer';
 import { capture, contentRoot, descriptorPath, revision, stPath, tagPath } from './acd-comparison-fixtures.test-support';
@@ -118,7 +118,9 @@ it('opens the exact captured Raw source of an unchanged scheduled program', asyn
 it('looks up a unique scheduled program by name only within its captured task revision', async () => {
   const fixture = extras(1);
   const controller = new AbortController();
-  const comparison = await openBoundedCapturedACDComparison(capture(revision(1, undefined, fixture), revision(2, undefined, fixture), [stPath]), controller.signal);
+  const comparison = await openBoundedCapturedACDComparison(ACDComparisonCapture.createFrom(capture(
+    revision(1, undefined, fixture), revision(2, undefined, fixture), [stPath],
+  )), controller.signal);
   try {
     const item = comparison.bounded.previous.items.find(item => item.path === taskPath)!;
     const target = acdScheduledProgramTarget(comparison, 'previous', item, ' p ');
