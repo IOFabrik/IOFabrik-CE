@@ -159,15 +159,17 @@ it.each(['previous', 'current'] as const)('keeps %s context Raw separate from a 
 });
 
 it.each(['previous', 'current'] as const)('keeps %s context bytes available when the physical record marks that side absent', async side => {
-  const before = revision(1), after = revision(2);
-  const input = capture(before, after, [stPath, tagPath]);
+  const entryPath = 'RSLogix5000Content/Tags/Entry.xml';
+  const entry = (value: number) => `<Tag Name="Entry" TagType="Base" DataType="DINT"><Data Format="Decorated"><DataValue DataType="DINT" Value="${value}"/></Data></Tag>`;
+  const before = revision(1, undefined, { [entryPath]: entry(1) }), after = revision(2, undefined, { [entryPath]: entry(2) });
+  const input = capture(before, after, [entryPath, tagPath]);
   const record = input.fileDiffs[1];
   record.file.status = side === 'previous' ? 'added' : 'deleted';
   const original = side === 'previous' ? record.oldRevision : record.newRevision;
   original.state = 'absent'; original.sourceKind = ComparisonSourceKind.ComparisonSourceAbsent; original.content = '';
   if (side === 'previous') record.oldContentBase64 = ''; else record.newContentBase64 = '';
   bridge.capture.mockResolvedValue(input);
-  const filePath = `Projects/Plant.preview/${stPath}`;
+  const filePath = `Projects/Plant.preview/${entryPath}`;
   render(<DiffRenderer {...buildWorkingTreeDiffRequest({ repoPath: '/repo', filePath, absoluteFilePath: `/repo/${filePath}`, fileStatus: 'modified' })} />);
   fireEvent.click(await screen.findByRole('button', { name: 'Show unchanged context' }));
   fireEvent.change(screen.getByRole('textbox', { name: 'Find changed entry' }), { target: { value: 'Controller C' } });
