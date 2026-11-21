@@ -15,6 +15,7 @@ import { buildBoundedCapturedACDNavigation, openBoundedCapturedACDComparison, ty
 import { ACDParserStatus } from './ACDParserStatus';
 import { ACDPrettyComparison, type ACDPrettyHandle } from './ACDPrettyComparison';
 import { ACDOriginalSource } from './ACDOriginalSource';
+import type { ACDRawSelection } from './acd-comparison';
 import { PlcProblemState } from '../shared/PlcProblemState';
 import { useLayout } from '../../../context/LayoutContext';
 
@@ -44,16 +45,18 @@ function ACDDiffSession(request: DiffRenderRequest) {
     prepare: openBoundedCapturedACDComparison, paths: reviewPaths, reviewTabId: request.reviewTabId, isActive: request.isActive });
   const comparison = review.value;
   const prettyRef = useRef<ACDPrettyHandle>(null);
-  const [rawId, setRawId] = useState<string>();
+  const [rawSelection, setRawSelection] = useState<ACDRawSelection>();
+  const rawId = typeof rawSelection === 'string' ? rawSelection : undefined;
+  const rawContext = typeof rawSelection === 'object' ? rawSelection : undefined;
   const rawSubject = comparison?.rawSubjects.find(subject => subject.id === rawId)
     ?? comparison?.rawSubjects.find(subject => subject.record.file.path === request.filePath || subject.record.file.oldPath === request.filePath)
     ?? comparison?.rawSubjects[0];
-  useEffect(() => setRawId(rawSubject?.id), [rawSubject?.id]);
+  useEffect(() => setRawSelection(current => typeof current === 'object' ? current : rawSubject?.id), [rawSubject?.id]);
   const viewRaw = useCallback((showRaw: () => void) => {
     if (prettyRef.current) prettyRef.current.viewRaw(showRaw);
     else {
       const subject = comparison?.rawSubjects.find(subject => subject.record.file.path === request.filePath || subject.record.file.oldPath === request.filePath);
-      if (subject) setRawId(subject.id);
+      if (subject) setRawSelection(subject.id);
       showRaw();
     }
   }, [comparison, request.filePath]);
@@ -155,8 +158,8 @@ function ACDDiffSession(request: DiffRenderRequest) {
       </>}
     </PlcProblemState> : <ACDPrettyComparison key={comparison.identity} ref={prettyRef} comparison={comparison} navigation={navigation!}
       initialTarget={initialTarget} requestFilePath={request.filePath} isDarkMode={isDarkMode} hasRaw={hasRaw}
-      onRawSelect={setRawId} onShowRaw={showRaw} /> : pending}
-    raw={comparison ? <ACDOriginalSource comparison={comparison} selectedId={rawSubject?.id} onSelect={setRawId} repoPath={request.repoPath ?? ''} /> : pending}
+      onRawSelect={setRawSelection} onShowRaw={showRaw} /> : pending}
+    raw={comparison ? <ACDOriginalSource comparison={comparison} selectedId={rawSubject?.id} contextSource={rawContext} onSelect={setRawSelection} repoPath={request.repoPath ?? ''} /> : pending}
   />;
 }
 

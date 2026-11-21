@@ -101,3 +101,33 @@ it('keeps the paired L5X Controller Tags reference working through the normal ca
   expect(bridge.file).toHaveBeenCalledOnce();
   expect(bridge.capture).not.toHaveBeenCalled();
 });
+
+it.each(['previous', 'current'] as const)('opens exact %s Controller Tags Raw when the tag is unchanged', async side => {
+  const before = revision(1), after = revision(2, undefined, {
+    [tagPath]: Buffer.from(revision(1).files.find(file => file.path === tagPath)!.contentBase64, 'base64').toString('utf8'),
+  });
+  bridge.capture.mockResolvedValue(capture(before, after, [stPath]));
+  const filePath = `Projects/Plant.preview/${stPath}`;
+  render(<DiffRenderer {...buildWorkingTreeDiffRequest({ repoPath: '/repo', filePath, absoluteFilePath: `/repo/${filePath}`, fileStatus: 'modified' })} />);
+  await screen.findByRole('table', { name: 'Structured Text comparison' }, { timeout: 10000 });
+  fireEvent.click(screen.getByRole('button', { name: 'Show unchanged context' }));
+  fireEvent.change(screen.getByRole('textbox', { name: 'Find changed entry' }), { target: { value: 'Controller C' } });
+  fireEvent.click(screen.getAllByRole('button', { name: 'Controller C' })[0]);
+  const label = side === 'previous' ? 'Previous version' : 'Current version';
+  const context = await screen.findByRole('region', { name: `${label} captured context` });
+  fireEvent.click(await within(context).findByRole('button', { name: 'Controller Tags' }));
+  fireEvent.click(screen.getByRole('button', { name: 'View Raw' }));
+  expect(screen.getByRole('group', { name: `${side === 'previous' ? 'Previous' : 'Current'} original` })).toHaveTextContent('RSLogix5000Content/RSLogix5000Content.xml');
+  fireEvent.click(screen.getByRole('button', { name: 'Pretty' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Expand Value' }));
+  await screen.findByRole('region', { name: 'Captured PLC comparison details' });
+  fireEvent.click(screen.getByRole('button', { name: 'View Raw' }));
+  expect(screen.getByRole('group', { name: `${side === 'previous' ? 'Previous' : 'Current'} original` })).toHaveTextContent(tagPath);
+  const original = (side === 'previous' ? before : after).files.find(file => file.path === tagPath)!;
+  expect(Array.from(await downloadCapturedOriginal(side))).toEqual(Array.from(Buffer.from(original.contentBase64, 'base64')));
+  const raw = screen.getByRole('region', { name: 'Captured context original' });
+  expect(raw).not.toHaveTextContent('Modified');
+  fireEvent.click(screen.getByRole('button', { name: `Select captured file Projects/Plant.preview/${stPath}` }));
+  expect(screen.getByRole('group', { name: 'Current original' })).toHaveTextContent(stPath);
+  expect(bridge.other).not.toHaveBeenCalled();
+});
