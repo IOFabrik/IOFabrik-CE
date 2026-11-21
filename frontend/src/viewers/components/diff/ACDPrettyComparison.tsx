@@ -84,7 +84,7 @@ export const ACDPrettyComparison = forwardRef<ACDPrettyHandle, {
     setDetail({ comparison, id });
     const capturedId = selection.contextSide ? selection[selection.contextSide]?.id ?? id : id;
     void comparison.bounded.resolve(capturedId, controller.signal).then(value => {
-      if (!controller.signal.aborted && value.identity === comparison.identity) setDetail({ comparison, id, value: acdContextDetail(value, selection.contextSide) });
+      if (!controller.signal.aborted && value.identity === comparison.identity) setDetail({ comparison, id, value: acdContextDetail(value, selection.contextSide, capturedId) });
     }, () => { if (!controller.signal.aborted) setDetail({ comparison, id, failed: true }); });
     return () => { controller.abort(); comparison.bounded.releaseDetail(); };
   }, [comparison, selection]);
@@ -102,9 +102,10 @@ export const ACDPrettyComparison = forwardRef<ACDPrettyHandle, {
       const current = item ?? firstEntry?.current?.item ?? selection?.current;
       const previousPaths = (expanded && !item ? [expanded] : originalPaths(previous)).map(path => `${comparison.previous.metadata.previewPath}/${path}`);
       const currentPaths = (expanded && !item ? [expanded] : originalPaths(current)).map(path => `${comparison.current.metadata.previewPath}/${path}`);
-      const match = comparison.rawSubjects.find(subject => previousPaths.includes(subject.record.oldRevision.path)
+      const matches = comparison.rawSubjects.filter(subject => previousPaths.includes(subject.record.oldRevision.path)
         || currentPaths.includes(subject.record.newRevision.path)
         || !selection && !previous && !current && (subject.record.file.path === requestFilePath || subject.record.file.oldPath === requestFilePath));
+      const match = matches.length === 1 ? matches[0] : undefined;
       if (match) onRawSelect(match.id);
       else {
         const expandedSource = !item && collectionSource?.identity === comparison.identity && collectionSource.id === activeTabId ? collectionSource : undefined;
