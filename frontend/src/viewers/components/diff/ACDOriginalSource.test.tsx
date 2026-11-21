@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
-import { ACDComparisonCapture } from '../../../../bindings/iofabrik/services/models';
+import { ACDComparisonCapture, ComparisonSourceKind } from '../../../../bindings/iofabrik/services/models';
 import { capture, contentRoot, revision, stPath, tagPath } from './acd-comparison-fixtures.test-support';
 import { openBoundedCapturedACDComparison, type BoundedCapturedComparison } from './bounded-acd-comparison';
 import { ACDOriginalSource } from './ACDOriginalSource';
@@ -173,5 +173,23 @@ it('retains exact context when several copied Git subjects share its previous pa
   expect(screen.getByRole('region', { name: 'Captured context original' })).toBeVisible();
   expect(screen.queryByRole('region', { name: 'Captured file comparison' })).not.toBeInTheDocument();
   expect(Array.from(await downloadCapturedOriginal('previous'))).toEqual(Array.from(new TextEncoder().encode('Value := 1;\n')));
+  view.unmount(); comparison.dispose();
+});
+
+it('keeps the captured context original when a physical record marks that revision absent', async () => {
+  const input = capture();
+  input.fileDiffs[0].file.status = 'added';
+  input.fileDiffs[0].oldRevision.state = 'absent';
+  input.fileDiffs[0].oldRevision.sourceKind = ComparisonSourceKind.ComparisonSourceAbsent;
+  input.fileDiffs[0].oldRevision.content = '';
+  input.fileDiffs[0].oldContentBase64 = '';
+  const comparison = await open(input);
+  const path = 'Projects/Plant.preview/' + stPath;
+  const view = render(<ACDOriginalSource comparison={comparison} contextSource={{ side: 'previous', path }}
+    onSelect={vi.fn()} repoPath="/controlled" />);
+  const original = within(screen.getByRole('group', { name: 'Previous original' }));
+  expect(original.getByRole('button', { name: 'Download previous original' })).toBeEnabled();
+  expect(Array.from(await downloadCapturedOriginal('previous'))).toEqual(Array.from(new TextEncoder().encode('Value := 1;\n')));
+  expect(screen.getByRole('region', { name: 'Captured context original' })).toBeVisible();
   view.unmount(); comparison.dispose();
 });
