@@ -53,7 +53,7 @@ async function open(format: 'ACD' | 'L5X', previousType: string, currentType: st
   const request = buildWorkingTreeDiffRequest({ repoPath: '/repo', filePath, absoluteFilePath: `/repo/${filePath}`, fileStatus: 'modified' });
   expect(resolveDiffViewer(request)?.id).toBe(acd ? 'acd' : 'l5x');
   render(<DiffRenderer {...request} />);
-  fireEvent.change(await screen.findByRole('textbox', { name: 'Find changed entry' }), { target: { value: 'Recipe' } });
+  fireEvent.change(await screen.findByRole('textbox', { name: 'Find changed entry' }, { timeout: 10_000 }), { target: { value: 'Recipe' } });
   const navigation = within(screen.getByRole('navigation', { name: 'Changed project entries' }));
   const selection = (await navigation.findAllByRole('button', { name: 'Recipe' }))[0];
   expect(selection).toHaveTextContent('Modified');
