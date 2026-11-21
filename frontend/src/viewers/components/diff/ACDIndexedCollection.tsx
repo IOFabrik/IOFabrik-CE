@@ -5,6 +5,7 @@ import { ACDBoundedDetails } from './ACDBoundedDetails';
 import { formatMetadataValue } from '../file/l5x/metadata-model';
 import LoadingState from '../../../shared/ui/LoadingState';
 import { PlcProblemState } from '../shared/PlcProblemState';
+import { acdContextDetail } from './acd-context-navigation';
 
 interface IndexedRow {
   id: string;
@@ -68,7 +69,8 @@ export const ACDIndexedCollection = memo(function ACDIndexedCollection({ selecti
     for (const item of previous) if (!used.has(item)) result.push({ id: stableId(item), name: item.name, previous: item });
     return result;
   }, [selection]);
-  const initial = initialExpandedId ? rows.find(row => row.current?.id === initialExpandedId || row.previous?.id === initialExpandedId)?.id : undefined;
+  const initial = initialExpandedId === undefined ? undefined
+    : rows.find(row => row.current?.id === initialExpandedId || row.previous?.id === initialExpandedId)?.id;
   const [activeId, setActiveId] = useState<string | undefined>(initial);
   const [detail, setDetail] = useState<{ identity: string; id: string; value?: BoundedPreviewDetail; failed?: boolean }>();
   const expand = useCallback((row: IndexedRow | undefined) => setActiveId(row?.id), []);
@@ -84,10 +86,10 @@ export const ACDIndexedCollection = memo(function ACDIndexedCollection({ selecti
     const controller = new AbortController();
     void comparison.bounded.resolve(capturedId, controller.signal).then(value => {
       if (!controller.signal.aborted && value.identity === comparison.identity)
-        setDetail({ identity: comparison.identity, id: activeId, value });
+        setDetail({ identity: comparison.identity, id: activeId, value: acdContextDetail(value, selection.contextSide, capturedId) });
     }, () => { if (!controller.signal.aborted) setDetail({ identity: comparison.identity, id: activeId, failed: true }); });
     return () => { controller.abort(); comparison.bounded.releaseDetail(); };
-  }, [activeId, capturedId, comparison]);
+  }, [activeId, capturedId, comparison, selection.contextSide]);
   return <div className="h-full min-h-0 p-4 text-theme-primary">
     <MetadataTable rows={rows} getKey={keyOf} columns={columns} searchValues={searchValues} label={selection.title}
       searchLabel="Find a declaration" initialExpandedKey={initial} onExpandedChange={expand} renderDetail={row => {

@@ -1,5 +1,8 @@
 import type { ACDComparisonFileDiff, ACDComparisonRevision } from '../../../../bindings/iofabrik/services/models';
 
+export interface CapturedACDContextSource { side: 'previous' | 'current'; path: string }
+export type ACDRawSelection = string | CapturedACDContextSource;
+
 /** Immutable captured transport shared by Pretty and exact Raw views. */
 export interface CapturedACDRevision {
   metadata: Omit<ACDComparisonRevision, 'files'>;
