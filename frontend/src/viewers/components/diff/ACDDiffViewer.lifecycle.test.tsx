@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import ACDDiffViewer from './ACDDiffViewer';
+import { DiffRenderer } from '../shared/DiffRenderer';
 import { ComparisonSourceKind } from '../../../../bindings/iofabrik/services/models';
 import { buildWorkingTreeDiffRequest, buildCommitDiffRequest } from '../../registry/diff-request-adapters';
 import { capture, capturedFixturePatch, contentRoot, revision, stPath, tagPath } from './acd-comparison-fixtures.test-support';
@@ -83,6 +84,59 @@ beforeEach(() => {
 });
 
 describe('captured ACD review lifetime', () => {
+  it.each(['review-A', 'review-B'])('scopes Pretty state to published identity %s while preserving independent Raw selection', async identity => {
+    const next = deferred();
+    render(<DiffRenderer {...request} />);
+    await screen.findByRole('table', { name: 'Structured Text comparison' });
+    fireEvent.click(screen.getByRole('button', { name: 'Show unchanged context' }));
+    await selectControllerTag('Value');
+    await screen.findByRole('region', { name: 'Captured PLC comparison details' });
+    expect(screen.getByRole('tab', { name: 'Controller Tags' })).toHaveAttribute('aria-selected', 'true');
+    fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
+    fireEvent.click(screen.getByRole('button', { name: `Select captured file Projects/Plant.preview/${tagPath}` }));
+    fireEvent.click(screen.getByRole('button', { name: 'Pretty' }));
+    expect(screen.getByRole('button', { name: 'Show unchanged context' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('tab', { name: 'Controller Tags' })).toHaveAttribute('aria-selected', 'true');
+    bridge.changed = true;
+    act(() => window.dispatchEvent(new Event('focus')));
+    await screen.findByText(/This review is outdated/);
+    bridge.capture.mockReturnValueOnce(next.promise);
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh comparison' }));
+    await waitFor(() => expect(bridge.capture).toHaveBeenCalledTimes(2));
+    expect(screen.getByRole('button', { name: 'Show unchanged context' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('tab', { name: 'Controller Tags' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByText(/This review is outdated/)).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
+    bridge.changed = false;
+    await act(async () => next.resolve(pair(identity, 1, 2)));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Refresh comparison' })).toHaveAttribute('aria-busy', 'false'));
+    expect(screen.getByRole('button', { name: 'Raw' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('group', { name: 'Current original' })).toHaveTextContent(tagPath);
+    expect(screen.queryByText(/This review is outdated/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Pretty' }));
+    expect(screen.getByRole('button', { name: 'Show unchanged context' })).toHaveAttribute('aria-pressed', String(identity === 'review-A'));
+    expect(screen.getByRole('tab', { name: identity === 'review-A' ? 'Controller Tags' : 'Logic' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getAllByRole('tab')).toHaveLength(identity === 'review-A' ? 2 : 1);
+  });
+
+  it('keeps selected Pretty tabs and context after a failed Refresh through the normal diff route', async () => {
+    render(<DiffRenderer {...request} />);
+    await screen.findByRole('table', { name: 'Structured Text comparison' });
+    fireEvent.click(screen.getByRole('button', { name: 'Show unchanged context' }));
+    await selectControllerTag('Value');
+    await screen.findByRole('region', { name: 'Captured PLC comparison details' });
+    bridge.changed = true;
+    act(() => window.dispatchEvent(new Event('focus')));
+    await screen.findByText(/This review is outdated/);
+    bridge.capture.mockRejectedValueOnce(new Error('Controlled capture failure'));
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh comparison' }));
+    await screen.findByText(/Could not refresh the comparison/);
+    expect(screen.getByRole('button', { name: 'Show unchanged context' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('tab', { name: 'Controller Tags' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByText(/This review is outdated/)).toBeVisible();
+    expect(screen.getAllByRole('tab')).toHaveLength(2);
+  });
+
   it.each(['current', 'previous'])('marks an outside-context %s physical original outdated without recapturing', async side => {
     const report = physicalPair('cross-root-physical', 'Projects/Plant.ACD', 'Projects/Plant.ACD', 'renamed');
     const outside = `Other/Separate.preview/${stPath}`;
