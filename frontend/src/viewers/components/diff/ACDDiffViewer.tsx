@@ -45,26 +45,27 @@ function ACDDiffSession(request: DiffRenderRequest) {
     prepare: openBoundedCapturedACDComparison, paths: reviewPaths, reviewTabId: request.reviewTabId, isActive: request.isActive });
   const comparison = review.value;
   const prettyRef = useRef<ACDPrettyHandle>(null);
+  const selectedPath = request.filePath.replace(/\\/g, '/');
   const [rawSelection, setRawSelection] = useState<ACDRawSelection>();
   const rawId = typeof rawSelection === 'string' ? rawSelection : undefined;
   const rawContext = typeof rawSelection === 'object' ? rawSelection : undefined;
   const rawSubject = comparison?.rawSubjects.find(subject => subject.id === rawId)
-    ?? comparison?.rawSubjects.find(subject => subject.record.file.path === request.filePath || subject.record.file.oldPath === request.filePath)
+    ?? comparison?.rawSubjects.find(subject => subject.record.file.path === selectedPath || subject.record.file.oldPath === selectedPath)
     ?? comparison?.rawSubjects[0];
   useEffect(() => setRawSelection(current => typeof current === 'object' ? current : rawSubject?.id), [rawSubject?.id]);
   const viewRaw = useCallback((showRaw: () => void) => {
     if (prettyRef.current) prettyRef.current.viewRaw(showRaw);
     else {
-      const subject = comparison?.rawSubjects.find(subject => subject.record.file.path === request.filePath || subject.record.file.oldPath === request.filePath);
+      const subject = comparison?.rawSubjects.find(subject => subject.record.file.path === selectedPath || subject.record.file.oldPath === selectedPath);
       if (subject) setRawSelection(subject.id);
       showRaw();
     }
-  }, [comparison, request.filePath]);
+  }, [comparison, selectedPath]);
   const navigation = useMemo(() => comparison ? buildBoundedCapturedACDNavigation(comparison) : undefined, [comparison]);
   const initialTarget = useMemo(() => {
     if (!comparison || !navigation) return;
     const selections = [...navigation.selections.values()];
-    const explicit = comparison.subjects.filter(subject => subject.record.file.path === request.filePath || subject.record.file.oldPath === request.filePath);
+    const explicit = comparison.subjects.filter(subject => subject.record.file.path === selectedPath || subject.record.file.oldPath === selectedPath);
     if (explicit.length === 1) {
       const summary = explicit[0].summary;
       const ids = [...summary?.currentIds ?? [], ...summary?.previousIds ?? []];
@@ -82,7 +83,7 @@ function ACDDiffSession(request: DiffRenderRequest) {
     }
     const selection = !comparison.subjects.length ? selections[0] : undefined;
     return selection ? { selection } : undefined;
-  }, [comparison, navigation, request.filePath]);
+  }, [comparison, navigation, selectedPath]);
   const initialSelection = initialTarget?.selection;
   const sourcePath = comparison?.current.metadata.sourcePath;
   const workingSource = sourcePath && request.repoPath && captureRequest.kind === 'working'
@@ -127,7 +128,6 @@ function ACDDiffSession(request: DiffRenderRequest) {
     : request.oldSide?.kind === 'working' ? request.oldSide.absolutePath
       : /^(?:[a-z]:[\\/]|[\\/])/i.test(request.filePath) ? request.filePath
         : `${request.repoPath?.replace(/[\\/]+$/, '') ?? ''}/${request.filePath}`;
-  const selectedPath = request.filePath.replace(/\\/g, '/');
   const physicalMatches = comparison?.rawSubjects.filter(({ record }) => record.file.path.replace(/\\/g, '/') === selectedPath
     || record.file.oldPath?.replace(/\\/g, '/') === selectedPath);
   const physicalFile = physicalMatches?.length === 1 ? physicalMatches[0].record.file : undefined;
@@ -139,8 +139,8 @@ function ACDDiffSession(request: DiffRenderRequest) {
     ? /^(?:[a-z]:[\\/]|[\\/])/i.test(capturedPath) ? capturedPath
       : `${request.repoPath?.replace(/[\\/]+$/, '') ?? ''}/${capturedPath}`
     : requestedAbsolutePath;
-  const requestedSubject = comparison?.subjects.find(subject => subject.record.file.path === request.filePath
-    || subject.record.file.oldPath === request.filePath) ?? comparison?.subjects[0];
+  const requestedSubject = comparison?.subjects.find(subject => subject.record.file.path === selectedPath
+    || subject.record.file.oldPath === selectedPath) ?? comparison?.subjects[0];
   const hasRaw = !!comparison?.rawSubjects.length;
   const prettyUnavailable = !!(notice?.length || !navigation?.selections.size || !initialSelection);
   return <PlcModeViewer filePath={absolutePath}
@@ -157,7 +157,7 @@ function ACDDiffSession(request: DiffRenderRequest) {
         {requestedSubject?.summary?.diagnostics.length ? <ACDParserStatus label="Comparison" diagnostics={requestedSubject.summary.diagnostics} /> : null}
       </>}
     </PlcProblemState> : <ACDPrettyComparison key={comparison.identity} ref={prettyRef} comparison={comparison} navigation={navigation!}
-      initialTarget={initialTarget} requestFilePath={request.filePath} isDarkMode={isDarkMode} hasRaw={hasRaw}
+      initialTarget={initialTarget} requestFilePath={selectedPath} isDarkMode={isDarkMode} hasRaw={hasRaw}
       onRawSelect={setRawSelection} onShowRaw={showRaw} /> : pending}
     raw={comparison ? <ACDOriginalSource comparison={comparison} selectedId={rawSubject?.id} contextSource={rawContext} onSelect={setRawSelection} repoPath={request.repoPath ?? ''} /> : pending}
   />;
