@@ -32,7 +32,7 @@ export function acdRelatedViews(comparison: BoundedCapturedComparison, side: ACD
     && candidate.selection.entry.kind === 'tag');
   return [{ label: selection.name, target: {
     id: JSON.stringify(['context', side, acdBrowseEntry(index, selection).id]), contextSide: side,
-    title: `${selection.name} · ${side === 'previous' ? 'Previous' : 'Current'} version`, collection: { side, items },
+    title: `${selection.name} · ${side === 'previous' ? 'Previous' : 'Current'} version`, [side]: item, collection: { side, items },
   } }];
 }
 
