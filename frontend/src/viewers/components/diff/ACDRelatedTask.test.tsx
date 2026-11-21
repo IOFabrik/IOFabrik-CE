@@ -4,7 +4,7 @@ import { prepareBoundedPreviewComparison } from 'ladder-visualizer';
 import { ComparisonSourceKind } from '../../../../bindings/iofabrik/services/models';
 import { buildWorkingTreeDiffRequest } from '../../registry/diff-request-adapters';
 import { DiffRenderer } from '../shared/DiffRenderer';
-import { capture, contentRoot, descriptorPath, revision, stPath } from './acd-comparison-fixtures.test-support';
+import { capture, contentRoot, descriptorPath, revision, stPath, tagPath } from './acd-comparison-fixtures.test-support';
 import { projectCapturedXMLFixture } from './captured-projection.test-support';
 import { downloadCapturedOriginal } from './captured-download.test-support';
 import { openBoundedCapturedACDComparison } from './bounded-acd-comparison';
@@ -136,8 +136,8 @@ it('looks up a unique scheduled program by name only within its captured task re
 
 it('opens the previous scheduled program even when its current name has duplicate definitions', async () => {
   const current = { ...extras(2), [`${contentRoot}/Programs/another/P.xml`]: program(2) };
-  bridge.capture.mockResolvedValue(capture(revision(1, undefined, extras(1)), revision(2, undefined, current), [stPath]));
-  const filePath = `Projects/Plant.preview/${stPath}`;
+  bridge.capture.mockResolvedValue(capture(revision(1, undefined, extras(1)), revision(2, undefined, current), [tagPath]));
+  const filePath = `Projects/Plant.preview/${tagPath}`;
   render(<DiffRenderer {...buildWorkingTreeDiffRequest({ repoPath: '/repo', filePath, absoluteFilePath: `/repo/${filePath}`, fileStatus: 'modified' })} />);
   fireEvent.click(await screen.findByRole('button', { name: 'Show unchanged context' }));
   fireEvent.change(screen.getByRole('textbox', { name: 'Find changed entry' }), { target: { value: 'Tasks' } });
