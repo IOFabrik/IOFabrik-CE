@@ -28,15 +28,15 @@ export function nestOrganizerNodes(nodes: OrganizerNode[], parents: Array<number
   return roots;
 }
 
-export function logicalNodes(controller: NormalizedController, programs: OrganizerNode[]): OrganizerNode[] {
+export function logicalNodes(programs: readonly { uid?: string; parentUid?: string; useAsFolder?: boolean }[], nodes: OrganizerNode[]): OrganizerNode[] {
   const unresolved = new Set<number>();
-  const parents = controller.programs.map((program, index) => {
+  const parents = programs.map((program, index) => {
     if (program.parentUid === undefined) return undefined;
-    const matches = controller.programs.flatMap((candidate, candidateIndex) => candidate.uid === program.parentUid ? [candidateIndex] : []);
-    if (matches.length !== 1 || controller.programs[matches[0]].useAsFolder === false) { unresolved.add(index); return undefined; }
+    const matches = programs.flatMap((candidate, candidateIndex) => candidate.uid === program.parentUid ? [candidateIndex] : []);
+    if (matches.length !== 1 || programs[matches[0]].useAsFolder === false) { unresolved.add(index); return undefined; }
     return matches[0];
   });
-  return nestOrganizerNodes(programs, parents, unresolved);
+  return nestOrganizerNodes(nodes, parents, unresolved);
 }
 
 export function motionNodes(tags: NormalizedTag[]): OrganizerNode[] {
