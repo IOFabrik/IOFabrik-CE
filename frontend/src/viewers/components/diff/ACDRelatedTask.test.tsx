@@ -139,8 +139,7 @@ it('opens the previous scheduled program even when its current name has duplicat
   bridge.capture.mockResolvedValue(capture(revision(1, undefined, extras(1)), revision(2, undefined, current), [stPath]));
   const filePath = `Projects/Plant.preview/${stPath}`;
   render(<DiffRenderer {...buildWorkingTreeDiffRequest({ repoPath: '/repo', filePath, absoluteFilePath: `/repo/${filePath}`, fileStatus: 'modified' })} />);
-  await screen.findByRole('table', { name: 'Structured Text comparison' });
-  fireEvent.click(screen.getByRole('button', { name: 'Show unchanged context' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Show unchanged context' }));
   fireEvent.change(screen.getByRole('textbox', { name: 'Find changed entry' }), { target: { value: 'Tasks' } });
   fireEvent.click(screen.getByRole('button', { name: 'Task' }));
   const taskContext = await screen.findByRole('region', { name: 'Previous version captured context' });
