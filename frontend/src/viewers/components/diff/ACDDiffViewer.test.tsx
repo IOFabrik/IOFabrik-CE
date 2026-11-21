@@ -62,6 +62,38 @@ beforeEach(() => {
 });
 
 describe('bounded captured ACD comparison', () => {
+  it('keeps an explicit Windows physical file ahead of earlier supported project changes', async () => {
+    bridge.capture.mockResolvedValueOnce(capture(revision(1), revision(2), [tagPath, stPath]));
+    open(working(`Projects/Plant.preview/${stPath}`.replace(/\//g, '\\')));
+    await screen.findByRole('navigation', { name: 'Changed project entries' }, { timeout: 10000 });
+    expect(screen.getByRole('tab', { name: 'Logic' })).toHaveAttribute('aria-selected', 'true');
+    expect(await screen.findByRole('table', { name: 'Structured Text comparison' })).toHaveTextContent('Value := 2;');
+    fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
+    expect(screen.getByRole('group', { name: 'Current original' })).toHaveTextContent(stPath);
+  });
+
+  it.each(['project', 'explicit Logic.st'])('opens the first supported change for %s instead of an earlier source-only file', async route => {
+    const source = '<Tag Name="Value" TagType="Base" DataType="DINT"><Data Format="Decorated"><DataValue DataType="DINT" Value="1"/></Data></Tag>';
+    const pair = capture(revision(1, undefined, { [tagPath]: source }), revision(2, undefined, { [tagPath]: source + '\n' }), [tagPath, stPath]);
+    bridge.capture.mockResolvedValueOnce(pair);
+    open(working(route === 'project' ? 'Projects/Plant.ACD' : `Projects/Plant.preview/${stPath}`));
+    expect(await screen.findByRole('table', { name: 'Structured Text comparison' })).toHaveTextContent('Value := 2;');
+    expect(screen.getAllByRole('tab')).toHaveLength(1);
+    expect(screen.getByRole('tab', { name: /^Logic/ })).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('keeps a project with only source changes accessible in Raw without opening unrelated context', async () => {
+    const source = '<Tag Name="Value" TagType="Base" DataType="DINT"/>';
+    const pair = capture(revision(1, undefined, { [tagPath]: source }), revision(2, undefined, { [tagPath]: source + '\n' }), [tagPath]);
+    bridge.capture.mockResolvedValueOnce(pair);
+    open(working('Projects/Plant.ACD'));
+    expect(await screen.findByRole('heading', { name: 'Pretty is unavailable' })).toBeVisible();
+    expect(screen.queryByRole('tab')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
+    expect(screen.getByRole('group', { name: 'Current original' })).toHaveTextContent(tagPath);
+    expect(Array.from(await downloadCapturedOriginal('current'))).toEqual(Array.from(new TextEncoder().encode(source + '\n')));
+  });
+
   it.each(['stable', 'changed', 'unsupplied'] as const)('retains selected program description context during a Disabled edit, %s', async mode => {
     const source = (current: boolean) => `<Program Name="P" Disabled="${current}">${mode === 'unsupplied' ? ''
       : `<Description>${mode === 'stable' ? 'Supplied program context' : current ? 'Current program context' : 'Previous program context'}</Description>`}<Routines/></Program>`;
@@ -223,7 +255,8 @@ describe('bounded captured ACD comparison', () => {
         : surface === 'merge' ? buildMergeReviewDiffRequest({ ...base, targetRef: 'target', sourceRef: 'source' })
           : buildChangeRequestDiffRequest({ ...base, baseRef: 'base', headRef: 'head' });
     open(request);
-    await screen.findByRole('table', { name: 'Structured Text comparison' });
+    await screen.findByRole('table', { name: 'Declaration changes' });
+    expect(screen.getByRole('tab', { name: 'Controller Tags' })).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByText('/repo/Projects/Plant.ACD')).toBeVisible();
     const refs = surface === 'working' ? { kind: 'working', oldRef: '', newRef: '' }
       : surface === 'history' ? { kind: 'commit', oldRef: 'parent', newRef: 'tip' }

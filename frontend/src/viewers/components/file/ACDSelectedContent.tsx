@@ -3,7 +3,7 @@ import {
   ConfigurationTable, hasUnavailableOwnerDeclarations, loadExplodedPreviewDeclaration, loadExplodedPreviewProperties,
   ModuleInfoTable, SourceAttributeInspector, TagTable,
   type ExplodedPreviewDeclaration, type ExplodedPreviewDeclarationResult, type ExplodedPreviewIndex,
-  type ExplodedPreviewPropertyEntry, type ExplodedPreviewPropertyResult, type NormalizedDataType,
+  type ExplodedPreviewPropertyEntry, type ExplodedPreviewPropertyResult,
 } from 'ladder-visualizer';
 import { Button } from '../../../shared/ui/button';
 import LoadingState from '../../../shared/ui/LoadingState';
@@ -18,6 +18,8 @@ import OrderedItems from './l5x/OrderedItems';
 import type { DataTypeViewMode, TabData } from './l5x/useTabs';
 import type { CapturedACDSource } from './acd-source';
 import { dataTypeNameKey } from './l5x/data-type-reference';
+import { resolveACDDataType } from './acd-data-type-reference';
+import { resolveACDProgram } from './acd-program-reference';
 
 export type ACDContentSelection =
   | { readonly kind: 'declaration'; readonly entry: ExplodedPreviewDeclaration }
@@ -27,16 +29,6 @@ export type ACDContentSelection =
 
 type EntitySelection = Exclude<ACDContentSelection, { kind: 'collection' }>;
 type OpenSelection = (selection: ACDContentSelection) => void;
-
-/** Resolve a captured semantic type only when the index identifies one actual definition. */
-export function resolveACDDataType(index: ExplodedPreviewIndex, name: string | undefined, catalog: readonly NormalizedDataType[] = []) {
-  if (!name) return undefined;
-  const types = catalog.filter(type => dataTypeNameKey(type.name) === dataTypeNameKey(name));
-  if (types.length > 1 || types.some(type => type.resolution === 'Conflict')) return undefined;
-  const matches = (index.declarations ?? []).filter(entry => entry.kind === 'dataType' && entry.scope === 'controller'
-    && dataTypeNameKey(entry.name) === dataTypeNameKey(name));
-  return matches.length === 1 ? matches[0] : undefined;
-}
 
 type SelectedResult =
   | { kind: 'declaration'; value: ExplodedPreviewDeclarationResult }
@@ -118,8 +110,8 @@ function SelectedProperties({ result, index, onOpen }: { result: ExplodedPreview
       : <ExportedProperties result={result} />}
     {model?.kind === 'task' && (result.sourceElements?.some(element => element.name === 'ScheduledPrograms' && element.parentPath === result.sourceElementPath)
       ? <OrderedItems items={model.value.scheduledProgramNames} label="Scheduled programs" summary={name => {
-        const programs = (index.programs ?? []).filter(program => program.nameAvailable !== false && program.name.toUpperCase() === name.toUpperCase());
-        const properties = programs.length === 1 ? (index.propertyEntries ?? []).filter(entry => entry.kind === 'program' && entry.sourcePath === programs[0].sourcePath) : [];
+        const program = resolveACDProgram(index, name);
+        const properties = program ? (index.propertyEntries ?? []).filter(entry => entry.kind === 'program' && entry.sourcePath === program.sourcePath) : [];
         return properties.length === 1 && onOpen
           ? <Button variant="ghost" size="sm" aria-label={`Open scheduled program ${name}`} onClick={() => onOpen({ kind: 'properties', entry: properties[0] })}>{name}</Button>
           : <span>{name} <span className="text-theme-secondary">Program properties unavailable or ambiguous.</span></span>;
