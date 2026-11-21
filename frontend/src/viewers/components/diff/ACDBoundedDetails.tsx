@@ -1,4 +1,4 @@
-import { memo, useMemo, useState } from 'react';
+import { memo, useMemo, useState, type ReactNode } from 'react';
 import {
   AttributeTable, ComparisonPropertyGrid, SourceAttributeInspector, TagTable, createEmptyInstructionRegistry,
   type BoundedPreviewDetail, type BoundedPreviewDetailEntry, type BoundedPreviewValue,
@@ -108,15 +108,17 @@ const SelectedRoutine = memo(function SelectedRoutine({ entry, isDarkMode, compa
   </div>;
 });
 
-function CapturedContextValues({ entry, fill }: { entry: BoundedPreviewDetailEntry; fill?: boolean }) {
+function CapturedContextValues({ entry, fill, renderContextActions }: { entry: BoundedPreviewDetailEntry; fill?: boolean;
+  renderContextActions?: (value: BoundedPreviewValue, side: 'previous' | 'current') => ReactNode }) {
   if (entry.previous?.routine || entry.current?.routine) return null;
   return <div className={fill ? 'grid min-h-0 min-w-0 flex-1 grid-cols-1 gap-4 overflow-hidden xl:grid-cols-2'
     : 'grid min-w-0 grid-cols-1 gap-4 xl:grid-cols-2'}>
-    {[{ label: 'Previous version', value: entry.previous }, { label: 'Current version', value: entry.current }].map(side => {
+    {[{ side: 'previous' as const, label: 'Previous version', value: entry.previous }, { side: 'current' as const, label: 'Current version', value: entry.current }].map(side => {
       const declaration = side.value?.declaration, model = declaration?.model;
       const properties = side.value?.properties;
       return <section key={side.label} aria-label={`${side.label} captured context`} className={fill ? 'flex min-h-0 min-w-0 flex-col gap-2' : 'min-w-0 space-y-2'}>
         <h4 className="text-xs font-semibold">{side.label}</h4>
+        {side.value && renderContextActions?.(side.value, side.side)}
         {model?.kind === 'tag' ? <div className="min-h-0 flex-1"><TagTable tags={[model.value]} dataTypes={declaration?.dataTypeCatalog} /></div>
           : model?.kind === 'dataType' ? <DataTypeTable dataType={model.value} allDataTypes={[...declaration?.dataTypeCatalog ?? []]} />
             : model ? <DeclarationDetails declaration={model.value} catalog={[...declaration?.dataTypeCatalog ?? []]}
@@ -130,8 +132,9 @@ function CapturedContextValues({ entry, fill }: { entry: BoundedPreviewDetailEnt
 }
 
 /** Selected models and projection-local attributes belong only to this captured detail pair. */
-export const ACDBoundedDetails = memo(function ACDBoundedDetails({ detail, isDarkMode, onShowRaw, ...view }: {
+export const ACDBoundedDetails = memo(function ACDBoundedDetails({ detail, isDarkMode, onShowRaw, renderContextActions, ...view }: {
   detail: BoundedPreviewDetail; isDarkMode: boolean; onShowRaw?: () => void;
+  renderContextActions?: (value: BoundedPreviewValue, side: 'previous' | 'current') => ReactNode;
 } & RoutineComparisonViewProps) {
   const sideIssues = new Set(detail.entries.flatMap(entry => [...resultOf(entry.previous)?.diagnostics ?? [], ...resultOf(entry.current)?.diagnostics ?? []]).map(diagnosticKey));
   const diagnostics = detail.diagnostics.filter(issue => !sideIssues.has(diagnosticKey(issue)));
@@ -173,7 +176,7 @@ export const ACDBoundedDetails = memo(function ACDBoundedDetails({ detail, isDar
         {canCompare && declarationPair && <TagChangeTable title="Declaration changes"
           pairs={[{ previous: previousTag, current: currentTag }]}
           sourceComparison={<ExportedAttributes entry={entry} compare />} />}
-        {detail.state === 'context' && <CapturedContextValues entry={entry} fill={declarationView} />}
+        {detail.state === 'context' && <CapturedContextValues entry={entry} fill={declarationView} renderContextActions={renderContextActions} />}
         {(entry.previous?.routine || entry.current?.routine) && <SelectedRoutine entry={entry} isDarkMode={isDarkMode} compare={canCompare} {...view} />}
         <ExportedAttributeDetails entry={entry} compare={canCompare} bounded={declarationView}
           initiallyOpen={detail.state !== 'context' && !declarationPair && !entry.previous?.routine && !entry.current?.routine} />

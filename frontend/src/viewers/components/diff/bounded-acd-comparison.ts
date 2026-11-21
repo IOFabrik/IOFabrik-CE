@@ -18,6 +18,7 @@ export interface BoundedCapturedComparison extends CapturedACDComparison {
 export interface IndexedACDSelection {
   readonly id: string;
   readonly title: string;
+  readonly contextSide?: 'previous' | 'current';
   readonly previous?: BoundedPreviewItem;
   readonly current?: BoundedPreviewItem;
   readonly collection?: { readonly side: 'previous' | 'current'; readonly items: readonly BoundedPreviewItem[];
