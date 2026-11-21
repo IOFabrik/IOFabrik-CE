@@ -67,8 +67,10 @@ const CapturedContextOriginal = memo(function CapturedContextOriginal({ comparis
 export const ACDOriginalSource = memo(function ACDOriginalSource({ comparison, selectedId, contextSource, onSelect, repoPath }: {
   comparison: CapturedACDComparison; selectedId?: string; contextSource?: CapturedACDContextSource; onSelect: (id: string) => void; repoPath: string;
 }) {
-  const contextSubjects = contextSource ? comparison.rawSubjects.filter(subject =>
-    (contextSource.side === 'previous' ? subject.record.oldRevision : subject.record.newRevision).path === contextSource.path) : [];
+  const contextSubjects = contextSource ? comparison.rawSubjects.filter(subject => {
+    const revision = contextSource.side === 'previous' ? subject.record.oldRevision : subject.record.newRevision;
+    return revision.state === 'present' && revision.path === contextSource.path;
+  }) : [];
   const contextSubject = contextSubjects.length === 1 ? contextSubjects[0] : undefined;
   const source = contextSubject ? undefined : contextSource;
   const contextId = source && JSON.stringify(['context', source.side, source.path]);
