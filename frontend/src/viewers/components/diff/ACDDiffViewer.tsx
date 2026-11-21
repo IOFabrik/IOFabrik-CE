@@ -66,9 +66,10 @@ function ACDDiffSession(request: DiffRenderRequest) {
   const review = useCapturedPlcReview({ repoPath: request.repoPath, request: captureRequest, capture: CaptureACDComparison,
     prepare: openBoundedCapturedACDComparison, paths: reviewPaths, reviewTabId: request.reviewTabId, isActive: request.isActive });
   const comparison = review.value;
+  const selectedPath = request.filePath.replace(/\\/g, '/');
   const [rawId, setRawId] = useState<string>();
   const rawSubject = comparison?.rawSubjects.find(subject => subject.id === rawId)
-    ?? comparison?.rawSubjects.find(subject => subject.record.file.path === request.filePath || subject.record.file.oldPath === request.filePath)
+    ?? comparison?.rawSubjects.find(subject => subject.record.file.path === selectedPath || subject.record.file.oldPath === selectedPath)
     ?? comparison?.rawSubjects[0];
   useEffect(() => setRawId(rawSubject?.id), [rawSubject?.id]);
   const fbdSheetIndexes = comparison && routineViews?.identity === comparison.identity ? routineViews.tabs[activeTabId ?? ''] : undefined;
@@ -82,18 +83,26 @@ function ACDDiffSession(request: DiffRenderRequest) {
   const navigation = useMemo(() => comparison ? buildBoundedCapturedACDNavigation(comparison) : undefined, [comparison]);
   const initialTarget = useMemo(() => {
     if (!comparison || !navigation) return;
-    const subject = comparison.subjects.find(subject => subject.record.file.path === request.filePath || subject.record.file.oldPath === request.filePath)
-      ?? comparison.subjects.find(subject => subject.summary?.state !== 'unavailable');
-    const ids = [...subject?.summary?.itemChanges.map(change => change.id) ?? [],
-      ...subject?.summary?.currentIds ?? [], ...subject?.summary?.previousIds ?? []];
-    for (const id of ids) {
-      const selection = navigation.selections.get(id) ?? [...navigation.selections.values()].find(selection =>
-        selection.collection?.items.some(item => item.id === id));
-      if (selection) return { selection, itemId: id };
+    const selections = [...navigation.selections.values()];
+    const explicit = comparison.subjects.filter(subject => subject.record.file.path === selectedPath || subject.record.file.oldPath === selectedPath);
+    if (explicit.length === 1) {
+      const summary = explicit[0].summary;
+      const ids = [...summary?.currentIds ?? [], ...summary?.previousIds ?? []];
+      for (const id of [...ids.filter(id => navigation.changedIds.has(id)), ...ids]) {
+        const selection = navigation.selections.get(id) ?? selections.find(selection => selection.collection?.items.some(item => item.id === id));
+        if (selection) return { selection, itemId: id };
+      }
+      return;
     }
-    const selection = !subject && !comparison.subjects.length ? navigation.selections.values().next().value : undefined;
+    for (const selection of selections) {
+      const id = [selection.current?.id, selection.previous?.id, ...selection.collection?.items.map(item => item.id) ?? [],
+        ...selection.collection?.counterpartItems?.map(item => item.id) ?? []]
+        .find((id): id is string => id !== undefined && navigation.changedIds.has(id));
+      if (id) return { selection, itemId: id };
+    }
+    const selection = !comparison.subjects.length ? selections[0] : undefined;
     return selection ? { selection } : undefined;
-  }, [comparison, navigation, request.filePath]);
+  }, [comparison, navigation, selectedPath]);
   const initialSelection = initialTarget?.selection;
   const initialized = useRef<BoundedCapturedComparison>();
   useEffect(() => {
@@ -173,7 +182,6 @@ function ACDDiffSession(request: DiffRenderRequest) {
     : request.oldSide?.kind === 'working' ? request.oldSide.absolutePath
       : /^(?:[a-z]:[\\/]|[\\/])/i.test(request.filePath) ? request.filePath
         : `${request.repoPath?.replace(/[\\/]+$/, '') ?? ''}/${request.filePath}`;
-  const selectedPath = request.filePath.replace(/\\/g, '/');
   const physicalMatches = comparison?.rawSubjects.filter(({ record }) => record.file.path.replace(/\\/g, '/') === selectedPath
     || record.file.oldPath?.replace(/\\/g, '/') === selectedPath);
   const physicalFile = physicalMatches?.length === 1 ? physicalMatches[0].record.file : undefined;
@@ -185,8 +193,8 @@ function ACDDiffSession(request: DiffRenderRequest) {
     ? /^(?:[a-z]:[\\/]|[\\/])/i.test(capturedPath) ? capturedPath
       : `${request.repoPath?.replace(/[\\/]+$/, '') ?? ''}/${capturedPath}`
     : requestedAbsolutePath;
-  const requestedSubject = comparison?.subjects.find(subject => subject.record.file.path === request.filePath
-    || subject.record.file.oldPath === request.filePath) ?? comparison?.subjects[0];
+  const requestedSubject = comparison?.subjects.find(subject => subject.record.file.path === selectedPath
+    || subject.record.file.oldPath === selectedPath) ?? comparison?.subjects[0];
   const showRawForSelection = useCallback((showRaw: () => void, item?: BoundedPreviewItem) => {
     if (comparison) {
       const expanded = collectionSource?.identity === comparison.identity && collectionSource.id === activeTabId ? collectionSource.path : undefined;
@@ -196,11 +204,11 @@ function ACDDiffSession(request: DiffRenderRequest) {
       const currentPaths = (expanded && !item ? [expanded] : originalPaths(current)).map(path => `${comparison.current.metadata.previewPath}/${path}`);
       const match = comparison.rawSubjects.find(subject => previousPaths.includes(subject.record.oldRevision.path)
         || currentPaths.includes(subject.record.newRevision.path)
-        || !selection && !previous && !current && (subject.record.file.path === request.filePath || subject.record.file.oldPath === request.filePath));
+        || !selection && !previous && !current && (subject.record.file.path === selectedPath || subject.record.file.oldPath === selectedPath));
       if (match) setRawId(match.id);
     }
     showRaw();
-  }, [activeTabId, collectionSource, comparison, firstEntry, request.filePath, selection]);
+  }, [activeTabId, collectionSource, comparison, firstEntry, selectedPath, selection]);
   const hasRaw = !!comparison?.rawSubjects.length;
   const projectChange = comparison?.previous.metadata.state === 'absent' ? 'Added project'
     : comparison?.current.metadata.state === 'absent' ? 'Removed project' : undefined;
