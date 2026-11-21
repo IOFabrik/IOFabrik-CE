@@ -69,10 +69,17 @@ export function acdRelatedViews(comparison: BoundedCapturedComparison, side: ACD
 }
 
 /** Retain only the invoking revision when the existing resolver supplies a comparison pair. */
-export function acdContextDetail(detail: BoundedPreviewDetail, side?: ACDContextSide): BoundedPreviewDetail {
+export function acdContextDetail(detail: BoundedPreviewDetail, side?: ACDContextSide, itemId?: string): BoundedPreviewDetail {
   if (!side) return detail;
-  return { ...detail, state: detail.state === 'unavailable' ? detail.state : 'context',
-    entries: detail.entries.flatMap(entry => entry[side] ? [{ [side]: entry[side], changes: [] }] : []),
+  const entries: BoundedPreviewDetail['entries'] = detail.entries.flatMap(entry => {
+    const value = entry[side];
+    return value && (!itemId || value.item.id === itemId) ? [{ [side]: value, changes: [] }] : [];
+  });
+  const available = entries.length > 0 && entries.every(entry => {
+    const value = entry[side];
+    return value?.declaration?.model || value?.properties?.model || value?.routine?.routine || value?.item.kind === 'protected';
+  });
+  return { ...detail, state: available ? 'context' : 'unavailable', entries,
     diagnostics: detail.diagnostics.filter(issue => !issue.revision || issue.revision === 'shared' || issue.revision === side),
   };
 }

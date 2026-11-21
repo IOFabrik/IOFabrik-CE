@@ -81,7 +81,7 @@ export const ACDIndexedCollection = memo(function ACDIndexedCollection({ selecti
     const controller = new AbortController();
     void comparison.bounded.resolve(capturedId, controller.signal).then(value => {
       if (!controller.signal.aborted && value.identity === comparison.identity)
-        setDetail({ identity: comparison.identity, id: activeId, value: acdContextDetail(value, selection.contextSide) });
+        setDetail({ identity: comparison.identity, id: activeId, value: acdContextDetail(value, selection.contextSide, capturedId) });
     }, () => { if (!controller.signal.aborted) setDetail({ identity: comparison.identity, id: activeId, failed: true }); });
     return () => { controller.abort(); comparison.bounded.releaseDetail(); };
   }, [activeId, capturedId, comparison, selection.contextSide]);
