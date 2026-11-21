@@ -7,6 +7,7 @@ import type { OrganizerNode } from '../shared/l5x-organizer-model';
 import type { ACDContentSelection } from './ACDSelectedContent';
 import { DATA_TYPE_CATEGORIES, dataTypeCategory } from '../shared/data-type-category';
 import { acdModuleNodes } from './acd-module-hierarchy';
+import { logicalNodes } from '../shared/l5x-hierarchy';
 
 export type ACDBrowseSelection = ACDContentSelection | { readonly kind: 'routine'; readonly entry: ExplodedPreviewRoutineEntry };
 export interface ACDBrowseEntry { readonly id: string; readonly selection: ACDBrowseSelection }
@@ -144,7 +145,12 @@ export function buildACDOrganizer(index: ExplodedPreviewIndex) {
         // Indexed DataType files are declared definitions, matching normalizeDataType.
         category: entry.attributes.Family === 'StringFamily' ? 'String' : 'UserDefined',
       }) === category).map(entry => declaration(entry)))) : []),
-    folder('logical-model', 'Logical Model', index.programs.map(ownerNode)),
+    folder('logical-model', 'Logical Model', logicalNodes(index.programs.map(owner => {
+      const attributes = properties('program', owner.sourcePath)?.attributes;
+      const useAsFolder = attributes?.UseAsFolder;
+      return { uid: attributes?.UId, parentUid: attributes?.ParentUId,
+        useAsFolder: useAsFolder === undefined ? undefined : useAsFolder === '1' || ['true', 'yes'].includes(useAsFolder.toLowerCase()) };
+    }), index.programs.map(ownerNode))),
     folder('io', 'I/O Configuration', acdModuleNodes(index, property)),
   ];
   return { tree, selections };
