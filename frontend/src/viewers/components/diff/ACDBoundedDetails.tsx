@@ -71,9 +71,9 @@ function ExportedAttributeDetails({ entry, compare, initiallyOpen, bounded }: {
   </details>;
 }
 
-const SelectedRoutine = memo(function SelectedRoutine({ entry, isDarkMode, compare, ...view }: {
+const SelectedRoutine = memo(function SelectedRoutine({ entry, isDarkMode, compare, renderContextActions, ...view }: {
   entry: BoundedPreviewDetailEntry; isDarkMode: boolean; compare: boolean;
-} & RoutineComparisonViewProps) {
+} & RoutineComparisonViewProps & Pick<ContextViews, 'renderContextActions'>) {
   const entity = useMemo<L5XDiffRoutineEntity | undefined>(() => {
     const previous = entry.previous?.routine, current = entry.current?.routine;
     const selection = entry.current?.item.selection.type === 'routine' ? entry.current.item.selection
@@ -94,9 +94,10 @@ const SelectedRoutine = memo(function SelectedRoutine({ entry, isDarkMode, compa
   }, [entry, compare]);
   if (entity) return <div className="h-[36rem] min-h-0"><RoutineDiffInspector entity={entity} isDarkMode={isDarkMode} {...view} /></div>;
   return <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
-    {[{ side: 'previous' as const, label: 'Previous version', value: entry.previous?.routine }, { side: 'current' as const, label: 'Current version', value: entry.current?.routine }].map(side =>
+    {[{ side: 'previous' as const, label: 'Previous version', captured: entry.previous, value: entry.previous?.routine }, { side: 'current' as const, label: 'Current version', captured: entry.current, value: entry.current?.routine }].map(side =>
       <section key={side.label} aria-label={`${side.label} routine source`} className="min-w-0">
         <h4 className="text-xs font-semibold">{side.label}</h4>
+        {!compare && side.captured && renderContextActions?.(side.captured, side.side)}
         {side.value?.routine ? <div className="h-96"><L5XRoutineViewer routine={side.value.routine} instructionContext={side.value.instructionContext}
           fbdSheetIndex={view.fbdSheetIndexes?.[side.side]} onFbdSheetIndexChange={index => view.onFbdSheetIndexChange?.(side.side, index)} /></div>
           : <p className="text-xs text-theme-secondary">This routine could not be displayed. Use Raw to inspect the captured source.</p>}
@@ -192,7 +193,7 @@ export const ACDBoundedDetails = memo(function ACDBoundedDetails({ detail, isDar
         {detail.state === 'context' && <CapturedContextValues entry={entry} fill={declarationView}
           renderContextActions={renderContextActions} dataTypeNavigation={dataTypeNavigation} renderScheduledProgram={renderScheduledProgram} />}
         {canCompare && routinePair && <PropertiesDisclosure><ExportedAttributes entry={entry} compare /></PropertiesDisclosure>}
-        {routinePair && <SelectedRoutine entry={entry} isDarkMode={isDarkMode} compare={canCompare} {...view} />}
+        {routinePair && <SelectedRoutine entry={entry} isDarkMode={isDarkMode} compare={canCompare} renderContextActions={renderContextActions} {...view} />}
         {!(canCompare && (declarationPair || routinePair)) && <ExportedAttributeDetails entry={entry} compare={canCompare} bounded={declarationView}
           initiallyOpen={detail.state !== 'context' && !declarationPair && !entry.previous?.routine && !entry.current?.routine} />}
       </section>;
