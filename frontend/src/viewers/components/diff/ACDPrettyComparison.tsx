@@ -10,6 +10,7 @@ import { L5XDiffNavigator } from './l5x-layout-diff/L5XDiffNavigator';
 import { useDiffTabs } from './l5x-layout-diff/useDiffTabs';
 import type { RoutineComparisonViewProps } from './l5x-layout-diff/types';
 import type { BoundedCapturedComparison, IndexedACDSelection, buildBoundedCapturedACDNavigation } from './bounded-acd-comparison';
+import type { ACDRawSelection } from './acd-comparison';
 import { acdContextDetail, acdRelatedViews, type ACDContextSide } from './acd-context-navigation';
 
 export interface ACDPrettyHandle { viewRaw(showRaw: () => void): void }
@@ -29,7 +30,7 @@ export const ACDPrettyComparison = forwardRef<ACDPrettyHandle, {
   requestFilePath: string;
   isDarkMode: boolean;
   hasRaw: boolean;
-  onRawSelect: (id: string) => void;
+  onRawSelect: (selection: ACDRawSelection) => void;
   onShowRaw: () => void;
 }>(function ACDPrettyComparison({ comparison, navigation, initialTarget, requestFilePath, isDarkMode, hasRaw, onRawSelect, onShowRaw: showRaw }, ref) {
   const initialSelection = initialTarget?.selection;
@@ -83,14 +84,15 @@ export const ACDPrettyComparison = forwardRef<ACDPrettyHandle, {
     setDetail({ comparison, id });
     const capturedId = selection.contextSide ? selection[selection.contextSide]?.id ?? id : id;
     void comparison.bounded.resolve(capturedId, controller.signal).then(value => {
-      if (!controller.signal.aborted && value.identity === comparison.identity) setDetail({ comparison, id, value: acdContextDetail(value, selection.contextSide) });
+      if (!controller.signal.aborted && value.identity === comparison.identity) setDetail({ comparison, id, value: acdContextDetail(value, selection.contextSide, capturedId) });
     }, () => { if (!controller.signal.aborted) setDetail({ comparison, id, failed: true }); });
     return () => { controller.abort(); comparison.bounded.releaseDetail(); };
   }, [comparison, selection]);
   const selectedDetail = detail && detail.comparison === comparison && detail.id === activeTabId ? detail : undefined;
-  const [collectionSource, setCollectionSource] = useState<{ identity: string; id: string | null; path: string }>();
+  const [collectionSource, setCollectionSource] = useState<{ identity: string; id: string | null; path: string; side: ACDContextSide }>();
   const onCollectionSelectionChange = useCallback((item?: BoundedPreviewItem) => {
-    setCollectionSource(item && comparison ? { identity: comparison.identity, id: activeTabId, path: item.path } : undefined);
+    setCollectionSource(item && comparison ? { identity: comparison.identity, id: activeTabId, path: item.path,
+      side: comparison.bounded.current.items.includes(item) ? 'current' : 'previous' } : undefined);
   }, [comparison, activeTabId]);
   const firstEntry = selectedDetail?.value?.entries[0];
   const showRawForSelection = useCallback((showRaw: () => void, item?: BoundedPreviewItem) => {
@@ -100,10 +102,20 @@ export const ACDPrettyComparison = forwardRef<ACDPrettyHandle, {
       const current = item ?? firstEntry?.current?.item ?? selection?.current;
       const previousPaths = (expanded && !item ? [expanded] : originalPaths(previous)).map(path => `${comparison.previous.metadata.previewPath}/${path}`);
       const currentPaths = (expanded && !item ? [expanded] : originalPaths(current)).map(path => `${comparison.current.metadata.previewPath}/${path}`);
-      const match = comparison.rawSubjects.find(subject => previousPaths.includes(subject.record.oldRevision.path)
+      const matches = comparison.rawSubjects.filter(subject => previousPaths.includes(subject.record.oldRevision.path)
         || currentPaths.includes(subject.record.newRevision.path)
         || !selection && !previous && !current && (subject.record.file.path === requestFilePath || subject.record.file.oldPath === requestFilePath));
+      const match = matches.length === 1 ? matches[0] : undefined;
       if (match) onRawSelect(match.id);
+      else {
+        const expandedSource = !item && collectionSource?.identity === comparison.identity && collectionSource.id === activeTabId ? collectionSource : undefined;
+        const side = expandedSource?.side ?? selection?.contextSide
+          ?? (item && comparison.bounded.previous.items.includes(item) ? 'previous' : current ? 'current' : 'previous');
+        const target = item ?? firstEntry?.[side]?.item ?? selection?.[side];
+        const path = expandedSource?.path ?? (target?.selection.type === 'routine'
+          ? target.selection.entry.structuredTextPath ?? target.path : target?.path);
+        if (path) onRawSelect({ side, path: `${comparison[side].metadata.previewPath}/${path}` });
+      }
     }
     showRaw();
   }, [activeTabId, collectionSource, comparison, firstEntry, onRawSelect, requestFilePath, selection]);

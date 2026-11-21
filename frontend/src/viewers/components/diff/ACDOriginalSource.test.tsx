@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { ACDComparisonCapture } from '../../../../bindings/iofabrik/services/models';
-import { capture, contentRoot, revision, stPath } from './acd-comparison-fixtures.test-support';
+import { capture, contentRoot, revision, stPath, tagPath } from './acd-comparison-fixtures.test-support';
 import { openBoundedCapturedACDComparison, type BoundedCapturedComparison } from './bounded-acd-comparison';
 import { ACDOriginalSource } from './ACDOriginalSource';
 import { downloadCapturedOriginal } from './captured-download.test-support';
@@ -131,4 +131,47 @@ it('keeps an unavailable counterpart distinct from an added or removed physical 
   expect(screen.queryByText('Added')).not.toBeInTheDocument();
   expect(screen.getByText('This captured text comparison is unavailable.')).toBeVisible();
   view.unmount(); pair.dispose();
+});
+
+it('keeps one selected file when refreshed context gains a physical comparison', async () => {
+  const comparison = await open(capture());
+  const path = 'Projects/Plant.preview/' + tagPath;
+  const view = render(<ACDOriginalSource comparison={comparison} contextSource={{ side: 'current', path }}
+    onSelect={vi.fn()} repoPath="/controlled" />);
+  expect(tree().getAllByRole('button', { name: 'Select captured file ' + path })).toHaveLength(1);
+  expect(screen.queryByRole('region', { name: 'Captured context original' })).not.toBeInTheDocument();
+  expect(screen.getByRole('group', { name: 'Current original' })).toHaveTextContent(tagPath);
+  expect(screen.getByRole('region', { name: 'Captured file comparison' })).toHaveTextContent('Modified');
+  view.unmount(); comparison.dispose();
+});
+
+it.each([new Uint8Array(), new Uint8Array([0xff, 0, 1]), new Uint8Array([0xef, 0xbb, 0xbf, 65, 13, 10])])(
+  'downloads unchanged context bytes without text conversion', async bytes => {
+    const input = capture(revision(1), revision(2), [stPath]);
+    const file = input.newRevision.files.find(file => file.path === tagPath)!;
+    file.contentBase64 = Buffer.from(bytes).toString('base64'); file.size = bytes.length;
+    const comparison = await open(input);
+    const view = render(<ACDOriginalSource comparison={comparison}
+      contextSource={{ side: 'current', path: 'Projects/Plant.preview/' + tagPath }} onSelect={vi.fn()} repoPath="/controlled" />);
+    expect(await downloadCapturedOriginal('current')).toEqual(bytes);
+    expect(screen.getByRole('region', { name: 'Captured context original' })).not.toHaveTextContent('Modified');
+    view.unmount(); comparison.dispose();
+  },
+);
+
+it('retains exact context when several copied Git subjects share its previous path', async () => {
+  const copiedPath = contentRoot + '/Programs/P/Routines/Copy.st';
+  const input = capture(revision(1), revision(2, undefined, { [copiedPath]: 'Copied := 2;\n' }), [stPath, copiedPath]);
+  const copied = input.fileDiffs[1];
+  copied.file.status = 'copied'; copied.file.oldPath = input.fileDiffs[0].oldRevision.path;
+  copied.oldRevision = { ...input.fileDiffs[0].oldRevision };
+  copied.oldContentBase64 = input.fileDiffs[0].oldContentBase64;
+  const comparison = await open(input);
+  const path = input.fileDiffs[0].oldRevision.path;
+  const view = render(<ACDOriginalSource comparison={comparison} contextSource={{ side: 'previous', path }}
+    onSelect={vi.fn()} repoPath="/controlled" />);
+  expect(screen.getByRole('region', { name: 'Captured context original' })).toBeVisible();
+  expect(screen.queryByRole('region', { name: 'Captured file comparison' })).not.toBeInTheDocument();
+  expect(Array.from(await downloadCapturedOriginal('previous'))).toEqual(Array.from(new TextEncoder().encode('Value := 1;\n')));
+  view.unmount(); comparison.dispose();
 });
