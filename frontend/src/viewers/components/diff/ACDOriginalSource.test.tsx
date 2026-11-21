@@ -158,3 +158,20 @@ it.each([new Uint8Array(), new Uint8Array([0xff, 0, 1]), new Uint8Array([0xef, 0
     view.unmount(); comparison.dispose();
   },
 );
+
+it('retains exact context when several copied Git subjects share its previous path', async () => {
+  const copiedPath = contentRoot + '/Programs/P/Routines/Copy.st';
+  const input = capture(revision(1), revision(2, undefined, { [copiedPath]: 'Copied := 2;\n' }), [stPath, copiedPath]);
+  const copied = input.fileDiffs[1];
+  copied.file.status = 'copied'; copied.file.oldPath = input.fileDiffs[0].oldRevision.path;
+  copied.oldRevision = { ...input.fileDiffs[0].oldRevision };
+  copied.oldContentBase64 = input.fileDiffs[0].oldContentBase64;
+  const comparison = await open(input);
+  const path = input.fileDiffs[0].oldRevision.path;
+  const view = render(<ACDOriginalSource comparison={comparison} contextSource={{ side: 'previous', path }}
+    onSelect={vi.fn()} repoPath="/controlled" />);
+  expect(screen.getByRole('region', { name: 'Captured context original' })).toBeVisible();
+  expect(screen.queryByRole('region', { name: 'Captured file comparison' })).not.toBeInTheDocument();
+  expect(Array.from(await downloadCapturedOriginal('previous'))).toEqual(Array.from(new TextEncoder().encode('Value := 1;\n')));
+  view.unmount(); comparison.dispose();
+});
