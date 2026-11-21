@@ -240,8 +240,10 @@ automatically. SDK generation is offered only for supported Windows working sour
 Entity tabs retain exported controller, tag, task, program, datatype, AOI, and
 module details. ACD Raw has its own physical directory tree and selection.
 Standalone Raw lists all available captured preview files. Comparison Raw lists
-only changed files from captured Git records, including uninterpretable source,
-and retains their parent folders. Filtering this tree never prunes capture inputs.
+changed files from captured Git records, including uninterpretable source, and
+retains their parent folders. An unchanged context selected through **View Raw**
+adds its captured original without a change badge or an inferred diff. Filtering
+this tree never prunes capture inputs.
 Ordinary single-file L5X Raw remains a single-file view.
 
 Selecting a comparison file opens one inline text diff using its captured
@@ -252,9 +254,12 @@ actual captured availability and original-byte download. Missing preview data
 does not imply project deletion, and an empty changed tree has its own state.
 
 Pretty and Raw retain separate selections across mode changes. Explicit **View
-Raw** selects the corresponding changed physical source when available; otherwise
-it preserves the prior Raw selection or chooses the first changed file. Raw
-does not wait for structured selection or parser success. XML descriptors and
+Raw** selects a unique corresponding changed physical source when available.
+An unchanged target opens the invoking revision's captured original, including
+an owner descriptor when no collection row is expanded. A context source with
+ambiguous Git subjects remains an original rather than an arbitrary diff. Raw
+keeps its independent selection when Pretty has no physical source target and
+does not wait for parser success. XML descriptors and
 ST bodies retain their separate physical origins. An unavailable side remains
 distinct from an added or removed entity.
 
