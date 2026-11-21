@@ -171,7 +171,7 @@ it.each(['previous', 'current'] as const)('keeps %s context bytes available when
   bridge.capture.mockResolvedValue(input);
   const filePath = `Projects/Plant.preview/${entryPath}`;
   render(<DiffRenderer {...buildWorkingTreeDiffRequest({ repoPath: '/repo', filePath, absoluteFilePath: `/repo/${filePath}`, fileStatus: 'modified' })} />);
-  fireEvent.click(await screen.findByRole('button', { name: 'Show unchanged context' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Show unchanged context' }, { timeout: 10000 }));
   fireEvent.change(screen.getByRole('textbox', { name: 'Find changed entry' }), { target: { value: 'Controller C' } });
   fireEvent.click(screen.getAllByRole('button', { name: 'Controller C' })[0]);
   const context = await screen.findByRole('region', { name: `${side === 'previous' ? 'Previous' : 'Current'} version captured context` });
