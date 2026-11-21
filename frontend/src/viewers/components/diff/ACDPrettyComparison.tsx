@@ -72,7 +72,7 @@ export const ACDPrettyComparison = forwardRef<ACDPrettyHandle, {
     const actions = acdRelatedViews(comparison, side, value.item);
     return actions.length ? <nav aria-label="Related views" className="flex flex-wrap gap-1">
       {actions.map(action => action.target ? <Button key={action.label} size="sm" variant="ghost" onClick={() => openRelated(action.target!)}>{action.label}</Button>
-        : <span key={action.label} title={action.notice}>{action.label}</span>)}
+        : <span key={action.label}>{action.label}: {action.notice}</span>)}
     </nav> : null;
   }, [comparison, openRelated]);
   const selection = activeTabId ? relatedSelections[activeTabId] ?? navigation?.selections.get(activeTabId) : undefined;

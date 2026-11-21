@@ -1,21 +1,50 @@
-import type { BoundedPreviewDetail, BoundedPreviewItem } from 'ladder-visualizer';
+import type { BoundedPreviewDetail, BoundedPreviewItem, ExplodedPreviewDeclaration, ExplodedPreviewOwner } from 'ladder-visualizer';
 import type { BoundedCapturedComparison, IndexedACDSelection } from './bounded-acd-comparison';
 import { acdBrowseEntry } from '../file/acd-organizer';
 
 export type ACDContextSide = 'previous' | 'current';
 export interface ACDRelatedView { label: string; target?: IndexedACDSelection; notice?: string }
+const unique = <T,>(values: readonly T[]) => values.length === 1 ? values[0] : undefined;
+const nameKey = (name: string) => name.trim().toUpperCase();
+
+export function acdContextItem(comparison: BoundedCapturedComparison, side: ACDContextSide, item: BoundedPreviewItem): IndexedACDSelection | undefined {
+  if (!comparison.bounded[side].items.includes(item)) return;
+  const routine = item.selection.type === 'routine' ? item.selection : undefined;
+  const title = routine ? `${routine.owner.kind === 'program' ? 'Program' : 'AOI'} ${routine.owner.name} / ${item.name}` : item.name;
+  return { id: JSON.stringify(['context', side, item.id]), contextSide: side,
+    title: `${title} · ${side === 'previous' ? 'Previous' : 'Current'} version`, [side]: item };
+}
+
+function routineTarget(comparison: BoundedCapturedComparison, side: ACDContextSide, owner: ExplodedPreviewOwner, name: string) {
+  const entry = unique(owner.routines.filter(routine => nameKey(routine.name) === nameKey(name)));
+  const item = entry && unique(comparison.bounded[side].items.filter(item => item.selection.type === 'routine'
+    && item.selection.owner === owner && item.selection.entry === entry));
+  return item ? acdContextItem(comparison, side, item) : undefined;
+}
 
 /** Related navigation is an index lookup in the invoking capture and revision. */
 export function acdRelatedViews(comparison: BoundedCapturedComparison, side: ACDContextSide, item: BoundedPreviewItem): ACDRelatedView[] {
   const revision = comparison.bounded[side], index = revision.index;
-  if (!index || !revision.items.includes(item) || item.selection.type !== 'properties' || item.kind !== 'controller') return [];
-  const selection = { kind: 'collection' as const, scope: 'controller' as const, ownerPath: '', kinds: ['tag' as const], name: 'Controller Tags' };
-  const items = revision.items.filter(candidate => candidate.selection.type === 'declaration' && candidate.selection.entry.scope === 'controller'
-    && candidate.selection.entry.kind === 'tag');
-  return [{ label: selection.name, target: {
-    id: JSON.stringify(['context', side, acdBrowseEntry(index, selection).id]), contextSide: side,
-    title: `${selection.name} · ${side === 'previous' ? 'Previous' : 'Current'} version`, [side]: item, collection: { side, items },
-  } }];
+  if (!index || !revision.items.includes(item) || item.selection.type !== 'properties'
+    || !['controller', 'program'].includes(item.kind)) return [];
+  const owner = item.kind === 'program' ? unique(index.programs.filter(owner => owner.sourcePath === item.path)) : undefined;
+  const collection = (label: string, kinds: ExplodedPreviewDeclaration['kind'][]): ACDRelatedView => {
+    const selection = { kind: 'collection' as const, scope: item.kind === 'controller' ? 'controller' as const : 'program' as const,
+      ownerPath: owner?.sourcePath ?? '', kinds, name: owner ? `${owner.name} ${label}` : label };
+    const items = revision.items.filter(candidate => candidate.selection.type === 'declaration' && candidate.selection.entry.scope === selection.scope
+      && (candidate.ownerPath ?? '') === selection.ownerPath && kinds.includes(candidate.selection.entry.kind));
+    return { label, target: { id: JSON.stringify(['context', side, acdBrowseEntry(index, selection).id]), contextSide: side,
+      title: `${selection.name} · ${side === 'previous' ? 'Previous' : 'Current'} version`, [side]: item, collection: { side, items } } };
+  };
+  if (item.kind === 'controller') return [collection('Controller Tags', ['tag'])];
+  if (!owner) return [];
+  return [collection('Parameters and Local Tags', ['tag', 'parameter', 'localTag']),
+    ...[['Main routine', 'MainRoutineName'], ['Pre-state routine', 'PreStateRoutineName'], ['Fault routine', 'FaultRoutineName']].flatMap(([label, attribute]) => {
+      const name = item.selection.type === 'properties' ? item.selection.entry.attributes[attribute] : undefined;
+      return name ? [{ label: `${label}: ${name}`, target: routineTarget(comparison, side, owner, name),
+        notice: 'The related routine is missing or ambiguous in this program.' }] : [];
+    }),
+  ];
 }
 
 /** Retain only the invoking revision when the existing resolver supplies a comparison pair. */
