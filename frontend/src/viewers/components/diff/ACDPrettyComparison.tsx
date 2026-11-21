@@ -92,14 +92,14 @@ export const ACDPrettyComparison = forwardRef<ACDPrettyHandle, {
   const [collectionSource, setCollectionSource] = useState<{ identity: string; id: string | null; path: string; side: ACDContextSide }>();
   const onCollectionSelectionChange = useCallback((item?: BoundedPreviewItem) => {
     setCollectionSource(item && comparison ? { identity: comparison.identity, id: activeTabId, path: item.path,
-      side: comparison.bounded.current.items.includes(item) ? 'current' : 'previous' } : undefined);
-  }, [comparison, activeTabId]);
+      side: selection?.contextSide ?? (comparison.bounded.current.items.includes(item) ? 'current' : 'previous') } : undefined);
+  }, [comparison, activeTabId, selection?.contextSide]);
   const firstEntry = selectedDetail?.value?.entries[0];
   const showRawForSelection = useCallback((showRaw: () => void, item?: BoundedPreviewItem) => {
     if (comparison) {
       const expandedSource = !item && collectionSource?.identity === comparison.identity && collectionSource.id === activeTabId ? collectionSource : undefined;
-      const sourceSide = item ? comparison.bounded.previous.items.includes(item) ? 'previous' : 'current'
-        : expandedSource?.side ?? selection?.contextSide;
+      const sourceSide = selection?.contextSide ?? (item ? comparison.bounded.previous.items.includes(item) ? 'previous' : 'current'
+        : expandedSource?.side);
       const previous = item ?? firstEntry?.previous?.item ?? selection?.previous;
       const current = item ?? firstEntry?.current?.item ?? selection?.current;
       const previousPaths = (expandedSource ? [expandedSource.path] : originalPaths(previous)).map(path => `${comparison.previous.metadata.previewPath}/${path}`);
