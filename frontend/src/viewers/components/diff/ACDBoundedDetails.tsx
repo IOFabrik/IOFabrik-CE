@@ -26,7 +26,7 @@ const attributeFallback = (value?: BoundedPreviewValue) => {
     !['data', 'value', 'defaultData', 'defaultValue', 'forceData'].includes(key)));
 };
 
-function ExportedAttributes({ entry, compare }: { entry: BoundedPreviewDetailEntry; compare: boolean }) {
+function ExportedAttributes({ entry, compare, renderContextActions }: { entry: BoundedPreviewDetailEntry; compare: boolean } & Pick<ContextViews, 'renderContextActions'>) {
   const previous = resultOf(entry.previous), current = resultOf(entry.current);
   const oldRoot = previous?.sourceElements?.find(element => element.sourcePath === previous.sourceElementPath);
   const newRoot = current?.sourceElements?.find(element => element.sourcePath === current.sourceElementPath);
@@ -38,10 +38,11 @@ function ExportedAttributes({ entry, compare }: { entry: BoundedPreviewDetailEnt
         label="Exported property changes" className="l5x-attribute-table" />
     </div>}
     <div className="grid min-w-0 grid-cols-1 gap-4 xl:grid-cols-2">
-      {[{ label: 'Previous version', value: entry.previous, result: previous, attributes: oldAttributes },
-        { label: 'Current version', value: entry.current, result: current, attributes: newAttributes }].map(side =>
+      {[{ side: 'previous' as const, label: 'Previous version', value: entry.previous, result: previous, attributes: oldAttributes },
+        { side: 'current' as const, label: 'Current version', value: entry.current, result: current, attributes: newAttributes }].map(side =>
         <section key={side.label} aria-label={`${side.label} exported attributes`} className="min-w-0 space-y-1">
           <h4 className="font-semibold">{side.label}</h4>
+          {!compare && side.value?.properties?.model?.kind === 'module' && renderContextActions?.(side.value, side.side)}
           {side.value?.properties?.model?.kind === 'module'
             ? <ModuleSourceDetails module={side.value.properties.model.value} label={side.label}
               sourceElements={side.result?.sourceElements} initialPath={side.result?.sourceElementPath}
@@ -71,13 +72,13 @@ function SideDiagnostics({ label, value }: { label: string; value?: BoundedPrevi
   </details>;
 }
 
-function ExportedAttributeDetails({ entry, compare, initiallyOpen, bounded }: {
+function ExportedAttributeDetails({ entry, compare, initiallyOpen, bounded, renderContextActions }: {
   entry: BoundedPreviewDetailEntry; compare: boolean; initiallyOpen: boolean; bounded?: boolean;
-}) {
+} & Pick<ContextViews, 'renderContextActions'>) {
   const [open, setOpen] = useState(initiallyOpen);
   return <details className={bounded ? 'max-h-[40%] shrink-0 overflow-auto' : undefined} open={open} onToggle={event => setOpen(event.currentTarget.open)}>
     <summary className="cursor-pointer text-xs text-theme-secondary">Exported attributes</summary>
-    {open && <ExportedAttributes entry={entry} compare={compare} />}
+    {open && <ExportedAttributes entry={entry} compare={compare} renderContextActions={renderContextActions} />}
   </details>;
 }
 
@@ -196,7 +197,7 @@ export const ACDBoundedDetails = memo(function ACDBoundedDetails({ detail, isDar
         {detail.state === 'context' && <CapturedContextValues entry={entry} fill={declarationView}
           renderContextActions={renderContextActions} dataTypeNavigation={dataTypeNavigation} renderScheduledProgram={renderScheduledProgram} />}
         {(entry.previous?.routine || entry.current?.routine) && <SelectedRoutine entry={entry} isDarkMode={isDarkMode} compare={canCompare} {...view} />}
-        <ExportedAttributeDetails entry={entry} compare={canCompare} bounded={declarationView}
+        <ExportedAttributeDetails entry={entry} compare={canCompare} bounded={declarationView} renderContextActions={renderContextActions}
           initiallyOpen={(detail.state !== 'context' || entry.previous?.properties?.model?.kind === 'module'
             || entry.current?.properties?.model?.kind === 'module') && !declarationPair && !entry.previous?.routine && !entry.current?.routine} />
       </section>;
