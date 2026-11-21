@@ -3,7 +3,7 @@ import {
   ConfigurationTable, hasUnavailableOwnerDeclarations, loadExplodedPreviewDeclaration, loadExplodedPreviewProperties,
   ModuleInfoTable, SourceAttributeInspector, TagTable,
   type ExplodedPreviewDeclaration, type ExplodedPreviewDeclarationResult, type ExplodedPreviewIndex,
-  type ExplodedPreviewPropertyEntry, type ExplodedPreviewPropertyResult, type NormalizedDataType,
+  type ExplodedPreviewPropertyEntry, type ExplodedPreviewPropertyResult,
 } from 'ladder-visualizer';
 import { Button } from '../../../shared/ui/button';
 import LoadingState from '../../../shared/ui/LoadingState';
@@ -18,6 +18,7 @@ import OrderedItems from './l5x/OrderedItems';
 import type { DataTypeViewMode, TabData } from './l5x/useTabs';
 import type { CapturedACDSource } from './acd-source';
 import { dataTypeNameKey } from './l5x/data-type-reference';
+import { resolveACDDataType } from './acd-data-type-reference';
 import { resolveACDProgram } from './acd-program-reference';
 
 export type ACDContentSelection =
@@ -28,16 +29,6 @@ export type ACDContentSelection =
 
 type EntitySelection = Exclude<ACDContentSelection, { kind: 'collection' }>;
 type OpenSelection = (selection: ACDContentSelection) => void;
-
-/** Resolve a captured semantic type only when the index identifies one actual definition. */
-export function resolveACDDataType(index: ExplodedPreviewIndex, name: string | undefined, catalog: readonly NormalizedDataType[] = []) {
-  if (!name) return undefined;
-  const types = catalog.filter(type => dataTypeNameKey(type.name) === dataTypeNameKey(name));
-  if (types.length > 1 || types.some(type => type.resolution === 'Conflict')) return undefined;
-  const matches = (index.declarations ?? []).filter(entry => entry.kind === 'dataType' && entry.scope === 'controller'
-    && dataTypeNameKey(entry.name) === dataTypeNameKey(name));
-  return matches.length === 1 ? matches[0] : undefined;
-}
 
 type SelectedResult =
   | { kind: 'declaration'; value: ExplodedPreviewDeclarationResult }

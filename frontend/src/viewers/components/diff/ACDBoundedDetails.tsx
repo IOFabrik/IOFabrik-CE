@@ -6,7 +6,7 @@ import {
 } from 'ladder-visualizer';
 import { L5XRoutineViewer } from '../file/l5x/L5XRoutineViewer';
 import { DeclarationDetails } from '../file/l5x/DeclarationView';
-import { DataTypeTable } from '../file/l5x/DataTypeTable';
+import { DataTypeTable, type DataTypeTableProps } from '../file/l5x/DataTypeTable';
 import OrderedItems from '../file/l5x/OrderedItems';
 import { ACDParserStatus } from './ACDParserStatus';
 import { RoutineDiffInspector } from './l5x-layout-diff/RoutineDiffInspector';
@@ -109,9 +109,13 @@ const SelectedRoutine = memo(function SelectedRoutine({ entry, isDarkMode, compa
   </div>;
 });
 
-function CapturedContextValues({ entry, fill, renderContextActions, renderScheduledProgram }: { entry: BoundedPreviewDetailEntry; fill?: boolean;
+interface ContextViews {
   renderContextActions?: (value: BoundedPreviewValue, side: 'previous' | 'current') => ReactNode;
-  renderScheduledProgram?: (value: BoundedPreviewValue, side: 'previous' | 'current', name: string) => ReactNode }) {
+  dataTypeNavigation?: (value: BoundedPreviewValue, side: 'previous' | 'current') => Pick<DataTypeTableProps, 'allDataTypes' | 'onDataTypeSelect' | 'referenceNotice'>;
+  renderScheduledProgram?: (value: BoundedPreviewValue, side: 'previous' | 'current', name: string) => ReactNode;
+}
+
+function CapturedContextValues({ entry, fill, renderContextActions, dataTypeNavigation, renderScheduledProgram }: { entry: BoundedPreviewDetailEntry; fill?: boolean } & ContextViews) {
   if (entry.previous?.routine || entry.current?.routine) return null;
   return <div className={fill ? 'grid min-h-0 min-w-0 flex-1 grid-cols-1 gap-4 overflow-hidden xl:grid-cols-2'
     : 'grid min-w-0 grid-cols-1 gap-4 xl:grid-cols-2'}>
@@ -123,7 +127,8 @@ function CapturedContextValues({ entry, fill, renderContextActions, renderSchedu
         <h4 className="text-xs font-semibold">{side.label}</h4>
         {side.value && renderContextActions?.(side.value, side.side)}
         {model?.kind === 'tag' ? <div className="min-h-0 flex-1"><TagTable tags={[model.value]} dataTypes={declaration?.dataTypeCatalog} /></div>
-          : model?.kind === 'dataType' ? <DataTypeTable dataType={model.value} allDataTypes={[...declaration?.dataTypeCatalog ?? []]} />
+          : model?.kind === 'dataType' ? <DataTypeTable dataType={model.value} allDataTypes={[...declaration?.dataTypeCatalog ?? []]}
+            {...(side.value && dataTypeNavigation?.(side.value, side.side))} />
             : model ? <DeclarationDetails declaration={model.value} catalog={[...declaration?.dataTypeCatalog ?? []]}
               sourceElements={declaration?.sourceElements} sourcePath={declaration?.sourceElementPath} />
               : properties?.sourceElements && properties.sourceElementPath ? <div className="h-64">
@@ -139,11 +144,9 @@ function CapturedContextValues({ entry, fill, renderContextActions, renderSchedu
 }
 
 /** Selected models and projection-local attributes belong only to this captured detail pair. */
-export const ACDBoundedDetails = memo(function ACDBoundedDetails({ detail, isDarkMode, onShowRaw, renderContextActions, renderScheduledProgram, ...view }: {
+export const ACDBoundedDetails = memo(function ACDBoundedDetails({ detail, isDarkMode, onShowRaw, renderContextActions, dataTypeNavigation, renderScheduledProgram, ...view }: {
   detail: BoundedPreviewDetail; isDarkMode: boolean; onShowRaw?: () => void;
-  renderContextActions?: (value: BoundedPreviewValue, side: 'previous' | 'current') => ReactNode;
-  renderScheduledProgram?: (value: BoundedPreviewValue, side: 'previous' | 'current', name: string) => ReactNode;
-} & RoutineComparisonViewProps) {
+} & RoutineComparisonViewProps & ContextViews) {
   const sideIssues = new Set(detail.entries.flatMap(entry => [...resultOf(entry.previous)?.diagnostics ?? [], ...resultOf(entry.current)?.diagnostics ?? []]).map(diagnosticKey));
   const diagnostics = detail.diagnostics.filter(issue => !sideIssues.has(diagnosticKey(issue)));
   const groupedDiagnostics = [
@@ -185,7 +188,7 @@ export const ACDBoundedDetails = memo(function ACDBoundedDetails({ detail, isDar
           pairs={[{ previous: previousTag, current: currentTag }]}
           sourceComparison={<ExportedAttributes entry={entry} compare />} />}
         {detail.state === 'context' && <CapturedContextValues entry={entry} fill={declarationView}
-          renderContextActions={renderContextActions} renderScheduledProgram={renderScheduledProgram} />}
+          renderContextActions={renderContextActions} dataTypeNavigation={dataTypeNavigation} renderScheduledProgram={renderScheduledProgram} />}
         {(entry.previous?.routine || entry.current?.routine) && <SelectedRoutine entry={entry} isDarkMode={isDarkMode} compare={canCompare} {...view} />}
         <ExportedAttributeDetails entry={entry} compare={canCompare} bounded={declarationView}
           initiallyOpen={detail.state !== 'context' && !declarationPair && !entry.previous?.routine && !entry.current?.routine} />

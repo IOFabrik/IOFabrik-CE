@@ -11,7 +11,7 @@ import { useDiffTabs } from './l5x-layout-diff/useDiffTabs';
 import type { RoutineComparisonViewProps } from './l5x-layout-diff/types';
 import type { BoundedCapturedComparison, IndexedACDSelection, buildBoundedCapturedACDNavigation } from './bounded-acd-comparison';
 import type { ACDRawSelection } from './acd-comparison';
-import { acdContextDetail, acdRelatedViews, acdScheduledProgramTarget, type ACDContextSide } from './acd-context-navigation';
+import { acdContextDataTypeNotice, acdContextDataTypeTarget, acdContextDetail, acdRelatedViews, acdScheduledProgramTarget, type ACDContextSide } from './acd-context-navigation';
 
 export interface ACDPrettyHandle { viewRaw(showRaw: () => void): void }
 
@@ -72,9 +72,17 @@ export const ACDPrettyComparison = forwardRef<ACDPrettyHandle, {
     const actions = acdRelatedViews(comparison, side, value.item);
     return actions.length ? <nav aria-label="Related views" className="flex flex-wrap gap-1">
       {actions.map(action => action.target ? <Button key={action.label} size="sm" variant="ghost" onClick={() => openRelated(action.target!)}>{action.label}</Button>
-        : <span key={action.label} title={action.notice}>{action.label}</span>)}
+        : <span key={action.label}>{action.label}: {action.notice}</span>)}
     </nav> : null;
   }, [comparison, openRelated]);
+  const dataTypeNavigation = useCallback((value: BoundedPreviewValue, side: ACDContextSide) => ({
+    allDataTypes: (value.declaration?.dataTypeCatalog ?? []).filter(type => acdContextDataTypeTarget(comparison, side, value, type.name)),
+    onDataTypeSelect: (type: { name: string }) => {
+      const target = acdContextDataTypeTarget(comparison, side, value, type.name);
+      if (target) openRelated(target);
+    },
+    referenceNotice: (name: string) => acdContextDataTypeNotice(comparison, side, value, name),
+  }), [comparison, openRelated]);
   const renderScheduledProgram = useCallback((value: BoundedPreviewValue, side: ACDContextSide, name: string) => {
     const target = acdScheduledProgramTarget(comparison, side, value.item, name);
     return target ? <Button variant="ghost" size="sm" aria-label={`Open scheduled program ${name}`} onClick={() => openRelated(target)}>{name}</Button>
@@ -140,7 +148,7 @@ export const ACDPrettyComparison = forwardRef<ACDPrettyHandle, {
           : <section aria-label="PLC entry comparison" className="flex h-full min-h-0 flex-col">
             <div className="min-h-0 flex-1">
               {selectedDetail?.value ? <ACDBoundedDetails detail={selectedDetail.value} isDarkMode={isDarkMode}
-                renderContextActions={renderContextActions} renderScheduledProgram={renderScheduledProgram}
+                renderContextActions={renderContextActions} dataTypeNavigation={dataTypeNavigation} renderScheduledProgram={renderScheduledProgram}
                 fbdSheetIndexes={fbdSheetIndexes} onFbdSheetIndexChange={onFbdSheetIndexChange} onShowRaw={hasRaw ? () => showRawForSelection(showRaw) : undefined} />
                 : selectedDetail?.failed ? <PlcProblemState onShowRaw={hasRaw ? () => showRawForSelection(showRaw) : undefined} rawLabel="View Raw Diff"><p>The selected PLC details could not be loaded.</p></PlcProblemState>
                   : <LoadingState message="Loading captured PLC entry…" />}
