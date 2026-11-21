@@ -3,6 +3,7 @@ import type { BoundedCapturedComparison, IndexedACDSelection } from './bounded-a
 import { acdBrowseEntry } from '../file/acd-organizer';
 import { resolveACDDataType } from '../file/acd-data-type-reference';
 import { dataTypeNameKey } from '../file/l5x/data-type-reference';
+import { resolveACDProgram } from '../file/acd-program-reference';
 
 export type ACDContextSide = 'previous' | 'current';
 export interface ACDRelatedView { label: string; target?: IndexedACDSelection; notice?: string }
@@ -36,6 +37,16 @@ function routineTarget(comparison: BoundedCapturedComparison, side: ACDContextSi
   const item = entry && unique(comparison.bounded[side].items.filter(item => item.selection.type === 'routine'
     && item.selection.owner === owner && item.selection.entry === entry));
   return item ? acdContextItem(comparison, side, item) : undefined;
+}
+
+
+export function acdScheduledProgramTarget(comparison: BoundedCapturedComparison, side: ACDContextSide, task: BoundedPreviewItem, name: string) {
+  const revision = comparison.bounded[side], index = revision.index;
+  if (!index || !revision.items.includes(task) || task.kind !== 'task') return;
+  const program = resolveACDProgram(index, name);
+  const entries = program ? index.propertyEntries?.filter(entry => entry.kind === 'program' && entry.sourcePath === program.sourcePath) ?? [] : [];
+  const targets = entries.length === 1 ? revision.items.filter(item => item.selection.type === 'properties' && item.selection.entry === entries[0]) : [];
+  return targets.length === 1 ? acdContextItem(comparison, side, targets[0]) : undefined;
 }
 
 /** Related navigation is an index lookup in the invoking capture and revision. */

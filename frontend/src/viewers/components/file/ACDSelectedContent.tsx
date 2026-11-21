@@ -19,6 +19,7 @@ import type { DataTypeViewMode, TabData } from './l5x/useTabs';
 import type { CapturedACDSource } from './acd-source';
 import { dataTypeNameKey } from './l5x/data-type-reference';
 import { resolveACDDataType } from './acd-data-type-reference';
+import { resolveACDProgram } from './acd-program-reference';
 
 export type ACDContentSelection =
   | { readonly kind: 'declaration'; readonly entry: ExplodedPreviewDeclaration }
@@ -109,8 +110,8 @@ function SelectedProperties({ result, index, onOpen }: { result: ExplodedPreview
       : <ExportedProperties result={result} />}
     {model?.kind === 'task' && (result.sourceElements?.some(element => element.name === 'ScheduledPrograms' && element.parentPath === result.sourceElementPath)
       ? <OrderedItems items={model.value.scheduledProgramNames} label="Scheduled programs" summary={name => {
-        const programs = (index.programs ?? []).filter(program => program.nameAvailable !== false && program.name.toUpperCase() === name.toUpperCase());
-        const properties = programs.length === 1 ? (index.propertyEntries ?? []).filter(entry => entry.kind === 'program' && entry.sourcePath === programs[0].sourcePath) : [];
+        const program = resolveACDProgram(index, name);
+        const properties = program ? (index.propertyEntries ?? []).filter(entry => entry.kind === 'program' && entry.sourcePath === program.sourcePath) : [];
         return properties.length === 1 && onOpen
           ? <Button variant="ghost" size="sm" aria-label={`Open scheduled program ${name}`} onClick={() => onOpen({ kind: 'properties', entry: properties[0] })}>{name}</Button>
           : <span>{name} <span className="text-theme-secondary">Program properties unavailable or ambiguous.</span></span>;
