@@ -18,6 +18,7 @@ export interface BoundedCapturedComparison extends CapturedACDComparison {
 export interface IndexedACDSelection {
   readonly id: string;
   readonly title: string;
+  readonly contextSide?: 'previous' | 'current';
   readonly previous?: BoundedPreviewItem;
   readonly current?: BoundedPreviewItem;
   readonly collection?: { readonly side: 'previous' | 'current'; readonly items: readonly BoundedPreviewItem[];
@@ -143,5 +144,5 @@ export function buildBoundedCapturedACDNavigation(comparison: BoundedCapturedCom
     }
     return result;
   };
-  return { navigationTree: merge(build('current'), build('previous')), selections };
+  return { navigationTree: merge(build('current'), build('previous')), selections, changedIds: new Set(changed.keys()) };
 }
