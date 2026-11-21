@@ -12,6 +12,21 @@ vi.mock('../../../../bindings/iofabrik/services/gitservice', () => ({
   },
 }));
 
+it.each(['previous', 'current'] as const)('keeps a %s context collection unexpanded without an explicit initial target', async side => {
+  const comparison = await openBoundedCapturedACDComparison(ACDComparisonCapture.createFrom(capture(
+    revision(1), revision(2), [stPath],
+  )), new AbortController().signal);
+  const resolve = vi.fn(comparison.bounded.resolve);
+  const tracked = { ...comparison, bounded: { ...comparison.bounded, resolve } };
+  const collection = [...buildBoundedCapturedACDNavigation(comparison).selections.values()]
+    .find(selection => selection.collection?.side === side && selection.title === 'Controller Tags')!;
+  const selection = { ...collection, contextSide: side, collection: { side, items: collection.collection!.items } };
+  const view = render(<ACDIndexedCollection selection={selection} comparison={tracked} isDarkMode={false} />);
+  expect(screen.getByRole('button', { name: 'Expand Value' })).toBeVisible();
+  expect(resolve).not.toHaveBeenCalled();
+  view.unmount(); comparison.dispose();
+});
+
 it('opens both unchanged parameter defaults through the captured collection without claiming declaration changes', async () => {
   const owner = '<Program Name="P"><Parameters><Parameter Name="Demand" DataType="DINT" Usage="Input"><DefaultData Format="L5K"><![CDATA[42]]></DefaultData></Parameter></Parameters><Routines/></Program>';
   const extra = { [descriptorPath]: owner };
