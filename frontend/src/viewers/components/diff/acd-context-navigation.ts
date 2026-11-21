@@ -1,6 +1,8 @@
-import type { BoundedPreviewDetail, BoundedPreviewItem, ExplodedPreviewDeclaration, ExplodedPreviewOwner } from 'ladder-visualizer';
+import type { BoundedPreviewDetail, BoundedPreviewItem, BoundedPreviewValue, ExplodedPreviewDeclaration, ExplodedPreviewOwner } from 'ladder-visualizer';
 import type { BoundedCapturedComparison, IndexedACDSelection } from './bounded-acd-comparison';
 import { acdBrowseEntry } from '../file/acd-organizer';
+import { resolveACDDataType } from '../file/acd-data-type-reference';
+import { dataTypeNameKey } from '../file/l5x/data-type-reference';
 
 export type ACDContextSide = 'previous' | 'current';
 export interface ACDRelatedView { label: string; target?: IndexedACDSelection; notice?: string }
@@ -13,6 +15,20 @@ export function acdContextItem(comparison: BoundedCapturedComparison, side: ACDC
   const title = routine ? `${routine.owner.kind === 'program' ? 'Program' : 'AOI'} ${routine.owner.name} / ${item.name}` : item.name;
   return { id: JSON.stringify(['context', side, item.id]), contextSide: side,
     title: `${title} · ${side === 'previous' ? 'Previous' : 'Current'} version`, [side]: item };
+}
+
+export function acdContextDataTypeTarget(comparison: BoundedCapturedComparison, side: ACDContextSide, value: BoundedPreviewValue, name: string) {
+  const revision = comparison.bounded[side];
+  if (!revision.index || !revision.items.includes(value.item)) return;
+  const entry = resolveACDDataType(revision.index, name, value.declaration?.dataTypeCatalog);
+  const item = entry && unique(revision.items.filter(item => item.selection.type === 'declaration' && item.selection.entry === entry));
+  return item ? acdContextItem(comparison, side, item) : undefined;
+}
+
+export function acdContextDataTypeNotice(comparison: BoundedCapturedComparison, side: ACDContextSide, value: BoundedPreviewValue, name: string) {
+  if (acdContextDataTypeTarget(comparison, side, value, name)
+    || value.declaration?.dataTypeCatalog?.some(type => type.resolution === 'Atomic' && dataTypeNameKey(type.name) === dataTypeNameKey(name))) return;
+  return `The data type ${name} has no unambiguous captured definition.`;
 }
 
 function routineTarget(comparison: BoundedCapturedComparison, side: ACDContextSide, owner: ExplodedPreviewOwner, name: string) {

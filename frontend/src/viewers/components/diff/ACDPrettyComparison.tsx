@@ -11,7 +11,7 @@ import { useDiffTabs } from './l5x-layout-diff/useDiffTabs';
 import type { RoutineComparisonViewProps } from './l5x-layout-diff/types';
 import type { BoundedCapturedComparison, IndexedACDSelection, buildBoundedCapturedACDNavigation } from './bounded-acd-comparison';
 import type { ACDRawSelection } from './acd-comparison';
-import { acdContextDetail, acdRelatedViews, type ACDContextSide } from './acd-context-navigation';
+import { acdContextDataTypeNotice, acdContextDataTypeTarget, acdContextDetail, acdRelatedViews, type ACDContextSide } from './acd-context-navigation';
 
 export interface ACDPrettyHandle { viewRaw(showRaw: () => void): void }
 
@@ -75,6 +75,14 @@ export const ACDPrettyComparison = forwardRef<ACDPrettyHandle, {
         : <span key={action.label}>{action.label}: {action.notice}</span>)}
     </nav> : null;
   }, [comparison, openRelated]);
+  const dataTypeNavigation = useCallback((value: BoundedPreviewValue, side: ACDContextSide) => ({
+    allDataTypes: (value.declaration?.dataTypeCatalog ?? []).filter(type => acdContextDataTypeTarget(comparison, side, value, type.name)),
+    onDataTypeSelect: (type: { name: string }) => {
+      const target = acdContextDataTypeTarget(comparison, side, value, type.name);
+      if (target) openRelated(target);
+    },
+    referenceNotice: (name: string) => acdContextDataTypeNotice(comparison, side, value, name),
+  }), [comparison, openRelated]);
   const selection = activeTabId ? relatedSelections[activeTabId] ?? navigation?.selections.get(activeTabId) : undefined;
   const [detail, setDetail] = useState<{ comparison: BoundedCapturedComparison; id: string; value?: BoundedPreviewDetail; failed?: boolean }>();
   useEffect(() => {
@@ -137,7 +145,7 @@ export const ACDPrettyComparison = forwardRef<ACDPrettyHandle, {
           : <section aria-label="PLC entry comparison" className="flex h-full min-h-0 flex-col">
             <div className="min-h-0 flex-1">
               {selectedDetail?.value ? <ACDBoundedDetails detail={selectedDetail.value} isDarkMode={isDarkMode}
-                renderContextActions={renderContextActions}
+                renderContextActions={renderContextActions} dataTypeNavigation={dataTypeNavigation}
                 fbdSheetIndexes={fbdSheetIndexes} onFbdSheetIndexChange={onFbdSheetIndexChange} onShowRaw={hasRaw ? () => showRawForSelection(showRaw) : undefined} />
                 : selectedDetail?.failed ? <PlcProblemState onShowRaw={hasRaw ? () => showRawForSelection(showRaw) : undefined} rawLabel="View Raw Diff"><p>The selected PLC details could not be loaded.</p></PlcProblemState>
                   : <LoadingState message="Loading captured PLC entry…" />}
