@@ -35,7 +35,7 @@ export function acdRelatedViews(comparison: BoundedCapturedComparison, side: ACD
     const items = revision.items.filter(candidate => candidate.selection.type === 'declaration' && candidate.selection.entry.scope === selection.scope
       && (candidate.ownerPath ?? '') === selection.ownerPath && kinds.includes(candidate.selection.entry.kind));
     return { label, target: { id: JSON.stringify(['context', side, acdBrowseEntry(index, selection).id]), contextSide: side,
-      title: `${selection.name} · ${side === 'previous' ? 'Previous' : 'Current'} version`, collection: { side, items } } };
+      title: `${selection.name} · ${side === 'previous' ? 'Previous' : 'Current'} version`, [side]: item, collection: { side, items } } };
   };
   if (item.kind === 'controller') return [collection('Controller Tags', ['tag'])];
   if (!owner) return [];
