@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { prepareBoundedPreviewComparison } from 'ladder-visualizer';
-import { ComparisonSourceKind } from '../../../../bindings/iofabrik/services/models';
+import { ACDComparisonCapture, ComparisonSourceKind } from '../../../../bindings/iofabrik/services/models';
 import { buildWorkingTreeDiffRequest } from '../../registry/diff-request-adapters';
 import { DiffRenderer } from '../shared/DiffRenderer';
 import { capture, contentRoot, descriptorPath, revision, stPath } from './acd-comparison-fixtures.test-support';
@@ -120,7 +120,9 @@ it('opens the exact captured Raw source of an unchanged AOI routine', async () =
 it('rejects ambiguous AOI routine names and targets from another captured revision', async () => {
   const ambiguous = { ...extras(1), [`${contentRoot}/AddOnInstructionDefinitions/P/Routines/Other.xml`]: '<Routine Name="logic" Type="ST"><STContent/></Routine>' };
   const controller = new AbortController();
-  const comparison = await openBoundedCapturedACDComparison(capture(revision(1, undefined, ambiguous), revision(2, undefined, extras(2)), [stPath]), controller.signal);
+  const comparison = await openBoundedCapturedACDComparison(ACDComparisonCapture.createFrom(capture(
+    revision(1, undefined, ambiguous), revision(2, undefined, extras(2)), [stPath],
+  )), controller.signal);
   try {
     const item = comparison.bounded.previous.items.find(item => item.kind === 'aoi' && item.selection.type === 'properties')!;
     const actions = acdRelatedViews(comparison, 'previous', item);
