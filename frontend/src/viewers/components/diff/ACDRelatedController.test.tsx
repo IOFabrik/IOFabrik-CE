@@ -182,3 +182,36 @@ it.each(['previous', 'current'] as const)('keeps %s context bytes available when
   expect(screen.getByRole('button', { name: `Download ${side} original` })).toBeEnabled();
   expect(Array.from(await downloadCapturedOriginal(side))).toEqual(Array.from(Buffer.from((side === 'previous' ? before : after).files.find(file => file.path === tagPath)!.contentBase64, 'base64')));
 });
+
+it('retains current related collection Raw after Refresh republishes the same capture identity', async () => {
+  const entryPath = 'RSLogix5000Content/Tags/Entry.xml';
+  const entry = (value: number) => `<Tag Name="Entry" TagType="Base" DataType="DINT"><Data Format="Decorated"><DataValue DataType="DINT" Value="${value}"/></Data></Tag>`;
+  const before = revision(1, undefined, { [entryPath]: entry(1) }), after = revision(2, undefined, { [entryPath]: entry(2) });
+  const input = capture(before, after, [entryPath, tagPath]);
+  const record = input.fileDiffs[1];
+  record.file.status = 'added';
+  record.oldRevision.state = 'absent'; record.oldRevision.sourceKind = ComparisonSourceKind.ComparisonSourceAbsent;
+  record.oldRevision.content = ''; record.oldContentBase64 = '';
+  bridge.capture.mockResolvedValue(input);
+  const filePath = `Projects/Plant.preview/${entryPath}`;
+  render(<DiffRenderer {...buildWorkingTreeDiffRequest({ repoPath: '/repo', filePath, absoluteFilePath: `/repo/${filePath}`, fileStatus: 'modified' })} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Show unchanged context' }, { timeout: 10000 }));
+  fireEvent.change(screen.getByRole('textbox', { name: 'Find changed entry' }), { target: { value: 'Controller C' } });
+  fireEvent.click(screen.getAllByRole('button', { name: 'Controller C' })[0]);
+  const context = await screen.findByRole('region', { name: 'Current version captured context' });
+  fireEvent.click(await within(context).findByRole('button', { name: 'Controller Tags' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Expand Value' }));
+  await screen.findByRole('region', { name: 'Captured PLC comparison details' });
+  const previousBounded = await vi.mocked(prepareBoundedPreviewComparison).mock.results[0].value;
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh comparison' }));
+  await waitFor(() => expect(prepareBoundedPreviewComparison).toHaveBeenCalledTimes(2));
+  const refreshed = await vi.mocked(prepareBoundedPreviewComparison).mock.results[1].value;
+  expect(refreshed).not.toBe(previousBounded);
+  expect(refreshed.identity).toBe(previousBounded.identity);
+  await waitFor(() => expect(refreshed.resolve).toHaveBeenCalled(), { timeout: 10000 });
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Refresh comparison' })).toHaveAttribute('aria-busy', 'false'));
+  expect(screen.getByRole('tab', { name: 'Controller Tags · Current version' })).toHaveAttribute('aria-selected', 'true');
+  fireEvent.click(screen.getByRole('button', { name: 'View Raw' }));
+  expect(screen.getByRole('group', { name: 'Current original' })).toHaveTextContent(tagPath);
+  expect(Array.from(await downloadCapturedOriginal('current'))).toEqual(Array.from(Buffer.from(after.files.find(file => file.path === tagPath)!.contentBase64, 'base64')));
+});
