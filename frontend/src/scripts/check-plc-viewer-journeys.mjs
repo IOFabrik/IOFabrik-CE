@@ -72,7 +72,15 @@ export const requiredComparisonJourneys = {
     owner('ACDBoundedDetails.ahu07.test.tsx', 'renders the controlled AHU07 preset edit once using the installed bounded selected models'),
     owner('l5x-layout-diff/TagChangeTable.test.tsx', 'renders adjacent paired semantic rows in default Name order and searches metadata only'),
   ],
-  tasks: [owner('l5x-layout-diff/L5XLayoutDiffViewer.comparison.test.tsx', 'opens task-only settings and schedules without comparison totals')],
+  tasks: [
+    owner('l5x-layout-diff/L5XLayoutDiffViewer.comparison.test.tsx', 'opens task-only settings and schedules without comparison totals'),
+    ...['ACD', 'L5X'].flatMap(format => [
+      `shows the verified task move once in schedules through the ${format} viewer`,
+      ...['previous', 'current'].flatMap(side => ['conflicting', 'ambiguous', 'unavailable'].map(control =>
+        `retains the program assignment field with '${side}' '${control}' schedule evidence through '${format}'`)),
+      `retains the program assignment field with 'previous' 'case-ambiguous' schedule evidence through '${format}'`,
+    ].map(title => owner('PLCVerifiedTaskAssignment.test.tsx', title))),
+  ],
   programs: [
     owner('l5x-layout-diff/comparison-organizer.occurrences.test.ts', 'retains task and logical-model move locations with the exact original program'),
     { suite: 'src/viewers/components/file/l5x/ProgramDeclarations.test.tsx',
