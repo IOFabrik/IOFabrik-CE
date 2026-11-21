@@ -57,7 +57,7 @@ export function buildOrganizerTree(controller: NormalizedController, ambiguousPr
   const types = [...controller.dataTypes, ...(controller.dataTypeCatalog ?? []).filter(type => !declaredNames.has(type.name))];
   const tree = [
     { ...entity(`Controller ${controller.name}`, 'controller', metadata({ kind: 'controller' }),
-      [entity('Controller Tags', 'tags', { type: 'controller-tags' }, controller.tags.map(tag => entity(tag.name, 'tags', { type: 'tag', name: tag.name }, undefined, tag, controller)), controller),
+      [entity('Controller Tags', 'tags', { type: 'controller-tags' }, undefined, controller),
         entity('Quick Watch Lists', 'tags', { type: 'watch-lists' }, undefined, controller)], controller), defaultExpanded: true },
     folder('tasks', 'Tasks', [...tasks,
       folder('unscheduled', 'Unscheduled', programNodes.filter((_, index) => !scheduled.has(index)))]),
@@ -77,7 +77,7 @@ export function buildOrganizerTree(controller: NormalizedController, ambiguousPr
     folder('trends', 'Trends', (controller.trends ?? []).map(trend => entity(trend.name ?? 'Unnamed trend', 'tags',
       { type: 'trend', name: trend.name ?? '', uid: trend.uid }, undefined, trend, controller)), false),
     ]),
-    folder('logical-model', 'Logical Model', logicalNodes(controller, programNodes), false),
+    folder('logical-model', 'Logical Model', logicalNodes(controller.programs, programNodes), false),
     folder('io', 'I/O Configuration', ioNodes(controller)),
   ];
   const collections: Record<string, string> = { tasks: 'Tasks', aois: 'AddOnInstructionDefinitions', 'data-types': 'DataTypes', trends: 'Trends', io: 'Modules', 'motion-groups': 'Tags', 'logical-model': 'Programs' };

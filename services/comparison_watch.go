@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/fsnotify/fsnotify"
 	"iofabrik/internal/acdpair"
@@ -26,18 +27,21 @@ type comparisonWatchScope struct {
 	recursive, admin bool
 }
 type comparisonWatch struct {
-	id, repo    string
-	request     FileComparisonRequest
-	watcher     *fsnotify.Watcher
-	cancel      context.CancelFunc
-	done        chan struct{}
-	scanDone    chan struct{}
-	rescan      chan struct{}
-	op          sync.Mutex // Native Add/Close never runs under the service state lock.
-	scopes      []comparisonWatchScope
-	revision    uint64
-	identity    string
-	unavailable bool
+	id, repo        string
+	request         FileComparisonRequest
+	watcher         *fsnotify.Watcher
+	cancel          context.CancelFunc
+	done            chan struct{}
+	scanDone        chan struct{}
+	rescan          chan struct{}
+	op              sync.Mutex // Native Add/Close never runs under the service state lock.
+	scopes          []comparisonWatchScope
+	revision        uint64
+	identity        string
+	contentBaseline string
+	changed         bool
+	unavailable     bool
+	discoverACD     bool
 }
 
 // SetFileWatcherService binds captures to the same native handle owner used by
@@ -56,7 +60,7 @@ func (f *FileWatcherService) comparisonStateLocked(w *comparisonWatch) Compariso
 	if w == nil {
 		return ComparisonWatchState{State: "released"}
 	}
-	state := ComparisonWatchState{LeaseID: w.id, State: "watching", Revision: strconv.FormatUint(w.revision, 10), Identity: w.identity}
+	state := ComparisonWatchState{LeaseID: w.id, State: "watching", Revision: strconv.FormatUint(w.revision, 10), Identity: w.identity, Changed: w.changed}
 	if w.unavailable {
 		state.State = "unavailable"
 		state.Identity = ""
@@ -82,6 +86,10 @@ func (f *FileWatcherService) invalidateComparisonWatch(w *comparisonWatch) {
 	state := f.comparisonStateLocked(w)
 	f.mu.Unlock()
 	f.emitComparisonWatch(state)
+	select {
+	case w.rescan <- struct{}{}:
+	default:
+	}
 }
 func (f *FileWatcherService) failComparisonWatch(w *comparisonWatch) {
 	f.mu.Lock()
@@ -207,6 +215,7 @@ func (f *FileWatcherService) comparisonEventLoop(ctx context.Context, w *compari
 			f.mu.Lock()
 			relevant := false
 			scopes := append([]comparisonWatchScope(nil), w.scopes...)
+			acd := w.discoverACD
 			f.mu.Unlock()
 			for _, scope := range scopes {
 				if comparisonWatchRelevant(scope, event.Name) {
@@ -214,16 +223,13 @@ func (f *FileWatcherService) comparisonEventLoop(ctx context.Context, w *compari
 					break
 				}
 			}
+			if !relevant && acd {
+				relevant = comparisonACDSiblingHint(w.repo, scopes, event.Name)
+			}
 			if !relevant {
 				continue
 			}
 			f.invalidateComparisonWatch(w) // Invalidate before any rescan or frontend coalescing.
-			if event.Op&(fsnotify.Create|fsnotify.Rename|fsnotify.Remove) != 0 {
-				select {
-				case w.rescan <- struct{}{}:
-				default:
-				}
-			}
 		case _, ok := <-native.Errors:
 			f.failComparisonWatch(w)
 			if !ok {
@@ -239,11 +245,22 @@ func (f *FileWatcherService) comparisonRescanLoop(ctx context.Context, w *compar
 		case <-ctx.Done():
 			return
 		case <-w.rescan:
-			w.op.Lock()
-			_, _, err := f.scanComparisonWatch(ctx, w, true)
-			w.op.Unlock()
-			if err != nil && ctx.Err() == nil {
-				f.failComparisonWatch(w)
+			// Reuse the watcher's event-storm delay. Generations already fence
+			// captures immediately; loaded-review verification can coalesce writes.
+			timer := time.NewTimer(f.batchDelay)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return
+			case <-timer.C:
+			}
+			select {
+			case <-w.rescan:
+			default:
+			}
+			state := f.CheckComparisonWatch(ctx, w.id)
+			if ctx.Err() == nil {
+				f.emitComparisonWatch(state)
 			}
 		}
 	}
@@ -264,7 +281,7 @@ func comparisonAdminExcluded(root, path string) bool {
 	return first == "objects" || first == "lfs" || first == "hooks" || first == "logs"
 }
 
-// CheckComparisonWatch reads refs/policy and filesystem metadata only. A native
+// CheckComparisonWatch verifies paths and bytes after capture. A native
 // coverage error remains sticky even if metadata later looks unchanged.
 func (f *FileWatcherService) CheckComparisonWatch(ctx context.Context, id string) ComparisonWatchState {
 	f.mu.Lock()
@@ -272,11 +289,6 @@ func (f *FileWatcherService) CheckComparisonWatch(ctx context.Context, id string
 	if w == nil {
 		f.mu.Unlock()
 		return ComparisonWatchState{LeaseID: id, State: "released"}
-	}
-	if w.unavailable {
-		state := f.comparisonStateLocked(w)
-		f.mu.Unlock()
-		return state
 	}
 	git := f.comparisonGit
 	f.mu.Unlock()
@@ -290,14 +302,52 @@ func (f *FileWatcherService) CheckComparisonWatch(ctx context.Context, id string
 	ctx, cancel := context.WithTimeout(ctx, git.runner.Timeout)
 	defer cancel()
 	w.op.Lock()
-	identity, _, err := f.scanComparisonWatch(ctx, w, true)
+	f.mu.Lock()
+	if f.comparisonWatches[id] != w {
+		f.mu.Unlock()
+		w.op.Unlock()
+		return ComparisonWatchState{LeaseID: id, State: "released"}
+	}
+	unavailable := w.unavailable
+	f.mu.Unlock()
+	var identity string
+	var err error
+	if !unavailable {
+		identity, _, err = f.scanComparisonWatch(ctx, w, true)
+	}
 	if err == nil {
 		f.mu.Lock()
-		if w.identity != "" && w.identity != identity {
-			w.revision++
+		if !unavailable {
+			if w.identity != "" && w.identity != identity {
+				w.revision++
+			}
+			w.identity = identity
 		}
-		w.identity = identity
+		baseline, changed := w.contentBaseline, w.changed
 		f.mu.Unlock()
+		// Publication closes native owners. A later explicit check can still
+		// prove changed bytes, but it cannot restore continuous watch coverage.
+		if baseline != "" && !changed {
+			for retry := 0; retry < 2; retry++ {
+				f.mu.Lock()
+				generation := w.revision
+				f.mu.Unlock()
+				var actual string
+				actual, err = f.comparisonContentIdentity(ctx, w)
+				f.mu.Lock()
+				if err == nil && actual != baseline {
+					w.changed = true
+				}
+				stable := generation == w.revision
+				f.mu.Unlock()
+				if err == nil && (actual != baseline || stable) {
+					break
+				}
+				if err == nil {
+					err = fmt.Errorf("comparison verification changed")
+				}
+			}
+		}
 	}
 	w.op.Unlock()
 	if err != nil {
@@ -324,9 +374,11 @@ func (f *FileWatcherService) ReleaseComparisonWatch(id string) OperationResult {
 		w.cancel()
 	}
 	f.mu.Unlock()
-	if native != nil {
+	if w != nil {
 		w.op.Lock()
-		_ = native.Close()
+		if native != nil {
+			_ = native.Close()
+		}
 		w.op.Unlock()
 	}
 	if w != nil {

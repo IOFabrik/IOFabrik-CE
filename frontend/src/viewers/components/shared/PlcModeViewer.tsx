@@ -14,15 +14,17 @@ interface PlcModeViewerProps {
   actions?: ReactNode;
   notice?: ReactNode;
   footerContent?: ReactNode;
+  onViewRaw?: (selectRaw: () => void) => void;
 }
 
 /** Owns presentation selection; the individual viewers only render their content. */
-function PlcModeViewer({ filePath, pretty, raw, actions, notice, footerContent }: PlcModeViewerProps): JSX.Element {
+function PlcModeViewer({ filePath, pretty, raw, actions, notice, footerContent, onViewRaw }: PlcModeViewerProps): JSX.Element {
   const { developerModeEnabled } = useLayout();
   const [parserNotices, setParserNotices] = useState<ReactNode>(null);
   const [mode, setMode] = useState<'pretty' | 'raw'>('pretty');
   const selectPretty = useCallback(() => setMode('pretty'), []);
   const selectRaw = useCallback(() => setMode('raw'), []);
+  const viewRaw = useCallback(() => onViewRaw ? onViewRaw(selectRaw) : selectRaw(), [onViewRaw, selectRaw]);
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden">
@@ -47,7 +49,7 @@ function PlcModeViewer({ filePath, pretty, raw, actions, notice, footerContent }
           <ViewerErrorBoundary filePath={filePath}>{raw}</ViewerErrorBoundary>
         </div>
       )}
-      <PlcBetaNotice onShowRaw={mode === 'pretty' ? selectRaw : undefined}>
+      <PlcBetaNotice onShowRaw={mode === 'pretty' ? viewRaw : undefined}>
         {footerContent}
         {developerModeEnabled && parserNotices}
       </PlcBetaNotice>

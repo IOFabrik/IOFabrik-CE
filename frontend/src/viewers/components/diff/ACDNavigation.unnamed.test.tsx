@@ -40,8 +40,9 @@ it('keeps nameless original tag occurrences selectable while healthy-entry searc
   render(<L5XDiffNavigator tree={navigation.navigationTree} activeTabId={null} onSelect={select} />);
   fireEvent.click(screen.getByRole('button', { name: 'Show unchanged context' }));
   const search = screen.getByRole('textbox', { name: 'Find changed entry' });
-  fireEvent.change(search, { target: { value: 'Value' } });
-  expect(screen.getAllByRole('button', { name: /Value$/ }).length).toBeGreaterThan(0);
+  fireEvent.change(search, { target: { value: 'Controller Tags' } });
+  expect(screen.getAllByRole('button', { name: 'Controller Tags' }).length).toBeGreaterThan(0);
+  expect(screen.queryByRole('button', { name: 'Controller tag Value' })).not.toBeInTheDocument();
   fireEvent.change(search, { target: { value: 'Unnamed entry' } });
   for (const original of originals) {
     const buttons = screen.getAllByRole('button', { name: `Unnamed entry · ${original.path}` });

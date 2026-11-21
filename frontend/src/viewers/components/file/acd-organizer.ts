@@ -7,6 +7,7 @@ import type { OrganizerNode } from '../shared/l5x-organizer-model';
 import type { ACDContentSelection } from './ACDSelectedContent';
 import { DATA_TYPE_CATEGORIES, dataTypeCategory } from '../shared/data-type-category';
 import { acdModuleNodes } from './acd-module-hierarchy';
+import { logicalNodes } from '../shared/l5x-hierarchy';
 
 export type ACDBrowseSelection = ACDContentSelection | { readonly kind: 'routine'; readonly entry: ExplodedPreviewRoutineEntry };
 export interface ACDBrowseEntry { readonly id: string; readonly selection: ACDBrowseSelection }
@@ -35,7 +36,9 @@ export function acdSelectionTitle(selection: ACDBrowseSelection): string {
 export function acdSelectionSource(index: ExplodedPreviewIndex, selection: ACDBrowseSelection): string | undefined {
   if (selection.kind === 'routine') return selection.entry.structuredTextPath ?? selection.entry.sourcePath;
   if (selection.kind !== 'collection') return selection.entry.sourcePath;
-  return selection.ownerPath || index.declarations.find(entry => entry.scope === selection.scope && selection.kinds.includes(entry.kind))?.sourcePath;
+  const paths = [...new Set(index.declarations.filter(entry => entry.scope === selection.scope
+    && (entry.ownerPath ?? '') === selection.ownerPath && selection.kinds.includes(entry.kind)).map(entry => entry.sourcePath))];
+  return paths.length === 1 ? paths[0] : undefined;
 }
 
 /** Every selection keeps its physical owner in the same immutable capture. */
@@ -72,8 +75,7 @@ export function buildACDOrganizer(index: ExplodedPreviewIndex) {
     const selection: ACDContentSelection = { kind: 'collection', scope: owner?.kind ?? 'controller', ownerPath: owner?.sourcePath ?? '', kinds,
       name: owner ? `${owner.name} ${name}` : name };
     const { id } = acdBrowseEntry(index, selection);
-    return select(id, selection, { key: id, label: name, icon: 'tags',
-      children: kinds.flatMap(kind => declarations(kind, owner)).map(entry => declaration(entry)) });
+    return select(id, selection, { key: id, label: name, icon: 'tags' });
   };
   const ownerNode = (owner: ExplodedPreviewOwner): OrganizerNode => {
     const key = JSON.stringify([owner.kind, owner.sourcePath]);
@@ -143,7 +145,12 @@ export function buildACDOrganizer(index: ExplodedPreviewIndex) {
         // Indexed DataType files are declared definitions, matching normalizeDataType.
         category: entry.attributes.Family === 'StringFamily' ? 'String' : 'UserDefined',
       }) === category).map(entry => declaration(entry)))) : []),
-    folder('logical-model', 'Logical Model', index.programs.map(ownerNode)),
+    folder('logical-model', 'Logical Model', logicalNodes(index.programs.map(owner => {
+      const attributes = properties('program', owner.sourcePath)?.attributes;
+      const useAsFolder = attributes?.UseAsFolder;
+      return { uid: attributes?.UId, parentUid: attributes?.ParentUId,
+        useAsFolder: useAsFolder === undefined ? undefined : useAsFolder === '1' || ['true', 'yes'].includes(useAsFolder.toLowerCase()) };
+    }), index.programs.map(ownerNode))),
     folder('io', 'I/O Configuration', acdModuleNodes(index, property)),
   ];
   return { tree, selections };

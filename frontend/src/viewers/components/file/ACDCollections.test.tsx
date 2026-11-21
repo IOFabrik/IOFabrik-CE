@@ -96,9 +96,10 @@ describe('captured ACD declaration collections', () => {
     expect(within(rows).getAllByText('Alpha')).toHaveLength(1);
     expect(within(rows).getAllByText('Zulu')).toHaveLength(1);
     expect(within(rows).getAllByText('Inspect value')).toHaveLength(2);
-    fireEvent.click(screen.getByRole('button', { name: 'Sort by name' }));
     expect(within(rows).getAllByRole('row')[1]).toHaveTextContent('Alpha');
-    fireEvent.change(screen.getByRole('textbox', { name: 'Find program declaration' }), { target: { value: 'Zulu' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Sort by Name' }));
+    expect(within(rows).getAllByRole('row')[1]).toHaveTextContent('Zulu');
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Find program declaration' }), { target: { value: 'Zulu' } });
     expect(within(rows).queryByText('Alpha')).not.toBeInTheDocument();
     expect(within(rows).getByText('Zulu')).toBeVisible();
     expect(mocks.declaration).not.toHaveBeenCalled();
@@ -111,12 +112,12 @@ describe('captured ACD declaration collections', () => {
     const selected = index(declarations), showRaw = vi.fn();
     mocks.declaration.mockResolvedValue(tagResult('Shared', '42'));
     render(<ACDSelectedContent index={selected} source={source} selection={collection('program', owner, ['tag', 'parameter', 'localTag'])} showRaw={showRaw} />);
-    const table = screen.getByRole('table', { name: 'Program declarations' });
+    const table = screen.getByRole('table', { name: 'Parameters and Local Tags' });
     expect(within(table).getAllByText('Shared')).toHaveLength(3);
     expect(within(table).getByText('Tags')).toBeVisible();
     expect(within(table).getByText('Parameters')).toBeVisible();
     expect(within(table).getByText('Local Tags')).toBeVisible();
-    fireEvent.click(within(table).getAllByRole('button', { name: /Shared/ })[0]);
+    fireEvent.click(within(within(table).getByRole('row', { name: /Shared DINT Tags/ })).getByRole('button', { name: 'Expand Shared' }));
     await screen.findByRole('cell', { name: '42' });
     expect(mocks.declaration).toHaveBeenCalledWith(source, selected, declarations[1], { signal: expect.any(AbortSignal) });
     fireEvent.click(screen.getByRole('button', { name: 'View original' }));
@@ -147,7 +148,7 @@ describe('captured ACD declaration collections', () => {
     expect(await screen.findByRole('cell', { name: '7' })).toBeVisible();
   });
 
-  it('filters exact exported Usage and displays an inline parameter default from the bounded reader', async () => {
+  it('searches indexed metadata and displays an inline parameter default from the bounded reader', async () => {
     const actual = await vi.importActual<typeof import('ladder-visualizer')>('ladder-visualizer');
     mocks.declaration.mockImplementation(actual.loadExplodedPreviewDeclaration);
     const parameter = { ...entry('Demand', 'parameter', 'program', owner), inline: true as const, attributes: { Name: 'Demand', DataType: 'DINT', Usage: 'Input', ExternalAccess: 'Read Only' } };
@@ -158,9 +159,9 @@ describe('captured ACD declaration collections', () => {
       readBytes: vi.fn(() => Promise.reject(new Error('Unexpected complete owner read'))), readXmlDeclaration: vi.fn(async () => xml) };
     render(<ACDSelectedContent index={index([parameter, lower, local])} source={captured}
       selection={collection('program', owner, ['tag', 'parameter', 'localTag'])} showRaw={vi.fn()} />);
-    fireEvent.click(within(screen.getByRole('group', { name: 'Filter by Usage' })).getByRole('button'));
-    fireEvent.click(screen.getByRole('button', { name: 'Input' }));
-    const table = screen.getByRole('table', { name: 'Program declarations' });
+    expect(screen.queryByRole('group', { name: 'Filter by Usage' })).not.toBeInTheDocument();
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Find program declaration' }), { target: { value: 'Read Only' } });
+    const table = screen.getByRole('table', { name: 'Parameters and Local Tags' });
     expect(within(table).queryByText('Lower')).not.toBeInTheDocument();
     expect(within(table).getAllByText('Demand')).toHaveLength(1);
     fireEvent.click(within(table).getByRole('button', { name: /Demand/ }));

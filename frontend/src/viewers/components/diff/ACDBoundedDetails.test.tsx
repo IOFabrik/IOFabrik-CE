@@ -52,8 +52,11 @@ describe('captured selected comparison details', () => {
     expect(table).toHaveTextContent('200');
     fireEvent.click(within(table).getAllByRole('button', { name: /Inspect Delay properties/ })[0]);
     expect(screen.queryByText(/Exported attributes are unavailable for one or both selections/)).not.toBeInTheDocument();
-    expect(screen.getAllByText('RSLogix5000Content/Tags/previous.xml').length).toBeGreaterThan(0);
-    expect(screen.getAllByText('RSLogix5000Content/Tags/current.xml').length).toBeGreaterThan(0);
+    expect(screen.queryByText('RSLogix5000Content/Tags/previous.xml')).not.toBeInTheDocument();
+    expect(screen.queryByText('RSLogix5000Content/Tags/current.xml')).not.toBeInTheDocument();
+    expect(screen.queryByRole('textbox', { name: 'Find exported element' })).not.toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Previous version exported attributes' })).toBeVisible();
+    expect(screen.getByRole('region', { name: 'Current version exported attributes' })).toBeVisible();
   });
 
   it('renders the captured Structured Text lines through the existing routine comparison', () => {

@@ -38,7 +38,7 @@ function PlcViewerShell({ navigator, showNavigator, onToggleNavigator, tabs, act
           {/* Tab bar */}
           <PlcTabBar tabs={tabs} activeTabId={activeTabId} onTabSelect={onTabSelect} onTabClose={onTabClose} label={tabsLabel} />
           {/* Tab content */}
-          <div className="flex-1 overflow-hidden relative">{children}</div>
+          <div className="min-h-0 flex-1 overflow-hidden relative">{children}</div>
         </div>
       </div>
     </div>

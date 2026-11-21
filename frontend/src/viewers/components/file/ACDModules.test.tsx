@@ -53,17 +53,16 @@ describe('ACD modules through the installed package', () => {
     const entry = index.propertyEntries!.find(entry => entry.sourcePath === module)!;
     const showRaw = vi.fn();
     render(<ACDSelectedContent index={index} source={source} selection={{ kind: 'properties', entry }} showRaw={showRaw} />);
-    const find = await screen.findByRole('textbox', { name: 'Find exported element' });
-    fireEvent.change(find, { target: { value: 'Bus' } });
-    fireEvent.click(screen.getByRole('button', { name: /^Bus/ }));
-    expect(screen.getByRole('row', { name: 'Size 16' })).toBeVisible();
-    fireEvent.change(find, { target: { value: 'Connection: Main' } });
-    fireEvent.click(screen.getByRole('button', { name: /^Connection: Main/ }));
-    expect(screen.getByRole('row', { name: 'FutureConnection exact' })).toBeVisible();
-    fireEvent.change(find, { target: { value: 'ConfigTag' } });
-    fireEvent.click(screen.getByRole('button', { name: /^ConfigTag/ }));
-    expect(screen.getByRole('row', { name: 'ConfigSize 14' })).toBeVisible();
-    expect(screen.getByRole('row', { name: 'FutureConfig actual' })).toBeVisible();
+    expect(await screen.findByRole('row', { name: 'CatalogNumber 1734-AENT' })).toBeVisible();
+    expect(screen.queryByRole('textbox', { name: 'Find exported element' })).not.toBeInTheDocument();
+    // The selected table uses module attributes. Keep nested exported metadata
+    // in the bounded projection and preserve its physical Raw destination.
+    const bytes = await vi.mocked(source.readXmlProperties!).mock.results[0].value;
+    const xml = new DOMParser().parseFromString(new TextDecoder().decode(bytes), 'text/xml');
+    expect(xml.querySelector('Port[Id="2"] > Bus')?.getAttribute('Size')).toBe('16');
+    expect(xml.querySelector('Connection[Name="Main"]')?.getAttribute('FutureConnection')).toBe('exact');
+    expect(xml.querySelector('ConfigTag')?.getAttribute('ConfigSize')).toBe('14');
+    expect(xml.querySelector('ConfigTag')?.getAttribute('FutureConfig')).toBe('actual');
     expect(screen.queryByText('PRIVATE_VALUES')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'View original' }));
     expect(showRaw).toHaveBeenCalledWith(module);
@@ -85,7 +84,7 @@ describe('ACD modules through the installed package', () => {
     const showRaw = vi.fn();
     render(<ACDSelectedContent index={index} source={source} selection={{ kind: 'properties', entry: entries[1] }} showRaw={showRaw} />);
     expect(await screen.findByText(/The selected content could not be displayed/)).toBeVisible();
-    fireEvent.click(screen.getByRole('button', { name: 'View original' }));
+    fireEvent.click(screen.getByRole('button', { name: 'View Raw' }));
     expect(showRaw).toHaveBeenCalledWith(entries[1].sourcePath);
   });
 });

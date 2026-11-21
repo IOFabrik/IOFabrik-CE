@@ -171,7 +171,7 @@ describe('selected ACD content', () => {
     },
   );
 
-  it('shows datatype members while preserving their exported attributes', async () => {
+  it('shows datatype members and table-only exported attributes with exact Raw access', async () => {
     mocks.declaration.mockResolvedValue({
       model: { kind: 'dataType', value: { name: 'Pair', resolution: 'Declared', members: [{ name: 'Count', dataType: 'DINT' }] } },
       sourceElements: [element('DataType', '/DataType[1]', { Name: 'Pair', FutureType: 'exact' }),
@@ -183,9 +183,10 @@ describe('selected ACD content', () => {
     expect(await screen.findByRole('row', { name: /Count DINT/ })).toBeVisible();
     fireEvent.click(screen.getByRole('tab', { name: 'other' }));
     expect(screen.getByRole('row', { name: 'FutureType exact' })).toBeVisible();
-    fireEvent.click(screen.getByRole('button', { name: /Members/ }));
-    fireEvent.click(screen.getByRole('button', { name: /Member: Count/ }));
-    expect(screen.getByRole('row', { name: 'FutureMember 010.0' })).toBeVisible();
+    expect(screen.queryByRole('textbox', { name: 'Find exported element' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Member: Count/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'View original' }));
+    expect(showRaw).toHaveBeenCalledWith('DataTypes/Pair.xml');
   });
 
   it('distinguishes unavailable declaration content from an exported empty datatype', async () => {
@@ -194,7 +195,7 @@ describe('selected ACD content', () => {
     const { rerender } = render(<ACDSelectedContent index={index} source={source} selection={declaration()} showRaw={showRaw} />);
     expect(await screen.findByText('This declaration is protected. Inspect its original file.')).toBeVisible();
     expect(screen.queryByText('No members are defined for this data type.')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'View original' }));
+    fireEvent.click(screen.getByRole('button', { name: 'View Raw' }));
     expect(showRaw).toHaveBeenCalledOnce();
     mocks.declaration.mockResolvedValue({ model: { kind: 'dataType', value: { name: 'Empty', resolution: 'Declared', members: [] } },
       sourceElements: [element('DataType', '/DataType[1]', { Name: 'Empty' }), element('Members', '/DataType[1]/Members[1]', {}, '/DataType[1]')],
@@ -234,7 +235,7 @@ describe('selected ACD content', () => {
     expect(screen.queryByText('Normalized properties')).not.toBeInTheDocument();
   });
 
-  it('opens nested module port and connection attributes from the selected projection', async () => {
+  it('shows module header attributes without a source browser and retains exact Raw access', async () => {
     mocks.properties.mockResolvedValue({ model: { kind: 'module', value: { name: 'Rack', category: 'Chassis', slot: 3 } },
       sourceElements: [element('Module', '/Module[1]', { Name: 'Rack', FutureModule: 'original' }),
         element('Ports', '/Module[1]/Ports[1]', {}, '/Module[1]'),
@@ -247,14 +248,11 @@ describe('selected ACD content', () => {
       kind: 'module', name: 'Rack', sourcePath: 'Modules/Rack.xml', attributes: { Name: 'Rack' },
     } }} showRaw={showRaw} />);
     expect(await screen.findByText('Chassis · Slot 3')).toBeVisible();
-    fireEvent.click(screen.getByRole('button', { name: /Ports/ }));
-    fireEvent.click(screen.getByRole('button', { name: /^Port/ }));
-    expect(screen.getByRole('row', { name: 'FuturePort exact port' })).toBeVisible();
-    fireEvent.click(screen.getByRole('button', { name: 'Export root' }));
-    fireEvent.click(screen.getByRole('button', { name: /Communications/ }));
-    fireEvent.click(screen.getByRole('button', { name: /Connections/ }));
-    fireEvent.click(screen.getByRole('button', { name: /Connection: Main/ }));
-    expect(screen.getByRole('row', { name: 'FutureConnection exact connection' })).toBeVisible();
+    expect(screen.getByRole('row', { name: 'FutureModule original' })).toBeVisible();
+    expect(screen.queryByRole('textbox', { name: 'Find exported element' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Export root' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'View original' }));
+    expect(showRaw).toHaveBeenCalledWith('Modules/Rack.xml');
   });
 
   it('renders motion and message configuration from the selected declaration only', async () => {
@@ -275,7 +273,7 @@ describe('selected ACD content', () => {
     } }} showRaw={showRaw} />);
     expect(await screen.findByText(/could not be displayed/)).toBeVisible();
     expect(screen.queryByText('internal XML reader trace')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'View original' }));
+    fireEvent.click(screen.getByRole('button', { name: 'View Raw' }));
     expect(showRaw).toHaveBeenCalledOnce();
   });
 

@@ -181,7 +181,9 @@ const ContextDetails = memo(function ContextDetails({ context, selection, side, 
     case 'aoi-routine': details = <div className="h-96"><RoutineContext document={document} routine={value as NormalizedRoutine} instructionContext={instructionContext} /></div>; break;
     default: details = properties;
   }
-  return <>{missingTarget && <p role="status" className="text-xs text-theme-secondary">This related entry has no reliable original target. Select it in the Project Organizer.</p>}{details}</>;
+  const collection = ['controller-tags', 'program-declarations', 'aoi-parameters', 'aoi-local-tags'].includes(data.type);
+  return <>{missingTarget && <p role="status" className="text-xs text-theme-secondary">This related entry has no reliable original target. Select it in the Project Organizer.</p>}
+    {collection ? <div className="h-[32rem] min-h-0 min-w-0">{details}</div> : details}</>;
 });
 
 const ContextSide = memo(function ContextSide({ context, selection, side, label, onOpen }: {
@@ -207,7 +209,7 @@ export const NavigationComparisonInspector = memo(function NavigationComparisonI
   else if (entity.changes.length && (data?.type === 'aoi-parameters' || data?.type === 'aoi-local-tags')) {
     const changes = entity.changes.filter(entry => entry.kind === 'metadata');
     const parameters = data.type === 'aoi-parameters';
-    details = <div className="h-full overflow-auto p-4"><TagChangeTable title={parameters ? 'AOI parameter changes' : 'AOI local tag changes'}
+    details = <div className="h-full min-h-0 overflow-hidden p-4"><TagChangeTable title={parameters ? 'AOI parameter changes' : 'AOI local tag changes'}
       pairs={changes.flatMap(change => parameters ? (change.aoiDiff?.parameterDiffs ?? []).map(item => ({ previous: item.oldParameter, current: item.newParameter }))
         : (change.aoiDiff?.localTagDiffs ?? []).map(item => ({ previous: item.oldTag, current: item.newTag })))}
       oldDocument={oldDocument} newDocument={newDocument} /></div>;
