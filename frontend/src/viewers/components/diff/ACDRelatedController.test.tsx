@@ -157,3 +157,26 @@ it.each(['previous', 'current'] as const)('keeps %s context Raw separate from a 
   expect(screen.getByRole('group', { name: `${side === 'previous' ? 'Previous' : 'Current'} original` })).toHaveTextContent(tagPath);
   expect(Array.from(await downloadCapturedOriginal(side))).toEqual(Array.from(Buffer.from((side === 'previous' ? before : after).files.find(file => file.path === tagPath)!.contentBase64, 'base64')));
 });
+
+it.each(['previous', 'current'] as const)('keeps %s context bytes available when the physical record marks that side absent', async side => {
+  const before = revision(1), after = revision(2);
+  const input = capture(before, after, [stPath, tagPath]);
+  const record = input.fileDiffs[1];
+  record.file.status = side === 'previous' ? 'added' : 'deleted';
+  const original = side === 'previous' ? record.oldRevision : record.newRevision;
+  original.state = 'absent'; original.sourceKind = ComparisonSourceKind.ComparisonSourceAbsent; original.content = '';
+  if (side === 'previous') record.oldContentBase64 = ''; else record.newContentBase64 = '';
+  bridge.capture.mockResolvedValue(input);
+  const filePath = `Projects/Plant.preview/${stPath}`;
+  render(<DiffRenderer {...buildWorkingTreeDiffRequest({ repoPath: '/repo', filePath, absoluteFilePath: `/repo/${filePath}`, fileStatus: 'modified' })} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Show unchanged context' }));
+  fireEvent.change(screen.getByRole('textbox', { name: 'Find changed entry' }), { target: { value: 'Controller C' } });
+  fireEvent.click(screen.getAllByRole('button', { name: 'Controller C' })[0]);
+  const context = await screen.findByRole('region', { name: `${side === 'previous' ? 'Previous' : 'Current'} version captured context` });
+  fireEvent.click(await within(context).findByRole('button', { name: 'Controller Tags' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Expand Value' }));
+  await screen.findByRole('region', { name: 'Captured PLC comparison details' });
+  fireEvent.click(screen.getByRole('button', { name: 'View Raw' }));
+  expect(screen.getByRole('button', { name: `Download ${side} original` })).toBeEnabled();
+  expect(Array.from(await downloadCapturedOriginal(side))).toEqual(Array.from(Buffer.from((side === 'previous' ? before : after).files.find(file => file.path === tagPath)!.contentBase64, 'base64')));
+});
