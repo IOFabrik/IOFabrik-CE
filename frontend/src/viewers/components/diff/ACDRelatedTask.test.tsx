@@ -7,6 +7,8 @@ import { DiffRenderer } from '../shared/DiffRenderer';
 import { capture, contentRoot, descriptorPath, revision, stPath } from './acd-comparison-fixtures.test-support';
 import { projectCapturedXMLFixture } from './captured-projection.test-support';
 import { downloadCapturedOriginal } from './captured-download.test-support';
+import { openBoundedCapturedACDComparison } from './bounded-acd-comparison';
+import { acdScheduledProgramTarget } from './acd-context-navigation';
 
 const bridge = vi.hoisted(() => ({ capture: vi.fn(), file: vi.fn(), project: vi.fn(), other: vi.fn() }));
 vi.mock('../../../../bindings/iofabrik/services/gitservice', () => ({
@@ -91,4 +93,62 @@ it('keeps scheduled-program lookup working through the paired normal L5X route',
   expect(screen.getByRole('tab', { name: 'P' })).toHaveAttribute('aria-selected', 'true');
   expect(bridge.file).toHaveBeenCalledOnce();
   expect(bridge.capture).not.toHaveBeenCalled();
+});
+
+it('opens the exact captured Raw source of an unchanged scheduled program', async () => {
+  const unchanged = extras(1);
+  bridge.capture.mockResolvedValue(capture(revision(1, undefined, unchanged), revision(2, undefined, unchanged), [stPath]));
+  const filePath = `Projects/Plant.preview/${stPath}`;
+  render(<DiffRenderer {...buildWorkingTreeDiffRequest({ repoPath: '/repo', filePath, absoluteFilePath: `/repo/${filePath}`, fileStatus: 'modified' })} />);
+  await screen.findByRole('table', { name: 'Structured Text comparison' });
+  fireEvent.click(screen.getByRole('button', { name: 'Show unchanged context' }));
+  fireEvent.change(screen.getByRole('textbox', { name: 'Find changed entry' }), { target: { value: 'Tasks' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Task' }));
+  const taskContext = await screen.findByRole('region', { name: 'Current version captured context' });
+  fireEvent.click(await within(taskContext).findByRole('button', { name: 'Open scheduled program P' }));
+  await screen.findByRole('tab', { name: 'P · Current version' });
+  const selected = await screen.findByRole('region', { name: 'Current version captured context' });
+  await within(selected).findByRole('row', { name: 'Disabled true' });
+  fireEvent.click(screen.getByRole('button', { name: 'View Raw' }));
+  expect(screen.getByRole('group', { name: 'Current original' })).toHaveTextContent(descriptorPath);
+  expect(Array.from(await downloadCapturedOriginal('current'))).toEqual(Array.from(new TextEncoder().encode(program(1))));
+  expect(bridge.other).not.toHaveBeenCalled();
+});
+
+it('looks up a unique scheduled program by name only within its captured task revision', async () => {
+  const fixture = extras(1);
+  const controller = new AbortController();
+  const comparison = await openBoundedCapturedACDComparison(capture(revision(1, undefined, fixture), revision(2, undefined, fixture), [stPath]), controller.signal);
+  try {
+    const item = comparison.bounded.previous.items.find(item => item.path === taskPath)!;
+    const target = acdScheduledProgramTarget(comparison, 'previous', item, ' p ');
+    expect(target?.previous?.path).toBe(descriptorPath);
+    expect(target?.contextSide).toBe('previous');
+    expect(acdScheduledProgramTarget(comparison, 'previous', item, 'Duplicate')).toBeUndefined();
+    expect(acdScheduledProgramTarget(comparison, 'previous', item, 'Missing')).toBeUndefined();
+    expect(acdScheduledProgramTarget(comparison, 'current', item, 'P')).toBeUndefined();
+    expect(acdScheduledProgramTarget(comparison, 'previous', { ...item }, 'P')).toBeUndefined();
+  } finally {
+    controller.abort();
+    comparison.dispose();
+  }
+});
+
+it('opens the previous scheduled program even when its current name has duplicate definitions', async () => {
+  const current = { ...extras(2), [`${contentRoot}/Programs/another/P.xml`]: program(2) };
+  bridge.capture.mockResolvedValue(capture(revision(1, undefined, extras(1)), revision(2, undefined, current), [stPath]));
+  const filePath = `Projects/Plant.preview/${stPath}`;
+  render(<DiffRenderer {...buildWorkingTreeDiffRequest({ repoPath: '/repo', filePath, absoluteFilePath: `/repo/${filePath}`, fileStatus: 'modified' })} />);
+  await screen.findByRole('table', { name: 'Structured Text comparison' });
+  fireEvent.click(screen.getByRole('button', { name: 'Show unchanged context' }));
+  fireEvent.change(screen.getByRole('textbox', { name: 'Find changed entry' }), { target: { value: 'Tasks' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Task' }));
+  const taskContext = await screen.findByRole('region', { name: 'Previous version captured context' });
+  fireEvent.click(await within(taskContext).findByRole('button', { name: 'Open scheduled program P' }));
+  await screen.findByRole('tab', { name: 'P · Previous version' });
+  const selected = await screen.findByRole('region', { name: 'Previous version captured context' });
+  await within(selected).findByRole('row', { name: 'Disabled true' });
+  fireEvent.click(screen.getByRole('button', { name: 'View Raw' }));
+  expect(screen.getByRole('group', { name: 'Previous original' })).toHaveTextContent(descriptorPath);
+  expect(Array.from(await downloadCapturedOriginal('previous'))).toEqual(Array.from(new TextEncoder().encode(program(1))));
 });
