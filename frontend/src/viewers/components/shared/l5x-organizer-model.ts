@@ -77,7 +77,7 @@ export function buildOrganizerTree(controller: NormalizedController, ambiguousPr
     folder('trends', 'Trends', (controller.trends ?? []).map(trend => entity(trend.name ?? 'Unnamed trend', 'tags',
       { type: 'trend', name: trend.name ?? '', uid: trend.uid }, undefined, trend, controller)), false),
     ]),
-    folder('logical-model', 'Logical Model', logicalNodes(controller, programNodes), false),
+    folder('logical-model', 'Logical Model', logicalNodes(controller.programs, programNodes), false),
     folder('io', 'I/O Configuration', ioNodes(controller)),
   ];
   const collections: Record<string, string> = { tasks: 'Tasks', aois: 'AddOnInstructionDefinitions', 'data-types': 'DataTypes', trends: 'Trends', io: 'Modules', 'motion-groups': 'Tags', 'logical-model': 'Programs' };

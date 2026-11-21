@@ -46,11 +46,11 @@ describe('Studio 5000 organizer hierarchy', () => {
     expect(programs[0].children?.some(node => node.label === 'MainProgram')).toBe(true);
     controller.programs[0].parentUid = '20';
     controller.programs[1].useAsFolder = true;
-    const cycles = logicalNodes(controller, controller.programs.map(program => ({ key: program.name, label: program.name, icon: 'program' })));
+    const cycles = logicalNodes(controller.programs, controller.programs.map(program => ({ key: program.name, label: program.name, icon: 'program' })));
     expect(cycles[0].label).toBe('Unresolved relationships');
     expect(cycles[0].children).toHaveLength(2);
     controller.programs[1].parentUid = 'missing';
-    expect(flatten(logicalNodes(controller, controller.programs.map(program => ({ key: program.name, label: program.name, icon: 'program' })))).filter(node => node.icon === 'program')).toHaveLength(2);
+    expect(flatten(logicalNodes(controller.programs, controller.programs.map(program => ({ key: program.name, label: program.name, icon: 'program' })))).filter(node => node.icon === 'program')).toHaveLength(2);
   });
 
   it('resolves coordinate systems using their exported MotionGroupInstance', () => {
