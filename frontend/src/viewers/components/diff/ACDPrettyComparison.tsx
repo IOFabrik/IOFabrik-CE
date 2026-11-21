@@ -102,20 +102,20 @@ export const ACDPrettyComparison = forwardRef<ACDPrettyHandle, {
   const firstEntry = selectedDetail?.value?.entries[0];
   const showRawForSelection = useCallback((showRaw: () => void, item?: BoundedPreviewItem) => {
     if (comparison) {
-      const expanded = collectionSource?.identity === comparison.identity && collectionSource.id === activeTabId ? collectionSource.path : undefined;
+      const expandedSource = !item && collectionSource?.identity === comparison.identity && collectionSource.id === activeTabId ? collectionSource : undefined;
+      const sourceSide = item ? comparison.bounded.previous.items.includes(item) ? 'previous' : 'current'
+        : expandedSource?.side ?? selection?.contextSide;
       const previous = item ?? firstEntry?.previous?.item ?? selection?.previous;
       const current = item ?? firstEntry?.current?.item ?? selection?.current;
-      const previousPaths = (expanded && !item ? [expanded] : originalPaths(previous)).map(path => `${comparison.previous.metadata.previewPath}/${path}`);
-      const currentPaths = (expanded && !item ? [expanded] : originalPaths(current)).map(path => `${comparison.current.metadata.previewPath}/${path}`);
-      const matches = comparison.rawSubjects.filter(subject => previousPaths.includes(subject.record.oldRevision.path)
-        || currentPaths.includes(subject.record.newRevision.path)
+      const previousPaths = (expandedSource ? [expandedSource.path] : originalPaths(previous)).map(path => `${comparison.previous.metadata.previewPath}/${path}`);
+      const currentPaths = (expandedSource ? [expandedSource.path] : originalPaths(current)).map(path => `${comparison.current.metadata.previewPath}/${path}`);
+      const matches = comparison.rawSubjects.filter(subject => sourceSide !== 'current' && previousPaths.includes(subject.record.oldRevision.path)
+        || sourceSide !== 'previous' && currentPaths.includes(subject.record.newRevision.path)
         || !selection && !previous && !current && (subject.record.file.path === requestFilePath || subject.record.file.oldPath === requestFilePath));
       const match = matches.length === 1 ? matches[0] : undefined;
       if (match) onRawSelect(match.id);
       else {
-        const expandedSource = !item && collectionSource?.identity === comparison.identity && collectionSource.id === activeTabId ? collectionSource : undefined;
-        const side = expandedSource?.side ?? selection?.contextSide
-          ?? (item && comparison.bounded.previous.items.includes(item) ? 'previous' : current ? 'current' : 'previous');
+        const side = sourceSide ?? (current ? 'current' : 'previous');
         const target = item ?? firstEntry?.[side]?.item ?? selection?.[side];
         const path = expandedSource?.path ?? (target?.selection.type === 'routine'
           ? target.selection.entry.structuredTextPath ?? target.path : target?.path);
