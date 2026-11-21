@@ -105,7 +105,9 @@ export const ACDPrettyComparison = forwardRef<ACDPrettyHandle, {
       const previousPaths = (expandedSource ? [expandedSource.path] : originalPaths(previous)).map(path => `${comparison.previous.metadata.previewPath}/${path}`);
       const currentPaths = (expandedSource ? [expandedSource.path] : originalPaths(current)).map(path => `${comparison.current.metadata.previewPath}/${path}`);
       const matches = comparison.rawSubjects.filter(subject => sourceSide !== 'current' && previousPaths.includes(subject.record.oldRevision.path)
+        && (sourceSide === undefined || subject.record.oldRevision.state === 'present')
         || sourceSide !== 'previous' && currentPaths.includes(subject.record.newRevision.path)
+        && (sourceSide === undefined || subject.record.newRevision.state === 'present')
         || !selection && !previous && !current && (subject.record.file.path === requestFilePath || subject.record.file.oldPath === requestFilePath));
       const match = matches.length === 1 ? matches[0] : undefined;
       if (match) onRawSelect(match.id);
