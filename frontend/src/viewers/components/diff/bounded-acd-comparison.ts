@@ -6,6 +6,7 @@ import type { OrganizerNode } from '../shared/l5x-organizer-model';
 import type { CapturedACDComparison, CapturedACDRevision, CapturedACDSubject } from './acd-comparison';
 import { relativePreviewPath } from './acd-comparison-path';
 import { capturedACDSource } from './captured-acd-source';
+import { mergeOrganizerOccurrences } from '../shared/merge-organizer-occurrences';
 
 export interface BoundedCapturedSubject extends CapturedACDSubject {
   readonly summary?: BoundedPreviewSubject;
@@ -92,6 +93,13 @@ function selectedItem(items: readonly BoundedPreviewItem[], selection: ACDBrowse
 /** The index supplies navigation. Only prepared supported changes decorate its nodes. */
 export function buildBoundedCapturedACDNavigation(comparison: BoundedCapturedComparison) {
   const selections = new Map<string, IndexedACDSelection>();
+  const items = new Map([...comparison.bounded.previous.items, ...comparison.bounded.current.items].map(item => [item.id, item]));
+  const pairs: IndexedACDDeclarationChange[] = comparison.subjects.flatMap(subject => subject.summary?.itemChanges.map(pair => ({
+    subjectId: subject.id, kind: pair.kind, previous: pair.previousId ? items.get(pair.previousId) : undefined,
+    current: pair.currentId ? items.get(pair.currentId) : undefined,
+  })) ?? []);
+  const paired = new Map(pairs.flatMap(pair => pair.previous && pair.current && pair.previous.kind === pair.current.kind
+    && ['program', 'module'].includes(pair.current.kind) ? [[pair.previous.id, pair] as const, [pair.current.id, pair] as const] : []));
   const changed = new Map(comparison.subjects.flatMap(subject => subject.summary?.itemChanges
     .flatMap(pair => [pair.previousId, pair.currentId].flatMap(id => id ? [[id, pair.kind] as const] : [])) ?? []));
   const build = (side: 'previous' | 'current') => {
@@ -102,9 +110,11 @@ export function buildBoundedCapturedACDNavigation(comparison: BoundedCapturedCom
       const selected = node.selectionId ? organizer.selections.get(node.selectionId) : undefined;
       const item = selected ? selectedItem(revision.items, selected.selection) : undefined;
       let selectionId: string | undefined;
+      const pair = item && paired.get(item.id);
       if (item) {
-        selectionId = item.id;
-        selections.set(selectionId, { id: item.id, title: item.name, [side]: item });
+        selectionId = pair?.current?.id ?? item.id;
+        selections.set(selectionId, { id: selectionId, title: pair?.current?.name ?? item.name,
+          ...(pair ? { previous: pair.previous, current: pair.current } : { [side]: item }) });
       } else if (selected?.selection.kind === 'collection') {
         const collection = selected.selection;
         selectionId = JSON.stringify([side, selected.id]);
@@ -121,7 +131,8 @@ export function buildBoundedCapturedACDNavigation(comparison: BoundedCapturedCom
         ? collectionChanges.every(change => change === collectionChanges[0]) ? collectionChanges[0] : 'mixed' as const : undefined;
       const routine = item?.selection.type === 'routine' ? item.selection : undefined;
       const accessibleLabel = routine ? `${routine.owner.kind === 'program' ? 'Program' : 'AOI'} ${routine.owner.name} / ${routine.entry.name}` : node.accessibleLabel;
-      return { ...node, accessibleLabel, selectionId, children: visit(node.children ?? []), ...(kind ? { change: { kind } } : {}) };
+      const key = pair ? JSON.stringify(['entry', selectionId]) : node.key;
+      return { ...node, key, accessibleLabel, selectionId, children: visit(node.children ?? []), ...(kind ? { change: { kind } } : {}) };
     });
     const unavailablePaths = new Set(revision.diagnostics.filter(issue => issue.code === 'UNAVAILABLE_PREVIEW_ENTITY_IDENTITY').map(issue => issue.path));
     const unavailableEntries = revision.items.filter(item => item.selection.type === 'file' && unavailablePaths.has(item.path)).map(item => {
@@ -133,29 +144,14 @@ export function buildBoundedCapturedACDNavigation(comparison: BoundedCapturedCom
     return [...visit(organizer.tree), ...(unavailableEntries.length ? [{ key: 'unavailable-entries', label: 'Unavailable entries',
       icon: 'folder' as const, children: unavailableEntries }] : [])];
   };
-  const merge = (current: OrganizerNode[], previous: OrganizerNode[]): OrganizerNode[] => {
-    const result = [...current];
-    for (const old of previous) {
-      const position = result.findIndex(node => node.key === old.key);
-      if (position < 0) result.push(old);
-      else {
-        const currentSelection = selections.get(result[position].selectionId ?? '');
-        const oldSelection = selections.get(old.selectionId ?? '');
-        if (currentSelection?.collection && oldSelection?.collection) selections.set(currentSelection.id, {
-          ...currentSelection, collection: { ...currentSelection.collection, counterpartItems: oldSelection.collection.items },
-        });
-        result[position] = { ...result[position], children: merge(result[position].children ?? [], old.children ?? []),
-          change: result[position].change ?? old.change };
-      }
-    }
-    return result;
-  };
-  const navigationTree = merge(build('current'), build('previous'));
-  const items = new Map([...comparison.bounded.previous.items, ...comparison.bounded.current.items].map(item => [item.id, item]));
-  const pairs: IndexedACDDeclarationChange[] = comparison.subjects.flatMap(subject => subject.summary?.itemChanges.map(pair => ({
-    subjectId: subject.id, kind: pair.kind, previous: pair.previousId ? items.get(pair.previousId) : undefined,
-    current: pair.currentId ? items.get(pair.currentId) : undefined,
-  })) ?? []);
+  const navigationTree = mergeOrganizerOccurrences(build('current'), build('previous'), (current, old) => {
+    const currentSelection = selections.get(current.selectionId ?? '');
+    const oldSelection = selections.get(old.selectionId ?? '');
+    if (currentSelection?.collection && oldSelection?.collection) selections.set(currentSelection.id, {
+      ...currentSelection, collection: { ...currentSelection.collection, counterpartItems: oldSelection.collection.items },
+    });
+    current.change ??= old.change;
+  });
   for (const [id, selection] of selections) {
     if (!selection.collection) continue;
     const membership = new Set([...selection.collection.items, ...selection.collection.counterpartItems ?? []].map(item => item.id));
