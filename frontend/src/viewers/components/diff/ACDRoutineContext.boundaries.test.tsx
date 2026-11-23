@@ -86,7 +86,8 @@ it.each(cases)('preserves $owner $language context body boundaries, multiple=$mu
     [`${contentRoot}/AddOnInstructionDefinitions/Calc/Calc.xml`]: '<AddOnInstructionDefinition Name="Calc" Revision="1.0"><Parameters/><LocalTags/><Routines/></AddOnInstructionDefinition>',
     ...(descriptorOnly ? { [path.replace(/\.xml$/, '.st')]: 'CurrentOnly := 1;\n' } : {}),
   } : {}), ...(descriptorOnly && multiple ? { [path.replace(/\.xml$/, '.Pending.st')]: 'PendingOnly := 1;\n' } : {}) };
-  bridge.capture.mockResolvedValue(capture(revision(1, undefined, extra), revision(2, undefined, extra), [tagPath]));
+  const currentExtra = Object.fromEntries(Object.entries(extra).map(([file, content]) => [file, `${content}\n`]));
+  bridge.capture.mockResolvedValue(capture(revision(1, undefined, extra), revision(2, undefined, currentExtra), [tagPath]));
   render(<DiffRenderer {...buildWorkingTreeDiffRequest({ repoPath: '/repo', filePath: `Projects/Plant.preview/${tagPath}`,
     absoluteFilePath: `/repo/Projects/Plant.preview/${tagPath}`, fileStatus: 'modified' })} />);
   await screen.findByRole('table', { name: 'Member changes' }, { timeout: 10000 });
@@ -108,8 +109,11 @@ it.each(cases)('preserves $owner $language context body boundaries, multiple=$mu
   }
   fireEvent.click(screen.getByRole('button', { name: 'View Raw' }));
   const original = await screen.findByRole('button', { name: 'Download current original' });
-  // This slice retains the existing changed-file Raw route. Revision-aware
-  // context source opening belongs to Slice 3's related-action work.
-  expect(original.parentElement).toHaveTextContent(tagPath);
+  const rawPath = language === 'ST' && (owner === 'program' || descriptorOnly) && !(descriptorOnly && multiple)
+    ? path.replace(/\.xml$/, '.st') : path;
+  expect(original.parentElement).toHaveTextContent(rawPath);
+  expect(original.parentElement).not.toHaveTextContent(tagPath);
+  expect(Array.from(await downloadCapturedOriginal('current')))
+    .toEqual(Array.from(new TextEncoder().encode(currentExtra[rawPath])));
   expect(bridge.other).not.toHaveBeenCalled();
 });

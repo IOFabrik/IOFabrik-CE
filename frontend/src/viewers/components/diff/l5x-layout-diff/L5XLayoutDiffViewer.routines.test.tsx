@@ -34,8 +34,11 @@ it('shows routine metadata changes when its RLL body is unavailable', async () =
   render(<L5XLayoutDiffViewer {...props} />);
   const comparison = await screen.findByRole('region', { name: 'Program Shared / Logic comparison' });
   expect(comparison).toHaveTextContent('Structured body comparison is unavailable');
-  expect(comparison).toHaveTextContent('Old description');
-  expect(comparison).toHaveTextContent('New description');
+  expect(screen.queryByText('Old description')).not.toBeInTheDocument();
+  expect(screen.queryByText('New description')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByText('Properties', { selector: 'summary' }));
+  expect(await screen.findByRole('region', { name: 'Previous description' })).toHaveTextContent('Old description');
+  expect(screen.getByRole('region', { name: 'Current description' })).toHaveTextContent('New description');
 });
 
 it('navigates same-name program/AOI routines and preserves independent FBD sheets across tabs and theme changes', async () => {
