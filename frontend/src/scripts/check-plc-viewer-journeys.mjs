@@ -90,6 +90,9 @@ export const requiredComparisonJourneys = {
   modules: [
     owner('l5x-layout-diff/EntityDiffInspector.test.tsx', 'shows module headers and each native port without an export browser'),
     owner('l5x-layout-diff/comparison-organizer.occurrences.test.ts', 'uses actual change references to retain moved modules at both ancestor locations'),
+    owner('l5x-layout-diff/L5XLayoutDiffViewer.comparison.test.tsx', 'opens changed connection RPI with both values and units through the normal L5X viewer'),
+    owner('ACDDiffViewer.test.tsx', 'opens captured connection RPI once with both values and preserves each exact original'),
+    owner('l5x-layout-diff/ConnectionRpiComparison.test.tsx', 'keeps duplicate and reordered connections in independent revision tables without inferred pairs'),
   ],
   sources: [
     owner('ACDDiffViewer.test.tsx', 'keeps each physical file scoped when its descriptor and sidecar change together'),
