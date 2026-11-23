@@ -309,7 +309,7 @@ describe('bounded captured ACD comparison', () => {
         : surface === 'merge' ? buildMergeReviewDiffRequest({ ...base, targetRef: 'target', sourceRef: 'source' })
           : buildChangeRequestDiffRequest({ ...base, baseRef: 'base', headRef: 'head' });
     open(request);
-    await screen.findByRole('table', { name: 'Declaration changes' });
+    await screen.findByRole('table', { name: 'Member changes' });
     expect(screen.getByRole('tab', { name: 'Controller Tags' })).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByText('/repo/Projects/Plant.ACD')).toBeVisible();
     const refs = surface === 'working' ? { kind: 'working', oldRef: '', newRef: '' }
