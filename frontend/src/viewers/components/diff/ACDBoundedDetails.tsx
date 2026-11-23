@@ -10,7 +10,7 @@ import { DataTypeTable, type DataTypeTableProps } from '../file/l5x/DataTypeTabl
 import OrderedItems from '../file/l5x/OrderedItems';
 import { ACDParserStatus } from './ACDParserStatus';
 import { RoutineDiffInspector } from './l5x-layout-diff/RoutineDiffInspector';
-import { TagChangeTable } from './l5x-layout-diff/TagChangeTable';
+import { SelectedTagChanges } from './l5x-layout-diff/TagChangeTable';
 import { PlcProblemState } from '../shared/PlcProblemState';
 import type { L5XDiffRoutineEntity, RoutineComparisonViewProps } from './l5x-layout-diff/types';
 
@@ -177,6 +177,9 @@ export const ACDBoundedDetails = memo(function ACDBoundedDetails({ detail, isDar
       const previousTag = previous?.kind !== 'dataType' ? previous?.value : undefined;
       const currentTag = current?.kind !== 'dataType' ? current?.value : undefined;
       const declarationPair = previousTag || currentTag;
+      const previousDeclaration = entry.previous?.item.selection.type === 'declaration' ? entry.previous.item.selection.entry : undefined;
+      const currentDeclaration = entry.current?.item.selection.type === 'declaration' ? entry.current.item.selection.entry : undefined;
+      const declaration = currentDeclaration ?? previousDeclaration;
       const protectedContent = entry.previous?.item.kind === 'protected' || entry.current?.item.kind === 'protected';
       return <section key={index} className={declarationView ? 'flex min-h-0 min-w-0 flex-1 flex-col gap-3' : 'min-w-0 space-y-3'}>
         <h3 className="text-sm font-semibold">{entry.current?.item.name ?? entry.previous?.item.name}</h3>
@@ -184,8 +187,10 @@ export const ACDBoundedDetails = memo(function ACDBoundedDetails({ detail, isDar
         <SideDiagnostics label="Current version" value={entry.current} />
         {protectedContent && <p role="status" className="text-sm text-theme-secondary">Protected PLC content is available only as captured source. Use Raw to inspect its original bytes.</p>}
         {canCompare && !protectedContent && !declarationPair && entry.changes.length > 0 && <ComparisonPropertyGrid rows={[...entry.changes]} />}
-        {canCompare && declarationPair && <TagChangeTable title="Declaration changes"
-          pairs={[{ previous: previousTag, current: currentTag }]}
+        {canCompare && declarationPair && <SelectedTagChanges showUsage={declaration?.scope === 'program'}
+          pair={{ previous: previousTag, current: currentTag,
+            collection: declaration?.scope === 'program' ? declaration.kind === 'parameter' ? 'Parameter' : declaration.kind === 'localTag' ? 'Local tag' : 'Tag' : undefined,
+            previousUsage: previousDeclaration?.attributes.Usage, currentUsage: currentDeclaration?.attributes.Usage }}
           sourceComparison={<ExportedAttributes entry={entry} compare />} />}
         {detail.state === 'context' && <CapturedContextValues entry={entry} fill={declarationView}
           renderContextActions={renderContextActions} dataTypeNavigation={dataTypeNavigation} renderScheduledProgram={renderScheduledProgram} />}
