@@ -10,6 +10,7 @@ import { DataTypeTable, type DataTypeTableProps } from '../file/l5x/DataTypeTabl
 import OrderedItems from '../file/l5x/OrderedItems';
 import { ACDParserStatus } from './ACDParserStatus';
 import { RoutineDiffInspector } from './l5x-layout-diff/RoutineDiffInspector';
+import { TaskScheduleComparison } from './l5x-layout-diff/TaskScheduleComparison';
 import { SelectedTagChanges } from './l5x-layout-diff/TagChangeTable';
 import { ResolvedSourceAttributeComparison } from './l5x-layout-diff/SourceAttributeComparison';
 import { PlcProblemState } from '../shared/PlcProblemState';
@@ -171,17 +172,24 @@ export const ACDBoundedDetails = memo(function ACDBoundedDetails({ detail, isDar
       const previousTag = previous?.kind !== 'dataType' ? previous?.value : undefined;
       const currentTag = current?.kind !== 'dataType' ? current?.value : undefined;
       const declarationPair = previousTag || currentTag;
-      const propertyChanges = entry.changes.filter(change => change.property !== 'description' || entry.previous?.routine || entry.current?.routine);
       const previousDeclaration = entry.previous?.item.selection.type === 'declaration' ? entry.previous.item.selection.entry : undefined;
       const currentDeclaration = entry.current?.item.selection.type === 'declaration' ? entry.current.item.selection.entry : undefined;
       const declaration = currentDeclaration ?? previousDeclaration;
       const protectedContent = entry.previous?.item.kind === 'protected' || entry.current?.item.kind === 'protected';
+      const previousProperties = entry.previous?.properties?.model, currentProperties = entry.current?.properties?.model;
+      const previousTask = previousProperties?.kind === 'task' ? previousProperties.value : undefined;
+      const currentTask = currentProperties?.kind === 'task' ? currentProperties.value : undefined;
+      const taskPair = previousTask || currentTask;
+      const propertyChanges = entry.changes.filter(change =>
+        (change.property !== 'description' || entry.previous?.routine || entry.current?.routine)
+        && (!taskPair || change.property !== 'scheduledProgramNames'));
       return <section key={index} className={declarationView ? 'flex min-h-0 min-w-0 flex-1 flex-col gap-3' : 'min-w-0 space-y-3'}>
         <h3 className="text-sm font-semibold">{entry.current?.item.name ?? entry.previous?.item.name}</h3>
         <SideDiagnostics label="Previous version" value={entry.previous} />
         <SideDiagnostics label="Current version" value={entry.current} />
         {protectedContent && <p role="status" className="text-sm text-theme-secondary">Protected PLC content is available only as captured source. Use Raw to inspect its original bytes.</p>}
         {canCompare && !protectedContent && !declarationPair && propertyChanges.length > 0 && <ComparisonPropertyGrid rows={propertyChanges} />}
+        {canCompare && taskPair && <TaskScheduleComparison previous={previousTask} current={currentTask} />}
         {canCompare && declarationPair && <SelectedTagChanges showUsage={declaration?.scope === 'program'}
           pair={{ previous: previousTag, current: currentTag,
             collection: declaration?.scope === 'program' ? declaration.kind === 'parameter' ? 'Parameter' : declaration.kind === 'localTag' ? 'Local tag' : 'Tag' : undefined,
