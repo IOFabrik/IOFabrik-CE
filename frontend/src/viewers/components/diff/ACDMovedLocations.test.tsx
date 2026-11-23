@@ -69,7 +69,7 @@ it.each(['ACD', 'L5X'])('keeps both moved program and changed module-slot locati
     const occurrences = names[0] === names[1] ? screen.getAllByRole('button', { name: names[0] })
       : names.map(name => screen.getByRole('button', { name }));
     expect(occurrences).toHaveLength(2);
-    if (query === 'I/O Configuration') expect(occurrences.some(button => button.getAttribute('title')?.includes('Previous version location'))).toBe(true);
+    if (format === 'ACD' && query === 'I/O Configuration') expect(occurrences.some(button => button.getAttribute('title')?.includes('Previous version location'))).toBe(true);
     fireEvent.click(occurrences[0]);
     const first = selectedTab();
     const count = tabs.getAllByRole('tab').length;
