@@ -10,8 +10,11 @@ import { DataTypeTable, type DataTypeTableProps } from '../file/l5x/DataTypeTabl
 import OrderedItems from '../file/l5x/OrderedItems';
 import { ACDParserStatus } from './ACDParserStatus';
 import { RoutineDiffInspector } from './l5x-layout-diff/RoutineDiffInspector';
-import { TagChangeTable } from './l5x-layout-diff/TagChangeTable';
 import { ConnectionRpiComparison } from './l5x-layout-diff/ConnectionRpiComparison';
+import { ModuleSourceDetails } from './l5x-layout-diff/ModuleSourceDetails';
+import { TaskScheduleComparison } from './l5x-layout-diff/TaskScheduleComparison';
+import { SelectedTagChanges } from './l5x-layout-diff/TagChangeTable';
+import { ResolvedSourceAttributeComparison } from './l5x-layout-diff/SourceAttributeComparison';
 import { PlcProblemState } from '../shared/PlcProblemState';
 import type { L5XDiffRoutineEntity, RoutineComparisonViewProps } from './l5x-layout-diff/types';
 
@@ -19,32 +22,30 @@ const diagnosticKey = (issue: PreviewDiagnostic) => JSON.stringify([issue.code, 
 const resultOf = (value?: BoundedPreviewValue) => value?.declaration ?? value?.properties ?? value?.routine;
 const modelOf = (value?: BoundedPreviewValue) => value?.declaration?.model ?? value?.properties?.model;
 const supported = (value?: BoundedPreviewValue) => !!(modelOf(value) || value?.routine?.routine);
-const attributeFallback = (value?: BoundedPreviewValue) => {
-  const model = modelOf(value);
-  if (!model) return;
-  return Object.fromEntries(Object.entries(model.value).filter(([key]) =>
-    !['data', 'value', 'defaultData', 'defaultValue', 'forceData'].includes(key)));
-};
+const descriptionOf = (value?: BoundedPreviewValue) => modelOf(value)?.value.description ?? value?.routine?.routine?.description;
 
-function ExportedAttributes({ entry, compare }: { entry: BoundedPreviewDetailEntry; compare: boolean }) {
+function ExportedAttributes({ entry, compare, renderContextActions }: { entry: BoundedPreviewDetailEntry; compare: boolean } & Pick<ContextViews, 'renderContextActions'>) {
   const previous = resultOf(entry.previous), current = resultOf(entry.current);
   const oldRoot = previous?.sourceElements?.find(element => element.sourcePath === previous.sourceElementPath);
   const newRoot = current?.sourceElements?.find(element => element.sourcePath === current.sourceElementPath);
   const oldAttributes = entry.previous?.item.selection.type === 'protected' ? entry.previous.item.selection.attributes : oldRoot?.attributes;
   const newAttributes = entry.current?.item.selection.type === 'protected' ? entry.current.item.selection.attributes : newRoot?.attributes;
   return <section aria-label="Captured exported attributes" className="min-w-0 space-y-3 text-xs text-theme-primary">
-    {compare && (oldAttributes || newAttributes) && <div className="h-64">
-      <AttributeTable pinName compare previousAttributes={oldAttributes} attributes={newAttributes}
-        label="Exported property changes" className="l5x-attribute-table" />
-    </div>}
+    <ResolvedSourceAttributeComparison previousAttributes={oldAttributes} attributes={newAttributes}
+      previousDescription={descriptionOf(entry.previous)} description={descriptionOf(entry.current)}
+      compare={compare && (!entry.previous || !!oldAttributes) && (!entry.current || !!newAttributes)} />
     <div className="grid min-w-0 grid-cols-1 gap-4 xl:grid-cols-2">
-      {[{ label: 'Previous version', value: entry.previous, result: previous, attributes: oldAttributes },
-        { label: 'Current version', value: entry.current, result: current, attributes: newAttributes }].map(side =>
+      {[{ side: 'previous' as const, label: 'Previous version', value: entry.previous, result: previous, attributes: oldAttributes },
+        { side: 'current' as const, label: 'Current version', value: entry.current, result: current, attributes: newAttributes }].map(side =>
         <section key={side.label} aria-label={`${side.label} exported attributes`} className="min-w-0 space-y-1">
           <h4 className="font-semibold">{side.label}</h4>
-          {(side.result?.sourceElements && side.result.sourceElementPath) || modelOf(side.value)
+          {!compare && side.value?.properties?.model?.kind === 'module' && renderContextActions?.(side.value, side.side)}
+          {side.value?.properties?.model?.kind === 'module'
+            ? <ModuleSourceDetails module={side.value.properties.model.value} label={side.label}
+              sourceElements={side.result?.sourceElements} initialPath={side.result?.sourceElementPath}
+              sourceLocation={side.value.properties.sourcePath ?? side.value.item.path} />
+            : side.attributes && side.result?.sourceElements && side.result.sourceElementPath
             ? <div className="h-64"><SourceAttributeInspector pinName tableOnly sourceElements={side.result?.sourceElements}
-              value={attributeFallback(side.value)}
               initialPath={side.result?.sourceElementPath} className="l5x-attribute-table" /></div>
             : side.attributes ? <div className="h-64"><AttributeTable attributes={side.attributes} pinName label={`${side.label} exported properties`} /></div>
               : <p className="text-theme-secondary">{side.value
@@ -67,13 +68,13 @@ function SideDiagnostics({ label, value }: { label: string; value?: BoundedPrevi
   </details>;
 }
 
-function ExportedAttributeDetails({ entry, compare, initiallyOpen, bounded }: {
+function ExportedAttributeDetails({ entry, compare, initiallyOpen, bounded, renderContextActions }: {
   entry: BoundedPreviewDetailEntry; compare: boolean; initiallyOpen: boolean; bounded?: boolean;
-}) {
+} & Pick<ContextViews, 'renderContextActions'>) {
   const [open, setOpen] = useState(initiallyOpen);
   return <details className={bounded ? 'max-h-[40%] shrink-0 overflow-auto' : undefined} open={open} onToggle={event => setOpen(event.currentTarget.open)}>
     <summary className="cursor-pointer text-xs text-theme-secondary">Exported attributes</summary>
-    {open && <ExportedAttributes entry={entry} compare={compare} />}
+    {open && <ExportedAttributes entry={entry} compare={compare} renderContextActions={renderContextActions} />}
   </details>;
 }
 
@@ -117,7 +118,8 @@ interface ContextViews {
 }
 
 function CapturedContextValues({ entry, fill, renderContextActions, dataTypeNavigation, renderScheduledProgram }: { entry: BoundedPreviewDetailEntry; fill?: boolean } & ContextViews) {
-  if (entry.previous?.routine || entry.current?.routine) return null;
+  if (entry.previous?.routine || entry.current?.routine
+    || entry.previous?.properties?.model?.kind === 'module' || entry.current?.properties?.model?.kind === 'module') return null;
   return <div className={fill ? 'grid min-h-0 min-w-0 flex-1 grid-cols-1 gap-4 overflow-hidden xl:grid-cols-2'
     : 'grid min-w-0 grid-cols-1 gap-4 xl:grid-cols-2'}>
     {[{ side: 'previous' as const, label: 'Previous version', value: entry.previous }, { side: 'current' as const, label: 'Current version', value: entry.current }].map(side => {
@@ -178,6 +180,9 @@ export const ACDBoundedDetails = memo(function ACDBoundedDetails({ detail, isDar
       const previousTag = previous?.kind !== 'dataType' ? previous?.value : undefined;
       const currentTag = current?.kind !== 'dataType' ? current?.value : undefined;
       const declarationPair = previousTag || currentTag;
+      const previousDeclaration = entry.previous?.item.selection.type === 'declaration' ? entry.previous.item.selection.entry : undefined;
+      const currentDeclaration = entry.current?.item.selection.type === 'declaration' ? entry.current.item.selection.entry : undefined;
+      const declaration = currentDeclaration ?? previousDeclaration;
       const protectedContent = entry.previous?.item.kind === 'protected' || entry.current?.item.kind === 'protected';
       const previousProperties = entry.previous?.properties?.model, currentProperties = entry.current?.properties?.model;
       const previousModule = previousProperties?.kind === 'module' ? previousProperties.value : undefined;
@@ -185,22 +190,32 @@ export const ACDBoundedDetails = memo(function ACDBoundedDetails({ detail, isDar
       const connectionComparison = canCompare && Boolean(previousModule && currentModule
         && entry.changes.some(change => change.property === 'connections')
         || entry.changeKind === 'added' && currentModule || entry.changeKind === 'removed' && previousModule);
-      const propertyChanges = connectionComparison ? entry.changes.filter(change => change.property !== 'connections') : entry.changes;
+      const previousTask = previousProperties?.kind === 'task' ? previousProperties.value : undefined;
+      const currentTask = currentProperties?.kind === 'task' ? currentProperties.value : undefined;
+      const taskPair = previousTask || currentTask;
+      const propertyChanges = entry.changes.filter(change =>
+        (change.property !== 'description' || entry.previous?.routine || entry.current?.routine)
+        && (!taskPair || change.property !== 'scheduledProgramNames')
+        && (!connectionComparison || change.property !== 'connections'));
       return <section key={index} className={declarationView ? 'flex min-h-0 min-w-0 flex-1 flex-col gap-3' : 'min-w-0 space-y-3'}>
         <h3 className="text-sm font-semibold">{entry.current?.item.name ?? entry.previous?.item.name}</h3>
         <SideDiagnostics label="Previous version" value={entry.previous} />
         <SideDiagnostics label="Current version" value={entry.current} />
         {protectedContent && <p role="status" className="text-sm text-theme-secondary">Protected PLC content is available only as captured source. Use Raw to inspect its original bytes.</p>}
-        {canCompare && !protectedContent && !declarationPair && propertyChanges.length > 0 && <ComparisonPropertyGrid rows={[...propertyChanges]} />}
+        {canCompare && !protectedContent && !declarationPair && propertyChanges.length > 0 && <ComparisonPropertyGrid rows={propertyChanges} />}
         {connectionComparison && <ConnectionRpiComparison previous={previousModule?.connections} current={currentModule?.connections} />}
-        {canCompare && declarationPair && <TagChangeTable title="Declaration changes"
-          pairs={[{ previous: previousTag, current: currentTag }]}
+        {canCompare && taskPair && <TaskScheduleComparison previous={previousTask} current={currentTask} />}
+        {canCompare && declarationPair && <SelectedTagChanges showUsage={declaration?.scope === 'program'}
+          pair={{ previous: previousTag, current: currentTag,
+            collection: declaration?.scope === 'program' ? declaration.kind === 'parameter' ? 'Parameter' : declaration.kind === 'localTag' ? 'Local tag' : 'Tag' : undefined,
+            previousUsage: previousDeclaration?.attributes.Usage, currentUsage: currentDeclaration?.attributes.Usage }}
           sourceComparison={<ExportedAttributes entry={entry} compare />} />}
         {detail.state === 'context' && <CapturedContextValues entry={entry} fill={declarationView}
           renderContextActions={renderContextActions} dataTypeNavigation={dataTypeNavigation} renderScheduledProgram={renderScheduledProgram} />}
         {(entry.previous?.routine || entry.current?.routine) && <SelectedRoutine entry={entry} isDarkMode={isDarkMode} compare={canCompare} {...view} />}
-        <ExportedAttributeDetails entry={entry} compare={canCompare} bounded={declarationView}
-          initiallyOpen={detail.state !== 'context' && !declarationPair && !entry.previous?.routine && !entry.current?.routine} />
+        {!(canCompare && declarationPair) && <ExportedAttributeDetails entry={entry} compare={canCompare} bounded={declarationView} renderContextActions={renderContextActions}
+          initiallyOpen={(detail.state !== 'context' || entry.previous?.properties?.model?.kind === 'module'
+            || entry.current?.properties?.model?.kind === 'module') && !declarationPair && !entry.previous?.routine && !entry.current?.routine} />}
       </section>;
     })}
   </section>;
