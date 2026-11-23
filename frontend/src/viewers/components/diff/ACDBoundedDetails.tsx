@@ -10,6 +10,7 @@ import { DataTypeTable, type DataTypeTableProps } from '../file/l5x/DataTypeTabl
 import OrderedItems from '../file/l5x/OrderedItems';
 import { ACDParserStatus } from './ACDParserStatus';
 import { RoutineDiffInspector } from './l5x-layout-diff/RoutineDiffInspector';
+import { routineBodyNotice } from './l5x-layout-diff/routine-body-availability';
 import { ConnectionRpiComparison } from './l5x-layout-diff/ConnectionRpiComparison';
 import { ModuleSourceDetails } from './l5x-layout-diff/ModuleSourceDetails';
 import { TaskScheduleComparison } from './l5x-layout-diff/TaskScheduleComparison';
@@ -102,14 +103,18 @@ const SelectedRoutine = memo(function SelectedRoutine({ entry, isDarkMode, compa
   }, [entry, compare]);
   if (entity) return <div className="h-[36rem] min-h-0"><RoutineDiffInspector entity={entity} isDarkMode={isDarkMode} {...view} /></div>;
   return <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
-    {[{ side: 'previous' as const, label: 'Previous version', captured: entry.previous, value: entry.previous?.routine }, { side: 'current' as const, label: 'Current version', captured: entry.current, value: entry.current?.routine }].map(side =>
-      <section key={side.label} aria-label={`${side.label} routine source`} className="min-w-0">
+    {[{ side: 'previous' as const, label: 'Previous version', captured: entry.previous, value: entry.previous?.routine }, { side: 'current' as const, label: 'Current version', captured: entry.current, value: entry.current?.routine }].map(side => {
+      const bodyDocument = side.value?.comparisonDocument;
+      const notice = side.value?.routine && routineBodyNotice(side.value.routine,
+        bodyDocument?.sourceElements ?? side.value.sourceElements, bodyDocument?.targetIds[0] ?? side.value.sourceElementPath);
+      return <section key={side.label} aria-label={`${side.label} routine source`} className="min-w-0">
         <h4 className="text-xs font-semibold">{side.label}</h4>
         {!compare && side.captured && renderContextActions?.(side.captured, side.side)}
-        {side.value?.routine ? <div className="h-96"><L5XRoutineViewer routine={side.value.routine} instructionContext={side.value.instructionContext}
+        {notice ? <p role="status" className="text-xs text-theme-secondary">{notice}</p> : side.value?.routine ? <div className="h-96"><L5XRoutineViewer routine={side.value.routine} instructionContext={side.value.instructionContext}
           fbdSheetIndex={view.fbdSheetIndexes?.[side.side]} onFbdSheetIndexChange={index => view.onFbdSheetIndexChange?.(side.side, index)} /></div>
           : <p className="text-xs text-theme-secondary">This routine could not be displayed. Use Raw to inspect the captured source.</p>}
-      </section>)}
+      </section>;
+    })}
   </div>;
 });
 
