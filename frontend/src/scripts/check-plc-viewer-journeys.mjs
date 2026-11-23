@@ -92,7 +92,14 @@ export const requiredComparisonJourneys = {
     { suite: 'src/viewers/components/file/l5x/ProgramDeclarations.test.tsx',
       title: 'preserves equal declaration names and exported Usage cells without a Usage dropdown' },
   ],
-  udts: [owner('l5x-layout-diff/L5XLayoutDiffViewer.comparison.test.tsx', 'opens unchanged datatype members and their nested types from either revision')],
+  udts: [
+    owner('l5x-layout-diff/L5XLayoutDiffViewer.comparison.test.tsx', 'opens unchanged datatype members and their nested types from either revision'),
+    ...['ACD', 'L5X'].flatMap(format => [
+      `shows only Recipe.Count as a changed member through the ${format} viewer and preserves complete originals`,
+      `marks an order-only datatype edit through the ${format} viewer without inventing member-value changes`,
+      ...['added', 'removed'].map(kind => `shows a member ${kind} on only its captured side through the ${format} viewer`),
+    ].map(title => owner('PLCChangedDataTypeMembers.test.tsx', title))),
+  ],
   aois: [
     ...['ACD', 'L5X'].flatMap(format => [
       `marks the AOI definition for an order-only edit while leaving parameter values neutral through ${format}`,

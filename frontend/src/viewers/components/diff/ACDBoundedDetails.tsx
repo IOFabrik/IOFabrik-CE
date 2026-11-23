@@ -15,6 +15,7 @@ import { ConnectionRpiComparison } from './l5x-layout-diff/ConnectionRpiComparis
 import { ModuleSourceDetails } from './l5x-layout-diff/ModuleSourceDetails';
 import { TaskScheduleComparison } from './l5x-layout-diff/TaskScheduleComparison';
 import { SelectedTagChanges } from './l5x-layout-diff/TagChangeTable';
+import { DataTypeMemberChanges } from './l5x-layout-diff/EntityDiffInspector';
 import { ResolvedSourceAttributeComparison } from './l5x-layout-diff/SourceAttributeComparison';
 import { PlcProblemState } from '../shared/PlcProblemState';
 import { PropertiesDisclosure } from '../shared/PropertiesDisclosure';
@@ -211,6 +212,7 @@ export const ACDBoundedDetails = memo(function ACDBoundedDetails({ detail, isDar
         <SideDiagnostics label="Current version" value={entry.current} />
         {protectedContent && <p role="status" className="text-sm text-theme-secondary">Protected PLC content is available only as captured source. Use Raw to inspect its original bytes.</p>}
         {canCompare && !protectedContent && !declarationPair && propertyChanges.length > 0 && <ComparisonPropertyGrid rows={propertyChanges} />}
+        {canCompare && <DataTypeMemberChanges memberDiffs={entry.dataTypeDiff?.memberDiffs} />}
         {connectionComparison && <ConnectionRpiComparison previous={previousModule?.connections} current={currentModule?.connections} />}
         {canCompare && taskPair && <TaskScheduleComparison previous={previousTask} current={currentTask} />}
         {canCompare && declarationPair && <SelectedTagChanges showUsage={declaration?.scope === 'program'}
@@ -220,6 +222,11 @@ export const ACDBoundedDetails = memo(function ACDBoundedDetails({ detail, isDar
           sourceComparison={<ExportedAttributes entry={entry} compare />} />}
         {detail.state === 'context' && <CapturedContextValues entry={entry} fill={declarationView}
           renderContextActions={renderContextActions} dataTypeNavigation={dataTypeNavigation} renderScheduledProgram={renderScheduledProgram} />}
+        {canCompare && entry.dataTypeDiff && <details className="text-xs text-theme-secondary">
+          <summary className="cursor-pointer">Revision context</summary>
+          <CapturedContextValues entry={entry}
+            renderContextActions={renderContextActions} dataTypeNavigation={dataTypeNavigation} renderScheduledProgram={renderScheduledProgram} />
+        </details>}
         {canCompare && routinePair && <PropertiesDisclosure><ExportedAttributes entry={entry} compare /></PropertiesDisclosure>}
         {routinePair && <SelectedRoutine entry={entry} isDarkMode={isDarkMode} compare={canCompare} renderContextActions={renderContextActions} {...view} />}
         {!(canCompare && (declarationPair || routinePair)) && <ExportedAttributeDetails entry={entry} compare={canCompare} bounded={declarationView} renderContextActions={renderContextActions}
