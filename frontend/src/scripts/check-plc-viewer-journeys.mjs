@@ -57,6 +57,12 @@ const browsingOwners = {
 // titles from another suite cannot stand in for a missing or filtered journey.
 export const requiredComparisonJourneys = {
   shell: [
+    ...['ACD', 'L5X'].map(format => owner('PLCProcessorField.test.tsx',
+      `shows one processor field without mirrored vendor metadata through the ${format} viewer`)),
+    ...['ACD', 'L5X'].flatMap(format => [
+      `compares a controller rename once through the ${format} viewer with exact previous and current names`,
+      `keeps an unavailable previous controller unavailable through the ${format} viewer`,
+    ].map(title => owner('PLCControllerName.test.tsx', title))),
     owner('ACDDiffViewer.test.tsx', 'captures complete contexts once and projects selected Pretty details from those bytes'),
     owner('ACDDiffViewer.test.tsx', 'restores the FBD sheet after releasing an inactive detail and keeps it mounted through Raw'),
   ],
@@ -94,6 +100,9 @@ export const requiredComparisonJourneys = {
   modules: [
     owner('l5x-layout-diff/EntityDiffInspector.test.tsx', 'shows module headers and each native port without an export browser'),
     owner('l5x-layout-diff/comparison-organizer.occurrences.test.ts', 'uses actual change references to retain moved modules at both ancestor locations'),
+    owner('l5x-layout-diff/L5XLayoutDiffViewer.comparison.test.tsx', 'opens changed connection RPI with both values and units through the normal L5X viewer'),
+    owner('ACDDiffViewer.test.tsx', 'opens captured connection RPI once with both values and preserves each exact original'),
+    owner('l5x-layout-diff/ConnectionRpiComparison.test.tsx', 'keeps duplicate and reordered connections in independent revision tables without inferred pairs'),
   ],
   sources: [
     owner('ACDDiffViewer.test.tsx', 'keeps each physical file scoped when its descriptor and sidecar change together'),

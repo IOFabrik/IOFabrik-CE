@@ -30,7 +30,7 @@ it.each(plcFormats)('shows the verified task move once in schedules through the 
   renderPairedPlc(format, fixture, 'verified-task-move');
   for (const [name, before, after] of [['A', programName, 'No entries'], ['B', 'No entries', programName]]) {
     fireEvent.click((await findPlcEntries(name))[0]);
-    const table = await screen.findByRole('table', { name: format === 'ACD' ? 'Property comparison' : 'Scheduled program order' });
+    const table = await screen.findByRole('table', { name: 'Scheduled program order' });
     const cells = within(within(table).getAllByRole('row')[1]).getAllByRole('cell');
     expect(cells[0]).toHaveTextContent(before);
     expect(cells[1]).toHaveTextContent(after);

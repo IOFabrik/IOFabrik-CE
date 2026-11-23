@@ -11,6 +11,7 @@ import {
 import { useLayout } from '../../../../context/LayoutContext';
 import { ICON_SIZES } from '../../../../shared/constants';
 import { PlcTabBar } from '../../shared/PlcTabBar';
+import { PropertiesDisclosure } from '../../shared/PropertiesDisclosure';
 import L5XProjectOrganizer from '../../shared/L5XProjectOrganizer';
 import L5XDocumentStatus from '../../shared/L5XDocumentStatus';
 import { toL5XDocumentResult, type L5XDocumentResult } from '../../shared/l5x-document';
@@ -61,10 +62,9 @@ function RenderEntityDetails({
   if (entity.kind === 'routine') {
     return (
       <div className="flex h-full min-h-0 flex-col">
-        <details className="shrink-0 border-b border-theme-default p-3 text-xs text-theme-primary">
-          <summary className="cursor-pointer">Properties</summary>
+        <PropertiesDisclosure>
           <SourceAttributeComparison {...documents} oldValue={entity.oldRoutine} newValue={entity.newRoutine} />
-        </details>
+        </PropertiesDisclosure>
         <div className="min-h-0 flex-1"><RoutineDiffInspector entity={entity} isDarkMode={isDarkMode} /></div>
       </div>
     );
