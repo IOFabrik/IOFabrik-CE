@@ -16,14 +16,28 @@ export const SourceAttributeComparison = memo(function SourceAttributeComparison
     Exported attributes are unavailable for one or both selections. View Raw to inspect the source.
   </p>;
   if (!previous && !current) return null;
+  return <ResolvedSourceAttributeComparison previousAttributes={previous?.attributes} attributes={current?.attributes}
+    previousDescription={oldValue && 'description' in oldValue ? oldValue.description : undefined}
+    description={newValue && 'description' in newValue ? newValue.description : undefined} />;
+});
+
+/** Display source attributes and loaded descriptions after each adapter resolves its own source identity. */
+export const ResolvedSourceAttributeComparison = memo(function ResolvedSourceAttributeComparison({
+  previousAttributes, attributes, previousDescription, description, compare = true,
+}: {
+  previousAttributes?: Record<string, string>; attributes?: Record<string, string>;
+  previousDescription?: unknown; description?: unknown; compare?: boolean;
+}) {
   const descriptions = [
-    { label: 'Previous description', value: oldValue && 'description' in oldValue ? oldValue.description : undefined },
-    { label: 'Current description', value: newValue && 'description' in newValue ? newValue.description : undefined },
+    { label: 'Previous description', value: previousDescription },
+    { label: 'Current description', value: description },
   ];
   return <section aria-label="Exported property comparison" className="space-y-2">
-    <h3 className="text-xs font-semibold">Exported properties</h3>
-    <div className="h-80"><AttributeTable pinName previousAttributes={previous?.attributes}
-      attributes={current?.attributes} compare label="Exported property changes" className="l5x-attribute-table" /></div>
+    {compare && (previousAttributes || attributes) && <>
+      <h3 className="text-xs font-semibold">Exported properties</h3>
+      <div className="h-80"><AttributeTable pinName previousAttributes={previousAttributes}
+        attributes={attributes} compare label="Exported property changes" className="l5x-attribute-table" /></div>
+    </>}
     {descriptions.some(side => typeof side.value === 'string') && <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
       {descriptions.map(side => <section key={side.label} aria-label={side.label} className="min-w-0 text-xs">
         <h4 className="font-semibold">{side.label}</h4>
