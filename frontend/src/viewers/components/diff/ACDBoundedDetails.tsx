@@ -11,6 +11,7 @@ import OrderedItems from '../file/l5x/OrderedItems';
 import { ACDParserStatus } from './ACDParserStatus';
 import { RoutineDiffInspector } from './l5x-layout-diff/RoutineDiffInspector';
 import { SelectedTagChanges } from './l5x-layout-diff/TagChangeTable';
+import { ResolvedSourceAttributeComparison } from './l5x-layout-diff/SourceAttributeComparison';
 import { PlcProblemState } from '../shared/PlcProblemState';
 import type { L5XDiffRoutineEntity, RoutineComparisonViewProps } from './l5x-layout-diff/types';
 
@@ -18,6 +19,7 @@ const diagnosticKey = (issue: PreviewDiagnostic) => JSON.stringify([issue.code, 
 const resultOf = (value?: BoundedPreviewValue) => value?.declaration ?? value?.properties ?? value?.routine;
 const modelOf = (value?: BoundedPreviewValue) => value?.declaration?.model ?? value?.properties?.model;
 const supported = (value?: BoundedPreviewValue) => !!(modelOf(value) || value?.routine?.routine);
+const descriptionOf = (value?: BoundedPreviewValue) => modelOf(value)?.value.description ?? value?.routine?.routine?.description;
 
 function ExportedAttributes({ entry, compare }: { entry: BoundedPreviewDetailEntry; compare: boolean }) {
   const previous = resultOf(entry.previous), current = resultOf(entry.current);
@@ -26,10 +28,9 @@ function ExportedAttributes({ entry, compare }: { entry: BoundedPreviewDetailEnt
   const oldAttributes = entry.previous?.item.selection.type === 'protected' ? entry.previous.item.selection.attributes : oldRoot?.attributes;
   const newAttributes = entry.current?.item.selection.type === 'protected' ? entry.current.item.selection.attributes : newRoot?.attributes;
   return <section aria-label="Captured exported attributes" className="min-w-0 space-y-3 text-xs text-theme-primary">
-    {compare && (oldAttributes || newAttributes) && (!entry.previous || oldAttributes) && (!entry.current || newAttributes) && <div className="h-64">
-      <AttributeTable pinName compare previousAttributes={oldAttributes} attributes={newAttributes}
-        label="Exported property changes" className="l5x-attribute-table" />
-    </div>}
+    <ResolvedSourceAttributeComparison previousAttributes={oldAttributes} attributes={newAttributes}
+      previousDescription={descriptionOf(entry.previous)} description={descriptionOf(entry.current)}
+      compare={compare && (!entry.previous || !!oldAttributes) && (!entry.current || !!newAttributes)} />
     <div className="grid min-w-0 grid-cols-1 gap-4 xl:grid-cols-2">
       {[{ label: 'Previous version', value: entry.previous, result: previous, attributes: oldAttributes },
         { label: 'Current version', value: entry.current, result: current, attributes: newAttributes }].map(side =>
@@ -170,6 +171,7 @@ export const ACDBoundedDetails = memo(function ACDBoundedDetails({ detail, isDar
       const previousTag = previous?.kind !== 'dataType' ? previous?.value : undefined;
       const currentTag = current?.kind !== 'dataType' ? current?.value : undefined;
       const declarationPair = previousTag || currentTag;
+      const propertyChanges = entry.changes.filter(change => change.property !== 'description' || entry.previous?.routine || entry.current?.routine);
       const previousDeclaration = entry.previous?.item.selection.type === 'declaration' ? entry.previous.item.selection.entry : undefined;
       const currentDeclaration = entry.current?.item.selection.type === 'declaration' ? entry.current.item.selection.entry : undefined;
       const declaration = currentDeclaration ?? previousDeclaration;
@@ -179,7 +181,7 @@ export const ACDBoundedDetails = memo(function ACDBoundedDetails({ detail, isDar
         <SideDiagnostics label="Previous version" value={entry.previous} />
         <SideDiagnostics label="Current version" value={entry.current} />
         {protectedContent && <p role="status" className="text-sm text-theme-secondary">Protected PLC content is available only as captured source. Use Raw to inspect its original bytes.</p>}
-        {canCompare && !protectedContent && !declarationPair && entry.changes.length > 0 && <ComparisonPropertyGrid rows={[...entry.changes]} />}
+        {canCompare && !protectedContent && !declarationPair && propertyChanges.length > 0 && <ComparisonPropertyGrid rows={propertyChanges} />}
         {canCompare && declarationPair && <SelectedTagChanges showUsage={declaration?.scope === 'program'}
           pair={{ previous: previousTag, current: currentTag,
             collection: declaration?.scope === 'program' ? declaration.kind === 'parameter' ? 'Parameter' : declaration.kind === 'localTag' ? 'Local tag' : 'Tag' : undefined,

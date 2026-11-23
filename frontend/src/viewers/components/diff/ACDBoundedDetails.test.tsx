@@ -50,6 +50,52 @@ beforeEach(() => vi.stubGlobal('ResizeObserver', class { observe() {} unobserve(
 afterEach(() => vi.unstubAllGlobals());
 
 describe('captured selected comparison details', () => {
+  it.each((['controller', 'module', 'task', 'program', 'tag', 'aoi', 'dataType'] as const)
+    .flatMap(kind => (['stable', 'changed', 'unsupplied'] as const).map(text => ({ kind, text }))))
+    ('preserves supplied $kind descriptions with unrelated edits, text=$text', ({ kind, text }) => {
+      const value = (side: 'previous' | 'current'): BoundedPreviewValue => {
+        const description = text === 'unsupplied' ? '' : `<Description>${text === 'stable' ? 'Stable context' : `${side} context`}</Description>`;
+        const document = parseL5XDocument(`<RSLogix5000Content SoftwareRevision="35.01" TargetType="Controller" TargetName="C"><Controller Name="C">${description}
+          <Modules><Module Name="M" CatalogNumber="1756-EN2T">${description}</Module></Modules>
+          <Tasks><Task Name="T" Type="PERIODIC" Rate="${side === 'previous' ? 10 : 20}">${description}</Task></Tasks>
+          <Programs><Program Name="P" Disabled="${side === 'previous' ? 'false' : 'true'}">${description}<Routines/></Program></Programs>
+          <Tags><Tag Name="Tag" TagType="Base" DataType="DINT">${description}<Data Format="L5K">${side === 'previous' ? 1 : 2}</Data></Tag></Tags>
+          <AddOnInstructionDefinitions><AddOnInstructionDefinition Name="A" Revision="1.0">${description}<Parameters/><LocalTags/><Routines/></AddOnInstructionDefinition></AddOnInstructionDefinitions>
+          <DataTypes><DataType Name="D" Family="NoFamily" Class="User">${description}<Members><Member Name="Count" DataType="DINT" Dimension="0"/></Members></DataType></DataTypes>
+        </Controller></RSLogix5000Content>`);
+        const controller = document.controller!;
+        const sourcePath = `RSLogix5000Content/${kind}.xml`;
+        if (kind === 'tag' || kind === 'dataType') {
+          const model = kind === 'tag' ? { kind: 'tag' as const, value: controller.tags[0] }
+            : { kind: 'dataType' as const, value: controller.dataTypes[0] };
+          const entry = { kind, name: model.value.name, scope: 'controller', sourcePath, attributes: { Name: model.value.name } } as const;
+          return { item: { id: side, kind, name: entry.name, path: sourcePath, selection: { type: 'declaration', entry } },
+            declaration: { declaration: entry, model, diagnostics: [], sourceElements: document.data!.sourceElements,
+              sourceElementPath: findSourceElement(document.data, model.value)?.sourcePath } };
+        }
+        const model = kind === 'controller' ? { kind, value: controller }
+          : kind === 'module' ? { kind, value: controller.modules[0] }
+            : kind === 'task' ? { kind, value: controller.tasks[0] }
+              : kind === 'program' ? { kind, value: controller.programs[0] } : { kind, value: controller.aois[0] };
+        const entry = { kind, name: model.value.name, sourcePath, attributes: { Name: model.value.name } };
+        return { item: { id: side, kind, name: entry.name, path: sourcePath, selection: { type: 'properties', entry } },
+          properties: { model, diagnostics: [], sourceElements: document.data!.sourceElements,
+            sourceElementPath: findSourceElement(document.data, model.value)?.sourcePath } };
+      };
+      render(<ACDBoundedDetails detail={detail({ previous: value('previous'), current: value('current'), changes: [], changeKind: 'modified' })} isDarkMode={false} />);
+      if (kind === 'tag') toggleProperties(true);
+      if (text === 'unsupplied') {
+        expect(screen.queryByRole('region', { name: 'Previous description' })).not.toBeInTheDocument();
+        expect(screen.queryByRole('region', { name: 'Current description' })).not.toBeInTheDocument();
+      } else {
+        for (const side of ['Previous', 'Current']) {
+          const region = screen.getByRole('region', { name: `${side} description` });
+          expect(region).toHaveTextContent(text === 'stable' ? 'Stable context' : `${side.toLowerCase()} context`);
+          if (text === 'stable') expect(region.querySelector('[class*="added"], [class*="removed"]')).not.toBeInTheDocument();
+        }
+      }
+    });
+
   it('reuses declaration changes and inspects each projection without inventing a complete document', () => {
     render(<ACDBoundedDetails detail={detail({ previous: declaration('100', 'previous'), current: declaration('200', 'current'), changes: [], changeKind: 'modified' })} isDarkMode={false} />);
     const table = screen.getByRole('table', { name: 'Member changes' });
@@ -152,9 +198,9 @@ describe('captured selected comparison details', () => {
     };
     render(<ACDBoundedDetails detail={detail({ previous: value('Previous description', 'previous'), current: value('Current description', 'current'),
       changes: [{ property: 'description', oldValue: 'Previous description', newValue: 'Current description' }], changeKind: 'modified' })} isDarkMode={false} />);
-    const table = screen.getByRole('table', { name: 'Property comparison' });
-    expect(table).toHaveTextContent('Previous description');
-    expect(table).toHaveTextContent('Current description');
+    expect(screen.getByRole('region', { name: 'Previous description' })).toHaveTextContent('Previous description');
+    expect(screen.getByRole('region', { name: 'Current description' })).toHaveTextContent('Current description');
+    expect(screen.queryByRole('table', { name: 'Property comparison' })).not.toBeInTheDocument();
     expect(screen.getByRole('table', { name: 'Exported property changes' })).toHaveTextContent('ExportedMarker');
   });
 
