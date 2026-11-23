@@ -5,8 +5,9 @@ import { DiffRenderer } from '../shared/DiffRenderer';
 import { ComparisonSourceKind } from '../../../../bindings/iofabrik/services/models';
 import { resolveDiffViewer } from '../../registry/diff-registry';
 import { buildChangeRequestDiffRequest, buildCommitDiffRequest, buildMergeReviewDiffRequest, buildWorkingTreeDiffRequest } from '../../registry/diff-request-adapters';
-import { brokenPath, capture, capturedFixturePatch, contentRoot, descriptorPath, revision, routinePath, stPath, tagPath } from './acd-comparison-fixtures.test-support';
+import { brokenPath, capture, capturedFixturePatch, contentRoot, revision, routinePath, stPath, tagPath } from './acd-comparison-fixtures.test-support';
 import { downloadCapturedOriginal } from './captured-download.test-support';
+import { moduleConnectionSource, rpiConnection } from './connection-rpi.test-support';
 
 const bridge = vi.hoisted(() => ({ capture: vi.fn(), other: vi.fn(), cancel: vi.fn() }));
 vi.mock('../../../../bindings/iofabrik/services/gitservice', () => ({
@@ -92,6 +93,60 @@ describe('bounded captured ACD comparison', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
     expect(screen.getByRole('group', { name: 'Current original' })).toHaveTextContent(tagPath);
     expect(Array.from(await downloadCapturedOriginal('current'))).toEqual(Array.from(new TextEncoder().encode(source + '\n')));
+  });
+
+  it('opens captured connection RPI once with both values and preserves each exact original', async () => {
+    const path = `${contentRoot}/Modules/Device.xml`;
+    const previous = moduleConnectionSource(rpiConnection(11111));
+    const current = moduleConnectionSource(rpiConnection(22222));
+    bridge.capture.mockImplementation(() => Object.assign(Promise.resolve(capture(
+      revision(1, undefined, { [path]: previous }), revision(2, undefined, { [path]: current }), [path],
+    )), { cancel: bridge.cancel }));
+    open(working(`Projects/Plant.preview/${path}`));
+    const comparison = within(await screen.findByRole('region', { name: 'Connection RPI comparison' }, { timeout: 10000 }));
+    expect(comparison.getByRole('table', { name: 'Previous version connections' })).toHaveTextContent('11,111 microseconds');
+    expect(comparison.getByRole('table', { name: 'Current version connections' })).toHaveTextContent('22,222 microseconds');
+    expect(screen.queryByRole('table', { name: 'Property comparison' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'View Raw' }));
+    expect(Array.from(await downloadCapturedOriginal('previous'))).toEqual(Array.from(new TextEncoder().encode(previous)));
+    expect(Array.from(await downloadCapturedOriginal('current'))).toEqual(Array.from(new TextEncoder().encode(current)));
+    expect(bridge.capture).toHaveBeenCalledOnce();
+    expect(bridge.other).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])('shows each captured module port in its own revision, changed=%s', async changed => {
+    const path = `${contentRoot}/Modules/Bridge.xml`;
+    const port = (id: string, type: string, address: string, upstream: string) =>
+      `<Port Id="${id}" Type="${type}" Address="${address}" Upstream="${upstream}"/>`;
+    const module = (ports: string) => `<Module Name="Bridge" CatalogNumber="1756-CNB" ParentModule="Local" ParentModPortId="1"><Ports>${ports}</Ports></Module>`;
+    const previous = module(port('1', 'ICP', '1', 'true') + port('2', 'ControlNet', '5', 'false'));
+    const current = changed ? module(port('2', 'ControlNet', '15', 'false') + port('1', 'ICP', '1', 'true')) : previous;
+    const pair = capture(revision(1, undefined, { [path]: previous }), revision(2, undefined, { [path]: current }), changed ? [path] : [stPath]);
+    bridge.capture.mockResolvedValueOnce(pair);
+    open(working(pair.files[0].path));
+    const search = await screen.findByRole('textbox', { name: 'Find changed entry' });
+    if (!changed) fireEvent.click(screen.getByRole('button', { name: 'Show unchanged context' }));
+    fireEvent.change(search, { target: { value: 'Bridge' } });
+    fireEvent.click(await screen.findByRole('button', { name: /1756-CNB Bridge/ }));
+    for (const [side, address] of [['Previous version', '5'], ['Current version', changed ? '15' : '5']]) {
+      const ports = within(await screen.findByRole('region', { name: `${side} module ports` }));
+      const selected = within(ports.getByRole('region', { name: `${side} Port 2 exported properties` }));
+      for (const row of ['Id 2', 'Type ControlNet', `Address ${address}`, 'Upstream false'])
+        expect(selected.getByRole('row', { name: row })).toBeVisible();
+      expect(selected.getByText(path)).toBeVisible();
+      expect(selected.queryByText(/\/Module\[1\]/)).not.toBeInTheDocument();
+      expect(within(ports.getByRole('region', { name: `${side} Port 1 exported properties` })).getByRole('row', { name: 'Address 1' })).toBeVisible();
+    }
+    fireEvent.click(screen.getByRole('button', { name: 'View Raw' }));
+    if (changed) {
+      expect(screen.getByRole('button', { name: 'Download current original' }).parentElement).toHaveTextContent(path);
+      expect(Array.from(await downloadCapturedOriginal('previous'))).toEqual(Array.from(new TextEncoder().encode(previous)));
+      expect(Array.from(await downloadCapturedOriginal('current'))).toEqual(Array.from(new TextEncoder().encode(current)));
+    } else {
+      expect(screen.getByRole('button', { name: 'Raw' })).toHaveAttribute('aria-pressed', 'true');
+    }
+    expect(bridge.capture).toHaveBeenCalledOnce();
+    expect(bridge.other).not.toHaveBeenCalled();
   });
 
   it.each(['stable', 'changed', 'unsupplied'] as const)('retains selected program description context during a Disabled edit, %s', async mode => {
