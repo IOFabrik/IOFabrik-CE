@@ -10,6 +10,20 @@ import { SourceAttributeComparison } from './SourceAttributeComparison';
 const source = readFileSync('src/viewers/components/shared/__fixtures__/l5x/properties-catalog.L5X', 'utf8');
 
 describe('exported configuration comparisons', () => {
+  it.each([true, false])('retains stable supplied task descriptions without change colors, supplied=%s', supplied => {
+    const task = (rate: number) => `<RSLogix5000Content SoftwareRevision="35.01" TargetType="Controller" TargetName="C"><Controller Name="C"><Tasks><Task Name="T" Type="PERIODIC" Rate="${rate}">${supplied ? '<Description>Stable task context</Description>' : ''}</Task></Tasks></Controller></RSLogix5000Content>`;
+    const old = parseL5XDocument(task(10)), current = parseL5XDocument(task(20));
+    render(<SourceAttributeComparison oldDocument={old.data} newDocument={current.data}
+      oldValue={old.controller!.tasks[0]} newValue={current.controller!.tasks[0]} />);
+    if (supplied) {
+      for (const side of ['Previous', 'Current']) {
+        const description = screen.getByRole('region', { name: `${side} description` });
+        expect(description).toHaveTextContent('Stable task context');
+        expect(description.querySelector('[class*="added"], [class*="removed"]')).not.toBeInTheDocument();
+      }
+    } else expect(screen.queryByRole('region', { name: 'Current description' })).not.toBeInTheDocument();
+  });
+
   it('renders exact task strings and unknown fields using the paired task objects', () => {
     const old = parseL5XDocument(source);
     const current = parseL5XDocument(source.replace('Rate="010.0"', 'Rate="020.0"').replace('FutureTask="task-value"', 'FutureTask="changed"'));
