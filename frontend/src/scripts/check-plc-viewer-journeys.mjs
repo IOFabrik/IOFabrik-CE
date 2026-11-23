@@ -94,6 +94,13 @@ export const requiredComparisonJourneys = {
   ],
   udts: [owner('l5x-layout-diff/L5XLayoutDiffViewer.comparison.test.tsx', 'opens unchanged datatype members and their nested types from either revision')],
   aois: [
+    ...['ACD', 'L5X'].flatMap(format => [
+      `marks the AOI definition for an order-only edit while leaving parameter values neutral through ${format}`,
+      `does not infer parameter order from equal duplicate-name sets through ${format}`,
+      `does not infer parameter order from case-ambiguous names through ${format}`,
+    ].map(title => owner('PLCAOIParameterOrder.test.tsx', title))),
+    ...['previous', 'current'].map(side => owner('PLCAOIParameterOrder.test.tsx',
+      `keeps ${side} unavailable ACD parameter headers from proving an order edit`)),
     owner('l5x-layout-diff/L5XLayoutDiffViewer.comparison.test.tsx', 'opens the changed AOI local declaration from the organizer at its exact array index'),
     owner('l5x-layout-diff/RoutineVariants.test.tsx', 'uses reported AOI declaration records in organizer navigation and leaves foreign changes outside Pretty'),
   ],
