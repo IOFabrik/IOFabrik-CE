@@ -66,7 +66,7 @@ describe('bounded captured ACD comparison', () => {
     bridge.capture.mockResolvedValueOnce(capture(revision(1), revision(2), [tagPath, stPath]));
     open(working(`Projects/Plant.preview/${stPath}`.replace(/\//g, '\\')));
     await screen.findByRole('navigation', { name: 'Changed project entries' }, { timeout: 10000 });
-    expect(screen.getByRole('tab', { name: 'Logic' })).toHaveAttribute('aria-selected', 'true');
+    expect(await screen.findByRole('tab', { name: 'Logic' })).toHaveAttribute('aria-selected', 'true');
     expect(await screen.findByRole('table', { name: 'Structured Text comparison' })).toHaveTextContent('Value := 2;');
     fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
     expect(screen.getByRole('group', { name: 'Current original' })).toHaveTextContent(stPath);
