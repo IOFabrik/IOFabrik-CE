@@ -84,9 +84,10 @@ it.each(['previous', 'current'] as const)('opens the exact %s tag row from an un
   expect(vi.mocked(bounded.resolve).mock.calls.every(([, signal]) => signal?.aborted)).toBe(true);
 });
 
-it('keeps the paired L5X tag-row reference working through the normal captured diff route', async () => {
+it('opens the existing L5X motion-tag destination through the normal captured diff route', async () => {
   const tag = (value: number) => `<Tag Name="Value" TagType="Base" DataType="DINT"><Data Format="Decorated"><DataValue DataType="DINT" Value="${value}"/></Data></Tag>`;
-  const source = `<RSLogix5000Content SchemaRevision="1.0" SoftwareRevision="35.00" TargetType="Controller" TargetName="C"><Controller Name="C"><Tags>${tag(11)}</Tags><Programs><Program Name="P"><Tags>${tag(99)}</Tags><Routines/></Program></Programs></Controller></RSLogix5000Content>`;
+  const controllerTag = '<Tag Name="Value" TagType="Base" DataType="MOTION_GROUP"><Description>Controller motion group</Description></Tag>';
+  const source = `<RSLogix5000Content SchemaRevision="1.0" SoftwareRevision="35.00" TargetType="Controller" TargetName="C"><Controller Name="C"><Tags>${controllerTag}</Tags><Programs><Program Name="P"><Tags>${tag(99)}</Tags><Routines/></Program></Programs></Controller></RSLogix5000Content>`;
   const original = { state: 'present', sourceKind: ComparisonSourceKind.ComparisonSourceFile, path: 'Controller.L5X', revision: 'captured', content: source, error: '' };
   bridge.file.mockResolvedValue({ identity: 'controller-l5x', oldRevision: original, newRevision: original, files: [],
     fileDiff: { path: 'Controller.L5X', status: 'modified', rawDiff: '', binary: false, hasError: false, error: '' }, hasError: false, error: '' });
@@ -102,11 +103,11 @@ it('keeps the paired L5X tag-row reference working through the normal captured d
     visited.add(side);
     fireEvent.click(link);
     const tags = within(screen.getByRole('region', { name: 'Controller Tags context' })).getByRole('region', { name: side });
-    expect(within(tags).getByRole('table', { name: 'Tags' })).toHaveTextContent('11');
+    expect(within(tags).getByRole('table', { name: 'Tags' })).toHaveTextContent('MOTION_GROUP');
     expect(tags).not.toHaveTextContent('99');
     fireEvent.click(within(tags).getByRole('row', { name: /^Value/ }));
     const selected = within(screen.getByRole('region', { name: 'Value context' })).getByRole('region', { name: side });
-    expect(within(selected).getByRole('table', { name: 'Tags' })).toHaveTextContent('11');
+    expect(within(selected).getByRole('table', { name: 'Tags' })).toHaveTextContent('Controller motion group');
     expect(selected).not.toHaveTextContent('99');
   }
   expect([...visited].sort()).toEqual(['Current version', 'Previous version']);
