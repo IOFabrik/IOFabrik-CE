@@ -5,7 +5,7 @@ import { DiffRenderer } from '../shared/DiffRenderer';
 import { ComparisonSourceKind } from '../../../../bindings/iofabrik/services/models';
 import { resolveDiffViewer } from '../../registry/diff-registry';
 import { buildChangeRequestDiffRequest, buildCommitDiffRequest, buildMergeReviewDiffRequest, buildWorkingTreeDiffRequest } from '../../registry/diff-request-adapters';
-import { brokenPath, capture, capturedFixturePatch, contentRoot, revision, routinePath, stPath, tagPath } from './acd-comparison-fixtures.test-support';
+import { brokenPath, capture, capturedFixturePatch, contentRoot, descriptorPath, revision, routinePath, stPath, tagPath } from './acd-comparison-fixtures.test-support';
 import { downloadCapturedOriginal } from './captured-download.test-support';
 import { moduleConnectionSource, rpiConnection } from './connection-rpi.test-support';
 

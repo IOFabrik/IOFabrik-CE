@@ -40,7 +40,7 @@ function ExportedAttributes({ entry, compare, renderContextActions }: { entry: B
         <section key={side.label} aria-label={`${side.label} exported attributes`} className="min-w-0 space-y-1">
           <h4 className="font-semibold">{side.label}</h4>
           {!compare && side.value?.properties?.model?.kind === 'module' && renderContextActions?.(side.value, side.side)}
-          {side.value?.properties?.model?.kind === 'module'
+          {side.attributes && side.value?.properties?.model?.kind === 'module'
             ? <ModuleSourceDetails module={side.value.properties.model.value} label={side.label}
               sourceElements={side.result?.sourceElements} initialPath={side.result?.sourceElementPath}
               sourceLocation={side.value.properties.sourcePath ?? side.value.item.path} />
