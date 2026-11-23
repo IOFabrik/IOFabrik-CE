@@ -12,6 +12,7 @@ interface IndexedRow {
   name: string;
   previous?: BoundedPreviewItem;
   current?: BoundedPreviewItem;
+  subjectId?: string;
 }
 const declaration = (item?: BoundedPreviewItem) => item?.selection.type === 'declaration' ? item.selection.entry : undefined;
 const identity = (item: BoundedPreviewItem) => JSON.stringify([item.kind, item.name]);
@@ -35,13 +36,17 @@ const columns: ContinuousColumn<IndexedRow>[] = [
 /** Declaration collections retain metadata and one expanded captured detail pair. */
 export const ACDIndexedCollection = memo(function ACDIndexedCollection({ selection, comparison, isDarkMode, initialExpandedId, onShowRaw, onSelectionChange }: {
   selection: IndexedACDSelection; comparison: BoundedCapturedComparison; isDarkMode: boolean; initialExpandedId?: string;
-  onShowRaw?: (item?: BoundedPreviewItem) => void;
+  onShowRaw?: (item?: BoundedPreviewItem, subjectId?: string) => void;
   onSelectionChange?: (item?: BoundedPreviewItem) => void;
 }) {
   const rows = useMemo(() => {
     const collection = selection.collection;
     const current = collection?.side === 'current' ? collection.items : collection?.counterpartItems ?? [];
     const previous = collection?.side === 'previous' ? collection.items : collection?.counterpartItems ?? [];
+    if (collection?.changes?.length) return collection.changes.map(pair => {
+      const item = pair.current ?? pair.previous!;
+      return { id: uiIdentity(item, 0), name: item.name, previous: pair.previous, current: pair.current, subjectId: pair.subjectId };
+    });
     const groups = (items: readonly BoundedPreviewItem[]) => {
       const result = new Map<string, BoundedPreviewItem[]>();
       for (const item of items) result.set(identity(item), [...result.get(identity(item)) ?? [], item]);
@@ -91,8 +96,8 @@ export const ACDIndexedCollection = memo(function ACDIndexedCollection({ selecti
         const selected = detail?.id === row.id && detail.identity === comparison.identity ? detail : undefined;
         return <div className="h-[32rem] min-h-0">
           {selected?.value ? <ACDBoundedDetails detail={selected.value} isDarkMode={isDarkMode}
-            onShowRaw={onShowRaw ? () => onShowRaw(row.current ?? row.previous) : undefined} />
-            : selected?.failed ? <PlcProblemState onShowRaw={onShowRaw ? () => onShowRaw(row.current ?? row.previous) : undefined}
+            onShowRaw={onShowRaw ? () => onShowRaw(row.current ?? row.previous, row.subjectId) : undefined} />
+            : selected?.failed ? <PlcProblemState onShowRaw={onShowRaw ? () => onShowRaw(row.current ?? row.previous, row.subjectId) : undefined}
               rawLabel="View Raw Diff"><p>This declaration could not be displayed.</p></PlcProblemState>
               : <LoadingState message="Loading declaration…" />}
         </div>;
