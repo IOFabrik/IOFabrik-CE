@@ -10,6 +10,7 @@ import { DataTypeTable, type DataTypeTableProps } from '../file/l5x/DataTypeTabl
 import OrderedItems from '../file/l5x/OrderedItems';
 import { ACDParserStatus } from './ACDParserStatus';
 import { RoutineDiffInspector } from './l5x-layout-diff/RoutineDiffInspector';
+import { ConnectionRpiComparison } from './l5x-layout-diff/ConnectionRpiComparison';
 import { ModuleSourceDetails } from './l5x-layout-diff/ModuleSourceDetails';
 import { TaskScheduleComparison } from './l5x-layout-diff/TaskScheduleComparison';
 import { SelectedTagChanges } from './l5x-layout-diff/TagChangeTable';
@@ -184,18 +185,25 @@ export const ACDBoundedDetails = memo(function ACDBoundedDetails({ detail, isDar
       const declaration = currentDeclaration ?? previousDeclaration;
       const protectedContent = entry.previous?.item.kind === 'protected' || entry.current?.item.kind === 'protected';
       const previousProperties = entry.previous?.properties?.model, currentProperties = entry.current?.properties?.model;
+      const previousModule = previousProperties?.kind === 'module' ? previousProperties.value : undefined;
+      const currentModule = currentProperties?.kind === 'module' ? currentProperties.value : undefined;
+      const connectionComparison = canCompare && Boolean(previousModule && currentModule
+        && entry.changes.some(change => change.property === 'connections')
+        || entry.changeKind === 'added' && currentModule || entry.changeKind === 'removed' && previousModule);
       const previousTask = previousProperties?.kind === 'task' ? previousProperties.value : undefined;
       const currentTask = currentProperties?.kind === 'task' ? currentProperties.value : undefined;
       const taskPair = previousTask || currentTask;
       const propertyChanges = entry.changes.filter(change =>
         (change.property !== 'description' || entry.previous?.routine || entry.current?.routine)
-        && (!taskPair || change.property !== 'scheduledProgramNames'));
+        && (!taskPair || change.property !== 'scheduledProgramNames')
+        && (!connectionComparison || change.property !== 'connections'));
       return <section key={index} className={declarationView ? 'flex min-h-0 min-w-0 flex-1 flex-col gap-3' : 'min-w-0 space-y-3'}>
         <h3 className="text-sm font-semibold">{entry.current?.item.name ?? entry.previous?.item.name}</h3>
         <SideDiagnostics label="Previous version" value={entry.previous} />
         <SideDiagnostics label="Current version" value={entry.current} />
         {protectedContent && <p role="status" className="text-sm text-theme-secondary">Protected PLC content is available only as captured source. Use Raw to inspect its original bytes.</p>}
         {canCompare && !protectedContent && !declarationPair && propertyChanges.length > 0 && <ComparisonPropertyGrid rows={propertyChanges} />}
+        {connectionComparison && <ConnectionRpiComparison previous={previousModule?.connections} current={currentModule?.connections} />}
         {canCompare && taskPair && <TaskScheduleComparison previous={previousTask} current={currentTask} />}
         {canCompare && declarationPair && <SelectedTagChanges showUsage={declaration?.scope === 'program'}
           pair={{ previous: previousTag, current: currentTag,
