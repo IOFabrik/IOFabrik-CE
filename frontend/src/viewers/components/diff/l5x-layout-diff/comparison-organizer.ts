@@ -1,5 +1,6 @@
 import { findSourceElement, type CorrespondenceIssue, type NormalizedAOI, type NormalizedProgram, type PlcDocument, type PlcResource, type PlcSourceMapping, type PreviewResourcePair } from 'ladder-visualizer';
 import { buildOrganizerTree, type OrganizerNode } from '../../shared/l5x-organizer-model';
+import { mergeOrganizerOccurrences } from '../../shared/merge-organizer-occurrences';
 import type { TabData } from '../../file/l5x/useTabs';
 import type { L5XComparisonContext, L5XComparisonSelection, L5XDiffChangeEntity, L5XDiffNavigationEntity, L5XDiffTabDescriptor } from './types';
 
@@ -219,16 +220,6 @@ export function buildComparisonOrganizer({ oldContext, newContext, changes, pair
       notice: isUncertain ? 'This entry has no reliable counterpart. Use Raw to inspect its original.' : node.notice };
   });
   const previous = decorate(oldTree, 'old', oldContext), current = decorate(newTree, 'new', newContext);
-  const merge = (next: OrganizerNode[], before: OrganizerNode[]): OrganizerNode[] => {
-    const result: OrganizerNode[] = next.map(node => ({ ...node, children: node.children ? [...node.children] : undefined }));
-    for (const node of before) {
-      const existing = result.find(item => item.key === node.key && item.label === node.label);
-      if (existing) existing.children = merge(existing.children ?? [], node.children ?? []);
-      else result.push({ ...node, key: result.some(item => item.key === node.key) ? JSON.stringify([node.key, 'old', node.label]) : node.key,
-        notice: node.notice ?? 'Previous version location.' });
-    }
-    return result;
-  };
   const decorateChanges = (nodes: OrganizerNode[]): OrganizerNode[] => nodes.map(node => {
     const entries = node.selectionId ? destinations.get(node.selectionId)?.changes ?? [] : [];
     const kinds = new Set(entries.map(change => change.changeKind));
@@ -237,7 +228,7 @@ export function buildComparisonOrganizer({ oldContext, newContext, changes, pair
   });
   const entities = [...destinations.values()];
   const ordered = [...entities.filter(entity => entity.changes.length), ...entities.filter(entity => !entity.changes.length)];
-  return { navigationTree: decorateChanges(merge(current, previous)), tabs: ordered.map(entity => entity.tab),
+  return { navigationTree: decorateChanges(mergeOrganizerOccurrences(current, previous)), tabs: ordered.map(entity => entity.tab),
     entitiesByTabId: Object.fromEntries(entities.map(entity => [entity.tab.id, entity])), initialTabId: ordered.find(entity => entity.changes.length)?.tab.id ?? null,
     selectionIdsFor: (side, value) => selections[side].get(value) ?? [] };
 }
