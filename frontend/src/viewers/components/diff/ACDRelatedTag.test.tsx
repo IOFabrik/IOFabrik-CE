@@ -105,7 +105,7 @@ it('opens the existing L5X motion-tag destination through the normal captured di
     const tags = within(screen.getByRole('region', { name: 'Controller Tags context' })).getByRole('region', { name: side });
     expect(within(tags).getByRole('table', { name: 'Tags' })).toHaveTextContent('MOTION_GROUP');
     expect(tags).not.toHaveTextContent('99');
-    fireEvent.click(within(tags).getByRole('row', { name: /^Value/ }));
+    fireEvent.click(within(tags).getByRole('row', { name: /Value.*MOTION_GROUP/ }));
     const selected = within(screen.getByRole('region', { name: 'Value context' })).getByRole('region', { name: side });
     expect(within(selected).getByRole('table', { name: 'Tags' })).toHaveTextContent('Controller motion group');
     expect(selected).not.toHaveTextContent('99');
