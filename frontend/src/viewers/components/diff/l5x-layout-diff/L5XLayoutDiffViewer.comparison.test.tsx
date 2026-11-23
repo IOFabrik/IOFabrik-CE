@@ -45,6 +45,22 @@ beforeEach(() => {
   setSources('');
 });
 
+it('opens native module ports from both revisions through the captured L5X viewer', async () => {
+  const port = (id: string, type: string, address: string, upstream: string) =>
+    `<Port Id="${id}" Type="${type}" Address="${address}" Upstream="${upstream}"/>`;
+  const module = (ports: string) => document(`<Modules><Module Name="Bridge" CatalogNumber="1756-CNB" ParentModule="Local" ParentModPortId="1"><Ports>${ports}</Ports></Module></Modules>`);
+  setSources(module(port('1', 'ICP', '1', 'true') + port('2', 'ControlNet', '5', 'false')),
+    module(port('2', 'ControlNet', '15', 'false') + port('1', 'ICP', '1', 'true')));
+  render(<L5XDiffViewer {...props} />);
+  fireEvent.click(await screen.findByRole('button', { name: /1756-CNB Bridge/ }));
+  for (const [side, address] of [['Previous version', '5'], ['Current version', '15']]) {
+    const selected = within(screen.getByRole('region', { name: `${side} Port 2 exported properties` }));
+    for (const row of ['Id 2', 'Type ControlNet', `Address ${address}`, 'Upstream false'])
+      expect(selected.getByRole('row', { name: row })).toBeVisible();
+  }
+  expect(CaptureFileComparison).toHaveBeenCalledOnce();
+});
+
 it('opens changed connection RPI with both values and units through the normal L5X viewer', async () => {
   const previous = connectionDocument(moduleConnectionSource(rpiConnection(11111)));
   const current = connectionDocument(moduleConnectionSource(rpiConnection(22222)));
@@ -60,22 +76,6 @@ it('opens changed connection RPI with both values and units through the normal L
   expect(EditorView.findFromDOM(before)!.state.sliceDoc()).toBe(previous);
   expect(EditorView.findFromDOM(after)!.state.sliceDoc()).toBe(current);
   expect(CaptureFileComparison).toHaveBeenCalled();
-});
-
-it('opens native module ports from both revisions through the captured L5X viewer', async () => {
-  const port = (id: string, type: string, address: string, upstream: string) =>
-    `<Port Id="${id}" Type="${type}" Address="${address}" Upstream="${upstream}"/>`;
-  const module = (ports: string) => document(`<Modules><Module Name="Bridge" CatalogNumber="1756-CNB" ParentModule="Local" ParentModPortId="1"><Ports>${ports}</Ports></Module></Modules>`);
-  setSources(module(port('1', 'ICP', '1', 'true') + port('2', 'ControlNet', '5', 'false')),
-    module(port('2', 'ControlNet', '15', 'false') + port('1', 'ICP', '1', 'true')));
-  render(<L5XDiffViewer {...props} />);
-  fireEvent.click(await screen.findByRole('button', { name: /1756-CNB Bridge/ }));
-  for (const [side, address] of [['Previous version', '5'], ['Current version', '15']]) {
-    const selected = within(screen.getByRole('region', { name: `${side} Port 2 exported properties` }));
-    for (const row of ['Id 2', 'Type ControlNet', `Address ${address}`, 'Upstream false'])
-      expect(selected.getByRole('row', { name: row })).toBeVisible();
-  }
-  expect(CaptureFileComparison).toHaveBeenCalledOnce();
 });
 
 it('opens task-only settings and schedules without comparison totals', async () => {

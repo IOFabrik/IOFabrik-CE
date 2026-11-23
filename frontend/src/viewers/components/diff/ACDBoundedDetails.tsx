@@ -2,7 +2,7 @@ import { memo, useMemo, useState, type ReactNode } from 'react';
 import {
   AttributeTable, ComparisonPropertyGrid, SourceAttributeInspector, TagTable, createEmptyInstructionRegistry,
   type BoundedPreviewDetail, type BoundedPreviewDetailEntry, type BoundedPreviewValue,
-  type PreviewDiagnostic,
+  type PreviewDiagnostic, type NormalizedTag,
 } from 'ladder-visualizer';
 import { L5XRoutineViewer } from '../file/l5x/L5XRoutineViewer';
 import { DeclarationDetails } from '../file/l5x/DeclarationView';
@@ -10,13 +10,13 @@ import { DataTypeTable, type DataTypeTableProps } from '../file/l5x/DataTypeTabl
 import OrderedItems from '../file/l5x/OrderedItems';
 import { ACDParserStatus } from './ACDParserStatus';
 import { RoutineDiffInspector } from './l5x-layout-diff/RoutineDiffInspector';
-import { routineBodyNotice } from './l5x-layout-diff/routine-body-availability';
-import { ConnectionRpiComparison } from './l5x-layout-diff/ConnectionRpiComparison';
-import { ModuleSourceDetails } from './l5x-layout-diff/ModuleSourceDetails';
-import { TaskScheduleComparison } from './l5x-layout-diff/TaskScheduleComparison';
 import { SelectedTagChanges } from './l5x-layout-diff/TagChangeTable';
-import { DataTypeMemberChanges } from './l5x-layout-diff/EntityDiffInspector';
 import { ResolvedSourceAttributeComparison } from './l5x-layout-diff/SourceAttributeComparison';
+import { TaskScheduleComparison } from './l5x-layout-diff/TaskScheduleComparison';
+import { ModuleSourceDetails } from './l5x-layout-diff/ModuleSourceDetails';
+import { ConnectionRpiComparison } from './l5x-layout-diff/ConnectionRpiComparison';
+import { routineBodyNotice } from './l5x-layout-diff/routine-body-availability';
+import { DataTypeMemberChanges } from './l5x-layout-diff/EntityDiffInspector';
 import { PlcProblemState } from '../shared/PlcProblemState';
 import { PropertiesDisclosure } from '../shared/PropertiesDisclosure';
 import type { L5XDiffRoutineEntity, RoutineComparisonViewProps } from './l5x-layout-diff/types';
@@ -119,25 +119,29 @@ const SelectedRoutine = memo(function SelectedRoutine({ entry, isDarkMode, compa
   </div>;
 });
 
+export type ACDContextTagAction = (value: BoundedPreviewValue, side: 'previous' | 'current', tag: NormalizedTag) => void;
+
 interface ContextViews {
+  onTagSelect?: ACDContextTagAction;
   renderContextActions?: (value: BoundedPreviewValue, side: 'previous' | 'current') => ReactNode;
   dataTypeNavigation?: (value: BoundedPreviewValue, side: 'previous' | 'current') => Pick<DataTypeTableProps, 'allDataTypes' | 'onDataTypeSelect' | 'referenceNotice'>;
   renderScheduledProgram?: (value: BoundedPreviewValue, side: 'previous' | 'current', name: string) => ReactNode;
 }
 
-function CapturedContextValues({ entry, fill, renderContextActions, dataTypeNavigation, renderScheduledProgram }: { entry: BoundedPreviewDetailEntry; fill?: boolean } & ContextViews) {
+function CapturedContextValues({ entry, fill, renderContextActions, dataTypeNavigation, renderScheduledProgram, onTagSelect }: { entry: BoundedPreviewDetailEntry; fill?: boolean } & ContextViews) {
   if (entry.previous?.routine || entry.current?.routine
     || entry.previous?.properties?.model?.kind === 'module' || entry.current?.properties?.model?.kind === 'module') return null;
   return <div className={fill ? 'grid min-h-0 min-w-0 flex-1 grid-cols-1 gap-4 overflow-hidden xl:grid-cols-2'
     : 'grid min-w-0 grid-cols-1 gap-4 xl:grid-cols-2'}>
     {[{ side: 'previous' as const, label: 'Previous version', value: entry.previous }, { side: 'current' as const, label: 'Current version', value: entry.current }].map(side => {
-      const declaration = side.value?.declaration, model = declaration?.model;
+      const value = side.value, declaration = value?.declaration, model = declaration?.model;
       const properties = side.value?.properties;
       const task = properties?.model?.kind === 'task' ? properties.model.value : undefined;
       return <section key={side.label} aria-label={`${side.label} captured context`} className={fill ? 'flex min-h-0 min-w-0 flex-col gap-2' : 'min-w-0 space-y-2'}>
         <h4 className="text-xs font-semibold">{side.label}</h4>
         {side.value && renderContextActions?.(side.value, side.side)}
-        {model?.kind === 'tag' ? <div className="min-h-0 flex-1"><TagTable tags={[model.value]} dataTypes={declaration?.dataTypeCatalog} /></div>
+        {model?.kind === 'tag' ? <div className="min-h-0 flex-1"><TagTable tags={[model.value]} dataTypes={declaration?.dataTypeCatalog}
+          onTagSelect={value && onTagSelect ? tag => onTagSelect(value, side.side, tag) : undefined} /></div>
           : model?.kind === 'dataType' ? <DataTypeTable dataType={model.value} allDataTypes={[...declaration?.dataTypeCatalog ?? []]}
             {...(side.value && dataTypeNavigation?.(side.value, side.side))} />
             : model ? <DeclarationDetails declaration={model.value} catalog={[...declaration?.dataTypeCatalog ?? []]}
@@ -155,7 +159,7 @@ function CapturedContextValues({ entry, fill, renderContextActions, dataTypeNavi
 }
 
 /** Selected models and projection-local attributes belong only to this captured detail pair. */
-export const ACDBoundedDetails = memo(function ACDBoundedDetails({ detail, isDarkMode, onShowRaw, renderContextActions, dataTypeNavigation, renderScheduledProgram, ...view }: {
+export const ACDBoundedDetails = memo(function ACDBoundedDetails({ detail, isDarkMode, onShowRaw, renderContextActions, dataTypeNavigation, renderScheduledProgram, onTagSelect, ...view }: {
   detail: BoundedPreviewDetail; isDarkMode: boolean; onShowRaw?: () => void;
 } & RoutineComparisonViewProps & ContextViews) {
   const sideIssues = new Set(detail.entries.flatMap(entry => [...resultOf(entry.previous)?.diagnostics ?? [], ...resultOf(entry.current)?.diagnostics ?? []]).map(diagnosticKey));
@@ -188,44 +192,43 @@ export const ACDBoundedDetails = memo(function ACDBoundedDetails({ detail, isDar
       const previousTag = previous?.kind !== 'dataType' ? previous?.value : undefined;
       const currentTag = current?.kind !== 'dataType' ? current?.value : undefined;
       const declarationPair = previousTag || currentTag;
+      const propertyChanges = entry.changes.filter(change => change.property !== 'description');
       const previousDeclaration = entry.previous?.item.selection.type === 'declaration' ? entry.previous.item.selection.entry : undefined;
       const currentDeclaration = entry.current?.item.selection.type === 'declaration' ? entry.current.item.selection.entry : undefined;
       const declaration = currentDeclaration ?? previousDeclaration;
       const protectedContent = entry.previous?.item.kind === 'protected' || entry.current?.item.kind === 'protected';
-      const routinePair = !!(entry.previous?.routine || entry.current?.routine);
       const previousProperties = entry.previous?.properties?.model, currentProperties = entry.current?.properties?.model;
+      const previousTask = previousProperties?.kind === 'task' ? previousProperties.value : undefined;
+      const currentTask = currentProperties?.kind === 'task' ? currentProperties.value : undefined;
+      const taskPair = previousTask || currentTask;
       const previousModule = previousProperties?.kind === 'module' ? previousProperties.value : undefined;
       const currentModule = currentProperties?.kind === 'module' ? currentProperties.value : undefined;
       const connectionComparison = canCompare && Boolean(previousModule && currentModule
         && entry.changes.some(change => change.property === 'connections')
         || entry.changeKind === 'added' && currentModule || entry.changeKind === 'removed' && previousModule);
-      const previousTask = previousProperties?.kind === 'task' ? previousProperties.value : undefined;
-      const currentTask = currentProperties?.kind === 'task' ? currentProperties.value : undefined;
-      const taskPair = previousTask || currentTask;
-      const propertyChanges = entry.changes.filter(change =>
-        change.property !== 'description'
-        && (!taskPair || change.property !== 'scheduledProgramNames')
-        && (!connectionComparison || change.property !== 'connections'));
+      const changes = propertyChanges.filter(change => !(taskPair && change.property === 'scheduledProgramNames')
+        && !(connectionComparison && change.property === 'connections'));
+      const routinePair = !!(entry.previous?.routine || entry.current?.routine);
       return <section key={index} className={declarationView ? 'flex min-h-0 min-w-0 flex-1 flex-col gap-3' : 'min-w-0 space-y-3'}>
         <h3 className="text-sm font-semibold">{entry.current?.item.name ?? entry.previous?.item.name}</h3>
         <SideDiagnostics label="Previous version" value={entry.previous} />
         <SideDiagnostics label="Current version" value={entry.current} />
         {protectedContent && <p role="status" className="text-sm text-theme-secondary">Protected PLC content is available only as captured source. Use Raw to inspect its original bytes.</p>}
-        {canCompare && !protectedContent && !declarationPair && propertyChanges.length > 0 && <ComparisonPropertyGrid rows={propertyChanges} />}
-        {canCompare && <DataTypeMemberChanges memberDiffs={entry.dataTypeDiff?.memberDiffs} />}
-        {connectionComparison && <ConnectionRpiComparison previous={previousModule?.connections} current={currentModule?.connections} />}
+        {canCompare && !protectedContent && !declarationPair && changes.length > 0 && <ComparisonPropertyGrid rows={changes} />}
         {canCompare && taskPair && <TaskScheduleComparison previous={previousTask} current={currentTask} />}
+        {connectionComparison && <ConnectionRpiComparison previous={previousModule?.connections} current={currentModule?.connections} />}
+        {canCompare && <DataTypeMemberChanges memberDiffs={entry.dataTypeDiff?.memberDiffs} />}
         {canCompare && declarationPair && <SelectedTagChanges showUsage={declaration?.scope === 'program'}
           pair={{ previous: previousTag, current: currentTag,
             collection: declaration?.scope === 'program' ? declaration.kind === 'parameter' ? 'Parameter' : declaration.kind === 'localTag' ? 'Local tag' : 'Tag' : undefined,
             previousUsage: previousDeclaration?.attributes.Usage, currentUsage: currentDeclaration?.attributes.Usage }}
           sourceComparison={<ExportedAttributes entry={entry} compare />} />}
         {detail.state === 'context' && <CapturedContextValues entry={entry} fill={declarationView}
-          renderContextActions={renderContextActions} dataTypeNavigation={dataTypeNavigation} renderScheduledProgram={renderScheduledProgram} />}
+          renderContextActions={renderContextActions} dataTypeNavigation={dataTypeNavigation} renderScheduledProgram={renderScheduledProgram} onTagSelect={onTagSelect} />}
         {canCompare && entry.dataTypeDiff && <details className="text-xs text-theme-secondary">
           <summary className="cursor-pointer">Revision context</summary>
           <CapturedContextValues entry={entry}
-            renderContextActions={renderContextActions} dataTypeNavigation={dataTypeNavigation} renderScheduledProgram={renderScheduledProgram} />
+            renderContextActions={renderContextActions} dataTypeNavigation={dataTypeNavigation} renderScheduledProgram={renderScheduledProgram} onTagSelect={onTagSelect} />
         </details>}
         {canCompare && routinePair && <PropertiesDisclosure><ExportedAttributes entry={entry} compare /></PropertiesDisclosure>}
         {routinePair && <SelectedRoutine entry={entry} isDarkMode={isDarkMode} compare={canCompare} renderContextActions={renderContextActions} {...view} />}

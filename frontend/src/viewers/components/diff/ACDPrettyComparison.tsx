@@ -4,14 +4,14 @@ import { Button } from '../../../shared/ui/button';
 import LoadingState from '../../../shared/ui/LoadingState';
 import PlcViewerShell from '../shared/PlcViewerShell';
 import { PlcProblemState } from '../shared/PlcProblemState';
-import { ACDBoundedDetails } from './ACDBoundedDetails';
+import { ACDBoundedDetails, type ACDContextTagAction } from './ACDBoundedDetails';
 import { ACDIndexedCollection } from './ACDIndexedCollection';
 import { L5XDiffNavigator } from './l5x-layout-diff/L5XDiffNavigator';
 import { useDiffTabs } from './l5x-layout-diff/useDiffTabs';
 import type { RoutineComparisonViewProps } from './l5x-layout-diff/types';
 import type { BoundedCapturedComparison, IndexedACDSelection, buildBoundedCapturedACDNavigation } from './bounded-acd-comparison';
 import type { ACDRawSelection } from './acd-comparison';
-import { acdContextDataTypeNotice, acdContextDataTypeTarget, acdContextDetail, acdRelatedViews, acdScheduledProgramTarget, type ACDContextSide } from './acd-context-navigation';
+import { acdContextTagTarget, acdContextDataTypeNotice, acdContextDataTypeTarget, acdContextDetail, acdRelatedViews, acdScheduledProgramTarget, type ACDContextSide } from './acd-context-navigation';
 
 export interface ACDPrettyHandle { viewRaw(showRaw: () => void): void }
 
@@ -88,6 +88,10 @@ export const ACDPrettyComparison = forwardRef<ACDPrettyHandle, {
     return target ? <Button variant="ghost" size="sm" aria-label={`Open scheduled program ${name}`} onClick={() => openRelated(target)}>{name}</Button>
       : <span>{name} <span className="text-theme-secondary">Program properties unavailable or ambiguous.</span></span>;
   }, [comparison, openRelated]);
+  const onTagSelect = useCallback<ACDContextTagAction>((value, side, tag) => {
+    const target = acdContextTagTarget(comparison, side, value, tag);
+    if (target) openRelated(target);
+  }, [comparison, openRelated]);
   const selection = activeTabId ? relatedSelections[activeTabId] ?? navigation?.selections.get(activeTabId) : undefined;
   const [detail, setDetail] = useState<{ comparison: BoundedCapturedComparison; id: string; value?: BoundedPreviewDetail; failed?: boolean }>();
   useEffect(() => {
@@ -147,13 +151,13 @@ export const ACDPrettyComparison = forwardRef<ACDPrettyHandle, {
       {projectChange && <p role="status" className="shrink-0 border-b border-theme-default p-3 text-sm font-medium">{projectChange}</p>}
       {activeTabId && <div key={activeTabId} className="min-h-0 flex-1">
         {selection?.collection ? <ACDIndexedCollection selection={selection} comparison={comparison} isDarkMode={isDarkMode}
-          onSelectionChange={onCollectionSelectionChange}
+          onSelectionChange={onCollectionSelectionChange} onTagSelect={onTagSelect}
           initialExpandedId={selection.id === initialSelection?.id ? initialTarget?.itemId : undefined}
           onShowRaw={hasRaw ? (item, subjectId) => showRawForSelection(showRaw, item, subjectId) : undefined} />
           : <section aria-label="PLC entry comparison" className="flex h-full min-h-0 flex-col">
             <div className="min-h-0 flex-1">
               {selectedDetail?.value ? <ACDBoundedDetails detail={selectedDetail.value} isDarkMode={isDarkMode}
-                renderContextActions={renderContextActions} dataTypeNavigation={dataTypeNavigation} renderScheduledProgram={renderScheduledProgram}
+                renderContextActions={renderContextActions} dataTypeNavigation={dataTypeNavigation} renderScheduledProgram={renderScheduledProgram} onTagSelect={onTagSelect}
                 fbdSheetIndexes={fbdSheetIndexes} onFbdSheetIndexChange={onFbdSheetIndexChange} onShowRaw={hasRaw ? () => showRawForSelection(showRaw) : undefined} />
                 : selectedDetail?.failed ? <PlcProblemState onShowRaw={hasRaw ? () => showRawForSelection(showRaw) : undefined} rawLabel="View Raw Diff"><p>The selected PLC details could not be loaded.</p></PlcProblemState>
                   : <LoadingState message="Loading captured PLC entry…" />}

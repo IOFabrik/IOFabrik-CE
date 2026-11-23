@@ -95,21 +95,24 @@ describe('bounded captured ACD comparison', () => {
     expect(Array.from(await downloadCapturedOriginal('current'))).toEqual(Array.from(new TextEncoder().encode(source + '\n')));
   });
 
-  it('opens captured connection RPI once with both values and preserves each exact original', async () => {
-    const path = `${contentRoot}/Modules/Device.xml`;
-    const previous = moduleConnectionSource(rpiConnection(11111));
-    const current = moduleConnectionSource(rpiConnection(22222));
-    bridge.capture.mockImplementation(() => Object.assign(Promise.resolve(capture(
-      revision(1, undefined, { [path]: previous }), revision(2, undefined, { [path]: current }), [path],
-    )), { cancel: bridge.cancel }));
-    open(working(`Projects/Plant.preview/${path}`));
-    const comparison = within(await screen.findByRole('region', { name: 'Connection RPI comparison' }, { timeout: 10000 }));
-    expect(comparison.getByRole('table', { name: 'Previous version connections' })).toHaveTextContent('11,111 microseconds');
-    expect(comparison.getByRole('table', { name: 'Current version connections' })).toHaveTextContent('22,222 microseconds');
-    expect(screen.queryByRole('table', { name: 'Property comparison' })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'View Raw' }));
-    expect(Array.from(await downloadCapturedOriginal('previous'))).toEqual(Array.from(new TextEncoder().encode(previous)));
-    expect(Array.from(await downloadCapturedOriginal('current'))).toEqual(Array.from(new TextEncoder().encode(current)));
+  it.each(['stable', 'changed', 'unsupplied'] as const)('retains selected program description context during a Disabled edit, %s', async mode => {
+    const source = (current: boolean) => `<Program Name="P" Disabled="${current}">${mode === 'unsupplied' ? ''
+      : `<Description>${mode === 'stable' ? 'Supplied program context' : current ? 'Current program context' : 'Previous program context'}</Description>`}<Routines/></Program>`;
+    const pair = capture(revision(1, undefined, { [descriptorPath]: source(false) }),
+      revision(2, undefined, { [descriptorPath]: source(true) }), [descriptorPath]);
+    bridge.capture.mockResolvedValueOnce(pair);
+    open(working(pair.files[0].path));
+    await screen.findByRole('region', { name: 'Captured PLC comparison details' }, { timeout: 10000 });
+    if (mode === 'unsupplied') {
+      expect(screen.queryByRole('region', { name: 'Previous description' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('region', { name: 'Current description' })).not.toBeInTheDocument();
+    } else {
+      for (const side of ['Previous', 'Current']) {
+        const description = await screen.findByRole('region', { name: `${side} description` });
+        expect(description).toHaveTextContent(mode === 'stable' ? 'Supplied program context' : `${side} program context`);
+        if (mode === 'stable') expect(description.querySelector('[class*="added"], [class*="removed"]')).not.toBeInTheDocument();
+      }
+    }
     expect(bridge.capture).toHaveBeenCalledOnce();
     expect(bridge.other).not.toHaveBeenCalled();
   });
@@ -149,24 +152,21 @@ describe('bounded captured ACD comparison', () => {
     expect(bridge.other).not.toHaveBeenCalled();
   });
 
-  it.each(['stable', 'changed', 'unsupplied'] as const)('retains selected program description context during a Disabled edit, %s', async mode => {
-    const source = (current: boolean) => `<Program Name="P" Disabled="${current}">${mode === 'unsupplied' ? ''
-      : `<Description>${mode === 'stable' ? 'Supplied program context' : current ? 'Current program context' : 'Previous program context'}</Description>`}<Routines/></Program>`;
-    const pair = capture(revision(1, undefined, { [descriptorPath]: source(false) }),
-      revision(2, undefined, { [descriptorPath]: source(true) }), [descriptorPath]);
-    bridge.capture.mockResolvedValueOnce(pair);
-    open(working(pair.files[0].path));
-    await screen.findByRole('region', { name: 'Captured PLC comparison details' }, { timeout: 10000 });
-    if (mode === 'unsupplied') {
-      expect(screen.queryByRole('region', { name: 'Previous description' })).not.toBeInTheDocument();
-      expect(screen.queryByRole('region', { name: 'Current description' })).not.toBeInTheDocument();
-    } else {
-      for (const side of ['Previous', 'Current']) {
-        const description = await screen.findByRole('region', { name: `${side} description` });
-        expect(description).toHaveTextContent(mode === 'stable' ? 'Supplied program context' : `${side} program context`);
-        if (mode === 'stable') expect(description.querySelector('[class*="added"], [class*="removed"]')).not.toBeInTheDocument();
-      }
-    }
+  it('opens captured connection RPI once with both values and preserves each exact original', async () => {
+    const path = `${contentRoot}/Modules/Device.xml`;
+    const previous = moduleConnectionSource(rpiConnection(11111));
+    const current = moduleConnectionSource(rpiConnection(22222));
+    bridge.capture.mockImplementation(() => Object.assign(Promise.resolve(capture(
+      revision(1, undefined, { [path]: previous }), revision(2, undefined, { [path]: current }), [path],
+    )), { cancel: bridge.cancel }));
+    open(working(`Projects/Plant.preview/${path}`));
+    const comparison = within(await screen.findByRole('region', { name: 'Connection RPI comparison' }, { timeout: 10000 }));
+    expect(comparison.getByRole('table', { name: 'Previous version connections' })).toHaveTextContent('11,111 microseconds');
+    expect(comparison.getByRole('table', { name: 'Current version connections' })).toHaveTextContent('22,222 microseconds');
+    expect(screen.queryByRole('table', { name: 'Property comparison' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'View Raw' }));
+    expect(Array.from(await downloadCapturedOriginal('previous'))).toEqual(Array.from(new TextEncoder().encode(previous)));
+    expect(Array.from(await downloadCapturedOriginal('current'))).toEqual(Array.from(new TextEncoder().encode(current)));
     expect(bridge.capture).toHaveBeenCalledOnce();
     expect(bridge.other).not.toHaveBeenCalled();
   });

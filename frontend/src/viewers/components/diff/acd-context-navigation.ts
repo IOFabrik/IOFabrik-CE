@@ -1,4 +1,4 @@
-import type { BoundedPreviewDetail, BoundedPreviewItem, BoundedPreviewValue, ExplodedPreviewDeclaration, ExplodedPreviewOwner } from 'ladder-visualizer';
+import type { BoundedPreviewDetail, BoundedPreviewItem, BoundedPreviewValue, ExplodedPreviewDeclaration, ExplodedPreviewOwner, NormalizedTag } from 'ladder-visualizer';
 import type { BoundedCapturedComparison, IndexedACDSelection } from './bounded-acd-comparison';
 import { acdBrowseEntry } from '../file/acd-organizer';
 import { resolveACDDataType } from '../file/acd-data-type-reference';
@@ -16,6 +16,12 @@ export function acdContextItem(comparison: BoundedCapturedComparison, side: ACDC
   const title = routine ? `${routine.owner.kind === 'program' ? 'Program' : 'AOI'} ${routine.owner.name} / ${item.name}` : item.name;
   return { id: JSON.stringify(['context', side, item.id]), contextSide: side,
     title: `${title} · ${side === 'previous' ? 'Previous' : 'Current'} version`, [side]: item };
+}
+
+export function acdContextTagTarget(comparison: BoundedCapturedComparison, side: ACDContextSide, value: BoundedPreviewValue, tag: NormalizedTag) {
+  const model = value.declaration?.model;
+  if (model?.kind !== 'tag' || model.value !== tag) return;
+  return acdContextItem(comparison, side, value.item);
 }
 
 export function acdContextDataTypeTarget(comparison: BoundedCapturedComparison, side: ACDContextSide, value: BoundedPreviewValue, name: string) {

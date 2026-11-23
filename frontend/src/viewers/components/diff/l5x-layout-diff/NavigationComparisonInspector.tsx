@@ -17,8 +17,8 @@ import { RoutineDiffInspector } from './RoutineDiffInspector';
 import { ProgramDeclarationComparison } from './ProgramDeclarationComparison';
 import { TagChangeTable } from './TagChangeTable';
 import { ModuleSourceDetails } from './ModuleSourceDetails';
-import { routineBodyNotice } from './routine-body-availability';
 import { PropertiesDisclosure } from '../../shared/PropertiesDisclosure';
+import { routineBodyNotice } from './routine-body-availability';
 import type { L5XComparisonContext, L5XComparisonSelection, L5XDiffNavigationEntity } from './types';
 
 type Side = 'old' | 'new';
