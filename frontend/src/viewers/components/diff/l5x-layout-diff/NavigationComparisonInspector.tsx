@@ -17,6 +17,7 @@ import { RoutineDiffInspector } from './RoutineDiffInspector';
 import { ProgramDeclarationComparison } from './ProgramDeclarationComparison';
 import { TagChangeTable } from './TagChangeTable';
 import { ModuleSourceDetails } from './ModuleSourceDetails';
+import { PropertiesDisclosure } from '../../shared/PropertiesDisclosure';
 import type { L5XComparisonContext, L5XComparisonSelection, L5XDiffNavigationEntity } from './types';
 
 type Side = 'old' | 'new';
@@ -216,9 +217,9 @@ export const NavigationComparisonInspector = memo(function NavigationComparisonI
   } else if (entity.changes.length) details = <div className="h-full min-h-0 overflow-auto">
     {entity.changes.map(change => <div key={change.tab.id} className={entity.changes.length === 1 ? 'h-full min-h-0' : 'min-h-96 border-b border-shell-divider'}>
       {change.kind === 'routine' ? <div className="flex h-full min-h-0 flex-col">
-        <details className="shrink-0 border-b border-theme-default p-3 text-xs text-theme-primary"><summary className="cursor-pointer">Properties</summary>
+        <PropertiesDisclosure>
           <SourceAttributeComparison oldDocument={oldDocument} newDocument={newDocument} oldValue={change.oldRoutine} newValue={change.newRoutine} />
-        </details><div className="min-h-0 flex-1"><RoutineDiffInspector entity={change} isDarkMode={isDarkMode} /></div>
+        </PropertiesDisclosure><div className="min-h-0 flex-1"><RoutineDiffInspector entity={change} isDarkMode={isDarkMode} /></div>
       </div> : <EntityDiffInspector entity={change} oldDocument={oldDocument} newDocument={newDocument} />}
     </div>)}
   </div>;

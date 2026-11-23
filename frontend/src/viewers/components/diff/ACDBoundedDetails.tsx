@@ -16,6 +16,7 @@ import { TaskScheduleComparison } from './l5x-layout-diff/TaskScheduleComparison
 import { SelectedTagChanges } from './l5x-layout-diff/TagChangeTable';
 import { ResolvedSourceAttributeComparison } from './l5x-layout-diff/SourceAttributeComparison';
 import { PlcProblemState } from '../shared/PlcProblemState';
+import { PropertiesDisclosure } from '../shared/PropertiesDisclosure';
 import type { L5XDiffRoutineEntity, RoutineComparisonViewProps } from './l5x-layout-diff/types';
 
 const diagnosticKey = (issue: PreviewDiagnostic) => JSON.stringify([issue.code, issue.path, issue.message]);
@@ -78,9 +79,9 @@ function ExportedAttributeDetails({ entry, compare, initiallyOpen, bounded, rend
   </details>;
 }
 
-const SelectedRoutine = memo(function SelectedRoutine({ entry, isDarkMode, compare, ...view }: {
+const SelectedRoutine = memo(function SelectedRoutine({ entry, isDarkMode, compare, renderContextActions, ...view }: {
   entry: BoundedPreviewDetailEntry; isDarkMode: boolean; compare: boolean;
-} & RoutineComparisonViewProps) {
+} & RoutineComparisonViewProps & Pick<ContextViews, 'renderContextActions'>) {
   const entity = useMemo<L5XDiffRoutineEntity | undefined>(() => {
     const previous = entry.previous?.routine, current = entry.current?.routine;
     const selection = entry.current?.item.selection.type === 'routine' ? entry.current.item.selection
@@ -101,9 +102,10 @@ const SelectedRoutine = memo(function SelectedRoutine({ entry, isDarkMode, compa
   }, [entry, compare]);
   if (entity) return <div className="h-[36rem] min-h-0"><RoutineDiffInspector entity={entity} isDarkMode={isDarkMode} {...view} /></div>;
   return <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
-    {[{ side: 'previous' as const, label: 'Previous version', value: entry.previous?.routine }, { side: 'current' as const, label: 'Current version', value: entry.current?.routine }].map(side =>
+    {[{ side: 'previous' as const, label: 'Previous version', captured: entry.previous, value: entry.previous?.routine }, { side: 'current' as const, label: 'Current version', captured: entry.current, value: entry.current?.routine }].map(side =>
       <section key={side.label} aria-label={`${side.label} routine source`} className="min-w-0">
         <h4 className="text-xs font-semibold">{side.label}</h4>
+        {!compare && side.captured && renderContextActions?.(side.captured, side.side)}
         {side.value?.routine ? <div className="h-96"><L5XRoutineViewer routine={side.value.routine} instructionContext={side.value.instructionContext}
           fbdSheetIndex={view.fbdSheetIndexes?.[side.side]} onFbdSheetIndexChange={index => view.onFbdSheetIndexChange?.(side.side, index)} /></div>
           : <p className="text-xs text-theme-secondary">This routine could not be displayed. Use Raw to inspect the captured source.</p>}
@@ -184,6 +186,7 @@ export const ACDBoundedDetails = memo(function ACDBoundedDetails({ detail, isDar
       const currentDeclaration = entry.current?.item.selection.type === 'declaration' ? entry.current.item.selection.entry : undefined;
       const declaration = currentDeclaration ?? previousDeclaration;
       const protectedContent = entry.previous?.item.kind === 'protected' || entry.current?.item.kind === 'protected';
+      const routinePair = !!(entry.previous?.routine || entry.current?.routine);
       const previousProperties = entry.previous?.properties?.model, currentProperties = entry.current?.properties?.model;
       const previousModule = previousProperties?.kind === 'module' ? previousProperties.value : undefined;
       const currentModule = currentProperties?.kind === 'module' ? currentProperties.value : undefined;
@@ -194,7 +197,7 @@ export const ACDBoundedDetails = memo(function ACDBoundedDetails({ detail, isDar
       const currentTask = currentProperties?.kind === 'task' ? currentProperties.value : undefined;
       const taskPair = previousTask || currentTask;
       const propertyChanges = entry.changes.filter(change =>
-        (change.property !== 'description' || entry.previous?.routine || entry.current?.routine)
+        change.property !== 'description'
         && (!taskPair || change.property !== 'scheduledProgramNames')
         && (!connectionComparison || change.property !== 'connections'));
       return <section key={index} className={declarationView ? 'flex min-h-0 min-w-0 flex-1 flex-col gap-3' : 'min-w-0 space-y-3'}>
@@ -212,8 +215,9 @@ export const ACDBoundedDetails = memo(function ACDBoundedDetails({ detail, isDar
           sourceComparison={<ExportedAttributes entry={entry} compare />} />}
         {detail.state === 'context' && <CapturedContextValues entry={entry} fill={declarationView}
           renderContextActions={renderContextActions} dataTypeNavigation={dataTypeNavigation} renderScheduledProgram={renderScheduledProgram} />}
-        {(entry.previous?.routine || entry.current?.routine) && <SelectedRoutine entry={entry} isDarkMode={isDarkMode} compare={canCompare} {...view} />}
-        {!(canCompare && declarationPair) && <ExportedAttributeDetails entry={entry} compare={canCompare} bounded={declarationView} renderContextActions={renderContextActions}
+        {canCompare && routinePair && <PropertiesDisclosure><ExportedAttributes entry={entry} compare /></PropertiesDisclosure>}
+        {routinePair && <SelectedRoutine entry={entry} isDarkMode={isDarkMode} compare={canCompare} renderContextActions={renderContextActions} {...view} />}
+        {!(canCompare && (declarationPair || routinePair)) && <ExportedAttributeDetails entry={entry} compare={canCompare} bounded={declarationView} renderContextActions={renderContextActions}
           initiallyOpen={(detail.state !== 'context' || entry.previous?.properties?.model?.kind === 'module'
             || entry.current?.properties?.model?.kind === 'module') && !declarationPair && !entry.previous?.routine && !entry.current?.routine} />}
       </section>;

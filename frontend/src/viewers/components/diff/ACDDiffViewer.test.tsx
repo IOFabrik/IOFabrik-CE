@@ -271,6 +271,7 @@ describe('bounded captured ACD comparison', () => {
       revision(2, undefined, { [routinePath]: descriptor('Current description') }), [routinePath, stPath]);
     bridge.capture.mockResolvedValueOnce(pair); open(working(pair.files[0].path));
     const entry = await screen.findByRole('region', { name: 'PLC entry comparison' });
+    fireEvent.click(await screen.findByText('Properties', { selector: 'summary' }));
     await waitFor(() => {
       expect(entry).toHaveTextContent('Previous description');
       expect(entry).toHaveTextContent('Current description');
