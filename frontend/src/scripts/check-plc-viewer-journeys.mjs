@@ -57,6 +57,12 @@ const browsingOwners = {
 // titles from another suite cannot stand in for a missing or filtered journey.
 export const requiredComparisonJourneys = {
   shell: [
+    ...['ACD', 'L5X'].map(format => owner('PLCProcessorField.test.tsx',
+      `shows one processor field without mirrored vendor metadata through the ${format} viewer`)),
+    ...['ACD', 'L5X'].flatMap(format => [
+      `compares a controller rename once through the ${format} viewer with exact previous and current names`,
+      `keeps an unavailable previous controller unavailable through the ${format} viewer`,
+    ].map(title => owner('PLCControllerName.test.tsx', title))),
     owner('ACDDiffViewer.test.tsx', 'captures complete contexts once and projects selected Pretty details from those bytes'),
     owner('ACDDiffViewer.test.tsx', 'restores the FBD sheet after releasing an inactive detail and keeps it mounted through Raw'),
   ],
@@ -72,7 +78,15 @@ export const requiredComparisonJourneys = {
     owner('ACDBoundedDetails.ahu07.test.tsx', 'renders the controlled AHU07 preset edit once using the installed bounded selected models'),
     owner('l5x-layout-diff/TagChangeTable.test.tsx', 'renders adjacent paired semantic rows in default Name order and searches metadata only'),
   ],
-  tasks: [owner('l5x-layout-diff/L5XLayoutDiffViewer.comparison.test.tsx', 'opens task-only settings and schedules without comparison totals')],
+  tasks: [
+    owner('l5x-layout-diff/L5XLayoutDiffViewer.comparison.test.tsx', 'opens task-only settings and schedules without comparison totals'),
+    ...['ACD', 'L5X'].flatMap(format => [
+      `shows the verified task move once in schedules through the ${format} viewer`,
+      ...['previous', 'current'].flatMap(side => ['conflicting', 'ambiguous', 'unavailable'].map(control =>
+        `retains the program assignment field with '${side}' '${control}' schedule evidence through '${format}'`)),
+      `retains the program assignment field with 'previous' 'case-ambiguous' schedule evidence through '${format}'`,
+    ].map(title => owner('PLCVerifiedTaskAssignment.test.tsx', title))),
+  ],
   programs: [
     owner('l5x-layout-diff/comparison-organizer.occurrences.test.ts', 'retains task and logical-model move locations with the exact original program'),
     { suite: 'src/viewers/components/file/l5x/ProgramDeclarations.test.tsx',
@@ -87,12 +101,22 @@ export const requiredComparisonJourneys = {
     ].map(title => owner('PLCChangedDataTypeMembers.test.tsx', title))),
   ],
   aois: [
+    ...['ACD', 'L5X'].flatMap(format => [
+      `marks the AOI definition for an order-only edit while leaving parameter values neutral through ${format}`,
+      `does not infer parameter order from equal duplicate-name sets through ${format}`,
+      `does not infer parameter order from case-ambiguous names through ${format}`,
+    ].map(title => owner('PLCAOIParameterOrder.test.tsx', title))),
+    ...['previous', 'current'].map(side => owner('PLCAOIParameterOrder.test.tsx',
+      `keeps ${side} unavailable ACD parameter headers from proving an order edit`)),
     owner('l5x-layout-diff/L5XLayoutDiffViewer.comparison.test.tsx', 'opens the changed AOI local declaration from the organizer at its exact array index'),
     owner('l5x-layout-diff/RoutineVariants.test.tsx', 'uses reported AOI declaration records in organizer navigation and leaves foreign changes outside Pretty'),
   ],
   modules: [
     owner('l5x-layout-diff/EntityDiffInspector.test.tsx', 'shows module headers and each native port without an export browser'),
     owner('l5x-layout-diff/comparison-organizer.occurrences.test.ts', 'uses actual change references to retain moved modules at both ancestor locations'),
+    owner('l5x-layout-diff/L5XLayoutDiffViewer.comparison.test.tsx', 'opens changed connection RPI with both values and units through the normal L5X viewer'),
+    owner('ACDDiffViewer.test.tsx', 'opens captured connection RPI once with both values and preserves each exact original'),
+    owner('l5x-layout-diff/ConnectionRpiComparison.test.tsx', 'keeps duplicate and reordered connections in independent revision tables without inferred pairs'),
   ],
   sources: [
     owner('ACDDiffViewer.test.tsx', 'keeps each physical file scoped when its descriptor and sidecar change together'),

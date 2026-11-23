@@ -8,6 +8,7 @@ import { TaskProgramInspector } from './TaskProgramInspector';
 
 import { SourceAttributeComparison, type SourceDocuments } from './SourceAttributeComparison';
 import { ModuleSourceDetails } from './ModuleSourceDetails';
+import { ConnectionRpiComparison } from './ConnectionRpiComparison';
 
 type Entity = Exclude<L5XDiffRenderableEntity, { kind: 'routine' | 'navigation' }>;
 const changeTone = (kind: L5XDiffAggregateChangeKind) => kind === 'added' ? 'text-theme-added'
@@ -44,6 +45,10 @@ const MetadataComparison = memo(function MetadataComparison({ entity, ...documen
   return <>
     <SourceAttributeComparison {...documents}
       oldValue={entity.oldValue} newValue={entity.newValue} />
+    {entity.target.kind === 'module' && (entity.propertyChanges?.some(change => change.property === 'connections')
+      || entity.changeKind === 'added' || entity.changeKind === 'removed') && <ConnectionRpiComparison
+      previous={(entity.oldValue as NormalizedModule | undefined)?.connections}
+      current={(entity.newValue as NormalizedModule | undefined)?.connections} />}
     {entity.aoiDiff && <section aria-label="AOI declaration changes" className="space-y-2 text-xs">
       <div className="h-96 min-h-0"><TagChangeTable title="AOI parameter changes" pairs={(entity.aoiDiff.parameterDiffs ?? [])
         .map(diff => ({ previous: diff.oldParameter, current: diff.newParameter }))} {...documents} /></div>
