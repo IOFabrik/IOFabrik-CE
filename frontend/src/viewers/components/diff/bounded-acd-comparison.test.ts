@@ -82,14 +82,16 @@ describe('bounded captured ACD adapter', () => {
     const b = items.find(item => item.kind === 'parameter' && item.name === 'B')!;
     const owner = items.find(item => item.kind === 'aoi')!;
     expect(summary.currentIds).toEqual(expect.arrayContaining([a.id, b.id, owner.id]));
-    expect(summary.itemChanges).toContainEqual({ id: a.id, kind: 'modified' });
-    expect(summary.itemChanges.some(change => change.id === b.id || change.id === owner.id)).toBe(false);
+    expect(summary.itemChanges).toContainEqual({ previousId: expect.any(String), currentId: a.id, kind: 'modified' });
+    expect(summary.itemChanges.some(change => change.currentId === b.id || change.currentId === owner.id)).toBe(false);
     const navigation = buildBoundedCapturedACDNavigation(comparison);
     const flatten = (nodes: readonly OrganizerNode[]): OrganizerNode[] => nodes.flatMap(node => [node, ...flatten(node.children ?? [])]);
     const all = flatten(navigation.navigationTree);
     expect(all.map(node => node.selectionId)).toContain(owner.id);
     const collection = [...navigation.selections.values()].find(selection => selection.title === 'Calc Parameters')!;
     expect(collection.collection?.items.map(item => item.id)).toEqual(expect.arrayContaining([a.id, b.id]));
+    expect(collection.collection?.changes).toEqual([{ subjectId: comparison.subjects[0].id,
+      previous: expect.objectContaining({ name: 'A', kind: 'parameter' }), current: a, kind: 'modified' }]);
     expect(all.find(node => node.selectionId === collection.id)?.change?.kind).toBe('modified');
     expect(all.find(node => node.selectionId === owner.id)?.change).toBeUndefined();
     const changed = flatten(changedOrganizerTree(navigation.navigationTree));
