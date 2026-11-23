@@ -60,8 +60,10 @@ export function SelectedTagChanges({ pair, showUsage, sourceComparison, ...docum
           })}
         </Fragment>} /> : <p className="text-theme-secondary">No tag or declaration changes.</p>}
     </div>
-    {inspect && (sourceComparison !== undefined ? sourceComparison
-      : <SourceAttributeComparison {...documents} oldValue={pair.previous} newValue={pair.current} />)}
+    {sourceComparison !== undefined ? <details open={inspect} onToggle={event => setInspect(event.currentTarget.open)}>
+      <summary className="cursor-pointer text-xs text-theme-secondary">Properties</summary>
+      {inspect && sourceComparison}
+    </details> : inspect && <SourceAttributeComparison {...documents} oldValue={pair.previous} newValue={pair.current} />}
   </div>;
 }
 
