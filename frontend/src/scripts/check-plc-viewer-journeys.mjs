@@ -61,10 +61,14 @@ export const requiredComparisonJourneys = {
     owner('ACDDiffViewer.test.tsx', 'restores the FBD sheet after releasing an inactive detail and keeps it mounted through Raw'),
   ],
   tags: [
+    ...['ACD', 'L5X'].flatMap(format => ['controller tags', 'program parameters', 'program tags', 'program local tags', 'AOI parameters', 'AOI local tags']
+      .map(collection => owner('PLCChangedDeclarations.test.tsx', `shows only Tag10 through the '${format}' viewer for one edit in '${collection}'`))),
+    owner('ACDChangedCollections.test.tsx', 'cancels and releases the previous expanded pair before opening another declaration'),
+    owner('ACDChangedCollections.test.tsx', 'keeps an ambiguous counterpart inspectable in Raw without inventing a changed pair'),
     owner('l5x-layout-diff/EntityDiffInspector.test.tsx', 'keeps same-name controller tags, program tags and locals under different owners separate'),
     owner('l5x-layout-diff/EntityDiffInspector.test.tsx', 'keeps a raw tag description change on its own row pair without expanding inferred members'),
     owner('bounded-acd-comparison.test.ts', 'marks only the changed inline parameter while keeping its sibling and owner neutral'),
-    owner('ACDIndexedCollection.test.tsx', 'searches either revision across the whole index and retains only one expanded model across scrolling'),
+    owner('ACDIndexedCollection.test.tsx', 'searches either revision of changed declarations and retains only one expanded model across scrolling'),
     owner('ACDBoundedDetails.ahu07.test.tsx', 'renders the controlled AHU07 preset edit once using the installed bounded selected models'),
     owner('l5x-layout-diff/TagChangeTable.test.tsx', 'renders adjacent paired semantic rows in default Name order and searches metadata only'),
   ],
