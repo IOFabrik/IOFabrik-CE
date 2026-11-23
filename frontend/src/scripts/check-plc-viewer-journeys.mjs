@@ -57,6 +57,8 @@ const browsingOwners = {
 // titles from another suite cannot stand in for a missing or filtered journey.
 export const requiredComparisonJourneys = {
   shell: [
+    ...['ACD', 'L5X'].map(format => owner('PLCProcessorField.test.tsx',
+      `shows one processor field without mirrored vendor metadata through the ${format} viewer`)),
     ...['ACD', 'L5X'].flatMap(format => [
       `compares a controller rename once through the ${format} viewer with exact previous and current names`,
       `keeps an unavailable previous controller unavailable through the ${format} viewer`,
