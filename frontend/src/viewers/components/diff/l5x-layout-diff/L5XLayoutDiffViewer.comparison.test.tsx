@@ -6,6 +6,7 @@ import { clearCachedL5XDiffTabState } from './useDiffTabs';
 import { diffDocuments, type DocumentDiff } from 'ladder-visualizer';
 import L5XDiffViewer from '../L5XDiffViewer';
 import { ComparisonSourceKind } from '../../../../../bindings/iofabrik/services/models';
+import { connectionDocument, moduleConnectionSource, rpiConnection } from '../connection-rpi.test-support';
 import { CaptureFileComparison } from '../../../../../bindings/iofabrik/services/gitservice';
 vi.mock('../../../../../bindings/iofabrik/services/gitservice', () => ({ CaptureFileComparison: vi.fn(), DiffCommitFileRaw: vi.fn(), DiffMergeReviewFileRaw: vi.fn(), DiffWorkingRaw: vi.fn() }));
 import { EditorView } from '@codemirror/view';
@@ -39,8 +40,42 @@ const taskSource = (current: boolean) => document(`<Tasks><Task Name="Periodic" 
 const parameters = readFileSync('src/viewers/components/shared/__fixtures__/l5x/program-parameters-v35.L5X', 'utf8');
 
 beforeEach(() => {
+  vi.mocked(CaptureFileComparison).mockClear();
   clearCachedL5XDiffTabState('/comparison|Test.L5X');
   setSources('');
+});
+
+it('opens changed connection RPI with both values and units through the normal L5X viewer', async () => {
+  const previous = connectionDocument(moduleConnectionSource(rpiConnection(11111)));
+  const current = connectionDocument(moduleConnectionSource(rpiConnection(22222)));
+  setSources(previous, current);
+  render(<L5XDiffViewer {...props} />);
+  fireEvent.click(await screen.findByRole('button', { name: '1756-EN2T Device' }));
+  const comparison = within(screen.getByRole('region', { name: 'Connection RPI comparison' }));
+  expect(comparison.getByRole('table', { name: 'Previous version connections' })).toHaveTextContent('11,111 microseconds');
+  expect(comparison.getByRole('table', { name: 'Current version connections' })).toHaveTextContent('22,222 microseconds');
+  fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
+  const before = await within(screen.getByRole('region', { name: 'Previous version original source' })).findByRole('textbox', { name: 'File content' });
+  const after = within(screen.getByRole('region', { name: 'Current version original source' })).getByRole('textbox', { name: 'File content' });
+  expect(EditorView.findFromDOM(before)!.state.sliceDoc()).toBe(previous);
+  expect(EditorView.findFromDOM(after)!.state.sliceDoc()).toBe(current);
+  expect(CaptureFileComparison).toHaveBeenCalled();
+});
+
+it('opens native module ports from both revisions through the captured L5X viewer', async () => {
+  const port = (id: string, type: string, address: string, upstream: string) =>
+    `<Port Id="${id}" Type="${type}" Address="${address}" Upstream="${upstream}"/>`;
+  const module = (ports: string) => document(`<Modules><Module Name="Bridge" CatalogNumber="1756-CNB" ParentModule="Local" ParentModPortId="1"><Ports>${ports}</Ports></Module></Modules>`);
+  setSources(module(port('1', 'ICP', '1', 'true') + port('2', 'ControlNet', '5', 'false')),
+    module(port('2', 'ControlNet', '15', 'false') + port('1', 'ICP', '1', 'true')));
+  render(<L5XDiffViewer {...props} />);
+  fireEvent.click(await screen.findByRole('button', { name: /1756-CNB Bridge/ }));
+  for (const [side, address] of [['Previous version', '5'], ['Current version', '15']]) {
+    const selected = within(screen.getByRole('region', { name: `${side} Port 2 exported properties` }));
+    for (const row of ['Id 2', 'Type ControlNet', `Address ${address}`, 'Upstream false'])
+      expect(selected.getByRole('row', { name: row })).toBeVisible();
+  }
+  expect(CaptureFileComparison).toHaveBeenCalledOnce();
 });
 
 it('opens task-only settings and schedules without comparison totals', async () => {
