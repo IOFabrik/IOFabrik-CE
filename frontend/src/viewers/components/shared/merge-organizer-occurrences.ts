@@ -3,7 +3,7 @@ import type { OrganizerNode } from './l5x-organizer-model';
 /** Display locations merge only when both their identity and label agree. */
 export function mergeOrganizerOccurrences(current: OrganizerNode[], previous: OrganizerNode[],
   onMatch?: (current: OrganizerNode, previous: OrganizerNode) => void): OrganizerNode[] {
-  const result = current.map(node => ({ ...node, children: node.children ? [...node.children] : undefined }));
+  const result: OrganizerNode[] = current.map(node => ({ ...node, children: node.children ? [...node.children] : undefined }));
   for (const old of previous) {
     const existing = result.find(node => node.key === old.key && node.label === old.label);
     if (existing) {
