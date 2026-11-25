@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"io"
 	"strconv"
 	"strings"
 	"sync"
@@ -74,11 +75,17 @@ func (g *GitService) ShowCommit(repoPath string, hash string) CommitDetail {
 // unbounded commit metadata/file inventories to fill memory. Git's effective
 // replacement controls remain in force rather than bypassing the project view.
 func (g *GitService) historyGit(ctx context.Context, repo string, args ...string) CommandResult {
+	return g.historyGitLimited(ctx, repo, maxTextViewerSize, args...)
+}
+
+func (g *GitService) historyGitLimited(ctx context.Context, repo string, limit int, args ...string) CommandResult {
 	read := *g.runner
 	read.localRead = true
 	var output, diagnostic comparisonPolicyBuffer
-	output.limit, diagnostic.limit = maxTextViewerSize, maxTextViewerSize
-	result := read.runWithWriters(ctx, repo, &output, &diagnostic, GitPath(), args...)
+	output.limit, diagnostic.limit = limit, limit
+	// Expose Write alone so os/exec cannot use the embedded bytes.Buffer's
+	// ReadFrom method and bypass the output limit.
+	result := read.runWithWriters(ctx, repo, struct{ io.Writer }{&output}, struct{ io.Writer }{&diagnostic}, GitPath(), args...)
 	result.Stdout, result.Stderr = output.String(), diagnostic.String()
 	return result
 }

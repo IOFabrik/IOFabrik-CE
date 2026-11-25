@@ -1,6 +1,7 @@
 package services
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -302,5 +303,41 @@ func TestHistoryQueriesDoNotRunCleanFilters(t *testing.T) {
 	}
 	if _, err := os.Stat(marker); !os.IsNotExist(err) {
 		t.Fatalf("History executed a clean filter: %v", err)
+	}
+}
+
+func TestHistoryGitBoundsSubprocessStreams(t *testing.T) {
+	const limit = 32
+	for _, stream := range []string{"stdout", "stderr"} {
+		for _, size := range []int{limit, limit + 1} {
+			name := stream + "/at-limit"
+			if size > limit {
+				name = stream + "/overflow"
+			}
+			t.Run(name, func(t *testing.T) {
+				payload := strings.Repeat("x", size)
+				command := "!printf '%s' '" + payload + "'"
+				if stream == "stderr" {
+					command += " >&2"
+				}
+				service := NewGitService()
+				ctx, cancel := context.WithTimeout(context.Background(), service.runner.Timeout)
+				defer cancel()
+				// Git's shell is available on Windows too. This exercises the
+				// os/exec stream-copy path with a real command and tiny output.
+				result := service.historyGitLimited(ctx, t.TempDir(), limit, "-c", "alias.history-bound="+command, "history-bound")
+				output := result.Stdout
+				if stream == "stderr" {
+					output = result.Stderr
+				}
+				if size > limit {
+					if result.Success || result.Error == "" || len(output) > limit {
+						t.Fatalf("subprocess exceeded its output bound: success=%v bytes=%d error=%q", result.Success, len(output), result.Error)
+					}
+				} else if !result.Success || output != payload {
+					t.Fatalf("bounded subprocess output changed: %+v", result)
+				}
+			})
+		}
 	}
 }
