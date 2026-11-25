@@ -163,6 +163,36 @@ func TestCaptureACDComparisonRejectsNoncanonicalTreeMode(t *testing.T) {
 	}
 }
 
+func TestCaptureACDComparisonBoundsExpandedTreeListing(t *testing.T) {
+	repo, _ := acdGitIntegrityFixture(t, "sha1")
+	// Eighteen distinct trees produce a bounded 131071 directory records, with
+	// no additional files. Shared empty subtrees must not evade the byte limit.
+	child := acdGitIntegrityObject(t, repo, "tree", nil)
+	for range 16 {
+		oid, err := hex.DecodeString(child)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw := append([]byte("40000 a\x00"), oid...)
+		raw = append(append(raw, []byte("40000 b\x00")...), oid...)
+		child = acdGitIntegrityObject(t, repo, "tree", raw)
+	}
+	oid, err := hex.DecodeString(child)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tree := strings.TrimSpace(actionGit(t, repo, "rev-parse", "HEAD^{tree}"))
+	tree = acdGitIntegrityReplaceTree(t, repo, tree, "", func(raw []byte) []byte {
+		return append(append(raw, []byte("40000 zz-shared\x00")...), oid...)
+	})
+	commit := strings.TrimSpace(actionGit(t, repo, "commit-tree", tree, "-p", "HEAD", "-m", "Controlled shared-tree expansion"))
+	got := NewGitService().CaptureACDComparison(t.Context(), repo,
+		FileComparisonRequest{Kind: "refs", Path: browseACD, OldRef: commit, NewRef: commit})
+	if !got.HasError || got.Identity != "" || len(got.OldRevision.Files) != 0 || len(got.NewRevision.Files) != 0 {
+		t.Fatal("expanded tree listing bypassed the capture metadata limit")
+	}
+}
+
 func TestCaptureACDComparisonPreservesEffectiveBlobReplacementIdentity(t *testing.T) {
 	for _, control := range []string{"chain", "custom-base", "config-disabled", "environment-disabled"} {
 		t.Run(control, func(t *testing.T) {

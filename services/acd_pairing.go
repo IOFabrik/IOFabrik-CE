@@ -42,12 +42,17 @@ func readACDTree(ctx context.Context, runner *CommandRunner, repo, revision stri
 		return nil, err
 	}
 	trees := map[string]bool{rootObject: true}
-	listed := read.RunWithContext(queryCtx, repo, GitPath(), "ls-tree", "-r", "-t", "-l", "-z", tree)
+	// A small shared-tree DAG can expand into many directory paths. Bound the
+	// listing before buffering or allocating its flattened inventory.
+	var listing, diagnostic comparisonPolicyBuffer
+	listing.limit, diagnostic.limit = maxTextViewerSize, maxTextViewerSize
+	// Expose Write only: bytes.Buffer.ReadFrom would bypass the byte limit.
+	listed := read.runWithWriters(queryCtx, repo, struct{ io.Writer }{&listing}, struct{ io.Writer }{&diagnostic}, GitPath(), "ls-tree", "-r", "-t", "-l", "-z", tree)
 	if !listed.Success {
 		return nil, fmt.Errorf("snapshot files are unavailable")
 	}
 	snapshot := &gitACDSnapshot{runner: &read, ctx: ctx, repo: repo, tree: tree, files: map[string]acdpair.Entry{}, objects: map[string]string{}}
-	for _, record := range strings.Split(listed.Stdout, "\x00") {
+	for _, record := range strings.Split(listing.String(), "\x00") {
 		if record == "" {
 			continue
 		}
@@ -83,7 +88,7 @@ func readACDTree(ctx context.Context, runner *CommandRunner, repo, revision stri
 			snapshot.objects[p] = object
 		}
 	}
-	if err := snapshot.validateTrees(queryCtx, trees, int64(len(listed.Stdout))); err != nil {
+	if err := snapshot.validateTrees(queryCtx, trees, int64(listing.Len())); err != nil {
 		return nil, err
 	}
 	return snapshot, nil
