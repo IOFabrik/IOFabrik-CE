@@ -301,14 +301,17 @@ func (g *GitService) captureHistoricalACD(ctx context.Context, tree *gitACDSnaps
 		digests, err = tree.hashBlobs(ctx, objects, captured)
 	}
 	if err != nil {
-		result.finish(ACDPreviewUnreadable, acdpair.Digest{})
-		return result
+		if errors.Is(err, errACDGitObjectIdentity) {
+			status = ACDPreviewInvalid
+		} else {
+			status = ACDPreviewUnreadable
+		}
 	}
 	digest := digests[sourceOID]
 	if exists && digest.SHA256 != "" {
 		result.revision.SourceKind = ComparisonSourceFile
 	}
-	if data, ok := captured[sourceOID]; ok && sourceEntry.Size <= 1024 {
+	if data, ok := captured[sourceOID]; ok && digest.SHA256 != "" && sourceEntry.Size <= 1024 {
 		if identity, pointer, e := acdpair.LFSPointer(data); pointer {
 			if e != nil {
 				result.revision.SourceKind = ComparisonSourceUnavailable
@@ -320,7 +323,9 @@ func (g *GitService) captureHistoricalACD(ctx context.Context, tree *gitACDSnaps
 		}
 	}
 	for _, name := range selectedNames {
-		result.bytes[name] = captured[tree.objects[name]]
+		if _, verified := digests[tree.objects[name]]; verified {
+			result.bytes[name] = captured[tree.objects[name]]
+		}
 	}
 	if status == ACDPreviewVerified {
 		if _, ok := result.bytes[result.revision.PreviewPath+"/"+acdpair.ManifestName]; !ok {

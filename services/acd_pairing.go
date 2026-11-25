@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"iofabrik/internal/acdpair"
@@ -32,7 +33,16 @@ func readACDTree(ctx context.Context, runner *CommandRunner, repo, revision stri
 		return nil, fmt.Errorf("snapshot is unavailable")
 	}
 	tree := strings.TrimSpace(resolved.Stdout)
-	listed := read.RunWithContext(queryCtx, repo, GitPath(), "ls-tree", "-r", "-l", "-z", tree)
+	resolveObject, err := acdGitObjectResolver(queryCtx, &read, repo)
+	if err != nil {
+		return nil, err
+	}
+	rootObject, err := resolveObject(tree)
+	if err != nil {
+		return nil, err
+	}
+	trees := map[string]bool{rootObject: true}
+	listed := read.RunWithContext(queryCtx, repo, GitPath(), "ls-tree", "-r", "-t", "-l", "-z", tree)
 	if !listed.Success {
 		return nil, fmt.Errorf("snapshot files are unavailable")
 	}
@@ -45,6 +55,14 @@ func readACDTree(ctx context.Context, runner *CommandRunner, repo, revision stri
 		fields := strings.Fields(metadata)
 		if !ok || len(fields) != 4 {
 			return nil, fmt.Errorf("invalid tree entry")
+		}
+		object, err := resolveObject(fields[2])
+		if err != nil {
+			return nil, err
+		}
+		if fields[1] == "tree" {
+			trees[object] = true
+			continue
 		}
 		size, err := strconv.ParseInt(fields[3], 10, 64)
 		if (fields[3] == "-" || fields[3] == "BAD") && fields[1] == "blob" && read.localRead {
@@ -62,8 +80,11 @@ func readACDTree(ctx context.Context, runner *CommandRunner, repo, revision stri
 		}
 		snapshot.files[p] = acdpair.Entry{Mode: fields[0], Size: size}
 		if fields[1] == "blob" {
-			snapshot.objects[p] = fields[2]
+			snapshot.objects[p] = object
 		}
+	}
+	if err := snapshot.validateTrees(queryCtx, trees, int64(len(listed.Stdout))); err != nil {
+		return nil, err
 	}
 	return snapshot, nil
 }
@@ -77,12 +98,10 @@ func (s *gitACDSnapshot) Read(p string) ([]byte, error) {
 	}
 	ctx, cancel := context.WithTimeout(s.ctx, s.runner.Timeout)
 	defer cancel()
-	var out, diagnostic bytes.Buffer
-	result := s.runner.runWithWriters(ctx, s.repo, &out, &diagnostic, GitPath(), "cat-file", "blob", s.tree+":"+p)
-	if !result.Success {
-		return nil, fmt.Errorf("stored file is unavailable")
-	}
-	return out.Bytes(), nil
+	oid := s.objects[p]
+	captured := map[string][]byte{oid: nil}
+	_, err := s.hashBlobs(ctx, map[string]int64{oid: entry.Size}, captured)
+	return captured[oid], err
 }
 
 func (s *gitACDSnapshot) Digest(p string) (acdpair.Digest, error) {
@@ -147,22 +166,28 @@ func (s *gitACDSnapshot) hashBlobs(ctx context.Context, objects map[string]int64
 	_ = writer.Close()
 	err := <-parsed
 	if !result.Success {
-		return nil, fmt.Errorf("cannot read stored paired blobs: %s", result.Error)
+		return digests, fmt.Errorf("cannot read stored paired blobs: %s", result.Error)
 	}
 	if err != nil {
-		return nil, err
+		return digests, err
 	}
 	return digests, nil
 }
 
 func readACDBlobBatch(input io.Reader, oids []string, sizes map[string]int64, digests map[string]acdpair.Digest, captured map[string][]byte) error {
 	reader := bufio.NewReader(input)
+	var invalid error
 	for _, oid := range oids {
 		header, err := reader.ReadString('\n')
 		if err != nil {
 			return fmt.Errorf("cannot read stored blob header: %w", err)
 		}
 		fields := strings.Fields(header)
+		if len(fields) == 2 && fields[0] == oid && fields[1] == "missing" {
+			delete(captured, oid)
+			invalid = fmt.Errorf("stored blob is unavailable")
+			continue
+		}
 		if len(fields) != 3 || fields[0] != oid || fields[1] != "blob" {
 			return fmt.Errorf("unexpected stored blob header")
 		}
@@ -171,13 +196,17 @@ func readACDBlobBatch(input io.Reader, oids []string, sizes map[string]int64, di
 			return fmt.Errorf("unexpected stored blob size")
 		}
 		var digest acdpair.Digest
+		objectHash, err := acdGitObjectHash(oid, "blob", size)
+		if err != nil {
+			return err
+		}
+		payload := io.TeeReader(io.LimitReader(reader, size), objectHash)
+		var data []byte
 		if _, keep := captured[oid]; keep {
-			var data []byte
-			data, err = io.ReadAll(io.LimitReader(reader, size))
-			captured[oid] = data
+			data, err = io.ReadAll(payload)
 			digest = acdpair.HashBytes(data)
 		} else {
-			digest, err = acdpair.Hash(io.LimitReader(reader, size))
+			digest, err = acdpair.Hash(payload)
 		}
 		if err != nil || digest.SizeBytes != size {
 			return fmt.Errorf("incomplete stored blob")
@@ -185,12 +214,20 @@ func readACDBlobBatch(input io.Reader, oids []string, sizes map[string]int64, di
 		if terminator, err := reader.ReadByte(); err != nil || terminator != '\n' {
 			return fmt.Errorf("invalid stored blob terminator")
 		}
+		if hex.EncodeToString(objectHash.Sum(nil)) != oid {
+			delete(captured, oid)
+			invalid = errACDGitObjectIdentity
+			continue
+		}
+		if _, keep := captured[oid]; keep {
+			captured[oid] = data
+		}
 		digests[oid] = digest
 	}
 	if _, err := reader.ReadByte(); err != io.EOF {
 		return fmt.Errorf("unexpected stored blob output")
 	}
-	return nil
+	return invalid
 }
 
 func verifyACDRevision(runner *CommandRunner, repo, revision string, parents ...string) error {
