@@ -14,6 +14,8 @@ import { ViewerHeader } from './ViewerHeader';
 import { getPathFileName } from './path-utils';
 import type { ViewerConfig, ViewerProps } from '../../registry/viewer-registry';
 import { ICON_SIZES } from '../../../shared/constants';
+import { isPreviewProgressFile } from '../../../shared/constants/file-utils';
+import PreviewLoadingProgress from '../../../shared/ui/PreviewLoadingProgress';
 
 // ============================================================================
 // Loading Fallback
@@ -21,21 +23,19 @@ import { ICON_SIZES } from '../../../shared/constants';
 
 interface LoadingFallbackProps {
   fileName?: string;
+  showProgress: boolean;
 }
 
-/**
- * Loading spinner shown while lazy-loaded viewers are being fetched.
- */
-function LoadingFallback({ fileName }: LoadingFallbackProps): ReactElement {
+function LoadingFallback({ fileName, showProgress }: LoadingFallbackProps): ReactElement {
+  const label = fileName ? `Loading viewer for ${fileName}...` : 'Loading viewer...';
   return (
     <div className="flex flex-col items-center justify-center h-full gap-3">
-      <Loader2 
-        size={ICON_SIZES.lg} 
-        className="animate-spin text-theme-secondary" 
-      />
-      <span className="text-sm text-theme-muted">
-        {fileName ? `Loading viewer for ${fileName}...` : 'Loading viewer...'}
-      </span>
+      {showProgress ? <PreviewLoadingProgress label={label} className="text-sm text-theme-muted" /> : (
+        <>
+          <Loader2 size={ICON_SIZES.lg} className="animate-spin text-theme-secondary" />
+          <span className="text-sm text-theme-muted">{label}</span>
+        </>
+      )}
     </div>
   );
 }
@@ -100,7 +100,7 @@ function ViewerRendererInner({
           />
         )}
         <div className="flex-1 overflow-hidden">
-          <Suspense fallback={<LoadingFallback fileName={fileName} />}>
+          <Suspense fallback={<LoadingFallback fileName={fileName} showProgress={isPreviewProgressFile(filePath)} />}>
             <ViewerComponent {...viewerProps} />
           </Suspense>
         </div>

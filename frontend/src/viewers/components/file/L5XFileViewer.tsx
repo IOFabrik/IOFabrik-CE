@@ -1,5 +1,6 @@
 import { lazy, memo } from 'react';
 import type { ViewerProps } from '../../registry/viewer-registry';
+import { isPreviewProgressFile } from '../../../shared/constants/file-utils';
 import PlcModeViewer from '../shared/PlcModeViewer';
 import TextViewer from './TextViewer';
 
@@ -10,6 +11,7 @@ function L5XFileViewer(props: ViewerProps): JSX.Element {
     <PlcModeViewer
       key={props.filePath}
       filePath={props.filePath}
+      showLoadingProgress={isPreviewProgressFile(props.filePath)}
       pretty={(onShowRaw, onParserNoticesChange, onShowPretty) => <L5XViewer {...props} onShowRaw={onShowRaw} onParserNoticesChange={onParserNoticesChange} onShowPretty={onShowPretty} />}
       raw={<TextViewer {...props} />}
     />

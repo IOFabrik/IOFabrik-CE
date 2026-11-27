@@ -1036,13 +1036,16 @@ describe('Explorer ACD preview', () => {
         filePath: acdPath, startedAt: 0, operationId: 'replacement', message: '' };
       mocks.subscribers.forEach(notify => notify());
     });
-    expect(await screen.findByText('Checking preview…')).toBeVisible();
+    const progress = await screen.findByRole('progressbar', { name: 'Checking preview…' });
+    expect(progress).toBeVisible();
+    expect(progress).not.toHaveAttribute('aria-valuenow');
     expect(screen.queryByLabelText('Original content')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Controller Fixture' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Pretty' })).toHaveAttribute('aria-pressed', 'true');
     expect(mocks.release).toHaveBeenCalledWith('C:\\Project', 'Controls/Fixture.ACD', 'old');
     await act(async () => finish(capture(fixture({ [routines + 'Logic.st']: 'NewCount := 42;\r\n' }), 'new')));
     expect(await screen.findByRole('button', { name: 'Controller Fixture' })).toBeVisible();
+    expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
     expect(await screen.findByRole('tab', { name: 'Logic' })).toHaveAttribute('aria-selected', 'true');
     expect(await screen.findByText('NewCount', { exact: true })).toBeVisible();
   });

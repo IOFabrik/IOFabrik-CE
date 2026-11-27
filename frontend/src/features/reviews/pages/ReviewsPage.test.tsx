@@ -376,16 +376,27 @@ describe('ReviewsPage', () => {
     expect(screen.getByTestId('change-request-detail-loading')).toBeInTheDocument();
   });
 
-  it('reports snapshot progress instead of a diff while the changed files download', () => {
+  it.each([
+    ['logic/Mixer.L5X', true],
+    ['logic/Mixer.ACD', true],
+    ['logic/Mixer.L5K', false],
+    ['logic/Mixer.preview/RSLogix5000Content/Controller.xml', false],
+  ])('reports snapshot progress for %s while the changed files download', (path, showBar) => {
     repoState.changeRequestError = null;
     repoState.selectedChangeRequest = { number: 42 } as GitHubChangeRequest;
-    repoState.selectedChangeRequestFilePath = 'logic/Mixer.L5X';
-    repoState.changeRequestFiles = [{ path: 'logic/Mixer.L5X', status: 'modified', additions: 1, deletions: 0 }];
+    repoState.changeRequestFiles = [{ path, status: 'modified', additions: 1, deletions: 0 }];
     repoState.isPreparingChangeRequestSnapshot = true;
 
     render(<ReviewsPage />);
+    expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
+    repoState.selectedChangeRequestFilePath = path;
+    updateRepo();
 
     expect(screen.getByTestId('change-request-preview-preparing')).toBeInTheDocument();
+    expect(screen.getByText('Downloading the changed files')).toBeVisible();
+    const progress = screen.queryByRole('progressbar', { name: 'Downloading the changed files' });
+    if (showBar) expect(progress).toBeVisible();
+    else expect(progress).not.toBeInTheDocument();
     expect(screen.queryByTestId('diff-renderer')).not.toBeInTheDocument();
   });
 
@@ -405,7 +416,9 @@ describe('ReviewsPage', () => {
 
     render(<ReviewsPage />);
 
+    expect(screen.getByRole('progressbar', { name: 'Preparing this file' })).toBeVisible();
     const renderer = await screen.findByTestId('diff-renderer');
+    expect(screen.queryByRole('progressbar', { name: 'Preparing this file' })).not.toBeInTheDocument();
     expect(renderer).toHaveAttribute('data-old-ref', 'refs/iofabrik/change-requests/42/base');
     expect(renderer).toHaveAttribute('data-new-ref', 'refs/iofabrik/change-requests/42/head');
     expect(ensureFileContent).toHaveBeenCalledWith(

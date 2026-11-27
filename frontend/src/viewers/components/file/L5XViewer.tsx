@@ -19,6 +19,8 @@ import { memo, useState, useEffect, useCallback, useMemo, useRef, type ReactNode
 import { Cpu, AlertCircle } from 'lucide-react';
 import { ReadTextFile } from '../../../../bindings/iofabrik/services/filesystemservice';
 import { ICON_SIZES } from '../../../shared/constants';
+import { isPreviewProgressFile } from '../../../shared/constants/file-utils';
+import PreviewLoadingProgress from '../../../shared/ui/PreviewLoadingProgress';
 import { onEvent } from '../../../shared/runtime/events';
 import type { ViewerProps } from '../../registry/viewer-registry';
 import { invalidateCachedContent, useCachedContent } from '../../registry/viewer-cache';
@@ -452,12 +454,15 @@ export const L5XDocumentViewer = memo(function L5XDocumentViewer({
   // Loading state
   if (isLoading) {
     const fileName = getPathFileName(filePath);
+    const label = `Parsing ${fileName}...`;
     return (
       <div className="flex items-center justify-center h-full text-theme-secondary">
-        <div className="animate-pulse flex items-center gap-2">
-          <Cpu size={ICON_SIZES.md} />
-          <span>Parsing {fileName}...</span>
-        </div>
+        {isPreviewProgressFile(filePath) ? <PreviewLoadingProgress label={label} /> : (
+          <div className="animate-pulse flex items-center gap-2">
+            <Cpu size={ICON_SIZES.md} />
+            <span>{label}</span>
+          </div>
+        )}
       </div>
     );
   }

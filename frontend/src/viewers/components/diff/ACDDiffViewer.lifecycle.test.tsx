@@ -84,6 +84,20 @@ beforeEach(() => {
 });
 
 describe('captured ACD review lifetime', () => {
+  it('shows pane progress for an ACD file until the comparison opens', async () => {
+    const pending = deferred();
+    bridge.capture.mockReturnValueOnce(pending.promise);
+    const filePath = 'Projects/Plant.ACD';
+    render(<ACDDiffViewer {...buildWorkingTreeDiffRequest({
+      repoPath: '/repo', filePath, absoluteFilePath: `/repo/${filePath}`, fileStatus: 'modified',
+    })} />);
+
+    expect(await screen.findByRole('progressbar', { name: 'Loading complete comparison…' })).toBeVisible();
+    await act(async () => pending.resolve(pair('review-A', 1, 2)));
+    expect(await screen.findByRole('table', { name: 'Structured Text comparison' })).toBeVisible();
+    expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
+  });
+
   it.each(['review-A', 'review-B'])('scopes Pretty state to published identity %s while preserving independent Raw selection', async identity => {
     const next = deferred();
     render(<DiffRenderer {...request} />);

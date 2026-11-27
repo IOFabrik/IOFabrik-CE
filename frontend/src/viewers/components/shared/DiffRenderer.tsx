@@ -2,11 +2,9 @@ import { memo, Suspense, useMemo } from 'react';
 import { Loader2 } from 'lucide-react';
 
 import { ICON_SIZES } from '../../../shared/constants';
-import {
-  resolveDiffViewer,
-  type DiffRenderRequest,
-  type DiffViewerConfig,
-} from '../../registry/diff-registry';
+import { isPreviewProgressFile } from '../../../shared/constants/file-utils';
+import PreviewLoadingProgress from '../../../shared/ui/PreviewLoadingProgress';
+import { resolveDiffViewer, type DiffRenderRequest } from '../../registry/diff-registry';
 import { ensureBuiltInDiffViewersRegistered } from '../../registry/diff-builtins';
 
 interface DiffRendererProps extends DiffRenderRequest {
@@ -14,15 +12,19 @@ interface DiffRendererProps extends DiffRenderRequest {
 }
 
 interface DiffLoadingFallbackProps {
-  viewer?: DiffViewerConfig;
-  loadingLabel?: string;
+  label: string;
+  showProgress: boolean;
 }
 
-function DiffLoadingFallback({ viewer, loadingLabel }: DiffLoadingFallbackProps): JSX.Element {
+function DiffLoadingFallback({ label, showProgress }: DiffLoadingFallbackProps): JSX.Element {
   return (
     <div className="flex items-center justify-center h-full gap-2 text-theme-secondary">
-      <Loader2 size={ICON_SIZES.md} className="animate-spin" />
-      <span className="text-sm">{loadingLabel ?? `Loading ${viewer?.name?.toLowerCase() ?? 'diff viewer'}…`}</span>
+      {showProgress ? <PreviewLoadingProgress label={label} className="text-sm" /> : (
+        <>
+          <Loader2 size={ICON_SIZES.md} className="animate-spin" />
+          <span className="text-sm">{label}</span>
+        </>
+      )}
     </div>
   );
 }
@@ -45,9 +47,10 @@ function DiffRendererInner(props: DiffRendererProps): JSX.Element {
   }
 
   const ViewerComponent = viewer.component;
+  const loadingLabel = props.loadingLabel ?? `Loading ${viewer.name?.toLowerCase() ?? 'diff viewer'}…`;
 
   return (
-    <Suspense fallback={<DiffLoadingFallback viewer={viewer} loadingLabel={props.loadingLabel} />}>
+    <Suspense fallback={<DiffLoadingFallback label={loadingLabel} showProgress={isPreviewProgressFile(props.filePath)} />}>
       <ViewerComponent {...props} />
     </Suspense>
   );
