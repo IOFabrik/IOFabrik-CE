@@ -24,6 +24,7 @@ type ACDComparisonFile struct {
 	Path          string `json:"path"`
 	Size          int64  `json:"size"`
 	ContentBase64 string `json:"contentBase64"`
+	XMLHeaderEnd  int64  `json:"xmlHeaderEnd,omitempty"`
 }
 type ACDComparisonRevision struct {
 	SourceKind      ComparisonSourceKind `json:"sourceKind"`
@@ -60,7 +61,14 @@ type ACDComparisonCapture struct {
 // CaptureACDComparison owns the complete selected project pair. No browsing cache,
 // SDK work, network download, or deferred content request participates in this query.
 func (g *GitService) CaptureACDComparison(ctx context.Context, repoPath string, request FileComparisonRequest) ACDComparisonCapture {
-	return g.captureACDComparison(ctx, repoPath, request, nil)
+	capture := g.captureACDComparison(ctx, repoPath, request, nil)
+	if !capture.HasError {
+		g.prepareCapturedACDHeaders(ctx, &capture)
+		if ctx.Err() != nil {
+			return failedACDComparison(acdComparisonRetry)
+		}
+	}
+	return capture
 }
 
 const acdComparisonRetry = "The project changed while the comparison loaded. Reload to compare the current files."

@@ -206,6 +206,14 @@ Collapsing or filtering out that declaration releases its model and pending work
 captured bytes. It has no repository path, source cache, or filesystem access.
 Original bytes and their signed inventory remain unchanged.
 
+After capture verification completes, Go prepares optional `xmlHeaderEnd` byte
+offsets for verified XML originals. Each offset is published only after the
+existing whole-document validation succeeds. The captured source adapter reads
+that exact prefix locally and enforces the caller's byte limit and cancellation.
+Missing offsets retain the immutable-byte projection path, including its errors
+and timeout. Preparation does not change Raw availability, the captured source
+identity, or the watch baseline. It retains no additional header copy or cache.
+
 Opening the repository's changed-file list does not load every PLC comparison.
 Full-file browsing retains its selected-content delivery. Capture size limits,
 path checks, and resource guards remain in effect

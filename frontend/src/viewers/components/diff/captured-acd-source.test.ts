@@ -1,10 +1,20 @@
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { capturedACDSource, capturedByteRange } from './captured-acd-source';
 import { revision, tagPath } from './acd-comparison-fixtures.test-support';
 import { ACDComparisonRevision } from '../../../../bindings/iofabrik/services/models';
 
 const bridge = vi.hoisted(() => ({ project: vi.fn() }));
 vi.mock('../../../../bindings/iofabrik/services/gitservice', () => ({ ProjectCapturedACDPreviewXML: bridge.project }));
+
+const preparedHeader = '\uFEFF<?xml version="1.0" encoding="utf-8"?>\r\n<!-- λ -->\r\n<Tag Name="温度" DataType="DINT">';
+const preparedBytes = Buffer.from(preparedHeader);
+function preparedRevision(header = preparedHeader) {
+  const captured = ACDComparisonRevision.createFrom(revision(2, undefined, { [tagPath]: `${header}<Data>23</Data></Tag>` }));
+  captured.files.find(file => file.path === tagPath)!.xmlHeaderEnd = Buffer.byteLength(header);
+  return captured;
+}
+
+beforeEach(() => vi.clearAllMocks());
 
 describe('immutable captured preview source', () => {
   it('returns exact requested bytes across base64 boundaries and UTF-8 characters', () => {
@@ -26,9 +36,92 @@ describe('immutable captured preview source', () => {
     expect(source.original(`${captured.previewPath}/${tagPath}`)).toBeUndefined();
   });
 
-  it('projects only the selected immutable file and cancels against the capture lifetime', async () => {
+  it('reads the exact prepared BOM, CRLF, and UTF-8 header without a bridge call', async () => {
+    const source = capturedACDSource(preparedRevision(), new AbortController().signal);
+    expect(await source.source.readXmlHeader!(tagPath, preparedBytes.length)).toEqual(new Uint8Array(preparedBytes));
+    expect(await source.source.readXmlHeader!(tagPath, 16 * 1024)).toEqual(new Uint8Array(preparedBytes));
+    expect(bridge.project).not.toHaveBeenCalled();
+    source.dispose();
+  });
+
+  it('freezes the prepared offset and returns fresh header bytes for each caller', async () => {
+    const captured = preparedRevision();
+    const file = captured.files.find(file => file.path === tagPath)!;
+    const source = capturedACDSource(captured, new AbortController().signal);
+    const first = await source.source.readXmlHeader!(tagPath, 1024);
+    first[0] = 0;
+    file.xmlHeaderEnd = 1;
+    file.contentBase64 = '';
+    file.size = 0;
+    const second = await source.source.readXmlHeader!(tagPath, 1024);
+    expect(second).not.toBe(first);
+    expect(second).toEqual(new Uint8Array(preparedBytes));
+    expect(await source.source.readBytes(tagPath, { offset: 0, length: preparedBytes.length })).toEqual(second);
+    expect(source.original(`${captured.previewPath}/${tagPath}`)!.subarray(0, preparedBytes.length)).toEqual(second);
+    expect(bridge.project).not.toHaveBeenCalled();
+    source.dispose();
+  });
+
+  it.each([-1, 0, 0.5, preparedBytes.length - 1, 16 * 1024 + 1, NaN, Infinity])(
+    'rejects the prepared header byte limit %s locally', async limit => {
+      const source = capturedACDSource(preparedRevision(), new AbortController().signal);
+      await expect(source.source.readXmlHeader!(tagPath, limit)).rejects.toThrow(
+        'PREVIEW_PROJECTION_LIMIT_EXCEEDED: The requested structure exceeds the projection size limit. Use Raw to inspect its original bytes.');
+      expect(bridge.project).not.toHaveBeenCalled();
+      source.dispose();
+    });
+
+  it.each(['selected', 'capture', 'disposed'] as const)('rejects prepared headers after %s cancellation', async cancellation => {
+    const capture = new AbortController(), selected = new AbortController();
+    const source = capturedACDSource(preparedRevision(), capture.signal);
+    const bound = source.source.withSignal!(selected.signal);
+    if (cancellation === 'selected') selected.abort();
+    else if (cancellation === 'capture') capture.abort();
+    else source.dispose();
+    await expect(bound.readXmlHeader!(tagPath, 1024)).rejects.toMatchObject({ name: 'AbortError' });
+    if (cancellation === 'selected') {
+      expect(capture.signal.aborted).toBe(false);
+      expect(await source.source.readXmlHeader!(tagPath, 1024)).toEqual(new Uint8Array(preparedBytes));
+    }
+    expect(bridge.project).not.toHaveBeenCalled();
+    source.dispose();
+  });
+
+  it('rechecks selected cancellation after decoding a prepared header', async () => {
+    const selected = new AbortController();
+    const source = capturedACDSource(preparedRevision(), new AbortController().signal);
+    const decode = globalThis.atob;
+    const decoding = vi.spyOn(globalThis, 'atob').mockImplementation(base64 => {
+      const result = decode(base64);
+      selected.abort();
+      return result;
+    });
+    try {
+      await expect(source.source.withSignal!(selected.signal).readXmlHeader!(tagPath, 1024)).rejects.toMatchObject({ name: 'AbortError' });
+      expect(bridge.project).not.toHaveBeenCalled();
+    } finally {
+      decoding.mockRestore();
+      source.dispose();
+    }
+  });
+
+  it('keeps non-header projections on the immutable-byte bridge for prepared files', async () => {
+    const captured = preparedRevision();
+    const file = captured.files.find(file => file.path === tagPath)!;
+    const originalBase64 = file.contentBase64;
+    const source = capturedACDSource(captured, new AbortController().signal);
+    file.contentBase64 = '';
+    const schema = '<Tag><Data/></Tag>';
+    bridge.project.mockReturnValue({ cancelOn: vi.fn(async () => Buffer.from(schema).toString('base64')) });
+    expect(new TextDecoder().decode(await source.source.readXmlSchema!(tagPath, 1024))).toBe(schema);
+    expect(bridge.project).toHaveBeenCalledExactlyOnceWith(originalBase64, expect.objectContaining({ kind: 'schema', maxBytes: 1024 }));
+    source.dispose();
+  });
+
+  it.each([undefined, 0])('projects only the selected immutable file when its offset is %s and cancels against the capture lifetime', async offset => {
     const controller = new AbortController();
     const captured = ACDComparisonRevision.createFrom(revision(2));
+    captured.files.find(file => file.path === tagPath)!.xmlHeaderEnd = offset;
     const source = capturedACDSource(captured, controller.signal);
     const header = '<Tag Name="Value" DataType="DINT"/>';
     const cancelOn = vi.fn(async (_signal: AbortSignal) => Buffer.from(header).toString('base64'));
@@ -41,7 +134,18 @@ describe('immutable captured preview source', () => {
     controller.abort();
     expect(boundSignal.aborted).toBe(true);
     await expect(source.source.readXmlHeader!(tagPath, 1024)).rejects.toMatchObject({ name: 'AbortError' });
+    source.dispose();
   });
+
+  it.each(['INVALID_XML', 'PARSE_TIMEOUT', 'PREVIEW_PROJECTION_LIMIT_EXCEEDED'])(
+    'preserves the %s bridge failure for an unprepared header', async code => {
+      const source = capturedACDSource(ACDComparisonRevision.createFrom(revision(2)), new AbortController().signal);
+      const failure = new Error(`${code}: captured projection rejected`);
+      bridge.project.mockReturnValue({ cancelOn: vi.fn(async () => { throw failure; }) });
+      await expect(source.source.readXmlHeader!(tagPath, 1024)).rejects.toBe(failure);
+      expect(bridge.project).toHaveBeenCalledOnce();
+      source.dispose();
+    });
 
   it('binds selected projection cancellation without aborting its immutable capture', async () => {
     const captured = ACDComparisonRevision.createFrom(revision(2));
@@ -65,5 +169,22 @@ describe('immutable captured preview source', () => {
     const wrongSize = ACDComparisonRevision.createFrom(revision(2));
     wrongSize.files[0].size++;
     expect(() => capturedACDSource(wrongSize, new AbortController().signal)).toThrow('Invalid captured preview transport');
+  });
+
+  it.each([-1, 1.5, NaN, Infinity, null, '4', true, {}])('rejects malformed prepared header offsets %s', offset => {
+    const captured = preparedRevision();
+    Object.assign(captured.files.find(file => file.path === tagPath)!, { xmlHeaderEnd: offset });
+    expect(() => capturedACDSource(captured, new AbortController().signal)).toThrow('Invalid captured preview transport');
+    expect(bridge.project).not.toHaveBeenCalled();
+  });
+
+  it('rejects prepared offsets beyond the captured file or the header size limit', () => {
+    const pastFile = preparedRevision();
+    const file = pastFile.files.find(entry => entry.path === tagPath)!;
+    file.xmlHeaderEnd = file.size + 1;
+    expect(() => capturedACDSource(pastFile, new AbortController().signal)).toThrow('Invalid captured preview transport');
+    const oversized = preparedRevision(`<Tag Note="${'x'.repeat(16 * 1024)}">`);
+    expect(() => capturedACDSource(oversized, new AbortController().signal)).toThrow('Invalid captured preview transport');
+    expect(bridge.project).not.toHaveBeenCalled();
   });
 });
