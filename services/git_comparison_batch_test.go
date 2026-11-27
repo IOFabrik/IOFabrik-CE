@@ -166,3 +166,24 @@ func TestComparisonBatchesFailWithoutIndividualRetries(t *testing.T) {
 		t.Fatal("cancelled batch started Git")
 	}
 }
+
+func TestComparisonPointerBatchesDoNotLimitOrdinaryBlobTotal(t *testing.T) {
+	repo := createTestRepo(t)
+	defer cleanupTestRepo(t, repo)
+	for i := 0; i < maxTextViewerSize/1024+1; i++ {
+		writeComparisonFile(t, repo, fmt.Sprintf("small-%05d", i), fmt.Sprintf("%01024d", i))
+	}
+	runGitCmd(t, repo, "add", ".")
+	runGitCmd(t, repo, "commit", "-m", "Many ordinary small blobs")
+	objects := map[string]bool{}
+	for _, record := range strings.Split(actionGit(t, repo, "ls-tree", "-r", "-z", "HEAD"), "\x00") {
+		header, _, ok := strings.Cut(record, "\t")
+		if fields := strings.Fields(header); ok && len(fields) == 3 {
+			objects[fields[2]] = true
+		}
+	}
+	pointers, err := NewGitService().comparisonLFSPointers(t.Context(), repo, objects)
+	if err != nil || len(pointers) != 0 {
+		t.Fatalf("ordinary blobs exceeded a new aggregate limit: pointers=%d err=%v", len(pointers), err)
+	}
+}

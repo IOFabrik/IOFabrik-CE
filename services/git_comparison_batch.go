@@ -37,52 +37,53 @@ func (g *GitService) comparisonLFSPointers(ctx context.Context, repo string, obj
 	sort.Strings(oids)
 	ctx, cancel := context.WithTimeout(ctx, g.runner.Timeout)
 	defer cancel()
-	var out comparisonPolicyBuffer
-	out.limit = maxTextViewerSize
-	var diagnostic bytes.Buffer
-	result := g.runner.runWithInput(ctx, repo, strings.NewReader(strings.Join(oids, "\n")+"\n"), &out, &diagnostic, GitPath(), "cat-file", "--batch-check")
-	if !result.Success {
-		return nil, fmt.Errorf("stored object metadata is unavailable")
-	}
-	records := strings.Split(strings.TrimSuffix(out.String(), "\n"), "\n")
-	if len(records) != len(oids) {
-		return nil, fmt.Errorf("incomplete stored object metadata")
-	}
-	sizes := map[string]int64{}
-	captured := map[string][]byte{}
-	total := int64(0)
-	for i, record := range records {
-		fields := strings.Fields(record)
-		if len(fields) == 2 && fields[0] == oids[i] && fields[1] == "missing" {
-			continue
-		}
-		if len(fields) != 3 || fields[0] != oids[i] {
-			return nil, fmt.Errorf("invalid stored object metadata")
-		}
-		size, err := strconv.ParseInt(fields[2], 10, 64)
-		if err != nil || size < 0 {
-			return nil, fmt.Errorf("invalid stored object size")
-		}
-		if fields[1] != "blob" || size > 1024 {
-			continue
-		}
-		total += size
-		if total > maxTextViewerSize {
-			return nil, fmt.Errorf("pointer metadata exceeds limit")
-		}
-		sizes[oids[i]], captured[oids[i]] = size, nil
-	}
-	if len(sizes) == 0 {
-		return pointers, nil
-	}
+	// Bound transient metadata and bodies per batch, without introducing a
+	// repository-wide limit on ordinary small files.
+	const batchSize = 256
 	snapshot := gitACDSnapshot{runner: g.runner, repo: repo}
-	if _, err := snapshot.hashBlobs(ctx, sizes, captured); err != nil {
-		return nil, err
-	}
-	for oid, data := range captured {
-		digest, pointer, err := acdpair.LFSPointer(data)
-		if pointer && err == nil {
-			pointers[oid] = comparisonStoredPointer{data: data, digest: digest}
+	for start := 0; start < len(oids); start += batchSize {
+		chunk := oids[start:min(start+batchSize, len(oids))]
+		var out comparisonPolicyBuffer
+		out.limit = maxTextViewerSize
+		var diagnostic bytes.Buffer
+		result := g.runner.runWithInput(ctx, repo, strings.NewReader(strings.Join(chunk, "\n")+"\n"), &out, &diagnostic, GitPath(), "cat-file", "--batch-check")
+		if !result.Success {
+			return nil, fmt.Errorf("stored object metadata is unavailable")
+		}
+		records := strings.Split(strings.TrimSuffix(out.String(), "\n"), "\n")
+		if len(records) != len(chunk) {
+			return nil, fmt.Errorf("incomplete stored object metadata")
+		}
+		sizes := map[string]int64{}
+		captured := map[string][]byte{}
+		for i, record := range records {
+			fields := strings.Fields(record)
+			if len(fields) == 2 && fields[0] == chunk[i] && fields[1] == "missing" {
+				continue
+			}
+			if len(fields) != 3 || fields[0] != chunk[i] {
+				return nil, fmt.Errorf("invalid stored object metadata")
+			}
+			size, err := strconv.ParseInt(fields[2], 10, 64)
+			if err != nil || size < 0 {
+				return nil, fmt.Errorf("invalid stored object size")
+			}
+			if fields[1] != "blob" || size > 1024 {
+				continue
+			}
+			sizes[chunk[i]], captured[chunk[i]] = size, nil
+		}
+		if len(sizes) == 0 {
+			continue
+		}
+		if _, err := snapshot.hashBlobs(ctx, sizes, captured); err != nil {
+			return nil, err
+		}
+		for oid, data := range captured {
+			digest, pointer, err := acdpair.LFSPointer(data)
+			if pointer && err == nil {
+				pointers[oid] = comparisonStoredPointer{data: data, digest: digest}
+			}
 		}
 	}
 	return pointers, nil
