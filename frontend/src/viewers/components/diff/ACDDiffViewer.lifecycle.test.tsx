@@ -93,8 +93,8 @@ describe('captured ACD review lifetime', () => {
     })} />);
 
     expect(await screen.findByRole('progressbar', { name: 'Loading complete comparison…' })).toBeVisible();
-    await act(async () => pending.resolve(pair('review-A', 1, 2)));
-    expect(await screen.findByRole('table', { name: 'Structured Text comparison' })).toBeVisible();
+    await act(async () => pending.resolve(sourcePair('review-A', filePath, filePath)));
+    expect(await screen.findByRole('region', { name: 'PLC entry comparison' })).toBeVisible();
     expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
   });
 
