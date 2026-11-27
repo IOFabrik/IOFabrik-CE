@@ -13,7 +13,6 @@ import (
 	"path/filepath"
 	"reflect"
 	"sort"
-	"strconv"
 	"strings"
 	"syscall"
 )
@@ -237,13 +236,28 @@ func (g *GitService) comparisonFiles(ctx context.Context, repoPath, old, current
 		if !result.Success {
 			return nil, fmt.Errorf("unavailable working file list")
 		}
+		objects := map[string]bool{}
+		for _, file := range files {
+			if oid := oldBlobs[file.Path]; oid != "" {
+				objects[oid] = true
+			}
+		}
+		for _, name := range strings.Split(result.Stdout, "\x00") {
+			if oid := oldBlobs[name]; oid != "" {
+				objects[oid] = true
+			}
+		}
+		pointers, err := g.comparisonLFSPointers(ctx, repoPath, objects)
+		if err != nil {
+			return nil, err
+		}
 		// Git can report a staged deletion while the same path still exists as
 		// an untracked file. Establish its current source before calling it removed.
 		net := files[:0]
 		for _, file := range files {
 			if file.Status == "deleted" {
 				if _, err := os.Lstat(filepath.Join(repoPath, filepath.FromSlash(file.Path))); err == nil {
-					if g.matchesComparisonBlob(ctx, repoPath, file.Path, oldBlobs[file.Path]) {
+					if g.matchesComparisonBlob(ctx, repoPath, file.Path, oldBlobs[file.Path], pointers) {
 						continue
 					}
 					file.Status = "modified"
@@ -263,7 +277,7 @@ func (g *GitService) comparisonFiles(ctx context.Context, repoPath, old, current
 		files = net
 		net = files[:0]
 		for _, file := range files {
-			if file.Status == "modified" && oldBlobs[file.Path] != "" && g.matchesComparisonBlob(ctx, repoPath, file.Path, oldBlobs[file.Path]) {
+			if file.Status == "modified" && oldBlobs[file.Path] != "" && g.matchesComparisonBlob(ctx, repoPath, file.Path, oldBlobs[file.Path], pointers) {
 				continue
 			}
 			net = append(net, file)
@@ -283,7 +297,7 @@ func (g *GitService) comparisonFiles(ctx context.Context, repoPath, old, current
 			seen[name] = true
 			status := "added"
 			if blob := oldBlobs[name]; blob != "" {
-				if g.matchesComparisonBlob(ctx, repoPath, name, blob) {
+				if g.matchesComparisonBlob(ctx, repoPath, name, blob, pointers) {
 					continue
 				}
 				status = "modified"
@@ -291,7 +305,7 @@ func (g *GitService) comparisonFiles(ctx context.Context, repoPath, old, current
 			files = append(files, FileStatus{Path: name, Name: filepath.Base(name), Status: status})
 		}
 		var renameErr error
-		files, renameErr = g.comparisonLFSRenames(ctx, repoPath, files, oldBlobs)
+		files, renameErr = g.comparisonLFSRenames(ctx, repoPath, files, oldBlobs, pointers)
 		if renameErr != nil {
 			return nil, renameErr
 		}
@@ -350,7 +364,7 @@ func (g *GitService) recreatedRenameSource(repoPath, oldPath, newPath string) (b
 
 // Check built-in Git content conversion with external filters disabled. A
 // canonical LFS pointer can establish hydrated payload identity without git-lfs.
-func (g *GitService) matchesComparisonBlob(ctx context.Context, repoPath, name, oid string) bool {
+func (g *GitService) matchesComparisonBlob(ctx context.Context, repoPath, name, oid string, pointers map[string]comparisonStoredPointer) bool {
 	if oid == "" {
 		return false
 	}
@@ -379,7 +393,8 @@ func (g *GitService) matchesComparisonBlob(ctx context.Context, repoPath, name, 
 	if result.Success && strings.TrimSpace(stdout.String()) == oid {
 		return true
 	}
-	_, pointer, ok := g.comparisonLFSPointer(ctx, repoPath, oid)
+	stored, ok := pointers[oid]
+	pointer := stored.digest
 	if !ok || pointer.SizeBytes != info.Size() {
 		return false
 	}
@@ -611,7 +626,7 @@ func (g *GitService) captureFileComparison(ctx context.Context, repoPath string,
 	if !g.comparisonPolicyUnchanged(ctx, repoPath) {
 		return failedFileCapture(retry)
 	}
-	result.FileDiff = g.capturedTextPatch(ctx, result.OldRevision, result.NewRevision, status)
+	result.FileDiff = g.capturedTextPatches(ctx, []capturedPatchInput{{old: result.OldRevision, current: result.NewRevision, status: status}})[0]
 	if !g.comparisonPolicyUnchanged(ctx, repoPath) {
 		return failedFileCapture(retry)
 	}
@@ -624,78 +639,6 @@ func (g *GitService) captureFileComparison(ctx context.Context, repoPath string,
 	if err != nil || ctx.Err() != nil {
 		return failedFileCapture(retry)
 	}
-	return result
-}
-
-// capturedTextPatch compares only privately captured bytes. Git never rereads a
-// working file, symbolic ref, filter, or user index while constructing this patch.
-func (g *GitService) capturedTextPatch(ctx context.Context, old, current ComparisonRevision, status string) RawDiffResult {
-	result := RawDiffResult{Path: current.Path, Status: status, TargetRef: old.Revision, SourceRef: current.Revision}
-	if old.Path != current.Path {
-		result.OldPath = old.Path
-	}
-	if old.State == "unavailable" || current.State == "unavailable" {
-		result.HasError, result.Error = true, "The text comparison is unavailable because a version could not be read. Reload to try again."
-		return result
-	}
-	if strings.IndexByte(old.Content, 0) >= 0 || strings.IndexByte(current.Content, 0) >= 0 {
-		result.Binary = true
-		return result
-	}
-	if old.Content == current.Content && old.State == current.State && old.Path == current.Path {
-		return result
-	}
-	dir, err := os.MkdirTemp("", "iofabrik-comparison-")
-	if err != nil {
-		result.HasError, result.Error = true, "The text comparison could not be prepared. Check available disk space and reload."
-		return result
-	}
-	defer os.RemoveAll(dir)
-	previous, next := filepath.Join(dir, "previous"), filepath.Join(dir, "current")
-	if err := os.WriteFile(previous, []byte(old.Content), 0600); err != nil {
-		result.HasError = true
-	}
-	if err := os.WriteFile(next, []byte(current.Content), 0600); err != nil {
-		result.HasError = true
-	}
-	if result.HasError {
-		result.Error = "The text comparison could not be prepared. Check available disk space and reload."
-		return result
-	}
-	patch := g.comparisonGit(ctx, dir, "diff", "--no-index", "--no-ext-diff", "--no-textconv", "--no-color", "--", previous, next)
-	if !patch.Success && patch.ExitCode != 1 {
-		result.HasError, result.Error = true, "The text comparison could not be prepared. Reload to try again."
-		return result
-	}
-	quote := func(path string) string {
-		if strings.ContainsAny(path, "\"\\\t\r\n") {
-			return strconv.Quote(path)
-		}
-		return path
-	}
-	oldLabel, newLabel := quote("a/"+old.Path), quote("b/"+current.Path)
-	var header strings.Builder
-	fmt.Fprintf(&header, "diff --git %s %s\n", oldLabel, newLabel)
-	if old.State == "absent" {
-		header.WriteString("new file mode 100644\n")
-		oldLabel = "/dev/null"
-	}
-	if current.State == "absent" {
-		header.WriteString("deleted file mode 100644\n")
-		newLabel = "/dev/null"
-	}
-	if old.Path != current.Path {
-		prefix := "rename"
-		if status == "copied" {
-			prefix = "copy"
-		}
-		fmt.Fprintf(&header, "%s from %s\n%s to %s\n", prefix, quote(old.Path), prefix, quote(current.Path))
-	}
-	fmt.Fprintf(&header, "--- %s\n+++ %s\n", oldLabel, newLabel)
-	if at := strings.Index(patch.Stdout, "\n@@ "); at >= 0 {
-		header.WriteString(patch.Stdout[at+1:])
-	}
-	result.RawDiff = header.String()
 	return result
 }
 

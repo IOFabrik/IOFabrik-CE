@@ -13,23 +13,6 @@ import (
 	"iofabrik/internal/acdpair"
 )
 
-// comparisonLFSPointer reads only the locally stored pointer, never its remote
-// payload or a configured filter. Larger ordinary blobs are not delivered.
-func (g *GitService) comparisonLFSPointer(ctx context.Context, repo, oid string) ([]byte, acdpair.Digest, bool) {
-	size := g.comparisonGit(ctx, repo, "cat-file", "-s", oid)
-	n, err := strconv.ParseInt(strings.TrimSpace(size.Stdout), 10, 64)
-	if !size.Success || err != nil || n < 0 || n > 1024 {
-		return nil, acdpair.Digest{}, false
-	}
-	blob := g.comparisonGit(ctx, repo, "cat-file", "blob", oid)
-	if !blob.Success || int64(len(blob.Stdout)) != n {
-		return nil, acdpair.Digest{}, false
-	}
-	data := []byte(blob.Stdout)
-	digest, pointer, err := acdpair.LFSPointer(data)
-	return data, digest, pointer && err == nil
-}
-
 func comparisonWorkingDigest(ctx context.Context, repo, name string) (acdpair.Digest, error) {
 	root, err := os.OpenRoot(repo)
 	if err != nil {
@@ -70,13 +53,13 @@ func comparisonWorkingDigest(ctx context.Context, repo, name string) (acdpair.Di
 // Git still owns rename correspondence. Only unmatched standard LFS pointer
 // subjects need these private canonical inputs after external filters are off.
 // No project bytes, index, object store, or user attributes are written here.
-func (g *GitService) comparisonLFSRenames(ctx context.Context, repo string, files []FileStatus, oldBlobs map[string]string) ([]FileStatus, error) {
+func (g *GitService) comparisonLFSRenames(ctx context.Context, repo string, files []FileStatus, oldBlobs map[string]string, pointers map[string]comparisonStoredPointer) ([]FileStatus, error) {
 	previous, current := map[string][]byte{}, map[string][]byte{}
 	for _, file := range files {
 		if file.Status == "deleted" {
 			if oid := oldBlobs[file.Path]; oid != "" {
-				if data, _, ok := g.comparisonLFSPointer(ctx, repo, oid); ok {
-					previous[file.Path] = data
+				if pointer, ok := pointers[oid]; ok {
+					previous[file.Path] = pointer.data
 				}
 			}
 		}
