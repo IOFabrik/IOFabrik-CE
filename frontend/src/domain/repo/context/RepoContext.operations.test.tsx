@@ -8,6 +8,8 @@ const {
   Status,
   CommitAll,
   GetCommitGraph,
+  ShowCommit,
+  DiffCommitFileRaw,
   ListMergeReviewFiles,
   DiffMergeReviewFileRaw,
   Branches,
@@ -47,6 +49,8 @@ const {
   Status: vi.fn(),
   CommitAll: vi.fn(),
   GetCommitGraph: vi.fn(),
+  ShowCommit: vi.fn(),
+  DiffCommitFileRaw: vi.fn(),
   ListMergeReviewFiles: vi.fn(),
   DiffMergeReviewFileRaw: vi.fn(),
   Branches: vi.fn(),
@@ -100,9 +104,9 @@ vi.mock('../../../../bindings/iofabrik/services/gitservice', () => ({
   Status,
   CommitAll,
   GetCommitGraph,
-  ShowCommit: vi.fn(),
+  ShowCommit,
   DiffWorkingRaw: vi.fn(),
-  DiffCommitFileRaw: vi.fn(),
+  DiffCommitFileRaw,
   ListMergeReviewFiles,
   DiffMergeReviewFileRaw,
   Branches,
@@ -287,6 +291,8 @@ describe('RepoContext project operations', () => {
     });
     CommitAll.mockResolvedValue({ success: true, message: 'ok' });
     GetCommitGraph.mockResolvedValue({ hasError: false, commits: [] });
+    ShowCommit.mockResolvedValue({ hash: 'saved', parentHashes: ['previous'], files: [] });
+    DiffCommitFileRaw.mockResolvedValue({ rawDiff: 'ordinary patch' });
     ListMergeReviewFiles.mockResolvedValue([]);
     DiffMergeReviewFileRaw.mockResolvedValue(null);
     Branches.mockResolvedValue({ hasError: false, current: 'main', local: [], remote: [] });
@@ -327,6 +333,39 @@ describe('RepoContext project operations', () => {
     vi.mocked(ListDirectoryWithOptions).mockResolvedValue(new DirectoryContents({ entries: [] }));
     vi.mocked(ListSessions).mockResolvedValue([]);
     vi.mocked(GetSessionConflicts).mockResolvedValue(new SessionConflictSnapshot());
+  });
+
+  it.each(['Controller.ACD', 'Controller.preview/RSLogix5000Content/Tags/Heartbeat.xml'])(
+    'selects captured history for %s without a preliminary Raw request or stale diff', async path => {
+      let api: ReturnType<typeof useRepo> | null = null;
+      renderHarness(value => { api = value; });
+      await act(async () => { await api!.openRepo('/tmp/project'); });
+      await act(async () => { await api!.selectCommit('saved'); });
+      await act(async () => { await api!.loadCommitFileDiff('README.txt'); });
+      expect(api!.currentDiff).toEqual({ rawDiff: 'ordinary patch' });
+      DiffCommitFileRaw.mockClear();
+      await act(async () => { await api!.loadCommitFileDiff(path); });
+      expect(api!.selectedCommitFile).toBe(path);
+      expect(api!.currentDiff).toBeNull();
+      expect(api!.isDiffLoading).toBe(false);
+      expect(DiffCommitFileRaw).not.toHaveBeenCalled();
+    },
+  );
+
+  it('keeps ordinary history files loading until their Raw query completes', async () => {
+    let api: ReturnType<typeof useRepo> | null = null;
+    let finish!: (value: { rawDiff: string }) => void;
+    DiffCommitFileRaw.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    renderHarness(value => { api = value; });
+    await act(async () => { await api!.openRepo('/tmp/project'); });
+    await act(async () => { await api!.selectCommit('saved'); });
+    let loading!: Promise<void>;
+    act(() => { loading = api!.loadCommitFileDiff('README.txt'); });
+    expect(api!.isDiffLoading).toBe(true);
+    expect(DiffCommitFileRaw).toHaveBeenCalledExactlyOnceWith('/tmp/project', 'saved', 'README.txt');
+    await act(async () => { finish({ rawDiff: 'ordinary patch' }); await loading; });
+    expect(api!.currentDiff).toEqual({ rawDiff: 'ordinary patch' });
+    expect(api!.isDiffLoading).toBe(false);
   });
 
   it('reveals one local view with status, files and recovery while online checks are pending', async () => {

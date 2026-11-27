@@ -134,6 +134,7 @@ import { createSyncOutput, formatSyncOutput } from '../lib/sync-output';
 import { addRecentFolder } from '../../../shared/utils/recentFolders';
 import { clearViewerCache } from '../../../viewers/registry/viewer-cache';
 import { clearAllTabStates } from '../../../viewers/components/file/l5x';
+import { acdComparisonPath } from '../../../viewers/components/diff/acd-comparison-path';
 
 import type {
   RepoContextValue,
@@ -1331,8 +1332,13 @@ const generateOperationId = useCallback((): string => {
       return;
     }
     
-    setIsDiffLoading(true);
     setSelectedCommitFile(filePath);
+    if (acdComparisonPath(filePath)) {
+      setCurrentDiff(null);
+      setIsDiffLoading(false);
+      return;
+    }
+    setIsDiffLoading(true);
     
     try {
       const diff = await DiffCommitFileRaw(repoPath, selectedCommit.hash, filePath);
