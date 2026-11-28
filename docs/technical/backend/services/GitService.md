@@ -55,6 +55,12 @@ later online check; local readiness must not imply that shared work is current.
 | `ShowCommit(repoPath, hash)` | Read commit details |
 | `GetCommitGraph(repoPath, limit)` | Read the commit graph |
 
+History details and ordinary file patches use the selected saved version and its
+actual first parent, including at shallow boundaries. A missing parent remains
+unavailable rather than turning the version into an apparent root. NUL-separated
+metadata and file records preserve literal subjects, bodies, and rename paths.
+The project's effective Git replacement controls remain in force.
+
 ### Branch operations
 
 | Method | Purpose |

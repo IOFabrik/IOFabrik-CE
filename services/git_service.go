@@ -22,8 +22,6 @@ import (
 var (
 	// Matches git version string: "git version 2.39.0"
 	gitVersionRegex = regexp.MustCompile(`git version (\d+)\.(\d+)\.?(\d*)`)
-	// Matches rename with braces: dir/{old => new}.txt
-	renameWithBracesRegex = regexp.MustCompile(`(.*)?\{(.*) => (.*)\}(.*)`)
 )
 
 const localChangesCheckError = "The project state could not be checked. Refresh the project and try again."
@@ -1614,203 +1612,6 @@ func (g *GitService) SupportsRestore() bool {
 	return version.Major > 2 || (version.Major == 2 && version.Minor >= 23)
 }
 
-// ShowCommit returns detailed information about a specific commit
-// Uses concurrent goroutines to fetch metadata, numstat, and name-status in parallel
-func (g *GitService) ShowCommit(repoPath string, hash string) CommitDetail {
-	done := LogMethod("GitService.ShowCommit", map[string]interface{}{"repoPath": repoPath, "hash": hash})
-	defer func() { done(nil, nil) }()
-	result := CommitDetail{}
-
-	if hash == "" {
-		result.HasError = true
-		result.Error = "Commit hash is required"
-		return result
-	}
-
-	var wg sync.WaitGroup
-	var showResult, statsResult, nameStatusResult CommandResult
-
-	// Run all three git commands concurrently
-	wg.Add(3)
-
-	// Get commit metadata
-	go func() {
-		defer wg.Done()
-		format := "%H|%h|%s|%b|%an|%ae|%ci|%cr|%P"
-		showResult = g.runner.RunGit(repoPath, "show", "-s", "--pretty=format:"+format, hash)
-	}()
-
-	// Get list of files changed with stats using --numstat
-	go func() {
-		defer wg.Done()
-		statsResult = g.runner.RunGit(repoPath, "show", "--numstat", "--pretty=format:", hash)
-	}()
-
-	// Get name-status for accurate status detection
-	go func() {
-		defer wg.Done()
-		nameStatusResult = g.runner.RunGit(repoPath, "show", "--name-status", "--pretty=format:", hash)
-	}()
-
-	wg.Wait()
-
-	// Process metadata result
-	if !showResult.Success {
-		result.HasError = true
-		result.Error = "Commit not found: " + hash
-		return result
-	}
-
-	parts := strings.SplitN(trimOutput(showResult.Stdout), "|", 9)
-	if len(parts) < 9 {
-		result.HasError = true
-		result.Error = "Failed to parse commit data"
-		return result
-	}
-
-	result.Hash = parts[0]
-	result.ShortHash = parts[1]
-	result.Message = parts[2]
-	result.Body = strings.TrimSpace(parts[3])
-	result.Author = parts[4]
-	result.AuthorEmail = parts[5]
-	result.Date = parts[6]
-	result.RelativeDate = parts[7]
-	if parts[8] != "" {
-		result.ParentHashes = strings.Fields(parts[8])
-	}
-
-	// Process numstat result
-	if statsResult.Success {
-		result.Files = g.parseNumstat(statsResult.Stdout)
-	}
-
-	// Process name-status result
-	if nameStatusResult.Success {
-		statusMap := g.parseNameStatus(nameStatusResult.Stdout)
-		for i := range result.Files {
-			if status, ok := statusMap[result.Files[i].Path]; ok {
-				result.Files[i].Status = status
-			}
-		}
-	}
-
-	// Calculate overall stats
-	for _, f := range result.Files {
-		result.Stats.FilesChanged++
-		result.Stats.Additions += f.Additions
-		result.Stats.Deletions += f.Deletions
-	}
-
-	return result
-}
-
-// parseNumstat parses git show --numstat output into a list of file changes.
-// Format per line: additions<tab>deletions<tab>filepath
-func (g *GitService) parseNumstat(output string) []CommitFileInfo {
-	files := []CommitFileInfo{}
-	lines := strings.Split(output, "\n")
-
-	for _, line := range lines {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-
-		parts := strings.Fields(line)
-		if len(parts) < 3 {
-			continue
-		}
-
-		additions := 0
-		deletions := 0
-		// Binary files show "-" for additions/deletions
-		if parts[0] != "-" {
-			additions, _ = strconv.Atoi(parts[0])
-		}
-		if parts[1] != "-" {
-			deletions, _ = strconv.Atoi(parts[1])
-		}
-
-		// Handle renamed files: "old => new" or "{old => new}"
-		path := strings.Join(parts[2:], " ")
-		oldPath := ""
-		if strings.Contains(path, " => ") {
-			// Handle rename format
-			path, oldPath = parseRenamePath(path)
-		}
-
-		files = append(files, CommitFileInfo{
-			Path:      path,
-			OldPath:   oldPath,
-			Additions: additions,
-			Deletions: deletions,
-			Status:    "modified", // Will be updated from name-status
-		})
-	}
-
-	return files
-}
-
-// parseRenamePath handles git's rename path format.
-// Supports formats: "old => new", "{dir/old => dir/new}", "dir/{old => new}".
-func parseRenamePath(path string) (newPath, oldPath string) {
-	if strings.Contains(path, "{") {
-		// Complex rename with common prefix/suffix
-		matches := renameWithBracesRegex.FindStringSubmatch(path)
-		if len(matches) == 5 {
-			prefix, oldPart, newPart, suffix := matches[1], matches[2], matches[3], matches[4]
-			return prefix + newPart + suffix, prefix + oldPart + suffix
-		}
-	}
-
-	// Simple rename: "old => new"
-	if parts := strings.Split(path, " => "); len(parts) == 2 {
-		return strings.TrimSpace(parts[1]), strings.TrimSpace(parts[0])
-	}
-
-	return path, ""
-}
-
-// parseNameStatus parses git show --name-status output
-func (g *GitService) parseNameStatus(output string) map[string]string {
-	statusMap := make(map[string]string)
-	lines := strings.Split(output, "\n")
-
-	for _, line := range lines {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-
-		parts := strings.Fields(line)
-		if len(parts) < 2 {
-			continue
-		}
-
-		statusCode := parts[0]
-		path := parts[len(parts)-1] // Last part is the path (or new path for renames)
-
-		status := "modified"
-		switch {
-		case strings.HasPrefix(statusCode, "A"):
-			status = "added"
-		case strings.HasPrefix(statusCode, "D"):
-			status = "deleted"
-		case strings.HasPrefix(statusCode, "R"):
-			status = "renamed"
-		case strings.HasPrefix(statusCode, "M"):
-			status = "modified"
-		case strings.HasPrefix(statusCode, "C"):
-			status = "copied"
-		}
-
-		statusMap[path] = status
-	}
-
-	return statusMap
-}
-
 // RawDiffResult contains raw unified diff text for react-diff-view parsing
 type RawDiffResult struct {
 	Path      string `json:"path"`
@@ -1928,12 +1729,28 @@ func (g *GitService) DiffCommitFileRaw(repoPath string, hash string, filePath st
 
 	g = g.forGitOperation()
 
-	// Use git show with --textconv so filters like Git LFS can provide real content.
-	args := []string{"show", "--textconv", "--pretty=format:", hash, "--", filePath}
+	// Keep ordinary file text conversion and explicit LFS recovery, while using
+	// the actual stored first parent and effective replacement policy.
+	runner := *g.runner
+	runner.localRead = true
+	g.runner = &runner
+	ctx, cancel := context.WithTimeout(context.Background(), g.runner.Timeout)
+	defer cancel()
+	oid, parents, err := g.historyCommitIdentity(ctx, repoPath, hash)
+	if err != nil {
+		result.HasError, result.Error = true, err.Error()
+		return result
+	}
+	args := []string{}
+	if len(parents) == 0 {
+		args = append(args, "diff-tree", "--root", "-p", "--no-commit-id", "-r", "--no-ext-diff", "--textconv", "-M", oid, "--", ":(literal)"+filePath)
+	} else {
+		args = append(args, "diff", "--no-ext-diff", "--textconv", "-M", parents[0], oid, "--", ":(literal)"+filePath)
+	}
 	diffResult := g.runner.RunGit(repoPath, args...)
 	if !diffResult.Success {
 		result.HasError = true
-		result.Error = "Failed to get diff: " + diffResult.Stderr
+		result.Error = "This file comparison is unavailable. Check that its saved versions and required tools are available, then retry."
 		return result
 	}
 
@@ -1948,7 +1765,11 @@ func (g *GitService) DiffCommitFileRaw(repoPath string, hash string, filePath st
 	}
 
 	if containsLFSPointerDiff(diffResult.Stdout) {
-		if g.tryFetchLFSForFile(repoPath, filePath, hash, hash+"^") {
+		refs := []string{oid}
+		if len(parents) > 0 {
+			refs = append(refs, parents[0])
+		}
+		if g.tryFetchLFSForFile(repoPath, filePath, refs...) {
 			retryResult := g.runner.RunGit(repoPath, args...)
 			if retryResult.Success {
 				if strings.Contains(retryResult.Stdout, "Binary files") || strings.Contains(retryResult.Stdout, "GIT binary patch") {
