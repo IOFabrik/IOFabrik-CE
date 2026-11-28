@@ -1428,27 +1428,21 @@ func (g *GitService) GetCommitGraph(repoPath string, limit int) CommitGraphResul
 		Tags:     make(map[string]string),
 	}
 
-	// Get commits with parent hashes and refs
-	// Format: hash|short_hash|parents|refs|message|author|email|date|relative_date
+	// NUL delimiters keep literal pipes in commit metadata and ref names.
+	// -z with tformat also terminates each nine-field record with NUL.
 	// %P = parent hashes (space-separated), %D = ref names
-	format := "%H|%h|%P|%D|%s|%an|%ae|%ci|%cr"
-	cmdResult := g.runner.RunGit(repoPath, "log", "-n", strconv.Itoa(limit), "--pretty=format:"+format, "--decorate=full", "--all")
+	format := "%H%x00%h%x00%P%x00%D%x00%s%x00%an%x00%ae%x00%ci%x00%cr"
+	cmdResult := g.runner.RunGit(repoPath, "log", "-z", "-n", strconv.Itoa(limit), "--no-show-signature", "--pretty=tformat:"+format, "--decorate=full", "--all")
 	if !cmdResult.Success {
 		result.HasError = true
 		result.Error = cmdResult.Stderr
 		return result
 	}
 
-	lines := strings.Split(cmdResult.Stdout, "\n")
-	for _, line := range lines {
-		if line == "" {
-			continue
-		}
-
-		parts := strings.SplitN(line, "|", 9)
-		if len(parts) < 9 {
-			continue
-		}
+	fields := strings.Split(cmdResult.Stdout, "\x00")
+	for len(fields) >= 9 {
+		parts := fields[:9]
+		fields = fields[9:]
 
 		// Parse parent hashes (space-separated)
 		var parents []string
@@ -1485,13 +1479,13 @@ func (g *GitService) GetCommitGraph(repoPath string, limit int) CommitGraphResul
 	}
 
 	// Get branch to commit mapping
-	branchResult := g.runner.RunGit(repoPath, "branch", "-a", "--format=%(refname:short)|%(objectname)")
+	branchResult := g.runner.RunGit(repoPath, "branch", "-a", "--format=%(refname:short)%00%(objectname)")
 	if branchResult.Success {
 		for _, line := range strings.Split(branchResult.Stdout, "\n") {
 			if line == "" {
 				continue
 			}
-			parts := strings.SplitN(line, "|", 2)
+			parts := strings.SplitN(line, "\x00", 2)
 			if len(parts) == 2 {
 				branchName := strings.TrimPrefix(parts[0], "origin/")
 				result.Branches[branchName] = parts[1]
@@ -1500,13 +1494,13 @@ func (g *GitService) GetCommitGraph(repoPath string, limit int) CommitGraphResul
 	}
 
 	// Get tag to commit mapping
-	tagResult := g.runner.RunGit(repoPath, "tag", "--format=%(refname:short)|%(objectname)")
+	tagResult := g.runner.RunGit(repoPath, "tag", "--format=%(refname:short)%00%(objectname)")
 	if tagResult.Success {
 		for _, line := range strings.Split(tagResult.Stdout, "\n") {
 			if line == "" {
 				continue
 			}
-			parts := strings.SplitN(line, "|", 2)
+			parts := strings.SplitN(line, "\x00", 2)
 			if len(parts) == 2 {
 				result.Tags[parts[0]] = parts[1]
 			}
