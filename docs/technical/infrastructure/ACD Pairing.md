@@ -59,6 +59,12 @@ unchanged context entry resolves one bounded detail pair from those same bytes.
 This does not reread the current filesystem or invoke the SDK. Manifest and
 `.gitattributes` files remain ordinary text diffs outside the bundled preview.
 
+Historical reads bound recursive tree metadata to 10 MiB and validate raw tree
+components before using flattened file paths.
+They verify each retained blob's SHA-1 or SHA-256 object identity against the
+effective Git replacement view. A damaged object stays unavailable; healthy
+captured originals remain inspectable when another object or preview check fails.
+
 An uninterpretable file keeps Raw access and a Pretty notice. Other usable files
 remain Pretty. A missing historical preview produces an unavailable-side notice,
 without a fabricated diff or historical generation. **Generate preview** remains

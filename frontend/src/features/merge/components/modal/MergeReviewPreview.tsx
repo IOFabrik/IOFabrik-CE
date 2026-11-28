@@ -2,6 +2,8 @@ import { memo, useMemo, type CSSProperties } from 'react';
 import { Loader2 } from 'lucide-react';
 
 import { ICON_SIZES } from '../../../../shared/constants';
+import { isPreviewProgressFile } from '../../../../shared/constants/file-utils';
+import PreviewLoadingProgress from '../../../../shared/ui/PreviewLoadingProgress';
 import type { MergeReviewDiffResult } from '../../../../context';
 import { DiffRenderer } from '../../../../viewers/components/shared/DiffRenderer';
 import {
@@ -39,10 +41,15 @@ function MergeReviewPreview({
   );
 
   if (isLoadingReviewDiff) {
+    const label = 'Loading preview...';
     return (
       <div className="h-full min-h-72 flex items-center justify-center text-theme-muted text-sm gap-2">
-        <Loader2 style={iconSm} className="animate-spin" />
-        Loading preview...
+        {isPreviewProgressFile(reviewFilePath) ? <PreviewLoadingProgress label={label} /> : (
+          <>
+            <Loader2 style={iconSm} className="animate-spin" />
+            {label}
+          </>
+        )}
       </div>
     );
   }

@@ -54,3 +54,8 @@ export function isImageFile(filePath: string): boolean {
 export function supportsDiff(filePath: string): boolean {
   return !!filePath;
 }
+
+/** File extensions that use a progress bar in preview and comparison panes. */
+export function isPreviewProgressFile(filePath?: string | null): boolean {
+  return /\.(?:acd|l5x)$/i.test(filePath ?? '');
+}

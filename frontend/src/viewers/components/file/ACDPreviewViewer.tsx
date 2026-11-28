@@ -20,6 +20,7 @@ import { getACDPreviewSourcePath } from '../../../domain/repo/preview-path';
 import { onEvent } from '../../../shared/runtime/events';
 import { Button } from '../../../shared/ui/button';
 import LoadingState from '../../../shared/ui/LoadingState';
+import { isPreviewProgressFile } from '../../../shared/constants/file-utils';
 import type { ViewerProps } from '../../registry/viewer-registry';
 import { L5XNavigationTree } from '../shared/L5XEntityNavigator';
 import PlcModeViewer from '../shared/PlcModeViewer';
@@ -168,8 +169,8 @@ function PreviewTab({ index, source, entry, showRaw, onOpen, fbdSheetIndex, onFb
     : <ACDSelectedContent index={index} source={source} selection={selection} showRaw={path => showRaw(path ?? acdSelectionSource(index, selection))} onOpen={onOpen} onSelectionChange={onSelectionChange} />;
 }
 
-function CheckingPreview() {
-  return <div className="flex h-full"><LoadingState message="Checking preview…" /></div>;
+function CheckingPreview({ showProgress }: { showProgress: boolean }) {
+  return <div className="flex h-full"><LoadingState message="Checking preview…" showProgress={showProgress} /></div>;
 }
 
 function PreviewPanel({ filePath, revisionKey, content, eligible, canRegenerate, regenerating, generate, retry }: {
@@ -232,9 +233,10 @@ function PreviewPanel({ filePath, revisionKey, content, eligible, canRegenerate,
         {content?.recovery && <p>{content.recovery}</p>}
     </PlcProblemState>
   );
+  const showLoadingProgress = isPreviewProgressFile(filePath);
 
   return (
-    <PlcModeViewer key={revisionKey} filePath={filePath}
+    <PlcModeViewer key={revisionKey} filePath={filePath} showLoadingProgress={showLoadingProgress}
       onViewRaw={showRawForSelection}
       actions={canRegenerate && !reason && (
         <Button size="sm" variant="secondary" onClick={generate} disabled={regenerating}>
@@ -243,7 +245,7 @@ function PreviewPanel({ filePath, revisionKey, content, eligible, canRegenerate,
       )}
       pretty={showRaw => {
         if (reason) return problem(() => showRawForSelection(showRaw));
-        if (!content?.index || !content.source) return <CheckingPreview />;
+        if (!content?.index || !content.source) return <CheckingPreview showProgress={showLoadingProgress} />;
         const index = content.index, source = content.source;
         const navigator = <L5XProjectOrganizer programs={[]} className="flex-1">
           <L5XNavigationTree tree={organizer?.tree ?? []} selectedId={activeId} onSelect={node => {
@@ -277,7 +279,7 @@ function PreviewPanel({ filePath, revisionKey, content, eligible, canRegenerate,
             </div>
           </div>
         )
-      ) : <CheckingPreview />}
+      ) : <CheckingPreview showProgress={showLoadingProgress} />}
       footerContent={!!content?.index?.diagnostics.length && (
         <details>
           <summary>Preview notices</summary>

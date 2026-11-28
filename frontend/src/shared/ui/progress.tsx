@@ -4,10 +4,11 @@ import { cn } from "../utils/misc";
 export interface ProgressProps extends React.HTMLAttributes<HTMLDivElement> {
   value?: number;
   variant?: "default" | "success" | "error";
+  indeterminate?: boolean;
 }
 
 const Progress = React.forwardRef<HTMLDivElement, ProgressProps>(
-  ({ className, value = 0, variant = "default", ...props }, ref) => {
+  ({ className, value = 0, variant = "default", indeterminate = false, ...props }, ref) => {
     const barColorClass: Record<string, string> = {
       default: "bg-blue-500",
       success: "bg-green-500",
@@ -24,8 +25,12 @@ const Progress = React.forwardRef<HTMLDivElement, ProgressProps>(
         {...props}
       >
         <div
-          className={cn("h-full transition-all duration-300 ease-in-out", barColorClass[variant] || "bg-blue-500")}
-          style={{ width: `${Math.min(100, Math.max(0, value))}%` }}
+          className={cn(
+            "h-full",
+            indeterminate ? "animate-indeterminate" : "transition-all duration-300 ease-in-out",
+            barColorClass[variant] || "bg-blue-500"
+          )}
+          style={indeterminate ? undefined : { width: `${Math.min(100, Math.max(0, value))}%` }}
         />
       </div>
     );

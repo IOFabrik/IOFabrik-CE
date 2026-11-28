@@ -3,6 +3,7 @@ package services
 import (
 	"bytes"
 	"context"
+	"crypto/sha1"
 	"encoding/json"
 	"fmt"
 	"iofabrik/internal/acdpair"
@@ -96,10 +97,11 @@ func TestACDBlobBatchRejectsIncompleteOutput(t *testing.T) {
 		}
 	}
 	content := []byte{0, '\n', 255}
-	body := append([]byte("abc blob 3\n"), content...)
+	oid := fmt.Sprintf("%x", sha1.Sum(append([]byte("blob 3\x00"), content...)))
+	body := append([]byte(oid+" blob 3\n"), content...)
 	body = append(body, '\n')
 	digests := map[string]acdpair.Digest{}
-	if err := readACDBlobBatch(bytes.NewReader(body), []string{"abc"}, map[string]int64{"abc": 3}, digests, nil); err != nil || digests["abc"] != acdpair.HashBytes(content) {
+	if err := readACDBlobBatch(bytes.NewReader(body), []string{oid}, map[string]int64{oid: 3}, digests, nil); err != nil || digests[oid] != acdpair.HashBytes(content) {
 		t.Fatalf("binary content was not hashed exactly: %v, %v", digests, err)
 	}
 }
