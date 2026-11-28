@@ -15,6 +15,7 @@ import {
   RotateCcw,
 } from 'lucide-react';
 import { ICON_SIZES } from '../../../shared/constants';
+import { isPreviewProgressFile } from '../../../shared/constants/file-utils';
 import type {
   BranchList,
   CommitDetail,
@@ -488,7 +489,7 @@ function CommitOverviewPanel({
   }, []);
 
   if (isDiffLoading) {
-    return <LoadingState />;
+    return <LoadingState showProgress={isPreviewProgressFile(selectedFilePath)} />;
   }
 
   const restoreConfirmModal = (

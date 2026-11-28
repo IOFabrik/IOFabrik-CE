@@ -4,6 +4,7 @@ import { diffDocuments, type DocumentDiff, type DocumentRevisionInput } from 'la
 import { CaptureFileComparison } from '../../../../bindings/iofabrik/services/gitservice';
 import type { ComparisonRevision, FileComparisonCapture, FileComparisonRequest } from '../../../../bindings/iofabrik/services/models';
 import { ICON_SIZES } from '../../../shared/constants';
+import { isPreviewProgressFile } from '../../../shared/constants/file-utils';
 import LoadingState from '../../../shared/ui/LoadingState';
 import { Button } from '../../../shared/ui/button';
 import { useCapturedPlcReview } from './useCapturedPlcReview';
@@ -58,8 +59,9 @@ function L5XDiffSession(request: DiffRenderRequest): JSX.Element {
     : /^(?:[a-z]:[\\/]|[\\/])/i.test(filePath) ? filePath
     : `${repoPath?.replace(/[\\/]+$/, '') ?? ''}/${filePath}`;
   const comparison = pair?.comparison;
+  const showLoadingProgress = isPreviewProgressFile(filePath);
   const pendingContent = review.error ? <div className="p-4 text-sm text-theme-secondary" role="status">{review.error}</div>
-    : <LoadingState message="Loading comparison…" />;
+    : <LoadingState message="Loading comparison…" showProgress={showLoadingProgress} />;
   const unavailable = pair ? [{ label: 'Previous version', input: comparison!.oldRevision }, { label: 'Current version', input: comparison!.newRevision }]
     .flatMap(({ label, input }) => input.state === 'unavailable' ? [{ label, reason: input.reason }] : []) : [];
   const raw = pair ? <TextDiffViewer repoPath={repoPath ?? ''} filePath={pair.capture.fileDiff.path}
@@ -70,6 +72,7 @@ function L5XDiffSession(request: DiffRenderRequest): JSX.Element {
   return (
     <PlcModeViewer
       filePath={absolutePath}
+      showLoadingProgress={showLoadingProgress}
       notice={review.outdated || review.monitoringError || pair && review.error || unavailable.length ? <div className="shrink-0 border-b border-theme-default p-3 text-sm text-theme-secondary" role="status">
         {review.outdated && <p>This review is outdated. Refresh to inspect the latest project files.</p>}
         {review.monitoringError && <p>{review.monitoringError}</p>}

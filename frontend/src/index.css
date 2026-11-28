@@ -715,6 +715,13 @@ input[type="checkbox"] {
   width: 50%;
 }
 
+@media (prefers-reduced-motion: reduce) {
+  .animate-indeterminate {
+    animation: none;
+    transform: translateX(50%);
+  }
+}
+
 /* ============================================================================
    REACT-DIFF-VIEW DARK THEME OVERRIDES
    Customizes the react-diff-view library colors for dark mode.

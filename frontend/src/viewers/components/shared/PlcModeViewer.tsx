@@ -9,6 +9,7 @@ import PlcBetaNotice from './PlcBetaNotice';
 
 interface PlcModeViewerProps {
   filePath: string;
+  showLoadingProgress?: boolean;
   pretty: ReactNode | ((onShowRaw: () => void, onParserNoticesChange: (notices: ReactNode) => void, onShowPretty: () => void) => ReactNode);
   raw: ReactNode;
   actions?: ReactNode;
@@ -18,7 +19,7 @@ interface PlcModeViewerProps {
 }
 
 /** Owns presentation selection; the individual viewers only render their content. */
-function PlcModeViewer({ filePath, pretty, raw, actions, notice, footerContent, onViewRaw }: PlcModeViewerProps): JSX.Element {
+function PlcModeViewer({ filePath, showLoadingProgress, pretty, raw, actions, notice, footerContent, onViewRaw }: PlcModeViewerProps): JSX.Element {
   const { developerModeEnabled } = useLayout();
   const [parserNotices, setParserNotices] = useState<ReactNode>(null);
   const [mode, setMode] = useState<'pretty' | 'raw'>('pretty');
@@ -41,7 +42,7 @@ function PlcModeViewer({ filePath, pretty, raw, actions, notice, footerContent, 
       {/* Keep structured navigation and sheet selections while inspecting source. */}
       <div className="min-h-0 flex-1 overflow-hidden" hidden={mode !== 'pretty'}>
         <ViewerErrorBoundary filePath={filePath}>
-          <Suspense fallback={<LoadingState message="Loading viewer…" />}>{typeof pretty === 'function' ? pretty(selectRaw, setParserNotices, selectPretty) : pretty}</Suspense>
+          <Suspense fallback={<LoadingState message="Loading viewer…" showProgress={showLoadingProgress} />}>{typeof pretty === 'function' ? pretty(selectRaw, setParserNotices, selectPretty) : pretty}</Suspense>
         </ViewerErrorBoundary>
       </div>
       {mode === 'raw' && (

@@ -2,6 +2,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { CaptureACDComparison } from '../../../../bindings/iofabrik/services/gitservice';
 import { ICON_SIZES } from '../../../shared/constants';
+import { isPreviewProgressFile } from '../../../shared/constants/file-utils';
 import { Button } from '../../../shared/ui/button';
 import { useRepo } from '../../../domain/repo/context/RepoContext';
 import { getACDPreviewSourcePath } from '../../../domain/repo/preview-path';
@@ -111,8 +112,9 @@ function ACDDiffSession(request: DiffRenderRequest) {
     lastPublication.current = previewNotification.operationId; review.revalidate();
   }, [previewNotification, request.repoPath, review.revalidate, sourcePath]);
   const isDarkMode = theme === 'dark' || theme === 'system' && document.documentElement.classList.contains('dark');
+  const showLoadingProgress = isPreviewProgressFile(request.filePath);
   const pending = review.error ? <PlcProblemState><p>{review.error}</p></PlcProblemState>
-    : <LoadingState message="Loading complete comparison…" />;
+    : <LoadingState message="Loading complete comparison…" showProgress={showLoadingProgress} />;
   const notice = comparison && (['previous', 'current'] as const).flatMap(side => {
     const revision = comparison[side].metadata;
     const label = side === 'previous' ? 'Previous version' : 'Current version';
@@ -143,7 +145,7 @@ function ACDDiffSession(request: DiffRenderRequest) {
     || subject.record.file.oldPath === selectedPath) ?? comparison?.subjects[0];
   const hasRaw = !!comparison?.rawSubjects.length;
   const prettyUnavailable = !!(notice?.length || !navigation?.selections.size || !initialSelection);
-  return <PlcModeViewer filePath={absolutePath}
+  return <PlcModeViewer filePath={absolutePath} showLoadingProgress={showLoadingProgress}
     onViewRaw={viewRaw}
     actions={<>{canGenerate && !prettyUnavailable && <Button variant="secondary" size="sm" onClick={() => void generate()}
       disabled={generating || operationInProgress || previewNotification?.status === 'running'}>Generate preview</Button>}

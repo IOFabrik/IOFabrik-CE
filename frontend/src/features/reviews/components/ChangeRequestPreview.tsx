@@ -2,7 +2,9 @@ import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertCircle, ExternalLink, Loader2, RefreshCw } from 'lucide-react';
 
 import { ICON_SIZES } from '../../../shared/constants';
+import { isPreviewProgressFile } from '../../../shared/constants/file-utils';
 import { Button } from '../../../shared/ui';
+import PreviewLoadingProgress from '../../../shared/ui/PreviewLoadingProgress';
 import { openExternalUrl } from '../../../shared/runtime/browser';
 import { EnsureChangeRequestFileContent } from '../../../domain/repo/services/repo-commands';
 import { DiffRenderer } from '../../../viewers/components/shared/DiffRenderer';
@@ -31,11 +33,28 @@ type ContentCheck =
   | { state: 'ready' }
   | { state: 'blocked'; code: GitHubChangeRequestErrorCode };
 
-function PreviewMessage({ children }: { children: React.ReactNode }): JSX.Element {
+function PreviewMessage({ children, testId }: { children: React.ReactNode; testId?: string }): JSX.Element {
   return (
-    <div className="flex h-full min-h-0 items-center justify-center p-6 text-sm text-theme-muted">
+    <div className="flex h-full min-h-0 items-center justify-center p-6 text-sm text-theme-muted" data-testid={testId}>
       {children}
     </div>
+  );
+}
+
+function PreviewPreparation({ label, showProgress, testId }: {
+  label: string;
+  showProgress: boolean;
+  testId?: string;
+}): JSX.Element {
+  return (
+    <PreviewMessage testId={testId}>
+      {showProgress ? <PreviewLoadingProgress label={label} /> : (
+        <span className="inline-flex items-center gap-2">
+          <Loader2 size={ICON_SIZES.sm} className="animate-spin" />
+          {label}
+        </span>
+      )}
+    </PreviewMessage>
   );
 }
 
@@ -140,14 +159,14 @@ function ChangeRequestPreview({
     return <PreviewProblem code={snapshotError.code} requestUrl={requestUrl} onRetry={onRetry} />;
   }
 
+  const showProgress = isPreviewProgressFile(file.path);
   if (isPreparingSnapshot || !snapshot) {
     return (
-      <PreviewMessage>
-        <span className="inline-flex items-center gap-2" data-testid="change-request-preview-preparing">
-          <Loader2 size={ICON_SIZES.sm} className="animate-spin" />
-          Downloading the changed files
-        </span>
-      </PreviewMessage>
+      <PreviewPreparation
+        label="Downloading the changed files"
+        showProgress={showProgress}
+        testId="change-request-preview-preparing"
+      />
     );
   }
 
@@ -156,14 +175,7 @@ function ChangeRequestPreview({
   }
 
   if (contentCheck.state !== 'ready' || !diffRequest) {
-    return (
-      <PreviewMessage>
-        <span className="inline-flex items-center gap-2">
-          <Loader2 size={ICON_SIZES.sm} className="animate-spin" />
-          Preparing this file
-        </span>
-      </PreviewMessage>
-    );
+    return <PreviewPreparation label="Preparing this file" showProgress={showProgress} />;
   }
 
   return (
