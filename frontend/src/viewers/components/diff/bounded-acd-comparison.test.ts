@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ACDComparisonCapture, ComparisonSourceKind } from '../../../../bindings/iofabrik/services/models';
 import { buildBoundedCapturedACDNavigation, openBoundedCapturedACDComparison } from './bounded-acd-comparison';
-import { capture, contentRoot, revision } from './acd-comparison-fixtures.test-support';
+import { capture, contentRoot, revision, tagPath } from './acd-comparison-fixtures.test-support';
 import { projectCapturedXMLFixture } from './captured-projection.test-support';
 import { changedOrganizerTree } from './l5x-layout-diff/comparison-organizer';
 import type { OrganizerNode } from '../shared/l5x-organizer-model';
@@ -11,6 +11,26 @@ vi.mock('../../../../bindings/iofabrik/services/gitservice', () => ({ ProjectCap
 beforeEach(() => { vi.clearAllMocks(); bridge.project.mockImplementation(projectCapturedXMLFixture); });
 
 describe('bounded captured ACD adapter', () => {
+  it('indexes prepared file headers locally and loads selected declarations', async () => {
+    const captured = ACDComparisonCapture.createFrom(capture(revision(1), revision(2), [tagPath]));
+    for (const side of [captured.oldRevision, captured.newRevision]) {
+      for (const file of side.files.filter(file => file.path.endsWith('.xml'))) {
+        const text = Buffer.from(file.contentBase64, 'base64').toString('utf8');
+        file.xmlHeaderEnd = Buffer.byteLength(text.slice(0, text.indexOf('>') + 1));
+      }
+    }
+    const comparison = await openBoundedCapturedACDComparison(captured, new AbortController().signal);
+    try {
+      expect(comparison.subjects[0].summary?.state).toBe('changed');
+      expect(comparison.bounded.current.items.map(item => item.name)).toContain('Value');
+      const detail = await comparison.bounded.resolve(comparison.subjects[0].id);
+      expect(detail.entries[0].previous?.declaration?.model?.value).toMatchObject({ name: 'Value' });
+      expect(detail.entries[0].current?.declaration?.model?.value).toMatchObject({ name: 'Value' });
+      expect(bridge.project.mock.calls.some(([, request]) => request.kind === 'header')).toBe(false);
+      expect(bridge.project.mock.calls.some(([, request]) => request.kind === 'metadata')).toBe(true);
+    } finally { comparison.dispose(); }
+  });
+
   it.each(['previous', 'current'] as const)('marks every available structured selection when the %s project is proven absent', async absent => {
     const before = revision(1), after = revision(2);
     const missing = absent === 'previous' ? before : after;

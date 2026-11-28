@@ -3,6 +3,7 @@ import { DiffCommitFileRaw, ShowCommit } from '../../../../bindings/iofabrik/ser
 import { useRepo, type CommitDetail, type FileDiff } from '../../../context';
 import LoadingState from '../../../shared/ui/LoadingState';
 import CommitOverviewPanel from '../../history/components/CommitOverviewPanel';
+import { acdComparisonPath } from '../../../viewers/components/diff/acd-comparison-path';
 
 interface ExplorerCommitTabContentProps {
   commitHash: string;
@@ -84,8 +85,13 @@ function ExplorerCommitTabContent({ commitHash, reviewTabId, isActive }: Explore
       return;
     }
 
-    setIsDiffLoading(true);
     setSelectedFilePath(filePath);
+    if (acdComparisonPath(filePath)) {
+      setCurrentDiff(null);
+      setIsDiffLoading(false);
+      return;
+    }
+    setIsDiffLoading(true);
 
     try {
       const diff = await DiffCommitFileRaw(repoPath, commit.hash, filePath);

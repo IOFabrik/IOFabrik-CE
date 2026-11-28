@@ -24,6 +24,7 @@ type ACDComparisonFile struct {
 	Path          string `json:"path"`
 	Size          int64  `json:"size"`
 	ContentBase64 string `json:"contentBase64"`
+	XMLHeaderEnd  int64  `json:"xmlHeaderEnd,omitempty"`
 }
 type ACDComparisonRevision struct {
 	SourceKind      ComparisonSourceKind `json:"sourceKind"`
@@ -60,7 +61,14 @@ type ACDComparisonCapture struct {
 // CaptureACDComparison owns the complete selected project pair. No browsing cache,
 // SDK work, network download, or deferred content request participates in this query.
 func (g *GitService) CaptureACDComparison(ctx context.Context, repoPath string, request FileComparisonRequest) ACDComparisonCapture {
-	return g.captureACDComparison(ctx, repoPath, request, nil)
+	capture := g.captureACDComparison(ctx, repoPath, request, nil)
+	if !capture.HasError {
+		g.prepareCapturedACDHeaders(ctx, &capture)
+		if ctx.Err() != nil {
+			return failedACDComparison(acdComparisonRetry)
+		}
+	}
+	return capture
 }
 
 const acdComparisonRetry = "The project changed while the comparison loaded. Reload to compare the current files."
@@ -620,6 +628,8 @@ func (g *GitService) captureACDComparison(ctx context.Context, repo string, requ
 	}
 	result := ACDComparisonCapture{OldRevision: previousSide.revision, NewRevision: currentSide.revision, Files: append([]FileStatus{}, files...), FileDiffs: []ACDComparisonFileDiff{}}
 	budget := acdPhysicalBudget{}
+	patches := []capturedPatchInput{}
+	patchIndices := []int{}
 	workingPhysical := map[string]acdPhysicalSource{}
 	for _, file := range files {
 		if !belongsACDComparison(file.Path, previousSide, currentSide) && !belongsACDComparison(file.OldPath, previousSide, currentSide) {
@@ -678,10 +688,14 @@ func (g *GitService) captureACDComparison(ctx context.Context, repo string, requ
 					workingPhysical[file.Path] = currentPhysical
 				}
 			}
-			raw = g.capturedTextPatch(ctx, previousRevision, nextRevision, file.Status)
+			patchIndices = append(patchIndices, len(result.FileDiffs))
+			patches = append(patches, capturedPatchInput{old: previousRevision, current: nextRevision, status: file.Status})
 		}
 		result.FileDiffs = append(result.FileDiffs, ACDComparisonFileDiff{File: file, OldRevision: previousRevision, NewRevision: nextRevision, FileDiff: raw,
 			OldContentBase64: previousPhysical.encoded, NewContentBase64: currentPhysical.encoded})
+	}
+	for i, patch := range g.capturedTextPatches(ctx, patches) {
+		result.FileDiffs[patchIndices[i]].FileDiff = patch
 	}
 	if err := watchFence.sample(ctx); err != nil {
 		return fail()

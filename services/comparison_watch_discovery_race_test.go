@@ -85,9 +85,8 @@ func TestComparisonDiscoveryBindsActualPredicatesAcrossCapture(t *testing.T) {
 			final, resumeFinal, armed, count := gate("final"), gate("resume-final"), gate("armed"), gate("count")
 			wrapper := gate("git")
 			realGit := GitPath()
-			// Raw-tree integrity batches precede the watch fence. Gate the first
-			// blob batch after its metadata marker to keep the discovery race.
-			script := "#!/bin/sh\ncase \"$*\" in\n*'rev-parse --path-format=absolute --show-toplevel --git-dir --git-common-dir'*)\nif test ! -e '" + entered + "'; then : > '" + entered + "'; while test ! -e '" + resume + "'; do sleep 0.01; done\nelif test -e '" + armed + "'; then n=0; if test -e '" + count + "'; then n=$(cat '" + count + "'); fi; n=$((n+1)); echo \"$n\" > '" + count + "'; if test \"$n\" = 3; then : > '" + final + "'; while test ! -e '" + resumeFinal + "'; do sleep 0.01; done; fi; fi ;;\n*'cat-file --batch'*) if test -e '" + entered + "' && test ! -e '" + reading + "'; then : > '" + reading + "'; while test ! -e '" + resumeRead + "'; do sleep 0.01; done; fi ;;\n*'diff --no-index'*) : > '" + armed + "' ;;\nesac\nexec '" + realGit + "' \"$@\"\n"
+			// Gate payload reads after capture starts, excluding earlier discovery batches.
+			script := "#!/bin/sh\ncase \"$*\" in\n*'rev-parse --path-format=absolute --show-toplevel --git-dir --git-common-dir'*)\nif test ! -e '" + entered + "'; then : > '" + entered + "'; while test ! -e '" + resume + "'; do sleep 0.01; done\nelif test -e '" + armed + "'; then n=0; if test -e '" + count + "'; then n=$(cat '" + count + "'); fi; n=$((n+1)); echo \"$n\" > '" + count + "'; if test \"$n\" = 3; then : > '" + final + "'; while test ! -e '" + resumeFinal + "'; do sleep 0.01; done; fi; fi ;;\n*'cat-file --batch') if test -e '" + entered + "' && test ! -e '" + reading + "'; then : > '" + reading + "'; while test ! -e '" + resumeRead + "'; do sleep 0.01; done; fi ;;\n*'diff --no-index'*) : > '" + armed + "' ;;\nesac\nexec '" + realGit + "' \"$@\"\n"
 			if err = os.WriteFile(wrapper, []byte(script), 0700); err != nil {
 				t.Fatal(err)
 			}

@@ -4,6 +4,7 @@ import { ACDPreviewXMLProjectionRequest, type ACDComparisonRevision } from '../.
 import { relativePreviewPath } from './acd-comparison-path';
 
 const maxBytes = 10 * 1024 * 1024;
+const maxHeaderBytes = 16 * 1024;
 
 /** Decode only a requested byte range, including ranges within a base64 group. */
 export function capturedByteRange(base64: string, offset: number, length: number): Uint8Array {
@@ -19,15 +20,17 @@ export function capturedACDSource(revision: ACDComparisonRevision, signal: Abort
   const lifetime = new AbortController();
   const captureSignal = AbortSignal.any([signal, lifetime.signal]);
   let total = 0;
-  const files = new Map<string, Readonly<{ size: number; contentBase64: string }>>();
+  const files = new Map<string, Readonly<{ size: number; contentBase64: string; xmlHeaderEnd?: number }>>();
   for (const file of revision.files) {
     const padding = file.contentBase64.endsWith('==') ? 2 : file.contentBase64.endsWith('=') ? 1 : 0;
     const size = file.contentBase64.length / 4 * 3 - padding;
     if (files.has(file.path) || !Number.isSafeInteger(file.size) || file.size < 0 || size !== file.size
+      || file.xmlHeaderEnd !== undefined && (!Number.isSafeInteger(file.xmlHeaderEnd) || file.xmlHeaderEnd < 0
+        || file.xmlHeaderEnd > file.size || file.xmlHeaderEnd > maxHeaderBytes)
       || file.contentBase64.length % 4 || !/^[A-Za-z0-9+/]*={0,2}$/.test(file.contentBase64)) throw new Error('Invalid captured preview transport');
     total += file.size;
     if (total > maxBytes || files.size >= 2048) throw new Error('Captured preview exceeds its transport limit');
-    files.set(file.path, Object.freeze({ size: file.size, contentBase64: file.contentBase64 }));
+    files.set(file.path, Object.freeze({ size: file.size, contentBase64: file.contentBase64, xmlHeaderEnd: file.xmlHeaderEnd }));
   }
   const check = (activeSignal = captureSignal) => { if (activeSignal.aborted) throw new DOMException('Cancelled', 'AbortError'); };
   const fileAt = (path: string) => {
@@ -57,7 +60,17 @@ export function capturedACDSource(revision: ACDComparisonRevision, signal: Abort
         || range.length < 0 || range.offset + range.length > file.size) throw new Error('Invalid captured byte range');
       return capturedByteRange(file.contentBase64, range.offset, range.length);
     },
-    readXmlHeader: (path, limit) => project(path, 'header', limit, {}, activeSignal),
+    async readXmlHeader(path, limit) {
+      check(activeSignal);
+      const file = fileAt(path);
+      if (!file.xmlHeaderEnd) return project(path, 'header', limit, {}, activeSignal);
+      if (!Number.isSafeInteger(limit) || limit < 1 || limit > maxHeaderBytes || limit < file.xmlHeaderEnd) {
+        throw new Error('PREVIEW_PROJECTION_LIMIT_EXCEEDED: The requested structure exceeds the projection size limit. Use Raw to inspect its original bytes.');
+      }
+      const header = capturedByteRange(file.contentBase64, 0, file.xmlHeaderEnd);
+      check(activeSignal);
+      return header;
+    },
     readXmlMetadata: (path, selectedPaths, limit) => project(path, 'metadata', limit, { selectedPaths: [...selectedPaths] }, activeSignal),
     readXmlSchema: (path, limit) => project(path, 'schema', limit, {}, activeSignal),
     readXmlDeclaration: (path, declarationKind, name, limit) => project(path, 'declaration', limit, { declarationKind, name }, activeSignal),

@@ -78,6 +78,7 @@ export class ACDComparisonFile {
     "path": string;
     "size": number;
     "contentBase64": string;
+    "xmlHeaderEnd"?: number;
 
     /** Creates a new ACDComparisonFile instance. */
     constructor($$source: Partial<ACDComparisonFile> = {}) {
