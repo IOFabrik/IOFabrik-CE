@@ -235,7 +235,9 @@ func (fence *comparisonCaptureFence) captureInputs(ctx context.Context) error {
 }
 
 func (fence *comparisonCaptureFence) capturedInput(name, digest string) {
-	if fence != nil && fence.inputs != nil && fence.inputs[filepath.Clean(name)] != digest {
+	// Keys also include logical predicates with Git paths, such as siblings:.
+	// Physical paths are already normalized when their inputs are armed.
+	if fence != nil && fence.inputs != nil && fence.inputs[name] != digest {
 		fence.changed = true
 	}
 }
