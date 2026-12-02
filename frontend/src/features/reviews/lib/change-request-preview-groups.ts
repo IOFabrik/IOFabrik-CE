@@ -1,5 +1,5 @@
 import type { GitHubChangeRequestFile } from '../../../domain/repo/context/RepoContext.types';
-import { isACDPreviewSourceName } from '../../../domain/repo/preview-path';
+import { isACDPreviewSourcePath } from '../../../domain/repo/preview-path';
 
 interface PreviewGroup {
   root: string;
@@ -7,11 +7,8 @@ interface PreviewGroup {
 }
 
 function previewRoot(path: string | undefined): string | undefined {
-  if (!path) return undefined;
-  const folders = path.split('/');
-  if (!isACDPreviewSourceName(folders.pop() ?? '')) return undefined;
-  if (folders.some((folder) => folder.toLowerCase().endsWith('.preview'))) return undefined;
-  return `${path.slice(0, -4)}.preview`;
+  if (path && isACDPreviewSourcePath(path)) return `${path.slice(0, -4)}.preview`;
+  return undefined;
 }
 
 export function groupChangeRequestPreviewFiles(files: GitHubChangeRequestFile[], isPartial: boolean) {

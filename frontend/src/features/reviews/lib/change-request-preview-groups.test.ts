@@ -34,8 +34,10 @@ describe('groupChangeRequestPreviewFiles', () => {
     expect(groupChangeRequestPreviewFiles(files, isPartial)).toEqual({ ordinaryFiles: files, previewsByACD: new Map() });
   });
 
-  it.each(['Mixer.Backup', ''])('leaves previews visible for the unsupported ACD stem %j', (stem) => {
-    const files = [change(`Plant/${stem}.ACD`), change(`Plant/${stem}.preview/notes.txt`)];
+  it.each([
+    'Plant/Mixer.Backup', 'Plant/', 'Plant/CON', 'Plant:East/Mixer', 'Plant /Mixer', 'Plant\t/Mixer',
+  ])('leaves previews visible for the unsupported ACD path %j', (stem) => {
+    const files = [change(`${stem}.ACD`), change(`${stem}.preview/notes.txt`)];
     expect(groupChangeRequestPreviewFiles(files, false)).toEqual({ ordinaryFiles: files, previewsByACD: new Map() });
   });
 });

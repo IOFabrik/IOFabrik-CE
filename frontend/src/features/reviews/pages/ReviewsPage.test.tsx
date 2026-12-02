@@ -86,11 +86,14 @@ vi.mock('../../../viewers/components/shared/DiffRenderer', () => ({
 }));
 
 vi.mock('../../../context', () => ({
+  useLayout: () => ({ showChangeRequestPreviewFiles }),
   useRepo: () => {
     useSyncExternalStore(subscribeToRepo, () => repoRevision);
     return repoState;
   },
 }));
+
+let showChangeRequestPreviewFiles = false;
 
 vi.mock('../../../shared/runtime/browser', () => ({
   openExternalUrl: (url: string) => openExternalUrl(url),
@@ -147,6 +150,7 @@ describe('ReviewsPage', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    showChangeRequestPreviewFiles = false;
     repoState.changeRequestError = { code: 'auth_required' };
     repoState.selectedChangeRequest = null;
     repoState.selectedChangeRequestFilePath = null;
@@ -307,6 +311,7 @@ describe('ReviewsPage', () => {
       author: { login: 'operator' },
     } as GitHubChangeRequest;
 
+    repoState.changeRequestFiles = [{ path: 'logic/Mixer.L5X', status: 'modified', additions: 1, deletions: 1 }];
     const { rerender } = render(<ReviewsPage key="request-42-empty" />);
     expect(screen.getByRole('button', { name: 'Collapse Change Request details' })).toHaveAttribute('aria-expanded', 'true');
 
@@ -396,6 +401,26 @@ describe('ReviewsPage', () => {
     expect(screen.getByTestId('change-request-file-summary')).toHaveTextContent(
       '1 other project file, 2 matching ACD preview files',
     );
+  });
+
+  it('hides the selected preview diff when matching preview changes are turned off', () => {
+    const preview = 'logic/Mixer.preview/Controller/Logic.xml';
+    repoState.changeRequestError = null;
+    repoState.selectedChangeRequest = mixerRequest;
+    repoState.changeRequestFiles = ['logic/Mixer.ACD', preview].map((path) => ({
+      path, status: 'modified', additions: 1, deletions: 1,
+    }));
+    repoState.selectedChangeRequestFilePath = preview;
+    showChangeRequestPreviewFiles = true;
+    render(<ReviewsPage />);
+
+    expect(screen.getByTestId('change-request-viewer')).toBeVisible();
+    showChangeRequestPreviewFiles = false;
+    updateRepo();
+
+    expect(screen.queryByTestId('change-request-viewer')).not.toBeInTheDocument();
+    expect(screen.getByTestId('change-request-viewer-empty')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Collapse Change Request details' })).toBeVisible();
   });
 
   it('opens the request on GitHub from the detail header', () => {

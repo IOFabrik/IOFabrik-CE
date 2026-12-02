@@ -4,7 +4,7 @@ import { AlertCircle, ArrowLeft, ChevronDown, ChevronUp, ExternalLink, Github, G
 import { Badge, Button, Input, Select, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../../shared/ui';
 import Skeleton from '../../../shared/ui/Skeleton';
 import { ICON_SIZES } from '../../../shared/constants';
-import { useRepo } from '../../../context';
+import { useLayout, useRepo } from '../../../context';
 import { openExternalUrl } from '../../../shared/runtime/browser';
 import GitHubDeviceFlowModal from '../../auth/components/GitHubDeviceFlowModal';
 import { useGitHubDeviceFlow } from '../../auth/hooks/useGitHubDeviceFlow';
@@ -22,6 +22,7 @@ import {
 } from '../lib/change-request-presentation';
 
 function ReviewsPage(): JSX.Element {
+  const { showChangeRequestPreviewFiles } = useLayout();
   const [deviceFlowError, setDeviceFlowError] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
   const [authorFilter, setAuthorFilter] = useState('all');
@@ -91,10 +92,12 @@ function ReviewsPage(): JSX.Element {
       });
   }, [authorFilter, changeRequestViewerLogin, changeRequests, reviewFilter, searchTerm, sortOrder]);
 
-  const selectedChangeRequestFile = useMemo(
-    () => changeRequestFiles.find((file) => file.path === selectedChangeRequestFilePath) ?? null,
-    [changeRequestFiles, selectedChangeRequestFilePath],
+  const { ordinaryFiles } = useMemo(
+    () => groupChangeRequestPreviewFiles(changeRequestFiles, isChangeRequestFilesTruncated),
+    [changeRequestFiles, isChangeRequestFilesTruncated],
   );
+  const selectableFiles = showChangeRequestPreviewFiles ? changeRequestFiles : ordinaryFiles;
+  const selectedChangeRequestFile = selectableFiles.find((file) => file.path === selectedChangeRequestFilePath);
 
   // A stale or failed snapshot is recovered by reloading the request, which
   // refreshes the head OID before fetching the refs again.
@@ -195,7 +198,6 @@ function ReviewsPage(): JSX.Element {
   } else if (isChangeRequestFilesTruncated) {
     fileSummary = `GitHub returned ${changeRequestFiles.length} of ${changeRequestTotalFiles} changed files. Open on GitHub to see the full list.`;
   } else {
-    const { ordinaryFiles } = groupChangeRequestPreviewFiles(changeRequestFiles, false);
     const previewCount = changeRequestFiles.length - ordinaryFiles.length;
     fileSummary = changeRequestFileSummaryText(ordinaryFiles);
     if (previewCount > 0) {
@@ -306,10 +308,10 @@ function ReviewsPage(): JSX.Element {
           <ChangeRequestHeader
             request={selectedChangeRequest}
             summaryText={fileSummary}
-            selectedFilePath={selectedChangeRequestFilePath}
+            selectedFilePath={selectedChangeRequestFile?.path ?? null}
             onReturnToOverview={returnToChangeRequestOverview}
           />
-          {selectedChangeRequestFilePath ? (
+          {selectedChangeRequestFile ? (
             <div className="min-h-0 flex-1" data-testid="change-request-viewer">
               <ChangeRequestPreview
                 repoPath={repoPath}
