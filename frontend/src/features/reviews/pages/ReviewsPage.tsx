@@ -22,7 +22,7 @@ import {
 } from '../lib/change-request-presentation';
 
 function ReviewsPage(): JSX.Element {
-  const { setSidebarCollapsed, showChangeRequestPreviewFiles } = useLayout();
+  const { sidebarCollapsed, setSidebarCollapsed, showChangeRequestPreviewFiles } = useLayout();
   const [deviceFlowError, setDeviceFlowError] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
   const [authorFilter, setAuthorFilter] = useState('all');
@@ -110,9 +110,11 @@ function ReviewsPage(): JSX.Element {
   }, [requestNumber, selectChangeRequest, selectedChangeRequestFile?.path]);
 
   const browseChangedFiles = useCallback((): void => {
-    setSidebarCollapsed(false);
-    requestAnimationFrame(() => document.getElementById('change-request-changed-files')?.focus());
-  }, [setSidebarCollapsed]);
+    if (sidebarCollapsed) {
+      setSidebarCollapsed(false);
+    }
+    requestAnimationFrame(() => document.getElementById('change-request-changed-files')?.focus({ preventScroll: true }));
+  }, [sidebarCollapsed, setSidebarCollapsed]);
 
   const currentBranch = repoStatus?.branch ?? '';
   const canCreateChangeRequest = Boolean(currentBranch);

@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
   ChangeRequestSnapshot,
@@ -89,7 +89,7 @@ vi.mock('../../../viewers/components/shared/DiffRenderer', () => ({
 }));
 
 vi.mock('../../../context', () => ({
-  useLayout: () => ({ showChangeRequestPreviewFiles, setSidebarCollapsed }),
+  useLayout: () => ({ sidebarCollapsed, showChangeRequestPreviewFiles, setSidebarCollapsed }),
   useRepo: () => {
     useSyncExternalStore(subscribeToRepo, () => repoRevision);
     return repoState;
@@ -97,6 +97,7 @@ vi.mock('../../../context', () => ({
 }));
 
 let showChangeRequestPreviewFiles = false;
+let sidebarCollapsed = false;
 
 vi.mock('../../../shared/runtime/browser', () => ({
   openExternalUrl: (url: string) => openExternalUrl(url),
@@ -118,6 +119,7 @@ vi.mock('../../auth/components/GitHubDeviceFlowModal', () => ({
 vi.mock('../components/CreateChangeRequestDialog', () => ({ default: ({ open }: { open: boolean }) => open ? <div data-testid="create-dialog" /> : null }));
 
 import ReviewsPage from './ReviewsPage';
+import ReviewsView from '../components/ReviewsView';
 
 const mixerRequest: GitHubChangeRequest = {
   number: 42,
@@ -154,6 +156,7 @@ describe('ReviewsPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     showChangeRequestPreviewFiles = false;
+    sidebarCollapsed = false;
     repoState.changeRequestError = { code: 'auth_required' };
     repoState.selectedChangeRequest = null;
     repoState.selectedChangeRequestFilePath = null;
@@ -298,14 +301,25 @@ describe('ReviewsPage', () => {
     expect(screen.getByText('Adds the requested mixer interlock.')).not.toBeVisible();
     expect(screen.getByText('Review Engineer')).not.toBeVisible();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Browse changed files' }));
-    expect(setSidebarCollapsed).toHaveBeenCalledWith(false);
     fireEvent.click(screen.getByText('Request details'));
 
     expect(screen.getByText('Adds the requested mixer interlock.')).toBeVisible();
     expect(screen.getByText('operator')).toBeVisible();
     expect(screen.getByText('Requested reviewers')).toBeVisible();
     expect(screen.getByText('Review Engineer')).toBeVisible();
+  });
+
+  it.each([false, true])('focuses changed files and opens the sidebar only when collapsed (%s)', async (collapsed) => {
+    sidebarCollapsed = collapsed;
+    repoState.changeRequestError = null;
+    repoState.selectedChangeRequest = mixerRequest;
+    repoState.changeRequestFiles = [{ path: 'logic/Mixer.L5X', status: 'modified', additions: 1, deletions: 1 }];
+
+    render(<><ReviewsView /><ReviewsPage /></>);
+    fireEvent.click(screen.getByRole('button', { name: 'Browse changed files' }));
+
+    expect(setSidebarCollapsed.mock.calls).toEqual(collapsed ? [[false]] : []);
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Changed files', level: 3 })).toHaveFocus());
   });
 
   it('returns from a selected file to its request overview', () => {

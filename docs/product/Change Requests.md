@@ -43,7 +43,7 @@ After submission, IOFabrik opens **Reviews** with the new request selected. If a
 
 The overview shows the source and target branches, review status, merge readiness, and changed-file summary. Expand **Request details** to read the description, see the author, and find the requested reviewers.
 
-Choose **Browse changed files** to open the file list. Select a file to see its comparison and revision. Choose **Back to overview** to return to the same request. The file viewers support ladder logic, images, PDFs, and 3D models.
+Choose **Browse changed files** to focus the file list. The button highlights the sidebar border and opens the sidebar if it is hidden. Select a file to see its comparison and revision. Choose **Back to overview** to return to the same request. The file viewers support ladder logic, images, PDFs, and 3D models.
 
 When an ACD and files in its matching preview folder change together, **Changed files** lists the ACD and shows how many preview files are hidden. To inspect those files, turn on **Show ACD preview changes** in **Settings** and expand the preview group under the ACD. Preview-only changes and changes with an uncertain match stay in the file list.
 
