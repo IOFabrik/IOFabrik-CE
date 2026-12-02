@@ -13,6 +13,7 @@ import ChangeRequestPreview from '../components/ChangeRequestPreview';
 import CreateChangeRequestDialog from '../components/CreateChangeRequestDialog';
 import { groupChangeRequestPreviewFiles } from '../lib/change-request-preview-groups';
 import {
+  changeRequestDescriptionExcerpt,
   changeRequestErrorCopy,
   changeRequestFileSummaryText,
   changeRequestOverviewStatus,
@@ -433,11 +434,7 @@ function ChangeRequestOverview({
     ? status
     : mergeReadinessLabel(mergeState) ?? 'Not available';
   const description = request.body?.trim();
-  const excerpt = description
-    ?.replace(/<!--[\s\S]*?(?:-->|$)/g, '')
-    .replace(/^ {0,3}#{1,6}[ \t]+.*$/gm, '')
-    .trim()
-    .split(/\r?\n\s*\r?\n/, 1)[0];
+  const excerpt = changeRequestDescriptionExcerpt(description);
   const reviewers = (request.reviewers ?? [])
     .map((reviewer) => reviewer.name || reviewer.login)
     .filter(Boolean)
@@ -467,6 +464,12 @@ function ChangeRequestOverview({
             Request details
           </summary>
           <dl className="mt-3 space-y-3 text-sm text-theme-secondary">
+            {description && (
+              <div>
+                <dt className="font-medium text-theme-primary">Description</dt>
+                <dd className="whitespace-pre-wrap break-words leading-6">{request.body}</dd>
+              </div>
+            )}
             <div>
               <dt className="font-medium text-theme-primary">Branches</dt>
               <dd className="break-words">
@@ -491,12 +494,6 @@ function ChangeRequestOverview({
               <dt className="font-medium text-theme-primary">Requested reviewers</dt>
               <dd>{reviewers || 'No reviewers requested'}</dd>
             </div>
-            {description && (
-              <div>
-                <dt className="font-medium text-theme-primary">Description</dt>
-                <dd className="whitespace-pre-wrap break-words leading-6">{request.body}</dd>
-              </div>
-            )}
           </dl>
         </details>
       </div>

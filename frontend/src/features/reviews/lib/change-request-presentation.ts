@@ -90,6 +90,18 @@ export function changeRequestOverviewStatus(
   return mergeReadinessLabel(mergeState) ?? reviewStatusDetail(reviewStatus);
 }
 
+export function changeRequestDescriptionExcerpt(body: string | null | undefined): string | undefined {
+  const heading = /^ {0,3}#{1,6}[ \t]+/;
+  const imageOnly = /^\s*(?:!\[[^\]\n]*\]\([^()\n]*\)|\[!\[[^\]\n]*\]\([^()\n]*\)\]\([^()\n]*\))\s*$/;
+  const lines = body?.replace(/<!--[\s\S]*?(?:-->|$)/g, '')
+    .split(/\r?\n/)
+    .filter((line) => !imageOnly.test(line));
+  const prose = lines?.map((line) => heading.test(line) ? '' : line).join('\n').trim();
+  return prose
+    ? prose.split(/\n\s*\n/, 1)[0]
+    : lines?.find((line) => heading.test(line))?.replace(heading, '').trim();
+}
+
 export function changeRequestFileSummaryText(files: GitHubChangeRequestFile[]): string {
   const total = files.length;
   if (total === 0) return 'No project files changed.';

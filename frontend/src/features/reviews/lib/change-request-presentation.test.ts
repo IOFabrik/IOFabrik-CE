@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  changeRequestDescriptionExcerpt,
   changeRequestFileStatusLabel,
   changeRequestFileSummaryText,
   changeRequestOverviewStatus,
@@ -42,6 +43,21 @@ describe('change request presentation', () => {
     ['OPEN', 'unavailable', undefined, 'Review status not available yet.'],
   ] as const)('shows a grounded status for %s / %s / %s', (state, review, merge, expected) => {
     expect(changeRequestOverviewStatus(state, review, merge)).toBe(expected);
+  });
+
+  it('uses the first prose paragraph after template instructions and images', () => {
+    expect(changeRequestDescriptionExcerpt([
+      '<!-- Describe the work -->',
+      '## Summary',
+      '![Before](preview.png)',
+      '[![Build](badge.svg)](checks)',
+      '',
+      'Add a mixer interlock.',
+      '',
+      'Update the commissioning checklist.',
+    ].join('\n'))).toBe('Add a mixer interlock.');
+    expect(changeRequestDescriptionExcerpt('## Add a mixer interlock')).toBe('Add a mixer interlock');
+    expect(changeRequestDescriptionExcerpt('<!-- Describe the work -->\n![Before](preview.png)')).toBeUndefined();
   });
 
   it('counts ACD project files separately from other files', () => {
