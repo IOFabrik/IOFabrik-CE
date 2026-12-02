@@ -164,22 +164,43 @@ func (s *SettingsService) writeAppSettings(settings AppSettings) error {
 		return err
 	}
 
-	file, err := os.CreateTemp(s.settingsDir, ".settings-*.tmp")
+	info, err := os.Stat(settingsPath)
+	switch {
+	case err == nil:
+		// Stage beside the real file so saving through a symlink preserves the link.
+		settingsPath, err = filepath.EvalSymlinks(settingsPath)
+		if err != nil {
+			return err
+		}
+	case !os.IsNotExist(err):
+		return err
+	default:
+		if link, err := os.Lstat(settingsPath); err == nil && link.Mode()&os.ModeSymlink != 0 {
+			// Preserve the existing write-through behavior for a missing link target.
+			return os.WriteFile(settingsPath, data, 0644)
+		}
+	}
+
+	file, err := os.CreateTemp(filepath.Dir(settingsPath), ".settings-*.tmp")
 	if err != nil {
 		return err
 	}
 	path := file.Name()
 	defer os.Remove(path)
-	_, err = file.Write(data)
-	if err == nil {
-		err = file.Sync()
+	defer file.Close()
+	if info != nil {
+		if err := file.Chmod(info.Mode().Perm()); err != nil {
+			return err
+		}
 	}
-	closeErr := file.Close()
-	if err != nil {
+	if _, err := file.Write(data); err != nil {
 		return err
 	}
-	if closeErr != nil {
-		return closeErr
+	if err := file.Sync(); err != nil {
+		return err
+	}
+	if err := file.Close(); err != nil {
+		return err
 	}
 	return replaceFileAtomic(path, settingsPath)
 }

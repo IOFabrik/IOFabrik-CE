@@ -1,9 +1,11 @@
 package services
 
 import (
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -180,6 +182,56 @@ func TestChangeRequestPreviewPreferencePreservesUnreadableSettings(t *testing.T)
 	}
 	if string(content) != invalidJSON {
 		t.Fatalf("preference save overwrote unreadable settings: %q", content)
+	}
+}
+
+func TestChangeRequestPreviewPreferencePreservesSettingsSymlink(t *testing.T) {
+	for _, missing := range []bool{false, true} {
+		name := "existing target"
+		if missing {
+			name = "missing target"
+		}
+		t.Run(name, func(t *testing.T) {
+			svc := NewSettingsService()
+			svc.settingsDir = t.TempDir()
+			svc.legacyDir = t.TempDir()
+			target := filepath.Join(t.TempDir(), "shared.json")
+			if !missing {
+				if err := os.WriteFile(target, []byte(`{"theme":"light"}`), 0o640); err != nil {
+					t.Fatal(err)
+				}
+			}
+			link := filepath.Join(svc.settingsDir, "settings.json")
+			if err := os.Symlink(target, link); err != nil {
+				if runtime.GOOS == "windows" {
+					t.Skipf("symlink creation unavailable: %v", err)
+				}
+				t.Fatal(err)
+			}
+
+			older := svc.GetAppSettings()
+			if err := svc.SetShowChangeRequestPreviewFiles(true); err != nil {
+				t.Fatal(err)
+			}
+			older.TimelineHeight = 240
+			if err := svc.SaveAppSettings(older); err != nil {
+				t.Fatal(err)
+			}
+			if path, err := os.Readlink(link); err != nil || path != target {
+				t.Fatalf("settings link changed: %q, %v", path, err)
+			}
+			data, err := os.ReadFile(target)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var settings AppSettings
+			if err := json.Unmarshal(data, &settings); err != nil {
+				t.Fatal(err)
+			}
+			if !settings.ShowChangeRequestPreviewFiles || settings.TimelineHeight != 240 {
+				t.Fatalf("expected updated settings at link target: %+v", settings)
+			}
+		})
 	}
 }
 
