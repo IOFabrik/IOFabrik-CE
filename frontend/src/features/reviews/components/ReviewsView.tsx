@@ -1,5 +1,5 @@
-import { memo, useMemo } from 'react';
-import { ChevronDown, ExternalLink, FileCode2, Folder, Loader2 } from 'lucide-react';
+import { memo, useCallback, useMemo, useState } from 'react';
+import { ChevronDown, ChevronRight, ExternalLink, FileCode2, Folder, Loader2 } from 'lucide-react';
 
 import { ICON_SIZES } from '../../../shared/constants';
 import { useRepo } from '../../../context';
@@ -39,6 +39,7 @@ function buildChangedFileTree(files: GitHubChangeRequestFile[]): ChangedFileTree
 
 function ReviewsView(): JSX.Element {
   const {
+    repoPath,
     selectedChangeRequest,
     changeRequestFiles,
     changeRequestTotalFiles,
@@ -49,12 +50,13 @@ function ReviewsView(): JSX.Element {
     selectChangeRequestFile,
   } = useRepo();
 
+  const changedFileTree = useMemo(() => buildChangedFileTree(changeRequestFiles), [changeRequestFiles]);
+
   if (!selectedChangeRequest) {
     return <p className="px-3 py-4 text-sm leading-6 text-theme-muted">Select a Change Request to see its changed files.</p>;
   }
 
   const requestUrl = selectedChangeRequest.url;
-  const changedFileTree = useMemo(() => buildChangedFileTree(changeRequestFiles), [changeRequestFiles]);
 
   return (
     <div className="flex h-full flex-col">
@@ -98,8 +100,8 @@ function ReviewsView(): JSX.Element {
 
       <div className="min-h-0 flex-1 overflow-y-auto">
         <ChangedFileTree
+          key={JSON.stringify([repoPath, selectedChangeRequest.number])}
           node={changedFileTree}
-          depth={0}
           selectedFilePath={selectedChangeRequestFilePath}
           onSelectFile={selectChangeRequestFile}
         />
@@ -109,48 +111,74 @@ function ReviewsView(): JSX.Element {
   );
 }
 
+const fileTreeRowClassName = 'flex w-full items-center gap-1.5 py-1.5 pr-3 text-left text-sm hover:bg-theme-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-theme-primary';
+
 function ChangedFileTree({
   node,
-  depth,
   selectedFilePath,
   onSelectFile,
 }: {
   node: ChangedFileTreeNode;
-  depth: number;
   selectedFilePath: string | null;
   onSelectFile: (path: string | null) => void;
 }): JSX.Element {
-  const folders = [...node.folders.entries()].sort(([left], [right]) => left.localeCompare(right));
-  const files = [...node.files].sort((left, right) => left.path.localeCompare(right.path));
+  const [collapsedFolders, setCollapsedFolders] = useState<ReadonlySet<string>>(() => new Set());
+  const toggleFolder = useCallback((path: string): void => {
+    setCollapsedFolders((current) => {
+      const next = new Set(current);
+      if (next.has(path)) next.delete(path);
+      else next.add(path);
+      return next;
+    });
+  }, []);
 
-  return (
-    <>
-      {folders.map(([name, folder]) => (
-        <div key={name}>
-          <div className="flex items-center gap-1.5 py-1.5 pr-3 text-sm text-theme-primary" style={{ paddingLeft: `${12 + depth * 16}px` }}>
-            <ChevronDown size={ICON_SIZES.xs} className="shrink-0 text-theme-muted" />
-            <Folder size={ICON_SIZES.sm} className="shrink-0 text-theme-muted" />
-            <span className="truncate">{name}</span>
-          </div>
-          <ChangedFileTree node={folder} depth={depth + 1} selectedFilePath={selectedFilePath} onSelectFile={onSelectFile} />
-        </div>
-      ))}
-      {files.map((file) => (
-        <button
-          key={file.path}
-          type="button"
-          aria-label={file.path}
-          aria-current={selectedFilePath === file.path ? 'true' : undefined}
-          onClick={() => onSelectFile(selectedFilePath === file.path ? null : file.path)}
-          className="flex w-full items-center gap-1.5 py-1.5 pr-3 text-left text-sm hover:bg-theme-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-theme-primary aria-[current=true]:bg-theme-muted"
-          style={{ paddingLeft: `${30 + depth * 16}px` }}
-        >
-          <FileCode2 size={ICON_SIZES.xs} className="shrink-0 text-theme-muted" />
-          <span className="truncate text-theme-primary">{file.path.split('/').pop() || file.path}</span>
-        </button>
-      ))}
-    </>
-  );
+  function renderRows(level: ChangedFileTreeNode, depth: number, parentPath: string): JSX.Element {
+    const folders = [...level.folders.entries()].sort(([left], [right]) => left.localeCompare(right));
+    const files = [...level.files].sort((left, right) => left.path.localeCompare(right.path));
+
+    return (
+      <>
+        {folders.map(([name, folder]) => {
+          const path = parentPath ? `${parentPath}/${name}` : name;
+          const expanded = !collapsedFolders.has(path);
+          const Chevron = expanded ? ChevronDown : ChevronRight;
+          return (
+            <div key={name}>
+              <button
+                type="button"
+                aria-label={path}
+                aria-expanded={expanded}
+                onClick={() => toggleFolder(path)}
+                className={fileTreeRowClassName}
+                style={{ paddingLeft: `${12 + depth * 16}px` }}
+              >
+                <Chevron size={ICON_SIZES.xs} className="shrink-0 text-theme-muted" aria-hidden="true" />
+                <Folder size={ICON_SIZES.sm} className="shrink-0 text-theme-muted" aria-hidden="true" />
+                <span className="truncate text-theme-primary">{name}</span>
+              </button>
+              {expanded && renderRows(folder, depth + 1, path)}
+            </div>
+          );
+        })}
+        {files.map((file) => (
+          <button
+            key={file.path}
+            type="button"
+            aria-label={file.path}
+            aria-current={selectedFilePath === file.path ? 'true' : undefined}
+            onClick={() => onSelectFile(selectedFilePath === file.path ? null : file.path)}
+            className={`${fileTreeRowClassName} aria-[current=true]:bg-theme-muted`}
+            style={{ paddingLeft: `${30 + depth * 16}px` }}
+          >
+            <FileCode2 size={ICON_SIZES.xs} className="shrink-0 text-theme-muted" />
+            <span className="truncate text-theme-primary">{file.path.split('/').pop() || file.path}</span>
+          </button>
+        ))}
+      </>
+    );
+  }
+
+  return renderRows(node, 0, '');
 }
 
 export default memo(ReviewsView);

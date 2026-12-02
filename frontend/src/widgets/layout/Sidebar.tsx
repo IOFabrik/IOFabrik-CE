@@ -79,13 +79,15 @@ function Sidebar(): JSX.Element | null {
     document.addEventListener('mouseup', handleMouseUp);
   }, [setSidebarWidth]);
 
-  if (sidebarCollapsed || activeView === VIEWS.GETTING_STARTED) {
+  // Keep the Reviews tree mounted so hiding the pane preserves its folder choices.
+  if ((sidebarCollapsed && activeView !== VIEWS.REVIEWS) || activeView === VIEWS.GETTING_STARTED) {
     return null;
   }
 
   return (
-    <aside 
-      className="bg-theme-surface border-r border-shell-divider flex flex-col shrink-0 relative"
+    <aside
+      hidden={sidebarCollapsed}
+      className={sidebarCollapsed ? 'hidden' : 'bg-theme-surface border-r border-shell-divider flex flex-col shrink-0 relative'}
       style={{ width: sidebarWidth }}
     >
       {/* View header */}

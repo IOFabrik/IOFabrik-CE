@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
+import { createContext, useContext } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import ActivityBar from './ActivityBar';
 
@@ -18,8 +19,10 @@ const repoMock = vi.hoisted(() => ({
   projectOpening: { status: 'ready', path: '/tmp/project', error: null },
 }));
 
+const LayoutTestContext = createContext<typeof layoutMock | null>(null);
+
 vi.mock('../../context', () => ({
-  useLayout: () => layoutMock,
+  useLayout: () => useContext(LayoutTestContext) ?? layoutMock,
   useRepo: () => repoMock,
 }));
 
@@ -45,6 +48,30 @@ describe('ActivityBar Developer Mode', () => {
     expect(screen.getByRole('button', { name: 'Home' })).toBeEnabled();
     fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
     expect(layoutMock.setActiveView).toHaveBeenCalledWith('settings');
+  });
+
+  it('uses the same Reviews button to hide and show changed files', () => {
+    const renderState = (activeView: string, sidebarCollapsed: boolean) => (
+      <LayoutTestContext.Provider value={{ ...layoutMock, activeView, sidebarCollapsed }}>
+        <ActivityBar />
+      </LayoutTestContext.Provider>
+    );
+    const { rerender } = render(renderState('explorer', false));
+    const reviewsButton = screen.getByRole('button', { name: 'Reviews' });
+
+    rerender(renderState('reviews', false));
+    expect(screen.getByRole('button', { name: 'Hide changed files', expanded: true })).toBe(reviewsButton);
+    expect(reviewsButton).toHaveAttribute('title', 'Hide changed files');
+    reviewsButton.focus();
+    fireEvent.click(reviewsButton);
+    expect(layoutMock.setSidebarCollapsed).toHaveBeenNthCalledWith(1, true);
+
+    rerender(renderState('reviews', true));
+    expect(screen.getByRole('button', { name: 'Show changed files', expanded: false })).toBe(reviewsButton);
+    expect(reviewsButton).toHaveAttribute('title', 'Show changed files');
+    expect(reviewsButton).toHaveFocus();
+    fireEvent.click(reviewsButton);
+    expect(layoutMock.setSidebarCollapsed).toHaveBeenNthCalledWith(2, false);
   });
 
   it('shows Debug Logs only when Developer Mode is enabled', () => {
