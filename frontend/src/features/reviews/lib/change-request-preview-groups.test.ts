@@ -33,4 +33,9 @@ describe('groupChangeRequestPreviewFiles', () => {
     const files = [...candidates, change('Mixer.preview/project/file.xml')];
     expect(groupChangeRequestPreviewFiles(files, isPartial)).toEqual({ ordinaryFiles: files, previewsByACD: new Map() });
   });
+
+  it.each(['Mixer.Backup', ''])('leaves previews visible for the unsupported ACD stem %j', (stem) => {
+    const files = [change(`Plant/${stem}.ACD`), change(`Plant/${stem}.preview/notes.txt`)];
+    expect(groupChangeRequestPreviewFiles(files, false)).toEqual({ ordinaryFiles: files, previewsByACD: new Map() });
+  });
 });
