@@ -15,6 +15,9 @@ const {
   Branches,
   GetMergeState,
   GetConflictedFiles,
+  GetChangeRequest,
+  ListChangeRequestFiles,
+  EnsureChangeRequestSnapshotsLocal,
   IsGHInstalled,
   IsLFSInstalled,
   GetGHVersion,
@@ -56,6 +59,9 @@ const {
   Branches: vi.fn(),
   GetMergeState: vi.fn(),
   GetConflictedFiles: vi.fn(),
+  GetChangeRequest: vi.fn(),
+  ListChangeRequestFiles: vi.fn(),
+  EnsureChangeRequestSnapshotsLocal: vi.fn(),
   IsGHInstalled: vi.fn(),
   IsLFSInstalled: vi.fn(),
   GetGHVersion: vi.fn(),
@@ -123,7 +129,7 @@ vi.mock('../../../../bindings/iofabrik/services/gitservice', () => ({
   GetMergeState,
   GetConflictedFiles,
   StartMergeWithOptions: vi.fn(),
-  EnsureChangeRequestSnapshotsLocal: vi.fn(),
+  EnsureChangeRequestSnapshotsLocal,
   EnsureChangeRequestFileContent: vi.fn(),
   ClearChangeRequestSnapshot: vi.fn(),
   ClearChangeRequestSnapshots: vi.fn(),
@@ -164,6 +170,8 @@ vi.mock('../../../../bindings/iofabrik/services/githubservice', () => ({
   RepoClone: vi.fn(),
   RepoCreateFromLocal: vi.fn(),
   ListUserOrganizations: vi.fn(),
+  GetChangeRequest,
+  ListChangeRequestFiles,
 }));
 
 vi.mock('../../../../bindings/iofabrik/services/lfsservice', () => ({
@@ -333,6 +341,45 @@ describe('RepoContext project operations', () => {
     vi.mocked(ListDirectoryWithOptions).mockResolvedValue(new DirectoryContents({ entries: [] }));
     vi.mocked(ListSessions).mockResolvedValue([]);
     vi.mocked(GetSessionConflicts).mockResolvedValue(new SessionConflictSnapshot());
+  });
+
+  it.each([
+    ['restores the same file when it is still listed', 'logic/Mixer.L5X', undefined, 'logic/Mixer.L5X'],
+    ['leaves selection clear when only a differently spelled path is listed', 'logic/mixer.L5X', undefined, null],
+    ['keeps a later manual selection', 'logic/Mixer.L5X', 'logic/Other.L5X', 'logic/Other.L5X'],
+    ['keeps a later explicit clear', 'logic/Mixer.L5X', null, null],
+  ] as const)('%s after a comparison retry', async (_name, listedPath, laterSelection, expected) => {
+    let api: ReturnType<typeof useRepo> | null = null;
+    const path = 'logic/Mixer.L5X';
+    const files = (path: string) => ({
+      success: true,
+      files: [{ path }, { path: 'logic/Other.L5X' }],
+      totalFiles: 2,
+      isTruncated: false,
+    });
+    GetChangeRequest.mockResolvedValue({
+      success: true,
+      changeRequest: { number: 42, baseRefName: 'main', headRefOid: 'head', isCrossRepository: false },
+    });
+    ListChangeRequestFiles.mockResolvedValueOnce(files(path));
+    EnsureChangeRequestSnapshotsLocal.mockResolvedValue({ success: false, errorCode: 'snapshot_unavailable' });
+    renderHarness(value => { api = value; });
+    await act(async () => { await api!.openRepo('/tmp/project'); });
+    await act(async () => { await api!.selectChangeRequest(42); });
+    act(() => { api!.selectChangeRequestFile(path); });
+
+    let finishFiles!: (result: ReturnType<typeof files>) => void;
+    ListChangeRequestFiles.mockReturnValueOnce(new Promise(resolve => { finishFiles = resolve; }));
+    let retrying!: Promise<void>;
+    act(() => { retrying = api!.selectChangeRequest(42, path); });
+    await waitFor(() => expect(ListChangeRequestFiles).toHaveBeenCalledTimes(2));
+    expect(api!.selectedChangeRequestFilePath).toBeNull();
+    if (laterSelection !== undefined) act(() => { api!.selectChangeRequestFile(laterSelection); });
+    await act(async () => {
+      finishFiles(files(listedPath));
+      await retrying;
+    });
+    expect(api!.selectedChangeRequestFilePath).toBe(expected);
   });
 
   it.each(['Controller.ACD', 'Controller.preview/RSLogix5000Content/Tags/Heartbeat.xml'])(

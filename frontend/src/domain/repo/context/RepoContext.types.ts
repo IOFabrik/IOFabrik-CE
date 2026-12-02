@@ -793,7 +793,7 @@ export interface RepoContextValue {
   publishToGitHub: (name: string, description: string, isPrivate: boolean, owner?: string) => Promise<GitHubRepoCreateResult>;
   loadUserOrganizations: () => Promise<GitHubOrganizationsResult>;
   loadChangeRequests: () => Promise<void>;
-  selectChangeRequest: (number: number) => Promise<void>;
+  selectChangeRequest: (number: number, retryFilePath?: string) => Promise<void>;
   selectChangeRequestFile: (path: string | null) => void;
   returnToChangeRequestOverview: () => void;
   clearChangeRequestState: () => void;

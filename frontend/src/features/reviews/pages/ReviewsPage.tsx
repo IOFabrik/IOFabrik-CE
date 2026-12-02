@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useState } from 'react';
-import { AlertCircle, ArrowLeft, ChevronDown, ChevronUp, ExternalLink, Github, GitPullRequest, Loader2, RefreshCw, Search } from 'lucide-react';
+import { AlertCircle, ArrowLeft, ChevronRight, ExternalLink, Files, GitBranch, Github, GitPullRequest, Loader2, RefreshCw, Search } from 'lucide-react';
 
 import { Badge, Button, Input, Select, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../../shared/ui';
 import Skeleton from '../../../shared/ui/Skeleton';
@@ -22,7 +22,7 @@ import {
 } from '../lib/change-request-presentation';
 
 function ReviewsPage(): JSX.Element {
-  const { showChangeRequestPreviewFiles } = useLayout();
+  const { setSidebarCollapsed, showChangeRequestPreviewFiles } = useLayout();
   const [deviceFlowError, setDeviceFlowError] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
   const [authorFilter, setAuthorFilter] = useState('all');
@@ -49,6 +49,7 @@ function ReviewsPage(): JSX.Element {
     isPreparingChangeRequestSnapshot,
     changeRequestSnapshotError,
     selectChangeRequest,
+    selectChangeRequestFile,
     returnToChangeRequestOverview,
     installRequiredPackages,
     isInstallingPackages,
@@ -98,14 +99,20 @@ function ReviewsPage(): JSX.Element {
   );
   const selectableFiles = showChangeRequestPreviewFiles ? changeRequestFiles : ordinaryFiles;
   const selectedChangeRequestFile = selectableFiles.find((file) => file.path === selectedChangeRequestFilePath);
+  const requestNumber = selectedChangeRequest?.number;
+  const snapshot = changeRequestSnapshot?.number === requestNumber ? changeRequestSnapshot : null;
 
   // A stale or failed snapshot is recovered by reloading the request, which
   // refreshes the head OID before fetching the refs again.
-  const requestNumber = selectedChangeRequest?.number;
   const handleRetryPreview = useCallback((): void => {
     if (requestNumber === undefined) return;
-    void selectChangeRequest(requestNumber);
-  }, [requestNumber, selectChangeRequest]);
+    void selectChangeRequest(requestNumber, selectedChangeRequestFile?.path);
+  }, [requestNumber, selectChangeRequest, selectedChangeRequestFile?.path]);
+
+  const browseChangedFiles = useCallback((): void => {
+    setSidebarCollapsed(false);
+    requestAnimationFrame(() => document.getElementById('change-request-changed-files')?.focus());
+  }, [setSidebarCollapsed]);
 
   const currentBranch = repoStatus?.branch ?? '';
   const canCreateChangeRequest = Boolean(currentBranch);
@@ -174,7 +181,7 @@ function ReviewsPage(): JSX.Element {
           </div>
           <Button variant="ghost" size="sm" className="mt-5" onClick={returnToChangeRequestOverview}>
             <ArrowLeft size={ICON_SIZES.sm} />
-            Return to overview
+            Back to Change Requests
           </Button>
         </section>
       </div>
@@ -307,23 +314,33 @@ function ReviewsPage(): JSX.Element {
         <div className="flex h-full min-h-0 flex-col" data-testid="change-request-detail">
           <ChangeRequestHeader
             request={selectedChangeRequest}
-            summaryText={fileSummary}
             selectedFilePath={selectedChangeRequestFile?.path ?? null}
-            onReturnToOverview={returnToChangeRequestOverview}
+            headOid={snapshot?.headOid}
+            onBack={selectedChangeRequestFile ? () => selectChangeRequestFile(null) : returnToChangeRequestOverview}
           />
           {selectedChangeRequestFile ? (
             <div className="min-h-0 flex-1" data-testid="change-request-viewer">
               <ChangeRequestPreview
+                key={JSON.stringify([
+                  repoPath, requestNumber, selectedChangeRequestFile.path, selectedChangeRequestFile.previousPath,
+                  snapshot?.baseRef, snapshot?.headRef, snapshot?.baseOid, snapshot?.headOid,
+                ])}
                 repoPath={repoPath}
                 file={selectedChangeRequestFile}
-                snapshot={changeRequestSnapshot}
+                snapshot={snapshot}
                 isPreparingSnapshot={isPreparingChangeRequestSnapshot}
                 snapshotError={changeRequestSnapshotError}
                 requestUrl={selectedChangeRequest.url}
                 onRetry={handleRetryPreview}
               />
             </div>
-          ) : <div className="min-h-0 flex-1" data-testid="change-request-viewer-empty" />}
+          ) : (
+            <ChangeRequestOverview
+              request={selectedChangeRequest}
+              summaryText={fileSummary}
+              onBrowseFiles={selectableFiles.length > 0 ? browseChangedFiles : undefined}
+            />
+          )}
         </div>
       )}
       {currentBranch && (
@@ -339,105 +356,136 @@ function ReviewsPage(): JSX.Element {
 
 function ChangeRequestHeader({
   request,
-  summaryText,
   selectedFilePath,
-  onReturnToOverview,
+  headOid,
+  onBack,
+}: {
+  request: GitHubChangeRequest;
+  selectedFilePath: string | null;
+  headOid?: string;
+  onBack: () => void;
+}): JSX.Element {
+  const backLabel = selectedFilePath ? 'Back to overview' : 'Back to Change Requests';
+
+  return (
+    <header className="shrink-0 border-b border-theme-default px-5 py-3" data-testid="change-request-header">
+      <div className="flex min-w-0 items-center gap-2">
+        <Button
+          variant="ghost"
+          size={selectedFilePath ? 'sm' : 'icon'}
+          aria-label={backLabel}
+          title={backLabel}
+          onClick={onBack}
+        >
+          <ArrowLeft size={ICON_SIZES.sm} aria-hidden="true" />
+          {selectedFilePath && <span className="hidden sm:inline">Overview</span>}
+        </Button>
+        <h1
+          className={`min-w-0 flex-1 text-base font-semibold text-theme-primary ${selectedFilePath ? 'truncate' : 'line-clamp-2 break-words'}`}
+          title={request.title || 'Untitled Change Request'}
+        >
+          {request.title || 'Untitled Change Request'}
+        </h1>
+        <span className="shrink-0 text-sm text-theme-muted">#{request.number}</span>
+        {request.url && (
+          <Button
+            variant="ghost"
+            size="sm"
+            aria-label="Open on GitHub"
+            title="Open on GitHub"
+            onClick={() => void openExternalUrl(request.url)}
+          >
+            <ExternalLink size={ICON_SIZES.sm} aria-hidden="true" />
+            <span className="hidden sm:inline">Open on GitHub</span>
+          </Button>
+        )}
+      </div>
+      {selectedFilePath && (
+        <div className="mt-1 flex min-w-0 items-center gap-x-3 px-2 text-xs">
+          <span className="min-w-0 flex-1 truncate font-mono text-theme-primary" title={selectedFilePath}>
+            {selectedFilePath}
+          </span>
+          {headOid && <span className="shrink-0 text-theme-muted" title={headOid}>Revision <code>{headOid.slice(0, 7)}</code></span>}
+        </div>
+      )}
+    </header>
+  );
+}
+
+function ChangeRequestOverview({
+  request,
+  summaryText,
+  onBrowseFiles,
 }: {
   request: GitHubChangeRequest;
   summaryText: string;
-  selectedFilePath: string | null;
-  onReturnToOverview: () => void;
+  onBrowseFiles?: () => void;
 }): JSX.Element {
-  const [isExpanded, setIsExpanded] = useState(true);
   const reviewStatus = reviewStatusFromDecision(request.reviewDecision);
   const reviewers = (request.reviewers ?? [])
     .map((reviewer) => reviewer.name || reviewer.login)
     .filter(Boolean)
     .join(', ');
 
-  useEffect(() => {
-    setIsExpanded(!selectedFilePath);
-  }, [request.number, selectedFilePath]);
-
   return (
-    <header className="shrink-0 border-b border-theme-default px-5 py-2" data-testid="change-request-header">
-      <div className="flex min-w-0 items-center gap-1">
-        <Button
-          variant="ghost"
-          size="icon"
-          aria-label="Return to overview"
-          title="Return to overview"
-          onClick={onReturnToOverview}
-        >
-          <ArrowLeft size={ICON_SIZES.sm} />
-        </Button>
-        <div className="flex min-w-0 flex-1 items-center gap-1">
-          <h1 className="min-w-0 truncate text-base font-medium text-theme-primary" title={request.title || 'Untitled Change Request'}>
-            {request.title || 'Untitled Change Request'}
-          </h1>
-          <span className="shrink-0 text-sm text-theme-primary">#{request.number}</span>
-          <Button
-            variant="ghost"
-            size="icon"
-            aria-label={isExpanded ? 'Collapse Change Request details' : 'Expand Change Request details'}
-            title={isExpanded ? 'Show less' : 'Show more'}
-            aria-expanded={isExpanded}
-            aria-controls={`change-request-details-${request.number}`}
-            onClick={() => setIsExpanded((expanded) => !expanded)}
-          >
-            {isExpanded ? <ChevronUp size={ICON_SIZES.sm} /> : <ChevronDown size={ICON_SIZES.sm} />}
-          </Button>
-        </div>
-        <div className="flex shrink-0 items-center gap-1">
-          {request.url && (
-            <Button
-              variant="ghost"
-              size="icon"
-              aria-label="Open on GitHub"
-              title="Open on GitHub"
-              onClick={() => void openExternalUrl(request.url)}
-            >
-              <ExternalLink size={ICON_SIZES.sm} />
-            </Button>
-          )}
-          <Button variant="default" size="sm" disabled title="Review actions are not available yet">Accept</Button>
-          <Button variant="secondary" size="sm" disabled title="Review actions are not available yet">Reject</Button>
-        </div>
-      </div>
-      <div
-        id={`change-request-details-${request.number}`}
-        className={`grid overflow-hidden transition-[grid-template-rows] duration-200 ease-out ${isExpanded ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]'}`}
-      >
-        <div className="min-h-0">
-          <p role="status" className="mt-2 text-sm text-theme-secondary" data-testid="change-request-file-summary">
+    <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5" data-testid="change-request-overview">
+      <div className="max-w-3xl space-y-5">
+        <p className="flex items-start gap-2 text-sm text-theme-secondary">
+          <GitBranch size={ICON_SIZES.sm} className="mt-0.5 shrink-0" aria-hidden="true" />
+          <span className="min-w-0 break-words">
+            <code>{request.headRefName || 'Unknown source branch'}</code>
+            {' to '}
+            <code>{request.baseRefName || 'Unknown target branch'}</code>
+          </span>
+        </p>
+        <dl className="flex flex-wrap gap-x-8 gap-y-3 text-sm">
+          <div className="space-y-1">
+            <dt className="text-xs text-theme-muted">Review status</dt>
+            <dd className="text-theme-primary">{reviewStatusDetail(reviewStatus)}</dd>
+          </div>
+          <div className="space-y-1">
+            <dt className="text-xs text-theme-muted">Merge readiness</dt>
+            <dd className="text-theme-primary">{mergeReadinessLabel(request.isDraft ? 'DRAFT' : request.mergeStateStatus)}</dd>
+          </div>
+        </dl>
+        <section className="border-t border-theme-default pt-4" aria-labelledby="change-request-scope">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 id="change-request-scope" className="text-sm font-semibold text-theme-primary">Changed files</h2>
+            {onBrowseFiles && (
+              <Button variant="secondary" size="sm" onClick={onBrowseFiles}>
+                <Files size={ICON_SIZES.sm} aria-hidden="true" />
+                Browse changed files
+              </Button>
+            )}
+          </div>
+          <p role="status" className="mt-1 text-sm leading-6 text-theme-secondary" data-testid="change-request-file-summary">
             {summaryText}
           </p>
-          {request.body && <p className="mt-2 max-w-4xl whitespace-pre-wrap text-sm leading-5 text-theme-muted">{request.body}</p>}
-          <dl className="mt-3 grid gap-x-6 gap-y-2 text-sm text-theme-muted sm:grid-cols-2 xl:grid-cols-3">
+        </section>
+        <details className="group border-t border-theme-default pt-4">
+          <summary className="flex w-fit cursor-pointer list-none items-center gap-1 rounded text-sm font-medium text-theme-primary focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-theme-primary [&::-webkit-details-marker]:hidden">
+            <ChevronRight size={ICON_SIZES.sm} className="group-open:rotate-90" aria-hidden="true" />
+            Request details
+          </summary>
+          <dl className="mt-3 space-y-3 text-sm text-theme-secondary">
             <div>
-              <dt>Author</dt>
+              <dt className="font-medium text-theme-primary">Author</dt>
               <dd>{request.author?.login || 'Unknown author'}</dd>
             </div>
             <div>
-              <dt>Branch direction</dt>
-              <dd>{request.headRefName || 'Unknown branch'} to {request.baseRefName || 'Unknown branch'}</dd>
+              <dt className="font-medium text-theme-primary">Requested reviewers</dt>
+              <dd>{reviewers || 'No reviewers requested'}</dd>
             </div>
-            <div>
-              <dt>Reviewers</dt>
-              <dd>{reviewers || 'No reviewers assigned'}</dd>
-            </div>
-            <div>
-              <dt>Review status</dt>
-              <dd>{reviewStatusDetail(reviewStatus)}</dd>
-            </div>
-            <div>
-              <dt>Merge readiness</dt>
-              <dd>{mergeReadinessLabel(request.mergeStateStatus)}</dd>
-            </div>
+            {request.body?.trim() && (
+              <div>
+                <dt className="font-medium text-theme-primary">Description</dt>
+                <dd className="whitespace-pre-wrap break-words leading-6">{request.body}</dd>
+              </div>
+            )}
           </dl>
-        </div>
+        </details>
       </div>
-    </header>
+    </div>
   );
 }
 

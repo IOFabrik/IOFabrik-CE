@@ -41,10 +41,12 @@ Choose **Create Request** to submit or **Cancel** to close the form.
 
 After submission, IOFabrik opens **Reviews** with the new request selected. If an open request already exists for the current branch, IOFabrik opens that request instead of creating a duplicate.
 
-Use the file viewers to inspect changes, including supported ladder logic, images, PDFs, and 3D models.
+The overview shows the source and target branches, review status, merge readiness, and changed-file summary. Expand **Request details** to read the description, see the author, and find the requested reviewers.
+
+Choose **Browse changed files** to open the file list. Select a file to see its comparison and revision. Choose **Back to overview** to return to the same request. The file viewers support ladder logic, images, PDFs, and 3D models.
 
 When an ACD and files in its matching preview folder change together, **Changed files** lists the ACD and shows how many preview files are hidden. To inspect those files, turn on **Show ACD preview changes** in **Settings** and expand the preview group under the ACD. Preview-only changes and changes with an uncertain match stay in the file list.
 
-GitHub controls approvals, required reviewers, permissions, and branch protection rules. IOFabrik displays review status and follows those rules.
+Choose **Open on GitHub** to inspect checks, read the discussion, or submit a review. GitHub controls approvals, required reviewers, permissions, and branch protection rules.
 
 Related: [User-facing terminology](User-Facing%20Terminology.md) | [Product overview](Product%20Overview.md)

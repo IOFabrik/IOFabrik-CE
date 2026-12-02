@@ -373,6 +373,7 @@ export function RepoProvider({ children }: RepoProviderProps) {
   const defaultBranchSyncPromptResolverRef = useRef<((value: boolean) => void) | null>(null);
   const changeRequestLoadIdRef = useRef(0);
   const changeRequestDetailLoadIdRef = useRef(0);
+  const changeRequestFileSelectionIdRef = useRef(0);
   const changeRequestAuthStateRef = useRef<boolean | null>(null);
   const selectedChangeRequestRef = useRef<GitHubChangeRequest | null>(null);
   selectedChangeRequestRef.current = selectedChangeRequest;
@@ -2796,10 +2797,12 @@ const generateOperationId = useCallback((): string => {
     }
   }, [repoPath]);
 
-  const selectChangeRequest = useCallback(async (number: number): Promise<void> => {
+  const selectChangeRequest = useCallback(async (number: number, retryFilePath?: string): Promise<void> => {
     if (!repoPath) return;
 
     const loadId = changeRequestDetailLoadIdRef.current + 1;
+    const fileSelectionId = changeRequestFileSelectionIdRef.current;
+    const isRetry = retryFilePath !== undefined && selectedChangeRequestRef.current?.number === number;
     changeRequestDetailLoadIdRef.current = loadId;
     setIsLoadingChangeRequestDetail(true);
     setChangeRequestDetailError(null);
@@ -2836,6 +2839,11 @@ const generateOperationId = useCallback((): string => {
       setChangeRequestFiles(filesResult.files as GitHubChangeRequestFile[]);
       setChangeRequestTotalFiles(filesResult.totalFiles);
       setIsChangeRequestFilesTruncated(filesResult.isTruncated);
+      if (isRetry && detailResult.changeRequest.number === number
+        && changeRequestFileSelectionIdRef.current === fileSelectionId
+        && filesResult.files.some((file) => file.path === retryFilePath)) {
+        setSelectedChangeRequestFilePath(retryFilePath);
+      }
 
       // Download the comparison refs in the background so the summary and file
       // list stay usable while the contents arrive.
@@ -2853,6 +2861,7 @@ const generateOperationId = useCallback((): string => {
   }, [prepareChangeRequestSnapshot, repoPath]);
 
   const selectChangeRequestFile = useCallback((path: string | null): void => {
+    changeRequestFileSelectionIdRef.current += 1;
     setSelectedChangeRequestFilePath(path);
   }, []);
 

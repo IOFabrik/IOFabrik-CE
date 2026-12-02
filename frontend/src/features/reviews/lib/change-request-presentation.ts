@@ -19,7 +19,9 @@ export interface ChangeRequestErrorCopy {
 const CONFIGURATION_EXTENSIONS = new Set(['csv', 'ini', 'json', 'toml', 'xml', 'yaml', 'yml']);
 
 function extensionFromPath(filePath: string): string {
-  return filePath.split('.').pop()?.toLowerCase() ?? '';
+  const fileName = filePath.split(/[/\\]/).pop() ?? '';
+  const separator = fileName.lastIndexOf('.');
+  return separator > 0 ? fileName.slice(separator + 1).toLowerCase() : '';
 }
 
 export function reviewStatusFromDecision(decision: string | null | undefined): ChangeRequestReviewStatus {
@@ -83,15 +85,20 @@ export function mergeReadinessLabel(mergeStateStatus: string | null | undefined)
 }
 
 export function changeRequestFileSummary(files: GitHubChangeRequestFile[]): ChangeRequestFileSummary[] {
-  const counts = { ladder: 0, configuration: 0, media: 0, other: 0 };
+  const counts = { acd: 0, l5x: 0, l5k: 0, configuration: 0, media: 0, other: 0 };
 
   for (const file of files) {
+    const extension = extensionFromPath(file.path);
     const kind = fileKindFromPath(file.path);
-    if (kind === 'l5x') {
-      counts.ladder += 1;
+    if (extension === 'acd') {
+      counts.acd += 1;
+    } else if (extension === 'l5x') {
+      counts.l5x += 1;
+    } else if (extension === 'l5k') {
+      counts.l5k += 1;
     } else if (kind === 'image' || kind === 'pdf' || kind === 'model3d') {
       counts.media += 1;
-    } else if (CONFIGURATION_EXTENSIONS.has(extensionFromPath(file.path))) {
+    } else if (CONFIGURATION_EXTENSIONS.has(extension)) {
       counts.configuration += 1;
     } else {
       counts.other += 1;
@@ -99,7 +106,9 @@ export function changeRequestFileSummary(files: GitHubChangeRequestFile[]): Chan
   }
 
   return [
-    { label: 'ladder logic file', count: counts.ladder },
+    { label: 'ACD project file', count: counts.acd },
+    { label: 'L5X file', count: counts.l5x },
+    { label: 'L5K file', count: counts.l5k },
     { label: 'HMI or configuration file', count: counts.configuration },
     { label: 'drawing or media file', count: counts.media },
     { label: 'other project file', count: counts.other },

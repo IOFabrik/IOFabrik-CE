@@ -68,7 +68,9 @@ function ReviewsView(): JSX.Element {
   return (
     <div className="flex h-full flex-col">
       <div className="border-b border-theme-default px-3 py-3">
-        <p className="text-xs font-medium uppercase tracking-wide text-theme-muted">Changed files</p>
+        <h3 id="change-request-changed-files" tabIndex={-1} className="rounded text-xs font-medium uppercase tracking-wide text-theme-muted focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-theme-primary">
+          Changed files
+        </h3>
         {changeRequestFiles.length > 0 && (
           <p className="mt-1 text-xs text-theme-muted">
             {isChangeRequestFilesTruncated
