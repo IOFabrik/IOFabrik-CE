@@ -148,7 +148,7 @@ The frontend calls these bindings through the `RepoContext` actions `checkChange
 
 ### Diff-ref assumptions
 
-Created requests use the same snapshot refs as request browsing. The viewer compares immutable local ref names with merge-base `baseRef`..`headRef`, which gives specialized viewers the same inputs as merge review. See `services/change_request_snapshot.go`.
+Created requests use the same snapshots as request browsing. Local refs retain the fetched commits. The viewer compares the merge-base and head object IDs so a refresh keeps the displayed revision and file contents in sync. See `services/change_request_snapshot.go`.
 
 See [Welcome Feature](../../frontend/features/Feature%20Docs.md#welcome-feature) and the Reviews feature in `frontend/src/features/reviews/` for frontend details.
 

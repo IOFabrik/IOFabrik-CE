@@ -196,10 +196,8 @@ export function buildMergeReviewDiffRequest({
 }
 
 /**
- * Change Request diffs compare two private snapshot refs prepared by
- * `EnsureChangeRequestSnapshotsLocal`. `baseRef` points at the merge base rather
- * than the target branch tip, so this two-dot comparison matches the file list
- * GitHub itself reports for the request.
+ * Change Request diffs compare the snapshot's merge-base and head commits.
+ * Their object IDs keep the comparison and its cache tied to that revision.
  */
 export function buildChangeRequestDiffRequest({
   repoPath,

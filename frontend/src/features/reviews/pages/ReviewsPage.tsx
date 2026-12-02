@@ -323,7 +323,7 @@ function ReviewsPage(): JSX.Element {
               <ChangeRequestPreview
                 key={JSON.stringify([
                   repoPath, requestNumber, selectedChangeRequestFile.path, selectedChangeRequestFile.previousPath,
-                  snapshot?.baseRef, snapshot?.headRef, snapshot?.baseOid, snapshot?.headOid,
+                  snapshot?.baseOid, snapshot?.headOid,
                 ])}
                 repoPath={repoPath}
                 file={selectedChangeRequestFile}

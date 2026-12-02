@@ -493,7 +493,7 @@ describe('ReviewsPage', () => {
     expect(screen.queryByTestId('diff-renderer')).not.toBeInTheDocument();
   });
 
-  it('renders the diff against the private snapshot refs once the file is comparable', async () => {
+  it('prepares and compares the exact snapshot commits', async () => {
     repoState.changeRequestError = null;
     repoState.selectedChangeRequest = { number: 42 } as GitHubChangeRequest;
     repoState.selectedChangeRequestFilePath = 'logic/Mixer.L5X';
@@ -514,13 +514,13 @@ describe('ReviewsPage', () => {
     expect(screen.getByTitle('logic/Mixer.L5X')).toBeVisible();
     expect(screen.getByTitle('93ddb727e149a1dbab7c385d012f95ff22c853ca')).toHaveTextContent('Revision 93ddb72');
     expect(screen.queryByRole('progressbar', { name: 'Preparing this file' })).not.toBeInTheDocument();
-    expect(renderer).toHaveAttribute('data-old-ref', 'refs/iofabrik/change-requests/42/base');
-    expect(renderer).toHaveAttribute('data-new-ref', 'refs/iofabrik/change-requests/42/head');
+    expect(renderer).toHaveAttribute('data-old-ref', 'base-oid');
+    expect(renderer).toHaveAttribute('data-new-ref', '93ddb727e149a1dbab7c385d012f95ff22c853ca');
     expect(ensureFileContent).toHaveBeenCalledWith(
       '/tmp/plant-project',
-      'refs/iofabrik/change-requests/42/base',
+      'base-oid',
       'logic/Mixer.L5X',
-      'refs/iofabrik/change-requests/42/head',
+      '93ddb727e149a1dbab7c385d012f95ff22c853ca',
       'logic/Mixer.L5X',
     );
   });
@@ -536,7 +536,7 @@ describe('ReviewsPage', () => {
     } as ChangeRequestSnapshot;
     repoState.changeRequestSnapshot = snapshot;
     render(<ReviewsPage />);
-    await screen.findByTestId('diff-renderer');
+    expect(await screen.findByTestId('diff-renderer')).toHaveAttribute('data-new-ref', 'aaa1111');
 
     let finishCheck!: (result: { comparable: boolean; errorCode: string }) => void;
     ensureFileContent.mockImplementationOnce(() => new Promise((resolve) => { finishCheck = resolve; }));
@@ -547,7 +547,7 @@ describe('ReviewsPage', () => {
     expect(screen.queryByTestId('diff-renderer')).not.toBeInTheDocument();
     expect(screen.getByRole('progressbar', { name: 'Preparing this file' })).toBeVisible();
     await act(async () => finishCheck({ comparable: true, errorCode: '' }));
-    expect(screen.getByTestId('diff-renderer')).toBeVisible();
+    expect(screen.getByTestId('diff-renderer')).toHaveAttribute('data-new-ref', 'ccc3333');
     expect(ensureFileContent).toHaveBeenCalledTimes(2);
   });
 
@@ -573,6 +573,8 @@ describe('ReviewsPage', () => {
       number: 42,
       headRef: 'refs/iofabrik/change-requests/42/head',
       baseRef: 'refs/iofabrik/change-requests/42/base',
+      headOid: 'head-oid',
+      baseOid: 'base-oid',
     } as ChangeRequestSnapshot;
     ensureFileContent.mockResolvedValue({ comparable: false, errorCode: 'content_too_large' });
 
