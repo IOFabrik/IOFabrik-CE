@@ -30,10 +30,13 @@ const debugServiceMock = vi.hoisted(() => ({
 }));
 
 const layoutMock = vi.hoisted(() => ({
+  layoutReady: true,
   theme: 'dark',
   setTheme: vi.fn(),
   developerModeEnabled: false,
   setDeveloperModeEnabled: vi.fn(),
+  showChangeRequestPreviewFiles: false,
+  setShowChangeRequestPreviewFiles: vi.fn(),
   setActiveView: vi.fn(),
   openAccountDialog: vi.fn(),
 }));
@@ -138,6 +141,8 @@ describe('GeneralSettings', () => {
     debugServiceMock.IsEnabled.mockResolvedValue(false);
     debugServiceMock.SetEnabled.mockResolvedValue(undefined);
     layoutMock.developerModeEnabled = false;
+    layoutMock.showChangeRequestPreviewFiles = false;
+    layoutMock.setShowChangeRequestPreviewFiles.mockResolvedValue(undefined);
   });
 
   it('shows the backend current version instead of the frontend dev fallback', async () => {
@@ -197,6 +202,37 @@ describe('GeneralSettings', () => {
         "Couldn't check for updates. Check your internet connection and try again.",
       );
     });
+  });
+
+  it('offers the ACD preview preference under General Settings', async () => {
+    settingsServiceMock.GetAppSettings.mockResolvedValue({});
+    render(<GeneralSettings />);
+    const preference = screen.getByRole('switch', { name: 'Show ACD preview changes' });
+    expect(preference).toHaveAttribute('aria-checked', 'false');
+
+    fireEvent.click(preference);
+
+    await waitFor(() => {
+      expect(layoutMock.setShowChangeRequestPreviewFiles).toHaveBeenCalledWith(true);
+      expect(preference).toBeEnabled();
+    });
+    expect(settingsServiceMock.SaveAppSettings).not.toHaveBeenCalled();
+  });
+
+  it('keeps the previous ACD preview preference when saving fails', async () => {
+    settingsServiceMock.GetAppSettings.mockResolvedValue({});
+    layoutMock.showChangeRequestPreviewFiles = true;
+    layoutMock.setShowChangeRequestPreviewFiles.mockRejectedValue(new Error('disk unavailable'));
+    render(<GeneralSettings />);
+    const preference = screen.getByRole('switch', { name: 'Show ACD preview changes' });
+
+    fireEvent.click(preference);
+
+    await waitFor(() => {
+      expect(toastMock.error).toHaveBeenCalledWith('Could not save your ACD preview preference. Try changing it again.');
+      expect(preference).toBeEnabled();
+    });
+    expect(preference).toHaveAttribute('aria-checked', 'true');
   });
 
   it('loads and shows data paths only when Developer Mode is enabled', async () => {

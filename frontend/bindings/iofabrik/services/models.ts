@@ -410,6 +410,7 @@ export class AppSettings {
      * Preferred Explorer Timeline height in pixels
      */
     "timelineHeight": number;
+    "showChangeRequestPreviewFiles": boolean;
 
     /** Creates a new AppSettings instance. */
     constructor($$source: Partial<AppSettings> = {}) {
@@ -433,6 +434,9 @@ export class AppSettings {
         }
         if (!("timelineHeight" in $$source)) {
             this["timelineHeight"] = 0;
+        }
+        if (!("showChangeRequestPreviewFiles" in $$source)) {
+            this["showChangeRequestPreviewFiles"] = false;
         }
 
         Object.assign(this, $$source);

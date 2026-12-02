@@ -382,6 +382,22 @@ describe('ReviewsPage', () => {
     expect(openExternalUrl).toHaveBeenCalledWith(mixerRequest.url);
   });
 
+  it('counts matching ACD preview files separately in the overview', () => {
+    repoState.changeRequestError = null;
+    repoState.selectedChangeRequest = { number: 12, title: 'Update mixer' } as GitHubChangeRequest;
+    repoState.changeRequestFiles = [
+      'logic/Mixer.ACD',
+      'logic/Mixer.preview/Controller/Logic.xml',
+      'logic/Mixer.preview/Controller/Tags.xml',
+    ].map((path) => ({ path, status: 'modified', additions: 1, deletions: 1 }));
+
+    render(<ReviewsPage />);
+
+    expect(screen.getByTestId('change-request-file-summary')).toHaveTextContent(
+      '1 other project file, 2 matching ACD preview files',
+    );
+  });
+
   it('opens the request on GitHub from the detail header', () => {
     repoState.changeRequestError = null;
     repoState.selectedChangeRequest = {

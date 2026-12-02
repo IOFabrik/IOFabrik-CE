@@ -12,10 +12,11 @@ import (
 
 // SettingsService manages app and user settings
 type SettingsService struct {
-	runner      *CommandRunner
-	settingsDir string
-	legacyDir   string
-	app         *application.App
+	runner        *CommandRunner
+	settingsDir   string
+	legacyDir     string
+	app           *application.App
+	appSettingsMu sync.Mutex
 }
 
 // NewSettingsService creates a new SettingsService
@@ -36,13 +37,14 @@ func (s *SettingsService) SetApp(app *application.App) {
 
 // AppSettings contains application preferences
 type AppSettings struct {
-	OnboardingStatus     string   `json:"onboardingStatus"` // empty (first launch), active, paused
-	OnboardingTipsSeen   []string `json:"onboardingTipsSeen"`
-	Theme                string   `json:"theme"`                // "dark", "light", "system"
-	LastRepoPath         string   `json:"lastRepoPath"`         // Last opened repository path
-	RecentFolders        []string `json:"recentFolders"`        // Recently opened folders (max 10)
-	DeveloperModeEnabled bool     `json:"developerModeEnabled"` // Show internal developer tools and diagnostics
-	TimelineHeight       int      `json:"timelineHeight"`       // Preferred Explorer Timeline height in pixels
+	OnboardingStatus              string   `json:"onboardingStatus"` // empty (first launch), active, paused
+	OnboardingTipsSeen            []string `json:"onboardingTipsSeen"`
+	Theme                         string   `json:"theme"`                // "dark", "light", "system"
+	LastRepoPath                  string   `json:"lastRepoPath"`         // Last opened repository path
+	RecentFolders                 []string `json:"recentFolders"`        // Recently opened folders (max 10)
+	DeveloperModeEnabled          bool     `json:"developerModeEnabled"` // Show internal developer tools and diagnostics
+	TimelineHeight                int      `json:"timelineHeight"`       // Preferred Explorer Timeline height in pixels
+	ShowChangeRequestPreviewFiles bool     `json:"showChangeRequestPreviewFiles"`
 }
 
 func defaultAppSettings() AppSettings {
@@ -74,30 +76,41 @@ func (s *SettingsService) GetAppSettings() AppSettings {
 	done := LogMethod("SettingsService.GetAppSettings", nil)
 	defer func() { done(nil, nil) }()
 
+	s.appSettingsMu.Lock()
+	defer s.appSettingsMu.Unlock()
+	settings, _ := s.readAppSettings()
+	return settings
+}
+
+func (s *SettingsService) readAppSettings() (AppSettings, error) {
 	settings := defaultAppSettings()
 
 	settingsPath := filepath.Join(s.settingsDir, "settings.json")
 	data, err := os.ReadFile(settingsPath)
-	if err != nil {
-		legacySettingsPath := filepath.Join(s.legacyDir, "settings.json")
-		legacyData, legacyErr := os.ReadFile(legacySettingsPath)
-		if legacyErr != nil {
-			return settings
-		}
-		decodeAppSettings(legacyData, &settings)
-		return settings
+	if err == nil {
+		err = decodeAppSettings(data, &settings)
+		return settings, err
 	}
 
-	decodeAppSettings(data, &settings)
-	return settings
+	legacyData, legacyErr := os.ReadFile(filepath.Join(s.legacyDir, "settings.json"))
+	if legacyErr == nil {
+		legacyErr = decodeAppSettings(legacyData, &settings)
+	}
+	if !os.IsNotExist(err) {
+		return settings, err
+	}
+	if os.IsNotExist(legacyErr) {
+		legacyErr = nil
+	}
+	return settings, legacyErr
 }
 
-func decodeAppSettings(data []byte, settings *AppSettings) {
+func decodeAppSettings(data []byte, settings *AppSettings) error {
 	defaults := defaultAppSettings()
 	settings.Theme = defaults.Theme
 	settings.DeveloperModeEnabled = defaults.DeveloperModeEnabled
 	settings.TimelineHeight = defaults.TimelineHeight
-	_ = json.Unmarshal(data, settings)
+	err := json.Unmarshal(data, settings)
 
 	if strings.TrimSpace(settings.Theme) == "" {
 		settings.Theme = defaults.Theme
@@ -105,6 +118,7 @@ func decodeAppSettings(data []byte, settings *AppSettings) {
 	if settings.TimelineHeight < 80 || settings.TimelineHeight > 320 {
 		settings.TimelineHeight = defaults.TimelineHeight
 	}
+	return err
 }
 
 // GetDataLocations returns the active and legacy data locations for diagnostics.
@@ -117,6 +131,28 @@ func (s *SettingsService) SaveAppSettings(settings AppSettings) error {
 	done := LogMethod("SettingsService.SaveAppSettings", nil)
 	defer func() { done(nil, nil) }()
 
+	s.appSettingsMu.Lock()
+	defer s.appSettingsMu.Unlock()
+	// Existing callers save full snapshots. Only the dedicated setter changes
+	// this preference so a stale snapshot cannot revert it.
+	current, _ := s.readAppSettings()
+	settings.ShowChangeRequestPreviewFiles = current.ShowChangeRequestPreviewFiles
+	return s.writeAppSettings(settings)
+}
+
+// SetShowChangeRequestPreviewFiles updates the file-list preference for Change Requests.
+func (s *SettingsService) SetShowChangeRequestPreviewFiles(show bool) error {
+	s.appSettingsMu.Lock()
+	defer s.appSettingsMu.Unlock()
+	settings, err := s.readAppSettings()
+	if err != nil {
+		return err
+	}
+	settings.ShowChangeRequestPreviewFiles = show
+	return s.writeAppSettings(settings)
+}
+
+func (s *SettingsService) writeAppSettings(settings AppSettings) error {
 	// Ensure settings directory exists
 	if err := os.MkdirAll(s.settingsDir, 0755); err != nil {
 		return err
@@ -128,7 +164,24 @@ func (s *SettingsService) SaveAppSettings(settings AppSettings) error {
 		return err
 	}
 
-	return os.WriteFile(settingsPath, data, 0644)
+	file, err := os.CreateTemp(s.settingsDir, ".settings-*.tmp")
+	if err != nil {
+		return err
+	}
+	path := file.Name()
+	defer os.Remove(path)
+	_, err = file.Write(data)
+	if err == nil {
+		err = file.Sync()
+	}
+	closeErr := file.Close()
+	if err != nil {
+		return err
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	return replaceFileAtomic(path, settingsPath)
 }
 
 // maxRecentFolders is the maximum number of recent folders to keep

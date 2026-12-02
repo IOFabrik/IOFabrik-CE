@@ -7,6 +7,7 @@ import { LayoutProvider, useLayout } from './LayoutContext';
 const settingsServiceMock = vi.hoisted(() => ({
   GetAppSettings: vi.fn(),
   SaveAppSettings: vi.fn(),
+  SetShowChangeRequestPreviewFiles: vi.fn(),
 }));
 
 vi.mock('../../bindings/iofabrik/services/settingsservice', () => settingsServiceMock);
@@ -56,6 +57,27 @@ describe('LayoutContext Developer Mode', () => {
     await waitFor(() => {
       expect(layout?.developerModeEnabled).toBe(true);
     });
+  });
+
+  it('updates and restores the persisted ACD preview preference', async () => {
+    let settings = { onboardingStatus: 'paused', showChangeRequestPreviewFiles: false };
+    settingsServiceMock.GetAppSettings.mockImplementation(async () => ({ ...settings }));
+    settingsServiceMock.SetShowChangeRequestPreviewFiles.mockImplementation(async (show: boolean) => {
+      settings = { ...settings, showChangeRequestPreviewFiles: show };
+    });
+
+    const mounted = render(<LayoutProvider><LayoutProbe /></LayoutProvider>);
+    await waitFor(() => expect(layout?.layoutReady).toBe(true));
+    expect(layout?.showChangeRequestPreviewFiles).toBe(false);
+    await act(async () => {
+      await layout!.setShowChangeRequestPreviewFiles(true);
+    });
+    expect(settingsServiceMock.SetShowChangeRequestPreviewFiles).toHaveBeenCalledWith(true);
+    expect(layout?.showChangeRequestPreviewFiles).toBe(true);
+
+    mounted.unmount();
+    render(<LayoutProvider><LayoutProbe /></LayoutProvider>);
+    await waitFor(() => expect(layout?.showChangeRequestPreviewFiles).toBe(true));
   });
 
   it('keeps user-selected Settings open when delayed startup preferences arrive', async () => {

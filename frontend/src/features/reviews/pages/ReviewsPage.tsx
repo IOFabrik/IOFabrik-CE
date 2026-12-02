@@ -11,6 +11,7 @@ import { useGitHubDeviceFlow } from '../../auth/hooks/useGitHubDeviceFlow';
 import type { GitHubChangeRequest } from '../../../domain/repo/context/RepoContext.types';
 import ChangeRequestPreview from '../components/ChangeRequestPreview';
 import CreateChangeRequestDialog from '../components/CreateChangeRequestDialog';
+import { groupChangeRequestPreviewFiles } from '../lib/change-request-preview-groups';
 import {
   changeRequestErrorCopy,
   changeRequestFileSummaryText,
@@ -194,7 +195,12 @@ function ReviewsPage(): JSX.Element {
   } else if (isChangeRequestFilesTruncated) {
     fileSummary = `GitHub returned ${changeRequestFiles.length} of ${changeRequestTotalFiles} changed files. Open on GitHub to see the full list.`;
   } else {
-    fileSummary = changeRequestFileSummaryText(changeRequestFiles);
+    const { ordinaryFiles } = groupChangeRequestPreviewFiles(changeRequestFiles, false);
+    const previewCount = changeRequestFiles.length - ordinaryFiles.length;
+    fileSummary = changeRequestFileSummaryText(ordinaryFiles);
+    if (previewCount > 0) {
+      fileSummary += `, ${previewCount} matching ACD preview ${previewCount === 1 ? 'file' : 'files'}`;
+    }
   }
 
   return (

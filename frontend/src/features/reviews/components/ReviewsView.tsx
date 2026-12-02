@@ -1,11 +1,12 @@
-import { memo, useCallback, useMemo, useState } from 'react';
+import { memo, useCallback, useMemo, useState, type ReactNode } from 'react';
 import { ChevronDown, ChevronRight, ExternalLink, FileCode2, Folder, Loader2 } from 'lucide-react';
 
 import { ICON_SIZES } from '../../../shared/constants';
-import { useRepo } from '../../../context';
+import { useLayout, useRepo } from '../../../context';
 import { openExternalUrl } from '../../../shared/runtime/browser';
 import { Button } from '../../../shared/ui';
 import { changeRequestErrorCopy } from '../lib/change-request-presentation';
+import { groupChangeRequestPreviewFiles } from '../lib/change-request-preview-groups';
 
 import type { GitHubChangeRequestFile } from '../../../domain/repo/context/RepoContext.types';
 
@@ -38,6 +39,7 @@ function buildChangedFileTree(files: GitHubChangeRequestFile[]): ChangedFileTree
 }
 
 function ReviewsView(): JSX.Element {
+  const { showChangeRequestPreviewFiles } = useLayout();
   const {
     repoPath,
     selectedChangeRequest,
@@ -50,7 +52,12 @@ function ReviewsView(): JSX.Element {
     selectChangeRequestFile,
   } = useRepo();
 
-  const changedFileTree = useMemo(() => buildChangedFileTree(changeRequestFiles), [changeRequestFiles]);
+  const { ordinaryFiles, previewsByACD } = useMemo(
+    () => groupChangeRequestPreviewFiles(changeRequestFiles, isChangeRequestFilesTruncated),
+    [changeRequestFiles, isChangeRequestFilesTruncated],
+  );
+  const changedFileTree = useMemo(() => buildChangedFileTree(ordinaryFiles), [ordinaryFiles]);
+  const groupedPreviewCount = changeRequestFiles.length - ordinaryFiles.length;
 
   if (!selectedChangeRequest) {
     return <p className="px-3 py-4 text-sm leading-6 text-theme-muted">Select a Change Request to see its changed files.</p>;
@@ -67,6 +74,12 @@ function ReviewsView(): JSX.Element {
             {isChangeRequestFilesTruncated
               ? `Showing ${changeRequestFiles.length} of ${changeRequestTotalFiles}`
               : `${changeRequestFiles.length} ${changeRequestFiles.length === 1 ? 'file' : 'files'}`}
+          </p>
+        )}
+        {!showChangeRequestPreviewFiles && groupedPreviewCount > 0 && (
+          <p className="mt-1 text-xs text-theme-muted">
+            {groupedPreviewCount} ACD preview {groupedPreviewCount === 1 ? 'file' : 'files'} hidden.
+            {' '}Turn on <strong>Show ACD preview changes</strong> in Settings.
           </p>
         )}
       </div>
@@ -102,6 +115,7 @@ function ReviewsView(): JSX.Element {
         <ChangedFileTree
           key={JSON.stringify([repoPath, selectedChangeRequest.number])}
           node={changedFileTree}
+          previewsByACD={showChangeRequestPreviewFiles ? previewsByACD : undefined}
           selectedFilePath={selectedChangeRequestFilePath}
           onSelectFile={selectChangeRequestFile}
         />
@@ -115,22 +129,65 @@ const fileTreeRowClassName = 'flex w-full items-center gap-1.5 py-1.5 pr-3 text-
 
 function ChangedFileTree({
   node,
+  previewsByACD,
   selectedFilePath,
   onSelectFile,
 }: {
   node: ChangedFileTreeNode;
+  previewsByACD?: ReturnType<typeof groupChangeRequestPreviewFiles>['previewsByACD'];
   selectedFilePath: string | null;
   onSelectFile: (path: string | null) => void;
 }): JSX.Element {
-  const [collapsedFolders, setCollapsedFolders] = useState<ReadonlySet<string>>(() => new Set());
-  const toggleFolder = useCallback((path: string): void => {
-    setCollapsedFolders((current) => {
+  const [toggledRows, setToggledRows] = useState<ReadonlySet<string>>(() => new Set());
+  const toggleRow = useCallback((id: string): void => {
+    setToggledRows((current) => {
       const next = new Set(current);
-      if (next.has(path)) next.delete(path);
-      else next.add(path);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
       return next;
     });
   }, []);
+
+  function renderDisclosure(
+    id: string, label: string, name: string, depth: number, initiallyExpanded: boolean, renderChildren: () => ReactNode,
+  ): JSX.Element {
+    const expanded = initiallyExpanded !== toggledRows.has(id);
+    const Chevron = expanded ? ChevronDown : ChevronRight;
+    return (
+      <div key={id}>
+        <button
+          type="button"
+          aria-label={label}
+          aria-expanded={expanded}
+          onClick={() => toggleRow(id)}
+          className={fileTreeRowClassName}
+          style={{ paddingLeft: `${12 + depth * 16}px` }}
+        >
+          <Chevron size={ICON_SIZES.xs} className="shrink-0 text-theme-muted" aria-hidden="true" />
+          <Folder size={ICON_SIZES.sm} className="shrink-0 text-theme-muted" aria-hidden="true" />
+          <span className="truncate text-theme-primary">{name}</span>
+        </button>
+        {expanded && renderChildren()}
+      </div>
+    );
+  }
+
+  function renderFile(file: GitHubChangeRequestFile, depth: number, label = file.path.split('/').pop() || file.path): JSX.Element {
+    return (
+      <button
+        key={file.path}
+        type="button"
+        aria-label={file.path}
+        aria-current={selectedFilePath === file.path ? 'true' : undefined}
+        onClick={() => onSelectFile(selectedFilePath === file.path ? null : file.path)}
+        className={`${fileTreeRowClassName} aria-[current=true]:bg-theme-muted`}
+        style={{ paddingLeft: `${30 + depth * 16}px` }}
+      >
+        <FileCode2 size={ICON_SIZES.xs} className="shrink-0 text-theme-muted" />
+        <span title={label} className="truncate text-theme-primary">{label}</span>
+      </button>
+    );
+  }
 
   function renderRows(level: ChangedFileTreeNode, depth: number, parentPath: string): JSX.Element {
     const folders = [...level.folders.entries()].sort(([left], [right]) => left.localeCompare(right));
@@ -140,40 +197,24 @@ function ChangedFileTree({
       <>
         {folders.map(([name, folder]) => {
           const path = parentPath ? `${parentPath}/${name}` : name;
-          const expanded = !collapsedFolders.has(path);
-          const Chevron = expanded ? ChevronDown : ChevronRight;
+          return renderDisclosure(`folder:${path}`, path, name, depth, true, () => renderRows(folder, depth + 1, path));
+        })}
+        {files.map((file) => {
+          const previews = previewsByACD?.get(file.path);
+          if (!previews) return renderFile(file, depth);
+
+          const name = `ACD preview changes (${previews.files.length})`;
           return (
-            <div key={name}>
-              <button
-                type="button"
-                aria-label={path}
-                aria-expanded={expanded}
-                onClick={() => toggleFolder(path)}
-                className={fileTreeRowClassName}
-                style={{ paddingLeft: `${12 + depth * 16}px` }}
-              >
-                <Chevron size={ICON_SIZES.xs} className="shrink-0 text-theme-muted" aria-hidden="true" />
-                <Folder size={ICON_SIZES.sm} className="shrink-0 text-theme-muted" aria-hidden="true" />
-                <span className="truncate text-theme-primary">{name}</span>
-              </button>
-              {expanded && renderRows(folder, depth + 1, path)}
+            <div key={file.path}>
+              {renderFile(file, depth)}
+              {renderDisclosure(`preview:${file.path}`, `${name} for ${file.path}`, name, depth + 1, false, () => (
+                [...previews.files]
+                  .sort((left, right) => left.path.localeCompare(right.path))
+                  .map((preview) => renderFile(preview, depth + 2, preview.path.slice(previews.root.length + 1)))
+              ))}
             </div>
           );
         })}
-        {files.map((file) => (
-          <button
-            key={file.path}
-            type="button"
-            aria-label={file.path}
-            aria-current={selectedFilePath === file.path ? 'true' : undefined}
-            onClick={() => onSelectFile(selectedFilePath === file.path ? null : file.path)}
-            className={`${fileTreeRowClassName} aria-[current=true]:bg-theme-muted`}
-            style={{ paddingLeft: `${30 + depth * 16}px` }}
-          >
-            <FileCode2 size={ICON_SIZES.xs} className="shrink-0 text-theme-muted" />
-            <span className="truncate text-theme-primary">{file.path.split('/').pop() || file.path}</span>
-          </button>
-        ))}
       </>
     );
   }

@@ -2,7 +2,7 @@
  * GeneralSettings - App preferences including theme selection and developer tools.
  */
 import { memo, useCallback, useEffect, useState, type CSSProperties, type JSX } from 'react';
-import { Code2, FolderTree, Info, LogOut, Palette, RefreshCw } from 'lucide-react';
+import { Code2, FileDiff, FolderTree, Info, LogOut, Palette, RefreshCw } from 'lucide-react';
 import { toast } from 'sonner';
 import { useLayout, useAuth, type Theme } from '../../../context';
 import { ICON_SIZES, VIEWS } from '../../../shared/constants';
@@ -64,10 +64,13 @@ const THEME_SELECT_OPTIONS = THEME_OPTIONS.map(({ id, label }) => ({
 
 function GeneralSettings(): JSX.Element {
   const {
+    layoutReady,
     theme,
     setTheme,
     developerModeEnabled,
     setDeveloperModeEnabled,
+    showChangeRequestPreviewFiles,
+    setShowChangeRequestPreviewFiles,
     setActiveView,
   } = useLayout();
   const { isAuthenticated, userEmail, logout } = useAuth();
@@ -77,6 +80,7 @@ function GeneralSettings(): JSX.Element {
   const [appSettingsLoaded, setAppSettingsLoaded] = useState(false);
   const [currentVersion, setCurrentVersion] = useState<string | null>(null);
   const [isCheckingForUpdates, setIsCheckingForUpdates] = useState(false);
+  const [isSavingPreviewPreference, setIsSavingPreviewPreference] = useState(false);
   const [isSavingDeveloperMode, setIsSavingDeveloperMode] = useState(false);
   const [isCheckingDeveloperMode, setIsCheckingDeveloperMode] = useState(false);
   const [developerModeDisableConfirmOpen, setDeveloperModeDisableConfirmOpen] = useState(false);
@@ -84,6 +88,17 @@ function GeneralSettings(): JSX.Element {
   const handleThemeChange = useCallback((value: string) => {
     setTheme(value as Theme);
   }, [setTheme]);
+
+  const handlePreviewPreferenceChange = useCallback(async (show: boolean): Promise<void> => {
+    setIsSavingPreviewPreference(true);
+    try {
+      await setShowChangeRequestPreviewFiles(show);
+    } catch {
+      toast.error('Could not save your ACD preview preference. Try changing it again.');
+    } finally {
+      setIsSavingPreviewPreference(false);
+    }
+  }, [setShowChangeRequestPreviewFiles]);
 
   useEffect(() => {
     GetCurrentVersion()
@@ -233,7 +248,28 @@ function GeneralSettings(): JSX.Element {
               className="lg:mt-0"
             />
           </div>
-
+          <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-start">
+            <div>
+              <div className="flex items-center gap-2 mb-2">
+                <FileDiff style={iconStyle} className="text-theme-secondary" aria-hidden="true" />
+                <label htmlFor="settings-show-acd-preview-changes" className="block text-theme-primary text-sm font-medium">
+                  Show ACD preview changes
+                </label>
+              </div>
+              <p id="settings-acd-preview-changes-description" className="text-theme-muted text-sm">
+                List the generated preview files alongside their ACD in Change Requests.
+              </p>
+            </div>
+            <div className="pt-1">
+              <Switch
+                id="settings-show-acd-preview-changes"
+                aria-describedby="settings-acd-preview-changes-description"
+                checked={showChangeRequestPreviewFiles}
+                disabled={!layoutReady || isSavingPreviewPreference}
+                onCheckedChange={(show) => void handlePreviewPreferenceChange(show)}
+              />
+            </div>
+          </div>
         </div>
 
         {/* Account */}

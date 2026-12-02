@@ -28,7 +28,7 @@ import {
 } from '../shared/constants';
 import { useWindowSize } from '../shared/hooks/useWindowSize';
 import { readMigratedStorage } from '../shared/utils/migratedStorage';
-import { GetAppSettings, SaveAppSettings } from '../../bindings/iofabrik/services/settingsservice';
+import { GetAppSettings, SaveAppSettings, SetShowChangeRequestPreviewFiles } from '../../bindings/iofabrik/services/settingsservice';
 import { toast } from 'sonner';
 import { CLOSE_ALL_PREVIEW_TABS_EVENT, EXPLORER_PREVIEWS_INVALIDATED_EVENT, type ExplorerPreviewsInvalidated } from '../shared/runtime/explorer-preview-events';
 
@@ -58,6 +58,8 @@ interface LayoutContextValue {
   setSelectedSettingsCategory: (category: string) => void;
   developerModeEnabled: boolean;
   setDeveloperModeEnabled: (enabled: boolean) => void;
+  showChangeRequestPreviewFiles: boolean;
+  setShowChangeRequestPreviewFiles: (show: boolean) => Promise<void>;
 
   // Account dialog
   accountDialogOpen: boolean;
@@ -124,6 +126,7 @@ export function LayoutProvider({ children }: LayoutProviderProps): JSX.Element {
   const [sidebarCollapsed, _setSidebarCollapsed] = useState(false);
   const [sidebarWidth, setSidebarWidth] = useState(DEFAULT_SIDEBAR_WIDTH);
   const [developerModeEnabled, setDeveloperModeEnabledState] = useState(false);
+  const [showChangeRequestPreviewFiles, setShowChangeRequestPreviewFilesState] = useState(false);
   const [timelineHeight, setTimelineHeightState] = useState<number>(TIMELINE_HEIGHT.DEFAULT);
   const timelineResized = useRef(false);
   const settingsSaves = useRef<Promise<void>>(Promise.resolve());
@@ -168,6 +171,7 @@ export function LayoutProvider({ children }: LayoutProviderProps): JSX.Element {
       .then((settings) => {
         if (!cancelled) {
           setDeveloperModeEnabledState(settings.developerModeEnabled);
+          setShowChangeRequestPreviewFilesState(settings.showChangeRequestPreviewFiles === true);
           if (!onboardingChanged.current) {
             const status = settings.onboardingStatus === 'active' || settings.onboardingStatus === 'paused'
               ? settings.onboardingStatus : '';
@@ -198,6 +202,11 @@ export function LayoutProvider({ children }: LayoutProviderProps): JSX.Element {
 
   const setDeveloperModeEnabled = useCallback((enabled: boolean) => {
     setDeveloperModeEnabledState(enabled);
+  }, []);
+
+  const setShowChangeRequestPreviewFiles = useCallback(async (show: boolean) => {
+    await SetShowChangeRequestPreviewFiles(show);
+    setShowChangeRequestPreviewFilesState(show);
   }, []);
   
   // Wrap setSidebarCollapsed to track user intent
@@ -421,6 +430,8 @@ export function LayoutProvider({ children }: LayoutProviderProps): JSX.Element {
     setSelectedSettingsCategory,
     developerModeEnabled,
     setDeveloperModeEnabled,
+    showChangeRequestPreviewFiles,
+    setShowChangeRequestPreviewFiles,
 
     // Account dialog
     accountDialogOpen,
@@ -465,6 +476,8 @@ export function LayoutProvider({ children }: LayoutProviderProps): JSX.Element {
     setTimelineHeight,
     selectedSettingsCategory,
     developerModeEnabled,
+    showChangeRequestPreviewFiles,
+    setShowChangeRequestPreviewFiles,
     accountDialogOpen,
     selectedRepoSettingsCategory,
     selectedWelcomeCategory,

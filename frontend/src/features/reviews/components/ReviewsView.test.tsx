@@ -5,6 +5,7 @@ import type { GitHubChangeRequest, GitHubChangeRequestError, GitHubChangeRequest
 
 const selectChangeRequestFile = vi.fn();
 const openExternalUrl = vi.fn();
+let showChangeRequestPreviewFiles = false;
 
 const repoState: {
   repoPath: string | null;
@@ -31,6 +32,7 @@ const repoState: {
 const RepoTestContext = createContext<typeof repoState | null>(null);
 
 vi.mock('../../../context', () => ({
+  useLayout: () => ({ showChangeRequestPreviewFiles }),
   useRepo: () => useContext(RepoTestContext) ?? repoState,
 }));
 
@@ -43,6 +45,7 @@ import ReviewsView from './ReviewsView';
 describe('ReviewsView', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    showChangeRequestPreviewFiles = false;
     repoState.repoPath = '/projects/plant-a';
     repoState.selectedChangeRequest = null;
     repoState.changeRequestFiles = [];
@@ -157,6 +160,45 @@ describe('ReviewsView', () => {
     fireEvent.click(screen.getByRole('button', { name: /logic\/Mixer\.L5X/i }));
 
     expect(selectChangeRequestFile).toHaveBeenCalledWith(null);
+  });
+
+  it('hides matching previews by default and opens their diffs from a collapsed ACD group when enabled', () => {
+    const acd = 'plant-a/Mixer.ACD';
+    const preview = 'plant-a/Mixer.preview/Controller/Logic.xml';
+    const previewOnly = 'plant-b/Mixer.preview/Controller/Logic.xml';
+    repoState.selectedChangeRequest = { number: 12, title: 'Update mixer' } as GitHubChangeRequest;
+    repoState.changeRequestFiles = [acd, preview, previewOnly].map((path) => ({
+      path, status: 'modified', additions: 1, deletions: 1,
+    }));
+
+    const renderState = () => (
+      <RepoTestContext.Provider value={{ ...repoState }}>
+        <ReviewsView />
+      </RepoTestContext.Provider>
+    );
+    const { rerender } = render(renderState());
+
+    expect(screen.getByText('1 ACD preview file hidden.', { exact: false })).toBeVisible();
+    expect(screen.getByText('Show ACD preview changes')).toBeVisible();
+    expect(screen.getByRole('button', { name: acd })).toBeVisible();
+    expect(screen.getByRole('button', { name: previewOnly })).toBeVisible();
+    expect(screen.queryByRole('button', { name: preview })).not.toBeInTheDocument();
+
+    showChangeRequestPreviewFiles = true;
+    rerender(renderState());
+    const group = screen.getByRole('button', { name: `ACD preview changes (1) for ${acd}` });
+    expect(group).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('button', { name: preview })).not.toBeInTheDocument();
+    fireEvent.click(group);
+    const previewRow = screen.getByRole('button', { name: preview });
+    expect(previewRow).toHaveTextContent('Controller/Logic.xml');
+    fireEvent.click(previewRow);
+    expect(selectChangeRequestFile).toHaveBeenCalledWith(preview);
+
+    showChangeRequestPreviewFiles = false;
+    rerender(renderState());
+    expect(screen.queryByRole('button', { name: preview })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: previewOnly })).toBeVisible();
   });
 
   it('warns about a partial file list and links to GitHub', () => {

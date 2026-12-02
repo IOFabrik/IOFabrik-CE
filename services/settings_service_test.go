@@ -122,6 +122,67 @@ func TestGetAppSettings_MissingDeveloperModeDefaultsFalse(t *testing.T) {
 	}
 }
 
+func TestChangeRequestPreviewPreferenceSurvivesOlderSettingsSnapshots(t *testing.T) {
+	svc := NewSettingsService()
+	svc.settingsDir = t.TempDir()
+	svc.legacyDir = t.TempDir()
+	legacySettings := `{"theme":"light","lastRepoPath":"/tmp/repo","timelineHeight":224}`
+	if err := os.WriteFile(filepath.Join(svc.legacyDir, "settings.json"), []byte(legacySettings), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	olderSettings := svc.GetAppSettings()
+	if olderSettings.ShowChangeRequestPreviewFiles {
+		t.Fatal("older settings should default to grouped ACD previews")
+	}
+	if err := svc.SetShowChangeRequestPreviewFiles(true); err != nil {
+		t.Fatal(err)
+	}
+	if settings := svc.GetAppSettings(); settings.Theme != "light" || settings.LastRepoPath != "/tmp/repo" || settings.TimelineHeight != 224 {
+		t.Fatalf("preference save changed other settings: %+v", settings)
+	}
+
+	olderSettings.TimelineHeight = 256
+	if err := svc.SaveAppSettings(olderSettings); err != nil {
+		t.Fatal(err)
+	}
+
+	restarted := NewSettingsService()
+	restarted.settingsDir = svc.settingsDir
+	restarted.legacyDir = svc.legacyDir
+	if settings := restarted.GetAppSettings(); !settings.ShowChangeRequestPreviewFiles || settings.TimelineHeight != 256 {
+		t.Fatalf("expected the preference and latest Timeline height after restart: %+v", settings)
+	}
+	if err := restarted.SetShowChangeRequestPreviewFiles(false); err != nil {
+		t.Fatal(err)
+	}
+	if svc.GetAppSettings().ShowChangeRequestPreviewFiles {
+		t.Fatal("expected the preference to be turned off")
+	}
+}
+
+func TestChangeRequestPreviewPreferencePreservesUnreadableSettings(t *testing.T) {
+	svc := NewSettingsService()
+	svc.settingsDir = t.TempDir()
+	svc.legacyDir = t.TempDir()
+	path := filepath.Join(svc.settingsDir, "settings.json")
+	invalidJSON := `{"lastRepoPath":`
+	if err := os.WriteFile(path, []byte(invalidJSON), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := svc.SetShowChangeRequestPreviewFiles(true); err == nil {
+		t.Fatal("expected the preference save to fail when existing settings cannot be read")
+	}
+	content, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(content) != invalidJSON {
+		t.Fatalf("preference save overwrote unreadable settings: %q", content)
+	}
+}
+
 func TestGetUserProfile_FromRepo(t *testing.T) {
 	// Create temp git repo
 	tmpDir, err := os.MkdirTemp("", "profile-test-*")
