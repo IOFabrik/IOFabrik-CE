@@ -9,7 +9,7 @@ export type DiffSide =
 export type TextDiffSource =
   | { kind: 'working' }
   | { kind: 'commit'; commit: string }
-  | { kind: 'refs'; oldRef: string; newRef: string };
+  | { kind: 'refs'; oldRef: string; newRef: string; exactCommits?: true };
 
 export interface DiffRenderRequest {
   /** Outer review ownership and activation; standalone comparisons are active by default. */

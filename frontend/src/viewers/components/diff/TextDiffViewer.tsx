@@ -110,7 +110,13 @@ function resolveRawDiffFetcher(
 ): RawDiffFetcher | null {
   if (source?.kind === 'working') return { description: 'working tree diff', load: () => DiffWorkingRaw(repoPath, filePath) };
   if (source?.kind === 'commit') return { description: 'commit diff', load: () => DiffCommitFileRaw(repoPath, source.commit, filePath) };
-  if (source?.kind === 'refs') return { description: 'ref diff', load: () => DiffMergeReviewFileRaw(repoPath, source.oldRef, source.newRef, filePath) };
+  if (source?.kind === 'refs') {
+    const suffix = source.exactCommits ? '^{commit}' : '';
+    return {
+      description: 'ref diff',
+      load: () => DiffMergeReviewFileRaw(repoPath, source.oldRef + suffix, source.newRef + suffix, filePath),
+    };
+  }
 
   if (isRefSide(oldSide) && isWorkingSide(newSide) && oldSide.ref === 'HEAD' && newSide.path === filePath) {
     return {

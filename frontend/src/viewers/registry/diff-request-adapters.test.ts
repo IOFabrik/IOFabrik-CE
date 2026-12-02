@@ -14,7 +14,7 @@ describe('diff-request-adapters', () => {
     const request = buildChangeRequestDiffRequest({ repoPath: '/repo', filePath: 'notes.txt', baseRef, headRef });
 
     expect(request.cacheContents).toBe(false);
-    expect(request.textDiffSource).toEqual({ kind: 'refs', oldRef: `${baseRef}^{commit}`, newRef: `${headRef}^{commit}` });
+    expect(request.textDiffSource).toEqual({ kind: 'refs', oldRef: baseRef, newRef: headRef, exactCommits: true });
     expect(request.oldSide).toEqual({ kind: 'ref', ref: baseRef, path: 'notes.txt' });
     expect(request.newSide).toEqual({ kind: 'ref', ref: headRef, path: 'notes.txt' });
   });

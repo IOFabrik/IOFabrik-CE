@@ -19,10 +19,28 @@ import {
   DiffWorkingRaw,
 } from '../../../../bindings/iofabrik/services/gitservice';
 import TextDiffViewer from './TextDiffViewer';
+import { buildChangeRequestDiffRequest } from '../../registry/diff-request-adapters';
+import { DiffRenderer } from '../shared/DiffRenderer';
 
 describe('TextDiffViewer', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+  });
+
+  it('qualifies exact Change Request revisions at the raw text boundary', async () => {
+    const repoPath = '/repo';
+    const filePath = 'Docs/review.txt';
+    const baseRef = '1'.repeat(40);
+    const headRef = '2'.repeat(40);
+    vi.mocked(DiffMergeReviewFileRaw).mockResolvedValue({
+      path: filePath, status: 'modified', binary: false, rawDiff: '@@ -1 +1 @@', hasError: false,
+    });
+
+    render(<DiffRenderer {...buildChangeRequestDiffRequest({ repoPath, filePath, baseRef, headRef })} />);
+
+    await waitFor(() => expect(DiffMergeReviewFileRaw).toHaveBeenCalledWith(
+      repoPath, `${baseRef}^{commit}`, `${headRef}^{commit}`, filePath,
+    ));
   });
 
   it('loads working tree diffs from HEAD vs working snapshots', async () => {
