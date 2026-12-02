@@ -269,20 +269,14 @@ describe('ReviewsPage', () => {
     expect(repoState.selectChangeRequest).toHaveBeenCalledWith(42);
   });
 
-  it('shows review scope first and reveals author, description and requested reviewers on request', () => {
+  it('leads with the author excerpt and review need, with full context on request', () => {
     repoState.changeRequestError = null;
     repoState.selectedChangeRequest = {
-      number: 42,
-      title: 'Update mixer sequence',
-      body: 'Adds the requested mixer interlock.',
-      url: 'https://github.com/iofabrik/plant-project/pull/42',
-      author: { login: 'operator' },
-      headRefName: 'work/mixer-interlock',
-      baseRefName: 'main',
-      reviewDecision: 'APPROVED',
-      mergeStateStatus: 'CLEAN',
-      reviewers: [{ login: 'reviewer', name: 'Review Engineer' }],
-    } as GitHubChangeRequest;
+      ...mixerRequest,
+      body: '<!-- Template instructions -->\n## Summary\nAdds the requested mixer interlock.\n\nUpdates the commissioning checklist.',
+      reviewDecision: 'REVIEW_REQUIRED',
+      mergeStateStatus: 'BLOCKED',
+    };
     repoState.changeRequestFiles = [
       { path: 'logic/Mixer.L5X', status: 'modified', additions: 12, deletions: 4 },
       { path: 'hmi/panel.json', status: 'modified', additions: 3, deletions: 1 },
@@ -293,17 +287,21 @@ describe('ReviewsPage', () => {
 
     expect(screen.getByRole('heading', { name: 'Update mixer sequence' })).toBeVisible();
     expect(screen.getByText('#42')).toBeVisible();
-    expect(screen.getByTestId('change-request-overview')).toHaveTextContent('work/mixer-interlock to main');
-    expect(screen.getByText('Approved')).toBeVisible();
-    expect(screen.getByText('Ready to merge on GitHub')).toBeVisible();
+    expect(screen.getByRole('heading', { name: 'Review needed' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Browse changed files' })).toBeEnabled();
+    expect(screen.getByText('Adds the requested mixer interlock.')).toBeVisible();
+    expect(screen.getByText('work/mixer-interlock')).not.toBeVisible();
+    expect(screen.getByText('Merge blocked on GitHub')).not.toBeVisible();
     expect(screen.queryByTestId('change-request-viewer')).not.toBeInTheDocument();
-    expect(screen.getByTestId('change-request-file-summary')).toBeVisible();
-    expect(screen.getByText('Adds the requested mixer interlock.')).not.toBeVisible();
+    expect(screen.getByTestId('change-request-file-summary')).toHaveTextContent('3 files changed');
+    expect(screen.getByText(/Updates the commissioning checklist/)).not.toBeVisible();
     expect(screen.getByText('Review Engineer')).not.toBeVisible();
 
     fireEvent.click(screen.getByText('Request details'));
 
-    expect(screen.getByText('Adds the requested mixer interlock.')).toBeVisible();
+    expect(screen.getByText('work/mixer-interlock')).toBeVisible();
+    expect(screen.getByText('Merge blocked on GitHub')).toBeVisible();
+    expect(screen.getByText(/Updates the commissioning checklist/)).toBeVisible();
     expect(screen.getByText('operator')).toBeVisible();
     expect(screen.getByText('Requested reviewers')).toBeVisible();
     expect(screen.getByText('Review Engineer')).toBeVisible();
@@ -359,10 +357,8 @@ describe('ReviewsPage', () => {
 
     render(<ReviewsPage />);
 
-    expect(screen.getByTestId('change-request-file-summary')).toHaveTextContent(
-      '2 L5X files, 1 HMI or configuration file',
-    );
-    expect(screen.getByText('Blocked by GitHub project rules')).toBeInTheDocument();
+    expect(screen.getByTestId('change-request-file-summary')).toHaveTextContent('3 files changed');
+    expect(screen.getByRole('heading', { name: 'Merge blocked on GitHub' })).toBeVisible();
     expect(screen.queryByText('BLOCKED')).not.toBeInTheDocument();
   });
 
@@ -414,6 +410,7 @@ describe('ReviewsPage', () => {
     repoState.selectedChangeRequest = { number: 12, title: 'Update mixer' } as GitHubChangeRequest;
     repoState.changeRequestFiles = [
       'logic/Mixer.ACD',
+      'notes/Mixer.txt',
       'logic/Mixer.preview/Controller/Logic.xml',
       'logic/Mixer.preview/Controller/Tags.xml',
     ].map((path) => ({ path, status: 'modified', additions: 1, deletions: 1 }));
@@ -421,7 +418,12 @@ describe('ReviewsPage', () => {
     render(<ReviewsPage />);
 
     expect(screen.getByTestId('change-request-file-summary')).toHaveTextContent(
-      '1 ACD project file, 2 matching ACD preview files',
+      '1 ACD project file, 1 other file · 2 ACD preview files hidden',
+    );
+    showChangeRequestPreviewFiles = true;
+    updateRepo();
+    expect(screen.getByTestId('change-request-file-summary')).toHaveTextContent(
+      '1 ACD project file, 1 other file · 2 ACD preview files grouped under project files',
     );
   });
 

@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useState } from 'react';
-import { AlertCircle, ArrowLeft, ChevronRight, ExternalLink, Files, GitBranch, Github, GitPullRequest, Loader2, RefreshCw, Search } from 'lucide-react';
+import { AlertCircle, ArrowLeft, ChevronRight, ExternalLink, Files, Github, GitPullRequest, Loader2, RefreshCw, Search } from 'lucide-react';
 
 import { Badge, Button, Input, Select, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../../shared/ui';
 import Skeleton from '../../../shared/ui/Skeleton';
@@ -15,6 +15,7 @@ import { groupChangeRequestPreviewFiles } from '../lib/change-request-preview-gr
 import {
   changeRequestErrorCopy,
   changeRequestFileSummaryText,
+  changeRequestOverviewStatus,
   mergeReadinessLabel,
   reviewStatusDetail,
   reviewStatusFromDecision,
@@ -210,7 +211,8 @@ function ReviewsPage(): JSX.Element {
     const previewCount = changeRequestFiles.length - ordinaryFiles.length;
     fileSummary = changeRequestFileSummaryText(ordinaryFiles);
     if (previewCount > 0) {
-      fileSummary += `, ${previewCount} matching ACD preview ${previewCount === 1 ? 'file' : 'files'}`;
+      const previewState = showChangeRequestPreviewFiles ? 'grouped under project files' : 'hidden';
+      fileSummary += ` · ${previewCount} ACD preview ${previewCount === 1 ? 'file' : 'files'} ${previewState}`;
     }
   }
 
@@ -424,6 +426,18 @@ function ChangeRequestOverview({
   onBrowseFiles?: () => void;
 }): JSX.Element {
   const reviewStatus = reviewStatusFromDecision(request.reviewDecision);
+  const mergeState = request.isDraft ? 'DRAFT' : request.mergeStateStatus?.toUpperCase();
+  const requestState = request.state?.toUpperCase();
+  const status = changeRequestOverviewStatus(requestState, reviewStatus, mergeState);
+  const mergeReadiness = requestState === 'MERGED' || requestState === 'CLOSED'
+    ? status
+    : mergeReadinessLabel(mergeState) ?? 'Not available';
+  const description = request.body?.trim();
+  const excerpt = description
+    ?.replace(/<!--[\s\S]*?(?:-->|$)/g, '')
+    .replace(/^ {0,3}#{1,6}[ \t]+.*$/gm, '')
+    .trim()
+    .split(/\r?\n\s*\r?\n/, 1)[0];
   const reviewers = (request.reviewers ?? [])
     .map((reviewer) => reviewer.name || reviewer.login)
     .filter(Boolean)
@@ -431,38 +445,21 @@ function ChangeRequestOverview({
 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5" data-testid="change-request-overview">
-      <div className="max-w-3xl space-y-5">
-        <p className="flex items-start gap-2 text-sm text-theme-secondary">
-          <GitBranch size={ICON_SIZES.sm} className="mt-0.5 shrink-0" aria-hidden="true" />
-          <span className="min-w-0 break-words">
-            <code>{request.headRefName || 'Unknown source branch'}</code>
-            {' to '}
-            <code>{request.baseRefName || 'Unknown target branch'}</code>
-          </span>
-        </p>
-        <dl className="flex flex-wrap gap-x-8 gap-y-3 text-sm">
-          <div className="space-y-1">
-            <dt className="text-xs text-theme-muted">Review status</dt>
-            <dd className="text-theme-primary">{reviewStatusDetail(reviewStatus)}</dd>
+      <div className="max-w-3xl space-y-4">
+        {excerpt && <p className="line-clamp-2 break-words text-sm leading-6 text-theme-secondary">{excerpt}</p>}
+        <section className="flex flex-wrap items-center justify-between gap-3" aria-labelledby="change-request-status">
+          <div className="min-w-0 flex-1 basis-52">
+            <h2 id="change-request-status" className="text-sm font-semibold text-theme-primary">{status}</h2>
+            <p role="status" className="mt-1 text-sm leading-6 text-theme-secondary" data-testid="change-request-file-summary">
+              {summaryText}
+            </p>
           </div>
-          <div className="space-y-1">
-            <dt className="text-xs text-theme-muted">Merge readiness</dt>
-            <dd className="text-theme-primary">{mergeReadinessLabel(request.isDraft ? 'DRAFT' : request.mergeStateStatus)}</dd>
-          </div>
-        </dl>
-        <section className="border-t border-theme-default pt-4" aria-labelledby="change-request-scope">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 id="change-request-scope" className="text-sm font-semibold text-theme-primary">Changed files</h2>
-            {onBrowseFiles && (
-              <Button variant="secondary" size="sm" onClick={onBrowseFiles}>
-                <Files size={ICON_SIZES.sm} aria-hidden="true" />
-                Browse changed files
-              </Button>
-            )}
-          </div>
-          <p role="status" className="mt-1 text-sm leading-6 text-theme-secondary" data-testid="change-request-file-summary">
-            {summaryText}
-          </p>
+          {onBrowseFiles && (
+            <Button size="sm" onClick={onBrowseFiles}>
+              <Files size={ICON_SIZES.sm} aria-hidden="true" />
+              Browse changed files
+            </Button>
+          )}
         </section>
         <details className="group border-t border-theme-default pt-4">
           <summary className="flex w-fit cursor-pointer list-none items-center gap-1 rounded text-sm font-medium text-theme-primary focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-theme-primary [&::-webkit-details-marker]:hidden">
@@ -471,6 +468,22 @@ function ChangeRequestOverview({
           </summary>
           <dl className="mt-3 space-y-3 text-sm text-theme-secondary">
             <div>
+              <dt className="font-medium text-theme-primary">Branches</dt>
+              <dd className="break-words">
+                <code>{request.headRefName || 'Unknown source branch'}</code>
+                {' to '}
+                <code>{request.baseRefName || 'Unknown target branch'}</code>
+              </dd>
+            </div>
+            <div>
+              <dt className="font-medium text-theme-primary">Review status</dt>
+              <dd>{reviewStatusDetail(reviewStatus)}</dd>
+            </div>
+            <div>
+              <dt className="font-medium text-theme-primary">Merge readiness</dt>
+              <dd>{mergeReadiness}</dd>
+            </div>
+            <div>
               <dt className="font-medium text-theme-primary">Author</dt>
               <dd>{request.author?.login || 'Unknown author'}</dd>
             </div>
@@ -478,7 +491,7 @@ function ChangeRequestOverview({
               <dt className="font-medium text-theme-primary">Requested reviewers</dt>
               <dd>{reviewers || 'No reviewers requested'}</dd>
             </div>
-            {request.body?.trim() && (
+            {description && (
               <div>
                 <dt className="font-medium text-theme-primary">Description</dt>
                 <dd className="whitespace-pre-wrap break-words leading-6">{request.body}</dd>

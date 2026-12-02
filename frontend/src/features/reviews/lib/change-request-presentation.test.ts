@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 
 import {
   changeRequestFileStatusLabel,
-  changeRequestFileSummary,
   changeRequestFileSummaryText,
+  changeRequestOverviewStatus,
   mergeReadinessLabel,
   reviewStatusDetail,
   reviewStatusFromDecision,
@@ -22,11 +22,29 @@ describe('change request presentation', () => {
   it('never leaks raw GitHub merge state enums to users', () => {
     expect(mergeReadinessLabel('CLEAN')).toBe('Ready to merge on GitHub');
     expect(mergeReadinessLabel('DIRTY')).toBe('Conflicts must be resolved before merging');
-    expect(mergeReadinessLabel('')).toBe('Not available');
-    expect(mergeReadinessLabel(undefined)).toBe('Not available');
+    expect(mergeReadinessLabel('')).toBeUndefined();
+    expect(mergeReadinessLabel(undefined)).toBeUndefined();
   });
 
-  it('counts project and export formats by extension', () => {
+  it.each([
+    ['CLOSED', 'approved', 'CLEAN', 'Closed'],
+    ['MERGED', 'approved', 'CLEAN', 'Merged'],
+    ['OPEN', 'pending', 'DRAFT', 'Draft'],
+    ['OPEN', 'changes-requested', 'BLOCKED', 'Changes requested'],
+    ['OPEN', 'approved', 'DIRTY', 'Files have conflicts'],
+    ['OPEN', 'pending', 'BEHIND', 'Needs the latest changes from the target branch'],
+    ['OPEN', 'pending', 'BLOCKED', 'Review needed'],
+    ['OPEN', 'approved', 'BLOCKED', 'Merge blocked on GitHub'],
+    ['OPEN', 'approved', 'UNSTABLE', 'Some GitHub checks have yet to pass'],
+    ['OPEN', 'approved', 'HAS_HOOKS', 'GitHub applies additional rules during merge'],
+    ['OPEN', 'unavailable', 'CLEAN', 'Ready to merge on GitHub'],
+    ['OPEN', 'approved', 'UNKNOWN', 'Approved'],
+    ['OPEN', 'unavailable', undefined, 'Review status not available yet.'],
+  ] as const)('shows a grounded status for %s / %s / %s', (state, review, merge, expected) => {
+    expect(changeRequestOverviewStatus(state, review, merge)).toBe(expected);
+  });
+
+  it('counts ACD project files separately from other files', () => {
     const files = [
       { path: 'logic/Blend.acd', status: 'modified', additions: 0, deletions: 0 },
       { path: 'logic/Cell.ACD', status: 'modified', additions: 0, deletions: 0 },
@@ -38,17 +56,8 @@ describe('change request presentation', () => {
       { path: 'notes/L5X', status: 'modified', additions: 1, deletions: 0 },
     ];
 
-    expect(changeRequestFileSummary(files)).toEqual([
-      { label: 'ACD project file', count: 2 },
-      { label: 'L5X file', count: 1 },
-      { label: 'L5K file', count: 1 },
-      { label: 'HMI or configuration file', count: 1 },
-      { label: 'drawing or media file', count: 1 },
-      { label: 'other project file', count: 2 },
-    ]);
-    expect(changeRequestFileSummaryText(files)).toBe(
-      '2 ACD project files, 1 L5X file, 1 L5K file, 1 HMI or configuration file, 1 drawing or media file, 2 other project files',
-    );
+    expect(changeRequestFileSummaryText(files)).toBe('2 ACD project files, 6 other files');
+    expect(changeRequestFileSummaryText(files.slice(2, 3))).toBe('1 file changed');
     expect(changeRequestFileStatusLabel('renamed')).toBe('Renamed');
   });
 });

@@ -41,7 +41,7 @@ Choose **Create Request** to submit or **Cancel** to close the form.
 
 After submission, IOFabrik opens **Reviews** with the new request selected. If an open request already exists for the current branch, IOFabrik opens that request instead of creating a duplicate.
 
-The overview shows the source and target branches, review status, merge readiness, and changed-file summary. Expand **Request details** to read the description, see the author, and find the requested reviewers.
+The overview shows a short excerpt from the author's description when available, the main review or merge status, and a count of the changed project files. Expand **Request details** for the full description, source and target branches, review status, merge readiness, author, and requested reviewers.
 
 Choose **Browse changed files** to focus the file list. The button highlights the sidebar border and opens the sidebar if it is hidden. Select a file to see its comparison and revision. Choose **Back to overview** to return to the same request. The file viewers support ladder logic, images, PDFs, and 3D models.
 
