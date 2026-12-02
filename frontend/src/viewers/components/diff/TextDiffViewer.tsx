@@ -30,6 +30,7 @@ export type TextDiffStatus = 'added' | 'modified' | 'deleted' | 'renamed';
 
 export interface TextDiffViewerProps {
   textDiffSource?: TextDiffSource;
+  cacheContents?: boolean;
   reloadToken?: number;
   /** Absolute path to the git repository root. */
   repoPath: string;
@@ -154,6 +155,7 @@ function TextDiffViewer({
   fileDiff,
   showHeader = true,
   textDiffSource,
+  cacheContents = true,
   reloadToken = 0,
 }: TextDiffViewerProps): JSX.Element {
   const repoRelativePath = useMemo((): string => {
@@ -227,7 +229,7 @@ function TextDiffViewer({
 
     let cancelled = false;
     const key = `${cacheKey(repoPath, repoRelativePath, oldSide, newSide)}::${JSON.stringify(textDiffSource)}`;
-    const cached = textDiffCache.get(key);
+    const cached = cacheContents ? textDiffCache.get(key) : undefined;
 
     if (cached) {
       setDiff(applyOverrides(cached));
@@ -247,7 +249,7 @@ function TextDiffViewer({
         if (cancelled) return;
 
         const normalized = applyOverrides(result as unknown as RawDiffResult);
-        textDiffCache.set(key, normalized);
+        if (cacheContents) textDiffCache.set(key, normalized);
         setDiff(normalized);
         setError(normalized.hasError ? (normalized.error || 'Failed to load diff') : null);
       } catch (err) {
@@ -278,6 +280,7 @@ function TextDiffViewer({
     fileStatus,
     oldPath,
     fileDiff,
+    cacheContents,
     applyOverrides,
     fetcher,
     reloadNonce,

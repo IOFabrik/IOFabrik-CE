@@ -15,6 +15,8 @@ export interface DiffRenderRequest {
   /** Outer review ownership and activation; standalone comparisons are active by default. */
   reviewTabId?: string;
   isActive?: boolean;
+  /** Skip shared content retention for comparisons owned by a single review. */
+  cacheContents?: boolean;
   textDiffSource?: TextDiffSource;
   repoPath?: string | null;
   filePath: string;

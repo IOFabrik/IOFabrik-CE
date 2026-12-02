@@ -1889,14 +1889,14 @@ func (g *GitService) DiffMergeReviewFileRaw(repoPath string, targetBranch string
 		return result
 	}
 
-	targetRef, err := g.resolveBranchRef(repoPath, targetBranch, true)
+	targetRef, err := g.resolveMergeReviewDiffRef(repoPath, targetBranch, true)
 	if err != nil {
 		result.HasError = true
 		result.Error = err.Error()
 		return result
 	}
 
-	sourceRef, err := g.resolveBranchRef(repoPath, sourceBranch, false)
+	sourceRef, err := g.resolveMergeReviewDiffRef(repoPath, sourceBranch, false)
 	if err != nil {
 		result.HasError = true
 		result.Error = err.Error()
@@ -1985,6 +1985,20 @@ func (g *GitService) DiffMergeReviewFileRaw(repoPath string, targetBranch string
 
 	result.RawDiff = diffResult.Stdout
 	return result
+}
+
+func (g *GitService) resolveMergeReviewDiffRef(repoPath string, ref string, preferRemote bool) (string, error) {
+	// The commit suffix distinguishes an exact snapshot revision from a branch
+	// with a hexadecimal name. Keep the existing branch lookup for other inputs.
+	oid, exact := strings.CutSuffix(ref, "^{commit}")
+	if !exact || !historyObjectID(oid) {
+		return g.resolveBranchRef(repoPath, ref, preferRemote)
+	}
+	resolved, err := g.comparisonCommit(context.Background(), repoPath, oid)
+	if err != nil || !strings.EqualFold(resolved, oid) {
+		return "", fmt.Errorf("A saved revision needed for this comparison is unavailable")
+	}
+	return resolved, nil
 }
 
 // createRawAddedFileDiff creates a synthetic unified diff for a newly added file

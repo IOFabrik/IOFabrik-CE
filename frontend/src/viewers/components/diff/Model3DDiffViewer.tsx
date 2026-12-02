@@ -53,6 +53,7 @@ import {
 type DiffMode = 'side-by-side' | 'overlay';
 
 export interface Model3DDiffViewerProps {
+  cacheContents?: boolean;
   /** Absolute path to the git repository root. */
   repoPath: string;
   /** Path to the 3D model file (repo-relative). */
@@ -568,6 +569,7 @@ function Model3DDiffViewer({
   filePath,
   oldSide,
   newSide,
+  cacheContents = true,
 }: Model3DDiffViewerProps): JSX.Element {
   // ---------------------------------------------------------------------------
   // State
@@ -577,7 +579,8 @@ function Model3DDiffViewer({
     () => makeCacheKey(repoPath, oldSide, newSide),
     [repoPath, oldSide, newSide],
   );
-  const cached = modelDiffCache.get(key);
+  const cache = cacheContents ? modelDiffCache : undefined;
+  const cached = cache?.get(key);
 
   const [modelPair, setModelPair] = useState<ModelPair | null>(cached ?? null);
   const [isLoading, setIsLoading] = useState(!cached);
@@ -630,7 +633,7 @@ function Model3DDiffViewer({
       if (eventType !== 'write' && eventType !== 'rename' && eventType !== 'remove') return;
       if (changedPath !== normalizedTargetPath) return;
 
-      modelDiffCache.delete(key);
+      cache?.delete(key);
       setRefreshCounter((c) => c + 1);
     };
 
@@ -641,7 +644,7 @@ function Model3DDiffViewer({
         unsubscribe();
       }
     };
-  }, [key, normalizedTargetPath, usesWorkingTree]);
+  }, [cache, key, normalizedTargetPath, usesWorkingTree]);
 
   // ---------------------------------------------------------------------------
   // Mode change handler — persist to localStorage
@@ -653,9 +656,9 @@ function Model3DDiffViewer({
   }, []);
 
   const handleReload = useCallback(() => {
-    modelDiffCache.delete(key);
+    cache?.delete(key);
     setRefreshCounter((c) => c + 1);
-  }, [key]);
+  }, [cache, key]);
 
   // ---------------------------------------------------------------------------
   // Keyboard shortcuts: 1/2 to switch modes
@@ -683,8 +686,8 @@ function Model3DDiffViewer({
     mountedRef.current = true;
 
     // Use cache when available
-    if (modelDiffCache.has(key)) {
-      const c = modelDiffCache.get(key)!;
+    const c = cache?.get(key);
+    if (c) {
       setModelPair(c);
       setIsLoading(false);
       setError(null);
@@ -749,7 +752,7 @@ function Model3DDiffViewer({
         const pair: ModelPair = { oldFile, newFile, status };
 
         // Cache for tab-switch performance
-        modelDiffCache.set(key, pair);
+        cache?.set(key, pair);
         setModelPair(pair);
         setIsLoading(false);
       } catch (err: any) {
@@ -766,7 +769,7 @@ function Model3DDiffViewer({
       cancelled = true;
       mountedRef.current = false;
     };
-  }, [fileName, key, newSide, oldSide, refreshCounter, repoPath]);
+  }, [cache, fileName, key, newSide, oldSide, refreshCounter, repoPath]);
 
   // ---------------------------------------------------------------------------
   // Derived state

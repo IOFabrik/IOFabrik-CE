@@ -197,7 +197,8 @@ export function buildMergeReviewDiffRequest({
 
 /**
  * Change Request diffs compare the snapshot's merge-base and head commits.
- * Their object IDs keep the comparison and its cache tied to that revision.
+ * The raw text API distinguishes exact commits from branch names by the
+ * revision suffix. Other viewers read the same object IDs directly.
  */
 export function buildChangeRequestDiffRequest({
   repoPath,
@@ -219,7 +220,8 @@ export function buildChangeRequestDiffRequest({
   );
 
   return {
-    textDiffSource: { kind: 'refs', oldRef: baseRef, newRef: headRef },
+    cacheContents: false,
+    textDiffSource: { kind: 'refs', oldRef: `${baseRef}^{commit}`, newRef: `${headRef}^{commit}` },
     repoPath,
     filePath: viewerFilePath,
     oldSide,

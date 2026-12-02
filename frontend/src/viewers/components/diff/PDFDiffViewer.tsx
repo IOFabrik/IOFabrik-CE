@@ -65,6 +65,7 @@ import {
 type DiffMode = 'side-by-side' | 'diff' | 'overlay';
 
 export interface PDFDiffViewerProps {
+  cacheContents?: boolean;
   /** Absolute path to the git repository root. */
   repoPath: string;
   /** Path to the PDF file (repo-relative or absolute). */
@@ -427,6 +428,7 @@ function PDFDiffViewer({
   filePath,
   oldSide,
   newSide,
+  cacheContents = true,
 }: PDFDiffViewerProps): JSX.Element {
   // ── State ──────────────────────────────────────────────────────────────
   const [loading, setLoading] = useState(true);
@@ -460,6 +462,7 @@ function PDFDiffViewer({
     () => cacheKey(repoPath, oldSide, newSide),
     [repoPath, oldSide, newSide],
   );
+  const cache = cacheContents ? pdfDiffCache : undefined;
   const normalizedTargetPath = useMemo(() => {
     const workingSide = newSide.kind === 'working'
       ? newSide
@@ -470,16 +473,25 @@ function PDFDiffViewer({
   }, [newSide, oldSide]);
 
   const handleReload = useCallback(() => {
-    pdfDiffCache.delete(activeCacheKey);
+    cache?.delete(activeCacheKey);
     pageCacheRef.current.clear();
     setPageResult(null);
     setSummary(null);
     setReloadNonce((n) => n + 1);
-  }, [activeCacheKey]);
+  }, [activeCacheKey, cache]);
 
   // ── Load PDF pair on mount or when props change ────────────────────────
   useEffect(() => {
     let cancelled = false;
+    let oldDoc: PDFDocumentProxy | null = null;
+    let newDoc: PDFDocumentProxy | null = null;
+    const releaseDocuments = () => {
+      const documents = [oldDoc, newDoc];
+      oldDoc = newDoc = null;
+      for (const doc of documents) {
+        if (doc) void doc.destroy().catch(() => undefined);
+      }
+    };
 
     async function load() {
       setLoading(true);
@@ -493,7 +505,7 @@ function PDFDiffViewer({
       const key = cacheKey(repoPath, oldSide, newSide);
 
       // Check cache first
-      const cached = pdfDiffCache.get(key);
+      const cached = cache?.get(key);
       if (cached) {
         if (!cancelled && mountedRef.current) {
           setPdfPair(cached);
@@ -503,8 +515,6 @@ function PDFDiffViewer({
       }
 
       try {
-        let oldDoc: PDFDocumentProxy | null = null;
-        let newDoc: PDFDocumentProxy | null = null;
         let oldError: string | null = null;
         let newError: string | null = null;
 
@@ -535,6 +545,8 @@ function PDFDiffViewer({
             oldError = e?.message || 'Failed to parse old PDF';
           }
         }
+
+        if (cancelled || !mountedRef.current) return;
 
         if (newResult.status === 'fulfilled' && newResult.value) {
           try {
@@ -568,7 +580,7 @@ function PDFDiffViewer({
           status,
         };
 
-        pdfDiffCache.set(key, pair);
+        cache?.set(key, pair);
         setPdfPair(pair);
       } catch (err: any) {
         if (!cancelled && mountedRef.current) {
@@ -577,13 +589,18 @@ function PDFDiffViewer({
       } finally {
         if (!cancelled && mountedRef.current) {
           setLoading(false);
+        } else {
+          releaseDocuments();
         }
       }
     }
 
     load();
-    return () => { cancelled = true; };
-  }, [filePath, newSide, oldSide, reloadNonce, repoPath]);
+    return () => {
+      cancelled = true;
+      if (!cache) releaseDocuments();
+    };
+  }, [cache, filePath, newSide, oldSide, reloadNonce, repoPath]);
 
   useEffect(() => {
     if (!usesWorkingTree || !normalizedTargetPath) return;
@@ -603,7 +620,7 @@ function PDFDiffViewer({
       if (eventType !== 'write' && eventType !== 'rename' && eventType !== 'remove') return;
       if (changedPath !== normalizedTargetPath) return;
 
-      pdfDiffCache.delete(activeCacheKey);
+      cache?.delete(activeCacheKey);
       pageCacheRef.current.clear();
       setReloadNonce((nonce) => nonce + 1);
     };
@@ -614,7 +631,7 @@ function PDFDiffViewer({
         unsubscribe();
       }
     };
-  }, [activeCacheKey, normalizedTargetPath, usesWorkingTree]);
+  }, [activeCacheKey, cache, normalizedTargetPath, usesWorkingTree]);
 
   // ── Compare current page whenever it changes ──────────────────────────
   useEffect(() => {

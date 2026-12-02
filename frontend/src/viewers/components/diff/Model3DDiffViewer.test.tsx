@@ -1,6 +1,10 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { DiffSide } from '../../registry/diff-registry';
+import { buildChangeRequestDiffRequest } from '../../registry/diff-request-adapters';
+import { DiffRenderer } from '../shared/DiffRenderer';
+import { loadBinarySide } from './diff-side-loaders';
 import {
   clear3DDiffCacheForTests,
   has3DDiffCacheKeyForTests,
@@ -10,9 +14,42 @@ import {
   prime3DDiffCacheForTests,
 } from './Model3DDiffViewer';
 
+vi.mock('./diff-side-loaders', async (importOriginal) => ({
+  ...await importOriginal<typeof import('./diff-side-loaders')>(),
+  loadBinarySide: vi.fn(),
+}));
+
+vi.mock('online-3d-viewer', () => ({
+  EmbeddedViewer: class {
+    LoadModelFromFileList() {}
+    Destroy() {}
+  },
+  RGBColor: class {},
+  RGBAColor: class {},
+}));
+
 describe('Model3DDiffViewer cache invalidation', () => {
   afterEach(() => {
     clear3DDiffCacheForTests();
+    vi.unstubAllGlobals();
+  });
+
+  it('does not retain Change Request model bytes between revisions', async () => {
+    vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+    vi.mocked(loadBinarySide).mockResolvedValue({ base64Data: btoa('model bytes') });
+    const filePath = 'Models/Pump.step';
+    const baseRef = '1'.repeat(40);
+
+    for (const headRef of ['2'.repeat(40), '3'.repeat(40)]) {
+      const request = buildChangeRequestDiffRequest({ repoPath: '/repo', filePath, baseRef, headRef });
+      const view = render(<DiffRenderer {...request} />);
+
+      await screen.findByText('Pump.step');
+      expect(loadBinarySide).toHaveBeenLastCalledWith('/repo', request.newSide);
+      const key = makeCacheKey('/repo', request.oldSide!, request.newSide!);
+      expect(has3DDiffCacheKeyForTests(key)).toBe(false);
+      view.unmount();
+    }
   });
 
   it('removes entries whose serialized snapshots include working-tree sides', () => {
