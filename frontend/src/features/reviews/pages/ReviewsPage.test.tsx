@@ -153,6 +153,8 @@ describe('ReviewsPage', () => {
     repoState.changeRequests = [];
     repoState.isLoadingChangeRequests = false;
     repoState.changeRequestFiles = [];
+    repoState.changeRequestTotalFiles = 0;
+    repoState.isChangeRequestFilesTruncated = false;
     repoState.isLoadingChangeRequestDetail = false;
     repoState.changeRequestDetailError = null;
     repoState.changeRequestSnapshot = null;
@@ -335,6 +337,49 @@ describe('ReviewsPage', () => {
     );
     expect(screen.getByText('Blocked by GitHub project rules')).toBeInTheDocument();
     expect(screen.queryByText('BLOCKED')).not.toBeInTheDocument();
+  });
+
+  it('only reports an empty change set once the files finish loading', () => {
+    repoState.changeRequestError = null;
+    repoState.selectedChangeRequest = mixerRequest;
+    repoState.isLoadingChangeRequestDetail = true;
+    render(<ReviewsPage />);
+
+    expect(screen.getByRole('status')).toHaveTextContent('Checking which project files changed');
+
+    repoState.isLoadingChangeRequestDetail = false;
+    updateRepo();
+
+    expect(screen.getByRole('status')).toHaveTextContent('No project files changed.');
+  });
+
+  it('explains a file-list failure without reporting an empty change set', () => {
+    repoState.changeRequestError = null;
+    repoState.selectedChangeRequest = mixerRequest;
+    repoState.changeRequestDetailError = { code: 'network_unavailable' };
+    render(<ReviewsPage />);
+
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'Changed files could not be loaded. Check your connection and try again.',
+    );
+    expect(screen.queryByText('No project files changed.')).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: mixerRequest.title })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Open on GitHub' })).toBeEnabled();
+  });
+
+  it('states the scope of a partial file list and lets the reviewer open GitHub', () => {
+    repoState.changeRequestError = null;
+    repoState.selectedChangeRequest = mixerRequest;
+    repoState.changeRequestFiles = [{ path: 'logic/Mixer.L5X', status: 'modified', additions: 12, deletions: 4 }];
+    repoState.changeRequestTotalFiles = 400;
+    repoState.isChangeRequestFilesTruncated = true;
+    render(<ReviewsPage />);
+
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'GitHub returned 1 of 400 changed files. Open on GitHub to see the full list.',
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Open on GitHub' }));
+    expect(openExternalUrl).toHaveBeenCalledWith(mixerRequest.url);
   });
 
   it('opens the request on GitHub from the detail header', () => {

@@ -39,6 +39,8 @@ function ReviewsPage(): JSX.Element {
     selectedChangeRequest,
     selectedChangeRequestFilePath,
     changeRequestFiles,
+    changeRequestTotalFiles,
+    isChangeRequestFilesTruncated,
     isLoadingChangeRequestDetail,
     changeRequestDetailError,
     changeRequestSnapshot,
@@ -184,6 +186,17 @@ function ReviewsPage(): JSX.Element {
     );
   }
 
+  let fileSummary: string;
+  if (changeRequestDetailError) {
+    fileSummary = `Changed files could not be loaded. ${changeRequestErrorCopy(changeRequestDetailError.code).detail}`;
+  } else if (isLoadingChangeRequestDetail) {
+    fileSummary = 'Checking which project files changed';
+  } else if (isChangeRequestFilesTruncated) {
+    fileSummary = `GitHub returned ${changeRequestFiles.length} of ${changeRequestTotalFiles} changed files. Open on GitHub to see the full list.`;
+  } else {
+    fileSummary = changeRequestFileSummaryText(changeRequestFiles);
+  }
+
   return (
     <div className="h-full min-h-0">
       {!selectedChangeRequest ? (
@@ -286,8 +299,7 @@ function ReviewsPage(): JSX.Element {
         <div className="flex h-full min-h-0 flex-col" data-testid="change-request-detail">
           <ChangeRequestHeader
             request={selectedChangeRequest}
-            summaryText={changeRequestFileSummaryText(changeRequestFiles)}
-            isLoadingFiles={isLoadingChangeRequestDetail}
+            summaryText={fileSummary}
             selectedFilePath={selectedChangeRequestFilePath}
             onReturnToOverview={returnToChangeRequestOverview}
           />
@@ -320,13 +332,11 @@ function ReviewsPage(): JSX.Element {
 function ChangeRequestHeader({
   request,
   summaryText,
-  isLoadingFiles,
   selectedFilePath,
   onReturnToOverview,
 }: {
   request: GitHubChangeRequest;
   summaryText: string;
-  isLoadingFiles: boolean;
   selectedFilePath: string | null;
   onReturnToOverview: () => void;
 }): JSX.Element {
@@ -391,8 +401,8 @@ function ChangeRequestHeader({
         className={`grid overflow-hidden transition-[grid-template-rows] duration-200 ease-out ${isExpanded ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]'}`}
       >
         <div className="min-h-0">
-          <p className="mt-2 text-sm text-theme-secondary" data-testid="change-request-file-summary">
-            {isLoadingFiles ? 'Checking which project files changed' : summaryText}
+          <p role="status" className="mt-2 text-sm text-theme-secondary" data-testid="change-request-file-summary">
+            {summaryText}
           </p>
           {request.body && <p className="mt-2 max-w-4xl whitespace-pre-wrap text-sm leading-5 text-theme-muted">{request.body}</p>}
           <dl className="mt-3 grid gap-x-6 gap-y-2 text-sm text-theme-muted sm:grid-cols-2 xl:grid-cols-3">
