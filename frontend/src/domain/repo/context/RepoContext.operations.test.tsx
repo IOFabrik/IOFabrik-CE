@@ -415,6 +415,53 @@ describe('RepoContext project operations', () => {
     expect(api!.isDiffLoading).toBe(false);
   });
 
+  it('forgets Save exclusions when refreshed changes disappear', async () => {
+    let api: ReturnType<typeof useRepo> | null = null;
+    const acd = { path: 'Mixer.ACD', name: 'Mixer.ACD', status: 'modified' };
+    const preview = { path: 'Mixer.preview/Logic.xml', name: 'Logic.xml', status: 'untracked' };
+    const status = { branch: 'main', changedFiles: [acd, preview], hasChanges: true };
+    Status.mockResolvedValue(status);
+    renderHarness(value => { api = value; });
+    await act(async () => { await api!.openRepo('/tmp/project'); });
+
+    act(() => {
+      api!.toggleSavePath(acd.path);
+      api!.toggleSavePath(preview.path);
+    });
+    await act(async () => { await api!.refreshStatus(); });
+    expect(api!.excludedSavePaths).toEqual(new Set([acd.path, preview.path]));
+
+    Status.mockResolvedValue({ ...status, changedFiles: [acd] });
+    await act(async () => { await api!.refreshStatus(); });
+    Status.mockResolvedValue(status);
+    await act(async () => { await api!.refreshStatus(); });
+    expect(api!.excludedSavePaths).toEqual(new Set([acd.path]));
+  });
+
+  it('keeps a Save exclusion when an older status arrives after a newer refresh', async () => {
+    let api: ReturnType<typeof useRepo> | null = null;
+    const acd = { path: 'Mixer.ACD', name: 'Mixer.ACD', status: 'modified' };
+    const preview = { path: 'Mixer.preview/Logic.xml', name: 'Logic.xml', status: 'untracked' };
+    const olderStatus = { branch: 'main', changedFiles: [acd], hasChanges: true };
+    Status.mockResolvedValue(olderStatus);
+    renderHarness(value => { api = value; });
+    await act(async () => { await api!.openRepo('/tmp/project'); });
+
+    let resolveOlderStatus!: (status: typeof olderStatus) => void;
+    Status.mockImplementationOnce(() => new Promise(resolve => { resolveOlderStatus = resolve; }));
+    const olderRefresh = api!.refreshStatus();
+    Status.mockResolvedValue({ ...olderStatus, changedFiles: [acd, preview] });
+    await act(async () => { await api!.refreshStatus(); });
+    act(() => { api!.toggleSavePath(preview.path); });
+
+    await act(async () => {
+      resolveOlderStatus(olderStatus);
+      await olderRefresh;
+    });
+    await act(async () => { await api!.refreshStatus(); });
+    expect(api!.excludedSavePaths).toEqual(new Set([preview.path]));
+  });
+
   it('reveals one local view with status, files and recovery while online checks are pending', async () => {
     let api: ReturnType<typeof useRepo> | null = null;
     let finishListing!: (value: DirectoryContents) => void;

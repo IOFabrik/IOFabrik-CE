@@ -371,6 +371,7 @@ export function RepoProvider({ children }: RepoProviderProps) {
   // ===== Refs =====
   const operationIdCounter = useRef(0);
   const repoRefreshSession = useRef<{ path: string | null }>({ path: null });
+  const statusRefreshOrder = useRef({ requested: 0, applied: 0 });
   const projectOpenRequest = useRef<{ pending: boolean; path: string | null }>({ pending: false, path: null });
   const activeRepoPath = useRef<string | null>(null);
   const repositoryLifecycle = useRef<Promise<void>>(Promise.resolve());
@@ -658,15 +659,27 @@ export function RepoProvider({ children }: RepoProviderProps) {
     if (!repoPath) return;
     const session = repoRefreshSession.current;
     if (session.path !== repoPath) return;
+    const order = statusRefreshOrder.current;
+    const request = ++order.requested;
     
     try {
       const status = await Status(repoPath);
-      if (session !== repoRefreshSession.current) return;
+      if (session !== repoRefreshSession.current || request < order.applied) return;
       if (status.hasError) {
         console.error('Status error:', status.error);
         return;
       }
+      order.applied = request;
       setRepoStatus(status as RepoStatus);
+      setExcludedSavePaths((current) => {
+        if (current.size === 0) return current;
+
+        const remaining = new Set<string>();
+        for (const { path } of status.changedFiles ?? []) {
+          if (current.has(path)) remaining.add(path);
+        }
+        return remaining.size === current.size ? current : remaining;
+      });
       
       // Update repoInfo.branch if it changed
       if (status.branch && status.branch !== repoInfo?.branch) {
