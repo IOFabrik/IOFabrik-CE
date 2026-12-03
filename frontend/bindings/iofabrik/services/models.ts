@@ -812,9 +812,8 @@ export class ChangeRequestFileSide {
 }
 
 /**
- * ChangeRequestSnapshot names the immutable local refs a Change Request is
- * compared against. Callers use the ref names, never the OIDs, so specialized
- * viewer cache keys stay stable across refreshes.
+ * ChangeRequestSnapshot records the local refs that retain a Change Request's
+ * commits and the object IDs that identify the exact comparison.
  */
 export class ChangeRequestSnapshot {
     "number": number;

@@ -60,6 +60,7 @@ import { comparePages } from './pdf-diff-utils';
 type DiffMode = 'side-by-side' | 'diff' | 'overlay';
 
 export interface ImageDiffViewerProps {
+  cacheContents?: boolean;
   repoPath: string;
   filePath: string;
   oldSide: DiffSide;
@@ -605,6 +606,7 @@ function ImageDiffViewer({
   filePath,
   oldSide,
   newSide,
+  cacheContents = true,
 }: ImageDiffViewerProps): JSX.Element {
   // ---------------------------------------------------------------------------
   // State
@@ -614,7 +616,8 @@ function ImageDiffViewer({
     () => cacheKey(repoPath, oldSide, newSide),
     [repoPath, oldSide, newSide],
   );
-  const cached = key ? imageDiffCache.get(key) : undefined;
+  const cache = cacheContents ? imageDiffCache : undefined;
+  const cached = cache?.get(key);
 
   const [result, setResult] = useState<ImageDiffResult | null>(cached ?? null);
   const [isLoading, setIsLoading] = useState(!cached);
@@ -669,7 +672,7 @@ function ImageDiffViewer({
       if (eventType !== 'write' && eventType !== 'rename' && eventType !== 'remove') return;
       if (changedPath !== normalizedTargetPath) return;
 
-      imageDiffCache.delete(key);
+      cache?.delete(key);
       setRefreshCounter((c) => c + 1);
     };
 
@@ -680,12 +683,12 @@ function ImageDiffViewer({
         unsubscribe();
       }
     };
-  }, [key, normalizedTargetPath, usesWorkingTree]);
+  }, [cache, key, normalizedTargetPath, usesWorkingTree]);
 
   const handleReload = useCallback(() => {
-    imageDiffCache.delete(key);
+    cache?.delete(key);
     setRefreshCounter((c) => c + 1);
-  }, [key]);
+  }, [cache, key]);
 
   // ---------------------------------------------------------------------------
   // Mode change handler — persist to localStorage
@@ -725,8 +728,8 @@ function ImageDiffViewer({
     mountedRef.current = true;
 
     // Use cache when available
-    if (imageDiffCache.has(key)) {
-      const c = imageDiffCache.get(key)!;
+    const c = cache?.get(key);
+    if (c) {
       setResult(c);
       setIsLoading(false);
       setError(null);
@@ -798,7 +801,7 @@ function ImageDiffViewer({
           status,
         });
 
-        imageDiffCache.set(key, computedResult);
+        cache?.set(key, computedResult);
         setResult(computedResult);
         setIsLoading(false);
       } catch (err) {
@@ -816,7 +819,7 @@ function ImageDiffViewer({
       cancelled = true;
       mountedRef.current = false;
     };
-  }, [filePath, key, newSide, oldSide, refreshCounter, repoPath]);
+  }, [cache, filePath, key, newSide, oldSide, refreshCounter, repoPath]);
 
   // ---------------------------------------------------------------------------
   // Derived data URLs

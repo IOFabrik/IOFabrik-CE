@@ -528,6 +528,38 @@ func TestDiffMergeReviewFileRaw_AcceptsQualifiedSnapshotRefs(t *testing.T) {
 	}
 }
 
+func TestDiffMergeReviewFileRaw_UsesExactSnapshotCommits(t *testing.T) {
+	fixture := newChangeRequestFixture(t)
+	svc := NewGitService()
+	snapshot := svc.EnsureChangeRequestSnapshotsLocal(fixture.ConsumerPath, 12, "main", fixture.HeadOID, false)
+	if !snapshot.Success {
+		t.Fatalf("Expected snapshot success, got %s: %s", snapshot.ErrorCode, snapshot.Error)
+	}
+	base, head := snapshot.Snapshot.BaseOID, snapshot.Snapshot.HeadOID
+
+	// Refreshing the local ref must not change a comparison for an older revision.
+	runGitCmd(t, fixture.ConsumerPath, "update-ref", snapshot.Snapshot.HeadRef, fixture.AdvancedMainOID)
+	result := svc.DiffMergeReviewFileRaw(fixture.ConsumerPath, base+"^{commit}", head+"^{commit}", "logic.txt")
+	if result.HasError || result.Status != "added" || !strings.Contains(result.RawDiff, "+work change") {
+		t.Fatalf("Expected original snapshot diff, got %+v", result)
+	}
+	if result.TargetRef != base || result.SourceRef != head {
+		t.Fatalf("Expected exact revisions %s and %s, got %s and %s", base, head, result.TargetRef, result.SourceRef)
+	}
+
+	// An exact revision cannot fall back to a branch with the same spelling.
+	missing := strings.Repeat("a", len(head))
+	runGitCmd(t, fixture.ConsumerPath, "branch", missing, head)
+	result = svc.DiffMergeReviewFileRaw(fixture.ConsumerPath, base+"^{commit}", missing+"^{commit}", "logic.txt")
+	if !result.HasError {
+		t.Fatalf("Expected a missing exact revision to fail, got %+v", result)
+	}
+	result = svc.DiffMergeReviewFileRaw(fixture.ConsumerPath, "main", missing, "logic.txt")
+	if result.HasError || !strings.Contains(result.RawDiff, "+work change") {
+		t.Fatalf("Expected a plain hexadecimal branch to resolve, got %+v", result)
+	}
+}
+
 // A remote-prefixed lookup must not silently rewrite a qualified ref.
 func TestResolveBranchRef_QualifiedRefIsNotRemotePrefixed(t *testing.T) {
 	fixture := newChangeRequestFixture(t)

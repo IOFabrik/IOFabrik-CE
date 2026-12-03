@@ -196,10 +196,9 @@ export function buildMergeReviewDiffRequest({
 }
 
 /**
- * Change Request diffs compare two private snapshot refs prepared by
- * `EnsureChangeRequestSnapshotsLocal`. `baseRef` points at the merge base rather
- * than the target branch tip, so this two-dot comparison matches the file list
- * GitHub itself reports for the request.
+ * Change Request diffs compare the snapshot's merge-base and head commits.
+ * Pass the same object IDs to all viewers. The raw text viewer distinguishes
+ * exact commits from branch names when calling its backend.
  */
 export function buildChangeRequestDiffRequest({
   repoPath,
@@ -221,7 +220,8 @@ export function buildChangeRequestDiffRequest({
   );
 
   return {
-    textDiffSource: { kind: 'refs', oldRef: baseRef, newRef: headRef },
+    cacheContents: false,
+    textDiffSource: { kind: 'refs', oldRef: baseRef, newRef: headRef, exactCommits: true },
     repoPath,
     filePath: viewerFilePath,
     oldSide,

@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
   ChangeRequestSnapshot,
@@ -15,6 +15,7 @@ const { startDeviceFlow, loadChangeRequests, closeDeviceFlow, openExternalUrl, e
   openExternalUrl: vi.fn(),
   ensureFileContent: vi.fn(),
 }));
+const setSidebarCollapsed = vi.fn();
 
 const repoState: {
   repoPath: string;
@@ -36,6 +37,7 @@ const repoState: {
   isPreparingChangeRequestSnapshot: boolean;
   changeRequestSnapshotError: GitHubChangeRequestError | null;
   selectChangeRequest: ReturnType<typeof vi.fn>;
+  selectChangeRequestFile: ReturnType<typeof vi.fn>;
   returnToChangeRequestOverview: ReturnType<typeof vi.fn>;
   installRequiredPackages: ReturnType<typeof vi.fn>;
   isInstallingPackages: boolean;
@@ -59,6 +61,7 @@ const repoState: {
   isPreparingChangeRequestSnapshot: false,
   changeRequestSnapshotError: null,
   selectChangeRequest: vi.fn(),
+  selectChangeRequestFile: vi.fn(),
   returnToChangeRequestOverview: vi.fn(),
   installRequiredPackages: vi.fn(),
   isInstallingPackages: false,
@@ -86,7 +89,7 @@ vi.mock('../../../viewers/components/shared/DiffRenderer', () => ({
 }));
 
 vi.mock('../../../context', () => ({
-  useLayout: () => ({ showChangeRequestPreviewFiles }),
+  useLayout: () => ({ sidebarCollapsed, showChangeRequestPreviewFiles, setSidebarCollapsed }),
   useRepo: () => {
     useSyncExternalStore(subscribeToRepo, () => repoRevision);
     return repoState;
@@ -94,6 +97,7 @@ vi.mock('../../../context', () => ({
 }));
 
 let showChangeRequestPreviewFiles = false;
+let sidebarCollapsed = false;
 
 vi.mock('../../../shared/runtime/browser', () => ({
   openExternalUrl: (url: string) => openExternalUrl(url),
@@ -115,6 +119,7 @@ vi.mock('../../auth/components/GitHubDeviceFlowModal', () => ({
 vi.mock('../components/CreateChangeRequestDialog', () => ({ default: ({ open }: { open: boolean }) => open ? <div data-testid="create-dialog" /> : null }));
 
 import ReviewsPage from './ReviewsPage';
+import ReviewsView from '../components/ReviewsView';
 
 const mixerRequest: GitHubChangeRequest = {
   number: 42,
@@ -151,6 +156,7 @@ describe('ReviewsPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     showChangeRequestPreviewFiles = false;
+    sidebarCollapsed = false;
     repoState.changeRequestError = { code: 'auth_required' };
     repoState.selectedChangeRequest = null;
     repoState.selectedChangeRequestFilePath = null;
@@ -263,20 +269,14 @@ describe('ReviewsPage', () => {
     expect(repoState.selectChangeRequest).toHaveBeenCalledWith(42);
   });
 
-  it('keeps the viewer area empty until a changed file is selected', () => {
+  it('leads with the author excerpt and review need, with full context on request', () => {
     repoState.changeRequestError = null;
     repoState.selectedChangeRequest = {
-      number: 42,
-      title: 'Update mixer sequence',
-      body: 'Adds the requested mixer interlock.',
-      url: 'https://github.com/iofabrik/plant-project/pull/42',
-      author: { login: 'operator' },
-      headRefName: 'work/mixer-interlock',
-      baseRefName: 'main',
-      reviewDecision: 'APPROVED',
-      mergeStateStatus: 'CLEAN',
-      reviewers: [{ login: 'reviewer', name: 'Review Engineer' }],
-    } as GitHubChangeRequest;
+      ...mixerRequest,
+      body: '<!-- Template instructions -->\n## Summary\nAdds the requested mixer interlock.\n\nUpdates the commissioning checklist.',
+      reviewDecision: 'REVIEW_REQUIRED',
+      mergeStateStatus: 'BLOCKED',
+    };
     repoState.changeRequestFiles = [
       { path: 'logic/Mixer.L5X', status: 'modified', additions: 12, deletions: 4 },
       { path: 'hmi/panel.json', status: 'modified', additions: 3, deletions: 1 },
@@ -285,25 +285,42 @@ describe('ReviewsPage', () => {
 
     render(<ReviewsPage />);
 
-    expect(screen.getByTestId('change-request-header')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Collapse Change Request details' })).toHaveAttribute('aria-expanded', 'true');
-    expect(screen.getByTestId('change-request-file-summary').closest('#change-request-details-42')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Accept' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Reject' })).toBeDisabled();
-
-    fireEvent.click(screen.getByRole('button', { name: 'Collapse Change Request details' }));
-
-    expect(screen.getByRole('button', { name: 'Expand Change Request details' })).toHaveAttribute('aria-expanded', 'false');
-    expect(screen.getByTestId('change-request-file-summary')).toBeVisible();
+    expect(screen.getByRole('heading', { name: 'Update mixer sequence' })).toBeVisible();
+    expect(screen.getByText('#42')).toBeVisible();
+    expect(screen.getByRole('heading', { name: 'Review needed' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Browse changed files' })).toBeEnabled();
     expect(screen.getByText('Adds the requested mixer interlock.')).toBeVisible();
+    expect(screen.getByText('work/mixer-interlock')).not.toBeVisible();
+    expect(screen.getByText('Merge blocked on GitHub')).not.toBeVisible();
+    expect(screen.queryByTestId('change-request-viewer')).not.toBeInTheDocument();
+    expect(screen.getByTestId('change-request-file-summary')).toHaveTextContent('3 files changed');
+    expect(screen.getByText(/Updates the commissioning checklist/)).not.toBeVisible();
+    expect(screen.getByText('Review Engineer')).not.toBeVisible();
+
+    fireEvent.click(screen.getByText('Request details'));
+
+    expect(screen.getByText('work/mixer-interlock')).toBeVisible();
+    expect(screen.getByText('Merge blocked on GitHub')).toBeVisible();
+    expect(screen.getByText(/Updates the commissioning checklist/)).toBeVisible();
     expect(screen.getByText('operator')).toBeVisible();
-    expect(screen.getByText('work/mixer-interlock to main')).toBeVisible();
+    expect(screen.getByText('Requested reviewers')).toBeVisible();
     expect(screen.getByText('Review Engineer')).toBeVisible();
-    expect(screen.getByText('Approved')).toBeVisible();
-    expect(screen.getByTestId('change-request-viewer-empty')).toBeInTheDocument();
   });
 
-  it('collapses details for a selected file and expands them again when it is cleared', () => {
+  it.each([false, true])('focuses changed files and opens the sidebar only when collapsed (%s)', async (collapsed) => {
+    sidebarCollapsed = collapsed;
+    repoState.changeRequestError = null;
+    repoState.selectedChangeRequest = mixerRequest;
+    repoState.changeRequestFiles = [{ path: 'logic/Mixer.L5X', status: 'modified', additions: 1, deletions: 1 }];
+
+    render(<><ReviewsView /><ReviewsPage /></>);
+    fireEvent.click(screen.getByRole('button', { name: 'Browse changed files' }));
+
+    expect(setSidebarCollapsed.mock.calls).toEqual(collapsed ? [[false]] : []);
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Changed files', level: 3 })).toHaveFocus());
+  });
+
+  it('returns from a selected file to its request overview', () => {
     repoState.changeRequestError = null;
     repoState.selectedChangeRequest = {
       number: 42,
@@ -312,18 +329,21 @@ describe('ReviewsPage', () => {
     } as GitHubChangeRequest;
 
     repoState.changeRequestFiles = [{ path: 'logic/Mixer.L5X', status: 'modified', additions: 1, deletions: 1 }];
-    const { rerender } = render(<ReviewsPage key="request-42-empty" />);
-    expect(screen.getByRole('button', { name: 'Collapse Change Request details' })).toHaveAttribute('aria-expanded', 'true');
+    render(<ReviewsPage />);
+    expect(screen.getByRole('button', { name: 'Back to Change Requests' })).toBeVisible();
 
     repoState.selectedChangeRequestFilePath = 'logic/Mixer.L5X';
-    rerender(<ReviewsPage key="request-42-file" />);
-
-    expect(screen.getByRole('button', { name: 'Expand Change Request details' })).toHaveAttribute('aria-expanded', 'false');
+    updateRepo();
+    expect(screen.getByTestId('change-request-header')).toHaveTextContent('logic/Mixer.L5X');
+    expect(screen.queryByTestId('change-request-overview')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Back to overview' }));
+    expect(repoState.selectChangeRequestFile).toHaveBeenCalledWith(null);
+    expect(repoState.returnToChangeRequestOverview).not.toHaveBeenCalled();
 
     repoState.selectedChangeRequestFilePath = null;
-    rerender(<ReviewsPage key="request-42-empty-again" />);
-
-    expect(screen.getByRole('button', { name: 'Collapse Change Request details' })).toHaveAttribute('aria-expanded', 'true');
+    updateRepo();
+    expect(screen.getByTestId('change-request-overview')).toBeVisible();
+    expect(screen.getByRole('heading', { name: 'Update mixer sequence' })).toBeVisible();
   });
 
   it('summarises changed project files in plain language before any diff is opened', () => {
@@ -337,10 +357,8 @@ describe('ReviewsPage', () => {
 
     render(<ReviewsPage />);
 
-    expect(screen.getByTestId('change-request-file-summary')).toHaveTextContent(
-      '2 ladder logic files, 1 HMI or configuration file',
-    );
-    expect(screen.getByText('Blocked by GitHub project rules')).toBeInTheDocument();
+    expect(screen.getByTestId('change-request-file-summary')).toHaveTextContent('3 files changed');
+    expect(screen.getByRole('heading', { name: 'Merge blocked on GitHub' })).toBeVisible();
     expect(screen.queryByText('BLOCKED')).not.toBeInTheDocument();
   });
 
@@ -392,6 +410,7 @@ describe('ReviewsPage', () => {
     repoState.selectedChangeRequest = { number: 12, title: 'Update mixer' } as GitHubChangeRequest;
     repoState.changeRequestFiles = [
       'logic/Mixer.ACD',
+      'notes/Mixer.txt',
       'logic/Mixer.preview/Controller/Logic.xml',
       'logic/Mixer.preview/Controller/Tags.xml',
     ].map((path) => ({ path, status: 'modified', additions: 1, deletions: 1 }));
@@ -399,7 +418,12 @@ describe('ReviewsPage', () => {
     render(<ReviewsPage />);
 
     expect(screen.getByTestId('change-request-file-summary')).toHaveTextContent(
-      '1 other project file, 2 matching ACD preview files',
+      '1 ACD project file, 1 other file · 2 ACD preview files hidden',
+    );
+    showChangeRequestPreviewFiles = true;
+    updateRepo();
+    expect(screen.getByTestId('change-request-file-summary')).toHaveTextContent(
+      '1 ACD project file, 1 other file · 2 ACD preview files grouped under project files',
     );
   });
 
@@ -419,8 +443,7 @@ describe('ReviewsPage', () => {
     updateRepo();
 
     expect(screen.queryByTestId('change-request-viewer')).not.toBeInTheDocument();
-    expect(screen.getByTestId('change-request-viewer-empty')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Collapse Change Request details' })).toBeVisible();
+    expect(screen.getByTestId('change-request-overview')).toBeVisible();
   });
 
   it('opens the request on GitHub from the detail header', () => {
@@ -447,7 +470,7 @@ describe('ReviewsPage', () => {
     expect(screen.getByTestId('change-request-detail-error')).toBeInTheDocument();
     expect(screen.getByRole('alert')).toHaveTextContent('GitHub did not grant access to this project');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Return to overview' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Back to Change Requests' }));
 
     expect(repoState.returnToChangeRequestOverview).toHaveBeenCalledOnce();
   });
@@ -486,7 +509,7 @@ describe('ReviewsPage', () => {
     expect(screen.queryByTestId('diff-renderer')).not.toBeInTheDocument();
   });
 
-  it('renders the diff against the private snapshot refs once the file is comparable', async () => {
+  it('prepares and compares the exact snapshot commits', async () => {
     repoState.changeRequestError = null;
     repoState.selectedChangeRequest = { number: 42 } as GitHubChangeRequest;
     repoState.selectedChangeRequestFilePath = 'logic/Mixer.L5X';
@@ -495,7 +518,7 @@ describe('ReviewsPage', () => {
       number: 42,
       headRef: 'refs/iofabrik/change-requests/42/head',
       baseRef: 'refs/iofabrik/change-requests/42/base',
-      headOid: 'head-oid',
+      headOid: '93ddb727e149a1dbab7c385d012f95ff22c853ca',
       baseOid: 'base-oid',
       baseTipOid: 'tip-oid',
     } as ChangeRequestSnapshot;
@@ -504,16 +527,57 @@ describe('ReviewsPage', () => {
 
     expect(screen.getByRole('progressbar', { name: 'Preparing this file' })).toBeVisible();
     const renderer = await screen.findByTestId('diff-renderer');
+    expect(screen.getByTitle('logic/Mixer.L5X')).toBeVisible();
+    expect(screen.getByTitle('93ddb727e149a1dbab7c385d012f95ff22c853ca')).toHaveTextContent('Revision 93ddb72');
     expect(screen.queryByRole('progressbar', { name: 'Preparing this file' })).not.toBeInTheDocument();
-    expect(renderer).toHaveAttribute('data-old-ref', 'refs/iofabrik/change-requests/42/base');
-    expect(renderer).toHaveAttribute('data-new-ref', 'refs/iofabrik/change-requests/42/head');
+    expect(renderer).toHaveAttribute('data-old-ref', 'base-oid');
+    expect(renderer).toHaveAttribute('data-new-ref', '93ddb727e149a1dbab7c385d012f95ff22c853ca');
     expect(ensureFileContent).toHaveBeenCalledWith(
       '/tmp/plant-project',
-      'refs/iofabrik/change-requests/42/base',
+      'base-oid',
       'logic/Mixer.L5X',
-      'refs/iofabrik/change-requests/42/head',
+      '93ddb727e149a1dbab7c385d012f95ff22c853ca',
       'logic/Mixer.L5X',
     );
+  });
+
+  it('checks a new revision again even when its private refs and file path are unchanged', async () => {
+    repoState.changeRequestError = null;
+    repoState.selectedChangeRequest = mixerRequest;
+    repoState.selectedChangeRequestFilePath = 'logic/Mixer.L5X';
+    repoState.changeRequestFiles = [{ path: 'logic/Mixer.L5X', status: 'modified', additions: 1, deletions: 0 }];
+    const snapshot = {
+      number: 42, headRef: 'request-head', baseRef: 'request-base',
+      headOid: 'aaa1111', baseOid: 'bbb2222', baseTipOid: 'bbb2222',
+    } as ChangeRequestSnapshot;
+    repoState.changeRequestSnapshot = snapshot;
+    render(<ReviewsPage />);
+    expect(await screen.findByTestId('diff-renderer')).toHaveAttribute('data-new-ref', 'aaa1111');
+
+    let finishCheck!: (result: { comparable: boolean; errorCode: string }) => void;
+    ensureFileContent.mockImplementationOnce(() => new Promise((resolve) => { finishCheck = resolve; }));
+    repoState.changeRequestSnapshot = { ...snapshot, headOid: 'ccc3333' };
+    updateRepo();
+
+    expect(screen.getByTestId('change-request-header')).toHaveTextContent('Revision ccc3333');
+    expect(screen.queryByTestId('diff-renderer')).not.toBeInTheDocument();
+    expect(screen.getByRole('progressbar', { name: 'Preparing this file' })).toBeVisible();
+    await act(async () => finishCheck({ comparable: true, errorCode: '' }));
+    expect(screen.getByTestId('diff-renderer')).toHaveAttribute('data-new-ref', 'ccc3333');
+    expect(ensureFileContent).toHaveBeenCalledTimes(2);
+  });
+
+  it('retries an outdated comparison for the selected file', () => {
+    repoState.changeRequestError = null;
+    repoState.selectedChangeRequest = mixerRequest;
+    repoState.selectedChangeRequestFilePath = 'logic/Mixer.L5X';
+    repoState.changeRequestFiles = [{ path: 'logic/Mixer.L5X', status: 'modified', additions: 1, deletions: 0 }];
+    repoState.changeRequestSnapshotError = { code: 'snapshot_stale' };
+
+    render(<ReviewsPage />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(repoState.selectChangeRequest).toHaveBeenCalledWith(42, 'logic/Mixer.L5X');
   });
 
   it('explains an unopenable file instead of mounting a viewer', async () => {
@@ -525,6 +589,8 @@ describe('ReviewsPage', () => {
       number: 42,
       headRef: 'refs/iofabrik/change-requests/42/head',
       baseRef: 'refs/iofabrik/change-requests/42/base',
+      headOid: 'head-oid',
+      baseOid: 'base-oid',
     } as ChangeRequestSnapshot;
     ensureFileContent.mockResolvedValue({ comparable: false, errorCode: 'content_too_large' });
 

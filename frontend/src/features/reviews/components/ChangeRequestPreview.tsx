@@ -110,14 +110,14 @@ function ChangeRequestPreview({
 
   const oldPath = file?.previousPath || file?.path || '';
   const newPath = file?.path || '';
-  const baseRef = snapshot?.baseRef ?? '';
-  const headRef = snapshot?.headRef ?? '';
+  const baseRevision = snapshot?.baseOid ?? '';
+  const headRevision = snapshot?.headOid ?? '';
 
   useEffect(() => {
     const checkId = checkIdRef.current + 1;
     checkIdRef.current = checkId;
 
-    if (!repoPath || !newPath || !baseRef || !headRef) {
+    if (!repoPath || !newPath || !baseRevision || !headRevision) {
       setContentCheck({ state: 'idle' });
       return;
     }
@@ -126,7 +126,7 @@ function ChangeRequestPreview({
 
     void (async () => {
       try {
-        const result = await EnsureChangeRequestFileContent(repoPath, baseRef, oldPath, headRef, newPath);
+        const result = await EnsureChangeRequestFileContent(repoPath, baseRevision, oldPath, headRevision, newPath);
         if (checkIdRef.current !== checkId) return;
         setContentCheck(result.comparable
           ? { state: 'ready' }
@@ -136,20 +136,20 @@ function ChangeRequestPreview({
         setContentCheck({ state: 'blocked', code: 'snapshot_unavailable' });
       }
     })();
-  }, [baseRef, headRef, newPath, oldPath, repoPath]);
+  }, [baseRevision, headRevision, newPath, oldPath, repoPath]);
 
   const diffRequest = useMemo(() => {
-    if (!file || !baseRef || !headRef) return null;
+    if (!file || !baseRevision || !headRevision) return null;
     return buildChangeRequestDiffRequest({
       repoPath,
       filePath: file.path,
-      baseRef,
-      headRef,
+      baseRef: baseRevision,
+      headRef: headRevision,
       oldPath: file.previousPath || undefined,
       fileStatus: file.status,
       showHeader: false,
     });
-  }, [baseRef, file, headRef, repoPath]);
+  }, [baseRevision, file, headRevision, repoPath]);
 
   if (!file) {
     return <PreviewMessage>Select a changed file to see what is different.</PreviewMessage>;
@@ -168,6 +168,10 @@ function ChangeRequestPreview({
         testId="change-request-preview-preparing"
       />
     );
+  }
+
+  if (!baseRevision || !headRevision) {
+    return <PreviewProblem code="snapshot_unavailable" requestUrl={requestUrl} onRetry={onRetry} />;
   }
 
   if (contentCheck.state === 'blocked') {

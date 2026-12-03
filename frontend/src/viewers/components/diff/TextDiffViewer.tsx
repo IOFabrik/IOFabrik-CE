@@ -30,6 +30,7 @@ export type TextDiffStatus = 'added' | 'modified' | 'deleted' | 'renamed';
 
 export interface TextDiffViewerProps {
   textDiffSource?: TextDiffSource;
+  cacheContents?: boolean;
   reloadToken?: number;
   /** Absolute path to the git repository root. */
   repoPath: string;
@@ -109,7 +110,13 @@ function resolveRawDiffFetcher(
 ): RawDiffFetcher | null {
   if (source?.kind === 'working') return { description: 'working tree diff', load: () => DiffWorkingRaw(repoPath, filePath) };
   if (source?.kind === 'commit') return { description: 'commit diff', load: () => DiffCommitFileRaw(repoPath, source.commit, filePath) };
-  if (source?.kind === 'refs') return { description: 'ref diff', load: () => DiffMergeReviewFileRaw(repoPath, source.oldRef, source.newRef, filePath) };
+  if (source?.kind === 'refs') {
+    const suffix = source.exactCommits ? '^{commit}' : '';
+    return {
+      description: 'ref diff',
+      load: () => DiffMergeReviewFileRaw(repoPath, source.oldRef + suffix, source.newRef + suffix, filePath),
+    };
+  }
 
   if (isRefSide(oldSide) && isWorkingSide(newSide) && oldSide.ref === 'HEAD' && newSide.path === filePath) {
     return {
@@ -154,6 +161,7 @@ function TextDiffViewer({
   fileDiff,
   showHeader = true,
   textDiffSource,
+  cacheContents = true,
   reloadToken = 0,
 }: TextDiffViewerProps): JSX.Element {
   const repoRelativePath = useMemo((): string => {
@@ -227,7 +235,7 @@ function TextDiffViewer({
 
     let cancelled = false;
     const key = `${cacheKey(repoPath, repoRelativePath, oldSide, newSide)}::${JSON.stringify(textDiffSource)}`;
-    const cached = textDiffCache.get(key);
+    const cached = cacheContents ? textDiffCache.get(key) : undefined;
 
     if (cached) {
       setDiff(applyOverrides(cached));
@@ -247,7 +255,7 @@ function TextDiffViewer({
         if (cancelled) return;
 
         const normalized = applyOverrides(result as unknown as RawDiffResult);
-        textDiffCache.set(key, normalized);
+        if (cacheContents) textDiffCache.set(key, normalized);
         setDiff(normalized);
         setError(normalized.hasError ? (normalized.error || 'Failed to load diff') : null);
       } catch (err) {
@@ -278,6 +286,7 @@ function TextDiffViewer({
     fileStatus,
     oldPath,
     fileDiff,
+    cacheContents,
     applyOverrides,
     fetcher,
     reloadNonce,

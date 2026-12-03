@@ -1,4 +1,3 @@
-import { fileKindFromPath } from '../../../shared/constants/file-types';
 import type {
   GitHubChangeRequestErrorCode,
   GitHubChangeRequestFile,
@@ -6,20 +5,15 @@ import type {
 
 export type ChangeRequestReviewStatus = 'approved' | 'changes-requested' | 'pending' | 'unavailable';
 
-export interface ChangeRequestFileSummary {
-  label: string;
-  count: number;
-}
-
 export interface ChangeRequestErrorCopy {
   title: string;
   detail: string;
 }
 
-const CONFIGURATION_EXTENSIONS = new Set(['csv', 'ini', 'json', 'toml', 'xml', 'yaml', 'yml']);
-
 function extensionFromPath(filePath: string): string {
-  return filePath.split('.').pop()?.toLowerCase() ?? '';
+  const fileName = filePath.split(/[/\\]/).pop() ?? '';
+  const separator = fileName.lastIndexOf('.');
+  return separator > 0 ? fileName.slice(separator + 1).toLowerCase() : '';
 }
 
 export function reviewStatusFromDecision(decision: string | null | undefined): ChangeRequestReviewStatus {
@@ -49,7 +43,7 @@ export function reviewStatusLabel(status: ChangeRequestReviewStatus): string {
   }
 }
 
-/** Full sentence for the detail status strip, where the reason matters. */
+/** Review status shown in Request details. */
 export function reviewStatusDetail(status: ChangeRequestReviewStatus): string {
   if (status === 'unavailable') {
     return 'Review status not available yet.';
@@ -61,59 +55,63 @@ export function reviewStatusDetail(status: ChangeRequestReviewStatus): string {
  * GitHub reports merge readiness as raw GraphQL enum values. Translate them for
  * users who do not think in Git or GitHub terminology.
  */
-export function mergeReadinessLabel(mergeStateStatus: string | null | undefined): string {
+export function mergeReadinessLabel(mergeStateStatus: string | null | undefined): string | undefined {
   switch ((mergeStateStatus ?? '').toUpperCase()) {
     case 'CLEAN':
       return 'Ready to merge on GitHub';
     case 'HAS_HOOKS':
-      return 'Ready to merge after GitHub checks finish';
+      return 'GitHub applies additional rules during merge';
     case 'UNSTABLE':
-      return 'Mergeable, but some GitHub checks did not pass';
+      return 'Some GitHub checks have yet to pass';
     case 'BEHIND':
       return 'Needs the latest changes from the target branch';
     case 'BLOCKED':
-      return 'Blocked by GitHub project rules';
+      return 'Merge blocked on GitHub';
     case 'DIRTY':
       return 'Conflicts must be resolved before merging';
     case 'DRAFT':
       return 'Still a draft on GitHub';
     default:
-      return 'Not available';
+      return undefined;
   }
 }
 
-export function changeRequestFileSummary(files: GitHubChangeRequestFile[]): ChangeRequestFileSummary[] {
-  const counts = { ladder: 0, configuration: 0, media: 0, other: 0 };
+export function changeRequestOverviewStatus(
+  requestState: string | undefined,
+  reviewStatus: ChangeRequestReviewStatus,
+  mergeState: string | undefined,
+): string {
+  if (requestState === 'MERGED') return 'Merged';
+  if (requestState === 'CLOSED') return 'Closed';
+  if (mergeState === 'DRAFT') return 'Draft';
+  if (reviewStatus === 'changes-requested') return reviewStatusLabel(reviewStatus);
+  if (mergeState === 'DIRTY') return 'Files have conflicts';
+  if (reviewStatus === 'pending' && mergeState !== 'BEHIND') return 'Review needed';
+  return mergeReadinessLabel(mergeState) ?? reviewStatusDetail(reviewStatus);
+}
 
-  for (const file of files) {
-    const kind = fileKindFromPath(file.path);
-    if (kind === 'l5x') {
-      counts.ladder += 1;
-    } else if (kind === 'image' || kind === 'pdf' || kind === 'model3d') {
-      counts.media += 1;
-    } else if (CONFIGURATION_EXTENSIONS.has(extensionFromPath(file.path))) {
-      counts.configuration += 1;
-    } else {
-      counts.other += 1;
-    }
-  }
-
-  return [
-    { label: 'ladder logic file', count: counts.ladder },
-    { label: 'HMI or configuration file', count: counts.configuration },
-    { label: 'drawing or media file', count: counts.media },
-    { label: 'other project file', count: counts.other },
-  ].filter((item) => item.count > 0);
+export function changeRequestDescriptionExcerpt(body: string | null | undefined): string | undefined {
+  const heading = /^ {0,3}#{1,6}[ \t]+/;
+  const imageOnly = /^\s*(?:!\[[^\]\n]*\]\([^()\n]*\)|\[!\[[^\]\n]*\]\([^()\n]*\)\]\([^()\n]*\))\s*$/;
+  const lines = body?.replace(/<!--[\s\S]*?(?:-->|$)/g, '')
+    .split(/\r?\n/)
+    .filter((line) => !imageOnly.test(line));
+  const prose = lines?.map((line) => heading.test(line) ? '' : line).join('\n').trim();
+  return prose
+    ? prose.split(/\n\s*\n/, 1)[0]
+    : lines?.find((line) => heading.test(line))?.replace(heading, '').trim();
 }
 
 export function changeRequestFileSummaryText(files: GitHubChangeRequestFile[]): string {
-  const summary = changeRequestFileSummary(files);
-  if (summary.length === 0) {
-    return 'No project files changed.';
-  }
-  return summary
-    .map((item) => `${item.count} ${item.label}${item.count === 1 ? '' : 's'}`)
-    .join(', ');
+  const total = files.length;
+  if (total === 0) return 'No project files changed.';
+  const projectCount = files.filter((file) => extensionFromPath(file.path) === 'acd').length;
+  if (projectCount === 0) return `${total} ${total === 1 ? 'file' : 'files'} changed`;
+  const projectSummary = `${projectCount} ACD project ${projectCount === 1 ? 'file' : 'files'}`;
+  const otherCount = total - projectCount;
+  return otherCount > 0
+    ? `${projectSummary}, ${otherCount} other ${otherCount === 1 ? 'file' : 'files'}`
+    : projectSummary;
 }
 
 export function changeRequestFileStatusLabel(status: string): string {

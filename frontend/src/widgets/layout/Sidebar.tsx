@@ -87,7 +87,7 @@ function Sidebar(): JSX.Element | null {
   return (
     <aside
       hidden={sidebarCollapsed}
-      className={sidebarCollapsed ? 'hidden' : 'bg-theme-surface border-r border-shell-divider flex flex-col shrink-0 relative'}
+      className={sidebarCollapsed ? 'hidden' : 'bg-theme-surface border-r border-shell-divider flex flex-col shrink-0 relative [&:has(#change-request-changed-files:focus)]:border-theme-accent-strong'}
       style={{ width: sidebarWidth }}
     >
       {/* View header */}
