@@ -1,9 +1,8 @@
-import type { GitHubChangeRequestFile } from '../../../domain/repo/context/RepoContext.types';
-import { isACDPreviewSourcePath } from '../../../domain/repo/preview-path';
+import { isACDPreviewSourcePath } from './preview-path';
 
-interface PreviewGroup {
+interface PreviewGroup<T> {
   root: string;
-  files: GitHubChangeRequestFile[];
+  files: T[];
 }
 
 function previewRoot(path: string | undefined): string | undefined {
@@ -11,9 +10,13 @@ function previewRoot(path: string | undefined): string | undefined {
   return undefined;
 }
 
-export function groupChangeRequestPreviewFiles(files: GitHubChangeRequestFile[], isPartial: boolean) {
-  const previewsByACD = new Map<string, PreviewGroup>();
-  const ordinaryFiles: GitHubChangeRequestFile[] = [];
+export function groupACDPreviewChanges<T extends { path: string; status: string }>(
+  files: T[],
+  readPreviousPath: (file: T) => string | undefined,
+  isPartial = false,
+) {
+  const previewsByACD = new Map<string, PreviewGroup<T>>();
+  const ordinaryFiles: T[] = [];
 
   // A missing entry in a partial list could make a preview association ambiguous.
   if (isPartial) return { ordinaryFiles: files, previewsByACD };
@@ -21,11 +24,12 @@ export function groupChangeRequestPreviewFiles(files: GitHubChangeRequestFile[],
   const acdByPreviewRoot = new Map<string, string | null>();
   for (const file of files) {
     const root = previewRoot(file.path);
+    const previousPath = readPreviousPath(file);
     if (root) {
-      const eligible = !file.previousPath && (file.status === 'added' || file.status === 'modified');
+      const eligible = !previousPath && (file.status === 'added' || file.status === 'modified' || file.status === 'untracked');
       acdByPreviewRoot.set(root, eligible && !acdByPreviewRoot.has(root) ? file.path : null);
     }
-    const previousRoot = previewRoot(file.previousPath);
+    const previousRoot = previewRoot(previousPath);
     if (previousRoot) acdByPreviewRoot.set(previousRoot, null);
   }
 
@@ -37,7 +41,8 @@ export function groupChangeRequestPreviewFiles(files: GitHubChangeRequestFile[],
       if (!owner) continue;
 
       // Keep moves across preview boundaries visible in the ordinary file list.
-      if (file.previousPath ? !file.previousPath.startsWith(`${root}/`) : file.status === 'renamed') break;
+      const previousPath = readPreviousPath(file);
+      if (previousPath ? !previousPath.startsWith(`${root}/`) : file.status === 'renamed') break;
 
       const group = previewsByACD.get(owner);
       if (group) group.files.push(file);

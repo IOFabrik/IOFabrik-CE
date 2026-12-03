@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -10,6 +11,7 @@ const { layoutStore, integrationStore, repoStore } = vi.hoisted(() => ({
   layoutStore: {
     openExplorerTab: vi.fn(),
     openExplorerMergeModal: vi.fn(),
+    showChangeRequestPreviewFiles: false,
   },
   integrationStore: {
     current: {
@@ -23,7 +25,17 @@ const { layoutStore, integrationStore, repoStore } = vi.hoisted(() => ({
 
 vi.mock('../../../context', () => ({
   useLayout: () => layoutStore,
-  useRepo: () => ({ ghAuthStatus: null, ...repoStore }),
+  useRepo: () => {
+    const [excludedSavePaths, setExcludedSavePaths] = useState(() => new Set<string>());
+    function toggleSavePath(path: string) {
+      setExcludedSavePaths((current) => {
+        const next = new Set(current);
+        if (!next.delete(path)) next.add(path);
+        return next;
+      });
+    }
+    return { ghAuthStatus: null, ...repoStore, excludedSavePaths, toggleSavePath };
+  },
 }));
 
 vi.mock('../../integration', () => ({
@@ -362,6 +374,7 @@ describe('SidebarCommitPanel save workflow', () => {
  describe('file selection', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    layoutStore.showChangeRequestPreviewFiles = false;
     repoStore.refreshProjectDefaultBranch.mockImplementation(async () => repoStore.projectDefaultBranch);
     repoStore.projectDefaultBranch = { identity: 'known', effectiveBranch: 'main' };
     integrationStore.current.isBusy = false;
@@ -429,12 +442,14 @@ describe('SidebarCommitPanel save workflow', () => {
     'Controller.preview/manifest.json',
     'Controller.preview/RSLogix5000Content/old.xml',
   ])('saves %s independently and preserves unrelated selections', async (selectedPath) => {
+    layoutStore.showChangeRequestPreviewFiles = true;
     const projectFiles: FileStatus[] = [
       { path: 'Controller.ACD', name: 'Controller.ACD', status: 'modified' },
       { path: 'Controller.preview/manifest.json', name: 'manifest.json', status: 'modified' },
       { path: 'Controller.preview/RSLogix5000Content/old.xml', name: 'old.xml', status: 'deleted' },
     ];
     const { onCommit } = renderPanel({ changedFiles: [...projectFiles, files[0], files[1]] });
+    fireEvent.click(screen.getByRole('button', { name: 'ACD preview changes (2) for Controller.ACD' }));
     expect(screen.getAllByRole('checkbox', { name: /Include .* in Save/ })).toHaveLength(5);
     fireEvent.click(screen.getByRole('checkbox', { name: 'Include two.txt in Save' }));
     for (const file of projectFiles) {

@@ -219,6 +219,7 @@ const STATUS_POLL_INTERVAL = 30000;
 const STARTUP_AUTO_PULL_DELAY_MS = 10000;
 const LIVE_CONFLICT_RETRY_DELAY_MS = 150;
 const CLOSED_SYNC_PROGRESS: ProgressModalState = { isOpen: false, operationId: null, logs: '' };
+const EMPTY_SAVE_EXCLUSIONS: ReadonlySet<string> = new Set();
 
 function getGitIdentityPromptMessage(reason: GitIdentityPromptReason): {
   successLocal: string;
@@ -277,6 +278,19 @@ export function RepoProvider({ children }: RepoProviderProps) {
   const [selectedCommit, setSelectedCommit] = useState<CommitDetail | null>(null);
   const [selectedCommitFile, setSelectedCommitFile] = useState<string | null>(null);
   const [currentDiff, setCurrentDiff] = useState<FileDiff | null>(null);
+
+  // Settings replaces the Explorer sidebar. Keep the selection with the current working changes.
+  const [excludedSavePaths, setExcludedSavePaths] = useState(EMPTY_SAVE_EXCLUSIONS);
+  useEffect(() => {
+    setExcludedSavePaths(EMPTY_SAVE_EXCLUSIONS);
+  }, [repoPath, repoStatus?.branch, repoStatus?.hasChanges]);
+  const toggleSavePath = useCallback((path: string): void => {
+    setExcludedSavePaths((current) => {
+      const next = new Set(current);
+      if (!next.delete(path)) next.add(path);
+      return next;
+    });
+  }, []);
   
   // ===== Conflict State (v2 Merge Changes) =====
   const [conflictedFiles, setConflictedFiles] = useState<ConflictedFile[]>([]);
@@ -3535,6 +3549,8 @@ const generateOperationId = useCallback((): string => {
     branches,
     selectedFileIndex,
     setSelectedFileIndex,
+    excludedSavePaths,
+    toggleSavePath,
     
     // v2: Selection state
     selectedCommit,
@@ -3724,6 +3740,7 @@ const generateOperationId = useCallback((): string => {
   }), [
     projectOpening, initialProjectData, projectWatcherReady, sharedUpdateStatus,
     repoPath, repoInfo, repoStatus, graphCommits, historyStatus, branches, selectedFileIndex,
+    excludedSavePaths, toggleSavePath,
     selectedCommit, selectedCommitFile, currentDiff,
     isLoading, isSyncing, isCommitting, isDiffLoading,
     gitInstalled, lfsInstalled, isInstallingPackages, packagesInstallMessage, packagesInstallPercent,

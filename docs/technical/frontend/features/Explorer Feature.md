@@ -12,6 +12,11 @@ controls for Save, Share, and Sync.
 `ExplorerStatusPanel` handles setup, publication, Sync, and ready states.
 The conflict queue and Timeline appear below the primary panel.
 
+By default, **Changed files** hides preview files that match a changed ACD and
+shows their count. To see the files, turn on **Show ACD preview changes** in
+**Settings** and expand the group under the ACD. Save uses each file's
+**Include in Save** selection, even when the preview rows are hidden.
+
 | Condition | Primary panel |
 |-----------|---------------|
 | The folder is not a Git repository | Setup actions |

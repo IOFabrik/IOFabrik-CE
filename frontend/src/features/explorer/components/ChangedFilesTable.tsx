@@ -1,7 +1,8 @@
-import { memo, useCallback, useMemo, useRef } from 'react';
+import { memo, useCallback, useMemo, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { Undo2 } from 'lucide-react';
+import { ChevronDown, ChevronRight, Undo2 } from 'lucide-react';
 import type { FileStatus } from '../../../context';
+import { groupACDPreviewChanges } from '../../../domain/repo/preview-changes';
 import { FILE_STATUS } from '../../../shared/constants';
 import { Button, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../../shared/ui';
 import { ICON_STYLES, STATUS_CONFIG } from '../../../shared/utils/gitHelpers';
@@ -9,6 +10,7 @@ import { supportsDiff } from '../../../shared/constants/file-utils';
 
 interface Props {
   files: FileStatus[];
+  showPreviewChanges: boolean;
   repoPath?: string;
   onOpenDiff: (file: FileStatus) => void;
   onDiscardFile: (file: FileStatus) => Promise<void>;
@@ -17,6 +19,10 @@ interface Props {
   selectedPaths?: string[];
   onToggleFile?: (path: string) => void;
 }
+
+type ChangedFileTableRow =
+  | { key: string; file: FileStatus; isPreview?: boolean }
+  | { key: string; ownerPath: string; count: number; expanded: boolean };
 
 function relativeFilePath(path: string, repoPath?: string): string {
   const normalized = path.replace(/\\/g, '/');
@@ -36,10 +42,12 @@ const ChangedFileRow = memo(function ChangedFileRow({
   index,
   selected,
   onToggleFile,
+  isPreview,
 }: Pick<Props, 'repoPath' | 'onOpenDiff' | 'onDiscardFile' | 'disabled' | 'onToggleFile'> & {
   file: FileStatus;
   index: number;
   selected: boolean;
+  isPreview?: boolean;
 }): JSX.Element {
   const config = STATUS_CONFIG[file.status] || STATUS_CONFIG[FILE_STATUS.MODIFIED];
   const relativePath = relativeFilePath(file.path, repoPath);
@@ -63,7 +71,7 @@ const ChangedFileRow = memo(function ChangedFileRow({
           onClick={open}
           title={`View changes: ${relativePath}`}
           aria-label={`View changes: ${relativePath}`}
-          className="h-12 w-full min-w-0 justify-start px-2 text-left font-normal"
+          className={`h-12 w-full min-w-0 justify-start text-left font-normal ${isPreview ? 'pl-7 pr-2' : 'px-2'}`}
         >
           <span className="min-w-0">
             <span className="block truncate text-sm text-theme-primary">{name}</span>
@@ -98,6 +106,7 @@ const ChangedFileRow = memo(function ChangedFileRow({
 
 function ChangedFilesTable({
   files,
+  showPreviewChanges,
   repoPath,
   onOpenDiff,
   onDiscardFile,
@@ -107,9 +116,45 @@ function ChangedFilesTable({
   onToggleFile,
 }: Props): JSX.Element {
   const scroll = useRef<HTMLDivElement>(null);
-  const virtual = files.length > 50;
+  const [expandedGroups, setExpandedGroups] = useState<ReadonlySet<string>>(() => new Set());
+  const toggleGroup = useCallback((path: string): void => {
+    setExpandedGroups((current) => {
+      const next = new Set(current);
+      if (!next.delete(path)) next.add(path);
+      return next;
+    });
+  }, []);
+  const { ordinaryFiles, previewsByACD } = useMemo(
+    () => groupACDPreviewChanges(files, (file) => file.oldPath),
+    [files],
+  );
+  const hiddenCount = showPreviewChanges ? 0 : files.length - ordinaryFiles.length;
+  const rows = useMemo(() => {
+    const result: ChangedFileTableRow[] = [];
+    for (const file of ordinaryFiles) {
+      result.push({ key: `file:${file.path}`, file });
+      if (!showPreviewChanges) continue;
+
+      const group = previewsByACD.get(file.path);
+      if (!group) continue;
+
+      const expanded = expandedGroups.has(file.path);
+      result.push({ key: `preview:${file.path}`, ownerPath: file.path, count: group.files.length, expanded });
+      if (expanded) {
+        for (const preview of group.files) {
+          result.push({ key: `file:${preview.path}`, file: preview, isPreview: true });
+        }
+      }
+    }
+    return result;
+  }, [ordinaryFiles, previewsByACD, showPreviewChanges, expandedGroups]);
+  const columnCount = onToggleFile ? 4 : 3;
+  // Use the expanded size so opening a group keeps its disclosure button mounted.
+  const virtual = files.length + (showPreviewChanges ? previewsByACD.size : 0) > 50;
+  const getItemKey = useCallback((index: number) => rows[index].key, [rows]);
   const virtualizer = useVirtualizer({
-    count: files.length,
+    count: rows.length,
+    getItemKey,
     getScrollElement: () => scroll.current,
     estimateSize: () => 48,
     overscan: 8,
@@ -117,13 +162,9 @@ function ChangedFilesTable({
     scrollMargin: 28,
   });
   const items = virtualizer.getVirtualItems();
-  const visible = useMemo(
-    () =>
-      virtual
-        ? items.map((item) => ({ file: files[item.index], index: item.index }))
-        : files.map((file, index) => ({ file, index })),
-    [files, items, virtual]
-  );
+  const visible = virtual
+    ? items.map(({ index }) => ({ row: rows[index], index }))
+    : rows.map((row, index) => ({ row, index }));
   const paddingTop = virtual && items.length ? Math.max(0, items[0].start - 28) : 0;
   const paddingBottom = virtual
     ? Math.max(0, virtualizer.getTotalSize() - (items[items.length - 1]?.end ?? 28) + 28)
@@ -131,7 +172,12 @@ function ChangedFilesTable({
   return (
     <section className="flex min-h-0 flex-1 flex-col" aria-label="Changed files">
       <header className="flex shrink-0 items-center justify-between px-3 py-1">
-        <span className="text-xs text-theme-muted">Changed files ({files.length})</span>
+        <div className="text-xs text-theme-muted">
+          <span>Changed files ({files.length})</span>
+          {hiddenCount > 0 && (
+            <p>{hiddenCount} ACD preview {hiddenCount === 1 ? 'file' : 'files'} hidden.</p>
+          )}
+        </div>
         <Button
           variant="ghost"
           size="icon"
@@ -152,7 +198,7 @@ function ChangedFilesTable({
         <table
           className="w-full table-fixed text-sm"
           aria-label="Changed files"
-          aria-rowcount={files.length + 1}
+          aria-rowcount={rows.length + 1}
         >
           <colgroup>
             {onToggleFile && <col style={{ width: 32 }} />}
@@ -173,25 +219,50 @@ function ChangedFilesTable({
           <TableBody>
             {paddingTop > 0 && (
               <tr aria-hidden="true">
-                <td colSpan={onToggleFile ? 4 : 3} style={{ height: paddingTop, padding: 0 }} />
+                <td colSpan={columnCount} style={{ height: paddingTop, padding: 0 }} />
               </tr>
             )}
-            {visible.map(({ file, index }) => (
-              <ChangedFileRow
-                key={file.path}
-                file={file}
-                index={index}
-                selected={selectedPaths?.includes(file.path) ?? false}
-                onToggleFile={onToggleFile}
-                repoPath={repoPath}
-                onOpenDiff={onOpenDiff}
-                onDiscardFile={onDiscardFile}
-                disabled={disabled}
-              />
-            ))}
+            {visible.map(({ row, index }) => {
+              if ('file' in row) {
+                return (
+                  <ChangedFileRow
+                    key={row.key}
+                    file={row.file}
+                    index={index}
+                    isPreview={row.isPreview}
+                    selected={selectedPaths?.includes(row.file.path) ?? false}
+                    onToggleFile={onToggleFile}
+                    repoPath={repoPath}
+                    onOpenDiff={onOpenDiff}
+                    onDiscardFile={onDiscardFile}
+                    disabled={disabled}
+                  />
+                );
+              }
+
+              const Chevron = row.expanded ? ChevronDown : ChevronRight;
+              const label = `ACD preview changes (${row.count})`;
+              return (
+                <TableRow key={row.key} className="h-12 border-0" aria-rowindex={index + 2}>
+                  <TableCell colSpan={columnCount} className={onToggleFile ? 'py-0 pl-10 pr-2' : 'px-2 py-0'}>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => toggleGroup(row.ownerPath)}
+                      aria-expanded={row.expanded}
+                      aria-label={`${label} for ${row.ownerPath}`}
+                      className="w-full justify-start gap-1.5 px-2 text-xs font-normal text-theme-muted"
+                    >
+                      <Chevron style={ICON_STYLES.xs} aria-hidden="true" />
+                      <span className="truncate">{label}</span>
+                    </Button>
+                  </TableCell>
+                </TableRow>
+              );
+            })}
             {paddingBottom > 0 && (
               <tr aria-hidden="true">
-                <td colSpan={onToggleFile ? 4 : 3} style={{ height: paddingBottom, padding: 0 }} />
+                <td colSpan={columnCount} style={{ height: paddingBottom, padding: 0 }} />
               </tr>
             )}
           </TableBody>
