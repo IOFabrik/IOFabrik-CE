@@ -4,13 +4,14 @@ import { AlertCircle, ArrowLeft, ChevronDown, ChevronUp, ExternalLink, Github, G
 import { Badge, Button, Input, Select, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../../shared/ui';
 import Skeleton from '../../../shared/ui/Skeleton';
 import { ICON_SIZES } from '../../../shared/constants';
-import { useRepo } from '../../../context';
+import { useLayout, useRepo } from '../../../context';
 import { openExternalUrl } from '../../../shared/runtime/browser';
 import GitHubDeviceFlowModal from '../../auth/components/GitHubDeviceFlowModal';
 import { useGitHubDeviceFlow } from '../../auth/hooks/useGitHubDeviceFlow';
 import type { GitHubChangeRequest } from '../../../domain/repo/context/RepoContext.types';
 import ChangeRequestPreview from '../components/ChangeRequestPreview';
 import CreateChangeRequestDialog from '../components/CreateChangeRequestDialog';
+import { groupChangeRequestPreviewFiles } from '../lib/change-request-preview-groups';
 import {
   changeRequestErrorCopy,
   changeRequestFileSummaryText,
@@ -21,6 +22,7 @@ import {
 } from '../lib/change-request-presentation';
 
 function ReviewsPage(): JSX.Element {
+  const { showChangeRequestPreviewFiles } = useLayout();
   const [deviceFlowError, setDeviceFlowError] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
   const [authorFilter, setAuthorFilter] = useState('all');
@@ -39,6 +41,8 @@ function ReviewsPage(): JSX.Element {
     selectedChangeRequest,
     selectedChangeRequestFilePath,
     changeRequestFiles,
+    changeRequestTotalFiles,
+    isChangeRequestFilesTruncated,
     isLoadingChangeRequestDetail,
     changeRequestDetailError,
     changeRequestSnapshot,
@@ -88,10 +92,12 @@ function ReviewsPage(): JSX.Element {
       });
   }, [authorFilter, changeRequestViewerLogin, changeRequests, reviewFilter, searchTerm, sortOrder]);
 
-  const selectedChangeRequestFile = useMemo(
-    () => changeRequestFiles.find((file) => file.path === selectedChangeRequestFilePath) ?? null,
-    [changeRequestFiles, selectedChangeRequestFilePath],
+  const { ordinaryFiles } = useMemo(
+    () => groupChangeRequestPreviewFiles(changeRequestFiles, isChangeRequestFilesTruncated),
+    [changeRequestFiles, isChangeRequestFilesTruncated],
   );
+  const selectableFiles = showChangeRequestPreviewFiles ? changeRequestFiles : ordinaryFiles;
+  const selectedChangeRequestFile = selectableFiles.find((file) => file.path === selectedChangeRequestFilePath);
 
   // A stale or failed snapshot is recovered by reloading the request, which
   // refreshes the head OID before fetching the refs again.
@@ -182,6 +188,21 @@ function ReviewsPage(): JSX.Element {
         Opening Change Request
       </div>
     );
+  }
+
+  let fileSummary: string;
+  if (changeRequestDetailError) {
+    fileSummary = `Changed files could not be loaded. ${changeRequestErrorCopy(changeRequestDetailError.code).detail}`;
+  } else if (isLoadingChangeRequestDetail) {
+    fileSummary = 'Checking which project files changed';
+  } else if (isChangeRequestFilesTruncated) {
+    fileSummary = `GitHub returned ${changeRequestFiles.length} of ${changeRequestTotalFiles} changed files. Open on GitHub to see the full list.`;
+  } else {
+    const previewCount = changeRequestFiles.length - ordinaryFiles.length;
+    fileSummary = changeRequestFileSummaryText(ordinaryFiles);
+    if (previewCount > 0) {
+      fileSummary += `, ${previewCount} matching ACD preview ${previewCount === 1 ? 'file' : 'files'}`;
+    }
   }
 
   return (
@@ -286,12 +307,11 @@ function ReviewsPage(): JSX.Element {
         <div className="flex h-full min-h-0 flex-col" data-testid="change-request-detail">
           <ChangeRequestHeader
             request={selectedChangeRequest}
-            summaryText={changeRequestFileSummaryText(changeRequestFiles)}
-            isLoadingFiles={isLoadingChangeRequestDetail}
-            selectedFilePath={selectedChangeRequestFilePath}
+            summaryText={fileSummary}
+            selectedFilePath={selectedChangeRequestFile?.path ?? null}
             onReturnToOverview={returnToChangeRequestOverview}
           />
-          {selectedChangeRequestFilePath ? (
+          {selectedChangeRequestFile ? (
             <div className="min-h-0 flex-1" data-testid="change-request-viewer">
               <ChangeRequestPreview
                 repoPath={repoPath}
@@ -320,13 +340,11 @@ function ReviewsPage(): JSX.Element {
 function ChangeRequestHeader({
   request,
   summaryText,
-  isLoadingFiles,
   selectedFilePath,
   onReturnToOverview,
 }: {
   request: GitHubChangeRequest;
   summaryText: string;
-  isLoadingFiles: boolean;
   selectedFilePath: string | null;
   onReturnToOverview: () => void;
 }): JSX.Element {
@@ -391,8 +409,8 @@ function ChangeRequestHeader({
         className={`grid overflow-hidden transition-[grid-template-rows] duration-200 ease-out ${isExpanded ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]'}`}
       >
         <div className="min-h-0">
-          <p className="mt-2 text-sm text-theme-secondary" data-testid="change-request-file-summary">
-            {isLoadingFiles ? 'Checking which project files changed' : summaryText}
+          <p role="status" className="mt-2 text-sm text-theme-secondary" data-testid="change-request-file-summary">
+            {summaryText}
           </p>
           {request.body && <p className="mt-2 max-w-4xl whitespace-pre-wrap text-sm leading-5 text-theme-muted">{request.body}</p>}
           <dl className="mt-3 grid gap-x-6 gap-y-2 text-sm text-theme-muted sm:grid-cols-2 xl:grid-cols-3">

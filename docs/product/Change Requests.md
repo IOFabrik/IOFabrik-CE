@@ -43,6 +43,8 @@ After submission, IOFabrik opens **Reviews** with the new request selected. If a
 
 Use the file viewers to inspect changes, including supported ladder logic, images, PDFs, and 3D models.
 
+When an ACD and files in its matching preview folder change together, **Changed files** lists the ACD and shows how many preview files are hidden. To inspect those files, turn on **Show ACD preview changes** in **Settings** and expand the preview group under the ACD. Preview-only changes and changes with an uncertain match stay in the file list.
+
 GitHub controls approvals, required reviewers, permissions, and branch protection rules. IOFabrik displays review status and follows those rules.
 
 Related: [User-facing terminology](User-Facing%20Terminology.md) | [Product overview](Product%20Overview.md)

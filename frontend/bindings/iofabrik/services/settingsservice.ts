@@ -108,6 +108,13 @@ export function SetApp(app: application$0.App | null): $CancellablePromise<void>
 }
 
 /**
+ * SetShowChangeRequestPreviewFiles updates the file-list preference for Change Requests.
+ */
+export function SetShowChangeRequestPreviewFiles(show: boolean): $CancellablePromise<void> {
+    return $Call.ByID(3774285506, show);
+}
+
+/**
  * SetUserProfile sets the git user config
  */
 export function SetUserProfile(repoPath: string, profile: $models.UserProfile, global: boolean): $CancellablePromise<$models.OperationResult> {

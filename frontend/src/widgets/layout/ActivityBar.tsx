@@ -35,6 +35,7 @@ interface NavButtonProps {
   onClick: () => void;
   disabled: boolean;
   showNotificationDot?: boolean;
+  changedFilesExpanded?: boolean;
 }
 
 // ============================================================================
@@ -63,8 +64,11 @@ const BOTTOM_NAV_ITEMS: NavItem[] = [
  * NavButton - Individual navigation button in the activity bar.
  * Handles active state styling and click events.
  */
-function NavButton({ item, isActive, onClick, disabled, showNotificationDot = false }: NavButtonProps): JSX.Element {
-  const { Icon, label } = item;
+function NavButton({ item, isActive, onClick, disabled, showNotificationDot = false, changedFilesExpanded }: NavButtonProps): JSX.Element {
+  const { Icon } = item;
+  const label = changedFilesExpanded === undefined
+    ? item.label
+    : `${changedFilesExpanded ? 'Hide' : 'Show'} changed files`;
   
   const iconSize = ICON_SIZES.lg * 0.7;
   const iconStyle: CSSProperties = { width: iconSize, height: iconSize };
@@ -74,7 +78,8 @@ function NavButton({ item, isActive, onClick, disabled, showNotificationDot = fa
       onClick={onClick}
       title={disabled ? `${label} (available when the project is ready)` : label}
       aria-label={label}
-      aria-pressed={isActive}
+      aria-pressed={changedFilesExpanded === undefined ? isActive : undefined}
+      aria-expanded={changedFilesExpanded}
       disabled={disabled}
       className={`
         w-10 h-10 flex items-center justify-center rounded transition-colors relative
@@ -86,7 +91,7 @@ function NavButton({ item, isActive, onClick, disabled, showNotificationDot = fa
         }
       `}
     >
-      <Icon style={iconStyle} />
+      <Icon style={iconStyle} aria-hidden={item.id === VIEWS.REVIEWS || undefined} />
       {showNotificationDot && (
         <span
           className="absolute top-1 right-1 w-2 h-2 rounded-full bg-yellow-400 animate-pulse"
@@ -135,6 +140,7 @@ function ActivityBar(): JSX.Element {
   const topNavButtons = useMemo(() => 
     TOP_NAV_ITEMS.map(item => {
       const disabled = item.requiresGit && !isGitRepo;
+      const isReviewsDisclosure = item.id === VIEWS.REVIEWS && activeView === item.id && !disabled;
       return (
         <NavButton
           key={item.id}
@@ -143,6 +149,7 @@ function ActivityBar(): JSX.Element {
           onClick={() => !disabled && handleNavClick(item.id)}
           disabled={disabled}
           showNotificationDot={item.id === VIEWS.EXPLORER && hasUncommittedChanges}
+          changedFilesExpanded={isReviewsDisclosure ? !sidebarCollapsed : undefined}
         />
       );
     }), [activeView, sidebarCollapsed, handleNavClick, isGitRepo, hasUncommittedChanges]

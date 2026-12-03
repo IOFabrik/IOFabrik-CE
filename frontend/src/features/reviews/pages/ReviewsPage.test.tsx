@@ -86,11 +86,14 @@ vi.mock('../../../viewers/components/shared/DiffRenderer', () => ({
 }));
 
 vi.mock('../../../context', () => ({
+  useLayout: () => ({ showChangeRequestPreviewFiles }),
   useRepo: () => {
     useSyncExternalStore(subscribeToRepo, () => repoRevision);
     return repoState;
   },
 }));
+
+let showChangeRequestPreviewFiles = false;
 
 vi.mock('../../../shared/runtime/browser', () => ({
   openExternalUrl: (url: string) => openExternalUrl(url),
@@ -147,12 +150,15 @@ describe('ReviewsPage', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    showChangeRequestPreviewFiles = false;
     repoState.changeRequestError = { code: 'auth_required' };
     repoState.selectedChangeRequest = null;
     repoState.selectedChangeRequestFilePath = null;
     repoState.changeRequests = [];
     repoState.isLoadingChangeRequests = false;
     repoState.changeRequestFiles = [];
+    repoState.changeRequestTotalFiles = 0;
+    repoState.isChangeRequestFilesTruncated = false;
     repoState.isLoadingChangeRequestDetail = false;
     repoState.changeRequestDetailError = null;
     repoState.changeRequestSnapshot = null;
@@ -305,6 +311,7 @@ describe('ReviewsPage', () => {
       author: { login: 'operator' },
     } as GitHubChangeRequest;
 
+    repoState.changeRequestFiles = [{ path: 'logic/Mixer.L5X', status: 'modified', additions: 1, deletions: 1 }];
     const { rerender } = render(<ReviewsPage key="request-42-empty" />);
     expect(screen.getByRole('button', { name: 'Collapse Change Request details' })).toHaveAttribute('aria-expanded', 'true');
 
@@ -335,6 +342,85 @@ describe('ReviewsPage', () => {
     );
     expect(screen.getByText('Blocked by GitHub project rules')).toBeInTheDocument();
     expect(screen.queryByText('BLOCKED')).not.toBeInTheDocument();
+  });
+
+  it('only reports an empty change set once the files finish loading', () => {
+    repoState.changeRequestError = null;
+    repoState.selectedChangeRequest = mixerRequest;
+    repoState.isLoadingChangeRequestDetail = true;
+    render(<ReviewsPage />);
+
+    expect(screen.getByRole('status')).toHaveTextContent('Checking which project files changed');
+
+    repoState.isLoadingChangeRequestDetail = false;
+    updateRepo();
+
+    expect(screen.getByRole('status')).toHaveTextContent('No project files changed.');
+  });
+
+  it('explains a file-list failure without reporting an empty change set', () => {
+    repoState.changeRequestError = null;
+    repoState.selectedChangeRequest = mixerRequest;
+    repoState.changeRequestDetailError = { code: 'network_unavailable' };
+    render(<ReviewsPage />);
+
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'Changed files could not be loaded. Check your connection and try again.',
+    );
+    expect(screen.queryByText('No project files changed.')).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: mixerRequest.title })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Open on GitHub' })).toBeEnabled();
+  });
+
+  it('states the scope of a partial file list and lets the reviewer open GitHub', () => {
+    repoState.changeRequestError = null;
+    repoState.selectedChangeRequest = mixerRequest;
+    repoState.changeRequestFiles = [{ path: 'logic/Mixer.L5X', status: 'modified', additions: 12, deletions: 4 }];
+    repoState.changeRequestTotalFiles = 400;
+    repoState.isChangeRequestFilesTruncated = true;
+    render(<ReviewsPage />);
+
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'GitHub returned 1 of 400 changed files. Open on GitHub to see the full list.',
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Open on GitHub' }));
+    expect(openExternalUrl).toHaveBeenCalledWith(mixerRequest.url);
+  });
+
+  it('counts matching ACD preview files separately in the overview', () => {
+    repoState.changeRequestError = null;
+    repoState.selectedChangeRequest = { number: 12, title: 'Update mixer' } as GitHubChangeRequest;
+    repoState.changeRequestFiles = [
+      'logic/Mixer.ACD',
+      'logic/Mixer.preview/Controller/Logic.xml',
+      'logic/Mixer.preview/Controller/Tags.xml',
+    ].map((path) => ({ path, status: 'modified', additions: 1, deletions: 1 }));
+
+    render(<ReviewsPage />);
+
+    expect(screen.getByTestId('change-request-file-summary')).toHaveTextContent(
+      '1 other project file, 2 matching ACD preview files',
+    );
+  });
+
+  it('hides the selected preview diff when matching preview changes are turned off', () => {
+    const preview = 'logic/Mixer.preview/Controller/Logic.xml';
+    repoState.changeRequestError = null;
+    repoState.selectedChangeRequest = mixerRequest;
+    repoState.changeRequestFiles = ['logic/Mixer.ACD', preview].map((path) => ({
+      path, status: 'modified', additions: 1, deletions: 1,
+    }));
+    repoState.selectedChangeRequestFilePath = preview;
+    showChangeRequestPreviewFiles = true;
+    render(<ReviewsPage />);
+
+    expect(screen.getByTestId('change-request-viewer')).toBeVisible();
+    showChangeRequestPreviewFiles = false;
+    updateRepo();
+
+    expect(screen.queryByTestId('change-request-viewer')).not.toBeInTheDocument();
+    expect(screen.getByTestId('change-request-viewer-empty')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Collapse Change Request details' })).toBeVisible();
   });
 
   it('opens the request on GitHub from the detail header', () => {

@@ -1,9 +1,11 @@
 package services
 
 import (
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -119,6 +121,117 @@ func TestGetAppSettings_MissingDeveloperModeDefaultsFalse(t *testing.T) {
 	settings := svc.GetAppSettings()
 	if settings.DeveloperModeEnabled {
 		t.Error("Expected DeveloperModeEnabled to default to false when the field is missing")
+	}
+}
+
+func TestChangeRequestPreviewPreferenceSurvivesOlderSettingsSnapshots(t *testing.T) {
+	svc := NewSettingsService()
+	svc.settingsDir = t.TempDir()
+	svc.legacyDir = t.TempDir()
+	legacySettings := `{"theme":"light","lastRepoPath":"/tmp/repo","timelineHeight":224}`
+	if err := os.WriteFile(filepath.Join(svc.legacyDir, "settings.json"), []byte(legacySettings), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	olderSettings := svc.GetAppSettings()
+	if olderSettings.ShowChangeRequestPreviewFiles {
+		t.Fatal("older settings should default to grouped ACD previews")
+	}
+	if err := svc.SetShowChangeRequestPreviewFiles(true); err != nil {
+		t.Fatal(err)
+	}
+	if settings := svc.GetAppSettings(); settings.Theme != "light" || settings.LastRepoPath != "/tmp/repo" || settings.TimelineHeight != 224 {
+		t.Fatalf("preference save changed other settings: %+v", settings)
+	}
+
+	olderSettings.TimelineHeight = 256
+	if err := svc.SaveAppSettings(olderSettings); err != nil {
+		t.Fatal(err)
+	}
+
+	restarted := NewSettingsService()
+	restarted.settingsDir = svc.settingsDir
+	restarted.legacyDir = svc.legacyDir
+	if settings := restarted.GetAppSettings(); !settings.ShowChangeRequestPreviewFiles || settings.TimelineHeight != 256 {
+		t.Fatalf("expected the preference and latest Timeline height after restart: %+v", settings)
+	}
+	if err := restarted.SetShowChangeRequestPreviewFiles(false); err != nil {
+		t.Fatal(err)
+	}
+	if svc.GetAppSettings().ShowChangeRequestPreviewFiles {
+		t.Fatal("expected the preference to be turned off")
+	}
+}
+
+func TestChangeRequestPreviewPreferencePreservesUnreadableSettings(t *testing.T) {
+	svc := NewSettingsService()
+	svc.settingsDir = t.TempDir()
+	svc.legacyDir = t.TempDir()
+	path := filepath.Join(svc.settingsDir, "settings.json")
+	invalidJSON := `{"lastRepoPath":`
+	if err := os.WriteFile(path, []byte(invalidJSON), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := svc.SetShowChangeRequestPreviewFiles(true); err == nil {
+		t.Fatal("expected the preference save to fail when existing settings cannot be read")
+	}
+	content, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(content) != invalidJSON {
+		t.Fatalf("preference save overwrote unreadable settings: %q", content)
+	}
+}
+
+func TestChangeRequestPreviewPreferencePreservesSettingsSymlink(t *testing.T) {
+	for _, missing := range []bool{false, true} {
+		name := "existing target"
+		if missing {
+			name = "missing target"
+		}
+		t.Run(name, func(t *testing.T) {
+			svc := NewSettingsService()
+			svc.settingsDir = t.TempDir()
+			svc.legacyDir = t.TempDir()
+			target := filepath.Join(t.TempDir(), "shared.json")
+			if !missing {
+				if err := os.WriteFile(target, []byte(`{"theme":"light"}`), 0o640); err != nil {
+					t.Fatal(err)
+				}
+			}
+			link := filepath.Join(svc.settingsDir, "settings.json")
+			if err := os.Symlink(target, link); err != nil {
+				if runtime.GOOS == "windows" {
+					t.Skipf("symlink creation unavailable: %v", err)
+				}
+				t.Fatal(err)
+			}
+
+			older := svc.GetAppSettings()
+			if err := svc.SetShowChangeRequestPreviewFiles(true); err != nil {
+				t.Fatal(err)
+			}
+			older.TimelineHeight = 240
+			if err := svc.SaveAppSettings(older); err != nil {
+				t.Fatal(err)
+			}
+			if path, err := os.Readlink(link); err != nil || path != target {
+				t.Fatalf("settings link changed: %q, %v", path, err)
+			}
+			data, err := os.ReadFile(target)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var settings AppSettings
+			if err := json.Unmarshal(data, &settings); err != nil {
+				t.Fatal(err)
+			}
+			if !settings.ShowChangeRequestPreviewFiles || settings.TimelineHeight != 240 {
+				t.Fatalf("expected updated settings at link target: %+v", settings)
+			}
+		})
 	}
 }
 
