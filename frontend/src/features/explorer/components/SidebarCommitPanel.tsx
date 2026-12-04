@@ -50,8 +50,8 @@ function SidebarCommitPanel({
   operationInProgress = false,
   isFirstSave = false,
 }: SidebarCommitPanelProps): JSX.Element {
-  const { openExplorerTab } = useLayout();
-  const { ghAuthStatus, projectDefaultBranch, refreshProjectDefaultBranch, operationLabel } = useRepo();
+  const { openExplorerTab, showChangeRequestPreviewFiles } = useLayout();
+  const { ghAuthStatus, projectDefaultBranch, refreshProjectDefaultBranch, operationLabel, excludedSavePaths, toggleSavePath } = useRepo();
   const effectiveDefaultBranch = projectDefaultBranch?.identity === 'known' ? projectDefaultBranch.effectiveBranch : '';
   const [isPreparingSave, setIsPreparingSave] = useState(false);
   const preparingSave = useRef(false);
@@ -74,17 +74,8 @@ function SidebarCommitPanel({
   const [rememberChoiceForSession, setRememberChoiceForSession] = useState(false);
   const [isDiscardingFile, setIsDiscardingFile] = useState(false);
   const [defaultBranchName, setDefaultBranchName] = useState('');
-  const [excludedFiles, setExcludedFiles] = useState<Set<string>>(new Set());
-  useEffect(() => setExcludedFiles(new Set()), [repoPath, currentBranch]);
-  const selectedFiles = useMemo(() => changedFiles.filter(file => !excludedFiles.has(file.path)), [changedFiles, excludedFiles]);
+  const selectedFiles = useMemo(() => changedFiles.filter(file => !excludedSavePaths.has(file.path)), [changedFiles, excludedSavePaths]);
   const savePaths = useMemo(() => selectedFiles.map(file => file.path), [selectedFiles]);
-  const toggleSaveFile = useCallback((path: string) => {
-    setExcludedFiles(current => {
-      const next = new Set(current);
-      if (next.has(path)) next.delete(path); else next.add(path);
-      return next;
-    });
-  }, []);
 
   useEffect(() => {
     // A reopened project's status may arrive before its default. Wait for a
@@ -303,8 +294,9 @@ function SidebarCommitPanel({
       {/* Changed files list */}
       <ChangedFilesTable
         files={changedFiles}
+        showPreviewChanges={showChangeRequestPreviewFiles}
         selectedPaths={savePaths}
-        onToggleFile={toggleSaveFile}
+        onToggleFile={toggleSavePath}
         repoPath={repoPath}
         onOpenDiff={handleOpenDiff}
         onDiscardFile={handleDiscardSingleFile}

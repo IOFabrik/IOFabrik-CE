@@ -237,6 +237,7 @@ export interface RepoInfo {
  */
 export interface FileStatus {
   path: string;
+  oldPath?: string;
   name: string;
   status: FileStatusType;
 }
@@ -588,6 +589,8 @@ export interface RepoContextValue {
   branches: BranchList | null;
   selectedFileIndex: number | null;
   setSelectedFileIndex: Dispatch<SetStateAction<number | null>>;
+  excludedSavePaths: ReadonlySet<string>;
+  toggleSavePath: (path: string) => void;
 
   // v2: Selection state
   selectedCommit: CommitDetail | null;

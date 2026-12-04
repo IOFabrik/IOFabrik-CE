@@ -3,10 +3,10 @@ import { ChevronDown, ChevronRight, ExternalLink, FileCode2, Folder, Loader2 } f
 
 import { ICON_SIZES } from '../../../shared/constants';
 import { useLayout, useRepo } from '../../../context';
+import { groupACDPreviewChanges } from '../../../domain/repo/preview-changes';
 import { openExternalUrl } from '../../../shared/runtime/browser';
 import { Button } from '../../../shared/ui';
 import { changeRequestErrorCopy } from '../lib/change-request-presentation';
-import { groupChangeRequestPreviewFiles } from '../lib/change-request-preview-groups';
 
 import type { GitHubChangeRequestFile } from '../../../domain/repo/context/RepoContext.types';
 
@@ -53,7 +53,7 @@ function ReviewsView(): JSX.Element {
   } = useRepo();
 
   const { ordinaryFiles, previewsByACD } = useMemo(
-    () => groupChangeRequestPreviewFiles(changeRequestFiles, isChangeRequestFilesTruncated),
+    () => groupACDPreviewChanges(changeRequestFiles, (file) => file.previousPath, isChangeRequestFilesTruncated),
     [changeRequestFiles, isChangeRequestFilesTruncated],
   );
   const changedFileTree = useMemo(() => buildChangedFileTree(ordinaryFiles), [ordinaryFiles]);
@@ -136,7 +136,7 @@ function ChangedFileTree({
   onSelectFile,
 }: {
   node: ChangedFileTreeNode;
-  previewsByACD?: ReturnType<typeof groupChangeRequestPreviewFiles>['previewsByACD'];
+  previewsByACD?: ReturnType<typeof groupACDPreviewChanges<GitHubChangeRequestFile>>['previewsByACD'];
   selectedFilePath: string | null;
   onSelectFile: (path: string | null) => void;
 }): JSX.Element {

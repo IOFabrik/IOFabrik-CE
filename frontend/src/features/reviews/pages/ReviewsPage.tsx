@@ -5,13 +5,13 @@ import { Badge, Button, Input, Select, Table, TableBody, TableCell, TableHead, T
 import Skeleton from '../../../shared/ui/Skeleton';
 import { ICON_SIZES } from '../../../shared/constants';
 import { useLayout, useRepo } from '../../../context';
+import { groupACDPreviewChanges } from '../../../domain/repo/preview-changes';
 import { openExternalUrl } from '../../../shared/runtime/browser';
 import GitHubDeviceFlowModal from '../../auth/components/GitHubDeviceFlowModal';
 import { useGitHubDeviceFlow } from '../../auth/hooks/useGitHubDeviceFlow';
 import type { GitHubChangeRequest } from '../../../domain/repo/context/RepoContext.types';
 import ChangeRequestPreview from '../components/ChangeRequestPreview';
 import CreateChangeRequestDialog from '../components/CreateChangeRequestDialog';
-import { groupChangeRequestPreviewFiles } from '../lib/change-request-preview-groups';
 import {
   changeRequestDescriptionExcerpt,
   changeRequestErrorCopy,
@@ -96,7 +96,7 @@ function ReviewsPage(): JSX.Element {
   }, [authorFilter, changeRequestViewerLogin, changeRequests, reviewFilter, searchTerm, sortOrder]);
 
   const { ordinaryFiles } = useMemo(
-    () => groupChangeRequestPreviewFiles(changeRequestFiles, isChangeRequestFilesTruncated),
+    () => groupACDPreviewChanges(changeRequestFiles, (file) => file.previousPath, isChangeRequestFilesTruncated),
     [changeRequestFiles, isChangeRequestFilesTruncated],
   );
   const selectableFiles = showChangeRequestPreviewFiles ? changeRequestFiles : ordinaryFiles;

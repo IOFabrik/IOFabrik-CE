@@ -257,7 +257,7 @@ function GeneralSettings(): JSX.Element {
                 </label>
               </div>
               <p id="settings-acd-preview-changes-description" className="text-theme-muted text-sm">
-                List the generated preview files alongside their ACD in Change Requests.
+                Show matching preview changes under their ACD in Explorer and Change Requests.
               </p>
             </div>
             <div className="pt-1">
