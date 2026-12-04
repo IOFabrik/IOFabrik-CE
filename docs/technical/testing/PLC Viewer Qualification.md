@@ -10,15 +10,21 @@ prerequisite leaves the affected check unverified.
 
 ## Run the installed-package journeys
 
+Run these checks locally from the application repository root with Node.js 22.
+Your Git credentials need read access to the private
+`IOFabrik/ladder-visualizer` repository.
+
 1. Install the dependencies from the committed lockfile.
 
    ```bash
 	npm --prefix frontend ci
    ```
 
-2. Run the required application journeys with one worker.
+2. Run the frontend guards and the required application journeys. The journey
+   runner uses one worker.
 
    ```bash
+	npm --prefix frontend run ci:guards
 	npm --prefix frontend run test:plc-journeys
    ```
 
@@ -30,26 +36,9 @@ prerequisite leaves the affected check unverified.
    Require every named comparison assertion to pass as well. Missing, duplicate,
    skipped, pending, or failed required assertions do not establish coverage.
 
-The command uses the installed public package and the app's existing browsing
+The journeys use the installed package and the app's existing browsing
 and comparison suites. The package guard checks the immutable dependency pin,
 installed Git revision, public exports, and absence of a source-checkout link.
-The `PLC viewer journeys` workflow runs on pull requests, pushes to `main`, and
-manual dispatch with Node.js 22.
-
-Hosted installation requires the `LADDER_VISUALIZER_READ_TOKEN` secret for the
-private `IOFabrik/ladder-visualizer` dependency. Restrict the credential to that
-repository with **Contents: read** permission. The default `github.token` covers
-the current repository and cannot supply this cross-repository access. See the
-[checkout private-repository guidance](https://github.com/actions/checkout/blob/main/README.md#checkout-multiple-repos-private).
-
-The install step supplies the secret as step-local `GH_TOKEN` and runs
-`gh auth setup-git --hostname github.com` before `npm --prefix frontend ci`.
-The command configures GitHub CLI as the Git credential helper for that host. See
-[GitHub CLI authentication](https://docs.github.com/en/github-cli/github-cli/authenticating-with-github-cli)
-and the [`gh auth setup-git` reference](https://cli.github.com/manual/gh_auth_setup-git).
-If the secret is unavailable, including in a fork pull request, the step fails
-before installation. Local installs use your existing authorized Git credentials.
-Local checks do not establish hosted credential availability or a passing hosted run.
 
 The suites model Wails transport. They do not verify native Windows behavior,
 publisher signatures through the desktop application, or SDK execution. Record
@@ -78,8 +67,9 @@ corpus family. Use absolute input paths. ACD cases also supply an explicit
 The flag sets `IOFABRIK_REQUIRE_PLC_CORPUS=1` for the opt-in suites. Missing or
 empty inputs and missing required corpus identities fail this mode. The report
 keeps browsing in `layers`, captured comparisons in `comparisons`, and external
-manifest hashes and assertions in `realCorpus`. Default CI does not depend on
-private fixtures. The entrypoint rejects extra flags and test filters. This mode adds no native or SDK acceptance.
+manifest hashes and assertions in `realCorpus`. The default run uses repository
+fixtures. The entrypoint rejects extra flags and test filters. This mode adds no
+native or SDK acceptance.
 
 ### Interpret prior browser evidence
 
