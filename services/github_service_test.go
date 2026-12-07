@@ -86,3 +86,21 @@ func TestGitHubRepositoryQueries(t *testing.T) {
 		t.Fatalf("accepted invalid repository path %+v", got)
 	}
 }
+
+func TestGitHubOrganizationLookupKeepsPersonalAccountOnFailure(t *testing.T) {
+	service := useTestGitHub(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/user":
+			fmt.Fprint(w, `{"login":"factory"}`)
+		case "/user/installations":
+			http.Error(w, "unavailable", http.StatusServiceUnavailable)
+		default:
+			t.Errorf("unexpected request %s", r.URL)
+			http.NotFound(w, r)
+		}
+	})
+	result := service.ListUserOrganizations()
+	if !result.Success || result.Username != "factory" || result.Organizations == nil || result.Error == "" {
+		t.Fatalf("personal account or partial failure diagnostic was lost: %+v", result)
+	}
+}

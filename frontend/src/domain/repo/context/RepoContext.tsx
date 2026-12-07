@@ -3049,6 +3049,7 @@ const generateOperationId = useCallback((): string => {
   const loadUserOrganizations = useCallback(async (): Promise<GitHubOrganizationsResult> => {
     try {
       const result = await ListUserOrganizations();
+      if (result.success && result.error) showMessage('warning', result.error);
       return result as GitHubOrganizationsResult;
     } catch (err) {
       const error = err as Error;
@@ -3059,7 +3060,7 @@ const generateOperationId = useCallback((): string => {
         error: error.message || 'Failed to load organizations',
       };
     }
-  }, []);
+  }, [showMessage]);
 
   // ===== Project Creation Orchestration (Welcome Screen) =====
 

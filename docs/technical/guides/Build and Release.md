@@ -112,10 +112,16 @@ Build the executable and NSIS installer with the same stable version. Set
 The native Windows task uses the value for the embedded Go version, generated
 Windows executable metadata, and NSIS metadata.
 
-From PowerShell on the native Windows x64 build machine:
+Set the public production GitHub App Client ID so the installed app can sign in. Use the Client ID from the [GitHub App registration](../../onboarding/GitHub%20App%20Setup.md#register-the-app).
+
+Run the Windows build from PowerShell or set the same variables in the build Toolbox.
 
 ```powershell
 $env:APP_VERSION = '1.2.3'
+$env:IOFABRIK_GITHUB_APP_CLIENT_ID = '<production GitHub App Client ID>'
+if ($env:IOFABRIK_GITHUB_APP_CLIENT_ID -notmatch '^[A-Za-z0-9_]+$') {
+    throw 'Set IOFABRIK_GITHUB_APP_CLIENT_ID to the production GitHub App Client ID.'
+}
 task windows:build ARCH=amd64
 ```
 

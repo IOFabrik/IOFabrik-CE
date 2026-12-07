@@ -458,26 +458,28 @@ func (g *GitHubService) ListUserOrganizations() GitHubOrganizationsResult {
 	if err != nil {
 		return GitHubOrganizationsResult{Error: githubRepoError(err)}
 	}
-	orgs := []GitHubOrganization{}
+	result := GitHubOrganizationsResult{Success: true, Username: user.GetLogin(), Organizations: []GitHubOrganization{}}
 	opts := &github.ListOptions{PerPage: 100}
 	for {
 		installations, resp, err := client.Apps.ListUserInstallations(ctx, opts)
 		if err != nil {
-			return GitHubOrganizationsResult{Error: githubRepoError(err)}
+			// The authenticated account is still available for personal publication.
+			result.Error = "Could not load all GitHub organizations. Check the app installation and try again."
+			return result
 		}
 		for _, installation := range installations {
 			account := installation.GetAccount()
 			if account == nil || account.GetType() != "Organization" || account.GetLogin() == "" || installation.SuspendedAt != nil {
 				continue
 			}
-			orgs = append(orgs, GitHubOrganization{Login: account.GetLogin(), Name: account.GetName(), Description: account.GetBio()})
+			result.Organizations = append(result.Organizations, GitHubOrganization{Login: account.GetLogin(), Name: account.GetName(), Description: account.GetBio()})
 		}
 		if resp.NextPage == 0 {
 			break
 		}
 		opts.Page = resp.NextPage
 	}
-	return GitHubOrganizationsResult{Success: true, Username: user.GetLogin(), Organizations: orgs}
+	return result
 }
 
 func (g *GitHubService) RepoList(limit int, visibility string) GitHubRepoListResult {
