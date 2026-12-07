@@ -104,7 +104,7 @@ func TestSaveWithCachedAutomaticDefaultIsOffline(t *testing.T) {
 	settings := NewRepositorySettingsService()
 	fakeProjectDefault(t, "factory/project", "release/2026")
 	assertProjectDefault(t, settings.RefreshProjectDefaultBranch(repo), "release/2026", ProjectDefaultSourceGitHub)
-	installFakeGh(t, "#!/bin/sh\nexit 1\n")
+	fakeProjectDefaultUnavailable(t)
 	if err := os.WriteFile(filepath.Join(repo, "logic.L5X"), []byte("offline work"), 0644); err != nil {
 		t.Fatal(err)
 	}

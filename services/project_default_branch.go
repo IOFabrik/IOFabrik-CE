@@ -66,8 +66,7 @@ type ProjectDefaultBranchResult struct {
 // serialize personal-config read/modify/write across service instances.
 var projectDefaultBranchMu sync.Mutex
 
-// originGitHubRepository accepts GitHub HTTPS and SSH origins. It never lets gh
-// infer a repository from another remote, and never persists embedded credentials.
+// originGitHubRepository extracts the repository name from a github.com remote.
 func originGitHubRepository(remote string) string {
 	if strings.HasPrefix(remote, "git@") {
 		remote = "ssh://" + strings.Replace(remote, ":", "/", 1)
@@ -258,32 +257,39 @@ func (r *RepositorySettingsService) projectDefaultBranch(repoPath string, refres
 		result.LookupMessage = "No GitHub default is known. You can choose a local fallback in Repository Settings."
 		return result
 	}
-	github := NewGitHubService()
-	github.runner = r.runner
-	if !github.IsGHInstalled() {
-		result.LookupStatus = "unavailable"
-		result.LookupMessage = "GitHub CLI is unavailable. Install it and refresh to check GitHub's default."
-		return result
-	}
-	lookup := r.runner.Run(repoPath, GhPath(), "repo", "view", repository, "--json", "nameWithOwner,defaultBranchRef")
-	if !lookup.Success {
+	service := NewGitHubService()
+	ctx, cancel := service.githubAuthContext()
+	defer cancel()
+	client, err := service.githubClient(ctx)
+	if err != nil {
 		result.LookupStatus = "unavailable"
 		result.LookupMessage = "GitHub's default could not be checked. Check your connection and sign-in, then refresh."
 		return result
 	}
-	metadata := mapGitHubChangeRequestRepositoryJSON([]byte(lookup.Stdout))
-	// The shared metadata mapper accepts omitted fields for its other callers.
-	// Only an explicit null is authoritative evidence of no default here.
-	var fields map[string]json.RawMessage
-	parseErr := json.Unmarshal([]byte(lookup.Stdout), &fields)
-	rawDefault, present := fields["defaultBranchRef"]
-	noDefault := present && strings.TrimSpace(string(rawDefault)) == "null"
-	// gh resolves renames/transfers for the explicitly requested origin. Its
-	// canonical name can differ; validate the shape, not equality to the old URL.
-	canonicalParts := strings.Split(metadata.Repository.NameWithOwner, "/")
-	validRepository := len(canonicalParts) == 2 && isValidGitHubOwner(canonicalParts[0]) && isValidGitHubRepoName(canonicalParts[1])
-	if parseErr != nil || !metadata.Success || !validRepository || !present ||
-		(!noDefault && !r.runner.RunGit(repoPath, "check-ref-format", "refs/heads/"+metadata.Repository.DefaultBranch).Success) {
+	owner, name, _ := strings.Cut(repository, "/")
+	var metadata struct {
+		Repository struct {
+			NameWithOwner string          `json:"nameWithOwner"`
+			DefaultBranch json.RawMessage `json:"defaultBranchRef"`
+		} `json:"repository"`
+	}
+	const query = `query($owner: String!, $name: String!) {
+		repository(owner: $owner, name: $name) { nameWithOwner defaultBranchRef { name } }
+	}`
+	if err := queryGitHubGraphQL(ctx, client, query, map[string]any{"owner": owner, "name": name}, &metadata); err != nil {
+		result.LookupStatus = "unavailable"
+		result.LookupMessage = "GitHub's default could not be checked. Check your connection and sign-in, then refresh."
+		return result
+	}
+	var branch struct {
+		Name string `json:"name"`
+	}
+	// Only explicit null is authoritative evidence of an empty repository.
+	rawDefault := metadata.Repository.DefaultBranch
+	noDefault := string(rawDefault) == "null"
+	if !validGitHubRepositoryName(metadata.Repository.NameWithOwner) ||
+		json.Unmarshal(rawDefault, &branch) != nil ||
+		(!noDefault && !r.runner.RunGit(repoPath, "check-ref-format", "refs/heads/"+branch.Name).Success) {
 		result.LookupStatus = "invalid-response"
 		result.LookupMessage = "GitHub's default could not be read. Try refreshing again."
 		return result
@@ -294,7 +300,7 @@ func (r *RepositorySettingsService) projectDefaultBranch(repoPath string, refres
 		return result
 	}
 	updated = config
-	updated.DefaultBranch.AutomaticBranch = metadata.Repository.DefaultBranch
+	updated.DefaultBranch.AutomaticBranch = branch.Name
 	updated.DefaultBranch.AutomaticOrigin = repository
 	if saved := r.writeRepoPersonalConfig(repoPath, updated); !saved.Success {
 		result.LookupStatus, result.LookupMessage = "settings-error", saved.Error

@@ -18,9 +18,7 @@ const {
   GetChangeRequest,
   ListChangeRequestFiles,
   EnsureChangeRequestSnapshotsLocal,
-  IsGHInstalled,
   IsLFSInstalled,
-  GetGHVersion,
   GetGitVersion,
   AuthStatus,
   InitializeLFS,
@@ -62,9 +60,7 @@ const {
   GetChangeRequest: vi.fn(),
   ListChangeRequestFiles: vi.fn(),
   EnsureChangeRequestSnapshotsLocal: vi.fn(),
-  IsGHInstalled: vi.fn(),
   IsLFSInstalled: vi.fn(),
-  GetGHVersion: vi.fn(),
   GetGitVersion: vi.fn(),
   AuthStatus: vi.fn(),
   InitializeLFS: vi.fn(),
@@ -158,9 +154,6 @@ vi.mock('../../../../bindings/iofabrik/services/gitservice', () => ({
 }));
 
 vi.mock('../../../../bindings/iofabrik/services/githubservice', () => ({
-  IsGHInstalled,
-  GetGHVersion,
-  AuthLogin: vi.fn(),
   AuthLoginStart: vi.fn(),
   AuthLoginComplete: vi.fn(),
   AuthLoginCancel: vi.fn(),
@@ -307,9 +300,7 @@ describe('RepoContext project operations', () => {
     GetMergeState.mockResolvedValue({ inMerge: false, inRebase: false, hasConflicts: false });
     GetConflictedFiles.mockResolvedValue([]);
 
-    IsGHInstalled.mockResolvedValue(false);
     IsLFSInstalled.mockResolvedValue(true);
-    GetGHVersion.mockResolvedValue('');
     GetGitVersion.mockResolvedValue('2.45.0');
     AuthStatus.mockResolvedValue(null);
 

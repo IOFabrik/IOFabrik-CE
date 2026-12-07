@@ -9,9 +9,20 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/zalando/go-keyring"
 )
 
 func TestMain(m *testing.M) {
+	if len(os.Args) > 1 && os.Args[1] == gitHubCredentialCommand && os.Getenv("IOFABRIK_TEST_GITHUB_CREDENTIAL_HELPER") == "1" {
+		keyring.MockInit()
+		defaultGitHubAppSession = &githubAppSession{clientID: "credential-helper-fixture"}
+		if err := defaultGitHubAppSession.saveToken(githubAppToken{AccessToken: gitHubCredentialFixtureToken}); err != nil {
+			os.Exit(1)
+		}
+		_, code := RunGitHubCredentialCommand(os.Args[1:], os.Stdin, os.Stdout)
+		os.Exit(code)
+	}
 	acdpairtest.Install()
 	if handled, code := RunSaveHookCommand(os.Args[1:], os.Stdin, os.Stdout, os.Stderr); handled {
 		os.Exit(code)

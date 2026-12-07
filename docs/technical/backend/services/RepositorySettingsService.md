@@ -126,7 +126,7 @@ Each operation must validate the refs and commits it needs. `fallbackBranch` and
 Consumers classify the branch by identity and validate the requirements of each operation. The result no longer has the obsolete `mode` and universal `availability` fields.
 
 Discovery runs on project open and explicit refresh, using
-`gh repo view <origin-repository> --json nameWithOwner,defaultBranchRef`.
+a GitHub GraphQL repository query for `nameWithOwner` and `defaultBranchRef`.
 GitHub may return a canonical repository name after a rename or transfer. Discovery accepts that response and keeps the cache bound to the requested origin.
 Tool/authentication/network failures and malformed, missing, or invalid
 metadata retain the last successful same-origin identity. A valid response with

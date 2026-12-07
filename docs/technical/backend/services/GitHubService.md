@@ -1,157 +1,28 @@
 # GitHubService
 
-`services/github_service.go` wraps the GitHub CLI, `gh`, for authentication, repository management, and Change Requests. `GitHubService` uses GitHub's device flow so users can sign in through a browser.
+`GitHubService` uses [go-github](https://github.com/google/go-github) for GitHub API requests. It uses [CommandRunner](../../infrastructure/CommandRunner.md) for Git operations. See [GitHub App Setup](../../../onboarding/GitHub%20App%20Setup.md) for registration, permissions, and release validation.
 
-## Constructor
+## Authentication
 
-```go
-func NewGitHubService() *GitHubService {
-    return &GitHubService{
-        runner: NewCommandRunner(),
-    }
-}
-```
+`AuthLoginStart` starts GitHub's device authorization and returns a user code and verification URL. The desktop modal shows the code and opens the browser. The backend polls GitHub at its requested interval. `AuthLoginComplete` checks the result, and `AuthLoginCancel` cancels the attempt.
 
-## Authentication, device flow
+The backend stores the access token and rotating refresh token in the OS credential store. `AuthStatus` and `GetAuthenticatedUser` use GitHub's authenticated user endpoint. `AuthLogout` removes local credentials. Users can revoke the app authorization from GitHub settings.
 
-To sign in, the user visits the verification URL and enters the code shown by the app:
+Git commands use an operation-scoped credential helper for HTTPS on `github.com`. It returns credentials to Git or Git LFS through the Git credential protocol. Existing SSH remotes and other hosts use their configured credentials.
 
-```text
-Frontend calls AuthLoginStart()
-  → gh auth login --web (starts device flow)
-  → Returns GitHubDeviceFlowResult{UserCode, VerificationURL}
-  → User opens URL, enters code in browser
-  → Frontend polls AuthLoginComplete() until complete
-  → AuthStatus() confirms login
-```
+## Repositories
 
-### Auth methods
+- `RepoList` and `RepoListForOrg` page through repository results up to the requested limit.
+- `ListUserOrganizations` lists organization installations available to the user.
+- `CheckRepoNameExists` looks up a repository the user can see. GitHub checks name availability when the create request runs.
+- `RepoCreate` creates a repository with GitHub's REST API. It can also prepare a local copy.
+- `RepoCreateFromLocal` creates the remote repository, adds `origin`, and pushes. A failed push retains `origin` so users can retry with **Sync**.
+- `RepoClone` runs Git clone.
 
-| Method | Purpose |
-|--------|---------|
-| `AuthLoginStart()` | Start or join the device flow and return its code and URL |
-| `AuthLoginComplete()` | Check whether the user completed sign-in in the browser |
-| `AuthLoginCancel()` | Cancel the current sign-in attempt and wait for its process to exit |
-| `AuthLogout()` | Sign out of GitHub CLI |
-| `AuthStatus()` | Return the current authentication state |
+Repository settings refresh queries the configured GitHub origin for its default branch. It caches the last authoritative result for offline use.
 
-### Key types
+## Change Requests
 
-```go
-type GitHubDeviceFlowResult struct {
-	Cancelled       bool   `json:"cancelled,omitempty"`
-	Success         bool   `json:"success"`
-	UserCode        string `json:"userCode,omitempty"`        // The one-time code user needs to enter
-	VerificationURL string `json:"verificationUrl,omitempty"` // URL to visit for authentication
-	Error           string `json:"error,omitempty"`
-}
+The service resolves the project's GitHub origin through the repository API. It reads request list and detail from GraphQL to preserve review decisions and merge state. It uses the REST API for changed files, duplicate lookup, and creation.
 
-type GitHubAuthStatus struct {
-	LoggedIn    bool                         `json:"loggedIn"`
-	Username    string                       `json:"username,omitempty"`
-	AccountType string                       `json:"accountType,omitempty"` // "user" or "org"
-	Protocol    string                       `json:"protocol,omitempty"`    // "https" or "ssh"
-	Host        string                       `json:"host,omitempty"`        // e.g., "github.com"
-	Token       string                       `json:"token,omitempty"`       // Masked or partial token
-	Scopes      string                       `json:"scopes,omitempty"`      // Token scopes
-	Error       string                       `json:"error,omitempty"`
-	ErrorCode   GitHubChangeRequestErrorCode `json:"errorCode,omitempty"`
-}
-```
-
-## Repository operations
-
-### List and create repositories
-
-| Method | Purpose |
-|--------|---------|
-| `RepoList(limit, visibility)` | List repositories for the authenticated user |
-| `RepoListForOrg(org, limit)` | List repositories in an organization |
-| `RepoCreate(options)` | Create a GitHub repository and optionally clone it |
-| `RepoCreateFromLocal(localPath, name, description, private, owner)` | Publish a local project to a new GitHub repository |
-| `RepoClone(repo, destPath, shallow)` | Clone a repository to a local folder |
-| `ListUserOrganizations()` | List the user's organizations |
-| `CheckRepoNameExists(owner, name)` | Check whether the owner already has a repository with that name |
-
-## Key types
-
-```go
-type GitHubRepo struct {
-	Name            string `json:"name"`
-	FullName        string `json:"fullName"` // owner/repo format
-	Description     string `json:"description"`
-	URL             string `json:"url"`
-	SSHURL          string `json:"sshUrl"`
-	CloneURL        string `json:"cloneUrl"`
-	Private         bool   `json:"private"`
-	Fork            bool   `json:"fork"`
-	Archived        bool   `json:"archived"`
-	DefaultBranch   string `json:"defaultBranch"`
-	Language        string `json:"language"`
-	StargazersCount int    `json:"stargazersCount"`
-	ForksCount      int    `json:"forksCount"`
-	UpdatedAt       string `json:"updatedAt"`
-	CreatedAt       string `json:"createdAt"`
-}
-
-type GitHubOrganization struct {
-	Login       string `json:"login"`       // Organization slug/name
-	Name        string `json:"name"`        // Display name
-	Description string `json:"description"` // Organization description
-}
-```
-
-## Frontend integration
-
-These frontend components call the service:
-
-- `GitHubDeviceFlowModal` guides the user through sign-in.
-- `CloneProjectPage` lists repositories and lets the user clone one.
-- `PublishToCloudModal` creates a GitHub repository from a local project.
-- `WelcomeView` shows "Connect to GitHub" when the user is not authenticated.
-
-See [Welcome Feature](../../frontend/features/Feature%20Docs.md#welcome-feature) and [Explorer Feature](../../frontend/features/Explorer%20Feature.md) for frontend details.
-
-## Change requests
-
-GitHubService manages GitHub pull requests under the app's "Change Requests" name. See [Change Requests](../../../product/Change%20Requests.md) for the behavior and safety requirements.
-
-### Create flow methods
-
-| Method | `gh` / `git` Command | Purpose |
-|--------|----------------------|---------|
-| `ListChangeRequestTargets(repoPath)` | `GetChangeRequestRepository` + `OriginRemoteBranches` | Origin branches a request may target, with the default marked. Symbolic `origin/HEAD` is excluded. |
-| `FindOpenChangeRequestForBranch(repoPath, source)` | `gh pr list --head <source> --state open --limit 1 --json ...` | Deterministic duplicate lookup. Results from forks are skipped. |
-| `CreateChangeRequest(repoPath, options)` | `gh pr create --base <target> --head <source> ...` | Opens exactly one request after every preflight check passes. |
-
-### Create safety contract
-
-`CreateChangeRequest` does not push the branch or retry creation. It performs these checks in order:
-
-1. Validate title, source, and target; reject when source equals target. A request may use the project default as its source.
-2. Acquire `lockChangeRequestRepo`, the backend lock for the repository, so `RepositorySettingsService` timers cannot advance the branch during creation.
-3. Use `verifyBranchSyncedForChangeRequest` to recheck that the tree and index are clean, the upstream is `origin/<branch>`, and the local `HEAD` OID equals the `ls-remote origin` OID. Reading the origin OID does not change local refs.
-4. Run `FindOpenChangeRequestForBranch`; a match returns `duplicate_request` routed to the existing request.
-5. If creation reports HTTP 422 or GitHub's "already exists" message, repeat the lookup and open the existing request. Never retry `gh pr create`.
-
-Each failure returns a stable `GitHubChangeRequestErrorCode` and a user-facing `error` message without raw CLI output. `extractChangeRequestURL` and `changeRequestNumberFromURL` parse successful `gh` output. The service uses the created number to load the full request through `GetChangeRequest`.
-
-### gh CLI field contract
-
-Decode `gh --json` output into the internal `changeRequestJSON` struct before mapping it to exported types. This keeps GitHub field names and nullability separate from the Wails types. All list, detail, and lookup calls use `changeRequestListJSONFields` and `changeRequestDetailJSONFields`. Update these field sets when adding a field.
-
-### Generated bindings
-
-Generated bindings expose `CreateChangeRequest`, `FindOpenChangeRequestForBranch`, `ListChangeRequestTargets`, and the `GitHub*ChangeRequest*` result models to the frontend. After changing an exported signature or model, run `task common:generate:bindings`. Never edit `frontend/bindings/` by hand.
-
-The frontend calls these bindings through the `RepoContext` actions `checkChangeRequestCreateEligibility`, `loadChangeRequestTargets`, `findOpenChangeRequestForBranch`, and `createChangeRequest`. Layout navigation remains outside the repository state machine.
-
-### Diff-ref assumptions
-
-Created requests use the same snapshots as request browsing. Local refs retain the fetched commits. The viewer compares the merge-base and head object IDs so a refresh keeps the displayed revision and file contents in sync. See `services/change_request_snapshot.go`.
-
-See [Welcome Feature](../../frontend/features/Feature%20Docs.md#welcome-feature) and the Reviews feature in `frontend/src/features/reviews/` for frontend details.
-
----
-
-Related: [AuthService](Other%20Services.md#authservice) | [CLI Resolver](../../infrastructure/CLI%20Resolver.md)
+Creation checks the selected branches and verifies the source branch has been shared. If GitHub reports a possible duplicate, the service looks up the open request and returns it. The request to create is sent once. Failures return the stable `GitHubChangeRequestErrorCode` contract.

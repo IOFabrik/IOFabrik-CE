@@ -39,8 +39,6 @@ const repoState: {
   selectChangeRequest: ReturnType<typeof vi.fn>;
   selectChangeRequestFile: ReturnType<typeof vi.fn>;
   returnToChangeRequestOverview: ReturnType<typeof vi.fn>;
-  installRequiredPackages: ReturnType<typeof vi.fn>;
-  isInstallingPackages: boolean;
 } = {
   repoPath: '/tmp/plant-project',
   repoStatus: { branch: 'main' },
@@ -63,8 +61,6 @@ const repoState: {
   selectChangeRequest: vi.fn(),
   selectChangeRequestFile: vi.fn(),
   returnToChangeRequestOverview: vi.fn(),
-  installRequiredPackages: vi.fn(),
-  isInstallingPackages: false,
 };
 
 const repoListeners = new Set<() => void>();

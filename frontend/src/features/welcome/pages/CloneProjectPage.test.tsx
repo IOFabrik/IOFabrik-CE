@@ -48,9 +48,6 @@ describe('CloneProjectPage', () => {
 
     mockUseRepo.mockReturnValue({
       openRepo: vi.fn(),
-      ghInstalled: true,
-      isInstallingPackages: false,
-      installRequiredPackages: vi.fn(),
       ghAuthStatus: {
         loggedIn: true,
         username: 'me',

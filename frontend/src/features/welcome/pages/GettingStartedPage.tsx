@@ -15,9 +15,9 @@ function GettingStartedPage(): JSX.Element {
   const { setActiveView, updateOnboarding } = useLayout();
   const {
     repoPath, repoInfo, commits, openRepo, createProject, configureGitIdentity,
-    gitInstalled, lfsInstalled, ghInstalled, ghAuthStatus, isCheckingGhAuth,
+    gitInstalled, lfsInstalled, ghAuthStatus, isCheckingGhAuth,
     installRequiredPackages, isInstallingPackages, operationInProgress,
-    hasRemote, publishToGitHub, loadUserOrganizations, refreshRemotes,
+    hasRemote, publishToGitHub, loadUserOrganizations,
   } = useRepo();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -72,10 +72,9 @@ function GettingStartedPage(): JSX.Element {
   const publish = useCallback(async (name: string, isPrivate: boolean, owner: string) => {
     await run(async () => {
       const result = await publishToGitHub(name, '', isPrivate, owner);
-      if (!result.success) setError('Publishing did not finish. Your local snapshot is safe. Check the project remote and connection before retrying.');
-      await refreshRemotes();
+      if (!result.success) setError(result.error || 'Publishing did not finish. Check your GitHub connection and the project remote before retrying.');
     });
-  }, [publishToGitHub, refreshRemotes, run]);
+  }, [publishToGitHub, run]);
 
   if (setupOpen) return <div className="flex flex-col min-h-0 flex-1">
     <div className="p-3"><Button variant="ghost" onClick={returnToChecklist}>Back to Getting started</Button></div>
@@ -92,7 +91,7 @@ function GettingStartedPage(): JSX.Element {
       {error && <div role="alert" className="rounded-lg border border-red-500/30 p-3 text-sm text-red-400">{error} <Button variant="ghost" size="sm" onClick={() => { setError(''); setCheck(value => value + 1); }}>Retry check</Button></div>}
       <Step title="Supporting tools" done={gitInstalled && lfsInstalled}>
         <p>Git and Git LFS are needed to save this project. GitHub support is only needed for connecting and sharing.</p>
-        <Button size="sm" variant="secondary" disabled={disabled} loading={isInstallingPackages} onClick={() => void run(async () => { await installRequiredPackages(false); })}>Check supporting tools</Button>
+        <Button size="sm" variant="secondary" disabled={disabled} loading={isInstallingPackages} onClick={() => void run(async () => { await installRequiredPackages(); })}>Check supporting tools</Button>
       </Step>
       <Step id="onboarding-folder" title="Your project folder" done={!!repoPath}>
         <p className="break-all">{repoPath || 'Choose the existing folder containing your PLC project.'}</p>
@@ -102,7 +101,7 @@ function GettingStartedPage(): JSX.Element {
       <Step title="Connect GitHub (optional)" done={!!ghAuthStatus?.loggedIn}>
         <p>{ghAuthStatus?.loggedIn ? `Connected as ${ghAuthStatus.username}. Connecting alone does not upload files.` : 'Connect before your first save to suggest your GitHub author details, or set up later. Local work does not require an account.'}</p>
         {!ghAuthStatus?.loggedIn && <>
-          <Button size="sm" variant="secondary" disabled={disabled || isStarting || isCheckingGhAuth} loading={isStarting} onClick={ghInstalled ? connect : () => void run(async () => { await installRequiredPackages(); })}>{ghInstalled ? 'Connect GitHub' : 'Check GitHub support'}</Button>
+          <Button size="sm" variant="secondary" disabled={disabled || isStarting || isCheckingGhAuth} loading={isStarting} onClick={connect}>Connect GitHub</Button>
           <Button size="sm" variant="ghost" disabled={disabled} onClick={skipGitHub}>Set up later</Button>
         </>}
       </Step>
@@ -122,7 +121,7 @@ function GettingStartedPage(): JSX.Element {
       <Button onClick={continueWorking} disabled={disabled || !repoPath}>Continue to project</Button>
     </div>
     <GitHubDeviceFlowModal open={deviceFlow.isOpen} userCode={deviceFlow.userCode} verificationUrl={deviceFlow.verificationUrl} onComplete={closeDeviceFlow} onOpenChange={handleDeviceFlowOpenChange} />
-    <PublishToCloudModal open={publishOpen} onOpenChange={setPublishOpen} onPublishToGitHub={publish} onConnectGitHub={connect} onLoadOrganizations={loadUserOrganizations} isPublishing={busy} ghInstalled={ghInstalled} onInstallRequiredPackages={installRequiredPackages} isInstallingPackages={isInstallingPackages} ghAuthStatus={ghAuthStatus} repoPath={repoPath || undefined} />
+    <PublishToCloudModal open={publishOpen} onOpenChange={setPublishOpen} onPublishToGitHub={publish} onConnectGitHub={connect} onLoadOrganizations={loadUserOrganizations} isPublishing={busy} ghAuthStatus={ghAuthStatus} repoPath={repoPath || undefined} />
   </div>;
 }
 

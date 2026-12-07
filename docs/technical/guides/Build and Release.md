@@ -139,7 +139,11 @@ The output is `release/1.2.3/` with the two executables and `SHA256SUMS`.
 Preparation refuses existing output to avoid overwriting reviewed artifacts.
 Validation rejects missing files, unexpected names, invalid signatures, missing
 timestamps, and checksum mismatches. Development self-signed bypass settings do
-not apply. Release publication targets `IOFabrik/IOFabrik-CE`.
+not apply. Release publication requires Go and a maintainer `GITHUB_TOKEN` with Contents write access to `IOFabrik/IOFabrik-CE`.
+Load the token into the shell from your credential store before running `--upload`.
+The uploader verifies the exact remote tag, creates a draft, uploads all three verified files, then publishes.
+If an upload fails, inspect the draft at the URL printed by the uploader.
+After removing an incomplete draft, run the same `--validate-only --upload` command again.
 
 
 The native Windows build generates `bin/windows-info-<arch>.json` from the
@@ -155,7 +159,7 @@ Related: [Development Setup](../../onboarding/Development%20Setup.md) | [Archite
 
 ## Offline Windows tools and storage
 
-Windows NSIS installers include regular MinGit, GitHub CLI, and Git LFS, with
+Windows NSIS installers include regular MinGit and Git LFS, with
 support files and licenses. The installer does not include or download WebView2. The target
 machine must already have the WebView2 Runtime, which Windows 11 normally supplies.
 The standalone application executable is an update/development artifact, not a
@@ -193,7 +197,7 @@ installation by rerunning the full installer.
 The default Windows storage directory is `%LOCALAPPDATA%\IOFabrik`:
 
 - `app`: application and uninstaller. The installer also permits a custom path.
-- `tools\bin\git`, `tools\bin\gh`, `tools\bin\lfs`: installer-managed tools.
+- `tools\bin\git` and `tools\bin\lfs`: installer-managed tools.
 - `config`: app settings and `repositories` settings.
 - `logs`, `cache`, `integration`: diagnostics and working data.
 - `webview2`: browser profile data, not the WebView2 runtime itself.
@@ -204,7 +208,7 @@ profile, and legacy tools when appropriate. Existing destination files win;
 conflicting historical files are retained. The current migration uses `migrations/data-layout-v3.json` and runs even when
 an earlier migration completed. New settings no longer roam between Windows machines. macOS and Linux
 retain their existing OS-specific config/cache locations. Shared Git identity,
-GitHub CLI authentication/configuration, OS keychain entries, and project folders
+OS keychain entries, and project folders
 remain in their existing locations; IOFabrik does not take ownership of them.
 
 Reinstalling replaces the managed tool bundle. Moving from the former default app

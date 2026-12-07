@@ -208,9 +208,6 @@ interface NewProjectPageProps {
 function NewProjectPage({ prefillPath = '', onPrefillApplied, localOnly = false, onCreated }: NewProjectPageProps): JSX.Element {
   const {
     openRepo,
-    ghInstalled,
-    isInstallingPackages,
-    installRequiredPackages,
     ghAuthStatus,
     isCheckingGhAuth,
     isStartingGitHubLogin,
@@ -708,30 +705,7 @@ function NewProjectPage({ prefillPath = '', onPrefillApplied, localOnly = false,
                     <label className="block text-xs text-theme-secondary mb-1.5 font-medium">
                       GitHub Account
                     </label>
-                    {!ghInstalled ? (
-                      <div className="text-yellow-400 text-xs p-2 rounded bg-yellow-500/5 border border-yellow-500/20">
-                        <div className="flex items-center gap-2">
-                          <AlertTriangle size={14} />
-                          <span>
-                            {isInstallingPackages
-                              ? 'Checking GitHub support… Please wait.'
-                              : 'GitHub CLI is required to enable cloud backup.'}
-                          </span>
-                        </div>
-                        <div className="mt-2">
-                          <Button
-                            size="sm"
-                            variant="secondary"
-                            onClick={() => void installRequiredPackages()}
-                            loading={isInstallingPackages}
-                            disabled={isInstallingPackages || isCreating}
-                          >
-                            <Github size={ICON_SIZES.xs} />
-                            {isInstallingPackages ? 'Checking...' : 'Check supporting tools'}
-                          </Button>
-                        </div>
-                      </div>
-                    ) : isLoggedIn ? (
+                    {isLoggedIn ? (
                       <div className="flex items-center gap-2 bg-theme-hover border border-theme-default rounded px-3 py-2">
                         <Check size={14} className="text-theme-muted" />
                         <Github size={14} className="text-theme-secondary" />
@@ -742,7 +716,7 @@ function NewProjectPage({ prefillPath = '', onPrefillApplied, localOnly = false,
                         variant="secondary"
                         size="sm"
                         onClick={handleGitHubConnect}
-                        disabled={isCheckingGhAuth || isStartingGitHubLogin || isCreating || isInstallingPackages}
+                        disabled={isCheckingGhAuth || isStartingGitHubLogin || isCreating}
                       >
                         {isCheckingGhAuth || isStartingGitHubLogin ? (
                           <Loader2 className="animate-spin" size={14} />

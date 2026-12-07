@@ -22,13 +22,15 @@ import (
 	"time"
 )
 
-// This uses the real resolved Git and gh binaries, including the managed
-// Windows bundle. Only disposable configuration and a fixture token are used.
+const gitHubCredentialFixtureToken = "ghu_fixture_token_only"
+
+// Exercise the real Git and Git LFS binaries with a subprocess running the app's
+// actual credential command. The subprocess uses a mocked keyring.
 func TestGitCredentialProfileLookup(t *testing.T) {
 	runner := NewCommandRunner()
 	root := t.TempDir()
 	global := filepath.Join(root, "gitconfig")
-	config := "[credential \"https://github.com\"]\n\thelper =\n\thelper = !'missing-gh-for-issue-87' auth git-credential\n"
+	config := "[credential \"https://github.com\"]\n\thelper =\n\thelper = !'missing-helper-for-issue-87'\n"
 	if err := os.WriteFile(global, []byte(config), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -36,8 +38,7 @@ func TestGitCredentialProfileLookup(t *testing.T) {
 		"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": global,
 		"GIT_CONFIG_COUNT": "0", "GIT_CONFIG_PARAMETERS": "",
 		"GIT_TERMINAL_PROMPT": "0", "GIT_ASKPASS": "", "SSH_ASKPASS": "",
-		"GH_CONFIG_DIR": root, "GH_TOKEN": "ghp_issue87_fixture_not_a_real_token",
-		"GITHUB_TOKEN": "", "GH_HOST": "github.com",
+		"IOFABRIK_TEST_GITHUB_CREDENTIAL_HELPER": "1",
 	} {
 		t.Setenv(key, value)
 	}
@@ -47,42 +48,46 @@ func TestGitCredentialProfileLookup(t *testing.T) {
 	t.Cleanup(func() { logger.SetEnabled(logging) })
 	input := "protocol=https\nhost=github.com\n\n"
 	stale := runner.RunGitWithStdin(root, input, "credential", "fill")
-	if stale.Success || !strings.Contains(stale.Stderr, "missing-gh-for-issue-87") {
+	if stale.Success || !strings.Contains(stale.Stderr, "missing-helper-for-issue-87") {
 		t.Fatal("isolated stale helper did not reproduce the missing-executable failure")
 	}
 
-	// Copy the real gh into a path that exercises spaces and shell apostrophes.
-	ghBinary, err := os.ReadFile(GhPath())
+	// Copy the test executable to exercise spaces and apostrophes in shell paths.
+	executable, err := os.Executable()
 	if err != nil {
-		t.Skip("resolved GitHub CLI is not installed")
+		t.Fatal(err)
+	}
+	binary, err := os.ReadFile(executable)
+	if err != nil {
+		t.Fatal(err)
 	}
 	dir := filepath.Join(root, "tools with spaces and O'Brien")
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	name := "gh"
+	name := "iofabrik"
 	if runtime.GOOS == "windows" {
 		name += ".exe"
 	}
-	gh := filepath.Join(dir, name)
-	if err := os.WriteFile(gh, ghBinary, 0700); err != nil {
+	helper := filepath.Join(dir, name)
+	if err := os.WriteFile(helper, binary, 0700); err != nil {
 		t.Fatal(err)
 	}
-	p := gitCredentialProfile{ghPath: gh, usable: true}
+	p := gitCredentialProfile{executable: helper, usable: true}
 	active := *runner
 	active.credentials = &p
 	result := active.RunGitWithStdin(root, input, "credential", "fill")
 	if !result.Success {
 		t.Fatalf("resolved helper lookup failed (exit %d): %s", result.ExitCode, result.Stderr)
 	}
-	if !strings.Contains(result.Stdout, "password="+os.Getenv("GH_TOKEN")+"\n") {
-		t.Fatal("lookup did not return the fixture credential from the resolved gh")
+	if !strings.Contains(result.Stdout, "password="+gitHubCredentialFixtureToken+"\n") {
+		t.Fatal("lookup did not return the fixture credential from the app")
 	}
 	after, err := os.ReadFile(global)
 	if err != nil || !bytes.Equal(after, []byte(config)) {
 		t.Fatal("lookup changed persistent credential configuration")
 	}
-	t.Log("stale helper reproduced; resolved gh lookup passed; configuration unchanged")
+	t.Log("stale helper reproduced; app lookup passed; configuration unchanged")
 
 	t.Run("all execution modes", func(t *testing.T) {
 		// The alias feeds Git's credential protocol to a nested real Git. It
@@ -90,20 +95,20 @@ func TestGitCredentialProfileLookup(t *testing.T) {
 		alias := "alias.fixture-credential=!f() { printf 'protocol=https\\nhost=github.com\\n\\n' | git credential fill; }; f"
 		args := []string{"-c", alias, "fixture-credential"}
 		buffered := active.RunGit(root, args...)
-		if !buffered.Success || !strings.Contains(buffered.Stdout, "password="+os.Getenv("GH_TOKEN")) {
+		if !buffered.Success || !strings.Contains(buffered.Stdout, "password="+gitHubCredentialFixtureToken) {
 			t.Fatal("buffered execution did not use the scoped helper")
 		}
 		raw, err := active.RunGitRaw(root, args...)
-		if err != nil || !bytes.Contains(raw, []byte("password="+os.Getenv("GH_TOKEN"))) {
+		if err != nil || !bytes.Contains(raw, []byte("password="+gitHubCredentialFixtureToken)) {
 			t.Fatal("raw execution did not use the scoped helper")
 		}
 		var stdout, stderr bytes.Buffer
 		streamed := active.runWithWriters(context.Background(), root, &stdout, &stderr, GitPath(), args...)
-		if !streamed.Success || !strings.Contains(stdout.String(), "password="+os.Getenv("GH_TOKEN")) {
+		if !streamed.Success || !strings.Contains(stdout.String(), "password="+gitHubCredentialFixtureToken) {
 			t.Fatal("streaming execution did not use the scoped helper")
 		}
 		progress := NewProgressService().runGitWithProgress(&active, root, "fixture", args)
-		if !progress.Success || !strings.Contains(progress.Stdout, "password="+os.Getenv("GH_TOKEN")) {
+		if !progress.Success || !strings.Contains(progress.Stdout, "password="+gitHubCredentialFixtureToken) {
 			t.Fatal("progress execution did not use the scoped helper")
 		}
 		partial := NewProgressService().runGitWithProgress(&active, root, "fixture", []string{"-c", "alias.fixture-partial=!printf stdout; printf stderr >&2; exit 7", "fixture-partial"})
@@ -135,15 +140,15 @@ func TestGitCredentialProfileLookup(t *testing.T) {
 			name, protocol, host, path, password string
 			usable                               bool
 		}{
-			{"GitHub overrides included wildcard and path helpers", "https", "github.com", "owner/repo", os.Getenv("GH_TOKEN"), true},
-			{"unusable gh retains path helper", "https", "github.com", "owner/repo", "path-fixture", false},
+			{"GitHub overrides included wildcard and path helpers", "https", "github.com", "owner/repo", gitHubCredentialFixtureToken, true},
+			{"disconnected app retains path helper", "https", "github.com", "owner/repo", "path-fixture", false},
 			{"Gist retains native helper", "https", "gist.github.com", "", "native-fixture", true},
 			{"other host retains native helper", "https", "example.org", "", "native-fixture", true},
 			{"HTTP retains native helper", "http", "github.com", "", "native-fixture", true},
 			{"SSH retains native helper", "ssh", "github.com", "", "native-fixture", true},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
-				profile := gitCredentialProfile{ghPath: gh, usable: tc.usable}
+				profile := gitCredentialProfile{executable: helper, usable: tc.usable}
 				operation := *runner
 				operation.credentials = &profile
 				input := "protocol=" + tc.protocol + "\nhost=" + tc.host + "\npath=" + tc.path + "\n\n"
@@ -170,7 +175,7 @@ func TestGitCredentialProfileLookup(t *testing.T) {
 			go func() {
 				defer wg.Done()
 				result := active.RunGitWithStdin(root, input, "credential", "fill")
-				if !result.Success || !strings.Contains(result.Stdout, "password="+os.Getenv("GH_TOKEN")) {
+				if !result.Success || !strings.Contains(result.Stdout, "password="+gitHubCredentialFixtureToken) {
 					t.Error("concurrent helper lookup failed")
 				}
 			}()
@@ -186,12 +191,12 @@ func TestGitCredentialProfileLookup(t *testing.T) {
 		// credential propagation rather than the production timeout budget.
 		lfsRunner := active
 		lfsRunner.Timeout = 2 * time.Minute
-		var authenticated, uploaded, sourceAPI atomic.Bool
+		var authenticated, uploaded atomic.Bool
 		content := []byte("issue 87 disposable LFS content\n")
 		oid := fmt.Sprintf("%x", sha256.Sum256(content))
 		endpoint := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			_, password, ok := r.BasicAuth()
-			if !ok || password != os.Getenv("GH_TOKEN") {
+			if !ok || password != gitHubCredentialFixtureToken {
 				w.Header().Set("WWW-Authenticate", `Basic realm="fixture"`)
 				w.WriteHeader(http.StatusUnauthorized)
 				return
@@ -209,7 +214,7 @@ func TestGitCredentialProfileLookup(t *testing.T) {
 				if request.Operation == "upload" {
 					href = "https://github.com/upload/" + oid
 				}
-				json.NewEncoder(w).Encode(map[string]any{"objects": []any{map[string]any{"oid": oid, "size": len(content), "actions": map[string]any{request.Operation: map[string]any{"href": href, "header": map[string]string{"Authorization": "Basic " + base64.StdEncoding.EncodeToString([]byte("fixture:"+os.Getenv("GH_TOKEN")))}}}}}})
+				json.NewEncoder(w).Encode(map[string]any{"objects": []any{map[string]any{"oid": oid, "size": len(content), "actions": map[string]any{request.Operation: map[string]any{"href": href, "header": map[string]string{"Authorization": "Basic " + base64.StdEncoding.EncodeToString([]byte("fixture:"+gitHubCredentialFixtureToken))}}}}}})
 			case r.Method == "GET" && strings.HasPrefix(r.URL.Path, "/objects/"):
 				w.Write(content)
 			case r.Method == "PUT" && strings.HasPrefix(r.URL.Path, "/upload/"):
@@ -222,9 +227,6 @@ func TestGitCredentialProfileLookup(t *testing.T) {
 		defer endpoint.Close()
 		// Route github.com only to a loopback fixture; no external traffic.
 		proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.Host == "api.github.com:443" {
-				sourceAPI.Store(true)
-			}
 			if r.Method != "CONNECT" || r.Host != "github.com:443" {
 				w.WriteHeader(http.StatusBadGateway)
 				return
@@ -288,7 +290,7 @@ func TestGitCredentialProfileLookup(t *testing.T) {
 			t.Fatalf("LFS descendant lookup failed (exit %d): %s", result.ExitCode, result.Stderr)
 		}
 		if !authenticated.Load() {
-			t.Fatal("LFS fixture did not receive credentials from the scoped gh helper")
+			t.Fatal("LFS fixture did not receive credentials from the scoped app helper")
 		}
 		for _, args := range [][]string{{"lfs", "fetch", "origin", "HEAD"}, {"lfs", "push", "--object-id", "origin", oid}} {
 			if result := lfsRunner.RunGit(root, args...); !result.Success {
@@ -310,18 +312,33 @@ func TestGitCredentialProfileLookup(t *testing.T) {
 		if data, err := os.ReadFile(filepath.Join(root, "fixture.bin")); err != nil || !bytes.Equal(data, content) {
 			t.Fatal("implicit LFS filter did not return fixture bytes")
 		}
-		// The source-only gh phase runs its actual local Git preflight. Its
-		// API is blocked by the loopback proxy, so no repository can be created.
-		source := runner.RunGh(root, "repo", "create", "issue87-fixture", "--source", root, "--private")
-		if source.Success || !sourceAPI.Load() {
-			t.Fatal("source-only gh did not complete local preflight before the blocked API")
-		}
 		if after, err := os.ReadFile(global); err != nil || !bytes.Equal(after, []byte(config)) {
 			t.Fatal("LFS lookup changed persistent credential configuration")
 		}
 		if after, err := os.ReadFile(repoConfig); err != nil || !bytes.Equal(after, beforeRepo) {
 			t.Fatal("LFS lookup changed repository configuration")
 		}
-		t.Log("Git -> LFS -> credential lookup -> resolved gh passed; configuration unchanged")
+		t.Log("Git -> LFS -> credential lookup -> app passed; configuration unchanged")
 	})
+}
+
+func TestGitHubCredentialRejectsOtherDestinations(t *testing.T) {
+	for _, tc := range []struct {
+		input string
+		allow bool
+	}{
+		{"protocol=https\nhost=github.com\npath=owner/repo.git\n\n", true},
+		{"protocol=https\nhost=GitHub.com:443\n\n", true},
+		{"protocol=https\nhost=github.com:8443\n\n", false},
+		{"protocol=https\nhost=github.com.example.com\n\n", false},
+		{"protocol=https\nhost=github.com@other.example\n\n", false},
+		{"protocol=https\nhost=github.com\nhost=example.com\n\n", false},
+		{"protocol=http\nhost=github.com\n\n", false},
+		{"protocol=https\nhost=github.com\n", true},
+		{"protocol=https\nhost=github.com\npath=" + strings.Repeat("a", 64*1024), false},
+	} {
+		if actual := gitHubCredentialRequest(strings.NewReader(tc.input)); actual != tc.allow {
+			t.Errorf("unexpected match for %q: %v", tc.input, actual)
+		}
+	}
 }

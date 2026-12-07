@@ -8,12 +8,12 @@ import GitHubDeviceFlowModal from '../../features/auth/components/GitHubDeviceFl
 import { useGitHubDeviceFlow } from '../../features/auth/hooks/useGitHubDeviceFlow';
 
 function GitHubStatusBanner(): JSX.Element {
-  const { ghAuthStatus, ghInstalled, isOffline } = useRepo();
+  const { ghAuthStatus, isOffline } = useRepo();
   const onStartError = useCallback((message: string): void => { toast.error(message); }, []);
   const flowOptions = useMemo(() => ({ onStartError }), [onStartError]);
   const { deviceFlow, isStarting, startDeviceFlow, closeDeviceFlow, handleDeviceFlowOpenChange } = useGitHubDeviceFlow(flowOptions);
   const handleAuthenticate = useCallback((): void => { void startDeviceFlow(); }, [startDeviceFlow]);
-  const needsAuthentication = ghInstalled && ghAuthStatus?.loggedIn === false;
+  const needsAuthentication = ghAuthStatus?.loggedIn === false;
   const message = isOffline
     ? "You're offline. Changes will be saved locally."
     : 'GitHub authentication required.';

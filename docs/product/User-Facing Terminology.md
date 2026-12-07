@@ -19,8 +19,8 @@ Use these terms in buttons, toasts, errors, tooltips, and documentation shown to
 | **New Task** / **New Branch** | `git checkout -b <name>` | `GitService.CreateBranchAndCheckout()` | Create a new line of work |
 | **Switch Task** | `git checkout <branch>` | `GitService.CheckoutBranch()` | Move to a different line of work |
 | **Saved Work** | `git stash` | `GitService.StashPush()` | Temporarily set aside changes |
-| **Connect to GitHub** | `gh auth login` using device authentication | `GitHubService.AuthLoginStart()` | GitHub authentication |
-| **Create Change Request** | `gh pr create` | `GitHubService.CreateChangeRequest()` | Submit a task for team review. See [Change Requests](Change%20Requests.md) |
+| **Connect to GitHub** | GitHub App device authorization | `GitHubService.AuthLoginStart()` | GitHub authentication |
+| **Create Change Request** | GitHub pull request API | `GitHubService.CreateChangeRequest()` | Submit a task for team review. See [Change Requests](Change%20Requests.md) |
 
 ## Concept mapping
 

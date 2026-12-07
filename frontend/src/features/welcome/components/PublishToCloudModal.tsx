@@ -27,9 +27,6 @@ interface PublishToCloudModalProps {
   onConnectGitHub?: () => void;
   onLoadOrganizations?: () => Promise<GitHubOrganizationsResult>;
   isPublishing?: boolean;
-  ghInstalled?: boolean;
-  onInstallRequiredPackages?: () => Promise<boolean>;
-  isInstallingPackages?: boolean;
   ghAuthStatus?: GitHubAuthStatus | null;
   repoPath?: string;
 }
@@ -41,9 +38,6 @@ function PublishToCloudModal({
   onConnectGitHub,
   onLoadOrganizations,
   isPublishing = false,
-  ghInstalled = false,
-  onInstallRequiredPackages,
-  isInstallingPackages = false,
   ghAuthStatus,
   repoPath,
 }: PublishToCloudModalProps): JSX.Element {
@@ -54,8 +48,6 @@ function PublishToCloudModal({
   const [organizations, setOrganizations] = useState<GitHubOrganization[]>([]);
   const [isLoadingOrgs, setIsLoadingOrgs] = useState(false);
   const isAuthenticated = ghAuthStatus?.loggedIn === true;
-  const showConnectButton = !isAuthenticated && ghInstalled;
-  const showInstallButton = !isAuthenticated && !ghInstalled;
 
   const ownerOptions = useMemo((): SelectOption[] => {
     const options: SelectOption[] = [];
@@ -137,36 +129,15 @@ function PublishToCloudModal({
                 Publishing creates a remote backup and makes it easier to share this project with collaborators.
               </p>
 
-              {showConnectButton && (
-                <Button
-                  size="sm"
-                  className="mt-4 min-w-40"
-                  onClick={onConnectGitHub}
-                  disabled={!onConnectGitHub || isInstallingPackages}
-                >
-                  <Github size={ICON_SIZES.xs} />
-                  Connect GitHub
-                </Button>
-              )}
-
-              {showInstallButton && (
-                <>
-                  <p className="mt-4 text-xs text-yellow-400">
-                    {isInstallingPackages ? 'Installing GitHub CLI. Please wait.' : 'GitHub CLI is required before you can connect and publish.'}
-                  </p>
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    className="mt-3 min-w-40"
-                    onClick={onInstallRequiredPackages}
-                    loading={isInstallingPackages}
-                    disabled={!onInstallRequiredPackages || isInstallingPackages}
-                  >
-                    <Github size={ICON_SIZES.xs} />
-                    {isInstallingPackages ? 'Checking...' : 'Check supporting tools'}
-                  </Button>
-                </>
-              )}
+              <Button
+                size="sm"
+                className="mt-4 min-w-40"
+                onClick={onConnectGitHub}
+                disabled={!onConnectGitHub}
+              >
+                <Github size={ICON_SIZES.xs} />
+                Connect GitHub
+              </Button>
             </div>
           ) : (
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">

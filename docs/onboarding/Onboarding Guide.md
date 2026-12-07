@@ -22,7 +22,7 @@ Read these pages in order:
 The following rules apply throughout the codebase:
 
 - Use the labels in [user-facing terminology](../product/User-Facing%20Terminology.md) for buttons, messages, and help text. Users should not need Git training to understand an action.
-- Run Git, GitHub CLI, and Git LFS through [CommandRunner](../technical/infrastructure/CommandRunner.md). Use the CLI resolver to locate executables.
+- Run Git and Git LFS through [CommandRunner](../technical/infrastructure/CommandRunner.md). Use the CLI resolver to locate executables.
 - Regenerate Wails bindings after changing an exported Go service interface. Do not edit generated bindings.
 - Register file and diff viewers through the [viewer system](../technical/frontend/Viewer%20System.md).
 

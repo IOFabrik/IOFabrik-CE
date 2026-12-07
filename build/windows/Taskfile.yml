@@ -52,7 +52,7 @@ tasks:
       - cmd: rm -f *.syso
         platforms: [linux, darwin]
     vars:
-      BUILD_FLAGS: '{{if eq .DEV "true"}}-buildvcs=false -gcflags=all="-l" -ldflags="-X main.Version={{.APP_VERSION}}"{{else}}-tags production -trimpath -buildvcs=false -ldflags="-w -s -H windowsgui -X main.Version={{.APP_VERSION}}"{{end}}'
+      BUILD_FLAGS: '{{if eq .DEV "true"}}-buildvcs=false -gcflags=all="-l" -ldflags="-X main.Version={{.APP_VERSION}}{{.GITHUB_APP_LINK_FLAG}}"{{else}}-tags production -trimpath -buildvcs=false -ldflags="-w -s -H windowsgui -X main.Version={{.APP_VERSION}}{{.GITHUB_APP_LINK_FLAG}}"{{end}}'
     env:
       GOOS: windows
       CGO_ENABLED: '{{.CGO_ENABLED | default "0"}}'
@@ -73,7 +73,7 @@ tasks:
           Build it first: wails3 task setup:docker
     cmds:
       - task: generate:syso
-      - docker run --rm -v "{{.ROOT_DIR}}:/app" {{.GO_CACHE_MOUNT}} {{.REPLACE_MOUNTS}} -e APP_NAME={{.APP_NAME}} {{.CROSS_IMAGE}} windows {{.DOCKER_ARCH}}
+      - docker run --rm -v "{{.ROOT_DIR}}:/app" {{.GO_CACHE_MOUNT}} {{.REPLACE_MOUNTS}} -e APP_NAME={{.APP_NAME}} -e IOFABRIK_GITHUB_APP_CLIENT_ID {{.CROSS_IMAGE}} windows {{.DOCKER_ARCH}}
       - docker run --rm -v "{{.ROOT_DIR}}:/app" alpine chown -R $(id -u):$(id -g) /app/bin
       - rm -f *.syso
     vars:
@@ -113,7 +113,7 @@ tasks:
       ARCH: '{{.ARCH | default ARCH}}'
 
   prepare:tools:
-    summary: Prepare checksum-verified Git, GitHub CLI and Git LFS for offline installation
+    summary: Prepare checksum-verified Git and Git LFS for offline installation
     dir: '{{.ROOT_DIR}}'
     cmds:
       - go run ./scripts/prepare-windows-tools --arch {{.ARCH}} {{if eq .OFFLINE "true"}}--offline{{end}}

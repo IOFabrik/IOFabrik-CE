@@ -1,6 +1,5 @@
 // Package services provides backend functionality for the IOFabrik application.
-// This file contains the CLI resolver which locates managed/local git, gh,
-// and git-lfs binaries. On Windows, user-level managed binaries in
+// This file locates managed and local Git and Git LFS binaries. On Windows, user-level managed binaries in
 // %LOCALAPPDATA%\IOFabrik\tools\bin are preferred.
 package services
 
@@ -16,7 +15,6 @@ import (
 
 var (
 	resolvedGit string
-	resolvedGh  string
 	resolvedLfs string
 	resolveOnce sync.Once
 	resolveMu   sync.Mutex
@@ -57,16 +55,13 @@ func resolveCLIPaths() {
 			// macOS .app bundle layout:
 			//   Contents/MacOS/iofabrik        ← execDir
 			//   Contents/Resources/git/bin/git
-			//   Contents/Resources/gh/bin/gh
 			resourcesDir := filepath.Join(execDir, "..", "Resources")
 			tryResolve(&resolvedGit, filepath.Join(resourcesDir, "git", "bin", "git"))
-			tryResolve(&resolvedGh, filepath.Join(resourcesDir, "gh", "bin", "gh"))
 			tryResolve(&resolvedLfs, filepath.Join(resourcesDir, "git", "bin", "git-lfs"))
 
 		case "windows":
 			// First priority: user-managed portable binaries in LOCALAPPDATA.
 			tryResolveMany(&resolvedGit, localManagedGitPathCandidates()...)
-			tryResolveMany(&resolvedGh, localManagedGhPathCandidates()...)
 			tryResolveMany(&resolvedLfs, localManagedLfsPathCandidates()...)
 		}
 
@@ -74,11 +69,6 @@ func resolveCLIPaths() {
 		if resolvedGit == "" {
 			if p, err := exec.LookPath("git"); err == nil {
 				resolvedGit = p
-			}
-		}
-		if resolvedGh == "" {
-			if p, err := exec.LookPath("gh"); err == nil {
-				resolvedGh = p
 			}
 		}
 		if resolvedLfs == "" {
@@ -93,16 +83,12 @@ func resolveCLIPaths() {
 			if resolvedGit == "" {
 				tryResolveMany(&resolvedGit, commonWindowsGitPaths()...)
 			}
-			if resolvedGh == "" {
-				tryResolveMany(&resolvedGh, commonWindowsGhPaths()...)
-			}
 			if resolvedLfs == "" {
 				tryResolveMany(&resolvedLfs, commonWindowsLfsPaths()...)
 			}
 		}
 
 		log.Printf("[cli_resolver] git → %s", cliLabel(resolvedGit, "git"))
-		log.Printf("[cli_resolver] gh  → %s", cliLabel(resolvedGh, "gh"))
 		log.Printf("[cli_resolver] lfs → %s", cliLabel(resolvedLfs, "git-lfs"))
 	})
 }
@@ -116,15 +102,6 @@ func GitPath() string {
 		return resolvedGit
 	}
 	return "git"
-}
-
-// GhPath returns the absolute path to the gh CLI binary when resolved.
-func GhPath() string {
-	resolveCLIPaths()
-	if resolvedGh != "" {
-		return resolvedGh
-	}
-	return "gh"
 }
 
 // LfsPath returns the absolute path to git-lfs when available.
@@ -141,7 +118,6 @@ func LfsPath() string {
 func RefreshCLIPaths() {
 	resolveMu.Lock()
 	resolvedGit = ""
-	resolvedGh = ""
 	resolvedLfs = ""
 	resolveOnce = sync.Once{}
 	resolveMu.Unlock()
@@ -189,33 +165,6 @@ func commonWindowsGitPaths() []string {
 		paths = append(paths,
 			filepath.Join(userProfile, "scoop", "apps", "git", "current", "cmd", "git.exe"),
 			filepath.Join(userProfile, "scoop", "apps", "git", "current", "bin", "git.exe"),
-		)
-	}
-
-	return paths
-}
-
-func commonWindowsGhPaths() []string {
-	paths := make([]string, 0, 8)
-
-	appendGhPaths := func(base string) {
-		if strings.TrimSpace(base) == "" {
-			return
-		}
-		paths = append(paths,
-			filepath.Join(base, "GitHub CLI", "gh.exe"),
-			filepath.Join(base, "GitHub CLI", "bin", "gh.exe"),
-		)
-	}
-
-	appendGhPaths(os.Getenv("ProgramFiles"))
-	appendGhPaths(os.Getenv("ProgramFiles(x86)"))
-	appendGhPaths(filepath.Join(os.Getenv("LocalAppData"), "Programs"))
-
-	if userProfile := os.Getenv("UserProfile"); strings.TrimSpace(userProfile) != "" {
-		paths = append(paths,
-			filepath.Join(userProfile, "scoop", "apps", "gh", "current", "bin", "gh.exe"),
-			filepath.Join(userProfile, "scoop", "apps", "gh", "current", "gh.exe"),
 		)
 	}
 

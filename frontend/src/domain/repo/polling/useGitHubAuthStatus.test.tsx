@@ -3,10 +3,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useGitHubAuthStatus } from './useGitHubAuthStatus';
 import type { GitHubAuthStatus } from '../context/RepoContext.types';
 
-const { AuthStatus, GetGHVersion, IsGHInstalled } = vi.hoisted(() => ({
-  AuthStatus: vi.fn(), GetGHVersion: vi.fn(), IsGHInstalled: vi.fn(),
+const { AuthStatus } = vi.hoisted(() => ({
+  AuthStatus: vi.fn(),
 }));
-vi.mock('../services/repo-queries', () => ({ AuthStatus, GetGHVersion, IsGHInstalled }));
+vi.mock('../services/repo-queries', () => ({ AuthStatus }));
 
 const signedIn = { loggedIn: true, username: 'operator' };
 const signedOut = { loggedIn: false, errorCode: 'auth_required' };
@@ -34,8 +34,6 @@ describe('shared GitHub authentication status', () => {
     vi.useFakeTimers();
     vi.resetAllMocks();
     setOnline(true);
-    IsGHInstalled.mockResolvedValue(true);
-    GetGHVersion.mockResolvedValue('2.80.0');
     authStatus.mockResolvedValue(signedIn);
   });
 
@@ -48,7 +46,6 @@ describe('shared GitHub authentication status', () => {
   it('checks on startup and every 10 seconds, detecting external logout and login', async () => {
     const { result } = await mountStatus();
     expect(result.current.ghAuthStatus).toMatchObject(signedIn);
-    expect(result.current.ghVersion).toBe('2.80.0');
     authStatus.mockResolvedValue(signedOut);
     await act(async () => { await vi.advanceTimersByTimeAsync(9_999); });
     expect(authStatus).toHaveBeenCalledTimes(1);
@@ -88,7 +85,7 @@ describe('shared GitHub authentication status', () => {
     const { result } = await mountStatus();
     expect(result.current.isOffline).toBe(true);
     expect(result.current.ghAuthStatus).toBeNull();
-    expect(IsGHInstalled).not.toHaveBeenCalled();
+    expect(authStatus).not.toHaveBeenCalled();
     setOnline(true);
     await act(async () => { window.dispatchEvent(new Event('online')); });
     expect(result.current.isOffline).toBe(false);
@@ -156,14 +153,6 @@ describe('shared GitHub authentication status', () => {
     act(() => { result.current.resetGitHubAuth(); });
     await act(async () => { pending.resolve(signedIn); });
     expect(result.current.ghAuthStatus?.loggedIn).toBe(false);
-  });
-
-  it('handles missing supporting tools without attempting authentication', async () => {
-    IsGHInstalled.mockResolvedValue(false);
-    const { result } = await mountStatus();
-    expect(authStatus).not.toHaveBeenCalled();
-    expect(result.current.ghInstalled).toBe(false);
-    expect(result.current.ghAuthStatus).toBeNull();
   });
 
   it('removes listeners and polling when the provider unmounts', async () => {

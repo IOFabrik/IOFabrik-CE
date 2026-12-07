@@ -4,11 +4,8 @@ import IntegrationsSettings from './IntegrationsSettings';
 import type { GitHubDeviceFlowResult } from '../../../domain/repo/context/RepoContext.types';
 
 const repo = vi.hoisted(() => ({
-  ghInstalled: true,
   ghAuthStatus: null,
   isCheckingGhAuth: false,
-  isInstallingPackages: false,
-  installRequiredPackages: vi.fn(),
   logoutGitHub: vi.fn(),
   startGitHubLogin: vi.fn(),
 }));

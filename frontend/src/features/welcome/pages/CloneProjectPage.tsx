@@ -23,7 +23,6 @@ import {
   FolderOpen,
   Check,
   Loader2,
-  AlertTriangle,
   AlertCircle,
   Search,
   Lock,
@@ -154,9 +153,6 @@ function RepoRow({
 function CloneProjectPage(): JSX.Element {
   const {
     openRepo,
-    ghInstalled,
-    isInstallingPackages,
-    installRequiredPackages,
     ghAuthStatus,
     isCheckingGhAuth,
     loadUserOrganizations,
@@ -400,7 +396,6 @@ function CloneProjectPage(): JSX.Element {
       let repoIdentifier: string;
 
       if (inputMode === 'browse' && selectedRepo) {
-        // Use owner/repo format (gh clone can handle this)
         repoIdentifier = selectedRepo.fullName;
       } else {
         repoIdentifier = manualUrl.trim();
@@ -491,30 +486,7 @@ function CloneProjectPage(): JSX.Element {
                 <label className="block text-xs text-theme-secondary mb-1.5 font-medium">
                   GitHub Account
                 </label>
-                {!ghInstalled ? (
-                  <div className="text-yellow-400 text-xs p-2 rounded bg-yellow-500/5 border border-yellow-500/20">
-                    <div className="flex items-center gap-2">
-                      <AlertTriangle size={14} />
-                      <span>
-                        {isInstallingPackages
-                          ? 'Checking GitHub support… Please wait.'
-                          : 'GitHub CLI is required to browse repositories.'}
-                      </span>
-                    </div>
-                    <div className="mt-2">
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        onClick={() => void installRequiredPackages()}
-                        loading={isInstallingPackages}
-                        disabled={isInstallingPackages}
-                      >
-                        <Github size={ICON_SIZES.xs} />
-                        {isInstallingPackages ? 'Checking...' : 'Check supporting tools'}
-                      </Button>
-                    </div>
-                  </div>
-                ) : isLoggedIn ? (
+                {isLoggedIn ? (
                   <div className="flex items-center gap-2 bg-green-500/10 border border-green-500/20 rounded px-3 py-2">
                     <Check size={14} className="text-green-400" />
                     <Github size={14} className="text-theme-secondary" />
@@ -525,7 +497,7 @@ function CloneProjectPage(): JSX.Element {
                     variant="secondary"
                     size="sm"
                     onClick={handleGitHubConnect}
-                    disabled={isCheckingGhAuth || isCloning || isInstallingPackages}
+                    disabled={isCheckingGhAuth || isCloning}
                   >
                     {isCheckingGhAuth ? (
                       <Loader2 className="animate-spin" size={14} />
@@ -577,7 +549,7 @@ function CloneProjectPage(): JSX.Element {
                       <div className="text-center py-10 text-theme-muted text-sm">
                         {repoSearchQuery.trim()
                           ? 'No repositories match your search'
-                          : 'No repositories found'}
+                          : 'No repositories found. Check which repositories the IOFabrik app can access on GitHub.'}
                       </div>
                     ) : (
                       <div className="divide-y divide-theme-default">

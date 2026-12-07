@@ -59,7 +59,7 @@ func TestExtractionRejectsEscapingEntries(t *testing.T) {
 
 func TestIncompleteBundleRejected(t *testing.T) {
 	root := t.TempDir()
-	for _, rel := range []string{"git/cmd/git.exe", "git/usr/bin/sh.exe", "gh/bin/gh.exe", "lfs/git-lfs.exe"} {
+	for _, rel := range []string{"git/cmd/git.exe", "git/usr/bin/sh.exe", "lfs/git-lfs.exe"} {
 		if err := validateBundle(root); err == nil {
 			t.Fatalf("bundle accepted before %s", rel)
 		}

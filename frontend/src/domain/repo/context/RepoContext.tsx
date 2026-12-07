@@ -40,7 +40,6 @@ import {
   GetConflictSidesInfo,
   GetBisectState,
   GetGitVersion,
-  IsGHInstalled,
   GetAuthenticatedUser,
   GetChangeRequest,
   GetChangeRequestRepository,
@@ -95,7 +94,6 @@ import {
   CreateBranchFromDetached,
   RemoveAllStaleLocks,
   Pull,
-  AuthLogin,
   AuthLoginStart,
   AuthLoginComplete,
   AuthLoginCancel,
@@ -338,7 +336,7 @@ export function RepoProvider({ children }: RepoProviderProps) {
   const [packagesInstallPercent, setPackagesInstallPercent] = useState<number | null>(null);
 
   const {
-    ghInstalled, setGhInstalled, ghVersion, ghAuthStatus, isCheckingGhAuth,
+    ghAuthStatus, isCheckingGhAuth,
     isOffline, checkGitHubAuth, resetGitHubAuth,
   } = useGitHubAuthStatus();
   const [isStartingGitHubLogin, setIsStartingGitHubLogin] = useState(false);
@@ -601,9 +599,8 @@ export function RepoProvider({ children }: RepoProviderProps) {
     };
   }, [repoPath, conflictCheckResult, conflictedFiles, pruneResolvedConflictCache]);
 
-  const refreshToolchainStatus = useCallback(async (): Promise<{ hasGit: boolean; hasGh: boolean; hasLfs: boolean }> => {
+  const refreshToolchainStatus = useCallback(async (): Promise<{ hasGit: boolean; hasLfs: boolean }> => {
     let hasGit = false;
-    let hasGh = false;
     let hasLfs = false;
 
     try {
@@ -614,36 +611,29 @@ export function RepoProvider({ children }: RepoProviderProps) {
     }
 
     try {
-      hasGh = await IsGHInstalled();
-    } catch {
-      hasGh = false;
-    }
-
-    try {
       hasLfs = await IsLFSInstalled();
     } catch {
       hasLfs = false;
     }
 
     setGitInstalled(hasGit);
-    setGhInstalled(hasGh);
     setLfsInstalled(hasLfs);
 
-    return { hasGit, hasGh, hasLfs };
+    return { hasGit, hasLfs };
   }, []);
 
-  const installRequiredPackages = useCallback(async (requireGitHub = true): Promise<boolean> => {
+  const installRequiredPackages = useCallback(async (): Promise<boolean> => {
     setIsInstallingPackages(true);
     setPackagesInstallMessage('Checking supporting tools...');
     setPackagesInstallPercent(null);
     try {
       if (isWindowsPlatform()) await EnsurePortableToolchainIfNeeded();
       const status = await refreshToolchainStatus();
-      const ready = status.hasGit && status.hasLfs && (!requireGitHub || status.hasGh);
+      const ready = status.hasGit && status.hasLfs;
       if (!ready) {
         showMessage('error', isWindowsPlatform()
           ? 'Required supporting tools are unavailable. Reinstall IOFabrik using the full installer, then check again.'
-          : `Install Git and Git LFS${requireGitHub ? ' and GitHub CLI' : ''}, then check supporting tools again.`);
+          : 'Install Git and Git LFS, then check supporting tools again.');
       }
       return ready;
     } catch {
@@ -2586,29 +2576,6 @@ const generateOperationId = useCallback((): string => {
 
   // ===== GitHub Handlers (Phase 2) =====
 
-  // Login to GitHub
-  const loginGitHub = useCallback(async (): Promise<GitHubAuthResult> => {
-    try {
-      const result = await AuthLogin();
-      if (result.success) {
-        // Refresh auth status after login
-        await checkGitHubAuth();
-        showMessage('success', 'Successfully connected to GitHub');
-      } else {
-        showMessage('error', result.error || 'GitHub login failed');
-      }
-      return result as GitHubAuthResult;
-    } catch (err) {
-      const error = err as Error;
-      const result: GitHubAuthResult = {
-        success: false,
-        error: error.message || 'GitHub login failed',
-      };
-      showMessage('error', result.error!);
-      return result;
-    }
-  }, [checkGitHubAuth, showMessage]);
-
   // Start GitHub login (device flow) - returns verification code
   const startGitHubLogin = useCallback(async (): Promise<GitHubDeviceFlowResult> => {
     // Every entry point shares one backend attempt and must have one dialog owner.
@@ -2733,14 +2700,6 @@ const generateOperationId = useCallback((): string => {
     };
 
     try {
-      const installed = await IsGHInstalled();
-      if (changeRequestLoadIdRef.current !== loadId) return;
-      setGhInstalled(installed);
-      if (!installed) {
-        setError('gh_unavailable');
-        return;
-      }
-
       const viewerResult = await GetAuthenticatedUser();
       if (changeRequestLoadIdRef.current !== loadId) return;
       if (!viewerResult.success || !viewerResult.user?.login) {
@@ -2919,18 +2878,6 @@ const generateOperationId = useCallback((): string => {
     }
 
     try {
-      const installed = await IsGHInstalled();
-      setGhInstalled(installed);
-      if (!installed) {
-        const result: ChangeRequestCreateEligibility = {
-          status: 'ineligible',
-          code: 'gh_unavailable',
-          message: 'Connect GitHub tools to create Change Requests.',
-        };
-        setChangeRequestCreateEligibility(result);
-        return result;
-      }
-
       const viewer = await GetAuthenticatedUser();
       if (!viewer.success || !viewer.user?.login) {
         const result: ChangeRequestCreateEligibility = {
@@ -3079,28 +3026,24 @@ const generateOperationId = useCallback((): string => {
       };
     }
 
+    const fallbackError = 'Publishing did not finish. Check your GitHub connection and the project remote before retrying.';
     try {
       const result = await RepoCreateFromLocal(repoPath, name, description, isPrivate, owner || '');
       if (result.success) {
         const displayName = owner ? `${owner}/${name}` : name;
         showMessage('success', `Repository published to GitHub as ${result.repo?.fullName || displayName}`);
-
-        // Refresh status to update remote info
-        await refreshStatus();
       } else {
-        showMessage('error', 'Publishing did not finish. Your local snapshot is safe. Check GitHub connection, permissions, and the project remote before retrying.');
+        showMessage('error', result.error || fallbackError);
+      }
+      if (result.success || result.repo?.fullName) {
+        await Promise.all([refreshStatus(), refreshRemotes()]);
       }
       return result as GitHubRepoCreateResult;
     } catch {
-      const result: GitHubRepoCreateResult = {
-        success: false,
-        error: 'Publishing did not finish. Your local snapshot is safe. Check GitHub connection, permissions, and the project remote before retrying.',
-      };
-      showMessage('error', result.error!);
-
-      return result;
+      showMessage('error', fallbackError);
+      return { success: false, error: fallbackError };
     }
-  }, [repoPath, showMessage, refreshStatus]);
+  }, [repoPath, showMessage, refreshStatus, refreshRemotes]);
 
   // Load user's organizations for publish form
   const loadUserOrganizations = useCallback(async (): Promise<GitHubOrganizationsResult> => {
@@ -3135,8 +3078,8 @@ const generateOperationId = useCallback((): string => {
     return (await withOperationLock('Setting up project', async (): Promise<CreateProjectResult> => {
       const { path, remote, onStepChange, gitignoreTemplateId } = options;
 
-      if (!gitInstalled || !lfsInstalled || (!remote.skip && !ghInstalled)) {
-        const installed = await installRequiredPackages(!remote.skip);
+      if (!gitInstalled || !lfsInstalled) {
+        const installed = await installRequiredPackages();
         if (!installed) {
           return {
             success: false,
@@ -3263,7 +3206,7 @@ const generateOperationId = useCallback((): string => {
         }
       }
     })) ?? { success: false, error: 'Wait for the current operation to finish, then retry setup.' };
-  }, [withOperationLock, refreshAll, userName, userEmail, openRepo, showMessage, gitInstalled, lfsInstalled, ghInstalled, installRequiredPackages, promptForGitIdentityIfMissing]);
+  }, [withOperationLock, refreshAll, userName, userEmail, openRepo, showMessage, gitInstalled, lfsInstalled, installRequiredPackages, promptForGitIdentityIfMissing]);
 
   const startTracking = useCallback(async (): Promise<boolean> => {
     if (!repoPath) return false;
@@ -3337,7 +3280,7 @@ const generateOperationId = useCallback((): string => {
     toolchainInitializationStarted.current = true;
     const initializeToolchain = async () => {
       const status = await refreshToolchainStatus();
-      const hasMissing = !status.hasGit || !status.hasGh || !status.hasLfs;
+      const hasMissing = !status.hasGit || !status.hasLfs;
 
       if (hasMissing && isWindowsPlatform()) {
         await installRequiredPackages();
@@ -3701,8 +3644,6 @@ const generateOperationId = useCallback((): string => {
     removeAllStaleLocks,
 
     // GitHub Integration (Phase 2)
-    ghInstalled,
-    ghVersion,
     ghAuthStatus,
     isOffline,
     isCheckingGhAuth,
@@ -3729,7 +3670,6 @@ const generateOperationId = useCallback((): string => {
     changeRequestCreateEligibility,
     isCreatingChangeRequest,
     checkGitHubAuth,
-    loginGitHub,
     startGitHubLogin,
     completeGitHubLogin,
     cancelGitHubLogin,
@@ -3787,12 +3727,12 @@ const generateOperationId = useCallback((): string => {
     createBranchFromDetached,
     removeAllStaleLocks,
     // GitHub dependencies
-    ghInstalled, ghVersion, ghAuthStatus, isOffline, isCheckingGhAuth, isStartingGitHubLogin, ghRepos, isLoadingGhRepos,
+    ghAuthStatus, isOffline, isCheckingGhAuth, isStartingGitHubLogin, ghRepos, isLoadingGhRepos,
     changeRequestRepository, changeRequestViewerLogin, changeRequests, omittedExternalChangeRequestCount, changeRequestsMayHaveMore, isLoadingChangeRequests, changeRequestError,
     selectedChangeRequest, changeRequestFiles, changeRequestTotalFiles, isChangeRequestFilesTruncated, selectedChangeRequestFilePath, isLoadingChangeRequestDetail, changeRequestDetailError,
     changeRequestSnapshot, isPreparingChangeRequestSnapshot, changeRequestSnapshotError,
     changeRequestCreateEligibility, isCreatingChangeRequest,
-    checkGitHubAuth, loginGitHub, startGitHubLogin, completeGitHubLogin, cancelGitHubLogin, logoutGitHub, loadGitHubRepos, cloneGitHubRepo, publishToGitHub, loadUserOrganizations, loadChangeRequests, selectChangeRequest, selectChangeRequestFile, returnToChangeRequestOverview, clearChangeRequestState,
+    checkGitHubAuth, startGitHubLogin, completeGitHubLogin, cancelGitHubLogin, logoutGitHub, loadGitHubRepos, cloneGitHubRepo, publishToGitHub, loadUserOrganizations, loadChangeRequests, selectChangeRequest, selectChangeRequestFile, returnToChangeRequestOverview, clearChangeRequestState,
     checkChangeRequestCreateEligibility, loadChangeRequestTargets, findOpenChangeRequestForBranch, createChangeRequest,
     createProject,
   ]);

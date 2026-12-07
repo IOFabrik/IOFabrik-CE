@@ -24,7 +24,7 @@ supplements those rules; it does not replace them.
 ## Implementation conventions
 
 - Inspect existing services and frontend bindings before adding functionality.
-- Run Git, GitHub CLI, and Git LFS through `CommandRunner` and the CLI resolver.
+- Run Git and Git LFS through `CommandRunner` and the CLI resolver. Use go-github for the GitHub API.
 - Preserve the app's merge-only Git workflows.
 - Backend mutation methods return `OperationResult`; translate failures into
   clear user messages with a recovery action.

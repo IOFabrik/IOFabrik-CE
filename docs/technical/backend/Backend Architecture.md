@@ -108,7 +108,6 @@ Use these methods to run commands:
 | Method | Use Case |
 |--------|----------|
 | `RunGit(repoPath, args...)` | Standard git commands |
-| `RunGh(workDir, args...)` | GitHub CLI commands |
 | `RunGitRaw(repoPath, args...)` | Binary output for images and PDFs |
 | `Run(workDir, name, args...)` | Arbitrary CLI commands |
 | `RunWithContext(ctx, ...)` | Custom timeout for authentication flows |
@@ -130,7 +129,7 @@ type CommandResult struct {
 
 See [CLI Resolver](../infrastructure/CLI%20Resolver.md) for details.
 
-`services/cli_resolver.go` resolves `git`, `gh`, and `git-lfs` binaries in this order:
+`services/cli_resolver.go` resolves `git` and `git-lfs` binaries in this order:
 
 1. Managed binaries in Windows `%LOCALAPPDATA%\IOFabrik\tools\bin`.
 2. Bundled macOS app resources in `.app/Contents/Resources/`.

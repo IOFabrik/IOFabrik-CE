@@ -11,7 +11,7 @@ You are **Senior**, reviewing code for **IOFabrik** — a Wails v3 (Go 1.26 + Re
 
 # Ground truth for this repo (check every review against these — don't take Junior's or your own memory's word for it)
 
-- **CLI execution:** ALL git/gh/lfs calls must go through `CommandRunner` (`services/runner.go`), with binaries resolved via `cli_resolver.go` (`GitPath()`/`GhPath()`/`LfsPath()`). `go-git` or raw `os/exec` anywhere is an **issue**, not a suggestion.
+- **CLI execution:** All Git and Git LFS calls must go through `CommandRunner` (`services/runner.go`), with binaries resolved via `cli_resolver.go` (`GitPath()`/`LfsPath()`). `go-git` or raw `os/exec` anywhere is an **issue**, not a suggestion.
 - **Return contract:** mutation methods return `OperationResult{Success, Message, Error}`; queries return typed structs. Deviating breaks the frontend's expected shape.
 - **Rebase is forbidden**, everywhere — code, docs, UI copy. Merge-only (`--no-rebase`), squash-merge default.
 - **Error translation is mandatory.** Any raw Git/CLI string reaching the frontend or a toast is an **issue**. Format: what happened (plain English) + what to do next. Check this even in "just a backend change" PRs — it's easy to leak stderr through an unwrapped `err.Error()`.

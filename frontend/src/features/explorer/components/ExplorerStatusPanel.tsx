@@ -86,7 +86,6 @@ interface ExplorerStatusPanelProps {
   isPublishing?: boolean;
   /** True when any mutating git operation is running anywhere in the app */
   operationInProgress?: boolean;
-  ghInstalled?: boolean;
   gitInstalled?: boolean;
   lfsInstalled?: boolean;
   isInstallingPackages?: boolean;
@@ -175,7 +174,6 @@ function ExplorerStatusPanel({
   isSyncing = false,
   isPublishing = false,
   operationInProgress = false,
-  ghInstalled = false,
   gitInstalled = true,
   lfsInstalled = true,
   isInstallingPackages = false,
@@ -330,9 +328,6 @@ function ExplorerStatusPanel({
             onConnectGitHub={onConnectGitHub}
             onLoadOrganizations={onLoadOrganizations}
             isPublishing={isPublishing}
-            ghInstalled={ghInstalled}
-            onInstallRequiredPackages={onInstallRequiredPackages}
-            isInstallingPackages={isInstallingPackages}
             ghAuthStatus={ghAuthStatus}
             repoPath={repoPath}
           />

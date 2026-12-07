@@ -1,246 +1,268 @@
 package services
 
 import (
-	"os"
+	"context"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
-	"runtime"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/zalando/go-keyring"
 )
 
-// Exercise the real start path with the two messages emitted by gh. The
-// subprocess remains alive, just as it does while waiting for browser sign-in.
-func TestGitHubDeviceFlowSupportedCodeMessages(t *testing.T) {
-	for _, message := range []string{
-		"! First copy your one-time code: ABCD-1234",
-		"! One-time code (ABCD-1234) copied to clipboard",
+const githubTestTokenPair = `{"access_token":"ghu_fixture","refresh_token":"ghr_fixture","expires_in":28800}`
+
+func githubAuthFixture(t *testing.T, handler http.HandlerFunc) *GitHubService {
+	t.Helper()
+	keyring.MockInit()
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+	g := NewGitHubService()
+	g.session = &githubAppSession{
+		clientID: "test-app", oauthURL: server.URL, apiURL: server.URL + "/",
+		httpClient: server.Client(), lockPath: filepath.Join(t.TempDir(), "credentials.lock"),
+	}
+	t.Cleanup(func() { g.AuthLoginCancel() })
+	return g
+}
+
+func TestGitHubDeviceFlowAndSignOut(t *testing.T) {
+	var starts, polls atomic.Int32
+	g := githubAuthFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/login/device/code":
+			starts.Add(1)
+			if r.Method != http.MethodPost || r.FormValue("client_id") != "test-app" || r.FormValue("scope") != "offline_access" {
+				t.Error("device request missing App client ID or offline access")
+			}
+			io.WriteString(w, `{"device_code":"private-code","user_code":"ABCD-EFGH","expires_in":10,"interval":1}`)
+		case "/login/oauth/access_token":
+			if r.Method != http.MethodPost || r.FormValue("grant_type") != "urn:ietf:params:oauth:grant-type:device_code" ||
+				r.FormValue("device_code") != "private-code" || r.FormValue("client_id") != "test-app" || r.FormValue("client_secret") != "" {
+				t.Error("unexpected device poll parameters")
+			}
+			if polls.Add(1) == 1 {
+				io.WriteString(w, `{"error":"authorization_pending"}`)
+				return
+			}
+			io.WriteString(w, githubTestTokenPair)
+		case "/user":
+			if r.Header.Get("Authorization") != "Bearer ghu_fixture" {
+				t.Error("identity request missing App access token")
+			}
+			io.WriteString(w, `{"login":"fixture-user","id":123,"name":"Fixture User","type":"User"}`)
+		default:
+			t.Errorf("unexpected endpoint %s", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+
+	results := make(chan GitHubDeviceFlowResult, 4)
+	for range cap(results) {
+		go func() { results <- g.AuthLoginStart() }()
+	}
+	for range cap(results) {
+		if result := <-results; !result.Success || result.UserCode != "ABCD-EFGH" || result.VerificationURL != githubDeviceVerificationURL {
+			t.Fatalf("device sign-in did not start: %+v", result)
+		}
+	}
+	for range 4 {
+		if got := g.AuthLoginComplete(); !got.Pending {
+			t.Fatalf("verification was not pending: %+v", got)
+		}
+	}
+	if got := polls.Load(); got != 0 {
+		t.Fatalf("polling started before GitHub's interval: %d calls", got)
+	}
+	if result := awaitGitHubDeviceFlow(t, g); !result.Success || starts.Load() != 1 || polls.Load() != 2 {
+		t.Fatalf("sign-in failed or repeated requests: %+v, %d starts, %d polls", result, starts.Load(), polls.Load())
+	}
+	if user := g.GetAuthenticatedUser(); !user.Success || user.User.ID != "123" || user.User.Login != "fixture-user" {
+		t.Fatalf("unexpected authenticated user: %+v", user)
+	}
+	if status := g.AuthStatus(); !status.LoggedIn || status.Protocol != "https" || status.AccountType != "user" || status.Host != githubHost {
+		t.Fatalf("unexpected sign-in status: %+v", status)
+	}
+	if result := g.AuthLogout(); !result.Success {
+		t.Fatalf("sign-out failed: %+v", result)
+	}
+	if status := g.AuthStatus(); status.LoggedIn || status.ErrorCode != GitHubChangeRequestErrorAuthRequired {
+		t.Fatalf("sign-out retained GitHub credentials: %+v", status)
+	}
+}
+
+func TestGitHubDeviceFlowCancelDuringStartup(t *testing.T) {
+	arrived := make(chan struct{})
+	g := githubAuthFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		// Parse the form so the transport can associate cancellation with the
+		// request while the handler waits to send its response.
+		if err := r.ParseForm(); err != nil {
+			t.Error(err)
+		}
+		close(arrived)
+		select {
+		case <-r.Context().Done():
+		case <-time.After(5 * time.Second):
+			t.Error("cancellation did not reach device endpoint")
+		}
+	})
+	result := make(chan GitHubDeviceFlowResult, 1)
+	go func() { result <- g.AuthLoginStart() }()
+	<-arrived
+	g.AuthLoginCancel()
+	if got := <-result; !got.Cancelled || got.Success {
+		t.Fatalf("sign-in did not cancel: %+v", got)
+	}
+	if _, err := g.session.loadToken(); !errors.Is(err, errGitHubAuthRequired) {
+		t.Fatalf("cancelled sign-in stored a session: %v", err)
+	}
+}
+
+func TestGitHubDeviceFlowTerminalResponses(t *testing.T) {
+	for _, tc := range []struct {
+		name, reply, wantError string
+	}{
+		{"declined", `{"error":"access_denied"}`, "declined"},
+		{"expired", `{"error":"expired_token"}`, "expired"},
+		{"slow down", `{"error":"slow_down","interval":6}`, "expired"},
+		{"malformed", `{"access_token":"ghu_fixture"}`, "could not finish"},
 	} {
-		t.Run(message, func(t *testing.T) {
-			installFakeGh(t, "#!/bin/sh\nprintf '%s\\n' '"+message+"' >&2\nexec sleep 60\n")
-			service := NewGitHubService()
-			t.Cleanup(func() { service.AuthLoginCancel() })
-			result := make(chan GitHubDeviceFlowResult, 1)
-			go func() { result <- service.AuthLoginStart() }()
-			select {
-			case got := <-result:
-				if !got.Success || got.UserCode != "ABCD-1234" {
-					t.Fatal("supported device-code message was rejected")
+		t.Run(tc.name, func(t *testing.T) {
+			var polls atomic.Int32
+			g := githubAuthFixture(t, func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/login/device/code" {
+					io.WriteString(w, `{"device_code":"private-code","user_code":"ABCD-EFGH","expires_in":3,"interval":1}`)
+					return
 				}
-			case <-time.After(time.Second):
-				service.AuthLoginCancel()
-				<-result
-				t.Fatal("supported device-code message left Connect waiting")
+				polls.Add(1)
+				io.WriteString(w, tc.reply)
+			})
+			if got := g.AuthLoginStart(); !got.Success {
+				t.Fatalf("failed to start: %+v", got)
+			}
+			if got := awaitGitHubDeviceFlow(t, g); got.Success || !strings.Contains(got.Error, tc.wantError) || polls.Load() != 1 {
+				t.Fatalf("unexpected terminal result: %+v, %d polls", got, polls.Load())
+			}
+			if _, err := g.session.loadToken(); !errors.Is(err, errGitHubAuthRequired) {
+				t.Fatalf("failed sign-in stored a session: %v", err)
 			}
 		})
 	}
 }
 
-func deviceFlowAttempt(service *GitHubService) *githubAuthAttempt {
-	service.authMu.Lock()
-	defer service.authMu.Unlock()
-	return service.authAttempt
-}
-
-func awaitDeviceFlowResult(t *testing.T, results <-chan GitHubDeviceFlowResult) GitHubDeviceFlowResult {
+func awaitGitHubDeviceFlow(t *testing.T, g *GitHubService) GitHubAuthResult {
 	t.Helper()
+	g.authMu.Lock()
+	attempt := g.authAttempt
+	g.authMu.Unlock()
 	select {
-	case result := <-results:
-		return result
-	case <-time.After(3 * time.Second):
-		t.Fatal("device-flow request did not finish")
-		return GitHubDeviceFlowResult{}
+	case <-attempt.done:
+		return g.AuthLoginComplete()
+	case <-time.After(12 * time.Second):
+		t.Fatal("device flow did not finish")
+		return GitHubAuthResult{}
 	}
 }
 
-func waitForDeviceFile(t *testing.T, path string) {
-	t.Helper()
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		if _, err := os.Stat(path); err == nil {
+func TestGitHubRefreshRotatesCredentialPairOnlyOnce(t *testing.T) {
+	var refreshes atomic.Int32
+	g := githubAuthFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		refreshes.Add(1)
+		if r.URL.Path != "/login/oauth/access_token" || r.FormValue("grant_type") != "refresh_token" ||
+			r.FormValue("refresh_token") != "ghr_old" || r.FormValue("client_id") != "test-app" || r.FormValue("client_secret") != "" {
+			t.Error("unexpected token refresh request")
+		}
+		io.WriteString(w, githubTestTokenPair)
+	})
+	if err := g.session.saveToken(githubAppToken{AccessToken: "ghu_old", RefreshToken: "ghr_old", ExpiresAt: time.Now().Add(-time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	// Independent sessions share only the OS credential store and file lock.
+	var requests sync.WaitGroup
+	for range 8 {
+		requests.Go(func() {
+			session := *g.session
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if token, err := session.accessToken(ctx); err != nil || token != "ghu_fixture" {
+				t.Errorf("refresh did not return rotated credential: %v", err)
+			}
+		})
+	}
+	requests.Wait()
+	if token, err := g.session.loadToken(); err != nil || token.RefreshToken != "ghr_fixture" || !token.usable() || refreshes.Load() != 1 {
+		t.Fatalf("refresh did not persist rotated pair: %v, %d refreshes", err, refreshes.Load())
+	}
+}
+
+func TestGitHubAuthRevokedCredentialsAndKeyringFailure(t *testing.T) {
+	g := githubAuthFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/user" {
+			w.WriteHeader(http.StatusUnauthorized)
+			io.WriteString(w, `{"message":"Bad credentials"}`)
 			return
 		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	t.Fatal("device-flow subprocess did not reach the test barrier")
-}
-
-func TestGitHubDeviceFlowCoalescesStartsAndPreservesSettings(t *testing.T) {
-	dir := t.TempDir()
-	t.Setenv("IOFABRIK_DEVICE_FLOW_TEST_DIR", dir)
-	config := filepath.Join(dir, "config.yml")
-	settings := "clipboard: true\ngit_protocol: https\n"
-	if err := os.WriteFile(config, []byte(settings), 0600); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("GH_CONFIG_DIR", dir)
-	installFakeGh(t, `#!/usr/bin/python3
-import os, sys, time
-d = os.environ['IOFABRIK_DEVICE_FLOW_TEST_DIR']
-with open(d + '/launches', 'a') as f:
-    f.write(' '.join(sys.argv[1:]) + '\n')
-while not os.path.exists(d + '/release'):
-    time.sleep(0.005)
-print('! First copy your one-time code: ABCD-1234', file=sys.stderr, flush=True)
-time.sleep(60)
-`)
-	service := NewGitHubService()
-	t.Cleanup(func() { service.AuthLoginCancel() })
-	results := make(chan GitHubDeviceFlowResult, 2)
-	go func() { results <- service.AuthLoginStart() }()
-	waitForDeviceFile(t, filepath.Join(dir, "launches"))
-	first := deviceFlowAttempt(service)
-	go func() { results <- service.AuthLoginStart() }()
-	if err := os.WriteFile(filepath.Join(dir, "release"), nil, 0600); err != nil {
-		t.Fatal(err)
-	}
-	for i := 0; i < 2; i++ {
-		if !awaitDeviceFlowResult(t, results).Success {
-			t.Fatal("overlapping Connect request failed")
-		}
-	}
-	if deviceFlowAttempt(service) != first {
-		t.Fatal("overlapping start replaced the current process")
-	}
-	launches, err := os.ReadFile(filepath.Join(dir, "launches"))
-	if err != nil || strings.Count(string(launches), "\n") != 1 || !strings.Contains(string(launches), "--clipboard=false") {
-		t.Fatal("expected one CLI invocation with clipboard disabled")
-	}
-	stored, err := os.ReadFile(config)
-	if err != nil || string(stored) != settings {
-		t.Fatal("saved CLI settings changed")
-	}
-}
-
-func TestGitHubDeviceFlowCancelDuringStartupReapsProcess(t *testing.T) {
-	dir := t.TempDir()
-	t.Setenv("IOFABRIK_DEVICE_FLOW_TEST_DIR", dir)
-	installFakeGh(t, `#!/usr/bin/python3
-import os, time
-with open(os.environ['IOFABRIK_DEVICE_FLOW_TEST_DIR'] + '/pid', 'w') as f:
-    f.write(str(os.getpid()))
-time.sleep(60)
-`)
-	service := NewGitHubService()
-	results := make(chan GitHubDeviceFlowResult, 1)
-	t.Cleanup(func() { service.AuthLoginCancel() })
-	go func() { results <- service.AuthLoginStart() }()
-	waitForDeviceFile(t, filepath.Join(dir, "pid"))
-	attempt := deviceFlowAttempt(service)
-	service.AuthLoginCancel()
-	got := awaitDeviceFlowResult(t, results)
-	if got.Success || !got.Cancelled || got.Error != "" {
-		t.Fatal("intentional cancellation surfaced as an authentication failure")
-	}
-	select {
-	case <-attempt.done:
-	default:
-		t.Fatal("cancel returned before the command was reaped")
-	}
-	if runtime.GOOS == "linux" {
-		pid, err := os.ReadFile(filepath.Join(dir, "pid"))
-		if err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		io.WriteString(w, `{"error":"bad_refresh_token"}`)
+	})
+	for _, expiresAt := range []time.Time{time.Now().Add(time.Hour), time.Now().Add(-time.Hour)} {
+		if err := g.session.saveToken(githubAppToken{AccessToken: "ghu_revoked", RefreshToken: "ghr_revoked", ExpiresAt: expiresAt}); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := os.Stat(filepath.Join("/proc", string(pid))); !os.IsNotExist(err) {
-			t.Fatal("cancelled subprocess still exists")
+		if status := g.AuthStatus(); status.LoggedIn || status.ErrorCode != GitHubChangeRequestErrorAuthRequired || strings.Contains(status.Error, "ghu_") {
+			t.Fatalf("revoked session did not require sign-in: %+v", status)
 		}
 	}
-}
-
-func TestGitHubDeviceFlowOldCleanupPreservesNewAttempt(t *testing.T) {
-	installFakeGh(t, "#!/bin/sh\nprintf '%s\\n' '! One-time code (ABCD-1234) copied to clipboard' >&2\nexec sleep 60\n")
-	service := NewGitHubService()
-	if !service.AuthLoginStart().Success {
-		t.Fatal("could not start initial attempt")
-	}
-	old := deviceFlowAttempt(service)
-	t.Cleanup(func() { old.cancel(); <-old.done })
-	// Force the reported ordering: a newer attempt is registered before the
-	// cancelled older process finishes draining and runs its cleanup.
-	service.authMu.Lock()
-	service.authAttempt = nil
-	service.authMu.Unlock()
-	if !service.AuthLoginStart().Success {
-		t.Fatal("could not start replacement attempt")
-	}
-	newer := deviceFlowAttempt(service)
-	t.Cleanup(func() { service.AuthLoginCancel() })
-	old.cancel()
-	select {
-	case <-old.done:
-	case <-time.After(3 * time.Second):
-		t.Fatal("old process was not reaped")
-	}
-	service.cancelAuthAttempt(old) // A stale completion must also be harmless.
-	if deviceFlowAttempt(service) != newer || newer.ctx.Err() != nil {
-		t.Fatal("old cleanup cleared or cancelled the newer attempt")
+	keyring.MockInitWithError(errors.New("inaccessible fixture keyring"))
+	t.Cleanup(keyring.MockInit)
+	if status := g.AuthStatus(); status.LoggedIn || !strings.Contains(status.Error, "credential store") {
+		t.Fatalf("inaccessible keyring did not give a recovery action: %+v", status)
 	}
 }
 
-func TestGitHubDeviceFlowShutdownReapsActiveProcess(t *testing.T) {
-	installFakeGh(t, "#!/bin/sh\nprintf '%s\\n' '! First copy your one-time code: ABCD-1234' >&2\nexec sleep 60\n")
-	service := NewGitHubService()
-	t.Cleanup(func() { service.AuthLoginCancel() })
-	if !service.AuthLoginStart().Success {
-		t.Fatal("could not start sign-in")
-	}
-	attempt := deviceFlowAttempt(service)
-	if err := service.ServiceShutdown(); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case <-attempt.done:
-	default:
-		t.Fatal("shutdown returned before reaping the sign-in process")
-	}
-	if deviceFlowAttempt(service) != nil {
-		t.Fatal("shutdown left an active attempt")
-	}
-}
-
-func TestGitHubDeviceFlowFailureOutcomesAndRedaction(t *testing.T) {
-	logger := GetDebugLogger()
-	wasEnabled := logger.IsEnabled()
-	logger.SetEnabled(true)
-	t.Cleanup(func() { logger.SetEnabled(wasEnabled) })
-	for _, test := range []struct {
-		name, script, outcome, recovery string
+func TestGitHubCredentialsDoNotFollowCrossOriginRedirects(t *testing.T) {
+	var forwarded atomic.Bool
+	untrusted := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		forwarded.Store(true)
+	}))
+	defer untrusted.Close()
+	for _, tc := range []struct {
+		name string
+		path string
 	}{
-		{"timeout", "#!/bin/sh\nexec sleep 60\n", "code_timeout", "Check your internet connection"},
-		{"early exit", "#!/bin/sh\nprintf '%s\\n' 'failure ghp_fakeSecret ABCD-1234' >&2\nexit 7\n", "process_exit", "sign-in stopped"},
-		{"unsupported output", "#!/bin/sh\nprintf '%s\\n' '! One-time code: unsupported' >&2\nexec sleep 60\n", "unrecognized_output", "code could not be read"},
-		{"EOF without code", "#!/bin/sh\nprintf '%s\\n' 'unknown output' >&2\n", "unrecognized_output", "code could not be read"},
-		{"missing executable", "#!/missing/device-flow-test-interpreter\n", "start_failed", "Check that GitHub CLI is installed"},
-		{"reader error", "#!/usr/bin/python3\nimport sys\nsys.stderr.write('x' * 70000)\n", "read_error", "code could not be read"},
+		{"device code", "/login/device/code"},
+		{"refresh token", "/login/oauth/access_token"},
+		{"access token", "/user"},
 	} {
-		t.Run(test.name, func(t *testing.T) {
-			logger.Clear()
-			installFakeGh(t, test.script)
-			service := NewGitHubService()
-			got := service.authLoginStart(150 * time.Millisecond)
-			if got.Success || got.Cancelled || !strings.Contains(got.Error, test.recovery) {
-				t.Fatal("failure did not return the expected recovery guidance")
-			}
-			// Wait for post-command diagnostics/cleanup before inspecting them.
-			if attempt := deviceFlowAttempt(service); attempt != nil {
-				<-attempt.done
-			}
-			entries := logger.GetEntries(LogFilter{})
-			found := false
-			for _, entry := range entries {
-				if entry.Source == "GitHubService.AuthLoginStart" {
-					found = true
-					if entry.Message != "Device flow: "+test.outcome {
-						t.Fatalf("wrong diagnostic outcome: %s", entry.Message)
-					}
-					if strings.Contains(entry.Details.Stderr, "ghp_fakeSecret") || strings.Contains(entry.Details.Stderr, "ABCD-1234") {
-						t.Fatal("sensitive authentication output reached diagnostics")
-					}
+		t.Run(tc.name, func(t *testing.T) {
+			g := githubAuthFixture(t, func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != tc.path {
+					t.Errorf("unexpected endpoint %s", r.URL.Path)
 				}
+				http.Redirect(w, r, untrusted.URL, http.StatusTemporaryRedirect)
+			})
+			session := githubAppToken{AccessToken: "ghu_redirect_fixture", RefreshToken: "ghr_redirect_fixture"}
+			if tc.name == "refresh token" {
+				session.ExpiresAt = time.Now().Add(-time.Hour)
 			}
-			if !found {
-				t.Fatal("missing diagnostic outcome")
+			if err := g.session.saveToken(session); err != nil {
+				t.Fatal(err)
+			}
+			if tc.name == "device code" {
+				if g.AuthLoginStart().Success {
+					t.Fatal("device flow accepted redirect")
+				}
+			} else if g.AuthStatus().LoggedIn {
+				t.Fatal("authentication accepted redirect")
+			}
+			if forwarded.Load() {
+				t.Fatal("request was redirected to another origin")
 			}
 		})
 	}

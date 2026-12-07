@@ -40,13 +40,11 @@ function ExplorerPage(): JSX.Element {
     installRequiredPackages,
     publishToGitHub,
     loadUserOrganizations,
-    refreshRemotes,
     hasRemote,
     isLoading,
     gitInstalled,
     lfsInstalled,
     isInstallingPackages,
-    ghInstalled,
     ghAuthStatus,
   } = useRepo();
   const {
@@ -104,14 +102,11 @@ function ExplorerPage(): JSX.Element {
   ): Promise<void> => {
     setIsPublishing(true);
     try {
-      const result = await publishToGitHub(name, '', isPrivate, owner);
-      if (result.success) {
-        await refreshRemotes();
-      }
+      await publishToGitHub(name, '', isPrivate, owner);
     } finally {
       setIsPublishing(false);
     }
-  }, [publishToGitHub, refreshRemotes]);
+  }, [publishToGitHub]);
 
   // Handle GitHub connect from banner
   const handleConnectGitHub = useCallback(async (): Promise<void> => {
@@ -269,7 +264,6 @@ function ExplorerPage(): JSX.Element {
             lfsInstalled={lfsInstalled}
             isInstallingPackages={isInstallingPackages}
             isPublishing={isPublishing}
-            ghInstalled={ghInstalled}
             ghAuthStatus={ghAuthStatus}
           />
         )}

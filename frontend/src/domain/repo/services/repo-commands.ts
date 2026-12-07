@@ -40,7 +40,6 @@ export {
 } from '../../../../bindings/iofabrik/services/gitservice';
 
 export {
-  AuthLogin,
   AuthLoginStart,
   AuthLoginComplete,
   AuthLoginCancel,

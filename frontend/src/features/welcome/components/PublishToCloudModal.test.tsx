@@ -11,7 +11,6 @@ describe('PublishToCloudModal', () => {
         open
         onOpenChange={vi.fn()}
         onConnectGitHub={onConnectGitHub}
-        ghInstalled
         ghAuthStatus={{ loggedIn: false, username: '' }}
       />,
     );
@@ -23,19 +22,4 @@ describe('PublishToCloudModal', () => {
     expect(screen.queryByRole('button', { name: 'Publish to Cloud' })).not.toBeInTheDocument();
   });
 
-  it('shows the tool check action instead of a disabled connect button when GitHub CLI is missing', () => {
-    render(
-      <PublishToCloudModal
-        open
-        onOpenChange={vi.fn()}
-        onInstallRequiredPackages={vi.fn()}
-        ghInstalled={false}
-        ghAuthStatus={{ loggedIn: false, username: '' }}
-      />,
-    );
-
-    expect(screen.getByRole('button', { name: 'Check supporting tools' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Connect GitHub' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Cancel' })).not.toBeInTheDocument();
-  });
 });

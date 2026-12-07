@@ -2,247 +2,185 @@ package services
 
 import (
 	"context"
-	"fmt"
-	"regexp"
-	"strings"
-	"sync"
+	"errors"
+	"net/url"
 	"time"
 )
+
+const githubDeviceVerificationURL = "https://github.com/login/device"
 
 type githubAuthAttempt struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 	ready  chan struct{}
 	done   chan struct{}
-	result GitHubDeviceFlowResult // Written once, before ready closes.
+	device GitHubDeviceFlowResult // Published by closing ready.
+	result GitHubAuthResult       // Published by closing done.
 }
 
-func (g *GitHubService) authLoginStart(codeTimeout time.Duration) GitHubDeviceFlowResult {
+type githubDeviceCodeReply struct {
+	DeviceCode string `json:"device_code"`
+	UserCode   string `json:"user_code"`
+	ExpiresIn  int    `json:"expires_in"`
+	Interval   int    `json:"interval"`
+}
+
+// AuthLoginStart requests a verification code. Concurrent starts share the
+// active attempt, and GitHub is polled only at its specified interval.
+func (g *GitHubService) AuthLoginStart() GitHubDeviceFlowResult {
+	if g.session.clientID == "" {
+		return GitHubDeviceFlowResult{Error: "This build has no GitHub App configured. Install a release that supports GitHub sign-in."}
+	}
 	g.authMu.Lock()
 	attempt := g.authAttempt
+	if attempt != nil {
+		select {
+		case <-attempt.done:
+			attempt = nil
+		default:
+		}
+	}
 	if attempt == nil {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+		ctx, cancel := context.WithCancel(context.Background())
 		attempt = &githubAuthAttempt{ctx: ctx, cancel: cancel, ready: make(chan struct{}), done: make(chan struct{})}
 		g.authAttempt = attempt
-		go g.runDeviceFlow(attempt, codeTimeout)
+		go g.runGitHubDeviceFlow(attempt)
 	}
 	g.authMu.Unlock()
+
 	<-attempt.ready
-	return attempt.result
+	return attempt.device
 }
 
-func (g *GitHubService) cancelAuthAttempt(attempt *githubAuthAttempt) {
+// AuthLoginComplete reports the attempt result. It never issues another poll.
+func (g *GitHubService) AuthLoginComplete() GitHubAuthResult {
+	g.authMu.Lock()
+	attempt := g.authAttempt
+	g.authMu.Unlock()
 	if attempt == nil {
+		return GitHubAuthResult{Error: "Start GitHub sign-in to get a new verification code."}
+	}
+	select {
+	case <-attempt.done:
+		return attempt.result
+	default:
+		return GitHubAuthResult{Pending: true}
+	}
+}
+
+func (g *GitHubService) AuthLoginCancel() GitHubAuthResult {
+	g.authMu.Lock()
+	attempt := g.authAttempt
+	if attempt != nil {
+		g.authAttempt = nil
+		attempt.cancel()
+	}
+	g.authMu.Unlock()
+	if attempt != nil {
+		<-attempt.done
+	}
+	return GitHubAuthResult{Success: true}
+}
+
+func (g *GitHubService) runGitHubDeviceFlow(attempt *githubAuthAttempt) {
+	defer attempt.cancel()
+	var code githubDeviceCodeReply
+	ctx, cancel := context.WithTimeout(attempt.ctx, githubRequestTimeout)
+	err := g.session.postForm(ctx, "/login/device/code", url.Values{
+		"client_id": {g.session.clientID}, "scope": {"offline_access"},
+	}, &code)
+	cancel()
+	g.authMu.Lock()
+	cancelled := attempt.ctx.Err() != nil || g.authAttempt != attempt
+	if err != nil || code.DeviceCode == "" || code.UserCode == "" || code.ExpiresIn <= 0 || code.Interval < 0 || cancelled {
+		attempt.device = GitHubDeviceFlowResult{
+			Error: "GitHub could not send a verification code. Check your connection and try again.",
+		}
+		if cancelled {
+			attempt.device = GitHubDeviceFlowResult{Cancelled: true}
+		}
+		attempt.result = GitHubAuthResult{Error: attempt.device.Error}
+		close(attempt.done)
+		close(attempt.ready)
+		g.authMu.Unlock()
 		return
 	}
-	g.authMu.Lock()
-	if g.authAttempt == attempt {
-		g.authAttempt = nil
-		attempt.cancel()
-	}
+
+	attempt.device = GitHubDeviceFlowResult{Success: true, UserCode: code.UserCode, VerificationURL: githubDeviceVerificationURL}
+	close(attempt.ready)
 	g.authMu.Unlock()
-	<-attempt.done
+	defer close(attempt.done)
+	ctx, cancel = context.WithTimeout(attempt.ctx, time.Duration(code.ExpiresIn)*time.Second)
+	defer cancel()
+	attempt.result = g.finishGitHubDeviceFlow(ctx, attempt, code)
 }
 
-func (g *GitHubService) runDeviceFlow(attempt *githubAuthAttempt, codeTimeout time.Duration) {
-	output := &githubDeviceFlowOutput{codes: make(chan string, 1)}
-	finished := make(chan CommandResult, 1)
-	go func() {
-		// Override clipboard mode for this invocation only, leaving saved gh
-		// settings intact. Parsing also accepts the supported clipboard message.
-		result := g.runner.runWithStderr(attempt.ctx, output, GhPath(), "auth", "login", "--hostname", githubHost, "--git-protocol", "https", "--web", "--clipboard=false")
-		output.flush()
-		finished <- result
-	}()
-
-	timer := time.NewTimer(codeTimeout)
+func (g *GitHubService) finishGitHubDeviceFlow(ctx context.Context, attempt *githubAuthAttempt, code githubDeviceCodeReply) GitHubAuthResult {
+	interval := time.Duration(code.Interval) * time.Second
+	if interval == 0 {
+		interval = 5 * time.Second
+	}
+	form := url.Values{
+		"client_id":   {g.session.clientID},
+		"device_code": {code.DeviceCode},
+		"grant_type":  {"urn:ietf:params:oauth:grant-type:device_code"},
+	}
+	timer := time.NewTimer(interval)
 	defer timer.Stop()
-	var result GitHubDeviceFlowResult
-	var commandResult CommandResult
-	var reaped bool
-	outcome := "code_received"
-	select {
-	case code := <-output.codes:
-		result = GitHubDeviceFlowResult{Success: true, UserCode: code, VerificationURL: "https://github.com/login/device"}
-	case commandResult = <-finished:
-		reaped = true
-		select {
-		case code := <-output.codes:
-			result = GitHubDeviceFlowResult{Success: true, UserCode: code, VerificationURL: "https://github.com/login/device"}
-		default:
-			outcome = "process_exit"
-			if commandResult.Success {
-				outcome = "unrecognized_output"
-			} else if commandResult.ExitCode == -1 {
-				outcome = "start_failed"
-			}
-			if output.readFailed() {
-				outcome = "read_error"
-			}
-		}
-	case <-attempt.ctx.Done():
-		outcome = "cancelled"
-	case <-timer.C:
-		outcome = "code_timeout"
-		if output.readFailed() {
-			outcome = "read_error"
-		} else if output.hasCodePrompt() {
-			outcome = "unrecognized_output"
-		}
-	}
-
-	// Check ownership before publishing a code, including when cancellation
-	// and code delivery become ready together.
-	g.authMu.Lock()
-	if g.authAttempt != attempt || attempt.ctx.Err() == context.Canceled {
-		outcome = "cancelled"
-	} else if attempt.ctx.Err() == context.DeadlineExceeded {
-		outcome = "code_timeout"
-	}
-	if outcome != "code_received" {
-		result = deviceFlowFailure(outcome)
-		attempt.cancel()
-	}
-	g.authMu.Unlock()
-
-	// Failed starts return only after the process has been reaped. Successful
-	// starts publish the code immediately and keep draining stderr until exit.
-	if !result.Success && !reaped {
-		commandResult = <-finished
-		reaped = true
-	}
-	if result.Success {
-		attempt.result = result
-		close(attempt.ready)
-	}
-	if !reaped {
-		commandResult = <-finished
-	}
-	if result.Success && !commandResult.Success {
-		outcome = "process_exit"
-		if attempt.ctx.Err() == context.Canceled {
-			outcome = "cancelled"
-		} else if attempt.ctx.Err() == context.DeadlineExceeded {
-			outcome = "auth_timeout"
-		}
-	}
-	attempt.cancel()
-	GetDebugLogger().Log(LogLevelInfo, LogCategoryCommand, "GitHubService.AuthLoginStart",
-		"Device flow: "+outcome, LogDetails{
-			ExitCode: commandResult.ExitCode,
-			Stderr:   output.diagnostics(),
-			Error:    sanitize(commandResult.Error),
-		}, 0)
-	g.authMu.Lock()
-	if g.authAttempt == attempt {
-		g.authAttempt = nil
-	}
-	g.authMu.Unlock()
-	if !result.Success {
-		// Diagnostics and cleanup finish before returning an error, so an
-		// immediate retry starts a fresh process.
-		attempt.result = result
-		close(attempt.ready)
-	}
-	close(attempt.done)
-}
-
-func deviceFlowFailure(outcome string) GitHubDeviceFlowResult {
-	switch outcome {
-	case "cancelled":
-		return GitHubDeviceFlowResult{Cancelled: true}
-	case "code_timeout":
-		return GitHubDeviceFlowResult{Error: "GitHub took too long to send a verification code. Check your internet connection and try connecting again."}
-	case "start_failed":
-		return GitHubDeviceFlowResult{Error: "GitHub sign-in could not start. Check that GitHub CLI is installed and try connecting again."}
-	case "unrecognized_output", "read_error":
-		return GitHubDeviceFlowResult{Error: "The GitHub verification code could not be read. Try connecting again. If this continues, update GitHub CLI."}
-	default:
-		return GitHubDeviceFlowResult{Error: "GitHub sign-in stopped before sending a verification code. Check your internet connection and try connecting again."}
-	}
-}
-
-var (
-	githubDeviceCodePattern = regexp.MustCompile(`(?i)code\s*(?::\s*|\(\s*)([A-Z0-9]{4}-[A-Z0-9]{4})\b`)
-	githubCodeRedaction     = regexp.MustCompile(`(?i)\b[A-Z0-9]{4}-[A-Z0-9]{4}\b`)
-	githubANSIPattern       = regexp.MustCompile(`\x1b\[[0-9;]*[A-Za-z]`)
-)
-
-// githubDeviceFlowOutput parses complete stderr lines while retaining only
-// bounded, redacted diagnostics. Its writer is also drained after code delivery.
-type githubDeviceFlowOutput struct {
-	mu          sync.Mutex
-	codes       chan string
-	pending     string
-	diagnostic  string
-	codePrompt  bool
-	readFailure bool
-}
-
-func (o *githubDeviceFlowOutput) Write(data []byte) (int, error) {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	o.pending += string(data)
 	for {
-		line, rest, found := strings.Cut(o.pending, "\n")
-		if !found {
-			break
-		}
-		o.pending = rest
-		if len(line) > 64*1024 {
-			o.pending = ""
-			o.readFailure = true
-			return 0, fmt.Errorf("device-flow stderr line exceeded limit")
-		}
-		o.line(line)
-	}
-	if len(o.pending) > 64*1024 {
-		o.pending = ""
-		o.readFailure = true
-		return 0, fmt.Errorf("device-flow stderr line exceeded limit")
-	}
-	return len(data), nil
-}
-
-func (o *githubDeviceFlowOutput) line(line string) {
-	line = githubANSIPattern.ReplaceAllString(line, "")
-	o.codePrompt = o.codePrompt || strings.Contains(strings.ToLower(line), "code")
-	if match := githubDeviceCodePattern.FindStringSubmatch(line); len(match) == 2 {
 		select {
-		case o.codes <- strings.ToUpper(match[1]):
-		default:
+		case <-ctx.Done():
+			return githubDeviceContextResult(ctx.Err())
+		case <-timer.C:
 		}
+		var reply githubOAuthTokenReply
+		if err := g.session.postForm(ctx, "/login/oauth/access_token", form, &reply); err != nil {
+			if ctx.Err() != nil {
+				return githubDeviceContextResult(ctx.Err())
+			}
+			return GitHubAuthResult{Error: "GitHub sign-in could not finish. Check your connection and try again."}
+		}
+		switch reply.Error {
+		case "authorization_pending":
+		case "slow_down":
+			interval = max(interval+5*time.Second, time.Duration(reply.Interval)*time.Second)
+		case "expired_token":
+			return githubDeviceContextResult(context.DeadlineExceeded)
+		case "access_denied":
+			return GitHubAuthResult{Error: "GitHub sign-in was declined. Connect again to get a new code."}
+		case "":
+			token, err := reply.token()
+			if err == nil {
+				return g.acceptGitHubDeviceToken(ctx, attempt, token)
+			}
+			fallthrough
+		default:
+			return GitHubAuthResult{Error: "GitHub sign-in could not finish. Try connecting again."}
+		}
+		timer.Reset(interval)
 	}
-	line = githubCodeRedaction.ReplaceAllString(sanitize(line), "<REDACTED>")
-	o.diagnostic += line + "\n"
-	if len(o.diagnostic) > maxFieldLen {
-		o.diagnostic = o.diagnostic[len(o.diagnostic)-maxFieldLen:]
+}
+
+func githubDeviceContextResult(err error) GitHubAuthResult {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return GitHubAuthResult{Error: "The GitHub verification code expired. Connect again to get a new code."}
 	}
+	return GitHubAuthResult{Error: "GitHub sign-in was cancelled."}
 }
 
-func (o *githubDeviceFlowOutput) flush() {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	if o.pending != "" {
-		o.line(o.pending)
-		o.pending = ""
+func (g *GitHubService) acceptGitHubDeviceToken(ctx context.Context, attempt *githubAuthAttempt, token githubAppToken) GitHubAuthResult {
+	g.authMu.Lock()
+	defer g.authMu.Unlock()
+	if g.authAttempt != attempt || ctx.Err() != nil {
+		return githubDeviceContextResult(ctx.Err())
 	}
-}
-
-func (o *githubDeviceFlowOutput) diagnostics() string {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	return o.diagnostic
-}
-
-func (o *githubDeviceFlowOutput) hasCodePrompt() bool {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	return o.codePrompt
-}
-
-func (o *githubDeviceFlowOutput) readFailed() bool {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	return o.readFailure
+	unlock, err := g.session.lockToken(ctx)
+	if err == nil {
+		defer unlock()
+		err = g.session.saveToken(token)
+	}
+	if err != nil {
+		return GitHubAuthResult{Error: "GitHub credentials could not be saved. Unlock your system credential store, then connect again."}
+	}
+	return GitHubAuthResult{Success: true}
 }
