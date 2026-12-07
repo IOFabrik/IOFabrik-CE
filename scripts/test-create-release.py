@@ -24,11 +24,12 @@ class ReleaseCLITest(unittest.TestCase):
         self.tools = self.root / 'tools'
         self.tools.mkdir()
         (self.tools / 'powershell').write_text('#!/bin/sh\necho "$@" >> "$CALL_LOG"\nexit "${VERIFY_STATUS:-0}"\n')
-        (self.tools / 'gh').write_text('#!/bin/sh\necho "$@" >> "$UPLOAD_LOG"\n')
+        (self.tools / 'go').write_text('#!/bin/sh\necho "$@" >> "$UPLOAD_LOG"\n')
         for path in self.tools.iterdir():
             path.chmod(0o755)
         self.env = dict(os.environ, PATH=f'{self.tools}{os.pathsep}{os.environ["PATH"]}',
-                        CALL_LOG=str(self.root / 'calls'), UPLOAD_LOG=str(self.root / 'uploads'))
+                        CALL_LOG=str(self.root / 'calls'), UPLOAD_LOG=str(self.root / 'uploads'),
+                        GITHUB_TOKEN='test-token')
 
     def run_release(self, *args):
         return subprocess.run(['bash', str(SCRIPT), '--version', '1.2.3', '--dir', str(self.bin),
@@ -75,10 +76,10 @@ class ReleaseCLITest(unittest.TestCase):
         self.assertEqual(len(calls), 2)
         self.assertIn('-WriteChecksums', calls[0])
         upload = (self.root / 'uploads').read_text()
-        self.assertIn('--repo IOFabrik/IOFabrik-CE', upload)
-        for name in ('iofabrik-windows-amd64.exe', 'iofabrik-amd64-installer.exe', 'SHA256SUMS'):
-            self.assertIn(name, upload)
-        self.assertNotIn('update.json', upload)
+        self.assertIn('run ./scripts/publish-release -version 1.2.3', upload)
+        self.assertIn(f'-directory {self.out}', upload)
+        self.assertIn('-notes-file ', upload)
+        self.assertNotIn('test-token', upload)
 
     def test_invalid_version_and_missing_argument(self):
         for args in (('--version', '1.2.3-beta.1'), ('--version', 'v1.2.3'), ('--notes',)):
