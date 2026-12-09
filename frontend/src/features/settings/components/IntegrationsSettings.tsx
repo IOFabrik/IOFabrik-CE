@@ -50,11 +50,8 @@ const UNAVAILABLE_INTEGRATIONS: IntegrationRow[] = [
 
 function IntegrationsSettings(): JSX.Element {
   const {
-    ghInstalled,
     ghAuthStatus,
-    installRequiredPackages,
     isCheckingGhAuth,
-    isInstallingPackages,
     logoutGitHub,
   } = useRepo();
   const [error, setError] = useState<string | null>(null);
@@ -88,14 +85,6 @@ function IntegrationsSettings(): JSX.Element {
   }, [logoutGitHub]);
 
   const githubStatus = useMemo((): JSX.Element => {
-    if (!ghInstalled) {
-      return (
-        <Badge variant="outline" className="border-amber-500/40 text-amber-400">
-          GitHub CLI required
-        </Badge>
-      );
-    }
-
     if (isCheckingGhAuth) {
       return (
         <span className="inline-flex items-center gap-2 text-sm text-theme-muted">
@@ -118,24 +107,9 @@ function IntegrationsSettings(): JSX.Element {
         Not connected
       </Badge>
     );
-  }, [ghAuthStatus, ghInstalled, isCheckingGhAuth]);
+  }, [ghAuthStatus, isCheckingGhAuth]);
 
   const githubAction = useMemo((): JSX.Element => {
-    if (!ghInstalled) {
-      return (
-        <Button
-          variant="secondary"
-          size="sm"
-          onClick={() => void installRequiredPackages()}
-          loading={isInstallingPackages}
-          disabled={isInstallingPackages}
-        >
-          <Github style={{ width: ICON_SIZES.sm, height: ICON_SIZES.sm }} />
-          <span>{isInstallingPackages ? 'Checking...' : 'Check supporting tools'}</span>
-        </Button>
-      );
-    }
-
     if (ghAuthStatus?.loggedIn) {
       return (
         <Button
@@ -160,7 +134,7 @@ function IntegrationsSettings(): JSX.Element {
         <span>{isStarting ? 'Connecting...' : 'Connect'}</span>
       </Button>
     );
-  }, [ghAuthStatus, ghInstalled, handleGitHubConnect, handleGitHubDisconnect, installRequiredPackages, isDisconnectingGitHub, isInstallingPackages, isStarting]);
+  }, [ghAuthStatus, handleGitHubConnect, handleGitHubDisconnect, isDisconnectingGitHub, isStarting]);
 
   const integrations = useMemo<IntegrationRow[]>(() => ([
     {

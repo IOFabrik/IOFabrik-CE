@@ -27,9 +27,6 @@ interface PublishToCloudModalProps {
   onConnectGitHub?: () => void;
   onLoadOrganizations?: () => Promise<GitHubOrganizationsResult>;
   isPublishing?: boolean;
-  ghInstalled?: boolean;
-  onInstallRequiredPackages?: () => Promise<boolean>;
-  isInstallingPackages?: boolean;
   ghAuthStatus?: GitHubAuthStatus | null;
   repoPath?: string;
 }
@@ -41,21 +38,16 @@ function PublishToCloudModal({
   onConnectGitHub,
   onLoadOrganizations,
   isPublishing = false,
-  ghInstalled = false,
-  onInstallRequiredPackages,
-  isInstallingPackages = false,
   ghAuthStatus,
   repoPath,
 }: PublishToCloudModalProps): JSX.Element {
   const [repoName, setRepoName] = useState('my-repo');
   const [visibility, setVisibility] = useState('private');
   const [selectedOwner, setSelectedOwner] = useState('');
-  const [username, setUsername] = useState('');
   const [organizations, setOrganizations] = useState<GitHubOrganization[]>([]);
   const [isLoadingOrgs, setIsLoadingOrgs] = useState(false);
   const isAuthenticated = ghAuthStatus?.loggedIn === true;
-  const showConnectButton = !isAuthenticated && ghInstalled;
-  const showInstallButton = !isAuthenticated && !ghInstalled;
+  const username = ghAuthStatus?.username || '';
 
   const ownerOptions = useMemo((): SelectOption[] => {
     const options: SelectOption[] = [];
@@ -67,8 +59,11 @@ function PublishToCloudModal({
     });
     return options;
   }, [username, organizations]);
+  const owner = selectedOwner || username;
+  const ownerAvailable = ownerOptions.some((option) => option.value === owner);
+  const canPublish = Boolean(isAuthenticated && ownerAvailable && repoName.trim()
+    && onPublishToGitHub && !isLoadingOrgs && !isPublishing);
 
-  // Reset form values when modal opens
   useEffect(() => {
     if (!open) return;
     const defaultRepoName = repoPath ? getFolderNameFromPath(repoPath) : 'my-repo';
@@ -76,34 +71,41 @@ function PublishToCloudModal({
     setVisibility('private');
   }, [open, repoPath]);
 
-  // Load organizations when authenticated and modal is open
   useEffect(() => {
-    const loadOrgs = async () => {
-      if (!open || !ghAuthStatus?.loggedIn || !onLoadOrganizations) return;
+    setSelectedOwner('');
+  }, [open, repoPath, username]);
 
+  useEffect(() => {
+    setOrganizations([]);
+    if (!open || !isAuthenticated || !onLoadOrganizations) {
+      setIsLoadingOrgs(false);
+      return;
+    }
+
+    let active = true;
+    const loadOrgs = async () => {
       setIsLoadingOrgs(true);
       try {
         const result = await onLoadOrganizations();
-        if (result.success) {
-          setUsername(result.username);
+        if (active && result.success && result.username.toLowerCase() === username.toLowerCase()) {
           setOrganizations(result.organizations);
-          setSelectedOwner((prev) => prev || result.username);
         }
+      } catch {
+        // The signed-in account remains available when organization discovery fails.
       } finally {
-        setIsLoadingOrgs(false);
+        if (active) setIsLoadingOrgs(false);
       }
     };
 
-    loadOrgs();
-  }, [open, ghAuthStatus?.loggedIn, onLoadOrganizations]);
+    void loadOrgs();
+    return () => { active = false; };
+  }, [open, isAuthenticated, username, onLoadOrganizations]);
 
   const handlePublish = useCallback(async () => {
-    if (!onPublishToGitHub || !repoName.trim() || !selectedOwner) return;
-
-    const owner = selectedOwner === username ? '' : selectedOwner;
+    if (!canPublish || !onPublishToGitHub) return;
     await onPublishToGitHub(repoName.trim(), visibility === 'private', owner);
     onOpenChange(false);
-  }, [onPublishToGitHub, repoName, selectedOwner, username, visibility, onOpenChange]);
+  }, [canPublish, onPublishToGitHub, repoName, owner, visibility, onOpenChange]);
 
   const handlePublishAction = useCallback((event: React.MouseEvent<HTMLButtonElement>): void => {
     event.preventDefault();
@@ -137,36 +139,15 @@ function PublishToCloudModal({
                 Publishing creates a remote backup and makes it easier to share this project with collaborators.
               </p>
 
-              {showConnectButton && (
-                <Button
-                  size="sm"
-                  className="mt-4 min-w-40"
-                  onClick={onConnectGitHub}
-                  disabled={!onConnectGitHub || isInstallingPackages}
-                >
-                  <Github size={ICON_SIZES.xs} />
-                  Connect GitHub
-                </Button>
-              )}
-
-              {showInstallButton && (
-                <>
-                  <p className="mt-4 text-xs text-yellow-400">
-                    {isInstallingPackages ? 'Installing GitHub CLI. Please wait.' : 'GitHub CLI is required before you can connect and publish.'}
-                  </p>
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    className="mt-3 min-w-40"
-                    onClick={onInstallRequiredPackages}
-                    loading={isInstallingPackages}
-                    disabled={!onInstallRequiredPackages || isInstallingPackages}
-                  >
-                    <Github size={ICON_SIZES.xs} />
-                    {isInstallingPackages ? 'Checking...' : 'Check supporting tools'}
-                  </Button>
-                </>
-              )}
+              <Button
+                size="sm"
+                className="mt-4 min-w-40"
+                onClick={onConnectGitHub}
+                disabled={!onConnectGitHub}
+              >
+                <Github size={ICON_SIZES.xs} />
+                Connect GitHub
+              </Button>
             </div>
           ) : (
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -190,11 +171,11 @@ function PublishToCloudModal({
                   Organization
                 </label>
                 <Select
-                  value={selectedOwner}
+                  value={owner}
                   onValueChange={setSelectedOwner}
                   options={ownerOptions}
-                  placeholder={isLoadingOrgs ? 'Loading…' : 'Personal account'}
-                  disabled={isLoadingOrgs}
+                  placeholder="Choose an owner"
+                  disabled={isLoadingOrgs || isPublishing}
                 />
               </div>
 
@@ -226,7 +207,7 @@ function PublishToCloudModal({
               variant="default"
               onClick={handlePublishAction}
               loading={isPublishing}
-              disabled={!repoName.trim() || !selectedOwner}
+              disabled={!canPublish}
             >
               <Github size={ICON_SIZES.xs} />
               Publish to Cloud

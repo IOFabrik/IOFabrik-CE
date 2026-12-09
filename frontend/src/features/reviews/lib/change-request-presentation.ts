@@ -136,11 +136,6 @@ export function changeRequestFileStatusLabel(status: string): string {
  */
 export function changeRequestErrorCopy(code: GitHubChangeRequestErrorCode): ChangeRequestErrorCopy {
   switch (code) {
-    case 'gh_unavailable':
-      return {
-        title: 'GitHub tools are required',
-        detail: 'Install the GitHub CLI to browse Change Requests for this project.',
-      };
     case 'auth_required':
       return {
         title: 'Connect GitHub to continue',
@@ -164,12 +159,12 @@ export function changeRequestErrorCopy(code: GitHubChangeRequestErrorCode): Chan
     case 'repository_unresolved':
       return {
         title: 'We could not identify this GitHub project',
-        detail: 'Check the origin connection and your GitHub access, then try again.',
+        detail: 'Check the origin connection and confirm the IOFabrik app has access to this repository on GitHub.',
       };
     case 'permission_denied':
       return {
         title: 'GitHub did not grant access to this project',
-        detail: 'Ask a project administrator to confirm your GitHub permissions.',
+        detail: "Check your GitHub repository access. For an organization repository, ask an owner to check IOFabrik Desktop's access.",
       };
     case 'network_unavailable':
       return {

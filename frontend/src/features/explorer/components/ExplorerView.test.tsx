@@ -122,7 +122,6 @@ function createRepoValue(overrides: Record<string, unknown> = {}) {
     gitInstalled: true,
     lfsInstalled: true,
     isInstallingPackages: false,
-    ghInstalled: true,
     ghAuthStatus: null,
     startGitHubLogin: vi.fn(),
     publishToGitHub: vi.fn(),

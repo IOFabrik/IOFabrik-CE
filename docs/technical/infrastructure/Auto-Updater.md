@@ -49,8 +49,8 @@ the application's update verification mechanism. No Ed25519 manifest or
 Run `scripts/create-release.sh` in Git Bash on Windows. It stages the required
 files, calls `verify-release.ps1` to verify timestamped Authenticode signatures
 before hashing, and validates the staged checksums. `--validate-only` checks
-existing output without rewriting it; `--upload` creates a GitHub release only
-after validation. See [Build and release](../guides/Build%20and%20Release.md).
+existing output without rewriting it. After validation, `--upload` creates a
+draft on GitHub and publishes it after all three assets upload. See [Build and release](../guides/Build%20and%20Release.md).
 
 ## Windows installation metadata
 
@@ -76,6 +76,7 @@ The IOFabrik installer and upgrade still require a native Windows smoke test.
 ```bash
 go build ./...
 go test . ./services/...
+go test ./scripts/publish-release
 python3 scripts/test-create-release.py
 node --test scripts/generate-windows-version-info.test.mjs
 ```

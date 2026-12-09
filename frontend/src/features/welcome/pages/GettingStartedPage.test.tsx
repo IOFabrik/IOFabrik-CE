@@ -26,7 +26,7 @@ describe('Getting started', () => {
     mocks.repo = {
       repoPath: '/projects/plant', repoInfo: { isRepo: true }, commits: [{ hash: 'snapshot' }],
       repoStatus: { hasChanges: false, ahead: 0, branch: 'main' }, projectDefaultBranch: { effectiveBranch: 'main' },
-      gitInstalled: true, lfsInstalled: true, ghInstalled: false, ghAuthStatus: null,
+      gitInstalled: true, lfsInstalled: true, ghAuthStatus: null,
       hasRemote: false, installRequiredPackages: vi.fn().mockResolvedValue(true), openRepo: vi.fn().mockResolvedValue(true),
       createProject: vi.fn().mockResolvedValue({ success: true }),
     };
@@ -80,7 +80,7 @@ describe('Getting started', () => {
     render(<GettingStartedPage />);
     await screen.findByText('Local setup is complete. GitHub steps can wait.');
     fireEvent.click(screen.getByRole('button', { name: 'Check supporting tools' }));
-    await waitFor(() => expect(mocks.repo.installRequiredPackages).toHaveBeenCalledWith(false));
+    await waitFor(() => expect(mocks.repo.installRequiredPackages).toHaveBeenCalledWith());
   });
 
   it('allows pausing and leaving the checklist', async () => {

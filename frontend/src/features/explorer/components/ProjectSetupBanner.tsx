@@ -56,8 +56,6 @@ interface ProjectSetupBannerProps {
   operationInProgress?: boolean;
   /** Whether publishing is in progress */
   isPublishing?: boolean;
-  /** GitHub CLI installed? */
-  ghInstalled?: boolean;
   /** GitHub auth status */
   ghAuthStatus?: GitHubAuthStatus | null;
   /** Git installed and available */
@@ -136,7 +134,6 @@ function ProjectSetupBanner({
   isLoading = false,
   operationInProgress = false,
   isPublishing = false,
-  ghInstalled = false,
   ghAuthStatus,
   gitInstalled = true,
   lfsInstalled = true,
@@ -263,9 +260,6 @@ function ProjectSetupBanner({
           onConnectGitHub={onConnectGitHub}
           onLoadOrganizations={onLoadOrganizations}
           isPublishing={isPublishing}
-          ghInstalled={ghInstalled}
-          onInstallRequiredPackages={onInstallRequiredPackages}
-          isInstallingPackages={isInstallingPackages}
           ghAuthStatus={ghAuthStatus}
           repoPath={repoPath}
         />

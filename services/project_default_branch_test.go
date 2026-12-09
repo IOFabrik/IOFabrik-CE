@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -29,13 +30,41 @@ func defaultBranchTestRepo(t *testing.T, branches ...string) string {
 
 func fakeProjectDefault(t *testing.T, repository, branch string) {
 	t.Helper()
-	installFakeGh(t, fmt.Sprintf(`#!/bin/sh
-if [ "$1" = "--version" ]; then exit 0; fi
-if [ "$1" != "repo" ] || [ "$2" != "view" ] || [ "$3" != "%s" ] || [ "$4" != "--json" ] || [ "$5" != "nameWithOwner,defaultBranchRef" ]; then
-  echo 'unexpected repository selection' >&2; exit 1
-fi
-printf '%%s\n' '{"nameWithOwner":"%s","defaultBranchRef":{"name":"%s"}}'
-`, repository, repository, branch))
+	fakeProjectDefaultResponse(t, repository, fmt.Sprintf(`{"nameWithOwner":%q,"defaultBranchRef":{"name":%q}}`, repository, branch), nil)
+}
+
+func fakeProjectDefaultResponse(t *testing.T, origin, payload string, mutate func()) {
+	t.Helper()
+	useTestGitHub(t, func(w http.ResponseWriter, r *http.Request) {
+		var request struct {
+			Query     string `json:"query"`
+			Variables struct {
+				Owner string `json:"owner"`
+				Name  string `json:"name"`
+			} `json:"variables"`
+		}
+		if r.Method != http.MethodPost || r.URL.Path != "/graphql" ||
+			json.NewDecoder(r.Body).Decode(&request) != nil ||
+			!strings.Contains(request.Query, "defaultBranchRef") ||
+			(origin != "" && request.Variables.Owner+"/"+request.Variables.Name != origin) {
+			t.Errorf("unexpected GitHub default lookup: %s %s %+v", r.Method, r.URL, request)
+			http.Error(w, "unexpected repository selection", http.StatusBadRequest)
+			return
+		}
+		if mutate != nil {
+			mutate()
+		}
+		if payload == "" {
+			http.Error(w, "network is unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		fmt.Fprintf(w, `{"data":{"repository":%s}}`, payload)
+	})
+}
+
+func fakeProjectDefaultUnavailable(t *testing.T) {
+	t.Helper()
+	fakeProjectDefaultResponse(t, "", "", nil)
 }
 
 func assertProjectDefault(t *testing.T, got ProjectDefaultBranchResult, branch string, source ProjectDefaultBranchSource) {
@@ -65,8 +94,8 @@ func TestProjectDefaultBranchExplicitOrigin(t *testing.T) {
 			if got.LookupStatus != "github" || got.OriginRepository != "factory/project" {
 				t.Fatalf("unexpected discovery: %+v", got)
 			}
-			// A fresh service consumes the persisted result without querying gh.
-			installFakeGh(t, "#!/bin/sh\nexit 1\n")
+			// A fresh service consumes the persisted result without querying GitHub.
+			fakeProjectDefaultUnavailable(t)
 			assertProjectDefault(t, NewRepositorySettingsService().GetProjectDefaultBranch(repo), branch, ProjectDefaultSourceGitHub)
 		})
 	}
@@ -108,12 +137,10 @@ func TestProjectDefaultBranchFallbackAndAuthoritativeTakeover(t *testing.T) {
 }
 
 func TestProjectDefaultBranchOfflineAndMissingMetadata(t *testing.T) {
-	for _, failure := range []struct{ name, script string }{
-		{"missing_cli", "#!/bin/sh\nexit 127\n"},
-		{"signed_out", "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then exit 0; fi\necho 'not logged in' >&2\nexit 1\n"},
-		{"offline", "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then exit 0; fi\necho 'no such host' >&2\nexit 1\n"},
-		{"null_default", "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then exit 0; fi\necho '{\"nameWithOwner\":\"factory/project\",\"defaultBranchRef\":null}'\n"},
-		{"malformed_metadata", "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then exit 0; fi\necho '{'\n"},
+	for _, failure := range []struct{ name, payload string }{
+		{"unavailable", ""},
+		{"null_default", `{"nameWithOwner":"factory/project","defaultBranchRef":null}`},
+		{"malformed_metadata", `{}`},
 	} {
 		t.Run(failure.name, func(t *testing.T) {
 			repo := defaultBranchTestRepo(t)
@@ -121,11 +148,11 @@ func TestProjectDefaultBranchOfflineAndMissingMetadata(t *testing.T) {
 			// A remote-tracking ref alone is sufficient; origin/HEAD is unnecessary.
 			runGitCmd(t, repo, "update-ref", "refs/remotes/origin/release/2026", "HEAD")
 			service := NewRepositorySettingsService()
-			installFakeGh(t, failure.script)
+			fakeProjectDefaultResponse(t, "factory/project", failure.payload, nil)
 			assertProjectDefault(t, service.RefreshProjectDefaultBranch(repo), "", ProjectDefaultSourceGitHub)
 			fakeProjectDefault(t, "factory/project", "release/2026")
 			assertProjectDefault(t, service.RefreshProjectDefaultBranch(repo), "release/2026", ProjectDefaultSourceGitHub)
-			installFakeGh(t, failure.script)
+			fakeProjectDefaultResponse(t, "factory/project", failure.payload, nil)
 			got := NewRepositorySettingsService().RefreshProjectDefaultBranch(repo)
 			expected := "release/2026"
 			if failure.name == "null_default" {
@@ -151,12 +178,12 @@ func TestProjectDefaultBranchOriginChangeAndProjectIsolation(t *testing.T) {
 	runGitCmd(t, other, "remote", "add", "origin", "https://github.com/factory/first.git")
 	assertProjectDefault(t, service.GetProjectDefaultBranch(other), "", ProjectDefaultSourceGitHub)
 	runGitCmd(t, repo, "remote", "set-url", "origin", "https://github.com/factory/second.git")
-	installFakeGh(t, "#!/bin/sh\nexit 1\n")
+	fakeProjectDefaultUnavailable(t)
 	assertProjectDefault(t, service.RefreshProjectDefaultBranch(repo), "", ProjectDefaultSourceGitHub)
 	fakeProjectDefault(t, "factory/second", "release/2026")
 	assertProjectDefault(t, service.RefreshProjectDefaultBranch(repo), "release/2026", ProjectDefaultSourceGitHub)
 	// No-default metadata exposes unknown identity before choosing a fallback.
-	installFakeGh(t, "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then exit 0; fi\necho '{\"nameWithOwner\":\"factory/second\",\"defaultBranchRef\":null}'\n")
+	fakeProjectDefaultResponse(t, "factory/second", `{"nameWithOwner":"factory/second","defaultBranchRef":null}`, nil)
 	service.RefreshProjectDefaultBranch(repo)
 	if chosen := service.SetProjectDefaultBranch(repo, "trunk", testProjectDefaultOrigin(repo)); !chosen.Success {
 		t.Fatal(chosen.Error)
@@ -172,11 +199,9 @@ func TestProjectDefaultBranchOriginChangeAndProjectIsolation(t *testing.T) {
 func TestProjectDefaultBranchOriginChangesDuringDiscovery(t *testing.T) {
 	repo := defaultBranchTestRepo(t, "trunk")
 	runGitCmd(t, repo, "remote", "add", "origin", "https://github.com/factory/first.git")
-	installFakeGh(t, `#!/bin/sh
-if [ "$1" = "--version" ]; then exit 0; fi
-git remote set-url origin https://github.com/factory/second.git
-echo '{"nameWithOwner":"factory/first","defaultBranchRef":{"name":"trunk"}}'
-`)
+	fakeProjectDefaultResponse(t, "factory/first", `{"nameWithOwner":"factory/first","defaultBranchRef":{"name":"trunk"}}`, func() {
+		runGitCmd(t, repo, "remote", "set-url", "origin", "https://github.com/factory/second.git")
+	})
 	got := NewRepositorySettingsService().RefreshProjectDefaultBranch(repo)
 	assertProjectDefault(t, got, "", ProjectDefaultSourceGitHub)
 	if got.OriginRepository != "factory/second" {
@@ -186,13 +211,13 @@ echo '{"nameWithOwner":"factory/first","defaultBranchRef":{"name":"trunk"}}'
 
 func TestProjectDefaultBranchRevalidatesAfterFailedDiscovery(t *testing.T) {
 	failures := []struct {
-		name   string
-		script string
-		status string
+		name    string
+		payload string
+		status  string
 	}{
-		{"command_failure", "echo 'network is unreachable' >&2\nexit 1\n", "unavailable"},
-		{"null_default", "echo '{\"nameWithOwner\":\"factory/first\",\"defaultBranchRef\":null}'\n", "no-default"},
-		{"malformed_metadata", "echo '{'\n", "invalid-response"},
+		{"request_failure", "", "unavailable"},
+		{"null_default", `{"nameWithOwner":"factory/first","defaultBranchRef":null}`, "no-default"},
+		{"malformed_metadata", `{}`, "invalid-response"},
 	}
 	mutations := []struct {
 		name       string
@@ -219,12 +244,9 @@ func TestProjectDefaultBranchRevalidatesAfterFailedDiscovery(t *testing.T) {
 				assertProjectDefault(t, service.RefreshProjectDefaultBranch(repo), "trunk", ProjectDefaultSourceGitHub)
 				before := service.ReadRepoPersonalConfig(repo)
 
-				var command strings.Builder
-				command.WriteString("git")
-				for _, arg := range mutation.args {
-					fmt.Fprintf(&command, " %q", arg)
-				}
-				installFakeGh(t, "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then exit 0; fi\n"+command.String()+" >/dev/null\n"+failure.script)
+				fakeProjectDefaultResponse(t, "factory/first", failure.payload, func() {
+					runGitCmd(t, repo, mutation.args...)
+				})
 				got := service.RefreshProjectDefaultBranch(repo)
 				expected := "trunk"
 				if mutation.name == "origin_changed" || failure.name == "null_default" {
@@ -253,12 +275,9 @@ func TestProjectDefaultBranchRevalidatesManualSelectionAfterFailedDiscovery(t *t
 	if selected := service.SetProjectDefaultBranch(repo, "trunk", testProjectDefaultOrigin(repo)); !selected.Success {
 		t.Fatal(selected.Error)
 	}
-	installFakeGh(t, `#!/bin/sh
-if [ "$1" = "--version" ]; then exit 0; fi
-git branch -D trunk
-echo 'network is unreachable' >&2
-exit 1
-`)
+	fakeProjectDefaultResponse(t, "factory/project", "", func() {
+		runGitCmd(t, repo, "branch", "-D", "trunk")
+	})
 	got := service.RefreshProjectDefaultBranch(repo)
 	assertProjectDefault(t, got, "", ProjectDefaultSourceFallback)
 	if got.LookupStatus != "unavailable" || service.ReadRepoPersonalConfig(repo).DefaultBranch.FallbackBranch != "trunk" {
@@ -414,7 +433,7 @@ func TestProjectDefaultBranchFailureRetainsPreference(t *testing.T) {
 	if selected := service.SetProjectDefaultBranch(repo, "release/2026", testProjectDefaultOrigin(repo)); selected.Success {
 		t.Fatal("selection ignored exact branch case")
 	}
-	installFakeGh(t, "#!/bin/sh\nexit 1\n")
+	fakeProjectDefaultUnavailable(t)
 
 	assertProjectDefault(t, service.GetProjectDefaultBranch(repo), "Release/2026", ProjectDefaultSourceFallback)
 	configPath := filepath.Join(iofabrikDirPath(repo), personalConfigFile)
@@ -487,7 +506,7 @@ func TestProjectDefaultBranchMetadataAuthority(t *testing.T) {
 			if got.Identity != ProjectDefaultKnown || got.Source != ProjectDefaultSourceGitHub || got.HasLocalRef {
 				t.Fatalf("identity requires local commits: %+v", got)
 			}
-			installFakeGh(t, "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then exit 0; fi\nprintf '%s\\n' '"+tc.payload+"'\n")
+			fakeProjectDefaultResponse(t, "factory/project", tc.payload, nil)
 			got = NewRepositorySettingsService().RefreshProjectDefaultBranch(repo)
 			expected, status := "Unfetched/Default", "invalid-response"
 			if tc.clears {
@@ -513,11 +532,7 @@ func TestProjectDefaultBranchRepositoryRedirect(t *testing.T) {
 			if saved := svc.SetProjectDefaultBranch(repo, "Fallback", testProjectDefaultOrigin(repo)); !saved.Success {
 				t.Fatal(saved.Error)
 			}
-			installFakeGh(t, fmt.Sprintf(`#!/bin/sh
-if [ "$1" = "--version" ]; then exit 0; fi
-if [ "$1" != "repo" ] || [ "$2" != "view" ] || [ "$3" != "factory/project" ] || [ "$4" != "--json" ] || [ "$5" != "nameWithOwner,defaultBranchRef" ]; then exit 1; fi
-printf '%%s\n' '{"nameWithOwner":"%s","defaultBranchRef":{"name":"Unfetched/Default"}}'
-`, canonical))
+			fakeProjectDefaultResponse(t, "factory/project", fmt.Sprintf(`{"nameWithOwner":%q,"defaultBranchRef":{"name":"Unfetched/Default"}}`, canonical), nil)
 			got := svc.RefreshProjectDefaultBranch(repo)
 			if got.LookupStatus != "github" || got.Identity != ProjectDefaultKnown || got.Source != ProjectDefaultSourceGitHub || got.EffectiveBranch != "Unfetched/Default" || got.HasLocalRef || got.FallbackBranch != "Fallback" {
 				t.Fatalf("redirect rejected or fallback overrode GitHub: %+v", got)
@@ -526,7 +541,7 @@ printf '%%s\n' '{"nameWithOwner":"%s","defaultBranchRef":{"name":"Unfetched/Defa
 			if stored := svc.ReadRepoPersonalConfig(repo).DefaultBranch; stored.AutomaticOrigin != "factory/project" {
 				t.Fatalf("cache bound to canonical name instead of origin: %+v", stored)
 			}
-			installFakeGh(t, "#!/bin/sh\nexit 1\n")
+			fakeProjectDefaultUnavailable(t)
 			got = NewRepositorySettingsService().RefreshProjectDefaultBranch(repo)
 			if got.EffectiveBranch != "Unfetched/Default" || got.LookupStatus != "unavailable" {
 				t.Fatalf("redirected cache lost offline: %+v", got)
@@ -559,7 +574,7 @@ func TestProjectDefaultBranchLegacyOverrideMigration(t *testing.T) {
 		t.Fatalf("bad migration: %+v", migrated)
 	}
 	runGitCmd(t, repo, "remote", "set-url", "origin", "ssh://git@github.com/Factory/Project.git")
-	installFakeGh(t, "#!/bin/sh\nexit 1\n")
+	fakeProjectDefaultUnavailable(t)
 	got = svc.RefreshProjectDefaultBranch(repo)
 	if got.EffectiveBranch != "RemoteDefault" || got.FallbackBranch != "Fallback" {
 		t.Fatalf("equivalent origin lost preference: %+v", got)

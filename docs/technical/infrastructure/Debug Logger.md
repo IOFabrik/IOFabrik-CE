@@ -29,7 +29,7 @@ method and error details. See the source for its complete fields.
 
 | Category | Records | Example |
 | --- | --- | --- |
-| `command` | CLI executions | `git status`, `gh auth status` |
+| `command` | CLI executions | `git status`, `git fetch` |
 | `method` | Service method calls | `GitService.CommitAll` |
 | `event` | Wails event emissions | A file-change notification |
 | `error` | Caught errors | A parse failure or timeout |

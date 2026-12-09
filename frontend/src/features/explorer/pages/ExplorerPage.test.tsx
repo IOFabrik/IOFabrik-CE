@@ -117,7 +117,6 @@ function createRepoValue(overrides: Record<string, unknown> = {}) {
     gitInstalled: true,
     lfsInstalled: true,
     isInstallingPackages: false,
-    ghInstalled: true,
     ghAuthStatus: null,
     ...overrides,
   };

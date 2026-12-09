@@ -30,7 +30,7 @@ Start with the [services index](technical/backend/Services%20Index.md) for regis
 |---|---|
 | [GitService](technical/backend/services/GitService.md) | Repository operations |
 | [LFSService](technical/backend/services/LFSService.md) | Git Large File Storage |
-| [GitHubService](technical/backend/services/GitHubService.md) | GitHub CLI integration and authentication |
+| [GitHubService](technical/backend/services/GitHubService.md) | GitHub App authentication and repository operations |
 | [RepositorySettingsService](technical/backend/services/RepositorySettingsService.md) | Project settings and background tasks |
 | [SettingsService](technical/backend/services/SettingsService.md) | Application settings and Git identity |
 | [ProgressService](technical/backend/services/ProgressService.md) | Operation progress events |

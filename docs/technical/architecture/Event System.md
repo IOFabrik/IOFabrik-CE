@@ -94,7 +94,7 @@ User clicks "Sync"
 ```text
 App starts with tools supplied by the offline installer
   → LocalBinService.EnsurePortableToolchainIfNeeded()
-  → Validate managed Git, gh, and git-lfs
+  → Validate managed Git and git-lfs
   → Reject missing tools or BusyBox MinGit with reinstall guidance
   → RefreshCLIPaths()
   → Initialize LFS with git lfs install --skip-repo

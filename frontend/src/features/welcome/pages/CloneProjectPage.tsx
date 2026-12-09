@@ -23,7 +23,6 @@ import {
   FolderOpen,
   Check,
   Loader2,
-  AlertTriangle,
   AlertCircle,
   Search,
   Lock,
@@ -31,7 +30,9 @@ import {
   Star,
   GitFork,
 } from 'lucide-react';
+import { useVirtualizer } from '@tanstack/react-virtual';
 import { ICON_SIZES } from '../../../shared/constants';
+import { openExternalUrl } from '../../../shared/runtime/browser';
 import { ICON_STYLES } from '../../../shared/utils/gitHelpers';
 import { useRepo } from '../../../context';
 import GitHubDeviceFlowModal from '../../auth/components/GitHubDeviceFlowModal';
@@ -40,7 +41,7 @@ import ProjectCreationStepper, { type StepperStatus } from '../components/Projec
 import { Button, Input, Select, Switch } from '../../../shared/ui';
 import type { SelectOption } from '../../../shared/ui';
 import { OpenFolderDialog } from '../../../../bindings/iofabrik/services/filedialogservice';
-import { RepoList, RepoListForOrg, RepoClone } from '../../../../bindings/iofabrik/services/githubservice';
+import { RepoListAccessible, RepoClone } from '../../../../bindings/iofabrik/services/githubservice';
 import type { GitHubRepo } from '../../../../bindings/iofabrik/services/models';
 
 // ============================================================================
@@ -60,8 +61,6 @@ interface GroupedRepo {
 // Constants
 // ============================================================================
 
-
-const REPO_FETCH_LIMIT = 100;
 
 /** Matches `https://github.com/owner/repo` or `git@github.com:owner/repo.git` */
 const GIT_URL_RE =
@@ -154,12 +153,8 @@ function RepoRow({
 function CloneProjectPage(): JSX.Element {
   const {
     openRepo,
-    ghInstalled,
-    isInstallingPackages,
-    installRequiredPackages,
     ghAuthStatus,
     isCheckingGhAuth,
-    loadUserOrganizations,
   } = useRepo();
 
   // ── Input mode ────────────────────────────────────────────────────────
@@ -181,9 +176,10 @@ function CloneProjectPage(): JSX.Element {
   const [repoSearchQuery, setRepoSearchQuery] = useState('');
   const [selectedRepo, setSelectedRepo] = useState<GitHubRepo | null>(null);
   const [ownerFilter, setOwnerFilter] = useState(''); // '' = all
-  const [ownerOptions, setOwnerOptions] = useState<SelectOption[]>([]);
   const [repoLoadError, setRepoLoadError] = useState<string | null>(null);
-  const reposLoaded = useRef(false);
+  const repoLoadVersion = useRef(0);
+  const repoScrollRef = useRef<HTMLDivElement>(null);
+  const refreshAfterRepositorySetup = useRef(false);
 
   // ── Manual URL state ──────────────────────────────────────────────────
   const [manualUrl, setManualUrl] = useState('');
@@ -203,6 +199,20 @@ function CloneProjectPage(): JSX.Element {
   // ── Derived ───────────────────────────────────────────────────────────
   const isLoggedIn = ghAuthStatus?.loggedIn === true;
   const ghUsername = ghAuthStatus?.username ?? '';
+  const repositoryAccessUrl = ghAuthStatus?.repositoryAccessUrl;
+
+  const ownerOptions = useMemo(() => {
+    const options: SelectOption[] = [{ value: '', label: 'All' }];
+    const personalOwner = ghUsername.toLowerCase();
+    if (personalOwner) options.push({ value: personalOwner, label: `${ghUsername} (personal)` });
+    const owners = new Map<string, string>();
+    for (const { owner } of repos) owners.set(owner.toLowerCase(), owner);
+    owners.delete(personalOwner);
+    for (const [value, label] of [...owners].sort((a, b) => a[1].localeCompare(b[1]))) {
+      options.push({ value, label });
+    }
+    return options;
+  }, [ghUsername, repos]);
 
   // Whether the clone button should be enabled
   const canClone = useMemo(() => {
@@ -210,18 +220,18 @@ function CloneProjectPage(): JSX.Element {
     if (!destPath) return false;
 
     if (inputMode === 'browse') {
-      return !!selectedRepo;
+      return !isLoadingRepos && !!selectedRepo;
     }
     // url mode
     return !!manualUrl.trim() && !urlError;
-  }, [isCloning, destPath, inputMode, selectedRepo, manualUrl, urlError]);
+  }, [isCloning, isLoadingRepos, destPath, inputMode, selectedRepo, manualUrl, urlError]);
 
   // ── Filter repos by owner + search query ──────────────────────────────
   const filteredRepos = useMemo(() => {
     let list = repos;
 
     if (ownerFilter) {
-      list = list.filter(r => r.owner === ownerFilter);
+      list = list.filter(r => r.owner.toLowerCase() === ownerFilter);
     }
 
     const q = repoSearchQuery.trim().toLowerCase();
@@ -236,112 +246,88 @@ function CloneProjectPage(): JSX.Element {
     return list;
   }, [repos, ownerFilter, repoSearchQuery]);
 
-  // ── Load repos + orgs once after login ────────────────────────────────
+  const virtualizeRepos = filteredRepos.length > 50;
+  const repoRows = useVirtualizer({
+    count: filteredRepos.length,
+    getScrollElement: () => repoScrollRef.current,
+    getItemKey: (index) => filteredRepos[index].repo.fullName,
+    estimateSize: () => 60,
+    overscan: 5,
+    enabled: virtualizeRepos,
+  });
+  const visibleRepos = virtualizeRepos
+    ? repoRows.getVirtualItems().map(({ index, start }) => ({ repo: filteredRepos[index].repo, index, start }))
+    : filteredRepos.map(({ repo }, index) => ({ repo, index, start: undefined }));
 
-  const loadReposAndOrgs = useCallback(async () => {
-    if (!isLoggedIn) return;
+  useEffect(() => {
+    if (repoScrollRef.current) repoScrollRef.current.scrollTop = 0;
+  }, [ownerFilter, repoSearchQuery]);
+
+  const loadRepositories = useCallback(async () => {
+    const version = ++repoLoadVersion.current;
     setIsLoadingRepos(true);
     setRepoLoadError(null);
 
     try {
-      // Load personal repos + orgs in parallel
-      const [repoResult, orgResult] = await Promise.all([
-        RepoList(REPO_FETCH_LIMIT, ''),
-        loadUserOrganizations(),
-      ]);
-
-      // Build owner options (for the filter dropdown)
-      const options: SelectOption[] = [{ value: '', label: 'All' }];
-      if (ghUsername) {
-        options.push({ value: ghUsername, label: `${ghUsername} (personal)` });
-      }
-
-      const allRepos: GroupedRepo[] = [];
-
-      // Personal repos
-      if (repoResult.success && repoResult.repos) {
-        for (const repo of repoResult.repos) {
-          const owner = repo.fullName.split('/')[0] || ghUsername;
-          allRepos.push({ repo, owner });
-        }
-      } else if (repoResult.error) {
-        throw new Error(repoResult.error);
-      }
-
-      // Org repos
-      if (orgResult.success && orgResult.organizations) {
-        const orgFetches = orgResult.organizations.map(async (org) => {
-          options.push({
-            value: org.login,
-            label: org.name || org.login,
-            description: org.login,
-          });
-
-          try {
-            const orgRepos = await RepoListForOrg(org.login, REPO_FETCH_LIMIT);
-            if (orgRepos.success && orgRepos.repos) {
-              for (const repo of orgRepos.repos) {
-                allRepos.push({ repo, owner: org.login });
-              }
-            }
-          } catch {
-            /* skip org on error */
-          }
-        });
-        await Promise.all(orgFetches);
-      } else if (orgResult.error) {
-        throw new Error(orgResult.error);
-      }
-
-      // Deduplicate by fullName (personal list may include org repos)
-      const seen = new Set<string>();
-      const deduplicated: GroupedRepo[] = [];
-      for (const entry of allRepos) {
-        if (!seen.has(entry.repo.fullName)) {
-          seen.add(entry.repo.fullName);
-          deduplicated.push(entry);
-        }
-      }
-
-      // Sort: recently updated first
-      deduplicated.sort((a, b) => {
-        if (a.repo.updatedAt && b.repo.updatedAt) {
-          return b.repo.updatedAt.localeCompare(a.repo.updatedAt);
-        }
-        return a.repo.fullName.localeCompare(b.repo.fullName);
-      });
-
-      setOwnerOptions(options);
-      setRepos(deduplicated);
-    } catch (err) {
-      const message = err instanceof Error ? err.message : 'Failed to load repositories';
-      console.error('Failed to load repositories:', err);
-      setRepoLoadError(message);
+      const result = await RepoListAccessible();
+      if (version !== repoLoadVersion.current) return;
+      setRepoLoadError(result.error || (result.success ? null : 'Could not load repositories. Refresh to try again.'));
+      const byName = new Map((result.repos ?? []).map(repo => [repo.fullName.toLowerCase(), repo]));
+      const entries = Array.from(byName.values(), repo => ({ repo, owner: repo.fullName.split('/')[0] }));
+      entries.sort((a, b) => (b.repo.updatedAt ?? '').localeCompare(a.repo.updatedAt ?? '') || a.repo.fullName.localeCompare(b.repo.fullName));
+      setRepos(entries);
+      setSelectedRepo(selected => entries.find(({ repo }) => repo.fullName === selected?.fullName)?.repo ?? null);
+      setOwnerFilter(owner => entries.some(entry => entry.owner.toLowerCase() === owner) ? owner : '');
+    } catch {
+      if (version !== repoLoadVersion.current) return;
+      setRepoLoadError('Could not load repositories. Refresh to try again.');
       setRepos([]);
-      setOwnerOptions(ghUsername ? [{ value: '', label: 'All' }, { value: ghUsername, label: `${ghUsername} (personal)` }] : [{ value: '', label: 'All' }]);
-    } finally {
-      setIsLoadingRepos(false);
-    }
-  }, [isLoggedIn, ghUsername, loadUserOrganizations]);
-
-  useEffect(() => {
-    if (isLoggedIn && !reposLoaded.current) {
-      reposLoaded.current = true;
-      loadReposAndOrgs();
-    }
-  }, [isLoggedIn, loadReposAndOrgs]);
-
-  // Reset when auth changes to logged-out
-  useEffect(() => {
-    if (!isLoggedIn) {
-      reposLoaded.current = false;
-      setRepos([]);
-      setOwnerOptions([]);
       setOwnerFilter('');
       setSelectedRepo(null);
-      setRepoLoadError(null);
+    } finally {
+      if (version === repoLoadVersion.current) setIsLoadingRepos(false);
     }
-  }, [isLoggedIn]);
+  }, []);
+
+  useEffect(() => {
+    refreshAfterRepositorySetup.current = false;
+    setRepos([]);
+    setOwnerFilter('');
+    setRepoSearchQuery('');
+    setSelectedRepo(null);
+    setRepoLoadError(null);
+    if (isLoggedIn) void loadRepositories();
+    else setIsLoadingRepos(false);
+    return () => { repoLoadVersion.current += 1; };
+  }, [isLoggedIn, ghUsername, loadRepositories]);
+
+  useEffect(() => {
+    if (!isLoggedIn || inputMode !== 'browse') return;
+    const refresh = (): void => {
+      if (!refreshAfterRepositorySetup.current) return;
+      refreshAfterRepositorySetup.current = false;
+      void loadRepositories();
+    };
+    const handleVisibility = (): void => {
+      if (document.visibilityState === 'visible') refresh();
+    };
+    window.addEventListener('focus', refresh);
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      window.removeEventListener('focus', refresh);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [inputMode, isLoggedIn, loadRepositories]);
+
+  const handleSetUpRepositoryAccess = useCallback(async () => {
+    if (!repositoryAccessUrl) return;
+    setCloneError(null);
+    refreshAfterRepositorySetup.current = true;
+    if (!(await openExternalUrl(repositoryAccessUrl))) {
+      refreshAfterRepositorySetup.current = false;
+      setCloneError('Could not open GitHub. Try again.');
+    }
+  }, [repositoryAccessUrl]);
 
   // ── GitHub auth handlers ──────────────────────────────────────────────
 
@@ -400,7 +386,6 @@ function CloneProjectPage(): JSX.Element {
       let repoIdentifier: string;
 
       if (inputMode === 'browse' && selectedRepo) {
-        // Use owner/repo format (gh clone can handle this)
         repoIdentifier = selectedRepo.fullName;
       } else {
         repoIdentifier = manualUrl.trim();
@@ -491,41 +476,28 @@ function CloneProjectPage(): JSX.Element {
                 <label className="block text-xs text-theme-secondary mb-1.5 font-medium">
                   GitHub Account
                 </label>
-                {!ghInstalled ? (
-                  <div className="text-yellow-400 text-xs p-2 rounded bg-yellow-500/5 border border-yellow-500/20">
-                    <div className="flex items-center gap-2">
-                      <AlertTriangle size={14} />
-                      <span>
-                        {isInstallingPackages
-                          ? 'Checking GitHub support… Please wait.'
-                          : 'GitHub CLI is required to browse repositories.'}
-                      </span>
-                    </div>
-                    <div className="mt-2">
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        onClick={() => void installRequiredPackages()}
-                        loading={isInstallingPackages}
-                        disabled={isInstallingPackages}
-                      >
-                        <Github size={ICON_SIZES.xs} />
-                        {isInstallingPackages ? 'Checking...' : 'Check supporting tools'}
-                      </Button>
-                    </div>
-                  </div>
-                ) : isLoggedIn ? (
+                {isLoggedIn ? (
                   <div className="flex items-center gap-2 bg-green-500/10 border border-green-500/20 rounded px-3 py-2">
                     <Check size={14} className="text-green-400" />
                     <Github size={14} className="text-theme-secondary" />
-                    <span className="text-sm text-theme-primary">@{ghUsername}</span>
+                    <span className="min-w-0 truncate text-sm text-theme-primary">@{ghUsername}</span>
+                    <div className="ml-auto flex flex-wrap justify-end gap-2">
+                      {repositoryAccessUrl && repos.length > 0 && (
+                        <Button variant="ghost" size="sm" onClick={handleSetUpRepositoryAccess} disabled={isLoadingRepos || isCloning}>
+                          Manage repository access
+                        </Button>
+                      )}
+                      <Button variant="secondary" size="sm" onClick={loadRepositories} disabled={isLoadingRepos || isCloning}>
+                        Refresh repositories
+                      </Button>
+                    </div>
                   </div>
                 ) : (
                   <Button
                     variant="secondary"
                     size="sm"
                     onClick={handleGitHubConnect}
-                    disabled={isCheckingGhAuth || isCloning || isInstallingPackages}
+                    disabled={isCheckingGhAuth || isCloning}
                   >
                     {isCheckingGhAuth ? (
                       <Loader2 className="animate-spin" size={14} />
@@ -567,27 +539,41 @@ function CloneProjectPage(): JSX.Element {
                   </div>
 
                   {/* Repo list */}
-                  <div className="border border-theme-default rounded-lg max-h-64 overflow-y-auto">
+                  <div ref={repoScrollRef} className="border border-theme-default rounded-lg max-h-64 overflow-y-auto">
                     {isLoadingRepos ? (
                       <div className="flex items-center justify-center py-10 gap-2 text-theme-muted text-sm">
                         <Loader2 className="animate-spin" size={16} />
                         Loading repositories…
                       </div>
+                    ) : filteredRepos.length === 0 && !ownerFilter && !repoSearchQuery.trim() && !repoLoadError && repositoryAccessUrl ? (
+                      <div className="space-y-3 px-4 py-8 text-center text-sm text-theme-muted">
+                        <p>Give IOFabrik Desktop access to your repositories on GitHub, then return here.</p>
+                        <Button variant="secondary" size="sm" onClick={handleSetUpRepositoryAccess} disabled={isCloning}>
+                          Set up repository access
+                        </Button>
+                      </div>
                     ) : filteredRepos.length === 0 ? (
                       <div className="text-center py-10 text-theme-muted text-sm">
                         {repoSearchQuery.trim()
                           ? 'No repositories match your search'
-                          : 'No repositories found'}
+                          : "No repositories found. Check your GitHub account and refresh. For organization repositories, ask an owner to check IOFabrik Desktop's access."}
                       </div>
                     ) : (
-                      <div className="divide-y divide-theme-default">
-                        {filteredRepos.map(({ repo }) => (
-                          <RepoRow
+                      <div className="relative divide-y divide-theme-default" style={virtualizeRepos ? { height: repoRows.getTotalSize() } : undefined}>
+                        {visibleRepos.map(({ repo, index, start }) => (
+                          <div
                             key={repo.fullName}
-                            repo={repo}
-                            isSelected={selectedRepo?.fullName === repo.fullName}
-                            onSelect={() => setSelectedRepo(repo)}
-                          />
+                            data-index={index}
+                            ref={virtualizeRepos ? repoRows.measureElement : undefined}
+                            className={virtualizeRepos ? 'absolute inset-x-0 top-0' : undefined}
+                            style={start === undefined ? undefined : { transform: `translateY(${start}px)` }}
+                          >
+                            <RepoRow
+                              repo={repo}
+                              isSelected={selectedRepo?.fullName === repo.fullName}
+                              onSelect={() => setSelectedRepo(repo)}
+                            />
+                          </div>
                         ))}
                       </div>
                     )}

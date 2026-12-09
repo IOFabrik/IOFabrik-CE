@@ -98,7 +98,7 @@ func prepare(arch, output string, offline bool) error {
 			return fmt.Errorf("%s missing from %s", a.Executable, a.URL)
 		}
 		root := filepath.Dir(exe)
-		if a.Tool == "git" || a.Tool == "gh" {
+		if a.Tool == "git" {
 			root = filepath.Dir(root)
 		}
 		dest := filepath.Join(stage, a.Tool)
@@ -250,7 +250,7 @@ func validatePE(path, arch string) error {
 }
 
 func validateBundle(root string) error {
-	for _, rel := range []string{"git/cmd/git.exe", "git/usr/bin/sh.exe", "gh/bin/gh.exe", "lfs/git-lfs.exe"} {
+	for _, rel := range []string{"git/cmd/git.exe", "git/usr/bin/sh.exe", "lfs/git-lfs.exe"} {
 		info, err := os.Stat(filepath.Join(root, filepath.FromSlash(rel)))
 		if err != nil {
 			return err

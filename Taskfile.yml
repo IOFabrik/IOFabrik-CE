@@ -12,6 +12,9 @@ vars:
     sh: |
       awk -F'"' '/^  version:/ { if (NF >= 2) { print $2; exit } }' build/config.yml
   APP_VERSION: '{{.APP_VERSION | default (env "APP_VERSION") | default .APP_VERSION_FROM_CONFIG | default "0.0.0-dev"}}'
+  GITHUB_APP_LINK_FLAG: '{{with env "IOFABRIK_GITHUB_APP_CLIENT_ID"}}{{if regexMatch "^[A-Za-z0-9_]+$" .}} -X iofabrik/services.GitHubAppClientID={{.}}{{end}}{{end}}'
+  GITHUB_OAUTH_LINK_FLAG: '{{with env "IOFABRIK_GITHUB_OAUTH_CLIENT_ID"}}{{if regexMatch "^[A-Za-z0-9_]+$" .}} -X iofabrik/services.GitHubOAuthClientID={{.}}{{end}}{{end}}'
+  GITHUB_AUTH_LINK_FLAGS: '{{.GITHUB_APP_LINK_FLAG}}{{.GITHUB_OAUTH_LINK_FLAG}}'
   BIN_DIR: "bin"
   VITE_PORT: '{{.WAILS_VITE_PORT | default 9245}}'
 

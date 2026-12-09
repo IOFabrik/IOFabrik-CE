@@ -11,8 +11,6 @@ const {
   GetMergeState,
   GetConflictedFiles,
   GetGitVersion,
-  IsGHInstalled,
-  GetGHVersion,
   AuthStatus,
   IsLFSInstalled,
   GetPresetPatterns,
@@ -42,8 +40,6 @@ const {
   GetMergeState: vi.fn(),
   GetConflictedFiles: vi.fn(),
   GetGitVersion: vi.fn(),
-  IsGHInstalled: vi.fn(),
-  GetGHVersion: vi.fn(),
   AuthStatus: vi.fn(),
   IsLFSInstalled: vi.fn(),
   GetPresetPatterns: vi.fn(),
@@ -95,8 +91,6 @@ vi.mock('../services/repo-queries', () => ({
   GetConflictSidesInfo: vi.fn().mockResolvedValue({ success: false }),
   GetBisectState: vi.fn(),
   GetGitVersion,
-  IsGHInstalled,
-  GetGHVersion,
   AuthStatus,
   RepoList: vi.fn(),
   ListUserOrganizations: vi.fn(),
@@ -143,7 +137,6 @@ vi.mock('../services/repo-commands', () => ({
   CreateBranchFromDetached: vi.fn(),
   RemoveAllStaleLocks: vi.fn(),
   Pull: vi.fn(),
-  AuthLogin: vi.fn(),
   AuthLoginStart: vi.fn(),
   AuthLoginComplete: vi.fn(),
   AuthLoginCancel: vi.fn(),
@@ -266,8 +259,6 @@ describe('RepoContext merge completion guards', () => {
     GetMergeState.mockResolvedValue(createMergeState(false, false));
     GetConflictedFiles.mockResolvedValue([]);
     GetGitVersion.mockResolvedValue('2.45.0');
-    IsGHInstalled.mockResolvedValue(false);
-    GetGHVersion.mockResolvedValue('');
     AuthStatus.mockResolvedValue(null);
     IsLFSInstalled.mockResolvedValue(true);
     GetPresetPatterns.mockResolvedValue([]);

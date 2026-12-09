@@ -328,6 +328,8 @@ func TestSanitize_RedactsGitHubTokens(t *testing.T) {
 	}{
 		{"token ghp_abcDEF123456789xyzABC", "***"},
 		{"token gho_abc123xyz", "***"},
+		{"token ghu_abc123xyz", "***"},
+		{"token ghr_abc123xyz", "***"},
 		{"token glpat-abc-123_xyz", "***"},
 		{"https://user:mytoken@github.com/repo", "***"},
 		{"token github_pat_abc123DEF", "***"},

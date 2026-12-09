@@ -18,15 +18,6 @@ func localManagedGitPathCandidates() []string {
 	}
 }
 
-func localManagedGhPathCandidates() []string {
-	root := LocalBinRootPath()
-	return []string{
-		filepath.Join(root, "gh.exe"),
-		filepath.Join(root, "gh", "bin", "gh.exe"),
-		filepath.Join(root, "gh", "gh.exe"),
-	}
-}
-
 func localManagedLfsPathCandidates() []string {
 	root := LocalBinRootPath()
 	return []string{
@@ -50,7 +41,5 @@ func localManagedPathPrepends() []string {
 		filepath.Join(root, "git", "mingw64", "bin"),
 		filepath.Join(root, "git", "clangarm64", "bin"),
 		filepath.Join(root, "git", "usr", "bin"),
-		filepath.Join(root, "gh", "bin"),
-		filepath.Join(root, "gh"),
 	}
 }

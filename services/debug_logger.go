@@ -111,6 +111,7 @@ const (
 var sensitivePatterns = []*regexp.Regexp{
 	regexp.MustCompile(`ghp_[A-Za-z0-9_]+`),         // GitHub PAT
 	regexp.MustCompile(`gho_[A-Za-z0-9_]+`),         // GitHub OAuth
+	regexp.MustCompile(`gh[ur]_[A-Za-z0-9_]+`),      // GitHub App user and refresh tokens
 	regexp.MustCompile(`glpat-[A-Za-z0-9_\-]+`),     // GitLab PAT
 	regexp.MustCompile(`(https?://[^:]+:)[^@]+(@)`), // URL passwords
 	regexp.MustCompile(`github_pat_[A-Za-z0-9_]+`),  // Fine-grained PAT
