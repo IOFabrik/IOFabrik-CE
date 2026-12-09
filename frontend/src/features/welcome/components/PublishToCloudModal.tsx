@@ -44,23 +44,24 @@ function PublishToCloudModal({
   const [repoName, setRepoName] = useState('my-repo');
   const [visibility, setVisibility] = useState('private');
   const [selectedOwner, setSelectedOwner] = useState('');
-  const [username, setUsername] = useState('');
   const [organizations, setOrganizations] = useState<GitHubOrganization[]>([]);
   const [isLoadingOrgs, setIsLoadingOrgs] = useState(false);
   const isAuthenticated = ghAuthStatus?.loggedIn === true;
+  const username = ghAuthStatus?.username || '';
 
   const ownerOptions = useMemo((): SelectOption[] => {
     const options: SelectOption[] = [];
     if (username) {
-      options.push({ value: username, label: `${username} (personal)` });
+      options.push({ value: '', label: `${username} (personal)` });
     }
     organizations.forEach((org) => {
       options.push({ value: org.login, label: org.name || org.login });
     });
     return options;
   }, [username, organizations]);
+  const owner = ownerOptions.some((option) => option.value === selectedOwner) ? selectedOwner : '';
+  const canPublish = Boolean(isAuthenticated && username && repoName.trim() && onPublishToGitHub && !isLoadingOrgs && !isPublishing);
 
-  // Reset form values when modal opens
   useEffect(() => {
     if (!open) return;
     const defaultRepoName = repoPath ? getFolderNameFromPath(repoPath) : 'my-repo';
@@ -68,34 +69,41 @@ function PublishToCloudModal({
     setVisibility('private');
   }, [open, repoPath]);
 
-  // Load organizations when authenticated and modal is open
   useEffect(() => {
-    const loadOrgs = async () => {
-      if (!open || !ghAuthStatus?.loggedIn || !onLoadOrganizations) return;
+    setSelectedOwner('');
+  }, [open, repoPath, username]);
 
+  useEffect(() => {
+    setOrganizations([]);
+    if (!open || !isAuthenticated || !onLoadOrganizations) {
+      setIsLoadingOrgs(false);
+      return;
+    }
+
+    let active = true;
+    const loadOrgs = async () => {
       setIsLoadingOrgs(true);
       try {
         const result = await onLoadOrganizations();
-        if (result.success) {
-          setUsername(result.username);
+        if (active && result.success && result.username.toLowerCase() === username.toLowerCase()) {
           setOrganizations(result.organizations);
-          setSelectedOwner((prev) => prev || result.username);
         }
+      } catch {
+        // The signed-in account remains available when organization discovery fails.
       } finally {
-        setIsLoadingOrgs(false);
+        if (active) setIsLoadingOrgs(false);
       }
     };
 
-    loadOrgs();
-  }, [open, ghAuthStatus?.loggedIn, onLoadOrganizations]);
+    void loadOrgs();
+    return () => { active = false; };
+  }, [open, isAuthenticated, username, onLoadOrganizations]);
 
   const handlePublish = useCallback(async () => {
-    if (!onPublishToGitHub || !repoName.trim() || !selectedOwner) return;
-
-    const owner = selectedOwner === username ? '' : selectedOwner;
+    if (!canPublish || !onPublishToGitHub) return;
     await onPublishToGitHub(repoName.trim(), visibility === 'private', owner);
     onOpenChange(false);
-  }, [onPublishToGitHub, repoName, selectedOwner, username, visibility, onOpenChange]);
+  }, [canPublish, onPublishToGitHub, repoName, owner, visibility, onOpenChange]);
 
   const handlePublishAction = useCallback((event: React.MouseEvent<HTMLButtonElement>): void => {
     event.preventDefault();
@@ -161,11 +169,11 @@ function PublishToCloudModal({
                   Organization
                 </label>
                 <Select
-                  value={selectedOwner}
+                  value={owner}
                   onValueChange={setSelectedOwner}
                   options={ownerOptions}
-                  placeholder={isLoadingOrgs ? 'Loading…' : 'Personal account'}
-                  disabled={isLoadingOrgs}
+                  placeholder="Choose an owner"
+                  disabled={isLoadingOrgs || isPublishing}
                 />
               </div>
 
@@ -197,7 +205,7 @@ function PublishToCloudModal({
               variant="default"
               onClick={handlePublishAction}
               loading={isPublishing}
-              disabled={!repoName.trim() || !selectedOwner}
+              disabled={!canPublish}
             >
               <Github size={ICON_SIZES.xs} />
               Publish to Cloud

@@ -32,12 +32,11 @@ The desktop integration needs the public Client ID. Keep client secrets, private
 
 GitHub limits access to the intersection of the user's access and the app installation. GitHub can return a successful sign-in with no repository installations. New connections use HTTPS. Existing SSH remotes continue to use SSH credentials. [Device flow](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-a-user-access-token-for-a-github-app#using-the-device-flow-to-generate-a-user-access-token) · [Token refresh](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/refreshing-user-access-tokens)
 
-## Submit the Marketplace listing
+## Roll out to other GitHub accounts
 
-1. Have an organization owner make the production app installable on **Any account**. Verify that an external test account can install it, authorize it, and use the desktop workflows.
-2. Publish the release download, privacy policy, and support contact. Prepare a logo, feature card, screenshots, and a description of the repository and Change Request workflows.
-3. Review the Marketplace requirements for the pricing plan you intend to list. GitHub lists plan change and cancellation webhooks in its requirements for all listings. Add the webhook receiver on a hosted service and confirm its requirements with Marketplace onboarding before submission. Paid GitHub Apps have extra publisher-verification, installation, and billing requirements.
-4. Open the production GitHub App settings and create its Marketplace listing. Complete the listing and pricing plan and accept the developer agreement.
-5. In the listing's **Overview**, select **Request publish**. Track the review with the organization owner.
+1. Make the production GitHub App installable on **Any account**. Share the [IOFabrik Desktop install link](https://github.com/apps/iofabrik-desktop/installations/new) with users.
+2. Install the app separately on each personal account or organization that owns the private repositories you want to use. Choose **All repositories** or **Only select repositories** for each installation. An organization owner may need to approve access.
+3. In IOFabrik Desktop, select **Connect to GitHub** and authorize the app. If you grant access while **Browse GitHub** is open, select **Refresh repositories** to see it there. GitHub uses the signed-in user's permissions together with the installation's access.
+4. Before release, test the installer with a GitHub account outside IOFabrik. Verify sign-in, browsing, clone, and Sync on one disposable personal repository and one in a separate organization.
 
-An organization owner creates and submits the listing. Users can install a publicly registered app from its installation link while the Marketplace listing is in review. [Listing requirements](https://docs.github.com/en/apps/github-marketplace/creating-apps-for-github-marketplace/requirements-for-listing-an-app) · [Draft a listing](https://docs.github.com/en/apps/github-marketplace/listing-an-app-on-github-marketplace/drafting-a-listing-for-your-app) · [Submit for publication](https://docs.github.com/en/apps/github-marketplace/listing-an-app-on-github-marketplace/submitting-your-listing-for-publication)
+[Share a GitHub App by install link](https://docs.github.com/en/apps/sharing-github-apps/sharing-your-github-app#sharing-your-github-app-via-an-install-link) · [Choose repository access](https://docs.github.com/en/apps/using-github-apps/installing-a-github-app-from-a-third-party#installing-a-github-app)

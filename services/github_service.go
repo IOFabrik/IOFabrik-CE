@@ -217,7 +217,9 @@ type GitHubRepo struct {
 	CreatedAt       string `json:"createdAt"`
 }
 
-// GitHubRepoListResult represents the result of listing repositories
+// GitHubRepoListResult reports whether the requested repository list is complete.
+// On failure, Error describes the problem. RepoListAccessible keeps repositories
+// from successful pages if a later page fails.
 type GitHubRepoListResult struct {
 	Success bool         `json:"success"`
 	Repos   []GitHubRepo `json:"repos"`
@@ -486,11 +488,23 @@ func (g *GitHubService) RepoList(limit int, visibility string) GitHubRepoListRes
 	if visibility != "public" && visibility != "private" {
 		visibility = ""
 	}
+	return g.listAuthenticatedGitHubRepos(boundedGitHubRepoLimit(limit), github.RepositoryListByAuthenticatedUserOptions{
+		Affiliation: "owner", Visibility: visibility, Sort: "pushed",
+	})
+}
+
+// RepoListAccessible lists repositories the signed-in user owns or has explicit access to through the app.
+func (g *GitHubService) RepoListAccessible() GitHubRepoListResult {
+	return g.listAuthenticatedGitHubRepos(0, github.RepositoryListByAuthenticatedUserOptions{
+		Affiliation: "owner,collaborator,organization_member", Sort: "updated",
+	})
+}
+
+func (g *GitHubService) listAuthenticatedGitHubRepos(limit int, options github.RepositoryListByAuthenticatedUserOptions) GitHubRepoListResult {
+	options.Direction = "desc"
 	return g.listGitHubRepos(limit, func(ctx context.Context, client *github.Client, page github.ListOptions) ([]*github.Repository, *github.Response, error) {
-		opts := &github.RepositoryListByAuthenticatedUserOptions{
-			Affiliation: "owner", Visibility: visibility, Sort: "pushed", Direction: "desc", ListOptions: page,
-		}
-		return client.Repositories.ListByAuthenticatedUser(ctx, opts)
+		options.ListOptions = page
+		return client.Repositories.ListByAuthenticatedUser(ctx, &options)
 	})
 }
 
@@ -498,31 +512,47 @@ func (g *GitHubService) RepoListForOrg(org string, limit int) GitHubRepoListResu
 	if !isValidGitHubOwner(org) {
 		return GitHubRepoListResult{Error: "Enter a valid GitHub organization name."}
 	}
-	return g.listGitHubRepos(limit, func(ctx context.Context, client *github.Client, page github.ListOptions) ([]*github.Repository, *github.Response, error) {
+	return g.listGitHubRepos(boundedGitHubRepoLimit(limit), func(ctx context.Context, client *github.Client, page github.ListOptions) ([]*github.Repository, *github.Response, error) {
 		opts := &github.RepositoryListByOrgOptions{Sort: "pushed", Direction: "desc", ListOptions: page}
 		return client.Repositories.ListByOrg(ctx, org, opts)
 	})
 }
 
-func (g *GitHubService) listGitHubRepos(limit int, list func(context.Context, *github.Client, github.ListOptions) ([]*github.Repository, *github.Response, error)) GitHubRepoListResult {
+const maxGitHubRepoPageSize = 100
+
+func boundedGitHubRepoLimit(limit int) int {
 	if limit <= 0 {
-		limit = 30
+		return 30
 	}
-	limit = min(limit, 100)
+	return min(limit, maxGitHubRepoPageSize)
+}
+
+// A zero limit follows every page. Positive limits retain the caller's result cap.
+func (g *GitHubService) listGitHubRepos(limit int, list func(context.Context, *github.Client, github.ListOptions) ([]*github.Repository, *github.Response, error)) GitHubRepoListResult {
 	ctx, cancel := g.githubAuthContext()
 	defer cancel()
 	client, err := g.githubClient(ctx)
 	if err != nil {
 		return GitHubRepoListResult{Error: githubRepoError(err)}
 	}
-	repos := make([]GitHubRepo, 0, limit)
-	page := github.ListOptions{PerPage: limit}
-	for len(repos) < limit {
+	pageSize := limit
+	if limit == 0 {
+		pageSize = maxGitHubRepoPageSize
+	}
+	repos := make([]GitHubRepo, 0, pageSize)
+	page := github.ListOptions{PerPage: pageSize}
+	for limit == 0 || len(repos) < limit {
 		results, response, err := list(ctx, client, page)
 		if err != nil {
+			if limit == 0 && len(repos) > 0 {
+				return GitHubRepoListResult{Repos: repos, Error: githubRepoError(err)}
+			}
 			return GitHubRepoListResult{Error: githubRepoError(err)}
 		}
-		for _, repo := range results[:min(len(results), limit-len(repos))] {
+		if limit > 0 {
+			results = results[:min(len(results), limit-len(repos))]
+		}
+		for _, repo := range results {
 			repos = append(repos, gitHubRepo(repo))
 		}
 		if response.NextPage == 0 {

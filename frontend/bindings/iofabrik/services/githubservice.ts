@@ -180,6 +180,15 @@ export function RepoList(limit: number, visibility: string): $CancellablePromise
     });
 }
 
+/**
+ * RepoListAccessible lists repositories the signed-in user owns or has explicit access to through the app.
+ */
+export function RepoListAccessible(): $CancellablePromise<$models.GitHubRepoListResult> {
+    return $Call.ByID(2966146215).then(($result: any) => {
+        return $$createType15($result);
+    });
+}
+
 export function RepoListForOrg(org: string, limit: number): $CancellablePromise<$models.GitHubRepoListResult> {
     return $Call.ByID(1168613830, org, limit).then(($result: any) => {
         return $$createType15($result);

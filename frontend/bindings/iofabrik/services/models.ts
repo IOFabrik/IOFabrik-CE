@@ -3404,7 +3404,9 @@ export class GitHubRepoCreateResult {
 }
 
 /**
- * GitHubRepoListResult represents the result of listing repositories
+ * GitHubRepoListResult reports whether the requested repository list is complete.
+ * On failure, Error describes the problem. RepoListAccessible keeps repositories
+ * from successful pages if a later page fails.
  */
 export class GitHubRepoListResult {
     "success": boolean;

@@ -8,7 +8,7 @@
  *
  * Sections:
  *  - Local Settings  — folder picker with inline validation
- *  - Remote Settings — GitHub auth, org picker, repo name (with availability check), visibility
+ *  - Remote Settings — GitHub auth, org picker, repo name check, visibility
  *                      plus "Skip Remote" toggle for local-only mode
  */
 import {
@@ -16,7 +16,6 @@ import {
   useState,
   useCallback,
   useEffect,
-  useRef,
   useMemo,
   type CSSProperties,
 } from 'react';
@@ -64,8 +63,8 @@ type FolderValidation =
   | { type: 'not-found' }
   | { type: 'error'; message: string };
 
-/** Name-availability check status for the GitHub repo name field. */
-type NameCheckStatus = 'idle' | 'checking' | 'available' | 'taken' | 'error';
+/** Lookup status for the GitHub repository name field. */
+type NameCheckStatus = 'idle' | 'checking' | 'not-found' | 'taken' | 'error';
 
 interface DeviceFlowState {
   isOpen: boolean;
@@ -245,10 +244,6 @@ function NewProjectPage({ prefillPath = '', onPrefillApplied, localOnly = false,
   const [stepperStatus, setStepperStatus] = useState<StepperStatus>('idle');
   const [error, setError] = useState<string | null>(null);
 
-  // ── Refs ──────────────────────────────────────────────────────────────
-  const nameCheckTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const orgsLoaded = useRef(false);
-
   // ── Derived state ─────────────────────────────────────────────────────
   const isAlreadyRepo = validation.type === 'already-repo';
   const isLoggedIn = ghAuthStatus?.loggedIn === true;
@@ -377,40 +372,39 @@ function NewProjectPage({ prefillPath = '', onPrefillApplied, localOnly = false,
     }
   }, [handleCloseDeviceFlow]);
 
-  // ── Load organizations once after login ───────────────────────────────
-
   useEffect(() => {
-    if (!isLoggedIn || orgsLoaded.current) return;
-    orgsLoaded.current = true;
+    setSelectedOwner('');
+    const personalOwner = { value: '', label: `${ghUsername} (personal)` };
+    setOwnerOptions(ghUsername ? [personalOwner] : []);
+    if (!isLoggedIn || localOnly) {
+      setIsLoadingOrgs(false);
+      return;
+    }
 
-    (async () => {
+    let active = true;
+    const loadOwners = async (): Promise<void> => {
       setIsLoadingOrgs(true);
       try {
         const result = await loadUserOrganizations();
-        if (result.success) {
-          const options: SelectOption[] = [
-            { value: '', label: `${result.username} (personal)` },
+        if (active && result.success && result.username.toLowerCase() === ghUsername.toLowerCase()) {
+          setOwnerOptions([
+            personalOwner,
             ...result.organizations.map(org => ({
               value: org.login,
               label: org.name || org.login,
               description: org.login,
             })),
-          ];
-          setOwnerOptions(options);
+          ]);
         }
-      } catch { /* ignore */ }
-      setIsLoadingOrgs(false);
-    })();
-  }, [isLoggedIn, loadUserOrganizations]);
-
-  // Reset orgs loaded flag when auth changes to logged-out
-  useEffect(() => {
-    if (!isLoggedIn) {
-      orgsLoaded.current = false;
-      setOwnerOptions([]);
-      setSelectedOwner('');
-    }
-  }, [isLoggedIn]);
+      } catch {
+        // The signed-in account remains available when organization discovery fails.
+      } finally {
+        if (active) setIsLoadingOrgs(false);
+      }
+    };
+    void loadOwners();
+    return () => { active = false; };
+  }, [ghUsername, isLoggedIn, localOnly, loadUserOrganizations]);
 
   // ── Load .gitignore templates ────────────────────────────────────────
 
@@ -449,65 +443,35 @@ function NewProjectPage({ prefillPath = '', onPrefillApplied, localOnly = false,
     ];
   }, [gitignoreTemplates]);
 
-  // ── Repo name availability check (debounced) ─────────────────────────
-
-  const checkRepoName = useCallback(
-    (name: string, owner: string) => {
-      if (nameCheckTimer.current) clearTimeout(nameCheckTimer.current);
-
-      if (!name.trim() || !isLoggedIn) {
-        setNameCheckStatus('idle');
-        return;
-      }
-
-      setNameCheckStatus('checking');
-
-      nameCheckTimer.current = setTimeout(async () => {
-        try {
-          const effectiveOwner = owner || ghUsername;
-          const result = await CheckRepoNameExists(effectiveOwner, name.trim());
-          if (result.error) {
-            setNameCheckStatus('error');
-          } else {
-            setNameCheckStatus(result.exists ? 'taken' : 'available');
-          }
-        } catch {
-          setNameCheckStatus('error');
-        }
-      }, DEBOUNCE_MS);
-    },
-    [isLoggedIn, ghUsername],
-  );
-
-  // Cleanup pending debounce timer on unmount
   useEffect(() => {
+    const name = repoName.trim();
+    if (skipRemote || !isLoggedIn || !name) {
+      setNameCheckStatus('idle');
+      return;
+    }
+
+    let active = true;
+    setNameCheckStatus('checking');
+    const timer = setTimeout(async () => {
+      try {
+        const result = await CheckRepoNameExists(selectedOwner || ghUsername, name);
+        if (!active) return;
+
+        if (result.error) {
+          setNameCheckStatus('error');
+        } else {
+          setNameCheckStatus(result.exists ? 'taken' : 'not-found');
+        }
+      } catch {
+        if (active) setNameCheckStatus('error');
+      }
+    }, DEBOUNCE_MS);
+
     return () => {
-      if (nameCheckTimer.current) {
-        clearTimeout(nameCheckTimer.current);
-      }
+      active = false;
+      clearTimeout(timer);
     };
-  }, []);
-
-  const handleRepoNameChange = useCallback(
-    (e: React.ChangeEvent<HTMLInputElement>) => {
-      const value = e.target.value;
-      setRepoName(value);
-      if (!skipRemote) {
-        checkRepoName(value, selectedOwner);
-      }
-    },
-    [skipRemote, selectedOwner, checkRepoName],
-  );
-
-  const handleOwnerChange = useCallback(
-    (value: string) => {
-      setSelectedOwner(value);
-      if (repoName.trim() && !skipRemote) {
-        checkRepoName(repoName, value);
-      }
-    },
-    [repoName, skipRemote, checkRepoName],
-  );
+  }, [repoName, selectedOwner, ghUsername, isLoggedIn, skipRemote]);
 
   // ── Stepper step definitions ───────────────────────────────────────────
   const stepperSteps = useMemo(() => {
@@ -735,7 +699,7 @@ function NewProjectPage({ prefillPath = '', onPrefillApplied, localOnly = false,
                     </label>
                     <Select
                       value={selectedOwner}
-                      onValueChange={handleOwnerChange}
+                      onValueChange={setSelectedOwner}
                       options={ownerOptions}
                       placeholder={isLoadingOrgs ? 'Loading…' : 'Personal account'}
                       disabled={!isLoggedIn || isLoadingOrgs || isCreating}
@@ -750,7 +714,7 @@ function NewProjectPage({ prefillPath = '', onPrefillApplied, localOnly = false,
                     <div className="relative">
                       <Input
                         value={repoName}
-                        onChange={handleRepoNameChange}
+                        onChange={(event) => setRepoName(event.target.value)}
                         placeholder="my-project"
                         disabled={!isLoggedIn || isCreating}
                         className="pr-8"
@@ -759,22 +723,19 @@ function NewProjectPage({ prefillPath = '', onPrefillApplied, localOnly = false,
                         {nameCheckStatus === 'checking' && (
                           <Loader2 className="animate-spin text-theme-muted" size={14} />
                         )}
-                        {nameCheckStatus === 'available' && (
-                          <CheckCircle size={14} className="text-theme-muted" />
-                        )}
                         {nameCheckStatus === 'taken' && (
                           <AlertCircle size={14} className="text-red-400" />
                         )}
                       </div>
                     </div>
-                    {nameCheckStatus === 'available' && (
-                      <p className="text-theme-muted text-xs mt-1">Name available</p>
+                    {nameCheckStatus === 'not-found' && (
+                      <p className="text-theme-muted text-xs mt-1">No accessible repository found. GitHub checks the name when you create the project.</p>
                     )}
                     {nameCheckStatus === 'taken' && (
                       <p className="text-red-400 text-xs mt-1">Repository already exists</p>
                     )}
                     {nameCheckStatus === 'error' && (
-                      <p className="text-yellow-400 text-xs mt-1">Could not check availability</p>
+                      <p className="text-yellow-400 text-xs mt-1">Could not check the repository name. Check your GitHub connection and access.</p>
                     )}
                   </div>
 

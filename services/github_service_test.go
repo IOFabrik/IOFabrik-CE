@@ -1,9 +1,11 @@
 package services
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -42,7 +44,8 @@ func TestGitHubRepositoryQueries(t *testing.T) {
 			w.Header().Set("Link", fmt.Sprintf("<http://%s/user/installations?page=2>; rel=\"next\"", r.Host))
 			fmt.Fprint(w, `{"installations":[{"account":{"login":"factory","type":"User"}}]}`)
 		case "/user/repos":
-			if r.URL.Query().Get("visibility") != "private" || r.URL.Query().Get("affiliation") != "owner" {
+			if query := r.URL.Query(); query.Get("visibility") != "private" || query.Get("affiliation") != "owner" ||
+				query.Get("per_page") != "2" || query.Get("sort") != "pushed" || query.Get("direction") != "desc" {
 				t.Errorf("unexpected list filters %s", r.URL.RawQuery)
 			}
 			if r.URL.Query().Get("page") == "2" {
@@ -52,6 +55,9 @@ func TestGitHubRepositoryQueries(t *testing.T) {
 			w.Header().Set("Link", fmt.Sprintf("<http://%s/user/repos?page=2>; rel=\"next\"", r.Host))
 			fmt.Fprint(w, `[{"name":"first","full_name":"factory/first","private":true,"default_branch":"main","updated_at":"2025-01-02T03:04:05Z"}]`)
 		case "/orgs/team/repos":
+			if query := r.URL.Query(); query.Get("per_page") != "1" || query.Get("sort") != "pushed" || query.Get("direction") != "desc" {
+				t.Errorf("unexpected organization list filters %s", r.URL.RawQuery)
+			}
 			fmt.Fprint(w, `[{"name":"shared","full_name":"team/shared","clone_url":"https://github.com/team/shared.git","stargazers_count":3}]`)
 		case "/repos/factory/first":
 			fmt.Fprint(w, `{"name":"first"}`)
@@ -84,6 +90,85 @@ func TestGitHubRepositoryQueries(t *testing.T) {
 	}
 	if got := service.CheckRepoNameExists("factory", ".."); got.Error == "" {
 		t.Fatalf("accepted invalid repository path %+v", got)
+	}
+}
+
+func TestGitHubRepoListAccessibleFollowsEveryPage(t *testing.T) {
+	type repository struct {
+		Name     string `json:"name"`
+		FullName string `json:"full_name"`
+		CloneURL string `json:"clone_url"`
+		Private  bool   `json:"private"`
+	}
+	makeRepository := func(owner, name string, private bool) repository {
+		fullName := owner + "/" + name
+		return repository{Name: name, FullName: fullName, CloneURL: "https://github.com/" + fullName + ".git", Private: private}
+	}
+	personal := make([]repository, 100)
+	for index := range personal {
+		personal[index] = makeRepository("factory", fmt.Sprintf("project-%03d", index+1), index != 0)
+	}
+	collaborator := makeRepository("outside-team", "shared-project", true)
+	organization := makeRepository("factory-team", "plant-project", true)
+	pages := map[string][]repository{
+		"":  personal,
+		"2": {collaborator},
+		"3": {organization},
+	}
+	nextPages := map[string]string{"": "2", "2": "3"}
+	service := useTestGitHub(t, func(w http.ResponseWriter, r *http.Request) {
+		query := r.URL.Query()
+		if r.Method != http.MethodGet || r.URL.Path != "/user/repos" ||
+			r.Header.Get("Authorization") != "Bearer fixture-token" ||
+			query.Get("affiliation") != "owner,collaborator,organization_member" ||
+			query.Get("per_page") != "100" || query.Get("visibility") != "" ||
+			query.Get("sort") != "updated" || query.Get("direction") != "desc" {
+			t.Errorf("unexpected accessible repository request %s %s", r.Method, r.URL)
+			http.NotFound(w, r)
+			return
+		}
+		page := query.Get("page")
+		repositories, ok := pages[page]
+		if !ok {
+			t.Errorf("unexpected accessible repository page %q", page)
+			http.NotFound(w, r)
+			return
+		}
+		if next := nextPages[page]; next != "" {
+			w.Header().Set("Link", fmt.Sprintf("<http://%s/user/repos?page=%s>; rel=\"next\"", r.Host, next))
+		}
+		if err := json.NewEncoder(w).Encode(repositories); err != nil {
+			t.Errorf("encode repositories: %v", err)
+		}
+	})
+
+	result := service.RepoListAccessible()
+	want := append(personal, collaborator, organization)
+	if !result.Success || result.Error != "" || len(result.Repos) != len(want) {
+		t.Fatalf("accessible repository query yielded %d results with success=%t and error=%q", len(result.Repos), result.Success, result.Error)
+	}
+	for index, expected := range want {
+		got := result.Repos[index]
+		if got.FullName != expected.FullName || got.CloneURL != expected.CloneURL || got.Private != expected.Private {
+			t.Fatalf("repository %d was %+v, want %+v", index+1, got, expected)
+		}
+	}
+}
+
+func TestGitHubRepoListAccessibleReportsLaterPageFailure(t *testing.T) {
+	service := useTestGitHub(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("page") == "2" {
+			http.Error(w, "fixture diagnostics", http.StatusForbidden)
+			return
+		}
+		w.Header().Set("Link", fmt.Sprintf("<http://%s/user/repos?page=2>; rel=\"next\"", r.Host))
+		fmt.Fprint(w, `[{"name":"first","full_name":"factory/first"}]`)
+	})
+
+	result := service.RepoListAccessible()
+	if result.Success || len(result.Repos) != 1 || result.Repos[0].FullName != "factory/first" ||
+		result.Error == "" || strings.Contains(result.Error, "fixture diagnostics") {
+		t.Fatalf("expected the first page and a safe error for the incomplete list, got %+v", result)
 	}
 }
 
