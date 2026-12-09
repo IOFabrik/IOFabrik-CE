@@ -2388,6 +2388,7 @@ export class GitHubAuthResult {
  */
 export class GitHubAuthStatus {
     "loggedIn": boolean;
+    "repositoryAccessUrl"?: string;
     "username"?: string;
 
     /**

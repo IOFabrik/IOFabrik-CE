@@ -32,6 +32,7 @@ import {
 } from 'lucide-react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { ICON_SIZES } from '../../../shared/constants';
+import { openExternalUrl } from '../../../shared/runtime/browser';
 import { ICON_STYLES } from '../../../shared/utils/gitHelpers';
 import { useRepo } from '../../../context';
 import GitHubDeviceFlowModal from '../../auth/components/GitHubDeviceFlowModal';
@@ -178,6 +179,7 @@ function CloneProjectPage(): JSX.Element {
   const [repoLoadError, setRepoLoadError] = useState<string | null>(null);
   const repoLoadVersion = useRef(0);
   const repoScrollRef = useRef<HTMLDivElement>(null);
+  const refreshAfterRepositorySetup = useRef(false);
 
   // ── Manual URL state ──────────────────────────────────────────────────
   const [manualUrl, setManualUrl] = useState('');
@@ -197,6 +199,7 @@ function CloneProjectPage(): JSX.Element {
   // ── Derived ───────────────────────────────────────────────────────────
   const isLoggedIn = ghAuthStatus?.loggedIn === true;
   const ghUsername = ghAuthStatus?.username ?? '';
+  const repositoryAccessUrl = ghAuthStatus?.repositoryAccessUrl;
 
   const ownerOptions = useMemo(() => {
     const options: SelectOption[] = [{ value: '', label: 'All' }];
@@ -287,14 +290,44 @@ function CloneProjectPage(): JSX.Element {
   }, []);
 
   useEffect(() => {
+    refreshAfterRepositorySetup.current = false;
     setRepos([]);
     setOwnerFilter('');
+    setRepoSearchQuery('');
     setSelectedRepo(null);
     setRepoLoadError(null);
     if (isLoggedIn) void loadRepositories();
     else setIsLoadingRepos(false);
     return () => { repoLoadVersion.current += 1; };
   }, [isLoggedIn, ghUsername, loadRepositories]);
+
+  useEffect(() => {
+    if (!isLoggedIn || inputMode !== 'browse') return;
+    const refresh = (): void => {
+      if (!refreshAfterRepositorySetup.current) return;
+      refreshAfterRepositorySetup.current = false;
+      void loadRepositories();
+    };
+    const handleVisibility = (): void => {
+      if (document.visibilityState === 'visible') refresh();
+    };
+    window.addEventListener('focus', refresh);
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      window.removeEventListener('focus', refresh);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [inputMode, isLoggedIn, loadRepositories]);
+
+  const handleSetUpRepositoryAccess = useCallback(async () => {
+    if (!repositoryAccessUrl) return;
+    setCloneError(null);
+    refreshAfterRepositorySetup.current = true;
+    if (!(await openExternalUrl(repositoryAccessUrl))) {
+      refreshAfterRepositorySetup.current = false;
+      setCloneError('Could not open GitHub. Try again.');
+    }
+  }, [repositoryAccessUrl]);
 
   // ── GitHub auth handlers ──────────────────────────────────────────────
 
@@ -447,10 +480,17 @@ function CloneProjectPage(): JSX.Element {
                   <div className="flex items-center gap-2 bg-green-500/10 border border-green-500/20 rounded px-3 py-2">
                     <Check size={14} className="text-green-400" />
                     <Github size={14} className="text-theme-secondary" />
-                    <span className="text-sm text-theme-primary">@{ghUsername}</span>
-                    <Button className="ml-auto" variant="secondary" size="sm" onClick={loadRepositories} disabled={isLoadingRepos || isCloning}>
-                      Refresh repositories
-                    </Button>
+                    <span className="min-w-0 truncate text-sm text-theme-primary">@{ghUsername}</span>
+                    <div className="ml-auto flex flex-wrap justify-end gap-2">
+                      {repositoryAccessUrl && repos.length > 0 && (
+                        <Button variant="ghost" size="sm" onClick={handleSetUpRepositoryAccess} disabled={isLoadingRepos || isCloning}>
+                          Manage repository access
+                        </Button>
+                      )}
+                      <Button variant="secondary" size="sm" onClick={loadRepositories} disabled={isLoadingRepos || isCloning}>
+                        Refresh repositories
+                      </Button>
+                    </div>
                   </div>
                 ) : (
                   <Button
@@ -504,6 +544,13 @@ function CloneProjectPage(): JSX.Element {
                       <div className="flex items-center justify-center py-10 gap-2 text-theme-muted text-sm">
                         <Loader2 className="animate-spin" size={16} />
                         Loading repositories…
+                      </div>
+                    ) : filteredRepos.length === 0 && !ownerFilter && !repoSearchQuery.trim() && !repoLoadError && repositoryAccessUrl ? (
+                      <div className="space-y-3 px-4 py-8 text-center text-sm text-theme-muted">
+                        <p>Give IOFabrik Desktop access to your repositories on GitHub, then return here.</p>
+                        <Button variant="secondary" size="sm" onClick={handleSetUpRepositoryAccess} disabled={isCloning}>
+                          Set up repository access
+                        </Button>
                       </div>
                     ) : filteredRepos.length === 0 ? (
                       <div className="text-center py-10 text-theme-muted text-sm">

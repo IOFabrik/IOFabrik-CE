@@ -19,10 +19,12 @@ import (
 )
 
 const (
-	githubHost           = "github.com"
-	githubOAuthURL       = "https://github.com"
-	githubAppKeyring     = "com.iofabrik.desktop.github-app"
-	githubRequestTimeout = 30 * time.Second
+	githubHost               = "github.com"
+	githubOAuthURL           = "https://github.com"
+	iofabrikGitHubClientID   = "Iv23li2qzP5N9RRBGhV1"
+	iofabrikGitHubInstallURL = githubOAuthURL + "/apps/iofabrik-desktop/installations/new"
+	githubAppKeyring         = "com.iofabrik.desktop.github-app"
+	githubRequestTimeout     = 30 * time.Second
 )
 
 // GitHubAppClientID is the public client ID of the registered GitHub App.
@@ -295,6 +297,11 @@ func (g *GitHubService) AuthStatus() GitHubAuthStatus {
 	}
 	if viewer.Success {
 		status.Protocol = "https"
+		// Custom builds can sign in to a different registration. Direct only
+		// the official registration's users to its installation page.
+		if g.session.clientID == iofabrikGitHubClientID {
+			status.RepositoryAccessURL = iofabrikGitHubInstallURL
+		}
 	}
 	return status
 }

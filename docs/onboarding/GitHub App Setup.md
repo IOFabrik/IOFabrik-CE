@@ -36,7 +36,7 @@ GitHub limits access to the intersection of the user's access and the app instal
 
 1. Make the production GitHub App installable on **Any account**. Share the [IOFabrik Desktop install link](https://github.com/apps/iofabrik-desktop/installations/new) with users.
 2. Install the app separately on each personal account or organization that owns the private repositories you want to use. Choose **All repositories** or **Only select repositories** for each installation. An organization owner may need to approve access.
-3. In IOFabrik Desktop, select **Connect to GitHub** and authorize the app. If you grant access while **Browse GitHub** is open, select **Refresh repositories** to see it there. GitHub uses the signed-in user's permissions together with the installation's access.
+3. In IOFabrik Desktop, select **Connect to GitHub** and authorize the app. In **Browse GitHub**, use **Set up repository access** or **Manage repository access** to open GitHub. Choose your repositories there. The list reloads when you return to IOFabrik Desktop. You can also select **Refresh repositories**. GitHub uses the signed-in user's permissions together with the installation's access.
 4. Before release, test the installer with a GitHub account outside IOFabrik. Verify sign-in, browsing, clone, and Sync on one disposable personal repository and one in a separate organization.
 
 [Share a GitHub App by install link](https://docs.github.com/en/apps/sharing-github-apps/sharing-your-github-app#sharing-your-github-app-via-an-install-link) · [Choose repository access](https://docs.github.com/en/apps/using-github-apps/installing-a-github-app-from-a-third-party#installing-a-github-app)

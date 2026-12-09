@@ -19,13 +19,14 @@ import (
 
 // GitHubAuthStatus represents the authentication status for GitHub
 type GitHubAuthStatus struct {
-	LoggedIn    bool                         `json:"loggedIn"`
-	Username    string                       `json:"username,omitempty"`
-	AccountType string                       `json:"accountType,omitempty"` // "user" or "org"
-	Protocol    string                       `json:"protocol,omitempty"`    // "https" or "ssh"
-	Host        string                       `json:"host,omitempty"`        // e.g., "github.com"
-	Error       string                       `json:"error,omitempty"`
-	ErrorCode   GitHubChangeRequestErrorCode `json:"errorCode,omitempty"`
+	LoggedIn            bool                         `json:"loggedIn"`
+	RepositoryAccessURL string                       `json:"repositoryAccessUrl,omitempty"`
+	Username            string                       `json:"username,omitempty"`
+	AccountType         string                       `json:"accountType,omitempty"` // "user" or "org"
+	Protocol            string                       `json:"protocol,omitempty"`    // "https" or "ssh"
+	Host                string                       `json:"host,omitempty"`        // e.g., "github.com"
+	Error               string                       `json:"error,omitempty"`
+	ErrorCode           GitHubChangeRequestErrorCode `json:"errorCode,omitempty"`
 }
 
 // GitHubChangeRequestErrorCode is the stable error contract for Change Requests.

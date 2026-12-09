@@ -93,6 +93,36 @@ func TestGitHubRepositoryQueries(t *testing.T) {
 	}
 }
 
+func TestGitHubAuthStatusMatchesRepositorySetupToRegistration(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		clientID string
+		want     string
+	}{
+		{name: "IOFabrik Desktop", clientID: iofabrikGitHubClientID, want: iofabrikGitHubInstallURL},
+		{name: "custom registration", clientID: "custom-client"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			service := useTestGitHub(t, func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/user" {
+					t.Errorf("unexpected request %s", r.URL.Path)
+					http.NotFound(w, r)
+					return
+				}
+				fmt.Fprint(w, `{"login":"factory","id":1,"type":"User"}`)
+			})
+			service.session.clientID = test.clientID
+			if err := service.session.saveToken(githubAppToken{AccessToken: "fixture-token", ExpiresAt: time.Now().Add(time.Hour)}); err != nil {
+				t.Fatal(err)
+			}
+			status := service.AuthStatus()
+			if !status.LoggedIn || status.RepositoryAccessURL != test.want {
+				t.Fatalf("got login %t with setup URL %q; want login and URL %q", status.LoggedIn, status.RepositoryAccessURL, test.want)
+			}
+		})
+	}
+}
+
 func TestGitHubRepoListAccessibleFollowsEveryPage(t *testing.T) {
 	type repository struct {
 		Name     string `json:"name"`

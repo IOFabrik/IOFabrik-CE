@@ -64,6 +64,7 @@ export interface DefaultBranchSyncPromptState {
  */
 export interface GitHubAuthStatus {
   loggedIn: boolean;
+  repositoryAccessUrl?: string;
   username?: string;
   accountType?: string; // "user" or "org"
   protocol?: string;    // "https" or "ssh"
