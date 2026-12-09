@@ -52,15 +52,17 @@ function PublishToCloudModal({
   const ownerOptions = useMemo((): SelectOption[] => {
     const options: SelectOption[] = [];
     if (username) {
-      options.push({ value: '', label: `${username} (personal)` });
+      options.push({ value: username, label: `${username} (personal)` });
     }
     organizations.forEach((org) => {
       options.push({ value: org.login, label: org.name || org.login });
     });
     return options;
   }, [username, organizations]);
-  const owner = ownerOptions.some((option) => option.value === selectedOwner) ? selectedOwner : '';
-  const canPublish = Boolean(isAuthenticated && username && repoName.trim() && onPublishToGitHub && !isLoadingOrgs && !isPublishing);
+  const owner = selectedOwner || username;
+  const ownerAvailable = ownerOptions.some((option) => option.value === owner);
+  const canPublish = Boolean(isAuthenticated && ownerAvailable && repoName.trim()
+    && onPublishToGitHub && !isLoadingOrgs && !isPublishing);
 
   useEffect(() => {
     if (!open) return;

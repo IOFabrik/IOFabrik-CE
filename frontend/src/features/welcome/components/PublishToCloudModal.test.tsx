@@ -48,7 +48,7 @@ describe('PublishToCloudModal', () => {
 
     await waitFor(() => expect(screen.getByRole('button', { name: 'operator (personal)' })).toBeEnabled());
     fireEvent.click(screen.getByRole('button', { name: 'Publish to Cloud' }));
-    expect(onPublishToGitHub).toHaveBeenLastCalledWith('second', true, '');
+    expect(onPublishToGitHub).toHaveBeenLastCalledWith('second', true, 'operator');
     await waitFor(() => expect(props.onOpenChange).toHaveBeenCalledTimes(2));
   });
 
@@ -71,7 +71,41 @@ describe('PublishToCloudModal', () => {
 
     await waitFor(() => expect(screen.getByRole('button', { name: 'second (personal)' })).toBeEnabled());
     fireEvent.click(screen.getByRole('button', { name: 'Publish to Cloud' }));
-    expect(onPublishToGitHub).toHaveBeenCalledWith('my-repo', true, '');
+    expect(onPublishToGitHub).toHaveBeenCalledWith('my-repo', true, 'second');
     await waitFor(() => expect(props.onOpenChange).toHaveBeenCalledWith(false));
+  });
+
+  it('requires a new owner choice when the selected organization disappears', async () => {
+    const onPublishToGitHub = vi.fn().mockResolvedValue(undefined);
+    const onOpenChange = vi.fn();
+    const ghAuthStatus = { loggedIn: true, username: 'operator' };
+    const loadOwners = vi.fn().mockResolvedValue({
+      success: true,
+      username: 'operator',
+      organizations: [{ login: 'team', name: 'Team Automation' }],
+    });
+    const { rerender } = render(
+      <PublishToCloudModal open {...{ onOpenChange, onPublishToGitHub, ghAuthStatus }} onLoadOrganizations={loadOwners} />,
+    );
+
+    await waitFor(() => expect(screen.getByRole('button', { name: 'operator (personal)' })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: 'operator (personal)' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Team Automation' }));
+
+    const loadUpdatedOwners = vi.fn().mockResolvedValue({ success: true, username: 'operator', organizations: [] });
+    rerender(
+      <PublishToCloudModal open {...{ onOpenChange, onPublishToGitHub, ghAuthStatus }} onLoadOrganizations={loadUpdatedOwners} />,
+    );
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Choose an owner' })).toBeEnabled());
+    const publish = screen.getByRole('button', { name: 'Publish to Cloud' });
+    expect(publish).toBeDisabled();
+    fireEvent.click(publish);
+    expect(onPublishToGitHub).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Choose an owner' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'operator (personal)' }));
+    fireEvent.click(publish);
+    expect(onPublishToGitHub).toHaveBeenCalledWith('my-repo', true, 'operator');
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
   });
 });

@@ -248,6 +248,7 @@ function NewProjectPage({ prefillPath = '', onPrefillApplied, localOnly = false,
   const isAlreadyRepo = validation.type === 'already-repo';
   const isLoggedIn = ghAuthStatus?.loggedIn === true;
   const ghUsername = ghAuthStatus?.username ?? '';
+  const githubOwner = selectedOwner || ghUsername;
 
   // Whether the "Create Project" button should be enabled
   const canCreate = useMemo(() => {
@@ -256,12 +257,12 @@ function NewProjectPage({ prefillPath = '', onPrefillApplied, localOnly = false,
     if (isAlreadyRepo) return false;
     if (isCreating) return false;
     if (!skipRemote) {
-      if (!isLoggedIn) return false;
+      if (!isLoggedIn || !githubOwner) return false;
       if (!repoName.trim()) return false;
       if (nameCheckStatus === 'taken' || nameCheckStatus === 'checking') return false;
     }
     return true;
-  }, [selectedPath, validation, isAlreadyRepo, isCreating, skipRemote, isLoggedIn, repoName, nameCheckStatus]);
+  }, [selectedPath, validation, isAlreadyRepo, isCreating, skipRemote, isLoggedIn, githubOwner, repoName, nameCheckStatus]);
 
   // ── Folder validation ─────────────────────────────────────────────────
 
@@ -445,7 +446,7 @@ function NewProjectPage({ prefillPath = '', onPrefillApplied, localOnly = false,
 
   useEffect(() => {
     const name = repoName.trim();
-    if (skipRemote || !isLoggedIn || !name) {
+    if (skipRemote || !isLoggedIn || !githubOwner || !name) {
       setNameCheckStatus('idle');
       return;
     }
@@ -454,7 +455,7 @@ function NewProjectPage({ prefillPath = '', onPrefillApplied, localOnly = false,
     setNameCheckStatus('checking');
     const timer = setTimeout(async () => {
       try {
-        const result = await CheckRepoNameExists(selectedOwner || ghUsername, name);
+        const result = await CheckRepoNameExists(githubOwner, name);
         if (!active) return;
 
         if (result.error) {
@@ -471,7 +472,7 @@ function NewProjectPage({ prefillPath = '', onPrefillApplied, localOnly = false,
       active = false;
       clearTimeout(timer);
     };
-  }, [repoName, selectedOwner, ghUsername, isLoggedIn, skipRemote]);
+  }, [repoName, githubOwner, isLoggedIn, skipRemote]);
 
   // ── Stepper step definitions ───────────────────────────────────────────
   const stepperSteps = useMemo(() => {
@@ -507,7 +508,7 @@ function NewProjectPage({ prefillPath = '', onPrefillApplied, localOnly = false,
         : undefined,
       remote: {
         skip: skipRemote,
-        owner: selectedOwner || undefined,
+        owner: githubOwner || undefined,
         repoName: repoName.trim() || undefined,
         isPrivate: visibility === 'private',
       },
@@ -539,7 +540,7 @@ function NewProjectPage({ prefillPath = '', onPrefillApplied, localOnly = false,
     selectedPath,
     createProject,
     skipRemote,
-    selectedOwner,
+    githubOwner,
     repoName,
     visibility,
     selectedGitignoreTemplate,

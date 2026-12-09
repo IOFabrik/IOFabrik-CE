@@ -122,7 +122,7 @@ func TestGitHubRepoListAccessibleFollowsEveryPage(t *testing.T) {
 			r.Header.Get("Authorization") != "Bearer fixture-token" ||
 			query.Get("affiliation") != "owner,collaborator,organization_member" ||
 			query.Get("per_page") != "100" || query.Get("visibility") != "" ||
-			query.Get("sort") != "updated" || query.Get("direction") != "desc" {
+			query.Get("sort") != "full_name" || query.Get("direction") != "asc" {
 			t.Errorf("unexpected accessible repository request %s %s", r.Method, r.URL)
 			http.NotFound(w, r)
 			return

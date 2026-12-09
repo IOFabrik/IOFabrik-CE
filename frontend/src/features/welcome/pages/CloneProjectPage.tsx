@@ -271,6 +271,7 @@ function CloneProjectPage(): JSX.Element {
       setRepoLoadError(result.error || (result.success ? null : 'Could not load repositories. Refresh to try again.'));
       const byName = new Map((result.repos ?? []).map(repo => [repo.fullName.toLowerCase(), repo]));
       const entries = Array.from(byName.values(), repo => ({ repo, owner: repo.fullName.split('/')[0] }));
+      entries.sort((a, b) => (b.repo.updatedAt ?? '').localeCompare(a.repo.updatedAt ?? '') || a.repo.fullName.localeCompare(b.repo.fullName));
       setRepos(entries);
       setSelectedRepo(selected => entries.find(({ repo }) => repo.fullName === selected?.fullName)?.repo ?? null);
       setOwnerFilter(owner => entries.some(entry => entry.owner.toLowerCase() === owner) ? owner : '');

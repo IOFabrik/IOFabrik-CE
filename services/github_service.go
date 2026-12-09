@@ -489,19 +489,18 @@ func (g *GitHubService) RepoList(limit int, visibility string) GitHubRepoListRes
 		visibility = ""
 	}
 	return g.listAuthenticatedGitHubRepos(boundedGitHubRepoLimit(limit), github.RepositoryListByAuthenticatedUserOptions{
-		Affiliation: "owner", Visibility: visibility, Sort: "pushed",
+		Affiliation: "owner", Visibility: visibility, Sort: "pushed", Direction: "desc",
 	})
 }
 
 // RepoListAccessible lists repositories the signed-in user owns or has explicit access to through the app.
 func (g *GitHubService) RepoListAccessible() GitHubRepoListResult {
 	return g.listAuthenticatedGitHubRepos(0, github.RepositoryListByAuthenticatedUserOptions{
-		Affiliation: "owner,collaborator,organization_member", Sort: "updated",
+		Affiliation: "owner,collaborator,organization_member", Sort: "full_name", Direction: "asc",
 	})
 }
 
 func (g *GitHubService) listAuthenticatedGitHubRepos(limit int, options github.RepositoryListByAuthenticatedUserOptions) GitHubRepoListResult {
-	options.Direction = "desc"
 	return g.listGitHubRepos(limit, func(ctx context.Context, client *github.Client, page github.ListOptions) ([]*github.Repository, *github.Response, error) {
 		options.ListOptions = page
 		return client.Repositories.ListByAuthenticatedUser(ctx, &options)
