@@ -6,14 +6,15 @@
 
 `AuthLoginStart` starts GitHub's device authorization and returns a user code and verification URL. The desktop modal shows the code and opens the browser. The backend polls GitHub at its requested interval. `AuthLoginComplete` checks the result, and `AuthLoginCancel` cancels the attempt.
 
-The backend stores the access token and rotating refresh token in the OS credential store. `AuthStatus` and `GetAuthenticatedUser` use GitHub's authenticated user endpoint. `AuthLogout` removes local credentials. Users can revoke the app authorization from GitHub settings.
+The backend stores the access token and rotating refresh token in the OS credential store. GitHub App and OAuth App builds use separate credentials. `AuthStatus` and `GetAuthenticatedUser` use GitHub's authenticated user endpoint. `AuthLogout` removes local credentials. Users can revoke the app authorization from GitHub settings.
 
 Git commands use an operation-scoped credential helper for HTTPS on `github.com`. It returns credentials to Git or Git LFS through the Git credential protocol. Existing SSH remotes and other hosts use their configured credentials.
 
 ## Repositories
 
 - `RepoList` and `RepoListForOrg` page through repository results up to the requested limit.
-- `ListUserOrganizations` lists organization installations available to the user.
+- `RepoListAccessible` includes the signed-in user's owned, organization, and collaborator repositories from GitHub's authenticated catalog.
+- `ListUserOrganizations` lists organizations available to the signed-in user and app. It uses organization memberships for an OAuth App and installations for a GitHub App.
 - `CheckRepoNameExists` looks up a repository the user can see. GitHub checks name availability when the create request runs.
 - `RepoCreate` creates a repository with GitHub's REST API. It can also prepare a local copy.
 - `RepoCreateFromLocal` creates the remote repository, adds `origin`, and pushes. A failed push retains `origin` so users can retry with **Sync**.

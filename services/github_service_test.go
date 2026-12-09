@@ -219,3 +219,65 @@ func TestGitHubOrganizationLookupKeepsPersonalAccountOnFailure(t *testing.T) {
 		t.Fatalf("personal account or partial failure diagnostic was lost: %+v", result)
 	}
 }
+
+func TestGitHubOAuthOrganizationLookup(t *testing.T) {
+	for _, test := range []struct {
+		name           string
+		failSecondPage bool
+		wantLogins     []string
+	}{
+		{name: "all pages", wantLogins: []string{"team", "partner"}},
+		{name: "partial result", failSecondPage: true, wantLogins: []string{"team"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			service := useTestGitHub(t, func(w http.ResponseWriter, r *http.Request) {
+				if r.Header.Get("Authorization") != "Bearer oauth-fixture" {
+					t.Error("API call omitted the OAuth user token")
+				}
+				switch r.URL.Path {
+				case "/user":
+					fmt.Fprint(w, `{"login":"factory"}`)
+				case "/user/orgs":
+					if r.URL.Query().Get("page") == "2" {
+						if test.failSecondPage {
+							http.Error(w, "fixture diagnostics", http.StatusForbidden)
+							return
+						}
+						fmt.Fprint(w, `[{"login":"partner"}]`)
+						return
+					}
+					w.Header().Set("Link", fmt.Sprintf("<http://%s/user/orgs?page=2>; rel=\"next\"", r.Host))
+					fmt.Fprint(w, `[{"login":"team","description":"Factory team"}]`)
+				case "/user/repos":
+					if r.URL.Query().Get("affiliation") != "owner,collaborator,organization_member" {
+						t.Error("repository catalog omitted a GitHub relationship")
+					}
+					fmt.Fprint(w, `[{"name":"personal","full_name":"factory/personal","private":true},{"name":"shared","full_name":"team/shared","private":true}]`)
+				default:
+					t.Errorf("unexpected OAuth request %s", r.URL)
+					http.NotFound(w, r)
+				}
+			})
+			service.session.oauthApp = true
+			if err := service.session.saveToken(githubAppToken{AccessToken: "oauth-fixture", ExpiresAt: time.Now().Add(time.Hour)}); err != nil {
+				t.Fatal(err)
+			}
+
+			organizations := service.ListUserOrganizations()
+			if !organizations.Success || organizations.Username != "factory" || len(organizations.Organizations) != len(test.wantLogins) ||
+				(organizations.Error != "") != test.failSecondPage || strings.Contains(organizations.Error, "fixture diagnostics") {
+				t.Fatalf("unexpected OAuth organization accounts %+v", organizations)
+			}
+			for index, login := range test.wantLogins {
+				if organizations.Organizations[index].Login != login {
+					t.Fatalf("unexpected OAuth organization accounts %+v", organizations)
+				}
+			}
+
+			catalog := service.RepoListAccessible()
+			if !catalog.Success || len(catalog.Repos) != 2 || catalog.Repos[0].FullName != "factory/personal" || catalog.Repos[1].FullName != "team/shared" {
+				t.Fatalf("unexpected OAuth repository catalog %+v", catalog)
+			}
+		})
+	}
+}

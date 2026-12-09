@@ -136,7 +136,7 @@ export function ListChangeRequests(repoPath: string): $CancellablePromise<$model
 }
 
 /**
- * ListUserOrganizations lists organizations with an installation available to the user.
+ * ListUserOrganizations lists GitHub organizations accessible to the signed-in user and app.
  */
 export function ListUserOrganizations(): $CancellablePromise<$models.GitHubOrganizationsResult> {
     return $Call.ByID(3659339090).then(($result: any) => {
@@ -181,7 +181,7 @@ export function RepoList(limit: number, visibility: string): $CancellablePromise
 }
 
 /**
- * RepoListAccessible lists repositories the signed-in user owns or has explicit access to through the app.
+ * RepoListAccessible lists the signed-in user's owned, organization and collaborator repositories available to the app.
  */
 export function RepoListAccessible(): $CancellablePromise<$models.GitHubRepoListResult> {
     return $Call.ByID(2966146215).then(($result: any) => {

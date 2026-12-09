@@ -16,8 +16,11 @@ import (
 func TestMain(m *testing.M) {
 	if len(os.Args) > 1 && os.Args[1] == gitHubCredentialCommand && os.Getenv("IOFABRIK_TEST_GITHUB_CREDENTIAL_HELPER") == "1" {
 		keyring.MockInit()
-		defaultGitHubAppSession = &githubAppSession{clientID: "credential-helper-fixture"}
-		if err := defaultGitHubAppSession.saveToken(githubAppToken{AccessToken: gitHubCredentialFixtureToken}); err != nil {
+		fixture := gitHubCredentialFixtureToken
+		if defaultGitHubAppSession.oauthApp {
+			fixture = gitHubOAuthCredentialFixtureToken
+		}
+		if err := defaultGitHubAppSession.saveToken(githubAppToken{AccessToken: fixture}); err != nil {
 			os.Exit(1)
 		}
 		_, code := RunGitHubCredentialCommand(os.Args[1:], os.Stdin, os.Stdout)

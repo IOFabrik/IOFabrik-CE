@@ -449,7 +449,7 @@ func (g *GitHubService) CheckRepoNameExists(owner, name string) RepoNameCheckRes
 	return RepoNameCheckResult{Error: githubRepoError(err)}
 }
 
-// ListUserOrganizations lists organizations with an installation available to the user.
+// ListUserOrganizations lists GitHub organizations accessible to the signed-in user and app.
 func (g *GitHubService) ListUserOrganizations() GitHubOrganizationsResult {
 	ctx, cancel := g.githubAuthContext()
 	defer cancel()
@@ -462,6 +462,10 @@ func (g *GitHubService) ListUserOrganizations() GitHubOrganizationsResult {
 		return GitHubOrganizationsResult{Error: githubRepoError(err)}
 	}
 	result := GitHubOrganizationsResult{Success: true, Username: user.GetLogin(), Organizations: []GitHubOrganization{}}
+	if g.session.oauthApp {
+		return listOAuthGitHubOrganizations(ctx, client, result)
+	}
+
 	opts := &github.ListOptions{PerPage: 100}
 	for {
 		installations, resp, err := client.Apps.ListUserInstallations(ctx, opts)
@@ -485,6 +489,29 @@ func (g *GitHubService) ListUserOrganizations() GitHubOrganizationsResult {
 	return result
 }
 
+func listOAuthGitHubOrganizations(ctx context.Context, client *github.Client, result GitHubOrganizationsResult) GitHubOrganizationsResult {
+	opts := &github.ListOptions{PerPage: 100}
+	for {
+		organizations, resp, err := client.Organizations.List(ctx, "", opts)
+		if err != nil {
+			// The authenticated account is still available for personal publication.
+			result.Error = "Could not load all GitHub organizations. Check whether your organization allows IOFabrik Desktop, then try again."
+			return result
+		}
+		for _, org := range organizations {
+			if org.GetLogin() != "" {
+				result.Organizations = append(result.Organizations, GitHubOrganization{
+					Login: org.GetLogin(), Name: org.GetName(), Description: org.GetDescription(),
+				})
+			}
+		}
+		if resp.NextPage == 0 {
+			return result
+		}
+		opts.Page = resp.NextPage
+	}
+}
+
 func (g *GitHubService) RepoList(limit int, visibility string) GitHubRepoListResult {
 	if visibility != "public" && visibility != "private" {
 		visibility = ""
@@ -494,7 +521,7 @@ func (g *GitHubService) RepoList(limit int, visibility string) GitHubRepoListRes
 	})
 }
 
-// RepoListAccessible lists repositories the signed-in user owns or has explicit access to through the app.
+// RepoListAccessible lists the signed-in user's owned, organization and collaborator repositories available to the app.
 func (g *GitHubService) RepoListAccessible() GitHubRepoListResult {
 	return g.listAuthenticatedGitHubRepos(0, github.RepositoryListByAuthenticatedUserOptions{
 		Affiliation: "owner,collaborator,organization_member", Sort: "full_name", Direction: "asc",
@@ -709,7 +736,7 @@ func optionalGitHubString(value string) *string {
 func githubRepoError(err error) string {
 	var response *github.ErrorResponse
 	if errors.As(err, &response) && response.Response != nil && response.Response.StatusCode == http.StatusForbidden {
-		return "GitHub denied access. Check the GitHub App installation and repository permissions."
+		return "GitHub denied access. Check your repository permissions and whether your account or organization allows IOFabrik Desktop."
 	}
 	message, _ := githubChangeRequestAPIError(err)
 	return message

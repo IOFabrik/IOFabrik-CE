@@ -40,7 +40,7 @@ tasks:
     cmds:
       - go build {{.BUILD_FLAGS}} -o {{.OUTPUT}}
     vars:
-      BUILD_FLAGS: '{{if eq .DEV "true"}}-buildvcs=false -gcflags=all="-l" -ldflags="-X main.Version={{.APP_VERSION}}{{.GITHUB_APP_LINK_FLAG}}"{{else}}-tags production -trimpath -buildvcs=false -ldflags="-w -s -X main.Version={{.APP_VERSION}}{{.GITHUB_APP_LINK_FLAG}}"{{end}}'
+      BUILD_FLAGS: '{{if eq .DEV "true"}}-buildvcs=false -gcflags=all="-l" -ldflags="-X main.Version={{.APP_VERSION}}{{.GITHUB_AUTH_LINK_FLAGS}}"{{else}}-tags production -trimpath -buildvcs=false -ldflags="-w -s -X main.Version={{.APP_VERSION}}{{.GITHUB_AUTH_LINK_FLAGS}}"{{end}}'
       DEFAULT_OUTPUT: '{{.BIN_DIR}}/{{.APP_NAME}}'
       OUTPUT: '{{ .OUTPUT | default .DEFAULT_OUTPUT }}'
     env:
@@ -65,7 +65,7 @@ tasks:
           Docker image '{{.CROSS_IMAGE}}' not found.
           Build it first: wails3 task setup:docker
     cmds:
-      - docker run --rm -v "{{.ROOT_DIR}}:/app" {{.GO_CACHE_MOUNT}} {{.REPLACE_MOUNTS}} -e APP_NAME={{.APP_NAME}} -e IOFABRIK_GITHUB_APP_CLIENT_ID {{.CROSS_IMAGE}} darwin {{.DOCKER_ARCH}}
+      - docker run --rm -v "{{.ROOT_DIR}}:/app" {{.GO_CACHE_MOUNT}} {{.REPLACE_MOUNTS}} -e APP_NAME={{.APP_NAME}} -e IOFABRIK_GITHUB_APP_CLIENT_ID -e IOFABRIK_GITHUB_OAUTH_CLIENT_ID {{.CROSS_IMAGE}} darwin {{.DOCKER_ARCH}}
       - docker run --rm -v "{{.ROOT_DIR}}:/app" alpine chown -R $(id -u):$(id -g) /app/bin
       - mkdir -p {{.BIN_DIR}}
       - mv bin/{{.APP_NAME}}-darwin-{{.DOCKER_ARCH}} {{.OUTPUT}}

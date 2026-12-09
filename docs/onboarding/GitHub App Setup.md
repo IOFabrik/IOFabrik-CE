@@ -40,3 +40,35 @@ GitHub limits access to the intersection of the user's access and the app instal
 4. Before release, test the installer with a GitHub account outside IOFabrik. Verify sign-in, browsing, clone, and Sync on one disposable personal repository and one in a separate organization.
 
 [Share a GitHub App by install link](https://docs.github.com/en/apps/sharing-github-apps/sharing-your-github-app#sharing-your-github-app-via-an-install-link) · [Choose repository access](https://docs.github.com/en/apps/using-github-apps/installing-a-github-app-from-a-third-party#installing-a-github-app)
+
+## Register and test an OAuth pilot
+
+Register a separate OAuth App for the desktop pilot. Users authorize it during GitHub device sign-in.
+
+1. In GitHub, open your profile menu and select **Your organizations**.
+2. Select **Settings** for **IOFabrik**, then open **Developer settings > OAuth apps**.
+3. Select **New OAuth App** or **Register a new application**.
+4. Enter **IOFabrik Desktop Pilot** in **Application name**.
+5. Enter `https://iofabrik.com` in both **Homepage URL** and **Authorization callback URL**. The registration form requires a callback URL. The desktop Device Flow uses GitHub's verification page.
+6. Select **Enable Device Flow**. If **Expire user access tokens** appears, leave it enabled.
+7. Select **Register application**. Copy only the public **Client ID**. Keep the client secret out of the desktop app and build configuration.
+
+[Register an OAuth app](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/creating-an-oauth-app) · [Device Flow and token refresh](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps)
+
+Set `IOFABRIK_GITHUB_OAUTH_CLIENT_ID` to the pilot Client ID before starting a development build. Set the same variable when building a distributable pilot to embed the Client ID in the executable. A configured OAuth Client ID takes precedence if both IDs are present. For a Windows amd64 pilot, run the repository's Windows task in your build environment.
+
+```bash
+export IOFABRIK_GITHUB_OAUTH_CLIENT_ID=YOUR_PUBLIC_CLIENT_ID
+task windows:build ARCH=amd64 CGO_ENABLED=0
+```
+
+In **Clone Project > Browse GitHub**, select **Connect GitHub Account** and authorize the pilot. It requests `repo` and `read:org` for repository and organization access and `offline_access` for token refresh. Use a test account outside IOFabrik. Verify that the list includes a disposable private personal repository and a disposable private organization repository. Clone both over HTTPS and verify Sync on a test branch.
+
+If an organization restricts OAuth apps, request approval after authorizing the pilot.
+
+1. In GitHub, open **Settings > Applications > Authorized OAuth Apps**.
+2. Select the pilot app and choose **Request access** next to the organization.
+3. Select **Request approval from owners**. An organization owner approves the request under **Settings > OAuth app policy**.
+4. Return to **Browse GitHub** in IOFabrik Desktop and select **Refresh repositories**.
+
+[Request organization approval](https://docs.github.com/en/account-and-profile/how-tos/organization-membership/requesting-organization-approval-for-oauth-apps) · [Approve the request](https://docs.github.com/en/organizations/managing-oauth-access-to-your-organizations-data/approving-oauth-apps-for-your-organization)

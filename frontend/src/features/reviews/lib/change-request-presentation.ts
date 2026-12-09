@@ -164,7 +164,7 @@ export function changeRequestErrorCopy(code: GitHubChangeRequestErrorCode): Chan
     case 'permission_denied':
       return {
         title: 'GitHub did not grant access to this project',
-        detail: 'Ask a project administrator to check your GitHub access and the IOFabrik app installation.',
+        detail: "Check your GitHub repository access. For an organization repository, ask an owner to check IOFabrik Desktop's access.",
       };
     case 'network_unavailable':
       return {

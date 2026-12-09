@@ -29,7 +29,7 @@ type githubDeviceCodeReply struct {
 // active attempt, and GitHub is polled only at its specified interval.
 func (g *GitHubService) AuthLoginStart() GitHubDeviceFlowResult {
 	if g.session.clientID == "" {
-		return GitHubDeviceFlowResult{Error: "This build has no GitHub App configured. Install a release that supports GitHub sign-in."}
+		return GitHubDeviceFlowResult{Error: "This build does not support GitHub sign-in. Install a release with GitHub sign-in enabled."}
 	}
 	g.authMu.Lock()
 	attempt := g.authAttempt
@@ -85,9 +85,13 @@ func (g *GitHubService) AuthLoginCancel() GitHubAuthResult {
 func (g *GitHubService) runGitHubDeviceFlow(attempt *githubAuthAttempt) {
 	defer attempt.cancel()
 	var code githubDeviceCodeReply
+	scope := "offline_access"
+	if g.session.oauthApp {
+		scope = "repo read:org offline_access"
+	}
 	ctx, cancel := context.WithTimeout(attempt.ctx, githubRequestTimeout)
 	err := g.session.postForm(ctx, "/login/device/code", url.Values{
-		"client_id": {g.session.clientID}, "scope": {"offline_access"},
+		"client_id": {g.session.clientID}, "scope": {scope},
 	}, &code)
 	cancel()
 	g.authMu.Lock()
@@ -149,9 +153,12 @@ func (g *GitHubService) finishGitHubDeviceFlow(ctx context.Context, attempt *git
 		case "access_denied":
 			return GitHubAuthResult{Error: "GitHub sign-in was declined. Connect again to get a new code."}
 		case "":
-			token, err := reply.token()
+			token, err := reply.token(g.session.oauthApp)
 			if err == nil {
 				return g.acceptGitHubDeviceToken(ctx, attempt, token)
+			}
+			if errors.Is(err, errGitHubOAuthScopes) {
+				return GitHubAuthResult{Error: "Connect to GitHub again and approve repository and organization access."}
 			}
 			fallthrough
 		default:

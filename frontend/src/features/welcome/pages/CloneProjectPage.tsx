@@ -556,7 +556,7 @@ function CloneProjectPage(): JSX.Element {
                       <div className="text-center py-10 text-theme-muted text-sm">
                         {repoSearchQuery.trim()
                           ? 'No repositories match your search'
-                          : 'No repositories found. Check the IOFabrik Desktop installation on GitHub, then refresh.'}
+                          : "No repositories found. Check your GitHub account and refresh. For organization repositories, ask an owner to check IOFabrik Desktop's access."}
                       </div>
                     ) : (
                       <div className="relative divide-y divide-theme-default" style={virtualizeRepos ? { height: repoRows.getTotalSize() } : undefined}>

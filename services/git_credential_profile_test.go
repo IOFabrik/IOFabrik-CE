@@ -22,7 +22,10 @@ import (
 	"time"
 )
 
-const gitHubCredentialFixtureToken = "ghu_fixture_token_only"
+const (
+	gitHubCredentialFixtureToken      = "ghu_fixture_token_only"
+	gitHubOAuthCredentialFixtureToken = "gho_fixture_token_only"
+)
 
 // Exercise the real Git and Git LFS binaries with a subprocess running the app's
 // actual credential command. The subprocess uses a mocked keyring.
@@ -39,6 +42,8 @@ func TestGitCredentialProfileLookup(t *testing.T) {
 		"GIT_CONFIG_COUNT": "0", "GIT_CONFIG_PARAMETERS": "",
 		"GIT_TERMINAL_PROMPT": "0", "GIT_ASKPASS": "", "SSH_ASKPASS": "",
 		"IOFABRIK_TEST_GITHUB_CREDENTIAL_HELPER": "1",
+		"IOFABRIK_GITHUB_APP_CLIENT_ID":          "credential-helper-fixture",
+		"IOFABRIK_GITHUB_OAUTH_CLIENT_ID":        "",
 	} {
 		t.Setenv(key, value)
 	}
@@ -88,6 +93,14 @@ func TestGitCredentialProfileLookup(t *testing.T) {
 		t.Fatal("lookup changed persistent credential configuration")
 	}
 	t.Log("stale helper reproduced; app lookup passed; configuration unchanged")
+
+	t.Run("OAuth App credentials reach Git", func(t *testing.T) {
+		t.Setenv("IOFABRIK_GITHUB_OAUTH_CLIENT_ID", "oauth-credential-helper-fixture")
+		result := active.RunGitWithStdin(root, input, "credential", "fill")
+		if !result.Success || !strings.Contains(result.Stdout, "password="+gitHubOAuthCredentialFixtureToken+"\n") {
+			t.Fatal("lookup did not return the OAuth App fixture credential")
+		}
+	})
 
 	t.Run("all execution modes", func(t *testing.T) {
 		// The alias feeds Git's credential protocol to a nested real Git. It

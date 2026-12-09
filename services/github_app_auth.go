@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/google/go-github/v84/github"
 	"github.com/zalando/go-keyring"
@@ -24,6 +25,7 @@ const (
 	iofabrikGitHubClientID   = "Iv23li2qzP5N9RRBGhV1"
 	iofabrikGitHubInstallURL = githubOAuthURL + "/apps/iofabrik-desktop/installations/new"
 	githubAppKeyring         = "com.iofabrik.desktop.github-app"
+	githubOAuthKeyring       = "com.iofabrik.desktop.github-oauth"
 	githubRequestTimeout     = 30 * time.Second
 )
 
@@ -31,10 +33,15 @@ const (
 // Release builds can set it with -X iofabrik/services.GitHubAppClientID.
 var GitHubAppClientID string
 
+// GitHubOAuthClientID is the public client ID of the OAuth App.
+// Builds can set it with -X iofabrik/services.GitHubOAuthClientID.
+var GitHubOAuthClientID string
+
 var (
 	errGitHubAuthRequired = errors.New("GitHub authentication required")
 	errGitHubKeyring      = errors.New("GitHub credential store unavailable")
 	errGitHubOAuthReply   = errors.New("invalid GitHub authorization response")
+	errGitHubOAuthScopes  = errors.New("GitHub did not grant required OAuth scopes")
 )
 
 // GitHubService provides authenticated GitHub API and Git operations.
@@ -59,6 +66,7 @@ func (g *GitHubService) ServiceShutdown() error {
 // refresh, and replacement so a credential helper and the app can share them.
 type githubAppSession struct {
 	clientID   string
+	oauthApp   bool
 	oauthURL   string
 	apiURL     string
 	httpClient *http.Client
@@ -71,15 +79,25 @@ var (
 )
 
 func configuredGitHubAppSession() *githubAppSession {
-	clientID := strings.TrimSpace(os.Getenv("IOFABRIK_GITHUB_APP_CLIENT_ID"))
+	clientID := strings.TrimSpace(os.Getenv("IOFABRIK_GITHUB_OAUTH_CLIENT_ID"))
 	if clientID == "" {
-		clientID = strings.TrimSpace(GitHubAppClientID)
+		clientID = strings.TrimSpace(GitHubOAuthClientID)
+	}
+	oauthApp := clientID != ""
+	lockName := "github-oauth.lock"
+	if !oauthApp {
+		lockName = "github-app.lock"
+		clientID = strings.TrimSpace(os.Getenv("IOFABRIK_GITHUB_APP_CLIENT_ID"))
+		if clientID == "" {
+			clientID = strings.TrimSpace(GitHubAppClientID)
+		}
 	}
 	return &githubAppSession{
 		clientID:   clientID,
+		oauthApp:   oauthApp,
 		oauthURL:   githubOAuthURL,
 		httpClient: &http.Client{Timeout: githubRequestTimeout},
-		lockPath:   filepath.Join(GetDataLocationsSnapshot().LocalDataDir, "github-app.lock"),
+		lockPath:   filepath.Join(GetDataLocationsSnapshot().LocalDataDir, lockName),
 	}
 }
 
@@ -115,12 +133,19 @@ type githubAppToken struct {
 	ExpiresAt    time.Time `json:"expires_at,omitempty"`
 }
 
+func (s *githubAppSession) credentialStoreName() string {
+	if s.oauthApp {
+		return githubOAuthKeyring
+	}
+	return githubAppKeyring
+}
+
 func (s *githubAppSession) loadToken() (githubAppToken, error) {
 	if s.clientID == "" {
 		return githubAppToken{}, errGitHubAuthRequired
 	}
 	githubAppKeyringMu.Lock()
-	secret, err := keyring.Get(githubAppKeyring, s.clientID)
+	secret, err := keyring.Get(s.credentialStoreName(), s.clientID)
 	githubAppKeyringMu.Unlock()
 	if errors.Is(err, keyring.ErrNotFound) {
 		return githubAppToken{}, errGitHubAuthRequired
@@ -139,7 +164,7 @@ func (s *githubAppSession) saveToken(token githubAppToken) error {
 	githubAppKeyringMu.Lock()
 	defer githubAppKeyringMu.Unlock()
 	encoded, err := json.Marshal(token)
-	if err != nil || keyring.Set(githubAppKeyring, s.clientID, string(encoded)) != nil {
+	if err != nil || keyring.Set(s.credentialStoreName(), s.clientID, string(encoded)) != nil {
 		return errGitHubKeyring
 	}
 	return nil
@@ -208,7 +233,10 @@ func (s *githubAppSession) accessToken(ctx context.Context) (string, error) {
 	default:
 		return "", errGitHubOAuthReply
 	}
-	token, err = reply.token()
+	token, err = reply.token(s.oauthApp)
+	if errors.Is(err, errGitHubOAuthScopes) {
+		return "", errGitHubAuthRequired
+	}
 	if err != nil {
 		return "", err
 	}
@@ -226,18 +254,35 @@ type githubOAuthTokenReply struct {
 	AccessToken  string `json:"access_token"`
 	RefreshToken string `json:"refresh_token"`
 	ExpiresIn    int    `json:"expires_in"`
+	Scope        string `json:"scope"`
 	Interval     int    `json:"interval"`
 	Error        string `json:"error"`
 }
 
-func (r githubOAuthTokenReply) token() (githubAppToken, error) {
+func (r githubOAuthTokenReply) token(oauthApp bool) (githubAppToken, error) {
 	if !validGitHubToken(r.AccessToken) || !validGitHubToken(r.RefreshToken) || r.ExpiresIn <= 0 {
 		return githubAppToken{}, errGitHubOAuthReply
+	}
+	if oauthApp && !hasGitHubOAuthScopes(r.Scope) {
+		return githubAppToken{}, errGitHubOAuthScopes
 	}
 	return githubAppToken{
 		AccessToken: r.AccessToken, RefreshToken: r.RefreshToken,
 		ExpiresAt: time.Now().Add(time.Duration(r.ExpiresIn) * time.Second),
 	}, nil
+}
+
+func hasGitHubOAuthScopes(value string) bool {
+	var repo, org bool
+	for _, scope := range strings.FieldsFunc(value, func(r rune) bool { return r == ',' || unicode.IsSpace(r) }) {
+		switch scope {
+		case "repo":
+			repo = true
+		case "read:org", "write:org", "admin:org", "user":
+			org = true
+		}
+	}
+	return repo && org
 }
 
 func (s *githubAppSession) postForm(ctx context.Context, path string, form url.Values, result any) error {
@@ -299,7 +344,7 @@ func (g *GitHubService) AuthStatus() GitHubAuthStatus {
 		status.Protocol = "https"
 		// Custom builds can sign in to a different registration. Direct only
 		// the official registration's users to its installation page.
-		if g.session.clientID == iofabrikGitHubClientID {
+		if !g.session.oauthApp && g.session.clientID == iofabrikGitHubClientID {
 			status.RepositoryAccessURL = iofabrikGitHubInstallURL
 		}
 	}
@@ -322,7 +367,7 @@ func (g *GitHubService) AuthLogout() GitHubAuthResult {
 	if err == nil {
 		defer unlock()
 		githubAppKeyringMu.Lock()
-		err = keyring.Delete(githubAppKeyring, g.session.clientID)
+		err = keyring.Delete(g.session.credentialStoreName(), g.session.clientID)
 		githubAppKeyringMu.Unlock()
 	}
 	if err != nil && !errors.Is(err, keyring.ErrNotFound) {

@@ -108,6 +108,17 @@ describe('CloneProjectPage', () => {
     expect(screen.getByRole('button', { name: 'Manage repository access' })).toBeEnabled();
   });
 
+  it('guides users to account and organization access when there is no setup link', async () => {
+    mockRepoListAccessible.mockResolvedValueOnce({ success: true, repos: [] });
+    render(<CloneProjectPage />);
+
+    expect(await screen.findByText(/check your GitHub account and refresh/i)).toHaveTextContent(
+      "For organization repositories, ask an owner to check IOFabrik Desktop's access.",
+    );
+    expect(screen.queryByRole('button', { name: 'Set up repository access' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Refresh repositories' })).toBeEnabled();
+  });
+
   it('keeps refresh available when opening GitHub fails', async () => {
     mockUseRepo.mockReturnValue(signedIn('me', installUrl));
     mockOpenExternalUrl.mockResolvedValueOnce(false);
