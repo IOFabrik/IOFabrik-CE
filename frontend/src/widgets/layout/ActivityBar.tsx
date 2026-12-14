@@ -106,6 +106,18 @@ function NavButton({ item, isActive, onClick, disabled, showNotificationDot = fa
  * ActivityBar - Main vertical navigation component
  */
 function ActivityBar(): JSX.Element {
+  const { repoInfo, repoStatus, projectOpening } = useRepo();
+  const isGitRepo = (repoInfo?.isRepo ?? false)
+    && (!projectOpening || projectOpening.status === 'ready');
+  return <ActivityBarNavigation isGitRepo={isGitRepo} hasUncommittedChanges={isGitRepo && (repoStatus?.hasChanges ?? false)} />;
+}
+
+export function ActivityBarNavigation({ isGitRepo, hasUncommittedChanges = false, onNavigate, views }: {
+  isGitRepo: boolean;
+  hasUncommittedChanges?: boolean;
+  onNavigate?: (view: ViewType) => void;
+  views?: readonly ViewType[];
+}): JSX.Element {
   const [resourcesModalOpen, setResourcesModalOpen] = useState(false);
   const {
     activeView,
@@ -114,22 +126,16 @@ function ActivityBar(): JSX.Element {
     setSidebarCollapsed,
     developerModeEnabled,
   } = useLayout();
-  const { repoInfo, repoStatus, projectOpening } = useRepo();
-  
-  // Check if we have an active git repository
-  const isGitRepo = (repoInfo?.isRepo ?? false)
-    && (!projectOpening || projectOpening.status === 'ready');
-  const hasUncommittedChanges = isGitRepo && (repoStatus?.hasChanges ?? false);
-
   // Toggle sidebar: clicking active view collapses, clicking inactive opens
   const handleNavClick = useCallback((viewId: ViewType): void => {
     if (activeView === viewId && !sidebarCollapsed) {
       setSidebarCollapsed(true);
     } else {
+      if (activeView !== viewId) onNavigate?.(viewId);
       setActiveView(viewId);
       setSidebarCollapsed(false);
     }
-  }, [activeView, sidebarCollapsed, setActiveView, setSidebarCollapsed]);
+  }, [activeView, onNavigate, sidebarCollapsed, setActiveView, setSidebarCollapsed]);
 
   const handleOpenOnboarding = useCallback((): void => {
     setActiveView(VIEWS.GETTING_STARTED);
@@ -138,7 +144,7 @@ function ActivityBar(): JSX.Element {
 
   // Memoize button lists to prevent unnecessary re-renders
   const topNavButtons = useMemo(() => 
-    TOP_NAV_ITEMS.map(item => {
+    TOP_NAV_ITEMS.filter(item => !views || views.includes(item.id)).map(item => {
       const disabled = item.requiresGit && !isGitRepo;
       const isReviewsDisclosure = item.id === VIEWS.REVIEWS && activeView === item.id && !disabled;
       return (
@@ -152,12 +158,12 @@ function ActivityBar(): JSX.Element {
           changedFilesExpanded={isReviewsDisclosure ? !sidebarCollapsed : undefined}
         />
       );
-    }), [activeView, sidebarCollapsed, handleNavClick, isGitRepo, hasUncommittedChanges]
+    }), [activeView, sidebarCollapsed, handleNavClick, isGitRepo, hasUncommittedChanges, views]
   );
 
   const bottomNavButtons = useMemo(() =>
     BOTTOM_NAV_ITEMS
-      .filter((item) => item.id !== VIEWS.DEBUG || developerModeEnabled)
+      .filter((item) => (!views || views.includes(item.id)) && (item.id !== VIEWS.DEBUG || developerModeEnabled))
       .map(item => {
       const disabled = item.requiresGit && !isGitRepo;
       return (
@@ -169,7 +175,7 @@ function ActivityBar(): JSX.Element {
           disabled={disabled}
         />
       );
-    }), [activeView, developerModeEnabled, sidebarCollapsed, handleNavClick, isGitRepo]
+    }), [activeView, developerModeEnabled, sidebarCollapsed, handleNavClick, isGitRepo, views]
   );
 
   return (
@@ -177,21 +183,21 @@ function ActivityBar(): JSX.Element {
       <nav className="w-10 bg-theme-elevated flex flex-col items-center py-3 gap-2 shrink-0">
         {topNavButtons}
         <div className="flex-1" />
-        <button
+        {!views && <button
           onClick={() => setResourcesModalOpen(true)}
           title="Resources"
           aria-label="Resources"
           className="w-10 h-10 flex items-center justify-center rounded transition-colors text-theme-muted hover:text-theme-secondary hover-bg-theme-interactive"
         >
           <BookOpen style={{ width: ICON_SIZES.lg * 0.7, height: ICON_SIZES.lg * 0.7 }} />
-        </button>
+        </button>}
         {bottomNavButtons}
       </nav>
-      <ResourcesModal
+      {!views && <ResourcesModal
         open={resourcesModalOpen}
         onOpenChange={setResourcesModalOpen}
         onOpenOnboarding={handleOpenOnboarding}
-      />
+      />}
     </>
   );
 }

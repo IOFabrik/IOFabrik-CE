@@ -11,7 +11,7 @@ import OrderedItems from '../file/l5x/OrderedItems';
 import { ACDParserStatus } from './ACDParserStatus';
 import { RoutineDiffInspector } from './l5x-layout-diff/RoutineDiffInspector';
 import { SelectedTagChanges } from './l5x-layout-diff/TagChangeTable';
-import { ResolvedSourceAttributeComparison } from './l5x-layout-diff/SourceAttributeComparison';
+import { ResolvedSourceAttributeComparison, RevisionDescriptions } from './l5x-layout-diff/SourceAttributeComparison';
 import { TaskScheduleComparison } from './l5x-layout-diff/TaskScheduleComparison';
 import { ModuleSourceDetails } from './l5x-layout-diff/ModuleSourceDetails';
 import { ConnectionRpiComparison } from './l5x-layout-diff/ConnectionRpiComparison';
@@ -59,10 +59,11 @@ function ExportedAttributes({ entry, compare, renderContextActions }: { entry: B
   </section>;
 }
 
-function SideDiagnostics({ label, value }: { label: string; value?: BoundedPreviewValue }) {
+function SideDiagnostics({ label, value, showDeveloperDetails }: { label: string; value?: BoundedPreviewValue; showDeveloperDetails: boolean }) {
   const diagnostics = resultOf(value)?.diagnostics ?? [];
   if (!diagnostics.length) return null;
   if (!supported(value)) return <ACDParserStatus label={label} diagnostics={diagnostics} />;
+  if (!showDeveloperDetails) return null;
   return <details className="text-xs text-theme-secondary">
     <summary>{label} notices</summary>
     <ul className="max-h-32 space-y-1 overflow-auto">{diagnostics.slice(0, 20).map((issue, index) => <li key={index}>
@@ -81,8 +82,8 @@ function ExportedAttributeDetails({ entry, compare, initiallyOpen, bounded, rend
   </details>;
 }
 
-const SelectedRoutine = memo(function SelectedRoutine({ entry, isDarkMode, compare, renderContextActions, ...view }: {
-  entry: BoundedPreviewDetailEntry; isDarkMode: boolean; compare: boolean;
+const SelectedRoutine = memo(function SelectedRoutine({ entry, isDarkMode, compare, compact, renderContextActions, ...view }: {
+  entry: BoundedPreviewDetailEntry; isDarkMode: boolean; compare: boolean; compact: boolean;
 } & RoutineComparisonViewProps & Pick<ContextViews, 'renderContextActions'>) {
   const entity = useMemo<L5XDiffRoutineEntity | undefined>(() => {
     const previous = entry.previous?.routine, current = entry.current?.routine;
@@ -102,7 +103,9 @@ const SelectedRoutine = memo(function SelectedRoutine({ entry, isDarkMode, compa
       routineDiff: entry.routineDiff, changedRungNumbers: entry.routineDiff.rungDiffs?.map(rung => rung.rungNumber) ?? [],
     };
   }, [entry, compare]);
-  if (entity) return <div className="h-[36rem] min-h-0"><RoutineDiffInspector entity={entity} isDarkMode={isDarkMode} {...view} /></div>;
+  if (entity) return <div className={compact ? 'min-h-40 flex-1' : 'h-[36rem] min-h-0'}>
+    <RoutineDiffInspector entity={entity} isDarkMode={isDarkMode} compact={compact} {...view} />
+  </div>;
   return <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
     {[{ side: 'previous' as const, label: 'Previous version', captured: entry.previous, value: entry.previous?.routine }, { side: 'current' as const, label: 'Current version', captured: entry.current, value: entry.current?.routine }].map(side => {
       const bodyDocument = side.value?.comparisonDocument;
@@ -159,8 +162,8 @@ function CapturedContextValues({ entry, fill, renderContextActions, dataTypeNavi
 }
 
 /** Selected models and projection-local attributes belong only to this captured detail pair. */
-export const ACDBoundedDetails = memo(function ACDBoundedDetails({ detail, isDarkMode, onShowRaw, renderContextActions, dataTypeNavigation, renderScheduledProgram, onTagSelect, ...view }: {
-  detail: BoundedPreviewDetail; isDarkMode: boolean; onShowRaw?: () => void;
+export const ACDBoundedDetails = memo(function ACDBoundedDetails({ detail, isDarkMode, showDeveloperDetails = false, compact = false, onShowRaw, renderContextActions, dataTypeNavigation, renderScheduledProgram, onTagSelect, ...view }: {
+  detail: BoundedPreviewDetail; isDarkMode: boolean; showDeveloperDetails?: boolean; compact?: boolean; onShowRaw?: () => void;
 } & RoutineComparisonViewProps & ContextViews) {
   const sideIssues = new Set(detail.entries.flatMap(entry => [...resultOf(entry.previous)?.diagnostics ?? [], ...resultOf(entry.current)?.diagnostics ?? []]).map(diagnosticKey));
   const diagnostics = detail.diagnostics.filter(issue => !sideIssues.has(diagnosticKey(issue)));
@@ -174,14 +177,17 @@ export const ACDBoundedDetails = memo(function ACDBoundedDetails({ detail, isDar
     {groupedDiagnostics.map(group => group.issues.length > 0
       ? <ACDParserStatus key={group.label} label={group.label} diagnostics={group.issues} /> : null)}
     {detail.entries.map((entry, index) => <div key={index}>
-      <SideDiagnostics label="Previous version" value={entry.previous} />
-      <SideDiagnostics label="Current version" value={entry.current} />
+      <SideDiagnostics label="Previous version" value={entry.previous} showDeveloperDetails={showDeveloperDetails} />
+      <SideDiagnostics label="Current version" value={entry.current} showDeveloperDetails={showDeveloperDetails} />
     </div>)}
   </PlcProblemState>;
   const declarationView = detail.entries.length === 1 && [detail.entries[0].previous, detail.entries[0].current]
     .some(value => value?.declaration?.model && value.declaration.model.kind !== 'dataType'
       && (detail.state !== 'context' || value.declaration.model.kind === 'tag'));
-  return <section aria-label="Captured PLC comparison details" className={declarationView
+  const compactRoutine = compact && detail.entries.length === 1
+    && Boolean(detail.entries[0].previous?.routine || detail.entries[0].current?.routine);
+  return <section aria-label="Captured PLC comparison details" className={compactRoutine
+    ? 'flex h-full min-h-0 flex-col overflow-auto p-2 text-theme-primary' : declarationView
     ? 'flex h-full min-h-0 min-w-0 flex-col gap-3 overflow-hidden p-4 text-theme-primary'
     : 'h-full min-w-0 space-y-4 overflow-auto p-4 text-theme-primary'}>
     {detail.state === 'source-only' && <p role="status" className="text-xs text-theme-secondary">The captured source differs. No supported PLC field changes were established.</p>}
@@ -209,10 +215,12 @@ export const ACDBoundedDetails = memo(function ACDBoundedDetails({ detail, isDar
       const changes = propertyChanges.filter(change => !(taskPair && change.property === 'scheduledProgramNames')
         && !(connectionComparison && change.property === 'connections'));
       const routinePair = !!(entry.previous?.routine || entry.current?.routine);
-      return <section key={index} className={declarationView ? 'flex min-h-0 min-w-0 flex-1 flex-col gap-3' : 'min-w-0 space-y-3'}>
-        <h3 className="text-sm font-semibold">{entry.current?.item.name ?? entry.previous?.item.name}</h3>
-        <SideDiagnostics label="Previous version" value={entry.previous} />
-        <SideDiagnostics label="Current version" value={entry.current} />
+      const dedicatedProperties = canCompare && Boolean(declarationPair || routinePair);
+      return <section key={index} className={compactRoutine ? 'flex min-h-40 min-w-0 flex-1 flex-col gap-1'
+        : declarationView ? 'flex min-h-0 min-w-0 flex-1 flex-col gap-3' : 'min-w-0 space-y-3'}>
+        {!compactRoutine && <h3 className="text-sm font-semibold">{entry.current?.item.name ?? entry.previous?.item.name}</h3>}
+        <SideDiagnostics label="Previous version" value={entry.previous} showDeveloperDetails={showDeveloperDetails} />
+        <SideDiagnostics label="Current version" value={entry.current} showDeveloperDetails={showDeveloperDetails} />
         {protectedContent && <p role="status" className="text-sm text-theme-secondary">Protected PLC content is available only as captured source. Use Raw to inspect its original bytes.</p>}
         {canCompare && !protectedContent && !declarationPair && changes.length > 0 && <ComparisonPropertyGrid rows={changes} />}
         {canCompare && taskPair && <TaskScheduleComparison previous={previousTask} current={currentTask} />}
@@ -222,7 +230,7 @@ export const ACDBoundedDetails = memo(function ACDBoundedDetails({ detail, isDar
           pair={{ previous: previousTag, current: currentTag,
             collection: declaration?.scope === 'program' ? declaration.kind === 'parameter' ? 'Parameter' : declaration.kind === 'localTag' ? 'Local tag' : 'Tag' : undefined,
             previousUsage: previousDeclaration?.attributes.Usage, currentUsage: currentDeclaration?.attributes.Usage }}
-          sourceComparison={<ExportedAttributes entry={entry} compare />} />}
+          showSourceProperties={showDeveloperDetails} sourceComparison={<ExportedAttributes entry={entry} compare />} />}
         {detail.state === 'context' && <CapturedContextValues entry={entry} fill={declarationView}
           renderContextActions={renderContextActions} dataTypeNavigation={dataTypeNavigation} renderScheduledProgram={renderScheduledProgram} onTagSelect={onTagSelect} />}
         {canCompare && entry.dataTypeDiff && <details className="text-xs text-theme-secondary">
@@ -230,9 +238,12 @@ export const ACDBoundedDetails = memo(function ACDBoundedDetails({ detail, isDar
           <CapturedContextValues entry={entry}
             renderContextActions={renderContextActions} dataTypeNavigation={dataTypeNavigation} renderScheduledProgram={renderScheduledProgram} onTagSelect={onTagSelect} />
         </details>}
-        {canCompare && routinePair && <PropertiesDisclosure><ExportedAttributes entry={entry} compare /></PropertiesDisclosure>}
-        {routinePair && <SelectedRoutine entry={entry} isDarkMode={isDarkMode} compare={canCompare} renderContextActions={renderContextActions} {...view} />}
-        {!(canCompare && (declarationPair || routinePair)) && <ExportedAttributeDetails entry={entry} compare={canCompare} bounded={declarationView} renderContextActions={renderContextActions}
+        {showDeveloperDetails && canCompare && routinePair && <PropertiesDisclosure><ExportedAttributes entry={entry} compare /></PropertiesDisclosure>}
+        {routinePair && <SelectedRoutine entry={entry} isDarkMode={isDarkMode} compare={canCompare} compact={compactRoutine}
+          renderContextActions={renderContextActions} {...view} />}
+        {canCompare && !dedicatedProperties && !showDeveloperDetails && <RevisionDescriptions
+          previousDescription={descriptionOf(entry.previous)} description={descriptionOf(entry.current)} />}
+        {!dedicatedProperties && (!canCompare || showDeveloperDetails) && <ExportedAttributeDetails entry={entry} compare={canCompare} bounded={declarationView} renderContextActions={renderContextActions}
           initiallyOpen={(detail.state !== 'context' || entry.previous?.properties?.model?.kind === 'module'
             || entry.current?.properties?.model?.kind === 'module') && !declarationPair && !entry.previous?.routine && !entry.current?.routine} />}
       </section>;

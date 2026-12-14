@@ -86,7 +86,7 @@ describe('captured selected comparison details', () => {
           properties: { model, diagnostics: [], sourceElements: document.data!.sourceElements,
             sourceElementPath: findSourceElement(document.data, model.value)?.sourcePath } };
       };
-      render(<ACDBoundedDetails detail={detail({ previous: value('previous'), current: value('current'), changes: [], changeKind: 'modified' })} isDarkMode={false} />);
+      render(<ACDBoundedDetails detail={detail({ previous: value('previous'), current: value('current'), changes: [], changeKind: 'modified' })} isDarkMode={false} showDeveloperDetails />);
       if (kind === 'tag') toggleProperties(true);
       if (text === 'unsupplied') {
         expect(screen.queryByRole('region', { name: 'Previous description' })).not.toBeInTheDocument();
@@ -101,12 +101,16 @@ describe('captured selected comparison details', () => {
     });
 
   it('reuses declaration changes and inspects each projection without inventing a complete document', () => {
-    render(<ACDBoundedDetails detail={detail({ previous: declaration('100', 'previous'), current: declaration('200', 'current'), changes: [], changeKind: 'modified' })} isDarkMode={false} />);
+    const comparison = detail({ previous: declaration('100', 'previous'), current: declaration('200', 'current'), changes: [], changeKind: 'modified' });
+    const view = render(<ACDBoundedDetails detail={comparison} isDarkMode={false} />);
     const table = screen.getByRole('table', { name: 'Member changes' });
     expect(screen.queryByRole('table', { name: 'Declaration changes' })).not.toBeInTheDocument();
     expect(table).toHaveTextContent('Delay.PRE');
     expect(table).toHaveTextContent('100');
     expect(table).toHaveTextContent('200');
+    expect(screen.queryByText('Properties', { selector: 'summary' })).not.toBeInTheDocument();
+    expect(within(table).queryByRole('button', { name: /Inspect Delay properties/ })).not.toBeInTheDocument();
+    view.rerender(<ACDBoundedDetails detail={comparison} isDarkMode={false} showDeveloperDetails />);
     fireEvent.click(within(table).getAllByRole('button', { name: /Inspect Delay properties/ })[0]);
     expect(screen.queryByText(/Exported attributes are unavailable for one or both selections/)).not.toBeInTheDocument();
     expect(screen.queryByText('RSLogix5000Content/Tags/previous.xml')).not.toBeInTheDocument();
@@ -123,7 +127,7 @@ describe('captured selected comparison details', () => {
     const previous = declaration('100', 'previous'), current = declaration('100', 'current');
     const root = current.declaration!.sourceElements!.find(element => element.sourcePath === current.declaration!.sourceElementPath)!;
     root.attributes.ExternalAccess = 'None';
-    render(<ACDBoundedDetails detail={detail({ previous, current, changes: [], changeKind: 'modified' })} isDarkMode={false} />);
+    render(<ACDBoundedDetails detail={detail({ previous, current, changes: [], changeKind: 'modified' })} isDarkMode={false} showDeveloperDetails />);
     expect(screen.queryByRole('table', { name: 'Member changes' })).not.toBeInTheDocument();
     expect(screen.queryByRole('region', { name: 'Captured exported attributes' })).not.toBeInTheDocument();
     toggleProperties(true);
@@ -136,7 +140,7 @@ describe('captured selected comparison details', () => {
   it('distinguishes unavailable exported attributes from an absent declaration revision', () => {
     const current = declaration('200', 'current');
     const unavailable = { ...current, declaration: { ...current.declaration!, sourceElements: undefined, sourceElementPath: undefined } };
-    render(<ACDBoundedDetails detail={detail({ current: unavailable, changes: [], changeKind: 'added' })} isDarkMode={false} />);
+    render(<ACDBoundedDetails detail={detail({ current: unavailable, changes: [], changeKind: 'added' })} isDarkMode={false} showDeveloperDetails />);
     toggleProperties(true);
     expect(screen.getByRole('region', { name: 'Previous version exported attributes' })).toHaveTextContent('Not present in this version.');
     expect(screen.getByRole('region', { name: 'Current version exported attributes' })).toHaveTextContent('Exported attributes are unavailable.');
@@ -192,7 +196,7 @@ describe('captured selected comparison details', () => {
     expect(screen.getByRole('region', { name: 'Current version routine source' })).toBeVisible();
   });
 
-  it('uses supported property changes and the selected exported attribute records', () => {
+  it('keeps modeled program changes visible and shows exported properties only in Developer Mode', () => {
     const value = (description: string, marker: string): BoundedPreviewValue => {
       const sourcePath = `RSLogix5000Content/Programs/${marker}/Program.xml`;
       const entry = { kind: 'program', name: 'Main', sourcePath, attributes: { Name: 'Main', ExportedMarker: marker } } as const;
@@ -200,12 +204,29 @@ describe('captured selected comparison details', () => {
         properties: { model: { kind: 'program', value: { name: 'Main', description } }, diagnostics: [], sourceElementPath: '/Program[1]',
           sourceElements: [{ name: 'Program', sourcePath: '/Program[1]', attributes: entry.attributes }] } };
     };
-    render(<ACDBoundedDetails detail={detail({ previous: value('Previous description', 'previous'), current: value('Current description', 'current'),
-      changes: [{ property: 'description', oldValue: 'Previous description', newValue: 'Current description' }], changeKind: 'modified' })} isDarkMode={false} />);
+    const comparison = detail({
+      previous: value('Previous description', 'previous'),
+      current: value('Current description', 'current'),
+      changes: [{ property: 'description', oldValue: 'Previous description', newValue: 'Current description' },
+        { property: 'disabled', oldValue: false, newValue: true }],
+      changeKind: 'modified',
+    });
+    const viewer = (showDeveloperDetails: boolean) => <ACDBoundedDetails detail={comparison} isDarkMode={false} showDeveloperDetails={showDeveloperDetails} />;
+    const view = render(viewer(false));
     expect(screen.getByRole('region', { name: 'Previous description' })).toHaveTextContent('Previous description');
     expect(screen.getByRole('region', { name: 'Current description' })).toHaveTextContent('Current description');
-    expect(screen.queryByRole('table', { name: 'Property comparison' })).not.toBeInTheDocument();
+    expect(screen.getByRole('table', { name: 'Property comparison' })).toHaveTextContent('disabled');
+    expect(screen.queryByRole('region', { name: 'Captured exported attributes' })).not.toBeInTheDocument();
+
+    view.rerender(viewer(true));
     expect(screen.getByRole('table', { name: 'Exported property changes' })).toHaveTextContent('ExportedMarker');
+    for (const side of ['Previous', 'Current']) {
+      expect(screen.getByRole('region', { name: `${side} version exported attributes` })).toBeVisible();
+    }
+
+    view.rerender(viewer(false));
+    expect(screen.queryByRole('region', { name: 'Captured exported attributes' })).not.toBeInTheDocument();
+    expect(screen.getByRole('table', { name: 'Property comparison' })).toHaveTextContent('disabled');
   });
 
   it('keeps protected content as source-only evidence without constructing a PLC object', () => {

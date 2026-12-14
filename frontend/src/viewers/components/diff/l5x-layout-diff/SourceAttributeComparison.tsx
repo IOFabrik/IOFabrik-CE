@@ -28,21 +28,29 @@ export const ResolvedSourceAttributeComparison = memo(function ResolvedSourceAtt
   previousAttributes?: Record<string, string>; attributes?: Record<string, string>;
   previousDescription?: unknown; description?: unknown; compare?: boolean;
 }) {
-  const descriptions = [
-    { label: 'Previous description', value: previousDescription },
-    { label: 'Current description', value: description },
-  ];
   return <section aria-label="Exported property comparison" className="space-y-2">
     {compare && (previousAttributes || attributes) && <>
       <h3 className="text-xs font-semibold">Exported properties</h3>
       <div className="h-80"><AttributeTable pinName previousAttributes={previousAttributes}
         attributes={attributes} compare label="Exported property changes" className="l5x-attribute-table" /></div>
     </>}
-    {descriptions.some(side => typeof side.value === 'string') && <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-      {descriptions.map(side => <section key={side.label} aria-label={side.label} className="min-w-0 text-xs">
-        <h4 className="font-semibold">{side.label}</h4>
-        <p className="whitespace-pre-wrap break-words">{typeof side.value === 'string' ? side.value : 'Not supplied'}</p>
-      </section>)}
-    </div>}
+    <RevisionDescriptions previousDescription={previousDescription} description={description} />
   </section>;
+});
+
+export const RevisionDescriptions = memo(function RevisionDescriptions({ previousDescription, description }: {
+  previousDescription?: unknown;
+  description?: unknown;
+}) {
+  if (typeof previousDescription !== 'string' && typeof description !== 'string') return null;
+  const descriptions = [
+    { label: 'Previous description', value: previousDescription },
+    { label: 'Current description', value: description },
+  ];
+  return <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+    {descriptions.map(side => <section key={side.label} aria-label={side.label} className="min-w-0 text-xs">
+      <h4 className="font-semibold">{side.label}</h4>
+      <p className="whitespace-pre-wrap break-words">{typeof side.value === 'string' ? side.value : 'Not supplied'}</p>
+    </section>)}
+  </div>;
 });

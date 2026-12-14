@@ -103,7 +103,7 @@ input[type="checkbox"] {
   --color-added-muted: theme(colors.green.600);
   --color-added-subtle: theme(colors.green.700/60);
   --color-added-bg: theme(colors.green.500 / 10%);
-  --color-added-bg-subtle: theme(colors.green.500/5);
+  --color-added-bg-subtle: theme(colors.green.500 / 5%);
   --color-added-border: theme(colors.green.500/30);
   --color-added-border-strong: theme(colors.green.600);
 
@@ -112,7 +112,7 @@ input[type="checkbox"] {
   --color-removed-muted: theme(colors.red.600);
   --color-removed-subtle: theme(colors.red.700/60);
   --color-removed-bg: theme(colors.red.500 / 10%);
-  --color-removed-bg-subtle: theme(colors.red.500/5);
+  --color-removed-bg-subtle: theme(colors.red.500 / 5%);
   --color-removed-border: theme(colors.red.500/30);
   --color-removed-border-strong: theme(colors.red.600);
 
@@ -197,7 +197,7 @@ input[type="checkbox"] {
   --color-added-muted: theme(colors.green.400);
   --color-added-subtle: theme(colors.green.400/60);
   --color-added-bg: theme(colors.green.500 / 10%);
-  --color-added-bg-subtle: theme(colors.green.500/5);
+  --color-added-bg-subtle: theme(colors.green.500 / 5%);
   --color-added-border: theme(colors.green.500/30);
   --color-added-border-strong: theme(colors.green.500);
 
@@ -206,7 +206,7 @@ input[type="checkbox"] {
   --color-removed-muted: theme(colors.red.400);
   --color-removed-subtle: theme(colors.red.400/60);
   --color-removed-bg: theme(colors.red.500 / 10%);
-  --color-removed-bg-subtle: theme(colors.red.500/5);
+  --color-removed-bg-subtle: theme(colors.red.500 / 5%);
   --color-removed-border: theme(colors.red.500/30);
   --color-removed-border-strong: theme(colors.red.500);
 

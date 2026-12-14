@@ -27,7 +27,7 @@ const moveFixture = (control?: 'conflicting' | 'ambiguous' | 'case-ambiguous' | 
 
 it.each(plcFormats)('shows the verified task move once in schedules through the %s viewer', async format => {
   const fixture = moveFixture();
-  renderPairedPlc(format, fixture, 'verified-task-move');
+  renderPairedPlc(format, fixture, 'verified-task-move', { developerModeEnabled: format === 'ACD' });
   for (const [name, before, after] of [['A', programName, 'No entries'], ['B', 'No entries', programName]]) {
     fireEvent.click((await findPlcEntries(name))[0]);
     const table = await screen.findByRole('table', { name: 'Scheduled program order' });
@@ -59,7 +59,7 @@ const controls = [
 
 it.each(controls)('retains the program assignment field with $side $control schedule evidence through $format', async ({ format, side, control }) => {
   const fixture = moveFixture(control, side);
-  renderPairedPlc(format, fixture, `${side}-${control}-task-assignment`);
+  renderPairedPlc(format, fixture, `${side}-${control}-task-assignment`, { developerModeEnabled: format === 'ACD' });
   const programs = await findPlcEntries(programName);
   expect(programs.some(entry => within(entry).queryByText('Modified'))).toBe(true);
   fireEvent.click(programs[0]);

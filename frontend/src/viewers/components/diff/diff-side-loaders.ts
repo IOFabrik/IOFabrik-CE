@@ -1,12 +1,6 @@
 import { GetFileAtRevisionBase64, ReadFileAtRevisionLarge } from '../../../../bindings/iofabrik/services/gitservice';
 import { ReadFileBase64, ReadTextFile } from '../../../../bindings/iofabrik/services/filesystemservice';
-import type { DiffSide } from '../../registry/diff-registry';
-
-export interface BinarySidePayload {
-  base64Data: string;
-  mimeType?: string;
-  size?: number;
-}
+import type { BinarySidePayload, DiffSide } from '../../registry/diff-registry';
 
 function isMissingFileError(error?: string): boolean {
   if (!error) {
@@ -23,6 +17,7 @@ function formatSideLabel(side: DiffSide): string {
     case 'working':
       return side.absolutePath;
     case 'missing':
+    case 'captured-binary':
       return side.path;
     default:
       return side satisfies never;
@@ -39,6 +34,8 @@ export function serializeDiffSide(side?: DiffSide): string {
       return `ref:${side.ref}:${side.path}`;
     case 'working':
       return `working:${side.absolutePath}:${side.path}`;
+    case 'captured-binary':
+      return `captured-binary:${JSON.stringify([side.identity, side.path])}`;
     case 'missing':
       return `missing:${side.path}`;
     default:
@@ -49,6 +46,10 @@ export function serializeDiffSide(side?: DiffSide): string {
 export async function loadTextSide(repoPath: string, side: DiffSide): Promise<string | null> {
   if (side.kind === 'missing') {
     return null;
+  }
+
+  if (side.kind === 'captured-binary') {
+    throw new Error(`The captured version of ${side.path} is binary.`);
   }
 
   if (side.kind === 'ref') {
@@ -76,6 +77,13 @@ export async function loadTextSide(repoPath: string, side: DiffSide): Promise<st
 export async function loadBinarySide(repoPath: string, side: DiffSide): Promise<BinarySidePayload | null> {
   if (side.kind === 'missing') {
     return null;
+  }
+
+  if (side.kind === 'captured-binary') {
+    if (!side.payload.base64Data) {
+      throw new Error(`Failed to load ${side.path}: empty binary payload`);
+    }
+    return side.payload;
   }
 
   if (side.kind === 'ref') {

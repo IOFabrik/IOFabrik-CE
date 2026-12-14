@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useState, type Ref } from 'react';
 import { AlertCircle, ArrowLeft, ChevronRight, ExternalLink, Files, Github, GitPullRequest, Loader2, RefreshCw, Search } from 'lucide-react';
 
 import { Badge, Button, Input, Select, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../../shared/ui';
@@ -289,15 +289,7 @@ function ReviewsPage(): JSX.Element {
           {isLoadingChangeRequests && <span role="status" className="sr-only">Loading Change Requests</span>}
           <div className="min-h-0 flex-1 overflow-auto rounded-lg border border-theme-default bg-theme-surface p-6">
             <Table className="bg-theme-surface" aria-busy={isLoadingChangeRequests}>
-              <TableHeader className="sticky top-0 bg-theme-surface">
-                <TableRow className="hover:bg-theme-surface">
-                  <TableHead>Change Request</TableHead>
-                  <TableHead>Author</TableHead>
-                  <TableHead>Branch</TableHead>
-                  <TableHead>Review</TableHead>
-                  <TableHead>Updated</TableHead>
-                </TableRow>
-              </TableHeader>
+              <ChangeRequestTableHeader />
               <TableBody>
                 {isLoadingChangeRequests && changeRequests.length === 0 ? ['w-3/4', 'w-2/3', 'w-5/6', 'w-1/2', 'w-2/3'].map((width, index) => (
                   <TableRow key={index} aria-hidden="true">
@@ -501,7 +493,25 @@ function ChangeRequestOverview({
   );
 }
 
-function ChangeRequestRow({ request, onSelect }: { request: GitHubChangeRequest; onSelect: (number: number) => Promise<void> }): JSX.Element {
+export function ChangeRequestTableHeader(): JSX.Element {
+  return (
+    <TableHeader className="sticky top-0 bg-theme-surface">
+      <TableRow className="hover:bg-theme-surface">
+        <TableHead>Change Request</TableHead>
+        <TableHead>Author</TableHead>
+        <TableHead>Branch</TableHead>
+        <TableHead>Review</TableHead>
+        <TableHead>Updated</TableHead>
+      </TableRow>
+    </TableHeader>
+  );
+}
+
+export function ChangeRequestRow({ request, onSelect, buttonRef }: {
+  request: GitHubChangeRequest;
+  onSelect: (number: number) => void | Promise<void>;
+  buttonRef?: Ref<HTMLButtonElement>;
+}): JSX.Element {
   const reviewStatus = reviewStatusFromDecision(request.reviewDecision);
   const updatedAt = Number.isNaN(Date.parse(request.updatedAt))
     ? 'Recently'
@@ -509,7 +519,7 @@ function ChangeRequestRow({ request, onSelect }: { request: GitHubChangeRequest;
 
   return (
     <TableRow>
-      <TableCell className="min-w-64"><button type="button" className="text-left text-theme-primary hover:underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-theme-primary" onClick={() => void onSelect(request.number)}>{request.title || 'Untitled Change Request'} <span className="text-theme-muted">#{request.number}</span></button></TableCell>
+      <TableCell className="min-w-64"><button ref={buttonRef} type="button" className="text-left text-theme-primary hover:underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-theme-primary" onClick={() => void onSelect(request.number)}>{request.title || 'Untitled Change Request'} <span className="text-theme-muted">#{request.number}</span></button></TableCell>
       <TableCell>{request.author.login || 'Unknown author'}</TableCell>
       <TableCell className="font-mono text-xs text-theme-secondary">{request.headRefName} to {request.baseRefName}</TableCell>
       <TableCell><Badge variant={reviewStatus === 'approved' ? 'success' : reviewStatus === 'changes-requested' ? 'warning' : 'outline'}>{reviewStatusLabel(reviewStatus)}</Badge></TableCell>

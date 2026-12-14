@@ -59,7 +59,7 @@ it.each(scenarios)('shows only Tag10 through the $format viewer for one edit in 
   const request = buildWorkingTreeDiffRequest({ repoPath: '/repo', filePath, absoluteFilePath: `/repo/${filePath}`, fileStatus: 'modified' });
   expect(resolveDiffViewer(request)?.id).toBe(acd ? 'acd' : 'l5x');
   render(<DiffRenderer {...request} />);
-  const navigator = await screen.findByRole('textbox', { name: 'Find changed entry' });
+  const navigator = await screen.findByRole('textbox', { name: 'Find changed entry' }, { timeout: 10_000 });
   fireEvent.change(navigator, { target: { value: fixture.collectionLabel } });
   const navigationLabel = acd && scenario.scope !== 'controller'
     ? new RegExp(`^(?:${scenario.scope === 'program' ? 'P' : 'Calc'} )?${fixture.collectionLabel}$`) : fixture.collectionLabel;

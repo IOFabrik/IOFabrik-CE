@@ -14,7 +14,7 @@ import {
   ReadWorkingCopyACDPreviewXMLDeclaration, ReadWorkingCopyACDPreviewXMLDeclarationSchema, ReadWorkingCopyACDPreviewXMLProperties,
   ReleaseWorkingCopyACDPreview,
 } from '../../../../bindings/iofabrik/services/filesystemservice';
-import type { ACDPreviewFile, ACDPreviewSnapshot, ACDPreviewStatus } from '../../../../bindings/iofabrik/services/models';
+import type { ACDComparisonRevision, ACDPreviewFile, ACDPreviewSnapshot, ACDPreviewStatus } from '../../../../bindings/iofabrik/services/models';
 import { useRepo } from '../../../context';
 import { getACDPreviewSourcePath } from '../../../domain/repo/preview-path';
 import { onEvent } from '../../../shared/runtime/events';
@@ -35,6 +35,8 @@ import type { ACDContentSelection } from './ACDSelectedContent';
 import PlcViewerShell from '../shared/PlcViewerShell';
 import { PlcProblemState } from '../shared/PlcProblemState';
 import type { CapturedACDSource } from './acd-source';
+import { capturedACDSource } from '../diff/captured-acd-source';
+import type { ACDRoutineSelection, PlcDisplayMode } from '../../registry/diff-registry';
 
 type PreviewContent = {
   files: ACDPreviewFile[];
@@ -173,7 +175,7 @@ function CheckingPreview({ showProgress }: { showProgress: boolean }) {
   return <div className="flex h-full"><LoadingState message="Checking preview…" showProgress={showProgress} /></div>;
 }
 
-function PreviewPanel({ filePath, revisionKey, content, eligible, canRegenerate, regenerating, generate, retry }: {
+function PreviewPanel({ filePath, revisionKey, content, eligible, canRegenerate, regenerating, generate, retry, capturedMode, onDisplayModeChange, routineSelection }: {
   filePath: string;
   revisionKey: string;
   content?: PreviewContent;
@@ -182,6 +184,9 @@ function PreviewPanel({ filePath, revisionKey, content, eligible, canRegenerate,
   regenerating: boolean;
   generate: () => void;
   retry: () => void;
+  capturedMode?: PlcDisplayMode;
+  onDisplayModeChange?: (mode: PlcDisplayMode) => void;
+  routineSelection?: ACDRoutineSelection;
 }) {
   // Keep only UI descriptors across revisions. Resolve every entity in the new index.
   const [tabs, setTabs] = useState<{ id: string; title: string; fbdSheetIndex?: number }[]>([]);
@@ -191,10 +196,24 @@ function PreviewPanel({ filePath, revisionKey, content, eligible, canRegenerate,
   const changeSheet = useCallback((id: string, fbdSheetIndex: number) => {
     setTabs(current => current.map(tab => tab.id === id && tab.fbdSheetIndex !== fbdSheetIndex ? { ...tab, fbdSheetIndex } : tab));
   }, []);
+  const reportRoutine = routineSelection?.onSelect;
   const open = useCallback((entry: ACDBrowseEntry) => {
     setTabs(current => current.some(tab => tab.id === entry.id) ? current : [...current, { id: entry.id, title: acdSelectionTitle(entry.selection) }]);
     setActiveId(entry.id);
   }, []);
+  useEffect(() => {
+    const active = activeId ? organizer?.selections.get(activeId) : undefined;
+    if (active?.selection.kind === 'routine') reportRoutine?.(active.id);
+  }, [activeId, organizer, reportRoutine]);
+  const initialized = useRef(false);
+  const initialRoutineId = routineSelection?.id;
+  useEffect(() => {
+    if (capturedMode === undefined || !organizer || initialized.current) return;
+    initialized.current = true;
+    const restored = initialRoutineId ? organizer.selections.get(initialRoutineId) : undefined;
+    const routine = restored ?? [...organizer.selections.values()].find(entry => entry.selection.kind === 'routine');
+    if (routine) open(routine);
+  }, [capturedMode, initialRoutineId, open, organizer]);
   const onOpen = useCallback((selection: ACDContentSelection) => {
     if (content?.index) open(acdBrowseEntry(content.index, selection));
   }, [content?.index, open]);
@@ -237,7 +256,8 @@ function PreviewPanel({ filePath, revisionKey, content, eligible, canRegenerate,
 
   return (
     <PlcModeViewer key={revisionKey} filePath={filePath} showLoadingProgress={showLoadingProgress}
-      onViewRaw={showRawForSelection}
+      onViewRaw={showRawForSelection} displayMode={capturedMode} onDisplayModeChange={onDisplayModeChange}
+      showHeader={capturedMode === undefined}
       actions={canRegenerate && !reason && (
         <Button size="sm" variant="secondary" onClick={generate} disabled={regenerating}>
           Generate preview
@@ -289,6 +309,40 @@ function PreviewPanel({ filePath, revisionKey, content, eligible, canRegenerate,
       )}
     />
   );
+}
+
+/** Browse an immutable ACD result through the same file preview panel. */
+export function CapturedACDPreview({ filePath, revision, mode, onDisplayModeChange, routineSelection }: {
+  filePath: string;
+  revision: ACDComparisonRevision;
+  mode: PlcDisplayMode;
+  onDisplayModeChange: (mode: PlcDisplayMode) => void;
+  routineSelection?: ACDRoutineSelection;
+}): JSX.Element {
+  const [attempt, setAttempt] = useState(0);
+  const [loaded, setLoaded] = useState<{ revision: ACDComparisonRevision; content: PreviewContent }>();
+  useEffect(() => {
+    const controller = new AbortController();
+    let dispose: (() => void) | undefined;
+    setLoaded(undefined);
+    void (async () => {
+      try {
+        const reader = capturedACDSource(revision, controller.signal, 'bytes');
+        dispose = reader.dispose;
+        const index = await indexExplodedPreview(reader.source, { signal: controller.signal });
+        const files = reader.source.entries.map(file => ({ path: file.path, size: file.sizeBytes }));
+        if (!controller.signal.aborted) setLoaded({ revision, content: { files, source: reader.source, index,
+          reason: index.available ? undefined : 'A generated preview is unavailable for this result.' } });
+      } catch {
+        if (!controller.signal.aborted) setLoaded({ revision, content: { files: [], reason: 'The captured result could not be opened.' } });
+      }
+    })();
+    return () => { controller.abort(); dispose?.(); };
+  }, [attempt, revision]);
+  return <PreviewPanel filePath={filePath} revisionKey={filePath}
+    content={loaded?.revision === revision ? loaded.content : undefined} capturedMode={mode} onDisplayModeChange={onDisplayModeChange}
+    routineSelection={routineSelection}
+    eligible canRegenerate={false} regenerating={false} generate={() => {}} retry={() => setAttempt(current => current + 1)} />;
 }
 
 function ACDPreviewViewer({ filePath }: ViewerProps) {

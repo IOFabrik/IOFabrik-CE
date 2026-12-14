@@ -7,7 +7,7 @@
  * 
  * Stuck states handled: locked, merge, rebase, cherry-pick, revert, bisect, am, detached
  */
-import { memo, useCallback, useState, useMemo } from 'react';
+import { memo, useCallback, useState, useMemo, type ReactNode, type Ref } from 'react';
 import { AlertTriangle, Lock, X, ArrowRight, Loader2, GitBranch, type LucideIcon } from 'lucide-react';
 import { ICON_SIZES, VIEWS } from '../constants';
 import { useRepo, useLayout } from '../../context';
@@ -125,6 +125,40 @@ const COLOR_CLASSES: Record<string, ColorClasses> = {
   },
 };
 
+export function RecoveryNotice({ stuckType, message, onResolve, disabled, resolveRef, children }: {
+  stuckType: string;
+  message?: string;
+  onResolve: () => void;
+  disabled?: boolean;
+  resolveRef?: Ref<HTMLButtonElement>;
+  children?: ReactNode;
+}): JSX.Element | null {
+  const config = STUCK_STATE_CONFIG[stuckType];
+  if (!config) return null;
+
+  const colors = COLOR_CLASSES[config.color];
+  const IconComponent = config.icon;
+  return (
+    <div className={`${colors.bg} border-b ${colors.border} px-4 py-2 flex items-center gap-3`}>
+      <IconComponent style={iconSm} className={`${colors.text} shrink-0`} />
+      <div className="flex-1 min-w-0">
+        <p className={`${colors.text} text-sm font-medium`}>{config.title}</p>
+        <p className={`${colors.textMuted} text-xs`}>{message || config.message}</p>
+      </div>
+      <div className="flex items-center gap-2 shrink-0">
+        {/* Resolve button - navigate to Merge Changes view */}
+        {config.showResolve && (
+          <Button ref={resolveRef} onClick={onResolve} disabled={disabled} variant="outline" size="sm">
+            Resolve
+            <ArrowRight style={iconSm} className="ml-1" />
+          </Button>
+        )}
+        {children}
+      </div>
+    </div>
+  );
+}
+
 function RecoveryBanner() {
   const { 
     mergeState, 
@@ -187,68 +221,39 @@ function RecoveryBanner() {
   const config = STUCK_STATE_CONFIG[stuckType];
   if (!config) return null;
 
-  const colors = COLOR_CLASSES[config.color];
-  const IconComponent = config.icon;
-
   return (
     <>
-      <div className={`${colors.bg} border-b ${colors.border} px-4 py-2 flex items-center gap-3`}>
-        <IconComponent style={iconSm} className={`${colors.text} shrink-0`} />
-        
-        <div className="flex-1 min-w-0">
-          <p className={`${colors.text} text-sm font-medium`}>
-            {config.title}
-          </p>
-          <p className={`${colors.textMuted} text-xs`}>
-            {mergeState?.userMessage || config.message}
-          </p>
-        </div>
+      <RecoveryNotice stuckType={stuckType} message={mergeState?.userMessage} onResolve={handleResolve} disabled={operationInProgress}>
+        {/* Create Branch button - opens BranchModal for detached HEAD */}
+        {config.showCreateBranch && (
+          <Button
+            onClick={() => setBranchModalOpen(true)}
+            disabled={operationInProgress}
+            variant="outline"
+            size="sm"
+          >
+            <GitBranch style={iconSm} className="mr-1" />
+            Create Branch
+          </Button>
+        )}
 
-        <div className="flex items-center gap-2 shrink-0">
-          {/* Resolve button - navigate to Merge Changes view */}
-          {config.showResolve && (
-            <Button
-              onClick={handleResolve}
-              disabled={operationInProgress}
-              variant="outline"
-              size="sm"
-            >
-              Resolve
-              <ArrowRight style={iconSm} className="ml-1" />
-            </Button>
-          )}
-
-          {/* Create Branch button - opens BranchModal for detached HEAD */}
-          {config.showCreateBranch && (
-            <Button
-              onClick={() => setBranchModalOpen(true)}
-              disabled={operationInProgress}
-              variant="outline"
-              size="sm"
-            >
-              <GitBranch style={iconSm} className="mr-1" />
-              Create Branch
-            </Button>
-          )}
-          
-          {/* Abort button */}
-          {config.abortLabel && (
-            <Button
-              onClick={handleAbort}
-              variant="destructive"
-              size="sm"
-              disabled={isProcessing || isResolvingConflict || operationInProgress}
-            >
-              {isProcessing ? (
-                <Loader2 style={iconSm} className="animate-spin mr-1" />
-              ) : (
-                <X style={iconSm} className="mr-1" />
-              )}
-              {config.abortLabel}
-            </Button>
-          )}
-        </div>
-      </div>
+        {/* Abort button */}
+        {config.abortLabel && (
+          <Button
+            onClick={handleAbort}
+            variant="destructive"
+            size="sm"
+            disabled={isProcessing || isResolvingConflict || operationInProgress}
+          >
+            {isProcessing ? (
+              <Loader2 style={iconSm} className="animate-spin mr-1" />
+            ) : (
+              <X style={iconSm} className="mr-1" />
+            )}
+            {config.abortLabel}
+          </Button>
+        )}
+      </RecoveryNotice>
 
       {/* Branch Modal for detached HEAD */}
       <BranchModal 

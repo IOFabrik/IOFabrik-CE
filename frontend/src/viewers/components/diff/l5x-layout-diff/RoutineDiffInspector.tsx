@@ -215,9 +215,11 @@ const RoutineDiffRowCard = memo(function RoutineDiffRowCard({
 const RLLRoutineDiffInspector = memo(function RLLRoutineDiffInspector({
   entity,
   isDarkMode,
+  compact,
 }: {
   entity: L5XDiffRoutineEntity;
   isDarkMode: boolean;
+  compact: boolean;
 }): JSX.Element {
   const model = useMemo(() => buildRoutineDiffRenderModel(entity), [entity]);
   const propertyChanges = model.propertyChanges.filter(change => change.property !== 'description');
@@ -258,7 +260,7 @@ const RLLRoutineDiffInspector = memo(function RLLRoutineDiffInspector({
             <div className="min-h-0 flex-1"><RoutineContentDiff entity={entity} /></div>
           </div>
         ) : (
-          <div ref={parentRef} className="h-full min-h-[420px] overflow-auto bg-theme-surface">
+          <div ref={parentRef} className={`h-full overflow-auto bg-theme-surface ${compact ? 'min-h-0' : 'min-h-[420px]'}`}>
             <div
               className="relative w-full"
               style={{ height: `${rowVirtualizer.getTotalSize()}px` }}
@@ -285,25 +287,29 @@ const RLLRoutineDiffInspector = memo(function RLLRoutineDiffInspector({
   );
 });
 
-export const RoutineDiffInspector = memo(function RoutineDiffInspector({ entity, isDarkMode, ...view }: {
-  entity: L5XDiffRoutineEntity; isDarkMode: boolean;
+export const RoutineDiffInspector = memo(function RoutineDiffInspector({ entity, isDarkMode, compact = false, ...view }: {
+  entity: L5XDiffRoutineEntity; isDarkMode: boolean; compact?: boolean;
 } & RoutineComparisonViewProps) {
   if (entity.routineDiff.editComparisons?.length) return <RoutineEditComparison entity={entity}>
-    {selected => <RoutineDiffInspector entity={selected} isDarkMode={isDarkMode} {...view} />}
+    {selected => <RoutineDiffInspector entity={selected} isDarkMode={isDarkMode} compact={compact} {...view} />}
   </RoutineEditComparison>;
   const typeChanged = entity.oldRoutine && entity.newRoutine && entity.oldRoutine.type !== entity.newRoutine.type;
   const useRll = !typeChanged && entity.routineType === 'RLL';
+  const propertyChanges = !useRll || entity.routineDiff.bodyComparison === 'unavailable'
+    ? (entity.routineDiff.propertyChanges ?? []).filter(change => change.property !== 'description') : [];
   return <section aria-label={`${entity.tab.subtitle} / ${entity.routineName} comparison`} className="flex h-full min-h-0 flex-col bg-theme-surface">
-    <div className="shrink-0 border-b border-theme-default px-3 py-2 text-xs text-theme-primary">
-      <span className="font-medium">{entity.tab.subtitle} / {entity.routineName}</span>
-      <span className="ml-3 text-theme-secondary">{entity.changeKind.charAt(0).toUpperCase() + entity.changeKind.slice(1)}</span>
-      {(!useRll || entity.routineDiff.bodyComparison === 'unavailable') && (entity.routineDiff.propertyChanges ?? []).filter(change => change.property !== 'description').map(change => <span key={change.property} className="ml-3 text-theme-secondary">
+    {(!compact || propertyChanges.length > 0) && <div className="shrink-0 border-b border-theme-default px-3 py-2 text-xs text-theme-primary">
+      {!compact && <>
+        <span className="font-medium">{entity.tab.subtitle} / {entity.routineName}</span>
+        <span className="ml-3 text-theme-secondary">{entity.changeKind.charAt(0).toUpperCase() + entity.changeKind.slice(1)}</span>
+      </>}
+      {propertyChanges.map(change => <span key={change.property} className="ml-3 text-theme-secondary">
         {change.property}: {String(change.oldValue ?? '(empty)')} → {String(change.newValue ?? '(empty)')}
       </span>)}
-    </div>
+    </div>}
     <div className="min-h-0 flex-1">{entity.routineDiff.bodyComparison === 'unavailable'
       ? <p className="p-4 text-sm text-theme-secondary">Structured body comparison is unavailable. Use Raw to inspect the original source.</p>
-      : useRll ? <RLLRoutineDiffInspector entity={entity} isDarkMode={isDarkMode} />
+      : useRll ? <RLLRoutineDiffInspector entity={entity} isDarkMode={isDarkMode} compact={compact} />
       : <RoutineContentDiff entity={entity} {...view} />}</div>
   </section>;
 });

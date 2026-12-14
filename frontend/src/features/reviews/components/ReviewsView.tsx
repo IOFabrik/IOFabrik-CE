@@ -11,11 +11,11 @@ import { changeRequestErrorCopy } from '../lib/change-request-presentation';
 import type { GitHubChangeRequestFile } from '../../../domain/repo/context/RepoContext.types';
 
 interface ChangedFileTreeNode {
-  files: GitHubChangeRequestFile[];
+  files: { path: string }[];
   folders: Map<string, ChangedFileTreeNode>;
 }
 
-function buildChangedFileTree(files: GitHubChangeRequestFile[]): ChangedFileTreeNode {
+export function buildChangedFileTree(files: readonly { path: string }[]): ChangedFileTreeNode {
   const root: ChangedFileTreeNode = { files: [], folders: new Map() };
 
   for (const file of files) {
@@ -129,16 +129,20 @@ function ReviewsView(): JSX.Element {
 
 const fileTreeRowClassName = 'flex w-full items-center gap-1.5 py-1.5 pr-3 text-left text-sm hover:bg-theme-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-theme-primary';
 
-function ChangedFileTree({
+export function ChangedFileTree({
   node,
   previewsByACD,
   selectedFilePath,
   onSelectFile,
+  getFileId,
+  renderFileStatus,
 }: {
   node: ChangedFileTreeNode;
   previewsByACD?: ReturnType<typeof groupACDPreviewChanges<GitHubChangeRequestFile>>['previewsByACD'];
   selectedFilePath: string | null;
   onSelectFile: (path: string | null) => void;
+  getFileId?: (path: string) => string;
+  renderFileStatus?: (path: string) => ReactNode;
 }): JSX.Element {
   const [toggledRows, setToggledRows] = useState<ReadonlySet<string>>(() => new Set());
   const toggleRow = useCallback((id: string): void => {
@@ -174,10 +178,11 @@ function ChangedFileTree({
     );
   }
 
-  function renderFile(file: GitHubChangeRequestFile, depth: number, label = file.path.split('/').pop() || file.path): JSX.Element {
+  function renderFile(file: { path: string }, depth: number, label = file.path.split('/').pop() || file.path): JSX.Element {
     return (
       <button
         key={file.path}
+        id={getFileId?.(file.path)}
         type="button"
         aria-label={file.path}
         aria-current={selectedFilePath === file.path ? 'true' : undefined}
@@ -187,6 +192,7 @@ function ChangedFileTree({
       >
         <FileCode2 size={ICON_SIZES.xs} className="shrink-0 text-theme-muted" />
         <span title={label} className="truncate text-theme-primary">{label}</span>
+        {renderFileStatus?.(file.path)}
       </button>
     );
   }
