@@ -1,0 +1,179 @@
+import type { FileStatusType } from '../../../shared/constants';
+
+export type ReviewTask = 'merge' | 'change-request' | 'sync' | 'merge-recovery';
+export type ReviewSide = 'current' | 'incoming';
+
+export interface ReviewSubject {
+  id: string;
+  kind: ReviewTask;
+  title: string;
+  description: string;
+  currentBranch: string;
+  incomingBranch: string;
+  actionLabel: string;
+  readOnly: boolean;
+  requestUrl?: string;
+}
+
+export type ReviewVersion =
+  | { state: 'present'; fingerprint: string; content?: string; previewFiles?: Readonly<Record<string, string>> }
+  | { state: 'absent'; fingerprint: string }
+  | { state: 'unavailable'; error: string };
+
+export interface ReviewComparisonAvailability {
+  prettyError?: string;
+  rawError?: string;
+}
+
+export interface ReviewFile {
+  id: string;
+  path: string;
+  previousPath?: string;
+  format: 'acd' | 'l5x' | 'text' | 'binary';
+  status: FileStatusType;
+  conflicted: boolean;
+  base: ReviewVersion;
+  current: ReviewVersion;
+  incoming: ReviewVersion;
+  merged?: ReviewVersion;
+  comparisons?: Partial<Record<ReviewSide, ReviewComparisonAvailability>>;
+}
+
+export interface ReviewEvidence {
+  revision: string;
+  files: readonly ReviewFile[];
+}
+
+export interface ReviewView {
+  comparison: 'diff' | 'merged';
+  mode: 'pretty' | 'raw';
+  selection?: string;
+  rawOpened: boolean;
+  rawRequired?: boolean;
+}
+
+export interface ReviewSession {
+  subject: ReviewSubject;
+  evidence?: ReviewEvidence;
+  selectedFileId: string | null;
+  choices: Partial<Record<string, ReviewSide>>;
+  view: ReviewView;
+  checking: boolean;
+  stale: boolean;
+  error?: string;
+  attempt: number;
+}
+
+export interface ReviewState {
+  activeSubjectId: string | null;
+  sessions: Partial<Record<string, ReviewSession>>;
+}
+
+export type ReviewAction =
+  | { type: 'open'; subject: ReviewSubject }
+  | { type: 'close' }
+  | { type: 'select-file'; fileId: string | null }
+  | { type: 'set-view'; view: Partial<ReviewView>; subjectId?: string; file?: ReviewFile }
+  | { type: 'mark-stale' }
+  | { type: 'start'; subjectId: string; attempt: number }
+  | { type: 'succeeded'; subjectId: string; attempt: number; evidence: ReviewEvidence }
+  | { type: 'failed'; subjectId: string; attempt: number; error: string }
+  | { type: 'choose'; side: ReviewSide };
+
+const initialView: ReviewView = { comparison: 'diff', mode: 'pretty', rawOpened: false };
+export const initialReviewState: ReviewState = { activeSubjectId: null, sessions: {} };
+
+export function canChooseReviewSide(file: ReviewFile, side: ReviewSide, rawOpened: boolean, rawRequired?: boolean): boolean {
+  if (!file.conflicted || file.format === 'binary' || file[side].state === 'unavailable') return false;
+  const needsRaw = rawRequired || Object.values(file.comparisons ?? {}).some(panel => panel.prettyError && !panel.rawError);
+  return rawOpened || !needsRaw;
+}
+
+export function reviewReducer(state: ReviewState, action: ReviewAction): ReviewState {
+  const session = state.activeSubjectId ? state.sessions[state.activeSubjectId] : undefined;
+  if (action.type === 'open' || action.type === 'close') {
+    const next = action.type === 'open' ? action.subject : null;
+    if (state.activeSubjectId === (next?.id ?? null)) return state;
+    const sessions = { ...state.sessions };
+    if (session?.checking) sessions[session.subject.id] = { ...session, checking: false };
+    if (next && !sessions[next.id]) {
+      sessions[next.id] = {
+        subject: next,
+        selectedFileId: null,
+        choices: {},
+        view: initialView,
+        checking: false,
+        stale: false,
+        attempt: 0,
+      };
+    }
+    return { activeSubjectId: next?.id ?? null, sessions };
+  }
+  if (!session) return state;
+
+  const update = (next: ReviewSession): ReviewState => ({
+    ...state,
+    sessions: { ...state.sessions, [session.subject.id]: next },
+  });
+  const file = session.evidence?.files.find(candidate => candidate.id === session.selectedFileId);
+
+  switch (action.type) {
+    case 'select-file':
+      if (action.fileId === session.selectedFileId) return state;
+      if (action.fileId && !session.evidence?.files.some(candidate => candidate.id === action.fileId)) return state;
+      return update({ ...session, selectedFileId: action.fileId, view: initialView });
+    case 'set-view':
+      if ((action.subjectId && action.subjectId !== session.subject.id) || (action.file && action.file !== file)) return state;
+      return update({ ...session, view: { ...session.view, ...action.view } });
+    case 'mark-stale':
+      return session.evidence ? update({ ...session, stale: true, checking: false }) : state;
+    case 'start':
+      if (action.subjectId !== session.subject.id || action.attempt <= session.attempt) return state;
+      return update({ ...session, attempt: action.attempt, checking: true, error: undefined });
+    case 'succeeded': {
+      if (!session.checking || action.subjectId !== session.subject.id || action.attempt !== session.attempt) return state;
+      const previousFiles = new Map(session.evidence?.files.map(previous => [previous.id, previous]));
+      const choices: ReviewSession['choices'] = {};
+      for (const next of action.evidence.files) {
+        const choice = session.choices[next.id];
+        if (choice && sameInputs(previousFiles.get(next.id), next)) choices[next.id] = choice;
+      }
+      const selection = action.evidence.files.find(next => next.id === session.selectedFileId);
+      const inputsUnchanged = selection !== undefined && sameInputs(file, selection);
+      return update({
+        ...session,
+        evidence: action.evidence,
+        selectedFileId: selection?.id ?? null,
+        choices,
+        view: selection ? {
+          ...session.view,
+          rawOpened: inputsUnchanged && session.view.rawOpened,
+          rawRequired: inputsUnchanged ? session.view.rawRequired : undefined,
+        } : initialView,
+        checking: false,
+        stale: false,
+        error: undefined,
+      });
+    }
+    case 'failed':
+      if (!session.checking || action.subjectId !== session.subject.id || action.attempt !== session.attempt) return state;
+      return update({ ...session, stale: Boolean(session.evidence), checking: false, error: action.error });
+    case 'choose':
+      if (!file || session.subject.readOnly || session.checking || session.stale
+        || !canChooseReviewSide(file, action.side, session.view.rawOpened, session.view.rawRequired)) return state;
+      return update({ ...session, choices: { ...session.choices, [file.id]: action.side } });
+  }
+}
+
+function sameInputs(previous: ReviewFile | undefined, next: ReviewFile): boolean {
+  return Boolean(previous?.conflicted && next.conflicted && previous.path === next.path
+    && previous.previousPath === next.previousPath && previous.status === next.status
+    && sameVersion(previous.base, next.base)
+    && sameVersion(previous.current, next.current)
+    && sameVersion(previous.incoming, next.incoming));
+}
+
+function sameVersion(first: ReviewVersion, second: ReviewVersion): boolean {
+  return first.state !== 'unavailable' && second.state !== 'unavailable'
+    && first.state === second.state && first.fingerprint === second.fingerprint;
+}

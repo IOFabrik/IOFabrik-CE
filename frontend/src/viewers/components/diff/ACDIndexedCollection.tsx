@@ -35,7 +35,7 @@ const columns: ContinuousColumn<IndexedRow>[] = [
 
 /** Declaration collections retain metadata and one expanded captured detail pair. */
 export const ACDIndexedCollection = memo(function ACDIndexedCollection({ selection, comparison, isDarkMode, initialExpandedId, onShowRaw, onSelectionChange, onTagSelect }: {
-  selection: IndexedACDSelection; comparison: BoundedCapturedComparison; isDarkMode: boolean; initialExpandedId?: string;
+  selection: IndexedACDSelection; comparison: Pick<BoundedCapturedComparison, 'bounded' | 'identity'>; isDarkMode: boolean; initialExpandedId?: string;
   onShowRaw?: (item?: BoundedPreviewItem, subjectId?: string) => void;
   onSelectionChange?: (item?: BoundedPreviewItem) => void;
   onTagSelect?: ACDContextTagAction;

@@ -48,7 +48,7 @@ function comparisonContext(revision: DocumentDiff['oldRevision'], result: L5XDoc
   return { state: 'unavailable', reason: revision.state === 'unavailable' ? revision.reason : 'This version has no supported project context. Use Raw to inspect its source.' };
 }
 
-function RenderEntityDetails({
+export function RenderEntityDetails({
   entity,
   isDarkMode,
   onOpen,
@@ -73,15 +73,26 @@ function RenderEntityDetails({
   return <EntityDiffInspector entity={entity} {...documents} />;
 }
 
+export function buildL5XComparisonView(comparison: DocumentDiff) {
+  const documentResult = (revision: DocumentDiff['oldRevision']) => revision.state === 'present'
+    ? toL5XDocumentResult(revision.parseResult) : null;
+  const oldDocument = documentResult(comparison.oldRevision), newDocument = documentResult(comparison.newRevision);
+  const bundle: DiffBundle = { comparison, diff: comparison.typed ?? null, oldDocument, newDocument,
+    oldController: oldDocument?.controller ?? undefined, newController: newDocument?.controller ?? undefined };
+  if (!bundle.diff) return { bundle, viewModel: null };
+  const model = buildL5XDiffLayoutViewModel({ oldController: bundle.oldController, newController: bundle.newController, diff: bundle.diff });
+  const organizer = buildComparisonOrganizer({
+    oldContext: comparisonContext(comparison.oldRevision, oldDocument),
+    newContext: comparisonContext(comparison.newRevision, newDocument),
+    changes: Object.values(model.entitiesByTabId).filter(entity => entity.kind !== 'navigation'),
+    correspondence: model.diff.correspondence,
+  });
+  return { bundle, viewModel: { ...model, ...organizer } };
+}
+
 function L5XLayoutDiffViewer({ comparison, captureIdentity, onParserNoticesChange }: L5XLayoutDiffViewerProps): JSX.Element {
   const { theme } = useLayout();
-  const bundle = useMemo<DiffBundle>(() => {
-    const documentResult = (revision: DocumentDiff['oldRevision']) => revision.state === 'present'
-      ? toL5XDocumentResult(revision.parseResult) : null;
-    const oldDocument = documentResult(comparison.oldRevision), newDocument = documentResult(comparison.newRevision);
-    return { comparison, diff: comparison.typed ?? null, oldDocument, newDocument,
-      oldController: oldDocument?.controller ?? undefined, newController: newDocument?.controller ?? undefined };
-  }, [comparison]);
+  const { bundle, viewModel } = useMemo(() => buildL5XComparisonView(comparison), [comparison]);
   const [showNavigator, setShowNavigator] = useState(true);
 
   useEffect(() => {
@@ -117,25 +128,6 @@ function L5XLayoutDiffViewer({ comparison, captureIdentity, onParserNoticesChang
   const toggleNavigator = useCallback(() => {
     setShowNavigator((previousState) => !previousState);
   }, []);
-
-  const viewModel = useMemo(() => {
-    if (!bundle?.diff) {
-      return null;
-    }
-
-    const model = buildL5XDiffLayoutViewModel({
-      oldController: bundle.oldController,
-      newController: bundle.newController,
-      diff: bundle.diff,
-    });
-    const organizer = buildComparisonOrganizer({
-      oldContext: comparisonContext(bundle.comparison.oldRevision, bundle.oldDocument),
-      newContext: comparisonContext(bundle.comparison.newRevision, bundle.newDocument),
-      changes: Object.values(model.entitiesByTabId).filter(entity => entity.kind !== 'navigation'),
-      correspondence: model.diff.correspondence,
-    });
-    return { ...model, ...organizer };
-  }, [bundle]);
 
   useEffect(() => {
     if (!viewModel) {

@@ -9,6 +9,9 @@ import PlcBetaNotice from './PlcBetaNotice';
 
 interface PlcModeViewerProps {
   filePath: string;
+  showOpenInDefaultApp?: boolean;
+  displayMode?: 'pretty' | 'raw';
+  onDisplayModeChange?: (mode: 'pretty' | 'raw') => void;
   showLoadingProgress?: boolean;
   pretty: ReactNode | ((onShowRaw: () => void, onParserNoticesChange: (notices: ReactNode) => void, onShowPretty: () => void) => ReactNode);
   raw: ReactNode;
@@ -19,17 +22,22 @@ interface PlcModeViewerProps {
 }
 
 /** Owns presentation selection; the individual viewers only render their content. */
-function PlcModeViewer({ filePath, showLoadingProgress, pretty, raw, actions, notice, footerContent, onViewRaw }: PlcModeViewerProps): JSX.Element {
+function PlcModeViewer({ filePath, showOpenInDefaultApp, displayMode, onDisplayModeChange, showLoadingProgress, pretty, raw, actions, notice, footerContent, onViewRaw }: PlcModeViewerProps): JSX.Element {
   const { developerModeEnabled } = useLayout();
   const [parserNotices, setParserNotices] = useState<ReactNode>(null);
-  const [mode, setMode] = useState<'pretty' | 'raw'>('pretty');
-  const selectPretty = useCallback(() => setMode('pretty'), []);
-  const selectRaw = useCallback(() => setMode('raw'), []);
+  const [localMode, setLocalMode] = useState<'pretty' | 'raw'>('pretty');
+  const mode = displayMode ?? localMode;
+  const setMode = useCallback((next: 'pretty' | 'raw') => {
+    if (displayMode === undefined) setLocalMode(next);
+    onDisplayModeChange?.(next);
+  }, [displayMode, onDisplayModeChange]);
+  const selectPretty = useCallback(() => setMode('pretty'), [setMode]);
+  const selectRaw = useCallback(() => setMode('raw'), [setMode]);
   const viewRaw = useCallback(() => onViewRaw ? onViewRaw(selectRaw) : selectRaw(), [onViewRaw, selectRaw]);
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden">
-      <ViewerHeader filePath={filePath} icon={Cpu} extraContent={(
+      <ViewerHeader filePath={filePath} icon={Cpu} showOpenInDefaultApp={showOpenInDefaultApp} extraContent={(
         <>
           {actions}
           <div role="group" aria-label="File display mode" className="flex shrink-0 gap-1">

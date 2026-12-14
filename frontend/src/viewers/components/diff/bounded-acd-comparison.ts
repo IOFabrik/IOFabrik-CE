@@ -91,7 +91,10 @@ function selectedItem(items: readonly BoundedPreviewItem[], selection: ACDBrowse
 }
 
 /** The index supplies navigation. Only prepared supported changes decorate its nodes. */
-export function buildBoundedCapturedACDNavigation(comparison: BoundedCapturedComparison) {
+export function buildBoundedCapturedACDNavigation(comparison: {
+  bounded: BoundedPreviewComparison;
+  subjects: readonly Pick<BoundedCapturedSubject, 'id' | 'summary'>[];
+}) {
   const selections = new Map<string, IndexedACDSelection>();
   const items = new Map([...comparison.bounded.previous.items, ...comparison.bounded.current.items].map(item => [item.id, item]));
   const pairs: IndexedACDDeclarationChange[] = comparison.subjects.flatMap(subject => subject.summary?.itemChanges.map(pair => ({
