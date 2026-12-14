@@ -95,6 +95,12 @@ export default function LocalMergeReviewPage({ repoPath, onBack, renderShell }: 
     return () => { active = false; };
   }, [repoPath, discoveryAttempt]);
 
+  useEffect(() => {
+    if (!target || target === remembered) return;
+    setTargetsBySource(previous => branches?.targets.includes(previous[sourceKey])
+      ? previous : { ...previous, [sourceKey]: target });
+  }, [branches, remembered, sourceKey, target]);
+
   const selectTarget = useCallback((target: string) => {
     setTargetsBySource(previous => ({ ...previous, [sourceKey]: target }));
   }, [sourceKey]);
