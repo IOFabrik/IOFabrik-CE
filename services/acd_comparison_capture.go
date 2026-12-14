@@ -493,6 +493,7 @@ func (g *GitService) captureACDComparison(ctx context.Context, repo string, requ
 		return fail()
 	}
 	g = read
+	g.runner.noReplaceObjects = request.Kind == "local-merge"
 	defer g.closeLocalRead()
 	if ctx.Err() != nil {
 		return fail()

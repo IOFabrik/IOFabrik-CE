@@ -1002,8 +1002,8 @@ export function SetRepoEventBus(bus: $models.RepoEventBus | null): $CancellableP
 }
 
 /**
- * ShowCommit returns detailed information about a specific commit
- * Uses concurrent goroutines to fetch metadata, numstat, and name-status in parallel
+ * ShowCommit reads one resolved snapshot and its changes from its actual first
+ * parent. Stored parent headers distinguish a shallow boundary from a root.
  */
 export function ShowCommit(repoPath: string, hash: string): $CancellablePromise<$models.CommitDetail> {
     return $Call.ByID(2156221748, repoPath, hash).then(($result: any) => {

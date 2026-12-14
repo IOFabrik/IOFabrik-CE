@@ -2196,7 +2196,7 @@ export class FileComparisonRequest {
     "watchLeaseId"?: string;
 
     /**
-     * working, commit, refs
+     * working, commit, refs, local-merge
      */
     "kind": string;
     "path": string;
@@ -4083,6 +4083,247 @@ export class LocalBinStatus {
 }
 
 /**
+ * LocalMergeBranches lists the saved branch at HEAD and the other local branches.
+ */
+export class LocalMergeBranches {
+    "sourceBranch": string;
+    "targets": string[];
+    "error"?: string;
+
+    /** Creates a new LocalMergeBranches instance. */
+    constructor($$source: Partial<LocalMergeBranches> = {}) {
+        if (!("sourceBranch" in $$source)) {
+            this["sourceBranch"] = "";
+        }
+        if (!("targets" in $$source)) {
+            this["targets"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new LocalMergeBranches instance from a string or object.
+     */
+    static createFrom($$source: any = {}): LocalMergeBranches {
+        const $$createField1_0 = $$createType13;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("targets" in $$parsedSource) {
+            $$parsedSource["targets"] = $$createField1_0($$parsedSource["targets"]);
+        }
+        return new LocalMergeBranches($$parsedSource as Partial<LocalMergeBranches>);
+    }
+}
+
+export class LocalMergeChoice {
+    "path": string;
+
+    /**
+     * current is the target, incoming is the source
+     */
+    "side": string;
+
+    /** Creates a new LocalMergeChoice instance. */
+    constructor($$source: Partial<LocalMergeChoice> = {}) {
+        if (!("path" in $$source)) {
+            this["path"] = "";
+        }
+        if (!("side" in $$source)) {
+            this["side"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new LocalMergeChoice instance from a string or object.
+     */
+    static createFrom($$source: any = {}): LocalMergeChoice {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new LocalMergeChoice($$parsedSource as Partial<LocalMergeChoice>);
+    }
+}
+
+export class LocalMergeFile {
+    "path": string;
+    "previousPath"?: string;
+    "status": string;
+    "conflicted": boolean;
+    "base": LocalMergeVersion;
+    "current": LocalMergeVersion;
+    "incoming": LocalMergeVersion;
+    "merged"?: LocalMergeVersion | null;
+
+    /** Creates a new LocalMergeFile instance. */
+    constructor($$source: Partial<LocalMergeFile> = {}) {
+        if (!("path" in $$source)) {
+            this["path"] = "";
+        }
+        if (!("status" in $$source)) {
+            this["status"] = "";
+        }
+        if (!("conflicted" in $$source)) {
+            this["conflicted"] = false;
+        }
+        if (!("base" in $$source)) {
+            this["base"] = (new LocalMergeVersion());
+        }
+        if (!("current" in $$source)) {
+            this["current"] = (new LocalMergeVersion());
+        }
+        if (!("incoming" in $$source)) {
+            this["incoming"] = (new LocalMergeVersion());
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new LocalMergeFile instance from a string or object.
+     */
+    static createFrom($$source: any = {}): LocalMergeFile {
+        const $$createField4_0 = $$createType53;
+        const $$createField5_0 = $$createType53;
+        const $$createField6_0 = $$createType53;
+        const $$createField7_0 = $$createType54;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("base" in $$parsedSource) {
+            $$parsedSource["base"] = $$createField4_0($$parsedSource["base"]);
+        }
+        if ("current" in $$parsedSource) {
+            $$parsedSource["current"] = $$createField5_0($$parsedSource["current"]);
+        }
+        if ("incoming" in $$parsedSource) {
+            $$parsedSource["incoming"] = $$createField6_0($$parsedSource["incoming"]);
+        }
+        if ("merged" in $$parsedSource) {
+            $$parsedSource["merged"] = $$createField7_0($$parsedSource["merged"]);
+        }
+        return new LocalMergeFile($$parsedSource as Partial<LocalMergeFile>);
+    }
+}
+
+export class LocalMergeReview {
+    "id": string;
+    "sourceBranch": string;
+    "targetBranch": string;
+    "sourceRevision": string;
+    "targetRevision": string;
+    "files": LocalMergeFile[];
+    "status": LocalMergeReviewStatus;
+
+    /** Creates a new LocalMergeReview instance. */
+    constructor($$source: Partial<LocalMergeReview> = {}) {
+        if (!("id" in $$source)) {
+            this["id"] = "";
+        }
+        if (!("sourceBranch" in $$source)) {
+            this["sourceBranch"] = "";
+        }
+        if (!("targetBranch" in $$source)) {
+            this["targetBranch"] = "";
+        }
+        if (!("sourceRevision" in $$source)) {
+            this["sourceRevision"] = "";
+        }
+        if (!("targetRevision" in $$source)) {
+            this["targetRevision"] = "";
+        }
+        if (!("files" in $$source)) {
+            this["files"] = [];
+        }
+        if (!("status" in $$source)) {
+            this["status"] = (new LocalMergeReviewStatus());
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new LocalMergeReview instance from a string or object.
+     */
+    static createFrom($$source: any = {}): LocalMergeReview {
+        const $$createField5_0 = $$createType56;
+        const $$createField6_0 = $$createType57;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("files" in $$parsedSource) {
+            $$parsedSource["files"] = $$createField5_0($$parsedSource["files"]);
+        }
+        if ("status" in $$parsedSource) {
+            $$parsedSource["status"] = $$createField6_0($$parsedSource["status"]);
+        }
+        return new LocalMergeReview($$parsedSource as Partial<LocalMergeReview>);
+    }
+}
+
+export class LocalMergeReviewStatus {
+    "success": boolean;
+    "message": string;
+    "error"?: string;
+    "lfsAvailable"?: boolean | null;
+    "state": string;
+    "reason"?: string;
+    "resultRevision"?: string;
+
+    /** Creates a new LocalMergeReviewStatus instance. */
+    constructor($$source: Partial<LocalMergeReviewStatus> = {}) {
+        if (!("success" in $$source)) {
+            this["success"] = false;
+        }
+        if (!("message" in $$source)) {
+            this["message"] = "";
+        }
+        if (!("state" in $$source)) {
+            this["state"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new LocalMergeReviewStatus instance from a string or object.
+     */
+    static createFrom($$source: any = {}): LocalMergeReviewStatus {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new LocalMergeReviewStatus($$parsedSource as Partial<LocalMergeReviewStatus>);
+    }
+}
+
+export class LocalMergeVersion {
+    "state": string;
+    "ref": string;
+    "path": string;
+    "fingerprint": string;
+    "error"?: string;
+
+    /** Creates a new LocalMergeVersion instance. */
+    constructor($$source: Partial<LocalMergeVersion> = {}) {
+        if (!("state" in $$source)) {
+            this["state"] = "";
+        }
+        if (!("ref" in $$source)) {
+            this["ref"] = "";
+        }
+        if (!("path" in $$source)) {
+            this["path"] = "";
+        }
+        if (!("fingerprint" in $$source)) {
+            this["fingerprint"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new LocalMergeVersion instance from a string or object.
+     */
+    static createFrom($$source: any = {}): LocalMergeVersion {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new LocalMergeVersion($$parsedSource as Partial<LocalMergeVersion>);
+    }
+}
+
+/**
  * LockFileInfo contains information about Git lock files in the repository
  */
 export class LockFileInfo {
@@ -4263,7 +4504,7 @@ export class LogEntry {
      * Creates a new LogEntry instance from a string or object.
      */
     static createFrom($$source: any = {}): LogEntry {
-        const $$createField6_0 = $$createType53;
+        const $$createField6_0 = $$createType58;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("details" in $$parsedSource) {
             $$parsedSource["details"] = $$createField6_0($$parsedSource["details"]);
@@ -5289,7 +5530,7 @@ export class RepoPersonalConfig {
      * Creates a new RepoPersonalConfig instance from a string or object.
      */
     static createFrom($$source: any = {}): RepoPersonalConfig {
-        const $$createField1_0 = $$createType54;
+        const $$createField1_0 = $$createType59;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("defaultBranch" in $$parsedSource) {
             $$parsedSource["defaultBranch"] = $$createField1_0($$parsedSource["defaultBranch"]);
@@ -5442,12 +5683,12 @@ export class RepositorySettings {
      * Creates a new RepositorySettings instance from a string or object.
      */
     static createFrom($$source: any = {}): RepositorySettings {
-        const $$createField2_0 = $$createType55;
-        const $$createField3_0 = $$createType55;
-        const $$createField4_0 = $$createType55;
-        const $$createField5_0 = $$createType56;
-        const $$createField6_0 = $$createType57;
-        const $$createField7_0 = $$createType58;
+        const $$createField2_0 = $$createType60;
+        const $$createField3_0 = $$createType60;
+        const $$createField4_0 = $$createType60;
+        const $$createField5_0 = $$createType61;
+        const $$createField6_0 = $$createType62;
+        const $$createField7_0 = $$createType63;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("fetchTask" in $$parsedSource) {
             $$parsedSource["fetchTask"] = $$createField2_0($$parsedSource["fetchTask"]);
@@ -5775,9 +6016,14 @@ const $$createType49 = GitHubOrganization.createFrom;
 const $$createType50 = $Create.Array($$createType49);
 const $$createType51 = GitHubRepo.createFrom;
 const $$createType52 = $Create.Array($$createType51);
-const $$createType53 = LogDetails.createFrom;
-const $$createType54 = ProjectDefaultBranchPreference.createFrom;
-const $$createType55 = BackgroundTaskConfig.createFrom;
-const $$createType56 = FetchSettings.createFrom;
-const $$createType57 = LFSSettings.createFrom;
-const $$createType58 = MaintenanceSettings.createFrom;
+const $$createType53 = LocalMergeVersion.createFrom;
+const $$createType54 = $Create.Nullable($$createType53);
+const $$createType55 = LocalMergeFile.createFrom;
+const $$createType56 = $Create.Array($$createType55);
+const $$createType57 = LocalMergeReviewStatus.createFrom;
+const $$createType58 = LogDetails.createFrom;
+const $$createType59 = ProjectDefaultBranchPreference.createFrom;
+const $$createType60 = BackgroundTaskConfig.createFrom;
+const $$createType61 = FetchSettings.createFrom;
+const $$createType62 = LFSSettings.createFrom;
+const $$createType63 = MaintenanceSettings.createFrom;

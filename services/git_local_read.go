@@ -233,7 +233,7 @@ func comparisonFilteringCommand(args []string) bool {
 		return false
 	}
 	switch args[0] {
-	case "status", "diff", "hash-object", "check-attr", "ls-files":
+	case "status", "diff", "hash-object", "check-attr", "ls-files", "merge-tree", "read-tree", "checkout-index":
 		return true
 	case "cat-file":
 		for _, arg := range args[1:] {

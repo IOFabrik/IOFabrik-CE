@@ -62,14 +62,18 @@ retried, and Cancel merge restores the captured local revision. Startup
 notifies the frontend of migrated reviews even when the project is already open.
 Older schema-1 isolated-workspace cleanup remains separate.
 
-## Explicit Merge and internal compatibility
+## Local merge review
 
-The Merge action uses `GitService.CheckBranchConflicts` and
-`StartMergeWithOptions` with a user-selected target. It remains available when
-the project default is unknown.
+**Merge** uses the actual checked-out branch and a user-selected local target.
+`GetLocalMergeBranches` lists the candidates. `PrepareLocalMergeReview` captures the
+source, target, conflict versions, and computed result without checking out
+files or touching the project's index. Drafts last for the app session.
 
-Each merge analysis claims its review before querying Git; superseded requests
-cannot overwrite a newer analysis even when repository detection or fetching is slow.
+`GetLocalMergeReviewStatus` rechecks the captured revisions and working state.
+`ApplyLocalMergeReview` validates the whole-file choices and advances the
+local target to one squash commit. The user stays on the source branch.
+
+## Internal compatibility
 
 The service still contains legacy isolated-workspace preparation and Finish
 helpers. These are separate from the removed feature Update operation. The

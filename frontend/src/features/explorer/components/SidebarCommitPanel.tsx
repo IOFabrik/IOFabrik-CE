@@ -29,6 +29,7 @@ interface SidebarCommitPanelProps {
   onBranchAndCommit: (branchName: string, message: string, paths?: string[]) => Promise<boolean>;
   onRewind: () => Promise<boolean>;
   onDiscardFile: (filePath: string) => Promise<boolean>;
+  onOpenMerge?: () => void;
   currentBranch: string;
   repoPath?: string;
   isCommitting: boolean;
@@ -43,6 +44,7 @@ function SidebarCommitPanel({
   onBranchAndCommit,
   onRewind,
   onDiscardFile,
+  onOpenMerge,
   currentBranch,
   repoPath,
   isCommitting,
@@ -289,6 +291,15 @@ function SidebarCommitPanel({
           </Button>
         </div>
         {isCommitting && <p role="status" className="text-xs text-theme-secondary">{operationLabel || 'Saving changes…'}</p>}
+        {onOpenMerge && <Button
+          onClick={onOpenMerge}
+          disabled={operationInProgress || isSyncReviewBusy}
+          size="sm"
+          variant="secondary"
+          className="w-full"
+        >
+          Merge into another branch
+        </Button>}
       </div>
 
       {/* Changed files list */}

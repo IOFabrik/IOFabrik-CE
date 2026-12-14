@@ -1,12 +1,19 @@
-import { describe, expect, it } from 'vitest';
+import { CancellablePromise } from '@wailsio/runtime';
+import { describe, expect, it, vi } from 'vitest';
 
-import { RawDiffResult } from '../../../../bindings/iofabrik/services/models';
+import { CaptureFileComparison } from '../../../../bindings/iofabrik/services/gitservice';
+import { ComparisonRevision, FileComparisonCapture, RawDiffResult } from '../../../../bindings/iofabrik/services/models';
 import '../../../viewers/registry/diff-builtins';
 import { resolveDiffViewer } from '../../../viewers/registry/diff-registry';
 import { binaryReviewFiles } from './review-binary-fixtures';
-import { reviewDiffRequests } from './review-diff-request';
+import { captureReviewComparisons, reviewDiffRequests } from './review-diff-request';
 import { galleryEdgeFiles } from './review-gallery-edge-fixtures';
 import type { ReviewFile, ReviewSubject } from './review-state';
+
+vi.mock('../../../../bindings/iofabrik/services/gitservice', async importOriginal => ({
+  ...await importOriginal<typeof import('../../../../bindings/iofabrik/services/gitservice')>(),
+  CaptureFileComparison: vi.fn(),
+}));
 
 const subject: ReviewSubject = {
   id: 'mixer-review',
@@ -150,4 +157,34 @@ describe('review diff requests', () => {
     expect(unavailable.request.newSide).toBeUndefined();
     expect(unavailable.error).toBe('Could not read the captured image.');
   });
+});
+
+it('uses one pinned Base for conflict panels and the prepared result for the clean diff', async () => {
+  const capture = vi.mocked(CaptureFileComparison);
+  capture.mockClear();
+  capture.mockImplementation(() => CancellablePromise.resolve(new FileComparisonCapture({
+    fileDiff: new RawDiffResult({ rawDiff: 'exact Git patch' }),
+    newRevision: new ComparisonRevision({ state: 'present', content: 'saved result' }),
+  })));
+  const base = { ...textFile.base, ref: 'base-commit', path: 'old.ini' };
+  const current = { ...textFile.current, ref: 'target-commit', path: 'target.ini' };
+  const incoming = { ...textFile.incoming, ref: 'source-commit', path: 'old.ini' };
+  const merged = { ...textFile.current, ref: 'result-tree', path: 'merged.ini' };
+  const signal = new AbortController().signal;
+
+  const conflict = await captureReviewComparisons('/project', { ...textFile, base, current, incoming }, subject, signal);
+  expect(conflict.map(side => side.heading)).toEqual(['Changes from main', 'Changes from mixer-controls']);
+  const [clean] = await captureReviewComparisons('/project', { ...textFile, base, current, incoming, merged, conflicted: false }, subject, signal);
+  expect(clean).toMatchObject({ resultContent: 'saved result', request: { fileDiff: { rawDiff: 'exact Git patch' } } });
+
+  const deleted = { state: 'absent' as const, fingerprint: 'absent', ref: current.ref, path: 'target.ini' };
+  await captureReviewComparisons('/project', { ...textFile, base, current: deleted, incoming }, subject, signal);
+
+  expect(capture.mock.calls).toEqual([
+    ['/project', { kind: 'local-merge', oldRef: 'base-commit', newRef: 'target-commit', oldPath: 'old.ini', path: 'target.ini', status: 'renamed' }],
+    ['/project', { kind: 'local-merge', oldRef: 'base-commit', newRef: 'source-commit', oldPath: 'old.ini', path: 'old.ini', status: 'modified' }],
+    ['/project', { kind: 'local-merge', oldRef: 'target-commit', newRef: 'result-tree', oldPath: 'target.ini', path: 'merged.ini', status: 'renamed' }],
+    ['/project', { kind: 'local-merge', oldRef: 'base-commit', newRef: 'target-commit', oldPath: 'old.ini', path: 'old.ini', status: 'deleted' }],
+    ['/project', { kind: 'local-merge', oldRef: 'base-commit', newRef: 'source-commit', oldPath: 'old.ini', path: 'old.ini', status: 'modified' }],
+  ]);
 });

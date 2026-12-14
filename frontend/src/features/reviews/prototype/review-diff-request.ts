@@ -1,3 +1,4 @@
+import { CaptureACDComparison, CaptureFileComparison } from '../../../../bindings/iofabrik/services/gitservice';
 import { ComparisonRevision, ComparisonSourceKind, FileComparisonCapture, RawDiffResult } from '../../../../bindings/iofabrik/services/models';
 import type { DiffRenderRequest, DiffSide } from '../../../viewers/registry/diff-registry';
 import { makeReviewACDCapture } from './review-acd-capture';
@@ -10,6 +11,7 @@ export interface ReviewComparison {
   request: DiffRenderRequest;
   rawAvailable: boolean;
   error?: string;
+  resultContent?: string;
 }
 
 function comparisonRevision(path: string, version: ReviewVersion): ComparisonRevision {
@@ -66,4 +68,57 @@ export function reviewDiffRequests(file: ReviewFile, subject: ReviewSubject): Re
     request.fileDiff = fileDiff;
     return { ...comparison, error };
   });
+}
+
+/** Load immutable versions for the selected file. The fixture diff builder uses in-memory samples only. */
+export function captureReviewComparisons(repoPath: string, file: ReviewFile, subject: ReviewSubject, signal: AbortSignal): Promise<ReviewComparison[]> {
+  const sides: readonly ReviewSide[] = file.conflicted ? ['current', 'incoming'] : ['incoming'];
+  return Promise.all(sides.map(async side => {
+    const before = file.conflicted ? file.base : file.current;
+    const after = file.conflicted ? file[side] : file.merged ?? file.incoming;
+    const newPath = after.path ?? file.branchPaths?.[side] ?? file.path;
+    const basePath = before.path ?? file.previousPath ?? file.path;
+    const oldPath = before.state === 'absent' ? newPath : basePath;
+    const filePath = after.state === 'absent' ? oldPath : newPath;
+    const status = before.state === 'absent' ? 'added' : after.state === 'absent' ? 'deleted' : oldPath !== filePath ? 'renamed' : 'modified';
+    const request: DiffRenderRequest = {
+      filePath, fileStatus: status, oldPath: oldPath !== filePath ? oldPath : undefined, showHeader: false, cacheContents: false,
+    };
+    const branch = side === 'current' ? subject.currentBranch : subject.incomingBranch;
+    const heading = file.conflicted ? `Changes from ${branch}` : 'Diff';
+    const comparison = { side, heading, request, rawAvailable: false };
+    if (before.state === 'unavailable' || after.state === 'unavailable' || !before.ref || !after.ref) {
+      const error = before.state === 'unavailable' ? before.error
+        : after.state === 'unavailable' ? after.error : 'A captured revision is unavailable.';
+      return { ...comparison, error };
+    }
+
+    if (file.format === 'binary') {
+      request.binary = true;
+      return { ...comparison, error: 'A content comparison is unavailable for this binary file.' };
+    }
+
+    const pair = { kind: 'local-merge', path: filePath, oldPath, oldRef: before.ref, newRef: after.ref, status };
+    try {
+      if (file.format === 'acd') {
+        const capture = await CaptureACDComparison(repoPath, pair).cancelOn(signal);
+        if (capture.hasError) return { ...comparison, error: capture.error || 'Could not load the captured comparison.' };
+        request.capture = { kind: 'acd', value: capture };
+        return { ...comparison, rawAvailable: capture.fileDiffs.some(record => !record.fileDiff.hasError) };
+      }
+
+      const capture = await CaptureFileComparison(repoPath, pair).cancelOn(signal);
+      if (capture.hasError) return { ...comparison, error: capture.error || 'Could not load the captured comparison.' };
+      if (file.format === 'l5x') {
+        request.capture = { kind: 'l5x', value: capture };
+      } else {
+        request.fileDiff = capture.fileDiff;
+        request.binary = capture.fileDiff.binary;
+      }
+      return { ...comparison, rawAvailable: !capture.fileDiff.hasError,
+        resultContent: !capture.fileDiff.binary && capture.newRevision.state === 'present' ? capture.newRevision.content : undefined };
+    } catch (error) {
+      return { ...comparison, error: error instanceof Error ? error.message : 'Could not load the captured comparison.' };
+    }
+  }));
 }

@@ -12,10 +12,20 @@ Run the cases in disposable repositories with a local bare remote and a second c
    **Check for conflicts** checkbox or Update action.
 2. Save the changes. Confirm the snapshot contains the selected files and no
    merge, fetch, or conflict review starts. Repeat with Developer Mode enabled.
-3. Open **Merge**, select a destination, and complete a conflict-free merge.
-   Confirm the chosen destination receives the saved work.
-4. In a repository with an unknown project default, confirm explicit Merge still
-   allows a valid target to be selected.
+3. Open **Merge into another branch** with two local targets available. Verify
+   the review shows the checked-out source and suggests the local default.
+   Change targets and check that each has its own files and decisions.
+4. Open a file with a conflict. Check that the comparisons share one Base and
+   that **Merge** stays disabled until you choose a version for each conflict.
+5. Add an unsaved file on the source. Verify the review is still readable and
+   **Merge** is disabled. Save or discard the change before continuing.
+6. Advance a reviewed branch outside the app. Check that the old evidence
+   stays visible and **Merge** is disabled. Choose **Refresh review** and
+   inspect the new evidence.
+7. Cancel the confirmation, then open it again and confirm. Verify the target
+   advanced by one commit, the active branch stayed on the source, and the
+   source files, index, and remote refs stayed the same.
+8. Repeat with an unknown project default and choose the target explicitly.
 
 ## Conflict-free Sync
 

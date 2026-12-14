@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useReducer, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from 'react';
 import { AlertCircle, ArrowLeft, ExternalLink, FileCode2, Files, FileText, GitMerge, Loader2, RefreshCw } from 'lucide-react';
 import { System } from '@wailsio/runtime';
 
@@ -12,8 +12,7 @@ import {
 } from '../../../shared/ui';
 import { reviewStatusFromDecision, reviewStatusLabel } from '../lib/change-request-presentation';
 import { ReviewFileViewer } from './ReviewFileViewer';
-import { loadReviewFixture } from './review-fixtures';
-import { canChooseReviewSide, initialReviewState, reviewReducer, type ReviewFile, type ReviewSession, type ReviewSide, type ReviewSubject, type ReviewView } from './review-state';
+import { canChooseReviewSide, initialReviewState, reviewReducer, type ReviewEvidence, type ReviewFile, type ReviewSession, type ReviewSide, type ReviewSubject, type ReviewView } from './review-state';
 import { ReviewSyncDialog, type ReviewSyncStage } from './ReviewSyncDialog';
 
 const emptyFiles: readonly ReviewFile[] = [];
@@ -35,53 +34,74 @@ export type ReviewTaskOutcome =
   | { kind: 'merge-saved' | 'merge-canceled'; branch: string; recovery: boolean }
   | { kind: 'sync-complete' | 'sync-canceled'; branch: string };
 
-interface ReviewPrototypeProps {
+interface ReviewWorkspaceProps {
   subject: ReviewSubject | null;
+  loadEvidence: (subject: ReviewSubject, refresh: boolean) => Promise<ReviewEvidence>;
   onBack: () => void;
-  onTaskOutcome: (outcome: ReviewTaskOutcome) => void;
+  onTaskOutcome?: (outcome: ReviewTaskOutcome) => void;
+  onApply?: (session: ReviewSession) => Promise<void>;
+  onReviewRevisionChange?: (subjectId: string | undefined, revision: string | undefined) => void;
+  staleRevision?: string;
+  blockedReason?: string;
+  simulateBranchUpdates?: boolean;
   mergeTargets?: readonly string[];
   onMergeTargetChange?: (branch: string) => void;
   renderShell: (slots: { sidebar: ReactNode; main: ReactNode; dialog?: ReactNode; onSimulateBranchUpdate?: () => void }) => ReactNode;
 }
 
-export function ReviewPrototype({ subject: review, onBack, onTaskOutcome, mergeTargets, onMergeTargetChange, renderShell }: ReviewPrototypeProps): ReactNode {
+export function ReviewWorkspace({ subject: review, loadEvidence, onBack, onTaskOutcome, onApply, onReviewRevisionChange, staleRevision,
+  blockedReason: taskBlockedReason, simulateBranchUpdates, mergeTargets, onMergeTargetChange, renderShell }: ReviewWorkspaceProps): ReactNode {
   const { sidebarCollapsed, setSidebarCollapsed } = useLayout();
   const { isCompactTopBar } = useWindowSize();
   const [state, dispatch] = useReducer(reviewReducer, initialReviewState);
   const [summaryFor, setSummaryFor] = useState<string>();
   const [focusRequest, setFocusRequest] = useState<{ path?: string }>();
   const [confirmation, setConfirmation] = useState<'merge' | 'cancel-recovery'>();
+  const [applying, setApplying] = useState(false);
+  const [applyFailure, setApplyFailure] = useState<{ evidence: ReviewEvidence; message: string }>();
   const [syncStage, setSyncStage] = useState<ReviewSyncStage>('review');
   const confirmationId = useId();
-  const refreshAttempts = useRef(new Map<string, number>());
+  const applyInFlight = useRef(false);
+  const activeReviewId = useRef<string>();
   const headingRef = useRef<HTMLHeadingElement>(null);
   const backRef = useRef<HTMLButtonElement>(null);
   const session = review && state.activeSubjectId === review.id ? state.sessions[review.id] : undefined;
+  const visibleRevision = session?.evidence?.revision;
   const files = session?.evidence?.files ?? emptyFiles;
+  const stale = Boolean(session?.stale || staleRevision && staleRevision === visibleRevision);
   const file = files.find(item => item.id === session?.selectedFileId);
   const showingSummary = !file || summaryFor === review?.id;
   const plcVisible = review?.kind !== 'sync' && !showingSummary && (file?.format === 'acd' || file?.format === 'l5x');
 
   useEffect(() => {
-    setSummaryFor(undefined);
-    setConfirmation(undefined);
     dispatch(review ? { type: 'open', subject: review } : { type: 'close' });
   }, [review]);
+  useLayoutEffect(() => {
+    activeReviewId.current = review?.id;
+  }, [review?.id]);
+  useEffect(() => {
+    setSummaryFor(undefined);
+    setConfirmation(undefined);
+  }, [review?.id]);
+  useEffect(() => {
+    onReviewRevisionChange?.(review?.id, visibleRevision);
+  }, [onReviewRevisionChange, review?.id, visibleRevision]);
+  useEffect(() => {
+    if (staleRevision && staleRevision === visibleRevision) dispatch({ type: 'mark-stale', revision: staleRevision });
+  }, [staleRevision, visibleRevision]);
 
   const load = useCallback((active: ReviewSession): void => {
     const subjectId = active.subject.id;
     const attempt = active.attempt + 1;
-    const refresh = active.evidence ? (refreshAttempts.current.get(subjectId) ?? 0) + 1 : 0;
-    refreshAttempts.current.set(subjectId, refresh);
     dispatch({ type: 'start', subjectId, attempt });
-    void loadReviewFixture(subjectId, refresh).then(
+    void loadEvidence(active.subject, Boolean(active.evidence)).then(
       evidence => dispatch({ type: 'succeeded', subjectId, attempt, evidence }),
       (error: unknown) => dispatch({
         type: 'failed', subjectId, attempt,
         error: error instanceof Error ? error.message : 'Could not load the review. Try again.',
       }),
     );
-  }, []);
+  }, [loadEvidence]);
 
   useEffect(() => {
     if (session && !session.evidence && !session.checking && !session.error) load(session);
@@ -133,13 +153,13 @@ export function ReviewPrototype({ subject: review, onBack, onTaskOutcome, mergeT
     if (review && file) dispatch({ type: 'set-view', view, subjectId: review.id, file });
   }, [review, file]);
   const choose = useCallback((side: ReviewSide, checked: boolean) => {
-    if (review && file) dispatch({ type: 'choose', side, checked, subjectId: review.id, file });
-  }, [review, file]);
+    if (review && file && !stale && !applyInFlight.current) dispatch({ type: 'choose', side, checked, subjectId: review.id, file });
+  }, [review, file, stale]);
 
   if (!review) return renderShell({ sidebar: null, main: null });
 
-  const stale = Boolean(session?.stale);
   const error = session?.error;
+  const applyError = applyFailure?.evidence === session?.evidence ? applyFailure?.message : undefined;
   const waiting = !session?.evidence && !error;
   const conflicts = files.filter(item => item.conflicted);
   const pending = review.readOnly ? conflicts.length : conflicts.filter(item => !session?.choices[item.id]).length;
@@ -154,24 +174,43 @@ export function ReviewPrototype({ subject: review, onBack, onTaskOutcome, mergeT
     if (waiting || session?.checking) blockedReason = 'Checking changed files…';
     else if (stale) blockedReason = 'Refresh the review before applying changes.';
     else if (error) blockedReason = 'Retry the review before applying changes.';
+    else if (applying) blockedReason = 'Merging changes…';
+    else if (taskBlockedReason) blockedReason = taskBlockedReason;
     else if (blockedConflict) blockedReason = 'A file is blocked because no version is available to choose.';
     else if (pending) blockedReason = `${pending} ${pending === 1 ? 'file needs' : 'files need'} a choice.`;
   }
   const finish = (outcome: ReviewTaskOutcome): void => {
-    dispatch({ type: 'discard', subjectId: review.id });
-    refreshAttempts.current.delete(review.id);
+    dispatch({ type: 'discard', subjectId: review.id, revision: session?.evidence?.revision });
+    if (activeReviewId.current !== review.id) return;
     setConfirmation(undefined);
     if (review.kind === 'sync') setSyncStage('review');
-    onTaskOutcome(outcome);
+    onTaskOutcome?.(outcome);
   };
-  const apply = (): void => {
-    if (session?.evidence && !blockedReason) finish({ kind: 'merge-saved', branch: review.currentBranch, recovery: isRecovery });
+  const apply = async (): Promise<void> => {
+    if (!session?.evidence || blockedReason || applyInFlight.current) return;
+    if (onApply) {
+      applyInFlight.current = true;
+      setApplying(true);
+      setApplyFailure(undefined);
+      try {
+        await onApply(session);
+      } catch (error) {
+        setApplyFailure({ evidence: session.evidence, message: error instanceof Error ? error.message : 'Could not save the merge. Try again.' });
+        return;
+      } finally {
+        applyInFlight.current = false;
+        setApplying(false);
+      }
+    }
+    finish({ kind: 'merge-saved', branch: review.currentBranch, recovery: isRecovery });
   };
   const refresh = session ? () => load(session) : undefined;
-  const onSimulateBranchUpdate = session?.evidence && !stale && !session.checking
+  const onSimulateBranchUpdate = simulateBranchUpdates && session?.evidence && !stale && !session.checking
     ? () => dispatch({ type: 'mark-stale' }) : undefined;
   const fileViewer = file && session
-    ? <ReviewFileViewer key={`${review.id}/${file.id}`} file={file} session={session} onView={changeView} onChoose={choose} />
+    ? <ReviewFileViewer key={`${review.id}/${file.id}`} file={file}
+        session={stale || applying ? { ...session, stale, checking: session.checking || applying } : session}
+        onView={changeView} onChoose={choose} />
     : null;
   const choiceHelp = review.readOnly ? 'Selections stay in this review. Resolve conflicts on GitHub.'
     : session?.view.rawRequired && !session.view.rawOpened ? 'Open the raw diff to compare both versions before choosing.'
@@ -215,12 +254,12 @@ export function ReviewPrototype({ subject: review, onBack, onTaskOutcome, mergeT
   return renderShell({
     sidebar: <ReviewSidebar subject={review} files={files} selectedPath={showingSummary ? undefined : file?.path}
       choices={session?.choices} onSelect={selectFile} waiting={waiting} footer={footer}
-      mergeTargets={mergeTargets} onMergeTargetChange={onMergeTargetChange} />,
+      mergeTargets={mergeTargets} onMergeTargetChange={onMergeTargetChange} applying={applying} />,
     onSimulateBranchUpdate,
     main: (
       <section aria-label={review.title} className="flex h-full min-h-0 flex-col overflow-hidden">
         <header className="flex min-h-12 shrink-0 items-center gap-2 border-b border-shell-divider px-3">
-          <Button ref={backRef} size="icon" variant="ghost" onClick={back}
+          <Button ref={backRef} size="icon" variant="ghost" onClick={back} disabled={applying}
             aria-label={showingSummary ? 'Back' : 'Back to summary'} title={showingSummary ? 'Back' : 'Back to summary'}>
             <ArrowLeft size={ICON_SIZES.sm} aria-hidden="true" />
           </Button>
@@ -254,12 +293,13 @@ export function ReviewPrototype({ subject: review, onBack, onTaskOutcome, mergeT
               </div>
             </div>
             {refresh && (
-              <Button size="sm" variant="secondary" loading={session?.checking} onClick={refresh}>
+              <Button size="sm" variant="secondary" loading={session?.checking} disabled={applying} onClick={refresh}>
                 <RefreshCw size={ICON_SIZES.sm} aria-hidden="true" /> Refresh review
               </Button>
             )}
           </div>
         )}
+        {applyError && <p role="alert" className="shrink-0 border-b border-shell-divider px-4 py-3 text-sm text-theme-error">{applyError}</p>}
         {showingSummary || !session ? (
           <div className="flex min-h-0 flex-1 flex-col overflow-auto p-5">
             {waiting ? <div role="status" className="flex flex-1 flex-col items-center justify-center gap-2">
@@ -298,7 +338,7 @@ export function ReviewPrototype({ subject: review, onBack, onTaskOutcome, mergeT
             </footer>}
           </>
         )}
-        {confirmation && <AlertDialog open onOpenChange={(open) => { if (!open) setConfirmation(undefined); }}>
+        {confirmation && <AlertDialog open onOpenChange={(open) => { if (!open && !applyInFlight.current) setConfirmation(undefined); }}>
           <AlertDialogContent size="sm" aria-labelledby={confirmationId} aria-describedby={confirmationId + '-description'}
             className="text-theme-primary">
             <AlertDialogHeader>
@@ -309,10 +349,10 @@ export function ReviewPrototype({ subject: review, onBack, onTaskOutcome, mergeT
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>
-              <AlertDialogCancel>{cancelRecovery ? 'Keep reviewing' : 'Back to review'}</AlertDialogCancel>
+              <AlertDialogCancel disabled={applying}>{cancelRecovery ? 'Keep reviewing' : 'Back to review'}</AlertDialogCancel>
               {cancelRecovery ? <AlertDialogAction variant="destructive"
                 onClick={() => finish({ kind: 'merge-canceled', branch: review.currentBranch, recovery: true })}>Cancel merge</AlertDialogAction>
-                : <AlertDialogAction variant="default" onClick={apply}>Merge</AlertDialogAction>}
+                : <AlertDialogAction variant="default" disabled={Boolean(blockedReason)} loading={applying} onClick={apply}>Merge</AlertDialogAction>}
             </AlertDialogFooter>
           </AlertDialogContent>
         </AlertDialog>}
@@ -321,7 +361,7 @@ export function ReviewPrototype({ subject: review, onBack, onTaskOutcome, mergeT
   });
 }
 
-function ReviewSidebar({ subject, files, selectedPath, choices, onSelect, waiting, mergeTargets, onMergeTargetChange, footer }: {
+function ReviewSidebar({ subject, files, selectedPath, choices, onSelect, waiting, mergeTargets, onMergeTargetChange, footer, applying }: {
   subject: ReviewSubject;
   files: readonly ReviewFile[];
   selectedPath: string | undefined;
@@ -331,6 +371,7 @@ function ReviewSidebar({ subject, files, selectedPath, choices, onSelect, waitin
   mergeTargets?: readonly string[];
   onMergeTargetChange?: (branch: string) => void;
   footer: ReactNode;
+  applying: boolean;
 }): JSX.Element {
   const groups = useMemo(() => {
     const grouped = new Map<string, ReviewFile[]>();
@@ -354,7 +395,7 @@ function ReviewSidebar({ subject, files, selectedPath, choices, onSelect, waitin
           <dt className="text-theme-secondary">Target</dt>
           <dd className="min-w-0">
             {subject.kind === 'merge' && mergeTargets?.length && onMergeTargetChange
-              ? <select aria-label="Target branch" value={subject.currentBranch} onChange={event => onMergeTargetChange(event.currentTarget.value)}
+              ? <select aria-label="Target branch" value={subject.currentBranch} disabled={applying} onChange={event => onMergeTargetChange(event.currentTarget.value)}
                   className="w-full max-w-48 rounded border border-shell-divider bg-theme-surface px-2 py-1.5 text-theme-primary">
                   {mergeTargets.map(branch => <option key={branch}>{branch}</option>)}
                 </select>

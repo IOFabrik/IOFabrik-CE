@@ -86,9 +86,11 @@ type IntegrationSessionService struct {
 
 	// preparing enforces one in-flight preparation per common repository, and
 	// scheduled holds the debounce timer per repository path.
-	mu        sync.Mutex
-	preparing map[string]bool
-	scheduled map[string]*time.Timer
+	mu                   sync.Mutex
+	preparing            map[string]bool
+	scheduled            map[string]*time.Timer
+	localMergeReviews    map[string]*localMergeDraft
+	localMergeGeneration uint64
 
 	unsubscribe func()
 
@@ -831,14 +833,13 @@ func (s *IntegrationSessionService) cleanUpAfterFinish(session integrationSessio
 // destinationWorktreePath reports which working directory has destinationRef
 // checked out, or an empty string when none does.
 func destinationWorktreePath(runner gitAdminPathRunner, repoPath string, destinationRef string) (string, error) {
-	result := runner.RunGit(repoPath, "worktree", "list", "--porcelain")
+	result := runner.RunGit(repoPath, "worktree", "list", "--porcelain", "-z")
 	if !result.Success {
 		return "", fmt.Errorf("failed to list working copies: %s", getErrorMessage(result))
 	}
 
 	current := ""
-	for _, line := range strings.Split(result.Stdout, "\n") {
-		line = strings.TrimRight(line, "\r")
+	for _, line := range strings.Split(result.Stdout, "\x00") {
 		if path, found := strings.CutPrefix(line, "worktree "); found {
 			current = path
 			continue
