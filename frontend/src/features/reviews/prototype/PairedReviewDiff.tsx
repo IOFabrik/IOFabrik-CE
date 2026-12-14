@@ -96,7 +96,8 @@ export function PairedReviewDiff({ pairs, mode, selection, onSelect, onChangeMod
         <p className="min-w-0 truncate text-sm font-semibold">{selectedNode?.label}</p>
         <PlcModeActions mode={mode} onChange={onChangeMode} />
       </div>
-      <div aria-label="File comparisons" className="grid min-h-0 flex-1 auto-rows-[minmax(15rem,1fr)] gap-4 overflow-auto px-4 pb-4">
+      <div aria-label="File comparisons" className={`grid min-h-0 flex-1 gap-4 overflow-auto px-4 pb-4
+        ${mode === 'raw' ? 'auto-rows-[minmax(max(19rem,55vh),1fr)]' : 'auto-rows-[minmax(15rem,1fr)]'}`}>
         {pairs.map(pair => <PlcReviewPane key={pair.side} pair={pair} mode={mode} selection={active}
           onSelect={onLinkedSelect} onChangeMode={onChangeMode} report={report} header={renderHeader(pair)} />)}
       </div>

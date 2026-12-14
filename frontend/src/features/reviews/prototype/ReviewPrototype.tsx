@@ -196,7 +196,7 @@ export function ReviewPrototype({ subject: review, onBack, mergeTargets, onMerge
     onSimulateBranchUpdate,
     main: (
       <section aria-label={review.title} className="flex h-full min-h-0 flex-col overflow-hidden">
-        <header className="flex min-h-12 shrink-0 items-center gap-2 border-b border-theme-default px-3">
+        <header className="flex min-h-12 shrink-0 items-center gap-2 border-b border-shell-divider px-3">
           <Button ref={backRef} size="icon" variant="ghost" onClick={back}
             aria-label={showingSummary ? 'Back' : 'Back to summary'} title={showingSummary ? 'Back' : 'Back to summary'}>
             <ArrowLeft size={ICON_SIZES.sm} aria-hidden="true" />
@@ -215,7 +215,7 @@ export function ReviewPrototype({ subject: review, onBack, mergeTargets, onMerge
             : pending > 0 && <Badge variant="warning">{conflictLabel}</Badge>}
         </header>
         {(stale || error) && (
-          <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-theme-default px-4 py-3 text-sm" role="status">
+          <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-shell-divider px-4 py-3 text-sm" role="status">
             <div className="flex min-w-0 items-center gap-3">
               <AlertCircle size={ICON_SIZES.sm} className="shrink-0 text-theme-warning" aria-hidden="true" />
               <div>
@@ -238,7 +238,7 @@ export function ReviewPrototype({ subject: review, onBack, mergeTargets, onMerge
               <p className="text-sm text-theme-muted">{review.incomingBranch} → {review.currentBranch}</p>
             </div> : (
               <>
-                <div className="shrink-0 rounded-lg border border-theme-default p-5">
+                <div className="shrink-0 rounded-lg border border-shell-divider p-5">
                   <p className="text-sm text-theme-muted">{taskLabel(review)}{review.request && ` · ${review.request.author}`}</p>
                   <h2 className="mt-1 text-xl font-semibold text-theme-primary">{review.title}</h2>
                   <p className="mt-2 text-sm text-theme-secondary">{review.description}</p>
@@ -263,13 +263,14 @@ export function ReviewPrototype({ subject: review, onBack, mergeTargets, onMerge
         ) : (
           <>
             {fileViewer}
-            {file.conflicted && <footer className="shrink-0 border-t border-theme-default bg-viewer-header px-4 py-3 text-xs text-theme-secondary">
+            {file.conflicted && <footer className="shrink-0 border-t border-shell-divider bg-viewer-header px-4 py-3 text-xs text-theme-secondary">
               {review.readOnly ? 'Selections stay in this review. Resolve conflicts on GitHub.' : 'Each choice applies to the whole file.'}
             </footer>}
           </>
         )}
         {confirmMerge && <AlertDialog open onOpenChange={setConfirmMerge}>
-          <AlertDialogContent size="sm" aria-labelledby={confirmationId} aria-describedby={confirmationId + '-description'}>
+          <AlertDialogContent size="sm" aria-labelledby={confirmationId} aria-describedby={confirmationId + '-description'}
+            className="text-theme-primary">
             <AlertDialogHeader>
               <AlertDialogTitle id={confirmationId}>Merge into {review.currentBranch}?</AlertDialogTitle>
               <AlertDialogDescription id={confirmationId + '-description'}>Save the reviewed changes from {review.incomingBranch} as one local commit.</AlertDialogDescription>
@@ -309,7 +310,7 @@ function ReviewSidebar({ subject, files, selectedPath, choices, onSelect, waitin
   }, [files]);
   return (
     <div className="flex h-full min-h-0 flex-col" aria-label="Review task">
-      <div className="shrink-0 border-b border-theme-default px-4 pb-4">
+      <div className="shrink-0 border-b border-shell-divider px-4 pb-4">
         <p className="text-xs text-theme-muted">{taskLabel(subject)}</p>
         <p className="mt-1 text-base font-semibold">{subject.kind === 'merge' ? 'Merge current branch' : subject.title}</p>
         <dl className="mt-3 grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-5 gap-y-2 text-xs">
@@ -319,7 +320,7 @@ function ReviewSidebar({ subject, files, selectedPath, choices, onSelect, waitin
           <dd className="min-w-0">
             {subject.kind === 'merge' && mergeTargets?.length && onMergeTargetChange
               ? <select aria-label="Target branch" value={subject.currentBranch} onChange={event => onMergeTargetChange(event.currentTarget.value)}
-                  className="w-full max-w-48 rounded border border-theme-default bg-theme-surface px-2 py-1.5 text-theme-primary">
+                  className="w-full max-w-48 rounded border border-shell-divider bg-theme-surface px-2 py-1.5 text-theme-primary">
                   {mergeTargets.map(branch => <option key={branch}>{branch}</option>)}
                 </select>
               : <p className="truncate font-mono" title={subject.currentBranch}>{subject.currentBranch}</p>}
@@ -352,7 +353,7 @@ function ReviewSidebar({ subject, files, selectedPath, choices, onSelect, waitin
         {!files.length && <p className="px-2 py-2 text-sm text-theme-muted">{waiting ? 'Checking files…' : 'No files to show.'}</p>}
       </div>
       <footer role="group" aria-label="Review action"
-        className="shrink-0 space-y-2 border-t border-theme-default px-4 py-3 text-xs text-theme-secondary">{footer}</footer>
+        className="shrink-0 space-y-2 border-t border-shell-divider px-4 py-3 text-xs text-theme-secondary">{footer}</footer>
     </div>
   );
 }

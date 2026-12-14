@@ -49,7 +49,7 @@ export function ReviewFileViewer({ file, session, onView, onChoose }: {
     const descriptionId = `review-version-description-${pair.side}`;
     const disabled = session.checking || session.stale || pairedPlc && waitingForPretty && !view.rawOpened
       || !canChooseReviewSide(file, pair.side, view.rawOpened, view.rawRequired);
-    return <header className="flex min-h-11 shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 bg-theme-surface px-3 py-2">
+    return <header className="flex min-h-11 shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 bg-theme-base px-3 py-2 text-theme-primary">
       <h3 id={headingId} className="min-w-0 break-all text-sm font-medium">{pair.heading}</h3>
       {file.conflicted && file.format !== 'binary' &&
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">

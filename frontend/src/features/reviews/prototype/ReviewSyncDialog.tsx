@@ -39,7 +39,7 @@ export function ReviewSyncDialog({
         size={showFile ? '6xl' : 'lg'}
         aria-labelledby={titleId}
         aria-describedby={description ? descriptionId : undefined}
-        className="flex max-h-[calc(100dvh-2rem)] flex-col overflow-hidden bg-theme-elevated"
+        className="flex max-h-[calc(100dvh-2rem)] flex-col overflow-hidden bg-theme-elevated text-theme-primary"
       >
         <DialogHeader className="shrink-0 flex-row items-start justify-between gap-3">
           <div className="flex min-w-0 items-start gap-3">
@@ -80,7 +80,7 @@ export function ReviewSyncDialog({
             </div>
           )}
           {showFile && (
-            <div className="flex h-[min(26rem,58dvh)] min-h-0 flex-col overflow-hidden rounded-md border border-theme-default bg-theme-surface">
+            <div className="flex h-[min(26rem,58dvh)] min-h-0 flex-col overflow-hidden rounded-md border border-shell-divider bg-theme-surface">
               <div className="flex min-h-0 flex-1 flex-col overflow-hidden">{children}</div>
             </div>
           )}

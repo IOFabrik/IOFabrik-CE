@@ -184,7 +184,7 @@ export const ACDPrettyComparison = forwardRef<ACDPrettyHandle, {
                     actions={<Button variant="outline" size="sm" onClick={() => setAttempt(value => value + 1)}>Retry comparison</Button>}>
                     <p>The selected PLC details could not be loaded.</p>
                   </PlcProblemState>
-                : selectedDetail?.value ? <ACDBoundedDetails detail={selectedDetail.value} isDarkMode={isDarkMode} showDeveloperDetails={developerModeEnabled}
+                : selectedDetail?.value ? <ACDBoundedDetails detail={selectedDetail.value} isDarkMode={isDarkMode} showDeveloperDetails={developerModeEnabled} compact={shared}
                 renderContextActions={renderContextActions} dataTypeNavigation={dataTypeNavigation} renderScheduledProgram={renderScheduledProgram} onTagSelect={onTagSelect}
                 fbdSheetIndexes={fbdSheetIndexes} onFbdSheetIndexChange={onFbdSheetIndexChange} onShowRaw={hasRaw ? () => showRawForSelection(showRaw) : undefined} />
                 : <LoadingState message="Loading captured PLC entry…" />}
