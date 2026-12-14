@@ -24,6 +24,10 @@ import type { L5XComparisonContext, L5XDiffNavigationEntity, L5XDiffRenderableEn
 import { useDiffTabs } from './useDiffTabs';
 import { buildComparisonOrganizer } from './comparison-organizer';
 import { isFbdNavigation, NavigationComparisonInspector } from './NavigationComparisonInspector';
+import type { PlcComparisonState, SharedPlcNavigation } from '../../../registry/diff-registry';
+import type { OrganizerNode } from '../../shared/l5x-organizer-model';
+import { PlcProblemState } from '../../shared/PlcProblemState';
+import { Button } from '../../../../shared/ui/button';
 
 type ComparisonOpenView = ComponentProps<typeof NavigationComparisonInspector>['onOpen'];
 
@@ -40,6 +44,10 @@ export interface L5XLayoutDiffViewerProps {
   comparison: DocumentDiff;
   captureIdentity: string;
   onParserNoticesChange?: (notices: ReactNode) => void;
+  sharedNavigation?: SharedPlcNavigation;
+  onPrettyStateChange?: (state: PlcComparisonState) => void;
+  onShowRaw?: () => void;
+  onRetry?: () => void;
 }
 
 function comparisonContext(revision: DocumentDiff['oldRevision'], result: L5XDocumentResult | null): L5XComparisonContext {
@@ -48,7 +56,7 @@ function comparisonContext(revision: DocumentDiff['oldRevision'], result: L5XDoc
   return { state: 'unavailable', reason: revision.state === 'unavailable' ? revision.reason : 'This version has no supported project context. Use Raw to inspect its source.' };
 }
 
-export function RenderEntityDetails({
+function RenderEntityDetails({
   entity,
   isDarkMode,
   onOpen,
@@ -73,7 +81,7 @@ export function RenderEntityDetails({
   return <EntityDiffInspector entity={entity} {...documents} />;
 }
 
-export function buildL5XComparisonView(comparison: DocumentDiff) {
+function buildL5XComparisonView(comparison: DocumentDiff) {
   const documentResult = (revision: DocumentDiff['oldRevision']) => revision.state === 'present'
     ? toL5XDocumentResult(revision.parseResult) : null;
   const oldDocument = documentResult(comparison.oldRevision), newDocument = documentResult(comparison.newRevision);
@@ -90,10 +98,43 @@ export function buildL5XComparisonView(comparison: DocumentDiff) {
   return { bundle, viewModel: { ...model, ...organizer } };
 }
 
-function L5XLayoutDiffViewer({ comparison, captureIdentity, onParserNoticesChange }: L5XLayoutDiffViewerProps): JSX.Element {
+function L5XLayoutDiffViewer({ comparison, captureIdentity, onParserNoticesChange, sharedNavigation, onPrettyStateChange, onShowRaw, onRetry }: L5XLayoutDiffViewerProps): JSX.Element {
   const { theme } = useLayout();
   const { bundle, viewModel } = useMemo(() => buildL5XComparisonView(comparison), [comparison]);
   const [showNavigator, setShowNavigator] = useState(true);
+  const isShared = Boolean(sharedNavigation);
+  const onTreeChange = sharedNavigation?.onTreeChange;
+  const onSharedSelect = sharedNavigation?.onSelect;
+  const sharedModel = useMemo(() => {
+    if (!isShared || !viewModel) return;
+    const sharedToNative = new Map<string, string>();
+    const nativeToShared = new Map<string, string>();
+    for (const entity of Object.values(viewModel.entitiesByTabId)) {
+      const selected = entity.oldSelection ?? entity.newSelection;
+      const data = selected?.data;
+      const variant = data?.type === 'metadata' ? data.target.kind : data?.type === 'data-type' ? data.view : undefined;
+      const key = JSON.stringify([entity.oldSelection?.sourcePath ? 'base' : captureIdentity,
+        selected?.sourcePath ?? entity.tab.id, data?.type, variant]);
+      sharedToNative.set(key, entity.tab.id);
+      nativeToShared.set(entity.tab.id, key);
+    }
+    function sharedTree(nodes: readonly OrganizerNode[]): OrganizerNode[] {
+      return nodes.map(node => {
+        const selectionId = node.selectionId ? nativeToShared.get(node.selectionId) : undefined;
+        return { ...node, key: selectionId ? JSON.stringify([selectionId, node.label]) : node.key,
+          selectionId, children: node.children && sharedTree(node.children) };
+      });
+    }
+    return { sharedToNative, nativeToShared, tree: sharedTree(viewModel.navigationTree) };
+  }, [captureIdentity, isShared, viewModel]);
+  const linkedId = sharedNavigation?.selection ? sharedModel?.sharedToNative.get(sharedNavigation.selection) : undefined;
+
+  useEffect(() => {
+    onTreeChange?.(sharedModel?.tree ?? []);
+  }, [onTreeChange, sharedModel]);
+  useEffect(() => {
+    onPrettyStateChange?.(viewModel && !viewModel.unsupportedChanges.hasUnsupportedRoutines ? 'ready' : 'unavailable');
+  }, [onPrettyStateChange, viewModel]);
 
   useEffect(() => {
     onParserNoticesChange?.(bundle ? <>
@@ -138,11 +179,16 @@ function L5XLayoutDiffViewer({ comparison, captureIdentity, onParserNoticesChang
   }, [pruneTabs, viewModel]);
 
   useEffect(() => {
+    if (isShared) {
+      const linked = linkedId ? viewModel?.entitiesByTabId[linkedId] : undefined;
+      if (linked && activeTabId !== linkedId) openTab(linked.tab);
+      return;
+    }
     if (!viewModel || (activeTabId && viewModel.entitiesByTabId[activeTabId])) return;
     // A refreshed comparison may remove the active entry while other tabs remain.
     const fallback = tabs.find(tab => viewModel.entitiesByTabId[tab.id]) ?? viewModel.tabs[0];
     if (fallback && (activeTabId || viewModel.initialTabId)) openTab(fallback);
-  }, [activeTabId, openTab, tabs, viewModel]);
+  }, [activeTabId, isShared, linkedId, openTab, tabs, viewModel]);
 
   const handleOpenItem = useCallback((tabId: string) => {
     if (!viewModel) {
@@ -154,8 +200,10 @@ function L5XLayoutDiffViewer({ comparison, captureIdentity, onParserNoticesChang
       return;
     }
 
-    openTab(entity.tab);
-  }, [openTab, viewModel]);
+    const key = sharedModel?.nativeToShared.get(tabId);
+    if (key && onSharedSelect) onSharedSelect(key);
+    else openTab(entity.tab);
+  }, [onSharedSelect, openTab, sharedModel, viewModel]);
 
   const handleOpenContext = useCallback<ComparisonOpenView>((data, _title, original, side) => {
     if (!viewModel || !original) return;
@@ -170,14 +218,19 @@ function L5XLayoutDiffViewer({ comparison, captureIdentity, onParserNoticesChang
     if (matching.length === 1) handleOpenItem(matching[0]);
   }, [handleOpenItem, viewModel]);
 
-  const activeEntity = activeTabId && viewModel ? viewModel.entitiesByTabId[activeTabId] : undefined;
+  const renderedTabId = isShared ? linkedId : activeTabId;
+  const activeEntity = renderedTabId && viewModel ? viewModel.entitiesByTabId[renderedTabId] : undefined;
   // Keep opened FBD comparisons mounted so library sheet, view and viewport state survives tab switches.
   const fbdEntities = useMemo(() => tabs.map(tab => viewModel?.entitiesByTabId[tab.id]).filter(
     (entity): entity is L5XDiffNavigationEntity => !!entity && isFbdNavigation(entity),
   ), [tabs, viewModel]);
-  const activeFbd = fbdEntities.some(entity => entity.tab.id === activeTabId);
+  const activeFbd = fbdEntities.some(entity => entity.tab.id === renderedTabId);
 
   if (!viewModel || !bundle) {
+    if (onRetry || onShowRaw) return <PlcProblemState onShowRaw={onShowRaw} rawLabel="View Raw Diff"
+      actions={onRetry && <Button size="sm" variant="secondary" onClick={onRetry}>Retry comparison</Button>}>
+      <p>A structured comparison is unavailable.</p>
+    </PlcProblemState>;
     return (
       <div className="flex h-full flex-col bg-theme-surface text-theme-secondary">
         <p className="p-4 text-sm">A structured comparison is unavailable. Use Raw to inspect the changes.</p>
@@ -185,12 +238,26 @@ function L5XLayoutDiffViewer({ comparison, captureIdentity, onParserNoticesChang
     );
   }
 
+  const comparisonContents = <div className="relative flex-1 min-h-0 overflow-hidden">
+    {fbdEntities.map(entity => <div key={entity.tab.id} className={entity.tab.id === renderedTabId ? 'h-full' : 'hidden'}>
+      <RenderEntityDetails entity={entity} isDarkMode={isDarkMode} onOpen={handleOpenContext} oldDocument={bundle.oldDocument?.data ?? undefined} newDocument={bundle.newDocument?.data ?? undefined} />
+    </div>)}
+    {activeFbd ? null : activeEntity ? (
+      <RenderEntityDetails key={activeEntity.tab.id} entity={activeEntity} isDarkMode={isDarkMode} onOpen={handleOpenContext} oldDocument={bundle.oldDocument?.data ?? undefined} newDocument={bundle.newDocument?.data ?? undefined} />
+    ) : (
+      <div className="flex h-full items-center justify-center bg-theme-surface px-4 text-theme-secondary">
+        {isShared && sharedNavigation?.selection ? 'The selected entry is absent from this comparison.'
+          : viewModel.initialTabId ? 'Select an entry in the navigator.' : 'No changes in supported comparisons. Show unchanged context or use Raw to inspect other content.'}
+      </div>
+    )}
+  </div>;
+
   return (
     <div className="flex flex-col h-full min-h-0 bg-theme-surface">
       {viewModel.unsupportedChanges.hasUnsupportedRoutines && <p role="status" className="shrink-0 border-b border-shell-divider px-3 py-2 text-xs text-theme-secondary">
         Some routine comparisons are unsupported. Use Raw to inspect their source.
       </p>}
-      <div className="flex-1 min-h-0 overflow-hidden">
+      {isShared ? comparisonContents : <div className="flex-1 min-h-0 overflow-hidden">
           <div className="flex h-full min-h-0 overflow-hidden">
             {showNavigator ? (
               <aside className="w-72 min-h-0 overflow-hidden bg-theme-surface shrink-0">
@@ -221,21 +288,10 @@ function L5XLayoutDiffViewer({ comparison, captureIdentity, onParserNoticesChang
                 onTabClose={closeTab}
               />
 
-              <div className="relative flex-1 min-h-0 overflow-hidden">
-                {fbdEntities.map(entity => <div key={entity.tab.id} className={entity.tab.id === activeTabId ? 'h-full' : 'hidden'}>
-                  <RenderEntityDetails entity={entity} isDarkMode={isDarkMode} onOpen={handleOpenContext} oldDocument={bundle.oldDocument?.data ?? undefined} newDocument={bundle.newDocument?.data ?? undefined} />
-                </div>)}
-                {activeFbd ? null : activeEntity ? (
-                  <RenderEntityDetails key={activeEntity.tab.id} entity={activeEntity} isDarkMode={isDarkMode} onOpen={handleOpenContext} oldDocument={bundle.oldDocument?.data ?? undefined} newDocument={bundle.newDocument?.data ?? undefined} />
-                ) : (
-                  <div className="flex h-full items-center justify-center bg-theme-surface text-theme-secondary">
-                    {viewModel.initialTabId ? 'Select an entry in the navigator.' : 'No changes in supported comparisons. Show unchanged context or use Raw to inspect other content.'}
-                  </div>
-                )}
-              </div>
+              {comparisonContents}
             </main>
           </div>
-      </div>
+      </div>}
     </div>
   );
 }

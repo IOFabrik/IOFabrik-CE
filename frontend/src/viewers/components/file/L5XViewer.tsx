@@ -152,11 +152,12 @@ interface L5XDocumentViewerProps extends L5XViewActions {
   documentResult: L5XDocumentResult | null;
   isLoading?: boolean;
   error?: string | null;
+  openFirstRoutine?: boolean;
 }
 
 /** Displays a parsed controller or export regardless of its storage format. */
 export const L5XDocumentViewer = memo(function L5XDocumentViewer({
-  filePath, documentResult, isLoading, error, onShowRaw, onParserNoticesChange, onShowPretty,
+  filePath, documentResult, isLoading, error, openFirstRoutine, onShowRaw, onParserNoticesChange, onShowPretty,
 }: L5XDocumentViewerProps): JSX.Element {
   const { developerModeEnabled } = useLayout();
   // Keep visibility with the document owner through loading and error renders.
@@ -204,10 +205,22 @@ export const L5XDocumentViewer = memo(function L5XDocumentViewer({
   useEffect(() => {
     if (!document || initializedFile.current === filePath) return;
     initializedFile.current = filePath;
-    if (tabs.length || document.source.targetType === 'Controller') return;
+    if (tabs.length) return;
+    if (openFirstRoutine && controller) {
+      const programIndex = controller.programs.findIndex(program => program.routines.length > 0);
+      const program = controller.programs[programIndex];
+      if (program) {
+        const routine = program.routines[0];
+        const identity = programIdentity(controller.programs, program, ambiguousProgramUids);
+        openTab({ type: 'routine', programIndex, programName: program.name, programUid: identity.uid,
+          programUidAmbiguous: identity.ambiguousUid, routineIndex: 0, routineName: routine.name }, routine.name);
+        return;
+      }
+    }
+    if (document.source.targetType === 'Controller') return;
     const target = documentRecords.find(record => record.group === 'Targets');
     openTab({ type: 'document', selection: target?.selection ?? { kind: 'source' } }, target?.title ?? 'Document');
-  }, [document, documentRecords, filePath, tabs.length, openTab]);
+  }, [ambiguousProgramUids, controller, document, documentRecords, filePath, openFirstRoutine, tabs.length, openTab]);
 
   const handleDataTypeSelect = useCallback((dataType: NormalizedDataType) => {
     handleOpen(

@@ -42,9 +42,10 @@ function unavailable(revision: ACDComparisonRevision): readonly PreviewDiagnosti
 }
 
 /** Prepare bounded Git subjects from delivered immutable bytes, never from current files. */
-export async function openBoundedCapturedACDComparison(capture: ACDComparisonCapture, signal: AbortSignal): Promise<BoundedCapturedComparison> {
+export async function openBoundedCapturedACDComparison(capture: ACDComparisonCapture, signal: AbortSignal,
+  readMode: 'projected' | 'bytes' = 'projected'): Promise<BoundedCapturedComparison> {
   if (capture.hasError) throw new Error('Captured comparison unavailable');
-  const before = capturedACDSource(capture.oldRevision, signal), after = capturedACDSource(capture.newRevision, signal);
+  const before = capturedACDSource(capture.oldRevision, signal, readMode), after = capturedACDSource(capture.newRevision, signal, readMode);
   const input = (revision: ACDComparisonRevision, source: typeof before): BoundedPreviewRevisionInput =>
     revision.state === 'absent' ? { state: 'absent' } : revision.state === 'present' && revision.status === 'verified'
       ? { state: 'present', source: source.source } : { state: 'unavailable', diagnostics: unavailable(revision) };
@@ -162,4 +163,32 @@ export function buildBoundedCapturedACDNavigation(comparison: {
     selections.set(id, { ...selection, collection: { ...selection.collection, changes } });
   }
   return { navigationTree, selections, changedIds: new Set(changed.keys()) };
+}
+
+/** Use the Base entry identity to address the same selection across paired comparisons. */
+export function buildSharedACDNavigation(comparison: BoundedCapturedComparison, navigation: ReturnType<typeof buildBoundedCapturedACDNavigation>) {
+  const itemKey = ({ kind, path, name }: BoundedPreviewItem) => JSON.stringify([kind, path, name]);
+  const before = new Map(comparison.bounded.previous.items.map(item => [item.id, itemKey(item)]));
+  const baseKeys = new Set(before.values());
+  const counterparts = new Map(comparison.subjects.flatMap(subject => subject.summary?.itemChanges.flatMap(change => {
+    const key = change.previousId && before.get(change.previousId);
+    return key && change.currentId ? [[change.currentId, key] as const] : [];
+  }) ?? []));
+  const ids = new Map<string, string>();
+  const selections = new Map<string, IndexedACDSelection>();
+  for (const selection of navigation.selections.values()) {
+    const afterKey = selection.current && itemKey(selection.current);
+    const baseKey = selection.previous ? itemKey(selection.previous)
+      : selection.current && (counterparts.get(selection.current.id) ?? (afterKey && baseKeys.has(afterKey) ? afterKey : undefined));
+    const key = selection.collection ? selection.id : JSON.stringify([baseKey ? 'base' : comparison.identity, baseKey ?? afterKey]);
+    ids.set(selection.id, key);
+    // Both sides may supply the same Base identity. Open the paired current entry when present.
+    if (selection.current || !selections.has(key)) selections.set(key, selection);
+  }
+  const mapTree = (nodes: readonly OrganizerNode[]): OrganizerNode[] => nodes.map(node => {
+    const selectionId = node.selectionId ? ids.get(node.selectionId) : undefined;
+    return { ...node, key: selectionId ? JSON.stringify([selectionId, node.label]) : node.key,
+      selectionId, children: node.children?.length ? mapTree(node.children) : node.children };
+  });
+  return { tree: mapTree(navigation.navigationTree), selections };
 }

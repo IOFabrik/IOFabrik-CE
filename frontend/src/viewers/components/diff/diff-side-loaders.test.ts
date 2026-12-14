@@ -74,6 +74,17 @@ describe('diff-side-loaders', () => {
     expect(ReadFileBase64).toHaveBeenCalledWith('/repo/Docs/Manual.pdf');
   });
 
+  it('loads captured binary bytes without reading from Git or the filesystem', async () => {
+    const payload = { base64Data: 'ZmFrZQ==', mimeType: 'application/pdf', size: 4 };
+    const captured = { kind: 'captured-binary', path: 'Docs/Manual.pdf', identity: 'document-base', payload } as const;
+
+    await expect(loadBinarySide('', captured)).resolves.toBe(payload);
+    await expect(loadBinarySide('', { kind: 'missing', path: captured.path })).resolves.toBeNull();
+    expect(serializeDiffSide(captured)).not.toBe(serializeDiffSide({ ...captured, identity: 'document-incoming' }));
+    expect(GetFileAtRevisionBase64).not.toHaveBeenCalled();
+    expect(ReadFileBase64).not.toHaveBeenCalled();
+  });
+
   it('throws a clear error when a binary ref load fails', async () => {
     vi.mocked(GetFileAtRevisionBase64).mockResolvedValue({
       success: false,

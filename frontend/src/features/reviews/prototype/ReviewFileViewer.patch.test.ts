@@ -1,7 +1,7 @@
 import { parseDiff } from 'react-diff-view';
 import { describe, expect, it } from 'vitest';
 
-import { fixturePatch } from './ReviewFileViewer';
+import { fixturePatch } from './review-patch';
 
 describe('fixture Raw comparison', () => {
   it('renders interior shared lines as context between separate edits', () => {

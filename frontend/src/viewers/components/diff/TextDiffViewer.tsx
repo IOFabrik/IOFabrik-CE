@@ -21,6 +21,7 @@ import {
 } from '../../../../bindings/iofabrik/services/gitservice';
 import type { RawDiffResult } from '../../../../bindings/iofabrik/services/models';
 import type { DiffSide, TextDiffSource } from '../../registry/diff-registry';
+import { serializeDiffSide } from './diff-side-loaders';
 
 // ============================================================================
 // Types
@@ -57,22 +58,8 @@ export interface TextDiffViewerProps {
 
 const textDiffCache = new Map<string, RawDiffResult>();
 
-function serializeSide(side?: DiffSide): string {
-  if (!side) return 'none';
-  switch (side.kind) {
-    case 'ref':
-      return `ref:${side.ref}:${side.path}`;
-    case 'working':
-      return `working:${side.absolutePath}:${side.path}`;
-    case 'missing':
-      return `missing:${side.path}`;
-    default:
-      return 'unknown';
-  }
-}
-
 function cacheKey(repoPath: string, filePath: string, oldSide?: DiffSide, newSide?: DiffSide): string {
-  return `textdiff::${repoPath}::${filePath}::${serializeSide(oldSide)}::${serializeSide(newSide)}`;
+  return `textdiff::${repoPath}::${filePath}::${serializeDiffSide(oldSide)}::${serializeDiffSide(newSide)}`;
 }
 
 function normalizeStatus(status?: string): TextDiffStatus {

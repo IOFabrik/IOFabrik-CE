@@ -1,8 +1,27 @@
 import type { ComponentType, LazyExoticComponent } from 'react';
+import type { ACDComparisonCapture, FileComparisonCapture } from '../../../bindings/iofabrik/services/models';
+import type { OrganizerNode } from '../components/shared/l5x-organizer-model';
+
+export type PlcDisplayMode = 'pretty' | 'raw';
+export type PlcComparisonState = 'loading' | 'ready' | 'unavailable';
+
+/** A workspace can own navigation for two comparisons of the same captured file. */
+export interface SharedPlcNavigation {
+  selection: string | null;
+  onSelect: (id: string, label?: string) => void;
+  onTreeChange: (tree: readonly OrganizerNode[]) => void;
+}
+
+export interface BinarySidePayload {
+  readonly base64Data: string;
+  readonly mimeType?: string;
+  readonly size?: number;
+}
 
 export type DiffSide =
   | { kind: 'ref'; ref: string; path: string }
   | { kind: 'working'; absolutePath: string; path: string }
+  | { kind: 'captured-binary'; path: string; identity: string; payload: BinarySidePayload }
   | { kind: 'missing'; path: string };
 
 // Retain the comparison even when one file side is missing (add/delete).
@@ -12,6 +31,12 @@ export type TextDiffSource =
   | { kind: 'refs'; oldRef: string; newRef: string; exactCommits?: true };
 
 export interface DiffRenderRequest {
+  capture?: { kind: 'acd'; value: ACDComparisonCapture } | { kind: 'l5x'; value: FileComparisonCapture };
+  displayMode?: PlcDisplayMode;
+  onDisplayModeChange?: (mode: PlcDisplayMode) => void;
+  sharedPlcNavigation?: SharedPlcNavigation;
+  onPrettyStateChange?: (state: PlcComparisonState) => void;
+  onRawOpened?: () => void;
   /** Outer review ownership and activation; standalone comparisons are active by default. */
   reviewTabId?: string;
   isActive?: boolean;

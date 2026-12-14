@@ -1,0 +1,121 @@
+import { describe, expect, it } from 'vitest';
+
+import { RawDiffResult } from '../../../../bindings/iofabrik/services/models';
+import '../../../viewers/registry/diff-builtins';
+import { resolveDiffViewer } from '../../../viewers/registry/diff-registry';
+import { binaryReviewFiles } from './review-binary-fixtures';
+import { reviewDiffRequests } from './review-diff-request';
+import type { ReviewFile, ReviewSubject } from './review-state';
+
+const subject: ReviewSubject = {
+  id: 'mixer-review',
+  kind: 'merge',
+  title: 'Review mixer changes',
+  description: 'Check the mixer before merging.',
+  currentBranch: 'main',
+  incomingBranch: 'mixer-controls',
+  actionLabel: 'Merge',
+  readOnly: false,
+};
+
+const textFile: ReviewFile = {
+  id: 'mixer-settings',
+  path: 'settings/mixer.ini',
+  format: 'text',
+  status: 'modified',
+  conflicted: true,
+  base: { state: 'present', fingerprint: 'settings-base', content: 'speed=100\n' },
+  current: { state: 'present', fingerprint: 'settings-current', content: 'speed=120\n' },
+  incoming: { state: 'present', fingerprint: 'settings-incoming', content: 'speed=180\n' },
+};
+
+const l5xFile: ReviewFile = {
+  ...textFile,
+  id: 'mixer-controller',
+  path: 'logic/Mixer.L5X',
+  format: 'l5x',
+  base: { state: 'present', fingerprint: 'logic-base', content: '<Controller Name="Mixer" />\n' },
+  current: { state: 'present', fingerprint: 'logic-current', content: '<Controller Name="PrimaryMixer" />\n' },
+  incoming: { state: 'present', fingerprint: 'logic-incoming', content: '<Controller Name="ReserveMixer" />\n' },
+};
+
+describe('review diff requests', () => {
+  it('gives the native text viewer preloaded patches for both comparisons against Base', () => {
+    const [current, incoming] = reviewDiffRequests(textFile, subject);
+    expect([current.branch, incoming.branch]).toEqual(['main', 'mixer-controls']);
+    for (const [comparison, speed] of [[current, '120'], [incoming, '180']] as const) {
+      expect(resolveDiffViewer(comparison.request)?.id).toBe('text');
+      expect(comparison.request.repoPath).toBeUndefined();
+      const patch = comparison.request.fileDiff;
+      expect(patch).toBeInstanceOf(RawDiffResult);
+      expect((patch as RawDiffResult).rawDiff).toContain(`-speed=100\n+speed=${speed}\n`);
+    }
+  });
+
+  it.each(binaryReviewFiles)('routes $path using its captured bytes', (file) => {
+    const [comparison] = reviewDiffRequests(file, subject);
+    const { request } = comparison;
+    const viewerId = file.path.endsWith('.pdf') ? 'pdf' : 'image';
+    expect(resolveDiffViewer(request)?.id).toBe(viewerId);
+    expect(request.oldSide).toMatchObject({ kind: 'captured-binary', path: file.path, identity: `${file.id}-base` });
+    expect(request.newSide).toMatchObject({ kind: 'captured-binary', path: file.path, identity: `${file.id}-incoming` });
+    if (request.oldSide?.kind !== 'captured-binary' || request.newSide?.kind !== 'captured-binary') {
+      throw new Error('Both fixture versions must supply binary bytes.');
+    }
+    const signature = viewerId === 'pdf' ? '%PDF-' : '\x89PNG\r\n\x1a\n';
+    expect(atob(request.oldSide.payload.base64Data).startsWith(signature)).toBe(true);
+    expect(atob(request.newSide.payload.base64Data).startsWith(signature)).toBe(true);
+    expect(request.oldSide.payload.base64Data === request.newSide.payload.base64Data).toBe(false);
+  });
+
+  it('uses the same immutable Base for both native L5X comparisons and gives them distinct identities', () => {
+    const [current, incoming] = reviewDiffRequests(l5xFile, subject);
+    expect(resolveDiffViewer(current.request)?.id).toBe('l5x');
+    expect(resolveDiffViewer(incoming.request)?.id).toBe('l5x');
+    const currentCapture = current.request.capture;
+    const incomingCapture = incoming.request.capture;
+    if (currentCapture?.kind !== 'l5x' || incomingCapture?.kind !== 'l5x') {
+      throw new Error('Both review sides must use captured L5X comparisons.');
+    }
+    expect(currentCapture.value.oldRevision).toEqual(incomingCapture.value.oldRevision);
+    expect(currentCapture.value.oldRevision).toMatchObject({ revision: 'logic-base', content: '<Controller Name="Mixer" />\n' });
+    expect(currentCapture.value.newRevision.revision).toBe('logic-current');
+    expect(incomingCapture.value.newRevision.revision).toBe('logic-incoming');
+    expect(currentCapture.value.identity).not.toBe(incomingCapture.value.identity);
+  });
+
+  it('keeps confirmed absence separate from unavailable captured versions', () => {
+    const [current, incoming] = reviewDiffRequests({
+      ...l5xFile,
+      current: { state: 'absent', fingerprint: 'confirmed-deletion' },
+      incoming: { state: 'unavailable', error: 'Could not read the captured version.' },
+    }, subject);
+
+    expect(current.rawAvailable).toBe(true);
+    expect(current.request).toMatchObject({
+      fileStatus: 'deleted',
+      capture: { kind: 'l5x', value: { newRevision: { state: 'absent', revision: 'confirmed-deletion' }, fileDiff: { hasError: false } } },
+    });
+    expect(incoming.rawAvailable).toBe(false);
+    expect(incoming.request.capture).toMatchObject({
+      kind: 'l5x',
+      value: { newRevision: { state: 'unavailable' }, fileDiff: { hasError: true, error: 'Could not read the captured version.' } },
+    });
+  });
+
+  it('lets the native image viewer render a deletion while blocking the unavailable side', () => {
+    const [image] = binaryReviewFiles;
+    const [deleted, unavailable] = reviewDiffRequests({
+      ...image,
+      conflicted: true,
+      current: { state: 'absent', fingerprint: 'confirmed-deletion' },
+      incoming: { state: 'unavailable', error: 'Could not read the captured image.' },
+    }, subject);
+
+    expect(resolveDiffViewer(deleted.request)?.id).toBe('image');
+    expect(deleted.request.newSide).toEqual({ kind: 'missing', path: image.path });
+    expect(deleted.error).toBeUndefined();
+    expect(unavailable.request.newSide).toBeUndefined();
+    expect(unavailable.error).toBe('Could not read the captured image.');
+  });
+});

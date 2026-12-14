@@ -1,0 +1,70 @@
+%PDF-1.4
+%‚„œ”
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /Regular 5 0 R /Bold 6 0 R >> >> /Contents 7 0 R >>
+endobj
+4 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /Regular 5 0 R /Bold 6 0 R >> >> /Contents 8 0 R >>
+endobj
+5 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+6 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>
+endobj
+7 0 obj
+<< /Length 729 >>
+stream
+0.97 0.98 0.98 rg 0 0 612 792 re f
+0.10 0.22 0.28 rg
+BT /Regular 12 Tf 1 0 0 1 48 739 Tm (MIXER STATION / LINE 1) Tj ET
+BT /Bold 28 Tf 1 0 0 1 48 691 Tm (Mixer inspection) Tj ET
+0.39 0.52 0.55 RG 1 w 48 660 m 564 660 l S
+BT /Bold 15 Tf 1 0 0 1 48 614 Tm (Discharge valve) Tj ET
+BT /Regular 13 Tf 1 0 0 1 48 589 Tm (Confirm the start button enables the output.) Tj ET
+BT /Bold 15 Tf 1 0 0 1 48 536 Tm (Alarm delay) Tj ET
+BT /Regular 13 Tf 1 0 0 1 48 511 Tm (Verify the alarm appears after 500 ms.) Tj ET
+BT /Bold 15 Tf 1 0 0 1 48 458 Tm (Shift record) Tj ET
+BT /Regular 13 Tf 1 0 0 1 48 433 Tm (Enter the review date and operator initials on the next page.) Tj ET
+BT /Regular 10 Tf 1 0 0 1 48 46 Tm (Offline review fixture) Tj ET
+endstream
+endobj
+8 0 obj
+<< /Length 682 >>
+stream
+0.97 0.98 0.98 rg 0 0 612 792 re f
+0.10 0.22 0.28 rg
+BT /Regular 12 Tf 1 0 0 1 48 739 Tm (MIXER STATION / LINE 1) Tj ET
+BT /Bold 28 Tf 1 0 0 1 48 691 Tm (Shift record) Tj ET
+0.39 0.52 0.55 RG 1 w 48 660 m 564 660 l S
+BT /Bold 15 Tf 1 0 0 1 48 614 Tm (Review date) Tj ET
+BT /Regular 13 Tf 1 0 0 1 48 589 Tm (___________________________________) Tj ET
+BT /Bold 15 Tf 1 0 0 1 48 536 Tm (Operator initials) Tj ET
+BT /Regular 13 Tf 1 0 0 1 48 511 Tm (___________________________________) Tj ET
+BT /Bold 15 Tf 1 0 0 1 48 458 Tm (Notes) Tj ET
+BT /Regular 13 Tf 1 0 0 1 48 433 Tm (___________________________________) Tj ET
+BT /Regular 10 Tf 1 0 0 1 48 46 Tm (Offline review fixture) Tj ET
+endstream
+endobj
+xref
+0 9
+0000000000 65535 f 
+0000000015 00000 n 
+0000000064 00000 n 
+0000000127 00000 n 
+0000000270 00000 n 
+0000000413 00000 n 
+0000000483 00000 n 
+0000000558 00000 n 
+0000001337 00000 n 
+trailer
+<< /Size 9 /Root 1 0 R >>
+startxref
+2069
+%%EOF

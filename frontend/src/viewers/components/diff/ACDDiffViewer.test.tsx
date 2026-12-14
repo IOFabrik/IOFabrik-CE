@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { prepareBoundedPreviewComparison, type BoundedPreviewDetail } from 'ladder-visualizer';
 import { DiffRenderer } from '../shared/DiffRenderer';
-import { ComparisonSourceKind } from '../../../../bindings/iofabrik/services/models';
+import { ACDComparisonCapture, ComparisonSourceKind } from '../../../../bindings/iofabrik/services/models';
 import { resolveDiffViewer } from '../../registry/diff-registry';
 import { buildChangeRequestDiffRequest, buildCommitDiffRequest, buildMergeReviewDiffRequest, buildWorkingTreeDiffRequest } from '../../registry/diff-request-adapters';
 import { brokenPath, capture, capturedFixturePatch, contentRoot, descriptorPath, revision, routinePath, stPath, tagPath } from './acd-comparison-fixtures.test-support';
@@ -63,6 +63,17 @@ beforeEach(() => {
 });
 
 describe('bounded captured ACD comparison', () => {
+  it('uses the normal Pretty and Raw views for a supplied capture', async () => {
+    open({ ...working(`Projects/Plant.preview/${stPath}`), repoPath: null,
+      capture: { kind: 'acd', value: ACDComparisonCapture.createFrom(capture()) } });
+    expect(await screen.findByRole('table', { name: 'Structured Text comparison' }, { timeout: 10000 })).toHaveTextContent('Value := 2;');
+    fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
+    expect(await screen.findByRole('navigation', { name: 'Captured preview files' })).toBeVisible();
+    expect(screen.getByRole('group', { name: 'Current original' })).toHaveTextContent(stPath);
+    expect(bridge.capture).not.toHaveBeenCalled();
+    expect(bridge.other).not.toHaveBeenCalled();
+  });
+
   it('keeps an explicit Windows physical file ahead of earlier supported project changes', async () => {
     bridge.capture.mockResolvedValueOnce(capture(revision(1), revision(2), [tagPath, stPath]));
     open(working(`Projects/Plant.preview/${stPath}`.replace(/\//g, '\\')));

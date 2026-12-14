@@ -1,5 +1,7 @@
 import l5xController from '../../../viewers/components/shared/__fixtures__/l5x/controller-rll-v35.L5X?raw';
 import { reviewAcdPreview } from './review-acd-fixtures';
+import { binaryReviewFiles } from './review-binary-fixtures';
+import { alarmLimitsChange, startupLadderConflict } from './review-ladder-fixture';
 import type { ReviewEvidence, ReviewFile, ReviewSubject, ReviewVersion } from './review-state';
 
 export const reviewSubjects: readonly ReviewSubject[] = [
@@ -148,7 +150,7 @@ const fallbackACD: ReviewFile = {
   ...guardACD,
   id: 'guard-pretty-fallback',
   path: 'logic/GuardPreviewUnavailable.ACD',
-  incoming: present(guardIncoming.fingerprint, guardIncoming.content),
+  incoming: guardIncoming,
   comparisons: { incoming: { prettyError } },
 };
 
@@ -254,8 +256,9 @@ const requestGuard: ReviewFile = {
 };
 
 const mainFiles = [
-  cleanACD, guardACD, l5xConflict, textConflict, fallbackACD, partialL5X,
+  cleanACD, startupLadderConflict, alarmLimitsChange, guardACD, l5xConflict, textConflict, fallbackACD, partialL5X,
   unreadableBase, totalError, addAdd, deletedSide, renamed, binary,
+  ...binaryReviewFiles,
 ];
 const refreshedMainFiles = mainFiles.map(file => {
   if (file.id === cleanACD.id) return refreshedACD;
@@ -266,7 +269,7 @@ const refreshedMainFiles = mainFiles.map(file => {
 const fixtureFiles: Readonly<Record<string, readonly ReviewFile[]>> = {
   'merge-main': mainFiles,
   'merge-release': [releaseSettings, renamed],
-  'change-request-315': [requestCleanACD, requestGuard],
+  'change-request-315': [requestCleanACD, requestGuard, alarmLimitsChange, ...binaryReviewFiles],
   'sync-mixer': [l5xConflict, deletedSide],
   'recovery-mixer': [textConflict, addAdd],
 };

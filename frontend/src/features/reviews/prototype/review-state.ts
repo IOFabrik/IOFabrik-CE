@@ -1,4 +1,5 @@
 import type { FileStatusType } from '../../../shared/constants';
+import type { BinarySidePayload } from '../../../viewers/registry/diff-registry';
 
 export type ReviewTask = 'merge' | 'change-request' | 'sync' | 'merge-recovery';
 export type ReviewSide = 'current' | 'incoming';
@@ -16,7 +17,7 @@ export interface ReviewSubject {
 }
 
 export type ReviewVersion =
-  | { state: 'present'; fingerprint: string; content?: string; previewFiles?: Readonly<Record<string, string>> }
+  | { state: 'present'; fingerprint: string; content?: string; binary?: BinarySidePayload; previewFiles?: Readonly<Record<string, string>> }
   | { state: 'absent'; fingerprint: string }
   | { state: 'unavailable'; error: string };
 
@@ -47,7 +48,7 @@ export interface ReviewEvidence {
 export interface ReviewView {
   comparison: 'diff' | 'merged';
   mode: 'pretty' | 'raw';
-  selection?: string;
+  selection?: string | null;
   rawOpened: boolean;
   rawRequired?: boolean;
 }
@@ -85,7 +86,7 @@ export const initialReviewState: ReviewState = { activeSubjectId: null, sessions
 
 export function canChooseReviewSide(file: ReviewFile, side: ReviewSide, rawOpened: boolean, rawRequired?: boolean): boolean {
   if (!file.conflicted || file.format === 'binary' || file[side].state === 'unavailable') return false;
-  const needsRaw = rawRequired || Object.values(file.comparisons ?? {}).some(panel => panel.prettyError && !panel.rawError);
+  const needsRaw = rawRequired ?? Object.values(file.comparisons ?? {}).some(panel => panel.prettyError && !panel.rawError);
   return rawOpened || !needsRaw;
 }
 
