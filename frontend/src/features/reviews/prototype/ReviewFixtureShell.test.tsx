@@ -72,6 +72,7 @@ describe('fixture task entry in the app shell', () => {
     fireEvent.click(integration);
     expect(integration).toBeChecked();
     expect(incoming).not.toBeChecked();
+    expect(within(workspace).getByText('2 conflicts')).toBeVisible();
     fireEvent.click(incoming);
     expect(integration).not.toBeChecked();
     expect(incoming).toBeChecked();

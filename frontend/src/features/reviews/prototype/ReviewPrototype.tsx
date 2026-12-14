@@ -137,7 +137,7 @@ export function ReviewPrototype({ subject: review, onBack, mergeTargets, onMerge
   const error = session?.error;
   const waiting = !session?.evidence && !error;
   const conflicts = files.filter(item => item.conflicted);
-  const pending = conflicts.filter(item => !session?.choices[item.id]).length;
+  const pending = review.readOnly ? conflicts.length : conflicts.filter(item => !session?.choices[item.id]).length;
   const conflictLabel = `${pending} ${pending === 1 ? 'conflict' : 'conflicts'}`;
   const blockedConflict = conflicts.some(item => item.format === 'binary'
     || item.current.state === 'unavailable' && item.incoming.state === 'unavailable');
