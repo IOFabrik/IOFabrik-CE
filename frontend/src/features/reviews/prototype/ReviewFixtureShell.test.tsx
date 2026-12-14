@@ -9,6 +9,7 @@ function openFixtureShell(): void {
 
 describe('fixture task entry in the app shell', () => {
   beforeEach(() => {
+    vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
     vi.stubGlobal('matchMedia', (media: string) => ({
       matches: false,
       media,
@@ -43,6 +44,46 @@ describe('fixture task entry in the app shell', () => {
     expect(screen.queryByText('No review selected')).not.toBeInTheDocument();
     fireEvent.click(within(workspace).getByRole('button', { name: 'Back' }));
     await waitFor(() => expect(screen.getByRole('button', { name: 'Guard refresh #315' })).toHaveFocus());
+  });
+
+  it('associates each L5X Change Request checkbox with its branch and records at most one preference', async () => {
+    openFixtureShell();
+    fireEvent.click(screen.getByRole('button', { name: 'Reviews' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Guard refresh #315' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'logic/GuardInterlocks.L5X' }));
+    const workspace = screen.getByRole('region', { name: 'Guard refresh' });
+    const integrationPanel = within(workspace).getByRole('region', { name: 'Changes from integration' });
+    const incomingPanel = within(workspace).getByRole('region', { name: 'Changes from guard-refresh' });
+    const integration = within(integrationPanel).getByRole('checkbox', { name: 'Keep this version' });
+    const incoming = within(incomingPanel).getByRole('checkbox', { name: 'Keep this version' });
+    expect(integration).toHaveAccessibleDescription('Changes from integration');
+    expect(incoming).toHaveAccessibleDescription('Changes from guard-refresh');
+    await waitFor(() => {
+      expect(integration).toBeEnabled();
+      expect(incoming).toBeEnabled();
+    }, { timeout: 5000 });
+    expect(integration).not.toBeChecked();
+    expect(incoming).not.toBeChecked();
+
+    fireEvent.click(integration);
+    expect(integration).toBeChecked();
+    expect(incoming).not.toBeChecked();
+    fireEvent.click(incoming);
+    expect(integration).not.toBeChecked();
+    expect(incoming).toBeChecked();
+    fireEvent.click(incoming);
+    expect(integration).not.toBeChecked();
+    expect(incoming).not.toBeChecked();
+    expect(within(workspace).getByRole('link', { name: 'Open on GitHub' })).toHaveAttribute('href', 'https://github.com/IOFabrik/IOFabrik-CE/pulls');
+    expect(within(workspace).queryByRole('button', { name: 'Merge' })).not.toBeInTheDocument();
+  });
+
+  it('starts in ordinary mode and can enable Developer Mode for review diagnostics', () => {
+    openFixtureShell();
+    const developerMode = screen.getByRole('switch', { name: 'Developer Mode' });
+    expect(developerMode).toHaveAttribute('aria-checked', 'false');
+    fireEvent.click(developerMode);
+    expect(developerMode).toHaveAttribute('aria-checked', 'true');
   });
 
   it('uses the toolbar and recovery banner as task controls', async () => {

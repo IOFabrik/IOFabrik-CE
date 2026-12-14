@@ -35,20 +35,20 @@ describe('shared review prototype', () => {
   it('keeps task evidence and choices independent and discards late results after switching tasks', async () => {
     let state = await open('merge-main');
     state = reviewReducer(state, { type: 'select-file', fileId: 'settings' });
-    state = reviewReducer(state, { type: 'choose', side: 'current' });
+    state = reviewReducer(state, { type: 'choose', side: 'current', checked: true });
     const mainEvidence = current(state).evidence;
     state = reviewReducer(state, { type: 'start', subjectId: 'merge-main', attempt: 2 });
     state = await open('merge-release', state);
     state = reviewReducer(state, { type: 'select-file', fileId: 'settings' });
     expect(current(state).choices.settings).toBeUndefined();
-    state = reviewReducer(state, { type: 'choose', side: 'incoming' });
+    state = reviewReducer(state, { type: 'choose', side: 'incoming', checked: true });
     expect(current(state).subject.currentBranch).toBe('release/line-1');
     state = await open('change-request-315', state);
     state = reviewReducer(state, { type: 'select-file', fileId: 'request-guard' });
-    state = reviewReducer(state, { type: 'choose', side: 'incoming' });
+    state = reviewReducer(state, { type: 'choose', side: 'incoming', checked: true });
 
     expect(current(state).subject.currentBranch).toBe('integration');
-    expect(current(state).choices).toEqual({});
+    expect(current(state).choices).toEqual({ 'request-guard': 'incoming' });
 
     const replacement = await fixture('merge-main', 2);
     const late = { type: 'succeeded' as const, subjectId: 'merge-main', attempt: 2, evidence: replacement };
@@ -64,13 +64,25 @@ describe('shared review prototype', () => {
     expect(state.sessions['merge-release']?.choices).toEqual({ settings: 'incoming' });
   });
 
+  it('records a single reversible L5X preference in a Change Request review', async () => {
+    let state = await open('change-request-315');
+    state = reviewReducer(state, { type: 'select-file', fileId: 'request-interlocks' });
+    expect(current(state).subject.readOnly).toBe(true);
+    state = reviewReducer(state, { type: 'choose', side: 'incoming', checked: true });
+    state = reviewReducer(state, { type: 'choose', side: 'current', checked: true });
+    expect(current(state).choices).toEqual({ 'request-interlocks': 'current' });
+    expect(reviewReducer(state, { type: 'choose', side: 'incoming', checked: false })).toBe(state);
+    state = reviewReducer(state, { type: 'choose', side: 'current', checked: false });
+    expect(current(state).choices).toEqual({});
+  });
+
   it('keeps stale evidence and the active view after failure, then replaces evidence and rechecks inputs together', async () => {
     const id = 'merge-main';
     let state = await open(id);
     state = reviewReducer(state, { type: 'select-file', fileId: 'settings' });
-    state = reviewReducer(state, { type: 'choose', side: 'current' });
+    state = reviewReducer(state, { type: 'choose', side: 'current', checked: true });
     state = reviewReducer(state, { type: 'select-file', fileId: 'interlocks' });
-    state = reviewReducer(state, { type: 'choose', side: 'incoming' });
+    state = reviewReducer(state, { type: 'choose', side: 'incoming', checked: true });
     state = reviewReducer(state, { type: 'set-view', view: { mode: 'raw', selection: 'Main', rawOpened: true } });
     const before = current(state);
 
@@ -82,7 +94,7 @@ describe('shared review prototype', () => {
     expect(current(state).evidence).toBe(before.evidence);
     expect(current(state).view).toBe(before.view);
     expect(current(state).choices).toBe(before.choices);
-    expect(reviewReducer(state, { type: 'choose', side: 'current' })).toBe(state);
+    expect(reviewReducer(state, { type: 'choose', side: 'current', checked: true })).toBe(state);
 
     state = reviewReducer(state, { type: 'start', subjectId: id, attempt: 3 });
     const evidence = await fixture(id, 2);
@@ -118,11 +130,11 @@ describe('shared review prototype', () => {
   it('requires opening Raw after Pretty fails and verifies each selectable version independently', async () => {
     let state = await open('merge-main');
     state = reviewReducer(state, { type: 'select-file', fileId: 'guard-pretty-fallback' });
-    expect(reviewReducer(state, { type: 'choose', side: 'current' })).toBe(state);
+    expect(reviewReducer(state, { type: 'choose', side: 'current', checked: true })).toBe(state);
     state = reviewReducer(state, { type: 'set-view', view: { mode: 'raw' } });
-    expect(reviewReducer(state, { type: 'choose', side: 'incoming' })).toBe(state);
+    expect(reviewReducer(state, { type: 'choose', side: 'incoming', checked: true })).toBe(state);
     state = reviewReducer(state, { type: 'set-view', view: { rawOpened: true, mode: 'pretty' } });
-    state = reviewReducer(state, { type: 'choose', side: 'incoming' });
+    state = reviewReducer(state, { type: 'choose', side: 'incoming', checked: true });
     expect(current(state).choices['guard-pretty-fallback']).toBe('incoming');
 
     const file = (id: string) => {
@@ -144,9 +156,9 @@ describe('shared review prototype', () => {
     const dynamicFailure = { type: 'set-view' as const, view: { rawRequired: true }, subjectId: 'merge-main', file: file('guard') };
     expect(reviewReducer(state, { ...dynamicFailure, file: file('guard-pretty-fallback') })).toBe(state);
     state = reviewReducer(state, dynamicFailure);
-    expect(reviewReducer(state, { type: 'choose', side: 'current' })).toBe(state);
+    expect(reviewReducer(state, { type: 'choose', side: 'current', checked: true })).toBe(state);
     state = reviewReducer(state, { ...dynamicFailure, view: { rawOpened: true } });
-    state = reviewReducer(state, { type: 'choose', side: 'current' });
+    state = reviewReducer(state, { type: 'choose', side: 'current', checked: true });
     expect(current(state).choices.guard).toBe('current');
   });
 });

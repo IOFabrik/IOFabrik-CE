@@ -10,6 +10,7 @@ import { downloadCapturedOriginal } from './captured-download.test-support';
 import { moduleConnectionSource, rpiConnection } from './connection-rpi.test-support';
 
 const bridge = vi.hoisted(() => ({ capture: vi.fn(), other: vi.fn(), cancel: vi.fn() }));
+const layout = vi.hoisted(() => ({ developerModeEnabled: false, theme: 'light' }));
 vi.mock('../../../../bindings/iofabrik/services/gitservice', () => ({
   ProjectCapturedACDPreviewXML: (...args: unknown[]) => {
     const pending = import('./captured-projection.test-support').then(module => module.projectCapturedXMLFixture(...args as Parameters<typeof module.projectCapturedXMLFixture>));
@@ -30,7 +31,7 @@ vi.mock('../../../../bindings/iofabrik/services/filewatcherservice', () => ({
   ReleaseComparisonWatch: vi.fn(async () => ({ success: true })),
 }));
 vi.mock('../../../domain/repo/context/RepoContext', () => ({ useRepo: () => ({ generatePreview: vi.fn(), previewNotification: null, operationInProgress: false, ldsdkEnabled: false }) }));
-vi.mock('../../../context/LayoutContext', () => ({ useLayout: () => ({ developerModeEnabled: false, theme: 'light' }) }));
+vi.mock('../../../context/LayoutContext', () => ({ useLayout: () => layout }));
 vi.mock('../../../shared/runtime/events', () => ({ onEvent: () => vi.fn() }));
 vi.mock('ladder-visualizer', async importOriginal => {
   const actual = await importOriginal<typeof import('ladder-visualizer')>();
@@ -58,6 +59,7 @@ function selectRoutine(name = 'Logic') {
 }
 beforeEach(() => {
   vi.clearAllMocks();
+  layout.developerModeEnabled = false;
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   bridge.capture.mockImplementation(() => Object.assign(Promise.resolve(capture()), { cancel: bridge.cancel }));
 });
@@ -280,8 +282,14 @@ describe('bounded captured ACD comparison', () => {
     const descriptor = (description: string) => `<Routine Name="Logic" Type="ST"><Description><![CDATA[${description}]]></Description><STContent/></Routine>`;
     const pair = capture(revision(1, undefined, { [routinePath]: descriptor('Previous description') }),
       revision(2, undefined, { [routinePath]: descriptor('Current description') }), [routinePath, stPath]);
-    bridge.capture.mockResolvedValueOnce(pair); open(working(pair.files[0].path));
+    const request = working(pair.files[0].path);
+    bridge.capture.mockResolvedValueOnce(pair);
+    const view = open(request);
     const entry = await screen.findByRole('region', { name: 'PLC entry comparison' });
+    expect(await screen.findByRole('table', { name: 'Structured Text comparison' })).toHaveTextContent('Value := 2;');
+    expect(screen.queryByText('Properties', { selector: 'summary' })).not.toBeInTheDocument();
+    layout.developerModeEnabled = true;
+    view.rerender(<DiffRenderer {...request} loadingLabel="Loading comparison…" />);
     fireEvent.click(await screen.findByText('Properties', { selector: 'summary' }));
     await waitFor(() => {
       expect(entry).toHaveTextContent('Previous description');

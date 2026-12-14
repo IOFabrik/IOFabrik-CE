@@ -17,13 +17,11 @@ import { canChooseReviewSide, type ReviewFile, type ReviewSession, type ReviewSi
 const CapturedACDPreview = lazy(() => import('../../../viewers/components/file/ACDPreviewViewer').then(module => ({ default: module.CapturedACDPreview })));
 const L5XDocumentViewer = lazy(() => import('../../../viewers/components/file/L5XViewer').then(module => ({ default: module.L5XDocumentViewer })));
 const CodeMirrorTextViewer = lazy(() => import('../../../viewers/components/text/CodeMirrorTextViewer'));
-const sides = ['current', 'incoming'] as const;
-
 export function ReviewFileViewer({ file, session, onView, onChoose }: {
   file: ReviewFile;
   session: ReviewSession;
   onView: (view: Partial<ReviewView>) => void;
-  onChoose: (side: ReviewSide) => void;
+  onChoose: (side: ReviewSide, checked: boolean) => void;
 }): JSX.Element {
   const { subject, view } = session;
   const isPlc = file.format === 'acd' || file.format === 'l5x';
@@ -43,6 +41,29 @@ export function ReviewFileViewer({ file, session, onView, onChoose }: {
   }, [onView, pairs, view.rawOpened, view.rawRequired]);
   const mediaViewerHasHeader = file.format === 'binary' && !file.conflicted && !pairs[0].error;
   const fileLabel = file.previousPath ? `${file.previousPath} → ${file.path}` : file.path;
+  const renderComparisonHeader = (pair: ReviewComparison): JSX.Element => {
+    const version = file[pair.side];
+    const description = version.state === 'absent' ? 'This version deletes the file.'
+      : version.state === 'unavailable' ? 'This version could not be verified.' : undefined;
+    const headingId = `review-version-heading-${pair.side}`;
+    const descriptionId = `review-version-description-${pair.side}`;
+    const disabled = session.checking || session.stale || pairedPlc && waitingForPretty && !view.rawOpened
+      || !canChooseReviewSide(file, pair.side, view.rawOpened, view.rawRequired);
+    return <header className="flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-theme-default px-3 py-2">
+      <h3 id={headingId} className="min-w-0 break-all text-sm font-medium">{pair.heading}</h3>
+      {file.conflicted && file.format !== 'binary' &&
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+          <label className="flex items-center gap-2 whitespace-nowrap has-[:disabled]:text-theme-muted">
+            <input type="checkbox" checked={session.choices[file.id] === pair.side} disabled={disabled}
+              aria-describedby={description ? `${headingId} ${descriptionId}` : headingId}
+              onChange={event => onChoose(pair.side, event.currentTarget.checked)}
+              className="h-4 w-4 shrink-0 rounded border-theme-default" />
+            Keep this version
+          </label>
+          {description && <span id={descriptionId} className="text-theme-muted">{description}</span>}
+        </div>}
+    </header>;
+  };
 
   return <div className="flex min-h-0 flex-1 flex-col">
     {!mediaViewerHasHeader && <ViewerHeader filePath={fileLabel} icon={isPlc ? Cpu : undefined} showOpenInDefaultApp={false} extraContent={
@@ -57,35 +78,14 @@ export function ReviewFileViewer({ file, session, onView, onChoose }: {
     <div className="min-h-0 flex-1">
       {showMerged ? <MergedReviewPreview file={file} version={merged} mode={view.mode} onChangeMode={onChangeMode} />
         : pairedPlc ? <PairedReviewDiff key={session.evidence?.revision} pairs={pairs} mode={view.mode} selection={view.selection} onSelect={onSelect}
-          onChangeMode={onChangeMode} onAvailability={onAvailability} />
+          onChangeMode={onChangeMode} onAvailability={onAvailability} renderHeader={renderComparisonHeader} />
           : file.conflicted ? <div aria-label="File comparisons" className="h-full divide-y divide-theme-default overflow-auto">
-            {pairs.map(pair => <section key={pair.side} aria-label={`${pair.heading} · ${pair.branch}`} className="flex h-1/2 min-h-48 flex-col">
-              <h3 className="shrink-0 border-b border-theme-default px-4 py-2 text-sm font-medium">{pair.heading} · {pair.branch}</h3>
+            {pairs.map(pair => <section key={pair.side} aria-label={pair.heading} className="flex h-1/2 min-h-48 flex-col">
+              {renderComparisonHeader(pair)}
               <div className="min-h-0 flex-1"><ReviewDiffPane pair={pair} mode={view.mode} onChangeMode={onChangeMode} /></div>
             </section>)}
           </div> : <ReviewDiffPane pair={pairs[0]} mode={view.mode} onChangeMode={onChangeMode} />}
     </div>
-    {file.conflicted && file.format !== 'binary' && !subject.readOnly && (
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-theme-default px-4 py-2">
-        <p aria-live="polite" className="text-xs text-theme-muted">
-          {session.choices[file.id] ? `Using ${session.choices[file.id] === 'current' ? 'Current' : 'Incoming'} for this file.` : 'Choose one version for the whole file.'}
-        </p>
-        <div className="flex flex-wrap gap-2" role="group" aria-label="Whole-file choices">
-          {sides.map(side => {
-            const label = side === 'current' ? 'Current' : 'Incoming';
-            const branch = side === 'current' ? subject.currentBranch : subject.incomingBranch;
-            return <Button key={side} size="sm" variant={session.choices[file.id] === side ? 'default' : 'outline'}
-              aria-pressed={session.choices[file.id] === side}
-              disabled={session.checking || session.stale || pairedPlc && waitingForPretty && !view.rawOpened
-                || !canChooseReviewSide(file, side, view.rawOpened, view.rawRequired)}
-              title={file[side].state === 'unavailable' ? `${label} file version could not be verified` : branch}
-              onClick={() => onChoose(side)}>
-              {file[side].state === 'absent' ? `Use ${label} deletion` : `Keep ${label} File`}
-            </Button>;
-          })}
-        </div>
-      </div>
-    )}
   </div>;
 }
 

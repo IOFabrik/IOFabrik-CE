@@ -59,10 +59,11 @@ function ExportedAttributes({ entry, compare, renderContextActions }: { entry: B
   </section>;
 }
 
-function SideDiagnostics({ label, value }: { label: string; value?: BoundedPreviewValue }) {
+function SideDiagnostics({ label, value, showDeveloperDetails }: { label: string; value?: BoundedPreviewValue; showDeveloperDetails: boolean }) {
   const diagnostics = resultOf(value)?.diagnostics ?? [];
   if (!diagnostics.length) return null;
   if (!supported(value)) return <ACDParserStatus label={label} diagnostics={diagnostics} />;
+  if (!showDeveloperDetails) return null;
   return <details className="text-xs text-theme-secondary">
     <summary>{label} notices</summary>
     <ul className="max-h-32 space-y-1 overflow-auto">{diagnostics.slice(0, 20).map((issue, index) => <li key={index}>
@@ -159,8 +160,8 @@ function CapturedContextValues({ entry, fill, renderContextActions, dataTypeNavi
 }
 
 /** Selected models and projection-local attributes belong only to this captured detail pair. */
-export const ACDBoundedDetails = memo(function ACDBoundedDetails({ detail, isDarkMode, onShowRaw, renderContextActions, dataTypeNavigation, renderScheduledProgram, onTagSelect, ...view }: {
-  detail: BoundedPreviewDetail; isDarkMode: boolean; onShowRaw?: () => void;
+export const ACDBoundedDetails = memo(function ACDBoundedDetails({ detail, isDarkMode, showDeveloperDetails = false, onShowRaw, renderContextActions, dataTypeNavigation, renderScheduledProgram, onTagSelect, ...view }: {
+  detail: BoundedPreviewDetail; isDarkMode: boolean; showDeveloperDetails?: boolean; onShowRaw?: () => void;
 } & RoutineComparisonViewProps & ContextViews) {
   const sideIssues = new Set(detail.entries.flatMap(entry => [...resultOf(entry.previous)?.diagnostics ?? [], ...resultOf(entry.current)?.diagnostics ?? []]).map(diagnosticKey));
   const diagnostics = detail.diagnostics.filter(issue => !sideIssues.has(diagnosticKey(issue)));
@@ -174,8 +175,8 @@ export const ACDBoundedDetails = memo(function ACDBoundedDetails({ detail, isDar
     {groupedDiagnostics.map(group => group.issues.length > 0
       ? <ACDParserStatus key={group.label} label={group.label} diagnostics={group.issues} /> : null)}
     {detail.entries.map((entry, index) => <div key={index}>
-      <SideDiagnostics label="Previous version" value={entry.previous} />
-      <SideDiagnostics label="Current version" value={entry.current} />
+      <SideDiagnostics label="Previous version" value={entry.previous} showDeveloperDetails={showDeveloperDetails} />
+      <SideDiagnostics label="Current version" value={entry.current} showDeveloperDetails={showDeveloperDetails} />
     </div>)}
   </PlcProblemState>;
   const declarationView = detail.entries.length === 1 && [detail.entries[0].previous, detail.entries[0].current]
@@ -211,8 +212,8 @@ export const ACDBoundedDetails = memo(function ACDBoundedDetails({ detail, isDar
       const routinePair = !!(entry.previous?.routine || entry.current?.routine);
       return <section key={index} className={declarationView ? 'flex min-h-0 min-w-0 flex-1 flex-col gap-3' : 'min-w-0 space-y-3'}>
         <h3 className="text-sm font-semibold">{entry.current?.item.name ?? entry.previous?.item.name}</h3>
-        <SideDiagnostics label="Previous version" value={entry.previous} />
-        <SideDiagnostics label="Current version" value={entry.current} />
+        <SideDiagnostics label="Previous version" value={entry.previous} showDeveloperDetails={showDeveloperDetails} />
+        <SideDiagnostics label="Current version" value={entry.current} showDeveloperDetails={showDeveloperDetails} />
         {protectedContent && <p role="status" className="text-sm text-theme-secondary">Protected PLC content is available only as captured source. Use Raw to inspect its original bytes.</p>}
         {canCompare && !protectedContent && !declarationPair && changes.length > 0 && <ComparisonPropertyGrid rows={changes} />}
         {canCompare && taskPair && <TaskScheduleComparison previous={previousTask} current={currentTask} />}
@@ -222,7 +223,7 @@ export const ACDBoundedDetails = memo(function ACDBoundedDetails({ detail, isDar
           pair={{ previous: previousTag, current: currentTag,
             collection: declaration?.scope === 'program' ? declaration.kind === 'parameter' ? 'Parameter' : declaration.kind === 'localTag' ? 'Local tag' : 'Tag' : undefined,
             previousUsage: previousDeclaration?.attributes.Usage, currentUsage: currentDeclaration?.attributes.Usage }}
-          sourceComparison={<ExportedAttributes entry={entry} compare />} />}
+          showSourceProperties={showDeveloperDetails} sourceComparison={<ExportedAttributes entry={entry} compare />} />}
         {detail.state === 'context' && <CapturedContextValues entry={entry} fill={declarationView}
           renderContextActions={renderContextActions} dataTypeNavigation={dataTypeNavigation} renderScheduledProgram={renderScheduledProgram} onTagSelect={onTagSelect} />}
         {canCompare && entry.dataTypeDiff && <details className="text-xs text-theme-secondary">
@@ -230,7 +231,7 @@ export const ACDBoundedDetails = memo(function ACDBoundedDetails({ detail, isDar
           <CapturedContextValues entry={entry}
             renderContextActions={renderContextActions} dataTypeNavigation={dataTypeNavigation} renderScheduledProgram={renderScheduledProgram} onTagSelect={onTagSelect} />
         </details>}
-        {canCompare && routinePair && <PropertiesDisclosure><ExportedAttributes entry={entry} compare /></PropertiesDisclosure>}
+        {showDeveloperDetails && canCompare && routinePair && <PropertiesDisclosure><ExportedAttributes entry={entry} compare /></PropertiesDisclosure>}
         {routinePair && <SelectedRoutine entry={entry} isDarkMode={isDarkMode} compare={canCompare} renderContextActions={renderContextActions} {...view} />}
         {!(canCompare && (declarationPair || routinePair)) && <ExportedAttributeDetails entry={entry} compare={canCompare} bounded={declarationView} renderContextActions={renderContextActions}
           initiallyOpen={(detail.state !== 'context' || entry.previous?.properties?.model?.kind === 'module'

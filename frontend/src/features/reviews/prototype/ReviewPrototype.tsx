@@ -101,7 +101,9 @@ export function ReviewPrototype({ subject: review, onBack, renderShell }: Review
   const changeView = useCallback((view: Partial<ReviewView>) => {
     if (review && file) dispatch({ type: 'set-view', view, subjectId: review.id, file });
   }, [review, file]);
-  const choose = useCallback((side: ReviewSide) => dispatch({ type: 'choose', side }), []);
+  const choose = useCallback((side: ReviewSide, checked: boolean) => {
+    if (review && file) dispatch({ type: 'choose', side, checked, subjectId: review.id, file });
+  }, [review, file]);
 
   if (!review) return renderShell({ sidebar: null, main: null });
 
@@ -171,6 +173,11 @@ export function ReviewPrototype({ subject: review, onBack, renderShell }: Review
             )}
           </div>
         )}
+        {review.readOnly && file?.conflicted && !showingSummary && (
+          <p className="shrink-0 border-b border-theme-default px-4 py-2 text-xs text-theme-muted">
+            Selections stay in this review. Resolve conflicts on GitHub.
+          </p>
+        )}
         {showingSummary || !session ? (
           <div className="min-h-0 flex-1 overflow-auto p-5 sm:p-7">
             <h1 ref={headingRef} tabIndex={-1} className="text-xl font-semibold text-theme-primary">{review.title}</h1>
@@ -231,7 +238,7 @@ function ReviewSidebar({ subject, files, selectedPath, choices, onSelect, focusR
           renderFileStatus={path => {
             const file = filesByPath.get(path);
             if (!file?.conflicted) return null;
-            return choices?.[file.id]
+            return !subject.readOnly && choices?.[file.id]
               ? <Badge variant="success" className="ml-auto shrink-0">Chosen</Badge>
               : <span className="ml-auto shrink-0 text-theme-warning" title="Conflict"><AlertCircle size={ICON_SIZES.sm} aria-label="Conflict" /></span>;
           }} />

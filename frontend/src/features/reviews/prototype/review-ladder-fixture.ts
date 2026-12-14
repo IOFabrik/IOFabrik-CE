@@ -33,6 +33,7 @@ function startupVersion(preset: number): ReviewVersion {
       [`${program}/Routines/StartupDelay.xml`]: content,
       [`${root}/Tags/StartRequest.xml`]: '<Tag Name="StartRequest" TagType="Base" DataType="BOOL"/>',
       [`${root}/Tags/StartDelay.xml`]: '<Tag Name="StartDelay" TagType="Base" DataType="TIMER"/>',
+      [`${root}/Tags/ReviewDiagnostics.xml`]: `<Tag Name="ReviewDiagnostics" TagType="Base" DataType="UnavailableReviewUDT"><Description>Review marker ${preset}</Description></Tag>`,
     },
   };
 }

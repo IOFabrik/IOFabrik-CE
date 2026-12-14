@@ -2,7 +2,7 @@ import { useRef, useState, type ReactNode } from 'react';
 import { ArrowLeft, GitBranch, Moon, Sun } from 'lucide-react';
 import { useLayout } from '../../../context';
 import { ICON_SIZES, VIEWS, type ViewType } from '../../../shared/constants';
-import { Button, Table, TableBody } from '../../../shared/ui';
+import { Button, Switch, Table, TableBody } from '../../../shared/ui';
 import { RecoveryNotice } from '../../../shared/ui/RecoveryBanner';
 import { ActivityBarNavigation } from '../../../widgets/layout/ActivityBar';
 import { AppShell } from '../../../widgets/layout/AppLayout';
@@ -49,7 +49,7 @@ const fixtureRequest = {
 };
 
 export default function ReviewFixtureShell(): JSX.Element {
-  const { activeView, setActiveView, setSidebarCollapsed, theme, setTheme } = useLayout();
+  const { activeView, setActiveView, setSidebarCollapsed, theme, setTheme, developerModeEnabled, setDeveloperModeEnabled } = useLayout();
   const [entry, setEntry] = useState<Entry | null>(null);
   const [choosingTarget, setChoosingTarget] = useState(false);
   const [mergeTarget, setMergeTarget] = useState(mergeSubjects[0]!.currentBranch);
@@ -124,6 +124,10 @@ export default function ReviewFixtureShell(): JSX.Element {
                 {isDark ? <Sun size={ICON_SIZES.sm} /> : <Moon size={ICON_SIZES.sm} />}
               </Button>
             </div>
+            <label {...windowControlProps} className="flex shrink-0 items-center gap-2 text-xs text-theme-muted">
+              <span>Developer Mode</span>
+              <Switch checked={developerModeEnabled} onCheckedChange={setDeveloperModeEnabled} />
+            </label>
             <span className="text-xs text-theme-muted">Review fixtures</span>
           </TopBarFrame>
         )}

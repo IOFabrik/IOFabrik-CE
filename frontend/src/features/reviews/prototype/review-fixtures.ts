@@ -255,6 +255,15 @@ const requestGuard: ReviewFile = {
   incoming: acd('request-override-source', 'Override := Maintenance_Key AND EStop_OK;', 'Permit := Guard_OK;'),
 };
 
+const requestInterlocks: ReviewFile = {
+  ...l5xConflict,
+  id: 'request-interlocks',
+  path: 'logic/GuardInterlocks.L5X',
+  base: ladder('request-interlocks-base', 'XIC(ControllerState.Ready)OTE(ProgramReady);', 1),
+  current: ladder('request-interlocks-target', 'XIC(ControllerState.Ready)XIC(LocalPermit)OTE(ProgramReady);', 3),
+  incoming: ladder('request-interlocks-source', 'XIC(ControllerState.Ready)XIC(RemotePermit)OTE(ProgramReady);', 3),
+};
+
 const mainFiles = [
   cleanACD, startupLadderConflict, alarmLimitsChange, guardACD, l5xConflict, textConflict, fallbackACD, partialL5X,
   unreadableBase, totalError, addAdd, deletedSide, renamed, binary,
@@ -269,7 +278,7 @@ const refreshedMainFiles = mainFiles.map(file => {
 const fixtureFiles: Readonly<Record<string, readonly ReviewFile[]>> = {
   'merge-main': mainFiles,
   'merge-release': [releaseSettings, renamed],
-  'change-request-315': [requestCleanACD, requestGuard, alarmLimitsChange, ...binaryReviewFiles],
+  'change-request-315': [requestCleanACD, requestGuard, requestInterlocks, alarmLimitsChange, ...binaryReviewFiles],
   'sync-mixer': [l5xConflict, deletedSide],
   'recovery-mixer': [textConflict, addAdd],
 };

@@ -13,7 +13,7 @@ vi.mock('../../../../bindings/iofabrik/services/gitservice', () => ({
   },
 }));
 
-it.each(['physical file', 'context entry', 'tag collection'] as const)('keeps per-side missing definition notices beside supported %s details', async view => {
+it.each(['physical file', 'context entry', 'tag collection'] as const)('shows per-side %s notices only in Developer Mode', async view => {
   const tag = (description: string) => `<Tag Name="Value" TagType="Base" DataType="UnavailableUDT"><Description>${description}</Description></Tag>`;
   const pair = await openBoundedCapturedACDComparison(ACDComparisonCapture.createFrom(capture(
     revision(1, 'Projects/Plant.ACD', { [tagPath]: tag('Before') }),
@@ -22,15 +22,20 @@ it.each(['physical file', 'context entry', 'tag collection'] as const)('keeps pe
   const navigation = buildBoundedCapturedACDNavigation(pair);
   const item = pair.bounded.current.items.find(entry => entry.kind === 'tag' && entry.path === tagPath)!;
   const selectedId = view === 'physical file' ? pair.subjects[0].id : item.id;
-  if (view === 'tag collection') {
-    const collection = [...navigation.selections.values()].find(entry => entry.collection?.side === 'current' && entry.title === 'Controller Tags')!;
-    render(<ACDIndexedCollection selection={collection} comparison={pair} isDarkMode={false} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Expand Value' }));
-    await screen.findByText('Previous version notices');
-  }
   const detail = await pair.bounded.resolve(selectedId);
   expect(detail.state).toBe(view === 'context entry' ? 'context' : 'changed');
-  if (view !== 'tag collection') render(<ACDBoundedDetails detail={detail} isDarkMode={false} />);
+  const collection = [...navigation.selections.values()].find(entry => entry.collection?.side === 'current' && entry.title === 'Controller Tags')!;
+  const viewer = (showDeveloperDetails: boolean) => view === 'tag collection'
+    ? <ACDIndexedCollection selection={collection} comparison={pair} isDarkMode={false} showDeveloperDetails={showDeveloperDetails} />
+    : <ACDBoundedDetails detail={detail} isDarkMode={false} showDeveloperDetails={showDeveloperDetails} />;
+  const rendered = render(viewer(false));
+  if (view === 'tag collection') {
+    fireEvent.click(screen.getByRole('button', { name: 'Expand Value' }));
+    await screen.findByRole('region', { name: 'Captured PLC comparison details' });
+  }
+  expect(screen.queryByText('Previous version notices')).not.toBeInTheDocument();
+  expect(screen.queryByText('Current version notices')).not.toBeInTheDocument();
+  rendered.rerender(viewer(true));
 
   for (const [label, value] of [['Previous version', detail.entries[0].previous], ['Current version', detail.entries[0].current]] as const) {
     expect(value?.declaration?.model?.kind).toBe('tag');
@@ -45,4 +50,7 @@ it.each(['physical file', 'context entry', 'tag collection'] as const)('keeps pe
   }
   expect(screen.getAllByText('Before').some(element => !element.closest('details:not([open])'))).toBe(true);
   expect(screen.getAllByText('After').some(element => !element.closest('details:not([open])'))).toBe(true);
+  rendered.rerender(viewer(false));
+  expect(screen.queryByText('Previous version notices')).not.toBeInTheDocument();
+  expect(screen.queryByText('Current version notices')).not.toBeInTheDocument();
 });

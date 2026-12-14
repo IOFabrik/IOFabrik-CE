@@ -42,7 +42,7 @@ const l5xFile: ReviewFile = {
 describe('review diff requests', () => {
   it('gives the native text viewer preloaded patches for both comparisons against Base', () => {
     const [current, incoming] = reviewDiffRequests(textFile, subject);
-    expect([current.branch, incoming.branch]).toEqual(['main', 'mixer-controls']);
+    expect([current.heading, incoming.heading]).toEqual(['Changes from main', 'Changes from mixer-controls']);
     for (const [comparison, speed] of [[current, '120'], [incoming, '180']] as const) {
       expect(resolveDiffViewer(comparison.request)?.id).toBe('text');
       expect(comparison.request.repoPath).toBeUndefined();

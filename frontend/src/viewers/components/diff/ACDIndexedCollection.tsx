@@ -34,8 +34,8 @@ const columns: ContinuousColumn<IndexedRow>[] = [
 ];
 
 /** Declaration collections retain metadata and one expanded captured detail pair. */
-export const ACDIndexedCollection = memo(function ACDIndexedCollection({ selection, comparison, isDarkMode, initialExpandedId, onShowRaw, onSelectionChange, onTagSelect }: {
-  selection: IndexedACDSelection; comparison: Pick<BoundedCapturedComparison, 'bounded' | 'identity'>; isDarkMode: boolean; initialExpandedId?: string;
+export const ACDIndexedCollection = memo(function ACDIndexedCollection({ selection, comparison, isDarkMode, showDeveloperDetails, initialExpandedId, onShowRaw, onSelectionChange, onTagSelect }: {
+  selection: IndexedACDSelection; comparison: Pick<BoundedCapturedComparison, 'bounded' | 'identity'>; isDarkMode: boolean; showDeveloperDetails?: boolean; initialExpandedId?: string;
   onShowRaw?: (item?: BoundedPreviewItem, subjectId?: string) => void;
   onSelectionChange?: (item?: BoundedPreviewItem) => void;
   onTagSelect?: ACDContextTagAction;
@@ -96,7 +96,7 @@ export const ACDIndexedCollection = memo(function ACDIndexedCollection({ selecti
       searchLabel="Find a declaration" initialExpandedKey={initial} onExpandedChange={expand} renderDetail={row => {
         const selected = detail?.id === row.id && detail.identity === comparison.identity ? detail : undefined;
         return <div className="h-[32rem] min-h-0">
-          {selected?.value ? <ACDBoundedDetails detail={selected.value} isDarkMode={isDarkMode} onTagSelect={onTagSelect}
+          {selected?.value ? <ACDBoundedDetails detail={selected.value} isDarkMode={isDarkMode} showDeveloperDetails={showDeveloperDetails} onTagSelect={onTagSelect}
             onShowRaw={onShowRaw ? () => onShowRaw(row.current ?? row.previous, row.subjectId) : undefined} />
             : selected?.failed ? <PlcProblemState onShowRaw={onShowRaw ? () => onShowRaw(row.current ?? row.previous, row.subjectId) : undefined}
               rawLabel="View Raw Diff"><p>This declaration could not be displayed.</p></PlcProblemState>

@@ -79,7 +79,7 @@ export type ReviewAction =
   | { type: 'start'; subjectId: string; attempt: number }
   | { type: 'succeeded'; subjectId: string; attempt: number; evidence: ReviewEvidence }
   | { type: 'failed'; subjectId: string; attempt: number; error: string }
-  | { type: 'choose'; side: ReviewSide };
+  | { type: 'choose'; side: ReviewSide; checked: boolean; subjectId?: string; file?: ReviewFile };
 
 const initialView: ReviewView = { comparison: 'diff', mode: 'pretty', rawOpened: false };
 export const initialReviewState: ReviewState = { activeSubjectId: null, sessions: {} };
@@ -159,10 +159,17 @@ export function reviewReducer(state: ReviewState, action: ReviewAction): ReviewS
     case 'failed':
       if (!session.checking || action.subjectId !== session.subject.id || action.attempt !== session.attempt) return state;
       return update({ ...session, stale: Boolean(session.evidence), checking: false, error: action.error });
-    case 'choose':
-      if (!file || session.subject.readOnly || session.checking || session.stale
+    case 'choose': {
+      if (!file || (action.subjectId && action.subjectId !== session.subject.id) || (action.file && action.file !== file)
+        || session.checking || session.stale
         || !canChooseReviewSide(file, action.side, session.view.rawOpened, session.view.rawRequired)) return state;
-      return update({ ...session, choices: { ...session.choices, [file.id]: action.side } });
+      const selected = session.choices[file.id] === action.side;
+      if (selected === action.checked) return state;
+      const choices = { ...session.choices };
+      if (action.checked) choices[file.id] = action.side;
+      else delete choices[file.id];
+      return update({ ...session, choices });
+    }
   }
 }
 

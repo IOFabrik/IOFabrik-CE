@@ -291,21 +291,20 @@ function TextDiffViewer({
     );
   }
 
-  // Hard error state (no diff object available)
-  if (!diff) {
+  if (!diff || (diff.hasError && !diff.binary)) {
     return (
       <div className="flex items-center justify-center h-full">
-        <div className="flex items-center gap-2 text-theme-error text-sm">
+        <div role="status" className="flex flex-wrap items-center gap-2 p-3 text-theme-error text-sm">
           <AlertCircle size={ICON_SIZES.sm} />
-          <span>{error || 'Unable to load diff'}</span>
+          <span>{error || diff?.error || 'Unable to load diff'}</span>
           <button
             type="button"
-            className="ml-2 inline-flex items-center gap-1 px-2 py-1 rounded hover:bg-theme-muted text-theme-secondary"
+            className="ml-2 inline-flex items-center gap-1 rounded px-2 py-1 text-theme-secondary hover:bg-theme-muted disabled:opacity-50"
             onClick={() => setReloadNonce((n) => n + 1)}
-            title="Try again"
+            disabled={isLoading}
           >
             <RotateCcw size={ICON_SIZES.xs} />
-            Retry
+            Retry comparison
           </button>
         </div>
       </div>

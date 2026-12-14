@@ -7,7 +7,6 @@ import type { ReviewFile, ReviewSide, ReviewSubject, ReviewVersion } from './rev
 export interface ReviewComparison {
   side: ReviewSide;
   heading: string;
-  branch: string;
   request: DiffRenderRequest;
   rawAvailable: boolean;
   error?: string;
@@ -38,8 +37,8 @@ export function reviewDiffRequests(file: ReviewFile, subject: ReviewSubject): Re
     const status = before.state === 'absent' ? 'added' : after.state === 'absent' ? 'deleted' : file.previousPath ? 'renamed' : 'modified';
     const request: DiffRenderRequest = { filePath: file.path, fileStatus: status, oldPath: file.previousPath, showHeader: false, cacheContents: false };
     const branch = side === 'current' ? subject.currentBranch : subject.incomingBranch;
-    const heading = file.conflicted ? (side === 'current' ? 'Base to Current' : 'Base to Incoming') : 'Diff';
-    const comparison = { side, heading, branch, request, rawAvailable: !error };
+    const heading = file.conflicted ? `Changes from ${branch}` : 'Diff';
+    const comparison = { side, heading, request, rawAvailable: !error };
     if (file.format === 'acd') {
       const capture = makeReviewACDCapture(file, before, after, error, availability?.prettyError);
       request.capture = { kind: 'acd', value: capture };
