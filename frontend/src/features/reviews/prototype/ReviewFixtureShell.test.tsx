@@ -112,7 +112,7 @@ describe('fixture task entry in the app shell', () => {
     fireEvent.click(within(syncDialog).getByRole('button', { name: 'Cancel Sync' }));
     const confirmation = screen.getByRole('alertdialog', { name: 'Cancel Sync?' });
     fireEvent.click(within(confirmation).getByRole('button', { name: 'Cancel Sync' }));
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Merge' })).toHaveFocus());
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Sync Changes' })).toHaveFocus());
     expect(screen.getByText('Sync canceled. Your local branch was restored.')).toBeVisible();
   });
 

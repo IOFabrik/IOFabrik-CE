@@ -10,7 +10,7 @@ import { ACDIndexedCollection } from './ACDIndexedCollection';
 import { L5XDiffNavigator } from './l5x-layout-diff/L5XDiffNavigator';
 import { useDiffTabs } from './l5x-layout-diff/useDiffTabs';
 import type { RoutineComparisonViewProps } from './l5x-layout-diff/types';
-import type { PlcComparisonState, SharedPlcNavigation } from '../../registry/diff-registry';
+import type { ACDRoutineSelection, PlcComparisonState, SharedPlcNavigation } from '../../registry/diff-registry';
 import { buildSharedACDNavigation } from './bounded-acd-comparison';
 import type { BoundedCapturedComparison, IndexedACDSelection, buildBoundedCapturedACDNavigation } from './bounded-acd-comparison';
 import type { ACDRawSelection } from './acd-comparison';
@@ -25,6 +25,11 @@ function originalPaths(item?: BoundedPreviewItem): string[] {
     .filter((path): path is string => !!path);
 }
 
+function selectedRoutineId(selection?: IndexedACDSelection): string | undefined {
+  const entry = selection?.current?.selection ?? selection?.previous?.selection;
+  return entry?.type === 'routine' ? entry.entry.id : undefined;
+}
+
 /** Pretty state belongs to one published capture. Mode and Raw selection live outside this boundary. */
 export const ACDPrettyComparison = forwardRef<ACDPrettyHandle, {
   comparison: BoundedCapturedComparison;
@@ -36,9 +41,10 @@ export const ACDPrettyComparison = forwardRef<ACDPrettyHandle, {
   onRawSelect: (selection: ACDRawSelection) => void;
   onShowRaw: () => void;
   sharedNavigation?: SharedPlcNavigation;
+  routineSelection?: ACDRoutineSelection;
   onPrettyStateChange?: (state: PlcComparisonState) => void;
 }>(function ACDPrettyComparison({ comparison, navigation, initialTarget, requestFilePath, isDarkMode, hasRaw, onRawSelect, onShowRaw: showRaw,
-  sharedNavigation, onPrettyStateChange }, ref) {
+  sharedNavigation, routineSelection, onPrettyStateChange }, ref) {
   const { developerModeEnabled } = useLayout();
   const initialSelection = initialTarget?.selection;
   const [relatedSelections, setRelatedSelections] = useState<Record<string, IndexedACDSelection>>({});
@@ -66,11 +72,14 @@ export const ACDPrettyComparison = forwardRef<ACDPrettyHandle, {
     setRoutineViews(current => ({ ...current, [activeTabId]: { ...current[activeTabId], [side]: index } }));
   }, [activeTabId]);
   const initialized = useRef(false);
+  const initialRoutineId = routineSelection?.id;
   useEffect(() => {
     if (shared || initialized.current || !initialSelection) return;
     initialized.current = true;
-    openTab({ id: initialSelection.id, semanticId: initialSelection.id, kind: 'navigation', title: initialSelection.title });
-  }, [initialSelection, openTab, shared]);
+    const restored = initialRoutineId ? [...navigation.selections.values()].find(selection => selectedRoutineId(selection) === initialRoutineId) : undefined;
+    const target = restored ?? initialSelection;
+    openTab({ id: target.id, semanticId: target.id, kind: 'navigation', title: target.title });
+  }, [initialRoutineId, initialSelection, navigation, openTab, shared]);
   const select = useCallback((id: string) => {
     const indexed = navigation?.selections.get(id);
     const tab = indexed ? {
@@ -114,6 +123,11 @@ export const ACDPrettyComparison = forwardRef<ACDPrettyHandle, {
   }, [comparison, openRelated]);
   const selection = activeTabId ? relatedSelections[activeTabId]
     ?? (sharedModel ?? navigation).selections.get(activeTabId) : undefined;
+  const reportRoutine = routineSelection?.onSelect;
+  useEffect(() => {
+    const id = selectedRoutineId(selection);
+    if (id) reportRoutine?.(id);
+  }, [reportRoutine, selection]);
   const [attempt, setAttempt] = useState(0);
   const [detail, setDetail] = useState<{ comparison: BoundedCapturedComparison; id: string; attempt: number; value?: BoundedPreviewDetail; failed?: boolean }>();
   useEffect(() => {

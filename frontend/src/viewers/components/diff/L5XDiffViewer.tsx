@@ -81,7 +81,7 @@ function L5XComparisonViewer({ request, filePath, pair, refresh, refreshing, err
   const raw = pair ? <TextDiffViewer repoPath={request.repoPath ?? ''} filePath={pair.capture.fileDiff.path}
     fileStatus={pair.capture.fileDiff.status} oldPath={pair.capture.fileDiff.oldPath}
     fileDiff={pair.capture.fileDiff.hasError ? { ...pair.capture.fileDiff, error: pinned ? pair.capture.fileDiff.error : unavailable[0]?.reason ?? CAPTURE_ERROR } : pair.capture.fileDiff}
-    showHeader={false} /> : pendingContent;
+    onRetry={refresh} showHeader={false} /> : pendingContent;
 
   return (
     <PlcModeViewer
@@ -103,6 +103,7 @@ function L5XComparisonViewer({ request, filePath, pair, refresh, refreshing, err
       pretty={(onShowRaw, onParserNoticesChange) => pair ? (
         <L5XLayoutDiffViewer key={pair.identity} comparison={pair.comparison} captureIdentity={pair.identity}
           sharedNavigation={request.sharedPlcNavigation} onPrettyStateChange={request.onPrettyStateChange}
+          routineSelection={request.l5xRoutineSelection}
           onRetry={pinned ? refresh : undefined} onShowRaw={pinned && !pair.capture.fileDiff.hasError ? onShowRaw : undefined}
           onParserNoticesChange={onParserNoticesChange} />
       ) : pendingContent}

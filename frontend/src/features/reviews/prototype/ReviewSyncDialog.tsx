@@ -86,7 +86,7 @@ export function ReviewSyncDialog({
               </div>
             )}
             {stage === 'share-error' && (
-              <div role="alert" className="flex items-start gap-3 rounded-md border border-theme-error bg-theme-error px-3 py-3 text-sm">
+              <div role="alert" className="flex items-start gap-3 rounded-md border border-theme-error bg-theme-removed-subtle px-3 py-3 text-sm">
                 <AlertCircle size={ICON_SIZES.sm} className="mt-0.5 shrink-0 text-theme-error" aria-hidden="true" />
                 <div>
                   <p className="font-semibold">Couldn’t share changes on GitHub</p>
@@ -95,7 +95,7 @@ export function ReviewSyncDialog({
               </div>
             )}
             {saved && (
-              <div role="status" className="flex items-start gap-3 rounded-md border border-theme-success bg-theme-success px-3 py-3 text-sm">
+              <div role="status" className="flex items-start gap-3 rounded-md border border-theme-success bg-theme-added-subtle px-3 py-3 text-sm">
                 <Check size={ICON_SIZES.sm} className="mt-0.5 shrink-0 text-theme-success" aria-hidden="true" />
                 <div>
                   <p className="font-semibold">Saved locally</p>

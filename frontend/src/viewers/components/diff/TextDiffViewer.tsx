@@ -48,6 +48,9 @@ export interface TextDiffViewerProps {
   /** Optional preloaded diff (skips fetching). */
   fileDiff?: RawDiffResult | null;
 
+  /** Rebuilds a supplied comparison while keeping its captured inputs authoritative. */
+  onRetry?: () => void;
+
   /** Whether to show the diff header (default: true). */
   showHeader?: boolean;
 }
@@ -150,6 +153,7 @@ function TextDiffViewer({
   textDiffSource,
   cacheContents = true,
   reloadToken = 0,
+  onRetry,
 }: TextDiffViewerProps): JSX.Element {
   const repoRelativePath = useMemo((): string => {
     if (!filePath) return '';
@@ -292,20 +296,21 @@ function TextDiffViewer({
   }
 
   if (!diff || (diff.hasError && !diff.binary)) {
+    const retry = onRetry ?? (!fileDiff && fetcher ? () => setReloadNonce((n) => n + 1) : undefined);
     return (
       <div className="flex items-center justify-center h-full">
         <div role="status" className="flex flex-wrap items-center gap-2 p-3 text-theme-error text-sm">
           <AlertCircle size={ICON_SIZES.sm} />
           <span>{error || diff?.error || 'Unable to load diff'}</span>
-          <button
+          {retry && <button
             type="button"
             className="ml-2 inline-flex items-center gap-1 rounded px-2 py-1 text-theme-secondary hover:bg-theme-muted disabled:opacity-50"
-            onClick={() => setReloadNonce((n) => n + 1)}
+            onClick={retry}
             disabled={isLoading}
           >
             <RotateCcw size={ICON_SIZES.xs} />
             Retry comparison
-          </button>
+          </button>}
         </div>
       </div>
     );

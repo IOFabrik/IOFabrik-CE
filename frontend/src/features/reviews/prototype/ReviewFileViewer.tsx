@@ -8,7 +8,7 @@ import { DiffRenderer } from '../../../viewers/components/shared/DiffRenderer';
 import { PlcModeActions } from '../../../viewers/components/shared/PlcModeViewer';
 import ViewerHeader from '../../../viewers/components/shared/ViewerHeader';
 import { parseL5XDocument } from '../../../viewers/components/shared/l5x-document';
-import type { PlcDisplayMode } from '../../../viewers/registry/diff-registry';
+import type { ACDRoutineSelection, L5XRoutineSelection, PlcDisplayMode } from '../../../viewers/registry/diff-registry';
 import { PairedReviewDiff } from './PairedReviewDiff';
 import { makeReviewACDRevision } from './review-acd-capture';
 import { reviewDiffRequests, type ReviewComparison } from './review-diff-request';
@@ -27,12 +27,17 @@ export function ReviewFileViewer({ file, session, onView, onChoose }: {
   const isPlc = file.format === 'acd' || file.format === 'l5x';
   const merged = file.conflicted ? undefined : file.merged;
   const showMerged = view.comparison === 'merged' && merged !== undefined;
-  const pairs = useMemo(() => reviewDiffRequests(file, subject), [file, subject]);
+  const pinnedPairs = useMemo(() => reviewDiffRequests(file, subject), [file, subject]);
+  const [retriedComparison, setRetriedComparison] = useState<{ pinned: ReviewComparison[]; pairs: ReviewComparison[] }>();
+  const pairs = retriedComparison?.pinned === pinnedPairs ? retriedComparison.pairs : pinnedPairs;
+  const retryTextComparison = file.format === 'text'
+    ? () => setRetriedComparison({ pinned: pinnedPairs, pairs: reviewDiffRequests(file, subject) }) : undefined;
   const [readiness, setReadiness] = useState<{ pairs: ReviewComparison[]; pending: boolean }>();
   const waitingForPretty = readiness?.pairs !== pairs || readiness.pending;
   const pairedPlc = file.conflicted && isPlc;
   const onChangeMode = useCallback((mode: PlcDisplayMode) => onView({ mode }), [onView]);
   const onSelect = useCallback((selection: string | null) => onView({ selection }), [onView]);
+  const routineSelection = isPlc && !file.conflicted ? { id: view.selection ?? undefined, onSelect } : undefined;
   const onAvailability = useCallback((pending: boolean, rawRequired: boolean, rawOpened: boolean) => {
     setReadiness(previous => previous?.pairs === pairs && previous.pending === pending ? previous : { pairs, pending });
     if (rawRequired !== view.rawRequired || rawOpened && !view.rawOpened) {
@@ -92,14 +97,14 @@ export function ReviewFileViewer({ file, session, onView, onChoose }: {
       <PlcModeActions mode={view.mode} onChange={onChangeMode} />
     </div>}
     <div className="min-h-0 flex-1">
-      {showMerged ? <MergedReviewPreview file={file} version={merged} mode={view.mode} onChangeMode={onChangeMode} />
+      {showMerged ? <MergedReviewPreview file={file} version={merged} mode={view.mode} onChangeMode={onChangeMode} routineSelection={routineSelection} />
         : pairedPlc ? <PairedReviewDiff key={session.evidence?.revision} pairs={pairs} mode={view.mode} selection={view.selection} onSelect={onSelect}
           onChangeMode={onChangeMode} onAvailability={onAvailability} renderHeader={renderComparisonHeader} />
           : sharedTextError ? <div aria-label="File comparisons" className="flex h-full flex-col overflow-auto">
             {pairs.map(pair => <section key={pair.side} aria-label={pair.heading}>{renderComparisonHeader(pair)}</section>)}
             <div className="m-auto p-4 text-center">
               <h2 className="text-sm font-semibold">Cannot load the comparison</h2>
-              <ReviewDiffPane pair={pairs[0]} mode={view.mode} onChangeMode={onChangeMode} />
+              <ReviewDiffPane pair={pairs[0]} mode={view.mode} onChangeMode={onChangeMode} onRetry={retryTextComparison} />
               {pairs.every(pair => file[pair.side].state !== 'unavailable') && <p className="text-xs text-theme-secondary">
                 Both file versions are verified. You can still choose which one to keep.
               </p>}
@@ -108,17 +113,22 @@ export function ReviewFileViewer({ file, session, onView, onChoose }: {
           : file.conflicted ? <div aria-label="File comparisons" className="grid h-full auto-rows-[minmax(9.5rem,1fr)] gap-4 overflow-auto bg-viewer-header p-4">
             {pairs.map(pair => <section key={pair.side} aria-label={pair.heading} className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-md bg-theme-surface">
               {renderComparisonHeader(pair)}
-              <div className="min-h-0 flex-1"><ReviewDiffPane pair={pair} mode={view.mode} onChangeMode={onChangeMode} /></div>
+              <div className="min-h-0 flex-1">
+                <ReviewDiffPane pair={pair} mode={view.mode} onChangeMode={onChangeMode} onRetry={retryTextComparison} />
+              </div>
             </section>)}
-          </div> : <ReviewDiffPane pair={pairs[0]} mode={view.mode} onChangeMode={onChangeMode} />}
+          </div> : <ReviewDiffPane pair={pairs[0]} mode={view.mode} onChangeMode={onChangeMode}
+            routineSelection={routineSelection} onRetry={retryTextComparison} />}
     </div>
   </div>;
 }
 
-function ReviewDiffPane({ pair, mode, onChangeMode }: {
+function ReviewDiffPane({ pair, mode, onChangeMode, routineSelection, onRetry }: {
   pair: ReviewComparison;
   mode: PlcDisplayMode;
   onChangeMode: (mode: PlcDisplayMode) => void;
+  routineSelection?: ACDRoutineSelection | L5XRoutineSelection;
+  onRetry?: () => void;
 }): JSX.Element {
   if (pair.error && pair.request.binary) {
     const change = pair.request.fileStatus === 'renamed' ? 'Renamed and modified binary file. ' : 'Modified binary file. ';
@@ -126,14 +136,17 @@ function ReviewDiffPane({ pair, mode, onChangeMode }: {
       {pair.request.newSide?.kind === 'captured-binary' && change}{pair.error}
     </p>;
   }
-  return <DiffRenderer {...pair.request} displayMode={mode} onDisplayModeChange={onChangeMode} />;
+  return <DiffRenderer {...pair.request} displayMode={mode} onDisplayModeChange={onChangeMode}
+    acdRoutineSelection={pair.request.capture?.kind === 'acd' ? routineSelection : undefined}
+    l5xRoutineSelection={pair.request.capture?.kind === 'l5x' ? routineSelection : undefined} onRetryTextDiff={onRetry} />;
 }
 
-function MergedReviewPreview({ file, version, mode, onChangeMode }: {
+function MergedReviewPreview({ file, version, mode, onChangeMode, routineSelection }: {
   file: ReviewFile;
   version: ReviewVersion;
   mode: PlcDisplayMode;
   onChangeMode: (mode: PlcDisplayMode) => void;
+  routineSelection?: ACDRoutineSelection | L5XRoutineSelection;
 }): JSX.Element {
   const acd = useMemo(() => file.format === 'acd' && version.state === 'present' ? makeReviewACDRevision(file.path, version) : undefined, [file, version]);
   const document = useMemo(() => file.format === 'l5x' && version.state === 'present' && version.content !== undefined
@@ -142,9 +155,10 @@ function MergedReviewPreview({ file, version, mode, onChangeMode }: {
   if (version.state !== 'present') {
     content = <p role="status" className="p-4 text-sm text-theme-secondary">{version.state === 'absent' ? 'The merged result removes this file.' : version.error}</p>;
   } else if (acd) {
-    content = <CapturedACDPreview filePath={file.path} revision={acd} mode={mode} onDisplayModeChange={onChangeMode} />;
+    content = <CapturedACDPreview filePath={file.path} revision={acd} mode={mode} onDisplayModeChange={onChangeMode} routineSelection={routineSelection} />;
   } else if (document && mode === 'pretty') {
-    content = <L5XDocumentViewer filePath={file.path} documentResult={document} openFirstRoutine onShowRaw={() => onChangeMode('raw')} />;
+    content = <L5XDocumentViewer filePath={file.path} documentResult={document} openFirstRoutine
+      routineSelection={routineSelection} onShowRaw={() => onChangeMode('raw')} />;
   } else if (version.content !== undefined) {
     content = <CodeMirrorTextViewer content={version.content} />;
   } else {

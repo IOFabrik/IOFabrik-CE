@@ -88,7 +88,10 @@ export default function ReviewFixtureShell(): JSX.Element {
     setEntry(null);
     setActiveView(VIEWS.EXPLORER);
     setSidebarCollapsed(false);
-    requestAnimationFrame(() => mergeButton.current?.focus());
+    requestAnimationFrame(() => {
+      const launcher = result.kind === 'sync-canceled' ? syncButton.current : mergeButton.current;
+      launcher?.focus();
+    });
   }
 
   const visibleRequests = fixtureRequests.filter(request => (requestAuthor === 'all' || requestAuthor === request.author)
@@ -258,7 +261,7 @@ export default function ReviewFixtureShell(): JSX.Element {
                 <header className="shrink-0 border-b border-theme-default px-5 py-4">
                   <h1 className="text-sm font-semibold">Mixer Station</h1>
                 </header>
-                {outcomeText && !dialog && <div role="status" className="mx-5 mt-3.5 flex items-center gap-2 rounded-md border border-theme-success bg-theme-success px-3 py-3 text-sm text-theme-primary">
+                {outcomeText && !dialog && <div role="status" className="mx-5 mt-3.5 flex items-center gap-2 rounded-md border border-shell-divider bg-theme-added-subtle px-3 py-3 text-sm text-theme-primary">
                   <Check size={ICON_SIZES.sm} className="shrink-0 text-theme-success" aria-hidden="true" />
                   <p>{outcomeText}</p>
                 </div>}

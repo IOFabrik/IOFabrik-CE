@@ -1,10 +1,13 @@
 import { readFileSync } from 'node:fs';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { useState } from 'react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import L5XLayoutDiffViewer from './L5XLayoutDiffViewer';
 import { clearCachedL5XDiffTabState } from './useDiffTabs';
 import { diffDocuments, type DocumentDiff } from 'ladder-visualizer';
 import L5XDiffViewer from '../L5XDiffViewer';
+import { L5XDocumentViewer } from '../../file/L5XViewer';
+import { parseL5XDocument } from '../../shared/l5x-document';
 import { ComparisonSourceKind } from '../../../../../bindings/iofabrik/services/models';
 import { connectionDocument, moduleConnectionSource, rpiConnection } from '../connection-rpi.test-support';
 import { CaptureFileComparison } from '../../../../../bindings/iofabrik/services/gitservice';
@@ -43,6 +46,38 @@ beforeEach(() => {
   vi.mocked(CaptureFileComparison).mockClear();
   clearCachedL5XDiffTabState('/comparison|Test.L5X');
   setSources('');
+});
+
+it('retains the exact owner of the selected routine between a diff and merged preview', async () => {
+  const program = (owner: string, value: number) => `<Program Name="${owner}"><Routines><Routine Name="Flow" Type="ST"><STContent><Line Number="0"><![CDATA[${owner}Value := ${value};]]></Line></STContent></Routine></Routines></Program>`;
+  const source = (first: number, second: number) => document(
+    `<Programs>${program('FirstOwner', first)}${program('SecondOwner', second)}</Programs>`,
+  );
+  const merged = parseL5XDocument(source(12, 22));
+  setSources(source(11, 21), source(12, 22));
+
+  function Review() {
+    const [preview, setPreview] = useState(false);
+    const [id, onSelect] = useState<string>();
+    const routineSelection = { id, onSelect };
+    return <>
+      <button onClick={() => setPreview(!preview)}>{preview ? 'Diff' : 'Merged Preview'}</button>
+      {preview ? <L5XDocumentViewer filePath="Test.L5X" documentResult={merged} openFirstRoutine routineSelection={routineSelection} />
+        : <L5XDiffViewer {...props} l5xRoutineSelection={routineSelection} />}
+    </>;
+  }
+
+  const view = render(<Review />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Program SecondOwner / Flow' }));
+  expect(screen.getByRole('region', { name: 'Program SecondOwner / Flow comparison' })).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Merged Preview' }));
+  await waitFor(() => expect(view.container).toHaveTextContent('SecondOwnerValue := 22;'));
+
+  fireEvent.change(screen.getByRole('textbox', { name: 'Find organizer entry' }), { target: { value: 'FirstOwner' } });
+  fireEvent.click(within(screen.getByRole('navigation', { name: 'Project entries' })).getAllByRole('button', { name: 'Flow' })[0]);
+  expect(view.container).toHaveTextContent('FirstOwnerValue := 12;');
+  fireEvent.click(screen.getByRole('button', { name: 'Diff' }));
+  expect(await screen.findByRole('region', { name: 'Program FirstOwner / Flow comparison' })).toBeVisible();
 });
 
 it('opens native module ports from both revisions through the captured L5X viewer', async () => {

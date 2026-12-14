@@ -171,10 +171,10 @@ function ACDDiffPresentation({ request, review, working, generation }: {
       </>}
     </PlcProblemState> : <ACDPrettyComparison key={comparison.identity} ref={prettyRef} comparison={comparison} navigation={navigation!}
       initialTarget={initialTarget} requestFilePath={selectedPath} isDarkMode={isDarkMode} hasRaw={hasRaw}
-      sharedNavigation={sharedPlcNavigation} onPrettyStateChange={onPrettyStateChange}
+      sharedNavigation={sharedPlcNavigation} routineSelection={request.acdRoutineSelection} onPrettyStateChange={onPrettyStateChange}
       onRawSelect={setRawSelection} onShowRaw={showRaw} /> : pending}
     raw={comparison ? <ACDOriginalSource comparison={comparison} selectedId={rawSubject?.id} contextSource={rawContext}
-      onSelect={setRawSelection} repoPath={request.repoPath ?? ''} onRawOpened={request.onRawOpened} /> : pending}
+      onSelect={setRawSelection} repoPath={request.repoPath ?? ''} onRawOpened={request.onRawOpened} onRetry={review.refresh} /> : pending}
   />;
 }
 

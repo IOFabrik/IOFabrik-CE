@@ -24,8 +24,8 @@ import type { L5XComparisonContext, L5XDiffNavigationEntity, L5XDiffRenderableEn
 import { useDiffTabs } from './useDiffTabs';
 import { buildComparisonOrganizer } from './comparison-organizer';
 import { isFbdNavigation, NavigationComparisonInspector } from './NavigationComparisonInspector';
-import type { PlcComparisonState, SharedPlcNavigation } from '../../../registry/diff-registry';
-import type { OrganizerNode } from '../../shared/l5x-organizer-model';
+import type { L5XRoutineSelection, PlcComparisonState, SharedPlcNavigation } from '../../../registry/diff-registry';
+import { organizerSelectionId, type OrganizerNode } from '../../shared/l5x-organizer-model';
 import { PlcProblemState } from '../../shared/PlcProblemState';
 import { Button } from '../../../../shared/ui/button';
 
@@ -45,6 +45,7 @@ export interface L5XLayoutDiffViewerProps {
   captureIdentity: string;
   onParserNoticesChange?: (notices: ReactNode) => void;
   sharedNavigation?: SharedPlcNavigation;
+  routineSelection?: L5XRoutineSelection;
   onPrettyStateChange?: (state: PlcComparisonState) => void;
   onShowRaw?: () => void;
   onRetry?: () => void;
@@ -105,7 +106,8 @@ function buildL5XComparisonView(comparison: DocumentDiff) {
   return { bundle, viewModel: { ...model, ...organizer } };
 }
 
-function L5XLayoutDiffViewer({ comparison, captureIdentity, onParserNoticesChange, sharedNavigation, onPrettyStateChange, onShowRaw, onRetry }: L5XLayoutDiffViewerProps): JSX.Element {
+function L5XLayoutDiffViewer({ comparison, captureIdentity, onParserNoticesChange, sharedNavigation, routineSelection,
+  onPrettyStateChange, onShowRaw, onRetry }: L5XLayoutDiffViewerProps): JSX.Element {
   const { theme, developerModeEnabled } = useLayout();
   const { bundle, viewModel } = useMemo(() => buildL5XComparisonView(comparison), [comparison]);
   const [showNavigator, setShowNavigator] = useState(true);
@@ -135,6 +137,20 @@ function L5XLayoutDiffViewer({ comparison, captureIdentity, onParserNoticesChang
     return { sharedToNative, nativeToShared, tree: sharedTree(viewModel.navigationTree) };
   }, [captureIdentity, isShared, viewModel]);
   const linkedId = sharedNavigation?.selection ? sharedModel?.sharedToNative.get(sharedNavigation.selection) : undefined;
+  const reportRoutine = routineSelection?.onSelect;
+  const requestedRoutine = routineSelection?.id;
+  const rememberRoutine = !isShared && Boolean(routineSelection);
+  const routineTabs = useMemo(() => {
+    if (!rememberRoutine || !viewModel) return [];
+    return Object.values(viewModel.entitiesByTabId).flatMap(entity => {
+      if (entity.pairing === 'uncertain') return [];
+      const data = (entity.newSelection ?? entity.oldSelection)?.data;
+      const controller = entity.newSelection ? bundle.newController : bundle.oldController;
+      if (!controller || data?.type !== 'routine' && data?.type !== 'aoi-routine') return [];
+      const id = organizerSelectionId(controller, data);
+      return id ? [{ id, tab: entity.tab }] : [];
+    });
+  }, [bundle, rememberRoutine, viewModel]);
 
   useEffect(() => {
     onTreeChange?.(sharedModel?.tree ?? []);
@@ -171,7 +187,7 @@ function L5XLayoutDiffViewer({ comparison, captureIdentity, onParserNoticesChang
     closeTab,
     selectTab,
     pruneTabs,
-  } = useDiffTabs(captureIdentity);
+  } = useDiffTabs(rememberRoutine ? undefined : captureIdentity);
 
   const toggleNavigator = useCallback(() => {
     setShowNavigator((previousState) => !previousState);
@@ -192,10 +208,21 @@ function L5XLayoutDiffViewer({ comparison, captureIdentity, onParserNoticesChang
       return;
     }
     if (!viewModel || (activeTabId && viewModel.entitiesByTabId[activeTabId])) return;
+    const restored = requestedRoutine ? routineTabs.filter(routine => routine.id === requestedRoutine) : [];
+    if (restored.length === 1) {
+      openTab(restored[0].tab);
+      return;
+    }
     // A refreshed comparison may remove the active entry while other tabs remain.
     const fallback = tabs.find(tab => viewModel.entitiesByTabId[tab.id]) ?? viewModel.tabs[0];
     if (fallback && (activeTabId || viewModel.initialTabId)) openTab(fallback);
-  }, [activeTabId, isShared, linkedId, openTab, tabs, viewModel]);
+  }, [activeTabId, isShared, linkedId, openTab, requestedRoutine, routineTabs, tabs, viewModel]);
+
+  useEffect(() => {
+    if (!reportRoutine) return;
+    const routine = routineTabs.find(entry => entry.tab.id === activeTabId);
+    if (routine && routineTabs.filter(entry => entry.id === routine.id).length === 1) reportRoutine(routine.id);
+  }, [activeTabId, reportRoutine, routineTabs]);
 
   const handleOpenItem = useCallback((tabId: string) => {
     if (!viewModel) {

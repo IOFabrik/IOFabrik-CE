@@ -9,8 +9,8 @@ const CodeMirrorTextViewer = lazy(() => import('../text/CodeMirrorTextViewer'));
 const physicalPath = (subject: CapturedACDSubject) => subject.record.file.status === 'deleted' || subject.record.file.status === 'removed'
   ? subject.record.oldRevision.path : subject.record.newRevision.path;
 
-const CapturedFileDiff = memo(function CapturedFileDiff({ comparison, subject, repoPath, onRawOpened }: {
-  comparison: CapturedACDComparison; subject: CapturedACDSubject; repoPath: string; onRawOpened?: () => void;
+const CapturedFileDiff = memo(function CapturedFileDiff({ comparison, subject, repoPath, onRawOpened, onRetry }: {
+  comparison: CapturedACDComparison; subject: CapturedACDSubject; repoPath: string; onRawOpened?: () => void; onRetry?: () => void;
 }) {
   const previous = useMemo(() => capturedOriginal(comparison, subject, 'previous'), [comparison, subject]);
   const current = useMemo(() => capturedOriginal(comparison, subject, 'current'), [comparison, subject]);
@@ -34,7 +34,7 @@ const CapturedFileDiff = memo(function CapturedFileDiff({ comparison, subject, r
     </div>
     <div className="min-h-0 flex-1">
       <TextDiffViewer repoPath={repoPath} filePath={subject.record.file.path} oldPath={subject.record.file.oldPath}
-        fileStatus={subject.record.file.status} fileDiff={subject.record.fileDiff} showHeader={false} />
+        fileStatus={subject.record.file.status} fileDiff={subject.record.fileDiff} onRetry={onRetry} showHeader={false} />
     </div>
   </section>;
 });
@@ -68,9 +68,9 @@ const CapturedContextOriginal = memo(function CapturedContextOriginal({ comparis
   </section>;
 });
 
-export const ACDOriginalSource = memo(function ACDOriginalSource({ comparison, selectedId, contextSource, onSelect, repoPath, onRawOpened }: {
+export const ACDOriginalSource = memo(function ACDOriginalSource({ comparison, selectedId, contextSource, onSelect, repoPath, onRawOpened, onRetry }: {
   comparison: CapturedACDComparison; selectedId?: string; contextSource?: CapturedACDContextSource; onSelect: (id: string) => void;
-  repoPath: string; onRawOpened?: () => void;
+  repoPath: string; onRawOpened?: () => void; onRetry?: () => void;
 }) {
   const contextSubjects = contextSource ? comparison.rawSubjects.filter(subject => {
     const revision = contextSource.side === 'previous' ? subject.record.oldRevision : subject.record.newRevision;
@@ -91,6 +91,6 @@ export const ACDOriginalSource = memo(function ACDOriginalSource({ comparison, s
   return <CapturedRawFiles files={files} selectedId={contextId ?? selected?.id} onSelect={id => { if (id !== contextId) onSelect(id); }}>
     {source ? <CapturedContextOriginal comparison={comparison} source={source} />
       : selected && <CapturedFileDiff key={`${comparison.identity}:${selected.id}`} comparison={comparison} subject={selected} repoPath={repoPath}
-        onRawOpened={onRawOpened} />}
+        onRawOpened={onRawOpened} onRetry={onRetry} />}
   </CapturedRawFiles>;
 });

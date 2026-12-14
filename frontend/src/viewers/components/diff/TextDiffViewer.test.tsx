@@ -83,6 +83,29 @@ describe('TextDiffViewer', () => {
     expect(vi.mocked(DiffWorkingRaw).mock.calls).toEqual([['/repo', result.path], ['/repo', result.path]]);
   });
 
+  it('asks the capture owner to retry a preloaded failure', () => {
+    const captured = { path: 'Docs/captured-error.txt', status: 'modified', binary: false,
+      rawDiff: '', hasError: true, error: 'Could not load comparison.' };
+    const onRetry = vi.fn();
+    render(<TextDiffViewer repoPath="/repo" filePath={captured.path} fileDiff={captured}
+      textDiffSource={{ kind: 'working' }} onRetry={onRetry} />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry comparison' }));
+
+    expect(onRetry).toHaveBeenCalledOnce();
+    expect(DiffWorkingRaw).not.toHaveBeenCalled();
+  });
+
+  it('does not offer retry for preloaded evidence without an owner', () => {
+    const captured = { path: 'Docs/captured-error.txt', status: 'modified', binary: false,
+      rawDiff: '', hasError: true, error: 'Could not load comparison.' };
+    render(<TextDiffViewer repoPath="/repo" filePath={captured.path} fileDiff={captured} textDiffSource={{ kind: 'working' }} />);
+
+    expect(screen.getByText(captured.error)).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Retry comparison' })).not.toBeInTheDocument();
+    expect(DiffWorkingRaw).not.toHaveBeenCalled();
+  });
+
   it('loads commit history diffs from parent and commit refs', async () => {
     vi.mocked(DiffCommitFileRaw).mockResolvedValue({
       path: 'Docs/notes.txt',

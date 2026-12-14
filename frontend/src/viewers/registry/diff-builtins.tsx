@@ -24,6 +24,7 @@ function TextDiffEntry(request: DiffRenderRequest): JSX.Element {
       fileStatus={request.fileStatus}
       oldPath={request.oldPath}
       fileDiff={request.fileDiff as any}
+      onRetry={request.onRetryTextDiff}
       showHeader={request.showHeader}
     />
   );

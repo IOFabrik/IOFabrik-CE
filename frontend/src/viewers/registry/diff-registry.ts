@@ -12,6 +12,18 @@ export interface SharedPlcNavigation {
   onTreeChange: (tree: readonly OrganizerNode[]) => void;
 }
 
+/** Keeps the routine selected across an ACD comparison and a captured file preview. */
+export interface ACDRoutineSelection {
+  id?: string;
+  onSelect: (id: string) => void;
+}
+
+/** Keeps the organizer routine selected in an L5X comparison and its merged preview. */
+export interface L5XRoutineSelection {
+  id?: string;
+  onSelect: (id: string) => void;
+}
+
 export interface BinarySidePayload {
   readonly base64Data: string;
   readonly mimeType?: string;
@@ -35,6 +47,8 @@ export interface DiffRenderRequest {
   displayMode?: PlcDisplayMode;
   onDisplayModeChange?: (mode: PlcDisplayMode) => void;
   sharedPlcNavigation?: SharedPlcNavigation;
+  acdRoutineSelection?: ACDRoutineSelection;
+  l5xRoutineSelection?: L5XRoutineSelection;
   onPrettyStateChange?: (state: PlcComparisonState) => void;
   onRawOpened?: () => void;
   /** Outer review ownership and activation; standalone comparisons are active by default. */
@@ -43,6 +57,7 @@ export interface DiffRenderRequest {
   /** Skip shared content retention for comparisons owned by a single review. */
   cacheContents?: boolean;
   textDiffSource?: TextDiffSource;
+  onRetryTextDiff?: () => void;
   repoPath?: string | null;
   filePath: string;
   oldSide?: DiffSide;
