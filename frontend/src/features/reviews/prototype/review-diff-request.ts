@@ -32,32 +32,34 @@ export function reviewDiffRequests(file: ReviewFile, subject: ReviewSubject): Re
   const before = file.base;
   return sides.map(side => {
     const after = file[side];
+    const newPath = file.branchPaths?.[side] ?? file.path;
+    const renamedFrom = oldPath === newPath ? undefined : oldPath;
     const availability = file.comparisons?.[side];
     const error = before.state === 'unavailable' ? before.error : after.state === 'unavailable' ? after.error : availability?.rawError;
-    const status = before.state === 'absent' ? 'added' : after.state === 'absent' ? 'deleted' : file.previousPath ? 'renamed' : 'modified';
-    const request: DiffRenderRequest = { filePath: file.path, fileStatus: status, oldPath: file.previousPath, showHeader: false, cacheContents: false };
+    const status = before.state === 'absent' ? 'added' : after.state === 'absent' ? 'deleted' : renamedFrom ? 'renamed' : 'modified';
+    const request: DiffRenderRequest = { filePath: newPath, fileStatus: status, oldPath: renamedFrom, showHeader: false, cacheContents: false };
     const branch = side === 'current' ? subject.currentBranch : subject.incomingBranch;
     const heading = file.conflicted ? `Changes from ${branch}` : 'Diff';
     const comparison = { side, heading, request, rawAvailable: !error };
     if (file.format === 'acd') {
-      const capture = makeReviewACDCapture(file, before, after, error, availability?.prettyError);
+      const capture = makeReviewACDCapture({ ...file, path: newPath, previousPath: renamedFrom }, before, after, error, availability?.prettyError);
       request.capture = { kind: 'acd', value: capture };
       return { ...comparison, rawAvailable: capture.fileDiffs.some(record => !record.fileDiff.hasError) };
     }
     if (file.format === 'binary') {
       request.oldSide = binarySide(oldPath, before);
-      request.newSide = binarySide(file.path, after);
+      request.newSide = binarySide(newPath, after);
       request.binary = true;
       return request.oldSide && request.newSide && !error ? comparison
-        : { ...comparison, error: error ?? 'A content comparison is unavailable for this binary file.' };
+        : { ...comparison, rawAvailable: false, error: error ?? 'A content comparison is unavailable for this binary file.' };
     }
     const oldRevision = comparisonRevision(oldPath, before);
-    const newRevision = comparisonRevision(file.path, after);
-    const fileDiff = new RawDiffResult({ path: file.path, oldPath: file.previousPath, status,
+    const newRevision = comparisonRevision(newPath, after);
+    const fileDiff = new RawDiffResult({ path: newPath, oldPath: renamedFrom, status,
       hasError: Boolean(error), error, rawDiff: error ? '' : fixturePatch(oldRevision.content, newRevision.content) });
     if (file.format === 'l5x') {
       request.capture = { kind: 'l5x', value: new FileComparisonCapture({
-        identity: JSON.stringify([file.path, oldRevision.revision, newRevision.revision, error]), oldRevision, newRevision, fileDiff,
+        identity: JSON.stringify([oldPath, newPath, oldRevision.revision, newRevision.revision, error]), oldRevision, newRevision, fileDiff,
       }) };
       return comparison;
     }

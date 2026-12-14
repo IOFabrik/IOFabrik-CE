@@ -3,7 +3,7 @@ import type { ReviewFile, ReviewVersion } from './review-state';
 const root = 'RSLogix5000Content';
 const program = `${root}/Programs/MainProgram`;
 
-function startupVersion(preset: number): ReviewVersion {
+function startupVersion(preset: number, retryLimit: number): ReviewVersion {
   const content = [
     '<Routine Name="StartupDelay" Type="RLL">',
     '  <RLLContent>',
@@ -13,10 +13,15 @@ function startupVersion(preset: number): ReviewVersion {
     '</Routine>',
     '',
   ].join('\n');
+  const monitor = [
+    `StartupTimeoutMs := ${preset};`,
+    preset === 5000 ? 'StartupAlarm := StartupTimer.DN;' : 'StartupAlarm := StartupTimer.DN AND LineEnabled;',
+    '',
+  ].join('\n');
 
   return {
     state: 'present',
-    fingerprint: `startup-delay-${preset}`,
+    fingerprint: `startup-${preset}-retries-${retryLimit}`,
     content,
     previewFiles: {
       [`${root}/export-options.yaml`]: [
@@ -31,8 +36,11 @@ function startupVersion(preset: number): ReviewVersion {
       [`${root}/Tasks/MainTask.xml`]: '<Task Name="MainTask" Type="CONTINUOUS"><ScheduledPrograms><ScheduledProgram Name="MainProgram"/></ScheduledPrograms></Task>',
       [`${program}/MainProgram.xml`]: '<Program Name="MainProgram" MainRoutineName="StartupDelay"><Routines/></Program>',
       [`${program}/Routines/StartupDelay.xml`]: content,
+      [`${program}/Routines/StartupMonitor.xml`]: '<Routine Name="StartupMonitor" Type="ST"><STContent/></Routine>',
+      [`${program}/Routines/StartupMonitor.st`]: monitor,
       [`${root}/Tags/StartRequest.xml`]: '<Tag Name="StartRequest" TagType="Base" DataType="BOOL"/>',
       [`${root}/Tags/StartDelay.xml`]: '<Tag Name="StartDelay" TagType="Base" DataType="TIMER"/>',
+      [`${root}/Tags/StartupRetryLimit.xml`]: `<Tag Name="StartupRetryLimit" TagType="Base" DataType="DINT"><Data Format="Decorated"><DataValue DataType="DINT" Radix="Decimal" Value="${retryLimit}"/></Data></Tag>`,
       [`${root}/Tags/ReviewDiagnostics.xml`]: `<Tag Name="ReviewDiagnostics" TagType="Base" DataType="UnavailableReviewUDT"><Description>Review marker ${preset}</Description></Tag>`,
     },
   };
@@ -44,9 +52,16 @@ export const startupLadderConflict: ReviewFile = {
   format: 'acd',
   status: 'modified',
   conflicted: true,
-  base: startupVersion(5000),
-  current: startupVersion(7000),
-  incoming: startupVersion(9000),
+  base: startupVersion(5000, 3),
+  current: startupVersion(7000, 4),
+  incoming: startupVersion(9000, 5),
+};
+
+export const startupLadderChange: ReviewFile = {
+  ...startupLadderConflict,
+  conflicted: false,
+  current: startupLadderConflict.base,
+  merged: startupLadderConflict.incoming,
 };
 
 function alarmLimitsVersion(timeout: number, resetCondition: string): ReviewVersion {

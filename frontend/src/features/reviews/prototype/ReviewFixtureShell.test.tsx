@@ -50,6 +50,17 @@ describe('fixture task entry in the app shell', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Guard refresh #315' })).toHaveFocus());
   });
 
+  it('keeps returned files and the GitHub handoff visible for an incomplete request', async () => {
+    openFixtureShell();
+    fireEvent.click(screen.getByRole('button', { name: 'Reviews' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Startup checks #316' }));
+    expect(await screen.findByText('GitHub returned 3 of 4 changed files. Open on GitHub to see the full list.')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'logic/Startup.ACD' })).toBeVisible();
+    expect(screen.getByRole('link', { name: 'Open on GitHub' })).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Startup checks #316' })).toHaveFocus());
+  });
+
   it('associates each L5X Change Request checkbox with its branch and records at most one preference', async () => {
     openFixtureShell();
     fireEvent.click(screen.getByRole('button', { name: 'Reviews' }));
@@ -99,11 +110,33 @@ describe('fixture task entry in the app shell', () => {
     fireEvent.click(sync);
     const syncDialog = screen.getByRole('dialog', { name: 'Sync mixer-controls' });
     fireEvent.click(within(syncDialog).getByRole('button', { name: 'Cancel Sync' }));
-    await waitFor(() => expect(sync).toHaveFocus());
+    const confirmation = screen.getByRole('alertdialog', { name: 'Cancel Sync?' });
+    fireEvent.click(within(confirmation).getByRole('button', { name: 'Cancel Sync' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Merge' })).toHaveFocus());
+    expect(screen.getByText('Sync canceled. Your local branch was restored.')).toBeVisible();
+  });
+
+  it('keeps recovery choices on Back, and stops offering recovery after confirmed cancellation', async () => {
+    openFixtureShell();
     const resolve = screen.getByRole('button', { name: 'Resume merge' });
     fireEvent.click(resolve);
     const recoveryWorkspace = screen.getByRole('region', { name: 'Resume the mixer merge' });
+    await within(recoveryWorkspace).findByRole('heading', { name: 'Startup.ACD' });
+    const browse = within(recoveryWorkspace).queryByRole('button', { name: 'Browse changed files' });
+    if (browse) fireEvent.click(browse);
+    expect(screen.getByRole('button', { name: 'settings/mixer.ini' })).toHaveAccessibleDescription('Choice saved');
+    fireEvent.click(within(recoveryWorkspace).getByRole('button', { name: 'Back to summary' }));
     fireEvent.click(within(recoveryWorkspace).getByRole('button', { name: 'Back' }));
     await waitFor(() => expect(screen.getByRole('button', { name: 'Resume merge' })).toHaveFocus());
+    fireEvent.click(screen.getByRole('button', { name: 'Resume merge' }));
+    const reopened = screen.getByRole('region', { name: 'Resume the mixer merge' });
+    await within(reopened).findByRole('heading', { name: 'Startup.ACD' });
+    const reopenBrowse = within(reopened).queryByRole('button', { name: 'Browse changed files' });
+    if (reopenBrowse) fireEvent.click(reopenBrowse);
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel merge' }));
+    const confirmation = screen.getByRole('alertdialog', { name: 'Cancel merge?' });
+    fireEvent.click(within(confirmation).getByRole('button', { name: 'Cancel merge' }));
+    expect(await screen.findByText('Merge canceled. main is back to its pre-merge state.')).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Resume merge' })).not.toBeInTheDocument();
   });
 });

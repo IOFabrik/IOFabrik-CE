@@ -5,6 +5,7 @@ import '../../../viewers/registry/diff-builtins';
 import { resolveDiffViewer } from '../../../viewers/registry/diff-registry';
 import { binaryReviewFiles } from './review-binary-fixtures';
 import { reviewDiffRequests } from './review-diff-request';
+import { galleryEdgeFiles } from './review-gallery-edge-fixtures';
 import type { ReviewFile, ReviewSubject } from './review-state';
 
 const subject: ReviewSubject = {
@@ -50,6 +51,36 @@ describe('review diff requests', () => {
       expect(patch).toBeInstanceOf(RawDiffResult);
       expect((patch as RawDiffResult).rawDiff).toContain(`-speed=100\n+speed=${speed}\n`);
     }
+  });
+
+  it('uses the captured path on each branch of a rename conflict', () => {
+    const [renamed] = galleryEdgeFiles;
+    const [current, incoming] = reviewDiffRequests(renamed, subject);
+
+    expect(current.request).toMatchObject({
+      filePath: 'notes/handshake-timing.txt', oldPath: 'notes/hmi-handshake.txt', fileStatus: 'renamed',
+    });
+    expect(incoming.request).toMatchObject({
+      filePath: 'notes/hmi-handshake.txt', oldPath: undefined, fileStatus: 'modified',
+    });
+    expect((current.request.fileDiff as RawDiffResult).rawDiff).toContain('-ack_timeout_ms = 1000\n+ack_timeout_ms = 1500');
+    expect((incoming.request.fileDiff as RawDiffResult).rawDiff).toContain('-ack_timeout_ms = 1000\n+ack_timeout_ms = 2000');
+  });
+
+  it('preserves both binary captures when no content comparison is available', () => {
+    const [, binary] = galleryEdgeFiles;
+    const [current, incoming] = reviewDiffRequests(binary, subject);
+
+    expect(current.request).toMatchObject({
+      fileStatus: 'modified', newSide: { kind: 'captured-binary', identity: 'panel-settings-2' },
+    });
+    expect(incoming.request).toMatchObject({
+      fileStatus: 'renamed', newSide: { kind: 'captured-binary', identity: 'panel-settings-3' },
+    });
+    expect([current, incoming].map(side => side.rawAvailable)).toEqual([false, false]);
+    expect([current, incoming].map(side => side.error)).toEqual([
+      'A content comparison is unavailable.', 'A content comparison is unavailable.',
+    ]);
   });
 
   it.each(binaryReviewFiles)('routes $path using its captured bytes', (file) => {

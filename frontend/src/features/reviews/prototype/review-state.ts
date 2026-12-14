@@ -14,7 +14,7 @@ export interface ReviewSubject {
   actionLabel: string;
   readOnly: boolean;
   requestUrl?: string;
-  request?: { number: number; author: string; reviewDecision: string };
+  request?: { number: number; author: string; reviewDecision: string; updatedAt: string };
 }
 
 export type ReviewVersion =
@@ -31,6 +31,7 @@ export interface ReviewFile {
   id: string;
   path: string;
   previousPath?: string;
+  branchPaths?: Partial<Record<ReviewSide, string>>;
   format: 'acd' | 'l5x' | 'text' | 'binary';
   status: FileStatusType;
   conflicted: boolean;
@@ -44,6 +45,8 @@ export interface ReviewFile {
 export interface ReviewEvidence {
   revision: string;
   files: readonly ReviewFile[];
+  totalFileCount?: number;
+  recovery?: { selectedFileId: string; choices: ReviewSession['choices'] };
 }
 
 export interface ReviewView {
@@ -74,6 +77,7 @@ export interface ReviewState {
 export type ReviewAction =
   | { type: 'open'; subject: ReviewSubject }
   | { type: 'close' }
+  | { type: 'discard'; subjectId: string }
   | { type: 'select-file'; fileId: string | null }
   | { type: 'set-view'; view: Partial<ReviewView>; subjectId?: string; file?: ReviewFile }
   | { type: 'mark-stale' }
@@ -86,7 +90,9 @@ const initialView: ReviewView = { comparison: 'diff', mode: 'pretty', rawOpened:
 export const initialReviewState: ReviewState = { activeSubjectId: null, sessions: {} };
 
 export function canChooseReviewSide(file: ReviewFile, side: ReviewSide, rawOpened: boolean, rawRequired?: boolean): boolean {
-  if (!file.conflicted || file.format === 'binary' || file[side].state === 'unavailable') return false;
+  const version = file[side];
+  if (!file.conflicted || version.state === 'unavailable') return false;
+  if (file.format === 'binary') return version.state === 'absent' || version.binary !== undefined;
   const needsRaw = rawRequired ?? Object.values(file.comparisons ?? {}).some(panel => panel.prettyError && !panel.rawError);
   return rawOpened || !needsRaw;
 }
@@ -120,6 +126,19 @@ export function reviewReducer(state: ReviewState, action: ReviewAction): ReviewS
   const file = session.evidence?.files.find(candidate => candidate.id === session.selectedFileId);
 
   switch (action.type) {
+    case 'discard':
+      // Keep the attempt number so a late capture cannot publish into a reopened session.
+      if (action.subjectId !== session.subject.id) return state;
+      return {
+        activeSubjectId: null,
+        sessions: {
+          ...state.sessions,
+          [action.subjectId]: {
+            subject: session.subject, attempt: session.attempt, selectedFileId: null,
+            choices: {}, view: initialView, checking: false, stale: false,
+          },
+        },
+      };
     case 'select-file':
       if (action.fileId === session.selectedFileId) return state;
       if (action.fileId && !session.evidence?.files.some(candidate => candidate.id === action.fileId)) return state;
@@ -135,12 +154,15 @@ export function reviewReducer(state: ReviewState, action: ReviewAction): ReviewS
     case 'succeeded': {
       if (!session.checking || action.subjectId !== session.subject.id || action.attempt !== session.attempt) return state;
       const previousFiles = new Map(session.evidence?.files.map(previous => [previous.id, previous]));
+      const restored = session.evidence ? undefined : action.evidence.recovery;
       const choices: ReviewSession['choices'] = {};
       for (const next of action.evidence.files) {
-        const choice = session.choices[next.id];
-        if (choice && sameInputs(previousFiles.get(next.id), next)) choices[next.id] = choice;
+        const choice = restored?.choices[next.id] ?? session.choices[next.id];
+        if (choice && (restored ? canChooseReviewSide(next, choice, false) : sameInputs(previousFiles.get(next.id), next))) {
+          choices[next.id] = choice;
+        }
       }
-      const selection = action.evidence.files.find(next => next.id === session.selectedFileId);
+      const selection = action.evidence.files.find(next => next.id === (session.selectedFileId ?? restored?.selectedFileId));
       const inputsUnchanged = selection !== undefined && sameInputs(file, selection);
       return update({
         ...session,
@@ -177,6 +199,7 @@ export function reviewReducer(state: ReviewState, action: ReviewAction): ReviewS
 function sameInputs(previous: ReviewFile | undefined, next: ReviewFile): boolean {
   return Boolean(previous?.conflicted && next.conflicted && previous.path === next.path
     && previous.previousPath === next.previousPath && previous.status === next.status
+    && previous.branchPaths?.current === next.branchPaths?.current && previous.branchPaths?.incoming === next.branchPaths?.incoming
     && sameVersion(previous.base, next.base)
     && sameVersion(previous.current, next.current)
     && sameVersion(previous.incoming, next.incoming));

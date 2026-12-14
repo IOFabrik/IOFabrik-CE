@@ -13,8 +13,8 @@ import {
 import { reviewStatusFromDecision, reviewStatusLabel } from '../lib/change-request-presentation';
 import { ReviewFileViewer } from './ReviewFileViewer';
 import { loadReviewFixture } from './review-fixtures';
-import { initialReviewState, reviewReducer, type ReviewFile, type ReviewSession, type ReviewSide, type ReviewSubject, type ReviewView } from './review-state';
-import { ReviewSyncDialog } from './ReviewSyncDialog';
+import { canChooseReviewSide, initialReviewState, reviewReducer, type ReviewFile, type ReviewSession, type ReviewSide, type ReviewSubject, type ReviewView } from './review-state';
+import { ReviewSyncDialog, type ReviewSyncStage } from './ReviewSyncDialog';
 
 const emptyFiles: readonly ReviewFile[] = [];
 const filesHeadingId = 'review-prototype-files';
@@ -31,22 +31,27 @@ const fileStatuses = {
   untracked: ['Added', 'text-theme-success'],
 } as const;
 
+export type ReviewTaskOutcome =
+  | { kind: 'merge-saved' | 'merge-canceled'; branch: string; recovery: boolean }
+  | { kind: 'sync-complete' | 'sync-canceled'; branch: string };
+
 interface ReviewPrototypeProps {
   subject: ReviewSubject | null;
   onBack: () => void;
+  onTaskOutcome: (outcome: ReviewTaskOutcome) => void;
   mergeTargets?: readonly string[];
   onMergeTargetChange?: (branch: string) => void;
   renderShell: (slots: { sidebar: ReactNode; main: ReactNode; dialog?: ReactNode; onSimulateBranchUpdate?: () => void }) => ReactNode;
 }
 
-export function ReviewPrototype({ subject: review, onBack, mergeTargets, onMergeTargetChange, renderShell }: ReviewPrototypeProps): ReactNode {
+export function ReviewPrototype({ subject: review, onBack, onTaskOutcome, mergeTargets, onMergeTargetChange, renderShell }: ReviewPrototypeProps): ReactNode {
   const { sidebarCollapsed, setSidebarCollapsed } = useLayout();
   const { isCompactTopBar } = useWindowSize();
   const [state, dispatch] = useReducer(reviewReducer, initialReviewState);
   const [summaryFor, setSummaryFor] = useState<string>();
   const [focusRequest, setFocusRequest] = useState<{ path?: string }>();
-  const [applied, setApplied] = useState<{ revision: string; choices: ReviewSession['choices'] }>();
-  const [confirmMerge, setConfirmMerge] = useState(false);
+  const [confirmation, setConfirmation] = useState<'merge' | 'cancel-recovery'>();
+  const [syncStage, setSyncStage] = useState<ReviewSyncStage>('review');
   const confirmationId = useId();
   const refreshAttempts = useRef(new Map<string, number>());
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -59,7 +64,7 @@ export function ReviewPrototype({ subject: review, onBack, mergeTargets, onMerge
 
   useEffect(() => {
     setSummaryFor(undefined);
-    setConfirmMerge(false);
+    setConfirmation(undefined);
     dispatch(review ? { type: 'open', subject: review } : { type: 'close' });
   }, [review]);
 
@@ -139,9 +144,11 @@ export function ReviewPrototype({ subject: review, onBack, mergeTargets, onMerge
   const conflicts = files.filter(item => item.conflicted);
   const pending = review.readOnly ? conflicts.length : conflicts.filter(item => !session?.choices[item.id]).length;
   const conflictLabel = `${pending} ${pending === 1 ? 'conflict' : 'conflicts'}`;
-  const blockedConflict = conflicts.some(item => item.format === 'binary'
-    || item.current.state === 'unavailable' && item.incoming.state === 'unavailable');
-  const complete = Boolean(applied && applied.revision === session?.evidence?.revision && applied.choices === session?.choices);
+  const blockedConflict = conflicts.some(item =>
+    !canChooseReviewSide(item, 'current', true) && !canChooseReviewSide(item, 'incoming', true));
+  const isRecovery = review.kind === 'merge-recovery';
+  const cancelRecovery = confirmation === 'cancel-recovery';
+  const totalFileCount = session?.evidence?.totalFileCount ?? files.length;
   let blockedReason: string | undefined;
   if (!review.readOnly) {
     if (waiting || session?.checking) blockedReason = 'Checking changed files…';
@@ -150,8 +157,15 @@ export function ReviewPrototype({ subject: review, onBack, mergeTargets, onMerge
     else if (blockedConflict) blockedReason = 'A file is blocked because no version is available to choose.';
     else if (pending) blockedReason = `${pending} ${pending === 1 ? 'file needs' : 'files need'} a choice.`;
   }
+  const finish = (outcome: ReviewTaskOutcome): void => {
+    dispatch({ type: 'discard', subjectId: review.id });
+    refreshAttempts.current.delete(review.id);
+    setConfirmation(undefined);
+    if (review.kind === 'sync') setSyncStage('review');
+    onTaskOutcome(outcome);
+  };
   const apply = (): void => {
-    if (session?.evidence && !blockedReason) setApplied({ revision: session.evidence.revision, choices: session.choices });
+    if (session?.evidence && !blockedReason) finish({ kind: 'merge-saved', branch: review.currentBranch, recovery: isRecovery });
   };
   const refresh = session ? () => load(session) : undefined;
   const onSimulateBranchUpdate = session?.evidence && !stale && !session.checking
@@ -159,6 +173,10 @@ export function ReviewPrototype({ subject: review, onBack, mergeTargets, onMerge
   const fileViewer = file && session
     ? <ReviewFileViewer key={`${review.id}/${file.id}`} file={file} session={session} onView={changeView} onChoose={choose} />
     : null;
+  const choiceHelp = review.readOnly ? 'Selections stay in this review. Resolve conflicts on GitHub.'
+    : session?.view.rawRequired && !session.view.rawOpened ? 'Open the raw diff to compare both versions before choosing.'
+    : file?.current.state === 'absent' || file?.incoming.state === 'absent' ? 'Keeping the deleted version removes this file from the merge.'
+    : 'Each choice applies to the whole file.';
 
   if (review.kind === 'sync') return renderShell({
     sidebar: null,
@@ -166,7 +184,10 @@ export function ReviewPrototype({ subject: review, onBack, mergeTargets, onMerge
     onSimulateBranchUpdate,
     dialog: <ReviewSyncDialog subject={review} hasFile={Boolean(file)} waiting={waiting}
       blockedReason={blockedReason} stale={stale} error={error} refreshing={session?.checking} onRefresh={refresh}
-      complete={complete} onApply={apply} onClose={onBack}>{fileViewer}</ReviewSyncDialog>,
+      fileName={file?.path} stage={syncStage} onStageChange={setSyncStage}
+      onCancel={() => finish({ kind: 'sync-canceled', branch: review.currentBranch })}
+      onComplete={() => finish({ kind: 'sync-complete', branch: review.currentBranch })}
+      onClose={onBack}>{fileViewer}</ReviewSyncDialog>,
   });
 
   const footer = review.requestUrl ? <>
@@ -181,12 +202,14 @@ export function ReviewPrototype({ subject: review, onBack, mergeTargets, onMerge
       <ExternalLink size={ICON_SIZES.sm} aria-hidden="true" /> {review.actionLabel}
     </a>
   </> : <>
-    {blockedReason && <p>{blockedReason}</p>}
-    {complete && <p>Fixture review complete.</p>}
-    <Button size="sm" disabled={Boolean(blockedReason) || complete}
-      onClick={review.kind === 'merge' ? () => setConfirmMerge(true) : apply}>
-      <GitMerge size={ICON_SIZES.sm} aria-hidden="true" /> {review.actionLabel}
-    </Button>
+    <p>{blockedReason ?? (isRecovery ? 'Saves the merge on this computer.' : 'Creates one local commit.')}</p>
+    <div className="flex flex-wrap gap-2">
+      <Button size="sm" disabled={Boolean(blockedReason)}
+        onClick={review.kind === 'merge' ? () => setConfirmation('merge') : apply}>
+        <GitMerge size={ICON_SIZES.sm} aria-hidden="true" /> {review.actionLabel}
+      </Button>
+      {isRecovery && <Button size="sm" variant="secondary" onClick={() => setConfirmation('cancel-recovery')}>Cancel merge</Button>}
+    </div>
   </>;
 
   return renderShell({
@@ -212,8 +235,15 @@ export function ReviewPrototype({ subject: review, onBack, mergeTargets, onMerge
           )}
           {stale ? <Badge variant="warning">Out of date</Badge>
             : waiting ? <span className="text-xs text-theme-muted">Checking</span>
-            : pending > 0 && <Badge variant="warning">{conflictLabel}</Badge>}
+            : pending > 0 ? <Badge variant="warning">{conflictLabel}</Badge>
+            : !review.readOnly && !blockedReason && <Badge variant="success">Ready to merge</Badge>}
         </header>
+        {totalFileCount > files.length && (
+          <div className="flex shrink-0 items-center gap-3 border-b border-shell-divider bg-viewer-header px-4 py-2.5 text-sm text-theme-secondary" role="status">
+            <AlertCircle size={ICON_SIZES.sm} className="shrink-0" aria-hidden="true" />
+            <p>GitHub returned {files.length} of {totalFileCount} changed files. Open on GitHub to see the full list.</p>
+          </div>
+        )}
         {(stale || error) && (
           <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-shell-divider px-4 py-3 text-sm" role="status">
             <div className="flex min-w-0 items-center gap-3">
@@ -264,20 +294,25 @@ export function ReviewPrototype({ subject: review, onBack, mergeTargets, onMerge
           <>
             {fileViewer}
             {file.conflicted && <footer className="shrink-0 border-t border-shell-divider bg-viewer-header px-4 py-3 text-xs text-theme-secondary">
-              {review.readOnly ? 'Selections stay in this review. Resolve conflicts on GitHub.' : 'Each choice applies to the whole file.'}
+              {choiceHelp}
             </footer>}
           </>
         )}
-        {confirmMerge && <AlertDialog open onOpenChange={setConfirmMerge}>
+        {confirmation && <AlertDialog open onOpenChange={(open) => { if (!open) setConfirmation(undefined); }}>
           <AlertDialogContent size="sm" aria-labelledby={confirmationId} aria-describedby={confirmationId + '-description'}
             className="text-theme-primary">
             <AlertDialogHeader>
-              <AlertDialogTitle id={confirmationId}>Merge into {review.currentBranch}?</AlertDialogTitle>
-              <AlertDialogDescription id={confirmationId + '-description'}>Save the reviewed changes from {review.incomingBranch} as one local commit.</AlertDialogDescription>
+              <AlertDialogTitle id={confirmationId}>{cancelRecovery ? 'Cancel merge?' : `Merge into ${review.currentBranch}?`}</AlertDialogTitle>
+              <AlertDialogDescription id={confirmationId + '-description'}>
+                {cancelRecovery ? `Restore ${review.currentBranch} to the state it was in before this merge started.`
+                  : `Save the reviewed changes from ${review.incomingBranch} as one local commit.`}
+              </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>
-              <AlertDialogCancel>Back to review</AlertDialogCancel>
-              <AlertDialogAction onClick={apply}>Merge</AlertDialogAction>
+              <AlertDialogCancel>{cancelRecovery ? 'Keep reviewing' : 'Back to review'}</AlertDialogCancel>
+              {cancelRecovery ? <AlertDialogAction variant="destructive"
+                onClick={() => finish({ kind: 'merge-canceled', branch: review.currentBranch, recovery: true })}>Cancel merge</AlertDialogAction>
+                : <AlertDialogAction variant="default" onClick={apply}>Merge</AlertDialogAction>}
             </AlertDialogFooter>
           </AlertDialogContent>
         </AlertDialog>}

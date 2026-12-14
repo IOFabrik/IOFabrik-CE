@@ -1,5 +1,5 @@
 import { useRef, useState, type ReactNode } from 'react';
-import { ArrowRight, ChevronRight, FileCode, Files, FileText, FolderGit2, GitBranch, GitPullRequest, Merge, Moon, RefreshCw, Search, Sun, TriangleAlert } from 'lucide-react';
+import { ArrowRight, Check, ChevronRight, FileCode, Files, FileText, FolderGit2, GitBranch, GitPullRequest, Merge, Moon, RefreshCw, Search, Sun, TriangleAlert } from 'lucide-react';
 import { useLayout } from '../../../context';
 import { ICON_SIZES, VIEWS, type ViewType } from '../../../shared/constants';
 import { Button, Input, Select, Switch, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../../shared/ui';
@@ -11,24 +11,23 @@ import { SyncAction, TopBarFrame } from '../../../widgets/layout/TopBar';
 import { windowControlProps } from '../../../widgets/layout/WindowControls';
 import { reviewStatusFromDecision, reviewStatusLabel } from '../lib/change-request-presentation';
 import { reviewSubjects } from './review-fixtures';
-import { ReviewPrototype } from './ReviewPrototype';
+import { ReviewPrototype, type ReviewTaskOutcome } from './ReviewPrototype';
 import type { ReviewSubject } from './review-state';
 
 type Entry = { subject: ReviewSubject; returnView: ViewType };
 
 const taskViews = [VIEWS.EXPLORER, VIEWS.REVIEWS];
 const mergeSubjects = reviewSubjects.filter((review) => review.kind === 'merge');
-const changeRequest = reviewSubjects.find((review) => review.kind === 'change-request')!;
 const sync = reviewSubjects.find((review) => review.kind === 'sync')!;
 const recovery = reviewSubjects.find((review) => review.kind === 'merge-recovery')!;
 const branch = sync.currentBranch;
-const fixtureRequest = {
-  ...changeRequest.request!,
-  reviewStatus: reviewStatusFromDecision(changeRequest.request?.reviewDecision),
-  updatedAt: '2026-12-04T10:00:00Z',
-};
-const fixtureUpdatedDate = new Intl.DateTimeFormat(undefined, { year: 'numeric', month: 'short', day: 'numeric' })
-  .format(Date.parse(fixtureRequest.updatedAt));
+const fixtureRequests = reviewSubjects.flatMap(subject => subject.request ? [{
+  subject,
+  ...subject.request,
+  reviewStatus: reviewStatusFromDecision(subject.request.reviewDecision),
+}] : []);
+const requestDate = new Intl.DateTimeFormat(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+const requestAuthors = [...new Set(fixtureRequests.map(request => request.author))];
 
 export default function ReviewFixtureShell(): JSX.Element {
   const { activeView, setActiveView, setSidebarCollapsed, theme, setTheme, developerModeEnabled, setDeveloperModeEnabled } = useLayout();
@@ -37,8 +36,13 @@ export default function ReviewFixtureShell(): JSX.Element {
   const [requestSearch, setRequestSearch] = useState('');
   const [requestAuthor, setRequestAuthor] = useState('all');
   const [requestReview, setRequestReview] = useState('all');
+  const [requestOrder, setRequestOrder] = useState('updated');
+  const [outcome, setOutcome] = useState<ReviewTaskOutcome>();
+  const [syncPaused, setSyncPaused] = useState(false);
+  const [syncCompleted, setSyncCompleted] = useState(false);
+  const [recoveryFinished, setRecoveryFinished] = useState(false);
   const mergeButton = useRef<HTMLButtonElement>(null);
-  const requestButton = useRef<HTMLButtonElement>(null);
+  const requestButtons = useRef(new Map<string, HTMLButtonElement>());
   const syncButton = useRef<HTMLButtonElement>(null);
   const recoveryButton = useRef<HTMLButtonElement>(null);
   const isDark = theme === 'dark'
@@ -46,6 +50,7 @@ export default function ReviewFixtureShell(): JSX.Element {
   const showingRequests = activeView === VIEWS.REVIEWS && !entry;
 
   function openReview(subject: ReviewSubject): void {
+    setOutcome(undefined);
     setEntry({ subject, returnView: entry?.returnView ?? activeView });
     if (subject.kind !== 'sync') setActiveView(VIEWS.REVIEWS);
     setSidebarCollapsed(false);
@@ -60,22 +65,41 @@ export default function ReviewFixtureShell(): JSX.Element {
 
   function closeReview(): void {
     if (!entry) return;
-    const focusTarget = {
-      merge: mergeButton,
-      'change-request': requestButton,
-      sync: syncButton,
-      'merge-recovery': recoveryButton,
-    }[entry.subject.kind];
+    if (entry.subject.kind === 'sync') setSyncPaused(true);
     setEntry(null);
     setActiveView(entry.returnView);
     setSidebarCollapsed(false);
-    requestAnimationFrame(() => focusTarget.current?.focus());
+    requestAnimationFrame(() => {
+      const focusTarget = {
+        merge: mergeButton.current,
+        'change-request': requestButtons.current.get(entry.subject.id),
+        sync: syncButton.current,
+        'merge-recovery': recoveryButton.current,
+      }[entry.subject.kind];
+      focusTarget?.focus();
+    });
   }
 
-  const requestMatchesFilter = (requestAuthor === 'all' || requestAuthor === fixtureRequest.author)
-    && (requestReview === 'all' || requestReview === fixtureRequest.reviewStatus)
-    && [changeRequest.title, String(fixtureRequest.number), fixtureRequest.author, changeRequest.currentBranch, changeRequest.incomingBranch]
-      .some((value) => value.toLocaleLowerCase().includes(requestSearch.trim().toLocaleLowerCase()));
+  function finishReview(result: ReviewTaskOutcome): void {
+    setOutcome(result);
+    if (result.kind === 'sync-complete') setSyncCompleted(true);
+    if (result.kind === 'sync-complete' || result.kind === 'sync-canceled') setSyncPaused(false);
+    if ('recovery' in result && result.recovery) setRecoveryFinished(true);
+    setEntry(null);
+    setActiveView(VIEWS.EXPLORER);
+    setSidebarCollapsed(false);
+    requestAnimationFrame(() => mergeButton.current?.focus());
+  }
+
+  const visibleRequests = fixtureRequests.filter(request => (requestAuthor === 'all' || requestAuthor === request.author)
+    && (requestReview === 'all' || requestReview === request.reviewStatus)
+    && [request.subject.title, String(request.number), request.author, request.subject.currentBranch, request.subject.incomingBranch]
+      .some((value) => value.toLocaleLowerCase().includes(requestSearch.trim().toLocaleLowerCase())))
+    .sort((left, right) => requestOrder === 'updated' ? right.updatedAt.localeCompare(left.updatedAt) : left.updatedAt.localeCompare(right.updatedAt));
+  const outcomeText = outcome?.kind === 'merge-saved' ? `Merge saved on ${outcome.branch}.`
+    : outcome?.kind === 'merge-canceled' ? `Merge canceled. ${outcome.branch} is back to its pre-merge state.`
+    : outcome?.kind === 'sync-complete' ? `${outcome.branch} is synced with GitHub.`
+    : outcome?.kind === 'sync-canceled' ? 'Sync canceled. Your local branch was restored.' : undefined;
 
   function renderShell({ sidebar, main, dialog, onSimulateBranchUpdate }: {
     sidebar: ReactNode;
@@ -106,11 +130,11 @@ export default function ReviewFixtureShell(): JSX.Element {
                 <SyncAction
                   buttonRef={syncButton}
                   onClick={() => openReview(sync)}
-                  description="Review shared mixer updates."
-                  incoming={2}
-                  outgoing={1}
+                  description={syncCompleted ? 'No changes to sync.' : syncPaused ? 'Continue the paused Sync.' : 'Review shared mixer updates.'}
+                  incoming={syncCompleted ? 0 : 2}
+                  outgoing={syncCompleted ? 0 : 1}
                   syncing={Boolean(dialog)}
-                  disabled={Boolean(dialog)}
+                  disabled={Boolean(dialog) || syncCompleted}
                 />
                 <Button
                   variant="ghost"
@@ -168,14 +192,15 @@ export default function ReviewFixtureShell(): JSX.Element {
                         placeholder="Search Change Requests" className="border border-theme-default bg-theme-base pl-9" />
                     </div>
                     <Select value={requestAuthor} onValueChange={setRequestAuthor} className="w-36 bg-theme-base"
-                      options={[{ value: 'all', label: 'All authors' }, { value: fixtureRequest.author, label: fixtureRequest.author }]} />
+                      options={[{ value: 'all', label: 'All authors' }, ...requestAuthors.map(author => ({ value: author, label: author }))]} />
                     <Select value={requestReview} onValueChange={setRequestReview} className="w-36 bg-theme-base"
                       options={[
                         { value: 'all', label: 'All review states' },
                         { value: 'pending', label: reviewStatusLabel('pending') },
                         { value: 'approved', label: reviewStatusLabel('approved') },
                       ]} />
-                    <Select value="updated" disabled className="w-36 bg-theme-base" options={[{ value: 'updated', label: 'Recently updated' }]} />
+                    <Select value={requestOrder} onValueChange={setRequestOrder} className="w-36 bg-theme-base"
+                      options={[{ value: 'updated', label: 'Recently updated' }, { value: 'oldest', label: 'Oldest updated' }]} />
                     <span title="Refreshing Change Requests requires a connected repository">
                       <Button variant="ghost" size="icon" aria-label="Refresh Change Requests" disabled>
                         <RefreshCw size={ICON_SIZES.sm} aria-hidden="true" />
@@ -199,21 +224,26 @@ export default function ReviewFixtureShell(): JSX.Element {
                         </TableRow>
                       </TableHeader>
                       <TableBody>
-                        {requestMatchesFilter ? (
-                          <TableRow>
+                        {visibleRequests.length > 0 ? visibleRequests.map(request => (
+                          <TableRow key={request.subject.id}>
                             <TableCell className="min-w-52">
-                              <button ref={requestButton} type="button" className="rounded-sm text-left font-semibold hover:underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-theme-primary"
-                                onClick={() => openReview(changeRequest)}>
-                                {changeRequest.title} <span className="font-normal text-theme-muted">#{fixtureRequest.number}</span>
+                              <button ref={button => {
+                                if (button) requestButtons.current.set(request.subject.id, button);
+                                else requestButtons.current.delete(request.subject.id);
+                              }} type="button" className="rounded-sm text-left font-semibold hover:underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-theme-primary"
+                                onClick={() => openReview(request.subject)}>
+                                {request.subject.title} <span className="font-normal text-theme-muted">#{request.number}</span>
                               </button>
-                              <p className="mt-1 break-words font-mono text-xs text-theme-secondary">{changeRequest.incomingBranch} → {changeRequest.currentBranch}</p>
+                              <p className="mt-1 break-words font-mono text-xs text-theme-secondary">{request.subject.incomingBranch} → {request.subject.currentBranch}</p>
                             </TableCell>
-                            <TableCell className="whitespace-nowrap">{fixtureRequest.author}</TableCell>
-                            <TableCell className="whitespace-nowrap">{reviewStatusLabel(fixtureRequest.reviewStatus)}</TableCell>
-                            <TableCell className="whitespace-nowrap text-theme-muted"><time dateTime={fixtureRequest.updatedAt}>{fixtureUpdatedDate}</time></TableCell>
+                            <TableCell className="whitespace-nowrap">{request.author}</TableCell>
+                            <TableCell className="whitespace-nowrap">{reviewStatusLabel(request.reviewStatus)}</TableCell>
+                            <TableCell className="whitespace-nowrap text-theme-muted">
+                              <time dateTime={request.updatedAt}>{requestDate.format(new Date(request.updatedAt))}</time>
+                            </TableCell>
                             <TableCell><ChevronRight size={ICON_SIZES.sm} className="text-theme-muted" aria-hidden="true" /></TableCell>
                           </TableRow>
-                        ) : (
+                        )) : (
                           <TableRow>
                             <TableCell colSpan={5} className="py-8 text-center text-theme-muted">No Change Requests match the search and filters.</TableCell>
                           </TableRow>
@@ -228,7 +258,14 @@ export default function ReviewFixtureShell(): JSX.Element {
                 <header className="shrink-0 border-b border-theme-default px-5 py-4">
                   <h1 className="text-sm font-semibold">Mixer Station</h1>
                 </header>
-                {!dialog && (
+                {outcomeText && !dialog && <div role="status" className="mx-5 mt-3.5 flex items-center gap-2 rounded-md border border-theme-success bg-theme-success px-3 py-3 text-sm text-theme-primary">
+                  <Check size={ICON_SIZES.sm} className="shrink-0 text-theme-success" aria-hidden="true" />
+                  <p>{outcomeText}</p>
+                </div>}
+                {syncPaused && !outcomeText && !dialog && <p className="mx-5 mt-3.5 rounded-md border border-shell-divider px-3 py-3 text-sm text-theme-secondary">
+                  Sync is paused. Use Sync to continue.
+                </p>}
+                {!dialog && !outcomeText && !recoveryFinished && (
                   <section aria-labelledby="fixture-recovery-heading" className="mx-5 mt-3.5 flex flex-wrap items-center gap-3 rounded-md border border-theme-default p-3">
                     <TriangleAlert size={ICON_SIZES.md} className="shrink-0 text-orange-600 dark:text-orange-400" aria-hidden="true" />
                     <div className="min-w-48 flex-1">
@@ -254,7 +291,7 @@ export default function ReviewFixtureShell(): JSX.Element {
     );
   }
 
-  return <ReviewPrototype subject={entry?.subject ?? null} onBack={closeReview} renderShell={renderShell}
+  return <ReviewPrototype subject={entry?.subject ?? null} onBack={closeReview} onTaskOutcome={finishReview} renderShell={renderShell}
     mergeTargets={mergeSubjects.map((subject) => subject.currentBranch)} onMergeTargetChange={selectMergeTarget} />;
 }
 

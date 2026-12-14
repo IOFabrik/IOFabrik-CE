@@ -1,11 +1,11 @@
 import { lazy, Suspense, useCallback, useMemo, useState } from 'react';
-import { Cpu } from 'lucide-react';
+import { Cpu, Info } from 'lucide-react';
 
+import { ICON_SIZES } from '../../../shared/constants';
 import { Badge, Button } from '../../../shared/ui';
 import LoadingState from '../../../shared/ui/LoadingState';
 import { DiffRenderer } from '../../../viewers/components/shared/DiffRenderer';
 import { PlcModeActions } from '../../../viewers/components/shared/PlcModeViewer';
-import { PlcProblemState } from '../../../viewers/components/shared/PlcProblemState';
 import ViewerHeader from '../../../viewers/components/shared/ViewerHeader';
 import { parseL5XDocument } from '../../../viewers/components/shared/l5x-document';
 import type { PlcDisplayMode } from '../../../viewers/registry/diff-registry';
@@ -40,29 +40,37 @@ export function ReviewFileViewer({ file, session, onView, onChoose }: {
     }
   }, [onView, pairs, view.rawOpened, view.rawRequired]);
   const mediaViewerHasHeader = file.format === 'binary' && !file.conflicted && !pairs[0].error;
-  const fileLabel = file.previousPath ? `${file.previousPath} → ${file.path}` : file.path;
+  const fileLabel = file.previousPath && !file.conflicted ? `${file.previousPath} → ${file.path}` : file.path;
+  const choiceSaved = !subject.readOnly && Boolean(session.choices[file.id]);
+  const previewConflicts = showMerged && subject.readOnly
+    ? session.evidence?.files.filter(item => item.conflicted).length ?? 0 : 0;
+  const sharedTextError = file.format === 'text' && file.conflicted
+    && Boolean(pairs[0].error) && pairs.every(pair => pair.error === pairs[0].error);
   const renderComparisonHeader = (pair: ReviewComparison): JSX.Element => {
     const version = file[pair.side];
     const description = version.state === 'absent' ? 'This version deletes the file.'
-      : version.state === 'unavailable' ? 'This version could not be verified.' : undefined;
+      : version.state === 'unavailable' ? 'This version could not be verified.'
+      : pair.request.oldPath ? `${pair.request.oldPath} → ${pair.request.filePath}`
+      : file.previousPath && file.conflicted ? `Modified ${pair.request.filePath}` : undefined;
     const headingId = `review-version-heading-${pair.side}`;
     const descriptionId = `review-version-description-${pair.side}`;
     const disabled = session.checking || session.stale || pairedPlc && waitingForPretty && !view.rawOpened
       || !canChooseReviewSide(file, pair.side, view.rawOpened, view.rawRequired);
-    return <header className="flex min-h-11 shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 bg-theme-base px-3 py-2 text-theme-primary">
-      <h3 id={headingId} className="min-w-0 break-all text-sm font-medium">{pair.heading}</h3>
-      {file.conflicted && file.format !== 'binary' &&
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
-          <label className="flex items-center gap-2 whitespace-nowrap rounded-md bg-viewer-header px-2.5 py-1.5 has-[:disabled]:text-theme-muted">
+    return <>
+      <header className="flex min-h-11 shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 bg-theme-base px-3 py-2 text-theme-primary">
+        <h3 id={headingId} className="min-w-0 break-all text-sm font-medium">{pair.heading}</h3>
+        {file.conflicted && (
+          <label className="flex items-center gap-2 whitespace-nowrap rounded-md bg-viewer-header px-2.5 py-1.5 text-xs has-[:disabled]:text-theme-muted">
             <input type="checkbox" checked={session.choices[file.id] === pair.side} disabled={disabled}
               aria-describedby={description ? `${headingId} ${descriptionId}` : headingId}
               onChange={event => onChoose(pair.side, event.currentTarget.checked)}
               className="h-4 w-4 shrink-0 rounded border-theme-default" />
             Keep this version
           </label>
-          {description && <span id={descriptionId} className="text-theme-muted">{description}</span>}
-        </div>}
-    </header>;
+        )}
+      </header>
+      {description && <p id={descriptionId} className="shrink-0 break-words px-3 py-2 text-xs text-theme-secondary">{description}</p>}
+    </>;
   };
 
   return <div className="flex min-h-0 flex-1 flex-col">
@@ -72,9 +80,14 @@ export function ReviewFileViewer({ file, session, onView, onChoose }: {
           <Button size="sm" variant={!showMerged ? 'secondary' : 'ghost'} aria-pressed={!showMerged} onClick={() => onView({ comparison: 'diff' })}>Diff</Button>
           <Button size="sm" variant={showMerged ? 'secondary' : 'ghost'} aria-pressed={showMerged} onClick={() => onView({ comparison: 'merged' })}>Merged Preview</Button>
         </div>}
-        {file.conflicted && <Badge variant="warning">Conflict</Badge>}
+        {file.conflicted && <Badge variant={choiceSaved ? 'success' : 'warning'}>{choiceSaved ? 'Choice saved' : 'Conflict'}</Badge>}
       </>
     } />}
+    {previewConflicts > 0 && <p role="status" className="flex shrink-0 items-center gap-2 border-b border-shell-divider bg-viewer-header px-4 py-2 text-xs text-theme-secondary">
+      <Info size={ICON_SIZES.sm} aria-hidden="true" />
+      {previewConflicts === 1 ? 'Preview available for this file. 1 other file has a conflict.'
+        : `Preview available for this file. ${previewConflicts} other files have conflicts.`}
+    </p>}
     {isPlc && !pairedPlc && <div className="flex shrink-0 justify-end border-b border-theme-default bg-viewer-header px-4 py-1">
       <PlcModeActions mode={view.mode} onChange={onChangeMode} />
     </div>}
@@ -82,6 +95,16 @@ export function ReviewFileViewer({ file, session, onView, onChoose }: {
       {showMerged ? <MergedReviewPreview file={file} version={merged} mode={view.mode} onChangeMode={onChangeMode} />
         : pairedPlc ? <PairedReviewDiff key={session.evidence?.revision} pairs={pairs} mode={view.mode} selection={view.selection} onSelect={onSelect}
           onChangeMode={onChangeMode} onAvailability={onAvailability} renderHeader={renderComparisonHeader} />
+          : sharedTextError ? <div aria-label="File comparisons" className="flex h-full flex-col overflow-auto">
+            {pairs.map(pair => <section key={pair.side} aria-label={pair.heading}>{renderComparisonHeader(pair)}</section>)}
+            <div className="m-auto p-4 text-center">
+              <h2 className="text-sm font-semibold">Cannot load the comparison</h2>
+              <ReviewDiffPane pair={pairs[0]} mode={view.mode} onChangeMode={onChangeMode} />
+              {pairs.every(pair => file[pair.side].state !== 'unavailable') && <p className="text-xs text-theme-secondary">
+                Both file versions are verified. You can still choose which one to keep.
+              </p>}
+            </div>
+          </div>
           : file.conflicted ? <div aria-label="File comparisons" className="grid h-full auto-rows-[minmax(9.5rem,1fr)] gap-4 overflow-auto bg-viewer-header p-4">
             {pairs.map(pair => <section key={pair.side} aria-label={pair.heading} className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-md bg-theme-surface">
               {renderComparisonHeader(pair)}
@@ -97,7 +120,12 @@ function ReviewDiffPane({ pair, mode, onChangeMode }: {
   mode: PlcDisplayMode;
   onChangeMode: (mode: PlcDisplayMode) => void;
 }): JSX.Element {
-  if (pair.error && pair.request.binary) return <PlcProblemState><p>{pair.error}</p></PlcProblemState>;
+  if (pair.error && pair.request.binary) {
+    const change = pair.request.fileStatus === 'renamed' ? 'Renamed and modified binary file. ' : 'Modified binary file. ';
+    return <p role="status" className="px-3 py-2 text-sm text-theme-secondary">
+      {pair.request.newSide?.kind === 'captured-binary' && change}{pair.error}
+    </p>;
+  }
   return <DiffRenderer {...pair.request} displayMode={mode} onDisplayModeChange={onChangeMode} />;
 }
 

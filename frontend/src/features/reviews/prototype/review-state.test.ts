@@ -64,6 +64,22 @@ describe('shared review prototype', () => {
     expect(state.sessions['merge-release']?.choices).toEqual({ settings: 'incoming' });
   });
 
+  it('clears canceled Sync decisions without letting a late capture replace a reopened review', async () => {
+    const id = 'sync-mixer';
+    let state = await open(id);
+    state = reviewReducer(state, { type: 'select-file', fileId: 'settings' });
+    state = reviewReducer(state, { type: 'choose', side: 'current', checked: true });
+    state = reviewReducer(state, { type: 'start', subjectId: id, attempt: 2 });
+    state = reviewReducer(state, { type: 'discard', subjectId: id });
+    state = reviewReducer(state, { type: 'open', subject: subject(id) });
+    expect(current(state)).toMatchObject({ attempt: 2, choices: {}, selectedFileId: null });
+    state = reviewReducer(state, { type: 'start', subjectId: id, attempt: 3 });
+    const evidence = await fixture(id);
+    expect(reviewReducer(state, { type: 'succeeded', subjectId: id, attempt: 2, evidence })).toBe(state);
+    state = reviewReducer(state, { type: 'succeeded', subjectId: id, attempt: 3, evidence });
+    expect(current(state).evidence).toBe(evidence);
+  });
+
   it('records a single reversible L5X preference in a Change Request review', async () => {
     let state = await open('change-request-315');
     state = reviewReducer(state, { type: 'select-file', fileId: 'request-interlocks' });
@@ -148,6 +164,9 @@ describe('shared review prototype', () => {
     expect(canChooseReviewSide(file('unreadable-base'), 'current', false)).toBe(true);
     expect(canChooseReviewSide(file('total-error'), 'current', true)).toBe(false);
     expect(canChooseReviewSide(file('legacy-start'), 'incoming', false)).toBe(true);
+    expect(canChooseReviewSide(file('panel-art'), 'current', false)).toBe(false);
+    expect(canChooseReviewSide(file('captured-panel-settings'), 'current', false)).toBe(true);
+    expect(canChooseReviewSide(file('captured-panel-settings'), 'incoming', false)).toBe(true);
     expect(file('legacy-start').incoming.state).toBe('absent');
     expect(file('shift-notes').base.state).toBe('absent');
     expect(file('unreadable-base').base.state).toBe('unavailable');
