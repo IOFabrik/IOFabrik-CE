@@ -200,8 +200,11 @@ function PreviewPanel({ filePath, revisionKey, content, eligible, canRegenerate,
   const open = useCallback((entry: ACDBrowseEntry) => {
     setTabs(current => current.some(tab => tab.id === entry.id) ? current : [...current, { id: entry.id, title: acdSelectionTitle(entry.selection) }]);
     setActiveId(entry.id);
-    if (entry.selection.kind === 'routine') reportRoutine?.(entry.id);
-  }, [reportRoutine]);
+  }, []);
+  useEffect(() => {
+    const active = activeId ? organizer?.selections.get(activeId) : undefined;
+    if (active?.selection.kind === 'routine') reportRoutine?.(active.id);
+  }, [activeId, organizer, reportRoutine]);
   const initialized = useRef(false);
   const initialRoutineId = routineSelection?.id;
   useEffect(() => {
