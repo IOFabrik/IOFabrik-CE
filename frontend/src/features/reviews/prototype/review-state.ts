@@ -53,6 +53,7 @@ export interface ReviewView {
   comparison: 'diff' | 'merged';
   mode: 'pretty' | 'raw';
   selection?: string | null;
+  selectionTitle?: string;
   rawOpened: boolean;
   rawRequired?: boolean;
 }

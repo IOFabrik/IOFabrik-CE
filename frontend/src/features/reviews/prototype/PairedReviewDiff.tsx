@@ -31,11 +31,12 @@ function organizerEntries(nodes: readonly OrganizerNode[]): OrganizerNode[] {
   return nodes.flatMap(node => [node, ...organizerEntries(node.children ?? [])]);
 }
 
-export function PairedReviewDiff({ pairs, mode, selection, onSelect, onChangeMode, onAvailability, renderHeader }: {
+export function PairedReviewDiff({ pairs, mode, selection, selectionTitle, onSelect, onChangeMode, onAvailability, renderHeader }: {
   pairs: ReviewComparison[];
   mode: PlcDisplayMode;
   selection?: string | null;
-  onSelect: (id: string | null) => void;
+  selectionTitle?: string;
+  onSelect: (id: string | null, title?: string) => void;
   onChangeMode: (mode: PlcDisplayMode) => void;
   onAvailability: (pending: boolean, rawRequired: boolean, rawOpened: boolean) => void;
   renderHeader: (pair: ReviewComparison) => ReactNode;
@@ -58,18 +59,14 @@ export function PairedReviewDiff({ pairs, mode, selection, onSelect, onChangeMod
     ?? entries.find(node => node.selectionId);
   const active = selection === undefined ? first?.selectionId ?? null : selection;
   const { tabs, openTab, closeTab } = useDiffTabs();
-  const onLinkedSelect = useCallback((id: string, label?: string) => {
-    if (label) openTab({ id, semanticId: id, kind: 'navigation', title: label });
-    onSelect(id);
-  }, [onSelect, openTab]);
   const selectedNode = active ? entries.find(node => node.selectionId === active) : undefined;
-  const activeTitle = selectedNode?.label ?? tabs.find(tab => tab.id === active)?.title;
+  const activeTitle = selectedNode?.label ?? selectionTitle;
 
   useEffect(() => {
-    if (active && selectedNode && !tabs.some(tab => tab.id === active)) {
-      openTab({ id: active, semanticId: active, kind: 'navigation', title: selectedNode.label });
+    if (active && activeTitle && !tabs.some(tab => tab.id === active)) {
+      openTab({ id: active, semanticId: active, kind: 'navigation', title: activeTitle });
     }
-  }, [active, openTab, selectedNode, tabs]);
+  }, [active, activeTitle, openTab, tabs]);
   useEffect(() => {
     if (selection === undefined && active) onSelect(active);
   }, [active, onSelect, selection]);
@@ -85,11 +82,13 @@ export function PairedReviewDiff({ pairs, mode, selection, onSelect, onChangeMod
     <L5XDiffNavigator tree={tree} activeTabId={active} onSelect={onSelect} />
   </L5XProjectOrganizer>}
     showNavigator={navigatorOpen} onToggleNavigator={() => setNavigatorOpen(open => !open)}
-    tabs={tabs} tabsLabel="PLC comparisons" activeTabId={active} onTabSelect={onSelect} onTabClose={id => {
+    tabs={tabs} tabsLabel="PLC comparisons" activeTabId={active}
+    onTabSelect={id => onSelect(id, tabs.find(tab => tab.id === id)?.title)} onTabClose={id => {
       closeTab(id);
       if (id === active) {
         const remaining = tabs.filter(tab => tab.id !== id);
-        onSelect(remaining[remaining.length - 1]?.id ?? null);
+        const next = remaining[remaining.length - 1];
+        onSelect(next?.id ?? null, next?.title);
       }
     }}>
     <div className="flex h-full min-h-0 flex-col bg-viewer-header">
@@ -100,7 +99,7 @@ export function PairedReviewDiff({ pairs, mode, selection, onSelect, onChangeMod
       <div aria-label="File comparisons" className={`grid min-h-0 flex-1 gap-4 overflow-auto px-4 pb-4
         ${mode === 'raw' ? 'auto-rows-[minmax(max(19rem,55vh),1fr)]' : 'auto-rows-[minmax(15rem,1fr)]'}`}>
         {pairs.map(pair => <PlcReviewPane key={pair.side} pair={pair} mode={mode} selection={active}
-          onSelect={onLinkedSelect} onChangeMode={onChangeMode} report={report} header={renderHeader(pair)} />)}
+          onSelect={onSelect} onChangeMode={onChangeMode} report={report} header={renderHeader(pair)} />)}
       </div>
     </div>
   </PlcViewerShell>;

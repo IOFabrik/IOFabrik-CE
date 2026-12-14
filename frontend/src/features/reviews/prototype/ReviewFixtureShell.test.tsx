@@ -104,7 +104,7 @@ describe('fixture task entry in the app shell', () => {
     expect(developerMode).toHaveAttribute('aria-checked', 'true');
   });
 
-  it('opens data type members in a labeled tab in the paired L5X review', async () => {
+  it('opens and restores a labeled data type members tab in the paired L5X review', async () => {
     openFixtureShell();
     fireEvent.click(screen.getByRole('button', { name: 'Reviews' }));
     fireEvent.click(screen.getByRole('button', { name: 'Guard refresh #315' }));
@@ -117,10 +117,23 @@ describe('fixture task entry in the app shell', () => {
 
     fireEvent.click(screen.getAllByRole('button', { name: 'Member structure' })[0]);
     const tabs = screen.getByRole('tablist', { name: 'PLC comparisons' });
-    const members = within(tabs).getByRole('tab', { name: /FixtureState members/ });
+    const membersName = /FixtureState members/;
+    const members = within(tabs).getByRole('tab', { name: membersName });
     expect(members).toHaveAttribute('aria-selected', 'true');
     fireEvent.click(within(members).getByRole('button', { name: 'Close tab' }));
     expect(within(tabs).getByRole('tab', { name: /^FixtureState(?: Close tab)?$/ })).toHaveAttribute('aria-selected', 'true');
+
+    fireEvent.click(screen.getAllByRole('button', { name: 'Member structure' })[0]);
+    fireEvent.click(screen.getByRole('button', { name: 'Back to summary' }));
+    const browse = screen.queryByRole('button', { name: 'Browse changed files' });
+    if (browse) fireEvent.click(browse);
+    fireEvent.click(screen.getByRole('button', { name: 'logic/GuardInterlocks.L5X' }));
+
+    const restoredTabs = await screen.findByRole('tablist', { name: 'PLC comparisons' });
+    const restored = within(restoredTabs).getByRole('tab', { name: membersName });
+    expect(restored).toHaveAttribute('aria-selected', 'true');
+    fireEvent.click(within(restored).getByRole('button', { name: 'Close tab' }));
+    expect(screen.queryByRole('tab', { name: membersName })).not.toBeInTheDocument();
   });
 
   it('keeps Sync in a dialog and opens recovery from Home', async () => {

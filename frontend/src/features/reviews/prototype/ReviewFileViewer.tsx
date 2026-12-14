@@ -36,7 +36,7 @@ export function ReviewFileViewer({ file, session, onView, onChoose }: {
   const waitingForPretty = readiness?.pairs !== pairs || readiness.pending;
   const pairedPlc = file.conflicted && isPlc;
   const onChangeMode = useCallback((mode: PlcDisplayMode) => onView({ mode }), [onView]);
-  const onSelect = useCallback((selection: string | null) => onView({ selection }), [onView]);
+  const onSelect = useCallback((selection: string | null, selectionTitle?: string) => onView({ selection, selectionTitle }), [onView]);
   const routineSelection = isPlc && !file.conflicted ? { id: view.selection ?? undefined, onSelect } : undefined;
   const onAvailability = useCallback((pending: boolean, rawRequired: boolean, rawOpened: boolean) => {
     setReadiness(previous => previous?.pairs === pairs && previous.pending === pending ? previous : { pairs, pending });
@@ -98,7 +98,8 @@ export function ReviewFileViewer({ file, session, onView, onChoose }: {
     </div>}
     <div className="min-h-0 flex-1">
       {showMerged ? <MergedReviewPreview file={file} version={merged} mode={view.mode} onChangeMode={onChangeMode} routineSelection={routineSelection} />
-        : pairedPlc ? <PairedReviewDiff key={session.evidence?.revision} pairs={pairs} mode={view.mode} selection={view.selection} onSelect={onSelect}
+        : pairedPlc ? <PairedReviewDiff key={session.evidence?.revision} pairs={pairs} mode={view.mode} selection={view.selection}
+          selectionTitle={view.selectionTitle} onSelect={onSelect}
           onChangeMode={onChangeMode} onAvailability={onAvailability} renderHeader={renderComparisonHeader} />
           : sharedTextError ? <div aria-label="File comparisons" className="flex h-full flex-col overflow-auto">
             {pairs.map(pair => <section key={pair.side} aria-label={pair.heading}>{renderComparisonHeader(pair)}</section>)}
