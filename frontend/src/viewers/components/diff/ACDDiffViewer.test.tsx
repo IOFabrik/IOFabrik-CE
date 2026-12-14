@@ -131,6 +131,7 @@ describe('bounded captured ACD comparison', () => {
   });
 
   it.each([false, true])('shows each captured module port in its own revision, changed=%s', async changed => {
+    layout.developerModeEnabled = changed;
     const path = `${contentRoot}/Modules/Bridge.xml`;
     const port = (id: string, type: string, address: string, upstream: string) =>
       `<Port Id="${id}" Type="${type}" Address="${address}" Upstream="${upstream}"/>`;
