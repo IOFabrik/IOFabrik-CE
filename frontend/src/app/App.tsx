@@ -18,7 +18,7 @@ function App(): JSX.Element {
   if (ReviewFixtureShell) {
     return (
       <Suspense fallback={null}>
-        <LayoutProvider readPersistedSettings={false} initialSidebarWidth={280}>
+        <LayoutProvider readPersistedSettings={false} initialSidebarWidth={360}>
           <ReviewFixtureShell />
         </LayoutProvider>
       </Suspense>

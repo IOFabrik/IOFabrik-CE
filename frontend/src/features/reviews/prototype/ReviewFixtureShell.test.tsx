@@ -22,15 +22,18 @@ describe('fixture task entry in the app shell', () => {
 
   it('starts on Home, uses the selected local target, and returns to the Merge task', async () => {
     openFixtureShell();
-    fireEvent.click(screen.getByRole('button', { name: 'I am ready to merge' }));
-    fireEvent.click(screen.getByRole('button', { name: 'main' }));
-    fireEvent.click(screen.getByRole('button', { name: 'release/line-1' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Review files' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Merge' }));
+    const target = screen.getByRole('combobox', { name: 'Target branch' });
+    expect(target).toHaveValue('main');
+    fireEvent.change(target, { target: { value: 'release/line-1' } });
     const workspace = screen.getByRole('region', { name: 'Review merge into release/line-1' });
-    expect(within(workspace).getByText('release/line-1')).toBeInTheDocument();
+    expect(within(workspace).getByRole('heading', { name: 'Change summary' })).toBeVisible();
+    expect(await within(workspace).findByText('release/line-1')).toBeInTheDocument();
+    expect(within(workspace).queryByRole('button', { name: 'Merge' })).not.toBeInTheDocument();
     fireEvent.click(within(workspace).getByRole('button', { name: 'Back' }));
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Review files' })).toHaveFocus());
-    expect(screen.getByRole('button', { name: 'release/line-1' })).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Merge' })).toHaveFocus());
+    fireEvent.click(screen.getByRole('button', { name: 'Merge' }));
+    expect(screen.getByRole('combobox', { name: 'Target branch' })).toHaveValue('release/line-1');
   });
 
   it('replaces the empty Reviews sidebar when a request opens and restores row focus on Back', async () => {
@@ -39,8 +42,9 @@ describe('fixture task entry in the app shell', () => {
     expect(screen.getByText('No review selected')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Guard refresh #315' }));
     const workspace = screen.getByRole('region', { name: 'Guard refresh' });
-    expect(within(workspace).getByText('integration')).toBeInTheDocument();
-    expect(within(workspace).getByRole('link', { name: 'Open on GitHub' })).toBeInTheDocument();
+    expect(await within(workspace).findByText('integration')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Open on GitHub' })).toBeInTheDocument();
+    expect(within(workspace).queryByRole('link', { name: 'Open on GitHub' })).not.toBeInTheDocument();
     expect(screen.queryByText('No review selected')).not.toBeInTheDocument();
     fireEvent.click(within(workspace).getByRole('button', { name: 'Back' }));
     await waitFor(() => expect(screen.getByRole('button', { name: 'Guard refresh #315' })).toHaveFocus());
@@ -74,7 +78,9 @@ describe('fixture task entry in the app shell', () => {
     fireEvent.click(incoming);
     expect(integration).not.toBeChecked();
     expect(incoming).not.toBeChecked();
-    expect(within(workspace).getByRole('link', { name: 'Open on GitHub' })).toHaveAttribute('href', 'https://github.com/IOFabrik/IOFabrik-CE/pulls');
+    const browse = screen.queryByRole('button', { name: 'Browse changed files' });
+    if (browse) fireEvent.click(browse);
+    expect(screen.getByRole('link', { name: 'Open on GitHub' })).toHaveAttribute('href', 'https://github.com/IOFabrik/IOFabrik-CE/pulls');
     expect(within(workspace).queryByRole('button', { name: 'Merge' })).not.toBeInTheDocument();
   });
 
@@ -86,17 +92,17 @@ describe('fixture task entry in the app shell', () => {
     expect(developerMode).toHaveAttribute('aria-checked', 'true');
   });
 
-  it('uses the toolbar and recovery banner as task controls', async () => {
+  it('keeps Sync in a dialog and opens recovery from Home', async () => {
     openFixtureShell();
     const sync = screen.getByRole('button', { name: 'Sync Changes' });
     fireEvent.click(sync);
-    const syncWorkspace = screen.getByRole('region', { name: 'Review mixer updates' });
-    fireEvent.click(within(syncWorkspace).getByRole('button', { name: 'Back' }));
+    const syncDialog = screen.getByRole('dialog', { name: 'Sync mixer-controls' });
+    fireEvent.click(within(syncDialog).getByRole('button', { name: 'Cancel Sync' }));
     await waitFor(() => expect(sync).toHaveFocus());
-    const resolve = screen.getByRole('button', { name: 'Resolve' });
+    const resolve = screen.getByRole('button', { name: 'Resume merge' });
     fireEvent.click(resolve);
     const recoveryWorkspace = screen.getByRole('region', { name: 'Resume the mixer merge' });
     fireEvent.click(within(recoveryWorkspace).getByRole('button', { name: 'Back' }));
-    await waitFor(() => expect(resolve).toHaveFocus());
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Resume merge' })).toHaveFocus());
   });
 });

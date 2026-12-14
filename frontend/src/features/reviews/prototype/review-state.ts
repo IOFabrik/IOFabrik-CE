@@ -14,6 +14,7 @@ export interface ReviewSubject {
   actionLabel: string;
   readOnly: boolean;
   requestUrl?: string;
+  request?: { number: number; author: string; reviewDecision: string };
 }
 
 export type ReviewVersion =

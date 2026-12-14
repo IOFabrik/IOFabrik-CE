@@ -1,34 +1,53 @@
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from 'react';
-import { AlertCircle, ArrowLeft, ExternalLink, Files, GitBranch, Loader2, RefreshCw } from 'lucide-react';
+import { useCallback, useEffect, useId, useMemo, useReducer, useRef, useState, type ReactNode } from 'react';
+import { AlertCircle, ArrowLeft, ExternalLink, FileCode2, Files, FileText, GitMerge, Loader2, RefreshCw } from 'lucide-react';
 import { System } from '@wailsio/runtime';
 
 import { useLayout } from '../../../context';
 import { ICON_SIZES } from '../../../shared/constants';
 import { useWindowSize } from '../../../shared/hooks/useWindowSize';
 import { openExternalUrl } from '../../../shared/runtime/browser';
-import { Badge, Button, buttonVariants } from '../../../shared/ui';
-import { buildChangedFileTree, ChangedFileTree } from '../components/ReviewsView';
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter,
+  AlertDialogHeader, AlertDialogTitle, Badge, Button, buttonVariants,
+} from '../../../shared/ui';
+import { reviewStatusFromDecision, reviewStatusLabel } from '../lib/change-request-presentation';
 import { ReviewFileViewer } from './ReviewFileViewer';
 import { loadReviewFixture } from './review-fixtures';
 import { initialReviewState, reviewReducer, type ReviewFile, type ReviewSession, type ReviewSide, type ReviewSubject, type ReviewView } from './review-state';
+import { ReviewSyncDialog } from './ReviewSyncDialog';
 
 const emptyFiles: readonly ReviewFile[] = [];
 const filesHeadingId = 'review-prototype-files';
 const getFileRowId = (path: string): string => `review-prototype-file:${encodeURIComponent(path)}`;
+const fileName = (path: string): string => path.split('/').pop() || path;
+const taskLabels = { merge: 'Local merge', 'change-request': 'Change Request', sync: 'Sync', 'merge-recovery': 'Merge recovery' };
+const taskLabel = (subject: ReviewSubject): string =>
+  taskLabels[subject.kind] + (subject.request ? ` #${subject.request.number}` : '');
+const fileStatuses = {
+  added: ['Added', 'text-theme-success'],
+  modified: ['Modified', 'text-theme-muted'],
+  deleted: ['Deleted', 'text-theme-error'],
+  renamed: ['Renamed', 'text-theme-muted'],
+  untracked: ['Added', 'text-theme-success'],
+} as const;
 
 interface ReviewPrototypeProps {
   subject: ReviewSubject | null;
   onBack: () => void;
-  renderShell: (slots: { sidebar: ReactNode; main: ReactNode }) => ReactNode;
+  mergeTargets?: readonly string[];
+  onMergeTargetChange?: (branch: string) => void;
+  renderShell: (slots: { sidebar: ReactNode; main: ReactNode; dialog?: ReactNode; onSimulateBranchUpdate?: () => void }) => ReactNode;
 }
 
-export function ReviewPrototype({ subject: review, onBack, renderShell }: ReviewPrototypeProps): ReactNode {
-  const { setSidebarCollapsed } = useLayout();
+export function ReviewPrototype({ subject: review, onBack, mergeTargets, onMergeTargetChange, renderShell }: ReviewPrototypeProps): ReactNode {
+  const { sidebarCollapsed, setSidebarCollapsed } = useLayout();
   const { isCompactTopBar } = useWindowSize();
   const [state, dispatch] = useReducer(reviewReducer, initialReviewState);
   const [summaryFor, setSummaryFor] = useState<string>();
-  const [focusRequest, setFocusRequest] = useState<{ index: number; path: string | undefined }>();
+  const [focusRequest, setFocusRequest] = useState<{ path?: string }>();
   const [applied, setApplied] = useState<{ revision: string; choices: ReviewSession['choices'] }>();
+  const [confirmMerge, setConfirmMerge] = useState(false);
+  const confirmationId = useId();
   const refreshAttempts = useRef(new Map<string, number>());
   const headingRef = useRef<HTMLHeadingElement>(null);
   const backRef = useRef<HTMLButtonElement>(null);
@@ -36,10 +55,11 @@ export function ReviewPrototype({ subject: review, onBack, renderShell }: Review
   const files = session?.evidence?.files ?? emptyFiles;
   const file = files.find(item => item.id === session?.selectedFileId);
   const showingSummary = !file || summaryFor === review?.id;
-  const plcVisible = !showingSummary && (file?.format === 'acd' || file?.format === 'l5x');
+  const plcVisible = review?.kind !== 'sync' && !showingSummary && (file?.format === 'acd' || file?.format === 'l5x');
 
   useEffect(() => {
     setSummaryFor(undefined);
+    setConfirmMerge(false);
     dispatch(review ? { type: 'open', subject: review } : { type: 'close' });
   }, [review]);
 
@@ -63,6 +83,12 @@ export function ReviewPrototype({ subject: review, onBack, renderShell }: Review
   }, [session, load]);
 
   useEffect(() => {
+    if (review?.kind !== 'sync' || session?.selectedFileId) return;
+    const first = files.find(item => item.conflicted) ?? files[0];
+    if (first) dispatch({ type: 'select-file', fileId: first.id });
+  }, [files, review, session?.selectedFileId]);
+
+  useEffect(() => {
     if (isCompactTopBar && plcVisible) setSidebarCollapsed(true);
   }, [file?.id, isCompactTopBar, plcVisible, setSidebarCollapsed]);
 
@@ -78,7 +104,7 @@ export function ReviewPrototype({ subject: review, onBack, renderShell }: Review
 
   const browse = (): void => {
     setSidebarCollapsed(false);
-    setFocusRequest(value => ({ index: (value?.index ?? 0) + 1, path: file?.path }));
+    setFocusRequest({ path: file?.path });
   };
   const back = (): void => {
     if (showingSummary) {
@@ -93,7 +119,7 @@ export function ReviewPrototype({ subject: review, onBack, renderShell }: Review
     if (!next) return;
     dispatch({ type: 'select-file', fileId: next.id });
     setSummaryFor(undefined);
-    if (isCompactTopBar && (next.format === 'acd' || next.format === 'l5x')) {
+    if (isCompactTopBar && review?.kind !== 'sync' && (next.format === 'acd' || next.format === 'l5x')) {
       setSidebarCollapsed(true);
       requestAnimationFrame(() => backRef.current?.focus());
     }
@@ -112,6 +138,7 @@ export function ReviewPrototype({ subject: review, onBack, renderShell }: Review
   const waiting = !session?.evidence && !error;
   const conflicts = files.filter(item => item.conflicted);
   const pending = conflicts.filter(item => !session?.choices[item.id]).length;
+  const conflictLabel = `${pending} ${pending === 1 ? 'conflict' : 'conflicts'}`;
   const blockedConflict = conflicts.some(item => item.format === 'binary'
     || item.current.state === 'unavailable' && item.incoming.state === 'unavailable');
   const complete = Boolean(applied && applied.revision === session?.evidence?.revision && applied.choices === session?.choices);
@@ -123,127 +150,209 @@ export function ReviewPrototype({ subject: review, onBack, renderShell }: Review
     else if (blockedConflict) blockedReason = 'A file is blocked because no version is available to choose.';
     else if (pending) blockedReason = `${pending} ${pending === 1 ? 'file needs' : 'files need'} a choice.`;
   }
+  const apply = (): void => {
+    if (session?.evidence && !blockedReason) setApplied({ revision: session.evidence.revision, choices: session.choices });
+  };
+  const refresh = session ? () => load(session) : undefined;
+  const onSimulateBranchUpdate = session?.evidence && !stale && !session.checking
+    ? () => dispatch({ type: 'mark-stale' }) : undefined;
+  const fileViewer = file && session
+    ? <ReviewFileViewer key={`${review.id}/${file.id}`} file={file} session={session} onView={changeView} onChoose={choose} />
+    : null;
+
+  if (review.kind === 'sync') return renderShell({
+    sidebar: null,
+    main: null,
+    onSimulateBranchUpdate,
+    dialog: <ReviewSyncDialog subject={review} hasFile={Boolean(file)} waiting={waiting}
+      blockedReason={blockedReason} stale={stale} error={error} refreshing={session?.checking} onRefresh={refresh}
+      complete={complete} onApply={apply} onClose={onBack}>{fileViewer}</ReviewSyncDialog>,
+  });
+
+  const footer = review.requestUrl ? <>
+    <p>{conflicts.length > 0 ? 'Resolve conflicts on GitHub.' : 'Comments, approvals, and merge are on GitHub.'}</p>
+    <a className={buttonVariants({ variant: 'secondary', size: 'sm' })} href={review.requestUrl} target="_blank" rel="noreferrer"
+      onClick={event => {
+        if (System.IsDesktop()) {
+          event.preventDefault();
+          void openExternalUrl(event.currentTarget.href);
+        }
+      }}>
+      <ExternalLink size={ICON_SIZES.sm} aria-hidden="true" /> {review.actionLabel}
+    </a>
+  </> : <>
+    {blockedReason && <p>{blockedReason}</p>}
+    {complete && <p>Fixture review complete.</p>}
+    <Button size="sm" disabled={Boolean(blockedReason) || complete}
+      onClick={review.kind === 'merge' ? () => setConfirmMerge(true) : apply}>
+      <GitMerge size={ICON_SIZES.sm} aria-hidden="true" /> {review.actionLabel}
+    </Button>
+  </>;
 
   return renderShell({
-    sidebar: <ReviewSidebar key={review.id} subject={review} files={files} selectedPath={file?.path} choices={session?.choices} onSelect={selectFile} focusRequest={focusRequest?.index ?? 0} waiting={waiting} />,
+    sidebar: <ReviewSidebar subject={review} files={files} selectedPath={showingSummary ? undefined : file?.path}
+      choices={session?.choices} onSelect={selectFile} waiting={waiting} footer={footer}
+      mergeTargets={mergeTargets} onMergeTargetChange={onMergeTargetChange} />,
+    onSimulateBranchUpdate,
     main: (
       <section aria-label={review.title} className="flex h-full min-h-0 flex-col overflow-hidden">
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-theme-default px-4 py-2">
-          <div className="flex flex-wrap gap-1">
-            <Button ref={backRef} size="sm" variant="ghost" onClick={back}>
-              <ArrowLeft size={ICON_SIZES.sm} aria-hidden="true" /> {showingSummary ? 'Back' : 'Back to summary'}
+        <header className="flex min-h-12 shrink-0 items-center gap-2 border-b border-theme-default px-3">
+          <Button ref={backRef} size="icon" variant="ghost" onClick={back}
+            aria-label={showingSummary ? 'Back' : 'Back to summary'} title={showingSummary ? 'Back' : 'Back to summary'}>
+            <ArrowLeft size={ICON_SIZES.sm} aria-hidden="true" />
+          </Button>
+          <h1 ref={headingRef} tabIndex={-1} className="min-w-0 flex-1 truncate text-base font-semibold">
+            {showingSummary ? 'Change summary' : fileName(file.path)}
+          </h1>
+          {(sidebarCollapsed || isCompactTopBar) && (
+            <Button size="icon" variant="ghost" onClick={browse} disabled={!files.length}
+              aria-label="Browse changed files" title="Browse changed files">
+              <Files size={ICON_SIZES.sm} aria-hidden="true" />
             </Button>
-            <Button size="sm" variant="ghost" onClick={browse} disabled={!files.length}>
-              <Files size={ICON_SIZES.sm} aria-hidden="true" /> Browse changed files
-            </Button>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            {session?.evidence && !stale && !session.checking && (
-              <Button size="sm" variant="ghost" onClick={() => dispatch({ type: 'mark-stale' })}>Simulate branch update</Button>
-            )}
-            {review.requestUrl ? (
-              <a className={buttonVariants({ variant: 'outline', size: 'sm' })} href={review.requestUrl} target="_blank" rel="noreferrer"
-                onClick={event => {
-                  if (System.IsDesktop()) {
-                    event.preventDefault();
-                    void openExternalUrl(event.currentTarget.href);
-                  }
-                }}>
-                <ExternalLink size={ICON_SIZES.sm} aria-hidden="true" /> {review.actionLabel}
-              </a>
-            ) : (
-              <Button size="sm" disabled={Boolean(blockedReason) || complete} onClick={() => {
-                if (session?.evidence) setApplied({ revision: session.evidence.revision, choices: session.choices });
-              }}>{review.actionLabel}</Button>
-            )}
-          </div>
-        </div>
-        {(stale || error || blockedReason && !waiting || complete) && (
-          <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-theme-default px-4 py-2 text-sm" role="status">
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-              {stale && <Badge variant="warning">Out of date</Badge>}
-              {error && <span className="text-theme-error">{error}</span>}
-              {blockedReason && <span className="text-theme-muted">{blockedReason}</span>}
-              {complete && <span className="text-theme-muted">Fixture review complete.</span>}
+          )}
+          {stale ? <Badge variant="warning">Out of date</Badge>
+            : waiting ? <span className="text-xs text-theme-muted">Checking</span>
+            : pending > 0 && <Badge variant="warning">{conflictLabel}</Badge>}
+        </header>
+        {(stale || error) && (
+          <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-theme-default px-4 py-3 text-sm" role="status">
+            <div className="flex min-w-0 items-center gap-3">
+              <AlertCircle size={ICON_SIZES.sm} className="shrink-0 text-theme-warning" aria-hidden="true" />
+              <div>
+                <p className="font-medium">{stale ? 'This review is out of date' : 'Could not load the review'}</p>
+                <p className="text-theme-secondary">{error ?? 'Branch updates aren’t shown in this review yet.'}</p>
+              </div>
             </div>
-            {(stale || error) && session && (
-              <Button size="sm" variant="outline" loading={session.checking} onClick={() => load(session)}>
+            {refresh && (
+              <Button size="sm" variant="secondary" loading={session?.checking} onClick={refresh}>
                 <RefreshCw size={ICON_SIZES.sm} aria-hidden="true" /> Refresh review
               </Button>
             )}
           </div>
         )}
-        {review.readOnly && file?.conflicted && !showingSummary && (
-          <p className="shrink-0 border-b border-theme-default px-4 py-2 text-xs text-theme-muted">
-            Selections stay in this review. Resolve conflicts on GitHub.
-          </p>
-        )}
         {showingSummary || !session ? (
-          <div className="min-h-0 flex-1 overflow-auto p-5 sm:p-7">
-            <h1 ref={headingRef} tabIndex={-1} className="text-xl font-semibold text-theme-primary">{review.title}</h1>
-            <p className="mt-2 text-sm text-theme-muted">{review.description}</p>
-            <dl className="mt-5 grid max-w-xl grid-cols-2 gap-3 border-y border-theme-default py-3 text-sm">
-              {([['Current', review.currentBranch], ['Incoming', review.incomingBranch]] as const).map(([label, branch]) => (
-                <div key={label} className="min-w-0">
-                  <dt className="text-xs text-theme-muted">{label}</dt>
-                  <dd className="mt-1 flex items-center gap-1.5 break-all font-medium">
-                    <GitBranch size={ICON_SIZES.sm} className="shrink-0 text-theme-muted" aria-hidden="true" /> {branch}
-                  </dd>
+          <div className="flex min-h-0 flex-1 flex-col overflow-auto p-5">
+            {waiting ? <div role="status" className="flex flex-1 flex-col items-center justify-center gap-2">
+              <Loader2 size={ICON_SIZES.lg} className="text-theme-muted motion-safe:animate-spin" aria-hidden="true" />
+              <p className="text-sm font-semibold">Checking for conflicts</p>
+              <p className="text-sm text-theme-muted">{review.incomingBranch} → {review.currentBranch}</p>
+            </div> : (
+              <>
+                <div className="shrink-0 rounded-lg border border-theme-default p-5">
+                  <p className="text-sm text-theme-muted">{taskLabel(review)}{review.request && ` · ${review.request.author}`}</p>
+                  <h2 className="mt-1 text-xl font-semibold text-theme-primary">{review.title}</h2>
+                  <p className="mt-2 text-sm text-theme-secondary">{review.description}</p>
+                  <dl className="mt-4 grid grid-cols-[auto_1fr] gap-x-5 gap-y-1 text-sm">
+                    <dt className="text-theme-muted">Source</dt><dd className="break-all font-mono">{review.incomingBranch}</dd>
+                    <dt className="text-theme-muted">Target</dt><dd className="break-all font-mono">{review.currentBranch}</dd>
+                    {review.request && <>
+                      <dt className="text-theme-muted">Review status</dt>
+                      <dd>{reviewStatusLabel(reviewStatusFromDecision(review.request.reviewDecision))}</dd>
+                    </>}
+                    <dt className="text-theme-muted">Changed files</dt><dd>{files.length}</dd>
+                    <dt className="text-theme-muted">Merge conflicts</dt><dd>{pending}</dd>
+                  </dl>
                 </div>
-              ))}
-            </dl>
-            {waiting ? (
-              <p className="mt-5 flex items-center gap-2 text-sm text-theme-muted">
-                <Loader2 className="animate-spin" size={ICON_SIZES.sm} aria-hidden="true" /> Checking changed files…
-              </p>
-            ) : session?.evidence && (
-              <p className="mt-5 text-sm text-theme-muted">
-                {files.length} {files.length === 1 ? 'changed file' : 'changed files'}{conflicts.length > 0 && ` · ${conflicts.length} ${conflicts.length === 1 ? 'conflict' : 'conflicts'}`}
-              </p>
+                {files.length > 0 && <div className="flex min-h-32 flex-1 flex-col items-center justify-center gap-2 text-center text-sm text-theme-muted">
+                  <Files size={ICON_SIZES.lg} aria-hidden="true" />
+                  <p>Select a changed file to see its diff or merged preview.</p>
+                </div>}
+              </>
             )}
           </div>
         ) : (
-          <ReviewFileViewer key={`${review.id}/${file.id}`} file={file} session={session} onView={changeView} onChoose={choose} />
+          <>
+            {fileViewer}
+            {file.conflicted && <footer className="shrink-0 border-t border-theme-default bg-viewer-header px-4 py-3 text-xs text-theme-secondary">
+              {review.readOnly ? 'Selections stay in this review. Resolve conflicts on GitHub.' : 'Each choice applies to the whole file.'}
+            </footer>}
+          </>
         )}
+        {confirmMerge && <AlertDialog open onOpenChange={setConfirmMerge}>
+          <AlertDialogContent size="sm" aria-labelledby={confirmationId} aria-describedby={confirmationId + '-description'}>
+            <AlertDialogHeader>
+              <AlertDialogTitle id={confirmationId}>Merge into {review.currentBranch}?</AlertDialogTitle>
+              <AlertDialogDescription id={confirmationId + '-description'}>Save the reviewed changes from {review.incomingBranch} as one local commit.</AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel>Back to review</AlertDialogCancel>
+              <AlertDialogAction onClick={apply}>Merge</AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>}
       </section>
     ),
   });
 }
 
-function ReviewSidebar({ subject, files, selectedPath, choices, onSelect, focusRequest, waiting }: {
+function ReviewSidebar({ subject, files, selectedPath, choices, onSelect, waiting, mergeTargets, onMergeTargetChange, footer }: {
   subject: ReviewSubject;
   files: readonly ReviewFile[];
   selectedPath: string | undefined;
   choices: ReviewSession['choices'] | undefined;
   onSelect: (path: string | null) => void;
-  focusRequest: number;
   waiting: boolean;
+  mergeTargets?: readonly string[];
+  onMergeTargetChange?: (branch: string) => void;
+  footer: ReactNode;
 }): JSX.Element {
-  const tree = useMemo(() => buildChangedFileTree(files), [files]);
-  const filesByPath = useMemo(() => new Map(files.map(file => [file.path, file])), [files]);
+  const groups = useMemo(() => {
+    const grouped = new Map<string, ReviewFile[]>();
+    for (const file of files) {
+      const directory = file.path.includes('/') ? file.path.split('/')[0] : '';
+      const name = directory === 'logic' ? 'PLC' : directory && directory[0].toUpperCase() + directory.slice(1);
+      const group = grouped.get(name);
+      if (group) group.push(file);
+      else grouped.set(name, [file]);
+    }
+    return [...grouped];
+  }, [files]);
   return (
-    <div className="flex h-full min-h-0 flex-col">
-      <div className="shrink-0 border-b border-theme-default px-4 pb-3">
-        <p className="text-sm font-medium">{subject.title}</p>
-        <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-2 gap-y-1 text-xs">
-          <dt className="text-theme-muted">Current</dt><dd className="min-w-0 truncate" title={subject.currentBranch}>{subject.currentBranch}</dd>
-          <dt className="text-theme-muted">Incoming</dt><dd className="min-w-0 truncate" title={subject.incomingBranch}>{subject.incomingBranch}</dd>
+    <div className="flex h-full min-h-0 flex-col" aria-label="Review task">
+      <div className="shrink-0 border-b border-theme-default px-4 pb-4">
+        <p className="text-xs text-theme-muted">{taskLabel(subject)}</p>
+        <p className="mt-1 text-base font-semibold">{subject.kind === 'merge' ? 'Merge current branch' : subject.title}</p>
+        <dl className="mt-3 grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-5 gap-y-2 text-xs">
+          <dt className="text-theme-secondary">Source</dt>
+          <dd className="truncate font-mono" title={subject.incomingBranch}>{subject.incomingBranch}</dd>
+          <dt className="text-theme-secondary">Target</dt>
+          <dd className="min-w-0">
+            {subject.kind === 'merge' && mergeTargets?.length && onMergeTargetChange
+              ? <select aria-label="Target branch" value={subject.currentBranch} onChange={event => onMergeTargetChange(event.currentTarget.value)}
+                  className="w-full max-w-48 rounded border border-theme-default bg-theme-surface px-2 py-1.5 text-theme-primary">
+                  {mergeTargets.map(branch => <option key={branch}>{branch}</option>)}
+                </select>
+              : <p className="truncate font-mono" title={subject.currentBranch}>{subject.currentBranch}</p>}
+          </dd>
         </dl>
       </div>
-      <h3 id={filesHeadingId} tabIndex={-1} className="shrink-0 border-b border-theme-default px-4 py-2 text-sm font-medium focus-visible:outline focus-visible:outline-theme-primary">
-        Changed files {files.length > 0 && <span className="text-xs text-theme-muted">{files.length}</span>}
-      </h3>
-      <div className="min-h-0 flex-1 overflow-auto">
-        <ChangedFileTree key={focusRequest} node={tree} selectedFilePath={selectedPath ?? null} onSelectFile={path => onSelect(path ?? selectedPath ?? null)} getFileId={getFileRowId}
-          renderFileStatus={path => {
-            const file = filesByPath.get(path);
-            if (!file?.conflicted) return null;
-            return !subject.readOnly && choices?.[file.id]
-              ? <Badge variant="success" className="ml-auto shrink-0">Chosen</Badge>
-              : <span className="ml-auto shrink-0 text-theme-warning" title="Conflict"><AlertCircle size={ICON_SIZES.sm} aria-label="Conflict" /></span>;
-          }} />
-        {!files.length && <p className="px-4 py-3 text-sm text-theme-muted">{waiting ? 'Checking files…' : 'No files to show.'}</p>}
+      <div className="min-h-0 flex-1 overflow-auto p-2" aria-labelledby={filesHeadingId}>
+        <h2 id={filesHeadingId} tabIndex={-1} className="flex items-center justify-between px-2 pb-2 pt-1.5 text-sm font-semibold">
+          Changed files <span className="text-xs font-normal text-theme-muted">{waiting ? '–' : files.length}</span>
+        </h2>
+        {groups.map(([group, entries]) => <div key={group} className="mb-2">
+          {group && <h3 className="px-2 py-1 text-xs font-medium text-theme-secondary">{group}</h3>}
+          {entries.map(file => {
+            const chosen = !subject.readOnly && choices?.[file.id];
+            const [label, tone] = chosen ? ['Choice saved', 'text-theme-success']
+              : file.conflicted ? ['Conflict', 'text-theme-error'] : fileStatuses[file.status];
+            const Icon = file.format === 'acd' || file.format === 'l5x' ? FileCode2 : FileText;
+            const id = getFileRowId(file.path);
+            return <button key={file.id} id={id} type="button" aria-label={file.path} aria-describedby={id + '-status'}
+              aria-current={file.path === selectedPath ? 'true' : undefined} onClick={() => onSelect(file.path)}
+              className="flex min-h-8 w-full items-center gap-2 rounded border border-transparent px-2 text-left text-xs hover:bg-theme-muted focus-visible:outline focus-visible:outline-theme-primary aria-[current=true]:border-current">
+              <Icon size={ICON_SIZES.sm} className="shrink-0 text-theme-muted" aria-hidden="true" />
+              <span className="min-w-0 flex-1 truncate" title={file.path}>{fileName(file.path)}</span>
+              <span id={id + '-status'} className={`flex shrink-0 items-center gap-1 text-[11px] ${tone}`}>
+                {label === 'Conflict' && <AlertCircle size={ICON_SIZES.xs} aria-hidden="true" />}{label}
+              </span>
+            </button>;
+          })}
+        </div>)}
+        {!files.length && <p className="px-2 py-2 text-sm text-theme-muted">{waiting ? 'Checking files…' : 'No files to show.'}</p>}
       </div>
+      <footer role="group" aria-label="Review action"
+        className="shrink-0 space-y-2 border-t border-theme-default px-4 py-3 text-xs text-theme-secondary">{footer}</footer>
     </div>
   );
 }

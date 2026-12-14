@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useMemo, useState } from 'react';
 import { Cpu } from 'lucide-react';
 
-import { Button } from '../../../shared/ui';
+import { Badge, Button } from '../../../shared/ui';
 import LoadingState from '../../../shared/ui/LoadingState';
 import { DiffRenderer } from '../../../viewers/components/shared/DiffRenderer';
 import { PlcModeActions } from '../../../viewers/components/shared/PlcModeViewer';
@@ -49,11 +49,11 @@ export function ReviewFileViewer({ file, session, onView, onChoose }: {
     const descriptionId = `review-version-description-${pair.side}`;
     const disabled = session.checking || session.stale || pairedPlc && waitingForPretty && !view.rawOpened
       || !canChooseReviewSide(file, pair.side, view.rawOpened, view.rawRequired);
-    return <header className="flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-theme-default px-3 py-2">
+    return <header className="flex min-h-11 shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 bg-theme-surface px-3 py-2">
       <h3 id={headingId} className="min-w-0 break-all text-sm font-medium">{pair.heading}</h3>
       {file.conflicted && file.format !== 'binary' &&
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
-          <label className="flex items-center gap-2 whitespace-nowrap has-[:disabled]:text-theme-muted">
+          <label className="flex items-center gap-2 whitespace-nowrap rounded-md bg-viewer-header px-2.5 py-1.5 has-[:disabled]:text-theme-muted">
             <input type="checkbox" checked={session.choices[file.id] === pair.side} disabled={disabled}
               aria-describedby={description ? `${headingId} ${descriptionId}` : headingId}
               onChange={event => onChoose(pair.side, event.currentTarget.checked)}
@@ -72,15 +72,18 @@ export function ReviewFileViewer({ file, session, onView, onChoose }: {
           <Button size="sm" variant={!showMerged ? 'secondary' : 'ghost'} aria-pressed={!showMerged} onClick={() => onView({ comparison: 'diff' })}>Diff</Button>
           <Button size="sm" variant={showMerged ? 'secondary' : 'ghost'} aria-pressed={showMerged} onClick={() => onView({ comparison: 'merged' })}>Merged Preview</Button>
         </div>}
-        {isPlc && <PlcModeActions mode={view.mode} onChange={onChangeMode} />}
+        {file.conflicted && <Badge variant="warning">Conflict</Badge>}
       </>
     } />}
+    {isPlc && !pairedPlc && <div className="flex shrink-0 justify-end border-b border-theme-default bg-viewer-header px-4 py-1">
+      <PlcModeActions mode={view.mode} onChange={onChangeMode} />
+    </div>}
     <div className="min-h-0 flex-1">
       {showMerged ? <MergedReviewPreview file={file} version={merged} mode={view.mode} onChangeMode={onChangeMode} />
         : pairedPlc ? <PairedReviewDiff key={session.evidence?.revision} pairs={pairs} mode={view.mode} selection={view.selection} onSelect={onSelect}
           onChangeMode={onChangeMode} onAvailability={onAvailability} renderHeader={renderComparisonHeader} />
-          : file.conflicted ? <div aria-label="File comparisons" className="h-full divide-y divide-theme-default overflow-auto">
-            {pairs.map(pair => <section key={pair.side} aria-label={pair.heading} className="flex h-1/2 min-h-48 flex-col">
+          : file.conflicted ? <div aria-label="File comparisons" className="grid h-full auto-rows-[minmax(9.5rem,1fr)] gap-4 overflow-auto bg-viewer-header p-4">
+            {pairs.map(pair => <section key={pair.side} aria-label={pair.heading} className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-md bg-theme-surface">
               {renderComparisonHeader(pair)}
               <div className="min-h-0 flex-1"><ReviewDiffPane pair={pair} mode={view.mode} onChangeMode={onChangeMode} /></div>
             </section>)}

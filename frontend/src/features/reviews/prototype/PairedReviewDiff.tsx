@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 
 import { DiffRenderer } from '../../../viewers/components/shared/DiffRenderer';
+import { PlcModeActions } from '../../../viewers/components/shared/PlcModeViewer';
 import { L5XDiffNavigator } from '../../../viewers/components/diff/l5x-layout-diff/L5XDiffNavigator';
 import { useDiffTabs } from '../../../viewers/components/diff/l5x-layout-diff/useDiffTabs';
 import L5XProjectOrganizer from '../../../viewers/components/shared/L5XProjectOrganizer';
@@ -90,9 +91,15 @@ export function PairedReviewDiff({ pairs, mode, selection, onSelect, onChangeMod
         onSelect(remaining[remaining.length - 1]?.id ?? null);
       }
     }}>
-    <div aria-label="File comparisons" className="h-full space-y-3 overflow-auto bg-theme-elevated p-3">
-      {pairs.map(pair => <PlcReviewPane key={pair.side} pair={pair} mode={mode} selection={active}
-        onSelect={onLinkedSelect} onChangeMode={onChangeMode} report={report} header={renderHeader(pair)} />)}
+    <div className="flex h-full min-h-0 flex-col bg-viewer-header">
+      <div className="flex min-h-12 shrink-0 items-center justify-between gap-2 px-4">
+        <p className="min-w-0 truncate text-sm font-semibold">{selectedNode?.label}</p>
+        <PlcModeActions mode={mode} onChange={onChangeMode} />
+      </div>
+      <div aria-label="File comparisons" className="grid min-h-0 flex-1 auto-rows-[minmax(15rem,1fr)] gap-4 overflow-auto px-4 pb-4">
+        {pairs.map(pair => <PlcReviewPane key={pair.side} pair={pair} mode={mode} selection={active}
+          onSelect={onLinkedSelect} onChangeMode={onChangeMode} report={report} header={renderHeader(pair)} />)}
+      </div>
     </div>
   </PlcViewerShell>;
 }
@@ -110,7 +117,7 @@ function PlcReviewPane({ pair, mode, selection, onSelect, onChangeMode, report, 
   const onPrettyStateChange = useCallback((pretty: PlcComparisonState) => report(pair.side, { pretty }), [pair.side, report]);
   const onRawOpened = useCallback(() => report(pair.side, { rawOpened: true }), [pair.side, report]);
   return <section aria-label={pair.heading}
-    className={`flex min-w-0 flex-col overflow-hidden rounded border border-theme-default bg-theme-surface ${mode === 'raw' ? 'h-[max(19rem,55vh)]' : 'h-[max(28rem,42vh)]'}`}>
+    className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-md bg-theme-surface">
     {header}
     <div className="min-h-0 flex-1">
       <DiffRenderer {...pair.request} displayMode={mode} onDisplayModeChange={onChangeMode}

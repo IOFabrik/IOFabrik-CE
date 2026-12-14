@@ -35,6 +35,7 @@ export const reviewSubjects: readonly ReviewSubject[] = [
     actionLabel: 'Open on GitHub',
     readOnly: true,
     requestUrl: 'https://github.com/IOFabrik/IOFabrik-CE/pulls',
+    request: { number: 315, author: 'automation-team', reviewDecision: 'REVIEW_REQUIRED' },
   },
   {
     id: 'sync-mixer',
@@ -279,8 +280,8 @@ const fixtureFiles: Readonly<Record<string, readonly ReviewFile[]>> = {
   'merge-main': mainFiles,
   'merge-release': [releaseSettings, renamed],
   'change-request-315': [requestCleanACD, requestGuard, requestInterlocks, alarmLimitsChange, ...binaryReviewFiles],
-  'sync-mixer': [l5xConflict, deletedSide],
-  'recovery-mixer': [textConflict, addAdd],
+  'sync-mixer': [textConflict],
+  'recovery-mixer': [startupLadderConflict, textConflict, addAdd],
 };
 
 /** Count only refreshes of published evidence. Checks canceled before publication still load the initial fixture. */
