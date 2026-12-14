@@ -25,9 +25,9 @@ const textFile: ReviewFile = {
   format: 'text',
   status: 'modified',
   conflicted: true,
-  base: { state: 'present', fingerprint: 'settings-base', content: 'speed=100\n' },
-  current: { state: 'present', fingerprint: 'settings-current', content: 'speed=120\n' },
-  incoming: { state: 'present', fingerprint: 'settings-incoming', content: 'speed=180\n' },
+  base: { state: 'present', fingerprint: 'settings-base', content: 'speed=100\nmode=auto\nhandshake=off\n' },
+  current: { state: 'present', fingerprint: 'settings-current', content: 'speed=120\nmode=auto\nhandshake=on\n' },
+  incoming: { state: 'present', fingerprint: 'settings-incoming', content: 'speed=180\nmode=auto\nhandshake=on\n' },
 };
 
 const l5xFile: ReviewFile = {
@@ -41,7 +41,7 @@ const l5xFile: ReviewFile = {
 };
 
 describe('review diff requests', () => {
-  it('gives the native text viewer preloaded patches for both comparisons against Base', () => {
+  it('shows branch-specific and shared edits in both captured text comparisons', () => {
     const [current, incoming] = reviewDiffRequests(textFile, subject);
     expect([current.heading, incoming.heading]).toEqual(['Changes from main', 'Changes from mixer-controls']);
     for (const [comparison, speed] of [[current, '120'], [incoming, '180']] as const) {
@@ -50,6 +50,7 @@ describe('review diff requests', () => {
       const patch = comparison.request.fileDiff;
       expect(patch).toBeInstanceOf(RawDiffResult);
       expect((patch as RawDiffResult).rawDiff).toContain(`-speed=100\n+speed=${speed}\n`);
+      expect((patch as RawDiffResult).rawDiff).toContain('-handshake=off\n+handshake=on\n');
     }
   });
 

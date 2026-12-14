@@ -63,6 +63,7 @@ export function PairedReviewDiff({ pairs, mode, selection, onSelect, onChangeMod
     onSelect(id);
   }, [onSelect, openTab]);
   const selectedNode = active ? entries.find(node => node.selectionId === active) : undefined;
+  const activeTitle = selectedNode?.label ?? tabs.find(tab => tab.id === active)?.title;
 
   useEffect(() => {
     if (active && selectedNode && !tabs.some(tab => tab.id === active)) {
@@ -93,7 +94,7 @@ export function PairedReviewDiff({ pairs, mode, selection, onSelect, onChangeMod
     }}>
     <div className="flex h-full min-h-0 flex-col bg-viewer-header">
       <div className="flex min-h-12 shrink-0 items-center justify-between gap-2 px-4">
-        <p className="min-w-0 truncate text-sm font-semibold">{selectedNode?.label}</p>
+        <p className="min-w-0 truncate text-sm font-semibold">{activeTitle}</p>
         <PlcModeActions mode={mode} onChange={onChangeMode} />
       </div>
       <div aria-label="File comparisons" className={`grid min-h-0 flex-1 gap-4 overflow-auto px-4 pb-4

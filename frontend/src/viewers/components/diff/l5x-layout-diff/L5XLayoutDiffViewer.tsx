@@ -235,7 +235,7 @@ function L5XLayoutDiffViewer({ comparison, captureIdentity, onParserNoticesChang
     }
 
     const key = sharedModel?.nativeToShared.get(tabId);
-    if (key && onSharedSelect) onSharedSelect(key);
+    if (key && onSharedSelect) onSharedSelect(key, entity.tab.title);
     else openTab(entity.tab);
   }, [onSharedSelect, openTab, sharedModel, viewModel]);
 

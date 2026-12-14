@@ -104,6 +104,25 @@ describe('fixture task entry in the app shell', () => {
     expect(developerMode).toHaveAttribute('aria-checked', 'true');
   });
 
+  it('opens data type members in a labeled tab in the paired L5X review', async () => {
+    openFixtureShell();
+    fireEvent.click(screen.getByRole('button', { name: 'Reviews' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Guard refresh #315' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'logic/GuardInterlocks.L5X' }));
+
+    const organizer = await screen.findByRole('navigation', { name: 'Changed project entries' });
+    fireEvent.click(screen.getByRole('button', { name: 'Show unchanged context' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Find changed entry' }), { target: { value: 'FixtureState' } });
+    fireEvent.click((await within(organizer).findAllByRole('button', { name: 'FixtureState' }))[0]);
+
+    fireEvent.click(screen.getAllByRole('button', { name: 'Member structure' })[0]);
+    const tabs = screen.getByRole('tablist', { name: 'PLC comparisons' });
+    const members = within(tabs).getByRole('tab', { name: /FixtureState members/ });
+    expect(members).toHaveAttribute('aria-selected', 'true');
+    fireEvent.click(within(members).getByRole('button', { name: 'Close tab' }));
+    expect(within(tabs).getByRole('tab', { name: /^FixtureState(?: Close tab)?$/ })).toHaveAttribute('aria-selected', 'true');
+  });
+
   it('keeps Sync in a dialog and opens recovery from Home', async () => {
     openFixtureShell();
     const sync = screen.getByRole('button', { name: 'Sync Changes' });

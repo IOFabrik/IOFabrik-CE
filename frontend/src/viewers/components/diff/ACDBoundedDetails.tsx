@@ -11,7 +11,7 @@ import OrderedItems from '../file/l5x/OrderedItems';
 import { ACDParserStatus } from './ACDParserStatus';
 import { RoutineDiffInspector } from './l5x-layout-diff/RoutineDiffInspector';
 import { SelectedTagChanges } from './l5x-layout-diff/TagChangeTable';
-import { ResolvedSourceAttributeComparison } from './l5x-layout-diff/SourceAttributeComparison';
+import { ResolvedSourceAttributeComparison, RevisionDescriptions } from './l5x-layout-diff/SourceAttributeComparison';
 import { TaskScheduleComparison } from './l5x-layout-diff/TaskScheduleComparison';
 import { ModuleSourceDetails } from './l5x-layout-diff/ModuleSourceDetails';
 import { ConnectionRpiComparison } from './l5x-layout-diff/ConnectionRpiComparison';
@@ -215,6 +215,7 @@ export const ACDBoundedDetails = memo(function ACDBoundedDetails({ detail, isDar
       const changes = propertyChanges.filter(change => !(taskPair && change.property === 'scheduledProgramNames')
         && !(connectionComparison && change.property === 'connections'));
       const routinePair = !!(entry.previous?.routine || entry.current?.routine);
+      const dedicatedProperties = canCompare && Boolean(declarationPair || routinePair);
       return <section key={index} className={compactRoutine ? 'flex min-h-40 min-w-0 flex-1 flex-col gap-1'
         : declarationView ? 'flex min-h-0 min-w-0 flex-1 flex-col gap-3' : 'min-w-0 space-y-3'}>
         {!compactRoutine && <h3 className="text-sm font-semibold">{entry.current?.item.name ?? entry.previous?.item.name}</h3>}
@@ -240,7 +241,9 @@ export const ACDBoundedDetails = memo(function ACDBoundedDetails({ detail, isDar
         {showDeveloperDetails && canCompare && routinePair && <PropertiesDisclosure><ExportedAttributes entry={entry} compare /></PropertiesDisclosure>}
         {routinePair && <SelectedRoutine entry={entry} isDarkMode={isDarkMode} compare={canCompare} compact={compactRoutine}
           renderContextActions={renderContextActions} {...view} />}
-        {!(canCompare && (declarationPair || routinePair)) && <ExportedAttributeDetails entry={entry} compare={canCompare} bounded={declarationView} renderContextActions={renderContextActions}
+        {canCompare && !dedicatedProperties && !showDeveloperDetails && <RevisionDescriptions
+          previousDescription={descriptionOf(entry.previous)} description={descriptionOf(entry.current)} />}
+        {!dedicatedProperties && (!canCompare || showDeveloperDetails) && <ExportedAttributeDetails entry={entry} compare={canCompare} bounded={declarationView} renderContextActions={renderContextActions}
           initiallyOpen={(detail.state !== 'context' || entry.previous?.properties?.model?.kind === 'module'
             || entry.current?.properties?.model?.kind === 'module') && !declarationPair && !entry.previous?.routine && !entry.current?.routine} />}
       </section>;
