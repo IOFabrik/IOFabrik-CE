@@ -60,7 +60,7 @@ const present = (fingerprint: string, content?: string): ReviewVersion => ({ sta
 const absent = (fingerprint: string): ReviewVersion => ({ state: 'absent', fingerprint });
 const unavailable = (error: string): ReviewVersion => ({ state: 'unavailable', error });
 
-function acd(fingerprint: string, logic: string, interlocks: string): ReviewVersion {
+function acd(fingerprint: string, logic: string, interlocks: string): Extract<ReviewVersion, { state: 'present' }> {
   const logicSource = `${logic}\n`;
   const interlockSource = `${interlocks}\n`;
   return {
@@ -101,6 +101,8 @@ const refreshedACD: ReviewFile = {
   merged: acd('mixer-merged-2', refreshedMixerLogic, mixerReset),
 };
 
+const guardIncoming = acd('guard-incoming', 'Guard_OK := Door_Closed AND Pressure_OK;\nAlarmDelay_ms := 700;', 'Permit := Guard_OK AND Valve_Closed;');
+
 const guardACD: ReviewFile = {
   id: 'guard',
   path: 'logic/TankGuard.ACD',
@@ -109,7 +111,7 @@ const guardACD: ReviewFile = {
   conflicted: true,
   base: acd('guard-base', 'Guard_OK := Door_Closed;\nAlarmDelay_ms := 500;', 'Permit := Guard_OK;'),
   current: acd('guard-current', 'Guard_OK := Door_Closed AND EStop_OK;\nAlarmDelay_ms := 700;', 'Permit := Guard_OK AND Reset_Complete;'),
-  incoming: acd('guard-incoming', 'Guard_OK := Door_Closed AND Pressure_OK;\nAlarmDelay_ms := 700;', 'Permit := Guard_OK AND Valve_Closed;'),
+  incoming: guardIncoming,
 };
 
 const l5xConflict: ReviewFile = {
@@ -146,6 +148,7 @@ const fallbackACD: ReviewFile = {
   ...guardACD,
   id: 'guard-pretty-fallback',
   path: 'logic/GuardPreviewUnavailable.ACD',
+  incoming: present(guardIncoming.fingerprint, guardIncoming.content),
   comparisons: { incoming: { prettyError } },
 };
 

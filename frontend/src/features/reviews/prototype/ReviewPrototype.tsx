@@ -9,7 +9,7 @@ import { openExternalUrl } from '../../../shared/runtime/browser';
 import { Badge, Button, buttonVariants } from '../../../shared/ui';
 import { buildChangedFileTree, ChangedFileTree } from '../components/ReviewsView';
 import { ReviewFileViewer } from './ReviewFileViewer';
-import { loadReviewFixture, reviewSubjects } from './review-fixtures';
+import { loadReviewFixture } from './review-fixtures';
 import { initialReviewState, reviewReducer, type ReviewFile, type ReviewSession, type ReviewSide, type ReviewSubject, type ReviewView } from './review-state';
 
 const emptyFiles: readonly ReviewFile[] = [];
@@ -17,13 +17,12 @@ const filesHeadingId = 'review-prototype-files';
 const getFileRowId = (path: string): string => `review-prototype-file:${encodeURIComponent(path)}`;
 
 interface ReviewPrototypeProps {
-  subject: 'merge' | 'change-request' | 'sync' | 'recovery' | null;
-  target: string;
+  subject: ReviewSubject | null;
   onBack: () => void;
   renderShell: (slots: { sidebar: ReactNode; main: ReactNode }) => ReactNode;
 }
 
-export function ReviewPrototype({ subject, target, onBack, renderShell }: ReviewPrototypeProps): ReactNode {
+export function ReviewPrototype({ subject: review, onBack, renderShell }: ReviewPrototypeProps): ReactNode {
   const { setSidebarCollapsed } = useLayout();
   const { isCompactTopBar } = useWindowSize();
   const [state, dispatch] = useReducer(reviewReducer, initialReviewState);
@@ -33,8 +32,6 @@ export function ReviewPrototype({ subject, target, onBack, renderShell }: Review
   const refreshAttempts = useRef(new Map<string, number>());
   const headingRef = useRef<HTMLHeadingElement>(null);
   const backRef = useRef<HTMLButtonElement>(null);
-  const kind = subject === 'recovery' ? 'merge-recovery' : subject;
-  const review = reviewSubjects.find(candidate => candidate.kind === kind && (kind !== 'merge' || candidate.currentBranch === target));
   const session = review && state.activeSubjectId === review.id ? state.sessions[review.id] : undefined;
   const files = session?.evidence?.files ?? emptyFiles;
   const file = files.find(item => item.id === session?.selectedFileId);

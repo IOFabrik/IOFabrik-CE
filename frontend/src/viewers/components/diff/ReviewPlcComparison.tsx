@@ -29,11 +29,12 @@ export interface ReviewPlcPair {
   before: ReviewPlcRevision;
   after: ReviewPlcRevision;
   showResult?: boolean;
-  fallback?: ReactNode;
+  failureMessage?: string;
+  allowRaw?: boolean;
 }
 
 type SelectEntry = (id: string) => void;
-type EntryDetails = (isDarkMode: boolean, select: SelectEntry, showRaw?: () => void) => ReactNode;
+type EntryDetails = (isDarkMode: boolean, select: SelectEntry, showRaw: (() => void) | undefined, reportUnavailable: (unavailable: boolean) => void) => ReactNode;
 
 interface PreparedPair {
   tree: OrganizerNode[];
@@ -82,7 +83,10 @@ function l5xSelectionKey(entity: L5XDiffNavigationEntity, pairId: string): strin
 }
 
 function prepareL5X(pair: ReviewPlcPair): PreparedPair | undefined {
-  const { bundle, viewModel } = buildL5XComparisonView(diffDocuments(l5xInput(pair.before), l5xInput(pair.after)));
+  const before = l5xInput(pair.before);
+  const after = l5xInput(pair.after);
+  if (before.state === 'unavailable' || after.state === 'unavailable') return;
+  const { bundle, viewModel } = buildL5XComparisonView(diffDocuments(before, after));
   if (!viewModel) return;
   const ids = new Map(Object.values(viewModel.entitiesByTabId).map(entity => [entity.tab.id, l5xSelectionKey(entity, pair.id)]));
   const entries = new Map<string, EntryDetails>();
@@ -137,29 +141,56 @@ function itemKey(item: Pick<BoundedPreviewItem, 'kind' | 'path' | 'name'>) {
   return JSON.stringify([item.kind, item.path, item.name]);
 }
 
-function ACDReviewEntry({ comparison, selection, isDarkMode, showRaw }: {
+function ComparisonProblem({ message, retrying, onRetry, onShowRaw }: {
+  message: string;
+  retrying?: boolean;
+  onRetry: () => void;
+  onShowRaw?: () => void;
+}) {
+  return <div className="p-4 text-sm text-theme-secondary" role="status">
+    <p>{message}</p>
+    <div className="mt-2 flex flex-wrap gap-2">
+      <Button variant="secondary" size="sm" disabled={retrying} onClick={onRetry}>
+        {retrying ? 'Retrying comparison…' : 'Retry comparison'}
+      </Button>
+      {onShowRaw && <Button variant="secondary" size="sm" onClick={onShowRaw}>View Raw Diff</Button>}
+    </div>
+  </div>;
+}
+
+function ACDReviewEntry({ comparison, selection, isDarkMode, showRaw, reportUnavailable }: {
   comparison: BoundedPreviewComparison;
   selection: IndexedACDSelection;
   isDarkMode: boolean;
   showRaw?: () => void;
+  reportUnavailable: (unavailable: boolean) => void;
 }) {
   const id = selection.collection ? undefined : selection.current?.id ?? selection.previous?.id;
-  const [loaded, setLoaded] = useState<{ comparison: BoundedPreviewComparison; id: string; value?: BoundedPreviewDetail; failed?: boolean }>();
+  const [attempt, setAttempt] = useState(0);
+  const [loaded, setLoaded] = useState<{ comparison: BoundedPreviewComparison; id: string; attempt: number; value?: BoundedPreviewDetail }>();
   const detail = loaded?.comparison === comparison && loaded.id === id ? loaded : undefined;
+  const reporter = useRef(reportUnavailable);
+  reporter.current = reportUnavailable;
   useEffect(() => {
     if (!id) return;
     const controller = new AbortController();
-    void comparison.resolve(id, controller.signal).then(value => {
-      if (!controller.signal.aborted) setLoaded({ comparison, id, value });
-    }, () => {
-      if (!controller.signal.aborted) setLoaded({ comparison, id, failed: true });
-    });
+    const report = reporter.current;
+    const settle = (value?: BoundedPreviewDetail) => {
+      if (controller.signal.aborted) return;
+      setLoaded({ comparison, id, attempt, value });
+      report(!value || value.state === 'unavailable');
+    };
+    void comparison.resolve(id, controller.signal).then(value => settle(value), () => settle());
     return () => { controller.abort(); comparison.releaseDetail(); };
-  }, [comparison, id]);
+  }, [attempt, comparison, id]);
   if (selection.collection) return <ACDIndexedCollection selection={selection} isDarkMode={isDarkMode}
     comparison={{ bounded: comparison, identity: comparison.identity }} onShowRaw={showRaw} />;
-  if (detail?.value) return <ACDBoundedDetails detail={detail.value} isDarkMode={isDarkMode} onShowRaw={showRaw} />;
-  if (detail?.failed) return <p role="status" className="p-4 text-sm text-theme-secondary">The selected PLC entry could not load.</p>;
+  if (detail?.value && detail.value.state !== 'unavailable') return <ACDBoundedDetails detail={detail.value} isDarkMode={isDarkMode} onShowRaw={showRaw} />;
+  if (detail) return <div className="flex h-full min-h-0 flex-col overflow-auto">
+    <ComparisonProblem message="The selected PLC entry could not load." retrying={detail.attempt !== attempt}
+      onRetry={() => setAttempt(value => value + 1)} onShowRaw={showRaw} />
+    {detail.value && <div className="min-h-0 flex-1"><ACDBoundedDetails detail={detail.value} isDarkMode={isDarkMode} /></div>}
+  </div>;
   return <LoadingState message="Loading captured PLC entry…" />;
 }
 
@@ -210,7 +241,8 @@ async function prepareACD(pair: ReviewPlcPair, sources: Map<ReviewPlcRevision, V
     const baseKey = before ? itemKey(before) : after && (counterpartKeys.get(after.id) ?? (previousKeys.has(currentKey!) ? currentKey : undefined));
     const id = collection ? selection.id : JSON.stringify([baseKey ? 'base' : pair.id, baseKey ?? currentKey]);
     ids.set(selection.id, id);
-    entries.set(id, (isDarkMode, _select, showRaw) => <ACDReviewEntry comparison={bounded} selection={selection} isDarkMode={isDarkMode} showRaw={showRaw} />);
+    entries.set(id, (isDarkMode, _select, showRaw, reportUnavailable) => <ACDReviewEntry comparison={bounded} selection={selection}
+      isDarkMode={isDarkMode} showRaw={showRaw} reportUnavailable={reportUnavailable} />);
   }
   return { entries, tree: rewriteSelectionIds(navigation.navigationTree, ids), dispose: () => bounded.dispose() };
 }
@@ -226,7 +258,6 @@ function preferredEntry(tree: OrganizerNode[]): string | null {
 }
 
 async function preparePair(pair: ReviewPlcPair, format: 'acd' | 'l5x', preparation: Preparation) {
-  if (pair.fallback) return;
   try {
     const result = format === 'acd' ? await prepareACD(pair, preparation.sources, preparation.controller.signal) : prepareL5X(pair);
     if (result && preparation.controller.signal.aborted) result.dispose?.();
@@ -247,29 +278,31 @@ export function ReviewPlcComparison({ format, comparisons, selectedRoutine, onSe
   const isDarkMode = theme === 'dark' || theme === 'system' && document.documentElement.classList.contains('dark');
   const [organizerOpen, setOrganizerOpen] = useState(true);
   const [prepared, setPrepared] = useState<{ comparisons: readonly ReviewPlcPair[]; views: (PreparedPair | undefined)[]; retrying: readonly number[] }>();
+  const [entryFailures, setEntryFailures] = useState<Partial<Record<number, { view: PreparedPair; selection: string }>>>({});
   const preparation = useRef<Preparation>();
   const notifyPrepared = useRef(onPrepared);
   notifyPrepared.current = onPrepared;
-  const publish = useCallback((run: Preparation, views: (PreparedPair | undefined)[], settled: boolean) => {
+  const lastReport = useRef<{ comparisons: readonly ReviewPlcPair[]; ids: readonly string[] }>();
+  const publish = useCallback((run: Preparation, views: (PreparedPair | undefined)[]) => {
     if (run.controller.signal.aborted) return;
     run.views = views;
     setPrepared({ comparisons: run.comparisons, views, retrying: [...run.retrying] });
-    if (settled) notifyPrepared.current?.(run.comparisons.flatMap((pair, index) => !pair.fallback && !views[index] ? [pair.id] : []));
   }, []);
   useEffect(() => {
     const run: Preparation = { comparisons, controller: new AbortController(), sources: new Map(), opened: [], retrying: new Set() };
     preparation.current = run;
-    void Promise.all(comparisons.map(pair => preparePair(pair, format, run))).then(views => publish(run, views, true));
+    setEntryFailures(previous => Object.keys(previous).length ? {} : previous);
+    void Promise.all(comparisons.map(pair => preparePair(pair, format, run))).then(views => publish(run, views));
     return () => { run.controller.abort(); run.opened.forEach(view => view.dispose?.()); };
   }, [comparisons, format, publish]);
   const retryComparison = async (index: number) => {
     const run = preparation.current;
     if (run?.comparisons !== comparisons || !run.views || run.retrying.has(index)) return;
     run.retrying.add(index);
-    publish(run, run.views, false);
+    publish(run, run.views);
     const value = await preparePair(comparisons[index], format, run);
     run.retrying.delete(index);
-    publish(run, run.views.map((view, position) => position === index ? value : view), true);
+    publish(run, run.views.map((view, position) => position === index ? value : view));
   };
   const viewState = prepared?.comparisons === comparisons ? prepared : undefined;
   const views = viewState?.views;
@@ -278,6 +311,30 @@ export function ReviewPlcComparison({ format, comparisons, selectedRoutine, onSe
   useEffect(() => {
     if (active && active !== selectedRoutine) onSelectRoutine(active);
   }, [active, selectedRoutine, onSelectRoutine]);
+  useEffect(() => {
+    if (!views) return;
+    const ids = comparisons.flatMap((pair, index) => {
+      const failure = entryFailures[index];
+      const unavailable = !views[index] || failure && failure.view === views[index] && failure.selection === active;
+      return unavailable ? [pair.id] : [];
+    });
+    const last = lastReport.current;
+    if (last?.comparisons === comparisons && ids.length === last.ids.length && ids.every((id, index) => id === last.ids[index])) return;
+    lastReport.current = { comparisons, ids };
+    notifyPrepared.current?.(ids);
+  }, [active, comparisons, entryFailures, views]);
+
+  const reportEntryUnavailable = (index: number, view: PreparedPair, selection: string, unavailable: boolean) => {
+    setEntryFailures(previous => {
+      const failure = previous[index];
+      const matches = failure?.view === view && failure.selection === selection;
+      if (unavailable) return matches ? previous : { ...previous, [index]: { view, selection } };
+      if (!matches) return previous;
+      const next = { ...previous };
+      delete next[index];
+      return next;
+    });
+  };
 
   return <div className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden">
     {tree.length > 0 && <div className="flex shrink-0 border-b border-shell-divider px-2 py-1">
@@ -300,20 +357,16 @@ export function ReviewPlcComparison({ format, comparisons, selectedRoutine, onSe
             const view = views?.[index];
             const entry = active ? view?.entries.get(active) : undefined;
             const retrying = viewState?.retrying.includes(index);
+            const showRaw = pair.allowRaw === false ? undefined : onShowRaw;
             return <section key={pair.id} aria-label={pair.label} className="flex min-h-[20rem] min-w-0 flex-col">
               <h3 className="shrink-0 border-b border-shell-divider px-3 py-2 text-sm font-semibold text-theme-primary">{pair.label}</h3>
               <div key={active} className="min-h-0 min-w-0 flex-1">
-                {pair.fallback ?? (entry ? entry(isDarkMode, onSelectRoutine, onShowRaw)
+                {entry && view && active ? entry(isDarkMode, onSelectRoutine, showRaw,
+                  unavailable => reportEntryUnavailable(index, view, active, unavailable))
                   : !views ? <LoadingState message="Loading comparison…" />
-                    : <div className="p-4 text-sm text-theme-secondary" role="status">
-                      <p>{view ? 'The selected entry is absent from this comparison.' : 'A structured comparison could not be displayed.'}</p>
-                      {!view && <div className="mt-2 flex flex-wrap gap-2">
-                        <Button variant="secondary" size="sm" disabled={retrying} onClick={() => void retryComparison(index)}>
-                          {retrying ? 'Retrying comparison…' : 'Retry comparison'}
-                        </Button>
-                        {onShowRaw && <Button variant="secondary" size="sm" onClick={onShowRaw}>View Raw Diff</Button>}
-                      </div>}
-                    </div>)}
+                    : view ? <p className="p-4 text-sm text-theme-secondary" role="status">The selected entry is absent from this comparison.</p>
+                      : <ComparisonProblem message={pair.failureMessage ?? 'A structured comparison could not be displayed.'} retrying={retrying}
+                        onRetry={() => void retryComparison(index)} onShowRaw={showRaw} />}
               </div>
             </section>;
           })}

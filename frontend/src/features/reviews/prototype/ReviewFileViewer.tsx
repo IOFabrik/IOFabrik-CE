@@ -1,4 +1,4 @@
-import { lazy, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import { AlertCircle, RefreshCw } from 'lucide-react';
 
 import { ICON_SIZES } from '../../../shared/constants';
@@ -49,13 +49,13 @@ export function ReviewFileViewer({ file, session, onView, onChoose }: ReviewFile
   const selectMode = useCallback((mode: ReviewView['mode']): void => onView({ mode }), [onView]);
   const showRaw = useCallback(() => selectMode('raw'), [selectMode]);
   const selectRoutine = useCallback((selection: string) => onView({ selection }), [onView]);
-  const renderError = useCallback((error: string, allowRaw: boolean): JSX.Element => (
-    <ComparisonError error={error} onShowRaw={allowRaw ? showRaw : undefined} />
-  ), [showRaw]);
-  const plcPairs = useMemo(() => pairs.map(pair => {
-    const error = comparisonError(file, pair, 'pretty');
-    return { ...pair, before: showMerged ? file.base : pair.before, showResult: showMerged, fallback: error ? renderError(error, !comparisonError(file, pair, 'raw')) : undefined };
-  }), [file, pairs, renderError, showMerged]);
+  const plcPairs = useMemo(() => pairs.map(pair => ({
+    ...pair,
+    before: showMerged ? file.base : pair.before,
+    showResult: showMerged,
+    failureMessage: comparisonError(file, pair, 'pretty'),
+    allowRaw: !comparisonError(file, pair, 'raw'),
+  })), [file, pairs, showMerged]);
   const [preparedPairs, setPreparedPairs] = useState<typeof plcPairs>();
   const onPrepared = useCallback((unavailableIds: readonly string[]) => {
     setPreparedPairs(plcPairs);
@@ -80,7 +80,7 @@ export function ReviewFileViewer({ file, session, onView, onChoose }: ReviewFile
   );
 
   const raw = (
-    <PlainComparisons file={file} pairs={pairs} mode="raw" renderError={renderError} onReady={() => {
+    <PlainComparisons file={file} pairs={pairs} mode="raw" onReady={() => {
       if (file.conflicted && !view.rawOpened) onView({ rawOpened: true });
     }} />
   );
@@ -93,7 +93,7 @@ export function ReviewFileViewer({ file, session, onView, onChoose }: ReviewFile
       onShowRaw={rawAvailable ? showRaw : undefined}
       onPrepared={onPrepared}
     />
-  ) : <PlainComparisons file={file} pairs={pairs} mode="pretty" renderError={renderError} />;
+  ) : <PlainComparisons file={file} pairs={pairs} mode="pretty" onShowRaw={showRaw} />;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col" key={file.id}>
@@ -140,89 +140,111 @@ function comparisonError(file: ReviewFile, pair: ReviewPair, mode: ReviewView['m
   return mode === 'pretty' ? pair.prettyError : pair.rawError;
 }
 
-function PlainComparisons({ file, pairs, mode, renderError, onReady }: {
+function PlainComparisons({ file, pairs, mode, onShowRaw, onReady }: {
   file: ReviewFile;
   pairs: ReviewPair[];
   mode: ReviewView['mode'];
-  renderError: (error: string, allowRaw: boolean) => ReactNode;
+  onShowRaw?: () => void;
   onReady?: () => void;
 }): JSX.Element {
   // The fixture's source is already captured. A commit of these panels means
   // every available Raw comparison or its individual error has been shown.
   useEffect(() => onReady?.(), [onReady]);
   return (
-    <div className="@container min-h-0 flex-1 overflow-auto">
+    <div className="@container h-full min-h-0 flex-1 overflow-auto">
       <div className={`grid min-h-full ${pairs.length > 1 ? 'divide-y divide-theme-default @min-[1000px]:grid-cols-2 @min-[1000px]:divide-x @min-[1000px]:divide-y-0' : ''}`}>
-        {pairs.map(pair => {
-          const error = comparisonError(file, pair, mode);
-          const before = pair.before.state === 'present' ? pair.before.content ?? '' : '';
-          const after = pair.after.state === 'present' ? pair.after.content ?? '' : '';
-          return (
-            <section key={pair.id} aria-label={pair.label} className="flex min-h-48 min-w-0 flex-col">
-              <h3 className="border-b border-theme-default bg-viewer-header px-4 py-2 text-sm font-medium">{pair.label}</h3>
-              {error ? renderError(error, mode === 'pretty' && !comparisonError(file, pair, 'raw')) : pair.id === 'merged' ? (
-                <pre className="overflow-auto p-4 text-xs">{after}</pre>
-              ) : (
-                <DiffViewer showHeader={false} fileDiff={{
-                  path: file.path, oldPath: file.previousPath,
-                  status: pair.before.state === 'absent' ? 'added' : pair.after.state === 'absent' ? 'deleted' : file.previousPath ? 'renamed' : 'modified',
-                  rawDiff: fixturePatch(before, after),
-                }} />
-              )}
-            </section>
-          );
-        })}
+        {pairs.map(pair => <PlainComparison key={`${pair.id}:${mode}`} file={file} pair={pair} mode={mode} onShowRaw={onShowRaw} />)}
       </div>
     </div>
   );
 }
 
-function ComparisonError({ error, onShowRaw }: { error: string; onShowRaw?: () => void }): JSX.Element {
-  const [retry, setRetry] = useState<'idle' | 'pending' | 'failed'>('idle');
-  useEffect(() => {
-    if (retry !== 'pending') return;
-    const timer = window.setTimeout(() => setRetry('failed'), 300);
-    return () => window.clearTimeout(timer);
-  }, [retry]);
+function readPlainComparison(file: ReviewFile, pair: ReviewPair, mode: ReviewView['mode']) {
+  const error = comparisonError(file, pair, mode);
+  if (error) return { error };
+  const before = pair.before.state === 'present' ? pair.before.content : '';
+  const after = pair.after.state === 'present' ? pair.after.content : '';
+  if (before === undefined || after === undefined) return { error: 'The captured comparison could not be read.' };
+  const status = pair.before.state === 'absent' ? 'added' : pair.after.state === 'absent' ? 'deleted' : file.previousPath ? 'renamed' : 'modified';
+  return { after, diff: { path: file.path, oldPath: file.previousPath, status, rawDiff: fixturePatch(before, after) } } as const;
+}
 
+function PlainComparison({ file, pair, mode, onShowRaw }: {
+  file: ReviewFile;
+  pair: ReviewPair;
+  mode: ReviewView['mode'];
+  onShowRaw?: () => void;
+}): JSX.Element {
+  const [retry, setRetry] = useState<{ pair: ReviewPair; result: ReturnType<typeof readPlainComparison> }>();
+  const captured = useMemo(() => readPlainComparison(file, pair, mode), [file, pair, mode]);
+  const result = retry?.pair === pair ? retry.result : captured;
   return (
-    <div className="p-4 text-sm">
-      <p role="status" className="flex items-start gap-2 text-theme-muted">
-        <AlertCircle size={ICON_SIZES.sm} className="mt-0.5 shrink-0 text-theme-error" />
-        {retry === 'pending' ? 'Checking this comparison…' : error}
-      </p>
-      <div className="mt-2 flex flex-wrap gap-2">
-        <Button size="sm" variant="outline" loading={retry === 'pending'} onClick={() => setRetry('pending')}>
-          <RefreshCw size={ICON_SIZES.xs} /> Retry comparison
-        </Button>
-        {onShowRaw && <Button size="sm" variant="secondary" onClick={onShowRaw}>View Raw Diff</Button>}
-      </div>
-      {retry === 'failed' && <p role="status" className="mt-2 text-xs text-theme-muted">The comparison is still unavailable.</p>}
-    </div>
+    <section aria-label={pair.label} className="flex min-h-48 min-w-0 flex-col">
+      <h3 className="border-b border-theme-default bg-viewer-header px-4 py-2 text-sm font-medium">{pair.label}</h3>
+      {result.error ? (
+        <div className="p-4 text-sm">
+          <p role="status" className="flex items-start gap-2 text-theme-muted">
+            <AlertCircle size={ICON_SIZES.sm} className="mt-0.5 shrink-0 text-theme-error" /> {result.error}
+          </p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <Button size="sm" variant="outline" onClick={() => setRetry({ pair, result: readPlainComparison(file, pair, mode) })}>
+              <RefreshCw size={ICON_SIZES.xs} /> Retry comparison
+            </Button>
+            {onShowRaw && !comparisonError(file, pair, 'raw') && <Button size="sm" variant="secondary" onClick={onShowRaw}>View Raw Diff</Button>}
+          </div>
+          {retry?.pair === pair && <p role="status" className="mt-2 text-xs text-theme-muted">The comparison is still unavailable.</p>}
+        </div>
+      ) : pair.id === 'merged' ? <pre className="overflow-auto p-4 text-xs">{result.after}</pre> : (
+        <DiffViewer showHeader={false} fileDiff={result.diff} />
+      )}
+    </section>
   );
 }
 
-function fixturePatch(before: string, after: string): string {
+/** Produce one unified hunk from the small captured prototype fixtures. */
+export function fixturePatch(before: string, after: string): string {
   if (before === after) return '';
-  const oldLines = before ? before.replace(/\n$/, '').split('\n') : [];
-  const newLines = after ? after.replace(/\n$/, '').split('\n') : [];
-  let first = 0;
-  while (first < oldLines.length && first < newLines.length && oldLines[first] === newLines[first]) first += 1;
-  let last = 0;
-  while (last < oldLines.length - first && last < newLines.length - first
-    && oldLines[oldLines.length - 1 - last] === newLines[newLines.length - 1 - last]) last += 1;
-  const oldCount = oldLines.length - first - last;
-  const newCount = newLines.length - first - last;
-  const context = Math.min(first, 3);
-  const tail = Math.min(last, 3);
-  const start = first - context;
+  const oldLines = before.match(/[^\n]*\n|[^\n]+$/g) ?? [];
+  const newLines = after.match(/[^\n]*\n|[^\n]+$/g) ?? [];
+  const commonLengths = Array.from({ length: oldLines.length + 1 }, () => new Uint32Array(newLines.length + 1));
+  for (let oldIndex = oldLines.length - 1; oldIndex >= 0; oldIndex -= 1) {
+    for (let newIndex = newLines.length - 1; newIndex >= 0; newIndex -= 1) {
+      commonLengths[oldIndex][newIndex] = oldLines[oldIndex] === newLines[newIndex]
+        ? 1 + commonLengths[oldIndex + 1][newIndex + 1]
+        : Math.max(commonLengths[oldIndex + 1][newIndex], commonLengths[oldIndex][newIndex + 1]);
+    }
+  }
+
+  const lines: { prefix: ' ' | '+' | '-'; content: string }[] = [];
+  let oldIndex = 0;
+  let newIndex = 0;
+  while (oldIndex < oldLines.length || newIndex < newLines.length) {
+    if (oldLines[oldIndex] === newLines[newIndex]) {
+      lines.push({ prefix: ' ', content: oldLines[oldIndex] });
+      oldIndex += 1;
+      newIndex += 1;
+    } else if (oldIndex < oldLines.length && (newIndex === newLines.length
+      || commonLengths[oldIndex + 1][newIndex] >= commonLengths[oldIndex][newIndex + 1])) {
+      lines.push({ prefix: '-', content: oldLines[oldIndex] });
+      oldIndex += 1;
+    } else {
+      lines.push({ prefix: '+', content: newLines[newIndex] });
+      newIndex += 1;
+    }
+  }
+
+  const first = lines.findIndex(line => line.prefix !== ' ');
+  let end = lines.length;
+  while (lines[end - 1]?.prefix === ' ') end -= 1;
+  const start = Math.max(0, first - 3);
+  const visible = lines.slice(start, end + 3);
+  const oldCount = visible.filter(line => line.prefix !== '+').length;
+  const newCount = visible.filter(line => line.prefix !== '-').length;
   return [
     'diff --git a/captured b/captured', '--- a/captured', '+++ b/captured',
-    `@@ -${oldCount + context + tail ? start + 1 : start},${oldCount + context + tail} +${newCount + context + tail ? start + 1 : start},${newCount + context + tail} @@`,
-    ...oldLines.slice(start, first).map(line => ` ${line}`),
-    ...oldLines.slice(first, first + oldCount).map(line => `-${line}`),
-    ...newLines.slice(first, first + newCount).map(line => `+${line}`),
-    ...oldLines.slice(first + oldCount, first + oldCount + tail).map(line => ` ${line}`),
+    `@@ -${oldCount ? start + 1 : start},${oldCount} +${newCount ? start + 1 : start},${newCount} @@`,
     '',
-  ].join('\n');
+  ].join('\n') + visible.map(({ prefix, content }) => content.endsWith('\n')
+    ? prefix + content
+    : `${prefix}${content}\n\\ No newline at end of file\n`).join('');
 }

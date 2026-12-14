@@ -15,9 +15,9 @@ import TargetBranchDrawer from '../../merge/components/modal/TargetBranchDrawer'
 import { ChangeRequestRow, ChangeRequestTableHeader } from '../pages/ReviewsPage';
 import { reviewSubjects } from './review-fixtures';
 import { ReviewPrototype } from './ReviewPrototype';
+import type { ReviewSubject } from './review-state';
 
-type Task = 'merge' | 'change-request' | 'sync' | 'recovery';
-type Entry = { task: Task; target: string; returnView: ViewType };
+type Entry = { subject: ReviewSubject; returnView: ViewType };
 
 const taskViews = [VIEWS.EXPLORER, VIEWS.REVIEWS];
 const mergeSubjects = reviewSubjects.filter((review) => review.kind === 'merge');
@@ -53,6 +53,7 @@ export default function ReviewFixtureShell(): JSX.Element {
   const [entry, setEntry] = useState<Entry | null>(null);
   const [choosingTarget, setChoosingTarget] = useState(false);
   const [mergeTarget, setMergeTarget] = useState(mergeSubjects[0]!.currentBranch);
+  const selectedMerge = mergeSubjects.find(subject => subject.currentBranch === mergeTarget);
   const mergeLauncher = useRef<HTMLDivElement>(null);
   const mergeButton = useRef<HTMLButtonElement>(null);
   const requestButton = useRef<HTMLButtonElement>(null);
@@ -62,8 +63,8 @@ export default function ReviewFixtureShell(): JSX.Element {
     || (theme === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
   const showingRequests = activeView === VIEWS.REVIEWS && !entry;
 
-  function openReview(task: Task, target: string): void {
-    setEntry({ task, target, returnView: entry?.returnView ?? activeView });
+  function openReview(subject: ReviewSubject): void {
+    setEntry({ subject, returnView: entry?.returnView ?? activeView });
     setActiveView(VIEWS.REVIEWS);
     setSidebarCollapsed(false);
   }
@@ -74,8 +75,8 @@ export default function ReviewFixtureShell(): JSX.Element {
       merge: mergeButton,
       'change-request': requestButton,
       sync: syncButton,
-      recovery: recoveryButton,
-    }[entry.task];
+      'merge-recovery': recoveryButton,
+    }[entry.subject.kind];
     setEntry(null);
     setActiveView(entry.returnView);
     setSidebarCollapsed(false);
@@ -106,7 +107,7 @@ export default function ReviewFixtureShell(): JSX.Element {
             <div {...windowControlProps} className="flex shrink-0 items-center gap-1">
               <SyncAction
                 buttonRef={syncButton}
-                onClick={() => openReview('sync', sync.currentBranch)}
+                onClick={() => openReview(sync)}
                 description="Review shared mixer updates."
                 incoming={2}
                 outgoing={1}
@@ -130,7 +131,7 @@ export default function ReviewFixtureShell(): JSX.Element {
           <RecoveryNotice
             stuckType="merge"
             message="An interrupted merge is available to review in this fixture."
-            onResolve={() => openReview('recovery', recovery.currentBranch)}
+            onResolve={() => openReview(recovery)}
             resolveRef={recoveryButton}
           />
         )}
@@ -161,7 +162,7 @@ export default function ReviewFixtureShell(): JSX.Element {
                 <Table className="bg-theme-surface">
                   <ChangeRequestTableHeader />
                   <TableBody>
-                    <ChangeRequestRow request={fixtureRequest} buttonRef={requestButton} onSelect={() => openReview('change-request', changeRequest.currentBranch)} />
+                    <ChangeRequestRow request={fixtureRequest} buttonRef={requestButton} onSelect={() => openReview(changeRequest)} />
                   </TableBody>
                 </Table>
               </div>
@@ -175,7 +176,7 @@ export default function ReviewFixtureShell(): JSX.Element {
               <h1 className="text-lg font-semibold" id="fixture-merge-heading">Choose where to merge</h1>
               <p className="text-sm text-theme-secondary">Bring changes from <strong>{branch}</strong> into another branch.</p>
               <TargetBranchDrawer variant="panel" options={branchOptions} selectedBranch={mergeTarget} onSelect={setMergeTarget} />
-              <Button ref={mergeButton} onClick={() => openReview('merge', mergeTarget)}>Review files</Button>
+              <Button ref={mergeButton} disabled={!selectedMerge} onClick={() => selectedMerge && openReview(selectedMerge)}>Review files</Button>
             </section>
           ) : (
             <section className="space-y-2 p-5" aria-labelledby="fixture-project-heading">
@@ -188,7 +189,7 @@ export default function ReviewFixtureShell(): JSX.Element {
     );
   }
 
-  return <ReviewPrototype subject={entry?.task ?? null} target={entry?.target ?? ''} onBack={closeReview} renderShell={renderShell} />;
+  return <ReviewPrototype subject={entry?.subject ?? null} onBack={closeReview} renderShell={renderShell} />;
 }
 
 function NoReviewSelected(): JSX.Element {

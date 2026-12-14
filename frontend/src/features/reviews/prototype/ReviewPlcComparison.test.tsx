@@ -3,16 +3,43 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { beforeEach, expect, it, vi } from 'vitest';
 import { ReviewPlcComparison, type ReviewPlcPair, type ReviewPlcRevision } from '../../../viewers/components/diff/ReviewPlcComparison';
 import { reviewAcdPreview } from './review-acd-fixtures';
+import type { prepareBoundedPreviewComparison } from 'ladder-visualizer';
+
+const acd = vi.hoisted(() => ({ prepare: vi.fn<(pair: string) => void>(), resolve: vi.fn<(pair: string, entry: string) => void>(), rejectNext: '' }));
 
 vi.mock('../../../context/LayoutContext', () => ({ useLayout: () => ({ theme: 'light' }) }));
+vi.mock('ladder-visualizer', async importOriginal => {
+  const native = await importOriginal<Record<string, unknown> & { prepareBoundedPreviewComparison: typeof prepareBoundedPreviewComparison }>();
+  return { ...native, async prepareBoundedPreviewComparison(input: Parameters<typeof prepareBoundedPreviewComparison>[0]) {
+    acd.prepare(input.identity);
+    const comparison = await native.prepareBoundedPreviewComparison(input);
+    return { ...comparison, async resolve(id: string, signal?: AbortSignal) {
+      acd.resolve(input.identity, id);
+      if (acd.rejectNext === input.identity) {
+        acd.rejectNext = '';
+        throw new Error('Captured detail read failed');
+      }
+      return comparison.resolve(id, signal);
+    } };
+  } };
+});
 
 beforeEach(() => {
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+  acd.prepare.mockClear();
+  acd.resolve.mockClear();
+  acd.rejectNext = '';
 });
 
-function CapturedReview({ format, comparisons }: { format: 'acd' | 'l5x'; comparisons: ReviewPlcPair[] }) {
+function CapturedReview({ format, comparisons, onShowRaw, onPrepared }: {
+  format: 'acd' | 'l5x';
+  comparisons: ReviewPlcPair[];
+  onShowRaw?: () => void;
+  onPrepared?: (unavailablePairIds: readonly string[]) => void;
+}) {
   const [routine, setRoutine] = useState<string | null>(null);
-  return <ReviewPlcComparison format={format} comparisons={comparisons} selectedRoutine={routine} onSelectRoutine={setRoutine} />;
+  return <ReviewPlcComparison format={format} comparisons={comparisons} selectedRoutine={routine} onSelectRoutine={setRoutine}
+    onShowRaw={onShowRaw} onPrepared={onPrepared} />;
 }
 
 const l5xRoutine = (name: string, lines: string[]) => `<Routine Name="${name}" Type="ST"><STContent>${lines.map((line, index) => `<Line Number="${index}">${line}</Line>`).join('')}</STContent></Routine>`;
@@ -80,4 +107,53 @@ it('shows only the captured result for a clean ACD Merged Preview', async () => 
   await waitFor(() => expect(preview).toHaveTextContent('Speed := 13;'));
   expect(preview).not.toHaveTextContent('Speed := 10;');
   expect(within(preview).queryByRole('table', { name: 'Structured Text comparison' })).toBeNull();
+});
+
+it('reports a selected ACD detail failure and retries only that detail', async () => {
+  const before = revision('acd', 10);
+  const onPrepared = vi.fn(), onShowRaw = vi.fn();
+  acd.rejectNext = 'incoming';
+  render(<CapturedReview format="acd" onPrepared={onPrepared} onShowRaw={onShowRaw} comparisons={[
+    { id: 'current', label: 'Base to Current', before, after: revision('acd', 11) },
+    { id: 'incoming', label: 'Base to Incoming', before, after: revision('acd', 12), allowRaw: true },
+  ]} />);
+
+  const current = within(screen.getByRole('region', { name: 'Base to Current' }));
+  const incoming = within(screen.getByRole('region', { name: 'Base to Incoming' }));
+  const retry = await incoming.findByRole('button', { name: 'Retry comparison' });
+  expect(incoming.getByRole('button', { name: 'View Raw Diff' })).toBeVisible();
+  expect(onPrepared).toHaveBeenLastCalledWith(['incoming']);
+  const currentDetails = await current.findByRole('table', { name: 'Structured Text comparison' });
+  fireEvent.click(retry);
+
+  expect(await incoming.findByRole('table', { name: 'Structured Text comparison' })).toHaveTextContent('Speed := 12;');
+  expect(current.getByRole('table', { name: 'Structured Text comparison' })).toBe(currentDetails);
+  expect(acd.prepare.mock.calls).toEqual([['current'], ['incoming']]);
+  const [first, second] = acd.resolve.mock.calls.filter(([pair]) => pair === 'incoming');
+  expect(first).toEqual(second);
+  expect(acd.resolve.mock.calls.filter(([pair]) => pair === 'current')).toHaveLength(1);
+  expect(onPrepared).toHaveBeenLastCalledWith([]);
+});
+
+it('retries an unavailable ACD preview without introducing Raw in that card', async () => {
+  const before = revision('acd', 10);
+  const onPrepared = vi.fn();
+  render(<CapturedReview format="acd" onPrepared={onPrepared} onShowRaw={vi.fn()} comparisons={[
+    { id: 'current', label: 'Base to Current', before, after: revision('acd', 11) },
+    { id: 'incoming', label: 'Base to Incoming', before, after: { state: 'present', content: 'Captured original' },
+      failureMessage: 'The captured preview is unavailable.', allowRaw: false },
+  ]} />);
+
+  const current = within(screen.getByRole('region', { name: 'Base to Current' }));
+  const incoming = within(screen.getByRole('region', { name: 'Base to Incoming' }));
+  const retry = await incoming.findByRole('button', { name: 'Retry comparison' });
+  expect(incoming.getByText('The captured preview is unavailable.')).toBeVisible();
+  expect(incoming.queryByRole('button', { name: 'View Raw Diff' })).toBeNull();
+  const currentDetails = await current.findByRole('table', { name: 'Structured Text comparison' });
+  fireEvent.click(retry);
+
+  await waitFor(() => expect(incoming.getByRole('button', { name: 'Retry comparison' })).toBeEnabled());
+  expect(acd.prepare.mock.calls).toEqual([['current'], ['incoming'], ['incoming']]);
+  expect(current.getByRole('table', { name: 'Structured Text comparison' })).toBe(currentDetails);
+  expect(onPrepared).toHaveBeenLastCalledWith(['incoming']);
 });
