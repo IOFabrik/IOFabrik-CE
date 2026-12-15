@@ -1723,7 +1723,7 @@ func (r *RepositorySettingsService) ReadRepoLocalConfig(repoPath string) RepoLoc
 
 // These settings writes can create tracked files and append to .gitignore.
 func (r *RepositorySettingsService) checkConfigWrite(repo string) error {
-	if r.runner.checkProjectWrite != nil {
+	if r.runner != nil && r.runner.checkProjectWrite != nil {
 		return r.runner.checkProjectWrite(repo)
 	}
 	return nil
