@@ -188,9 +188,7 @@ export function CheckLockFile(repoPath: string): $CancellablePromise<$models.Loc
 }
 
 /**
- * Checkout switches to a branch or commit without safety checks.
- * For safer operations with checks, use CheckoutBranch.
- * Equivalent to: git checkout <ref>
+ * Checkout requires saved work before switching to another branch or commit.
  */
 export function Checkout(repoPath: string, ref: string): $CancellablePromise<$models.OperationResult> {
     return $Call.ByID(2705527760, repoPath, ref).then(($result: any) => {

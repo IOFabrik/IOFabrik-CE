@@ -1003,11 +1003,11 @@ func (g *GitService) Commit(repoPath string, message string) (opResult Operation
 // Fetch downloads objects and refs from the remote without merging.
 // Equivalent to: git fetch [remote] [branch]
 func (g *GitService) Fetch(repoPath string, remote string, branch string) OperationResult {
-	previewRelease, previewErr := previewMutationLease(repoPath)
-	if previewErr != nil {
-		return failedOp(previewErr.Error())
+	g, finishWrite, guardErr := g.reserveProject(repoPath)
+	if guardErr != nil {
+		return failedOp(guardErr.Error())
 	}
-	defer previewRelease()
+	defer finishWrite()
 
 	g = g.forGitOperation()
 	done := LogMethod("GitService.Fetch", map[string]interface{}{"repoPath": repoPath, "remote": remote, "branch": branch})
@@ -1037,11 +1037,11 @@ func (g *GitService) Fetch(repoPath string, remote string, branch string) Operat
 // FetchAll fetches from all remotes.
 // Equivalent to: git fetch --all
 func (g *GitService) FetchAll(repoPath string) OperationResult {
-	previewRelease, previewErr := previewMutationLease(repoPath)
-	if previewErr != nil {
-		return failedOp(previewErr.Error())
+	g, finishWrite, guardErr := g.reserveProject(repoPath)
+	if guardErr != nil {
+		return failedOp(guardErr.Error())
 	}
-	defer previewRelease()
+	defer finishWrite()
 
 	g = g.forGitOperation()
 	if !g.hasAnyRemote(repoPath) {
@@ -1054,22 +1054,9 @@ func (g *GitService) FetchAll(repoPath string) OperationResult {
 	return successOp("Fetched from all remotes")
 }
 
-// Checkout switches to a branch or commit without safety checks.
-// For safer operations with checks, use CheckoutBranch.
-// Equivalent to: git checkout <ref>
+// Checkout requires saved work before switching to another branch or commit.
 func (g *GitService) Checkout(repoPath string, ref string) OperationResult {
-	g = g.forGitOperation()
-	defer g.publishRepoMutation(repoPath, RepoMutationCheckout)
-	done := LogMethod("GitService.Checkout", map[string]interface{}{"repoPath": repoPath, "ref": ref})
-	defer func() { done(nil, nil) }()
-	if ref == "" {
-		return failedOp("Reference is required")
-	}
-	result := g.runner.RunGit(repoPath, "checkout", ref)
-	if !result.Success {
-		return failedOp("Failed to checkout: " + getErrorMessage(result))
-	}
-	return successOp(fmt.Sprintf("Switched to '%s'", ref))
+	return g.CheckoutBranch(repoPath, ref)
 }
 
 // CheckoutNewBranch creates a new branch and switches to it without safety checks.
@@ -1214,14 +1201,16 @@ func (g *GitService) MoveFile(repoPath string, source string, destination string
 
 // Pull fetches and merges changes from the remote
 func (g *GitService) Pull(repoPath string) (opResult OperationResult) {
-	previewRelease, previewErr := previewMutationLease(repoPath)
-	if previewErr != nil {
-		return failedOp(previewErr.Error())
+	defer g.publishRepoMutation(repoPath, RepoMutationPull)
+	release := sharedRepositoryCoordinator.lockRepo(repoPath)
+	defer release()
+	g, finishWrite, guardErr := g.reserveProject(repoPath)
+	if guardErr != nil {
+		return failedOp(guardErr.Error())
 	}
-	defer previewRelease()
+	defer finishWrite()
 
 	g = g.forGitOperation()
-	defer g.publishRepoMutation(repoPath, RepoMutationPull)
 	done := LogMethod("GitService.Pull", map[string]interface{}{"repoPath": repoPath})
 	defer func() { done(opResult, nil) }()
 	if !g.hasAnyRemote(repoPath) {
@@ -1230,8 +1219,6 @@ func (g *GitService) Pull(repoPath string) (opResult OperationResult) {
 	}
 	// Startup may advance a clean checkout, but only explicit Sync can
 	// start a merge with a durable recovery record.
-	release := sharedRepositoryCoordinator.lockRepo(repoPath)
-	defer release()
 	args, err := fastForwardPullArgs(g.runner, repoPath)
 	if err != nil {
 		return failedOp(err.Error())
@@ -1259,11 +1246,11 @@ func (g *GitService) Pull(repoPath string) (opResult OperationResult) {
 
 // Push pushes local commits to the remote
 func (g *GitService) Push(repoPath string) (opResult OperationResult) {
-	previewRelease, previewErr := previewMutationLease(repoPath)
-	if previewErr != nil {
-		return failedOp(previewErr.Error())
+	g, finishWrite, guardErr := g.reserveProject(repoPath)
+	if guardErr != nil {
+		return failedOp(guardErr.Error())
 	}
-	defer previewRelease()
+	defer finishWrite()
 
 	g = g.forGitOperation()
 	done := LogMethod("GitService.Push", map[string]interface{}{"repoPath": repoPath})

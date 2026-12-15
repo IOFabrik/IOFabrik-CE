@@ -2,6 +2,7 @@ package services
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -264,5 +265,121 @@ func TestReviewReusedPathWithOfflineOrRemovedOwner(t *testing.T) {
 	}
 	if revParse(t, original, "HEAD") != before || runGitOutput(t, original, "status", "--porcelain") != "" {
 		t.Fatal("closing the review changed the replacement worktree")
+	}
+}
+
+func TestReviewStartupLeavesObsoleteWorkspaceAndRefsAlone(t *testing.T) {
+	s := newTestIntegrationService(t)
+	repo, reused := newFeatureBranchRepo(t), t.TempDir()
+	sentinel := filepath.Join(reused, "project.txt")
+	if err := os.WriteFile(sentinel, []byte("unrelated"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	id, _ := newIntegrationSessionID()
+	ref, _ := integrationResultRef(id)
+	runGitCmd(t, repo, "update-ref", ref, "HEAD")
+	payload, err := json.Marshal(integrationSession{SchemaVersion: 1, SessionID: id, OpenProjectPath: repo, WorkspacePath: reused})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path, _ := s.store.sessionPath(id)
+	if err := os.MkdirAll(s.store.root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, payload, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if !s.RecoverSessions().Success || s.checkProjectWrite(repo) != nil || len(s.ListSessions(repo)) != 0 {
+		t.Fatal("an obsolete result blocked the project")
+	}
+	if data, err := os.ReadFile(sentinel); err != nil || string(data) != "unrelated" || revParse(t, repo, ref) != revParse(t, repo, "HEAD") {
+		t.Fatal("startup changed a path or ref from an obsolete record")
+	}
+	if data, err := os.ReadFile(path); err != nil || !bytes.Equal(data, payload) {
+		t.Fatal("obsolete record was changed")
+	}
+}
+
+func TestReviewRepairAndSettingsRespectPendingSave(t *testing.T) {
+	s, f, session := pausedSync(t)
+	settings := NewRepositorySettingsService()
+	s.GuardProjectWrites(NewFileSystemService(), NewPreviewGenerationService(), NewLFSService(), settings)
+	git := s.target.(*GitService)
+	// Model an applying checkpoint. Its tree is only referenced by the
+	// session record, so pruning unreachable objects would destroy it.
+	if err := os.WriteFile(filepath.Join(f.local, "shared.txt"), []byte("interrupted save"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	runGitCmd(t, f.local, "add", "shared.txt")
+	session.PreparedTree = strings.TrimSpace(runGitOutput(t, f.local, "write-tree"))
+	runGitCmd(t, f.local, "restore", "--staged", "--worktree", "shared.txt")
+	session.State = integrationStateApplying
+	if err := s.store.save(session); err != nil {
+		t.Fatal(err)
+	}
+	for name, action := range map[string]func() OperationResult{
+		"repair":          func() OperationResult { return settings.RepairRepository(f.local) },
+		"config":          func() OperationResult { return settings.SetGitConfig(f.local, "remote.company.url", "changed") },
+		"remote":          func() OperationResult { return settings.FixRemoteURL(f.local, "company", "changed") },
+		"scheduled fetch": func() OperationResult { return settings.runFetchAll(f.local, FetchSettings{}) },
+		"maintenance": func() OperationResult {
+			return settings.runMaintenance(f.local, MaintenanceSettings{LooseObjects: true})
+		},
+		"fetch": func() OperationResult { return git.FetchAll(f.local) },
+	} {
+		if result := action(); result.Success || !strings.Contains(result.Error, "review") {
+			t.Errorf("%s bypassed review ownership: %+v", name, result)
+		}
+	}
+	if _, err := runGitAllowFail(t, f.local, "cat-file", "-e", session.PreparedTree+"^{tree}"); err != nil {
+		t.Fatal("repair pruned the pending tree", err)
+	}
+}
+
+func TestReviewPullReservesBeforeCheckingBranch(t *testing.T) {
+	s := newTestIntegrationService(t)
+	f := newDefaultSyncFixture(t, true)
+	git := NewGitService()
+	other := NewGitService()
+	other.runner.projectWrite = s.beginProjectWrite
+	git.runner.projectWrite = func(repo string) (func(), error) {
+		// A checkout completed just before Pull obtained the reservation.
+		// All connection checks must apply to this new, untracked branch.
+		if result := other.CheckoutNewBranch(repo, "offline"); !result.Success {
+			t.Fatal(result)
+		}
+		release, err := s.beginProjectWrite(repo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if result := other.CheckoutBranch(repo, "local-main"); result.Success || result.Error != reviewBusy {
+			release()
+			t.Fatal("checkout entered Pull preflight", result)
+		}
+		return release, nil
+	}
+	result := git.Pull(f.local)
+	if result.Success || !strings.Contains(result.Error, "connection") || revParse(t, f.local, "HEAD") != revParse(t, f.local, "offline") {
+		t.Fatal("Pull used the previous branch's checks", result)
+	}
+	if result := other.CheckoutBranch(f.local, "local-main"); !result.Success {
+		t.Fatal("Pull left the project locked", result)
+	}
+}
+
+func TestReviewSwitchRequiresSavedWorkAtEveryEntryPoint(t *testing.T) {
+	f := newDefaultSyncFixture(t, true)
+	git := NewGitService()
+	settings := NewRepositorySettingsService()
+	runGitCmd(t, f.local, "branch", "other")
+	if err := os.WriteFile(filepath.Join(f.local, "pending.txt"), []byte("pending"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if git.Checkout(f.local, "other").Success || git.StashAndSwitchBranch(f.local, "other", false).Success ||
+		settings.RecoverFromDetachedHead(f.local, "", "other").Success {
+		t.Fatal("an existing branch accepted unsaved changes")
+	}
+	if branch, err := git.GetCurrentBranch(f.local); err != nil || branch != "local-main" || runGitOutput(t, f.local, "stash", "list") != "" {
+		t.Fatal("refusal changed the branch or stashed pending work")
 	}
 }

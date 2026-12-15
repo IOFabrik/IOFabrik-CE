@@ -261,7 +261,10 @@ func (s *integrationSessionStore) records(identity string) ([]integrationSession
 			continue
 		}
 		if err != nil || entry.Name() != session.SessionID+".json" {
-			if identity == "" || session.SchemaVersion == integrationSessionSchemaVersion && isRetiredFeatureSession(session.UpdateKind, session.RemoteName) {
+			// Old prepared results never owned an open project. Leave their
+			// records in place without trusting any stored paths for cleanup.
+			retired := session.SchemaVersion == 1 || session.SchemaVersion == integrationSessionSchemaVersion && isRetiredFeatureSession(session.UpdateKind, session.RemoteName)
+			if identity == "" || retired && isValidIntegrationSessionID(session.SessionID) && entry.Name() == session.SessionID+".json" {
 				continue
 			}
 			return nil, fmt.Errorf(reviewStoreUnavailable)

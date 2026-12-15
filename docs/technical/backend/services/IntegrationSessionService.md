@@ -85,8 +85,9 @@ data directory. New Sync sessions use three durable states.
 At startup the app checks the evidence. It can recognize a completed save
 without repeating it. Startup never applies choices, commits, aborts or pushes.
 Older live merges keep their staged resolutions and require **Finish merge**
-or a confirmed cancellation. Recovery of a retired Update stays local. The
-legacy schema-1 workspace cleanup runs separately.
+or a confirmed cancellation. Recovery of a retired Update stays local.
+IOFabrik ignores obsolete schema-1 records and preserves their files and refs.
+The recorded paths may now belong to another project.
 
 A moved linked worktree keeps its review when the app can verify its Git
 administrative directory or the identity of the live merge. Another worktree

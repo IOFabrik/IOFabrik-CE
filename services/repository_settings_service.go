@@ -399,12 +399,6 @@ func (r *RepositorySettingsService) DeleteSettings(repoPath string) OperationRes
 
 // runFetchAll executes the fetch all command
 func (r *RepositorySettingsService) runFetchAll(repoPath string, settings FetchSettings) OperationResult {
-	previewRelease, previewErr := previewMutationLease(repoPath)
-	if previewErr != nil {
-		return failedOp(previewErr.Error())
-	}
-	defer previewRelease()
-
 	runner := r.runner.forGitOperation()
 	args := []string{"fetch"}
 
@@ -421,6 +415,11 @@ func (r *RepositorySettingsService) runFetchAll(repoPath string, settings FetchS
 	// Background timers must not race a Change Request snapshot fetch.
 	unlock := lockChangeRequestRepo(repoPath)
 	defer unlock()
+	previewRelease, previewErr := r.configWrites().mutationLease(repoPath)
+	if previewErr != nil {
+		return failedOp(previewErr.Error())
+	}
+	defer previewRelease()
 
 	result := runner.RunGit(repoPath, args...)
 	if !result.Success {
@@ -462,17 +461,16 @@ func (r *RepositorySettingsService) runLFSFetch(repoPath string, settings LFSSet
 
 // runMaintenance executes git maintenance tasks
 func (r *RepositorySettingsService) runMaintenance(repoPath string, settings MaintenanceSettings) OperationResult {
-	previewRelease, previewErr := previewMutationLease(repoPath)
-	if previewErr != nil {
-		return failedOp(previewErr.Error())
-	}
-	defer previewRelease()
-
 	var errors []string
 	var successes []string
 
 	unlock := lockChangeRequestRepo(repoPath)
 	defer unlock()
+	previewRelease, previewErr := r.configWrites().mutationLease(repoPath)
+	if previewErr != nil {
+		return failedOp(previewErr.Error())
+	}
+	defer previewRelease()
 
 	if settings.CommitGraph {
 		result := r.runner.RunGit(repoPath, "maintenance", "run", "--task=commit-graph")
@@ -764,6 +762,12 @@ func (r *RepositorySettingsService) GetGitConfig(repoPath string, key string) (s
 
 // SetGitConfig sets a git config value for the repository
 func (r *RepositorySettingsService) SetGitConfig(repoPath string, key string, value string) OperationResult {
+	previewRelease, previewErr := r.configWrites().mutationLease(repoPath)
+	if previewErr != nil {
+		return failedOp(previewErr.Error())
+	}
+	defer previewRelease()
+
 	result := r.runner.RunGit(repoPath, "config", "--local", key, value)
 	if !result.Success {
 		return failedOp("Failed to set config: " + result.Stderr)
@@ -773,6 +777,12 @@ func (r *RepositorySettingsService) SetGitConfig(repoPath string, key string, va
 
 // UnsetGitConfig removes a git config value from the repository
 func (r *RepositorySettingsService) UnsetGitConfig(repoPath string, key string) OperationResult {
+	previewRelease, previewErr := r.configWrites().mutationLease(repoPath)
+	if previewErr != nil {
+		return failedOp(previewErr.Error())
+	}
+	defer previewRelease()
+
 	result := r.runner.RunGit(repoPath, "config", "--local", "--unset", key)
 	if !result.Success && result.ExitCode != 5 { // Exit code 5 means key doesn't exist
 		return failedOp("Failed to unset config: " + result.Stderr)
@@ -1085,22 +1095,10 @@ func (r *RepositorySettingsService) RemoveStaleLocks(repoPath string) OperationR
 
 // RecoverFromDetachedHead creates a new branch from detached HEAD or switches to an existing branch
 func (r *RepositorySettingsService) RecoverFromDetachedHead(repoPath string, newBranchName string, switchToExisting string) OperationResult {
-	previewRelease, previewErr := previewMutationLease(repoPath)
-	if previewErr != nil {
-		return failedOp(previewErr.Error())
-	}
-	defer previewRelease()
-
-	runner := r.runner.forGitOperation()
-	// If switchToExisting is provided, switch to that branch
 	if switchToExisting != "" {
-		result := runner.RunGit(repoPath, "checkout", switchToExisting)
-		if !result.Success {
-			return failedOp("Failed to switch to branch: " + result.Stderr)
-		}
-		return successOp("Switched to branch: " + switchToExisting)
+		return (&GitService{runner: r.runner}).CheckoutBranch(repoPath, switchToExisting)
 	}
-
+	runner := r.runner.forGitOperation()
 	// Otherwise create a new branch from current HEAD
 	if newBranchName == "" {
 		newBranchName = "recovered-work-" + time.Now().Format("20060102-150405")
@@ -1173,7 +1171,7 @@ func (r *RepositorySettingsService) RecoverToReflogEntry(repoPath string, hash s
 
 // RepairRepository attempts to repair common repository issues
 func (r *RepositorySettingsService) RepairRepository(repoPath string) OperationResult {
-	previewRelease, previewErr := previewMutationLease(repoPath)
+	previewRelease, previewErr := r.configWrites().mutationLease(repoPath)
 	if previewErr != nil {
 		return failedOp(previewErr.Error())
 	}
@@ -1327,7 +1325,7 @@ func (r *RepositorySettingsService) ClearCredentialCache(repoPath string) Operat
 
 // FixRemoteURL updates the remote URL (useful when remote has moved or credentials changed)
 func (r *RepositorySettingsService) FixRemoteURL(repoPath string, remoteName string, newURL string) OperationResult {
-	previewRelease, previewErr := previewMutationLease(repoPath)
+	previewRelease, previewErr := r.configWrites().mutationLease(repoPath)
 	if previewErr != nil {
 		return failedOp(previewErr.Error())
 	}
@@ -1347,7 +1345,7 @@ func (r *RepositorySettingsService) FixRemoteURL(repoPath string, remoteName str
 
 // RecreateRemote removes and re-adds a remote
 func (r *RepositorySettingsService) RecreateRemote(repoPath string, remoteName string, url string) OperationResult {
-	previewRelease, previewErr := previewMutationLease(repoPath)
+	previewRelease, previewErr := r.configWrites().mutationLease(repoPath)
 	if previewErr != nil {
 		return failedOp(previewErr.Error())
 	}
@@ -1643,7 +1641,8 @@ func (r *RepositorySettingsService) ReadRepoLocalConfig(repoPath string) RepoLoc
 	return config
 }
 
-// These settings writes can create tracked files and append to .gitignore.
+// Some settings readers are constructed without a runner. App writes share
+// the same reservation for Git configuration, maintenance and project files.
 func (r *RepositorySettingsService) configWrites() projectWriteGuard {
 	if r.runner == nil {
 		return nil

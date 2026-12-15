@@ -37,7 +37,7 @@ type integrationReconcileOutcome struct {
 // told about, rather than something this function silently repairs.
 func reconcileIntegrationSessions(runner gitAdminPathRunner, store *integrationSessionStore) ([]integrationReconcileOutcome, error) {
 	// A busy or ambiguous project must not suppress recovery in another.
-	recoveryErr := cleanSchemaV1Sessions(runner, store)
+	recoveryErr := retireFeatureSessions(runner, store)
 
 	sessions, err := store.list()
 	if err != nil {
@@ -179,10 +179,9 @@ func integrationSyncSessionDamage(runner gitAdminPathRunner, session integration
 	return ""
 }
 
-// cleanSchemaV1Sessions retires feature Update bookkeeping and removes older
-// prepared-result records. Only schema-1 records clean an isolated workspace
-// and private result ref; feature Update retirement never mutates Git state.
-func cleanSchemaV1Sessions(runner gitAdminPathRunner, store *integrationSessionStore) error {
+// Preserve unfinished feature Updates as recovery-only reviews. Obsolete
+// schema-1 records cannot prove ownership of a workspace or ref. Ignore them.
+func retireFeatureSessions(runner gitAdminPathRunner, store *integrationSessionStore) error {
 	entries, err := os.ReadDir(store.root)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -201,66 +200,45 @@ func cleanSchemaV1Sessions(runner gitAdminPathRunner, store *integrationSessionS
 		if err != nil {
 			continue
 		}
-		var record legacySchemaRecord
-		if err := json.Unmarshal(payload, &record); err != nil {
+		var session integrationSession
+		if err := json.Unmarshal(payload, &session); err != nil || session.SchemaVersion != integrationSessionSchemaVersion ||
+			!isRetiredFeatureSession(session.UpdateKind, session.RemoteName) || !isValidIntegrationSessionID(session.SessionID) ||
+			entry.Name() != session.SessionID+".json" {
 			continue
 		}
-		// Preserve unfinished merges as recovery-only reviews before retiring
-		// the old operation. Completed records need no replacement.
-		if record.SchemaVersion == integrationSessionSchemaVersion && isRetiredFeatureSession(record.UpdateKind, record.RemoteName) {
-			var session integrationSession
-			if err := json.Unmarshal(payload, &session); err != nil || !isValidIntegrationSessionID(session.SessionID) || entry.Name() != session.SessionID+".json" {
-				continue
-			}
-			unlock := sharedRepositoryCoordinator.lockRepo(session.OpenProjectPath)
-			closeFile, err := store.lockWriter(session.RepositoryCommonDir)
-			if err != nil {
-				unlock()
-				migrationErr = err
-				continue
-			}
-			release := func() { closeFile(); unlock() }
-			// A second startup may have migrated this record while we waited.
-			if current, err := os.ReadFile(path); err != nil || !bytes.Equal(current, payload) {
-				release()
-				continue
-			}
-			heads, readErr := readMergeHeads(runner, session.OpenProjectPath)
-			completed := integrationSessionTerminalStates[session.State] || session.State == integrationStateUpdated || session.State == integrationStateSharing
-			if !completed && (readErr != nil || len(heads) > 0) {
-				session.UpdateKind = integrationKindMergeRecovery
-				// Recovery never publishes or creates another merge.
-				session.RemoteName, session.ShareRef = "", ""
-				session = reconcileMergeRecovery(runner, session)
-				err = store.save(session)
-				release()
-				if err != nil {
-					migrationErr = err
-				}
-				continue
-			}
-			if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-				release()
-				migrationErr = err
-				continue
-			}
+		unlock := sharedRepositoryCoordinator.lockRepo(session.OpenProjectPath)
+		closeFile, err := store.lockWriter(session.RepositoryCommonDir)
+		if err != nil {
+			unlock()
+			migrationErr = err
+			continue
+		}
+		release := func() { closeFile(); unlock() }
+		// A second startup may have migrated this record while we waited.
+		if current, err := os.ReadFile(path); err != nil || !bytes.Equal(current, payload) {
 			release()
 			continue
 		}
-		if record.SchemaVersion != 1 || !isValidIntegrationSessionID(record.SessionID) || entry.Name() != record.SessionID+".json" {
+		heads, readErr := readMergeHeads(runner, session.OpenProjectPath)
+		completed := integrationSessionTerminalStates[session.State] || session.State == integrationStateUpdated || session.State == integrationStateSharing
+		if !completed && (readErr != nil || len(heads) > 0) {
+			session.UpdateKind = integrationKindMergeRecovery
+			// Recovery never publishes or creates another merge.
+			session.RemoteName, session.ShareRef = "", ""
+			session = reconcileMergeRecovery(runner, session)
+			err = store.save(session)
+			release()
+			if err != nil {
+				migrationErr = err
+			}
 			continue
 		}
-
-		if strings.TrimSpace(record.OpenProjectPath) != "" {
-			if strings.TrimSpace(record.WorkspacePath) != "" {
-				forceRemoveIntegrationWorkspace(runner, record.OpenProjectPath, record.WorkspacePath)
-			}
-			if ref, err := integrationResultRef(record.SessionID); err == nil {
-				runner.RunGit(record.OpenProjectPath, "update-ref", "-d", ref)
-				runner.RunGit(record.OpenProjectPath, "update-ref", "-d", "refs/controlzebra/integration/"+record.SessionID)
-			}
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			release()
+			migrationErr = err
+			continue
 		}
-		os.Remove(path)
+		release()
 	}
 	return migrationErr
 }
@@ -273,17 +251,6 @@ func deleteIntegrationResultRefs(runner gitAdminPathRunner, repoPath, sessionID 
 	runner.RunGit(repoPath, "update-ref", "-d", ref)
 	runner.RunGit(repoPath, "update-ref", "-d", "refs/controlzebra/integration/"+sessionID)
 	return nil
-}
-
-// legacySchemaRecord is the minimal shape needed to clean a pre-pivot record
-// whose full schema this build no longer parses.
-type legacySchemaRecord struct {
-	UpdateKind      string `json:"updateKind"`
-	RemoteName      string `json:"remoteName"`
-	SchemaVersion   int    `json:"schemaVersion"`
-	SessionID       string `json:"sessionId"`
-	OpenProjectPath string `json:"openProjectPath"`
-	WorkspacePath   string `json:"workspacePath"`
 }
 
 func revisionExists(runner gitAdminPathRunner, repoPath string, oid string) bool {
