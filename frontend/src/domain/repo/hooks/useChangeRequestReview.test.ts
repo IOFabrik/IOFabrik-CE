@@ -279,6 +279,37 @@ describe('Change Request review', () => {
     expect(release).toHaveBeenCalledExactlyOnceWith('/repo', 'second');
   });
 
+  it.each(['open', 'refresh'])('ignores a late %s merge after another review has its own result', async step => {
+    const hook = mount();
+    if (step === 'refresh') await act(() => hook.current.actions.open(42));
+    const pending = { ...snapshot, handle: 'pending' };
+    capture.mockResolvedValueOnce({ success: true, snapshot: pending });
+    let finish!: (value: unknown) => void;
+    prepare.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    let opening!: Promise<void>;
+    await act(async () => { opening = hook.current.actions.open(42); });
+    expect(prepare).toHaveBeenLastCalledWith('/repo', pending, files.files);
+
+    const next = { ...request, number: 43, baseRefOid: 'other-target' };
+    const replacement = { ...snapshot, handle: 'new', number: 43, baseTipOid: next.baseRefOid };
+    const merge = { files: [{ path: 'logic.txt', merged: { ref: 'new-tree' } }], conflictCount: 0 };
+    detail.mockResolvedValue({ success: true, changeRequest: next });
+    capture.mockResolvedValueOnce({ success: true, snapshot: replacement });
+    prepare.mockResolvedValueOnce(merge);
+    await act(() => hook.current.actions.open(next));
+    const read = hook.current.actions.read;
+    await act(async () => {
+      finish({ files: [{ path: 'logic.txt', conflict: {} }], conflictCount: 1 });
+      await opening;
+    });
+    expect(hook.current.state).toMatchObject({
+      selectedChangeRequest: next, changeRequestSnapshot: replacement, changeRequestMerge: merge,
+    });
+    expect(hook.current.actions.read).toBe(read);
+    expect(release).toHaveBeenCalledWith('/repo', 'pending');
+    expect(release).not.toHaveBeenCalledWith('/repo', 'new');
+  });
+
   it('holds old refs through an in-flight read while the newest selection wins refresh', async () => {
     const hook = mount();
     await act(() => hook.current.actions.open(42));
@@ -340,6 +371,25 @@ describe('Change Request review', () => {
     await act(async () => { finish({ success: true, changeRequest: request }); });
     expect(hook.current.state.changeRequestStale).toBe(true);
     stop();
+  });
+
+  it('ignores a focus check for the previous capture during a request switch', async () => {
+    const hook = mount();
+    await act(() => hook.current.actions.open(42));
+    const next = { ...request, number: 43 };
+    const replacement = { ...snapshot, handle: 'new', number: 43 };
+    let finish!: (value: unknown) => void;
+    const late = new Promise(resolve => { finish = resolve; });
+    detail.mockImplementation((_repo, number) => number === 42 ? late : Promise.resolve({ success: true, changeRequest: next }));
+    capture.mockResolvedValueOnce({ success: true, snapshot: replacement });
+    await act(async () => {
+      const opening = hook.current.actions.open(next);
+      window.dispatchEvent(new Event('focus'));
+      await opening;
+    });
+    await act(async () => { finish({ success: true, changeRequest: { ...request, state: 'CLOSED' } }); });
+    expect(hook.current.state).toMatchObject({ selectedChangeRequest: next, changeRequestSnapshot: replacement });
+    expect(hook.current.capabilities.canRefresh).toBe(true);
   });
 
   it('keeps the known GitHub link across partial detail and confirmation responses', async () => {

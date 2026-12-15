@@ -9,6 +9,7 @@ import { compareRequestTips, finished, idle, reviewModel, reviewReducer, type Re
 import { createReviewReads } from './review-reads';
 
 type Load = { number: number; controller: AbortController; refresh: boolean; recheck: boolean };
+type ReviewOwner = ReturnType<typeof createReviewReads> & { handle: string };
 
 // GitHub queries have no resources to dispose. A capture, on the other hand,
 // must always return its handle to this owner, even after cancellation.
@@ -26,7 +27,7 @@ export function useChangeRequestReview(repoPath: string | null, requests: GitHub
   const visible = useRef(false);
   const recheck = useRef(false);
   const selection = useRef(0);
-  const owner = useRef<ReturnType<typeof createReviewReads> | null>(null);
+  const owner = useRef<ReviewOwner | null>(null);
 
   const close = useCallback(() => {
     recheck.current = false;
@@ -53,7 +54,9 @@ export function useChangeRequestReview(repoPath: string | null, requests: GitHub
 
   const check = useCallback(async () => {
     const displayed = current.current;
-    if (!repoPath || displayed.phase !== 'ready' || checking.current) return;
+    // Focus can arrive after a switch retires the capture but before React
+    // renders the new request. Only check the review that still owns its refs.
+    if (!repoPath || displayed.phase !== 'ready' || checking.current || owner.current?.handle !== displayed.snapshot.handle) return;
     if (load.current?.refresh) {
       load.current.recheck = true;
       return;
@@ -169,7 +172,7 @@ export function useChangeRequestReview(repoPath: string | null, requests: GitHub
           if (!candidate || !snapshot || !latest || comparison === 'unknown') return fail('snapshot_unavailable');
           const publish = (merge: ChangeRequestMerge | null) => {
             owner.current?.retire();
-            owner.current = candidate;
+            owner.current = { ...candidate, handle: snapshot.handle };
             adopted = true;
             dispatch({ type: 'ready', evidence: { request: latest, inventory, snapshot }, merge });
           };
@@ -208,7 +211,7 @@ export function useChangeRequestReview(repoPath: string | null, requests: GitHub
     if (review.phase !== 'idle' && review.request) return open(review.request.number, review.path ?? undefined);
   }, [open]);
 
-  const read = owner.current?.read;
+  const read = session.phase === 'ready' && owner.current?.handle === session.snapshot.handle ? owner.current.read : undefined;
   return useMemo(() => ({
     state,
     actions: { open, refresh, check, close, selectFile, present, watch, read },
