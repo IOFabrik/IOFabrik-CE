@@ -84,7 +84,7 @@ describe('Session file review', () => {
       current: { ...shared.current, mode: '100644' }, incoming: { ...shared.current, mode: '100755' },
     }] });
     display();
-    expect(await screen.findByText('Changes from work · Regular file')).toBeInTheDocument();
+    expect(await screen.findByText('Changes from release · Regular file')).toBeInTheDocument();
     expect(screen.getByText('Changes from company/release · Executable file')).toBeInTheDocument();
   });
 
