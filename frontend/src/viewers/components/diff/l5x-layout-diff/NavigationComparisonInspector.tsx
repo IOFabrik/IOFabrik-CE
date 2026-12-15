@@ -189,12 +189,20 @@ const ContextSide = memo(function ContextSide({ context, selection, side, label,
   </section>;
 });
 
-export const NavigationComparisonInspector = memo(function NavigationComparisonInspector({ entity, isDarkMode, onOpen }: {
-  entity: L5XDiffNavigationEntity; isDarkMode: boolean; onOpen: OpenView;
+export const NavigationComparisonInspector = memo(function NavigationComparisonInspector({
+  entity, isDarkMode, onOpen, compact = false, showDeveloperDetails = false,
+}: {
+  entity: L5XDiffNavigationEntity; isDarkMode: boolean; onOpen: OpenView; compact?: boolean; showDeveloperDetails?: boolean;
 }) {
   const data = entity.newSelection?.data ?? entity.oldSelection?.data;
   const oldDocument = entity.oldContext.state === 'available' ? entity.oldContext.document ?? entity.oldContext.preview?.parseResult.data : undefined;
   const newDocument = entity.newContext.state === 'available' ? entity.newContext.document ?? entity.newContext.preview?.parseResult.data : undefined;
+  const compactRoutine = compact && entity.changes.length === 1 && entity.changes[0]?.kind === 'routine';
+  const showSourceHeader = !compactRoutine || entity.pairing === 'uncertain';
+  const sourceLocations = <div className="grid shrink-0 grid-cols-1 gap-2 border-b border-theme-default p-3 xl:grid-cols-2">
+    <SourceLocation selection={entity.oldSelection} context={entity.oldContext} label="Previous version" />
+    <SourceLocation selection={entity.newSelection} context={entity.newContext} label="Current version" />
+  </div>;
   let details: ReactNode;
   if (entity.changes.length && data?.type === 'program-declarations') details = <ProgramDeclarationComparison entity={entity} />;
   else if (entity.changes.length && (data?.type === 'aoi-parameters' || data?.type === 'aoi-local-tags')) {
@@ -207,9 +215,13 @@ export const NavigationComparisonInspector = memo(function NavigationComparisonI
   } else if (entity.changes.length) details = <div className="h-full min-h-0 overflow-auto">
     {entity.changes.map(change => <div key={change.tab.id} className={entity.changes.length === 1 ? 'h-full min-h-0' : 'min-h-96 border-b border-shell-divider'}>
       {change.kind === 'routine' ? <div className="flex h-full min-h-0 flex-col">
-        <PropertiesDisclosure>
-          <SourceAttributeComparison oldDocument={oldDocument} newDocument={newDocument} oldValue={change.oldRoutine} newValue={change.newRoutine} />
-        </PropertiesDisclosure><div className="min-h-0 flex-1"><RoutineDiffInspector entity={change} isDarkMode={isDarkMode} /></div>
+        {(!compactRoutine || showDeveloperDetails) && <PropertiesDisclosure>
+          <div className={compactRoutine ? 'max-h-32 overflow-auto' : undefined}>
+            {!showSourceHeader && sourceLocations}
+            <SourceAttributeComparison oldDocument={oldDocument} newDocument={newDocument} oldValue={change.oldRoutine} newValue={change.newRoutine} />
+          </div>
+        </PropertiesDisclosure>}
+        <div className="min-h-0 flex-1"><RoutineDiffInspector entity={change} isDarkMode={isDarkMode} compact={compactRoutine} /></div>
       </div> : <EntityDiffInspector entity={change} oldDocument={oldDocument} newDocument={newDocument} />}
     </div>)}
   </div>;
@@ -222,10 +234,7 @@ export const NavigationComparisonInspector = memo(function NavigationComparisonI
     </div>
   </section>;
   return <div className="flex h-full min-h-0 flex-col overflow-hidden">
-    <div className="grid shrink-0 grid-cols-1 gap-2 border-b border-theme-default p-3 xl:grid-cols-2">
-      <SourceLocation selection={entity.oldSelection} context={entity.oldContext} label="Previous version" />
-      <SourceLocation selection={entity.newSelection} context={entity.newContext} label="Current version" />
-    </div>
+    {showSourceHeader && sourceLocations}
     {entity.pairing === 'uncertain' && <p role="status" className="shrink-0 p-3 text-xs text-theme-secondary">This occurrence has no reliable counterpart. Inspect each original occurrence or use Raw.</p>}
     <div className="min-h-0 flex-1">{details}</div>
   </div>;

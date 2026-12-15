@@ -8,7 +8,7 @@ import { capture, contentRoot, revision, stPath } from './acd-comparison-fixture
 import { routineXml, sourceXml } from './l5x-layout-diff/routine-fixtures.test-support';
 
 const bridge = vi.hoisted(() => ({ acd: vi.fn(), file: vi.fn(), other: vi.fn(), projection: vi.fn() }));
-const properties = vi.hoisted(() => ({ mounts: vi.fn(), resolves: vi.fn(), releases: vi.fn(), direct: false }));
+const properties = vi.hoisted(() => ({ mounts: vi.fn(), resolves: vi.fn(), releases: vi.fn(), direct: false, developerModeEnabled: false }));
 vi.mock('../../../../bindings/iofabrik/services/gitservice', () => ({
   ProjectCapturedACDPreviewXML: (...args: unknown[]) => {
     bridge.projection(...args);
@@ -30,7 +30,7 @@ vi.mock('../../../../bindings/iofabrik/services/filewatcherservice', () => ({
   ReleaseComparisonWatch: vi.fn(async () => ({ success: true })),
 }));
 vi.mock('../../../domain/repo/context/RepoContext', () => ({ useRepo: () => ({ generatePreview: vi.fn(), previewNotification: null, operationInProgress: false, ldsdkEnabled: false }) }));
-vi.mock('../../../context/LayoutContext', () => ({ useLayout: () => ({ developerModeEnabled: false, theme: 'light' }) }));
+vi.mock('../../../context/LayoutContext', () => ({ useLayout: () => ({ developerModeEnabled: properties.developerModeEnabled, theme: 'light' }) }));
 vi.mock('../../../shared/runtime/events', () => ({ onEvent: () => vi.fn() }));
 
 vi.mock('ladder-visualizer', async importOriginal => {
@@ -75,6 +75,7 @@ afterEach(() => vi.unstubAllGlobals());
 describe('lazy changed routine Properties through the normal viewer', () => {
   it.each(['ACD', 'L5X organizer', 'L5X direct entity'] as const)('mounts %s Properties only while open and retains the body', async route => {
     properties.direct = route === 'L5X direct entity';
+    properties.developerModeEnabled = route === 'ACD';
     const descriptor = (side: string) => `<Routine Name="Logic" Type="ST" FutureRoutine="${side}"><Description>${side} supplied description</Description><STContent/></Routine>`;
     const routinePath = `${contentRoot}/Programs/P/Routines/Logic.xml`;
     const acd = capture(revision(1, undefined, { [routinePath]: descriptor('Previous') }),

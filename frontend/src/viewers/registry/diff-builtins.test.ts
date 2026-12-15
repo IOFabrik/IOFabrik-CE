@@ -96,6 +96,21 @@ describe('diff-builtins', () => {
     expect(viewer?.id).toBe('pdf');
   });
 
+  it.each([
+    ['Screenshots/Mixer.png', 'image'],
+    ['Docs/Mixer.pdf', 'pdf'],
+  ])('routes captured binary bytes to the %s viewer without a repository', (filePath, viewerId) => {
+    const oldSide = { kind: 'captured-binary', path: filePath, identity: 'base', payload: { base64Data: 'ZmFrZQ==' } } as const;
+    const newSide = { ...oldSide, identity: 'incoming' };
+    const missing = { kind: 'missing', path: filePath } as const;
+    const request = { filePath, oldSide, newSide, binary: true };
+
+    expect(resolveDiffViewer(request)?.id).toBe(viewerId);
+    expect(resolveDiffViewer({ ...request, oldSide: missing })?.id).toBe(viewerId);
+    expect(resolveDiffViewer({ ...request, newSide: missing })?.id).toBe(viewerId);
+    expect(resolveDiffViewer({ ...request, newSide: { kind: 'ref', path: filePath, ref: 'branch' } })?.id).toBe('binary-fallback');
+  });
+
   it('resolves the 3D model viewer for working-tree snapshot diffs', () => {
     const viewer = resolveDiffViewer({
       repoPath: '/repo',

@@ -45,11 +45,10 @@ import { ICON_SIZES } from '../../../shared/constants';
 import { ImageDiffResult } from '../../../../bindings/iofabrik/services/models';
 import { formatFileSize, CHECKERBOARD_STYLE, ToolbarIcon } from '../file/image-utils';
 import { getPathFileName } from '../shared/path-utils';
-import type { DiffSide } from '../../registry/diff-registry';
+import type { BinarySidePayload, DiffSide } from '../../registry/diff-registry';
 import {
   loadBinarySide,
   serializeDiffSide,
-  type BinarySidePayload,
 } from './diff-side-loaders';
 import { comparePages } from './pdf-diff-utils';
 

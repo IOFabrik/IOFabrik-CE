@@ -20,6 +20,7 @@ export interface PairedPlcFixture {
 
 /** Only immutable transport and backend verification are mocked. Parsing and views use the installed library. */
 const plcBridge = vi.hoisted(() => ({ acd: vi.fn(), l5x: vi.fn(), project: vi.fn(), other: vi.fn() }));
+const plcLayout = vi.hoisted(() => ({ developerModeEnabled: false, theme: 'light' }));
 export { plcBridge };
 vi.mock('../../../../bindings/iofabrik/services/gitservice', () => ({
   CaptureACDComparison: plcBridge.acd, CaptureFileComparison: plcBridge.l5x,
@@ -43,7 +44,7 @@ vi.mock('../../../../bindings/iofabrik/services/filewatcherservice', () => ({
   ReleaseComparisonWatch: vi.fn(async () => ({ success: true })),
 }));
 vi.mock('../../../domain/repo/context/RepoContext', () => ({ useRepo: () => ({ generatePreview: vi.fn(), previewNotification: null, operationInProgress: false, ldsdkEnabled: false }) }));
-vi.mock('../../../context/LayoutContext', () => ({ useLayout: () => ({ developerModeEnabled: false, theme: 'light' }) }));
+vi.mock('../../../context/LayoutContext', () => ({ useLayout: () => plcLayout }));
 vi.mock('../../../shared/runtime/events', () => ({ onEvent: () => vi.fn() }));
 
 beforeEach(() => {
@@ -55,7 +56,8 @@ afterEach(cleanup);
 
 export const plcDocument = (body: string) => `<RSLogix5000Content SchemaRevision="1.0" SoftwareRevision="34.01" TargetName="C" TargetType="Controller" ContainsContext="false"><Controller Name="C">${body}</Controller></RSLogix5000Content>`;
 
-export function renderPairedPlc(format: PlcFormat, fixture: PairedPlcFixture, scenario: string) {
+export function renderPairedPlc(format: PlcFormat, fixture: PairedPlcFixture, scenario: string, { developerModeEnabled = false } = {}) {
+  plcLayout.developerModeEnabled = developerModeEnabled;
   const acd = format === 'ACD';
   const captured = capture(revision(1, undefined, fixture.previousFiles), revision(1, undefined, fixture.currentFiles), fixture.subjects);
   const filePath = acd ? captured.files[0].path : 'Projects/Plant.L5X';

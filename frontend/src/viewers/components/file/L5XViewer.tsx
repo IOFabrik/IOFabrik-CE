@@ -22,6 +22,7 @@ import { ICON_SIZES } from '../../../shared/constants';
 import { isPreviewProgressFile } from '../../../shared/constants/file-utils';
 import PreviewLoadingProgress from '../../../shared/ui/PreviewLoadingProgress';
 import { onEvent } from '../../../shared/runtime/events';
+import type { L5XRoutineSelection } from '../../registry/diff-registry';
 import type { ViewerProps } from '../../registry/viewer-registry';
 import { invalidateCachedContent, useCachedContent } from '../../registry/viewer-cache';
 import { getPathFileName } from '../shared/path-utils';
@@ -61,6 +62,25 @@ import { useLayout } from '../../../context/LayoutContext';
 
 function resolveProgram(controller: NormalizedController, data: { programIndex: number; programName?: string; programUid?: string; programUidAmbiguous?: boolean }, ambiguousProgramUids: ReadonlySet<string>) {
   return findProgram(controller.programs, { uid: data.programUid, name: data.programName, index: data.programIndex, ambiguousUid: data.programUidAmbiguous }, ambiguousProgramUids);
+}
+
+type RoutineTabData = Extract<TabData, { type: 'routine' | 'aoi-routine' }>;
+
+function reviewRoutineTabs(controller: NormalizedController, ambiguousProgramUids: ReadonlySet<string>) {
+  const routines = new Map<string, RoutineTabData | null>();
+  const add = (data: RoutineTabData): void => {
+    const id = organizerSelectionId(controller, data, ambiguousProgramUids);
+    if (id) routines.set(id, routines.has(id) ? null : data);
+  };
+  controller.programs.forEach((program, programIndex) => {
+    const identity = programIdentity(controller.programs, program, ambiguousProgramUids);
+    program.routines.forEach((routine, routineIndex) => add({ type: 'routine', programIndex, programName: program.name,
+      programUid: identity.uid, programUidAmbiguous: identity.ambiguousUid, routineIndex, routineName: routine.name }));
+  });
+  controller.aois.forEach(aoi => aoi.routines.forEach((routine, routineIndex) => add({
+    type: 'aoi-routine', aoiName: aoi.name, routineIndex, routineName: routine.name,
+  })));
+  return routines;
 }
 
 // Note: ladder-visualizer CSS is imported via index.css to work with Vite's CSS handling
@@ -152,11 +172,13 @@ interface L5XDocumentViewerProps extends L5XViewActions {
   documentResult: L5XDocumentResult | null;
   isLoading?: boolean;
   error?: string | null;
+  openFirstRoutine?: boolean;
+  routineSelection?: L5XRoutineSelection;
 }
 
 /** Displays a parsed controller or export regardless of its storage format. */
 export const L5XDocumentViewer = memo(function L5XDocumentViewer({
-  filePath, documentResult, isLoading, error, onShowRaw, onParserNoticesChange, onShowPretty,
+  filePath, documentResult, isLoading, error, openFirstRoutine, routineSelection, onShowRaw, onParserNoticesChange, onShowPretty,
 }: L5XDocumentViewerProps): JSX.Element {
   const { developerModeEnabled } = useLayout();
   // Keep visibility with the document owner through loading and error renders.
@@ -169,7 +191,12 @@ export const L5XDocumentViewer = memo(function L5XDocumentViewer({
   const document = documentResult?.data;
   const initializedFile = useRef<string | null>(null);
   const controller = documentResult?.controller ?? null;
-  const { tabs, activeTabId, openTab, closeTab, selectTab, ambiguousProgramUids } = useTabs(filePath, controller?.programs);
+  const rememberRoutine = Boolean(routineSelection);
+  const { tabs, activeTabId, openTab, closeTab, selectTab, ambiguousProgramUids } = useTabs(rememberRoutine ? undefined : filePath, controller?.programs);
+  const reviewRoutines = useMemo(() => rememberRoutine && controller ? reviewRoutineTabs(controller, ambiguousProgramUids) : undefined,
+    [rememberRoutine, controller, ambiguousProgramUids]);
+  const requestedRoutine = routineSelection?.id;
+  const reportRoutine = routineSelection?.onSelect;
   const documentRecords = useMemo(() => document ? buildDocumentRecords(document, ambiguousProgramUids) : [], [document, ambiguousProgramUids]);
 
   // Register AOIs when controller data is available (from cache or fresh load)
@@ -204,10 +231,27 @@ export const L5XDocumentViewer = memo(function L5XDocumentViewer({
   useEffect(() => {
     if (!document || initializedFile.current === filePath) return;
     initializedFile.current = filePath;
-    if (tabs.length || document.source.targetType === 'Controller') return;
+    if (tabs.length) return;
+    const restored = requestedRoutine ? reviewRoutines?.get(requestedRoutine) : undefined;
+    if (restored?.routineName) {
+      openTab(restored, restored.routineName);
+      return;
+    }
+    if (openFirstRoutine && controller) {
+      const programIndex = controller.programs.findIndex(program => program.routines.length > 0);
+      const program = controller.programs[programIndex];
+      if (program) {
+        const routine = program.routines[0];
+        const identity = programIdentity(controller.programs, program, ambiguousProgramUids);
+        openTab({ type: 'routine', programIndex, programName: program.name, programUid: identity.uid,
+          programUidAmbiguous: identity.ambiguousUid, routineIndex: 0, routineName: routine.name }, routine.name);
+        return;
+      }
+    }
+    if (document.source.targetType === 'Controller') return;
     const target = documentRecords.find(record => record.group === 'Targets');
     openTab({ type: 'document', selection: target?.selection ?? { kind: 'source' } }, target?.title ?? 'Document');
-  }, [document, documentRecords, filePath, tabs.length, openTab]);
+  }, [ambiguousProgramUids, controller, document, documentRecords, filePath, openFirstRoutine, requestedRoutine, reviewRoutines, tabs.length, openTab]);
 
   const handleDataTypeSelect = useCallback((dataType: NormalizedDataType) => {
     handleOpen(
@@ -228,6 +272,12 @@ export const L5XDocumentViewer = memo(function L5XDocumentViewer({
     const tab = tabs.find(t => t.id === activeTabId);
     return tab?.data || null;
   }, [activeTabId, tabs]);
+
+  useEffect(() => {
+    if (!controller || !reportRoutine || activeTabData?.type !== 'routine' && activeTabData?.type !== 'aoi-routine') return;
+    const id = organizerSelectionId(controller, activeTabData, ambiguousProgramUids);
+    if (id && reviewRoutines?.get(id)) reportRoutine(id);
+  }, [activeTabData, ambiguousProgramUids, controller, reportRoutine, reviewRoutines]);
 
   // ============================================================================
   // Tab Content Rendering

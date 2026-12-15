@@ -1,5 +1,5 @@
 /** Windows application/title bar, independent of sidebar visibility and width. */
-import { memo, useCallback, useEffect, useMemo, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useState, type ReactNode, type Ref } from 'react';
 import { ArrowDown, ArrowUp, GitBranch, Menu, RefreshCw, Undo2 } from 'lucide-react';
 import { useLayout, useRepo } from '../../context';
 import { VIEWS } from '../../shared/constants';
@@ -25,6 +25,68 @@ import WindowControls, {
 } from './WindowControls';
 import Skeleton from '../../shared/ui/Skeleton';
 
+export function TopBarFrame({ children }: { children: ReactNode }): JSX.Element {
+  const isWindows = isWindowsDesktop();
+  return (
+    <header
+      className="app-top-bar flex h-11 shrink-0 items-center gap-2 bg-theme-elevated px-2 text-sm leading-5 select-none"
+      style={isWindows ? windowDragStyle : undefined}
+      onDoubleClick={isWindows ? handleWindowTitleDoubleClick : undefined}
+      data-testid="top-bar"
+    >
+      <Wordmark />
+      <span aria-hidden="true" className="w-2 shrink-0" />
+      {children}
+      <div className="min-w-2 flex-1 self-stretch" data-testid="window-drag-space" />
+      {isWindows && <div className="-mr-2 h-full"><WindowControls /></div>}
+    </header>
+  );
+}
+
+export function SyncAction({ onClick, description, incoming, outgoing, disabled, syncing, buttonRef }: {
+  onClick: () => void;
+  description: string;
+  incoming: number | null;
+  outgoing: number;
+  disabled: boolean;
+  syncing: boolean;
+  buttonRef?: Ref<HTMLButtonElement>;
+}): JSX.Element {
+  return (
+    <span
+      className="inline-flex"
+      tabIndex={disabled ? 0 : undefined}
+      aria-label={disabled ? description : undefined}
+      title={disabled ? description : undefined}
+    >
+      <Button
+        ref={buttonRef}
+        variant="secondary"
+        onClick={onClick}
+        disabled={disabled}
+        loading={syncing}
+        aria-label={syncing ? 'Syncing changes' : 'Sync Changes'}
+        title={disabled ? undefined : description}
+      >
+        {!syncing && <RefreshCw style={ICON_STYLES.sm} />}
+        <span>{syncing ? 'syncing...' : 'sync'}</span>
+        {incoming !== null && incoming > 0 && (
+          <span className="ml-1 inline-flex items-center gap-0.5 text-theme-muted" aria-label={`${incoming} incoming saved changes`}>
+            <ArrowDown style={ICON_STYLES.xs} />
+            {incoming}
+          </span>
+        )}
+        {outgoing > 0 && (
+          <span className="inline-flex items-center gap-0.5 text-theme-muted" aria-label={`${outgoing} outgoing saved changes`}>
+            <ArrowUp style={ICON_STYLES.xs} />
+            {outgoing}
+          </span>
+        )}
+      </Button>
+    </span>
+  );
+}
+
 function TopBar(): JSX.Element {
   const {
     repoPath,
@@ -48,7 +110,6 @@ function TopBar(): JSX.Element {
   const [createBranchOpen, setCreateBranchOpen] = useState(false);
   const [undoOpen, setUndoOpen] = useState(false);
   const [switchProjectOpen, setSwitchProjectOpen] = useState(false);
-  const isWindows = isWindowsDesktop();
   const projectUnavailable = Boolean(projectOpening && !['ready', 'idle'].includes(projectOpening.status));
   useEffect(() => {
     if (projectUnavailable) {
@@ -101,23 +162,9 @@ function TopBar(): JSX.Element {
     }
     setSwitchProjectOpen(true);
   }, [projectUnavailable, handleSwitchProject]);
-  const handleDoubleClick = useCallback(
-    (event: React.MouseEvent<HTMLElement>) => {
-      if (isWindows) handleWindowTitleDoubleClick(event);
-    },
-    [isWindows]
-  );
-
   return (
     <>
-      <header
-        className="app-top-bar flex h-11 shrink-0 items-center gap-2 bg-theme-elevated px-2 text-sm leading-5 select-none"
-        style={isWindows ? windowDragStyle : undefined}
-        onDoubleClick={handleDoubleClick}
-        data-testid="top-bar"
-      >
-        <Wordmark />
-        <span aria-hidden="true" className="w-2 shrink-0" />
+      <TopBarFrame>
         <div {...windowControlProps} className="flex min-w-0 items-center gap-1">
           <span className="shrink-0 text-sm leading-5 font-normal text-theme-secondary">Repository:</span>
           <RepoSwitcher onSwitchProjects={handleOpenSwitchProject} />
@@ -141,42 +188,7 @@ function TopBar(): JSX.Element {
           className="mx-1 h-4 w-px shrink-0 bg-theme-muted"
         />
         <div {...windowControlProps} className="flex shrink-0 items-center gap-1">
-          <span
-            className="inline-flex"
-            tabIndex={syncDisabled ? 0 : undefined}
-            aria-label={syncDisabled ? syncDescription : undefined}
-            title={syncDisabled ? syncDescription : undefined}
-          >
-            <Button
-              variant="secondary"
-              onClick={handleSync}
-              disabled={syncDisabled}
-              loading={isSyncing}
-              aria-label={isSyncing ? 'Syncing changes' : 'Sync Changes'}
-              title={syncDisabled ? undefined : syncDescription}
-            >
-              {!isSyncing && <RefreshCw style={ICON_STYLES.sm} />}
-              <span>{isSyncing ? 'syncing...' : 'sync'}</span>
-              {incoming !== null && incoming > 0 ? (
-                <span
-                  className="ml-1 inline-flex items-center gap-0.5 text-theme-muted"
-                  aria-label={`${incoming} incoming saved changes`}
-                >
-                  <ArrowDown style={ICON_STYLES.xs} />
-                  {incoming}
-                </span>
-              ) : null}
-              {outgoing > 0 ? (
-                <span
-                  className="inline-flex items-center gap-0.5 text-theme-muted"
-                  aria-label={`${outgoing} outgoing saved changes`}
-                >
-                  <ArrowUp style={ICON_STYLES.xs} />
-                  {outgoing}
-                </span>
-              ) : null}
-            </Button>
-          </span>
+          <SyncAction onClick={handleSync} disabled={syncDisabled} syncing={isSyncing} description={syncDescription} incoming={incoming} outgoing={outgoing} />
           {isCompactTopBar ? (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
@@ -209,13 +221,7 @@ function TopBar(): JSX.Element {
             </Button>
           )}
         </div>
-        <div className="min-w-2 flex-1 self-stretch" data-testid="window-drag-space" />
-        {isWindows ? (
-          <div className="-mr-2 h-full">
-            <WindowControls />
-          </div>
-        ) : null}
-      </header>
+      </TopBarFrame>
       {!projectUnavailable && <>
       <BranchModal
         open={createBranchOpen}

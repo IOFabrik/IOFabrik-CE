@@ -10,7 +10,7 @@
  * 3. Add the view ID to constants/index.ts VIEWS
  */
 import WorkflowTip from '../../features/welcome/components/WorkflowTip';
-import { memo } from 'react';
+import { memo, type ReactNode } from 'react';
 import { useLayout } from '../../context';
 import { VIEW_REGISTRY, ExplorerPage } from './view-registry';
 
@@ -21,11 +21,15 @@ function MainArea(): JSX.Element {
   const PageComponent = VIEW_REGISTRY[activeView] || ExplorerPage;
 
   return (
-    <main className="flex-1 bg-theme-base flex flex-col min-w-0 min-h-0">
+    <MainPanel>
       <WorkflowTip />
       <PageComponent />
-    </main>
+    </MainPanel>
   );
+}
+
+export function MainPanel({ children }: { children: ReactNode }): JSX.Element {
+  return <main className="flex-1 bg-theme-base flex flex-col min-w-0 min-h-0">{children}</main>;
 }
 
 export default memo(MainArea);

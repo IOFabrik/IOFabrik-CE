@@ -24,6 +24,7 @@ function TextDiffEntry(request: DiffRenderRequest): JSX.Element {
       fileStatus={request.fileStatus}
       oldPath={request.oldPath}
       fileDiff={request.fileDiff as any}
+      onRetry={request.onRetryTextDiff}
       showHeader={request.showHeader}
     />
   );
@@ -89,6 +90,15 @@ function BinaryFallbackEntry(): JSX.Element {
   );
 }
 
+function hasBinaryDiffSource({ repoPath, oldSide, newSide }: DiffRenderRequest): boolean {
+  if (repoPath) return true;
+
+  if (oldSide?.kind === 'captured-binary') {
+    return newSide?.kind === 'captured-binary' || newSide?.kind === 'missing';
+  }
+  return oldSide?.kind === 'missing' && newSide?.kind === 'captured-binary';
+}
+
 let builtInsRegistered = false;
 
 export function ensureBuiltInDiffViewersRegistered(): void {
@@ -101,7 +111,7 @@ export function ensureBuiltInDiffViewersRegistered(): void {
     name: 'ACD Diff Viewer',
     builtIn: true,
     priority: 60,
-    canHandle: request => !!request.repoPath && !!acdComparisonPath(request.filePath),
+    canHandle: request => Boolean(request.repoPath || request.capture?.kind === 'acd') && !!acdComparisonPath(request.filePath),
     component: ACDDiffViewer,
   });
 
@@ -112,7 +122,7 @@ export function ensureBuiltInDiffViewersRegistered(): void {
     priority: 60,
     canHandle: (request) => {
       const kind = fileKindFromPath(request.filePath);
-      return kind === 'l5x' && !!request.repoPath;
+      return kind === 'l5x' && Boolean(request.repoPath || request.capture?.kind === 'l5x');
     },
     component: L5XDiffEntry,
   });
@@ -124,7 +134,7 @@ export function ensureBuiltInDiffViewersRegistered(): void {
     priority: 40,
     canHandle: (request) => {
       const kind = fileKindFromPath(request.filePath);
-      return kind === 'image' && isImageFile(request.filePath) && !!request.repoPath;
+      return kind === 'image' && isImageFile(request.filePath) && hasBinaryDiffSource(request);
     },
     component: ImageDiffEntry,
   });
@@ -136,7 +146,7 @@ export function ensureBuiltInDiffViewersRegistered(): void {
     priority: 30,
     canHandle: (request) => {
       const kind = fileKindFromPath(request.filePath);
-      return kind === 'pdf' && !!request.repoPath;
+      return kind === 'pdf' && hasBinaryDiffSource(request);
     },
     component: PdfDiffEntry,
   });

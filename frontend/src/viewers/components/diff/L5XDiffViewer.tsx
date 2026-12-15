@@ -1,4 +1,4 @@
-import { lazy, memo, useMemo } from 'react';
+import { lazy, memo, useCallback, useMemo, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { diffDocuments, type DocumentDiff, type DocumentRevisionInput } from 'ladder-visualizer';
 import { CaptureFileComparison } from '../../../../bindings/iofabrik/services/gitservice';
@@ -34,7 +34,7 @@ interface CapturedPair {
   comparison: DocumentDiff;
 }
 
-const preparePair = async (capture: FileComparisonCapture): Promise<CapturedPair> => ({
+const preparePair = (capture: FileComparisonCapture): CapturedPair => ({
   identity: capture.identity, capture,
   comparison: diffDocuments(documentInput(capture.oldRevision), documentInput(capture.newRevision)),
 });
@@ -48,9 +48,8 @@ function L5XDiffSession(request: DiffRenderRequest): JSX.Element {
 
   const review = useCapturedPlcReview({ repoPath, request: captureRequest, capture: CaptureFileComparison,
     prepare: preparePair, paths: reviewPaths, reviewTabId: request.reviewTabId, isActive: request.isActive });
-  const pair = review.value;
-  const capturedWorkingPath = captureRequest.kind === 'working' && pair?.capture.newRevision.path !== path
-    ? pair?.capture.newRevision.path : undefined;
+  const capturedWorkingPath = captureRequest.kind === 'working' && review.value?.capture.newRevision.path !== path
+    ? review.value?.capture.newRevision.path : undefined;
   const absolutePath = capturedWorkingPath
     ? /^(?:[a-z]:[\\/]|[\\/])/i.test(capturedWorkingPath) ? capturedWorkingPath
       : `${repoPath?.replace(/[\\/]+$/, '') ?? ''}/${capturedWorkingPath}`
@@ -58,39 +57,71 @@ function L5XDiffSession(request: DiffRenderRequest): JSX.Element {
     : oldSide?.kind === 'working' ? oldSide.absolutePath
     : /^(?:[a-z]:[\\/]|[\\/])/i.test(filePath) ? filePath
     : `${repoPath?.replace(/[\\/]+$/, '') ?? ''}/${filePath}`;
+  return <L5XComparisonViewer request={request} filePath={absolutePath} pair={review.value} refresh={review.refresh}
+    refreshing={review.refreshing} error={review.error} outdated={review.outdated} monitoringError={review.monitoringError} />;
+}
+
+function L5XComparisonViewer({ request, filePath, pair, refresh, refreshing, error, outdated, monitoringError }: {
+  request: DiffRenderRequest;
+  filePath: string;
+  pair?: CapturedPair;
+  refresh: () => void;
+  refreshing?: boolean;
+  error?: string;
+  outdated?: boolean;
+  monitoringError?: string;
+}): JSX.Element {
   const comparison = pair?.comparison;
-  const showLoadingProgress = isPreviewProgressFile(filePath);
-  const pendingContent = review.error ? <div className="p-4 text-sm text-theme-secondary" role="status">{review.error}</div>
+  const pinned = request.capture?.kind === 'l5x';
+  const showLoadingProgress = isPreviewProgressFile(request.filePath);
+  const pendingContent = error ? <div className="p-4 text-sm text-theme-secondary" role="status">{error}</div>
     : <LoadingState message="Loading comparison…" showProgress={showLoadingProgress} />;
-  const unavailable = pair ? [{ label: 'Previous version', input: comparison!.oldRevision }, { label: 'Current version', input: comparison!.newRevision }]
+  const unavailable = comparison ? [{ label: 'Previous version', input: comparison.oldRevision }, { label: 'Current version', input: comparison.newRevision }]
     .flatMap(({ label, input }) => input.state === 'unavailable' ? [{ label, reason: input.reason }] : []) : [];
-  const raw = pair ? <TextDiffViewer repoPath={repoPath ?? ''} filePath={pair.capture.fileDiff.path}
+  const raw = pair ? <TextDiffViewer repoPath={request.repoPath ?? ''} filePath={pair.capture.fileDiff.path}
     fileStatus={pair.capture.fileDiff.status} oldPath={pair.capture.fileDiff.oldPath}
-    fileDiff={pair.capture.fileDiff.hasError ? { ...pair.capture.fileDiff, error: unavailable[0]?.reason ?? CAPTURE_ERROR } : pair.capture.fileDiff}
-    showHeader={false} /> : pendingContent;
+    fileDiff={pair.capture.fileDiff.hasError ? { ...pair.capture.fileDiff, error: pinned ? pair.capture.fileDiff.error : unavailable[0]?.reason ?? CAPTURE_ERROR } : pair.capture.fileDiff}
+    onRetry={refresh} showHeader={false} /> : pendingContent;
 
   return (
     <PlcModeViewer
-      filePath={absolutePath}
+      filePath={filePath}
+      showHeader={request.showHeader}
+      showOpenInDefaultApp={!pinned}
+      displayMode={request.displayMode}
+      onDisplayModeChange={request.onDisplayModeChange}
+      onPrettyError={request.onPrettyStateChange ? () => request.onPrettyStateChange?.('unavailable') : undefined}
       showLoadingProgress={showLoadingProgress}
-      notice={review.outdated || review.monitoringError || pair && review.error || unavailable.length ? <div className="shrink-0 border-b border-theme-default p-3 text-sm text-theme-secondary" role="status">
-        {review.outdated && <p>This review is outdated. Refresh to inspect the latest project files.</p>}
-        {review.monitoringError && <p>{review.monitoringError}</p>}
-        {pair && review.error && <p>{review.error}</p>}
+      notice={outdated || monitoringError || pair && error || unavailable.length ? <div className="shrink-0 border-b border-theme-default p-3 text-sm text-theme-secondary" role="status">
+        {outdated && <p>This review is outdated. Refresh to inspect the latest project files.</p>}
+        {monitoringError && <p>{monitoringError}</p>}
+        {pair && error && <p>{error}</p>}
         {unavailable.map(({ label, reason }) => <p key={label}>{label}: {reason}</p>)}
       </div> : undefined}
-      actions={<Button variant="ghost" size="sm" aria-label="Refresh comparison" onClick={review.refresh} aria-busy={review.refreshing}><RefreshCw size={ICON_SIZES.sm} /></Button>}
-      footerContent={comparison && <DocumentComparisonStatus comparison={comparison} onRetry={review.refresh} />}
-      pretty={(_onShowRaw, onParserNoticesChange) => pair ? (
+      actions={<Button variant="ghost" size="sm" aria-label="Refresh comparison" onClick={refresh} aria-busy={refreshing}><RefreshCw size={ICON_SIZES.sm} /></Button>}
+      footerContent={comparison && <DocumentComparisonStatus comparison={comparison} onRetry={refresh} />}
+      pretty={(onShowRaw, onParserNoticesChange) => pair ? (
         <L5XLayoutDiffViewer key={pair.identity} comparison={pair.comparison} captureIdentity={pair.identity}
+          sharedNavigation={request.sharedPlcNavigation} onPrettyStateChange={request.onPrettyStateChange}
+          routineSelection={request.l5xRoutineSelection}
+          onRetry={pinned ? refresh : undefined} onShowRaw={pinned && !pair.capture.fileDiff.hasError ? onShowRaw : undefined}
           onParserNoticesChange={onParserNoticesChange} />
       ) : pendingContent}
-      raw={comparison ? <L5XOriginalSource comparison={comparison} patch={raw} /> : raw}
+      raw={comparison ? <L5XOriginalSource comparison={comparison} patch={raw}
+        onRawOpened={pair && !pair.capture.fileDiff.hasError ? request.onRawOpened : undefined} /> : raw}
     />
   );
 }
 
+function PinnedL5XDiff({ request, capture }: { request: DiffRenderRequest; capture: FileComparisonCapture }): JSX.Element {
+  const [attempt, setAttempt] = useState(0);
+  const pair = useMemo(() => preparePair(capture), [capture, attempt]);
+  const refresh = useCallback(() => setAttempt(current => current + 1), []);
+  return <L5XComparisonViewer request={request} filePath={request.filePath} pair={pair} refresh={refresh} />;
+}
+
 function L5XDiffViewer(request: DiffRenderRequest): JSX.Element {
+  if (request.capture?.kind === 'l5x') return <PinnedL5XDiff key={request.capture.value.identity} request={request} capture={request.capture.value} />;
   const identity = `${request.repoPath}|${request.filePath}|${serializeDiffSide(request.oldSide)}|${serializeDiffSide(request.newSide)}|${JSON.stringify(request.textDiffSource)}`;
   return <L5XDiffSession key={identity} {...request} />;
 }

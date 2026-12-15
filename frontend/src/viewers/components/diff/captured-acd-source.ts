@@ -15,7 +15,7 @@ export function capturedByteRange(base64: string, offset: number, length: number
 }
 
 /** All reads and projections belong to these immutable delivered bytes. */
-export function capturedACDSource(revision: ACDComparisonRevision, signal: AbortSignal) {
+export function capturedACDSource(revision: ACDComparisonRevision, signal: AbortSignal, readMode: 'projected' | 'bytes' = 'projected') {
   const previewPath = revision.previewPath;
   const lifetime = new AbortController();
   const captureSignal = AbortSignal.any([signal, lifetime.signal]);
@@ -50,33 +50,39 @@ export function capturedACDSource(revision: ACDComparisonRevision, signal: Abort
     return capturedByteRange(result, 0, result.length / 4 * 3 - (result.endsWith('==') ? 2 : result.endsWith('=') ? 1 : 0));
   };
   const entries = [...files].map(([path, file]) => ({ path, sizeBytes: file.size }));
-  const sourceFor = (activeSignal: AbortSignal): VerifiedExplodedPreviewSource => ({
-    withSignal: selectedSignal => sourceFor(AbortSignal.any([activeSignal, selectedSignal])),
-    entries,
-    async readBytes(path, range) {
-      check(activeSignal);
-      const file = fileAt(path);
-      if (!Number.isSafeInteger(range.offset) || !Number.isSafeInteger(range.length) || range.offset < 0
-        || range.length < 0 || range.offset + range.length > file.size) throw new Error('Invalid captured byte range');
-      return capturedByteRange(file.contentBase64, range.offset, range.length);
-    },
-    async readXmlHeader(path, limit) {
-      check(activeSignal);
-      const file = fileAt(path);
-      if (!file.xmlHeaderEnd) return project(path, 'header', limit, {}, activeSignal);
-      if (!Number.isSafeInteger(limit) || limit < 1 || limit > maxHeaderBytes || limit < file.xmlHeaderEnd) {
-        throw new Error('PREVIEW_PROJECTION_LIMIT_EXCEEDED: The requested structure exceeds the projection size limit. Use Raw to inspect its original bytes.');
-      }
-      const header = capturedByteRange(file.contentBase64, 0, file.xmlHeaderEnd);
-      check(activeSignal);
-      return header;
-    },
-    readXmlMetadata: (path, selectedPaths, limit) => project(path, 'metadata', limit, { selectedPaths: [...selectedPaths] }, activeSignal),
-    readXmlSchema: (path, limit) => project(path, 'schema', limit, {}, activeSignal),
-    readXmlDeclaration: (path, declarationKind, name, limit) => project(path, 'declaration', limit, { declarationKind, name }, activeSignal),
-    readXmlDeclarationSchema: (path, declarationKind, name, limit) => project(path, 'declaration-schema', limit, { declarationKind, name }, activeSignal),
-    readXmlProperties: (path, propertyKind, limit) => project(path, 'properties', limit, { propertyKind }, activeSignal),
-  });
+  const sourceFor = (activeSignal: AbortSignal): VerifiedExplodedPreviewSource => {
+    const source: VerifiedExplodedPreviewSource = {
+      withSignal: selectedSignal => sourceFor(AbortSignal.any([activeSignal, selectedSignal])),
+      entries,
+      async readBytes(path, range) {
+        check(activeSignal);
+        const file = fileAt(path);
+        if (!Number.isSafeInteger(range.offset) || !Number.isSafeInteger(range.length) || range.offset < 0
+          || range.length < 0 || range.offset + range.length > file.size) throw new Error('Invalid captured byte range');
+        return capturedByteRange(file.contentBase64, range.offset, range.length);
+      },
+    };
+    if (readMode === 'bytes') return source;
+    return {
+      ...source,
+      async readXmlHeader(path, limit) {
+        check(activeSignal);
+        const file = fileAt(path);
+        if (!file.xmlHeaderEnd) return project(path, 'header', limit, {}, activeSignal);
+        if (!Number.isSafeInteger(limit) || limit < 1 || limit > maxHeaderBytes || limit < file.xmlHeaderEnd) {
+          throw new Error('PREVIEW_PROJECTION_LIMIT_EXCEEDED: The requested structure exceeds the projection size limit. Use Raw to inspect its original bytes.');
+        }
+        const header = capturedByteRange(file.contentBase64, 0, file.xmlHeaderEnd);
+        check(activeSignal);
+        return header;
+      },
+      readXmlMetadata: (path, selectedPaths, limit) => project(path, 'metadata', limit, { selectedPaths: [...selectedPaths] }, activeSignal),
+      readXmlSchema: (path, limit) => project(path, 'schema', limit, {}, activeSignal),
+      readXmlDeclaration: (path, declarationKind, name, limit) => project(path, 'declaration', limit, { declarationKind, name }, activeSignal),
+      readXmlDeclarationSchema: (path, declarationKind, name, limit) => project(path, 'declaration-schema', limit, { declarationKind, name }, activeSignal),
+      readXmlProperties: (path, propertyKind, limit) => project(path, 'properties', limit, { propertyKind }, activeSignal),
+    };
+  };
   return {
     source: sourceFor(captureSignal),
     original(path: string) {

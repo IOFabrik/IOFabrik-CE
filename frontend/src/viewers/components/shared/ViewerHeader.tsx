@@ -28,6 +28,7 @@ export interface ViewerHeaderProps {
   icon?: LucideIcon;
   /** Optional extra content to render before the button (e.g., dimensions) */
   extraContent?: ReactNode;
+  showOpenInDefaultApp?: boolean;
 }
 
 // ============================================================================
@@ -41,6 +42,7 @@ function ViewerHeaderInner({
   filePath, 
   icon: Icon = FileText,
   extraContent,
+  showOpenInDefaultApp = true,
 }: ViewerHeaderProps): JSX.Element {
   // Handle open in default app
   const handleOpenInDefaultApp = useCallback(async () => {
@@ -62,7 +64,7 @@ function ViewerHeaderInner({
       </div>
       <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
         {extraContent}
-        <Button
+        {showOpenInDefaultApp && <Button
           variant="secondary"
           size="sm"
           onClick={handleOpenInDefaultApp}
@@ -71,7 +73,7 @@ function ViewerHeaderInner({
         >
           <ExternalLink size={ICON_SIZES.xs} />
           Open in Default App
-        </Button>
+        </Button>}
       </div>
     </div>
   );

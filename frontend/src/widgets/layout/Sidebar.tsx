@@ -1,4 +1,4 @@
-import { memo, useMemo, useCallback, useRef, type MouseEvent, type ComponentType } from 'react';
+import { memo, useMemo, useCallback, useRef, type MouseEvent, type ComponentType, type ReactNode } from 'react';
 import { VIEWS, type ViewType } from '../../shared/constants';
 import { useLayout, useRepo } from '../../context';
 import ExplorerView from '../../features/explorer/components/ExplorerView';
@@ -38,9 +38,8 @@ const MAX_WIDTH = 400;
 // ============================================================================
 
 function Sidebar(): JSX.Element | null {
-  const { activeView, sidebarCollapsed, sidebarWidth, setSidebarWidth } = useLayout();
+  const { activeView } = useLayout();
   const { repoPath } = useRepo();
-  const isResizing = useRef(false);
 
   // When no repo is open and we're on the explorer view, show WelcomeView instead
   const isWelcomeMode = activeView === VIEWS.EXPLORER && !repoPath;
@@ -55,6 +54,23 @@ function Sidebar(): JSX.Element | null {
     [activeView, isWelcomeMode]
   );
 
+  if (activeView === VIEWS.GETTING_STARTED) return null;
+
+  return (
+    <SidebarPanel title={title} keepMounted={activeView === VIEWS.REVIEWS} childScroll={activeView === VIEWS.EXPLORER && Boolean(repoPath)}>
+      <Component />
+    </SidebarPanel>
+  );
+}
+
+export function SidebarPanel({ title, children, keepMounted = false, childScroll = false }: {
+  title: string;
+  children: ReactNode;
+  keepMounted?: boolean;
+  childScroll?: boolean;
+}): JSX.Element | null {
+  const { sidebarCollapsed, sidebarWidth, setSidebarWidth } = useLayout();
+  const isResizing = useRef(false);
   const handleMouseDown = useCallback((e: MouseEvent<HTMLDivElement>): void => {
     e.preventDefault();
     isResizing.current = true;
@@ -80,7 +96,7 @@ function Sidebar(): JSX.Element | null {
   }, [setSidebarWidth]);
 
   // Keep the Reviews tree mounted so hiding the pane preserves its folder choices.
-  if ((sidebarCollapsed && activeView !== VIEWS.REVIEWS) || activeView === VIEWS.GETTING_STARTED) {
+  if (sidebarCollapsed && !keepMounted) {
     return null;
   }
 
@@ -96,8 +112,8 @@ function Sidebar(): JSX.Element | null {
           {title}
         </h2>
       </header>
-      <div className={`flex-1 min-h-0 ${activeView === VIEWS.EXPLORER && repoPath ? 'overflow-hidden' : 'overflow-y-auto overflow-x-hidden'}`}>
-        <Component />
+      <div className={`flex-1 min-h-0 ${childScroll ? 'overflow-hidden' : 'overflow-y-auto overflow-x-hidden'}`}>
+        {children}
       </div>
       {/* Resize handle - wider hit area with visible indicator */}
       <div

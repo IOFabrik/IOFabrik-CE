@@ -21,6 +21,7 @@ import {
 } from '../../../../bindings/iofabrik/services/gitservice';
 import type { RawDiffResult } from '../../../../bindings/iofabrik/services/models';
 import type { DiffSide, TextDiffSource } from '../../registry/diff-registry';
+import { serializeDiffSide } from './diff-side-loaders';
 
 // ============================================================================
 // Types
@@ -47,6 +48,9 @@ export interface TextDiffViewerProps {
   /** Optional preloaded diff (skips fetching). */
   fileDiff?: RawDiffResult | null;
 
+  /** Rebuilds a supplied comparison while keeping its captured inputs authoritative. */
+  onRetry?: () => void;
+
   /** Whether to show the diff header (default: true). */
   showHeader?: boolean;
 }
@@ -57,22 +61,8 @@ export interface TextDiffViewerProps {
 
 const textDiffCache = new Map<string, RawDiffResult>();
 
-function serializeSide(side?: DiffSide): string {
-  if (!side) return 'none';
-  switch (side.kind) {
-    case 'ref':
-      return `ref:${side.ref}:${side.path}`;
-    case 'working':
-      return `working:${side.absolutePath}:${side.path}`;
-    case 'missing':
-      return `missing:${side.path}`;
-    default:
-      return 'unknown';
-  }
-}
-
 function cacheKey(repoPath: string, filePath: string, oldSide?: DiffSide, newSide?: DiffSide): string {
-  return `textdiff::${repoPath}::${filePath}::${serializeSide(oldSide)}::${serializeSide(newSide)}`;
+  return `textdiff::${repoPath}::${filePath}::${serializeDiffSide(oldSide)}::${serializeDiffSide(newSide)}`;
 }
 
 function normalizeStatus(status?: string): TextDiffStatus {
@@ -163,6 +153,7 @@ function TextDiffViewer({
   textDiffSource,
   cacheContents = true,
   reloadToken = 0,
+  onRetry,
 }: TextDiffViewerProps): JSX.Element {
   const repoRelativePath = useMemo((): string => {
     if (!filePath) return '';
@@ -304,22 +295,22 @@ function TextDiffViewer({
     );
   }
 
-  // Hard error state (no diff object available)
-  if (!diff) {
+  if (!diff || (diff.hasError && !diff.binary)) {
+    const retry = onRetry ?? (!fileDiff && fetcher ? () => setReloadNonce((n) => n + 1) : undefined);
     return (
       <div className="flex items-center justify-center h-full">
-        <div className="flex items-center gap-2 text-theme-error text-sm">
+        <div role="status" className="flex flex-wrap items-center gap-2 p-3 text-theme-error text-sm">
           <AlertCircle size={ICON_SIZES.sm} />
-          <span>{error || 'Unable to load diff'}</span>
-          <button
+          <span>{error || diff?.error || 'Unable to load diff'}</span>
+          {retry && <button
             type="button"
-            className="ml-2 inline-flex items-center gap-1 px-2 py-1 rounded hover:bg-theme-muted text-theme-secondary"
-            onClick={() => setReloadNonce((n) => n + 1)}
-            title="Try again"
+            className="ml-2 inline-flex items-center gap-1 rounded px-2 py-1 text-theme-secondary hover:bg-theme-muted disabled:opacity-50"
+            onClick={retry}
+            disabled={isLoading}
           >
             <RotateCcw size={ICON_SIZES.xs} />
-            Retry
-          </button>
+            Retry comparison
+          </button>}
         </div>
       </div>
     );

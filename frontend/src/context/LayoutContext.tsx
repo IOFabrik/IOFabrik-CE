@@ -98,6 +98,8 @@ interface LayoutContextValue {
 
 interface LayoutProviderProps {
   children: ReactNode;
+  readPersistedSettings?: boolean;
+  initialSidebarWidth?: number;
 }
 
 // ============================================================================
@@ -110,8 +112,8 @@ const LayoutContext = createContext<LayoutContextValue | null>(null);
 // Keep startup width at the current maximum allowed by Sidebar constraints.
 const DEFAULT_SIDEBAR_WIDTH = 400;
 
-export function LayoutProvider({ children }: LayoutProviderProps): JSX.Element {
-  const [layoutReady, setLayoutReady] = useState(false);
+export function LayoutProvider({ children, readPersistedSettings = true, initialSidebarWidth = DEFAULT_SIDEBAR_WIDTH }: LayoutProviderProps): JSX.Element {
+  const [layoutReady, setLayoutReady] = useState(!readPersistedSettings);
   // Responsive window size tracking
   const { shouldCollapseSidebar } = useWindowSize();
   
@@ -124,7 +126,7 @@ export function LayoutProvider({ children }: LayoutProviderProps): JSX.Element {
   const [activeView, _setActiveView] = useState<ViewType>(VIEWS.EXPLORER);
   const viewChanged = useRef(false);
   const [sidebarCollapsed, _setSidebarCollapsed] = useState(false);
-  const [sidebarWidth, setSidebarWidth] = useState(DEFAULT_SIDEBAR_WIDTH);
+  const [sidebarWidth, setSidebarWidth] = useState(initialSidebarWidth);
   const [developerModeEnabled, setDeveloperModeEnabledState] = useState(false);
   const [showChangeRequestPreviewFiles, setShowChangeRequestPreviewFilesState] = useState(false);
   const [timelineHeight, setTimelineHeightState] = useState<number>(TIMELINE_HEIGHT.DEFAULT);
@@ -165,6 +167,7 @@ export function LayoutProvider({ children }: LayoutProviderProps): JSX.Element {
   }, []);
 
   useEffect(() => {
+    if (!readPersistedSettings) return;
     let cancelled = false;
 
     void GetAppSettings()
@@ -198,7 +201,7 @@ export function LayoutProvider({ children }: LayoutProviderProps): JSX.Element {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [readPersistedSettings]);
 
   const setDeveloperModeEnabled = useCallback((enabled: boolean) => {
     setDeveloperModeEnabledState(enabled);
@@ -319,6 +322,7 @@ export function LayoutProvider({ children }: LayoutProviderProps): JSX.Element {
   
   // Theme state – read persisted value so login screen preference carries over
   const [theme, setTheme] = useState<Theme>(() => {
+    if (!readPersistedSettings) return 'system';
     const stored = readMigratedStorage('iofabrik_theme', 'cz_theme');
     if (stored === 'light' || stored === 'dark' || stored === 'system') return stored;
     return 'system';

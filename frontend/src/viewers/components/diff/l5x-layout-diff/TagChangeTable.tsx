@@ -22,8 +22,8 @@ const pairMetadata = (pair: TagPair) => [pair.collection, pair.previousUsage, pa
 const searchValues = (row: PairRow) => row.metadata;
 
 /** Member extraction belongs to the one expanded owner, never the complete collection. */
-export function SelectedTagChanges({ pair, showUsage, sourceComparison, ...documents }: {
-  pair: TagPair; showUsage: boolean; sourceComparison?: ReactNode;
+export function SelectedTagChanges({ pair, showUsage, sourceComparison, showSourceProperties = true, ...documents }: {
+  pair: TagPair; showUsage: boolean; sourceComparison?: ReactNode; showSourceProperties?: boolean;
 } & SourceDocuments) {
   const changes = useMemo(() => tagChanges(pair), [pair]);
   const [inspect, setInspect] = useState(false);
@@ -48,9 +48,9 @@ export function SelectedTagChanges({ pair, showUsage, sourceComparison, ...docum
             return <tr key={side} className={previous ? 'bg-theme-removed-subtle' : 'bg-theme-added-subtle'}>
               <td className={'whitespace-nowrap px-3 py-2 font-medium ' + (previous ? 'text-theme-removed' : 'text-theme-added')}>
                 {previous ? '− Previous' : '+ Current'}</td>
-              <td className="px-3 py-2"><button className="break-all text-left hover:underline" aria-label={owner === change.path
+              <td className="px-3 py-2">{showSourceProperties ? <button className="break-all text-left hover:underline" aria-label={owner === change.path
                 ? 'Inspect changes for ' + owner : 'Inspect ' + owner + ' properties for ' + change.path}
-                onClick={() => setInspect(true)}>{change.path}</button>
+                onClick={() => setInspect(true)}>{change.path}</button> : <span className="break-all">{change.path}</span>}
                 {pair.collection && <small className="block text-theme-secondary">{pair.collection}</small>}
               </td>
               {columns.slice(2).map(column => <td key={column.key} className={'whitespace-pre-wrap break-words px-3 py-2 ' +
@@ -60,10 +60,10 @@ export function SelectedTagChanges({ pair, showUsage, sourceComparison, ...docum
           })}
         </Fragment>} /> : <p className="text-theme-secondary">No tag or declaration changes.</p>}
     </div>
-    {sourceComparison !== undefined ? <details open={inspect} onToggle={event => setInspect(event.currentTarget.open)}>
+    {showSourceProperties && (sourceComparison !== undefined ? <details open={inspect} onToggle={event => setInspect(event.currentTarget.open)}>
       <summary className="cursor-pointer text-xs text-theme-secondary">Properties</summary>
       {inspect && sourceComparison}
-    </details> : inspect && <SourceAttributeComparison {...documents} oldValue={pair.previous} newValue={pair.current} />}
+    </details> : inspect && <SourceAttributeComparison {...documents} oldValue={pair.previous} newValue={pair.current} />)}
   </div>;
 }
 
