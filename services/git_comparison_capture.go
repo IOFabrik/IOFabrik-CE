@@ -139,6 +139,41 @@ func (g *GitService) comparisonPair(ctx context.Context, repoPath string, reques
 	}
 }
 
+func parseComparisonFileList(output string) ([]FileStatus, error) {
+	files := []FileStatus{}
+	records := strings.Split(output, "\x00")
+	for i := 0; i < len(records) && records[i] != ""; {
+		code := records[i]
+		i++
+		if i >= len(records) || records[i] == "" {
+			return nil, fmt.Errorf("invalid file list")
+		}
+		name := records[i]
+		i++
+		file := FileStatus{Path: name, Status: "modified"}
+		switch code[0] {
+		case 'A':
+			file.Status = "added"
+		case 'D':
+			file.Status = "deleted"
+		case 'R', 'C':
+			if i >= len(records) || records[i] == "" {
+				return nil, fmt.Errorf("invalid file list")
+			}
+			file.OldPath, file.Path = name, records[i]
+			i++
+			if code[0] == 'R' {
+				file.Status = "renamed"
+			} else {
+				file.Status = "copied"
+			}
+		}
+		file.Name = filepath.Base(file.Path)
+		files = append(files, file)
+	}
+	return files, nil
+}
+
 func (g *GitService) comparisonFiles(ctx context.Context, repoPath, old, current string) ([]FileStatus, error) {
 	if !g.runner.localRead {
 		read, err := g.forLocalRead(ctx, repoPath)
@@ -172,35 +207,10 @@ func (g *GitService) comparisonFiles(ctx context.Context, repoPath, old, current
 		if !result.Success {
 			return nil, fmt.Errorf("unavailable file list")
 		}
-		records := strings.Split(result.Stdout, "\x00")
-		for i := 0; i < len(records) && records[i] != ""; {
-			code := records[i]
-			i++
-			if i >= len(records) || records[i] == "" {
-				return nil, fmt.Errorf("invalid file list")
-			}
-			name := records[i]
-			i++
-			file := FileStatus{Path: name, Status: "modified"}
-			switch code[0] {
-			case 'A':
-				file.Status = "added"
-			case 'D':
-				file.Status = "deleted"
-			case 'R', 'C':
-				if i >= len(records) || records[i] == "" {
-					return nil, fmt.Errorf("invalid file list")
-				}
-				file.OldPath, file.Path = name, records[i]
-				i++
-				if code[0] == 'R' {
-					file.Status = "renamed"
-				} else {
-					file.Status = "copied"
-				}
-			}
-			file.Name = filepath.Base(file.Path)
-			files = append(files, file)
+		var err error
+		files, err = parseComparisonFileList(result.Stdout)
+		if err != nil {
+			return nil, err
 		}
 	} else if current != "" {
 		result := g.comparisonGit(ctx, repoPath, "ls-tree", "-r", "--name-only", "-z", current)
