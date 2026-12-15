@@ -328,6 +328,10 @@ func (s *IntegrationSessionService) ShareSession(sessionID string) OperationResu
 	}
 
 	if err := checkSyncShare(s.git, session); err != nil {
+		// Toolbar retries reopen the saved result after refreshing its snapshot.
+		if s.transition(&session, integrationStateUpdated, err.Error()) == nil {
+			s.emit(session)
+		}
 		return failedOp(err.Error())
 	}
 	if err := s.transition(&session, integrationStateSharing, ""); err != nil {

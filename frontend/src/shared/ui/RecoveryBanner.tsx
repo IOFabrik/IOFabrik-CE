@@ -216,7 +216,12 @@ function RecoveryBanner() {
   // An owned session is the single resolution and cancellation authority for
   // its interrupted merge. Showing generic recovery as well would create two
   // competing destructive paths for the same index.
-  if (integrationSession) return null;
+  if (integrationSession) {
+    if (!mergeState?.hasLockFile || operationInProgress) return null;
+    return <p role="status" className="border-b border-shell-divider bg-theme-elevated px-4 py-2 text-sm text-theme-primary">
+      This project is locked. Wait for other operations to finish, then reopen IOFabrik to resume the review.
+    </p>;
+  }
   if (mergeState?.appOperation && (stuckType === 'merge' || stuckType === 'squash-merge')) {
     return <RecoveryNotice stuckType="merge" message="Resume the merge you started in IOFabrik."
       onResolve={handleResolve} disabled={operationInProgress} />;

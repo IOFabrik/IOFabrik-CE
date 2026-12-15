@@ -65,6 +65,9 @@ describe('Session file review', () => {
     api.GetSessionReview.mockResolvedValue({ ...review, selectedPath: 'clean.txt', files: [{ ...shared, choice: 'current' }, review.files[1]] });
     display('merge-recovery');
     await screen.findByText('base to two');
+    expect(screen.getByText(/Showing incoming changes from company\/release/)).toHaveTextContent(
+      'Finish merge keeps the version already prepared for this file.',
+    );
     expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Finish merge' })).toBeEnabled();
     fireEvent.click(screen.getByRole('button', { name: 'Cancel merge' }));

@@ -458,31 +458,38 @@ export function RepoProvider({ children }: RepoProviderProps) {
    *
    * Usage: const result = await withOperationLock('Pushing...', async () => { ... });
    */
-  const operationInProgressRef = useRef(false);
+  const activeOperation = useRef<string | null>(null);
   const withOperationLock = useCallback(
-    async <T,>(label: string, fn: () => Promise<T>): Promise<T | null> => {
-      if (operationInProgressRef.current) {
-        toast.info(`Please wait — ${operationLabel || 'an operation'} is in progress`);
+    async <T,>(label: string, fn: () => Promise<T>, background = false): Promise<T | null> => {
+      if (activeOperation.current) {
+        if (!background) toast.info(`Please wait — ${activeOperation.current} is in progress`);
         return null;
       }
-      operationInProgressRef.current = true;
-      setOperationInProgress(true);
-      setOperationLabel(label);
+      activeOperation.current = label;
       try {
         const path = activeRepoPath.current;
-        if (path && (await ListSessions(path)).some(isVisibleSession)) {
-          toast.info('Finish or cancel the current review before changing this project.');
-          return null;
+        if (path) {
+          const sessions = await ListSessions(path).catch(() => null);
+          if (path !== activeRepoPath.current) return null;
+          if (!sessions) {
+            if (!background) toast.error('Could not check for an active review. Reopen this project and try again.');
+            return null;
+          }
+          if (sessions.some(isVisibleSession)) {
+            if (!background) toast.info('Finish or cancel the current review before changing this project.');
+            return null;
+          }
         }
-        if (path !== activeRepoPath.current) return null;
+        setOperationInProgress(true);
+        setOperationLabel(label);
         return await fn();
       } finally {
-        operationInProgressRef.current = false;
+        activeOperation.current = null;
         setOperationInProgress(false);
         setOperationLabel(null);
       }
     },
-    [operationLabel],
+    [],
   );
 
   const invalidateExplorerPreviewsForFile = useCallback((relativePath: string) => {
@@ -1191,7 +1198,11 @@ const generateOperationId = useCallback((): string => {
 
     const session = repoRefreshSession.current;
     if (session.path !== repoPath || projectOpening.status !== 'ready' || projectOpenRequest.current.pending) return;
-    const lockResult = await withOperationLock('Pulling latest changes', async () => {
+    if (activeOperation.current) return;
+    // A pending review consumes this startup attempt. Finishing the review
+    // later must never trigger a deferred pull.
+    startupAutoPullDoneRef.current = true;
+    await withOperationLock('Pulling latest changes', async () => {
       if (session !== repoRefreshSession.current || session.path !== activeRepoPath.current) return false;
       setSharedUpdateStatus('checking');
       try {
@@ -1210,11 +1221,7 @@ const generateOperationId = useCallback((): string => {
         console.warn('Startup auto-pull failed:', err);
         return false;
       }
-    });
-
-    if (lockResult !== null && session === repoRefreshSession.current) {
-      startupAutoPullDoneRef.current = true;
-    }
+    }, true);
   }, [repoPath, repoInfo?.isRepo, hasRemote, projectOpening.status, withOperationLock, refreshAll]);
 
   // Sync repository with progress

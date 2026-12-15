@@ -604,6 +604,30 @@ describe('RepoContext project operations', () => {
     expect(WatchDirectory).not.toHaveBeenCalled();
   });
 
+  it('skips startup pull once without locking or prompting during a review', async () => {
+    vi.useFakeTimers();
+    try {
+      let api: ReturnType<typeof useRepo> | null = null;
+      const review = new IntegrationSessionSnapshot({ sessionId: 'active', updateKind: 'default-sync', state: 'updated', active: true });
+      vi.mocked(ListSessions).mockResolvedValue([review]);
+      renderHarness(value => { api = value; });
+      await act(async () => { await api!.openRepo('/tmp/first'); });
+      vi.mocked(ListSessions).mockClear();
+      vi.mocked(toast.info).mockClear();
+      await act(async () => { vi.advanceTimersByTime(10000); });
+      await act(async () => { vi.advanceTimersByTime(1000); });
+      expect(Pull).not.toHaveBeenCalled();
+      expect(toast.info).not.toHaveBeenCalled();
+      expect(vi.mocked(ListSessions).mock.calls.length).toBeLessThanOrEqual(1);
+      expect(api!.operationInProgress).toBe(false);
+      vi.mocked(ListSessions).mockResolvedValue([]);
+      await act(async () => { vi.advanceTimersByTime(1000); });
+      expect(Pull).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('does not pull the previous project while a new project is being detected', async () => {
     vi.useFakeTimers();
     try {

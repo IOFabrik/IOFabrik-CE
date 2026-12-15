@@ -1721,9 +1721,20 @@ func (r *RepositorySettingsService) ReadRepoLocalConfig(repoPath string) RepoLoc
 	return config
 }
 
+// These settings writes can create tracked files and append to .gitignore.
+func (r *RepositorySettingsService) checkConfigWrite(repo string) error {
+	if r.runner.checkProjectWrite != nil {
+		return r.runner.checkProjectWrite(repo)
+	}
+	return nil
+}
+
 // WriteRepoLocalConfig writes the shared config (.iofabrik/config.json) to
 // the repository. Creates the .iofabrik/ directory if it does not exist.
 func (r *RepositorySettingsService) WriteRepoLocalConfig(repoPath string, config RepoLocalConfig) OperationResult {
+	if err := r.checkConfigWrite(repoPath); err != nil {
+		return failedOp(err.Error())
+	}
 	previewRelease, previewErr := previewMutationLease(repoPath)
 	if previewErr != nil {
 		return failedOp(previewErr.Error())
@@ -1793,6 +1804,9 @@ func (r *RepositorySettingsService) WriteRepoPersonalConfig(repoPath string, con
 }
 
 func (r *RepositorySettingsService) writeRepoPersonalConfig(repoPath string, config RepoPersonalConfig) OperationResult {
+	if err := r.checkConfigWrite(repoPath); err != nil {
+		return failedOp(err.Error())
+	}
 	previewRelease, previewErr := previewMutationLease(repoPath)
 	if previewErr != nil {
 		return failedOp(previewErr.Error())
@@ -1823,6 +1837,9 @@ func (r *RepositorySettingsService) writeRepoPersonalConfig(repoPath string, con
 // EnsureIOFabrikDir creates the .iofabrik/ directory and ensures the
 // personal config and temporary files are gitignored. Call this during project initialisation.
 func (r *RepositorySettingsService) EnsureIOFabrikDir(repoPath string) OperationResult {
+	if err := r.checkConfigWrite(repoPath); err != nil {
+		return failedOp(err.Error())
+	}
 	previewRelease, previewErr := previewMutationLease(repoPath)
 	if previewErr != nil {
 		return failedOp(previewErr.Error())

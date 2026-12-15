@@ -172,6 +172,9 @@ export default function SessionConflictResolver({ session, renderShell }: {
           setAttempt(n => n + 1);
         }}>Refresh review</Button>
       </div>}
+    {file && !file.conflicted && <p className="border-b border-shell-divider px-4 py-2 text-sm text-theme-secondary">
+      Showing incoming changes from {subject.incomingBranch}. {subject.actionLabel} keeps the version already prepared for this file.
+    </p>}
     {file && review && pairs ? <ReviewFileViewer key={file.id} file={file} captured={pairs}
       onRetry={() => setAttempt(n => n + 1)}
       session={{ subject, view, choices, selectedFileId: file.id, checking: busy || session.hasResult, stale: Boolean(review.error),

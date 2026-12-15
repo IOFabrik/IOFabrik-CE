@@ -40,20 +40,11 @@ func (s *IntegrationSessionService) prepareReviewTree(session integrationSession
 	if err != nil {
 		return "", fmt.Errorf(reviewUnreadable)
 	}
-	data, err := os.ReadFile(index)
+	draft, cleanup, err := s.reviewIndex(index)
 	if err != nil {
-		return "", fmt.Errorf(reviewUnreadable)
+		return "", err
 	}
-	temp, err := os.MkdirTemp(filepath.Dir(index), "iofabrik-review-")
-	if err != nil {
-		return "", fmt.Errorf(reviewUnreadable)
-	}
-	defer os.RemoveAll(temp)
-	draft := *s.git
-	draft.indexFile = filepath.Join(temp, "index")
-	if err := os.WriteFile(draft.indexFile, data, 0600); err != nil {
-		return "", fmt.Errorf(reviewUnreadable)
-	}
+	defer cleanup()
 	tracked := draft.RunGit(repo, "ls-files", "-z")
 	if !tracked.Success {
 		return "", fmt.Errorf(reviewUnreadable)
@@ -99,6 +90,65 @@ func (s *IntegrationSessionService) prepareReviewTree(session integrationSession
 	return strings.TrimSpace(tree.Stdout), nil
 }
 
+func (s *IntegrationSessionService) reviewIndex(index string) (*CommandRunner, func(), error) {
+	data, err := os.ReadFile(index)
+	if err != nil {
+		return nil, nil, fmt.Errorf(reviewUnreadable)
+	}
+	dir, err := os.MkdirTemp(filepath.Dir(index), "iofabrik-review-")
+	if err != nil {
+		return nil, nil, fmt.Errorf(reviewUnreadable)
+	}
+	cleanup := func() { _ = os.RemoveAll(dir) }
+	draft := *s.git
+	draft.indexFile = filepath.Join(dir, "index")
+	if err := os.WriteFile(draft.indexFile, data, 0600); err != nil {
+		cleanup()
+		return nil, nil, fmt.Errorf(reviewUnreadable)
+	}
+	return &draft, cleanup, nil
+}
+
+func reviewLockMarker(session integrationSession) string {
+	return "IOFabrik review " + session.SessionID
+}
+
+func removeReviewLock(lock *os.File) {
+	info, err := lock.Stat()
+	lock.Close()
+	if current, statErr := os.Lstat(lock.Name()); err == nil && statErr == nil && os.SameFile(info, current) {
+		_ = os.Remove(lock.Name())
+	}
+}
+
+// A crash releases the OS lock. Only reclaim our own marker for this
+// checkpoint, never an index lock belonging to Git or a live writer.
+func recoverReviewLock(git gitAdminPathRunner, session integrationSession) {
+	if session.PreparedTree == "" {
+		return
+	}
+	name, err := gitAdminPath(git, session.OpenProjectPath, "index.lock")
+	if err != nil {
+		return
+	}
+	marker := reviewLockMarker(session)
+	if info, err := os.Lstat(name); err != nil || !info.Mode().IsRegular() || info.Size() != int64(len(marker)) {
+		return
+	}
+	lock, err := os.OpenFile(name, os.O_RDWR, 0)
+	if err != nil {
+		return
+	}
+	data := make([]byte, len(marker))
+	if lockPreviewFile(lock, true, false) == nil {
+		if _, err := lock.ReadAt(data, 0); err == nil && string(data) == marker {
+			removeReviewLock(lock)
+			return
+		}
+	}
+	lock.Close()
+}
+
 // Hold Git's real index lock from the checkpoint recheck through installation.
 // Resolve conflict markers only in the private index so a two-tree checkout
 // can reject new local edits instead of force-resetting the working copy.
@@ -108,25 +158,22 @@ func (s *IntegrationSessionService) applyReviewTree(session integrationSession) 
 	if err != nil {
 		return fmt.Errorf(reviewUnreadable)
 	}
-	draft := *s.git
-	draft.indexFile = index + ".lock"
-	lock, err := os.OpenFile(draft.indexFile, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	lock, err := os.OpenFile(index+".lock", os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
 	if err != nil {
 		return fmt.Errorf("Another operation is using this project. Wait for it to finish and try again.")
 	}
-	installed := false
-	defer func() {
-		if !installed {
-			_ = os.Remove(draft.indexFile)
-		}
-	}()
-	data, err := os.ReadFile(index)
-	if err == nil {
-		_, err = lock.Write(data)
-	}
-	if closeErr := lock.Close(); err != nil || closeErr != nil {
+	defer removeReviewLock(lock)
+	if err := lockPreviewFile(lock, true, false); err != nil {
 		return fmt.Errorf(reviewUnreadable)
 	}
+	if _, err := lock.WriteString(reviewLockMarker(session)); err != nil {
+		return fmt.Errorf(reviewUnreadable)
+	}
+	draft, cleanup, err := s.reviewIndex(index)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
 	if err := validateSessionReview(s.git, session); err != nil {
 		return err
 	}
@@ -146,7 +193,6 @@ func (s *IntegrationSessionService) applyReviewTree(session integrationSession) 
 		replaceFileAtomic(draft.indexFile, index) != nil {
 		return fmt.Errorf("Could not apply the file choices. Check the project and reopen the review.")
 	}
-	installed = true
 	return nil
 }
 

@@ -240,7 +240,7 @@ func TestSessionReviewSharesOnlyTheSavedBranchAndDestination(t *testing.T) {
 		if !service.RecoverSessions().Success || service.ShareSession(id).Success || revParse(t, f.remote, "release") != remote {
 			t.Fatal("shared after the branch, revision or destination changed")
 		}
-		if s := service.GetSessionState(id); s.State != integrationStateUpdated || !s.HasResult {
+		if s := service.GetSessionState(id); s.State != integrationStateUpdated || !s.HasResult || !strings.Contains(s.Error, "Keep local") {
 			t.Fatalf("lost saved result: %+v", s)
 		}
 	}
@@ -601,5 +601,77 @@ func TestSessionReviewRechecksCheckpointBeforeApplying(t *testing.T) {
 		if data, err := os.ReadFile(file); err != nil || string(data) != "outside edit\n" || runGitOutput(t, f.local, "ls-files", "--stage") != index {
 			t.Fatalf("lost external edits, staged=%t", stage)
 		}
+	}
+}
+
+func TestSessionReviewDefersProjectSettingsWrites(t *testing.T) {
+	f := newDefaultSyncFixture(t, false)
+	runGitCmd(t, f.local, "rm", ".gitignore")
+	runGitCmd(t, f.local, "commit", "-m", "no personal ignore rules")
+	f.createConflict(t)
+	service := newTestIntegrationService(t)
+	settings := NewRepositorySettingsService()
+	service.GuardProjectWrites(NewFileSystemService(), NewPreviewGenerationService(), NewLFSService(), settings)
+	if r := NewProgressService(service).SyncWithProgress(f.local, "settings", false, false); r.Outcome != syncOutcomeNeedsDecisions {
+		t.Fatal(r)
+	}
+	id := service.ListSessions(f.local)[0].SessionID
+	settings.RefreshProjectDefaultBranch(f.local)
+	if settings.EnsureIOFabrikDir(f.local).Success || settings.WriteRepoPersonalConfig(f.local, RepoPersonalConfig{}).Success ||
+		settings.WriteRepoLocalConfig(f.local, RepoLocalConfig{}).Success {
+		t.Fatal("settings changed the review")
+	}
+	if _, err := os.Stat(filepath.Join(f.local, ".gitignore")); !os.IsNotExist(err) || service.GetSessionReview(id).Error != "" {
+		t.Fatal("review changed after settings refresh")
+	}
+	if !service.CancelSession(id).Success || !settings.EnsureIOFabrikDir(f.local).Success {
+		t.Fatal("settings did not resume after cancellation")
+	}
+}
+
+func TestSessionReviewRecoversOnlyAbandonedOwnLock(t *testing.T) {
+	service, old, _ := newRetiredMergeFixture(t)
+	if !service.RecoverSessions().Success {
+		t.Fatal("recovery failed")
+	}
+	session, err := service.store.load(old.SessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	session.PreparedTree = revParse(t, session.OpenProjectPath, "HEAD^{tree}")
+	if err := service.store.save(session); err != nil {
+		t.Fatal(err)
+	}
+	name := filepath.Join(session.OpenProjectPath, ".git", "index.lock")
+	marker := reviewLockMarker(session)
+	if err := os.WriteFile(name, []byte(strings.Repeat("x", len(marker))), 0600); err != nil {
+		t.Fatal(err)
+	}
+	recoverReviewLock(service.git, session)
+	if _, err := os.Stat(name); err != nil {
+		t.Fatal("reclaimed a foreign lock")
+	}
+	if err := os.WriteFile(name, []byte(marker), 0600); err != nil {
+		t.Fatal(err)
+	}
+	writer, err := os.OpenFile(name, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := lockPreviewFile(writer, true, false); err != nil {
+		writer.Close()
+		t.Fatal(err)
+	}
+	recoverReviewLock(service.git, session)
+	if _, err := os.Stat(name); err != nil {
+		writer.Close()
+		t.Fatal("reclaimed a live lock")
+	}
+	writer.Close()
+	if !service.RecoverSessions().Success {
+		t.Fatal("restart failed")
+	}
+	if _, err := os.Stat(name); !os.IsNotExist(err) || !service.CancelSession(session.SessionID).Success {
+		t.Fatal("abandoned lock prevented cancellation")
 	}
 }

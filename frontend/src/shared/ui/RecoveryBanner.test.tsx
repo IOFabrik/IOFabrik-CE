@@ -2,12 +2,12 @@ import { render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { sessionStore } = vi.hoisted(() => ({
-  sessionStore: { revert: false, appOperation: false, current: null as { state: string } | null },
+  sessionStore: { locked: false, revert: false, appOperation: false, current: null as { state: string } | null },
 }));
 
 vi.mock('../../context', () => ({
   useRepo: () => ({
-    mergeState: { inMerge: !sessionStore.revert, inRevert: sessionStore.revert, stuckType: sessionStore.revert ? 'revert' : 'merge', appOperation: sessionStore.appOperation },
+    mergeState: { hasLockFile: sessionStore.locked, inMerge: !sessionStore.revert, inRevert: sessionStore.revert, stuckType: sessionStore.revert ? 'revert' : 'merge', appOperation: sessionStore.appOperation },
     isResolvingConflict: false,
     abortCurrentOperation: vi.fn(),
     removeAllStaleLocks: vi.fn(),
@@ -30,6 +30,7 @@ import RecoveryBanner from './RecoveryBanner';
 describe('RecoveryBanner integration-session ownership', () => {
   beforeEach(() => {
     sessionStore.current = null;
+    sessionStore.locked = false;
     sessionStore.revert = false;
     sessionStore.appOperation = false;
   });
@@ -51,6 +52,14 @@ describe('RecoveryBanner integration-session ownership', () => {
     sessionStore.appOperation = true;
     render(<RecoveryBanner />);
     expect(screen.getByRole('button', { name: 'Abort' })).toBeEnabled();
+  });
+
+  it('explains a locked review without offering to remove an active lock', () => {
+    sessionStore.current = { state: 'needs-decisions' };
+    sessionStore.locked = true;
+    render(<RecoveryBanner />);
+    expect(screen.getByRole('status')).toHaveTextContent('This project is locked.');
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
   });
 
   it('suppresses generic recovery when the persisted session owns the merge', () => {

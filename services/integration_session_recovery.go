@@ -48,6 +48,7 @@ func validateRecoveryMerge(runner gitAdminPathRunner, session integrationSession
 // for an explicit Finish action; startup never commits the user's decisions.
 func reconcileMergeRecovery(runner gitAdminPathRunner, session integrationSession) integrationSession {
 	session.Error = ""
+	recoverReviewLock(runner, session)
 	// A crash can happen after commit but before the completed record is saved.
 	// Recognize only the exact captured merge, without publishing or moving refs.
 	heads, err := readMergeHeads(runner, session.OpenProjectPath)
