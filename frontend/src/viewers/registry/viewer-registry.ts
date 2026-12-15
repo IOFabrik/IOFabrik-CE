@@ -11,6 +11,7 @@
  */
 import type { ComponentType, LazyExoticComponent } from 'react';
 import type { LucideIcon } from 'lucide-react';
+import type { FileBase64Result } from '../../../bindings/iofabrik/services/models';
 
 // ============================================================================
 // Types
@@ -25,6 +26,11 @@ export interface ViewerProps {
   filePath: string;
   /** Optional content peek (first N bytes) for magic byte detection */
   contentPeek?: Uint8Array;
+}
+
+export interface MediaViewerProps extends ViewerProps {
+  /** Immutable review bytes. The path is a display name and must never be read or cached on disk. */
+  captured?: FileBase64Result;
 }
 
 /**

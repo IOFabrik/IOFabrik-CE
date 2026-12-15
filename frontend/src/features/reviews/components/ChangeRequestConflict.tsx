@@ -1,11 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { LocalMergeFile } from '../../../../bindings/iofabrik/services/models';
-import { EnsureChangeRequestFileContent } from '../../../domain/repo/services/repo-commands';
 import { fileKindFromPath } from '../../../shared/constants/file-types';
 import LoadingState from '../../../shared/ui/LoadingState';
 import { DiffRenderer } from '../../../viewers/components/shared/DiffRenderer';
 import { acdComparisonPath } from '../../../viewers/components/diff/acd-comparison-path';
-import { captureChangeRequestFile } from '../lib/capture-change-request';
+import { captureChangeRequestFile, checkChangeRequestContent } from '../lib/capture-change-request';
 import { changeRequestErrorCopy } from '../lib/change-request-presentation';
 import { PairedReviewDiff, ReviewComparisonProblem } from '../prototype/PairedReviewDiff';
 import type { ReviewComparison } from '../prototype/review-diff-request';
@@ -26,8 +25,8 @@ async function compareSide(repoPath: string, conflict: LocalMergeFile, side: Rev
     return { ...pair, error: 'This comparison could not be verified. Open the Change Request on GitHub.' };
   }
   try {
-    const result = await EnsureChangeRequestFileContent(repoPath, base.ref, oldPath, version.ref, path);
-    if (!result.comparable) return { ...pair, error: changeRequestErrorCopy(result.errorCode).detail };
+    const problem = await checkChangeRequestContent(repoPath, base.ref, oldPath, version.ref, path);
+    if (problem) return { ...pair, error: changeRequestErrorCopy(problem).detail };
     signal.throwIfAborted();
     const comparison = await captureChangeRequestFile(subject, {
       repoPath, filePath: path, oldPath: oldPath !== path ? oldPath : undefined, fileStatus: status,

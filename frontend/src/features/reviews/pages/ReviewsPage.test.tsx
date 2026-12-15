@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ChangeRequestMerge } from '../../../../bindings/iofabrik/services/models';
 import type {
   ChangeRequestSnapshot,
@@ -20,6 +20,18 @@ const { startDeviceFlow, loadChangeRequests, closeDeviceFlow, openExternalUrl, e
   captureACD: vi.fn(),
 }));
 const setSidebarCollapsed = vi.fn();
+const { readDisk, loadModel } = vi.hoisted(() => ({ readDisk: vi.fn(), loadModel: vi.fn() }));
+vi.mock('../../../../bindings/iofabrik/services/filesystemservice', () => ({ ReadFileBase64: readDisk }));
+vi.mock('react-pdf', () => ({
+  pdfjs: { GlobalWorkerOptions: {} },
+  Document: ({ file }: { file: string }) => <div data-testid="pdf" data-source={file} />,
+  Page: () => null,
+}));
+vi.mock('online-3d-viewer', () => ({
+  EmbeddedViewer: class { LoadModelFromFileList = loadModel; Destroy() {} },
+  RGBColor: class {},
+  RGBAColor: class {},
+}));
 
 const repoState: {
   repoPath: string;
@@ -102,6 +114,10 @@ vi.mock('../../../viewers/components/text/CodeMirrorTextViewer', () => ({
   default: ({ content }: { content: string }) => <pre>{content}</pre>,
 }));
 
+vi.mock('../../../viewers/components/file/ACDPreviewViewer', () => ({
+  CapturedACDPreview: ({ revision }: { revision: { sourceSha256: string } }) => <div>{revision.sourceSha256}</div>,
+}));
+
 vi.mock('../../../viewers/components/shared/DiffRenderer', () => ({
   DiffRenderer: (props: { newSide?: { kind?: string }; fileDiff?: { rawDiff?: string } }) => (
     <div data-testid="diff-renderer" data-side={props.newSide?.kind}>{props.fileDiff?.rawDiff}</div>
@@ -162,6 +178,8 @@ const mixerRequest: GitHubChangeRequest = {
 };
 
 describe('ReviewsPage', () => {
+  afterEach(() => { vi.unstubAllGlobals(); });
+
   it.each(['main', 'master', 'Release/2026', 'work'])('allows a request from branch %s', (branch) => {
     repoState.repoStatus = { branch };
     repoState.changeRequestError = null;
@@ -699,20 +717,50 @@ describe('ReviewsPage', () => {
   });
 
   it.each(['panel.png', 'valve.step', 'drawing.pdf'])('compares and previews verified media bytes for %s', async path => {
+    vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+    vi.stubGlobal('Image', class {
+      onload?: () => void;
+      set src(_url: string) { this.onload?.(); }
+    });
     openCapturedReview(path);
     const merged = { path, state: 'present', ref: 'result-tree', fingerprint: 'result' };
     repoState.changeRequestMerge = {
       conflictCount: 0, files: [{ path, merged, contentRef: 'target', contentPath: 'old.png' }],
     };
-    readMedia.mockResolvedValue({ success: true, data: 'YWJj', size: 3 });
+    readMedia.mockResolvedValue({ success: true, data: 'YWJj', size: 3, mimeType: 'image/png' });
     render(<ReviewsPage />);
     expect(await screen.findByTestId('diff-renderer')).toHaveAttribute('data-side', 'captured-binary');
     expect(readMedia.mock.calls).toEqual([[repoState.repoPath, 'common', path], [repoState.repoPath, 'head', path]]);
     fireEvent.click(screen.getByRole('button', { name: 'Merged Preview' }));
-    expect(await screen.findByTestId('diff-renderer')).toHaveAttribute('data-side', 'captured-binary');
+    if (path === 'panel.png') {
+      expect(await screen.findByAltText(path)).toHaveAttribute('src', 'data:image/png;base64,YWJj');
+    } else if (path === 'drawing.pdf') {
+      expect(await screen.findByTestId('pdf')).toHaveAttribute('data-source', 'data:application/pdf;base64,YWJj');
+    } else {
+      await waitFor(() => expect(loadModel).toHaveBeenCalledWith([expect.objectContaining({ name: path, size: 3 })]));
+    }
+    expect(screen.queryByTestId('diff-renderer')).not.toBeInTheDocument();
+    expect(readDisk).not.toHaveBeenCalled();
     expect(ensureFileContent).toHaveBeenLastCalledWith(repoState.repoPath, '', '', 'target', 'old.png');
     expect(readMedia).toHaveBeenLastCalledWith(repoState.repoPath, 'result-tree', path);
     expect(captureFile).not.toHaveBeenCalled();
+  });
+
+  it('uses the captured ACD identity and signed preview without downloading the original', async () => {
+    const path = 'Mixer.ACD';
+    openCapturedReview(path);
+    ensureFileContent.mockResolvedValue({ comparable: false, errorCode: 'content_lfs_unavailable' });
+    repoState.changeRequestMerge = {
+      conflictCount: 0, files: [{ path, merged: { path, state: 'present', ref: 'tree', fingerprint: 'result' },
+        contentRef: 'head', contentPath: path }],
+    };
+    render(<ReviewsPage />);
+    expect(await screen.findByTestId('diff-renderer')).toBeVisible();
+    captureACD.mockResolvedValueOnce({ fileDiffs: [], newRevision: { state: 'present', sourceSha256: 'verified-source' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Merged Preview' }));
+    expect(await screen.findByText('verified-source')).toBeVisible();
+    expect(captureACD).toHaveBeenLastCalledWith(repoState.repoPath, expect.objectContaining({ oldRef: 'tree', newRef: 'tree' }));
+    expect(ensureFileContent).not.toHaveBeenCalled();
   });
 
   it('keeps a generated controller comparison mounted when only the request status changes', async () => {

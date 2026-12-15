@@ -30,7 +30,7 @@ import {
 } from 'lucide-react';
 import { ICON_SIZES } from '../../../shared/constants';
 import { ReadFileBase64 } from '../../../../bindings/iofabrik/services/filesystemservice';
-import type { ViewerProps } from '../../registry/viewer-registry';
+import type { MediaViewerProps } from '../../registry/viewer-registry';
 import { getPathFileName } from '../shared/path-utils';
 
 import 'react-pdf/dist/Page/TextLayer.css';
@@ -87,8 +87,8 @@ function cachePdf(filePath: string, dataUrl: string): void {
 // PDFViewer Component
 // ---------------------------------------------------------------------------
 
-function PDFViewer({ filePath }: ViewerProps): JSX.Element {
-  const cached = pdfCache.get(filePath);
+function PDFViewer({ filePath, captured }: MediaViewerProps): JSX.Element {
+  const cached = captured ? undefined : pdfCache.get(filePath);
 
   const [dataUrl, setDataUrl] = useState<string | null>(cached ?? null);
   const [isLoading, setIsLoading] = useState(!cached);
@@ -136,6 +136,12 @@ function PDFViewer({ filePath }: ViewerProps): JSX.Element {
     let mounted = true;
 
     // Already cached – skip backend call
+    if (captured) {
+      setDataUrl(`data:application/pdf;base64,${captured.data}`);
+      setIsLoading(false);
+      setError(null);
+      return;
+    }
     if (pdfCache.has(filePath)) {
       setDataUrl(pdfCache.get(filePath)!);
       setIsLoading(false);
@@ -172,7 +178,7 @@ function PDFViewer({ filePath }: ViewerProps): JSX.Element {
     return () => {
       mounted = false;
     };
-  }, [filePath]);
+  }, [captured, filePath]);
 
   // -----------------------------------------------------------------------
   // Handlers

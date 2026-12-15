@@ -1,10 +1,20 @@
 import { ReadChangeRequestMedia } from '../../../../bindings/iofabrik/services/gitservice';
+import { isACDPreviewSourcePath } from '../../../domain/repo/preview-path';
+import { EnsureChangeRequestFileContent } from '../../../domain/repo/services/repo-commands';
 import { fileKindFromPath } from '../../../shared/constants/file-types';
 import { acdComparisonPath } from '../../../viewers/components/diff/acd-comparison-path';
 import type { DiffSide } from '../../../viewers/registry/diff-registry';
 import { buildChangeRequestDiffRequest } from '../../../viewers/registry/diff-request-adapters';
 import { captureReviewComparisons, type ReviewComparison } from '../prototype/review-diff-request';
 import type { ReviewSubject, ReviewVersion } from '../prototype/review-state';
+
+export async function checkChangeRequestContent(repoPath: string, oldRef: string, oldPath: string, newRef: string, newPath: string) {
+  // ACD capture verifies the signed preview against the pointer's digest.
+  // The original project never crosses the bridge or needs downloading.
+  if (isACDPreviewSourcePath(newPath || oldPath)) return;
+  const result = await EnsureChangeRequestFileContent(repoPath, oldRef, oldPath, newRef, newPath);
+  if (!result.comparable) return result.errorCode || 'snapshot_unavailable';
+}
 
 async function mediaSide(repoPath: string, side: DiffSide | undefined, signal: AbortSignal): Promise<DiffSide | undefined> {
   if (side?.kind !== 'ref') return side;
@@ -32,8 +42,7 @@ export async function captureChangeRequestFile(
   if (!acd && (kind === 'image' || kind === 'pdf' || kind === 'model3d')) {
     // Change Requests allow larger media than the text comparison budget.
     // Hydration has already run against the exact supplying commits.
-    const oldSide = baseRef === headRef && !oldPath ? { kind: 'missing' as const, path: filePath }
-      : await mediaSide(repoPath, diff.oldSide, signal);
+    const oldSide = await mediaSide(repoPath, diff.oldSide, signal);
     const newSide = await mediaSide(repoPath, diff.newSide, signal);
     return {
       side: 'incoming', heading: 'Diff', rawAvailable: false,

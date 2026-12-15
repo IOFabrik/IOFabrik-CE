@@ -14,11 +14,10 @@ import { isPreviewProgressFile } from '../../../shared/constants/file-utils';
 import { Button } from '../../../shared/ui';
 import PreviewLoadingProgress from '../../../shared/ui/PreviewLoadingProgress';
 import { openExternalUrl } from '../../../shared/runtime/browser';
-import { EnsureChangeRequestFileContent } from '../../../domain/repo/services/repo-commands';
 import { DiffRenderer } from '../../../viewers/components/shared/DiffRenderer';
 import type { ReviewComparison } from '../prototype/review-diff-request';
 import { ReviewComparisonProblem } from '../prototype/PairedReviewDiff';
-import { captureChangeRequestFile } from '../lib/capture-change-request';
+import { captureChangeRequestFile, checkChangeRequestContent } from '../lib/capture-change-request';
 import type {
   ChangeRequestSnapshot,
   GitHubChangeRequest,
@@ -189,9 +188,9 @@ function ChangeRequestDiff({ repoPath, file, snapshot, subject, mode, onChangeMo
     const controller = new AbortController();
     const { signal } = controller;
     setContentCheck({ state: 'checking' });
-    void EnsureChangeRequestFileContent(repoPath, baseOid, oldPath, headOid, file.path).then(async result => {
+    void checkChangeRequestContent(repoPath, baseOid, oldPath, headOid, file.path).then(async problem => {
       if (signal.aborted) return;
-      if (!result.comparable) return setContentCheck({ state: 'blocked', code: result.errorCode });
+      if (problem) return setContentCheck({ state: 'blocked', code: problem });
       const comparison = await captureChangeRequestFile(subject, {
         repoPath, filePath: file.path, baseRef: baseOid, headRef: headOid,
         oldPath: file.previousPath || undefined, fileStatus: file.status, showHeader: false,
