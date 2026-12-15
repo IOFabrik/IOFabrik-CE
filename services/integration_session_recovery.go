@@ -89,10 +89,10 @@ func reconcileMergeRecovery(runner gitAdminPathRunner, session integrationSessio
 					tree := runner.RunGit(session.OpenProjectPath, "write-tree")
 					if tree.Success && strings.TrimSpace(tree.Stdout) == session.PreparedTree {
 						session.Review.Revision = stamp
-						session.PreparedIndex = ""
+						session.PreparedIndex, session.PreparedFiles = "", nil
 					}
 				} else if stamp == session.Review.Revision {
-					session.PreparedTree, session.PreparedIndex = "", ""
+					session.PreparedTree, session.PreparedIndex, session.PreparedFiles = "", "", nil
 				}
 			}
 		}

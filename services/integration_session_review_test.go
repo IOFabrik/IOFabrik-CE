@@ -2,6 +2,8 @@ package services
 
 import (
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -380,15 +382,43 @@ func TestSessionReviewRechecksMissingLFSObjects(t *testing.T) {
 	if len(r.Files) != 1 || r.Files[0].Incoming.State != "unavailable" || !service.SaveSessionChoice(id, r.Revision, "shared.txt", "current").Success {
 		t.Fatalf("missing LFS object accepted: %+v", r)
 	}
-	object := filepath.Join(f.local, ".git", "lfs", "objects", d.SHA256[:2], d.SHA256[2:4], d.SHA256)
-	if err := os.MkdirAll(filepath.Dir(object), 0700); err != nil {
-		t.Fatal(err)
+	// Exercise the real, cache-only fetch when Git LFS is installed.
+	lfs := NewLFSService()
+	service.GuardProjectWrites(NewFileSystemService(), NewPreviewGenerationService(), lfs, NewRepositorySettingsService())
+	if lfs.IsLFSInstalled() {
+		// The file transport hard-links the payload to the remote. A loopback
+		// server gives the cache its own file just like a hosted LFS remote.
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			switch req.URL.Path {
+			case "/objects/batch":
+				w.Header().Set("Content-Type", "application/vnd.git-lfs+json")
+				fmt.Fprintf(w, `{"objects":[{"oid":"%s","size":%d,"actions":{"download":{"href":"http://%s/payload"}}}]}`, d.SHA256, d.SizeBytes, req.Host)
+			case "/payload":
+				w.Write(body)
+			default:
+				http.NotFound(w, req)
+			}
+		}))
+		defer server.Close()
+		runGitCmd(t, f.local, "config", "lfs.url", server.URL)
+		if result := lfs.LFSFetch(f.local, "company", r.Files[0].Incoming.Ref); !result.Success {
+			t.Fatal(result.Error)
+		}
+		if result := lfs.runner.RunGit(f.local, "lfs", "checkout"); result.Success || !strings.Contains(result.Error, "review") {
+			t.Fatal("allowed LFS checkout into the review")
+		}
+	} else {
+		object := filepath.Join(f.local, ".git", "lfs", "objects", d.SHA256[:2], d.SHA256[2:4], d.SHA256)
+		if err := os.MkdirAll(filepath.Dir(object), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(object, body, 0600); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := os.WriteFile(object, body, 0600); err != nil {
-		t.Fatal(err)
-	}
+	stamp := r.Revision
 	r = service.GetSessionReview(id)
-	if r.Files[0].Incoming.State != "present" || r.Files[0].Choice != "current" || !service.SaveSessionChoice(id, r.Revision, "shared.txt", "incoming").Success {
+	if r.Revision != stamp || r.Error != "" || r.Files[0].Incoming.State != "present" || r.Files[0].Choice != "current" || !service.SaveSessionChoice(id, r.Revision, "shared.txt", "incoming").Success {
 		t.Fatalf("did not refresh the original payload: %+v", r)
 	}
 }
@@ -726,6 +756,106 @@ func TestSessionReviewRestartsBetweenCheckoutAndIndexInstall(t *testing.T) {
 			default:
 				if service.GetSessionReview(id).Error == "" || service.FinishSession(id, "incoming").Success || service.CancelSession(id).Success {
 					t.Fatal("adopted external changes")
+				}
+			}
+		})
+	}
+}
+
+func TestSessionReviewFollowsVerifiedRenameStages(t *testing.T) {
+	for _, renameLocal := range []bool{false, true} {
+		f := newDefaultSyncFixture(t, true)
+		service := newTestIntegrationService(t)
+		const oldName = "notes/hmi-handshake.txt"
+		const newName = "notes/handshake-timing.txt"
+		body := func(value string) string { return "[hmi_handshake]\nack_timeout_ms = " + value + "\nretry_limit = 3\n" }
+		commitFileAt(t, f.local, oldName, body("1000"), "base")
+		runGitCmd(t, f.local, "push", "company", "HEAD:release")
+		runGitCmd(t, f.peer, "pull", "--ff-only")
+		renamed, other := f.peer, f.local
+		choice := "current"
+		if renameLocal {
+			renamed, other, choice = f.local, f.peer, "incoming"
+		}
+		runGitCmd(t, renamed, "mv", oldName, newName)
+		commitFileAt(t, renamed, newName, body("1500"), "rename and edit")
+		commitFileAt(t, other, oldName, body("2000"), "edit at original name")
+		runGitCmd(t, f.peer, "push", "origin", "release")
+		if result := NewProgressService(service).SyncWithProgress(f.local, "rename", false, false); result.Outcome != syncOutcomeNeedsDecisions {
+			t.Fatal(result)
+		}
+		id := service.ListSessions(f.local)[0].SessionID
+		r := service.GetSessionReview(id)
+		if r.Error != "" || len(r.Files) != 1 || r.Files[0].Path != newName || r.Files[0].Base.Path != oldName || r.Files[0].Current.State != "present" || r.Files[0].Incoming.State != "present" {
+			t.Fatalf("lost an original version: %+v", r)
+		}
+		if result := chooseAndFinishReview(t, service, id, newName, choice); !result.Success || runGitOutput(t, f.local, "show", "HEAD:"+newName) != body("2000") {
+			t.Fatalf("unrenamed side did not land at the merged name: %+v", result)
+		}
+		if _, err := os.Stat(filepath.Join(f.local, oldName)); !os.IsNotExist(err) {
+			t.Fatal("restored the old name")
+		}
+	}
+}
+
+func TestSessionReviewResumesPartialCheckoutOnlyWithoutFurtherEdits(t *testing.T) {
+	for _, action := range []string{"finish", "cancel", "edited"} {
+		t.Run(action, func(t *testing.T) {
+			f := newDefaultSyncFixture(t, true)
+			service := newTestIntegrationService(t)
+			commitFileAt(t, f.local, "second.txt", "local\n", "local addition")
+			commitFileAt(t, f.peer, "second.txt", "remote\n", "peer addition")
+			f.createConflict(t)
+			if result := NewProgressService(service).SyncWithProgress(f.local, "partial", false, false); result.Outcome != syncOutcomeNeedsDecisions {
+				t.Fatal(result)
+			}
+			id := service.ListSessions(f.local)[0].SessionID
+			r := service.GetSessionReview(id)
+			for _, name := range []string{"shared.txt", "second.txt"} {
+				if result := service.SaveSessionChoice(id, r.Revision, name, "incoming"); !result.Success {
+					t.Fatal(result.Error)
+				}
+			}
+			session, err := service.store.load(id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			session.PreparedTree, err = service.prepareReviewTree(session)
+			if err != nil {
+				t.Fatal(err)
+			}
+			session.PreparedFiles, err = pendingReviewFiles(service.git, f.local, session.PreparedTree)
+			if err != nil {
+				t.Fatal(err)
+			}
+			session.PreparedIndex = reviewIndexDigest(service.git, f.local)
+			if err := service.store.save(session); err != nil {
+				t.Fatal(err)
+			}
+			// Only the first path was written when the second file became locked.
+			runGitCmd(t, f.local, "checkout", "--theirs", "shared.txt")
+			if !service.RecoverSessions().Success || service.GetSessionReview(id).Error != "" {
+				t.Fatal("partial checkout could not resume")
+			}
+			switch action {
+			case "finish":
+				if result := service.FinishSession(id, "incoming", "incoming"); !result.Success || revParse(t, f.local, "HEAD^{tree}") != session.PreparedTree {
+					t.Fatalf("retry failed: %+v", result)
+				}
+			case "cancel":
+				if result := service.CancelSession(id); !result.Success || runGitOutput(t, f.local, "status", "--porcelain") != "" {
+					t.Fatalf("cancel failed: %+v", result)
+				}
+			case "edited":
+				file := filepath.Join(f.local, "second.txt")
+				if err := os.WriteFile(file, []byte("external\n"), 0644); err != nil {
+					t.Fatal(err)
+				}
+				if service.CancelSession(id).Success || service.FinishSession(id, "incoming", "incoming").Success {
+					t.Fatal("accepted an outside edit")
+				}
+				if data, err := os.ReadFile(file); err != nil || string(data) != "external\n" {
+					t.Fatal("overwrote the outside edit")
 				}
 			}
 		})

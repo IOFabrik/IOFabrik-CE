@@ -28,8 +28,10 @@ export function reviewFile(file: SessionReviewFile): ReviewFile {
   const ext = file.path.split('.').pop()?.toLowerCase();
   return {
     id: file.path, path: file.path, conflicted: file.conflicted,
+    previousPath: file.base.path,
+    branchPaths: { current: file.current.path, incoming: file.incoming.path },
     format: ext === 'acd' || ext === 'l5x' ? ext : 'text',
-    status: file.base.state === 'absent' ? 'added' : file.incoming.state === 'absent' ? 'deleted' : 'modified',
+    status: file.base.path ? 'renamed' : file.base.state === 'absent' ? 'added' : file.incoming.state === 'absent' ? 'deleted' : 'modified',
     base: version(file.base), current: version(file.current), incoming: version(file.incoming),
   };
 }
@@ -43,16 +45,18 @@ export function captureSessionFile(repo: string, subject: ReviewSubject, file: S
   return Promise.all(sides.map(async side => {
     const branch = side === 'current' ? subject.currentBranch : subject.incomingBranch;
     const after = file[side];
-    const status = file.base.state === 'absent' ? 'added' : after.state === 'absent' ? 'deleted' : 'modified';
+    const filePath = after.path || file.path;
+    const oldPath = file.base.path || file.path;
+    const status = filePath !== oldPath ? 'renamed' : file.base.state === 'absent' ? 'added' : after.state === 'absent' ? 'deleted' : 'modified';
     const pair: ReviewComparison = {
       side, heading: file.conflicted ? `Changes from ${branch}` : 'Diff',
-      request: { filePath: file.path, fileStatus: status, showHeader: false, cacheContents: false },
+      request: { filePath, oldPath: oldPath !== filePath ? oldPath : undefined, fileStatus: status, showHeader: false, cacheContents: false },
       rawAvailable: false,
     };
     if (file.base.state === 'unavailable' || after.state === 'unavailable') {
       return { ...pair, error: 'This version could not be verified.' };
     }
-    const request = { kind: 'refs', path: file.path, oldPath: file.path, oldRef: file.base.ref, newRef: after.ref, status };
+    const request = { kind: 'refs', path: filePath, oldPath, oldRef: file.base.ref, newRef: after.ref, status };
     try {
       if (format === 'acd') {
         const value = await CaptureACDComparison(repo, request).cancelOn(signal);

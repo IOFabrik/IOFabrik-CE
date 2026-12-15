@@ -5607,6 +5607,7 @@ export class SessionReviewFile {
 }
 
 export class SessionReviewVersion {
+    "path"?: string;
     "state": string;
     "ref": string;
     "fingerprint": string;

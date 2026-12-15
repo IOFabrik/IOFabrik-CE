@@ -77,6 +77,19 @@ describe('Session file review', () => {
     expect(api.finishRecovery).not.toHaveBeenCalled();
   });
 
+  it('captures each side of a rename at its original path', async () => {
+    const renamed = { ...shared, path: 'new.txt', base: { ...shared.base, path: 'old.txt' },
+      current: { ...shared.current, path: 'new.txt' }, incoming: { ...shared.incoming, path: 'old.txt' } };
+    api.GetSessionReview.mockResolvedValue({ ...review, selectedPath: 'new.txt', files: [renamed] });
+    display();
+    expect(await screen.findByText('old.txt → new.txt')).toBeInTheDocument();
+    expect(screen.getByText('Modified old.txt')).toBeInTheDocument();
+    expect(api.CaptureFileComparison.mock.calls.map(call => call[1])).toEqual([
+      expect.objectContaining({ oldPath: 'old.txt', path: 'new.txt', status: 'renamed' }),
+      expect.objectContaining({ oldPath: 'old.txt', path: 'old.txt', status: 'modified' }),
+    ]);
+  });
+
   it('shows evidence but prevents writes after an external edit', async () => {
     api.GetSessionReview.mockResolvedValue({ ...review, error: 'Project changed' });
     display();

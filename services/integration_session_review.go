@@ -35,6 +35,7 @@ type SessionReviewFile struct {
 }
 
 type SessionReviewVersion struct {
+	Path        string `json:"path,omitempty"`
 	State       string `json:"state"`
 	Ref         string `json:"ref"`
 	Fingerprint string `json:"fingerprint"`
@@ -80,28 +81,34 @@ func reviewRevision(git gitAdminPathRunner, repo string) (string, error) {
 			}
 			continue
 		}
-		file := filepath.Join(repo, filepath.FromSlash(name))
-		info, err := os.Lstat(file)
 		fmt.Fprintf(hash, "\x00%s\x00", name)
-		if os.IsNotExist(err) {
-			io.WriteString(hash, "missing")
-			continue
-		}
-		if err != nil || !info.Mode().IsRegular() {
-			return "", fmt.Errorf(reviewUnreadable)
-		}
-		f, err := os.Open(file)
-		if err != nil {
-			return "", fmt.Errorf(reviewUnreadable)
-		}
-		fmt.Fprintf(hash, "%d %d:", info.Mode(), info.Size())
-		_, err = io.Copy(hash, f)
-		f.Close()
-		if err != nil {
-			return "", fmt.Errorf(reviewUnreadable)
+		if err := hashReviewFile(hash, repo, name); err != nil {
+			return "", err
 		}
 	}
 	return fmt.Sprintf("%x", hash.Sum(nil)), nil
+}
+
+func hashReviewFile(hash io.Writer, repo, name string) error {
+	file := filepath.Join(repo, filepath.FromSlash(name))
+	info, err := os.Lstat(file)
+	if os.IsNotExist(err) {
+		io.WriteString(hash, "missing")
+		return nil
+	}
+	if err != nil || !info.Mode().IsRegular() {
+		return fmt.Errorf(reviewUnreadable)
+	}
+	f, err := os.Open(file)
+	if err != nil {
+		return fmt.Errorf(reviewUnreadable)
+	}
+	defer f.Close()
+	fmt.Fprintf(hash, "%d %d:", info.Mode(), info.Size())
+	if _, err := io.Copy(hash, f); err != nil {
+		return fmt.Errorf(reviewUnreadable)
+	}
+	return nil
 }
 
 func reviewIndexDigest(git gitAdminPathRunner, repo string) string {
@@ -112,16 +119,44 @@ func reviewIndexDigest(git gitAdminPathRunner, repo string) string {
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(entries.Stdout)))
 }
 
-// A completed checkout and an uninstalled index are a recoverable pair.
-// Neither an independently staged file nor a later edit may be adopted.
+// Git may stop after checking out only some paths (for example, when a
+// controller is open in another program). Record original bytes only where
+// they differ from the selected tree. Each path must match one of the two.
+func pendingReviewFiles(git gitAdminPathRunner, repo, tree string) (map[string]string, error) {
+	diff := git.RunGit(repo, "diff", "--name-only", "--no-renames", "--no-ext-diff", "--no-textconv", "-z", tree, "--")
+	if !diff.Success {
+		return nil, fmt.Errorf(reviewUnreadable)
+	}
+	files := make(map[string]string)
+	for _, name := range strings.Split(diff.Stdout, "\x00") {
+		if name == "" {
+			continue
+		}
+		hash := sha256.New()
+		if !utf8.ValidString(name) || hashReviewFile(hash, repo, name) != nil {
+			return nil, fmt.Errorf(reviewUnreadable)
+		}
+		files[name] = fmt.Sprintf("%x", hash.Sum(nil))
+	}
+	return files, nil
+}
+
 func matchesPendingCheckout(git gitAdminPathRunner, session integrationSession) bool {
 	repo := session.OpenProjectPath
 	if session.PreparedTree == "" || session.PreparedIndex == "" || reviewIndexDigest(git, repo) != session.PreparedIndex {
 		return false
 	}
 	extra := git.RunGit(repo, "ls-files", "--others", "--exclude-standard", "-z")
-	return extra.Success && extra.Stdout == "" &&
-		git.RunGit(repo, "diff", "--quiet", "--no-ext-diff", "--no-textconv", session.PreparedTree, "--").Success
+	remaining, err := pendingReviewFiles(git, repo, session.PreparedTree)
+	if !extra.Success || extra.Stdout != "" || err != nil {
+		return false
+	}
+	for name, digest := range remaining {
+		if session.PreparedFiles[name] != digest {
+			return false
+		}
+	}
+	return true
 }
 
 func validateSessionReview(git gitAdminPathRunner, session integrationSession) error {
@@ -155,6 +190,7 @@ type reviewInputs struct {
 	refs         [3]string
 	stages       map[string]map[int]unmergedStage
 	owners       map[string]string
+	renames      map[string][3]string
 	incompatible [3]map[string]bool
 }
 
@@ -197,6 +233,7 @@ func readReviewInputs(runner *CommandRunner, session integrationSession) (review
 	for _, file := range files {
 		in.stages[file.path] = file.stages
 	}
+	in.findReviewRenames(&git, repo)
 	// Older sessions can have a partially resolved ACD group. A whole-file
 	// choice must agree with every member already staged by the older build.
 	if (sessionIsMergeRecovery(session) || session.PushIdentity == "") && len(in.owners) != 0 {
@@ -218,6 +255,50 @@ func readReviewInputs(runner *CommandRunner, session integrationSession) (review
 		}
 	}
 	return in, nil
+}
+
+// Git puts the three stages of a rename/edit conflict at the new path.
+// Only follow a rename when every stage matches its original tree exactly.
+func (in *reviewInputs) findReviewRenames(git *CommandRunner, repo string) {
+	in.renames = make(map[string][3]string)
+	for side := 1; side <= 2; side++ {
+		other := 3 - side
+		needed := false
+		for name, stages := range in.stages {
+			if len(stages) == 3 && in.trees[0].objects[name] == "" && in.trees[side].objects[name] != "" && in.trees[other].objects[name] == "" {
+				needed = true
+				break
+			}
+		}
+		if !needed {
+			continue
+		}
+		changes, err := (&GitService{runner: git}).comparisonFiles(context.Background(), repo, in.refs[0], in.refs[side])
+		if err != nil {
+			continue
+		}
+		for _, change := range changes {
+			old, name := change.OldPath, change.Path
+			if change.Status != "renamed" || len(in.stages[name]) != 3 || !utf8.ValidString(old) ||
+				in.stages[old] != nil || in.trees[other].objects[name] != "" ||
+				acdpair.Eligible(path.Base(old)) || acdpair.Eligible(path.Base(name)) ||
+				reviewOwner(old, in.owners) != old || reviewOwner(name, in.owners) != name {
+				continue
+			}
+			paths := [3]string{old, old, old}
+			paths[side] = name
+			valid := true
+			for i, source := range paths {
+				stage := in.stages[name][i+1]
+				if stage.oid != in.trees[i].objects[source] || stage.mode != in.trees[i].files[source].Mode {
+					valid = false
+				}
+			}
+			if valid {
+				in.renames[name] = paths
+			}
+		}
+	}
 }
 
 // AUTO_MERGE records Git's automatic result. Resolve-undo entries also
@@ -246,12 +327,17 @@ func priorMergeDecisions(git *CommandRunner, repo string) (map[string]bool, erro
 
 func (in *reviewInputs) version(name string, i int, verify bool) SessionReviewVersion {
 	tree := in.trees[i]
-	v := SessionReviewVersion{State: "unavailable", Ref: in.refs[i], Fingerprint: tree.objects[name]}
+	merged := name
+	v := SessionReviewVersion{State: "unavailable", Ref: in.refs[i]}
+	if paths, renamed := in.renames[merged]; renamed {
+		name, v.Path = paths[i], paths[i]
+	}
+	v.Fingerprint = tree.objects[name]
 	if verify && in.incompatible[i][name] {
 		return v
 	}
 	entry, present := tree.files[name]
-	if stages, ok := in.stages[name]; ok {
+	if stages, ok := in.stages[merged]; ok {
 		stage, exists := stages[i+1]
 		if exists != present || exists && (stage.oid != v.Fingerprint || stage.mode != entry.Mode) {
 			return v
@@ -344,6 +430,9 @@ func captureSessionReview(runner *CommandRunner, session *integrationSession) er
 			}
 			changed[reviewOwner(name, in.owners)] = false
 		}
+	}
+	for _, paths := range in.renames {
+		delete(changed, paths[0])
 	}
 	for name := range in.stages {
 		changed[reviewOwner(name, in.owners)] = true
