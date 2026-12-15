@@ -129,6 +129,10 @@ func (s *IntegrationSessionService) syncProject(repo string, prune, tags bool, r
 	return SyncResult{Success: true, Outcome: syncOutcomeSynced, Message: result.Message}
 }
 
+func (session integrationSession) mergeOptionsKey() string {
+	return "branch." + strings.TrimPrefix(session.SourceRef, "refs/heads/") + ".mergeOptions"
+}
+
 func (s *IntegrationSessionService) prepareSync(session *integrationSession, run syncCommand) (bool, error) {
 	repo, local, upstream := session.OpenProjectPath, session.SourceOID, session.RemoteDestinationOID
 	base := s.git.RunGit(repo, "merge-base", "--all", local, upstream)
@@ -147,7 +151,7 @@ func (s *IntegrationSessionService) prepareSync(session *integrationSession, run
 			return false, fmt.Errorf(reviewUnreadable)
 		}
 		if validateReviewOrigin(s.git, *session) != nil || cleanForSync(s.git, repo) != nil ||
-			!run("merge", "--ff-only", "--no-autostash", "--no-overwrite-ignore", "--no-edit", upstream).Success {
+			!run("-c", session.mergeOptionsKey()+"=", "merge", "--ff-only", "--no-autostash", "--no-overwrite-ignore", "--no-edit", upstream).Success {
 			return false, fmt.Errorf("Could not update the project. Check your files and reopen Sync.")
 		}
 		if after, ok := s.revision(repo, "HEAD"); !ok || after != upstream {
@@ -167,7 +171,7 @@ func (s *IntegrationSessionService) prepareSync(session *integrationSession, run
 		if err := captureSessionReview(s.git, session); err != nil {
 			return false, err
 		}
-		options := s.git.RunGit(repo, "config", "--get", "branch."+strings.TrimPrefix(session.SourceRef, "refs/heads/")+".mergeOptions")
+		options := s.git.RunGit(repo, "config", "--get", session.mergeOptionsKey())
 		if len(plan.Stages) > 0 || slices.Contains(strings.Fields(options.Stdout), "--no-commit") {
 			if err := s.store.save(*session); err != nil {
 				return false, fmt.Errorf(reviewUnreadable)
@@ -177,7 +181,7 @@ func (s *IntegrationSessionService) prepareSync(session *integrationSession, run
 		}
 		// A clean result needs no review. Apply the same checked tree and
 		// use the same local save and publication paths as an explicit Sync.
-		if saved := s.finishLocked(*session, nil); !saved.Success {
+		if saved := s.finishLocked(*session, nil, true); !saved.Success {
 			return false, fmt.Errorf("%s", saved.Error)
 		}
 		*session, err = s.store.load(session.SessionID)

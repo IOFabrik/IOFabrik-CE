@@ -68,11 +68,6 @@ func (s *IntegrationSessionService) prepareReviewTree(session integrationSession
 	for i := 1; i <= 2; i++ {
 		for name := range in.trees[i].files {
 			if chosen[reviewOwner(name, in.owners)] == i && !paths[name] {
-				// A previously absent preview member must never displace an
-				// ignored file or a directory in the open project.
-				if _, err := os.Lstat(filepath.Join(repo, filepath.FromSlash(name))); !os.IsNotExist(err) && (session.Plan == nil || in.trees[1].objects[name] == "") {
-					return "", fmt.Errorf(reviewChanged)
-				}
 				paths[name] = true
 			}
 		}
@@ -101,7 +96,39 @@ func (s *IntegrationSessionService) prepareReviewTree(session integrationSession
 	if !tree.Success {
 		return "", fmt.Errorf("Some files are still unresolved. Check your choices before saving.")
 	}
-	return strings.TrimSpace(tree.Stdout), nil
+	result := strings.TrimSpace(tree.Stdout)
+	if err := checkReviewAdditions(s.git, repo, result); err != nil {
+		return "", err
+	}
+	return result, nil
+}
+
+// read-tree can overwrite ignored files. Compare the destination with the
+// current index, then check every incoming path and its parent directories.
+func checkReviewAdditions(git *CommandRunner, repo, tree string) error {
+	added := git.RunGit(repo, "diff", "--cached", "--no-ext-diff", "--no-renames", "--name-only", "--diff-filter=D", "-z", tree, "--")
+	if !added.Success {
+		return fmt.Errorf(reviewUnreadable)
+	}
+	for _, name := range strings.Split(added.Stdout, "\x00") {
+		if name == "" {
+			continue
+		}
+		file := filepath.FromSlash(name)
+		if !filepath.IsLocal(file) {
+			return fmt.Errorf(reviewUnreadable)
+		}
+		for part := file; part != "."; part = filepath.Dir(part) {
+			info, err := os.Lstat(filepath.Join(repo, part))
+			if os.IsNotExist(err) {
+				continue
+			}
+			if err != nil || part == file || !info.IsDir() {
+				return fmt.Errorf("An incoming file would replace work in this project. Move the local file to a safe place before trying again.")
+			}
+		}
+	}
+	return nil
 }
 
 func reviewIndex(git *CommandRunner, index string) (*CommandRunner, func(), error) {
@@ -236,6 +263,9 @@ func (s *IntegrationSessionService) applyReviewTree(session integrationSession, 
 	if err := validateSessionReview(s.git, session); err != nil {
 		return err
 	}
+	if err := checkReviewAdditions(draft, repo, destination); err != nil {
+		return err
+	}
 	if !draft.RunGit(repo, "read-tree", "-m", "-u", strings.TrimSpace(baseline.Stdout), destination).Success ||
 		replaceFileAtomic(draft.indexFile, index) != nil {
 		return fmt.Errorf("Could not apply the file choices. Check the project and reopen the review.")
@@ -254,10 +284,10 @@ func (s *IntegrationSessionService) finishSessionReview(id string, expectedChoic
 	if err != nil {
 		return failedOp(reviewUnreadable)
 	}
-	return s.finishLocked(session, expectedChoices)
+	return s.finishLocked(session, expectedChoices, false)
 }
 
-func (s *IntegrationSessionService) finishLocked(session integrationSession, expectedChoices []string) OperationResult {
+func (s *IntegrationSessionService) finishLocked(session integrationSession, expectedChoices []string, automatic bool) OperationResult {
 	if err := validateSessionReview(s.git, session); err != nil {
 		return failedOp(err.Error())
 	}
@@ -338,7 +368,14 @@ func (s *IntegrationSessionService) finishLocked(session integrationSession, exp
 		session.State = integrationStateReady
 	}
 	session.Error = ""
-	if err := s.completeOpenProjectMerge(&session); err != nil {
+	// Git skips the automatic merge check for --no-commit. Run it on
+	// the installed tree before allowing toolbar Sync to save and share.
+	if automatic && !s.git.RunGit(repo, "hook", "run", "--ignore-missing", "pre-merge-commit").Success {
+		err = fmt.Errorf("A project check stopped Sync. Review the files and project requirements before saving.")
+	} else {
+		err = s.completeOpenProjectMerge(&session)
+	}
+	if err != nil {
 		if session.Plan == nil {
 			session.State = integrationStateFailed
 		}
@@ -370,8 +407,11 @@ func (s *IntegrationSessionService) startPreparedMerge(session *integrationSessi
 	if err := cleanForSync(s.git, repo); err != nil {
 		return err
 	}
+	if err := checkReviewAdditions(s.git, repo, session.PreparedTree); err != nil {
+		return err
+	}
 	message := "IOFabrik Sync " + session.SessionID
-	if !s.git.RunGit(repo, "-c", "rerere.enabled=false", "merge", "--strategy=ours", "--no-ff", "--no-commit", "--no-autostash", "--no-edit", "-m", message, session.RemoteDestinationOID).Success {
+	if !s.git.RunGit(repo, "-c", session.mergeOptionsKey()+"=", "-c", "rerere.enabled=false", "merge", "--no-log", "--strategy=ours", "--no-ff", "--no-commit", "--no-autostash", "--no-edit", "-m", message, session.RemoteDestinationOID).Success {
 		return fmt.Errorf("Sync could not start saving the prepared files. Check the project and reopen Sync.")
 	}
 	if err := bindPreparedMerge(s.git, session); err != nil {

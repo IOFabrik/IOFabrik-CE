@@ -883,3 +883,103 @@ func checkpointLegacyShare(t *testing.T, service *IntegrationSessionService, id 
 		t.Fatal(err)
 	}
 }
+
+func TestSyncProtectsIgnoredWorkDuringApply(t *testing.T) {
+	for _, scenario := range []string{"clean", "conflict", "parent", "locked"} {
+		t.Run(scenario, func(t *testing.T) {
+			f := newDefaultSyncFixture(t, true)
+			service := newTestIntegrationService(t)
+			name := "private"
+			if scenario == "parent" {
+				name += "/incoming.txt"
+			}
+			commitFileAt(t, f.peer, name, "incoming\n", "peer addition")
+			before := commitFileAt(t, f.local, "local.txt", "mine\n", "local work")
+			if scenario == "conflict" || scenario == "locked" {
+				before, _ = f.createConflict(t)
+			} else {
+				runGitCmd(t, f.peer, "push", "origin", "release")
+			}
+			remote := revParse(t, f.remote, "release")
+			if err := os.WriteFile(filepath.Join(f.local, ".git", "info", "exclude"), []byte("/private\n"), 0644); err != nil {
+				t.Fatal(err)
+			}
+			ignored := filepath.Join(f.local, "private")
+			protect := func() {
+				t.Helper()
+				if err := os.WriteFile(ignored, []byte("my private work\n"), 0644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if scenario != "locked" {
+				protect()
+			}
+			result := NewProgressService(service).SyncWithProgress(f.local, scenario, false, false)
+			if result.Outcome == syncOutcomeNeedsDecisions {
+				id := service.ListSessions(f.local)[0].SessionID
+				if scenario == "locked" {
+					protect()
+				}
+				if got := chooseAndFinishReview(t, service, id, "shared.txt", "incoming"); got.Success {
+					t.Fatal("saved over an ignored file")
+				}
+			} else if result.Success || scenario == "locked" {
+				t.Fatalf("unexpected Sync result: %+v", result)
+			}
+			if data, err := os.ReadFile(ignored); err != nil || string(data) != "my private work\n" ||
+				revParse(t, f.local, "HEAD") != before || revParse(t, f.remote, "release") != remote ||
+				mergeInProgress(service.git, f.local) || runGitOutput(t, f.local, "status", "--porcelain") != "" {
+				t.Fatal("changed the project or started a live merge despite an ignored file collision")
+			}
+		})
+	}
+}
+
+func TestSyncMechanicalMergeIgnoresProjectStrategy(t *testing.T) {
+	for _, step := range []string{"fast-forward", "merge"} {
+		t.Run(step, func(t *testing.T) {
+			f := newDefaultSyncFixture(t, true)
+			service := newTestIntegrationService(t)
+			runGitCmd(t, f.local, "config", "merge.log", "true")
+			runGitCmd(t, f.local, "config", "branch.local-main.mergeOptions", "--squash --strategy=ort")
+			remote := commitFileAt(t, f.peer, "incoming.txt", "peer\n", "incoming")
+			runGitCmd(t, f.peer, "push", "origin", "release")
+			var local string
+			if step == "merge" {
+				local = commitFileAt(t, f.local, "mine.txt", "mine\n", "local")
+			}
+			if got := NewProgressService(service).SyncWithProgress(f.local, step, false, false); !got.Success {
+				t.Fatal(got)
+			}
+			tip := revParse(t, f.local, "HEAD")
+			if step == "fast-forward" && tip != remote || step == "merge" && strings.Join(parentsOf(t, f.local, "HEAD"), " ") != local+" "+remote ||
+				mergeInProgress(service.git, f.local) || revParse(t, f.remote, "release") != tip {
+				t.Fatal("project options changed the prepared operation")
+			}
+		})
+	}
+}
+
+func TestSyncHonorsAutomaticMergeHook(t *testing.T) {
+	f := newDefaultSyncFixture(t, true)
+	service := newTestIntegrationService(t)
+	before := commitFileAt(t, f.local, "local.txt", "mine\n", "local")
+	remote := commitFileAt(t, f.peer, "incoming.txt", "other\n", "incoming")
+	runGitCmd(t, f.peer, "push", "origin", "release")
+	hook := filepath.Join(f.local, ".git", "hooks", "pre-merge-commit")
+	marker := filepath.Join(f.local, ".git", "checked-merge")
+	if err := os.WriteFile(hook, []byte("#!/bin/sh\ngit show :incoming.txt > .git/checked-merge\nexit 1\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if got := NewProgressService(service).SyncWithProgress(f.local, "hook", false, false); got.Success {
+		t.Fatal("shared despite a rejecting merge hook")
+	}
+	if data, err := os.ReadFile(marker); err != nil || string(data) != "other\n" || revParse(t, f.local, "HEAD") != before ||
+		revParse(t, f.remote, "release") != remote {
+		t.Fatal("the merge check did not run on the prepared result before save")
+	}
+	sessions := service.ListSessions(f.local)
+	if len(sessions) != 1 || !service.CancelSession(sessions[0].SessionID).Success || runGitOutput(t, f.local, "status", "--porcelain") != "" {
+		t.Fatal("could not restore after a rejected merge")
+	}
+}

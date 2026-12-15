@@ -408,6 +408,11 @@ func (s *IntegrationSessionService) cancelSession(sessionID string, endedOnly bo
 	if endedOnly && !reviewEnded(s.git, session) {
 		return failedOp(reviewChanged)
 	}
+	// A crash or storage failure can leave Git's merge open before its
+	// identity is durable. A draft confirmation never authorizes an abort.
+	if session.Plan != nil && session.State == integrationStateApplying && session.MergeIdentity == "" && mergeInProgress(s.git, session.OpenProjectPath) {
+		return failedOp("Sync has started saving. Reopen IOFabrik to verify the merge before cancelling.")
+	}
 	if endedOnly || sessionIsDefaultSync(session) && (session.State == integrationStateUpdated || session.Plan != nil && session.MergeIdentity == "") {
 		if err := s.store.delete(session.SessionID); err != nil {
 			result := failedOp("IOFabrik couldn't close this review. Check local storage access and try again.")

@@ -984,6 +984,9 @@ func TestSyncIsolatedApplyRestart(t *testing.T) {
 					if err := service.store.save(durable); err != nil {
 						t.Fatal(err)
 					}
+					if service.CancelSession(id).Success || !mergeInProgress(service.git, f.local) {
+						t.Fatal("discarded the checkpoint for a live merge")
+					}
 				} else {
 					if err := service.applyReviewTree(session, session.PreparedTree); err != nil {
 						t.Fatal(err)
