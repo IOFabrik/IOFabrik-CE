@@ -161,13 +161,14 @@ export function RecoveryNotice({ stuckType, message, onResolve, disabled, resolv
 
 function RecoveryBanner() {
   const { 
-    mergeState, 
+    repoPath,
+    mergeState,
     operationInProgress,
     isResolvingConflict,
     abortCurrentOperation,
     removeAllStaleLocks,
   } = useRepo();
-  const { setActiveView, setSidebarCollapsed, openExplorerMergeModal } = useLayout();
+  const { setActiveView, setSidebarCollapsed, setLocalRecoveryProject } = useLayout();
   const { session: integrationSession } = useIntegrationSession();
   const [isProcessing, setIsProcessing] = useState(false);
   const [branchModalOpen, setBranchModalOpen] = useState(false);
@@ -194,8 +195,8 @@ function RecoveryBanner() {
   const handleResolve = useCallback(() => {
     setActiveView(VIEWS.EXPLORER);
     setSidebarCollapsed(false);
-    openExplorerMergeModal();
-  }, [openExplorerMergeModal, setActiveView, setSidebarCollapsed]);
+    setLocalRecoveryProject(repoPath);
+  }, [repoPath, setLocalRecoveryProject, setActiveView, setSidebarCollapsed]);
 
   const handleAbort = useCallback(async () => {
     setIsProcessing(true);

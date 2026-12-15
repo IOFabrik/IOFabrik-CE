@@ -7,6 +7,7 @@ const { sessionStore } = vi.hoisted(() => ({
 
 vi.mock('../../context', () => ({
   useRepo: () => ({
+    repoPath: '/project',
     mergeState: { hasLockFile: sessionStore.locked, inMerge: !sessionStore.revert, inRevert: sessionStore.revert, stuckType: sessionStore.revert ? 'revert' : 'merge', appOperation: sessionStore.appOperation },
     isResolvingConflict: false,
     abortCurrentOperation: vi.fn(),
@@ -15,7 +16,7 @@ vi.mock('../../context', () => ({
   useLayout: () => ({
     setActiveView: vi.fn(),
     setSidebarCollapsed: vi.fn(),
-    openExplorerMergeModal: sessionStore.open,
+    setLocalRecoveryProject: sessionStore.open,
   }),
 }));
 
@@ -53,7 +54,7 @@ describe('RecoveryBanner integration-session ownership', () => {
     render(<RecoveryBanner />);
     expect(screen.queryByRole('button', { name: 'Abort' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Resolve' }));
-    expect(sessionStore.open).toHaveBeenCalledOnce();
+    expect(sessionStore.open).toHaveBeenCalledExactlyOnceWith('/project');
   });
 
   it('explains a locked review without offering to remove an active lock', () => {

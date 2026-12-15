@@ -1,11 +1,5 @@
-# features/conflict
+# Conflict queue
 
-Conflict detection and resolution feature module.
-
-## Ownership
-- Conflict resolution data contracts and backend model mapping
-- Conflict decision queues and resolver UI
-- Text conflict composition and validation
-
-Merge workflow orchestration remains in `features/merge` and consumes this
-feature through its public exports.
+`ConflictQueueProvider` reads the current Git conflict queue. The sidebar
+lists affected files and explains which files need a choice. Local Merge,
+Sync, and recovery use the shared file viewer in `features/reviews`.

@@ -36,7 +36,6 @@ import {
   GetParentBranch,
   GetMergeState,
   GetConflictedFiles,
-  GetConflictResolutionData,
   GetConflictSidesInfo,
   GetBisectState,
   GetGitVersion,
@@ -72,7 +71,6 @@ import {
   ResolveConflictKeepOurs,
   ResolveConflictKeepTheirs,
   ResolveConflictKeepBoth,
-  ResolveConflictWithDecisions,
   AbortMerge,
   CompleteMerge,
   AbortCurrentOperation,
@@ -178,9 +176,6 @@ import type {
   CreateProjectOptions,
   CreateProjectResult,
 } from './RepoContext.types';
-import { mapConflictResolutionData, toConflictDecisionPayload } from '../../../features/conflict/types';
-import type { ConflictRegionDecision } from '../../../features/conflict/types';
-import type { ConflictResolutionData } from '../../../features/conflict/types';
 
 function normalizeMergeReviewDiffResult(
   filePath: string,
@@ -1925,69 +1920,6 @@ const generateOperationId = useCallback((): string => {
     setFileResolutions(prev => ({ ...prev, [filePath]: strategy }));
   }, []);
 
-  const loadConflictResolutionData = useCallback(async (filePath: string): Promise<ConflictResolutionData | null> => {
-    if (!repoPath || !filePath) {
-      showMessage('error', 'Invalid file path');
-      return null;
-    }
-
-    try {
-      const result = await GetConflictResolutionData(repoPath, filePath);
-      return mapConflictResolutionData(result);
-    } catch (err) {
-      const error = err as Error;
-      showMessage('error', `Failed to load conflict details: ${error.message || err}`);
-      return null;
-    }
-  }, [repoPath, showMessage]);
-
-  const resolveConflictWithDecisions = useCallback(async (
-    filePath: string,
-    token: string,
-    decisions: Record<string, ConflictRegionDecision>,
-  ): Promise<boolean> => {
-    if (!repoPath || !filePath || !token) {
-      showMessage('error', 'Invalid conflict resolution data');
-      return false;
-    }
-
-    setIsResolvingConflict(true);
-    try {
-      const result = await ResolveConflictWithDecisions(repoPath, filePath, token, toConflictDecisionPayload(decisions));
-
-      if (!result.success) {
-        showMessage('error', result.error || result.message || 'Failed to resolve conflict');
-        return false;
-      }
-
-      const reconciledMerge = await reconcileLiveMergeState(
-        conflictCheckResult?.targetBranch || conflictCheckResult?.parentBranch || '',
-        conflictCheckResult?.sourceBranch || repoInfo?.branch || '',
-        {
-          squash: conflictCheckResult?.isSquashMerge ?? isSquashMerge,
-          preserveConflictPreview: false,
-        },
-      );
-
-      if (reconciledMerge.liveMergePhase === 'ready-to-complete') {
-        showMessage('success', 'All conflict choices are saved. Add a merge message and finish.');
-      } else {
-        showMessage(
-          'success',
-          result.message || `Resolved "${filePath.split('/').pop()}". ${reconciledMerge.conflictedFiles.length} file(s) still need a choice.`,
-        );
-      }
-
-      return true;
-    } catch (err) {
-      const error = err as Error;
-      showMessage('error', `Failed to resolve: ${error.message || err}`);
-      return false;
-    } finally {
-      setIsResolvingConflict(false);
-    }
-  }, [repoPath, showMessage, reconcileLiveMergeState, conflictCheckResult, repoInfo?.branch, isSquashMerge]);
-
   // Apply resolution for a single file
   const resolveConflict = useCallback(async (filePath: string, strategy: ResolutionStrategy): Promise<boolean> => {
     if (!repoPath || !filePath) {
@@ -3400,8 +3332,6 @@ const generateOperationId = useCallback((): string => {
     setFileResolution,
     mergeState,
     isResolvingConflict,
-    loadConflictResolutionData,
-    resolveConflictWithDecisions,
     resolveConflict,
     applyAllResolutions,
     abortMerge,
@@ -3489,7 +3419,6 @@ const generateOperationId = useCallback((): string => {
     detectedParentBranch, fetchParentBranch, conflictSidesInfo,
     isSquashMerge,
     fileResolutions, setFileResolution, mergeState, isResolvingConflict,
-    loadConflictResolutionData, resolveConflictWithDecisions,
     resolveConflict, applyAllResolutions, abortMerge, completeMerge, refreshMergeState,
     abortCurrentOperation,
     abortCherryPick, continueCherryPick, skipCherryPickCommit,

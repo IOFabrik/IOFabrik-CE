@@ -314,16 +314,12 @@ func TestReviewSwitchRequiresSavedWorkAtEveryEntryPoint(t *testing.T) {
 }
 
 func TestLiveConflictResolutionHoldsOneReservationThroughStaging(t *testing.T) {
-	for _, choice := range []string{"current", "incoming", "content", "decisions"} {
+	for _, choice := range []string{"current", "incoming"} {
 		t.Run(choice, func(t *testing.T) {
 			const name = "control.txt"
 			repo := createTextConflictRepo(t, name, []byte("base\n"), []byte("local\n"), []byte("remote\n"))
 			defer cleanupTestRepo(t, repo)
 			g := NewGitService()
-			data := g.GetConflictResolutionData(repo, name)
-			if len(data.Regions) != 1 {
-				t.Fatalf("expected one conflict: %+v", data)
-			}
 			releases := 0
 			g.runner.projectWrite = func(path string) (func(), error) {
 				return func() {
@@ -339,10 +335,7 @@ func TestLiveConflictResolutionHoldsOneReservationThroughStaging(t *testing.T) {
 				r = g.ResolveConflictKeepOurs(repo, name)
 			case "incoming":
 				r = g.ResolveConflictKeepTheirs(repo, name)
-			case "content":
-				r = g.ResolveConflictWithContent(repo, name, data.ResolutionToken, "result\n")
-			case "decisions":
-				r = g.ResolveConflictWithDecisions(repo, name, data.ResolutionToken, []ConflictDecision{{RegionID: data.Regions[0].ID, Mode: "block", Side: "incoming"}})
+
 			}
 			if !r.Success || releases != 1 {
 				t.Fatalf("expected one complete write, got %d: %+v", releases, r)

@@ -87,9 +87,8 @@ interface LayoutContextValue {
   closeExplorerTab: (tabId: string) => void;
   setActiveExplorerTab: (tabId: string) => void;
   registerPlcReview: (tabId: string, repoPath: string) => () => void;
-  explorerMergeModalOpen: boolean;
-  setExplorerMergeModalOpen: (open: boolean) => void;
-  openExplorerMergeModal: () => void;
+  localRecoveryProject: string | null;
+  setLocalRecoveryProject: (path: string | null) => void;
   localMergeReviewProject: string | null | undefined;
   openLocalMergeReview: (projectPath: string) => void;
   closeLocalMergeReview: () => void;
@@ -129,6 +128,7 @@ export function LayoutProvider({ children, readPersistedSettings = true, initial
   const [activeView, _setActiveView] = useState<ViewType>(VIEWS.EXPLORER);
   const viewChanged = useRef(false);
   const [sidebarCollapsed, _setSidebarCollapsed] = useState(false);
+  const [localRecoveryProject, setLocalRecoveryProject] = useState<string | null>(null);
   const [localMergeReviewProject, setLocalMergeReviewProject] = useState<string | null>();
   const [sidebarWidth, setSidebarWidth] = useState(initialSidebarWidth);
   const [developerModeEnabled, setDeveloperModeEnabledState] = useState(false);
@@ -245,6 +245,7 @@ export function LayoutProvider({ children, readPersistedSettings = true, initial
     }
 
     viewChanged.current = true;
+    if (view !== VIEWS.EXPLORER) setLocalRecoveryProject(null);
     if (view !== VIEWS.REVIEWS) {
       setLocalMergeReviewProject(project => project === undefined ? undefined : null);
     }
@@ -280,7 +281,6 @@ export function LayoutProvider({ children, readPersistedSettings = true, initial
   // Explorer tabs state - file browser is always the first (pinned) tab
   const [explorerTabs, setExplorerTabs] = useState<ExplorerTab[]>([FILE_BROWSER_TAB]);
   const [activeExplorerTab, setActiveExplorerTab] = useState<string>(FILE_BROWSER_TAB.id);
-  const [explorerMergeModalOpen, setExplorerMergeModalOpen] = useState(false);
   const plcReviews = useRef(new Map<string, Map<symbol, string>>());
 
   const normalizePath = useCallback((path: string): string => path.replace(/\\/g, '/'), []);
@@ -408,10 +408,6 @@ export function LayoutProvider({ children, readPersistedSettings = true, initial
     });
   }, []);
 
-  const openExplorerMergeModal = useCallback(() => {
-    setExplorerMergeModalOpen(true);
-  }, []);
-
   // Keep explorer previews/diffs in sync with repository operations and external edits.
   useEffect(() => {
     const handleCloseAll = () => {
@@ -481,9 +477,8 @@ export function LayoutProvider({ children, readPersistedSettings = true, initial
     closeExplorerTab,
     setActiveExplorerTab,
     registerPlcReview,
-    explorerMergeModalOpen,
-    setExplorerMergeModalOpen,
-    openExplorerMergeModal,
+    localRecoveryProject,
+    setLocalRecoveryProject,
     localMergeReviewProject,
     openLocalMergeReview,
     closeLocalMergeReview,
@@ -512,8 +507,7 @@ export function LayoutProvider({ children, readPersistedSettings = true, initial
     openExplorerTab,
     closeExplorerTab,
     registerPlcReview,
-    explorerMergeModalOpen,
-    openExplorerMergeModal,
+    localRecoveryProject,
     localMergeReviewProject,
     openLocalMergeReview,
     closeLocalMergeReview,

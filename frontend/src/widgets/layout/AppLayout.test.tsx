@@ -3,17 +3,21 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   repo: {
+    repoPath: '/project', mergeState: { appOperation: false },
     progressModal: { isOpen: false, operationId: null, logs: '' }, dismissSyncProgress: vi.fn(),
     projectOpening: { status: 'ready', path: '/project' as string | null, error: null as string | null },
     openRepo: vi.fn(), closeRepo: vi.fn(),
   },
   layout: {
-    explorerMergeModalOpen: false, setExplorerMergeModalOpen: vi.fn(),
+    localRecoveryProject: null as string | null, setLocalRecoveryProject: vi.fn(),
     activeView: 'explorer', setActiveView: vi.fn(), setSidebarCollapsed: vi.fn(),
     sidebarCollapsed: false, sidebarWidth: 320, timelineHeight: 160, layoutReady: true,
   },
 }));
 
+vi.mock('../../features/integration/components/LocalRecovery', () => ({
+  default: ({ repoPath }: { repoPath: string }) => <p>Resume in {repoPath}</p>,
+}));
 vi.mock('../../context', () => ({
   useRepo: () => mocks.repo,
   useLayout: () => mocks.layout,
@@ -36,12 +40,25 @@ import AppLayout from './AppLayout';
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.repo.mergeState.appOperation = false;
+  mocks.layout.localRecoveryProject = null;
   mocks.repo.projectOpening = { status: 'ready', path: '/project', error: null };
   mocks.layout.activeView = 'explorer';
   mocks.layout.layoutReady = true;
 });
 
 describe('Windows app shell', () => {
+  it('opens recovery only for the project that owns the operation', async () => {
+    mocks.layout.localRecoveryProject = '/project';
+    mocks.repo.mergeState.appOperation = true;
+    const { rerender } = render(<AppLayout />);
+    expect(await screen.findByText('Resume in /project')).toBeInTheDocument();
+    mocks.layout.localRecoveryProject = '/other';
+    rerender(<AppLayout data-revision="switched" />);
+    expect(screen.queryByText('Resume in /project')).not.toBeInTheDocument();
+    expect(mocks.layout.setLocalRecoveryProject).toHaveBeenCalledWith(null);
+  });
+
   it('keeps the sidebar and main area in one workspace beneath the top bar', () => {
     render(<AppLayout />);
     const bar = screen.getByTestId('unified-top-bar');

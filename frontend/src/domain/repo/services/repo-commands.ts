@@ -21,7 +21,6 @@ export {
   ResolveConflictKeepOurs,
   ResolveConflictKeepTheirs,
   ResolveConflictKeepBoth,
-  ResolveConflictWithDecisions,
   AbortMerge,
   CompleteMerge,
   AbortCurrentOperation,

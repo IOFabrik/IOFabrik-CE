@@ -131,7 +131,6 @@ When no project is open, `ExplorerPage` selects a welcome page from
 | `LFSAutoTrackModal` | `features/explorer/components/LFSAutoTrackModal.tsx` | Untracked non-text patterns before Save |
 | `GitHubDeviceFlowModal` | `features/auth/components/GitHubDeviceFlowModal.tsx` | Connect GitHub |
 | `ResourcesModal` | `widgets/layout/ResourcesModal.tsx` | Resources action |
-| `ExplorerMergeModal` | `features/merge/components/ExplorerMergeModal.tsx` | Combine changes or select a conflict |
 
 ## Adding a new view
 

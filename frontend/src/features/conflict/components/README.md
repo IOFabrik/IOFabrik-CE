@@ -1,4 +1,3 @@
 # Conflict components
 
-Conflict-specific user interface components. Modal workflow components live in
-`modal/`.
+`sidebar/` contains the list of conflicted files and its file rows.

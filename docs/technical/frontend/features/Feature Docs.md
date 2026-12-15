@@ -43,9 +43,11 @@ each conflict.
 their identity. Refresh replaces the captured evidence and retains choices
 whose file inputs still match.
 
-The Explorer conflict queue and interrupted operations use
-`ExplorerMergeModal`. Recorded Sync and merge recovery sessions open through
-the integration-session provider.
+The toolbar opens `SessionConflictResolver` for a Sync review. The recovery
+banner opens `LocalRecovery` for a merge or snapshot restore that IOFabrik
+started in the current project. Both screens use `ReviewFileViewer` with the
+original file versions. Sync records draft choices. Local recovery stages
+each choice immediately and waits for the user to finish or cancel.
 
 ## Merge workflow
 

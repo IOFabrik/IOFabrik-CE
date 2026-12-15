@@ -145,7 +145,7 @@ function createLayoutValue(overrides: Record<string, unknown> = {}) {
     explorerTabs: [{ id: 'file-browser', type: 'file-browser', title: 'File Browser', isPinned: true }],
     activeExplorerTab: 'file-browser',
     setActiveExplorerTab: vi.fn(),
-    openExplorerMergeModal: vi.fn(),
+    setLocalRecoveryProject: vi.fn(),
     openLocalMergeReview: vi.fn(),
     setActiveView: vi.fn(),
     timelineHeight: 160,

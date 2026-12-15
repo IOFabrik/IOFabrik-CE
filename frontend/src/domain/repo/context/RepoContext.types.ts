@@ -17,7 +17,6 @@ import type {
   GitHubCreateChangeRequestResult as GitHubCreateChangeRequestResultModel,
   ChangeRequestSnapshot as ChangeRequestSnapshotModel,
 } from '../../../../bindings/iofabrik/services/models';
-import type { ConflictRegionDecision, ConflictResolutionData } from '../../../features/conflict/types';
 
 /**
  * Type definitions for RepoContext
@@ -29,7 +28,6 @@ import type { ConflictRegionDecision, ConflictResolutionData } from '../../../fe
  */
 
 import type { ReactNode, Dispatch, SetStateAction } from 'react';
-export type { ConflictResolutionData } from '../../../features/conflict/types';
 
 // ============================================================================
 // Enums and Constants
@@ -716,12 +714,6 @@ export interface RepoContextValue {
   setFileResolution: (filePath: string, strategy: ResolutionStrategy) => void;
   mergeState: MergeState | null;
   isResolvingConflict: boolean;
-  loadConflictResolutionData: (path: string) => Promise<ConflictResolutionData | null>;
-  resolveConflictWithDecisions: (
-    path: string,
-    token: string,
-    decisions: Record<string, ConflictRegionDecision>,
-  ) => Promise<boolean>;
   resolveConflict: (filePath: string, strategy: ResolutionStrategy) => Promise<boolean>;
   applyAllResolutions: () => Promise<boolean>;
   abortMerge: () => Promise<boolean>;
