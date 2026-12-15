@@ -227,8 +227,10 @@ export function IntegrationSessionProvider({ children }: IntegrationSessionProvi
       inFlight.current = sessionId;
       setIsBusy(true);
       try {
-        const result = await action(sessionId);
-        if (result.success && latestRepoPathRef.current === repoPath) {
+        // A missing reply can follow a completed save, abort or publication.
+        // Re-read both the project and its session without replaying the action.
+        const result = await action(sessionId).catch(() => null);
+        if ((!result || result.success) && latestRepoPathRef.current === repoPath) {
           await refreshAll();
         }
         return result;

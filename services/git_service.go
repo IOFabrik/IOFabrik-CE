@@ -2993,7 +2993,7 @@ func (g *GitService) GetMergeState(repoPath string) MergeState {
 	state.HasConflicts = len(conflicted) > 0
 
 	if name := state.operationFile(); name != "" {
-		state.AppOperation = g.ownsOperation(repoPath, name, false)
+		_, state.AppOperation = g.currentLocalOperation(repoPath, name)
 	}
 	return state
 }
@@ -3001,20 +3001,20 @@ func (g *GitService) GetMergeState(repoPath string) MergeState {
 // GetConflictedFiles returns a list of files with merge conflicts.
 func (g *GitService) GetConflictedFiles(repoPath string) ([]ConflictedFile, error) {
 	// Use git status to find files with conflicts
-	result := g.runner.RunGit(repoPath, "status", "--porcelain")
+	result := g.runner.RunGit(repoPath, "status", "--porcelain", "--no-renames", "-z")
 	if !result.Success {
 		return nil, fmt.Errorf("failed to get status: %s", getErrorMessage(result))
 	}
 
 	conflicted := []ConflictedFile{}
-	lines := strings.Split(result.Stdout, "\n")
+	lines := strings.Split(result.Stdout, "\x00")
 	for _, line := range lines {
 		if len(line) < 3 {
 			continue
 		}
 
 		xy := line[:2]
-		path := unquoteGitPath(line[3:])
+		path := line[3:]
 
 		// Conflict indicators in porcelain format:
 		// UU = both modified (most common)
@@ -3124,7 +3124,7 @@ func (g *GitService) ResolveConflictKeepBoth(repoPath string, filePath string) O
 	}
 
 	// Resolve the original file by keeping theirs (incoming version)
-	result := g.runner.RunGit(repoPath, "checkout", "--theirs", "--", filePath)
+	result := g.runner.RunGit(repoPath, "--literal-pathspecs", "checkout", "--theirs", "--", filePath)
 	if !result.Success {
 		// Clean up the copy file we created
 		os.Remove(fullLocalCopyPath)
@@ -3132,7 +3132,7 @@ func (g *GitService) ResolveConflictKeepBoth(repoPath string, filePath string) O
 	}
 
 	// Stage both files
-	addResult := g.runner.RunGit(repoPath, "add", "--", filePath, localCopyPath)
+	addResult := g.runner.RunGit(repoPath, "--literal-pathspecs", "add", "--", filePath, localCopyPath)
 	if !addResult.Success {
 		return failedOp("Failed to stage resolved files: " + getErrorMessage(addResult))
 	}
@@ -3155,7 +3155,7 @@ func (g *GitService) MarkResolved(repoPath string, filePath string) OperationRes
 		return failedOp("File path is required")
 	}
 
-	result := g.runner.RunGit(repoPath, "add", "--", filePath)
+	result := g.runner.RunGit(repoPath, "--literal-pathspecs", "add", "--", filePath)
 	if !result.Success {
 		return failedOp("Failed to mark as resolved: " + getErrorMessage(result))
 	}
@@ -3331,7 +3331,7 @@ func (g *GitService) StartMergeWithOptions(repoPath string, targetBranch string,
 
 	postMergeState := g.GetMergeState(repoPath)
 	if postMergeState.InMerge || postMergeState.InSquashMerge {
-		g.ownsOperation(repoPath, postMergeState.operationFile(), true)
+		g.recordLocalOperation(repoPath, postMergeState.operationFile(), &current)
 	}
 	mergeStarted := postMergeState.InMerge || postMergeState.InSquashMerge
 	if options.Selective && mergeStarted {
@@ -3834,7 +3834,7 @@ func (g *GitService) RevertCommit(repoPath string, commitHash string) OperationR
 	// Run the revert with --no-edit to use the default commit message
 	revertResult := g.runner.RunGit(repoPath, "revert", "--no-edit", commitHash)
 	if !revertResult.Success {
-		g.ownsOperation(repoPath, "REVERT_HEAD", true)
+		g.recordLocalOperation(repoPath, "REVERT_HEAD", nil)
 		errMsg := getErrorMessage(revertResult)
 
 		// Check if it's a conflict

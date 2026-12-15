@@ -1245,3 +1245,53 @@ func TestSyncFirstPublicationRequiresNewBranch(t *testing.T) {
 		}
 	}
 }
+
+func TestSyncDroppedPublicationReply(t *testing.T) {
+	for _, step := range []string{"lost-reply", "restart", "rewound-after-restart"} {
+		t.Run(step, func(t *testing.T) {
+			s, f, session := pausedSync(t)
+			id := session.SessionID
+			if r := chooseAndFinishReview(t, s, id, "shared.txt", "incoming"); !r.Success {
+				t.Fatal(r)
+			}
+			saved := revParse(t, f.local, "HEAD")
+			record, err := s.store.load(id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var result OperationResult
+			if step == "lost-reply" {
+				result = s.shareLocked(record, func(args ...string) CommandResult {
+					if pushed := s.git.RunGit(f.local, args...); !pushed.Success {
+						t.Fatal(pushed)
+					}
+					return CommandResult{ExitCode: 1} // The server accepted the update.
+				})
+			} else {
+				// Stop after Git records a successful push, before IOFabrik
+				// can close the review. A retry must only verify this result.
+				runGitCmd(t, f.local, "push", "company", "HEAD:"+record.SourceRef)
+				if revParse(t, f.local, record.RemoteDestinationRef) != saved {
+					t.Fatal("Git did not record the successful push")
+				}
+				if step == "rewound-after-restart" {
+					runGitCmd(t, f.remote, "update-ref", record.SourceRef, record.RemoteDestinationOID, saved)
+				}
+				if !s.RecoverSessions().Success {
+					t.Fatal("could not reopen the saved review")
+				}
+				result = s.ShareSession(id)
+			}
+			if revParse(t, f.local, "HEAD") != saved {
+				t.Fatal("repeated the local save")
+			}
+			if step == "rewound-after-restart" {
+				if result.Success || len(s.ListSessions(f.local)) != 1 || revParse(t, f.remote, "release") != record.RemoteDestinationOID {
+					t.Fatal("retry republished a rewound branch or lost the review", result)
+				}
+			} else if !result.Success || len(s.ListSessions(f.local)) != 0 || revParse(t, f.remote, "release") != saved {
+				t.Fatal("failed to recognize the exact published result", result)
+			}
+		})
+	}
+}

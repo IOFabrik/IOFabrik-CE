@@ -199,6 +199,31 @@ describe('IntegrationSessionProvider', () => {
     expect(screen.getByTestId('save-blocked')).toHaveTextContent('false');
   });
 
+  it.each(['save', 'share', 'cancel'])('rechecks the project after a dropped %s reply without repeating the action', async action => {
+    const saved = new IntegrationSessionSnapshot({ ...session('updated'), shareDestination: 'company/release' });
+    bindings.ListSessions.mockResolvedValue([action === 'share' ? saved : session('ready')]);
+    const binding = action === 'save' ? bindings.FinishSession : action === 'share' ? bindings.ShareSession : bindings.CancelSession;
+    binding.mockImplementationOnce(async () => {
+      bindings.ListSessions.mockResolvedValue(action === 'save' ? [saved] : []);
+      throw new Error('reply lost');
+    });
+    function RunAction() {
+      const { saveSyncReview, continueSync, cancelSync } = useIntegrationSession();
+      const run = action === 'save' ? saveSyncReview : action === 'share' ? continueSync : () => cancelSync('restore');
+      return <button onClick={() => void run()}>Continue</button>;
+    }
+    await act(async () => { render(<IntegrationSessionProvider><Probe /><RunAction /></IntegrationSessionProvider>); });
+    await act(async () => { fireEvent.click(screen.getByText('Continue')); });
+    expect(binding).toHaveBeenCalledOnce();
+    expect(repoRefresh).toHaveBeenCalledOnce();
+    if (action === 'save') {
+      expect(screen.getByTestId('state')).toHaveTextContent('updated');
+      expect(bindings.ShareSession).not.toHaveBeenCalled();
+    } else {
+      expect(screen.getByTestId('state')).toBeEmptyDOMElement();
+    }
+  });
+
   it('ignores a review that is already over', async () => {
     bindings.ListSessions.mockResolvedValue([session('shared'), session('cancelled', 'def')]);
     await renderProvider();

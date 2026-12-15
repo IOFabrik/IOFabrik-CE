@@ -140,7 +140,7 @@ func (g *GitService) GetConflictResolutionData(repoPath string, filePath string)
 // caller so an isolated integration workspace, which is known to be mid-merge,
 // does not have to be inspected again.
 func (g *GitService) conflictResolutionData(repoPath string, filePath string, inOperation bool) ConflictResolutionData {
-	data := ConflictResolutionData{Path: normalizeMergePath(filePath)}
+	data := ConflictResolutionData{Path: filepath.ToSlash(filePath)}
 	if !inOperation {
 		data.Error = "No supported conflict operation is in progress"
 		return data
@@ -301,7 +301,7 @@ func (g *GitService) ResolveConflictWithContent(repoPath string, filePath string
 }
 
 func (g *GitService) resolveConflictWithContent(repoPath string, filePath string, resolutionToken string, content string, inOperation bool) OperationResult {
-	normalizedPath := normalizeMergePath(filePath)
+	normalizedPath := filepath.ToSlash(filePath)
 	destination, err := safeConflictDestination(repoPath, normalizedPath)
 	if err != nil {
 		return failedOp("Invalid conflict path")
@@ -336,7 +336,7 @@ func (g *GitService) ResolveConflictWithDecisions(repoPath string, filePath stri
 }
 
 func (g *GitService) resolveConflictWithDecisions(repoPath string, filePath string, resolutionToken string, decisions []ConflictDecision, inOperation bool) OperationResult {
-	normalizedPath := normalizeMergePath(filePath)
+	normalizedPath := filepath.ToSlash(filePath)
 	destination, err := safeConflictDestination(repoPath, normalizedPath)
 	if err != nil {
 		return failedOp("Invalid conflict path")
@@ -405,7 +405,7 @@ func (g *GitService) writeAndStageResolvedConflict(
 		return failedOp("Failed to write resolved file: " + err.Error())
 	}
 
-	addResult := g.runner.RunGit(repoPath, "add", "--", normalizedPath)
+	addResult := g.runner.RunGit(repoPath, "--literal-pathspecs", "add", "--", normalizedPath)
 	if !addResult.Success {
 		return failedOp("The resolved file was written, but could not be staged. Retry Resolve File. " + getErrorMessage(addResult))
 	}
@@ -545,7 +545,7 @@ func resolveConflictRegion(
 }
 
 func (g *GitService) resolveConflictWithStage(repoPath string, filePath string, stage int, sideName string, inOperation bool) OperationResult {
-	normalizedPath := normalizeMergePath(filePath)
+	normalizedPath := filepath.ToSlash(filePath)
 	destination, err := safeConflictDestination(repoPath, normalizedPath)
 	if err != nil {
 		return failedOp("Invalid conflict path")
@@ -565,7 +565,7 @@ func (g *GitService) resolveConflictWithStage(repoPath string, filePath string, 
 		if removeErr := os.Remove(destination); removeErr != nil && !os.IsNotExist(removeErr) {
 			return failedOp("Failed to apply the selected deletion: " + removeErr.Error())
 		}
-		result := g.runner.RunGit(repoPath, "rm", "--cached", "--ignore-unmatch", "--", normalizedPath)
+		result := g.runner.RunGit(repoPath, "--literal-pathspecs", "rm", "--cached", "--ignore-unmatch", "--", normalizedPath)
 		if !result.Success {
 			return failedOp("Failed to stage the selected deletion: " + getErrorMessage(result))
 		}
@@ -583,7 +583,7 @@ func (g *GitService) resolveConflictWithStage(repoPath string, filePath string, 
 	if err := writeResolvedConflictFile(destination, content, mode); err != nil {
 		return failedOp("Failed to write the selected file version: " + err.Error())
 	}
-	result := g.runner.RunGit(repoPath, "add", "--", normalizedPath)
+	result := g.runner.RunGit(repoPath, "--literal-pathspecs", "add", "--", normalizedPath)
 	if !result.Success {
 		return failedOp("Failed to stage resolved file: " + getErrorMessage(result))
 	}
@@ -636,7 +636,7 @@ func writeResolvedConflictFile(destination string, content []byte, mode os.FileM
 }
 
 func (g *GitService) loadConflictStageEntries(repoPath string, filePath string) (map[int]conflictStageEntry, error) {
-	result := g.runner.RunGit(repoPath, "ls-files", "-u", "-z", "--", filePath)
+	result := g.runner.RunGit(repoPath, "--literal-pathspecs", "ls-files", "-u", "-z", "--", filePath)
 	if !result.Success {
 		return nil, fmt.Errorf("failed to read conflict stages: %s", getErrorMessage(result))
 	}
@@ -645,13 +645,13 @@ func (g *GitService) loadConflictStageEntries(repoPath string, filePath string) 
 		if record == "" {
 			continue
 		}
-		header, _, found := strings.Cut(record, "\t")
+		header, name, found := strings.Cut(record, "\t")
 		fields := strings.Fields(header)
-		if !found || len(fields) != 3 {
+		if !found || name != filePath || len(fields) != 3 {
 			return nil, fmt.Errorf("Git returned an invalid conflict stage entry")
 		}
 		stage, parseErr := strconv.Atoi(fields[2])
-		if parseErr != nil || stage < 1 || stage > 3 {
+		if parseErr != nil || stage < 1 || stage > 3 || entries[stage].stage != 0 {
 			return nil, fmt.Errorf("Git returned an invalid conflict stage number")
 		}
 		entries[stage] = conflictStageEntry{stage: stage, mode: fields[0], oid: fields[1]}

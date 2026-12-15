@@ -293,7 +293,21 @@ func (s *IntegrationSessionService) shareLocked(session integrationSession, run 
 		return fail(syncDestinationChanged)
 	}
 	args = append(args, "--force-with-lease="+session.SourceRef+":"+expected)
-	pushed := run(append(args, "--", session.RemoteName, refspec)...)
+	// Git can record a successful push before the app receives its reply.
+	// Once tracking has moved, only verify the server. Reusing the original
+	// lease could otherwise republish a branch that was subsequently rewound.
+	verifyOnly := false
+	if !first {
+		tracked := s.git.RunGit(repo, "show-ref", "--hash", "--verify", session.RemoteDestinationRef)
+		if !tracked.Success {
+			return fail(syncDestinationChanged)
+		}
+		verifyOnly = strings.TrimSpace(tracked.Stdout) != expected
+	}
+	var pushed CommandResult
+	if !verifyOnly {
+		pushed = run(append(args, "--", session.RemoteName, refspec)...)
+	}
 	if !pushed.Success {
 		if first {
 			return failedOp("Could not publish this branch. Check whether it already exists and verify your access before trying again.")
@@ -302,7 +316,7 @@ func (s *IntegrationSessionService) shareLocked(session integrationSession, run 
 		switch {
 		case verified && tip == session.FeatureOIDAfterMerge:
 			// A previous attempt reached the server but lost its reply.
-		case verified && tip != expected:
+		case verified && (verifyOnly || tip != expected):
 			return fail(syncDestinationChanged)
 		default:
 			return fail("Your work is saved locally. Check your connection and sharing destination before trying Sync again.")

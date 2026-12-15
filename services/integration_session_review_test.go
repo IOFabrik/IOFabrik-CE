@@ -389,8 +389,12 @@ func TestSessionReviewDistinguishesLocalMergeFromOtherTools(t *testing.T) {
 	if r := g.StartMerge(repo, "main", "feature"); !r.Success {
 		t.Fatal(r.Error)
 	}
-	if !NewGitService().GetMergeState(repo).AppOperation {
-		t.Fatal("lost the local editor after restart")
+	restarted := NewGitService()
+	owned, ok := restarted.currentLocalOperation(repo, "MERGE_HEAD")
+	if !restarted.GetMergeState(repo).AppOperation || !ok || owned.CurrentBranch != "main" ||
+		owned.IncomingBranch != "feature" || owned.CurrentOID != revParse(t, repo, "main") ||
+		owned.IncomingOID != revParse(t, repo, "feature") || len(owned.Stages) != 3 {
+		t.Fatal("lost the original merge or its conflict stages after restart", owned)
 	}
 	runGitCmd(t, repo, "merge", "--abort")
 	if _, err := runGitAllowFail(t, repo, "merge", "feature"); err == nil {
@@ -398,6 +402,32 @@ func TestSessionReviewDistinguishesLocalMergeFromOtherTools(t *testing.T) {
 	}
 	if g.GetMergeState(repo).AppOperation || g.ResolveConflictKeepOurs(repo, "shared.txt").Success || g.AbortMerge(repo).Success {
 		t.Fatal("adopted another tool's merge")
+	}
+}
+
+func TestRecoveryStagesOnlyTheSelectedLiteralPath(t *testing.T) {
+	repo := newFeatureBranchRepo(t)
+	g := NewGitService()
+	const selected, other = "panel[1].txt", "panel1.txt"
+	for _, branch := range []string{"feature", "main"} {
+		runGitCmd(t, repo, "checkout", branch)
+		commitFileAt(t, repo, selected, branch+" selected\n", "selected")
+		commitFileAt(t, repo, other, branch+" other\n", "other")
+	}
+	runGitCmd(t, repo, "checkout", "feature")
+	if r := g.StartMerge(repo, "main", "feature"); !r.Success {
+		t.Fatal(r)
+	}
+	before := runGitOutput(t, repo, "ls-files", "-u", "--", other)
+	if before == "" {
+		t.Fatal("expected a second conflict")
+	}
+	if r := g.ResolveConflictKeepTheirs(repo, selected); !r.Success {
+		t.Fatal(r)
+	}
+	if runGitOutput(t, repo, "show", ":"+selected) != "feature selected\n" ||
+		runGitOutput(t, repo, "ls-files", "-u", "--", other) != before || g.CompleteMerge(repo, "").Success {
+		t.Fatal("choosing one whole file also resolved its neighbour")
 	}
 }
 
@@ -425,6 +455,10 @@ func TestSessionReviewRestoresOnlyAppOwnedReverts(t *testing.T) {
 	tip := commitFileAt(t, repo, "shared.txt", "latest\n", "latest")
 	if r := g.RevertCommit(repo, middle); r.Success || !NewGitService().GetMergeState(repo).AppOperation {
 		t.Fatalf("restore conflict was not recoverable: %+v", r)
+	}
+	if op, ok := NewGitService().currentLocalOperation(repo, "REVERT_HEAD"); !ok || op.CurrentOID != tip ||
+		op.IncomingOID != middle || op.CurrentBranch != "feature" || len(op.Stages) != 3 {
+		t.Fatal("lost the original restore and its conflict stages", op)
 	}
 	if r := g.AbortRevert(repo); !r.Success || revParse(t, repo, "HEAD") != tip {
 		t.Fatalf("could not abort the app's restore: %+v", r)
