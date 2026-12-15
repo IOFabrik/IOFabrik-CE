@@ -94,7 +94,7 @@ func (s *IntegrationSessionService) syncProject(repo string, prune, tags bool, r
 	if target.pullRef == "" {
 		session.FeatureOIDAfterMerge = target.sourceOID
 	} else {
-		args := []string{"fetch", "--progress", "--no-recurse-submodules"}
+		args := []string{"fetch", "--progress", "--no-recurse-submodules", "--refmap="}
 		if prune {
 			args = append(args, "--prune")
 		}
@@ -144,6 +144,13 @@ func fastForwardPullArgs(git *CommandRunner, repo string) ([]string, error) {
 	if !head.Success || !strings.HasPrefix(ref, "refs/heads/") {
 		return nil, fmt.Errorf("Switch to a branch before updating.")
 	}
+	remote, _, ok := configuredBranchUpstream(git, repo, strings.TrimPrefix(ref, "refs/heads/"))
+	if !ok || remote == "" || remote == "." {
+		return nil, fmt.Errorf("Check this branch's connection in Repository Settings before updating.")
+	}
+	if err := checkSyncTrackingRefs(git, repo, remote); err != nil {
+		return nil, err
+	}
 	return []string{"-c", mergeOptionsKey(ref) + "=--no-overwrite-ignore", "pull", "--ff-only", "--no-rebase", "--no-autostash", "--no-recurse-submodules"}, nil
 }
 
@@ -166,6 +173,13 @@ func (s *IntegrationSessionService) prepareSync(session *integrationSession, run
 		}
 		if validateReviewOrigin(s.git, *session) != nil || cleanForSync(s.git, repo) != nil ||
 			!run("-c", mergeOptionsKey(session.SourceRef)+"=", "merge", "--ff-only", "--no-autostash", "--no-overwrite-ignore", "--no-edit", upstream).Success {
+			// A refused fast-forward has no file choices. Retire only a
+			// verified no-op so the user can fix the obstruction and retry.
+			if validateReviewOrigin(s.git, *session) == nil && cleanForSync(s.git, repo) == nil {
+				if err := s.store.delete(session.SessionID); err != nil {
+					return false, fmt.Errorf(reviewUnreadable)
+				}
+			}
 			return false, fmt.Errorf("Could not update the project. Check your files and reopen Sync.")
 		}
 		if after, ok := s.revision(repo, "HEAD"); !ok || after != upstream {
@@ -232,6 +246,9 @@ func resolveSyncTarget(runner *CommandRunner, repoPath string) (syncTarget, erro
 	target.pushRemoteName, target.shareRef = resolvePublicationTarget(runner, repoPath, target.sourceRef, first)
 	if target.pushRemoteName == "" || first && target.shareRef != target.sourceRef {
 		return target, fmt.Errorf("The branch's sharing destination could not be determined. Check its sharing settings before syncing.")
+	}
+	if err := checkSyncTrackingRefs(runner, repoPath, target.pullRemoteName, target.pushRemoteName); err != nil {
+		return target, err
 	}
 	target.pushIdentity = syncPushIdentity(runner, repoPath, target.pushRemoteName)
 	if target.pushIdentity == "" {
@@ -321,6 +338,37 @@ func cleanForSync(git *CommandRunner, repo string) error {
 	}
 	if mergeInProgress(git, repo) || externalOperationInProgress(git, repo) {
 		return fmt.Errorf("Finish or cancel the current operation where it was started before syncing.")
+	}
+	return nil
+}
+
+// Git can also update local tracking refs on push. Refuse mappings or
+// symbolic refs that would let either transfer move an unrelated local branch.
+func checkSyncTrackingRefs(git *CommandRunner, repo string, remotes ...string) error {
+	unsafe := fmt.Errorf("This connection could change another branch. Check the remote settings before syncing.")
+	for i, remote := range remotes {
+		if remote == "" || slices.Contains(remotes[:i], remote) {
+			continue
+		}
+		mappings := git.RunGit(repo, "config", "--null", "--get-all", "remote."+remote+".fetch")
+		if !mappings.Success && mappings.ExitCode != 1 {
+			return unsafe
+		}
+		for _, spec := range strings.Split(mappings.Stdout, "\x00") {
+			_, dest, _ := strings.Cut(spec, ":")
+			if dest != "" && !strings.HasPrefix(dest, "refs/remotes/") {
+				return unsafe
+			}
+		}
+	}
+	aliases := git.RunGit(repo, "for-each-ref", "--format=%(symref)", "refs/remotes/")
+	if !aliases.Success {
+		return unsafe
+	}
+	for _, ref := range strings.Fields(aliases.Stdout) {
+		if !strings.HasPrefix(ref, "refs/remotes/") {
+			return unsafe
+		}
 	}
 	return nil
 }

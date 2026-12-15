@@ -373,7 +373,9 @@ func (s *IntegrationSessionService) shareLocked(session integrationSession, run 
 	if err := checkSyncShare(s.git, session); err != nil {
 		return fail(err.Error())
 	}
-	refspec := session.FeatureOIDAfterMerge + ":" + session.ShareRef
+	// A plain object ID is also a legal branch or tag name. Force Git
+	// to resolve the saved commit even when a ref has that exact name.
+	refspec := session.FeatureOIDAfterMerge + "^{commit}:" + session.ShareRef
 	if !run("push", "--progress", "--no-follow-tags", "--recurse-submodules=no", "--", session.RemoteName, refspec).Success {
 		if first {
 			return failedOp("Could not publish this branch. Check your connection and access, then try Sync again.")

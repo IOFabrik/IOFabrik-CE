@@ -1173,3 +1173,90 @@ func TestSyncDivergedShallowClone(t *testing.T) {
 		t.Fatal("Sync did not share the expected merge")
 	}
 }
+
+func TestSyncPublishesCommitEvenWithHashNamedBranch(t *testing.T) {
+	f := newDefaultSyncFixture(t, true)
+	saved := commitFileAt(t, f.local, "shared.txt", "safe\n", "saved work")
+	runGitCmd(t, f.local, "checkout", "-b", saved)
+	commitFileAt(t, f.local, "unrelated.txt", "private\n", "unrelated work")
+	runGitCmd(t, f.local, "checkout", "local-main")
+	if r := NewProgressService(newTestIntegrationService(t)).SyncWithProgress(f.local, "exact", false, false); !r.Success {
+		t.Fatal(r)
+	}
+	if got := revParse(t, f.remote, "release"); got != saved {
+		t.Fatalf("shared %s from a different branch instead of %s", got, saved)
+	}
+}
+
+func TestSyncFastForwardRejectedBeforeUpdateCanRetry(t *testing.T) {
+	f := newDefaultSyncFixture(t, true)
+	service := newTestIntegrationService(t)
+	progress := NewProgressService(service)
+	before := revParse(t, f.local, "HEAD")
+	after := commitFileAt(t, f.peer, "incoming.txt", "incoming\n", "incoming")
+	runGitCmd(t, f.peer, "push", "origin", "release")
+	if err := os.WriteFile(filepath.Join(f.local, ".git", "info", "exclude"), []byte("incoming.txt\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	private := filepath.Join(f.local, "incoming.txt")
+	if err := os.WriteFile(private, []byte("private\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if r := progress.SyncWithProgress(f.local, "blocked", false, false); r.Success || revParse(t, f.local, "HEAD") != before {
+		t.Fatal("ignored work lost during fast-forward")
+	}
+	if data, err := os.ReadFile(private); err != nil || string(data) != "private\n" {
+		t.Fatal("changed private file")
+	}
+	if sessions := service.ListSessions(f.local); len(sessions) != 0 {
+		t.Fatalf("rejected fast-forward left an empty review: %+v", sessions)
+	}
+	if err := os.Remove(private); err != nil {
+		t.Fatal(err)
+	}
+	if r := progress.SyncWithProgress(f.local, "retry", false, false); !r.Success || revParse(t, f.local, "HEAD") != after {
+		t.Fatalf("retry failed: %+v", r)
+	}
+}
+
+func TestSyncRejectsMappingsThatUpdateLocalBranches(t *testing.T) {
+	for _, step := range []string{"fetch", "publish", "first", "startup", "progress", "alias"} {
+		t.Run(step, func(t *testing.T) {
+			f := newDefaultSyncFixture(t, true)
+			progress := NewProgressService(newTestIntegrationService(t))
+			runGitCmd(t, f.local, "checkout", "-b", "unrelated")
+			private := commitFileAt(t, f.local, "private.txt", "unshared\n", "other work")
+			runGitCmd(t, f.local, "checkout", "local-main")
+			remote := commitFileAt(t, f.peer, "peer.txt", "shared\n", "peer work")
+			runGitCmd(t, f.peer, "push", "origin", "release")
+			switch step {
+			case "alias":
+				runGitCmd(t, f.local, "symbolic-ref", "refs/remotes/company/release", "refs/heads/unrelated")
+			case "publish":
+				runGitCmd(t, f.local, "remote", "add", "publish", f.remote)
+				runGitCmd(t, f.local, "config", "branch.local-main.pushRemote", "publish")
+				runGitCmd(t, f.local, "config", "remote.publish.push", "refs/heads/local-main:refs/heads/review")
+				runGitCmd(t, f.local, "config", "remote.publish.fetch", "+refs/heads/review:refs/heads/unrelated")
+			case "first":
+				runGitCmd(t, f.local, "checkout", "-b", "new")
+				runGitCmd(t, f.local, "config", "remote.company.fetch", "+refs/heads/new:refs/heads/unrelated")
+			default:
+				runGitCmd(t, f.local, "config", "--add", "remote.company.fetch", "+refs/heads/release:refs/heads/unrelated")
+			}
+			before := revParse(t, f.local, "HEAD")
+			var success bool
+			switch step {
+			case "startup":
+				success = NewGitService().Pull(f.local).Success
+			case "progress":
+				success = progress.PullWithProgress(f.local, step).Success
+			default:
+				success = progress.SyncWithProgress(f.local, step, false, false).Success
+			}
+			if success || revParse(t, f.local, "unrelated") != private || revParse(t, f.local, "HEAD") != before ||
+				revParse(t, f.remote, "release") != remote || runGitOutput(t, f.remote, "for-each-ref", "refs/heads/new", "refs/heads/review") != "" {
+				t.Fatalf("unsafe %s mapping accepted or changed a branch", step)
+			}
+		})
+	}
+}
