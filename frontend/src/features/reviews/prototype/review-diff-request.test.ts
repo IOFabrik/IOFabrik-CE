@@ -1,8 +1,8 @@
 import { CancellablePromise } from '@wailsio/runtime';
 import { describe, expect, it, vi } from 'vitest';
 
-import { CaptureFileComparison } from '../../../../bindings/iofabrik/services/gitservice';
-import { ComparisonRevision, FileComparisonCapture, RawDiffResult } from '../../../../bindings/iofabrik/services/models';
+import { CaptureACDComparison, CaptureFileComparison } from '../../../../bindings/iofabrik/services/gitservice';
+import { ACDComparisonCapture, ACDComparisonFileDiff, ComparisonRevision, FileComparisonCapture, RawDiffResult } from '../../../../bindings/iofabrik/services/models';
 import '../../../viewers/registry/diff-builtins';
 import { resolveDiffViewer } from '../../../viewers/registry/diff-registry';
 import { binaryReviewFiles } from './review-binary-fixtures';
@@ -13,6 +13,7 @@ import type { ReviewFile, ReviewSubject } from './review-state';
 vi.mock('../../../../bindings/iofabrik/services/gitservice', async importOriginal => ({
   ...await importOriginal<typeof import('../../../../bindings/iofabrik/services/gitservice')>(),
   CaptureFileComparison: vi.fn(),
+  CaptureACDComparison: vi.fn(),
 }));
 
 const subject: ReviewSubject = {
@@ -157,6 +158,60 @@ describe('review diff requests', () => {
     expect(unavailable.request.newSide).toBeUndefined();
     expect(unavailable.error).toBe('Could not read the captured image.');
   });
+});
+
+it.each([
+  ['Controller.ACD', false],
+  ['Controller.preview/manifest.json', false],
+  ['Controller.preview/RSLogix5000Content/.gitattributes', false],
+  ['Controller.preview/RSLogix5000Content/Controller.xml', true],
+] as const)('requires Raw for %s only if the viewer offers that comparison', async (path, readable) => {
+  const capture = new ACDComparisonCapture();
+  capture.oldRevision.previewPath = capture.newRevision.previewPath = 'Controller.preview';
+  const revision = new ComparisonRevision({ path, state: 'present' });
+  capture.fileDiffs = [new ACDComparisonFileDiff({
+    oldRevision: revision, newRevision: revision,
+    fileDiff: new RawDiffResult({ binary: path.endsWith('.ACD') }),
+  })];
+  vi.mocked(CaptureACDComparison).mockImplementation(() => CancellablePromise.resolve(capture));
+  const version = (ref: string) => ({ state: 'present' as const, fingerprint: ref, ref, path: 'Controller.ACD' });
+  const pairs = await captureReviewComparisons('/project', {
+    ...textFile, format: 'acd', path: 'Controller.ACD', base: version('base'), current: version('target'), incoming: version('source'),
+  }, subject, new AbortController().signal);
+  expect(pairs.map(pair => pair.rawAvailable)).toEqual([readable, readable]);
+});
+
+it('keeps both captured L5X conflict panels in the PLC viewer after a file extension change', async () => {
+  const version = (ref: string, path: string) => ({ state: 'present' as const, fingerprint: ref, ref, path });
+  vi.mocked(CaptureFileComparison).mockImplementation(() => CancellablePromise.resolve(new FileComparisonCapture({
+    oldRevision: new ComparisonRevision({ state: 'present' }), newRevision: new ComparisonRevision({ state: 'present' }),
+  })));
+  const pairs = await captureReviewComparisons('/project', {
+    ...l5xFile, base: version('base', 'logic.L5X'), current: version('target', 'logic.L5X'), incoming: version('source', 'logic.txt'),
+  }, subject, new AbortController().signal);
+  expect(pairs.map(pair => resolveDiffViewer(pair.request)?.id)).toEqual(['l5x', 'l5x']);
+});
+
+it('requests the pinned L5X bytes again after an unavailable revision is restored', async () => {
+  const version = (ref: string) => ({ state: 'present' as const, fingerprint: ref, ref, path: 'logic.L5X' });
+  const capture = vi.mocked(CaptureFileComparison);
+  capture.mockClear();
+  capture.mockImplementationOnce(() => CancellablePromise.resolve(new FileComparisonCapture({
+    newRevision: new ComparisonRevision({ state: 'unavailable', error: 'The saved file is missing.' }),
+    fileDiff: new RawDiffResult({ hasError: true }),
+  }))).mockImplementation(() => CancellablePromise.resolve(new FileComparisonCapture({
+    newRevision: new ComparisonRevision({ state: 'present', content: '<Controller />' }),
+  })));
+  const load = () => captureReviewComparisons('/project', {
+    ...l5xFile, conflicted: false, current: version('target'), merged: version('result'),
+  }, subject, new AbortController().signal);
+  const [unavailable] = await load();
+  expect(unavailable.error).toBe('The saved file is missing.');
+  expect(unavailable.request.capture).toBeUndefined();
+  const [restored] = await load();
+  expect(restored.request.capture?.kind).toBe('l5x');
+  expect(restored.resultContent).toBe('<Controller />');
+  expect(capture.mock.calls[1]).toEqual(capture.mock.calls[0]);
 });
 
 it.each(binaryReviewFiles)('routes live $path conflicts and deletions using only captured bytes', async (file) => {

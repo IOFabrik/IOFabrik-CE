@@ -1,5 +1,6 @@
 import { CaptureACDComparison, CaptureFileComparison } from '../../../../bindings/iofabrik/services/gitservice';
-import { ComparisonRevision, ComparisonSourceKind, FileComparisonCapture, RawDiffResult } from '../../../../bindings/iofabrik/services/models';
+import { type ACDComparisonCapture, ComparisonRevision, ComparisonSourceKind, FileComparisonCapture, RawDiffResult } from '../../../../bindings/iofabrik/services/models';
+import { acdRawPaths } from '../../../viewers/components/diff/acd-comparison-path';
 import type { DiffRenderRequest, DiffSide } from '../../../viewers/registry/diff-registry';
 import { makeReviewACDCapture } from './review-acd-capture';
 import { fixturePatch } from './review-patch';
@@ -21,6 +22,11 @@ function comparisonRevision(path: string, version: ReviewVersion): ComparisonRev
     case 'absent': return new ComparisonRevision({ state: 'absent', sourceKind: ComparisonSourceKind.ComparisonSourceAbsent, path, revision: version.fingerprint });
     case 'unavailable': return new ComparisonRevision({ state: 'unavailable', sourceKind: ComparisonSourceKind.ComparisonSourceUnavailable, path, error: version.error });
   }
+}
+
+function hasRawACDComparison(capture: ACDComparisonCapture): boolean {
+  return capture.fileDiffs.some(record => !record.fileDiff.hasError && acdRawPaths(capture, record)
+    && record.oldRevision.state !== 'unavailable' && record.newRevision.state !== 'unavailable');
 }
 
 function capturedBinarySide(revision: ComparisonRevision): DiffSide | undefined {
@@ -54,7 +60,7 @@ export function reviewDiffRequests(file: ReviewFile, subject: ReviewSubject): Re
     if (file.format === 'acd') {
       const capture = makeReviewACDCapture({ ...file, path: newPath, previousPath: renamedFrom }, before, after, error, availability?.prettyError);
       request.capture = { kind: 'acd', value: capture };
-      return { ...comparison, rawAvailable: capture.fileDiffs.some(record => !record.fileDiff.hasError) };
+      return { ...comparison, rawAvailable: hasRawACDComparison(capture) };
     }
     if (file.format === 'binary') {
       request.oldSide = binarySide(oldPath, before);
@@ -107,11 +113,14 @@ export function captureReviewComparisons(repoPath: string, file: ReviewFile, sub
         const capture = await CaptureACDComparison(repoPath, pair).cancelOn(signal);
         if (capture.hasError) return { ...comparison, error: capture.error || 'Could not load the captured comparison.' };
         request.capture = { kind: 'acd', value: capture };
-        return { ...comparison, rawAvailable: capture.fileDiffs.some(record => !record.fileDiff.hasError) };
+        return { ...comparison, rawAvailable: hasRawACDComparison(capture) };
       }
 
       const capture = await CaptureFileComparison(repoPath, pair).cancelOn(signal);
       if (capture.hasError) return { ...comparison, error: capture.error || 'Could not load the captured comparison.' };
+      if (file.format === 'l5x' && (capture.oldRevision.state === 'unavailable' || capture.newRevision.state === 'unavailable')) {
+        return { ...comparison, error: capture.oldRevision.error || capture.newRevision.error || capture.fileDiff.error || 'Could not load the saved file.' };
+      }
       if (file.format === 'binary' || capture.oldRevision.binary || capture.newRevision.binary) {
         request.oldSide = capturedBinarySide(capture.oldRevision);
         request.newSide = capturedBinarySide(capture.newRevision);
