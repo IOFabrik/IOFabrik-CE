@@ -185,6 +185,11 @@ func cancelSyncSession(runner gitAdminPathRunner, store *integrationSessionStore
 	repo := session.OpenProjectPath
 
 	if mergeInProgress(runner, repo) {
+		// Abort restores staged deletions, even over newly created ignored
+		// files. Check those destinations just as we do for forward checkout.
+		if err := checkReviewAdditions(runner, repo, session.FeatureOIDBeforeMerge); err != nil {
+			return err
+		}
 		if abort := runner.RunGit(repo, "merge", "--abort"); !abort.Success {
 			return fmt.Errorf("Couldn't cancel the merge. Close and reopen the project, then try again.")
 		}

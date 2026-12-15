@@ -105,7 +105,7 @@ func (s *IntegrationSessionService) prepareReviewTree(session integrationSession
 
 // read-tree can overwrite ignored files. Compare the destination with the
 // current index, then check every incoming path and its parent directories.
-func checkReviewAdditions(git *CommandRunner, repo, tree string) error {
+func checkReviewAdditions(git gitAdminPathRunner, repo, tree string) error {
 	added := git.RunGit(repo, "diff", "--cached", "--no-ext-diff", "--no-renames", "--name-only", "--diff-filter=D", "-z", tree, "--")
 	if !added.Success {
 		return fmt.Errorf(reviewUnreadable)
@@ -124,7 +124,7 @@ func checkReviewAdditions(git *CommandRunner, repo, tree string) error {
 				continue
 			}
 			if err != nil || part == file || !info.IsDir() {
-				return fmt.Errorf("An incoming file would replace work in this project. Move the local file to a safe place before trying again.")
+				return fmt.Errorf("A file in this project would be overwritten. Move the local file to a safe place before trying again.")
 			}
 		}
 	}

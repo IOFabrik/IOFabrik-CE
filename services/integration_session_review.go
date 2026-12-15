@@ -527,6 +527,9 @@ func captureSessionReview(runner *CommandRunner, session *integrationSession) er
 // A terminal or a crash after merge --abort can leave only the record.
 // Dismissal is metadata-only. Never abort a replacement operation.
 func reviewEnded(git gitAdminPathRunner, session integrationSession) bool {
+	if removedSyncOwner(git, session) {
+		return true
+	}
 	if session.Plan != nil && session.MergeIdentity == "" {
 		return false
 	}
@@ -578,6 +581,9 @@ func (s *IntegrationSessionService) GetSessionReview(id string) SessionReview {
 	session, err = s.store.load(id)
 	if err != nil || !sessionUsesOpenProject(session) {
 		return SessionReview{Error: reviewUnreadable, Files: []SessionReviewFile{}}
+	}
+	if removedSyncOwner(s.git, session) {
+		return SessionReview{Ended: true, Error: removedOwnerMessage, Files: []SessionReviewFile{}}
 	}
 	if session.Review == nil {
 		message := session.Error

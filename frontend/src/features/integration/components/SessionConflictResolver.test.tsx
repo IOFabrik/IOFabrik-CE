@@ -115,6 +115,16 @@ describe('Session file review', () => {
     expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
     expect(api.SaveSessionChoice).not.toHaveBeenCalled();
   });
+  it('offers only a metadata close when the original working copy was removed', async () => {
+    api.GetSessionReview.mockResolvedValue({ files: [], ended: true, error: 'The original working copy was removed.' });
+    display();
+    expect(await screen.findByRole('alert')).toHaveTextContent('The original working copy was removed.');
+    expect(screen.queryByRole('button', { name: 'Sync' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Close ended review' }));
+    expect(api.cancelSync).toHaveBeenCalledWith(true);
+    expect(api.CaptureFileComparison).not.toHaveBeenCalled();
+  });
+
   it('can dismiss an ended merge without offering another abort or save', async () => {
     api.GetSessionReview.mockResolvedValue({ ...review, error: 'Project changed', ended: true });
     display();

@@ -487,8 +487,13 @@ func TestUnknownSyncPushFailureRetainsConflictFreeResult(t *testing.T) {
 	if err := os.Remove(filepath.Join(fixture.local, ".git", "hooks", "pre-push")); err != nil {
 		t.Fatal(err)
 	}
+	runGitCmd(t, fixture.local, "tag", "-a", "only-here", "-m", "private version")
+	runGitCmd(t, fixture.local, "config", "push.followTags", "true")
 	if result := service.ShareSession(sessions[0].SessionID); !result.Success {
 		t.Fatal(result.Error)
+	}
+	if got := runGitOutput(t, fixture.remote, "tag", "--list"); got != "" {
+		t.Fatalf("sharing the saved branch also published tags: %q", got)
 	}
 }
 
@@ -981,5 +986,118 @@ func TestSyncHonorsAutomaticMergeHook(t *testing.T) {
 	sessions := service.ListSessions(f.local)
 	if len(sessions) != 1 || !service.CancelSession(sessions[0].SessionID).Success || runGitOutput(t, f.local, "status", "--porcelain") != "" {
 		t.Fatal("could not restore after a rejected merge")
+	}
+}
+
+func TestSessionReviewCancelProtectsIgnoredFiles(t *testing.T) {
+	for _, kind := range []string{"sync", "recovery"} {
+		t.Run(kind, func(t *testing.T) {
+			var service *IntegrationSessionService
+			var repo, id string
+			if kind == "sync" {
+				f := newDefaultSyncFixture(t, true)
+				repo, service = f.local, newTestIntegrationService(t)
+				runGitCmd(t, f.peer, "rm", "shared.txt")
+				runGitCmd(t, f.peer, "commit", "-m", "remove file")
+				runGitCmd(t, f.peer, "push", "origin", "release")
+				commitFileAt(t, repo, "local.txt", "local\n", "diverge")
+				plantFailingHooks(t, repo, t.TempDir(), "pre-merge-commit")
+				if r := NewProgressService(service).SyncWithProgress(repo, "cancel", false, false); r.Success {
+					t.Fatal("expected a pending merge")
+				}
+				id = service.ListSessions(repo)[0].SessionID
+			} else {
+				s, old, _ := newRetiredMergeFixture(t)
+				service, repo, id = s, old.OpenProjectPath, old.SessionID
+				runGitCmd(t, repo, "rm", "shared.txt")
+			}
+			exclude := filepath.Join(t.TempDir(), "exclude")
+			runGitCmd(t, repo, "config", "core.excludesFile", exclude)
+			if err := os.WriteFile(exclude, []byte("/shared.txt\n"), 0644); err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(repo, "shared.txt")
+			if err := os.WriteFile(path, []byte("my unsaved work\n"), 0644); err != nil {
+				t.Fatal(err)
+			}
+			if result := service.RecoverSessions(); !result.Success || service.GetSessionReview(id).Error != "" {
+				t.Fatalf("recovery failed: %+v %s, status %q", result, service.GetSessionReview(id).Error, runGitOutput(t, repo, "status", "--porcelain"))
+			}
+			if service.CancelSession(id).Success || !mergeInProgress(service.git, repo) {
+				t.Fatal("restored a file over ignored work")
+			}
+			if data, err := os.ReadFile(path); err != nil || string(data) != "my unsaved work\n" {
+				t.Fatal("lost ignored work")
+			}
+			if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+			if r := service.CancelSession(id); !r.Success || runGitOutput(t, repo, "status", "--porcelain") != "" {
+				t.Fatalf("safe retry failed: %+v", r)
+			}
+		})
+	}
+}
+
+func TestSyncRemovedReviewOwner(t *testing.T) {
+	for _, step := range []string{"draft", "saved"} {
+		t.Run(step, func(t *testing.T) {
+			f := newDefaultSyncFixture(t, true)
+			service := newTestIntegrationService(t)
+			linked := filepath.Join(t.TempDir(), "linked")
+			f.createConflict(t)
+			runGitCmd(t, f.local, "worktree", "add", "-b", "linked", linked)
+			runGitCmd(t, linked, "branch", "--set-upstream-to=company/release", "linked")
+			if result := NewProgressService(service).SyncWithProgress(linked, "linked", false, false); result.Outcome != syncOutcomeNeedsDecisions {
+				t.Fatal(result)
+			}
+			id := service.ListSessions(linked)[0].SessionID
+			if step == "saved" {
+				if result := chooseAndFinishReview(t, service, id, "shared.txt", "incoming"); !result.Success {
+					t.Fatal(result)
+				}
+			}
+			local, remote := revParse(t, f.local, "linked"), revParse(t, f.remote, "release")
+			// A detached drive is still registered. Its choices must survive.
+			if err := os.Rename(linked, linked+"-offline"); err != nil {
+				t.Fatal(err)
+			}
+			if !service.RecoverSessions().Success || len(service.ListSessions(f.local)) != 0 || service.CloseEndedReview(id).Success || service.checkProjectWrite(f.local) == nil {
+				t.Fatal("an offline worktree lost its review")
+			}
+			if err := os.Rename(linked+"-offline", linked); err != nil {
+				t.Fatal(err)
+			}
+			runGitCmd(t, f.local, "worktree", "remove", linked)
+			if !service.RecoverSessions().Success || len(service.ListSessions(f.local)) != 1 || !service.GetSessionReview(id).Ended {
+				t.Fatal("removed worktree left no way to close the review")
+			}
+			if service.ShareSession(id).Success || service.FinishSession(id, "incoming").Success ||
+				!service.CloseEndedReview(id).Success || service.checkProjectWrite(f.local) != nil ||
+				revParse(t, f.local, "linked") != local || revParse(t, f.remote, "release") != remote {
+				t.Fatal("closing a removed review changed a branch or left a write guard")
+			}
+		})
+	}
+}
+
+func TestSyncGuardsStandaloneProgressOperations(t *testing.T) {
+	f := newDefaultSyncFixture(t, true)
+	service := newTestIntegrationService(t)
+	progress := NewProgressService(service)
+	before, remote := f.createConflict(t)
+	if r := progress.SyncWithProgress(f.local, "draft", false, false); r.Outcome != syncOutcomeNeedsDecisions {
+		t.Fatal(r)
+	}
+	id := service.ListSessions(f.local)[0].SessionID
+	if r := progress.PullWithProgress(f.local, "pull"); r.Success || !strings.Contains(r.Error, "review") ||
+		mergeInProgress(service.git, f.local) || revParse(t, f.local, "HEAD") != before {
+		t.Fatal("a standalone update bypassed the draft")
+	}
+	if r := chooseAndFinishReview(t, service, id, "shared.txt", "incoming"); !r.Success {
+		t.Fatal(r)
+	}
+	if r := progress.PushWithProgress(f.local, "push"); r.Success || !strings.Contains(r.Error, "review") || revParse(t, f.remote, "release") != remote {
+		t.Fatal("a standalone share bypassed the session")
 	}
 }

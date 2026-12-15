@@ -145,8 +145,10 @@ export default function SessionConflictResolver({ session, renderShell }: {
       </button>)}
     </div>
     <footer className="space-y-2 border-t border-shell-divider p-4 text-xs text-theme-secondary">
-      <p role="status">{outstanding ? `${outstanding} still need a choice.` : 'Save these changes on this computer.'}</p>
-      <Button className="w-full" disabled={blocked || outstanding > 0} onClick={() => void finish(false)}>{subject.actionLabel}</Button>
+      {!review?.ended && <>
+        <p role="status">{outstanding ? `${outstanding} still need a choice.` : 'Save these changes on this computer.'}</p>
+        <Button className="w-full" disabled={blocked || outstanding > 0} onClick={() => void finish(false)}>{subject.actionLabel}</Button>
+      </>}
       {review?.ended
         ? <Button className="w-full" variant="secondary" disabled={busy} onClick={() => void finish(true)}>Close ended review</Button>
         : <Button className="w-full" variant="secondary" disabled={!canCancel} onClick={() => setConfirm(true)}>Cancel {operation}</Button>}
@@ -166,7 +168,7 @@ export default function SessionConflictResolver({ session, renderShell }: {
     </div>
     {(review?.error || error || session.error || pairs?.some(pair => pair.error)) &&
       <div role="alert" className="flex items-center justify-between gap-2 p-3 text-sm text-theme-secondary">
-        {review?.ended ? 'This merge has ended. Close the review to keep the project as it is.'
+        {review?.ended && review.files.length > 0 ? 'This merge has ended. Close the review to keep the project as it is.'
           : review?.error || error || session.error || 'Some comparisons could not load.'}
         <Button size="sm" variant="secondary" disabled={busy} onClick={() => {
           setError('');
@@ -183,7 +185,7 @@ export default function SessionConflictResolver({ session, renderShell }: {
       onView={changeView} onChoose={(side, checked) => void saveChoice(file.path, checked ? side : '')} />
       : review && !file ? <p className="p-4 text-sm">There are no files left to review.</p>
         : !error && <LoadingState message="Loading the review…" />}
-    {file?.conflicted && <p className="border-t border-shell-divider p-3 text-xs text-theme-secondary">
+    {file?.conflicted && !review?.ended && <p className="border-t border-shell-divider p-3 text-xs text-theme-secondary">
       {session.hasResult ? 'Your choices are locked. Retry saving or cancel this review.'
         : view.rawRequired && !view.rawOpened ? 'Open the raw diff before choosing a version.'
         : file.current.state === 'absent' || file.incoming.state === 'absent'

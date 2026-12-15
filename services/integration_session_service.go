@@ -139,6 +139,9 @@ func (s *IntegrationSessionService) GuardProjectWrites(files *FileSystemService,
 // operate on its sibling's review, so tell the user where to resume it.
 func activeReviewError(active integrationSession, repo string) error {
 	if sessionUsesOpenProject(active) && normalizeRepositoryKey(repo) != normalizeRepositoryKey(active.OpenProjectPath) {
+		if _, err := os.Stat(active.OpenProjectPath); os.IsNotExist(err) {
+			return fmt.Errorf("The original working copy is unavailable. Reconnect it or close its review if it was removed.")
+		}
 		return fmt.Errorf("Open %s and finish or cancel its review before changing this project.", active.OpenProjectPath)
 	}
 	return fmt.Errorf("Finish or cancel the current review before changing this project.")
@@ -247,6 +250,31 @@ func (s *IntegrationSessionService) GetSessionState(sessionID string) Integratio
 	return s.snapshot(session)
 }
 
+// A draft or saved result can outlive a removed linked worktree. Only offer
+// to close its record when Git confirms that the path is no longer registered.
+// A temporarily disconnected working copy still owns its review.
+func removedSyncOwner(git gitAdminPathRunner, session integrationSession) bool {
+	if !sessionIsDefaultSync(session) || !(session.State == integrationStateUpdated ||
+		session.Plan != nil && session.State == integrationStateNeedsDecisions) {
+		return false
+	}
+	if _, err := os.Stat(session.OpenProjectPath); !os.IsNotExist(err) {
+		return false
+	}
+	list := git.RunGit(session.RepositoryCommonDir, "worktree", "list", "--porcelain", "-z")
+	if !list.Success || !strings.HasPrefix(list.Stdout, "worktree ") {
+		return false
+	}
+	for _, field := range strings.Split(list.Stdout, "\x00") {
+		if path, ok := strings.CutPrefix(field, "worktree "); ok && sameWorkingCopy(path, session.OpenProjectPath) {
+			return false
+		}
+	}
+	return true
+}
+
+const removedOwnerMessage = "The original working copy was removed. Close this review to continue. Saved work stays on its branch."
+
 // ListSessions limits open-project reviews to the worktree that owns them.
 // Isolated workspaces still belong to the common repository.
 func (s *IntegrationSessionService) ListSessions(repoPath string) []IntegrationSessionSnapshot {
@@ -262,10 +290,16 @@ func (s *IntegrationSessionService) ListSessions(repoPath string) []IntegrationS
 		return snapshots
 	}
 	for _, session := range sessions {
-		if session.RepositoryCommonDir == identity && (!sessionUsesOpenProject(session) ||
-			normalizeRepositoryKey(repoPath) == normalizeRepositoryKey(session.OpenProjectPath)) {
-			snapshots = append(snapshots, s.snapshot(session))
+		if session.RepositoryCommonDir != identity {
+			continue
 		}
+		if sessionUsesOpenProject(session) && !sameWorkingCopy(repoPath, session.OpenProjectPath) {
+			if !removedSyncOwner(s.git, session) {
+				continue
+			}
+			session.State, session.Error = integrationStateFailed, removedOwnerMessage
+		}
+		snapshots = append(snapshots, s.snapshot(session))
 	}
 	return snapshots
 }
@@ -341,7 +375,7 @@ func (s *IntegrationSessionService) shareLocked(session integrationSession, run 
 		return fail(err.Error())
 	}
 	refspec := session.FeatureOIDAfterMerge + ":" + session.ShareRef
-	if !run("push", "--progress", "--", session.RemoteName, refspec).Success {
+	if !run("push", "--progress", "--no-follow-tags", "--recurse-submodules=no", "--", session.RemoteName, refspec).Success {
 		if first {
 			return failedOp("Could not publish this branch. Check your connection and access, then try Sync again.")
 		}
