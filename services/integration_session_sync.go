@@ -1,6 +1,7 @@
 package services
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -75,7 +76,7 @@ func (s *IntegrationSessionService) beginSync(repoPath string, target syncTarget
 		UpdateKind:            integrationUpdateKindDefaultSync,
 		SourceRef:             target.sourceRef,
 		SourceOID:             target.sourceOID,
-		DestinationRef:        target.remoteTrackingRef,
+		DestinationRef:        target.pullRef,
 		DestinationOID:        remoteOID,
 		RemoteName:            target.pushRemoteName,
 		RemoteDestinationRef:  target.remoteTrackingRef,
@@ -213,13 +214,20 @@ func resolveSyncTarget(runner *CommandRunner, repoPath string) (syncTarget, erro
 	}
 	branch := strings.TrimPrefix(target.sourceRef, "refs/heads/")
 	target.sourceOID = strings.TrimSpace(runner.RunGit(repoPath, "rev-parse", "--verify", target.sourceRef+"^{commit}").Stdout)
-	target.pullRemoteName, target.pullRef, _ = configuredBranchUpstream(runner, repoPath, branch)
-	if target.sourceOID == "" || target.pullRemoteName == "" {
+	var ok bool
+	target.pullRemoteName, target.pullRef, ok = configuredBranchUpstream(runner, repoPath, branch)
+	if target.sourceOID == "" || !ok {
 		return target, fmt.Errorf("The branch's Sync connection could not be read. Check Repository Settings and try again.")
+	}
+	if target.pullRef == "" {
+		return target, nil // Only an absent upstream allows first publication.
 	}
 	target.remoteTrackingRef = strings.TrimSpace(runner.RunGit(repoPath, "for-each-ref", "--format=%(upstream)", target.sourceRef).Stdout)
 	if target.remoteTrackingRef == "" {
-		target.remoteTrackingRef = "refs/remotes/" + target.pullRemoteName + "/" + strings.TrimPrefix(target.pullRef, "refs/heads/")
+		// A custom fetch mapping may already use origin/<branch> for another
+		// branch. Keep the fetched commit available for recovery in a private ref.
+		key := sha256.Sum256([]byte(target.pullRemoteName + "\x00" + target.pullRef))
+		target.remoteTrackingRef = fmt.Sprintf("refs/iofabrik/sync/%x", key)
 	}
 	target.pushRemoteName, target.shareRef = resolveBranchPushTarget(runner, repoPath, target.sourceRef)
 	if target.pushRemoteName == "" {
