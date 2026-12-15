@@ -119,6 +119,26 @@ func TestPrepareChangeRequestMergeUsesCapturedTipsAndGitHubInventory(t *testing.
 	}
 }
 
+func TestChangeRequestMergeDoesNotInventOneBaseForCrissCrossConflicts(t *testing.T) {
+	f := newChangeRequestFixture(t)
+	repo := f.AuthorPath
+	merge := func(first, second, contents string) string {
+		writeChangeRequestFile(t, repo, "shared.txt", contents)
+		runGitCmd(t, repo, "add", "shared.txt")
+		tree := gitOutput(t, repo, "write-tree")
+		return gitOutput(t, repo, "commit-tree", tree, "-p", first, "-p", second, "-m", "Merge both ancestors")
+	}
+	source := merge(f.HeadOID, f.AdvancedMainOID, "source\n")
+	target := merge(f.AdvancedMainOID, f.HeadOID, "target\n")
+	runGitCmd(t, repo, "push", "origin", source+":refs/pull/44/head", target+":refs/heads/release")
+	svc := NewGitService()
+	snapshot := svc.EnsureChangeRequestSnapshotsLocal(f.ConsumerPath, 44, "release", source, false)
+	result := svc.PrepareChangeRequestMerge(f.ConsumerPath, snapshot.Snapshot, []GitHubChangeRequestFile{{Path: "shared.txt"}})
+	if len(result.Files) != 1 || result.Files[0].Conflict == nil || result.Files[0].Conflict.Base.State != "unavailable" {
+		t.Fatalf("ambiguous base presented as verified: %+v", result)
+	}
+}
+
 func TestChangeRequestMediaUsesVerifiedBytesAboveTextLimit(t *testing.T) {
 	fixture := cachedComparisonLFSFixture(t, "default")
 	body := bytes.Repeat([]byte{0xff, 0, 'x'}, 4<<20)

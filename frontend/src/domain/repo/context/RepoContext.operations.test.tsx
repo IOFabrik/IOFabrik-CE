@@ -15,6 +15,7 @@ const {
   Branches,
   GetMergeState,
   GetConflictedFiles,
+  CreateChangeRequest,
   GetChangeRequest,
   ListChangeRequestFiles,
   EnsureChangeRequestSnapshotsLocal,
@@ -59,6 +60,7 @@ const {
   Branches: vi.fn(),
   GetMergeState: vi.fn(),
   GetConflictedFiles: vi.fn(),
+  CreateChangeRequest: vi.fn(),
   GetChangeRequest: vi.fn(),
   ListChangeRequestFiles: vi.fn(),
   EnsureChangeRequestSnapshotsLocal: vi.fn(),
@@ -170,6 +172,7 @@ vi.mock('../../../../bindings/iofabrik/services/githubservice', () => ({
   RepoClone: vi.fn(),
   RepoCreateFromLocal: vi.fn(),
   ListUserOrganizations: vi.fn(),
+  CreateChangeRequest,
   GetChangeRequest,
   ListChangeRequestFiles,
 }));
@@ -341,6 +344,25 @@ describe('RepoContext project operations', () => {
     vi.mocked(ListDirectoryWithOptions).mockResolvedValue(new DirectoryContents({ entries: [] }));
     vi.mocked(ListSessions).mockResolvedValue([]);
     vi.mocked(GetSessionConflicts).mockResolvedValue(new SessionConflictSnapshot());
+  });
+
+  it('finishes creation while the new review is downloading its snapshot', async () => {
+    let api: ReturnType<typeof useRepo> | null = null;
+    const request = { number: 42, baseRefName: 'main', headRefOid: 'head', isCrossRepository: false };
+    CreateChangeRequest.mockResolvedValueOnce({ success: true, changeRequest: request });
+    GetChangeRequest.mockResolvedValueOnce({ success: true, changeRequest: request });
+    ListChangeRequestFiles.mockResolvedValueOnce({ success: true, files: [], totalFiles: 0, isTruncated: false });
+    let finish!: (value: unknown) => void;
+    EnsureChangeRequestSnapshotsLocal.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    renderHarness(value => { api = value; });
+    await act(async () => { await api!.openRepo('/tmp/project'); });
+    await act(async () => {
+      await api!.createChangeRequest({ sourceBranch: 'work', targetBranch: 'main', title: 'Update mixer', body: '' });
+    });
+    expect(api!.isCreatingChangeRequest).toBe(false);
+    expect(api!.selectedChangeRequest?.number).toBe(42);
+    expect(api!.isPreparingChangeRequestSnapshot).toBe(true);
+    await act(async () => { finish({ success: false, errorCode: 'snapshot_unavailable' }); });
   });
 
   it.each([

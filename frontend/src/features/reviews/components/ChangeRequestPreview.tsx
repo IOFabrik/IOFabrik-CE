@@ -140,7 +140,8 @@ function ChangeRequestPreview({
   }
 
   const merged = Boolean(showMerged && row?.merged);
-  const plc = acdComparisonPath(file.path) || fileKindFromPath(file.path) === 'l5x';
+  const acd = acdComparisonPath(file.path);
+  const plc = acd ? !merged || !acd.relative : fileKindFromPath(file.path) === 'l5x';
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-theme-default bg-viewer-header px-4 py-1">

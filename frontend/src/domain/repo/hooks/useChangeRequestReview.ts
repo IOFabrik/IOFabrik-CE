@@ -51,6 +51,7 @@ export function useChangeRequestReview(repoPath: string | null, requests: GitHub
   const [review, setReview] = useState(empty);
   const load = useRef(0);
   const check = useRef(0);
+  const pendingFocus = useRef(false);
   const selection = useRef(0);
   const current = useRef(review);
   current.current = review;
@@ -58,6 +59,7 @@ export function useChangeRequestReview(repoPath: string | null, requests: GitHub
   const returnToChangeRequestOverview = useCallback(() => {
     load.current++;
     check.current++;
+    pendingFocus.current = false;
     setReview(empty);
   }, []);
 
@@ -68,7 +70,11 @@ export function useChangeRequestReview(repoPath: string | null, requests: GitHub
 
   const checkChangeRequestUpdates = useCallback(async () => {
     const { selectedChangeRequest: request, changeRequestSnapshot, isRefreshingChangeRequest } = current.current;
-    if (!repoPath || !request || !changeRequestSnapshot || isRefreshingChangeRequest) return;
+    if (!repoPath || !request || !changeRequestSnapshot) return;
+    if (isRefreshingChangeRequest) {
+      pendingFocus.current = true;
+      return;
+    }
     const id = ++check.current;
     const result = await GetChangeRequest(repoPath, request.number).catch(() => null);
     if (id !== check.current) return;
@@ -92,6 +98,12 @@ export function useChangeRequestReview(repoPath: string | null, requests: GitHub
     window.addEventListener('focus', onFocus);
     return () => window.removeEventListener('focus', onFocus);
   }, [checkChangeRequestUpdates, review.changeRequestSnapshot]);
+
+  useEffect(() => {
+    if (review.isRefreshingChangeRequest || !pendingFocus.current) return;
+    pendingFocus.current = false;
+    void checkChangeRequestUpdates();
+  }, [checkChangeRequestUpdates, review.isRefreshingChangeRequest]);
 
   const selectChangeRequest = useCallback(async (entry: number | GitHubChangeRequest, retryFilePath?: string) => {
     if (!repoPath) return;

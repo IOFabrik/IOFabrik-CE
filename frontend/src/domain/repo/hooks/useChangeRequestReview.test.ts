@@ -181,4 +181,23 @@ describe('Change Request review', () => {
     await act(async () => { finish(merge); await opening; });
     expect(hook.current.review).toMatchObject({ changeRequestMerge: merge, changeRequestRefreshFailed: true });
   });
+
+  it('coalesces focus events during refresh and checks the replacement snapshot', async () => {
+    const hook = mount();
+    await act(() => hook.current.selectChangeRequest(42));
+    let finish!: (value: unknown) => void;
+    prepare.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    let refresh!: Promise<void>;
+    await act(async () => { refresh = hook.current.selectChangeRequest(42); });
+    expect(hook.current.review.isRefreshingChangeRequest).toBe(true);
+    detail.mockResolvedValueOnce({ success: true, changeRequest: { ...request, headRefOid: 'moved' } });
+    act(() => {
+      window.dispatchEvent(new Event('focus'));
+      window.dispatchEvent(new Event('focus'));
+    });
+    expect(detail).toHaveBeenCalledTimes(4);
+    await act(async () => { finish({ files: [], conflictCount: 0 }); await refresh; });
+    expect(detail).toHaveBeenCalledTimes(5);
+    expect(hook.current.review.changeRequestStale).toBe(true);
+  });
 });

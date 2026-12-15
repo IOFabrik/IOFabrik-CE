@@ -2,6 +2,7 @@ package services
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"iofabrik/internal/acdpair"
@@ -43,7 +44,11 @@ func (g *GitService) PrepareChangeRequestMerge(repoPath string, snapshot ChangeR
 		repoPath: repoPath,
 		review:   LocalMergeReview{SourceRevision: head, TargetRevision: target},
 	}
-	if !draft.capture(runner, []string{snapshot.BaseOID}) {
+	// A criss-cross merge can have several best ancestors. Git may synthesize
+	// their base, so the shared viewer must not present one as the original.
+	resultBases := runner.RunGit(repoPath, "merge-base", "--all", target, head)
+	bases := strings.Fields(resultBases.Stdout)
+	if !resultBases.Success || !slices.Contains(bases, snapshot.BaseOID) || !draft.capture(runner, bases) {
 		return failed
 	}
 

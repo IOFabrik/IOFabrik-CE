@@ -26,6 +26,9 @@ export async function captureChangeRequestFile(
   const state = diff.fileStatus;
   const kind = fileKindFromPath(filePath);
   const acd = acdComparisonPath(filePath);
+  // A generated file has project navigation in Diff. Its own merged
+  // contents stay readable even if the owning ACD cannot be reconstructed.
+  const physicalPreview = acd?.relative && baseRef === headRef;
   if (!acd && (kind === 'image' || kind === 'pdf' || kind === 'model3d')) {
     // Change Requests allow larger media than the text comparison budget.
     // Hydration has already run against the exact supplying commits.
@@ -43,7 +46,8 @@ export async function captureChangeRequestFile(
   const after: ReviewVersion = { state: state === 'deleted' ? 'absent' : 'present',
     ref: headRef, path: filePath, fingerprint: headRef };
   const [comparison] = await captureReviewComparisons(repoPath, {
-    id: filePath, path: filePath, previousPath: oldPath, format: acd ? 'acd' : kind === 'l5x' ? 'l5x' : 'text',
+    id: filePath, path: filePath, previousPath: oldPath,
+    format: physicalPreview ? 'text' : acd ? 'acd' : kind === 'l5x' ? 'l5x' : 'text',
     status: state === 'added' || state === 'deleted' || state === 'renamed' ? state : 'modified',
     conflicted: false, base: before, current: before, incoming: after,
   }, subject, signal);

@@ -724,6 +724,24 @@ describe('ReviewsPage', () => {
     expect(ensureFileContent).toHaveBeenCalledTimes(1);
   });
 
+  it('previews the selected generated XML when its ACD project is unavailable', async () => {
+    const path = 'Mixer.preview/RSLogix5000Content/Controller.xml';
+    openCapturedReview(path);
+    showChangeRequestPreviewFiles = true;
+    const merged = { path, state: 'present', ref: 'tree', fingerprint: 'result' };
+    repoState.changeRequestMerge = { conflictCount: 0, files: [{ path, merged }] };
+    captureACD.mockResolvedValueOnce({ hasError: true, error: 'Project unavailable' });
+    captureFile.mockResolvedValueOnce({
+      oldRevision: { state: 'present' }, newRevision: { state: 'present', content: '<Controller />' }, fileDiff: {},
+    });
+    render(<ReviewsPage />);
+    expect(await screen.findByText('Project unavailable')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Merged Preview' }));
+    expect(await screen.findByText('<Controller />')).toBeVisible();
+    expect(captureFile).toHaveBeenCalledWith(repoState.repoPath, expect.objectContaining({ path, newRef: 'tree' }));
+    expect(captureACD).toHaveBeenCalledTimes(1);
+  });
+
   it('explains an unopenable file instead of mounting a viewer', async () => {
     repoState.changeRequestError = null;
     repoState.selectedChangeRequest = { number: 42, url: 'https://github.com/x/y/pull/42' } as GitHubChangeRequest;

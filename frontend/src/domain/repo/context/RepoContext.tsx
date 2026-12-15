@@ -2844,8 +2844,8 @@ const generateOperationId = useCallback((): string => {
     try {
       const result = await CreateChangeRequest(repoPath, options) as GitHubCreateChangeRequestResult;
       if (result.success && result.changeRequest?.number) {
-        await loadChangeRequests();
-        await selectChangeRequest(result.changeRequest);
+        void loadChangeRequests();
+        void selectChangeRequest(result.changeRequest);
       }
       return result;
     } catch (error) {
