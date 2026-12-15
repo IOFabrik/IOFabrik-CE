@@ -47,7 +47,17 @@ Choose **Browse changed files** to focus the file list. The button highlights th
 
 When an ACD and files in its matching preview folder change together, **Changed files** lists the ACD and shows how many preview files are hidden. To inspect those files, turn on **Show ACD preview changes** in **Settings** and expand the preview group under the ACD. Preview-only changes and changes with an uncertain match stay in the file list.
 
-**Diff** shows what the source branch changed since the branches split. **Merged Preview** shows the result for the selected file, including edits from the target branch. A clean file can have a preview even if another file has a conflict or GitHub returned a partial list. If a required ACD preview file has a conflict, the ACD row flags it and the viewer explains why the result is unavailable.
+## Compare a file
+
+**Diff** shows what the source branch changed since the branches split. In this example, the author turned on `IncludeSpeed` in the batch report.
+
+![Diff shows the change from false to true for IncludeSpeed.](../assets/change-request-source-diff.png)
+
+**Merged Preview** shows the result for the selected file, including edits from the target branch. Here the target changed the line to `Mixer 2`. The preview includes that edit and the author's change to `IncludeSpeed`.
+
+![Merged Preview shows Mixer 2 and IncludeSpeed enabled in the same file.](../assets/change-request-merged-preview.png)
+
+A clean file can have a preview even if another file has a conflict or GitHub returned a partial list. If a required ACD preview file has a conflict, the ACD row flags it and the viewer explains why the result is unavailable.
 
 For a conflict, compare **Changes from** each branch against the same starting version. Choose **Open on GitHub** to discuss the changes, submit a review, resolve conflicts, or merge.
 
