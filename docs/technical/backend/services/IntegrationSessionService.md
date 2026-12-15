@@ -32,9 +32,16 @@ default is now unknown. Cancelling leaves the project and its remotes untouched.
 Sync requires saved work and one active review at most per repository,
 including linked worktrees. It captures the current branch and revision, the
 configured upstream, and the publication destination. The pull and push
-remotes can differ. The app records a digest of the push URL so credentials
+remotes can differ. The app records a digest of each URL so credentials
 stay out of the session. A branch without an upstream can publish under its
-own name. Sync configures tracking after the push succeeds.
+own name only if that name is available. Sync sets tracking after Git
+confirms creation.
+
+When the upstream and sharing destination are the same branch at the same
+address, Sync verifies that the saved work includes the fetched revision.
+It requires that revision at the destination when writing. A retry recognizes
+a completed push and preserves a deleted or moved branch. A separate push
+address cannot be verified by asking the fetch server.
 
 When no fetch mapping covers the upstream, Sync stores the fetched commit under
 `refs/iofabrik/sync/`, keyed by the remote and branch. Recovery verifies that
@@ -42,7 +49,7 @@ commit without overwriting a tracking ref assigned to another branch. The
 review shows the configured pull branch. An invalid or ambiguous upstream
 stops Sync before it can fetch or publish. Sync rejects tracking rules
 that could move local branches, including rules on a separate push remote.
-If an older saved result has no verified sharing destination, choose
+If an older saved result lacks either connection identity, choose
 **Keep local** and start a fresh Sync.
 
 ## Review and save

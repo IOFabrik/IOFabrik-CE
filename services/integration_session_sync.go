@@ -15,6 +15,7 @@ type syncTarget struct {
 	sourceRef         string
 	sourceOID         string
 	pullRemoteName    string
+	pullIdentity      string
 	pullRef           string
 	pushRemoteName    string
 	pushIdentity      string
@@ -73,6 +74,7 @@ func (s *IntegrationSessionService) newSync(repo string, target syncTarget) (int
 		RemoteName:            target.pushRemoteName,
 		ShareRef:              target.shareRef,
 		PushIdentity:          target.pushIdentity,
+		PullIdentity:          target.pullIdentity,
 		Generation:            uint64(now),
 		CreatedAt:             now,
 		UpdatedAt:             now,
@@ -153,11 +155,11 @@ func fastForwardPullArgs(git *CommandRunner, repo string) ([]string, error) {
 	if !head.Success || !strings.HasPrefix(ref, "refs/heads/") {
 		return nil, fmt.Errorf("Switch to a branch before updating.")
 	}
-	remote, _, ok := configuredBranchUpstream(git, repo, strings.TrimPrefix(ref, "refs/heads/"))
+	remote, upstream, ok := configuredBranchUpstream(git, repo, strings.TrimPrefix(ref, "refs/heads/"))
 	if !ok || remote == "" || remote == "." {
 		return nil, fmt.Errorf("Check this branch's connection in Repository Settings before updating.")
 	}
-	if err := checkSyncTrackingRefs(git, repo, remote); err != nil {
+	if err := checkSyncTrackingRefs(git, repo, syncTarget{pullRemoteName: remote, pullRef: upstream}); err != nil {
 		return nil, err
 	}
 	return []string{"-c", mergeOptionsKey(ref) + "=--no-overwrite-ignore", "pull", "--ff-only", "--no-rebase", "--no-autostash", "--no-recurse-submodules"}, nil
@@ -256,15 +258,19 @@ func resolveSyncTarget(runner *CommandRunner, repoPath string) (syncTarget, erro
 	if target.pushRemoteName == "" || first && target.shareRef != target.sourceRef {
 		return target, fmt.Errorf("The branch's sharing destination could not be determined. Check its sharing settings before syncing.")
 	}
-	if err := checkSyncTrackingRefs(runner, repoPath, target.pullRemoteName, target.pushRemoteName); err != nil {
+	if err := checkSyncTrackingRefs(runner, repoPath, target); err != nil {
 		return target, err
 	}
-	target.pushIdentity = syncPushIdentity(runner, repoPath, target.pushRemoteName)
+	target.pushIdentity = syncEndpointIdentity(runner, repoPath, target.pushRemoteName, true)
 	if target.pushIdentity == "" {
 		return target, fmt.Errorf("Check this branch's sharing destination before syncing.")
 	}
 	if first {
 		return target, nil
+	}
+	target.pullIdentity = syncEndpointIdentity(runner, repoPath, target.pullRemoteName, false)
+	if target.pullIdentity == "" {
+		return target, fmt.Errorf("Check this branch's connection in Repository Settings before syncing.")
 	}
 	target.remoteTrackingRef = strings.TrimSpace(runner.RunGit(repoPath, "for-each-ref", "--format=%(upstream)", target.sourceRef).Stdout)
 	if target.remoteTrackingRef == "" {
@@ -358,21 +364,48 @@ func cleanForSync(git *CommandRunner, repo string) error {
 
 // Git can also update local tracking refs on push. Refuse mappings or
 // symbolic refs that would let either transfer move an unrelated local branch.
-func checkSyncTrackingRefs(git *CommandRunner, repo string, remotes ...string) error {
+func checkSyncTrackingRefs(git *CommandRunner, repo string, target syncTarget) error {
 	unsafe := fmt.Errorf("This connection could change another branch. Check the remote settings before syncing.")
-	for i, remote := range remotes {
-		if remote == "" || slices.Contains(remotes[:i], remote) {
+	type route struct{ remote, ref string }
+	pull := route{target.pullRemoteName, target.pullRef}
+	push := route{target.pushRemoteName, target.shareRef}
+	for _, connection := range []route{pull, push} {
+		if connection.remote == "" {
 			continue
 		}
-		mappings := git.RunGit(repo, "config", "--null", "--get-all", "remote."+remote+".fetch")
+		mappings := git.RunGit(repo, "config", "--null", "--get-all", "remote."+connection.remote+".fetch")
 		if !mappings.Success && mappings.ExitCode != 1 {
 			return unsafe
 		}
 		for _, spec := range strings.Split(mappings.Stdout, "\x00") {
-			_, dest, _ := strings.Cut(spec, ":")
-			if dest != "" && !strings.HasPrefix(dest, "refs/remotes/") {
+			source, dest, _ := strings.Cut(strings.TrimPrefix(spec, "+"), ":")
+			if dest == "" {
+				continue
+			}
+			if !strings.HasPrefix(dest, "refs/remotes/") {
 				return unsafe
 			}
+			// A push also updates tracking refs. A dangling alias is absent
+			// from for-each-ref, so inspect the actual destination directly.
+			if prefix, suffix, pattern := strings.Cut(source, "*"); pattern {
+				middle, ok := strings.CutPrefix(connection.ref, prefix)
+				if !ok {
+					continue
+				}
+				middle, ok = strings.CutSuffix(middle, suffix)
+				if !ok {
+					continue
+				}
+				dest = strings.Replace(dest, "*", middle, 1)
+			} else if source != connection.ref {
+				continue
+			}
+			if git.RunGit(repo, "symbolic-ref", "--quiet", dest).ExitCode != 1 {
+				return unsafe
+			}
+		}
+		if pull == push {
+			break
 		}
 	}
 	aliases := git.RunGit(repo, "for-each-ref", "--format=%(symref)", "refs/remotes/")
@@ -388,13 +421,23 @@ func checkSyncTrackingRefs(git *CommandRunner, repo string, remotes ...string) e
 }
 
 // Store only a digest. A configured URL can contain credentials.
-func syncPushIdentity(git *CommandRunner, repo, remote string) string {
-	url := git.RunGit(repo, "remote", "get-url", "--push", "--all", remote)
+func syncEndpointIdentity(git *CommandRunner, repo, remote string, push bool) string {
+	args := []string{"remote", "get-url", "--all"}
+	if push {
+		args = append(args, "--push")
+	}
+	url := git.RunGit(repo, append(args, remote)...)
 	value := strings.TrimSpace(url.Stdout)
 	if !url.Success || value == "" || strings.ContainsAny(value, "\r\n") {
 		return ""
 	}
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(value)))
+}
+
+// Only new, unsaved publication attempts can lack an upstream. Persisted
+// results need enough information to verify both endpoints after restart.
+func (session integrationSession) hasSyncRoute() bool {
+	return session.PushIdentity != "" && session.PullIdentity != "" && session.RemoteDestinationOID != "" && session.RemoteDestinationRef != ""
 }
 
 func checkSyncShare(git *CommandRunner, session integrationSession) error {
@@ -406,8 +449,24 @@ func checkSyncShare(git *CommandRunner, session integrationSession) error {
 	if err != nil || target.sourceRef != session.SourceRef || target.sourceOID != session.FeatureOIDAfterMerge ||
 		target.pushRemoteName != session.RemoteName || target.shareRef != session.ShareRef ||
 		target.remoteTrackingRef != session.RemoteDestinationRef || target.pushIdentity != session.PushIdentity ||
+		target.pullIdentity != session.PullIdentity ||
 		session.UpstreamRemote != "" && (target.pullRemoteName != session.UpstreamRemote || target.pullRef != session.DestinationRef) {
 		return fmt.Errorf("The branch, saved work, or sharing destination changed. Choose Keep local, then start a new Sync.")
 	}
 	return nil
+}
+
+const syncDestinationChanged = "The shared branch changed or was removed. Choose Keep local, then start a new Sync."
+
+func (s *IntegrationSessionService) syncPublishedTip(session integrationSession) (string, bool) {
+	repo := session.OpenProjectPath
+	if syncEndpointIdentity(s.git, repo, session.RemoteName, false) != session.PushIdentity {
+		return "", false
+	}
+	remote := s.git.forGitOperation().RunGit(repo, "ls-remote", "--refs", "--", session.RemoteName, session.ShareRef)
+	if !remote.Success || remote.Stdout == "" {
+		return "", remote.Success
+	}
+	oid, ref, ok := strings.Cut(strings.TrimSpace(remote.Stdout), "\t")
+	return oid, ok && ref == session.ShareRef
 }

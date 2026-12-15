@@ -434,6 +434,9 @@ func (s *IntegrationSessionService) ShareSession(sessionID string) OperationResu
 		return failedOp(s.messageFor(session.State))
 	}
 
+	if !session.hasSyncRoute() {
+		return failedOp(olderSyncGuidance)
+	}
 	return s.shareLocked(session, func(args ...string) CommandResult { return runner.RunGit(session.OpenProjectPath, args...) })
 }
 
@@ -454,19 +457,42 @@ func (s *IntegrationSessionService) shareLocked(session integrationSession, run 
 	// A plain object ID is also a legal branch or tag name. Force Git
 	// to resolve the saved commit even when a ref has that exact name.
 	refspec := session.FeatureOIDAfterMerge + "^{commit}:" + session.ShareRef
-	if !run("push", "--progress", "--no-follow-tags", "--recurse-submodules=no", "--", session.RemoteName, refspec).Success {
+	args := []string{"push", "--progress", "--porcelain", "--no-follow-tags", "--recurse-submodules=no"}
+	// A lease checks the remote at the write. Never use it to bypass the
+	// fast-forward rule. Only the same endpoint and branch have a fetched tip.
+	expected := ""
+	if !first && session.DestinationRef == session.ShareRef && session.PullIdentity == session.PushIdentity {
+		expected = session.RemoteDestinationOID
+		if expected == "" || !s.git.RunGit(repo, "--no-replace-objects", "merge-base", "--is-ancestor", expected, session.FeatureOIDAfterMerge).Success {
+			return fail(syncDestinationChanged)
+		}
+	}
+	if first || expected != "" {
+		args = append(args, "--force-with-lease="+session.ShareRef+":"+expected)
+	}
+	pushed := run(append(args, "--", session.RemoteName, refspec)...)
+	if !pushed.Success {
 		if first {
-			return failedOp("Could not publish this branch. Check your connection and access, then try Sync again.")
+			return failedOp("Could not publish this branch. Check whether it already exists and verify your access before trying again.")
 		}
-		message := "Your work is saved locally. Check your connection and access, then choose Sync to retry."
-		if remote := s.git.forGitOperation().RunGit(repo, "ls-remote", "--refs", "--", session.RemoteName, session.ShareRef); remote.Success {
-			if fields := strings.Fields(remote.Stdout); len(fields) == 2 && !s.git.RunGit(repo, "merge-base", "--is-ancestor", fields[0], session.FeatureOIDAfterMerge).Success {
-				message = "The shared branch has new changes. Choose Keep local, then start a new Sync."
-			}
+		// ls-remote uses the fetch URL. A separate push URL could name a
+		// different server, so never use that response as proof of delivery.
+		tip, verified := s.syncPublishedTip(session)
+		switch {
+		case verified && tip == session.FeatureOIDAfterMerge:
+			// A previous attempt reached the server but lost its reply.
+		case verified && expected != "" && tip != expected:
+			return fail(syncDestinationChanged)
+		default:
+			return fail("Your work is saved locally. Check your connection and sharing destination before trying Sync again.")
 		}
-		return fail(message)
 	}
 	if first {
+		// A matching tip also succeeds with an empty lease. Only a new
+		// branch status proves this operation created the destination.
+		if !strings.Contains("\n"+pushed.Stdout, "\n*\t"+refspec+"\t") {
+			return failedOp("This branch already exists or its creation could not be verified. Check its connection in Repository Settings.")
+		}
 		key := "branch." + strings.TrimPrefix(session.SourceRef, "refs/heads/")
 		if !s.git.RunGit(repo, "config", key+".remote", session.RemoteName).Success ||
 			!s.git.RunGit(repo, "config", key+".merge", session.ShareRef).Success {
@@ -1133,7 +1159,7 @@ func (s *IntegrationSessionService) snapshot(session integrationSession) Integra
 	}
 	var share, upstream string
 	if sessionIsDefaultSync(session) {
-		if session.PushIdentity != "" {
+		if session.hasSyncRoute() {
 			share = session.RemoteName + "/" + strings.TrimPrefix(session.ShareRef, "refs/heads/")
 		} else if session.State == integrationStateUpdated {
 			message = olderSyncGuidance

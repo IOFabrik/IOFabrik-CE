@@ -881,6 +881,10 @@ func checkpointLegacyShare(t *testing.T, service *IntegrationSessionService, id 
 		t.Fatal(err)
 	}
 	head := revParse(t, session.OpenProjectPath, "HEAD")
+	// The initial tracking ref predates Pull. A resumable checkpoint
+	// records the upstream revision actually included in the local save.
+	session.RemoteDestinationOID = revParse(t, session.OpenProjectPath, session.RemoteDestinationRef)
+	session.DestinationOID = session.RemoteDestinationOID
 	session.FeatureOIDAfterMerge, session.ResultOID = head, head
 	session.State = integrationStateSharing
 	if err := service.store.save(session); err != nil {
@@ -1219,7 +1223,7 @@ func TestSyncFastForwardRejectedBeforeUpdateCanRetry(t *testing.T) {
 }
 
 func TestSyncRejectsMappingsThatUpdateLocalBranches(t *testing.T) {
-	for _, step := range []string{"fetch", "publish", "first", "startup", "progress", "alias", "private-alias", "dangling-alias"} {
+	for _, step := range []string{"fetch", "publish", "first", "startup", "progress", "alias", "private-alias", "dangling-alias", "first-alias", "push-alias", "startup-alias"} {
 		t.Run(step, func(t *testing.T) {
 			f := newDefaultSyncFixture(t, true)
 			progress := NewProgressService(newTestIntegrationService(t))
@@ -1238,8 +1242,17 @@ func TestSyncRejectsMappingsThatUpdateLocalBranches(t *testing.T) {
 					t.Fatalf("missing private tracking ref: %+v %v", target, err)
 				}
 				runGitCmd(t, f.local, "symbolic-ref", target.remoteTrackingRef, "refs/heads/unrelated")
-			case "dangling-alias":
+			case "dangling-alias", "startup-alias":
 				runGitCmd(t, f.local, "symbolic-ref", "refs/remotes/company/release", "refs/heads/unborn")
+			case "first-alias":
+				runGitCmd(t, f.local, "checkout", "-b", "new")
+				runGitCmd(t, f.local, "symbolic-ref", "refs/remotes/company/new", "refs/heads/unborn")
+			case "push-alias":
+				runGitCmd(t, f.local, "remote", "add", "publish", f.remote)
+				runGitCmd(t, f.local, "config", "branch.local-main.pushRemote", "publish")
+				runGitCmd(t, f.local, "config", "remote.publish.push", "refs/heads/local-main:refs/heads/review")
+				runGitCmd(t, f.local, "config", "remote.publish.fetch", "+refs/heads/*:refs/remotes/publish/mirror/*")
+				runGitCmd(t, f.local, "symbolic-ref", "refs/remotes/publish/mirror/review", "refs/heads/unborn")
 			case "publish":
 				runGitCmd(t, f.local, "remote", "add", "publish", f.remote)
 				runGitCmd(t, f.local, "config", "branch.local-main.pushRemote", "publish")
@@ -1254,7 +1267,7 @@ func TestSyncRejectsMappingsThatUpdateLocalBranches(t *testing.T) {
 			before := revParse(t, f.local, "HEAD")
 			var success bool
 			switch step {
-			case "startup":
+			case "startup", "startup-alias":
 				success = NewGitService().Pull(f.local).Success
 			case "progress":
 				success = progress.PullWithProgress(f.local, step).Success
@@ -1408,5 +1421,119 @@ func TestSyncOlderResultNeedsFreshConnection(t *testing.T) {
 	}
 	if !service.RecoverSessions().Success || service.GetSessionState(id).ShareDestination != "" || service.ShareSession(id).Success || !service.CancelSession(id, "saved").Success {
 		t.Fatal("old result offered to share with an unverified destination")
+	}
+}
+
+func TestSyncShareRequiresReviewedRemoteTip(t *testing.T) {
+	for _, step := range []string{"deleted", "rewound", "already-shared", "deleted-during-transfer"} {
+		t.Run(step, func(t *testing.T) {
+			s, f, session := pausedSync(t)
+			id := session.SessionID
+			if r := chooseAndFinishReview(t, s, id, "shared.txt", "incoming"); !r.Success {
+				t.Fatal(r)
+			}
+			saved := revParse(t, f.local, "HEAD")
+			ref := "refs/heads/release"
+			switch step {
+			case "deleted":
+				runGitCmd(t, f.remote, "update-ref", "-d", ref)
+			case "rewound":
+				runGitCmd(t, f.remote, "update-ref", ref, "release^")
+			case "already-shared":
+				runGitCmd(t, f.local, "push", "company", "HEAD:"+ref)
+				plantFailingHooks(t, f.local, t.TempDir(), "pre-push")
+			}
+			if !s.RecoverSessions().Success {
+				t.Fatal("restart failed")
+			}
+			before := runGitOutput(t, f.remote, "for-each-ref", ref)
+			var result OperationResult
+			if step == "deleted-during-transfer" {
+				current, err := s.store.load(id)
+				if err != nil {
+					t.Fatal(err)
+				}
+				result = s.shareLocked(current, func(args ...string) CommandResult {
+					runGitCmd(t, f.remote, "update-ref", "-d", ref)
+					before = ""
+					return s.git.RunGit(f.local, args...)
+				})
+			} else {
+				result = s.ShareSession(id)
+			}
+			if step == "already-shared" {
+				if !result.Success || len(s.ListSessions(f.local)) != 0 {
+					t.Fatal("could not recognize completed share", result)
+				}
+			} else if result.Success || len(s.ListSessions(f.local)) != 1 || !strings.Contains(result.Error, "Keep local") {
+				t.Fatal("published past a changed destination or lost the local result", result)
+			}
+			if runGitOutput(t, f.remote, "for-each-ref", ref) != before || revParse(t, f.local, "HEAD") != saved {
+				t.Fatal("retry changed reviewed work or moved the remote")
+			}
+		})
+	}
+}
+
+func TestSyncFirstPublicationRequiresNewBranch(t *testing.T) {
+	for _, same := range []bool{false, true} {
+		f := newDefaultSyncFixture(t, true)
+		runGitCmd(t, f.local, "checkout", "-b", "new")
+		runGitCmd(t, f.local, "push", "company", "HEAD:refs/heads/new")
+		before := revParse(t, f.remote, "new")
+		if !same {
+			commitFileAt(t, f.local, "my.txt", "private", "mine")
+		}
+		r := NewProgressService(newTestIntegrationService(t)).syncCurrentBranch(f.local, "new", false, false)
+		if r.Success || revParse(t, f.remote, "new") != before {
+			t.Fatal("first publication adopted or advanced an existing branch", r)
+		}
+		if _, err := runGitAllowFail(t, f.local, "config", "--get", "branch.new.merge"); err == nil {
+			t.Fatal("set tracking without creating the branch")
+		}
+	}
+}
+
+func TestSyncFailedPushDoesNotConsultAnUnrelatedFetchServer(t *testing.T) {
+	f := newDefaultSyncFixture(t, true)
+	s := newTestIntegrationService(t)
+	f.createConflict(t)
+	publish := filepath.Join(t.TempDir(), "push.git")
+	runGitCmd(t, f.local, "init", "--bare", publish)
+	runGitCmd(t, f.local, "remote", "set-url", "--push", "company", publish)
+	if r := NewProgressService(s).syncCurrentBranch(f.local, "review", false, false); r.Outcome != syncOutcomeNeedsDecisions {
+		t.Fatal(r)
+	}
+	id := s.ListSessions(f.local)[0].SessionID
+	if r := chooseAndFinishReview(t, s, id, "shared.txt", "incoming"); !r.Success {
+		t.Fatal(r)
+	}
+	// The fetch server has this exact result. The push server has no branch.
+	runGitCmd(t, f.local, "push", f.remote, "HEAD:refs/heads/release")
+	plantFailingHooks(t, f.local, t.TempDir(), "pre-push")
+	if r := s.ShareSession(id); r.Success || strings.Contains(r.Error, "Keep local") || len(s.ListSessions(f.local)) != 1 ||
+		runGitOutput(t, publish, "for-each-ref", "refs/heads") != "" {
+		t.Fatal("a response from the wrong server determined the outcome", r)
+	}
+}
+
+func TestSyncCannotRepublishOlderSaveWithoutPullIdentity(t *testing.T) {
+	s, f, session := pausedSync(t)
+	id := session.SessionID
+	if r := chooseAndFinishReview(t, s, id, "shared.txt", "incoming"); !r.Success {
+		t.Fatal(r)
+	}
+	old, err := s.store.load(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old.PullIdentity = ""
+	if err := s.store.save(old); err != nil {
+		t.Fatal(err)
+	}
+	runGitCmd(t, f.remote, "update-ref", "-d", "refs/heads/release")
+	if !s.RecoverSessions().Success || s.GetSessionState(id).ShareDestination != "" || s.ShareSession(id).Success ||
+		!s.CancelSession(id, "saved").Success || runGitOutput(t, f.remote, "for-each-ref", "refs/heads/release") != "" {
+		t.Fatal("an older result recreated a deleted branch")
 	}
 }

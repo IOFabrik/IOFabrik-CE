@@ -426,7 +426,7 @@ func (s *IntegrationSessionService) finishLocked(session integrationSession, exp
 	if sessionIsMergeRecovery(session) {
 		return successOp("The recovered merge is saved on this computer.")
 	}
-	if session.PushIdentity == "" {
+	if !session.hasSyncRoute() {
 		return successOp(olderSyncGuidance)
 	}
 	return successOp("Saved locally. Choose Sync to share this result.")
