@@ -66,6 +66,8 @@ export default function LocalMergeReviewPage({ repoPath, onBack, renderShell }: 
   const [targetsBySource, setTargetsBySource] = useState<Record<string, string>>({});
   const [visibleReview, setVisibleReview] = useState<{ subjectId?: string; revision?: string }>({});
   const [checked, setChecked] = useState<{ revision: string; state: string; message: string }>();
+  const unconfirmed = useRef(new Set<string>());
+  const [completedRevision, setCompletedRevision] = useState<string>();
   const active = useRef<{ repoPath: string | null; subjectId?: string }>({ repoPath });
   const branches = discovery?.project === repoPath ? discovery?.branches : undefined;
   const source = branches?.sourceBranch;
@@ -139,6 +141,15 @@ export default function LocalMergeReviewPage({ repoPath, onBack, renderShell }: 
     });
   }, []);
 
+  const reportResult = useCallback((result: LocalMergeReviewStatus) => {
+    if (result.state === 'applied') {
+      toast.success(result.message);
+      void Promise.all([refreshAll(), refreshBranches()]);
+    } else {
+      toast.info(result.message || 'There are no changes to save.');
+    }
+  }, [refreshAll, refreshBranches]);
+
   useLayoutEffect(() => {
     // Keep the draft, but never reuse readiness across visits or checkout changes.
     setChecked(undefined);
@@ -148,6 +159,13 @@ export default function LocalMergeReviewPage({ repoPath, onBack, renderShell }: 
     const check = async (): Promise<void> => {
       try {
         const status = await GetLocalMergeReviewStatus(repoPath, revision);
+        // A lost reply can arrive as a completed status on the next visit.
+        // An empty review also reports noop before any save was requested.
+        if (active && (status.state === 'applied' || status.state === 'noop') && unconfirmed.current.delete(revision)) {
+          setCompletedRevision(revision);
+          reportResult(status);
+          return;
+        }
         if (active) refreshStatus(revision, status);
       } catch {
         if (active) refreshStatus(revision, { state: 'error', message: 'Could not check whether the merge is ready. Checking again.' });
@@ -156,7 +174,7 @@ export default function LocalMergeReviewPage({ repoPath, onBack, renderShell }: 
     };
     void check();
     return () => { active = false; clearTimeout(timer); };
-  }, [repoPath, revision, refreshStatus, repoStatus?.branch, repoStatus?.hasChanges, operationInProgress, isSyncing]);
+  }, [repoPath, revision, refreshStatus, reportResult, repoStatus?.branch, repoStatus?.hasChanges, operationInProgress, isSyncing]);
 
   const apply = useCallback(async (session: ReviewSession): Promise<void> => {
     if (!repoPath || !session.evidence) throw new Error('Refresh the review before merging.');
@@ -165,20 +183,17 @@ export default function LocalMergeReviewPage({ repoPath, onBack, renderShell }: 
       const side = session.choices[file.id];
       return file.conflicted && side ? [{ path: file.path, side }] : [];
     });
+    unconfirmed.current.delete(revision);
     const result = await ApplyLocalMergeReview(repoPath, revision, choices).catch(() => {
-      throw new Error('Could not confirm whether the merge saved. Try again.');
+      unconfirmed.current.add(revision);
+      throw new Error('Could not confirm whether the merge saved. Checking again.');
     });
     refreshStatus(revision, result);
     if (result.state !== 'applied' && result.state !== 'noop') {
       throw new Error(result.error || result.message || 'Could not save the merge. Try again.');
     }
-    if (result.state === 'applied') {
-      toast.success(result.message);
-      void Promise.all([refreshAll(), refreshBranches()]);
-    } else {
-      toast.info(result.message || 'There are no changes to save.');
-    }
-  }, [repoPath, refreshAll, refreshBranches, refreshStatus]);
+    reportResult(result);
+  }, [repoPath, reportResult, refreshStatus]);
 
   const status = checked?.revision === revision ? checked : undefined;
   const blockedReason = operationInProgress || isSyncing ? 'Wait for the current operation to finish.'
@@ -192,6 +207,7 @@ export default function LocalMergeReviewPage({ repoPath, onBack, renderShell }: 
     onApply={apply}
     onTaskOutcome={onBack}
     onReviewRevisionChange={trackRevision}
+    completedRevision={completedRevision}
     staleRevision={status?.state === 'stale' ? revision : undefined}
     blockedReason={blockedReason}
     mergeTargets={branches?.targets}

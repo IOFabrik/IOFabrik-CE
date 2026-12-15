@@ -140,6 +140,32 @@ func TestLocalMergeReviewRechecksCheckoutAndBothRefs(t *testing.T) {
 	}
 }
 
+func TestLocalMergeReviewBlocksTargetReservedByDetachedWorktree(t *testing.T) {
+	service := newTestIntegrationService(t)
+	repo := newFeatureBranchRepo(t)
+	for _, line := range []string{"one", "two", "three"} {
+		commitFileAt(t, repo, "shared.txt", line+"\n", line)
+	}
+	runGitCmd(t, repo, "branch", "-f", "main", "HEAD")
+	commitFileAt(t, repo, "new.txt", "incoming\n", "change")
+	review := service.PrepareLocalMergeReview(repo, "feature", "main")
+	if review.Status.State != "ready" {
+		t.Fatalf("prepare: %+v", review.Status)
+	}
+	other := filepath.Join(t.TempDir(), "other copy")
+	runGitCmd(t, repo, "worktree", "add", other, "main")
+	runGitCmd(t, other, "bisect", "start", "HEAD", "HEAD~3")
+	if got := service.ApplyLocalMergeReview(repo, review.ID, nil); got.Reason != "target_open_elsewhere" ||
+		revParse(t, repo, "main") != review.TargetRevision {
+		t.Fatalf("a detached operation owns main: %+v", got)
+	}
+	runGitCmd(t, other, "bisect", "reset")
+	runGitCmd(t, other, "switch", "--detach")
+	if got := service.ApplyLocalMergeReview(repo, review.ID, nil); got.State != "applied" {
+		t.Fatalf("an ordinary detached copy must not reserve main: %+v", got)
+	}
+}
+
 func TestLocalMergeReviewRejectsMissingMergedBlob(t *testing.T) {
 	service := newTestIntegrationService(t)
 	repo := newFeatureBranchRepo(t)

@@ -289,7 +289,7 @@ func (d *localMergeDraft) status(runner *CommandRunner, resultTree string) Local
 	if status.Stdout != "" && !localMergeHasOnlyUnchangedLFSPayloads(ctx, read, d.repoPath, status.Stdout) {
 		return localMergeStatus("blocked", "dirty", "Save or set aside the changes in the open project before merging.")
 	}
-	owner, err := destinationWorktreePath(runner, d.repoPath, d.targetRef)
+	occupied, err := d.targetInUse(runner)
 	// A checkout can move to another branch at the same commit while we
 	// verify the result and working files. Read HEAD last, just before apply.
 	if localMergeHead(runner, d.repoPath) != d.sourceRef {
@@ -298,13 +298,44 @@ func (d *localMergeDraft) status(runner *CommandRunner, resultTree string) Local
 	if err != nil {
 		return localMergeStatus("blocked", "target_unavailable", "The target branch could not be checked. Refresh the project before merging.")
 	}
-	if owner != "" {
-		return localMergeStatus("blocked", "target_open_elsewhere", "The target branch is open in another copy of this project. Switch that copy to a different branch before merging.")
+	if occupied {
+		return localMergeStatus("blocked", "target_open_elsewhere", "Another copy of this project is using the target branch. Finish any operation there and switch that copy to another branch before merging.")
 	}
 	if d.mergedTree == d.targetTree && len(d.conflicts) == 0 {
 		return localMergeStatus("noop", "", "The reviewed result has no changes to save.")
 	}
 	return localMergeStatus("ready", "", "")
+}
+
+func (d *localMergeDraft) targetInUse(runner *CommandRunner) (bool, error) {
+	owner, detached, err := destinationWorktrees(runner, d.repoPath, d.targetRef)
+	if err != nil || owner != "" {
+		return owner != "", err
+	}
+	for _, path := range detached {
+		// Git detaches HEAD during these operations but still owns the
+		// original branch, and may update additional branches on completion.
+		paths, err := gitAdminPaths(runner, path, "BISECT_START", "rebase-merge/head-name", "rebase-apply/head-name", "rebase-merge/update-refs")
+		if err != nil {
+			return false, err
+		}
+		for i, name := range paths {
+			data, present, err := readComparisonMetadata(context.Background(), name)
+			if err != nil {
+				return false, err
+			}
+			if !present {
+				continue
+			}
+			for line := range strings.Lines(string(data)) {
+				ref := strings.TrimRight(line, "\r\n")
+				if ref == d.targetRef || i == 0 && ref == d.review.TargetBranch {
+					return true, nil
+				}
+			}
+		}
+	}
+	return false, nil
 }
 
 // In the filter-free status view an untouched LFS payload can appear modified

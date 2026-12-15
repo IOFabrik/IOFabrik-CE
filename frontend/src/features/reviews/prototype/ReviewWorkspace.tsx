@@ -42,6 +42,7 @@ interface ReviewWorkspaceProps {
   onApply?: (session: ReviewSession) => Promise<void>;
   onReviewRevisionChange?: (subjectId: string | undefined, revision: string | undefined) => void;
   staleRevision?: string;
+  completedRevision?: string;
   blockedReason?: string;
   simulateBranchUpdates?: boolean;
   mergeTargets?: readonly string[];
@@ -49,7 +50,7 @@ interface ReviewWorkspaceProps {
   renderShell: (slots: { sidebar: ReactNode; main: ReactNode; dialog?: ReactNode; onSimulateBranchUpdate?: () => void }) => ReactNode;
 }
 
-export function ReviewWorkspace({ subject: review, loadEvidence, onBack, onTaskOutcome, onApply, onReviewRevisionChange, staleRevision,
+export function ReviewWorkspace({ subject: review, loadEvidence, onBack, onTaskOutcome, onApply, onReviewRevisionChange, staleRevision, completedRevision,
   blockedReason: taskBlockedReason, simulateBranchUpdates, mergeTargets, onMergeTargetChange, renderShell }: ReviewWorkspaceProps): ReactNode {
   const { sidebarCollapsed, setSidebarCollapsed } = useLayout();
   const { isCompactTopBar } = useWindowSize();
@@ -89,6 +90,19 @@ export function ReviewWorkspace({ subject: review, loadEvidence, onBack, onTaskO
   useEffect(() => {
     if (staleRevision && staleRevision === visibleRevision) dispatch({ type: 'mark-stale', revision: staleRevision });
   }, [staleRevision, visibleRevision]);
+  const finish = useCallback((outcome: ReviewTaskOutcome): void => {
+    if (!review) return;
+    dispatch({ type: 'discard', subjectId: review.id, revision: visibleRevision });
+    if (activeReviewId.current !== review.id) return;
+    setConfirmation(undefined);
+    if (review.kind === 'sync') setSyncStage('review');
+    onTaskOutcome?.(outcome);
+  }, [review, visibleRevision, onTaskOutcome]);
+  useEffect(() => {
+    if (review && completedRevision && completedRevision === visibleRevision) {
+      finish({ kind: 'merge-saved', branch: review.currentBranch, recovery: false });
+    }
+  }, [completedRevision, visibleRevision, review, finish]);
 
   const load = useCallback((active: ReviewSession, refresh = false): void => {
     const subjectId = active.subject.id;
@@ -179,13 +193,6 @@ export function ReviewWorkspace({ subject: review, loadEvidence, onBack, onTaskO
     else if (blockedConflict) blockedReason = 'A file is blocked because no version is available to choose.';
     else if (pending) blockedReason = `${pending} ${pending === 1 ? 'file needs' : 'files need'} a choice.`;
   }
-  const finish = (outcome: ReviewTaskOutcome): void => {
-    dispatch({ type: 'discard', subjectId: review.id, revision: session?.evidence?.revision });
-    if (activeReviewId.current !== review.id) return;
-    setConfirmation(undefined);
-    if (review.kind === 'sync') setSyncStage('review');
-    onTaskOutcome?.(outcome);
-  };
   const apply = async (): Promise<void> => {
     if (!session?.evidence || blockedReason || applyInFlight.current) return;
     if (onApply) {

@@ -739,7 +739,7 @@ func (s *IntegrationSessionService) finish(session *integrationSession) Operatio
 	release := sharedRepositoryCoordinator.lockRepo(session.OpenProjectPath)
 	defer release()
 
-	owner, err := destinationWorktreePath(s.git, session.OpenProjectPath, session.DestinationRef)
+	owner, _, err := destinationWorktrees(s.git, session.OpenProjectPath, session.DestinationRef)
 	if err != nil {
 		s.transition(session, integrationStateReady, "")
 		return failedOp("Couldn't check which project is using the shared work. Try again in a moment.")
@@ -830,12 +830,12 @@ func (s *IntegrationSessionService) cleanUpAfterFinish(session integrationSessio
 	deleteIntegrationResultRefs(s.git, session.OpenProjectPath, session.SessionID)
 }
 
-// destinationWorktreePath reports which working directory has destinationRef
-// checked out, or an empty string when none does.
-func destinationWorktreePath(runner gitAdminPathRunner, repoPath string, destinationRef string) (string, error) {
+// A detached worktree can still reserve a branch for an operation. It must
+// never be treated as a checked-out destination by recovery.
+func destinationWorktrees(runner gitAdminPathRunner, repoPath string, destinationRef string) (owner string, detached []string, err error) {
 	result := runner.RunGit(repoPath, "worktree", "list", "--porcelain", "-z")
 	if !result.Success {
-		return "", fmt.Errorf("failed to list working copies: %s", getErrorMessage(result))
+		return "", nil, fmt.Errorf("failed to list working copies: %s", getErrorMessage(result))
 	}
 
 	current := ""
@@ -845,10 +845,13 @@ func destinationWorktreePath(runner gitAdminPathRunner, repoPath string, destina
 			continue
 		}
 		if branch, found := strings.CutPrefix(line, "branch "); found && branch == destinationRef {
-			return current, nil
+			return current, nil, nil
+		}
+		if line == "detached" {
+			detached = append(detached, current)
 		}
 	}
-	return "", nil
+	return "", detached, nil
 }
 
 // sameWorkingCopy compares two working directory paths. git reports the

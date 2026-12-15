@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -7,6 +7,8 @@ import LocalMergeReview from './LocalMergeReview';
 const repo = vi.hoisted(() => ({
   projectDefaultBranch: { identity: 'known', effectiveBranch: 'main' },
   repoStatus: { branch: 'old-status', hasChanges: false },
+  refreshAll: vi.fn(),
+  refreshBranches: vi.fn(),
 }));
 
 const service = vi.hoisted(() => ({
@@ -81,5 +83,25 @@ describe('local merge target', () => {
     expect(merge()).toBeEnabled();
     expect(service.PrepareLocalMergeReview).toHaveBeenLastCalledWith('/project', 'new-branch', 'release');
     expect(screen.getByRole('combobox', { name: 'Target branch' })).toHaveValue('release');
+  });
+
+  it('reconciles a lost save reply when the completed draft is reopened', async () => {
+    const { rerender } = await openReview();
+    service.ApplyLocalMergeReview.mockRejectedValueOnce(new Error('lost reply'));
+    fireEvent.click(merge());
+    await act(async () => { fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Merge' })); });
+    expect(screen.getByRole('alert')).toHaveTextContent('Could not confirm');
+    rerender(<LocalMergeReview {...props} repoPath={null} />);
+    service.GetLocalMergeReviewStatus.mockResolvedValueOnce({ state: 'applied', message: 'Merge saved on main.' });
+    await act(async () => rerender(<LocalMergeReview {...props} />));
+    expect(props.onBack).toHaveBeenCalledTimes(1);
+    expect(repo.refreshBranches).toHaveBeenCalledTimes(1);
+    expect(repo.refreshAll).toHaveBeenCalledTimes(1);
+    rerender(<LocalMergeReview {...props} repoPath={null} />);
+    service.PrepareLocalMergeReview.mockResolvedValueOnce({ id: 'next', files: [] });
+    await act(async () => rerender(<LocalMergeReview {...props} />));
+    expect(service.PrepareLocalMergeReview).toHaveBeenCalledTimes(2);
+    expect(service.ApplyLocalMergeReview).toHaveBeenCalledTimes(1);
+    expect(merge()).toBeEnabled();
   });
 });
