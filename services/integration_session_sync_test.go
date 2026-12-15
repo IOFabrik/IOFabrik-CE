@@ -51,8 +51,14 @@ func beginTestSync(t *testing.T, service *IntegrationSessionService, repo string
 	if err != nil {
 		return "", false, err
 	}
-	id, err := service.beginSync(repo, target)
-	return id, id != "", err
+	session, err := service.newSync(repo, target)
+	if err != nil || target.pullRef == "" {
+		return "", false, err
+	}
+	session.State = integrationStateStarting
+	session.RemoteDestinationOID, _ = service.revision(repo, target.remoteTrackingRef)
+	session.DestinationOID = session.RemoteDestinationOID
+	return session.SessionID, true, service.store.save(session)
 }
 
 func (f defaultSyncFixture) createConflict(t *testing.T) (localOID string, remoteOID string) {
@@ -104,9 +110,8 @@ func testDefaultBranchSyncAdoptsConflictAndSharesExplicitRef(t *testing.T, known
 		t.Fatalf("begin default sync: id=%q eligible=%v err=%v", sessionID, eligible, err)
 	}
 	pullExpectingConflict(t, fixture.local)
-	needsDecisions, err := service.ReconcileSyncPull(sessionID, false)
-	if err != nil || !needsDecisions {
-		t.Fatalf("reconcile pull: needs=%v err=%v", needsDecisions, err)
+	if !service.RecoverSessions().Success {
+		t.Fatal("could not reopen legacy merge")
 	}
 
 	snapshot := service.GetSessionState(sessionID)
@@ -173,8 +178,8 @@ func testDefaultBranchSyncShareFailurePreservesResultForRetry(t *testing.T, know
 		t.Fatalf("begin default sync: eligible=%v err=%v", eligible, err)
 	}
 	pullExpectingConflict(t, fixture.local)
-	if needs, err := service.ReconcileSyncPull(sessionID, false); err != nil || !needs {
-		t.Fatalf("reconcile pull: needs=%v err=%v", needs, err)
+	if !service.RecoverSessions().Success || service.GetSessionState(sessionID).State != integrationStateNeedsDecisions {
+		t.Fatal("could not reopen legacy merge")
 	}
 	if result := chooseAndFinishReview(t, service, sessionID, "shared.txt", "incoming"); !result.Success {
 		t.Fatal(result.Error)
@@ -210,8 +215,8 @@ func testDefaultBranchSyncCancelRestoresCapturedRevision(t *testing.T, knownDefa
 		t.Fatalf("begin default sync: eligible=%v err=%v", eligible, err)
 	}
 	pullExpectingConflict(t, fixture.local)
-	if needs, err := service.ReconcileSyncPull(sessionID, false); err != nil || !needs {
-		t.Fatalf("reconcile pull: needs=%v err=%v", needs, err)
+	if !service.RecoverSessions().Success || service.GetSessionState(sessionID).State != integrationStateNeedsDecisions {
+		t.Fatal("could not reopen legacy merge")
 	}
 	if result := service.CancelSession(sessionID); !result.Success {
 		t.Fatalf("cancel default Sync: %s", result.Error)
@@ -246,8 +251,8 @@ func testDefaultBranchSyncShareUsesResolvedPushRemote(t *testing.T, knownDefault
 		t.Fatalf("unexpected resolved push target: remote=%q ref=%q", persisted.RemoteName, persisted.ShareRef)
 	}
 	pullExpectingConflict(t, fixture.local)
-	if needs, err := service.ReconcileSyncPull(sessionID, false); err != nil || !needs {
-		t.Fatalf("reconcile pull: needs=%v err=%v", needs, err)
+	if !service.RecoverSessions().Success || service.GetSessionState(sessionID).State != integrationStateNeedsDecisions {
+		t.Fatal("could not reopen legacy merge")
 	}
 	if result := chooseAndFinishReview(t, service, sessionID, "shared.txt", "incoming"); !result.Success {
 		t.Fatalf("resolve incoming: %s", result.Error)
@@ -307,9 +312,7 @@ func testDefaultBranchSyncRestartResumesAfterConflictFreePull(t *testing.T, know
 		t.Fatalf("test setup pushed local merge unexpectedly: got=%s want=%s", got, upstreamOID)
 	}
 
-	if needsDecisions, err := service.ReconcileSyncPull(sessionID, true); needsDecisions || err != nil {
-		t.Fatalf("record the completed pull: %v", err)
-	}
+	checkpointLegacyShare(t, service, sessionID)
 	if result := service.RecoverSessions(); !result.Success {
 		t.Fatalf("recover sessions: %s", result.Error)
 	}
@@ -606,9 +609,7 @@ func TestSyncShareCannotReopenClosedReview(t *testing.T) {
 		t.Fatal(err)
 	}
 	runGitCmd(t, fixture.local, "pull", "--no-rebase")
-	if needsDecisions, err := service.ReconcileSyncPull(sessionID, true); needsDecisions || err != nil {
-		t.Fatalf("record the completed pull: %v", err)
-	}
+	checkpointLegacyShare(t, service, sessionID)
 	if result := service.RecoverSessions(); !result.Success {
 		t.Fatal(result.Error)
 	}
@@ -690,15 +691,24 @@ func TestSyncRejectsExtraCommitAfterPull(t *testing.T) {
 	service := newTestIntegrationService(t)
 	commitFileAt(t, f.peer, "remote.txt", "remote\n", "incoming")
 	runGitCmd(t, f.peer, "push", "origin", "release")
-	id, _, err := beginTestSync(t, service, f.local)
-	if err != nil {
+	want := revParse(t, f.remote, "release")
+	hook := filepath.Join(f.local, ".git", "hooks", "post-merge")
+	if err := os.WriteFile(hook, []byte("#!/bin/sh\ngit commit --allow-empty -m external\n"), 0755); err != nil {
 		t.Fatal(err)
 	}
-	runGitCmd(t, f.local, "pull", "--no-rebase")
-	commitFileAt(t, f.local, "external.txt", "external\n", "external")
-	if _, err := service.ReconcileSyncPull(id, true); err == nil || service.ShareSession(id).Success {
-		t.Fatal("an extra commit after pull was accepted as the Sync result")
+	if r := NewProgressService(service).SyncWithProgress(f.local, "external", false, false); r.Success ||
+		revParse(t, f.remote, "release") != want || revParse(t, f.local, "HEAD") == want {
+		t.Fatal("an extra commit after update was accepted as the Sync result")
 	}
+	if !service.RecoverSessions().Success {
+		t.Fatal("restart failed")
+	}
+	for _, session := range service.ListSessions(f.local) {
+		if service.ShareSession(session.SessionID).Success {
+			t.Fatal("adopted external commit on restart")
+		}
+	}
+
 }
 
 func TestSyncOwnsStagedMergeBeforeCommit(t *testing.T) {
@@ -765,5 +775,20 @@ func TestSyncRestartDoesNotAdoptEditsBeforeFirstReview(t *testing.T) {
 		if data, err := os.ReadFile(file); err != nil || string(data) != "edited while the app was closed\n" || runGitOutput(t, f.local, "ls-files", "--stage") != index {
 			t.Fatal("startup changed outside work")
 		}
+	}
+}
+
+// Model a previous build crashing after its clean pull and before sharing.
+func checkpointLegacyShare(t *testing.T, service *IntegrationSessionService, id string) {
+	t.Helper()
+	session, err := service.store.load(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	head := revParse(t, session.OpenProjectPath, "HEAD")
+	session.FeatureOIDAfterMerge, session.ResultOID = head, head
+	session.State = integrationStateSharing
+	if err := service.store.save(session); err != nil {
+		t.Fatal(err)
 	}
 }

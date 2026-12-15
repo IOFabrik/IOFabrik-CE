@@ -57,13 +57,17 @@ func reconcileIntegrationSessions(runner gitAdminPathRunner, store *integrationS
 			})
 			continue
 		}
-		if sessionIsMergeRecovery(session) || sessionIsDefaultSync(session) && (session.State == integrationStateCommitting || session.State == integrationStateNeedsDecisions || session.State == integrationStateReady || session.State == integrationStateFailed) {
+		if session.Plan != nil || sessionIsMergeRecovery(session) || sessionIsDefaultSync(session) && (session.State == integrationStateCommitting || session.State == integrationStateNeedsDecisions || session.State == integrationStateReady || session.State == integrationStateFailed) {
 			release := sharedRepositoryCoordinator.lockRepo(session.OpenProjectPath)
 			current, loadErr := store.load(session.SessionID)
 			if loadErr == nil {
 				session = current
 				if !integrationSessionTerminalStates[current.State] {
-					session = reconcileMergeRecovery(runner, current)
+					if current.Plan != nil {
+						session = reconcilePreparedSync(runner, current)
+					} else {
+						session = reconcileMergeRecovery(runner, current)
+					}
 					loadErr = store.save(session)
 				}
 			}

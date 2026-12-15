@@ -323,57 +323,50 @@ func (s *IntegrationSessionService) ShareSession(sessionID string) OperationResu
 		return result
 	}
 
-	if session.RemoteName == "" || session.ShareRef == "" {
-		return failedOp("Your work is saved on this computer. Check the sharing destination in Repository Settings, then try Sync again.")
-	}
+	return s.shareLocked(session, func(args ...string) CommandResult { return runner.RunGit(session.OpenProjectPath, args...) })
+}
 
-	if err := checkSyncShare(s.git, session); err != nil {
-		// Toolbar retries reopen the saved result after refreshing its snapshot.
-		if s.transition(&session, integrationStateUpdated, err.Error()) == nil {
+// Both the initial Sync and an explicit retry publish only the captured
+// commit. A crash during push leaves the local save available for retry.
+func (s *IntegrationSessionService) shareLocked(session integrationSession, run syncCommand) OperationResult {
+	repo := session.OpenProjectPath
+	first := session.RemoteDestinationRef == ""
+	fail := func(message string) OperationResult {
+		if !first && s.transition(&session, integrationStateUpdated, message) == nil {
 			s.emit(session)
 		}
-		return failedOp(err.Error())
+		return failedOp(message)
 	}
-	if err := s.transition(&session, integrationStateSharing, ""); err != nil {
-		result := failedOp("IOFabrik couldn't start sharing your work. Keep this project open, then try again.")
-		done(result, err)
-		return result
+	if err := checkSyncShare(s.git, session); err != nil {
+		return fail(err.Error())
 	}
-	s.emit(session)
-
-	shareRef := strings.TrimSpace(session.ShareRef)
-	if shareRef == "" {
-		shareRef = session.SourceRef
-	}
-	refspec := session.FeatureOIDAfterMerge + ":" + shareRef
-	push := runner.RunGit(session.OpenProjectPath, "push", session.RemoteName, refspec)
-	if !push.Success {
+	refspec := session.FeatureOIDAfterMerge + ":" + session.ShareRef
+	if !run("push", "--progress", "--", session.RemoteName, refspec).Success {
+		if first {
+			return failedOp("Could not publish this branch. Check your connection and access, then try Sync again.")
+		}
 		message := "Your work is saved locally. Check your connection and access, then choose Sync to retry."
-		if remote := runner.RunGit(session.OpenProjectPath, "ls-remote", "--refs", session.RemoteName, shareRef); remote.Success {
-			if fields := strings.Fields(remote.Stdout); len(fields) == 2 && !s.git.RunGit(session.OpenProjectPath, "merge-base", "--is-ancestor", fields[0], session.FeatureOIDAfterMerge).Success {
+		if remote := s.git.forGitOperation().RunGit(repo, "ls-remote", "--refs", "--", session.RemoteName, session.ShareRef); remote.Success {
+			if fields := strings.Fields(remote.Stdout); len(fields) == 2 && !s.git.RunGit(repo, "merge-base", "--is-ancestor", fields[0], session.FeatureOIDAfterMerge).Success {
 				message = "The shared branch has new changes. Choose Keep local, then start a new Sync."
 			}
 		}
-		if err := s.transition(&session, integrationStateUpdated, message); err != nil {
-			result := failedOp("IOFabrik couldn't save the sharing status. Keep this project open, then close and reopen IOFabrik.")
-			done(result, err)
-			return result
+		return fail(message)
+	}
+	if first {
+		key := "branch." + strings.TrimPrefix(session.SourceRef, "refs/heads/")
+		if !s.git.RunGit(repo, "config", key+".remote", session.RemoteName).Success ||
+			!s.git.RunGit(repo, "config", key+".merge", session.ShareRef).Success {
+			return failedOp("The branch was published. Check its connection in Repository Settings before syncing again.")
 		}
-		s.emit(session)
-		result := failedOp(message)
-		done(result, fmt.Errorf("push resolved Sync result: %s", getErrorMessage(push)))
-		return result
+		return successOp("Branch published successfully")
 	}
-
-	if err := s.transition(&session, integrationStateShared, ""); err != nil {
-		result := failedOp("Your work was shared, but IOFabrik couldn't save that status. Refresh the project before sharing again.")
-		done(result, err)
-		return result
+	if err := s.store.delete(session.SessionID); err != nil {
+		return failedOp("Your work was shared, but IOFabrik couldn't save that status. Refresh the project before sharing again.")
 	}
+	session.State, session.Error = integrationStateShared, ""
 	s.emit(session)
-	result := successOp(integrationSessionOutcomeMessages[integrationStateShared])
-	done(result, nil)
-	return result
+	return successOp(integrationSessionOutcomeMessages[integrationStateShared])
 }
 
 // CloseEndedReview retires a stale record without acting on Git, even if a
@@ -415,7 +408,7 @@ func (s *IntegrationSessionService) cancelSession(sessionID string, endedOnly bo
 	if endedOnly && !reviewEnded(s.git, session) {
 		return failedOp(reviewChanged)
 	}
-	if endedOnly || sessionIsDefaultSync(session) && session.State == integrationStateUpdated {
+	if endedOnly || sessionIsDefaultSync(session) && (session.State == integrationStateUpdated || session.Plan != nil && session.MergeIdentity == "") {
 		if err := s.store.delete(session.SessionID); err != nil {
 			result := failedOp("IOFabrik couldn't close this review. Check local storage access and try again.")
 			done(result, err)
@@ -431,6 +424,13 @@ func (s *IntegrationSessionService) cancelSession(sessionID string, endedOnly bo
 	if sessionUsesOpenProject(session) {
 		if err := validateSessionReview(s.git, session); err != nil {
 			return failedOp(err.Error())
+		}
+		// During a partial checkout Git still holds the original index. A
+		// plain abort would leave the files already written as local edits.
+		if session.Plan != nil && session.PreparedIndex != "" && matchesPendingCheckout(s.git, session) {
+			if err := s.applyReviewTree(session, session.SourceOID); err != nil {
+				return failedOp(err.Error())
+			}
 		}
 		if err := cancelSyncSession(s.git, s.store, session); err != nil {
 			result := failedOp(err.Error())
@@ -517,6 +517,11 @@ func (s *IntegrationSessionService) completeOpenProjectMerge(session *integratio
 		return err
 	}
 
+	if session.Plan != nil {
+		if err := validateSyncUpstream(s.git, *session); err != nil {
+			return err
+		}
+	}
 	entries, err := classifyConflictQueue(s.git, repo)
 	if err != nil {
 		return fmt.Errorf("IOFabrik couldn't inspect the files needing a decision. Close and reopen the project, then try again.")
@@ -525,14 +530,20 @@ func (s *IntegrationSessionService) completeOpenProjectMerge(session *integratio
 		return fmt.Errorf("Some files still need a decision. Open Conflict Review before finishing the merge.")
 	}
 
-	session.State = integrationStateCommitting
+	if session.Plan == nil {
+		session.State = integrationStateCommitting
+	}
 	session.UpdatedAt = time.Now().Unix()
 	if saveErr := s.store.save(*session); saveErr != nil {
 		return fmt.Errorf("IOFabrik couldn't save the review status. Keep the project open, then close and reopen IOFabrik.")
 	}
 	s.emit(*session)
 
-	commit := runner.RunGit(repo, "commit", "--no-edit")
+	args := []string{"commit", "--no-edit"}
+	if session.Plan != nil {
+		args = []string{"commit", "-m", "Merge " + strings.TrimPrefix(session.RemoteDestinationRef, "refs/remotes/") + " into " + strings.TrimPrefix(session.SourceRef, "refs/heads/")}
+	}
+	commit := runner.RunGit(repo, args...)
 	if !commit.Success {
 		return fmt.Errorf("The merge could not be saved. Check your project requirements, then try again.")
 	}
@@ -944,6 +955,7 @@ func (s *IntegrationSessionService) sessionMatchesTarget(session integrationSess
 func integrationSessionIsUsable(session integrationSession) bool {
 	switch session.State {
 	case integrationStateFetching,
+		integrationStateApplying,
 		integrationStateCommitting,
 		integrationStateStarting,
 		integrationStateNeedsDecisions,
@@ -1022,6 +1034,10 @@ func (s *IntegrationSessionService) publishMutation(repoPath string) {
 // --- snapshots -------------------------------------------------------------
 
 func (s *IntegrationSessionService) snapshot(session integrationSession) IntegrationSessionSnapshot {
+	// Readiness is a view of the draft, never another persisted Sync phase.
+	if session.Plan != nil && (session.State == integrationStateApplying || session.State == integrationStateNeedsDecisions && len(session.Plan.Stages) == 0) {
+		session.State = integrationStateReady
+	}
 	active := integrationSessionIsUsable(session)
 	message := s.messageFor(session.State)
 	if sessionIsMergeRecovery(session) {

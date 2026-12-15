@@ -121,3 +121,64 @@ func recoveryMessage(state string) string {
 		return "The interrupted merge needs attention. Review the project before continuing."
 	}
 }
+
+// Startup only recognizes completed work. Never start, finish, restore or
+// share a prepared Sync automatically.
+func reconcilePreparedSync(git gitAdminPathRunner, session integrationSession) integrationSession {
+	if session.State == integrationStateUpdated {
+		return session
+	}
+	repo := session.OpenProjectPath
+	session.Error = ""
+	recoverReviewLock(git, session)
+	if session.State == integrationStateApplying {
+		branch := git.RunGit(repo, "symbolic-ref", "-q", "HEAD")
+		head := git.RunGit(repo, "rev-parse", "--verify", "HEAD^{commit}")
+		tip := strings.TrimSpace(head.Stdout)
+		if !branch.Success || strings.TrimSpace(branch.Stdout) != session.SourceRef || !head.Success {
+			session.Error = reviewChanged
+			return session
+		}
+		if session.Plan.FastForward {
+			if tip == session.RemoteDestinationOID {
+				session.FeatureOIDAfterMerge, session.ResultOID, session.State = tip, tip, integrationStateUpdated
+			} else {
+				session.Error = "Sync stopped before the update finished. Check your files and close this review before starting a new Sync."
+			}
+			return session
+		}
+		if session.Review == nil || session.PreparedTree == "" {
+			session.Error = reviewUnreadable
+			return session
+		}
+		if session.MergeIdentity == "" && mergeInProgress(git, repo) {
+			if err := bindPreparedMerge(git, &session); err != nil {
+				session.Error = err.Error()
+				return session
+			}
+		}
+		if session.MergeIdentity != "" && session.PreparedIndex == "" && !mergeInProgress(git, repo) {
+			parents := git.RunGit(repo, "rev-list", "--parents", "-n", "1", tip)
+			tree := git.RunGit(repo, "rev-parse", tip+"^{tree}")
+			if parents.Success && strings.TrimSpace(parents.Stdout) == tip+" "+session.SourceOID+" "+session.RemoteDestinationOID &&
+				tree.Success && strings.TrimSpace(tree.Stdout) == session.PreparedTree {
+				session.FeatureOIDAfterMerge, session.ResultOID, session.State = tip, tip, integrationStateUpdated
+				return session
+			}
+		}
+		if session.MergeIdentity != "" && session.PreparedIndex != "" && validateRecoveryMerge(git, session) == nil {
+			// A crash can land after installing the index and before saving
+			// its new stamp. Recognize only the selected tree and clean files.
+			if tree := git.RunGit(repo, "write-tree"); tree.Success && strings.TrimSpace(tree.Stdout) == session.PreparedTree {
+				if stamp, err := reviewRevision(git, repo); err == nil {
+					session.PreparedIndex, session.PreparedFiles = "", nil
+					session.Review.Revision = stamp
+				}
+			}
+		}
+	}
+	if err := validateSessionReview(git, session); err != nil {
+		session.Error = err.Error()
+	}
+	return session
+}

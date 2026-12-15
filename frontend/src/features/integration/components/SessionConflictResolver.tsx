@@ -46,6 +46,7 @@ export default function SessionConflictResolver({ session, renderShell }: {
   }
   const busy = isBusy || saving;
   const blocked = Boolean(!review || review.error || busy);
+  const canCancel = !busy && Boolean(review && (!review.error || review.draft || review.ended));
   const changeView = useCallback((update: Partial<ReviewView>) => setView(old => ({ ...old, ...update })), []);
 
   useEffect(() => {
@@ -111,7 +112,7 @@ export default function SessionConflictResolver({ session, renderShell }: {
   }
 
   async function finish(cancel: boolean): Promise<void> {
-    if (busy || savingRef.current || (blocked && !(cancel && review?.ended)) || (!cancel && outstanding > 0)) return;
+    if (savingRef.current || (cancel ? !canCancel : blocked || outstanding > 0)) return;
     setError('');
     const decisions = review?.files.filter(item => item.conflicted).map(item => item.choice || '') ?? [];
     const result = await (cancel ? cancelSync(review?.ended) : finishRecovery(...decisions));
@@ -148,7 +149,7 @@ export default function SessionConflictResolver({ session, renderShell }: {
       <Button className="w-full" disabled={blocked || outstanding > 0} onClick={() => void finish(false)}>{subject.actionLabel}</Button>
       {review?.ended
         ? <Button className="w-full" variant="secondary" disabled={busy} onClick={() => void finish(true)}>Close ended review</Button>
-        : <Button className="w-full" variant="secondary" disabled={blocked} onClick={() => setConfirm(true)}>Cancel {operation}</Button>}
+        : <Button className="w-full" variant="secondary" disabled={!canCancel} onClick={() => setConfirm(true)}>Cancel {operation}</Button>}
     </footer>
   </div>;
 
@@ -183,7 +184,7 @@ export default function SessionConflictResolver({ session, renderShell }: {
       : review && !file ? <p className="p-4 text-sm">There are no files left to review.</p>
         : !error && <LoadingState message="Loading the review…" />}
     {file?.conflicted && <p className="border-t border-shell-divider p-3 text-xs text-theme-secondary">
-      {session.hasResult ? 'Your choices have been applied. Retry saving or cancel to restore the previous files.'
+      {session.hasResult ? 'Your choices are locked. Retry saving or cancel this review.'
         : view.rawRequired && !view.rawOpened ? 'Open the raw diff before choosing a version.'
         : file.current.state === 'absent' || file.incoming.state === 'absent'
           ? 'Choosing the deleted version removes the entire file.'
@@ -193,12 +194,14 @@ export default function SessionConflictResolver({ session, renderShell }: {
       <AlertDialogContent size="sm">
         <AlertDialogHeader>
           <AlertDialogTitle>Cancel {operation}?</AlertDialogTitle>
-          <AlertDialogDescription>Restore {subject.currentBranch} to its state before this {operation} started.
-            This removes all choices made during this review.</AlertDialogDescription>
+          <AlertDialogDescription>{review?.draft
+            ? 'Discard the choices from this Sync. Your project files and saved work will stay as they are.'
+            : <>Restore {subject.currentBranch} to its state before this {operation} started.
+              This removes all choices made during this review.</>}</AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel>Keep reviewing</AlertDialogCancel>
-          <AlertDialogAction variant="destructive" disabled={blocked} onClick={() => void finish(true)}>Cancel {operation}</AlertDialogAction>
+          <AlertDialogAction variant="destructive" disabled={!canCancel} onClick={() => void finish(true)}>Cancel {operation}</AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>}

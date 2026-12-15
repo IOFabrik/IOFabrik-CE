@@ -52,10 +52,8 @@ export function SetRepoEventBus(bus: $models.RepoEventBus | null): $CancellableP
 }
 
 /**
- * SyncWithProgress performs git pull + push with progress updates
- * First publication pins the commit and sets upstream tracking after push.
- * prune: if true, adds --prune to remove stale remote-tracking branches
- * tags: if true, adds --tags to fetch all tags
+ * SyncWithProgress streams transport output. The session service owns all
+ * repository transitions, including the first attempt to share a saved result.
  */
 export function SyncWithProgress(repoPath: string, operationID: string, prune: boolean, tags: boolean): $CancellablePromise<$models.SyncResult> {
     return $Call.ByID(719015537, repoPath, operationID, prune, tags).then(($result: any) => {

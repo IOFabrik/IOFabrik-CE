@@ -15,14 +15,15 @@ import (
 	"iofabrik/internal/acdpair"
 )
 
-// A review describes one interrupted merge. Only the selection and choices
-// change while reviewing. Git still owns previously staged resolutions.
+// New Sync reviews use isolated stages. Interrupted merges retain the
+// previously staged resolutions in the project's index.
 type SessionReview struct {
 	Revision     string              `json:"revision"`
 	Files        []SessionReviewFile `json:"files"`
 	SelectedPath string              `json:"selectedPath"`
 	Error        string              `json:"error,omitempty"`
 	Ended        bool                `json:"ended,omitempty"`
+	Draft        bool                `json:"draft,omitempty"`
 }
 
 type SessionReviewFile struct {
@@ -89,11 +90,13 @@ func reviewRevision(git gitAdminPathRunner, repo string) (string, error) {
 	return fmt.Sprintf("%x", hash.Sum(nil)), nil
 }
 
+const missingReviewFile = "missing"
+
 func hashReviewFile(hash io.Writer, repo, name string) error {
 	file := filepath.Join(repo, filepath.FromSlash(name))
 	info, err := os.Lstat(file)
 	if os.IsNotExist(err) {
-		io.WriteString(hash, "missing")
+		io.WriteString(hash, missingReviewFile)
 		return nil
 	}
 	if err != nil || !info.Mode().IsRegular() {
@@ -146,6 +149,25 @@ func matchesPendingCheckout(git gitAdminPathRunner, session integrationSession) 
 	if session.PreparedTree == "" || session.PreparedIndex == "" || reviewIndexDigest(git, repo) != session.PreparedIndex {
 		return false
 	}
+	if session.Plan != nil {
+		runner, ok := git.(*CommandRunner)
+		if !ok || session.MergeIdentity == "" {
+			return false
+		}
+		index, err := gitAdminPath(git, repo, "index")
+		if err != nil {
+			return false
+		}
+		draft, cleanup, err := reviewIndex(runner, index)
+		if err != nil {
+			return false
+		}
+		defer cleanup()
+		if err := trackCheckoutAdditions(draft, session); err != nil {
+			return false
+		}
+		git = draft
+	}
 	extra := git.RunGit(repo, "ls-files", "--others", "--exclude-standard", "-z")
 	remaining, err := pendingReviewFiles(git, repo, session.PreparedTree)
 	if !extra.Success || extra.Stdout != "" || err != nil {
@@ -159,13 +181,44 @@ func matchesPendingCheckout(git gitAdminPathRunner, session integrationSession) 
 	return true
 }
 
+func validateReviewOrigin(git gitAdminPathRunner, session integrationSession) error {
+	repo := session.OpenProjectPath
+	if externalOperationInProgress(git, repo) {
+		return fmt.Errorf(reviewChanged)
+	}
+	if session.Plan == nil || session.MergeIdentity != "" {
+		// Once Git has started the merge, its pinned parents still identify
+		// a safe cancellation even if another fetch moves the upstream.
+		return validateRecoveryMerge(git, session)
+	}
+	if mergeInProgress(git, repo) || strings.TrimSpace(git.RunGit(repo, "symbolic-ref", "-q", "HEAD").Stdout) != session.SourceRef ||
+		strings.TrimSpace(git.RunGit(repo, "rev-parse", "--verify", "HEAD^{commit}").Stdout) != session.FeatureOIDBeforeMerge {
+		return fmt.Errorf(reviewChanged)
+	}
+	return validateSyncUpstream(git, session)
+}
+
+func validateSyncUpstream(git gitAdminPathRunner, session integrationSession) error {
+	upstream := git.RunGit(session.OpenProjectPath, "rev-parse", "--verify", session.RemoteDestinationRef+"^{commit}")
+	if !upstream.Success || strings.TrimSpace(upstream.Stdout) != session.RemoteDestinationOID {
+		return fmt.Errorf("Shared changes moved since this review started. Cancel this Sync and start a new one.")
+	}
+	return nil
+}
+
 func validateSessionReview(git gitAdminPathRunner, session integrationSession) error {
 	if !sessionUsesOpenProject(session) || session.Review == nil || session.Review.Revision == "" ||
-		(session.State != integrationStateNeedsDecisions && session.State != integrationStateReady && session.State != integrationStateFailed) {
+		(session.State != integrationStateNeedsDecisions && session.State != integrationStateReady && session.State != integrationStateFailed && !(session.Plan != nil && session.State == integrationStateApplying)) {
 		return fmt.Errorf("This review is no longer active. Reopen the project and check its status.")
 	}
-	if err := validateRecoveryMerge(git, session); err != nil || externalOperationInProgress(git, session.OpenProjectPath) {
-		return fmt.Errorf(reviewChanged)
+	if err := validateReviewOrigin(git, session); err != nil {
+		return err
+	}
+	if session.Plan != nil && session.MergeIdentity != "" && session.PreparedIndex != "" {
+		if !matchesPendingCheckout(git, session) {
+			return fmt.Errorf(reviewChanged)
+		}
+		return nil
 	}
 	revision, err := reviewRevision(git, session.OpenProjectPath)
 	if (err != nil || revision != session.Review.Revision) && !matchesPendingCheckout(git, session) {
@@ -224,9 +277,18 @@ func readReviewInputs(runner *CommandRunner, session integrationSession) (review
 			}
 		}
 	}
-	unmerged := git.RunGit(repo, "ls-files", "--unmerged", "-z")
-	files, err := parseUnmergedEntries(strings.Split(unmerged.Stdout, "\x00"))
-	if !unmerged.Success || err != nil {
+	var records []string
+	if session.Plan != nil {
+		records = session.Plan.Stages
+	} else {
+		unmerged := git.RunGit(repo, "ls-files", "--unmerged", "-z")
+		if !unmerged.Success {
+			return in, fmt.Errorf(reviewUnreadable)
+		}
+		records = strings.Split(unmerged.Stdout, "\x00")
+	}
+	files, err := parseUnmergedEntries(records)
+	if err != nil {
 		return in, fmt.Errorf(reviewUnreadable)
 	}
 	in.stages = make(map[string]map[int]unmergedStage)
@@ -386,19 +448,21 @@ func captureSessionReview(runner *CommandRunner, session *integrationSession) er
 			return err
 		}
 	}
-	if err := validateRecoveryMerge(runner, *session); err != nil {
+	if err := validateReviewOrigin(runner, *session); err != nil {
 		return err
 	}
 	repo := session.OpenProjectPath
-	identity, err := mergeIdentity(runner, repo)
-	if err != nil {
-		return fmt.Errorf(reviewUnreadable)
+	if session.Plan == nil {
+		identity, err := mergeIdentity(runner, repo)
+		if err != nil {
+			return fmt.Errorf(reviewUnreadable)
+		}
+		session.MergeIdentity = identity
 	}
-	session.MergeIdentity = identity
 	// A new Sync has no prior user decisions. Until its first checkpoint,
 	// only Git's own automatic merge can establish the original contents.
 	// Older recovery records deliberately retain their staged resolutions.
-	if session.Review == nil && sessionIsDefaultSync(*session) && session.PushIdentity != "" {
+	if session.Plan == nil && session.Review == nil && sessionIsDefaultSync(*session) && session.PushIdentity != "" {
 		undo := runner.RunGit(repo, "ls-files", "--resolve-undo", "-z")
 		if !undo.Success || undo.Stdout != "" || !runner.RunGit(repo, "diff", "--quiet", "--no-ext-diff", "--no-textconv", "AUTO_MERGE^{tree}", "--").Success {
 			return fmt.Errorf("The original Sync files could not be verified. Finish or cancel the merge in Git, then reopen this project.")
@@ -416,7 +480,11 @@ func captureSessionReview(runner *CommandRunner, session *integrationSession) er
 		return err
 	}
 	changed := make(map[string]bool)
-	for _, args := range [][]string{{in.refs[0], in.refs[2]}, {"--cached", in.refs[1]}} {
+	resultDiff := []string{"--cached", in.refs[1]}
+	if session.Plan != nil {
+		resultDiff = []string{in.refs[1], session.Plan.Tree}
+	}
+	for _, args := range [][]string{{in.refs[0], in.refs[2]}, resultDiff} {
 		diff := runner.RunGit(repo, append([]string{"diff", "--name-only", "--no-ext-diff", "--no-renames", "-z"}, args...)...)
 		if !diff.Success {
 			return fmt.Errorf(reviewUnreadable)
@@ -459,7 +527,10 @@ func captureSessionReview(runner *CommandRunner, session *integrationSession) er
 // A terminal or a crash after merge --abort can leave only the record.
 // Dismissal is metadata-only. Never abort a replacement operation.
 func reviewEnded(git gitAdminPathRunner, session integrationSession) bool {
-	if !sessionUsesOpenProject(session) || (session.State != integrationStateNeedsDecisions && session.State != integrationStateReady && session.State != integrationStateFailed) {
+	if session.Plan != nil && session.MergeIdentity == "" {
+		return false
+	}
+	if !sessionUsesOpenProject(session) || (session.State != integrationStateNeedsDecisions && session.State != integrationStateReady && session.State != integrationStateFailed && session.State != integrationStateApplying) {
 		return false
 	}
 	repo := session.OpenProjectPath
@@ -513,9 +584,10 @@ func (s *IntegrationSessionService) GetSessionReview(id string) SessionReview {
 		if message == "" {
 			message = reviewUnreadable
 		}
-		return SessionReview{Error: message, Files: []SessionReviewFile{}, Ended: reviewEnded(s.git, session)}
+		return SessionReview{Error: message, Files: []SessionReviewFile{}, Ended: reviewEnded(s.git, session), Draft: session.Plan != nil && session.MergeIdentity == ""}
 	}
 	review := *session.Review
+	review.Draft = session.Plan != nil && session.MergeIdentity == ""
 	if review.Files == nil {
 		review.Files = []SessionReviewFile{}
 	}

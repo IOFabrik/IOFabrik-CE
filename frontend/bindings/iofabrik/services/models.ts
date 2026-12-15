@@ -5518,8 +5518,8 @@ export class SessionConflictSnapshot {
 }
 
 /**
- * A review describes one interrupted merge. Only the selection and choices
- * change while reviewing. Git still owns previously staged resolutions.
+ * New Sync reviews use isolated stages. Interrupted merges retain the
+ * previously staged resolutions in the project's index.
  */
 export class SessionReview {
     "revision": string;
@@ -5527,6 +5527,7 @@ export class SessionReview {
     "selectedPath": string;
     "error"?: string;
     "ended"?: boolean;
+    "draft"?: boolean;
 
     /** Creates a new SessionReview instance. */
     constructor($$source: Partial<SessionReview> = {}) {

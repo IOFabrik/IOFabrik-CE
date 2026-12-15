@@ -90,6 +90,19 @@ describe('Session file review', () => {
     ]);
   });
 
+  it('allows discarding a stale isolated Sync without restoring project files', async () => {
+    api.GetSessionReview.mockResolvedValue({ ...review, draft: true, error: 'Shared changes moved' });
+    display();
+    await screen.findByText('base to one');
+    expect(screen.getByRole('button', { name: 'Sync' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel Sync' }));
+    const dialog = within(screen.getByRole('alertdialog'));
+    expect(dialog.getByText(/Your project files and saved work will stay as they are/)).toBeInTheDocument();
+    fireEvent.click(dialog.getByRole('button', { name: 'Cancel Sync' }));
+    expect(api.cancelSync).toHaveBeenCalledOnce();
+    expect(api.finishRecovery).not.toHaveBeenCalled();
+  });
+
   it('shows evidence but prevents writes after an external edit', async () => {
     api.GetSessionReview.mockResolvedValue({ ...review, error: 'Project changed' });
     display();

@@ -4,7 +4,6 @@ package services
 
 import (
 	"context"
-	"fmt"
 	"regexp"
 	"strconv"
 	"strings"
@@ -146,10 +145,8 @@ func parseGitProgress(line string) (phase string, percent int, message string) {
 	return "", -1, line
 }
 
-// SyncWithProgress performs git pull + push with progress updates
-// First publication pins the commit and sets upstream tracking after push.
-// prune: if true, adds --prune to remove stale remote-tracking branches
-// tags: if true, adds --tags to fetch all tags
+// SyncWithProgress streams transport output. The session service owns all
+// repository transitions, including the first attempt to share a saved result.
 func (p *ProgressService) SyncWithProgress(repoPath, operationID string, prune bool, tags bool) (result SyncResult) {
 	var output strings.Builder
 	defer func() { result.Output = output.String() }()
@@ -171,139 +168,25 @@ func (p *ProgressService) SyncWithProgress(repoPath, operationID string, prune b
 	}
 
 	runner := p.runner.forGitOperation()
-
-	p.emitProgress(ProgressUpdate{OperationID: operationID, Phase: "starting", Percent: -1, Message: "Starting sync..."})
-
-	sessionID := ""
-	target, beginErr := resolveSyncTarget(p.runner, repoPath)
-	hasUpstream := target.pullRef != ""
-	if beginErr == nil && p.syncSessions != nil {
-		sessionID, beginErr = p.syncSessions.beginSync(repoPath, target)
+	p.emitProgress(ProgressUpdate{OperationID: operationID, Phase: "starting", Percent: -1, Message: "Starting Sync..."})
+	run := func(args ...string) CommandResult {
+		if args[0] == "push" {
+			p.emitProgress(ProgressUpdate{OperationID: operationID, Phase: "pushing", Percent: -1, Message: "Sharing saved work..."})
+		}
+		command := p.runGitWithProgress(runner, repoPath, operationID, args)
+		output.WriteString(command.output)
+		return command.CommandResult
 	}
-	if beginErr != nil {
-		errMsg := beginErr.Error()
-		p.emitProgress(ProgressUpdate{OperationID: operationID, Phase: "error", Percent: 0, Message: errMsg, IsComplete: true, Success: false, Error: errMsg})
-		return failedSync(errMsg)
-	}
-
 	if p.syncSessions == nil {
-		if err := cleanForSync(p.runner, repoPath); err != nil {
-			return failedSync(err.Error())
-		}
+		p.syncSessions = NewIntegrationSessionService(NewGitService())
 	}
-	if hasUpstream {
-		pullArgs := []string{"-c", "rerere.enabled=false", "pull", "--no-rebase", "--no-autostash", "--progress"}
-		if prune {
-			pullArgs = append(pullArgs, "--prune")
-		}
-		if tags {
-			pullArgs = append(pullArgs, "--tags")
-		}
-
-		pullArgs = append(pullArgs, target.pullRemoteName, "+"+target.pullRef+":"+target.remoteTrackingRef)
-		pullResult := p.runGitWithProgress(runner, repoPath, operationID, pullArgs)
-		output.WriteString(pullResult.output)
-		if sessionID != "" {
-			needsDecisions, reconcileErr := p.syncSessions.ReconcileSyncPull(sessionID, pullResult.Success)
-			if needsDecisions {
-				return SyncResult{
-					Outcome: syncOutcomeNeedsDecisions,
-					Message: integrationSessionOutcomeMessages[integrationStateNeedsDecisions],
-				}
-			}
-			if reconcileErr != nil && pullResult.Success {
-				p.syncSessions.FailSync(sessionID, reconcileErr)
-				errMsg := "Sync could not verify the downloaded changes. Refresh the project and check its recovery options."
-				p.emitProgress(ProgressUpdate{OperationID: operationID, Phase: "error", Percent: 0, Message: errMsg, IsComplete: true, Success: false, Error: errMsg})
-				return failedSync(errMsg)
-			}
-		}
-		if !pullResult.Success {
-			errMsg := pullResult.Error
-			if sessionID != "" {
-				p.syncSessions.FailSync(sessionID, fmt.Errorf("Sync pull: %s", errMsg))
-			}
-			p.emitProgress(ProgressUpdate{OperationID: operationID, Phase: "error", Percent: 0, Message: errMsg, IsComplete: true, Success: false, Error: errMsg})
-			if strings.Contains(errMsg, "no tracking information") || strings.Contains(errMsg, "no upstream") {
-				return failedSync("No remote branch configured. Please set up a remote first.")
-			}
-			return failedSync("Failed to sync (pull): " + errMsg)
-		}
+	result = p.syncSessions.syncProject(repoPath, prune, tags, run)
+	if result.Success {
+		p.emitProgress(ProgressUpdate{OperationID: operationID, Phase: "done", Percent: 100, Message: result.Message, IsComplete: true, Success: true})
+	} else if result.Outcome == syncOutcomeFailed {
+		p.emitProgress(ProgressUpdate{OperationID: operationID, Phase: "error", Message: result.Error, Error: result.Error, IsComplete: true})
 	}
-
-	pushMessage := "Pushing changes to remote..."
-	if !hasUpstream {
-		pushMessage = "Publishing branch to remote..."
-	}
-	p.emitProgress(ProgressUpdate{OperationID: operationID, Phase: "pushing", Percent: -1, Message: pushMessage})
-
-	source := target.sourceOID
-	if sessionID != "" {
-		saved, err := p.syncSessions.store.load(sessionID)
-		if err != nil || checkSyncShare(p.runner, saved) != nil {
-			p.syncSessions.FailSync(sessionID, err)
-			return failedSync("Check the branch and sharing destination. Your work is saved locally.")
-		}
-		source = saved.FeatureOIDAfterMerge
-	} else {
-		current, err := resolveSyncTarget(p.runner, repoPath)
-		if hasUpstream {
-			saved, verifyErr := recoverCompletedDefaultSync(p.runner, integrationSession{
-				OpenProjectPath: repoPath, SourceRef: target.sourceRef,
-				FeatureOIDBeforeMerge: target.sourceOID, RemoteDestinationRef: target.remoteTrackingRef,
-			})
-			if verifyErr != nil {
-				return failedSync("Sync could not verify the downloaded changes. Refresh the project before syncing again.")
-			}
-			target.sourceOID = saved.FeatureOIDAfterMerge
-		}
-		if err != nil || current != target || cleanForSync(p.runner, repoPath) != nil {
-			return failedSync("The branch, saved work, or sharing destination changed. Check this project before syncing again.")
-		}
-		source = current.sourceOID
-	}
-	pushArgs := []string{"push", "--progress", target.pushRemoteName, source + ":" + target.shareRef}
-	pushResult := p.runGitWithProgress(runner, repoPath, operationID, pushArgs)
-	output.WriteString(pushResult.output)
-	if !pushResult.Success {
-		errMsg := pushResult.Error
-		if sessionID != "" {
-			p.syncSessions.FailSync(sessionID, fmt.Errorf("Sync push: %s", errMsg))
-			errMsg = "Your work is saved on this computer. Check your connection and access, then choose Sync."
-		}
-		p.emitProgress(ProgressUpdate{OperationID: operationID, Phase: "error", Percent: 0, Message: errMsg, IsComplete: true, Success: false, Error: errMsg})
-		if strings.Contains(errMsg, "does not appear to be a git repository") || strings.Contains(errMsg, "No configured push destination") {
-			return failedSync("No remote repository configured. Publish to cloud first.")
-		}
-		if strings.Contains(errMsg, "no upstream") || strings.Contains(errMsg, "has no upstream") {
-			return failedSync("No remote branch configured. Please set up a remote first.")
-		}
-		if strings.Contains(errMsg, "rejected") {
-			return failedSync("Push rejected. Remote has changes. Please sync again.")
-		}
-		return failedSync("Failed to sync (push): " + errMsg)
-	}
-	if sessionID != "" {
-		if err := p.syncSessions.CompleteSyncShare(sessionID); err != nil {
-			errMsg := "Your work was pushed, but IOFabrik couldn't save the Sync status. Refresh the project before syncing again."
-			p.emitProgress(ProgressUpdate{OperationID: operationID, Phase: "error", Percent: 0, Message: errMsg, IsComplete: true, Success: false, Error: errMsg})
-			return failedSync(errMsg)
-		}
-	}
-
-	successMessage := "Synced successfully"
-	if !hasUpstream {
-		// --set-upstream cannot infer a branch from a pinned object ID.
-		// A narrow fetch spec may also exclude the tracking ref.
-		key := "branch." + strings.TrimPrefix(target.sourceRef, "refs/heads/")
-		if !p.runner.RunGit(repoPath, "config", key+".remote", target.pushRemoteName).Success ||
-			!p.runner.RunGit(repoPath, "config", key+".merge", target.shareRef).Success {
-			return failedSync("The branch was published. Check its connection in Repository Settings before syncing again.")
-		}
-		successMessage = "Branch published successfully"
-	}
-	p.emitProgress(ProgressUpdate{OperationID: operationID, Phase: "done", Percent: 100, Message: successMessage, IsComplete: true, Success: true})
-	return SyncResult{Success: true, Outcome: syncOutcomeSynced, Message: successMessage}
+	return result
 }
 
 func failedSync(message string) SyncResult {

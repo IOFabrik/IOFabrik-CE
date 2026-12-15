@@ -92,6 +92,7 @@ type integrationSession struct {
 	ShareRef              string `json:"shareRef,omitempty"`
 
 	// Keep drafts separate from Git until the user explicitly saves the review.
+	Plan          *syncPreparation  `json:"syncPreparation,omitempty"`
 	MergeIdentity string            `json:"mergeIdentity,omitempty"`
 	Review        *SessionReview    `json:"review,omitempty"`
 	PushIdentity  string            `json:"pushIdentity,omitempty"`

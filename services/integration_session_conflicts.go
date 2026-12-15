@@ -200,6 +200,13 @@ func (s *IntegrationSessionService) refreshSessionConflicts(session integrationS
 }
 
 func (s *IntegrationSessionService) scanSessionConflicts(session integrationSession) SessionConflictSnapshot {
+	if session.Plan != nil {
+		paths, err := parseUnmergedEntries(session.Plan.Stages)
+		if err != nil {
+			return s.conflictSnapshot(session, nil, err)
+		}
+		return s.conflictSnapshot(session, buildConflictEntries(s.git, session.OpenProjectPath, paths, ConflictStatePredicted), nil)
+	}
 	entries, err := classifyConflictQueue(s.git, integrationResolutionRepo(session))
 	if sessionUsesLegacyWorkspace(session) {
 		for index := range entries {

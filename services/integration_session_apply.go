@@ -1,9 +1,11 @@
 package services
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -40,11 +42,19 @@ func (s *IntegrationSessionService) prepareReviewTree(session integrationSession
 	if err != nil {
 		return "", fmt.Errorf(reviewUnreadable)
 	}
-	draft, cleanup, err := s.reviewIndex(index)
+	draft, cleanup, err := reviewIndex(s.git, index)
 	if err != nil {
 		return "", err
 	}
 	defer cleanup()
+	if session.Plan != nil {
+		// Reproduce the pinned result, including after unreachable objects
+		// were collected while a review was closed.
+		plan, err := prepareIsolatedMerge(s.git, repo, session.SourceOID, session.RemoteDestinationOID)
+		if err != nil || plan.Tree != session.Plan.Tree || !slices.Equal(plan.Stages, session.Plan.Stages) || !draft.RunGit(repo, "read-tree", plan.Tree).Success {
+			return "", fmt.Errorf(reviewChanged)
+		}
+	}
 	tracked := draft.RunGit(repo, "ls-files", "-z")
 	if !tracked.Success {
 		return "", fmt.Errorf(reviewUnreadable)
@@ -60,7 +70,7 @@ func (s *IntegrationSessionService) prepareReviewTree(session integrationSession
 			if chosen[reviewOwner(name, in.owners)] == i && !paths[name] {
 				// A previously absent preview member must never displace an
 				// ignored file or a directory in the open project.
-				if _, err := os.Lstat(filepath.Join(repo, filepath.FromSlash(name))); !os.IsNotExist(err) {
+				if _, err := os.Lstat(filepath.Join(repo, filepath.FromSlash(name))); !os.IsNotExist(err) && (session.Plan == nil || in.trees[1].objects[name] == "") {
 					return "", fmt.Errorf(reviewChanged)
 				}
 				paths[name] = true
@@ -94,7 +104,7 @@ func (s *IntegrationSessionService) prepareReviewTree(session integrationSession
 	return strings.TrimSpace(tree.Stdout), nil
 }
 
-func (s *IntegrationSessionService) reviewIndex(index string) (*CommandRunner, func(), error) {
+func reviewIndex(git *CommandRunner, index string) (*CommandRunner, func(), error) {
 	data, err := os.ReadFile(index)
 	if err != nil {
 		return nil, nil, fmt.Errorf(reviewUnreadable)
@@ -104,7 +114,7 @@ func (s *IntegrationSessionService) reviewIndex(index string) (*CommandRunner, f
 		return nil, nil, fmt.Errorf(reviewUnreadable)
 	}
 	cleanup := func() { _ = os.RemoveAll(dir) }
-	draft := *s.git
+	draft := *git
 	draft.indexFile = filepath.Join(dir, "index")
 	if err := os.WriteFile(draft.indexFile, data, 0600); err != nil {
 		cleanup()
@@ -153,10 +163,40 @@ func recoverReviewLock(git gitAdminPathRunner, session integrationSession) {
 	lock.Close()
 }
 
+// After a partial checkout a newly written file is still untracked in
+// the original index. Compare it to the selected blob in a private index.
+// Never stage the bytes found on disk as the expected contents.
+func trackCheckoutAdditions(draft *CommandRunner, session integrationSession) error {
+	if session.Plan == nil {
+		return nil
+	}
+	missing := fmt.Sprintf("%x", sha256.Sum256([]byte(missingReviewFile)))
+	var paths strings.Builder
+	for name, before := range session.PreparedFiles {
+		if before != missing {
+			continue
+		}
+		info, err := os.Lstat(filepath.Join(session.OpenProjectPath, filepath.FromSlash(name)))
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil || !info.Mode().IsRegular() {
+			return fmt.Errorf(reviewChanged)
+		}
+		paths.WriteString(name)
+		paths.WriteByte(0)
+	}
+	if paths.Len() > 0 && !draft.RunGitWithStdin(session.OpenProjectPath, paths.String(),
+		"--literal-pathspecs", "restore", "--staged", "--source="+session.PreparedTree, "--pathspec-from-file=-", "--pathspec-file-nul").Success {
+		return fmt.Errorf(reviewChanged)
+	}
+	return nil
+}
+
 // Hold Git's real index lock from the checkpoint recheck through installation.
 // Resolve conflict markers only in the private index so a two-tree checkout
 // can reject new local edits instead of force-resetting the working copy.
-func (s *IntegrationSessionService) applyReviewTree(session integrationSession) error {
+func (s *IntegrationSessionService) applyReviewTree(session integrationSession, destination string) error {
 	repo := session.OpenProjectPath
 	index, err := gitAdminPath(s.git, repo, "index")
 	if err != nil {
@@ -173,12 +213,15 @@ func (s *IntegrationSessionService) applyReviewTree(session integrationSession) 
 	if _, err := lock.WriteString(reviewLockMarker(session)); err != nil {
 		return fmt.Errorf(reviewUnreadable)
 	}
-	draft, cleanup, err := s.reviewIndex(index)
+	draft, cleanup, err := reviewIndex(s.git, index)
 	if err != nil {
 		return err
 	}
 	defer cleanup()
 	if err := validateSessionReview(s.git, session); err != nil {
+		return err
+	}
+	if err := trackCheckoutAdditions(draft, session); err != nil {
 		return err
 	}
 	unresolved := draft.RunGit(repo, "diff", "--name-only", "--no-renames", "--no-ext-diff", "-z")
@@ -193,7 +236,7 @@ func (s *IntegrationSessionService) applyReviewTree(session integrationSession) 
 	if err := validateSessionReview(s.git, session); err != nil {
 		return err
 	}
-	if !draft.RunGit(repo, "read-tree", "-m", "-u", strings.TrimSpace(baseline.Stdout), session.PreparedTree).Success ||
+	if !draft.RunGit(repo, "read-tree", "-m", "-u", strings.TrimSpace(baseline.Stdout), destination).Success ||
 		replaceFileAtomic(draft.indexFile, index) != nil {
 		return fmt.Errorf("Could not apply the file choices. Check the project and reopen the review.")
 	}
@@ -211,8 +254,17 @@ func (s *IntegrationSessionService) finishSessionReview(id string, expectedChoic
 	if err != nil {
 		return failedOp(reviewUnreadable)
 	}
+	return s.finishLocked(session, expectedChoices)
+}
+
+func (s *IntegrationSessionService) finishLocked(session integrationSession, expectedChoices []string) OperationResult {
 	if err := validateSessionReview(s.git, session); err != nil {
 		return failedOp(err.Error())
+	}
+	if session.Plan != nil && session.MergeIdentity != "" {
+		if err := validateSyncUpstream(s.git, session); err != nil {
+			return failedOp(err.Error())
+		}
 	}
 	if session.Review.Files == nil {
 		return failedOp(reviewUnreadable)
@@ -246,13 +298,21 @@ func (s *IntegrationSessionService) finishSessionReview(id string, expectedChoic
 			return failedOp(reviewChanged)
 		}
 		session.PreparedTree = tree
+		if session.Plan != nil {
+			session.State = integrationStateApplying
+		}
 		if err := s.store.save(session); err != nil {
 			return failedOp("Could not save the review. Check local storage and try again.")
 		}
 	}
+	if session.Plan != nil && session.MergeIdentity == "" {
+		if err := s.startPreparedMerge(&session); err != nil {
+			return failedOp(err.Error())
+		}
+	}
 	if session.PreparedIndex != "" {
-		if err := s.applyReviewTree(session); err != nil {
-			if stamp, checkErr := reviewRevision(s.git, repo); checkErr != nil || stamp != session.Review.Revision {
+		if err := s.applyReviewTree(session, session.PreparedTree); err != nil {
+			if stamp, checkErr := reviewRevision(s.git, repo); session.Plan != nil || checkErr != nil || stamp != session.Review.Revision {
 				// Keep the evidence for an interrupted checkout and for
 				// detecting any additional edits before retry or cancellation.
 				return failedOp(err.Error())
@@ -274,10 +334,15 @@ func (s *IntegrationSessionService) finishSessionReview(id string, expectedChoic
 		return failedOp(err.Error())
 	}
 	session.Review.Revision = stamp
-	session.State = integrationStateReady
+	if session.Plan == nil {
+		session.State = integrationStateReady
+	}
 	session.Error = ""
 	if err := s.completeOpenProjectMerge(&session); err != nil {
-		session.State, session.Error = integrationStateFailed, err.Error()
+		if session.Plan == nil {
+			session.State = integrationStateFailed
+		}
+		session.Error = err.Error()
 	}
 	session.UpdatedAt = time.Now().Unix()
 	if err := s.store.save(session); err != nil {
@@ -292,4 +357,46 @@ func (s *IntegrationSessionService) finishSessionReview(id string, expectedChoic
 		return successOp("The recovered merge is saved on this computer.")
 	}
 	return successOp("Saved locally. Choose Sync to share this result.")
+}
+
+// Only after choices are frozen, ask Git to open a two-parent merge without
+// touching file contents. The checked tree is installed by applyReviewTree.
+// A unique message identifies a crash before MERGE_HEAD was checkpointed.
+func (s *IntegrationSessionService) startPreparedMerge(session *integrationSession) error {
+	repo := session.OpenProjectPath
+	if err := validateSessionReview(s.git, *session); err != nil {
+		return err
+	}
+	if err := cleanForSync(s.git, repo); err != nil {
+		return err
+	}
+	message := "IOFabrik Sync " + session.SessionID
+	if !s.git.RunGit(repo, "-c", "rerere.enabled=false", "merge", "--strategy=ours", "--no-ff", "--no-commit", "--no-autostash", "--no-edit", "-m", message, session.RemoteDestinationOID).Success {
+		return fmt.Errorf("Sync could not start saving the prepared files. Check the project and reopen Sync.")
+	}
+	if err := bindPreparedMerge(s.git, session); err != nil {
+		return err
+	}
+	if err := s.store.save(*session); err != nil {
+		return fmt.Errorf(reviewUnreadable)
+	}
+	return nil
+}
+
+func bindPreparedMerge(git gitAdminPathRunner, session *integrationSession) error {
+	repo := session.OpenProjectPath
+	message, err := gitAdminPath(git, repo, "MERGE_MSG")
+	if err != nil {
+		return fmt.Errorf(reviewUnreadable)
+	}
+	data, err := os.ReadFile(message)
+	if err != nil || strings.TrimSpace(string(data)) != "IOFabrik Sync "+session.SessionID {
+		return fmt.Errorf(reviewChanged)
+	}
+	identity, err := mergeIdentity(git, repo)
+	if err != nil || validateRecoveryMerge(git, *session) != nil {
+		return fmt.Errorf(reviewChanged)
+	}
+	session.MergeIdentity = identity
+	return validateSessionReview(git, *session)
 }
