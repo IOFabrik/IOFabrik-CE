@@ -147,7 +147,7 @@ func parseGitProgress(line string) (phase string, percent int, message string) {
 }
 
 // SyncWithProgress performs git pull + push with progress updates
-// For branches without an upstream, it skips pull and just pushes with --set-upstream
+// First publication pins the commit and sets upstream tracking after push.
 // prune: if true, adds --prune to remove stale remote-tracking branches
 // tags: if true, adds --tags to fetch all tags
 func (p *ProgressService) SyncWithProgress(repoPath, operationID string, prune bool, tags bool) (result SyncResult) {
@@ -172,15 +172,11 @@ func (p *ProgressService) SyncWithProgress(repoPath, operationID string, prune b
 
 	runner := p.runner.forGitOperation()
 
-	hasUpstream := p.checkHasUpstream(repoPath)
 	p.emitProgress(ProgressUpdate{OperationID: operationID, Phase: "starting", Percent: -1, Message: "Starting sync..."})
 
 	sessionID := ""
-	var target syncTarget
-	var beginErr error
-	if hasUpstream {
-		target, beginErr = resolveSyncTarget(p.runner, repoPath)
-	}
+	target, beginErr := resolveSyncTarget(p.runner, repoPath)
+	hasUpstream := target.pullRef != ""
 	if beginErr == nil && p.syncSessions != nil {
 		sessionID, beginErr = p.syncSessions.beginSync(repoPath, target)
 	}
@@ -241,31 +237,32 @@ func (p *ProgressService) SyncWithProgress(repoPath, operationID string, prune b
 	}
 	p.emitProgress(ProgressUpdate{OperationID: operationID, Phase: "pushing", Percent: -1, Message: pushMessage})
 
-	var pushArgs []string
-	if hasUpstream {
-		source := target.sourceRef
-		if sessionID != "" {
-			saved, err := p.syncSessions.store.load(sessionID)
-			if err != nil || checkSyncShare(p.runner, saved) != nil {
-				p.syncSessions.FailSync(sessionID, err)
-				return failedSync("Check the branch and sharing destination. Your work is saved locally.")
-			}
-			source = saved.FeatureOIDAfterMerge
+	source := target.sourceOID
+	if sessionID != "" {
+		saved, err := p.syncSessions.store.load(sessionID)
+		if err != nil || checkSyncShare(p.runner, saved) != nil {
+			p.syncSessions.FailSync(sessionID, err)
+			return failedSync("Check the branch and sharing destination. Your work is saved locally.")
 		}
-		pushArgs = []string{"push", "--progress", target.pushRemoteName, source + ":" + target.shareRef}
+		source = saved.FeatureOIDAfterMerge
 	} else {
-		branchName := p.getCurrentBranch(repoPath)
-		if branchName == "" {
-			p.emitProgress(ProgressUpdate{OperationID: operationID, Phase: "error", Percent: 0, Message: "Cannot determine current branch", IsComplete: true, Success: false, Error: "Cannot determine current branch"})
-			return failedSync("Cannot determine current branch")
+		current, err := resolveSyncTarget(p.runner, repoPath)
+		if hasUpstream {
+			saved, verifyErr := recoverCompletedDefaultSync(p.runner, integrationSession{
+				OpenProjectPath: repoPath, SourceRef: target.sourceRef,
+				FeatureOIDBeforeMerge: target.sourceOID, RemoteDestinationRef: target.remoteTrackingRef,
+			})
+			if verifyErr != nil {
+				return failedSync("Sync could not verify the downloaded changes. Refresh the project before syncing again.")
+			}
+			target.sourceOID = saved.FeatureOIDAfterMerge
 		}
-		remoteName, ok := p.getPreferredRemote(repoPath)
-		if !ok {
-			return failedSync("No remote repository configured. Publish to cloud first.")
+		if err != nil || current != target || cleanForSync(p.runner, repoPath) != nil {
+			return failedSync("The branch, saved work, or sharing destination changed. Check this project before syncing again.")
 		}
-		pushArgs = []string{"push", "--set-upstream", remoteName, branchName, "--progress"}
+		source = current.sourceOID
 	}
-
+	pushArgs := []string{"push", "--progress", target.pushRemoteName, source + ":" + target.shareRef}
 	pushResult := p.runGitWithProgress(runner, repoPath, operationID, pushArgs)
 	output.WriteString(pushResult.output)
 	if !pushResult.Success {
@@ -296,6 +293,13 @@ func (p *ProgressService) SyncWithProgress(repoPath, operationID string, prune b
 
 	successMessage := "Synced successfully"
 	if !hasUpstream {
+		// --set-upstream cannot infer a branch from a pinned object ID.
+		// A narrow fetch spec may also exclude the tracking ref.
+		key := "branch." + strings.TrimPrefix(target.sourceRef, "refs/heads/")
+		if !p.runner.RunGit(repoPath, "config", key+".remote", target.pushRemoteName).Success ||
+			!p.runner.RunGit(repoPath, "config", key+".merge", target.shareRef).Success {
+			return failedSync("The branch was published. Check its connection in Repository Settings before syncing again.")
+		}
 		successMessage = "Branch published successfully"
 	}
 	p.emitProgress(ProgressUpdate{OperationID: operationID, Phase: "done", Percent: 100, Message: successMessage, IsComplete: true, Success: true})
@@ -306,63 +310,12 @@ func failedSync(message string) SyncResult {
 	return SyncResult{Outcome: syncOutcomeFailed, Message: message, Error: message}
 }
 
-// checkHasUpstream checks if the current branch has an upstream configured.
-// It is robust to restricted single-branch fetch refspecs, where a published
-// branch's `@{u}` does not resolve because no remote-tracking ref is mirrored.
-// Treating such a branch as "no upstream" would make Sync skip the pull and then
-// fail the push as rejected, trapping the user in a re-sync loop.
-func (p *ProgressService) checkHasUpstream(repoPath string) bool {
-	branch := p.getCurrentBranch(repoPath)
-	if branch == "" {
-		// Detached HEAD or unknown branch: fall back to native detection.
-		return p.runner.RunGit(repoPath, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}").Success
-	}
-	_, ok := resolveBranchUpstreamShort(p.runner, repoPath, branch)
-	return ok
-}
-
 func (p *ProgressService) hasAnyRemote(repoPath string) bool {
 	result := p.runner.RunGit(repoPath, "remote")
 	if !result.Success {
 		return false
 	}
 	return strings.TrimSpace(result.Stdout) != ""
-}
-
-// getPreferredRemote returns origin when available, otherwise the first configured remote.
-func (p *ProgressService) getPreferredRemote(repoPath string) (string, bool) {
-	result := p.runner.RunGit(repoPath, "remote")
-	if !result.Success {
-		return "", false
-	}
-
-	lines := strings.Split(strings.TrimSpace(result.Stdout), "\n")
-	remotes := make([]string, 0, len(lines))
-	for _, line := range lines {
-		name := strings.TrimSpace(line)
-		if name != "" {
-			remotes = append(remotes, name)
-		}
-	}
-
-	if len(remotes) == 0 {
-		return "", false
-	}
-	for _, remote := range remotes {
-		if remote == "origin" {
-			return remote, true
-		}
-	}
-	return remotes[0], true
-}
-
-// getCurrentBranch returns the current branch name
-func (p *ProgressService) getCurrentBranch(repoPath string) string {
-	result := p.runner.RunGit(repoPath, "branch", "--show-current")
-	if result.Success {
-		return strings.TrimSpace(result.Stdout)
-	}
-	return ""
 }
 
 // PullWithProgress performs git pull with progress updates

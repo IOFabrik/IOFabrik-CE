@@ -53,7 +53,7 @@ export function SetRepoEventBus(bus: $models.RepoEventBus | null): $CancellableP
 
 /**
  * SyncWithProgress performs git pull + push with progress updates
- * For branches without an upstream, it skips pull and just pushes with --set-upstream
+ * First publication pins the commit and sets upstream tracking after push.
  * prune: if true, adds --prune to remove stale remote-tracking branches
  * tags: if true, adds --tags to fetch all tags
  */

@@ -16,6 +16,7 @@ type syncTarget struct {
 	pullRemoteName    string
 	pullRef           string
 	pushRemoteName    string
+	pushIdentity      string
 	remoteTrackingRef string
 	shareRef          string
 }
@@ -43,7 +44,7 @@ func (s *IntegrationSessionService) beginSync(repoPath string, target syncTarget
 	identity := repositoryLockKey(s.git, repoPath)
 	if existing, found := s.currentSession(identity); found {
 		if sessionUsesOpenProject(existing) || integrationSessionIsUsable(existing) {
-			return "", fmt.Errorf("another review is already active. Finish or cancel it before syncing")
+			return "", activeReviewError(existing, repoPath)
 		}
 		if err := s.store.delete(existing.SessionID); err != nil {
 			return "", fmt.Errorf("The previous Sync record could not be replaced. Check local storage access and reopen the project.")
@@ -55,10 +56,6 @@ func (s *IntegrationSessionService) beginSync(repoPath string, target syncTarget
 	}
 	if target.pullRef == "" {
 		return "", nil
-	}
-	pushIdentity := syncPushIdentity(s.git, repoPath, target.pushRemoteName)
-	if pushIdentity == "" {
-		return "", fmt.Errorf("Check this branch's sharing destination before syncing.")
 	}
 
 	sessionID, err := newIntegrationSessionID()
@@ -82,7 +79,7 @@ func (s *IntegrationSessionService) beginSync(repoPath string, target syncTarget
 		RemoteDestinationOID:  remoteOID,
 		FeatureOIDBeforeMerge: target.sourceOID,
 		ShareRef:              target.shareRef,
-		PushIdentity:          pushIdentity,
+		PushIdentity:          target.pushIdentity,
 		State:                 integrationStateStarting,
 		Generation:            uint64(now),
 		CreatedAt:             now,
@@ -219,16 +216,27 @@ func resolveSyncTarget(runner *CommandRunner, repoPath string) (syncTarget, erro
 	target.sourceOID = strings.TrimSpace(runner.RunGit(repoPath, "rev-parse", "--verify", target.sourceRef+"^{commit}").Stdout)
 	target.pullRemoteName = strings.TrimSpace(runner.RunGit(repoPath, "config", "--get", "branch."+branch+".remote").Stdout)
 	target.pullRef = strings.TrimSpace(runner.RunGit(repoPath, "config", "--get", "branch."+branch+".merge").Stdout)
-	if target.sourceOID == "" || target.pullRemoteName == "" || !strings.HasPrefix(target.pullRef, "refs/heads/") || strings.ContainsAny(target.pullRef, "\r\n") {
+	if target.sourceOID == "" || target.pullRef != "" && (target.pullRemoteName == "" || !strings.HasPrefix(target.pullRef, "refs/heads/") || strings.ContainsAny(target.pullRef, "\r\n")) {
 		return target, fmt.Errorf("The branch's Sync connection could not be read. Check Repository Settings and try again.")
+	}
+	first := target.pullRef == ""
+	target.pushRemoteName, target.shareRef = resolvePublicationTarget(runner, repoPath, target.sourceRef, first)
+	if target.pushRemoteName == "" || first && target.shareRef != target.sourceRef {
+		return target, fmt.Errorf("The branch's sharing destination could not be determined. Check its sharing settings before syncing.")
+	}
+	target.pushIdentity = syncPushIdentity(runner, repoPath, target.pushRemoteName)
+	if target.pushIdentity == "" {
+		return target, fmt.Errorf("Check this branch's sharing destination before syncing.")
+	}
+	if first {
+		return target, nil
 	}
 	target.remoteTrackingRef = strings.TrimSpace(runner.RunGit(repoPath, "for-each-ref", "--format=%(upstream)", target.sourceRef).Stdout)
 	if target.remoteTrackingRef == "" {
 		target.remoteTrackingRef = "refs/remotes/" + target.pullRemoteName + "/" + strings.TrimPrefix(target.pullRef, "refs/heads/")
 	}
-	target.pushRemoteName, target.shareRef = resolveBranchPushTarget(runner, repoPath, target.sourceRef)
-	if target.pushRemoteName == "" {
-		return target, fmt.Errorf("The branch's sharing destination could not be determined. Check its sharing settings before syncing.")
+	if !strings.HasPrefix(target.remoteTrackingRef, "refs/remotes/") || strings.ContainsAny(target.remoteTrackingRef, "\r\n") {
+		return target, fmt.Errorf("Check the remote branch in Repository Settings before syncing.")
 	}
 	return target, nil
 }
@@ -253,8 +261,8 @@ func reconcileDefaultSyncPull(runner defaultSyncReconcileGit, session integratio
 		}
 		return session, false, nil
 	}
-	if len(mergeHeads) != 1 || len(entries) == 0 {
-		return session, false, fmt.Errorf("the pull did not leave one compatible conflicted merge")
+	if len(mergeHeads) != 1 {
+		return session, false, fmt.Errorf("the pull did not leave one compatible merge")
 	}
 
 	head := strings.TrimSpace(runner.RunGit(session.OpenProjectPath, "rev-parse", "--verify", "HEAD^{commit}").Stdout)
@@ -268,6 +276,9 @@ func reconcileDefaultSyncPull(runner defaultSyncReconcileGit, session integratio
 	session.DestinationOID = upstream
 	session.RemoteDestinationOID = upstream
 	session.State = integrationStateNeedsDecisions
+	if len(entries) == 0 {
+		session.State = integrationStateReady
+	}
 	session.Error = ""
 	session.UpdatedAt = time.Now().Unix()
 	return session, true, nil
@@ -285,12 +296,21 @@ func recoverCompletedDefaultSync(runner gitAdminPathRunner, session integrationS
 	if head == "" || upstream == "" {
 		return session, fmt.Errorf("the Sync revisions could not be verified")
 	}
-	if !runner.RunGit(session.OpenProjectPath, "merge-base", "--is-ancestor", upstream, head).Success {
-		return session, fmt.Errorf("the local branch does not contain the fetched branch")
+	// A hook or another tool may have committed between pull and inspection.
+	// Only the two tips or their direct merge belong to this operation.
+	before := session.FeatureOIDBeforeMerge
+	var valid bool
+	switch head {
+	case before:
+		valid = runner.RunGit(session.OpenProjectPath, "merge-base", "--is-ancestor", upstream, head).Success
+	case upstream:
+		valid = runner.RunGit(session.OpenProjectPath, "merge-base", "--is-ancestor", before, head).Success
+	default:
+		parents := runner.RunGit(session.OpenProjectPath, "rev-list", "--parents", "-n", "1", head)
+		valid = parents.Success && strings.TrimSpace(parents.Stdout) == head+" "+before+" "+upstream
 	}
-	if head != session.FeatureOIDBeforeMerge &&
-		!runner.RunGit(session.OpenProjectPath, "merge-base", "--is-ancestor", session.FeatureOIDBeforeMerge, head).Success {
-		return session, fmt.Errorf("the local branch no longer contains the captured pre-pull revision")
+	if !valid {
+		return session, fmt.Errorf("the local branch does not match the Sync pull")
 	}
 
 	session.DestinationOID = upstream
@@ -351,7 +371,7 @@ func checkSyncShare(git *CommandRunner, session integrationSession) error {
 	target, err := resolveSyncTarget(git, repo)
 	if err != nil || target.sourceRef != session.SourceRef || target.sourceOID != session.FeatureOIDAfterMerge ||
 		target.pushRemoteName != session.RemoteName || target.shareRef != session.ShareRef ||
-		session.PushIdentity == "" || syncPushIdentity(git, repo, session.RemoteName) != session.PushIdentity {
+		target.pullRef == "" || target.remoteTrackingRef != session.RemoteDestinationRef || target.pushIdentity != session.PushIdentity {
 		return fmt.Errorf("The branch, saved work, or sharing destination changed. Choose Keep local, then start a new Sync.")
 	}
 	return nil

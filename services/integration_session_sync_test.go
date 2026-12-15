@@ -655,3 +655,86 @@ func TestSyncStartingWithoutCheckpointNeverAdoptsExternalCommit(t *testing.T) {
 		t.Fatal("startup changed a branch")
 	}
 }
+
+func TestSyncFirstPublishChecksOneDestination(t *testing.T) {
+	for _, ambiguous := range []bool{false, true} {
+		f := newDefaultSyncFixture(t, true)
+		runGitCmd(t, f.local, "checkout", "-b", "publish")
+		other := filepath.Join(t.TempDir(), "other.git")
+		runGitCmd(t, f.local, "init", "--bare", other)
+		runGitCmd(t, f.local, "remote", "add", "origin", other)
+		runGitCmd(t, f.local, "config", "branch.publish.pushRemote", "company")
+		if ambiguous {
+			runGitCmd(t, f.local, "remote", "set-url", "--add", "--push", "company", f.remote)
+			runGitCmd(t, f.local, "remote", "set-url", "--add", "--push", "company", other)
+		}
+		result := NewProgressService(newTestIntegrationService(t)).SyncWithProgress(f.local, "first", false, false)
+		if result.Success == ambiguous {
+			t.Fatalf("multiple destinations=%v: %+v", ambiguous, result)
+		}
+		if _, err := runGitAllowFail(t, other, "rev-parse", "--verify", "refs/heads/publish"); err == nil {
+			t.Fatal("first publish used an unintended destination")
+		}
+		if ambiguous {
+			if _, err := runGitAllowFail(t, f.remote, "rev-parse", "--verify", "refs/heads/publish"); err == nil {
+				t.Fatal("ambiguous destination was used")
+			}
+		} else if revParse(t, f.local, "@{upstream}") != revParse(t, f.remote, "refs/heads/publish") || strings.TrimSpace(runGitOutput(t, f.local, "config", "branch.publish.remote")) != "company" {
+			t.Fatal("first publish did not set the intended upstream")
+		}
+	}
+}
+
+func TestSyncRejectsExtraCommitAfterPull(t *testing.T) {
+	f := newDefaultSyncFixture(t, true)
+	service := newTestIntegrationService(t)
+	commitFileAt(t, f.peer, "remote.txt", "remote\n", "incoming")
+	runGitCmd(t, f.peer, "push", "origin", "release")
+	id, _, err := beginTestSync(t, service, f.local)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runGitCmd(t, f.local, "pull", "--no-rebase")
+	commitFileAt(t, f.local, "external.txt", "external\n", "external")
+	if _, err := service.ReconcileSyncPull(id, true); err == nil || service.ShareSession(id).Success {
+		t.Fatal("an extra commit after pull was accepted as the Sync result")
+	}
+}
+
+func TestSyncOwnsStagedMergeBeforeCommit(t *testing.T) {
+	f := newDefaultSyncFixture(t, true)
+	service := newTestIntegrationService(t)
+	commitFileAt(t, f.local, "local.txt", "local\n", "local change")
+	remote := commitFileAt(t, f.peer, "remote.txt", "incoming\n", "remote change")
+	runGitCmd(t, f.peer, "push", "origin", "release")
+	runGitCmd(t, f.local, "config", "branch.local-main.mergeOptions", "--no-commit")
+	result := NewProgressService(service).SyncWithProgress(f.local, "staged", false, false)
+	sessions := service.ListSessions(f.local)
+	if result.Outcome != syncOutcomeNeedsDecisions || len(sessions) != 1 || sessions[0].State != integrationStateReady {
+		t.Fatalf("staged merge not retained: %+v %+v", result, sessions)
+	}
+	if result := service.FinishSession(sessions[0].SessionID); !result.Success || revParse(t, f.remote, "release") != remote {
+		t.Fatalf("explicit finish must save locally: %+v", result)
+	}
+}
+
+func TestSyncNamesOwningWorktreeWhenReviewBlocksWrites(t *testing.T) {
+	f := newDefaultSyncFixture(t, true)
+	service := newTestIntegrationService(t)
+	linked := filepath.Join(t.TempDir(), "linked")
+	runGitCmd(t, f.local, "worktree", "add", "-b", "linked", linked)
+	f.createConflict(t)
+	progress := NewProgressService(service)
+	if progress.SyncWithProgress(f.local, "conflict", false, false).Outcome != syncOutcomeNeedsDecisions {
+		t.Fatal("expected a conflict")
+	}
+	if len(service.ListSessions(linked)) != 0 {
+		t.Fatal("another worktree exposed the review")
+	}
+	if err := service.checkProjectWrite(linked); err == nil || !strings.Contains(err.Error(), f.local) {
+		t.Fatalf("missing owning worktree: %v", err)
+	}
+	if result := progress.SyncWithProgress(linked, "other", false, false); result.Success || !strings.Contains(result.Error, f.local) {
+		t.Fatalf("Sync must identify the owning worktree: %+v", result)
+	}
+}

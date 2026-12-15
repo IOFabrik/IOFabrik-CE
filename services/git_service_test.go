@@ -203,11 +203,11 @@ func TestOriginTrackingUpstream_RestrictedRefspec(t *testing.T) {
 	}
 }
 
-// TestCheckHasUpstream_RestrictedRefspec verifies the sync path recognizes a
+// TestSyncTargetRestrictedRefspec verifies the sync path recognizes a
 // published branch as having an upstream even under a restricted fetch refspec.
 // Otherwise Sync skips the pull and the subsequent push is rejected, trapping the
 // user in a re-sync loop.
-func TestCheckHasUpstream_RestrictedRefspec(t *testing.T) {
+func TestSyncTargetRestrictedRefspec(t *testing.T) {
 	repoPath := createTestRepo(t)
 	defer cleanupTestRepo(t, repoPath)
 	remotePath := createBareRemoteAndLink(t, repoPath)
@@ -225,8 +225,8 @@ func TestCheckHasUpstream_RestrictedRefspec(t *testing.T) {
 	runGitCmd(t, repoPath, "config", "remote.origin.fetch", "+refs/heads/main:refs/remotes/origin/main")
 	runGitCmd(t, repoPath, "update-ref", "-d", "refs/remotes/origin/"+featureBranch)
 
-	if !NewProgressService().checkHasUpstream(repoPath) {
-		t.Fatalf("expected checkHasUpstream=true for a published branch with a restricted refspec")
+	if target, err := resolveSyncTarget(NewCommandRunner(), repoPath); err != nil || target.pullRef != "refs/heads/"+featureBranch {
+		t.Fatalf("expected a Sync route for a published branch with a restricted refspec: %+v %v", target, err)
 	}
 }
 

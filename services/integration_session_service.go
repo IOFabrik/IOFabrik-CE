@@ -135,9 +135,18 @@ func (s *IntegrationSessionService) GuardProjectWrites(files *FileSystemService,
 	settings.runner.checkProjectWrite = s.checkProjectWrite
 }
 
+// One active review per common repository. A linked worktree cannot
+// operate on its sibling's review, so tell the user where to resume it.
+func activeReviewError(active integrationSession, repo string) error {
+	if sessionUsesOpenProject(active) && normalizeRepositoryKey(repo) != normalizeRepositoryKey(active.OpenProjectPath) {
+		return fmt.Errorf("Open %s and finish or cancel its review before changing this project.", active.OpenProjectPath)
+	}
+	return fmt.Errorf("Finish or cancel the current review before changing this project.")
+}
+
 func (s *IntegrationSessionService) checkProjectWrite(repo string) error {
 	if active, found := s.currentSession(repositoryLockKey(s.git, repo)); found && sessionUsesOpenProject(active) {
-		return fmt.Errorf("Finish or cancel the current review before changing this project.")
+		return activeReviewError(active, repo)
 	}
 	state := (&GitService{runner: s.git}).GetMergeState(repo)
 	if (!state.AppOperation && (state.InMerge || state.InSquashMerge || state.InRevert)) || state.InRebase || state.InAM || state.InCherryPick || state.InBisect {
