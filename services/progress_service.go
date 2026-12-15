@@ -219,6 +219,9 @@ func (p *ProgressService) standaloneTransfer(repoPath, operationID string, pull 
 	defer previewRelease()
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if pull {
+		defer p.publishRepoMutation(repoPath, RepoMutationPull)
+	}
 	release := sharedRepositoryCoordinator.lockRepo(repoPath)
 	defer release()
 	if err := p.syncSessions.checkProjectWrite(repoPath); err != nil {
@@ -232,8 +235,11 @@ func (p *ProgressService) standaloneTransfer(repoPath, operationID string, pull 
 
 	action, message, args := "Push", "Pushing to remote...", []string{"push", "--progress"}
 	if pull {
-		defer p.publishRepoMutation(repoPath, RepoMutationPull)
-		action, message, args = "Pull", "Fetching from remote...", []string{"pull", "--no-rebase", "--progress"}
+		pullArgs, err := fastForwardPullArgs(p.runner, repoPath)
+		if err != nil {
+			return failedOp(err.Error())
+		}
+		action, message, args = "Pull", "Fetching from remote...", append(pullArgs, "--progress")
 	}
 	p.emitProgress(ProgressUpdate{OperationID: operationID, Phase: "starting", Percent: -1, Message: message})
 	result := p.runGitWithProgress(p.runner.forGitOperation(), repoPath, operationID, args)

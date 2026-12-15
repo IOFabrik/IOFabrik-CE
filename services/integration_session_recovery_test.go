@@ -118,7 +118,7 @@ func TestRecoveredFeatureMergeCanCancel(t *testing.T) {
 	if result := service.RecoverSessions(); !result.Success {
 		t.Fatal(result.Error)
 	}
-	if result := service.CancelSession(old.SessionID); !result.Success {
+	if result := service.CancelSession(old.SessionID, "restore"); !result.Success {
 		t.Fatal(result.Error)
 	}
 	if revParse(t, old.OpenProjectPath, "HEAD") != old.SourceOID || mergeInProgress(service.git, old.OpenProjectPath) ||
@@ -200,7 +200,7 @@ func TestRecoveredFeatureMergeRefusesDifferentOperation(t *testing.T) {
 			}
 			index := runGitOutput(t, old.OpenProjectPath, "ls-files", "--stage")
 			if service.ResolveSessionConflictWithSide(old.SessionID, "second.txt", integrationSideTheirs).Success ||
-				service.CancelSession(old.SessionID).Success || service.FinishSession(old.SessionID).Success {
+				service.CancelSession(old.SessionID, "restore").Success || service.FinishSession(old.SessionID).Success {
 				t.Fatal("recovery acted on a different merge")
 			}
 			if runGitOutput(t, old.OpenProjectPath, "ls-files", "--stage") != index || !mergeInProgress(service.git, old.OpenProjectPath) {

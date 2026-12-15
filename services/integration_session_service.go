@@ -304,8 +304,8 @@ func (s *IntegrationSessionService) ListSessions(repoPath string) []IntegrationS
 	return snapshots
 }
 
-// FinishSession saves a resolved recovery merge locally, or applies an already
-// prepared isolated result. It never starts a new merge.
+// FinishSession applies the confirmed choices and saves locally. Recovery
+// finishes only its original merge. A prepared Sync opens its merge here.
 func (s *IntegrationSessionService) FinishSession(sessionID string, expectedChoices ...string) OperationResult {
 	done := LogMethod("IntegrationSessionService.FinishSession", map[string]interface{}{"sessionId": sessionID})
 
@@ -403,20 +403,9 @@ func (s *IntegrationSessionService) shareLocked(session integrationSession, run 
 	return successOp(integrationSessionOutcomeMessages[integrationStateShared])
 }
 
-// CloseEndedReview retires a stale record without acting on Git, even if a
-// new merge starts while the user is looking at the old review.
-func (s *IntegrationSessionService) CloseEndedReview(sessionID string) OperationResult {
-	return s.cancelSession(sessionID, true)
-}
-
-// CancelSession aborts an unfinished merge or closes a completed Sync review
-// without changing its saved result. It also discards isolated reviews.
-// Cancelling a session that is already gone succeeds.
-func (s *IntegrationSessionService) CancelSession(sessionID string) OperationResult {
-	return s.cancelSession(sessionID, false)
-}
-
-func (s *IntegrationSessionService) cancelSession(sessionID string, endedOnly bool) OperationResult {
+// CancelSession performs only the action the user confirmed. A stale
+// confirmation to discard a draft cannot turn into a live merge abort.
+func (s *IntegrationSessionService) CancelSession(sessionID, action string) OperationResult {
 	done := LogMethod("IntegrationSessionService.CancelSession", map[string]interface{}{"sessionId": sessionID})
 
 	session, err := s.store.load(sessionID)
@@ -439,15 +428,33 @@ func (s *IntegrationSessionService) cancelSession(sessionID string, endedOnly bo
 	if err != nil || session.State != requestedState || integrationSessionTerminalStates[session.State] {
 		return failedOp("This review is no longer active. Refresh the project.")
 	}
-	if endedOnly && !reviewEnded(s.git, session) {
+	draft := session.isSyncDraft()
+	saved := sessionIsDefaultSync(session) && session.State == integrationStateUpdated
+	switch action {
+	case "draft":
+		if !draft {
+			return failedOp(reviewChanged)
+		}
+		// The merge may have started before its identity was persisted.
+		if session.State == integrationStateApplying && mergeInProgress(s.git, session.OpenProjectPath) {
+			return failedOp("Sync has started saving. Reopen IOFabrik to verify the merge before cancelling.")
+		}
+	case "saved":
+		if !saved {
+			return failedOp(reviewChanged)
+		}
+	case "ended":
+		if !reviewEnded(s.git, session) {
+			return failedOp(reviewChanged)
+		}
+	case "restore":
+		if draft || saved {
+			return failedOp(reviewChanged)
+		}
+	default:
 		return failedOp(reviewChanged)
 	}
-	// A crash or storage failure can leave Git's merge open before its
-	// identity is durable. A draft confirmation never authorizes an abort.
-	if session.Plan != nil && session.State == integrationStateApplying && session.MergeIdentity == "" && mergeInProgress(s.git, session.OpenProjectPath) {
-		return failedOp("Sync has started saving. Reopen IOFabrik to verify the merge before cancelling.")
-	}
-	if endedOnly || sessionIsDefaultSync(session) && (session.State == integrationStateUpdated || session.Plan != nil && session.MergeIdentity == "") {
+	if action != "restore" {
 		if err := s.store.delete(session.SessionID); err != nil {
 			result := failedOp("IOFabrik couldn't close this review. Check local storage access and try again.")
 			done(result, err)

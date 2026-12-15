@@ -73,7 +73,7 @@ describe('Session file review', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Cancel merge' }));
     expect(api.cancelSync).not.toHaveBeenCalled();
     fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Cancel merge' }));
-    expect(api.cancelSync).toHaveBeenCalledOnce();
+    expect(api.cancelSync).toHaveBeenCalledWith('restore');
     expect(api.finishRecovery).not.toHaveBeenCalled();
   });
 
@@ -97,9 +97,12 @@ describe('Session file review', () => {
     expect(screen.getByRole('button', { name: 'Sync' })).toBeDisabled();
     fireEvent.click(screen.getByRole('button', { name: 'Cancel Sync' }));
     const dialog = within(screen.getByRole('alertdialog'));
+    api.GetSessionReview.mockResolvedValue({ ...review, draft: false });
+    fireEvent.focus(window);
+    await waitFor(() => expect(screen.queryByText('Shared changes moved')).not.toBeInTheDocument());
     expect(dialog.getByText(/Your project files and saved work will stay as they are/)).toBeInTheDocument();
     fireEvent.click(dialog.getByRole('button', { name: 'Cancel Sync' }));
-    expect(api.cancelSync).toHaveBeenCalledOnce();
+    expect(api.cancelSync).toHaveBeenCalledWith('draft');
     expect(api.finishRecovery).not.toHaveBeenCalled();
   });
 
@@ -121,7 +124,7 @@ describe('Session file review', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('The original working copy was removed.');
     expect(screen.queryByRole('button', { name: 'Sync' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Close ended review' }));
-    expect(api.cancelSync).toHaveBeenCalledWith(true);
+    expect(api.cancelSync).toHaveBeenCalledWith('ended');
     expect(api.CaptureFileComparison).not.toHaveBeenCalled();
   });
 
@@ -129,7 +132,7 @@ describe('Session file review', () => {
     api.GetSessionReview.mockResolvedValue({ ...review, error: 'Project changed', ended: true });
     display();
     fireEvent.click(await screen.findByRole('button', { name: 'Close ended review' }));
-    expect(api.cancelSync).toHaveBeenCalledWith(true);
+    expect(api.cancelSync).toHaveBeenCalledWith('ended');
     expect(api.finishRecovery).not.toHaveBeenCalled();
     expect(screen.queryByRole('button', { name: 'Cancel Sync' })).not.toBeInTheDocument();
   });

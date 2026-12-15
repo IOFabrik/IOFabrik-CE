@@ -218,7 +218,7 @@ func testDefaultBranchSyncCancelRestoresCapturedRevision(t *testing.T, knownDefa
 	if !service.RecoverSessions().Success || service.GetSessionState(sessionID).State != integrationStateNeedsDecisions {
 		t.Fatal("could not reopen legacy merge")
 	}
-	if result := service.CancelSession(sessionID); !result.Success {
+	if result := service.CancelSession(sessionID, "restore"); !result.Success {
 		t.Fatalf("cancel default Sync: %s", result.Error)
 	}
 	if got := revParse(t, fixture.local, "HEAD"); got != localOID {
@@ -664,7 +664,7 @@ func TestUnknownSyncCanCloseCompletedReviewAndSyncAgain(t *testing.T) {
 	if result := service.ShareSession(sessions[0].SessionID); result.Success {
 		t.Fatal("push-only retry must refuse to overwrite new remote work")
 	}
-	if result := service.CancelSession(sessions[0].SessionID); !result.Success {
+	if result := service.CancelSession(sessions[0].SessionID, "saved"); !result.Success {
 		t.Fatalf("close completed review: %s", result.Error)
 	}
 	if revParse(t, fixture.local, "HEAD") != resultOID || revParse(t, fixture.remote, "release") != remoteOID {
@@ -717,7 +717,7 @@ func TestSyncShareCannotReopenClosedReview(t *testing.T) {
 	repositoryCoordinatorRunner = &beforeSyncLockRunner{
 		gitAdminPathRunner: originalRunner,
 		beforeLock: func() {
-			if result := service.CancelSession(sessionID); !result.Success {
+			if result := service.CancelSession(sessionID, "saved"); !result.Success {
 				t.Fatalf("close review: %s", result.Error)
 			}
 			closed = true
@@ -864,7 +864,7 @@ func TestSyncRestartDoesNotAdoptEditsBeforeFirstReview(t *testing.T) {
 		}
 		index := runGitOutput(t, f.local, "ls-files", "--stage")
 		for range 2 {
-			if !service.RecoverSessions().Success || service.GetSessionReview(id).Error == "" || service.CancelSession(id).Success || service.FinishSession(id).Success {
+			if !service.RecoverSessions().Success || service.GetSessionReview(id).Error == "" || service.CancelSession(id, "restore").Success || service.FinishSession(id).Success {
 				t.Fatalf("adopted external edits before the first review, staged=%t", stage)
 			}
 		}
@@ -984,7 +984,7 @@ func TestSyncHonorsAutomaticMergeHook(t *testing.T) {
 		t.Fatal("the merge check did not run on the prepared result before save")
 	}
 	sessions := service.ListSessions(f.local)
-	if len(sessions) != 1 || !service.CancelSession(sessions[0].SessionID).Success || runGitOutput(t, f.local, "status", "--porcelain") != "" {
+	if len(sessions) != 1 || !service.CancelSession(sessions[0].SessionID, "restore").Success || runGitOutput(t, f.local, "status", "--porcelain") != "" {
 		t.Fatal("could not restore after a rejected merge")
 	}
 }
@@ -1023,7 +1023,7 @@ func TestSessionReviewCancelProtectsIgnoredFiles(t *testing.T) {
 			if result := service.RecoverSessions(); !result.Success || service.GetSessionReview(id).Error != "" {
 				t.Fatalf("recovery failed: %+v %s, status %q", result, service.GetSessionReview(id).Error, runGitOutput(t, repo, "status", "--porcelain"))
 			}
-			if service.CancelSession(id).Success || !mergeInProgress(service.git, repo) {
+			if service.CancelSession(id, "restore").Success || !mergeInProgress(service.git, repo) {
 				t.Fatal("restored a file over ignored work")
 			}
 			if data, err := os.ReadFile(path); err != nil || string(data) != "my unsaved work\n" {
@@ -1032,7 +1032,7 @@ func TestSessionReviewCancelProtectsIgnoredFiles(t *testing.T) {
 			if err := os.Remove(path); err != nil {
 				t.Fatal(err)
 			}
-			if r := service.CancelSession(id); !r.Success || runGitOutput(t, repo, "status", "--porcelain") != "" {
+			if r := service.CancelSession(id, "restore"); !r.Success || runGitOutput(t, repo, "status", "--porcelain") != "" {
 				t.Fatalf("safe retry failed: %+v", r)
 			}
 		})
@@ -1062,7 +1062,7 @@ func TestSyncRemovedReviewOwner(t *testing.T) {
 			if err := os.Rename(linked, linked+"-offline"); err != nil {
 				t.Fatal(err)
 			}
-			if !service.RecoverSessions().Success || len(service.ListSessions(f.local)) != 0 || service.CloseEndedReview(id).Success || service.checkProjectWrite(f.local) == nil {
+			if !service.RecoverSessions().Success || len(service.ListSessions(f.local)) != 0 || service.CancelSession(id, "ended").Success || service.checkProjectWrite(f.local) == nil {
 				t.Fatal("an offline worktree lost its review")
 			}
 			if err := os.Rename(linked+"-offline", linked); err != nil {
@@ -1073,7 +1073,7 @@ func TestSyncRemovedReviewOwner(t *testing.T) {
 				t.Fatal("removed worktree left no way to close the review")
 			}
 			if service.ShareSession(id).Success || service.FinishSession(id, "incoming").Success ||
-				!service.CloseEndedReview(id).Success || service.checkProjectWrite(f.local) != nil ||
+				!service.CancelSession(id, "ended").Success || service.checkProjectWrite(f.local) != nil ||
 				revParse(t, f.local, "linked") != local || revParse(t, f.remote, "release") != remote {
 				t.Fatal("closing a removed review changed a branch or left a write guard")
 			}

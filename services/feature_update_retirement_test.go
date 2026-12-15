@@ -60,7 +60,7 @@ func TestRetiredFeatureUpdateMigratesWithoutChangingProject(t *testing.T) {
 				t.Fatal("removed Update still blocks a new operation")
 			}
 			if service.GetSessionState(id).SessionID != "" || service.ShareSession(id).Success ||
-				service.CancelSession(id).Success || service.FinishSession(id).Success ||
+				service.CancelSession(id, "restore").Success || service.FinishSession(id).Success ||
 				service.ResolveSessionConflictWithSide(id, "shared.txt", integrationSideTheirs).Success {
 				t.Fatal("removed Update can still be acted on")
 			}

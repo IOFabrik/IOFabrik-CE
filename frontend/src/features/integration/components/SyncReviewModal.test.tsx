@@ -40,7 +40,7 @@ describe('Saved Sync result', () => {
   it('ends a saved session only on Keep local', () => {
     render(<SyncReviewModal />);
     fireEvent.click(screen.getByRole('button', { name: 'Keep local' }));
-    expect(state.cancelSync).toHaveBeenCalledOnce();
+    expect(state.cancelSync).toHaveBeenCalledWith('saved');
     expect(state.continueSync).not.toHaveBeenCalled();
   });
 

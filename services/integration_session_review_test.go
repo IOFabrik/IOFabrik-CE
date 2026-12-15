@@ -75,7 +75,7 @@ func TestSessionReviewChoicesSurviveRestartWithoutWriting(t *testing.T) {
 	if runGitOutput(t, f.local, "show", "HEAD:shared.txt") != "incoming\n" || runGitOutput(t, f.local, "show", "HEAD:clean.txt") != "clean\n" {
 		t.Fatal("wrong saved content")
 	}
-	if !service.CancelSession(id).Success || revParse(t, f.local, "HEAD") != head || revParse(t, f.remote, "release") != remote {
+	if !service.CancelSession(id, "saved").Success || revParse(t, f.local, "HEAD") != head || revParse(t, f.remote, "release") != remote {
 		t.Fatal("Keep local changed saved work")
 	}
 }
@@ -97,7 +97,7 @@ func TestSessionReviewRefusesExternalChanges(t *testing.T) {
 		if stage {
 			runGitCmd(t, old.OpenProjectPath, "add", "second.txt")
 		}
-		if !service.RecoverSessions().Success || service.GetSessionReview(old.SessionID).Error == "" || service.CancelSession(old.SessionID).Success || service.FinishSession(old.SessionID).Success {
+		if !service.RecoverSessions().Success || service.GetSessionReview(old.SessionID).Error == "" || service.CancelSession(old.SessionID, "restore").Success || service.FinishSession(old.SessionID).Success {
 			t.Fatal("external changes were not protected")
 		}
 		if actual, _ := os.ReadFile(file); string(actual) != "external\n" {
@@ -318,7 +318,7 @@ func TestSessionReviewCanRetireAnExternalAbortOrCommitWithoutSharing(t *testing.
 		_, remote := f.createConflict(t)
 		id := openLegacyConflict(t, service, f.local)
 		review := service.GetSessionReview(id)
-		if service.CloseEndedReview(id).Success || !service.SaveSessionChoice(id, review.Revision, "shared.txt", "current").Success {
+		if service.CancelSession(id, "ended").Success || !service.SaveSessionChoice(id, review.Revision, "shared.txt", "current").Success {
 			t.Fatal("choice failed")
 		}
 		if externallySaved {
@@ -332,7 +332,7 @@ func TestSessionReviewCanRetireAnExternalAbortOrCommitWithoutSharing(t *testing.
 		if !service.RecoverSessions().Success || !service.GetSessionReview(id).Ended || service.ShareSession(id).Success || service.FinishSession(id).Success {
 			t.Fatal("external action was adopted")
 		}
-		if !service.CloseEndedReview(id).Success || len(service.ListSessions(f.local)) != 0 || revParse(t, f.local, "HEAD") != head || revParse(t, f.remote, "release") != remote {
+		if !service.CancelSession(id, "ended").Success || len(service.ListSessions(f.local)) != 0 || revParse(t, f.local, "HEAD") != head || revParse(t, f.remote, "release") != remote {
 			t.Fatal("could not retire ended review without changing the project")
 		}
 	}
@@ -480,7 +480,7 @@ func TestSessionReviewRejectsReplacementMergeOfSameCommits(t *testing.T) {
 		t.Fatal("expected the same conflict in a new operation")
 	}
 	if !service.RecoverSessions().Success || service.GetSessionReview(id).Error == "" ||
-		service.FinishSession(id, "current").Success || service.CancelSession(id).Success || revParse(t, f.local, "MERGE_HEAD") != incoming {
+		service.FinishSession(id, "current").Success || service.CancelSession(id, "restore").Success || revParse(t, f.local, "MERGE_HEAD") != incoming {
 		t.Fatal("adopted the replacement merge")
 	}
 }
@@ -666,7 +666,7 @@ func TestSessionReviewDefersProjectSettingsWrites(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(f.local, ".gitignore")); !os.IsNotExist(err) || service.GetSessionReview(id).Error != "" {
 		t.Fatal("review changed after settings refresh")
 	}
-	if !service.CancelSession(id).Success || !settings.EnsureIOFabrikDir(f.local).Success {
+	if !service.CancelSession(id, "draft").Success || !settings.EnsureIOFabrikDir(f.local).Success {
 		t.Fatal("settings did not resume after cancellation")
 	}
 }
@@ -713,7 +713,7 @@ func TestSessionReviewRecoversOnlyAbandonedOwnLock(t *testing.T) {
 	if !service.RecoverSessions().Success {
 		t.Fatal("restart failed")
 	}
-	if _, err := os.Stat(name); !os.IsNotExist(err) || !service.CancelSession(session.SessionID).Success {
+	if _, err := os.Stat(name); !os.IsNotExist(err) || !service.CancelSession(session.SessionID, "restore").Success {
 		t.Fatal("abandoned lock prevented cancellation")
 	}
 }
@@ -762,11 +762,11 @@ func TestSessionReviewRestartsBetweenCheckoutAndIndexInstall(t *testing.T) {
 					t.Fatalf("could not finish the exact checkout: %+v", result)
 				}
 			case "cancel":
-				if result := service.CancelSession(id); !result.Success || runGitOutput(t, repo, "status", "--porcelain") != "" {
+				if result := service.CancelSession(id, "restore"); !result.Success || runGitOutput(t, repo, "status", "--porcelain") != "" {
 					t.Fatalf("failed to restore: %+v", result)
 				}
 			default:
-				if service.GetSessionReview(id).Error == "" || service.FinishSession(id, "incoming").Success || service.CancelSession(id).Success {
+				if service.GetSessionReview(id).Error == "" || service.FinishSession(id, "incoming").Success || service.CancelSession(id, "restore").Success {
 					t.Fatal("adopted external changes")
 				}
 			}
@@ -875,7 +875,7 @@ func TestSessionReviewResumesPartialCheckoutOnlyWithoutFurtherEdits(t *testing.T
 						t.Fatal("saved after the upstream moved")
 					}
 				}
-				if result := service.CancelSession(id); !result.Success || runGitOutput(t, f.local, "status", "--porcelain") != "" {
+				if result := service.CancelSession(id, "restore"); !result.Success || runGitOutput(t, f.local, "status", "--porcelain") != "" {
 					t.Fatalf("cancel failed: %+v", result)
 				}
 			case "edited", "edited-addition":
@@ -886,7 +886,7 @@ func TestSessionReviewResumesPartialCheckoutOnlyWithoutFurtherEdits(t *testing.T
 				if err := os.WriteFile(file, []byte("external\n"), 0644); err != nil {
 					t.Fatal(err)
 				}
-				if service.CancelSession(id).Success || service.FinishSession(id, "incoming", "incoming").Success {
+				if service.CancelSession(id, "restore").Success || service.FinishSession(id, "incoming", "incoming").Success {
 					t.Fatal("accepted an outside edit")
 				}
 				if data, err := os.ReadFile(file); err != nil || string(data) != "external\n" {
@@ -915,7 +915,7 @@ func TestSyncIsolatedDraftCancelNeverTouchesProject(t *testing.T) {
 	if !service.RecoverSessions().Success || service.FinishSession(id, "incoming").Success {
 		t.Fatal("accepted a changed project")
 	}
-	if !service.CancelSession(id).Success || len(service.ListSessions(f.local)) != 0 {
+	if !service.CancelSession(id, "draft").Success || len(service.ListSessions(f.local)) != 0 {
 		t.Fatal("could not discard draft independently of local changes")
 	}
 	if data, err := os.ReadFile(filepath.Join(f.local, "shared.txt")); err != nil || string(data) != "my later edit\n" ||
@@ -940,7 +940,7 @@ func TestSyncIsolatedDraftRejectsMovedUpstream(t *testing.T) {
 	runGitCmd(t, f.peer, "push", "origin", "release")
 	runGitCmd(t, f.local, "fetch", "company")
 	if !service.RecoverSessions().Success || service.GetSessionReview(id).Error == "" || service.FinishSession(id, "incoming").Success ||
-		revParse(t, f.local, "HEAD") != before || mergeInProgress(service.git, f.local) || !service.CancelSession(id).Success {
+		revParse(t, f.local, "HEAD") != before || mergeInProgress(service.git, f.local) || !service.CancelSession(id, "draft").Success {
 		t.Fatal("stale draft could change the project or could not be discarded")
 	}
 }
@@ -984,7 +984,7 @@ func TestSyncIsolatedApplyRestart(t *testing.T) {
 					if err := service.store.save(durable); err != nil {
 						t.Fatal(err)
 					}
-					if service.CancelSession(id).Success || !mergeInProgress(service.git, f.local) {
+					if service.CancelSession(id, "draft").Success || !mergeInProgress(service.git, f.local) {
 						t.Fatal("discarded the checkpoint for a live merge")
 					}
 				} else {
@@ -1016,6 +1016,9 @@ func TestSyncIsolatedApplyRestart(t *testing.T) {
 				if head != before || service.SaveSessionChoice(id, service.GetSessionReview(id).Revision, "shared.txt", "current").Success {
 					t.Fatal("choices not frozen")
 				}
+				if step != "before-merge" && service.CancelSession(id, "draft").Success {
+					t.Fatal("an earlier draft confirmation aborted a live merge")
+				}
 				if r := service.FinishSession(id, "incoming"); !r.Success {
 					t.Fatal(r.Error)
 				}
@@ -1024,5 +1027,48 @@ func TestSyncIsolatedApplyRestart(t *testing.T) {
 				t.Fatal("wrong recovery result")
 			}
 		})
+	}
+}
+
+func TestStartupPullProtectsTheOpenProject(t *testing.T) {
+	for _, progress := range []bool{false, true} {
+		for _, scenario := range []string{"ignored", "squash"} {
+			t.Run(fmt.Sprintf("%s/progress=%t", scenario, progress), func(t *testing.T) {
+				f := newDefaultSyncFixture(t, true)
+				before := revParse(t, f.local, "HEAD")
+				after := commitFileAt(t, f.peer, "incoming.txt", "incoming\n", "peer addition")
+				runGitCmd(t, f.peer, "push", "origin", "release")
+				path := filepath.Join(f.local, "incoming.txt")
+				if scenario == "ignored" {
+					runGitCmd(t, f.local, "config", "core.excludesFile", filepath.Join(f.local, ".git", "info", "exclude"))
+					if err := os.WriteFile(filepath.Join(f.local, ".git", "info", "exclude"), []byte("/incoming.txt\n"), 0644); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.WriteFile(path, []byte("my private work\n"), 0644); err != nil {
+						t.Fatal(err)
+					}
+				} else {
+					runGitCmd(t, f.local, "config", "branch.local-main.mergeOptions", "--squash")
+				}
+				if got := runGitOutput(t, f.local, "status", "--porcelain"); got != "" {
+					t.Fatalf("fixture is dirty: %s", got)
+				}
+				var got OperationResult
+				if progress {
+					got = NewProgressService(newTestIntegrationService(t)).PullWithProgress(f.local, "standalone")
+				} else {
+					got = NewGitService().Pull(f.local)
+				}
+				want, contents := after, "incoming\n"
+				if scenario == "ignored" {
+					want, contents = before, "my private work\n"
+				}
+				if data, err := os.ReadFile(path); err != nil || string(data) != contents || got.Success != (scenario == "squash") ||
+					revParse(t, f.local, "HEAD") != want || runGitOutput(t, f.local, "status", "--porcelain") != "" ||
+					externalOperationInProgress(NewCommandRunner(), f.local) {
+					t.Fatalf("unsafe update: %+v, data=%q, err=%v", got, data, err)
+				}
+			})
+		}
 	}
 }

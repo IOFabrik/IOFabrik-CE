@@ -11,7 +11,7 @@ export default function SyncReviewModal(): JSX.Element | null {
 
   async function complete(share: boolean): Promise<void> {
     setError('');
-    const result = await (share ? continueSync() : cancelSync());
+    const result = await (share ? continueSync() : cancelSync('saved'));
     if (!result?.success) {
       setError(result?.error || 'Check the project and try again. Your work is still saved locally.');
       return;

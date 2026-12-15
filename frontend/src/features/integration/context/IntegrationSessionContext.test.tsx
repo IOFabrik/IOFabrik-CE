@@ -421,7 +421,7 @@ describe('IntegrationSessionProvider', () => {
       return (
         <div>
           <button type="button" onClick={() => void continueSync()}>share</button>
-          <button type="button" onClick={() => void cancelSync()}>cancel</button>
+          <button type="button" onClick={() => void cancelSync('saved')}>cancel</button>
         </div>
       );
     }
@@ -443,7 +443,7 @@ describe('IntegrationSessionProvider', () => {
     await act(async () => {
       screen.getByText('cancel').click();
     });
-    expect(bindings.CancelSession).toHaveBeenCalledWith('abc');
+    expect(bindings.CancelSession).toHaveBeenCalledWith('abc', 'saved');
   });
 
   it('opens the current Sync from the toolbar without starting another operation', async () => {

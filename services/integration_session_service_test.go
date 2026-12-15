@@ -300,7 +300,7 @@ func TestCancelSessionIsIdempotentAndLeavesNothingBehind(t *testing.T) {
 	destinationBefore := revParse(t, repo, "refs/heads/main")
 
 	for attempt := 1; attempt <= 2; attempt++ {
-		if result := service.CancelSession(snapshot.SessionID); !result.Success {
+		if result := service.CancelSession(snapshot.SessionID, "restore"); !result.Success {
 			t.Fatalf("cancel attempt %d failed: %s", attempt, result.Error)
 		}
 	}

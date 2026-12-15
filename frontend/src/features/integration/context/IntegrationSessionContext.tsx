@@ -13,7 +13,6 @@ import {
 
 import {
   CancelSession,
-  CloseEndedReview,
   FinishSession,
   GetSessionConflicts,
   ListSessions,
@@ -29,6 +28,8 @@ import { useRepo } from '../../../context';
 import { onEvent } from '../../../shared/runtime/events';
 import { isVisibleSession, SESSION_NEEDS_DECISIONS } from '../session-state';
 export { SESSION_NEEDS_DECISIONS } from '../session-state';
+type CancelAction = 'draft' | 'restore' | 'saved' | 'ended';
+
 interface IntegrationSessionContextValue {
   /** True when the session path is the active source of conflict decisions. */
   enabled: boolean;
@@ -47,7 +48,7 @@ interface IntegrationSessionContextValue {
   /** Apply every choice and save the merge locally. */
   finishRecovery: (...choices: string[]) => Promise<OperationResult | null>;
   /** Restore an unfinished merge, or close a completed Sync review and keep its saved work. */
-  cancelSync: (endedOnly?: boolean) => Promise<OperationResult | null>;
+  cancelSync: (action: CancelAction) => Promise<OperationResult | null>;
   /** Re-read the review and its files from the backend. */
   refresh: () => Promise<void>;
   reviewOpen: boolean;
@@ -86,7 +87,7 @@ interface IntegrationSessionProviderProps {
 }
 
 export function IntegrationSessionProvider({ children }: IntegrationSessionProviderProps): JSX.Element {
-  const { repoPath, refreshAll, initialProjectData, syncRepo } = useRepo();
+  const { repoPath, refreshAll, initialProjectData, syncRepo, dismissSyncProgress } = useRepo();
   const enabled = Boolean(repoPath);
 
   const [session, setSession] = useState<IntegrationSessionSnapshot | null>(null);
@@ -277,13 +278,17 @@ export function IntegrationSessionProvider({ children }: IntegrationSessionProvi
     const project = latestRepoPathRef.current;
     if (!await syncRepo() && project && project === latestRepoPathRef.current) {
       await refresh();
-      if (project === latestRepoPathRef.current && sessionIdRef.current) openReview();
+      if (project === latestRepoPathRef.current && sessionIdRef.current) {
+        // The retained review owns the error and retry from here.
+        dismissSyncProgress();
+        openReview();
+      }
     }
     return null;
-  }, [session, continueSync, openReview, syncRepo, refresh]);
+  }, [session, continueSync, openReview, syncRepo, dismissSyncProgress, refresh]);
 
   const cancelSync = useCallback(
-    (endedOnly = false) => runSessionAction(endedOnly ? CloseEndedReview : CancelSession),
+    (action: CancelAction) => runSessionAction(id => CancelSession(id, action)),
     [runSessionAction],
   );
 

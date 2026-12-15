@@ -23,22 +23,11 @@ export function AttachToBus(bus: $models.RepoEventBus | null): $CancellablePromi
 }
 
 /**
- * CancelSession aborts an unfinished merge or closes a completed Sync review
- * without changing its saved result. It also discards isolated reviews.
- * Cancelling a session that is already gone succeeds.
+ * CancelSession performs only the action the user confirmed. A stale
+ * confirmation to discard a draft cannot turn into a live merge abort.
  */
-export function CancelSession(sessionID: string): $CancellablePromise<$models.OperationResult> {
-    return $Call.ByID(3422227790, sessionID).then(($result: any) => {
-        return $$createType0($result);
-    });
-}
-
-/**
- * CloseEndedReview retires a stale record without acting on Git, even if a
- * new merge starts while the user is looking at the old review.
- */
-export function CloseEndedReview(sessionID: string): $CancellablePromise<$models.OperationResult> {
-    return $Call.ByID(24230804, sessionID).then(($result: any) => {
+export function CancelSession(sessionID: string, action: string): $CancellablePromise<$models.OperationResult> {
+    return $Call.ByID(3422227790, sessionID, action).then(($result: any) => {
         return $$createType0($result);
     });
 }
@@ -51,8 +40,8 @@ export function DetachFromBus(): $CancellablePromise<void> {
 }
 
 /**
- * FinishSession saves a resolved recovery merge locally, or applies an already
- * prepared isolated result. It never starts a new merge.
+ * FinishSession applies the confirmed choices and saves locally. Recovery
+ * finishes only its original merge. A prepared Sync opens its merge here.
  */
 export function FinishSession(sessionID: string, ...expectedChoices: string[]): $CancellablePromise<$models.OperationResult> {
     return $Call.ByID(776588937, sessionID, expectedChoices).then(($result: any) => {

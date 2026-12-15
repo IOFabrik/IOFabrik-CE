@@ -129,8 +129,22 @@ func (s *IntegrationSessionService) syncProject(repo string, prune, tags bool, r
 	return SyncResult{Success: true, Outcome: syncOutcomeSynced, Message: result.Message}
 }
 
-func (session integrationSession) mergeOptionsKey() string {
-	return "branch." + strings.TrimPrefix(session.SourceRef, "refs/heads/") + ".mergeOptions"
+func mergeOptionsKey(ref string) string {
+	return "branch." + strings.TrimPrefix(ref, "refs/heads/") + ".mergeOptions"
+}
+
+// Pull forwards branch merge options to Git's merge command. Replace them
+// so an automatic update cannot squash history or overwrite ignored work.
+func fastForwardPullArgs(git *CommandRunner, repo string) ([]string, error) {
+	if err := cleanForSync(git, repo); err != nil {
+		return nil, err
+	}
+	head := git.RunGit(repo, "symbolic-ref", "--quiet", "HEAD")
+	ref := strings.TrimSpace(head.Stdout)
+	if !head.Success || !strings.HasPrefix(ref, "refs/heads/") {
+		return nil, fmt.Errorf("Switch to a branch before updating.")
+	}
+	return []string{"-c", mergeOptionsKey(ref) + "=--no-overwrite-ignore", "pull", "--ff-only", "--no-rebase", "--no-autostash", "--no-recurse-submodules"}, nil
 }
 
 func (s *IntegrationSessionService) prepareSync(session *integrationSession, run syncCommand) (bool, error) {
@@ -151,7 +165,7 @@ func (s *IntegrationSessionService) prepareSync(session *integrationSession, run
 			return false, fmt.Errorf(reviewUnreadable)
 		}
 		if validateReviewOrigin(s.git, *session) != nil || cleanForSync(s.git, repo) != nil ||
-			!run("-c", session.mergeOptionsKey()+"=", "merge", "--ff-only", "--no-autostash", "--no-overwrite-ignore", "--no-edit", upstream).Success {
+			!run("-c", mergeOptionsKey(session.SourceRef)+"=", "merge", "--ff-only", "--no-autostash", "--no-overwrite-ignore", "--no-edit", upstream).Success {
 			return false, fmt.Errorf("Could not update the project. Check your files and reopen Sync.")
 		}
 		if after, ok := s.revision(repo, "HEAD"); !ok || after != upstream {
@@ -171,7 +185,7 @@ func (s *IntegrationSessionService) prepareSync(session *integrationSession, run
 		if err := captureSessionReview(s.git, session); err != nil {
 			return false, err
 		}
-		options := s.git.RunGit(repo, "config", "--get", session.mergeOptionsKey())
+		options := s.git.RunGit(repo, "config", "--get", mergeOptionsKey(session.SourceRef))
 		if len(plan.Stages) > 0 || slices.Contains(strings.Fields(options.Stdout), "--no-commit") {
 			if err := s.store.save(*session); err != nil {
 				return false, fmt.Errorf(reviewUnreadable)

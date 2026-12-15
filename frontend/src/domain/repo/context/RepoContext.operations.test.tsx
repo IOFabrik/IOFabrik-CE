@@ -191,6 +191,7 @@ vi.mock('../../../../bindings/iofabrik/services/progressservice', () => ({
 
 vi.mock('../../../../bindings/iofabrik/services/integrationsessionservice', () => ({
   RequiresSyncConfirmation,
+  ShareSession: vi.fn(),
   ListSessions: vi.fn().mockResolvedValue([]),
   GetSessionConflicts: vi.fn().mockResolvedValue(null),
 }));
@@ -261,9 +262,10 @@ vi.mock('sonner', () => ({
 import { RepoProvider, useRepo } from './RepoContext';
 import { toast } from 'sonner';
 import { ListDirectoryWithOptions } from '../../../../bindings/iofabrik/services/filesystemservice';
-import { ListSessions, GetSessionConflicts } from '../../../../bindings/iofabrik/services/integrationsessionservice';
+import { IntegrationSessionProvider, useIntegrationSession } from '../../../features/integration/context/IntegrationSessionContext';
+import { ListSessions, GetSessionConflicts, ShareSession } from '../../../../bindings/iofabrik/services/integrationsessionservice';
 import { CheckoutBranch } from '../../../../bindings/iofabrik/services/gitservice';
-import { DirectoryContents, FileEntry, IntegrationSessionSnapshot, SessionConflictSnapshot } from '../../../../bindings/iofabrik/services/models';
+import { DirectoryContents, FileEntry, IntegrationSessionSnapshot, OperationResult, SessionConflictSnapshot } from '../../../../bindings/iofabrik/services/models';
 
 function CaptureRepoApi({ onReady }: { onReady: (api: ReturnType<typeof useRepo>) => void }): null {
   const api = useRepo();
@@ -932,6 +934,36 @@ describe('RepoContext project operations', () => {
     expect(api!.projectOpening.status).toBe('error');
     expect(api!.repoPath).toBeNull();
     expect(WatchDirectory).not.toHaveBeenCalled();
+  });
+
+  it('shows one saved result after an initial push failure and clears it after retry', async () => {
+    let api: ReturnType<typeof useRepo>;
+    let review: ReturnType<typeof useIntegrationSession>;
+    function Toolbar() {
+      api = useRepo();
+      review = useIntegrationSession();
+      return null;
+    }
+    render(<RepoProvider><IntegrationSessionProvider><Toolbar /></IntegrationSessionProvider></RepoProvider>);
+    await act(async () => { await api.openRepo('/tmp/failed-first-share'); });
+    const saved = new IntegrationSessionSnapshot({ sessionId: 'save1', state: 'updated', active: true,
+      updateKind: 'default-sync', error: 'Could not share the saved work.' });
+    SyncWithProgress.mockImplementationOnce(async () => {
+      vi.mocked(ListSessions).mockResolvedValue([saved]);
+      return { success: false, outcome: 'failed', error: saved.error };
+    });
+    await act(async () => { await review.sync(); });
+    expect(review!.reviewOpen).toBe(true);
+    expect(review!.session?.sessionId).toBe('save1');
+    expect(api!.progressModal.isOpen).toBe(false);
+
+    vi.mocked(ListSessions).mockResolvedValue([]);
+    vi.mocked(ShareSession).mockResolvedValueOnce(new OperationResult({ success: true }));
+    await act(async () => { await review.continueSync(); });
+    expect(ShareSession).toHaveBeenCalledWith('save1');
+    expect(SyncWithProgress).toHaveBeenCalledTimes(1);
+    expect(review!.reviewOpen).toBe(false);
+    expect(api!.progressModal.isOpen).toBe(false);
   });
 
   it('settles Sync and refreshes independently of retained logs and dismissal', async () => {

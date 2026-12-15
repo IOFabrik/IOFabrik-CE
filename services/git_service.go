@@ -1230,10 +1230,13 @@ func (g *GitService) Pull(repoPath string) (opResult OperationResult) {
 	}
 	// Startup may advance a clean checkout, but only explicit Sync can
 	// start a merge with a durable recovery record.
-	if err := cleanForSync(g.runner, repoPath); err != nil {
+	release := sharedRepositoryCoordinator.lockRepo(repoPath)
+	defer release()
+	args, err := fastForwardPullArgs(g.runner, repoPath)
+	if err != nil {
 		return failedOp(err.Error())
 	}
-	result := g.runner.RunGit(repoPath, "pull", "--ff-only", "--no-rebase", "--no-autostash")
+	result := g.runner.RunGit(repoPath, args...)
 	if !result.Success {
 		opResult = OperationResult{
 			Success: false,

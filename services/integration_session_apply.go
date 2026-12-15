@@ -411,7 +411,7 @@ func (s *IntegrationSessionService) startPreparedMerge(session *integrationSessi
 		return err
 	}
 	message := "IOFabrik Sync " + session.SessionID
-	if !s.git.RunGit(repo, "-c", session.mergeOptionsKey()+"=", "-c", "rerere.enabled=false", "merge", "--no-log", "--strategy=ours", "--no-ff", "--no-commit", "--no-autostash", "--no-edit", "-m", message, session.RemoteDestinationOID).Success {
+	if !s.git.RunGit(repo, "-c", mergeOptionsKey(session.SourceRef)+"=", "-c", "rerere.enabled=false", "merge", "--no-log", "--strategy=ours", "--no-ff", "--no-commit", "--no-autostash", "--no-edit", "-m", message, session.RemoteDestinationOID).Success {
 		return fmt.Errorf("Sync could not start saving the prepared files. Check the project and reopen Sync.")
 	}
 	if err := bindPreparedMerge(s.git, session); err != nil {

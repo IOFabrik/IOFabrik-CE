@@ -524,13 +524,18 @@ func captureSessionReview(runner *CommandRunner, session *integrationSession) er
 	return validateSessionReview(runner, *session)
 }
 
+func (session integrationSession) isSyncDraft() bool {
+	return sessionIsDefaultSync(session) && session.Plan != nil && session.MergeIdentity == "" &&
+		(session.State == integrationStateNeedsDecisions || session.State == integrationStateApplying)
+}
+
 // A terminal or a crash after merge --abort can leave only the record.
 // Dismissal is metadata-only. Never abort a replacement operation.
 func reviewEnded(git gitAdminPathRunner, session integrationSession) bool {
 	if removedSyncOwner(git, session) {
 		return true
 	}
-	if session.Plan != nil && session.MergeIdentity == "" {
+	if session.isSyncDraft() {
 		return false
 	}
 	if !sessionUsesOpenProject(session) || (session.State != integrationStateNeedsDecisions && session.State != integrationStateReady && session.State != integrationStateFailed && session.State != integrationStateApplying) {
@@ -590,10 +595,10 @@ func (s *IntegrationSessionService) GetSessionReview(id string) SessionReview {
 		if message == "" {
 			message = reviewUnreadable
 		}
-		return SessionReview{Error: message, Files: []SessionReviewFile{}, Ended: reviewEnded(s.git, session), Draft: session.Plan != nil && session.MergeIdentity == ""}
+		return SessionReview{Error: message, Files: []SessionReviewFile{}, Ended: reviewEnded(s.git, session), Draft: session.isSyncDraft()}
 	}
 	review := *session.Review
-	review.Draft = session.Plan != nil && session.MergeIdentity == ""
+	review.Draft = session.isSyncDraft()
 	if review.Files == nil {
 		review.Files = []SessionReviewFile{}
 	}

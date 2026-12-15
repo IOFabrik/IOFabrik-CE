@@ -88,7 +88,7 @@ Enabling Developer Mode does not schedule a shared-change check after Save.
 | `GetSessionReview` / `SaveSessionChoice` | Read pinned versions and store selection or whole-file choices |
 | `FinishSession` | Verify the displayed choices and save the result locally |
 | `ShareSession` | Publish the verified saved revision |
-| `CancelSession` / `CloseEndedReview` | Discard a draft, restore a verified merge or close a saved or ended review |
+| `CancelSession(sessionID, action)` | Discard a draft, restore a verified merge or close a saved or ended review |
 | `RecoverSessions` | Check persisted sessions at startup |
 
 ## Code map and verification
