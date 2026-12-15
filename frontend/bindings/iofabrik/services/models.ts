@@ -818,7 +818,7 @@ export class ChangeRequestFileSide {
 export class ChangeRequestMerge {
     "files": ChangeRequestMergeFile[];
     "conflictCount": number;
-    "error"?: string;
+    "errorCode"?: GitHubChangeRequestErrorCode;
 
     /** Creates a new ChangeRequestMerge instance. */
     constructor($$source: Partial<ChangeRequestMerge> = {}) {
@@ -888,6 +888,7 @@ export class ChangeRequestMergeFile {
  * commits and the object IDs that identify the exact comparison.
  */
 export class ChangeRequestSnapshot {
+    "handle": string;
     "number": number;
 
     /**
@@ -907,6 +908,9 @@ export class ChangeRequestSnapshot {
 
     /** Creates a new ChangeRequestSnapshot instance. */
     constructor($$source: Partial<ChangeRequestSnapshot> = {}) {
+        if (!("handle" in $$source)) {
+            this["handle"] = "";
+        }
         if (!("number" in $$source)) {
             this["number"] = 0;
         }
@@ -2772,6 +2776,7 @@ export enum GitHubChangeRequestErrorCode {
     GitHubChangeRequestErrorTargetUnavailable = "target_unavailable",
     GitHubChangeRequestErrorDuplicateRequest = "duplicate_request",
     GitHubChangeRequestErrorSnapshotUnavailable = "snapshot_unavailable",
+    GitHubChangeRequestErrorMergeUnavailable = "merge_unavailable",
     GitHubChangeRequestErrorSnapshotStale = "snapshot_stale",
     GitHubChangeRequestErrorSnapshotUnsupported = "snapshot_unsupported",
     GitHubChangeRequestErrorContentTooLarge = "content_too_large",

@@ -40,8 +40,8 @@ export function buildChangedFileTree(files: readonly { path: string }[]): Change
 
 function ReviewsView(): JSX.Element {
   const { showChangeRequestPreviewFiles } = useLayout();
+  const { repoPath, review } = useRepo();
   const {
-    repoPath,
     selectedChangeRequest,
     changeRequestFiles,
     changeRequestMerge,
@@ -50,8 +50,8 @@ function ReviewsView(): JSX.Element {
     changeRequestDetailError,
     isChangeRequestFilesTruncated,
     selectedChangeRequestFilePath,
-    selectChangeRequestFile,
-  } = useRepo();
+  } = review.state;
+  const { selectFile: selectChangeRequestFile } = review.actions;
 
   const { ordinaryFiles, previewsByACD } = useMemo(
     () => groupACDPreviewChanges(changeRequestFiles, (file) => file.previousPath, isChangeRequestFilesTruncated),

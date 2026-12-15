@@ -575,7 +575,8 @@ export interface InitialProjectData {
   conflicts: SessionConflictSnapshot | null;
 }
 
-export interface RepoContextValue extends ChangeRequestReview {
+export interface RepoContextValue {
+  review: ChangeRequestReview;
   // ===== State =====
   projectOpening: ProjectOpening;
   initialProjectData: InitialProjectData | null;
@@ -772,7 +773,6 @@ export interface RepoContextValue extends ChangeRequestReview {
   changeRequestsMayHaveMore: boolean;
   isLoadingChangeRequests: boolean;
   changeRequestError: GitHubChangeRequestError | null;
-  checkChangeRequestUpdates: () => Promise<void>;
   changeRequestCreateEligibility: ChangeRequestCreateEligibility;
   isCreatingChangeRequest: boolean;
   
@@ -788,9 +788,6 @@ export interface RepoContextValue extends ChangeRequestReview {
   publishToGitHub: (name: string, description: string, isPrivate: boolean, owner?: string) => Promise<GitHubRepoCreateResult>;
   loadUserOrganizations: () => Promise<GitHubOrganizationsResult>;
   loadChangeRequests: () => Promise<void>;
-  selectChangeRequest: (entry: number | GitHubChangeRequest, retryFilePath?: string) => Promise<void>;
-  selectChangeRequestFile: (path: string | null) => void;
-  returnToChangeRequestOverview: () => void;
   clearChangeRequestState: () => void;
   checkChangeRequestCreateEligibility: (sourceBranch: string) => Promise<ChangeRequestCreateEligibility>;
   loadChangeRequestTargets: () => Promise<GitHubChangeRequestTargetsResult>;

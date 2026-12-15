@@ -7,7 +7,9 @@ import { captureChangeRequestFile, checkChangeRequestContent } from '../lib/capt
 import { changeRequestErrorCopy } from '../lib/change-request-presentation';
 import { PairedReviewDiff, ReviewComparisonProblem } from '../prototype/PairedReviewDiff';
 import type { ReviewComparison } from '../prototype/review-diff-request';
-import type { ReviewSide, ReviewSubject, ReviewView } from '../prototype/review-state';
+import type { ReviewPresentation } from '../../../domain/repo/hooks/change-request-state';
+import type { ReviewRead } from '../../../domain/repo/hooks/review-reads';
+import type { ReviewSide, ReviewSubject } from '../prototype/review-state';
 
 async function compareSide(repoPath: string, conflict: LocalMergeFile, side: ReviewSide,
   subject: ReviewSubject, signal: AbortSignal): Promise<ReviewComparison> {
@@ -37,34 +39,44 @@ async function compareSide(repoPath: string, conflict: LocalMergeFile, side: Rev
   }
 }
 
-export function ChangeRequestConflict({ repoPath, conflict, subject }: {
+export function ChangeRequestConflict({ read, repoPath, conflict, subject, view, present }: {
+  view: ReviewPresentation;
+  present: (changes: Partial<ReviewPresentation>) => void;
+  read: ReviewRead;
   repoPath: string;
   conflict: LocalMergeFile;
   subject: ReviewSubject;
 }) {
   const [attempt, setAttempt] = useState(0);
-  const [pairs, setPairs] = useState<ReviewComparison[]>();
-  const [view, setView] = useState<ReviewView>({ mode: 'pretty', comparison: 'diff', rawOpened: false });
-  const retry = () => setAttempt(value => value + 1);
+  const [pairs, setPairs] = useState<ReviewComparison[] | null>();
+  const retry = useCallback(() => setAttempt(value => value + 1), []);
   const onSelect = useCallback((selection: string | null, selectionTitle?: string) =>
-    setView(previous => ({ ...previous, selection, selectionTitle })), []);
-  const onChangeMode = useCallback((mode: ReviewView['mode']) => setView(previous => ({ ...previous, mode })), []);
+    present({ routine: selection, routineTitle: selectionTitle }), [present]);
+  const onChangeMode = useCallback((mode: ReviewPresentation['mode']) => present({ mode }), [present]);
   useEffect(() => {
     const controller = new AbortController();
-    void Promise.all([
-      compareSide(repoPath, conflict, 'current', subject, controller.signal),
-      compareSide(repoPath, conflict, 'incoming', subject, controller.signal),
-    ]).then(result => { if (!controller.signal.aborted) setPairs(result); });
+    setPairs(undefined);
+    void read('conflict:' + conflict.path, controller.signal, signal => Promise.all([
+      compareSide(repoPath, conflict, 'current', subject, signal),
+      compareSide(repoPath, conflict, 'incoming', subject, signal),
+    ])).then(result => {
+      if (!controller.signal.aborted) setPairs(result.map(pair => ({
+        ...pair, request: { ...pair.request, onRetryTextDiff: retry },
+      })));
+    }).catch(() => {
+      if (!controller.signal.aborted) setPairs(null);
+    });
     return () => controller.abort();
-  }, [attempt, conflict, repoPath, subject]);
+  }, [attempt, conflict, read, repoPath, retry, subject]);
   const pairedPlc = useMemo(() => pairs?.every(pair => reviewCapabilities(pair.request.filePath).pretty), [pairs]);
+  if (pairs === null) return <ReviewComparisonProblem message={changeRequestErrorCopy('snapshot_unavailable').detail} onRetry={retry} />;
   if (!pairs) return <LoadingState message="Preparing comparisons…" />;
 
   const header = (pair: ReviewComparison) => (
     <h3 className="shrink-0 break-all bg-theme-base px-3 py-2 text-sm font-medium">{pair.heading}</h3>
   );
-  if (pairedPlc) return <PairedReviewDiff pairs={pairs} mode={view.mode} selection={view.selection}
-    selectionTitle={view.selectionTitle} onSelect={onSelect} onChangeMode={onChangeMode}
+  if (pairedPlc) return <PairedReviewDiff pairs={pairs} mode={view.mode} selection={view.routine}
+    selectionTitle={view.routineTitle} onSelect={onSelect} onChangeMode={onChangeMode}
     onAvailability={() => {}} renderHeader={header} onRetry={retry} />;
   return (
     <div aria-label="File comparisons" className="grid h-full auto-rows-[minmax(9.5rem,1fr)] gap-4 overflow-auto bg-viewer-header p-4">
@@ -73,7 +85,7 @@ export function ChangeRequestConflict({ repoPath, conflict, subject }: {
           {header(pair)}
           <div className="min-h-0 flex-1">
             {pair.error ? <ReviewComparisonProblem message={pair.error} onRetry={retry} />
-              : <DiffRenderer {...pair.request} onRetryTextDiff={retry} />}
+              : <DiffRenderer {...pair.request} />}
           </div>
         </section>
       ))}

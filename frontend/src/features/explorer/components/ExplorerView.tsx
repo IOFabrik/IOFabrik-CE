@@ -88,7 +88,7 @@ function ExplorerView(): JSX.Element {
     changeRequestCreateEligibility,
     checkChangeRequestCreateEligibility,
     findOpenChangeRequestForBranch,
-    selectChangeRequest,
+    review: { actions: { open: selectChangeRequest } },
   } = useRepo();
   const {
     session: reviewSession,

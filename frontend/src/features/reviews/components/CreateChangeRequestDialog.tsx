@@ -38,7 +38,7 @@ function CreateChangeRequestDialog({
   sourceBranch,
 }: CreateChangeRequestDialogProps): JSX.Element {
   const { setActiveView } = useLayout();
-  const { repoPath, loadChangeRequestTargets, createChangeRequest, isCreatingChangeRequest, selectChangeRequest } = useRepo();
+  const { repoPath, loadChangeRequestTargets, createChangeRequest, isCreatingChangeRequest, review: { actions: { open: selectChangeRequest } } } = useRepo();
 
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
