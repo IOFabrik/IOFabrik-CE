@@ -1,12 +1,16 @@
 package services
 
 import (
+	"context"
 	"crypto/sha256"
 	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+
+	"iofabrik/internal/acdpair"
 )
 
 // LocalRecoveryReview describes an operation already in Git's live index.
@@ -77,10 +81,10 @@ func (g *GitService) localRecoveryFiles(repo string, op localOperation, original
 			refs[0] = merge.Bases[0]
 		}
 	}
-	var trees [3]map[string]localMergeEntry
+	in := reviewInputs{refs: refs, stages: make(map[string]map[int]unmergedStage), renames: make(map[string][3]string)}
 	for i, ref := range refs {
 		if ref != "" {
-			trees[i], _ = readLocalMergeTree(runner, repo, ref)
+			in.trees[i], _ = readACDTree(context.Background(), runner, repo, ref)
 		}
 	}
 	files := make([]SessionReviewFile, 0, len(original))
@@ -92,14 +96,14 @@ func (g *GitService) localRecoveryFiles(repo string, op localOperation, original
 			paths = [3]string{c.file.Base.Path, c.file.Current.Path, c.file.Incoming.Path}
 			file.PreviousPath, file.Status = c.file.PreviousPath, c.file.Status
 		}
+		in.stages[name] = entry.stages
+		in.renames[name] = paths
 		for i, version := range []*SessionReviewVersion{&file.Base, &file.Current, &file.Incoming} {
-			stage, present := entry.stages[i+1]
 			*version = SessionReviewVersion{Path: paths[i], Ref: refs[i], State: "unavailable"}
-			if !present {
+			if _, present := entry.stages[i+1]; !present {
 				version.State, version.Fingerprint = "absent", "absent"
-			} else if actual := trees[i][paths[i]]; actual.oid == stage.oid && actual.mode == stage.mode &&
-				(stage.mode == regularFileMode || stage.mode == executableFileMode) {
-				version.State, version.Mode, version.Fingerprint = "present", stage.mode, stage.oid
+			} else if in.trees[i] != nil {
+				*version = in.version(name, i, i != 0)
 			}
 		}
 		file.Choice = choices[name]
@@ -203,7 +207,40 @@ func interruptedSideWrite(runner *CommandRunner, repo string, entry unmergedPath
 	}
 	raw := runner.RunGit(repo, "hash-object", "--no-filters", "--", entry.path)
 	oid := strings.TrimSpace(raw.Stdout)
-	return raw.Success && oid != "" && (oid == entry.stages[2].oid || oid == entry.stages[3].oid)
+	if raw.Success && oid != "" && (oid == entry.stages[2].oid || oid == entry.stages[3].oid) {
+		return true
+	}
+	// The staged blob of a tracked LFS file is a pointer. Its worktree
+	// counterpart must match the complete verified payload.
+	for _, stage := range []int{2, 3} {
+		object := entry.stages[stage].oid
+		if object == "" {
+			continue
+		}
+		size := runner.RunGit(repo, "cat-file", "-s", object)
+		length, err := strconv.ParseInt(strings.TrimSpace(size.Stdout), 10, 64)
+		if !size.Success || err != nil || length > 1024 {
+			continue
+		}
+		data, err := runner.RunGitRaw(repo, "cat-file", "blob", object)
+		if err != nil {
+			continue
+		}
+		d, pointer, err := acdpair.LFSPointer(data)
+		if err != nil || !pointer || d.SizeBytes != info.Size() {
+			continue
+		}
+		f, err := os.Open(filepath.Join(repo, filepath.FromSlash(entry.path)))
+		if err != nil {
+			return false
+		}
+		got, err := acdpair.Hash(f)
+		f.Close()
+		if err == nil && got == d {
+			return true
+		}
+	}
+	return false
 }
 
 func (g *GitService) withLocalRecovery(repo, token, revision string, apply func(*GitService, MergeState, localOperation) OperationResult) OperationResult {
@@ -237,6 +274,10 @@ func (g *GitService) ResolveRecoveryFile(repo, token, revision, path, side strin
 		for _, file := range files {
 			if file.path != path {
 				continue
+			}
+			display := g.localRecoveryFiles(repo, op, []unmergedPath{file}, state.InRevert, nil)[0]
+			if side == "current" && display.Current.State == "unavailable" || side == "incoming" && display.Incoming.State == "unavailable" {
+				return failedOp("This version is unavailable. Check your local files and reopen the review.")
 			}
 			current, err := g.loadConflictStageEntries(repo, path)
 			if err != nil || len(current) != len(file.stages) {
@@ -303,8 +344,13 @@ func (g *GitService) FinishLocalRecovery(repo, token, revision string) Operation
 
 func (g *GitService) CancelLocalRecovery(repo, token, revision string) OperationResult {
 	return g.withLocalRecovery(repo, token, revision, func(g *GitService, state MergeState, op localOperation) OperationResult {
-		if err := checkReviewAdditions(g.runner, repo, op.CurrentOID); err != nil {
+		if err := checkRestoreAdditions(g.runner, repo, op.CurrentOID, op.Unresolved); err != nil {
 			return failedOp(err.Error())
+		}
+		// A staged cache entry has no worktree stat information until Git
+		// refreshes it. Abort must distinguish this from an outside edit.
+		if !g.runner.RunGit(repo, "update-index", "--unmerged", "--refresh").Success {
+			return failedOp(reviewChanged)
 		}
 		var result OperationResult
 		if state.InRevert {

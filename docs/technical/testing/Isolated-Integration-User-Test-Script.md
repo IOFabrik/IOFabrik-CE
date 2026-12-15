@@ -83,3 +83,18 @@ Verify that IOFabrik stops before changing the local or remote branch.
 
 Repeat with two remotes. A branch tracking one same-name upstream can sync.
 A new branch without an upstream must stop until it has one clear destination.
+
+
+## Resume a snapshot restore
+
+1. Save a change to a line in a text file. Save a second change to the same line.
+2. In History, restore the first of those two saves. Choose **Resolve** in
+   the recovery banner.
+3. Check that the two panels show the current file and the version before
+   the first save. Choose a version and close the app.
+4. Reopen the project and choose **Resolve**. Verify that the file is staged
+   and that the branch has not advanced.
+5. Choose **Cancel restore**, then **Keep reviewing**. Verify that the
+   staged choice remains. Confirm cancellation and check the original file.
+6. Repeat and choose **Finish restore**. Check the local result and verify
+   that the remote branch did not move.

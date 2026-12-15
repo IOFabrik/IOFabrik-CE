@@ -107,6 +107,8 @@ func (g *GitService) operationIdentity(repo, name string) (localOperation, strin
 	return op, filepath.Join(filepath.Dir(control), "iofabrik-local-operation"), true
 }
 
+const localRecoveryRecordError = "Git started the operation, but IOFabrik could not record it for recovery. Check the project and finish or cancel the operation in Git."
+
 func (g *GitService) recordLocalOperation(repo, name string, merge *mergeReview) bool {
 	op, marker, ok := g.operationIdentity(repo, name)
 	if !ok {

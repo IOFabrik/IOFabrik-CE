@@ -20,6 +20,12 @@ func (g *GitService) comparisonLocalLFSPayload(ctx context.Context, repo string,
 
 // A whole-file decision verifies even large payloads without buffering them.
 func (g *GitService) verifiedLocalLFSPayload(ctx context.Context, repo string, pointer acdpair.Digest, capture bool) ([]byte, error) {
+	return g.readLocalLFSPayload(ctx, repo, pointer, capture, nil)
+}
+
+// Recovery streams large payloads to a temporary file. The caller only
+// replaces the working file after the digest and cache identity both match.
+func (g *GitService) readLocalLFSPayload(ctx context.Context, repo string, pointer acdpair.Digest, capture bool, out io.Writer) ([]byte, error) {
 	unavailable := func() ([]byte, error) { return nil, fmt.Errorf("LFS payload is unavailable") }
 	if ctx.Err() != nil || !pointer.Valid() {
 		return unavailable()
@@ -88,6 +94,9 @@ func (g *GitService) verifiedLocalLFSPayload(ctx context.Context, repo string, p
 	var data []byte
 	var digest acdpair.Digest
 	reader := io.LimitReader(previewContextReader{ctx: ctx, r: file}, pointer.SizeBytes+1)
+	if out != nil {
+		reader = io.TeeReader(reader, out)
+	}
 	if capture {
 		data, err = readViewerBytes(reader, pointer.SizeBytes)
 		digest = acdpair.HashBytes(data)

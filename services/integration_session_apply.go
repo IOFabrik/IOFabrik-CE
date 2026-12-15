@@ -108,6 +108,10 @@ func (s *IntegrationSessionService) prepareReviewTree(session integrationSession
 // read-tree can overwrite ignored files. Compare the destination with the
 // current index, then check every incoming path and its parent directories.
 func checkReviewAdditions(git gitAdminPathRunner, repo, tree string) error {
+	return checkRestoreAdditions(git, repo, tree, nil)
+}
+
+func checkRestoreAdditions(git gitAdminPathRunner, repo, tree string, original map[string]string) error {
 	// The comparison runs from the destination to the current index, so A
 	// paths will disappear and D paths will be checked out.
 	diff := git.RunGit(repo, "diff", "--cached", "--no-ext-diff", "--no-renames", "--name-status", "--diff-filter=ADU", "-z", tree, "--")
@@ -132,7 +136,12 @@ func checkReviewAdditions(git gitAdminPathRunner, repo, tree string) error {
 			// Abort also restores unresolved entries. A folder here
 			// may contain ignored work that is absent from Git status.
 			info, err := os.Lstat(filepath.Join(repo, file))
-			if !os.IsNotExist(err) && (err != nil || !info.Mode().IsRegular()) {
+			if err == nil && info.Mode()&os.ModeSymlink != 0 && original[name] != "" {
+				hash := sha256.New()
+				if hashReviewFile(hash, repo, name, false) != nil || fmt.Sprintf("%x", hash.Sum(nil)) != original[name] {
+					return fmt.Errorf(reviewChanged)
+				}
+			} else if !os.IsNotExist(err) && (err != nil || !info.Mode().IsRegular()) {
 				return fmt.Errorf(reviewChanged)
 			}
 		}

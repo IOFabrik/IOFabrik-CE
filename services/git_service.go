@@ -3246,16 +3246,18 @@ func (g *GitService) StartMergeWithOptions(repoPath string, targetBranch string,
 	result := g.runner.RunGit(repoPath, mergeArgs...)
 
 	postMergeState := g.GetMergeState(repoPath)
-	if postMergeState.InMerge || postMergeState.InSquashMerge {
-		g.recordLocalOperation(repoPath, postMergeState.operationFile(), &current)
-	}
 	mergeStarted := postMergeState.InMerge || postMergeState.InSquashMerge
+	if mergeStarted && !g.recordLocalOperation(repoPath, postMergeState.operationFile(), &current) {
+		return failedOp(localRecoveryRecordError)
+	}
 	if options.Selective && mergeStarted {
 		if err := g.neutralizeUnselectedPaths(repoPath, unselectedPaths); err != nil {
 			return failedOp("Selective merge failed: " + err.Error())
 		}
 
-		g.recordLocalOperation(repoPath, postMergeState.operationFile(), &current)
+		if !g.recordLocalOperation(repoPath, postMergeState.operationFile(), &current) {
+			return failedOp(localRecoveryRecordError)
+		}
 		conflictedAfterNeutralize, _ := g.GetConflictedFiles(repoPath)
 		remainingUnselectedConflicts := []string{}
 		for _, conflictedFile := range conflictedAfterNeutralize {
@@ -3751,7 +3753,9 @@ func (g *GitService) RevertCommit(repoPath string, commitHash string) OperationR
 	// Run the revert with --no-edit to use the default commit message
 	revertResult := g.runner.RunGit(repoPath, "revert", "--no-edit", commitHash)
 	if !revertResult.Success {
-		g.recordLocalOperation(repoPath, "REVERT_HEAD", nil)
+		if g.GetMergeState(repoPath).InRevert && !g.recordLocalOperation(repoPath, "REVERT_HEAD", nil) {
+			return failedOp(localRecoveryRecordError)
+		}
 		errMsg := getErrorMessage(revertResult)
 
 		// Check if it's a conflict
@@ -3762,7 +3766,7 @@ func (g *GitService) RevertCommit(repoPath string, commitHash string) OperationR
 			if conflictCount > 0 {
 				return OperationResult{
 					Success: false,
-					Message: fmt.Sprintf("Revert of %s caused conflicts in %d file(s). Resolve conflicts and use 'Continue Revert' or 'Abort Revert'.", shortHash, conflictCount),
+					Message: fmt.Sprintf("Restoring %s caused conflicts in %d file(s). Choose Resolve to finish or cancel the restore.", shortHash, conflictCount),
 					Error:   "conflicts",
 				}
 			}

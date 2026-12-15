@@ -164,6 +164,8 @@ export default function LocalRecovery({ repoPath, onClose, renderShell }: {
     {file && <p className="border-t border-shell-divider p-3 text-xs text-theme-secondary">
       {selected?.choice === 'staged' ? 'The staged file differs from both versions shown. Finish to keep the staged file.'
         : selected?.choice ? 'This file is staged. You can no longer change it here.'
+        : file.current.state === 'unavailable' && file.incoming.state === 'unavailable'
+          ? 'Neither version can be verified. Check the local files or cancel this ' + operation + '.'
         : view.rawRequired && !view.rawOpened ? 'Open the raw diff before choosing a version.'
         : file.current.state === 'absent' || file.incoming.state === 'absent'
           ? 'Choosing the deleted version removes the whole file immediately.'

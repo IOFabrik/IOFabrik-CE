@@ -1,11 +1,15 @@
 package services
 
 import (
+	"context"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"iofabrik/internal/acdpair"
 )
 
 type conflictStageEntry struct {
@@ -62,10 +66,26 @@ func (g *GitService) resolveConflictWithStage(repoPath string, filePath string, 
 	if entry.mode == "100755" {
 		mode = 0755
 	}
-	if err := writeResolvedConflictFile(destination, content, mode); err != nil {
+	err = replaceConflictFile(destination, mode, func(out io.Writer) error {
+		if len(content) <= 1024 {
+			digest, pointer, err := acdpair.LFSPointer(content)
+			if err != nil {
+				return err
+			}
+			if pointer {
+				_, err = g.readLocalLFSPayload(context.Background(), repoPath, digest, false, out)
+				return err
+			}
+		}
+		_, err := out.Write(content)
+		return err
+	})
+	if err != nil {
 		return failedOp("Failed to write the selected file version: " + err.Error())
 	}
-	result := g.runner.RunGit(repoPath, "--literal-pathspecs", "add", "--", normalizedPath)
+	// Stage exactly the side we verified. Git add can lose the executable bit
+	// with core.filemode=false or reprocess a payload through a clean filter.
+	result := g.runner.RunGit(repoPath, "update-index", "--add", "--cacheinfo", entry.mode+","+entry.oid+","+normalizedPath)
 	if !result.Success {
 		return failedOp("Failed to stage resolved file: " + getErrorMessage(result))
 	}
@@ -93,6 +113,13 @@ func safeConflictDestination(repoPath string, relativePath string) (string, erro
 }
 
 func writeResolvedConflictFile(destination string, content []byte, mode os.FileMode) error {
+	return replaceConflictFile(destination, mode, func(out io.Writer) error {
+		_, err := out.Write(content)
+		return err
+	})
+}
+
+func replaceConflictFile(destination string, mode os.FileMode, write func(io.Writer) error) error {
 	if info, statErr := os.Lstat(destination); statErr == nil && info.Mode()&os.ModeSymlink != 0 {
 		return fmt.Errorf("cannot replace a symbolic link while resolving a conflict")
 	}
@@ -103,7 +130,7 @@ func writeResolvedConflictFile(destination string, content []byte, mode os.FileM
 	temporaryPath := temporary.Name()
 	defer os.Remove(temporaryPath)
 	if err = temporary.Chmod(mode); err == nil {
-		_, err = temporary.Write(content)
+		err = write(temporary)
 	}
 	if err == nil {
 		err = temporary.Sync()

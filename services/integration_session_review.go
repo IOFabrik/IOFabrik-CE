@@ -104,6 +104,15 @@ func hashReviewFile(hash io.Writer, repo, name string, checkout bool) error {
 		io.WriteString(hash, missingReviewFile)
 		return nil
 	}
+	if !checkout && err == nil && info.Mode()&os.ModeSymlink != 0 {
+		// Record a link itself, never the contents of its destination.
+		target, err := os.Readlink(file)
+		if err != nil {
+			return fmt.Errorf(reviewUnreadable)
+		}
+		fmt.Fprintf(hash, "symlink %d:%s", len(target), target)
+		return nil
+	}
 	if err != nil || !info.Mode().IsRegular() {
 		return fmt.Errorf(reviewUnreadable)
 	}

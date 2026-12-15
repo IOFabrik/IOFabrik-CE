@@ -324,6 +324,18 @@ describe('RepoContext identity and GitHub authentication', () => {
     expect(toastMocks.success).not.toHaveBeenCalled();
   });
 
+  it.each(['conflict', 'lost reply'])('opens the recovery route after a restore with a %s', async outcome => {
+    let api: ReturnType<typeof useRepo> | null = null;
+    renderHarness(value => { api = value; });
+    await act(async () => { await api!.openRepo('/tmp/repo'); });
+    if (outcome === 'conflict') vi.mocked(RevertCommit).mockResolvedValueOnce({ success: false, error: 'conflicts', message: '' });
+    else vi.mocked(RevertCommit).mockRejectedValueOnce(new Error('bridge unavailable'));
+    GetMergeState.mockResolvedValueOnce({ appOperation: true, inRevert: true, stuckType: 'revert' });
+    await act(async () => { expect(await api!.revertCommit('snapshot')).toBe(false); });
+    expect(api!.mergeState).toMatchObject({ appOperation: true, inRevert: true });
+    expect(RevertCommit).toHaveBeenCalledExactlyOnceWith('/tmp/repo', 'snapshot');
+  });
+
   it('keeps Save, switch, merge, restore, deletion, and GitHub setup available while a preview runs', async () => {
     let finish!: (value: { success: boolean; error?: string }) => void;
     GeneratePreview.mockReturnValue(new Promise(resolve => { finish = resolve; }));

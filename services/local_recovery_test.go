@@ -3,7 +3,10 @@ package services
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	"iofabrik/internal/acdpair"
 )
 
 func recoveryGit(t *testing.T) *GitService {
@@ -153,5 +156,125 @@ func TestLocalRecoveryProtectsChangesAcrossRestart(t *testing.T) {
 				t.Fatalf("outside edit changed: %q, %v", data, err)
 			}
 		})
+	}
+}
+
+func TestLocalRecoveryPreservesChosenModeWhenGitIgnoresFileMode(t *testing.T) {
+	repo := newFeatureBranchRepo(t)
+	runGitCmd(t, repo, "config", "core.filemode", "false")
+	commitFileAt(t, repo, "shared.txt", "incoming\n", "incoming")
+	runGitCmd(t, repo, "update-index", "--chmod=+x", "shared.txt")
+	runGitCmd(t, repo, "commit", "-m", "make executable")
+	runGitCmd(t, repo, "checkout", "main")
+	commitFileAt(t, repo, "shared.txt", "current\n", "current")
+	runGitCmd(t, repo, "checkout", "feature")
+	g := recoveryGit(t)
+	if r := g.StartMerge(repo, "main", "feature"); !r.Success {
+		t.Fatal(r)
+	}
+	review := g.GetLocalRecovery(repo)
+	if review.Error != "" || len(review.Files) != 1 || review.Files[0].Incoming.Mode != "100755" {
+		t.Fatal(review)
+	}
+	if r := g.ResolveRecoveryFile(repo, review.Token, review.Revision, "shared.txt", "incoming"); !r.Success {
+		t.Fatal(r)
+	}
+	if index := runGitOutput(t, repo, "ls-files", "--stage", "shared.txt"); !strings.HasPrefix(index, "100755 "+revParse(t, repo, "feature:shared.txt")+" 0") {
+		t.Fatal(index)
+	}
+	if next := recoveryGit(t).GetLocalRecovery(repo); next.Error != "" || next.Files[0].Choice != "incoming" {
+		t.Fatal(next)
+	}
+}
+
+func TestLocalRecoveryCancelsUnsupportedSymlink(t *testing.T) {
+	repo := newFeatureBranchRepo(t)
+	link := filepath.Join(repo, "controller")
+	save := func(value string) string {
+		if err := os.Symlink(value, link); err != nil {
+			t.Fatal(err)
+		}
+		runGitCmd(t, repo, "add", "controller")
+		runGitCmd(t, repo, "commit", "-m", value)
+		return revParse(t, repo, "HEAD")
+	}
+	save("original")
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	middle := save("middle")
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	before := save("latest")
+	g := recoveryGit(t)
+	if g.RevertCommit(repo, middle).Success {
+		t.Fatal("expected a conflict")
+	}
+	review := recoveryGit(t).GetLocalRecovery(repo)
+	if review.Error != "" || len(review.Files) != 1 || review.Files[0].Current.State != "unavailable" {
+		t.Fatalf("missing cancel-only review: %+v", review)
+	}
+	if g.ResolveRecoveryFile(repo, review.Token, review.Revision, "controller", "incoming").Success {
+		t.Fatal("accepted a symlink choice")
+	}
+	if r := g.CancelLocalRecovery(repo, review.Token, review.Revision); !r.Success {
+		t.Fatal(r)
+	}
+	if target, err := os.Readlink(link); err != nil || target != "latest" || revParse(t, repo, "HEAD") != before {
+		t.Fatal("did not preserve the link", target, err)
+	}
+}
+
+func TestLocalRecoveryChecksLFSPayloadBeforeStaging(t *testing.T) {
+	if !NewLFSService().IsLFSInstalled() {
+		t.Skip("requires Git LFS")
+	}
+	repo := newFeatureBranchRepo(t)
+	runGitCmd(t, repo, "lfs", "install", "--local")
+	commitFileAt(t, repo, ".gitattributes", "*.bin filter=lfs diff=lfs merge=lfs -text\n", "track files")
+	runGitCmd(t, repo, "branch", "-f", "main", "HEAD")
+	const name = "panel.bin"
+	const payload = "incoming payload\n"
+	commitFileAt(t, repo, name, payload, "incoming")
+	pointer := revParse(t, repo, "HEAD:"+name)
+	runGitCmd(t, repo, "checkout", "main")
+	commitFileAt(t, repo, name, "local payload\n", "local")
+	runGitCmd(t, repo, "checkout", "feature")
+	g := recoveryGit(t)
+	if r := g.StartMerge(repo, "main", "feature"); !r.Success {
+		t.Fatal(r)
+	}
+	digest := acdpair.HashBytes([]byte(payload)).SHA256
+	object := filepath.Join(repo, ".git", "lfs", "objects", digest[:2], digest[2:4], digest)
+	if err := os.Rename(object, object+".away"); err != nil {
+		t.Fatal(err)
+	}
+	current, err := os.ReadFile(filepath.Join(repo, name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	review := g.GetLocalRecovery(repo)
+	if review.Error != "" || len(review.Files) != 1 || review.Files[0].Incoming.State != "unavailable" {
+		t.Fatalf("expected missing local payload: %+v", review)
+	}
+	if g.ResolveRecoveryFile(repo, review.Token, review.Revision, name, "incoming").Success {
+		t.Fatal("accepted missing payload")
+	}
+	if content, err := os.ReadFile(filepath.Join(repo, name)); err != nil || string(content) != string(current) {
+		t.Fatal("changed the file")
+	}
+	if err := os.Rename(object+".away", object); err != nil {
+		t.Fatal(err)
+	}
+	review = g.GetLocalRecovery(repo)
+	if r := g.ResolveRecoveryFile(repo, review.Token, review.Revision, name, "incoming"); !r.Success {
+		t.Fatal(r)
+	}
+	if content, err := os.ReadFile(filepath.Join(repo, name)); err != nil || string(content) != payload || revParse(t, repo, ":"+name) != pointer {
+		t.Fatalf("checkout or staged pointer mismatch: %q, %v", content, err)
+	}
+	if next := recoveryGit(t).GetLocalRecovery(repo); next.Error != "" || next.Files[0].Choice != "incoming" {
+		t.Fatal(next)
 	}
 }

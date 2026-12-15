@@ -2300,22 +2300,30 @@ const generateOperationId = useCallback((): string => {
 
   const revertCommit = useCallback(async (commitHash: string): Promise<boolean> => {
     if (!repoPath) return false;
-    try {
-      const result = await RevertCommit(repoPath, commitHash);
-      if (result.success) {
-        invalidateAllExplorerPreviews();
+    const project = repoRefreshSession.current;
+    return await withOperationLock('Restoring snapshot', async () => {
+      if (project !== repoRefreshSession.current) return false;
+      const result = await RevertCommit(repoPath, commitHash).catch(() => undefined);
+      if (project !== repoRefreshSession.current) return false;
+      // Git can leave a live restore even if the command or its reply failed.
+      const state = result?.success ? null : await GetMergeState(repoPath).catch(() => undefined);
+      if (project !== repoRefreshSession.current) return false;
+      if (state !== undefined) setMergeState(state);
+      invalidateAllExplorerPreviews();
+      await refreshAll();
+      if (project !== repoRefreshSession.current) return false;
+      if (result?.success) {
         showMessage('success', result.message);
-        await refreshAll();
         return true;
       }
-      showMessage('error', result.error || result.message);
+      if (state?.appOperation && state.inRevert) {
+        showMessage('info', 'Choose Resolve to finish or cancel the restore.');
+      } else {
+        showMessage('error', result?.error || result?.message || 'Could not confirm the restore. Check the project before trying again.');
+      }
       return false;
-    } catch (err) {
-      const error = err as Error;
-      showMessage('error', `Failed to revert commit: ${error.message}`);
-      return false;
-    }
-  }, [repoPath, showMessage, refreshAll, invalidateAllExplorerPreviews]);
+    }) ?? false;
+  }, [repoPath, withOperationLock, showMessage, refreshAll, invalidateAllExplorerPreviews]);
 
   const abortBisect = useCallback(async (): Promise<boolean> => {
     if (!repoPath) return false;
