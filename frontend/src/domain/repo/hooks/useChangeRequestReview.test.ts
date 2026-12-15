@@ -3,11 +3,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { GitHubChangeRequest } from '../context/RepoContext.types';
 import { useChangeRequestReview } from './useChangeRequestReview';
 
-const { detail, list, capture } = vi.hoisted(() => ({ detail: vi.fn(), list: vi.fn(), capture: vi.fn() }));
+const { detail, list, capture, prepare } = vi.hoisted(() => ({
+  detail: vi.fn(), list: vi.fn(), capture: vi.fn(), prepare: vi.fn(),
+}));
 vi.mock('../services/repo-queries', () => ({ GetChangeRequest: detail, ListChangeRequestFiles: list }));
 vi.mock('../services/repo-commands', () => ({
   EnsureChangeRequestSnapshotsLocal: capture,
-  PrepareChangeRequestMerge: async () => ({ files: [], conflictCount: 0 }),
+  PrepareChangeRequestMerge: prepare,
 }));
 
 const request = {
@@ -26,6 +28,7 @@ describe('Change Request review', () => {
     vi.resetAllMocks();
     detail.mockResolvedValue({ success: true, changeRequest: request });
     capture.mockResolvedValue({ success: true, snapshot });
+    prepare.mockResolvedValue({ files: [], conflictCount: 0 });
     list.mockResolvedValue(files);
   });
 
@@ -139,5 +142,30 @@ describe('Change Request review', () => {
     await act(async () => { finish(files); await opening; });
     expect(hook.current.review.selectedChangeRequest).toBeNull();
     expect(capture).not.toHaveBeenCalled();
+  });
+
+  it.each(['fetch', 'confirmation'])('settles the viewer if the snapshot %s rejects', async step => {
+    const hook = mount();
+    if (step === 'fetch') capture.mockRejectedValueOnce(new Error('offline'));
+    else detail.mockResolvedValueOnce({ success: true, changeRequest: request }).mockRejectedValueOnce(new Error('offline'));
+    await act(() => hook.current.selectChangeRequest(42));
+    expect(hook.current.review).toMatchObject({
+      changeRequestFiles: files.files, isPreparingChangeRequestSnapshot: false,
+      changeRequestSnapshotError: { code: 'snapshot_unavailable' },
+    });
+  });
+
+  it('finishes the visible merge when an overlapping refresh fails', async () => {
+    const hook = mount();
+    let finish!: (value: unknown) => void;
+    prepare.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    let opening!: Promise<void>;
+    await act(async () => { opening = hook.current.selectChangeRequest(42); });
+    expect(hook.current.review.changeRequestSnapshot).toBe(snapshot);
+    list.mockRejectedValueOnce(new Error('offline'));
+    await act(() => hook.current.selectChangeRequest(42));
+    const merge = { files: [{ path: 'logic.txt' }], conflictCount: 1 };
+    await act(async () => { finish(merge); await opening; });
+    expect(hook.current.review).toMatchObject({ changeRequestMerge: merge, changeRequestRefreshFailed: true });
   });
 });

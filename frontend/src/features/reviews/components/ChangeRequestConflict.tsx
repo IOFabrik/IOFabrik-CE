@@ -5,41 +5,45 @@ import { fileKindFromPath } from '../../../shared/constants/file-types';
 import LoadingState from '../../../shared/ui/LoadingState';
 import { DiffRenderer } from '../../../viewers/components/shared/DiffRenderer';
 import { acdComparisonPath } from '../../../viewers/components/diff/acd-comparison-path';
-import { buildChangeRequestDiffRequest } from '../../../viewers/registry/diff-request-adapters';
+import type { GitHubChangeRequest } from '../../../domain/repo/context/RepoContext.types';
+import { captureChangeRequestFile } from '../lib/capture-change-request';
 import { changeRequestErrorCopy } from '../lib/change-request-presentation';
 import { PairedReviewDiff, ReviewComparisonProblem } from '../prototype/PairedReviewDiff';
 import type { ReviewComparison } from '../prototype/review-diff-request';
 import type { ReviewSide, ReviewView } from '../prototype/review-state';
 
-async function compareSide(repoPath: string, conflict: LocalMergeFile, side: ReviewSide, branch: string): Promise<ReviewComparison> {
+async function compareSide(repoPath: string, conflict: LocalMergeFile, side: ReviewSide,
+  request: GitHubChangeRequest, signal: AbortSignal): Promise<ReviewComparison> {
   const { base } = conflict;
   const version = conflict[side];
   const path = version.state === 'absent' ? base.path : version.path;
   const oldPath = base.state === 'absent' ? path : base.path;
   const status = base.state === 'absent' ? 'added' : version.state === 'absent' ? 'deleted'
     : oldPath === path ? 'modified' : 'renamed';
-  const request = buildChangeRequestDiffRequest({
-    repoPath, filePath: path, oldPath: oldPath !== path ? oldPath : undefined, fileStatus: status,
-    baseRef: base.ref, headRef: version.ref, showHeader: false,
-  });
-  const pair = { side, heading: `Changes from ${branch}`, request, rawAvailable: false };
+  const branch = side === 'current' ? request.baseRefName : request.headRefName;
+  const heading = `Changes from ${branch}`;
+  const pair = { side, heading, request: { filePath: path }, rawAvailable: false };
   if (base.state === 'unavailable' || version.state === 'unavailable' || !base.ref || !version.ref) {
     return { ...pair, error: 'This comparison could not be verified. Open the Change Request on GitHub.' };
   }
   try {
     const result = await EnsureChangeRequestFileContent(repoPath, base.ref, oldPath, version.ref, path);
     if (!result.comparable) return { ...pair, error: changeRequestErrorCopy(result.errorCode).detail };
-    return { ...pair, rawAvailable: true };
+    signal.throwIfAborted();
+    const comparison = await captureChangeRequestFile(request, {
+      repoPath, filePath: path, oldPath: oldPath !== path ? oldPath : undefined, fileStatus: status,
+      baseRef: base.ref, headRef: version.ref, showHeader: false,
+    }, signal);
+    return { ...comparison, side, heading };
   } catch {
     return { ...pair, error: 'Could not load this comparison. Try again.' };
   }
 }
 
-export function ChangeRequestConflict({ repoPath, conflict, target, source }: {
+export function ChangeRequestConflict({ repoPath, conflict, request }: {
   repoPath: string;
   conflict: LocalMergeFile;
-  target: string;
-  source: string;
+  request: GitHubChangeRequest;
 }) {
   const [attempt, setAttempt] = useState(0);
   const [pairs, setPairs] = useState<ReviewComparison[]>();
@@ -49,13 +53,13 @@ export function ChangeRequestConflict({ repoPath, conflict, target, source }: {
     setView(previous => ({ ...previous, selection, selectionTitle })), []);
   const onChangeMode = useCallback((mode: ReviewView['mode']) => setView(previous => ({ ...previous, mode })), []);
   useEffect(() => {
-    let active = true;
+    const controller = new AbortController();
     void Promise.all([
-      compareSide(repoPath, conflict, 'current', target),
-      compareSide(repoPath, conflict, 'incoming', source),
-    ]).then(result => { if (active) setPairs(result); });
-    return () => { active = false; };
-  }, [attempt, conflict, repoPath, source, target]);
+      compareSide(repoPath, conflict, 'current', request, controller.signal),
+      compareSide(repoPath, conflict, 'incoming', request, controller.signal),
+    ]).then(result => { if (!controller.signal.aborted) setPairs(result); });
+    return () => controller.abort();
+  }, [attempt, conflict, repoPath, request]);
   const pairedPlc = useMemo(() => pairs?.every(pair =>
     acdComparisonPath(pair.request.filePath) || fileKindFromPath(pair.request.filePath) === 'l5x'), [pairs]);
   if (!pairs) return <LoadingState message="Preparing comparisons…" />;

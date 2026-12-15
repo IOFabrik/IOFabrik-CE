@@ -82,7 +82,7 @@ export function useChangeRequestReview(repoPath: string | null, requests: GitHub
       ...previous,
       changeRequestStale: previous.changeRequestStale || (verified && !sameRequestTips(request, latest)),
       changeRequestCheckFailed: !verified && latest.state === 'OPEN',
-      selectedChangeRequest: { ...request, state: latest.state },
+      selectedChangeRequest: request.state === latest.state ? request : { ...request, state: latest.state },
     }));
   }, [repoPath]);
 
@@ -137,7 +137,7 @@ export function useChangeRequestReview(repoPath: string | null, requests: GitHub
         const moved = Boolean(request.headRefOid && request.baseRefOid && !sameRequestTips(previous.selectedChangeRequest, request));
         if (closed || moved) setReview(state => ({
           ...state, changeRequestStale: state.changeRequestStale || moved, isRefreshingChangeRequest: !closed,
-          selectedChangeRequest: { ...previous.selectedChangeRequest!, state: request.state },
+          selectedChangeRequest: closed ? { ...previous.selectedChangeRequest!, state: request.state } : state.selectedChangeRequest,
           changeRequestCheckFailed: false,
         }));
         if (closed) return;
@@ -161,13 +161,14 @@ export function useChangeRequestReview(repoPath: string | null, requests: GitHub
       }));
       const fetched = await EnsureChangeRequestSnapshotsLocal(
         repoPath, number, request.baseRefName, request.headRefOid, request.isCrossRepository,
-      );
+      ).catch(() => null);
       if (!active()) return;
+      if (!fetched) return fail({ code: 'snapshot_unavailable' }, true);
       const snapshot = fetched.snapshot;
       if (!fetched.success && fetched.errorCode !== 'snapshot_stale') return fail({ code: fetched.errorCode }, true);
       const moved = !snapshot || fetched.errorCode === 'snapshot_stale'
         || request.headRefOid !== snapshot.headOid || request.baseRefOid !== snapshot.baseTipOid;
-      const confirmation = moved ? null : await GetChangeRequest(repoPath, number);
+      const confirmation = moved ? null : await GetChangeRequest(repoPath, number).catch(() => null);
       if (!active()) return;
       if (!moved && !confirmation?.success) return fail({ code: confirmation?.errorCode ?? 'snapshot_unavailable' }, true);
       if (!snapshot || moved || !confirmation?.changeRequest || !sameRequestTips(request, confirmation.changeRequest)) {
@@ -187,11 +188,17 @@ export function useChangeRequestReview(repoPath: string | null, requests: GitHub
       const merge = await PrepareChangeRequestMerge(repoPath, snapshot, list.files).catch(() => ({
         files: [], conflictCount: 0, error: 'Could not prepare Merged Preview. Refresh the review to try again.',
       }));
+      if (!retained) {
+        // A refresh may have started while this snapshot was still being
+        // prepared. Publish the result only while that same snapshot is visible.
+        setReview(state => state.changeRequestSnapshot === snapshot ? { ...state, changeRequestMerge: merge } : state);
+        return;
+      }
       if (!active()) return;
-      if (retained && merge.error) return fail({ code: 'snapshot_unavailable' });
-      setReview(state => retained ? {
+      if (merge.error) return fail({ code: 'snapshot_unavailable' });
+      setReview(state => ({
         ...captured, selectedChangeRequestFilePath: selectedPath(state), changeRequestMerge: merge,
-      } : { ...state, changeRequestMerge: merge });
+      }));
     };
     try {
       await capture(!retained && !sameRequest);

@@ -92,6 +92,7 @@ vi.mock('../../../domain/repo/services/repo-commands', () => ({
 
 vi.mock('../../../../bindings/iofabrik/services/gitservice', () => ({
   CaptureFileComparison: (...args: unknown[]) => ({ cancelOn: () => captureFile(...args) }),
+  CaptureACDComparison: () => ({ cancelOn: async () => ({ fileDiffs: [] }) }),
 }));
 
 vi.mock('../../../viewers/components/text/CodeMirrorTextViewer', () => ({
@@ -99,8 +100,8 @@ vi.mock('../../../viewers/components/text/CodeMirrorTextViewer', () => ({
 }));
 
 vi.mock('../../../viewers/components/shared/DiffRenderer', () => ({
-  DiffRenderer: (props: { oldSide?: { ref?: string }; newSide?: { ref?: string } }) => (
-    <div data-testid="diff-renderer" data-old-ref={props.oldSide?.ref} data-new-ref={props.newSide?.ref} />
+  DiffRenderer: (props: { newSide?: { kind?: string }; fileDiff?: { rawDiff?: string } }) => (
+    <div data-testid="diff-renderer" data-side={props.newSide?.kind}>{props.fileDiff?.rawDiff}</div>
   ),
 }));
 
@@ -191,6 +192,10 @@ describe('ReviewsPage', () => {
     repoState.isPreparingChangeRequestSnapshot = false;
     repoState.changeRequestSnapshotError = null;
     ensureFileContent.mockResolvedValue({ comparable: true, errorCode: '' });
+    captureFile.mockImplementation(async (_repo, { oldRef, newRef }) => ({
+      oldRevision: { state: 'present', revision: oldRef }, newRevision: { state: 'present', revision: newRef },
+      fileDiff: { rawDiff: `${oldRef} to ${newRef}` },
+    }));
   });
 
   it('starts the shared GitHub device flow when authentication is required', () => {
@@ -546,12 +551,13 @@ describe('ReviewsPage', () => {
     render(<ReviewsPage />);
 
     expect(screen.getByRole('progressbar', { name: 'Preparing this file' })).toBeVisible();
-    const renderer = await screen.findByTestId('diff-renderer');
+    await screen.findByTestId('diff-renderer');
     expect(screen.getByTitle('logic/Mixer.L5X')).toBeVisible();
     expect(screen.getByTitle('93ddb727e149a1dbab7c385d012f95ff22c853ca')).toHaveTextContent('Revision 93ddb72');
     expect(screen.queryByRole('progressbar', { name: 'Preparing this file' })).not.toBeInTheDocument();
-    expect(renderer).toHaveAttribute('data-old-ref', 'base-oid');
-    expect(renderer).toHaveAttribute('data-new-ref', '93ddb727e149a1dbab7c385d012f95ff22c853ca');
+    expect(captureFile).toHaveBeenCalledWith(repoState.repoPath, expect.objectContaining({
+      kind: 'local-merge', oldRef: 'base-oid', newRef: '93ddb727e149a1dbab7c385d012f95ff22c853ca',
+    }));
     expect(ensureFileContent).toHaveBeenCalledWith(
       '/tmp/plant-project',
       'base-oid',
@@ -572,7 +578,8 @@ describe('ReviewsPage', () => {
     } as ChangeRequestSnapshot;
     repoState.changeRequestSnapshot = snapshot;
     render(<ReviewsPage />);
-    expect(await screen.findByTestId('diff-renderer')).toHaveAttribute('data-new-ref', 'aaa1111');
+    await screen.findByTestId('diff-renderer');
+    expect(captureFile).toHaveBeenLastCalledWith(repoState.repoPath, expect.objectContaining({ newRef: 'aaa1111' }));
 
     let finishCheck!: (result: { comparable: boolean; errorCode: string }) => void;
     ensureFileContent.mockImplementationOnce(() => new Promise((resolve) => { finishCheck = resolve; }));
@@ -583,7 +590,8 @@ describe('ReviewsPage', () => {
     expect(screen.queryByTestId('diff-renderer')).not.toBeInTheDocument();
     expect(screen.getByRole('progressbar', { name: 'Preparing this file' })).toBeVisible();
     await act(async () => finishCheck({ comparable: true, errorCode: '' }));
-    expect(screen.getByTestId('diff-renderer')).toHaveAttribute('data-new-ref', 'ccc3333');
+    expect(screen.getByTestId('diff-renderer')).toBeVisible();
+    expect(captureFile).toHaveBeenLastCalledWith(repoState.repoPath, expect.objectContaining({ newRef: 'ccc3333' }));
     expect(ensureFileContent).toHaveBeenCalledTimes(2);
   });
 
@@ -615,12 +623,12 @@ describe('ReviewsPage', () => {
     repoState.changeRequestTotalFiles = 12;
     repoState.isChangeRequestFilesTruncated = true;
     render(<><ReviewsView /><ReviewsPage /></>);
-    expect(await screen.findByTestId('diff-renderer')).toHaveAttribute('data-new-ref', 'head');
+    expect(await screen.findByTestId('diff-renderer')).toHaveTextContent('common to head');
     expect(screen.getByRole('button', { name: 'Merged Preview' })).toBeDisabled();
     const merged = { path: 'logic.txt', state: 'present', ref: 'result-tree', fingerprint: 'result' };
     repoState.changeRequestMerge = { files: [{ path: 'logic.txt', merged }], conflictCount: 1 };
-    captureFile.mockResolvedValue({
-      newRevision: { state: 'present', content: 'source plus target' }, fileDiff: { binary: false },
+    captureFile.mockResolvedValueOnce({
+      oldRevision: { state: 'present' }, newRevision: { state: 'present', content: 'source plus target' }, fileDiff: { binary: false },
     });
     updateRepo();
     fireEvent.click(screen.getByRole('button', { name: 'Merged Preview' }));
@@ -637,7 +645,7 @@ describe('ReviewsPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Refresh review' }));
     expect(repoState.selectChangeRequest).toHaveBeenCalledWith(42, 'logic.txt');
     fireEvent.click(screen.getByRole('button', { name: 'Diff' }));
-    expect(await screen.findByTestId('diff-renderer')).toHaveAttribute('data-old-ref', 'common');
+    expect(await screen.findByTestId('diff-renderer')).toHaveTextContent('common to head');
   });
 
   it('shows both branch comparisons against the same base with no local resolution controls', async () => {
@@ -646,13 +654,17 @@ describe('ReviewsPage', () => {
     repoState.changeRequestMerge = {
       conflictCount: 1, files: [{ path: 'logic.txt', conflict: {
         path: 'logic.txt', status: 'modified', conflicted: true,
-        base: version('common'), current: version('target'), incoming: version('head'),
+        base: { ...version('common'), path: 'old[1].txt' }, current: { ...version('target'), path: 'left.txt' },
+        incoming: version('head'),
       } }],
     };
     render(<><ReviewsView /><ReviewsPage /></>);
     const pairs = await screen.findAllByTestId('diff-renderer');
-    expect(pairs.map(item => item.dataset.oldRef)).toEqual(['common', 'common']);
-    expect(pairs.map(item => item.dataset.newRef)).toEqual(['target', 'head']);
+    expect(pairs.map(item => item.textContent)).toEqual(['common to target', 'common to head']);
+    expect(captureFile.mock.calls.map(([, pair]) => pair)).toEqual([
+      expect.objectContaining({ oldPath: 'old[1].txt', path: 'left.txt', status: 'renamed' }),
+      expect.objectContaining({ oldPath: 'old[1].txt', path: 'logic.txt', status: 'renamed' }),
+    ]);
     expect(screen.getByText('Changes from main')).toBeVisible();
     expect(screen.getByText('Changes from work/mixer-interlock')).toBeVisible();
     expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
@@ -675,6 +687,24 @@ describe('ReviewsPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Merged Preview' }));
     expect(screen.getByText('A required preview file has a conflict.')).toBeVisible();
     expect(captureFile).not.toHaveBeenCalled();
+  });
+
+  it('uses the verified merged media bytes and only hydrates the supplying commit', async () => {
+    openCapturedReview('panel.png');
+    const merged = { path: 'panel.png', state: 'present', ref: 'result-tree', fingerprint: 'result' };
+    repoState.changeRequestMerge = {
+      conflictCount: 0, files: [{ path: 'panel.png', merged, contentRef: 'target', contentPath: 'old.png' }],
+    };
+    const revision = { state: 'present', path: 'panel.png', revision: 'result-tree',
+      binary: { success: true, data: 'YWJj', mimeType: 'image/png', size: 3 } };
+    captureFile.mockResolvedValue({ oldRevision: revision, newRevision: revision, fileDiff: { binary: true } });
+    render(<ReviewsPage />);
+    fireEvent.click(screen.getByRole('button', { name: 'Merged Preview' }));
+    expect(await screen.findByTestId('diff-renderer')).toHaveAttribute('data-side', 'captured-binary');
+    expect(ensureFileContent).toHaveBeenLastCalledWith(repoState.repoPath, '', '', 'target', 'old.png');
+    expect(captureFile).toHaveBeenLastCalledWith(repoState.repoPath, expect.objectContaining({
+      kind: 'local-merge', path: 'panel.png', oldRef: 'result-tree', newRef: 'result-tree',
+    }));
   });
 
   it('explains an unopenable file instead of mounting a viewer', async () => {
