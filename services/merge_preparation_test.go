@@ -105,6 +105,21 @@ func TestPrepareMergeTreeRequiresCapturedCommits(t *testing.T) {
 	}
 }
 
+func TestPrepareMergeTreeDoesNotFetchPromisedBlobs(t *testing.T) {
+	repo := newFeatureBranchRepo(t)
+	source := commitFileAt(t, repo, "shared.txt", "source\n", "source edit")
+	runGitCmd(t, repo, "switch", "main")
+	target := commitFileAt(t, repo, "shared.txt", "target\n", "target edit")
+	clone := comparisonPartialClone(t, repo)
+	trace := filepath.Join(t.TempDir(), "git.trace")
+	t.Setenv("GIT_TRACE", trace)
+	t.Setenv("GIT_ALLOW_PROTOCOL", "file:https:ssh")
+	if plan, err := prepareMergeTree(NewCommandRunner(), clone, target, source); err == nil || plan != nil {
+		t.Fatal("prepared a content merge without the required blobs")
+	}
+	assertComparisonNoTransfer(t, trace)
+}
+
 func TestPrepareMergeTreeReportsLocationChoices(t *testing.T) {
 	repo := newFeatureBranchRepo(t)
 	source := commitFileAt(t, repo, "part/file", "child\n", "add directory")
@@ -113,5 +128,28 @@ func TestPrepareMergeTreeReportsLocationChoices(t *testing.T) {
 	plan, err := prepareMergeTree(NewCommandRunner(), repo, target, source)
 	if err != nil || !plan.HasPathConflicts || len(plan.Stages) == 0 || !slices.Contains(plan.Conflicts["part"].paths, "part") {
 		t.Fatalf("missing location conflict: %+v, %v", plan, err)
+	}
+}
+
+func TestPrepareMergeTreeKeepsRenameEditAtOneLocation(t *testing.T) {
+	repo := newFeatureBranchRepo(t)
+	const oldName, newName = "notes/old.txt", "notes/new.txt"
+	body := func(value string) string { return "timeout settings\nvalue = " + value + "\nretry limit = 3\n" }
+	base := commitFileAt(t, repo, oldName, body("1000"), "add notes")
+	runGitCmd(t, repo, "branch", "-f", "main", base)
+	runGitCmd(t, repo, "mv", oldName, newName)
+	renamed := commitFileAt(t, repo, newName, body("1500"), "rename and edit")
+	runGitCmd(t, repo, "switch", "main")
+	edited := commitFileAt(t, repo, oldName, body("2000"), "edit original")
+	for _, pair := range [][2]string{{renamed, edited}, {edited, renamed}} {
+		plan, err := prepareMergeTree(NewCommandRunner(), repo, pair[0], pair[1])
+		if err != nil {
+			t.Fatal(err)
+		}
+		conflict := plan.Conflicts[newName]
+		if plan.HasPathConflicts || len(plan.Stages) != 3 || !slices.Contains(conflict.paths, oldName) ||
+			conflict.file.Base.Path != oldName || conflict.file.Current.State != "present" || conflict.file.Incoming.State != "present" {
+			t.Fatalf("rename alias became a location decision: %+v", plan)
+		}
 	}
 }

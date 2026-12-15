@@ -95,7 +95,7 @@ func (p *preparedMerge) captureFiles(runner *CommandRunner, repo string, targetE
 	// Git can report location conflicts outside the unmerged index entries.
 	// An absent stage alone cannot establish that the branch deleted a file.
 	relocated := make(map[string]string)
-	if len(p.Stages) > 0 && !linkLocalMergeConflictRecords(related, relocated, stages, records) {
+	if len(p.Stages) > 0 && !p.linkConflictRecords(related, relocated, stages, records) {
 		return errMergeLocations
 	}
 	groups := make(map[string]bool)
@@ -105,9 +105,6 @@ func (p *preparedMerge) captureFiles(runner *CommandRunner, repo string, targetE
 			continue
 		}
 		paths := collectLocalMergePaths(related, groups, conflict.path)
-		if len(paths) > 1 {
-			p.HasPathConflicts = true
-		}
 		baseVersion, _ := captureLocalMergeVersion(base, conflict.path, paths, baseEntries)
 		current, currentEntry := captureLocalMergeSide(target, paths, targetEntries, stages, conflictStageOurs)
 		incoming, incomingEntry := captureLocalMergeSide(source, paths, sourceEntries, stages, conflictStageTheirs)
@@ -297,7 +294,7 @@ func linkLocalMergePaths(related map[string][]string, paths []string) {
 	}
 }
 
-func linkLocalMergeConflictRecords(related map[string][]string, relocated map[string]string, stages map[string]unmergedPath, records string) bool {
+func (p *preparedMerge) linkConflictRecords(related map[string][]string, relocated map[string]string, stages map[string]unmergedPath, records string) bool {
 	_, messages, ok := strings.Cut(records, "\x00\x00")
 	if !ok {
 		return false
@@ -320,6 +317,11 @@ func linkLocalMergeConflictRecords(related map[string][]string, relocated map[st
 			}
 			if !represented {
 				return false
+			}
+			// A rename/edit can have two historical names but only one
+			// conflicted location. Count the paths Git reports together.
+			if count > 1 {
+				p.HasPathConflicts = true
 			}
 			linkLocalMergePaths(related, fields[1:count+1])
 		}
