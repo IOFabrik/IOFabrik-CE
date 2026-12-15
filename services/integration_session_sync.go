@@ -162,7 +162,10 @@ func fastForwardPullArgs(git *CommandRunner, repo string) ([]string, error) {
 	if err := checkSyncTrackingRefs(git, repo, syncTarget{pullRemoteName: remote, pullRef: upstream}); err != nil {
 		return nil, err
 	}
-	return []string{"-c", mergeOptionsKey(ref) + "=--no-overwrite-ignore", "pull", "--ff-only", "--no-rebase", "--no-autostash", "--no-recurse-submodules"}, nil
+	// Pull without a ref also fetches unrelated configured branches. Only
+	// the selected upstream has passed the tracking destination checks.
+	return []string{"-c", mergeOptionsKey(ref) + "=--no-overwrite-ignore", "pull", "--ff-only", "--no-rebase",
+		"--no-autostash", "--no-recurse-submodules", "--no-tags", "--no-prune", "--progress", "--", remote, upstream}, nil
 }
 
 func (s *IntegrationSessionService) prepareSync(session *integrationSession, run syncCommand) (bool, error) {
@@ -220,7 +223,7 @@ func (s *IntegrationSessionService) prepareSync(session *integrationSession, run
 		}
 		// A clean result needs no review. Apply the same checked tree and
 		// use the same local save and publication paths as an explicit Sync.
-		if saved := s.finishLocked(*session, nil, true); !saved.Success {
+		if saved := s.finishLocked(*session, nil); !saved.Success {
 			return false, fmt.Errorf("%s", saved.Error)
 		}
 		*session, err = s.store.load(session.SessionID)

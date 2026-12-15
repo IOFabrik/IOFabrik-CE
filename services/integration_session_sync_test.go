@@ -987,7 +987,24 @@ func TestSyncHonorsAutomaticMergeHook(t *testing.T) {
 		t.Fatal("the merge check did not run on the prepared result before save")
 	}
 	sessions := service.ListSessions(f.local)
-	if len(sessions) != 1 || !service.CancelSession(sessions[0].SessionID, "restore").Success || runGitOutput(t, f.local, "status", "--porcelain") != "" {
+	if len(sessions) != 1 {
+		t.Fatal("lost the blocked review")
+	}
+	id := sessions[0].SessionID
+	for _, restart := range []bool{false, true} {
+		if restart && !service.RecoverSessions().Success {
+			t.Fatal("could not reopen the blocked review")
+		}
+		if err := os.Remove(marker); err != nil {
+			t.Fatal(err)
+		}
+		result := service.FinishSession(id)
+		data, err := os.ReadFile(marker)
+		if result.Success || err != nil || string(data) != "other\n" || revParse(t, f.local, "HEAD") != before || revParse(t, f.remote, "release") != remote {
+			t.Fatal("retry bypassed the rejecting merge check", result, err)
+		}
+	}
+	if !service.CancelSession(id, "restore").Success || runGitOutput(t, f.local, "status", "--porcelain") != "" {
 		t.Fatal("could not restore after a rejected merge")
 	}
 }
@@ -1535,5 +1552,31 @@ func TestSyncCannotRepublishOlderSaveWithoutPullIdentity(t *testing.T) {
 	if !s.RecoverSessions().Success || s.GetSessionState(id).ShareDestination != "" || s.ShareSession(id).Success ||
 		!s.CancelSession(id, "saved").Success || runGitOutput(t, f.remote, "for-each-ref", "refs/heads/release") != "" {
 		t.Fatal("an older result recreated a deleted branch")
+	}
+}
+
+func TestStartupPullFetchesOnlyTheConfiguredBranch(t *testing.T) {
+	for _, path := range []string{"startup", "progress"} {
+		t.Run(path, func(t *testing.T) {
+			f := newDefaultSyncFixture(t, true)
+			release := commitFileAt(t, f.peer, "release.txt", "incoming", "release")
+			runGitCmd(t, f.peer, "push", "origin", "release")
+			commitFileAt(t, f.peer, "extra.txt", "unrelated", "extra")
+			runGitCmd(t, f.peer, "push", "origin", "HEAD:refs/heads/extra")
+			// Git skips a symbolic destination under a wildcard mapping,
+			// but follows it when that branch has an explicit mapping too.
+			runGitCmd(t, f.local, "config", "--add", "remote.company.fetch", "+refs/heads/extra:refs/remotes/company/extra")
+			runGitCmd(t, f.local, "symbolic-ref", "refs/remotes/company/extra", "refs/heads/unborn")
+			var result OperationResult
+			if path == "progress" {
+				result = NewProgressService(newTestIntegrationService(t)).PullWithProgress(f.local, path)
+			} else {
+				result = NewGitService().Pull(f.local)
+			}
+			if !result.Success || revParse(t, f.local, "HEAD") != release ||
+				runGitOutput(t, f.local, "for-each-ref", "refs/heads/unborn") != "" {
+				t.Fatal("pull did not isolate the selected upstream", result)
+			}
+		})
 	}
 }

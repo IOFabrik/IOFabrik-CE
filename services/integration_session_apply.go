@@ -320,7 +320,7 @@ func (s *IntegrationSessionService) applyReviewTree(session integrationSession, 
 	return nil
 }
 
-func (s *IntegrationSessionService) finishLocked(session integrationSession, expectedChoices []string, automatic bool) OperationResult {
+func (s *IntegrationSessionService) finishLocked(session integrationSession, expectedChoices []string) OperationResult {
 	if err := validateSessionReview(s.git, session); err != nil {
 		return failedOp(err.Error())
 	}
@@ -401,9 +401,9 @@ func (s *IntegrationSessionService) finishLocked(session integrationSession, exp
 		session.State = integrationStateReady
 	}
 	session.Error = ""
-	// Git skips the automatic merge check for --no-commit. Run it on
-	// the installed tree before allowing toolbar Sync to save and share.
-	if automatic && !s.git.RunGit(repo, "hook", "run", "--ignore-missing", "pre-merge-commit").Success {
+	// Git skips the clean merge check for --no-commit. Derive it from
+	// the persisted plan so a retry or restart cannot skip a failed hook.
+	if session.Plan != nil && len(session.Plan.Stages) == 0 && !s.git.RunGit(repo, "hook", "run", "--ignore-missing", "pre-merge-commit").Success {
 		err = fmt.Errorf("A project check stopped Sync. Review the files and project requirements before saving.")
 	} else {
 		err = s.completeOpenProjectMerge(&session)

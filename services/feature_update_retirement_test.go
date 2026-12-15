@@ -56,8 +56,10 @@ func TestRetiredFeatureUpdateMigratesWithoutChangingProject(t *testing.T) {
 			if sessions := service.ListSessions(repo); len(sessions) != 0 {
 				t.Fatalf("removed Update is still visible: %+v", sessions)
 			}
-			if active, err := service.store.active(old.RepositoryCommonDir); err != nil || active.SessionID != "" {
-				t.Fatal("removed Update still blocks a new operation")
+			sibling := filepath.Join(t.TempDir(), "sibling")
+			runGitCmd(t, repo, "worktree", "add", "-b", "sibling", sibling)
+			if blocked := service.checkProjectWrite(sibling) != nil; blocked != tc.conflicted {
+				t.Fatalf("wrong reservation before migration: blocked=%t", blocked)
 			}
 			if service.GetSessionState(id).SessionID != "" || service.ShareSession(id).Success ||
 				service.CancelSession(id, "restore").Success || service.FinishSession(id).Success ||
@@ -66,6 +68,9 @@ func TestRetiredFeatureUpdateMigratesWithoutChangingProject(t *testing.T) {
 			}
 			if result := service.RecoverSessions(); !result.Success {
 				t.Fatal(result.Error)
+			}
+			if blocked := service.checkProjectWrite(sibling) != nil; blocked != tc.conflicted {
+				t.Fatalf("wrong reservation after migration: blocked=%t", blocked)
 			}
 			path, _ := service.store.sessionPath(id)
 			if tc.conflicted {

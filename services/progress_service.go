@@ -241,7 +241,7 @@ func (p *ProgressService) standaloneTransfer(repoPath, operationID string, pull 
 		if err != nil {
 			return failedOp(err.Error())
 		}
-		action, message, args = "Pull", "Fetching from remote...", append(pullArgs, "--progress")
+		action, message, args = "Pull", "Fetching from remote...", pullArgs
 	}
 	p.emitProgress(ProgressUpdate{OperationID: operationID, Phase: "starting", Percent: -1, Message: message})
 	result := p.runGitWithProgress(p.runner.forGitOperation(), repoPath, operationID, args)

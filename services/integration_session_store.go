@@ -264,7 +264,8 @@ func (s *integrationSessionStore) records(identity string) ([]integrationSession
 		if err != nil || entry.Name() != session.SessionID+".json" {
 			// Old prepared results never owned an open project. Leave their
 			// records in place without trusting any stored paths for cleanup.
-			retired := session.SchemaVersion == 1 || session.SchemaVersion == integrationSessionSchemaVersion && isRetiredFeatureSession(session.UpdateKind, session.RemoteName)
+			retired := session.SchemaVersion == 1 || session.SchemaVersion == integrationSessionSchemaVersion &&
+				isRetiredFeatureSession(session.UpdateKind, session.RemoteName) && session.featureUpdateFinished()
 			if identity == "" || retired && isValidIntegrationSessionID(session.SessionID) && entry.Name() == session.SessionID+".json" {
 				continue
 			}
@@ -327,8 +328,13 @@ func decodeIntegrationSession(payload []byte) (integrationSession, error) {
 	return session, nil
 }
 
-// Older feature Update records did not always carry an explicit kind. Ignore
-// them before startup cleanup too, so they cannot block Save/Sync or be acted on.
+// Older feature Update records did not always carry an explicit kind.
 func isRetiredFeatureSession(kind, remote string) bool {
 	return kind == "feature-update" || (kind == "" && remote != "")
+}
+
+// An unfinished Update reserves the repository until startup can migrate
+// its merge. A linked worktree must not claim it during that interval.
+func (session integrationSession) featureUpdateFinished() bool {
+	return integrationSessionTerminalStates[session.State] || session.State == integrationStateUpdated || session.State == integrationStateSharing
 }

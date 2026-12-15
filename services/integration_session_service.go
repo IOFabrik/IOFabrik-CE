@@ -412,7 +412,7 @@ func (s *IntegrationSessionService) FinishSession(sessionID string, expectedChoi
 	defer release()
 	var result OperationResult
 	if sessionUsesOpenProject(session) {
-		result = s.finishLocked(session, expectedChoices, false)
+		result = s.finishLocked(session, expectedChoices)
 	} else {
 		result = s.finish(&session)
 	}

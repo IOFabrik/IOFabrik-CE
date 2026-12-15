@@ -220,8 +220,7 @@ func retireFeatureSessions(runner gitAdminPathRunner, store *integrationSessionS
 			continue
 		}
 		heads, readErr := readMergeHeads(runner, session.OpenProjectPath)
-		completed := integrationSessionTerminalStates[session.State] || session.State == integrationStateUpdated || session.State == integrationStateSharing
-		if !completed && (readErr != nil || len(heads) > 0) {
+		if !session.featureUpdateFinished() && (readErr != nil || len(heads) > 0) {
 			session.UpdateKind = integrationKindMergeRecovery
 			// Recovery never publishes or creates another merge.
 			session.RemoteName, session.ShareRef = "", ""

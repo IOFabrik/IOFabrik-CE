@@ -7,6 +7,8 @@ the result. Saving work does not start Sync.
 ## Write ownership
 
 A Sync or recovery record reserves the repository across linked worktrees.
+A pending merge from the retired Update workflow keeps this reservation
+while startup converts it into a recovery review.
 A short-lived file lock in the application data directory protects each action
 across IOFabrik processes, including the first check before Sync creates a record.
 IOFabrik releases the lock after each action and keeps the saved decisions.
@@ -57,7 +59,10 @@ If an older saved result lacks either connection identity, choose
 After fetching, Sync fast-forwards a branch that is only behind. If the
 branches diverged, Git prepares a merge in a private worktree and index.
 The toolbar completes a conflict-free Sync in one action unless the branch
-requires a review before saving.
+requires a review before saving. For a clean merge, every save attempt
+runs the project's pre-merge check, including a retry after restart.
+Startup and standalone Pull fetch only the configured upstream branch
+and require a clean fast-forward.
 
 Each conflict needs a whole-file choice. If the executable bit differs, the
 viewer labels each version. Opening Raw applies only to the selected file and
