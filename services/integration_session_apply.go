@@ -106,25 +106,60 @@ func (s *IntegrationSessionService) prepareReviewTree(session integrationSession
 // read-tree can overwrite ignored files. Compare the destination with the
 // current index, then check every incoming path and its parent directories.
 func checkReviewAdditions(git gitAdminPathRunner, repo, tree string) error {
-	added := git.RunGit(repo, "diff", "--cached", "--no-ext-diff", "--no-renames", "--name-only", "--diff-filter=D", "-z", tree, "--")
-	if !added.Success {
+	// The comparison runs from the destination to the current index, so A
+	// paths will disappear and D paths will be checked out.
+	diff := git.RunGit(repo, "diff", "--cached", "--no-ext-diff", "--no-renames", "--name-status", "--diff-filter=AD", "-z", tree, "--")
+	if !diff.Success {
 		return fmt.Errorf(reviewUnreadable)
 	}
-	for _, name := range strings.Split(added.Stdout, "\x00") {
-		if name == "" {
-			continue
-		}
+	removed := map[string]bool{}
+	var added []string
+	for fields := diff.Stdout; fields != ""; {
+		status, rest, ok := strings.Cut(fields, "\x00")
+		name, remaining, complete := strings.Cut(rest, "\x00")
 		file := filepath.FromSlash(name)
-		if !filepath.IsLocal(file) {
+		if !ok || !complete || !filepath.IsLocal(file) {
 			return fmt.Errorf(reviewUnreadable)
 		}
+		if status == "A" {
+			removed[file] = true
+		} else {
+			added = append(added, file)
+		}
+		fields = remaining
+	}
+	blocked := fmt.Errorf("A file in this project would be overwritten. Move the local file to a safe place before trying again.")
+	for _, file := range added {
 		for part := file; part != "."; part = filepath.Dir(part) {
 			info, err := os.Lstat(filepath.Join(repo, part))
-			if os.IsNotExist(err) {
+			if comparisonPathAbsent(err) {
 				continue
 			}
-			if err != nil || part == file || !info.IsDir() {
-				return fmt.Errorf("A file in this project would be overwritten. Move the local file to a safe place before trying again.")
+			if err != nil {
+				return blocked
+			}
+			if part != file {
+				if info.IsDir() || info.Mode().IsRegular() && removed[part] {
+					continue
+				}
+				return blocked
+			}
+			// A tracked folder may become a file, but only if every file
+			// below it is tracked and scheduled for removal, including ignored work.
+			if !info.IsDir() {
+				return blocked
+			}
+			if err := filepath.WalkDir(filepath.Join(repo, file), func(name string, entry os.DirEntry, err error) error {
+				if err != nil {
+					return blocked
+				}
+				rel, err := filepath.Rel(repo, name)
+				if err != nil || !entry.IsDir() && !removed[rel] {
+					return blocked
+				}
+				return nil
+			}); err != nil {
+				return blocked
 			}
 		}
 	}
@@ -204,7 +239,7 @@ func trackCheckoutAdditions(draft *CommandRunner, session integrationSession) er
 			continue
 		}
 		info, err := os.Lstat(filepath.Join(session.OpenProjectPath, filepath.FromSlash(name)))
-		if os.IsNotExist(err) {
+		if comparisonPathAbsent(err) || err == nil && info.IsDir() {
 			continue
 		}
 		if err != nil || !info.Mode().IsRegular() {

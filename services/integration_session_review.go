@@ -95,7 +95,9 @@ const missingReviewFile = "missing"
 func hashReviewFile(hash io.Writer, repo, name string) error {
 	file := filepath.Join(repo, filepath.FromSlash(name))
 	info, err := os.Lstat(file)
-	if os.IsNotExist(err) {
+	// A file at this exact path is absent on the directory side of
+	// a tracked file/directory replacement. Hash its children separately.
+	if comparisonPathAbsent(err) || err == nil && info.IsDir() {
 		io.WriteString(hash, missingReviewFile)
 		return nil
 	}

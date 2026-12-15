@@ -1040,7 +1040,7 @@ func TestSessionReviewCancelProtectsIgnoredFiles(t *testing.T) {
 }
 
 func TestSyncRemovedReviewOwner(t *testing.T) {
-	for _, step := range []string{"draft", "saved"} {
+	for _, step := range []string{"draft", "saved", "applying", "recovery"} {
 		t.Run(step, func(t *testing.T) {
 			f := newDefaultSyncFixture(t, true)
 			service := newTestIntegrationService(t)
@@ -1055,6 +1055,20 @@ func TestSyncRemovedReviewOwner(t *testing.T) {
 			if step == "saved" {
 				if result := chooseAndFinishReview(t, service, id, "shared.txt", "incoming"); !result.Success {
 					t.Fatal(result)
+				}
+			}
+			if step == "applying" || step == "recovery" {
+				session, err := service.store.load(id)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if step == "applying" {
+					session.State = integrationStateApplying
+				} else {
+					session.UpdateKind, session.Plan = integrationKindMergeRecovery, nil
+				}
+				if err := service.store.save(session); err != nil {
+					t.Fatal(err)
 				}
 			}
 			local, remote := revParse(t, f.local, "linked"), revParse(t, f.remote, "release")
@@ -1099,5 +1113,63 @@ func TestSyncGuardsStandaloneProgressOperations(t *testing.T) {
 	}
 	if r := progress.PushWithProgress(f.local, "push"); r.Success || !strings.Contains(r.Error, "review") || revParse(t, f.remote, "release") != remote {
 		t.Fatal("a standalone share bypassed the session")
+	}
+}
+
+func TestSyncTrackedPathTransitions(t *testing.T) {
+	for _, scenario := range []string{"file-to-directory", "directory-to-file", "ignored-child"} {
+		t.Run(scenario, func(t *testing.T) {
+			f := newDefaultSyncFixture(t, true)
+			service := newTestIntegrationService(t)
+			old, next := "data", "data/files/new.txt"
+			if scenario != "file-to-directory" {
+				old, next = next, old
+			}
+			commitFileAt(t, f.peer, old, "old\n", "tracked path")
+			runGitCmd(t, f.peer, "push", "origin", "release")
+			runGitCmd(t, f.local, "pull", "--ff-only")
+			local := commitFileAt(t, f.local, "mine.txt", "local\n", "unrelated work")
+			runGitCmd(t, f.peer, "rm", "--", old)
+			incoming := commitFileAt(t, f.peer, next, "new\n", "replace tracked path")
+			runGitCmd(t, f.peer, "push", "origin", "release")
+			ignored := filepath.Join(f.local, "data", "files", "private.txt")
+			if scenario == "ignored-child" {
+				if err := os.WriteFile(filepath.Join(f.local, ".git", "info", "exclude"), []byte("private.txt\n"), 0644); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(ignored, []byte("private\n"), 0644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			result := NewProgressService(service).SyncWithProgress(f.local, scenario, false, false)
+			if scenario == "ignored-child" {
+				data, err := os.ReadFile(ignored)
+				if result.Success || err != nil || string(data) != "private\n" || revParse(t, f.local, "HEAD") != local || mergeInProgress(service.git, f.local) {
+					t.Fatalf("replaced a folder with ignored work: %+v", result)
+				}
+				return
+			}
+			if !result.Success || revParse(t, f.local, "HEAD:"+next) != revParse(t, f.local, incoming+":"+next) ||
+				runGitOutput(t, f.local, "status", "--porcelain") != "" || revParse(t, f.remote, "release") != revParse(t, f.local, "HEAD") {
+				t.Fatalf("failed to install the clean result: %+v", result)
+			}
+		})
+	}
+}
+
+func TestSyncDivergedShallowClone(t *testing.T) {
+	f := newDefaultSyncFixture(t, true)
+	local := filepath.Join(t.TempDir(), "shallow")
+	runGitCmd(t, filepath.Dir(local), "clone", "--no-local", "--depth=1", f.remote, local)
+	runGitCmd(t, local, "config", "user.name", "Local User")
+	runGitCmd(t, local, "config", "user.email", "local@example.com")
+	before := commitFileAt(t, local, "mine.txt", "local\n", "local work")
+	remote := commitFileAt(t, f.peer, "peer.txt", "remote\n", "shared work")
+	runGitCmd(t, f.peer, "push", "origin", "release")
+	if r := NewProgressService(newTestIntegrationService(t)).SyncWithProgress(local, "shallow", false, false); !r.Success {
+		t.Fatalf("Sync failed at a shallow boundary: %+v", r)
+	}
+	if strings.Join(parentsOf(t, local, "HEAD"), " ") != before+" "+remote || revParse(t, f.remote, "release") != revParse(t, local, "HEAD") {
+		t.Fatal("Sync did not share the expected merge")
 	}
 }

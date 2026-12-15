@@ -250,12 +250,11 @@ func (s *IntegrationSessionService) GetSessionState(sessionID string) Integratio
 	return s.snapshot(session)
 }
 
-// A draft or saved result can outlive a removed linked worktree. Only offer
+// Any review can outlive a removed linked worktree. Only offer
 // to close its record when Git confirms that the path is no longer registered.
 // A temporarily disconnected working copy still owns its review.
 func removedSyncOwner(git gitAdminPathRunner, session integrationSession) bool {
-	if !sessionIsDefaultSync(session) || !(session.State == integrationStateUpdated ||
-		session.Plan != nil && session.State == integrationStateNeedsDecisions) {
+	if !sessionUsesOpenProject(session) || integrationSessionTerminalStates[session.State] {
 		return false
 	}
 	if _, err := os.Stat(session.OpenProjectPath); !os.IsNotExist(err) {
