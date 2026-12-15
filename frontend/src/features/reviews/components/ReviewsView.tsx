@@ -5,7 +5,7 @@ import { ICON_SIZES } from '../../../shared/constants';
 import { useLayout, useRepo } from '../../../context';
 import { groupACDPreviewChanges } from '../../../domain/repo/preview-changes';
 import { openExternalUrl } from '../../../shared/runtime/browser';
-import { Button } from '../../../shared/ui';
+import { Badge, Button } from '../../../shared/ui';
 import { changeRequestErrorCopy } from '../lib/change-request-presentation';
 
 import type { GitHubChangeRequestFile } from '../../../domain/repo/context/RepoContext.types';
@@ -44,6 +44,7 @@ function ReviewsView(): JSX.Element {
     repoPath,
     selectedChangeRequest,
     changeRequestFiles,
+    changeRequestMerge,
     changeRequestTotalFiles,
     isLoadingChangeRequestDetail,
     changeRequestDetailError,
@@ -57,6 +58,7 @@ function ReviewsView(): JSX.Element {
     [changeRequestFiles, isChangeRequestFilesTruncated],
   );
   const changedFileTree = useMemo(() => buildChangedFileTree(ordinaryFiles), [ordinaryFiles]);
+  const results = useMemo(() => new Map(changeRequestMerge?.files.map(file => [file.path, file])), [changeRequestMerge]);
   const groupedPreviewCount = changeRequestFiles.length - ordinaryFiles.length;
 
   if (!selectedChangeRequest) {
@@ -120,6 +122,11 @@ function ReviewsView(): JSX.Element {
           previewsByACD={showChangeRequestPreviewFiles ? previewsByACD : undefined}
           selectedFilePath={selectedChangeRequestFilePath}
           onSelectFile={selectChangeRequestFile}
+          renderFileStatus={path => {
+            const result = results.get(path);
+            if (result?.conflict) return <Badge variant="warning">Conflict</Badge>;
+            if (result?.previewConflict) return <Badge variant="warning">Preview conflict</Badge>;
+          }}
         />
         {!isLoadingChangeRequestDetail && !changeRequestDetailError && changeRequestFiles.length === 0 && <p className="px-3 py-4 text-sm text-theme-muted">No changed files were returned by GitHub.</p>}
       </div>

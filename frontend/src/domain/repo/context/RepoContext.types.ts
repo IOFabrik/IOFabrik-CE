@@ -1,3 +1,4 @@
+import type { ChangeRequestReview } from '../hooks/useChangeRequestReview';
 import type { PreviewNotificationState } from '../hooks/usePreviewGeneration';
 import type { ProjectDefaultBranchPrompt } from '../hooks/useProjectDefaultBranch';
 import type {
@@ -574,7 +575,7 @@ export interface InitialProjectData {
   conflicts: SessionConflictSnapshot | null;
 }
 
-export interface RepoContextValue {
+export interface RepoContextValue extends ChangeRequestReview {
   // ===== State =====
   projectOpening: ProjectOpening;
   initialProjectData: InitialProjectData | null;
@@ -771,16 +772,7 @@ export interface RepoContextValue {
   changeRequestsMayHaveMore: boolean;
   isLoadingChangeRequests: boolean;
   changeRequestError: GitHubChangeRequestError | null;
-  selectedChangeRequest: GitHubChangeRequest | null;
-  changeRequestFiles: GitHubChangeRequestFile[];
-  changeRequestTotalFiles: number;
-  isChangeRequestFilesTruncated: boolean;
-  selectedChangeRequestFilePath: string | null;
-  isLoadingChangeRequestDetail: boolean;
-  changeRequestDetailError: GitHubChangeRequestError | null;
-  changeRequestSnapshot: ChangeRequestSnapshot | null;
-  isPreparingChangeRequestSnapshot: boolean;
-  changeRequestSnapshotError: GitHubChangeRequestError | null;
+  checkChangeRequestUpdates: () => Promise<void>;
   changeRequestCreateEligibility: ChangeRequestCreateEligibility;
   isCreatingChangeRequest: boolean;
   
@@ -796,7 +788,7 @@ export interface RepoContextValue {
   publishToGitHub: (name: string, description: string, isPrivate: boolean, owner?: string) => Promise<GitHubRepoCreateResult>;
   loadUserOrganizations: () => Promise<GitHubOrganizationsResult>;
   loadChangeRequests: () => Promise<void>;
-  selectChangeRequest: (number: number, retryFilePath?: string) => Promise<void>;
+  selectChangeRequest: (entry: number | GitHubChangeRequest, retryFilePath?: string) => Promise<void>;
   selectChangeRequestFile: (path: string | null) => void;
   returnToChangeRequestOverview: () => void;
   clearChangeRequestState: () => void;

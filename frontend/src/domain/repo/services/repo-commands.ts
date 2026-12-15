@@ -14,6 +14,7 @@ export {
   InitRepo,
   StartMergeWithOptions,
   EnsureChangeRequestSnapshotsLocal,
+  PrepareChangeRequestMerge,
   EnsureChangeRequestFileContent,
   ClearChangeRequestSnapshot,
   ClearChangeRequestSnapshots,

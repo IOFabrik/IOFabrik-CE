@@ -47,6 +47,10 @@ Choose **Browse changed files** to focus the file list. The button highlights th
 
 When an ACD and files in its matching preview folder change together, **Changed files** lists the ACD and shows how many preview files are hidden. To inspect those files, turn on **Show ACD preview changes** in **Settings** and expand the preview group under the ACD. Preview-only changes and changes with an uncertain match stay in the file list.
 
-Choose **Open on GitHub** to inspect checks, read the discussion, or submit a review. GitHub controls approvals, required reviewers, permissions, and branch protection rules.
+**Diff** shows what the source branch changed since the branches split. **Merged Preview** shows the result for the selected file, including edits from the target branch. A clean file can have a preview even if another file has a conflict or GitHub returned a partial list. If a required ACD preview file has a conflict, the ACD row flags it and the viewer explains why the result is unavailable.
+
+For a conflict, compare **Changes from** each branch against the same starting version. Choose **Open on GitHub** to discuss the changes, submit a review, resolve conflicts, or merge.
+
+IOFabrik checks both branches when you open the request and when you return to the app. **Out of date** means a branch changed. Choose **Refresh review** to load the latest revisions. If the check or refresh fails, you can keep reading the captured files. If GitHub closes or merges the request, the open review still shows the captured revisions.
 
 Related: [User-facing terminology](User-Facing%20Terminology.md) | [Product overview](Product%20Overview.md)

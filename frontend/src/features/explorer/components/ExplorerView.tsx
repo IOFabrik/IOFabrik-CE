@@ -235,7 +235,7 @@ function ExplorerView(): JSX.Element {
       if (existing.success && existing.found && existing.changeRequest?.number) {
         toast.info('A Change Request already exists for this branch — opening it.');
         setActiveView(VIEWS.REVIEWS);
-        await selectChangeRequest(existing.changeRequest.number);
+        await selectChangeRequest(existing.changeRequest);
         return;
       }
       setIsCreateDialogOpen(true);

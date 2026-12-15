@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ChangeRequestMerge } from '../../../../bindings/iofabrik/services/models';
 import type {
   ChangeRequestSnapshot,
   GitHubChangeRequest,
@@ -8,12 +9,13 @@ import type {
   GitHubChangeRequestFile,
 } from '../../../domain/repo/context/RepoContext.types';
 
-const { startDeviceFlow, loadChangeRequests, closeDeviceFlow, openExternalUrl, ensureFileContent } = vi.hoisted(() => ({
+const { startDeviceFlow, loadChangeRequests, closeDeviceFlow, openExternalUrl, ensureFileContent, captureFile } = vi.hoisted(() => ({
   startDeviceFlow: vi.fn(),
   loadChangeRequests: vi.fn(),
   closeDeviceFlow: vi.fn(),
   openExternalUrl: vi.fn(),
   ensureFileContent: vi.fn(),
+  captureFile: vi.fn(),
 }));
 const setSidebarCollapsed = vi.fn();
 
@@ -34,6 +36,11 @@ const repoState: {
   isLoadingChangeRequestDetail: boolean;
   changeRequestDetailError: GitHubChangeRequestError | null;
   changeRequestSnapshot: ChangeRequestSnapshot | null;
+  changeRequestMerge?: ChangeRequestMerge;
+  changeRequestStale?: boolean;
+  changeRequestRefreshFailed?: boolean;
+  changeRequestCheckFailed?: boolean;
+  checkChangeRequestUpdates: ReturnType<typeof vi.fn>;
   isPreparingChangeRequestSnapshot: boolean;
   changeRequestSnapshotError: GitHubChangeRequestError | null;
   selectChangeRequest: ReturnType<typeof vi.fn>;
@@ -58,6 +65,7 @@ const repoState: {
   isLoadingChangeRequestDetail: false,
   changeRequestDetailError: null,
   changeRequestSnapshot: null,
+  checkChangeRequestUpdates: vi.fn(),
   isPreparingChangeRequestSnapshot: false,
   changeRequestSnapshotError: null,
   selectChangeRequest: vi.fn(),
@@ -80,6 +88,14 @@ const updateRepo = (): void => act(() => {
 
 vi.mock('../../../domain/repo/services/repo-commands', () => ({
   EnsureChangeRequestFileContent: (...args: unknown[]) => ensureFileContent(...args),
+}));
+
+vi.mock('../../../../bindings/iofabrik/services/gitservice', () => ({
+  CaptureFileComparison: (...args: unknown[]) => ({ cancelOn: () => captureFile(...args) }),
+}));
+
+vi.mock('../../../viewers/components/text/CodeMirrorTextViewer', () => ({
+  default: ({ content }: { content: string }) => <pre>{content}</pre>,
 }));
 
 vi.mock('../../../viewers/components/shared/DiffRenderer', () => ({
@@ -168,6 +184,10 @@ describe('ReviewsPage', () => {
     repoState.isLoadingChangeRequestDetail = false;
     repoState.changeRequestDetailError = null;
     repoState.changeRequestSnapshot = null;
+    repoState.changeRequestMerge = undefined;
+    repoState.changeRequestStale = false;
+    repoState.changeRequestRefreshFailed = false;
+    repoState.changeRequestCheckFailed = false;
     repoState.isPreparingChangeRequestSnapshot = false;
     repoState.changeRequestSnapshotError = null;
     ensureFileContent.mockResolvedValue({ comparable: true, errorCode: '' });
@@ -578,6 +598,83 @@ describe('ReviewsPage', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     expect(repoState.selectChangeRequest).toHaveBeenCalledWith(42, 'logic/Mixer.L5X');
+  });
+
+  function openCapturedReview(path = 'logic.txt') {
+    repoState.changeRequestError = null;
+    repoState.selectedChangeRequest = mixerRequest;
+    repoState.selectedChangeRequestFilePath = path;
+    repoState.changeRequestFiles = [{ path, status: 'modified', additions: 1, deletions: 1 }];
+    repoState.changeRequestSnapshot = {
+      number: 42, baseOid: 'common', headOid: 'head', baseTipOid: 'target', headRef: 'source', baseRef: 'base',
+    };
+  }
+
+  it('keeps Diff available while preparing, then shows the actual clean result with a partial list and another conflict', async () => {
+    openCapturedReview();
+    repoState.changeRequestTotalFiles = 12;
+    repoState.isChangeRequestFilesTruncated = true;
+    render(<><ReviewsView /><ReviewsPage /></>);
+    expect(await screen.findByTestId('diff-renderer')).toHaveAttribute('data-new-ref', 'head');
+    expect(screen.getByRole('button', { name: 'Merged Preview' })).toBeDisabled();
+    const merged = { path: 'logic.txt', state: 'present', ref: 'result-tree', fingerprint: 'result' };
+    repoState.changeRequestMerge = { files: [{ path: 'logic.txt', merged }], conflictCount: 1 };
+    captureFile.mockResolvedValue({
+      newRevision: { state: 'present', content: 'source plus target' }, fileDiff: { binary: false },
+    });
+    updateRepo();
+    fireEvent.click(screen.getByRole('button', { name: 'Merged Preview' }));
+    expect(await screen.findByText('source plus target')).toBeVisible();
+    expect(captureFile).toHaveBeenCalledWith(repoState.repoPath, expect.objectContaining({ newRef: 'result-tree' }));
+    expect(screen.getByText('Showing 1 of 12')).toBeVisible();
+    expect(screen.getByText(/Other files have conflicts/)).toBeVisible();
+    repoState.changeRequestStale = true;
+    repoState.changeRequestRefreshFailed = true;
+    repoState.changeRequestError = { code: 'auth_required' };
+    updateRepo();
+    expect(screen.getByText(/Out of date/)).toBeVisible();
+    expect(screen.getByText('source plus target')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh review' }));
+    expect(repoState.selectChangeRequest).toHaveBeenCalledWith(42, 'logic.txt');
+    fireEvent.click(screen.getByRole('button', { name: 'Diff' }));
+    expect(await screen.findByTestId('diff-renderer')).toHaveAttribute('data-old-ref', 'common');
+  });
+
+  it('shows both branch comparisons against the same base with no local resolution controls', async () => {
+    openCapturedReview();
+    const version = (ref: string) => ({ state: 'present', ref, path: 'logic.txt', fingerprint: ref });
+    repoState.changeRequestMerge = {
+      conflictCount: 1, files: [{ path: 'logic.txt', conflict: {
+        path: 'logic.txt', status: 'modified', conflicted: true,
+        base: version('common'), current: version('target'), incoming: version('head'),
+      } }],
+    };
+    render(<><ReviewsView /><ReviewsPage /></>);
+    const pairs = await screen.findAllByTestId('diff-renderer');
+    expect(pairs.map(item => item.dataset.oldRef)).toEqual(['common', 'common']);
+    expect(pairs.map(item => item.dataset.newRef)).toEqual(['target', 'head']);
+    expect(screen.getByText('Changes from main')).toBeVisible();
+    expect(screen.getByText('Changes from work/mixer-interlock')).toBeVisible();
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Merged Preview' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Open on GitHub' }));
+    expect(openExternalUrl).toHaveBeenCalledWith(mixerRequest.url);
+  });
+
+  it('flags hidden preview conflicts and explains the missing result without blocking Diff', async () => {
+    openCapturedReview('Mixer.ACD');
+    repoState.changeRequestFiles.push({ path: 'Mixer.preview/manifest.json', status: 'modified', additions: 1, deletions: 1 });
+    repoState.changeRequestMerge = { conflictCount: 1, files: [{
+      path: 'Mixer.ACD', previewConflict: true, merged: {
+        path: 'Mixer.ACD', state: 'unavailable', ref: 'result', fingerprint: '', error: 'A required preview file has a conflict.',
+      },
+    }] };
+    render(<><ReviewsView /><ReviewsPage /></>);
+    expect(await screen.findByTestId('diff-renderer')).toBeVisible();
+    expect(screen.getByText('Preview conflict')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Merged Preview' }));
+    expect(screen.getByText('A required preview file has a conflict.')).toBeVisible();
+    expect(captureFile).not.toHaveBeenCalled();
   });
 
   it('explains an unopenable file instead of mounting a viewer', async () => {
