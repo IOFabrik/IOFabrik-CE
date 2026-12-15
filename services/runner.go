@@ -100,6 +100,9 @@ func (r *CommandRunner) prepare(ctx context.Context, workDir, name string, args 
 	}
 	if r.exactObjects && (name == GitPath() || name == "git") {
 		cmd.Env = setEnvCaseInsensitive(cmd.Env, "GIT_NO_REPLACE_OBJECTS", "1")
+		cmd.Env = removeEnvCaseInsensitive(cmd.Env, "GIT_ATTR_SOURCE")
+		cmd.Env = setEnvCaseInsensitive(cmd.Env, "GIT_ATTR_NOSYSTEM", "1")
+		cmd.Env = removeEnvCaseInsensitive(cmd.Env, "GIT_GRAFT_FILE")
 	}
 	return cmd, cleanup
 }

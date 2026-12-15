@@ -8,25 +8,6 @@ import (
 	"strings"
 )
 
-type LocalMergeVersion struct {
-	State       string `json:"state"`
-	Ref         string `json:"ref"`
-	Path        string `json:"path"`
-	Fingerprint string `json:"fingerprint"`
-	Error       string `json:"error,omitempty"`
-}
-
-type LocalMergeFile struct {
-	Path         string             `json:"path"`
-	PreviousPath string             `json:"previousPath,omitempty"`
-	Status       string             `json:"status"`
-	Conflicted   bool               `json:"conflicted"`
-	Base         LocalMergeVersion  `json:"base"`
-	Current      LocalMergeVersion  `json:"current"`
-	Incoming     LocalMergeVersion  `json:"incoming"`
-	Merged       *LocalMergeVersion `json:"merged,omitempty"`
-}
-
 type LocalMergeReview struct {
 	ID             string                 `json:"id"`
 	SourceBranch   string                 `json:"sourceBranch"`
@@ -50,13 +31,12 @@ type LocalMergeChoice struct {
 }
 
 type localMergeDraft struct {
-	review                 LocalMergeReview
-	repoPath, repoKey      string
-	generation             uint64
-	sourceRef, targetRef   string
-	targetTree, mergedTree string
-	conflicts              map[string]localMergeConflict
-	completed              *LocalMergeReviewStatus
+	review               LocalMergeReview
+	repoPath, repoKey    string
+	generation           uint64
+	sourceRef, targetRef string
+	prepared             *preparedMerge
+	completed            *LocalMergeReviewStatus
 }
 
 const localMergeBranchPrefix = "refs/heads/"
@@ -78,7 +58,7 @@ func (s *IntegrationSessionService) PrepareLocalMergeReview(repoPath, expectedSo
 	generation := s.localMergeGeneration
 	s.mu.Unlock()
 	review := LocalMergeReview{SourceBranch: expectedSourceBranch, TargetBranch: targetBranch, Files: []LocalMergeFile{}}
-	runner := s.localMergeRunner()
+	runner := s.git.forMergeRead()
 	sourceRef := localMergeBranchPrefix + expectedSourceBranch
 	targetRef := localMergeBranchPrefix + targetBranch
 	if expectedSourceBranch == "" || localMergeHead(runner, repoPath) != sourceRef {
@@ -95,30 +75,30 @@ func (s *IntegrationSessionService) PrepareLocalMergeReview(repoPath, expectedSo
 		review.Status = localMergeStatus("stale", "refs_changed", "A branch is no longer available. Open Merge again and choose an available branch.")
 		return review
 	}
-	mergeBases := runner.RunGit(repoPath, "--no-replace-objects", "merge-base", "--all", review.TargetRevision, review.SourceRevision)
-	if mergeBases.ExitCode == 1 {
-		review.Status = localMergeStatus("error", "unrelated", "These branches have no shared history. Choose a different branch.")
+	prepared, err := prepareMergeTree(runner, repoPath, review.TargetRevision, review.SourceRevision)
+	if err != nil {
+		switch err {
+		case errMergeUnrelated:
+			review.Status = localMergeStatus("error", "unrelated", "These branches have no shared history. Choose a different branch.")
+		case errMergeLocations:
+			review.Status = localMergeStatus("blocked", "unsupported_conflict", "This merge has a conflict that cannot be resolved by choosing file versions. Resolve the file locations on the branches, then refresh the review.")
+		default:
+			review.Status = localMergeStatus("error", "preparation_failed", "The merge review could not be prepared. Check that the project files are available, then refresh the review.")
+		}
 		return review
 	}
 	draft := &localMergeDraft{
 		review: review, repoPath: repoPath, repoKey: normalizeRepositoryKey(repoPath),
-		sourceRef: sourceRef, targetRef: targetRef, generation: generation,
+		sourceRef: sourceRef, targetRef: targetRef, generation: generation, prepared: prepared,
 	}
-	if !mergeBases.Success || !draft.capture(runner, strings.Fields(mergeBases.Stdout)) {
-		if draft.review.Status.Reason != "" {
-			review.Status = draft.review.Status
-			return review
-		}
-		review.Status = localMergeStatus("error", "preparation_failed", "The merge review could not be prepared. Check that the project files are available, then refresh the review.")
-		return review
-	}
+	draft.review.Files = prepared.Files
 	id, err := newIntegrationSessionID()
 	if err != nil {
 		review.Status = localMergeStatus("error", "preparation_failed", "The merge review could not be opened. Refresh the review to try again.")
 		return review
 	}
 	draft.review.ID = id
-	draft.review.Status = draft.status(runner, draft.mergedTree)
+	draft.review.Status = draft.status(runner, draft.prepared.Tree)
 	if draft.review.Status.State == "stale" {
 		review.Status = draft.review.Status
 		return review
@@ -138,7 +118,7 @@ func (s *IntegrationSessionService) GetLocalMergeReviewStatus(repoPath, reviewID
 	if completed != nil {
 		return *completed
 	}
-	return draft.status(s.localMergeRunner(), draft.mergedTree)
+	return draft.status(s.git.forMergeRead(), draft.prepared.Tree)
 }
 
 // ApplyLocalMergeReview saves the prepared result as one commit on the reviewed
@@ -153,8 +133,8 @@ func (s *IntegrationSessionService) ApplyLocalMergeReview(repoPath, reviewID str
 	if completed != nil {
 		return *completed
 	}
-	runner := s.localMergeRunner()
-	if status := draft.status(runner, draft.mergedTree); status.State != "ready" {
+	runner := s.git.forMergeRead()
+	if status := draft.status(runner, draft.prepared.Tree); status.State != "ready" {
 		return status
 	}
 	tree, failure := draft.resolveTree(runner, choices)
@@ -162,7 +142,7 @@ func (s *IntegrationSessionService) ApplyLocalMergeReview(repoPath, reviewID str
 		return localMergeStatus("blocked", "choices_invalid", failure)
 	}
 	var status LocalMergeReviewStatus
-	if tree == draft.targetTree {
+	if tree == draft.prepared.TargetTree {
 		if status = draft.status(runner, tree); status.State != "ready" {
 			return status
 		}
@@ -227,13 +207,6 @@ func (s *IntegrationSessionService) saveLocalMergeReview(draft *localMergeDraft)
 	return true
 }
 
-func (s *IntegrationSessionService) localMergeRunner() *CommandRunner {
-	runner := *s.git
-	runner.localRead = true    // Disable implicit object downloads in partial clones.
-	runner.exactObjects = true // The review pins the actual objects in the selected branches.
-	return &runner
-}
-
 func localMergeHead(runner *CommandRunner, repoPath string) string {
 	result := runner.RunGit(repoPath, "symbolic-ref", "--quiet", "--no-recurse", "HEAD")
 	if !result.Success {
@@ -250,14 +223,6 @@ func localMergeBranchRevision(runner *CommandRunner, repoPath, ref string) strin
 		return ""
 	}
 	return localMergeRevision(runner, repoPath, ref, "commit")
-}
-
-func localMergeRevision(runner *CommandRunner, repoPath, ref, objectType string) string {
-	result := runner.RunGit(repoPath, "--no-replace-objects", "rev-parse", "--verify", "--end-of-options", ref+"^{"+objectType+"}")
-	if !result.Success {
-		return ""
-	}
-	return strings.TrimSpace(result.Stdout)
 }
 
 func (d *localMergeDraft) status(runner *CommandRunner, resultTree string) LocalMergeReviewStatus {
@@ -305,7 +270,7 @@ func (d *localMergeDraft) status(runner *CommandRunner, resultTree string) Local
 	if occupied {
 		return localMergeStatus("blocked", "target_open_elsewhere", "Another copy of this project is using the target branch. Finish any operation there and switch that copy to another branch before merging.")
 	}
-	if d.mergedTree == d.targetTree && len(d.conflicts) == 0 {
+	if d.prepared.Tree == d.prepared.TargetTree && len(d.prepared.Conflicts) == 0 {
 		return localMergeStatus("noop", "", "The reviewed result has no changes to save.")
 	}
 	return localMergeStatus("ready", "", "")
@@ -411,18 +376,18 @@ func localMergeHasOnlyUnchangedLFSPayloads(ctx context.Context, read *GitService
 
 func (d *localMergeDraft) resolveTree(runner *CommandRunner, choices []LocalMergeChoice) (string, string) {
 	const invalid = "Choose a verified version for each conflict before merging."
-	if len(choices) != len(d.conflicts) {
+	if len(choices) != len(d.prepared.Conflicts) {
 		return "", invalid
 	}
 	if len(choices) == 0 {
-		return d.mergedTree, ""
+		return d.prepared.Tree, ""
 	}
 	var removed, added strings.Builder
 	seen := make(map[string]bool, len(choices))
 	expected := make(map[string]localMergeEntry)
-	zeroOID := strings.Repeat("0", len(d.mergedTree))
+	zeroOID := strings.Repeat("0", len(d.prepared.Tree))
 	for _, choice := range choices {
-		conflict, found := d.conflicts[choice.Path]
+		conflict, found := d.prepared.Conflicts[choice.Path]
 		if !found || seen[choice.Path] {
 			return "", invalid
 		}
@@ -463,7 +428,7 @@ func (d *localMergeDraft) resolveTree(runner *CommandRunner, choices []LocalMerg
 	index.indexFile = filepath.Join(dir, "index")
 	// Git still runs the project's post-index-change hook for an alternate index.
 	hooks := "core.hooksPath=" + filepath.ToSlash(dir)
-	if !index.RunGit(d.repoPath, "-c", hooks, "-c", "core.sparseCheckout=false", "read-tree", d.mergedTree).Success ||
+	if !index.RunGit(d.repoPath, "-c", hooks, "-c", "core.sparseCheckout=false", "read-tree", d.prepared.Tree).Success ||
 		!index.RunGitWithStdin(d.repoPath, removed.String()+added.String(), "-c", hooks, "-c", "core.ignoreCase=false", "update-index", "-z", "--index-info").Success {
 		return "", failure
 	}
@@ -482,7 +447,7 @@ func (d *localMergeDraft) resolveTree(runner *CommandRunner, choices []LocalMerg
 		}
 	}
 	// Refuse any structural interaction beyond the reviewed conflict paths.
-	changes := runner.RunGit(d.repoPath, "--no-replace-objects", "diff", "--ignore-submodules=none", "--name-only", "--no-renames", "-z", d.mergedTree, tree, "--")
+	changes := runner.RunGit(d.repoPath, "--no-replace-objects", "diff", "--ignore-submodules=none", "--name-only", "--no-renames", "-z", d.prepared.Tree, tree, "--")
 	if !changes.Success {
 		return "", failure
 	}

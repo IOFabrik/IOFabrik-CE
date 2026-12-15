@@ -241,6 +241,9 @@ func comparisonFilteringCommand(args []string) bool {
 				return true
 			}
 		}
+	case "merge-base":
+		// The merge and its bases must use the same private history.
+		return len(args) == 4 && args[1] == "--all" && historyObjectID(args[2]) && historyObjectID(args[3])
 	}
 	return false
 }

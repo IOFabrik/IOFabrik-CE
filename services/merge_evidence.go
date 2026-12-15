@@ -1,14 +1,30 @@
 package services
 
 import (
-	"context"
 	"fmt"
-	"os"
-	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
 )
+
+type LocalMergeVersion struct {
+	State       string `json:"state"`
+	Ref         string `json:"ref"`
+	Path        string `json:"path"`
+	Fingerprint string `json:"fingerprint"`
+	Error       string `json:"error,omitempty"`
+}
+
+type LocalMergeFile struct {
+	Path         string             `json:"path"`
+	PreviousPath string             `json:"previousPath,omitempty"`
+	Status       string             `json:"status"`
+	Conflicted   bool               `json:"conflicted"`
+	Base         LocalMergeVersion  `json:"base"`
+	Current      LocalMergeVersion  `json:"current"`
+	Incoming     LocalMergeVersion  `json:"incoming"`
+	Merged       *LocalMergeVersion `json:"merged,omitempty"`
+}
 
 type localMergeEntry struct {
 	mode string
@@ -21,75 +37,35 @@ type localMergeConflict struct {
 	current, incoming localMergeEntry
 }
 
-func (d *localMergeDraft) capture(runner *CommandRunner, bases []string) bool {
-	repo, target, source := d.repoPath, d.review.TargetRevision, d.review.SourceRevision
-	// Use the built-in strategy in a Git configuration with no executable
-	// merge drivers or filters. The private view shares the object directory,
-	// so viewers can inspect the resulting tree using its immutable ID.
-	git := GitService{runner: runner}
-	read, err := git.forLocalRead(context.Background(), repo)
+func (p *preparedMerge) captureFiles(runner *CommandRunner, repo string, targetEntries map[string]localMergeEntry, records string) error {
+	target, source, bases := p.Target, p.Source, p.Bases
+	unmerged, err := parseUnmergedEntries(p.Stages)
 	if err != nil {
-		return false
-	}
-	defer read.closeLocalRead()
-	view := read.runner.readView
-	view.repo = filepath.Join(view.directory, "worktree")
-	view.index = filepath.Join(view.directory, "index")
-	// Materialize just the target's attributes in the private worktree.
-	// merge-tree does not reliably load an existing index across Git versions.
-	if os.Mkdir(view.repo, 0700) != nil || !read.runner.RunGit(view.repo, "read-tree", target).Success {
-		return false
-	}
-	targetEntries, targetOK := readLocalMergeTree(runner, repo, target)
-	if !targetOK {
-		return false
-	}
-	var attributePaths strings.Builder
-	for path, entry := range targetEntries {
-		if filepath.Base(path) == ".gitattributes" && (entry.mode == "100644" || entry.mode == "100755") {
-			attributePaths.WriteString(path + "\x00")
-		}
-	}
-	if attributePaths.Len() != 0 && !read.runner.RunGitWithStdin(view.repo, attributePaths.String(), "checkout-index", "-z", "--stdin").Success {
-		return false
-	}
-	merge := read.runner.RunGit(view.repo, "merge-tree", "--write-tree", "--messages", "-z", target, source)
-	if !merge.Success && merge.ExitCode != mergeTreeConflictExitCode {
-		return false
-	}
-	tree, records, ok := strings.Cut(merge.Stdout, "\x00")
-	d.mergedTree = strings.TrimSpace(tree)
-	d.targetTree = localMergeRevision(runner, repo, target, "tree")
-	if !ok || d.targetTree == "" || d.mergedTree == "" || localMergeRevision(runner, repo, d.mergedTree, "tree") != d.mergedTree {
-		return false
-	}
-	unmerged, err := parseUnmergedEntries(mergeTreeConflictRecords(merge.Stdout))
-	if err != nil {
-		return false
+		return errMergePreparation
 	}
 	stages := make(map[string]unmergedPath, len(unmerged))
 	for _, conflict := range unmerged {
 		stages[conflict.path] = conflict
 	}
+	related := make(map[string][]string)
 	sourceEntries, sourceOK := readLocalMergeTree(runner, repo, source)
-	mergedEntries, mergedOK := readLocalMergeTree(runner, repo, d.mergedTree)
+	mergedEntries, mergedOK := readLocalMergeTree(runner, repo, p.Tree)
 	if !sourceOK || !mergedOK {
-		return false
+		return errMergePreparation
 	}
 	var base string
 	var baseEntries map[string]localMergeEntry
-	related := make(map[string][]string)
 	if len(bases) == 1 {
 		base = bases[0]
 		var baseOK bool
 		baseEntries, baseOK = readLocalMergeTree(runner, repo, base)
 		if !baseOK {
-			return false
+			return errMergePreparation
 		}
 		for _, branch := range []string{target, source} {
 			files, err := localMergeFileChanges(runner, repo, base, branch)
 			if err != nil {
-				return false
+				return errMergePreparation
 			}
 			for _, file := range files {
 				if file.Status == "renamed" {
@@ -102,7 +78,7 @@ func (d *localMergeDraft) capture(runner *CommandRunner, bases []string) bool {
 		// tips for rename candidates and require the exact conflict stage.
 		files, err := localMergeFileChanges(runner, repo, target, source)
 		if err != nil {
-			return false
+			return errMergePreparation
 		}
 		for _, file := range files {
 			if file.Status != "renamed" {
@@ -116,20 +92,22 @@ func (d *localMergeDraft) capture(runner *CommandRunner, bases []string) bool {
 			}
 		}
 	}
-	// Some structural conflicts report extra paths outside the unmerged index
-	// entries. Link them before interpreting stage absence as a deletion.
+	// Git can report location conflicts outside the unmerged index entries.
+	// An absent stage alone cannot establish that the branch deleted a file.
 	relocated := make(map[string]string)
-	if !merge.Success && (len(unmerged) == 0 || !linkLocalMergeConflictRecords(related, relocated, stages, records)) {
-		d.review.Status = localMergeStatus("blocked", "unsupported_conflict", "This merge has a conflict that cannot be resolved by choosing file versions. Resolve the file locations on the branches, then refresh the review.")
-		return false
+	if len(p.Stages) > 0 && !linkLocalMergeConflictRecords(related, relocated, stages, records) {
+		return errMergeLocations
 	}
 	groups := make(map[string]bool)
-	d.conflicts = make(map[string]localMergeConflict)
+	p.Conflicts = make(map[string]localMergeConflict)
 	for _, conflict := range unmerged {
 		if groups[conflict.path] {
 			continue
 		}
 		paths := collectLocalMergePaths(related, groups, conflict.path)
+		if len(paths) > 1 {
+			p.HasPathConflicts = true
+		}
 		baseVersion, _ := captureLocalMergeVersion(base, conflict.path, paths, baseEntries)
 		current, currentEntry := captureLocalMergeSide(target, paths, targetEntries, stages, conflictStageOurs)
 		incoming, incomingEntry := captureLocalMergeSide(source, paths, sourceEntries, stages, conflictStageTheirs)
@@ -158,12 +136,12 @@ func (d *localMergeDraft) capture(runner *CommandRunner, bases []string) bool {
 		case incoming.State == "absent":
 			file.Status = "deleted"
 		}
-		d.conflicts[file.Path] = localMergeConflict{file: file, paths: paths, current: currentEntry, incoming: incomingEntry}
-		d.review.Files = append(d.review.Files, file)
+		p.Conflicts[file.Path] = localMergeConflict{file: file, paths: paths, current: currentEntry, incoming: incomingEntry}
+		p.Files = append(p.Files, file)
 	}
-	changed, err := localMergeFileChanges(runner, repo, target, d.mergedTree)
+	changed, err := localMergeFileChanges(runner, repo, target, p.Tree)
 	if err != nil {
-		return false
+		return errMergePreparation
 	}
 	for _, change := range changed {
 		// Rename detection can pair a conflict path with an unrelated clean
@@ -187,14 +165,17 @@ func (d *localMergeDraft) capture(runner *CommandRunner, bases []string) bool {
 		baseVersion, _ := captureLocalMergeVersion(base, targetPath, paths, baseEntries)
 		current, _ := captureLocalMergeVersion(target, targetPath, []string{targetPath}, targetEntries)
 		incoming, _ := captureLocalMergeVersion(source, change.Path, paths, sourceEntries)
-		merged, _ := captureLocalMergeVersion(d.mergedTree, change.Path, []string{change.Path}, mergedEntries)
-		d.review.Files = append(d.review.Files, LocalMergeFile{
+		merged, _ := captureLocalMergeVersion(p.Tree, change.Path, []string{change.Path}, mergedEntries)
+		p.Files = append(p.Files, LocalMergeFile{
 			Path: change.Path, PreviousPath: change.OldPath, Status: change.Status,
 			Base: baseVersion, Current: current, Incoming: incoming, Merged: &merged,
 		})
 	}
-	sort.Slice(d.review.Files, func(i, j int) bool { return d.review.Files[i].Path < d.review.Files[j].Path })
-	return verifyLocalMergeSides(runner, d)
+	sort.Slice(p.Files, func(i, j int) bool { return p.Files[i].Path < p.Files[j].Path })
+	if !p.verifySides(runner, repo) {
+		return errMergePreparation
+	}
+	return nil
 }
 
 func readLocalMergeTree(runner *CommandRunner, repo, revision string) (map[string]localMergeEntry, bool) {
@@ -263,11 +244,11 @@ func captureLocalMergeSide(revision string, paths []string, entries map[string]l
 	return version, entry
 }
 
-func verifyLocalMergeSides(runner *CommandRunner, d *localMergeDraft) bool {
+func (p *preparedMerge) verifySides(runner *CommandRunner, repo string) bool {
 	// Object IDs are already in the captured trees. Batch-check local
 	// availability so a partial clone cannot offer an unreadable resolution.
 	objects := map[string]bool{}
-	for _, conflict := range d.conflicts {
+	for _, conflict := range p.Conflicts {
 		for _, entry := range []localMergeEntry{conflict.current, conflict.incoming} {
 			if entry.oid != "" && entry.mode != "160000" {
 				objects[entry.oid] = false
@@ -281,7 +262,7 @@ func verifyLocalMergeSides(runner *CommandRunner, d *localMergeDraft) bool {
 	for oid := range objects {
 		queries.WriteString(oid + "\n")
 	}
-	result := runner.RunGitWithStdin(d.repoPath, queries.String(), "--no-replace-objects", "cat-file", "--batch-check=%(objectname) %(objecttype)")
+	result := runner.RunGitWithStdin(repo, queries.String(), "--no-replace-objects", "cat-file", "--batch-check=%(objectname) %(objecttype)")
 	if !result.Success {
 		return false
 	}
@@ -290,9 +271,9 @@ func verifyLocalMergeSides(runner *CommandRunner, d *localMergeDraft) bool {
 			objects[oid] = true
 		}
 	}
-	for i := range d.review.Files {
-		file := &d.review.Files[i]
-		conflict, found := d.conflicts[file.Path]
+	for i := range p.Files {
+		file := &p.Files[i]
+		conflict, found := p.Conflicts[file.Path]
 		if !found {
 			continue
 		}
@@ -304,7 +285,7 @@ func verifyLocalMergeSides(runner *CommandRunner, d *localMergeDraft) bool {
 		checkLocalMergeSide(&file.Current, conflict.current)
 		checkLocalMergeSide(&file.Incoming, conflict.incoming)
 		conflict.file = *file
-		d.conflicts[file.Path] = conflict
+		p.Conflicts[file.Path] = conflict
 	}
 	return true
 }

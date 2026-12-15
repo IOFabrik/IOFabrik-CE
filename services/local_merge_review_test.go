@@ -11,6 +11,19 @@ import (
 	"testing"
 )
 
+func localReviewBytes(t *testing.T, repo string, paths ...string) string {
+	t.Helper()
+	var snapshot strings.Builder
+	for _, path := range paths {
+		data, err := os.ReadFile(filepath.Join(repo, path))
+		if err != nil {
+			t.Fatal(err)
+		}
+		fmt.Fprintf(&snapshot, "%d:%s", len(data), data)
+	}
+	return snapshot.String()
+}
+
 func TestLocalMergeReviewSavesVerifiedWholeBranch(t *testing.T) {
 	service := newTestIntegrationService(t)
 	repo := newFeatureBranchRepo(t)
@@ -28,6 +41,17 @@ func TestLocalMergeReviewSavesVerifiedWholeBranch(t *testing.T) {
 	commitFileAt(t, repo, "changes.L5X", strings.Replace(baseText, "nine", "source", 1), "source disjoint edit")
 	commitFileAt(t, repo, "shared.txt", "source conflict\n", "source conflict")
 	featureTip := revParse(t, repo, "HEAD")
+	remote := filepath.Join(t.TempDir(), "origin.git")
+	runGitCmd(t, repo, "clone", "--bare", "--no-local", repo, remote)
+	runGitCmd(t, repo, "remote", "add", "origin", remote)
+	runGitCmd(t, repo, "branch", "--set-upstream-to=origin/main", "main")
+	remoteRefs := runGitOutput(t, remote, "for-each-ref")
+	checkout := func() string {
+		return localReviewBytes(t, repo, ".git/HEAD", ".git/index", "shared.txt", "changes.L5X")
+	}
+	before := checkout()
+	trace := filepath.Join(t.TempDir(), "merge.jsonl")
+	t.Setenv("GIT_TRACE2_EVENT", trace)
 
 	review := service.PrepareLocalMergeReview(repo, "feature", "main")
 	if review.Status.State != "ready" || len(review.Files) != 2 || review.TargetRevision != mainTip || review.SourceRevision != featureTip {
@@ -48,7 +72,7 @@ func TestLocalMergeReviewSavesVerifiedWholeBranch(t *testing.T) {
 	if release.Status.State != "ready" || release.ID == review.ID || release.Files[1].Conflicted {
 		t.Fatalf("release inherited main's conflict: %+v", release)
 	}
-	if got := strings.TrimSpace(runGitOutput(t, repo, "status", "--porcelain")); got != "" ||
+	if got := runGitOutput(t, repo, "--no-optional-locks", "status", "--porcelain"); got != "" || checkout() != before ||
 		revParse(t, repo, "HEAD") != featureTip || revParse(t, repo, "main") != mainTip {
 		t.Fatalf("preparation changed the worktree or branch tips: %q", got)
 	}
@@ -72,12 +96,48 @@ func TestLocalMergeReviewSavesVerifiedWholeBranch(t *testing.T) {
 		t.Fatalf("squash did not keep the exact version: %q", got)
 	}
 	if revParse(t, repo, "HEAD") != featureTip || revParse(t, repo, "release") != base ||
-		revParse(t, repo, "refs/remotes/origin/main") != mainTip || localMergeHead(service.git, repo) != "refs/heads/feature" {
+		revParse(t, repo, "refs/remotes/origin/main") != mainTip || localMergeHead(service.git, repo) != "refs/heads/feature" ||
+		checkout() != before || runGitOutput(t, remote, "for-each-ref") != remoteRefs {
 		t.Fatal("merge changed the source, another target, or the remote tracking branch")
+	}
+	events, err := os.ReadFile(trace)
+	if err != nil || !strings.Contains(string(events), `"name":"merge-tree"`) ||
+		strings.Count(string(events), `"name":"commit-tree"`) != 1 ||
+		strings.Contains(string(events), `"name":"push"`) || strings.Contains(string(events), `"name":"fetch"`) {
+		t.Fatalf("expected isolated review, one local save and no branch exchange: %v", err)
 	}
 	if sessions, err := service.store.list(); err != nil || len(sessions) != 0 ||
 		newTestIntegrationService(t).GetLocalMergeReviewStatus(repo, review.ID).Reason != "expired" {
 		t.Fatalf("local review persisted into the recovery store: %v %v", sessions, err)
+	}
+}
+
+func TestLocalMergeReviewProtectsInterruptedMerge(t *testing.T) {
+	service := newTestIntegrationService(t)
+	repo := newFeatureBranchRepo(t)
+	runGitCmd(t, repo, "switch", "main")
+	target := commitFileAt(t, repo, "shared.txt", "target\n", "target edit")
+	runGitCmd(t, repo, "switch", "feature")
+	source := commitFileAt(t, repo, "shared.txt", "source\n", "source edit")
+	review := service.PrepareLocalMergeReview(repo, "feature", "main")
+	if review.Status.State != "ready" {
+		t.Fatal(review.Status)
+	}
+	if _, err := runGitAllowFail(t, repo, "merge", "--no-commit", "main"); err == nil {
+		t.Fatal("expected a live conflict")
+	}
+	// Even after the last choice is staged, the active merge owns this checkout.
+	writeWorkingFile(t, repo, "shared.txt", "saved decision\n")
+	runGitCmd(t, repo, "add", "shared.txt")
+	state := func() string {
+		return localReviewBytes(t, repo, ".git/HEAD", ".git/index", ".git/MERGE_HEAD", ".git/MERGE_MSG", "shared.txt")
+	}
+	before := state()
+	result := service.ApplyLocalMergeReview(repo, review.ID, []LocalMergeChoice{{Path: "shared.txt", Side: "incoming"}})
+	refresh := service.PrepareLocalMergeReview(repo, "feature", "main")
+	if result.Reason != "operation_in_progress" || refresh.Status.Reason != "operation_in_progress" ||
+		state() != before || revParse(t, repo, "HEAD") != source || revParse(t, repo, "main") != target {
+		t.Fatalf("interrupted merge lost ownership: %+v %+v", result, refresh.Status)
 	}
 }
 
