@@ -3,7 +3,7 @@
  * Shows commit message input, action buttons, and changed files list.
  * Clicking on changed files opens a diff tab.
  */
-import { memo, useState, useCallback, useEffect, useRef, useMemo } from 'react';
+import { memo, useState, useCallback, useEffect, useLayoutEffect, useRef, useMemo } from 'react';
 import { type ExplorerTab } from '../../../shared/constants';
 import { useLayout, useRepo } from '../../../context';
 import { Button } from '../../../shared/ui';
@@ -18,6 +18,7 @@ import MainBranchSaveChoiceModal, { type MainBranchSaveChoice } from './MainBran
 import { useIntegrationSession } from '../../integration';
 
 const rememberedSaveChoices = new Map<string, { branch: string; choice: MainBranchSaveChoice }>();
+const descriptionsBeforeMerge = new Map<string, string>();
 
 // ============================================================================
 // Types
@@ -67,6 +68,14 @@ function SidebarCommitPanel({
     refresh: refreshSyncReview,
   } = useIntegrationSession();
   const [message, setMessage] = useState('');
+  const descriptionKey = JSON.stringify([repoPath, currentBranch]);
+  const restoredKey = useRef<string>();
+  useLayoutEffect(() => {
+    if (restoredKey.current === descriptionKey) return;
+    restoredKey.current = descriptionKey;
+    setMessage(descriptionsBeforeMerge.get(descriptionKey) ?? '');
+    descriptionsBeforeMerge.delete(descriptionKey);
+  }, [descriptionKey]);
   const [showRewindModal, setShowRewindModal] = useState(false);
   const [showMainBranchChoiceModal, setShowMainBranchChoiceModal] = useState(false);
   const [choiceDefaultBranch, setChoiceDefaultBranch] = useState('');
@@ -292,8 +301,11 @@ function SidebarCommitPanel({
         </div>
         {isCommitting && <p role="status" className="text-xs text-theme-secondary">{operationLabel || 'Saving changes…'}</p>}
         {onOpenMerge && <Button
-          onClick={onOpenMerge}
-          disabled={operationInProgress || isSyncReviewBusy}
+          onClick={() => {
+            if (message) descriptionsBeforeMerge.set(descriptionKey, message);
+            onOpenMerge();
+          }}
+          disabled={operationInProgress || isSyncReviewBusy || isPreparingSave || isCommitting}
           size="sm"
           variant="secondary"
           className="w-full"

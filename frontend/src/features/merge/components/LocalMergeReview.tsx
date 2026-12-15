@@ -68,7 +68,7 @@ export default function LocalMergeReviewPage({ repoPath, onBack, renderShell }: 
   const [checked, setChecked] = useState<{ revision: string; state: string; message: string }>();
   const unconfirmed = useRef(new Set<string>());
   const [completedRevision, setCompletedRevision] = useState<string>();
-  const active = useRef<{ repoPath: string | null; subjectId?: string }>({ repoPath });
+  const pendingRefresh = useRef<symbol>();
   const branches = discovery?.project === repoPath ? discovery?.branches : undefined;
   const source = branches?.sourceBranch;
   const sourceKey = JSON.stringify([repoPath, source]);
@@ -87,7 +87,7 @@ export default function LocalMergeReviewPage({ repoPath, onBack, renderShell }: 
     actionLabel: 'Merge',
     readOnly: false,
   } : null, [repoPath, source, target]);
-  active.current = { repoPath, subjectId: subject?.id };
+  useLayoutEffect(() => () => { pendingRefresh.current = undefined; }, [subject?.id]);
 
   useEffect(() => {
     setDiscovery(undefined);
@@ -112,11 +112,13 @@ export default function LocalMergeReviewPage({ repoPath, onBack, renderShell }: 
   const loadEvidence = useCallback(async (subject: ReviewSubject, refresh: boolean): Promise<ReviewEvidence> => {
     if (!repoPath) throw new Error('Open the project to start a merge.');
     if (refresh) {
+      const request = Symbol();
+      pendingRefresh.current = request;
       const branches = await readBranches(repoPath);
+      // Preparing the same pair again would expire the newer draft on the backend.
+      if (pendingRefresh.current !== request) throw new Error('The review changed.');
       if (branches.error) throw new Error(branches.error);
-      if (active.current.repoPath === repoPath && active.current.subjectId === subject.id) {
-        setDiscovery({ project: repoPath, branches });
-      }
+      setDiscovery({ project: repoPath, branches });
       if (branches.sourceBranch !== subject.incomingBranch || !branches.targets.includes(subject.currentBranch)) {
         throw new Error('The available branches changed. Choose a target for the current branch.');
       }

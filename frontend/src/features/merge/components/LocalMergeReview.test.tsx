@@ -73,6 +73,25 @@ describe('local merge target', () => {
     expect(merge()).toBeDisabled();
   });
 
+  it('ignores a delayed branch lookup after leaving and refreshing the same target again', async () => {
+    service.GetLocalMergeReviewStatus.mockResolvedValueOnce({ state: 'stale' });
+    await openReview();
+    let finish!: (result: { sourceBranch: string; targets: string[] }) => void;
+    service.GetLocalMergeBranches.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh review' }));
+    const select = screen.getByRole('combobox', { name: 'Target branch' });
+    service.PrepareLocalMergeReview.mockResolvedValueOnce({ id: 'release-review', files: [] });
+    await act(async () => { fireEvent.change(select, { target: { value: 'release' } }); });
+    await act(async () => { fireEvent.change(select, { target: { value: 'main' } }); });
+    service.PrepareLocalMergeReview.mockResolvedValueOnce({ id: 'fresh-main', files: [] });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Refresh review' })); });
+    expect(merge()).toBeEnabled();
+    await act(async () => finish({ sourceBranch: 'checked-out', targets: ['main', 'release'] }));
+    expect(service.PrepareLocalMergeReview).toHaveBeenCalledTimes(3);
+    expect(service.GetLocalMergeReviewStatus).toHaveBeenLastCalledWith('/project', 'fresh-main');
+    expect(merge()).toBeEnabled();
+  });
+
   it('rediscovers the checkout when refreshing a failed initial capture', async () => {
     service.PrepareLocalMergeReview.mockResolvedValueOnce({ id: '', status: { error: 'The checkout changed.' } });
     await openReview();
