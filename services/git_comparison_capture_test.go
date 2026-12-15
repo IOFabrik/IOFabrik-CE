@@ -272,11 +272,12 @@ func TestComparisonScopeDoesNotHideIndexFromOperations(t *testing.T) {
 					t.Fatal("stash ignored the index")
 				}
 			case "switch":
-				if result := svc.StashAndSwitchBranch(repo, "other", false); !result.Success {
-					t.Fatal("branch switch skipped index recovery")
+				if result := svc.StashAndSwitchBranch(repo, "other", false); result.Success {
+					t.Fatal("branch switch ignored pending index changes")
 				}
-				if current, err := svc.GetCurrentBranch(repo); err != nil || current != "other" {
-					t.Fatal("branch switch did not finish")
+				if current, err := svc.GetCurrentBranch(repo); err != nil || current != branch ||
+					runGitOutput(t, repo, "show", ":project.L5X") != "index B\n" || runGitOutput(t, repo, "stash", "list") != "" {
+					t.Fatal("refused switch changed the branch, index or stash")
 				}
 			}
 		})

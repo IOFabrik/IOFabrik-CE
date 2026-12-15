@@ -711,7 +711,6 @@ func TestSyncShareCannotReopenClosedReview(t *testing.T) {
 	}
 	// Arrange the same interleaving as a queued Continue Sync action: it has
 	// read the review, but Close review wins the repository lock first.
-	repositoryIdentityCache.Delete(normalizeRepositoryKey(fixture.local))
 	originalRunner := repositoryCoordinatorRunner
 	closed := false
 	repositoryCoordinatorRunner = &beforeSyncLockRunner{
@@ -1379,7 +1378,6 @@ func TestSyncRecoverySkipsConcurrentlyClosedDraft(t *testing.T) {
 		t.Fatal(r)
 	}
 	id := service.ListSessions(f.local)[0].SessionID
-	repositoryIdentityCache.Delete(normalizeRepositoryKey(f.local))
 	original := repositoryCoordinatorRunner
 	t.Cleanup(func() { repositoryCoordinatorRunner = original })
 	repositoryCoordinatorRunner = &beforeSyncLockRunner{gitAdminPathRunner: original, beforeLock: func() {

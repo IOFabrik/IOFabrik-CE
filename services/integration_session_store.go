@@ -219,13 +219,23 @@ func (s *integrationSessionStore) load(sessionID string) (integrationSession, er
 	if err != nil {
 		return integrationSession{}, err
 	}
-	return decodeIntegrationSession(payload)
+	session, err := decodeIntegrationSession(payload)
+	if err != nil || session.SessionID != sessionID {
+		return integrationSession{}, fmt.Errorf(reviewStoreUnavailable)
+	}
+	return session, nil
 }
 
 // list returns every readable session, sorted by creation time. Unreadable or
 // future-schema files are skipped rather than failing the whole listing, so one
 // corrupt file cannot hide every other active review.
 func (s *integrationSessionStore) list() ([]integrationSession, error) {
+	return s.records("")
+}
+
+// A list may omit broken entries for display. A write must account for every
+// possible owner of this repository, including records from newer versions.
+func (s *integrationSessionStore) records(identity string) ([]integrationSession, error) {
 	entries, err := os.ReadDir(s.root)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -236,16 +246,34 @@ func (s *integrationSessionStore) list() ([]integrationSession, error) {
 
 	sessions := []integrationSession{}
 	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
+		if !strings.HasSuffix(entry.Name(), ".json") {
 			continue
 		}
 		payload, err := os.ReadFile(filepath.Join(s.root, entry.Name()))
 		if err != nil {
+			if identity != "" && !os.IsNotExist(err) {
+				return nil, fmt.Errorf(reviewStoreUnavailable)
+			}
 			continue
 		}
 		session, err := decodeIntegrationSession(payload)
-		if err != nil {
+		if identity != "" && session.RepositoryCommonDir != "" && normalizeRepositoryKey(session.RepositoryCommonDir) != identity {
 			continue
+		}
+		if err != nil || entry.Name() != session.SessionID+".json" {
+			if identity == "" || session.SchemaVersion == integrationSessionSchemaVersion && isRetiredFeatureSession(session.UpdateKind, session.RemoteName) {
+				continue
+			}
+			return nil, fmt.Errorf(reviewStoreUnavailable)
+		}
+		if identity != "" {
+			if integrationSessionTerminalStates[session.State] {
+				continue
+			}
+			if len(sessions) != 0 || !filepath.IsAbs(session.RepositoryCommonDir) || !filepath.IsAbs(session.OpenProjectPath) ||
+				session.State == "" || !sessionUsesOpenProject(session) && !sessionUsesLegacyWorkspace(session) {
+				return nil, fmt.Errorf(reviewStoreUnavailable)
+			}
 		}
 		sessions = append(sessions, session)
 	}
@@ -281,14 +309,16 @@ func decodeIntegrationSession(payload []byte) (integrationSession, error) {
 	if err := json.Unmarshal(payload, &session); err != nil {
 		return integrationSession{}, fmt.Errorf("failed to decode session: %w", err)
 	}
+	// Preserve the parsed identity for filtering unsupported foreign records.
+	// Callers must never act on the session when validation fails.
 	if session.SchemaVersion != integrationSessionSchemaVersion {
-		return integrationSession{}, fmt.Errorf("session uses unsupported schema version %d", session.SchemaVersion)
+		return session, fmt.Errorf("session uses unsupported schema version %d", session.SchemaVersion)
 	}
 	if isRetiredFeatureSession(session.UpdateKind, session.RemoteName) {
-		return integrationSession{}, fmt.Errorf("session belongs to the removed feature Update workflow")
+		return session, fmt.Errorf("session belongs to the removed feature Update workflow")
 	}
 	if !isValidIntegrationSessionID(session.SessionID) {
-		return integrationSession{}, fmt.Errorf("session has an invalid id")
+		return session, fmt.Errorf("session has an invalid id")
 	}
 	return session, nil
 }

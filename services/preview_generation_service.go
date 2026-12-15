@@ -139,10 +139,8 @@ func (s *PreviewGenerationService) DiscardPreview(repoPath string) OperationResu
 // GeneratePreview is explicit and synchronous: a second request is refused,
 // never queued. The UI supplies a UUID before subscribing to stage events.
 func (s *PreviewGenerationService) GeneratePreview(repoPath, sourcePath, operationID string) OperationResult {
-	if guard := s.runner.checkProjectWrite; guard != nil {
-		if err := guard(repoPath); err != nil {
-			return failedOp(err.Error())
-		}
+	if err := s.runner.projectWrite.check(repoPath); err != nil {
+		return failedOp(err.Error())
 	}
 	if !licensedLDSDK() {
 		return failedOp("LDSDK features are disabled. A valid application license is required to generate previews.")

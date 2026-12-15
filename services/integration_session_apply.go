@@ -320,20 +320,6 @@ func (s *IntegrationSessionService) applyReviewTree(session integrationSession, 
 	return nil
 }
 
-func (s *IntegrationSessionService) finishSessionReview(id string, expectedChoices []string) OperationResult {
-	session, err := s.store.load(id)
-	if err != nil {
-		return failedOp(reviewUnreadable)
-	}
-	release := sharedRepositoryCoordinator.lockRepo(session.OpenProjectPath)
-	defer release()
-	session, err = s.store.load(id)
-	if err != nil {
-		return failedOp(reviewUnreadable)
-	}
-	return s.finishLocked(session, expectedChoices, false)
-}
-
 func (s *IntegrationSessionService) finishLocked(session integrationSession, expectedChoices []string, automatic bool) OperationResult {
 	if err := validateSessionReview(s.git, session); err != nil {
 		return failedOp(err.Error())

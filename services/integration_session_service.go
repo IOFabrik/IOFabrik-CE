@@ -126,14 +126,17 @@ func (s *IntegrationSessionService) SetApp(app *application.App) {
 // The Sync and recovery runners own their own writes under the repository lock.
 //
 //wails:ignore
-func (s *IntegrationSessionService) GuardProjectWrites(files *FileSystemService, previews *PreviewGenerationService, lfs *LFSService, settings *RepositorySettingsService) {
+func (s *IntegrationSessionService) GuardProjectWrites(files *FileSystemService, previews *PreviewGenerationService, lfs *LFSService, settings *RepositorySettingsService, cloud ...*GitHubService) {
 	if g, ok := s.target.(*GitService); ok {
-		g.runner.checkProjectWrite = s.checkProjectWrite
+		g.runner.projectWrite = s.beginProjectWrite
 	}
-	files.checkProjectWrite = s.checkProjectWrite
-	previews.runner.checkProjectWrite = s.checkProjectWrite
-	lfs.runner.checkProjectWrite = s.checkProjectWrite
-	settings.runner.checkProjectWrite = s.checkProjectWrite
+	files.projectWrite = s.beginProjectWrite
+	previews.runner.projectWrite = s.beginProjectWrite
+	lfs.runner.projectWrite = s.beginProjectWrite
+	settings.runner.projectWrite = s.beginProjectWrite
+	for _, github := range cloud {
+		github.runner.projectWrite = s.beginProjectWrite
+	}
 }
 
 // One active review per common repository. A linked worktree cannot
@@ -152,8 +155,12 @@ func activeReviewError(git gitAdminPathRunner, active integrationSession, repo s
 	return fmt.Errorf("Finish or cancel the current review before changing this project.")
 }
 
-func (s *IntegrationSessionService) checkProjectWrite(repo string) error {
-	if active, found := s.currentSession(repositoryLockKey(s.git, repo)); found && sessionUsesOpenProject(active) {
+func (s *IntegrationSessionService) checkLockedProjectWrite(repo, identity string) error {
+	active, err := s.store.active(identity)
+	if err != nil {
+		return err
+	}
+	if sessionUsesOpenProject(active) {
 		return activeReviewError(s.git, active, repo)
 	}
 	state := (&GitService{runner: s.git}).GetMergeState(repo)
@@ -190,10 +197,17 @@ func (s *IntegrationSessionService) prepareReadinessLegacy(repoPath string, squa
 		mode = integrationModeSquash
 	}
 	identity := repositoryLockKey(s.git, repoPath)
-	if existing, found := s.currentSession(identity); found && integrationSessionIsUsable(existing) {
-		if sessionIsDefaultSync(existing) || (existing.MergeMode == mode && s.revisionsStillMatch(existing)) {
-			return s.snapshot(existing)
-		}
+	release, err := s.store.lockWriter(identity)
+	if err != nil {
+		return s.failedSnapshot(err)
+	}
+	defer release()
+	existing, err := s.store.active(identity)
+	if err != nil {
+		return s.failedSnapshot(err)
+	}
+	if sessionUsesOpenProject(existing) || (integrationSessionIsUsable(existing) && existing.MergeMode == mode && s.revisionsStillMatch(existing)) {
+		return s.snapshot(existing)
 	}
 	target, ok := s.resolveTarget(repoPath)
 	if !ok {
@@ -208,7 +222,7 @@ func (s *IntegrationSessionService) prepareReadinessLegacy(repoPath string, squa
 	}
 	defer s.releasePreparation(identity)
 
-	if existing, found := s.currentSession(identity); found {
+	if existing.SessionID != "" {
 		if s.sessionMatchesTarget(existing, target, mode) && integrationSessionIsUsable(existing) {
 			snapshot := s.snapshot(existing)
 			done(snapshot, nil)
@@ -340,16 +354,19 @@ func (s *IntegrationSessionService) ListSessions(repoPath string) []IntegrationS
 			} else if !sameWorkingCopy(owner, session.OpenProjectPath) {
 				// A move can happen while the app stays open. Recheck under
 				// the repository lock before updating the recorded path.
-				release := sharedRepositoryCoordinator.lockKey(identity)
-				current, err := s.store.load(session.SessionID)
-				if err == nil {
-					current.OpenProjectPath, removed = reviewLocation(s.git, current)
-					if !removed && sameWorkingCopy(repoPath, current.OpenProjectPath) {
-						err = s.store.save(current)
-					}
+				current, release, err := s.store.lockRecord(session)
+				if err != nil {
+					continue
+				}
+				current.OpenProjectPath, removed = reviewLocation(s.git, current)
+				active, err := s.store.active(identity)
+				if err == nil && active.SessionID == current.SessionID && !removed && sameWorkingCopy(repoPath, current.OpenProjectPath) && verifiedReviewOwner(s.git, current, repoPath) {
+					err = s.store.save(current)
+				} else {
+					err = fmt.Errorf(reviewChanged)
 				}
 				release()
-				if err != nil || removed || !sameWorkingCopy(repoPath, current.OpenProjectPath) {
+				if err != nil {
 					continue
 				}
 				session = current
@@ -365,16 +382,14 @@ func (s *IntegrationSessionService) ListSessions(repoPath string) []IntegrationS
 func (s *IntegrationSessionService) FinishSession(sessionID string, expectedChoices ...string) OperationResult {
 	done := LogMethod("IntegrationSessionService.FinishSession", map[string]interface{}{"sessionId": sessionID})
 
-	session, err := s.store.load(sessionID)
+	session, release, err := s.lockSession(sessionID, false)
 	if err != nil {
-		result := failedOp("This review is no longer available. Save your work again to start a new check.")
-		done(result, err)
-		return result
+		return failedOp(reviewActionError(err))
 	}
-
+	defer release()
 	var result OperationResult
 	if sessionUsesOpenProject(session) {
-		result = s.finishSessionReview(sessionID, expectedChoices)
+		result = s.finishLocked(session, expectedChoices, false)
 	} else {
 		result = s.finish(&session)
 	}
@@ -387,30 +402,13 @@ func (s *IntegrationSessionService) FinishSession(sessionID string, expectedChoi
 // retry without repeating conflict decisions.
 func (s *IntegrationSessionService) ShareSession(sessionID string) OperationResult {
 	runner := s.git.forGitOperation()
-	done := LogMethod("IntegrationSessionService.ShareSession", map[string]interface{}{"sessionId": sessionID})
-
-	session, err := s.store.load(sessionID)
+	session, release, err := s.lockSession(sessionID, false)
 	if err != nil {
-		result := failedOp("This Sync review is no longer available. Refresh the project and try Sync again.")
-		done(result, err)
-		return result
+		return failedOp(reviewActionError(err))
 	}
-
-	release := sharedRepositoryCoordinator.lockRepo(session.OpenProjectPath)
 	defer release()
-
-	// Closing a completed review may win the lock while this action waits.
-	// Re-read it before publishing so a queued action cannot revive it.
-	session, err = s.store.load(sessionID)
-	if err != nil {
-		result := failedOp("This Sync review is no longer available. Refresh the project and try Sync again.")
-		done(result, err)
-		return result
-	}
 	if !sessionIsDefaultSync(session) || (session.State != integrationStateUpdated && session.State != integrationStateSharing) {
-		result := failedOp(s.messageFor(session.State))
-		done(result, nil)
-		return result
+		return failedOp(s.messageFor(session.State))
 	}
 
 	return s.shareLocked(session, func(args ...string) CommandResult { return runner.RunGit(session.OpenProjectPath, args...) })
@@ -466,26 +464,14 @@ func (s *IntegrationSessionService) shareLocked(session integrationSession, run 
 func (s *IntegrationSessionService) CancelSession(sessionID, action string) OperationResult {
 	done := LogMethod("IntegrationSessionService.CancelSession", map[string]interface{}{"sessionId": sessionID})
 
-	session, err := s.store.load(sessionID)
+	session, release, err := s.lockSession(sessionID, action == "ended")
 	if err != nil {
 		if os.IsNotExist(err) {
-			result := successOp(integrationSessionOutcomeMessages[integrationStateCancelled])
-			done(result, nil)
-			return result
+			return successOp(integrationSessionOutcomeMessages[integrationStateCancelled])
 		}
-		result := failedOp("Couldn't cancel this review. Try again in a moment.")
-		done(result, err)
-		return result
+		return failedOp(reviewActionError(err))
 	}
-
-	release := sharedRepositoryCoordinator.lockRepo(session.OpenProjectPath)
 	defer release()
-
-	requestedState := session.State
-	session, err = s.store.load(sessionID)
-	if err != nil || session.State != requestedState || integrationSessionTerminalStates[session.State] {
-		return failedOp("This review is no longer active. Refresh the project.")
-	}
 	draft := session.isSyncDraft()
 	saved := sessionIsDefaultSync(session) && session.State == integrationStateUpdated
 	switch action {
@@ -914,18 +900,13 @@ func (s *IntegrationSessionService) finish(session *integrationSession) Operatio
 		return failedOp("Couldn't start combining your work. Try again in a moment.")
 	}
 
-	// 4. Serialize against every other service that can move refs.
-	release := sharedRepositoryCoordinator.lockRepo(session.OpenProjectPath)
-	defer release()
-
 	owner, err := destinationWorktreePath(s.git, session.OpenProjectPath, session.DestinationRef)
 	if err != nil {
 		s.transition(session, integrationStateReady, "")
 		return failedOp("Couldn't check which project is using the shared work. Try again in a moment.")
 	}
 
-	// 5. Revalidate while the lock is held. Steps 2 and 5 are both required:
-	// step 2 avoids taking the lock pointlessly, step 5 closes the race.
+	// Another Git client can move a branch while the app holds its lock.
 	if !s.revisionsStillMatch(*session) {
 		s.replaceSession(*session)
 		return failedOp(integrationSessionOutcomeMessages[integrationStateObsolete])
@@ -1071,26 +1052,6 @@ func integrationSessionIsUsable(session integrationSession) bool {
 	default:
 		return false
 	}
-}
-
-// currentSession returns the newest non-terminal session for a repository.
-func (s *IntegrationSessionService) currentSession(identity string) (integrationSession, bool) {
-	sessions, err := s.store.list()
-	if err != nil {
-		return integrationSession{}, false
-	}
-
-	found := false
-	newest := integrationSession{}
-	for _, session := range sessions {
-		if session.RepositoryCommonDir != identity || integrationSessionTerminalStates[session.State] {
-			continue
-		}
-		// list is sorted oldest first, so the last match is the newest.
-		newest = session
-		found = true
-	}
-	return newest, found
 }
 
 // replaceSession retires a session whose answer no longer applies. It is marked

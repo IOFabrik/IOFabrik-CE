@@ -636,14 +636,12 @@ func (s *IntegrationSessionService) GetSessionReview(id string) SessionReview {
 // SaveSessionChoice persists selection and whole-file preferences only. An
 // empty choice clears the preference. "select" leaves the preference intact.
 func (s *IntegrationSessionService) SaveSessionChoice(id, revision, name, choice string) OperationResult {
-	session, err := s.store.load(id)
+	session, release, err := s.lockSession(id, false)
 	if err != nil {
-		return failedOp(reviewUnreadable)
+		return failedOp(reviewActionError(err))
 	}
-	release := sharedRepositoryCoordinator.lockRepo(session.OpenProjectPath)
 	defer release()
-	session, err = s.store.load(id)
-	if err != nil || session.Review == nil || session.Review.Revision != revision || session.PreparedTree != "" && choice != "select" {
+	if session.Review == nil || session.Review.Revision != revision || session.PreparedTree != "" && choice != "select" {
 		return failedOp(reviewChanged)
 	}
 	if err := validateSessionReview(s.git, session); err != nil {

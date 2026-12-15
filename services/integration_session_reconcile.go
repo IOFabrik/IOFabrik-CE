@@ -1,6 +1,7 @@
 package services
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -45,106 +46,95 @@ func reconcileIntegrationSessions(runner gitAdminPathRunner, store *integrationS
 	}
 
 	outcomes := make([]integrationReconcileOutcome, 0, len(sessions))
-	for _, session := range sessions {
-		if integrationSessionTerminalStates[session.State] {
-			if err := store.delete(session.SessionID); err != nil {
-				return nil, err
-			}
-			outcomes = append(outcomes, integrationReconcileOutcome{
-				SessionID: session.SessionID,
-				State:     session.State,
-				Discarded: true,
-			})
-			continue
+	for _, listed := range sessions {
+		session, release, err := store.lockRecord(listed)
+		if os.IsNotExist(err) {
+			continue // Closed while startup was listing reviews.
 		}
-		if session.Plan != nil || sessionIsMergeRecovery(session) || sessionIsDefaultSync(session) && (session.State == integrationStateCommitting || session.State == integrationStateNeedsDecisions || session.State == integrationStateReady || session.State == integrationStateFailed) {
-			release := sharedRepositoryCoordinator.lockRepo(session.OpenProjectPath)
-			current, loadErr := store.load(session.SessionID)
-			if loadErr == nil {
-				current.OpenProjectPath, _ = reviewLocation(runner, current)
-				session = current
-				if !integrationSessionTerminalStates[current.State] {
-					if current.Plan != nil {
-						session = reconcilePreparedSync(runner, current)
-					} else {
-						session = reconcileMergeRecovery(runner, current)
-					}
-					loadErr = store.save(session)
-				}
-			}
-			release()
-			if os.IsNotExist(loadErr) {
-				// Closing or sharing can win the lock after startup listed this review.
-				continue
-			}
-			if loadErr != nil {
-				return nil, loadErr
-			}
-			outcomes = append(outcomes, integrationReconcileOutcome{SessionID: session.SessionID, State: session.State, Reason: session.Error})
-			continue
+		if err != nil {
+			return nil, err
 		}
-		if session.State == integrationStateSharing {
-			session.State = integrationStateUpdated
-			session.Error = "Sharing was interrupted. Choose Sync to try again."
-			session.UpdatedAt = time.Now().Unix()
-			if err := store.save(session); err != nil {
-				return nil, err
-			}
+		discard := integrationSessionTerminalStates[session.State]
+		if discard {
+			err = store.delete(session.SessionID)
+		} else {
+			err = reconcileLockedSession(runner, store, &session)
 		}
-		if sessionIsDefaultSync(session) && session.State == integrationStateStarting {
-			reconcileRunner, ok := runner.(defaultSyncReconcileGit)
-			if !ok {
-				session.State = integrationStateFailed
-				session.Error = "The interrupted Sync could not be verified. Use repository recovery to inspect it."
-			} else {
-				updated, needsDecisions, reconcileErr := reconcileDefaultSyncPull(reconcileRunner, session)
-				session = updated
-				if reconcileErr != nil {
-					session.State = integrationStateFailed
-					session.Error = "The interrupted Sync could not be verified. Use repository recovery to inspect it."
-				} else if needsDecisions {
-					if git, ok := runner.(*CommandRunner); ok {
-						if err := captureSessionReview(git, &session); err != nil {
-							session.State = integrationStateFailed
-							session.Error = err.Error()
-						}
-					}
-				} else {
-					// Before a successful pull is checkpointed, ancestry is not
-					// proof that Sync created the current tip. Leave Git untouched
-					// and require a fresh Sync instead of offering a blind push.
-					session.State = integrationStateCancelled
-					session.Error = ""
-				}
-			}
-			session.UpdatedAt = time.Now().Unix()
-			if err := store.save(session); err != nil {
-				return nil, err
-			}
-		}
-
-		reason := integrationSessionDamage(runner, session)
-		if reason == "" {
-			outcomes = append(outcomes, integrationReconcileOutcome{
-				SessionID: session.SessionID,
-				State:     session.State,
-			})
-			continue
-		}
-
-		session.State = integrationStateFailed
-		session.Error = reason
-		session.UpdatedAt = time.Now().Unix()
-		if err := store.save(session); err != nil {
+		release()
+		if err != nil {
 			return nil, err
 		}
 		outcomes = append(outcomes, integrationReconcileOutcome{
-			SessionID: session.SessionID,
-			State:     integrationStateFailed,
-			Reason:    reason,
+			SessionID: session.SessionID, State: session.State, Discarded: discard, Reason: session.Error,
 		})
 	}
 	return outcomes, nil
+}
+
+func reconcileLockedSession(runner gitAdminPathRunner, store *integrationSessionStore, current *integrationSession) error {
+	session := *current
+	if sessionUsesOpenProject(session) {
+		active, err := store.active(session.RepositoryCommonDir)
+		if err != nil || active.SessionID != session.SessionID {
+			return fmt.Errorf(reviewStoreUnavailable)
+		}
+		owner, removed := reviewLocation(runner, session)
+		if removed || !verifiedReviewOwner(runner, session, owner) {
+			return nil // Keep the checkpoint intact until its original checkout is available.
+		}
+		session.OpenProjectPath = owner
+	}
+	if session.Plan != nil {
+		*current = reconcilePreparedSync(runner, session)
+		return store.save(*current)
+	}
+	if sessionIsMergeRecovery(session) || sessionIsDefaultSync(session) && (session.State == integrationStateCommitting || session.State == integrationStateNeedsDecisions || session.State == integrationStateReady || session.State == integrationStateFailed) {
+		*current = reconcileMergeRecovery(runner, session)
+		return store.save(*current)
+	}
+	if session.State == integrationStateSharing {
+		session.State = integrationStateUpdated
+		session.Error = "Sharing was interrupted. Choose Sync to try again."
+		session.UpdatedAt = time.Now().Unix()
+	}
+	if sessionIsDefaultSync(session) && session.State == integrationStateStarting {
+		reconcileRunner, ok := runner.(defaultSyncReconcileGit)
+		if !ok {
+			session.State = integrationStateFailed
+			session.Error = "The interrupted Sync could not be verified. Use repository recovery to inspect it."
+		} else {
+			updated, needsDecisions, reconcileErr := reconcileDefaultSyncPull(reconcileRunner, session)
+			session = updated
+			if reconcileErr != nil {
+				session.State = integrationStateFailed
+				session.Error = "The interrupted Sync could not be verified. Use repository recovery to inspect it."
+			} else if needsDecisions {
+				if git, ok := runner.(*CommandRunner); ok {
+					if err := captureSessionReview(git, &session); err != nil {
+						session.State = integrationStateFailed
+						session.Error = err.Error()
+					}
+				}
+			} else {
+				// Before a successful pull is checkpointed, ancestry is not
+				// proof that Sync created the current tip. Leave Git untouched
+				// and require a fresh Sync instead of offering a blind push.
+				session.State = integrationStateCancelled
+				session.Error = ""
+			}
+		}
+		session.UpdatedAt = time.Now().Unix()
+	}
+
+	if reason := integrationSessionDamage(runner, session); reason != "" {
+		session.State, session.Error = integrationStateFailed, reason
+		session.UpdatedAt = time.Now().Unix()
+	}
+	if session.State == current.State && session.Error == current.Error && session.OpenProjectPath == current.OpenProjectPath {
+		return nil
+	}
+	*current = session
+	return store.save(session)
 }
 
 // integrationSessionDamage returns a plain-English reason the session can no
@@ -220,7 +210,18 @@ func cleanSchemaV1Sessions(runner gitAdminPathRunner, store *integrationSessionS
 			if err := json.Unmarshal(payload, &session); err != nil || !isValidIntegrationSessionID(session.SessionID) || entry.Name() != session.SessionID+".json" {
 				continue
 			}
-			release := sharedRepositoryCoordinator.lockRepo(session.OpenProjectPath)
+			unlock := sharedRepositoryCoordinator.lockRepo(session.OpenProjectPath)
+			closeFile, err := store.lockWriter(session.RepositoryCommonDir)
+			if err != nil {
+				unlock()
+				return err
+			}
+			release := func() { closeFile(); unlock() }
+			// A second startup may have migrated this record while we waited.
+			if current, err := os.ReadFile(path); err != nil || !bytes.Equal(current, payload) {
+				release()
+				continue
+			}
 			heads, readErr := readMergeHeads(runner, session.OpenProjectPath)
 			completed := integrationSessionTerminalStates[session.State] || session.State == integrationStateUpdated || session.State == integrationStateSharing
 			if !completed && (readErr != nil || len(heads) > 0) {
@@ -242,7 +243,7 @@ func cleanSchemaV1Sessions(runner gitAdminPathRunner, store *integrationSessionS
 			release()
 			continue
 		}
-		if record.SchemaVersion >= integrationSessionSchemaVersion {
+		if record.SchemaVersion != 1 || !isValidIntegrationSessionID(record.SessionID) || entry.Name() != record.SessionID+".json" {
 			continue
 		}
 

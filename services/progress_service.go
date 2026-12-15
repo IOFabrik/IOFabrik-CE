@@ -224,9 +224,11 @@ func (p *ProgressService) standaloneTransfer(repoPath, operationID string, pull 
 	}
 	release := sharedRepositoryCoordinator.lockRepo(repoPath)
 	defer release()
-	if err := p.syncSessions.checkProjectWrite(repoPath); err != nil {
+	unlock, err := p.syncSessions.beginProjectWrite(repoPath)
+	if err != nil {
 		return failedOp(err.Error())
 	}
+	defer unlock()
 	if !p.hasAnyRemote(repoPath) {
 		errMsg := "No remote repository configured. Publish to cloud first."
 		p.emitProgress(ProgressUpdate{OperationID: operationID, Phase: "error", Percent: 0, Message: errMsg, IsComplete: true, Success: false, Error: errMsg})

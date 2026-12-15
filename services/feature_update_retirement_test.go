@@ -56,7 +56,7 @@ func TestRetiredFeatureUpdateMigratesWithoutChangingProject(t *testing.T) {
 			if sessions := service.ListSessions(repo); len(sessions) != 0 {
 				t.Fatalf("removed Update is still visible: %+v", sessions)
 			}
-			if _, found := service.currentSession(old.RepositoryCommonDir); found {
+			if active, err := service.store.active(old.RepositoryCommonDir); err != nil || active.SessionID != "" {
 				t.Fatal("removed Update still blocks a new operation")
 			}
 			if service.GetSessionState(id).SessionID != "" || service.ShareSession(id).Success ||

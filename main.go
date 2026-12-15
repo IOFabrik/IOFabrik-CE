@@ -83,7 +83,8 @@ func main() {
 	integrationSessionService := services.NewIntegrationSessionService(gitService)
 	integrationSessionService.SetRepoEventBus(repoEventBus)
 	integrationSessionService.SetSettings(settingsService)
-	integrationSessionService.GuardProjectWrites(fileSystemService, previewGenerationService, lfsService, repoSettingsService)
+	githubService := services.NewGitHubService()
+	integrationSessionService.GuardProjectWrites(fileSystemService, previewGenerationService, lfsService, repoSettingsService, githubService)
 	progressService := services.NewProgressService(integrationSessionService)
 	progressService.SetRepoEventBus(repoEventBus)
 
@@ -100,7 +101,7 @@ func main() {
 		Services: []application.Service{
 			application.NewService(gitService),
 			application.NewService(lfsService),
-			application.NewService(services.NewGitHubService()),
+			application.NewService(githubService),
 			application.NewService(services.NewImageDiffService()),
 			application.NewService(settingsService),
 			application.NewService(fileSystemService),

@@ -1040,7 +1040,7 @@ func (r *RepositorySettingsService) AbortCherryPick(repoPath string) OperationRe
 
 // RemoveStaleLocks removes stale lock files that may be blocking Git operations
 func (r *RepositorySettingsService) RemoveStaleLocks(repoPath string) OperationResult {
-	previewRelease, previewErr := previewMutationLease(repoPath)
+	previewRelease, previewErr := r.configWrites().mutationLease(repoPath)
 	if previewErr != nil {
 		return failedOp(previewErr.Error())
 	}
@@ -1569,11 +1569,11 @@ func (r *RepositorySettingsService) GetGitignoreTemplates() []GitignoreTemplateO
 // ApplyGitignoreTemplate appends missing lines from a preset template into the
 // repository's .gitignore file.
 func (r *RepositorySettingsService) ApplyGitignoreTemplate(repoPath string, templateID string) OperationResult {
-	previewRelease, previewErr := previewMutationLease(repoPath)
-	if previewErr != nil {
-		return failedOp(previewErr.Error())
+	release, guardErr := r.configWrites().mutationLease(repoPath)
+	if guardErr != nil {
+		return failedOp(guardErr.Error())
 	}
-	defer previewRelease()
+	defer release()
 
 	if strings.TrimSpace(repoPath) == "" {
 		return failedOp("Repository path is required")
@@ -1644,24 +1644,21 @@ func (r *RepositorySettingsService) ReadRepoLocalConfig(repoPath string) RepoLoc
 }
 
 // These settings writes can create tracked files and append to .gitignore.
-func (r *RepositorySettingsService) checkConfigWrite(repo string) error {
-	if r.runner != nil && r.runner.checkProjectWrite != nil {
-		return r.runner.checkProjectWrite(repo)
+func (r *RepositorySettingsService) configWrites() projectWriteGuard {
+	if r.runner == nil {
+		return nil
 	}
-	return nil
+	return r.runner.projectWrite
 }
 
 // WriteRepoLocalConfig writes the shared config (.iofabrik/config.json) to
 // the repository. Creates the .iofabrik/ directory if it does not exist.
 func (r *RepositorySettingsService) WriteRepoLocalConfig(repoPath string, config RepoLocalConfig) OperationResult {
-	if err := r.checkConfigWrite(repoPath); err != nil {
-		return failedOp(err.Error())
+	release, guardErr := r.configWrites().mutationLease(repoPath)
+	if guardErr != nil {
+		return failedOp(guardErr.Error())
 	}
-	previewRelease, previewErr := previewMutationLease(repoPath)
-	if previewErr != nil {
-		return failedOp(previewErr.Error())
-	}
-	defer previewRelease()
+	defer release()
 
 	return withProjectSettings(repoPath, "Config saved to .iofabrik/config.json", func(_, dir *os.Root) error {
 		data, err := json.MarshalIndent(config, "", "  ")
@@ -1723,14 +1720,11 @@ func (r *RepositorySettingsService) WriteRepoPersonalConfig(repoPath string, con
 }
 
 func (r *RepositorySettingsService) writeRepoPersonalConfig(repoPath string, config RepoPersonalConfig) OperationResult {
-	if err := r.checkConfigWrite(repoPath); err != nil {
-		return failedOp(err.Error())
+	release, guardErr := r.configWrites().mutationLease(repoPath)
+	if guardErr != nil {
+		return failedOp(guardErr.Error())
 	}
-	previewRelease, previewErr := previewMutationLease(repoPath)
-	if previewErr != nil {
-		return failedOp(previewErr.Error())
-	}
-	defer previewRelease()
+	defer release()
 
 	return withProjectSettings(repoPath, "Personal config saved to .iofabrik/local.json", func(repo, dir *os.Root) error {
 		data, err := json.MarshalIndent(config, "", "  ")
@@ -1747,14 +1741,11 @@ func (r *RepositorySettingsService) writeRepoPersonalConfig(repoPath string, con
 // EnsureIOFabrikDir creates the .iofabrik/ directory and ensures the
 // personal config and temporary files are gitignored. Call this during project initialisation.
 func (r *RepositorySettingsService) EnsureIOFabrikDir(repoPath string) OperationResult {
-	if err := r.checkConfigWrite(repoPath); err != nil {
-		return failedOp(err.Error())
+	release, guardErr := r.configWrites().mutationLease(repoPath)
+	if guardErr != nil {
+		return failedOp(guardErr.Error())
 	}
-	previewRelease, previewErr := previewMutationLease(repoPath)
-	if previewErr != nil {
-		return failedOp(previewErr.Error())
-	}
-	defer previewRelease()
+	defer release()
 
 	return withProjectSettings(repoPath, ".iofabrik directory ready", func(repo, _ *os.Root) error {
 		return ensurePersonalConfigIgnored(repo)

@@ -36,11 +36,11 @@ func parseFileChanges(output string) []FileStatus {
 // CommitFiles saves only the selected files, preserving unrelated index and
 // working-copy changes. Rename sources are included with their destinations.
 func (g *GitService) CommitFiles(repoPath, message string, paths []string) OperationResult {
-	release, err := previewMutationLease(repoPath)
-	if err != nil {
-		return failedOp(err.Error())
+	g, finishWrite, guardErr := g.reserveProject(repoPath)
+	if guardErr != nil {
+		return failedOp(guardErr.Error())
 	}
-	defer release()
+	defer finishWrite()
 	defer g.publishRepoMutation(repoPath, RepoMutationCommit)
 	if strings.TrimSpace(message) == "" || len(paths) == 0 {
 		return failedOp("Select at least one changed file and describe your changes before saving.")
@@ -212,11 +212,11 @@ func (g *GitService) CommitFiles(repoPath, message string, paths []string) Opera
 // RestoreFileAtCommit restores an existing file to the working copy only.
 // Missing historical paths and tracking a file across renames are unsupported.
 func (g *GitService) RestoreFileAtCommit(repoPath, commitHash, path string) OperationResult {
-	release, err := previewMutationLease(repoPath)
-	if err != nil {
-		return failedOp(err.Error())
+	g, finishWrite, guardErr := g.reserveProject(repoPath)
+	if guardErr != nil {
+		return failedOp(guardErr.Error())
 	}
-	defer release()
+	defer finishWrite()
 	if _, err := safeRepoRelativePath(repoPath, path); err != nil {
 		return failedOp("This file cannot be restored here. Refresh the project and select an existing file.")
 	}

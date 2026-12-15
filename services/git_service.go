@@ -2641,11 +2641,11 @@ func (g *GitService) Branches(repoPath string) BranchList {
 // CheckoutBranch switches to an existing branch.
 // Fails if there are uncommitted changes to prevent accidental loss.
 func (g *GitService) CheckoutBranch(repoPath string, branchName string) OperationResult {
-	previewRelease, previewErr := previewMutationLease(repoPath)
-	if previewErr != nil {
-		return failedOp(previewErr.Error())
+	g, finishWrite, guardErr := g.reserveProject(repoPath)
+	if guardErr != nil {
+		return failedOp(guardErr.Error())
 	}
-	defer previewRelease()
+	defer finishWrite()
 
 	g = g.forGitOperation()
 	defer g.publishRepoMutation(repoPath, RepoMutationCheckout)
@@ -2674,11 +2674,11 @@ func (g *GitService) CheckoutBranch(repoPath string, branchName string) Operatio
 // CreateBranchAndCheckout creates a new branch and switches to it.
 // Fails if there are uncommitted changes or if the branch name is invalid.
 func (g *GitService) CreateBranchAndCheckout(repoPath string, branchName string) OperationResult {
-	previewRelease, previewErr := previewMutationLease(repoPath)
-	if previewErr != nil {
-		return failedOp(previewErr.Error())
+	g, finishWrite, guardErr := g.reserveProject(repoPath)
+	if guardErr != nil {
+		return failedOp(guardErr.Error())
 	}
-	defer previewRelease()
+	defer finishWrite()
 
 	g = g.forGitOperation()
 	defer g.publishRepoMutation(repoPath, RepoMutationCheckout)
@@ -2942,11 +2942,11 @@ func (g *GitService) ResetSoftHead(repoPath string, n int, confirm bool) Operati
 // This is a composite operation that combines UnstageAll() + RestoreAll() + Clean().
 // For finer control, use those methods separately.
 func (g *GitService) DiscardAll(repoPath string, confirm bool) OperationResult {
-	previewRelease, previewErr := previewMutationLease(repoPath)
-	if previewErr != nil {
-		return failedOp(previewErr.Error())
+	g, finishWrite, guardErr := g.reserveProject(repoPath)
+	if guardErr != nil {
+		return failedOp(guardErr.Error())
 	}
-	defer previewRelease()
+	defer finishWrite()
 
 	defer g.publishRepoMutation(repoPath, RepoMutationOther)
 	done := LogMethod("GitService.DiscardAll", map[string]interface{}{"repoPath": repoPath, "confirm": confirm})
@@ -2984,11 +2984,11 @@ func (g *GitService) DiscardAll(repoPath string, confirm bool) OperationResult {
 // This is a composite operation that combines Unstage() + Restore() or file deletion.
 // For finer control, use those methods separately.
 func (g *GitService) DiscardFile(repoPath string, filePath string, confirm bool) OperationResult {
-	previewRelease, previewErr := previewMutationLease(repoPath)
-	if previewErr != nil {
-		return failedOp(previewErr.Error())
+	g, finishWrite, guardErr := g.reserveProject(repoPath)
+	if guardErr != nil {
+		return failedOp(guardErr.Error())
 	}
-	defer previewRelease()
+	defer finishWrite()
 
 	defer g.publishRepoMutation(repoPath, RepoMutationOther)
 	done := LogMethod("GitService.DiscardFile", map[string]interface{}{"repoPath": repoPath, "filePath": filePath, "confirm": confirm})
@@ -3182,15 +3182,17 @@ func (g *GitService) StashDrop(repoPath string, index int, confirm bool) Operati
 	return successOp(fmt.Sprintf("Dropped %s", stashRef))
 }
 
-// StashAndSwitchBranch creates a new branch without disturbing pending changes,
-// or switches to an existing branch using stash push → checkout → stash pop.
-// If the stash pop fails due to conflicts, the stash is preserved.
+// Keep the existing binding for Branch and save. Creating a branch preserves
+// the pending files at the same revision. Switching to another requires a save.
 func (g *GitService) StashAndSwitchBranch(repoPath string, targetBranch string, createNew bool) OperationResult {
-	previewRelease, previewErr := previewMutationLease(repoPath)
-	if previewErr != nil {
-		return failedOp(previewErr.Error())
+	if !createNew {
+		return g.CheckoutBranch(repoPath, targetBranch)
 	}
-	defer previewRelease()
+	g, finishWrite, guardErr := g.reserveProject(repoPath)
+	if guardErr != nil {
+		return failedOp(guardErr.Error())
+	}
+	defer finishWrite()
 
 	g = g.forGitOperation()
 	defer g.publishRepoMutation(repoPath, RepoMutationStash)
@@ -3203,59 +3205,18 @@ func (g *GitService) StashAndSwitchBranch(repoPath string, targetBranch string, 
 	// A new branch starts at the same snapshot. Switching directly preserves
 	// the index (including rename pairs) and all unselected working changes,
 	// including before the first snapshot when Git cannot stash.
-	if createNew {
-		if !g.runner.RunGit(repoPath, "rev-parse", "--verify", "HEAD").Success {
-			if ready := g.requireSaveBranch(repoPath); !ready.Success {
-				return ready
-			}
-		}
-		if !g.runner.RunGit(repoPath, "check-ref-format", "--branch", targetBranch).Success {
-			return failedOp("That branch name is unavailable. Choose a valid new branch name and try again.")
-		}
-		if result := g.runner.RunGit(repoPath, "checkout", "-b", targetBranch); !result.Success {
-			return failedOp("The new branch could not be created. Choose another branch name and try again.")
-		}
-		return successOp("New branch created with your unsaved changes.")
-	}
-
-	// Check if we have changes to stash
-	hadChanges, err := g.HasChanges(repoPath)
-	if err != nil {
-		return failedOp(localChangesCheckError)
-	}
-
-	if hadChanges {
-		// Stash changes
-		stashResult := g.StashPush(repoPath, fmt.Sprintf("Auto-stash before switching to %s", targetBranch))
-		if !stashResult.Success {
-			return stashResult
+	if !g.runner.RunGit(repoPath, "rev-parse", "--verify", "HEAD").Success {
+		if ready := g.requireSaveBranch(repoPath); !ready.Success {
+			return ready
 		}
 	}
-
-	// Switch to the target branch
-	result := g.runner.RunGit(repoPath, "checkout", targetBranch)
-	if !result.Success {
-		if hadChanges {
-			g.StashPop(repoPath)
-		}
-		return failedOp("The branch could not be opened. Check the project and try again.")
+	if !g.runner.RunGit(repoPath, "check-ref-format", "--branch", targetBranch).Success {
+		return failedOp("That branch name is unavailable. Choose a valid new branch name and try again.")
 	}
-	switchResult := successOp(fmt.Sprintf("Switched to '%s'", targetBranch))
-
-	// Restore stashed changes if we had any
-	if hadChanges {
-		popResult := g.StashPop(repoPath)
-		if !popResult.Success {
-			// Stash pop failed (likely conflict) - inform user but keep on new branch
-			return OperationResult{
-				Success: true,
-				Message: fmt.Sprintf("%s. Note: Could not restore your changes automatically. They are saved in the stash - use 'git stash pop' manually after resolving any conflicts.", switchResult.Message),
-			}
-		}
-		return successOp(fmt.Sprintf("%s with your changes", switchResult.Message))
+	if result := g.runner.RunGit(repoPath, "checkout", "-b", targetBranch); !result.Success {
+		return failedOp("The new branch could not be created. Choose another branch name and try again.")
 	}
-
-	return switchResult
+	return successOp("New branch created with your unsaved changes.")
 }
 
 // ============================================================================
@@ -3562,14 +3523,11 @@ func (g *GitService) ResolveConflictKeepTheirs(repoPath string, filePath string)
 // The local (mine) version is saved with a timestamp suffix to avoid collisions.
 // For example: file.txt becomes incoming version, file_COPY_20260115_143052.txt is local version.
 func (g *GitService) ResolveConflictKeepBoth(repoPath string, filePath string) OperationResult {
-	if guard := g.runner.checkProjectWrite; guard != nil && guard(repoPath) != nil {
-		return failedOp("Finish the current review before changing this file.")
+	g, finishWrite, guardErr := g.reserveProject(repoPath)
+	if guardErr != nil {
+		return failedOp(guardErr.Error())
 	}
-	previewRelease, previewErr := previewMutationLease(repoPath)
-	if previewErr != nil {
-		return failedOp(previewErr.Error())
-	}
-	defer previewRelease()
+	defer finishWrite()
 
 	g = g.forGitOperation()
 	done := LogMethod("GitService.ResolveConflictKeepBoth", map[string]interface{}{"repoPath": repoPath, "filePath": filePath})
@@ -4761,7 +4719,7 @@ func (g *GitService) CheckForStaleLocks(repoPath string) []string {
 // RemoveStaleLock removes a specific lock file from the .git directory.
 // This is a potentially dangerous operation - requires confirmation.
 func (g *GitService) RemoveStaleLock(repoPath string, lockFile string, confirm bool) OperationResult {
-	previewRelease, previewErr := previewMutationLease(repoPath)
+	previewRelease, previewErr := g.runner.projectWrite.mutationLease(repoPath)
 	if previewErr != nil {
 		return failedOp(previewErr.Error())
 	}
@@ -4803,7 +4761,7 @@ func (g *GitService) RemoveStaleLock(repoPath string, lockFile string, confirm b
 // RemoveAllStaleLocks removes all stale lock files from the .git directory.
 // This is a convenience method that removes all known lock files at once.
 func (g *GitService) RemoveAllStaleLocks(repoPath string, confirm bool) OperationResult {
-	previewRelease, previewErr := previewMutationLease(repoPath)
+	previewRelease, previewErr := g.runner.projectWrite.mutationLease(repoPath)
 	if previewErr != nil {
 		return failedOp(previewErr.Error())
 	}
@@ -5360,7 +5318,7 @@ func (g *GitService) CheckLockFile(repoPath string) LockFileInfo {
 // CAUTION: Only call this when you are certain no other Git operation is in progress.
 // Removing a lock file while another Git process is running can cause corruption.
 func (g *GitService) RemoveLockFile(repoPath string) OperationResult {
-	previewRelease, previewErr := previewMutationLease(repoPath)
+	previewRelease, previewErr := g.runner.projectWrite.mutationLease(repoPath)
 	if previewErr != nil {
 		return failedOp(previewErr.Error())
 	}

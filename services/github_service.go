@@ -1792,6 +1792,11 @@ func (g *GitHubService) RepoCreateFromLocal(localPath string, name string, descr
 		}
 	}
 
+	release, guardErr := g.runner.projectWrite.begin(localPath)
+	if guardErr != nil {
+		return GitHubRepoCreateResult{Error: guardErr.Error()}
+	}
+	defer release()
 	// A previous publication may have created origin before its push failed.
 	// Never create another remote repository when retrying that operation.
 	remotes := g.runner.RunGit(localPath, "remote")
@@ -1847,7 +1852,10 @@ func (g *GitHubService) RepoCreateFromLocal(localPath string, name string, descr
 	if strings.TrimSpace(bare.Stdout) == "true" {
 		pushArgs = []string{"push", "origin", "--mirror"}
 	}
-	push := g.forCreatedRepository(result.Stdout).RunGit(localPath, pushArgs...)
+	// This operation already holds the reservation through setup and push.
+	publisher := *g.forCreatedRepository(result.Stdout)
+	publisher.projectWrite = nil
+	push := publisher.RunGit(localPath, pushArgs...)
 	if !push.Success {
 		return GitHubRepoCreateResult{Error: getErrorMessage(push)}
 	}

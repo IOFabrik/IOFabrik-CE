@@ -230,7 +230,7 @@ func (r *RepositorySettingsService) projectDefaultBranch(repoPath string, refres
 	}
 	// Discovery and migration can persist settings in the worktree.
 	// Keep using the validated local identity until the review ends.
-	if r.checkConfigWrite(repoPath) != nil {
+	if r.configWrites().check(repoPath) != nil {
 		return result
 	}
 	updated := reconcileProjectDefault(config, origin, repository)

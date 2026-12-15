@@ -41,15 +41,13 @@ func requiresSyncConfirmation(runner *CommandRunner, repoPath, branch string) bo
 type syncCommand func(...string) CommandResult
 
 func (s *IntegrationSessionService) newSync(repo string, target syncTarget) (integrationSession, error) {
-	identity := repositoryLockKey(s.git, repo)
-	sessions, err := s.store.list()
+	identity, err := repositoryIdentity(s.git, repo)
 	if err != nil {
 		return integrationSession{}, fmt.Errorf(reviewUnreadable)
 	}
-	for _, active := range sessions {
-		if active.RepositoryCommonDir == identity && !integrationSessionTerminalStates[active.State] {
-			return integrationSession{}, activeReviewError(s.git, active, repo)
-		}
+	worktreeID := reviewWorktreeID(s.git, repo)
+	if worktreeID == "" {
+		return integrationSession{}, fmt.Errorf(reviewUnreadable)
 	}
 	if err := cleanForSync(s.git, repo); err != nil {
 		return integrationSession{}, err
@@ -63,7 +61,7 @@ func (s *IntegrationSessionService) newSync(repo string, target syncTarget) (int
 		SessionID:             id,
 		RepositoryCommonDir:   identity,
 		OpenProjectPath:       repo,
-		WorktreeID:            reviewWorktreeID(s.git, repo),
+		WorktreeID:            worktreeID,
 		OperationKind:         "merge",
 		UpdateKind:            integrationUpdateKindDefaultSync,
 		SourceRef:             target.sourceRef,
@@ -84,6 +82,11 @@ func (s *IntegrationSessionService) newSync(repo string, target syncTarget) (int
 func (s *IntegrationSessionService) syncProject(repo string, prune, tags bool, branch string, confirmed bool, run syncCommand) SyncResult {
 	release := sharedRepositoryCoordinator.lockRepo(repo)
 	defer release()
+	unlock, err := s.beginProjectWrite(repo)
+	if err != nil {
+		return failedSync(err.Error())
+	}
+	defer unlock()
 	target, err := resolveSyncTarget(s.git, repo)
 	if err != nil {
 		return failedSync(err.Error())

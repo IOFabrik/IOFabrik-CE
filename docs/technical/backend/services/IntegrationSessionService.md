@@ -4,6 +4,23 @@
 merges. `ProgressService.SyncWithProgress` streams the Git output and reports
 the result. Saving work does not start Sync.
 
+## Write ownership
+
+A Sync or recovery record reserves the repository across linked worktrees.
+A short-lived file lock in the application data directory protects each action
+across IOFabrik processes, including the first check before Sync creates a record.
+Closing the review releases the file lock and keeps the saved decisions.
+
+The service reloads the record and verifies the working copy before a choice,
+save, cancellation or retry. A second active record or an unreadable owner
+blocks changes. IOFabrik preserves both records for recovery. A broken record
+with a known repository affects only that repository.
+
+Project writes, including Save, file restore, project settings and branch
+switches, use the same permission check. Switching to an existing branch
+requires saved work. **Branch and save** can still create a branch at the
+current revision with pending files.
+
 ## Sync confirmation and routing
 
 The frontend asks for confirmation on the project default branch and when the
