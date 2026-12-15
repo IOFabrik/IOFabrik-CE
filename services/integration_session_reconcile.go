@@ -61,6 +61,7 @@ func reconcileIntegrationSessions(runner gitAdminPathRunner, store *integrationS
 			release := sharedRepositoryCoordinator.lockRepo(session.OpenProjectPath)
 			current, loadErr := store.load(session.SessionID)
 			if loadErr == nil {
+				current.OpenProjectPath, _ = reviewLocation(runner, current)
 				session = current
 				if !integrationSessionTerminalStates[current.State] {
 					if current.Plan != nil {
@@ -72,6 +73,10 @@ func reconcileIntegrationSessions(runner gitAdminPathRunner, store *integrationS
 				}
 			}
 			release()
+			if os.IsNotExist(loadErr) {
+				// Closing or sharing can win the lock after startup listed this review.
+				continue
+			}
 			if loadErr != nil {
 				return nil, loadErr
 			}

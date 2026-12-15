@@ -14,8 +14,19 @@ describe('Saved Sync result', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     state.session.state = 'updated';
+    state.session.shareDestination = 'publish/stable';
     state.continueSync.mockResolvedValue({ success: true, message: 'Shared' });
     state.cancelSync.mockResolvedValue({ success: true, message: 'Kept locally' });
+  });
+
+  it('requires a new Sync when the older save lacks a verified destination', async () => {
+    state.session.shareDestination = '';
+    render(<SyncReviewModal />);
+    expect(screen.queryByRole('button', { name: 'Sync' })).not.toBeInTheDocument();
+    expect(screen.getByText(/start a new Sync/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Keep local' }));
+    await waitFor(() => expect(state.cancelSync).toHaveBeenCalledWith('saved'));
+    expect(state.continueSync).not.toHaveBeenCalled();
   });
 
   it('retains the saved result when the dialog closes', () => {

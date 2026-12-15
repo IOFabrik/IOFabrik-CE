@@ -108,7 +108,7 @@ func (s *IntegrationSessionService) prepareReviewTree(session integrationSession
 func checkReviewAdditions(git gitAdminPathRunner, repo, tree string) error {
 	// The comparison runs from the destination to the current index, so A
 	// paths will disappear and D paths will be checked out.
-	diff := git.RunGit(repo, "diff", "--cached", "--no-ext-diff", "--no-renames", "--name-status", "--diff-filter=AD", "-z", tree, "--")
+	diff := git.RunGit(repo, "diff", "--cached", "--no-ext-diff", "--no-renames", "--name-status", "--diff-filter=ADU", "-z", tree, "--")
 	if !diff.Success {
 		return fmt.Errorf(reviewUnreadable)
 	}
@@ -121,10 +121,18 @@ func checkReviewAdditions(git gitAdminPathRunner, repo, tree string) error {
 		if !ok || !complete || !filepath.IsLocal(file) {
 			return fmt.Errorf(reviewUnreadable)
 		}
-		if status == "A" {
+		switch status {
+		case "A":
 			removed[file] = true
-		} else {
+		case "D":
 			added = append(added, file)
+		case "U":
+			// Abort also restores unresolved entries. A folder here
+			// may contain ignored work that is absent from Git status.
+			info, err := os.Lstat(filepath.Join(repo, file))
+			if !os.IsNotExist(err) && (err != nil || !info.Mode().IsRegular()) {
+				return fmt.Errorf(reviewChanged)
+			}
 		}
 		fields = remaining
 	}
@@ -427,6 +435,9 @@ func (s *IntegrationSessionService) finishLocked(session integrationSession, exp
 	}
 	if sessionIsMergeRecovery(session) {
 		return successOp("The recovered merge is saved on this computer.")
+	}
+	if session.PushIdentity == "" {
+		return successOp(olderSyncGuidance)
 	}
 	return successOp("Saved locally. Choose Sync to share this result.")
 }

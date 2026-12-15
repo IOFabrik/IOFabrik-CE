@@ -267,7 +267,7 @@ export function IntegrationSessionProvider({ children }: IntegrationSessionProvi
   const sync = useCallback(async (): Promise<OperationResult | null> => {
     if (session) {
       if (session.updateKind !== 'default-sync') return null;
-      if (session.state === 'updated') {
+      if (session.state === 'updated' && session.shareDestination) {
         const result = await continueSync();
         if (!result?.success && sessionIdRef.current === session.sessionId) openReview();
         return result;

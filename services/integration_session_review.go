@@ -83,7 +83,7 @@ func reviewRevision(git gitAdminPathRunner, repo string) (string, error) {
 			continue
 		}
 		fmt.Fprintf(hash, "\x00%s\x00", name)
-		if err := hashReviewFile(hash, repo, name); err != nil {
+		if err := hashReviewFile(hash, repo, name, false); err != nil {
 			return "", err
 		}
 	}
@@ -92,12 +92,12 @@ func reviewRevision(git gitAdminPathRunner, repo string) (string, error) {
 
 const missingReviewFile = "missing"
 
-func hashReviewFile(hash io.Writer, repo, name string) error {
+func hashReviewFile(hash io.Writer, repo, name string, checkout bool) error {
 	file := filepath.Join(repo, filepath.FromSlash(name))
 	info, err := os.Lstat(file)
 	// A file at this exact path is absent on the directory side of
 	// a tracked file/directory replacement. Hash its children separately.
-	if comparisonPathAbsent(err) || err == nil && info.IsDir() {
+	if os.IsNotExist(err) || checkout && (comparisonPathAbsent(err) || err == nil && info.IsDir()) {
 		io.WriteString(hash, missingReviewFile)
 		return nil
 	}
@@ -138,7 +138,7 @@ func pendingReviewFiles(git gitAdminPathRunner, repo, tree string) (map[string]s
 			continue
 		}
 		hash := sha256.New()
-		if !utf8.ValidString(name) || hashReviewFile(hash, repo, name) != nil {
+		if !utf8.ValidString(name) || hashReviewFile(hash, repo, name, true) != nil {
 			return nil, fmt.Errorf(reviewUnreadable)
 		}
 		files[name] = fmt.Sprintf("%x", hash.Sum(nil))
@@ -534,7 +534,7 @@ func (session integrationSession) isSyncDraft() bool {
 // A terminal or a crash after merge --abort can leave only the record.
 // Dismissal is metadata-only. Never abort a replacement operation.
 func reviewEnded(git gitAdminPathRunner, session integrationSession) bool {
-	if removedSyncOwner(git, session) {
+	if _, removed := reviewLocation(git, session); removed {
 		return true
 	}
 	if session.isSyncDraft() {
@@ -589,7 +589,7 @@ func (s *IntegrationSessionService) GetSessionReview(id string) SessionReview {
 	if err != nil || !sessionUsesOpenProject(session) {
 		return SessionReview{Error: reviewUnreadable, Files: []SessionReviewFile{}}
 	}
-	if removedSyncOwner(s.git, session) {
+	if _, removed := reviewLocation(s.git, session); removed {
 		return SessionReview{Ended: true, Error: removedOwnerMessage, Files: []SessionReviewFile{}}
 	}
 	if session.Review == nil {

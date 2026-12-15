@@ -72,6 +72,7 @@ type integrationSession struct {
 
 	SessionID           string `json:"sessionId"`
 	RepositoryCommonDir string `json:"repositoryCommonDir"`
+	WorktreeID          string `json:"worktreeId,omitempty"`
 	OpenProjectPath     string `json:"openProjectPath"`
 	WorkspacePath       string `json:"workspacePath"`
 

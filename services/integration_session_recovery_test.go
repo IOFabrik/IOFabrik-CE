@@ -209,3 +209,53 @@ func TestRecoveredFeatureMergeRefusesDifferentOperation(t *testing.T) {
 		})
 	}
 }
+
+func TestRecoveredMergeProtectsDirectoryAtMissingConflict(t *testing.T) {
+	f := newDefaultSyncFixture(t, true)
+	service := newTestIntegrationService(t)
+	f.createConflict(t)
+	repo := f.local
+	id, _, err := beginTestSync(t, service, repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pullExpectingConflict(t, repo)
+	old, err := service.store.load(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old.RemoteDestinationOID = revParse(t, repo, "MERGE_HEAD")
+	old.UpdateKind = "feature-update"
+	if err := service.store.save(old); err != nil {
+		t.Fatal(err)
+	}
+	name := filepath.Join(repo, "shared.txt")
+	if err := os.Remove(name); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, ".git", "info", "exclude"), []byte("/shared.txt/\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if !service.RecoverSessions().Success || service.GetSessionReview(old.SessionID).Error != "" {
+		t.Fatalf("could not reopen missing conflict: %+v, %q", service.GetSessionReview(id), runGitOutput(t, repo, "status", "--porcelain"))
+	}
+	if err := os.Mkdir(name, 0755); err != nil {
+		t.Fatal(err)
+	}
+	private := filepath.Join(name, "private.txt")
+	if err := os.WriteFile(private, []byte("my work\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkReviewAdditions(service.git, repo, old.SourceOID); err == nil {
+		t.Error("did not detect the folder that an abort would replace")
+	}
+	if service.GetSessionReview(old.SessionID).Error == "" {
+		t.Error("a folder was treated as the original missing file")
+	}
+	if r := service.CancelSession(old.SessionID, "restore"); r.Success {
+		t.Error("cancelled over new files")
+	}
+	if data, err := os.ReadFile(private); err != nil || string(data) != "my work\n" || !mergeInProgress(service.git, repo) {
+		t.Fatal("lost outside work or ended the merge")
+	}
+}

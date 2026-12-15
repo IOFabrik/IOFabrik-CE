@@ -446,13 +446,14 @@ describe('IntegrationSessionProvider', () => {
     expect(bindings.CancelSession).toHaveBeenCalledWith('abc', 'saved');
   });
 
-  it('opens the current Sync from the toolbar without starting another operation', async () => {
+  it.each(['needs-decisions', 'updated'])('opens %s without sharing when no destination is verified', async state => {
+    bindings.ListSessions.mockResolvedValue([session(state)]);
     function Resume() {
       const { sync, reviewOpen } = useIntegrationSession();
       return <button onClick={() => void sync()}>{reviewOpen ? 'Reviewing' : 'Resume'}</button>;
     }
     render(<IntegrationSessionProvider><Resume /><Probe /></IntegrationSessionProvider>);
-    await screen.findByText('needs-decisions');
+    await screen.findByText(state);
     fireEvent.click(screen.getByText('Resume'));
     await screen.findByText('Reviewing');
     expect(bindings.ShareSession).not.toHaveBeenCalled();

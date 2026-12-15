@@ -21,7 +21,10 @@ When no fetch mapping covers the upstream, Sync stores the fetched commit under
 `refs/iofabrik/sync/`, keyed by the remote and branch. Recovery verifies that
 commit without overwriting a tracking ref assigned to another branch. The
 review shows the configured pull branch. An invalid or ambiguous upstream
-stops Sync before it can fetch or publish.
+stops Sync before it can fetch or publish. Sync rejects tracking rules
+that could move local branches, including rules on a separate push remote.
+If an older saved result has no verified sharing destination, choose
+**Keep local** and start a fresh Sync.
 
 ## Review and save
 
@@ -62,6 +65,11 @@ without repeating it. Startup never applies choices, commits, aborts or pushes.
 Older live merges keep their staged resolutions and require **Finish merge**
 or a confirmed cancellation. Recovery of a retired Update stays local. The
 legacy schema-1 workspace cleanup runs separately.
+
+A moved linked worktree keeps its review when the app can verify its Git
+administrative directory or the identity of the live merge. An offline
+worktree retains ownership. If Git confirms the working copy was removed,
+another working copy can close the review without changing the branch.
 
 ## Explicit Merge and internal compatibility
 

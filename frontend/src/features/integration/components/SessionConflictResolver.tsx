@@ -130,7 +130,7 @@ export default function SessionConflictResolver({ session, renderShell }: {
       <h2 className="font-semibold">{subject.title}</h2>
       <p className="break-all">On {subject.currentBranch}</p>
       <p className="break-all text-xs text-theme-secondary">From {subject.incomingBranch}</p>
-      {!recovery && <p className="break-all text-xs text-theme-secondary">Share with {session.shareDestination}</p>}
+      {!recovery && session.shareDestination && <p className="break-all text-xs text-theme-secondary">Share with {session.shareDestination}</p>}
     </div>
     <div className="min-h-0 flex-1 overflow-y-auto p-2" aria-label="Changed files">
       <h3 className="px-2 py-1 text-xs font-medium text-theme-secondary">Changed files ({review?.files.length ?? 0})</h3>

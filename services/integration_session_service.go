@@ -250,28 +250,52 @@ func (s *IntegrationSessionService) GetSessionState(sessionID string) Integratio
 	return s.snapshot(session)
 }
 
-// Any review can outlive a removed linked worktree. Only offer
-// to close its record when Git confirms that the path is no longer registered.
-// A temporarily disconnected working copy still owns its review.
-func removedSyncOwner(git gitAdminPathRunner, session integrationSession) bool {
-	if !sessionUsesOpenProject(session) || integrationSessionTerminalStates[session.State] {
-		return false
+// The administrative directory stays put when Git moves a linked worktree.
+func reviewWorktreeID(git gitAdminPathRunner, repo string) string {
+	dir, err := gitDirPath(git, repo)
+	if err != nil {
+		return ""
 	}
-	if _, err := os.Stat(session.OpenProjectPath); !os.IsNotExist(err) {
-		return false
+	id, _ := previewFileIdentity(dir)
+	return id
+}
+
+// Follow an existing registration, never a lookalike checkout. An offline
+// registered owner retains its review. Only a confirmed removal can be closed.
+func reviewLocation(git gitAdminPathRunner, session integrationSession) (path string, removed bool) {
+	original := session.OpenProjectPath
+	if !sessionUsesOpenProject(session) || integrationSessionTerminalStates[session.State] {
+		return original, false
+	}
+	if _, err := os.Lstat(filepath.Join(original, ".git")); err == nil || !os.IsNotExist(err) {
+		if common, err := gitCommonDirPath(git, original); err != nil || sameWorkingCopy(common, session.RepositoryCommonDir) {
+			return original, false
+		}
 	}
 	list := git.RunGit(session.RepositoryCommonDir, "worktree", "list", "--porcelain", "-z")
 	if !list.Success || !strings.HasPrefix(list.Stdout, "worktree ") {
-		return false
+		return original, false
 	}
 	for _, field := range strings.Split(list.Stdout, "\x00") {
-		if path, ok := strings.CutPrefix(field, "worktree "); ok && sameWorkingCopy(path, session.OpenProjectPath) {
-			return false
+		candidate, ok := strings.CutPrefix(field, "worktree ")
+		if !ok {
+			continue
+		}
+		if sameWorkingCopy(candidate, original) {
+			return original, false
+		}
+		if session.MergeIdentity != "" && session.State != integrationStateUpdated {
+			if id, err := mergeIdentity(git, candidate); err == nil && id == session.MergeIdentity {
+				return candidate, false
+			}
+		} else if session.WorktreeID != "" && reviewWorktreeID(git, candidate) == session.WorktreeID {
+			return candidate, false
 		}
 	}
-	return true
+	return original, true
 }
 
+const olderSyncGuidance = "Saved locally. Choose Keep local, then start a new Sync to check where to share this work."
 const removedOwnerMessage = "The original working copy was removed. Close this review to continue. Saved work stays on its branch."
 
 // ListSessions limits open-project reviews to the worktree that owns them.
@@ -293,10 +317,28 @@ func (s *IntegrationSessionService) ListSessions(repoPath string) []IntegrationS
 			continue
 		}
 		if sessionUsesOpenProject(session) && !sameWorkingCopy(repoPath, session.OpenProjectPath) {
-			if !removedSyncOwner(s.git, session) {
+			owner, removed := reviewLocation(s.git, session)
+			if removed {
+				session.State, session.Error = integrationStateFailed, removedOwnerMessage
+			} else if sameWorkingCopy(repoPath, owner) {
+				// A move can happen while the app stays open. Recheck under
+				// the repository lock before updating the recorded path.
+				release := sharedRepositoryCoordinator.lockKey(identity)
+				current, err := s.store.load(session.SessionID)
+				if err == nil {
+					current.OpenProjectPath, removed = reviewLocation(s.git, current)
+					if !removed && sameWorkingCopy(repoPath, current.OpenProjectPath) {
+						err = s.store.save(current)
+					}
+				}
+				release()
+				if err != nil || removed || !sameWorkingCopy(repoPath, current.OpenProjectPath) {
+					continue
+				}
+				session = current
+			} else {
 				continue
 			}
-			session.State, session.Error = integrationStateFailed, removedOwnerMessage
 		}
 		snapshots = append(snapshots, s.snapshot(session))
 	}
@@ -1092,7 +1134,11 @@ func (s *IntegrationSessionService) snapshot(session integrationSession) Integra
 	}
 	var share, upstream string
 	if sessionIsDefaultSync(session) {
-		share = session.RemoteName + "/" + strings.TrimPrefix(session.ShareRef, "refs/heads/")
+		if session.PushIdentity != "" {
+			share = session.RemoteName + "/" + strings.TrimPrefix(session.ShareRef, "refs/heads/")
+		} else if session.State == integrationStateUpdated {
+			message = olderSyncGuidance
+		}
 		upstream = integrationUpstream(session)
 	}
 	return IntegrationSessionSnapshot{

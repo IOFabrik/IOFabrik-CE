@@ -135,7 +135,7 @@ function TopBar(): JSX.Element {
   const syncDisabled = !isGitRepo || (!hasRemote && !session) || busy || isBusy || session?.updateKind === 'merge-recovery';
   const undoDisabled = !isGitRepo || !commits?.length || busy || Boolean(session);
   const syncDescription = session?.updateKind === 'merge-recovery' ? 'Finish or cancel the interrupted merge before syncing.'
-    : session?.state === 'updated' ? `Share the saved result with ${session.shareDestination}.`
+    : session?.state === 'updated' && session.shareDestination ? `Share the saved result with ${session.shareDestination}.`
     : session ? 'Reopen this Sync review.'
     : !isGitRepo
     ? 'Open a tracked project to sync changes.'

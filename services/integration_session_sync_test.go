@@ -1260,3 +1260,121 @@ func TestSyncRejectsMappingsThatUpdateLocalBranches(t *testing.T) {
 		})
 	}
 }
+
+func TestSyncMovedReviewOwner(t *testing.T) {
+	for _, step := range []string{"draft", "live", "saved", "recreated-folder"} {
+		t.Run(step, func(t *testing.T) {
+			f := newDefaultSyncFixture(t, true)
+			service := newTestIntegrationService(t)
+			linked := filepath.Join(t.TempDir(), "linked")
+			f.createConflict(t)
+			runGitCmd(t, f.local, "worktree", "add", "-b", "linked", linked)
+			runGitCmd(t, linked, "branch", "--set-upstream-to=company/release", "linked")
+			if result := NewProgressService(service).SyncWithProgress(linked, "linked", false, false); result.Outcome != syncOutcomeNeedsDecisions {
+				t.Fatal(result)
+			}
+			id := service.ListSessions(linked)[0].SessionID
+			if r := service.SaveSessionChoice(id, service.GetSessionReview(id).Revision, "shared.txt", "incoming"); !r.Success {
+				t.Fatal(r)
+			}
+			if step == "recreated-folder" {
+				runGitCmd(t, f.local, "worktree", "remove", linked)
+				if err := os.Mkdir(linked, 0755); err != nil {
+					t.Fatal(err)
+				}
+				if len(service.ListSessions(f.local)) != 1 || !service.GetSessionReview(id).Ended || !service.CancelSession(id, "ended").Success {
+					t.Fatal("an unrelated folder at the old location hid the removed review")
+				}
+				return
+			}
+			if step == "live" {
+				session, err := service.store.load(id)
+				if err != nil {
+					t.Fatal(err)
+				}
+				session.PreparedTree, err = service.prepareReviewTree(session)
+				if err != nil {
+					t.Fatal(err)
+				}
+				session.PreparedIndex = reviewIndexDigest(service.git, linked)
+				session.PreparedFiles, err = pendingReviewFiles(service.git, linked, session.PreparedTree)
+				if err != nil {
+					t.Fatal(err)
+				}
+				session.State = integrationStateApplying
+				if err := service.startPreparedMerge(&session); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if step == "saved" {
+				if r := service.FinishSession(id, "incoming"); !r.Success {
+					t.Fatal(r)
+				}
+			}
+			moved := linked + "-moved"
+			runGitCmd(t, f.local, "worktree", "move", linked, moved)
+			if step == "draft" && len(service.ListSessions(moved)) != 1 {
+				t.Fatal("moved draft could not reopen without restarting")
+			}
+			if service.CancelSession(id, "ended").Success || !service.RecoverSessions().Success ||
+				len(service.ListSessions(f.local)) != 0 || len(service.ListSessions(moved)) != 1 {
+				t.Fatal("moving an active worktree lost its recovery")
+			}
+			if step == "saved" {
+				if r := service.ShareSession(id); !r.Success || revParse(t, f.remote, "release") != revParse(t, moved, "HEAD") {
+					t.Fatalf("moved result could not be shared: %+v", r)
+				}
+				return
+			}
+			review := service.GetSessionReview(id)
+			if review.Error != "" || review.Ended || len(review.Files) == 0 || review.Files[0].Choice != "incoming" {
+				t.Fatalf("moved review lost its choices: %+v", review)
+			}
+			if r := service.FinishSession(id, "incoming"); !r.Success || runGitOutput(t, moved, "show", "HEAD:shared.txt") != "incoming\n" {
+				t.Fatalf("could not finish the moved review: %+v", r)
+			}
+		})
+	}
+}
+
+func TestSyncRecoverySkipsConcurrentlyClosedDraft(t *testing.T) {
+	service := newTestIntegrationService(t)
+	f := newDefaultSyncFixture(t, true)
+	f.createConflict(t)
+	if r := NewProgressService(service).SyncWithProgress(f.local, "draft", false, false); r.Outcome != syncOutcomeNeedsDecisions {
+		t.Fatal(r)
+	}
+	id := service.ListSessions(f.local)[0].SessionID
+	repositoryIdentityCache.Delete(normalizeRepositoryKey(f.local))
+	original := repositoryCoordinatorRunner
+	t.Cleanup(func() { repositoryCoordinatorRunner = original })
+	repositoryCoordinatorRunner = &beforeSyncLockRunner{gitAdminPathRunner: original, beforeLock: func() {
+		if r := service.CancelSession(id, "draft"); !r.Success {
+			t.Fatal(r)
+		}
+	}}
+	if r := service.RecoverSessions(); !r.Success || len(service.ListSessions(f.local)) != 0 {
+		t.Fatalf("closing a draft interrupted startup: %+v", r)
+	}
+}
+
+func TestSyncOlderResultNeedsFreshConnection(t *testing.T) {
+	service := newTestIntegrationService(t)
+	f := newDefaultSyncFixture(t, true)
+	f.createConflict(t)
+	id := openLegacyConflict(t, service, f.local)
+	session, err := service.store.load(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	session.PushIdentity, session.UpstreamRemote = "", ""
+	if err := service.store.save(session); err != nil {
+		t.Fatal(err)
+	}
+	if r := chooseAndFinishReview(t, service, id, "shared.txt", "incoming"); !r.Success || !strings.Contains(r.Message, "Keep local") {
+		t.Fatalf("missing local-only guidance: %+v", r)
+	}
+	if !service.RecoverSessions().Success || service.GetSessionState(id).ShareDestination != "" || service.ShareSession(id).Success || !service.CancelSession(id, "saved").Success {
+		t.Fatal("old result offered to share with an unverified destination")
+	}
+}

@@ -63,6 +63,7 @@ func (s *IntegrationSessionService) newSync(repo string, target syncTarget) (int
 		SessionID:             id,
 		RepositoryCommonDir:   identity,
 		OpenProjectPath:       repo,
+		WorktreeID:            reviewWorktreeID(s.git, repo),
 		OperationKind:         "merge",
 		UpdateKind:            integrationUpdateKindDefaultSync,
 		SourceRef:             target.sourceRef,
