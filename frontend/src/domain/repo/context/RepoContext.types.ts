@@ -425,6 +425,7 @@ export interface MergeReviewDiffResult {
 export interface MergeState {
   appOperation?: boolean;
   inMerge: boolean;
+  inSquashMerge?: boolean;
   inRebase: boolean;
   hasConflicts: boolean;
   message?: string;
