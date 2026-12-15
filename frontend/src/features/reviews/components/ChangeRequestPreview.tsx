@@ -1,4 +1,6 @@
-import { memo, useEffect, useMemo, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useState } from 'react';
+import type { ReviewPresentation } from '../../../domain/repo/hooks/change-request-state';
+import type { ReviewRead } from '../../../domain/repo/hooks/review-reads';
 import { AlertCircle, ExternalLink, Loader2, RefreshCw } from 'lucide-react';
 
 import type { ChangeRequestMerge } from '../../../../bindings/iofabrik/services/models';
@@ -35,6 +37,9 @@ interface ChangeRequestPreviewProps {
   request: GitHubChangeRequest;
   merge: ChangeRequestMerge | null;
   onRetry: () => void;
+  view: ReviewPresentation;
+  present: (changes: Partial<ReviewPresentation>) => void;
+  read?: ReviewRead;
 }
 
 type ContentCheck =
@@ -107,7 +112,7 @@ function PreviewProblem({
 }
 
 function ChangeRequestPreview({
-  repoPath, file, snapshot, isPreparingSnapshot, snapshotError, request, merge, onRetry,
+  repoPath, file, snapshot, isPreparingSnapshot, snapshotError, request, merge, onRetry, view, present, read,
 }: ChangeRequestPreviewProps): JSX.Element {
   // Status changes must not restart reads of the displayed snapshot.
   const { number, title, body, baseRefName, headRefName, url } = request;
@@ -116,10 +121,11 @@ function ChangeRequestPreview({
     currentBranch: baseRefName, incomingBranch: headRefName,
     actionLabel: 'Open on GitHub', requestUrl: url, readOnly: true,
   }), [number, title, body, baseRefName, headRefName, url]);
-  const [showMerged, setShowMerged] = useState(false);
-  const [mode, setMode] = useState<PlcDisplayMode>('pretty');
-  const [routine, setRoutine] = useState<string>();
-  const routineSelection = useMemo(() => ({ id: routine, onSelect: setRoutine }), [routine]);
+  const { merged: showMerged, mode, routine } = view;
+  const setMode = useCallback((mode: PlcDisplayMode) => present({ mode }), [present]);
+  const routineSelection = useMemo(() => ({
+    id: routine ?? undefined, onSelect: (id: string) => present({ routine: id }),
+  }), [routine, present]);
 
   if (!file) return <PreviewMessage>Select a changed file to see what is different.</PreviewMessage>;
   if (snapshotError) return <PreviewProblem code={snapshotError.code} requestUrl={request.url} onRetry={onRetry} />;
@@ -127,14 +133,15 @@ function ChangeRequestPreview({
     return <PreviewPreparation label="Downloading the changed files" showProgress={isPreviewProgressFile(file.path)}
       testId="change-request-preview-preparing" />;
   }
-  if (!repoPath || !snapshot.baseOid || !snapshot.headOid) {
+  if (!read || !repoPath || !snapshot.baseOid || !snapshot.headOid) {
     return <PreviewProblem code="snapshot_unavailable" requestUrl={request.url} onRetry={onRetry} />;
   }
 
-  const revision = JSON.stringify([snapshot.baseOid, snapshot.headOid, snapshot.baseTipOid]);
+  const revision = JSON.stringify([snapshot.handle, snapshot.baseOid, snapshot.headOid, snapshot.baseTipOid]);
   const row = merge?.files.find(item => item.path === file.path);
   if (row?.conflict) {
-    return <ChangeRequestConflict key={revision} repoPath={repoPath} conflict={row.conflict} subject={subject} />;
+    return <ChangeRequestConflict key={revision} repoPath={repoPath} conflict={row.conflict} subject={subject}
+      view={view} present={present} read={read} />;
   }
 
   const merged = Boolean(showMerged && row?.merged);
@@ -144,12 +151,12 @@ function ChangeRequestPreview({
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-theme-default bg-viewer-header px-4 py-1">
         <div role="group" aria-label="Review comparison" className="flex gap-1">
-          <Button size="sm" variant={!merged ? 'secondary' : 'ghost'} aria-pressed={!merged} onClick={() => setShowMerged(false)}>Diff</Button>
+          <Button size="sm" variant={!merged ? 'secondary' : 'ghost'} aria-pressed={!merged} onClick={() => present({ merged: false })}>Diff</Button>
           <Button size="sm" variant={merged ? 'secondary' : 'ghost'} aria-pressed={merged} disabled={!row?.merged}
-            onClick={() => setShowMerged(true)}>Merged Preview</Button>
+            onClick={() => present({ merged: true })}>Merged Preview</Button>
         </div>
         {!merge && <span role="status" className="text-xs text-theme-secondary">Checking for conflicts…</span>}
-        {merge?.error && <span role="status" className="text-xs text-theme-secondary">{merge.error}</span>}
+        {merge?.errorCode && <span role="status" className="text-xs text-theme-secondary">{changeRequestErrorCopy(merge.errorCode).detail}</span>}
         {merged && merge && merge.conflictCount > 0 && (
           <span className="text-xs text-theme-secondary">Other files have conflicts. This preview covers only the selected file.</span>
         )}
@@ -158,11 +165,11 @@ function ChangeRequestPreview({
       <div className="min-h-0 flex-1">
         {merged && row ? (
           <section aria-label="Merged Preview" className="h-full">
-            <ChangeRequestMergedPreview key={revision} repoPath={repoPath} subject={subject} row={row} mode={mode}
+            <ChangeRequestMergedPreview read={read} key={revision} repoPath={repoPath} subject={subject} row={row} mode={mode}
               onChangeMode={setMode} routineSelection={routineSelection} />
           </section>
         ) : (
-          <ChangeRequestDiff key={revision} repoPath={repoPath} file={file} snapshot={snapshot}
+          <ChangeRequestDiff read={read} key={revision} repoPath={repoPath} file={file} snapshot={snapshot}
             subject={subject} mode={mode} onChangeMode={setMode} routineSelection={routineSelection} />
         )}
       </div>
@@ -170,7 +177,8 @@ function ChangeRequestPreview({
   );
 }
 
-function ChangeRequestDiff({ repoPath, file, snapshot, subject, mode, onChangeMode, routineSelection }: {
+function ChangeRequestDiff({ read, repoPath, file, snapshot, subject, mode, onChangeMode, routineSelection }: {
+  read: ReviewRead;
   repoPath: string;
   file: GitHubChangeRequestFile;
   snapshot: ChangeRequestSnapshot;
@@ -185,21 +193,23 @@ function ChangeRequestDiff({ repoPath, file, snapshot, subject, mode, onChangeMo
   const { baseOid, headOid } = snapshot;
   useEffect(() => {
     const controller = new AbortController();
-    const { signal } = controller;
     setContentCheck({ state: 'checking' });
-    void checkChangeRequestContent(repoPath, baseOid, oldPath, headOid, file.path).then(async content => {
-      if (signal.aborted) return;
-      if (content && !content.comparable) return setContentCheck({ state: 'blocked', code: content.errorCode });
+    void read<ContentCheck>('diff:' + file.path, controller.signal, async signal => {
+      const content = await checkChangeRequestContent(repoPath, baseOid, oldPath, headOid, file.path);
+      signal.throwIfAborted();
+      if (content && !content.comparable) return { state: 'blocked', code: content.errorCode };
       const comparison = await captureChangeRequestFile(subject, {
         repoPath, filePath: file.path, baseRef: baseOid, headRef: headOid,
         oldPath: file.previousPath || undefined, fileStatus: file.status, showHeader: false,
       }, signal);
-      if (!signal.aborted) setContentCheck({ state: 'ready', comparison });
+      return { state: 'ready', comparison };
+    }).then(next => {
+      if (!controller.signal.aborted) setContentCheck(next);
     }).catch(() => {
-      if (!signal.aborted) setContentCheck({ state: 'blocked', code: 'snapshot_unavailable' });
+      if (!controller.signal.aborted) setContentCheck({ state: 'blocked', code: 'snapshot_unavailable' });
     });
     return () => controller.abort();
-  }, [attempt, baseOid, file, headOid, oldPath, repoPath, subject]);
+  }, [attempt, baseOid, file, headOid, oldPath, read, repoPath, subject]);
   if (contentCheck.state === 'blocked') {
     return <PreviewProblem code={contentCheck.code} requestUrl={subject.requestUrl} onRetry={() => setAttempt(value => value + 1)} />;
   }
@@ -210,7 +220,8 @@ function ChangeRequestDiff({ repoPath, file, snapshot, subject, mode, onChangeMo
   if (comparison.error) return <ReviewComparisonProblem message={comparison.error} onRetry={() => setAttempt(value => value + 1)} />;
   return (
     <div className="h-full min-h-0 overflow-auto" data-testid="change-request-preview-diff">
-      <DiffRenderer {...comparison.request} loadingLabel="Loading diff viewer…" displayMode={mode} onDisplayModeChange={onChangeMode}
+      <DiffRenderer {...comparison.request} loadingLabel="Loading diff viewer…" onRetryTextDiff={() => setAttempt(value => value + 1)}
+        displayMode={mode} onDisplayModeChange={onChangeMode}
         acdRoutineSelection={routineSelection} l5xRoutineSelection={routineSelection} />
     </div>
   );

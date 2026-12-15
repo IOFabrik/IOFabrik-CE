@@ -30,6 +30,25 @@ apply. Raw keeps the original captured files available.
 Run the full-size comparison check from the repository root with
 `IOFABRIK_VIEWER_QUALIFICATION=1 npm --prefix frontend test -- --maxWorkers=1 ACDComparisonSize`.
 
+## Change Request lifetime
+
+`useChangeRequestReview` owns one review per open project. Its reducer keeps
+the captured inventory, branch names and commit IDs separate from the latest
+GitHub status. A check can mark the review out of date. Only a successful
+refresh replaces the capture. The first Diff can open while Git prepares
+Merged Preview. Refresh waits for both results before replacing either.
+
+Home hides the viewer and pauses status checks. Returning to Reviews restores
+the selected file, comparison mode and routine, then checks GitHub again.
+Refresh preserves an exact path or a unique reported rename. A new revision
+clears the routine selection. Retrying one file reads the existing capture.
+
+Go allocates a unique handle and private refs for each capture. Switching or
+closing a review retires its handle after active file reads and merge preparation
+finish. On project open, recovery reclaims marked captures only when it can
+lock their marker in the common Git directory. Another window or linked
+worktree can continue reviewing the same request independently.
+
 ## Architecture
 
 ```text

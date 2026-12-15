@@ -82,7 +82,7 @@ function L5XComparisonViewer({ request, filePath, pair, refresh, refreshing, err
   const raw = pair ? <TextDiffViewer repoPath={request.repoPath ?? ''} filePath={pair.capture.fileDiff.path}
     fileStatus={pair.capture.fileDiff.status} oldPath={pair.capture.fileDiff.oldPath}
     fileDiff={pair.capture.fileDiff.hasError ? { ...pair.capture.fileDiff, error: pinned ? pair.capture.fileDiff.error : unavailable[0]?.reason ?? CAPTURE_ERROR } : pair.capture.fileDiff}
-    onRetry={refresh} showHeader={false} /> : pendingContent;
+    onRetry={request.onRetryTextDiff ?? refresh} showHeader={false} /> : pendingContent;
 
   return (
     <PlcModeViewer

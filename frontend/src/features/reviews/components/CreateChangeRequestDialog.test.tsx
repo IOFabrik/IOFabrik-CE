@@ -17,7 +17,7 @@ const repoState = {
 };
 
 vi.mock('../../../context', () => ({
-  useRepo: () => repoState,
+  useRepo: () => ({ ...repoState, review: { actions: { open: repoState.selectChangeRequest } } }),
   useLayout: () => ({ setActiveView }),
 }));
 

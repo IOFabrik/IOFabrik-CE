@@ -71,6 +71,7 @@ const (
 	GitHubChangeRequestErrorTargetUnavailable     GitHubChangeRequestErrorCode = "target_unavailable"
 	GitHubChangeRequestErrorDuplicateRequest      GitHubChangeRequestErrorCode = "duplicate_request"
 	GitHubChangeRequestErrorSnapshotUnavailable   GitHubChangeRequestErrorCode = "snapshot_unavailable"
+	GitHubChangeRequestErrorMergeUnavailable      GitHubChangeRequestErrorCode = "merge_unavailable"
 	GitHubChangeRequestErrorSnapshotStale         GitHubChangeRequestErrorCode = "snapshot_stale"
 	GitHubChangeRequestErrorSnapshotUnsupported   GitHubChangeRequestErrorCode = "snapshot_unsupported"
 	GitHubChangeRequestErrorContentTooLarge       GitHubChangeRequestErrorCode = "content_too_large"

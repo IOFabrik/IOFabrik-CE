@@ -17,7 +17,8 @@ export async function checkChangeRequestContent(repoPath: string, oldRef: string
 
 async function mediaSide(repoPath: string, side: DiffSide | undefined, signal: AbortSignal): Promise<DiffSide | undefined> {
   if (side?.kind !== 'ref') return side;
-  const file = await ReadChangeRequestMedia(repoPath, side.ref, side.path).cancelOn(signal);
+  signal.throwIfAborted();
+  const file = await ReadChangeRequestMedia(repoPath, side.ref, side.path);
   if (!file.success || !file.data) return;
   return { kind: 'captured-binary', path: side.path, identity: side.ref,
     payload: { base64Data: file.data, mimeType: file.mimeType, size: file.size } };
@@ -48,12 +49,15 @@ export async function captureChangeRequestFile(
     ref: baseRef, path: oldPath || filePath, fingerprint: baseRef };
   const after: ReviewVersion = { state: state === 'deleted' ? 'absent' : 'present',
     ref: headRef, path: filePath, fingerprint: headRef };
+  signal.throwIfAborted();
+  // Wails cancellation rejects before the Go reader has stopped. Once a Git
+  // read starts, wait for its real completion before releasing the capture.
   const [comparison] = await captureReviewComparisons(repoPath, {
     id: filePath, path: filePath, previousPath: oldPath,
     format,
     status: state === 'added' || state === 'deleted' || state === 'renamed' ? state : 'modified',
     conflicted: false, base: before, current: before, incoming: after,
-  }, subject, signal);
+  }, subject, new AbortController().signal);
   const { capture } = comparison.request;
   if (capture?.kind === 'acd' && capture.value.transferId) {
     // Both Diff and Merged Preview consume the same completed, immutable pair.

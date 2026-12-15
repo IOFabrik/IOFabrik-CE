@@ -40,6 +40,11 @@ function ReviewsPage(): JSX.Element {
     isLoadingChangeRequests,
     changeRequestError,
     loadChangeRequests,
+    review,
+    installRequiredPackages,
+    isInstallingPackages,
+  } = useRepo();
+  const {
     selectedChangeRequest,
     selectedChangeRequestFilePath,
     changeRequestFiles,
@@ -55,13 +60,9 @@ function ReviewsPage(): JSX.Element {
     changeRequestCheckFailed,
     changeRequestRefreshFailed,
     isRefreshingChangeRequest,
-    checkChangeRequestUpdates,
-    selectChangeRequest,
-    selectChangeRequestFile,
-    returnToChangeRequestOverview,
-    installRequiredPackages,
-    isInstallingPackages,
-  } = useRepo();
+  } = review.state;
+  const { check: checkChangeRequestUpdates, open: selectChangeRequest, selectFile: selectChangeRequestFile,
+    close: returnToChangeRequestOverview, watch, refresh: handleRetryPreview } = review.actions;
   const {
     deviceFlow,
     startDeviceFlow,
@@ -75,9 +76,8 @@ function ReviewsPage(): JSX.Element {
 
   useEffect(() => {
     void loadChangeRequests();
-    // Returning from another view need not produce a window focus event.
-    void checkChangeRequestUpdates();
-  }, [loadChangeRequests, checkChangeRequestUpdates]);
+    return watch();
+  }, [loadChangeRequests, watch]);
 
   const filteredRequests = useMemo(() => {
     const normalizedQuery = searchTerm.trim().toLocaleLowerCase();
@@ -113,13 +113,6 @@ function ReviewsPage(): JSX.Element {
   const snapshot = changeRequestSnapshot?.number === requestNumber ? changeRequestSnapshot : null;
   const requestState = selectedChangeRequest?.state?.toUpperCase();
   const finished = requestState === 'CLOSED' || requestState === 'MERGED';
-
-  // A stale or failed snapshot is recovered by reloading the request, which
-  // refreshes the head OID before fetching the refs again.
-  const handleRetryPreview = useCallback((): void => {
-    if (requestNumber === undefined) return;
-    void selectChangeRequest(requestNumber, selectedChangeRequestFile?.path);
-  }, [requestNumber, selectChangeRequest, selectedChangeRequestFile?.path]);
 
   const browseChangedFiles = useCallback((): void => {
     if (sidebarCollapsed) {
@@ -325,8 +318,7 @@ function ReviewsPage(): JSX.Element {
             headOid={snapshot?.headOid}
             targetOid={snapshot?.baseTipOid}
             refreshing={isRefreshingChangeRequest}
-            onRefresh={!finished && !isLoadingChangeRequestDetail && !isPreparingChangeRequestSnapshot
-              && (!snapshot || changeRequestMerge) ? handleRetryPreview : undefined}
+            onRefresh={review.capabilities.canRefresh || isRefreshingChangeRequest ? handleRetryPreview : undefined}
             onBack={selectedChangeRequestFile ? () => selectChangeRequestFile(null) : returnToChangeRequestOverview}
           />
           {(changeRequestStale || changeRequestRefreshFailed || changeRequestCheckFailed || finished || (changeRequestSnapshotError && !selectedChangeRequestFile)) && (
@@ -356,6 +348,9 @@ function ReviewsPage(): JSX.Element {
                 snapshotError={changeRequestSnapshotError}
                 request={selectedChangeRequest}
                 merge={changeRequestMerge}
+                view={review.state.view}
+                present={review.actions.present}
+                read={review.actions.read}
                 onRetry={handleRetryPreview}
               />
             </div>

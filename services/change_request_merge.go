@@ -11,9 +11,9 @@ import (
 // ChangeRequestMerge describes just the rows GitHub returned. A partial list
 // does not limit conflict detection or change which tree the viewer reads.
 type ChangeRequestMerge struct {
-	Files         []ChangeRequestMergeFile `json:"files"`
-	ConflictCount int                      `json:"conflictCount"`
-	Error         string                   `json:"error,omitempty"`
+	Files         []ChangeRequestMergeFile     `json:"files"`
+	ConflictCount int                          `json:"conflictCount"`
+	ErrorCode     GitHubChangeRequestErrorCode `json:"errorCode,omitempty"`
 }
 
 type ChangeRequestMergeFile struct {
@@ -29,28 +29,18 @@ type ChangeRequestMergeFile struct {
 // PrepareChangeRequestMerge uses the same isolated merge as local review.
 // A request has no checkout requirement, saved choices or apply session.
 func (g *GitService) PrepareChangeRequestMerge(repoPath string, snapshot ChangeRequestSnapshot, files []GitHubChangeRequestFile) ChangeRequestMerge {
-	failed := ChangeRequestMerge{Files: []ChangeRequestMergeFile{}, Error: "Could not prepare Merged Preview. Refresh the review to try again."}
-	if repoPath == "" || snapshot.Number <= 0 || snapshot.HeadOID == "" || snapshot.BaseTipOID == "" || snapshot.BaseOID == "" {
+	failed := ChangeRequestMerge{Files: []ChangeRequestMergeFile{}, ErrorCode: GitHubChangeRequestErrorMergeUnavailable}
+	review := g.readChangeRequestReview(repoPath, snapshot)
+	if review == nil {
+		return failed
+	}
+	defer review.readers.Done()
+	draft, base := review.merge()
+	if draft == nil {
 		return failed
 	}
 	runner := (&IntegrationSessionService{git: g.runner}).localMergeRunner()
 	head, target := snapshot.HeadOID, snapshot.BaseTipOID
-	if localMergeRevision(runner, repoPath, changeRequestHeadRef(snapshot.Number), "commit") != head ||
-		localMergeRevision(runner, repoPath, changeRequestBaseTipRef(snapshot.Number), "commit") != target ||
-		localMergeRevision(runner, repoPath, changeRequestBaseRef(snapshot.Number), "commit") != snapshot.BaseOID {
-		return failed
-	}
-	draft := localMergeDraft{
-		repoPath: repoPath,
-		review:   LocalMergeReview{SourceRevision: head, TargetRevision: target},
-	}
-	// A criss-cross merge can have several best ancestors. Git may synthesize
-	// their base, so the shared viewer must not present one as the original.
-	resultBases := runner.RunGit(repoPath, "merge-base", "--all", target, head)
-	bases := strings.Fields(resultBases.Stdout)
-	if !resultBases.Success || !slices.Contains(bases, snapshot.BaseOID) || !draft.capture(runner, bases) {
-		return failed
-	}
 
 	// The local squash lists target-to-result changes. GitHub lists changes
 	// since the merge base, including edits the target already contains.
@@ -64,8 +54,8 @@ func (g *GitService) PrepareChangeRequestMerge(repoPath string, snapshot ChangeR
 	// Follow the target's rename from the shared base. Comparing the source
 	// with the result can pair the old name with an unrelated exact copy.
 	renames := make(map[string]string)
-	if len(bases) == 1 {
-		changes, err := localMergeFileChanges(runner, repoPath, bases[0], target)
+	if base != "" {
+		changes, err := localMergeFileChanges(runner, repoPath, base, target)
 		if err != nil {
 			return failed
 		}
@@ -81,21 +71,6 @@ func (g *GitService) PrepareChangeRequestMerge(repoPath string, snapshot ChangeR
 		for _, path := range conflict.paths {
 			conflicts[path] = &conflict.file
 		}
-	}
-
-	// Refresh can move the fetch refs before a replacement review succeeds.
-	// Keep the exact inputs and synthetic result reachable until project close.
-	prefix := changeRequestRefPrefix(snapshot.Number) + "/reviews/" + head + "-" + target
-	pins := fmt.Sprintf("verify %s %s\nverify %s %s\nverify %s %s\nupdate %s/source %s\nupdate %s/target %s\nupdate %s/result %s\n",
-		changeRequestHeadRef(snapshot.Number), head, changeRequestBaseTipRef(snapshot.Number), target,
-		changeRequestBaseRef(snapshot.Number), snapshot.BaseOID, prefix, head, prefix, target, prefix, tree)
-	// Serialize only the ref transaction. Diff can hydrate a selected file
-	// during preparation. Closing or refreshing invalidates obsolete work.
-	unlock := lockChangeRequestRepo(repoPath)
-	pinned := runner.RunGitWithStdin(repoPath, pins, "update-ref", "--stdin")
-	unlock()
-	if !pinned.Success {
-		return failed
 	}
 
 	result := ChangeRequestMerge{Files: make([]ChangeRequestMergeFile, 0, len(files)), ConflictCount: len(draft.conflicts)}
@@ -145,4 +120,37 @@ func (g *GitService) PrepareChangeRequestMerge(repoPath string, snapshot ChangeR
 		result.Files = append(result.Files, row)
 	}
 	return result
+}
+
+// Each handle prepares a single tree. Re-reading a partial inventory changes
+// only which rows we return, never the isolated merge or the refs it owns.
+func (g *GitService) prepareChangeRequestTree(repoPath string, snapshot ChangeRequestSnapshot) (*localMergeDraft, string) {
+	runner := (&IntegrationSessionService{git: g.runner}).localMergeRunner()
+	head, target := snapshot.HeadOID, snapshot.BaseTipOID
+	draft := localMergeDraft{
+		repoPath: repoPath,
+		review:   LocalMergeReview{SourceRevision: head, TargetRevision: target},
+	}
+	// A criss-cross merge can have several best ancestors. Git may synthesize
+	// their base, so the shared viewer must not present one as the original.
+	resultBases := runner.RunGit(repoPath, "merge-base", "--all", target, head)
+	bases := strings.Fields(resultBases.Stdout)
+	if !resultBases.Success || !slices.Contains(bases, snapshot.BaseOID) || !draft.capture(runner, bases) {
+		return nil, ""
+	}
+
+	prefix := changeRequestRefPrefix(snapshot.Handle)
+	pins := fmt.Sprintf("verify %s %s\nverify %s/basetip %s\nverify %s %s\ncreate %s/result %s\n",
+		snapshot.HeadRef, head, prefix, target, snapshot.BaseRef, snapshot.BaseOID, prefix, draft.mergedTree)
+	unlock := lockChangeRequestRepo(repoPath)
+	defer unlock()
+	if !runner.RunGitWithStdin(repoPath, pins, "update-ref", "--no-deref", "--stdin").Success {
+		return nil, ""
+	}
+	// The GitHub inventory is independent of the local merge file list.
+	draft.review.Files = nil
+	if len(bases) == 1 {
+		return &draft, bases[0]
+	}
+	return &draft, ""
 }

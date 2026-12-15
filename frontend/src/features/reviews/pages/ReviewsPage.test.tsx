@@ -1,4 +1,6 @@
-import { useSyncExternalStore } from 'react';
+import { useState, useSyncExternalStore } from 'react';
+import { createReviewReads } from '../../../domain/repo/hooks/review-reads';
+import type { ReviewPresentation } from '../../../domain/repo/hooks/change-request-state';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ChangeRequestMerge } from '../../../../bindings/iofabrik/services/models';
@@ -55,10 +57,10 @@ const repoState: {
   changeRequestStale?: boolean;
   changeRequestRefreshFailed?: boolean;
   changeRequestCheckFailed?: boolean;
-  checkChangeRequestUpdates: ReturnType<typeof vi.fn>;
+  checkChangeRequestUpdates: ReturnType<typeof vi.fn<() => void>>;
   isPreparingChangeRequestSnapshot: boolean;
   changeRequestSnapshotError: GitHubChangeRequestError | null;
-  selectChangeRequest: ReturnType<typeof vi.fn>;
+  selectChangeRequest: ReturnType<typeof vi.fn<(number?: number, path?: string | null) => void>>;
   selectChangeRequestFile: ReturnType<typeof vi.fn>;
   returnToChangeRequestOverview: ReturnType<typeof vi.fn>;
   installRequiredPackages: ReturnType<typeof vi.fn>;
@@ -90,6 +92,8 @@ const repoState: {
   isInstallingPackages: false,
 };
 
+const { read } = createReviewReads(() => {});
+const watch = () => { repoState.checkChangeRequestUpdates(); };
 const repoListeners = new Set<() => void>();
 let repoRevision = 0;
 const subscribeToRepo = (listener: () => void): (() => void) => {
@@ -112,7 +116,7 @@ vi.mock('../../../../bindings/iofabrik/services/gitservice', () => ({
     const pending = readACDField(...args);
     return Object.assign(pending, { cancelOn: () => pending });
   },
-  ReadChangeRequestMedia: (...args: unknown[]) => ({ cancelOn: () => readMedia(...args) }),
+  ReadChangeRequestMedia: (...args: unknown[]) => readMedia(...args),
 }));
 
 vi.mock('../../../viewers/components/text/CodeMirrorTextViewer', () => ({
@@ -125,7 +129,8 @@ vi.mock('../../../viewers/components/file/ACDPreviewViewer', () => ({
 }));
 
 vi.mock('../../../viewers/components/shared/DiffRenderer', () => ({
-  DiffRenderer: (props: { newSide?: { kind?: string }; fileDiff?: { rawDiff?: string } }) => (
+  DiffRenderer: (props: { newSide?: { kind?: string }; fileDiff?: { rawDiff?: string; hasError?: boolean }; onRetryTextDiff?: () => void }) =>
+    props.fileDiff?.hasError ? <button onClick={props.onRetryTextDiff}>Retry patch</button> : (
     <div data-testid="diff-renderer" data-side={props.newSide?.kind}>{props.fileDiff?.rawDiff}</div>
   ),
 }));
@@ -134,7 +139,19 @@ vi.mock('../../../context', () => ({
   useLayout: () => ({ sidebarCollapsed, showChangeRequestPreviewFiles, setSidebarCollapsed }),
   useRepo: () => {
     useSyncExternalStore(subscribeToRepo, () => repoRevision);
-    return repoState;
+    const [view, setView] = useState<ReviewPresentation>({ mode: 'pretty', merged: false });
+    return { ...repoState, review: {
+      state: { ...repoState, view },
+      actions: {
+        open: repoState.selectChangeRequest, selectFile: repoState.selectChangeRequestFile,
+        close: repoState.returnToChangeRequestOverview, check: repoState.checkChangeRequestUpdates, watch, read,
+        refresh: () => repoState.selectChangeRequest(repoState.selectedChangeRequest?.number, repoState.selectedChangeRequestFilePath),
+        present: (changes: Partial<ReviewPresentation>) => setView(old => ({ ...old, ...changes })),
+      },
+      capabilities: { canRefresh: !['CLOSED', 'MERGED'].includes(repoState.selectedChangeRequest?.state ?? '')
+        && !repoState.isLoadingChangeRequestDetail && !repoState.isPreparingChangeRequestSnapshot
+        && (!repoState.changeRequestSnapshot || !!repoState.changeRequestMerge) },
+    } };
   },
 }));
 
@@ -568,7 +585,7 @@ describe('ReviewsPage', () => {
     repoState.selectedChangeRequestFilePath = 'logic/Mixer.L5X';
     repoState.changeRequestFiles = [{ path: 'logic/Mixer.L5X', status: 'modified', additions: 1, deletions: 0 }];
     repoState.changeRequestSnapshot = {
-      number: 42,
+      handle: 'review', number: 42,
       headRef: 'refs/iofabrik/change-requests/42/head',
       baseRef: 'refs/iofabrik/change-requests/42/base',
       headOid: '93ddb727e149a1dbab7c385d012f95ff22c853ca',
@@ -617,6 +634,7 @@ describe('ReviewsPage', () => {
     expect(screen.getByTestId('change-request-header')).toHaveTextContent('Revision ccc3333');
     expect(screen.queryByTestId('diff-renderer')).not.toBeInTheDocument();
     expect(screen.getByRole('progressbar', { name: 'Preparing this file' })).toBeVisible();
+    await waitFor(() => expect(ensureFileContent).toHaveBeenCalledTimes(2));
     await act(async () => finishCheck({ comparable: true, errorCode: '' }));
     expect(screen.getByTestId('diff-renderer')).toBeVisible();
     expect(captureFile).toHaveBeenLastCalledWith(repoState.repoPath, expect.objectContaining({ newRef: 'ccc3333' }));
@@ -642,7 +660,7 @@ describe('ReviewsPage', () => {
     repoState.selectedChangeRequestFilePath = path;
     repoState.changeRequestFiles = [{ path, status: 'modified', additions: 1, deletions: 1 }];
     repoState.changeRequestSnapshot = {
-      number: 42, baseOid: 'common', headOid: 'head', baseTipOid: 'target', headRef: 'source', baseRef: 'base',
+      handle: 'review', number: 42, baseOid: 'common', headOid: 'head', baseTipOid: 'target', headRef: 'source', baseRef: 'base',
     };
   }
 
@@ -655,6 +673,19 @@ describe('ReviewsPage', () => {
     render(<ReviewsPage />);
     expect(repoState.checkChangeRequestUpdates).toHaveBeenCalledOnce();
     expect(await screen.findByTestId('diff-renderer')).toHaveTextContent('common to head');
+  });
+
+  it('retries a failed patch against the same capture without refreshing the request', async () => {
+    openCapturedReview();
+    captureFile.mockResolvedValueOnce({
+      oldRevision: { state: 'present' }, newRevision: { state: 'present' },
+      fileDiff: { hasError: true, error: 'Could not load patch' },
+    });
+    render(<ReviewsPage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Retry patch' }));
+    expect(await screen.findByTestId('diff-renderer')).toHaveTextContent('common to head');
+    expect(captureFile.mock.calls[0]).toEqual(captureFile.mock.calls[1]);
+    expect(repoState.selectChangeRequest).not.toHaveBeenCalled();
   });
 
   it('uses the verified full-file capture for large text with a small patch', async () => {
@@ -849,7 +880,7 @@ describe('ReviewsPage', () => {
     repoState.selectedChangeRequestFilePath = 'models/plant.step';
     repoState.changeRequestFiles = [{ path: 'models/plant.step', status: 'modified', additions: 0, deletions: 0 }];
     repoState.changeRequestSnapshot = {
-      number: 42,
+      handle: 'review', number: 42,
       headRef: 'refs/iofabrik/change-requests/42/head',
       baseRef: 'refs/iofabrik/change-requests/42/base',
       headOid: 'head-oid',
