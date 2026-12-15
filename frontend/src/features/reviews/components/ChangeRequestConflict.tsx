@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import type { LocalMergeFile } from '../../../../bindings/iofabrik/services/models';
-import { reviewCapabilities } from '../../../viewers/registry/viewer-registry';
+import { mergeFileCapabilities } from '../../../viewers/registry/viewer-registry';
 import LoadingState from '../../../shared/ui/LoadingState';
 import { DiffRenderer } from '../../../viewers/components/shared/DiffRenderer';
 import { captureChangeRequestFile, checkChangeRequestContent } from '../lib/capture-change-request';
@@ -31,7 +31,7 @@ async function compareSide(repoPath: string, conflict: LocalMergeFile, side: Rev
     signal.throwIfAborted();
     const comparison = await captureChangeRequestFile(subject, {
       repoPath, filePath: path, oldPath: oldPath !== path ? oldPath : undefined, fileStatus: status,
-      baseRef: base.ref, headRef: version.ref, showHeader: false,
+      baseRef: base.ref, headRef: version.ref, showHeader: false, conflict,
     }, signal);
     return { ...comparison, side, heading };
   } catch {
@@ -68,14 +68,13 @@ export function ChangeRequestConflict({ read, repoPath, conflict, subject, view,
     });
     return () => controller.abort();
   }, [attempt, conflict, read, repoPath, retry, subject]);
-  const pairedPlc = useMemo(() => pairs?.every(pair => reviewCapabilities(pair.request.filePath).pretty), [pairs]);
   if (pairs === null) return <ReviewComparisonProblem message={changeRequestErrorCopy('snapshot_unavailable').detail} onRetry={retry} />;
   if (!pairs) return <LoadingState message="Preparing comparisons…" />;
 
   const header = (pair: ReviewComparison) => (
     <h3 className="shrink-0 break-all bg-theme-base px-3 py-2 text-sm font-medium">{pair.heading}</h3>
   );
-  if (pairedPlc) return <PairedReviewDiff pairs={pairs} mode={view.mode} selection={view.routine}
+  if (mergeFileCapabilities(conflict).pretty) return <PairedReviewDiff pairs={pairs} mode={view.mode} selection={view.routine}
     selectionTitle={view.routineTitle} onSelect={onSelect} onChangeMode={onChangeMode}
     onAvailability={() => {}} renderHeader={header} onRetry={retry} />;
   return (

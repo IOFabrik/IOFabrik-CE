@@ -139,7 +139,7 @@ function ChangeRequestPreview({
 
   const revision = JSON.stringify([snapshot.handle, snapshot.baseOid, snapshot.headOid, snapshot.baseTipOid]);
   const row = merge?.files.find(item => item.path === file.path);
-  if (row?.conflict) {
+  if (row?.conflict && row.conflict.base.state !== 'unavailable' && row.conflict.base.ref) {
     return <ChangeRequestConflict key={revision} repoPath={repoPath} conflict={row.conflict} subject={subject}
       view={view} present={present} read={read} />;
   }
@@ -156,6 +156,9 @@ function ChangeRequestPreview({
             onClick={() => present({ merged: true })}>Merged Preview</Button>
         </div>
         {!merge && <span role="status" className="text-xs text-theme-secondary">Checking for conflicts…</span>}
+        {row?.conflict && <span role="status" className="text-xs text-theme-secondary">
+          This file conflicts. IOFabrik could not verify a shared base for both branches. Diff shows the captured Change Request.
+        </span>}
         {merge?.errorCode && <span role="status" className="text-xs text-theme-secondary">{changeRequestErrorCopy(merge.errorCode).detail}</span>}
         {merged && merge && merge.conflictCount > 0 && (
           <span className="text-xs text-theme-secondary">Other files have conflicts. This preview covers only the selected file.</span>

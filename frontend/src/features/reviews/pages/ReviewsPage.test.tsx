@@ -128,9 +128,9 @@ vi.mock('../../../viewers/components/file/ACDPreviewViewer', () => ({
 }));
 
 vi.mock('../../../viewers/components/shared/DiffRenderer', () => ({
-  DiffRenderer: (props: { newSide?: { kind?: string }; fileDiff?: { rawDiff?: string; hasError?: boolean }; onRetryTextDiff?: () => void }) =>
+  DiffRenderer: (props: { capture?: { kind: string }; newSide?: { kind?: string }; fileDiff?: { rawDiff?: string; hasError?: boolean }; onRetryTextDiff?: () => void }) =>
     props.fileDiff?.hasError ? <button onClick={props.onRetryTextDiff}>Retry patch</button> : (
-    <div data-testid="diff-renderer" data-side={props.newSide?.kind}>{props.fileDiff?.rawDiff}</div>
+    <div data-testid="diff-renderer" data-side={props.newSide?.kind} data-capture={props.capture?.kind}>{props.fileDiff?.rawDiff}</div>
   ),
 }));
 
@@ -788,6 +788,42 @@ describe('ReviewsPage', () => {
     expect(screen.queryByRole('button', { name: 'Merged Preview' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Open on GitHub' }));
     expect(openExternalUrl).toHaveBeenCalledWith(mixerRequest.url);
+  });
+
+  it('keeps one PLC comparison for both sides of a conflicted L5X rename', async () => {
+    openCapturedReview();
+    const version = (ref: string, path: string) => ({ state: 'present', ref, path, fingerprint: ref });
+    repoState.changeRequestMerge = {
+      conflictCount: 1, files: [{ path: 'logic.txt', conflict: {
+        path: 'logic.txt', status: 'renamed', conflicted: true,
+        base: version('common', 'logic.L5X'), current: version('target', 'logic.L5X'), incoming: version('head', 'logic.txt'),
+      } }],
+    };
+    render(<ReviewsPage />);
+    const pairs = await screen.findAllByTestId('diff-renderer');
+    expect(pairs.map(item => item.dataset.capture)).toEqual(['l5x', 'l5x']);
+    expect(screen.getByRole('button', { name: 'Raw' })).toBeVisible();
+    expect(captureFile).toHaveBeenCalledWith(repoState.repoPath,
+      expect.objectContaining({ oldPath: 'logic.L5X', path: 'logic.txt', oldRef: 'common', newRef: 'head' }));
+  });
+
+  it('keeps the captured request Diff when a conflict has no verified common base', async () => {
+    openCapturedReview();
+    render(<ReviewsPage />);
+    expect(await screen.findByTestId('diff-renderer')).toHaveTextContent('common to head');
+    const version = (ref: string) => ({ state: 'present', ref, path: 'logic.txt', fingerprint: ref });
+    repoState.changeRequestMerge = {
+      conflictCount: 1, files: [{ path: 'logic.txt', conflict: {
+        path: 'logic.txt', status: 'modified', conflicted: true,
+        base: { ...version(''), state: 'unavailable' }, current: version('target'), incoming: version('head'),
+      } }],
+    };
+    updateRepo();
+    expect(screen.getByTestId('diff-renderer')).toHaveTextContent('common to head');
+    expect(screen.getByText(/could not verify a shared base/i)).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Merged Preview' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Open on GitHub' })).toBeEnabled();
+    expect(captureFile).toHaveBeenCalledOnce();
   });
 
   it('flags hidden preview conflicts and explains the missing result without blocking Diff', async () => {
