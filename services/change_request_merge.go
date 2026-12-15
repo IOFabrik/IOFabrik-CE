@@ -58,14 +58,22 @@ func (g *GitService) PrepareChangeRequestMerge(repoPath string, snapshot ChangeR
 	merged, mergedOK := readLocalMergeTree(runner, repoPath, tree)
 	source, sourceOK := readLocalMergeTree(runner, repoPath, head)
 	destination, targetOK := readLocalMergeTree(runner, repoPath, target)
-	changes, err := localMergeFileChanges(runner, repoPath, head, tree)
-	if !mergedOK || !sourceOK || !targetOK || err != nil {
+	if !mergedOK || !sourceOK || !targetOK {
 		return failed
 	}
+	// Follow the target's rename from the shared base. Comparing the source
+	// with the result can pair the old name with an unrelated exact copy.
 	renames := make(map[string]string)
-	for _, change := range changes {
-		if change.Status == "renamed" {
-			renames[change.OldPath] = change.Path
+	if len(bases) == 1 {
+		changes, err := localMergeFileChanges(runner, repoPath, bases[0], target)
+		if err != nil {
+			return failed
+		}
+		for _, change := range changes {
+			if change.Status == "renamed" && source[change.OldPath].oid != "" &&
+				merged[change.OldPath].oid == "" && merged[change.Path].oid != "" {
+				renames[change.OldPath] = change.Path
+			}
 		}
 	}
 	conflicts := make(map[string]*LocalMergeFile)

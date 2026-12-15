@@ -119,6 +119,31 @@ func TestPrepareChangeRequestMergeUsesCapturedTipsAndGitHubInventory(t *testing.
 	}
 }
 
+func TestChangeRequestMergeFollowsTargetRenameOverExactSourceCopy(t *testing.T) {
+	f := newChangeRequestFixture(t)
+	repo := f.AuthorPath
+	const original = "1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15\n16\n"
+	const edited = "Source1\nSource2\nSource3\nSource4\nSource5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15\n16\n"
+	base := commitChangeRequestFile(t, repo, "Tuning.txt", original, "Add tuning")
+	head := commitChangeRequestFile(t, repo, "Tuning.txt", edited, "Edit source")
+	runGitCmd(t, repo, "checkout", "-b", "release", base)
+	runGitCmd(t, repo, "mv", "Tuning.txt", "Final.txt")
+	writeChangeRequestFile(t, repo, "Final.txt", strings.Replace(original, "16", "Target", 1))
+	commitChangeRequestFile(t, repo, "Copy.txt", edited, "Rename, edit and add a separate copy")
+	runGitCmd(t, repo, "push", "origin", head+":refs/pull/45/head", "release")
+
+	svc := NewGitService()
+	snapshot := svc.EnsureChangeRequestSnapshotsLocal(f.ConsumerPath, 45, "release", head, false)
+	result := svc.PrepareChangeRequestMerge(f.ConsumerPath, snapshot.Snapshot, []GitHubChangeRequestFile{{Path: "Tuning.txt", Status: "modified"}})
+	if len(result.Files) != 1 || result.Files[0].Merged == nil {
+		t.Fatalf("missing merged file: %+v", result)
+	}
+	file := result.Files[0].Merged
+	if file.Path != "Final.txt" || gitOutput(t, f.ConsumerPath, "show", file.Ref+":"+file.Path) != strings.TrimSuffix(edited, "16\n")+"Target" {
+		t.Fatalf("lost target edit after rename: %+v", file)
+	}
+}
+
 func TestChangeRequestMergeDoesNotInventOneBaseForCrissCrossConflicts(t *testing.T) {
 	f := newChangeRequestFixture(t)
 	repo := f.AuthorPath
