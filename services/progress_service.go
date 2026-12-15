@@ -196,7 +196,7 @@ func (p *ProgressService) SyncWithProgress(repoPath, operationID string, prune b
 		}
 	}
 	if hasUpstream {
-		pullArgs := []string{"pull", "--no-rebase", "--progress"}
+		pullArgs := []string{"-c", "rerere.enabled=false", "pull", "--no-rebase", "--no-autostash", "--progress"}
 		if prune {
 			pullArgs = append(pullArgs, "--prune")
 		}

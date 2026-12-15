@@ -261,3 +261,13 @@ func TestSessionReviewKeepsOneCompleteL5XVersion(t *testing.T) {
 		t.Fatalf("mixed L5X changes: %q", got)
 	}
 }
+
+func TestStartupPullNeverCreatesAnUnownedMerge(t *testing.T) {
+	f := newDefaultSyncFixture(t, true)
+	head, _ := f.createConflict(t)
+	runGitCmd(t, f.local, "config", "pull.rebase", "false")
+	service := NewGitService()
+	if r := service.Pull(f.local); r.Success || mergeInProgress(service.runner, f.local) || revParse(t, f.local, "HEAD") != head {
+		t.Fatalf("startup attempted a merge: %+v", r)
+	}
+}

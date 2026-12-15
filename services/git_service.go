@@ -1228,7 +1228,12 @@ func (g *GitService) Pull(repoPath string) (opResult OperationResult) {
 		opResult = failedOp("No remote repository configured. Publish to cloud first.")
 		return
 	}
-	result := g.runner.RunGit(repoPath, "pull")
+	// Startup may advance a clean checkout, but only explicit Sync can
+	// start a merge with a durable recovery record.
+	if err := cleanForSync(g.runner, repoPath); err != nil {
+		return failedOp(err.Error())
+	}
+	result := g.runner.RunGit(repoPath, "pull", "--ff-only", "--no-rebase", "--no-autostash")
 	if !result.Success {
 		opResult = OperationResult{
 			Success: false,
