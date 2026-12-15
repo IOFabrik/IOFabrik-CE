@@ -292,6 +292,11 @@ func leadingContextLines(text string, limit int) string {
 }
 
 func (g *GitService) ResolveConflictWithContent(repoPath string, filePath string, resolutionToken string, content string) OperationResult {
+	g, release, err := g.reserveProject(repoPath)
+	if err != nil {
+		return failedOp(err.Error())
+	}
+	defer release()
 	return g.resolveConflictWithContent(repoPath, filePath, resolutionToken, content, g.conflictOperationActive(repoPath, false))
 }
 
@@ -322,6 +327,11 @@ func (g *GitService) resolveConflictWithContent(repoPath string, filePath string
 // Composition happens here rather than in the UI so the frontend never needs the
 // full file text, and the resolved document is never rebuilt on every render.
 func (g *GitService) ResolveConflictWithDecisions(repoPath string, filePath string, resolutionToken string, decisions []ConflictDecision) OperationResult {
+	g, release, err := g.reserveProject(repoPath)
+	if err != nil {
+		return failedOp(err.Error())
+	}
+	defer release()
 	return g.resolveConflictWithDecisions(repoPath, filePath, resolutionToken, decisions, g.conflictOperationActive(repoPath, false))
 }
 

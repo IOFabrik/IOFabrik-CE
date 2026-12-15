@@ -923,18 +923,6 @@ export function RevertCommit(repoPath: string, commitHash: string): $Cancellable
 }
 
 /**
- * RevertCommitWithMessage creates a new commit that undoes the changes from a specified commit
- * with a custom commit message.
- * Requires a clean working tree (no uncommitted changes).
- * Runs: git revert -m <message> <commitHash> (via stdin for message)
- */
-export function RevertCommitWithMessage(repoPath: string, commitHash: string, message: string): $CancellablePromise<$models.OperationResult> {
-    return $Call.ByID(1846219782, repoPath, commitHash, message).then(($result: any) => {
-        return $$createType0($result);
-    });
-}
-
-/**
  * SetRepoEventBus wires the service to the repository event bus so state
  * holders such as the conflict queue can react to mutating operations.
  */
