@@ -112,6 +112,48 @@ func TestLocalMergeReviewSavesVerifiedWholeBranch(t *testing.T) {
 	}
 }
 
+func TestLocalMergeReviewProtectsSavedSyncResult(t *testing.T) {
+	service := newTestIntegrationService(t)
+	repo := newFeatureBranchRepo(t)
+	commitFileAt(t, repo, "feature.txt", "feature\n", "new work")
+	target := revParse(t, repo, "main")
+	review := service.PrepareLocalMergeReview(repo, "feature", "main")
+	if review.Status.State != "ready" {
+		t.Fatal(review.Status)
+	}
+
+	// A Sync can reserve the common repository after this review opened.
+	id, err := newIntegrationSessionID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	session := integrationSession{
+		SessionID: id, RepositoryCommonDir: repositoryLockKey(service.git, repo), OpenProjectPath: repo,
+		UpdateKind: integrationUpdateKindDefaultSync, State: integrationStateUpdated,
+		SourceRef: "refs/heads/main", FeatureOIDAfterMerge: target, ResultOID: target,
+	}
+	if err := service.store.save(session); err != nil {
+		t.Fatal(err)
+	}
+	before := localReviewBytes(t, repo, ".git/HEAD", ".git/index", "feature.txt")
+	status := service.GetLocalMergeReviewStatus(repo, review.ID)
+	result := service.ApplyLocalMergeReview(repo, review.ID, nil)
+	if status.Reason != "operation_in_progress" || result.Reason != status.Reason {
+		t.Fatalf("saved Sync result was not protected: status=%+v apply=%+v", status, result)
+	}
+	if revParse(t, repo, "main") != target || !service.GetSessionState(id).Active ||
+		before != localReviewBytes(t, repo, ".git/HEAD", ".git/index", "feature.txt") {
+		t.Fatal("merge changed the project or invalidated Continue Sync")
+	}
+	session.State = integrationStateShared
+	if err := service.store.save(session); err != nil {
+		t.Fatal(err)
+	}
+	if result := service.ApplyLocalMergeReview(repo, review.ID, nil); result.State != "applied" {
+		t.Fatalf("completed Sync still blocks the merge: %+v", result)
+	}
+}
+
 func TestLocalMergeReviewProtectsInterruptedMerge(t *testing.T) {
 	service := newTestIntegrationService(t)
 	repo := newFeatureBranchRepo(t)

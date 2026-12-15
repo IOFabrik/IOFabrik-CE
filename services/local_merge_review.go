@@ -98,7 +98,7 @@ func (s *IntegrationSessionService) PrepareLocalMergeReview(repoPath, expectedSo
 		return review
 	}
 	draft.review.ID = id
-	draft.review.Status = draft.status(runner, draft.prepared.Tree)
+	draft.review.Status = s.checkLocalMerge(draft, draft.prepared.Tree)
 	if draft.review.Status.State == "stale" {
 		review.Status = draft.review.Status
 		return review
@@ -118,7 +118,7 @@ func (s *IntegrationSessionService) GetLocalMergeReviewStatus(repoPath, reviewID
 	if completed != nil {
 		return *completed
 	}
-	return draft.status(s.git.forMergeRead(), draft.prepared.Tree)
+	return s.checkLocalMerge(draft, draft.prepared.Tree)
 }
 
 // ApplyLocalMergeReview saves the prepared result as one commit on the reviewed
@@ -134,7 +134,7 @@ func (s *IntegrationSessionService) ApplyLocalMergeReview(repoPath, reviewID str
 		return *completed
 	}
 	runner := s.git.forMergeRead()
-	if status := draft.status(runner, draft.prepared.Tree); status.State != "ready" {
+	if status := s.checkLocalMerge(draft, draft.prepared.Tree); status.State != "ready" {
 		return status
 	}
 	tree, failure := draft.resolveTree(runner, choices)
@@ -143,7 +143,7 @@ func (s *IntegrationSessionService) ApplyLocalMergeReview(repoPath, reviewID str
 	}
 	var status LocalMergeReviewStatus
 	if tree == draft.prepared.TargetTree {
-		if status = draft.status(runner, tree); status.State != "ready" {
+		if status = s.checkLocalMerge(draft, tree); status.State != "ready" {
 			return status
 		}
 		status = localMergeStatus("noop", "", "The reviewed result has no changes to save.")
@@ -153,7 +153,7 @@ func (s *IntegrationSessionService) ApplyLocalMergeReview(repoPath, reviewID str
 		if !commit.Success || strings.TrimSpace(commit.Stdout) == "" {
 			return localMergeStatus("error", "commit_failed", "The result could not be saved. Check your Git author settings and try again.")
 		}
-		if status = draft.status(runner, tree); status.State != "ready" {
+		if status = s.checkLocalMerge(draft, tree); status.State != "ready" {
 			return status
 		}
 		result := strings.TrimSpace(commit.Stdout)
@@ -162,7 +162,7 @@ func (s *IntegrationSessionService) ApplyLocalMergeReview(repoPath, reviewID str
 		commands := fmt.Sprintf("option no-deref\x00verify %s\x00%s\x00option no-deref\x00update %s\x00%s\x00%s\x00",
 			draft.sourceRef, draft.review.SourceRevision, draft.targetRef, result, draft.review.TargetRevision)
 		if !runner.RunGitWithStdin(draft.repoPath, commands, "update-ref", "-m", message, "--stdin", "-z").Success {
-			if status = draft.status(runner, tree); status.State != "ready" {
+			if status = s.checkLocalMerge(draft, tree); status.State != "ready" {
 				return status
 			}
 			return localMergeStatus("blocked", "ref_locked", "The target branch is busy. Wait for the other operation to finish, then try again.")
@@ -225,7 +225,8 @@ func localMergeBranchRevision(runner *CommandRunner, repoPath, ref string) strin
 	return localMergeRevision(runner, repoPath, ref, "commit")
 }
 
-func (d *localMergeDraft) status(runner *CommandRunner, resultTree string) LocalMergeReviewStatus {
+func (s *IntegrationSessionService) checkLocalMerge(d *localMergeDraft, resultTree string) LocalMergeReviewStatus {
+	runner := s.git.forMergeRead()
 	checkoutChanged := func() LocalMergeReviewStatus {
 		return localMergeStatus("stale", "checkout_changed", "The open project is on a different branch. Switch back to the source branch to review this merge.")
 	}
@@ -248,6 +249,18 @@ func (d *localMergeDraft) status(runner *CommandRunner, resultTree string) Local
 		return localMergeStatus("blocked", "status_unavailable", "The open project's files could not be checked. Refresh the project before merging.")
 	}
 	defer read.closeLocalRead()
+	// Sync can still own the saved branch after Git removes MERGE_HEAD.
+	// Apply checks again under the same repository lock as Continue Sync.
+	sessions, err := s.store.list()
+	if err != nil {
+		return localMergeStatus("blocked", "status_unavailable", "The open project's files could not be checked. Refresh the project before merging.")
+	}
+	identity := repositoryLockKey(runner, d.repoPath)
+	for _, session := range sessions {
+		if session.RepositoryCommonDir == identity && sessionIsDefaultSync(session) && integrationSessionIsUsable(session) {
+			return localMergeStatus("blocked", "operation_in_progress", "Another operation is in progress. Finish or cancel it before merging.")
+		}
+	}
 	if state := read.GetMergeState(d.repoPath); state.StuckType != "" {
 		return localMergeStatus("blocked", "operation_in_progress", "Another operation is in progress. Finish or cancel it before merging.")
 	}
