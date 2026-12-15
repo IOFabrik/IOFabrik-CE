@@ -260,8 +260,14 @@ func (in *reviewInputs) version(name string, i int, verify bool) SessionReviewVe
 					return v
 				}
 			}
-		} else if _, err := tree.Digest(name); err != nil {
-			return v
+		} else {
+			// A partial clone may lack unrelated ACDs. Verify only this
+			// object, streaming and checking its Git identity.
+			ctx, cancel := context.WithTimeout(tree.ctx, tree.runner.Timeout)
+			defer cancel()
+			if _, err := tree.hashBlobs(ctx, map[string]int64{v.Fingerprint: entry.Size}, nil); err != nil {
+				return v
+			}
 		}
 	}
 	v.State = "present"

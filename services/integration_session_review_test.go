@@ -502,3 +502,104 @@ func TestSessionReviewRestoresOnlyAppOwnedReverts(t *testing.T) {
 		t.Fatal("adopted another tool's revert")
 	}
 }
+
+func TestSessionReviewRejectsHookChangingChosenTree(t *testing.T) {
+	f := newDefaultSyncFixture(t, true)
+	service := newTestIntegrationService(t)
+	before, remote := f.createConflict(t)
+	if r := NewProgressService(service).SyncWithProgress(f.local, "hook", false, false); r.Outcome != syncOutcomeNeedsDecisions {
+		t.Fatal(r)
+	}
+	id := service.ListSessions(f.local)[0].SessionID
+	hook := filepath.Join(f.local, ".git", "hooks", "pre-commit")
+	if err := os.WriteFile(hook, []byte("#!/bin/sh\necho 'changed by hook' > shared.txt\ngit add shared.txt\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if r := chooseAndFinishReview(t, service, id, "shared.txt", "incoming"); r.Success || revParse(t, f.local, "HEAD") != before || revParse(t, f.local, "MERGE_HEAD") != remote {
+		t.Fatalf("hook moved the branch away from the reviewed content: %+v", r)
+	}
+	if data, err := os.ReadFile(filepath.Join(f.local, "shared.txt")); err != nil || string(data) != "changed by hook\n" {
+		t.Fatalf("hook did not run or its edits were lost: %q, %v", data, err)
+	}
+}
+
+func TestSessionReviewDoesNotRequireUnrelatedACDBlob(t *testing.T) {
+	f := newDefaultSyncFixture(t, true)
+	service := newTestIntegrationService(t)
+	commitFileAt(t, f.local, "Spare.ACD", "uncached project\n", "add spare")
+	runGitCmd(t, f.local, "push", "company", "HEAD:release")
+	runGitCmd(t, f.peer, "pull", "--ff-only")
+	for _, dir := range []string{f.local, f.peer} {
+		commitFileAt(t, dir, "Pump.L5X", strings.Repeat(dir+"\n", 120), "controller")
+	}
+	runGitCmd(t, f.peer, "push", "origin", "release")
+	id, _, err := beginTestSync(t, service, f.local)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pullExpectingConflict(t, f.local)
+	oid := revParse(t, f.local, "HEAD:Spare.ACD")
+	if err := os.Remove(filepath.Join(f.local, ".git", "objects", oid[:2], oid[2:])); err != nil {
+		t.Fatal(err)
+	}
+	if needs, err := service.ReconcileSyncPull(id, false); err != nil || !needs {
+		t.Fatalf("expected a review: %v", err)
+	}
+	r := service.GetSessionReview(id)
+	if r.Error != "" || len(r.Files) != 1 || r.Files[0].Current.State != "present" || r.Files[0].Incoming.State != "present" {
+		t.Fatalf("unrelated missing object blocked the controller: %+v", r)
+	}
+}
+
+func TestSessionReviewRechecksCheckpointBeforeApplying(t *testing.T) {
+	f := newDefaultSyncFixture(t, true)
+	service := newTestIntegrationService(t)
+	f.createConflict(t)
+	if r := NewProgressService(service).SyncWithProgress(f.local, "checkpoint", false, false); r.Outcome != syncOutcomeNeedsDecisions {
+		t.Fatal(r)
+	}
+	id := service.ListSessions(f.local)[0].SessionID
+	if r := service.SaveSessionChoice(id, service.GetSessionReview(id).Revision, "shared.txt", "current"); !r.Success {
+		t.Fatal(r)
+	}
+	session, err := service.store.load(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	session.PreparedTree, err = service.prepareReviewTree(session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := service.store.save(session); err != nil {
+		t.Fatal(err)
+	}
+	lock := filepath.Join(f.local, ".git", "index.lock")
+	if err := os.WriteFile(lock, []byte("another operation"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.applyReviewTree(session); err == nil {
+		t.Fatal("ignored another writer")
+	}
+	if data, err := os.ReadFile(lock); err != nil || string(data) != "another operation" {
+		t.Fatalf("removed another lock: %s %v", data, err)
+	}
+	if err := os.Remove(lock); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(f.local, "shared.txt")
+	if err := os.WriteFile(file, []byte("outside edit\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	for _, stage := range []bool{false, true} {
+		if stage {
+			runGitCmd(t, f.local, "add", "shared.txt")
+		}
+		index := runGitOutput(t, f.local, "ls-files", "--stage")
+		if err := service.applyReviewTree(session); err == nil {
+			t.Fatal("accepted changes after checkpoint")
+		}
+		if data, err := os.ReadFile(file); err != nil || string(data) != "outside edit\n" || runGitOutput(t, f.local, "ls-files", "--stage") != index {
+			t.Fatalf("lost external edits, staged=%t", stage)
+		}
+	}
+}

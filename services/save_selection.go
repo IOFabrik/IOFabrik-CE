@@ -14,9 +14,11 @@ import (
 // The final commit must use the captured branch/parent and selected paths,
 // including after user hooks have run. No file format affects this check.
 type saveSelection struct {
-	Ref   string
-	Base  string
-	Paths map[string]bool
+	Ref         string
+	Base        string
+	Paths       map[string]bool
+	MergeTree   string
+	MergeParent string
 }
 
 func (r *CommandRunner) prepareSaveSelection(repo string, args []string) ([]string, func(), error) {
@@ -178,6 +180,15 @@ func RunSaveHookCommand(args []string, stdin io.Reader, stdout, stderr io.Writer
 		}
 		if ref != "HEAD" && ref != selection.Ref || parent != selection.Base && !(strings.Trim(parent, "0") == "" && selection.Base == "") || strings.HasPrefix(oid, "ref:") || strings.Trim(oid, "0") == "" {
 			return fail(fmt.Errorf("The project branch changed while saving. Refresh the project and try again."))
+		}
+		if selection.MergeTree != "" {
+			// Hooks run before Git prepares the reference transaction. The
+			// candidate must still be the exact merge the user reviewed.
+			commit := runner.RunGit(repo, "--no-replace-objects", "log", "-1", "--no-show-signature", "--format=%T %P", oid, "--")
+			if !commit.Success || strings.TrimSpace(commit.Stdout) != selection.MergeTree+" "+selection.Base+" "+selection.MergeParent {
+				return fail(fmt.Errorf("The merge changed while saving. Check your files and reopen the review."))
+			}
+			continue
 		}
 		var changed CommandResult
 		if selection.Base == "" {

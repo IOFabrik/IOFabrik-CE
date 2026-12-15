@@ -503,7 +503,11 @@ type integrationTarget struct {
 // decision. It re-scans authoritatively rather than trusting the caller, then
 // runs git commit --no-edit in the open project so the real merge finishes.
 func (s *IntegrationSessionService) completeOpenProjectMerge(session *integrationSession) error {
-	runner := s.git
+	runner := *s.git
+	runner.saveSelection = &saveSelection{
+		Ref: session.SourceRef, Base: session.FeatureOIDBeforeMerge,
+		MergeTree: session.PreparedTree, MergeParent: session.RemoteDestinationOID,
+	}
 	repo := session.OpenProjectPath
 	if err := validateSessionReview(s.git, *session); err != nil {
 		return err

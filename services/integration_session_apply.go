@@ -99,6 +99,57 @@ func (s *IntegrationSessionService) prepareReviewTree(session integrationSession
 	return strings.TrimSpace(tree.Stdout), nil
 }
 
+// Hold Git's real index lock from the checkpoint recheck through installation.
+// Resolve conflict markers only in the private index so a two-tree checkout
+// can reject new local edits instead of force-resetting the working copy.
+func (s *IntegrationSessionService) applyReviewTree(session integrationSession) error {
+	repo := session.OpenProjectPath
+	index, err := gitAdminPath(s.git, repo, "index")
+	if err != nil {
+		return fmt.Errorf(reviewUnreadable)
+	}
+	draft := *s.git
+	draft.indexFile = index + ".lock"
+	lock, err := os.OpenFile(draft.indexFile, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return fmt.Errorf("Another operation is using this project. Wait for it to finish and try again.")
+	}
+	installed := false
+	defer func() {
+		if !installed {
+			_ = os.Remove(draft.indexFile)
+		}
+	}()
+	data, err := os.ReadFile(index)
+	if err == nil {
+		_, err = lock.Write(data)
+	}
+	if closeErr := lock.Close(); err != nil || closeErr != nil {
+		return fmt.Errorf(reviewUnreadable)
+	}
+	if err := validateSessionReview(s.git, session); err != nil {
+		return err
+	}
+	unresolved := draft.RunGit(repo, "diff", "--name-only", "--diff-filter=U", "--no-ext-diff", "-z")
+	if !unresolved.Success || unresolved.Stdout != "" && !draft.RunGitWithStdin(repo, unresolved.Stdout,
+		"--literal-pathspecs", "add", "-u", "--pathspec-from-file=-", "--pathspec-file-nul").Success {
+		return fmt.Errorf(reviewUnreadable)
+	}
+	baseline := draft.RunGit(repo, "write-tree")
+	if !baseline.Success {
+		return fmt.Errorf(reviewUnreadable)
+	}
+	if err := validateSessionReview(s.git, session); err != nil {
+		return err
+	}
+	if !draft.RunGit(repo, "read-tree", "-m", "-u", strings.TrimSpace(baseline.Stdout), session.PreparedTree).Success ||
+		replaceFileAtomic(draft.indexFile, index) != nil {
+		return fmt.Errorf("Could not apply the file choices. Check the project and reopen the review.")
+	}
+	installed = true
+	return nil
+}
+
 func (s *IntegrationSessionService) finishSessionReview(id string, expectedChoices []string) OperationResult {
 	session, err := s.store.load(id)
 	if err != nil {
@@ -136,24 +187,16 @@ func (s *IntegrationSessionService) finishSessionReview(id string, expectedChoic
 		if err != nil {
 			return failedOp(err.Error())
 		}
-		if err := validateSessionReview(s.git, session); err != nil {
-			return failedOp(err.Error())
-		}
 		session.PreparedTree = tree
 		if err := s.store.save(session); err != nil {
 			return failedOp("Could not save the review. Check local storage and try again.")
 		}
-		// The draft began with this exact index. Apply its complete tree in
-		// one operation, including deletions of unmerged files. HEAD and
-		// MERGE_HEAD stay in place until the explicit commit below.
-		if !s.git.RunGit(repo, "read-tree", "--reset", "-u", tree).Success {
-			if validateSessionReview(s.git, session) == nil {
-				session.PreparedTree = ""
-				if err := s.store.save(session); err != nil {
-					return failedOp(reviewUnreadable)
-				}
+		if err := s.applyReviewTree(session); err != nil {
+			session.PreparedTree = ""
+			if err := s.store.save(session); err != nil {
+				return failedOp(reviewUnreadable)
 			}
-			return failedOp("Could not apply the file choices. Check the project and reopen the review.")
+			return failedOp(err.Error())
 		}
 	}
 	actual := s.git.RunGit(repo, "write-tree")
