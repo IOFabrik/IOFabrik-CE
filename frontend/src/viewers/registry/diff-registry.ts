@@ -43,7 +43,7 @@ export type TextDiffSource =
   | { kind: 'refs'; oldRef: string; newRef: string; exactCommits?: true };
 
 export interface DiffRenderRequest {
-  capture?: { kind: 'acd'; value: ACDComparisonCapture } | { kind: 'l5x'; value: FileComparisonCapture };
+  capture?: { kind: 'acd'; value: ACDComparisonCapture; readMode?: 'bytes' } | { kind: 'l5x'; value: FileComparisonCapture };
   displayMode?: PlcDisplayMode;
   onDisplayModeChange?: (mode: PlcDisplayMode) => void;
   sharedPlcNavigation?: SharedPlcNavigation;

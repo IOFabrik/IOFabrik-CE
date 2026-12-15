@@ -9,7 +9,7 @@ import type {
   GitHubChangeRequestFile,
 } from '../../../domain/repo/context/RepoContext.types';
 
-const { startDeviceFlow, loadChangeRequests, closeDeviceFlow, openExternalUrl, ensureFileContent, captureFile, readMedia, captureACD } = vi.hoisted(() => ({
+const { startDeviceFlow, loadChangeRequests, closeDeviceFlow, openExternalUrl, ensureFileContent, captureFile, readMedia, captureACD, readACDField } = vi.hoisted(() => ({
   startDeviceFlow: vi.fn(),
   loadChangeRequests: vi.fn(),
   closeDeviceFlow: vi.fn(),
@@ -18,6 +18,7 @@ const { startDeviceFlow, loadChangeRequests, closeDeviceFlow, openExternalUrl, e
   captureFile: vi.fn(),
   readMedia: vi.fn(),
   captureACD: vi.fn(),
+  readACDField: vi.fn(),
 }));
 const setSidebarCollapsed = vi.fn();
 const { readDisk, loadModel } = vi.hoisted(() => ({ readDisk: vi.fn(), loadModel: vi.fn() }));
@@ -107,6 +108,10 @@ vi.mock('../../../domain/repo/services/repo-commands', () => ({
 vi.mock('../../../../bindings/iofabrik/services/gitservice', () => ({
   CaptureFileComparison: (...args: unknown[]) => ({ cancelOn: () => captureFile(...args) }),
   CaptureACDComparison: (...args: unknown[]) => ({ cancelOn: () => captureACD(...args) }),
+  ReadACDComparisonField: (...args: unknown[]) => {
+    const pending = readACDField(...args);
+    return Object.assign(pending, { cancelOn: () => pending });
+  },
   ReadChangeRequestMedia: (...args: unknown[]) => ({ cancelOn: () => readMedia(...args) }),
 }));
 
@@ -115,7 +120,8 @@ vi.mock('../../../viewers/components/text/CodeMirrorTextViewer', () => ({
 }));
 
 vi.mock('../../../viewers/components/file/ACDPreviewViewer', () => ({
-  CapturedACDPreview: ({ revision }: { revision: { sourceSha256: string } }) => <div>{revision.sourceSha256}</div>,
+  CapturedACDPreview: ({ revision }: { revision: { sourceSha256: string; files?: { contentBase64: string }[] } }) =>
+    <div><span>{revision.sourceSha256}</span><span>{revision.files?.[0]?.contentBase64}</span></div>,
 }));
 
 vi.mock('../../../viewers/components/shared/DiffRenderer', () => ({
@@ -780,9 +786,16 @@ describe('ReviewsPage', () => {
     };
     render(<ReviewsPage />);
     expect(await screen.findByTestId('diff-renderer')).toBeVisible();
-    captureACD.mockResolvedValueOnce({ fileDiffs: [], newRevision: { state: 'present', sourceSha256: 'verified-source' } });
+    const staged = { fileDiffs: [], oldRevision: { files: [] }, transferFields: [0],
+      newRevision: { state: 'present', sourceSha256: 'verified-source', files: [{ contentBase64: '' }] } };
+    captureACD.mockResolvedValueOnce({ ...staged, transferId: 'expired' }).mockResolvedValueOnce({ ...staged, transferId: 'merged' });
+    readACDField.mockRejectedValueOnce(new Error('expired')).mockResolvedValueOnce('').mockResolvedValueOnce('YWJj');
     fireEvent.click(screen.getByRole('button', { name: 'Merged Preview' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Retry comparison' }));
     expect(await screen.findByText('verified-source')).toBeVisible();
+    expect(readACDField).toHaveBeenCalledWith('expired', -1);
+    expect(screen.getByText('YWJj')).toBeVisible();
+    expect(readACDField).toHaveBeenCalledWith('merged', 0);
     expect(captureACD).toHaveBeenLastCalledWith(repoState.repoPath, expect.objectContaining({ oldRef: 'tree', newRef: 'tree' }));
     expect(ensureFileContent).not.toHaveBeenCalled();
   });

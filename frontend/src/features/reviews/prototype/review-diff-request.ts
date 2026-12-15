@@ -43,7 +43,7 @@ export function reviewDiffRequests(file: ReviewFile, subject: ReviewSubject): Re
     const comparison = { side, heading, request, rawAvailable: !error };
     if (file.format === 'acd') {
       const capture = makeReviewACDCapture({ ...file, path: newPath, previousPath: renamedFrom }, before, after, error, availability?.prettyError);
-      request.capture = { kind: 'acd', value: capture };
+      request.capture = { kind: 'acd', value: capture, readMode: 'bytes' };
       return { ...comparison, rawAvailable: capture.fileDiffs.some(record => !record.fileDiff.hasError) };
     }
     if (file.format === 'binary') {

@@ -4,6 +4,7 @@ import { EnsureChangeRequestFileContent } from '../../../domain/repo/services/re
 import { reviewCapabilities } from '../../../viewers/registry/viewer-registry';
 import type { DiffSide } from '../../../viewers/registry/diff-registry';
 import { buildChangeRequestDiffRequest } from '../../../viewers/registry/diff-request-adapters';
+import { receiveACDComparison } from '../../../viewers/components/diff/acd-comparison-transfer';
 import { captureReviewComparisons, type ReviewComparison } from '../prototype/review-diff-request';
 import type { ReviewSubject, ReviewVersion } from '../prototype/review-state';
 
@@ -53,5 +54,11 @@ export async function captureChangeRequestFile(
     status: state === 'added' || state === 'deleted' || state === 'renamed' ? state : 'modified',
     conflicted: false, base: before, current: before, incoming: after,
   }, subject, signal);
+  const { capture } = comparison.request;
+  if (capture?.kind === 'acd' && capture.value.transferId) {
+    // Both Diff and Merged Preview consume the same completed, immutable pair.
+    const value = await receiveACDComparison(capture.value, signal);
+    return { ...comparison, request: { ...comparison.request, capture: { ...capture, value } } };
+  }
   return comparison;
 }
