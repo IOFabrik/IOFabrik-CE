@@ -18,7 +18,7 @@ func chooseAndFinishReview(t *testing.T, service *IntegrationSessionService, id,
 	if review.Error != "" {
 		t.Fatal(review.Error)
 	}
-	if result := service.SaveSessionChoice(id, review.Revision, name, side); !result.Success {
+	if result := service.SaveSessionChoice(id, review.Revision, name, side, ""); !result.Success {
 		t.Fatal(result.Error)
 	}
 	return service.FinishSession(id, side)
@@ -44,18 +44,20 @@ func TestSessionReviewChoicesSurviveRestartWithoutWriting(t *testing.T) {
 	if review.Error != "" || len(review.Files) != 2 || review.SelectedPath != "shared.txt" || !review.Files[0].Conflicted || review.Files[1].Conflicted {
 		t.Fatalf("bad review: %+v", review)
 	}
+	previous := ""
 	for _, choice := range []string{"current", "", "incoming"} {
-		if result := service.SaveSessionChoice(id, review.Revision, "shared.txt", choice); !result.Success {
+		if result := service.SaveSessionChoice(id, review.Revision, "shared.txt", choice, previous); !result.Success {
 			t.Fatal(result.Error)
 		}
+		previous = choice
 		if snapshot := service.ListSessions(f.local)[0]; (snapshot.State == integrationStateReady) != (choice != "") {
 			t.Fatalf("readiness for choice %q: %+v", choice, snapshot)
 		}
 	}
-	if service.SaveSessionChoice(id, review.Revision, "clean.txt", "current").Success || service.SaveSessionChoice(id, "other", "shared.txt", "current").Success {
+	if service.SaveSessionChoice(id, review.Revision, "clean.txt", "current", "").Success || service.SaveSessionChoice(id, "other", "shared.txt", "current", "").Success {
 		t.Fatal("unreviewed choice accepted")
 	}
-	if !service.SaveSessionChoice(id, review.Revision, "clean.txt", "select").Success {
+	if !service.SaveSessionChoice(id, review.Revision, "clean.txt", "select", "").Success {
 		t.Fatal("selection failed")
 	}
 	if !service.RecoverSessions().Success {
@@ -90,7 +92,7 @@ func TestSessionReviewRefusesExternalChanges(t *testing.T) {
 			t.Fatal("startup failed")
 		}
 		review := service.GetSessionReview(old.SessionID)
-		if !service.SaveSessionChoice(old.SessionID, review.Revision, "second.txt", "incoming").Success {
+		if !service.SaveSessionChoice(old.SessionID, review.Revision, "second.txt", "incoming", "").Success {
 			t.Fatal("choice failed")
 		}
 		file := filepath.Join(old.OpenProjectPath, "second.txt")
@@ -143,7 +145,7 @@ func TestSessionReviewRestartsBetweenRestoreAndCommit(t *testing.T) {
 		t.Fatal("review allowed competing project writes")
 	}
 	review := service.GetSessionReview(old.SessionID)
-	if !service.SaveSessionChoice(old.SessionID, review.Revision, "second.txt", "incoming").Success {
+	if !service.SaveSessionChoice(old.SessionID, review.Revision, "second.txt", "incoming", "").Success {
 		t.Fatal("choice failed")
 	}
 	session, err := service.store.load(old.SessionID)
@@ -321,7 +323,7 @@ func TestSessionReviewCanRetireAnExternalAbortOrCommitWithoutSharing(t *testing.
 		_, remote := f.createConflict(t)
 		id := openLegacyConflict(t, service, f.local)
 		review := service.GetSessionReview(id)
-		if service.CancelSession(id, "ended").Success || !service.SaveSessionChoice(id, review.Revision, "shared.txt", "current").Success {
+		if service.CancelSession(id, "ended").Success || !service.SaveSessionChoice(id, review.Revision, "shared.txt", "current", "").Success {
 			t.Fatal("choice failed")
 		}
 		if externallySaved {
@@ -372,7 +374,7 @@ func TestSessionReviewHonorsPartialACDResolution(t *testing.T) {
 		t.Fatal("startup failed")
 	}
 	r := service.GetSessionReview(id)
-	if r.Error != "" || len(r.Files) != 1 || r.Files[0].Incoming.State != "unavailable" || service.SaveSessionChoice(id, r.Revision, source, "incoming").Success {
+	if r.Error != "" || len(r.Files) != 1 || r.Files[0].Incoming.State != "unavailable" || service.SaveSessionChoice(id, r.Revision, source, "incoming", "").Success {
 		t.Fatalf("allowed replacing a staged choice: %+v", r)
 	}
 	if result := chooseAndFinishReview(t, service, id, source, "current"); !result.Success {
@@ -397,7 +399,7 @@ func TestSessionReviewRechecksMissingLFSObjects(t *testing.T) {
 	}
 	id := service.ListSessions(f.local)[0].SessionID
 	r := service.GetSessionReview(id)
-	if len(r.Files) != 1 || r.Files[0].Incoming.State != "unavailable" || !service.SaveSessionChoice(id, r.Revision, "shared.txt", "current").Success {
+	if len(r.Files) != 1 || r.Files[0].Incoming.State != "unavailable" || !service.SaveSessionChoice(id, r.Revision, "shared.txt", "current", "").Success {
 		t.Fatalf("missing LFS object accepted: %+v", r)
 	}
 	// Exercise the real, cache-only fetch when Git LFS is installed.
@@ -436,7 +438,7 @@ func TestSessionReviewRechecksMissingLFSObjects(t *testing.T) {
 	}
 	stamp := r.Revision
 	r = service.GetSessionReview(id)
-	if r.Revision != stamp || r.Error != "" || r.Files[0].Incoming.State != "present" || r.Files[0].Choice != "current" || !service.SaveSessionChoice(id, r.Revision, "shared.txt", "incoming").Success {
+	if r.Revision != stamp || r.Error != "" || r.Files[0].Incoming.State != "present" || r.Files[0].Choice != "current" || !service.SaveSessionChoice(id, r.Revision, "shared.txt", "incoming", "current").Success {
 		t.Fatalf("did not refresh the original payload: %+v", r)
 	}
 }
@@ -473,7 +475,7 @@ func TestSessionReviewRejectsReplacementMergeOfSameCommits(t *testing.T) {
 	runGitCmd(t, f.peer, "push", "origin", "release")
 	id := openLegacyConflict(t, service, f.local)
 	review := service.GetSessionReview(id)
-	if !service.SaveSessionChoice(id, review.Revision, "Pump.ACD", "current").Success {
+	if !service.SaveSessionChoice(id, review.Revision, "Pump.ACD", "current", "").Success {
 		t.Fatal("choice failed")
 	}
 	index := runGitOutput(t, f.local, "ls-files", "--stage")
@@ -604,7 +606,7 @@ func TestSessionReviewRechecksCheckpointBeforeApplying(t *testing.T) {
 		t.Fatal(r)
 	}
 	id := service.ListSessions(f.local)[0].SessionID
-	if r := service.SaveSessionChoice(id, service.GetSessionReview(id).Revision, "shared.txt", "current"); !r.Success {
+	if r := service.SaveSessionChoice(id, service.GetSessionReview(id).Revision, "shared.txt", "current", ""); !r.Success {
 		t.Fatal(r)
 	}
 	session, err := service.store.load(id)
@@ -730,7 +732,7 @@ func TestSessionReviewRestartsBetweenCheckoutAndIndexInstall(t *testing.T) {
 				t.Fatal("recovery failed")
 			}
 			id := old.SessionID
-			if r := service.SaveSessionChoice(id, service.GetSessionReview(id).Revision, "second.txt", "incoming"); !r.Success {
+			if r := service.SaveSessionChoice(id, service.GetSessionReview(id).Revision, "second.txt", "incoming", ""); !r.Success {
 				t.Fatal(r)
 			}
 			session, err := service.store.load(id)
@@ -828,7 +830,7 @@ func TestSessionReviewResumesPartialCheckoutOnlyWithoutFurtherEdits(t *testing.T
 			id := service.ListSessions(f.local)[0].SessionID
 			r := service.GetSessionReview(id)
 			for _, name := range []string{"shared.txt", "second.txt"} {
-				if result := service.SaveSessionChoice(id, r.Revision, name, "incoming"); !result.Success {
+				if result := service.SaveSessionChoice(id, r.Revision, name, "incoming", ""); !result.Success {
 					t.Fatal(result.Error)
 				}
 			}
@@ -909,7 +911,7 @@ func TestSyncIsolatedDraftCancelNeverTouchesProject(t *testing.T) {
 	}
 	id := service.ListSessions(f.local)[0].SessionID
 	review := service.GetSessionReview(id)
-	if !service.SaveSessionChoice(id, review.Revision, "shared.txt", "incoming").Success {
+	if !service.SaveSessionChoice(id, review.Revision, "shared.txt", "incoming", "").Success {
 		t.Fatal("could not save choice")
 	}
 	if err := os.WriteFile(filepath.Join(f.local, "shared.txt"), []byte("my later edit\n"), 0644); err != nil {
@@ -936,7 +938,7 @@ func TestSyncIsolatedDraftRejectsMovedUpstream(t *testing.T) {
 	}
 	id := service.ListSessions(f.local)[0].SessionID
 	review := service.GetSessionReview(id)
-	if !service.SaveSessionChoice(id, review.Revision, "shared.txt", "incoming").Success {
+	if !service.SaveSessionChoice(id, review.Revision, "shared.txt", "incoming", "").Success {
 		t.Fatal("choice")
 	}
 	commitFileAt(t, f.peer, "next.txt", "new change\n", "later")
@@ -958,7 +960,7 @@ func TestSyncIsolatedApplyRestart(t *testing.T) {
 				t.Fatal(r)
 			}
 			id := service.ListSessions(f.local)[0].SessionID
-			if !service.SaveSessionChoice(id, service.GetSessionReview(id).Revision, "shared.txt", "incoming").Success {
+			if !service.SaveSessionChoice(id, service.GetSessionReview(id).Revision, "shared.txt", "incoming", "").Success {
 				t.Fatal("choice")
 			}
 			session, err := service.store.load(id)
@@ -1016,7 +1018,7 @@ func TestSyncIsolatedApplyRestart(t *testing.T) {
 					t.Fatal("lost or repeated commit")
 				}
 			} else {
-				if head != before || service.SaveSessionChoice(id, service.GetSessionReview(id).Revision, "shared.txt", "current").Success {
+				if head != before || service.SaveSessionChoice(id, service.GetSessionReview(id).Revision, "shared.txt", "current", "").Success {
 					t.Fatal("choices not frozen")
 				}
 				if step != "before-merge" && service.CancelSession(id, "draft").Success {

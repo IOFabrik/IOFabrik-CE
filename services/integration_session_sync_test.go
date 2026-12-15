@@ -1284,7 +1284,7 @@ func TestSyncMovedReviewOwner(t *testing.T) {
 				t.Fatal(result)
 			}
 			id := service.ListSessions(linked)[0].SessionID
-			if r := service.SaveSessionChoice(id, service.GetSessionReview(id).Revision, "shared.txt", "incoming"); !r.Success {
+			if r := service.SaveSessionChoice(id, service.GetSessionReview(id).Revision, "shared.txt", "incoming", ""); !r.Success {
 				t.Fatal(r)
 			}
 			if step == "recreated-folder" {

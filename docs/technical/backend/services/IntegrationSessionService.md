@@ -9,7 +9,7 @@ the result. Saving work does not start Sync.
 A Sync or recovery record reserves the repository across linked worktrees.
 A short-lived file lock in the application data directory protects each action
 across IOFabrik processes, including the first check before Sync creates a record.
-Closing the review releases the file lock and keeps the saved decisions.
+IOFabrik releases the lock after each action and keeps the saved decisions.
 
 The service reloads the record and verifies the working copy before a choice,
 save, cancellation or retry. A second active record or an unreadable owner

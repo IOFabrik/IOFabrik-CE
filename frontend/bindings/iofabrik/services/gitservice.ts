@@ -1002,8 +1002,8 @@ export function SetRepoEventBus(bus: $models.RepoEventBus | null): $CancellableP
 }
 
 /**
- * ShowCommit returns detailed information about a specific commit
- * Uses concurrent goroutines to fetch metadata, numstat, and name-status in parallel
+ * ShowCommit reads one resolved snapshot and its changes from its actual first
+ * parent. Stored parent headers distinguish a shallow boundary from a root.
  */
 export function ShowCommit(repoPath: string, hash: string): $CancellablePromise<$models.CommitDetail> {
     return $Call.ByID(2156221748, repoPath, hash).then(($result: any) => {
@@ -1088,9 +1088,8 @@ export function StartMergeWithOptions(repoPath: string, targetBranch: string, so
 }
 
 /**
- * StashAndSwitchBranch creates a new branch without disturbing pending changes,
- * or switches to an existing branch using stash push → checkout → stash pop.
- * If the stash pop fails due to conflicts, the stash is preserved.
+ * Keep the existing binding for Branch and save. Creating a branch preserves
+ * the pending files at the same revision. Switching to another requires a save.
  */
 export function StashAndSwitchBranch(repoPath: string, targetBranch: string, createNew: boolean): $CancellablePromise<$models.OperationResult> {
     return $Call.ByID(2595413742, repoPath, targetBranch, createNew).then(($result: any) => {

@@ -42,7 +42,7 @@ func TestReviewRejectsAmbiguousOwners(t *testing.T) {
 	}
 	otherPath, _ := s.store.sessionPath(duplicate.SessionID)
 	for _, id := range []string{session.SessionID, duplicate.SessionID} {
-		if s.SaveSessionChoice(id, session.Review.Revision, "shared.txt", "incoming").Success ||
+		if s.SaveSessionChoice(id, session.Review.Revision, "shared.txt", "incoming", "").Success ||
 			s.CancelSession(id, "draft").Success || s.FinishSession(id, "incoming").Success {
 			t.Fatal("an arbitrary review was allowed to write")
 		}
@@ -169,4 +169,66 @@ func TestReviewWriterAcrossProcesses(t *testing.T) {
 		t.Fatal("completed action retained the lock", err)
 	}
 	next()
+}
+
+func TestReviewRejectsStaleChoiceFromAnotherWindow(t *testing.T) {
+	s, _, session := pausedSync(t)
+	other := newTestIntegrationService(t)
+	other.store = newIntegrationSessionStore(filepath.Dir(s.store.root))
+	id := session.SessionID
+	shown := other.GetSessionReview(id)
+	if r := s.SaveSessionChoice(id, shown.Revision, "shared.txt", "incoming", ""); !r.Success {
+		t.Fatal(r)
+	}
+	if other.SaveSessionChoice(id, shown.Revision, "shared.txt", "current", "").Success {
+		t.Fatal("stale window overwrote a newer choice")
+	}
+	if other.GetSessionReview(id).Files[0].Choice != "incoming" {
+		t.Fatal("newer choice was lost")
+	}
+	if r := other.SaveSessionChoice(id, shown.Revision, "shared.txt", "current", "incoming"); !r.Success {
+		t.Fatal("could not change the newly displayed choice", r.Error)
+	}
+}
+
+func TestReviewLegacyOwnerBlocksNewSync(t *testing.T) {
+	s := newTestIntegrationService(t)
+	f := newDefaultSyncFixture(t, true)
+	f.createConflict(t)
+	id, _ := newIntegrationSessionID()
+	legacy := integrationSession{SessionID: id, RepositoryCommonDir: repositoryLockKey(s.git, f.local),
+		OpenProjectPath: f.local, WorkspacePath: t.TempDir(), State: integrationStateReady}
+	if err := s.store.save(legacy); err != nil {
+		t.Fatal(err)
+	}
+	r := NewProgressService(s).syncCurrentBranch(f.local, "review", false, false)
+	if r.Outcome != syncOutcomeFailed || !strings.Contains(r.Error, "review") {
+		t.Fatal("new Sync admitted a second owner", r)
+	}
+	if list, err := s.store.list(); err != nil || len(list) != 1 || list[0].SessionID != id {
+		t.Fatal("legacy owner changed")
+	}
+}
+
+func TestReviewRecoveryContinuesPastBusyProject(t *testing.T) {
+	s, _, first := pausedSync(t)
+	second := newFeatureBranchRepo(t)
+	id, _ := newIntegrationSessionID()
+	record := integrationSession{SessionID: id, RepositoryCommonDir: repositoryLockKey(s.git, second),
+		OpenProjectPath: second, State: integrationStateSharing, UpdateKind: integrationUpdateKindDefaultSync,
+		FeatureOIDBeforeMerge: revParse(t, second, "HEAD"), FeatureOIDAfterMerge: revParse(t, second, "HEAD"), CreatedAt: first.CreatedAt + 1}
+	if err := s.store.save(record); err != nil {
+		t.Fatal(err)
+	}
+	release, err := s.store.lockWriter(first.RepositoryCommonDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	if s.RecoverSessions().Success {
+		t.Fatal("startup failed to report the busy project")
+	}
+	if recovered, err := s.store.load(id); err != nil || recovered.State != integrationStateUpdated {
+		t.Fatal("busy project blocked an unrelated recovery", err, recovered.State)
+	}
 }

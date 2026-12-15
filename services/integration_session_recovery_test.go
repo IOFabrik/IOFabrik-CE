@@ -72,10 +72,12 @@ func TestRecoveredFeatureMergeFinishesOnOriginalBranchWithoutPublishing(t *testi
 		t.Fatal(result.Error)
 	}
 	review := service.GetSessionReview(old.SessionID)
+	previous := ""
 	for _, choice := range []string{"incoming", ""} {
-		if result := service.SaveSessionChoice(old.SessionID, review.Revision, "second.txt", choice); !result.Success {
+		if result := service.SaveSessionChoice(old.SessionID, review.Revision, "second.txt", choice, previous); !result.Success {
 			t.Fatal(result.Error)
 		}
+		previous = choice
 		if result := service.RecoverSessions(); !result.Success {
 			t.Fatal(result.Error)
 		}

@@ -36,9 +36,8 @@ type integrationReconcileOutcome struct {
 // whose prepared result has vanished becomes a recoverable failure the user is
 // told about, rather than something this function silently repairs.
 func reconcileIntegrationSessions(runner gitAdminPathRunner, store *integrationSessionStore) ([]integrationReconcileOutcome, error) {
-	if err := cleanSchemaV1Sessions(runner, store); err != nil {
-		return nil, err
-	}
+	// A busy or ambiguous project must not suppress recovery in another.
+	recoveryErr := cleanSchemaV1Sessions(runner, store)
 
 	sessions, err := store.list()
 	if err != nil {
@@ -52,7 +51,8 @@ func reconcileIntegrationSessions(runner gitAdminPathRunner, store *integrationS
 			continue // Closed while startup was listing reviews.
 		}
 		if err != nil {
-			return nil, err
+			recoveryErr = err
+			continue
 		}
 		discard := integrationSessionTerminalStates[session.State]
 		if discard {
@@ -62,13 +62,14 @@ func reconcileIntegrationSessions(runner gitAdminPathRunner, store *integrationS
 		}
 		release()
 		if err != nil {
-			return nil, err
+			recoveryErr = err
+			continue
 		}
 		outcomes = append(outcomes, integrationReconcileOutcome{
 			SessionID: session.SessionID, State: session.State, Discarded: discard, Reason: session.Error,
 		})
 	}
-	return outcomes, nil
+	return outcomes, recoveryErr
 }
 
 func reconcileLockedSession(runner gitAdminPathRunner, store *integrationSessionStore, current *integrationSession) error {
@@ -190,6 +191,7 @@ func cleanSchemaV1Sessions(runner gitAdminPathRunner, store *integrationSessionS
 		return fmt.Errorf("failed to read the session directory: %w", err)
 	}
 
+	var migrationErr error
 	for _, entry := range entries {
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
 			continue
@@ -214,7 +216,8 @@ func cleanSchemaV1Sessions(runner gitAdminPathRunner, store *integrationSessionS
 			closeFile, err := store.lockWriter(session.RepositoryCommonDir)
 			if err != nil {
 				unlock()
-				return err
+				migrationErr = err
+				continue
 			}
 			release := func() { closeFile(); unlock() }
 			// A second startup may have migrated this record while we waited.
@@ -232,13 +235,14 @@ func cleanSchemaV1Sessions(runner gitAdminPathRunner, store *integrationSessionS
 				err = store.save(session)
 				release()
 				if err != nil {
-					return err
+					migrationErr = err
 				}
 				continue
 			}
 			if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 				release()
-				return err
+				migrationErr = err
+				continue
 			}
 			release()
 			continue
@@ -258,7 +262,7 @@ func cleanSchemaV1Sessions(runner gitAdminPathRunner, store *integrationSessionS
 		}
 		os.Remove(path)
 	}
-	return nil
+	return migrationErr
 }
 
 func deleteIntegrationResultRefs(runner gitAdminPathRunner, repoPath, sessionID string) error {

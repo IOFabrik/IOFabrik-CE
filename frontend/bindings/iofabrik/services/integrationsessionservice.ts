@@ -147,8 +147,8 @@ export function ResolveSessionConflictWithSide(sessionID: string, filePath: stri
  * SaveSessionChoice persists selection and whole-file preferences only. An
  * empty choice clears the preference. "select" leaves the preference intact.
  */
-export function SaveSessionChoice(id: string, revision: string, name: string, choice: string): $CancellablePromise<$models.OperationResult> {
-    return $Call.ByID(2718049996, id, revision, name, choice).then(($result: any) => {
+export function SaveSessionChoice(id: string, revision: string, name: string, choice: string, previous: string): $CancellablePromise<$models.OperationResult> {
+    return $Call.ByID(2718049996, id, revision, name, choice, previous).then(($result: any) => {
         return $$createType0($result);
     });
 }

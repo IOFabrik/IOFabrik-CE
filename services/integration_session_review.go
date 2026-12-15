@@ -635,7 +635,7 @@ func (s *IntegrationSessionService) GetSessionReview(id string) SessionReview {
 
 // SaveSessionChoice persists selection and whole-file preferences only. An
 // empty choice clears the preference. "select" leaves the preference intact.
-func (s *IntegrationSessionService) SaveSessionChoice(id, revision, name, choice string) OperationResult {
+func (s *IntegrationSessionService) SaveSessionChoice(id, revision, name, choice, previous string) OperationResult {
 	session, release, err := s.lockSession(id, false)
 	if err != nil {
 		return failedOp(reviewActionError(err))
@@ -659,6 +659,9 @@ func (s *IntegrationSessionService) SaveSessionChoice(id, revision, name, choice
 		}
 		wasReady := session.Review.choicesComplete()
 		if choice != "select" {
+			if file.Choice != previous {
+				return failedOp("This file's choice changed in another window. Check the latest choice and try again.")
+			}
 			if !file.Conflicted || !(choice == "" || choice == "current" && file.Current.State != "unavailable" || choice == "incoming" && file.Incoming.State != "unavailable") {
 				return failedOp("This version is unavailable. Choose a verified version.")
 			}

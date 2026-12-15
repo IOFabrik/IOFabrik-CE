@@ -98,7 +98,8 @@ export default function SessionConflictResolver({ session, renderShell }: {
     setSaving(true);
     setError('');
     try {
-      const result = await SaveSessionChoice(sessionId, review.revision, path, choice);
+      const previous = review.files.find(item => item.path === path)?.choice ?? '';
+      const result = await SaveSessionChoice(sessionId, review.revision, path, choice, previous);
       if (!result.success) {
         setError(result.error || 'Could not save your choice. Try again.');
         setAttempt(n => n + 1);

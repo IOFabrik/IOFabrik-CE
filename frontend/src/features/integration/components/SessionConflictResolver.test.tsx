@@ -52,10 +52,10 @@ describe('Session file review', () => {
     expect(save).toBeDisabled();
     fireEvent.click(screen.getAllByRole('checkbox')[1]);
     await waitFor(() => expect(save).toBeEnabled());
-    expect(api.SaveSessionChoice).toHaveBeenCalledWith('abc', 'stamp', 'a.txt', 'incoming');
+    expect(api.SaveSessionChoice).toHaveBeenCalledWith('abc', 'stamp', 'a.txt', 'incoming', '');
     expect(api.finishRecovery).not.toHaveBeenCalled();
     fireEvent.click((await screen.findAllByRole('checkbox'))[1]);
-    await waitFor(() => expect(api.SaveSessionChoice).toHaveBeenLastCalledWith('abc', 'stamp', 'a.txt', ''));
+    await waitFor(() => expect(api.SaveSessionChoice).toHaveBeenLastCalledWith('abc', 'stamp', 'a.txt', '', 'incoming'));
     await waitFor(() => expect(save).toBeDisabled());
     fireEvent.click((await screen.findAllByRole('checkbox'))[0]);
     await waitFor(() => expect(save).toBeEnabled());

@@ -160,7 +160,7 @@ func (s *IntegrationSessionService) checkLockedProjectWrite(repo, identity strin
 	if err != nil {
 		return err
 	}
-	if sessionUsesOpenProject(active) {
+	if active.SessionID != "" && !(sessionUsesLegacyWorkspace(active) && sameWorkingCopy(repo, active.WorkspacePath)) {
 		return activeReviewError(s.git, active, repo)
 	}
 	state := (&GitService{runner: s.git}).GetMergeState(repo)
@@ -555,12 +555,6 @@ func (s *IntegrationSessionService) RecoverSessions() OperationResult {
 	done := LogMethod("IntegrationSessionService.RecoverSessions", nil)
 
 	outcomes, err := reconcileIntegrationSessions(s.git, s.store)
-	if err != nil {
-		result := failedOp("Couldn't check for unfinished reviews. Everything in your projects is unchanged.")
-		done(result, err)
-		return result
-	}
-
 	recovered := 0
 	for _, outcome := range outcomes {
 		if !outcome.Discarded {
@@ -570,6 +564,11 @@ func (s *IntegrationSessionService) RecoverSessions() OperationResult {
 				s.emit(session)
 			}
 		}
+	}
+	if err != nil {
+		result := failedOp("IOFabrik couldn't check every unfinished review. Wait for other operations to finish, then reopen the project.")
+		done(result, err)
+		return result
 	}
 	if recovered == 0 {
 		result := successOp("No unfinished reviews were found.")
