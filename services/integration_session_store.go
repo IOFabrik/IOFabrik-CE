@@ -84,6 +84,7 @@ type integrationSession struct {
 	DestinationRef        string `json:"destinationRef"`
 	DestinationOID        string `json:"destinationOid"`
 	ResultOID             string `json:"resultOid,omitempty"`
+	UpstreamRemote        string `json:"upstreamRemote,omitempty"`
 	RemoteName            string `json:"remoteName,omitempty"`
 	RemoteDestinationRef  string `json:"remoteDestinationRef,omitempty"`
 	RemoteDestinationOID  string `json:"remoteDestinationOid,omitempty"`

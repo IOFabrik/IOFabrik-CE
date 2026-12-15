@@ -41,28 +41,28 @@ for first-save behavior and pending-choice invalidation.
 
 ## Sync
 
-`ProgressService.SyncWithProgress` coordinates remote updates and publication.
-A branch with an upstream pulls with merge behavior, then pushes to the resolved
-remote target. A branch without an upstream skips the pull and publishes with
-upstream tracking.
+Save project changes before starting Sync. The session service checks the
+current branch, configured upstream and sharing destination. A branch without
+an upstream publishes under its own name and records the new connection.
 
-```text
-The user chooses Sync
-  → Verify a remote exists
-  → Resolve the tracking target, if configured
-  → Start the integration session
-  → With an upstream, pull shared changes
-      → If decisions are needed, pause for Sync review
-      → If the pull fails, report the failure
-  → Push saved work
-      → If publication fails, retain recoverable Sync state
-  → Complete the session and refresh repository state
-```
+A single-branch shallow clone can track only its original branch. After the
+first publication, Sync uses the configured upstream even when Git has no
+local tracking ref for it. Sync preserves the clone's fetch mapping.
 
-Sync uses `git pull --no-rebase --progress` with the resolved remote and refspec.
-When a push fails after session creation, the saved work remains local and the
-user can use Continue Sync. A rejected push requires another Sync attempt;
-the method does not silently retry the pull.
+For a branch with an upstream, Sync fetches the shared revision. A simple
+fast-forward or clean merge normally completes and shares in one action.
+When a conflict needs review, the app prepares the file versions outside
+the open project.
+
+1. Choose one version for each conflict. Close and resume the review as needed.
+2. Choose **Sync** in the viewer to save the merge locally.
+3. Choose **Sync** to share the saved revision or **Keep local** to finish
+   without sharing.
+
+Cancelling a draft leaves project files alone. Cancelling a merge that already
+started requires confirmation and verified files. A failed push leaves the
+local save available for retry. See [IntegrationSessionService](../backend/services/IntegrationSessionService.md)
+for recovery checks.
 
 ## Share
 

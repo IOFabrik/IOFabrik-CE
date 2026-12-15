@@ -68,7 +68,8 @@ func (s *IntegrationSessionService) newSync(repo string, target syncTarget) (int
 		SourceRef:             target.sourceRef,
 		SourceOID:             target.sourceOID,
 		FeatureOIDBeforeMerge: target.sourceOID,
-		DestinationRef:        target.remoteTrackingRef,
+		DestinationRef:        target.pullRef,
+		UpstreamRemote:        target.pullRemoteName,
 		RemoteDestinationRef:  target.remoteTrackingRef,
 		RemoteName:            target.pushRemoteName,
 		ShareRef:              target.shareRef,
@@ -204,9 +205,9 @@ func resolveSyncTarget(runner *CommandRunner, repoPath string) (syncTarget, erro
 	}
 	branch := strings.TrimPrefix(target.sourceRef, "refs/heads/")
 	target.sourceOID = strings.TrimSpace(runner.RunGit(repoPath, "rev-parse", "--verify", target.sourceRef+"^{commit}").Stdout)
-	target.pullRemoteName = strings.TrimSpace(runner.RunGit(repoPath, "config", "--get", "branch."+branch+".remote").Stdout)
-	target.pullRef = strings.TrimSpace(runner.RunGit(repoPath, "config", "--get", "branch."+branch+".merge").Stdout)
-	if target.sourceOID == "" || target.pullRef != "" && (target.pullRemoteName == "" || !strings.HasPrefix(target.pullRef, "refs/heads/") || strings.ContainsAny(target.pullRef, "\r\n")) {
+	var ok bool
+	target.pullRemoteName, target.pullRef, ok = configuredBranchUpstream(runner, repoPath, branch)
+	if target.sourceOID == "" || !ok || target.pullRemoteName == "." {
 		return target, fmt.Errorf("The branch's Sync connection could not be read. Check Repository Settings and try again.")
 	}
 	first := target.pullRef == ""
@@ -223,9 +224,11 @@ func resolveSyncTarget(runner *CommandRunner, repoPath string) (syncTarget, erro
 	}
 	target.remoteTrackingRef = strings.TrimSpace(runner.RunGit(repoPath, "for-each-ref", "--format=%(upstream)", target.sourceRef).Stdout)
 	if target.remoteTrackingRef == "" {
-		target.remoteTrackingRef = "refs/remotes/" + target.pullRemoteName + "/" + strings.TrimPrefix(target.pullRef, "refs/heads/")
-	}
-	if !strings.HasPrefix(target.remoteTrackingRef, "refs/remotes/") || strings.ContainsAny(target.remoteTrackingRef, "\r\n") {
+		// A custom fetch mapping may already use origin/<branch> for another
+		// branch. Keep the fetched commit available for recovery in a private ref.
+		key := sha256.Sum256([]byte(target.pullRemoteName + "\x00" + target.pullRef))
+		target.remoteTrackingRef = fmt.Sprintf("refs/iofabrik/sync/%x", key)
+	} else if !strings.HasPrefix(target.remoteTrackingRef, "refs/remotes/") || strings.ContainsAny(target.remoteTrackingRef, "\r\n") {
 		return target, fmt.Errorf("Check the remote branch in Repository Settings before syncing.")
 	}
 	return target, nil
@@ -322,7 +325,8 @@ func checkSyncShare(git *CommandRunner, session integrationSession) error {
 	target, err := resolveSyncTarget(git, repo)
 	if err != nil || target.sourceRef != session.SourceRef || target.sourceOID != session.FeatureOIDAfterMerge ||
 		target.pushRemoteName != session.RemoteName || target.shareRef != session.ShareRef ||
-		(target.pullRef == "") != (session.RemoteDestinationRef == "") || target.remoteTrackingRef != session.RemoteDestinationRef || target.pushIdentity != session.PushIdentity {
+		target.remoteTrackingRef != session.RemoteDestinationRef || target.pushIdentity != session.PushIdentity ||
+		session.UpstreamRemote != "" && (target.pullRemoteName != session.UpstreamRemote || target.pullRef != session.DestinationRef) {
 		return fmt.Errorf("The branch, saved work, or sharing destination changed. Choose Keep local, then start a new Sync.")
 	}
 	return nil

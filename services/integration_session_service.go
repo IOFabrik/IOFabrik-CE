@@ -541,7 +541,7 @@ func (s *IntegrationSessionService) completeOpenProjectMerge(session *integratio
 
 	args := []string{"commit", "--no-edit"}
 	if session.Plan != nil {
-		args = []string{"commit", "-m", "Merge " + strings.TrimPrefix(session.RemoteDestinationRef, "refs/remotes/") + " into " + strings.TrimPrefix(session.SourceRef, "refs/heads/")}
+		args = []string{"commit", "-m", "Merge " + integrationUpstream(*session) + " into " + strings.TrimPrefix(session.SourceRef, "refs/heads/")}
 	}
 	commit := runner.RunGit(repo, args...)
 	if !commit.Success {
@@ -1046,7 +1046,7 @@ func (s *IntegrationSessionService) snapshot(session integrationSession) Integra
 	var share, upstream string
 	if sessionIsDefaultSync(session) {
 		share = session.RemoteName + "/" + strings.TrimPrefix(session.ShareRef, "refs/heads/")
-		upstream = strings.TrimPrefix(session.DestinationRef, "refs/remotes/")
+		upstream = integrationUpstream(session)
 	}
 	return IntegrationSessionSnapshot{
 		SessionID:        session.SessionID,
@@ -1065,6 +1065,13 @@ func (s *IntegrationSessionService) snapshot(session integrationSession) Integra
 		Error:            session.Error,
 		UpdatedAt:        session.UpdatedAt,
 	}
+}
+
+func integrationUpstream(session integrationSession) string {
+	if session.UpstreamRemote != "" {
+		return session.UpstreamRemote + "/" + integrationDestinationBranch(session)
+	}
+	return strings.TrimPrefix(session.DestinationRef, "refs/remotes/")
 }
 
 func integrationDestinationBranch(session integrationSession) string {
