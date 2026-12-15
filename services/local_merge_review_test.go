@@ -155,12 +155,21 @@ func TestLocalMergeReviewBlocksTargetReservedByDetachedWorktree(t *testing.T) {
 	other := filepath.Join(t.TempDir(), "other copy")
 	runGitCmd(t, repo, "worktree", "add", other, "main")
 	runGitCmd(t, other, "bisect", "start", "HEAD", "HEAD~3")
+	if err := os.Rename(other, other+"-offline"); err != nil {
+		t.Fatal(err)
+	}
 	if got := service.ApplyLocalMergeReview(repo, review.ID, nil); got.Reason != "target_open_elsewhere" ||
 		revParse(t, repo, "main") != review.TargetRevision {
 		t.Fatalf("a detached operation owns main: %+v", got)
 	}
+	if err := os.Rename(other+"-offline", other); err != nil {
+		t.Fatal(err)
+	}
 	runGitCmd(t, other, "bisect", "reset")
 	runGitCmd(t, other, "switch", "--detach")
+	if err := os.Rename(other, other+"-offline"); err != nil {
+		t.Fatal(err)
+	}
 	if got := service.ApplyLocalMergeReview(repo, review.ID, nil); got.State != "applied" {
 		t.Fatalf("an ordinary detached copy must not reserve main: %+v", got)
 	}
@@ -420,6 +429,85 @@ func TestLocalMergeReviewUsesOriginalRenamePathsAndSkipsEmptyResult(t *testing.T
 	result = service.ApplyLocalMergeReview(repo, review.ID, []LocalMergeChoice{{Path: review.Files[0].Path, Side: "incoming"}})
 	if result.State != "applied" || runGitOutput(t, repo, "ls-tree", "--name-only", "main") != "incoming.txt\nshared.txt\n" {
 		t.Fatalf("whole-file rename kept the wrong paths: %+v", result)
+	}
+}
+
+func TestLocalMergeReviewRenameAcrossMultipleMergeBases(t *testing.T) {
+	service := newTestIntegrationService(t)
+	repo := newFeatureBranchRepo(t)
+	base := "a\nb\nc\nd\ne\nf\ng\nh\n"
+	commitFileAt(t, repo, "F", base, "common")
+	runGitCmd(t, repo, "branch", "-f", "main", "HEAD")
+	runGitCmd(t, repo, "commit", "--allow-empty", "-m", "X")
+	x := revParse(t, repo, "HEAD")
+	runGitCmd(t, repo, "switch", "main")
+	runGitCmd(t, repo, "commit", "--allow-empty", "-m", "Y")
+	y := revParse(t, repo, "HEAD")
+	runGitCmd(t, repo, "merge", "--no-edit", x)
+	runGitCmd(t, repo, "mv", "F", "G")
+	commitFileAt(t, repo, "G", strings.Replace(base, "d", "target", 1), "rename and edit")
+	runGitCmd(t, repo, "switch", "feature")
+	runGitCmd(t, repo, "merge", "--no-edit", y)
+	commitFileAt(t, repo, "F", strings.Replace(base, "d", "source", 1), "source edit")
+	review := service.PrepareLocalMergeReview(repo, "feature", "main")
+	if len(review.Files) != 1 || !review.Files[0].Conflicted || review.Files[0].Incoming.Path != "F" || review.Files[0].Incoming.State != "present" {
+		t.Fatalf("the incoming file was mistaken for a deletion: %+v", review)
+	}
+	got := service.ApplyLocalMergeReview(repo, review.ID, []LocalMergeChoice{{Path: review.Files[0].Path, Side: "incoming"}})
+	if got.State != "applied" || revParse(t, repo, "main^{tree}") != revParse(t, repo, "feature^{tree}") {
+		t.Fatalf("expected the original source path and content: %+v", got)
+	}
+}
+
+func TestLocalMergeReviewChecksAmbiguousRenameAgainstConflictStages(t *testing.T) {
+	service := newTestIntegrationService(t)
+	repo := newFeatureBranchRepo(t)
+	base := "a\nb\nc\nd\ne\nf\ng\nh\n"
+	commitFileAt(t, repo, "A", base, "first copy")
+	commitFileAt(t, repo, "B", base, "second copy")
+	runGitCmd(t, repo, "branch", "-f", "main", "HEAD")
+	commitFileAt(t, repo, "B", strings.Replace(base, "d", "source", 1), "source edit")
+	runGitCmd(t, repo, "switch", "main")
+	for _, pair := range [][2]string{{"A", "C"}, {"B", "D"}} {
+		runGitCmd(t, repo, "mv", pair[0], pair[1])
+		commitFileAt(t, repo, pair[1], strings.Replace(base, "d", "target", 1), "rename and edit")
+	}
+	runGitCmd(t, repo, "switch", "feature")
+	review := service.PrepareLocalMergeReview(repo, "feature", "main")
+	if len(review.Files) != 1 || !review.Files[0].Conflicted {
+		t.Fatalf("expected one rename conflict: %+v", review)
+	}
+	file := review.Files[0]
+	got := service.ApplyLocalMergeReview(repo, review.ID, []LocalMergeChoice{{Path: file.Path, Side: "incoming"}})
+	if file.Incoming.State == "unavailable" && got.Reason == "choices_invalid" {
+		return
+	}
+	if file.Incoming.Path != "B" || got.State != "applied" || revParse(t, repo, "main:B") != revParse(t, repo, "feature:B") {
+		t.Fatalf("the conflict was paired with an unrelated copy: %+v, %+v", file, got)
+	}
+}
+
+func TestLocalMergeReviewRejectsUnrepresentedDirectoryConflict(t *testing.T) {
+	service := newTestIntegrationService(t)
+	repo := newFeatureBranchRepo(t)
+	commitFileAt(t, repo, "old/a", "a\n", "first file")
+	commitFileAt(t, repo, "old/b", "b\n", "second file")
+	runGitCmd(t, repo, "branch", "-f", "main", "HEAD")
+	commitFileAt(t, repo, "old/c", "c\n", "add in original directory")
+	commitFileAt(t, repo, "shared.txt", "source\n", "source edit")
+	runGitCmd(t, repo, "switch", "main")
+	for _, dir := range []string{"left", "right"} {
+		if err := os.Mkdir(filepath.Join(repo, dir), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runGitCmd(t, repo, "mv", "old/a", "left/a")
+	runGitCmd(t, repo, "mv", "old/b", "right/b")
+	commitFileAt(t, repo, "shared.txt", "target\n", "split directory and edit")
+	runGitCmd(t, repo, "switch", "feature")
+	review := service.PrepareLocalMergeReview(repo, "feature", "main")
+	if review.ID != "" || review.Status.Reason != "unsupported_conflict" {
+		t.Fatalf("unresolved directory location was not blocked: %+v", review)
 	}
 }
 

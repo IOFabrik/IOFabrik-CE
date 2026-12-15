@@ -64,8 +64,12 @@ func (d *localMergeDraft) capture(runner *CommandRunner, bases []string) bool {
 		return false
 	}
 	unmerged, err := parseUnmergedEntries(mergeTreeConflictRecords(merge.Stdout))
-	if err != nil || (!merge.Success && len(unmerged) == 0) {
+	if err != nil {
 		return false
+	}
+	stages := make(map[string]unmergedPath, len(unmerged))
+	for _, conflict := range unmerged {
+		stages[conflict.path] = conflict
 	}
 	sourceEntries, sourceOK := readLocalMergeTree(runner, repo, source)
 	mergedEntries, mergedOK := readLocalMergeTree(runner, repo, d.mergedTree)
@@ -93,11 +97,30 @@ func (d *localMergeDraft) capture(runner *CommandRunner, bases []string) bool {
 				}
 			}
 		}
+	} else if len(unmerged) > 0 {
+		// With multiple bases Git builds a virtual ancestor. Compare the
+		// tips for rename candidates and require the exact conflict stage.
+		files, err := localMergeFileChanges(runner, repo, target, source)
+		if err != nil {
+			return false
+		}
+		for _, file := range files {
+			if file.Status != "renamed" {
+				continue
+			}
+			if stage, ok := stages[file.OldPath].stages[conflictStageTheirs]; ok && stage.oid == sourceEntries[file.Path].oid && mergedEntries[file.Path].oid == "" {
+				linkLocalMergePaths(related, []string{file.OldPath, file.Path})
+			}
+			if stage, ok := stages[file.Path].stages[conflictStageOurs]; ok && stage.oid == targetEntries[file.OldPath].oid && mergedEntries[file.OldPath].oid == "" {
+				linkLocalMergePaths(related, []string{file.OldPath, file.Path})
+			}
+		}
 	}
 	// Some structural conflicts report extra paths outside the unmerged index
 	// entries. Link them before interpreting stage absence as a deletion.
 	relocated := make(map[string]string)
-	if !merge.Success && !linkLocalMergeConflictRecords(related, relocated, records) {
+	if !merge.Success && (len(unmerged) == 0 || !linkLocalMergeConflictRecords(related, relocated, stages, records)) {
+		d.review.Status = localMergeStatus("blocked", "unsupported_conflict", "This merge has a conflict that cannot be resolved by choosing file versions. Resolve the file locations on the branches, then refresh the review.")
 		return false
 	}
 	groups := make(map[string]bool)
@@ -108,8 +131,8 @@ func (d *localMergeDraft) capture(runner *CommandRunner, bases []string) bool {
 		}
 		paths := collectLocalMergePaths(related, groups, conflict.path)
 		baseVersion, _ := captureLocalMergeVersion(base, conflict.path, paths, baseEntries)
-		current, currentEntry := captureLocalMergeVersion(target, conflict.path, paths, targetEntries)
-		incoming, incomingEntry := captureLocalMergeVersion(source, conflict.path, paths, sourceEntries)
+		current, currentEntry := captureLocalMergeSide(target, paths, targetEntries, stages, conflictStageOurs)
+		incoming, incomingEntry := captureLocalMergeSide(source, paths, sourceEntries, stages, conflictStageTheirs)
 		file := LocalMergeFile{
 			Path: conflict.path, Status: "modified", Conflicted: true,
 			Base: baseVersion, Current: current, Incoming: incoming,
@@ -225,6 +248,21 @@ func captureLocalMergeVersion(revision, fallback string, paths []string, entries
 	return version, entry
 }
 
+func captureLocalMergeSide(revision string, paths []string, entries map[string]localMergeEntry, stages map[string]unmergedPath, side int) (LocalMergeVersion, localMergeEntry) {
+	version, entry := captureLocalMergeVersion(revision, paths[0], paths, entries)
+	// Rename detection in diff and merge-tree can pair identical files
+	// differently. Never treat a recorded stage as a deletion or substitute
+	// another branch file just because diff suggested its name.
+	for _, path := range paths {
+		stage, ok := stages[path].stages[side]
+		if ok && (version.State == "absent" || version.Path != path && (stage.oid != entry.oid || stage.mode != entry.mode)) {
+			version.State, version.Fingerprint, version.Error = "unavailable", "", "Could not verify the original file for this rename. Check the names on both branches and refresh the review."
+			return version, localMergeEntry{}
+		}
+	}
+	return version, entry
+}
+
 func verifyLocalMergeSides(runner *CommandRunner, d *localMergeDraft) bool {
 	// Object IDs are already in the captured trees. Batch-check local
 	// availability so a partial clone cannot offer an unreadable resolution.
@@ -278,7 +316,7 @@ func linkLocalMergePaths(related map[string][]string, paths []string) {
 	}
 }
 
-func linkLocalMergeConflictRecords(related map[string][]string, relocated map[string]string, records string) bool {
+func linkLocalMergeConflictRecords(related map[string][]string, relocated map[string]string, stages map[string]unmergedPath, records string) bool {
 	_, messages, ok := strings.Cut(records, "\x00\x00")
 	if !ok {
 		return false
@@ -289,7 +327,19 @@ func linkLocalMergeConflictRecords(related map[string][]string, relocated map[st
 		if err != nil || count < 1 || count > len(fields)-3 {
 			return false
 		}
-		if strings.HasPrefix(fields[count+1], "CONFLICT (") {
+		if strings.HasPrefix(fields[count+1], "CONFLICT") {
+			// A directory split, for example, can have a message but no
+			// unmerged file to represent the required location decision.
+			represented := false
+			for _, path := range fields[1 : count+1] {
+				if _, ok := stages[path]; ok {
+					represented = true
+					break
+				}
+			}
+			if !represented {
+				return false
+			}
 			linkLocalMergePaths(related, fields[1:count+1])
 		}
 		if count == 2 && fields[count+1] == "CONFLICT (file/directory)" {

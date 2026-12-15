@@ -105,6 +105,10 @@ func (s *IntegrationSessionService) PrepareLocalMergeReview(repoPath, expectedSo
 		sourceRef: sourceRef, targetRef: targetRef, generation: generation,
 	}
 	if !mergeBases.Success || !draft.capture(runner, strings.Fields(mergeBases.Stdout)) {
+		if draft.review.Status.Reason != "" {
+			review.Status = draft.review.Status
+			return review
+		}
 		review.Status = localMergeStatus("error", "preparation_failed", "The merge review could not be prepared. Check that the project files are available, then refresh the review.")
 		return review
 	}
@@ -309,18 +313,31 @@ func (d *localMergeDraft) status(runner *CommandRunner, resultTree string) Local
 
 func (d *localMergeDraft) targetInUse(runner *CommandRunner) (bool, error) {
 	owner, detached, err := destinationWorktrees(runner, d.repoPath, d.targetRef)
-	if err != nil || owner != "" {
+	if err != nil || owner != "" || !detached {
 		return owner != "", err
 	}
-	for _, path := range detached {
+	// A linked copy can be offline. Git keeps its operation state in the
+	// shared repository, even when its working directory is unavailable.
+	common, err := gitCommonDirPath(runner, d.repoPath)
+	if err != nil {
+		return false, err
+	}
+	dirs := []string{common}
+	worktrees := filepath.Join(common, "worktrees")
+	entries, err := os.ReadDir(worktrees)
+	if err != nil && !os.IsNotExist(err) {
+		return false, err
+	}
+	for _, entry := range entries {
+		if entry.IsDir() {
+			dirs = append(dirs, filepath.Join(worktrees, entry.Name()))
+		}
+	}
+	for _, dir := range dirs {
 		// Git detaches HEAD during these operations but still owns the
 		// original branch, and may update additional branches on completion.
-		paths, err := gitAdminPaths(runner, path, "BISECT_START", "rebase-merge/head-name", "rebase-apply/head-name", "rebase-merge/update-refs")
-		if err != nil {
-			return false, err
-		}
-		for i, name := range paths {
-			data, present, err := readComparisonMetadata(context.Background(), name)
+		for _, name := range []string{"BISECT_START", "rebase-merge/head-name", "rebase-apply/head-name", "rebase-merge/update-refs"} {
+			data, present, err := readComparisonMetadata(context.Background(), filepath.Join(dir, name))
 			if err != nil {
 				return false, err
 			}
@@ -329,7 +346,7 @@ func (d *localMergeDraft) targetInUse(runner *CommandRunner) (bool, error) {
 			}
 			for line := range strings.Lines(string(data)) {
 				ref := strings.TrimRight(line, "\r\n")
-				if ref == d.targetRef || i == 0 && ref == d.review.TargetBranch {
+				if ref == d.targetRef || name == "BISECT_START" && ref == d.review.TargetBranch {
 					return true, nil
 				}
 			}

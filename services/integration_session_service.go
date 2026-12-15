@@ -832,10 +832,10 @@ func (s *IntegrationSessionService) cleanUpAfterFinish(session integrationSessio
 
 // A detached worktree can still reserve a branch for an operation. It must
 // never be treated as a checked-out destination by recovery.
-func destinationWorktrees(runner gitAdminPathRunner, repoPath string, destinationRef string) (owner string, detached []string, err error) {
+func destinationWorktrees(runner gitAdminPathRunner, repoPath string, destinationRef string) (owner string, detached bool, err error) {
 	result := runner.RunGit(repoPath, "worktree", "list", "--porcelain", "-z")
 	if !result.Success {
-		return "", nil, fmt.Errorf("failed to list working copies: %s", getErrorMessage(result))
+		return "", false, fmt.Errorf("failed to list working copies: %s", getErrorMessage(result))
 	}
 
 	current := ""
@@ -845,10 +845,10 @@ func destinationWorktrees(runner gitAdminPathRunner, repoPath string, destinatio
 			continue
 		}
 		if branch, found := strings.CutPrefix(line, "branch "); found && branch == destinationRef {
-			return current, nil, nil
+			return current, detached, nil
 		}
 		if line == "detached" {
-			detached = append(detached, current)
+			detached = true
 		}
 	}
 	return "", detached, nil
