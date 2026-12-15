@@ -92,6 +92,25 @@ describe('shared review prototype', () => {
     expect(current(state).choices).toEqual({});
   });
 
+  it('treats Git paths that match Object properties as file names', async () => {
+    const id = 'merge-main';
+    const evidence = await fixture(id);
+    const clean = { ...evidence.files.find(file => file.id === 'mixer')!, id: 'constructor', path: 'constructor' };
+    const conflict = { ...evidence.files.find(file => file.id === 'settings')!, id: '__proto__', path: '__proto__' };
+    const captured = { ...evidence, files: [clean, conflict] };
+    let state = reviewReducer(initialReviewState, { type: 'open', subject: subject(id) });
+    state = reviewReducer(state, { type: 'start', subjectId: id, attempt: 1 });
+    state = reviewReducer(state, { type: 'succeeded', subjectId: id, attempt: 1, evidence: captured });
+    expect(current(state).choices[clean.id]).toBeUndefined();
+    expect(current(state).choices[conflict.id]).toBeUndefined();
+
+    state = reviewReducer(state, { type: 'select-file', fileId: conflict.id });
+    state = reviewReducer(state, { type: 'choose', side: 'incoming', checked: true });
+    expect(current(state).choices[conflict.id]).toBe('incoming');
+    state = reviewReducer(state, { type: 'choose', side: 'incoming', checked: false });
+    expect(current(state).choices[conflict.id]).toBeUndefined();
+  });
+
   it('keeps stale evidence and the active view after failure, then replaces evidence and rechecks inputs together', async () => {
     const id = 'merge-main';
     let state = await open(id);
@@ -141,6 +160,24 @@ describe('shared review prototype', () => {
     expect(current(state)).toMatchObject({ stale: true, selectedFileId: 'mixer' });
     expect(current(state).evidence).toBe(previous.evidence);
     expect(current(state).view).toBe(previous.view);
+  });
+
+  it('keeps a pinned revision stale across targets and permits its explicit refresh to finish', async () => {
+    const id = 'merge-main';
+    let state = await open(id);
+    const revision = current(state).evidence!.revision;
+    state = reviewReducer(state, { type: 'mark-stale', revision });
+    state = await open('merge-release', state);
+    expect(reviewReducer(state, { type: 'mark-stale', revision })).toBe(state);
+    state = reviewReducer(state, { type: 'open', subject: subject(id) });
+    expect(current(state).stale).toBe(true);
+
+    state = reviewReducer(state, { type: 'start', subjectId: id, attempt: 2 });
+    state = reviewReducer(state, { type: 'mark-stale', revision });
+    expect(current(state).checking).toBe(true);
+    const evidence = await fixture(id, 2);
+    state = reviewReducer(state, { type: 'succeeded', subjectId: id, attempt: 2, evidence });
+    expect(current(state)).toMatchObject({ evidence, stale: false });
   });
 
   it('requires opening Raw after Pretty fails and verifies each selectable version independently', async () => {

@@ -171,8 +171,8 @@ func (g *GitService) comparisonLFSRenames(ctx context.Context, repo string, file
 	return result, nil
 }
 
-// comparisonCheckoutContent retains built-in checkout EOL conversion. The
-// operation-local runner disables every configured external driver beforehand.
+// comparisonCheckoutContent uses checkout conversions unless the review pins
+// stored bytes. The local read disables configured external drivers in either case.
 func (g *GitService) comparisonCheckoutContent(ctx context.Context, repo, revision, name, oid string) ([]byte, ComparisonSourceKind, error) {
 	size := g.comparisonGit(ctx, repo, "cat-file", "-s", oid)
 	n, err := strconv.ParseInt(strings.TrimSpace(size.Stdout), 10, 64)
@@ -183,6 +183,10 @@ func (g *GitService) comparisonCheckoutContent(ctx context.Context, repo, revisi
 		return nil, ComparisonSourceUnavailable, errViewerTooLarge
 	}
 	args := []string{"cat-file", "--filters", revision + ":" + name}
+	if g.runner.exactObjects {
+		// Unsaved checkout attributes must not reinterpret a reviewed blob.
+		args = []string{"cat-file", "blob", oid}
+	}
 	data, err := g.comparisonViewerBytes(ctx, repo, args...)
 	if err != nil {
 		return nil, ComparisonSourceUnavailable, err

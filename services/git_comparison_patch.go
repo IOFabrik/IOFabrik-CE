@@ -49,7 +49,7 @@ func (g *GitService) capturedTextPatches(ctx context.Context, inputs []capturedP
 			result.HasError, result.Error = true, errViewerTooLarge.Error()
 		case old.State == "unavailable" || current.State == "unavailable":
 			result.HasError, result.Error = true, "The text comparison is unavailable because a version could not be read. Reload to try again."
-		case strings.IndexByte(old.Content, 0) >= 0 || strings.IndexByte(current.Content, 0) >= 0:
+		case old.Binary != nil || current.Binary != nil || strings.IndexByte(old.Content, 0) >= 0 || strings.IndexByte(current.Content, 0) >= 0:
 			result.Binary = true
 		case old.Content == current.Content && old.State == current.State && old.Path == current.Path:
 		default:
