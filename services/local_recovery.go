@@ -329,9 +329,21 @@ func (g *GitService) ResolveRecoveryFile(repo, token, revision, path, side strin
 			} else if side != "current" {
 				return failedOp(reviewChanged)
 			}
+			// Materializing an LFS payload and running the clean filter can
+			// take time. Recheck the operation, stages and working bytes at
+			// the last point before replacing or deleting the file.
+			unchanged := func() bool {
+				current, ok := g.currentLocalOperation(repo, state.operationFile())
+				if !ok || current.Token != token {
+					return false
+				}
+				stamp, err := reviewRevision(g.runner, repo)
+				_, pathErr := safeConflictDestination(repo, path)
+				return err == nil && stamp == revision && pathErr == nil
+			}
 			defer g.publishRepoMutation(repo, RepoMutationMerge)
-			if result := g.resolveConflictWithStage(repo, path, stage, side, true); !result.Success {
-				if result.Error == conflictFilterChanged {
+			if result := g.resolveConflictWithStage(repo, path, stage, side, unchanged); !result.Success {
+				if result.Error == conflictFilterChanged || result.Error == reviewChanged {
 					return result
 				}
 				return failedOp("Could not save this file choice. Check the file and reopen the review.")

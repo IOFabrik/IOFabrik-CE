@@ -2980,7 +2980,7 @@ func (g *GitService) ResolveConflictKeepOurs(repoPath string, filePath string) O
 		return failedOp("File path is required")
 	}
 
-	return g.resolveConflictWithStage(repoPath, filePath, 2, "current", g.conflictOperationActive(repoPath, true))
+	return g.resolveConflictWithStage(repoPath, filePath, 2, "current", nil)
 }
 
 // ResolveConflictKeepTheirs resolves a conflict by keeping their version.
@@ -2998,7 +2998,7 @@ func (g *GitService) ResolveConflictKeepTheirs(repoPath string, filePath string)
 		return failedOp("File path is required")
 	}
 
-	return g.resolveConflictWithStage(repoPath, filePath, 3, "incoming", g.conflictOperationActive(repoPath, true))
+	return g.resolveConflictWithStage(repoPath, filePath, 3, "incoming", nil)
 }
 
 // ResolveConflictKeepBoth resolves a conflict by keeping both versions.
@@ -3725,6 +3725,12 @@ func (g *GitService) RevertCommit(repoPath string, commitHash string) OperationR
 	// Check for clean working tree
 	if err := g.requireCleanWorkingTree(repoPath); err != nil {
 		return failedOp(err.Error())
+	}
+
+	// A conflict must be recoverable on the branch that started the restore.
+	branch := g.runner.RunGit(repoPath, "symbolic-ref", "--quiet", "HEAD")
+	if !branch.Success || !strings.HasPrefix(branch.Stdout, "refs/heads/") {
+		return failedOp("Switch to a branch before restoring a save.")
 	}
 
 	// Check if already in a stuck state (merge, rebase, cherry-pick, revert, etc.)

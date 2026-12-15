@@ -31,13 +31,13 @@ func (g *GitService) conflictOperationActive(repoPath string, includeRebase bool
 		(includeRebase && state.InRebase)
 }
 
-func (g *GitService) resolveConflictWithStage(repoPath string, filePath string, stage int, sideName string, inOperation bool) OperationResult {
+func (g *GitService) resolveConflictWithStage(repoPath string, filePath string, stage int, sideName string, unchanged func() bool) OperationResult {
 	normalizedPath := filepath.ToSlash(filePath)
 	destination, err := safeConflictDestination(repoPath, normalizedPath)
 	if err != nil {
 		return failedOp("Invalid conflict path")
 	}
-	if !inOperation {
+	if unchanged == nil && !g.conflictOperationActive(repoPath, true) {
 		return failedOp("No merge in progress - cannot resolve conflict")
 	}
 	entries, err := g.loadConflictStageEntries(repoPath, normalizedPath)
@@ -49,6 +49,9 @@ func (g *GitService) resolveConflictWithStage(repoPath string, filePath string, 
 	}
 	entry, present := entries[stage]
 	if !present {
+		if unchanged != nil && !unchanged() {
+			return failedOp(reviewChanged)
+		}
 		if removeErr := os.Remove(destination); removeErr != nil && !os.IsNotExist(removeErr) {
 			return failedOp("Failed to apply the selected deletion: " + removeErr.Error())
 		}
@@ -67,7 +70,27 @@ func (g *GitService) resolveConflictWithStage(repoPath string, filePath string, 
 	if entry.mode == "100755" {
 		mode = 0755
 	}
-	err = replaceConflictFile(destination, mode, func(out *os.File) error {
+	// A crash must not leave an untracked candidate that blocks recovery.
+	// Linked worktrees can be on a different volume from their Git directory.
+	dir, err := gitDirPath(g.runner, repoPath)
+	if err != nil {
+		return failedOp(reviewUnreadable)
+	}
+	gitID, gitErr := previewFileIdentity(dir)
+	workID, workErr := previewFileIdentity(filepath.Dir(destination))
+	if gitErr != nil || workErr != nil {
+		return failedOp(reviewUnreadable)
+	}
+	gitVolume, _, _ := strings.Cut(gitID, ":")
+	workVolume, _, _ := strings.Cut(workID, ":")
+	if gitVolume != workVolume {
+		dir, err = os.MkdirTemp(filepath.Dir(filepath.Clean(repoPath)), ".iofabrik-recovery-*")
+		if err != nil {
+			return failedOp(reviewUnreadable)
+		}
+		defer os.Remove(dir)
+	}
+	err = replaceConflictFile(dir, destination, mode, unchanged, func(out *os.File) error {
 		var digest acdpair.Digest
 		var pointer bool
 		var err error
@@ -94,8 +117,8 @@ func (g *GitService) resolveConflictWithStage(repoPath string, filePath string, 
 		return nil
 	})
 	if err != nil {
-		if err.Error() == conflictFilterChanged {
-			return failedOp(conflictFilterChanged)
+		if err.Error() == conflictFilterChanged || err.Error() == reviewChanged {
+			return failedOp(err.Error())
 		}
 		return failedOp("Failed to write the selected file version: " + err.Error())
 	}
@@ -129,17 +152,17 @@ func safeConflictDestination(repoPath string, relativePath string) (string, erro
 }
 
 func writeResolvedConflictFile(destination string, content []byte, mode os.FileMode) error {
-	return replaceConflictFile(destination, mode, func(out *os.File) error {
+	return replaceConflictFile(filepath.Dir(destination), destination, mode, nil, func(out *os.File) error {
 		_, err := out.Write(content)
 		return err
 	})
 }
 
-func replaceConflictFile(destination string, mode os.FileMode, write func(*os.File) error) error {
+func replaceConflictFile(dir, destination string, mode os.FileMode, unchanged func() bool, write func(*os.File) error) error {
 	if info, statErr := os.Lstat(destination); statErr == nil && info.Mode()&os.ModeSymlink != 0 {
 		return fmt.Errorf("cannot replace a symbolic link while resolving a conflict")
 	}
-	temporary, err := os.CreateTemp(filepath.Dir(destination), ".iofabrik-conflict-*")
+	temporary, err := os.CreateTemp(dir, ".iofabrik-conflict-*")
 	if err != nil {
 		return err
 	}
@@ -153,6 +176,9 @@ func replaceConflictFile(destination string, mode os.FileMode, write func(*os.Fi
 	}
 	if closeErr := temporary.Close(); err == nil {
 		err = closeErr
+	}
+	if err == nil && unchanged != nil && !unchanged() {
+		return fmt.Errorf(reviewChanged)
 	}
 	if err == nil {
 		err = replaceFileAtomic(temporaryPath, destination)

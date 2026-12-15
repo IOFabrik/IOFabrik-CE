@@ -348,3 +348,110 @@ func TestLocalRecoveryChecksCleanFilterBeforeReplacing(t *testing.T) {
 		t.Fatal(r)
 	}
 }
+
+func TestLocalRecoveryRechecksChoiceBeforeInstall(t *testing.T) {
+	for _, scenario := range []string{"worktree", "index", "temporary"} {
+		t.Run(scenario, func(t *testing.T) {
+			repo := newFeatureBranchRepo(t)
+			middle := commitFileAt(t, repo, "shared.txt", "middle\n", "middle")
+			before := commitFileAt(t, repo, "shared.txt", "latest\n", "latest")
+			g := recoveryGit(t)
+			if g.RevertCommit(repo, middle).Success {
+				t.Fatal("expected a restore conflict")
+			}
+			review := g.GetLocalRecovery(repo)
+			if review.Error != "" {
+				t.Fatal(review)
+			}
+			stages := runGitOutput(t, repo, "ls-files", "-u")
+			original, err := os.ReadFile(filepath.Join(repo, "shared.txt"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Git checks the candidate's bytes after reading the chosen version.
+			// Use that point to simulate another application saving the file.
+			filter := "cat; git ls-files --others --exclude-standard > .git/observed"
+			switch scenario {
+			case "worktree":
+				filter += "; printf 'outside edit' > shared.txt"
+			case "index":
+				filter += "; git update-index --add --cacheinfo 100644," + revParse(t, repo, "HEAD:shared.txt") + ",shared.txt"
+			}
+			runGitCmd(t, repo, "config", "filter.race.clean", filter)
+			if err := os.WriteFile(filepath.Join(repo, ".git", "info", "attributes"), []byte("shared.txt filter=race\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			result := g.ResolveRecoveryFile(repo, review.Token, review.Revision, "shared.txt", "incoming")
+			observed, err := os.ReadFile(filepath.Join(repo, ".git", "observed"))
+			if err != nil {
+				t.Fatal("candidate was not checked", err)
+			}
+			if scenario == "temporary" {
+				if !result.Success || len(observed) != 0 {
+					t.Fatalf("interrupted write would leave untracked files %q: %+v", observed, result)
+				}
+				return
+			}
+			if result.Success || revParse(t, repo, "HEAD") != before {
+				t.Fatal("accepted a stale decision", result)
+			}
+			want := string(original)
+			if scenario == "worktree" {
+				want = "outside edit"
+				if runGitOutput(t, repo, "ls-files", "-u") != stages {
+					t.Fatal("changed the original conflict stages")
+				}
+			} else if revParse(t, repo, ":shared.txt") != revParse(t, repo, "HEAD:shared.txt") {
+				t.Fatal("overwrote the outside index change")
+			}
+			if data, err := os.ReadFile(filepath.Join(repo, "shared.txt")); err != nil || string(data) != want {
+				t.Fatalf("overwrote the working file: %q, %v", data, err)
+			}
+		})
+	}
+}
+
+func TestLocalRecoveryRejectsDetachedRestoreBeforeWriting(t *testing.T) {
+	repo := newFeatureBranchRepo(t)
+	middle := commitFileAt(t, repo, "shared.txt", "middle\n", "middle")
+	before := commitFileAt(t, repo, "shared.txt", "latest\n", "latest")
+	runGitCmd(t, repo, "checkout", "--detach")
+	g := recoveryGit(t)
+	if r := g.RevertCommit(repo, middle); r.Success || !strings.Contains(r.Error, "branch") {
+		t.Fatal("expected a request to switch to a branch", r)
+	}
+	if g.GetMergeState(repo).InRevert || revParse(t, repo, "HEAD") != before || runGitOutput(t, repo, "status", "--porcelain") != "" {
+		t.Fatal("started a restore that recovery cannot reopen")
+	}
+}
+
+func TestLocalRecoveryLinkedWorktreeOnAnotherVolume(t *testing.T) {
+	other := os.Getenv("IOFABRIK_TEST_OTHER_VOLUME")
+	if other == "" {
+		other = "/dev/shm"
+	}
+	parent, err := os.MkdirTemp(other, "iofabrik-recovery-test-")
+	if err != nil {
+		t.Skip("requires another writable volume")
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(parent) })
+	repo := newFeatureBranchRepo(t)
+	middle := commitFileAt(t, repo, "shared.txt", "middle\n", "middle")
+	before := commitFileAt(t, repo, "shared.txt", "latest\n", "latest")
+	linked := filepath.Join(parent, "linked")
+	runGitCmd(t, repo, "worktree", "add", "-b", "other", linked, "HEAD")
+	g := recoveryGit(t)
+	if g.RevertCommit(linked, middle).Success {
+		t.Fatal("expected a restore conflict")
+	}
+	review := g.GetLocalRecovery(linked)
+	if r := g.ResolveRecoveryFile(linked, review.Token, review.Revision, "shared.txt", "incoming"); !r.Success {
+		t.Fatal(r)
+	}
+	if data, err := os.ReadFile(filepath.Join(linked, "shared.txt")); err != nil || string(data) != "base\n" {
+		t.Fatal("wrong file in linked worktree", string(data), err)
+	}
+	if revParse(t, repo, "HEAD") != before || runGitOutput(t, repo, "status", "--porcelain") != "" {
+		t.Fatal("changed the original working copy")
+	}
+}
