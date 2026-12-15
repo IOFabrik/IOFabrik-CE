@@ -35,9 +35,12 @@ Sync requires saved work and one active review at most per repository,
 including linked worktrees. It captures the current branch and revision, the
 configured upstream, and the publication destination. The pull and push
 remotes can differ. The app records a digest of each URL so credentials
-stay out of the session. A branch without an upstream can publish under its
-own name only if that name is available. Sync sets tracking after Git
-confirms creation.
+stay out of the session. For relative paths, the digest includes the working
+copy location. After moving that working copy, choose **Keep local** and
+start a new Sync to verify the destination again.
+
+A branch without an upstream can publish under its own name only if that
+name is available. Sync sets tracking after Git confirms creation.
 
 When the upstream and sharing destination are the same branch at the same
 address, Sync verifies that the saved work includes the fetched revision.
@@ -56,7 +59,8 @@ If an older saved result lacks either connection identity, choose
 
 ## Review and save
 
-After fetching, Sync fast-forwards a branch that is only behind. If the
+Sync fetches tags only when **Sync tags** is on. After fetching, Sync
+fast-forwards a branch that is only behind. If the
 branches diverged, Git prepares a merge in a private worktree and index.
 The toolbar completes a conflict-free Sync in one action unless the branch
 requires a review before saving. For a clean merge, every save attempt

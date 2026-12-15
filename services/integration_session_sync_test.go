@@ -1300,6 +1300,65 @@ func TestSyncRejectsMappingsThatUpdateLocalBranches(t *testing.T) {
 	}
 }
 
+func TestSyncEndpointIdentityPreservesPathSpaces(t *testing.T) {
+	f := newDefaultSyncFixture(t, true)
+	git := newTestIntegrationService(t).git
+	before := syncEndpointIdentity(git, f.local, "company", true)
+	runGitCmd(t, f.local, "remote", "set-url", "--push", "company", f.remote+" ")
+	after := syncEndpointIdentity(git, f.local, "company", true)
+	if before == "" || after == "" || before == after {
+		t.Fatal("distinct local path names have the same sharing destination")
+	}
+}
+
+func TestSyncMovedRelativeRemote(t *testing.T) {
+	f := newDefaultSyncFixture(t, true)
+	s := newTestIntegrationService(t)
+	_, incoming := f.createConflict(t)
+	linked := filepath.Join(filepath.Dir(f.remote), "linked")
+	moved := filepath.Join(t.TempDir(), "moved")
+	other := filepath.Join(filepath.Dir(moved), "company.git")
+	runGitCmd(t, f.local, "clone", "--bare", f.remote, other)
+	runGitCmd(t, f.local, "worktree", "add", "-b", "linked", linked)
+	runGitCmd(t, linked, "branch", "--set-upstream-to=company/release", "linked")
+	runGitCmd(t, linked, "remote", "set-url", "company", "../company.git")
+	if r := NewProgressService(s).syncCurrentBranch(linked, "linked", false, false); r.Outcome != syncOutcomeNeedsDecisions {
+		t.Fatal(r)
+	}
+	id := s.ListSessions(linked)[0].SessionID
+	if r := chooseAndFinishReview(t, s, id, "shared.txt", "incoming"); !r.Success {
+		t.Fatal(r)
+	}
+	saved := revParse(t, linked, "HEAD")
+	runGitCmd(t, f.local, "worktree", "move", linked, moved)
+	if !s.RecoverSessions().Success || len(s.ListSessions(moved)) != 1 {
+		t.Fatal("lost the saved result after moving its working copy")
+	}
+	if r := s.ShareSession(id); r.Success || !strings.Contains(r.Error, "Keep local") ||
+		revParse(t, other, "release") != incoming || revParse(t, f.remote, "release") != incoming ||
+		!s.CancelSession(id, "saved").Success || revParse(t, moved, "HEAD") != saved {
+		t.Fatal("relative remote changed beneath a saved Sync", r)
+	}
+}
+
+func TestSyncHonorsTagSetting(t *testing.T) {
+	for _, tags := range []bool{false, true} {
+		f := newDefaultSyncFixture(t, true)
+		tip := commitFileAt(t, f.peer, "new", "next", "advance release")
+		runGitCmd(t, f.peer, "tag", "release-tag")
+		runGitCmd(t, f.peer, "tag", "alias")
+		runGitCmd(t, f.peer, "push", "--tags", "origin", "release")
+		if !tags {
+			runGitCmd(t, f.local, "symbolic-ref", "refs/tags/alias", "refs/heads/unrelated")
+		}
+		if r := NewProgressService(newTestIntegrationService(t)).syncCurrentBranch(f.local, "tags", true, tags); !r.Success ||
+			revParse(t, f.local, "HEAD") != tip || runGitOutput(t, f.local, "for-each-ref", "refs/heads/unrelated") != "" ||
+			(runGitOutput(t, f.local, "for-each-ref", "refs/tags/release-tag") != "") != tags {
+			t.Fatalf("fetch tags = %t changed unrelated refs or ignored the setting: %+v", tags, r)
+		}
+	}
+}
+
 func TestSyncMovedReviewOwner(t *testing.T) {
 	for _, scenario := range []string{"draft", "live", "saved", "recreated-folder", "draft-reused", "live-reused", "saved-reused", "committed-reused"} {
 		t.Run(scenario, func(t *testing.T) {

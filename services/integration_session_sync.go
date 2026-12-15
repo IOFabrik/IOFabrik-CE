@@ -111,6 +111,9 @@ func (s *IntegrationSessionService) syncProject(repo string, prune, tags bool, b
 		}
 		if tags {
 			args = append(args, "--tags")
+		} else {
+			// Git otherwise follows reachable tags, including local aliases.
+			args = append(args, "--no-tags")
 		}
 		args = append(args, "--", target.pullRemoteName, "+"+target.pullRef+":"+target.remoteTrackingRef)
 		if !run(args...).Success {
@@ -430,9 +433,20 @@ func syncEndpointIdentity(git *CommandRunner, repo, remote string, push bool) st
 		args = append(args, "--push")
 	}
 	url := git.RunGit(repo, append(args, remote)...)
-	value := strings.TrimSpace(url.Stdout)
+	value := strings.TrimSuffix(strings.TrimSuffix(url.Stdout, "\n"), "\r")
 	if !url.Success || value == "" || strings.ContainsAny(value, "\r\n") {
 		return ""
+	}
+	// Git resolves relative paths from the working copy. After a move the
+	// same text can point at a different clone with the same branch tip.
+	// A colon before the first slash identifies a URL or scp-style remote.
+	first, _, _ := strings.Cut(value, "/")
+	if !filepath.IsAbs(value) && (!strings.Contains(first, ":") || filepath.VolumeName(value) != "") {
+		base, err := filepath.Abs(repo)
+		if err != nil {
+			return ""
+		}
+		value = normalizeRepositoryKey(base) + "\x00" + value
 	}
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(value)))
 }
