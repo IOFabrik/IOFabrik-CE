@@ -96,7 +96,8 @@ func (d *localMergeDraft) capture(runner *CommandRunner, bases []string) bool {
 	}
 	// Some structural conflicts report extra paths outside the unmerged index
 	// entries. Link them before interpreting stage absence as a deletion.
-	if !merge.Success && !linkLocalMergeConflictRecords(related, records) {
+	relocated := make(map[string]string)
+	if !merge.Success && !linkLocalMergeConflictRecords(related, relocated, records) {
 		return false
 	}
 	groups := make(map[string]bool)
@@ -112,6 +113,17 @@ func (d *localMergeDraft) capture(runner *CommandRunner, bases []string) bool {
 		file := LocalMergeFile{
 			Path: conflict.path, Status: "modified", Conflicted: true,
 			Base: baseVersion, Current: current, Incoming: incoming,
+		}
+		if original, ok := relocated[conflict.path]; ok {
+			// Git moved the file aside to keep a directory at its original path.
+			// Restoring the file would silently discard the directory's contents.
+			file.Path = original
+			for _, side := range []*LocalMergeVersion{&file.Current, &file.Incoming} {
+				if side.State == "present" && side.Path == original {
+					side.State, side.Fingerprint = "unavailable", ""
+					side.Error = "Keeping this file would remove files in the merged folder. To keep both, rename the file on its branch and refresh the review."
+				}
+			}
 		}
 		switch {
 		case baseVersion.State == "absent":
@@ -131,7 +143,14 @@ func (d *localMergeDraft) capture(runner *CommandRunner, bases []string) bool {
 		return false
 	}
 	for _, change := range changed {
-		if groups[change.Path] || groups[change.OldPath] {
+		// Rename detection can pair a conflict path with an unrelated clean
+		// path of similar content. Only the conflict half is already listed.
+		switch {
+		case change.OldPath != "" && groups[change.OldPath] && !groups[change.Path]:
+			change.Status, change.OldPath = "added", ""
+		case change.OldPath != "" && !groups[change.OldPath] && groups[change.Path]:
+			change.Status, change.Path, change.OldPath = "deleted", change.OldPath, ""
+		case groups[change.Path]:
 			continue
 		}
 		targetPath := change.Path
@@ -259,7 +278,7 @@ func linkLocalMergePaths(related map[string][]string, paths []string) {
 	}
 }
 
-func linkLocalMergeConflictRecords(related map[string][]string, records string) bool {
+func linkLocalMergeConflictRecords(related map[string][]string, relocated map[string]string, records string) bool {
 	_, messages, ok := strings.Cut(records, "\x00\x00")
 	if !ok {
 		return false
@@ -272,6 +291,9 @@ func linkLocalMergeConflictRecords(related map[string][]string, records string) 
 		}
 		if strings.HasPrefix(fields[count+1], "CONFLICT (") {
 			linkLocalMergePaths(related, fields[1:count+1])
+		}
+		if count == 2 && fields[count+1] == "CONFLICT (file/directory)" {
+			relocated[fields[1]] = fields[2]
 		}
 		fields = fields[count+3:]
 	}

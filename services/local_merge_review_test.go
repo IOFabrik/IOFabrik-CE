@@ -2,9 +2,11 @@ package services
 
 import (
 	"crypto/sha256"
+	"encoding/base64"
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -138,6 +140,54 @@ func TestLocalMergeReviewRechecksCheckoutAndBothRefs(t *testing.T) {
 	}
 }
 
+func TestLocalMergeReviewRejectsMissingMergedBlob(t *testing.T) {
+	service := newTestIntegrationService(t)
+	repo := newFeatureBranchRepo(t)
+	base := "first\none\ntwo\nthree\nfour\nfive\nsix\nseven\nlast\n"
+	commitFileAt(t, repo, "shared.txt", base, "base file")
+	runGitCmd(t, repo, "branch", "-f", "main", "HEAD")
+	commitFileAt(t, repo, "shared.txt", strings.Replace(base, "last", "source", 1), "source edit")
+	runGitCmd(t, repo, "switch", "main")
+	commitFileAt(t, repo, "shared.txt", strings.Replace(base, "first", "target", 1), "target edit")
+	runGitCmd(t, repo, "switch", "feature")
+	review := service.PrepareLocalMergeReview(repo, "feature", "main")
+	if review.Status.State != "ready" || len(review.Files) != 1 || review.Files[0].Merged == nil {
+		t.Fatalf("expected a clean merged file: %+v", review)
+	}
+	oid := revParse(t, repo, review.Files[0].Merged.Ref+":shared.txt")
+	if oid == revParse(t, repo, "main:shared.txt") || oid == revParse(t, repo, "HEAD:shared.txt") {
+		t.Fatal("expected a new, unreferenced merge blob")
+	}
+	if err := os.Remove(filepath.Join(repo, ".git", "objects", oid[:2], oid[2:])); err != nil {
+		t.Fatal(err)
+	}
+	if got := service.ApplyLocalMergeReview(repo, review.ID, nil); got.Reason != "result_unavailable" || revParse(t, repo, "main") != review.TargetRevision {
+		t.Fatalf("a missing merged blob must invalidate the review before saving: %+v", got)
+	}
+}
+
+func TestLocalMergeReviewPrivateIndexSkipsProjectHooks(t *testing.T) {
+	service := newTestIntegrationService(t)
+	repo := newFeatureBranchRepo(t)
+	commitFileAt(t, repo, "shared.txt", "source\n", "source edit")
+	runGitCmd(t, repo, "switch", "main")
+	commitFileAt(t, repo, "shared.txt", "target\n", "target edit")
+	runGitCmd(t, repo, "switch", "feature")
+	hooks := t.TempDir()
+	if err := os.WriteFile(filepath.Join(hooks, "post-index-change"), []byte("#!/bin/sh\nprintf changed > hook-ran\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	runGitCmd(t, repo, "config", "core.hooksPath", filepath.ToSlash(hooks))
+	review := service.PrepareLocalMergeReview(repo, "feature", "main")
+	if review.Status.State != "ready" || len(review.Files) != 1 || !review.Files[0].Conflicted {
+		t.Fatalf("expected a conflict: %+v", review)
+	}
+	result := service.ApplyLocalMergeReview(repo, review.ID, []LocalMergeChoice{{Path: "shared.txt", Side: "incoming"}})
+	if _, err := os.Stat(filepath.Join(repo, "hook-ran")); !os.IsNotExist(err) || result.State != "applied" {
+		t.Fatalf("scratch index triggered the project's hook: %v, %+v", err, result)
+	}
+}
+
 func TestLocalMergeReviewUsesBuiltInDriver(t *testing.T) {
 	service := newTestIntegrationService(t)
 	repo := newFeatureBranchRepo(t)
@@ -221,6 +271,76 @@ func TestLocalMergeReviewRefusesSymbolicBranches(t *testing.T) {
 	}
 }
 
+func TestLocalMergeReviewRechecksCheckoutAfterValidatingResult(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the Git wrapper uses a POSIX shell")
+	}
+	service := newTestIntegrationService(t)
+	repo := newFeatureBranchRepo(t)
+	commitFileAt(t, repo, "shared.txt", "saved\n", "change")
+	runGitCmd(t, repo, "branch", "other", "HEAD")
+	review := service.PrepareLocalMergeReview(repo, "feature", "main")
+	if review.Status.State != "ready" {
+		t.Fatalf("prepare: %+v", review.Status)
+	}
+	dir := t.TempDir()
+	t.Setenv("MERGE_REVIEW_GIT", GitPath())
+	t.Setenv("MERGE_REVIEW_MARKER", filepath.Join(dir, "created"))
+	wrapper := filepath.Join(dir, "git")
+	// Switch to another branch at the same commit during the final checks.
+	// Both reviewed branch tips and every working file still match.
+	script := `#!/bin/sh
+if [ "$1" = commit-tree ]; then touch "$MERGE_REVIEW_MARKER"; fi
+if [ "$1 $2" = "worktree list" ] && [ -f "$MERGE_REVIEW_MARKER" ]; then
+  "$MERGE_REVIEW_GIT" symbolic-ref HEAD refs/heads/other || exit 1
+fi
+exec "$MERGE_REVIEW_GIT" "$@"
+`
+	if err := os.WriteFile(wrapper, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	resolveMu.Lock()
+	resolvedGit = wrapper
+	resolveMu.Unlock()
+	t.Cleanup(RefreshCLIPaths)
+	got := service.ApplyLocalMergeReview(repo, review.ID, nil)
+	if got.Reason != "checkout_changed" || revParse(t, repo, "main") != review.TargetRevision ||
+		strings.TrimSpace(runGitOutput(t, repo, "branch", "--show-current")) != "other" {
+		t.Fatalf("checkout moved during final validation: %+v", got)
+	}
+}
+
+func TestLocalMergeReviewPollingPreservesPreviewJobs(t *testing.T) {
+	state := t.TempDir()
+	previous := previewStateDirectory
+	previewStateDirectory = func() string { return state }
+	t.Cleanup(func() { previewStateDirectory = previous })
+	service := newTestIntegrationService(t)
+	repo := newFeatureBranchRepo(t)
+	commitFileAt(t, repo, "shared.txt", "saved\n", "change")
+	common, err := gitCommonDirPath(service.git, repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := previewMutationID(common)
+	if err != nil {
+		t.Fatal(err)
+	}
+	review := service.PrepareLocalMergeReview(repo, "feature", "main")
+	if got := service.GetLocalMergeReviewStatus(repo, review.ID); got.State != "ready" {
+		t.Fatalf("poll: %+v", got)
+	}
+	if after, err := previewMutationID(common); err != nil || after != before {
+		t.Fatalf("read-only review invalidated a preview: %q -> %q, %v", before, after, err)
+	}
+	if got := service.ApplyLocalMergeReview(repo, review.ID, nil); got.State != "applied" {
+		t.Fatalf("apply: %+v", got)
+	}
+	if after, err := previewMutationID(common); err != nil || after == before {
+		t.Fatalf("saving the merge did not invalidate a preview: %q -> %q, %v", before, after, err)
+	}
+}
+
 func TestLocalMergeReviewRecognizesUntouchedLFSPayload(t *testing.T) {
 	service := newTestIntegrationService(t)
 	repo := newFeatureBranchRepo(t)
@@ -277,6 +397,40 @@ func TestLocalMergeReviewUsesOriginalRenamePathsAndSkipsEmptyResult(t *testing.T
 	}
 }
 
+func TestLocalMergeReviewKeepsCleanPathAcrossFileDirectoryConflict(t *testing.T) {
+	service := newTestIntegrationService(t)
+	repo := newFeatureBranchRepo(t)
+	runGitCmd(t, repo, "switch", "main")
+	commitFileAt(t, repo, "A", "same bytes\n", "add file on target")
+	runGitCmd(t, repo, "switch", "feature")
+	commitFileAt(t, repo, "A/file", "same bytes\n", "add nested file on source")
+	review := service.PrepareLocalMergeReview(repo, "feature", "main")
+	if review.Status.State != "ready" || len(review.Files) != 2 {
+		t.Fatalf("the conflict must not hide a matching added file: %+v", review)
+	}
+	conflict, added := review.Files[0], review.Files[1]
+	if conflict.Path != "A" || !conflict.Conflicted || conflict.Current.State != "unavailable" ||
+		conflict.Incoming.State != "absent" || added.Path != "A/file" || added.Status != "added" ||
+		added.PreviousPath != "" || added.Current.State != "absent" || added.Merged == nil || added.Merged.State != "present" {
+		t.Fatalf("incorrect conflict and clean path: %+v", review.Files)
+	}
+	capture := NewGitService().CaptureFileComparison(t.Context(), repo, FileComparisonRequest{
+		Kind: "local-merge", Path: added.Path, OldPath: added.Path, Status: added.Status,
+		OldRef: added.Current.Ref, NewRef: added.Merged.Ref,
+	})
+	if capture.HasError || capture.OldRevision.State != "absent" || capture.OldRevision.Path != added.Path ||
+		capture.NewRevision.Content != "same bytes\n" {
+		t.Fatalf("preview incorrectly paired the added path with the conflict: %+v", capture)
+	}
+	if got := service.ApplyLocalMergeReview(repo, review.ID, []LocalMergeChoice{{Path: "A", Side: "current"}}); got.Reason != "choices_invalid" {
+		t.Fatalf("restoring the file would overwrite clean descendants: %+v", got)
+	}
+	got := service.ApplyLocalMergeReview(repo, review.ID, []LocalMergeChoice{{Path: "A", Side: "incoming"}})
+	if got.State != "applied" || revParse(t, repo, "main^{tree}") != revParse(t, repo, "feature^{tree}") {
+		t.Fatalf("expected the reviewed directory and no conflict artifacts: %+v", got)
+	}
+}
+
 func TestLocalMergeReviewCanKeepADeletionAndBinaryVersion(t *testing.T) {
 	service := newTestIntegrationService(t)
 	repo := newFeatureBranchRepo(t)
@@ -307,6 +461,48 @@ func TestLocalMergeReviewCanKeepADeletionAndBinaryVersion(t *testing.T) {
 	if result.State != "applied" || runGitOutput(t, repo, "ls-tree", "--name-only", "main") != "same.bin\n" ||
 		runGitOutput(t, repo, "show", "main:same.bin") != "source\x00data" {
 		t.Fatalf("wrong binary or deleted file result: %+v", result)
+	}
+}
+
+func TestLocalMergeReviewIgnoresUnsavedCheckoutEncoding(t *testing.T) {
+	repo := newFeatureBranchRepo(t)
+	commitFileAt(t, repo, "shared.txt", "saved\n", "change")
+	review := newTestIntegrationService(t).PrepareLocalMergeReview(repo, "feature", "main")
+	if review.Status.State != "ready" || len(review.Files) != 1 || review.Files[0].Merged == nil {
+		t.Fatalf("prepare: %+v", review)
+	}
+	writeWorkingFile(t, repo, ".gitattributes", "shared.txt working-tree-encoding=UTF-16\n")
+	capture := NewGitService().CaptureFileComparison(t.Context(), repo, FileComparisonRequest{
+		Kind: "local-merge", Path: "shared.txt", OldRef: review.TargetRevision, NewRef: review.Files[0].Merged.Ref,
+	})
+	if capture.HasError || capture.FileDiff.Binary || capture.OldRevision.Content != "base\n" || capture.NewRevision.Content != "saved\n" {
+		t.Fatalf("preview did not use saved bytes: %+v", capture)
+	}
+}
+
+func TestLocalMergeReviewCapturesBinaryMediaWithoutTextConversion(t *testing.T) {
+	repo := newFeatureBranchRepo(t)
+	for _, file := range []struct{ path, data, mime string }{
+		{"diagram.PNG", "\x89PNG\r\n\x1a\n\x00\xff", "image/png"},
+		{"report.pdf", "%PDF-1.6\n%\xff\xfe\n", "application/pdf"},
+	} {
+		commitFileAt(t, repo, file.path, file.data, "add media")
+		review := newTestIntegrationService(t).PrepareLocalMergeReview(repo, "feature", "main")
+		if review.Status.State != "ready" {
+			t.Fatalf("prepare: %+v", review.Status)
+		}
+		tree := revParse(t, repo, review.SourceRevision+"^{tree}")
+		writeWorkingFile(t, repo, file.path, "new unsaved file")
+		capture := NewGitService().CaptureFileComparison(t.Context(), repo, FileComparisonRequest{
+			Kind: "local-merge", Path: file.path, OldRef: review.TargetRevision, NewRef: tree,
+		})
+		payload := capture.NewRevision.Binary
+		if capture.HasError || !capture.FileDiff.Binary || capture.OldRevision.State != "absent" ||
+			capture.NewRevision.Content != "" || payload == nil || payload.MimeType != file.mime ||
+			payload.Data != base64.StdEncoding.EncodeToString([]byte(file.data)) {
+			t.Fatalf("incorrect captured media: %+v", capture)
+		}
+		runGitCmd(t, repo, "restore", "--", file.path)
 	}
 }
 

@@ -30,7 +30,7 @@ type CommandRunner struct {
 	saveSelection     *saveSelection
 	indexFile         string // Operation-local alternate index; never changes process environment.
 	localRead         bool
-	noReplaceObjects  bool
+	exactObjects      bool // Pin stored objects without replacement refs or working-tree conversions.
 	readView          *comparisonReadView
 	readPolicy        *comparisonReadPolicy
 	readCustomFilters map[string]bool
@@ -98,7 +98,7 @@ func (r *CommandRunner) prepare(ctx context.Context, workDir, name string, args 
 	if r.readView != nil && (name == GitPath() || name == "git") && filtering {
 		cmd.Env = r.readView.environment(cmd.Env)
 	}
-	if r.noReplaceObjects && (name == GitPath() || name == "git") {
+	if r.exactObjects && (name == GitPath() || name == "git") {
 		cmd.Env = setEnvCaseInsensitive(cmd.Env, "GIT_NO_REPLACE_OBJECTS", "1")
 	}
 	return cmd, cleanup

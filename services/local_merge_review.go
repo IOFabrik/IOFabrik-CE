@@ -114,7 +114,7 @@ func (s *IntegrationSessionService) PrepareLocalMergeReview(repoPath, expectedSo
 		return review
 	}
 	draft.review.ID = id
-	draft.review.Status = draft.status(runner)
+	draft.review.Status = draft.status(runner, draft.mergedTree)
 	if draft.review.Status.State == "stale" {
 		review.Status = draft.review.Status
 		return review
@@ -134,7 +134,7 @@ func (s *IntegrationSessionService) GetLocalMergeReviewStatus(repoPath, reviewID
 	if completed != nil {
 		return *completed
 	}
-	return draft.status(s.localMergeRunner())
+	return draft.status(s.localMergeRunner(), draft.mergedTree)
 }
 
 // ApplyLocalMergeReview saves the prepared result as one commit on the reviewed
@@ -150,7 +150,7 @@ func (s *IntegrationSessionService) ApplyLocalMergeReview(repoPath, reviewID str
 		return *completed
 	}
 	runner := s.localMergeRunner()
-	if status := draft.status(runner); status.State != "ready" {
+	if status := draft.status(runner, draft.mergedTree); status.State != "ready" {
 		return status
 	}
 	tree, failure := draft.resolveTree(runner, choices)
@@ -159,7 +159,7 @@ func (s *IntegrationSessionService) ApplyLocalMergeReview(repoPath, reviewID str
 	}
 	var status LocalMergeReviewStatus
 	if tree == draft.targetTree {
-		if status = draft.status(runner); status.State != "ready" {
+		if status = draft.status(runner, tree); status.State != "ready" {
 			return status
 		}
 		status = localMergeStatus("noop", "", "The reviewed result has no changes to save.")
@@ -169,7 +169,7 @@ func (s *IntegrationSessionService) ApplyLocalMergeReview(repoPath, reviewID str
 		if !commit.Success || strings.TrimSpace(commit.Stdout) == "" {
 			return localMergeStatus("error", "commit_failed", "The result could not be saved. Check your Git author settings and try again.")
 		}
-		if status = draft.status(runner); status.State != "ready" {
+		if status = draft.status(runner, tree); status.State != "ready" {
 			return status
 		}
 		result := strings.TrimSpace(commit.Stdout)
@@ -178,7 +178,7 @@ func (s *IntegrationSessionService) ApplyLocalMergeReview(repoPath, reviewID str
 		commands := fmt.Sprintf("option no-deref\x00verify %s\x00%s\x00option no-deref\x00update %s\x00%s\x00%s\x00",
 			draft.sourceRef, draft.review.SourceRevision, draft.targetRef, result, draft.review.TargetRevision)
 		if !runner.RunGitWithStdin(draft.repoPath, commands, "update-ref", "-m", message, "--stdin", "-z").Success {
-			if status = draft.status(runner); status.State != "ready" {
+			if status = draft.status(runner, tree); status.State != "ready" {
 				return status
 			}
 			return localMergeStatus("blocked", "ref_locked", "The target branch is busy. Wait for the other operation to finish, then try again.")
@@ -225,8 +225,8 @@ func (s *IntegrationSessionService) saveLocalMergeReview(draft *localMergeDraft)
 
 func (s *IntegrationSessionService) localMergeRunner() *CommandRunner {
 	runner := *s.git
-	runner.localRead = true        // Disable implicit object downloads in partial clones.
-	runner.noReplaceObjects = true // The review pins the actual objects in the selected branches.
+	runner.localRead = true    // Disable implicit object downloads in partial clones.
+	runner.exactObjects = true // The review pins the actual objects in the selected branches.
 	return &runner
 }
 
@@ -256,15 +256,20 @@ func localMergeRevision(runner *CommandRunner, repoPath, ref, objectType string)
 	return strings.TrimSpace(result.Stdout)
 }
 
-func (d *localMergeDraft) status(runner *CommandRunner) LocalMergeReviewStatus {
-	if localMergeHead(runner, d.repoPath) != d.sourceRef {
+func (d *localMergeDraft) status(runner *CommandRunner, resultTree string) LocalMergeReviewStatus {
+	checkoutChanged := func() LocalMergeReviewStatus {
 		return localMergeStatus("stale", "checkout_changed", "The open project is on a different branch. Switch back to the source branch to review this merge.")
+	}
+	if localMergeHead(runner, d.repoPath) != d.sourceRef {
+		return checkoutChanged()
 	}
 	if localMergeBranchRevision(runner, d.repoPath, d.sourceRef) != d.review.SourceRevision ||
 		localMergeBranchRevision(runner, d.repoPath, d.targetRef) != d.review.TargetRevision {
 		return localMergeStatus("stale", "refs_changed", "One of the reviewed branches has changed. Refresh the review before merging.")
 	}
-	if localMergeRevision(runner, d.repoPath, d.mergedTree, "tree") != d.mergedTree {
+	// Newly merged blobs and subtrees can be pruned while the review is open.
+	// Walk only this tree, including the final resolved choices, without history.
+	if !runner.RunGit(d.repoPath, "rev-list", "--objects", "--count", "--missing=error", resultTree, "--").Success {
 		return localMergeStatus("stale", "result_unavailable", "The prepared result is unavailable. Refresh the review before merging.")
 	}
 	ctx := context.Background()
@@ -285,6 +290,11 @@ func (d *localMergeDraft) status(runner *CommandRunner) LocalMergeReviewStatus {
 		return localMergeStatus("blocked", "dirty", "Save or set aside the changes in the open project before merging.")
 	}
 	owner, err := destinationWorktreePath(runner, d.repoPath, d.targetRef)
+	// A checkout can move to another branch at the same commit while we
+	// verify the result and working files. Read HEAD last, just before apply.
+	if localMergeHead(runner, d.repoPath) != d.sourceRef {
+		return checkoutChanged()
+	}
 	if err != nil {
 		return localMergeStatus("blocked", "target_unavailable", "The target branch could not be checked. Refresh the project before merging.")
 	}
@@ -403,11 +413,13 @@ func (d *localMergeDraft) resolveTree(runner *CommandRunner, choices []LocalMerg
 	defer os.RemoveAll(dir)
 	index := *runner
 	index.indexFile = filepath.Join(dir, "index")
-	if !index.RunGit(d.repoPath, "-c", "core.sparseCheckout=false", "read-tree", d.mergedTree).Success ||
-		!index.RunGitWithStdin(d.repoPath, removed.String()+added.String(), "-c", "core.ignoreCase=false", "update-index", "-z", "--index-info").Success {
+	// Git still runs the project's post-index-change hook for an alternate index.
+	hooks := "core.hooksPath=" + filepath.ToSlash(dir)
+	if !index.RunGit(d.repoPath, "-c", hooks, "-c", "core.sparseCheckout=false", "read-tree", d.mergedTree).Success ||
+		!index.RunGitWithStdin(d.repoPath, removed.String()+added.String(), "-c", hooks, "-c", "core.ignoreCase=false", "update-index", "-z", "--index-info").Success {
 		return "", failure
 	}
-	result := index.RunGit(d.repoPath, "write-tree")
+	result := index.RunGit(d.repoPath, "-c", hooks, "write-tree")
 	tree := strings.TrimSpace(result.Stdout)
 	if !result.Success || tree == "" {
 		return "", failure
