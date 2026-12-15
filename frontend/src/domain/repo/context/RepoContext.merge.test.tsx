@@ -4,7 +4,6 @@ import type { ReactNode } from 'react';
 
 const {
   DetectRepo,
-  LocalStatus,
   Status,
   GetCommitGraph,
   Branches,
@@ -17,7 +16,6 @@ const {
   IsLFSInstalled,
   GetPresetPatterns,
   GetRemotes,
-  GetSettings,
   StartMergeWithOptions,
   CheckBranchConflicts,
   CompleteMerge,
@@ -35,7 +33,6 @@ const {
   toastMocks,
 } = vi.hoisted(() => ({
   DetectRepo: vi.fn(),
-  LocalStatus: vi.fn(),
   Status: vi.fn(),
   GetCommitGraph: vi.fn(),
   Branches: vi.fn(),
@@ -48,7 +45,6 @@ const {
   IsLFSInstalled: vi.fn(),
   GetPresetPatterns: vi.fn(),
   GetRemotes: vi.fn(),
-  GetSettings: vi.fn(),
   StartMergeWithOptions: vi.fn(),
   CheckBranchConflicts: vi.fn(),
   CompleteMerge: vi.fn(),
@@ -79,7 +75,6 @@ vi.mock('../../../../bindings/iofabrik/services/repositorysettingsservice', () =
 
 vi.mock('../services/repo-queries', () => ({
   DetectRepo,
-  LocalStatus,
   Status,
   GetCommitGraph,
   ShowCommit: vi.fn(),
@@ -103,7 +98,6 @@ vi.mock('../services/repo-queries', () => ({
   IsLFSInstalled,
   GetPresetPatterns,
   GetRemotes,
-  GetSettings,
 }));
 
 vi.mock('../services/repo-commands', () => ({
@@ -142,7 +136,6 @@ vi.mock('../services/repo-commands', () => ({
   SkipAMPatch: vi.fn(),
   CreateBranchFromDetached: vi.fn(),
   RemoveAllStaleLocks: vi.fn(),
-  Pull: vi.fn(),
   AuthLogin: vi.fn(),
   AuthLoginStart: vi.fn(),
   AuthLoginComplete: vi.fn(),
@@ -173,7 +166,7 @@ vi.mock('../../../../bindings/iofabrik/services/filesystemservice', () => ({
 }));
 
 vi.mock('../../../../bindings/iofabrik/services/integrationsessionservice', () => ({
-  RequiresSyncConfirmation: vi.fn().mockResolvedValue(false),
+  PrepareSync: vi.fn(),
   ListSessions: vi.fn().mockResolvedValue([]),
   GetSessionConflicts: vi.fn().mockResolvedValue(null),
 }));
@@ -249,7 +242,6 @@ describe('RepoContext merge completion guards', () => {
   beforeEach(() => {
     vi.clearAllMocks();
 
-    LocalStatus.mockImplementation((path: string) => Status.getMockImplementation()?.(path));
     DetectRepo.mockResolvedValue({ path: '/tmp/repo', isRepo: true, branch: 'main', hasError: false });
     Status.mockResolvedValue({
       branch: 'main',
@@ -272,7 +264,6 @@ describe('RepoContext merge completion guards', () => {
     IsLFSInstalled.mockResolvedValue(true);
     GetPresetPatterns.mockResolvedValue([]);
     GetRemotes.mockResolvedValue(['origin']);
-    GetSettings.mockResolvedValue({ fetchSettings: { pruneStaleBranches: true, fetchTags: true } });
 
     StartMergeWithOptions.mockResolvedValue({ success: true });
     CompleteMerge.mockResolvedValue({ success: true });

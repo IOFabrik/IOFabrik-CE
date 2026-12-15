@@ -137,14 +137,14 @@ export const PROJECT_STATE_CONFIGS: Record<ProjectState, ProjectStateConfig> = {
   },
   [PROJECT_STATES.TRACKED_NO_REMOTE]: {
     id: PROJECT_STATES.TRACKED_NO_REMOTE,
-    title: 'Tracking changes locally. Consider creating a cloud backup',
-    subtitle: 'Publish to GitHub for cloud backup and collaboration.',
-    actionLabel: 'Publish to GitHub',
+    title: 'Tracking changes on this computer',
+    subtitle: 'Set up GitHub and use Sync to share saved work.',
+    actionLabel: 'Set up GitHub',
   },
   [PROJECT_STATES.TRACKED_WITH_REMOTE]: {
     id: PROJECT_STATES.TRACKED_WITH_REMOTE,
-    title: 'Project synced',
-    subtitle: 'Your project is connected to GitHub.',
+    title: 'Project connected',
+    subtitle: 'Choose Sync to check for shared updates.',
   },
   [PROJECT_STATES.JUST_CREATED]: {
     id: PROJECT_STATES.JUST_CREATED,
@@ -166,8 +166,7 @@ export const PROJECT_STATE_CONFIGS: Record<ProjectState, ProjectStateConfig> = {
 export const REPO_SETTINGS_CATEGORIES: SettingsCategory[] = [
   { id: 'about', name: 'About', description: 'Repository information and details' },
   { id: 'branch-management', name: 'Branch Management', description: 'Rename and delete local branches safely' },
-  { id: 'remote-sync', name: 'Remote Sync', description: 'How and when to sync with remote' },
-  { id: 'large-files', name: 'Large Files (LFS)', description: 'Storage and download settings for large files' },
+  { id: 'large-files', name: 'Large Files (LFS)', description: 'Manage large file storage' },
   { id: 'performance', name: 'Performance', description: 'Optimization and maintenance tasks' },
   { id: 'troubleshooting', name: 'Troubleshooting', description: 'Diagnose and fix repository issues' },
 ];

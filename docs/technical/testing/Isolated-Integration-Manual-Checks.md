@@ -1,73 +1,37 @@
-# Isolated integration manual Windows checks
+# Windows checks for Sync and interrupted saves
 
-> Check Windows behavior in the retained isolated-workspace helpers.
+Use disposable clones from the [Sync test script](Isolated-Integration-User-Test-Script.md).
+Record the application commit, Windows build, Git version and results below.
 
-These checks exercise [IntegrationSessionService](../backend/services/IntegrationSessionService.md).
+## Linked working copies
 
-These checks cover the retained legacy isolated-workspace helpers, whose
-save-event scheduler is not attached by the application. For current product
-flows, use the [Sync and Merge test script](Isolated-Integration-User-Test-Script.md).
-The feature-branch Update workflow has been removed.
+- [ ] Start a Sync review in a linked working copy. Verify that only that
+      working copy can open the review and that another copy cannot save.
+- [ ] Move the owner with `git worktree move`. Reopen it and confirm the
+      review follows the registered copy.
+- [ ] Access the same project with a different spelling of the drive letter.
+      Confirm that it cannot start a second Sync while the review is open.
 
-Windows CI does not cover these mechanics. Record each Windows run in the log below. This checklist defines checks to run; it does not record a passing result.
+## Long paths and file locks
 
-## Scope
+- [ ] Sync a project containing a path longer than 260 characters. Record the
+      result with and without `core.longpaths` enabled. On failure, verify that
+      saved work remains intact.
+- [ ] Prepare a conflict with real-time scanning enabled and a file larger
+      than 50 MB. Check that the open project stays unchanged during review.
+- [ ] Hold a conflicting file open with an exclusive lock during the local
+      save. If the save stops, release the lock and check the recovery options.
+- [ ] Create an `index.lock` in the working copy's Git administrative directory.
+      Confirm that Sync leaves the branch and lock alone. Remove the test lock.
 
-These checks cover the Git mechanics proven automatically on macOS by
-`services/integration_git_harness_test.go` and `services/integration_apply_test.go`,
-plus the Windows-specific failure modes those tests cannot reproduce.
+## Interrupted save
 
-Run `go test ./services/... -run Integration -v` on the Windows machine first.
-Everything below assumes that suite passes.
-
-## How to record a run
-
-Append a new row to [Run log](#run-log) for every execution. Record the Git
-version, the Windows build, and one line per failed check. Do not delete
-previous rows.
-
-## Checks
-
-### 1. Linked worktrees
-
-- [ ] `go test ./services/... -run Integration -v` passes on Windows.
-- [ ] A repository with a linked worktree reports the correct administrative
-      paths from inside the linked worktree, not the main one.
-- [ ] Creating and removing the isolated workspace leaves no stray directory
-      under the repository and no stale entry in `git worktree list --porcelain`.
-
-### 2. Long paths
-
-- [ ] Prepare a result in a repository whose path is within 30 characters of the
-      260-character limit, containing a file that pushes the full path beyond it.
-- [ ] Confirm workspace creation either succeeds or fails with a clear message,
-      and never leaves a partial workspace behind.
-- [ ] Repeat with `core.longpaths=true` and record whether behavior differs.
-
-### 3. Antivirus and file locks
-
-- [ ] With real-time scanning enabled, prepare and apply a result on a
-      repository containing at least one file above 50 MB.
-- [ ] Open a file from the isolated workspace in another application, then
-      remove the workspace. Confirm removal reports a recoverable failure rather
-      than leaving an unlocked, half-removed workspace.
-- [ ] Leave a stale `index.lock` in the destination checkout, attempt to apply,
-      and confirm the destination does not move and the message explains what to
-      do.
-
-### 4. Interrupted application
-
-- [ ] Kill the application process during the fast-forward step. On restart,
-      confirm the destination is either fully at the prepared result or fully at
-      the captured destination revision, and that the project files, staged
-      state, and branch all agree.
-- [ ] Repeat with the machine powered off mid-apply, if a test machine allows it.
-- [ ] Confirm no local unsaved, staged, or untracked work was lost in any run.
-
-### 5. Case sensitivity
-
-- [ ] Confirm two repositories whose paths differ only in letter case are
-      treated as one repository. Only one isolated review should be active.
+- [ ] Stop the app during a local merge save. Restart it and confirm that
+      startup neither continues the save nor shares anything automatically.
+- [ ] When Retry is available, check that it uses the original choices.
+      When a saved result is available, check its parents and file contents.
+- [ ] Repeat and edit a file involved in the merge before reopening. Confirm
+      that recovery preserves the edit and blocks unsafe restoration.
 
 ## Run log
 

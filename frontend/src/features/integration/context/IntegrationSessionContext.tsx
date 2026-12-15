@@ -1,4 +1,4 @@
-/** IntegrationSessionContext mirrors interrupted Sync and migrated merge recovery for the open project. */
+/** IntegrationSessionContext mirrors Sync for the open project. */
 import {
   createContext,
   useCallback,
@@ -46,7 +46,7 @@ interface IntegrationSessionContextValue {
   /** Finish sharing the resolved Sync result after confirmation. */
   continueSync: () => Promise<OperationResult | null>;
   /** Apply every choice and save the merge locally. */
-  finishRecovery: (...choices: string[]) => Promise<OperationResult | null>;
+  saveSyncReview: (...choices: string[]) => Promise<OperationResult | null>;
   /** Restore an unfinished merge, or close a completed Sync review and keep its saved work. */
   cancelSync: (action: CancelAction) => Promise<OperationResult | null>;
   /** Re-read the review and its files from the backend. */
@@ -71,7 +71,7 @@ const NO_SESSION: IntegrationSessionContextValue = {
   isBusy: false,
   isSaveBlocked: false,
   continueSync: async () => null,
-  finishRecovery: async () => null,
+  saveSyncReview: async () => null,
   cancelSync: async () => null,
   refresh: async () => {},
   reviewOpen: false,
@@ -158,8 +158,7 @@ export function IntegrationSessionProvider({ children }: IntegrationSessionProvi
       if (generation !== refreshGenerationRef.current || latestRepoPathRef.current !== requestedRepoPath) {
         return;
       }
-      // The store lists oldest first, so the newest live review is the last one.
-      const current = [...sessions].reverse().find(isVisibleSession) ?? null;
+      const current = sessions.find(isVisibleSession) ?? null;
       applySession(current, requestedRepoPath);
 
       if (current?.state === SESSION_NEEDS_DECISIONS) {
@@ -212,27 +211,11 @@ export function IntegrationSessionProvider({ children }: IntegrationSessionProvi
         void refresh();
       },
     );
-    // Startup migration can finish between the opening read and subscribing.
+    // A Sync can change between the opening read and subscribing.
     // Keep the snapshot visible while closing that observation gap.
     void refresh();
     return () => unsubscribe();
   }, [enabled, repoPath, applySession, refresh]);
-
-  useEffect(() => {
-    if (!enabled) {
-      return;
-    }
-
-    const unsubscribe = onEvent(
-      'integrationSession:conflicts',
-      (event: { data: SessionConflictSnapshot }) => {
-        if (latestRepoPathRef.current === repoPath) {
-          applyConflicts(event.data);
-        }
-      },
-    );
-    return () => unsubscribe();
-  }, [enabled, repoPath, applyConflicts]);
 
   const runSessionAction = useCallback(
     async (action: (sessionId: string) => Promise<OperationResult>): Promise<OperationResult | null> => {
@@ -292,7 +275,7 @@ export function IntegrationSessionProvider({ children }: IntegrationSessionProvi
     [runSessionAction],
   );
 
-  const finishRecovery = useCallback(
+  const saveSyncReview = useCallback(
     (...choices: string[]) => runSessionAction(id => FinishSession(id, ...choices)),
     [runSessionAction],
   );
@@ -312,7 +295,7 @@ export function IntegrationSessionProvider({ children }: IntegrationSessionProvi
       closeReview,
       sync,
       continueSync,
-      finishRecovery,
+      saveSyncReview,
       cancelSync,
       refresh,
     };
@@ -323,7 +306,7 @@ export function IntegrationSessionProvider({ children }: IntegrationSessionProvi
     openId, openReview, closeReview, sync,
     isBusy,
     continueSync,
-    finishRecovery,
+    saveSyncReview,
     cancelSync,
     refresh,
   ]);

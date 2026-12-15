@@ -1,100 +1,117 @@
 package services
 
-import "strings"
+import (
+	"crypto/sha256"
+	"fmt"
+	"net/url"
+	"path/filepath"
+	"slices"
+	"strings"
+)
 
-// A single-branch clone can omit the upstream from for-each-ref even after
-// push --set-upstream. Read every merge value so we never pick one of several.
-func configuredBranchUpstream(runner *CommandRunner, repoPath, branch string) (remote, ref string, ok bool) {
-	key := "branch." + branch
-	merge := runner.RunGit(repoPath, "config", "--get-all", key+".merge")
-	if merge.ExitCode == 1 {
-		return "", "", true // No upstream. push.autoSetupRemote may still apply.
+// Sync supports one same-name branch on one connection. An untracked
+// branch may be published only when the project has one clear destination.
+func resolveSyncTarget(git *CommandRunner, repo string) (syncTarget, error) {
+	var target syncTarget
+	invalid := fmt.Errorf("Sync needs one connection and the same branch name here and on the server. Check Repository Settings.")
+	run := func(args ...string) CommandResult { return git.RunGit(repo, args...) }
+	head := run("symbolic-ref", "--quiet", "--no-recurse", "HEAD")
+	target.sourceRef = strings.TrimSuffix(head.Stdout, "\n")
+	branch, ok := strings.CutPrefix(target.sourceRef, "refs/heads/")
+	if !head.Success || !ok || branch == "" || run("symbolic-ref", "--quiet", "--no-recurse", target.sourceRef).ExitCode != 1 {
+		return target, fmt.Errorf("Switch to a branch before syncing.")
 	}
-	name := runner.RunGit(repoPath, "config", "--get", key+".remote")
-	remote = strings.TrimSuffix(name.Stdout, "\n")
-	ref = strings.TrimSuffix(merge.Stdout, "\n")
-	if !merge.Success || !name.Success || remote == "" || strings.ContainsAny(remote, "\r\n") ||
-		!strings.HasPrefix(ref, "refs/heads/") || !runner.RunGit(repoPath, "check-ref-format", ref).Success {
-		return "", "", false
+	tip := run("show-ref", "--hash", "--verify", target.sourceRef)
+	target.sourceOID = strings.TrimSpace(tip.Stdout)
+	target.worktreeID = reviewWorktreeID(git, repo)
+	if !tip.Success || target.sourceOID == "" || target.worktreeID == "" {
+		return target, fmt.Errorf("Save your work on this branch before syncing.")
 	}
-	return remote, ref, true
+	key := "branch." + branch + "."
+	remote := run("config", "--get-all", key+"remote")
+	merge := run("config", "--get-all", key+"merge")
+	remotes := run("remote")
+	if !remotes.Success || remotes.Stdout == "" {
+		return target, fmt.Errorf("Connect this project to a remote in Repository Settings before syncing.")
+	}
+	names := strings.Split(strings.TrimSuffix(remotes.Stdout, "\n"), "\n")
+	switch {
+	case remote.ExitCode == 1 && merge.ExitCode == 1:
+		if len(names) != 1 {
+			return target, fmt.Errorf("This branch has no sharing destination. Connect it to one remote before syncing.")
+		}
+		target.remote, target.first = names[0], true
+	case remote.Success && merge.Success && strings.TrimSuffix(merge.Stdout, "\n") == target.sourceRef:
+		target.remote = strings.TrimSuffix(remote.Stdout, "\n")
+	default:
+		return target, invalid
+	}
+	if !slices.Contains(names, target.remote) || target.remote == "." || strings.HasPrefix(target.remote, "-") {
+		return target, invalid
+	}
+	prefix := "remote." + target.remote + "."
+	for _, setting := range []string{key + "pushRemote", "remote.pushDefault"} {
+		value := run("config", "--get-all", setting)
+		if value.ExitCode != 1 && (!value.Success || strings.TrimSuffix(value.Stdout, "\n") != target.remote) {
+			return target, invalid
+		}
+	}
+	mode := run("config", "--get-all", "push.default")
+	mirror := run("config", "--bool", "--get-all", prefix+"mirror")
+	if run("config", "--get-all", prefix+"push").ExitCode != 1 ||
+		mode.ExitCode != 1 && (!mode.Success || !slices.Contains([]string{"simple", "current", "upstream", "tracking"}, strings.TrimSuffix(mode.Stdout, "\n"))) ||
+		mirror.ExitCode != 1 && (!mirror.Success || strings.TrimSuffix(mirror.Stdout, "\n") != "false") {
+		return target, invalid
+	}
+	fetch := run("remote", "get-url", "--all", target.remote)
+	push := run("remote", "get-url", "--push", "--all", target.remote)
+	address := strings.TrimSuffix(fetch.Stdout, "\n")
+	if !fetch.Success || !push.Success || fetch.Stdout != push.Stdout || !supportedSyncAddress(address) {
+		return target, fmt.Errorf("Sync needs one server address or an absolute folder path for both receiving and sharing. Check Repository Settings.")
+	}
+	target.endpoint = fmt.Sprintf("%x", sha256.Sum256([]byte(address)))
+
+	// A push can update tracking refs independently of our explicit fetch.
+	// Accept only normal Git clone mappings, including single-branch clones.
+	tracking := "refs/remotes/" + target.remote + "/" + branch
+	specs := run("config", "--null", "--get-all", prefix+"fetch")
+	if !specs.Success || run("symbolic-ref", "--quiet", "--no-recurse", tracking).ExitCode != 1 {
+		return target, invalid
+	}
+	for _, spec := range strings.Split(strings.TrimSuffix(specs.Stdout, "\x00"), "\x00") {
+		src, dest, ok := strings.Cut(strings.TrimPrefix(spec, "+"), ":")
+		name, valid := strings.CutPrefix(src, "refs/heads/")
+		if !ok || !valid || name == "" || dest != "refs/remotes/"+target.remote+"/"+name || (name != "*" && strings.Contains(name, "*")) {
+			return target, invalid
+		}
+	}
+	if !target.first {
+		target.remoteTrackingRef = tracking
+	}
+	return target, nil
 }
 
-// resolveBranchPushTarget captures one branch's publication destination. Fetch
-// refspecs need not include it, so a remote-tracking ref is not a prerequisite.
-// Merge and Sync follow ordinary git push.
-func resolveBranchPushTarget(runner *CommandRunner, repoPath, sourceRef string) (string, string) {
-	return resolvePublicationTarget(runner, repoPath, sourceRef, false)
-}
-
-func resolvePublicationTarget(runner *CommandRunner, repoPath, sourceRef string, firstPublish bool) (string, string) {
-	if !strings.HasPrefix(sourceRef, "refs/heads/") {
-		return "", ""
+func supportedSyncAddress(address string) bool {
+	if address == "" || strings.ContainsAny(address, "\r\n") {
+		return false
 	}
-	result := runner.RunGit(repoPath, "for-each-ref", "--format=%(push:remotename)%00%(push:remoteref)%00%(upstream:remotename)%00%(upstream:remoteref)", sourceRef)
-	parts := strings.Split(strings.TrimSpace(result.Stdout), "\x00")
-	if !result.Success || len(parts) != 4 {
-		return "", ""
+	if filepath.IsAbs(address) {
+		return true
 	}
-	remote, destination, upstreamRemote, upstreamRef := parts[0], parts[1], parts[2], parts[3]
-	if remote == "" {
-		remotes := strings.Fields(runner.RunGit(repoPath, "remote").Stdout)
-		for _, name := range remotes {
-			if name == "origin" || len(remotes) == 1 {
-				remote = name
-			}
+	if strings.Contains(address, "://") {
+		u, err := url.Parse(address)
+		if err != nil {
+			return false
 		}
-	}
-	if remote == "" || remote == "." {
-		return "", ""
-	}
-	pushURL := runner.RunGit(repoPath, "remote", "get-url", "--push", remote)
-	if !pushURL.Success {
-		return "", ""
-	}
-	mode := strings.TrimSpace(runner.RunGit(repoPath, "config", "--get", "push.default").Stdout)
-	// First publication establishes tracking explicitly. A configured push
-	// refspec must not redirect a new branch to an existing one.
-	if firstPublish {
-		if mode == "" || mode == "simple" || mode == "upstream" || mode == "tracking" || mode == "current" {
-			return remote, sourceRef
+		switch u.Scheme {
+		case "file":
+			return strings.HasPrefix(u.Path, "/")
+		case "https", "http", "ssh", "git":
+			return u.Host != ""
 		}
-		return "", ""
+		return false
 	}
-	// An explicit push refspec overrides push.default. An unmatched refspec
-	// must not fall through to a guessed same-name destination.
-	if runner.RunGit(repoPath, "config", "--get-all", "remote."+remote+".push").Success {
-		if strings.HasPrefix(destination, "refs/heads/") {
-			return remote, destination
-		}
-		return "", ""
-	}
-	if upstreamRemote == "" && (mode == "" || mode == "simple" || mode == "upstream" || mode == "tracking") {
-		var ok bool
-		upstreamRemote, upstreamRef, ok = configuredBranchUpstream(runner, repoPath, strings.TrimPrefix(sourceRef, "refs/heads/"))
-		if !ok || upstreamRemote == "." {
-			return "", ""
-		}
-	}
-	switch mode {
-	case "current":
-		return remote, sourceRef
-	case "upstream", "tracking":
-		if upstreamRemote == remote && strings.HasPrefix(upstreamRef, "refs/heads/") {
-			return remote, upstreamRef
-		}
-	case "", "simple":
-		if upstreamRemote == remote && upstreamRef == sourceRef || upstreamRemote != "" && upstreamRemote != remote {
-			return remote, sourceRef
-		}
-		if upstreamRemote == "" && strings.TrimSpace(runner.RunGit(repoPath, "config", "--bool", "--get", "push.autoSetupRemote").Stdout) == "true" {
-			return remote, sourceRef
-		}
-	case "matching":
-		// Matching only publishes branches already present at the remote.
-		if runner.forGitOperation().RunGit(repoPath, "ls-remote", "--exit-code", strings.TrimSpace(pushURL.Stdout), sourceRef).Success {
-			return remote, sourceRef
-		}
-	}
-	return "", ""
+	// Git also accepts scp-style host:path addresses, including git@host:path.
+	host, path, found := strings.Cut(address, ":")
+	return found && len(host) > 1 && !strings.ContainsAny(host, "/\\ ") && host != "file" && path != "" && !strings.HasPrefix(path, ":")
 }

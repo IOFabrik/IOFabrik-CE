@@ -10,8 +10,8 @@ Use these terms in buttons, toasts, errors, tooltips, and documentation shown to
 |------------|--------------|----------------|-------|
 | **Save Changes** | Save selected whole files using a temporary index | `GitService.CommitFiles()` | All changed files are selected by default. Unselected changes stay pending. Also applies to Branch and save. |
 | **Restore** in a History file row | `git restore --source=<snapshot> --worktree -- <file>` | `GitService.RestoreFileAtCommit()` | Restore exact historical contents for review before saving; blocked if that file has unsaved changes. Missing historical paths and restoration across renames are out of scope. |
-| **Sync** | Pull with merging, then push. Without an upstream, publish the branch. | `ProgressService.SyncWithProgress()` | Pull changes from the configured upstream, then share saved work. Conflict review pauses sharing until Continue Sync. |
-| **Share** / **Push** | `git push` | `ProgressService.PushWithProgress()` | One-way upload to remote |
+| **Sync** | Bring in shared changes and share saved work on the same branch. | `ProgressService.SyncWithProgress()` | Save changes before Sync. Confirm first publication. After a conflict review, save the result locally before sharing it. |
+| **Keep local** | Close a saved Sync without sharing. | `IntegrationSessionService.CancelSession(id, "saved")` | The saved result stays on this computer. |
 | **Rewind** | Reset to `HEAD` and clean untracked files | `GitService.ResetHardHead()` | Discard uncommitted work and return to the last saved snapshot. Requires confirmation. |
 | **Undo last save** | `git reset --soft HEAD~1` | `GitService.ResetSoftHead()` | Remove the latest save and keep its changes staged for editing. Requires confirmation. |
 | **Discard All** | Unstage, restore tracked files, and clean untracked files | `GitService.DiscardAll()` | Permanently remove local changes |
@@ -29,8 +29,8 @@ Use these terms in buttons, toasts, errors, tooltips, and documentation shown to
 | Repository | Project | Welcome screen, TopBar |
 | Commit | Save / Saved change | Explorer, History |
 | Branch | Task / Line of work | Branch modal, TopBar |
-| Pull | Download / Sync | Sync button |
-| Push | Share / Upload | Push button |
+| Fetch and integrate | Bring in shared changes | Sync |
+| Push | Share saved work | Sync |
 | Stage | Hidden | Save Changes saves the selected whole files |
 | Merge conflict | Conflicting changes | Conflict resolution page |
 | Stash | Saved Work | Branch modal |

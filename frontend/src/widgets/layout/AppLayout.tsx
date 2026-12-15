@@ -13,7 +13,7 @@ import NonGitFolderPromptModal from './NonGitFolderPromptModal';
 import AdditionalPackagesModal from './AdditionalPackagesModal';
 import GitIdentityPromptModal from './GitIdentityPromptModal';
 import ProjectDefaultBranchModal from './ProjectDefaultBranchModal';
-import DefaultBranchSyncConfirmModal from './DefaultBranchSyncConfirmModal';
+import SyncConfirmModal from './SyncConfirmModal';
 import PreviewGenerationNotification from './PreviewGenerationNotification';
 import ProjectLoadingWorkspace from './ProjectLoadingWorkspace';
 
@@ -95,7 +95,7 @@ function AppLayout(): JSX.Element {
           <AdditionalPackagesModal />
           {!projectUnavailable && <>
             <GitIdentityPromptModal />
-            <DefaultBranchSyncConfirmModal />
+            <SyncConfirmModal />
             <ProjectDefaultBranchModal />
           </>}
           {!projectUnavailable && explorerMergeModalOpen && (

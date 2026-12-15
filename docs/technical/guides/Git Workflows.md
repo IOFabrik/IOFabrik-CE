@@ -1,6 +1,6 @@
 # Git workflows
 
-This page maps Save, Sync, Share, branch changes, and recovery to their backend
+This page maps Save, Sync, branch changes and recovery to their backend
 operations. The diagrams describe the main decisions. The linked service methods
 and frontend types define the full contracts.
 
@@ -41,18 +41,19 @@ for first-save behavior and pending-choice invalidation.
 
 ## Sync
 
-Save project changes before starting Sync. The session service checks the
-current branch, configured upstream and sharing destination. A branch without
-an upstream publishes under its own name and records the new connection.
+Save project changes before starting Sync. `PrepareSync` checks the current
+branch, saved revision and destination. Sync uses one remote and the same
+branch name in both directions. Without an upstream, the project must have
+exactly one remote and the new branch must be absent there.
 
-A single-branch shallow clone can track only its original branch. After the
-first publication, Sync uses the configured upstream even when Git has no
-local tracking ref for it. Sync preserves the clone's fetch mapping.
+Confirm first publication and any Sync on the project default branch. The app
+also asks for confirmation if it cannot identify the default. If the branch,
+saved revision or connection changes, review the new destination before
+proceeding.
 
-For a branch with an upstream, Sync fetches the shared revision. A simple
-fast-forward or clean merge normally completes and shares in one action.
-When a conflict needs review, the app prepares the file versions outside
-the open project.
+Sync fetches only the current branch. A fast-forward or clean merge can
+finish and share in one action. If files conflict, the app prepares their
+versions outside the open project.
 
 1. Choose one version for each conflict. Close and resume the review as needed.
 2. Choose **Sync** in the viewer to save the merge locally.
@@ -60,16 +61,10 @@ the open project.
    without sharing.
 
 Cancelling a draft leaves project files alone. Cancelling a merge that already
-started requires confirmation and verified files. A failed push leaves the
-local save available for retry. See [IntegrationSessionService](../backend/services/IntegrationSessionService.md)
+started requires confirmation and verified files. A failed transfer leaves
+the local save available for retry. The app never publishes on startup.
+See [IntegrationSessionService](../backend/services/IntegrationSessionService.md)
 for recovery checks.
-
-## Share
-
-`ProgressService.PushWithProgress` publishes saved work and reports progress.
-A project without a remote first needs a publication destination. If the branch
-has no upstream, publication establishes one. Do not assume every project uses
-`origin`; use the remote resolution implemented by the service.
 
 ## Branch operations
 

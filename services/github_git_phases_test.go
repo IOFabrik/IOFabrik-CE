@@ -60,26 +60,26 @@ print(os.environ.get('IOFABRIK_CREATED_URL', 'https://github.com/fixture/new-rep
 		t.Fatal(got.Error)
 	}
 	t.Setenv("IOFABRIK_PUBLISH_DEST", dest)
-	t.Run("publish sets upstream", func(t *testing.T) {
+	t.Run("link first then explicitly publish", func(t *testing.T) {
 		got := service.RepoCreateFromLocal(source, "fixture", "description", true, "owner")
 		if !got.Success || got.Repo.FullName != "owner/fixture" {
 			t.Fatal("publish failed or changed result fields")
 		}
-		upstream := runner.RunGit(source, "rev-parse", "--abbrev-ref", "@{upstream}")
-		if !upstream.Success || strings.TrimSpace(upstream.Stdout) != "origin/fixture-main" {
-			t.Fatal("push did not set the original upstream")
+		if runner.RunGit(source, "rev-parse", "--verify", "@{upstream}").Success || runGitOutput(t, dest, "for-each-ref") != "" {
+			t.Fatal("cloud setup published without confirming Sync")
+		}
+		if r := NewProgressService(newTestIntegrationService(t)).syncCurrentBranch(source, "first"); !r.Success || revParse(t, dest, "fixture-main") != revParse(t, source, "HEAD") {
+			t.Fatal("explicit Sync did not publish the saved branch", r)
 		}
 	})
-	t.Run("bare publish mirrors refs", func(t *testing.T) {
+	t.Run("bare repositories cannot publish", func(t *testing.T) {
 		bare := filepath.Join(root, "source.git")
 		runner.RunGit(root, "clone", "--bare", source, bare)
 		runner.RunGit(bare, "remote", "remove", "origin")
 		runner.RunGit(bare, "tag", "fixture-tag")
-		if got := service.RepoCreateFromLocal(bare, "fixture", "", false, ""); !got.Success {
-			t.Fatal("bare publish failed")
-		}
-		if got := runner.RunGit(dest, "show-ref", "--verify", "refs/tags/fixture-tag"); !got.Success {
-			t.Fatal("bare push did not mirror tags")
+		if got := service.RepoCreateFromLocal(bare, "fixture", "", false, ""); got.Success ||
+			runner.RunGit(dest, "show-ref", "--verify", "refs/tags/fixture-tag").Success {
+			t.Fatal("bare repository published")
 		}
 	})
 	for _, protocol := range []string{"https", "ssh"} {
@@ -125,13 +125,15 @@ print(os.environ.get('IOFABRIK_CREATED_URL', 'https://github.com/fixture/new-rep
 			t.Fatal("enterprise create changed the remote")
 		}
 	})
-	t.Run("failed push reports failure", func(t *testing.T) {
+	t.Run("unsaved changes block setup", func(t *testing.T) {
 		local := filepath.Join(root, "push-failure")
 		runner.RunGit(root, "clone", source, local)
 		runner.RunGit(local, "remote", "remove", "origin")
-		t.Setenv("IOFABRIK_PUBLISH_DEST", filepath.Join(root, "missing.git"))
+		if err := os.WriteFile(filepath.Join(local, "new"), []byte("edits"), 0600); err != nil {
+			t.Fatal(err)
+		}
 		if got := service.RepoCreateFromLocal(local, "fixture", "", false, ""); got.Success || got.Error == "" {
-			t.Fatal("failed push was reported as success")
+			t.Fatal("linked a project with unsaved edits")
 		}
 	})
 	t.Run("failed API does not clone", func(t *testing.T) {

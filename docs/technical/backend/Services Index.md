@@ -20,7 +20,7 @@ Use this index to find a backend service, its source file, and its documentation
 | [DebugService](services/Other%20Services.md#debugservice) | `services/debug_service.go` | Debug logging controls and export | Logger emits `debug:new-log` |
 | [LocalBinService](services/Other%20Services.md#localbinservice) | `services/local_bin_service.go` | Validate and prepare the Windows offline toolchain | `local-bin:progress` |
 | [ConflictQueueService](services/ConflictQueueService.md) | `services/conflict_queue_service.go` | Track conflicts in the open repository | `conflictQueue:changed` |
-| [IntegrationSessionService](services/IntegrationSessionService.md) | `services/integration_session_service.go` | Interrupted Sync, conflict decisions, and recovery | `integrationSession:changed`, `integrationSession:conflicts` |
+| [IntegrationSessionService](services/IntegrationSessionService.md) | `services/integration_session_service.go` | Sync, whole-file choices and interrupted saves | `integrationSession:changed` |
 | [AppUpdateService](services/AppUpdateService.md) | `services/app_update_service.go` | Windows x64 update checks, update UI, and background scheduling | None |
 | [PreviewGenerationService](services/Other%20Services.md#previewgenerationservice) | `services/preview_generation_service.go` | ACD preview generation and interrupted publication recovery | `preview-progress` |
 
@@ -46,9 +46,9 @@ Services use `CommandRunner` for CLI execution. The runner uses the CLI resolver
 
 Other dependencies include:
 
-- `ProgressService` uses `IntegrationSessionService` for Sync recovery.
+- `ProgressService` delegates the Sync operation to `IntegrationSessionService` and streams its output.
 - `LocalBinService` validates installed tools and refreshes CLI resolution.
-- `IntegrationSessionService` uses `GitService` conflict helpers, `RepoEventBus`, and the shared repository coordinator.
+- `IntegrationSessionService` checks repository ownership before `GitService` changes a project. It publishes changes through `RepoEventBus`.
 - `AppUpdateService` wraps the Wails application updater and manages a background schedule that supports cancellation.
 - `PreviewGenerationService` runs the Logix Designer SDK helper through `CommandRunner` and coordinates preview publication and recovery.
 

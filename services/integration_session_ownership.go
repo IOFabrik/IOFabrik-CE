@@ -73,7 +73,7 @@ func (s *IntegrationSessionService) lockSession(id string, allowRemoved bool) (i
 	if err == nil && (active.SessionID != id || current.State != listed.State || current.Generation != listed.Generation) {
 		err = fmt.Errorf(reviewChanged)
 	}
-	if err == nil && sessionUsesOpenProject(current) {
+	if err == nil {
 		owner, removed := reviewLocation(s.git, current)
 		if removed && !allowRemoved || !removed && (!sameWorkingCopy(owner, current.OpenProjectPath) || !verifiedReviewOwner(s.git, current, owner)) {
 			err = fmt.Errorf(reviewChanged)
@@ -89,11 +89,11 @@ func (s *IntegrationSessionService) lockSession(id string, allowRemoved bool) (i
 func verifiedReviewOwner(git gitAdminPathRunner, session integrationSession, owner string) bool {
 	common, err := repositoryIdentity(git, owner)
 	return err == nil && common == session.RepositoryCommonDir &&
-		(session.WorktreeID == "" || reviewWorktreeID(git, owner) == session.WorktreeID)
+		session.WorktreeID != "" && reviewWorktreeID(git, owner) == session.WorktreeID
 }
 
 // Ordinary Git commands and direct file writes have the same reservation.
-// Callers may already hold the in-process coordinator (for example Pull).
+// Callers may already hold the in-process coordinator during Sync.
 type projectWriteGuard func(string) (func(), error)
 
 func (guard projectWriteGuard) begin(repo string) (func(), error) {

@@ -22,9 +22,8 @@ export default function SessionConflictResolver({ session, renderShell }: {
 }): ReactNode {
   const { repoPath } = useRepo();
   const { sidebarCollapsed, setSidebarCollapsed } = useLayout();
-  const { closeReview, finishRecovery, cancelSync, isBusy } = useIntegrationSession();
+  const { closeReview, saveSyncReview, cancelSync, isBusy } = useIntegrationSession();
   const { sessionId } = session;
-  const recovery = session.updateKind === 'merge-recovery';
   const subject = useMemo(() => reviewSubject(session), [session]);
   const [{ review, view }, setSelection] = useState<{ review?: SessionReview; view: ReviewView }>({ view: initialView });
   const [error, setError] = useState('');
@@ -119,7 +118,7 @@ export default function SessionConflictResolver({ session, renderShell }: {
     if (savingRef.current || (cancel ? !canCancel : blocked || outstanding > 0)) return;
     setError('');
     const decisions = review?.files.filter(item => item.conflicted).map(item => item.choice || '') ?? [];
-    const result = await (cancel ? cancelSync(cancel) : finishRecovery(...decisions));
+    const result = await (cancel ? cancelSync(cancel) : saveSyncReview(...decisions));
     if (!result?.success) {
       setError(result?.error || 'Check the project and reopen this review.');
       setAttempt(n => n + 1);
@@ -128,13 +127,12 @@ export default function SessionConflictResolver({ session, renderShell }: {
     }
   }
 
-  const operation = recovery ? 'merge' : 'Sync';
   const sidebar = <div className="flex h-full min-h-0 flex-col text-sm">
     <div className="space-y-1 border-b border-shell-divider px-4 pb-4">
       <h2 className="font-semibold">{subject.title}</h2>
       <p className="break-all">On {subject.currentBranch}</p>
       <p className="break-all text-xs text-theme-secondary">From {subject.incomingBranch}</p>
-      {!recovery && session.shareDestination && <p className="break-all text-xs text-theme-secondary">Share with {session.shareDestination}</p>}
+      {session.shareDestination && <p className="break-all text-xs text-theme-secondary">Share with {session.shareDestination}</p>}
     </div>
     <div className="min-h-0 flex-1 overflow-y-auto p-2" aria-label="Changed files">
       <h3 className="px-2 py-1 text-xs font-medium text-theme-secondary">Changed files ({review?.files.length ?? 0})</h3>
@@ -155,7 +153,7 @@ export default function SessionConflictResolver({ session, renderShell }: {
       </>}
       {review?.ended
         ? <Button className="w-full" variant="secondary" disabled={busy} onClick={() => void finish('ended')}>Close ended review</Button>
-        : <Button className="w-full" variant="secondary" disabled={!canCancel} onClick={() => setConfirm(review?.draft ? 'draft' : 'restore')}>Cancel {operation}</Button>}
+        : <Button className="w-full" variant="secondary" disabled={!canCancel} onClick={() => setConfirm(review?.draft ? 'draft' : 'restore')}>Cancel Sync</Button>}
     </footer>
   </div>;
 
@@ -199,15 +197,15 @@ export default function SessionConflictResolver({ session, renderShell }: {
     {confirm && <AlertDialog open onOpenChange={open => { if (!open) setConfirm(undefined); }}>
       <AlertDialogContent size="sm">
         <AlertDialogHeader>
-          <AlertDialogTitle>Cancel {operation}?</AlertDialogTitle>
+          <AlertDialogTitle>Cancel Sync?</AlertDialogTitle>
           <AlertDialogDescription>{confirm === 'draft'
             ? 'Discard the choices from this Sync. Your project files and saved work will stay as they are.'
-            : <>Restore {subject.currentBranch} to its state before this {operation} started.
+            : <>Restore {subject.currentBranch} to its state before this Sync started.
               This removes all choices made during this review.</>}</AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel>Keep reviewing</AlertDialogCancel>
-          <AlertDialogAction variant="destructive" disabled={!canCancel} onClick={() => void finish(confirm)}>Cancel {operation}</AlertDialogAction>
+          <AlertDialogAction variant="destructive" disabled={!canCancel} onClick={() => void finish(confirm)}>Cancel Sync</AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>}

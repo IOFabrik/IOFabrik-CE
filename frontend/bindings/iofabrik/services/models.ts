@@ -531,7 +531,7 @@ export class BackgroundTaskStatus {
 }
 
 /**
- * BackgroundTaskType represents a type of background task
+ * BackgroundTaskType identifies local repository maintenance.
  */
 export enum BackgroundTaskType {
     /**
@@ -539,8 +539,6 @@ export enum BackgroundTaskType {
      */
     $zero = "",
 
-    TaskFetchAll = "fetch_all",
-    TaskLFSFetch = "lfs_fetch",
     TaskMaintenance = "maintenance",
 };
 
@@ -2033,49 +2031,6 @@ export class DirectoryContents {
             $$parsedSource["entries"] = $$createField1_0($$parsedSource["entries"]);
         }
         return new DirectoryContents($$parsedSource as Partial<DirectoryContents>);
-    }
-}
-
-/**
- * FetchSettings contains settings for git fetch operations
- */
-export class FetchSettings {
-    /**
-     * FetchAllRemotes fetches from all remotes (--all flag)
-     */
-    "fetchAllRemotes": boolean;
-
-    /**
-     * PruneStaleBranches removes stale remote-tracking branches (--prune flag)
-     */
-    "pruneStaleBranches": boolean;
-
-    /**
-     * FetchTags fetches tags (--tags flag)
-     */
-    "fetchTags": boolean;
-
-    /** Creates a new FetchSettings instance. */
-    constructor($$source: Partial<FetchSettings> = {}) {
-        if (!("fetchAllRemotes" in $$source)) {
-            this["fetchAllRemotes"] = false;
-        }
-        if (!("pruneStaleBranches" in $$source)) {
-            this["pruneStaleBranches"] = false;
-        }
-        if (!("fetchTags" in $$source)) {
-            this["fetchTags"] = false;
-        }
-
-        Object.assign(this, $$source);
-    }
-
-    /**
-     * Creates a new FetchSettings instance from a string or object.
-     */
-    static createFrom($$source: any = {}): FetchSettings {
-        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        return new FetchSettings($$parsedSource as Partial<FetchSettings>);
     }
 }
 
@@ -3728,9 +3683,7 @@ export class ImageDiffResult {
 }
 
 /**
- * IntegrationSessionSnapshot is the complete state the frontend sees. It
- * deliberately carries no filesystem path: temporary workspace locations never
- * cross the Wails boundary.
+ * IntegrationSessionSnapshot carries the current Sync state without filesystem paths.
  */
 export class IntegrationSessionSnapshot {
     "sessionId": string;
@@ -3933,57 +3886,6 @@ export class LFSLock {
     static createFrom($$source: any = {}): LFSLock {
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         return new LFSLock($$parsedSource as Partial<LFSLock>);
-    }
-}
-
-/**
- * LFSSettings contains LFS-specific repository settings
- */
-export class LFSSettings {
-    /**
-     * AutoFetch enables automatic LFS fetch for recent work
-     */
-    "autoFetch": boolean;
-
-    /**
-     * FetchRecentDays is the number of days to consider for "recent" work (git lfs fetch --recent)
-     */
-    "fetchRecentDays": number;
-
-    /**
-     * AutoPrune enables automatic pruning of old LFS objects
-     */
-    "autoPrune": boolean;
-
-    /**
-     * PruneKeepDays is the number of days to keep LFS objects before pruning
-     */
-    "pruneKeepDays": number;
-
-    /** Creates a new LFSSettings instance. */
-    constructor($$source: Partial<LFSSettings> = {}) {
-        if (!("autoFetch" in $$source)) {
-            this["autoFetch"] = false;
-        }
-        if (!("fetchRecentDays" in $$source)) {
-            this["fetchRecentDays"] = 0;
-        }
-        if (!("autoPrune" in $$source)) {
-            this["autoPrune"] = false;
-        }
-        if (!("pruneKeepDays" in $$source)) {
-            this["pruneKeepDays"] = 0;
-        }
-
-        Object.assign(this, $$source);
-    }
-
-    /**
-     * Creates a new LFSSettings instance from a string or object.
-     */
-    static createFrom($$source: any = {}): LFSSettings {
-        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        return new LFSSettings($$parsedSource as Partial<LFSSettings>);
     }
 }
 
@@ -5379,19 +5281,7 @@ export class RepositorySettings {
      * RepoID is a unique identifier derived from the repo path
      */
     "repoId": string;
-
-    /**
-     * Background task configurations
-     */
-    "fetchTask": BackgroundTaskConfig;
-    "lfsFetchTask": BackgroundTaskConfig;
     "maintenanceTask": BackgroundTaskConfig;
-
-    /**
-     * Detailed settings
-     */
-    "fetchSettings": FetchSettings;
-    "lfsSettings": LFSSettings;
     "maintenanceSettings": MaintenanceSettings;
 
     /**
@@ -5413,20 +5303,8 @@ export class RepositorySettings {
         if (!("repoId" in $$source)) {
             this["repoId"] = "";
         }
-        if (!("fetchTask" in $$source)) {
-            this["fetchTask"] = (new BackgroundTaskConfig());
-        }
-        if (!("lfsFetchTask" in $$source)) {
-            this["lfsFetchTask"] = (new BackgroundTaskConfig());
-        }
         if (!("maintenanceTask" in $$source)) {
             this["maintenanceTask"] = (new BackgroundTaskConfig());
-        }
-        if (!("fetchSettings" in $$source)) {
-            this["fetchSettings"] = (new FetchSettings());
-        }
-        if (!("lfsSettings" in $$source)) {
-            this["lfsSettings"] = (new LFSSettings());
         }
         if (!("maintenanceSettings" in $$source)) {
             this["maintenanceSettings"] = (new MaintenanceSettings());
@@ -5446,29 +5324,13 @@ export class RepositorySettings {
      */
     static createFrom($$source: any = {}): RepositorySettings {
         const $$createField2_0 = $$createType55;
-        const $$createField3_0 = $$createType55;
-        const $$createField4_0 = $$createType55;
-        const $$createField5_0 = $$createType56;
-        const $$createField6_0 = $$createType57;
-        const $$createField7_0 = $$createType58;
+        const $$createField3_0 = $$createType56;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        if ("fetchTask" in $$parsedSource) {
-            $$parsedSource["fetchTask"] = $$createField2_0($$parsedSource["fetchTask"]);
-        }
-        if ("lfsFetchTask" in $$parsedSource) {
-            $$parsedSource["lfsFetchTask"] = $$createField3_0($$parsedSource["lfsFetchTask"]);
-        }
         if ("maintenanceTask" in $$parsedSource) {
-            $$parsedSource["maintenanceTask"] = $$createField4_0($$parsedSource["maintenanceTask"]);
-        }
-        if ("fetchSettings" in $$parsedSource) {
-            $$parsedSource["fetchSettings"] = $$createField5_0($$parsedSource["fetchSettings"]);
-        }
-        if ("lfsSettings" in $$parsedSource) {
-            $$parsedSource["lfsSettings"] = $$createField6_0($$parsedSource["lfsSettings"]);
+            $$parsedSource["maintenanceTask"] = $$createField2_0($$parsedSource["maintenanceTask"]);
         }
         if ("maintenanceSettings" in $$parsedSource) {
-            $$parsedSource["maintenanceSettings"] = $$createField7_0($$parsedSource["maintenanceSettings"]);
+            $$parsedSource["maintenanceSettings"] = $$createField3_0($$parsedSource["maintenanceSettings"]);
         }
         return new RepositorySettings($$parsedSource as Partial<RepositorySettings>);
     }
@@ -5518,8 +5380,7 @@ export class SessionConflictSnapshot {
 }
 
 /**
- * New Sync reviews use isolated stages. Interrupted merges retain the
- * previously staged resolutions in the project's index.
+ * Sync captures immutable versions and keeps choices separate until save.
  */
 export class SessionReview {
     "revision": string;
@@ -5548,7 +5409,7 @@ export class SessionReview {
      * Creates a new SessionReview instance from a string or object.
      */
     static createFrom($$source: any = {}): SessionReview {
-        const $$createField1_0 = $$createType60;
+        const $$createField1_0 = $$createType58;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("files" in $$parsedSource) {
             $$parsedSource["files"] = $$createField1_0($$parsedSource["files"]);
@@ -5590,9 +5451,9 @@ export class SessionReviewFile {
      * Creates a new SessionReviewFile instance from a string or object.
      */
     static createFrom($$source: any = {}): SessionReviewFile {
-        const $$createField2_0 = $$createType61;
-        const $$createField3_0 = $$createType61;
-        const $$createField4_0 = $$createType61;
+        const $$createField2_0 = $$createType59;
+        const $$createField3_0 = $$createType59;
+        const $$createField4_0 = $$createType59;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("base" in $$parsedSource) {
             $$parsedSource["base"] = $$createField2_0($$parsedSource["base"]);
@@ -5635,26 +5496,6 @@ export class SessionReviewVersion {
     static createFrom($$source: any = {}): SessionReviewVersion {
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         return new SessionReviewVersion($$parsedSource as Partial<SessionReviewVersion>);
-    }
-}
-
-/**
- * SettingsService manages app and user settings
- */
-export class SettingsService {
-
-    /** Creates a new SettingsService instance. */
-    constructor($$source: Partial<SettingsService> = {}) {
-
-        Object.assign(this, $$source);
-    }
-
-    /**
-     * Creates a new SettingsService instance from a string or object.
-     */
-    static createFrom($$source: any = {}): SettingsService {
-        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        return new SettingsService($$parsedSource as Partial<SettingsService>);
     }
 }
 
@@ -5703,6 +5544,47 @@ export class StashEntry {
     static createFrom($$source: any = {}): StashEntry {
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         return new StashEntry($$parsedSource as Partial<StashEntry>);
+    }
+}
+
+export class SyncPreview {
+    "branch": string;
+    "destination": string;
+    "firstPublish": boolean;
+    "requiresConfirmation": boolean;
+    "revision": string;
+    "error": string;
+
+    /** Creates a new SyncPreview instance. */
+    constructor($$source: Partial<SyncPreview> = {}) {
+        if (!("branch" in $$source)) {
+            this["branch"] = "";
+        }
+        if (!("destination" in $$source)) {
+            this["destination"] = "";
+        }
+        if (!("firstPublish" in $$source)) {
+            this["firstPublish"] = false;
+        }
+        if (!("requiresConfirmation" in $$source)) {
+            this["requiresConfirmation"] = false;
+        }
+        if (!("revision" in $$source)) {
+            this["revision"] = "";
+        }
+        if (!("error" in $$source)) {
+            this["error"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new SyncPreview instance from a string or object.
+     */
+    static createFrom($$source: any = {}): SyncPreview {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new SyncPreview($$parsedSource as Partial<SyncPreview>);
     }
 }
 
@@ -5902,9 +5784,7 @@ const $$createType52 = $Create.Array($$createType51);
 const $$createType53 = LogDetails.createFrom;
 const $$createType54 = ProjectDefaultBranchPreference.createFrom;
 const $$createType55 = BackgroundTaskConfig.createFrom;
-const $$createType56 = FetchSettings.createFrom;
-const $$createType57 = LFSSettings.createFrom;
-const $$createType58 = MaintenanceSettings.createFrom;
-const $$createType59 = SessionReviewFile.createFrom;
-const $$createType60 = $Create.Array($$createType59);
-const $$createType61 = SessionReviewVersion.createFrom;
+const $$createType56 = MaintenanceSettings.createFrom;
+const $$createType57 = SessionReviewFile.createFrom;
+const $$createType58 = $Create.Array($$createType57);
+const $$createType59 = SessionReviewVersion.createFrom;

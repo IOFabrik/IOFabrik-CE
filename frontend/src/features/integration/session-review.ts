@@ -4,15 +4,14 @@ import type { ReviewComparison } from '../reviews/prototype/review-diff-request'
 import type { ReviewFile, ReviewSide, ReviewSubject, ReviewVersion } from '../reviews/prototype/review-state';
 
 export function reviewSubject(session: IntegrationSessionSnapshot): ReviewSubject {
-  const sync = session.updateKind === 'default-sync';
   return {
     id: session.sessionId,
-    kind: sync ? 'sync' : 'merge-recovery',
-    title: sync ? 'Sync' : 'Resume merge',
+    kind: 'sync',
+    title: 'Sync',
     currentBranch: session.sourceBranch,
     incomingBranch: session.upstream || session.targetBranch,
     description: 'Choose a complete version for each conflict.',
-    actionLabel: sync ? 'Sync' : 'Finish merge',
+    actionLabel: 'Sync',
     readOnly: false,
   };
 }

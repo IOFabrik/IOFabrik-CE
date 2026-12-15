@@ -82,7 +82,6 @@ func main() {
 	conflictQueueService.AttachToBus(repoEventBus)
 	integrationSessionService := services.NewIntegrationSessionService(gitService)
 	integrationSessionService.SetRepoEventBus(repoEventBus)
-	integrationSessionService.SetSettings(settingsService)
 	githubService := services.NewGitHubService()
 	integrationSessionService.GuardProjectWrites(fileSystemService, previewGenerationService, lfsService, repoSettingsService, githubService)
 	progressService := services.NewProgressService(integrationSessionService)

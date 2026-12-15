@@ -99,7 +99,7 @@ state:
 |-----------|-----------------|
 | Folder is not a Git repository | Setup actions |
 | Uncommitted changes exist | `SidebarCommitPanel` |
-| Saved changes need publication | Share or Sync actions |
+| Saved changes need publication | Destination setup or Sync |
 | Attached branch is clean and shared | Ready panel and eligible Change Request actions |
 
 The [conflict queue](features/Conflict%20Queue%20Sidebar.md) and Timeline appear

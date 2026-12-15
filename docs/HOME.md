@@ -71,7 +71,7 @@ Start with the [services index](technical/backend/Services%20Index.md) for regis
 - [Build and release](technical/guides/Build%20and%20Release.md)
 - [Testing guide](technical/guides/Testing%20Guide.md)
 
-The [Sync and Merge user test script](technical/testing/Isolated-Integration-User-Test-Script.md) defines manual acceptance cases. [Manual Windows checks](technical/testing/Isolated-Integration-Manual-Checks.md) covers the retained isolated-workspace helpers. These documents describe checks to run, not completed test results.
+Use the [Sync test script](technical/testing/Isolated-Integration-User-Test-Script.md) for branch publication and conflict review. The [Windows checklist](technical/testing/Isolated-Integration-Manual-Checks.md) covers linked working copies, file locks and interrupted saves.
 
 ## Reference
 

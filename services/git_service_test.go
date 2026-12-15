@@ -226,16 +226,12 @@ func TestSyncTargetRestrictedRefspec(t *testing.T) {
 	runGitCmd(t, repoPath, "update-ref", "-d", "refs/remotes/origin/"+featureBranch)
 
 	target, err := resolveSyncTarget(NewCommandRunner(), repoPath)
-	if err != nil || target.pullRemoteName != "origin" || target.pullRef != "refs/heads/"+featureBranch {
+	if err != nil || target.remote != "origin" || target.sourceRef != "refs/heads/"+featureBranch {
 		t.Fatalf("expected Sync to pull the published branch with a restricted refspec: %+v, %v", target, err)
 	}
 }
 
-// TestDeleteBranch_RestrictedRefspec_RemovesRemote verifies that deleting a
-// published branch also removes it from origin even when a restricted fetch
-// refspec hides native upstream detection. Without the fallback the remote
-// branch would be orphaned.
-func TestDeleteBranch_RestrictedRefspec_RemovesRemote(t *testing.T) {
+func TestDeleteBranchRestrictedRefspecPreservesRemote(t *testing.T) {
 	repoPath := createTestRepo(t)
 	defer cleanupTestRepo(t, repoPath)
 	remotePath := createBareRemoteAndLink(t, repoPath)
@@ -261,11 +257,9 @@ func TestDeleteBranch_RestrictedRefspec_RemovesRemote(t *testing.T) {
 		t.Fatal(selected.Error)
 	}
 
-	if res := svc.DeleteBranch(repoPath, featureBranch, true); !res.Success {
-		t.Fatalf("expected DeleteBranch to succeed, got: %s", res.Error)
-	}
-	if out := runGitOutput(t, repoPath, "ls-remote", "--heads", "origin", "refs/heads/"+featureBranch); strings.TrimSpace(out) != "" {
-		t.Fatalf("expected remote branch to be deleted, ls-remote still returned: %q", out)
+	if res := svc.DeleteBranch(repoPath, featureBranch, true); res.Success || !svc.localBranchExists(repoPath, featureBranch) ||
+		revParse(t, remotePath, featureBranch) != revParse(t, repoPath, featureBranch) {
+		t.Fatal("tracked branch changed under a narrow fetch mapping", res)
 	}
 }
 
@@ -734,29 +728,10 @@ func TestGetRecentCommits_EmptyRepo(t *testing.T) {
 	}
 }
 
-func TestPull_NoRemote(t *testing.T) {
-	repoPath := createTestRepo(t)
-	defer cleanupTestRepo(t, repoPath)
-
-	svc := NewGitService()
-	result := svc.Pull(repoPath)
-
-	// Pull without a remote should fail
-	if result.Success {
-		t.Errorf("Expected Pull to fail without a remote configured")
-	}
-}
-
-func TestPush_NoRemote(t *testing.T) {
-	repoPath := createTestRepo(t)
-	defer cleanupTestRepo(t, repoPath)
-
-	svc := NewGitService()
-	result := svc.Push(repoPath)
-
-	// Push without a remote should fail
-	if result.Success {
-		t.Errorf("Expected Push to fail without a remote configured")
+func TestSyncRequiresConnection(t *testing.T) {
+	repo := newFeatureBranchRepo(t)
+	if r := newTestIntegrationService(t).PrepareSync(repo); r.Revision != "" || r.Error == "" {
+		t.Fatal("offered Sync with no connection", r)
 	}
 }
 
@@ -1359,56 +1334,22 @@ func TestCheckoutBranch_NonExistent(t *testing.T) {
 	}
 }
 
-func TestRenameBranch_Success_LocalAndRemote(t *testing.T) {
-	repoPath := createSaveTestRepo(t)
-	defer cleanupTestRepo(t, repoPath)
-
-	svc := NewGitService()
-
-	// Create initial commit
-	testFile := filepath.Join(repoPath, "test.txt")
-	if err := os.WriteFile(testFile, []byte("content"), 0644); err != nil {
-		t.Fatalf("Failed to create test file: %v", err)
+func TestBranchManagementOnlyChangesLocalBranches(t *testing.T) {
+	f := newDefaultSyncFixture(t, true)
+	g := NewGitService()
+	runGitCmd(t, f.local, "branch", "draft")
+	if r := g.RenameBranch(f.local, "draft", "renamed", true); !r.Success {
+		t.Fatal(r)
 	}
-	svc.CommitAll(repoPath, "Initial commit")
-
-	remoteDir := createBareRemoteAndLink(t, repoPath)
-	defer os.RemoveAll(remoteDir)
-
-	// Push current branch and set upstream
-	branches := svc.Branches(repoPath)
-	baseBranch := branches.Current
-	runGitCmd(t, repoPath, "push", "-u", "origin", baseBranch)
-
-	// Create feature branch and push to remote
-	runGitCmd(t, repoPath, "checkout", "-b", "feature/alpha")
-	runGitCmd(t, repoPath, "push", "-u", "origin", "feature/alpha")
-
-	if selected := NewRepositorySettingsService().SetProjectDefaultBranch(repoPath, baseBranch, testProjectDefaultOrigin(repoPath)); !selected.Success {
-		t.Fatal(selected.Error)
+	if r := g.DeleteBranch(f.local, "renamed", true); !r.Success || g.localBranchExists(f.local, "renamed") {
+		t.Fatal(r)
 	}
-
-	result := svc.RenameBranch(repoPath, "feature/alpha", "feature/beta", true)
-	if !result.Success {
-		t.Fatalf("Expected rename success, got error: %s", result.Error)
-	}
-
-	// local old gone, new exists
-	if svc.localBranchExists(repoPath, "feature/alpha") {
-		t.Error("Expected old local branch to be removed")
-	}
-	if !svc.localBranchExists(repoPath, "feature/beta") {
-		t.Error("Expected new local branch to exist")
-	}
-
-	// remote old gone, new exists
-	resultShowOld := svc.runner.RunGit(repoPath, "show-ref", "--verify", "--quiet", "refs/remotes/origin/feature/alpha")
-	if resultShowOld.Success {
-		t.Error("Expected old remote tracking branch to be removed")
-	}
-	resultShowNew := svc.runner.RunGit(repoPath, "show-ref", "--verify", "--quiet", "refs/remotes/origin/feature/beta")
-	if !resultShowNew.Success {
-		t.Error("Expected new remote tracking branch to exist")
+	runGitCmd(t, f.local, "branch", "shared")
+	runGitCmd(t, f.local, "push", "-u", "company", "shared")
+	before := revParse(t, f.remote, "shared")
+	if g.RenameBranch(f.local, "shared", "other", true).Success || g.DeleteBranch(f.local, "shared", true).Success ||
+		revParse(t, f.local, "shared") != before || revParse(t, f.remote, "shared") != before || g.localBranchExists(f.remote, "other") {
+		t.Fatal("rename or delete changed a shared branch")
 	}
 }
 
@@ -1450,50 +1391,6 @@ func TestRenameBranch_RequiresConfirmation(t *testing.T) {
 	}
 	if !strings.Contains(result.Error, "requires confirmation") {
 		t.Fatalf("Expected confirmation error, got: %s", result.Error)
-	}
-}
-
-func TestDeleteBranch_Success_LocalAndRemote(t *testing.T) {
-	repoPath := createSaveTestRepo(t)
-	defer cleanupTestRepo(t, repoPath)
-
-	svc := NewGitService()
-
-	// Create initial commit
-	testFile := filepath.Join(repoPath, "test.txt")
-	if err := os.WriteFile(testFile, []byte("content"), 0644); err != nil {
-		t.Fatalf("Failed to create test file: %v", err)
-	}
-	svc.CommitAll(repoPath, "Initial commit")
-
-	remoteDir := createBareRemoteAndLink(t, repoPath)
-	defer os.RemoveAll(remoteDir)
-
-	branches := svc.Branches(repoPath)
-	baseBranch := branches.Current
-	runGitCmd(t, repoPath, "push", "-u", "origin", baseBranch)
-
-	// Create and push branch to delete
-	runGitCmd(t, repoPath, "checkout", "-b", "feature/delete-me")
-	runGitCmd(t, repoPath, "push", "-u", "origin", "feature/delete-me")
-	runGitCmd(t, repoPath, "checkout", baseBranch)
-
-	if selected := NewRepositorySettingsService().SetProjectDefaultBranch(repoPath, baseBranch, testProjectDefaultOrigin(repoPath)); !selected.Success {
-		t.Fatal(selected.Error)
-	}
-
-	result := svc.DeleteBranch(repoPath, "feature/delete-me", true)
-	if !result.Success {
-		t.Fatalf("Expected delete success, got error: %s", result.Error)
-	}
-
-	if svc.localBranchExists(repoPath, "feature/delete-me") {
-		t.Error("Expected local branch to be deleted")
-	}
-
-	resultShowRemote := svc.runner.RunGit(repoPath, "show-ref", "--verify", "--quiet", "refs/remotes/origin/feature/delete-me")
-	if resultShowRemote.Success {
-		t.Error("Expected remote tracking branch to be deleted")
 	}
 }
 
@@ -3370,138 +3267,47 @@ func TestCheckBranchConflicts_NonExistentBranch(t *testing.T) {
 	}
 }
 
-func TestStartMergeWithOptions_UsesUpdatedOriginTargetForConflicts(t *testing.T) {
-	repoPath := createSaveTestRepo(t)
-	defer cleanupTestRepo(t, repoPath)
+func TestLocalMergeUsesOnlySavedLocalBranches(t *testing.T) {
+	for _, remote := range []string{"origin", "team"} {
+		for _, squash := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/squash=%v", remote, squash), func(t *testing.T) {
+				repo := defaultBranchTestRepo(t)
+				git := NewGitService()
+				base := commitFileAt(t, repo, "shared.txt", "base\n", "base")
+				bare := filepath.Join(t.TempDir(), "remote.git")
+				runGitCmd(t, repo, "init", "--bare", bare)
+				runGitCmd(t, repo, "remote", "add", remote, bare)
+				runGitCmd(t, repo, "push", "-u", remote, "main")
 
-	svc := NewGitService()
+				// The tracking ref conflicts with the feature and the server has
+				// already moved again. Neither belongs in a local review.
+				runGitCmd(t, repo, "checkout", "-b", "other")
+				tracked := commitFileAt(t, repo, "shared.txt", "conflict\n", "shared change")
+				runGitCmd(t, repo, "push", remote, "other:main")
+				remoteTip := commitFileAt(t, repo, "remote.txt", "remote\n", "new shared work")
+				runGitCmd(t, repo, "push", bare, "other:main")
+				runGitCmd(t, repo, "checkout", "-b", "feature", "main")
+				commitFileAt(t, repo, "shared.txt", "feature\n", "my work")
 
-	// Normalize default branch for deterministic behavior.
-	runGitCmd(t, repoPath, "branch", "-M", "main")
-
-	filePath := filepath.Join(repoPath, "test.txt")
-	os.WriteFile(filePath, []byte("line1\nbase\nline3\n"), 0644)
-	svc.CommitAll(repoPath, "Initial commit")
-
-	// Create source branch with local conflicting change.
-	runGitCmd(t, repoPath, "checkout", "-b", "feature/conflict")
-	os.WriteFile(filePath, []byte("line1\nfeature-change\nline3\n"), 0644)
-	svc.CommitAll(repoPath, "Feature change")
-
-	// Go back to main and set up origin.
-	runGitCmd(t, repoPath, "checkout", "main")
-	remotePath := createBareRemoteAndLink(t, repoPath)
-	defer os.RemoveAll(remotePath)
-	runGitCmd(t, repoPath, "push", "-u", "origin", "main")
-	runGitCmd(t, repoPath, "push", "-u", "origin", "feature/conflict")
-
-	// Advance origin/main in a separate clone with a conflicting change.
-	remoteWorktree, err := os.MkdirTemp("", "iofabrik-origin-main-update-*")
-	if err != nil {
-		t.Fatalf("Failed to create temp clone directory: %v", err)
-	}
-	defer os.RemoveAll(remoteWorktree)
-
-	runGitCmd(t, remoteWorktree, "clone", remotePath, ".")
-	runGitCmd(t, remoteWorktree, "config", "user.name", "Test User")
-	runGitCmd(t, remoteWorktree, "config", "user.email", "test@example.com")
-	runGitCmd(t, remoteWorktree, "checkout", "main")
-	os.WriteFile(filepath.Join(remoteWorktree, "test.txt"), []byte("line1\norigin-main-change\nline3\n"), 0644)
-	runGitCmd(t, remoteWorktree, "add", "test.txt")
-	runGitCmd(t, remoteWorktree, "commit", "-m", "Remote main change")
-	runGitCmd(t, remoteWorktree, "push", "origin", "main")
-
-	// Switch back to source branch in local repo.
-	runGitCmd(t, repoPath, "checkout", "feature/conflict")
-
-	checkResult := svc.CheckBranchConflicts(repoPath, "main", "feature/conflict")
-	if !checkResult.Success {
-		t.Fatalf("CheckBranchConflicts failed: %s", checkResult.Error)
-	}
-	if !checkResult.HasConflicts {
-		t.Fatalf("Expected conflict check to detect conflicts against origin/main")
-	}
-
-	startResult := svc.StartMergeWithOptions(repoPath, "main", "feature/conflict", MergeOptions{Squash: true})
-	if !startResult.Success {
-		t.Fatalf("StartMergeWithOptions failed: %s", startResult.Error)
-	}
-
-	state := svc.GetMergeState(repoPath)
-	if !state.InSquashMerge {
-		t.Fatalf("Expected squash merge state after starting merge")
-	}
-	if !state.HasConflicts {
-		t.Fatalf("Expected conflicts to be present after starting squash merge")
-	}
-
-	conflictedFiles, conflictErr := svc.GetConflictedFiles(repoPath)
-	if conflictErr != nil {
-		t.Fatalf("Failed to read conflicted files: %v", conflictErr)
-	}
-	if len(conflictedFiles) == 0 {
-		t.Fatalf("Expected conflicted files after starting squash merge")
-	}
-
-	abortResult := svc.AbortMerge(repoPath)
-	if !abortResult.Success {
-		t.Fatalf("AbortMerge failed during cleanup: %s", abortResult.Error)
-	}
-}
-
-func TestStartMergeWithOptions_PreflightUpdatesStaleTargetFromOrigin(t *testing.T) {
-	repoPath := createSaveTestRepo(t)
-	defer cleanupTestRepo(t, repoPath)
-
-	svc := NewGitService()
-	runGitCmd(t, repoPath, "branch", "-M", "main")
-
-	os.WriteFile(filepath.Join(repoPath, "shared.txt"), []byte("base\n"), 0644)
-	svc.CommitAll(repoPath, "Initial commit")
-
-	runGitCmd(t, repoPath, "checkout", "-b", "feature/fresh")
-	os.WriteFile(filepath.Join(repoPath, "feature.txt"), []byte("feature branch change\n"), 0644)
-	svc.CommitAll(repoPath, "Feature change")
-
-	runGitCmd(t, repoPath, "checkout", "main")
-	remotePath := createBareRemoteAndLink(t, repoPath)
-	defer os.RemoveAll(remotePath)
-	runGitCmd(t, repoPath, "push", "-u", "origin", "main")
-	runGitCmd(t, repoPath, "push", "-u", "origin", "feature/fresh")
-
-	remoteWorktree, err := os.MkdirTemp("", "iofabrik-origin-preflight-update-*")
-	if err != nil {
-		t.Fatalf("Failed to create temp clone directory: %v", err)
-	}
-	defer os.RemoveAll(remoteWorktree)
-
-	runGitCmd(t, remoteWorktree, "clone", remotePath, ".")
-	runGitCmd(t, remoteWorktree, "config", "user.name", "Test User")
-	runGitCmd(t, remoteWorktree, "config", "user.email", "test@example.com")
-	runGitCmd(t, remoteWorktree, "checkout", "main")
-	os.WriteFile(filepath.Join(remoteWorktree, "remote.txt"), []byte("from origin main\n"), 0644)
-	runGitCmd(t, remoteWorktree, "add", "remote.txt")
-	runGitCmd(t, remoteWorktree, "commit", "-m", "Remote main update")
-	runGitCmd(t, remoteWorktree, "push", "origin", "main")
-
-	runGitCmd(t, repoPath, "checkout", "feature/fresh")
-
-	startResult := svc.StartMergeWithOptions(repoPath, "main", "feature/fresh", MergeOptions{Squash: true})
-	if !startResult.Success {
-		t.Fatalf("StartMergeWithOptions failed: %s", startResult.Error)
-	}
-
-	currentBranch := strings.TrimSpace(runGitOutput(t, repoPath, "rev-parse", "--abbrev-ref", "HEAD"))
-	if currentBranch != "main" {
-		t.Fatalf("Expected current branch to be main after preflight checkout, got %s", currentBranch)
-	}
-
-	remoteFileContent, err := os.ReadFile(filepath.Join(repoPath, "remote.txt"))
-	if err != nil {
-		t.Fatalf("Expected remote.txt from origin/main after preflight update: %v", err)
-	}
-	if string(remoteFileContent) != "from origin main\n" {
-		t.Fatalf("Unexpected remote.txt content after preflight update: %q", string(remoteFileContent))
+				check := git.CheckBranchConflicts(repo, "main")
+				if !check.Success || check.HasConflicts {
+					t.Fatalf("checked remote changes instead of the local branch: %+v", check)
+				}
+				if diff := git.DiffMergeReviewFileRaw(repo, "main", "feature", "shared.txt"); diff.HasError || !strings.Contains(diff.RawDiff, "-base") {
+					t.Fatalf("review used the wrong baseline: %+v", diff)
+				}
+				if started := git.StartMergeWithOptions(repo, "main", "feature", MergeOptions{Squash: squash}); !started.Success {
+					t.Fatal(started.Error)
+				}
+				if done := git.CompleteMerge(repo, "save local merge"); !done.Success {
+					t.Fatal(done.Error)
+				}
+				if revParse(t, repo, "HEAD^1") != base || revParse(t, repo, "refs/remotes/"+remote+"/main") != tracked ||
+					revParse(t, bare, "main") != remoteTip || runGitOutput(t, repo, "show", "HEAD:shared.txt") != "feature\n" {
+					t.Fatal("local merge fetched, published or lost the selected changes")
+				}
+			})
+		}
 	}
 }
 
@@ -3533,116 +3339,6 @@ func TestStartMergeWithOptions_PreflightBypassesRemoteForLocalOnlyRepo(t *testin
 	currentBranch := strings.TrimSpace(runGitOutput(t, repoPath, "rev-parse", "--abbrev-ref", "HEAD"))
 	if currentBranch != "main" {
 		t.Fatalf("Expected current branch to be main after local-only preflight checkout, got %s", currentBranch)
-	}
-}
-
-func TestStartMergeWithOptions_PreflightUsesPreferredRemoteWhenOriginMissing(t *testing.T) {
-	repoPath := createSaveTestRepo(t)
-	defer cleanupTestRepo(t, repoPath)
-
-	svc := NewGitService()
-	runGitCmd(t, repoPath, "branch", "-M", "main")
-
-	os.WriteFile(filepath.Join(repoPath, "shared.txt"), []byte("base\n"), 0644)
-	svc.CommitAll(repoPath, "Initial commit")
-
-	runGitCmd(t, repoPath, "checkout", "-b", "feature/upstream")
-	os.WriteFile(filepath.Join(repoPath, "feature.txt"), []byte("feature branch change\n"), 0644)
-	svc.CommitAll(repoPath, "Feature change")
-
-	runGitCmd(t, repoPath, "checkout", "main")
-	remotePath := createBareRemoteAndLinkWithName(t, repoPath, "upstream")
-	defer os.RemoveAll(remotePath)
-	runGitCmd(t, repoPath, "push", "-u", "upstream", "main")
-	runGitCmd(t, repoPath, "push", "-u", "upstream", "feature/upstream")
-
-	// Validate there is no origin remote and only upstream is configured.
-	remotes := strings.TrimSpace(runGitOutput(t, repoPath, "remote"))
-	if remotes != "upstream" {
-		t.Fatalf("Expected only upstream remote, got: %q", remotes)
-	}
-
-	remoteWorktree, err := os.MkdirTemp("", "iofabrik-upstream-preflight-update-*")
-	if err != nil {
-		t.Fatalf("Failed to create temp clone directory: %v", err)
-	}
-	defer os.RemoveAll(remoteWorktree)
-
-	runGitCmd(t, remoteWorktree, "clone", remotePath, ".")
-	runGitCmd(t, remoteWorktree, "config", "user.name", "Test User")
-	runGitCmd(t, remoteWorktree, "config", "user.email", "test@example.com")
-	runGitCmd(t, remoteWorktree, "checkout", "main")
-	os.WriteFile(filepath.Join(remoteWorktree, "remote.txt"), []byte("from upstream main\n"), 0644)
-	runGitCmd(t, remoteWorktree, "add", "remote.txt")
-	runGitCmd(t, remoteWorktree, "commit", "-m", "Upstream main update")
-	runGitCmd(t, remoteWorktree, "push", "origin", "main")
-
-	runGitCmd(t, repoPath, "checkout", "feature/upstream")
-
-	startResult := svc.StartMergeWithOptions(repoPath, "main", "feature/upstream", MergeOptions{Squash: true})
-	if !startResult.Success {
-		t.Fatalf("StartMergeWithOptions failed without origin remote: %s", startResult.Error)
-	}
-
-	remoteFileContent, err := os.ReadFile(filepath.Join(repoPath, "remote.txt"))
-	if err != nil {
-		t.Fatalf("Expected remote.txt from upstream/main after preflight update: %v", err)
-	}
-	if string(remoteFileContent) != "from upstream main\n" {
-		t.Fatalf("Unexpected remote.txt content after upstream preflight update: %q", string(remoteFileContent))
-	}
-}
-
-func TestStartMergeWithOptions_PreflightDivergedTargetFailsAndRestoresBranch(t *testing.T) {
-	repoPath := createSaveTestRepo(t)
-	defer cleanupTestRepo(t, repoPath)
-
-	svc := NewGitService()
-	runGitCmd(t, repoPath, "branch", "-M", "main")
-
-	os.WriteFile(filepath.Join(repoPath, "diverge.txt"), []byte("base\n"), 0644)
-	svc.CommitAll(repoPath, "Initial commit")
-
-	remotePath := createBareRemoteAndLink(t, repoPath)
-	defer os.RemoveAll(remotePath)
-	runGitCmd(t, repoPath, "push", "-u", "origin", "main")
-
-	runGitCmd(t, repoPath, "checkout", "-b", "feature/diverged")
-	os.WriteFile(filepath.Join(repoPath, "feature-only.txt"), []byte("feature\n"), 0644)
-	svc.CommitAll(repoPath, "Feature commit")
-
-	runGitCmd(t, repoPath, "checkout", "main")
-	os.WriteFile(filepath.Join(repoPath, "local-main.txt"), []byte("local divergence\n"), 0644)
-	svc.CommitAll(repoPath, "Local main divergence")
-
-	remoteWorktree, err := os.MkdirTemp("", "iofabrik-origin-diverge-*")
-	if err != nil {
-		t.Fatalf("Failed to create temp clone directory: %v", err)
-	}
-	defer os.RemoveAll(remoteWorktree)
-
-	runGitCmd(t, remoteWorktree, "clone", remotePath, ".")
-	runGitCmd(t, remoteWorktree, "config", "user.name", "Test User")
-	runGitCmd(t, remoteWorktree, "config", "user.email", "test@example.com")
-	runGitCmd(t, remoteWorktree, "checkout", "main")
-	os.WriteFile(filepath.Join(remoteWorktree, "origin-main.txt"), []byte("origin divergence\n"), 0644)
-	runGitCmd(t, remoteWorktree, "add", "origin-main.txt")
-	runGitCmd(t, remoteWorktree, "commit", "-m", "Origin main divergence")
-	runGitCmd(t, remoteWorktree, "push", "origin", "main")
-
-	runGitCmd(t, repoPath, "checkout", "feature/diverged")
-
-	startResult := svc.StartMergeWithOptions(repoPath, "main", "feature/diverged", MergeOptions{Squash: true})
-	if startResult.Success {
-		t.Fatalf("Expected merge preflight to fail for diverged target branch")
-	}
-	if !strings.Contains(strings.ToLower(startResult.Error), "merge those changes first") {
-		t.Fatalf("Expected merge recovery guidance in error, got: %s", startResult.Error)
-	}
-
-	currentBranch := strings.TrimSpace(runGitOutput(t, repoPath, "rev-parse", "--abbrev-ref", "HEAD"))
-	if currentBranch != "feature/diverged" {
-		t.Fatalf("Expected to be restored to original branch feature/diverged, got %s", currentBranch)
 	}
 }
 

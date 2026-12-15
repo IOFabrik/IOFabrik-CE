@@ -84,10 +84,10 @@ describe('ExplorerMergeModal', () => {
     vi.useRealTimers();
   });
 
-  it.each(['default-sync', 'merge-recovery'])('routes %s to the saved review before starting a new merge', updateKind => {
+  it('opens the saved Sync review before starting a new merge', () => {
     const controller = createControllerValue();
     useMergeFlowControllerMock.mockReturnValue(controller);
-    sessionStore.current = { sessionId: 'review', state: 'needs-decisions', updateKind };
+    sessionStore.current = { sessionId: 'review', state: 'needs-decisions', updateKind: 'default-sync' };
     const onOpenChange = vi.fn();
     const view = render(<ExplorerMergeModal open onOpenChange={onOpenChange} />);
     expect(onOpenChange).toHaveBeenCalledWith(false);

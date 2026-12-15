@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"testing"
 	"time"
 )
@@ -98,10 +97,10 @@ func TestMergeReviewSurvivesDefaultChangeAndRejectsStaleRefs(t *testing.T) {
 				runGitCmd(t, repo, "config", "branch.destination.pushRemote", "another")
 			}
 			result := git.StartMergeWithOptions(repo, "destination", "work", MergeOptions{Squash: true})
-			if result.Success != (change == "default") {
+			if result.Success != (change == "default" || change == "route") {
 				t.Fatalf("unexpected result: %+v", result)
 			}
-			if change == "default" {
+			if change == "default" || change == "route" {
 				if result := git.CompleteMerge(repo, "reviewed work"); !result.Success {
 					t.Fatal(result.Error)
 				}
@@ -112,39 +111,6 @@ func TestMergeReviewSurvivesDefaultChangeAndRejectsStaleRefs(t *testing.T) {
 				t.Fatal("stale review changed checkout")
 			}
 		})
-	}
-}
-
-func TestPreparedMergeKeepsDestinationAcrossDefaultChanges(t *testing.T) {
-	repo := newFeatureBranchRepo(t)
-	runGitCmd(t, repo, "branch", "next")
-	commitFileAt(t, repo, "work.txt", "work\n", "work")
-	service := newTestIntegrationService(t)
-	first := service.prepareReadinessLegacy(repo, false)
-	selectTestDefault(t, repo, "next")
-	second := service.prepareReadinessLegacy(repo, false)
-	if first.SessionID == "" || first.SessionID != second.SessionID || second.TargetBranch != "main" {
-		t.Fatalf("review repointed: %+v %+v", first, second)
-	}
-	if result := service.FinishSession(first.SessionID); !result.Success {
-		t.Fatal(result.Error)
-	}
-}
-
-func TestMergeRejectsNewRemoteCommitsAfterReview(t *testing.T) {
-	fixture := newPivotIntegrationFixture(t)
-	git := NewGitService()
-	commitFileAt(t, fixture.openProject, "feature.txt", "feature\n", "feature")
-	if checked := git.CheckBranchConflicts(fixture.openProject, "main"); !checked.Success {
-		t.Fatal(checked.Error)
-	}
-	before := revParse(t, fixture.openProject, "main")
-	fixture.advanceDestination(t, "later.txt", "later\n")
-	if result := git.StartMerge(fixture.openProject, "main"); result.Success {
-		t.Fatal("accepted stale remote review")
-	}
-	if revParse(t, fixture.openProject, "main") != before || git.DetectRepo(fixture.openProject).Branch != "feature" {
-		t.Fatal("stale review moved the destination or checkout")
 	}
 }
 
@@ -169,7 +135,7 @@ func TestMergeReviewUsesBranchesWhenTagsShareTheirNames(t *testing.T) {
 	}
 }
 
-func TestMergePublishesThroughPushRemoteWithoutAnUpstream(t *testing.T) {
+func TestLocalMergeNeverPublishesThroughPushRemote(t *testing.T) {
 	for _, squash := range []bool{false, true} {
 		t.Run(fmt.Sprint(squash), func(t *testing.T) {
 			repo := defaultBranchTestRepo(t, "destination", "work")
@@ -193,135 +159,48 @@ func TestMergePublishesThroughPushRemoteWithoutAnUpstream(t *testing.T) {
 			if completed := git.CompleteMerge(repo, "merge reviewed work"); !completed.Success {
 				t.Fatal(completed.Error)
 			}
-			published, err := runGitAllowFail(t, fork, "rev-parse", "--verify", "refs/heads/destination")
-			if err != nil || strings.TrimSpace(published) != revParse(t, repo, "HEAD") {
-				t.Fatal("merge skipped the explicit publication route because no upstream was set")
+			if revParse(t, repo, "destination") == revParse(t, repo, "main") || runGitOutput(t, repo, "show", "HEAD:work.txt") != "work\n" {
+				t.Fatal("merge did not keep the saved work on the local destination")
 			}
-			if _, err := runGitAllowFail(t, origin, "show-ref", "--verify", "refs/heads/destination"); err == nil {
-				t.Fatal("merge published to the incoming remote instead")
-			}
-		})
-	}
-}
-
-func TestMergePublicationWithNarrowFetchMapping(t *testing.T) {
-	for _, squash := range []bool{false, true} {
-		t.Run(fmt.Sprint(squash), func(t *testing.T) {
-			fixture := newPivotIntegrationFixture(t)
-			repo := fixture.openProject
-			runGitCmd(t, repo, "branch", "destination", "main")
-			runGitCmd(t, repo, "push", "origin", "destination")
-			runGitCmd(t, repo, "config", "remote.origin.fetch", "+refs/heads/main:refs/remotes/origin/main")
-			runGitCmd(t, repo, "config", "push.default", "current")
-			commitFileAt(t, repo, "feature.txt", "feature\n", "feature")
-			git := NewGitService()
-			if checked := git.CheckBranchConflicts(repo, "destination"); !checked.Success {
-				t.Fatal(checked.Error)
-			}
-			if started := git.StartMergeWithOptions(repo, "destination", "feature", MergeOptions{Squash: squash}); !started.Success {
-				t.Fatal(started.Error)
-			}
-			if completed := git.CompleteMerge(repo, "merge reviewed work"); !completed.Success {
-				t.Fatal(completed.Error)
-			}
-			if revParse(t, fixture.remotePath, "refs/heads/destination") != revParse(t, repo, "HEAD") {
-				t.Fatal("merge skipped a valid push destination outside the fetch mapping")
-			}
-		})
-	}
-}
-
-func TestBranchPublicationIsIndependentOfFetchMapping(t *testing.T) {
-	for _, tc := range []struct {
-		name, fetch, push, mode, destination string
-		upstream                             bool
-	}{
-		{"narrow", "+refs/heads/main:refs/remotes/origin/main", "", "current", "feature", true},
-		{"narrow simple", "+refs/heads/main:refs/remotes/origin/main", "", "simple", "feature", true},
-		{"narrow upstream", "+refs/heads/main:refs/remotes/origin/main", "", "upstream", "feature", true},
-		{"unpublished simple", "+refs/heads/main:refs/remotes/origin/main", "", "simple", "", false},
-		{"remapped", "+refs/heads/*:refs/remotes/origin/cache/*", "", "simple", "feature", true},
-		{"explicit", "+refs/heads/main:refs/remotes/origin/main", "refs/heads/feature:refs/heads/published-work", "nothing", "published-work", true},
-		{"unpublished explicit", "+refs/heads/main:refs/remotes/origin/main", "refs/heads/feature:refs/heads/published-work", "nothing", "published-work", false},
-		{"unmatched", "+refs/heads/main:refs/remotes/origin/main", "refs/heads/main:refs/heads/main", "current", "", true},
-		{"unpublished matching", "+refs/heads/main:refs/remotes/origin/main", "", "matching", "", false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			fixture := newPivotIntegrationFixture(t)
-			repo := fixture.openProject
-			commitFileAt(t, repo, "feature.txt", "feature\n", "feature")
-			runGitCmd(t, repo, "config", "remote.origin.fetch", tc.fetch)
-			runGitCmd(t, repo, "config", "push.default", tc.mode)
-			if tc.push != "" {
-				runGitCmd(t, repo, "config", "remote.origin.push", tc.push)
-			}
-			if tc.upstream {
-				runGitCmd(t, repo, "config", "branch.feature.remote", "origin")
-				runGitCmd(t, repo, "config", "branch.feature.merge", "refs/heads/feature")
-			}
-			service := newTestIntegrationService(t)
-			remote, ref := resolveBranchPushTarget(service.git, repo, "refs/heads/feature")
-			if tc.destination == "" {
-				if remote != "" || ref != "" {
-					t.Fatal("invented a publication destination")
+			for _, remote := range []string{origin, fork} {
+				if runGitOutput(t, remote, "for-each-ref", "refs/heads") != "" {
+					t.Fatal("merge published a local branch")
 				}
-				return
-			}
-			if remote != "origin" || ref != "refs/heads/"+tc.destination {
-				t.Fatalf("wrong publication destination: %q %q", remote, ref)
-			}
-			shared := service.git.RunGit(repo, "push", remote, "refs/heads/feature:"+ref)
-			if !shared.Success || revParse(t, fixture.remotePath, ref) != revParse(t, repo, "feature") {
-				t.Fatalf("did not honor the publication destination: %+v", shared)
 			}
 		})
 	}
 }
 
-func TestMergeReviewRejectsChangedAutomaticPublication(t *testing.T) {
-	fixture := newPivotIntegrationFixture(t)
-	repo := fixture.openProject
-	runGitCmd(t, repo, "branch", "destination", "main")
-	commitFileAt(t, repo, "feature.txt", "feature\n", "feature")
-	git := NewGitService()
-	if checked := git.CheckBranchConflicts(repo, "destination"); !checked.Success {
-		t.Fatal(checked.Error)
-	}
-	runGitCmd(t, repo, "config", "push.autoSetupRemote", "true")
-	if started := git.StartMerge(repo, "destination", "feature"); started.Success {
-		t.Fatal("review accepted a changed automatic publication policy")
-	}
-	if git.DetectRepo(repo).Branch != "feature" {
-		t.Fatal("publication policy change moved the checkout")
-	}
-}
-
-func TestMatchingPublicationUsesPushURL(t *testing.T) {
-	fixture := newPivotIntegrationFixture(t)
-	repo := fixture.openProject
-	commitFileAt(t, repo, "feature.txt", "feature\n", "feature")
-	fixture.advanceDestination(t, "incoming.txt", "incoming\n")
-	fork := filepath.Join(t.TempDir(), "publish.git")
-	runGitCmd(t, repo, "init", "--bare", fork)
-	runGitCmd(t, repo, "push", fork, "feature")
-	commitFileAt(t, repo, "next.txt", "next saved work\n", "next saved work")
-	runGitCmd(t, repo, "remote", "set-url", "--push", "origin", fork)
-	runGitCmd(t, repo, "config", "branch.feature.remote", "origin")
-	runGitCmd(t, repo, "config", "branch.feature.merge", "refs/heads/feature")
-	runGitCmd(t, repo, "config", "push.default", "matching")
-	service := newTestIntegrationService(t)
-	remote, ref := resolveBranchPushTarget(service.git, repo, "refs/heads/feature")
-	if remote != "origin" || ref != "refs/heads/feature" {
-		t.Fatalf("matching publication was checked against the fetch URL: %q %q", remote, ref)
-	}
-	if shared := service.git.RunGit(repo, "push", remote, "refs/heads/feature:"+ref); !shared.Success {
-		t.Fatal(shared.Error)
-	}
-	if revParse(t, fork, "refs/heads/feature") != revParse(t, repo, "feature") {
-		t.Fatal("push URL did not receive the updated work")
-	}
-	if _, err := runGitAllowFail(t, fixture.remotePath, "show-ref", "--verify", "refs/heads/feature"); err == nil {
-		t.Fatal("published to the fetch URL")
+func TestLocalMergeRejectsMissingOrAliasedLocalBranch(t *testing.T) {
+	for _, change := range []string{"source", "target", "alias", "revision", "tag"} {
+		t.Run(change, func(t *testing.T) {
+			repo := defaultBranchTestRepo(t, "destination", "work")
+			runGitCmd(t, repo, "checkout", "work")
+			commitFileAt(t, repo, "work.txt", "work\n", "work")
+			runGitCmd(t, repo, "remote", "add", "origin", filepath.Join(t.TempDir(), "unreachable"))
+			runGitCmd(t, repo, "update-ref", "refs/remotes/origin/absent", "HEAD")
+			target, source := "destination", "work"
+			switch change {
+			case "source":
+				source = "absent"
+			case "target":
+				target = "absent"
+			case "alias":
+				runGitCmd(t, repo, "symbolic-ref", "refs/heads/alias", "refs/heads/destination")
+				target = "alias"
+			case "revision":
+				source = "work~1"
+			case "tag":
+				runGitCmd(t, repo, "tag", "refs/heads/decoy", "work")
+				source = "decoy"
+			}
+			git := NewGitService()
+			if git.CheckBranchConflicts(repo, target, source).Success ||
+				NewGitService().StartMerge(repo, target, source).Success ||
+				git.DetectRepo(repo).Branch != "work" || git.localBranchExists(repo, "absent") {
+				t.Fatal("merge used an unselected local branch or created a branch from a remote")
+			}
+		})
 	}
 }
 
@@ -329,11 +208,10 @@ func TestMergeReviewIgnoresSupersededBackendAnalysis(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the delayed Git fixture uses a POSIX shell")
 	}
-	for _, command := range []string{"fetch", "rev-parse"} {
+	for _, command := range []string{"merge-tree", "rev-parse"} {
 		t.Run(command, func(t *testing.T) {
-			fixture := newPivotIntegrationFixture(t)
-			repo := fixture.openProject
-			runGitCmd(t, repo, "branch", "selected", "main")
+			repo := defaultBranchTestRepo(t, "selected", "feature")
+			runGitCmd(t, repo, "checkout", "feature")
 			commitFileAt(t, repo, "feature.txt", "feature\n", "feature")
 			gate := t.TempDir()
 			t.Setenv("MERGE_REVIEW_GATE", gate)

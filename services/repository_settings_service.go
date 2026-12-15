@@ -1,6 +1,6 @@
 // Package services provides backend functionality for the IOFabrik application.
 // This file contains the RepositorySettingsService which manages repository-level
-// configuration and automatic background tasks like fetch, LFS sync, and maintenance.
+// configuration and local maintenance.
 package services
 
 import (
@@ -19,48 +19,17 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
-// Default intervals for background tasks (in minutes)
-const (
-	DefaultFetchInterval       = 5  // Sync branch pointers every 5 minutes
-	DefaultLFSFetchInterval    = 10 // Download LFS binaries every 10 minutes
-	DefaultMaintenanceInterval = 30 // Optimize local database every 30 minutes
-)
+const DefaultMaintenanceInterval = 30 // minutes
 
-// BackgroundTaskType represents a type of background task
+// BackgroundTaskType identifies local repository maintenance.
 type BackgroundTaskType string
 
-const (
-	TaskFetchAll    BackgroundTaskType = "fetch_all"
-	TaskLFSFetch    BackgroundTaskType = "lfs_fetch"
-	TaskMaintenance BackgroundTaskType = "maintenance"
-)
+const TaskMaintenance BackgroundTaskType = "maintenance"
 
 // BackgroundTaskConfig represents configuration for a background task
 type BackgroundTaskConfig struct {
 	Enabled         bool `json:"enabled"`
 	IntervalMinutes int  `json:"intervalMinutes"`
-}
-
-// LFSSettings contains LFS-specific repository settings
-type LFSSettings struct {
-	// AutoFetch enables automatic LFS fetch for recent work
-	AutoFetch bool `json:"autoFetch"`
-	// FetchRecentDays is the number of days to consider for "recent" work (git lfs fetch --recent)
-	FetchRecentDays int `json:"fetchRecentDays"`
-	// AutoPrune enables automatic pruning of old LFS objects
-	AutoPrune bool `json:"autoPrune"`
-	// PruneKeepDays is the number of days to keep LFS objects before pruning
-	PruneKeepDays int `json:"pruneKeepDays"`
-}
-
-// FetchSettings contains settings for git fetch operations
-type FetchSettings struct {
-	// FetchAllRemotes fetches from all remotes (--all flag)
-	FetchAllRemotes bool `json:"fetchAllRemotes"`
-	// PruneStaleBranches removes stale remote-tracking branches (--prune flag)
-	PruneStaleBranches bool `json:"pruneStaleBranches"`
-	// FetchTags fetches tags (--tags flag)
-	FetchTags bool `json:"fetchTags"`
 }
 
 // MaintenanceSettings contains settings for git maintenance operations
@@ -80,14 +49,8 @@ type RepositorySettings struct {
 	// RepoID is a unique identifier derived from the repo path
 	RepoID string `json:"repoId"`
 
-	// Background task configurations
-	FetchTask       BackgroundTaskConfig `json:"fetchTask"`
-	LFSFetchTask    BackgroundTaskConfig `json:"lfsFetchTask"`
 	MaintenanceTask BackgroundTaskConfig `json:"maintenanceTask"`
 
-	// Detailed settings
-	FetchSettings       FetchSettings       `json:"fetchSettings"`
-	LFSSettings         LFSSettings         `json:"lfsSettings"`
 	MaintenanceSettings MaintenanceSettings `json:"maintenanceSettings"`
 
 	// Mode flags
@@ -183,33 +146,9 @@ func (r *RepositorySettingsService) GetDefaultSettings(repoPath string) Reposito
 		CreatedAt: now,
 		UpdatedAt: now,
 
-		// Background tasks - enabled by default with sensible intervals
-		FetchTask: BackgroundTaskConfig{
-			Enabled:         true,
-			IntervalMinutes: DefaultFetchInterval,
-		},
-		LFSFetchTask: BackgroundTaskConfig{
-			Enabled:         true,
-			IntervalMinutes: DefaultLFSFetchInterval,
-		},
 		MaintenanceTask: BackgroundTaskConfig{
 			Enabled:         true,
 			IntervalMinutes: DefaultMaintenanceInterval,
-		},
-
-		// Fetch settings
-		FetchSettings: FetchSettings{
-			FetchAllRemotes:    true,
-			PruneStaleBranches: true,
-			FetchTags:          true,
-		},
-
-		// LFS settings
-		LFSSettings: LFSSettings{
-			AutoFetch:       true,
-			FetchRecentDays: 7,
-			AutoPrune:       false,
-			PruneKeepDays:   30,
 		},
 
 		// Maintenance settings
@@ -286,58 +225,20 @@ func (r *RepositorySettingsService) UpdateBackgroundTask(repoPath string, taskTy
 		return failedOp(err.Error())
 	}
 
-	switch taskType {
-	case TaskFetchAll:
-		settings.FetchTask = config
-	case TaskLFSFetch:
-		settings.LFSFetchTask = config
-	case TaskMaintenance:
-		settings.MaintenanceTask = config
-	default:
-		return failedOp("Unknown task type: " + string(taskType))
+	if taskType != TaskMaintenance {
+		return failedOp("Only local maintenance can run in the background.")
 	}
+	settings.MaintenanceTask = config
 
 	result := r.SaveSettings(settings)
-	if result.Success && r.activeRepo == repoPath {
-		// Restart background tasks with new settings
-		r.RestartBackgroundTasks(repoPath)
+	r.mu.RLock()
+	active := r.activeRepo == repoPath
+	r.mu.RUnlock()
+	if result.Success && active {
+		return r.RestartBackgroundTasks(repoPath)
 	}
 
 	return result
-}
-
-// UpdateFetchSettings updates fetch-related settings
-func (r *RepositorySettingsService) UpdateFetchSettings(repoPath string, fetchSettings FetchSettings) OperationResult {
-	previewRelease, previewErr := previewMutationLease(repoPath)
-	if previewErr != nil {
-		return failedOp(previewErr.Error())
-	}
-	defer previewRelease()
-
-	settings, err := r.GetSettings(repoPath)
-	if err != nil {
-		return failedOp(err.Error())
-	}
-
-	settings.FetchSettings = fetchSettings
-	return r.SaveSettings(settings)
-}
-
-// UpdateLFSSettings updates LFS-related settings
-func (r *RepositorySettingsService) UpdateLFSSettings(repoPath string, lfsSettings LFSSettings) OperationResult {
-	previewRelease, previewErr := previewMutationLease(repoPath)
-	if previewErr != nil {
-		return failedOp(previewErr.Error())
-	}
-	defer previewRelease()
-
-	settings, err := r.GetSettings(repoPath)
-	if err != nil {
-		return failedOp(err.Error())
-	}
-
-	settings.LFSSettings = lfsSettings
-	return r.SaveSettings(settings)
 }
 
 // UpdateMaintenanceSettings updates maintenance-related settings
@@ -397,68 +298,6 @@ func (r *RepositorySettingsService) DeleteSettings(repoPath string) OperationRes
 // Background Task Execution
 // ============================================================================
 
-// runFetchAll executes the fetch all command
-func (r *RepositorySettingsService) runFetchAll(repoPath string, settings FetchSettings) OperationResult {
-	runner := r.runner.forGitOperation()
-	args := []string{"fetch"}
-
-	if settings.FetchAllRemotes {
-		args = append(args, "--all")
-	}
-	if settings.PruneStaleBranches {
-		args = append(args, "--prune")
-	}
-	if settings.FetchTags {
-		args = append(args, "--tags")
-	}
-
-	// Background timers must not race a Change Request snapshot fetch.
-	unlock := lockChangeRequestRepo(repoPath)
-	defer unlock()
-	previewRelease, previewErr := r.configWrites().mutationLease(repoPath)
-	if previewErr != nil {
-		return failedOp(previewErr.Error())
-	}
-	defer previewRelease()
-
-	result := runner.RunGit(repoPath, args...)
-	if !result.Success {
-		return failedOp("Fetch failed: " + result.Stderr)
-	}
-
-	return successOp("Fetched successfully")
-}
-
-// runLFSFetch executes the LFS fetch command
-func (r *RepositorySettingsService) runLFSFetch(repoPath string, settings LFSSettings) OperationResult {
-	previewRelease, previewErr := previewMutationLease(repoPath)
-	if previewErr != nil {
-		return failedOp(previewErr.Error())
-	}
-	defer previewRelease()
-
-	if !settings.AutoFetch {
-		return successOp("LFS auto-fetch is disabled")
-	}
-
-	// Check if LFS is installed
-	lfsCheck := r.runner.Run(".", GitPath(), "lfs", "version")
-	if !lfsCheck.Success {
-		return failedOp("Git LFS is not installed")
-	}
-
-	unlock := lockChangeRequestRepo(repoPath)
-	defer unlock()
-
-	// Run git lfs fetch --recent
-	result := r.runner.forGitOperation().RunGit(repoPath, "lfs", "fetch", "--recent")
-	if !result.Success {
-		return failedOp("LFS fetch failed: " + result.Stderr)
-	}
-
-	return successOp("LFS fetched successfully")
-}
-
 // runMaintenance executes git maintenance tasks
 func (r *RepositorySettingsService) runMaintenance(repoPath string, settings MaintenanceSettings) OperationResult {
 	var errors []string
@@ -472,8 +311,11 @@ func (r *RepositorySettingsService) runMaintenance(repoPath string, settings Mai
 	}
 	defer previewRelease()
 
+	// Only explicit transfers may contact a remote, even in a partial clone.
+	local := *r.runner
+	local.localRead = true
 	if settings.CommitGraph {
-		result := r.runner.RunGit(repoPath, "maintenance", "run", "--task=commit-graph")
+		result := local.RunGit(repoPath, "maintenance", "run", "--task=commit-graph")
 		if result.Success {
 			successes = append(successes, "commit-graph")
 		} else {
@@ -482,7 +324,7 @@ func (r *RepositorySettingsService) runMaintenance(repoPath string, settings Mai
 	}
 
 	if settings.PackRefs {
-		result := r.runner.RunGit(repoPath, "maintenance", "run", "--task=pack-refs")
+		result := local.RunGit(repoPath, "maintenance", "run", "--task=pack-refs")
 		if result.Success {
 			successes = append(successes, "pack-refs")
 		} else {
@@ -491,7 +333,7 @@ func (r *RepositorySettingsService) runMaintenance(repoPath string, settings Mai
 	}
 
 	if settings.LooseObjects {
-		result := r.runner.RunGit(repoPath, "maintenance", "run", "--task=loose-objects")
+		result := local.RunGit(repoPath, "maintenance", "run", "--task=loose-objects")
 		if result.Success {
 			successes = append(successes, "loose-objects")
 		} else {
@@ -512,12 +354,9 @@ func (r *RepositorySettingsService) runMaintenance(repoPath string, settings Mai
 
 // RunTaskNow runs a background task immediately
 func (r *RepositorySettingsService) RunTaskNow(repoPath string, taskType BackgroundTaskType) OperationResult {
-	previewRelease, previewErr := previewMutationLease(repoPath)
-	if previewErr != nil {
-		return failedOp(previewErr.Error())
+	if taskType != TaskMaintenance {
+		return failedOp("Only local maintenance can run in the background.")
 	}
-	defer previewRelease()
-
 	settings, err := r.GetSettings(repoPath)
 	if err != nil {
 		return failedOp(err.Error())
@@ -532,18 +371,7 @@ func (r *RepositorySettingsService) RunTaskNow(repoPath string, taskType Backgro
 	status.IsRunning = true
 	r.mu.Unlock()
 
-	var result OperationResult
-
-	switch taskType {
-	case TaskFetchAll:
-		result = r.runFetchAll(repoPath, settings.FetchSettings)
-	case TaskLFSFetch:
-		result = r.runLFSFetch(repoPath, settings.LFSSettings)
-	case TaskMaintenance:
-		result = r.runMaintenance(repoPath, settings.MaintenanceSettings)
-	default:
-		result = failedOp("Unknown task type: " + string(taskType))
-	}
+	result := r.runMaintenance(repoPath, settings.MaintenanceSettings)
 
 	r.mu.Lock()
 	now := time.Now()
@@ -609,24 +437,11 @@ func (r *RepositorySettingsService) StartBackgroundTasks(repoPath string) Operat
 	r.taskContexts[repoPath] = ctx
 	r.activeRepo = repoPath
 
-	// Initialize task statuses
-	r.taskStatuses[TaskFetchAll] = &BackgroundTaskStatus{TaskType: TaskFetchAll}
-	r.taskStatuses[TaskLFSFetch] = &BackgroundTaskStatus{TaskType: TaskLFSFetch}
 	r.taskStatuses[TaskMaintenance] = &BackgroundTaskStatus{TaskType: TaskMaintenance}
-
-	// Start fetch task
-	if settings.FetchTask.Enabled && settings.FetchTask.IntervalMinutes > 0 {
-		go r.runPeriodicTask(ctx, repoPath, TaskFetchAll, time.Duration(settings.FetchTask.IntervalMinutes)*time.Minute)
-	}
-
-	// Start LFS fetch task
-	if settings.LFSFetchTask.Enabled && settings.LFSFetchTask.IntervalMinutes > 0 {
-		go r.runPeriodicTask(ctx, repoPath, TaskLFSFetch, time.Duration(settings.LFSFetchTask.IntervalMinutes)*time.Minute)
-	}
 
 	// Start maintenance task
 	if settings.MaintenanceTask.Enabled && settings.MaintenanceTask.IntervalMinutes > 0 {
-		go r.runPeriodicTask(ctx, repoPath, TaskMaintenance, time.Duration(settings.MaintenanceTask.IntervalMinutes)*time.Minute)
+		go r.runPeriodicMaintenance(ctx, repoPath, time.Duration(settings.MaintenanceTask.IntervalMinutes)*time.Minute)
 	}
 
 	return successOp("Background tasks started")
@@ -656,14 +471,14 @@ func (r *RepositorySettingsService) RestartBackgroundTasks(repoPath string) Oper
 	return r.StartBackgroundTasks(repoPath)
 }
 
-// runPeriodicTask runs a task periodically until context is cancelled
-func (r *RepositorySettingsService) runPeriodicTask(ctx context.Context, repoPath string, taskType BackgroundTaskType, interval time.Duration) {
+// runPeriodicMaintenance runs local maintenance until context is cancelled
+func (r *RepositorySettingsService) runPeriodicMaintenance(ctx context.Context, repoPath string, interval time.Duration) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 
 	// Calculate next run time
 	r.mu.Lock()
-	if status, exists := r.taskStatuses[taskType]; exists {
+	if status, exists := r.taskStatuses[TaskMaintenance]; exists {
 		nextRun := time.Now().Add(interval)
 		status.NextRun = &nextRun
 	}
@@ -680,11 +495,11 @@ func (r *RepositorySettingsService) runPeriodicTask(ctx context.Context, repoPat
 			}
 
 			// Run the task
-			r.RunTaskNow(repoPath, taskType)
+			r.RunTaskNow(repoPath, TaskMaintenance)
 
 			// Update next run time
 			r.mu.Lock()
-			if status, exists := r.taskStatuses[taskType]; exists {
+			if status, exists := r.taskStatuses[TaskMaintenance]; exists {
 				nextRun := time.Now().Add(interval)
 				status.NextRun = &nextRun
 			}
@@ -986,21 +801,10 @@ func (r *RepositorySettingsService) DiagnoseRepository(repoPath string) Recovery
 				}
 			}
 		} else if branch := trimOutput(r.runner.RunGit(repoPath, "branch", "--show-current").Stdout); branch != "" {
-			// Restricted-refspec fallback: `@{upstream}` fails when no remote-tracking
-			// ref is mirrored, even though the branch is published. Resolve the remote
-			// tip directly from config + ls-remote and count commits ahead of it.
-			remoteName := trimOutput(r.runner.RunGit(repoPath, "config", "--get", "branch."+branch+".remote").Stdout)
-			mergeRef := trimOutput(r.runner.RunGit(repoPath, "config", "--get", "branch."+branch+".merge").Stdout)
-			if remoteName != "" && mergeRef != "" {
-				remoteSha := firstLsRemoteSha(r.runner.forGitOperation().RunGit(repoPath, "ls-remote", "--heads", remoteName, mergeRef))
-				if remoteSha != "" {
-					unpushedResult := r.runner.RunGit(repoPath, "rev-list", "--count", remoteSha+"..HEAD")
-					if unpushedResult.Success {
-						count := strings.TrimSpace(unpushedResult.Stdout)
-						if n, err := strconv.Atoi(count); err == nil && n > 0 {
-							diag.UnpushedCommits = n
-						}
-					}
+			if upstream, ok := resolveBranchUpstreamShort(r.runner, repoPath, branch); ok {
+				count := r.runner.RunGit(repoPath, "rev-list", "--count", "refs/remotes/"+upstream+"..HEAD")
+				if count.Success {
+					diag.UnpushedCommits, _ = strconv.Atoi(strings.TrimSpace(count.Stdout))
 				}
 			}
 		}
@@ -1365,13 +1169,7 @@ func (r *RepositorySettingsService) RecreateRemote(repoPath string, remoteName s
 		return failedOp("Failed to add remote: " + result.Stderr)
 	}
 
-	// Fetch from the new remote
-	fetchResult := runner.RunGit(repoPath, "fetch", remoteName)
-	if !fetchResult.Success {
-		return successOp("Remote added but fetch failed: " + fetchResult.Stderr)
-	}
-
-	return successOp("Remote " + remoteName + " recreated and fetched successfully")
+	return successOp("Connection restored. Choose Sync to check for shared changes.")
 }
 
 // SetUpstreamBranch sets the upstream tracking branch

@@ -70,7 +70,7 @@ The frontend separates shared state into these contexts:
 - [RepoContext](../frontend/Context%20Providers.md#repocontext) holds repository status, commits, diffs, branches, merge state, and stashes.
 - [LayoutContext](../frontend/Context%20Providers.md#layoutcontext) holds the active view, sidebar, theme, and explorer tabs.
 - [AuthContext](../frontend/Context%20Providers.md#authcontext) holds the Supabase session and coordinates sign-in, sign-out, and keychain persistence.
-- `IntegrationSessionContext` holds interrupted Sync and merge recovery state.
+- `IntegrationSessionContext` holds the current Sync review or interrupted save.
 - `ConflictQueueContext` supplies the conflict queue to the UI.
 
 ### 5. Event-driven sync
@@ -81,7 +81,7 @@ The backend sends changes to the frontend through [Wails events](Event%20System.
 - `git-progress` reports progress during long Git operations.
 - `local-bin:progress` reports portable tool preparation status.
 - `conflictQueue:changed` supplies a complete conflict queue snapshot.
-- `integrationSession:changed` and `integrationSession:conflicts` update recovery sessions and conflicts.
+- `integrationSession:changed` updates the current Sync snapshot.
 
 The frontend refreshes after repository events and Git operations. A 30-second polling fallback catches missed filesystem changes. See [State Management](State%20Management.md) for details.
 

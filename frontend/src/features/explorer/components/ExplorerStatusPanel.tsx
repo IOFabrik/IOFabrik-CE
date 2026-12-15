@@ -63,7 +63,7 @@ interface ExplorerStatusPanelProps {
   /** Result of a real shared-update check, separate from local file readiness. */
   sharedUpdateStatus?: 'pending' | 'checking' | 'ready' | 'error' | 'offline';
   /** An interrupted Sync review, when one is active. */
-  review?: { state: string; updateKind?: string; message: string; error?: string; conflictCount: number };
+  review?: { state: string; message: string; error?: string; conflictCount: number };
   isSyncReviewBusy?: boolean;
   onInitialize?: () => void;
   onInstallRequiredPackages?: () => Promise<boolean>;
@@ -235,7 +235,7 @@ function ExplorerStatusPanel({
     case 'push': {
       const pendingCount = hasUpstream ? ahead : totalLocalCommits;
       
-      // Case 1: Remote exists - show Push Changes / Sync button
+      // Sync handles both the first publication and later updates.
       if (hasRemote) {
         panel = (
           <PanelLayout
@@ -255,7 +255,7 @@ function ExplorerStatusPanel({
               ) : (
                 <Upload style={ICON_STYLES.sm as CSSProperties} />
               )}
-              {hasUpstream ? 'Push Changes' : 'Push Changes'}
+              Sync
             </Button>
             {mergeAction && <div className="mt-2">{mergeAction}</div>}
           </PanelLayout>
@@ -281,7 +281,7 @@ function ExplorerStatusPanel({
               I am ready to merge
             </Button>
             <p className="text-theme-muted text-xs mt-2">
-              Local only: publish later when you want backup or sharing.
+              Set up GitHub and use Sync when you’re ready to share.
             </p>
           </PanelLayout>
         );
@@ -299,15 +299,6 @@ function ExplorerStatusPanel({
             <p className="text-theme-muted text-xs mb-3">
               This branch has {pendingCount} snapshot{pendingCount !== 1 ? 's' : ''} saved on this computer only.
             </p>
-            <div className="text-left rounded-lg border border-theme-default bg-theme-surface p-3 mb-4">
-              <p className="text-theme-primary text-xs font-medium mb-1">Your options:</p>
-              <p className="text-theme-muted text-xs mb-2">
-                <span className="text-theme-primary font-medium">Option 1:</span> Publish to a cloud repository host (e.g.,GitHub) for backup and sharing.
-              </p>
-              <p className="text-theme-muted text-xs">
-                <span className="text-theme-primary font-medium">Option 2:</span> Keep working locally on this computer. You can publish later with full change history.
-              </p>
-            </div>
             <Button 
               onClick={() => setIsPublishModalOpen(true)}
               disabled={operationInProgress}
@@ -316,10 +307,10 @@ function ExplorerStatusPanel({
               className="w-full"
             >
               <CloudUpload style={ICON_STYLES.sm as CSSProperties} />
-              Publish to Cloud
+              Set up GitHub
             </Button>
             <p className="text-theme-muted text-xs mt-2">
-              Share your progress with the team.
+              Create an empty repository. Choose Sync to share your saved work.
             </p>
           </div>
 
@@ -342,39 +333,15 @@ function ExplorerStatusPanel({
     }
 
     case 'ready': {
-      const isChecking = review
-        ? ['scheduled', 'fetching', 'starting', 'committing', 'sharing', 'cancelling'].includes(review.state)
-        : false;
-      const isUpdated = review?.state === 'updated';
-      const needsDecisions = review?.state === 'needs-decisions';
-      const readyToSave = review?.state === 'ready';
-      const isBlocked = review?.state === 'blocked';
-      const isFailed = review?.state === 'failed';
-      const isRecovery = review?.updateKind === 'merge-recovery';
-
-      const title = isRecovery && !needsDecisions
-        ? 'Interrupted merge'
-        : isUpdated
-          ? 'Ready to finish Sync'
-          : needsDecisions || readyToSave
-            ? readyToSave ? 'Ready to save locally' : 'Some files need a decision'
-            : isBlocked || isFailed
-              ? 'Sync needs attention'
-              : isChecking
-                ? review?.state === 'sharing' ? 'Sharing changes' : 'Syncing changes'
-                : 'All changes saved locally';
-
-      const actionLabel = isRecovery
-        ? isChecking ? 'Working...' : 'Resume merge'
-        : isUpdated
-          ? 'Review saved result'
-          : needsDecisions || readyToSave
-            ? 'Resume Sync'
-            : isBlocked || isFailed
-              ? 'Review Sync'
-              : isChecking
-                ? 'Working...'
-                : 'I am ready to merge';
+      const [title, actionLabel] = !review
+        ? ['All changes saved locally', 'I am ready to merge']
+        : review.state === 'updated'
+          ? ['Ready to finish Sync', 'Review saved result']
+          : review.state === 'needs-decisions'
+            ? ['Some files need a decision', 'Resume Sync']
+            : review.state === 'ready'
+              ? ['Ready to save locally', 'Resume Sync']
+              : ['Sync needs attention', 'Review Sync'];
 
       const showReviewAction = Boolean(review) || canShowMergeAction;
 
@@ -382,11 +349,9 @@ function ExplorerStatusPanel({
         <PanelLayout
           type="ready"
           title={title}
-          subtitle={isRecovery
-            ? <>Reviewing <span>{branchName}</span></>
-            : review
-              ? <>On <span>{branchName}</span></>
-              : <>No local changes in <span>{branchName}</span></>}
+          subtitle={review
+            ? <>On <span>{branchName}</span></>
+            : <>No local changes in <span>{branchName}</span></>}
         >
           {review && (
             <p className={`text-xs mb-3 text-left ${review.error ? 'text-red-400' : 'text-theme-muted'}`}>
@@ -396,8 +361,8 @@ function ExplorerStatusPanel({
           {showReviewAction && (
             <Button
               onClick={handleOpenCombineChanges}
-              disabled={operationInProgress || isChecking || isSyncReviewBusy}
-              loading={isChecking || isSyncReviewBusy}
+              disabled={operationInProgress || isSyncReviewBusy}
+              loading={isSyncReviewBusy}
               size="sm"
               variant="secondary"
               className="w-full"
@@ -447,7 +412,7 @@ function ExplorerStatusPanel({
   const sharedUpdateMessage = !hasRemote
     ? 'This project is stored locally.'
     : {
-      pending: 'Shared updates have not been checked yet.',
+      pending: 'Choose Sync to check for shared updates.',
       checking: 'Checking for shared updates…',
       ready: 'Shared updates checked.',
       error: 'Shared updates could not be checked. Try Sync again.',

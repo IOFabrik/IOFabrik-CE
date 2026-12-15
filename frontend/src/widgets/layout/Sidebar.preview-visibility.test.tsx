@@ -36,7 +36,6 @@ vi.mock('../../viewers/components/file/l5x', () => ({ clearAllTabStates: () => {
 
 vi.mock('../../../bindings/iofabrik/services/gitservice', () => ({
   DetectRepo: async () => ({ isRepo: true, branch }),
-  LocalStatus: async () => status,
   Status: async () => status,
   GetMergeState: async () => ({ hasConflicts: false }),
   GetCommitGraph: async () => ({ commits: [] }),
@@ -53,7 +52,6 @@ vi.mock('../../../bindings/iofabrik/services/settingsservice', () => ({
 }));
 vi.mock('../../../bindings/iofabrik/services/repositorysettingsservice', () => ({
   GetRemotes: async () => [],
-  GetSettings: async () => ({}),
   StartBackgroundTasks: async () => {},
   GetProjectDefaultBranch: async () => ({ identity: 'known', effectiveBranch: 'main' }),
   RefreshProjectDefaultBranch: async () => ({ identity: 'known', effectiveBranch: 'main' }),

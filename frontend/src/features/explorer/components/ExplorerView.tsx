@@ -206,7 +206,6 @@ function ExplorerView(): JSX.Element {
     reviewSession
       ? {
         state: reviewSession.state,
-        updateKind: reviewSession.updateKind,
         message: reviewSession.message,
         error: reviewSession.error,
         conflictCount: reviewEntries.length,

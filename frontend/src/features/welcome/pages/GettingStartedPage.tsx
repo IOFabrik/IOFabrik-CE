@@ -72,7 +72,7 @@ function GettingStartedPage(): JSX.Element {
   const publish = useCallback(async (name: string, isPrivate: boolean, owner: string) => {
     await run(async () => {
       const result = await publishToGitHub(name, '', isPrivate, owner);
-      if (!result.success) setError('Publishing did not finish. Your local snapshot is safe. Check the project remote and connection before retrying.');
+      if (!result.success) setError(result.error || 'GitHub setup did not finish. Check your connection and project settings before retrying.');
       await refreshRemotes();
     });
   }, [publishToGitHub, refreshRemotes, run]);
@@ -114,9 +114,9 @@ function GettingStartedPage(): JSX.Element {
         <p>{current?.snapshot ? 'Saved history is available. No extra commit is needed to finish setup.' : 'Create Project tracks this folder and automatically saves its first snapshot using existing ignore rules. Nothing is uploaded.'}</p>
         {!current?.snapshot && <Button size="sm" disabled={disabled || !repoPath || !gitInstalled || !lfsInstalled || (!!repoInfo?.isRepo && !current)} onClick={repoInfo?.isRepo ? finishSetup : () => { updateOnboarding('active'); setSetupOpen(true); }}>{repoInfo?.isRepo ? 'Retry first snapshot' : 'Set up project'}</Button>}
       </Step>
-      <Step title="Publish to GitHub (optional)" done={hasRemote}>
-        <p>{hasRemote ? 'This project already has a remote. Use Sync to share saved work and get team updates.' : 'After saving locally, you can publish for backup and collaboration. You choose the owner, name, and visibility; new repositories default to private.'}</p>
-        {!hasRemote && <Button size="sm" variant="secondary" disabled={disabled || !current?.snapshot || !ghAuthStatus?.loggedIn} onClick={() => setPublishOpen(true)}>Publish project</Button>}
+      <Step title="Set up a GitHub repository (optional)" done={hasRemote}>
+        <p>{hasRemote ? 'This project already has a remote. Use Sync to share saved work and get team updates.' : 'Create an empty GitHub repository, then use Sync to share your saved work. New repositories default to private.'}</p>
+        {!hasRemote && <Button size="sm" variant="secondary" disabled={disabled || !current?.snapshot || !ghAuthStatus?.loggedIn} onClick={() => setPublishOpen(true)}>Set up GitHub</Button>}
       </Step>
       <p role="status" className="text-sm text-theme-secondary">{localReady ? 'Local setup is complete. GitHub steps can wait.' : 'Local setup is complete when author details are configured and a saved snapshot is verified.'}</p>
       <Button onClick={continueWorking} disabled={disabled || !repoPath}>Continue to project</Button>

@@ -5,7 +5,7 @@ import SessionConflictResolver from './SessionConflictResolver';
 
 const api = vi.hoisted(() => ({
   GetSessionReview: vi.fn(), SaveSessionChoice: vi.fn(), CaptureFileComparison: vi.fn(),
-  finishRecovery: vi.fn(), cancelSync: vi.fn(), closeReview: vi.fn(),
+  saveSyncReview: vi.fn(), cancelSync: vi.fn(), closeReview: vi.fn(),
 }));
 
 vi.mock('../../../../bindings/iofabrik/services/integrationsessionservice', () => api);
@@ -25,9 +25,9 @@ const side = (ref: string) => ({ state: 'present', ref, fingerprint: ref });
 const shared = { path: 'a.txt', conflicted: true, base: side('base'), current: side('one'), incoming: side('two') };
 const review = { revision: 'stamp', selectedPath: 'a.txt', files: [shared, { ...shared, conflicted: false, path: 'clean.txt' }] };
 
-function display(kind = 'default-sync') {
-  const session = new IntegrationSessionSnapshot({ sessionId: 'abc', updateKind: kind, state: 'needs-decisions',
-    sourceBranch: 'work', targetBranch: 'release', upstream: 'company/release', shareDestination: 'publish/team' });
+function display() {
+  const session = new IntegrationSessionSnapshot({ sessionId: 'abc', updateKind: 'default-sync', state: 'needs-decisions',
+    sourceBranch: 'release', targetBranch: 'release', upstream: 'company/release', shareDestination: 'company/release' });
   render(<SessionConflictResolver session={session} renderShell={(sidebar, main) => <>{sidebar}{main}</>} />);
 }
 
@@ -39,7 +39,7 @@ describe('Session file review', () => {
     api.CaptureFileComparison.mockImplementation((_repo, request) => ({
       cancelOn: () => Promise.resolve({ fileDiff: { rawDiff: request.oldRef + ' to ' + request.newRef } }),
     }));
-    api.finishRecovery.mockResolvedValue({ success: true, message: 'Saved' });
+    api.saveSyncReview.mockResolvedValue({ success: true, message: 'Saved' });
     api.cancelSync.mockResolvedValue({ success: true, message: 'Restored' });
   });
 
@@ -53,30 +53,30 @@ describe('Session file review', () => {
     fireEvent.click(screen.getAllByRole('checkbox')[1]);
     await waitFor(() => expect(save).toBeEnabled());
     expect(api.SaveSessionChoice).toHaveBeenCalledWith('abc', 'stamp', 'a.txt', 'incoming', '');
-    expect(api.finishRecovery).not.toHaveBeenCalled();
+    expect(api.saveSyncReview).not.toHaveBeenCalled();
     fireEvent.click((await screen.findAllByRole('checkbox'))[1]);
     await waitFor(() => expect(api.SaveSessionChoice).toHaveBeenLastCalledWith('abc', 'stamp', 'a.txt', '', 'incoming'));
     await waitFor(() => expect(save).toBeDisabled());
     fireEvent.click((await screen.findAllByRole('checkbox'))[0]);
     await waitFor(() => expect(save).toBeEnabled());
     fireEvent.click(save);
-    expect(api.finishRecovery).toHaveBeenCalledExactlyOnceWith('current');
+    expect(api.saveSyncReview).toHaveBeenCalledExactlyOnceWith('current');
   });
 
   it('restores a choice and selected clean file, and confirms cancellation', async () => {
     api.GetSessionReview.mockResolvedValue({ ...review, selectedPath: 'clean.txt', files: [{ ...shared, choice: 'current' }, review.files[1]] });
-    display('merge-recovery');
+    display();
     await screen.findByText('base to two');
     expect(screen.getByText(/Showing incoming changes from company\/release/)).toHaveTextContent(
-      'Finish merge keeps the version already prepared for this file.',
+      'Sync keeps the version already prepared for this file.',
     );
     expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Finish merge' })).toBeEnabled();
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel merge' }));
+    expect(screen.getByRole('button', { name: 'Sync' })).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel Sync' }));
     expect(api.cancelSync).not.toHaveBeenCalled();
-    fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Cancel merge' }));
+    fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Cancel Sync' }));
     expect(api.cancelSync).toHaveBeenCalledWith('restore');
-    expect(api.finishRecovery).not.toHaveBeenCalled();
+    expect(api.saveSyncReview).not.toHaveBeenCalled();
   });
 
   it('identifies differing executable permissions even for identical content', async () => {
@@ -129,7 +129,7 @@ describe('Session file review', () => {
     expect(dialog.getByText(/Your project files and saved work will stay as they are/)).toBeInTheDocument();
     fireEvent.click(dialog.getByRole('button', { name: 'Cancel Sync' }));
     expect(api.cancelSync).toHaveBeenCalledWith('draft');
-    expect(api.finishRecovery).not.toHaveBeenCalled();
+    expect(api.saveSyncReview).not.toHaveBeenCalled();
   });
 
   it('shows evidence but prevents writes after an external edit', async () => {
@@ -159,7 +159,7 @@ describe('Session file review', () => {
     display();
     fireEvent.click(await screen.findByRole('button', { name: 'Close ended review' }));
     expect(api.cancelSync).toHaveBeenCalledWith('ended');
-    expect(api.finishRecovery).not.toHaveBeenCalled();
+    expect(api.saveSyncReview).not.toHaveBeenCalled();
     expect(screen.queryByRole('button', { name: 'Cancel Sync' })).not.toBeInTheDocument();
   });
   it('keeps verified choices available for a binary L5X without a raw comparison', async () => {

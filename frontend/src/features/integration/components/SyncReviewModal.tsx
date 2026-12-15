@@ -26,7 +26,7 @@ export default function SyncReviewModal(): JSX.Element | null {
         <AlertDialogDescription>
           Your changes are saved on {session.sourceBranch}. {session.shareDestination
             ? <>Choose Sync to share this result with {session.shareDestination}. Close to share later, or choose Keep local to end this review without sharing.</>
-            : 'This older review has no verified sharing destination. Choose Keep local, then start a new Sync to check where to share this work.'}
+            : 'The sharing destination could not be verified. Choose Keep local, then start a new Sync to check where to share this work.'}
         </AlertDialogDescription>
       </AlertDialogHeader>
       {(error || session.error) && <p role="alert" className="text-sm text-theme-error">{error || session.error}</p>}

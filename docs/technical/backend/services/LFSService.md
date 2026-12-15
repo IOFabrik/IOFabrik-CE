@@ -49,10 +49,6 @@ func NewLFSService() *LFSService {
 | Method | Git Command | Purpose |
 |--------|------------|---------|
 | `LFSFetch(repoPath, remote, refs...)` | `git lfs fetch <remote> [refs...]` | Download selected LFS objects |
-| `LFSFetchAll(repoPath)` | `git lfs fetch --all` | Download all LFS objects |
-| `LFSPull(repoPath, remote)` | `git lfs pull <remote>` | Download and check out LFS files |
-| `LFSPush(repoPath, remote, ref)` | `git lfs push <remote> <ref>` | Upload LFS objects for a ref |
-| `LFSPushAll(repoPath, remote)` | `git lfs push --all <remote>` | Upload all LFS objects |
 | `LFSPrune(repoPath)` | `git lfs prune` | Remove old local LFS objects |
 
 ### Large file detection

@@ -12,93 +12,48 @@ import (
 	"sync"
 )
 
-// An isolated integration session must survive a crash and a restart, because
-// the user's decisions live inside it. Everything here is persistence only: no
-// git mutation, no ref movement.
-
+// One active Sync reserves its repository between explicit user actions.
+// The only durable phases are a draft, an interrupted save and a saved result.
 const (
-	// integrationSessionSchemaVersion guards forward compatibility. A session
-	// written by a newer build is ignored rather than misread.
-	integrationSessionSchemaVersion = 2
+	integrationSessionSchemaVersion             = 1
+	integrationSessionsSubDir                   = "sync"
+	integrationSessionDirMode       os.FileMode = 0o700
+	integrationSessionFileMode      os.FileMode = 0o600
 
-	integrationSessionsSubDir  = "sessions"
-	integrationWorkspaceSubDir = "workspaces"
+	integrationUpdateKindDefaultSync = "default-sync"
 
-	integrationSessionDirMode  os.FileMode = 0o700
-	integrationSessionFileMode os.FileMode = 0o600
-)
-
-// Keep the persisted discriminator for interrupted Sync sessions.
-const integrationUpdateKindDefaultSync = "default-sync"
-
-// Recovery can only finish or cancel a merge started by an older build.
-const integrationKindMergeRecovery = "merge-recovery"
-
-// Session lifecycle states. These mirror the outcome strings drafted in
-// services/integration_session_messages_test.go.
-const (
-	integrationStateScheduled      = "scheduled"
-	integrationStateFetching       = "fetching"
-	integrationStateStarting       = "starting"
-	integrationStateCommitting     = "committing"
-	integrationStateSharing        = "sharing"
-	integrationStateShared         = "shared"
-	integrationStateCancelling     = "cancelling"
-	integrationStatePreparing      = "preparing"
 	integrationStateNeedsDecisions = "needs-decisions"
-	integrationStateUpdated        = "updated"
-	integrationStateReady          = "ready"
 	integrationStateApplying       = "applying"
-	integrationStateBlocked        = "blocked"
-	integrationStateCompleted      = "completed"
-	integrationStateObsolete       = "obsolete"
-	integrationStateFailed         = "failed"
-	integrationStateCancelled      = "cancelled"
+	integrationStateUpdated        = "updated"
+
+	// These states are derived for display or emitted when a record closes.
+	integrationStateReady     = "ready"
+	integrationStateFailed    = "failed"
+	integrationStateShared    = "shared"
+	integrationStateCancelled = "cancelled"
 )
 
-// Merge modes the session can prepare.
-const (
-	integrationModeRegular = "regular"
-	integrationModeSquash  = "squash"
-)
-
-// integrationSession is the persisted record of one isolated review.
-//
-// Readiness is scoped to the immutable tuple of RepositoryCommonDir, SourceOID,
-// DestinationRef, DestinationOID, and MergeMode. Any change to a captured OID
-// invalidates the session rather than updating it.
 type integrationSession struct {
-	SchemaVersion int `json:"schemaVersion"`
-
+	SchemaVersion       int    `json:"schemaVersion"`
 	SessionID           string `json:"sessionId"`
 	RepositoryCommonDir string `json:"repositoryCommonDir"`
-	WorktreeID          string `json:"worktreeId,omitempty"`
+	WorktreeID          string `json:"worktreeId"`
 	OpenProjectPath     string `json:"openProjectPath"`
-	WorkspacePath       string `json:"workspacePath"`
+	UpdateKind          string `json:"updateKind"`
 
-	OperationKind string `json:"operationKind"`
-	UpdateKind    string `json:"updateKind,omitempty"`
-	MergeMode     string `json:"mergeMode"`
-
-	SourceRef             string `json:"sourceRef"`
-	SourceOID             string `json:"sourceOid"`
-	DestinationRef        string `json:"destinationRef"`
-	DestinationOID        string `json:"destinationOid"`
-	ResultOID             string `json:"resultOid,omitempty"`
-	UpstreamRemote        string `json:"upstreamRemote,omitempty"`
-	RemoteName            string `json:"remoteName,omitempty"`
-	RemoteDestinationRef  string `json:"remoteDestinationRef,omitempty"`
-	RemoteDestinationOID  string `json:"remoteDestinationOid,omitempty"`
-	FeatureOIDBeforeMerge string `json:"featureOidBeforeMerge,omitempty"`
-	FeatureOIDAfterMerge  string `json:"featureOidAfterMerge,omitempty"`
-	ShareRef              string `json:"shareRef,omitempty"`
+	SourceRef            string `json:"sourceRef"`
+	SourceOID            string `json:"sourceOid"`
+	RemoteName           string `json:"remoteName"`
+	RemoteDestinationRef string `json:"remoteDestinationRef"`
+	RemoteDestinationOID string `json:"remoteDestinationOid"`
+	FeatureOIDAfterMerge string `json:"featureOidAfterMerge,omitempty"`
 
 	// Keep drafts separate from Git until the user explicitly saves the review.
-	Plan          *syncPreparation  `json:"syncPreparation,omitempty"`
-	MergeIdentity string            `json:"mergeIdentity,omitempty"`
-	Review        *SessionReview    `json:"review,omitempty"`
-	PushIdentity  string            `json:"pushIdentity,omitempty"`
-	PullIdentity  string            `json:"pullIdentity,omitempty"`
+	Plan          *syncPreparation `json:"syncPreparation,omitempty"`
+	MergeIdentity string           `json:"mergeIdentity,omitempty"`
+	Review        *SessionReview   `json:"review,omitempty"`
+	PushIdentity  string           `json:"pushIdentity,omitempty"`
+
 	PreparedFiles map[string]string `json:"preparedFiles,omitempty"`
 	PreparedIndex string            `json:"preparedIndex,omitempty"`
 	PreparedTree  string            `json:"preparedTree,omitempty"`
@@ -146,11 +101,6 @@ func newIntegrationSessionStore(integrationDir string) *integrationSessionStore 
 // defaultIntegrationSessionStore uses the resolved application data layout.
 func defaultIntegrationSessionStore() *integrationSessionStore {
 	return newIntegrationSessionStore(resolveDataLocations().IntegrationDir)
-}
-
-// integrationWorkspaceRoot is where session worktrees are materialized.
-func integrationWorkspaceRoot(integrationDir string) string {
-	return filepath.Join(integrationDir, integrationWorkspaceSubDir)
 }
 
 func (s *integrationSessionStore) sessionPath(sessionID string) (string, error) {
@@ -262,21 +212,13 @@ func (s *integrationSessionStore) records(identity string) ([]integrationSession
 			continue
 		}
 		if err != nil || entry.Name() != session.SessionID+".json" {
-			// Old prepared results never owned an open project. Leave their
-			// records in place without trusting any stored paths for cleanup.
-			retired := session.SchemaVersion == 1 || session.SchemaVersion == integrationSessionSchemaVersion &&
-				isRetiredFeatureSession(session.UpdateKind, session.RemoteName) && session.featureUpdateFinished()
-			if identity == "" || retired && isValidIntegrationSessionID(session.SessionID) && entry.Name() == session.SessionID+".json" {
+			if identity == "" {
 				continue
 			}
 			return nil, fmt.Errorf(reviewStoreUnavailable)
 		}
 		if identity != "" {
-			if integrationSessionTerminalStates[session.State] {
-				continue
-			}
-			if len(sessions) != 0 || !filepath.IsAbs(session.RepositoryCommonDir) || !filepath.IsAbs(session.OpenProjectPath) ||
-				session.State == "" || !sessionUsesOpenProject(session) && !sessionUsesLegacyWorkspace(session) {
+			if len(sessions) != 0 || !filepath.IsAbs(session.RepositoryCommonDir) || !filepath.IsAbs(session.OpenProjectPath) || session.WorktreeID == "" {
 				return nil, fmt.Errorf(reviewStoreUnavailable)
 			}
 		}
@@ -319,22 +261,23 @@ func decodeIntegrationSession(payload []byte) (integrationSession, error) {
 	if session.SchemaVersion != integrationSessionSchemaVersion {
 		return session, fmt.Errorf("session uses unsupported schema version %d", session.SchemaVersion)
 	}
-	if isRetiredFeatureSession(session.UpdateKind, session.RemoteName) {
-		return session, fmt.Errorf("session belongs to the removed feature Update workflow")
+	if session.UpdateKind != integrationUpdateKindDefaultSync {
+		return session, fmt.Errorf("unrecognized Sync record")
+	}
+	switch session.State {
+	case integrationStateNeedsDecisions, integrationStateApplying:
+		if session.Plan == nil {
+			return session, fmt.Errorf("missing Sync preparation")
+		}
+	case integrationStateUpdated:
+		if session.FeatureOIDAfterMerge == "" {
+			return session, fmt.Errorf("missing saved Sync revision")
+		}
+	default:
+		return session, fmt.Errorf("invalid Sync state")
 	}
 	if !isValidIntegrationSessionID(session.SessionID) {
 		return session, fmt.Errorf("session has an invalid id")
 	}
 	return session, nil
-}
-
-// Older feature Update records did not always carry an explicit kind.
-func isRetiredFeatureSession(kind, remote string) bool {
-	return kind == "feature-update" || (kind == "" && remote != "")
-}
-
-// An unfinished Update reserves the repository until startup can migrate
-// its merge. A linked worktree must not claim it during that interval.
-func (session integrationSession) featureUpdateFinished() bool {
-	return integrationSessionTerminalStates[session.State] || session.State == integrationStateUpdated || session.State == integrationStateSharing
 }

@@ -32,7 +32,7 @@ func TestSessionReviewChoicesSurviveRestartWithoutWriting(t *testing.T) {
 	runGitCmd(t, f.peer, "push", "origin", "release")
 	remote = revParse(t, f.remote, "release")
 	index := runGitOutput(t, f.local, "ls-files", "--stage")
-	if result := NewProgressService(service).syncCurrentBranch(f.local, "review", false, false); result.Outcome != syncOutcomeNeedsDecisions {
+	if result := NewProgressService(service).syncCurrentBranch(f.local, "review"); result.Outcome != syncOutcomeNeedsDecisions {
 		t.Fatal(result)
 	}
 	id := service.ListSessions(f.local)[0].SessionID
@@ -85,24 +85,42 @@ func TestSessionReviewChoicesSurviveRestartWithoutWriting(t *testing.T) {
 	}
 }
 
+// interruptedSync pauses after Git opens the pinned merge and before checkout.
+func interruptedSync(t *testing.T) (*IntegrationSessionService, defaultSyncFixture, integrationSession) {
+	t.Helper()
+	s, f, session := pausedSync(t)
+	session.Review.Files[0].Choice = "incoming"
+	tree, err := s.prepareReviewTree(session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	session.PreparedTree, session.State = tree, integrationStateApplying
+	session.PreparedFiles, err = pendingReviewFiles(s.git, f.local, tree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	session.PreparedIndex = reviewIndexDigest(s.git, f.local)
+	if err := s.store.save(session); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.startPreparedMerge(&session); err != nil {
+		t.Fatal(err)
+	}
+	return s, f, session
+}
+
 func TestSessionReviewRefusesExternalChanges(t *testing.T) {
 	for _, stage := range []bool{false, true} {
-		service, old, _ := newRetiredMergeFixture(t)
-		if !service.RecoverSessions().Success {
-			t.Fatal("startup failed")
-		}
-		review := service.GetSessionReview(old.SessionID)
-		if !service.SaveSessionChoice(old.SessionID, review.Revision, "second.txt", "incoming", "").Success {
-			t.Fatal("choice failed")
-		}
-		file := filepath.Join(old.OpenProjectPath, "second.txt")
+		s, f, session := interruptedSync(t)
+		file := filepath.Join(f.local, "shared.txt")
 		if err := os.WriteFile(file, []byte("external\n"), 0644); err != nil {
 			t.Fatal(err)
 		}
 		if stage {
-			runGitCmd(t, old.OpenProjectPath, "add", "second.txt")
+			runGitCmd(t, f.local, "add", "shared.txt")
 		}
-		if !service.RecoverSessions().Success || service.GetSessionReview(old.SessionID).Error == "" || service.CancelSession(old.SessionID, "restore").Success || service.FinishSession(old.SessionID).Success {
+		if !s.RecoverSessions().Success || s.GetSessionReview(session.SessionID).Error == "" ||
+			s.CancelSession(session.SessionID, "restore").Success || s.FinishSession(session.SessionID, "incoming").Success {
 			t.Fatal("external changes were not protected")
 		}
 		if actual, _ := os.ReadFile(file); string(actual) != "external\n" {
@@ -117,7 +135,7 @@ func TestSyncRequiresSavedWorkBeforeFirstPublish(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(f.local, "new.txt"), []byte("pending"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	if result := NewProgressService(newTestIntegrationService(t)).syncCurrentBranch(f.local, "publish", false, false); result.Success {
+	if result := NewProgressService(newTestIntegrationService(t)).syncCurrentBranch(f.local, "publish"); result.Success {
 		t.Fatal("published despite unsaved work")
 	}
 	if _, err := runGitAllowFail(t, f.remote, "rev-parse", "--verify", "refs/heads/feature"); err == nil {
@@ -126,8 +144,8 @@ func TestSyncRequiresSavedWorkBeforeFirstPublish(t *testing.T) {
 }
 
 func TestSessionReviewRestartsBetweenRestoreAndCommit(t *testing.T) {
-	service, old, _ := newRetiredMergeFixture(t)
-	repo := old.OpenProjectPath
+	service, f, session := interruptedSync(t)
+	repo := f.local
 	if !service.RecoverSessions().Success {
 		t.Fatal("startup failed")
 	}
@@ -138,42 +156,27 @@ func TestSessionReviewRestartsBetweenRestoreAndCommit(t *testing.T) {
 	if settings.AbortMerge(repo).Success || !mergeInProgress(service.git, repo) {
 		t.Fatal("repository troubleshooting bypassed the review")
 	}
-	if trash := files.MoveToTrash(filepath.Join(repo, "second.txt")); trash.Success || !strings.Contains(trash.Error, "review") {
+	if trash := files.MoveToTrash(filepath.Join(repo, "shared.txt")); trash.Success || !strings.Contains(trash.Error, "review") {
 		t.Fatalf("trash bypassed review guard: %+v", trash)
 	}
 	if preview := previews.GeneratePreview(repo, "Pump.ACD", "preview"); preview.Success || !strings.Contains(preview.Error, "review") {
 		t.Fatal("review allowed competing project writes")
 	}
-	review := service.GetSessionReview(old.SessionID)
-	if !service.SaveSessionChoice(old.SessionID, review.Revision, "second.txt", "incoming", "").Success {
-		t.Fatal("choice failed")
-	}
-	session, err := service.store.load(old.SessionID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	g := service.target.(*GitService)
-	if g.runner.RunGit(repo, "add", "second.txt").Success || g.runner.RunGit(repo, "merge", "--abort").Success {
+	g := service.target
+	if g.runner.RunGit(repo, "add", "shared.txt").Success || g.runner.RunGit(repo, "merge", "--abort").Success {
 		t.Fatal("unrelated project write bypassed review")
 	}
 	if !g.runner.RunGit(repo, "status", "--short").Success {
 		t.Fatal("browsing was blocked")
 	}
-	tree, err := service.prepareReviewTree(session)
-	if err != nil {
-		t.Fatal(err)
-	}
-	session.PreparedTree = tree
-	if err := service.store.save(session); err != nil {
-		t.Fatal(err)
-	}
+	tree := session.PreparedTree
 	if !service.git.RunGit(repo, "read-tree", "--reset", "-u", tree).Success {
 		t.Fatal("could not simulate apply")
 	}
-	if !service.RecoverSessions().Success || revParse(t, repo, "HEAD") != old.SourceOID {
+	if !service.RecoverSessions().Success || revParse(t, repo, "HEAD") != session.SourceOID {
 		t.Fatal("startup committed a prepared merge")
 	}
-	if result := service.FinishSession(old.SessionID, "incoming"); !result.Success || revParse(t, repo, "HEAD^{tree}") != tree {
+	if result := service.FinishSession(session.SessionID, "incoming"); !result.Success || revParse(t, repo, "HEAD^{tree}") != tree {
 		t.Fatalf("could not finish the exact staged result: %+v", result)
 	}
 }
@@ -194,7 +197,7 @@ func TestSessionReviewChoiceIncludesOnlyOwnedPreviewFiles(t *testing.T) {
 	}
 	commitFileAt(t, f.local, other, "my notes\n", "notes")
 	runGitCmd(t, f.peer, "push", "origin", "release")
-	if r := NewProgressService(service).syncCurrentBranch(f.local, "review", false, false); r.Outcome != syncOutcomeNeedsDecisions {
+	if r := NewProgressService(service).syncCurrentBranch(f.local, "review"); r.Outcome != syncOutcomeNeedsDecisions {
 		t.Fatal(r)
 	}
 	id := service.ListSessions(f.local)[0].SessionID
@@ -219,7 +222,7 @@ func TestSessionReviewCanChooseConfirmedDeletion(t *testing.T) {
 	runGitCmd(t, f.peer, "rm", "shared.txt")
 	runGitCmd(t, f.peer, "commit", "-m", "remove file")
 	runGitCmd(t, f.peer, "push", "origin", "release")
-	if r := NewProgressService(service).syncCurrentBranch(f.local, "review", false, false); r.Outcome != syncOutcomeNeedsDecisions {
+	if r := NewProgressService(service).syncCurrentBranch(f.local, "review"); r.Outcome != syncOutcomeNeedsDecisions {
 		t.Fatal(r)
 	}
 	id := service.ListSessions(f.local)[0].SessionID
@@ -238,7 +241,7 @@ func TestSessionReviewSharesOnlyTheSavedBranchAndDestination(t *testing.T) {
 	service := newTestIntegrationService(t)
 	f := newDefaultSyncFixture(t, true)
 	_, remote := f.createConflict(t)
-	if r := NewProgressService(service).syncCurrentBranch(f.local, "review", false, false); r.Outcome != syncOutcomeNeedsDecisions {
+	if r := NewProgressService(service).syncCurrentBranch(f.local, "review"); r.Outcome != syncOutcomeNeedsDecisions {
 		t.Fatal(r)
 	}
 	id := service.ListSessions(f.local)[0].SessionID
@@ -257,7 +260,7 @@ func TestSessionReviewSharesOnlyTheSavedBranchAndDestination(t *testing.T) {
 	}
 	runGitCmd(t, f.local, "checkout", "-b", "other")
 	expectBlocked()
-	runGitCmd(t, f.local, "checkout", "local-main")
+	runGitCmd(t, f.local, "checkout", "release")
 	runGitCmd(t, f.local, "remote", "set-url", "--push", "company", f.peer)
 	expectBlocked()
 	runGitCmd(t, f.local, "remote", "set-url", "--push", "company", f.remote)
@@ -277,11 +280,11 @@ func TestSessionReviewKeepsOneCompleteL5XVersion(t *testing.T) {
 	commitFileAt(t, f.local, file, local, "local tag")
 	commitFileAt(t, f.peer, file, incoming, "shared tag")
 	runGitCmd(t, f.peer, "push", "origin", "release")
-	if r := NewProgressService(service).syncCurrentBranch(f.local, "review", false, false); r.Outcome != syncOutcomeNeedsDecisions {
+	if r := NewProgressService(service).syncCurrentBranch(f.local, "review"); r.Outcome != syncOutcomeNeedsDecisions {
 		t.Fatal(r)
 	}
 	id := service.ListSessions(f.local)[0].SessionID
-	if service.ResolveSessionConflictWithContent(id, file, "", local+incoming).Success {
+	if service.SaveSessionChoice(id, service.GetSessionReview(id).Revision, file, local+incoming, "").Success {
 		t.Fatal("accepted composed content")
 	}
 	if r := chooseAndFinishReview(t, service, id, file, "current"); !r.Success {
@@ -292,42 +295,15 @@ func TestSessionReviewKeepsOneCompleteL5XVersion(t *testing.T) {
 	}
 }
 
-func TestStartupPullNeverCreatesAnUnownedMerge(t *testing.T) {
-	f := newDefaultSyncFixture(t, true)
-	head, _ := f.createConflict(t)
-	runGitCmd(t, f.local, "config", "pull.rebase", "false")
-	service := NewGitService()
-	if r := service.Pull(f.local); r.Success || mergeInProgress(service.runner, f.local) || revParse(t, f.local, "HEAD") != head {
-		t.Fatalf("startup attempted a merge: %+v", r)
-	}
-}
-
-// Interrupted merges from earlier builds still use their original index.
-func openLegacyConflict(t *testing.T, service *IntegrationSessionService, repo string) string {
-	t.Helper()
-	id, _, err := beginTestSync(t, service, repo)
-	if err != nil {
-		t.Fatal(err)
-	}
-	pullExpectingConflict(t, repo)
-	if !service.RecoverSessions().Success || service.GetSessionReview(id).Error != "" {
-		t.Fatal("could not reopen legacy merge")
-	}
-	return id
-}
-
 func TestSessionReviewCanRetireAnExternalAbortOrCommitWithoutSharing(t *testing.T) {
 	for _, externallySaved := range []bool{false, true} {
-		service := newTestIntegrationService(t)
-		f := newDefaultSyncFixture(t, true)
-		_, remote := f.createConflict(t)
-		id := openLegacyConflict(t, service, f.local)
-		review := service.GetSessionReview(id)
-		if service.CancelSession(id, "ended").Success || !service.SaveSessionChoice(id, review.Revision, "shared.txt", "current", "").Success {
-			t.Fatal("choice failed")
+		service, f, session := interruptedSync(t)
+		id, remote := session.SessionID, session.RemoteDestinationOID
+		if service.CancelSession(id, "ended").Success {
+			t.Fatal("dismissed an active merge")
 		}
 		if externallySaved {
-			runGitCmd(t, f.local, "checkout", "--theirs", "shared.txt")
+			runGitCmd(t, f.local, "restore", "--source=MERGE_HEAD", "--worktree", "shared.txt")
 			runGitCmd(t, f.local, "add", "shared.txt")
 			runGitCmd(t, f.local, "commit", "--no-edit")
 		} else {
@@ -343,48 +319,6 @@ func TestSessionReviewCanRetireAnExternalAbortOrCommitWithoutSharing(t *testing.
 	}
 }
 
-func TestSessionReviewHonorsPartialACDResolution(t *testing.T) {
-	service := newTestIntegrationService(t)
-	f := newDefaultSyncFixture(t, true)
-	const source = "Pump.ACD"
-	const generated = "Pump.preview/RSLogix5000Content/Routine.xml"
-	for _, dir := range []string{f.local, f.peer} {
-		commitFileAt(t, dir, source, dir+"\n", "project")
-		commitFileAt(t, dir, generated, dir+"\n", "generated")
-	}
-	runGitCmd(t, f.peer, "push", "origin", "release")
-	id, _, err := beginTestSync(t, service, f.local)
-	if err != nil {
-		t.Fatal(err)
-	}
-	pullExpectingConflict(t, f.local)
-	session, err := service.store.load(id)
-	if err != nil {
-		t.Fatal(err)
-	}
-	session.UpdateKind = integrationKindMergeRecovery
-	session.State = integrationStateNeedsDecisions
-	session.RemoteDestinationOID = revParse(t, f.local, "MERGE_HEAD")
-	runGitCmd(t, f.local, "checkout", "--ours", source)
-	runGitCmd(t, f.local, "add", source)
-	if err := service.store.save(session); err != nil {
-		t.Fatal(err)
-	}
-	if !service.RecoverSessions().Success {
-		t.Fatal("startup failed")
-	}
-	r := service.GetSessionReview(id)
-	if r.Error != "" || len(r.Files) != 1 || r.Files[0].Incoming.State != "unavailable" || service.SaveSessionChoice(id, r.Revision, source, "incoming", "").Success {
-		t.Fatalf("allowed replacing a staged choice: %+v", r)
-	}
-	if result := chooseAndFinishReview(t, service, id, source, "current"); !result.Success {
-		t.Fatal(result.Error)
-	}
-	if got := runGitOutput(t, f.local, "show", "HEAD:"+source); got != f.local+"\n" {
-		t.Fatal("existing ACD decision lost")
-	}
-}
-
 func TestSessionReviewRechecksMissingLFSObjects(t *testing.T) {
 	service := newTestIntegrationService(t)
 	f := newDefaultSyncFixture(t, true)
@@ -394,7 +328,7 @@ func TestSessionReviewRechecksMissingLFSObjects(t *testing.T) {
 	commitFileAt(t, f.local, "shared.txt", "current\n", "current")
 	commitFileAt(t, f.peer, "shared.txt", pointer, "pointer")
 	runGitCmd(t, f.peer, "push", "origin", "release")
-	if r := NewProgressService(service).syncCurrentBranch(f.local, "review", false, false); r.Outcome != syncOutcomeNeedsDecisions {
+	if r := NewProgressService(service).syncCurrentBranch(f.local, "review"); r.Outcome != syncOutcomeNeedsDecisions {
 		t.Fatal(r)
 	}
 	id := service.ListSessions(f.local)[0].SessionID
@@ -445,7 +379,7 @@ func TestSessionReviewRechecksMissingLFSObjects(t *testing.T) {
 
 func TestSessionReviewDistinguishesLocalMergeFromOtherTools(t *testing.T) {
 	service := newTestIntegrationService(t)
-	g := service.target.(*GitService)
+	g := service.target
 	service.GuardProjectWrites(NewFileSystemService(), NewPreviewGenerationService(), NewLFSService(), NewRepositorySettingsService())
 	repo := newFeatureBranchRepo(t)
 	commitFileAt(t, repo, "shared.txt", "feature\n", "feature")
@@ -468,72 +402,23 @@ func TestSessionReviewDistinguishesLocalMergeFromOtherTools(t *testing.T) {
 }
 
 func TestSessionReviewRejectsReplacementMergeOfSameCommits(t *testing.T) {
-	service := newTestIntegrationService(t)
-	f := newDefaultSyncFixture(t, true)
-	commitFileAt(t, f.local, "Pump.ACD", "ours\x00binary", "ours")
-	commitFileAt(t, f.peer, "Pump.ACD", "theirs\x00binary", "theirs")
-	runGitCmd(t, f.peer, "push", "origin", "release")
-	id := openLegacyConflict(t, service, f.local)
-	review := service.GetSessionReview(id)
-	if !service.SaveSessionChoice(id, review.Revision, "Pump.ACD", "current", "").Success {
-		t.Fatal("choice failed")
-	}
+	s, f, session := interruptedSync(t)
 	index := runGitOutput(t, f.local, "ls-files", "--stage")
 	incoming := revParse(t, f.local, "MERGE_HEAD")
 	runGitCmd(t, f.local, "merge", "--abort")
-	if _, err := runGitAllowFail(t, f.local, "merge", incoming); err == nil || index != runGitOutput(t, f.local, "ls-files", "--stage") {
-		t.Fatal("expected the same conflict in a new operation")
+	runGitCmd(t, f.local, "merge", "--no-commit", "--no-ff", "-s", "ours", incoming)
+	if index != runGitOutput(t, f.local, "ls-files", "--stage") {
+		t.Fatal("expected the same index in a new operation")
 	}
-	if !service.RecoverSessions().Success || service.GetSessionReview(id).Error == "" ||
-		service.FinishSession(id, "current").Success || service.CancelSession(id, "restore").Success || revParse(t, f.local, "MERGE_HEAD") != incoming {
+	if !s.RecoverSessions().Success || s.GetSessionReview(session.SessionID).Error == "" ||
+		s.FinishSession(session.SessionID, "incoming").Success || s.CancelSession(session.SessionID, "restore").Success || revParse(t, f.local, "MERGE_HEAD") != incoming {
 		t.Fatal("adopted the replacement merge")
-	}
-}
-
-func TestSessionReviewAllowsCleanPreviewChangesInRecoveredACDGroup(t *testing.T) {
-	service := newTestIntegrationService(t)
-	f := newDefaultSyncFixture(t, true)
-	const source = "Pump.ACD"
-	const localOnly = "Pump.preview/RSLogix5000Content/Local.xml"
-	const remoteOnly = "Pump.preview/RSLogix5000Content/Remote.xml"
-	commitFileAt(t, f.local, source, "current\n", "project")
-	commitFileAt(t, f.peer, source, "incoming\n", "project")
-	commitFileAt(t, f.local, localOnly, "local\n", "generated")
-	commitFileAt(t, f.peer, remoteOnly, "remote\n", "generated")
-	runGitCmd(t, f.peer, "push", "origin", "release")
-	id, _, err := beginTestSync(t, service, f.local)
-	if err != nil {
-		t.Fatal(err)
-	}
-	pullExpectingConflict(t, f.local)
-	session, err := service.store.load(id)
-	if err != nil {
-		t.Fatal(err)
-	}
-	session.UpdateKind = integrationKindMergeRecovery
-	session.State = integrationStateNeedsDecisions
-	session.RemoteDestinationOID = revParse(t, f.local, "MERGE_HEAD")
-	if err := service.store.save(session); err != nil {
-		t.Fatal(err)
-	}
-	if !service.RecoverSessions().Success {
-		t.Fatal("startup failed")
-	}
-	r := service.GetSessionReview(id)
-	if r.Error != "" || len(r.Files) != 1 || r.Files[0].Incoming.State != "present" || r.Files[0].Current.State != "present" {
-		t.Fatalf("treated automatically merged previews as user choices: %+v", r)
-	}
-	if result := chooseAndFinishReview(t, service, id, source, "incoming"); !result.Success {
-		t.Fatal(result.Error)
-	}
-	if got := runGitOutput(t, f.local, "ls-tree", "-r", "--name-only", "HEAD", "Pump.preview"); got != remoteOnly+"\n" {
-		t.Fatalf("mixed preview versions: %q", got)
 	}
 }
 
 func TestSessionReviewRestoresOnlyAppOwnedReverts(t *testing.T) {
 	service := newTestIntegrationService(t)
-	g := service.target.(*GitService)
+	g := service.target
 	service.GuardProjectWrites(NewFileSystemService(), NewPreviewGenerationService(), NewLFSService(), NewRepositorySettingsService())
 	repo := newFeatureBranchRepo(t)
 	middle := commitFileAt(t, repo, "shared.txt", "middle\n", "middle")
@@ -554,7 +439,7 @@ func TestSessionReviewRejectsHookChangingChosenTree(t *testing.T) {
 	f := newDefaultSyncFixture(t, true)
 	service := newTestIntegrationService(t)
 	before, remote := f.createConflict(t)
-	if r := NewProgressService(service).syncCurrentBranch(f.local, "hook", false, false); r.Outcome != syncOutcomeNeedsDecisions {
+	if r := NewProgressService(service).syncCurrentBranch(f.local, "hook"); r.Outcome != syncOutcomeNeedsDecisions {
 		t.Fatal(r)
 	}
 	id := service.ListSessions(f.local)[0].SessionID
@@ -580,17 +465,16 @@ func TestSessionReviewDoesNotRequireUnrelatedACDBlob(t *testing.T) {
 		commitFileAt(t, dir, "Pump.L5X", strings.Repeat(dir+"\n", 120), "controller")
 	}
 	runGitCmd(t, f.peer, "push", "origin", "release")
-	id, _, err := beginTestSync(t, service, f.local)
-	if err != nil {
-		t.Fatal(err)
+	if result := NewProgressService(service).syncCurrentBranch(f.local, "missing"); result.Outcome != syncOutcomeNeedsDecisions {
+		t.Fatal(result)
 	}
-	pullExpectingConflict(t, f.local)
+	id := service.ListSessions(f.local)[0].SessionID
 	oid := revParse(t, f.local, "HEAD:Spare.ACD")
 	if err := os.Remove(filepath.Join(f.local, ".git", "objects", oid[:2], oid[2:])); err != nil {
 		t.Fatal(err)
 	}
 	if !service.RecoverSessions().Success {
-		t.Fatal("could not reopen legacy merge")
+		t.Fatal("could not reopen Sync")
 	}
 	r := service.GetSessionReview(id)
 	if r.Error != "" || len(r.Files) != 1 || r.Files[0].Current.State != "present" || r.Files[0].Incoming.State != "present" {
@@ -602,7 +486,7 @@ func TestSessionReviewRechecksCheckpointBeforeApplying(t *testing.T) {
 	f := newDefaultSyncFixture(t, true)
 	service := newTestIntegrationService(t)
 	f.createConflict(t)
-	if r := NewProgressService(service).syncCurrentBranch(f.local, "checkpoint", false, false); r.Outcome != syncOutcomeNeedsDecisions {
+	if r := NewProgressService(service).syncCurrentBranch(f.local, "checkpoint"); r.Outcome != syncOutcomeNeedsDecisions {
 		t.Fatal(r)
 	}
 	id := service.ListSessions(f.local)[0].SessionID
@@ -659,7 +543,7 @@ func TestSessionReviewDefersProjectSettingsWrites(t *testing.T) {
 	service := newTestIntegrationService(t)
 	settings := NewRepositorySettingsService()
 	service.GuardProjectWrites(NewFileSystemService(), NewPreviewGenerationService(), NewLFSService(), settings)
-	if r := NewProgressService(service).syncCurrentBranch(f.local, "settings", false, false); r.Outcome != syncOutcomeNeedsDecisions {
+	if r := NewProgressService(service).syncCurrentBranch(f.local, "settings"); r.Outcome != syncOutcomeNeedsDecisions {
 		t.Fatal(r)
 	}
 	id := service.ListSessions(f.local)[0].SessionID
@@ -677,18 +561,7 @@ func TestSessionReviewDefersProjectSettingsWrites(t *testing.T) {
 }
 
 func TestSessionReviewRecoversOnlyAbandonedOwnLock(t *testing.T) {
-	service, old, _ := newRetiredMergeFixture(t)
-	if !service.RecoverSessions().Success {
-		t.Fatal("recovery failed")
-	}
-	session, err := service.store.load(old.SessionID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	session.PreparedTree = revParse(t, session.OpenProjectPath, "HEAD^{tree}")
-	if err := service.store.save(session); err != nil {
-		t.Fatal(err)
-	}
+	service, _, session := interruptedSync(t)
 	name := filepath.Join(session.OpenProjectPath, ".git", "index.lock")
 	marker := reviewLockMarker(session)
 	if err := os.WriteFile(name, []byte(strings.Repeat("x", len(marker))), 0600); err != nil {
@@ -723,62 +596,6 @@ func TestSessionReviewRecoversOnlyAbandonedOwnLock(t *testing.T) {
 	}
 }
 
-func TestSessionReviewRestartsBetweenCheckoutAndIndexInstall(t *testing.T) {
-	for _, action := range []string{"finish", "cancel", "edited", "staged"} {
-		t.Run(action, func(t *testing.T) {
-			service, old, _ := newRetiredMergeFixture(t)
-			repo := old.OpenProjectPath
-			if !service.RecoverSessions().Success {
-				t.Fatal("recovery failed")
-			}
-			id := old.SessionID
-			if r := service.SaveSessionChoice(id, service.GetSessionReview(id).Revision, "second.txt", "incoming", ""); !r.Success {
-				t.Fatal(r)
-			}
-			session, err := service.store.load(id)
-			if err != nil {
-				t.Fatal(err)
-			}
-			session.PreparedTree, err = service.prepareReviewTree(session)
-			if err != nil {
-				t.Fatal(err)
-			}
-			session.PreparedIndex = reviewIndexDigest(service.git, repo)
-			if err := service.store.save(session); err != nil {
-				t.Fatal(err)
-			}
-			runGitCmd(t, repo, "checkout", "--theirs", "second.txt")
-			if action == "staged" {
-				runGitCmd(t, repo, "add", "shared.txt", "second.txt")
-				runGitCmd(t, repo, "restore", "--staged", "second.txt")
-			}
-			if action == "edited" {
-				if err := os.WriteFile(filepath.Join(repo, "second.txt"), []byte("external\n"), 0644); err != nil {
-					t.Fatal(err)
-				}
-			}
-			before := runGitOutput(t, repo, "ls-files", "--stage")
-			if !service.RecoverSessions().Success || revParse(t, repo, "HEAD") != old.SourceOID || runGitOutput(t, repo, "ls-files", "--stage") != before {
-				t.Fatal("startup changed the project")
-			}
-			switch action {
-			case "finish":
-				if result := service.FinishSession(id, "incoming"); !result.Success || revParse(t, repo, "HEAD^{tree}") != session.PreparedTree {
-					t.Fatalf("could not finish the exact checkout: %+v", result)
-				}
-			case "cancel":
-				if result := service.CancelSession(id, "restore"); !result.Success || runGitOutput(t, repo, "status", "--porcelain") != "" {
-					t.Fatalf("failed to restore: %+v", result)
-				}
-			default:
-				if service.GetSessionReview(id).Error == "" || service.FinishSession(id, "incoming").Success || service.CancelSession(id, "restore").Success {
-					t.Fatal("adopted external changes")
-				}
-			}
-		})
-	}
-}
-
 func TestSessionReviewFollowsVerifiedRenameStages(t *testing.T) {
 	for _, renameLocal := range []bool{false, true} {
 		f := newDefaultSyncFixture(t, true)
@@ -798,7 +615,7 @@ func TestSessionReviewFollowsVerifiedRenameStages(t *testing.T) {
 		commitFileAt(t, renamed, newName, body("1500"), "rename and edit")
 		commitFileAt(t, other, oldName, body("2000"), "edit at original name")
 		runGitCmd(t, f.peer, "push", "origin", "release")
-		if result := NewProgressService(service).syncCurrentBranch(f.local, "rename", false, false); result.Outcome != syncOutcomeNeedsDecisions {
+		if result := NewProgressService(service).syncCurrentBranch(f.local, "rename"); result.Outcome != syncOutcomeNeedsDecisions {
 			t.Fatal(result)
 		}
 		id := service.ListSessions(f.local)[0].SessionID
@@ -824,7 +641,7 @@ func TestSessionReviewResumesPartialCheckoutOnlyWithoutFurtherEdits(t *testing.T
 			commitFileAt(t, f.peer, "second.txt", "remote\n", "peer addition")
 			commitFileAt(t, f.peer, "added.txt", "from peer\n", "incoming file")
 			f.createConflict(t)
-			if result := NewProgressService(service).syncCurrentBranch(f.local, "partial", false, false); result.Outcome != syncOutcomeNeedsDecisions {
+			if result := NewProgressService(service).syncCurrentBranch(f.local, "partial"); result.Outcome != syncOutcomeNeedsDecisions {
 				t.Fatal(result)
 			}
 			id := service.ListSessions(f.local)[0].SessionID
@@ -906,7 +723,7 @@ func TestSyncIsolatedDraftCancelNeverTouchesProject(t *testing.T) {
 	f := newDefaultSyncFixture(t, true)
 	service := newTestIntegrationService(t)
 	before, remote := f.createConflict(t)
-	if got := NewProgressService(service).syncCurrentBranch(f.local, "draft", false, false); got.Outcome != syncOutcomeNeedsDecisions {
+	if got := NewProgressService(service).syncCurrentBranch(f.local, "draft"); got.Outcome != syncOutcomeNeedsDecisions {
 		t.Fatal(got)
 	}
 	id := service.ListSessions(f.local)[0].SessionID
@@ -933,7 +750,7 @@ func TestSyncIsolatedDraftRejectsMovedUpstream(t *testing.T) {
 	f := newDefaultSyncFixture(t, true)
 	service := newTestIntegrationService(t)
 	before, _ := f.createConflict(t)
-	if got := NewProgressService(service).syncCurrentBranch(f.local, "draft", false, false); got.Outcome != syncOutcomeNeedsDecisions {
+	if got := NewProgressService(service).syncCurrentBranch(f.local, "draft"); got.Outcome != syncOutcomeNeedsDecisions {
 		t.Fatal(got)
 	}
 	id := service.ListSessions(f.local)[0].SessionID
@@ -956,7 +773,7 @@ func TestSyncIsolatedApplyRestart(t *testing.T) {
 			service := newTestIntegrationService(t)
 			f := newDefaultSyncFixture(t, true)
 			before, remote := f.createConflict(t)
-			if r := NewProgressService(service).syncCurrentBranch(f.local, step, false, false); r.Outcome != syncOutcomeNeedsDecisions {
+			if r := NewProgressService(service).syncCurrentBranch(f.local, step); r.Outcome != syncOutcomeNeedsDecisions {
 				t.Fatal(r)
 			}
 			id := service.ListSessions(f.local)[0].SessionID
@@ -1035,49 +852,6 @@ func TestSyncIsolatedApplyRestart(t *testing.T) {
 	}
 }
 
-func TestStartupPullProtectsTheOpenProject(t *testing.T) {
-	for _, progress := range []bool{false, true} {
-		for _, scenario := range []string{"ignored", "squash"} {
-			t.Run(fmt.Sprintf("%s/progress=%t", scenario, progress), func(t *testing.T) {
-				f := newDefaultSyncFixture(t, true)
-				before := revParse(t, f.local, "HEAD")
-				after := commitFileAt(t, f.peer, "incoming.txt", "incoming\n", "peer addition")
-				runGitCmd(t, f.peer, "push", "origin", "release")
-				path := filepath.Join(f.local, "incoming.txt")
-				if scenario == "ignored" {
-					runGitCmd(t, f.local, "config", "core.excludesFile", filepath.Join(f.local, ".git", "info", "exclude"))
-					if err := os.WriteFile(filepath.Join(f.local, ".git", "info", "exclude"), []byte("/incoming.txt\n"), 0644); err != nil {
-						t.Fatal(err)
-					}
-					if err := os.WriteFile(path, []byte("my private work\n"), 0644); err != nil {
-						t.Fatal(err)
-					}
-				} else {
-					runGitCmd(t, f.local, "config", "branch.local-main.mergeOptions", "--squash")
-				}
-				if got := runGitOutput(t, f.local, "status", "--porcelain"); got != "" {
-					t.Fatalf("fixture is dirty: %s", got)
-				}
-				var got OperationResult
-				if progress {
-					got = NewProgressService(newTestIntegrationService(t)).PullWithProgress(f.local, "standalone")
-				} else {
-					got = NewGitService().Pull(f.local)
-				}
-				want, contents := after, "incoming\n"
-				if scenario == "ignored" {
-					want, contents = before, "my private work\n"
-				}
-				if data, err := os.ReadFile(path); err != nil || string(data) != contents || got.Success != (scenario == "squash") ||
-					revParse(t, f.local, "HEAD") != want || runGitOutput(t, f.local, "status", "--porcelain") != "" ||
-					externalOperationInProgress(NewCommandRunner(), f.local) {
-					t.Fatalf("unsafe update: %+v, data=%q, err=%v", got, data, err)
-				}
-			})
-		}
-	}
-}
-
 func TestSessionReviewExecutableConflict(t *testing.T) {
 	f := newDefaultSyncFixture(t, true)
 	service := newTestIntegrationService(t)
@@ -1086,7 +860,7 @@ func TestSessionReviewExecutableConflict(t *testing.T) {
 	runGitCmd(t, f.peer, "update-index", "--chmod=+x", "tool")
 	runGitCmd(t, f.peer, "commit", "-m", "executable")
 	runGitCmd(t, f.peer, "push", "origin", "release")
-	if result := NewProgressService(service).syncCurrentBranch(f.local, "tool", false, false); result.Outcome != syncOutcomeNeedsDecisions {
+	if result := NewProgressService(service).syncCurrentBranch(f.local, "tool"); result.Outcome != syncOutcomeNeedsDecisions {
 		t.Fatal(result)
 	}
 	id := service.ListSessions(f.local)[0].SessionID
@@ -1102,11 +876,8 @@ func TestSessionReviewExecutableConflict(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// A persisted review from before file modes were displayed.
-	session.Review.Files[0].Current.Mode, session.Review.Files[0].Incoming.Mode = "", ""
-	session.Review.Files[0].Choice = "incoming"
-	if err := service.store.save(session); err != nil {
-		t.Fatal(err)
+	if !service.SaveSessionChoice(id, session.Review.Revision, file.Path, "incoming", "").Success || !service.RecoverSessions().Success {
+		t.Fatal("could not resume the saved choice")
 	}
 	if restored := service.GetSessionReview(id); restored.Error != "" || restored.Files[0].Incoming.Mode != "100755" {
 		t.Fatalf("missing mode on resume: %+v", restored)

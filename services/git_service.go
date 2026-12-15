@@ -310,22 +310,6 @@ func (g *GitService) getRemotes(repoPath string) []string {
 	return remotes
 }
 
-func (g *GitService) hasAnyRemote(repoPath string) bool {
-	return len(g.getRemotes(repoPath)) > 0
-}
-
-func (g *GitService) hasRemote(repoPath string, remote string) bool {
-	if strings.TrimSpace(remote) == "" {
-		return false
-	}
-	for _, r := range g.getRemotes(repoPath) {
-		if r == remote {
-			return true
-		}
-	}
-	return false
-}
-
 // getPreferredRemote returns origin when present, otherwise the first configured remote.
 func (g *GitService) getPreferredRemote(repoPath string) (string, bool) {
 	remotes := g.getRemotes(repoPath)
@@ -380,16 +364,8 @@ type RepoStatus struct {
 	Error             string       `json:"error,omitempty"`
 }
 
-// Status returns the current status of the repository
-// Uses concurrent goroutines to fetch branch, ahead/behind, and status in parallel
+// Status reports the last locally known branch state without contacting a remote.
 func (g *GitService) Status(repoPath string) RepoStatus {
-	return g.status(repoPath, true)
-}
-
-// LocalStatus returns repository status using local data only. Configured
-// upstreams are recognized even when their remote-tracking ref is missing,
-// but ahead/behind counts are not resolved against the remote in that case.
-func (g *GitService) LocalStatus(repoPath string) RepoStatus {
 	read, err := g.forLocalRead(context.Background(), repoPath)
 	if err != nil {
 		return RepoStatus{ChangedFiles: []FileStatus{}, HasError: true, Error: "The project files could not be checked. Refresh the project and try again."}
@@ -402,14 +378,14 @@ func (g *GitService) LocalStatus(repoPath string) RepoStatus {
 		}
 		return RepoStatus{ChangedFiles: []FileStatus{}, HasError: true, Error: message}
 	}
-	result := read.status(repoPath, false)
+	result := read.status(repoPath)
 	if !result.HasError && !read.comparisonPolicyUnchanged(context.Background(), repoPath) {
 		return RepoStatus{ChangedFiles: []FileStatus{}, HasError: true, Error: "The project changed while its files were checked. Refresh the project and try again."}
 	}
 	return result
 }
 
-func (g *GitService) status(repoPath string, allowRemoteLookup bool) RepoStatus {
+func (g *GitService) status(repoPath string) RepoStatus {
 	result := RepoStatus{
 		ChangedFiles: []FileStatus{},
 	}
@@ -462,48 +438,12 @@ func (g *GitService) status(repoPath string, allowRemoteLookup bool) RepoStatus 
 		}
 	}
 
-	// Fallback upstream detection for repositories cloned with a restricted fetch
-	// refspec (e.g. single-branch clones that only mirror `main`). In that case a
-	// feature branch can be pushed with its upstream recorded in `branch.<name>.*`
-	// config, yet `@{u}` fails because git never mirrors a remote-tracking ref for
-	// it. Without this fallback such branches are wrongly reported as "not
-	// published", showing phantom pending snapshots even though they are on origin.
-	var fallbackHasUpstream bool
-	var fallbackAhead, fallbackBehind int
-	var fallbackAheadBehindKnown bool
-	if hasRemote && !upstreamResult.Success {
-		branchName := trimOutput(branchResult.Stdout)
-		if branchName != "" {
-			remoteName := trimOutput(g.runner.RunGit(repoPath, "config", "--get", "branch."+branchName+".remote").Stdout)
-			mergeRef := trimOutput(g.runner.RunGit(repoPath, "config", "--get", "branch."+branchName+".merge").Stdout)
-			if remoteName != "" && mergeRef != "" {
-				// The branch has a configured upstream, so it is genuinely published.
-				fallbackHasUpstream = true
-
-				// Resolve the remote tip directly to compute ahead/behind without
-				// relying on a (missing) remote-tracking ref. This is the only path
-				// that touches the network, and only in this degraded state.
-				remoteSha := ""
-				if allowRemoteLookup {
-					lsRemote := g.runner.forGitOperation().RunGit(repoPath, "ls-remote", "--heads", remoteName, mergeRef)
-					remoteSha = firstLsRemoteSha(lsRemote)
-				}
-				if remoteSha != "" {
-					abResult := g.runner.RunGit(repoPath, "rev-list", "--left-right", "--count", remoteSha+"...HEAD")
-					if abResult.Success {
-						parts := strings.Fields(trimOutput(abResult.Stdout))
-						if len(parts) == 2 {
-							if n, err := strconv.Atoi(parts[0]); err == nil {
-								fallbackBehind = n
-							}
-							if n, err := strconv.Atoi(parts[1]); err == nil {
-								fallbackAhead = n
-							}
-							fallbackAheadBehindKnown = true
-						}
-					}
-				}
-			}
+	// A single-branch clone can track a branch outside the clone's fetch mapping.
+	// Use only the same-name tracking ref recorded by the last explicit Sync.
+	if hasRemote && !upstreamResult.Success && branchResult.Success {
+		if upstream, ok := resolveBranchUpstreamShort(g.runner, repoPath, trimOutput(branchResult.Stdout)); ok {
+			upstreamResult.Success = true
+			aheadBehindResult = g.runner.RunGit(repoPath, "rev-list", "--left-right", "--count", "refs/remotes/"+upstream+"...HEAD")
 		}
 	}
 
@@ -529,16 +469,6 @@ func (g *GitService) status(repoPath string, allowRemoteLookup bool) RepoStatus 
 			if n, err := strconv.Atoi(parts[1]); err == nil {
 				result.Ahead = n
 			}
-		}
-	}
-
-	// Apply the restricted-refspec fallback when native upstream detection failed
-	// but the branch is published per its config.
-	if !result.HasUpstream && fallbackHasUpstream {
-		result.HasUpstream = true
-		if fallbackAheadBehindKnown {
-			result.Behind = fallbackBehind
-			result.Ahead = fallbackAhead
 		}
 	}
 
@@ -738,9 +668,8 @@ func (g *GitService) requireBranchManagement(repoPath, upstream string, branches
 	if identity.Identity != ProjectDefaultKnown || identity.EffectiveBranch == "" {
 		return failedOp("The default branch is unknown. Establish it in Repository Settings before renaming or deleting branches.")
 	}
-	remote, remoteBranch, _ := parseUpstream(upstream)
-	if remote == "origin" {
-		branches = append(branches, remoteBranch)
+	if upstream != "" || g.runner.RunGit(repoPath, "config", "--get-all", "branch."+branches[0]+".merge").ExitCode != 1 {
+		return failedOp("This branch is connected to a shared branch. Only local branches can be renamed or deleted here.")
 	}
 	for _, branch := range branches {
 		if branch == identity.EffectiveBranch {
@@ -748,33 +677,6 @@ func (g *GitService) requireBranchManagement(repoPath, upstream string, branches
 		}
 	}
 	return successOp("")
-}
-
-// firstLsRemoteSha returns the object id from the first line of `git ls-remote`
-// output, which is formatted as "<sha>\t<ref>". Returns "" when the command
-// failed or produced no matching ref.
-func firstLsRemoteSha(result CommandResult) string {
-	if !result.Success {
-		return ""
-	}
-	line := strings.SplitN(strings.TrimSpace(result.Stdout), "\n", 2)[0]
-	fields := strings.Fields(line)
-	if len(fields) == 0 {
-		return ""
-	}
-	return fields[0]
-}
-
-func parseUpstream(upstream string) (remote string, remoteBranch string, ok bool) {
-	trimmed := strings.TrimSpace(upstream)
-	if trimmed == "" {
-		return "", "", false
-	}
-	parts := strings.SplitN(trimmed, "/", 2)
-	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
-		return "", "", false
-	}
-	return parts[0], parts[1], true
 }
 
 func (g *GitService) localBranchExists(repoPath string, branchName string) bool {
@@ -814,14 +716,6 @@ func (g *GitService) getLocalBranchUpstream(repoPath string, branchName string) 
 		return ""
 	}
 	return upstream
-}
-
-func (g *GitService) rollbackBranchRename(repoPath string, currentName string, oldName string) error {
-	rollbackResult := g.runner.RunGit(repoPath, "branch", "-m", currentName, oldName)
-	if rollbackResult.Success {
-		return nil
-	}
-	return fmt.Errorf("%s", getErrorMessage(rollbackResult))
 }
 
 // ============================================================================
@@ -1000,60 +894,6 @@ func (g *GitService) Commit(repoPath string, message string) (opResult Operation
 	return
 }
 
-// Fetch downloads objects and refs from the remote without merging.
-// Equivalent to: git fetch [remote] [branch]
-func (g *GitService) Fetch(repoPath string, remote string, branch string) OperationResult {
-	g, finishWrite, guardErr := g.reserveProject(repoPath)
-	if guardErr != nil {
-		return failedOp(guardErr.Error())
-	}
-	defer finishWrite()
-
-	g = g.forGitOperation()
-	done := LogMethod("GitService.Fetch", map[string]interface{}{"repoPath": repoPath, "remote": remote, "branch": branch})
-	defer func() { done(nil, nil) }()
-	if remote == "" {
-		if !g.hasAnyRemote(repoPath) {
-			return failedOp("No remote repository configured. Publish to cloud first.")
-		}
-	} else if !g.hasRemote(repoPath, remote) {
-		return failedOp(fmt.Sprintf("Remote '%s' is not configured.", remote))
-	}
-
-	args := []string{"fetch"}
-	if remote != "" {
-		args = append(args, remote)
-		if branch != "" {
-			args = append(args, branch)
-		}
-	}
-	result := g.runner.RunGit(repoPath, args...)
-	if !result.Success {
-		return failedOp("Failed to fetch: " + getErrorMessage(result))
-	}
-	return successOp("Fetched successfully")
-}
-
-// FetchAll fetches from all remotes.
-// Equivalent to: git fetch --all
-func (g *GitService) FetchAll(repoPath string) OperationResult {
-	g, finishWrite, guardErr := g.reserveProject(repoPath)
-	if guardErr != nil {
-		return failedOp(guardErr.Error())
-	}
-	defer finishWrite()
-
-	g = g.forGitOperation()
-	if !g.hasAnyRemote(repoPath) {
-		return failedOp("No remote repository configured. Publish to cloud first.")
-	}
-	result := g.runner.RunGit(repoPath, "fetch", "--all")
-	if !result.Success {
-		return failedOp("Failed to fetch: " + getErrorMessage(result))
-	}
-	return successOp("Fetched from all remotes")
-}
-
 // Checkout requires saved work before switching to another branch or commit.
 func (g *GitService) Checkout(repoPath string, ref string) OperationResult {
 	return g.CheckoutBranch(repoPath, ref)
@@ -1198,140 +1038,6 @@ func (g *GitService) MoveFile(repoPath string, source string, destination string
 // Composite Operations - Built from primitives
 // These methods combine multiple primitives for common workflows.
 // ============================================================================
-
-// Pull fetches and merges changes from the remote
-func (g *GitService) Pull(repoPath string) (opResult OperationResult) {
-	defer g.publishRepoMutation(repoPath, RepoMutationPull)
-	release := sharedRepositoryCoordinator.lockRepo(repoPath)
-	defer release()
-	g, finishWrite, guardErr := g.reserveProject(repoPath)
-	if guardErr != nil {
-		return failedOp(guardErr.Error())
-	}
-	defer finishWrite()
-
-	g = g.forGitOperation()
-	done := LogMethod("GitService.Pull", map[string]interface{}{"repoPath": repoPath})
-	defer func() { done(opResult, nil) }()
-	if !g.hasAnyRemote(repoPath) {
-		opResult = failedOp("No remote repository configured. Publish to cloud first.")
-		return
-	}
-	// Startup may advance a clean checkout, but only explicit Sync can
-	// start a merge with a durable recovery record.
-	args, err := fastForwardPullArgs(g.runner, repoPath)
-	if err != nil {
-		return failedOp(err.Error())
-	}
-	result := g.runner.RunGit(repoPath, args...)
-	if !result.Success {
-		opResult = OperationResult{
-			Success: false,
-			Error:   "Failed to sync: " + getErrorMessage(result),
-		}
-		return
-	}
-
-	message := trimOutput(result.Stdout)
-	if message == "" {
-		message = "Already up to date"
-	}
-
-	opResult = OperationResult{
-		Success: true,
-		Message: message,
-	}
-	return
-}
-
-// Push pushes local commits to the remote
-func (g *GitService) Push(repoPath string) (opResult OperationResult) {
-	g, finishWrite, guardErr := g.reserveProject(repoPath)
-	if guardErr != nil {
-		return failedOp(guardErr.Error())
-	}
-	defer finishWrite()
-
-	g = g.forGitOperation()
-	done := LogMethod("GitService.Push", map[string]interface{}{"repoPath": repoPath})
-	defer func() { done(opResult, nil) }()
-	if !g.hasAnyRemote(repoPath) {
-		opResult = failedOp("No remote repository configured. Publish to cloud first.")
-		return
-	}
-
-	// First, try a regular push
-	result := g.runner.RunGit(repoPath, "push")
-	if !result.Success {
-		errMsg := getErrorMessage(result)
-		// Check if this is a new branch without upstream tracking
-		if strings.Contains(errMsg, "no upstream") ||
-			strings.Contains(errMsg, "has no upstream") ||
-			strings.Contains(errMsg, "no tracking information") ||
-			strings.Contains(errMsg, "set-upstream") {
-			// Get the current branch name
-			branchResult := g.runner.RunGit(repoPath, "branch", "--show-current")
-			if !branchResult.Success {
-				opResult = OperationResult{
-					Success: false,
-					Error:   "Failed to determine current branch",
-				}
-				return
-			}
-			branchName := trimOutput(branchResult.Stdout)
-			if branchName == "" {
-				opResult = OperationResult{
-					Success: false,
-					Error:   "Cannot push: detached HEAD state",
-				}
-				return
-			}
-
-			remoteName, hasRemote := g.getPreferredRemote(repoPath)
-			if !hasRemote {
-				opResult = failedOp("No remote repository configured. Publish to cloud first.")
-				return
-			}
-
-			// Try pushing with --set-upstream to automatically configure tracking
-			pushResult := g.runner.RunGit(repoPath, "push", "--set-upstream", remoteName, branchName)
-			if !pushResult.Success {
-				pushErr := getErrorMessage(pushResult)
-				// Check if there's no remote configured at all
-				if strings.Contains(pushErr, "does not appear to be a git repository") ||
-					strings.Contains(pushErr, "No configured push destination") ||
-					strings.Contains(pushErr, "fatal: 'origin' does not appear") {
-					opResult = OperationResult{
-						Success: false,
-						Error:   "No remote repository configured. Publish to cloud first.",
-					}
-					return
-				}
-				opResult = OperationResult{
-					Success: false,
-					Error:   "Failed to share: " + pushErr,
-				}
-				return
-			}
-			opResult = OperationResult{
-				Success: true,
-				Message: "Branch published and changes shared successfully",
-			}
-			return
-		}
-		opResult = OperationResult{
-			Success: false,
-			Error:   "Failed to share: " + errMsg,
-		}
-		return
-	}
-
-	opResult = OperationResult{
-		Success: true,
-		Message: "Changes shared successfully",
-	}
-	return
-}
 
 // CommitInfo represents a single commit
 type CommitInfo struct {
@@ -1793,16 +1499,11 @@ func (g *GitService) ListMergeReviewFiles(repoPath string, targetBranch string, 
 		return files
 	}
 
-	targetRef, err := g.resolveBranchRef(repoPath, targetBranch, true)
+	branches, err := g.localMergeBranches(repoPath, targetBranch, sourceBranch)
 	if err != nil {
 		return files
 	}
-
-	sourceRef, err := g.resolveBranchRef(repoPath, sourceBranch, false)
-	if err != nil {
-		return files
-	}
-
+	targetRef, sourceRef := branches.targetOID, branches.sourceOID
 	if review, ok := g.mergeReview(repoPath); ok && review.target == targetBranch && review.source == sourceBranch {
 		targetRef, sourceRef = review.targetOID, review.sourceOID
 	}
@@ -1884,14 +1585,14 @@ func (g *GitService) DiffMergeReviewFileRaw(repoPath string, targetBranch string
 		return result
 	}
 
-	targetRef, err := g.resolveMergeReviewDiffRef(repoPath, targetBranch, true)
+	targetRef, err := g.resolveMergeReviewDiffRef(repoPath, targetBranch)
 	if err != nil {
 		result.HasError = true
 		result.Error = err.Error()
 		return result
 	}
 
-	sourceRef, err := g.resolveMergeReviewDiffRef(repoPath, sourceBranch, false)
+	sourceRef, err := g.resolveMergeReviewDiffRef(repoPath, sourceBranch)
 	if err != nil {
 		result.HasError = true
 		result.Error = err.Error()
@@ -1982,12 +1683,16 @@ func (g *GitService) DiffMergeReviewFileRaw(repoPath string, targetBranch string
 	return result
 }
 
-func (g *GitService) resolveMergeReviewDiffRef(repoPath string, ref string, preferRemote bool) (string, error) {
+func (g *GitService) resolveMergeReviewDiffRef(repoPath string, ref string) (string, error) {
 	// The commit suffix distinguishes an exact snapshot revision from a branch
 	// with a hexadecimal name. Keep the existing branch lookup for other inputs.
 	oid, exact := strings.CutSuffix(ref, "^{commit}")
 	if !exact || !historyObjectID(oid) {
-		return g.resolveBranchRef(repoPath, ref, preferRemote)
+		// Change Request comparisons also use fully qualified snapshot refs.
+		if strings.HasPrefix(ref, "refs/") {
+			return g.resolveBranchRef(repoPath, ref, false)
+		}
+		return g.localMergeCommit(repoPath, ref)
 	}
 	resolved, err := g.comparisonCommit(context.Background(), repoPath, oid)
 	if err != nil || !strings.EqualFold(resolved, oid) {
@@ -2398,12 +2103,7 @@ func (g *GitService) tryFetchLFSForFile(repoPath string, filePath string, refs .
 	}
 
 	pullFallback := g.runner.RunGit(repoPath, "lfs", "pull", "--include="+includePath, "--exclude=", remote)
-	if pullFallback.Success {
-		return true
-	}
-
-	allFallback := g.runner.RunGit(repoPath, "lfs", "fetch", "--all", remote)
-	return allFallback.Success
+	return pullFallback.Success
 }
 
 // EnsureLFSForRefs fetches LFS objects for a specific file at the given branch
@@ -2696,10 +2396,7 @@ func (g *GitService) CreateBranchAndCheckout(repoPath string, branchName string)
 	return successOp(fmt.Sprintf("Created and switched to new branch '%s'", branchName))
 }
 
-// RenameBranch renames a local branch and, when it has an upstream, renames its
-// remote-tracking branch by creating the new remote branch and deleting the old one.
-// This operation is all-or-fail: on remote failures, it attempts best-effort rollback.
-// Requires confirm=true as a safety measure.
+// RenameBranch only changes a local, untracked branch.
 func (g *GitService) RenameBranch(repoPath string, oldName string, newName string, confirm bool) OperationResult {
 	g, finishWrite, guardErr := g.reserveProject(repoPath)
 	if guardErr != nil {
@@ -2742,49 +2439,15 @@ func (g *GitService) RenameBranch(repoPath string, oldName string, newName strin
 		return failedOp(fmt.Sprintf("Branch '%s' already exists", newName))
 	}
 
-	remote, remoteBranch, hasUpstream := parseUpstream(upstream)
-
 	renameResult := g.runner.RunGit(repoPath, "branch", "-m", oldName, newName)
 	if !renameResult.Success {
 		return failedOp("Failed to rename branch: " + getErrorMessage(renameResult))
 	}
 
-	if !hasUpstream {
-		return successOp(fmt.Sprintf("Renamed branch '%s' to '%s'", oldName, newName))
-	}
-
-	g = g.forGitOperation()
-	pushNewResult := g.runner.RunGit(repoPath, "push", remote, "refs/heads/"+newName+":refs/heads/"+newName)
-	if !pushNewResult.Success {
-		if rollbackErr := g.rollbackBranchRename(repoPath, newName, oldName); rollbackErr != nil {
-			return failedOp(fmt.Sprintf("Failed to rename remote branch: %s. Also failed to rollback local rename: %s", getErrorMessage(pushNewResult), rollbackErr.Error()))
-		}
-		return failedOp("Failed to rename remote branch: " + getErrorMessage(pushNewResult))
-	}
-
-	setUpstreamResult := g.runner.RunGit(repoPath, "branch", "--set-upstream-to", remote+"/"+newName, newName)
-	if !setUpstreamResult.Success {
-		g.runner.RunGit(repoPath, "push", remote, "--delete", newName)
-		if rollbackErr := g.rollbackBranchRename(repoPath, newName, oldName); rollbackErr != nil {
-			return failedOp(fmt.Sprintf("Failed to update upstream after remote rename: %s. Also failed to rollback local rename: %s", getErrorMessage(setUpstreamResult), rollbackErr.Error()))
-		}
-		return failedOp("Failed to update upstream after remote rename: " + getErrorMessage(setUpstreamResult))
-	}
-
-	deleteOldRemoteResult := g.runner.RunGit(repoPath, "push", remote, "--delete", remoteBranch)
-	if !deleteOldRemoteResult.Success {
-		g.runner.RunGit(repoPath, "push", remote, "--delete", newName)
-		if rollbackErr := g.rollbackBranchRename(repoPath, newName, oldName); rollbackErr != nil {
-			return failedOp(fmt.Sprintf("Failed to delete old remote branch '%s/%s': %s. Also failed to rollback local rename: %s", remote, remoteBranch, getErrorMessage(deleteOldRemoteResult), rollbackErr.Error()))
-		}
-		return failedOp(fmt.Sprintf("Failed to delete old remote branch '%s/%s': %s", remote, remoteBranch, getErrorMessage(deleteOldRemoteResult)))
-	}
-
-	return successOp(fmt.Sprintf("Renamed branch '%s' to '%s' locally and on remote '%s'", oldName, newName, remote))
+	return successOp(fmt.Sprintf("Renamed branch '%s' to '%s'", oldName, newName))
 }
 
-// DeleteBranch deletes a local branch and, when it has an upstream, deletes the remote branch too.
-// Requires confirm=true as a safety measure.
+// DeleteBranch never removes a shared branch.
 func (g *GitService) DeleteBranch(repoPath string, branchName string, confirm bool) OperationResult {
 	g, finishWrite, guardErr := g.reserveProject(repoPath)
 	if guardErr != nil {
@@ -2819,29 +2482,9 @@ func (g *GitService) DeleteBranch(repoPath string, branchName string, confirm bo
 		return failedOp("Cannot delete the currently checked-out branch")
 	}
 
-	remote, remoteBranch, hasUpstream := parseUpstream(upstream)
-
-	if hasUpstream {
-		g = g.forGitOperation()
-		deleteRemoteResult := g.runner.RunGit(repoPath, "push", remote, "--delete", remoteBranch)
-		if !deleteRemoteResult.Success {
-			return failedOp(fmt.Sprintf("Failed to delete remote branch '%s/%s': %s", remote, remoteBranch, getErrorMessage(deleteRemoteResult)))
-		}
-	}
-
 	deleteLocalResult := g.runner.RunGit(repoPath, "branch", "-D", branchName)
 	if !deleteLocalResult.Success {
-		if hasUpstream {
-			restoreRemoteResult := g.runner.RunGit(repoPath, "push", remote, "refs/heads/"+branchName+":refs/heads/"+remoteBranch)
-			if !restoreRemoteResult.Success {
-				return failedOp(fmt.Sprintf("Failed to delete local branch '%s': %s. Also failed to restore remote branch '%s/%s': %s", branchName, getErrorMessage(deleteLocalResult), remote, remoteBranch, getErrorMessage(restoreRemoteResult)))
-			}
-		}
-		return failedOp(fmt.Sprintf("Failed to delete local branch '%s': %s", branchName, getErrorMessage(deleteLocalResult)))
-	}
-
-	if hasUpstream {
-		return successOp(fmt.Sprintf("Deleted branch '%s' locally and removed remote branch '%s/%s'", branchName, remote, remoteBranch))
+		return failedOp("Could not delete the local branch. Check that it is not open in another copy.")
 	}
 
 	return successOp(fmt.Sprintf("Deleted local branch '%s'", branchName))
@@ -3583,49 +3226,6 @@ func (g *GitService) MarkResolved(repoPath string, filePath string) OperationRes
 	return successOp(fmt.Sprintf("Marked '%s' as resolved", filePath))
 }
 
-// prepareMergeTargetBaseline fetches the destination, validates any existing
-// review, then checks out and fast-forwards the selected local branch.
-func (g *GitService) prepareMergeTargetBaseline(repoPath string, targetBranch string) (string, error) {
-	g = g.forGitOperation()
-	originalBranch := g.DetectRepo(repoPath).Branch
-	if originalBranch == "" {
-		return "", fmt.Errorf("Switch to a branch in this project before starting a merge.")
-	}
-	if targetBranch == "" || !g.runner.RunGit(repoPath, "show-ref", "--verify", "refs/heads/"+targetBranch).Success {
-		return originalBranch, fmt.Errorf("The destination is not available on this computer. Fetch its changes and create a local branch, then check the merge again.")
-	}
-
-	remote, hasRemote := g.getPreferredRemote(repoPath)
-	remoteRef := "refs/remotes/" + remote + "/" + targetBranch
-	hasRemote = hasRemote && g.runner.RunGit(repoPath, "show-ref", "--verify", remoteRef).Success
-	if hasRemote {
-		if fetched := g.runner.RunGit(repoPath, "fetch", remote, "--prune"); !fetched.Success {
-			return originalBranch, fmt.Errorf("The destination could not be fetched. Check your connection and access, then try the merge again.")
-		}
-		if !g.runner.RunGit(repoPath, "show-ref", "--verify", remoteRef).Success {
-			return originalBranch, fmt.Errorf("The shared destination was deleted. Choose an available branch and check the merge again.")
-		}
-	}
-	if err := g.validateMergeReview(repoPath, targetBranch); err != nil {
-		return originalBranch, err
-	}
-	if checkout := g.runner.RunGit(repoPath, "checkout", targetBranch); !checkout.Success {
-		return originalBranch, fmt.Errorf("The destination could not be opened. Check for unsaved work or another open copy, then try again.")
-	}
-	if hasRemote {
-		// Merge the fetched revision without fetching again after validation.
-		if updated := g.runner.RunGit(repoPath, "merge", "--ff-only", remoteRef); !updated.Success {
-			return originalBranch, fmt.Errorf("The destination has separate local and shared changes. Merge those changes first, then check this merge again.")
-		}
-		local := trimOutput(g.runner.RunGit(repoPath, "rev-parse", "HEAD").Stdout)
-		shared := trimOutput(g.runner.RunGit(repoPath, "rev-parse", remoteRef).Stdout)
-		if local == "" || local != shared {
-			return originalBranch, fmt.Errorf("The destination has separate local and shared changes. Merge those changes first, then check this merge again.")
-		}
-	}
-	return originalBranch, nil
-}
-
 // StartMerge begins an actual merge.
 // Uses --no-commit to allow the user to resolve conflicts before committing.
 // This is called after CheckBranchConflicts confirms there will be conflicts.
@@ -3672,13 +3272,13 @@ type MergeOptions struct {
 // - All changes appear as a single commit authored by the user
 // - Results in cleaner, linear history
 func (g *GitService) StartMergeWithOptions(repoPath string, targetBranch string, sourceBranch string, options MergeOptions) OperationResult {
-	previewRelease, previewErr := previewMutationLease(repoPath)
-	if previewErr != nil {
-		return failedOp(previewErr.Error())
+	g, release, err := g.reserveProject(repoPath)
+	if err != nil {
+		return failedOp(err.Error())
 	}
-	defer previewRelease()
-
-	g = g.forGitOperation()
+	defer release()
+	// The operation owns the write reservation. Never fetch missing Git objects.
+	g.runner.localRead = true
 	defer g.publishRepoMutation(repoPath, RepoMutationMerge)
 	if targetBranch == "" {
 		return failedOp("Target branch is required")
@@ -3726,36 +3326,27 @@ func (g *GitService) StartMergeWithOptions(repoPath string, targetBranch string,
 		return failedOp(localChangesCheckError)
 	}
 	if hasChanges {
-		return failedOp("Cannot start merge: you have uncommitted changes. Please commit or stash your changes first.")
+		return failedOp("Save or discard your changes before merging.")
 	}
 
-	if review, ok := g.mergeReview(repoPath); ok && (review.target != targetBranch || review.source != sourceBranch) {
-		return failedOp("This review belongs to different branches. Check the selected merge again before continuing.")
+	originalBranch := repoInfo.Branch
+	if originalBranch == "" {
+		return failedOp("Switch to a branch in this project before starting a merge.")
 	}
-
-	// Step 1: Run canonical target preflight to guarantee local target baseline.
-	originalBranch, err := g.prepareMergeTargetBaseline(repoPath, targetBranch)
+	current, err := g.localMergeBranches(repoPath, targetBranch, sourceBranch)
 	if err != nil {
-		if originalBranch != "" {
-			g.runner.RunGit(repoPath, "checkout", originalBranch)
-		}
 		return failedOp(err.Error())
 	}
-
-	// Step 2: Determine the source ref
-	sourceRef, err := g.resolveBranchRef(repoPath, sourceBranch, false)
-	if err != nil {
-		g.runner.RunGit(repoPath, "checkout", originalBranch)
-		return failedOp(err.Error())
+	if review, ok := g.mergeReview(repoPath); ok && review != current {
+		return failedOp("The selected branches changed. Check the merge again before continuing.")
 	}
-
-	if review, ok := g.mergeReview(repoPath); ok {
-		if trimOutput(g.runner.RunGit(repoPath, "rev-parse", "HEAD").Stdout) != review.targetOID {
-			g.runner.RunGit(repoPath, "checkout", originalBranch)
-			return failedOp("The destination changed after this review. Check the merge again before continuing.")
-		}
-		sourceRef = review.sourceOID
+	if checkout := g.runner.RunGit(repoPath, "switch", "--no-guess", "--no-overwrite-ignore", "--", targetBranch); !checkout.Success {
+		return failedOp("The destination could not be opened. Check for unsaved work or another open copy, then try again.")
 	}
+	if g.DetectRepo(repoPath).Branch != targetBranch || trimOutput(g.runner.RunGit(repoPath, "rev-parse", "HEAD").Stdout) != current.targetOID {
+		return failedOp("The destination changed after this review. Check the merge again before continuing.")
+	}
+	sourceRef := current.sourceOID + "^{commit}"
 
 	selectedSet := make(map[string]struct{})
 	if options.Selective {
@@ -3767,16 +3358,16 @@ func (g *GitService) StartMergeWithOptions(repoPath string, targetBranch string,
 			selectedSet[normalized] = struct{}{}
 		}
 		if len(selectedSet) == 0 {
-			g.runner.RunGit(repoPath, "checkout", originalBranch)
+			g.runner.RunGit(repoPath, "switch", "--no-guess", "--no-overwrite-ignore", "--", originalBranch)
 			return failedOp("At least one selected file is required when selective merge is enabled")
 		}
 	}
 
 	unselectedPaths := []string{}
 	if options.Selective {
-		allChangedPaths, err := g.listChangedPathsForMerge(repoPath, targetBranch, sourceRef)
+		allChangedPaths, err := g.listChangedPathsForMerge(repoPath, current.targetOID, sourceRef)
 		if err != nil {
-			g.runner.RunGit(repoPath, "checkout", originalBranch)
+			g.runner.RunGit(repoPath, "switch", "--no-guess", "--no-overwrite-ignore", "--", originalBranch)
 			return failedOp(err.Error())
 		}
 
@@ -3791,12 +3382,12 @@ func (g *GitService) StartMergeWithOptions(repoPath string, targetBranch string,
 		}
 	}
 
-	// Step 3: Build merge command based on options
+	// Keep the exact reviewed source even if the branch moves.
 	var mergeArgs []string
 	if options.Squash {
-		mergeArgs = []string{"merge", "--squash", sourceRef}
+		mergeArgs = []string{"merge", "--no-autostash", "--no-overwrite-ignore", "--squash", sourceRef}
 	} else {
-		mergeArgs = []string{"merge", "--no-commit", "--no-ff", sourceRef}
+		mergeArgs = []string{"merge", "--no-autostash", "--no-overwrite-ignore", "--no-commit", "--no-ff", sourceRef}
 	}
 
 	result := g.runner.RunGit(repoPath, mergeArgs...)
@@ -3805,7 +3396,7 @@ func (g *GitService) StartMergeWithOptions(repoPath string, targetBranch string,
 	if postMergeState.InMerge || postMergeState.InSquashMerge {
 		g.ownsOperation(repoPath, postMergeState.operationFile(), true)
 	}
-	mergeStarted := postMergeState.InMerge || postMergeState.InSquashMerge || options.Squash
+	mergeStarted := postMergeState.InMerge || postMergeState.InSquashMerge
 	if options.Selective && mergeStarted {
 		if err := g.neutralizeUnselectedPaths(repoPath, unselectedPaths); err != nil {
 			return failedOp("Selective merge failed: " + err.Error())
@@ -3852,7 +3443,7 @@ func (g *GitService) StartMergeWithOptions(repoPath string, targetBranch string,
 
 		// Check merge state
 		mergeState := g.GetMergeState(repoPath)
-		if mergeState.InMerge || options.Squash {
+		if mergeState.InMerge || mergeState.InSquashMerge {
 			// For squash, we won't be "in merge" state, but we have staged changes
 			return successOp("Merge started - no conflicts detected")
 		}
@@ -3864,7 +3455,7 @@ func (g *GitService) StartMergeWithOptions(repoPath string, targetBranch string,
 		if strings.Contains(errMsg, "uncommitted changes") {
 			return failedOp("Cannot merge: you have uncommitted changes. Commit or stash them first.")
 		}
-		g.runner.RunGit(repoPath, "checkout", originalBranch)
+		g.runner.RunGit(repoPath, "switch", "--no-guess", "--no-overwrite-ignore", "--", originalBranch)
 		return failedOp("Failed to start merge: " + errMsg)
 	}
 
@@ -4843,13 +4434,13 @@ func (g *GitService) CompleteMerge(repoPath string, message string) (operation O
 			g.reviews.Delete(normalizeRepositoryKey(repoPath))
 		}
 	}()
-	previewRelease, previewErr := previewMutationLease(repoPath)
-	if previewErr != nil {
-		return failedOp(previewErr.Error())
+	g, release, err := g.reserveProject(repoPath)
+	if err != nil {
+		return failedOp(err.Error())
 	}
-	defer previewRelease()
-
-	g = g.forGitOperation()
+	defer release()
+	// The operation owns the write reservation. Never fetch missing Git objects.
+	g.runner.localRead = true
 	defer g.publishRepoMutation(repoPath, RepoMutationMerge)
 	state := g.GetMergeState(repoPath)
 	if !state.InMerge && !state.InSquashMerge {
@@ -4859,45 +4450,13 @@ func (g *GitService) CompleteMerge(repoPath string, message string) (operation O
 	if review, ok := g.mergeReview(repoPath); ok {
 		branch := g.DetectRepo(repoPath).Branch
 		head := trimOutput(g.runner.RunGit(repoPath, "rev-parse", "HEAD").Stdout)
-		if branch != review.target || head != review.targetOID || g.mergePublicationRoute(repoPath, branch) != review.route {
-			return failedOp("The destination or its sharing settings changed during this merge. Check the project before continuing.")
+		if branch != review.target || head != review.targetOID {
+			return failedOp("The destination changed during this merge. Check the project before continuing.")
 		}
 	}
 
-	// Capture current HEAD so we can rollback local history if push fails.
-	headBeforeResult := g.runner.RunGit(repoPath, "rev-parse", "HEAD")
-	if !headBeforeResult.Success {
-		return failedOp("Failed to determine current HEAD before completing merge: " + getErrorMessage(headBeforeResult))
-	}
-	headBefore := trimOutput(headBeforeResult.Stdout)
-	if headBefore == "" {
-		return failedOp("Failed to determine current HEAD before completing merge")
-	}
-
-	// If this is a squash merge (no MERGE_HEAD), delegate to CompleteSquashMerge
 	if state.InSquashMerge && !state.InMerge {
-		squashResult := g.CompleteSquashMerge(repoPath, message)
-		if !squashResult.Success {
-			return squashResult
-		}
-
-		if !g.hasMergePublicationTarget(repoPath) {
-			return successOp("Merge completed successfully")
-		}
-
-		// Push the target branch after successful squash commit.
-		pushResult := g.runner.RunGit(repoPath, "push")
-		if !pushResult.Success {
-			pushErr := getErrorMessage(pushResult)
-			rollbackResult := g.runner.RunGit(repoPath, "reset", "--hard", headBefore)
-			if rollbackResult.Success {
-				return failedOp("Push failed after squash merge commit. Rolled back local merge commit: " + pushErr)
-			}
-
-			return failedOp("Push failed after squash merge commit and rollback also failed: " + pushErr + " | rollback error: " + getErrorMessage(rollbackResult))
-		}
-
-		return successOp("Merge completed and pushed successfully")
+		return g.CompleteSquashMerge(repoPath, message)
 	}
 
 	// Check if there are still conflicts
@@ -4922,23 +4481,7 @@ func (g *GitService) CompleteMerge(repoPath string, message string) (operation O
 		return failedOp("Failed to complete merge: " + getErrorMessage(result))
 	}
 
-	if !g.hasMergePublicationTarget(repoPath) {
-		return successOp("Merge completed successfully")
-	}
-
-	// Push the target branch after successful merge commit.
-	pushResult := g.runner.RunGit(repoPath, "push")
-	if !pushResult.Success {
-		pushErr := getErrorMessage(pushResult)
-		rollbackResult := g.runner.RunGit(repoPath, "reset", "--hard", headBefore)
-		if rollbackResult.Success {
-			return failedOp("Push failed after merge commit. Rolled back local merge commit: " + pushErr)
-		}
-
-		return failedOp("Push failed after merge commit and rollback also failed: " + pushErr + " | rollback error: " + getErrorMessage(rollbackResult))
-	}
-
-	return successOp("Merge completed and pushed successfully")
+	return successOp("Merge saved locally.")
 }
 
 // ParentBranchResult contains the detected parent branch information
@@ -4956,14 +4499,10 @@ func (g *GitService) mergeTargetRef(repoPath string) (branch string, ref string,
 	if !parent.Success {
 		return "", "", false
 	}
-	// Default identity belongs to origin. Another remote must not substitute
-	// a same-named branch when origin has not been fetched yet.
-	for _, candidate := range []string{"refs/remotes/origin/" + parent.ParentBranch, "refs/heads/" + parent.ParentBranch} {
-		if g.runner.RunGit(repoPath, "rev-parse", "--verify", candidate+"^{commit}").Success {
-			return parent.ParentBranch, candidate, true
-		}
+	if _, err := g.localMergeCommit(repoPath, parent.ParentBranch); err != nil {
+		return "", "", false
 	}
-	return "", "", false
+	return parent.ParentBranch, "refs/heads/" + parent.ParentBranch, true
 }
 
 // GetParentBranch suggests the effective project default without guessing from
@@ -5007,11 +4546,7 @@ type BranchConflictCheckResult struct {
 // Parameterized behavior (when both are provided):
 // - Checks conflicts for merging sourceBranch INTO targetBranch
 //
-// The method:
-// 1. Requires an explicit target branch
-// 2. Fetches the target branch from origin to ensure we have the latest
-// 3. Runs git merge-tree to detect conflicts (simulating merge into target)
-// 4. Returns the list of conflicted files if any
+// Checks the two selected local branches without refreshing tracking refs.
 //
 // Parameters:
 //   - repoPath: Path to the git repository
@@ -5030,7 +4565,10 @@ func (g *GitService) CheckBranchConflicts(repoPath string, targetBranch string, 
 		g.reviews.Store(key, request)
 	}
 
-	// Verify repo exists
+	offline, runner := *g, *g.runner
+	runner.localRead = true
+	offline.runner = &runner
+	g = &offline
 	repoInfo := g.DetectRepo(repoPath)
 	if !repoInfo.IsRepo {
 		return BranchConflictCheckResult{
@@ -5065,50 +4603,18 @@ func (g *GitService) CheckBranchConflicts(repoPath string, targetBranch string, 
 		}
 	}
 
-	// Step 1: Fetch from preferred remote (if present) to refresh refs for conflict simulation.
-	if preferredRemote, hasRemote := g.getPreferredRemote(repoPath); hasRemote {
-		g = g.forGitOperation()
-		fetchResult := g.runner.RunGit(repoPath, "fetch", preferredRemote, "--prune")
-		if !fetchResult.Success {
-			// Fetch might fail if branch doesn't exist on remote.
-			// We can still try merge-tree with local branches.
-		}
-	}
-
-	// Step 2: Resolve refs using the same canonical rules used by merge execution.
-	targetRef, err := g.resolveBranchRef(repoPath, targetBranch, true)
+	review, err := g.localMergeBranches(repoPath, targetBranch, source)
 	if err != nil {
-		return BranchConflictCheckResult{
-			Success: false,
-			Error:   err.Error(),
-		}
+		return BranchConflictCheckResult{Error: err.Error()}
 	}
 
-	sourceRef, err := g.resolveBranchRef(repoPath, source, false)
-	if err != nil {
-		return BranchConflictCheckResult{
-			Success: false,
-			Error:   fmt.Sprintf("Source %s", strings.ToLower(err.Error())),
-		}
-	}
-
-	// The resolver returns full refs, so tags cannot replace selected branches.
-	review := mergeReview{target: targetBranch, source: source, targetRef: targetRef, sourceRef: sourceRef}
-	review.targetOID = trimOutput(g.runner.RunGit(repoPath, "rev-parse", "--verify", targetRef+"^{commit}").Stdout)
-	review.sourceOID = trimOutput(g.runner.RunGit(repoPath, "rev-parse", "--verify", sourceRef+"^{commit}").Stdout)
-	review.localTargetOID = trimOutput(g.runner.RunGit(repoPath, "rev-parse", "--verify", "refs/heads/"+targetBranch+"^{commit}").Stdout)
-	review.route = g.mergePublicationRoute(repoPath, targetBranch)
-	if review.targetOID == "" || review.sourceOID == "" {
-		return BranchConflictCheckResult{Error: "The selected branches are unavailable. Fetch or refresh the project and check the merge again."}
+	mergeTreeResult := g.runner.RunGit(repoPath, "merge-tree", "--write-tree", "--name-only", review.targetOID+"^{commit}", review.sourceOID+"^{commit}")
+	if mergeTreeResult.ExitCode != 0 && mergeTreeResult.ExitCode != 1 {
+		return BranchConflictCheckResult{Error: "The local branches could not be compared. Check that their saved work is available and try again."}
 	}
 	if g.reviews != nil && !g.reviews.CompareAndSwap(key, request, &review) {
 		return BranchConflictCheckResult{Error: "A newer merge check replaced this review. Continue with the latest check."}
 	}
-	targetRef, sourceRef = review.targetOID, review.sourceOID
-
-	// Step 3: Run merge-tree with --name-only for cleaner output
-	// Order is: git merge-tree <target> <source> to simulate merging source INTO target
-	mergeTreeResult := g.runner.RunGit(repoPath, "merge-tree", "--write-tree", "--name-only", targetRef, sourceRef)
 
 	// Parse the output
 	// Output format:
@@ -5160,23 +4666,14 @@ func (g *GitService) CheckBranchConflicts(repoPath string, targetBranch string, 
 		}
 	}
 
-	// Exit code 0 means clean merge possible
-	if mergeTreeResult.ExitCode == 0 {
-		return BranchConflictCheckResult{
-			Success:         true,
-			HasConflicts:    false,
-			ConflictedFiles: []ConflictedFile{},
-			ParentBranch:    targetBranch, // Keep for backward compat
-			TargetBranch:    targetBranch,
-			SourceBranch:    source,
-			Message:         fmt.Sprintf("No conflicts - '%s' can be merged cleanly into '%s'", source, targetBranch),
-		}
-	}
-
-	// Other exit codes indicate an error
 	return BranchConflictCheckResult{
-		Success: false,
-		Error:   fmt.Sprintf("Failed to check conflicts: %s", getErrorMessage(mergeTreeResult)),
+		Success:         true,
+		HasConflicts:    false,
+		ConflictedFiles: []ConflictedFile{},
+		ParentBranch:    targetBranch,
+		TargetBranch:    targetBranch,
+		SourceBranch:    source,
+		Message:         fmt.Sprintf("No conflicts - '%s' can be merged cleanly into '%s'", source, targetBranch),
 	}
 }
 

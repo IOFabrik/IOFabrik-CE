@@ -41,7 +41,7 @@ describe('Getting started', () => {
     expect(mocks.repo.createProject).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Set up later' }));
     expect(document.activeElement).toHaveAttribute('id', 'onboarding-snapshot');
-    expect(screen.getByRole('button', { name: 'Publish project' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Set up GitHub' })).toBeDisabled();
     fireEvent.click(screen.getByRole('button', { name: 'Continue to project' }));
     expect(mocks.layout.updateOnboarding).toHaveBeenCalledWith('active');
     expect(mocks.layout.setActiveView).toHaveBeenCalledWith('explorer');

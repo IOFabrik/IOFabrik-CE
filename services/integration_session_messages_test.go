@@ -6,14 +6,8 @@ import (
 	"testing"
 )
 
-// Phase 0 of the Isolated Conflict Resolution Plan locked down the wording for
-// every outcome the isolated integration workflow can report. Phase 2 moved the
-// map itself into integration_session_service.go; these tests stayed behind and
-// now enforce the two rules against the production strings.
-
 var integrationSessionOutcomeStates = []string{
-	"scheduled", "fetching", "starting", "needs-decisions", "ready", "committing", "updated",
-	"sharing", "shared", "blocked", "cancelling", "cancelled", "failed", "completed",
+	"needs-decisions", "ready", "updated", "shared", "cancelled", "failed",
 }
 
 // gitJargonPattern matches the vocabulary users of IOFabrik do not know.

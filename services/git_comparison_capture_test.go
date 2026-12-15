@@ -184,13 +184,13 @@ func TestLocalStatus_UsesSnapshotWorkingScope(t *testing.T) {
 	writeComparisonFile(t, repo, "project.L5X", "B\n")
 	runGitCmd(t, repo, "add", ".")
 	writeComparisonFile(t, repo, "project.L5X", "A\n")
-	got := NewGitService().LocalStatus(repo)
+	got := NewGitService().Status(repo)
 	if got.HasError || got.HasChanges || len(got.ChangedFiles) != 0 {
 		t.Fatalf("index-only edits must not appear as current source changes: %#v", got)
 	}
 	// Removing a file only from the index does not remove its current bytes.
 	runGitCmd(t, repo, "rm", "--cached", "-f", "--", "project.L5X")
-	got = NewGitService().LocalStatus(repo)
+	got = NewGitService().Status(repo)
 	if got.HasError || got.HasChanges || len(got.ChangedFiles) != 0 {
 		t.Fatalf("index membership must not invent deletion of current bytes: %#v", got)
 	}
@@ -215,7 +215,7 @@ func TestLocalStatus_IndexRemovalWithConvertedContent(t *testing.T) {
 			runGitCmd(t, repo, "commit", "-m", "baseline")
 			runGitCmd(t, repo, "rm", "--cached", "--", "project.L5X")
 			svc := NewGitService()
-			status := svc.LocalStatus(repo)
+			status := svc.Status(repo)
 			capture := svc.CaptureFileComparison(t.Context(), repo, FileComparisonRequest{Kind: "working", Path: "project.L5X"})
 			if status.HasError || status.HasChanges || len(status.ChangedFiles) != 0 || capture.HasError || len(capture.Files) != 0 || capture.FileDiff.RawDiff != "" {
 				t.Fatal("unchanged converted source must not be reported as a current edit")
@@ -259,7 +259,7 @@ func TestComparisonScopeDoesNotHideIndexFromOperations(t *testing.T) {
 			runGitCmd(t, repo, "add", ".")
 			writeComparisonFile(t, repo, "project.L5X", "snapshot A\n")
 			svc := NewGitService()
-			if svc.LocalStatus(repo).HasChanges {
+			if svc.Status(repo).HasChanges {
 				t.Fatal("comparison should have no source changes")
 			}
 			switch operation {
@@ -325,7 +325,7 @@ func TestSaveDisplayedCopyKeepsRecreatedOriginal(t *testing.T) {
 			runGitCmd(t, repo, "mv", "Original.L5X", "Copy.L5X")
 			writeComparisonFile(t, repo, "Original.L5X", "original source\n")
 			svc := NewGitService()
-			files := svc.LocalStatus(repo).ChangedFiles
+			files := svc.Status(repo).ChangedFiles
 			if len(files) != 1 || files[0].Path != "Copy.L5X" || files[0].Status != "copied" {
 				t.Fatal("the current file list must identify the copy")
 			}
@@ -380,7 +380,7 @@ func TestCaseOnlyRenameAndIndependentHardlinkSource(t *testing.T) {
 			// These are Linux filesystem tests, not native Windows alias qualification.
 			runGitCmd(t, repo, "config", "core.ignorecase", "true")
 			svc := NewGitService()
-			files := svc.LocalStatus(repo).ChangedFiles
+			files := svc.Status(repo).ChangedFiles
 			if len(files) != 1 || files[0].Status != expected {
 				t.Fatal("literal directory entries must determine recreated-source identity")
 			}
@@ -413,7 +413,7 @@ func TestRenamedSourceWithParentReplacedByFile(t *testing.T) {
 	}
 	writeComparisonFile(t, repo, "Folder", "unselected current file\n")
 	svc := NewGitService()
-	if status := svc.LocalStatus(repo); status.HasError || len(status.ChangedFiles) != 2 {
+	if status := svc.Status(repo); status.HasError || len(status.ChangedFiles) != 2 {
 		t.Fatal("non-directory parent must prove the old path is absent")
 	}
 	if capture := svc.CaptureFileComparison(t.Context(), repo, FileComparisonRequest{Kind: "working", Path: "Copy.L5X"}); capture.HasError || capture.FileDiff.Status != "renamed" {
@@ -448,7 +448,7 @@ func TestComparisonAbsentChildWhenParentBecomesFile(t *testing.T) {
 			}
 			writeComparisonFile(t, repo, "Folder", "current parent file\n")
 			svc := NewGitService()
-			status := svc.LocalStatus(repo)
+			status := svc.Status(repo)
 			if status.HasError {
 				t.Fatal("parent replacement must not disable the file list")
 			}

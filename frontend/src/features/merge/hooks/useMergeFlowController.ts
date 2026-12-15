@@ -132,8 +132,7 @@ export function useMergeFlowController({ enabled = true }: UseMergeFlowControlle
     && !!branchToCleanUp
     && branchToCleanUp !== projectDefaultBranch.effectiveBranch
     && !!repoInfo?.branch && branchToCleanUp !== repoInfo.branch
-    && branches?.local?.some((branch) => branch.name === branchToCleanUp
-      && branch.upstream !== `origin/${projectDefaultBranch.effectiveBranch}`) === true;
+    && branches?.local?.some((branch) => branch.name === branchToCleanUp && !branch.upstream) === true;
   const cleanupMessage = projectDefaultBranch?.identity === 'known' ? '' : 'Automatic cleanup is unavailable. Establish the default branch in Repository Settings before deleting branches.';
   const hasActiveMerge = Boolean(conflictCheckResult?.mergeStarted) && !showSuccess && !conflictCheckResult?.autoCompleted;
   const defaultMergeMessage = useMemo(

@@ -36,7 +36,6 @@ export {
   SkipAMPatch,
   CreateBranchFromDetached,
   RemoveAllStaleLocks,
-  Pull,
 } from '../../../../bindings/iofabrik/services/gitservice';
 
 export {

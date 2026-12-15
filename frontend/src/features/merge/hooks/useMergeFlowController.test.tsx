@@ -121,6 +121,20 @@ describe('useMergeFlowController', () => {
     expect(result.current.canDeleteMergedBranch).toBe(false);
   });
 
+  it('keeps a merged branch that has a shared connection', async () => {
+    const repo = createRepoValue({
+      repoPath: '/project', repoInfo: { branch: 'trunk' },
+      projectDefaultBranch: { identity: 'known', effectiveBranch: 'trunk' },
+      branches: { local: [{ name: 'work', upstream: 'company/work' }, { name: 'trunk', isCurrent: true }] },
+      conflictCheckResult: { success: true, targetBranch: 'trunk', sourceBranch: 'work', autoCompleted: true },
+    });
+    useRepoMock.mockReturnValue(repo);
+    const { result } = renderHook(() => useMergeFlowController());
+    expect(result.current.canDeleteMergedBranch).toBe(false);
+    await act(async () => { expect(await result.current.handleDeleteMergedBranch()).toBe(false); });
+    expect(repo.deleteBranch).not.toHaveBeenCalled();
+  });
+
   it('skips repository setup work when disabled', () => {
     const fetchParentBranch = vi.fn();
     const refreshBranches = vi.fn();

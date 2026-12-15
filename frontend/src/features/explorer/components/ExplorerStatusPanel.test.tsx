@@ -12,7 +12,7 @@ const baseProps = {
 
 describe('ExplorerStatusPanel Sync review', () => {
   it.each([
-    ['pending', 'Shared updates have not been checked yet.'],
+    ['pending', 'Choose Sync to check for shared updates.'],
     ['checking', 'Checking for shared updates…'],
     ['ready', 'Shared updates checked.'],
     ['error', 'Shared updates could not be checked. Try Sync again.'],
@@ -32,14 +32,15 @@ describe('ExplorerStatusPanel Sync review', () => {
     expect(screen.getByRole('status')).toHaveTextContent('This project is stored locally.');
   });
 
-  it('opens recovery for a staged merge without offering Sync', () => {
-    const onOpenCombineChanges = vi.fn();
-    render(<ExplorerStatusPanel {...baseProps} onOpenCombineChanges={onOpenCombineChanges}
-      review={{ state: 'ready', updateKind: 'merge-recovery', message: 'Finish the interrupted merge.', conflictCount: 0 }} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Resume merge' }));
-    expect(onOpenCombineChanges).toHaveBeenCalledOnce();
-    expect(screen.queryByRole('button', { name: 'Continue Sync' })).not.toBeInTheDocument();
+  it('uses the same Sync action for a branch with and without tracking', () => {
+    const onSync = vi.fn();
+    const view = render(<ExplorerStatusPanel status="push" hasRemote hasUpstream onSync={onSync} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Sync' }));
+    view.rerender(<ExplorerStatusPanel status="push" hasRemote hasUpstream={false} onSync={onSync} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Sync' }));
+    expect(onSync).toHaveBeenCalledTimes(2);
   });
+
   it('allows Merge before publishing saved work when the default is unknown', () => {
     const onOpenCombineChanges = vi.fn();
     const onSync = vi.fn();
@@ -70,7 +71,7 @@ describe('ExplorerStatusPanel Sync review', () => {
 
   it('disables publishing a local project during a repository operation', () => {
     render(<ExplorerStatusPanel status="push" hasRemote={false} operationInProgress />);
-    expect(screen.getByRole('button', { name: 'Publish to Cloud' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Set up GitHub' })).toBeDisabled();
   });
 
   it('offers an explicit Merge without an active Sync session', () => {
@@ -125,13 +126,13 @@ describe('ExplorerStatusPanel Sync review', () => {
     expect(onOpenCombineChanges).toHaveBeenCalledTimes(1);
   });
 
-  it('shows an inline recovery message and opens a blocked Sync review', () => {
+  it('allows inspection of an interrupted save', () => {
     const onOpenCombineChanges = vi.fn();
     render(
       <ExplorerStatusPanel
         {...baseProps}
         review={{
-          state: 'blocked',
+          state: 'applying',
           message: 'Shared updates could not be added.',
           error: 'This project has unsaved files. Save or discard them, then try again.',
           conflictCount: 0,
@@ -164,18 +165,11 @@ describe('ExplorerStatusPanel Sync review', () => {
     expect(onOpenCombineChanges).toHaveBeenCalledTimes(1);
   });
 
-  it('disables actions while shared updates are being checked', () => {
+  it('disables actions while a Sync review operation is running', () => {
     render(
-      <ExplorerStatusPanel
-        {...baseProps}
-        review={{
-          state: 'fetching',
-          message: 'IOFabrik is checking for shared updates.',
-          conflictCount: 0,
-        }}
-      />,
+      <ExplorerStatusPanel {...baseProps} isSyncReviewBusy
+        review={{ state: 'ready', message: 'Ready to save.', conflictCount: 0 }} />,
     );
-
-    expect(screen.getByRole('button', { name: 'Working...' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Resume Sync' })).toBeDisabled();
   });
 });

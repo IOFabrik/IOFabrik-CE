@@ -50,9 +50,10 @@ export interface GitIdentityPromptState {
   reason: GitIdentityPromptReason;
 }
 
-export interface DefaultBranchSyncPromptState {
-  isOpen: boolean;
+export interface SyncPromptState {
   branch: string;
+  destination: string;
+  firstPublish: boolean;
 }
 
 // ============================================================================
@@ -524,7 +525,7 @@ export interface StartMergeResult {
 
 /**
  * Options for the createProject orchestration method.
- * Combines repo init + optional GitHub publish into a single flow.
+ * Creates the local project and optionally connects an empty GitHub repository.
  */
 export interface CreateProjectOptions {
   /** Absolute path to the folder to initialise. */
@@ -533,7 +534,7 @@ export interface CreateProjectOptions {
   gitignoreTemplateId?: string;
   /** Remote configuration. */
   remote: {
-    /** If true, skip GitHub publishing (local-only project). */
+    /** If true, skip GitHub setup. */
     skip: boolean;
     /** GitHub owner (username or org login). Empty string = personal account. */
     owner?: string;
@@ -554,7 +555,7 @@ export interface CreateProjectOptions {
  */
 export interface CreateProjectResult {
   success: boolean;
-  /** If the local init succeeded but publish failed, this will contain the publish error. */
+  /** Includes GitHub setup errors even when the local project was created. */
   error?: string;
 }
 
@@ -621,13 +622,6 @@ export interface RepoContextValue {
   hasRemote: boolean;
   refreshRemotes: () => Promise<boolean>;
 
-  // Repository settings (fetch options)
-  repoSettings: {
-    fetchPrune: boolean;
-    fetchTags: boolean;
-  } | null;
-  refreshRepoSettings: (pathOverride?: string) => Promise<void>;
-
   projectDefaultBranch: ProjectDefaultBranchResult | null;
   projectDefaultBranchPrompt: ProjectDefaultBranchPrompt | null;
   projectDefaultBranchError: string;
@@ -657,9 +651,9 @@ export interface RepoContextValue {
   configureGitIdentity: () => Promise<boolean>;
   submitGitIdentityPrompt: (name: string, email: string, saveGlobally: boolean) => Promise<boolean>;
   cancelGitIdentityPrompt: () => void;
-  defaultBranchSyncPrompt: DefaultBranchSyncPromptState | null;
-  confirmDefaultBranchSync: () => void;
-  cancelDefaultBranchSync: () => void;
+  syncPrompt: SyncPromptState | null;
+  confirmSyncPrompt: () => void;
+  cancelSyncPrompt: () => void;
 
   // ===== Actions =====
   openRepo: (path: string, reload?: boolean) => Promise<boolean>;
@@ -810,7 +804,7 @@ export interface RepoContextValue {
   // ===== Project Creation (Welcome Screen) =====
 
   /**
-   * Orchestrate full project creation: init → commit → (optional) publish.
+   * Create the project, save the first snapshot and optionally set up GitHub.
    * Calls `onStepChange` as each phase begins so the UI stepper can advance.
    */
   createProject: (options: CreateProjectOptions) => Promise<CreateProjectResult>;

@@ -23,42 +23,11 @@ func TestRepositorySettingsService_GetDefaultSettings(t *testing.T) {
 		t.Error("expected non-empty repoID")
 	}
 
-	// Background tasks should be enabled by default
-	if !settings.FetchTask.Enabled {
-		t.Error("expected FetchTask to be enabled by default")
-	}
-	if settings.FetchTask.IntervalMinutes != DefaultFetchInterval {
-		t.Errorf("expected FetchTask interval %d, got %d", DefaultFetchInterval, settings.FetchTask.IntervalMinutes)
-	}
-
-	if !settings.LFSFetchTask.Enabled {
-		t.Error("expected LFSFetchTask to be enabled by default")
-	}
-	if settings.LFSFetchTask.IntervalMinutes != DefaultLFSFetchInterval {
-		t.Errorf("expected LFSFetchTask interval %d, got %d", DefaultLFSFetchInterval, settings.LFSFetchTask.IntervalMinutes)
-	}
-
 	if !settings.MaintenanceTask.Enabled {
 		t.Error("expected MaintenanceTask to be enabled by default")
 	}
 	if settings.MaintenanceTask.IntervalMinutes != DefaultMaintenanceInterval {
 		t.Errorf("expected MaintenanceTask interval %d, got %d", DefaultMaintenanceInterval, settings.MaintenanceTask.IntervalMinutes)
-	}
-
-	// Fetch settings
-	if !settings.FetchSettings.FetchAllRemotes {
-		t.Error("expected FetchAllRemotes to be true by default")
-	}
-	if !settings.FetchSettings.PruneStaleBranches {
-		t.Error("expected PruneStaleBranches to be true by default")
-	}
-
-	// LFS settings
-	if !settings.LFSSettings.AutoFetch {
-		t.Error("expected LFS AutoFetch to be true by default")
-	}
-	if settings.LFSSettings.FetchRecentDays != 7 {
-		t.Errorf("expected LFS FetchRecentDays 7, got %d", settings.LFSSettings.FetchRecentDays)
 	}
 
 	// Maintenance settings
@@ -87,8 +56,8 @@ func TestRepositorySettingsService_SaveAndGetSettings(t *testing.T) {
 
 	repoPath := "/tmp/test-repo"
 	settings := service.GetDefaultSettings(repoPath)
-	settings.FetchTask.IntervalMinutes = 15
-	settings.LFSSettings.FetchRecentDays = 14
+	settings.MaintenanceTask.IntervalMinutes = 15
+	settings.MaintenanceSettings.PackRefs = true
 
 	// Save settings
 	result := service.SaveSettings(settings)
@@ -102,11 +71,11 @@ func TestRepositorySettingsService_SaveAndGetSettings(t *testing.T) {
 		t.Fatalf("failed to get settings: %v", err)
 	}
 
-	if retrieved.FetchTask.IntervalMinutes != 15 {
-		t.Errorf("expected FetchTask interval 15, got %d", retrieved.FetchTask.IntervalMinutes)
+	if retrieved.MaintenanceTask.IntervalMinutes != 15 {
+		t.Errorf("expected MaintenanceTask interval 15, got %d", retrieved.MaintenanceTask.IntervalMinutes)
 	}
-	if retrieved.LFSSettings.FetchRecentDays != 14 {
-		t.Errorf("expected LFS FetchRecentDays 14, got %d", retrieved.LFSSettings.FetchRecentDays)
+	if !retrieved.MaintenanceSettings.PackRefs {
+		t.Error("expected pack refs to stay enabled")
 	}
 }
 
@@ -132,24 +101,24 @@ func TestRepositorySettingsService_UpdateBackgroundTask(t *testing.T) {
 	settings := service.GetDefaultSettings(repoPath)
 	service.SaveSettings(settings)
 
-	// Update fetch task
+	// Update maintenance task
 	newConfig := BackgroundTaskConfig{
 		Enabled:         false,
 		IntervalMinutes: 20,
 	}
 
-	result := service.UpdateBackgroundTask(repoPath, TaskFetchAll, newConfig)
+	result := service.UpdateBackgroundTask(repoPath, TaskMaintenance, newConfig)
 	if !result.Success {
 		t.Fatalf("failed to update background task: %s", result.Error)
 	}
 
 	// Verify update
 	retrieved, _ := service.GetSettings(repoPath)
-	if retrieved.FetchTask.Enabled {
-		t.Error("expected FetchTask to be disabled")
+	if retrieved.MaintenanceTask.Enabled {
+		t.Error("expected MaintenanceTask to be disabled")
 	}
-	if retrieved.FetchTask.IntervalMinutes != 20 {
-		t.Errorf("expected FetchTask interval 20, got %d", retrieved.FetchTask.IntervalMinutes)
+	if retrieved.MaintenanceTask.IntervalMinutes != 20 {
+		t.Errorf("expected MaintenanceTask interval 20, got %d", retrieved.MaintenanceTask.IntervalMinutes)
 	}
 }
 
@@ -172,7 +141,7 @@ func TestRepositorySettingsService_ResetToDefaults(t *testing.T) {
 
 	// Save modified settings
 	settings := service.GetDefaultSettings(repoPath)
-	settings.FetchTask.IntervalMinutes = 999
+	settings.MaintenanceTask.IntervalMinutes = 999
 	service.SaveSettings(settings)
 
 	// Reset to defaults
@@ -183,8 +152,8 @@ func TestRepositorySettingsService_ResetToDefaults(t *testing.T) {
 
 	// Verify defaults are restored
 	retrieved, _ := service.GetSettings(repoPath)
-	if retrieved.FetchTask.IntervalMinutes != DefaultFetchInterval {
-		t.Errorf("expected FetchTask interval %d after reset, got %d", DefaultFetchInterval, retrieved.FetchTask.IntervalMinutes)
+	if retrieved.MaintenanceTask.IntervalMinutes != DefaultMaintenanceInterval {
+		t.Errorf("expected MaintenanceTask interval %d after reset, got %d", DefaultMaintenanceInterval, retrieved.MaintenanceTask.IntervalMinutes)
 	}
 }
 
@@ -270,38 +239,47 @@ func TestSplitByWhitespace(t *testing.T) {
 	}
 }
 
-// Integration test - requires git to be installed
-func TestRepositorySettingsService_RunFetchAll_Integration(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
-	}
-
-	// Create a temp git repo
-	tempDir, err := os.MkdirTemp("", "git-test-repo")
-	if err != nil {
-		t.Fatalf("failed to create temp dir: %v", err)
-	}
-	defer os.RemoveAll(tempDir)
-
-	// Initialize git repo
-	runner := NewCommandRunner()
-	result := runner.RunGit(tempDir, "init")
-	if !result.Success {
-		t.Fatalf("failed to init git repo: %s", result.Stderr)
-	}
-
+func TestRepositorySettingsService_OnlyLocalMaintenanceCanBeScheduled(t *testing.T) {
 	service := NewRepositorySettingsService()
+	service.settingsDir = t.TempDir()
+	repo := t.TempDir()
+	// Unknown fields in a settings file must never start a transfer.
+	settings := []byte(`{"fetchTask":{"enabled":true,"intervalMinutes":1},"lfsFetchTask":{"enabled":true,"intervalMinutes":1},"maintenanceTask":{"enabled":true,"intervalMinutes":30},"maintenanceSettings":{"commitGraph":true}}`)
+	if err := os.WriteFile(service.getSettingsPath(repo), settings, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if result := service.StartBackgroundTasks(repo); !result.Success {
+		t.Fatal(result)
+	}
+	defer service.StopBackgroundTasks(repo)
 
-	// Running fetch on a repo with no remotes should still succeed (no-op)
-	fetchResult := service.runFetchAll(tempDir, FetchSettings{
-		FetchAllRemotes:    true,
-		PruneStaleBranches: true,
-		FetchTags:          true,
-	})
+	for _, task := range []BackgroundTaskType{"fetch_all", "lfs_fetch"} {
+		if service.UpdateBackgroundTask(repo, task, BackgroundTaskConfig{Enabled: true, IntervalMinutes: 1}).Success ||
+			service.RunTaskNow(repo, task).Success {
+			t.Fatalf("unexpected transfer task %q", task)
+		}
+	}
+	statuses := service.GetTaskStatuses()
+	if len(statuses) != 1 || statuses[string(TaskMaintenance)] == nil {
+		t.Fatalf("unexpected tasks: %v", statuses)
+	}
+	runGitCmd(t, repo, "init")
+	if result := service.RunTaskNow(repo, TaskMaintenance); !result.Success {
+		t.Fatal(result)
+	}
+}
 
-	// This should succeed even though there's nothing to fetch
-	if !fetchResult.Success {
-		t.Logf("Fetch result (may fail with no remotes): %s", fetchResult.Error)
+func TestRepositorySettingsService_RecreateRemoteDoesNotFetch(t *testing.T) {
+	local := t.TempDir()
+	runGitCmd(t, local, "init")
+	remote := createTestRepo(t)
+	defer cleanupTestRepo(t, remote)
+	commitFileAt(t, remote, "shared.txt", "incoming", "shared")
+	if result := NewRepositorySettingsService().RecreateRemote(local, "company", remote); !result.Success {
+		t.Fatal(result)
+	}
+	if refs := runGitOutput(t, local, "for-each-ref", "refs/remotes/"); refs != "" {
+		t.Fatalf("changing a connection transferred shared work: %s", refs)
 	}
 }
 

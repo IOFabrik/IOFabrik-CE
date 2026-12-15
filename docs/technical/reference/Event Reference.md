@@ -22,7 +22,6 @@ name union; payload declarations live with their backend services.
 | `debug:state-changed` | Boolean | DebugLogger | Report whether debug logging is enabled |
 | `conflictQueue:changed` | `ConflictQueueSnapshot` | ConflictQueueService | Replace the current conflict queue snapshot |
 | `integrationSession:changed` | `IntegrationSessionSnapshot` | IntegrationSessionService | Replace an isolated review's state snapshot |
-| `integrationSession:conflicts` | `SessionConflictSnapshot` | IntegrationSessionService | Replace an isolated review's file-decision queue |
 
 The backend also emits `files-watcher-error` with an error string and `time` with
 an RFC 1123 time string. These names are outside the current frontend `AppEvent`
@@ -98,7 +97,7 @@ tools supplied by the offline installer. It does not download them.
 ## Background task completion
 
 `background-task-completed` carries `taskType`, `repoPath`, `success`, `message`
-and `error`. `taskType` is `fetch_all`, `lfs_fetch` or `maintenance`.
+and `error`. `taskType` is `maintenance`.
 
 The event does not carry `BackgroundTaskStatus`. Call `GetTaskStatuses()` for
 status records with `isRunning`, `lastRun`, `lastResult`, `nextRun`, `runCount`
@@ -134,24 +133,26 @@ complete types and eligibility rules.
 
 ```go
 type IntegrationSessionSnapshot struct {
-    SessionID      string `json:"sessionId"`
-    State          string `json:"state"`
-    Message        string `json:"message"`
-    SourceBranch   string `json:"sourceBranch"`
-    SourceOID      string `json:"sourceOid"`
-    TargetBranch   string `json:"targetBranch"`
-    DestinationOID string `json:"destinationOid"`
-    UpdateKind     string `json:"updateKind,omitempty"`
-    Generation     uint64 `json:"generation"`
-    HasResult      bool   `json:"hasResult"`
-    Active         bool   `json:"active"`
-    Error          string `json:"error,omitempty"`
-    UpdatedAt      int64  `json:"updatedAt"`
+    SessionID        string `json:"sessionId"`
+    State            string `json:"state"`
+    Message          string `json:"message"`
+    SourceBranch     string `json:"sourceBranch"`
+    SourceOID        string `json:"sourceOid"`
+    TargetBranch     string `json:"targetBranch"`
+    DestinationOID   string `json:"destinationOid"`
+    UpdateKind       string `json:"updateKind,omitempty"`
+    Generation       uint64 `json:"generation"`
+    ShareDestination string `json:"shareDestination,omitempty"`
+    Upstream         string `json:"upstream,omitempty"`
+    HasResult        bool   `json:"hasResult"`
+    Active           bool   `json:"active"`
+    Error            string `json:"error,omitempty"`
+    UpdatedAt        int64  `json:"updatedAt"`
 }
 ```
 
 `services/integration_session_service.go` defines this review-state snapshot.
-The conflicts event carries a separate snapshot:
+`GetSessionConflicts` returns the files for a Sync review on demand.
 
 ```go
 type SessionConflictSnapshot struct {

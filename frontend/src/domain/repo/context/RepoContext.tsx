@@ -24,7 +24,6 @@ import { toast } from 'sonner';
 import { 
   DetectRepo,
   Status,
-  LocalStatus,
   GetCommitGraph,
   ShowCommit,
   DiffWorkingRaw,
@@ -53,7 +52,6 @@ import {
   IsLFSInstalled,
   GetPresetPatterns,
   GetRemotes,
-  GetSettings,
   GetFeatures,
 } from '../services/repo-queries';
 import {
@@ -94,7 +92,6 @@ import {
   SkipAMPatch,
   CreateBranchFromDetached,
   RemoveAllStaleLocks,
-  Pull,
   AuthLogin,
   AuthLoginStart,
   AuthLoginComplete,
@@ -124,7 +121,7 @@ import { useStatusPolling } from '../polling/useStatusPolling';
 import { useGitHubAuthStatus } from '../polling/useGitHubAuthStatus';
 import { useAuth } from '../../auth/context/AuthContext';
 import { WatchDirectory, StopWatching } from '../../../../bindings/iofabrik/services/filewatcherservice';
-import { RequiresSyncConfirmation } from '../../../../bindings/iofabrik/services/integrationsessionservice';
+import { PrepareSync } from '../../../../bindings/iofabrik/services/integrationsessionservice';
 import { ListSessions, GetSessionConflicts } from '../../../../bindings/iofabrik/services/integrationsessionservice';
 import { ListDirectoryWithOptions } from '../../../../bindings/iofabrik/services/filesystemservice';
 import { isVisibleSession, SESSION_NEEDS_DECISIONS } from '../../../features/integration/session-state';
@@ -165,7 +162,7 @@ import type {
   BisectState,
   GitIdentityPromptReason,
   GitIdentityPromptState,
-  DefaultBranchSyncPromptState,
+  SyncPromptState,
   GitHubAuthResult,
   GitHubDeviceFlowResult,
   GitHubRepo,
@@ -216,10 +213,10 @@ function normalizeMergeReviewDiffResult(
 
 // Polling interval for status updates (in ms)
 const STATUS_POLL_INTERVAL = 30000;
-const STARTUP_AUTO_PULL_DELAY_MS = 10000;
 const LIVE_CONFLICT_RETRY_DELAY_MS = 150;
 const CLOSED_SYNC_PROGRESS: ProgressModalState = { isOpen: false, operationId: null, logs: '' };
 const EMPTY_SAVE_EXCLUSIONS: ReadonlySet<string> = new Set();
+const GITHUB_SETUP_FAILED = 'GitHub setup did not finish. Check whether the empty repository already exists before retrying.';
 
 function getGitIdentityPromptMessage(reason: GitIdentityPromptReason): {
   successLocal: string;
@@ -313,7 +310,7 @@ export function RepoProvider({ children }: RepoProviderProps) {
   const [isDiffLoading, setIsDiffLoading] = useState(false);
   const [nonGitFolderPromptPath, setNonGitFolderPromptPath] = useState<string | null>(null);
   const [gitIdentityPrompt, setGitIdentityPrompt] = useState<GitIdentityPromptState | null>(null);
-  const [defaultBranchSyncPrompt, setDefaultBranchSyncPrompt] = useState<DefaultBranchSyncPromptState | null>(null);
+  const [syncPrompt, setSyncPrompt] = useState<SyncPromptState | null>(null);
 
   // ===== Global Operation Lock =====
   // Prevents concurrent mutating git operations and provides UI feedback.
@@ -321,12 +318,6 @@ export function RepoProvider({ children }: RepoProviderProps) {
   const [ldsdkEnabled, setLDSDKEnabled] = useState(false);
   const [operationLabel, setOperationLabel] = useState<string | null>(null);
   
-  // ===== Repository Settings State =====
-  const [repoSettings, setRepoSettings] = useState<{
-    fetchPrune: boolean;
-    fetchTags: boolean;
-  } | null>(null);
-
   // ===== Remote State =====
   const [hasRemote, setHasRemote] = useState(false);
   
@@ -381,11 +372,8 @@ export function RepoProvider({ children }: RepoProviderProps) {
   const projectDefaultState = useProjectDefaultBranch(repoPath, repoRefreshSession);
   const { clearProjectDefaultBranch, refreshProjectDefaultBranch } = projectDefaultState;
   const savePendingRef = useRef(false);
-  const startupAutoPullDueRef = useRef(false);
-  const startupAutoPullDoneRef = useRef(false);
-  const startupAutoPullDeadlineRef = useRef<number>(Date.now() + STARTUP_AUTO_PULL_DELAY_MS);
   const gitIdentityPromptResolverRef = useRef<((value: boolean) => void) | null>(null);
-  const defaultBranchSyncPromptResolverRef = useRef<((value: boolean) => void) | null>(null);
+  const syncPromptResolverRef = useRef<((value: boolean) => void) | null>(null);
   const changeRequestLoadIdRef = useRef(0);
   const changeRequestDetailLoadIdRef = useRef(0);
   const changeRequestFileSelectionIdRef = useRef(0);
@@ -456,13 +444,13 @@ export function RepoProvider({ children }: RepoProviderProps) {
    *  2. Sets operationInProgress + operationLabel for the duration.
    *  3. Resets them in a finally-block regardless of success/failure.
    *
-   * Usage: const result = await withOperationLock('Pushing...', async () => { ... });
+   * Usage: const result = await withOperationLock('Syncing', async () => { ... });
    */
   const activeOperation = useRef<string | null>(null);
   const withOperationLock = useCallback(
-    async <T,>(label: string, fn: () => Promise<T>, background = false): Promise<T | null> => {
+    async <T,>(label: string, fn: () => Promise<T>): Promise<T | null> => {
       if (activeOperation.current) {
-        if (!background) toast.info(`Please wait — ${activeOperation.current} is in progress`);
+        toast.info(`Please wait — ${activeOperation.current} is in progress`);
         return null;
       }
       activeOperation.current = label;
@@ -472,11 +460,11 @@ export function RepoProvider({ children }: RepoProviderProps) {
           const sessions = await ListSessions(path).catch(() => null);
           if (path !== activeRepoPath.current) return null;
           if (!sessions) {
-            if (!background) toast.error('Could not check for an active review. Reopen this project and try again.');
+            toast.error('Could not check for an active review. Reopen this project and try again.');
             return null;
           }
           if (sessions.some(isVisibleSession)) {
-            if (!background) toast.info('Finish or cancel the current review before changing this project.');
+            toast.info('Finish or cancel the current review before changing this project.');
             return null;
           }
         }
@@ -696,6 +684,7 @@ export function RepoProvider({ children }: RepoProviderProps) {
       
       // Update repoInfo.branch if it changed
       if (status.branch && status.branch !== repoInfo?.branch) {
+        setSharedUpdateStatus('pending');
         setRepoInfo(prev => prev ? { ...prev, branch: status.branch } : prev);
       }
     } catch (err) {
@@ -764,29 +753,6 @@ export function RepoProvider({ children }: RepoProviderProps) {
     }
   }, [repoPath, refreshProjectDefaultBranch]);
 
-  // Refresh repository-level settings (protected branches, fetch options)
-  const refreshRepoSettings = useCallback(async (pathOverride?: string): Promise<void> => {
-    const targetPath = pathOverride || repoPath;
-    if (!targetPath) return;
-
-    const session = repoRefreshSession.current;
-    try {
-      const settings = await GetSettings(targetPath);
-      if (session !== repoRefreshSession.current) return;
-      setRepoSettings({
-        fetchPrune: settings.fetchSettings?.pruneStaleBranches ?? true,
-        fetchTags: settings.fetchSettings?.fetchTags ?? true,
-      });
-    } catch (err) {
-      if (session !== repoRefreshSession.current) return;
-      console.warn('Failed to load repo settings, using defaults:', err);
-      setRepoSettings({
-        fetchPrune: true,
-        fetchTags: true,
-      });
-    }
-  }, [repoPath]);
-
   // ===== Repo Operations =====
 
   // Clear repository-specific conflict state.
@@ -806,7 +772,7 @@ export function RepoProvider({ children }: RepoProviderProps) {
   }, []);
 
   // Keep global watcher changes and settings writes in order without holding
-  // the first local view behind background task shutdown or online discovery.
+  // the first local view behind background task shutdown.
   const queueRepositoryLifecycle = useCallback((task: () => Promise<void>): void => {
     repositoryLifecycle.current = repositoryLifecycle.current.then(task).catch((err) => {
       console.error('Failed to update project lifecycle:', err);
@@ -828,7 +794,6 @@ export function RepoProvider({ children }: RepoProviderProps) {
     setSelectedCommit(null);
     setSelectedCommitFile(null);
     setCurrentDiff(null);
-    setRepoSettings(null);
     setHasRemote(false);
     clearConflicts();
     if (hadProject) closeAllExplorerPreviews();
@@ -840,9 +805,9 @@ export function RepoProvider({ children }: RepoProviderProps) {
     gitIdentityPromptResolverRef.current?.(false);
     gitIdentityPromptResolverRef.current = null;
     setGitIdentityPrompt(null);
-    defaultBranchSyncPromptResolverRef.current?.(false);
-    defaultBranchSyncPromptResolverRef.current = null;
-    setDefaultBranchSyncPrompt(null);
+    syncPromptResolverRef.current?.(false);
+    syncPromptResolverRef.current = null;
+    setSyncPrompt(null);
 
     // Clear viewer cache and L5X tab states when closing repo to free memory
     clearViewerCache();
@@ -909,10 +874,9 @@ export function RepoProvider({ children }: RepoProviderProps) {
       clearRepository();
       queueRepositoryLifecycle(() => stopRepository(previousPath));
 
-      // These calls read local files/configuration. Remote discovery and
-      // sharing are intentionally outside the reveal boundary.
+      // Opening a project reads only its local state.
       const [status, directory, remotes, state, sessions] = await Promise.all([
-        info.isRepo ? LocalStatus(path) : Promise.resolve(null),
+        info.isRepo ? Status(path) : Promise.resolve(null),
         ListDirectoryWithOptions(path, false),
         info.isRepo ? GetRemotes(path) : Promise.resolve([]),
         info.isRepo ? GetMergeState(path) : Promise.resolve(null),
@@ -922,7 +886,7 @@ export function RepoProvider({ children }: RepoProviderProps) {
       if ((info.isRepo && (!status || status.hasError)) || !directory || directory.error) {
         throw new Error('Local project data is unavailable');
       }
-      const recovery = [...sessions].reverse().find(isVisibleSession) ?? null;
+      const recovery = sessions.find(isVisibleSession) ?? null;
       const [sessionConflicts, mergeFiles] = await Promise.all([
         recovery?.state === SESSION_NEEDS_DECISIONS ? GetSessionConflicts(recovery.sessionId) : Promise.resolve(null),
         state?.hasConflicts ? GetConflictedFiles(path) : Promise.resolve([]),
@@ -960,9 +924,6 @@ export function RepoProvider({ children }: RepoProviderProps) {
         if (session !== repoRefreshSession.current || !info.isRepo) return;
         await StartBackgroundTasks(path);
       });
-      if (info.isRepo) {
-        void refreshRepoSettings(path);
-      }
       return true;
     } catch (err) {
       if (request !== projectOpenRequest.current) return false;
@@ -972,7 +933,7 @@ export function RepoProvider({ children }: RepoProviderProps) {
       setIsLoading(false);
       return false;
     }
-  }, [clearRepository, queueRepositoryLifecycle, stopRepository, refreshRepoSettings]);
+  }, [clearRepository, queueRepositoryLifecycle, stopRepository]);
 
   /**
    * Open folder entrypoint for user-driven folder selection.
@@ -1086,30 +1047,29 @@ export function RepoProvider({ children }: RepoProviderProps) {
     resolveGitIdentityPrompt(false);
   }, [gitIdentityPrompt, resolveGitIdentityPrompt, showMessage]);
 
-  const resolveDefaultBranchSyncPrompt = useCallback((value: boolean): void => {
-    const resolver = defaultBranchSyncPromptResolverRef.current;
-    defaultBranchSyncPromptResolverRef.current = null;
-    setDefaultBranchSyncPrompt(null);
+  const resolveSyncPrompt = useCallback((value: boolean): void => {
+    const resolver = syncPromptResolverRef.current;
+    syncPromptResolverRef.current = null;
+    setSyncPrompt(null);
     resolver?.(value);
   }, []);
 
-  const promptForDefaultBranchSync = useCallback((branch: string): Promise<boolean> => {
-    defaultBranchSyncPromptResolverRef.current?.(false);
+  const promptForSync = useCallback((prompt: SyncPromptState): Promise<boolean> => {
     return new Promise<boolean>((resolve) => {
-      defaultBranchSyncPromptResolverRef.current = resolve;
-      setDefaultBranchSyncPrompt({ isOpen: true, branch });
+      syncPromptResolverRef.current = resolve;
+      setSyncPrompt(prompt);
     });
   }, []);
 
-  const confirmDefaultBranchSync = useCallback((): void => {
-    resolveDefaultBranchSyncPrompt(true);
-  }, [resolveDefaultBranchSyncPrompt]);
+  const confirmSyncPrompt = useCallback((): void => {
+    resolveSyncPrompt(true);
+  }, [resolveSyncPrompt]);
 
-  const cancelDefaultBranchSync = useCallback((): void => {
-    resolveDefaultBranchSyncPrompt(false);
-  }, [resolveDefaultBranchSyncPrompt]);
+  const cancelSyncPrompt = useCallback((): void => {
+    resolveSyncPrompt(false);
+  }, [resolveSyncPrompt]);
 
-  useEffect(() => () => resolveDefaultBranchSyncPrompt(false), [repoPath, resolveDefaultBranchSyncPrompt]);
+  useEffect(() => () => resolveSyncPrompt(false), [repoPath, resolveSyncPrompt]);
 
   /**
    * Start tracking a folder with version control.
@@ -1192,38 +1152,6 @@ const generateOperationId = useCallback((): string => {
     setProgressModal((current) => current.result ? CLOSED_SYNC_PROGRESS : current);
   }, []);
 
-  const runStartupAutoPull = useCallback(async (): Promise<void> => {
-    if (!startupAutoPullDueRef.current || startupAutoPullDoneRef.current) return;
-    if (!repoPath || !repoInfo?.isRepo || !hasRemote) return;
-
-    const session = repoRefreshSession.current;
-    if (session.path !== repoPath || projectOpening.status !== 'ready' || projectOpenRequest.current.pending) return;
-    if (activeOperation.current) return;
-    // A pending review consumes this startup attempt. Finishing the review
-    // later must never trigger a deferred pull.
-    startupAutoPullDoneRef.current = true;
-    await withOperationLock('Pulling latest changes', async () => {
-      if (session !== repoRefreshSession.current || session.path !== activeRepoPath.current) return false;
-      setSharedUpdateStatus('checking');
-      try {
-        const pullResult = await Pull(repoPath);
-        if (session !== repoRefreshSession.current) return false;
-        if (!pullResult.success) {
-          setSharedUpdateStatus('error');
-          console.warn('Startup auto-pull failed:', pullResult.error || 'unknown error');
-          return false;
-        }
-        await refreshAll();
-        if (session === repoRefreshSession.current) setSharedUpdateStatus('ready');
-        return true;
-      } catch (err) {
-        if (session === repoRefreshSession.current) setSharedUpdateStatus('error');
-        console.warn('Startup auto-pull failed:', err);
-        return false;
-      }
-    }, true);
-  }, [repoPath, repoInfo?.isRepo, hasRemote, projectOpening.status, withOperationLock, refreshAll]);
-
   // Sync repository with progress
   const syncRepo = useCallback(async (): Promise<boolean> => {
     if (projectOpening.status !== 'ready' || projectOpenRequest.current.pending) return false;
@@ -1235,23 +1163,20 @@ const generateOperationId = useCallback((): string => {
     const session = repoRefreshSession.current;
     if (session.path !== repoPath) return false;
     const request = projectOpenRequest.current;
-    const branch = repoInfo?.branch ?? '';
-    let needsConfirmation = true;
-    try {
-      needsConfirmation = await RequiresSyncConfirmation(repoPath);
-    } catch {
-      // A failed classification must not bypass confirmation.
+    const preview = await PrepareSync(repoPath).catch(() => null);
+    if (request !== projectOpenRequest.current || session !== repoRefreshSession.current || syncPromptResolverRef.current) return false;
+    if (!preview?.revision || preview.error || !preview.destination || !preview.branch || preview.branch !== repoInfo?.branch) {
+      showMessage('error', preview?.error || 'Could not verify this branch. Refresh the project and try Sync again.');
+      return false;
     }
-    if (request !== projectOpenRequest.current || session !== repoRefreshSession.current) return false;
-    if (needsConfirmation) {
-      const confirmed = await promptForDefaultBranchSync(branch || 'the current branch');
-      if (!confirmed || request !== projectOpenRequest.current || session !== repoRefreshSession.current) {
-        return false;
-      }
+    const { branch, destination, firstPublish, requiresConfirmation, revision } = preview;
+    if (firstPublish || requiresConfirmation) {
+      const confirmed = await promptForSync({ branch, destination, firstPublish });
+      if (!confirmed || request !== projectOpenRequest.current || session !== repoRefreshSession.current) return false;
     }
 
     const result = await withOperationLock('Syncing', async () => {
-      const session = repoRefreshSession.current;
+      if (request !== projectOpenRequest.current || session !== repoRefreshSession.current) return false;
       const operationId = generateOperationId();
       setSharedUpdateStatus('checking');
       let logs = '';
@@ -1269,10 +1194,7 @@ const generateOperationId = useCallback((): string => {
             ? { ...current, logs }
             : current);
         });
-        // Apply fetch settings from repo configuration (prune stale branches, fetch tags)
-        const prune = repoSettings?.fetchPrune ?? true;
-        const tags = repoSettings?.fetchTags ?? true;
-        syncResult = await SyncWithProgress(repoPath, operationId, prune, tags, branch, needsConfirmation);
+        syncResult = await SyncWithProgress(repoPath, operationId, revision, requiresConfirmation);
       } catch (err) {
         syncResult = { success: false, error: err instanceof Error ? err.message : String(err) };
       } finally {
@@ -1301,16 +1223,15 @@ const generateOperationId = useCallback((): string => {
       setProgressModal((current) => current.operationId === operationId
         ? { ...current, logs, result: { success: syncResult.success } }
         : current);
-      if (!syncResult.success) setSharedUpdateStatus('error');
+      setSharedUpdateStatus(syncResult.success ? 'ready' : 'error');
       showMessage(syncResult.success ? 'success' : 'error', syncResult.success
         ? 'Synced successfully'
         : 'Sync could not finish. View logs for details.');
       await refreshAll();
-      if (syncResult.success && session === repoRefreshSession.current) setSharedUpdateStatus('ready');
       return syncResult.success;
     });
     return result ?? false;
-  }, [repoPath, repoInfo, repoSettings, projectOpening.status, showMessage, generateOperationId, withOperationLock, refreshAll, promptForDefaultBranchSync]);
+  }, [repoPath, repoInfo, projectOpening.status, showMessage, generateOperationId, withOperationLock, refreshAll, promptForSync]);
 
   // ===== Diff Operations =====
 
@@ -1485,7 +1406,7 @@ const generateOperationId = useCallback((): string => {
     return result ?? false;
   }, [repoPath, showMessage, clearSelection, refreshAll, refreshBranches, invalidateAllExplorerPreviews, withOperationLock]);
 
-  // Rename an existing branch (local + remote when upstream exists)
+  // Only local, untracked branches can be renamed.
   const renameBranch = useCallback(async (oldName: string, newName: string): Promise<boolean> => {
     if (!repoPath) {
       showMessage('error', 'No repository open');
@@ -1510,7 +1431,7 @@ const generateOperationId = useCallback((): string => {
     }
   }, [repoPath, showMessage, refreshAll, refreshBranches]);
 
-  // Delete an existing branch (local + remote when upstream exists)
+  // Only local, untracked branches can be deleted.
   const deleteBranch = useCallback(async (branchName: string): Promise<boolean> => {
     if (!repoPath) {
       showMessage('error', 'No repository open');
@@ -1926,7 +1847,7 @@ const generateOperationId = useCallback((): string => {
       }
       
       if (mergeResult.error === 'auto_completed') {
-        showMessage('success', `Merged ${source} into ${target} successfully`);
+        showMessage('success', `Merged ${source} into ${target} locally. Choose Sync to share it.`);
         setConflictCheckResult(prev => prev ? {
           ...prev,
           success: true,
@@ -2278,7 +2199,7 @@ const generateOperationId = useCallback((): string => {
         return false;
       }
 
-      showMessage('success', 'Branch is merged and available to the team');
+      showMessage('success', 'Merge saved locally. Choose Sync to share it.');
       clearConflicts();
       clearSelection();
       await refreshAll();
@@ -3079,7 +3000,7 @@ const generateOperationId = useCallback((): string => {
     }
   }, [showMessage, openRepo]);
 
-  // Publish local repo to GitHub
+  // Connect an empty GitHub repository. Sync owns branch publication.
   const publishToGitHub = useCallback(async (
     name: string,
     description: string,
@@ -3097,22 +3018,17 @@ const generateOperationId = useCallback((): string => {
       const result = await RepoCreateFromLocal(repoPath, name, description, isPrivate, owner || '');
       if (result.success) {
         const displayName = owner ? `${owner}/${name}` : name;
-        showMessage('success', `Repository published to GitHub as ${result.repo?.fullName || displayName}`);
+        showMessage('success', `Connected to ${result.repo?.fullName || displayName}. Choose Sync to share your saved work.`);
 
         // Refresh status to update remote info
         await refreshStatus();
       } else {
-        showMessage('error', 'Publishing did not finish. Your local snapshot is safe. Check GitHub connection, permissions, and the project remote before retrying.');
+        showMessage('error', result.error || GITHUB_SETUP_FAILED);
       }
       return result as GitHubRepoCreateResult;
     } catch {
-      const result: GitHubRepoCreateResult = {
-        success: false,
-        error: 'Publishing did not finish. Your local snapshot is safe. Check GitHub connection, permissions, and the project remote before retrying.',
-      };
-      showMessage('error', result.error!);
-
-      return result;
+      showMessage('error', GITHUB_SETUP_FAILED);
+      return { success: false, error: GITHUB_SETUP_FAILED };
     }
   }, [repoPath, showMessage, refreshStatus]);
 
@@ -3140,7 +3056,7 @@ const generateOperationId = useCallback((): string => {
    * Steps:
    *  0 – Initializing (git init, LFS presets, identity)
    *  1 – Saving Changes (initial commit)
-   *  2 – Publishing (GitHub repo creation — skipped if local-only)
+   *  2 – Connecting an empty GitHub repository (skipped if local-only)
    *  3 – Done (opens the project)
    *
    * The `onStepChange` callback lets the UI stepper advance.
@@ -3225,7 +3141,7 @@ const generateOperationId = useCallback((): string => {
           }
         }
 
-        // ── Step 2: Publish (if not local-only) ─────────────────────────
+        // ── Step 2: Set up GitHub (optional) ─────────────────────────
         if (!remote.skip && remote.repoName && !(await GetRemotes(path)).length) {
           onStepChange?.(2);
 
@@ -3239,10 +3155,7 @@ const generateOperationId = useCallback((): string => {
 
           if (!pubResult.success) {
             // Repo exists locally — return partial success with warning
-            const displayName = remote.owner
-              ? `${remote.owner}/${remote.repoName}`
-              : remote.repoName;
-            const errorMsg = `Project created locally, but publishing "${displayName}" failed: ${pubResult.error}`;
+            const errorMsg = `Project created locally. ${pubResult.error || GITHUB_SETUP_FAILED}`;
             showMessage('warning', errorMsg, 8000);
 
             // Still open the project so the user isn't stuck
@@ -3252,7 +3165,7 @@ const generateOperationId = useCallback((): string => {
             return { success: false, error: errorMsg };
           }
 
-          showMessage('success', `Repository published to GitHub as ${pubResult.repo?.fullName || remote.repoName}`);
+          showMessage('success', `Connected to ${pubResult.repo?.fullName || remote.repoName}. Choose Sync to share your saved work.`);
         }
 
         // ── Step 3: Done ────────────────────────────────────────────────
@@ -3386,24 +3299,6 @@ const generateOperationId = useCallback((): string => {
     void loadLastRepo();
   }, [openRepo]);
 
-  // One-time startup auto-pull after app boot delay.
-  useEffect(() => {
-    const delay = Math.max(0, startupAutoPullDeadlineRef.current - Date.now());
-    const timeoutId = setTimeout(() => {
-      startupAutoPullDueRef.current = true;
-      void runStartupAutoPull();
-    }, delay);
-
-    return () => {
-      clearTimeout(timeoutId);
-    };
-  }, [runStartupAutoPull]);
-
-  // If the repository opens after the startup delay elapses, trigger pending auto-pull once.
-  useEffect(() => {
-    void runStartupAutoPull();
-  }, [runStartupAutoPull]);
-
   // Start polling when git repo is open
   useStatusPolling({
     enabled: Boolean(repoPath && repoInfo?.isRepo && !isCommitting),
@@ -3412,14 +3307,6 @@ const generateOperationId = useCallback((): string => {
     onInitialRefresh: refreshAll,
     onRefreshStatus: refreshStatus,
   });
-
-  // Discover online metadata after the default-branch hook has reset for the
-  // new project and the initial cached refresh has started.
-  useEffect(() => {
-    if (repoPath && repoInfo?.isRepo && projectOpening.status === 'ready') {
-      void refreshProjectDefaultBranch(true, repoPath);
-    }
-  }, [repoPath, repoInfo?.isRepo, projectOpening.status, refreshProjectDefaultBranch]);
 
   // Event-based refresh for file changes
   useEffect(() => {
@@ -3603,9 +3490,7 @@ const generateOperationId = useCallback((): string => {
     hasRemote,
     refreshRemotes,
 
-    // Repository settings (protected branches, fetch options)
-    repoSettings,
-    refreshRepoSettings,
+    // Default branch settings
     ...projectDefaultState,
     
     // Progress modal state
@@ -3626,9 +3511,9 @@ const generateOperationId = useCallback((): string => {
     configureGitIdentity,
     submitGitIdentityPrompt,
     cancelGitIdentityPrompt,
-    defaultBranchSyncPrompt,
-    confirmDefaultBranchSync,
-    cancelDefaultBranchSync,
+    syncPrompt,
+    confirmSyncPrompt,
+    cancelSyncPrompt,
     
     // Actions
     openRepo,
@@ -3773,12 +3658,12 @@ const generateOperationId = useCallback((): string => {
     gitInstalled, lfsInstalled, isInstallingPackages, packagesInstallMessage, packagesInstallPercent,
     operationInProgress, operationLabel,
     hasRemote, refreshRemotes,
-    repoSettings, refreshRepoSettings, projectDefaultState,
+    projectDefaultState,
     progressModal, dismissSyncProgress, generatePreview, ldsdkEnabled, previewNotification, dismissPreviewNotification,
     showMessage,
     nonGitFolderPromptPath, dismissNonGitFolderPrompt,
     gitIdentityPrompt, configureGitIdentity, submitGitIdentityPrompt, cancelGitIdentityPrompt,
-    defaultBranchSyncPrompt, confirmDefaultBranchSync, cancelDefaultBranchSync,
+    syncPrompt, confirmSyncPrompt, cancelSyncPrompt,
     openRepo, openFolder, closeRepo, startTracking, installRequiredPackages, commitChanges, syncRepo, refreshStatus, refreshCommits, refreshAll,
     loadWorkingDiff, selectCommit, loadCommitFileDiff, clearSelection,
     refreshBranches, switchBranch, createBranch, renameBranch, deleteBranch, branchAndCommit,

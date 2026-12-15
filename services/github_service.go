@@ -1797,8 +1797,7 @@ func (g *GitHubService) RepoCreateFromLocal(localPath string, name string, descr
 		return GitHubRepoCreateResult{Error: guardErr.Error()}
 	}
 	defer release()
-	// A previous publication may have created origin before its push failed.
-	// Never create another remote repository when retrying that operation.
+	// A repeat request must not create another repository.
 	remotes := g.runner.RunGit(localPath, "remote")
 	if !remotes.Success {
 		return GitHubRepoCreateResult{Error: "Could not check project remotes. Check the folder and try again."}
@@ -1807,14 +1806,16 @@ func (g *GitHubService) RepoCreateFromLocal(localPath string, name string, descr
 		return GitHubRepoCreateResult{Error: "This project already has a remote. Use Sync to share saved work, or review the remote in repository settings."}
 	}
 
-	// Retain gh's --push preflight before creating anything on GitHub.
-	committed := g.runner.RunGit(localPath, "rev-parse", "HEAD")
-	if !committed.Success {
-		return GitHubRepoCreateResult{Error: getErrorMessage(committed)}
+	// Create and connect an empty repository. Only an explicit Sync can
+	// publish the saved branch, after checking its name and destination.
+	if bare := g.runner.RunGit(localPath, "rev-parse", "--is-bare-repository"); !bare.Success || strings.TrimSpace(bare.Stdout) != "false" {
+		return GitHubRepoCreateResult{Error: "Open a working copy of the project before connecting it to GitHub."}
 	}
-	bare := g.runner.RunGit(localPath, "rev-parse", "--is-bare-repository")
-	if !bare.Success {
-		return GitHubRepoCreateResult{Error: getErrorMessage(bare)}
+	if !g.runner.RunGit(localPath, "rev-parse", "--verify", "HEAD^{commit}").Success {
+		return GitHubRepoCreateResult{Error: "Save your work before connecting this project to GitHub."}
+	}
+	if err := cleanForSync(g.runner, localPath); err != nil {
+		return GitHubRepoCreateResult{Error: err.Error()}
 	}
 
 	args := []string{"repo", "create"}
@@ -1845,21 +1846,9 @@ func (g *GitHubService) RepoCreateFromLocal(localPath string, name string, descr
 	if !result.Success {
 		return GitHubRepoCreateResult{
 			Success: false,
-			Error:   getGHErrorMessage(result),
+			Error:   "GitHub setup did not finish. Check whether the empty repository already exists before retrying.",
 		}
 	}
-	pushArgs := []string{"push", "--set-upstream", "origin", "HEAD"}
-	if strings.TrimSpace(bare.Stdout) == "true" {
-		pushArgs = []string{"push", "origin", "--mirror"}
-	}
-	// This operation already holds the reservation through setup and push.
-	publisher := *g.forCreatedRepository(result.Stdout)
-	publisher.projectWrite = nil
-	push := publisher.RunGit(localPath, pushArgs...)
-	if !push.Success {
-		return GitHubRepoCreateResult{Error: getErrorMessage(push)}
-	}
-
 	// Construct the full name for the result
 	fullName := name
 	if owner != "" && name != "" {

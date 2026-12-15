@@ -132,16 +132,15 @@ function TopBar(): JSX.Element {
   const tracking = isGitRepo && (repoStatus?.hasUpstream ?? false);
   const incoming = tracking ? (repoStatus?.behind ?? 0) : null;
   const outgoing = !isGitRepo ? 0 : tracking ? (repoStatus?.ahead ?? 0) : (repoStatus?.totalLocalCommits ?? 0);
-  const syncDisabled = !isGitRepo || (!hasRemote && !session) || busy || isBusy || session?.updateKind === 'merge-recovery';
+  const syncDisabled = !isGitRepo || (!hasRemote && !session) || busy || isBusy;
   const undoDisabled = !isGitRepo || !commits?.length || busy || Boolean(session);
-  const syncDescription = session?.updateKind === 'merge-recovery' ? 'Finish or cancel the interrupted merge before syncing.'
-    : session?.state === 'updated' && session.shareDestination ? `Share the saved result with ${session.shareDestination}.`
+  const syncDescription = session?.state === 'updated' && session.shareDestination ? `Share the saved result with ${session.shareDestination}.`
     : session ? 'Reopen this Sync review.'
     : !isGitRepo
     ? 'Open a tracked project to sync changes.'
     : !hasRemote
       ? 'Connect this project to a remote repository to sync changes.'
-      : `Sync pulls shared updates and pushes saved work as needed. ${incoming === null ? 'Incoming count is unavailable until this branch tracks a remote branch.' : `${incoming} incoming saved changes, based on the last check.`} ${outgoing} outgoing saved changes. Counts describe saved snapshots, not uncommitted files.`;
+      : `Sync gets shared updates and shares your saved work on this branch. ${incoming === null ? 'Incoming count is unavailable until this branch tracks a remote branch.' : `${incoming} incoming saved changes in the local record. Sync to check for updates.`} ${outgoing} outgoing saved changes. Counts describe saved snapshots, not uncommitted files.`;
 
   const handleSwitchProject = useCallback(async () => {
     if (operationInProgress || isSyncing) return;

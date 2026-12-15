@@ -146,11 +146,7 @@ export function CaptureFileComparison(repoPath: string, request: $models.FileCom
  * Parameterized behavior (when both are provided):
  * - Checks conflicts for merging sourceBranch INTO targetBranch
  * 
- * The method:
- * 1. Requires an explicit target branch
- * 2. Fetches the target branch from origin to ensure we have the latest
- * 3. Runs git merge-tree to detect conflicts (simulating merge into target)
- * 4. Returns the list of conflicted files if any
+ * Checks the two selected local branches without refreshing tracking refs.
  * 
  * Parameters:
  *   - repoPath: Path to the git repository
@@ -354,8 +350,7 @@ export function CreateBranchFromDetached(repoPath: string, branchName: string): 
 }
 
 /**
- * DeleteBranch deletes a local branch and, when it has an upstream, deletes the remote branch too.
- * Requires confirm=true as a safety measure.
+ * DeleteBranch never removes a shared branch.
  */
 export function DeleteBranch(repoPath: string, branchName: string, confirm: boolean): $CancellablePromise<$models.OperationResult> {
     return $Call.ByID(3008481535, repoPath, branchName, confirm).then(($result: any) => {
@@ -481,26 +476,6 @@ export function EnsureLFSForRefs(repoPath: string, filePath: string, ...refs: st
  */
 export function EnsureOriginLFSForRef(repoPath: string, ref: string): $CancellablePromise<$models.OperationResult> {
     return $Call.ByID(2500297063, repoPath, ref).then(($result: any) => {
-        return $$createType0($result);
-    });
-}
-
-/**
- * Fetch downloads objects and refs from the remote without merging.
- * Equivalent to: git fetch [remote] [branch]
- */
-export function Fetch(repoPath: string, remote: string, branch: string): $CancellablePromise<$models.OperationResult> {
-    return $Call.ByID(3185812572, repoPath, remote, branch).then(($result: any) => {
-        return $$createType0($result);
-    });
-}
-
-/**
- * FetchAll fetches from all remotes.
- * Equivalent to: git fetch --all
- */
-export function FetchAll(repoPath: string): $CancellablePromise<$models.OperationResult> {
-    return $Call.ByID(165231687, repoPath).then(($result: any) => {
         return $$createType0($result);
     });
 }
@@ -668,17 +643,6 @@ export function ListMergeReviewFiles(repoPath: string, targetBranch: string, sou
 }
 
 /**
- * LocalStatus returns repository status using local data only. Configured
- * upstreams are recognized even when their remote-tracking ref is missing,
- * but ahead/behind counts are not resolved against the remote in that case.
- */
-export function LocalStatus(repoPath: string): $CancellablePromise<$models.RepoStatus> {
-    return $Call.ByID(3782345337, repoPath).then(($result: any) => {
-        return $$createType26($result);
-    });
-}
-
-/**
  * MarkResolved marks a file as resolved after manual editing.
  * Runs: git add <path>
  */
@@ -704,7 +668,7 @@ export function MoveFile(repoPath: string, source: string, destination: string):
  */
 export function OriginRemoteBranches(repoPath: string): $CancellablePromise<$models.RemoteBranch[]> {
     return $Call.ByID(565200448, repoPath).then(($result: any) => {
-        return $$createType28($result);
+        return $$createType27($result);
     });
 }
 
@@ -732,24 +696,6 @@ export function ProjectCapturedACDPreviewXML(contentBase64: string, request: $mo
 }
 
 /**
- * Pull fetches and merges changes from the remote
- */
-export function Pull(repoPath: string): $CancellablePromise<$models.OperationResult> {
-    return $Call.ByID(1580597355, repoPath).then(($result: any) => {
-        return $$createType0($result);
-    });
-}
-
-/**
- * Push pushes local commits to the remote
- */
-export function Push(repoPath: string): $CancellablePromise<$models.OperationResult> {
-    return $Call.ByID(1482638592, repoPath).then(($result: any) => {
-        return $$createType0($result);
-    });
-}
-
-/**
  * ReadFileAtRevision returns the content of a file at a specific git revision.
  * Uses `git show <revision>:<path>` to retrieve the content.
  * The revision can be a commit hash, branch name, tag, HEAD~N, etc.
@@ -757,7 +703,7 @@ export function Push(repoPath: string): $CancellablePromise<$models.OperationRes
  */
 export function ReadFileAtRevision(repoPath: string, filePath: string, revision: string): $CancellablePromise<$models.FileContentResult> {
     return $Call.ByID(3100954298, repoPath, filePath, revision).then(($result: any) => {
-        return $$createType29($result);
+        return $$createType28($result);
     });
 }
 
@@ -767,7 +713,7 @@ export function ReadFileAtRevision(repoPath: string, filePath: string, revision:
  */
 export function ReadFileAtRevisionLarge(repoPath: string, filePath: string, revision: string): $CancellablePromise<$models.FileContentResult> {
     return $Call.ByID(681730373, repoPath, filePath, revision).then(($result: any) => {
-        return $$createType29($result);
+        return $$createType28($result);
     });
 }
 
@@ -816,10 +762,7 @@ export function RemoveStaleLock(repoPath: string, lockFile: string, confirm: boo
 }
 
 /**
- * RenameBranch renames a local branch and, when it has an upstream, renames its
- * remote-tracking branch by creating the new remote branch and deleting the old one.
- * This operation is all-or-fail: on remote failures, it attempts best-effort rollback.
- * Requires confirm=true as a safety measure.
+ * RenameBranch only changes a local, untracked branch.
  */
 export function RenameBranch(repoPath: string, oldName: string, newName: string, confirm: boolean): $CancellablePromise<$models.OperationResult> {
     return $Call.ByID(44916598, repoPath, oldName, newName, confirm).then(($result: any) => {
@@ -1005,7 +948,7 @@ export function SetRepoEventBus(bus: $models.RepoEventBus | null): $CancellableP
  */
 export function ShowCommit(repoPath: string, hash: string): $CancellablePromise<$models.CommitDetail> {
     return $Call.ByID(2156221748, repoPath, hash).then(($result: any) => {
-        return $$createType30($result);
+        return $$createType29($result);
     });
 }
 
@@ -1110,7 +1053,7 @@ export function StashDrop(repoPath: string, index: number, confirm: boolean): $C
  */
 export function StashList(repoPath: string): $CancellablePromise<$models.StashEntry[]> {
     return $Call.ByID(1996596753, repoPath).then(($result: any) => {
-        return $$createType32($result);
+        return $$createType31($result);
     });
 }
 
@@ -1134,12 +1077,11 @@ export function StashPush(repoPath: string, message: string): $CancellablePromis
 }
 
 /**
- * Status returns the current status of the repository
- * Uses concurrent goroutines to fetch branch, ahead/behind, and status in parallel
+ * Status reports the last locally known branch state without contacting a remote.
  */
 export function Status(repoPath: string): $CancellablePromise<$models.RepoStatus> {
     return $Call.ByID(494893774, repoPath).then(($result: any) => {
-        return $$createType26($result);
+        return $$createType32($result);
     });
 }
 
@@ -1197,10 +1139,10 @@ const $$createType22 = $models.CommitInfo.createFrom;
 const $$createType23 = $Create.Array($$createType22);
 const $$createType24 = $models.MergeReviewFile.createFrom;
 const $$createType25 = $Create.Array($$createType24);
-const $$createType26 = $models.RepoStatus.createFrom;
-const $$createType27 = $models.RemoteBranch.createFrom;
-const $$createType28 = $Create.Array($$createType27);
-const $$createType29 = $models.FileContentResult.createFrom;
-const $$createType30 = $models.CommitDetail.createFrom;
-const $$createType31 = $models.StashEntry.createFrom;
-const $$createType32 = $Create.Array($$createType31);
+const $$createType26 = $models.RemoteBranch.createFrom;
+const $$createType27 = $Create.Array($$createType26);
+const $$createType28 = $models.FileContentResult.createFrom;
+const $$createType29 = $models.CommitDetail.createFrom;
+const $$createType30 = $models.StashEntry.createFrom;
+const $$createType31 = $Create.Array($$createType30);
+const $$createType32 = $models.RepoStatus.createFrom;

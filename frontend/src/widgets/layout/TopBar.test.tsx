@@ -151,7 +151,7 @@ describe('unified Windows top bar', () => {
     render(<TopBar />);
     const sync = screen.getByRole('button', { name: 'Sync Changes' });
     const undo = screen.getByRole('button', { name: 'Undo Last Save' });
-    expect(sync.title).toContain('Sync pulls shared updates');
+    expect(sync.title).toContain('Sync gets shared updates');
     expect(undo.title).toBe('Undo Last Save');
     fireEvent.focus(sync);
     expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();

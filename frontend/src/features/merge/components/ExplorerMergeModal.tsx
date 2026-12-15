@@ -96,7 +96,7 @@ function buildOutcomeBadge(state: MergeOutcomeState): { label: string; variant: 
     case 'complete':
       return { label: 'Ready to finish', variant: 'info' };
     case 'up-to-date':
-      return { label: 'Already synced', variant: 'outline' };
+      return { label: 'Already merged', variant: 'outline' };
     case 'success':
       return { label: 'Merge complete', variant: 'success' };
     case 'setup':
@@ -811,8 +811,8 @@ function LegacyExplorerMergeModal({ open, onOpenChange }: ExplorerMergeModalProp
       break;
     case 'success':
       title = 'Merge complete';
-      description = 'Your changes have been merged successfully.';
-      footerNote = 'Note: The merge is done.';
+      description = `The merge is saved locally on ${effectiveTarget}.`;
+      footerNote = 'Choose Sync to share the saved merge.';
       break;
     default:
       footerNote = 'Note: IOFabrik is getting things ready.';
@@ -1216,7 +1216,7 @@ function LegacyExplorerMergeModal({ open, onOpenChange }: ExplorerMergeModalProp
                     <CardContent className="p-6 flex items-start justify-between gap-4 flex-col md:flex-row md:items-center">
                       <div>
                         <p className="text-theme-primary text-base font-medium mb-1">Clean up merged branch</p>
-                        <p className="text-theme-secondary text-sm">Delete {branchToCleanUp} now to reduce confusion the next time someone saves changes.</p>
+                        <p className="text-theme-secondary text-sm">You can delete the local branch {branchToCleanUp} or keep it for later.</p>
                       </div>
                       <Button onClick={handleDeleteBranchAndClose} disabled={isDeletingMergedBranch}>
                         {isDeletingMergedBranch ? <Loader2 style={iconSm} className="animate-spin mr-2" /> : <Trash2 style={iconSm} className="mr-2" />}

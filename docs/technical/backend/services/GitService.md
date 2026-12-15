@@ -1,15 +1,11 @@
 # GitService
 
-`services/git_service.go` runs repository operations through the Git CLI. `GitService` handles status, commits, branches, sync, merges, conflicts, stashes, diffs, and recovery.
+`services/git_service.go` runs repository operations through the Git CLI. `GitService` handles local status, saves, branches, merges, conflicts, stashes, diffs, and recovery.
 
 ## Constructor
 
 ```go
-func NewGitService() *GitService {
-    return &GitService{
-        runner: NewCommandRunner(),
-    }
-}
+gitService := services.NewGitService()
 ```
 
 Methods return their results synchronously. Repository mutations also publish to `RepoEventBus` so dependent services can refresh. For operations that stream progress to the frontend, see [ProgressService](ProgressService.md).
@@ -33,16 +29,15 @@ The tables below list the main methods. Read `services/git_service.go` and the g
 
 | Method | Purpose |
 |--------|---------|
-| `Status(repoPath)` | Return branch, upstream, and changed-file status |
-| `LocalStatus(repoPath)` | Read branch and changes from local data for project opening, without remote lookup |
+| `Status(repoPath)` | Read the branch, upstream, and changed files from local data |
 | `HasChanges(repoPath)` | Check for local changes |
 | `HasStagedChanges(repoPath)` | Check for staged changes |
 | `AddFiles(repoPath, paths)` | Stage selected files |
 | `Unstage(repoPath, path)` | Unstage a file |
 
-`LocalStatus` recognizes configured upstreams even when their remote-tracking
-refs are absent. In that case, ahead/behind counts remain unresolved until a
-later online check; local readiness must not imply that shared work is current.
+`Status` uses local data when opening or refreshing a project. A branch can
+have an upstream without a local tracking ref. Ahead and behind counts describe
+the last known state. Use **Sync** to check the selected branch on the server.
 
 ### Commit operations
 
@@ -69,19 +64,15 @@ The project's effective Git replacement controls remain in force.
 | `Branches(repoPath)` | List local and remote branches |
 | `CreateBranchAndCheckout(repoPath, branchName)` | Create and switch to a branch |
 | `CheckoutBranch(repoPath, branchName)` | Switch to an existing branch |
-| `DeleteBranch(repoPath, branchName, confirm)` | Delete a local branch and its tracked remote branch after checks |
-| `RenameBranch(repoPath, oldName, newName, confirm)` | Rename locally and remotely, with rollback on remote failure |
+| `DeleteBranch(repoPath, branchName, confirm)` | Delete a confirmed, untracked local branch |
+| `RenameBranch(repoPath, oldName, newName, confirm)` | Rename a confirmed, untracked local branch |
 
-### Sync operations
+### Sync
 
-| Method | Purpose |
-|--------|---------|
-| `Pull(repoPath)` | Pull changes using a merge |
-| `Push(repoPath)` | Push changes |
-| `Fetch(repoPath, remote, branch)` | Fetch a branch from a remote |
-| `FetchAll(repoPath)` | Fetch all remotes |
-
-The app uses `ProgressService.SyncWithProgress` for Sync. It does not expose a separate `GitService.Sync` action.
+[IntegrationSessionService](IntegrationSessionService.md) checks the selected
+working copy, saved branch, and destination. [ProgressService](ProgressService.md)
+streams the transfer. Opening the project, saving, and completing a local merge
+leave shared branches unchanged.
 
 ### Merge operations
 
@@ -93,6 +84,13 @@ The app uses `ProgressService.SyncWithProgress` for Sync. It does not expose a s
 | `CompleteMerge(repoPath, message)` | Save a completed merge |
 | `GetMergeState(repoPath)` | Inspect active or interrupted repository operations |
 | `GetConflictedFiles(repoPath)` | List files with unresolved conflicts |
+
+Merge checks compare the saved commits of two local branches. A remote
+tracking ref cannot substitute for either branch. Before switching branches,
+`StartMergeWithOptions` checks that the project is clean and both commits
+still match the review. The destination stays at its local revision until
+the merge changes it. Completing a regular or squash merge saves the result
+locally. Choose **Sync** separately to share it.
 
 ### Conflict resolution
 
@@ -195,12 +193,12 @@ type BranchInfo struct {
 
 ## Workflow decisions
 
-Pulls use merges. The frontend defaults explicit merge review to a squash merge. Save Changes uses an isolated candidate index to commit selected files while preserving unrelated staged entries. Users do not need a separate staging step.
+The frontend defaults explicit merge review to a squash merge. Save Changes uses an isolated candidate index to commit selected files while preserving unrelated staged entries. Users do not need a separate staging step.
 
 ### Default branch protection
 
 Rename, deletion, and post-merge cleanup use the shared effective default and preserve branch-name case. Conventional branch names receive no special protection. Each mutation validates current personal settings and origin locally, without GitHub discovery or a selection dialog.
 
-A known GitHub default remains protected before its commits are fetched. An origin upstream that points to that default is also protected. If default identity becomes unknown, establish it in Repository Settings before managing branches. Changing the setting does not change a merge target already under review.
+A known GitHub default stays protected even when the working copy lacks its commits. Rename and deletion also reject any branch with an upstream. If default identity becomes unknown, establish it in Repository Settings before managing branches. Changing the setting does not change a merge target already under review.
 
 Related: [ProgressService](ProgressService.md), [LFSService](LFSService.md), and [Git workflows](../../guides/Git%20Workflows.md).

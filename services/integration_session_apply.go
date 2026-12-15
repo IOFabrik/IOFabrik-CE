@@ -10,8 +10,7 @@ import (
 	"time"
 )
 
-// Build the complete result against a private copy of the real index. Clean
-// merges and resolutions staged in a previous build survive byte for byte.
+// Reproduce the pinned merge and apply choices in a private index.
 func (s *IntegrationSessionService) prepareReviewTree(session integrationSession) (string, error) {
 	repo := session.OpenProjectPath
 	in, err := readReviewInputs(s.git, session)
@@ -34,9 +33,6 @@ func (s *IntegrationSessionService) prepareReviewTree(session integrationSession
 			return "", fmt.Errorf("Choose a version for every conflicted file before saving.")
 		}
 		verified := in.version(file.Path, side, true)
-		if version.Mode == "" { // A choice saved before reviews included file modes.
-			version.Mode = verified.Mode
-		}
 		if version.State == "unavailable" || version != verified {
 			return "", fmt.Errorf("A chosen version is unavailable. Reopen the review and check the file.")
 		}
@@ -51,13 +47,10 @@ func (s *IntegrationSessionService) prepareReviewTree(session integrationSession
 		return "", err
 	}
 	defer cleanup()
-	if session.Plan != nil {
-		// Reproduce the pinned result, including after unreachable objects
-		// were collected while a review was closed.
-		plan, err := prepareIsolatedMerge(s.git, repo, session.SourceOID, session.RemoteDestinationOID)
-		if err != nil || plan.Tree != session.Plan.Tree || !slices.Equal(plan.Stages, session.Plan.Stages) || !draft.RunGit(repo, "read-tree", plan.Tree).Success {
-			return "", fmt.Errorf(reviewChanged)
-		}
+	// Reproduce the pinned result even if unreachable objects were collected.
+	plan, err := prepareIsolatedMerge(s.git, repo, session.SourceOID, session.RemoteDestinationOID)
+	if err != nil || plan.Tree != session.Plan.Tree || !slices.Equal(plan.Stages, session.Plan.Stages) || !draft.RunGit(repo, "read-tree", plan.Tree).Success {
+		return "", fmt.Errorf(reviewChanged)
 	}
 	tracked := draft.RunGit(repo, "ls-files", "-z")
 	if !tracked.Success {
@@ -241,9 +234,6 @@ func recoverReviewLock(git gitAdminPathRunner, session integrationSession) {
 // the original index. Compare it to the selected blob in a private index.
 // Never stage the bytes found on disk as the expected contents.
 func trackCheckoutAdditions(draft *CommandRunner, session integrationSession) error {
-	if session.Plan == nil {
-		return nil
-	}
 	missing := fmt.Sprintf("%x", sha256.Sum256([]byte(missingReviewFile)))
 	var paths strings.Builder
 	for name, before := range session.PreparedFiles {
@@ -324,7 +314,7 @@ func (s *IntegrationSessionService) finishLocked(session integrationSession, exp
 	if err := validateSessionReview(s.git, session); err != nil {
 		return failedOp(err.Error())
 	}
-	if session.Plan != nil && session.MergeIdentity != "" {
+	if session.MergeIdentity != "" {
 		if err := validateSyncUpstream(s.git, session); err != nil {
 			return failedOp(err.Error())
 		}
@@ -361,29 +351,19 @@ func (s *IntegrationSessionService) finishLocked(session integrationSession, exp
 			return failedOp(reviewChanged)
 		}
 		session.PreparedTree = tree
-		if session.Plan != nil {
-			session.State = integrationStateApplying
-		}
+		session.State = integrationStateApplying
 		if err := s.store.save(session); err != nil {
 			return failedOp("Could not save the review. Check local storage and try again.")
 		}
 	}
-	if session.Plan != nil && session.MergeIdentity == "" {
+	if session.MergeIdentity == "" {
 		if err := s.startPreparedMerge(&session); err != nil {
 			return failedOp(err.Error())
 		}
 	}
 	if session.PreparedIndex != "" {
 		if err := s.applyReviewTree(session, session.PreparedTree); err != nil {
-			if stamp, checkErr := reviewRevision(s.git, repo); session.Plan != nil || checkErr != nil || stamp != session.Review.Revision {
-				// Keep the evidence for an interrupted checkout and for
-				// detecting any additional edits before retry or cancellation.
-				return failedOp(err.Error())
-			}
-			session.PreparedTree, session.PreparedIndex, session.PreparedFiles = "", "", nil
-			if err := s.store.save(session); err != nil {
-				return failedOp(reviewUnreadable)
-			}
+			// Keep the checkpoint to verify any partial checkout before retry or cancellation.
 			return failedOp(err.Error())
 		}
 	}
@@ -397,21 +377,15 @@ func (s *IntegrationSessionService) finishLocked(session integrationSession, exp
 		return failedOp(err.Error())
 	}
 	session.Review.Revision = stamp
-	if session.Plan == nil {
-		session.State = integrationStateReady
-	}
 	session.Error = ""
 	// Git skips the clean merge check for --no-commit. Derive it from
 	// the persisted plan so a retry or restart cannot skip a failed hook.
-	if session.Plan != nil && len(session.Plan.Stages) == 0 && !s.git.RunGit(repo, "hook", "run", "--ignore-missing", "pre-merge-commit").Success {
+	if len(session.Plan.Stages) == 0 && !s.git.RunGit(repo, "hook", "run", "--ignore-missing", "pre-merge-commit").Success {
 		err = fmt.Errorf("A project check stopped Sync. Review the files and project requirements before saving.")
 	} else {
 		err = s.completeOpenProjectMerge(&session)
 	}
 	if err != nil {
-		if session.Plan == nil {
-			session.State = integrationStateFailed
-		}
 		session.Error = err.Error()
 	}
 	session.UpdatedAt = time.Now().Unix()
@@ -422,12 +396,6 @@ func (s *IntegrationSessionService) finishLocked(session integrationSession, exp
 	s.emit(session)
 	if session.Error != "" {
 		return failedOp(session.Error)
-	}
-	if sessionIsMergeRecovery(session) {
-		return successOp("The recovered merge is saved on this computer.")
-	}
-	if !session.hasSyncRoute() {
-		return successOp(olderSyncGuidance)
 	}
 	return successOp("Saved locally. Choose Sync to share this result.")
 }

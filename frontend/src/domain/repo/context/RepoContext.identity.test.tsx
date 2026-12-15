@@ -6,7 +6,6 @@ import type { GitHubDeviceFlowResult } from './RepoContext.types';
 const {
   GeneratePreview,
   DetectRepo,
-  LocalStatus,
   Status,
   CommitAll,
   CommitFiles,
@@ -25,7 +24,6 @@ const {
   IsLFSInstalled,
   GetPresetPatterns,
   GetRemotes,
-  GetSettings,
   InitializeLFS,
   TrackPattern,
   InitRepo,
@@ -46,7 +44,6 @@ const {
 } = vi.hoisted(() => ({
   GeneratePreview: vi.fn(),
   DetectRepo: vi.fn(),
-  LocalStatus: vi.fn(),
   Status: vi.fn(),
   CommitAll: vi.fn(),
   CommitFiles: vi.fn(),
@@ -65,7 +62,6 @@ const {
   IsLFSInstalled: vi.fn(),
   GetPresetPatterns: vi.fn(),
   GetRemotes: vi.fn(),
-  GetSettings: vi.fn(),
   InitializeLFS: vi.fn(),
   TrackPattern: vi.fn(),
   InitRepo: vi.fn(),
@@ -98,7 +94,6 @@ vi.mock('../../../../bindings/iofabrik/services/repositorysettingsservice', () =
 
 vi.mock('../services/repo-queries', () => ({
   DetectRepo,
-  LocalStatus,
   Status,
   GetCommitGraph,
   ShowCommit: vi.fn(),
@@ -123,7 +118,6 @@ vi.mock('../services/repo-queries', () => ({
   IsLFSInstalled,
   GetPresetPatterns,
   GetRemotes,
-  GetSettings,
 }));
 
 vi.mock('../services/repo-commands', () => ({
@@ -165,7 +159,6 @@ vi.mock('../services/repo-commands', () => ({
   SkipAMPatch: vi.fn(),
   CreateBranchFromDetached: vi.fn(),
   RemoveAllStaleLocks: vi.fn(),
-  Pull: vi.fn(),
   AuthLogin: vi.fn(),
   AuthLoginStart,
   AuthLoginComplete: vi.fn(),
@@ -196,7 +189,7 @@ vi.mock('../../../../bindings/iofabrik/services/filesystemservice', () => ({
 }));
 
 vi.mock('../../../../bindings/iofabrik/services/integrationsessionservice', () => ({
-  RequiresSyncConfirmation: vi.fn().mockResolvedValue(false),
+  PrepareSync: vi.fn(),
   ListSessions: vi.fn().mockResolvedValue([]),
   GetSessionConflicts: vi.fn().mockResolvedValue(null),
 }));
@@ -275,7 +268,6 @@ describe('RepoContext identity and GitHub authentication', () => {
     vi.mocked(StashAndSwitchBranch).mockResolvedValue({ success: true, message: '', error: '' });
     vi.mocked(DiscardPreview).mockResolvedValue({ success: true, message: '', error: '' });
 
-    LocalStatus.mockImplementation((path: string) => Status.getMockImplementation()?.(path));
     DetectRepo.mockResolvedValue({ path: '/tmp/repo', isRepo: true, branch: 'main', hasError: false });
     Status.mockResolvedValue({
       branch: 'main',
@@ -304,7 +296,6 @@ describe('RepoContext identity and GitHub authentication', () => {
     IsLFSInstalled.mockResolvedValue(true);
     GetPresetPatterns.mockResolvedValue([]);
     GetRemotes.mockResolvedValue(['origin']);
-    GetSettings.mockResolvedValue({ fetchSettings: { pruneStaleBranches: true, fetchTags: true } });
     InitializeLFS.mockResolvedValue({ success: true });
     TrackPattern.mockResolvedValue({ success: true });
     InitRepo.mockResolvedValue({ success: true });
@@ -322,7 +313,18 @@ describe('RepoContext identity and GitHub authentication', () => {
     StopWatching.mockResolvedValue({ success: true });
   });
 
-  it('keeps Save, switch, merge, restore, deletion, and publishing available while a preview runs', async () => {
+  it('shows GitHub setup guidance when creation may have succeeded without connecting', async () => {
+    const error = 'Check whether the empty repository already exists before retrying.';
+    RepoCreateFromLocal.mockResolvedValueOnce({ success: false, error });
+    let api: ReturnType<typeof useRepo> | null = null;
+    renderHarness(value => { api = value; });
+    await act(async () => { await api!.openRepo('/tmp/repo'); });
+    await act(async () => { expect(await api!.publishToGitHub('project', '', true)).toEqual({ success: false, error }); });
+    expect(toastMocks.error).toHaveBeenCalledWith(error, expect.any(Object));
+    expect(toastMocks.success).not.toHaveBeenCalled();
+  });
+
+  it('keeps Save, switch, merge, restore, deletion, and GitHub setup available while a preview runs', async () => {
     let finish!: (value: { success: boolean; error?: string }) => void;
     GeneratePreview.mockReturnValue(new Promise(resolve => { finish = resolve; }));
     GetUserProfile.mockResolvedValue({ name: 'Engineer', email: 'engineer@example.com' });
@@ -350,6 +352,9 @@ describe('RepoContext identity and GitHub authentication', () => {
       expect(await api!.startMerge('main', 'work')).toMatchObject({ success: true });
       expect(await api!.discardAllChanges()).toBe(true);
       expect(await api!.publishToGitHub('project', '', true)).toMatchObject({ success: true });
+      expect(toastMocks.success).toHaveBeenCalledWith(
+        'Connected to project. Choose Sync to share your saved work.', expect.any(Object),
+      );
       expect(await api!.generatePreview('/tmp/repo/Other.ACD')).toBe(false);
     });
     expect(CommitFiles).toHaveBeenCalledExactlyOnceWith('/tmp/repo', 'Save during preview', ['Controller.ACD']);

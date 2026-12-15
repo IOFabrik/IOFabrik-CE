@@ -59,7 +59,7 @@ Timeline history loads separately inside its existing panel. `historyStatus` dis
 | `refreshAll()` | Refresh repository status, history, and project-default identity |
 | `refreshStatus()` | Refresh repository status |
 | `commitChanges(message)` | Save changes |
-| `syncRepo()` | Pull and push with progress and recovery handling |
+| `syncRepo()` | Check and sync the current branch with its same-name remote branch |
 | `createBranch(name)`, `switchBranch(name)` | Create or switch the working branch |
 | `startMerge(...)` | Begin an explicit merge review |
 | `resolveConflict(file, strategy)` | Resolve a file conflict |
@@ -76,7 +76,7 @@ At startup, the context calls `AuthService.LoadSession()` and validates the stor
 
 ### Recovery and conflict contexts
 
-`IntegrationSessionContext` holds interrupted Sync and merge recovery sessions. `ConflictQueueContext` supplies the active conflict queue. Their backend services publish complete snapshots so the frontend can replace its current snapshot without combining partial updates.
+`IntegrationSessionContext` holds the current Sync snapshot. The review loads file choices from `GetSessionReview`. `ConflictQueueContext` supplies the repository conflict queue for other Git operations, including interrupted merges.
 
 See [IntegrationSessionService](../backend/services/IntegrationSessionService.md) and [ConflictQueueService](../backend/services/ConflictQueueService.md) for session and queue guarantees.
 

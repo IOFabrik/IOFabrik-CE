@@ -1,7 +1,6 @@
 export {
   DetectRepo,
   Status,
-  LocalStatus,
   GetCommitGraph,
   ShowCommit,
   DiffWorkingRaw,
@@ -41,7 +40,6 @@ export {
 
 export {
   GetRemotes,
-  GetSettings,
 } from '../../../../bindings/iofabrik/services/repositorysettingsservice';
 
 export { GetFeatures } from '../../../../bindings/iofabrik/services/settingsservice';

@@ -19,7 +19,7 @@ describe('Saved Sync result', () => {
     state.cancelSync.mockResolvedValue({ success: true, message: 'Kept locally' });
   });
 
-  it('requires a new Sync when the older save lacks a verified destination', async () => {
+  it('requires a new Sync when the save lacks a verified destination', async () => {
     state.session.shareDestination = '';
     render(<SyncReviewModal />);
     expect(screen.queryByRole('button', { name: 'Sync' })).not.toBeInTheDocument();

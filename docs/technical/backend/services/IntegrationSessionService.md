@@ -1,158 +1,93 @@
 # IntegrationSessionService
 
-`IntegrationSessionService` owns Sync on every branch and recovers interrupted
-merges. `ProgressService.SyncWithProgress` streams the Git output and reports
-the result. Saving work does not start Sync.
+`IntegrationSessionService` owns Sync and its unfinished file decisions.
+`ProgressService.SyncWithProgress` streams output during an explicit Sync.
+Opening a project, saving changes and restarting the app leave shared branches
+alone.
 
-## Write ownership
+## Supported branch connections
 
-A Sync or recovery record reserves the repository across linked worktrees.
-A pending merge from the retired Update workflow keeps this reservation
-while startup converts it into a recovery review.
-A short-lived file lock in the application data directory protects each action
-across IOFabrik processes, including the first check before Sync creates a record.
-IOFabrik releases the lock after each action and keeps the saved decisions.
+`PrepareSync` checks the working copy and reads its branch, saved revision,
+remote and destination. The local and remote branch names must match. A
+project can have several remotes when the current branch tracks exactly one.
+Without an upstream, first publication requires a single remote.
 
-The service reloads the record and verifies the working copy before a choice,
-save, cancellation or retry. A second active record or an unreadable owner
-blocks changes. IOFabrik preserves both records for recovery. A broken record
-with a known repository affects only that repository.
+Sync uses one address for receiving and sharing. It accepts a server address
+or an absolute local path. It rejects separate push destinations, custom push
+mappings, mirror mode, matching pushes and tracking aliases. The normal clone
+and single-branch fetch mappings are supported.
 
-Project writes, including Save, file restore, project settings and branch
-switches, use the same permission check. Switching to an existing branch
-requires saved work. **Branch and save** can still create a branch at the
-current revision with pending files.
+The first publication, the project default branch and an unknown default
+require confirmation. A change to the working copy, branch, revision or
+connection invalidates the displayed preview. The app records a digest of
+the address to keep credentials out of the review.
 
-## Sync confirmation and routing
+## Transfer rules
 
-The frontend asks for confirmation on the project default branch and when the
-default is unknown. The service uses the cached project identity for this
-check. Before transferring changes, the service checks the displayed branch
-and requires confirmation if that branch has become the default or the
-default is now unknown. Cancelling leaves the project and its remotes untouched.
+Sync fetches only the current branch, without tags or pruning. It checks that
+the shared branch still includes its previously known revision before updating
+the local tracking ref. A missing upstream or rewritten history stops Sync.
 
-Sync requires saved work and one active review at most per repository,
-including linked worktrees. It captures the current branch and revision, the
-configured upstream, and the publication destination. The pull and push
-remotes can differ. The app records a digest of each URL so credentials
-stay out of the session. For relative paths, the digest includes the working
-copy location. After moving that working copy, choose **Keep local** and
-start a new Sync to verify the destination again.
+If the branch is behind, Sync fast-forwards to the fetched revision. If the
+branches diverge, Git prepares a merge in a private index and working directory.
+A clean merge can finish in one action. Conflicts pause Sync before it changes
+the open project's files, index or branch.
 
-A branch without an upstream can publish under its own name only if that
-name is available. Sync sets tracking after Git confirms creation.
+Publication sends the captured saved commit to the same branch. An update
+requires a fast-forward and the expected remote revision at the time of the
+write. If the server already has the saved commit, a retry can finish without
+creating another commit. First publication requires the branch to be absent.
+Sync sets tracking only after Git confirms it created the branch.
 
-When the upstream and sharing destination are the same branch at the same
-address, Sync verifies that the saved work includes the fetched revision.
-It requires that revision at the destination when writing. A retry recognizes
-a completed push and preserves a deleted or moved branch. A separate push
-address cannot be verified by asking the fetch server.
+## Ownership and recovery
 
-When no fetch mapping covers the upstream, Sync stores the fetched commit under
-`refs/iofabrik/sync/`, keyed by the remote and branch. Recovery verifies that
-commit without overwriting a tracking ref assigned to another branch. The
-review shows the configured pull branch. An invalid or ambiguous upstream
-stops Sync before it can fetch or publish. Sync rejects tracking rules
-that could move local branches, including rules on a separate push remote.
-If an older saved result lacks either connection identity, choose
-**Keep local** and start a fresh Sync.
+One active Sync reserves the whole repository, including linked working copies.
+Each action acquires a short file lock across app processes, reloads the record
+and verifies the owner. The record keeps the reservation between actions.
+An ambiguous or unreadable owner blocks changes. A busy project does not delay
+recovery in other projects.
 
-## Review and save
+The app identifies a working copy by its Git administrative directory. A moved
+copy keeps its review. A replacement at the old location cannot claim it.
+An offline copy keeps its reservation. After Git confirms removal, another
+working copy can dismiss the review without changing the branch.
 
-Sync fetches tags only when **Sync tags** is on. After fetching, Sync
-fast-forwards a branch that is only behind. If the
-branches diverged, Git prepares a merge in a private worktree and index.
-The toolbar completes a conflict-free Sync in one action unless the branch
-requires a review before saving. For a clean merge, every save attempt
-runs the project's pre-merge check, including a retry after restart.
-Startup and standalone Pull fetch only the configured upstream branch
-and require a clean fast-forward.
+The app stores three phases under `integration/sync` in the app data directory.
 
-Each conflict needs a whole-file choice. If the executable bit differs, the
-viewer labels each version. Opening Raw applies only to the selected file and
-review revision. An ACD and its owned generated previews use the same choice.
-Once every choice is saved, the review shows **Ready to save locally**.
-Selecting a file, changing a choice and closing
-the viewer leave the project files, index and branch unchanged. Cancel Sync
-discards the draft, even if the user has since changed the project.
+| Phase | Stored state | Allowed actions |
+| --- | --- | --- |
+| Reviewing | `needs-decisions` | Choose versions, close and resume, discard the draft or save when all choices are complete |
+| Applying | `applying` | Retry a verified save, restore verified files or close an ended operation |
+| Saved locally | `updated` | Share the exact saved revision or choose **Keep local** |
 
-In the viewer, **Sync** saves a two-parent merge locally. The first parent is
-the original local revision. The second is the fetched revision. The app
-verifies the selected tree and both parents during the save. After a manual
-review, choose **Sync** again to share that exact result or **Keep local** to
-close the review. A failed push leaves the saved revision available for retry.
-If the branch, saved revision or sharing destination changed, keep the result
-locally and start a fresh Sync.
+Each conflicted file requires one whole version. An ACD file and its generated
+previews share the same choice. The service checks the displayed choices before
+saving. The viewer derives readiness from the draft. Selecting the last version
+leaves the branch untouched until **Sync** saves the result locally.
 
-## Persistence and recovery
+Before checkout, the app records the intended tree, index and affected files.
+Each clean merge attempt runs the project's pre-merge check. After a restart,
+the app recognizes a completed merge only when its tree and ordered parents
+match the checkpoint. Startup never continues an interrupted checkout,
+commits, aborts or publishes on its own. Changes made outside IOFabrik can
+prevent retry or restoration.
 
-The service writes records under `integration/sessions` in the application
-data directory. New Sync sessions use three durable states.
+An interrupted Git operation outside Sync remains with the repository's
+[conflict queue](ConflictQueueService.md).
 
-- `needs-decisions` stores the prepared tree, conflict stages, selection and
-  choices. The UI derives readiness from the review.
-- `applying` freezes choices and records the intended result before Git
-  changes the project. During checkout the session also records the original
-  index and file fingerprints. Retry or confirmed cancellation requires the
-  expected Git operation and verified file versions.
-- `updated` pins the saved revision for sharing. A restart during a push
-  leaves the decision to retry with the user.
+## API
 
-At startup the app checks the evidence. It can recognize a completed save
-without repeating it. Startup never applies choices, commits, aborts or pushes.
-Older live merges keep their staged resolutions and require **Finish merge**
-or a confirmed cancellation. Recovery of a retired Update stays local.
-IOFabrik ignores obsolete schema-1 records and preserves their files and refs.
-The recorded paths may now belong to another project.
-
-A moved linked worktree keeps its review when the app can verify its Git
-administrative directory or the identity of the live merge. Another worktree
-at the old path cannot take the review. An offline worktree retains ownership. If Git confirms the working copy was removed,
-another working copy can close the review without changing the branch.
-
-## Explicit Merge and internal compatibility
-
-The Merge action uses `GitService.CheckBranchConflicts` and
-`StartMergeWithOptions` with a user-selected target. It remains available when
-the project default is unknown.
-
-Each merge analysis claims its review before querying Git; superseded requests
-cannot overwrite a newer analysis even when repository detection or fetching is slow.
-
-The service still contains legacy isolated-workspace preparation and Finish
-helpers. These are separate from the removed feature Update operation. The
-application does not attach their save-event scheduler in `main.go`, and the
-frontend displays cautious Sync and migrated Merge recovery sessions.
-Enabling Developer Mode does not schedule a shared-change check after Save.
-
-## APIs used by Sync and recovery
-
-| API | Purpose |
+| Method | Purpose |
 | --- | --- |
-| `RequiresSyncConfirmation(repoPath)` | Local identity preflight for known-default or unknown-default Sync confirmation |
-| `syncProject` | Own fetch, preparation, application and sharing under the repository lock |
-| `ListSessions` / `GetSessionState` | Read retained session snapshots |
+| `PrepareSync` | Read the branch, destination, confirmation requirement and preview revision |
+| `ProgressService.SyncWithProgress` | Validate the preview and run Sync under the repository lock |
+| `ListSessions` / `GetSessionState` | Read the current review snapshot |
+| `GetSessionConflicts` | List conflicts from the prepared merge |
 | `GetSessionReview` / `SaveSessionChoice` | Read pinned versions and store selection or whole-file choices |
-| `FinishSession` | Verify the displayed choices and save the result locally |
-| `ShareSession` | Publish the verified saved revision |
-| `CancelSession(sessionID, action)` | Discard a draft, restore a verified merge or close a saved or ended review |
+| `FinishSession` | Verify displayed choices and save the result locally |
+| `ShareSession` | Publish the saved revision |
+| `CancelSession` | Discard a draft, restore a verified merge or close a saved or ended review |
 | `RecoverSessions` | Check persisted sessions at startup |
 
-## Code map and verification
-
-| Area | Location |
-| --- | --- |
-| Sync capture and reconciliation | `services/integration_session_sync.go` |
-| Session actions and merge verification | `services/integration_session_service.go` |
-| Isolated preparation | `services/integration_sync_preparation.go` |
-| File versions and application | `services/integration_session_review.go`, `services/integration_session_apply.go` |
-| Review UI | `frontend/src/features/integration/components/SessionConflictResolver.tsx` |
-| Persistence and startup recovery | `services/integration_session_store.go`, `services/integration_session_reconcile.go` |
-| Frontend session state | `frontend/src/features/integration/context/IntegrationSessionContext.tsx` |
-| Sync review dialog | `frontend/src/features/integration/components/SyncReviewModal.tsx` |
-| Sync regression tests | `services/integration_session_sync_test.go`, `services/integration_session_review_test.go` |
-| Merge recovery and retirement | `services/integration_session_recovery.go`, `services/integration_session_recovery_test.go` |
-| Removed Update migration tests | `services/feature_update_retirement_test.go` |
-
-See the [manual Sync and Merge checks](../../testing/Isolated-Integration-User-Test-Script.md)
-for interactive acceptance cases.
+See the [manual Sync checks](../../testing/Isolated-Integration-User-Test-Script.md)
+and [progress events](ProgressService.md).

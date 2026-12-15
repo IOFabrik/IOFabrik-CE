@@ -11,25 +11,34 @@ import (
 )
 
 // Most service tests model the user confirming the currently checked-out branch.
-func (p *ProgressService) syncCurrentBranch(repo, operation string, prune, tags bool) SyncResult {
-	branch := strings.TrimSpace(p.runner.RunGit(repo, "branch", "--show-current").Stdout)
-	return p.SyncWithProgress(repo, operation, prune, tags, branch, true)
+func (p *ProgressService) syncCurrentBranch(repo, operation string) SyncResult {
+	preview := p.syncSessions.PrepareSync(repo)
+	if preview.Error != "" {
+		return failedSync(preview.Error)
+	}
+	return p.SyncWithProgress(repo, operation, preview.Revision, true)
 }
 
 func TestSyncUsesOnlyTheConfirmedBranch(t *testing.T) {
 	f := newDefaultSyncFixture(t, true)
-	progress := NewProgressService(newTestIntegrationService(t))
+	service := newTestIntegrationService(t)
+	progress := NewProgressService(service)
 	remote := revParse(t, f.remote, "release")
+	stale := service.PrepareSync(f.local)
 	local := commitFileAt(t, f.local, "private.txt", "private\n", "local work")
+	current := service.PrepareSync(f.local)
+	if !current.RequiresConfirmation || current.FirstPublish || current.Destination != "company/release" || current.Error != "" {
+		t.Fatal(current)
+	}
 	for _, request := range []struct {
-		branch    string
+		revision  string
 		confirmed bool
-	}{{"another", true}, {"local-main", false}, {"", true}} {
-		if r := progress.SyncWithProgress(f.local, "changed", false, false, request.branch, request.confirmed); r.Success || revParse(t, f.remote, "release") != remote {
-			t.Fatalf("shared without confirming this branch: %+v", r)
+	}{{stale.Revision, true}, {current.Revision, false}, {"", true}} {
+		if r := progress.SyncWithProgress(f.local, "changed", request.revision, request.confirmed); r.Success || revParse(t, f.remote, "release") != remote {
+			t.Fatalf("shared without confirming this save: %+v", r)
 		}
 	}
-	if r := progress.SyncWithProgress(f.local, "confirmed", false, false, "local-main", true); !r.Success || revParse(t, f.remote, "release") != local {
+	if r := progress.SyncWithProgress(f.local, "confirmed", current.Revision, true); !r.Success || revParse(t, f.remote, "release") != local {
 		t.Fatalf("confirmed Sync failed: %+v", r)
 	}
 }
@@ -231,7 +240,7 @@ func TestSyncWithProgressReturnsTranscriptOnEveryOutcome(t *testing.T) {
 			if outcome == "failed-pull" {
 				runGitCmd(t, fixture.local, "remote", "set-url", "company", filepath.Join(t.TempDir(), "unavailable.git"))
 			}
-			result := NewProgressService(service).syncCurrentBranch(fixture.local, "sync-fixture", false, false)
+			result := NewProgressService(service).syncCurrentBranch(fixture.local, "sync-fixture")
 			wantOutcome := outcome
 			if strings.HasPrefix(outcome, "failed-") {
 				wantOutcome = syncOutcomeFailed

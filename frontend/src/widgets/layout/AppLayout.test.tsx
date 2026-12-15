@@ -29,7 +29,7 @@ vi.mock('./NonGitFolderPromptModal', () => ({ default: () => null }));
 vi.mock('./AdditionalPackagesModal', () => ({ default: () => null }));
 vi.mock('./GitIdentityPromptModal', () => ({ default: () => null }));
 vi.mock('./ProjectDefaultBranchModal', () => ({ default: () => null }));
-vi.mock('./DefaultBranchSyncConfirmModal', () => ({ default: () => null }));
+vi.mock('./SyncConfirmModal', () => ({ default: () => null }));
 vi.mock('./PreviewGenerationNotification', () => ({ default: () => null }));
 
 import AppLayout from './AppLayout';

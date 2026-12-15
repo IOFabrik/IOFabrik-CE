@@ -65,8 +65,7 @@ func (p *ProgressService) SetRepoEventBus(bus *RepoEventBus) {
 }
 
 // publishRepoMutation announces that an operation may have changed the
-// repository's unmerged state. It runs even when the operation failed, because
-// a failed pull is exactly how conflicts appear.
+// repository's unmerged state, including a failed Sync.
 func (p *ProgressService) publishRepoMutation(repoPath string, reason RepoMutationReason) {
 	p.bus.Publish(RepoMutated{RepoPath: repoPath, Reason: reason})
 }
@@ -149,7 +148,7 @@ func parseGitProgress(line string) (phase string, percent int, message string) {
 
 // SyncWithProgress streams transport output. The session service owns all
 // repository transitions, including the first attempt to share a saved result.
-func (p *ProgressService) SyncWithProgress(repoPath, operationID string, prune, tags bool, branch string, confirmed bool) (result SyncResult) {
+func (p *ProgressService) SyncWithProgress(repoPath, operationID, revision string, confirmed bool) (result SyncResult) {
 	var output strings.Builder
 	defer func() { result.Output = output.String() }()
 
@@ -163,12 +162,6 @@ func (p *ProgressService) SyncWithProgress(repoPath, operationID string, prune, 
 	defer p.mu.Unlock()
 	defer p.publishRepoMutation(repoPath, RepoMutationPull)
 
-	if !p.hasAnyRemote(repoPath) {
-		errMsg := "No remote repository configured. Publish to cloud first."
-		p.emitProgress(ProgressUpdate{OperationID: operationID, Phase: "error", Percent: 0, Message: errMsg, IsComplete: true, Success: false, Error: errMsg})
-		return failedSync(errMsg)
-	}
-
 	runner := p.runner.forGitOperation()
 	p.emitProgress(ProgressUpdate{OperationID: operationID, Phase: "starting", Percent: -1, Message: "Starting Sync..."})
 	run := func(args ...string) CommandResult {
@@ -179,7 +172,7 @@ func (p *ProgressService) SyncWithProgress(repoPath, operationID string, prune, 
 		output.WriteString(command.output)
 		return command.CommandResult
 	}
-	result = p.syncSessions.syncProject(repoPath, prune, tags, branch, confirmed, run)
+	result = p.syncSessions.syncProject(repoPath, revision, confirmed, run)
 	if result.Success {
 		p.emitProgress(ProgressUpdate{OperationID: operationID, Phase: "done", Percent: 100, Message: result.Message, IsComplete: true, Success: true})
 	} else if result.Outcome == syncOutcomeFailed {
@@ -190,67 +183,6 @@ func (p *ProgressService) SyncWithProgress(repoPath, operationID string, prune, 
 
 func failedSync(message string) SyncResult {
 	return SyncResult{Outcome: syncOutcomeFailed, Message: message, Error: message}
-}
-
-func (p *ProgressService) hasAnyRemote(repoPath string) bool {
-	result := p.runner.RunGit(repoPath, "remote")
-	if !result.Success {
-		return false
-	}
-	return strings.TrimSpace(result.Stdout) != ""
-}
-
-// PullWithProgress performs git pull with progress updates
-func (p *ProgressService) PullWithProgress(repoPath, operationID string) OperationResult {
-	return p.standaloneTransfer(repoPath, operationID, true)
-}
-
-// PushWithProgress performs git push with progress updates
-func (p *ProgressService) PushWithProgress(repoPath, operationID string) OperationResult {
-	return p.standaloneTransfer(repoPath, operationID, false)
-}
-
-// Standalone actions cannot bypass a draft or a pinned Sync result.
-func (p *ProgressService) standaloneTransfer(repoPath, operationID string, pull bool) OperationResult {
-	previewRelease, previewErr := previewMutationLease(repoPath)
-	if previewErr != nil {
-		return failedOp(previewErr.Error())
-	}
-	defer previewRelease()
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if pull {
-		defer p.publishRepoMutation(repoPath, RepoMutationPull)
-	}
-	release := sharedRepositoryCoordinator.lockRepo(repoPath)
-	defer release()
-	unlock, err := p.syncSessions.beginProjectWrite(repoPath)
-	if err != nil {
-		return failedOp(err.Error())
-	}
-	defer unlock()
-	if !p.hasAnyRemote(repoPath) {
-		errMsg := "No remote repository configured. Publish to cloud first."
-		p.emitProgress(ProgressUpdate{OperationID: operationID, Phase: "error", Percent: 0, Message: errMsg, IsComplete: true, Success: false, Error: errMsg})
-		return failedOp(errMsg)
-	}
-
-	action, message, args := "Push", "Pushing to remote...", []string{"push", "--progress"}
-	if pull {
-		pullArgs, err := fastForwardPullArgs(p.runner, repoPath)
-		if err != nil {
-			return failedOp(err.Error())
-		}
-		action, message, args = "Pull", "Fetching from remote...", pullArgs
-	}
-	p.emitProgress(ProgressUpdate{OperationID: operationID, Phase: "starting", Percent: -1, Message: message})
-	result := p.runGitWithProgress(p.runner.forGitOperation(), repoPath, operationID, args)
-	if !result.Success {
-		p.emitProgress(ProgressUpdate{OperationID: operationID, Phase: "error", Message: result.Error, IsComplete: true, Success: false, Error: result.Error})
-		return failedOp(action + " failed: " + result.Error)
-	}
-	p.emitProgress(ProgressUpdate{OperationID: operationID, Phase: "done", Percent: 100, Message: action + " complete", IsComplete: true, Success: true})
-	return successOp(action + " complete")
 }
 
 // gitProgressOutput batches stdout and stderr without dropping command output

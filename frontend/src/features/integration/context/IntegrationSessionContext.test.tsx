@@ -16,13 +16,9 @@ const { repoStore, repoRefresh, bindings, eventBus } = vi.hoisted(() => ({
   bindings: {
     ListSessions: vi.fn(),
     GetSessionConflicts: vi.fn(),
-    GetSessionConflictResolutionData: vi.fn(),
     ShareSession: vi.fn(),
     FinishSession: vi.fn(),
     CancelSession: vi.fn(),
-    ResolveSessionConflictWithContent: vi.fn(),
-    ResolveSessionConflictWithDecisions: vi.fn(),
-    ResolveSessionConflictWithSide: vi.fn(),
   },
   eventBus: { handlers: new Map<string, (event: { data: unknown }) => void>() },
 }));
@@ -84,22 +80,9 @@ describe('IntegrationSessionProvider', () => {
     repoStore.current = { repoPath: '/repo' };
     bindings.ListSessions.mockResolvedValue([session('needs-decisions')]);
     bindings.GetSessionConflicts.mockResolvedValue(conflicts(10, ['a.txt']));
-    bindings.GetSessionConflictResolutionData.mockResolvedValue({
-      success: true,
-      path: 'a.txt',
-      eligible: true,
-      base: { present: true },
-      current: { present: true },
-      incoming: { present: true },
-      regions: [],
-      hasFinalNewline: true,
-    });
     bindings.ShareSession.mockResolvedValue(new OperationResult({ success: true }));
     bindings.FinishSession.mockResolvedValue(new OperationResult({ success: true }));
     bindings.CancelSession.mockResolvedValue(new OperationResult({ success: true }));
-    bindings.ResolveSessionConflictWithContent.mockResolvedValue(new OperationResult({ success: true }));
-    bindings.ResolveSessionConflictWithDecisions.mockResolvedValue(new OperationResult({ success: true }));
-    bindings.ResolveSessionConflictWithSide.mockResolvedValue(new OperationResult({ success: true }));
   });
   it('adopts the live review and the files it is asking about', async () => {
     await renderProvider();
@@ -146,7 +129,7 @@ describe('IntegrationSessionProvider', () => {
     expect(bindings.ListSessions).toHaveBeenCalledTimes(1);
   });
 
-  it('discovers recovery migrated after the opening snapshot but before subscription', async () => {
+  it('discovers a Sync started after the opening snapshot but before subscription', async () => {
     repoStore.current = {
       repoPath: '/repo',
       initialProjectData: { path: '/repo', files: [], session: null, conflicts: null },
@@ -179,21 +162,11 @@ describe('IntegrationSessionProvider', () => {
     expect(screen.getByTestId('paths')).toHaveTextContent('');
   });
 
-  it('ignores retired feature Update records without blocking Save', async () => {
-    bindings.ListSessions.mockResolvedValue([
-      new IntegrationSessionSnapshot({ sessionId: 'old-update', updateKind: 'feature-update', state: 'needs-decisions', active: true }),
-    ]);
-    await renderProvider();
-    expect(screen.getByTestId('state')).toHaveTextContent('');
-    expect(screen.getByTestId('save-blocked')).toHaveTextContent('false');
-    expect(bindings.GetSessionConflicts).not.toHaveBeenCalled();
-  });
-
-  it('adopts a recovery published after asynchronous startup migration', async () => {
+  it('adopts a Sync review created while the project was opening', async () => {
     bindings.ListSessions.mockResolvedValue([]);
     await renderProvider();
     const recovered = new IntegrationSessionSnapshot({
-      sessionId: 'recovery', updateKind: 'merge-recovery', state: 'needs-decisions', active: true,
+      sessionId: 'recovery', updateKind: 'default-sync', state: 'needs-decisions', active: true,
       sourceBranch: 'feature', targetBranch: 'main',
     });
     bindings.ListSessions.mockResolvedValue([recovered]);
@@ -204,13 +177,13 @@ describe('IntegrationSessionProvider', () => {
     expect(screen.getByTestId('save-blocked')).toHaveTextContent('true');
   });
 
-  it('finishes a staged recovery locally and refreshes the project', async () => {
+  it('saves reviewed choices locally and refreshes the project', async () => {
     bindings.ListSessions.mockResolvedValue([new IntegrationSessionSnapshot({
-      sessionId: 'recovery', updateKind: 'merge-recovery', state: 'ready', active: true,
+      sessionId: 'recovery', updateKind: 'default-sync', state: 'ready', active: true,
     })]);
     function FinishAction(): JSX.Element {
-      const { finishRecovery } = useIntegrationSession();
-      return <button onClick={() => void finishRecovery()}>Finish merge</button>;
+      const { saveSyncReview } = useIntegrationSession();
+      return <button onClick={() => void saveSyncReview()}>Finish Sync</button>;
     }
     await act(async () => { render(<IntegrationSessionProvider><Probe /><FinishAction /></IntegrationSessionProvider>); });
     expect(screen.getByTestId('save-blocked')).toHaveTextContent('true');
@@ -218,7 +191,7 @@ describe('IntegrationSessionProvider', () => {
       bindings.ListSessions.mockResolvedValue([]);
       return new OperationResult({ success: true });
     });
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Finish merge' })); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Finish Sync' })); });
     expect(bindings.FinishSession).toHaveBeenCalledExactlyOnceWith('recovery');
     expect(bindings.ShareSession).not.toHaveBeenCalled();
     expect(repoRefresh).toHaveBeenCalledOnce();
@@ -286,9 +259,6 @@ describe('IntegrationSessionProvider', () => {
     expect(bindings.ListSessions).toHaveBeenLastCalledWith('/other');
     expect(screen.getByTestId('state')).toHaveTextContent('updated');
 
-    await act(async () => {
-      eventBus.handlers.get('integrationSession:conflicts')?.({ data: conflicts(30, ['old.txt'], 'abc') });
-    });
     expect(screen.getByTestId('paths')).toHaveTextContent('');
   });
 
@@ -382,25 +352,6 @@ describe('IntegrationSessionProvider', () => {
     await act(async () => {});
     expect(bindings.ShareSession).toHaveBeenNthCalledWith(1, 'abc');
     expect(bindings.ShareSession).toHaveBeenNthCalledWith(2, 'def');
-  });
-
-  it('applies newer scans and drops stale ones and those for another review', async () => {
-    await renderProvider();
-
-    await act(async () => {
-      eventBus.handlers.get('integrationSession:conflicts')?.({ data: conflicts(20, ['b.txt']) });
-    });
-    expect(screen.getByTestId('paths')).toHaveTextContent('b.txt');
-
-    await act(async () => {
-      eventBus.handlers.get('integrationSession:conflicts')?.({ data: conflicts(15, ['old.txt']) });
-    });
-    expect(screen.getByTestId('paths')).toHaveTextContent('b.txt');
-
-    await act(async () => {
-      eventBus.handlers.get('integrationSession:conflicts')?.({ data: conflicts(30, ['other.txt'], 'zzz') });
-    });
-    expect(screen.getByTestId('paths')).toHaveTextContent('b.txt');
   });
 
   it('re-reads when a state change arrives for a review it does not know', async () => {

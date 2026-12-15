@@ -385,24 +385,6 @@ export function UpdateBackgroundTask(repoPath: string, taskType: $models.Backgro
 }
 
 /**
- * UpdateFetchSettings updates fetch-related settings
- */
-export function UpdateFetchSettings(repoPath: string, fetchSettings: $models.FetchSettings): $CancellablePromise<$models.OperationResult> {
-    return $Call.ByID(2349640803, repoPath, fetchSettings).then(($result: any) => {
-        return $$createType0($result);
-    });
-}
-
-/**
- * UpdateLFSSettings updates LFS-related settings
- */
-export function UpdateLFSSettings(repoPath: string, lfsSettings: $models.LFSSettings): $CancellablePromise<$models.OperationResult> {
-    return $Call.ByID(230317320, repoPath, lfsSettings).then(($result: any) => {
-        return $$createType0($result);
-    });
-}
-
-/**
  * UpdateMaintenanceSettings updates maintenance-related settings
  */
 export function UpdateMaintenanceSettings(repoPath: string, maintenanceSettings: $models.MaintenanceSettings): $CancellablePromise<$models.OperationResult> {
