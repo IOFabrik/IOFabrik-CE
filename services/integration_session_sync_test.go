@@ -487,6 +487,8 @@ func TestUnknownSyncPushFailureRetainsConflictFreeResult(t *testing.T) {
 func TestUnknownSyncWithoutUpstreamPublishesSameBranch(t *testing.T) {
 	service := newTestIntegrationService(t)
 	fixture := newDefaultSyncFixture(t, false)
+	release := revParse(t, fixture.remote, "refs/heads/release")
+	runGitCmd(t, fixture.local, "config", "remote.company.push", "refs/heads/feature/new:refs/heads/release")
 	runGitCmd(t, fixture.local, "checkout", "-b", "feature/new")
 	commitFileAt(t, fixture.local, "new.txt", "new\n", "new branch")
 	result := NewProgressService(service).SyncWithProgress(fixture.local, "first-publication", false, false)
@@ -495,6 +497,12 @@ func TestUnknownSyncWithoutUpstreamPublishesSameBranch(t *testing.T) {
 	}
 	if got := revParse(t, fixture.remote, "refs/heads/feature/new"); got != revParse(t, fixture.local, "HEAD") {
 		t.Fatal("no-upstream publication changed destination")
+	}
+	if revParse(t, fixture.remote, "refs/heads/release") != release {
+		t.Fatal("first publication updated release")
+	}
+	if got := strings.TrimSpace(runGitOutput(t, fixture.local, "config", "--get", "branch.feature/new.merge")); got != "refs/heads/feature/new" {
+		t.Fatalf("first publication set the wrong upstream: %q", got)
 	}
 	if len(service.ListSessions(fixture.local)) != 0 {
 		t.Fatal("publication without pull left a recovery session")

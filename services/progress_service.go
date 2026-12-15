@@ -240,7 +240,8 @@ func (p *ProgressService) SyncWithProgress(repoPath, operationID string, prune b
 		if !ok {
 			return failedSync("No remote repository configured. Publish to cloud first.")
 		}
-		pushArgs = []string{"push", "--set-upstream", remoteName, target.sourceRef, "--progress"}
+		// A source-only refspec lets remote.<name>.push redirect first publication.
+		pushArgs = []string{"push", "--set-upstream", remoteName, target.sourceRef + ":" + target.sourceRef, "--progress"}
 	}
 
 	pushResult := p.runGitWithProgress(runner, repoPath, operationID, pushArgs)
