@@ -280,7 +280,9 @@ func TestReviewRepairAndSettingsRespectPendingSave(t *testing.T) {
 	for name, action := range map[string]func() OperationResult{
 		"repair": func() OperationResult { return settings.RepairRepository(f.local) },
 		"config": func() OperationResult { return settings.SetGitConfig(f.local, "remote.company.url", "changed") },
-		"remote": func() OperationResult { return settings.FixRemoteURL(f.local, "company", "changed") },
+		"remote": func() OperationResult {
+			return settings.FixRemoteURL(f.local, "company", filepath.Join(f.local, "changed"))
+		},
 		"maintenance": func() OperationResult {
 			return settings.runMaintenance(f.local, MaintenanceSettings{LooseObjects: true})
 		},

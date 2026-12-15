@@ -1104,6 +1104,23 @@ index 111..222 100644
 	}
 }
 
+func TestBranchesUsesTrackingMetadata(t *testing.T) {
+	f := newDefaultSyncFixture(t, true)
+	runGitCmd(t, f.local, "checkout", "-b", "local")
+	commitFileAt(t, f.local, "work.txt", "local", "[WIP] calibrate")
+	runGitCmd(t, f.local, "config", "remote.company.fetch", "+refs/heads/other:refs/remotes/company/other")
+	branches := NewGitService().Branches(f.local)
+	if branches.HasError || branches.Current != "local" || len(branches.Local) != 2 || len(branches.Remote) != 1 || branches.Remote[0].Name != "company/release" {
+		t.Fatal(branches)
+	}
+	for _, branch := range branches.Local {
+		want, ok := map[string]string{"local": "", "release": "company/release"}[branch.Name]
+		if !ok || branch.Upstream != want || branch.IsCurrent != (branch.Name == "local") || branch.LastUpdatedUnix <= 0 {
+			t.Fatal(branch)
+		}
+	}
+}
+
 func TestBranches_Success(t *testing.T) {
 	repoPath := createSaveTestRepo(t)
 	defer cleanupTestRepo(t, repoPath)

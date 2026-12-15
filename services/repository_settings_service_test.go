@@ -269,13 +269,33 @@ func TestRepositorySettingsService_OnlyLocalMaintenanceCanBeScheduled(t *testing
 	}
 }
 
-func TestRepositorySettingsService_RecreateRemoteDoesNotFetch(t *testing.T) {
+func TestFixRemoteURLPreservesSyncHistory(t *testing.T) {
+	f := newDefaultSyncFixture(t, true)
+	service := newTestIntegrationService(t)
+	settings := NewRepositorySettingsService()
+	service.GuardProjectWrites(NewFileSystemService(), NewPreviewGenerationService(), NewLFSService(), settings)
+	tip := revParse(t, f.local, "refs/remotes/company/release")
+	runGitCmd(t, f.local, "remote", "set-url", "company", filepath.Join(t.TempDir(), "missing"))
+	if result := settings.FixRemoteURL(f.local, "company", f.remote); !result.Success {
+		t.Fatal(result)
+	}
+	preview := service.PrepareSync(f.local)
+	if preview.FirstPublish || preview.Error != "" || preview.Destination != "company/release" ||
+		revParse(t, f.local, "refs/remotes/company/release") != tip {
+		t.Fatal(preview)
+	}
+	if r := NewProgressService(service).SyncWithProgress(f.local, "repaired", preview.Revision, true); !r.Success {
+		t.Fatal(r)
+	}
+}
+
+func TestRepositorySettingsService_FixRemoteURLDoesNotFetch(t *testing.T) {
 	local := t.TempDir()
 	runGitCmd(t, local, "init")
 	remote := createTestRepo(t)
 	defer cleanupTestRepo(t, remote)
 	commitFileAt(t, remote, "shared.txt", "incoming", "shared")
-	if result := NewRepositorySettingsService().RecreateRemote(local, "company", remote); !result.Success {
+	if result := NewRepositorySettingsService().FixRemoteURL(local, "company", remote); !result.Success {
 		t.Fatal(result)
 	}
 	if refs := runGitOutput(t, local, "for-each-ref", "refs/remotes/"); refs != "" {

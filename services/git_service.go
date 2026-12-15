@@ -702,9 +702,16 @@ func resolveBranchUpstreamShort(runner *CommandRunner, repoPath string, branch s
 		return native, true
 	}
 
+	return configuredBranchUpstream(runner, repoPath, branch)
+}
+
+func configuredBranchUpstream(runner *CommandRunner, repoPath, branch string) (string, bool) {
 	remoteName := trimOutput(runner.RunGit(repoPath, "config", "--get", "branch."+branch+".remote").Stdout)
+	if remoteName == "" {
+		return "", false
+	}
 	mergeRef := trimOutput(runner.RunGit(repoPath, "config", "--get", "branch."+branch+".merge").Stdout)
-	if remoteName == "" || mergeRef == "" {
+	if mergeRef == "" {
 		return "", false
 	}
 	return remoteName + "/" + strings.TrimPrefix(mergeRef, "refs/heads/"), true
@@ -2215,113 +2222,43 @@ func (g *GitService) EnsureOriginLFSForRef(repoPath string, ref string) Operatio
 	}
 }
 
-// Branches returns all branches in the repository
-// Uses concurrent goroutines to fetch current, local, and remote branches in parallel
+// Branches reads ref metadata directly. Subjects, terminal colors and linked
+// worktree markers in human-readable branch listings are not branch metadata.
 func (g *GitService) Branches(repoPath string) BranchList {
 	done := LogMethod("GitService.Branches", map[string]interface{}{"repoPath": repoPath})
 	defer func() { done(nil, nil) }()
-	result := BranchList{
-		Local:  []BranchInfo{},
-		Remote: []BranchInfo{},
+	result := BranchList{Local: []BranchInfo{}, Remote: []BranchInfo{}}
+	current := g.runner.RunGit(repoPath, "branch", "--show-current")
+	if current.Success {
+		result.Current = trimOutput(current.Stdout)
 	}
-
-	var wg sync.WaitGroup
-	var currentResult, localResult, remoteResult CommandResult
-
-	// Run all three git commands concurrently
-	wg.Add(3)
-
-	// Get current branch
-	go func() {
-		defer wg.Done()
-		currentResult = g.runner.RunGit(repoPath, "branch", "--show-current")
-	}()
-
-	// Get local branches with upstream info
-	go func() {
-		defer wg.Done()
-		localResult = g.runner.RunGit(repoPath, "branch", "-vv")
-	}()
-
-	// Get remote branches
-	go func() {
-		defer wg.Done()
-		remoteResult = g.runner.RunGit(repoPath, "branch", "-r")
-	}()
-
-	wg.Wait()
-
-	// Process current branch result
-	if currentResult.Success {
-		result.Current = trimOutput(currentResult.Stdout)
-	}
-
-	// Process local branches result
-	if !localResult.Success {
+	refs := g.runner.RunGit(repoPath, "for-each-ref",
+		"--format=%(refname)%00%(upstream:short)%00%(committerdate:unix)%00%(symref)", "refs/heads", "refs/remotes")
+	if !refs.Success {
 		result.HasError = true
-		result.Error = "Failed to get branches: " + localResult.Stderr
+		result.Error = "Failed to get branches: " + refs.Stderr
 		return result
 	}
-
-	lines := strings.Split(localResult.Stdout, "\n")
-	for _, line := range lines {
-		if line == "" {
+	for _, line := range strings.Split(refs.Stdout, "\n") {
+		fields := strings.Split(line, "\x00")
+		if len(fields) != 4 || fields[3] != "" {
 			continue
 		}
-
-		branch := BranchInfo{}
-		branch.IsCurrent = strings.HasPrefix(line, "*")
-
-		// Remove the * prefix and trim
-		line = strings.TrimPrefix(line, "*")
-		line = strings.TrimSpace(line)
-
-		// Parse branch name (first word)
-		parts := strings.Fields(line)
-		if len(parts) == 0 {
+		if remote, ok := strings.CutPrefix(fields[0], "refs/remotes/"); ok {
+			result.Remote = append(result.Remote, BranchInfo{Name: remote, IsRemote: true})
 			continue
 		}
-		branch.Name = parts[0]
-
-		// Look for upstream in brackets [origin/main] or [origin/main: ahead 1]
-		if idx := strings.Index(line, "["); idx != -1 {
-			endIdx := strings.Index(line[idx:], "]")
-			if endIdx != -1 {
-				upstream := line[idx+1 : idx+endIdx]
-				// Remove status info (: ahead, : behind, etc.)
-				if colonIdx := strings.Index(upstream, ":"); colonIdx != -1 {
-					upstream = upstream[:colonIdx]
-				}
-				branch.Upstream = upstream
-			}
+		name, ok := strings.CutPrefix(fields[0], "refs/heads/")
+		if !ok {
+			continue
 		}
-
-		lastUpdatedResult := g.runner.RunGit(repoPath, "log", "-1", "--format=%ct", branch.Name)
-		if lastUpdatedResult.Success {
-			if unixTs, err := strconv.ParseInt(trimOutput(lastUpdatedResult.Stdout), 10, 64); err == nil {
-				branch.LastUpdatedUnix = unixTs
-			}
+		branch := BranchInfo{Name: name, IsCurrent: name == result.Current, Upstream: fields[1]}
+		if branch.Upstream == "" {
+			branch.Upstream, _ = configuredBranchUpstream(g.runner, repoPath, name)
 		}
-
+		branch.LastUpdatedUnix, _ = strconv.ParseInt(fields[2], 10, 64)
 		result.Local = append(result.Local, branch)
 	}
-
-	// Process remote branches result (already fetched concurrently)
-	if remoteResult.Success {
-		remoteLines := strings.Split(remoteResult.Stdout, "\n")
-		for _, line := range remoteLines {
-			line = strings.TrimSpace(line)
-			if line == "" || strings.Contains(line, "->") {
-				continue // Skip HEAD references like origin/HEAD -> origin/main
-			}
-
-			result.Remote = append(result.Remote, BranchInfo{
-				Name:     line,
-				IsRemote: true,
-			})
-		}
-	}
-
 	return result
 }
 

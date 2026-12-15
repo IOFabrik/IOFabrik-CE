@@ -106,8 +106,8 @@ export function AddFiles(repoPath: string, paths: string[]): $CancellablePromise
 }
 
 /**
- * Branches returns all branches in the repository
- * Uses concurrent goroutines to fetch current, local, and remote branches in parallel
+ * Branches reads ref metadata directly. Subjects, terminal colors and linked
+ * worktree markers in human-readable branch listings are not branch metadata.
  */
 export function Branches(repoPath: string): $CancellablePromise<$models.BranchList> {
     return $Call.ByID(3514993576, repoPath).then(($result: any) => {

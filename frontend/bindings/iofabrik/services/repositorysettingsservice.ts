@@ -93,7 +93,8 @@ export function EnsureIOFabrikDir(repoPath: string): $CancellablePromise<$models
 }
 
 /**
- * FixRemoteURL updates the remote URL (useful when remote has moved or credentials changed)
+ * FixRemoteURL connects a missing remote or repairs it in place. Removing
+ * the remote would erase branch tracking and Sync's last known shared tips.
  */
 export function FixRemoteURL(repoPath: string, remoteName: string, newURL: string): $CancellablePromise<$models.OperationResult> {
     return $Call.ByID(1262483621, repoPath, remoteName, newURL).then(($result: any) => {
@@ -218,15 +219,6 @@ export function RecoverFromDetachedHead(repoPath: string, newBranchName: string,
  */
 export function RecoverToReflogEntry(repoPath: string, hash: string, createBranch: boolean, branchName: string): $CancellablePromise<$models.OperationResult> {
     return $Call.ByID(3716644711, repoPath, hash, createBranch, branchName).then(($result: any) => {
-        return $$createType0($result);
-    });
-}
-
-/**
- * RecreateRemote removes and re-adds a remote
- */
-export function RecreateRemote(repoPath: string, remoteName: string, url: string): $CancellablePromise<$models.OperationResult> {
-    return $Call.ByID(4195568260, repoPath, remoteName, url).then(($result: any) => {
         return $$createType0($result);
     });
 }

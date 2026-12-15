@@ -1127,48 +1127,27 @@ func (r *RepositorySettingsService) ClearCredentialCache(repoPath string) Operat
 	return successOp("Credential cache cleared (if applicable)")
 }
 
-// FixRemoteURL updates the remote URL (useful when remote has moved or credentials changed)
-func (r *RepositorySettingsService) FixRemoteURL(repoPath string, remoteName string, newURL string) OperationResult {
-	previewRelease, previewErr := r.configWrites().mutationLease(repoPath)
-	if previewErr != nil {
-		return failedOp(previewErr.Error())
-	}
-	defer previewRelease()
-
+// FixRemoteURL connects a missing remote or repairs it in place. Removing
+// the remote would erase branch tracking and Sync's last known shared tips.
+func (r *RepositorySettingsService) FixRemoteURL(repoPath, remoteName, newURL string) OperationResult {
 	if remoteName == "" {
 		remoteName = "origin"
 	}
-
-	result := r.runner.RunGit(repoPath, "remote", "set-url", remoteName, newURL)
-	if !result.Success {
-		return failedOp("Failed to update remote URL: " + result.Stderr)
+	if strings.HasPrefix(remoteName, "-") || !supportedSyncAddress(newURL) {
+		return failedOp("Choose a remote name and a server address or absolute folder path.")
 	}
-
-	return successOp("Updated " + remoteName + " URL to: " + newURL)
-}
-
-// RecreateRemote removes and re-adds a remote
-func (r *RepositorySettingsService) RecreateRemote(repoPath string, remoteName string, url string) OperationResult {
-	previewRelease, previewErr := r.configWrites().mutationLease(repoPath)
-	if previewErr != nil {
-		return failedOp(previewErr.Error())
+	release, err := r.configWrites().mutationLease(repoPath)
+	if err != nil {
+		return failedOp(err.Error())
 	}
-	defer previewRelease()
-
-	runner := r.runner.forGitOperation()
-	if remoteName == "" {
-		remoteName = "origin"
+	defer release()
+	operation := "add"
+	if r.runner.RunGit(repoPath, "remote", "get-url", remoteName).Success {
+		operation = "set-url"
 	}
-
-	// Remove existing remote (ignore errors if it doesn't exist)
-	runner.RunGit(repoPath, "remote", "remove", remoteName)
-
-	// Add new remote
-	result := runner.RunGit(repoPath, "remote", "add", remoteName, url)
-	if !result.Success {
-		return failedOp("Failed to add remote: " + result.Stderr)
+	if !r.runner.RunGit(repoPath, "remote", operation, "--", remoteName, newURL).Success {
+		return failedOp("Could not update the connection. Check the remote name and address.")
 	}
-
 	return successOp("Connection restored. Choose Sync to check for shared changes.")
 }
 
