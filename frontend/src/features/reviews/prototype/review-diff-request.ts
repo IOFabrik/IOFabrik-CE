@@ -23,6 +23,14 @@ function comparisonRevision(path: string, version: ReviewVersion): ComparisonRev
   }
 }
 
+function capturedBinarySide(revision: ComparisonRevision): DiffSide | undefined {
+  const { path, binary } = revision;
+  if (revision.state === 'absent') return { kind: 'missing', path };
+  if (revision.state !== 'present' || !binary?.success || !binary.data) return;
+  return { kind: 'captured-binary', path, identity: revision.revision,
+    payload: { base64Data: binary.data, mimeType: binary.mimeType, size: binary.size } };
+}
+
 function binarySide(path: string, version: ReviewVersion): DiffSide | undefined {
   if (version.state === 'absent') return { kind: 'missing', path };
   if (version.state === 'present' && version.binary) return { kind: 'captured-binary', path, identity: version.fingerprint, payload: version.binary };
@@ -93,11 +101,6 @@ export function captureReviewComparisons(repoPath: string, file: ReviewFile, sub
       return { ...comparison, error };
     }
 
-    if (file.format === 'binary') {
-      request.binary = true;
-      return { ...comparison, error: 'A content comparison is unavailable for this binary file.' };
-    }
-
     const pair = { kind: 'local-merge', path: filePath, oldPath, oldRef: before.ref, newRef: after.ref, status };
     try {
       if (file.format === 'acd') {
@@ -109,6 +112,15 @@ export function captureReviewComparisons(repoPath: string, file: ReviewFile, sub
 
       const capture = await CaptureFileComparison(repoPath, pair).cancelOn(signal);
       if (capture.hasError) return { ...comparison, error: capture.error || 'Could not load the captured comparison.' };
+      if (file.format === 'binary' || capture.oldRevision.binary || capture.newRevision.binary) {
+        request.oldSide = capturedBinarySide(capture.oldRevision);
+        request.newSide = capturedBinarySide(capture.newRevision);
+        if (!request.oldSide || !request.newSide) {
+          return { ...comparison, error: capture.oldRevision.error || capture.newRevision.error || 'A content comparison is unavailable for this binary file.' };
+        }
+        request.binary = true;
+        return comparison;
+      }
       if (file.format === 'l5x') {
         request.capture = { kind: 'l5x', value: capture };
       } else {

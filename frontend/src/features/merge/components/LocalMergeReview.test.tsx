@@ -1,38 +1,85 @@
-import { render, screen } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import type { ReactNode } from 'react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import LocalMergeReview from './LocalMergeReview';
-import type { ReviewSubject } from '../../reviews/prototype/review-state';
 
 const repo = vi.hoisted(() => ({
   projectDefaultBranch: { identity: 'known', effectiveBranch: 'main' },
   repoStatus: { branch: 'old-status', hasChanges: false },
 }));
 
-vi.mock('../../../context', () => ({ useRepo: () => repo }));
-
-vi.mock('../../../../bindings/iofabrik/services/integrationsessionservice', () => ({
-  GetLocalMergeBranches: vi.fn(async () => ({ sourceBranch: 'checked-out', targets: ['main', 'release'] })),
+const service = vi.hoisted(() => ({
+  GetLocalMergeBranches: vi.fn(),
   GetLocalMergeReviewStatus: vi.fn(),
   PrepareLocalMergeReview: vi.fn(),
   ApplyLocalMergeReview: vi.fn(),
 }));
 
-vi.mock('../../reviews/prototype/ReviewWorkspace', () => ({
-  ReviewWorkspace: ({ subject }: { subject: ReviewSubject | null }) => subject && (
-    <output>{subject.incomingBranch} into {subject.currentBranch}</output>
-  ),
+vi.mock('../../../../bindings/iofabrik/services/integrationsessionservice', () => service);
+vi.mock('../../../context', () => ({
+  useRepo: () => repo,
+  useLayout: () => ({ sidebarCollapsed: false, setSidebarCollapsed: vi.fn() }),
 }));
 
+const props = {
+  repoPath: '/project', onBack: vi.fn(),
+  renderShell: ({ sidebar, main }: { sidebar: ReactNode; main: ReactNode }) => <>{sidebar}{main}</>,
+};
+const merge = () => screen.getByRole('button', { name: 'Merge' });
+
+async function openReview() {
+  const page = render(<LocalMergeReview {...props} />);
+  await act(async () => {});
+  return page;
+}
+
 describe('local merge target', () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    repo.projectDefaultBranch = { identity: 'known', effectiveBranch: 'main' };
+    repo.repoStatus.branch = 'old-status';
+    service.GetLocalMergeBranches.mockResolvedValue({ sourceBranch: 'checked-out', targets: ['main', 'release'] });
+    service.PrepareLocalMergeReview.mockResolvedValue({ id: 'draft', files: [] });
+    service.GetLocalMergeReviewStatus.mockResolvedValue({ state: 'ready' });
+  });
+
   it('keeps the suggested target when a newer default arrives during review', async () => {
-    const props = { repoPath: '/project', onBack: vi.fn(), renderShell: vi.fn() };
-    const { rerender } = render(<LocalMergeReview {...props} />);
-    expect(await screen.findByText('checked-out into main')).toBeVisible();
+    const { rerender } = await openReview();
+    expect(merge()).toBeEnabled();
 
     repo.projectDefaultBranch = { identity: 'known', effectiveBranch: 'release' };
     rerender(<LocalMergeReview {...props} />);
 
-    expect(screen.getByText('checked-out into main')).toBeVisible();
+    expect(screen.getByRole('combobox', { name: 'Target branch' })).toHaveValue('main');
+    expect(service.PrepareLocalMergeReview).toHaveBeenCalledExactlyOnceWith('/project', 'checked-out', 'main');
+  });
+
+  it.each(['reopen', 'switch branch'])('gates a saved draft until a fresh check after %s', async action => {
+    const { rerender } = await openReview();
+    expect(merge()).toBeEnabled();
+    let finish!: (status: { state: string }) => void;
+    service.GetLocalMergeReviewStatus.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    if (action === 'reopen') rerender(<LocalMergeReview {...props} repoPath={null} />);
+    else repo.repoStatus.branch = 'new-branch';
+    await act(async () => rerender(<LocalMergeReview {...props} />));
+    expect(service.GetLocalMergeReviewStatus).toHaveBeenCalledTimes(2);
+    expect(merge()).toBeDisabled();
+    expect(service.PrepareLocalMergeReview).toHaveBeenCalledTimes(1);
+    await act(async () => finish({ state: 'stale' }));
+    expect(screen.getByRole('button', { name: 'Refresh review' })).toBeVisible();
+    expect(merge()).toBeDisabled();
+  });
+
+  it('rediscovers the checkout when refreshing a failed initial capture', async () => {
+    service.PrepareLocalMergeReview.mockResolvedValueOnce({ id: '', status: { error: 'The checkout changed.' } });
+    await openReview();
+    const refresh = screen.getByRole('button', { name: 'Refresh review' });
+    expect(merge()).toBeDisabled();
+    service.GetLocalMergeBranches.mockResolvedValue({ sourceBranch: 'new-branch', targets: ['release'] });
+    await act(async () => { fireEvent.click(refresh); });
+    expect(merge()).toBeEnabled();
+    expect(service.PrepareLocalMergeReview).toHaveBeenLastCalledWith('/project', 'new-branch', 'release');
+    expect(screen.getByRole('combobox', { name: 'Target branch' })).toHaveValue('release');
   });
 });

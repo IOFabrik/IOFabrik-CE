@@ -159,6 +159,33 @@ describe('review diff requests', () => {
   });
 });
 
+it.each(binaryReviewFiles)('routes live $path conflicts and deletions using only captured bytes', async (file) => {
+  const viewer = file.path.endsWith('.pdf') ? 'pdf' : 'image';
+  const present = (ref: string) => ({ state: 'present' as const, fingerprint: ref, ref, path: file.path });
+  const revision = (ref: string, version: ReviewFile['base']) => {
+    if (version.state !== 'present' || !version.binary) throw new Error('Expected binary fixture data.');
+    const { base64Data, mimeType, size } = version.binary;
+    return new ComparisonRevision({ state: 'present', path: file.path, revision: ref,
+      binary: { success: true, data: base64Data, mimeType, size } });
+  };
+  vi.mocked(CaptureFileComparison).mockImplementation((_repo, pair) => CancellablePromise.resolve(new FileComparisonCapture({
+    oldRevision: revision('base', file.base),
+    newRevision: pair.newRef === 'target' ? new ComparisonRevision({ state: 'absent', path: file.path })
+      : revision('source', file.incoming),
+    fileDiff: new RawDiffResult({ binary: true }),
+  })));
+  const [deleted, changed] = await captureReviewComparisons('/project', {
+    ...file, conflicted: true, base: present('base'), incoming: present('source'),
+    current: { state: 'absent', fingerprint: 'absent', ref: 'target', path: file.path },
+  }, subject, new AbortController().signal);
+  expect(resolveDiffViewer(changed.request)?.id).toBe(viewer);
+  expect(resolveDiffViewer(deleted.request)?.id).toBe(viewer);
+  expect(changed.request.oldSide).toMatchObject({ kind: 'captured-binary', identity: 'base' });
+  expect(changed.request.newSide).toMatchObject({ kind: 'captured-binary', identity: 'source' });
+  expect(deleted.request.newSide).toEqual({ kind: 'missing', path: file.path });
+  expect(changed.request.repoPath).toBeUndefined();
+});
+
 it('uses one pinned Base for conflict panels and the prepared result for the clean diff', async () => {
   const capture = vi.mocked(CaptureFileComparison);
   capture.mockClear();

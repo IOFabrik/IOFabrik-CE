@@ -90,11 +90,11 @@ export function ReviewWorkspace({ subject: review, loadEvidence, onBack, onTaskO
     if (staleRevision && staleRevision === visibleRevision) dispatch({ type: 'mark-stale', revision: staleRevision });
   }, [staleRevision, visibleRevision]);
 
-  const load = useCallback((active: ReviewSession): void => {
+  const load = useCallback((active: ReviewSession, refresh = false): void => {
     const subjectId = active.subject.id;
     const attempt = active.attempt + 1;
     dispatch({ type: 'start', subjectId, attempt });
-    void loadEvidence(active.subject, Boolean(active.evidence)).then(
+    void loadEvidence(active.subject, refresh).then(
       evidence => dispatch({ type: 'succeeded', subjectId, attempt, evidence }),
       (error: unknown) => dispatch({
         type: 'failed', subjectId, attempt,
@@ -204,7 +204,7 @@ export function ReviewWorkspace({ subject: review, loadEvidence, onBack, onTaskO
     }
     finish({ kind: 'merge-saved', branch: review.currentBranch, recovery: isRecovery });
   };
-  const refresh = session ? () => load(session) : undefined;
+  const refresh = session ? () => load(session, true) : undefined;
   const onSimulateBranchUpdate = simulateBranchUpdates && session?.evidence && !stale && !session.checking
     ? () => dispatch({ type: 'mark-stale' }) : undefined;
   const fileViewer = file && session

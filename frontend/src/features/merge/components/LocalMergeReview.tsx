@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ArrowLeft } from 'lucide-react';
 import { toast } from 'sonner';
 import {
@@ -9,6 +9,8 @@ import type {
 } from '../../../../bindings/iofabrik/services/models';
 import { useRepo } from '../../../context';
 import { ICON_SIZES } from '../../../shared/constants';
+import { isFileKind } from '../../../shared/constants/file-types';
+import { isImageFile } from '../../../shared/constants/file-utils';
 import { Button } from '../../../shared/ui';
 import LoadingState from '../../../shared/ui/LoadingState';
 import { ReviewWorkspace } from '../../reviews/prototype/ReviewWorkspace';
@@ -41,7 +43,7 @@ function evidenceFromGit(review: LocalMergeReview, repoPath: string): ReviewEvid
       path: file.path,
       previousPath: file.previousPath || undefined,
       branchPaths: { current: file.current.path, incoming: file.incoming.path },
-      format,
+      format: isImageFile(file.path) || isFileKind(file.path, 'pdf') ? 'binary' : format,
       status,
       conflicted: file.conflicted,
       base: versionFromGit(file.base),
@@ -137,7 +139,9 @@ export default function LocalMergeReviewPage({ repoPath, onBack, renderShell }: 
     });
   }, []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    // Keep the draft, but never reuse readiness across visits or checkout changes.
+    setChecked(undefined);
     if (!repoPath || !revision) return;
     let active = true;
     let timer: ReturnType<typeof setTimeout>;
