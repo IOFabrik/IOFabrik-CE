@@ -2,6 +2,24 @@ package services
 
 import "strings"
 
+// A single-branch clone can omit the upstream from for-each-ref even after
+// push --set-upstream. Read every merge value so we never pick one of several.
+func configuredBranchUpstream(runner *CommandRunner, repoPath, branch string) (remote, ref string, ok bool) {
+	key := "branch." + branch
+	merge := runner.RunGit(repoPath, "config", "--get-all", key+".merge")
+	if merge.ExitCode == 1 {
+		return "", "", true // No upstream. push.autoSetupRemote may still apply.
+	}
+	name := runner.RunGit(repoPath, "config", "--get", key+".remote")
+	remote = strings.TrimSuffix(name.Stdout, "\n")
+	ref = strings.TrimSuffix(merge.Stdout, "\n")
+	if !merge.Success || !name.Success || remote == "" || strings.ContainsAny(remote, "\r\n") ||
+		!strings.HasPrefix(ref, "refs/heads/") || !runner.RunGit(repoPath, "check-ref-format", ref).Success {
+		return "", "", false
+	}
+	return remote, ref, true
+}
+
 // resolveBranchPushTarget captures one branch's publication destination. Fetch
 // refspecs need not include it, so a remote-tracking ref is not a prerequisite.
 // Merge and Sync follow ordinary git push.
@@ -39,6 +57,13 @@ func resolveBranchPushTarget(runner *CommandRunner, repoPath, sourceRef string) 
 		return "", ""
 	}
 	mode := strings.TrimSpace(runner.RunGit(repoPath, "config", "--get", "push.default").Stdout)
+	if upstreamRemote == "" && (mode == "" || mode == "simple" || mode == "upstream" || mode == "tracking") {
+		var ok bool
+		upstreamRemote, upstreamRef, ok = configuredBranchUpstream(runner, repoPath, strings.TrimPrefix(sourceRef, "refs/heads/"))
+		if !ok || upstreamRemote == "." {
+			return "", ""
+		}
+	}
 	switch mode {
 	case "current":
 		return remote, sourceRef
