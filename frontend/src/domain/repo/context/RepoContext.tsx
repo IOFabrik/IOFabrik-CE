@@ -2840,10 +2840,11 @@ const generateOperationId = useCallback((): string => {
       } as unknown as GitHubCreateChangeRequestResult;
     }
 
+    const session = repoRefreshSession.current;
     setIsCreatingChangeRequest(true);
     try {
       const result = await CreateChangeRequest(repoPath, options) as GitHubCreateChangeRequestResult;
-      if (result.success && result.changeRequest?.number) {
+      if (session === repoRefreshSession.current && result.success && result.changeRequest?.number) {
         void loadChangeRequests();
         void selectChangeRequest(result.changeRequest);
       }
@@ -2856,7 +2857,7 @@ const generateOperationId = useCallback((): string => {
         errorCode: 'internal_error',
       } as unknown as GitHubCreateChangeRequestResult;
     } finally {
-      setIsCreatingChangeRequest(false);
+      if (session === repoRefreshSession.current) setIsCreatingChangeRequest(false);
     }
   }, [repoPath, loadChangeRequests, selectChangeRequest]);
 

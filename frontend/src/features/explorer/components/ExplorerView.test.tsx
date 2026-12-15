@@ -63,11 +63,14 @@ vi.mock('./SidebarCommitPanel', () => ({
 }));
 
 vi.mock('./ExplorerStatusPanel', () => ({
-  default: ({ onOpenCombineChanges, status, branchName }: { onOpenCombineChanges: () => void; status: string; branchName?: string }) => (
+  default: ({ onOpenCombineChanges, onCreateChangeRequest, status, branchName }: {
+    onOpenCombineChanges: () => void; onCreateChangeRequest?: () => void; status: string; branchName?: string;
+  }) => (<>
     <button type="button" data-status={status} data-branch={branchName || ''} onClick={onOpenCombineChanges}>
       Open merge modal
     </button>
-  ),
+    {onCreateChangeRequest && <button type="button" onClick={onCreateChangeRequest}>Create Change Request</button>}
+  </>),
 }));
 
 vi.mock('../../history/components/HistoryTimeline', () => ({
@@ -225,6 +228,25 @@ describe('ExplorerView', () => {
     expect(screen.getByTestId('sidebar-commit-panel')).toHaveTextContent('Commit panel for main');
     expect(screen.getByTestId('explorer-timeline')).toBeInTheDocument();
     expect(openExplorerMergeModal).toHaveBeenCalledTimes(1);
+  });
+
+  it('ignores a duplicate found after switching projects', async () => {
+    let finish!: (value: unknown) => void;
+    const selectChangeRequest = vi.fn();
+    const setActiveView = vi.fn();
+    repoStore.current = createRepoValue({
+      selectChangeRequest, findOpenChangeRequestForBranch: () => new Promise(resolve => { finish = resolve; }),
+    });
+    layoutStore.current = createLayoutValue({ setActiveView });
+    render(<ExplorerView />);
+    fireEvent.click(screen.getByRole('button', { name: 'Create Change Request' }));
+    act(() => {
+      repoStore.current = createRepoValue({ repoPath: '/tmp/other-project' });
+      repoStore.listeners.forEach((listener) => listener());
+    });
+    await act(async () => { finish({ success: true, found: true, changeRequest: { number: 42 } }); });
+    expect(selectChangeRequest).not.toHaveBeenCalled();
+    expect(setActiveView).not.toHaveBeenCalled();
   });
 
   it('renders the timeline alongside the upper explorer panel', () => {

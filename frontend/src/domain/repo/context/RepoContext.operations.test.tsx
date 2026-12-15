@@ -346,6 +346,19 @@ describe('RepoContext project operations', () => {
     vi.mocked(GetSessionConflicts).mockResolvedValue(new SessionConflictSnapshot());
   });
 
+  it('ignores a creation response from a project that has since been closed', async () => {
+    let api: ReturnType<typeof useRepo> | null = null;
+    let finish!: (value: unknown) => void;
+    CreateChangeRequest.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    renderHarness(value => { api = value; });
+    await act(async () => { await api!.openRepo('/tmp/first'); });
+    act(() => { void api!.createChangeRequest({ sourceBranch: 'work', targetBranch: 'main', title: 'Update', body: '' }); });
+    await act(async () => { await api!.openRepo('/tmp/second'); });
+    await act(async () => { finish({ success: true, changeRequest: { number: 42 } }); });
+    expect(GetChangeRequest).not.toHaveBeenCalled();
+    expect(api!.selectedChangeRequest).toBeNull();
+  });
+
   it('finishes creation while the new review is downloading its snapshot', async () => {
     let api: ReturnType<typeof useRepo> | null = null;
     const request = { number: 42, baseRefName: 'main', headRefOid: 'head', isCrossRepository: false };

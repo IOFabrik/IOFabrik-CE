@@ -98,12 +98,14 @@ function CreateChangeRequestDialog({
   const handleSubmit = useCallback(async (): Promise<void> => {
     if (!canSubmit) return;
 
+    const form = targetsRequest.current;
     const result = await createChangeRequest({
       sourceBranch,
       targetBranch,
       title: trimmedTitle,
       body: description.trim(),
     });
+    if (form !== targetsRequest.current) return;
 
     if (result.success) {
       toast.success(result.isDuplicate

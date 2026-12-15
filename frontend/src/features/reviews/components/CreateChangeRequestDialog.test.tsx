@@ -63,6 +63,19 @@ describe('CreateChangeRequestDialog', () => {
     expect(screen.getByRole('button', { name: /Create Request/i })).toBeEnabled();
   });
 
+  it('does not navigate when creation finishes after leaving the dialog', async () => {
+    let finish!: (value: unknown) => void;
+    createChangeRequest.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    const view = render(<CreateChangeRequestDialog open onOpenChange={vi.fn()} sourceBranch="feature/x" />);
+    fireEvent.change(screen.getByPlaceholderText('Summarize the changes'), { target: { value: 'Update mixer' } });
+    const submit = screen.getByRole('button', { name: /Create Request/i });
+    await waitFor(() => expect(submit).toBeEnabled());
+    fireEvent.click(submit);
+    view.unmount();
+    await act(async () => { finish({ success: true }); });
+    expect(setActiveView).not.toHaveBeenCalled();
+  });
+
   it('creates the request and navigates to Reviews on success', async () => {
     const onOpenChange = vi.fn();
     render(

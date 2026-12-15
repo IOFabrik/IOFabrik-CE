@@ -323,7 +323,8 @@ function ReviewsPage(): JSX.Element {
             headOid={snapshot?.headOid}
             targetOid={snapshot?.baseTipOid}
             refreshing={isRefreshingChangeRequest}
-            onRefresh={!finished && !isLoadingChangeRequestDetail && !isPreparingChangeRequestSnapshot ? handleRetryPreview : undefined}
+            onRefresh={!finished && !isLoadingChangeRequestDetail && !isPreparingChangeRequestSnapshot
+              && (!snapshot || changeRequestMerge) ? handleRetryPreview : undefined}
             onBack={selectedChangeRequestFile ? () => selectChangeRequestFile(null) : returnToChangeRequestOverview}
           />
           {(changeRequestStale || changeRequestRefreshFailed || changeRequestCheckFailed || finished || (changeRequestSnapshotError && !selectedChangeRequestFile)) && (

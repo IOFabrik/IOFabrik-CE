@@ -629,6 +629,7 @@ describe('ReviewsPage', () => {
     render(<><ReviewsView /><ReviewsPage /></>);
     expect(await screen.findByTestId('diff-renderer')).toHaveTextContent('common to head');
     expect(screen.getByRole('button', { name: 'Merged Preview' })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'Refresh review' })).not.toBeInTheDocument();
     const merged = { path: 'logic.txt', state: 'present', ref: 'result-tree', fingerprint: 'result' };
     repoState.changeRequestMerge = { files: [{ path: 'logic.txt', merged }], conflictCount: 1 };
     captureFile.mockResolvedValueOnce({

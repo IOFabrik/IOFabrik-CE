@@ -168,17 +168,21 @@ describe('Change Request review', () => {
     });
   });
 
-  it('finishes the visible merge when an overlapping refresh fails', async () => {
+  it('keeps refresh from moving snapshot refs while the first merge is being pinned', async () => {
     const hook = mount();
     let finish!: (value: unknown) => void;
     prepare.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
     let opening!: Promise<void>;
     await act(async () => { opening = hook.current.selectChangeRequest(42); });
     expect(hook.current.review.changeRequestSnapshot).toBe(snapshot);
-    list.mockRejectedValueOnce(new Error('offline'));
     await act(() => hook.current.selectChangeRequest(42));
+    expect(capture).toHaveBeenCalledTimes(1);
     const merge = { files: [{ path: 'logic.txt' }], conflictCount: 1 };
     await act(async () => { finish(merge); await opening; });
+    expect(hook.current.review.changeRequestMerge).toEqual(merge);
+    detail.mockResolvedValueOnce({ success: true, changeRequest: request }).mockRejectedValueOnce(new Error('offline'));
+    await act(() => hook.current.selectChangeRequest(42));
+    expect(capture).toHaveBeenCalledTimes(2);
     expect(hook.current.review).toMatchObject({ changeRequestMerge: merge, changeRequestRefreshFailed: true });
   });
 

@@ -108,12 +108,14 @@ export function useChangeRequestReview(repoPath: string | null, requests: GitHub
   const selectChangeRequest = useCallback(async (entry: number | GitHubChangeRequest, retryFilePath?: string) => {
     if (!repoPath) return;
     const number = typeof entry === 'number' ? entry : entry.number;
-    const id = ++load.current;
-    check.current++;
-    const selectionId = selection.current;
     const previous = current.current;
     const sameRequest = previous.selectedChangeRequest?.number === number;
     const retained = sameRequest && previous.changeRequestSnapshot ? previous.selectedChangeRequest : null;
+    // A new fetch moves the private refs used to pin the first merge.
+    if (retained && (!previous.changeRequestMerge || previous.isRefreshingChangeRequest)) return;
+    const id = ++load.current;
+    check.current++;
+    const selectionId = selection.current;
     const known = typeof entry !== 'number' ? entry
       : sameRequest ? previous.selectedChangeRequest : requests.find(request => request.number === number);
     const active = () => id === load.current;
@@ -204,13 +206,11 @@ export function useChangeRequestReview(repoPath: string | null, requests: GitHub
       const merge = await PrepareChangeRequestMerge(repoPath, snapshot, list.files).catch(() => ({
         files: [], conflictCount: 0, error: 'Could not prepare Merged Preview. Refresh the review to try again.',
       }));
+      if (!active()) return;
       if (!retained) {
-        // A refresh may have started while this snapshot was still being
-        // prepared. Publish the result only while that same snapshot is visible.
-        setReview(state => state.changeRequestSnapshot === snapshot ? { ...state, changeRequestMerge: merge } : state);
+        setReview(state => ({ ...state, changeRequestMerge: merge }));
         return;
       }
-      if (!active()) return;
       if (merge.error) return fail({ code: 'snapshot_unavailable' });
       setReview(state => ({
         ...captured, selectedChangeRequestFilePath: selectedPath(state), changeRequestMerge: merge,

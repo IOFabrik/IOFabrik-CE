@@ -58,7 +58,9 @@ case "$1 $2" in
 'pr list')
  if [ "$IOFABRIK_TEST_DUPLICATE" = '1' ]; then echo '[{"number":9,"url":"https://github.com/factory/project/pull/9","isCrossRepository":false}]'; else echo '[]'; fi ;;
 'pr create') echo 'https://github.com/factory/project/pull/5' ;;
-'pr view') echo '{"number":5,"url":"https://github.com/factory/project/pull/5","isCrossRepository":false}' ;;
+'pr view')
+ [ "$IOFABRIK_TEST_NO_DETAIL" = '1' ] && exit 1
+ echo '{"number":5,"url":"https://github.com/factory/project/pull/5","isCrossRepository":false}' ;;
 *) exit 1 ;;
 esac
 `, log))
@@ -165,6 +167,19 @@ func TestCreateChangeRequestKeepsExplicitTargetAfterDefaultChanges(t *testing.T)
 	calls, _ := os.ReadFile(log)
 	if !strings.Contains(string(calls), "--base other --head work") {
 		t.Fatalf("target changed: %s", calls)
+	}
+}
+
+func TestCreateChangeRequestKeepsHandoffWithoutDetail(t *testing.T) {
+	repo, _, _ := changeRequestTargetRepo(t)
+	t.Setenv("IOFABRIK_TEST_NO_DETAIL", "1")
+	got := NewGitHubService().CreateChangeRequest(repo, GitHubCreateChangeRequestOptions{
+		SourceBranch: "work", TargetBranch: "other", Title: "Review work",
+	})
+	request := got.ChangeRequest
+	if !got.Success || request.Number != 5 || request.URL != "https://github.com/factory/project/pull/5" ||
+		request.Title != "Review work" || request.BaseRefName != "other" || request.HeadRefName != "work" {
+		t.Fatalf("lost created request: %+v", got)
 	}
 }
 
