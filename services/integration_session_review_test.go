@@ -122,7 +122,11 @@ func TestSessionReviewRestartsBetweenRestoreAndCommit(t *testing.T) {
 	}
 	files := NewFileSystemService()
 	previews := NewPreviewGenerationService()
-	service.GuardProjectWrites(files, previews, NewLFSService())
+	settings := NewRepositorySettingsService()
+	service.GuardProjectWrites(files, previews, NewLFSService(), settings)
+	if settings.AbortMerge(repo).Success || !mergeInProgress(service.git, repo) {
+		t.Fatal("repository troubleshooting bypassed the review")
+	}
 	if trash := files.MoveToTrash(filepath.Join(repo, "second.txt")); trash.Success || !strings.Contains(trash.Error, "review") {
 		t.Fatalf("trash bypassed review guard: %+v", trash)
 	}
@@ -392,7 +396,7 @@ func TestSessionReviewRechecksMissingLFSObjects(t *testing.T) {
 func TestSessionReviewDistinguishesLocalMergeFromOtherTools(t *testing.T) {
 	service := newTestIntegrationService(t)
 	g := service.target.(*GitService)
-	service.GuardProjectWrites(NewFileSystemService(), NewPreviewGenerationService(), NewLFSService())
+	service.GuardProjectWrites(NewFileSystemService(), NewPreviewGenerationService(), NewLFSService(), NewRepositorySettingsService())
 	repo := newFeatureBranchRepo(t)
 	commitFileAt(t, repo, "shared.txt", "feature\n", "feature")
 	runGitCmd(t, repo, "checkout", "main")
@@ -401,14 +405,100 @@ func TestSessionReviewDistinguishesLocalMergeFromOtherTools(t *testing.T) {
 	if r := g.StartMerge(repo, "main", "feature"); !r.Success {
 		t.Fatal(r.Error)
 	}
-	if !NewGitService().GetMergeState(repo).AppMerge {
+	if !NewGitService().GetMergeState(repo).AppOperation {
 		t.Fatal("lost the local editor after restart")
 	}
 	runGitCmd(t, repo, "merge", "--abort")
 	if _, err := runGitAllowFail(t, repo, "merge", "feature"); err == nil {
 		t.Fatal("expected a conflict")
 	}
-	if g.GetMergeState(repo).AppMerge || g.ResolveConflictKeepOurs(repo, "shared.txt").Success || g.AbortMerge(repo).Success {
+	if g.GetMergeState(repo).AppOperation || g.ResolveConflictKeepOurs(repo, "shared.txt").Success || g.AbortMerge(repo).Success {
 		t.Fatal("adopted another tool's merge")
+	}
+}
+
+func TestSessionReviewRejectsReplacementMergeOfSameCommits(t *testing.T) {
+	service := newTestIntegrationService(t)
+	f := newDefaultSyncFixture(t, true)
+	commitFileAt(t, f.local, "Pump.ACD", "ours\x00binary", "ours")
+	commitFileAt(t, f.peer, "Pump.ACD", "theirs\x00binary", "theirs")
+	runGitCmd(t, f.peer, "push", "origin", "release")
+	if r := NewProgressService(service).SyncWithProgress(f.local, "review", false, false); r.Outcome != syncOutcomeNeedsDecisions {
+		t.Fatal(r)
+	}
+	id := service.ListSessions(f.local)[0].SessionID
+	review := service.GetSessionReview(id)
+	if !service.SaveSessionChoice(id, review.Revision, "Pump.ACD", "current").Success {
+		t.Fatal("choice failed")
+	}
+	index := runGitOutput(t, f.local, "ls-files", "--stage")
+	incoming := revParse(t, f.local, "MERGE_HEAD")
+	runGitCmd(t, f.local, "merge", "--abort")
+	if _, err := runGitAllowFail(t, f.local, "merge", incoming); err == nil || index != runGitOutput(t, f.local, "ls-files", "--stage") {
+		t.Fatal("expected the same conflict in a new operation")
+	}
+	if !service.RecoverSessions().Success || service.GetSessionReview(id).Error == "" ||
+		service.FinishSession(id, "current").Success || service.CancelSession(id).Success || revParse(t, f.local, "MERGE_HEAD") != incoming {
+		t.Fatal("adopted the replacement merge")
+	}
+}
+
+func TestSessionReviewAllowsCleanPreviewChangesInRecoveredACDGroup(t *testing.T) {
+	service := newTestIntegrationService(t)
+	f := newDefaultSyncFixture(t, true)
+	const source = "Pump.ACD"
+	const localOnly = "Pump.preview/RSLogix5000Content/Local.xml"
+	const remoteOnly = "Pump.preview/RSLogix5000Content/Remote.xml"
+	commitFileAt(t, f.local, source, "current\n", "project")
+	commitFileAt(t, f.peer, source, "incoming\n", "project")
+	commitFileAt(t, f.local, localOnly, "local\n", "generated")
+	commitFileAt(t, f.peer, remoteOnly, "remote\n", "generated")
+	runGitCmd(t, f.peer, "push", "origin", "release")
+	id, _, err := beginTestSync(t, service, f.local)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pullExpectingConflict(t, f.local)
+	session, err := service.store.load(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	session.UpdateKind = integrationKindMergeRecovery
+	session.State = integrationStateNeedsDecisions
+	session.RemoteDestinationOID = revParse(t, f.local, "MERGE_HEAD")
+	if err := service.store.save(session); err != nil {
+		t.Fatal(err)
+	}
+	if !service.RecoverSessions().Success {
+		t.Fatal("startup failed")
+	}
+	r := service.GetSessionReview(id)
+	if r.Error != "" || len(r.Files) != 1 || r.Files[0].Incoming.State != "present" || r.Files[0].Current.State != "present" {
+		t.Fatalf("treated automatically merged previews as user choices: %+v", r)
+	}
+	if result := chooseAndFinishReview(t, service, id, source, "incoming"); !result.Success {
+		t.Fatal(result.Error)
+	}
+	if got := runGitOutput(t, f.local, "ls-tree", "-r", "--name-only", "HEAD", "Pump.preview"); got != remoteOnly+"\n" {
+		t.Fatalf("mixed preview versions: %q", got)
+	}
+}
+
+func TestSessionReviewRestoresOnlyAppOwnedReverts(t *testing.T) {
+	service := newTestIntegrationService(t)
+	g := service.target.(*GitService)
+	service.GuardProjectWrites(NewFileSystemService(), NewPreviewGenerationService(), NewLFSService(), NewRepositorySettingsService())
+	repo := newFeatureBranchRepo(t)
+	middle := commitFileAt(t, repo, "shared.txt", "middle\n", "middle")
+	tip := commitFileAt(t, repo, "shared.txt", "latest\n", "latest")
+	if r := g.RevertCommit(repo, middle); r.Success || !NewGitService().GetMergeState(repo).AppOperation {
+		t.Fatalf("restore conflict was not recoverable: %+v", r)
+	}
+	if r := g.AbortRevert(repo); !r.Success || revParse(t, repo, "HEAD") != tip {
+		t.Fatalf("could not abort the app's restore: %+v", r)
+	}
+	if _, err := runGitAllowFail(t, repo, "revert", "--no-edit", middle); err == nil ||
+		g.GetMergeState(repo).AppOperation || g.AbortRevert(repo).Success {
+		t.Fatal("adopted another tool's revert")
 	}
 }

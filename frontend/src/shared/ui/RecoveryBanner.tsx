@@ -217,11 +217,11 @@ function RecoveryBanner() {
   // its interrupted merge. Showing generic recovery as well would create two
   // competing destructive paths for the same index.
   if (integrationSession) return null;
-  if (mergeState?.appMerge && (stuckType === 'merge' || stuckType === 'squash-merge')) {
+  if (mergeState?.appOperation && (stuckType === 'merge' || stuckType === 'squash-merge')) {
     return <RecoveryNotice stuckType="merge" message="Resume the merge you started in IOFabrik."
       onResolve={handleResolve} disabled={operationInProgress} />;
   }
-  if (['merge', 'squash-merge', 'rebase', 'cherry-pick', 'revert', 'am', 'bisect'].includes(stuckType)) {
+  if (!mergeState?.appOperation && ['merge', 'squash-merge', 'rebase', 'cherry-pick', 'revert', 'am', 'bisect'].includes(stuckType)) {
     return <p role="status" className="border-b border-shell-divider bg-theme-elevated px-4 py-2 text-sm text-theme-primary">
       This project has an unfinished operation. Finish or cancel it in the tool where it started.
     </p>;

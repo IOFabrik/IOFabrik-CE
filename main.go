@@ -83,7 +83,7 @@ func main() {
 	integrationSessionService := services.NewIntegrationSessionService(gitService)
 	integrationSessionService.SetRepoEventBus(repoEventBus)
 	integrationSessionService.SetSettings(settingsService)
-	integrationSessionService.GuardProjectWrites(fileSystemService, previewGenerationService, lfsService)
+	integrationSessionService.GuardProjectWrites(fileSystemService, previewGenerationService, lfsService, repoSettingsService)
 	progressService := services.NewProgressService(integrationSessionService)
 	progressService.SetRepoEventBus(repoEventBus)
 

@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { useMergeFlowControllerMock, sessionStore } = vi.hoisted(() => ({
   useMergeFlowControllerMock: vi.fn(),
-  sessionStore: { current: null as { sessionId: string; state: string; updateKind?: string } | null },
+  sessionStore: { openReview: vi.fn(), current: null as { sessionId: string; state: string; updateKind?: string } | null },
 }));
 
 vi.mock('../hooks/useMergeFlowController', () => ({
@@ -11,11 +11,7 @@ vi.mock('../hooks/useMergeFlowController', () => ({
 }));
 
 vi.mock('../../integration', () => ({
-  useIntegrationSession: () => ({ session: sessionStore.current }),
-}));
-
-vi.mock('../../integration/components/SyncReviewModal', () => ({
-  default: () => <div>Sync review</div>,
+  useIntegrationSession: () => ({ session: sessionStore.current, openReview: sessionStore.openReview }),
 }));
 
 import ExplorerMergeModal from './ExplorerMergeModal';
@@ -88,34 +84,22 @@ describe('ExplorerMergeModal', () => {
     vi.useRealTimers();
   });
 
-  it('closes a finished Sync without starting another Merge analysis', () => {
+  it.each(['default-sync', 'merge-recovery'])('routes %s to the saved review before starting a new merge', updateKind => {
     const controller = createControllerValue();
     useMergeFlowControllerMock.mockReturnValue(controller);
-    sessionStore.current = { sessionId: 'sync-review', state: 'needs-decisions' };
+    sessionStore.current = { sessionId: 'review', state: 'needs-decisions', updateKind };
     const onOpenChange = vi.fn();
     const view = render(<ExplorerMergeModal open onOpenChange={onOpenChange} />);
-    expect(screen.getByText('Sync review')).toBeInTheDocument();
-
-    sessionStore.current = null;
-    view.rerender(<ExplorerMergeModal open onOpenChange={(open) => onOpenChange(open)} />);
     expect(onOpenChange).toHaveBeenCalledWith(false);
-    expect(controller.handleCheck).not.toHaveBeenCalled();
+    expect(sessionStore.openReview).toHaveBeenCalledOnce();
+    expect(useMergeFlowControllerMock).not.toHaveBeenCalled();
 
     view.rerender(<ExplorerMergeModal open={false} onOpenChange={onOpenChange} />);
+    sessionStore.current = null;
+    view.rerender(<ExplorerMergeModal open={false} onOpenChange={onOpenChange} />);
+    expect(controller.handleCheck).not.toHaveBeenCalled();
     view.rerender(<ExplorerMergeModal open onOpenChange={onOpenChange} />);
     expect(controller.handleCheck).toHaveBeenCalledTimes(1);
-  });
-
-  it('resumes an unfinished migrated merge without analyzing a new destination', () => {
-    sessionStore.current = { sessionId: 'recovered', state: 'needs-decisions', updateKind: 'merge-recovery' };
-    const onOpenChange = vi.fn();
-    const view = render(<ExplorerMergeModal open onOpenChange={onOpenChange} />);
-    expect(screen.getByText('Sync review')).toBeInTheDocument();
-    expect(useMergeFlowControllerMock).not.toHaveBeenCalled();
-    sessionStore.current = null;
-    view.rerender(<ExplorerMergeModal open onOpenChange={(open) => onOpenChange(open)} />);
-    expect(onOpenChange).toHaveBeenCalledWith(false);
-    expect(useMergeFlowControllerMock).not.toHaveBeenCalled();
   });
 
   it('shows a changed files table with View changes buttons in the review state', () => {

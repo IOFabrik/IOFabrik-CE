@@ -180,6 +180,10 @@ func readReviewInputs(runner *CommandRunner, session integrationSession) (review
 	// Older sessions can have a partially resolved ACD group. A whole-file
 	// choice must agree with every member already staged by the older build.
 	if (sessionIsMergeRecovery(session) || session.PushIdentity == "") && len(in.owners) != 0 {
+		resolved, err := priorMergeDecisions(&git, repo)
+		if err != nil {
+			return in, err
+		}
 		for side := 1; side <= 2; side++ {
 			diff := git.RunGit(repo, "diff", "--cached", "--name-only", "--no-ext-diff", "--no-renames", "-z", in.refs[side])
 			if !diff.Success {
@@ -187,13 +191,37 @@ func readReviewInputs(runner *CommandRunner, session integrationSession) (review
 			}
 			in.incompatible[side] = map[string]bool{}
 			for _, name := range strings.Split(diff.Stdout, "\x00") {
-				if name != "" && in.stages[name] == nil {
+				if name != "" && in.stages[name] == nil && (resolved == nil || resolved[name]) {
 					in.incompatible[side][reviewOwner(name, in.owners)] = true
 				}
 			}
 		}
 	}
 	return in, nil
+}
+
+// AUTO_MERGE records Git's automatic result. Resolve-undo entries also
+// identify staged conflicts where choosing ours left the same binary bytes.
+// Without that baseline, conservatively protect every staged group member.
+func priorMergeDecisions(git *CommandRunner, repo string) (map[string]bool, error) {
+	auto := git.RunGit(repo, "rev-parse", "--verify", "--quiet", "AUTO_MERGE^{tree}")
+	if !auto.Success {
+		return nil, nil
+	}
+	changed := git.RunGit(repo, "diff", "--cached", "--name-only", "--no-ext-diff", "--no-renames", "-z", strings.TrimSpace(auto.Stdout))
+	undo := git.RunGit(repo, "ls-files", "--resolve-undo", "-z")
+	files, err := parseUnmergedEntries(strings.Split(undo.Stdout, "\x00"))
+	if !changed.Success || !undo.Success || err != nil {
+		return nil, fmt.Errorf(reviewUnreadable)
+	}
+	resolved := make(map[string]bool)
+	for _, name := range strings.Split(changed.Stdout, "\x00") {
+		resolved[name] = true
+	}
+	for _, file := range files {
+		resolved[file.path] = true
+	}
+	return resolved, nil
 }
 
 func (in *reviewInputs) version(name string, i int, verify bool) SessionReviewVersion {
@@ -250,6 +278,11 @@ func captureSessionReview(runner *CommandRunner, session *integrationSession) er
 		return err
 	}
 	repo := session.OpenProjectPath
+	identity, err := mergeIdentity(runner, repo)
+	if err != nil {
+		return fmt.Errorf(reviewUnreadable)
+	}
+	session.MergeIdentity = identity
 	stamp, err := reviewRevision(runner, repo)
 	if err != nil {
 		return err

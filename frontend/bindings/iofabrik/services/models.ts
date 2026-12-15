@@ -4455,7 +4455,7 @@ export class MergeState {
     /**
      * Core merge state
      */
-    "appMerge"?: boolean;
+    "appOperation"?: boolean;
     "inMerge": boolean;
 
     /**

@@ -69,19 +69,27 @@ func (g *GitService) hasMergePublicationTarget(repoPath string) bool {
 	return remote != "" && ref != ""
 }
 
-// The legacy local merge has no integration session. Match the exact Git
-// operation it started, so a later merge by a different tool stays read-only.
-func (g *GitService) localMergeOwner(repo string, squash bool, record bool) bool {
-	name := "MERGE_HEAD"
-	if squash {
-		name = "SQUASH_MSG"
+func operationFileIdentity(name string) (string, error) {
+	info, err := os.Lstat(name)
+	if err != nil || !info.Mode().IsRegular() {
+		return "", fmt.Errorf(reviewUnreadable)
 	}
+	id, err := previewFileIdentity(name)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%s:%d", id, info.ModTime().UnixNano()), nil
+}
+
+// Legacy local merges and snapshot restores have no integration session.
+// Match their exact Git control file before offering recovery on restart.
+func (g *GitService) ownsOperation(repo, name string, record bool) bool {
 	control, err := gitAdminPath(g.runner, repo, name)
 	if err != nil {
 		return false
 	}
-	info, err := os.Lstat(control)
-	if err != nil || !info.Mode().IsRegular() {
+	identity, err := operationFileIdentity(control)
+	if err != nil {
 		return false
 	}
 	content, err := os.ReadFile(control)
@@ -93,8 +101,8 @@ func (g *GitService) localMergeOwner(repo string, squash bool, record bool) bool
 	if !head.Success || !branch.Success {
 		return false
 	}
-	token := fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%s:%s:%s:%d:%x", name, branch.Stdout, head.Stdout, info.ModTime().UnixNano(), sha256.Sum256(content)))))
-	marker := filepath.Join(filepath.Dir(control), "iofabrik-local-merge")
+	token := fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%s:%s:%s:%s:%x", name, branch.Stdout, head.Stdout, identity, sha256.Sum256(content)))))
+	marker := filepath.Join(filepath.Dir(control), "iofabrik-local-operation")
 	if record {
 		return previewWriteJSON(marker, token) == nil
 	}

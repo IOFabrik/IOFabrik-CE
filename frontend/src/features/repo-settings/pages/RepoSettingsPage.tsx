@@ -31,6 +31,7 @@ import {
 import { toast } from 'sonner';
 import { REPO_SETTINGS_CATEGORIES, ICON_SIZES } from '../../../shared/constants';
 import { useLayout, useRepo } from '../../../context';
+import { useIntegrationSession } from '../../integration';
 import { 
   Button, 
   Card, 
@@ -1467,6 +1468,8 @@ const DetachedHeadRecovery = memo(function DetachedHeadRecovery({
 // Troubleshooting Panel
 // ============================================================================
 const TroubleshootingPanel = memo(function TroubleshootingPanel({ repoPath }: TroubleshootingPanelProps): JSX.Element {
+  const { session, openReview } = useIntegrationSession();
+  const { mergeState } = useRepo();
   const [diagnostics, setDiagnostics] = useState<DiagnosticsResult | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [isFixing, setIsFixing] = useState<boolean>(false);
@@ -1489,6 +1492,14 @@ const TroubleshootingPanel = memo(function TroubleshootingPanel({ repoPath }: Tr
       runDiagnostics();
     }
   }, [repoPath, runDiagnostics]);
+
+  if (session) {
+    return <Button onClick={openReview}>{session.updateKind === 'merge-recovery' ? 'Resume merge' : 'Review Sync'}</Button>;
+  }
+  if (mergeState && !mergeState.appOperation && (mergeState.inMerge || mergeState.inSquashMerge ||
+      mergeState.inRebase || mergeState.inCherryPick || mergeState.inRevert || mergeState.inAM || mergeState.inBisect)) {
+    return <p role="status">Finish or cancel the current operation in the tool where it started.</p>;
+  }
 
   const handleFix = async (
     action: (path: string) => Promise<{ success: boolean; error?: string }>, 

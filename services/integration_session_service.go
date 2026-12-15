@@ -125,13 +125,14 @@ func (s *IntegrationSessionService) SetApp(app *application.App) {
 // The Sync and recovery runners own their own writes under the repository lock.
 //
 //wails:ignore
-func (s *IntegrationSessionService) GuardProjectWrites(files *FileSystemService, previews *PreviewGenerationService, lfs *LFSService) {
+func (s *IntegrationSessionService) GuardProjectWrites(files *FileSystemService, previews *PreviewGenerationService, lfs *LFSService, settings *RepositorySettingsService) {
 	if g, ok := s.target.(*GitService); ok {
 		g.runner.checkProjectWrite = s.checkProjectWrite
 	}
 	files.checkProjectWrite = s.checkProjectWrite
 	previews.runner.checkProjectWrite = s.checkProjectWrite
 	lfs.runner.checkProjectWrite = s.checkProjectWrite
+	settings.runner.checkProjectWrite = s.checkProjectWrite
 }
 
 func (s *IntegrationSessionService) checkProjectWrite(repo string) error {
@@ -139,7 +140,7 @@ func (s *IntegrationSessionService) checkProjectWrite(repo string) error {
 		return fmt.Errorf("Finish or cancel the current review before changing this project.")
 	}
 	state := (&GitService{runner: s.git}).GetMergeState(repo)
-	if (!state.AppMerge && (state.InMerge || state.InSquashMerge)) || state.InRebase || state.InAM || state.InRevert || state.InCherryPick || state.InBisect {
+	if (!state.AppOperation && (state.InMerge || state.InSquashMerge || state.InRevert)) || state.InRebase || state.InAM || state.InCherryPick || state.InBisect {
 		return fmt.Errorf("Finish or cancel the current operation where it was started.")
 	}
 	return nil

@@ -3265,7 +3265,7 @@ func (g *GitService) StashAndSwitchBranch(repoPath string, targetBranch string, 
 // Note: Rebase is detected for abort purposes only - users should abort and use merge workflow instead.
 type MergeState struct {
 	// Core merge state
-	AppMerge      bool   `json:"appMerge,omitempty"`
+	AppOperation  bool   `json:"appOperation,omitempty"`
 	InMerge       bool   `json:"inMerge"`
 	InSquashMerge bool   `json:"inSquashMerge"` // .git/SQUASH_MSG exists (squash merge in progress)
 	InRebase      bool   `json:"inRebase"`      // Detected for abort only - rebase workflow is deprecated
@@ -3291,6 +3291,18 @@ type MergeState struct {
 type ConflictedFile struct {
 	Path   string `json:"path"`
 	Status string `json:"status"` // "both-modified", "deleted-by-us", "deleted-by-them", "both-added"
+}
+
+func (s MergeState) operationFile() string {
+	switch s.StuckType {
+	case "merge":
+		return "MERGE_HEAD"
+	case "squash-merge":
+		return "SQUASH_MSG"
+	case "revert":
+		return "REVERT_HEAD"
+	}
+	return ""
 }
 
 // GetMergeState detects if the repository is in any stuck/interrupted state.
@@ -3347,10 +3359,6 @@ func (g *GitService) GetMergeState(repoPath string) MergeState {
 				state.Message = strings.TrimSpace(string(msgData))
 			}
 		}
-	}
-
-	if state.InMerge || state.InSquashMerge {
-		state.AppMerge = g.localMergeOwner(repoPath, !state.InMerge, false)
 	}
 
 	// Check for rebase in progress (rebase-merge or rebase-apply)
@@ -3453,6 +3461,9 @@ func (g *GitService) GetMergeState(repoPath string) MergeState {
 	conflicted, _ := g.GetConflictedFiles(repoPath)
 	state.HasConflicts = len(conflicted) > 0
 
+	if name := state.operationFile(); name != "" {
+		state.AppOperation = g.ownsOperation(repoPath, name, false)
+	}
 	return state
 }
 
@@ -3745,7 +3756,7 @@ func (g *GitService) StartMergeWithOptions(repoPath string, targetBranch string,
 	// Check if already in a merge state
 	state := g.GetMergeState(repoPath)
 	if state.InMerge || state.InSquashMerge {
-		if !state.AppMerge {
+		if !state.AppOperation {
 			return failedOp("Finish or cancel the current operation where it was started.")
 		}
 		conflicted, _ := g.GetConflictedFiles(repoPath)
@@ -3844,7 +3855,7 @@ func (g *GitService) StartMergeWithOptions(repoPath string, targetBranch string,
 
 	postMergeState := g.GetMergeState(repoPath)
 	if postMergeState.InMerge || postMergeState.InSquashMerge {
-		g.localMergeOwner(repoPath, !postMergeState.InMerge, true)
+		g.ownsOperation(repoPath, postMergeState.operationFile(), true)
 	}
 	mergeStarted := postMergeState.InMerge || postMergeState.InSquashMerge || options.Squash
 	if options.Selective && mergeStarted {
@@ -4347,6 +4358,7 @@ func (g *GitService) RevertCommit(repoPath string, commitHash string) OperationR
 	// Run the revert with --no-edit to use the default commit message
 	revertResult := g.runner.RunGit(repoPath, "revert", "--no-edit", commitHash)
 	if !revertResult.Success {
+		g.ownsOperation(repoPath, "REVERT_HEAD", true)
 		errMsg := getErrorMessage(revertResult)
 
 		// Check if it's a conflict
@@ -4429,6 +4441,7 @@ func (g *GitService) RevertCommitWithMessage(repoPath string, commitHash string,
 	// Run the revert with --no-commit first, then commit with custom message
 	revertResult := g.runner.RunGit(repoPath, "revert", "--no-commit", commitHash)
 	if !revertResult.Success {
+		g.ownsOperation(repoPath, "REVERT_HEAD", true)
 		errMsg := getErrorMessage(revertResult)
 
 		// Check if it's a conflict

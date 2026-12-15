@@ -14,11 +14,26 @@ func sessionUsesOpenProject(session integrationSession) bool {
 	return sessionIsDefaultSync(session) || sessionIsMergeRecovery(session)
 }
 
+// Aborting and repeating the same merge can reproduce every stage and byte.
+// The original operation file must still be in place, including after restart.
+func mergeIdentity(runner gitAdminPathRunner, repo string) (string, error) {
+	name, err := gitAdminPath(runner, repo, "MERGE_HEAD")
+	if err != nil {
+		return "", err
+	}
+	return operationFileIdentity(name)
+}
+
 // validateRecoveryMerge uses the captured revisions, never a newly selected
 // destination. In particular, the receiving branch is SourceRef in old Update
 // records. Do not let recovery resolve or abort a different merge.
 func validateRecoveryMerge(runner gitAdminPathRunner, session integrationSession) error {
 	repo := session.OpenProjectPath
+	if session.MergeIdentity != "" {
+		if identity, err := mergeIdentity(runner, repo); err != nil || identity != session.MergeIdentity {
+			return fmt.Errorf(reviewChanged)
+		}
+	}
 	branch := strings.TrimSpace(runner.RunGit(repo, "symbolic-ref", "--quiet", "HEAD").Stdout)
 	head := strings.TrimSpace(runner.RunGit(repo, "rev-parse", "--verify", "HEAD^{commit}").Stdout)
 	heads, err := readMergeHeads(runner, repo)

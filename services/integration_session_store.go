@@ -92,9 +92,10 @@ type integrationSession struct {
 	ShareRef              string `json:"shareRef,omitempty"`
 
 	// Keep drafts separate from Git until the user explicitly saves the review.
-	Review       *SessionReview `json:"review,omitempty"`
-	PushIdentity string         `json:"pushIdentity,omitempty"`
-	PreparedTree string         `json:"preparedTree,omitempty"`
+	MergeIdentity string         `json:"mergeIdentity,omitempty"`
+	Review        *SessionReview `json:"review,omitempty"`
+	PushIdentity  string         `json:"pushIdentity,omitempty"`
+	PreparedTree  string         `json:"preparedTree,omitempty"`
 
 	State      string `json:"state"`
 	Generation uint64 `json:"generation"`
