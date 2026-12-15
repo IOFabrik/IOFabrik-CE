@@ -82,16 +82,17 @@ func reconcileMergeRecovery(runner gitAdminPathRunner, session integrationSessio
 	}
 	if session.State != integrationStateFailed {
 		if session.PreparedTree != "" && session.Review != nil {
-			// A crash can land on either side of the single restore. Trust
-			// only the untouched draft or the exact saved tree, never a mix.
+			// An unchanged draft needs no restore. A completed installation
+			// needs only the commit. A pending checkout is verified separately.
 			if stamp, err := reviewRevision(runner, session.OpenProjectPath); err == nil {
 				if session.State == integrationStateReady {
 					tree := runner.RunGit(session.OpenProjectPath, "write-tree")
 					if tree.Success && strings.TrimSpace(tree.Stdout) == session.PreparedTree {
 						session.Review.Revision = stamp
+						session.PreparedIndex = ""
 					}
 				} else if stamp == session.Review.Revision {
-					session.PreparedTree = ""
+					session.PreparedTree, session.PreparedIndex = "", ""
 				}
 			}
 		}

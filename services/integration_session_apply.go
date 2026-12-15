@@ -177,6 +177,14 @@ func (s *IntegrationSessionService) applyReviewTree(session integrationSession) 
 	if err := validateSessionReview(s.git, session); err != nil {
 		return err
 	}
+	if matchesPendingCheckout(s.git, session) {
+		// The files already match. Retry only the index installation.
+		if !draft.RunGit(repo, "read-tree", session.PreparedTree).Success ||
+			!matchesPendingCheckout(s.git, session) || replaceFileAtomic(draft.indexFile, index) != nil {
+			return fmt.Errorf(reviewChanged)
+		}
+		return nil
+	}
 	unresolved := draft.RunGit(repo, "diff", "--name-only", "--diff-filter=U", "--no-ext-diff", "-z")
 	if !unresolved.Success || unresolved.Stdout != "" && !draft.RunGitWithStdin(repo, unresolved.Stdout,
 		"--literal-pathspecs", "add", "-u", "--pathspec-from-file=-", "--pathspec-file-nul").Success {
@@ -233,18 +241,28 @@ func (s *IntegrationSessionService) finishSessionReview(id string, expectedChoic
 		if err != nil {
 			return failedOp(err.Error())
 		}
+		session.PreparedIndex = reviewIndexDigest(s.git, repo)
+		if session.PreparedIndex == "" || validateSessionReview(s.git, session) != nil {
+			return failedOp(reviewChanged)
+		}
 		session.PreparedTree = tree
 		if err := s.store.save(session); err != nil {
 			return failedOp("Could not save the review. Check local storage and try again.")
 		}
+	}
+	if session.PreparedIndex != "" {
 		if err := s.applyReviewTree(session); err != nil {
-			session.PreparedTree = ""
+			if matchesPendingCheckout(s.git, session) {
+				return failedOp("The files are ready. Reopen this review to retry saving them.")
+			}
+			session.PreparedTree, session.PreparedIndex = "", ""
 			if err := s.store.save(session); err != nil {
 				return failedOp(reviewUnreadable)
 			}
 			return failedOp(err.Error())
 		}
 	}
+	session.PreparedIndex = ""
 	actual := s.git.RunGit(repo, "write-tree")
 	if !actual.Success || strings.TrimSpace(actual.Stdout) != session.PreparedTree {
 		return failedOp(reviewChanged)

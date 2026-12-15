@@ -738,3 +738,32 @@ func TestSyncNamesOwningWorktreeWhenReviewBlocksWrites(t *testing.T) {
 		t.Fatalf("Sync must identify the owning worktree: %+v", result)
 	}
 }
+
+func TestSyncRestartDoesNotAdoptEditsBeforeFirstReview(t *testing.T) {
+	for _, stage := range []bool{false, true} {
+		f := newDefaultSyncFixture(t, true)
+		service := newTestIntegrationService(t)
+		f.createConflict(t)
+		id, _, err := beginTestSync(t, service, f.local)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pullExpectingConflict(t, f.local)
+		file := filepath.Join(f.local, "shared.txt")
+		if err := os.WriteFile(file, []byte("edited while the app was closed\n"), 0644); err != nil {
+			t.Fatal(err)
+		}
+		if stage {
+			runGitCmd(t, f.local, "add", "shared.txt")
+		}
+		index := runGitOutput(t, f.local, "ls-files", "--stage")
+		for range 2 {
+			if !service.RecoverSessions().Success || service.GetSessionReview(id).Error == "" || service.CancelSession(id).Success || service.FinishSession(id).Success {
+				t.Fatalf("adopted external edits before the first review, staged=%t", stage)
+			}
+		}
+		if data, err := os.ReadFile(file); err != nil || string(data) != "edited while the app was closed\n" || runGitOutput(t, f.local, "ls-files", "--stage") != index {
+			t.Fatal("startup changed outside work")
+		}
+	}
+}

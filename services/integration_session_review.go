@@ -104,6 +104,26 @@ func reviewRevision(git gitAdminPathRunner, repo string) (string, error) {
 	return fmt.Sprintf("%x", hash.Sum(nil)), nil
 }
 
+func reviewIndexDigest(git gitAdminPathRunner, repo string) string {
+	entries := git.RunGit(repo, "ls-files", "--stage", "-z")
+	if !entries.Success {
+		return ""
+	}
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(entries.Stdout)))
+}
+
+// A completed checkout and an uninstalled index are a recoverable pair.
+// Neither an independently staged file nor a later edit may be adopted.
+func matchesPendingCheckout(git gitAdminPathRunner, session integrationSession) bool {
+	repo := session.OpenProjectPath
+	if session.PreparedTree == "" || session.PreparedIndex == "" || reviewIndexDigest(git, repo) != session.PreparedIndex {
+		return false
+	}
+	extra := git.RunGit(repo, "ls-files", "--others", "--exclude-standard", "-z")
+	return extra.Success && extra.Stdout == "" &&
+		git.RunGit(repo, "diff", "--quiet", "--no-ext-diff", "--no-textconv", session.PreparedTree, "--").Success
+}
+
 func validateSessionReview(git gitAdminPathRunner, session integrationSession) error {
 	if !sessionUsesOpenProject(session) || session.Review == nil || session.Review.Revision == "" ||
 		(session.State != integrationStateNeedsDecisions && session.State != integrationStateReady && session.State != integrationStateFailed) {
@@ -113,7 +133,7 @@ func validateSessionReview(git gitAdminPathRunner, session integrationSession) e
 		return fmt.Errorf(reviewChanged)
 	}
 	revision, err := reviewRevision(git, session.OpenProjectPath)
-	if err != nil || revision != session.Review.Revision {
+	if (err != nil || revision != session.Review.Revision) && !matchesPendingCheckout(git, session) {
 		return fmt.Errorf(reviewChanged)
 	}
 	return nil
@@ -289,6 +309,15 @@ func captureSessionReview(runner *CommandRunner, session *integrationSession) er
 		return fmt.Errorf(reviewUnreadable)
 	}
 	session.MergeIdentity = identity
+	// A new Sync has no prior user decisions. Until its first checkpoint,
+	// only Git's own automatic merge can establish the original contents.
+	// Older recovery records deliberately retain their staged resolutions.
+	if session.Review == nil && sessionIsDefaultSync(*session) && session.PushIdentity != "" {
+		undo := runner.RunGit(repo, "ls-files", "--resolve-undo", "-z")
+		if !undo.Success || undo.Stdout != "" || !runner.RunGit(repo, "diff", "--quiet", "--no-ext-diff", "--no-textconv", "AUTO_MERGE^{tree}", "--").Success {
+			return fmt.Errorf("The original Sync files could not be verified. Finish or cancel the merge in Git, then reopen this project.")
+		}
+	}
 	stamp, err := reviewRevision(runner, repo)
 	if err != nil {
 		return err
@@ -391,7 +420,11 @@ func (s *IntegrationSessionService) GetSessionReview(id string) SessionReview {
 		return SessionReview{Error: reviewUnreadable, Files: []SessionReviewFile{}}
 	}
 	if session.Review == nil {
-		return SessionReview{Error: reviewUnreadable, Files: []SessionReviewFile{}, Ended: reviewEnded(s.git, session)}
+		message := session.Error
+		if message == "" {
+			message = reviewUnreadable
+		}
+		return SessionReview{Error: message, Files: []SessionReviewFile{}, Ended: reviewEnded(s.git, session)}
 	}
 	review := *session.Review
 	if review.Files == nil {

@@ -675,3 +675,59 @@ func TestSessionReviewRecoversOnlyAbandonedOwnLock(t *testing.T) {
 		t.Fatal("abandoned lock prevented cancellation")
 	}
 }
+
+func TestSessionReviewRestartsBetweenCheckoutAndIndexInstall(t *testing.T) {
+	for _, action := range []string{"finish", "cancel", "edited", "staged"} {
+		t.Run(action, func(t *testing.T) {
+			service, old, _ := newRetiredMergeFixture(t)
+			repo := old.OpenProjectPath
+			if !service.RecoverSessions().Success {
+				t.Fatal("recovery failed")
+			}
+			id := old.SessionID
+			if r := service.SaveSessionChoice(id, service.GetSessionReview(id).Revision, "second.txt", "incoming"); !r.Success {
+				t.Fatal(r)
+			}
+			session, err := service.store.load(id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			session.PreparedTree, err = service.prepareReviewTree(session)
+			if err != nil {
+				t.Fatal(err)
+			}
+			session.PreparedIndex = reviewIndexDigest(service.git, repo)
+			if err := service.store.save(session); err != nil {
+				t.Fatal(err)
+			}
+			runGitCmd(t, repo, "checkout", "--theirs", "second.txt")
+			if action == "staged" {
+				runGitCmd(t, repo, "add", "shared.txt", "second.txt")
+				runGitCmd(t, repo, "restore", "--staged", "second.txt")
+			}
+			if action == "edited" {
+				if err := os.WriteFile(filepath.Join(repo, "second.txt"), []byte("external\n"), 0644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before := runGitOutput(t, repo, "ls-files", "--stage")
+			if !service.RecoverSessions().Success || revParse(t, repo, "HEAD") != old.SourceOID || runGitOutput(t, repo, "ls-files", "--stage") != before {
+				t.Fatal("startup changed the project")
+			}
+			switch action {
+			case "finish":
+				if result := service.FinishSession(id, "incoming"); !result.Success || revParse(t, repo, "HEAD^{tree}") != session.PreparedTree {
+					t.Fatalf("could not finish the exact checkout: %+v", result)
+				}
+			case "cancel":
+				if result := service.CancelSession(id); !result.Success || runGitOutput(t, repo, "status", "--porcelain") != "" {
+					t.Fatalf("failed to restore: %+v", result)
+				}
+			default:
+				if service.GetSessionReview(id).Error == "" || service.FinishSession(id, "incoming").Success || service.CancelSession(id).Success {
+					t.Fatal("adopted external changes")
+				}
+			}
+		})
+	}
+}

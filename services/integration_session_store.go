@@ -95,6 +95,7 @@ type integrationSession struct {
 	MergeIdentity string         `json:"mergeIdentity,omitempty"`
 	Review        *SessionReview `json:"review,omitempty"`
 	PushIdentity  string         `json:"pushIdentity,omitempty"`
+	PreparedIndex string         `json:"preparedIndex,omitempty"`
 	PreparedTree  string         `json:"preparedTree,omitempty"`
 
 	State      string `json:"state"`
