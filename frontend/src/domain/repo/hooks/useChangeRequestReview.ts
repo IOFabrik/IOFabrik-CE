@@ -101,7 +101,7 @@ export function useChangeRequestReview(repoPath: string | null, requests: GitHub
     const selectionId = selection.current;
     const previous = current.current;
     const sameRequest = previous.selectedChangeRequest?.number === number;
-    const retained = sameRequest && previous.changeRequestSnapshot !== null;
+    const retained = sameRequest && previous.changeRequestSnapshot ? previous.selectedChangeRequest : null;
     const known = typeof entry !== 'number' ? entry
       : sameRequest ? previous.selectedChangeRequest : requests.find(request => request.number === number);
     const active = () => id === load.current;
@@ -125,6 +125,18 @@ export function useChangeRequestReview(repoPath: string | null, requests: GitHub
       });
     };
 
+    const updateRetained = (latest: GitHubChangeRequest) => {
+      if (!retained) return false;
+      const closed = latest.state === 'CLOSED' || latest.state === 'MERGED';
+      const moved = Boolean(latest.headRefOid && latest.baseRefOid && !sameRequestTips(retained, latest));
+      if (closed || moved) setReview(state => ({
+        ...state, changeRequestStale: state.changeRequestStale || moved, isRefreshingChangeRequest: !closed,
+        selectedChangeRequest: closed ? { ...retained, state: latest.state } : retained,
+        changeRequestCheckFailed: false,
+      }));
+      return closed;
+    };
+
     // GitHub paginates a moving request. Only publish a comparison after the
     // file list, fetched commits and request metadata agree on both tips.
     const capture = async (retry: boolean): Promise<void> => {
@@ -132,16 +144,7 @@ export function useChangeRequestReview(repoPath: string | null, requests: GitHub
       if (!active()) return;
       if (!detail.success || !detail.changeRequest) return fail({ code: detail.errorCode });
       const request = detail.changeRequest;
-      if (retained && previous.selectedChangeRequest) {
-        const closed = request.state === 'CLOSED' || request.state === 'MERGED';
-        const moved = Boolean(request.headRefOid && request.baseRefOid && !sameRequestTips(previous.selectedChangeRequest, request));
-        if (closed || moved) setReview(state => ({
-          ...state, changeRequestStale: state.changeRequestStale || moved, isRefreshingChangeRequest: !closed,
-          selectedChangeRequest: closed ? { ...previous.selectedChangeRequest!, state: request.state } : state.selectedChangeRequest,
-          changeRequestCheckFailed: false,
-        }));
-        if (closed) return;
-      }
+      if (updateRetained(request)) return;
       if (!retained) setReview(state => ({ ...state, selectedChangeRequest: request }));
       const list = await ListChangeRequestFiles(repoPath, number);
       if (!active()) return;
@@ -171,6 +174,7 @@ export function useChangeRequestReview(repoPath: string | null, requests: GitHub
       const confirmation = moved ? null : await GetChangeRequest(repoPath, number).catch(() => null);
       if (!active()) return;
       if (!moved && !confirmation?.success) return fail({ code: confirmation?.errorCode ?? 'snapshot_unavailable' }, true);
+      if (confirmation?.changeRequest && updateRetained(confirmation.changeRequest)) return;
       if (!snapshot || moved || !confirmation?.changeRequest || !sameRequestTips(request, confirmation.changeRequest)) {
         if (retry) {
           setReview(state => ({ ...state, isLoadingChangeRequestDetail: true, changeRequestFiles: [],

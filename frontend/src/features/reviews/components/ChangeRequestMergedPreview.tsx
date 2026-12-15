@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
-import type { GitHubChangeRequest } from '../../../domain/repo/context/RepoContext.types';
+import type { ReviewSubject } from '../prototype/review-state';
 import { captureChangeRequestFile } from '../lib/capture-change-request';
 import type { ACDComparisonRevision, ChangeRequestMergeFile } from '../../../../bindings/iofabrik/services/models';
 import { EnsureChangeRequestFileContent } from '../../../domain/repo/services/repo-commands';
@@ -18,7 +18,7 @@ const CodeMirrorTextViewer = lazy(() => import('../../../viewers/components/text
 type Result = { error: string } | { acd: ACDComparisonRevision } | { text: string } | { media: Extract<DiffSide, { kind: 'captured-binary' }> };
 const unavailable = 'The merged file could not be verified. Try again or open the Change Request on GitHub.';
 
-async function readResult(repoPath: string, request: GitHubChangeRequest, row: ChangeRequestMergeFile, signal: AbortSignal): Promise<Result> {
+async function readResult(repoPath: string, subject: ReviewSubject, row: ChangeRequestMergeFile, signal: AbortSignal): Promise<Result> {
   const version = row.merged;
   if (!version || version.state !== 'present') return { error: version?.error || unavailable };
   const { path, ref } = version;
@@ -29,7 +29,7 @@ async function readResult(repoPath: string, request: GitHubChangeRequest, row: C
   signal.throwIfAborted();
   // Read only the prepared tree. Even when the ACD blob matches one tip,
   // its generated files can contain changes from the other branch.
-  const comparison = await captureChangeRequestFile(request, {
+  const comparison = await captureChangeRequestFile(subject, {
     repoPath, filePath: path, baseRef: ref, headRef: ref, fileStatus: 'modified',
   }, signal);
   if (comparison.error) return { error: comparison.error };
@@ -40,9 +40,9 @@ async function readResult(repoPath: string, request: GitHubChangeRequest, row: C
   return { error: unavailable };
 }
 
-export function ChangeRequestMergedPreview({ repoPath, request, row, mode, onChangeMode, routineSelection }: {
+export function ChangeRequestMergedPreview({ repoPath, subject, row, mode, onChangeMode, routineSelection }: {
   repoPath: string;
-  request: GitHubChangeRequest;
+  subject: ReviewSubject;
   row: ChangeRequestMergeFile;
   mode: PlcDisplayMode;
   onChangeMode: (mode: PlcDisplayMode) => void;
@@ -56,11 +56,11 @@ export function ChangeRequestMergedPreview({ repoPath, request, row, mode, onCha
     if (version?.state !== 'present') return;
     const controller = new AbortController();
     setResult(undefined);
-    void readResult(repoPath, request, row, controller.signal).catch(() => ({ error: unavailable })).then(next => {
+    void readResult(repoPath, subject, row, controller.signal).catch(() => ({ error: unavailable })).then(next => {
       if (!controller.signal.aborted) setResult(next);
     });
     return () => controller.abort();
-  }, [attempt, repoPath, request, row, version]);
+  }, [attempt, repoPath, subject, row, version]);
 
   const document = useMemo(() => result && 'text' in result && fileKindFromPath(path) === 'l5x'
     ? parseL5XDocument(result.text) : null, [path, result]);

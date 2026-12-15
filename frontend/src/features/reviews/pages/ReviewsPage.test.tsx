@@ -9,13 +9,15 @@ import type {
   GitHubChangeRequestFile,
 } from '../../../domain/repo/context/RepoContext.types';
 
-const { startDeviceFlow, loadChangeRequests, closeDeviceFlow, openExternalUrl, ensureFileContent, captureFile } = vi.hoisted(() => ({
+const { startDeviceFlow, loadChangeRequests, closeDeviceFlow, openExternalUrl, ensureFileContent, captureFile, readMedia, captureACD } = vi.hoisted(() => ({
   startDeviceFlow: vi.fn(),
   loadChangeRequests: vi.fn(),
   closeDeviceFlow: vi.fn(),
   openExternalUrl: vi.fn(),
   ensureFileContent: vi.fn(),
   captureFile: vi.fn(),
+  readMedia: vi.fn(),
+  captureACD: vi.fn(),
 }));
 const setSidebarCollapsed = vi.fn();
 
@@ -92,7 +94,8 @@ vi.mock('../../../domain/repo/services/repo-commands', () => ({
 
 vi.mock('../../../../bindings/iofabrik/services/gitservice', () => ({
   CaptureFileComparison: (...args: unknown[]) => ({ cancelOn: () => captureFile(...args) }),
-  CaptureACDComparison: () => ({ cancelOn: async () => ({ fileDiffs: [] }) }),
+  CaptureACDComparison: (...args: unknown[]) => ({ cancelOn: () => captureACD(...args) }),
+  ReadChangeRequestMedia: (...args: unknown[]) => ({ cancelOn: () => readMedia(...args) }),
 }));
 
 vi.mock('../../../viewers/components/text/CodeMirrorTextViewer', () => ({
@@ -192,6 +195,7 @@ describe('ReviewsPage', () => {
     repoState.isPreparingChangeRequestSnapshot = false;
     repoState.changeRequestSnapshotError = null;
     ensureFileContent.mockResolvedValue({ comparable: true, errorCode: '' });
+    captureACD.mockResolvedValue({ fileDiffs: [] });
     captureFile.mockImplementation(async (_repo, { oldRef, newRef }) => ({
       oldRevision: { state: 'present', revision: oldRef }, newRevision: { state: 'present', revision: newRef },
       fileDiff: { rawDiff: `${oldRef} to ${newRef}` },
@@ -689,22 +693,35 @@ describe('ReviewsPage', () => {
     expect(captureFile).not.toHaveBeenCalled();
   });
 
-  it('uses the verified merged media bytes and only hydrates the supplying commit', async () => {
-    openCapturedReview('panel.png');
-    const merged = { path: 'panel.png', state: 'present', ref: 'result-tree', fingerprint: 'result' };
+  it.each(['panel.png', 'valve.step', 'drawing.pdf'])('compares and previews verified media bytes for %s', async path => {
+    openCapturedReview(path);
+    const merged = { path, state: 'present', ref: 'result-tree', fingerprint: 'result' };
     repoState.changeRequestMerge = {
-      conflictCount: 0, files: [{ path: 'panel.png', merged, contentRef: 'target', contentPath: 'old.png' }],
+      conflictCount: 0, files: [{ path, merged, contentRef: 'target', contentPath: 'old.png' }],
     };
-    const revision = { state: 'present', path: 'panel.png', revision: 'result-tree',
-      binary: { success: true, data: 'YWJj', mimeType: 'image/png', size: 3 } };
-    captureFile.mockResolvedValue({ oldRevision: revision, newRevision: revision, fileDiff: { binary: true } });
+    readMedia.mockResolvedValue({ success: true, data: 'YWJj', size: 3 });
     render(<ReviewsPage />);
+    expect(await screen.findByTestId('diff-renderer')).toHaveAttribute('data-side', 'captured-binary');
+    expect(readMedia.mock.calls).toEqual([[repoState.repoPath, 'common', path], [repoState.repoPath, 'head', path]]);
     fireEvent.click(screen.getByRole('button', { name: 'Merged Preview' }));
     expect(await screen.findByTestId('diff-renderer')).toHaveAttribute('data-side', 'captured-binary');
     expect(ensureFileContent).toHaveBeenLastCalledWith(repoState.repoPath, '', '', 'target', 'old.png');
-    expect(captureFile).toHaveBeenLastCalledWith(repoState.repoPath, expect.objectContaining({
-      kind: 'local-merge', path: 'panel.png', oldRef: 'result-tree', newRef: 'result-tree',
-    }));
+    expect(readMedia).toHaveBeenLastCalledWith(repoState.repoPath, 'result-tree', path);
+    expect(captureFile).not.toHaveBeenCalled();
+  });
+
+  it('keeps a generated controller comparison mounted when only the request status changes', async () => {
+    const path = 'Mixer.preview/RSLogix5000Content/Controller.xml';
+    openCapturedReview(path);
+    showChangeRequestPreviewFiles = true;
+    render(<ReviewsPage />);
+    expect(await screen.findByTestId('diff-renderer')).toBeVisible();
+    expect(captureACD).toHaveBeenCalledWith(repoState.repoPath, expect.objectContaining({ path }));
+    repoState.selectedChangeRequest = { ...mixerRequest, state: 'CLOSED' };
+    updateRepo();
+    expect(screen.getByText(/Closed on GitHub/)).toBeVisible();
+    expect(screen.getByTestId('diff-renderer')).toBeVisible();
+    expect(ensureFileContent).toHaveBeenCalledTimes(1);
   });
 
   it('explains an unopenable file instead of mounting a viewer', async () => {

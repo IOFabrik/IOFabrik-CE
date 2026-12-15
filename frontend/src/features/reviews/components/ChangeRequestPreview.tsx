@@ -2,7 +2,8 @@ import { memo, useEffect, useMemo, useState } from 'react';
 import { AlertCircle, ExternalLink, Loader2, RefreshCw } from 'lucide-react';
 
 import type { ChangeRequestMerge } from '../../../../bindings/iofabrik/services/models';
-import { isACDPreviewSourcePath } from '../../../domain/repo/preview-path';
+import { acdComparisonPath } from '../../../viewers/components/diff/acd-comparison-path';
+import type { ReviewSubject } from '../prototype/review-state';
 import { fileKindFromPath } from '../../../shared/constants/file-types';
 import { PlcModeActions } from '../../../viewers/components/shared/PlcModeViewer';
 import type { PlcDisplayMode } from '../../../viewers/registry/diff-registry';
@@ -110,6 +111,13 @@ function PreviewProblem({
 function ChangeRequestPreview({
   repoPath, file, snapshot, isPreparingSnapshot, snapshotError, request, merge, onRetry,
 }: ChangeRequestPreviewProps): JSX.Element {
+  // Status changes must not restart reads of the displayed snapshot.
+  const { number, title, body, baseRefName, headRefName, url } = request;
+  const subject = useMemo<ReviewSubject>(() => ({
+    id: String(number), kind: 'change-request', title, description: body ?? '',
+    currentBranch: baseRefName, incomingBranch: headRefName,
+    actionLabel: 'Open on GitHub', requestUrl: url, readOnly: true,
+  }), [number, title, body, baseRefName, headRefName, url]);
   const [showMerged, setShowMerged] = useState(false);
   const [mode, setMode] = useState<PlcDisplayMode>('pretty');
   const [routine, setRoutine] = useState<string>();
@@ -128,11 +136,11 @@ function ChangeRequestPreview({
   const revision = JSON.stringify([snapshot.baseOid, snapshot.headOid, snapshot.baseTipOid]);
   const row = merge?.files.find(item => item.path === file.path);
   if (row?.conflict) {
-    return <ChangeRequestConflict key={revision} repoPath={repoPath} conflict={row.conflict} request={request} />;
+    return <ChangeRequestConflict key={revision} repoPath={repoPath} conflict={row.conflict} subject={subject} />;
   }
 
   const merged = Boolean(showMerged && row?.merged);
-  const plc = isACDPreviewSourcePath(file.path) || fileKindFromPath(file.path) === 'l5x';
+  const plc = acdComparisonPath(file.path) || fileKindFromPath(file.path) === 'l5x';
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-theme-default bg-viewer-header px-4 py-1">
@@ -151,23 +159,23 @@ function ChangeRequestPreview({
       <div className="min-h-0 flex-1">
         {merged && row ? (
           <section aria-label="Merged Preview" className="h-full">
-            <ChangeRequestMergedPreview key={revision} repoPath={repoPath} request={request} row={row} mode={mode}
+            <ChangeRequestMergedPreview key={revision} repoPath={repoPath} subject={subject} row={row} mode={mode}
               onChangeMode={setMode} routineSelection={routineSelection} />
           </section>
         ) : (
           <ChangeRequestDiff key={revision} repoPath={repoPath} file={file} snapshot={snapshot}
-            request={request} mode={mode} onChangeMode={setMode} routineSelection={routineSelection} />
+            subject={subject} mode={mode} onChangeMode={setMode} routineSelection={routineSelection} />
         )}
       </div>
     </div>
   );
 }
 
-function ChangeRequestDiff({ repoPath, file, snapshot, request, mode, onChangeMode, routineSelection }: {
+function ChangeRequestDiff({ repoPath, file, snapshot, subject, mode, onChangeMode, routineSelection }: {
   repoPath: string;
   file: GitHubChangeRequestFile;
   snapshot: ChangeRequestSnapshot;
-  request: GitHubChangeRequest;
+  subject: ReviewSubject;
   mode: PlcDisplayMode;
   onChangeMode: (mode: PlcDisplayMode) => void;
   routineSelection: { id?: string; onSelect: (id: string) => void };
@@ -183,7 +191,7 @@ function ChangeRequestDiff({ repoPath, file, snapshot, request, mode, onChangeMo
     void EnsureChangeRequestFileContent(repoPath, baseOid, oldPath, headOid, file.path).then(async result => {
       if (signal.aborted) return;
       if (!result.comparable) return setContentCheck({ state: 'blocked', code: result.errorCode });
-      const comparison = await captureChangeRequestFile(request, {
+      const comparison = await captureChangeRequestFile(subject, {
         repoPath, filePath: file.path, baseRef: baseOid, headRef: headOid,
         oldPath: file.previousPath || undefined, fileStatus: file.status, showHeader: false,
       }, signal);
@@ -192,9 +200,9 @@ function ChangeRequestDiff({ repoPath, file, snapshot, request, mode, onChangeMo
       if (!signal.aborted) setContentCheck({ state: 'blocked', code: 'snapshot_unavailable' });
     });
     return () => controller.abort();
-  }, [attempt, baseOid, file, headOid, oldPath, repoPath, request]);
+  }, [attempt, baseOid, file, headOid, oldPath, repoPath, subject]);
   if (contentCheck.state === 'blocked') {
-    return <PreviewProblem code={contentCheck.code} requestUrl={request.url} onRetry={() => setAttempt(value => value + 1)} />;
+    return <PreviewProblem code={contentCheck.code} requestUrl={subject.requestUrl} onRetry={() => setAttempt(value => value + 1)} />;
   }
   if (contentCheck.state !== 'ready') {
     return <PreviewPreparation label="Preparing this file" showProgress={isPreviewProgressFile(file.path)} />;

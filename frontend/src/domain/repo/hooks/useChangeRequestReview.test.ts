@@ -119,6 +119,19 @@ describe('Change Request review', () => {
     expect(capture).toHaveBeenCalledTimes(1);
   });
 
+  it('keeps the previous review when GitHub merges during refresh confirmation', async () => {
+    const hook = mount();
+    await act(() => hook.current.selectChangeRequest(42));
+    detail.mockResolvedValueOnce({ success: true, changeRequest: request })
+      .mockResolvedValueOnce({ success: true, changeRequest: { ...request, state: 'MERGED', baseRefOid: 'merged' } });
+    await act(() => hook.current.selectChangeRequest(42));
+    expect(hook.current.review).toMatchObject({
+      selectedChangeRequest: { state: 'MERGED', baseRefOid: 'target' }, changeRequestSnapshot: snapshot,
+      isRefreshingChangeRequest: false, changeRequestRefreshFailed: false,
+    });
+    expect(prepare).toHaveBeenCalledTimes(1);
+  });
+
   it.each(['CLOSED', 'MERGED'])('keeps the review on a failed check and then reports %s', async state => {
     const hook = mount();
     await act(() => hook.current.selectChangeRequest(42));

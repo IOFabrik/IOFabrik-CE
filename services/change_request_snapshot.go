@@ -7,11 +7,15 @@ package services
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
+	"encoding/hex"
 	"fmt"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
+
+	"iofabrik/internal/acdpair"
 )
 
 const (
@@ -257,7 +261,7 @@ func (g *GitService) EnsureChangeRequestSnapshotsLocal(
 		)
 	}
 
-	mergeBaseResult := g.runner.RunGit(repoPath, "merge-base", headOID, baseTipOID)
+	mergeBaseResult := g.runner.RunGit(repoPath, "--no-replace-objects", "merge-base", headOID, baseTipOID)
 	mergeBaseOID := trimOutput(mergeBaseResult.Stdout)
 	if !mergeBaseResult.Success || mergeBaseOID == "" {
 		return changeRequestSnapshotFailure(
@@ -435,7 +439,7 @@ func (g *GitService) inspectChangeRequestFileSide(repoPath string, ref string, p
 	}
 
 	relPath := filepath.ToSlash(strings.TrimPrefix(path, "./"))
-	blobResult := g.runner.RunGit(repoPath, "rev-parse", "--verify", "--quiet", ref+":"+relPath)
+	blobResult := g.runner.RunGit(repoPath, "--no-replace-objects", "rev-parse", "--verify", "--quiet", "--end-of-options", ref+":"+relPath)
 	blobOID := trimOutput(blobResult.Stdout)
 	if !blobResult.Success || blobOID == "" {
 		// Absent side: normal for additions and deletions.
@@ -443,7 +447,7 @@ func (g *GitService) inspectChangeRequestFileSide(repoPath string, ref string, p
 	}
 	side.Exists = true
 
-	sizeResult := g.runner.RunGit(repoPath, "cat-file", "-s", blobOID)
+	sizeResult := g.runner.RunGit(repoPath, "--no-replace-objects", "cat-file", "-s", blobOID)
 	if sizeResult.Success {
 		if parsed, err := strconv.ParseInt(trimOutput(sizeResult.Stdout), 10, 64); err == nil {
 			side.Size = parsed
@@ -452,7 +456,7 @@ func (g *GitService) inspectChangeRequestFileSide(repoPath string, ref string, p
 
 	// Only blobs small enough to be a pointer are read back.
 	if side.Size > 0 && side.Size <= changeRequestPointerProbeBytes {
-		if data, err := g.runner.RunGitRaw(repoPath, "cat-file", "blob", blobOID); err == nil && isLFSPointer(data) {
+		if data, err := g.runner.RunGitRaw(repoPath, "--no-replace-objects", "cat-file", "blob", blobOID); err == nil && isLFSPointer(data) {
 			side.IsLFS = true
 			if realSize, ok := parseLFSPointerSize(data); ok {
 				side.Size = realSize
@@ -470,6 +474,48 @@ func (g *GitService) inspectChangeRequestFileSide(repoPath string, ref string, p
 	}
 
 	return side
+}
+
+// ReadChangeRequestMedia reads a captured blob or its verified local LFS
+// payload. The current checkout's attributes and smudge filters do not apply.
+func (g *GitService) ReadChangeRequestMedia(ctx context.Context, repoPath, ref, path string) FileBase64Result {
+	failed := FileBase64Result{Error: "Could not verify this file. Try again or open the Change Request on GitHub."}
+	name, err := comparisonPath(repoPath, path)
+	if err != nil || name != path || (len(ref) != 40 && len(ref) != 64) {
+		return failed
+	}
+	if _, err := hex.DecodeString(ref); err != nil {
+		return failed
+	}
+	read := GitService{runner: (&IntegrationSessionService{git: g.runner}).localMergeRunner()}
+	entry := read.comparisonGit(ctx, repoPath, "ls-tree", "-l", "-z", ref, "--", ":(literal)"+name)
+	header, found, ok := strings.Cut(strings.TrimSuffix(entry.Stdout, "\x00"), "\t")
+	fields := strings.Fields(header)
+	if !entry.Success || !ok || found != name || len(fields) != 4 || fields[1] != "blob" || fields[0] == "120000" {
+		return failed
+	}
+	size, err := strconv.ParseInt(fields[3], 10, 64)
+	if err != nil || size < 0 || size > changeRequestMaxSideBytes {
+		return failed
+	}
+	blob := read.comparisonGit(ctx, repoPath, "cat-file", "blob", fields[2])
+	if !blob.Success || int64(len(blob.Stdout)) != size {
+		return failed
+	}
+	data := []byte(blob.Stdout)
+	if pointer, present, err := acdpair.LFSPointer(data); present {
+		if err != nil {
+			return failed
+		}
+		data, err = read.readLocalLFSPayload(ctx, repoPath, pointer, changeRequestMaxSideBytes)
+		if err != nil {
+			return failed
+		}
+	} else if isLFSPointer(data) {
+		return failed
+	}
+	return FileBase64Result{Success: true, Data: base64.StdEncoding.EncodeToString(data),
+		Size: int64(len(data)), MimeType: mimeTypeFromExt(filepath.Ext(name))}
 }
 
 // hydrateChangeRequestLFSObject fetches the LFS objects for one path at one ref
@@ -513,7 +559,7 @@ func parseLFSPointerSize(data []byte) (int64, bool) {
 // ============================================================================
 
 func (g *GitService) resolveChangeRequestCommit(repoPath string, ref string) (string, bool) {
-	result := g.runner.RunGit(repoPath, "rev-parse", "--verify", "--quiet", ref+"^{commit}")
+	result := g.runner.RunGit(repoPath, "--no-replace-objects", "rev-parse", "--verify", "--quiet", ref+"^{commit}")
 	oid := trimOutput(result.Stdout)
 	if !result.Success || oid == "" {
 		return "", false

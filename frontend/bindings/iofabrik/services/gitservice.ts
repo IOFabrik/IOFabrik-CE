@@ -762,6 +762,16 @@ export function Push(repoPath: string): $CancellablePromise<$models.OperationRes
 }
 
 /**
+ * ReadChangeRequestMedia reads a captured blob or its verified local LFS
+ * payload. The current checkout's attributes and smudge filters do not apply.
+ */
+export function ReadChangeRequestMedia(repoPath: string, ref: string, path: string): $CancellablePromise<$models.FileBase64Result> {
+    return $Call.ByID(2531425343, repoPath, ref, path).then(($result: any) => {
+        return $$createType17($result);
+    });
+}
+
+/**
  * ReadFileAtRevision returns the content of a file at a specific git revision.
  * Uses `git show <revision>:<path>` to retrieve the content.
  * The revision can be a commit hash, branch name, tag, HEAD~N, etc.

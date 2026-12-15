@@ -1,10 +1,15 @@
 package services
 
 import (
+	"bytes"
+	"encoding/base64"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"iofabrik/internal/acdpair"
 )
 
 func TestPrepareChangeRequestMergeUsesCapturedTipsAndGitHubInventory(t *testing.T) {
@@ -99,6 +104,52 @@ func TestPrepareChangeRequestMergeUsesCapturedTipsAndGitHubInventory(t *testing.
 	bad.BaseTipOID = head
 	if svc.PrepareChangeRequestMerge(project, bad, files).Error == "" {
 		t.Fatal("accepted the wrong target")
+	}
+	runGitCmd(t, project, "replace", "--graft", head, target)
+	if gitOutput(t, project, "merge-base", head, target) != target {
+		t.Fatal("test graft did not change ordinary merge-base calculation")
+	}
+	reopened := svc.EnsureChangeRequestSnapshotsLocal(project, 42, "release", head, false)
+	if !reopened.Success || reopened.Snapshot.BaseOID != base {
+		t.Fatalf("local replacement changed request history: %+v", reopened)
+	}
+	if !svc.ClearChangeRequestSnapshots(project).Success ||
+		gitOutput(t, project, "for-each-ref", "--format=%(refname)", changeRequestRefPrefix(42)) != "" {
+		t.Fatal("project cleanup left request review refs behind")
+	}
+}
+
+func TestChangeRequestMediaUsesVerifiedBytesAboveTextLimit(t *testing.T) {
+	fixture := cachedComparisonLFSFixture(t, "default")
+	body := bytes.Repeat([]byte{0xff, 0, 'x'}, 4<<20)
+	digest := acdpair.HashBytes(body)
+	objects := filepath.Dir(filepath.Dir(filepath.Dir(fixture.objects[fixture.oldRef])))
+	object := filepath.Join(objects, digest.SHA256[:2], digest.SHA256[2:4], digest.SHA256)
+	if err := os.MkdirAll(filepath.Dir(object), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(object, body, 0600); err != nil {
+		t.Fatal(err)
+	}
+	pointer := fmt.Sprintf("version https://git-lfs.github.com/spec/v1\noid sha256:%s\nsize %d\n", digest.SHA256, digest.SizeBytes)
+	const name = "valve[1].step"
+	ref := commitChangeRequestFile(t, fixture.repo, name, pointer, "Add model pointer")
+	tree := gitOutput(t, fixture.repo, "rev-parse", ref+"^{tree}")
+	svc := NewGitService()
+	media := svc.ReadChangeRequestMedia(t.Context(), fixture.repo, tree, name)
+	got, err := base64.StdEncoding.DecodeString(media.Data)
+	if err != nil || !media.Success || media.Size != digest.SizeBytes || !bytes.Equal(got, body) {
+		t.Fatalf("wrong captured model: %v, %d bytes, %s", err, media.Size, media.Error)
+	}
+	body[0] = 0
+	if err := os.WriteFile(object, body, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if svc.ReadChangeRequestMedia(t.Context(), fixture.repo, ref, name).Success {
+		t.Fatal("accepted a corrupted LFS cache")
+	}
+	if svc.ReadChangeRequestMedia(t.Context(), fixture.repo, "HEAD", name).Success {
+		t.Fatal("accepted a moving revision")
 	}
 }
 

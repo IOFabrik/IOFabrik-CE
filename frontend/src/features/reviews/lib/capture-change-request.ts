@@ -1,35 +1,51 @@
-import type { GitHubChangeRequest } from '../../../domain/repo/context/RepoContext.types';
-import { isACDPreviewSourcePath } from '../../../domain/repo/preview-path';
+import { ReadChangeRequestMedia } from '../../../../bindings/iofabrik/services/gitservice';
 import { fileKindFromPath } from '../../../shared/constants/file-types';
+import { acdComparisonPath } from '../../../viewers/components/diff/acd-comparison-path';
+import type { DiffSide } from '../../../viewers/registry/diff-registry';
 import { buildChangeRequestDiffRequest } from '../../../viewers/registry/diff-request-adapters';
-import { captureReviewComparisons } from '../prototype/review-diff-request';
-import type { ReviewFile, ReviewVersion } from '../prototype/review-state';
+import { captureReviewComparisons, type ReviewComparison } from '../prototype/review-diff-request';
+import type { ReviewSubject, ReviewVersion } from '../prototype/review-state';
+
+async function mediaSide(repoPath: string, side: DiffSide | undefined, signal: AbortSignal): Promise<DiffSide | undefined> {
+  if (side?.kind !== 'ref') return side;
+  const file = await ReadChangeRequestMedia(repoPath, side.ref, side.path).cancelOn(signal);
+  if (!file.success || !file.data) return;
+  return { kind: 'captured-binary', path: side.path, identity: side.ref,
+    payload: { base64Data: file.data, mimeType: file.mimeType, size: file.size } };
+}
 
 // A clean request compares the base to the source. A preview reads the
 // prepared tree on both sides, so it never needs the destination checkout.
 export async function captureChangeRequestFile(
-  request: GitHubChangeRequest,
+  subject: ReviewSubject,
   input: Parameters<typeof buildChangeRequestDiffRequest>[0] & { repoPath: string },
   signal: AbortSignal,
-) {
+): Promise<ReviewComparison> {
   const { repoPath, filePath, baseRef, headRef, oldPath } = input;
   const diff = buildChangeRequestDiffRequest(input);
   const state = diff.fileStatus;
+  const kind = fileKindFromPath(filePath);
+  const acd = acdComparisonPath(filePath);
+  if (!acd && (kind === 'image' || kind === 'pdf' || kind === 'model3d')) {
+    // Change Requests allow larger media than the text comparison budget.
+    // Hydration has already run against the exact supplying commits.
+    const oldSide = baseRef === headRef && !oldPath ? { kind: 'missing' as const, path: filePath }
+      : await mediaSide(repoPath, diff.oldSide, signal);
+    const newSide = await mediaSide(repoPath, diff.newSide, signal);
+    return {
+      side: 'incoming', heading: 'Diff', rawAvailable: false,
+      request: { repoPath, filePath, oldSide, newSide, cacheContents: false, showHeader: false, binary: true },
+      error: !oldSide || !newSide ? 'Could not verify this file. Try again or open the Change Request on GitHub.' : undefined,
+    };
+  }
   const before: ReviewVersion = { state: state === 'added' ? 'absent' : 'present',
     ref: baseRef, path: oldPath || filePath, fingerprint: baseRef };
   const after: ReviewVersion = { state: state === 'deleted' ? 'absent' : 'present',
     ref: headRef, path: filePath, fingerprint: headRef };
-  const kind = fileKindFromPath(filePath);
-  const format: ReviewFile['format'] = isACDPreviewSourcePath(filePath) ? 'acd'
-    : kind === 'l5x' ? 'l5x' : kind === 'image' || kind === 'pdf' || kind === 'model3d' ? 'binary' : 'text';
   const [comparison] = await captureReviewComparisons(repoPath, {
-    id: filePath, path: filePath, previousPath: oldPath, format,
+    id: filePath, path: filePath, previousPath: oldPath, format: acd ? 'acd' : kind === 'l5x' ? 'l5x' : 'text',
     status: state === 'added' || state === 'deleted' || state === 'renamed' ? state : 'modified',
     conflicted: false, base: before, current: before, incoming: after,
-  }, {
-    id: String(request.number), kind: 'change-request', title: request.title, description: request.body ?? '',
-    currentBranch: request.baseRefName, incomingBranch: request.headRefName,
-    actionLabel: 'Open on GitHub', requestUrl: request.url, readOnly: true,
-  }, signal);
+  }, subject, signal);
   return comparison;
 }
