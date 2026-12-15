@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ChangeRequestMerge } from '../../../../bindings/iofabrik/services/models';
 import type {
@@ -646,6 +646,10 @@ describe('ReviewsPage', () => {
     updateRepo();
     expect(screen.getByText(/Out of date/)).toBeVisible();
     expect(screen.getByText('source plus target')).toBeVisible();
+    for (const id of ['change-request-header', 'change-request-truncation-banner']) {
+      fireEvent.click(within(screen.getByTestId(id)).getByRole('button', { name: 'Open on GitHub' }));
+    }
+    expect(openExternalUrl.mock.calls).toEqual([[mixerRequest.url], [mixerRequest.url]]);
     fireEvent.click(screen.getByRole('button', { name: 'Refresh review' }));
     expect(repoState.selectChangeRequest).toHaveBeenCalledWith(42, 'logic.txt');
     fireEvent.click(screen.getByRole('button', { name: 'Diff' }));
@@ -740,6 +744,17 @@ describe('ReviewsPage', () => {
     expect(await screen.findByText('<Controller />')).toBeVisible();
     expect(captureFile).toHaveBeenCalledWith(repoState.repoPath, expect.objectContaining({ path, newRef: 'tree' }));
     expect(captureACD).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the GitHub handoff when a large file is missing from the local cache and cannot download', async () => {
+    openCapturedReview('panel.png');
+    ensureFileContent.mockResolvedValue({ comparable: false, errorCode: 'content_lfs_unavailable' });
+    render(<ReviewsPage />);
+    const problem = await screen.findByTestId('change-request-preview-problem');
+    expect(problem).toHaveTextContent('This file has not finished downloading');
+    fireEvent.click(within(problem).getByRole('button', { name: 'Open on GitHub' }));
+    expect(openExternalUrl).toHaveBeenCalledWith(mixerRequest.url);
+    expect(readMedia).not.toHaveBeenCalled();
   });
 
   it('explains an unopenable file instead of mounting a viewer', async () => {
