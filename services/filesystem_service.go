@@ -12,7 +12,8 @@ import (
 
 // FileSystemService provides file system operations
 type FileSystemService struct {
-	acdPreviews acdPreviewCache
+	acdPreviews       acdPreviewCache
+	checkProjectWrite func(string) error
 }
 
 // NewFileSystemService creates a new FileSystemService
@@ -651,6 +652,11 @@ func (f *FileSystemService) CopyToClipboard(text string) OpenFileResult {
 
 // MoveToTrash moves a file or directory to the system trash/recycle bin.
 func (f *FileSystemService) MoveToTrash(path string) OpenFileResult {
+	if f.checkProjectWrite != nil {
+		if err := f.checkProjectWrite(filepath.Dir(path)); err != nil {
+			return OpenFileResult{Error: err.Error()}
+		}
+	}
 	previewRelease, previewErr := previewMutationLease(path)
 	if previewErr != nil {
 		return OpenFileResult{Error: previewErr.Error()}

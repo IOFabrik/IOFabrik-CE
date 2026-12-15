@@ -64,8 +64,11 @@ export function captureSessionFile(repo: string, subject: ReviewSubject, file: S
         if (value.hasError) return { ...pair, error: value.error || 'Could not load this comparison.' };
         if (format === 'l5x') pair.request.capture = { kind: 'l5x', value };
         else pair.request.fileDiff = value.fileDiff;
-        pair.rawAvailable = !value.fileDiff.hasError;
-        if (value.fileDiff.binary) pair.error = 'A content comparison is unavailable for this binary file.';
+        pair.rawAvailable = !value.fileDiff.hasError && !value.fileDiff.binary;
+        if (value.fileDiff.binary) {
+          pair.request.binary = true;
+          pair.error = 'A content comparison is unavailable for this binary file.';
+        }
       }
     } catch {
       pair.error = 'Could not load this comparison. Try again.';

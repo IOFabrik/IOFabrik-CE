@@ -99,7 +99,7 @@ func (s *IntegrationSessionService) prepareReviewTree(session integrationSession
 	return strings.TrimSpace(tree.Stdout), nil
 }
 
-func (s *IntegrationSessionService) finishSessionReview(id string) OperationResult {
+func (s *IntegrationSessionService) finishSessionReview(id string, expectedChoices []string) OperationResult {
 	session, err := s.store.load(id)
 	if err != nil {
 		return failedOp(reviewUnreadable)
@@ -115,6 +115,20 @@ func (s *IntegrationSessionService) finishSessionReview(id string) OperationResu
 	}
 	if session.Review.Files == nil {
 		return failedOp(reviewUnreadable)
+	}
+	// The conflict list is fixed and ordered for the lifetime of the review.
+	// An older window must not commit choices that it never displayed.
+	for _, file := range session.Review.Files {
+		if !file.Conflicted {
+			continue
+		}
+		if len(expectedChoices) == 0 || expectedChoices[0] != file.Choice {
+			return failedOp("The file choices changed. Review them again before saving.")
+		}
+		expectedChoices = expectedChoices[1:]
+	}
+	if len(expectedChoices) != 0 {
+		return failedOp(reviewChanged)
 	}
 	repo := session.OpenProjectPath
 	if session.PreparedTree == "" {

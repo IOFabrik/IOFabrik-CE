@@ -113,7 +113,8 @@ export default function SessionConflictResolver({ session, renderShell }: {
   async function finish(cancel: boolean): Promise<void> {
     if (busy || savingRef.current || (blocked && !(cancel && review?.ended)) || (!cancel && outstanding > 0)) return;
     setError('');
-    const result = await (cancel ? cancelSync(review?.ended) : finishRecovery());
+    const decisions = review?.files.filter(item => item.conflicted).map(item => item.choice || '') ?? [];
+    const result = await (cancel ? cancelSync(review?.ended) : finishRecovery(...decisions));
     if (!result?.success) {
       setError(result?.error || 'Check the project and reopen this review.');
       setAttempt(n => n + 1);

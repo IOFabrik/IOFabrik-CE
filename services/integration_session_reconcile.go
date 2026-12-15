@@ -101,12 +101,11 @@ func reconcileIntegrationSessions(runner gitAdminPathRunner, store *integrationS
 						}
 					}
 				} else {
-					recovered, recoverErr := recoverCompletedDefaultSync(runner, session)
-					session = recovered
-					if recoverErr != nil {
-						session.State = integrationStateFailed
-						session.Error = "The interrupted Sync could not be verified. Use repository recovery to inspect it."
-					}
+					// Before a successful pull is checkpointed, ancestry is not
+					// proof that Sync created the current tip. Leave Git untouched
+					// and require a fresh Sync instead of offering a blind push.
+					session.State = integrationStateCancelled
+					session.Error = ""
 				}
 			}
 			session.UpdatedAt = time.Now().Unix()

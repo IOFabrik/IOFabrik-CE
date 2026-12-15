@@ -423,6 +423,7 @@ export interface MergeReviewDiffResult {
  * MergeState - Current repository operation state
  */
 export interface MergeState {
+  appMerge?: boolean;
   inMerge: boolean;
   inRebase: boolean;
   hasConflicts: boolean;

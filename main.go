@@ -65,6 +65,7 @@ func main() {
 	repoSettingsService := services.NewRepositorySettingsService()
 	fileWatcherService := services.NewFileWatcherService()
 	fileSystemService := services.NewFileSystemService()
+	lfsService := services.NewLFSService()
 	authService := services.NewAuthService()
 	debugService := services.NewDebugService()
 	localBinService := services.NewLocalBinService()
@@ -82,6 +83,7 @@ func main() {
 	integrationSessionService := services.NewIntegrationSessionService(gitService)
 	integrationSessionService.SetRepoEventBus(repoEventBus)
 	integrationSessionService.SetSettings(settingsService)
+	integrationSessionService.GuardProjectWrites(fileSystemService, previewGenerationService, lfsService)
 	progressService := services.NewProgressService(integrationSessionService)
 	progressService.SetRepoEventBus(repoEventBus)
 
@@ -97,7 +99,7 @@ func main() {
 		OnShutdown:  func() { _ = previewGenerationService.ServiceShutdown(); _ = fileWatcherService.ServiceShutdown() },
 		Services: []application.Service{
 			application.NewService(gitService),
-			application.NewService(services.NewLFSService()),
+			application.NewService(lfsService),
 			application.NewService(services.NewGitHubService()),
 			application.NewService(services.NewImageDiffService()),
 			application.NewService(settingsService),

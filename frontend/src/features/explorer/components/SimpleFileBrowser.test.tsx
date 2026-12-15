@@ -22,6 +22,7 @@ const mocks = vi.hoisted(() => ({
   syncRepo: vi.fn(),
   generatePreview: vi.fn(),
   operationBusy: false,
+  reviewPending: false,
   previewNotification: null as PreviewNotificationState | null,
   ldsdkEnabled: true,
   repoPath: '/projects/Line.1',
@@ -60,6 +61,7 @@ vi.mock('@wailsio/runtime', async (importOriginal) => ({
   Call: { ByID: mocks.backendCall },
 }));
 
+vi.mock('../../integration', () => ({ useIntegrationSession: () => ({ isSaveBlocked: mocks.reviewPending }) }));
 vi.mock('../../../context', () => ({
   useRepo: () => ({ repoPath: mocks.repoPath, repoStatus: mocks.repoStatus, initialProjectData: mocks.initialProjectData, projectWatcherReady: mocks.projectWatcherReady, syncRepo: mocks.syncRepo, isSyncing: false, refreshProjectDefaultBranch: vi.fn(), generatePreview: mocks.generatePreview, operationInProgress: mocks.operationBusy, previewNotification: mocks.previewNotification, ldsdkEnabled: mocks.ldsdkEnabled }),
   useLayout: () => ({ openExplorerTab: mocks.openExplorerTab }),
@@ -133,6 +135,7 @@ describe.each<Layout>(['grid', 'list'])('File browser in the %s layout', { timeo
     vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
     mocks.repoStatus.changedFiles = [];
     mocks.operationBusy = false;
+    mocks.reviewPending = false;
     mocks.previewNotification = null;
     mocks.ldsdkEnabled = true;
     mocks.repoPath = '/projects/Line.1';
@@ -384,8 +387,9 @@ describe.each<Layout>(['grid', 'list'])('File browser in the %s layout', { timeo
     expect(mocks.toastSuccess).not.toHaveBeenCalled();
   });
 
-  it('disables generation while a project operation is running', async () => {
-    mocks.operationBusy = true;
+  it.each(['operation', 'review'])('blocks writes during a pending %s', async blocker => {
+    mocks.operationBusy = blocker === 'operation';
+    mocks.reviewPending = blocker === 'review';
     await renderBrowser(layout, [fileEntry('Controller.ACD')]);
     const item = await openFileMenu(layout, 'Controller.ACD');
     expect(item).toHaveAttribute('aria-disabled', 'true');

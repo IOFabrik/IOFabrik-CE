@@ -273,9 +273,8 @@ func reconcileDefaultSyncPull(runner defaultSyncReconcileGit, session integratio
 	return session, true, nil
 }
 
-// recoverCompletedDefaultSync converts a captured, no-longer-merging pull into
-// an explicit-share checkpoint. This covers a restart after a conflict-free
-// pull but before ProgressService recorded or completed its automatic push.
+// recoverCompletedDefaultSync checkpoints the result immediately after a
+// successful pull. A restart can retry only this recorded result.
 func recoverCompletedDefaultSync(runner gitAdminPathRunner, session integrationSession) (integrationSession, error) {
 	currentRef := strings.TrimSpace(runner.RunGit(session.OpenProjectPath, "symbolic-ref", "--quiet", "HEAD").Stdout)
 	if currentRef != session.SourceRef {

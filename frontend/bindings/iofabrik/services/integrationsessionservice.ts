@@ -54,8 +54,8 @@ export function DetachFromBus(): $CancellablePromise<void> {
  * FinishSession saves a resolved recovery merge locally, or applies an already
  * prepared isolated result. It never starts a new merge.
  */
-export function FinishSession(sessionID: string): $CancellablePromise<$models.OperationResult> {
-    return $Call.ByID(776588937, sessionID).then(($result: any) => {
+export function FinishSession(sessionID: string, ...expectedChoices: string[]): $CancellablePromise<$models.OperationResult> {
+    return $Call.ByID(776588937, sessionID, expectedChoices).then(($result: any) => {
         return $$createType0($result);
     });
 }

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"iofabrik/internal/acdpair"
@@ -18,7 +19,7 @@ func chooseAndFinishReview(t *testing.T, service *IntegrationSessionService, id,
 	if result := service.SaveSessionChoice(id, review.Revision, name, side); !result.Success {
 		t.Fatal(result.Error)
 	}
-	return service.FinishSession(id)
+	return service.FinishSession(id, side)
 }
 
 func TestSessionReviewChoicesSurviveRestartWithoutWriting(t *testing.T) {
@@ -55,7 +56,10 @@ func TestSessionReviewChoicesSurviveRestartWithoutWriting(t *testing.T) {
 	if restored.SelectedPath != "clean.txt" || restored.Files[0].Choice != "incoming" || restored.Error != "" || runGitOutput(t, f.local, "ls-files", "--stage") != index || revParse(t, f.local, "HEAD") != before {
 		t.Fatalf("draft changed the project or was lost: %+v", restored)
 	}
-	if r := service.FinishSession(id); !r.Success {
+	if service.FinishSession(id, "current").Success || revParse(t, f.local, "HEAD") != before {
+		t.Fatal("an old review committed a different choice")
+	}
+	if r := service.FinishSession(id, "incoming"); !r.Success {
 		t.Fatal(r.Error)
 	}
 	head := revParse(t, f.local, "HEAD")
@@ -116,7 +120,15 @@ func TestSessionReviewRestartsBetweenRestoreAndCommit(t *testing.T) {
 	if !service.RecoverSessions().Success {
 		t.Fatal("startup failed")
 	}
-	service.SetApp(nil)
+	files := NewFileSystemService()
+	previews := NewPreviewGenerationService()
+	service.GuardProjectWrites(files, previews, NewLFSService())
+	if trash := files.MoveToTrash(filepath.Join(repo, "second.txt")); trash.Success || !strings.Contains(trash.Error, "review") {
+		t.Fatalf("trash bypassed review guard: %+v", trash)
+	}
+	if preview := previews.GeneratePreview(repo, "Pump.ACD", "preview"); preview.Success || !strings.Contains(preview.Error, "review") {
+		t.Fatal("review allowed competing project writes")
+	}
 	review := service.GetSessionReview(old.SessionID)
 	if !service.SaveSessionChoice(old.SessionID, review.Revision, "second.txt", "incoming").Success {
 		t.Fatal("choice failed")
@@ -146,7 +158,7 @@ func TestSessionReviewRestartsBetweenRestoreAndCommit(t *testing.T) {
 	if !service.RecoverSessions().Success || revParse(t, repo, "HEAD") != old.SourceOID {
 		t.Fatal("startup committed a prepared merge")
 	}
-	if result := service.FinishSession(old.SessionID); !result.Success || revParse(t, repo, "HEAD^{tree}") != tree {
+	if result := service.FinishSession(old.SessionID, "incoming"); !result.Success || revParse(t, repo, "HEAD^{tree}") != tree {
 		t.Fatalf("could not finish the exact staged result: %+v", result)
 	}
 }
@@ -374,5 +386,29 @@ func TestSessionReviewRechecksMissingLFSObjects(t *testing.T) {
 	r = service.GetSessionReview(id)
 	if r.Files[0].Incoming.State != "present" || r.Files[0].Choice != "current" || !service.SaveSessionChoice(id, r.Revision, "shared.txt", "incoming").Success {
 		t.Fatalf("did not refresh the original payload: %+v", r)
+	}
+}
+
+func TestSessionReviewDistinguishesLocalMergeFromOtherTools(t *testing.T) {
+	service := newTestIntegrationService(t)
+	g := service.target.(*GitService)
+	service.GuardProjectWrites(NewFileSystemService(), NewPreviewGenerationService(), NewLFSService())
+	repo := newFeatureBranchRepo(t)
+	commitFileAt(t, repo, "shared.txt", "feature\n", "feature")
+	runGitCmd(t, repo, "checkout", "main")
+	commitFileAt(t, repo, "shared.txt", "main\n", "main")
+	runGitCmd(t, repo, "checkout", "feature")
+	if r := g.StartMerge(repo, "main", "feature"); !r.Success {
+		t.Fatal(r.Error)
+	}
+	if !NewGitService().GetMergeState(repo).AppMerge {
+		t.Fatal("lost the local editor after restart")
+	}
+	runGitCmd(t, repo, "merge", "--abort")
+	if _, err := runGitAllowFail(t, repo, "merge", "feature"); err == nil {
+		t.Fatal("expected a conflict")
+	}
+	if g.GetMergeState(repo).AppMerge || g.ResolveConflictKeepOurs(repo, "shared.txt").Success || g.AbortMerge(repo).Success {
+		t.Fatal("adopted another tool's merge")
 	}
 }

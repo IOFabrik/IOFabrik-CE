@@ -124,6 +124,9 @@ type conflictStageEntry struct {
 // that can leave conflict stages in the index. It is the gate the exported
 // entry points apply; callers that already know the answer pass it instead.
 func (g *GitService) conflictOperationActive(repoPath string, includeRebase bool) bool {
+	if guard := g.runner.checkProjectWrite; guard != nil && guard(repoPath) != nil {
+		return false
+	}
 	state := g.GetMergeState(repoPath)
 	return state.InMerge || state.InSquashMerge || state.InCherryPick || state.InRevert ||
 		(includeRebase && state.InRebase)

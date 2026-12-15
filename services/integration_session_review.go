@@ -342,6 +342,12 @@ func refreshReviewVersions(git *CommandRunner, session integrationSession) error
 // external edit has paused the operation. Only the selected diff is loaded.
 func (s *IntegrationSessionService) GetSessionReview(id string) SessionReview {
 	session, err := s.store.load(id)
+	if err != nil {
+		return SessionReview{Error: reviewUnreadable, Files: []SessionReviewFile{}}
+	}
+	release := sharedRepositoryCoordinator.lockRepo(session.OpenProjectPath)
+	defer release()
+	session, err = s.store.load(id)
 	if err != nil || !sessionUsesOpenProject(session) {
 		return SessionReview{Error: reviewUnreadable, Files: []SessionReviewFile{}}
 	}

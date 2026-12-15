@@ -3265,6 +3265,7 @@ func (g *GitService) StashAndSwitchBranch(repoPath string, targetBranch string, 
 // Note: Rebase is detected for abort purposes only - users should abort and use merge workflow instead.
 type MergeState struct {
 	// Core merge state
+	AppMerge      bool   `json:"appMerge,omitempty"`
 	InMerge       bool   `json:"inMerge"`
 	InSquashMerge bool   `json:"inSquashMerge"` // .git/SQUASH_MSG exists (squash merge in progress)
 	InRebase      bool   `json:"inRebase"`      // Detected for abort only - rebase workflow is deprecated
@@ -3346,6 +3347,10 @@ func (g *GitService) GetMergeState(repoPath string) MergeState {
 				state.Message = strings.TrimSpace(string(msgData))
 			}
 		}
+	}
+
+	if state.InMerge || state.InSquashMerge {
+		state.AppMerge = g.localMergeOwner(repoPath, !state.InMerge, false)
 	}
 
 	// Check for rebase in progress (rebase-merge or rebase-apply)
@@ -3543,6 +3548,9 @@ func (g *GitService) ResolveConflictKeepTheirs(repoPath string, filePath string)
 // The local (mine) version is saved with a timestamp suffix to avoid collisions.
 // For example: file.txt becomes incoming version, file_COPY_20260115_143052.txt is local version.
 func (g *GitService) ResolveConflictKeepBoth(repoPath string, filePath string) OperationResult {
+	if guard := g.runner.checkProjectWrite; guard != nil && guard(repoPath) != nil {
+		return failedOp("Finish the current review before changing this file.")
+	}
 	previewRelease, previewErr := previewMutationLease(repoPath)
 	if previewErr != nil {
 		return failedOp(previewErr.Error())
@@ -3736,7 +3744,10 @@ func (g *GitService) StartMergeWithOptions(repoPath string, targetBranch string,
 
 	// Check if already in a merge state
 	state := g.GetMergeState(repoPath)
-	if state.InMerge {
+	if state.InMerge || state.InSquashMerge {
+		if !state.AppMerge {
+			return failedOp("Finish or cancel the current operation where it was started.")
+		}
 		conflicted, _ := g.GetConflictedFiles(repoPath)
 		if len(conflicted) > 0 {
 			return OperationResult{
@@ -3832,6 +3843,9 @@ func (g *GitService) StartMergeWithOptions(repoPath string, targetBranch string,
 	result := g.runner.RunGit(repoPath, mergeArgs...)
 
 	postMergeState := g.GetMergeState(repoPath)
+	if postMergeState.InMerge || postMergeState.InSquashMerge {
+		g.localMergeOwner(repoPath, !postMergeState.InMerge, true)
+	}
 	mergeStarted := postMergeState.InMerge || postMergeState.InSquashMerge || options.Squash
 	if options.Selective && mergeStarted {
 		if err := g.neutralizeUnselectedPaths(repoPath, unselectedPaths); err != nil {

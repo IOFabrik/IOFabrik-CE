@@ -366,6 +366,9 @@ func (s *PreviewGenerationService) publishPreview(before previewContext, output,
 			return err
 		}
 	}
+	if guard := s.runner.checkProjectWrite; guard != nil && guard(before.Root) != nil {
+		return errPreviewDiscarded
+	}
 	after, err := capturePreviewContext(s.runner, before.Root, before.Destination, before.Source)
 	if err != nil || after != before {
 		return errPreviewDiscarded

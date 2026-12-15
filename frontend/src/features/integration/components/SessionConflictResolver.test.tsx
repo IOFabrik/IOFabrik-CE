@@ -58,7 +58,7 @@ describe('Session file review', () => {
     fireEvent.click((await screen.findAllByRole('checkbox'))[0]);
     await waitFor(() => expect(save).toBeEnabled());
     fireEvent.click(save);
-    expect(api.finishRecovery).toHaveBeenCalledOnce();
+    expect(api.finishRecovery).toHaveBeenCalledExactlyOnceWith('current');
   });
 
   it('restores a choice and selected clean file, and confirms cancellation', async () => {
@@ -93,5 +93,15 @@ describe('Session file review', () => {
     expect(api.cancelSync).toHaveBeenCalledWith(true);
     expect(api.finishRecovery).not.toHaveBeenCalled();
     expect(screen.queryByRole('button', { name: 'Cancel Sync' })).not.toBeInTheDocument();
+  });
+  it('keeps verified choices available for a binary L5X without a raw comparison', async () => {
+    api.GetSessionReview.mockResolvedValue({ ...review, selectedPath: 'Pump.L5X', files: [{ ...shared, path: 'Pump.L5X' }] });
+    api.CaptureFileComparison.mockImplementation(() => ({
+      cancelOn: () => Promise.resolve({ fileDiff: { binary: true, hasError: false } }),
+    }));
+    display();
+    const boxes = await screen.findAllByRole('checkbox');
+    await waitFor(() => expect(boxes.every(box => !box.hasAttribute('disabled'))).toBe(true));
+    expect(boxes).toHaveLength(2);
   });
 });

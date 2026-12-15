@@ -307,6 +307,9 @@ func testDefaultBranchSyncRestartResumesAfterConflictFreePull(t *testing.T, know
 		t.Fatalf("test setup pushed local merge unexpectedly: got=%s want=%s", got, upstreamOID)
 	}
 
+	if needsDecisions, err := service.ReconcileSyncPull(sessionID, true); needsDecisions || err != nil {
+		t.Fatalf("record the completed pull: %v", err)
+	}
 	if result := service.RecoverSessions(); !result.Success {
 		t.Fatalf("recover sessions: %s", result.Error)
 	}
@@ -603,6 +606,9 @@ func TestSyncShareCannotReopenClosedReview(t *testing.T) {
 		t.Fatal(err)
 	}
 	runGitCmd(t, fixture.local, "pull", "--no-rebase")
+	if needsDecisions, err := service.ReconcileSyncPull(sessionID, true); needsDecisions || err != nil {
+		t.Fatalf("record the completed pull: %v", err)
+	}
 	if result := service.RecoverSessions(); !result.Success {
 		t.Fatal(result.Error)
 	}
@@ -630,5 +636,22 @@ func TestSyncShareCannotReopenClosedReview(t *testing.T) {
 	}
 	if revParse(t, fixture.remote, "release") != beforeRemote || len(service.ListSessions(fixture.local)) != 0 {
 		t.Fatal("queued sharing moved the remote or recreated the closed review")
+	}
+}
+
+func TestSyncStartingWithoutCheckpointNeverAdoptsExternalCommit(t *testing.T) {
+	service := newTestIntegrationService(t)
+	f := newDefaultSyncFixture(t, true)
+	remote := revParse(t, f.remote, "release")
+	id, _, err := beginTestSync(t, service, f.local)
+	if err != nil {
+		t.Fatal(err)
+	}
+	head := commitFileAt(t, f.local, "after.txt", "outside\n", "external save")
+	if !service.RecoverSessions().Success || service.ShareSession(id).Success || service.GetSessionState(id).Active {
+		t.Fatal("startup adopted an unverified external revision")
+	}
+	if revParse(t, f.local, "HEAD") != head || revParse(t, f.remote, "release") != remote {
+		t.Fatal("startup changed a branch")
 	}
 }

@@ -147,7 +147,7 @@ func TestRecoveredFeatureMergeRetriesAfterCommitFailure(t *testing.T) {
 	if err := os.Remove(filepath.Join(old.OpenProjectPath, ".git", "hooks", "pre-commit")); err != nil {
 		t.Fatal(err)
 	}
-	if result := service.FinishSession(old.SessionID); !result.Success {
+	if result := service.FinishSession(old.SessionID, "incoming"); !result.Success {
 		t.Fatal(result.Error)
 	}
 	if revParse(t, remote, "refs/heads/feature") != old.SourceOID {

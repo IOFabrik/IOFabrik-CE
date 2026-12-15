@@ -4455,6 +4455,7 @@ export class MergeState {
     /**
      * Core merge state
      */
+    "appMerge"?: boolean;
     "inMerge": boolean;
 
     /**
@@ -4565,10 +4566,10 @@ export class MergeState {
      * Creates a new MergeState instance from a string or object.
      */
     static createFrom($$source: any = {}): MergeState {
-        const $$createField12_0 = $$createType13;
+        const $$createField13_0 = $$createType13;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("lockFiles" in $$parsedSource) {
-            $$parsedSource["lockFiles"] = $$createField12_0($$parsedSource["lockFiles"]);
+            $$parsedSource["lockFiles"] = $$createField13_0($$parsedSource["lockFiles"]);
         }
         return new MergeState($$parsedSource as Partial<MergeState>);
     }

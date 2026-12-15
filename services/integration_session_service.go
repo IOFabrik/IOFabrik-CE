@@ -119,16 +119,30 @@ func NewIntegrationSessionService(target integrationGit) *IntegrationSessionServ
 // SetApp sets the Wails application reference for event emission.
 func (s *IntegrationSessionService) SetApp(app *application.App) {
 	s.app = app
-	// Normal project writes use GitService. Session actions use their own
-	// runner after taking the repository lock and rechecking the review.
+}
+
+// GuardProjectWrites connects ordinary project mutations to the review store.
+// The Sync and recovery runners own their own writes under the repository lock.
+//
+//wails:ignore
+func (s *IntegrationSessionService) GuardProjectWrites(files *FileSystemService, previews *PreviewGenerationService, lfs *LFSService) {
 	if g, ok := s.target.(*GitService); ok {
-		g.runner.checkProjectWrite = func(repo string) error {
-			if active, found := s.currentSession(repositoryLockKey(s.git, repo)); found && sessionUsesOpenProject(active) {
-				return fmt.Errorf("Finish or cancel the current review before changing this project.")
-			}
-			return nil
-		}
+		g.runner.checkProjectWrite = s.checkProjectWrite
 	}
+	files.checkProjectWrite = s.checkProjectWrite
+	previews.runner.checkProjectWrite = s.checkProjectWrite
+	lfs.runner.checkProjectWrite = s.checkProjectWrite
+}
+
+func (s *IntegrationSessionService) checkProjectWrite(repo string) error {
+	if active, found := s.currentSession(repositoryLockKey(s.git, repo)); found && sessionUsesOpenProject(active) {
+		return fmt.Errorf("Finish or cancel the current review before changing this project.")
+	}
+	state := (&GitService{runner: s.git}).GetMergeState(repo)
+	if (!state.AppMerge && (state.InMerge || state.InSquashMerge)) || state.InRebase || state.InAM || state.InRevert || state.InCherryPick || state.InBisect {
+		return fmt.Errorf("Finish or cancel the current operation where it was started.")
+	}
+	return nil
 }
 
 // SetRepoEventBus lets a successful Finish announce that the repository moved,
@@ -248,7 +262,7 @@ func (s *IntegrationSessionService) ListSessions(repoPath string) []IntegrationS
 
 // FinishSession saves a resolved recovery merge locally, or applies an already
 // prepared isolated result. It never starts a new merge.
-func (s *IntegrationSessionService) FinishSession(sessionID string) OperationResult {
+func (s *IntegrationSessionService) FinishSession(sessionID string, expectedChoices ...string) OperationResult {
 	done := LogMethod("IntegrationSessionService.FinishSession", map[string]interface{}{"sessionId": sessionID})
 
 	session, err := s.store.load(sessionID)
@@ -260,7 +274,7 @@ func (s *IntegrationSessionService) FinishSession(sessionID string) OperationRes
 
 	var result OperationResult
 	if sessionUsesOpenProject(session) {
-		result = s.finishSessionReview(sessionID)
+		result = s.finishSessionReview(sessionID, expectedChoices)
 	} else {
 		result = s.finish(&session)
 	}
