@@ -70,6 +70,12 @@ func prepareMergeTree(runner *CommandRunner, repo, target, source string) (*prep
 	view := read.runner.readView
 	view.repo = filepath.Join(view.directory, "worktree")
 	view.index = filepath.Join(view.directory, "index")
+	// Shallow roots belong to the common repository. Both history walks
+	// must stop there, even if an older parent happens to exist locally.
+	shallow, present, err := readComparisonMetadata(context.Background(), filepath.Join(view.commonDir, "shallow"))
+	if err != nil || present && os.WriteFile(filepath.Join(view.directory, "shallow"), shallow, 0600) != nil {
+		return nil, errMergePreparation
+	}
 	// The comparison view snapshots local overrides for working files.
 	// Only the target's committed attributes may select a merge driver here.
 	for _, name := range []string{"global-attributes", "info/attributes"} {
