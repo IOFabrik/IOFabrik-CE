@@ -9,8 +9,7 @@ import type {
 } from '../../../../bindings/iofabrik/services/models';
 import { useRepo } from '../../../context';
 import { ICON_SIZES } from '../../../shared/constants';
-import { isFileKind } from '../../../shared/constants/file-types';
-import { isImageFile } from '../../../shared/constants/file-utils';
+import { reviewCapabilities } from '../../../viewers/registry/viewer-registry';
 import { Button } from '../../../shared/ui';
 import LoadingState from '../../../shared/ui/LoadingState';
 import { ReviewWorkspace } from '../../reviews/prototype/ReviewWorkspace';
@@ -34,16 +33,14 @@ function versionFromGit(version: LocalMergeVersion): ReviewVersion {
 
 function evidenceFromGit(review: LocalMergeReview, repoPath: string): ReviewEvidence {
   const files = review.files.map((file): ReviewFile => {
-    const format = [file.path, file.current.path, file.incoming.path, file.previousPath]
-      .map(path => path?.split('.').pop()?.toLowerCase())
-      .find(extension => extension === 'acd' || extension === 'l5x') ?? 'text';
     const status = file.status === 'added' || file.status === 'deleted' || file.status === 'renamed' ? file.status : 'modified';
     return {
       id: file.path,
       path: file.path,
       previousPath: file.previousPath || undefined,
       branchPaths: { current: file.current.path, incoming: file.incoming.path },
-      format: isImageFile(file.path) || isFileKind(file.path, 'pdf') ? 'binary' : format,
+      format: file.conflicted ? reviewCapabilities(file.path, 'diff', file.current.path, file.incoming.path, file.previousPath).format
+        : reviewCapabilities(file.path).format,
       status,
       conflicted: file.conflicted,
       base: versionFromGit(file.base),

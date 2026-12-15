@@ -1,4 +1,4 @@
-import { useState, useSyncExternalStore } from 'react';
+import { useMemo, useState, useSyncExternalStore } from 'react';
 import { createReviewReads } from '../../../domain/repo/hooks/review-reads';
 import type { ReviewPresentation } from '../../../domain/repo/hooks/change-request-state';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -92,7 +92,6 @@ const repoState: {
   isInstallingPackages: false,
 };
 
-const { read } = createReviewReads(() => {});
 const watch = () => { repoState.checkChangeRequestUpdates(); };
 const repoListeners = new Set<() => void>();
 let repoRevision = 0;
@@ -110,8 +109,8 @@ vi.mock('../../../domain/repo/services/repo-commands', () => ({
 }));
 
 vi.mock('../../../../bindings/iofabrik/services/gitservice', () => ({
-  CaptureFileComparison: (...args: unknown[]) => ({ cancelOn: () => captureFile(...args) }),
-  CaptureACDComparison: (...args: unknown[]) => ({ cancelOn: () => captureACD(...args) }),
+  CaptureFileComparison: (...args: unknown[]) => captureFile(...args),
+  CaptureACDComparison: (...args: unknown[]) => captureACD(...args),
   ReadACDComparisonField: (...args: unknown[]) => {
     const pending = readACDField(...args);
     return Object.assign(pending, { cancelOn: () => pending });
@@ -139,6 +138,7 @@ vi.mock('../../../context', () => ({
   useLayout: () => ({ sidebarCollapsed, showChangeRequestPreviewFiles, setSidebarCollapsed }),
   useRepo: () => {
     useSyncExternalStore(subscribeToRepo, () => repoRevision);
+    const { read } = useMemo(() => createReviewReads(() => {}), [repoState.changeRequestSnapshot?.handle]);
     const [view, setView] = useState<ReviewPresentation>({ mode: 'pretty', merged: false });
     return { ...repoState, review: {
       state: { ...repoState, view },
@@ -717,7 +717,7 @@ describe('ReviewsPage', () => {
     updateRepo();
     fireEvent.click(screen.getByRole('button', { name: 'Merged Preview' }));
     expect(await screen.findByText('source plus target')).toBeVisible();
-    expect(captureFile).toHaveBeenCalledWith(repoState.repoPath, expect.objectContaining({ newRef: 'result-tree' }));
+    expect(captureFile).toHaveBeenCalledWith(repoState.repoPath, expect.objectContaining({ oldRef: 'result-tree', newRef: 'result-tree' }));
     expect(screen.getByText('Showing 1 of 12')).toBeVisible();
     expect(screen.getByText(/Other files have conflicts/)).toBeVisible();
     repoState.changeRequestStale = true;
@@ -734,6 +734,35 @@ describe('ReviewsPage', () => {
     expect(repoState.selectChangeRequest).toHaveBeenCalledWith(42, 'logic.txt');
     fireEvent.click(screen.getByRole('button', { name: 'Diff' }));
     expect(await screen.findByTestId('diff-renderer')).toHaveTextContent('common to head');
+  });
+
+  it('does not replace a refreshed preview with a late read of the same path', async () => {
+    openCapturedReview();
+    const prepared = (ref: string) => ({
+      files: [{ path: 'logic.txt', merged: { path: 'logic.txt', state: 'present', ref, fingerprint: ref } }], conflictCount: 0,
+    });
+    const output = (content: string) => ({
+      oldRevision: { state: 'present' }, newRevision: { state: 'present', content }, fileDiff: { binary: false },
+    });
+    repoState.changeRequestMerge = prepared('first-tree');
+    render(<ReviewsPage />);
+    await screen.findByTestId('diff-renderer');
+    let finish!: (value: unknown) => void;
+    captureFile.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    fireEvent.click(screen.getByRole('button', { name: 'Merged Preview' }));
+    await waitFor(() => expect(captureFile).toHaveBeenCalledWith(repoState.repoPath,
+      expect.objectContaining({ oldRef: 'first-tree', newRef: 'first-tree' })));
+
+    repoState.changeRequestSnapshot = { ...repoState.changeRequestSnapshot!, handle: 'replacement', baseTipOid: 'later-target' };
+    repoState.changeRequestMerge = prepared('next-tree');
+    captureFile.mockResolvedValueOnce(output('new result'));
+    updateRepo();
+    expect(await screen.findByText('new result')).toBeVisible();
+    await act(async () => { finish(output('retired result')); });
+    expect(screen.queryByText('retired result')).not.toBeInTheDocument();
+    expect(screen.getByText('new result')).toBeVisible();
+    expect(captureFile).toHaveBeenLastCalledWith(repoState.repoPath,
+      expect.objectContaining({ oldRef: 'next-tree', newRef: 'next-tree' }));
   });
 
   it('shows both branch comparisons against the same base with no local resolution controls', async () => {
