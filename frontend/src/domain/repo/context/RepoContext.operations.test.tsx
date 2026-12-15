@@ -283,6 +283,11 @@ function renderHarness(onReady: (api: ReturnType<typeof useRepo>) => void): Retu
 }
 
 describe('RepoContext project operations', () => {
+  const reviewRequest = {
+    number: 42, state: 'OPEN', isCrossRepository: false,
+    headRefName: 'work', headRefOid: 'head', baseRefName: 'main', baseRefOid: 'target',
+  };
+
   beforeEach(() => {
     vi.clearAllMocks();
     authState.isLoading = false;
@@ -361,10 +366,9 @@ describe('RepoContext project operations', () => {
 
   it('keeps a later selection when a dismissed creation finishes', async () => {
     let api: ReturnType<typeof useRepo> | null = null;
-    const request = { number: 42, baseRefName: 'main', headRefOid: 'head', isCrossRepository: false };
     let finish!: (value: unknown) => void;
     CreateChangeRequest.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
-    GetChangeRequest.mockResolvedValueOnce({ success: true, changeRequest: request });
+    GetChangeRequest.mockResolvedValueOnce({ success: true, changeRequest: reviewRequest });
     ListChangeRequestFiles.mockResolvedValueOnce({ success: true, files: [], totalFiles: 0, isTruncated: false });
     EnsureChangeRequestSnapshotsLocal.mockResolvedValueOnce({ success: false, errorCode: 'snapshot_unavailable' });
     renderHarness(value => { api = value; });
@@ -391,21 +395,20 @@ describe('RepoContext project operations', () => {
       totalFiles: 2,
       isTruncated: false,
     });
-    GetChangeRequest.mockResolvedValue({
-      success: true,
-      changeRequest: { number: 42, baseRefName: 'main', headRefOid: 'head', isCrossRepository: false },
-    });
+    GetChangeRequest.mockResolvedValue({ success: true, changeRequest: reviewRequest });
     ListChangeRequestFiles.mockResolvedValueOnce(files(path));
     EnsureChangeRequestSnapshotsLocal.mockResolvedValue({ success: false, errorCode: 'snapshot_unavailable' });
     renderHarness(value => { api = value; });
     await act(async () => { await api!.openRepo('/tmp/project'); });
     await act(async () => { await api!.review.actions.open(42); });
+    expect(api!.review.state.changeRequestSnapshotError?.code).toBe('snapshot_unavailable');
+    expect(api!.review.state.changeRequestFiles).toEqual(files(path).files);
     act(() => { api!.review.actions.selectFile(path); });
 
     let finishFiles!: (result: ReturnType<typeof files>) => void;
     ListChangeRequestFiles.mockReturnValueOnce(new Promise(resolve => { finishFiles = resolve; }));
-    let retrying!: Promise<void>;
-    act(() => { retrying = api!.review.actions.open(42, path); });
+    let retrying: Promise<void> | undefined;
+    act(() => { retrying = api!.review.actions.refresh(); });
     await waitFor(() => expect(ListChangeRequestFiles).toHaveBeenCalledTimes(2));
     expect(api!.review.state.selectedChangeRequestFilePath).toBeNull();
     if (laterSelection !== undefined) act(() => { api!.review.actions.selectFile(laterSelection); });
