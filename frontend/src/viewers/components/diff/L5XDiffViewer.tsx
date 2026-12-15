@@ -1,6 +1,6 @@
 import { lazy, memo, useCallback, useMemo, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
-import { diffDocuments, type DocumentDiff, type DocumentRevisionInput } from 'ladder-visualizer';
+import type { DocumentDiff, DocumentRevisionInput } from 'ladder-visualizer';
 import { CaptureFileComparison } from '../../../../bindings/iofabrik/services/gitservice';
 import type { ComparisonRevision, FileComparisonCapture, FileComparisonRequest } from '../../../../bindings/iofabrik/services/models';
 import { ICON_SIZES } from '../../../shared/constants';
@@ -10,6 +10,7 @@ import { Button } from '../../../shared/ui/button';
 import { useCapturedPlcReview } from './useCapturedPlcReview';
 import type { DiffRenderRequest } from '../../registry/diff-registry';
 import PlcModeViewer from '../shared/PlcModeViewer';
+import { diffL5XDocuments } from '../shared/l5x-document';
 import TextDiffViewer from './TextDiffViewer';
 import { serializeDiffSide } from './diff-side-loaders';
 import { L5XOriginalSource } from './L5XOriginalSource';
@@ -36,7 +37,7 @@ interface CapturedPair {
 
 const preparePair = (capture: FileComparisonCapture): CapturedPair => ({
   identity: capture.identity, capture,
-  comparison: diffDocuments(documentInput(capture.oldRevision), documentInput(capture.newRevision)),
+  comparison: diffL5XDocuments(documentInput(capture.oldRevision), documentInput(capture.newRevision)),
 });
 const reviewPaths = (pair: CapturedPair) => [pair.capture.oldRevision.path, pair.capture.newRevision.path];
 

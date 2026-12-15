@@ -7,6 +7,7 @@ import {
 } from 'ladder-visualizer';
 import { Button } from '../../../shared/ui/button';
 import LoadingState from '../../../shared/ui/LoadingState';
+import { plcParserOptions } from '../shared/plc-parser-options';
 import { L5XRoutineViewer } from './l5x/L5XRoutineViewer';
 import { MetadataPropertyList } from './l5x/MetadataInspector';
 import type { CapturedACDSource } from './acd-source';
@@ -28,7 +29,7 @@ export default function ACDSelectedRoutine({ index, source, selection, showRaw, 
     const controller = new AbortController();
     const { signal } = controller;
     const selectedSource = source.withSignal?.(signal) ?? source;
-    void loadExplodedPreviewRoutine(selectedSource, index, selection.id, { signal }).then(routine => {
+    void loadExplodedPreviewRoutine(selectedSource, index, selection.id, { ...plcParserOptions, signal }).then(routine => {
       if (!signal.aborted) setLoaded({ index, source, id: selection.id, result: routine });
     }, () => {
       if (!signal.aborted) setLoaded({ index, source, id: selection.id, result: 'unreadable' });

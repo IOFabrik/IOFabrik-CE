@@ -170,7 +170,7 @@ func TestComparisonBatchesFailWithoutIndividualRetries(t *testing.T) {
 func TestComparisonPointerBatchesDoNotLimitOrdinaryBlobTotal(t *testing.T) {
 	repo := createTestRepo(t)
 	defer cleanupTestRepo(t, repo)
-	for i := 0; i < maxTextViewerSize/1024+1; i++ {
+	for i := 0; i < maxComparisonMetadataBytes/1024+1; i++ {
 		writeComparisonFile(t, repo, fmt.Sprintf("small-%05d", i), fmt.Sprintf("%01024d", i))
 	}
 	runGitCmd(t, repo, "add", ".")

@@ -1,7 +1,7 @@
 import { lazy } from 'react';
 
 import { fileKindFromPath } from '../../shared/constants/file-types';
-import { isImageFile } from '../../shared/constants/file-utils';
+import { reviewCapabilities } from './viewer-registry';
 import TextDiffViewer from '../components/diff/TextDiffViewer';
 import { acdComparisonPath } from '../components/diff/acd-comparison-path';
 import { registerDiffViewer, type DiffRenderRequest } from './diff-registry';
@@ -99,6 +99,13 @@ function hasBinaryDiffSource({ repoPath, oldSide, newSide }: DiffRenderRequest):
   return oldSide?.kind === 'missing' && newSide?.kind === 'captured-binary';
 }
 
+function mediaDiff(request: DiffRenderRequest) {
+  const capabilities = reviewCapabilities(request.filePath);
+  if (capabilities.format === 'binary' && capabilities.visualDiff && hasBinaryDiffSource(request)) {
+    return capabilities.media;
+  }
+}
+
 let builtInsRegistered = false;
 
 export function ensureBuiltInDiffViewersRegistered(): void {
@@ -132,10 +139,7 @@ export function ensureBuiltInDiffViewersRegistered(): void {
     name: 'Image Diff Viewer',
     builtIn: true,
     priority: 40,
-    canHandle: (request) => {
-      const kind = fileKindFromPath(request.filePath);
-      return kind === 'image' && isImageFile(request.filePath) && hasBinaryDiffSource(request);
-    },
+    canHandle: request => mediaDiff(request) === 'image',
     component: ImageDiffEntry,
   });
 
@@ -144,10 +148,7 @@ export function ensureBuiltInDiffViewersRegistered(): void {
     name: 'PDF Diff Viewer',
     builtIn: true,
     priority: 30,
-    canHandle: (request) => {
-      const kind = fileKindFromPath(request.filePath);
-      return kind === 'pdf' && hasBinaryDiffSource(request);
-    },
+    canHandle: request => mediaDiff(request) === 'pdf',
     component: PdfDiffEntry,
   });
 
@@ -156,10 +157,7 @@ export function ensureBuiltInDiffViewersRegistered(): void {
     name: '3D Model Diff Viewer',
     builtIn: true,
     priority: 30,
-    canHandle: (request) => {
-      const kind = fileKindFromPath(request.filePath);
-      return kind === 'model3d' && !!request.repoPath;
-    },
+    canHandle: request => mediaDiff(request) === 'model3d',
     component: Model3DDiffEntry,
   });
 

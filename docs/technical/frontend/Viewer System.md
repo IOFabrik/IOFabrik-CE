@@ -4,6 +4,22 @@ The registries in `frontend/src/viewers/` select file and diff viewers for the
 main content area. Startup code registers the built-in viewers before rendering
 the app. Each registry checks matching viewers in priority order.
 
+## File size and format
+
+Go accepts up to 150,000,000 bytes per file, per revision and per generated
+patch, including resolved Git LFS content. This limit applies to browsing,
+working changes, history, Change Requests, local merge, Sync and recovery.
+Selecting a supported file loads the complete content on demand. A small
+patch cannot bypass an oversized original. A larger patch fails independently
+of the original files. Encoding for transport does not count toward the limit.
+
+`reviewCapabilities` in `viewer-registry.ts` selects the review format and
+available modes. A generated ACD file uses its project for comparisons and
+the selected file for a merged preview. The pinned ladder library caps Pretty comparisons of ACD previews at
+10 MiB per revision. Raw uses the full captured sources under the viewer
+limit. Workflow code supplies the revisions,
+file status and actions. The shared viewers own rendering.
+
 ## Architecture
 
 ```text
@@ -219,8 +235,8 @@ Full-file browsing retains its selected-content delivery. Capture size limits,
 path checks, and resource guards remain in effect
 ([#227](https://github.com/IOFabrik/IOFabrik-CE/issues/227)).
 
-Each ACD detail job shares the unchanged 100,000 XML-element and 10 MiB read
-budgets across both revisions and their dependency projections. A separate
+ACD detail jobs apply separate XML processing budgets to the two revisions
+and their dependency projections. A separate
 100,000-object guard bounds retained models. Complete original XML validation
 uses a streaming scan, independently bounded by input bytes, depth, time,
 cancellation, and token visits. Scanning a large value body does not require
@@ -604,8 +620,7 @@ Neither zero typed changes nor identical text certifies project equivalence.
 Request adapters retain `textDiffSource` separately from the file sides so
 additions and deletions identify the intended working, commit, or ref comparison.
 `CaptureFileComparison` supplies the originals and existing Git text diff in the
-same response. Working and revision text capture use the 10 MB backend limit,
-including resolved LFS content. Typed source evidence controls recovery messages.
+same response. The file size limit applies separately to each revision and the patch. Typed source evidence controls recovery messages.
 `useCapturedPlcReview` owns invalidation and explicit atomic Refresh for both L5X
 and ACD comparisons. The ordinary `TextDiffViewer` keeps its existing loaders for
 non-PLC routes.
@@ -619,7 +634,7 @@ Choose **Preview** in Explorer to inspect the generated files beside an ACD.
 **Open** and double-click launch the default app. You can browse a verified
 preview offline without installing or licensing the Logix Designer SDK.
 
-The backend captures at most 2,048 files and 10 MiB from the sibling
+The backend captures at most 2,048 files and 300 MB in total from the sibling
 `.preview` folder. It checks the publisher signature, file inventory, and ACD
 digest. The viewer adapts the verified immutable snapshot to Ladder Visualizer's
 metadata index. The common PLC shell provides a collapsible organizer and
@@ -810,12 +825,13 @@ remain available.
 
 ## Read-only text viewer
 
-`TextViewer` owns backend reads, the existing 10 MB size limit, caching and the
+`TextViewer` owns backend reads, caching and the
 working-file subscription. It lazily loads `CodeMirrorTextViewer` when text is
 needed, including full-file L5X Raw. PLC comparison originals use the same editor
 with captured text and do not invoke these file readers. The adapter in
 `components/text/read-only-editor.ts` owns editor creation, plain-text
-configuration, updates, and disposal. Text diffs continue to use their existing renderer.
+configuration, updates, and disposal. The text diff table handles small patches. Large patches and patches the table
+parser cannot read use the same editor with the complete original Git patch.
 
 The editor renders a viewport plus a buffer, shows line numbers, and leaves
 wrapping off. It uses app theme variables and observes its container through
@@ -848,7 +864,7 @@ behavioral tests; they do not establish desktop layout or performance.
 
 For desktop acceptance, compare the preceding table renderer and CodeMirror in
 the actual Wails WebView using a representative L5X file, a many-line file just
-under 10 MB and a long-line file. Record file bytes/lines/longest line, machine,
+under 150 MB and a long-line file. Record file bytes/lines/longest line, machine,
 OS, WebView and build versions. Measure cold open, cached reopen, Pretty/Raw
 switching, scrolling and external refresh. Record rendered line counts and long
 tasks. If the runtime lacks Long Tasks API support, record that limitation.

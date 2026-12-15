@@ -3,14 +3,26 @@
  * Displays unified (single column) diff view.
  * Parses raw unified diff text from git.
  */
-import { memo, useMemo } from 'react';
+import { lazy, memo, Suspense, useMemo } from 'react';
 import { parseDiff, Diff, Hunk, HunkData } from 'react-diff-view';
 import 'react-diff-view/style/index.css';
 import { cn } from '../../../shared/utils/misc';
-import { DiffRenderer } from '../../../viewers/components/shared/DiffRenderer';
-import type { DiffSide } from '../../../viewers/registry/diff-registry';
+import { DiffRenderer } from '../shared/DiffRenderer';
+import type { DiffSide } from '../../registry/diff-registry';
 
+const CodeMirrorTextViewer = lazy(() => import('../text/CodeMirrorTextViewer'));
 
+// The table creates a DOM row per line. Large patches use the complete
+// document in the viewport-based editor, including the Git header.
+function fitsPatchTable(patch: string) {
+  if (patch.length > 1_000_000) return false;
+  let index = -1;
+  for (let rows = 0; rows < 4000; rows++) {
+    index = patch.indexOf('\n', index + 1);
+    if (index < 0) return true;
+  }
+  return false;
+}
 
 interface FileDiff {
   path: string;
@@ -69,11 +81,11 @@ function DiffViewer({ fileDiff, showHeader = true, repoPath, oldSide, newSide }:
   // Parse the raw diff text using react-diff-view
   const files = useMemo(() => {
     if (!fileDiff?.rawDiff) return [];
+    if (!fitsPatchTable(fileDiff.rawDiff)) return null;
     try {
       return parseDiff(fileDiff.rawDiff, { nearbySequences: 'zip' });
-    } catch (err) {
-      console.error('Failed to parse diff:', err);
-      return [];
+    } catch {
+      return null;
     }
   }, [fileDiff?.rawDiff]);
 
@@ -121,8 +133,18 @@ function DiffViewer({ fileDiff, showHeader = true, repoPath, oldSide, newSide }:
     );
   }
 
-  // No changes
-  if (!fileDiff.rawDiff || files.length === 0 || !files[0]?.hunks?.length) {
+  if (fileDiff.rawDiff && (!files || files.length !== 1 || !files[0]?.hunks?.length)) {
+    return (
+      <div className="flex h-full min-h-0 flex-col">
+        {showHeader && <DiffHeader fileDiff={fileDiff} />}
+        <div className="min-h-0 flex-1">
+          <Suspense fallback={null}><CodeMirrorTextViewer content={fileDiff.rawDiff} /></Suspense>
+        </div>
+      </div>
+    );
+  }
+
+  if (!files?.length) {
     return (
       <div className="flex flex-col h-full">
         {showHeader && <DiffHeader fileDiff={fileDiff} />}

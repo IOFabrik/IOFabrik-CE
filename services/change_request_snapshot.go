@@ -10,12 +10,10 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"fmt"
-	"io"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"iofabrik/internal/acdpair"
 )
@@ -30,12 +28,6 @@ const (
 	// the large binary repositories this product targets.
 	changeRequestFetchTimeout = 10 * time.Minute
 	changeRequestLFSTimeout   = 10 * time.Minute
-
-	// changeRequestMaxSideBytes caps a single comparison side. Binary sides
-	// cross the Wails bridge as base64 inside JSON (roughly 1.33x the file)
-	// and are then copied into a UTF-16 JavaScript string, so an uncapped
-	// large asset freezes or crashes the window instead of rendering.
-	changeRequestMaxSideBytes int64 = 64 << 20
 
 	// changeRequestPointerProbeBytes matches isLFSPointer's own ceiling. Blobs
 	// larger than this are never LFS pointers, so we avoid reading them.
@@ -107,8 +99,6 @@ type ChangeRequestFileContentResult struct {
 	// itself ran; Comparable reports whether the content can be shown.
 	Comparable   bool  `json:"comparable"`
 	MaxSizeBytes int64 `json:"maxSizeBytes"`
-	// A small patch can remain reviewable when the full files are too large to load.
-	FileDiff *RawDiffResult `json:"fileDiff,omitempty"`
 
 	Message   string                       `json:"message,omitempty"`
 	Error     string                       `json:"error,omitempty"`
@@ -381,17 +371,13 @@ func (g *GitService) EnsureChangeRequestFileContent(
 		"newRef":   newRef,
 		"newPath":  newPath,
 	})
-	defer func() {
-		summary := contentResult
-		summary.FileDiff = nil
-		done(summary, nil)
-	}()
+	defer func() { done(contentResult, nil) }()
 
 	if strings.TrimSpace(repoPath) == "" {
 		return ChangeRequestFileContentResult{
 			Error:        "Repository path is required",
 			ErrorCode:    GitHubChangeRequestErrorInternal,
-			MaxSizeBytes: changeRequestMaxSideBytes,
+			MaxSizeBytes: maxViewerBytes,
 		}
 	}
 
@@ -406,7 +392,7 @@ func (g *GitService) EnsureChangeRequestFileContent(
 		Success:      true,
 		OldSide:      oldSide,
 		NewSide:      newSide,
-		MaxSizeBytes: changeRequestMaxSideBytes,
+		MaxSizeBytes: maxViewerBytes,
 	}
 
 	switch {
@@ -425,39 +411,8 @@ func (g *GitService) EnsureChangeRequestFileContent(
 	default:
 		result.Comparable = true
 		result.Message = "File is ready to compare"
-		if oldSide.Exists && newSide.Exists && !oldSide.IsLFS && !newSide.IsLFS &&
-			(oldSide.Size > maxTextViewerSize || newSide.Size > maxTextViewerSize) {
-			result.FileDiff = g.changeRequestTextPatch(repoPath, oldSide, newSide)
-		}
 	}
 
-	return result
-}
-
-// Compare the two exact blobs so Git cannot choose a different rename, use
-// checkout filters or include neighboring paths that match a path pattern.
-func (g *GitService) changeRequestTextPatch(repo string, old, current ChangeRequestFileSide) *RawDiffResult {
-	if !historyObjectID(old.Ref) || !historyObjectID(current.Ref) {
-		return nil
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), g.runner.Timeout)
-	defer cancel()
-	runner := (&IntegrationSessionService{git: g.runner}).localMergeRunner()
-	out := previewLimitedWriter{limit: maxTextViewerSize + 1}
-	diff := runner.runWithWriters(ctx, repo, &out, io.Discard, GitPath(),
-		"diff", "--no-ext-diff", "--no-textconv", "--no-color", "--unified=3",
-		old.Ref+":"+old.Path, current.Ref+":"+current.Path, "--")
-	if !diff.Success || out.buffer.Len() > maxTextViewerSize || !utf8.Valid(out.buffer.Bytes()) {
-		return nil
-	}
-	patch := out.String()
-	if strings.Contains(patch, "\nBinary files ") || containsLFSPointerDiff(patch) {
-		return nil
-	}
-	result := &RawDiffResult{TargetRef: old.Ref, SourceRef: current.Ref, Path: current.Path, Status: "modified", RawDiff: patch}
-	if old.Path != current.Path {
-		result.Status, result.OldPath = "renamed", old.Path
-	}
 	return result
 }
 
@@ -503,7 +458,7 @@ func (g *GitService) inspectChangeRequestFileSide(repoPath string, ref string, p
 		}
 	}
 
-	if side.Size > changeRequestMaxSideBytes {
+	if side.Size > maxViewerBytes {
 		side.TooLarge = true
 		return side
 	}
@@ -534,19 +489,18 @@ func (g *GitService) ReadChangeRequestMedia(ctx context.Context, repoPath, ref, 
 		return failed
 	}
 	size, err := strconv.ParseInt(fields[3], 10, 64)
-	if err != nil || size < 0 || size > changeRequestMaxSideBytes {
+	if err != nil || size < 0 || size > maxViewerBytes {
 		return failed
 	}
-	blob := read.comparisonGit(ctx, repoPath, "cat-file", "blob", fields[2])
-	if !blob.Success || int64(len(blob.Stdout)) != size {
+	data, err := read.comparisonViewerBytes(ctx, repoPath, "cat-file", "blob", fields[2])
+	if err != nil || int64(len(data)) != size {
 		return failed
 	}
-	data := []byte(blob.Stdout)
 	if pointer, present, err := acdpair.LFSPointer(data); present {
 		if err != nil {
 			return failed
 		}
-		data, err = read.readLocalLFSPayload(ctx, repoPath, pointer, changeRequestMaxSideBytes)
+		data, err = read.comparisonLocalLFSPayload(ctx, repoPath, pointer)
 		if err != nil {
 			return failed
 		}

@@ -1,9 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { LocalMergeFile } from '../../../../bindings/iofabrik/services/models';
-import { fileKindFromPath } from '../../../shared/constants/file-types';
+import { reviewCapabilities } from '../../../viewers/registry/viewer-registry';
 import LoadingState from '../../../shared/ui/LoadingState';
 import { DiffRenderer } from '../../../viewers/components/shared/DiffRenderer';
-import { acdComparisonPath } from '../../../viewers/components/diff/acd-comparison-path';
 import { captureChangeRequestFile, checkChangeRequestContent } from '../lib/capture-change-request';
 import { changeRequestErrorCopy } from '../lib/change-request-presentation';
 import { PairedReviewDiff, ReviewComparisonProblem } from '../prototype/PairedReviewDiff';
@@ -30,7 +29,7 @@ async function compareSide(repoPath: string, conflict: LocalMergeFile, side: Rev
     signal.throwIfAborted();
     const comparison = await captureChangeRequestFile(subject, {
       repoPath, filePath: path, oldPath: oldPath !== path ? oldPath : undefined, fileStatus: status,
-      baseRef: base.ref, headRef: version.ref, fileDiff: content?.fileDiff, showHeader: false,
+      baseRef: base.ref, headRef: version.ref, showHeader: false,
     }, signal);
     return { ...comparison, side, heading };
   } catch {
@@ -58,8 +57,7 @@ export function ChangeRequestConflict({ repoPath, conflict, subject }: {
     ]).then(result => { if (!controller.signal.aborted) setPairs(result); });
     return () => controller.abort();
   }, [attempt, conflict, repoPath, subject]);
-  const pairedPlc = useMemo(() => pairs?.every(pair =>
-    acdComparisonPath(pair.request.filePath) || fileKindFromPath(pair.request.filePath) === 'l5x'), [pairs]);
+  const pairedPlc = useMemo(() => pairs?.every(pair => reviewCapabilities(pair.request.filePath).pretty), [pairs]);
   if (!pairs) return <LoadingState message="Preparing comparisons…" />;
 
   const header = (pair: ReviewComparison) => (

@@ -3,7 +3,6 @@ package services
 import (
 	"context"
 	"fmt"
-	"io"
 	"io/fs"
 	"path/filepath"
 	"strings"
@@ -15,16 +14,12 @@ import (
 // Git LFS storage is relative to Git's common directory, including worktrees;
 // configured absolute storage is supported without guessing another cache.
 func (g *GitService) comparisonLocalLFSPayload(ctx context.Context, repo string, pointer acdpair.Digest) ([]byte, error) {
-	return g.readLocalLFSPayload(ctx, repo, pointer, maxTextViewerSize)
-}
-
-func (g *GitService) readLocalLFSPayload(ctx context.Context, repo string, pointer acdpair.Digest, limit int64) ([]byte, error) {
 	unavailable := func() ([]byte, error) { return nil, fmt.Errorf("LFS payload is unavailable") }
 	if ctx.Err() != nil || !pointer.Valid() {
 		return unavailable()
 	}
-	if pointer.SizeBytes > limit {
-		return nil, fmt.Errorf("text limit")
+	if pointer.SizeBytes > maxViewerBytes {
+		return nil, errViewerTooLarge
 	}
 	common := g.comparisonGit(ctx, repo, "rev-parse", "--path-format=absolute", "--git-common-dir")
 	directory := strings.TrimSuffix(common.Stdout, "\n")
@@ -84,7 +79,7 @@ func (g *GitService) readLocalLFSPayload(ctx context.Context, repo string, point
 		return unavailable()
 	}
 	defer file.Close()
-	data, err := io.ReadAll(io.LimitReader(previewContextReader{ctx: ctx, r: file}, pointer.SizeBytes+1))
+	data, err := readViewerBytes(previewContextReader{ctx: ctx, r: file}, pointer.SizeBytes)
 	if err != nil || ctx.Err() != nil || acdpair.HashBytes(data) != pointer {
 		return unavailable()
 	}

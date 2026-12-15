@@ -2489,7 +2489,7 @@ func TestConflictResolutionDataAndApply(t *testing.T) {
 	if !data.Success || data.ResolutionToken == "" {
 		t.Fatalf("failed to reload changed conflict: %#v", data)
 	}
-	tooLargeResult := service.ResolveConflictWithContent(repoPath, "control.txt", data.ResolutionToken, strings.Repeat("x", conflictOutputSizeLimit+1))
+	tooLargeResult := service.ResolveConflictWithContent(repoPath, "control.txt", data.ResolutionToken, strings.Repeat("x", maxViewerBytes+1))
 	if tooLargeResult.Success || !strings.Contains(tooLargeResult.Error, "too large") {
 		t.Fatalf("expected oversized apply rejection, got %#v", tooLargeResult)
 	}
@@ -2569,13 +2569,6 @@ func TestConflictResolutionDataRejectsUnsafeTextContent(t *testing.T) {
 		{name: "NUL content", base: []byte("base\x00\n"), current: []byte("current\x00\n"), incoming: []byte("incoming\x00\n"), reason: "binary-content"},
 		{name: "invalid UTF-8", base: []byte{'b', 0xff, '\n'}, current: []byte{'c', 0xff, '\n'}, incoming: []byte{'i', 0xff, '\n'}, reason: "unsupported-encoding"},
 		{name: "control bytes", base: []byte("base\x01\n"), current: []byte("current\x01\n"), incoming: []byte("incoming\x01\n"), reason: "unsupported-content"},
-		{
-			name:     "side exceeds size limit",
-			base:     append(bytes.Repeat([]byte{'b'}, conflictBlobSizeLimit+1), '\n'),
-			current:  append(bytes.Repeat([]byte{'c'}, conflictBlobSizeLimit+1), '\n'),
-			incoming: append(bytes.Repeat([]byte{'i'}, conflictBlobSizeLimit+1), '\n'),
-			reason:   "file-too-large",
-		},
 	}
 
 	for _, test := range tests {
@@ -2599,8 +2592,19 @@ func TestConflictResolutionDataRejectsLineEndingDisagreement(t *testing.T) {
 	}
 }
 
+func TestConflictResolutionDataRejectsOversizedSide(t *testing.T) {
+	requireViewerQualification(t)
+	repo := createTextConflictRepo(t, "unsafe.txt", bytes.Repeat([]byte{'b'}, maxViewerBytes+1), []byte("current\n"), []byte("incoming\n"))
+	defer cleanupTestRepo(t, repo)
+	data := NewGitService().GetConflictResolutionData(repo, "unsafe.txt")
+	if !data.Success || data.Eligible || data.IneligibleReason != ConflictReasonFileTooLarge {
+		t.Fatalf("unexpected oversized input result: success=%v eligible=%v reason=%q", data.Success, data.Eligible, data.IneligibleReason)
+	}
+}
+
 func TestConflictResolutionDataRejectsOversizedMergedOutput(t *testing.T) {
-	chunkSize := conflictOutputSizeLimit/3 + 4096
+	requireViewerQualification(t)
+	chunkSize := maxViewerBytes/3 + 4096
 	base := append(bytes.Repeat([]byte{'b'}, chunkSize), '\n')
 	current := append(bytes.Repeat([]byte{'c'}, chunkSize), '\n')
 	incoming := append(bytes.Repeat([]byte{'i'}, chunkSize), '\n')

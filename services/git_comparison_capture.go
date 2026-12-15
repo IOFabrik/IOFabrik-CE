@@ -430,12 +430,11 @@ func (g *GitService) comparisonRevision(ctx context.Context, repoPath, name, rev
 			return result
 		}
 		defer file.Close()
-		data, err := io.ReadAll(io.LimitReader(file, maxTextViewerSize+1))
+		data, err := readViewerBytes(previewContextReader{ctx: ctx, r: file}, info.Size())
 		if err != nil {
-			return result
-		}
-		if len(data) > maxTextViewerSize {
-			result.Error = "This file exceeds the 10 MB text viewer limit. Open it in the default app to inspect it."
+			if err == errViewerTooLarge {
+				result.Error = err.Error()
+			}
 			return result
 		}
 		if _, pointer, pointerErr := acdpair.LFSPointer(data); pointer && pointerErr == nil {
@@ -468,8 +467,8 @@ func (g *GitService) comparisonRevision(ctx context.Context, repoPath, name, rev
 	content, sourceKind, readErr := g.comparisonCheckoutContent(ctx, repoPath, revision, name, fields[2])
 	result.SourceKind = sourceKind
 	if readErr != nil {
-		if readErr.Error() == "text limit" {
-			result.Error = "This file exceeds the 10 MB text viewer limit. Open it in the default app to inspect it."
+		if readErr == errViewerTooLarge {
+			result.Error = errViewerTooLarge.Error()
 		}
 		if readErr.Error() == "LFS payload is unavailable" {
 			result.Error = "This file's content is unavailable. Download the project files, then reload."
@@ -633,7 +632,7 @@ func (g *GitService) captureFileComparison(ctx context.Context, repoPath string,
 	identity, _ := json.Marshal(struct {
 		Old, New ComparisonRevision
 		Files    []FileStatus
-	}{result.OldRevision, result.NewRevision, capturedFiles})
+	}{revisionIdentity(result.OldRevision), revisionIdentity(result.NewRevision), capturedFiles})
 	result.Identity = fmt.Sprintf("%x", sha256.Sum256(identity))
 	result.WatchBaseline, err = watchFence.finish(ctx)
 	if err != nil || ctx.Err() != nil {
@@ -667,4 +666,25 @@ func comparisonUsesExplicitSource(request FileComparisonRequest, files []FileSta
 		}
 	}
 	return false
+}
+
+// Hash large inputs before serializing the identity. Never build an extra
+// JSON copy of both complete originals just to fingerprint a comparison.
+func viewerDigest(value string) string {
+	if value == "" {
+		return ""
+	}
+	h := sha256.New()
+	_, _ = io.CopyN(h, strings.NewReader(value), int64(len(value)))
+	return fmt.Sprintf("%x", h.Sum(nil))
+}
+
+func revisionIdentity(rev ComparisonRevision) ComparisonRevision {
+	rev.Content = viewerDigest(rev.Content)
+	if rev.Binary != nil {
+		binary := *rev.Binary
+		binary.Data = viewerDigest(binary.Data)
+		rev.Binary = &binary
+	}
+	return rev
 }

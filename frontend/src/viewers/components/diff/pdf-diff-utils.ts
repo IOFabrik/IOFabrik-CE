@@ -1,3 +1,4 @@
+import { decodeBytes } from '../shared/base64-bytes';
 /**
  * PDF Diff Utilities — render PDF pages to ImageData and compare with pixelmatch.
  *
@@ -83,11 +84,7 @@ export async function loadPdfFromBase64(base64Data: string): Promise<PDFDocument
     throw new Error('Empty PDF data received from backend');
   }
 
-  const binaryStr = atob(base64Data);
-  const bytes = new Uint8Array(binaryStr.length);
-  for (let i = 0; i < binaryStr.length; i++) {
-    bytes[i] = binaryStr.charCodeAt(i);
-  }
+  const bytes = decodeBytes(base64Data);
 
   // Validate: PDF files must start with the %PDF- magic header
   if (
@@ -99,7 +96,7 @@ export async function loadPdfFromBase64(base64Data: string): Promise<PDFDocument
     bytes[4] !== 0x2d    // -
   ) {
     // Check if this is a Git LFS pointer that wasn't resolved
-    const header = binaryStr.substring(0, 60);
+    const header = new TextDecoder().decode(bytes.subarray(0, 60));
     if (header.startsWith('version https://git-lfs')) {
       throw new Error(
         'This file is stored in Git LFS. The actual PDF content could not be retrieved. ' +

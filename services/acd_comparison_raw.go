@@ -3,7 +3,6 @@ package services
 import (
 	"context"
 	"encoding/base64"
-	"io"
 	"io/fs"
 	"path/filepath"
 	"strings"
@@ -11,7 +10,7 @@ import (
 	"iofabrik/internal/acdpair"
 )
 
-// The additional physical originals have one query-wide bound, independent of
+// Additional physical originals have a separate bound per revision, independent of
 // context ownership. They are never retained in a browsing or symbolic-ref cache.
 type acdPhysicalBudget struct {
 	files int
@@ -73,7 +72,7 @@ func (g *GitService) captureACDPhysicalSource(ctx context.Context, repo string, 
 	}
 	budget.files++
 	reserve := func(size int64) bool {
-		if size < 0 || size > maxWorkingPreviewBytes-budget.bytes {
+		if !previewSizeFits(size, budget.bytes) {
 			result.limited = true
 			result.revision.Error = acdComparisonNotice(ACDPreviewOversized)
 			return false
@@ -151,7 +150,7 @@ func (g *GitService) captureACDPhysicalSource(ctx context.Context, repo string, 
 	if err != nil {
 		return result
 	}
-	data, err := io.ReadAll(io.LimitReader(previewContextReader{ctx, file}, expected.Size()+1))
+	data, err := readViewerBytes(previewContextReader{ctx, file}, expected.Size())
 	file.Close()
 	if err != nil || int64(len(data)) != expected.Size() {
 		result.changed = true

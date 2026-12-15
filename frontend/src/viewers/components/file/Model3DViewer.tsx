@@ -20,6 +20,7 @@ import { onEvent } from '../../../shared/runtime/events';
 import { ICON_SIZES } from '../../../shared/constants';
 import { ReadFileBase64 } from '../../../../bindings/iofabrik/services/filesystemservice';
 import type { MediaViewerProps } from '../../registry/viewer-registry';
+import { canCacheViewerMedia } from '../../registry/viewer-cache';
 import { base64ToFile } from './model3d-utils';
 import { getPathFileName } from '../shared/path-utils';
 
@@ -181,7 +182,7 @@ function Model3DViewer({ filePath, captured }: MediaViewerProps): JSX.Element {
           size = result.size ?? 0;
 
           // Cache for tab-switch performance
-          if (!captured) modelCache.set(filePath, { base64: base64Data, fileSize: size });
+          if (!captured && canCacheViewerMedia(result)) modelCache.set(filePath, { base64: base64Data, fileSize: size });
         }
 
         if (cancelled || !mountedRef.current) return;

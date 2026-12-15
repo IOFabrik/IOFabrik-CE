@@ -1,7 +1,9 @@
 package services
 
 import (
+	"context"
 	"fmt"
+	"io"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -10,11 +12,6 @@ import (
 )
 
 const (
-	// conflictQueueBlobSizeLimit is the largest conflicted blob the in-app
-	// resolver is willing to load. Larger files are queued but marked
-	// ineligible so the user is told why instead of hitting a stall.
-	conflictQueueBlobSizeLimit = 50 * 1024 * 1024
-
 	// conflictQueueSniffLimit bounds how much of a blob is inspected when
 	// deciding whether it is text or binary.
 	conflictQueueSniffLimit = 8 * 1024
@@ -109,7 +106,7 @@ type ConflictQueueEntry struct {
 // narrow so tests can supply a fake.
 type conflictQueueGit interface {
 	RunGit(repoPath string, args ...string) CommandResult
-	RunGitRaw(repoPath string, args ...string) ([]byte, error)
+	writeConflictBlob(repoPath, oid string, dst io.Writer) bool
 	RunGitWithStdin(repoPath string, stdinInput string, args ...string) CommandResult
 }
 
@@ -347,7 +344,7 @@ func classifyConflictContent(
 		return ConflictFileKindImage, ConflictIneligible, ConflictReasonImage
 	}
 
-	if largestSize > conflictQueueBlobSizeLimit || !allStageSizesKnown(path, sizes) {
+	if largestSize > maxViewerBytes || !allStageSizesKnown(path, sizes) {
 		kind := extensionKind
 		if kind == ConflictFileKindUnknown {
 			kind = ConflictFileKindText
@@ -434,6 +431,25 @@ func allStageSizesKnown(path unmergedPath, sizes map[string]int64) bool {
 	return true
 }
 
+func (r *CommandRunner) writeConflictBlob(repoPath, oid string, dst io.Writer) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), r.Timeout)
+	defer cancel()
+	return r.runWithWriters(ctx, repoPath, dst, io.Discard, GitPath(), "cat-file", "blob", oid).Success
+}
+
+// Stop the runner's stdout copy once the sample is complete, so Git need
+// not stream the rest of a large blob just to populate the conflict list.
+type conflictBlobSample struct{ previewLimitedWriter }
+
+func (w *conflictBlobSample) Write(p []byte) (int, error) {
+	before := w.buffer.Len()
+	n, err := w.previewLimitedWriter.Write(p)
+	if w.buffer.Len() == w.limit {
+		return w.limit - before, io.ErrClosedPipe
+	}
+	return n, err
+}
+
 // sniffPreferredStage reads a bounded prefix of the most representative
 // available stage: ours, then theirs, then base.
 func sniffPreferredStage(git conflictQueueGit, repoPath string, path unmergedPath) ([]byte, bool) {
@@ -442,14 +458,11 @@ func sniffPreferredStage(git conflictQueueGit, repoPath string, path unmergedPat
 		if !exists || entry.oid == "" {
 			continue
 		}
-		content, err := git.RunGitRaw(repoPath, "cat-file", "blob", entry.oid)
-		if err != nil {
-			continue
+		sample := conflictBlobSample{previewLimitedWriter{limit: conflictQueueSniffLimit}}
+		// A full sample deliberately closes the pipe. Short reads require success.
+		if git.writeConflictBlob(repoPath, entry.oid, &sample) || sample.buffer.Len() == conflictQueueSniffLimit {
+			return sample.buffer.Bytes(), true
 		}
-		if len(content) > conflictQueueSniffLimit {
-			content = content[:conflictQueueSniffLimit]
-		}
-		return content, true
 	}
 	return nil, false
 }

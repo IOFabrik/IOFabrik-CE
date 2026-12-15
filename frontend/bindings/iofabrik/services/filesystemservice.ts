@@ -96,7 +96,6 @@ export function OpenURL(url: string): $CancellablePromise<$models.OpenFileResult
  * ReadFileBase64 reads a file and returns its content as base64-encoded data.
  * Useful for serving binary files (images, etc.) to the frontend webview
  * where file:// URLs are not available.
- * Limit: 50MB max file size.
  */
 export function ReadFileBase64(path: string): $CancellablePromise<$models.ReadFileBase64Result> {
     return $Call.ByID(1232336280, path).then(($result: any) => {

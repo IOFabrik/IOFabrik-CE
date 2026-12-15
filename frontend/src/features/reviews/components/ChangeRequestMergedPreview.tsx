@@ -3,7 +3,7 @@ import type { ReviewSubject } from '../prototype/review-state';
 import { captureChangeRequestFile, checkChangeRequestContent } from '../lib/capture-change-request';
 import type { ACDComparisonRevision, ChangeRequestMergeFile, FileBase64Result } from '../../../../bindings/iofabrik/services/models';
 import { ReadChangeRequestMedia } from '../../../../bindings/iofabrik/services/gitservice';
-import { fileKindFromPath } from '../../../shared/constants/file-types';
+import { mediaViewers, reviewCapabilities } from '../../../viewers/registry/viewer-registry';
 import LoadingState from '../../../shared/ui/LoadingState';
 import { parseL5XDocument } from '../../../viewers/components/shared/l5x-document';
 import type { ACDRoutineSelection, PlcDisplayMode } from '../../../viewers/registry/diff-registry';
@@ -14,11 +14,6 @@ const CapturedACDPreview = lazy(() => import('../../../viewers/components/file/A
 const L5XDocumentViewer = lazy(() => import('../../../viewers/components/file/L5XViewer').then(module => ({ default: module.L5XDocumentViewer })));
 const CodeMirrorTextViewer = lazy(() => import('../../../viewers/components/text/CodeMirrorTextViewer'));
 
-const mediaViewers = {
-  image: lazy(() => import('../../../viewers/components/file/ImageViewer')),
-  pdf: lazy(() => import('../../../viewers/components/file/PDFViewer')),
-  model3d: lazy(() => import('../../../viewers/components/file/Model3DViewer')),
-};
 type Result = { error: string } | { acd: ACDComparisonRevision } | { text: string }
   | { kind: keyof typeof mediaViewers; media: FileBase64Result };
 const unavailable = 'The merged file could not be verified. Try again or open the Change Request on GitHub.';
@@ -32,15 +27,15 @@ async function readResult(repoPath: string, subject: ReviewSubject, row: ChangeR
     if (content && !content.comparable) return { error: changeRequestErrorCopy(content.errorCode).detail };
   }
   signal.throwIfAborted();
-  const kind = fileKindFromPath(path);
-  if (kind === 'image' || kind === 'pdf' || kind === 'model3d') {
+  const capabilities = reviewCapabilities(path, 'merged');
+  if (capabilities.format === 'binary') {
     const media = await ReadChangeRequestMedia(repoPath, ref, path).cancelOn(signal);
-    return media.success && media.data ? { kind, media } : { error: unavailable };
+    return media.success && media.data ? { kind: capabilities.media, media } : { error: unavailable };
   }
   // Read only the prepared tree. Even when the ACD blob matches one tip,
   // its generated files can contain changes from the other branch.
   const comparison = await captureChangeRequestFile(subject, {
-    repoPath, filePath: path, baseRef: ref, headRef: ref, fileStatus: 'modified',
+    repoPath, filePath: path, baseRef: ref, headRef: ref, fileStatus: 'modified', view: 'merged',
   }, signal);
   if (comparison.error) return { error: comparison.error };
   const { capture } = comparison.request;
@@ -71,7 +66,7 @@ export function ChangeRequestMergedPreview({ repoPath, subject, row, mode, onCha
     return () => controller.abort();
   }, [attempt, repoPath, subject, row, version]);
 
-  const document = useMemo(() => result && 'text' in result && fileKindFromPath(path) === 'l5x'
+  const document = useMemo(() => result && 'text' in result && reviewCapabilities(path, 'merged').format === 'l5x'
     ? parseL5XDocument(result.text) : null, [path, result]);
   const loading = <LoadingState message="Loading merged preview…" />;
   if (version?.state !== 'present') {

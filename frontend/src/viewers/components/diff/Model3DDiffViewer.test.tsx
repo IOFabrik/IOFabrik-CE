@@ -2,10 +2,12 @@ import { render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { DiffSide } from '../../registry/diff-registry';
+import { maxCachedViewerBytes } from '../../registry/viewer-cache';
+import * as modelUtils from '../file/model3d-utils';
 import { buildChangeRequestDiffRequest } from '../../registry/diff-request-adapters';
 import { DiffRenderer } from '../shared/DiffRenderer';
 import { loadBinarySide } from './diff-side-loaders';
-import {
+import Model3DDiffViewer, {
   clear3DDiffCacheForTests,
   has3DDiffCacheKeyForTests,
   invalidate3DDiffCacheForFile,
@@ -32,6 +34,20 @@ describe('Model3DDiffViewer cache invalidation', () => {
   afterEach(() => {
     clear3DDiffCacheForTests();
     vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it('displays large history models without retaining their files', async () => {
+    vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+    vi.mocked(loadBinarySide).mockResolvedValue({ base64Data: btoa('model bytes') });
+    vi.spyOn(modelUtils, 'base64ToFile').mockReturnValueOnce(new File([new Uint8Array(maxCachedViewerBytes + 1)], 'Pump.step'));
+    const filePath = 'Models/Pump.step';
+    const oldSide = { kind: 'ref', ref: 'a', path: filePath } as const;
+    const newSide = { kind: 'ref', ref: 'b', path: filePath } as const;
+    const view = render(<Model3DDiffViewer repoPath="/repo" filePath={filePath} oldSide={oldSide} newSide={newSide} />);
+    await screen.findByText('Pump.step');
+    view.unmount();
+    expect(has3DDiffCacheKeyForTests(makeCacheKey('/repo', oldSide, newSide))).toBe(false);
   });
 
   it('does not retain Change Request model bytes between revisions', async () => {

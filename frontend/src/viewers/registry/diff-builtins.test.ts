@@ -99,6 +99,7 @@ describe('diff-builtins', () => {
   it.each([
     ['Screenshots/Mixer.png', 'image'],
     ['Docs/Mixer.pdf', 'pdf'],
+    ['Models/Mixer.step', 'model-3d'],
   ])('routes captured binary bytes to the %s viewer without a repository', (filePath, viewerId) => {
     const oldSide = { kind: 'captured-binary', path: filePath, identity: 'base', payload: { base64Data: 'ZmFrZQ==' } } as const;
     const newSide = { ...oldSide, identity: 'incoming' };

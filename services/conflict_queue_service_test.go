@@ -2,6 +2,7 @@ package services
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -39,15 +40,15 @@ func (g *scriptedConflictGit) RunGit(_ string, args ...string) CommandResult {
 	return next
 }
 
-func (g *scriptedConflictGit) RunGitRaw(_ string, args ...string) ([]byte, error) {
-	if len(args) == 3 && args[0] == "cat-file" && args[1] == "blob" {
-		g.mu.Lock()
-		defer g.mu.Unlock()
-		if content, exists := g.blobs[args[2]]; exists {
-			return content, nil
-		}
+func (g *scriptedConflictGit) writeConflictBlob(_, oid string, dst io.Writer) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	content, exists := g.blobs[oid]
+	if !exists {
+		content = []byte("text")
 	}
-	return []byte("text"), nil
+	_, err := dst.Write(content)
+	return err == nil
 }
 
 func (g *scriptedConflictGit) RunGitWithStdin(_ string, stdinInput string, args ...string) CommandResult {
