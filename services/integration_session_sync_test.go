@@ -496,8 +496,46 @@ func TestUnknownSyncWithoutUpstreamPublishesSameBranch(t *testing.T) {
 	}
 }
 
+func TestSyncPublishedBranchInShallowClone(t *testing.T) {
+	fixture := newPivotIntegrationFixture(t)
+	local := filepath.Join(t.TempDir(), "shallow")
+	runGitCmd(t, filepath.Dir(local), "clone", "--no-local", "--depth=1", fixture.remotePath, local)
+	runGitCmd(t, local, "config", "user.name", "Local User")
+	runGitCmd(t, local, "config", "user.email", "local@example.com")
+	runGitCmd(t, local, "config", "push.default", "simple")
+	selectTestDefault(t, local, "main")
+	main := revParse(t, local, "HEAD")
+	runGitCmd(t, local, "checkout", "-b", "feature/pump")
+	published := commitFileAt(t, local, "local.txt", "local\n", "local change")
+	progress := NewProgressService(newTestIntegrationService(t))
+	if result := progress.SyncWithProgress(local, "publish", false, false); !result.Success {
+		t.Fatalf("first Sync failed: %+v", result)
+	}
+	if got := revParse(t, fixture.remotePath, "refs/heads/feature/pump"); got != published {
+		t.Fatalf("published %s, want %s", got, published)
+	}
+
+	peer := fixture.sharedClone
+	runGitCmd(t, peer, "fetch", "origin")
+	runGitCmd(t, peer, "checkout", "-b", "feature/pump", "origin/feature/pump")
+	incoming := commitFileAt(t, peer, "incoming.txt", "incoming\n", "peer change")
+	runGitCmd(t, peer, "push", "origin", "feature/pump")
+	if result := progress.SyncWithProgress(local, "pull-incoming", false, false); !result.Success {
+		t.Fatalf("second Sync failed: %+v", result)
+	}
+	if got := revParse(t, local, "HEAD"); got != incoming {
+		t.Fatalf("second Sync left HEAD at %s, want %s", got, incoming)
+	}
+	if got := revParse(t, fixture.remotePath, "refs/heads/main"); got != main {
+		t.Fatal("Sync changed main")
+	}
+	if got := strings.TrimSpace(runGitOutput(t, local, "config", "--get-all", "remote.origin.fetch")); got != "+refs/heads/main:refs/remotes/origin/main" {
+		t.Fatalf("Sync changed the shallow clone's fetch mapping: %q", got)
+	}
+}
+
 func TestUnknownSyncRefusesUnsavedFilesAndUnresolvedRoutes(t *testing.T) {
-	for _, problem := range []string{"unsaved", "simple-name-mismatch", "push-nothing"} {
+	for _, problem := range []string{"unsaved", "simple-name-mismatch", "narrow-name-mismatch", "multiple-upstreams", "push-nothing"} {
 		t.Run(problem, func(t *testing.T) {
 			service := newTestIntegrationService(t)
 			fixture := newDefaultSyncFixture(t, false)
@@ -511,6 +549,12 @@ func TestUnknownSyncRefusesUnsavedFilesAndUnresolvedRoutes(t *testing.T) {
 				}
 			case "simple-name-mismatch":
 				runGitCmd(t, fixture.local, "config", "push.default", "simple")
+			case "narrow-name-mismatch":
+				runGitCmd(t, fixture.local, "config", "remote.company.fetch", "+refs/heads/main:refs/remotes/company/main")
+				runGitCmd(t, fixture.local, "config", "push.default", "simple")
+				runGitCmd(t, fixture.local, "config", "push.autoSetupRemote", "true")
+			case "multiple-upstreams":
+				runGitCmd(t, fixture.local, "config", "--add", "branch.local-main.merge", "refs/heads/release")
 			case "push-nothing":
 				runGitCmd(t, fixture.local, "config", "push.default", "nothing")
 			}

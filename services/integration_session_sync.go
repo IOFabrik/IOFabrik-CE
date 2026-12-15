@@ -213,9 +213,8 @@ func resolveSyncTarget(runner *CommandRunner, repoPath string) (syncTarget, erro
 	}
 	branch := strings.TrimPrefix(target.sourceRef, "refs/heads/")
 	target.sourceOID = strings.TrimSpace(runner.RunGit(repoPath, "rev-parse", "--verify", target.sourceRef+"^{commit}").Stdout)
-	target.pullRemoteName = strings.TrimSpace(runner.RunGit(repoPath, "config", "--get", "branch."+branch+".remote").Stdout)
-	target.pullRef = strings.TrimSpace(runner.RunGit(repoPath, "config", "--get", "branch."+branch+".merge").Stdout)
-	if target.sourceOID == "" || target.pullRemoteName == "" || !strings.HasPrefix(target.pullRef, "refs/heads/") || strings.ContainsAny(target.pullRef, "\r\n") {
+	target.pullRemoteName, target.pullRef, _ = configuredBranchUpstream(runner, repoPath, branch)
+	if target.sourceOID == "" || target.pullRemoteName == "" {
 		return target, fmt.Errorf("The branch's Sync connection could not be read. Check Repository Settings and try again.")
 	}
 	target.remoteTrackingRef = strings.TrimSpace(runner.RunGit(repoPath, "for-each-ref", "--format=%(upstream)", target.sourceRef).Stdout)

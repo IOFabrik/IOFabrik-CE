@@ -46,6 +46,10 @@ A branch with an upstream pulls with merge behavior, then pushes to the resolved
 remote target. A branch without an upstream skips the pull and publishes with
 upstream tracking.
 
+In a shallow clone, Git may fetch only the default branch. After the first
+Sync publishes a work branch, later Syncs use its saved upstream even if Git
+has no local tracking ref for it. Sync leaves the clone's fetch mapping intact.
+
 ```text
 The user chooses Sync
   → Verify a remote exists
