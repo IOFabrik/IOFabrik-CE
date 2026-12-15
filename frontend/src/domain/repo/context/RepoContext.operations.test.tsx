@@ -359,23 +359,22 @@ describe('RepoContext project operations', () => {
     expect(api!.selectedChangeRequest).toBeNull();
   });
 
-  it('finishes creation while the new review is downloading its snapshot', async () => {
+  it('keeps a later selection when a dismissed creation finishes', async () => {
     let api: ReturnType<typeof useRepo> | null = null;
     const request = { number: 42, baseRefName: 'main', headRefOid: 'head', isCrossRepository: false };
-    CreateChangeRequest.mockResolvedValueOnce({ success: true, changeRequest: request });
+    let finish!: (value: unknown) => void;
+    CreateChangeRequest.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
     GetChangeRequest.mockResolvedValueOnce({ success: true, changeRequest: request });
     ListChangeRequestFiles.mockResolvedValueOnce({ success: true, files: [], totalFiles: 0, isTruncated: false });
-    let finish!: (value: unknown) => void;
-    EnsureChangeRequestSnapshotsLocal.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    EnsureChangeRequestSnapshotsLocal.mockResolvedValueOnce({ success: false, errorCode: 'snapshot_unavailable' });
     renderHarness(value => { api = value; });
     await act(async () => { await api!.openRepo('/tmp/project'); });
-    await act(async () => {
-      await api!.createChangeRequest({ sourceBranch: 'work', targetBranch: 'main', title: 'Update mixer', body: '' });
-    });
+    act(() => { void api!.createChangeRequest({ sourceBranch: 'work', targetBranch: 'main', title: 'Update', body: '' }); });
+    await act(async () => { await api!.selectChangeRequest(42); });
+    await act(async () => { finish({ success: true, changeRequest: { number: 43 } }); });
     expect(api!.isCreatingChangeRequest).toBe(false);
     expect(api!.selectedChangeRequest?.number).toBe(42);
-    expect(api!.isPreparingChangeRequestSnapshot).toBe(true);
-    await act(async () => { finish({ success: false, errorCode: 'snapshot_unavailable' }); });
+    expect(GetChangeRequest).toHaveBeenCalledTimes(1);
   });
 
   it.each([

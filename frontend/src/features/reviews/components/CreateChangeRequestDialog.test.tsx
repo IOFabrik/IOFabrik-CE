@@ -12,6 +12,7 @@ const { setActiveView, loadChangeRequestTargets, createChangeRequest, toastSucce
 const repoState = {
   loadChangeRequestTargets,
   createChangeRequest,
+  selectChangeRequest: vi.fn(),
   isCreatingChangeRequest: false,
 };
 
@@ -72,12 +73,14 @@ describe('CreateChangeRequestDialog', () => {
     await waitFor(() => expect(submit).toBeEnabled());
     fireEvent.click(submit);
     view.unmount();
-    await act(async () => { finish({ success: true }); });
+    await act(async () => { finish({ success: true, changeRequest: { number: 43 } }); });
+    expect(repoState.selectChangeRequest).not.toHaveBeenCalled();
     expect(setActiveView).not.toHaveBeenCalled();
   });
 
   it('creates the request and navigates to Reviews on success', async () => {
     const onOpenChange = vi.fn();
+    repoState.selectChangeRequest.mockReturnValueOnce(new Promise(() => {}));
     render(
       <CreateChangeRequestDialog open onOpenChange={onOpenChange} sourceBranch="feature/x" />,
     );
@@ -92,6 +95,7 @@ describe('CreateChangeRequestDialog', () => {
       title: 'Update mixer',
       body: '',
     }));
+    expect(repoState.selectChangeRequest).toHaveBeenCalledWith({ number: 5 });
     expect(setActiveView).toHaveBeenCalledWith('reviews');
     expect(onOpenChange).toHaveBeenCalledWith(false);
     expect(toastSuccess).toHaveBeenCalled();

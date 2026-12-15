@@ -42,9 +42,13 @@ const empty: ChangeRequestReview = {
   isRefreshingChangeRequest: false,
 };
 
-function sameRequestTips(request: GitHubChangeRequest, latest: GitHubChangeRequest) {
-  return request.headRefName === latest.headRefName && request.baseRefName === latest.baseRefName
-    && request.headRefOid === latest.headRefOid && request.baseRefOid === latest.baseRefOid;
+function compareRequestTips(request: GitHubChangeRequest, latest: GitHubChangeRequest) {
+  let incomplete = false;
+  for (const key of ['headRefName', 'baseRefName', 'headRefOid', 'baseRefOid'] as const) {
+    if (!latest[key]) incomplete = true;
+    else if (latest[key] !== request[key]) return 'moved';
+  }
+  return incomplete ? 'unknown' : 'same';
 }
 
 export function useChangeRequestReview(repoPath: string | null, requests: GitHubChangeRequest[]) {
@@ -83,11 +87,11 @@ export function useChangeRequestReview(repoPath: string | null, requests: GitHub
       return;
     }
     const latest = result.changeRequest;
-    const verified = Boolean(latest.headRefOid && latest.baseRefOid);
+    const tips = compareRequestTips(request, latest);
     setReview(previous => ({
       ...previous,
-      changeRequestStale: previous.changeRequestStale || (verified && !sameRequestTips(request, latest)),
-      changeRequestCheckFailed: !verified && latest.state === 'OPEN',
+      changeRequestStale: previous.changeRequestStale || tips === 'moved',
+      changeRequestCheckFailed: tips === 'unknown' && latest.state === 'OPEN',
       selectedChangeRequest: request.state === latest.state ? request : { ...request, state: latest.state },
     }));
   }, [repoPath]);
@@ -142,7 +146,7 @@ export function useChangeRequestReview(repoPath: string | null, requests: GitHub
     const updateRetained = (latest: GitHubChangeRequest) => {
       if (!retained) return false;
       const closed = latest.state === 'CLOSED' || latest.state === 'MERGED';
-      const moved = Boolean(latest.headRefOid && latest.baseRefOid && !sameRequestTips(retained, latest));
+      const moved = compareRequestTips(retained, latest) === 'moved';
       if (closed || moved) setReview(state => ({
         ...state, changeRequestStale: state.changeRequestStale || moved, isRefreshingChangeRequest: !closed,
         selectedChangeRequest: closed ? { ...retained, state: latest.state } : retained,
@@ -189,7 +193,7 @@ export function useChangeRequestReview(repoPath: string | null, requests: GitHub
       if (!active()) return;
       if (!moved && !confirmation?.success) return fail({ code: confirmation?.errorCode ?? 'snapshot_unavailable' }, true);
       if (confirmation?.changeRequest && updateRetained(confirmation.changeRequest)) return;
-      if (!snapshot || moved || !confirmation?.changeRequest || !sameRequestTips(request, confirmation.changeRequest)) {
+      if (!snapshot || moved || !confirmation?.changeRequest || compareRequestTips(request, confirmation.changeRequest) !== 'same') {
         if (retry) {
           setReview(state => ({ ...state, isLoadingChangeRequestDetail: true, changeRequestFiles: [],
             changeRequestTotalFiles: 0, isChangeRequestFilesTruncated: false }));

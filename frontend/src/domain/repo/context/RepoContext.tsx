@@ -2825,9 +2825,8 @@ const generateOperationId = useCallback((): string => {
     return FindOpenChangeRequestForBranch(repoPath ?? '', sourceBranch) as Promise<GitHubFindChangeRequestResult>;
   }, [repoPath]);
 
-  // Create a request, then refresh the list and select it so the Reviews view
-  // can open the new (or existing duplicate) request. Navigation is left to the
-  // caller so RepoContext stays free of layout concerns.
+  // Refresh the list even if the user has left the creation dialog. Only
+  // the dialog that submitted the request can decide to open it.
   const createChangeRequest = useCallback(async (
     options: GitHubCreateChangeRequestOptions,
   ): Promise<GitHubCreateChangeRequestResult> => {
@@ -2844,10 +2843,7 @@ const generateOperationId = useCallback((): string => {
     setIsCreatingChangeRequest(true);
     try {
       const result = await CreateChangeRequest(repoPath, options) as GitHubCreateChangeRequestResult;
-      if (session === repoRefreshSession.current && result.success && result.changeRequest?.number) {
-        void loadChangeRequests();
-        void selectChangeRequest(result.changeRequest);
-      }
+      if (session === repoRefreshSession.current && result.success) void loadChangeRequests();
       return result;
     } catch (error) {
       return {
@@ -2859,7 +2855,7 @@ const generateOperationId = useCallback((): string => {
     } finally {
       if (session === repoRefreshSession.current) setIsCreatingChangeRequest(false);
     }
-  }, [repoPath, loadChangeRequests, selectChangeRequest]);
+  }, [repoPath, loadChangeRequests]);
 
   // Snapshot refs are disposable caches, not user data. Clear them when a
   // repository is opened as well as when it is left, so a crash or force quit

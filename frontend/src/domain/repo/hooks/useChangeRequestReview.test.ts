@@ -58,6 +58,15 @@ describe('Change Request review', () => {
     });
   });
 
+  it.each(['focus', 'refresh'])('reports known target movement with a missing source tip on %s', async event => {
+    const hook = mount();
+    await act(() => hook.current.selectChangeRequest(42));
+    detail.mockResolvedValueOnce({ success: true, changeRequest: { ...request, headRefOid: '', baseRefOid: 'new' } });
+    list.mockRejectedValueOnce(new Error('offline'));
+    await act(() => event === 'focus' ? hook.current.checkChangeRequestUpdates() : hook.current.selectChangeRequest(42));
+    expect(hook.current.review).toMatchObject({ changeRequestStale: true, changeRequestSnapshot: snapshot });
+  });
+
   it('retries the first capture once when the target moves and rejects inconsistent file lists', async () => {
     const hook = mount();
     capture.mockResolvedValue({ success: true, snapshot: { ...snapshot, baseTipOid: 'moved' } });
