@@ -2714,11 +2714,11 @@ func (g *GitService) CreateBranchAndCheckout(repoPath string, branchName string)
 // This operation is all-or-fail: on remote failures, it attempts best-effort rollback.
 // Requires confirm=true as a safety measure.
 func (g *GitService) RenameBranch(repoPath string, oldName string, newName string, confirm bool) OperationResult {
-	previewRelease, previewErr := previewMutationLease(repoPath)
-	if previewErr != nil {
-		return failedOp(previewErr.Error())
+	g, finishWrite, guardErr := g.reserveProject(repoPath)
+	if guardErr != nil {
+		return failedOp(guardErr.Error())
 	}
-	defer previewRelease()
+	defer finishWrite()
 
 	done := LogMethod("GitService.RenameBranch", map[string]interface{}{"repoPath": repoPath, "oldName": oldName, "newName": newName, "confirm": confirm})
 	defer func() { done(nil, nil) }()
@@ -2799,11 +2799,11 @@ func (g *GitService) RenameBranch(repoPath string, oldName string, newName strin
 // DeleteBranch deletes a local branch and, when it has an upstream, deletes the remote branch too.
 // Requires confirm=true as a safety measure.
 func (g *GitService) DeleteBranch(repoPath string, branchName string, confirm bool) OperationResult {
-	previewRelease, previewErr := previewMutationLease(repoPath)
-	if previewErr != nil {
-		return failedOp(previewErr.Error())
+	g, finishWrite, guardErr := g.reserveProject(repoPath)
+	if guardErr != nil {
+		return failedOp(guardErr.Error())
 	}
-	defer previewRelease()
+	defer finishWrite()
 
 	done := LogMethod("GitService.DeleteBranch", map[string]interface{}{"repoPath": repoPath, "branchName": branchName, "confirm": confirm})
 	defer func() { done(nil, nil) }()

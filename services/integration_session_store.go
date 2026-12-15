@@ -257,7 +257,7 @@ func (s *integrationSessionStore) records(identity string) ([]integrationSession
 			continue
 		}
 		session, err := decodeIntegrationSession(payload)
-		if identity != "" && session.RepositoryCommonDir != "" && normalizeRepositoryKey(session.RepositoryCommonDir) != identity {
+		if identity != "" && filepath.IsAbs(session.RepositoryCommonDir) && normalizeRepositoryKey(session.RepositoryCommonDir) != identity {
 			continue
 		}
 		if err != nil || entry.Name() != session.SessionID+".json" {

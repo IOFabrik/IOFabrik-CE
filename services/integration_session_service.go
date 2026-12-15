@@ -321,7 +321,30 @@ func reviewLocation(git gitAdminPathRunner, session integrationSession) (path st
 			return candidate, false
 		}
 	}
-	return original, !registered
+	if session.WorktreeID == "" {
+		return original, !registered
+	}
+	// A path can be reused while a moved owner is offline. Check Git's
+	// administrative directories before treating the original as removed.
+	return original, reviewRegistrationRemoved(session)
+}
+
+func reviewRegistrationRemoved(session integrationSession) bool {
+	common := session.RepositoryCommonDir
+	if id, err := previewFileIdentity(common); err != nil || id == session.WorktreeID {
+		return false
+	}
+	root := filepath.Join(common, "worktrees")
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return os.IsNotExist(err)
+	}
+	for _, entry := range entries {
+		if id, err := previewFileIdentity(filepath.Join(root, entry.Name())); err != nil || id == session.WorktreeID {
+			return false
+		}
+	}
+	return true
 }
 
 const olderSyncGuidance = "Saved locally. Choose Keep local, then start a new Sync to check where to share this work."

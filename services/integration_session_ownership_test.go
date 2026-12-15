@@ -103,7 +103,7 @@ func TestReviewRejectsUnreadableOwnershipWithoutBlockingKnownOtherProjects(t *te
 		t.Fatal(err)
 	}
 	path, _ := s.store.sessionPath(id)
-	for _, malformed := range []string{"{", "{}", `{"schemaVersion":8,"sessionId":"` + id + `"}`} {
+	for _, malformed := range []string{"{", "{}", `{"schemaVersion":8,"repositoryCommonDir":"."}`, `{"schemaVersion":8,"sessionId":"` + id + `"}`} {
 		if err := os.WriteFile(path, []byte(malformed), 0600); err != nil {
 			t.Fatal(err)
 		}
@@ -230,5 +230,39 @@ func TestReviewRecoveryContinuesPastBusyProject(t *testing.T) {
 	}
 	if recovered, err := s.store.load(id); err != nil || recovered.State != integrationStateUpdated {
 		t.Fatal("busy project blocked an unrelated recovery", err, recovered.State)
+	}
+}
+
+func TestReviewReusedPathWithOfflineOrRemovedOwner(t *testing.T) {
+	s := newTestIntegrationService(t)
+	f := newDefaultSyncFixture(t, true)
+	f.createConflict(t)
+	root := t.TempDir()
+	original, moved := filepath.Join(root, "original"), filepath.Join(root, "moved")
+	runGitCmd(t, f.local, "worktree", "add", "-b", "linked", original)
+	runGitCmd(t, original, "branch", "--set-upstream-to=company/release", "linked")
+	if result := NewProgressService(s).syncCurrentBranch(original, "linked", false, false); result.Outcome != syncOutcomeNeedsDecisions {
+		t.Fatal(result)
+	}
+	id := s.ListSessions(original)[0].SessionID
+	runGitCmd(t, f.local, "worktree", "move", original, moved)
+	runGitCmd(t, f.local, "worktree", "add", "-b", "replacement", original)
+	before := revParse(t, original, "HEAD")
+	if err := os.Rename(moved, moved+"-offline"); err != nil {
+		t.Fatal(err)
+	}
+	if s.CancelSession(id, "ended").Success || s.checkProjectWrite(original) == nil {
+		t.Fatal("an offline owner lost its review")
+	}
+	if err := os.Rename(moved+"-offline", moved); err != nil {
+		t.Fatal(err)
+	}
+	runGitCmd(t, f.local, "worktree", "remove", moved)
+	if len(s.ListSessions(f.local)) != 1 || !s.GetSessionReview(id).Ended || s.CancelSession(id, "draft").Success ||
+		!s.CancelSession(id, "ended").Success || s.checkProjectWrite(original) != nil {
+		t.Fatal("could not close just the removed owner's review")
+	}
+	if revParse(t, original, "HEAD") != before || runGitOutput(t, original, "status", "--porcelain") != "" {
+		t.Fatal("closing the review changed the replacement worktree")
 	}
 }
