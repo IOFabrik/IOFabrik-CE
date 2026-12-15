@@ -2,6 +2,7 @@ package services
 
 import (
 	"encoding/base64"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -337,40 +338,10 @@ func (f *FileSystemService) OpenFile(path string) OpenFileResult {
 		}
 	}
 
-	var cmd *exec.Cmd
-
-	switch runtime.GOOS {
-	case "darwin":
-		// macOS: use 'open' command
-		cmd = exec.Command("open", path)
-	case "linux":
-		// Linux: use 'xdg-open' command
-		cmd = exec.Command("xdg-open", path)
-	case "windows":
-		// Windows: use 'cmd /c start' command
-		cmd = exec.Command("cmd", "/c", "start", "", path)
-	default:
-		return OpenFileResult{
-			Success: false,
-			Error:   "Unsupported operating system",
-		}
+	if err := openAssociatedFile(path); err != nil {
+		return OpenFileResult{Error: "Could not open the file. Check its default app and try again."}
 	}
-
-	if runtime.GOOS == "windows" {
-		cmd.SysProcAttr = hideWindowAttr()
-	}
-
-	err := cmd.Start()
-	if err != nil {
-		return OpenFileResult{
-			Success: false,
-			Error:   "Failed to open file: " + err.Error(),
-		}
-	}
-
-	return OpenFileResult{
-		Success: true,
-	}
+	return OpenFileResult{Success: true}
 }
 
 // GetParentDirectory returns the parent directory of the given path
@@ -573,81 +544,13 @@ func (f *FileSystemService) CopyToClipboard(text string) OpenFileResult {
 		}
 	}
 
-	var cmd *exec.Cmd
-
-	switch runtime.GOOS {
-	case "darwin":
-		// macOS: use pbcopy
-		cmd = exec.Command("pbcopy")
-	case "linux":
-		// Linux: try xclip or xsel
-		if _, err := exec.LookPath("xclip"); err == nil {
-			cmd = exec.Command("xclip", "-selection", "clipboard")
-		} else if _, err := exec.LookPath("xsel"); err == nil {
-			cmd = exec.Command("xsel", "--clipboard", "--input")
-		} else {
-			return OpenFileResult{
-				Success: false,
-				Error:   "No clipboard tool found (install xclip or xsel)",
-			}
+	if err := copyClipboardText(text); err != nil {
+		if runtime.GOOS == "linux" && errors.Is(err, exec.ErrNotFound) {
+			return OpenFileResult{Error: "Could not copy to the clipboard. Install xclip or xsel, then try again."}
 		}
-	case "windows":
-		// Windows: use clip command
-		cmd = exec.Command("cmd", "/c", "echo|set /p="+text+"|clip")
-		cmd.SysProcAttr = hideWindowAttr()
-		// For Windows, we can just run directly without stdin
-		err := cmd.Run()
-		if err != nil {
-			return OpenFileResult{
-				Success: false,
-				Error:   "Failed to copy to clipboard: " + err.Error(),
-			}
-		}
-		return OpenFileResult{
-			Success: true,
-		}
-	default:
-		return OpenFileResult{
-			Success: false,
-			Error:   "Unsupported operating system",
-		}
+		return OpenFileResult{Error: "Could not copy to the clipboard. Try again."}
 	}
-
-	// Set up stdin pipe for the command
-	stdin, err := cmd.StdinPipe()
-	if err != nil {
-		return OpenFileResult{
-			Success: false,
-			Error:   "Failed to create pipe: " + err.Error(),
-		}
-	}
-
-	if err := cmd.Start(); err != nil {
-		return OpenFileResult{
-			Success: false,
-			Error:   "Failed to start clipboard command: " + err.Error(),
-		}
-	}
-
-	// Write the text to stdin
-	if _, err := stdin.Write([]byte(text)); err != nil {
-		return OpenFileResult{
-			Success: false,
-			Error:   "Failed to write to clipboard: " + err.Error(),
-		}
-	}
-	stdin.Close()
-
-	if err := cmd.Wait(); err != nil {
-		return OpenFileResult{
-			Success: false,
-			Error:   "Clipboard command failed: " + err.Error(),
-		}
-	}
-
-	return OpenFileResult{
-		Success: true,
-	}
+	return OpenFileResult{Success: true}
 }
 
 // MoveToTrash moves a file or directory to the system trash/recycle bin.
@@ -679,74 +582,11 @@ func (f *FileSystemService) MoveToTrash(path string) OpenFileResult {
 		}
 	}
 
-	var cmd *exec.Cmd
-
-	switch runtime.GOOS {
-	case "darwin":
-		// macOS: coerce POSIX path to alias, then delete in Finder (moves to Trash)
-		cmd = exec.Command(
-			"osascript",
-			"-e", "on run argv",
-			"-e", "set p to POSIX file (item 1 of argv) as alias",
-			"-e", "tell application \"Finder\" to delete p",
-			"-e", "end run",
-			path,
-		)
-	case "linux":
-		// Linux: prefer gio trash, fallback to xdg-trash if available
-		if _, err := exec.LookPath("gio"); err == nil {
-			cmd = exec.Command("gio", "trash", path)
-		} else if _, err := exec.LookPath("xdg-trash"); err == nil {
-			cmd = exec.Command("xdg-trash", path)
-		} else {
-			return OpenFileResult{
-				Success: false,
-				Error:   "No trash command found (install gio or xdg-utils)",
-			}
+	if err := moveItemToTrash(path); err != nil {
+		if runtime.GOOS == "linux" && errors.Is(err, exec.ErrNotFound) {
+			return OpenFileResult{Error: "Could not move the item to the trash. Install gio or xdg-trash, then try again."}
 		}
-	case "windows":
-		// Windows: use VisualBasic FileSystem APIs to send file/folder to Recycle Bin
-		// via explicit enum values and parameter binding for robust path handling.
-		script := `& {
-			param([string]$targetPath)
-			$ErrorActionPreference = 'Stop'
-			Add-Type -AssemblyName Microsoft.VisualBasic
-			if (Test-Path -LiteralPath $targetPath -PathType Container) {
-				[Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory(
-					$targetPath,
-					[Microsoft.VisualBasic.FileIO.UIOption]::OnlyErrorDialogs,
-					[Microsoft.VisualBasic.FileIO.RecycleOption]::SendToRecycleBin
-				)
-			} else {
-				[Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile(
-					$targetPath,
-					[Microsoft.VisualBasic.FileIO.UIOption]::OnlyErrorDialogs,
-					[Microsoft.VisualBasic.FileIO.RecycleOption]::SendToRecycleBin
-				)
-			}
-		}`
-		cmd = exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script, path)
-	default:
-		return OpenFileResult{
-			Success: false,
-			Error:   "Unsupported operating system",
-		}
+		return OpenFileResult{Error: "Could not move the item to the trash. Check its permissions and try again."}
 	}
-
-	if runtime.GOOS == "windows" {
-		cmd.SysProcAttr = hideWindowAttr()
-	}
-
-	if output, err := cmd.CombinedOutput(); err != nil {
-		errMsg := strings.TrimSpace(string(output))
-		if errMsg == "" {
-			errMsg = err.Error()
-		}
-		return OpenFileResult{
-			Success: false,
-			Error:   "Failed to move to trash: " + errMsg,
-		}
-	}
-
 	return OpenFileResult{Success: true}
 }

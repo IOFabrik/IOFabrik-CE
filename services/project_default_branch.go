@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
-	"os"
 	"sort"
 	"strings"
 	"sync"
@@ -370,23 +369,4 @@ func (r *RepositorySettingsService) recordInitializedDefaultBranch(repoPath, bra
 	config.DefaultBranch.FallbackOrigin = projectDefaultOriginIdentity(origin, repository)
 	config.DefaultBranch.FallbackBound = true
 	return r.writeRepoPersonalConfig(repoPath, config)
-}
-
-func writePersonalConfigAtomic(directory, destination string, data []byte, replace func(string, string) error) error {
-	file, err := os.CreateTemp(directory, personalConfigTempPattern)
-	if err != nil {
-		return err
-	}
-	defer os.Remove(file.Name())
-	defer file.Close()
-	if _, err := file.Write(data); err != nil {
-		return err
-	}
-	if err := file.Sync(); err != nil {
-		return err
-	}
-	if err := file.Close(); err != nil {
-		return err
-	}
-	return replace(file.Name(), destination)
 }

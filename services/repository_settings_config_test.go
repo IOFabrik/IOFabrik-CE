@@ -10,22 +10,39 @@ import (
 
 func TestIOFabrikDirectoryHideFailure(t *testing.T) {
 	hideErr := errors.New("attribute update denied")
+	tryCreate := func(dirPath string, hide func(*os.Root) error) error {
+		t.Helper()
+		repoPath := filepath.Dir(dirPath)
+		if err := os.MkdirAll(repoPath, 0755); err != nil {
+			t.Fatal(err)
+		}
+		repo, err := os.OpenRoot(repoPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer repo.Close()
+		dir, err := createIOFabrikDirectory(repo, hide)
+		if dir != nil {
+			dir.Close()
+		}
+		return err
+	}
 	t.Run("empty directory is removed so a retry can hide it", func(t *testing.T) {
 		dirPath := iofabrikDirPath(filepath.Join(t.TempDir(), "new", "project"))
-		if err := createIOFabrikDirectory(dirPath, func(string) error { return hideErr }); !errors.Is(err, hideErr) {
+		if err := tryCreate(dirPath, func(*os.Root) error { return hideErr }); !errors.Is(err, hideErr) {
 			t.Fatalf("expected attribute failure, got %v", err)
 		}
 		if _, err := os.Stat(dirPath); !os.IsNotExist(err) {
 			t.Fatalf("failed creation left a directory behind: %v", err)
 		}
 		hidden := false
-		if err := createIOFabrikDirectory(dirPath, func(string) error {
+		if err := tryCreate(dirPath, func(*os.Root) error {
 			hidden = true
 			return nil
 		}); err != nil || !hidden {
 			t.Fatalf("retry did not hide the newly created directory: hidden=%v, err=%v", hidden, err)
 		}
-		if err := createIOFabrikDirectory(dirPath, func(string) error {
+		if err := tryCreate(dirPath, func(*os.Root) error {
 			t.Fatal("existing directory must not be hidden again")
 			return nil
 		}); err != nil {
@@ -36,7 +53,7 @@ func TestIOFabrikDirectoryHideFailure(t *testing.T) {
 	t.Run("contents added during failure are preserved", func(t *testing.T) {
 		dirPath := iofabrikDirPath(t.TempDir())
 		childPath := filepath.Join(dirPath, "keep.txt")
-		err := createIOFabrikDirectory(dirPath, func(string) error {
+		err := tryCreate(dirPath, func(*os.Root) error {
 			if err := os.WriteFile(childPath, []byte("keep this content"), 0644); err != nil {
 				t.Fatal(err)
 			}
