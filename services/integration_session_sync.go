@@ -116,8 +116,12 @@ func (s *IntegrationSessionService) syncProject(repo, revision string, confirmed
 	if target.first {
 		session.FeatureOIDAfterMerge = target.sourceOID
 	} else {
+		// FETCH_HEAD is shared with every fetch in this checkout, including
+		// ones started outside IOFabrik. Read only this operation's result.
+		fetched := "refs/iofabrik/sync/" + session.SessionID
+		defer s.git.RunGit(repo, "update-ref", "--no-deref", "-d", fetched)
 		args := []string{"fetch", "--progress", "--no-recurse-submodules", "--no-tags", "--no-prune", "--refmap=",
-			"--", target.remote, target.sourceRef}
+			"--no-write-fetch-head", "--", target.remote, target.sourceRef + ":" + fetched}
 		if !run(args...).Success {
 			return failedSync("Could not check for shared changes. Check your connection and access, then try Sync again.")
 		}
@@ -125,7 +129,7 @@ func (s *IntegrationSessionService) syncProject(repo, revision string, confirmed
 		if err != nil || current != target || cleanForSync(s.git, repo) != nil {
 			return failedSync(reviewChanged)
 		}
-		incoming, ok := s.revision(repo, "FETCH_HEAD")
+		incoming, ok := s.revision(repo, fetched)
 		if !ok {
 			return failedSync(reviewUnreadable)
 		}
@@ -253,7 +257,21 @@ func readMergeHeads(runner gitAdminPathRunner, repoPath string) ([]string, error
 	return strings.Fields(string(payload)), nil
 }
 
+// Both mechanisms can make unrelated saved commits look like ancestors.
+func unmodifiedSyncHistory(git *CommandRunner, repo string) bool {
+	replacements := git.RunGit(repo, "for-each-ref", "--count=1", "--format=%(refname)", "refs/replace")
+	grafts, err := gitAdminPath(git, repo, "info/grafts")
+	if !replacements.Success || replacements.Stdout != "" || err != nil {
+		return false
+	}
+	info, err := os.Stat(grafts)
+	return os.IsNotExist(err) || err == nil && info.Mode().IsRegular() && info.Size() == 0
+}
+
 func cleanForSync(git *CommandRunner, repo string) error {
+	if !unmodifiedSyncHistory(git, repo) {
+		return fmt.Errorf("Sync needs the original branch history. Check this project for replacement commits or grafts.")
+	}
 	status := git.RunGit(repo, "status", "--porcelain", "-z", "--untracked-files=normal")
 	if !status.Success || status.Stdout != "" {
 		return fmt.Errorf("Save or discard your changes before syncing.")

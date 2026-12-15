@@ -50,7 +50,7 @@ Linux uses `IOFabrik/config/` below its OS configuration directory and
 
 At startup, `RunDataLayoutMigration()` checks for
 `migrations/data-layout-v3.json`. Without that marker, it migrates settings,
-logs, cache, browser profiles and review-session records into the IOFabrik
+logs, cache and browser profiles into the IOFabrik
 directories. Existing destination files take precedence. The function writes
 the marker only after migration succeeds.
 
@@ -61,11 +61,9 @@ include `~/Library/Application Support/ControlZebra/config` and
 configuration and log locations. Linux uses its OS configuration and cache
 directories, including XDG overrides.
 
-Existing review workspaces stay in the previous
-`ControlZebra/integration/workspaces` directory. Their records and Git worktree
-registrations contain absolute paths. IOFabrik accepts their legacy ownership
-markers and cleans up both old and new result refs. New reviews use IOFabrik
-paths and identifiers. Portable tools migrate only when the new location has
+Sync stores current reviews in `integration/sync`. It does not import reviews
+from older versions.
+Portable tools migrate only when the new location has
 no managed bundle manifest.
 
 ## Repository settings

@@ -319,6 +319,17 @@ func (s *IntegrationSessionService) shareLocked(session integrationSession, run 
 			!s.git.RunGit(repo, "config", key+".merge", session.SourceRef).Success {
 			return failedOp("The branch was published. Check its connection in Repository Settings before syncing again.")
 		}
+	}
+	// A narrow clone only updates tracking refs covered by its fetch mapping.
+	// Remember every published tip so a later server rewind cannot go unnoticed.
+	tracking := "refs/remotes/" + session.RemoteName + "/" + strings.TrimPrefix(session.SourceRef, "refs/heads/")
+	published := session.FeatureOIDAfterMerge
+	if tip, ok := s.revision(repo, tracking); !ok || tip != published {
+		if !s.git.RunGit(repo, "update-ref", "--no-deref", tracking, published, expected).Success {
+			return fail("Your work was shared, but the branch changed locally. Check its connection in Repository Settings.")
+		}
+	}
+	if first {
 		return successOp("Branch published successfully")
 	}
 	if err := s.store.delete(session.SessionID); err != nil {

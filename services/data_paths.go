@@ -151,10 +151,8 @@ func runDataLayoutMigration(locations DataLocations) error {
 		return fmt.Errorf("failed to ensure migration marker directory: %w", err)
 	}
 
-	// Keep registered review workspaces in place. Their records contain absolute
-	// paths, and Git also records those paths in the project's worktree registry.
 	previousLocal := filepath.Join(filepath.Dir(locations.LocalDataDir), previousAppDirName)
-	for _, subdir := range []string{configSubDirName, logsSubDirName, cacheSubDirName, webview2SubDirName, filepath.Join(integrationSubDirName, integrationSessionsSubDir)} {
+	for _, subdir := range []string{configSubDirName, logsSubDirName, cacheSubDirName, webview2SubDirName} {
 		if err := mergeDirectoryContents(filepath.Join(previousLocal, subdir), filepath.Join(locations.LocalDataDir, subdir)); err != nil {
 			return fmt.Errorf("failed to migrate previous app data: %w", err)
 		}

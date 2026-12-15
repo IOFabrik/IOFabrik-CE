@@ -251,7 +251,7 @@ func readReviewInputs(runner *CommandRunner, session integrationSession) (review
 	repo := session.OpenProjectPath
 	git := *runner
 	git.localRead = true
-	if replacements := git.RunGit(repo, "for-each-ref", "--count=1", "--format=%(refname)", "refs/replace"); !replacements.Success || replacements.Stdout != "" {
+	if !unmodifiedSyncHistory(&git, repo) {
 		return in, fmt.Errorf(reviewUnreadable)
 	}
 	base := git.RunGit(repo, "merge-base", "--all", session.SourceOID, session.RemoteDestinationOID)

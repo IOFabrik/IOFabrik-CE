@@ -339,6 +339,25 @@ func TestSyncPublishedBranchInShallowClone(t *testing.T) {
 		t.Fatalf("published %s, want %s", got, published)
 	}
 
+	// Git push does not update a remote-tracking ref outside a narrow clone mapping.
+	for _, step := range []string{"new", "updated"} {
+		if step == "updated" {
+			published = commitFileAt(t, local, "next.txt", "next", "update")
+			if r := progress.syncCurrentBranch(local, "update"); !r.Success {
+				t.Fatal(r)
+			}
+		}
+		if revParse(t, local, "refs/remotes/origin/feature/pump") != published {
+			t.Fatal("lost published tip", step)
+		}
+		before := revParse(t, local, "HEAD^")
+		runGitCmd(t, fixture.remote, "update-ref", "refs/heads/feature/pump", before, published)
+		if r := progress.syncCurrentBranch(local, "rewind"); r.Success || revParse(t, fixture.remote, "refs/heads/feature/pump") != before {
+			t.Fatal("silently republished a rewound branch", step, r)
+		}
+		runGitCmd(t, fixture.remote, "update-ref", "refs/heads/feature/pump", published, before)
+	}
+
 	peer := fixture.peer
 	runGitCmd(t, peer, "fetch", "origin")
 	runGitCmd(t, peer, "checkout", "-b", "feature/pump", "origin/feature/pump")
@@ -975,6 +994,46 @@ func TestSyncRejectsMappingsThatUpdateLocalBranches(t *testing.T) {
 				revParse(t, f.remote, "release") != remote || runGitOutput(t, f.remote, "for-each-ref", "refs/heads/new", "refs/heads/review") != "" ||
 				runGitOutput(t, f.local, "for-each-ref", "refs/heads/unborn") != "" {
 				t.Fatalf("unsafe %s mapping accepted or changed a branch", step)
+			}
+		})
+	}
+}
+
+func TestSyncIgnoresConcurrentFetch(t *testing.T) {
+	f := newDefaultSyncFixture(t, true)
+	s := newTestIntegrationService(t)
+	origin := revParse(t, f.local, "HEAD")
+	other := commitFileAt(t, f.peer, "unrelated", "other", "another branch")
+	runGitCmd(t, f.peer, "push", "origin", "HEAD:refs/heads/other")
+
+	preview := s.PrepareSync(f.local)
+	r := s.syncProject(f.local, preview.Revision, true, func(args ...string) CommandResult {
+		result := s.git.RunGit(f.local, args...)
+		if args[0] == "fetch" && result.Success {
+			runGitCmd(t, f.local, "fetch", "company", "refs/heads/other")
+		}
+		return result
+	})
+	if !r.Success || revParse(t, f.local, "FETCH_HEAD") != other || revParse(t, f.local, "HEAD") != origin ||
+		revParse(t, f.local, "refs/remotes/company/release") != origin || runGitOutput(t, f.local, "for-each-ref", "refs/iofabrik/sync") != "" {
+		t.Fatalf("concurrent fetch affected Sync: %+v", r)
+	}
+}
+
+func TestSyncRefusesArtificialHistory(t *testing.T) {
+	for _, kind := range []string{"replacement", "graft"} {
+		t.Run(kind, func(t *testing.T) {
+			f := newDefaultSyncFixture(t, true)
+			local, peer := f.createConflict(t)
+			runGitCmd(t, f.local, "fetch", "company")
+			if kind == "replacement" {
+				runGitCmd(t, f.local, "replace", "--graft", peer, local)
+			} else if err := os.WriteFile(filepath.Join(f.local, ".git", "info", "grafts"), []byte(peer+" "+local+"\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			result := NewProgressService(newTestIntegrationService(t)).syncCurrentBranch(f.local, "artificial")
+			if result.Success || revParse(t, f.local, "HEAD") != local || revParse(t, f.remote, "release") != peer {
+				t.Fatalf("Sync accepted artificial history: %+v", result)
 			}
 		})
 	}
