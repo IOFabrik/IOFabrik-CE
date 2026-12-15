@@ -28,8 +28,8 @@ async function readResult(repoPath: string, subject: ReviewSubject, row: ChangeR
   if (!version || version.state !== 'present') return { error: version?.error || unavailable };
   const { path, ref } = version;
   if (row.contentRef && row.contentPath) {
-    const problem = await checkChangeRequestContent(repoPath, '', '', row.contentRef, row.contentPath);
-    if (problem) return { error: changeRequestErrorCopy(problem).detail };
+    const content = await checkChangeRequestContent(repoPath, '', '', row.contentRef, row.contentPath);
+    if (content && !content.comparable) return { error: changeRequestErrorCopy(content.errorCode).detail };
   }
   signal.throwIfAborted();
   const kind = fileKindFromPath(path);

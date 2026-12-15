@@ -640,6 +640,25 @@ describe('ReviewsPage', () => {
     };
   }
 
+  it('rechecks a retained review on return from Explorer without a window focus event', async () => {
+    openCapturedReview();
+    const first = render(<ReviewsPage />);
+    await screen.findByTestId('diff-renderer');
+    first.unmount();
+    repoState.checkChangeRequestUpdates.mockClear();
+    render(<ReviewsPage />);
+    expect(repoState.checkChangeRequestUpdates).toHaveBeenCalledOnce();
+    expect(await screen.findByTestId('diff-renderer')).toHaveTextContent('common to head');
+  });
+
+  it('renders a bounded patch for large text without requesting either full document', async () => {
+    openCapturedReview('export.csv');
+    ensureFileContent.mockResolvedValue({ comparable: true, fileDiff: { rawDiff: '-before\n+after\n' } });
+    render(<ReviewsPage />);
+    expect(await screen.findByTestId('diff-renderer')).toHaveTextContent('-before +after');
+    expect(captureFile).not.toHaveBeenCalled();
+  });
+
   it('keeps Diff available while preparing, then shows the actual clean result with a partial list and another conflict', async () => {
     openCapturedReview();
     repoState.changeRequestTotalFiles = 12;

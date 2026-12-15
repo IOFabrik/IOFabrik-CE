@@ -25,12 +25,12 @@ async function compareSide(repoPath: string, conflict: LocalMergeFile, side: Rev
     return { ...pair, error: 'This comparison could not be verified. Open the Change Request on GitHub.' };
   }
   try {
-    const problem = await checkChangeRequestContent(repoPath, base.ref, oldPath, version.ref, path);
-    if (problem) return { ...pair, error: changeRequestErrorCopy(problem).detail };
+    const content = await checkChangeRequestContent(repoPath, base.ref, oldPath, version.ref, path);
+    if (content && !content.comparable) return { ...pair, error: changeRequestErrorCopy(content.errorCode).detail };
     signal.throwIfAborted();
     const comparison = await captureChangeRequestFile(subject, {
       repoPath, filePath: path, oldPath: oldPath !== path ? oldPath : undefined, fileStatus: status,
-      baseRef: base.ref, headRef: version.ref, showHeader: false,
+      baseRef: base.ref, headRef: version.ref, fileDiff: content?.fileDiff, showHeader: false,
     }, signal);
     return { ...comparison, side, heading };
   } catch {

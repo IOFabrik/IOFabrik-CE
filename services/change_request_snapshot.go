@@ -10,10 +10,12 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"iofabrik/internal/acdpair"
 )
@@ -105,6 +107,8 @@ type ChangeRequestFileContentResult struct {
 	// itself ran; Comparable reports whether the content can be shown.
 	Comparable   bool  `json:"comparable"`
 	MaxSizeBytes int64 `json:"maxSizeBytes"`
+	// A small patch can remain reviewable when the full files are too large to load.
+	FileDiff *RawDiffResult `json:"fileDiff,omitempty"`
 
 	Message   string                       `json:"message,omitempty"`
 	Error     string                       `json:"error,omitempty"`
@@ -377,7 +381,11 @@ func (g *GitService) EnsureChangeRequestFileContent(
 		"newRef":   newRef,
 		"newPath":  newPath,
 	})
-	defer func() { done(contentResult, nil) }()
+	defer func() {
+		summary := contentResult
+		summary.FileDiff = nil
+		done(summary, nil)
+	}()
 
 	if strings.TrimSpace(repoPath) == "" {
 		return ChangeRequestFileContentResult{
@@ -417,8 +425,39 @@ func (g *GitService) EnsureChangeRequestFileContent(
 	default:
 		result.Comparable = true
 		result.Message = "File is ready to compare"
+		if oldSide.Exists && newSide.Exists && !oldSide.IsLFS && !newSide.IsLFS &&
+			(oldSide.Size > maxTextViewerSize || newSide.Size > maxTextViewerSize) {
+			result.FileDiff = g.changeRequestTextPatch(repoPath, oldSide, newSide)
+		}
 	}
 
+	return result
+}
+
+// Compare the two exact blobs so Git cannot choose a different rename, use
+// checkout filters or include neighboring paths that match a path pattern.
+func (g *GitService) changeRequestTextPatch(repo string, old, current ChangeRequestFileSide) *RawDiffResult {
+	if !historyObjectID(old.Ref) || !historyObjectID(current.Ref) {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), g.runner.Timeout)
+	defer cancel()
+	runner := (&IntegrationSessionService{git: g.runner}).localMergeRunner()
+	out := previewLimitedWriter{limit: maxTextViewerSize + 1}
+	diff := runner.runWithWriters(ctx, repo, &out, io.Discard, GitPath(),
+		"diff", "--no-ext-diff", "--no-textconv", "--no-color", "--unified=3",
+		old.Ref+":"+old.Path, current.Ref+":"+current.Path, "--")
+	if !diff.Success || out.buffer.Len() > maxTextViewerSize || !utf8.Valid(out.buffer.Bytes()) {
+		return nil
+	}
+	patch := out.String()
+	if strings.Contains(patch, "\nBinary files ") || containsLFSPointerDiff(patch) {
+		return nil
+	}
+	result := &RawDiffResult{TargetRef: old.Ref, SourceRef: current.Ref, Path: current.Path, Status: "modified", RawDiff: patch}
+	if old.Path != current.Path {
+		result.Status, result.OldPath = "renamed", old.Path
+	}
 	return result
 }
 

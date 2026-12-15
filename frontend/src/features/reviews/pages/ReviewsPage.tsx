@@ -75,7 +75,9 @@ function ReviewsPage(): JSX.Element {
 
   useEffect(() => {
     void loadChangeRequests();
-  }, [loadChangeRequests]);
+    // Returning from another view need not produce a window focus event.
+    void checkChangeRequestUpdates();
+  }, [loadChangeRequests, checkChangeRequestUpdates]);
 
   const filteredRequests = useMemo(() => {
     const normalizedQuery = searchTerm.trim().toLocaleLowerCase();

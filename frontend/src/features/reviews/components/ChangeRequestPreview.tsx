@@ -188,12 +188,12 @@ function ChangeRequestDiff({ repoPath, file, snapshot, subject, mode, onChangeMo
     const controller = new AbortController();
     const { signal } = controller;
     setContentCheck({ state: 'checking' });
-    void checkChangeRequestContent(repoPath, baseOid, oldPath, headOid, file.path).then(async problem => {
+    void checkChangeRequestContent(repoPath, baseOid, oldPath, headOid, file.path).then(async content => {
       if (signal.aborted) return;
-      if (problem) return setContentCheck({ state: 'blocked', code: problem });
+      if (content && !content.comparable) return setContentCheck({ state: 'blocked', code: content.errorCode });
       const comparison = await captureChangeRequestFile(subject, {
         repoPath, filePath: file.path, baseRef: baseOid, headRef: headOid,
-        oldPath: file.previousPath || undefined, fileStatus: file.status, showHeader: false,
+        oldPath: file.previousPath || undefined, fileStatus: file.status, fileDiff: content?.fileDiff, showHeader: false,
       }, signal);
       if (!signal.aborted) setContentCheck({ state: 'ready', comparison });
     }).catch(() => {

@@ -164,6 +164,28 @@ func TestChangeRequestMergeDoesNotInventOneBaseForCrissCrossConflicts(t *testing
 	}
 }
 
+func TestChangeRequestLargeTextReturnsOnlySmallExactPatches(t *testing.T) {
+	f := newChangeRequestFixture(t)
+	repo := f.AuthorPath
+	const oldPath, path = "dump[1].csv", "updated[1].csv"
+	shared := strings.Repeat(strings.Repeat("x", 1023)+"\n", 12*1024)
+	base := commitChangeRequestFile(t, repo, oldPath, shared+"before\n", "Large original")
+	runGitCmd(t, repo, "mv", oldPath, path)
+	head := commitChangeRequestFile(t, repo, path, shared+"after\n", "One-line edit")
+	other := commitChangeRequestFile(t, repo, path, "unrelated\n", "Unrelated content")
+	runGitCmd(t, repo, "replace", head, other)
+	svc := NewGitService()
+	got := svc.EnsureChangeRequestFileContent(repo, base, oldPath, head, path)
+	patch := got.FileDiff
+	if !got.Comparable || patch == nil || patch.Status != "renamed" || patch.OldPath != oldPath ||
+		patch.Path != path || len(patch.RawDiff) > 8192 || !strings.Contains(patch.RawDiff, "-before\n+after\n") {
+		t.Fatal("lost the exact small patch for the large renamed file")
+	}
+	if svc.EnsureChangeRequestFileContent(repo, base, oldPath, other, path).FileDiff != nil {
+		t.Fatal("published a truncated oversized patch")
+	}
+}
+
 func TestChangeRequestMediaUsesVerifiedBytesAboveTextLimit(t *testing.T) {
 	fixture := cachedComparisonLFSFixture(t, "default")
 	body := bytes.Repeat([]byte{0xff, 0, 'x'}, 4<<20)

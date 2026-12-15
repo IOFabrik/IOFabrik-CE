@@ -12,8 +12,7 @@ export async function checkChangeRequestContent(repoPath: string, oldRef: string
   // ACD capture verifies the signed preview against the pointer's digest.
   // The original project never crosses the bridge or needs downloading.
   if (isACDPreviewSourcePath(newPath || oldPath)) return;
-  const result = await EnsureChangeRequestFileContent(repoPath, oldRef, oldPath, newRef, newPath);
-  if (!result.comparable) return result.errorCode || 'snapshot_unavailable';
+  return EnsureChangeRequestFileContent(repoPath, oldRef, oldPath, newRef, newPath);
 }
 
 async function mediaSide(repoPath: string, side: DiffSide | undefined, signal: AbortSignal): Promise<DiffSide | undefined> {
@@ -36,6 +35,9 @@ export async function captureChangeRequestFile(
   const state = diff.fileStatus;
   const kind = fileKindFromPath(filePath);
   const acd = acdComparisonPath(filePath);
+  if (!acd && kind === 'unknown' && diff.fileDiff) {
+    return { side: 'incoming', heading: 'Diff', rawAvailable: true, request: diff };
+  }
   // A generated file has project navigation in Diff. Its own merged
   // contents stay readable even if the owning ACD cannot be reconstructed.
   const physicalPreview = acd?.relative && baseRef === headRef;
