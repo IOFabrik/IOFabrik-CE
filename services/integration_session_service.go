@@ -348,10 +348,20 @@ func (s *IntegrationSessionService) ShareSession(sessionID string) OperationResu
 	return result
 }
 
+// CloseEndedReview retires a stale record without acting on Git, even if a
+// new merge starts while the user is looking at the old review.
+func (s *IntegrationSessionService) CloseEndedReview(sessionID string) OperationResult {
+	return s.cancelSession(sessionID, true)
+}
+
 // CancelSession aborts an unfinished merge or closes a completed Sync review
 // without changing its saved result. It also discards isolated reviews.
 // Cancelling a session that is already gone succeeds.
 func (s *IntegrationSessionService) CancelSession(sessionID string) OperationResult {
+	return s.cancelSession(sessionID, false)
+}
+
+func (s *IntegrationSessionService) cancelSession(sessionID string, endedOnly bool) OperationResult {
 	done := LogMethod("IntegrationSessionService.CancelSession", map[string]interface{}{"sessionId": sessionID})
 
 	session, err := s.store.load(sessionID)
@@ -374,15 +384,18 @@ func (s *IntegrationSessionService) CancelSession(sessionID string) OperationRes
 	if err != nil || session.State != requestedState || integrationSessionTerminalStates[session.State] {
 		return failedOp("This review is no longer active. Refresh the project.")
 	}
-	if sessionIsDefaultSync(session) && session.State == integrationStateUpdated {
+	if endedOnly && !reviewEnded(s.git, session) {
+		return failedOp(reviewChanged)
+	}
+	if endedOnly || sessionIsDefaultSync(session) && session.State == integrationStateUpdated {
 		if err := s.store.delete(session.SessionID); err != nil {
-			result := failedOp("IOFabrik couldn't close this Sync review. Check local storage access and try again.")
+			result := failedOp("IOFabrik couldn't close this review. Check local storage access and try again.")
 			done(result, err)
 			return result
 		}
 		session.State = integrationStateCancelled
 		s.emit(session)
-		result := successOp("Sync review closed. Your saved work is still on this computer.")
+		result := successOp("Review closed. The project is unchanged.")
 		done(result, nil)
 		return result
 	}

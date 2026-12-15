@@ -5525,6 +5525,7 @@ export class SessionReview {
     "files": SessionReviewFile[];
     "selectedPath": string;
     "error"?: string;
+    "ended"?: boolean;
 
     /** Creates a new SessionReview instance. */
     constructor($$source: Partial<SessionReview> = {}) {

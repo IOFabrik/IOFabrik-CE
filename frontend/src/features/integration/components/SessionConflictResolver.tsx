@@ -34,6 +34,7 @@ export default function SessionConflictResolver({ session, renderShell }: {
   const [view, setView] = useState(initialView);
   const [pairs, setPairs] = useState<ReviewComparison[]>();
   const savingRef = useRef(false);
+  const request = useRef(0);
   const selectedRef = useRef<HTMLButtonElement>(null);
   const selected = review?.files.find(file => file.path === review.selectedPath);
   const file = useMemo(() => selected && reviewFile(selected), [selected]);
@@ -51,9 +52,10 @@ export default function SessionConflictResolver({ session, renderShell }: {
     let active = true;
     const check = () => {
       if (savingRef.current) return;
+      const sequence = ++request.current;
       void GetSessionReview(sessionId).then(next => {
-        if (!active || savingRef.current) return;
-        setReview(old => old && old.revision === next.revision && !next.error && !old.error ? old : next);
+        if (!active || savingRef.current || sequence !== request.current) return;
+        setReview(next);
       }).catch(() => {
         if (active) setError('Could not check the review. Reopen it and try again.');
       });
@@ -83,6 +85,7 @@ export default function SessionConflictResolver({ session, renderShell }: {
       }
       return;
     }
+    ++request.current;
     savingRef.current = true;
     setSaving(true);
     setError('');
@@ -108,9 +111,9 @@ export default function SessionConflictResolver({ session, renderShell }: {
   }
 
   async function finish(cancel: boolean): Promise<void> {
-    if (blocked || savingRef.current || (!cancel && outstanding > 0)) return;
+    if (busy || savingRef.current || (blocked && !(cancel && review?.ended)) || (!cancel && outstanding > 0)) return;
     setError('');
-    const result = await (cancel ? cancelSync() : finishRecovery());
+    const result = await (cancel ? cancelSync(review?.ended) : finishRecovery());
     if (!result?.success) {
       setError(result?.error || 'Check the project and reopen this review.');
       setAttempt(n => n + 1);
@@ -142,7 +145,9 @@ export default function SessionConflictResolver({ session, renderShell }: {
     <footer className="space-y-2 border-t border-shell-divider p-4 text-xs text-theme-secondary">
       <p role="status">{outstanding ? `${outstanding} still need a choice.` : 'Save these changes on this computer.'}</p>
       <Button className="w-full" disabled={blocked || outstanding > 0} onClick={() => void finish(false)}>{subject.actionLabel}</Button>
-      <Button className="w-full" variant="secondary" disabled={blocked} onClick={() => setConfirm(true)}>Cancel {operation}</Button>
+      {review?.ended
+        ? <Button className="w-full" variant="secondary" disabled={busy} onClick={() => void finish(true)}>Close ended review</Button>
+        : <Button className="w-full" variant="secondary" disabled={blocked} onClick={() => setConfirm(true)}>Cancel {operation}</Button>}
     </footer>
   </div>;
 
@@ -159,7 +164,8 @@ export default function SessionConflictResolver({ session, renderShell }: {
     </div>
     {(review?.error || error || session.error || pairs?.some(pair => pair.error)) &&
       <div role="alert" className="flex items-center justify-between gap-2 p-3 text-sm text-theme-secondary">
-        {review?.error || error || session.error || 'Some comparisons could not load.'}
+        {review?.ended ? 'This merge has ended. Close the review to keep the project as it is.'
+          : review?.error || error || session.error || 'Some comparisons could not load.'}
         <Button size="sm" variant="secondary" disabled={busy} onClick={() => {
           setError('');
           setAttempt(n => n + 1);

@@ -13,6 +13,7 @@ import {
 
 import {
   CancelSession,
+  CloseEndedReview,
   FinishSession,
   GetSessionConflicts,
   ListSessions,
@@ -46,7 +47,7 @@ interface IntegrationSessionContextValue {
   /** Apply every choice and save the merge locally. */
   finishRecovery: () => Promise<OperationResult | null>;
   /** Restore an unfinished merge, or close a completed Sync review and keep its saved work. */
-  cancelSync: () => Promise<OperationResult | null>;
+  cancelSync: (endedOnly?: boolean) => Promise<OperationResult | null>;
   /** Re-read the review and its files from the backend. */
   refresh: () => Promise<void>;
   reviewOpen: boolean;
@@ -282,7 +283,7 @@ export function IntegrationSessionProvider({ children }: IntegrationSessionProvi
   }, [session, continueSync, openReview, syncRepo, refresh]);
 
   const cancelSync = useCallback(
-    () => runSessionAction(CancelSession),
+    (endedOnly = false) => runSessionAction(endedOnly ? CloseEndedReview : CancelSession),
     [runSessionAction],
   );
 

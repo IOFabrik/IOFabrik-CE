@@ -86,4 +86,12 @@ describe('Session file review', () => {
     expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
     expect(api.SaveSessionChoice).not.toHaveBeenCalled();
   });
+  it('can dismiss an ended merge without offering another abort or save', async () => {
+    api.GetSessionReview.mockResolvedValue({ ...review, error: 'Project changed', ended: true });
+    display();
+    fireEvent.click(await screen.findByRole('button', { name: 'Close ended review' }));
+    expect(api.cancelSync).toHaveBeenCalledWith(true);
+    expect(api.finishRecovery).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: 'Cancel Sync' })).not.toBeInTheDocument();
+  });
 });

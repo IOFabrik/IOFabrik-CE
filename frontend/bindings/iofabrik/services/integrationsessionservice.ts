@@ -34,6 +34,16 @@ export function CancelSession(sessionID: string): $CancellablePromise<$models.Op
 }
 
 /**
+ * CloseEndedReview retires a stale record without acting on Git, even if a
+ * new merge starts while the user is looking at the old review.
+ */
+export function CloseEndedReview(sessionID: string): $CancellablePromise<$models.OperationResult> {
+    return $Call.ByID(24230804, sessionID).then(($result: any) => {
+        return $$createType0($result);
+    });
+}
+
+/**
  * DetachFromBus removes the bus subscription, if any.
  */
 export function DetachFromBus(): $CancellablePromise<void> {
@@ -90,8 +100,8 @@ export function GetSessionState(sessionID: string): $CancellablePromise<$models.
 }
 
 /**
- * ListSessions returns every session belonging to the repository containing
- * repoPath, including its linked worktrees.
+ * ListSessions limits open-project reviews to the worktree that owns them.
+ * Isolated workspaces still belong to the common repository.
  */
 export function ListSessions(repoPath: string): $CancellablePromise<$models.IntegrationSessionSnapshot[]> {
     return $Call.ByID(3914528021, repoPath).then(($result: any) => {

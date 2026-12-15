@@ -39,8 +39,13 @@ func reconcileMergeRecovery(runner gitAdminPathRunner, session integrationSessio
 	if err == nil && len(heads) == 0 {
 		branch := strings.TrimSpace(runner.RunGit(session.OpenProjectPath, "symbolic-ref", "--quiet", "HEAD").Stdout)
 		parents := strings.Fields(runner.RunGit(session.OpenProjectPath, "rev-list", "--parents", "-n", "1", "HEAD").Stdout)
-		matchesTree := session.PreparedTree == "" || strings.TrimSpace(runner.RunGit(session.OpenProjectPath, "rev-parse", "HEAD^{tree}").Stdout) == session.PreparedTree
-		if matchesTree && branch == session.SourceRef && len(parents) == 3 && parents[1] == session.FeatureOIDBeforeMerge && parents[2] == session.RemoteDestinationOID {
+		// Parentage alone cannot prove who chose the content. The old
+		// local-only recovery path never offers to publish a result.
+		saved := sessionIsMergeRecovery(session) && session.PreparedTree == ""
+		if session.PreparedTree != "" && session.State == integrationStateCommitting {
+			saved = strings.TrimSpace(runner.RunGit(session.OpenProjectPath, "rev-parse", "HEAD^{tree}").Stdout) == session.PreparedTree
+		}
+		if saved && branch == session.SourceRef && len(parents) == 3 && parents[1] == session.FeatureOIDBeforeMerge && parents[2] == session.RemoteDestinationOID {
 			session.State, session.FeatureOIDAfterMerge, session.ResultOID = integrationStateCompleted, parents[0], parents[0]
 			if sessionIsDefaultSync(session) {
 				session.State = integrationStateUpdated
