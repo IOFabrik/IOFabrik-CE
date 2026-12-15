@@ -1,6 +1,7 @@
 package services
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -34,14 +35,14 @@ func requiresSyncConfirmation(runner *CommandRunner, repoPath, branch string) bo
 }
 
 // beginSync records the restoration baseline using the routes ProgressService
-// will execute. Known work branches retain their ordinary Sync behavior.
+// will execute. Confirmation varies by branch, recovery does not.
 func (s *IntegrationSessionService) beginSync(repoPath string, target syncTarget) (string, error) {
 	release := sharedRepositoryCoordinator.lockRepo(repoPath)
 	defer release()
 
 	identity := repositoryLockKey(s.git, repoPath)
 	if existing, found := s.currentSession(identity); found {
-		if integrationSessionIsUsable(existing) {
+		if sessionUsesOpenProject(existing) || integrationSessionIsUsable(existing) {
 			return "", fmt.Errorf("another review is already active. Finish or cancel it before syncing")
 		}
 		if err := s.store.delete(existing.SessionID); err != nil {
@@ -49,16 +50,15 @@ func (s *IntegrationSessionService) beginSync(repoPath string, target syncTarget
 		}
 	}
 
-	if target.pullRef == "" || !requiresSyncConfirmation(s.git, repoPath, strings.TrimPrefix(target.sourceRef, "refs/heads/")) {
+	if err := cleanForSync(s.git, repoPath); err != nil {
+		return "", err
+	}
+	if target.pullRef == "" {
 		return "", nil
 	}
-
-	if mergeInProgress(s.git, repoPath) {
-		return "", fmt.Errorf("another merge is already in progress. Finish or cancel it before syncing")
-	}
-	status := s.git.RunGit(repoPath, "status", "--porcelain")
-	if !status.Success || strings.TrimSpace(status.Stdout) != "" {
-		return "", fmt.Errorf("this project has unsaved files. Save or discard them before syncing")
+	pushIdentity := syncPushIdentity(s.git, repoPath, target.pushRemoteName)
+	if pushIdentity == "" {
+		return "", fmt.Errorf("Check this branch's sharing destination before syncing.")
 	}
 
 	sessionID, err := newIntegrationSessionID()
@@ -82,6 +82,7 @@ func (s *IntegrationSessionService) beginSync(repoPath string, target syncTarget
 		RemoteDestinationOID:  remoteOID,
 		FeatureOIDBeforeMerge: target.sourceOID,
 		ShareRef:              target.shareRef,
+		PushIdentity:          pushIdentity,
 		State:                 integrationStateStarting,
 		Generation:            uint64(now),
 		CreatedAt:             now,
@@ -124,6 +125,11 @@ func (s *IntegrationSessionService) ReconcileSyncPull(sessionID string, pullSucc
 		}
 		updated.State = integrationStateSharing
 	}
+	if needsDecisions {
+		if err := captureSessionReview(s.git, &updated); err != nil {
+			updated.Error = err.Error()
+		}
+	}
 	if err := s.store.save(updated); err != nil {
 		return false, err
 	}
@@ -154,11 +160,9 @@ func (s *IntegrationSessionService) CompleteSyncShare(sessionID string) error {
 	if !sessionIsDefaultSync(session) {
 		return fmt.Errorf("session is not a default-branch sync")
 	}
-	afterOID, ok := s.revision(session.OpenProjectPath, session.SourceRef)
-	if !ok {
-		return fmt.Errorf("couldn't verify the branch after pushing")
+	if session.State != integrationStateSharing || session.FeatureOIDAfterMerge == "" {
+		return fmt.Errorf("couldn't verify the saved Sync result")
 	}
-	session.FeatureOIDAfterMerge = afterOID
 	session.ResultOID = session.FeatureOIDAfterMerge
 	session.State = integrationStateShared
 	session.Error = ""
@@ -185,7 +189,7 @@ func (s *IntegrationSessionService) FailSync(sessionID string, _ error) {
 	}
 	if session.State == integrationStateSharing {
 		session.State = integrationStateUpdated
-		session.Error = "Your work is saved on this computer. Check your connection and access, then choose Continue Sync."
+		session.Error = "Your work is saved on this computer. Check your connection and access, then choose Sync."
 		session.UpdatedAt = time.Now().Unix()
 		if s.store.save(session) == nil {
 			s.emit(session)
@@ -317,4 +321,39 @@ func readMergeHeads(runner gitAdminPathRunner, repoPath string) ([]string, error
 		return nil, err
 	}
 	return strings.Fields(string(payload)), nil
+}
+
+func cleanForSync(git *CommandRunner, repo string) error {
+	status := git.RunGit(repo, "status", "--porcelain", "-z", "--untracked-files=normal")
+	if !status.Success || status.Stdout != "" {
+		return fmt.Errorf("Save or discard your changes before syncing.")
+	}
+	if mergeInProgress(git, repo) || externalOperationInProgress(git, repo) {
+		return fmt.Errorf("Finish or cancel the current operation where it was started before syncing.")
+	}
+	return nil
+}
+
+// Store only a digest. A configured URL can contain credentials.
+func syncPushIdentity(git *CommandRunner, repo, remote string) string {
+	url := git.RunGit(repo, "remote", "get-url", "--push", "--all", remote)
+	value := strings.TrimSpace(url.Stdout)
+	if !url.Success || value == "" || strings.ContainsAny(value, "\r\n") {
+		return ""
+	}
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(value)))
+}
+
+func checkSyncShare(git *CommandRunner, session integrationSession) error {
+	repo := session.OpenProjectPath
+	if err := cleanForSync(git, repo); err != nil {
+		return err
+	}
+	target, err := resolveSyncTarget(git, repo)
+	if err != nil || target.sourceRef != session.SourceRef || target.sourceOID != session.FeatureOIDAfterMerge ||
+		target.pushRemoteName != session.RemoteName || target.shareRef != session.ShareRef ||
+		session.PushIdentity == "" || syncPushIdentity(git, repo, session.RemoteName) != session.PushIdentity {
+		return fmt.Errorf("The branch, saved work, or sharing destination changed. Choose Keep local, then start a new Sync.")
+	}
+	return nil
 }

@@ -1,0 +1,263 @@
+package services
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func chooseAndFinishReview(t *testing.T, service *IntegrationSessionService, id, name, side string) OperationResult {
+	t.Helper()
+	review := service.GetSessionReview(id)
+	if review.Error != "" {
+		t.Fatal(review.Error)
+	}
+	if result := service.SaveSessionChoice(id, review.Revision, name, side); !result.Success {
+		t.Fatal(result.Error)
+	}
+	return service.FinishSession(id)
+}
+
+func TestSessionReviewChoicesSurviveRestartWithoutWriting(t *testing.T) {
+	service := newTestIntegrationService(t)
+	f := newDefaultSyncFixture(t, true)
+	before, remote := f.createConflict(t)
+	commitFileAt(t, f.peer, "clean.txt", "clean\n", "clean change")
+	runGitCmd(t, f.peer, "push", "origin", "release")
+	remote = revParse(t, f.remote, "release")
+	if result := NewProgressService(service).SyncWithProgress(f.local, "review", false, false); result.Outcome != syncOutcomeNeedsDecisions {
+		t.Fatal(result)
+	}
+	id := service.ListSessions(f.local)[0].SessionID
+	index := runGitOutput(t, f.local, "ls-files", "--stage")
+	review := service.GetSessionReview(id)
+	if review.Error != "" || len(review.Files) != 2 || review.SelectedPath != "shared.txt" || !review.Files[0].Conflicted || review.Files[1].Conflicted {
+		t.Fatalf("bad review: %+v", review)
+	}
+	for _, choice := range []string{"current", "", "incoming"} {
+		if result := service.SaveSessionChoice(id, review.Revision, "shared.txt", choice); !result.Success {
+			t.Fatal(result.Error)
+		}
+	}
+	if service.SaveSessionChoice(id, review.Revision, "clean.txt", "current").Success || service.SaveSessionChoice(id, "other", "shared.txt", "current").Success {
+		t.Fatal("unreviewed choice accepted")
+	}
+	if !service.SaveSessionChoice(id, review.Revision, "clean.txt", "select").Success {
+		t.Fatal("selection failed")
+	}
+	if !service.RecoverSessions().Success {
+		t.Fatal("restart failed")
+	}
+	restored := service.GetSessionReview(id)
+	if restored.SelectedPath != "clean.txt" || restored.Files[0].Choice != "incoming" || restored.Error != "" || runGitOutput(t, f.local, "ls-files", "--stage") != index || revParse(t, f.local, "HEAD") != before {
+		t.Fatalf("draft changed the project or was lost: %+v", restored)
+	}
+	if r := service.FinishSession(id); !r.Success {
+		t.Fatal(r.Error)
+	}
+	head := revParse(t, f.local, "HEAD")
+	if head == before || revParse(t, f.remote, "release") != remote || service.FinishSession(id).Success || revParse(t, f.local, "HEAD") != head {
+		t.Fatal("local save was missing, repeated, or shared")
+	}
+	if runGitOutput(t, f.local, "show", "HEAD:shared.txt") != "incoming\n" || runGitOutput(t, f.local, "show", "HEAD:clean.txt") != "clean\n" {
+		t.Fatal("wrong saved content")
+	}
+	if !service.CancelSession(id).Success || revParse(t, f.local, "HEAD") != head || revParse(t, f.remote, "release") != remote {
+		t.Fatal("Keep local changed saved work")
+	}
+}
+
+func TestSessionReviewRefusesExternalChanges(t *testing.T) {
+	for _, stage := range []bool{false, true} {
+		service, old, _ := newRetiredMergeFixture(t)
+		if !service.RecoverSessions().Success {
+			t.Fatal("startup failed")
+		}
+		review := service.GetSessionReview(old.SessionID)
+		if !service.SaveSessionChoice(old.SessionID, review.Revision, "second.txt", "incoming").Success {
+			t.Fatal("choice failed")
+		}
+		file := filepath.Join(old.OpenProjectPath, "second.txt")
+		if err := os.WriteFile(file, []byte("external\n"), 0644); err != nil {
+			t.Fatal(err)
+		}
+		if stage {
+			runGitCmd(t, old.OpenProjectPath, "add", "second.txt")
+		}
+		if !service.RecoverSessions().Success || service.GetSessionReview(old.SessionID).Error == "" || service.CancelSession(old.SessionID).Success || service.FinishSession(old.SessionID).Success {
+			t.Fatal("external changes were not protected")
+		}
+		if actual, _ := os.ReadFile(file); string(actual) != "external\n" {
+			t.Fatal("external edit overwritten")
+		}
+	}
+}
+
+func TestSyncRequiresSavedWorkBeforeFirstPublish(t *testing.T) {
+	f := newDefaultSyncFixture(t, true)
+	runGitCmd(t, f.local, "checkout", "-b", "feature")
+	if err := os.WriteFile(filepath.Join(f.local, "new.txt"), []byte("pending"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if result := NewProgressService(newTestIntegrationService(t)).SyncWithProgress(f.local, "publish", false, false); result.Success {
+		t.Fatal("published despite unsaved work")
+	}
+	if _, err := runGitAllowFail(t, f.remote, "rev-parse", "--verify", "refs/heads/feature"); err == nil {
+		t.Fatal("published a new branch")
+	}
+}
+
+func TestSessionReviewRestartsBetweenRestoreAndCommit(t *testing.T) {
+	service, old, _ := newRetiredMergeFixture(t)
+	repo := old.OpenProjectPath
+	if !service.RecoverSessions().Success {
+		t.Fatal("startup failed")
+	}
+	service.SetApp(nil)
+	review := service.GetSessionReview(old.SessionID)
+	if !service.SaveSessionChoice(old.SessionID, review.Revision, "second.txt", "incoming").Success {
+		t.Fatal("choice failed")
+	}
+	session, err := service.store.load(old.SessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := service.target.(*GitService)
+	if g.runner.RunGit(repo, "add", "second.txt").Success || g.runner.RunGit(repo, "merge", "--abort").Success {
+		t.Fatal("unrelated project write bypassed review")
+	}
+	if !g.runner.RunGit(repo, "status", "--short").Success {
+		t.Fatal("browsing was blocked")
+	}
+	tree, paths, err := service.prepareReviewTree(session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	session.PreparedTree = tree
+	if err := service.store.save(session); err != nil {
+		t.Fatal(err)
+	}
+	if !service.git.RunGitWithStdin(repo, paths, "--literal-pathspecs", "restore", "--source="+tree, "--staged", "--worktree", "--pathspec-from-file=-", "--pathspec-file-nul").Success {
+		t.Fatal("could not simulate apply")
+	}
+	if !service.RecoverSessions().Success || revParse(t, repo, "HEAD") != old.SourceOID {
+		t.Fatal("startup committed a prepared merge")
+	}
+	if result := service.FinishSession(old.SessionID); !result.Success || revParse(t, repo, "HEAD^{tree}") != tree {
+		t.Fatalf("could not finish the exact staged result: %+v", result)
+	}
+}
+
+func TestSessionReviewChoiceIncludesOnlyOwnedPreviewFiles(t *testing.T) {
+	service := newTestIntegrationService(t)
+	f := newDefaultSyncFixture(t, true)
+	const source = "Pump.ACD"
+	const generated = "Pump.preview/RSLogix5000Content/Routine.xml"
+	const other = "Pump.preview/notes.txt"
+	for _, dir := range []string{f.local, f.peer} {
+		value := "current\n"
+		if dir == f.peer {
+			value = "incoming\n"
+		}
+		commitFileAt(t, dir, source, value, "project")
+		commitFileAt(t, dir, generated, value, "generated")
+	}
+	commitFileAt(t, f.local, other, "my notes\n", "notes")
+	runGitCmd(t, f.peer, "push", "origin", "release")
+	if r := NewProgressService(service).SyncWithProgress(f.local, "review", false, false); r.Outcome != syncOutcomeNeedsDecisions {
+		t.Fatal(r)
+	}
+	id := service.ListSessions(f.local)[0].SessionID
+	review := service.GetSessionReview(id)
+	if review.Error != "" || len(review.Files) != 1 || review.SelectedPath != source || !review.Files[0].Conflicted {
+		t.Fatalf("expected one project decision: %+v", review)
+	}
+	if result := chooseAndFinishReview(t, service, id, source, "incoming"); !result.Success {
+		t.Fatal(result.Error)
+	}
+	for name, expected := range map[string]string{source: "incoming\n", generated: "incoming\n", other: "my notes\n"} {
+		if got := runGitOutput(t, f.local, "show", "HEAD:"+name); got != expected {
+			t.Fatalf("%s = %q", name, got)
+		}
+	}
+}
+
+func TestSessionReviewCanChooseConfirmedDeletion(t *testing.T) {
+	service := newTestIntegrationService(t)
+	f := newDefaultSyncFixture(t, true)
+	commitFileAt(t, f.local, "shared.txt", "my edit\n", "edit")
+	runGitCmd(t, f.peer, "rm", "shared.txt")
+	runGitCmd(t, f.peer, "commit", "-m", "remove file")
+	runGitCmd(t, f.peer, "push", "origin", "release")
+	if r := NewProgressService(service).SyncWithProgress(f.local, "review", false, false); r.Outcome != syncOutcomeNeedsDecisions {
+		t.Fatal(r)
+	}
+	id := service.ListSessions(f.local)[0].SessionID
+	if review := service.GetSessionReview(id); len(review.Files) != 1 || review.Files[0].Incoming.State != "absent" {
+		t.Fatalf("deletion was not verified: %+v", review)
+	}
+	if result := chooseAndFinishReview(t, service, id, "shared.txt", "incoming"); !result.Success {
+		t.Fatal(result.Error)
+	}
+	if _, err := os.Stat(filepath.Join(f.local, "shared.txt")); !os.IsNotExist(err) || runGitOutput(t, f.local, "status", "--porcelain") != "" {
+		t.Fatal("deleted file remains")
+	}
+}
+
+func TestSessionReviewSharesOnlyTheSavedBranchAndDestination(t *testing.T) {
+	service := newTestIntegrationService(t)
+	f := newDefaultSyncFixture(t, true)
+	_, remote := f.createConflict(t)
+	if r := NewProgressService(service).SyncWithProgress(f.local, "review", false, false); r.Outcome != syncOutcomeNeedsDecisions {
+		t.Fatal(r)
+	}
+	id := service.ListSessions(f.local)[0].SessionID
+	if r := chooseAndFinishReview(t, service, id, "shared.txt", "current"); !r.Success {
+		t.Fatal(r.Error)
+	}
+	saved := revParse(t, f.local, "HEAD")
+	expectBlocked := func() {
+		t.Helper()
+		if !service.RecoverSessions().Success || service.ShareSession(id).Success || revParse(t, f.remote, "release") != remote {
+			t.Fatal("shared after the branch, revision or destination changed")
+		}
+		if s := service.GetSessionState(id); s.State != integrationStateUpdated || !s.HasResult {
+			t.Fatalf("lost saved result: %+v", s)
+		}
+	}
+	runGitCmd(t, f.local, "checkout", "-b", "other")
+	expectBlocked()
+	runGitCmd(t, f.local, "checkout", "local-main")
+	runGitCmd(t, f.local, "remote", "set-url", "--push", "company", f.peer)
+	expectBlocked()
+	runGitCmd(t, f.local, "remote", "set-url", "--push", "company", f.remote)
+	commitFileAt(t, f.local, "new.txt", "new work\n", "more work")
+	expectBlocked()
+	if s, err := service.store.load(id); err != nil || s.FeatureOIDAfterMerge != saved {
+		t.Fatal("review followed the moved branch")
+	}
+}
+
+func TestSessionReviewKeepsOneCompleteL5XVersion(t *testing.T) {
+	service := newTestIntegrationService(t)
+	f := newDefaultSyncFixture(t, true)
+	const file = "Pump.L5X"
+	const local = "<Controller>\n<Description>Current</Description>\n<Tag Name=\"Local\"/>\n</Controller>\n"
+	const incoming = "<Controller>\n<Description>Incoming</Description>\n<Tag Name=\"Shared\"/>\n</Controller>\n"
+	commitFileAt(t, f.local, file, local, "local tag")
+	commitFileAt(t, f.peer, file, incoming, "shared tag")
+	runGitCmd(t, f.peer, "push", "origin", "release")
+	if r := NewProgressService(service).SyncWithProgress(f.local, "review", false, false); r.Outcome != syncOutcomeNeedsDecisions {
+		t.Fatal(r)
+	}
+	id := service.ListSessions(f.local)[0].SessionID
+	if service.ResolveSessionConflictWithContent(id, file, "", local+incoming).Success {
+		t.Fatal("accepted composed content")
+	}
+	if r := chooseAndFinishReview(t, service, id, file, "current"); !r.Success {
+		t.Fatal(r.Error)
+	}
+	if got := runGitOutput(t, f.local, "show", "HEAD:"+file); got != local {
+		t.Fatalf("mixed L5X changes: %q", got)
+	}
+}

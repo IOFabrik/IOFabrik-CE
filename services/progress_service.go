@@ -190,6 +190,11 @@ func (p *ProgressService) SyncWithProgress(repoPath, operationID string, prune b
 		return failedSync(errMsg)
 	}
 
+	if p.syncSessions == nil {
+		if err := cleanForSync(p.runner, repoPath); err != nil {
+			return failedSync(err.Error())
+		}
+	}
 	if hasUpstream {
 		pullArgs := []string{"pull", "--no-rebase", "--progress"}
 		if prune {
@@ -238,7 +243,16 @@ func (p *ProgressService) SyncWithProgress(repoPath, operationID string, prune b
 
 	var pushArgs []string
 	if hasUpstream {
-		pushArgs = []string{"push", "--progress", target.pushRemoteName, target.sourceRef + ":" + target.shareRef}
+		source := target.sourceRef
+		if sessionID != "" {
+			saved, err := p.syncSessions.store.load(sessionID)
+			if err != nil || checkSyncShare(p.runner, saved) != nil {
+				p.syncSessions.FailSync(sessionID, err)
+				return failedSync("Check the branch and sharing destination. Your work is saved locally.")
+			}
+			source = saved.FeatureOIDAfterMerge
+		}
+		pushArgs = []string{"push", "--progress", target.pushRemoteName, source + ":" + target.shareRef}
 	} else {
 		branchName := p.getCurrentBranch(repoPath)
 		if branchName == "" {
@@ -258,7 +272,7 @@ func (p *ProgressService) SyncWithProgress(repoPath, operationID string, prune b
 		errMsg := pushResult.Error
 		if sessionID != "" {
 			p.syncSessions.FailSync(sessionID, fmt.Errorf("Sync push: %s", errMsg))
-			errMsg = "Your work is saved on this computer. Check your connection and access, then choose Continue Sync."
+			errMsg = "Your work is saved on this computer. Check your connection and access, then choose Sync."
 		}
 		p.emitProgress(ProgressUpdate{OperationID: operationID, Phase: "error", Percent: 0, Message: errMsg, IsComplete: true, Success: false, Error: errMsg})
 		if strings.Contains(errMsg, "does not appear to be a git repository") || strings.Contains(errMsg, "No configured push destination") {

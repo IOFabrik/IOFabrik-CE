@@ -27,6 +27,7 @@ type CommandRunner struct {
 	Timeout           time.Duration
 	credentials       *gitCredentialProfile
 	previewOwner      bool
+	checkProjectWrite func(string) error
 	saveSelection     *saveSelection
 	indexFile         string // Operation-local alternate index; never changes process environment.
 	localRead         bool

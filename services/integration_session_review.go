@@ -1,0 +1,332 @@
+package services
+
+import (
+	"context"
+	"crypto/sha256"
+	"fmt"
+	"io"
+	"os"
+	"path"
+	"path/filepath"
+	"sort"
+	"strings"
+	"unicode/utf8"
+
+	"iofabrik/internal/acdpair"
+)
+
+// A review describes one interrupted merge. Only the selection and choices
+// change while reviewing. Git still owns previously staged resolutions.
+type SessionReview struct {
+	Revision     string              `json:"revision"`
+	Files        []SessionReviewFile `json:"files"`
+	SelectedPath string              `json:"selectedPath"`
+	Error        string              `json:"error,omitempty"`
+}
+
+type SessionReviewFile struct {
+	Path       string               `json:"path"`
+	Conflicted bool                 `json:"conflicted"`
+	Base       SessionReviewVersion `json:"base"`
+	Current    SessionReviewVersion `json:"current"`
+	Incoming   SessionReviewVersion `json:"incoming"`
+	Choice     string               `json:"choice,omitempty"`
+}
+
+type SessionReviewVersion struct {
+	State       string `json:"state"`
+	Ref         string `json:"ref"`
+	Fingerprint string `json:"fingerprint"`
+}
+
+func externalOperationInProgress(git gitAdminPathRunner, repo string) bool {
+	names, err := gitAdminPaths(git, repo, "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply", "sequencer", "SQUASH_MSG", "BISECT_START")
+	if err != nil {
+		return true
+	}
+	for _, name := range names {
+		if _, err := os.Stat(name); !os.IsNotExist(err) {
+			return true
+		}
+	}
+	return false
+}
+
+const reviewChanged = "The project changed outside this review. Restore the original files and branch, then reopen the review."
+const reviewUnreadable = "Could not verify the files for this review. Check the project and try again."
+
+// Status alone cannot distinguish edits to an already conflicted file. Include
+// the actual bytes of every unmerged path and the complete staged object list.
+func reviewRevision(git gitAdminPathRunner, repo string) (string, error) {
+	index := git.RunGit(repo, "ls-files", "--stage", "-z")
+	status := git.RunGit(repo, "status", "--porcelain=v1", "--no-renames", "-z", "--untracked-files=all")
+	if !index.Success || !status.Success {
+		return "", fmt.Errorf(reviewUnreadable)
+	}
+	hash := sha256.New()
+	io.WriteString(hash, index.Stdout)
+	for _, line := range strings.Split(status.Stdout, "\x00") {
+		if line == "" {
+			continue
+		}
+		if len(line) < 4 || !utf8.ValidString(line) {
+			return "", fmt.Errorf(reviewUnreadable)
+		}
+		code, name := line[:2], line[3:]
+		if !strings.Contains(code, "U") && code != "AA" && code != "DD" {
+			if code[1] != ' ' {
+				return "", fmt.Errorf(reviewChanged)
+			}
+			continue
+		}
+		file := filepath.Join(repo, filepath.FromSlash(name))
+		info, err := os.Lstat(file)
+		fmt.Fprintf(hash, "\x00%s\x00", name)
+		if os.IsNotExist(err) {
+			io.WriteString(hash, "missing")
+			continue
+		}
+		if err != nil || !info.Mode().IsRegular() {
+			return "", fmt.Errorf(reviewUnreadable)
+		}
+		f, err := os.Open(file)
+		if err != nil {
+			return "", fmt.Errorf(reviewUnreadable)
+		}
+		fmt.Fprintf(hash, "%d %d:", info.Mode(), info.Size())
+		_, err = io.Copy(hash, f)
+		f.Close()
+		if err != nil {
+			return "", fmt.Errorf(reviewUnreadable)
+		}
+	}
+	return fmt.Sprintf("%x", hash.Sum(nil)), nil
+}
+
+func validateSessionReview(git gitAdminPathRunner, session integrationSession) error {
+	if !sessionUsesOpenProject(session) || session.Review == nil || session.Review.Revision == "" ||
+		(session.State != integrationStateNeedsDecisions && session.State != integrationStateReady && session.State != integrationStateFailed) {
+		return fmt.Errorf("This review is no longer active. Reopen the project and check its status.")
+	}
+	if err := validateRecoveryMerge(git, session); err != nil || externalOperationInProgress(git, session.OpenProjectPath) {
+		return fmt.Errorf(reviewChanged)
+	}
+	revision, err := reviewRevision(git, session.OpenProjectPath)
+	if err != nil || revision != session.Review.Revision {
+		return fmt.Errorf(reviewChanged)
+	}
+	return nil
+}
+
+// Group only generated files owned by an ACD. An unrelated file in the
+// preview directory must never be replaced by an ACD choice.
+func reviewOwner(name string, owners map[string]string) string {
+	for dir := path.Dir(name); dir != "." && dir != "/"; dir = path.Dir(dir) {
+		if source := owners[dir]; source != "" && acdpair.Owned(strings.TrimPrefix(name, dir+"/")) {
+			return source
+		}
+	}
+	return name
+}
+
+type reviewInputs struct {
+	trees  [3]*gitACDSnapshot
+	refs   [3]string
+	stages map[string]map[int]unmergedStage
+	owners map[string]string
+}
+
+func readReviewInputs(runner *CommandRunner, session integrationSession) (reviewInputs, error) {
+	var in reviewInputs
+	repo := session.OpenProjectPath
+	git := *runner
+	git.localRead = true
+	if replacements := git.RunGit(repo, "for-each-ref", "--count=1", "--format=%(refname)", "refs/replace"); !replacements.Success || replacements.Stdout != "" {
+		return in, fmt.Errorf(reviewUnreadable)
+	}
+	base := git.RunGit(repo, "merge-base", "--all", session.FeatureOIDBeforeMerge, session.RemoteDestinationOID)
+	if !base.Success || len(strings.Fields(base.Stdout)) != 1 {
+		return in, fmt.Errorf(reviewUnreadable)
+	}
+	in.refs = [3]string{strings.TrimSpace(base.Stdout), session.FeatureOIDBeforeMerge, session.RemoteDestinationOID}
+	in.owners = make(map[string]string)
+	for i, ref := range in.refs {
+		tree, err := readACDTree(context.Background(), &git, repo, ref)
+		if err != nil {
+			return in, fmt.Errorf(reviewUnreadable)
+		}
+		in.trees[i] = tree
+		for name := range tree.files {
+			if acdpair.Eligible(path.Base(name)) {
+				root := acdpair.Preview(name)
+				if prev, ok := in.owners[root]; ok && prev != name {
+					return in, fmt.Errorf(reviewUnreadable)
+				}
+				in.owners[root] = name
+			}
+		}
+	}
+	unmerged := git.RunGit(repo, "ls-files", "--unmerged", "-z")
+	files, err := parseUnmergedEntries(strings.Split(unmerged.Stdout, "\x00"))
+	if !unmerged.Success || err != nil {
+		return in, fmt.Errorf(reviewUnreadable)
+	}
+	in.stages = make(map[string]map[int]unmergedStage)
+	for _, file := range files {
+		in.stages[file.path] = file.stages
+	}
+	return in, nil
+}
+
+func (in *reviewInputs) version(name string, i int, verify bool) SessionReviewVersion {
+	tree := in.trees[i]
+	v := SessionReviewVersion{State: "unavailable", Ref: in.refs[i], Fingerprint: tree.objects[name]}
+	entry, present := tree.files[name]
+	if stages, ok := in.stages[name]; ok {
+		stage, exists := stages[i+1]
+		if exists != present || exists && (stage.oid != v.Fingerprint || stage.mode != entry.Mode) {
+			return v
+		}
+	}
+	if !present {
+		v.State = "absent"
+		v.Fingerprint = "absent"
+		return v
+	}
+	if v.Fingerprint == "" || entry.Size < 0 || (entry.Mode != "100644" && entry.Mode != "100755") {
+		return v
+	}
+	if verify {
+		if entry.Size <= 1024 {
+			data, err := tree.Read(name)
+			if err != nil {
+				return v
+			}
+			d, pointer, err := acdpair.LFSPointer(data)
+			if err != nil {
+				return v
+			}
+			if pointer {
+				if _, err := (&GitService{runner: tree.runner}).verifiedLocalLFSPayload(context.Background(), tree.repo, d, false); err != nil {
+					return v
+				}
+			}
+		} else if _, err := tree.Digest(name); err != nil {
+			return v
+		}
+	}
+	v.State = "present"
+	return v
+}
+
+func captureSessionReview(runner *CommandRunner, session *integrationSession) error {
+	if session.Review != nil {
+		if err := validateSessionReview(runner, *session); err != nil || session.Review.Files != nil {
+			return err
+		}
+	}
+	if err := validateRecoveryMerge(runner, *session); err != nil {
+		return err
+	}
+	repo := session.OpenProjectPath
+	stamp, err := reviewRevision(runner, repo)
+	if err != nil {
+		return err
+	}
+	// Even if inspection fails, the original revision still permits a safe
+	// cancel. Nil files distinguish incomplete evidence from an empty merge.
+	session.Review = &SessionReview{Revision: stamp}
+	in, err := readReviewInputs(runner, *session)
+	if err != nil {
+		return err
+	}
+	changed := make(map[string]bool)
+	for _, args := range [][]string{{in.refs[0], in.refs[2]}, {"--cached", in.refs[1]}} {
+		diff := runner.RunGit(repo, append([]string{"diff", "--name-only", "--no-ext-diff", "--no-renames", "-z"}, args...)...)
+		if !diff.Success {
+			return fmt.Errorf(reviewUnreadable)
+		}
+		for _, name := range strings.Split(diff.Stdout, "\x00") {
+			if name == "" {
+				continue
+			}
+			if !utf8.ValidString(name) {
+				return fmt.Errorf(reviewUnreadable)
+			}
+			changed[reviewOwner(name, in.owners)] = false
+		}
+	}
+	for name := range in.stages {
+		changed[reviewOwner(name, in.owners)] = true
+	}
+	review := &SessionReview{Revision: stamp, Files: []SessionReviewFile{}}
+	for name, conflict := range changed {
+		file := SessionReviewFile{Path: name, Conflicted: conflict, Base: in.version(name, 0, false), Current: in.version(name, 1, conflict), Incoming: in.version(name, 2, conflict)}
+		review.Files = append(review.Files, file)
+	}
+	sort.Slice(review.Files, func(i, j int) bool {
+		a, b := review.Files[i], review.Files[j]
+		if a.Conflicted != b.Conflicted {
+			return a.Conflicted
+		}
+		return a.Path < b.Path
+	})
+	if len(review.Files) > 0 {
+		review.SelectedPath = review.Files[0].Path
+	}
+	session.Review = review
+	return validateSessionReview(runner, *session)
+}
+
+// GetSessionReview returns immutable file identities, including when a later
+// external edit has paused the operation. Only the selected diff is loaded.
+func (s *IntegrationSessionService) GetSessionReview(id string) SessionReview {
+	session, err := s.store.load(id)
+	if err != nil || !sessionUsesOpenProject(session) || session.Review == nil {
+		return SessionReview{Error: reviewUnreadable, Files: []SessionReviewFile{}}
+	}
+	review := *session.Review
+	if review.Files == nil {
+		review.Files = []SessionReviewFile{}
+	}
+	if err := validateSessionReview(s.git, session); err != nil {
+		review.Error = err.Error()
+	}
+	return review
+}
+
+// SaveSessionChoice persists selection and whole-file preferences only. An
+// empty choice clears the preference. "select" leaves the preference intact.
+func (s *IntegrationSessionService) SaveSessionChoice(id, revision, name, choice string) OperationResult {
+	session, err := s.store.load(id)
+	if err != nil {
+		return failedOp(reviewUnreadable)
+	}
+	release := sharedRepositoryCoordinator.lockRepo(session.OpenProjectPath)
+	defer release()
+	session, err = s.store.load(id)
+	if err != nil || session.Review == nil || session.Review.Revision != revision || session.PreparedTree != "" && choice != "select" {
+		return failedOp(reviewChanged)
+	}
+	if err := validateSessionReview(s.git, session); err != nil {
+		return failedOp(err.Error())
+	}
+	for i := range session.Review.Files {
+		file := &session.Review.Files[i]
+		if file.Path != name {
+			continue
+		}
+		if choice != "select" {
+			if !file.Conflicted || !(choice == "" || choice == "current" && file.Current.State != "unavailable" || choice == "incoming" && file.Incoming.State != "unavailable") {
+				return failedOp("This version is unavailable. Choose a verified version.")
+			}
+			file.Choice = choice
+		}
+		session.Review.SelectedPath = name
+		if err := s.store.save(session); err != nil {
+			return failedOp("Could not save your choice. Check local storage and try again.")
+		}
+		return successOp("Review saved.")
+	}
+	return failedOp("This file is not part of this review.")
+}

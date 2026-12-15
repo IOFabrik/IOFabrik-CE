@@ -57,7 +57,7 @@ func reconcileIntegrationSessions(runner gitAdminPathRunner, store *integrationS
 			})
 			continue
 		}
-		if sessionIsMergeRecovery(session) {
+		if sessionIsMergeRecovery(session) || sessionIsDefaultSync(session) && (session.State == integrationStateCommitting || session.State == integrationStateNeedsDecisions || session.State == integrationStateReady || session.State == integrationStateFailed) {
 			release := sharedRepositoryCoordinator.lockRepo(session.OpenProjectPath)
 			current, loadErr := store.load(session.SessionID)
 			if loadErr == nil {
@@ -76,7 +76,7 @@ func reconcileIntegrationSessions(runner gitAdminPathRunner, store *integrationS
 		}
 		if session.State == integrationStateSharing {
 			session.State = integrationStateUpdated
-			session.Error = "Sharing was interrupted. Choose Continue Sync to try again."
+			session.Error = "Sharing was interrupted. Choose Sync to try again."
 			session.UpdatedAt = time.Now().Unix()
 			if err := store.save(session); err != nil {
 				return nil, err
@@ -93,7 +93,14 @@ func reconcileIntegrationSessions(runner gitAdminPathRunner, store *integrationS
 				if reconcileErr != nil {
 					session.State = integrationStateFailed
 					session.Error = "The interrupted Sync could not be verified. Use repository recovery to inspect it."
-				} else if !needsDecisions {
+				} else if needsDecisions {
+					if git, ok := runner.(*CommandRunner); ok {
+						if err := captureSessionReview(git, &session); err != nil {
+							session.State = integrationStateFailed
+							session.Error = err.Error()
+						}
+					}
+				} else {
 					recovered, recoverErr := recoverCompletedDefaultSync(runner, session)
 					session = recovered
 					if recoverErr != nil {

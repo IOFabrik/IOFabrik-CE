@@ -71,7 +71,7 @@ func TestRecoveredFeatureMergeFinishesOnOriginalBranchWithoutPublishing(t *testi
 	if result := service.target.(*GitService).CheckBranchConflicts(repo, "main"); !result.Success {
 		t.Fatal(result.Error)
 	}
-	if result := service.ResolveSessionConflictWithSide(old.SessionID, "second.txt", integrationSideTheirs); !result.Success {
+	if result := chooseAndFinishReview(t, service, old.SessionID, "second.txt", "incoming"); !result.Success {
 		t.Fatal(result.Error)
 	}
 	if snapshot := service.GetSessionState(old.SessionID); snapshot.State != integrationStateCompleted || snapshot.Active {
@@ -138,8 +138,8 @@ func TestRecoveredFeatureMergeRetriesAfterCommitFailure(t *testing.T) {
 	}
 	hooks := t.TempDir()
 	plantFailingHooks(t, old.OpenProjectPath, hooks, "pre-commit")
-	if result := service.ResolveSessionConflictWithSide(old.SessionID, "second.txt", integrationSideTheirs); !result.Success {
-		t.Fatal(result.Error)
+	if result := chooseAndFinishReview(t, service, old.SessionID, "second.txt", "incoming"); result.Success {
+		t.Fatal("expected blocked local save")
 	}
 	if snapshot := service.GetSessionState(old.SessionID); snapshot.State != integrationStateFailed {
 		t.Fatalf("expected commit failure: %+v", snapshot)

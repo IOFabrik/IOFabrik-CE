@@ -141,19 +141,15 @@ func (s *IntegrationSessionService) queuedSessionFile(sessionID string, filePath
 	if err != nil {
 		return integrationSession{}, "", fmt.Errorf("This review is no longer available. Save your work again to start a new check.")
 	}
+	if sessionUsesOpenProject(session) {
+		return integrationSession{}, "", fmt.Errorf("Use the whole-file review to choose a version.")
+	}
 	if session.State != integrationStateNeedsDecisions {
 		return integrationSession{}, "", fmt.Errorf("This review has no files waiting for a decision. Refresh and try again.")
 	}
 	repo := integrationResolutionRepo(session)
-	if sessionIsMergeRecovery(session) {
-		if err := validateRecoveryMerge(s.git, session); err != nil {
-			return integrationSession{}, "", err
-		}
-	}
-	if !sessionUsesOpenProject(session) {
-		if err := verifyIntegrationOwnership(s.git, session.WorkspacePath, session.SessionID); err != nil {
-			return integrationSession{}, "", fmt.Errorf("This review's working files are missing. Save your work again to start a new check.")
-		}
+	if err := verifyIntegrationOwnership(s.git, session.WorkspacePath, session.SessionID); err != nil {
+		return integrationSession{}, "", fmt.Errorf("This review's working files are missing. Save your work again to start a new check.")
 	}
 
 	path := normalizeMergePath(filePath)
@@ -187,11 +183,9 @@ func (s *IntegrationSessionService) refreshSessionConflicts(session integrationS
 	}
 
 	if sessionUsesOpenProject(current) {
-		if commitErr := s.completeOpenProjectMerge(&current); commitErr != nil {
-			current.State = integrationStateFailed
-			current.Error = commitErr.Error()
-		}
-	} else if resultErr := s.createResult(&current); resultErr != nil {
+		return snapshot
+	}
+	if resultErr := s.createResult(&current); resultErr != nil {
 		current.State = integrationStateFailed
 		current.Error = resultErr.Error()
 	}
@@ -202,9 +196,6 @@ func (s *IntegrationSessionService) refreshSessionConflicts(session integrationS
 
 	s.emitConflicts(snapshot)
 	s.emit(current)
-	if sessionIsMergeRecovery(current) {
-		s.publishMutation(current.OpenProjectPath)
-	}
 	return snapshot
 }
 

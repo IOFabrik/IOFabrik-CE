@@ -39,8 +39,12 @@ func reconcileMergeRecovery(runner gitAdminPathRunner, session integrationSessio
 	if err == nil && len(heads) == 0 {
 		branch := strings.TrimSpace(runner.RunGit(session.OpenProjectPath, "symbolic-ref", "--quiet", "HEAD").Stdout)
 		parents := strings.Fields(runner.RunGit(session.OpenProjectPath, "rev-list", "--parents", "-n", "1", "HEAD").Stdout)
-		if branch == session.SourceRef && len(parents) == 3 && parents[1] == session.FeatureOIDBeforeMerge && parents[2] == session.RemoteDestinationOID {
+		matchesTree := session.PreparedTree == "" || strings.TrimSpace(runner.RunGit(session.OpenProjectPath, "rev-parse", "HEAD^{tree}").Stdout) == session.PreparedTree
+		if matchesTree && branch == session.SourceRef && len(parents) == 3 && parents[1] == session.FeatureOIDBeforeMerge && parents[2] == session.RemoteDestinationOID {
 			session.State, session.FeatureOIDAfterMerge, session.ResultOID = integrationStateCompleted, parents[0], parents[0]
+			if sessionIsDefaultSync(session) {
+				session.State = integrationStateUpdated
+			}
 			session.UpdatedAt = time.Now().Unix()
 			return session
 		}
@@ -55,42 +59,36 @@ func reconcileMergeRecovery(runner gitAdminPathRunner, session integrationSessio
 	} else {
 		session.State = integrationStateReady
 	}
+	if session.State != integrationStateFailed {
+		if session.PreparedTree != "" && session.Review != nil {
+			// A crash can land on either side of the single restore. Trust
+			// only the untouched draft or the exact saved tree, never a mix.
+			if stamp, err := reviewRevision(runner, session.OpenProjectPath); err == nil {
+				if session.State == integrationStateReady {
+					tree := runner.RunGit(session.OpenProjectPath, "write-tree")
+					if tree.Success && strings.TrimSpace(tree.Stdout) == session.PreparedTree {
+						session.Review.Revision = stamp
+					}
+				} else if stamp == session.Review.Revision {
+					session.PreparedTree = ""
+				}
+			}
+		}
+		if git, ok := runner.(*CommandRunner); ok {
+			if err := captureSessionReview(git, &session); err != nil {
+				session.State = integrationStateFailed
+				session.Error = err.Error()
+			}
+		}
+	}
 	session.UpdatedAt = time.Now().Unix()
 	return session
-}
-
-func (s *IntegrationSessionService) finishMergeRecovery(sessionID string) OperationResult {
-	session, err := s.store.load(sessionID)
-	if err != nil {
-		return failedOp("This review is no longer available. Refresh the project and check its status.")
-	}
-	release := sharedRepositoryCoordinator.lockRepo(session.OpenProjectPath)
-	defer release()
-	session, err = s.store.load(sessionID)
-	if err != nil || !sessionIsMergeRecovery(session) {
-		return failedOp("This review is no longer available. Refresh the project and check its status.")
-	}
-	if session.State != integrationStateReady && session.State != integrationStateFailed {
-		return failedOp("Finish the remaining file decisions before saving this merge.")
-	}
-	if err := s.completeOpenProjectMerge(&session); err != nil {
-		session.State, session.Error = integrationStateFailed, err.Error()
-	}
-	if err := s.store.save(session); err != nil {
-		return failedOp("Couldn't save the recovery status. Close and reopen the project before continuing.")
-	}
-	s.publishMutation(session.OpenProjectPath)
-	s.emit(session)
-	if session.Error != "" {
-		return failedOp(session.Error)
-	}
-	return successOp("The recovered merge is saved on this computer. Use Sync when you are ready to share it.")
 }
 
 func recoveryMessage(state string) string {
 	switch state {
 	case integrationStateNeedsDecisions:
-		return "Finish the remaining file decisions for the interrupted merge. The result will be saved on this computer."
+		return "Finish the remaining file decisions for the interrupted merge. Choose Finish merge to save it on this computer."
 	case integrationStateReady:
 		return "Your file decisions are ready. Choose Finish merge to save the result on this computer."
 	case integrationStateCommitting:

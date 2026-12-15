@@ -188,5 +188,14 @@ func (r *CommandRunner) previewCommandLease(workDir, name string, args []string)
 			return func() {}, nil
 		}
 	}
+	if r.checkProjectWrite != nil && !r.localRead {
+		switch command {
+		case "add", "branch", "checkout", "cherry-pick", "clean", "commit", "merge", "mv", "pull", "push",
+			"rebase", "reset", "restore", "revert", "rm", "stash", "switch", "update-index", "update-ref":
+			if err := r.checkProjectWrite(workDir); err != nil {
+				return nil, err
+			}
+		}
+	}
 	return previewMutationLease(workDir)
 }
