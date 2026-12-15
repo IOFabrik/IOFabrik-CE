@@ -3742,6 +3742,8 @@ export class IntegrationSessionSnapshot {
     "destinationOid": string;
     "updateKind"?: string;
     "generation": number;
+    "shareDestination"?: string;
+    "upstream"?: string;
     "hasResult": boolean;
     "active": boolean;
     "error"?: string;
@@ -5515,6 +5517,123 @@ export class SessionConflictSnapshot {
 }
 
 /**
+ * A review describes one interrupted merge. Only the selection and choices
+ * change while reviewing. Git still owns previously staged resolutions.
+ */
+export class SessionReview {
+    "revision": string;
+    "files": SessionReviewFile[];
+    "selectedPath": string;
+    "error"?: string;
+
+    /** Creates a new SessionReview instance. */
+    constructor($$source: Partial<SessionReview> = {}) {
+        if (!("revision" in $$source)) {
+            this["revision"] = "";
+        }
+        if (!("files" in $$source)) {
+            this["files"] = [];
+        }
+        if (!("selectedPath" in $$source)) {
+            this["selectedPath"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new SessionReview instance from a string or object.
+     */
+    static createFrom($$source: any = {}): SessionReview {
+        const $$createField1_0 = $$createType60;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("files" in $$parsedSource) {
+            $$parsedSource["files"] = $$createField1_0($$parsedSource["files"]);
+        }
+        return new SessionReview($$parsedSource as Partial<SessionReview>);
+    }
+}
+
+export class SessionReviewFile {
+    "path": string;
+    "conflicted": boolean;
+    "base": SessionReviewVersion;
+    "current": SessionReviewVersion;
+    "incoming": SessionReviewVersion;
+    "choice"?: string;
+
+    /** Creates a new SessionReviewFile instance. */
+    constructor($$source: Partial<SessionReviewFile> = {}) {
+        if (!("path" in $$source)) {
+            this["path"] = "";
+        }
+        if (!("conflicted" in $$source)) {
+            this["conflicted"] = false;
+        }
+        if (!("base" in $$source)) {
+            this["base"] = (new SessionReviewVersion());
+        }
+        if (!("current" in $$source)) {
+            this["current"] = (new SessionReviewVersion());
+        }
+        if (!("incoming" in $$source)) {
+            this["incoming"] = (new SessionReviewVersion());
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new SessionReviewFile instance from a string or object.
+     */
+    static createFrom($$source: any = {}): SessionReviewFile {
+        const $$createField2_0 = $$createType61;
+        const $$createField3_0 = $$createType61;
+        const $$createField4_0 = $$createType61;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("base" in $$parsedSource) {
+            $$parsedSource["base"] = $$createField2_0($$parsedSource["base"]);
+        }
+        if ("current" in $$parsedSource) {
+            $$parsedSource["current"] = $$createField3_0($$parsedSource["current"]);
+        }
+        if ("incoming" in $$parsedSource) {
+            $$parsedSource["incoming"] = $$createField4_0($$parsedSource["incoming"]);
+        }
+        return new SessionReviewFile($$parsedSource as Partial<SessionReviewFile>);
+    }
+}
+
+export class SessionReviewVersion {
+    "state": string;
+    "ref": string;
+    "fingerprint": string;
+
+    /** Creates a new SessionReviewVersion instance. */
+    constructor($$source: Partial<SessionReviewVersion> = {}) {
+        if (!("state" in $$source)) {
+            this["state"] = "";
+        }
+        if (!("ref" in $$source)) {
+            this["ref"] = "";
+        }
+        if (!("fingerprint" in $$source)) {
+            this["fingerprint"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new SessionReviewVersion instance from a string or object.
+     */
+    static createFrom($$source: any = {}): SessionReviewVersion {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new SessionReviewVersion($$parsedSource as Partial<SessionReviewVersion>);
+    }
+}
+
+/**
  * SettingsService manages app and user settings
  */
 export class SettingsService {
@@ -5781,3 +5900,6 @@ const $$createType55 = BackgroundTaskConfig.createFrom;
 const $$createType56 = FetchSettings.createFrom;
 const $$createType57 = LFSSettings.createFrom;
 const $$createType58 = MaintenanceSettings.createFrom;
+const $$createType59 = SessionReviewFile.createFrom;
+const $$createType60 = $Create.Array($$createType59);
+const $$createType61 = SessionReviewVersion.createFrom;

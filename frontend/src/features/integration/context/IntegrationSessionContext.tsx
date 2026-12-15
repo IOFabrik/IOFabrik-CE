@@ -14,12 +14,8 @@ import {
 import {
   CancelSession,
   FinishSession,
-  GetSessionConflictResolutionData,
   GetSessionConflicts,
   ListSessions,
-  ResolveSessionConflictWithContent,
-  ResolveSessionConflictWithDecisions,
-  ResolveSessionConflictWithSide,
   ShareSession,
 } from '../../../../bindings/iofabrik/services/integrationsessionservice';
 import type {
@@ -32,23 +28,6 @@ import { useRepo } from '../../../context';
 import { onEvent } from '../../../shared/runtime/events';
 import { isVisibleSession, SESSION_NEEDS_DECISIONS } from '../session-state';
 export { SESSION_NEEDS_DECISIONS } from '../session-state';
-import {
-  mapConflictResolutionData,
-  toConflictDecisionPayload,
-  type ConflictRegionDecision,
-  type ConflictResolutionData,
-} from '../../conflict/types';
-
-const SAVE_BLOCKING_STATES = new Set([
-  'fetching',
-  'starting',
-  'needs-decisions',
-  'committing',
-  'sharing',
-  'cancelling',
-  'failed',
-]);
-
 interface IntegrationSessionContextValue {
   /** True when the session path is the active source of conflict decisions. */
   enabled: boolean;
@@ -64,28 +43,16 @@ interface IntegrationSessionContextValue {
   isSaveBlocked: boolean;
   /** Finish sharing the resolved Sync result after confirmation. */
   continueSync: () => Promise<OperationResult | null>;
-  /** Save a fully resolved, recovered merge locally. */
+  /** Apply every choice and save the merge locally. */
   finishRecovery: () => Promise<OperationResult | null>;
   /** Restore an unfinished merge, or close a completed Sync review and keep its saved work. */
   cancelSync: () => Promise<OperationResult | null>;
   /** Re-read the review and its files from the backend. */
   refresh: () => Promise<void>;
-  /** Load one session file for the existing conflict visualizer. */
-  loadConflictResolutionData: (filePath: string) => Promise<ConflictResolutionData | null>;
-  /** Apply section-by-section choices to one session file. */
-  resolveConflictWithDecisions: (
-    filePath: string,
-    token: string,
-    decisions: Record<string, ConflictRegionDecision>,
-  ) => Promise<OperationResult | null>;
-  /** Apply fully composed content to one session file. */
-  resolveConflictWithContent: (
-    filePath: string,
-    token: string,
-    content: string,
-  ) => Promise<OperationResult | null>;
-  /** Keep one complete version of a session file. */
-  resolveConflictWithSide: (filePath: string, side: string) => Promise<OperationResult | null>;
+  reviewOpen: boolean;
+  openReview: () => void;
+  closeReview: () => void;
+  sync: () => Promise<OperationResult | null>;
 }
 
 const EMPTY_ENTRIES: ConflictQueueEntry[] = [];
@@ -105,10 +72,10 @@ const NO_SESSION: IntegrationSessionContextValue = {
   finishRecovery: async () => null,
   cancelSync: async () => null,
   refresh: async () => {},
-  loadConflictResolutionData: async () => null,
-  resolveConflictWithDecisions: async () => null,
-  resolveConflictWithContent: async () => null,
-  resolveConflictWithSide: async () => null,
+  reviewOpen: false,
+  openReview: () => {},
+  closeReview: () => {},
+  sync: async () => null,
 };
 
 const IntegrationSessionContext = createContext<IntegrationSessionContextValue>(NO_SESSION);
@@ -118,12 +85,16 @@ interface IntegrationSessionProviderProps {
 }
 
 export function IntegrationSessionProvider({ children }: IntegrationSessionProviderProps): JSX.Element {
-  const { repoPath, refreshAll, initialProjectData } = useRepo();
+  const { repoPath, refreshAll, initialProjectData, syncRepo } = useRepo();
   const enabled = Boolean(repoPath);
 
   const [session, setSession] = useState<IntegrationSessionSnapshot | null>(null);
   const [conflicts, setConflicts] = useState<SessionConflictSnapshot | null>(null);
   const [isBusy, setIsBusy] = useState(false);
+  const [openId, setOpenId] = useState('');
+  const inFlight = useRef('');
+  const openReview = useCallback(() => setOpenId(sessionIdRef.current), []);
+  const closeReview = useCallback(() => setOpenId(''), []);
 
   // Event handlers need the session identity as it is now, not as it was when
   // the handler was created.
@@ -141,6 +112,7 @@ export function IntegrationSessionProvider({ children }: IntegrationSessionProvi
     const current = incoming && isVisibleSession(incoming) ? incoming : null;
 
     if (current?.sessionId !== sessionIdRef.current) {
+      setOpenId('');
       sessionIdRef.current = current?.sessionId ?? '';
       scannedAtRef.current = 0;
       setConflicts(null);
@@ -263,36 +235,51 @@ export function IntegrationSessionProvider({ children }: IntegrationSessionProvi
   const runSessionAction = useCallback(
     async (action: (sessionId: string) => Promise<OperationResult>): Promise<OperationResult | null> => {
       const sessionId = sessionIdRef.current;
-      if (!sessionId || activeRepoPathRef.current !== repoPath) {
+      if (!sessionId || sessionId !== session?.sessionId || activeRepoPathRef.current !== repoPath || inFlight.current === sessionId) {
         return null;
       }
 
+      inFlight.current = sessionId;
       setIsBusy(true);
       try {
         const result = await action(sessionId);
-        if (result.success && session?.updateKind === 'merge-recovery' && latestRepoPathRef.current === repoPath) {
+        if (result.success && latestRepoPathRef.current === repoPath) {
           await refreshAll();
         }
         return result;
       } catch {
         return null;
       } finally {
-        if (latestRepoPathRef.current === repoPath) {
+        if (inFlight.current === sessionId) inFlight.current = '';
+        if (latestRepoPathRef.current === repoPath && !inFlight.current) {
           setIsBusy(false);
         }
         await refresh();
       }
     },
-    [repoPath, refresh, refreshAll, session?.updateKind],
+    [repoPath, refresh, refreshAll, session?.sessionId],
   );
 
-  const continueSync = useCallback(async (): Promise<OperationResult | null> => {
-    const result = await runSessionAction(ShareSession);
-    if (result?.success && latestRepoPathRef.current === repoPath) {
-      await refreshAll();
+  const continueSync = useCallback(() => runSessionAction(ShareSession), [runSessionAction]);
+
+  const sync = useCallback(async (): Promise<OperationResult | null> => {
+    if (session) {
+      if (session.updateKind !== 'default-sync') return null;
+      if (session.state === 'updated') {
+        const result = await continueSync();
+        if (!result?.success && sessionIdRef.current === session.sessionId) openReview();
+        return result;
+      }
+      openReview();
+      return null;
     }
-    return result;
-  }, [repoPath, refreshAll, runSessionAction]);
+    const project = latestRepoPathRef.current;
+    if (!await syncRepo() && project && project === latestRepoPathRef.current) {
+      await refresh();
+      if (project === latestRepoPathRef.current && sessionIdRef.current) openReview();
+    }
+    return null;
+  }, [session, continueSync, openReview, syncRepo, refresh]);
 
   const cancelSync = useCallback(
     () => runSessionAction(CancelSession),
@@ -304,49 +291,6 @@ export function IntegrationSessionProvider({ children }: IntegrationSessionProvi
     [runSessionAction],
   );
 
-  const loadConflictResolutionData = useCallback(async (
-    filePath: string,
-  ): Promise<ConflictResolutionData | null> => {
-    const sessionId = sessionIdRef.current;
-    if (!sessionId || !filePath) {
-      return null;
-    }
-
-    try {
-      return mapConflictResolutionData(await GetSessionConflictResolutionData(sessionId, filePath));
-    } catch {
-      return null;
-    }
-  }, []);
-
-  const resolveConflictWithDecisions = useCallback((
-    filePath: string,
-    token: string,
-    decisions: Record<string, ConflictRegionDecision>,
-  ): Promise<OperationResult | null> => runSessionAction((sessionId) => (
-    ResolveSessionConflictWithDecisions(
-      sessionId,
-      filePath,
-      token,
-      toConflictDecisionPayload(decisions),
-    )
-  )), [runSessionAction]);
-
-  const resolveConflictWithContent = useCallback((
-    filePath: string,
-    token: string,
-    content: string,
-  ): Promise<OperationResult | null> => runSessionAction((sessionId) => (
-    ResolveSessionConflictWithContent(sessionId, filePath, token, content)
-  )), [runSessionAction]);
-
-  const resolveConflictWithSide = useCallback((
-    filePath: string,
-    side: string,
-  ): Promise<OperationResult | null> => runSessionAction((sessionId) => (
-    ResolveSessionConflictWithSide(sessionId, filePath, side)
-  )), [runSessionAction]);
-
   const value = useMemo<IntegrationSessionContextValue>(() => {
     const needsDecisions = session?.state === SESSION_NEEDS_DECISIONS;
 
@@ -356,30 +300,26 @@ export function IntegrationSessionProvider({ children }: IntegrationSessionProvi
       entries: needsDecisions && conflicts ? conflicts.entries : EMPTY_ENTRIES,
       error: conflicts?.error ? conflicts.error : null,
       isBusy,
-      isSaveBlocked: Boolean(session?.state && (SAVE_BLOCKING_STATES.has(session.state)
-        || (session.updateKind === 'merge-recovery' && session.state === 'ready'))),
+      isSaveBlocked: Boolean(session),
+      reviewOpen: Boolean(openId && session?.sessionId === openId),
+      openReview,
+      closeReview,
+      sync,
       continueSync,
       finishRecovery,
       cancelSync,
       refresh,
-      loadConflictResolutionData,
-      resolveConflictWithDecisions,
-      resolveConflictWithContent,
-      resolveConflictWithSide,
     };
   }, [
     enabled,
     session,
     conflicts,
+    openId, openReview, closeReview, sync,
     isBusy,
     continueSync,
     finishRecovery,
     cancelSync,
     refresh,
-    loadConflictResolutionData,
-    resolveConflictWithDecisions,
-    resolveConflictWithContent,
-    resolveConflictWithSide,
   ]);
 
   return (

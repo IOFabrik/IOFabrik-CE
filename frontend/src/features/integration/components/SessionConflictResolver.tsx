@@ -1,177 +1,197 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-
-import {
-  ConflictKind,
-  type ConflictQueueEntry,
-} from '../../../../bindings/iofabrik/services/models';
-import type { ResolutionStrategy } from '../../../domain/repo/context/RepoContext.types';
-import ConflictQueue, {
-  type ConflictQueueFile,
-} from '../../conflict/components/modal/ConflictQueue';
-import type {
-  ConflictRegionDecision,
-  ConflictResolutionData,
-  TextConflictDraft,
-} from '../../conflict/types';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { ArrowLeft, Files } from 'lucide-react';
+import { toast } from 'sonner';
+import { GetSessionReview, SaveSessionChoice } from '../../../../bindings/iofabrik/services/integrationsessionservice';
+import type { IntegrationSessionSnapshot, SessionReview } from '../../../../bindings/iofabrik/services/models';
+import { useLayout, useRepo } from '../../../context';
+import { ICON_SIZES } from '../../../shared/constants';
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
+  AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, Button } from '../../../shared/ui';
+import LoadingState from '../../../shared/ui/LoadingState';
+import { ReviewFileViewer } from '../../reviews/prototype/ReviewFileViewer';
+import type { ReviewComparison } from '../../reviews/prototype/review-diff-request';
+import type { ReviewSession, ReviewView } from '../../reviews/prototype/review-state';
 import { useIntegrationSession } from '../context/IntegrationSessionContext';
+import { captureSessionFile, reviewFile, reviewSubject } from '../session-review';
 
-function toConflictedFile(entry: ConflictQueueEntry): ConflictQueueFile {
-  switch (entry.kind) {
-    case ConflictKind.ConflictKindBothAdded:
-    case ConflictKind.ConflictKindAddedByUs:
-    case ConflictKind.ConflictKindAddedByThem:
-    case ConflictKind.ConflictKindDeletedByUs:
-    case ConflictKind.ConflictKindDeletedByThem:
-    case ConflictKind.ConflictKindBothDeleted:
-    case ConflictKind.ConflictKindBothModified:
-      return { path: entry.path, status: entry.kind };
-    default:
-      return { path: entry.path, status: 'both-modified' };
+const initialView: ReviewView = { comparison: 'diff', mode: 'pretty', rawOpened: false };
+
+export default function SessionConflictResolver({ session, renderShell }: {
+  session: IntegrationSessionSnapshot;
+  renderShell: (sidebar: ReactNode, main: ReactNode) => ReactNode;
+}): ReactNode {
+  const { repoPath } = useRepo();
+  const { sidebarCollapsed, setSidebarCollapsed } = useLayout();
+  const { closeReview, finishRecovery, cancelSync, isBusy } = useIntegrationSession();
+  const { sessionId } = session;
+  const recovery = session.updateKind === 'merge-recovery';
+  const subject = useMemo(() => reviewSubject(session), [session]);
+  const [review, setReview] = useState<SessionReview>();
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [confirm, setConfirm] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const [view, setView] = useState(initialView);
+  const [pairs, setPairs] = useState<ReviewComparison[]>();
+  const savingRef = useRef(false);
+  const selectedRef = useRef<HTMLButtonElement>(null);
+  const selected = review?.files.find(file => file.path === review.selectedPath);
+  const file = useMemo(() => selected && reviewFile(selected), [selected]);
+  const choices: ReviewSession['choices'] = Object.create(null);
+  let outstanding = 0;
+  for (const item of review?.files ?? []) {
+    if (item.choice === 'current' || item.choice === 'incoming') choices[item.path] = item.choice;
+    else if (item.conflicted) outstanding++;
   }
-}
-
-function createDraft(data: ConflictResolutionData): TextConflictDraft | undefined {
-  if (!data.resolutionToken) {
-    return undefined;
-  }
-
-  return {
-    path: data.path,
-    resolutionToken: data.resolutionToken,
-    decisions: Object.fromEntries(
-      data.regions.map((region) => [region.id, { mode: 'unresolved' } satisfies ConflictRegionDecision]),
-    ),
-  };
-}
-
-function SessionConflictResolver(): JSX.Element {
-  const {
-    session,
-    entries,
-    isBusy,
-    loadConflictResolutionData,
-    resolveConflictWithDecisions,
-    resolveConflictWithSide,
-  } = useIntegrationSession();
-
-  const [selectedPath, setSelectedPath] = useState<string | null>(null);
-  const [resolutionData, setResolutionData] = useState<ConflictResolutionData>();
-  const [draft, setDraft] = useState<TextConflictDraft>();
-  const [isLoading, setIsLoading] = useState(false);
-  const [loadError, setLoadError] = useState('');
-  const [applyError, setApplyError] = useState('');
-  const loadGenerationRef = useRef(0);
-
-  const conflictedFiles = useMemo(() => entries.map(toConflictedFile), [entries]);
+  const busy = isBusy || saving;
+  const blocked = Boolean(!review || review.error || busy);
+  const changeView = useCallback((update: Partial<ReviewView>) => setView(old => ({ ...old, ...update })), []);
 
   useEffect(() => {
-    loadGenerationRef.current += 1;
-    setSelectedPath(entries[0]?.path ?? null);
-    setResolutionData(undefined);
-    setDraft(undefined);
-    setLoadError('');
-    setApplyError('');
-  }, [session?.sessionId]); // entries belong to the captured session at this transition.
+    let active = true;
+    const check = () => {
+      if (savingRef.current) return;
+      void GetSessionReview(sessionId).then(next => {
+        if (!active || savingRef.current) return;
+        setReview(old => old && old.revision === next.revision && !next.error && !old.error ? old : next);
+      }).catch(() => {
+        if (active) setError('Could not check the review. Reopen it and try again.');
+      });
+    };
+    check();
+    window.addEventListener('focus', check);
+    return () => { active = false; window.removeEventListener('focus', check); };
+  }, [sessionId, attempt, session.state]);
 
   useEffect(() => {
-    if (!selectedPath) {
-      return;
-    }
-
-    const loadGeneration = ++loadGenerationRef.current;
-    setIsLoading(true);
-    setResolutionData(undefined);
-    setDraft(undefined);
-    setLoadError('');
-    setApplyError('');
-
-    void loadConflictResolutionData(selectedPath).then((data) => {
-      if (loadGeneration !== loadGenerationRef.current) {
-        return;
-      }
-      if (!data) {
-        setLoadError('The file details could not be loaded.\nRefresh the review and try again.');
-        return;
-      }
-      setResolutionData(data);
-      setDraft(data.eligible ? createDraft(data) : undefined);
-    }).finally(() => {
-      if (loadGeneration === loadGenerationRef.current) {
-        setIsLoading(false);
-      }
+    if (!selected || !repoPath) return;
+    const controller = new AbortController();
+    setPairs(undefined);
+    void captureSessionFile(repoPath, subject, selected, controller.signal).then(result => {
+      if (!controller.signal.aborted) setPairs(result);
     });
-  }, [selectedPath, loadConflictResolutionData]);
+    return () => controller.abort();
+  }, [repoPath, subject, selected, attempt]);
 
-  const handleDecision = useCallback((
-    regionId: string,
-    decision: ConflictRegionDecision,
-  ): void => {
-    setDraft((current) => current
-      ? { ...current, decisions: { ...current.decisions, [regionId]: decision } }
-      : current);
-    setApplyError('');
-  }, []);
-
-  const clearResolvedFile = useCallback((): void => {
-    loadGenerationRef.current += 1;
-    setSelectedPath(null);
-    setResolutionData(undefined);
-    setDraft(undefined);
-    setApplyError('');
-  }, []);
-
-  const handleResolveWithDecisions = useCallback(async (): Promise<void> => {
-    if (!selectedPath || !draft) {
+  async function saveChoice(path: string, choice: string): Promise<void> {
+    if (!review || busy || savingRef.current) return;
+    if (review.error) {
+      if (choice === 'select' && path !== review.selectedPath) {
+        setPairs(undefined);
+        setView(initialView);
+        setReview({ ...review, selectedPath: path });
+      }
       return;
     }
+    savingRef.current = true;
+    setSaving(true);
+    setError('');
+    try {
+      const result = await SaveSessionChoice(sessionId, review.revision, path, choice);
+      if (!result.success) {
+        setError(result.error || 'Could not save your choice. Try again.');
+        setAttempt(n => n + 1);
+        return;
+      }
+      if (path !== review.selectedPath) {
+        setPairs(undefined);
+        setView(initialView);
+      }
+      setReview({ ...review, selectedPath: path, files: review.files.map(item =>
+        item.path !== path || choice === 'select' ? item : { ...item, choice }) });
+    } catch {
+      setError('Could not confirm your choice. Reopen the review and check the file.');
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
+    }
+  }
 
-    setApplyError('');
-    const result = await resolveConflictWithDecisions(
-      selectedPath,
-      draft.resolutionToken,
-      draft.decisions,
-    );
+  async function finish(cancel: boolean): Promise<void> {
+    if (blocked || savingRef.current || (!cancel && outstanding > 0)) return;
+    setError('');
+    const result = await (cancel ? cancelSync() : finishRecovery());
     if (!result?.success) {
-      setApplyError(result?.error || result?.message
-        || 'The choices could not be applied.\nReview them and try again.');
-      return;
+      setError(result?.error || 'Check the project and reopen this review.');
+      setAttempt(n => n + 1);
+    } else {
+      toast.success(result.message);
     }
-    clearResolvedFile();
-  }, [selectedPath, draft, resolveConflictWithDecisions, clearResolvedFile]);
+  }
 
-  const handleResolveWholeFile = useCallback(async (
-    filePath: string,
-    strategy: ResolutionStrategy,
-  ): Promise<void> => {
-    setApplyError('');
-    const result = await resolveConflictWithSide(filePath, strategy);
-    if (!result?.success) {
-      setApplyError(result?.error || result?.message
-        || 'The file choice could not be applied.\nChoose a version and try again.');
-      return;
-    }
-    clearResolvedFile();
-  }, [resolveConflictWithSide, clearResolvedFile]);
+  const operation = recovery ? 'merge' : 'Sync';
+  const sidebar = <div className="flex h-full min-h-0 flex-col text-sm">
+    <div className="space-y-1 border-b border-shell-divider px-4 pb-4">
+      <h2 className="font-semibold">{subject.title}</h2>
+      <p className="break-all">On {subject.currentBranch}</p>
+      <p className="break-all text-xs text-theme-secondary">From {subject.incomingBranch}</p>
+      {!recovery && <p className="break-all text-xs text-theme-secondary">Share with {session.shareDestination}</p>}
+    </div>
+    <div className="min-h-0 flex-1 overflow-y-auto p-2" aria-label="Changed files">
+      <h3 className="px-2 py-1 text-xs font-medium text-theme-secondary">Changed files ({review?.files.length ?? 0})</h3>
+      {review?.files.map(item => <button key={item.path} type="button" disabled={busy}
+        ref={item === selected ? selectedRef : undefined} aria-current={item === selected || undefined}
+        onClick={() => void saveChoice(item.path, 'select')} title={item.path}
+        className="flex w-full items-center gap-2 rounded-md border border-transparent px-2 py-2 text-left text-xs hover:bg-theme-muted aria-[current=true]:border-current">
+        <span className="min-w-0 flex-1 truncate">{item.path}</span>
+        {item.conflicted && <span className={item.choice ? 'text-theme-success' : 'text-theme-error'}>
+          {item.choice ? 'Choice saved' : 'Conflict'}
+        </span>}
+      </button>)}
+    </div>
+    <footer className="space-y-2 border-t border-shell-divider p-4 text-xs text-theme-secondary">
+      <p role="status">{outstanding ? `${outstanding} still need a choice.` : 'Save these changes on this computer.'}</p>
+      <Button className="w-full" disabled={blocked || outstanding > 0} onClick={() => void finish(false)}>{subject.actionLabel}</Button>
+      <Button className="w-full" variant="secondary" disabled={blocked} onClick={() => setConfirm(true)}>Cancel {operation}</Button>
+    </footer>
+  </div>;
 
-  return (
-    <ConflictQueue
-      conflictedFiles={conflictedFiles}
-      selectedConflictFile={selectedPath}
-      fileResolutions={{}}
-      isResolvingConflict={isBusy}
-      sourceBranch={session?.sourceBranch ?? 'Current'}
-      targetBranch={session?.targetBranch ?? 'Incoming'}
-      onSelectFile={setSelectedPath}
-      onResolve={handleResolveWholeFile}
-      resolutionData={resolutionData}
-      conflictDraft={draft}
-      isLoadingResolutionData={isLoading}
-      resolutionLoadError={loadError || undefined}
-      resolutionApplyError={applyError || undefined}
-      onConflictDecision={handleDecision}
-      onResolveWithDecisions={handleResolveWithDecisions}
-    />
-  );
+  const main = <section className="flex min-h-0 flex-1 flex-col">
+    <div className="flex items-center gap-3 border-b border-shell-divider px-4 py-2">
+      <Button variant="ghost" size="icon" aria-label="Close review" onClick={closeReview} disabled={busy}>
+        <ArrowLeft size={ICON_SIZES.sm} aria-hidden="true" />
+      </Button>
+      <h1 className="min-w-0 flex-1 truncate font-semibold">{subject.title} · {subject.currentBranch}</h1>
+      {sidebarCollapsed && <Button variant="secondary" size="sm" onClick={() => {
+        setSidebarCollapsed(false);
+        requestAnimationFrame(() => selectedRef.current?.focus());
+      }}><Files size={ICON_SIZES.sm} aria-hidden="true" />Browse changed files</Button>}
+    </div>
+    {(review?.error || error || session.error || pairs?.some(pair => pair.error)) &&
+      <div role="alert" className="flex items-center justify-between gap-2 p-3 text-sm text-theme-secondary">
+        {review?.error || error || session.error || 'Some comparisons could not load.'}
+        <Button size="sm" variant="secondary" disabled={busy} onClick={() => {
+          setError('');
+          setAttempt(n => n + 1);
+        }}>Refresh review</Button>
+      </div>}
+    {file && review && pairs ? <ReviewFileViewer key={file.id} file={file} captured={pairs}
+      onRetry={() => setAttempt(n => n + 1)}
+      session={{ subject, view, choices, selectedFileId: file.id, checking: busy || session.hasResult, stale: Boolean(review.error),
+        attempt, evidence: { revision: review.revision, files: [file] } }}
+      onView={changeView} onChoose={(side, checked) => void saveChoice(file.path, checked ? side : '')} />
+      : review && !file ? <p className="p-4 text-sm">There are no files left to review.</p>
+        : !error && <LoadingState message="Loading the review…" />}
+    {file?.conflicted && <p className="border-t border-shell-divider p-3 text-xs text-theme-secondary">
+      {session.hasResult ? 'Your choices have been applied. Retry saving or cancel to restore the previous files.'
+        : view.rawRequired && !view.rawOpened ? 'Open the raw diff before choosing a version.'
+        : file.current.state === 'absent' || file.incoming.state === 'absent'
+          ? 'Choosing the deleted version removes the entire file.'
+          : 'Each choice keeps the whole file. You can change it until you save.'}
+    </p>}
+    {confirm && <AlertDialog open onOpenChange={setConfirm}>
+      <AlertDialogContent size="sm">
+        <AlertDialogHeader>
+          <AlertDialogTitle>Cancel {operation}?</AlertDialogTitle>
+          <AlertDialogDescription>Restore {subject.currentBranch} to its state before this {operation} started.
+            This removes all choices made during this review.</AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Keep reviewing</AlertDialogCancel>
+          <AlertDialogAction variant="destructive" disabled={blocked} onClick={() => void finish(true)}>Cancel {operation}</AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>}
+  </section>;
+  return renderShell(sidebar, main);
 }
-
-export default SessionConflictResolver;

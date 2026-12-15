@@ -5,8 +5,9 @@ import { Toaster, ProgressModal } from '../../shared/ui';
 import RecoveryBanner from '../../shared/ui/RecoveryBanner';
 import TopBar from './TopBar';
 import ActivityBar from './ActivityBar';
-import Sidebar from './Sidebar';
-import MainArea from './MainArea';
+import Sidebar, { SidebarPanel } from './Sidebar';
+import MainArea, { MainPanel } from './MainArea';
+import { useIntegrationSession } from '../../features/integration';
 import GitHubStatusBanner from './GitHubStatusBanner';
 import NonGitFolderPromptModal from './NonGitFolderPromptModal';
 import AdditionalPackagesModal from './AdditionalPackagesModal';
@@ -18,6 +19,8 @@ import ProjectLoadingWorkspace from './ProjectLoadingWorkspace';
 
 // Mounted only while open so the merge/conflict bundle (including the ladder
 // visualizer) is fetched on demand and unrelated repo updates cannot re-render it.
+const SessionConflictResolver = lazy(() => import('../../features/integration/components/SessionConflictResolver'));
+const SyncReviewModal = lazy(() => import('../../features/integration/components/SyncReviewModal'));
 const ExplorerMergeModal = lazy(() => import('../../features/merge/components/ExplorerMergeModal'));
 
 export function AppShell({ topBar, notices, activityBar, sidebar, children, footer }: {
@@ -48,6 +51,8 @@ export function AppShell({ topBar, notices, activityBar, sidebar, children, foot
 function AppLayout(): JSX.Element {
   const { progressModal, dismissSyncProgress, projectOpening, openRepo, closeRepo } = useRepo();
   const { explorerMergeModalOpen, setExplorerMergeModalOpen, activeView, setActiveView, setSidebarCollapsed, layoutReady } = useLayout();
+  const { session, reviewOpen, closeReview } = useIntegrationSession();
+  useEffect(() => () => closeReview(), [activeView, closeReview]);
   const projectUnavailable = Boolean(projectOpening && !['ready', 'idle'].includes(projectOpening.status));
   useEffect(() => {
     if (projectUnavailable && explorerMergeModalOpen) setExplorerMergeModalOpen(false);
@@ -63,16 +68,19 @@ function AppLayout(): JSX.Element {
     setSidebarCollapsed(false);
   }, [closeRepo, setActiveView, setSidebarCollapsed]);
 
+  const reviewing = reviewOpen && session && !projectUnavailable;
+  const showFiles = reviewing && session.state !== 'updated' && session.state !== 'sharing';
   return (
     <AppShell
       topBar={<TopBar />}
       activityBar={<ActivityBar />}
-      sidebar={showProjectLoading ? null : <Sidebar />}
+      sidebar={showProjectLoading || showFiles ? null : <Sidebar />}
       footer={<GitHubStatusBanner />}
       notices={(
         <>
           {!projectUnavailable && <RecoveryBanner />}
           <Toaster />
+          {reviewing && !showFiles && <Suspense fallback={null}><SyncReviewModal /></Suspense>}
           {/* Progress Modal for git operations */}
           <ProgressModal
             key={progressModal.operationId}
@@ -108,6 +116,14 @@ function AppLayout(): JSX.Element {
           onRetry={projectOpening?.path ? retry : undefined}
           onChooseAnother={chooseAnother}
         />
+      ) : showFiles && session ? (
+        <Suspense fallback={null}>
+          <SessionConflictResolver key={session.sessionId} session={session}
+            renderShell={(sidebar, main) => <>
+              <SidebarPanel title="Reviews" childScroll>{sidebar}</SidebarPanel>
+              <MainPanel>{main}</MainPanel>
+            </>} />
+        </Suspense>
       ) : (
         <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
           <MainArea />

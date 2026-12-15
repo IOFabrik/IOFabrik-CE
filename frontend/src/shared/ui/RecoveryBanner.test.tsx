@@ -32,14 +32,15 @@ describe('RecoveryBanner integration-session ownership', () => {
     sessionStore.current = null;
   });
 
-  it('shows generic recovery for an unowned merge', () => {
+  it('directs an unowned merge back to its original tool without offering abort', () => {
     render(<RecoveryBanner />);
-    expect(screen.getByText('Merge in Progress')).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('Finish or cancel it in the tool where it started.');
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
   });
 
   it('suppresses generic recovery when the persisted session owns the merge', () => {
     sessionStore.current = { state: 'needs-decisions' };
     render(<RecoveryBanner />);
-    expect(screen.queryByText('Merge in Progress')).not.toBeInTheDocument();
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
   });
 });

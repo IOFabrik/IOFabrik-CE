@@ -36,7 +36,7 @@ describe('ExplorerStatusPanel Sync review', () => {
     const onOpenCombineChanges = vi.fn();
     render(<ExplorerStatusPanel {...baseProps} onOpenCombineChanges={onOpenCombineChanges}
       review={{ state: 'ready', updateKind: 'merge-recovery', message: 'Finish the interrupted merge.', conflictCount: 0 }} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Review merge' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Resume merge' }));
     expect(onOpenCombineChanges).toHaveBeenCalledOnce();
     expect(screen.queryByRole('button', { name: 'Continue Sync' })).not.toBeInTheDocument();
   });
@@ -93,7 +93,7 @@ describe('ExplorerStatusPanel Sync review', () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole('button', { name: 'Continue Sync' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Review saved result' }));
     expect(onOpenCombineChanges).toHaveBeenCalledTimes(1);
   });
 
@@ -111,7 +111,7 @@ describe('ExplorerStatusPanel Sync review', () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole('button', { name: 'Open Conflict Review' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Resume Sync' }));
     expect(onOpenCombineChanges).toHaveBeenCalledTimes(1);
   });
 

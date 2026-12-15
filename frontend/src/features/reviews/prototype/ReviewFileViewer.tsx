@@ -17,7 +17,9 @@ import { canChooseReviewSide, type ReviewFile, type ReviewSession, type ReviewSi
 const CapturedACDPreview = lazy(() => import('../../../viewers/components/file/ACDPreviewViewer').then(module => ({ default: module.CapturedACDPreview })));
 const L5XDocumentViewer = lazy(() => import('../../../viewers/components/file/L5XViewer').then(module => ({ default: module.L5XDocumentViewer })));
 const CodeMirrorTextViewer = lazy(() => import('../../../viewers/components/text/CodeMirrorTextViewer'));
-export function ReviewFileViewer({ file, session, onView, onChoose }: {
+export function ReviewFileViewer({ file, session, onView, onChoose, captured, onRetry }: {
+  captured?: ReviewComparison[];
+  onRetry?: () => void;
   file: ReviewFile;
   session: ReviewSession;
   onView: (view: Partial<ReviewView>) => void;
@@ -27,10 +29,10 @@ export function ReviewFileViewer({ file, session, onView, onChoose }: {
   const isPlc = file.format === 'acd' || file.format === 'l5x';
   const merged = file.conflicted ? undefined : file.merged;
   const showMerged = view.comparison === 'merged' && merged !== undefined;
-  const pinnedPairs = useMemo(() => reviewDiffRequests(file, subject), [file, subject]);
+  const pinnedPairs = useMemo(() => captured ?? reviewDiffRequests(file, subject), [captured, file, subject]);
   const [retriedComparison, setRetriedComparison] = useState<{ pinned: ReviewComparison[]; pairs: ReviewComparison[] }>();
   const pairs = retriedComparison?.pinned === pinnedPairs ? retriedComparison.pairs : pinnedPairs;
-  const retryTextComparison = file.format === 'text'
+  const retryTextComparison = captured ? onRetry : file.format === 'text'
     ? () => setRetriedComparison({ pinned: pinnedPairs, pairs: reviewDiffRequests(file, subject) }) : undefined;
   const [readiness, setReadiness] = useState<{ pairs: ReviewComparison[]; pending: boolean }>();
   const waitingForPretty = readiness?.pairs !== pairs || readiness.pending;
@@ -131,6 +133,11 @@ function ReviewDiffPane({ pair, mode, onChangeMode, routineSelection, onRetry }:
   routineSelection?: ACDRoutineSelection | L5XRoutineSelection;
   onRetry?: () => void;
 }): JSX.Element {
+  if (pair.error && !pair.request.binary && !pair.request.fileDiff && !pair.request.capture) {
+    return <p role="status" className="p-3 text-sm text-theme-secondary">{pair.error}
+      {onRetry && <Button size="sm" variant="secondary" onClick={onRetry}>Try again</Button>}
+    </p>;
+  }
   if (pair.error && pair.request.binary) {
     const change = pair.request.fileStatus === 'renamed' ? 'Renamed and modified binary file. ' : 'Modified binary file. ';
     return <p role="status" className="px-3 py-2 text-sm text-theme-secondary">

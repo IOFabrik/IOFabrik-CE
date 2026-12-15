@@ -54,7 +54,6 @@ import type {
   TextConflictDraft,
 } from '../../conflict';
 import { ConflictQueue } from '../../conflict';
-import SyncReviewModal from '../../integration/components/SyncReviewModal';
 import { useIntegrationSession } from '../../integration';
 import { MergeReviewFileList } from './modal/MergeReviewPane';
 import MergeReviewPreview from './modal/MergeReviewPreview';
@@ -1311,22 +1310,16 @@ function LegacyExplorerMergeModal({ open, onOpenChange }: ExplorerMergeModalProp
   );
 }
 
-// Sync and migrated merge recovery use captured sessions; new Merge uses explicit branch selection.
-function ExplorerMergeModal({ open, onOpenChange }: ExplorerMergeModalProps): JSX.Element {
-  const { session } = useIntegrationSession();
-  const [showSession, setShowSession] = useState(Boolean(session));
-
+// A recorded review always opens through the session workspace.
+function ExplorerMergeModal({ open, onOpenChange }: ExplorerMergeModalProps): JSX.Element | null {
+  const { session, openReview } = useIntegrationSession();
   useEffect(() => {
-    if (!open || session) {
-      setShowSession(Boolean(session));
-    } else if (showSession) {
+    if (open && session) {
       onOpenChange(false);
+      openReview();
     }
-  }, [open, session, showSession, onOpenChange]);
-
-  return session || showSession
-    ? <SyncReviewModal open={open} onOpenChange={onOpenChange} />
-    : <LegacyExplorerMergeModal open={open} onOpenChange={onOpenChange} />;
+  }, [open, session, onOpenChange, openReview]);
+  return session ? null : <LegacyExplorerMergeModal open={open} onOpenChange={onOpenChange} />;
 }
 
 export default memo(ExplorerMergeModal);

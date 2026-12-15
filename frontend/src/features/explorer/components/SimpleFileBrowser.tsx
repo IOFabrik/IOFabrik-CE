@@ -57,6 +57,7 @@ import { GetRemoteURL } from '../../../../bindings/iofabrik/services/gitservice'
 import { GetGitUser, LFSLsFiles, LFSLock, LFSLocks, LFSUnlock } from '../../../../bindings/iofabrik/services/lfsservice';
 import { FileEntry } from '../../../../bindings/iofabrik/services/models';
 import { useRepo, useLayout } from '../../../context';
+import { useIntegrationSession } from '../../integration';
 import { getACDPreviewSourcePath } from '../../../domain/repo/preview-path';
 import type { InitialProjectData } from '../../../domain/repo/context/RepoContext.types';
 import { useWindowSize } from '../../../shared/hooks';
@@ -1469,6 +1470,7 @@ const consumedOpeningListings = new WeakSet<InitialProjectData>();
 function SimpleFileBrowser({ repoPath }: SimpleFileBrowserProps) {
   const { width } = useWindowSize();
   const showDetailsPanel = width >= DETAILS_PANEL_BREAKPOINT;
+  const integration = useIntegrationSession();
   const { repoStatus, syncRepo, isSyncing, refreshProjectDefaultBranch, generatePreview, operationInProgress, initialProjectData, projectWatcherReady } = useRepo();
   const initialListing = useMemo(() => (
     initialProjectData && initialProjectData.path === repoPath
@@ -1802,8 +1804,9 @@ function SimpleFileBrowser({ repoPath }: SimpleFileBrowserProps) {
   }, [refreshProjectDefaultBranch]);
 
   const handleSync = useCallback(async () => {
-    await syncRepo();
-  }, [syncRepo]);
+    if (integration.enabled) await integration.sync();
+    else await syncRepo();
+  }, [integration, syncRepo]);
 
   // Handle toggle hidden files
   const handleToggleHidden = useCallback(() => {

@@ -69,13 +69,23 @@ export function GetSessionConflicts(sessionID: string): $CancellablePromise<$mod
 }
 
 /**
+ * GetSessionReview returns immutable file identities, including when a later
+ * external edit has paused the operation. Only the selected diff is loaded.
+ */
+export function GetSessionReview(id: string): $CancellablePromise<$models.SessionReview> {
+    return $Call.ByID(3969975660, id).then(($result: any) => {
+        return $$createType3($result);
+    });
+}
+
+/**
  * GetSessionState returns the current state of one session. An unknown session
  * id yields an empty snapshot rather than an error, because a session can
  * legitimately disappear between the frontend reading it and asking about it.
  */
 export function GetSessionState(sessionID: string): $CancellablePromise<$models.IntegrationSessionSnapshot> {
     return $Call.ByID(1998087149, sessionID).then(($result: any) => {
-        return $$createType3($result);
+        return $$createType4($result);
     });
 }
 
@@ -85,7 +95,7 @@ export function GetSessionState(sessionID: string): $CancellablePromise<$models.
  */
 export function ListSessions(repoPath: string): $CancellablePromise<$models.IntegrationSessionSnapshot[]> {
     return $Call.ByID(3914528021, repoPath).then(($result: any) => {
-        return $$createType4($result);
+        return $$createType5($result);
     });
 }
 
@@ -135,6 +145,16 @@ export function ResolveSessionConflictWithSide(sessionID: string, filePath: stri
 }
 
 /**
+ * SaveSessionChoice persists selection and whole-file preferences only. An
+ * empty choice clears the preference. "select" leaves the preference intact.
+ */
+export function SaveSessionChoice(id: string, revision: string, name: string, choice: string): $CancellablePromise<$models.OperationResult> {
+    return $Call.ByID(2718049996, id, revision, name, choice).then(($result: any) => {
+        return $$createType0($result);
+    });
+}
+
+/**
  * SetApp sets the Wails application reference for event emission.
  */
 export function SetApp(app: application$0.App | null): $CancellablePromise<void> {
@@ -172,5 +192,6 @@ export function ShareSession(sessionID: string): $CancellablePromise<$models.Ope
 const $$createType0 = $models.OperationResult.createFrom;
 const $$createType1 = $models.ConflictResolutionData.createFrom;
 const $$createType2 = $models.SessionConflictSnapshot.createFrom;
-const $$createType3 = $models.IntegrationSessionSnapshot.createFrom;
-const $$createType4 = $Create.Array($$createType3);
+const $$createType3 = $models.SessionReview.createFrom;
+const $$createType4 = $models.IntegrationSessionSnapshot.createFrom;
+const $$createType5 = $Create.Array($$createType4);

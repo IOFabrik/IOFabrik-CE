@@ -121,8 +121,9 @@ function PlcReviewPane({ pair, mode, selection, onSelect, onChangeMode, report, 
     className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-md bg-theme-surface">
     {header}
     <div className="min-h-0 flex-1">
-      <DiffRenderer {...pair.request} displayMode={mode} onDisplayModeChange={onChangeMode}
-        sharedPlcNavigation={{ selection, onSelect, onTreeChange }} onPrettyStateChange={onPrettyStateChange} onRawOpened={onRawOpened} />
+      {pair.error ? <p role="status" className="p-3 text-sm text-theme-secondary">{pair.error}</p>
+        : <DiffRenderer {...pair.request} displayMode={mode} onDisplayModeChange={onChangeMode}
+        sharedPlcNavigation={{ selection, onSelect, onTreeChange }} onPrettyStateChange={onPrettyStateChange} onRawOpened={onRawOpened} />}
     </div>
   </section>;
 }

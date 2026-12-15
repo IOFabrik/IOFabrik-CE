@@ -216,7 +216,12 @@ function RecoveryBanner() {
   // An owned session is the single resolution and cancellation authority for
   // its interrupted merge. Showing generic recovery as well would create two
   // competing destructive paths for the same index.
-  if (stuckType === 'merge' && integrationSession?.state === 'needs-decisions') return null;
+  if (integrationSession) return null;
+  if (['merge', 'rebase', 'cherry-pick', 'revert', 'am', 'bisect'].includes(stuckType)) {
+    return <p role="status" className="border-b border-shell-divider bg-theme-elevated px-4 py-2 text-sm text-theme-primary">
+      This project has an unfinished operation. Finish or cancel it in the tool where it started.
+    </p>;
+  }
 
   const config = STUCK_STATE_CONFIG[stuckType];
   if (!config) return null;

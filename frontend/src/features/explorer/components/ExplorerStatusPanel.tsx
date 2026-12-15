@@ -363,12 +363,12 @@ function ExplorerStatusPanel({
                 ? review?.state === 'sharing' ? 'Sharing changes' : 'Syncing changes'
                 : 'All changes saved locally';
 
-      const actionLabel = isRecovery && !needsDecisions
-        ? isChecking ? 'Working...' : 'Review merge'
+      const actionLabel = isRecovery
+        ? isChecking ? 'Working...' : 'Resume merge'
         : isUpdated
-          ? 'Continue Sync'
+          ? 'Review saved result'
           : needsDecisions
-            ? 'Open Conflict Review'
+            ? 'Resume Sync'
             : isBlocked || isFailed
               ? 'Review Sync'
               : isChecking

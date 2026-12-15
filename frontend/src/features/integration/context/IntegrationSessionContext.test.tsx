@@ -446,64 +446,15 @@ describe('IntegrationSessionProvider', () => {
     expect(bindings.CancelSession).toHaveBeenCalledWith('abc');
   });
 
-  it('loads and resolves conflict files through the active session', async () => {
-    function Actions(): JSX.Element {
-      const {
-        loadConflictResolutionData,
-        resolveConflictWithDecisions,
-        resolveConflictWithContent,
-        resolveConflictWithSide,
-      } = useIntegrationSession();
-      return (
-        <div>
-          <button type="button" onClick={() => void loadConflictResolutionData('a.txt')}>load</button>
-          <button
-            type="button"
-            onClick={() => void resolveConflictWithDecisions('a.txt', 'token', {
-              region: { mode: 'block', side: 'current' },
-            })}
-          >
-            decide
-          </button>
-          <button
-            type="button"
-            onClick={() => void resolveConflictWithContent('a.txt', 'token', 'resolved')}
-          >
-            compose
-          </button>
-          <button type="button" onClick={() => void resolveConflictWithSide('a.txt', 'mine')}>side</button>
-        </div>
-      );
+  it('opens the current Sync from the toolbar without starting another operation', async () => {
+    function Resume() {
+      const { sync, reviewOpen } = useIntegrationSession();
+      return <button onClick={() => void sync()}>{reviewOpen ? 'Reviewing' : 'Resume'}</button>;
     }
-
-    await act(async () => {
-      render(
-        <IntegrationSessionProvider>
-          <Actions />
-        </IntegrationSessionProvider>,
-      );
-    });
-
-    await act(async () => {
-      screen.getByText('load').click();
-      screen.getByText('decide').click();
-      screen.getByText('compose').click();
-      screen.getByText('side').click();
-    });
-
-    expect(bindings.GetSessionConflictResolutionData).toHaveBeenCalledWith('abc', 'a.txt');
-    expect(bindings.ResolveSessionConflictWithDecisions).toHaveBeenCalledWith(
-      'abc',
-      'a.txt',
-      'token',
-      [{ regionId: 'region', mode: 'block', side: 'current' }],
-    );
-    expect(bindings.ResolveSessionConflictWithContent).toHaveBeenCalledWith(
-      'abc',
-      'a.txt',
-      'token',
-      'resolved',
-    );
-    expect(bindings.ResolveSessionConflictWithSide).toHaveBeenCalledWith('abc', 'a.txt', 'mine');
+    render(<IntegrationSessionProvider><Resume /><Probe /></IntegrationSessionProvider>);
+    await screen.findByText('needs-decisions');
+    fireEvent.click(screen.getByText('Resume'));
+    await screen.findByText('Reviewing');
+    expect(bindings.ShareSession).not.toHaveBeenCalled();
   });
 });

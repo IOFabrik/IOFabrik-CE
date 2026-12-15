@@ -469,6 +469,12 @@ export function RepoProvider({ children }: RepoProviderProps) {
       setOperationInProgress(true);
       setOperationLabel(label);
       try {
+        const path = activeRepoPath.current;
+        if (path && (await ListSessions(path)).some(isVisibleSession)) {
+          toast.info('Finish or cancel the current review before changing this project.');
+          return null;
+        }
+        if (path !== activeRepoPath.current) return null;
         return await fn();
       } finally {
         operationInProgressRef.current = false;
