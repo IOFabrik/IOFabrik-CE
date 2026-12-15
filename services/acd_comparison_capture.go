@@ -48,24 +48,30 @@ type ACDComparisonFileDiff struct {
 	NewContentBase64 string             `json:"newContentBase64"`
 }
 type ACDComparisonCapture struct {
-	WatchBaseline *ComparisonWatchBaseline `json:"watchBaseline,omitempty"`
-	Identity      string                   `json:"identity"`
-	OldRevision   ACDComparisonRevision    `json:"oldRevision"`
-	NewRevision   ACDComparisonRevision    `json:"newRevision"`
-	Files         []FileStatus             `json:"files"`
-	FileDiffs     []ACDComparisonFileDiff  `json:"fileDiffs"`
-	HasError      bool                     `json:"hasError"`
-	Error         string                   `json:"error"`
+	WatchBaseline  *ComparisonWatchBaseline `json:"watchBaseline,omitempty"`
+	TransferID     string                   `json:"transferId,omitempty"`
+	TransferFields []int                    `json:"transferFields,omitempty"`
+	Identity       string                   `json:"identity"`
+	OldRevision    ACDComparisonRevision    `json:"oldRevision"`
+	NewRevision    ACDComparisonRevision    `json:"newRevision"`
+	Files          []FileStatus             `json:"files"`
+	FileDiffs      []ACDComparisonFileDiff  `json:"fileDiffs"`
+	HasError       bool                     `json:"hasError"`
+	Error          string                   `json:"error"`
 }
 
 // CaptureACDComparison owns the complete selected project pair. No browsing cache,
-// SDK work, network download, or deferred content request participates in this query.
+// SDK work or network download participates in this query. Large responses
+// transfer their sealed fields separately before the viewer publishes the pair.
 func (g *GitService) CaptureACDComparison(ctx context.Context, repoPath string, request FileComparisonRequest) ACDComparisonCapture {
 	capture := g.captureACDComparison(ctx, repoPath, request, nil)
 	if !capture.HasError {
 		g.prepareCapturedACDHeaders(ctx, &capture)
 		if ctx.Err() != nil {
 			return failedACDComparison(acdComparisonRetry)
+		}
+		if !g.comparisonTransfers.prepare(&capture) {
+			return failedACDComparison("Other comparisons are still loading. Reload to try again.")
 		}
 	}
 	return capture
@@ -756,7 +762,30 @@ func (g *GitService) captureACDComparison(ctx context.Context, repo string, requ
 	if err != nil || ctx.Err() != nil {
 		return fail()
 	}
+	// Raw reads verified originals from the revision first. Once patches and
+	// identity are sealed, send a fallback only for a distinct physical source.
+	before, after := verifiedACDOriginals(result.OldRevision), verifiedACDOriginals(result.NewRevision)
+	for i := range result.FileDiffs {
+		diff := &result.FileDiffs[i]
+		if diff.OldContentBase64 != "" && before[diff.OldRevision.Path] == diff.OldContentBase64 {
+			diff.OldRevision.Content, diff.OldContentBase64 = "", ""
+		}
+		if diff.NewContentBase64 != "" && after[diff.NewRevision.Path] == diff.NewContentBase64 {
+			diff.NewRevision.Content, diff.NewContentBase64 = "", ""
+		}
+	}
 	return result
+}
+
+func verifiedACDOriginals(revision ACDComparisonRevision) map[string]string {
+	if revision.State != "present" || revision.Status != ACDPreviewVerified {
+		return nil
+	}
+	originals := make(map[string]string, len(revision.Files))
+	for _, file := range revision.Files {
+		originals[revision.PreviewPath+"/"+file.Path] = file.ContentBase64
+	}
+	return originals
 }
 
 type acdComparisonDiscovery struct {

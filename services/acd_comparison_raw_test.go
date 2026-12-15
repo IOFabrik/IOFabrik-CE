@@ -137,9 +137,20 @@ func TestCaptureACDComparisonReusedRootKeepsIndependentRaw(t *testing.T) {
 				if file.File.Path == selected {
 					found = true
 					oldBytes, e1 := base64.StdEncoding.DecodeString(file.OldContentBase64)
-					newBytes, e2 := base64.StdEncoding.DecodeString(file.NewContentBase64)
+					// Only the new context owns this exact physical path. Raw still
+					// needs the previous bytes from the out-of-context fallback.
+					var newOriginal string
+					for _, source := range got.NewRevision.Files {
+						if got.NewRevision.PreviewPath+"/"+source.Path == selected {
+							newOriginal = source.ContentBase64
+						}
+					}
+					newBytes, e2 := base64.StdEncoding.DecodeString(newOriginal)
 					if e1 != nil || e2 != nil || !bytes.Equal(oldBytes, original) || !bytes.Equal(newBytes, current) || file.OldRevision.Path != selected || file.NewRevision.Path != selected {
 						t.Fatal("context ownership replaced the physical source originals")
+					}
+					if file.NewContentBase64 != "" || file.NewRevision.Content != "" {
+						t.Fatal("the current physical original was sent twice")
 					}
 					if invalidUTF8 && (file.OldRevision.State != "unavailable" || !file.FileDiff.HasError || file.FileDiff.RawDiff != "") {
 						t.Fatal("unreadable text became an empty supported patch")

@@ -152,6 +152,18 @@ checks UTF-8, XML 1.0 characters and declarations, duplicate attributes, depth,
 input and output size, streaming work, cancellation, and its deadline.
 It leaves the supplied original and signed inventory unchanged.
 
+Large ACD comparisons use two bounded transfers. For responses with more
+than 64 MiB of payload, `ReadACDComparisonField` delivers each large field
+from the sealed capture in order. The viewer finishes the transfer before
+publishing the comparison. Verified originals appear once per revision.
+Raw carries separate bytes only where the physical source needs them.
+
+When an XML projection request exceeds 16 MiB of base64, the viewer sends
+ordered chunks with `ProjectCapturedACDPreviewXMLChunk`. The last call validates
+and projects the entire XML under the same limits as the single-call method.
+Each direction allows two pending transfers. Completion, abandonment or
+30 seconds of inactivity releases the transfer.
+
 ### Interrupted operation recovery
 
 | Method | Purpose |

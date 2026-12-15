@@ -117,7 +117,8 @@ export function Branches(repoPath: string): $CancellablePromise<$models.BranchLi
 
 /**
  * CaptureACDComparison owns the complete selected project pair. No browsing cache,
- * SDK work, network download, or deferred content request participates in this query.
+ * SDK work or network download participates in this query. Large responses
+ * transfer their sealed fields separately before the viewer publishes the pair.
  */
 export function CaptureACDComparison(repoPath: string, request: $models.FileComparisonRequest): $CancellablePromise<$models.ACDComparisonCapture> {
     return $Call.ByID(535344579, repoPath, request).then(($result: any) => {
@@ -744,6 +745,15 @@ export function ProjectCapturedACDPreviewXML(contentBase64: string, request: $mo
 }
 
 /**
+ * ProjectCapturedACDPreviewXMLChunk accepts complete base64 groups in order.
+ * The first call returns an opaque ID. An empty chunk abandons that ID. Only
+ * the final call projects the assembled original, using the supplied request.
+ */
+export function ProjectCapturedACDPreviewXMLChunk(id: string, offset: number, chunk: string, final: boolean, request: $models.ACDPreviewXMLProjectionRequest): $CancellablePromise<string> {
+    return $Call.ByID(1771352173, id, offset, chunk, final, request);
+}
+
+/**
  * Pull fetches and merges changes from the remote
  */
 export function Pull(repoPath: string): $CancellablePromise<$models.OperationResult> {
@@ -759,6 +769,13 @@ export function Push(repoPath: string): $CancellablePromise<$models.OperationRes
     return $Call.ByID(1482638592, repoPath).then(($result: any) => {
         return $$createType0($result);
     });
+}
+
+/**
+ * ReadACDComparisonField consumes one field in order. Pass -1 to abandon a transfer.
+ */
+export function ReadACDComparisonField(id: string, field: number): $CancellablePromise<string> {
+    return $Call.ByID(1642354407, id, field);
 }
 
 /**

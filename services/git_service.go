@@ -28,18 +28,22 @@ const localChangesCheckError = "The project state could not be checked. Refresh 
 
 // GitService provides git operations via CLI
 type GitService struct {
-	fileWatcher        *FileWatcherService
-	localLFSDependency func(context.Context, string, string) error
-	runner             *CommandRunner
-	bus                *RepoEventBus
-	reviews            *sync.Map // working-copy path -> immutable *mergeReview
+	fileWatcher         *FileWatcherService
+	localLFSDependency  func(context.Context, string, string) error
+	runner              *CommandRunner
+	bus                 *RepoEventBus
+	reviews             *sync.Map // working-copy path -> immutable *mergeReview
+	projectionUploads   *acdProjectionUploads
+	comparisonTransfers *acdComparisonTransfers
 }
 
 // NewGitService creates a new GitService instance
 func NewGitService() *GitService {
 	return &GitService{
-		runner:  NewCommandRunner(),
-		reviews: &sync.Map{},
+		runner:              NewCommandRunner(),
+		reviews:             &sync.Map{},
+		projectionUploads:   &acdProjectionUploads{pending: make(map[string]*acdProjectionUpload)},
+		comparisonTransfers: &acdComparisonTransfers{pending: make(map[string]*acdComparisonTransfer)},
 	}
 }
 
