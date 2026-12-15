@@ -347,6 +347,7 @@ function ExplorerStatusPanel({
         : false;
       const isUpdated = review?.state === 'updated';
       const needsDecisions = review?.state === 'needs-decisions';
+      const readyToSave = review?.state === 'ready';
       const isBlocked = review?.state === 'blocked';
       const isFailed = review?.state === 'failed';
       const isRecovery = review?.updateKind === 'merge-recovery';
@@ -355,8 +356,8 @@ function ExplorerStatusPanel({
         ? 'Interrupted merge'
         : isUpdated
           ? 'Ready to finish Sync'
-          : needsDecisions
-            ? 'Some files need a decision'
+          : needsDecisions || readyToSave
+            ? readyToSave ? 'Ready to save locally' : 'Some files need a decision'
             : isBlocked || isFailed
               ? 'Sync needs attention'
               : isChecking
@@ -367,7 +368,7 @@ function ExplorerStatusPanel({
         ? isChecking ? 'Working...' : 'Resume merge'
         : isUpdated
           ? 'Review saved result'
-          : needsDecisions
+          : needsDecisions || readyToSave
             ? 'Resume Sync'
             : isBlocked || isFailed
               ? 'Review Sync'

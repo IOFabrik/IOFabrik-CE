@@ -97,6 +97,16 @@ describe('ExplorerStatusPanel Sync review', () => {
     expect(onOpenCombineChanges).toHaveBeenCalledTimes(1);
   });
 
+  it('offers to resume a Sync waiting for a local save', () => {
+    const onOpenCombineChanges = vi.fn();
+    render(<ExplorerStatusPanel {...baseProps}
+      review={{ state: 'ready', message: 'Your review is ready.', conflictCount: 0 }}
+      onOpenCombineChanges={onOpenCombineChanges} />);
+    expect(screen.getByText('Ready to save locally')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Resume Sync' }));
+    expect(onOpenCombineChanges).toHaveBeenCalledTimes(1);
+  });
+
   it('opens Conflict Review while files need decisions', () => {
     const onOpenCombineChanges = vi.fn();
     render(

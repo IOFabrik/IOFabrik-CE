@@ -5608,6 +5608,7 @@ export class SessionReviewFile {
 }
 
 export class SessionReviewVersion {
+    "mode"?: string;
     "path"?: string;
     "state": string;
     "ref": string;

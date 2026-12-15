@@ -149,7 +149,7 @@ func parseGitProgress(line string) (phase string, percent int, message string) {
 
 // SyncWithProgress streams transport output. The session service owns all
 // repository transitions, including the first attempt to share a saved result.
-func (p *ProgressService) SyncWithProgress(repoPath, operationID string, prune bool, tags bool) (result SyncResult) {
+func (p *ProgressService) SyncWithProgress(repoPath, operationID string, prune, tags bool, branch string, confirmed bool) (result SyncResult) {
 	var output strings.Builder
 	defer func() { result.Output = output.String() }()
 
@@ -179,7 +179,7 @@ func (p *ProgressService) SyncWithProgress(repoPath, operationID string, prune b
 		output.WriteString(command.output)
 		return command.CommandResult
 	}
-	result = p.syncSessions.syncProject(repoPath, prune, tags, run)
+	result = p.syncSessions.syncProject(repoPath, prune, tags, branch, confirmed, run)
 	if result.Success {
 		p.emitProgress(ProgressUpdate{OperationID: operationID, Phase: "done", Percent: 100, Message: result.Message, IsComplete: true, Success: true})
 	} else if result.Outcome == syncOutcomeFailed {

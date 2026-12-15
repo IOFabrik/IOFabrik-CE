@@ -32,7 +32,7 @@ func TestSessionReviewChoicesSurviveRestartWithoutWriting(t *testing.T) {
 	runGitCmd(t, f.peer, "push", "origin", "release")
 	remote = revParse(t, f.remote, "release")
 	index := runGitOutput(t, f.local, "ls-files", "--stage")
-	if result := NewProgressService(service).SyncWithProgress(f.local, "review", false, false); result.Outcome != syncOutcomeNeedsDecisions {
+	if result := NewProgressService(service).syncCurrentBranch(f.local, "review", false, false); result.Outcome != syncOutcomeNeedsDecisions {
 		t.Fatal(result)
 	}
 	id := service.ListSessions(f.local)[0].SessionID
@@ -47,6 +47,9 @@ func TestSessionReviewChoicesSurviveRestartWithoutWriting(t *testing.T) {
 	for _, choice := range []string{"current", "", "incoming"} {
 		if result := service.SaveSessionChoice(id, review.Revision, "shared.txt", choice); !result.Success {
 			t.Fatal(result.Error)
+		}
+		if snapshot := service.ListSessions(f.local)[0]; (snapshot.State == integrationStateReady) != (choice != "") {
+			t.Fatalf("readiness for choice %q: %+v", choice, snapshot)
 		}
 	}
 	if service.SaveSessionChoice(id, review.Revision, "clean.txt", "current").Success || service.SaveSessionChoice(id, "other", "shared.txt", "current").Success {
@@ -112,7 +115,7 @@ func TestSyncRequiresSavedWorkBeforeFirstPublish(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(f.local, "new.txt"), []byte("pending"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	if result := NewProgressService(newTestIntegrationService(t)).SyncWithProgress(f.local, "publish", false, false); result.Success {
+	if result := NewProgressService(newTestIntegrationService(t)).syncCurrentBranch(f.local, "publish", false, false); result.Success {
 		t.Fatal("published despite unsaved work")
 	}
 	if _, err := runGitAllowFail(t, f.remote, "rev-parse", "--verify", "refs/heads/feature"); err == nil {
@@ -189,7 +192,7 @@ func TestSessionReviewChoiceIncludesOnlyOwnedPreviewFiles(t *testing.T) {
 	}
 	commitFileAt(t, f.local, other, "my notes\n", "notes")
 	runGitCmd(t, f.peer, "push", "origin", "release")
-	if r := NewProgressService(service).SyncWithProgress(f.local, "review", false, false); r.Outcome != syncOutcomeNeedsDecisions {
+	if r := NewProgressService(service).syncCurrentBranch(f.local, "review", false, false); r.Outcome != syncOutcomeNeedsDecisions {
 		t.Fatal(r)
 	}
 	id := service.ListSessions(f.local)[0].SessionID
@@ -214,7 +217,7 @@ func TestSessionReviewCanChooseConfirmedDeletion(t *testing.T) {
 	runGitCmd(t, f.peer, "rm", "shared.txt")
 	runGitCmd(t, f.peer, "commit", "-m", "remove file")
 	runGitCmd(t, f.peer, "push", "origin", "release")
-	if r := NewProgressService(service).SyncWithProgress(f.local, "review", false, false); r.Outcome != syncOutcomeNeedsDecisions {
+	if r := NewProgressService(service).syncCurrentBranch(f.local, "review", false, false); r.Outcome != syncOutcomeNeedsDecisions {
 		t.Fatal(r)
 	}
 	id := service.ListSessions(f.local)[0].SessionID
@@ -233,7 +236,7 @@ func TestSessionReviewSharesOnlyTheSavedBranchAndDestination(t *testing.T) {
 	service := newTestIntegrationService(t)
 	f := newDefaultSyncFixture(t, true)
 	_, remote := f.createConflict(t)
-	if r := NewProgressService(service).SyncWithProgress(f.local, "review", false, false); r.Outcome != syncOutcomeNeedsDecisions {
+	if r := NewProgressService(service).syncCurrentBranch(f.local, "review", false, false); r.Outcome != syncOutcomeNeedsDecisions {
 		t.Fatal(r)
 	}
 	id := service.ListSessions(f.local)[0].SessionID
@@ -272,7 +275,7 @@ func TestSessionReviewKeepsOneCompleteL5XVersion(t *testing.T) {
 	commitFileAt(t, f.local, file, local, "local tag")
 	commitFileAt(t, f.peer, file, incoming, "shared tag")
 	runGitCmd(t, f.peer, "push", "origin", "release")
-	if r := NewProgressService(service).SyncWithProgress(f.local, "review", false, false); r.Outcome != syncOutcomeNeedsDecisions {
+	if r := NewProgressService(service).syncCurrentBranch(f.local, "review", false, false); r.Outcome != syncOutcomeNeedsDecisions {
 		t.Fatal(r)
 	}
 	id := service.ListSessions(f.local)[0].SessionID
@@ -389,7 +392,7 @@ func TestSessionReviewRechecksMissingLFSObjects(t *testing.T) {
 	commitFileAt(t, f.local, "shared.txt", "current\n", "current")
 	commitFileAt(t, f.peer, "shared.txt", pointer, "pointer")
 	runGitCmd(t, f.peer, "push", "origin", "release")
-	if r := NewProgressService(service).SyncWithProgress(f.local, "review", false, false); r.Outcome != syncOutcomeNeedsDecisions {
+	if r := NewProgressService(service).syncCurrentBranch(f.local, "review", false, false); r.Outcome != syncOutcomeNeedsDecisions {
 		t.Fatal(r)
 	}
 	id := service.ListSessions(f.local)[0].SessionID
@@ -549,7 +552,7 @@ func TestSessionReviewRejectsHookChangingChosenTree(t *testing.T) {
 	f := newDefaultSyncFixture(t, true)
 	service := newTestIntegrationService(t)
 	before, remote := f.createConflict(t)
-	if r := NewProgressService(service).SyncWithProgress(f.local, "hook", false, false); r.Outcome != syncOutcomeNeedsDecisions {
+	if r := NewProgressService(service).syncCurrentBranch(f.local, "hook", false, false); r.Outcome != syncOutcomeNeedsDecisions {
 		t.Fatal(r)
 	}
 	id := service.ListSessions(f.local)[0].SessionID
@@ -597,7 +600,7 @@ func TestSessionReviewRechecksCheckpointBeforeApplying(t *testing.T) {
 	f := newDefaultSyncFixture(t, true)
 	service := newTestIntegrationService(t)
 	f.createConflict(t)
-	if r := NewProgressService(service).SyncWithProgress(f.local, "checkpoint", false, false); r.Outcome != syncOutcomeNeedsDecisions {
+	if r := NewProgressService(service).syncCurrentBranch(f.local, "checkpoint", false, false); r.Outcome != syncOutcomeNeedsDecisions {
 		t.Fatal(r)
 	}
 	id := service.ListSessions(f.local)[0].SessionID
@@ -654,7 +657,7 @@ func TestSessionReviewDefersProjectSettingsWrites(t *testing.T) {
 	service := newTestIntegrationService(t)
 	settings := NewRepositorySettingsService()
 	service.GuardProjectWrites(NewFileSystemService(), NewPreviewGenerationService(), NewLFSService(), settings)
-	if r := NewProgressService(service).SyncWithProgress(f.local, "settings", false, false); r.Outcome != syncOutcomeNeedsDecisions {
+	if r := NewProgressService(service).syncCurrentBranch(f.local, "settings", false, false); r.Outcome != syncOutcomeNeedsDecisions {
 		t.Fatal(r)
 	}
 	id := service.ListSessions(f.local)[0].SessionID
@@ -793,7 +796,7 @@ func TestSessionReviewFollowsVerifiedRenameStages(t *testing.T) {
 		commitFileAt(t, renamed, newName, body("1500"), "rename and edit")
 		commitFileAt(t, other, oldName, body("2000"), "edit at original name")
 		runGitCmd(t, f.peer, "push", "origin", "release")
-		if result := NewProgressService(service).SyncWithProgress(f.local, "rename", false, false); result.Outcome != syncOutcomeNeedsDecisions {
+		if result := NewProgressService(service).syncCurrentBranch(f.local, "rename", false, false); result.Outcome != syncOutcomeNeedsDecisions {
 			t.Fatal(result)
 		}
 		id := service.ListSessions(f.local)[0].SessionID
@@ -819,7 +822,7 @@ func TestSessionReviewResumesPartialCheckoutOnlyWithoutFurtherEdits(t *testing.T
 			commitFileAt(t, f.peer, "second.txt", "remote\n", "peer addition")
 			commitFileAt(t, f.peer, "added.txt", "from peer\n", "incoming file")
 			f.createConflict(t)
-			if result := NewProgressService(service).SyncWithProgress(f.local, "partial", false, false); result.Outcome != syncOutcomeNeedsDecisions {
+			if result := NewProgressService(service).syncCurrentBranch(f.local, "partial", false, false); result.Outcome != syncOutcomeNeedsDecisions {
 				t.Fatal(result)
 			}
 			id := service.ListSessions(f.local)[0].SessionID
@@ -901,7 +904,7 @@ func TestSyncIsolatedDraftCancelNeverTouchesProject(t *testing.T) {
 	f := newDefaultSyncFixture(t, true)
 	service := newTestIntegrationService(t)
 	before, remote := f.createConflict(t)
-	if got := NewProgressService(service).SyncWithProgress(f.local, "draft", false, false); got.Outcome != syncOutcomeNeedsDecisions {
+	if got := NewProgressService(service).syncCurrentBranch(f.local, "draft", false, false); got.Outcome != syncOutcomeNeedsDecisions {
 		t.Fatal(got)
 	}
 	id := service.ListSessions(f.local)[0].SessionID
@@ -928,7 +931,7 @@ func TestSyncIsolatedDraftRejectsMovedUpstream(t *testing.T) {
 	f := newDefaultSyncFixture(t, true)
 	service := newTestIntegrationService(t)
 	before, _ := f.createConflict(t)
-	if got := NewProgressService(service).SyncWithProgress(f.local, "draft", false, false); got.Outcome != syncOutcomeNeedsDecisions {
+	if got := NewProgressService(service).syncCurrentBranch(f.local, "draft", false, false); got.Outcome != syncOutcomeNeedsDecisions {
 		t.Fatal(got)
 	}
 	id := service.ListSessions(f.local)[0].SessionID
@@ -951,7 +954,7 @@ func TestSyncIsolatedApplyRestart(t *testing.T) {
 			service := newTestIntegrationService(t)
 			f := newDefaultSyncFixture(t, true)
 			before, remote := f.createConflict(t)
-			if r := NewProgressService(service).SyncWithProgress(f.local, step, false, false); r.Outcome != syncOutcomeNeedsDecisions {
+			if r := NewProgressService(service).syncCurrentBranch(f.local, step, false, false); r.Outcome != syncOutcomeNeedsDecisions {
 				t.Fatal(r)
 			}
 			id := service.ListSessions(f.local)[0].SessionID
@@ -1070,5 +1073,43 @@ func TestStartupPullProtectsTheOpenProject(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestSessionReviewExecutableConflict(t *testing.T) {
+	f := newDefaultSyncFixture(t, true)
+	service := newTestIntegrationService(t)
+	commitFileAt(t, f.local, "tool", "foo\n", "regular tool")
+	commitFileAt(t, f.peer, "tool", "foo\n", "peer tool")
+	runGitCmd(t, f.peer, "update-index", "--chmod=+x", "tool")
+	runGitCmd(t, f.peer, "commit", "-m", "executable")
+	runGitCmd(t, f.peer, "push", "origin", "release")
+	if result := NewProgressService(service).syncCurrentBranch(f.local, "tool", false, false); result.Outcome != syncOutcomeNeedsDecisions {
+		t.Fatal(result)
+	}
+	id := service.ListSessions(f.local)[0].SessionID
+	review := service.GetSessionReview(id)
+	if review.Error != "" || len(review.Files) != 1 {
+		t.Fatalf("expected one conflict: %+v", review)
+	}
+	file := review.Files[0]
+	if file.Current.Fingerprint != file.Incoming.Fingerprint || file.Current.Mode != "100644" || file.Incoming.Mode != "100755" {
+		t.Fatalf("missing mode difference: %+v", file)
+	}
+	session, err := service.store.load(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A persisted review from before file modes were displayed.
+	session.Review.Files[0].Current.Mode, session.Review.Files[0].Incoming.Mode = "", ""
+	session.Review.Files[0].Choice = "incoming"
+	if err := service.store.save(session); err != nil {
+		t.Fatal(err)
+	}
+	if restored := service.GetSessionReview(id); restored.Error != "" || restored.Files[0].Incoming.Mode != "100755" {
+		t.Fatalf("missing mode on resume: %+v", restored)
+	}
+	if result := service.FinishSession(id, "incoming"); !result.Success || !strings.HasPrefix(runGitOutput(t, f.local, "ls-tree", "HEAD", "--", "tool"), "100755 ") {
+		t.Fatalf("did not preserve the executable bit: %+v", result)
 	}
 }

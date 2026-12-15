@@ -156,7 +156,7 @@ func testProgressDefaultBranchSyncReturnsStructuredDecisionOutcome(t *testing.T,
 	progress := NewProgressService(service)
 	progress.SetRepoEventBus(NewRepoEventBus())
 
-	result := progress.SyncWithProgress(fixture.local, "default-sync-conflict", false, false)
+	result := progress.syncCurrentBranch(fixture.local, "default-sync-conflict", false, false)
 	if result.Success || result.Outcome != syncOutcomeNeedsDecisions {
 		t.Fatalf("expected structured needs-decisions outcome, got %+v", result)
 	}
@@ -398,7 +398,7 @@ func TestSyncCapturesConfiguredRoutes(t *testing.T) {
 			case "narrow":
 				runGitCmd(t, fixture.local, "config", "remote.company.fetch", "+refs/heads/unrelated:refs/remotes/company/unrelated")
 			}
-			result := NewProgressService(service).SyncWithProgress(fixture.local, "routed-sync", false, false)
+			result := NewProgressService(service).syncCurrentBranch(fixture.local, "routed-sync", false, false)
 			if !result.Success {
 				t.Fatalf("Sync failed: %+v", result)
 			}
@@ -421,7 +421,7 @@ func TestUnknownSyncBlocksChangedRoutesAcrossDefaultChangeAndRestart(t *testing.
 	fixture := newDefaultSyncFixture(t, false)
 	runGitCmd(t, fixture.local, "config", "remote.company.fetch", "+refs/heads/main:refs/remotes/company/main")
 	_, remoteOID := fixture.createConflict(t)
-	result := NewProgressService(service).SyncWithProgress(fixture.local, "unknown-conflict", false, false)
+	result := NewProgressService(service).syncCurrentBranch(fixture.local, "unknown-conflict", false, false)
 	if result.Outcome != syncOutcomeNeedsDecisions {
 		t.Fatalf("expected conflict review: %+v", result)
 	}
@@ -451,7 +451,7 @@ func TestUnknownSyncBlocksChangedRoutesAcrossDefaultChangeAndRestart(t *testing.
 		if !configuredUpstream {
 			runGitCmd(t, fixture.local, "branch", "--unset-upstream")
 		}
-		if result := NewProgressService(service).SyncWithProgress(fixture.local, "existing-review", false, false); result.Success {
+		if result := NewProgressService(service).syncCurrentBranch(fixture.local, "existing-review", false, false); result.Success {
 			t.Fatal("new Sync bypassed the pending explicit share after default/routing changed")
 		}
 	}
@@ -473,7 +473,7 @@ func TestUnknownSyncPushFailureRetainsConflictFreeResult(t *testing.T) {
 	commitFileAt(t, fixture.peer, "remote.txt", "remote\n", "remote change")
 	runGitCmd(t, fixture.peer, "push", "origin", "release")
 	plantFailingHooks(t, fixture.local, t.TempDir(), "pre-push")
-	result := NewProgressService(service).SyncWithProgress(fixture.local, "failed-push", false, false)
+	result := NewProgressService(service).syncCurrentBranch(fixture.local, "failed-push", false, false)
 	if result.Success {
 		t.Fatal("expected connection failure")
 	}
@@ -504,7 +504,7 @@ func TestUnknownSyncWithoutUpstreamPublishesSameBranch(t *testing.T) {
 	runGitCmd(t, fixture.local, "config", "remote.company.push", "refs/heads/feature/new:refs/heads/release")
 	runGitCmd(t, fixture.local, "checkout", "-b", "feature/new")
 	commitFileAt(t, fixture.local, "new.txt", "new\n", "new branch")
-	result := NewProgressService(service).SyncWithProgress(fixture.local, "first-publication", false, false)
+	result := NewProgressService(service).syncCurrentBranch(fixture.local, "first-publication", false, false)
 	if !result.Success {
 		t.Fatalf("publication failed: %+v", result)
 	}
@@ -534,7 +534,7 @@ func TestSyncPublishedBranchInShallowClone(t *testing.T) {
 	runGitCmd(t, local, "checkout", "-b", "feature/pump")
 	published := commitFileAt(t, local, "local.txt", "local\n", "local change")
 	progress := NewProgressService(newTestIntegrationService(t))
-	if result := progress.SyncWithProgress(local, "publish", false, false); !result.Success {
+	if result := progress.syncCurrentBranch(local, "publish", false, false); !result.Success {
 		t.Fatalf("first Sync failed: %+v", result)
 	}
 	if got := revParse(t, fixture.remotePath, "refs/heads/feature/pump"); got != published {
@@ -546,7 +546,7 @@ func TestSyncPublishedBranchInShallowClone(t *testing.T) {
 	runGitCmd(t, peer, "checkout", "-b", "feature/pump", "origin/feature/pump")
 	incoming := commitFileAt(t, peer, "incoming.txt", "incoming\n", "peer change")
 	runGitCmd(t, peer, "push", "origin", "feature/pump")
-	if result := progress.SyncWithProgress(local, "pull-incoming", false, false); !result.Success {
+	if result := progress.syncCurrentBranch(local, "pull-incoming", false, false); !result.Success {
 		t.Fatalf("second Sync failed: %+v", result)
 	}
 	if got := revParse(t, local, "HEAD"); got != incoming {
@@ -568,7 +568,7 @@ func TestSyncRejectsEmptySecondUpstreamBeforePublishing(t *testing.T) {
 	runGitCmd(t, fixture.local, "config", "remote.company.fetch", "+refs/heads/main:refs/remotes/company/main")
 	runGitCmd(t, fixture.local, "config", "--add", "branch.local-main.merge", "")
 
-	result := NewProgressService(newTestIntegrationService(t)).SyncWithProgress(fixture.local, "invalid-upstream", false, false)
+	result := NewProgressService(newTestIntegrationService(t)).syncCurrentBranch(fixture.local, "invalid-upstream", false, false)
 	if result.Success || strings.TrimSpace(runGitOutput(t, origin, "for-each-ref", "refs/heads/")) != "" {
 		t.Fatalf("malformed upstream allowed first publication: %+v", result)
 	}
@@ -585,7 +585,7 @@ func TestSyncPreservesAnotherBranchTrackingRef(t *testing.T) {
 	incoming := commitFileAt(t, fixture.peer, "incoming.txt", "incoming\n", "peer change")
 	runGitCmd(t, fixture.peer, "push", "origin", "release")
 
-	result := NewProgressService(newTestIntegrationService(t)).SyncWithProgress(fixture.local, "remapped", false, false)
+	result := NewProgressService(newTestIntegrationService(t)).syncCurrentBranch(fixture.local, "remapped", false, false)
 	if !result.Success || revParse(t, fixture.local, "HEAD") != incoming {
 		t.Fatalf("did not pull release: %+v", result)
 	}
@@ -618,7 +618,7 @@ func TestUnknownSyncRefusesUnsavedFilesAndUnresolvedRoutes(t *testing.T) {
 			case "push-nothing":
 				runGitCmd(t, fixture.local, "config", "push.default", "nothing")
 			}
-			result := NewProgressService(service).SyncWithProgress(fixture.local, "blocked-sync", false, false)
+			result := NewProgressService(service).syncCurrentBranch(fixture.local, "blocked-sync", false, false)
 			if result.Success || revParse(t, fixture.local, "HEAD") != before {
 				t.Fatalf("unsafe Sync changed local work: %+v", result)
 			}
@@ -631,7 +631,7 @@ func TestUnknownSyncPullFailureLeavesNoRecoveryIntent(t *testing.T) {
 	fixture := newDefaultSyncFixture(t, false)
 	before := revParse(t, fixture.local, "HEAD")
 	runGitCmd(t, fixture.local, "remote", "set-url", "company", filepath.Join(t.TempDir(), "unavailable.git"))
-	result := NewProgressService(service).SyncWithProgress(fixture.local, "failed-pull", false, false)
+	result := NewProgressService(service).syncCurrentBranch(fixture.local, "failed-pull", false, false)
 	if result.Success || revParse(t, fixture.local, "HEAD") != before {
 		t.Fatalf("failed pull changed saved work: %+v", result)
 	}
@@ -647,7 +647,7 @@ func TestUnknownSyncCanCloseCompletedReviewAndSyncAgain(t *testing.T) {
 	commitFileAt(t, fixture.peer, "remote.txt", "remote\n", "remote change")
 	runGitCmd(t, fixture.peer, "push", "origin", "release")
 	runGitCmd(t, fixture.local, "remote", "set-url", "--push", "company", filepath.Join(t.TempDir(), "unavailable.git"))
-	if result := NewProgressService(service).SyncWithProgress(fixture.local, "failed-push", false, false); result.Success {
+	if result := NewProgressService(service).syncCurrentBranch(fixture.local, "failed-push", false, false); result.Success {
 		t.Fatal("expected sharing failure")
 	}
 	sessions := service.ListSessions(fixture.local)
@@ -673,7 +673,7 @@ func TestUnknownSyncCanCloseCompletedReviewAndSyncAgain(t *testing.T) {
 	if len(service.ListSessions(fixture.local)) != 0 {
 		t.Fatal("closing the review left Sync blocked")
 	}
-	if result := NewProgressService(service).SyncWithProgress(fixture.local, "retry-sync", false, false); !result.Success {
+	if result := NewProgressService(service).syncCurrentBranch(fixture.local, "retry-sync", false, false); !result.Success {
 		t.Fatalf("fresh Sync after closing review: %+v", result)
 	}
 	if !service.git.RunGit(fixture.local, "merge-base", "--is-ancestor", remoteOID, "HEAD").Success ||
@@ -765,7 +765,7 @@ func TestSyncFirstPublishChecksOneDestination(t *testing.T) {
 			runGitCmd(t, f.local, "remote", "set-url", "--add", "--push", "company", f.remote)
 			runGitCmd(t, f.local, "remote", "set-url", "--add", "--push", "company", other)
 		}
-		result := NewProgressService(newTestIntegrationService(t)).SyncWithProgress(f.local, "first", false, false)
+		result := NewProgressService(newTestIntegrationService(t)).syncCurrentBranch(f.local, "first", false, false)
 		if result.Success == ambiguous {
 			t.Fatalf("multiple destinations=%v: %+v", ambiguous, result)
 		}
@@ -792,7 +792,7 @@ func TestSyncRejectsExtraCommitAfterPull(t *testing.T) {
 	if err := os.WriteFile(hook, []byte("#!/bin/sh\ngit commit --allow-empty -m external\n"), 0755); err != nil {
 		t.Fatal(err)
 	}
-	if r := NewProgressService(service).SyncWithProgress(f.local, "external", false, false); r.Success ||
+	if r := NewProgressService(service).syncCurrentBranch(f.local, "external", false, false); r.Success ||
 		revParse(t, f.remote, "release") != want || revParse(t, f.local, "HEAD") == want {
 		t.Fatal("an extra commit after update was accepted as the Sync result")
 	}
@@ -814,9 +814,9 @@ func TestSyncOwnsStagedMergeBeforeCommit(t *testing.T) {
 	remote := commitFileAt(t, f.peer, "remote.txt", "incoming\n", "remote change")
 	runGitCmd(t, f.peer, "push", "origin", "release")
 	runGitCmd(t, f.local, "config", "branch.local-main.mergeOptions", "--no-commit")
-	result := NewProgressService(service).SyncWithProgress(f.local, "staged", false, false)
+	result := NewProgressService(service).syncCurrentBranch(f.local, "staged", false, false)
 	sessions := service.ListSessions(f.local)
-	if result.Outcome != syncOutcomeNeedsDecisions || len(sessions) != 1 || sessions[0].State != integrationStateReady {
+	if result.Outcome != syncOutcomeNeedsDecisions || len(sessions) != 1 || sessions[0].State != integrationStateReady || !strings.Contains(sessions[0].Message, "Resume Sync") {
 		t.Fatalf("staged merge not retained: %+v %+v", result, sessions)
 	}
 	if result := service.FinishSession(sessions[0].SessionID); !result.Success || revParse(t, f.remote, "release") != remote {
@@ -831,7 +831,7 @@ func TestSyncNamesOwningWorktreeWhenReviewBlocksWrites(t *testing.T) {
 	runGitCmd(t, f.local, "worktree", "add", "-b", "linked", linked)
 	f.createConflict(t)
 	progress := NewProgressService(service)
-	if progress.SyncWithProgress(f.local, "conflict", false, false).Outcome != syncOutcomeNeedsDecisions {
+	if progress.syncCurrentBranch(f.local, "conflict", false, false).Outcome != syncOutcomeNeedsDecisions {
 		t.Fatal("expected a conflict")
 	}
 	if len(service.ListSessions(linked)) != 0 {
@@ -840,7 +840,7 @@ func TestSyncNamesOwningWorktreeWhenReviewBlocksWrites(t *testing.T) {
 	if err := service.checkProjectWrite(linked); err == nil || !strings.Contains(err.Error(), f.local) {
 		t.Fatalf("missing owning worktree: %v", err)
 	}
-	if result := progress.SyncWithProgress(linked, "other", false, false); result.Success || !strings.Contains(result.Error, f.local) {
+	if result := progress.syncCurrentBranch(linked, "other", false, false); result.Success || !strings.Contains(result.Error, f.local) {
 		t.Fatalf("Sync must identify the owning worktree: %+v", result)
 	}
 }
@@ -919,7 +919,7 @@ func TestSyncProtectsIgnoredWorkDuringApply(t *testing.T) {
 			if scenario != "locked" {
 				protect()
 			}
-			result := NewProgressService(service).SyncWithProgress(f.local, scenario, false, false)
+			result := NewProgressService(service).syncCurrentBranch(f.local, scenario, false, false)
 			if result.Outcome == syncOutcomeNeedsDecisions {
 				id := service.ListSessions(f.local)[0].SessionID
 				if scenario == "locked" {
@@ -953,7 +953,7 @@ func TestSyncMechanicalMergeIgnoresProjectStrategy(t *testing.T) {
 			if step == "merge" {
 				local = commitFileAt(t, f.local, "mine.txt", "mine\n", "local")
 			}
-			if got := NewProgressService(service).SyncWithProgress(f.local, step, false, false); !got.Success {
+			if got := NewProgressService(service).syncCurrentBranch(f.local, step, false, false); !got.Success {
 				t.Fatal(got)
 			}
 			tip := revParse(t, f.local, "HEAD")
@@ -976,7 +976,7 @@ func TestSyncHonorsAutomaticMergeHook(t *testing.T) {
 	if err := os.WriteFile(hook, []byte("#!/bin/sh\ngit show :incoming.txt > .git/checked-merge\nexit 1\n"), 0755); err != nil {
 		t.Fatal(err)
 	}
-	if got := NewProgressService(service).SyncWithProgress(f.local, "hook", false, false); got.Success {
+	if got := NewProgressService(service).syncCurrentBranch(f.local, "hook", false, false); got.Success {
 		t.Fatal("shared despite a rejecting merge hook")
 	}
 	if data, err := os.ReadFile(marker); err != nil || string(data) != "other\n" || revParse(t, f.local, "HEAD") != before ||
@@ -1002,7 +1002,7 @@ func TestSessionReviewCancelProtectsIgnoredFiles(t *testing.T) {
 				runGitCmd(t, f.peer, "push", "origin", "release")
 				commitFileAt(t, repo, "local.txt", "local\n", "diverge")
 				plantFailingHooks(t, repo, t.TempDir(), "pre-merge-commit")
-				if r := NewProgressService(service).SyncWithProgress(repo, "cancel", false, false); r.Success {
+				if r := NewProgressService(service).syncCurrentBranch(repo, "cancel", false, false); r.Success {
 					t.Fatal("expected a pending merge")
 				}
 				id = service.ListSessions(repo)[0].SessionID
@@ -1048,7 +1048,7 @@ func TestSyncRemovedReviewOwner(t *testing.T) {
 			f.createConflict(t)
 			runGitCmd(t, f.local, "worktree", "add", "-b", "linked", linked)
 			runGitCmd(t, linked, "branch", "--set-upstream-to=company/release", "linked")
-			if result := NewProgressService(service).SyncWithProgress(linked, "linked", false, false); result.Outcome != syncOutcomeNeedsDecisions {
+			if result := NewProgressService(service).syncCurrentBranch(linked, "linked", false, false); result.Outcome != syncOutcomeNeedsDecisions {
 				t.Fatal(result)
 			}
 			id := service.ListSessions(linked)[0].SessionID
@@ -1100,7 +1100,7 @@ func TestSyncGuardsStandaloneProgressOperations(t *testing.T) {
 	service := newTestIntegrationService(t)
 	progress := NewProgressService(service)
 	before, remote := f.createConflict(t)
-	if r := progress.SyncWithProgress(f.local, "draft", false, false); r.Outcome != syncOutcomeNeedsDecisions {
+	if r := progress.syncCurrentBranch(f.local, "draft", false, false); r.Outcome != syncOutcomeNeedsDecisions {
 		t.Fatal(r)
 	}
 	id := service.ListSessions(f.local)[0].SessionID
@@ -1141,7 +1141,7 @@ func TestSyncTrackedPathTransitions(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			result := NewProgressService(service).SyncWithProgress(f.local, scenario, false, false)
+			result := NewProgressService(service).syncCurrentBranch(f.local, scenario, false, false)
 			if scenario == "ignored-child" {
 				data, err := os.ReadFile(ignored)
 				if result.Success || err != nil || string(data) != "private\n" || revParse(t, f.local, "HEAD") != local || mergeInProgress(service.git, f.local) {
@@ -1166,7 +1166,7 @@ func TestSyncDivergedShallowClone(t *testing.T) {
 	before := commitFileAt(t, local, "mine.txt", "local\n", "local work")
 	remote := commitFileAt(t, f.peer, "peer.txt", "remote\n", "shared work")
 	runGitCmd(t, f.peer, "push", "origin", "release")
-	if r := NewProgressService(newTestIntegrationService(t)).SyncWithProgress(local, "shallow", false, false); !r.Success {
+	if r := NewProgressService(newTestIntegrationService(t)).syncCurrentBranch(local, "shallow", false, false); !r.Success {
 		t.Fatalf("Sync failed at a shallow boundary: %+v", r)
 	}
 	if strings.Join(parentsOf(t, local, "HEAD"), " ") != before+" "+remote || revParse(t, f.remote, "release") != revParse(t, local, "HEAD") {
@@ -1180,7 +1180,7 @@ func TestSyncPublishesCommitEvenWithHashNamedBranch(t *testing.T) {
 	runGitCmd(t, f.local, "checkout", "-b", saved)
 	commitFileAt(t, f.local, "unrelated.txt", "private\n", "unrelated work")
 	runGitCmd(t, f.local, "checkout", "local-main")
-	if r := NewProgressService(newTestIntegrationService(t)).SyncWithProgress(f.local, "exact", false, false); !r.Success {
+	if r := NewProgressService(newTestIntegrationService(t)).syncCurrentBranch(f.local, "exact", false, false); !r.Success {
 		t.Fatal(r)
 	}
 	if got := revParse(t, f.remote, "release"); got != saved {
@@ -1202,7 +1202,7 @@ func TestSyncFastForwardRejectedBeforeUpdateCanRetry(t *testing.T) {
 	if err := os.WriteFile(private, []byte("private\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	if r := progress.SyncWithProgress(f.local, "blocked", false, false); r.Success || revParse(t, f.local, "HEAD") != before {
+	if r := progress.syncCurrentBranch(f.local, "blocked", false, false); r.Success || revParse(t, f.local, "HEAD") != before {
 		t.Fatal("ignored work lost during fast-forward")
 	}
 	if data, err := os.ReadFile(private); err != nil || string(data) != "private\n" {
@@ -1214,7 +1214,7 @@ func TestSyncFastForwardRejectedBeforeUpdateCanRetry(t *testing.T) {
 	if err := os.Remove(private); err != nil {
 		t.Fatal(err)
 	}
-	if r := progress.SyncWithProgress(f.local, "retry", false, false); !r.Success || revParse(t, f.local, "HEAD") != after {
+	if r := progress.syncCurrentBranch(f.local, "retry", false, false); !r.Success || revParse(t, f.local, "HEAD") != after {
 		t.Fatalf("retry failed: %+v", r)
 	}
 }
@@ -1251,7 +1251,7 @@ func TestSyncRejectsMappingsThatUpdateLocalBranches(t *testing.T) {
 			case "progress":
 				success = progress.PullWithProgress(f.local, step).Success
 			default:
-				success = progress.SyncWithProgress(f.local, step, false, false).Success
+				success = progress.syncCurrentBranch(f.local, step, false, false).Success
 			}
 			if success || revParse(t, f.local, "unrelated") != private || revParse(t, f.local, "HEAD") != before ||
 				revParse(t, f.remote, "release") != remote || runGitOutput(t, f.remote, "for-each-ref", "refs/heads/new", "refs/heads/review") != "" {
@@ -1270,7 +1270,7 @@ func TestSyncMovedReviewOwner(t *testing.T) {
 			f.createConflict(t)
 			runGitCmd(t, f.local, "worktree", "add", "-b", "linked", linked)
 			runGitCmd(t, linked, "branch", "--set-upstream-to=company/release", "linked")
-			if result := NewProgressService(service).SyncWithProgress(linked, "linked", false, false); result.Outcome != syncOutcomeNeedsDecisions {
+			if result := NewProgressService(service).syncCurrentBranch(linked, "linked", false, false); result.Outcome != syncOutcomeNeedsDecisions {
 				t.Fatal(result)
 			}
 			id := service.ListSessions(linked)[0].SessionID
@@ -1341,7 +1341,7 @@ func TestSyncRecoverySkipsConcurrentlyClosedDraft(t *testing.T) {
 	service := newTestIntegrationService(t)
 	f := newDefaultSyncFixture(t, true)
 	f.createConflict(t)
-	if r := NewProgressService(service).SyncWithProgress(f.local, "draft", false, false); r.Outcome != syncOutcomeNeedsDecisions {
+	if r := NewProgressService(service).syncCurrentBranch(f.local, "draft", false, false); r.Outcome != syncOutcomeNeedsDecisions {
 		t.Fatal(r)
 	}
 	id := service.ListSessions(f.local)[0].SessionID

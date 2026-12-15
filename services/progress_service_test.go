@@ -10,6 +10,30 @@ import (
 	"testing"
 )
 
+// Most service tests model the user confirming the currently checked-out branch.
+func (p *ProgressService) syncCurrentBranch(repo, operation string, prune, tags bool) SyncResult {
+	branch := strings.TrimSpace(p.runner.RunGit(repo, "branch", "--show-current").Stdout)
+	return p.SyncWithProgress(repo, operation, prune, tags, branch, true)
+}
+
+func TestSyncUsesOnlyTheConfirmedBranch(t *testing.T) {
+	f := newDefaultSyncFixture(t, true)
+	progress := NewProgressService(newTestIntegrationService(t))
+	remote := revParse(t, f.remote, "release")
+	local := commitFileAt(t, f.local, "private.txt", "private\n", "local work")
+	for _, request := range []struct {
+		branch    string
+		confirmed bool
+	}{{"another", true}, {"local-main", false}, {"", true}} {
+		if r := progress.SyncWithProgress(f.local, "changed", false, false, request.branch, request.confirmed); r.Success || revParse(t, f.remote, "release") != remote {
+			t.Fatalf("shared without confirming this branch: %+v", r)
+		}
+	}
+	if r := progress.SyncWithProgress(f.local, "confirmed", false, false, "local-main", true); !r.Success || revParse(t, f.remote, "release") != local {
+		t.Fatalf("confirmed Sync failed: %+v", r)
+	}
+}
+
 func TestGitProgressOutputStreamsPartialAndCarriageReturnOutput(t *testing.T) {
 	var updates []ProgressUpdate
 	output := &gitProgressOutput{
@@ -207,7 +231,7 @@ func TestSyncWithProgressReturnsTranscriptOnEveryOutcome(t *testing.T) {
 			if outcome == "failed-pull" {
 				runGitCmd(t, fixture.local, "remote", "set-url", "company", filepath.Join(t.TempDir(), "unavailable.git"))
 			}
-			result := NewProgressService(service).SyncWithProgress(fixture.local, "sync-fixture", false, false)
+			result := NewProgressService(service).syncCurrentBranch(fixture.local, "sync-fixture", false, false)
 			wantOutcome := outcome
 			if strings.HasPrefix(outcome, "failed-") {
 				wantOutcome = syncOutcomeFailed

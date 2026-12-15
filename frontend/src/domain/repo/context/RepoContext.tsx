@@ -1235,6 +1235,7 @@ const generateOperationId = useCallback((): string => {
     const session = repoRefreshSession.current;
     if (session.path !== repoPath) return false;
     const request = projectOpenRequest.current;
+    const branch = repoInfo?.branch ?? '';
     let needsConfirmation = true;
     try {
       needsConfirmation = await RequiresSyncConfirmation(repoPath);
@@ -1243,7 +1244,7 @@ const generateOperationId = useCallback((): string => {
     }
     if (request !== projectOpenRequest.current || session !== repoRefreshSession.current) return false;
     if (needsConfirmation) {
-      const confirmed = await promptForDefaultBranchSync(repoInfo?.branch || 'the current branch');
+      const confirmed = await promptForDefaultBranchSync(branch || 'the current branch');
       if (!confirmed || request !== projectOpenRequest.current || session !== repoRefreshSession.current) {
         return false;
       }
@@ -1271,7 +1272,7 @@ const generateOperationId = useCallback((): string => {
         // Apply fetch settings from repo configuration (prune stale branches, fetch tags)
         const prune = repoSettings?.fetchPrune ?? true;
         const tags = repoSettings?.fetchTags ?? true;
-        syncResult = await SyncWithProgress(repoPath, operationId, prune, tags);
+        syncResult = await SyncWithProgress(repoPath, operationId, prune, tags, branch, needsConfirmation);
       } catch (err) {
         syncResult = { success: false, error: err instanceof Error ? err.message : String(err) };
       } finally {

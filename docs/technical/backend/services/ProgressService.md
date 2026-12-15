@@ -17,7 +17,7 @@ The constructor accepts an optional `IntegrationSessionService` for Sync recover
 |--------|----------|
 | `PushWithProgress(repoPath, operationID)` | Push with progress events |
 | `PullWithProgress(repoPath, operationID)` | Pull with a merge and progress events |
-| `SyncWithProgress(repoPath, operationID, prune, tags)` | Pull and push with captured routes and structured `synced`, `needs-decisions`, or `failed` outcomes |
+| `SyncWithProgress(repoPath, operationID, prune, tags, branch, confirmed)` | Pull and push with captured routes and structured `synced`, `needs-decisions`, or `failed` outcomes |
 
 `SyncResult.Output` (`output` in JSON) contains the complete raw stdout/stderr transcript for the Sync commands that ran. The frontend replaces its live accumulation with this final snapshot when the call returns, so output events still in transit cannot truncate the retained logs.
 

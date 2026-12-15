@@ -8,7 +8,9 @@ the result. Saving work does not start Sync.
 
 The frontend asks for confirmation on the project default branch and when the
 default is unknown. The service uses the cached project identity for this
-check. Cancelling leaves the project and its remotes untouched.
+check. Before transferring changes, the service checks the displayed branch
+and requires confirmation if that branch has become the default or the
+default is now unknown. Cancelling leaves the project and its remotes untouched.
 
 Sync requires saved work and one active review at most per repository,
 including linked worktrees. It captures the current branch and revision, the
@@ -33,8 +35,11 @@ branches diverged, Git prepares a merge in a private worktree and index.
 The toolbar completes a conflict-free Sync in one action unless the branch
 requires a review before saving.
 
-Each conflict needs a whole-file choice. An ACD and its owned generated
-previews use the same choice. Selecting a file, changing a choice and closing
+Each conflict needs a whole-file choice. If the executable bit differs, the
+viewer labels each version. Opening Raw applies only to the selected file and
+review revision. An ACD and its owned generated previews use the same choice.
+Once every choice is saved, the review shows **Ready to save locally**.
+Selecting a file, changing a choice and closing
 the viewer leave the project files, index and branch unchanged. Cancel Sync
 discards the draft, even if the user has since changed the project.
 

@@ -26,17 +26,24 @@ export default function SessionConflictResolver({ session, renderShell }: {
   const { sessionId } = session;
   const recovery = session.updateKind === 'merge-recovery';
   const subject = useMemo(() => reviewSubject(session), [session]);
-  const [review, setReview] = useState<SessionReview>();
+  const [{ review, view }, setSelection] = useState<{ review?: SessionReview; view: ReviewView }>({ view: initialView });
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const [confirm, setConfirm] = useState<'draft' | 'restore'>();
   const [attempt, setAttempt] = useState(0);
-  const [view, setView] = useState(initialView);
-  const [pairs, setPairs] = useState<ReviewComparison[]>();
+  const [capture, setCapture] = useState<{ file: SessionReview['files'][number]; pairs: ReviewComparison[] }>();
+  const showReview = useCallback((next: SessionReview) => {
+    setSelection(previous => ({
+      review: next,
+      view: previous.review?.revision === next.revision && previous.review?.selectedPath === next.selectedPath
+        ? previous.view : initialView,
+    }));
+  }, []);
   const savingRef = useRef(false);
   const request = useRef(0);
   const selectedRef = useRef<HTMLButtonElement>(null);
   const selected = review?.files.find(file => file.path === review.selectedPath);
+  const pairs = capture && capture.file === selected ? capture.pairs : undefined;
   const file = useMemo(() => selected && reviewFile(selected), [selected]);
   const choices: ReviewSession['choices'] = Object.create(null);
   let outstanding = 0;
@@ -47,7 +54,9 @@ export default function SessionConflictResolver({ session, renderShell }: {
   const busy = isBusy || saving;
   const blocked = Boolean(!review || review.error || busy);
   const canCancel = !busy && Boolean(review && (!review.error || review.draft || review.ended));
-  const changeView = useCallback((update: Partial<ReviewView>) => setView(old => ({ ...old, ...update })), []);
+  const changeView = useCallback((update: Partial<ReviewView>) => {
+    setSelection(old => ({ ...old, view: { ...old.view, ...update } }));
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -56,7 +65,7 @@ export default function SessionConflictResolver({ session, renderShell }: {
       const sequence = ++request.current;
       void GetSessionReview(sessionId).then(next => {
         if (!active || savingRef.current || sequence !== request.current) return;
-        setReview(next);
+        showReview(next);
       }).catch(() => {
         if (active) setError('Could not check the review. Reopen it and try again.');
       });
@@ -64,14 +73,14 @@ export default function SessionConflictResolver({ session, renderShell }: {
     check();
     window.addEventListener('focus', check);
     return () => { active = false; window.removeEventListener('focus', check); };
-  }, [sessionId, attempt, session.state]);
+  }, [sessionId, attempt, session.state, showReview]);
 
   useEffect(() => {
     if (!selected || !repoPath) return;
     const controller = new AbortController();
-    setPairs(undefined);
+    setCapture(undefined);
     void captureSessionFile(repoPath, subject, selected, controller.signal).then(result => {
-      if (!controller.signal.aborted) setPairs(result);
+      if (!controller.signal.aborted) setCapture({ file: selected, pairs: result });
     });
     return () => controller.abort();
   }, [repoPath, subject, selected, attempt]);
@@ -80,9 +89,7 @@ export default function SessionConflictResolver({ session, renderShell }: {
     if (!review || busy || savingRef.current) return;
     if (review.error) {
       if (choice === 'select' && path !== review.selectedPath) {
-        setPairs(undefined);
-        setView(initialView);
-        setReview({ ...review, selectedPath: path });
+        showReview({ ...review, selectedPath: path });
       }
       return;
     }
@@ -97,11 +104,7 @@ export default function SessionConflictResolver({ session, renderShell }: {
         setAttempt(n => n + 1);
         return;
       }
-      if (path !== review.selectedPath) {
-        setPairs(undefined);
-        setView(initialView);
-      }
-      setReview({ ...review, selectedPath: path, files: review.files.map(item =>
+      showReview({ ...review, selectedPath: path, files: review.files.map(item =>
         item.path !== path || choice === 'select' ? item : { ...item, choice }) });
     } catch {
       setError('Could not confirm your choice. Reopen the review and check the file.');

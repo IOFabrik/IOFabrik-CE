@@ -28,6 +28,7 @@ var integrationSessionOutcomeMessages = map[string]string{
 	integrationStateFetching:       "IOFabrik is checking for shared changes. Keep this project open until Sync finishes.",
 	integrationStateStarting:       "Sync is adding shared changes to your work. Keep this project open until it finishes.",
 	integrationStateNeedsDecisions: "Some files were changed in both your work and the shared project. Open Conflict Review to choose what to keep in each file.",
+	integrationStateReady:          "Your review is ready. Resume Sync to save the result on this computer.",
 	integrationStateCommitting:     "Your file decisions are complete, and IOFabrik is saving the result. Keep this project open until it finishes.",
 	integrationStateUpdated:        "Your work is saved on this computer. Choose Sync to share the result.",
 	integrationStateCompleted:      "Your work is saved on this computer. You can keep working on this project as usual.",
@@ -1124,7 +1125,7 @@ func (s *IntegrationSessionService) publishMutation(repoPath string) {
 
 func (s *IntegrationSessionService) snapshot(session integrationSession) IntegrationSessionSnapshot {
 	// Readiness is a view of the draft, never another persisted Sync phase.
-	if session.Plan != nil && (session.State == integrationStateApplying || session.State == integrationStateNeedsDecisions && len(session.Plan.Stages) == 0) {
+	if session.Plan != nil && (session.State == integrationStateApplying || session.State == integrationStateNeedsDecisions && session.Review.choicesComplete()) {
 		session.State = integrationStateReady
 	}
 	active := integrationSessionIsUsable(session)

@@ -81,12 +81,17 @@ func (s *IntegrationSessionService) newSync(repo string, target syncTarget) (int
 	}, nil
 }
 
-func (s *IntegrationSessionService) syncProject(repo string, prune, tags bool, run syncCommand) SyncResult {
+func (s *IntegrationSessionService) syncProject(repo string, prune, tags bool, branch string, confirmed bool, run syncCommand) SyncResult {
 	release := sharedRepositoryCoordinator.lockRepo(repo)
 	defer release()
 	target, err := resolveSyncTarget(s.git, repo)
 	if err != nil {
 		return failedSync(err.Error())
+	}
+	// A checkout or default-branch change can occur while the user is
+	// answering the confirmation prompt. Never transfer a different branch.
+	if target.sourceRef != "refs/heads/"+branch || !confirmed && requiresSyncConfirmation(s.git, repo, branch) {
+		return failedSync("The branch or its settings changed. Refresh the project and start Sync again.")
 	}
 	session, err := s.newSync(repo, target)
 	if err != nil {

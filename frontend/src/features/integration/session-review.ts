@@ -42,14 +42,16 @@ export function captureSessionFile(repo: string, subject: ReviewSubject, file: S
   signal: AbortSignal): Promise<ReviewComparison[]> {
   const sides: ReviewSide[] = file.conflicted ? ['current', 'incoming'] : ['incoming'];
   const { format } = reviewFile(file);
+  const showModes = file.current.mode && file.incoming.mode && file.current.mode !== file.incoming.mode;
   return Promise.all(sides.map(async side => {
     const branch = side === 'current' ? subject.currentBranch : subject.incomingBranch;
     const after = file[side];
     const filePath = after.path || file.path;
     const oldPath = file.base.path || file.path;
     const status = filePath !== oldPath ? 'renamed' : file.base.state === 'absent' ? 'added' : after.state === 'absent' ? 'deleted' : 'modified';
+    const mode = !showModes ? '' : after.mode === '100755' ? ' · Executable file' : ' · Regular file';
     const pair: ReviewComparison = {
-      side, heading: file.conflicted ? `Changes from ${branch}` : 'Diff',
+      side, heading: file.conflicted ? `Changes from ${branch}${mode}` : 'Diff',
       request: { filePath, oldPath: oldPath !== filePath ? oldPath : undefined, fileStatus: status, showHeader: false, cacheContents: false },
       rawAvailable: false,
     };

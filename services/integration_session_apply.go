@@ -33,7 +33,11 @@ func (s *IntegrationSessionService) prepareReviewTree(session integrationSession
 		default:
 			return "", fmt.Errorf("Choose a version for every conflicted file before saving.")
 		}
-		if version.State == "unavailable" || version != in.version(file.Path, side, true) {
+		verified := in.version(file.Path, side, true)
+		if version.Mode == "" { // A choice saved before reviews included file modes.
+			version.Mode = verified.Mode
+		}
+		if version.State == "unavailable" || version != verified {
 			return "", fmt.Errorf("A chosen version is unavailable. Reopen the review and check the file.")
 		}
 		chosen[file.Path] = side

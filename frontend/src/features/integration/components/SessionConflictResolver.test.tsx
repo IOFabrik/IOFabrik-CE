@@ -16,7 +16,9 @@ vi.mock('../../../context', () => ({
   useLayout: () => ({ sidebarCollapsed: false, setSidebarCollapsed: vi.fn() }),
 }));
 vi.mock('../../../viewers/components/shared/DiffRenderer', () => ({
-  DiffRenderer: ({ fileDiff }: { fileDiff: { rawDiff: string } }) => <p>{fileDiff.rawDiff}</p>,
+  DiffRenderer: ({ fileDiff, displayMode, onRawOpened }: {
+    fileDiff?: { rawDiff: string }; displayMode?: string; onRawOpened?: () => void;
+  }) => displayMode === 'raw' ? <button onClick={onRawOpened}>Read raw</button> : <p>{fileDiff?.rawDiff}</p>,
 }));
 
 const side = (ref: string) => ({ state: 'present', ref, fingerprint: ref });
@@ -75,6 +77,30 @@ describe('Session file review', () => {
     fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Cancel merge' }));
     expect(api.cancelSync).toHaveBeenCalledWith('restore');
     expect(api.finishRecovery).not.toHaveBeenCalled();
+  });
+
+  it('identifies differing executable permissions even for identical content', async () => {
+    api.GetSessionReview.mockResolvedValue({ ...review, files: [{ ...shared,
+      current: { ...shared.current, mode: '100644' }, incoming: { ...shared.current, mode: '100755' },
+    }] });
+    display();
+    expect(await screen.findByText('Changes from work · Regular file')).toBeInTheDocument();
+    expect(screen.getByText('Changes from company/release · Executable file')).toBeInTheDocument();
+  });
+
+  it('requires a separate Raw review when refresh switches PLC files', async () => {
+    const files = ['A.L5X', 'B.L5X'].map(path => ({ ...shared, path }));
+    api.GetSessionReview.mockResolvedValue({ ...review, selectedPath: 'A.L5X', files });
+    display();
+    fireEvent.click(await screen.findByRole('button', { name: 'Raw' }));
+    screen.getAllByRole('button', { name: 'Read raw' }).forEach(button => fireEvent.click(button));
+    await waitFor(() => expect(screen.getAllByRole('checkbox')[0]).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: 'Pretty' }));
+    api.GetSessionReview.mockResolvedValue({ ...review, selectedPath: 'B.L5X', files });
+    fireEvent.focus(window);
+    await screen.findByRole('button', { name: /B.L5X/, current: true });
+    const boxes = await screen.findAllByRole('checkbox');
+    boxes.forEach(box => expect(box).toBeDisabled());
   });
 
   it('captures each side of a rename at its original path', async () => {

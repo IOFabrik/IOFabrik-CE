@@ -96,7 +96,7 @@ func TestOptionalPreviewUpdateAndSync(t *testing.T) {
 				progress := NewProgressService()
 				var success bool
 				if sync {
-					result := progress.SyncWithProgress(repo, "paired-sync", true, true)
+					result := progress.syncCurrentBranch(repo, "paired-sync", true, true)
 					success = result.Success
 				} else {
 					success = progress.PullWithProgress(repo, "paired-update").Success

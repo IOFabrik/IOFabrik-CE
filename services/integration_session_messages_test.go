@@ -12,7 +12,7 @@ import (
 // now enforce the two rules against the production strings.
 
 var integrationSessionOutcomeStates = []string{
-	"scheduled", "fetching", "starting", "needs-decisions", "committing", "updated",
+	"scheduled", "fetching", "starting", "needs-decisions", "ready", "committing", "updated",
 	"sharing", "shared", "blocked", "cancelling", "cancelled", "failed", "completed",
 }
 

@@ -1086,7 +1086,9 @@ describe('RepoContext project operations', () => {
       api!.confirmDefaultBranchSync();
       await syncPromise;
     });
-    expect(SyncWithProgress).toHaveBeenCalledTimes(1);
+    expect(SyncWithProgress).toHaveBeenCalledExactlyOnceWith(
+      '/tmp/default-sync', expect.any(String), expect.any(Boolean), expect.any(Boolean), 'main', true,
+    );
   });
 
   it.each(['confirm', 'cancel', 'switch', 'lookup-failure'] as const)(

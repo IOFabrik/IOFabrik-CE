@@ -36,6 +36,7 @@ type SessionReviewFile struct {
 }
 
 type SessionReviewVersion struct {
+	Mode        string `json:"mode,omitempty"`
 	Path        string `json:"path,omitempty"`
 	State       string `json:"state"`
 	Ref         string `json:"ref"`
@@ -441,6 +442,7 @@ func (in *reviewInputs) version(name string, i int, verify bool) SessionReviewVe
 		}
 	}
 	v.State = "present"
+	v.Mode = entry.Mode
 	return v
 }
 
@@ -552,6 +554,23 @@ func reviewEnded(git gitAdminPathRunner, session integrationSession) bool {
 	return unmerged.Success && unmerged.Stdout == "" && git.RunGit(repo, "rev-parse", "--verify", "HEAD^{commit}").Success
 }
 
+func (review *SessionReview) choicesComplete() bool {
+	if review == nil || review.Files == nil {
+		return false
+	}
+	for _, file := range review.Files {
+		if file.Conflicted && file.Choice == "" {
+			return false
+		}
+	}
+	return true
+}
+
+func (version SessionReviewVersion) needsRefresh() bool {
+	// Older reviews did not record the executable bit.
+	return version.State == "unavailable" || version.State == "present" && version.Mode == ""
+}
+
 // Availability may improve after downloading a missing local LFS object.
 // Re-read only pinned versions, never worktree content or new branch tips.
 func refreshReviewVersions(git *CommandRunner, session integrationSession) error {
@@ -561,7 +580,7 @@ func refreshReviewVersions(git *CommandRunner, session integrationSession) error
 	var inputs reviewInputs
 	for index := range session.Review.Files {
 		file := &session.Review.Files[index]
-		if !file.Conflicted || file.Current.State != "unavailable" && file.Incoming.State != "unavailable" {
+		if !file.Conflicted || !file.Current.needsRefresh() && !file.Incoming.needsRefresh() {
 			continue
 		}
 		if inputs.trees[0] == nil {
@@ -639,6 +658,7 @@ func (s *IntegrationSessionService) SaveSessionChoice(id, revision, name, choice
 		if file.Path != name {
 			continue
 		}
+		wasReady := session.Review.choicesComplete()
 		if choice != "select" {
 			if !file.Conflicted || !(choice == "" || choice == "current" && file.Current.State != "unavailable" || choice == "incoming" && file.Incoming.State != "unavailable") {
 				return failedOp("This version is unavailable. Choose a verified version.")
@@ -648,6 +668,9 @@ func (s *IntegrationSessionService) SaveSessionChoice(id, revision, name, choice
 		session.Review.SelectedPath = name
 		if err := s.store.save(session); err != nil {
 			return failedOp("Could not save your choice. Check local storage and try again.")
+		}
+		if session.Plan != nil && wasReady != session.Review.choicesComplete() {
+			s.emit(session)
 		}
 		return successOp("Review saved.")
 	}

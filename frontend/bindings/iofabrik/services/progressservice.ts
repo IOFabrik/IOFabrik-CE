@@ -55,8 +55,8 @@ export function SetRepoEventBus(bus: $models.RepoEventBus | null): $CancellableP
  * SyncWithProgress streams transport output. The session service owns all
  * repository transitions, including the first attempt to share a saved result.
  */
-export function SyncWithProgress(repoPath: string, operationID: string, prune: boolean, tags: boolean): $CancellablePromise<$models.SyncResult> {
-    return $Call.ByID(719015537, repoPath, operationID, prune, tags).then(($result: any) => {
+export function SyncWithProgress(repoPath: string, operationID: string, prune: boolean, tags: boolean, branch: string, confirmed: boolean): $CancellablePromise<$models.SyncResult> {
+    return $Call.ByID(719015537, repoPath, operationID, prune, tags, branch, confirmed).then(($result: any) => {
         return $$createType1($result);
     });
 }
