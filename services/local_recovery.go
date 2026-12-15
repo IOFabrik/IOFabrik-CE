@@ -72,9 +72,26 @@ func (g *GitService) localRecoveryFiles(repo string, op localOperation, original
 	runner := g.runner.forMergeRead()
 	refs := [3]string{"", op.CurrentOID, op.IncomingOID}
 	var conflicts map[string]localMergeConflict
+	related := make(map[string][]string)
 	if restore {
 		refs[0] = op.IncomingOID
 		refs[2] = localMergeRevision(runner, repo, op.IncomingOID+"^", "commit")
+		// Git can put every stage at a later name. Use rename detection
+		// only to find candidates, then match the original mode and blob.
+		for _, tip := range refs[1:] {
+			if tip == "" {
+				continue
+			}
+			changes, err := localMergeFileChanges(runner, repo, refs[0], tip)
+			if err != nil {
+				continue
+			}
+			for _, change := range changes {
+				if change.Status == "renamed" {
+					linkLocalMergePaths(related, []string{change.OldPath, change.Path})
+				}
+			}
+		}
 	} else if merge, err := prepareMergeTree(runner, repo, op.CurrentOID, op.IncomingOID); err == nil {
 		conflicts = merge.Conflicts
 		if len(merge.Bases) == 1 {
@@ -95,6 +112,24 @@ func (g *GitService) localRecoveryFiles(repo string, op localOperation, original
 		if c, ok := conflicts[name]; ok {
 			paths = [3]string{c.file.Base.Path, c.file.Current.Path, c.file.Incoming.Path}
 			file.PreviousPath, file.Status = c.file.PreviousPath, c.file.Status
+		}
+		if restore && len(related[name]) > 0 {
+			aliases := collectLocalMergePaths(related, make(map[string]bool), name)
+			for i, tree := range in.trees {
+				stage, ok := entry.stages[i+1]
+				if !ok || tree == nil {
+					continue
+				}
+				for _, candidate := range aliases {
+					if tree.objects[candidate] == stage.oid && tree.files[candidate].Mode == stage.mode {
+						paths[i] = candidate
+						break
+					}
+				}
+			}
+			if paths[0] != name {
+				file.PreviousPath, file.Status = paths[0], "renamed"
+			}
 		}
 		in.stages[name] = entry.stages
 		in.renames[name] = paths
@@ -296,6 +331,9 @@ func (g *GitService) ResolveRecoveryFile(repo, token, revision, path, side strin
 			}
 			defer g.publishRepoMutation(repo, RepoMutationMerge)
 			if result := g.resolveConflictWithStage(repo, path, stage, side, true); !result.Success {
+				if result.Error == conflictFilterChanged {
+					return result
+				}
 				return failedOp("Could not save this file choice. Check the file and reopen the review.")
 			}
 			return successOp("File choice saved.")

@@ -278,3 +278,73 @@ func TestLocalRecoveryChecksLFSPayloadBeforeStaging(t *testing.T) {
 		t.Fatal(next)
 	}
 }
+
+func TestLocalRecoveryRestoreFollowsRename(t *testing.T) {
+	repo := newFeatureBranchRepo(t)
+	body := func(value string) string {
+		return "first unchanged line\nset point: " + value + "\nlast unchanged line\n"
+	}
+	commitFileAt(t, repo, "old.txt", body("first"), "original")
+	middle := commitFileAt(t, repo, "old.txt", body("middle"), "edit")
+	runGitCmd(t, repo, "mv", "old.txt", "new.txt")
+	before := commitFileAt(t, repo, "new.txt", body("last"), "rename and edit")
+	g := recoveryGit(t)
+	if g.RevertCommit(repo, middle).Success {
+		t.Fatal("expected a restore conflict")
+	}
+	review := recoveryGit(t).GetLocalRecovery(repo)
+	if review.Error != "" || len(review.Files) != 1 {
+		t.Fatal(review)
+	}
+	file := review.Files[0]
+	if file.Path != "new.txt" || file.Current.Path != "new.txt" || file.Base.Path != "old.txt" || file.Incoming.Path != "old.txt" || file.Incoming.State != "present" || file.Base.State != "present" {
+		t.Fatalf("missing original version: %+v", file)
+	}
+	if r := g.ResolveRecoveryFile(repo, review.Token, review.Revision, file.Path, "incoming"); !r.Success {
+		t.Fatal(r)
+	}
+	staged := g.GetLocalRecovery(repo)
+	if r := g.FinishLocalRecovery(repo, staged.Token, staged.Revision); !r.Success || revParse(t, repo, "HEAD^") != before || runGitOutput(t, repo, "show", "HEAD:new.txt") != body("first") {
+		t.Fatal(r)
+	}
+	if _, err := os.Lstat(filepath.Join(repo, "old.txt")); !os.IsNotExist(err) {
+		t.Fatal("restored the old name")
+	}
+}
+
+func TestLocalRecoveryChecksCleanFilterBeforeReplacing(t *testing.T) {
+	if !NewLFSService().IsLFSInstalled() {
+		t.Skip("requires Git LFS")
+	}
+	repo := newFeatureBranchRepo(t)
+	runGitCmd(t, repo, "lfs", "install", "--local")
+	commitFileAt(t, repo, ".gitattributes", "*.bin filter=lfs diff=lfs merge=lfs -text\n", "track files")
+	runGitCmd(t, repo, "branch", "-f", "main", "HEAD")
+	const name = "panel.bin"
+	commitFileAt(t, repo, name, "stored with LFS\n", "incoming")
+	runGitCmd(t, repo, "checkout", "main")
+	commitFileAt(t, repo, ".gitattributes", "*.bin -filter -text\n", "stop tracking new files")
+	commitFileAt(t, repo, name, "local bytes\n", "local")
+	runGitCmd(t, repo, "checkout", "feature")
+	g := recoveryGit(t)
+	if r := g.StartMerge(repo, "main", "feature"); !r.Success {
+		t.Fatal(r)
+	}
+	review := g.GetLocalRecovery(repo)
+	if review.Error != "" || len(review.Files) != 1 {
+		t.Fatal(review)
+	}
+	original, err := os.ReadFile(filepath.Join(repo, name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := g.ResolveRecoveryFile(repo, review.Token, review.Revision, name, "incoming"); r.Success {
+		t.Fatal("unrepresentable LFS choice was staged")
+	}
+	if data, err := os.ReadFile(filepath.Join(repo, name)); err != nil || string(data) != string(original) {
+		t.Fatal("replaced the file before checking the clean filter")
+	}
+	if r := g.CancelLocalRecovery(repo, review.Token, review.Revision); !r.Success {
+		t.Fatal(r)
+	}
+}

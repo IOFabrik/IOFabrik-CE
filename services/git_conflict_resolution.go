@@ -3,7 +3,6 @@ package services
 import (
 	"context"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -11,6 +10,8 @@ import (
 
 	"iofabrik/internal/acdpair"
 )
+
+const conflictFilterChanged = "Git would change this file when saving it. Check the file settings for this project or choose another version."
 
 type conflictStageEntry struct {
 	stage int
@@ -66,21 +67,36 @@ func (g *GitService) resolveConflictWithStage(repoPath string, filePath string, 
 	if entry.mode == "100755" {
 		mode = 0755
 	}
-	err = replaceConflictFile(destination, mode, func(out io.Writer) error {
+	err = replaceConflictFile(destination, mode, func(out *os.File) error {
+		var digest acdpair.Digest
+		var pointer bool
+		var err error
 		if len(content) <= 1024 {
-			digest, pointer, err := acdpair.LFSPointer(content)
+			digest, pointer, err = acdpair.LFSPointer(content)
 			if err != nil {
 				return err
 			}
-			if pointer {
-				_, err = g.readLocalLFSPayload(context.Background(), repoPath, digest, false, out)
-				return err
-			}
 		}
-		_, err := out.Write(content)
-		return err
+		if pointer {
+			_, err = g.readLocalLFSPayload(context.Background(), repoPath, digest, false, out)
+		} else {
+			_, err = out.Write(content)
+		}
+		if err != nil {
+			return err
+		}
+		// Hash the candidate using the destination's current attributes.
+		// In particular, a former LFS path may no longer clean to a pointer.
+		clean := g.runner.RunGit(repoPath, "hash-object", "--path="+normalizedPath, "--", out.Name())
+		if !clean.Success || strings.TrimSpace(clean.Stdout) != entry.oid {
+			return fmt.Errorf(conflictFilterChanged)
+		}
+		return nil
 	})
 	if err != nil {
+		if err.Error() == conflictFilterChanged {
+			return failedOp(conflictFilterChanged)
+		}
 		return failedOp("Failed to write the selected file version: " + err.Error())
 	}
 	// Stage exactly the side we verified. Git add can lose the executable bit
@@ -113,13 +129,13 @@ func safeConflictDestination(repoPath string, relativePath string) (string, erro
 }
 
 func writeResolvedConflictFile(destination string, content []byte, mode os.FileMode) error {
-	return replaceConflictFile(destination, mode, func(out io.Writer) error {
+	return replaceConflictFile(destination, mode, func(out *os.File) error {
 		_, err := out.Write(content)
 		return err
 	})
 }
 
-func replaceConflictFile(destination string, mode os.FileMode, write func(io.Writer) error) error {
+func replaceConflictFile(destination string, mode os.FileMode, write func(*os.File) error) error {
 	if info, statErr := os.Lstat(destination); statErr == nil && info.Mode()&os.ModeSymlink != 0 {
 		return fmt.Errorf("cannot replace a symbolic link while resolving a conflict")
 	}
