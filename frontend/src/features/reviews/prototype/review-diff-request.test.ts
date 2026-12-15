@@ -241,6 +241,18 @@ it.each(binaryReviewFiles)('routes live $path conflicts and deletions using only
   expect(changed.request.repoPath).toBeUndefined();
 });
 
+it('shows the saved executable mode in a captured addition patch', async () => {
+  vi.mocked(CaptureFileComparison).mockImplementation(() => CancellablePromise.resolve(new FileComparisonCapture({
+    fileDiff: new RawDiffResult({ rawDiff: 'diff --git a/build.sh b/build.sh\nnew file mode 100644\n--- /dev/null\n' }),
+  })));
+  const [pair] = await captureReviewComparisons('/project', {
+    ...textFile, path: 'build.sh', status: 'added', conflicted: false,
+    current: { state: 'absent', fingerprint: 'absent', ref: 'target' },
+    merged: { state: 'present', fingerprint: '100755:1234', ref: 'result' },
+  }, subject, new AbortController().signal);
+  expect(pair.request.fileDiff).toMatchObject({ rawDiff: expect.stringContaining('new file mode 100755') });
+});
+
 it('uses one pinned Base for conflict panels and the prepared result for the clean diff', async () => {
   const capture = vi.mocked(CaptureFileComparison);
   capture.mockClear();

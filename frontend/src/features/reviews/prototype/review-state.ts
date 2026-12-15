@@ -92,6 +92,11 @@ export type ReviewAction =
 const initialView: ReviewView = { comparison: 'diff', mode: 'pretty', rawOpened: false };
 export const initialReviewState: ReviewState = { activeSubjectId: null, sessions: {} };
 
+// Local reviews pin both the Git mode and the object ID in the fingerprint.
+export function savedFileMode(version?: ReviewVersion): string | undefined {
+  return version?.state === 'present' ? /^(100644|100755|120000|160000):/.exec(version.fingerprint)?.[1] : undefined;
+}
+
 // Git paths are dictionary keys, including names defined on Object.prototype.
 const newChoices = (): ReviewSession['choices'] => Object.create(null);
 

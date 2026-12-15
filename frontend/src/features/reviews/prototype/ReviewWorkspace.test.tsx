@@ -3,10 +3,35 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { LayoutProvider } from '../../../context';
 import { ReviewWorkspace } from './ReviewWorkspace';
-import type { ReviewSubject } from './review-state';
+import { ReviewFileViewer } from './ReviewFileViewer';
+import type { ReviewFile, ReviewSession, ReviewSubject } from './review-state';
 
 describe('shared review apply', () => {
   afterEach(() => vi.unstubAllGlobals());
+
+  it('distinguishes identical files with different permissions in conflict choices and clean results', () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
+    const file: ReviewFile = {
+      id: 'build.sh', path: 'build.sh', status: 'added', conflicted: true, format: 'text',
+      base: { state: 'absent', fingerprint: 'absent' },
+      current: { state: 'present', content: 'echo ready', fingerprint: '100644:1234' },
+      incoming: { state: 'present', content: 'echo ready', fingerprint: '100755:1234' },
+    };
+    const session: ReviewSession = {
+      subject: { id: 'merge', kind: 'merge', title: 'Merge', description: '', currentBranch: 'main', incomingBranch: 'work', actionLabel: 'Merge', readOnly: false },
+      choices: {}, selectedFileId: file.id, view: { comparison: 'diff', mode: 'pretty', rawOpened: false }, checking: false, stale: false, attempt: 1,
+    };
+    const viewer = (file: ReviewFile) => <LayoutProvider readPersistedSettings={false}>
+      <ReviewFileViewer file={file} session={session} onView={vi.fn()} onChoose={vi.fn()} />
+    </LayoutProvider>;
+    const { rerender } = render(viewer(file));
+    const choices = screen.getAllByRole('checkbox', { name: 'Keep this version' });
+    expect(choices[0]).toHaveAccessibleDescription('Changes from main Regular file');
+    expect(choices[1]).toHaveAccessibleDescription('Changes from work Executable file');
+    rerender(viewer({ ...file, status: 'modified', conflicted: false, base: file.current, merged: file.incoming }));
+    expect(screen.getByText('Regular file → Executable file')).toBeVisible();
+    expect(screen.getByText('The file contents are unchanged.')).toBeVisible();
+  });
 
   it('uses one final confirmation, prevents duplicate saves, and preserves the review after a failed save', async () => {
     vi.stubGlobal('matchMedia', (media: string) => ({

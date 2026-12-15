@@ -545,6 +545,44 @@ func TestLocalMergeReviewKeepsCleanPathAcrossFileDirectoryConflict(t *testing.T)
 	}
 }
 
+func TestLocalMergeReviewSavesExecutableModeWithIdenticalContent(t *testing.T) {
+	for _, conflict := range []bool{false, true} {
+		t.Run(fmt.Sprintf("conflict=%t", conflict), func(t *testing.T) {
+			service := newTestIntegrationService(t)
+			repo := newFeatureBranchRepo(t)
+			runGitCmd(t, repo, "config", "core.filemode", "false")
+			runGitCmd(t, repo, "switch", "main")
+			commitFileAt(t, repo, "build.sh", "echo ready\n", "regular file")
+			runGitCmd(t, repo, "switch", "feature")
+			if conflict {
+				writeWorkingFile(t, repo, "build.sh", "echo ready\n")
+			} else {
+				runGitCmd(t, repo, "merge", "--ff-only", "main")
+			}
+			runGitCmd(t, repo, "add", "--chmod=+x", "build.sh")
+			runGitCmd(t, repo, "commit", "-m", "executable file")
+			review := service.PrepareLocalMergeReview(repo, "feature", "main")
+			if len(review.Files) != 1 || review.Files[0].Conflicted != conflict {
+				t.Fatalf("expected a mode change: %+v", review)
+			}
+			file := review.Files[0]
+			var choices []LocalMergeChoice
+			if conflict {
+				choices = []LocalMergeChoice{{Path: file.Path, Side: "incoming"}}
+			}
+			oid := revParse(t, repo, "main:build.sh")
+			if file.Current.Fingerprint != "100644:"+oid || file.Incoming.Fingerprint != "100755:"+oid ||
+				!conflict && (file.Merged == nil || file.Merged.Fingerprint != file.Incoming.Fingerprint) {
+				t.Fatalf("expected exact mode and content on each side: %+v", file)
+			}
+			if got := service.ApplyLocalMergeReview(repo, review.ID, choices); got.State != "applied" ||
+				revParse(t, repo, "main^{tree}") != revParse(t, repo, "feature^{tree}") {
+				t.Fatalf("executable mode was not saved: %+v", got)
+			}
+		})
+	}
+}
+
 func TestLocalMergeReviewCanKeepADeletionAndBinaryVersion(t *testing.T) {
 	service := newTestIntegrationService(t)
 	repo := newFeatureBranchRepo(t)

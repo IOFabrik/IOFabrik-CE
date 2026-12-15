@@ -12,7 +12,9 @@ import type { ACDRoutineSelection, L5XRoutineSelection, PlcDisplayMode } from '.
 import { PairedReviewDiff, ReviewComparisonProblem } from './PairedReviewDiff';
 import { makeReviewACDRevision } from './review-acd-capture';
 import { captureReviewComparisons, reviewDiffRequests, type ReviewComparison } from './review-diff-request';
-import { canChooseReviewSide, type ReviewFile, type ReviewSession, type ReviewSide, type ReviewVersion, type ReviewView } from './review-state';
+import { canChooseReviewSide, savedFileMode, type ReviewFile, type ReviewSession, type ReviewSide, type ReviewVersion, type ReviewView } from './review-state';
+
+const modeNames: Record<string, string> = { '100644': 'Regular file', '100755': 'Executable file', '120000': 'Symbolic link', '160000': 'Submodule' };
 
 const CapturedACDPreview = lazy(() => import('../../../viewers/components/file/ACDPreviewViewer').then(module => ({ default: module.CapturedACDPreview })));
 const L5XDocumentViewer = lazy(() => import('../../../viewers/components/file/L5XViewer').then(module => ({ default: module.L5XDocumentViewer })));
@@ -26,6 +28,12 @@ export function ReviewFileViewer({ file, session, onView, onChoose }: {
   const { subject, view } = session;
   const isPlc = file.format === 'acd' || file.format === 'l5x';
   const merged = file.conflicted ? undefined : file.merged;
+  const currentMode = savedFileMode(file.current);
+  const resultMode = savedFileMode(file.conflicted ? file.incoming : merged);
+  const modeChange = currentMode && resultMode && currentMode !== resultMode
+    ? `${modeNames[currentMode]} → ${modeNames[resultMode]}` : undefined;
+  const modeOnly = modeChange && file.current.state === 'present' && merged?.state === 'present'
+    && file.current.fingerprint.split(':')[1] === merged.fingerprint.split(':')[1];
   const showMerged = view.comparison === 'merged' && merged !== undefined;
   const repoPath = session.evidence?.repoPath;
   const pinnedPairs = useMemo(() => repoPath ? undefined : reviewDiffRequests(file, subject), [file, repoPath, subject]);
@@ -67,10 +75,12 @@ export function ReviewFileViewer({ file, session, onView, onChoose }: {
     && Boolean(pairs[0].error) && pairs.every(pair => pair.error === pairs[0].error);
   const renderComparisonHeader = (pair: ReviewComparison): JSX.Element => {
     const version = file[pair.side];
-    const description = version.state === 'absent' ? 'This version deletes the file.'
+    const pathDescription = version.state === 'absent' ? 'This version deletes the file.'
       : version.state === 'unavailable' ? 'This version could not be verified.'
       : pair.request.oldPath ? `${pair.request.oldPath} → ${pair.request.filePath}`
       : file.previousPath && file.conflicted ? `Modified ${pair.request.filePath}` : undefined;
+    const mode = savedFileMode(version);
+    const description = [pathDescription, modeChange && mode && modeNames[mode]].filter(Boolean).join(' · ');
     const headingId = `review-version-heading-${pair.side}`;
     const descriptionId = `review-version-description-${pair.side}`;
     const disabled = session.checking || session.stale || pairedPlc && waitingForPretty && !view.rawOpened
@@ -102,6 +112,7 @@ export function ReviewFileViewer({ file, session, onView, onChoose }: {
         {file.conflicted && <Badge variant={choiceSaved ? 'success' : 'warning'}>{choiceSaved ? 'Choice saved' : 'Conflict'}</Badge>}
       </>
     } />}
+    {merged && modeChange && <p className="shrink-0 border-b border-shell-divider px-4 py-2 text-sm text-theme-primary">{modeChange}</p>}
     {previewConflicts > 0 && <p role="status" className="flex shrink-0 items-center gap-2 border-b border-shell-divider bg-viewer-header px-4 py-2 text-xs text-theme-secondary">
       <Info size={ICON_SIZES.sm} aria-hidden="true" />
       {previewConflicts === 1 ? 'Preview available for this file. 1 other file has a conflict.'
@@ -114,6 +125,7 @@ export function ReviewFileViewer({ file, session, onView, onChoose }: {
       {!pairs ? <LoadingState message="Loading comparison…" />
         : showMerged ? <MergedReviewPreview file={file} version={merged} livePair={repoPath ? pairs[0] : undefined}
           mode={view.mode} onChangeMode={onChangeMode} routineSelection={routineSelection} onRetry={retryCapture} />
+        : modeOnly ? <p className="p-4 text-sm text-theme-secondary">The file contents are unchanged.</p>
         : pairedPlc ? <PairedReviewDiff key={session.evidence?.revision} pairs={pairs} mode={view.mode} selection={view.selection}
           selectionTitle={view.selectionTitle} onSelect={onSelect}
           onChangeMode={onChangeMode} onAvailability={onAvailability} renderHeader={renderComparisonHeader} onRetry={retryCapture} />
