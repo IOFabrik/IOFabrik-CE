@@ -536,10 +536,11 @@ func (session integrationSession) isSyncDraft() bool {
 // A terminal or a crash after merge --abort can leave only the record.
 // Dismissal is metadata-only. Never abort a replacement operation.
 func reviewEnded(git gitAdminPathRunner, session integrationSession) bool {
-	if _, removed := reviewLocation(git, session); removed {
+	owner, removed := reviewLocation(git, session)
+	if removed {
 		return true
 	}
-	if session.isSyncDraft() {
+	if !sameWorkingCopy(owner, session.OpenProjectPath) || session.isSyncDraft() {
 		return false
 	}
 	if !sessionUsesOpenProject(session) || (session.State != integrationStateNeedsDecisions && session.State != integrationStateReady && session.State != integrationStateFailed && session.State != integrationStateApplying) {
@@ -669,7 +670,7 @@ func (s *IntegrationSessionService) SaveSessionChoice(id, revision, name, choice
 		if err := s.store.save(session); err != nil {
 			return failedOp("Could not save your choice. Check local storage and try again.")
 		}
-		if session.Plan != nil && wasReady != session.Review.choicesComplete() {
+		if wasReady != session.Review.choicesComplete() {
 			s.emit(session)
 		}
 		return successOp("Review saved.")

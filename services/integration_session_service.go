@@ -138,19 +138,23 @@ func (s *IntegrationSessionService) GuardProjectWrites(files *FileSystemService,
 
 // One active review per common repository. A linked worktree cannot
 // operate on its sibling's review, so tell the user where to resume it.
-func activeReviewError(active integrationSession, repo string) error {
-	if sessionUsesOpenProject(active) && normalizeRepositoryKey(repo) != normalizeRepositoryKey(active.OpenProjectPath) {
-		if _, err := os.Stat(active.OpenProjectPath); os.IsNotExist(err) {
+func activeReviewError(git gitAdminPathRunner, active integrationSession, repo string) error {
+	owner, removed := reviewLocation(git, active)
+	if removed {
+		return fmt.Errorf(removedOwnerMessage)
+	}
+	if sessionUsesOpenProject(active) && !sameWorkingCopy(repo, owner) {
+		if _, err := os.Stat(owner); os.IsNotExist(err) {
 			return fmt.Errorf("The original working copy is unavailable. Reconnect it or close its review if it was removed.")
 		}
-		return fmt.Errorf("Open %s and finish or cancel its review before changing this project.", active.OpenProjectPath)
+		return fmt.Errorf("Open %s and finish or cancel its review before changing this project.", owner)
 	}
 	return fmt.Errorf("Finish or cancel the current review before changing this project.")
 }
 
 func (s *IntegrationSessionService) checkProjectWrite(repo string) error {
 	if active, found := s.currentSession(repositoryLockKey(s.git, repo)); found && sessionUsesOpenProject(active) {
-		return activeReviewError(active, repo)
+		return activeReviewError(s.git, active, repo)
 	}
 	state := (&GitService{runner: s.git}).GetMergeState(repo)
 	if (!state.AppOperation && (state.InMerge || state.InSquashMerge || state.InRevert)) || state.InRebase || state.InAM || state.InCherryPick || state.InBisect {
@@ -268,8 +272,20 @@ func reviewLocation(git gitAdminPathRunner, session integrationSession) (path st
 	if !sessionUsesOpenProject(session) || integrationSessionTerminalStates[session.State] {
 		return original, false
 	}
+	// A replacement at the old path can belong to the same repository.
+	// Prefer the worktree directory, which survives both a move and a commit.
+	matches := func(candidate string) bool {
+		if session.WorktreeID != "" {
+			return reviewWorktreeID(git, candidate) == session.WorktreeID
+		}
+		if session.MergeIdentity != "" && session.State != integrationStateUpdated {
+			id, err := mergeIdentity(git, candidate)
+			return err == nil && id == session.MergeIdentity
+		}
+		return sameWorkingCopy(candidate, original)
+	}
 	if _, err := os.Lstat(filepath.Join(original, ".git")); err == nil || !os.IsNotExist(err) {
-		if common, err := gitCommonDirPath(git, original); err != nil || sameWorkingCopy(common, session.RepositoryCommonDir) {
+		if common, err := gitCommonDirPath(git, original); err == nil && sameWorkingCopy(common, session.RepositoryCommonDir) && matches(original) {
 			return original, false
 		}
 	}
@@ -277,23 +293,21 @@ func reviewLocation(git gitAdminPathRunner, session integrationSession) (path st
 	if !list.Success || !strings.HasPrefix(list.Stdout, "worktree ") {
 		return original, false
 	}
+	registered := false
 	for _, field := range strings.Split(list.Stdout, "\x00") {
 		candidate, ok := strings.CutPrefix(field, "worktree ")
 		if !ok {
 			continue
 		}
 		if sameWorkingCopy(candidate, original) {
-			return original, false
-		}
-		if session.MergeIdentity != "" && session.State != integrationStateUpdated {
-			if id, err := mergeIdentity(git, candidate); err == nil && id == session.MergeIdentity {
-				return candidate, false
-			}
-		} else if session.WorktreeID != "" && reviewWorktreeID(git, candidate) == session.WorktreeID {
+			// A registered drive can be offline. Look for a moved owner
+			// before falling back to the original registration.
+			registered = true
+		} else if matches(candidate) {
 			return candidate, false
 		}
 	}
-	return original, true
+	return original, !registered
 }
 
 const olderSyncGuidance = "Saved locally. Choose Keep local, then start a new Sync to check where to share this work."
@@ -317,11 +331,13 @@ func (s *IntegrationSessionService) ListSessions(repoPath string) []IntegrationS
 		if session.RepositoryCommonDir != identity {
 			continue
 		}
-		if sessionUsesOpenProject(session) && !sameWorkingCopy(repoPath, session.OpenProjectPath) {
+		if sessionUsesOpenProject(session) {
 			owner, removed := reviewLocation(s.git, session)
 			if removed {
 				session.State, session.Error = integrationStateFailed, removedOwnerMessage
-			} else if sameWorkingCopy(repoPath, owner) {
+			} else if !sameWorkingCopy(repoPath, owner) {
+				continue
+			} else if !sameWorkingCopy(owner, session.OpenProjectPath) {
 				// A move can happen while the app stays open. Recheck under
 				// the repository lock before updating the recorded path.
 				release := sharedRepositoryCoordinator.lockKey(identity)
@@ -337,8 +353,6 @@ func (s *IntegrationSessionService) ListSessions(repoPath string) []IntegrationS
 					continue
 				}
 				session = current
-			} else {
-				continue
 			}
 		}
 		snapshots = append(snapshots, s.snapshot(session))
@@ -1125,7 +1139,8 @@ func (s *IntegrationSessionService) publishMutation(repoPath string) {
 
 func (s *IntegrationSessionService) snapshot(session integrationSession) IntegrationSessionSnapshot {
 	// Readiness is a view of the draft, never another persisted Sync phase.
-	if session.Plan != nil && (session.State == integrationStateApplying || session.State == integrationStateNeedsDecisions && session.Review.choicesComplete()) {
+	if session.Plan != nil && session.State == integrationStateApplying ||
+		session.State == integrationStateNeedsDecisions && session.Review.choicesComplete() {
 		session.State = integrationStateReady
 	}
 	active := integrationSessionIsUsable(session)

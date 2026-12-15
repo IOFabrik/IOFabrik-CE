@@ -72,8 +72,8 @@ or a confirmed cancellation. Recovery of a retired Update stays local. The
 legacy schema-1 workspace cleanup runs separately.
 
 A moved linked worktree keeps its review when the app can verify its Git
-administrative directory or the identity of the live merge. An offline
-worktree retains ownership. If Git confirms the working copy was removed,
+administrative directory or the identity of the live merge. Another worktree
+at the old path cannot take the review. An offline worktree retains ownership. If Git confirms the working copy was removed,
 another working copy can close the review without changing the branch.
 
 ## Explicit Merge and internal compatibility

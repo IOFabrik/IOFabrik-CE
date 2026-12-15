@@ -1220,7 +1220,7 @@ func TestSyncFastForwardRejectedBeforeUpdateCanRetry(t *testing.T) {
 }
 
 func TestSyncRejectsMappingsThatUpdateLocalBranches(t *testing.T) {
-	for _, step := range []string{"fetch", "publish", "first", "startup", "progress", "alias"} {
+	for _, step := range []string{"fetch", "publish", "first", "startup", "progress", "alias", "private-alias", "dangling-alias"} {
 		t.Run(step, func(t *testing.T) {
 			f := newDefaultSyncFixture(t, true)
 			progress := NewProgressService(newTestIntegrationService(t))
@@ -1232,6 +1232,15 @@ func TestSyncRejectsMappingsThatUpdateLocalBranches(t *testing.T) {
 			switch step {
 			case "alias":
 				runGitCmd(t, f.local, "symbolic-ref", "refs/remotes/company/release", "refs/heads/unrelated")
+			case "private-alias":
+				runGitCmd(t, f.local, "config", "remote.company.fetch", "+refs/heads/other:refs/remotes/company/other")
+				target, err := resolveSyncTarget(progress.runner, f.local)
+				if err != nil || !strings.HasPrefix(target.remoteTrackingRef, "refs/iofabrik/sync/") {
+					t.Fatalf("missing private tracking ref: %+v %v", target, err)
+				}
+				runGitCmd(t, f.local, "symbolic-ref", target.remoteTrackingRef, "refs/heads/unrelated")
+			case "dangling-alias":
+				runGitCmd(t, f.local, "symbolic-ref", "refs/remotes/company/release", "refs/heads/unborn")
 			case "publish":
 				runGitCmd(t, f.local, "remote", "add", "publish", f.remote)
 				runGitCmd(t, f.local, "config", "branch.local-main.pushRemote", "publish")
@@ -1254,7 +1263,8 @@ func TestSyncRejectsMappingsThatUpdateLocalBranches(t *testing.T) {
 				success = progress.syncCurrentBranch(f.local, step, false, false).Success
 			}
 			if success || revParse(t, f.local, "unrelated") != private || revParse(t, f.local, "HEAD") != before ||
-				revParse(t, f.remote, "release") != remote || runGitOutput(t, f.remote, "for-each-ref", "refs/heads/new", "refs/heads/review") != "" {
+				revParse(t, f.remote, "release") != remote || runGitOutput(t, f.remote, "for-each-ref", "refs/heads/new", "refs/heads/review") != "" ||
+				runGitOutput(t, f.local, "for-each-ref", "refs/heads/unborn") != "" {
 				t.Fatalf("unsafe %s mapping accepted or changed a branch", step)
 			}
 		})
@@ -1262,8 +1272,9 @@ func TestSyncRejectsMappingsThatUpdateLocalBranches(t *testing.T) {
 }
 
 func TestSyncMovedReviewOwner(t *testing.T) {
-	for _, step := range []string{"draft", "live", "saved", "recreated-folder"} {
-		t.Run(step, func(t *testing.T) {
+	for _, scenario := range []string{"draft", "live", "saved", "recreated-folder", "draft-reused", "live-reused", "saved-reused", "committed-reused"} {
+		t.Run(scenario, func(t *testing.T) {
+			step, reused := strings.CutSuffix(scenario, "-reused")
 			f := newDefaultSyncFixture(t, true)
 			service := newTestIntegrationService(t)
 			linked := filepath.Join(t.TempDir(), "linked")
@@ -1306,13 +1317,36 @@ func TestSyncMovedReviewOwner(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if step == "saved" {
+			if step == "saved" || step == "committed" {
 				if r := service.FinishSession(id, "incoming"); !r.Success {
 					t.Fatal(r)
+				}
+				if step == "committed" {
+					// The merge was saved, but startup still sees the pre-commit checkpoint.
+					session, err := service.store.load(id)
+					if err != nil {
+						t.Fatal(err)
+					}
+					session.State, session.FeatureOIDAfterMerge, session.ResultOID = integrationStateApplying, "", ""
+					if err := service.store.save(session); err != nil {
+						t.Fatal(err)
+					}
 				}
 			}
 			moved := linked + "-moved"
 			runGitCmd(t, f.local, "worktree", "move", linked, moved)
+			if reused {
+				runGitCmd(t, f.local, "worktree", "add", "-b", "replacement", linked)
+				if service.CancelSession(id, "ended").Success {
+					t.Fatal("replacement dismissed the moved review")
+				}
+				if len(service.ListSessions(linked)) != 0 {
+					t.Fatal("replacement claimed the moved review")
+				}
+				if err := service.checkProjectWrite(linked); err == nil || !strings.Contains(err.Error(), moved) {
+					t.Fatalf("replacement did not direct the user to the owner: %v", err)
+				}
+			}
 			if step == "draft" && len(service.ListSessions(moved)) != 1 {
 				t.Fatal("moved draft could not reopen without restarting")
 			}
@@ -1320,7 +1354,7 @@ func TestSyncMovedReviewOwner(t *testing.T) {
 				len(service.ListSessions(f.local)) != 0 || len(service.ListSessions(moved)) != 1 {
 				t.Fatal("moving an active worktree lost its recovery")
 			}
-			if step == "saved" {
+			if step == "saved" || step == "committed" {
 				if r := service.ShareSession(id); !r.Success || revParse(t, f.remote, "release") != revParse(t, moved, "HEAD") {
 					t.Fatalf("moved result could not be shared: %+v", r)
 				}

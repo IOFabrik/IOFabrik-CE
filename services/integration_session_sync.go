@@ -48,7 +48,7 @@ func (s *IntegrationSessionService) newSync(repo string, target syncTarget) (int
 	}
 	for _, active := range sessions {
 		if active.RepositoryCommonDir == identity && !integrationSessionTerminalStates[active.State] {
-			return integrationSession{}, activeReviewError(active, repo)
+			return integrationSession{}, activeReviewError(s.git, active, repo)
 		}
 	}
 	if err := cleanForSync(s.git, repo); err != nil {
@@ -271,6 +271,11 @@ func resolveSyncTarget(runner *CommandRunner, repoPath string) (syncTarget, erro
 		target.remoteTrackingRef = fmt.Sprintf("refs/iofabrik/sync/%x", key)
 	} else if !strings.HasPrefix(target.remoteTrackingRef, "refs/remotes/") || strings.ContainsAny(target.remoteTrackingRef, "\r\n") {
 		return target, fmt.Errorf("Check the remote branch in Repository Settings before syncing.")
+	}
+	// A narrow clone uses a private ref outside refs/remotes. A dangling
+	// symbolic ref also escapes for-each-ref. Check the exact fetch target.
+	if alias := runner.RunGit(repoPath, "symbolic-ref", "--quiet", target.remoteTrackingRef); alias.ExitCode != 1 {
+		return target, fmt.Errorf("This connection could change another branch. Check the remote settings before syncing.")
 	}
 	return target, nil
 }

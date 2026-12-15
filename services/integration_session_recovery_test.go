@@ -71,6 +71,18 @@ func TestRecoveredFeatureMergeFinishesOnOriginalBranchWithoutPublishing(t *testi
 	if result := service.target.(*GitService).CheckBranchConflicts(repo, "main"); !result.Success {
 		t.Fatal(result.Error)
 	}
+	review := service.GetSessionReview(old.SessionID)
+	for _, choice := range []string{"incoming", ""} {
+		if result := service.SaveSessionChoice(old.SessionID, review.Revision, "second.txt", choice); !result.Success {
+			t.Fatal(result.Error)
+		}
+		if result := service.RecoverSessions(); !result.Success {
+			t.Fatal(result.Error)
+		}
+		if state := service.GetSessionState(old.SessionID).State; (state == integrationStateReady) != (choice != "") {
+			t.Fatalf("recovered readiness for choice %q: %s", choice, state)
+		}
+	}
 	if result := chooseAndFinishReview(t, service, old.SessionID, "second.txt", "incoming"); !result.Success {
 		t.Fatal(result.Error)
 	}
