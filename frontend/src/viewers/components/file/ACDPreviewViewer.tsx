@@ -1,3 +1,4 @@
+import { decodeBytes } from '../shared/base64-bytes';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   indexExplodedPreview,
@@ -20,6 +21,7 @@ import { getACDPreviewSourcePath } from '../../../domain/repo/preview-path';
 import { onEvent } from '../../../shared/runtime/events';
 import { Button } from '../../../shared/ui/button';
 import LoadingState from '../../../shared/ui/LoadingState';
+import { plcParserOptions } from '../shared/plc-parser-options';
 import { isPreviewProgressFile } from '../../../shared/constants/file-utils';
 import type { ViewerProps } from '../../registry/viewer-registry';
 import { L5XNavigationTree } from '../shared/L5XEntityNavigator';
@@ -51,7 +53,7 @@ const captureFailures = {
   stale: 'The preview belongs to a different version of this ACD.',
   untrusted: 'The preview has no trusted publisher signature.',
   invalid: 'The preview files do not match the signed manifest.',
-  oversized: 'The preview exceeds the limit of 2,048 files or 10 MiB.',
+  oversized: 'This preview contains too many files or exceeds the size limit. Open the project in Logix Designer.',
   unsafe: 'The preview contains an unsafe path or file.',
   changed: 'The ACD or preview changed while it was being read.',
   unreadable: 'The ACD or preview could not be read.',
@@ -60,10 +62,6 @@ const captureFailures = {
 } satisfies Record<Exclude<ACDPreviewStatus, ACDPreviewStatus.ACDPreviewVerified>, string>;
 
 const normalizeWindowsPath = (path: string) => path.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
-
-function decodeBytes(base64: string) {
-  return Uint8Array.from(atob(base64), byte => byte.charCodeAt(0));
-}
 
 function createSource(project: string, acd: string, snapshot: ACDPreviewSnapshot, signal: AbortSignal): CapturedACDSource {
   return {
@@ -329,7 +327,7 @@ export function CapturedACDPreview({ filePath, revision, mode, onDisplayModeChan
       try {
         const reader = capturedACDSource(revision, controller.signal, 'bytes');
         dispose = reader.dispose;
-        const index = await indexExplodedPreview(reader.source, { signal: controller.signal });
+        const index = await indexExplodedPreview(reader.source, { ...plcParserOptions, signal: controller.signal });
         const files = reader.source.entries.map(file => ({ path: file.path, size: file.sizeBytes }));
         if (!controller.signal.aborted) setLoaded({ revision, content: { files, source: reader.source, index,
           reason: index.available ? undefined : 'A generated preview is unavailable for this result.' } });
@@ -434,7 +432,7 @@ function ACDPreviewViewer({ filePath }: ViewerProps) {
           return;
         }
         try {
-          const index = await indexExplodedPreview(source, { signal });
+          const index = await indexExplodedPreview(source, { ...plcParserOptions, signal });
           save({ files, source, index,
             reason: index.available ? undefined : 'This preview uses an unsupported layout.' });
         } catch {

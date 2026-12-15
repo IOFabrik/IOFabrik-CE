@@ -24,8 +24,8 @@ func (g *GitService) verifiedLocalLFSPayload(ctx context.Context, repo string, p
 	if ctx.Err() != nil || !pointer.Valid() {
 		return unavailable()
 	}
-	if capture && pointer.SizeBytes > maxTextViewerSize {
-		return nil, fmt.Errorf("text limit")
+	if capture && pointer.SizeBytes > maxViewerBytes {
+		return nil, errViewerTooLarge
 	}
 	common := g.comparisonGit(ctx, repo, "rev-parse", "--path-format=absolute", "--git-common-dir")
 	directory := strings.TrimSuffix(common.Stdout, "\n")
@@ -89,7 +89,7 @@ func (g *GitService) verifiedLocalLFSPayload(ctx context.Context, repo string, p
 	var digest acdpair.Digest
 	reader := io.LimitReader(previewContextReader{ctx: ctx, r: file}, pointer.SizeBytes+1)
 	if capture {
-		data, err = io.ReadAll(reader)
+		data, err = readViewerBytes(reader, pointer.SizeBytes)
 		digest = acdpair.HashBytes(data)
 	} else {
 		digest, err = acdpair.Hash(reader)

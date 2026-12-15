@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -53,6 +54,10 @@ type IntegrationSessionService struct {
 	target *GitService
 	store  *integrationSessionStore
 	bus    *RepoEventBus
+
+	mu                   sync.Mutex
+	localMergeReviews    map[string]*localMergeDraft
+	localMergeGeneration uint64
 }
 
 func NewIntegrationSessionService(target *GitService) *IntegrationSessionService {
@@ -479,6 +484,30 @@ func (s *IntegrationSessionService) revision(repoPath string, rev string) (strin
 	result := s.git.RunGit(repoPath, "rev-parse", "--verify", "--quiet", rev+"^{commit}")
 	oid := strings.TrimSpace(result.Stdout)
 	return oid, result.Success && oid != ""
+}
+
+// A detached worktree can still reserve a branch for an operation. It must
+// never be treated as a checked-out destination by recovery.
+func destinationWorktrees(runner gitAdminPathRunner, repoPath string, destinationRef string) (owner string, detached bool, err error) {
+	result := runner.RunGit(repoPath, "worktree", "list", "--porcelain", "-z")
+	if !result.Success {
+		return "", false, fmt.Errorf("failed to list working copies: %s", getErrorMessage(result))
+	}
+
+	current := ""
+	for _, line := range strings.Split(result.Stdout, "\x00") {
+		if path, found := strings.CutPrefix(line, "worktree "); found {
+			current = path
+			continue
+		}
+		if branch, found := strings.CutPrefix(line, "branch "); found && branch == destinationRef {
+			return current, detached, nil
+		}
+		if line == "detached" {
+			detached = true
+		}
+	}
+	return "", detached, nil
 }
 
 // sameWorkingCopy compares two working directory paths. git reports the

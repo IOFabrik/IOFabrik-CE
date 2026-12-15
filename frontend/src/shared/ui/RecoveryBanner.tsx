@@ -63,7 +63,7 @@ const STUCK_STATE_CONFIG: Record<string, StuckStateConfig> = {
   },
   revert: {
     icon: AlertTriangle,
-    title: 'Revert in Progress',
+    title: 'Restore in Progress',
     message: 'Resolve conflicts or abort to continue.',
     color: 'warning',
     showResolve: true,
@@ -221,6 +221,10 @@ function RecoveryBanner() {
     return <p role="status" className="border-b border-shell-divider bg-theme-elevated px-4 py-2 text-sm text-theme-primary">
       This project is locked. Wait for other operations to finish, then reopen IOFabrik to resume the review.
     </p>;
+  }
+  if (mergeState?.appOperation && stuckType === 'revert') {
+    return <RecoveryNotice stuckType="revert" message="Resume the restore you started in IOFabrik."
+      onResolve={handleResolve} disabled={operationInProgress} />;
   }
   if (mergeState?.appOperation && (stuckType === 'merge' || stuckType === 'squash-merge')) {
     return <RecoveryNotice stuckType="merge" message="Resume the merge you started in IOFabrik."

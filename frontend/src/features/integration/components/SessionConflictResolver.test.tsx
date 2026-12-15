@@ -4,7 +4,7 @@ import { IntegrationSessionSnapshot } from '../../../../bindings/iofabrik/servic
 import SessionConflictResolver from './SessionConflictResolver';
 
 const api = vi.hoisted(() => ({
-  GetSessionReview: vi.fn(), SaveSessionChoice: vi.fn(), CaptureFileComparison: vi.fn(),
+  GetSessionReview: vi.fn(), SaveSessionChoice: vi.fn(), CaptureFileComparison: vi.fn(), ReadChangeRequestMedia: vi.fn(),
   saveSyncReview: vi.fn(), cancelSync: vi.fn(), closeReview: vi.fn(),
 }));
 
@@ -20,10 +20,14 @@ vi.mock('../../../viewers/components/shared/DiffRenderer', () => ({
     fileDiff?: { rawDiff: string }; displayMode?: string; onRawOpened?: () => void;
   }) => displayMode === 'raw' ? <button onClick={onRawOpened}>Read raw</button> : <p>{fileDiff?.rawDiff}</p>,
 }));
+vi.mock('../../../viewers/components/text/CodeMirrorTextViewer', () => ({
+  default: ({ content }: { content: string }) => <pre>{content}</pre>,
+}));
 
-const side = (ref: string) => ({ state: 'present', ref, fingerprint: ref });
+const side = (ref: string) => ({ state: 'present', ref, fingerprint: ref, mode: '100644' });
 const shared = { path: 'a.txt', conflicted: true, base: side('base'), current: side('one'), incoming: side('two') };
-const review = { revision: 'stamp', selectedPath: 'a.txt', files: [shared, { ...shared, conflicted: false, path: 'clean.txt' }] };
+const clean = { ...shared, conflicted: false, path: 'clean.txt', merged: side('tree') };
+const review = { revision: 'stamp', selectedPath: 'a.txt', files: [shared, clean] };
 
 function display() {
   const session = new IntegrationSessionSnapshot({ sessionId: 'abc', updateKind: 'default-sync', state: 'needs-decisions',
@@ -37,7 +41,11 @@ describe('Session file review', () => {
     api.GetSessionReview.mockResolvedValue(review);
     api.SaveSessionChoice.mockResolvedValue({ success: true });
     api.CaptureFileComparison.mockImplementation((_repo, request) => ({
-      cancelOn: () => Promise.resolve({ fileDiff: { rawDiff: request.oldRef + ' to ' + request.newRef } }),
+      cancelOn: () => Promise.resolve({
+        oldRevision: { state: 'present', path: request.oldPath, content: request.oldRef },
+        newRevision: { state: 'present', path: request.path, content: request.newRef === 'tree' ? 'Local and shared edits' : request.newRef },
+        fileDiff: { rawDiff: request.oldRef + ' to ' + request.newRef },
+      }),
     }));
     api.saveSyncReview.mockResolvedValue({ success: true, message: 'Saved' });
     api.cancelSync.mockResolvedValue({ success: true, message: 'Restored' });
@@ -48,6 +56,11 @@ describe('Session file review', () => {
     expect(await screen.findByText('base to one')).toBeInTheDocument();
     expect(screen.getByText('base to two')).toBeInTheDocument();
     expect(screen.getByText('Changes from company/release')).toBeInTheDocument();
+    expect(api.CaptureFileComparison.mock.calls.map(call => call[1])).toEqual([
+      expect.objectContaining({ kind: 'local-merge', oldRef: 'base', newRef: 'one' }),
+      expect.objectContaining({ kind: 'local-merge', oldRef: 'base', newRef: 'two' }),
+    ]);
+    expect(screen.queryByRole('button', { name: 'Merged Preview' })).not.toBeInTheDocument();
     const save = screen.getByRole('button', { name: 'Sync' });
     expect(save).toBeDisabled();
     fireEvent.click(screen.getAllByRole('checkbox')[1]);
@@ -63,13 +76,43 @@ describe('Session file review', () => {
     expect(api.saveSyncReview).toHaveBeenCalledExactlyOnceWith('current');
   });
 
-  it('restores a choice and selected clean file, and confirms cancellation', async () => {
+  it('rechecks a lost choice reply and restores the saved decision without replaying it', async () => {
+    api.SaveSessionChoice.mockImplementationOnce(async () => {
+      api.GetSessionReview.mockResolvedValue({ ...review, files: [{ ...shared, choice: 'incoming' }, clean] });
+      throw new Error('reply lost');
+    });
+    display();
+    fireEvent.click((await screen.findAllByRole('checkbox'))[1]);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Sync' })).toBeEnabled());
+    expect((await screen.findAllByRole('checkbox'))[1]).toBeChecked();
+    expect(api.GetSessionReview).toHaveBeenCalledTimes(2);
+    expect(api.SaveSessionChoice).toHaveBeenCalledOnce();
+    expect(api.saveSyncReview).not.toHaveBeenCalled();
+  });
+
+  it('blocks saving until an unconfirmed choice can be checked', async () => {
+    display();
+    await screen.findByText('base to one');
+    api.SaveSessionChoice.mockRejectedValueOnce(new Error('reply lost'));
+    api.GetSessionReview.mockRejectedValueOnce(new Error('read failed'));
+    fireEvent.click(screen.getAllByRole('checkbox')[1]);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not confirm your choice');
+    expect(screen.getByRole('button', { name: 'Sync' })).toBeDisabled();
+    (await screen.findAllByRole('checkbox')).forEach(box => expect(box).toBeDisabled());
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh review' }));
+    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
+    expect((await screen.findAllByRole('checkbox'))[1]).toBeEnabled();
+    expect(api.SaveSessionChoice).toHaveBeenCalledOnce();
+  });
+
+  it('restores the selected clean file, previews the prepared result and confirms cancellation', async () => {
     api.GetSessionReview.mockResolvedValue({ ...review, selectedPath: 'clean.txt', files: [{ ...shared, choice: 'current' }, review.files[1]] });
     display();
-    await screen.findByText('base to two');
-    expect(screen.getByText(/Showing incoming changes from company\/release/)).toHaveTextContent(
-      'Sync keeps the version already prepared for this file.',
-    );
+    await screen.findByText('one to tree');
+    expect(api.CaptureFileComparison).toHaveBeenCalledExactlyOnceWith('/project',
+      expect.objectContaining({ kind: 'local-merge', oldRef: 'one', newRef: 'tree', path: 'clean.txt' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Merged Preview' }));
+    expect(await screen.findByText('Local and shared edits')).toBeInTheDocument();
     expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Sync' })).toBeEnabled();
     fireEvent.click(screen.getByRole('button', { name: 'Cancel Sync' }));
@@ -84,8 +127,10 @@ describe('Session file review', () => {
       current: { ...shared.current, mode: '100644' }, incoming: { ...shared.current, mode: '100755' },
     }] });
     display();
-    expect(await screen.findByText('Changes from release · Regular file')).toBeInTheDocument();
-    expect(screen.getByText('Changes from company/release · Executable file')).toBeInTheDocument();
+    const current = await screen.findByRole('region', { name: 'Changes from release' });
+    const incoming = screen.getByRole('region', { name: 'Changes from company/release' });
+    expect(within(current).getByText('Regular file')).toBeInTheDocument();
+    expect(within(incoming).getByText('Executable file')).toBeInTheDocument();
   });
 
   it('requires a separate Raw review when refresh switches PLC files', async () => {
@@ -116,6 +161,20 @@ describe('Session file review', () => {
     ]);
   });
 
+  it('uses the captured media versions for an image and disables an unavailable side', async () => {
+    const file = { ...shared, path: 'panel.png', incoming: { ...shared.incoming, state: 'unavailable' } };
+    api.GetSessionReview.mockResolvedValue({ ...review, selectedPath: file.path, files: [file] });
+    api.ReadChangeRequestMedia.mockResolvedValue({ success: true, mimeType: 'image/png', data: 'YQ==', size: 1 });
+    display();
+    const [current, incoming] = await screen.findAllByRole('checkbox');
+    expect(api.ReadChangeRequestMedia.mock.calls).toEqual([
+      ['/project', 'base', 'panel.png'], ['/project', 'one', 'panel.png'],
+    ]);
+    expect(api.CaptureFileComparison).not.toHaveBeenCalled();
+    expect(current).toBeEnabled();
+    expect(incoming).toBeDisabled();
+  });
+
   it('allows discarding a stale isolated Sync without restoring project files', async () => {
     api.GetSessionReview.mockResolvedValue({ ...review, draft: true, error: 'Shared changes moved' });
     display();
@@ -140,7 +199,7 @@ describe('Session file review', () => {
     expect(screen.getAllByRole('checkbox').every(box => box.hasAttribute('disabled'))).toBe(true);
     expect(screen.getByRole('button', { name: 'Cancel Sync' })).toBeDisabled();
     fireEvent.click(screen.getByText('clean.txt'));
-    await screen.findByText('base to two');
+    await screen.findByText('one to tree');
     expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
     expect(api.SaveSessionChoice).not.toHaveBeenCalled();
   });
@@ -165,7 +224,11 @@ describe('Session file review', () => {
   it('keeps verified choices available for a binary L5X without a raw comparison', async () => {
     api.GetSessionReview.mockResolvedValue({ ...review, selectedPath: 'Pump.L5X', files: [{ ...shared, path: 'Pump.L5X' }] });
     api.CaptureFileComparison.mockImplementation(() => ({
-      cancelOn: () => Promise.resolve({ fileDiff: { binary: true, hasError: false } }),
+      cancelOn: () => Promise.resolve({
+        oldRevision: { state: 'present', binary: { success: false } },
+        newRevision: { state: 'present', binary: { success: false } },
+        fileDiff: { binary: true, hasError: false },
+      }),
     }));
     display();
     const boxes = await screen.findAllByRole('checkbox');

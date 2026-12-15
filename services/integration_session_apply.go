@@ -3,6 +3,7 @@ package services
 import (
 	"crypto/sha256"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -48,8 +49,12 @@ func (s *IntegrationSessionService) prepareReviewTree(session integrationSession
 	}
 	defer cleanup()
 	// Reproduce the pinned result even if unreachable objects were collected.
-	plan, err := prepareIsolatedMerge(s.git, repo, session.SourceOID, session.RemoteDestinationOID)
-	if err != nil || plan.Tree != session.Plan.Tree || !slices.Equal(plan.Stages, session.Plan.Stages) || !draft.RunGit(repo, "read-tree", plan.Tree).Success {
+	prepared, err := prepareSyncMerge(s.git, repo, session.SourceOID, session.RemoteDestinationOID)
+	if err != nil {
+		return "", fmt.Errorf(reviewChanged)
+	}
+	plan, err := syncPlan(prepared)
+	if err != nil || plan.Tree != session.Plan.Tree || !maps.Equal(plan.Renames, session.Plan.Renames) || !slices.Equal(plan.Stages, session.Plan.Stages) || !draft.RunGit(repo, "read-tree", plan.Tree).Success {
 		return "", fmt.Errorf(reviewChanged)
 	}
 	tracked := draft.RunGit(repo, "ls-files", "-z")

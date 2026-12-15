@@ -28,18 +28,24 @@ const localChangesCheckError = "The project state could not be checked. Refresh 
 
 // GitService provides git operations via CLI
 type GitService struct {
-	fileWatcher        *FileWatcherService
-	localLFSDependency func(context.Context, string, string) error
-	runner             *CommandRunner
-	bus                *RepoEventBus
-	reviews            *sync.Map // working-copy path -> immutable *mergeReview
+	requestReviews      *changeRequestReviews
+	fileWatcher         *FileWatcherService
+	localLFSDependency  func(context.Context, string, string) error
+	runner              *CommandRunner
+	bus                 *RepoEventBus
+	reviews             *sync.Map // working-copy path -> immutable *mergeReview
+	projectionUploads   *acdProjectionUploads
+	comparisonTransfers *acdComparisonTransfers
 }
 
 // NewGitService creates a new GitService instance
 func NewGitService() *GitService {
 	return &GitService{
-		runner:  NewCommandRunner(),
-		reviews: &sync.Map{},
+		requestReviews:      &changeRequestReviews{open: make(map[string]*changeRequestReview)},
+		runner:              NewCommandRunner(),
+		reviews:             &sync.Map{},
+		projectionUploads:   &acdProjectionUploads{pending: make(map[string]*acdProjectionUpload)},
+		comparisonTransfers: &acdComparisonTransfers{pending: make(map[string]*acdComparisonTransfer)},
 	}
 }
 
@@ -1343,12 +1349,6 @@ func (g *GitService) DiffWorkingRaw(repoPath string, filePath string) RawDiffRes
 		Status: "modified",
 	}
 
-	// Check if file exists
-	fullPath := filepath.Join(repoPath, filePath)
-	if _, err := os.Stat(fullPath); os.IsNotExist(err) {
-		result.Status = "deleted"
-	}
-
 	g = g.forGitOperation()
 
 	// Working Changes compare the last snapshot directly with the current file.
@@ -1357,11 +1357,25 @@ func (g *GitService) DiffWorkingRaw(repoPath string, filePath string) RawDiffRes
 	if err != nil {
 		return g.CaptureFileComparison(context.Background(), repoPath, FileComparisonRequest{Kind: "working", Path: filePath}).FileDiff
 	}
-	diffArgs := []string{"diff", "--textconv", head, "--", filePath}
-	diffResult := g.runner.RunGit(repoPath, diffArgs...)
+	paths, err := g.rawViewerPaths(repoPath, head, "", &result)
+	if err != nil {
+		result.HasError, result.Error = true, err.Error()
+		return result
+	}
+	filePath = result.Path
+	diffArgs := append([]string{"diff", "--textconv", "-M", head, "--"}, paths...)
+	diffResult := g.runner.viewerPatch(repoPath, diffArgs...)
+	if len(diffResult.Stdout) > maxViewerBytes {
+		result.HasError, result.Error = true, errViewerTooLarge.Error()
+		return result
+	}
 	if !diffResult.Success {
 		// Try diff for untracked files (compare with /dev/null)
-		diffResult = g.runner.RunGit(repoPath, "diff", "--textconv", "--no-index", "/dev/null", filePath)
+		diffResult = g.runner.viewerPatch(repoPath, "diff", "--textconv", "--no-index", "/dev/null", filePath)
+		if len(diffResult.Stdout) > maxViewerBytes {
+			result.HasError, result.Error = true, errViewerTooLarge.Error()
+			return result
+		}
 		if !diffResult.Success && diffResult.ExitCode != 1 {
 			result.HasError = true
 			result.Error = "Failed to get diff: " + diffResult.Stderr
@@ -1372,13 +1386,16 @@ func (g *GitService) DiffWorkingRaw(repoPath string, filePath string) RawDiffRes
 
 	if diffResult.Stdout == "" {
 		// Check if untracked file
-		statusResult := g.runner.RunGit(repoPath, "status", "--porcelain", "--", filePath)
+		statusResult := g.runner.RunGit(repoPath, "status", "--porcelain", "--", ":(literal)"+filePath)
 		if statusResult.Success && strings.HasPrefix(statusResult.Stdout, "??") {
 			// Untracked file - create a synthetic diff
 			result.Status = "added"
-			content, err := os.ReadFile(fullPath)
+			content, err := readViewerFile(filepath.Join(repoPath, filePath))
 			if err == nil {
-				result.RawDiff = g.createRawAddedFileDiff(filePath, string(content))
+				result.RawDiff, err = g.createRawAddedFileDiff(filePath, string(content))
+			}
+			if err != nil {
+				result.HasError, result.Error = true, err.Error()
 			}
 			return result
 		}
@@ -1392,8 +1409,12 @@ func (g *GitService) DiffWorkingRaw(repoPath string, filePath string) RawDiffRes
 	}
 
 	if containsLFSPointerDiff(diffResult.Stdout) {
-		if g.tryPullLFSForFile(repoPath, filePath) {
-			retryResult := g.runner.RunGit(repoPath, diffArgs...)
+		if g.recoverRawViewerLFS(repoPath, head, "", result) {
+			retryResult := g.runner.viewerPatch(repoPath, diffArgs...)
+			if len(retryResult.Stdout) > maxViewerBytes {
+				result.HasError, result.Error = true, errViewerTooLarge.Error()
+				return result
+			}
 			if retryResult.Success || retryResult.ExitCode == 1 {
 
 				if !containsLFSPointerDiff(retryResult.Stdout) {
@@ -1443,13 +1464,25 @@ func (g *GitService) DiffCommitFileRaw(repoPath string, hash string, filePath st
 		result.HasError, result.Error = true, err.Error()
 		return result
 	}
-	args := []string{}
-	if len(parents) == 0 {
-		args = append(args, "diff-tree", "--root", "-p", "--no-commit-id", "-r", "--no-ext-diff", "--textconv", "-M", oid, "--", ":(literal)"+filePath)
-	} else {
-		args = append(args, "diff", "--no-ext-diff", "--textconv", "-M", parents[0], oid, "--", ":(literal)"+filePath)
+	var previous string
+	if len(parents) > 0 {
+		previous = parents[0]
 	}
-	diffResult := g.runner.RunGit(repoPath, args...)
+	paths, err := g.rawViewerPaths(repoPath, previous, oid, &result)
+	if err != nil {
+		result.HasError, result.Error = true, err.Error()
+		return result
+	}
+	args := []string{"diff-tree", "--root", "-p", "--no-commit-id", "-r", "--no-ext-diff", "--textconv", "-M", oid, "--"}
+	if previous != "" {
+		args = []string{"diff", "--no-ext-diff", "--textconv", "-M", previous, oid, "--"}
+	}
+	args = append(args, paths...)
+	diffResult := g.runner.viewerPatch(repoPath, args...)
+	if len(diffResult.Stdout) > maxViewerBytes {
+		result.HasError, result.Error = true, errViewerTooLarge.Error()
+		return result
+	}
 	if !diffResult.Success {
 		result.HasError = true
 		result.Error = "This file comparison is unavailable. Check that its saved versions and required tools are available, then retry."
@@ -1467,12 +1500,12 @@ func (g *GitService) DiffCommitFileRaw(repoPath string, hash string, filePath st
 	}
 
 	if containsLFSPointerDiff(diffResult.Stdout) {
-		refs := []string{oid}
-		if len(parents) > 0 {
-			refs = append(refs, parents[0])
-		}
-		if g.tryFetchLFSForFile(repoPath, filePath, refs...) {
-			retryResult := g.runner.RunGit(repoPath, args...)
+		if g.recoverRawViewerLFS(repoPath, previous, oid, result) {
+			retryResult := g.runner.viewerPatch(repoPath, args...)
+			if len(retryResult.Stdout) > maxViewerBytes {
+				result.HasError, result.Error = true, errViewerTooLarge.Error()
+				return result
+			}
 			if retryResult.Success {
 				if strings.Contains(retryResult.Stdout, "Binary files") || strings.Contains(retryResult.Stdout, "GIT binary patch") {
 					result.Binary = true
@@ -1610,49 +1643,29 @@ func (g *GitService) DiffMergeReviewFileRaw(repoPath string, targetBranch string
 		targetRef, sourceRef = review.targetOID, review.sourceOID
 	}
 
-	statusResult := g.runner.RunGit(repoPath, "diff", "--name-status", "-M", targetRef+".."+sourceRef, "--", filePath)
-	if statusResult.Success {
-		for _, line := range strings.Split(strings.TrimSpace(statusResult.Stdout), "\n") {
-			line = strings.TrimSpace(line)
-			if line == "" {
-				continue
-			}
-			parts := strings.Split(line, "\t")
-			if len(parts) < 2 {
-				continue
-			}
-			statusCode := strings.TrimSpace(parts[0])
-			switch {
-			case strings.HasPrefix(statusCode, "A"):
-				result.Status = "added"
-			case strings.HasPrefix(statusCode, "D"):
-				result.Status = "deleted"
-			case strings.HasPrefix(statusCode, "R"):
-				result.Status = "renamed"
-				if len(parts) >= 3 {
-					result.OldPath = unquoteGitPath(parts[1])
-					result.Path = unquoteGitPath(parts[2])
-				}
-			case strings.HasPrefix(statusCode, "C"):
-				result.Status = "copied"
-				if len(parts) >= 3 {
-					result.OldPath = unquoteGitPath(parts[1])
-					result.Path = unquoteGitPath(parts[2])
-				}
-			default:
-				result.Status = "modified"
-			}
-			break
-		}
-	}
-
 	// Store resolved refs so the frontend can use them for specialized viewers.
 	result.TargetRef = targetRef
 	result.SourceRef = sourceRef
 
 	g = g.forGitOperation()
 
-	diffResult := g.runner.RunGit(repoPath, "diff", "--textconv", targetRef+".."+sourceRef, "--", filePath)
+	target, targetErr := g.comparisonCommit(context.Background(), repoPath, targetRef)
+	source, sourceErr := g.comparisonCommit(context.Background(), repoPath, sourceRef)
+	if targetErr != nil || sourceErr != nil {
+		result.HasError, result.Error = true, errViewerInputUnavailable.Error()
+		return result
+	}
+	paths, err := g.rawViewerPaths(repoPath, target, source, &result)
+	if err != nil {
+		result.HasError, result.Error = true, err.Error()
+		return result
+	}
+	args := append([]string{"diff", "--textconv", "-M", target, source, "--"}, paths...)
+	diffResult := g.runner.viewerPatch(repoPath, args...)
+	if len(diffResult.Stdout) > maxViewerBytes {
+		result.HasError, result.Error = true, errViewerTooLarge.Error()
+		return result
+	}
 	if !diffResult.Success && diffResult.ExitCode != 1 {
 		result.HasError = true
 		result.Error = "Failed to get diff: " + getErrorMessage(diffResult)
@@ -1665,9 +1678,12 @@ func (g *GitService) DiffMergeReviewFileRaw(repoPath string, targetBranch string
 	}
 
 	if containsLFSPointerDiff(diffResult.Stdout) {
-		// Auto-fetch LFS objects for both refs and retry the diff.
-		if g.tryFetchLFSForFile(repoPath, filePath, targetBranch, sourceBranch, targetRef, sourceRef) {
-			retryResult := g.runner.RunGit(repoPath, "diff", "--textconv", targetRef+".."+sourceRef, "--", filePath)
+		if g.recoverRawViewerLFS(repoPath, target, source, result) {
+			retryResult := g.runner.viewerPatch(repoPath, args...)
+			if len(retryResult.Stdout) > maxViewerBytes {
+				result.HasError, result.Error = true, errViewerTooLarge.Error()
+				return result
+			}
 			if retryResult.Success || retryResult.ExitCode == 1 {
 				if !containsLFSPointerDiff(retryResult.Stdout) &&
 					!strings.Contains(retryResult.Stdout, "Binary files") &&
@@ -1709,23 +1725,26 @@ func (g *GitService) resolveMergeReviewDiffRef(repoPath string, ref string) (str
 }
 
 // createRawAddedFileDiff creates a synthetic unified diff for a newly added file
-func (g *GitService) createRawAddedFileDiff(filePath string, content string) string {
-	lines := strings.Split(content, "\n")
+func (g *GitService) createRawAddedFileDiff(filePath string, content string) (string, error) {
+	lines := strings.Count(content, "\n") + 1
 	var sb strings.Builder
 
 	sb.WriteString(fmt.Sprintf("diff --git a/%s b/%s\n", filePath, filePath))
 	sb.WriteString("new file mode 100644\n")
 	sb.WriteString("--- /dev/null\n")
 	sb.WriteString(fmt.Sprintf("+++ b/%s\n", filePath))
-	sb.WriteString(fmt.Sprintf("@@ -0,0 +1,%d @@\n", len(lines)))
-
-	for _, line := range lines {
+	sb.WriteString(fmt.Sprintf("@@ -0,0 +1,%d @@\n", lines))
+	// Each line gains a plus sign, and the final line gains a newline.
+	if sb.Len()+len(content)+lines+1 > maxViewerBytes {
+		return "", errViewerTooLarge
+	}
+	for line := range strings.SplitSeq(content, "\n") {
 		sb.WriteString("+")
 		sb.WriteString(line)
 		sb.WriteString("\n")
 	}
 
-	return sb.String()
+	return sb.String(), nil
 }
 
 // ============================================================================
@@ -1734,82 +1753,47 @@ func (g *GitService) createRawAddedFileDiff(filePath string, content string) str
 
 // FileContentResult contains the content of a file at a specific git revision
 type FileContentResult struct {
+	TooLarge bool   `json:"tooLarge,omitempty"`
 	Content  string `json:"content"`
 	HasError bool   `json:"hasError"`
 	Error    string `json:"error,omitempty"`
 }
 
 func (g *GitService) readFileAtRevisionWithTimeout(repoPath string, filePath string, revision string, timeout time.Duration) FileContentResult {
-	if repoPath == "" {
-		return FileContentResult{HasError: true, Error: "Repository path is required"}
-	}
-	if filePath == "" {
-		return FileContentResult{HasError: true, Error: "File path is required"}
-	}
-	if revision == "" {
-		return FileContentResult{HasError: true, Error: "Revision is required"}
-	}
+	data, result := g.readViewerRevision(repoPath, filePath, revision, timeout)
+	result.Content = string(data)
+	return result
+}
 
+func (g *GitService) readViewerRevision(repoPath, filePath, revision string, timeout time.Duration) ([]byte, FileContentResult) {
+	switch {
+	case repoPath == "":
+		return nil, FileContentResult{HasError: true, Error: "Repository path is required"}
+	case filePath == "":
+		return nil, FileContentResult{HasError: true, Error: "File path is required"}
+	case revision == "":
+		return nil, FileContentResult{HasError: true, Error: "Revision is required"}
+	}
 	relPath, err := toRepoRelativePath(repoPath, filePath)
 	if err != nil {
-		return FileContentResult{HasError: true, Error: err.Error()}
+		return nil, FileContentResult{HasError: true, Error: err.Error()}
 	}
-
 	g = g.forGitOperation()
-
-	showArg := revision + ":" + relPath
-
-	// Prefer `git cat-file --filters` so smudge filters (including Git LFS)
-	// are applied. This avoids returning LFS pointer text for tracked files.
-	// Fall back to `git show` for compatibility.
-	objectRef := showArg
-
-	readRawWithTimeout := func(args ...string) ([]byte, error) {
-		if timeout <= 0 {
-			return g.runner.RunGitRaw(repoPath, args...)
-		}
-
-		ctx, cancel := context.WithTimeout(context.Background(), timeout)
-		defer cancel()
-
-		result := g.runner.RunWithContext(ctx, repoPath, GitPath(), args...)
-		if !result.Success {
-			errMsg := result.Stderr
-			if errMsg == "" {
-				errMsg = result.Error
-			}
-			return nil, fmt.Errorf("%s", errMsg)
-		}
-		return []byte(result.Stdout), nil
+	ref := revision + ":" + relPath
+	data, err := g.runner.viewerRevision(repoPath, ref, timeout)
+	if err == nil && isLFSPointer(data) && (g.tryFetchLFSForFile(repoPath, relPath, revision) || g.tryPullLFSForFile(repoPath, relPath)) {
+		data, err = g.runner.viewerRevision(repoPath, ref, timeout)
 	}
-
-	data, err := readRawWithTimeout("cat-file", "--filters", objectRef)
+	if err == errViewerTooLarge {
+		return nil, FileContentResult{HasError: true, TooLarge: true, Error: err.Error()}
+	}
 	if err != nil {
-		data, err = readRawWithTimeout("show", showArg)
-		if err != nil {
-			return buildFileContentError(err.Error(), filePath, revision)
-		}
+		return nil, buildFileContentError(err.Error(), filePath, revision)
 	}
-
-	// Clearer message when LFS object resolution failed and only pointer is present.
 	if isLFSPointer(data) {
-		if g.tryFetchLFSForFile(repoPath, relPath, revision) || g.tryPullLFSForFile(repoPath, relPath) {
-			data, err = readRawWithTimeout("cat-file", "--filters", objectRef)
-			if err != nil {
-				data, err = readRawWithTimeout("show", showArg)
-			}
-			if err == nil && !isLFSPointer(data) {
-				return FileContentResult{Content: string(data)}
-			}
-		}
-
-		return FileContentResult{
-			HasError: true,
-			Error:    fmt.Sprintf("File '%s' is stored in Git LFS but the actual content could not be retrieved. The app attempted to fetch it automatically; ensure git-lfs is installed and run 'git lfs pull' if the issue persists.", relPath),
-		}
+		return nil, FileContentResult{HasError: true, Error: fmt.Sprintf("File '%s' is stored in Git LFS but the actual content could not be retrieved. Check your connection and download the project files, then reload.", relPath)}
 	}
-
-	return FileContentResult{Content: string(data)}
+	return data, FileContentResult{}
 }
 
 func toRepoRelativePath(repoPath string, filePath string) (string, error) {
@@ -1866,11 +1850,7 @@ func (g *GitService) ReadFileAtRevision(repoPath string, filePath string, revisi
 // ReadFileAtRevisionLarge reads viewer text with a 2-minute timeout and the
 // same size limit as working-tree text reads (including resolved LFS content).
 func (g *GitService) ReadFileAtRevisionLarge(repoPath string, filePath string, revision string) FileContentResult {
-	result := g.readFileAtRevisionWithTimeout(repoPath, filePath, revision, 2*time.Minute)
-	if !result.HasError && len(result.Content) > maxTextViewerSize {
-		return FileContentResult{HasError: true, Error: "File is too large to display (max 10MB)"}
-	}
-	return result
+	return g.readFileAtRevisionWithTimeout(repoPath, filePath, revision, 2*time.Minute)
 }
 
 // FileBase64Result contains the result of reading a binary file from a git revision as base64.
@@ -1887,81 +1867,17 @@ type FileBase64Result struct {
 // is not corrupted by string conversion. The revision can be a commit hash, branch, tag,
 // HEAD, HEAD~N, etc.
 func (g *GitService) GetFileAtRevisionBase64(repoPath string, filePath string, revision string) FileBase64Result {
-	if repoPath == "" {
-		return FileBase64Result{Success: false, Error: "Repository path is required"}
+	data, result := g.readViewerRevision(repoPath, filePath, revision, 0)
+	if result.HasError {
+		return FileBase64Result{Error: result.Error}
 	}
-	if filePath == "" {
-		return FileBase64Result{Success: false, Error: "File path is required"}
-	}
-	if revision == "" {
-		return FileBase64Result{Success: false, Error: "Revision is required"}
-	}
-
-	relPath, err := toRepoRelativePath(repoPath, filePath)
-	if err != nil {
-		return FileBase64Result{Success: false, Error: err.Error()}
-	}
-
-	g = g.forGitOperation()
-
-	objectRef := revision + ":" + relPath
-
-	// Use `git cat-file --filters` to apply smudge filters (including Git LFS).
-	// This ensures LFS-tracked files return actual content, not LFS pointers.
-	// Falls back to `git show` if cat-file fails (older git versions).
-	data, err := g.runner.RunGitRaw(repoPath, "cat-file", "--filters", objectRef)
-	if err != nil {
-		// Fallback: try `git show` for compatibility with older git versions
-		data, err = g.runner.RunGitRaw(repoPath, "show", objectRef)
-		if err != nil {
-			errMsg := err.Error()
-			if strings.Contains(errMsg, "does not exist") || strings.Contains(errMsg, "not exist in") {
-				return FileBase64Result{Success: false, Error: fmt.Sprintf("File '%s' does not exist at revision '%s'", filePath, revision)}
-			}
-			if strings.Contains(errMsg, "bad revision") || strings.Contains(errMsg, "unknown revision") {
-				return FileBase64Result{Success: false, Error: fmt.Sprintf("Invalid revision: '%s'", revision)}
-			}
-			return FileBase64Result{Success: false, Error: fmt.Sprintf("Failed to read file at revision: %s", errMsg)}
-		}
-	}
-
 	if len(data) == 0 {
-		return FileBase64Result{Success: false, Error: fmt.Sprintf("Empty content at %s:%s", revision, relPath)}
+		return FileBase64Result{Error: fmt.Sprintf("Empty content at %s:%s", revision, filePath)}
 	}
-
-	// Safety check: detect Git LFS pointer that wasn't resolved by filters.
-	// This can happen if git-lfs is not installed or LFS objects aren't available.
-	if isLFSPointer(data) {
-		if g.tryFetchLFSForFile(repoPath, relPath, revision) || g.tryPullLFSForFile(repoPath, relPath) {
-			data, err = g.runner.RunGitRaw(repoPath, "cat-file", "--filters", objectRef)
-			if err != nil {
-				data, err = g.runner.RunGitRaw(repoPath, "show", objectRef)
-			}
-			if err == nil && len(data) > 0 && !isLFSPointer(data) {
-				ext := filepath.Ext(relPath)
-				mimeType := mimeTypeFromExt(ext)
-				return FileBase64Result{
-					Success:  true,
-					Data:     base64.StdEncoding.EncodeToString(data),
-					MimeType: mimeType,
-					Size:     int64(len(data)),
-				}
-			}
-		}
-
-		return FileBase64Result{
-			Success: false,
-			Error:   fmt.Sprintf("File '%s' is stored in Git LFS but the actual content could not be retrieved. The app attempted to fetch it automatically; ensure git-lfs is installed and run 'git lfs pull' if the issue persists.", relPath),
-		}
-	}
-
-	ext := filepath.Ext(relPath)
-	mimeType := mimeTypeFromExt(ext)
-
 	return FileBase64Result{
 		Success:  true,
 		Data:     base64.StdEncoding.EncodeToString(data),
-		MimeType: mimeType,
+		MimeType: mimeTypeFromExt(filepath.Ext(filePath)),
 		Size:     int64(len(data)),
 	}
 }
@@ -3339,6 +3255,7 @@ func (g *GitService) StartMergeWithOptions(repoPath string, targetBranch string,
 			return failedOp("Selective merge failed: " + err.Error())
 		}
 
+		g.recordLocalOperation(repoPath, postMergeState.operationFile(), &current)
 		conflictedAfterNeutralize, _ := g.GetConflictedFiles(repoPath)
 		remainingUnselectedConflicts := []string{}
 		for _, conflictedFile := range conflictedAfterNeutralize {
@@ -3916,7 +3833,7 @@ func (g *GitService) ContinueRevert(repoPath string) OperationResult {
 		return failedOp(fmt.Sprintf("Cannot continue revert: %d file(s) still have conflicts", len(conflicted)))
 	}
 
-	result := g.runner.RunGit(repoPath, "revert", "--continue")
+	result := g.runner.RunGit(repoPath, "-c", "core.editor=true", "revert", "--continue")
 	if !result.Success {
 		errMsg := getErrorMessage(result)
 		if strings.Contains(errMsg, "No changes") {

@@ -20,6 +20,7 @@ import {
   useEffect, 
   useRef 
 } from 'react';
+import { useChangeRequestReview } from '../hooks/useChangeRequestReview';
 import { toast } from 'sonner';
 import { 
   DetectRepo,
@@ -41,10 +42,8 @@ import {
   GetGitVersion,
   IsGHInstalled,
   GetAuthenticatedUser,
-  GetChangeRequest,
   GetChangeRequestRepository,
   ListChangeRequests,
-  ListChangeRequestFiles,
   ListChangeRequestTargets,
   FindOpenChangeRequestForBranch,
   RepoList,
@@ -70,9 +69,6 @@ import {
   DiscardFile,
   InitRepo,
   StartMergeWithOptions,
-  EnsureChangeRequestSnapshotsLocal,
-  ClearChangeRequestSnapshot,
-  ClearChangeRequestSnapshots,
   ResolveConflictKeepOurs,
   ResolveConflictKeepTheirs,
   ResolveConflictKeepBoth,
@@ -171,11 +167,9 @@ import type {
   GitHubRepoCreateResult,
   GitHubOrganizationsResult,
   GitHubChangeRequest,
-  GitHubChangeRequestFile,
   GitHubChangeRequestError,
   GitHubChangeRequestErrorCode,
   GitHubChangeRequestRepository,
-  ChangeRequestSnapshot,
   ChangeRequestCreateEligibility,
   GitHubChangeRequestTargetsResult,
   GitHubFindChangeRequestResult,
@@ -343,16 +337,8 @@ export function RepoProvider({ children }: RepoProviderProps) {
   const [changeRequestsMayHaveMore, setChangeRequestsMayHaveMore] = useState(false);
   const [isLoadingChangeRequests, setIsLoadingChangeRequests] = useState(false);
   const [changeRequestError, setChangeRequestError] = useState<GitHubChangeRequestError | null>(null);
-  const [selectedChangeRequest, setSelectedChangeRequest] = useState<GitHubChangeRequest | null>(null);
-  const [changeRequestFiles, setChangeRequestFiles] = useState<GitHubChangeRequestFile[]>([]);
-  const [changeRequestTotalFiles, setChangeRequestTotalFiles] = useState(0);
-  const [isChangeRequestFilesTruncated, setIsChangeRequestFilesTruncated] = useState(false);
-  const [selectedChangeRequestFilePath, setSelectedChangeRequestFilePath] = useState<string | null>(null);
-  const [isLoadingChangeRequestDetail, setIsLoadingChangeRequestDetail] = useState(false);
-  const [changeRequestDetailError, setChangeRequestDetailError] = useState<GitHubChangeRequestError | null>(null);
-  const [changeRequestSnapshot, setChangeRequestSnapshot] = useState<ChangeRequestSnapshot | null>(null);
-  const [isPreparingChangeRequestSnapshot, setIsPreparingChangeRequestSnapshot] = useState(false);
-  const [changeRequestSnapshotError, setChangeRequestSnapshotError] = useState<GitHubChangeRequestError | null>(null);
+  const review = useChangeRequestReview(repoPath, changeRequests);
+  const closeReview = review.actions.close;
   const [changeRequestCreateEligibility, setChangeRequestCreateEligibility] = useState<ChangeRequestCreateEligibility>({ status: 'unknown' });
   const [isCreatingChangeRequest, setIsCreatingChangeRequest] = useState(false);
   
@@ -375,15 +361,10 @@ export function RepoProvider({ children }: RepoProviderProps) {
   const gitIdentityPromptResolverRef = useRef<((value: boolean) => void) | null>(null);
   const syncPromptResolverRef = useRef<((value: boolean) => void) | null>(null);
   const changeRequestLoadIdRef = useRef(0);
-  const changeRequestDetailLoadIdRef = useRef(0);
-  const changeRequestFileSelectionIdRef = useRef(0);
   const changeRequestAuthStateRef = useRef<boolean | null>(null);
-  const selectedChangeRequestRef = useRef<GitHubChangeRequest | null>(null);
-  selectedChangeRequestRef.current = selectedChangeRequest;
-
   const clearChangeRequestState = useCallback((): void => {
     changeRequestLoadIdRef.current += 1;
-    changeRequestDetailLoadIdRef.current += 1;
+    closeReview();
     setChangeRequestRepository(null);
     setChangeRequestViewerLogin('');
     setChangeRequests([]);
@@ -391,19 +372,9 @@ export function RepoProvider({ children }: RepoProviderProps) {
     setChangeRequestsMayHaveMore(false);
     setIsLoadingChangeRequests(false);
     setChangeRequestError(null);
-    setSelectedChangeRequest(null);
-    setChangeRequestFiles([]);
-    setChangeRequestTotalFiles(0);
-    setIsChangeRequestFilesTruncated(false);
-    setSelectedChangeRequestFilePath(null);
-    setIsLoadingChangeRequestDetail(false);
-    setChangeRequestDetailError(null);
-    setChangeRequestSnapshot(null);
-    setIsPreparingChangeRequestSnapshot(false);
-    setChangeRequestSnapshotError(null);
     setChangeRequestCreateEligibility({ status: 'unknown' });
     setIsCreatingChangeRequest(false);
-  }, []);
+  }, [closeReview]);
 
   const isWindowsPlatform = useCallback((): boolean => {
     return navigator.userAgent.toLowerCase().includes('win');
@@ -2697,13 +2668,6 @@ const generateOperationId = useCallback((): string => {
       setChangeRequests(orderedRequests);
       setOmittedExternalChangeRequestCount(listResult.omittedExternalCount);
       setChangeRequestsMayHaveMore(listResult.mayHaveMore);
-
-      // A request that was merged or closed elsewhere no longer needs its
-      // downloaded refs kept on disk.
-      const openRequest = selectedChangeRequestRef.current;
-      if (openRequest && !orderedRequests.some((entry) => entry.number === openRequest.number)) {
-        void ClearChangeRequestSnapshot(repoPath, openRequest.number);
-      }
     } catch (error) {
       if (changeRequestLoadIdRef.current === loadId) {
         setChangeRequestError({
@@ -2717,129 +2681,6 @@ const generateOperationId = useCallback((): string => {
       }
     }
   }, [clearChangeRequestState, repoPath]);
-
-  const prepareChangeRequestSnapshot = useCallback(async (
-    request: GitHubChangeRequest,
-    loadId: number,
-  ): Promise<void> => {
-    if (!repoPath) return;
-
-    setIsPreparingChangeRequestSnapshot(true);
-    setChangeRequestSnapshot(null);
-    setChangeRequestSnapshotError(null);
-
-    try {
-      const result = await EnsureChangeRequestSnapshotsLocal(
-        repoPath,
-        request.number,
-        request.baseRefName,
-        request.headRefOid,
-        request.isCrossRepository,
-      );
-      if (changeRequestDetailLoadIdRef.current !== loadId) return;
-      if (!result.success || !result.snapshot) {
-        setChangeRequestSnapshotError({
-          code: result.errorCode as GitHubChangeRequestErrorCode,
-          message: result.error,
-        });
-        return;
-      }
-      setChangeRequestSnapshot(result.snapshot as ChangeRequestSnapshot);
-    } catch (error) {
-      if (changeRequestDetailLoadIdRef.current === loadId) {
-        setChangeRequestSnapshotError({
-          code: 'internal_error',
-          message: error instanceof Error ? error.message : 'Unable to download the Change Request contents.',
-        });
-      }
-    } finally {
-      if (changeRequestDetailLoadIdRef.current === loadId) {
-        setIsPreparingChangeRequestSnapshot(false);
-      }
-    }
-  }, [repoPath]);
-
-  const selectChangeRequest = useCallback(async (number: number, retryFilePath?: string): Promise<void> => {
-    if (!repoPath) return;
-
-    const loadId = changeRequestDetailLoadIdRef.current + 1;
-    const fileSelectionId = changeRequestFileSelectionIdRef.current;
-    const isRetry = retryFilePath !== undefined && selectedChangeRequestRef.current?.number === number;
-    changeRequestDetailLoadIdRef.current = loadId;
-    setIsLoadingChangeRequestDetail(true);
-    setChangeRequestDetailError(null);
-    setChangeRequestFiles([]);
-    setChangeRequestTotalFiles(0);
-    setIsChangeRequestFilesTruncated(false);
-    setSelectedChangeRequestFilePath(null);
-    setChangeRequestSnapshot(null);
-    setChangeRequestSnapshotError(null);
-    setIsPreparingChangeRequestSnapshot(false);
-
-    const setDetailError = (code: GitHubChangeRequestErrorCode, message?: string): void => {
-      if (changeRequestDetailLoadIdRef.current === loadId) {
-        setChangeRequestDetailError({ code, message });
-      }
-    };
-
-    try {
-      const detailResult = await GetChangeRequest(repoPath, number);
-      if (changeRequestDetailLoadIdRef.current !== loadId) return;
-      if (!detailResult.success || !detailResult.changeRequest) {
-        setSelectedChangeRequest(null);
-        setDetailError(detailResult.errorCode as GitHubChangeRequestErrorCode, detailResult.error);
-        return;
-      }
-      setSelectedChangeRequest(detailResult.changeRequest as GitHubChangeRequest);
-
-      const filesResult = await ListChangeRequestFiles(repoPath, number);
-      if (changeRequestDetailLoadIdRef.current !== loadId) return;
-      if (!filesResult.success) {
-        setDetailError(filesResult.errorCode as GitHubChangeRequestErrorCode, filesResult.error);
-        return;
-      }
-      setChangeRequestFiles(filesResult.files as GitHubChangeRequestFile[]);
-      setChangeRequestTotalFiles(filesResult.totalFiles);
-      setIsChangeRequestFilesTruncated(filesResult.isTruncated);
-      if (isRetry && detailResult.changeRequest.number === number
-        && changeRequestFileSelectionIdRef.current === fileSelectionId
-        && filesResult.files.some((file) => file.path === retryFilePath)) {
-        setSelectedChangeRequestFilePath(retryFilePath);
-      }
-
-      // Download the comparison refs in the background so the summary and file
-      // list stay usable while the contents arrive.
-      void prepareChangeRequestSnapshot(detailResult.changeRequest as GitHubChangeRequest, loadId);
-    } catch (error) {
-      if (changeRequestDetailLoadIdRef.current === loadId) {
-        setSelectedChangeRequest(null);
-        setDetailError('internal_error', error instanceof Error ? error.message : 'Unable to load Change Request details.');
-      }
-    } finally {
-      if (changeRequestDetailLoadIdRef.current === loadId) {
-        setIsLoadingChangeRequestDetail(false);
-      }
-    }
-  }, [prepareChangeRequestSnapshot, repoPath]);
-
-  const selectChangeRequestFile = useCallback((path: string | null): void => {
-    changeRequestFileSelectionIdRef.current += 1;
-    setSelectedChangeRequestFilePath(path);
-  }, []);
-
-  const returnToChangeRequestOverview = useCallback((): void => {
-    changeRequestDetailLoadIdRef.current += 1;
-    setSelectedChangeRequest(null);
-    setChangeRequestFiles([]);
-    setChangeRequestTotalFiles(0);
-    setIsChangeRequestFilesTruncated(false);
-    setSelectedChangeRequestFilePath(null);
-    setIsLoadingChangeRequestDetail(false);
-    setChangeRequestDetailError(null);
-    setChangeRequestSnapshot(null);
-    setIsPreparingChangeRequestSnapshot(false);
-    setChangeRequestSnapshotError(null);
-  }, []);
 
   // Determine whether Home may offer Create Change Request for
   // the current synced branch. Ineligible outcomes carry a code and
@@ -2917,9 +2758,8 @@ const generateOperationId = useCallback((): string => {
     return FindOpenChangeRequestForBranch(repoPath ?? '', sourceBranch) as Promise<GitHubFindChangeRequestResult>;
   }, [repoPath]);
 
-  // Create a request, then refresh the list and select it so the Reviews view
-  // can open the new (or existing duplicate) request. Navigation is left to the
-  // caller so RepoContext stays free of layout concerns.
+  // Refresh the list even if the user has left the creation dialog. Only
+  // the dialog that submitted the request can decide to open it.
   const createChangeRequest = useCallback(async (
     options: GitHubCreateChangeRequestOptions,
   ): Promise<GitHubCreateChangeRequestResult> => {
@@ -2932,13 +2772,11 @@ const generateOperationId = useCallback((): string => {
       } as unknown as GitHubCreateChangeRequestResult;
     }
 
+    const session = repoRefreshSession.current;
     setIsCreatingChangeRequest(true);
     try {
       const result = await CreateChangeRequest(repoPath, options) as GitHubCreateChangeRequestResult;
-      if (result.success && result.changeRequest?.number) {
-        await loadChangeRequests();
-        await selectChangeRequest(result.changeRequest.number);
-      }
+      if (session === repoRefreshSession.current && result.success) void loadChangeRequests();
       return result;
     } catch (error) {
       return {
@@ -2948,21 +2786,9 @@ const generateOperationId = useCallback((): string => {
         errorCode: 'internal_error',
       } as unknown as GitHubCreateChangeRequestResult;
     } finally {
-      setIsCreatingChangeRequest(false);
+      if (session === repoRefreshSession.current) setIsCreatingChangeRequest(false);
     }
-  }, [repoPath, loadChangeRequests, selectChangeRequest]);
-
-  // Snapshot refs are disposable caches, not user data. Clear them when a
-  // repository is opened as well as when it is left, so a crash or force quit
-  // cannot leave stale refs behind.
-  useEffect(() => {
-    if (!repoPath) return;
-    const path = repoPath;
-    void ClearChangeRequestSnapshots(path);
-    return () => {
-      void ClearChangeRequestSnapshots(path);
-    };
-  }, [repoPath]);
+  }, [repoPath, loadChangeRequests]);
 
   useEffect(() => {
     if (!repoPath || changeRequestAuthStateRef.current === ghAuthStatus?.loggedIn) {
@@ -3615,16 +3441,7 @@ const generateOperationId = useCallback((): string => {
     changeRequestsMayHaveMore,
     isLoadingChangeRequests,
     changeRequestError,
-    selectedChangeRequest,
-    changeRequestFiles,
-    changeRequestTotalFiles,
-    isChangeRequestFilesTruncated,
-    selectedChangeRequestFilePath,
-    isLoadingChangeRequestDetail,
-    changeRequestDetailError,
-    changeRequestSnapshot,
-    isPreparingChangeRequestSnapshot,
-    changeRequestSnapshotError,
+    review,
     changeRequestCreateEligibility,
     isCreatingChangeRequest,
     checkGitHubAuth,
@@ -3638,9 +3455,6 @@ const generateOperationId = useCallback((): string => {
     publishToGitHub,
     loadUserOrganizations,
     loadChangeRequests,
-    selectChangeRequest,
-    selectChangeRequestFile,
-    returnToChangeRequestOverview,
     clearChangeRequestState,
     checkChangeRequestCreateEligibility,
     loadChangeRequestTargets,
@@ -3688,10 +3502,9 @@ const generateOperationId = useCallback((): string => {
     // GitHub dependencies
     ghInstalled, ghVersion, ghAuthStatus, isOffline, isCheckingGhAuth, isStartingGitHubLogin, ghRepos, isLoadingGhRepos,
     changeRequestRepository, changeRequestViewerLogin, changeRequests, omittedExternalChangeRequestCount, changeRequestsMayHaveMore, isLoadingChangeRequests, changeRequestError,
-    selectedChangeRequest, changeRequestFiles, changeRequestTotalFiles, isChangeRequestFilesTruncated, selectedChangeRequestFilePath, isLoadingChangeRequestDetail, changeRequestDetailError,
-    changeRequestSnapshot, isPreparingChangeRequestSnapshot, changeRequestSnapshotError,
+    review,
     changeRequestCreateEligibility, isCreatingChangeRequest,
-    checkGitHubAuth, loginGitHub, startGitHubLogin, completeGitHubLogin, cancelGitHubLogin, logoutGitHub, loadGitHubRepos, cloneGitHubRepo, publishToGitHub, loadUserOrganizations, loadChangeRequests, selectChangeRequest, selectChangeRequestFile, returnToChangeRequestOverview, clearChangeRequestState,
+    checkGitHubAuth, loginGitHub, startGitHubLogin, completeGitHubLogin, cancelGitHubLogin, logoutGitHub, loadGitHubRepos, cloneGitHubRepo, publishToGitHub, loadUserOrganizations, loadChangeRequests, clearChangeRequestState,
     checkChangeRequestCreateEligibility, loadChangeRequestTargets, findOpenChangeRequestForBranch, createChangeRequest,
     createProject,
   ]);

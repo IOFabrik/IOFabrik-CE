@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from 'react';
+import { useCallback, useRef, useState, type ReactNode } from 'react';
 import { ArrowRight, Check, ChevronRight, FileCode, Files, FileText, FolderGit2, GitBranch, GitPullRequest, Merge, Moon, RefreshCw, Search, Sun, TriangleAlert } from 'lucide-react';
 import { useLayout } from '../../../context';
 import { ICON_SIZES, VIEWS, type ViewType } from '../../../shared/constants';
@@ -10,8 +10,8 @@ import { SidebarPanel } from '../../../widgets/layout/Sidebar';
 import { SyncAction, TopBarFrame } from '../../../widgets/layout/TopBar';
 import { windowControlProps } from '../../../widgets/layout/WindowControls';
 import { reviewStatusFromDecision, reviewStatusLabel } from '../lib/change-request-presentation';
-import { reviewSubjects } from './review-fixtures';
-import { ReviewPrototype, type ReviewTaskOutcome } from './ReviewPrototype';
+import { loadReviewFixture, reviewSubjects } from './review-fixtures';
+import { ReviewWorkspace, type ReviewTaskOutcome } from './ReviewWorkspace';
 import type { ReviewSubject } from './review-state';
 
 type Entry = { subject: ReviewSubject; returnView: ViewType };
@@ -45,6 +45,12 @@ export default function ReviewFixtureShell(): JSX.Element {
   const requestButtons = useRef(new Map<string, HTMLButtonElement>());
   const syncButton = useRef<HTMLButtonElement>(null);
   const recoveryButton = useRef<HTMLButtonElement>(null);
+  const refreshAttempts = useRef(new Map<string, number>());
+  const loadEvidence = useCallback((subject: ReviewSubject, refresh: boolean) => {
+    const attempt = refresh ? (refreshAttempts.current.get(subject.id) ?? 0) + 1 : 0;
+    refreshAttempts.current.set(subject.id, attempt);
+    return loadReviewFixture(subject.id, attempt);
+  }, []);
   const isDark = theme === 'dark'
     || (theme === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
   const showingRequests = activeView === VIEWS.REVIEWS && !entry;
@@ -81,6 +87,7 @@ export default function ReviewFixtureShell(): JSX.Element {
   }
 
   function finishReview(result: ReviewTaskOutcome): void {
+    if (entry) refreshAttempts.current.delete(entry.subject.id);
     setOutcome(result);
     if (result.kind === 'sync-complete') setSyncCompleted(true);
     if (result.kind === 'sync-complete' || result.kind === 'sync-canceled') setSyncPaused(false);
@@ -294,7 +301,8 @@ export default function ReviewFixtureShell(): JSX.Element {
     );
   }
 
-  return <ReviewPrototype subject={entry?.subject ?? null} onBack={closeReview} onTaskOutcome={finishReview} renderShell={renderShell}
+  return <ReviewWorkspace subject={entry?.subject ?? null} loadEvidence={loadEvidence} onBack={closeReview}
+    onTaskOutcome={finishReview} renderShell={renderShell} simulateBranchUpdates
     mergeTargets={mergeSubjects.map((subject) => subject.currentBranch)} onMergeTargetChange={selectMergeTarget} />;
 }
 

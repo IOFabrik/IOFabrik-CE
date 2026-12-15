@@ -43,6 +43,7 @@ import { onEvent } from '../../../shared/runtime/events';
 
 import { ICON_SIZES } from '../../../shared/constants';
 import type { DiffSide } from '../../registry/diff-registry';
+import { canCacheViewerMedia } from '../../registry/viewer-cache';
 import { getPathFileName } from '../shared/path-utils';
 import {
   loadBinarySide,
@@ -580,7 +581,12 @@ function PDFDiffViewer({
           status,
         };
 
-        cache?.set(key, pair);
+        if (cache && [oldResult.value, newResult.value].every(side =>
+          !side || canCacheViewerMedia({ size: side.size, data: side.base64Data }))) {
+          cache.set(key, pair);
+          // The cache now owns these documents. Other pairs belong to this mount.
+          oldDoc = newDoc = null;
+        }
         setPdfPair(pair);
       } catch (err: any) {
         if (!cancelled && mountedRef.current) {
@@ -598,7 +604,7 @@ function PDFDiffViewer({
     load();
     return () => {
       cancelled = true;
-      if (!cache) releaseDocuments();
+      releaseDocuments();
     };
   }, [cache, filePath, newSide, oldSide, reloadNonce, repoPath]);
 

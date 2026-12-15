@@ -43,7 +43,7 @@ func (g *GitService) comparisonConfig(ctx context.Context, repo string) (string,
 	ctx, cancel := context.WithTimeout(ctx, g.runner.Timeout)
 	defer cancel()
 	var output comparisonPolicyBuffer
-	output.limit = maxTextViewerSize
+	output.limit = maxComparisonMetadataBytes
 	var diagnostic bytes.Buffer
 	result := g.runner.runWithWriters(ctx, repo, &output, &diagnostic, GitPath(), "config", "--null", "--get-regexp", comparisonPolicyConfigPattern)
 	if !result.Success && result.ExitCode != 1 {
@@ -160,7 +160,7 @@ func (g *GitService) comparisonAttributes(ctx context.Context, repo string, extr
 	queryCtx, cancel := context.WithTimeout(ctx, g.runner.Timeout)
 	defer cancel()
 	var output comparisonPolicyBuffer
-	output.limit = maxTextViewerSize
+	output.limit = maxComparisonMetadataBytes
 	var diagnostic bytes.Buffer
 	result := g.runner.runWithInput(queryCtx, repo, strings.NewReader(input+"\x00"), &output, &diagnostic, GitPath(), "check-attr", "-a", "-z", "--stdin")
 	if !result.Success {
@@ -241,6 +241,9 @@ func comparisonFilteringCommand(args []string) bool {
 				return true
 			}
 		}
+	case "merge-base":
+		// The merge and its bases must use the same private history.
+		return len(args) == 4 && args[1] == "--all" && historyObjectID(args[2]) && historyObjectID(args[3])
 	}
 	return false
 }

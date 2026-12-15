@@ -31,7 +31,8 @@ import {
 import { onEvent } from '../../../shared/runtime/events';
 import { ICON_SIZES } from '../../../shared/constants';
 import { ReadFileBase64 } from '../../../../bindings/iofabrik/services/filesystemservice';
-import type { ViewerProps } from '../../registry/viewer-registry';
+import type { MediaViewerProps } from '../../registry/viewer-registry';
+import { canCacheViewerMedia } from '../../registry/viewer-cache';
 import { formatFileSize, CHECKERBOARD_STYLE, ToolbarIcon } from './image-utils';
 import { getPathFileName } from '../shared/path-utils';
 
@@ -67,8 +68,8 @@ export function clearImageCache(): void {
 // ImageViewer Component
 // ---------------------------------------------------------------------------
 
-function ImageViewer({ filePath }: ViewerProps): JSX.Element {
-  const cached = imageCache.get(filePath);
+function ImageViewer({ filePath, captured }: MediaViewerProps): JSX.Element {
+  const cached = captured ? undefined : imageCache.get(filePath);
 
   const [dataUrl, setDataUrl] = useState<string | null>(cached?.dataUrl ?? null);
   const [dimensions, setDimensions] = useState<{ width: number; height: number } | null>(
@@ -92,6 +93,7 @@ function ImageViewer({ filePath }: ViewerProps): JSX.Element {
   // -----------------------------------------------------------------------
 
   useEffect(() => {
+    if (captured) return;
     const handleFilesChanged = (event: {
       data?: {
         path?: string;
@@ -125,7 +127,7 @@ function ImageViewer({ filePath }: ViewerProps): JSX.Element {
         unsubscribe();
       }
     };
-  }, [filePath, normalizedFilePath]);
+  }, [captured, filePath, normalizedFilePath]);
 
   // -----------------------------------------------------------------------
   // Load image from backend
@@ -135,7 +137,7 @@ function ImageViewer({ filePath }: ViewerProps): JSX.Element {
     mountedRef.current = true;
 
     // Already cached – skip backend call
-    if (imageCache.has(filePath)) {
+    if (!captured && imageCache.has(filePath)) {
       const c = imageCache.get(filePath)!;
       setDataUrl(c.dataUrl);
       setDimensions({ width: c.width, height: c.height });
@@ -148,7 +150,8 @@ function ImageViewer({ filePath }: ViewerProps): JSX.Element {
     setIsLoading(true);
     setError(null);
 
-    ReadFileBase64(filePath)
+    const read = captured ? Promise.resolve(captured) : ReadFileBase64(filePath);
+    read
       .then((result) => {
         if (!mountedRef.current) return;
 
@@ -171,7 +174,7 @@ function ImageViewer({ filePath }: ViewerProps): JSX.Element {
           setIsLoading(false);
 
           // Cache for tab-switch performance
-          imageCache.set(filePath, {
+          if (!captured && canCacheViewerMedia(result)) imageCache.set(filePath, {
             dataUrl: url,
             width: dims.width,
             height: dims.height,
@@ -194,7 +197,7 @@ function ImageViewer({ filePath }: ViewerProps): JSX.Element {
     return () => {
       mountedRef.current = false;
     };
-  }, [filePath, refreshCounter]);
+  }, [captured, filePath, refreshCounter]);
 
   // -----------------------------------------------------------------------
   // Error state

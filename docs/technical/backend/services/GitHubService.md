@@ -161,6 +161,8 @@ The frontend calls these bindings through the `RepoContext` actions `checkChange
 
 Created requests use the same snapshots as request browsing. Local refs retain the fetched commits. The viewer compares the merge-base and head object IDs so a refresh keeps the displayed revision and file contents in sync. See `services/change_request_snapshot.go`.
 
+The review checks the source and target commits against the request metadata before and after loading the file list. `GitService.PrepareChangeRequestMerge` uses the isolated local merge preparation with these captured commits. It looks up each GitHub row in the result tree, including changes already present on the target. Conflict groups and generated preview files come from the full merge even when GitHub returns a partial list. The request keeps private references to the reviewed commits and result tree until project cleanup.
+
 See [Welcome Feature](../../frontend/features/Feature%20Docs.md#welcome-feature) and the Reviews feature in `frontend/src/features/reviews/` for frontend details.
 
 ---

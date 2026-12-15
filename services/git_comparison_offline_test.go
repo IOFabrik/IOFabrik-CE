@@ -3,6 +3,7 @@ package services
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -250,8 +251,12 @@ func TestComparisonMissingHistoricalObjectsRetainsLocalWorkingRaw(t *testing.T) 
 	for _, file := range got.FileDiffs {
 		if file.File.Path == selected {
 			found = true
-			if file.OldRevision.State != "unavailable" || file.NewRevision.State != "present" || file.NewRevision.Content != string(current) || !file.FileDiff.HasError || file.FileDiff.RawDiff != "" {
-				t.Fatal("missing history invented absence or discarded local original")
+			if file.OldRevision.State != "unavailable" || file.NewRevision.State != "present" || !file.FileDiff.HasError || file.FileDiff.RawDiff != "" {
+				t.Fatal("missing history invented absence or a supported patch")
+			}
+			original := verifiedACDOriginals(got.NewRevision)[file.NewRevision.Path]
+			if file.NewRevision.Path != selected || original != base64.StdEncoding.EncodeToString(current) {
+				t.Fatal("missing history discarded the exact local original")
 			}
 		}
 	}

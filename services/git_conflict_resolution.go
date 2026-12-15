@@ -15,9 +15,7 @@ import (
 )
 
 const (
-	conflictBlobSizeLimit   = 50 * 1024 * 1024
-	conflictOutputSizeLimit = 100 * 1024 * 1024
-	conflictMarkerSize      = 32
+	conflictMarkerSize = 32
 	// Only this many lines of surrounding context travel to the UI per region;
 	// the resolver never renders more than a short scrollable excerpt.
 	conflictContextLineLimit = 25
@@ -183,7 +181,7 @@ func (g *GitService) conflictResolutionData(repoPath string, filePath string, in
 		data.IneligibleReason = ConflictReasonGenerationFailed
 		return data
 	}
-	if len(mergedOutput) > conflictOutputSizeLimit {
+	if len(mergedOutput) > maxViewerBytes {
 		data.IneligibleReason = ConflictReasonOutputTooLarge
 		return data
 	}
@@ -231,7 +229,7 @@ func (g *GitService) loadEligibleConflictBlobs(
 			continue
 		}
 		content := []byte(blob.Content)
-		if len(content) > conflictBlobSizeLimit {
+		if len(content) > maxViewerBytes {
 			return blobs, ConflictReasonFileTooLarge, nil
 		}
 		if bytes.IndexByte(content, 0) >= 0 {
@@ -367,7 +365,7 @@ func (g *GitService) resolveConflictWithDecisions(repoPath string, filePath stri
 	if err != nil {
 		return failedOp("IOFabrik could not rebuild the conflict sections. Reload the conflict and try again.")
 	}
-	if len(mergedOutput) > conflictOutputSizeLimit {
+	if len(mergedOutput) > maxViewerBytes {
 		return failedOp("Resolved content is too large")
 	}
 
@@ -387,7 +385,7 @@ func (g *GitService) writeAndStageResolvedConflict(
 	content []byte,
 	entries map[int]conflictStageEntry,
 ) OperationResult {
-	if len(content) > conflictOutputSizeLimit {
+	if len(content) > maxViewerBytes {
 		return failedOp("Resolved content is too large")
 	}
 	if bytes.IndexByte(content, 0) >= 0 || !utf8.Valid(content) {
@@ -679,7 +677,7 @@ func (g *GitService) conflictBlobExceedsLimit(repoPath string, entry conflictSta
 		return true
 	}
 	size, err := strconv.ParseInt(strings.TrimSpace(result.Stdout), 10, 64)
-	return err != nil || size > conflictBlobSizeLimit
+	return err != nil || size > maxViewerBytes
 }
 
 func conflictBlobMetadata(entry conflictStageEntry) ConflictBlob {
@@ -768,7 +766,7 @@ func (g *GitService) generateConflictSegments(repoPath string, resolutionToken s
 		}
 	}
 
-	result := g.runner.RunGit(repoPath, "merge-file", "-p", "--diff3", fmt.Sprintf("--marker-size=%d", conflictMarkerSize),
+	result := g.runner.viewerPatch(repoPath, "merge-file", "-p", "--diff3", fmt.Sprintf("--marker-size=%d", conflictMarkerSize),
 		"-L", currentLabel, "-L", baseLabel, "-L", incomingLabel, currentPath, basePath, incomingPath)
 	if !result.Success && (result.ExitCode < 0 || result.ExitCode > 127) {
 		return nil, "", fmt.Errorf("Git could not generate conflict regions: %s", getErrorMessage(result))
@@ -776,6 +774,9 @@ func (g *GitService) generateConflictSegments(repoPath string, resolutionToken s
 	mergedOutput := result.Stdout
 	if hasUTF8BOM([]byte(blobs.current.Content)) {
 		mergedOutput = "\ufeff" + mergedOutput
+	}
+	if len(mergedOutput) > maxViewerBytes {
+		return nil, mergedOutput, nil
 	}
 	segments, err := parseConflictSegments(mergedOutput, currentLabel, baseLabel, incomingLabel)
 	return segments, mergedOutput, err

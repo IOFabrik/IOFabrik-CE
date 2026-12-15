@@ -48,24 +48,30 @@ type ACDComparisonFileDiff struct {
 	NewContentBase64 string             `json:"newContentBase64"`
 }
 type ACDComparisonCapture struct {
-	WatchBaseline *ComparisonWatchBaseline `json:"watchBaseline,omitempty"`
-	Identity      string                   `json:"identity"`
-	OldRevision   ACDComparisonRevision    `json:"oldRevision"`
-	NewRevision   ACDComparisonRevision    `json:"newRevision"`
-	Files         []FileStatus             `json:"files"`
-	FileDiffs     []ACDComparisonFileDiff  `json:"fileDiffs"`
-	HasError      bool                     `json:"hasError"`
-	Error         string                   `json:"error"`
+	WatchBaseline  *ComparisonWatchBaseline `json:"watchBaseline,omitempty"`
+	TransferID     string                   `json:"transferId,omitempty"`
+	TransferFields []int                    `json:"transferFields,omitempty"`
+	Identity       string                   `json:"identity"`
+	OldRevision    ACDComparisonRevision    `json:"oldRevision"`
+	NewRevision    ACDComparisonRevision    `json:"newRevision"`
+	Files          []FileStatus             `json:"files"`
+	FileDiffs      []ACDComparisonFileDiff  `json:"fileDiffs"`
+	HasError       bool                     `json:"hasError"`
+	Error          string                   `json:"error"`
 }
 
 // CaptureACDComparison owns the complete selected project pair. No browsing cache,
-// SDK work, network download, or deferred content request participates in this query.
+// SDK work or network download participates in this query. Large responses
+// transfer their sealed fields separately before the viewer publishes the pair.
 func (g *GitService) CaptureACDComparison(ctx context.Context, repoPath string, request FileComparisonRequest) ACDComparisonCapture {
 	capture := g.captureACDComparison(ctx, repoPath, request, nil)
 	if !capture.HasError {
 		g.prepareCapturedACDHeaders(ctx, &capture)
 		if ctx.Err() != nil {
 			return failedACDComparison(acdComparisonRetry)
+		}
+		if !g.comparisonTransfers.prepare(&capture) {
+			return failedACDComparison("Other comparisons are still loading. Reload to try again.")
 		}
 	}
 	return capture
@@ -294,7 +300,7 @@ func (g *GitService) captureHistoricalACD(ctx context.Context, tree *gitACDSnaps
 			status = ACDPreviewUnreadable
 			continue
 		}
-		if count > maxWorkingPreviewFiles || entry.Size > maxWorkingPreviewBytes-total {
+		if count > maxWorkingPreviewFiles || !previewSizeFits(entry.Size, total) {
 			status = ACDPreviewOversized
 			continue
 		}
@@ -493,6 +499,7 @@ func (g *GitService) captureACDComparison(ctx context.Context, repo string, requ
 		return fail()
 	}
 	g = read
+	g.runner.exactObjects = request.Kind == "local-merge"
 	defer g.closeLocalRead()
 	if ctx.Err() != nil {
 		return fail()
@@ -518,7 +525,7 @@ func (g *GitService) captureACDComparison(ctx context.Context, repo string, requ
 	if err != nil {
 		return fail()
 	}
-	files, err := g.comparisonFiles(ctx, repo, old, current)
+	files, err := g.comparisonFilesForRequest(ctx, repo, old, current, request)
 	if err != nil {
 		if errors.Is(err, errComparisonFilterScope) {
 			return failedACDComparison(comparisonFilterScopeNotice)
@@ -627,7 +634,7 @@ func (g *GitService) captureACDComparison(ctx context.Context, repo string, requ
 		currentSide.revision.Error = "The current project counterpart is ambiguous. Select its ACD source file to compare it."
 	}
 	result := ACDComparisonCapture{OldRevision: previousSide.revision, NewRevision: currentSide.revision, Files: append([]FileStatus{}, files...), FileDiffs: []ACDComparisonFileDiff{}}
-	budget := acdPhysicalBudget{}
+	var oldBudget, newBudget acdPhysicalBudget
 	patches := []capturedPatchInput{}
 	patchIndices := []int{}
 	workingPhysical := map[string]acdPhysicalSource{}
@@ -659,8 +666,8 @@ func (g *GitService) captureACDComparison(ctx context.Context, repo string, requ
 					}
 				}
 			}
-			previousPhysical = g.captureACDPhysicalSource(ctx, repo, oldTree, previousSide, oldPath, &budget)
-			currentPhysical = g.captureACDPhysicalSource(ctx, repo, currentTree, currentSide, file.Path, &budget)
+			previousPhysical = g.captureACDPhysicalSource(ctx, repo, oldTree, previousSide, oldPath, &oldBudget)
+			currentPhysical = g.captureACDPhysicalSource(ctx, repo, currentTree, currentSide, file.Path, &newBudget)
 			if request.Kind == "working" && watchFence != nil && !currentPhysical.limited {
 				if currentPhysical.revision.SourceKind == ComparisonSourceFile {
 					data, err := base64.StdEncoding.DecodeString(currentPhysical.encoded)
@@ -710,7 +717,7 @@ func (g *GitService) captureACDComparison(ctx context.Context, repo string, requ
 	if err != nil || checkOld != old || checkCurrent != current {
 		return fail()
 	}
-	checkFiles, err := g.comparisonFiles(ctx, repo, old, current)
+	checkFiles, err := g.comparisonFilesForRequest(ctx, repo, old, current, request)
 	if err != nil {
 		return fail()
 	}
@@ -750,13 +757,36 @@ func (g *GitService) captureACDComparison(ctx context.Context, repo string, requ
 	if !g.comparisonPolicyUnchanged(ctx, repo) {
 		return fail()
 	}
-	identity, _ := json.Marshal(result)
+	identity, _ := json.Marshal(acdCaptureIdentity(result))
 	result.Identity = fmt.Sprintf("%x", sha256.Sum256(identity))
 	result.WatchBaseline, err = watchFence.finish(ctx)
 	if err != nil || ctx.Err() != nil {
 		return fail()
 	}
+	// Raw reads verified originals from the revision first. Once patches and
+	// identity are sealed, send a fallback only for a distinct physical source.
+	before, after := verifiedACDOriginals(result.OldRevision), verifiedACDOriginals(result.NewRevision)
+	for i := range result.FileDiffs {
+		diff := &result.FileDiffs[i]
+		if diff.OldContentBase64 != "" && before[diff.OldRevision.Path] == diff.OldContentBase64 {
+			diff.OldRevision.Content, diff.OldContentBase64 = "", ""
+		}
+		if diff.NewContentBase64 != "" && after[diff.NewRevision.Path] == diff.NewContentBase64 {
+			diff.NewRevision.Content, diff.NewContentBase64 = "", ""
+		}
+	}
 	return result
+}
+
+func verifiedACDOriginals(revision ACDComparisonRevision) map[string]string {
+	if revision.State != "present" || revision.Status != ACDPreviewVerified {
+		return nil
+	}
+	originals := make(map[string]string, len(revision.Files))
+	for _, file := range revision.Files {
+		originals[revision.PreviewPath+"/"+file.Path] = file.ContentBase64
+	}
+	return originals
 }
 
 type acdComparisonDiscovery struct {
@@ -909,4 +939,23 @@ func workingACDOwnerEntries(ctx context.Context, repo, selected string) (map[str
 		}
 	}
 	return entries, nil
+}
+
+func acdCaptureIdentity(capture ACDComparisonCapture) ACDComparisonCapture {
+	for _, side := range []*ACDComparisonRevision{&capture.OldRevision, &capture.NewRevision} {
+		side.Files = append([]ACDComparisonFile(nil), side.Files...)
+		for i, file := range side.Files {
+			side.Files[i].ContentBase64 = viewerDigest(file.ContentBase64)
+		}
+	}
+	capture.FileDiffs = append([]ACDComparisonFileDiff(nil), capture.FileDiffs...)
+	for i := range capture.FileDiffs {
+		diff := &capture.FileDiffs[i]
+		diff.OldRevision = revisionIdentity(diff.OldRevision)
+		diff.NewRevision = revisionIdentity(diff.NewRevision)
+		diff.OldContentBase64 = viewerDigest(diff.OldContentBase64)
+		diff.NewContentBase64 = viewerDigest(diff.NewContentBase64)
+		diff.FileDiff.RawDiff = viewerDigest(diff.FileDiff.RawDiff)
+	}
+	return capture
 }

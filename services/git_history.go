@@ -75,7 +75,7 @@ func (g *GitService) ShowCommit(repoPath string, hash string) CommitDetail {
 // unbounded commit metadata/file inventories to fill memory. Git's effective
 // replacement controls remain in force rather than bypassing the project view.
 func (g *GitService) historyGit(ctx context.Context, repo string, args ...string) CommandResult {
-	return g.historyGitLimited(ctx, repo, maxTextViewerSize, args...)
+	return g.historyGitLimited(ctx, repo, maxComparisonMetadataBytes, args...)
 }
 
 func (g *GitService) historyGitLimited(ctx context.Context, repo string, limit int, args ...string) CommandResult {

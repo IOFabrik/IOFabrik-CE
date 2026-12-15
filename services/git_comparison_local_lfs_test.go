@@ -86,7 +86,7 @@ func TestCaptureFileComparisonReadsVerifiedLocalLFSOriginals(t *testing.T) {
 			writeActionFile(t, fixture.repo, "Controller.L5X", working)
 			trace := filepath.Join(t.TempDir(), "trace")
 			t.Setenv("GIT_TRACE", trace)
-			for _, kind := range []string{"working", "commit", "refs"} {
+			for _, kind := range []string{"working", "commit", "refs", "local-merge"} {
 				t.Run(kind, func(t *testing.T) {
 					request := FileComparisonRequest{Kind: kind, Path: "Controller.L5X", OldRef: fixture.oldRef, NewRef: fixture.newRef}
 					oldBody, newBody := fixture.oldBody, fixture.newBody
@@ -277,7 +277,9 @@ func TestCaptureFileComparisonDoesNotDeliverExtendedLFSPayloadAsOriginal(t *test
 	runGitCmd(t, fixture.repo, "config", "lfs.extension.prefix.clean", clean)
 	runGitCmd(t, fixture.repo, "config", "lfs.extension.prefix.smudge", smudge)
 	runGitCmd(t, fixture.repo, "config", "lfs.extension.prefix.priority", "0")
-	runGitCmd(t, fixture.repo, "add", "Controller.L5X")
+	// The bytes are unchanged. Reapply the new clean filter even when Git
+	// can reuse a cached index entry on a slower filesystem.
+	runGitCmd(t, fixture.repo, "add", "--renormalize", "Controller.L5X")
 	runGitCmd(t, fixture.repo, "commit", "-m", "Controlled extended pointer representation")
 	pointer := actionGit(t, fixture.repo, "show", "HEAD:Controller.L5X")
 	if !strings.Contains(pointer, "\next-0-prefix sha256:") {
@@ -286,9 +288,11 @@ func TestCaptureFileComparisonDoesNotDeliverExtendedLFSPayloadAsOriginal(t *test
 	ref := strings.TrimSpace(actionGit(t, fixture.repo, "rev-parse", "HEAD"))
 	trace := filepath.Join(t.TempDir(), "trace")
 	t.Setenv("GIT_TRACE", trace)
-	got := NewGitService().CaptureFileComparison(t.Context(), fixture.repo, FileComparisonRequest{Kind: "refs", Path: "Controller.L5X", OldRef: ref, NewRef: ref})
-	if got.HasError || got.OldRevision.State != "unavailable" || got.NewRevision.State != "unavailable" || got.OldRevision.Content != "" || got.NewRevision.Content != "" || !got.FileDiff.HasError || got.FileDiff.RawDiff != "" {
-		t.Fatal("extended cache representation became a supported original without conversion evidence")
+	for _, kind := range []string{"refs", "local-merge"} {
+		got := NewGitService().CaptureFileComparison(t.Context(), fixture.repo, FileComparisonRequest{Kind: kind, Path: "Controller.L5X", OldRef: ref, NewRef: ref})
+		if got.HasError || got.OldRevision.State != "unavailable" || got.NewRevision.State != "unavailable" || got.OldRevision.Content != "" || got.NewRevision.Content != "" || !got.FileDiff.HasError || got.FileDiff.RawDiff != "" {
+			t.Fatalf("%s accepted the extended cache representation as the original without conversion evidence", kind)
+		}
 	}
 	assertComparisonNoTransfer(t, trace)
 }

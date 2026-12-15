@@ -14,6 +14,7 @@ const {
   Branches,
   GetMergeState,
   GetConflictedFiles,
+  CreateChangeRequest,
   GetChangeRequest,
   ListChangeRequestFiles,
   EnsureChangeRequestSnapshotsLocal,
@@ -55,6 +56,7 @@ const {
   Branches: vi.fn(),
   GetMergeState: vi.fn(),
   GetConflictedFiles: vi.fn(),
+  CreateChangeRequest: vi.fn(),
   GetChangeRequest: vi.fn(),
   ListChangeRequestFiles: vi.fn(),
   EnsureChangeRequestSnapshotsLocal: vi.fn(),
@@ -124,8 +126,8 @@ vi.mock('../../../../bindings/iofabrik/services/gitservice', () => ({
   StartMergeWithOptions: vi.fn(),
   EnsureChangeRequestSnapshotsLocal,
   EnsureChangeRequestFileContent: vi.fn(),
-  ClearChangeRequestSnapshot: vi.fn(),
-  ClearChangeRequestSnapshots: vi.fn(),
+  ReleaseChangeRequestReview: vi.fn(),
+  RecoverChangeRequestReviews: vi.fn(),
   ResolveConflictKeepOurs: vi.fn(),
   ResolveConflictKeepTheirs: vi.fn(),
   ResolveConflictKeepBoth: vi.fn(),
@@ -162,6 +164,7 @@ vi.mock('../../../../bindings/iofabrik/services/githubservice', () => ({
   RepoClone: vi.fn(),
   RepoCreateFromLocal: vi.fn(),
   ListUserOrganizations: vi.fn(),
+  CreateChangeRequest,
   GetChangeRequest,
   ListChangeRequestFiles,
 }));
@@ -278,6 +281,11 @@ const syncPreview = {
 };
 
 describe('RepoContext project operations', () => {
+  const reviewRequest = {
+    number: 42, state: 'OPEN', isCrossRepository: false,
+    headRefName: 'work', headRefOid: 'head', baseRefName: 'main', baseRefOid: 'target',
+  };
+
   beforeEach(() => {
     vi.clearAllMocks();
     authState.isLoading = false;
@@ -338,6 +346,36 @@ describe('RepoContext project operations', () => {
     vi.mocked(GetSessionConflicts).mockResolvedValue(new SessionConflictSnapshot());
   });
 
+  it('ignores a creation response from a project that has since been closed', async () => {
+    let api: ReturnType<typeof useRepo> | null = null;
+    let finish!: (value: unknown) => void;
+    CreateChangeRequest.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    renderHarness(value => { api = value; });
+    await act(async () => { await api!.openRepo('/tmp/first'); });
+    act(() => { void api!.createChangeRequest({ sourceBranch: 'work', targetBranch: 'main', title: 'Update', body: '' }); });
+    await act(async () => { await api!.openRepo('/tmp/second'); });
+    await act(async () => { finish({ success: true, changeRequest: { number: 42 } }); });
+    expect(GetChangeRequest).not.toHaveBeenCalled();
+    expect(api!.review.state.selectedChangeRequest).toBeNull();
+  });
+
+  it('keeps a later selection when a dismissed creation finishes', async () => {
+    let api: ReturnType<typeof useRepo> | null = null;
+    let finish!: (value: unknown) => void;
+    CreateChangeRequest.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    GetChangeRequest.mockResolvedValueOnce({ success: true, changeRequest: reviewRequest });
+    ListChangeRequestFiles.mockResolvedValueOnce({ success: true, files: [], totalFiles: 0, isTruncated: false });
+    EnsureChangeRequestSnapshotsLocal.mockResolvedValueOnce({ success: false, errorCode: 'snapshot_unavailable' });
+    renderHarness(value => { api = value; });
+    await act(async () => { await api!.openRepo('/tmp/project'); });
+    act(() => { void api!.createChangeRequest({ sourceBranch: 'work', targetBranch: 'main', title: 'Update', body: '' }); });
+    await act(async () => { await api!.review.actions.open(42); });
+    await act(async () => { finish({ success: true, changeRequest: { number: 43 } }); });
+    expect(api!.isCreatingChangeRequest).toBe(false);
+    expect(api!.review.state.selectedChangeRequest?.number).toBe(42);
+    expect(GetChangeRequest).toHaveBeenCalledTimes(1);
+  });
+
   it.each([
     ['restores the same file when it is still listed', 'logic/Mixer.L5X', undefined, 'logic/Mixer.L5X'],
     ['leaves selection clear when only a differently spelled path is listed', 'logic/mixer.L5X', undefined, null],
@@ -352,29 +390,28 @@ describe('RepoContext project operations', () => {
       totalFiles: 2,
       isTruncated: false,
     });
-    GetChangeRequest.mockResolvedValue({
-      success: true,
-      changeRequest: { number: 42, baseRefName: 'main', headRefOid: 'head', isCrossRepository: false },
-    });
+    GetChangeRequest.mockResolvedValue({ success: true, changeRequest: reviewRequest });
     ListChangeRequestFiles.mockResolvedValueOnce(files(path));
     EnsureChangeRequestSnapshotsLocal.mockResolvedValue({ success: false, errorCode: 'snapshot_unavailable' });
     renderHarness(value => { api = value; });
     await act(async () => { await api!.openRepo('/tmp/project'); });
-    await act(async () => { await api!.selectChangeRequest(42); });
-    act(() => { api!.selectChangeRequestFile(path); });
+    await act(async () => { await api!.review.actions.open(42); });
+    expect(api!.review.state.changeRequestSnapshotError?.code).toBe('snapshot_unavailable');
+    expect(api!.review.state.changeRequestFiles).toEqual(files(path).files);
+    act(() => { api!.review.actions.selectFile(path); });
 
     let finishFiles!: (result: ReturnType<typeof files>) => void;
     ListChangeRequestFiles.mockReturnValueOnce(new Promise(resolve => { finishFiles = resolve; }));
-    let retrying!: Promise<void>;
-    act(() => { retrying = api!.selectChangeRequest(42, path); });
+    let retrying: Promise<void> | undefined;
+    act(() => { retrying = api!.review.actions.refresh(); });
     await waitFor(() => expect(ListChangeRequestFiles).toHaveBeenCalledTimes(2));
-    expect(api!.selectedChangeRequestFilePath).toBeNull();
-    if (laterSelection !== undefined) act(() => { api!.selectChangeRequestFile(laterSelection); });
+    expect(api!.review.state.selectedChangeRequestFilePath).toBeNull();
+    if (laterSelection !== undefined) act(() => { api!.review.actions.selectFile(laterSelection); });
     await act(async () => {
       finishFiles(files(listedPath));
       await retrying;
     });
-    expect(api!.selectedChangeRequestFilePath).toBe(expected);
+    expect(api!.review.state.selectedChangeRequestFilePath).toBe(expected);
   });
 
   it.each(['Controller.ACD', 'Controller.preview/RSLogix5000Content/Tags/Heartbeat.xml'])(

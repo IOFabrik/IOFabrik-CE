@@ -65,6 +65,20 @@ beforeEach(() => {
 });
 
 describe('bounded captured ACD comparison', () => {
+  it('compares a changed ST sidecar when its routine descriptor exceeds 10 MiB on both sides', async () => {
+    const descriptor = `<Routine Name="Logic" Type="ST"><STContent/><!--${'x'.repeat(10 * 1024 * 1024)}--></Routine>`;
+    const side = (value: number) => revision(value, undefined, { [routinePath]: descriptor });
+    const pair = ACDComparisonCapture.createFrom(capture(side(1), side(2), [stPath]));
+    open({ ...working(), repoPath: null, capture: { kind: 'acd', value: pair } });
+    const table = await screen.findByRole('table', { name: 'Structured Text comparison' }, { timeout: 15_000 });
+    expect(table).toHaveTextContent('Value := 1;');
+    expect(table).toHaveTextContent('Value := 2;');
+    expect(prepareBoundedPreviewComparison).toHaveBeenCalledWith(expect.objectContaining({
+      resourceLimits: { maxSourceBytes: 150_000_000 }, maxRevisionBytes: 300_000_000, maxDetailBytes: 600_000_000,
+    }));
+    expect(bridge.capture).not.toHaveBeenCalled();
+  }, 20_000);
+
   it('uses the normal Pretty and Raw views for a supplied capture', async () => {
     open({ ...working(`Projects/Plant.preview/${stPath}`), repoPath: null,
       capture: { kind: 'acd', value: ACDComparisonCapture.createFrom(capture()) } });
@@ -72,6 +86,22 @@ describe('bounded captured ACD comparison', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
     expect(await screen.findByRole('navigation', { name: 'Captured preview files' })).toBeVisible();
     expect(screen.getByRole('group', { name: 'Current original' })).toHaveTextContent(stPath);
+    expect(bridge.capture).not.toHaveBeenCalled();
+    expect(bridge.other).not.toHaveBeenCalled();
+  });
+
+  it('projects program properties for a supplied review and clears them when switching to an offline fixture', async () => {
+    const side = (value: number) => revision(value, undefined, {
+      [descriptorPath]: `<Program Name="P" Disabled="${value === 2}"><Description>Version ${value}</Description><Routines/></Program>`,
+    });
+    const pair = ACDComparisonCapture.createFrom(capture(side(1), side(2), [descriptorPath]));
+    const request = { ...working(pair.files[0].path), repoPath: null };
+    const view = open({ ...request, capture: { kind: 'acd', value: pair } });
+    expect(await screen.findByRole('region', { name: 'Current description' })).toHaveTextContent('Version 2');
+    expect(screen.getByRole('region', { name: 'Previous description' })).toHaveTextContent('Version 1');
+    view.rerender(<DiffRenderer {...request} capture={{ kind: 'acd', value: pair, readMode: 'bytes' }} />);
+    expect(screen.queryByRole('region', { name: 'Current description' })).not.toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Pretty is unavailable' })).toBeVisible();
     expect(bridge.capture).not.toHaveBeenCalled();
     expect(bridge.other).not.toHaveBeenCalled();
   });

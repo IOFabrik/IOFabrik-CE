@@ -15,7 +15,7 @@ import (
 )
 
 const (
-	maxCachedACDPreviewBytes   = 64 << 20
+	maxCachedACDPreviewBytes   = 2 * maxPreviewGroupBytes
 	maxCachedACDPreviews       = 128
 	maxACDPreviewHeaderBytes   = 16 << 10
 	maxACDPreviewMetadataBytes = 256 << 10

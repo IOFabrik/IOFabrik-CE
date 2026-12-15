@@ -115,9 +115,16 @@ export function Branches(repoPath: string): $CancellablePromise<$models.BranchLi
     });
 }
 
+export function CancelLocalRecovery(repo: string, token: string, revision: string): $CancellablePromise<$models.OperationResult> {
+    return $Call.ByID(1312080782, repo, token, revision).then(($result: any) => {
+        return $$createType0($result);
+    });
+}
+
 /**
  * CaptureACDComparison owns the complete selected project pair. No browsing cache,
- * SDK work, network download, or deferred content request participates in this query.
+ * SDK work or network download participates in this query. Large responses
+ * transfer their sealed fields separately before the viewer publishes the pair.
  */
 export function CaptureACDComparison(repoPath: string, request: $models.FileComparisonRequest): $CancellablePromise<$models.ACDComparisonCapture> {
     return $Call.ByID(535344579, repoPath, request).then(($result: any) => {
@@ -231,27 +238,6 @@ export function Clean(repoPath: string): $CancellablePromise<$models.OperationRe
 export function CleanDryRun(repoPath: string): $CancellablePromise<string[]> {
     return $Call.ByID(2863610719, repoPath).then(($result: any) => {
         return $$createType5($result);
-    });
-}
-
-/**
- * ClearChangeRequestSnapshot removes the snapshot refs for a single request,
- * used when a previously selected request is merged or closed upstream.
- */
-export function ClearChangeRequestSnapshot(repoPath: string, $number: number): $CancellablePromise<$models.OperationResult> {
-    return $Call.ByID(3054691234, repoPath, $number).then(($result: any) => {
-        return $$createType0($result);
-    });
-}
-
-/**
- * ClearChangeRequestSnapshots removes every Change Request snapshot ref for a
- * repository. Call this on repository open as well as close: a crash otherwise
- * leaves refs behind that anchor objects indefinitely.
- */
-export function ClearChangeRequestSnapshots(repoPath: string): $CancellablePromise<$models.OperationResult> {
-    return $Call.ByID(1891410435, repoPath).then(($result: any) => {
-        return $$createType0($result);
     });
 }
 
@@ -480,6 +466,12 @@ export function EnsureOriginLFSForRef(repoPath: string, ref: string): $Cancellab
     });
 }
 
+export function FinishLocalRecovery(repo: string, token: string, revision: string): $CancellablePromise<$models.OperationResult> {
+    return $Call.ByID(789483389, repo, token, revision).then(($result: any) => {
+        return $$createType0($result);
+    });
+}
+
 /**
  * GetBisectState returns information about the current bisect session.
  */
@@ -556,13 +548,19 @@ export function GetGitVersion(): $CancellablePromise<$models.GitVersion | null> 
     });
 }
 
+export function GetLocalRecovery(repo: string): $CancellablePromise<$models.LocalRecoveryReview> {
+    return $Call.ByID(2008445472, repo).then(($result: any) => {
+        return $$createType20($result);
+    });
+}
+
 /**
  * GetMergeState detects if the repository is in any stuck/interrupted state.
  * Checks for: merge, rebase, cherry-pick, revert, bisect, AM, detached HEAD, and stale locks.
  */
 export function GetMergeState(repoPath: string): $CancellablePromise<$models.MergeState> {
     return $Call.ByID(1215814305, repoPath).then(($result: any) => {
-        return $$createType20($result);
+        return $$createType21($result);
     });
 }
 
@@ -572,7 +570,7 @@ export function GetMergeState(repoPath: string): $CancellablePromise<$models.Mer
  */
 export function GetParentBranch(repoPath: string): $CancellablePromise<$models.ParentBranchResult> {
     return $Call.ByID(3624278064, repoPath).then(($result: any) => {
-        return $$createType21($result);
+        return $$createType22($result);
     });
 }
 
@@ -581,7 +579,7 @@ export function GetParentBranch(repoPath: string): $CancellablePromise<$models.P
  */
 export function GetRecentCommits(repoPath: string, limit: number): $CancellablePromise<$models.CommitInfo[]> {
     return $Call.ByID(3126670883, repoPath, limit).then(($result: any) => {
-        return $$createType23($result);
+        return $$createType24($result);
     });
 }
 
@@ -638,7 +636,7 @@ export function IsDetachedHead(repoPath: string): $CancellablePromise<boolean> {
 
 export function ListMergeReviewFiles(repoPath: string, targetBranch: string, sourceBranch: string): $CancellablePromise<$models.MergeReviewFile[]> {
     return $Call.ByID(2807147219, repoPath, targetBranch, sourceBranch).then(($result: any) => {
-        return $$createType25($result);
+        return $$createType26($result);
     });
 }
 
@@ -668,7 +666,7 @@ export function MoveFile(repoPath: string, source: string, destination: string):
  */
 export function OriginRemoteBranches(repoPath: string): $CancellablePromise<$models.RemoteBranch[]> {
     return $Call.ByID(565200448, repoPath).then(($result: any) => {
-        return $$createType27($result);
+        return $$createType28($result);
     });
 }
 
@@ -687,12 +685,48 @@ export function OriginTrackingUpstream(repoPath: string, branch: string): $Cance
 }
 
 /**
+ * PrepareChangeRequestMerge uses the same isolated merge as local review.
+ * A request has no checkout requirement, saved choices or apply session.
+ */
+export function PrepareChangeRequestMerge(repoPath: string, snapshot: $models.ChangeRequestSnapshot, files: $models.GitHubChangeRequestFile[]): $CancellablePromise<$models.ChangeRequestMerge> {
+    return $Call.ByID(530345752, repoPath, snapshot, files).then(($result: any) => {
+        return $$createType29($result);
+    });
+}
+
+/**
  * ProjectCapturedACDPreviewXML derives bounded selected content from the exact
  * bytes already owned by a comparison. It has no filesystem, Git, SDK, cache, or
  * revision lookup, so an older comparison cannot read a newer working file.
  */
 export function ProjectCapturedACDPreviewXML(contentBase64: string, request: $models.ACDPreviewXMLProjectionRequest): $CancellablePromise<string> {
     return $Call.ByID(120188784, contentBase64, request);
+}
+
+/**
+ * ProjectCapturedACDPreviewXMLChunk accepts complete base64 groups in order.
+ * The first call returns an opaque ID. An empty chunk abandons that ID. Only
+ * the final call projects the assembled original, using the supplied request.
+ */
+export function ProjectCapturedACDPreviewXMLChunk(id: string, offset: number, chunk: string, final: boolean, request: $models.ACDPreviewXMLProjectionRequest): $CancellablePromise<string> {
+    return $Call.ByID(1771352173, id, offset, chunk, final, request);
+}
+
+/**
+ * ReadACDComparisonField consumes one field in order. Pass -1 to abandon a transfer.
+ */
+export function ReadACDComparisonField(id: string, field: number): $CancellablePromise<string> {
+    return $Call.ByID(1642354407, id, field);
+}
+
+/**
+ * ReadChangeRequestMedia reads a captured blob or its verified local LFS
+ * payload. The current checkout's attributes and smudge filters do not apply.
+ */
+export function ReadChangeRequestMedia(repoPath: string, ref: string, path: string): $CancellablePromise<$models.FileBase64Result> {
+    return $Call.ByID(2531425343, repoPath, ref, path).then(($result: any) => {
+        return $$createType17($result);
+    });
 }
 
 /**
@@ -703,7 +737,7 @@ export function ProjectCapturedACDPreviewXML(contentBase64: string, request: $mo
  */
 export function ReadFileAtRevision(repoPath: string, filePath: string, revision: string): $CancellablePromise<$models.FileContentResult> {
     return $Call.ByID(3100954298, repoPath, filePath, revision).then(($result: any) => {
-        return $$createType28($result);
+        return $$createType30($result);
     });
 }
 
@@ -713,7 +747,27 @@ export function ReadFileAtRevision(repoPath: string, filePath: string, revision:
  */
 export function ReadFileAtRevisionLarge(repoPath: string, filePath: string, revision: string): $CancellablePromise<$models.FileContentResult> {
     return $Call.ByID(681730373, repoPath, filePath, revision).then(($result: any) => {
-        return $$createType28($result);
+        return $$createType30($result);
+    });
+}
+
+/**
+ * RecoverChangeRequestReviews runs on project open. Leave unmarked refs,
+ * unknown marker formats and reviews held by another instance untouched.
+ */
+export function RecoverChangeRequestReviews(repoPath: string): $CancellablePromise<$models.OperationResult> {
+    return $Call.ByID(3488466450, repoPath).then(($result: any) => {
+        return $$createType0($result);
+    });
+}
+
+/**
+ * ReleaseChangeRequestReview retires only this instance's capture. The
+ * frontend releases it after file reads finish. A merge can still be running.
+ */
+export function ReleaseChangeRequestReview(repoPath: string, handle: string): $CancellablePromise<$models.OperationResult> {
+    return $Call.ByID(1857430870, repoPath, handle).then(($result: any) => {
+        return $$createType0($result);
     });
 }
 
@@ -876,6 +930,12 @@ export function ResolveConflictWithDecisions(repoPath: string, filePath: string,
     });
 }
 
+export function ResolveRecoveryFile(repo: string, token: string, revision: string, path: string, side: string): $CancellablePromise<$models.OperationResult> {
+    return $Call.ByID(2559615465, repo, token, revision, path, side).then(($result: any) => {
+        return $$createType0($result);
+    });
+}
+
 /**
  * Restore reverts a file to its HEAD state, discarding working tree changes.
  * Does NOT affect staged changes - use Unstage first if needed.
@@ -936,7 +996,7 @@ export function SetRepoEventBus(bus: $models.RepoEventBus | null): $CancellableP
  */
 export function ShowCommit(repoPath: string, hash: string): $CancellablePromise<$models.CommitDetail> {
     return $Call.ByID(2156221748, repoPath, hash).then(($result: any) => {
-        return $$createType29($result);
+        return $$createType31($result);
     });
 }
 
@@ -1041,7 +1101,7 @@ export function StashDrop(repoPath: string, index: number, confirm: boolean): $C
  */
 export function StashList(repoPath: string): $CancellablePromise<$models.StashEntry[]> {
     return $Call.ByID(1996596753, repoPath).then(($result: any) => {
-        return $$createType31($result);
+        return $$createType33($result);
     });
 }
 
@@ -1069,7 +1129,7 @@ export function StashPush(repoPath: string, message: string): $CancellablePromis
  */
 export function Status(repoPath: string): $CancellablePromise<$models.RepoStatus> {
     return $Call.ByID(494893774, repoPath).then(($result: any) => {
-        return $$createType32($result);
+        return $$createType34($result);
     });
 }
 
@@ -1121,16 +1181,18 @@ const $$createType16 = $Create.Array($$createType15);
 const $$createType17 = $models.FileBase64Result.createFrom;
 const $$createType18 = $models.GitVersion.createFrom;
 const $$createType19 = $Create.Nullable($$createType18);
-const $$createType20 = $models.MergeState.createFrom;
-const $$createType21 = $models.ParentBranchResult.createFrom;
-const $$createType22 = $models.CommitInfo.createFrom;
-const $$createType23 = $Create.Array($$createType22);
-const $$createType24 = $models.MergeReviewFile.createFrom;
-const $$createType25 = $Create.Array($$createType24);
-const $$createType26 = $models.RemoteBranch.createFrom;
-const $$createType27 = $Create.Array($$createType26);
-const $$createType28 = $models.FileContentResult.createFrom;
-const $$createType29 = $models.CommitDetail.createFrom;
-const $$createType30 = $models.StashEntry.createFrom;
-const $$createType31 = $Create.Array($$createType30);
-const $$createType32 = $models.RepoStatus.createFrom;
+const $$createType20 = $models.LocalRecoveryReview.createFrom;
+const $$createType21 = $models.MergeState.createFrom;
+const $$createType22 = $models.ParentBranchResult.createFrom;
+const $$createType23 = $models.CommitInfo.createFrom;
+const $$createType24 = $Create.Array($$createType23);
+const $$createType25 = $models.MergeReviewFile.createFrom;
+const $$createType26 = $Create.Array($$createType25);
+const $$createType27 = $models.RemoteBranch.createFrom;
+const $$createType28 = $Create.Array($$createType27);
+const $$createType29 = $models.ChangeRequestMerge.createFrom;
+const $$createType30 = $models.FileContentResult.createFrom;
+const $$createType31 = $models.CommitDetail.createFrom;
+const $$createType32 = $models.StashEntry.createFrom;
+const $$createType33 = $Create.Array($$createType32);
+const $$createType34 = $models.RepoStatus.createFrom;

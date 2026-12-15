@@ -5,31 +5,23 @@
 package services
 
 import (
-	"bytes"
 	"context"
+	"encoding/base64"
+	"encoding/hex"
 	"fmt"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
+
+	"iofabrik/internal/acdpair"
 )
 
 const (
-	// changeRequestRefNamespace holds the private refs a Change Request is
-	// compared against. These refs are deliberately outside refs/heads and
-	// refs/remotes so they never appear as branches to the user.
-	changeRequestRefNamespace = "refs/iofabrik/change-requests"
-
 	// Snapshot fetches routinely exceed the 30-second CommandRunner default on
 	// the large binary repositories this product targets.
 	changeRequestFetchTimeout = 10 * time.Minute
 	changeRequestLFSTimeout   = 10 * time.Minute
-
-	// changeRequestMaxSideBytes caps a single comparison side. Binary sides
-	// cross the Wails bridge as base64 inside JSON (roughly 1.33x the file)
-	// and are then copied into a UTF-16 JavaScript string, so an uncapped
-	// large asset freezes or crashes the window instead of rendering.
-	changeRequestMaxSideBytes int64 = 64 << 20
 
 	// changeRequestPointerProbeBytes matches isLFSPointer's own ceiling. Blobs
 	// larger than this are never LFS pointers, so we avoid reading them.
@@ -43,7 +35,8 @@ const (
 // ChangeRequestSnapshot records the local refs that retain a Change Request's
 // commits and the object IDs that identify the exact comparison.
 type ChangeRequestSnapshot struct {
-	Number int `json:"number"`
+	Handle string `json:"handle"`
+	Number int    `json:"number"`
 
 	// HeadRef mirrors GitHub's refs/pull/<n>/head.
 	HeadRef string `json:"headRef"`
@@ -111,38 +104,10 @@ type ChangeRequestFileContentResult struct {
 // Per-repository serialization
 // ============================================================================
 
-// lockChangeRequestRepo acquires the per-repository lock and returns its
-// release function.
-//
-// This lock lives in the backend on purpose. A React-side operation lock cannot
-// serialize against RepositorySettingsService, which runs auto-fetch, LFS fetch,
-// and maintenance from Go timers. It delegates to the shared repository
-// coordinator so linked worktrees of one repository serialize together.
+// Serialize short publication and cleanup steps with other repository
+// operations, including maintenance in linked worktrees.
 func lockChangeRequestRepo(repoPath string) func() {
 	return sharedRepositoryCoordinator.lockRepo(repoPath)
-}
-
-// ============================================================================
-// Ref naming
-// ============================================================================
-
-func changeRequestRefPrefix(number int) string {
-	return changeRequestRefNamespace + "/" + strconv.Itoa(number)
-}
-
-func changeRequestHeadRef(number int) string {
-	return changeRequestRefPrefix(number) + "/head"
-}
-
-// changeRequestBaseTipRef retains the fetched base branch tip. It is kept
-// rather than discarded so a later phase can tell the user that the target
-// branch has moved since the request was opened.
-func changeRequestBaseTipRef(number int) string {
-	return changeRequestRefPrefix(number) + "/basetip"
-}
-
-func changeRequestBaseRef(number int) string {
-	return changeRequestRefPrefix(number) + "/base"
 }
 
 // ============================================================================
@@ -202,27 +167,33 @@ func (g *GitService) EnsureChangeRequestSnapshotsLocal(
 		)
 	}
 
-	unlock := lockChangeRequestRepo(repoPath)
-	defer unlock()
+	if !g.runner.RunGit(repoPath, "check-ref-format", "refs/heads/"+baseRefName).Success {
+		return changeRequestSnapshotFailure(GitHubChangeRequestErrorSnapshotUnavailable, "Check the target branch and try again.")
+	}
+	review, err := g.newChangeRequestReview(repoPath)
+	if err != nil {
+		return changeRequestSnapshotFailure(GitHubChangeRequestErrorSnapshotUnavailable, "Could not start this review. Try again.")
+	}
+	defer func() {
+		if !snapshotResult.Success {
+			g.disposeChangeRequestReview(review)
+		}
+	}()
 
-	// The snapshot fetch uses the git transport, so gh's API session alone does
-	// not authorize a private-repository fetch.
-	g = g.forGitOperation()
-
-	headRef := changeRequestHeadRef(number)
-	baseTipRef := changeRequestBaseTipRef(number)
-	baseRef := changeRequestBaseRef(number)
+	prefix := changeRequestRefPrefix(review.snapshot.Handle)
+	headRef, baseTipRef, baseRef := prefix+"/head", prefix+"/basetip", prefix+"/base"
 
 	ctx, cancel := context.WithTimeout(context.Background(), changeRequestFetchTimeout)
 	defer cancel()
 
-	// --prune is deliberately omitted: with explicit single-destination
-	// refspecs it achieves nothing and only adds risk.
-	fetchResult := g.runner.RunWithContext(
+	// Do not let the configured origin mapping or fetch.prune update Sync's
+	// remote-tracking refs. Only this review's destinations may change.
+	fetchResult := g.forGitOperation().runner.RunWithContext(
 		ctx,
 		repoPath,
 		GitPath(),
-		"fetch", "--no-tags", "--atomic", "origin",
+		"fetch", "--no-tags", "--atomic", "--no-write-fetch-head", "--refmap=", "--no-prune",
+		"--no-auto-maintenance", "--no-write-commit-graph", "--no-recurse-submodules", "origin",
 		fmt.Sprintf("+refs/pull/%d/head:%s", number, headRef),
 		"+refs/heads/"+baseRefName+":"+baseTipRef,
 	)
@@ -233,6 +204,10 @@ func (g *GitService) EnsureChangeRequestSnapshotsLocal(
 		)
 	}
 
+	// A stalled download must not block a newer review or Sync. Fetch writes
+	// only the new handle's refs. Coordinate publication after it finishes.
+	unlock := lockChangeRequestRepo(repoPath)
+	defer unlock()
 	headOID, headResolved := g.resolveChangeRequestCommit(repoPath, headRef)
 	if !headResolved {
 		return changeRequestSnapshotFailure(
@@ -257,7 +232,7 @@ func (g *GitService) EnsureChangeRequestSnapshotsLocal(
 		)
 	}
 
-	mergeBaseResult := g.runner.RunGit(repoPath, "merge-base", headOID, baseTipOID)
+	mergeBaseResult := g.runner.RunGit(repoPath, "--no-replace-objects", "merge-base", headOID, baseTipOID)
 	mergeBaseOID := trimOutput(mergeBaseResult.Stdout)
 	if !mergeBaseResult.Success || mergeBaseOID == "" {
 		return changeRequestSnapshotFailure(
@@ -266,83 +241,23 @@ func (g *GitService) EnsureChangeRequestSnapshotsLocal(
 		)
 	}
 
-	if updateResult := g.runner.RunGit(repoPath, "update-ref", baseRef, mergeBaseOID); !updateResult.Success {
+	if !g.runner.RunGit(repoPath, "update-ref", "--no-deref", baseRef, mergeBaseOID).Success {
 		return changeRequestSnapshotFailure(
 			GitHubChangeRequestErrorSnapshotUnavailable,
-			"IOFabrik could not prepare this Change Request for comparison: "+getErrorMessage(updateResult),
+			"IOFabrik could not prepare this Change Request for comparison. Try again.",
 		)
 	}
 
+	review.snapshot = ChangeRequestSnapshot{
+		Handle: review.snapshot.Handle, Number: number, HeadRef: headRef, BaseRef: baseRef,
+		HeadOID: headOID, BaseOID: mergeBaseOID, BaseTipOID: baseTipOID,
+	}
+	if !g.publishChangeRequestReview(review) {
+		return changeRequestSnapshotFailure(GitHubChangeRequestErrorSnapshotUnavailable, "This project is closing.")
+	}
 	return ChangeRequestSnapshotResult{
-		Success: true,
-		Message: "Change Request is ready to review",
-		Snapshot: ChangeRequestSnapshot{
-			Number:     number,
-			HeadRef:    headRef,
-			BaseRef:    baseRef,
-			HeadOID:    headOID,
-			BaseOID:    mergeBaseOID,
-			BaseTipOID: baseTipOID,
-		},
+		Success: true, Message: "Change Request is ready to review", Snapshot: review.snapshot,
 	}
-}
-
-// ClearChangeRequestSnapshots removes every Change Request snapshot ref for a
-// repository. Call this on repository open as well as close: a crash otherwise
-// leaves refs behind that anchor objects indefinitely.
-func (g *GitService) ClearChangeRequestSnapshots(repoPath string) OperationResult {
-	return g.deleteChangeRequestRefs(repoPath, changeRequestRefNamespace)
-}
-
-// ClearChangeRequestSnapshot removes the snapshot refs for a single request,
-// used when a previously selected request is merged or closed upstream.
-func (g *GitService) ClearChangeRequestSnapshot(repoPath string, number int) OperationResult {
-	if number <= 0 {
-		return failedOp("A Change Request number is required")
-	}
-	return g.deleteChangeRequestRefs(repoPath, changeRequestRefPrefix(number))
-}
-
-// deleteChangeRequestRefs deletes refs under a prefix in a single batch.
-//
-// CommandRunner executes through os/exec with no shell, so a `for-each-ref |
-// xargs update-ref -d` pipeline is not available. The refs are listed, then
-// deleted with one `update-ref --stdin` batch.
-func (g *GitService) deleteChangeRequestRefs(repoPath string, refPrefix string) OperationResult {
-	if strings.TrimSpace(repoPath) == "" {
-		return failedOp("Repository path is required")
-	}
-
-	unlock := lockChangeRequestRepo(repoPath)
-	defer unlock()
-
-	listResult := g.runner.RunGit(repoPath, "for-each-ref", "--format=%(refname)", refPrefix)
-	if !listResult.Success {
-		return failedOp("Failed to list Change Request snapshots: " + getErrorMessage(listResult))
-	}
-
-	var batch bytes.Buffer
-	deleted := 0
-	for _, line := range strings.Split(listResult.Stdout, "\n") {
-		ref := strings.TrimSpace(line)
-		// Guard against ever deleting outside the private namespace.
-		if !strings.HasPrefix(ref, changeRequestRefNamespace+"/") {
-			continue
-		}
-		batch.WriteString("delete " + ref + "\n")
-		deleted++
-	}
-
-	if deleted == 0 {
-		return successOp("No Change Request snapshots to remove")
-	}
-
-	deleteResult := g.runner.RunWithStdin(repoPath, batch.String(), GitPath(), "update-ref", "--stdin")
-	if !deleteResult.Success {
-		return failedOp("Failed to remove Change Request snapshots: " + getErrorMessage(deleteResult))
-	}
-
-	return successOp(fmt.Sprintf("Removed %d Change Request snapshot reference(s)", deleted))
 }
 
 // ============================================================================
@@ -379,13 +294,12 @@ func (g *GitService) EnsureChangeRequestFileContent(
 		return ChangeRequestFileContentResult{
 			Error:        "Repository path is required",
 			ErrorCode:    GitHubChangeRequestErrorInternal,
-			MaxSizeBytes: changeRequestMaxSideBytes,
+			MaxSizeBytes: maxViewerBytes,
 		}
 	}
 
-	unlock := lockChangeRequestRepo(repoPath)
-	defer unlock()
-
+	// Pinned commits and the content-addressed LFS cache do not mutate the
+	// index or any branch. Keep network waits out of the coordinator.
 	g = g.forGitOperation()
 	oldSide := g.inspectChangeRequestFileSide(repoPath, oldRef, oldPath)
 	newSide := g.inspectChangeRequestFileSide(repoPath, newRef, newPath)
@@ -394,7 +308,7 @@ func (g *GitService) EnsureChangeRequestFileContent(
 		Success:      true,
 		OldSide:      oldSide,
 		NewSide:      newSide,
-		MaxSizeBytes: changeRequestMaxSideBytes,
+		MaxSizeBytes: maxViewerBytes,
 	}
 
 	switch {
@@ -435,7 +349,7 @@ func (g *GitService) inspectChangeRequestFileSide(repoPath string, ref string, p
 	}
 
 	relPath := filepath.ToSlash(strings.TrimPrefix(path, "./"))
-	blobResult := g.runner.RunGit(repoPath, "rev-parse", "--verify", "--quiet", ref+":"+relPath)
+	blobResult := g.runner.RunGit(repoPath, "--no-replace-objects", "rev-parse", "--verify", "--quiet", "--end-of-options", ref+":"+relPath)
 	blobOID := trimOutput(blobResult.Stdout)
 	if !blobResult.Success || blobOID == "" {
 		// Absent side: normal for additions and deletions.
@@ -443,7 +357,7 @@ func (g *GitService) inspectChangeRequestFileSide(repoPath string, ref string, p
 	}
 	side.Exists = true
 
-	sizeResult := g.runner.RunGit(repoPath, "cat-file", "-s", blobOID)
+	sizeResult := g.runner.RunGit(repoPath, "--no-replace-objects", "cat-file", "-s", blobOID)
 	if sizeResult.Success {
 		if parsed, err := strconv.ParseInt(trimOutput(sizeResult.Stdout), 10, 64); err == nil {
 			side.Size = parsed
@@ -452,7 +366,7 @@ func (g *GitService) inspectChangeRequestFileSide(repoPath string, ref string, p
 
 	// Only blobs small enough to be a pointer are read back.
 	if side.Size > 0 && side.Size <= changeRequestPointerProbeBytes {
-		if data, err := g.runner.RunGitRaw(repoPath, "cat-file", "blob", blobOID); err == nil && isLFSPointer(data) {
+		if data, err := g.runner.RunGitRaw(repoPath, "--no-replace-objects", "cat-file", "blob", blobOID); err == nil && isLFSPointer(data) {
 			side.IsLFS = true
 			if realSize, ok := parseLFSPointerSize(data); ok {
 				side.Size = realSize
@@ -460,7 +374,7 @@ func (g *GitService) inspectChangeRequestFileSide(repoPath string, ref string, p
 		}
 	}
 
-	if side.Size > changeRequestMaxSideBytes {
+	if side.Size > maxViewerBytes {
 		side.TooLarge = true
 		return side
 	}
@@ -470,6 +384,47 @@ func (g *GitService) inspectChangeRequestFileSide(repoPath string, ref string, p
 	}
 
 	return side
+}
+
+// ReadChangeRequestMedia reads a captured blob or its verified local LFS
+// payload. The current checkout's attributes and smudge filters do not apply.
+func (g *GitService) ReadChangeRequestMedia(ctx context.Context, repoPath, ref, path string) FileBase64Result {
+	failed := FileBase64Result{Error: "Could not verify this file. Try again or open the Change Request on GitHub."}
+	name, err := comparisonPath(repoPath, path)
+	if err != nil || name != path || (len(ref) != 40 && len(ref) != 64) {
+		return failed
+	}
+	if _, err := hex.DecodeString(ref); err != nil {
+		return failed
+	}
+	read := GitService{runner: g.runner.forMergeRead()}
+	entry := read.comparisonGit(ctx, repoPath, "ls-tree", "-l", "-z", ref, "--", ":(literal)"+name)
+	header, found, ok := strings.Cut(strings.TrimSuffix(entry.Stdout, "\x00"), "\t")
+	fields := strings.Fields(header)
+	if !entry.Success || !ok || found != name || len(fields) != 4 || fields[1] != "blob" || fields[0] == "120000" {
+		return failed
+	}
+	size, err := strconv.ParseInt(fields[3], 10, 64)
+	if err != nil || size < 0 || size > maxViewerBytes {
+		return failed
+	}
+	data, err := read.comparisonViewerBytes(ctx, repoPath, "cat-file", "blob", fields[2])
+	if err != nil || int64(len(data)) != size {
+		return failed
+	}
+	if pointer, present, err := acdpair.LFSPointer(data); present {
+		if err != nil {
+			return failed
+		}
+		data, err = read.comparisonLocalLFSPayload(ctx, repoPath, pointer)
+		if err != nil {
+			return failed
+		}
+	} else if isLFSPointer(data) {
+		return failed
+	}
+	return FileBase64Result{Success: true, Data: base64.StdEncoding.EncodeToString(data),
+		Size: int64(len(data)), MimeType: mimeTypeFromExt(filepath.Ext(name))}
 }
 
 // hydrateChangeRequestLFSObject fetches the LFS objects for one path at one ref
@@ -513,7 +468,7 @@ func parseLFSPointerSize(data []byte) (int64, bool) {
 // ============================================================================
 
 func (g *GitService) resolveChangeRequestCommit(repoPath string, ref string) (string, bool) {
-	result := g.runner.RunGit(repoPath, "rev-parse", "--verify", "--quiet", ref+"^{commit}")
+	result := g.runner.RunGit(repoPath, "--no-replace-objects", "rev-parse", "--verify", "--quiet", ref+"^{commit}")
 	oid := trimOutput(result.Stdout)
 	if !result.Success || oid == "" {
 		return "", false

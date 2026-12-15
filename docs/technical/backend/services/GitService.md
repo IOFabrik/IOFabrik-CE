@@ -84,6 +84,10 @@ leave shared branches unchanged.
 | `CompleteMerge(repoPath, message)` | Save a completed merge |
 | `GetMergeState(repoPath)` | Inspect active or interrupted repository operations |
 | `GetConflictedFiles(repoPath)` | List files with unresolved conflicts |
+| `GetLocalRecovery` | Read the original versions and staged choices for the current operation |
+| `ResolveRecoveryFile` | Stage one verified whole-file choice |
+| `FinishLocalRecovery` | Finish the reviewed local merge or restore |
+| `CancelLocalRecovery` | Restore the original checkout after confirmation |
 
 Merge checks compare the saved commits of two local branches. A remote
 tracking ref cannot substitute for either branch. Before switching branches,
@@ -150,6 +154,18 @@ checks UTF-8, XML 1.0 characters and declarations, duplicate attributes, depth,
 input and output size, streaming work, cancellation, and its deadline.
 It leaves the supplied original and signed inventory unchanged.
 
+Large ACD comparisons use two bounded transfers. For responses with more
+than 64 MiB of payload, `ReadACDComparisonField` delivers each large field
+from the sealed capture in order. The viewer finishes the transfer before
+publishing the comparison. Verified originals appear once per revision.
+Raw carries separate bytes only where the physical source needs them.
+
+When an XML projection request exceeds 16 MiB of base64, the viewer sends
+ordered chunks with `ProjectCapturedACDPreviewXMLChunk`. The last call validates
+and projects the entire XML under the same limits as the single-call method.
+Each direction allows two pending transfers. Completion, abandonment or
+30 seconds of inactivity releases the transfer.
+
 ### Interrupted operation recovery
 
 | Method | Purpose |
@@ -193,7 +209,7 @@ type BranchInfo struct {
 
 ## Workflow decisions
 
-The frontend defaults explicit merge review to a squash merge. Save Changes uses an isolated candidate index to commit selected files while preserving unrelated staged entries. Users do not need a separate staging step.
+[IntegrationSessionService](IntegrationSessionService.md#local-merge-review) owns the explicit local squash workflow. Save Changes uses an isolated candidate index to commit selected files while preserving unrelated staged entries.
 
 ### Default branch protection
 

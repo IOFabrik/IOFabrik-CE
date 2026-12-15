@@ -193,6 +193,14 @@ func (r *CommandRunner) previewCommandLease(workDir, name string, args []string)
 		if len(args) == 3 && (args[1] == "-q" || args[1] == "--quiet" || args[1] == "--short") && args[2] == "HEAD" {
 			return func() {}, nil
 		}
+		if len(args) == 4 && args[1] == "--quiet" && args[2] == "--no-recurse" &&
+			(args[3] == "HEAD" || strings.HasPrefix(args[3], "refs/heads/")) {
+			return func() {}, nil
+		}
+	case "worktree":
+		if len(args) == 4 && args[1] == "list" && args[2] == "--porcelain" && args[3] == "-z" {
+			return func() {}, nil
+		}
 	}
 	if r.projectWrite != nil && !r.localRead {
 		switch command {

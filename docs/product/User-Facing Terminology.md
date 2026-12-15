@@ -15,7 +15,7 @@ Use these terms in buttons, toasts, errors, tooltips, and documentation shown to
 | **Rewind** | Reset to `HEAD` and clean untracked files | `GitService.ResetHardHead()` | Discard uncommitted work and return to the last saved snapshot. Requires confirmation. |
 | **Undo last save** | `git reset --soft HEAD~1` | `GitService.ResetSoftHead()` | Remove the latest save and keep its changes staged for editing. Requires confirmation. |
 | **Discard All** | Unstage, restore tracked files, and clean untracked files | `GitService.DiscardAll()` | Permanently remove local changes |
-| **Merge** | `git merge --squash` | `GitService.StartMergeWithOptions()` | Squash merge by default |
+| **Merge** | Save the whole reviewed branch as one squash commit | `IntegrationSessionService.ApplyLocalMergeReview()` | Saves on the selected local target and keeps the source checked out |
 | **New Task** / **New Branch** | `git checkout -b <name>` | `GitService.CreateBranchAndCheckout()` | Create a new line of work |
 | **Switch Task** | `git checkout <branch>` | `GitService.CheckoutBranch()` | Move to a different line of work |
 | **Saved Work** | `git stash` | `GitService.StashPush()` | Temporarily set aside changes |

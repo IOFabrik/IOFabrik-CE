@@ -26,12 +26,15 @@ type SessionReview struct {
 }
 
 type SessionReviewFile struct {
-	Path       string               `json:"path"`
-	Conflicted bool                 `json:"conflicted"`
-	Base       SessionReviewVersion `json:"base"`
-	Current    SessionReviewVersion `json:"current"`
-	Incoming   SessionReviewVersion `json:"incoming"`
-	Choice     string               `json:"choice,omitempty"`
+	Path         string                `json:"path"`
+	Conflicted   bool                  `json:"conflicted"`
+	Base         SessionReviewVersion  `json:"base"`
+	Current      SessionReviewVersion  `json:"current"`
+	Incoming     SessionReviewVersion  `json:"incoming"`
+	Choice       string                `json:"choice,omitempty"`
+	PreviousPath string                `json:"previousPath,omitempty"`
+	Status       string                `json:"status,omitempty"`
+	Merged       *SessionReviewVersion `json:"merged,omitempty"`
 }
 
 type SessionReviewVersion struct {
@@ -287,52 +290,13 @@ func readReviewInputs(runner *CommandRunner, session integrationSession) (review
 	for _, file := range files {
 		in.stages[file.path] = file.stages
 	}
-	in.findReviewRenames(&git, repo)
-	return in, nil
-}
-
-// Git puts the three stages of a rename/edit conflict at the new path.
-// Only follow a rename when every stage matches its original tree exactly.
-func (in *reviewInputs) findReviewRenames(git *CommandRunner, repo string) {
-	in.renames = make(map[string][3]string)
-	for side := 1; side <= 2; side++ {
-		other := 3 - side
-		needed := false
-		for name, stages := range in.stages {
-			if len(stages) == 3 && in.trees[0].objects[name] == "" && in.trees[side].objects[name] != "" && in.trees[other].objects[name] == "" {
-				needed = true
-				break
-			}
-		}
-		if !needed {
-			continue
-		}
-		changes, err := (&GitService{runner: git}).comparisonFiles(context.Background(), repo, in.refs[0], in.refs[side])
-		if err != nil {
-			continue
-		}
-		for _, change := range changes {
-			old, name := change.OldPath, change.Path
-			if change.Status != "renamed" || len(in.stages[name]) != 3 || !utf8.ValidString(old) ||
-				in.stages[old] != nil || in.trees[other].objects[name] != "" ||
-				acdpair.Eligible(path.Base(old)) || acdpair.Eligible(path.Base(name)) ||
-				reviewOwner(old, in.owners) != old || reviewOwner(name, in.owners) != name {
-				continue
-			}
-			paths := [3]string{old, old, old}
-			paths[side] = name
-			valid := true
-			for i, source := range paths {
-				stage := in.stages[name][i+1]
-				if stage.oid != in.trees[i].objects[source] || stage.mode != in.trees[i].files[source].Mode {
-					valid = false
-				}
-			}
-			if valid {
-				in.renames[name] = paths
-			}
+	in.renames = session.Plan.Renames
+	for name, paths := range in.renames {
+		if reviewOwner(name, in.owners) != name || reviewOwner(paths[0], in.owners) != paths[0] {
+			return in, fmt.Errorf(syncLocations)
 		}
 	}
+	return in, nil
 }
 
 func (in *reviewInputs) version(name string, i int, verify bool) SessionReviewVersion {
@@ -388,7 +352,15 @@ func (in *reviewInputs) version(name string, i int, verify bool) SessionReviewVe
 	return v
 }
 
-func captureSessionReview(runner *CommandRunner, session *integrationSession) error {
+func sessionVersion(version LocalMergeVersion) SessionReviewVersion {
+	result := SessionReviewVersion{State: version.State, Path: version.Path, Ref: version.Ref, Fingerprint: version.Fingerprint}
+	if version.State == "present" {
+		result.Mode, result.Fingerprint, _ = strings.Cut(version.Fingerprint, ":")
+	}
+	return result
+}
+
+func captureSessionReview(runner *CommandRunner, session *integrationSession, prepared *preparedMerge) error {
 	if session.Plan == nil {
 		return fmt.Errorf(reviewUnreadable)
 	}
@@ -404,32 +376,37 @@ func captureSessionReview(runner *CommandRunner, session *integrationSession) er
 	if err != nil {
 		return err
 	}
-	changed := make(map[string]bool)
-	resultDiff := []string{in.refs[1], session.Plan.Tree}
-	for _, args := range [][]string{{in.refs[0], in.refs[2]}, resultDiff} {
-		diff := runner.RunGit(repo, append([]string{"diff", "--name-only", "--no-ext-diff", "--no-renames", "-z"}, args...)...)
-		if !diff.Success {
-			return fmt.Errorf(reviewUnreadable)
-		}
-		for _, name := range strings.Split(diff.Stdout, "\x00") {
-			if name == "" {
-				continue
+	files := make(map[string]SessionReviewFile)
+	for _, change := range prepared.Files {
+		name := reviewOwner(change.Path, in.owners)
+		file := files[name]
+		if change.Path == name {
+			file.Path, file.Status, file.PreviousPath = name, change.Status, change.PreviousPath
+			file.Base, file.Current, file.Incoming = sessionVersion(change.Base), sessionVersion(change.Current), sessionVersion(change.Incoming)
+			if change.Merged != nil {
+				merged := sessionVersion(*change.Merged)
+				file.Merged = &merged
 			}
-			if !utf8.ValidString(name) {
-				return fmt.Errorf(reviewUnreadable)
-			}
-			changed[reviewOwner(name, in.owners)] = false
 		}
-	}
-	for _, paths := range in.renames {
-		delete(changed, paths[0])
-	}
-	for name := range in.stages {
-		changed[reviewOwner(name, in.owners)] = true
+		file.Conflicted = file.Conflicted || change.Conflicted
+		files[name] = file
 	}
 	review := &SessionReview{Revision: stamp, Files: []SessionReviewFile{}}
-	for name, conflict := range changed {
-		file := SessionReviewFile{Path: name, Conflicted: conflict, Base: in.version(name, 0, false), Current: in.version(name, 1, conflict), Incoming: in.version(name, 2, conflict)}
+	for name, file := range files {
+		if file.Conflicted || file.Path == "" {
+			// A companion-only change is shown under its owning ACD. Never
+			// expose a merged preview containing an unresolved companion.
+			file.Path = name
+			file.Base = in.version(name, 0, false)
+			file.Current = in.version(name, 1, file.Conflicted)
+			file.Incoming = in.version(name, 2, file.Conflicted)
+			file.Merged = nil
+			if !file.Conflicted {
+				merged := file.Current
+				merged.Ref = prepared.Tree
+				file.Merged = &merged
+			}
+		}
 		review.Files = append(review.Files, file)
 	}
 	sort.Slice(review.Files, func(i, j int) bool {

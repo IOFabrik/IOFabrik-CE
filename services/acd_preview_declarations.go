@@ -20,7 +20,7 @@ func (f *FileSystemService) ReadWorkingCopyACDPreviewXMLDeclaration(ctx context.
 		return "", err
 	}
 	data, ok := f.acdPreviews.file(acdPreviewScope{filepath.Clean(projectPath), acdPath}, snapshotID, path)
-	if !ok || maxBytes <= 0 || maxBytes > maxWorkingPreviewBytes || name == "" {
+	if !ok || maxBytes <= 0 || maxBytes > maxViewerBytes || name == "" {
 		return "", errors.New("the requested declaration is unavailable")
 	}
 	element, wrapper := "", ""

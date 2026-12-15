@@ -65,12 +65,14 @@ func operationFileIdentity(name string) (string, error) {
 // original branch pair and conflict stages next to this worktree's control
 // file. A later branch move must not change the evidence shown on restart.
 type localOperation struct {
-	Token          string   `json:"token"`
-	CurrentBranch  string   `json:"currentBranch"`
-	CurrentOID     string   `json:"currentOid"`
-	IncomingBranch string   `json:"incomingBranch,omitempty"`
-	IncomingOID    string   `json:"incomingOid"`
-	Stages         []string `json:"stages,omitempty"`
+	Token          string            `json:"token"`
+	CurrentBranch  string            `json:"currentBranch"`
+	CurrentOID     string            `json:"currentOid"`
+	IncomingBranch string            `json:"incomingBranch,omitempty"`
+	IncomingOID    string            `json:"incomingOid"`
+	Stages         []string          `json:"stages,omitempty"`
+	OtherEntries   string            `json:"otherEntries"`
+	Unresolved     map[string]string `json:"unresolved,omitempty"`
 }
 
 func (g *GitService) operationIdentity(repo, name string) (localOperation, string, bool) {
@@ -122,7 +124,9 @@ func (g *GitService) recordLocalOperation(repo, name string, merge *mergeReview)
 		return false
 	}
 	op.Stages = strings.Split(strings.TrimSuffix(index.Stdout, "\x00"), "\x00")
-	return previewWriteJSON(marker, op) == nil
+	op.Unresolved = make(map[string]string)
+	_, err := op.recoveryIndex(g.runner, repo, true)
+	return err == nil && previewWriteJSON(marker, op) == nil
 }
 
 func (g *GitService) currentLocalOperation(repo, name string) (localOperation, bool) {

@@ -171,25 +171,26 @@ func (g *GitService) comparisonLFSRenames(ctx context.Context, repo string, file
 	return result, nil
 }
 
-// comparisonCheckoutContent retains built-in checkout EOL conversion. The
-// operation-local runner disables every configured external driver beforehand.
+// comparisonCheckoutContent uses checkout conversions unless the review pins
+// stored bytes. The local read disables configured external drivers in either case.
 func (g *GitService) comparisonCheckoutContent(ctx context.Context, repo, revision, name, oid string) ([]byte, ComparisonSourceKind, error) {
 	size := g.comparisonGit(ctx, repo, "cat-file", "-s", oid)
 	n, err := strconv.ParseInt(strings.TrimSpace(size.Stdout), 10, 64)
 	if !size.Success || err != nil || n < 0 {
 		return nil, ComparisonSourceUnavailable, fmt.Errorf("source is unavailable")
 	}
-	if n > maxTextViewerSize {
-		return nil, ComparisonSourceUnavailable, fmt.Errorf("text limit")
+	if n > maxViewerBytes {
+		return nil, ComparisonSourceUnavailable, errViewerTooLarge
 	}
-	content := g.comparisonGit(ctx, repo, "cat-file", "--filters", revision+":"+name)
-	if !content.Success {
-		return nil, ComparisonSourceUnavailable, fmt.Errorf("source is unavailable")
+	args := []string{"cat-file", "--filters", revision + ":" + name}
+	if g.runner.exactObjects {
+		// Unsaved checkout attributes must not reinterpret a reviewed blob.
+		args = []string{"cat-file", "blob", oid}
 	}
-	if len(content.Stdout) > maxTextViewerSize {
-		return nil, ComparisonSourceUnavailable, fmt.Errorf("text limit")
+	data, err := g.comparisonViewerBytes(ctx, repo, args...)
+	if err != nil {
+		return nil, ComparisonSourceUnavailable, err
 	}
-	data := []byte(content.Stdout)
 	if pointer, ok, err := acdpair.LFSPointer(data); ok {
 		if err != nil {
 			return nil, ComparisonSourceUnavailable, fmt.Errorf("LFS payload is unavailable")

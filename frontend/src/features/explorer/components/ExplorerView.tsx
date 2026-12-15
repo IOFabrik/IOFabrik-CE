@@ -8,7 +8,7 @@
  * - Needs push: Sync/publish prompt with GitHub integration
  * - Clean branch: Local saved state and shared-update check status
  */
-import { memo, useState, useCallback, useMemo, useEffect } from 'react';
+import { memo, useState, useCallback, useMemo, useEffect, useRef } from 'react';
 import { toast } from 'sonner';
 import { useLayout } from '../../../context';
 import { VIEWS } from '../../../shared/constants';
@@ -49,7 +49,7 @@ function ExplorerView(): JSX.Element {
     explorerTabs,
     activeExplorerTab,
     setActiveExplorerTab,
-    openExplorerMergeModal,
+    openLocalMergeReview,
     setActiveView,
   } = useLayout();
   const { 
@@ -87,7 +87,7 @@ function ExplorerView(): JSX.Element {
     changeRequestCreateEligibility,
     checkChangeRequestCreateEligibility,
     findOpenChangeRequestForBranch,
-    selectChangeRequest,
+    review: { actions: { open: selectChangeRequest } },
   } = useRepo();
   const {
     session: reviewSession,
@@ -196,8 +196,8 @@ function ExplorerView(): JSX.Element {
 
   const handleOpenCombineChanges = useCallback((): void => {
     if (reviewSession) openReview();
-    else openExplorerMergeModal();
-  }, [reviewSession, openReview, openExplorerMergeModal]);
+    else if (repoPath) openLocalMergeReview(repoPath);
+  }, [reviewSession, openReview, openLocalMergeReview, repoPath]);
 
   // A clean branch is the only local state that can open a Change Request.
   const readyBranch = panelState.type === 'ready' ? panelState.branchName : null;
@@ -220,25 +220,33 @@ function ExplorerView(): JSX.Element {
     void checkChangeRequestCreateEligibility(readyBranch);
   }, [readyBranch, checkChangeRequestCreateEligibility]);
 
+  const lookup = useRef(0);
+  useEffect(() => {
+    setIsResolvingChangeRequest(false);
+    return () => { lookup.current++; };
+  }, [repoPath, readyBranch]);
+
   // If an open request already exists for this branch, route to it instead of
   // opening the create dialog. Otherwise, open the dialog.
   const handleCreateChangeRequest = useCallback(async (): Promise<void> => {
     if (!readyBranch) return;
 
+    const id = ++lookup.current;
     setIsResolvingChangeRequest(true);
     try {
       const existing = await findOpenChangeRequestForBranch(readyBranch);
+      if (id !== lookup.current) return;
       if (existing.success && existing.found && existing.changeRequest?.number) {
         toast.info('A Change Request already exists for this branch — opening it.');
         setActiveView(VIEWS.REVIEWS);
-        await selectChangeRequest(existing.changeRequest.number);
+        await selectChangeRequest(existing.changeRequest);
         return;
       }
       setIsCreateDialogOpen(true);
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Unable to open Change Request.');
+      if (id === lookup.current) toast.error(error instanceof Error ? error.message : 'Unable to open Change Request.');
     } finally {
-      setIsResolvingChangeRequest(false);
+      if (id === lookup.current) setIsResolvingChangeRequest(false);
     }
   }, [readyBranch, findOpenChangeRequestForBranch, selectChangeRequest, setActiveView]);
 
@@ -309,6 +317,7 @@ function ExplorerView(): JSX.Element {
         onBranchAndCommit={branchAndCommit}
         onRewind={handleRewind}
         onDiscardFile={discardFileChanges}
+        onOpenMerge={panelState.branchName ? handleOpenCombineChanges : undefined}
         currentBranch={panelState.branchName}
         repoPath={repoPath || undefined}
         isCommitting={isCommitting}

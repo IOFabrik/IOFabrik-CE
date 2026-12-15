@@ -9,10 +9,9 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
   AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, Button } from '../../../shared/ui';
 import LoadingState from '../../../shared/ui/LoadingState';
 import { ReviewFileViewer } from '../../reviews/prototype/ReviewFileViewer';
-import type { ReviewComparison } from '../../reviews/prototype/review-diff-request';
 import type { ReviewSession, ReviewView } from '../../reviews/prototype/review-state';
 import { useIntegrationSession } from '../context/IntegrationSessionContext';
-import { captureSessionFile, reviewFile, reviewSubject } from '../session-review';
+import { reviewFile, reviewSubject } from '../session-review';
 
 const initialView: ReviewView = { comparison: 'diff', mode: 'pretty', rawOpened: false };
 
@@ -30,7 +29,6 @@ export default function SessionConflictResolver({ session, renderShell }: {
   const [saving, setSaving] = useState(false);
   const [confirm, setConfirm] = useState<'draft' | 'restore'>();
   const [attempt, setAttempt] = useState(0);
-  const [capture, setCapture] = useState<{ file: SessionReview['files'][number]; pairs: ReviewComparison[] }>();
   const showReview = useCallback((next: SessionReview) => {
     setSelection(previous => ({
       review: next,
@@ -42,7 +40,6 @@ export default function SessionConflictResolver({ session, renderShell }: {
   const request = useRef(0);
   const selectedRef = useRef<HTMLButtonElement>(null);
   const selected = review?.files.find(file => file.path === review.selectedPath);
-  const pairs = capture && capture.file === selected ? capture.pairs : undefined;
   const file = useMemo(() => selected && reviewFile(selected), [selected]);
   const choices: ReviewSession['choices'] = Object.create(null);
   let outstanding = 0;
@@ -66,23 +63,15 @@ export default function SessionConflictResolver({ session, renderShell }: {
         if (!active || savingRef.current || sequence !== request.current) return;
         showReview(next);
       }).catch(() => {
-        if (active) setError('Could not check the review. Reopen it and try again.');
+        if (active && !savingRef.current && sequence === request.current) {
+          setError('Could not check the review. Reopen it and try again.');
+        }
       });
     };
     check();
     window.addEventListener('focus', check);
     return () => { active = false; window.removeEventListener('focus', check); };
   }, [sessionId, attempt, session.state, showReview]);
-
-  useEffect(() => {
-    if (!selected || !repoPath) return;
-    const controller = new AbortController();
-    setCapture(undefined);
-    void captureSessionFile(repoPath, subject, selected, controller.signal).then(result => {
-      if (!controller.signal.aborted) setCapture({ file: selected, pairs: result });
-    });
-    return () => controller.abort();
-  }, [repoPath, subject, selected, attempt]);
 
   async function saveChoice(path: string, choice: string): Promise<void> {
     if (!review || busy || savingRef.current) return;
@@ -107,7 +96,13 @@ export default function SessionConflictResolver({ session, renderShell }: {
       showReview({ ...review, selectedPath: path, files: review.files.map(item =>
         item.path !== path || choice === 'select' ? item : { ...item, choice }) });
     } catch {
-      setError('Could not confirm your choice. Reopen the review and check the file.');
+      // The write may have succeeded. Keep the controls locked until we
+      // re-read the session, without replaying a potentially stale choice.
+      try {
+        showReview(await GetSessionReview(sessionId));
+      } catch {
+        showReview({ ...review, error: 'Could not confirm your choice. Refresh the review to check the file.' });
+      }
     } finally {
       savingRef.current = false;
       setSaving(false);
@@ -168,22 +163,18 @@ export default function SessionConflictResolver({ session, renderShell }: {
         requestAnimationFrame(() => selectedRef.current?.focus());
       }}><Files size={ICON_SIZES.sm} aria-hidden="true" />Browse changed files</Button>}
     </div>
-    {(review?.error || error || session.error || pairs?.some(pair => pair.error)) &&
+    {(review?.error || error || session.error) &&
       <div role="alert" className="flex items-center justify-between gap-2 p-3 text-sm text-theme-secondary">
         {review?.ended && review.files.length > 0 ? 'This merge has ended. Close the review to keep the project as it is.'
-          : review?.error || error || session.error || 'Some comparisons could not load.'}
+          : review?.error || error || session.error}
         <Button size="sm" variant="secondary" disabled={busy} onClick={() => {
           setError('');
           setAttempt(n => n + 1);
         }}>Refresh review</Button>
       </div>}
-    {file && !file.conflicted && <p className="border-b border-shell-divider px-4 py-2 text-sm text-theme-secondary">
-      Showing incoming changes from {subject.incomingBranch}. {subject.actionLabel} keeps the version already prepared for this file.
-    </p>}
-    {file && review && pairs ? <ReviewFileViewer key={file.id} file={file} captured={pairs}
-      onRetry={() => setAttempt(n => n + 1)}
+    {file && review && repoPath ? <ReviewFileViewer key={file.id} file={file}
       session={{ subject, view, choices, selectedFileId: file.id, checking: busy || session.hasResult, stale: Boolean(review.error),
-        attempt, evidence: { revision: review.revision, files: [file] } }}
+        attempt, evidence: { revision: review.revision, repoPath, files: [file] } }}
       onView={changeView} onChoose={(side, checked) => void saveChoice(file.path, checked ? side : '')} />
       : review && !file ? <p className="p-4 text-sm">There are no files left to review.</p>
         : !error && <LoadingState message="Loading the review…" />}

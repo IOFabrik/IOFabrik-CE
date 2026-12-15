@@ -72,8 +72,30 @@ match the checkpoint. Startup never continues an interrupted checkout,
 commits, aborts or publishes on its own. Changes made outside IOFabrik can
 prevent retry or restoration.
 
-An interrupted Git operation outside Sync remains with the repository's
-[conflict queue](ConflictQueueService.md).
+## Local merge review
+
+**Merge** uses the actual checked-out branch and a user-selected local target.
+`GetLocalMergeBranches` lists the candidates. `PrepareLocalMergeReview` captures the
+source, target, conflict versions, and computed result without checking out
+files or touching the project's index. Drafts last for the app session.
+
+`GetLocalMergeReviewStatus` rechecks the captured revisions and working state.
+`ApplyLocalMergeReview` validates the whole-file choices and advances the
+local target to one squash commit. The user stays on the source branch.
+
+## Local recovery
+
+The recovery banner opens a merge or snapshot restore that this app started
+in the current worktree. `GitService.GetLocalRecovery` checks the operation
+file, branch, original revisions, index, and unresolved file contents.
+The viewer compares the original versions even if a branch has moved.
+
+A whole-file choice replaces and stages that file immediately. Reopening the
+review reads staged choices from Git. **Finish merge** or **Finish restore**
+saves locally after all conflicts are resolved. Cancellation requires
+confirmation and rechecks the operation before restoring the original files.
+An outside edit can block either action. Operations from another tool stay
+with that tool.
 
 ## API
 

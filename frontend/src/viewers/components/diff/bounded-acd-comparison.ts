@@ -3,9 +3,11 @@ import { prepareBoundedPreviewComparison, type BoundedPreviewComparison, type Bo
 import type { ACDComparisonCapture, ACDComparisonRevision } from '../../../../bindings/iofabrik/services/models';
 import { buildACDOrganizer, type ACDBrowseSelection } from '../file/acd-organizer';
 import type { OrganizerNode } from '../shared/l5x-organizer-model';
+import { plcParserOptions } from '../shared/plc-parser-options';
 import type { CapturedACDComparison, CapturedACDRevision, CapturedACDSubject } from './acd-comparison';
-import { relativePreviewPath } from './acd-comparison-path';
+import { acdRawPaths } from './acd-comparison-path';
 import { capturedACDSource } from './captured-acd-source';
+import { receiveACDComparison } from './acd-comparison-transfer';
 import { mergeOrganizerOccurrences } from '../shared/merge-organizer-occurrences';
 
 export interface BoundedCapturedSubject extends CapturedACDSubject {
@@ -32,7 +34,6 @@ export interface IndexedACDDeclarationChange {
   readonly kind: ChangeKind;
 }
 
-const metadataFile = (path: string | undefined) => path?.toLowerCase() === 'manifest.json' || path?.split('/').pop()?.toLowerCase() === '.gitattributes';
 const gitStatus = (status: string): GitPreviewFileChange['status'] | undefined => status === 'deleted' ? 'removed'
   : ['added', 'removed', 'modified', 'renamed', 'copied'].includes(status) ? status as GitPreviewFileChange['status'] : undefined;
 
@@ -45,15 +46,15 @@ function unavailable(revision: ACDComparisonRevision): readonly PreviewDiagnosti
 export async function openBoundedCapturedACDComparison(capture: ACDComparisonCapture, signal: AbortSignal,
   readMode: 'projected' | 'bytes' = 'projected'): Promise<BoundedCapturedComparison> {
   if (capture.hasError) throw new Error('Captured comparison unavailable');
+  if (capture.transferId) capture = await receiveACDComparison(capture, signal);
   const before = capturedACDSource(capture.oldRevision, signal, readMode), after = capturedACDSource(capture.newRevision, signal, readMode);
   const input = (revision: ACDComparisonRevision, source: typeof before): BoundedPreviewRevisionInput =>
     revision.state === 'absent' ? { state: 'absent' } : revision.state === 'present' && revision.status === 'verified'
       ? { state: 'present', source: source.source } : { state: 'unavailable', diagnostics: unavailable(revision) };
   const entries = capture.fileDiffs.flatMap((record, position) => {
-    const oldPath = relativePreviewPath(record.oldRevision.path, capture.oldRevision.previewPath);
-    const path = relativePreviewPath(record.newRevision.path, capture.newRevision.previewPath);
-    const content = (value: string | undefined) => value?.startsWith('RSLogix5000Content/') && !metadataFile(value);
-    if (metadataFile(path) || !path && metadataFile(oldPath) || !content(path) && !content(oldPath)) return [];
+    const paths = acdRawPaths(capture, record);
+    if (!paths) return [];
+    const { oldPath, path } = paths;
     const status = gitStatus(record.file.status);
     const outsidePrevious = record.oldRevision.state === 'absent' && capture.oldRevision.files.some(file => file.path === oldPath);
     const outsideCurrent = record.newRevision.state === 'absent' && capture.newRevision.files.some(file => file.path === path);
@@ -65,7 +66,10 @@ export async function openBoundedCapturedACDComparison(capture: ACDComparisonCap
   // Raw membership comes from physical Git records, never supported semantic changes.
   const rawSubjects = entries.map(entry => ({ id: JSON.stringify([entry.record.oldRevision.path, entry.record.newRevision.path]), record: entry.record }));
   try {
+    // Match Go's maxPreviewGroupBytes so a full-size file still has room for companions.
+    const maxRevisionBytes = 2 * plcParserOptions.resourceLimits.maxSourceBytes;
     const bounded = await prepareBoundedPreviewComparison({ identity: capture.identity,
+      ...plcParserOptions, maxRevisionBytes, maxDetailBytes: 2 * maxRevisionBytes,
       previous: input(capture.oldRevision, before), current: input(capture.newRevision, after),
       files: entries.flatMap(entry => entry.change ? [entry.change] : []), signal });
     let position = 0;

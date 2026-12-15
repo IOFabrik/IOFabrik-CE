@@ -154,6 +154,9 @@ func TestCaptureACDComparisonWorkingOwnsFullPair(t *testing.T) {
 		t.Fatal("selected project's changed files were not captured together")
 	}
 	for _, file := range got.FileDiffs {
+		if file.OldContentBase64 != "" || file.NewContentBase64 != "" || file.OldRevision.Content != "" || file.NewRevision.Content != "" {
+			t.Fatalf("verified revision originals were duplicated in the wire record for %q", file.File.Path)
+		}
 		if strings.HasSuffix(file.File.Path, "/Logic.st") && (!strings.Contains(file.FileDiff.RawDiff, "+Value := C;\r") || strings.Contains(file.FileDiff.RawDiff, "B;")) {
 			t.Fatal("Raw disagrees with captured A/C pair")
 		}
@@ -238,7 +241,10 @@ func TestCaptureACDComparisonRetainsRawForVerificationFailures(t *testing.T) {
 				_ = os.Remove(filepath.Join(preview, acdpair.ManifestName))
 				wanted = ACDPreviewMissing
 			case "oversized":
-				writeActionFile(t, preview, acdpair.ContentRoot+"/Big.st", bytes.Repeat([]byte("x"), maxWorkingPreviewBytes+1))
+				writeActionFile(t, preview, acdpair.ContentRoot+"/Big.st", nil)
+				if err := os.Truncate(filepath.Join(preview, acdpair.ContentRoot, "Big.st"), maxViewerBytes+1); err != nil {
+					t.Fatal(err)
+				}
 				wanted = ACDPreviewOversized
 			case "pointer":
 				writeActionFile(t, repo, browseACD, []byte("version https://git-lfs.github.com/spec/v1\noid sha256:"+strings.Repeat("a", 64)+"\nsize 42\n"))

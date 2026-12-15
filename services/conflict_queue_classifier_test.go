@@ -2,6 +2,7 @@ package services
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,6 +15,7 @@ type fakeConflictGit struct {
 	batchCheck  CommandResult
 	blobs       map[string][]byte
 	blobErrors  map[string]error
+	sampled     int
 	stdinInputs []string
 }
 
@@ -24,16 +26,14 @@ func (f *fakeConflictGit) RunGit(_ string, args ...string) CommandResult {
 	return CommandResult{Success: false, Error: "unexpected command " + strings.Join(args, " ")}
 }
 
-func (f *fakeConflictGit) RunGitRaw(_ string, args ...string) ([]byte, error) {
-	if len(args) == 3 && args[0] == "cat-file" && args[1] == "blob" {
-		if err, failing := f.blobErrors[args[2]]; failing {
-			return nil, err
-		}
-		if content, exists := f.blobs[args[2]]; exists {
-			return content, nil
-		}
+func (f *fakeConflictGit) writeConflictBlob(_, oid string, dst io.Writer) bool {
+	content, exists := f.blobs[oid]
+	if !exists || f.blobErrors[oid] != nil {
+		return false
 	}
-	return nil, fmt.Errorf("unexpected raw command %s", strings.Join(args, " "))
+	n, err := dst.Write(content)
+	f.sampled += n
+	return err == nil
 }
 
 func (f *fakeConflictGit) RunGitWithStdin(_ string, stdinInput string, args ...string) CommandResult {
@@ -194,7 +194,7 @@ func TestClassifyConflictQueueSortsAlphabetically(t *testing.T) {
 }
 
 func TestClassifyConflictQueueEligibilityRules(t *testing.T) {
-	largeSize := int64(conflictQueueBlobSizeLimit + 1)
+	largeSize := int64(maxViewerBytes + 1)
 	git := &fakeConflictGit{
 		lsFiles: CommandResult{Success: true, Stdout: strings.Join([]string{
 			unmergedRecord("100644", "t1", 2, "notes.txt"),
@@ -291,6 +291,27 @@ func TestClassifyConflictQueueTreatsUnknownSizeAsUnsafe(t *testing.T) {
 	entry := findEntry(t, entries, "notes.txt")
 	if entry.Eligibility != ConflictIneligible || entry.IneligibleReason != ConflictReasonTooLarge {
 		t.Fatalf("expected unknown size to be ineligible, got %+v", entry)
+	}
+}
+
+func TestClassifyConflictQueueStopsAtBlobPrefix(t *testing.T) {
+	git := &fakeConflictGit{
+		lsFiles: CommandResult{Success: true, Stdout: unmergedRecord("100644", "a", 2, "large.txt") +
+			unmergedRecord("100644", "b", 3, "large.txt")},
+		batchCheck: batchCheckOutput(blobSize("a", maxViewerBytes), blobSize("b", 1)),
+		blobs: map[string][]byte{
+			"a": []byte(strings.Repeat("x", conflictQueueSniffLimit) + "\x00"),
+			"b": {0},
+		},
+	}
+	entries, err := classifyConflictQueue(git, "/repo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := findEntry(t, entries, "large.txt")
+	if git.sampled != conflictQueueSniffLimit || entry.SizeBytes != maxViewerBytes ||
+		entry.FileKind != ConflictFileKindText || entry.Eligibility != ConflictEligible {
+		t.Fatalf("sampled %d bytes, entry %+v", git.sampled, entry)
 	}
 }
 

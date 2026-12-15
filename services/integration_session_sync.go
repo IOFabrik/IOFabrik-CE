@@ -200,7 +200,11 @@ func (s *IntegrationSessionService) prepareSync(session *integrationSession, run
 		}
 		session.FeatureOIDAfterMerge = upstream
 	default:
-		plan, err := prepareIsolatedMerge(s.git, repo, local, upstream)
+		prepared, err := prepareSyncMerge(s.git, repo, local, upstream)
+		if err != nil {
+			return false, err
+		}
+		plan, err := syncPlan(prepared)
 		if err != nil {
 			return false, err
 		}
@@ -209,7 +213,7 @@ func (s *IntegrationSessionService) prepareSync(session *integrationSession, run
 		if cleanForSync(s.git, repo) != nil {
 			return false, fmt.Errorf(reviewChanged)
 		}
-		if err := captureSessionReview(s.git, session); err != nil {
+		if err := captureSessionReview(s.git, session, prepared); err != nil {
 			return false, err
 		}
 		options := s.git.RunGit(repo, "config", "--get", mergeOptionsKey(session.SourceRef))

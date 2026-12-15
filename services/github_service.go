@@ -71,6 +71,7 @@ const (
 	GitHubChangeRequestErrorTargetUnavailable     GitHubChangeRequestErrorCode = "target_unavailable"
 	GitHubChangeRequestErrorDuplicateRequest      GitHubChangeRequestErrorCode = "duplicate_request"
 	GitHubChangeRequestErrorSnapshotUnavailable   GitHubChangeRequestErrorCode = "snapshot_unavailable"
+	GitHubChangeRequestErrorMergeUnavailable      GitHubChangeRequestErrorCode = "merge_unavailable"
 	GitHubChangeRequestErrorSnapshotStale         GitHubChangeRequestErrorCode = "snapshot_stale"
 	GitHubChangeRequestErrorSnapshotUnsupported   GitHubChangeRequestErrorCode = "snapshot_unsupported"
 	GitHubChangeRequestErrorContentTooLarge       GitHubChangeRequestErrorCode = "content_too_large"
@@ -758,8 +759,14 @@ func (g *GitHubService) CreateChangeRequest(repoPath string, options GitHubCreat
 		}
 	}
 
+	// Creation succeeded even if the follow-up read failed. Keep the GitHub
+	// link and submitted details available while Reviews retries that read.
 	return GitHubCreateChangeRequestResult{
 		Success: true,
+		ChangeRequest: GitHubChangeRequest{
+			Number: number, URL: createdURL, Title: title, Body: body,
+			HeadRefName: sourceBranch, BaseRefName: targetBranch,
+		},
 		URL:     createdURL,
 		Message: "Change Request created.",
 	}

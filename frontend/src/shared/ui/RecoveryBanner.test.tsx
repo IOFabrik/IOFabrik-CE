@@ -1,8 +1,8 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { sessionStore } = vi.hoisted(() => ({
-  sessionStore: { locked: false, revert: false, appOperation: false, current: null as { state: string } | null },
+  sessionStore: { open: vi.fn(), locked: false, revert: false, appOperation: false, current: null as { state: string } | null },
 }));
 
 vi.mock('../../context', () => ({
@@ -15,7 +15,7 @@ vi.mock('../../context', () => ({
   useLayout: () => ({
     setActiveView: vi.fn(),
     setSidebarCollapsed: vi.fn(),
-    openExplorerMergeModal: vi.fn(),
+    openExplorerMergeModal: sessionStore.open,
   }),
 }));
 
@@ -41,7 +41,7 @@ describe('RecoveryBanner integration-session ownership', () => {
     expect(screen.queryByRole('button')).not.toBeInTheDocument();
   });
 
-  it('retains the editor entry for a local merge started in the app', () => {
+  it('retains the recovery entry for a local merge started in the app', () => {
     sessionStore.appOperation = true;
     render(<RecoveryBanner />);
     expect(screen.getByRole('button', { name: 'Resolve' })).toBeEnabled();
@@ -51,7 +51,9 @@ describe('RecoveryBanner integration-session ownership', () => {
     sessionStore.revert = true;
     sessionStore.appOperation = true;
     render(<RecoveryBanner />);
-    expect(screen.getByRole('button', { name: 'Abort' })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: 'Abort' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Resolve' }));
+    expect(sessionStore.open).toHaveBeenCalledOnce();
   });
 
   it('explains a locked review without offering to remove an active lock', () => {

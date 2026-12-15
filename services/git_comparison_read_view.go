@@ -136,7 +136,7 @@ func (g *GitService) newComparisonReadView(ctx context.Context, repo string, val
 			return err
 		}
 		total += len(content)
-		if total > maxTextViewerSize {
+		if total > maxComparisonMetadataBytes {
 			return fmt.Errorf("comparison metadata exceeds size limit")
 		}
 		view.metadata = append(view.metadata, comparisonReadMetadata{name: name, present: present, content: content, resolve: resolve})
@@ -277,7 +277,7 @@ func readComparisonMetadata(ctx context.Context, name string) ([]byte, bool, err
 	if comparisonPathAbsent(err) {
 		return nil, false, nil
 	}
-	if err != nil || !before.Mode().IsRegular() || previewSnapshotReparse(before) || before.Size() > maxTextViewerSize {
+	if err != nil || !before.Mode().IsRegular() || previewSnapshotReparse(before) || before.Size() > maxComparisonMetadataBytes {
 		return unavailable()
 	}
 	file, err := openObservedPreviewFile(root, base, before)
@@ -285,8 +285,8 @@ func readComparisonMetadata(ctx context.Context, name string) ([]byte, bool, err
 		return unavailable()
 	}
 	defer file.Close()
-	content, err := io.ReadAll(io.LimitReader(previewContextReader{ctx: ctx, r: file}, maxTextViewerSize+1))
-	if err != nil || ctx.Err() != nil || len(content) > maxTextViewerSize || int64(len(content)) != before.Size() {
+	content, err := io.ReadAll(io.LimitReader(previewContextReader{ctx: ctx, r: file}, maxComparisonMetadataBytes+1))
+	if err != nil || ctx.Err() != nil || len(content) > maxComparisonMetadataBytes || int64(len(content)) != before.Size() {
 		return unavailable()
 	}
 	after, err := file.Stat()
@@ -342,7 +342,7 @@ func (v *comparisonReadView) sameMetadata(ctx context.Context) bool {
 		}
 		content, present, err := readComparisonMetadata(ctx, name)
 		total += len(content)
-		if err != nil || total > maxTextViewerSize || present != before.present || !bytes.Equal(content, before.content) {
+		if err != nil || total > maxComparisonMetadataBytes || present != before.present || !bytes.Equal(content, before.content) {
 			return false
 		}
 	}

@@ -44,6 +44,11 @@ func TestSessionReviewChoicesSurviveRestartWithoutWriting(t *testing.T) {
 	if review.Error != "" || len(review.Files) != 2 || review.SelectedPath != "shared.txt" || !review.Files[0].Conflicted || review.Files[1].Conflicted {
 		t.Fatalf("bad review: %+v", review)
 	}
+	clean := review.Files[1].Merged
+	if review.Files[0].Merged != nil || clean == nil || clean.Ref == "" || clean.Mode != "100644" ||
+		clean.Fingerprint != revParse(t, f.peer, "HEAD:clean.txt") || runGitOutput(t, f.local, "show", clean.Ref+":clean.txt") != "clean\n" {
+		t.Fatalf("expected a clean result tree and no conflict markers in preview: %+v", review.Files)
+	}
 	previous := ""
 	for _, choice := range []string{"current", "", "incoming"} {
 		if result := service.SaveSessionChoice(id, review.Revision, "shared.txt", choice, previous); !result.Success {
