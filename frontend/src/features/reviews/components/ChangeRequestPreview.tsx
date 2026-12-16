@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useState } from 'react';
-import type { ReviewPresentation } from '../../../domain/repo/hooks/change-request-state';
+import { pairedConflict, type ReviewPresentation } from '../../../domain/repo/hooks/change-request-state';
 import type { ReviewRead } from '../../../domain/repo/hooks/review-reads';
 import { AlertCircle, ExternalLink, Loader2, RefreshCw } from 'lucide-react';
 
@@ -139,8 +139,9 @@ function ChangeRequestPreview({
 
   const revision = JSON.stringify([snapshot.handle, snapshot.baseOid, snapshot.headOid, snapshot.baseTipOid]);
   const row = merge?.files.find(item => item.path === file.path);
-  if (row?.conflict && row.conflict.base.state !== 'unavailable' && row.conflict.base.ref) {
-    return <ChangeRequestConflict key={revision} repoPath={repoPath} conflict={row.conflict} subject={subject}
+  const conflict = pairedConflict(row);
+  if (conflict) {
+    return <ChangeRequestConflict key={revision} repoPath={repoPath} conflict={conflict} subject={subject}
       view={view} present={present} read={read} />;
   }
 
