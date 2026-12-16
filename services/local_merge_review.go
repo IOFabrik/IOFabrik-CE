@@ -212,6 +212,11 @@ func (d *localMergeDraft) advanceTarget(runner *CommandRunner, message, result s
 		localMergeBranchRevision(runner, d.repoPath, d.sourceRef) == d.review.SourceRevision &&
 		localMergeBranchRevision(runner, d.repoPath, d.targetRef) == d.review.TargetRevision
 	if commit {
+		// A sibling checkout can take the target without moving either tip.
+		occupied, checkErr := d.targetInUse(runner)
+		commit = checkErr == nil && !occupied
+	}
+	if commit {
 		_, err = io.WriteString(commands, "commit\x00")
 	} else if ready {
 		_, _ = io.WriteString(commands, "abort\x00")
@@ -219,7 +224,13 @@ func (d *localMergeDraft) advanceTarget(runner *CommandRunner, message, result s
 	_ = commands.Close()
 	_, _ = io.Copy(io.Discard, replies)
 	_ = replies.Close()
-	return <-done && commit && err == nil
+	success := <-done
+	if !commit {
+		return false
+	}
+	// Git can lose its reply after updating the ref. Only accept the exact
+	// commit we asked it to save, so retrying returns the same result.
+	return success && err == nil || localMergeBranchRevision(runner, d.repoPath, d.targetRef) == result
 }
 
 func (s *IntegrationSessionService) localMergeDraft(repoPath, reviewID string) (*localMergeDraft, *LocalMergeReviewStatus) {
