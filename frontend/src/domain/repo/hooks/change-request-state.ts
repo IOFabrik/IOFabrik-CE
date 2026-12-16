@@ -1,6 +1,6 @@
-import type { ChangeRequestMerge } from '../../../../bindings/iofabrik/services/models';
+import type { ChangeRequestMerge, ChangeRequestMergeFile } from '../../../../bindings/iofabrik/services/models';
 import type { ChangeRequestSnapshot, GitHubChangeRequest, GitHubChangeRequestError, GitHubChangeRequestFile } from '../context/RepoContext.types';
-import { reviewCapabilities } from '../../../viewers/registry/viewer-registry';
+import { mergeFileCapabilities, reviewCapabilities } from '../../../viewers/registry/viewer-registry';
 import type { PlcDisplayMode } from '../../../viewers/registry/diff-registry';
 
 export interface ReviewPresentation {
@@ -61,6 +61,12 @@ function selectedPath(path: string | null, files: GitHubChangeRequestFile[]) {
   return renamed.length === 1 ? renamed[0].path : null;
 }
 
+// A conflict without a verified common base uses the ordinary request Diff.
+export function pairedConflict(row?: ChangeRequestMergeFile) {
+  const conflict = row?.conflict;
+  return conflict?.base?.ref && conflict.base.state !== 'unavailable' ? conflict : undefined;
+}
+
 export function reviewReducer(state: ReviewState, event: Event): ReviewState {
   switch (event.type) {
     case 'close': return idle;
@@ -76,19 +82,21 @@ export function reviewReducer(state: ReviewState, event: Event): ReviewState {
       const path = selectedPath(state.path, event.evidence.inventory.files);
       const row = event.merge?.files.find(file => file.path === path);
       // A routine identifier belongs to one captured document. Never replay it against new content.
-      const paired = state.phase === 'ready' && !!state.merge?.files.find(file => file.path === path)?.conflict;
-      const sameRevision = paired === !!row?.conflict && state.phase === 'ready' && state.snapshot.headOid === event.evidence.snapshot.headOid
+      const conflict = pairedConflict(row);
+      const paired = state.phase === 'ready' && !!pairedConflict(state.merge?.files.find(file => file.path === path));
+      const sameRevision = paired === !!conflict && state.phase === 'ready' && state.snapshot.headOid === event.evidence.snapshot.headOid
         && state.snapshot.baseTipOid === event.evidence.snapshot.baseTipOid
         && state.snapshot.baseOid === event.evidence.snapshot.baseOid && path === state.path;
       const merged = state.view.merged && !!row?.merged;
-      const pretty = path && reviewCapabilities(merged ? row?.merged?.path || path : path, merged ? 'merged' : 'diff').pretty;
+      const pretty = conflict ? mergeFileCapabilities(conflict).pretty
+        : path && reviewCapabilities(merged ? row?.merged?.path || path : path, merged ? 'merged' : 'diff').pretty;
       const view = { ...(pretty ? sameRevision ? state.view : { mode: state.view.mode } : defaultView), merged };
       return { ...event.evidence, phase: 'ready', path, view, merge: event.merge,
         status: event.evidence.request.state, refresh: 'idle', freshness: 'current', checkFailed: false };
     }
     case 'prepared': {
       if (state.phase !== 'ready') return state;
-      const paired = event.merge.files.some(file => file.path === state.path && file.conflict);
+      const paired = pairedConflict(event.merge.files.find(file => file.path === state.path));
       // The paired organizer has its own routine identifiers.
       return { ...state, merge: event.merge, view: paired ? { mode: state.view.mode, merged: false } : state.view };
     }

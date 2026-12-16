@@ -447,7 +447,7 @@ describe('Change Request review', () => {
       hook.current.actions.present({ routine: 'single', routineTitle: 'Fan', mode: 'raw' });
     });
     await act(async () => {
-      finish({ files: [{ path: 'logic.txt', conflict: { path: 'logic.txt' } }], conflictCount: 1 });
+      finish({ files: [{ path: 'logic.txt', conflict: { path: 'logic.txt', base: { ref: 'base', state: 'present' } } }], conflictCount: 1 });
       await opening;
     });
     expect(hook.current.state.view).toEqual({ mode: 'raw', merged: false });
