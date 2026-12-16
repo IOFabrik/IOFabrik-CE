@@ -27,7 +27,11 @@ describe('bounded captured ACD adapter', () => {
       expect(detail.entries[0].previous?.declaration?.model?.value).toMatchObject({ name: 'Value' });
       expect(detail.entries[0].current?.declaration?.model?.value).toMatchObject({ name: 'Value' });
       expect(bridge.project.mock.calls.some(([, request]) => request.kind === 'header')).toBe(false);
-      expect(bridge.project.mock.calls.some(([, request]) => request.kind === 'metadata')).toBe(true);
+      const projections = () => bridge.project.mock.calls.filter(([, request]) => request.kind === 'metadata');
+      expect(projections()).toHaveLength(1);
+      const reopened = await openBoundedCapturedACDComparison(captured, new AbortController().signal);
+      reopened.dispose();
+      expect(projections()).toHaveLength(2);
     } finally { comparison.dispose(); }
   });
 
