@@ -1,6 +1,6 @@
 # IntegrationSessionService
 
-`IntegrationSessionService` owns Sync and its unfinished file decisions.
+`IntegrationSessionService` owns local Merge, Sync, and snapshot Restore.
 `ProgressService.SyncWithProgress` streams output during an explicit Sync.
 Opening a project, saving changes and restarting the app leave shared branches
 alone.
@@ -41,7 +41,7 @@ Sync sets tracking only after Git confirms it created the branch.
 
 ## Ownership and recovery
 
-One active Sync reserves the whole repository, including linked working copies.
+One active Sync or Restore review reserves the whole repository, including linked working copies.
 Each action acquires a short file lock across app processes, reloads the record
 and verifies the owner. The record keeps the reservation between actions.
 An ambiguous or unreadable owner blocks changes. A busy project does not delay
@@ -58,16 +58,16 @@ The app stores three phases under `integration/sync` in the app data directory.
 | --- | --- | --- |
 | Reviewing | `needs-decisions` | Choose versions, close and resume, discard the draft or save when all choices are complete |
 | Applying | `applying` | Retry a verified save, restore verified files or close an ended operation |
-| Saved locally | `updated` | Share the exact saved revision or choose **Keep local** |
+| Sync saved locally | `updated` | Share the exact saved revision or choose **Keep local** |
 
 Each conflicted file requires one whole version. An ACD file and its generated
 previews share the same choice. The service checks the displayed choices before
-saving. The viewer derives readiness from the draft. Selecting the last version
-leaves the branch untouched until **Sync** saves the result locally.
+saving. The service derives readiness from the draft. Selecting the last version
+leaves the branch untouched until **Save locally** or **Save restore**.
 
 Before checkout, the app records the intended tree, index and affected files.
 Each clean merge attempt runs the project's pre-merge check. After a restart,
-the app recognizes a completed merge only when its tree and ordered parents
+the app recognizes a completed save only when its tree and ordered parents
 match the checkpoint. Startup never continues an interrupted checkout,
 commits, aborts or publishes on its own. Changes made outside IOFabrik can
 prevent retry or restoration.
@@ -83,19 +83,30 @@ files or touching the project's index. Drafts last for the app session.
 `ApplyLocalMergeReview` validates the whole-file choices and advances the
 local target to one squash commit. The user stays on the source branch.
 
-## Local recovery
+## Snapshot Restore
 
-The recovery banner opens a merge or snapshot restore that this app started
-in the current worktree. `GitService.GetLocalRecovery` checks the operation
-file, branch, original revisions, index, and unresolved file contents.
-The viewer compares the original versions even if a branch has moved.
+`StartRestore` requires saved work on the checked-out branch. It prepares
+the inverse of one save from that branch's history. The selected save is
+the three-way base. **Current** is the branch tip. **Incoming** is the
+selected save's parent, or an empty tree for the first save. A save with
+multiple parents has no single inverse, so the app asks for an individual save.
 
-A whole-file choice replaces and stages that file immediately. Reopening the
-review reads staged choices from Git. **Finish merge** or **Finish restore**
-saves locally after all conflicts are resolved. Cancellation requires
-confirmation and rechecks the operation before restoring the original files.
-An outside edit can block either action. Operations from another tool stay
-with that tool.
+The review opens before any project file changes. Choices stay in the draft.
+**Cancel restore** discards the draft. **Save restore** applies the verified
+result as a local save with one parent and closes the review. The operation
+does not publish. If the project already has the desired result, no new save
+is needed.
+
+## Project snapshot
+
+`GetProjectSession` returns the current review and the actions available in
+that state. The snapshot can block Save even when the review belongs to
+another working copy. `IntegrationSessionContext` reloads the snapshot on
+window focus, explicit refresh, a session event, and command completion.
+If a reply is lost, it checks the saved state without repeating the command.
+
+Git operations started outside IOFabrik stay with the tool that started them.
+[GitService](GitService.md#external-operations) reports their state.
 
 ## API
 
@@ -103,12 +114,12 @@ with that tool.
 | --- | --- |
 | `PrepareSync` | Read the branch, destination, confirmation requirement and preview revision |
 | `ProgressService.SyncWithProgress` | Validate the preview and run Sync under the repository lock |
-| `ListSessions` / `GetSessionState` | Read the current review snapshot |
-| `GetSessionConflicts` | List conflicts from the prepared merge |
-| `GetSessionReview` / `SaveSessionChoice` | Read pinned versions and store selection or whole-file choices |
+| `StartRestore` | Prepare the inverse of one save from the current branch history |
+| `GetProjectSession` | Read the review, choices, outstanding decisions, and permitted actions for one working copy |
+| `SaveSessionChoice` | Check the revision and previous choice, then update the draft |
 | `FinishSession` | Verify displayed choices and save the result locally |
 | `ShareSession` | Publish the saved revision |
-| `CancelSession` | Discard a draft, restore a verified merge or close a saved or ended review |
+| `CancelSession` | Discard a draft, restore verified files, or close a saved or ended review |
 | `RecoverSessions` | Check persisted sessions at startup |
 
 See the [manual Sync checks](../../testing/Isolated-Integration-User-Test-Script.md)

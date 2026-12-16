@@ -10,7 +10,6 @@ const { layoutStore, integrationStore, repoStore } = vi.hoisted(() => ({
   },
   layoutStore: {
     openExplorerTab: vi.fn(),
-    setLocalRecoveryProject: vi.fn(),
     showChangeRequestPreviewFiles: false,
   },
   integrationStore: {
@@ -147,7 +146,6 @@ describe('SidebarCommitPanel save workflow', () => {
 
     expect(onCommit).toHaveBeenCalledWith('Update valve timing', false, ['logic/valve.L5X']);
     expect(screen.queryByRole('checkbox', { name: 'Check for conflicts' })).not.toBeInTheDocument();
-    expect(layoutStore.setLocalRecoveryProject).not.toHaveBeenCalled();
     expect(integrationStore.current.refresh).toHaveBeenCalledTimes(1);
   });
 

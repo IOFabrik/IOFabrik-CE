@@ -25,6 +25,15 @@ describe('ExplorerStatusPanel Sync review', () => {
     expect(screen.queryByText(/Branch synced|All caught up|is up to date/)).not.toBeInTheDocument();
   });
 
+  it('reopens the restore without offering Sync or Merge', () => {
+    const resume = vi.fn();
+    render(<ExplorerStatusPanel {...baseProps} review={{ state: 'ready', message: 'Save your restore.', updateKind: 'restore' }}
+      onOpenCombineChanges={resume} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Resume restore' }));
+    expect(resume).toHaveBeenCalledOnce();
+    expect(screen.queryByRole('button', { name: /Sync|Merge/ })).not.toBeInTheDocument();
+  });
+
   it('describes a local-only project without implying an online check', () => {
     render(<ExplorerStatusPanel status="synced" hasRemote={false} sharedUpdateStatus="pending" />);
 
@@ -88,7 +97,6 @@ describe('ExplorerStatusPanel Sync review', () => {
         review={{
           state: 'updated',
           message: 'Your work is up to date with the shared project.',
-          conflictCount: 0,
         }}
         onOpenCombineChanges={onOpenCombineChanges}
       />,
@@ -101,7 +109,7 @@ describe('ExplorerStatusPanel Sync review', () => {
   it('offers to resume a Sync waiting for a local save', () => {
     const onOpenCombineChanges = vi.fn();
     render(<ExplorerStatusPanel {...baseProps}
-      review={{ state: 'ready', message: 'Your review is ready.', conflictCount: 0 }}
+      review={{ state: 'ready', message: 'Your review is ready.' }}
       onOpenCombineChanges={onOpenCombineChanges} />);
     expect(screen.getByText('Ready to save locally')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Resume Sync' }));
@@ -116,7 +124,6 @@ describe('ExplorerStatusPanel Sync review', () => {
         review={{
           state: 'needs-decisions',
           message: 'Some files need a decision.',
-          conflictCount: 2,
         }}
         onOpenCombineChanges={onOpenCombineChanges}
       />,
@@ -135,7 +142,6 @@ describe('ExplorerStatusPanel Sync review', () => {
           state: 'applying',
           message: 'Shared updates could not be added.',
           error: 'This project has unsaved files. Save or discard them, then try again.',
-          conflictCount: 0,
         }}
         onOpenCombineChanges={onOpenCombineChanges}
       />,
@@ -155,7 +161,6 @@ describe('ExplorerStatusPanel Sync review', () => {
           state: 'failed',
           message: 'Sync could not finish safely.',
           error: 'Sync could not finish. Review the project, then cancel or try again.',
-          conflictCount: 0,
         }}
         onOpenCombineChanges={onOpenCombineChanges}
       />,
@@ -168,7 +173,7 @@ describe('ExplorerStatusPanel Sync review', () => {
   it('disables actions while a Sync review operation is running', () => {
     render(
       <ExplorerStatusPanel {...baseProps} isSyncReviewBusy
-        review={{ state: 'ready', message: 'Ready to save.', conflictCount: 0 }} />,
+        review={{ state: 'ready', message: 'Ready to save.' }} />,
     );
     expect(screen.getByRole('button', { name: 'Resume Sync' })).toBeDisabled();
   });

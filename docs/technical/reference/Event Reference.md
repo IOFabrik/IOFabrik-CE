@@ -20,8 +20,7 @@ name union; payload declarations live with their backend services.
 | `background-task-completed` | Completion object described below | RepositorySettingsService | Report a background task's result |
 | `debug:new-log` | `LogEntry` | DebugLogger | Append a debug log entry |
 | `debug:state-changed` | Boolean | DebugLogger | Report whether debug logging is enabled |
-| `conflictQueue:changed` | `ConflictQueueSnapshot` | ConflictQueueService | Replace the current conflict queue snapshot |
-| `integrationSession:changed` | `IntegrationSessionSnapshot` | IntegrationSessionService | Replace an isolated review's state snapshot |
+| `integrationSession:changed` | `IntegrationSessionSnapshot` | IntegrationSessionService | Reload the current project review with `GetProjectSession` |
 
 The backend also emits `files-watcher-error` with an error string and `time` with
 an RFC 1123 time string. These names are outside the current frontend `AppEvent`
@@ -103,66 +102,16 @@ The event does not carry `BackgroundTaskStatus`. Call `GetTaskStatuses()` for
 status records with `isRunning`, `lastRun`, `lastResult`, `nextRun`, `runCount`
 and `errorCount`.
 
-## ConflictQueueSnapshot
-
-`services/conflict_queue_service.go` defines the complete current queue state:
-
-```go
-type ConflictQueueSnapshot struct {
-    RepoPath     string               `json:"repoPath"`
-    Generation   uint64               `json:"generation"`
-    Entries      []ConflictQueueEntry `json:"entries"`
-    TargetBranch string               `json:"targetBranch,omitempty"`
-    ScannedAt    int64                `json:"scannedAt"`
-    Error        string               `json:"error,omitempty"`
-}
-```
-
-`Generation` increases with snapshots, entries are sorted by path, and
-`ScannedAt` is Unix milliseconds. `TargetBranch` identifies the target for
-predicted conflicts; it is empty for active conflicts.
-
-Each `ConflictQueueEntry` contains `path`, `state`, `kind`, `fileKind`,
-`eligibility`, `ineligibleReason`, `sizeBytes`, `hasBase`, `hasOurs` and
-`hasTheirs`. `state` distinguishes `active` index conflicts from `predicted`
-merge conflicts. See
-[ConflictQueueService](../backend/services/ConflictQueueService.md) for the
-complete types and eligibility rules.
-
 ## IntegrationSessionSnapshot
 
-```go
-type IntegrationSessionSnapshot struct {
-    SessionID        string `json:"sessionId"`
-    State            string `json:"state"`
-    Message          string `json:"message"`
-    SourceBranch     string `json:"sourceBranch"`
-    SourceOID        string `json:"sourceOid"`
-    TargetBranch     string `json:"targetBranch"`
-    DestinationOID   string `json:"destinationOid"`
-    UpdateKind       string `json:"updateKind,omitempty"`
-    Generation       uint64 `json:"generation"`
-    ShareDestination string `json:"shareDestination,omitempty"`
-    Upstream         string `json:"upstream,omitempty"`
-    HasResult        bool   `json:"hasResult"`
-    Active           bool   `json:"active"`
-    Error            string `json:"error,omitempty"`
-    UpdatedAt        int64  `json:"updatedAt"`
-}
-```
+`integrationSession:changed` signals that a review changed. The provider
+reloads `GetProjectSession(repoPath)` for the open project. The session ID,
+phase, branch, revision, review files, and choices come from that read.
 
-`services/integration_session_service.go` defines this review-state snapshot.
-`GetSessionConflicts` returns the files for a Sync review on demand.
-
-```go
-type SessionConflictSnapshot struct {
-    SessionID  string               `json:"sessionId"`
-    Generation uint64               `json:"generation"`
-    Entries    []ConflictQueueEntry `json:"entries"`
-    ScannedAt  int64                `json:"scannedAt"`
-    Error      string               `json:"error,omitempty"`
-}
-```
+The service returns `outstanding`, `blocksSave`, `canChoose`, `canFinish`,
+`canShare`, and `cancelAction` with the review. The provider uses these
+fields to enable actions. The backend checks each action again under the
+repository lock.
 
 See [IntegrationSessionService](../backend/services/IntegrationSessionService.md)
 for review states and the file-decision workflow.

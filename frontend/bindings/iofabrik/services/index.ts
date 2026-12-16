@@ -3,7 +3,6 @@
 
 import * as AppUpdateService from "./appupdateservice.js";
 import * as AuthService from "./authservice.js";
-import * as ConflictQueueService from "./conflictqueueservice.js";
 import * as DebugService from "./debugservice.js";
 import * as FileDialogService from "./filedialogservice.js";
 import * as FileSystemService from "./filesystemservice.js";
@@ -21,7 +20,6 @@ import * as SettingsService from "./settingsservice.js";
 export {
     AppUpdateService,
     AuthService,
-    ConflictQueueService,
     DebugService,
     FileDialogService,
     FileSystemService,
@@ -52,7 +50,6 @@ export {
     BackgroundTaskConfig,
     BackgroundTaskStatus,
     BackgroundTaskType,
-    BranchConflictCheckResult,
     BranchInfo,
     BranchList,
     ChangeRequestFileContentResult,
@@ -70,15 +67,6 @@ export {
     ComparisonSourceKind,
     ComparisonWatchBaseline,
     ComparisonWatchState,
-    ConflictCommitInfo,
-    ConflictEligibility,
-    ConflictFileKind,
-    ConflictKind,
-    ConflictQueueEntry,
-    ConflictQueueSnapshot,
-    ConflictSidesInfo,
-    ConflictState,
-    ConflictedFile,
     DataLocations,
     DebugStats,
     DetectedIdentity,
@@ -134,21 +122,16 @@ export {
     LocalMergeReview,
     LocalMergeReviewStatus,
     LocalMergeVersion,
-    LocalRecoveryReview,
-    LockFileInfo,
     LogCategory,
     LogDetails,
     LogEntry,
     LogFilter,
     LogLevel,
     MaintenanceSettings,
-    MergeOptions,
-    MergeReviewFile,
     MergeState,
     OpenFileResult,
     OpenFolderDialogResult,
     OperationResult,
-    ParentBranchResult,
     PresetPattern,
     ProjectDefaultBranchIdentity,
     ProjectDefaultBranchPreference,
@@ -168,10 +151,8 @@ export {
     RepoPersonalConfig,
     RepoStatus,
     RepositorySettings,
-    SessionConflictSnapshot,
     SessionReview,
     SessionReviewFile,
-    SessionReviewVersion,
     StashEntry,
     SyncPreview,
     SyncResult,

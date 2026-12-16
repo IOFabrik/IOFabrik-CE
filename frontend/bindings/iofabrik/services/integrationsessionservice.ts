@@ -55,42 +55,12 @@ export function GetLocalMergeReviewStatus(repoPath: string, reviewID: string): $
 }
 
 /**
- * GetSessionConflicts returns the files this review is currently asking about.
+ * GetProjectSession reads one record for both the project and its open review.
+ * Events invalidate this snapshot. Actions recheck ownership under the write lock.
  */
-export function GetSessionConflicts(sessionID: string): $CancellablePromise<$models.SessionConflictSnapshot> {
-    return $Call.ByID(147936571, sessionID).then(($result: any) => {
+export function GetProjectSession(repoPath: string): $CancellablePromise<$models.IntegrationSessionSnapshot> {
+    return $Call.ByID(2838914147, repoPath).then(($result: any) => {
         return $$createType3($result);
-    });
-}
-
-/**
- * GetSessionReview returns immutable file identities, including when a later
- * external edit has paused the operation. Only the selected diff is loaded.
- */
-export function GetSessionReview(id: string): $CancellablePromise<$models.SessionReview> {
-    return $Call.ByID(3969975660, id).then(($result: any) => {
-        return $$createType4($result);
-    });
-}
-
-/**
- * GetSessionState returns the current state of one session. An unknown session
- * id yields an empty snapshot rather than an error, because a session can
- * legitimately disappear between the frontend reading it and asking about it.
- */
-export function GetSessionState(sessionID: string): $CancellablePromise<$models.IntegrationSessionSnapshot> {
-    return $Call.ByID(1998087149, sessionID).then(($result: any) => {
-        return $$createType5($result);
-    });
-}
-
-/**
- * ListSessions returns the one review owned by this working copy. A removed
- * owner can also be dismissed from a sibling in the same repository.
- */
-export function ListSessions(repoPath: string): $CancellablePromise<$models.IntegrationSessionSnapshot[]> {
-    return $Call.ByID(3914528021, repoPath).then(($result: any) => {
-        return $$createType6($result);
     });
 }
 
@@ -100,7 +70,7 @@ export function ListSessions(repoPath: string): $CancellablePromise<$models.Inte
  */
 export function PrepareLocalMergeReview(repoPath: string, expectedSourceBranch: string, targetBranch: string): $CancellablePromise<$models.LocalMergeReview> {
     return $Call.ByID(2323859842, repoPath, expectedSourceBranch, targetBranch).then(($result: any) => {
-        return $$createType7($result);
+        return $$createType4($result);
     });
 }
 
@@ -110,7 +80,7 @@ export function PrepareLocalMergeReview(repoPath: string, expectedSourceBranch: 
  */
 export function PrepareSync(repo: string): $CancellablePromise<$models.SyncPreview> {
     return $Call.ByID(3993233236, repo).then(($result: any) => {
-        return $$createType8($result);
+        return $$createType5($result);
     });
 }
 
@@ -143,7 +113,7 @@ export function SetApp(app: application$0.App | null): $CancellablePromise<void>
 
 /**
  * SetRepoEventBus lets a successful Finish announce that the repository moved,
- * so the conflict queue and the file watcher refresh.
+ * so the project view and file watcher refresh.
  */
 export function SetRepoEventBus(bus: $models.RepoEventBus | null): $CancellablePromise<void> {
     return $Call.ByID(2866236082, bus);
@@ -160,13 +130,21 @@ export function ShareSession(sessionID: string): $CancellablePromise<$models.Ope
     });
 }
 
+/**
+ * StartRestore prepares the inverse of one save. The selected save is the
+ * three-way base, so changes made after it remain on the Current side.
+ * No revert, checkout or branch update runs until the user confirms the draft.
+ */
+export function StartRestore(repo: string, selected: string): $CancellablePromise<$models.OperationResult> {
+    return $Call.ByID(2166706902, repo, selected).then(($result: any) => {
+        return $$createType1($result);
+    });
+}
+
 // Private type creation functions
 const $$createType0 = $models.LocalMergeReviewStatus.createFrom;
 const $$createType1 = $models.OperationResult.createFrom;
 const $$createType2 = $models.LocalMergeBranches.createFrom;
-const $$createType3 = $models.SessionConflictSnapshot.createFrom;
-const $$createType4 = $models.SessionReview.createFrom;
-const $$createType5 = $models.IntegrationSessionSnapshot.createFrom;
-const $$createType6 = $Create.Array($$createType5);
-const $$createType7 = $models.LocalMergeReview.createFrom;
-const $$createType8 = $models.SyncPreview.createFrom;
+const $$createType3 = $models.IntegrationSessionSnapshot.createFrom;
+const $$createType4 = $models.LocalMergeReview.createFrom;
+const $$createType5 = $models.SyncPreview.createFrom;

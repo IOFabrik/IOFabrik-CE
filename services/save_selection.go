@@ -34,9 +34,7 @@ func (s *saveSelection) matchesCommit(runner *CommandRunner, repo, oid string) b
 func (r *CommandRunner) prepareSaveSelection(repo string, args []string) ([]string, func(), error) {
 	noop := func() {}
 	verb, rest := gitVerb(args)
-	// Git launches the commit internally when finishing a conflicted restore.
-	continueRestore := verb == "revert" && len(rest) == 1 && rest[0] == "--continue"
-	if r.saveSelection == nil || verb != "commit" && !continueRestore {
+	if r.saveSelection == nil || verb != "commit" {
 		return args, noop, nil
 	}
 	read := *r

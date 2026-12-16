@@ -1,6 +1,6 @@
 # GitService
 
-`services/git_service.go` runs repository operations through the Git CLI. `GitService` handles local status, saves, branches, merges, conflicts, stashes, diffs, and recovery.
+`services/git_service.go` runs repository operations through the Git CLI. `GitService` handles local status, saves, branches, stashes, diffs, and operation detection.
 
 ## Constructor
 
@@ -74,38 +74,12 @@ working copy, saved branch, and destination. [ProgressService](ProgressService.m
 streams the transfer. Opening the project, saving, and completing a local merge
 leave shared branches unchanged.
 
-### Merge operations
+### Merge and Restore
 
-| Method | Purpose |
-|--------|---------|
-| `CheckBranchConflicts(repoPath, targetBranch, sourceBranch...)` | Analyze an explicit merge target and source |
-| `StartMergeWithOptions(repoPath, targetBranch, sourceBranch, options)` | Start a merge with the selected options |
-| `AbortMerge(repoPath)` | Cancel an unfinished merge |
-| `CompleteMerge(repoPath, message)` | Save a completed merge |
-| `GetMergeState(repoPath)` | Inspect active or interrupted repository operations |
-| `GetConflictedFiles(repoPath)` | List files with unresolved conflicts |
-| `GetLocalRecovery` | Read the original versions and staged choices for the current operation |
-| `ResolveRecoveryFile` | Stage one verified whole-file choice |
-| `FinishLocalRecovery` | Finish the reviewed local merge or restore |
-| `CancelLocalRecovery` | Restore the original checkout after confirmation |
-
-Merge checks compare the saved commits of two local branches. A remote
-tracking ref cannot substitute for either branch. Before switching branches,
-`StartMergeWithOptions` checks that the project is clean and both commits
-still match the review. The destination stays at its local revision until
-the merge changes it. Completing a regular or squash merge saves the result
-locally. Choose **Sync** separately to share it.
-
-### Conflict resolution
-
-| Method | Purpose |
-|--------|---------|
-| `ResolveConflictKeepOurs(repoPath, filePath)` | Keep the current version |
-| `ResolveConflictKeepTheirs(repoPath, filePath)` | Keep the incoming version |
-| `ResolveConflictKeepBoth(repoPath, filePath)` | Keep both versions |
-| `MarkResolved(repoPath, filePath)` | Stage a resolved file |
-
-The conflict viewer also uses token-checked content and region-decision APIs. See the [conflict queue documentation](ConflictQueueService.md).
+[IntegrationSessionService](IntegrationSessionService.md) prepares each review
+from saved versions. It records whole-file decisions and verifies the result
+before applying it. `GitService.RestoreFileAtCommit` handles a separate
+single-file action that leaves the restored file in the working copy for Save.
 
 ### Stash operations
 
@@ -166,15 +140,12 @@ and projects the entire XML under the same limits as the single-call method.
 Each direction allows two pending transfers. Completion, abandonment or
 30 seconds of inactivity releases the transfer.
 
-### Interrupted operation recovery
+### External operations
 
-| Method | Purpose |
-|--------|---------|
-| `GetMergeState(repoPath)` | Detect merge, cherry-pick, revert, bisect, patch-application, detached-HEAD, and lock states |
-| `AbortCurrentOperation(repoPath)` | Abort the detected interrupted operation |
-| `AbortCherryPick(repoPath)` | Cancel an interrupted cherry-pick |
-| `AbortRevert(repoPath)` | Cancel an interrupted revert |
-| `CheckForStaleLocks(repoPath)` | List stale lock files |
+`GetMergeState(repoPath)` checks the current working copy for Git operations,
+unresolved index entries, locks, and a detached checkout. IOFabrik blocks
+project changes during a pending operation. The tool that started it owns
+completion and cancellation. A lock alone cannot establish that its owner stopped.
 
 ## Key types
 
@@ -205,7 +176,7 @@ type BranchInfo struct {
 }
 ```
 
-`RepoStatus` contains branch, upstream, and changed-file state. `MergeState` contains active operation and recovery state. Read their definitions in `services/git_service.go` for all fields.
+`RepoStatus` contains branch, upstream, and changed-file state. `MergeState` describes Git operations and locks in the working copy. Read their definitions in `services/git_service.go` for all fields.
 
 ## Workflow decisions
 
@@ -213,7 +184,7 @@ type BranchInfo struct {
 
 ### Default branch protection
 
-Rename, deletion, and post-merge cleanup use the shared effective default and preserve branch-name case. Conventional branch names receive no special protection. Each mutation validates current personal settings and origin locally, without GitHub discovery or a selection dialog.
+Rename and deletion use the shared effective default and preserve branch-name case. Conventional branch names receive no special protection. Each mutation validates current personal settings and origin locally, without GitHub discovery or a selection dialog.
 
 A known GitHub default stays protected even when the working copy lacks its commits. Rename and deletion also reject any branch with an upstream. If default identity becomes unknown, establish it in Repository Settings before managing branches. Changing the setting does not change a merge target already under review.
 

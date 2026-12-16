@@ -696,89 +696,20 @@ func (r *RepositorySettingsService) DiagnoseRepository(repoPath string) Recovery
 		}
 	}
 
-	// Ask git where its administrative files are. Names route differently: a
-	// linked worktree keeps MERGE_HEAD and HEAD.lock to itself while config.lock
-	// stays shared, so joining ".git" is wrong for all of them.
-	stuckNames := []string{
-		"MERGE_HEAD", "rebase-merge", "rebase-apply", "rebase-apply/applying",
-		"CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG",
-		"index.lock", "HEAD.lock", "config.lock",
-	}
-	resolved, resolveErr := gitAdminPaths(r.runner, repoPath, stuckNames...)
-	if resolveErr != nil {
-		// Same outcome as the files being absent: report no stuck state.
-		resolved = make([]string, len(stuckNames))
-	}
-	gitPaths := make(map[string]string, len(stuckNames))
-	for i, name := range stuckNames {
-		gitPaths[name] = resolved[i]
-	}
-	statOK := func(name string) bool {
-		path := gitPaths[name]
-		if path == "" {
-			return false
-		}
-		_, err := os.Stat(path)
-		return err == nil
-	}
-
-	// Check for merge in progress
-	if statOK("MERGE_HEAD") {
-		diag.HasMergeConflict = true
-		diag.Issues = append(diag.Issues, "Merge in progress with conflicts")
-		diag.Suggestions = append(diag.Suggestions, "Resolve conflicts and complete merge, or abort the merge")
-	}
-
-	// Check for rebase in progress
-	if statOK("rebase-merge") {
-		diag.HasRebaseInProgress = true
-		diag.Issues = append(diag.Issues, "Interactive rebase in progress")
-		diag.Suggestions = append(diag.Suggestions, "Continue, skip, or abort the rebase")
-	}
-	if statOK("rebase-apply") {
-		diag.HasRebaseInProgress = true
-		diag.Issues = append(diag.Issues, "Rebase in progress")
-		diag.Suggestions = append(diag.Suggestions, "Continue, skip, or abort the rebase")
-	}
-
-	// Check for cherry-pick in progress
-	if statOK("CHERRY_PICK_HEAD") {
-		diag.HasCherryPickInProgress = true
-		diag.Issues = append(diag.Issues, "Cherry-pick in progress")
-		diag.Suggestions = append(diag.Suggestions, "Complete or abort the cherry-pick")
-	}
-
-	// Check for revert in progress
-	if statOK("REVERT_HEAD") {
-		diag.HasRevertInProgress = true
-		diag.Issues = append(diag.Issues, "Revert in progress")
-		diag.Suggestions = append(diag.Suggestions, "Complete or abort the revert")
-	}
-
-	// Check for bisect in progress
-	if statOK("BISECT_LOG") {
-		diag.HasBisectInProgress = true
-		diag.Issues = append(diag.Issues, "Bug search (bisect) in progress")
-		diag.Suggestions = append(diag.Suggestions, "Complete or abort the bisect session")
-	}
-
-	// Check for AM (patch application) in progress
-	if statOK("rebase-apply/applying") {
-		diag.HasAMInProgress = true
-		diag.Issues = append(diag.Issues, "Patch application (git am) in progress")
-		diag.Suggestions = append(diag.Suggestions, "Complete or abort the patch application")
-	}
-
-	// Check for stale lock files
-	for _, name := range []string{"index.lock", "HEAD.lock", "config.lock"} {
-		if statOK(name) {
-			diag.HasStaleLocks = true
-			diag.StaleLockFiles = append(diag.StaleLockFiles, gitPaths[name])
-		}
-	}
-	if diag.HasStaleLocks {
-		diag.Issues = append(diag.Issues, fmt.Sprintf("Found %d stale lock file(s)", len(diag.StaleLockFiles)))
-		diag.Suggestions = append(diag.Suggestions, "Remove stale lock files to unlock Git operations")
+	// Use the same observation as the project write guard. A lock may belong to
+	// a running Git operation, so diagnostics must never offer to remove it.
+	state := (&GitService{runner: r.runner}).GetMergeState(repoPath)
+	diag.HasMergeConflict = state.InMerge || state.InSquashMerge || state.HasConflicts
+	diag.HasRebaseInProgress = state.InRebase
+	diag.HasCherryPickInProgress = state.InCherryPick
+	diag.HasRevertInProgress = state.InRevert
+	diag.HasBisectInProgress = state.InBisect
+	diag.HasAMInProgress = state.InAM
+	diag.HasStaleLocks = state.HasLockFile
+	diag.StaleLockFiles = state.LockFiles
+	if state.operationInProgress() {
+		diag.Issues = append(diag.Issues, "This project needs attention before you can make changes.")
+		diag.Suggestions = append(diag.Suggestions, state.UserMessage)
 	}
 
 	// Check for uncommitted changes
@@ -819,82 +750,6 @@ func (r *RepositorySettingsService) DiagnoseRepository(repoPath string) Recovery
 	}
 
 	return diag
-}
-
-// AbortMerge aborts an in-progress merge
-func (r *RepositorySettingsService) AbortMerge(repoPath string) OperationResult {
-	previewRelease, previewErr := previewMutationLease(repoPath)
-	if previewErr != nil {
-		return failedOp(previewErr.Error())
-	}
-	defer previewRelease()
-
-	runner := r.runner.forGitOperation()
-	result := runner.RunGit(repoPath, "merge", "--abort")
-	if !result.Success {
-		return failedOp("Failed to abort merge: " + result.Stderr)
-	}
-	return successOp("Merge aborted successfully")
-}
-
-// AbortCherryPick aborts an in-progress cherry-pick
-func (r *RepositorySettingsService) AbortCherryPick(repoPath string) OperationResult {
-	previewRelease, previewErr := previewMutationLease(repoPath)
-	if previewErr != nil {
-		return failedOp(previewErr.Error())
-	}
-	defer previewRelease()
-
-	result := r.runner.RunGit(repoPath, "cherry-pick", "--abort")
-	if !result.Success {
-		return failedOp("Failed to abort cherry-pick: " + result.Stderr)
-	}
-	return successOp("Cherry-pick aborted successfully")
-}
-
-// RemoveStaleLocks removes stale lock files that may be blocking Git operations
-func (r *RepositorySettingsService) RemoveStaleLocks(repoPath string) OperationResult {
-	previewRelease, previewErr := r.configWrites().mutationLease(repoPath)
-	if previewErr != nil {
-		return failedOp(previewErr.Error())
-	}
-	defer previewRelease()
-
-	resolved, err := gitAdminPaths(r.runner, repoPath, "index.lock", "HEAD.lock", "config.lock", "refs/heads")
-	if err != nil {
-		return failedOp("Could not locate this project's internal files. Reopen the project and try again.")
-	}
-
-	// Only top-level branch names are matched, so a lock for a branch such as
-	// "feature/valve-timing" is still missed. Pre-existing gap, tracked separately.
-	lockFiles := []string{resolved[0], resolved[1], resolved[2], filepath.Join(resolved[3], "*.lock")}
-
-	removed := 0
-	var errors []string
-
-	for _, pattern := range lockFiles {
-		matches, err := filepath.Glob(pattern)
-		if err != nil {
-			continue
-		}
-		for _, lockFile := range matches {
-			if err := os.Remove(lockFile); err == nil {
-				removed++
-			} else if !os.IsNotExist(err) {
-				errors = append(errors, lockFile)
-			}
-		}
-	}
-
-	if len(errors) > 0 {
-		return failedOp(fmt.Sprintf("Removed %d lock files, but failed to remove: %v", removed, errors))
-	}
-
-	if removed == 0 {
-		return successOp("No stale lock files found")
-	}
-
-	return successOp(fmt.Sprintf("Removed %d stale lock file(s)", removed))
 }
 
 // RecoverFromDetachedHead creates a new branch from detached HEAD or switches to an existing branch

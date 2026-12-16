@@ -244,7 +244,7 @@ func TestReviewReusedPathWithOfflineOrRemovedOwner(t *testing.T) {
 	if err := os.Rename(moved, moved+"-offline"); err != nil {
 		t.Fatal(err)
 	}
-	if len(s.ListSessions(original)) != 0 || s.GetSessionReview(id).Error == "" || s.GetSessionConflicts(id).SessionID != "" ||
+	if len(s.ListSessions(original)) != 0 || s.GetSessionReview(id).Error == "" ||
 		s.CancelSession(id, "ended").Success || s.checkProjectWrite(original) == nil {
 		t.Fatal("a replacement claimed an offline owner's review")
 	}
@@ -310,36 +310,5 @@ func TestReviewSwitchRequiresSavedWorkAtEveryEntryPoint(t *testing.T) {
 	}
 	if branch, err := git.GetCurrentBranch(f.local); err != nil || branch != "release" || runGitOutput(t, f.local, "stash", "list") != "" {
 		t.Fatal("refusal changed the branch or stashed pending work")
-	}
-}
-
-func TestLiveConflictResolutionHoldsOneReservationThroughStaging(t *testing.T) {
-	for _, choice := range []string{"current", "incoming"} {
-		t.Run(choice, func(t *testing.T) {
-			const name = "control.txt"
-			repo := createTextConflictRepo(t, name, []byte("base\n"), []byte("local\n"), []byte("remote\n"))
-			defer cleanupTestRepo(t, repo)
-			g := NewGitService()
-			releases := 0
-			g.runner.projectWrite = func(path string) (func(), error) {
-				return func() {
-					releases++
-					if runGitOutput(t, path, "ls-files", "-u", "--", name) != "" {
-						t.Error("another window could abort before staging finished")
-					}
-				}, nil
-			}
-			var r OperationResult
-			switch choice {
-			case "current":
-				r = g.ResolveConflictKeepOurs(repo, name)
-			case "incoming":
-				r = g.ResolveConflictKeepTheirs(repo, name)
-
-			}
-			if !r.Success || releases != 1 {
-				t.Fatalf("expected one complete write, got %d: %+v", releases, r)
-			}
-		})
 	}
 }

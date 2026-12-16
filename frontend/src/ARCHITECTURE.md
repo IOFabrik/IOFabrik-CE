@@ -53,7 +53,7 @@ src/
 │   │   ├── context/              # AuthContext (Supabase session)
 │   │   └── services/             # Auth service helpers
 │   └── repo/
-│       ├── context/              # RepoContext (3,000+ lines, git state machine)
+│       ├── context/              # RepoContext and initial project data
 │       ├── polling/              # Repo polling/refresh logic
 │       ├── selectors/            # Derived state selectors
 │       └── services/             # LFS auto-track, domain services
@@ -66,7 +66,8 @@ src/
 │   │   ├── hooks/                # useLfsAutoTrackBeforeSave
 │   │   └── pages/                # AllSynced, Commit, MergeRequest, ReadyToPush
 │   ├── history/{components,pages,utils}/ # Commit history, git graph
-│   ├── merge/{components,pages}/ # Merge conflicts, review diffs
+│   ├── integration/              # One project snapshot for Sync and Restore
+│   ├── merge/components/         # Isolated local Merge review
 │   ├── profile/{components,pages}/ # User profile
 │   ├── repo-settings/            # Per-repo settings (branches, LFS, perf)
 │   │   ├── components/hooks/pages/panels/

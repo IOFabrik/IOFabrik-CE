@@ -291,7 +291,6 @@ func TestCaptureFileComparison_PreservesSurfaceAddition(t *testing.T) {
 	runGitCmd(t, repo, "add", ".")
 	runGitCmd(t, repo, "commit", "-m", "baseline")
 	base := strings.TrimSpace(runGitOutput(t, repo, "rev-parse", "HEAD"))
-	baseBranch := strings.TrimSpace(runGitOutput(t, repo, "branch", "--show-current"))
 	runGitCmd(t, repo, "checkout", "-b", "added-project")
 	writeComparisonFile(t, repo, "Added.L5X", "same source\n")
 	runGitCmd(t, repo, "add", ".")
@@ -302,8 +301,8 @@ func TestCaptureFileComparison_PreservesSurfaceAddition(t *testing.T) {
 	if detail.HasError || len(detail.Files) != 1 || detail.Files[0].Status != "added" {
 		t.Fatal("history must establish an added file")
 	}
-	mergeFiles := svc.ListMergeReviewFiles(repo, baseBranch, "added-project")
-	if len(mergeFiles) != 1 || mergeFiles[0].Status != "added" {
+	plan, err := prepareMergeTree(svc.runner, repo, base, tip)
+	if err != nil || len(plan.Files) != 1 || plan.Files[0].Status != "added" {
 		t.Fatal("merge must establish an added file")
 	}
 	for _, kind := range []string{"commit", "refs"} {

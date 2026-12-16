@@ -1,6 +1,6 @@
 # RepositorySettingsService
 
-`services/repository_settings_service.go` manages settings for individual repositories. `RepositorySettingsService` also runs background tasks, checks repository health, and provides recovery tools for interrupted Git operations. [SettingsService](SettingsService.md) manages app-wide settings.
+`services/repository_settings_service.go` manages settings for individual repositories. `RepositorySettingsService` also runs background tasks, checks repository health, and reports interrupted Git operations. [SettingsService](SettingsService.md) manages app-wide settings.
 
 ## Repository settings
 
@@ -92,12 +92,16 @@ Operations do not wait for or resume from the Settings selection dialog. When id
 
 ## Diagnostics and recovery
 
+`DiagnoseRepository` uses the same working-copy checks as the project write
+guard. If an operation is pending, finish or cancel it where it started.
+Diagnostics report locks without removing them. The write guard also blocks
+maintenance during an active review.
+
 | Method | Purpose |
 |--------|---------|
 | `DiagnoseRepository(repoPath)` | Inspect repository state and recovery options |
 | `RepairRepository(repoPath)` | Run repository repair checks and maintenance |
 | `ResetHard(repoPath, ref, confirm)` | Reset to a chosen revision after confirmation |
-| `RemoveStaleLocks(repoPath)` | Remove stale lock files |
 | `GetReflog(repoPath, limit)` | Read recovery entries |
 | `RecoverToReflogEntry(repoPath, hash, createBranch, branchName)` | Recover a saved revision |
 

@@ -1,6 +1,7 @@
 import { memo, useCallback, useEffect, useState } from 'react';
 import { DiffCommitFileRaw, ShowCommit } from '../../../../bindings/iofabrik/services/gitservice';
 import { useRepo, type CommitDetail, type FileDiff } from '../../../context';
+import { useIntegrationSession } from '../../integration';
 import LoadingState from '../../../shared/ui/LoadingState';
 import CommitOverviewPanel from '../../history/components/CommitOverviewPanel';
 import { acdComparisonPath } from '../../../viewers/components/diff/acd-comparison-path';
@@ -18,10 +19,10 @@ function ExplorerCommitTabContent({ commitHash, reviewTabId, isActive }: Explore
     branches,
     repoStatus,
     repoInfo,
-    revertCommit,
     restoreFileAtCommit,
     operationInProgress,
   } = useRepo();
+  const { startRestore, isSaveBlocked } = useIntegrationSession();
   const [commit, setCommit] = useState<CommitDetail | null>(null);
   const [selectedFilePath, setSelectedFilePath] = useState<string | null>(null);
   const [currentDiff, setCurrentDiff] = useState<FileDiff | null>(null);
@@ -139,9 +140,9 @@ function ExplorerCommitTabContent({ commitHash, reviewTabId, isActive }: Explore
       isDiffLoading={isDiffLoading}
       onSelectFile={handleSelectFile}
       onBackToCommit={handleBackToCommit}
-      onRestoreCommit={revertCommit}
+      onRestoreCommit={startRestore}
       onRestoreFile={restoreFileAtCommit}
-      operationInProgress={operationInProgress}
+      operationInProgress={operationInProgress || isSaveBlocked}
     />
   );
 }

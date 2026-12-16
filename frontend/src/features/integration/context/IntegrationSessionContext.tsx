@@ -1,55 +1,28 @@
-/** IntegrationSessionContext mirrors Sync for the open project. */
 import {
-  createContext,
-  useCallback,
-  useContext,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ReactNode,
+  createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode,
 } from 'react';
-
+import { toast } from 'sonner';
 import {
-  CancelSession,
-  FinishSession,
-  GetSessionConflicts,
-  ListSessions,
-  ShareSession,
+  CancelSession, FinishSession, GetProjectSession, SaveSessionChoice, ShareSession, StartRestore,
 } from '../../../../bindings/iofabrik/services/integrationsessionservice';
-import type {
-  ConflictQueueEntry,
-  IntegrationSessionSnapshot,
-  OperationResult,
-  SessionConflictSnapshot,
-} from '../../../../bindings/iofabrik/services/models';
+import type { IntegrationSessionSnapshot, OperationResult } from '../../../../bindings/iofabrik/services/models';
 import { useRepo } from '../../../context';
 import { onEvent } from '../../../shared/runtime/events';
-import { isVisibleSession, SESSION_NEEDS_DECISIONS } from '../session-state';
-export { SESSION_NEEDS_DECISIONS } from '../session-state';
+import { EXPLORER_PREVIEWS_INVALIDATED_EVENT } from '../../../shared/runtime/explorer-preview-events';
+
 type CancelAction = 'draft' | 'restore' | 'saved' | 'ended';
 
 interface IntegrationSessionContextValue {
-  /** True when the session path is the active source of conflict decisions. */
   enabled: boolean;
-  /** The review for the open project, or null when there isn't one. */
   session: IntegrationSessionSnapshot | null;
-  /** Files this review is asking about. Empty unless it needs decisions. */
-  entries: ConflictQueueEntry[];
-  /** Set when the last scan failed. */
-  error: string | null;
-  /** True while a Sync review action is running. */
+  readError: string;
   isBusy: boolean;
-  /** True while saving would interfere with the interrupted Sync. */
   isSaveBlocked: boolean;
-  /** Finish sharing the resolved Sync result after confirmation. */
   continueSync: () => Promise<OperationResult | null>;
-  /** Apply every choice and save the merge locally. */
-  saveSyncReview: (...choices: string[]) => Promise<OperationResult | null>;
-  /** Restore an unfinished merge, or close a completed Sync review and keep its saved work. */
-  cancelSync: (action: CancelAction, ...choices: string[]) => Promise<OperationResult | null>;
-  /** Re-read the review and its files from the backend. */
+  finishReview: (...choices: string[]) => Promise<OperationResult | null>;
+  cancelReview: (action: CancelAction, ...choices: string[]) => Promise<OperationResult | null>;
+  saveChoice: (revision: string, path: string, choice: string, previous: string) => Promise<OperationResult | null>;
+  startRestore: (commitHash: string) => Promise<boolean>;
   refresh: () => Promise<void>;
   reviewOpen: boolean;
   openReview: () => void;
@@ -57,22 +30,17 @@ interface IntegrationSessionContextValue {
   sync: () => Promise<OperationResult | null>;
 }
 
-const EMPTY_ENTRIES: ConflictQueueEntry[] = [];
-
-/**
- * Without a provider there is no review, so surfaces that read this render
- * nothing rather than crashing the view that hosts them.
- */
 const NO_SESSION: IntegrationSessionContextValue = {
   enabled: false,
   session: null,
-  entries: EMPTY_ENTRIES,
-  error: null,
+  readError: '',
   isBusy: false,
   isSaveBlocked: false,
   continueSync: async () => null,
-  saveSyncReview: async () => null,
-  cancelSync: async () => null,
+  finishReview: async () => null,
+  cancelReview: async () => null,
+  saveChoice: async () => null,
+  startRestore: async () => false,
   refresh: async () => {},
   reviewOpen: false,
   openReview: () => {},
@@ -82,250 +50,159 @@ const NO_SESSION: IntegrationSessionContextValue = {
 
 const IntegrationSessionContext = createContext<IntegrationSessionContextValue>(NO_SESSION);
 
-interface IntegrationSessionProviderProps {
-  children: ReactNode;
-}
-
-export function IntegrationSessionProvider({ children }: IntegrationSessionProviderProps): JSX.Element {
-  const { repoPath, refreshAll, initialProjectData, syncRepo, dismissSyncProgress } = useRepo();
-  const enabled = Boolean(repoPath);
-
+export function IntegrationSessionProvider({ children }: { children: ReactNode }): JSX.Element {
+  const { repoPath: project, repoInfo, refreshAll, initialProjectData, syncRepo, dismissSyncProgress } = useRepo();
+  const repoPath = repoInfo?.isRepo === false ? null : project;
   const [session, setSession] = useState<IntegrationSessionSnapshot | null>(null);
-  const [conflicts, setConflicts] = useState<SessionConflictSnapshot | null>(null);
+  const [readError, setReadError] = useState('');
   const [isBusy, setIsBusy] = useState(false);
   const [openId, setOpenId] = useState('');
-  const inFlight = useRef('');
-  const openReview = useCallback(() => setOpenId(sessionIdRef.current), []);
+  const current = useRef<IntegrationSessionSnapshot | null>(null);
+  const generation = useRef(0);
+  const owner = useRef(repoPath);
+  const inFlight = useRef<object>();
+  const openReview = useCallback(() => setOpenId(current.current?.sessionId || ''), []);
   const closeReview = useCallback(() => setOpenId(''), []);
 
-  // Event handlers need the session identity as it is now, not as it was when
-  // the handler was created.
-  const sessionIdRef = useRef('');
-  const scannedAtRef = useRef(0);
-  const activeRepoPathRef = useRef('');
-  const latestRepoPathRef = useRef(repoPath);
-  const refreshGenerationRef = useRef(0);
-  latestRepoPathRef.current = repoPath;
-
-  const applySession = useCallback((
-    incoming: IntegrationSessionSnapshot | null,
-    ownerRepoPath = '',
-  ): void => {
-    const current = incoming && isVisibleSession(incoming) ? incoming : null;
-
-    if (current?.sessionId !== sessionIdRef.current) {
-      setOpenId('');
-      sessionIdRef.current = current?.sessionId ?? '';
-      scannedAtRef.current = 0;
-      setConflicts(null);
+  const install = useCallback((next: IntegrationSessionSnapshot | null) => {
+    if (next && !next.sessionId && next.error) {
+      setReadError(next.error);
+      return;
     }
-    activeRepoPathRef.current = current ? ownerRepoPath : '';
-    setSession(current);
+    if (current.current?.sessionId !== next?.sessionId) setOpenId('');
+    current.current = next;
+    setSession(next);
+    setReadError('');
   }, []);
-
-  /**
-   * Applies a scan if it belongs to the review we are showing and is newer than
-   * the one already held, which drops late and duplicated events without
-   * needing to know which call or event produced them.
-   */
-  const applyConflicts = useCallback((incoming: SessionConflictSnapshot | null): void => {
-    if (!incoming?.sessionId || incoming.sessionId !== sessionIdRef.current) {
-      return;
-    }
-    if (incoming.scannedAt <= scannedAtRef.current) {
-      return;
-    }
-    scannedAtRef.current = incoming.scannedAt;
-    setConflicts(incoming);
-  }, []);
-
-  const refresh = useCallback(async (): Promise<void> => {
-    if (latestRepoPathRef.current !== repoPath) {
-      return;
-    }
-    const generation = ++refreshGenerationRef.current;
-    if (!enabled || !repoPath) {
-      applySession(null);
-      return;
-    }
-    const requestedRepoPath = repoPath;
-    if (activeRepoPathRef.current && activeRepoPathRef.current !== requestedRepoPath) {
-      applySession(null);
-    }
-
-    try {
-      const sessions = await ListSessions(repoPath);
-      if (generation !== refreshGenerationRef.current || latestRepoPathRef.current !== requestedRepoPath) {
-        return;
-      }
-      const current = sessions.find(isVisibleSession) ?? null;
-      applySession(current, requestedRepoPath);
-
-      if (current?.state === SESSION_NEEDS_DECISIONS) {
-        const incoming = await GetSessionConflicts(current.sessionId);
-        if (generation === refreshGenerationRef.current && latestRepoPathRef.current === requestedRepoPath) {
-          applyConflicts(incoming);
-        }
-      }
-    } catch {
-      // The backend holds the authoritative state and any error worth showing
-      // arrives on a snapshot, so a failed read needs no local handling.
-    }
-  }, [enabled, repoPath, applySession, applyConflicts]);
 
   useLayoutEffect(() => {
+    owner.current = repoPath;
+    generation.current++;
+    inFlight.current = undefined;
     setIsBusy(false);
-    refreshGenerationRef.current += 1;
-    if (initialProjectData?.path === repoPath) {
-      // Install the already-read recovery before the first project paint.
-      applySession(initialProjectData.session, repoPath ?? '');
-      applyConflicts(initialProjectData.conflicts);
-    } else {
-      applySession(null);
+    install(null);
+    if (initialProjectData?.path === repoPath) install(initialProjectData.session);
+  }, [initialProjectData, repoPath, install]);
+
+  // A read belongs to exactly one project and one refresh. An event is only
+  // an invitation to read again, since another window may already have moved on.
+  const refresh = useCallback(async () => {
+    if (!repoPath || owner.current !== repoPath) return;
+    const requested = ++generation.current;
+    try {
+      const next = await GetProjectSession(repoPath);
+      if (requested !== generation.current) return;
+      install(next.sessionId || next.error ? next : null);
+    } catch {
+      if (requested === generation.current) {
+        setReadError('Could not confirm the project review. Refresh the review before continuing.');
+      }
     }
-  }, [initialProjectData, repoPath, refresh, applySession, applyConflicts]);
+  }, [repoPath, install]);
 
   useEffect(() => {
-    if (!enabled) {
-      return;
-    }
-
-    const unsubscribe = onEvent(
-      'integrationSession:changed',
-      (event: { data: IntegrationSessionSnapshot }) => {
-        if (latestRepoPathRef.current !== repoPath) {
-          return;
-        }
-        // A snapshot for a review we don't know about means a new one was
-        // prepared, so re-read rather than guessing it belongs to this project.
-        if (
-          activeRepoPathRef.current === repoPath
-          && event.data?.sessionId
-          && event.data.sessionId === sessionIdRef.current
-        ) {
-          // An event is newer than a read started before it arrived.
-          refreshGenerationRef.current += 1;
-          applySession(event.data, repoPath);
-          return;
-        }
-        void refresh();
-      },
-    );
-    // A Sync can change between the opening read and subscribing.
-    // Keep the snapshot visible while closing that observation gap.
-    void refresh();
-    // Other windows can finish or close the review without a local event.
+    if (!repoPath) return;
     const recheck = () => { if (!inFlight.current) void refresh(); };
+    const unsubscribe = onEvent('integrationSession:changed', recheck);
     window.addEventListener('focus', recheck);
+    recheck();
     return () => {
       window.removeEventListener('focus', recheck);
       unsubscribe();
     };
-  }, [enabled, repoPath, applySession, refresh]);
+  }, [repoPath, refresh]);
 
-  const runSessionAction = useCallback(
-    async (action: (sessionId: string) => Promise<OperationResult>): Promise<OperationResult | null> => {
-      const sessionId = sessionIdRef.current;
-      if (!sessionId || sessionId !== session?.sessionId || activeRepoPathRef.current !== repoPath || inFlight.current === sessionId) {
-        return null;
+  const run = useCallback(async (
+    action: (id: string) => Promise<OperationResult>, changesProject: boolean,
+  ): Promise<OperationResult | null> => {
+    if (!repoPath || owner.current !== repoPath || session !== current.current || inFlight.current || readError) return null;
+    const request = {};
+    inFlight.current = request;
+    generation.current++;
+    setIsBusy(true);
+    try {
+      const result = await action(session?.sessionId || '').catch(() => null);
+      if (inFlight.current !== request) return null;
+      if (changesProject) {
+        window.dispatchEvent(new CustomEvent(EXPLORER_PREVIEWS_INVALIDATED_EVENT, { detail: { repoPath } }));
+        await refreshAll();
       }
-
-      inFlight.current = sessionId;
-      setIsBusy(true);
-      try {
-        // A missing reply can follow a completed save, abort or publication.
-        // Re-read both the project and its session without replaying the action.
-        const result = await action(sessionId).catch(() => null);
-        if ((!result || result.success) && latestRepoPathRef.current === repoPath) {
-          await refreshAll();
-        }
-        return result;
-      } catch {
-        return null;
-      } finally {
-        if (inFlight.current === sessionId) inFlight.current = '';
-        if (latestRepoPathRef.current === repoPath && !inFlight.current) {
+      return result;
+    } catch {
+      return null;
+    } finally {
+      // A missing reply can follow a completed write. Never replay it.
+      if (inFlight.current === request) {
+        await refresh();
+        if (inFlight.current === request) {
+          inFlight.current = undefined;
           setIsBusy(false);
         }
-        await refresh();
       }
-    },
-    [repoPath, refresh, refreshAll, session?.sessionId],
-  );
+    }
+  }, [repoPath, session, refresh, refreshAll, readError]);
 
-  const continueSync = useCallback(() => runSessionAction(ShareSession), [runSessionAction]);
+  const continueSync = useCallback(async () => session?.canShare ? run(ShareSession, true) : null, [session, run]);
+  const finishReview = useCallback(async (...choices: string[]) =>
+    session?.canFinish ? run(id => FinishSession(id, ...choices), true) : null, [session, run]);
+  const cancelReview = useCallback(async (action: CancelAction, ...choices: string[]) =>
+    session?.cancelAction === action ? run(id => CancelSession(id, action, ...choices), true) : null, [session, run]);
+  const saveChoice = useCallback(async (revision: string, path: string, choice: string, previous: string) =>
+    session?.canChoose ? run(id => SaveSessionChoice(id, revision, path, choice, previous), false) : null, [session, run]);
+
+  const startRestore = useCallback(async (commitHash: string) => {
+    if (!repoPath || session) return false;
+    const result = await run(() => StartRestore(repoPath, commitHash), false);
+    if (owner.current !== repoPath) return false;
+    if (current.current?.updateKind === 'restore') {
+      openReview();
+      return true;
+    }
+    if (result?.success) {
+      toast.info(result.message);
+      return true;
+    }
+    toast.error(result?.error || 'Could not open the restore. Refresh the project before trying again.');
+    return false;
+  }, [repoPath, session, run, openReview]);
 
   const sync = useCallback(async (): Promise<OperationResult | null> => {
     if (session) {
-      if (session.updateKind !== 'default-sync') return null;
-      // Only a previously tracked branch has a reviewed remote revision.
-      // Reconnecting an interrupted first publication needs confirmation.
-      if (session.state === 'updated' && session.shareDestination && session.destinationOid) {
+      // Connecting an interrupted first publication still needs confirmation.
+      if (session.canShare && session.destinationOid && !readError) {
         const result = await continueSync();
-        if (!result?.success && sessionIdRef.current === session.sessionId) openReview();
+        if (!result?.success && current.current?.sessionId === session.sessionId) openReview();
         return result;
       }
       openReview();
       return null;
     }
-    const project = latestRepoPathRef.current;
-    if (!await syncRepo() && project && project === latestRepoPathRef.current) {
+    if (!repoPath || owner.current !== repoPath) return null;
+    if (readError) {
       await refresh();
-      if (project === latestRepoPathRef.current && sessionIdRef.current) {
-        // The retained review owns the error and retry from here.
-        dismissSyncProgress();
-        openReview();
-      }
+      return null;
+    }
+    const completed = await syncRepo().catch(() => false);
+    await refresh();
+    if (!completed && owner.current === repoPath && current.current) {
+      dismissSyncProgress();
+      openReview();
     }
     return null;
-  }, [session, continueSync, openReview, syncRepo, dismissSyncProgress, refresh]);
+  }, [session, repoPath, readError, continueSync, openReview, syncRepo, dismissSyncProgress, refresh]);
 
-  const cancelSync = useCallback(
-    (action: CancelAction, ...choices: string[]) => runSessionAction(id => CancelSession(id, action, ...choices)),
-    [runSessionAction],
-  );
-
-  const saveSyncReview = useCallback(
-    (...choices: string[]) => runSessionAction(id => FinishSession(id, ...choices)),
-    [runSessionAction],
-  );
-
-  const value = useMemo<IntegrationSessionContextValue>(() => {
-    const needsDecisions = session?.state === SESSION_NEEDS_DECISIONS;
-
-    return {
-      enabled,
-      session,
-      entries: needsDecisions && conflicts ? conflicts.entries : EMPTY_ENTRIES,
-      error: conflicts?.error ? conflicts.error : null,
-      isBusy,
-      isSaveBlocked: Boolean(session),
-      reviewOpen: Boolean(openId && session?.sessionId === openId),
-      openReview,
-      closeReview,
-      sync,
-      continueSync,
-      saveSyncReview,
-      cancelSync,
-      refresh,
-    };
-  }, [
-    enabled,
+  const value = useMemo<IntegrationSessionContextValue>(() => ({
+    enabled: Boolean(repoPath),
     session,
-    conflicts,
-    openId, openReview, closeReview, sync,
+    readError,
     isBusy,
-    continueSync,
-    saveSyncReview,
-    cancelSync,
-    refresh,
-  ]);
+    isSaveBlocked: Boolean(session?.blocksSave || readError || isBusy),
+    reviewOpen: Boolean(openId && session?.sessionId === openId),
+    openReview, closeReview, sync, startRestore, continueSync, finishReview, cancelReview, saveChoice, refresh,
+  }), [repoPath, session, readError, isBusy, openId, openReview, closeReview, sync, startRestore, continueSync,
+    finishReview, cancelReview, saveChoice, refresh]);
 
-  return (
-    <IntegrationSessionContext.Provider value={value}>
-      {children}
-    </IntegrationSessionContext.Provider>
-  );
+  return <IntegrationSessionContext.Provider value={value}>{children}</IntegrationSessionContext.Provider>;
 }
 
 export function useIntegrationSession(): IntegrationSessionContextValue {

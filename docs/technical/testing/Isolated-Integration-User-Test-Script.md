@@ -53,7 +53,7 @@ commit, platform and results.
    the project files, index and branch remain unchanged.
 3. Choose a version for each conflict. Close the app and reopen the project.
    Confirm that the choices remain and nothing has been shared.
-4. Choose **Sync** in the review. Verify that the result is saved locally
+4. Choose **Save locally** in the review. Verify that the result is saved locally
    with the original local and shared revisions as its two parents.
 5. Restart the app before sharing. Confirm that the remote has not changed.
 6. Choose **Sync** again. Verify that the server receives that exact saved
@@ -88,13 +88,11 @@ A new branch without an upstream must stop until it has one clear destination.
 ## Resume a snapshot restore
 
 1. Save a change to a line in a text file. Save a second change to the same line.
-2. In History, restore the first of those two saves. Choose **Resolve** in
-   the recovery banner.
-3. Check that the two panels show the current file and the version before
-   the first save. Choose a version and close the app.
-4. Reopen the project and choose **Resolve**. Verify that the file is staged
-   and that the branch has not advanced.
-5. Choose **Cancel restore**, then **Keep reviewing**. Verify that the
-   staged choice remains. Confirm cancellation and check the original file.
-6. Repeat and choose **Finish restore**. Check the local result and verify
-   that the remote branch did not move.
+2. In History, select the first of those two saves. Choose **Restore**, then **Review restore**.
+3. Check that the review shows the current file and the version before the first save.
+4. Choose a version and close the app. Verify that the file, index, and branch are unchanged.
+5. Reopen the project. Choose **Resume restore** and verify that the choice remains.
+6. Choose **Cancel restore**, then **Keep reviewing**. Verify that the choice remains.
+7. Confirm cancellation and check that the original file, index, and branch are unchanged.
+8. Repeat the review. Choose the earlier version and select **Save restore**.
+   Verify that the new save has the previous tip as its only parent. Check that the remote branch did not move.

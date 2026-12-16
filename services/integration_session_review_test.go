@@ -158,9 +158,6 @@ func TestSessionReviewRestartsBetweenRestoreAndCommit(t *testing.T) {
 	previews := NewPreviewGenerationService()
 	settings := NewRepositorySettingsService()
 	service.GuardProjectWrites(files, previews, NewLFSService(), settings)
-	if settings.AbortMerge(repo).Success || !mergeInProgress(service.git, repo) {
-		t.Fatal("repository troubleshooting bypassed the review")
-	}
 	if trash := files.MoveToTrash(filepath.Join(repo, "shared.txt")); trash.Success || !strings.Contains(trash.Error, "review") {
 		t.Fatalf("trash bypassed review guard: %+v", trash)
 	}
@@ -382,60 +379,6 @@ func TestSessionReviewRechecksMissingLFSObjects(t *testing.T) {
 	}
 }
 
-func TestSessionReviewDistinguishesLocalMergeFromOtherTools(t *testing.T) {
-	service := newTestIntegrationService(t)
-	g := service.target
-	service.GuardProjectWrites(NewFileSystemService(), NewPreviewGenerationService(), NewLFSService(), NewRepositorySettingsService())
-	repo := newFeatureBranchRepo(t)
-	commitFileAt(t, repo, "shared.txt", "feature\n", "feature")
-	runGitCmd(t, repo, "checkout", "main")
-	commitFileAt(t, repo, "shared.txt", "main\n", "main")
-	runGitCmd(t, repo, "checkout", "feature")
-	if r := g.StartMerge(repo, "main", "feature"); !r.Success {
-		t.Fatal(r.Error)
-	}
-	restarted := NewGitService()
-	owned, ok := restarted.currentLocalOperation(repo, "MERGE_HEAD")
-	if !restarted.GetMergeState(repo).AppOperation || !ok || owned.CurrentBranch != "main" ||
-		owned.IncomingBranch != "feature" || owned.CurrentOID != revParse(t, repo, "main") ||
-		owned.IncomingOID != revParse(t, repo, "feature") || len(owned.Stages) != 3 {
-		t.Fatal("lost the original merge or its conflict stages after restart", owned)
-	}
-	runGitCmd(t, repo, "merge", "--abort")
-	if _, err := runGitAllowFail(t, repo, "merge", "feature"); err == nil {
-		t.Fatal("expected a conflict")
-	}
-	if g.GetMergeState(repo).AppOperation || g.ResolveConflictKeepOurs(repo, "shared.txt").Success || g.AbortMerge(repo).Success {
-		t.Fatal("adopted another tool's merge")
-	}
-}
-
-func TestRecoveryStagesOnlyTheSelectedLiteralPath(t *testing.T) {
-	repo := newFeatureBranchRepo(t)
-	g := NewGitService()
-	const selected, other = "panel[1].txt", "panel1.txt"
-	for _, branch := range []string{"feature", "main"} {
-		runGitCmd(t, repo, "checkout", branch)
-		commitFileAt(t, repo, selected, branch+" selected\n", "selected")
-		commitFileAt(t, repo, other, branch+" other\n", "other")
-	}
-	runGitCmd(t, repo, "checkout", "feature")
-	if r := g.StartMerge(repo, "main", "feature"); !r.Success {
-		t.Fatal(r)
-	}
-	before := runGitOutput(t, repo, "ls-files", "-u", "--", other)
-	if before == "" {
-		t.Fatal("expected a second conflict")
-	}
-	if r := g.ResolveConflictKeepTheirs(repo, selected); !r.Success {
-		t.Fatal(r)
-	}
-	if runGitOutput(t, repo, "show", ":"+selected) != "feature selected\n" ||
-		runGitOutput(t, repo, "ls-files", "-u", "--", other) != before || g.CompleteMerge(repo, "").Success {
-		t.Fatal("choosing one whole file also resolved its neighbour")
-	}
-}
-
 func TestSessionReviewRejectsReplacementMergeOfSameCommits(t *testing.T) {
 	s, f, session := interruptedSync(t)
 	index := runGitOutput(t, f.local, "ls-files", "--stage")
@@ -448,30 +391,6 @@ func TestSessionReviewRejectsReplacementMergeOfSameCommits(t *testing.T) {
 	if !s.RecoverSessions().Success || s.GetSessionReview(session.SessionID).Error == "" ||
 		s.FinishSession(session.SessionID, "incoming").Success || s.CancelSession(session.SessionID, "restore").Success || revParse(t, f.local, "MERGE_HEAD") != incoming {
 		t.Fatal("adopted the replacement merge")
-	}
-}
-
-func TestSessionReviewRestoresOnlyAppOwnedReverts(t *testing.T) {
-	service := newTestIntegrationService(t)
-	g := service.target
-	service.GuardProjectWrites(NewFileSystemService(), NewPreviewGenerationService(), NewLFSService(), NewRepositorySettingsService())
-	repo := newFeatureBranchRepo(t)
-	middle := commitFileAt(t, repo, "shared.txt", "middle\n", "middle")
-	tip := commitFileAt(t, repo, "shared.txt", "latest\n", "latest")
-	if r := g.RevertCommit(repo, middle); r.Success || !NewGitService().GetMergeState(repo).AppOperation {
-		t.Fatalf("restore conflict was not recoverable: %+v", r)
-	}
-	if op, ok := NewGitService().currentLocalOperation(repo, "REVERT_HEAD"); !ok || op.CurrentOID != tip ||
-		op.IncomingOID != middle || op.CurrentBranch != "feature" || len(op.Stages) != 3 {
-		t.Fatal("lost the original restore and its conflict stages", op)
-	}
-	review := g.GetLocalRecovery(repo)
-	if r := g.CancelLocalRecovery(repo, review.Token, review.Revision); !r.Success || revParse(t, repo, "HEAD") != tip {
-		t.Fatalf("could not abort the app's restore: %+v", r)
-	}
-	if _, err := runGitAllowFail(t, repo, "revert", "--no-edit", middle); err == nil ||
-		g.GetMergeState(repo).AppOperation || g.AbortRevert(repo).Success {
-		t.Fatal("adopted another tool's revert")
 	}
 }
 
@@ -883,7 +802,7 @@ func TestSyncIsolatedApplyRestart(t *testing.T) {
 						if err != nil {
 							t.Fatal(err)
 						}
-						if err := service.completeOpenProjectMerge(&session); err != nil {
+						if err := service.savePreparedReview(&session); err != nil {
 							t.Fatal(err)
 						}
 					}

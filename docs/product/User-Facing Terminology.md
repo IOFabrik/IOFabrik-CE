@@ -9,6 +9,7 @@ Use these terms in buttons, toasts, errors, tooltips, and documentation shown to
 | User label | Operation | Backend method | Notes |
 |------------|--------------|----------------|-------|
 | **Save Changes** | Save selected whole files using a temporary index | `GitService.CommitFiles()` | All changed files are selected by default. Unselected changes stay pending. Also applies to Branch and save. |
+| **Restore** on a saved snapshot | Prepare the inverse of one save | `IntegrationSessionService.StartRestore()` | Review the changes, then choose **Save restore** to save them locally. |
 | **Restore** in a History file row | `git restore --source=<snapshot> --worktree -- <file>` | `GitService.RestoreFileAtCommit()` | Restore exact historical contents for review before saving; blocked if that file has unsaved changes. Missing historical paths and restoration across renames are out of scope. |
 | **Sync** | Bring in shared changes and share saved work on the same branch. | `ProgressService.SyncWithProgress()` | Save changes before Sync. Confirm first publication. After a conflict review, save the result locally before sharing it. |
 | **Keep local** | Close a saved Sync without sharing. | `IntegrationSessionService.CancelSession(id, "saved")` | The saved result stays on this computer. |
@@ -32,7 +33,7 @@ Use these terms in buttons, toasts, errors, tooltips, and documentation shown to
 | Fetch and integrate | Bring in shared changes | Sync |
 | Push | Share saved work | Sync |
 | Stage | Hidden | Save Changes saves the selected whole files |
-| Merge conflict | Conflicting changes | Conflict resolution page |
+| Merge conflict | Conflicting changes | File review |
 | Stash | Saved Work | Branch modal |
 | Remote | Cloud / GitHub | Settings, publish modal |
 | Clone | Download Project | Welcome screen |
@@ -41,14 +42,14 @@ Use these terms in buttons, toasts, errors, tooltips, and documentation shown to
 
 ## Conflict review labels
 
-Current is the work on the branch being resolved. Incoming is the work being brought into it. Use these labels consistently in text and L5X conflict review.
+Each conflict requires one whole-file choice. **Keep this version** selects
+the file from the displayed side. If that side deletes the file, the choice
+removes it when the review is saved.
 
-| Action | What it does |
-|---|---|
-| **Use Current** | Select the Current version of a text conflict block or L5X region. |
-| **Use Incoming** | Select the Incoming version of a text conflict block or L5X region. |
-| **Keep Current File** | Keep the complete Current file, replacing any section choices. |
-| **Keep Incoming File** | Keep the complete Incoming file, replacing any section choices. |
+For Sync, **Current** is the local file and **Incoming** is the shared version.
+For Restore, **Current** is the file at the branch tip and **Incoming** is the
+version before the selected save. For local Merge, the target branch supplies
+**Current** and the source branch supplies **Incoming**.
 
 ## Error messages
 

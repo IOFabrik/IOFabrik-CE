@@ -6,14 +6,7 @@ export {
   DiffWorkingRaw,
   DiffCommitFileRaw,
   Branches,
-  CheckBranchConflicts,
-  ListMergeReviewFiles,
-  DiffMergeReviewFileRaw,
-  GetParentBranch,
   GetMergeState,
-  GetConflictedFiles,
-  GetConflictSidesInfo,
-  GetBisectState,
   GetGitVersion,
 } from '../../../../bindings/iofabrik/services/gitservice';
 

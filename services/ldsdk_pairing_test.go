@@ -198,7 +198,7 @@ func TestOptionalPreviewGitDestinations(t *testing.T) {
 	}
 }
 
-func TestOptionalPreviewMergeContinuationAndRestore(t *testing.T) {
+func TestOptionalPreviewRestoreAfterExternalMerge(t *testing.T) {
 	repo := newFeatureBranchRepo(t)
 	commitFileAt(t, repo, "Controller.ACD", "source without preview", "source")
 	runGitCmd(t, repo, "checkout", "-b", "incoming")
@@ -214,9 +214,7 @@ func TestOptionalPreviewMergeContinuationAndRestore(t *testing.T) {
 	if !svc.GetMergeState(repo).InMerge {
 		t.Fatal("expected unfinished merge")
 	}
-	if result := svc.CompleteMerge(repo, "merge ordinary previews"); !result.Success {
-		t.Fatal(result.Error)
-	}
+	runGitCmd(t, repo, "commit", "-m", "merge ordinary previews")
 	commitFileAt(t, repo, "Controller.ACD", "newer source", "newer source edit")
 	if result := svc.RestoreFileAtCommit(repo, incoming, "Controller.ACD"); !result.Success {
 		t.Fatal(result.Error)

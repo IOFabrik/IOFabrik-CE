@@ -3,8 +3,8 @@ import type { PreviewNotificationState } from '../hooks/usePreviewGeneration';
 import type { ProjectDefaultBranchPrompt } from '../hooks/useProjectDefaultBranch';
 import type {
   FileEntry,
+  MergeState,
   IntegrationSessionSnapshot,
-  SessionConflictSnapshot,
   ProjectDefaultBranchResult,
   GitHubChangeRequest as GitHubChangeRequestModel,
   GitHubChangeRequestFile as GitHubChangeRequestFileModel,
@@ -34,12 +34,9 @@ import type { ReactNode, Dispatch, SetStateAction } from 'react';
 // ============================================================================
 
 export type FileStatusType = 'added' | 'modified' | 'deleted' | 'renamed' | 'untracked';
-export type ConflictFileStatus = 'both-modified' | 'deleted-by-us' | 'deleted-by-them' | 'both-added' | 'both-deleted';
-export type ResolutionStrategy = 'mine' | 'theirs' | 'both';
 export type MessageType = 'success' | 'error' | 'info' | 'warning';
 export type ProjectSetupStartSource = 'status_bar_nudge' | 'setup_banner';
-export type LiveMergePhase = 'dry-run' | 'starting' | 'resolving' | 'ready-to-complete' | 'auto-completed';
-export type GitIdentityPromptReason = 'save' | 'branch-save' | 'initial-commit' | 'merge-complete';
+export type GitIdentityPromptReason = 'save' | 'branch-save' | 'initial-commit';
 
 export interface GitIdentityPromptState {
   isOpen: boolean;
@@ -347,101 +344,7 @@ export interface FileDiff {
   error?: string;
 }
 
-/**
- * ConflictedFile - File with merge conflicts
- */
-export interface ConflictedFile {
-  path: string;
-  status: ConflictFileStatus;
-}
-
-/**
- * ConflictCommitInfo - Minimal commit info for conflict resolution display
- */
-export interface ConflictCommitInfo {
-  hash: string;
-  author: string;
-  date: string;
-  message: string;
-}
-
-/**
- * ConflictSidesInfo - Commit info for both sides of a conflict
- */
-export interface ConflictSidesInfo {
-  ours: ConflictCommitInfo;
-  theirs: ConflictCommitInfo;
-  success: boolean;
-  error?: string;
-}
-
-/**
- * BranchConflictCheckResult - Result of checking for conflicts between branches
- */
-export interface BranchConflictCheckResult {
-  hasConflicts: boolean;
-  conflictedFiles: ConflictedFile[];
-  parentBranch: string;
-  targetBranch: string;
-  sourceBranch: string;
-  success: boolean;
-  error?: string;
-  message?: string;
-  // Extended fields added by frontend
-  isSquashMerge?: boolean;
-  mergeStarted?: boolean;
-  alreadyUpToDate?: boolean;
-  autoCompleted?: boolean;
-  liveMergePhase?: LiveMergePhase;
-}
-
-/**
- * MergeReviewFile - File shown in pre-merge review list
- */
-export interface MergeReviewFile {
-  path: string;
-  status?: 'added' | 'modified' | 'deleted' | 'renamed' | 'copied';
-  oldPath?: string;
-}
-
-/**
- * MergeReviewDiffResult - Raw diff payload for merge review file preview
- */
-export interface MergeReviewDiffResult {
-  path: string;
-  oldPath?: string;
-  status: 'added' | 'modified' | 'deleted' | 'renamed';
-  binary?: boolean;
-  rawDiff?: string;
-  hasError?: boolean;
-  error?: string;
-  targetRef?: string;
-  sourceRef?: string;
-}
-
-/**
- * MergeState - Current repository operation state
- */
-export interface MergeState {
-  appOperation?: boolean;
-  inMerge: boolean;
-  inSquashMerge?: boolean;
-  inRebase: boolean;
-  hasConflicts: boolean;
-  message?: string;
-  // Additional stuck states
-  inCherryPick: boolean;
-  inRevert: boolean;
-  inBisect: boolean;
-  inAM: boolean;
-  isDetached: boolean;
-  hasLockFile: boolean;
-  // Additional context
-  detachedAt?: string;
-  lockFiles?: string[];
-  stuckType?: string;
-  userMessage?: string;
-}
+export type { MergeState };
 
 /**
  * OperationResult - Generic result from a git operation
@@ -450,33 +353,6 @@ export interface OperationResult {
   success: boolean;
   message: string;
   error?: string;
-}
-
-/**
- * DetectedParentBranch - Auto-detected parent branch info
- */
-export interface DetectedParentBranch {
-  name: string;
-  source: string;
-}
-
-/**
- * ParentBranchResult - Result from GetParentBranch()
- */
-export interface ParentBranchResult {
-  parentBranch: string;
-  source?: string;
-}
-
-/**
- * BisectState - Current bisect operation state
- */
-export interface BisectState {
-  inProgress: boolean;
-  currentCommit?: string;
-  goodCommits?: string[];
-  badCommits?: string[];
-  stepsRemaining?: number;
 }
 
 // ============================================================================
@@ -488,34 +364,6 @@ export interface ProgressModalState {
   operationId: string | null;
   logs: string;
   result?: { success: boolean };
-}
-
-// ============================================================================
-// File Resolutions Map
-// ============================================================================
-
-export type FileResolutionsMap = Record<string, ResolutionStrategy>;
-
-// ============================================================================
-// Merge Options
-// ============================================================================
-
-export interface MergeOptions {
-  squash?: boolean;
-  selective?: boolean;
-  selectedFiles?: string[];
-}
-
-// ============================================================================
-// Start Merge Result
-// ============================================================================
-
-export interface StartMergeResult {
-  success: boolean;
-  hasConflicts?: boolean;
-  alreadyUpToDate?: boolean;
-  autoCompleted?: boolean;
-  liveMergePhase?: LiveMergePhase;
 }
 
 // ============================================================================
@@ -573,7 +421,6 @@ export interface InitialProjectData {
   path: string;
   files: FileEntry[];
   session: IntegrationSessionSnapshot | null;
-  conflicts: SessionConflictSnapshot | null;
 }
 
 export interface RepoContextValue {
@@ -687,61 +534,8 @@ export interface RepoContextValue {
   discardFileChanges: (filePath: string) => Promise<boolean>;
   rewindToLastSnapshot: () => Promise<boolean>;
 
-  // v2: Conflict checking actions
-  conflictedFiles: ConflictedFile[];
-  selectedConflictFile: string | null;
-  setSelectedConflictFile: Dispatch<SetStateAction<string | null>>;
-  conflictCheckResult: BranchConflictCheckResult | null;
-  mergeReviewFiles: MergeReviewFile[];
-  isLoadingMergeReviewFiles: boolean;
-  isCheckingConflicts: boolean;
-  loadMergeReviewFiles: (targetBranch?: string, sourceBranch?: string) => Promise<MergeReviewFile[]>;
-  loadMergeReviewFileDiff: (filePath: string, targetBranch?: string, sourceBranch?: string) => Promise<MergeReviewDiffResult | null>;
-  checkConflictsOnly: (targetBranch?: string, sourceBranch?: string, options?: MergeOptions) => Promise<BranchConflictCheckResult | null>;
-  startMerge: (targetBranch?: string, sourceBranch?: string, options?: MergeOptions) => Promise<StartMergeResult | null>;
-  checkBranchConflicts: (targetBranch?: string, sourceBranch?: string, options?: MergeOptions) => Promise<BranchConflictCheckResult | null>;
-  clearConflicts: () => void;
-  detectedParentBranch: DetectedParentBranch | null;
-  fetchParentBranch: () => Promise<ParentBranchResult | null>;
-  conflictSidesInfo: ConflictSidesInfo | null;
-
-  // v2: Merge options
-  isSquashMerge: boolean;
-  setIsSquashMerge: Dispatch<SetStateAction<boolean>>;
-
-  // v2: Conflict resolution actions
-  fileResolutions: FileResolutionsMap;
-  setFileResolution: (filePath: string, strategy: ResolutionStrategy) => void;
   mergeState: MergeState | null;
-  isResolvingConflict: boolean;
-  resolveConflict: (filePath: string, strategy: ResolutionStrategy) => Promise<boolean>;
-  applyAllResolutions: () => Promise<boolean>;
-  abortMerge: () => Promise<boolean>;
-  completeMerge: (message: string) => Promise<boolean>;
-  refreshMergeState: () => Promise<MergeState | null>;
-
-  // v2: Stuck state recovery actions
-  abortCurrentOperation: () => Promise<boolean>;
-  // Cherry-pick
-  abortCherryPick: () => Promise<boolean>;
-  continueCherryPick: () => Promise<boolean>;
-  skipCherryPickCommit: () => Promise<boolean>;
-  // Revert
   restoreFileAtCommit: (commitHash: string, filePath: string) => Promise<boolean>;
-  revertCommit: (commitHash: string) => Promise<boolean>;
-  abortRevert: () => Promise<boolean>;
-  continueRevert: () => Promise<boolean>;
-  skipRevertCommit: () => Promise<boolean>;
-  // Bisect
-  abortBisect: () => Promise<boolean>;
-  getBisectState: () => Promise<BisectState | null>;
-  // AM (patch)
-  abortAM: () => Promise<boolean>;
-  skipAMPatch: () => Promise<boolean>;
-  // Detached HEAD
-  createBranchFromDetached: (branchName: string) => Promise<boolean>;
-  // Lock files
-  removeAllStaleLocks: () => Promise<boolean>;
 
   // ===== GitHub Integration (Phase 2) =====
   

@@ -5,15 +5,15 @@ import {
   ApplyLocalMergeReview, GetLocalMergeBranches, GetLocalMergeReviewStatus, PrepareLocalMergeReview,
 } from '../../../../bindings/iofabrik/services/integrationsessionservice';
 import type {
-  LocalMergeBranches, LocalMergeReview, LocalMergeReviewStatus, LocalMergeVersion,
+  LocalMergeBranches, LocalMergeReview, LocalMergeReviewStatus,
 } from '../../../../bindings/iofabrik/services/models';
 import { useRepo } from '../../../context';
 import { ICON_SIZES } from '../../../shared/constants';
-import { mergeFileCapabilities } from '../../../viewers/registry/viewer-registry';
+import { reviewFile } from '../../reviews/lib/review-file';
 import { Button } from '../../../shared/ui';
 import LoadingState from '../../../shared/ui/LoadingState';
 import { ReviewWorkspace } from '../../reviews/prototype/ReviewWorkspace';
-import type { ReviewEvidence, ReviewFile, ReviewSession, ReviewSubject, ReviewVersion } from '../../reviews/prototype/review-state';
+import type { ReviewEvidence, ReviewSession, ReviewSubject } from '../../reviews/prototype/review-state';
 
 type RenderShell = (slots: { sidebar: ReactNode; main: ReactNode; dialog?: ReactNode }) => ReactNode;
 
@@ -25,30 +25,8 @@ const readBranches = async (project: string): Promise<LocalMergeBranches> => {
   }
 };
 
-function versionFromGit(version: LocalMergeVersion): ReviewVersion {
-  const { state, fingerprint, ref, path, error } = version;
-  if (state === 'unavailable') return { state, error: error || 'Could not verify this version.' };
-  return { state: state === 'absent' ? 'absent' : 'present', fingerprint, ref, path };
-}
-
 function evidenceFromGit(review: LocalMergeReview, repoPath: string): ReviewEvidence {
-  const files = review.files.map((file): ReviewFile => {
-    const status = file.status === 'added' || file.status === 'deleted' || file.status === 'renamed' ? file.status : 'modified';
-    return {
-      id: file.path,
-      path: file.path,
-      previousPath: file.previousPath || undefined,
-      branchPaths: { current: file.current.path, incoming: file.incoming.path },
-      format: mergeFileCapabilities(file).format,
-      status,
-      conflicted: file.conflicted,
-      base: versionFromGit(file.base),
-      current: versionFromGit(file.current),
-      incoming: versionFromGit(file.incoming),
-      merged: file.merged ? versionFromGit(file.merged) : undefined,
-    };
-  });
-  return { revision: review.id, repoPath, files };
+  return { revision: review.id, repoPath, files: review.files.map(reviewFile) };
 }
 
 export default function LocalMergeReviewPage({ repoPath, onBack, renderShell }: {

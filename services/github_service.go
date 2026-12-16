@@ -1821,7 +1821,7 @@ func (g *GitHubService) RepoCreateFromLocal(localPath string, name string, descr
 	if !g.runner.RunGit(localPath, "rev-parse", "--verify", "HEAD^{commit}").Success {
 		return GitHubRepoCreateResult{Error: "Save your work before connecting this project to GitHub."}
 	}
-	if err := cleanForSync(g.runner, localPath); err != nil {
+	if err := cleanForReview(g.runner, localPath); err != nil {
 		return GitHubRepoCreateResult{Error: err.Error()}
 	}
 

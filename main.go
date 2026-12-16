@@ -78,8 +78,6 @@ func main() {
 	gitService.SetRepoEventBus(repoEventBus)
 	gitService.SetFileWatcherService(fileWatcherService)
 	fileWatcherService.SetRepoEventBus(repoEventBus)
-	conflictQueueService := services.NewConflictQueueService(gitService)
-	conflictQueueService.AttachToBus(repoEventBus)
 	integrationSessionService := services.NewIntegrationSessionService(gitService)
 	integrationSessionService.SetRepoEventBus(repoEventBus)
 	githubService := services.NewGitHubService()
@@ -111,7 +109,6 @@ func main() {
 			application.NewService(authService),
 			application.NewService(debugService),
 			application.NewService(localBinService),
-			application.NewService(conflictQueueService),
 			application.NewService(integrationSessionService),
 			application.NewService(previewGenerationService),
 		},
@@ -145,7 +142,6 @@ func main() {
 	repoSettingsService.SetApp(app)
 	fileWatcherService.SetApp(app)
 	localBinService.SetApp(app)
-	conflictQueueService.SetApp(app)
 	integrationSessionService.SetApp(app)
 	previewGenerationService.SetApp(app)
 

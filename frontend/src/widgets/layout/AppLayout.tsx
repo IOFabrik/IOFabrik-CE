@@ -21,7 +21,6 @@ import ProjectLoadingWorkspace from './ProjectLoadingWorkspace';
 // visualizer) is fetched on demand and unrelated repo updates cannot re-render it.
 const SessionConflictResolver = lazy(() => import('../../features/integration/components/SessionConflictResolver'));
 const SyncReviewModal = lazy(() => import('../../features/integration/components/SyncReviewModal'));
-const LocalRecovery = lazy(() => import('../../features/integration/components/LocalRecovery'));
 const LocalMergeReview = lazy(() => import('../../features/merge/components/LocalMergeReview'));
 
 export function AppShell({ topBar, notices, activityBar, sidebar, children, footer }: {
@@ -50,19 +49,14 @@ export function AppShell({ topBar, notices, activityBar, sidebar, children, foot
 
 /** Keep the shell mounted while project content loads or needs recovery. */
 function AppLayout(): JSX.Element {
-  const { progressModal, dismissSyncProgress, projectOpening, openRepo, closeRepo, repoPath, mergeState } = useRepo();
+  const { progressModal, dismissSyncProgress, projectOpening, openRepo, closeRepo, repoPath } = useRepo();
   const {
-    localRecoveryProject, setLocalRecoveryProject, activeView, setActiveView,
+    activeView, setActiveView,
     setSidebarCollapsed, layoutReady, localMergeReviewProject, closeLocalMergeReview,
   } = useLayout();
   const { session, reviewOpen, closeReview } = useIntegrationSession();
   useEffect(() => () => closeReview(), [activeView, closeReview]);
   const projectUnavailable = Boolean(projectOpening && !['ready', 'idle'].includes(projectOpening.status));
-  useEffect(() => {
-    if (localRecoveryProject && (projectUnavailable || localRecoveryProject !== repoPath || !mergeState?.appOperation)) {
-      setLocalRecoveryProject(null);
-    }
-  }, [localRecoveryProject, projectUnavailable, repoPath, mergeState?.appOperation, setLocalRecoveryProject]);
   useEffect(() => {
     if (localMergeReviewProject && (projectUnavailable || localMergeReviewProject !== repoPath)) {
       closeLocalMergeReview();
@@ -70,9 +64,7 @@ function AppLayout(): JSX.Element {
   }, [closeLocalMergeReview, localMergeReviewProject, projectUnavailable, repoPath]);
   const showProjectLoading = (projectUnavailable || layoutReady === false)
     && activeView !== VIEWS.SETTINGS && activeView !== VIEWS.DEBUG;
-  const showRecovery = !showProjectLoading && !session && activeView === VIEWS.EXPLORER
-    && localRecoveryProject === repoPath && repoPath && mergeState?.appOperation;
-  const showLocalMerge = !showRecovery && !showProjectLoading && activeView === VIEWS.REVIEWS
+  const showLocalMerge = !showProjectLoading && activeView === VIEWS.REVIEWS
     && Boolean(localMergeReviewProject && localMergeReviewProject === repoPath);
   const retry = useCallback(() => {
     if (projectOpening?.path) void openRepo(projectOpening.path, true);
@@ -84,12 +76,12 @@ function AppLayout(): JSX.Element {
   }, [closeRepo, setActiveView, setSidebarCollapsed]);
 
   const reviewing = reviewOpen && session && !projectUnavailable;
-  const showFiles = reviewing && session.state !== 'updated' && session.state !== 'sharing';
+  const showFiles = reviewing && session.cancelAction !== 'saved';
   const renderShell = ({ sidebar, main, dialog }: { sidebar?: ReactNode; main?: ReactNode; dialog?: ReactNode } = {}): JSX.Element => (
     <AppShell
       topBar={<TopBar />}
       activityBar={<ActivityBar />}
-      sidebar={showProjectLoading || showFiles || showRecovery ? null : showLocalMerge
+      sidebar={showProjectLoading || showFiles ? null : showLocalMerge
         ? <SidebarPanel title="Reviews" keepMounted childScroll>{sidebar}</SidebarPanel>
         : <Sidebar />}
       footer={<GitHubStatusBanner />}
@@ -126,14 +118,6 @@ function AppLayout(): JSX.Element {
           onRetry={projectOpening?.path ? retry : undefined}
           onChooseAnother={chooseAnother}
         />
-      ) : showRecovery && repoPath ? (
-        <Suspense fallback={null}>
-          <LocalRecovery key={repoPath} repoPath={repoPath} onClose={() => setLocalRecoveryProject(null)}
-            renderShell={(sidebar, main) => <>
-              <SidebarPanel title="Reviews" keepMounted childScroll>{sidebar}</SidebarPanel>
-              <MainPanel>{main}</MainPanel>
-            </>} />
-        </Suspense>
       ) : showFiles && session ? (
         <Suspense fallback={null}>
           <SessionConflictResolver key={session.sessionId} session={session}

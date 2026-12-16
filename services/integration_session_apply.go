@@ -60,7 +60,7 @@ func composeReviewTree(git *CommandRunner, session integrationSession) (string, 
 	}
 	defer cleanup()
 	// Reproduce the pinned result even if unreachable objects were collected.
-	prepared, err := prepareSyncMerge(git, repo, session.SourceOID, session.RemoteDestinationOID)
+	prepared, err := session.prepareChanges(git)
 	if err != nil {
 		return "", fmt.Errorf(reviewChanged)
 	}
@@ -115,10 +115,6 @@ func composeReviewTree(git *CommandRunner, session integrationSession) (string, 
 // read-tree can overwrite ignored files. Compare the destination with the
 // current index, then check every incoming path and its parent directories.
 func checkReviewAdditions(git gitAdminPathRunner, repo, tree string) error {
-	return checkRestoreAdditions(git, repo, tree, nil)
-}
-
-func checkRestoreAdditions(git gitAdminPathRunner, repo, tree string, original map[string]string) error {
 	// The comparison runs from the destination to the current index, so A
 	// paths will disappear and D paths will be checked out.
 	diff := git.RunGit(repo, "diff", "--cached", "--no-ext-diff", "--no-renames", "--name-status", "--diff-filter=ADU", "-z", tree, "--")
@@ -140,17 +136,7 @@ func checkRestoreAdditions(git gitAdminPathRunner, repo, tree string, original m
 		case "D":
 			added = append(added, file)
 		case "U":
-			// Abort also restores unresolved entries. A folder here
-			// may contain ignored work that is absent from Git status.
-			info, err := os.Lstat(filepath.Join(repo, file))
-			if err == nil && info.Mode()&os.ModeSymlink != 0 && original[name] != "" {
-				hash := sha256.New()
-				if hashReviewFile(hash, repo, name, false) != nil || fmt.Sprintf("%x", hash.Sum(nil)) != original[name] {
-					return fmt.Errorf(reviewChanged)
-				}
-			} else if !os.IsNotExist(err) && (err != nil || !info.Mode().IsRegular()) {
-				return fmt.Errorf(reviewChanged)
-			}
+			return fmt.Errorf(reviewChanged)
 		}
 		fields = remaining
 	}
@@ -347,9 +333,15 @@ func (s *IntegrationSessionService) finishLocked(session integrationSession, exp
 	}
 	repo := session.OpenProjectPath
 	if session.PreparedTree == "" {
+		if err := cleanForReview(s.git, repo); err != nil {
+			return failedOp(err.Error())
+		}
 		tree, err := s.prepareReviewTree(session)
 		if err != nil {
 			return failedOp(err.Error())
+		}
+		if session.isRestore() && tree == localMergeRevision(s.git, repo, session.SourceOID, "tree") {
+			return s.closeRestore(session, "Your choices keep the current files. No save was needed.")
 		}
 		session.PreparedFiles, err = pendingReviewFiles(s.git, repo, tree)
 		if err != nil {
@@ -365,7 +357,7 @@ func (s *IntegrationSessionService) finishLocked(session integrationSession, exp
 			return failedOp("Could not save the review. Check local storage and try again.")
 		}
 	}
-	if session.MergeIdentity == "" {
+	if !session.isRestore() && session.MergeIdentity == "" {
 		if err := s.startPreparedMerge(&session); err != nil {
 			return failedOp(err.Error())
 		}
@@ -389,13 +381,15 @@ func (s *IntegrationSessionService) finishLocked(session integrationSession, exp
 	session.Error = ""
 	// Git skips the clean merge check for --no-commit. Derive it from
 	// the persisted plan so a retry or restart cannot skip a failed hook.
-	if len(session.Plan.Stages) == 0 && !s.git.RunGit(repo, "hook", "run", "--ignore-missing", "pre-merge-commit").Success {
+	if !session.isRestore() && len(session.Plan.Stages) == 0 && !s.git.RunGit(repo, "hook", "run", "--ignore-missing", "pre-merge-commit").Success {
 		err = fmt.Errorf("A project check stopped Sync. Review the files and project requirements before saving.")
 	} else {
-		err = s.completeOpenProjectMerge(&session)
+		err = s.savePreparedReview(&session)
 	}
 	if err != nil {
 		session.Error = err.Error()
+	} else if session.isRestore() {
+		return s.closeRestore(session, "Restore saved on this computer.")
 	}
 	session.UpdatedAt = time.Now().Unix()
 	if err := s.store.save(session); err != nil {
@@ -417,7 +411,7 @@ func (s *IntegrationSessionService) startPreparedMerge(session *integrationSessi
 	if err := validateSessionReview(s.git, *session); err != nil {
 		return err
 	}
-	if err := cleanForSync(s.git, repo); err != nil {
+	if err := cleanForReview(s.git, repo); err != nil {
 		return err
 	}
 	if err := checkReviewAdditions(s.git, repo, session.PreparedTree); err != nil {

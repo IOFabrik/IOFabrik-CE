@@ -27,23 +27,15 @@ type SessionReview struct {
 }
 
 type SessionReviewFile struct {
-	Path         string                `json:"path"`
-	Conflicted   bool                  `json:"conflicted"`
-	Base         SessionReviewVersion  `json:"base"`
-	Current      SessionReviewVersion  `json:"current"`
-	Incoming     SessionReviewVersion  `json:"incoming"`
-	Choice       string                `json:"choice,omitempty"`
-	PreviousPath string                `json:"previousPath,omitempty"`
-	Status       string                `json:"status,omitempty"`
-	Merged       *SessionReviewVersion `json:"merged,omitempty"`
-}
-
-type SessionReviewVersion struct {
-	Mode        string `json:"mode,omitempty"`
-	Path        string `json:"path,omitempty"`
-	State       string `json:"state"`
-	Ref         string `json:"ref"`
-	Fingerprint string `json:"fingerprint"`
+	Path         string             `json:"path"`
+	Conflicted   bool               `json:"conflicted"`
+	Base         LocalMergeVersion  `json:"base"`
+	Current      LocalMergeVersion  `json:"current"`
+	Incoming     LocalMergeVersion  `json:"incoming"`
+	Choice       string             `json:"choice,omitempty"`
+	PreviousPath string             `json:"previousPath,omitempty"`
+	Status       string             `json:"status,omitempty"`
+	Merged       *LocalMergeVersion `json:"merged,omitempty"`
 }
 
 func externalOperationInProgress(git gitAdminPathRunner, repo string) bool {
@@ -165,7 +157,7 @@ func matchesPendingCheckout(git gitAdminPathRunner, session integrationSession) 
 		return false
 	}
 	runner, ok := git.(*CommandRunner)
-	if !ok || session.MergeIdentity == "" && !session.isFastForward() {
+	if !ok || session.MergeIdentity == "" && !session.isFastForward() && !session.isRestore() {
 		return false
 	}
 	index, err := gitAdminPath(git, repo, "index")
@@ -180,7 +172,7 @@ func matchesPendingCheckout(git gitAdminPathRunner, session integrationSession) 
 	if reviewIndexDigest(draft, repo) != session.PreparedIndex {
 		// A fast-forward can stop after installing the complete index.
 		// Only the exact incoming tree with no other edits may be restored.
-		if !session.isFastForward() {
+		if !session.isFastForward() && !session.isRestore() {
 			return false
 		}
 		tree := draft.RunGit(repo, "write-tree")
@@ -218,7 +210,7 @@ func validateReviewOrigin(git gitAdminPathRunner, session integrationSession) er
 		strings.TrimSpace(git.RunGit(repo, "rev-parse", "--verify", "HEAD^{commit}").Stdout) != session.SourceOID {
 		return fmt.Errorf(reviewChanged)
 	}
-	if session.isFastForward() && session.State == integrationStateApplying {
+	if session.isRestore() || session.isFastForward() && session.State == integrationStateApplying {
 		// Restoring the original checkout is independent of later fetches.
 		return nil
 	}
@@ -261,7 +253,7 @@ func validateSessionReview(git gitAdminPathRunner, session integrationSession) e
 			return fmt.Errorf(reviewChanged)
 		}
 	}
-	if session.MergeIdentity != "" && session.PreparedIndex != "" {
+	if (session.MergeIdentity != "" || session.isRestore() && session.PreparedTree != "") && session.PreparedIndex != "" {
 		if !matchesPendingCheckout(git, session) {
 			return fmt.Errorf(reviewChanged)
 		}
@@ -301,11 +293,15 @@ func readReviewInputs(runner *CommandRunner, session integrationSession) (review
 	if !unmodifiedSyncHistory(&git, repo) {
 		return in, fmt.Errorf(reviewUnreadable)
 	}
-	base := git.RunGit(repo, "merge-base", "--all", session.SourceOID, session.RemoteDestinationOID)
-	if !base.Success || len(strings.Fields(base.Stdout)) != 1 {
-		return in, fmt.Errorf(reviewUnreadable)
+	if session.isRestore() {
+		in.refs = [3]string{session.RestoreOID, session.SourceOID, session.RestoreParent}
+	} else {
+		base := git.RunGit(repo, "merge-base", "--all", session.SourceOID, session.RemoteDestinationOID)
+		if !base.Success || len(strings.Fields(base.Stdout)) != 1 {
+			return in, fmt.Errorf(reviewUnreadable)
+		}
+		in.refs = [3]string{strings.TrimSpace(base.Stdout), session.SourceOID, session.RemoteDestinationOID}
 	}
-	in.refs = [3]string{strings.TrimSpace(base.Stdout), session.SourceOID, session.RemoteDestinationOID}
 	in.owners = make(map[string]string)
 	for i, ref := range in.refs {
 		tree, err := readACDTree(context.Background(), &git, repo, ref)
@@ -343,10 +339,10 @@ func readReviewInputs(runner *CommandRunner, session integrationSession) (review
 	return in, nil
 }
 
-func (in *reviewInputs) version(name string, i int, verify bool) SessionReviewVersion {
+func (in *reviewInputs) version(name string, i int, verify bool) LocalMergeVersion {
 	tree := in.trees[i]
 	merged := name
-	v := SessionReviewVersion{State: "unavailable", Ref: in.refs[i]}
+	v := LocalMergeVersion{State: "unavailable", Ref: in.refs[i], Path: name}
 	if paths, renamed := in.renames[merged]; renamed {
 		name, v.Path = paths[i], paths[i]
 	}
@@ -396,14 +392,6 @@ func (in *reviewInputs) version(name string, i int, verify bool) SessionReviewVe
 	return v
 }
 
-func sessionVersion(version LocalMergeVersion) SessionReviewVersion {
-	result := SessionReviewVersion{State: version.State, Path: version.Path, Ref: version.Ref, Fingerprint: version.Fingerprint}
-	if version.State == "present" {
-		result.Mode, result.Fingerprint, _ = strings.Cut(version.Fingerprint, ":")
-	}
-	return result
-}
-
 func captureSessionReview(runner *CommandRunner, session *integrationSession, prepared *preparedMerge) error {
 	if session.Plan == nil {
 		return fmt.Errorf(reviewUnreadable)
@@ -426,10 +414,9 @@ func captureSessionReview(runner *CommandRunner, session *integrationSession, pr
 		file := files[name]
 		if change.Path == name {
 			file.Path, file.Status, file.PreviousPath = name, change.Status, change.PreviousPath
-			file.Base, file.Current, file.Incoming = sessionVersion(change.Base), sessionVersion(change.Current), sessionVersion(change.Incoming)
+			file.Base, file.Current, file.Incoming = change.Base, change.Current, change.Incoming
 			if change.Merged != nil {
-				merged := sessionVersion(*change.Merged)
-				file.Merged = &merged
+				file.Merged = change.Merged
 			}
 		}
 		file.Conflicted = file.Conflicted || change.Conflicted
@@ -472,7 +459,7 @@ func (session integrationSession) isFastForward() bool {
 }
 
 func (session integrationSession) isSyncDraft() bool {
-	return session.Plan != nil && !session.Plan.FastForward && session.MergeIdentity == "" &&
+	return session.Plan != nil && !session.Plan.FastForward && session.MergeIdentity == "" && (!session.isRestore() || session.PreparedTree == "") &&
 		(session.State == integrationStateNeedsDecisions || session.State == integrationStateApplying)
 }
 
@@ -494,7 +481,7 @@ func reviewEnded(git gitAdminPathRunner, session integrationSession) bool {
 	if err != nil || len(heads) != 0 || externalOperationInProgress(git, repo) {
 		return false
 	}
-	if session.isFastForward() && strings.TrimSpace(git.RunGit(repo, "rev-parse", "--verify", "HEAD^{commit}").Stdout) == session.SourceOID {
+	if (session.isFastForward() || session.isRestore()) && strings.TrimSpace(git.RunGit(repo, "rev-parse", "--verify", "HEAD^{commit}").Stdout) == session.SourceOID {
 		return false
 	}
 	unmerged := git.RunGit(repo, "ls-files", "--unmerged", "-z")
@@ -555,28 +542,7 @@ func refreshReviewVersions(git *CommandRunner, session integrationSession) error
 	return nil
 }
 
-// GetSessionReview returns immutable file identities, including when a later
-// external edit has paused the operation. Only the selected diff is loaded.
-func (s *IntegrationSessionService) GetSessionReview(id string) SessionReview {
-	if mergeRepositoryOverridden() {
-		return SessionReview{Error: reviewEnvironmentError, Files: []SessionReviewFile{}}
-	}
-	session, err := s.store.load(id)
-	if err != nil {
-		return SessionReview{Error: reviewUnreadable, Files: []SessionReviewFile{}}
-	}
-	release := sharedRepositoryCoordinator.lockRepo(session.OpenProjectPath)
-	defer release()
-	session, err = s.store.load(id)
-	if err != nil {
-		return SessionReview{Error: reviewUnreadable, Files: []SessionReviewFile{}}
-	}
-	if _, removed := reviewLocation(s.git, session); removed {
-		return SessionReview{Ended: true, Error: removedOwnerMessage, Files: []SessionReviewFile{}}
-	}
-	if !verifiedReviewOwner(s.git, session, session.OpenProjectPath) {
-		return SessionReview{Error: reviewChanged, Files: []SessionReviewFile{}}
-	}
+func (s *IntegrationSessionService) sessionReview(session integrationSession) SessionReview {
 	if session.isFastForward() && session.State == integrationStateApplying {
 		review := SessionReview{RestoreOnly: true, Files: []SessionReviewFile{}}
 		if err := validateSessionReview(s.git, session); err != nil {
@@ -629,7 +595,6 @@ func (s *IntegrationSessionService) SaveSessionChoice(id, revision, name, choice
 		if file.Path != name {
 			continue
 		}
-		wasReady := session.Review.choicesComplete()
 		if choice != "select" {
 			if file.Choice != previous {
 				return failedOp("This file's choice changed in another window. Check the latest choice and try again.")
@@ -643,9 +608,7 @@ func (s *IntegrationSessionService) SaveSessionChoice(id, revision, name, choice
 		if err := s.store.save(session); err != nil {
 			return failedOp("Could not save your choice. Check local storage and try again.")
 		}
-		if wasReady != session.Review.choicesComplete() {
-			s.emit(session)
-		}
+		s.emit(session)
 		return successOp("Review saved.")
 	}
 	return failedOp("This file is not part of this review.")

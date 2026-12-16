@@ -10,7 +10,7 @@ controls for Save and Sync.
 `ExplorerView` selects a primary panel from repository state.
 `SidebarCommitPanel` shows changed files, a message field, and Save controls.
 `ExplorerStatusPanel` handles setup, publication, Sync, and ready states.
-The conflict queue and Timeline appear below the primary panel.
+The Timeline appears below the primary panel. The panel reopens an unfinished Sync or Restore review.
 
 By default, **Changed files** hides preview files that match a changed ACD and
 shows their count. To see the files, turn on **Show ACD preview changes** in

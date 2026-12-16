@@ -15,8 +15,7 @@ IOFabrik uses Wails events to send asynchronous updates from Go services to the 
 | `file:open-in-terminal` | Backend → Frontend | Not applicable | `main.go`, File menu | File menu action |
 | `background-task-completed` | Backend → Frontend | `taskType`, `repoPath`, `success`, `message`, `error` | [RepositorySettingsService](../backend/services/RepositorySettingsService.md) | Background task finished |
 | `debug:new-log` | Backend → Frontend | `LogEntry` | [Debug Logger](../infrastructure/Debug%20Logger.md) | New debug log entry |
-| `conflictQueue:changed` | Backend → Frontend | `ConflictQueueSnapshot` | [ConflictQueueService](../backend/services/ConflictQueueService.md) | Complete conflict queue snapshot |
-| `integrationSession:changed` | Backend → Frontend | `IntegrationSessionSnapshot` | [IntegrationSessionService](../backend/services/IntegrationSessionService.md) | Sync session changed |
+| `integrationSession:changed` | Backend → Frontend | `IntegrationSessionSnapshot` | [IntegrationSessionService](../backend/services/IntegrationSessionService.md) | Reload the Sync or Restore review for the open project |
 | `preview-progress` | Backend → Frontend | `ProgressUpdate` | [PreviewGenerationService](../backend/services/Other%20Services.md#previewgenerationservice) | ACD preview generation stage |
 
 ## Event registration

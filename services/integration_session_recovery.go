@@ -34,11 +34,15 @@ func validateRecoveryMerge(runner gitAdminPathRunner, session integrationSession
 }
 
 // A successful save and a restart after commit must prove the same result.
-func verifiedSyncCommit(git gitAdminPathRunner, session integrationSession, tip string) bool {
+func verifiedReviewCommit(git gitAdminPathRunner, session integrationSession, tip string) bool {
 	repo := session.OpenProjectPath
 	parents := git.RunGit(repo, "rev-list", "--parents", "-n", "1", tip)
 	tree := git.RunGit(repo, "rev-parse", "--verify", tip+"^{tree}")
-	return parents.Success && strings.TrimSpace(parents.Stdout) == tip+" "+session.SourceOID+" "+session.RemoteDestinationOID &&
+	want := tip + " " + session.SourceOID
+	if !session.isRestore() {
+		want += " " + session.RemoteDestinationOID
+	}
+	return parents.Success && strings.TrimSpace(parents.Stdout) == want &&
 		tree.Success && strings.TrimSpace(tree.Stdout) == session.PreparedTree
 }
 
@@ -72,19 +76,19 @@ func reconcilePreparedSync(git gitAdminPathRunner, session integrationSession) i
 			session.Error = reviewUnreadable
 			return session
 		}
-		if session.MergeIdentity == "" && mergeInProgress(git, repo) {
+		if !session.isRestore() && session.MergeIdentity == "" && mergeInProgress(git, repo) {
 			if err := bindPreparedMerge(git, &session); err != nil {
 				session.Error = err.Error()
 				return session
 			}
 		}
-		if session.MergeIdentity != "" && session.PreparedIndex == "" && !mergeInProgress(git, repo) {
-			if verifiedSyncCommit(git, session, tip) {
+		if (session.isRestore() || session.MergeIdentity != "") && session.PreparedIndex == "" && !mergeInProgress(git, repo) {
+			if verifiedReviewCommit(git, session, tip) {
 				session.FeatureOIDAfterMerge, session.State = tip, integrationStateUpdated
 				return session
 			}
 		}
-		if session.MergeIdentity != "" && session.PreparedIndex != "" && validateRecoveryMerge(git, session) == nil {
+		if session.PreparedIndex != "" && (session.isRestore() && validateReviewOrigin(git, session) == nil || session.MergeIdentity != "" && validateRecoveryMerge(git, session) == nil) {
 			// A crash can land after installing the index and before saving
 			// its new stamp. Recognize only the selected tree and clean files.
 			if tree := git.RunGit(repo, "write-tree"); tree.Success && strings.TrimSpace(tree.Stdout) == session.PreparedTree {

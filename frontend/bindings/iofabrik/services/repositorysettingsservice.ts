@@ -19,24 +19,6 @@ import * as application$0 from "../../github.com/wailsapp/wails/v3/pkg/applicati
 import * as $models from "./models.js";
 
 /**
- * AbortCherryPick aborts an in-progress cherry-pick
- */
-export function AbortCherryPick(repoPath: string): $CancellablePromise<$models.OperationResult> {
-    return $Call.ByID(124913119, repoPath).then(($result: any) => {
-        return $$createType0($result);
-    });
-}
-
-/**
- * AbortMerge aborts an in-progress merge
- */
-export function AbortMerge(repoPath: string): $CancellablePromise<$models.OperationResult> {
-    return $Call.ByID(1798273861, repoPath).then(($result: any) => {
-        return $$createType0($result);
-    });
-}
-
-/**
  * ApplyGitignoreTemplate appends missing lines from a preset template into the
  * repository's .gitignore file.
  */
@@ -230,15 +212,6 @@ export function RecoverToReflogEntry(repoPath: string, hash: string, createBranc
 export function RefreshProjectDefaultBranch(repoPath: string): $CancellablePromise<$models.ProjectDefaultBranchResult> {
     return $Call.ByID(1621847776, repoPath).then(($result: any) => {
         return $$createType6($result);
-    });
-}
-
-/**
- * RemoveStaleLocks removes stale lock files that may be blocking Git operations
- */
-export function RemoveStaleLocks(repoPath: string): $CancellablePromise<$models.OperationResult> {
-    return $Call.ByID(1208087108, repoPath).then(($result: any) => {
-        return $$createType0($result);
     });
 }
 

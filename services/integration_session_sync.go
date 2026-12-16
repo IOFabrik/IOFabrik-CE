@@ -31,7 +31,7 @@ type SyncPreview struct {
 // PrepareSync reads only local state. Bind the prompt to this working copy,
 // saved revision, connection and operation, without retaining a pending task.
 func (s *IntegrationSessionService) PrepareSync(repo string) SyncPreview {
-	if err := cleanForSync(s.git, repo); err != nil {
+	if err := cleanForReview(s.git, repo); err != nil {
 		return SyncPreview{Error: err.Error()}
 	}
 	target, err := resolveSyncTarget(s.git, repo)
@@ -62,12 +62,12 @@ func requiresSyncConfirmation(runner *CommandRunner, repoPath, branch string) bo
 // written to the session, even if it includes credentials.
 type syncCommand func(syncTarget, ...string) CommandResult
 
-func (s *IntegrationSessionService) newSync(repo string, target syncTarget) (integrationSession, error) {
+func (s *IntegrationSessionService) newReview(repo, kind, branch, tip, worktree string) (integrationSession, error) {
 	identity, err := repositoryIdentity(s.git, repo)
 	if err != nil {
 		return integrationSession{}, fmt.Errorf(reviewUnreadable)
 	}
-	if err := cleanForSync(s.git, repo); err != nil {
+	if err := cleanForReview(s.git, repo); err != nil {
 		return integrationSession{}, err
 	}
 	id, err := newIntegrationSessionID()
@@ -76,19 +76,16 @@ func (s *IntegrationSessionService) newSync(repo string, target syncTarget) (int
 	}
 	now := time.Now().Unix()
 	return integrationSession{
-		SessionID:            id,
-		RepositoryCommonDir:  identity,
-		OpenProjectPath:      repo,
-		WorktreeID:           target.worktreeID,
-		UpdateKind:           integrationUpdateKindDefaultSync,
-		SourceRef:            target.sourceRef,
-		SourceOID:            target.sourceOID,
-		RemoteDestinationRef: target.remoteTrackingRef,
-		RemoteName:           target.remote,
-		PushIdentity:         target.endpoint,
-		Generation:           uint64(now),
-		CreatedAt:            now,
-		UpdatedAt:            now,
+		SessionID:           id,
+		RepositoryCommonDir: identity,
+		OpenProjectPath:     repo,
+		WorktreeID:          worktree,
+		UpdateKind:          kind,
+		SourceRef:           branch,
+		SourceOID:           tip,
+		Generation:          uint64(now),
+		CreatedAt:           now,
+		UpdatedAt:           now,
 	}, nil
 }
 
@@ -109,7 +106,8 @@ func (s *IntegrationSessionService) syncProject(repo, revision string, confirmed
 	if target.revision() != revision || !confirmed && (target.first || requiresSyncConfirmation(s.git, repo, strings.TrimPrefix(target.sourceRef, "refs/heads/"))) {
 		return failedSync("The branch or its settings changed. Refresh the project and start Sync again.")
 	}
-	session, err := s.newSync(repo, target)
+	session, err := s.newReview(repo, integrationUpdateKindDefaultSync, target.sourceRef, target.sourceOID, target.worktreeID)
+	session.RemoteDestinationRef, session.RemoteName, session.PushIdentity = target.remoteTrackingRef, target.remote, target.endpoint
 	if err != nil {
 		return failedSync(err.Error())
 	}
@@ -126,7 +124,7 @@ func (s *IntegrationSessionService) syncProject(repo, revision string, confirmed
 			return failedSync("Could not check for shared changes. Check your connection and access, then try Sync again.")
 		}
 		current, err := resolveSyncTarget(s.git, repo)
-		if err != nil || current != target || cleanForSync(s.git, repo) != nil {
+		if err != nil || current != target || cleanForReview(s.git, repo) != nil {
 			return failedSync(reviewChanged)
 		}
 		incoming, ok := s.revision(repo, fetched)
@@ -171,7 +169,7 @@ func (s *IntegrationSessionService) prepareSync(session *integrationSession, run
 	repo, local, upstream := session.OpenProjectPath, session.SourceOID, session.RemoteDestinationOID
 	base := s.git.RunGit(repo, "merge-base", "--all", local, upstream)
 	if !base.Success || len(strings.Fields(base.Stdout)) != 1 {
-		return false, fmt.Errorf("These branches need one common starting point. Check their history before syncing.")
+		return false, fmt.Errorf("These branches need one common starting point. Check their history before starting a review.")
 	}
 	switch strings.TrimSpace(base.Stdout) {
 	case upstream:
@@ -191,7 +189,7 @@ func (s *IntegrationSessionService) prepareSync(session *integrationSession, run
 			return false, err
 		}
 		session.PreparedIndex = reviewIndexDigest(s.git, repo)
-		if session.PreparedIndex == "" || validateReviewOrigin(s.git, *session) != nil || cleanForSync(s.git, repo) != nil {
+		if session.PreparedIndex == "" || validateReviewOrigin(s.git, *session) != nil || cleanForReview(s.git, repo) != nil {
 			return false, fmt.Errorf(reviewChanged)
 		}
 		session.PreparedTree, session.PreparedFiles = tree, files
@@ -200,11 +198,11 @@ func (s *IntegrationSessionService) prepareSync(session *integrationSession, run
 		if err := s.store.save(*session); err != nil {
 			return false, fmt.Errorf(reviewUnreadable)
 		}
-		if validateReviewOrigin(s.git, *session) != nil || validateSyncUpstream(s.git, *session) != nil || cleanForSync(s.git, repo) != nil ||
+		if validateReviewOrigin(s.git, *session) != nil || validateSyncUpstream(s.git, *session) != nil || cleanForReview(s.git, repo) != nil ||
 			!run(syncTarget{}, "-c", mergeOptionsKey(session.SourceRef)+"=", "merge", "--ff-only", "--no-autostash", "--no-overwrite-ignore", "--no-edit", upstream).Success {
 			// A refused fast-forward has no file choices. Retire only a
 			// verified no-op so the user can fix the obstruction and retry.
-			if validateReviewOrigin(s.git, *session) == nil && cleanForSync(s.git, repo) == nil {
+			if validateReviewOrigin(s.git, *session) == nil && cleanForReview(s.git, repo) == nil {
 				if err := s.store.delete(session.SessionID); err != nil {
 					return false, fmt.Errorf(reviewUnreadable)
 				}
@@ -221,20 +219,11 @@ func (s *IntegrationSessionService) prepareSync(session *integrationSession, run
 		if err != nil {
 			return false, err
 		}
-		plan, err := syncPlan(prepared)
-		if err != nil {
-			return false, err
-		}
-		session.Plan = plan
-		session.State = integrationStateNeedsDecisions
-		if cleanForSync(s.git, repo) != nil {
-			return false, fmt.Errorf(reviewChanged)
-		}
-		if err := captureSessionReview(s.git, session, prepared); err != nil {
+		if err := s.captureDraft(session, prepared); err != nil {
 			return false, err
 		}
 		options := s.git.RunGit(repo, "config", "--get", mergeOptionsKey(session.SourceRef))
-		if len(plan.Stages) > 0 || slices.Contains(strings.Fields(options.Stdout), "--no-commit") {
+		if len(session.Plan.Stages) > 0 || slices.Contains(strings.Fields(options.Stdout), "--no-commit") {
 			if err := s.store.save(*session); err != nil {
 				return false, fmt.Errorf(reviewUnreadable)
 			}
@@ -294,22 +283,22 @@ func unmodifiedSyncHistory(git *CommandRunner, repo string) bool {
 	return os.IsNotExist(err) || err == nil && info.Mode().IsRegular() && info.Size() == 0
 }
 
-func cleanForSync(git *CommandRunner, repo string) error {
+func cleanForReview(git *CommandRunner, repo string) error {
 	if mergeRepositoryOverridden() {
 		return fmt.Errorf(reviewEnvironmentError)
 	}
 	if !unmodifiedSyncHistory(git, repo) {
-		return fmt.Errorf("Sync needs the original branch history. Check this project for replacement commits or grafts.")
+		return fmt.Errorf("This review needs the original branch history. Check this project for replacement commits or grafts.")
 	}
 	status := git.RunGit(repo, "status", "--porcelain", "-z", "--untracked-files=normal", "--ignore-submodules=none")
 	if status.Success && status.Stdout == "" {
 		status = reviewHiddenStatus(&GitService{runner: git.forMergeRead()}, repo, "HEAD")
 	}
 	if !status.Success || status.Stdout != "" {
-		return fmt.Errorf("Save or discard your changes before syncing.")
+		return fmt.Errorf("Save or discard your changes before starting a review.")
 	}
 	if mergeInProgress(git, repo) || externalOperationInProgress(git, repo) {
-		return fmt.Errorf("Finish or cancel the current operation where it was started before syncing.")
+		return fmt.Errorf("Finish or cancel the current operation where it was started before starting a review.")
 	}
 	return nil
 }
@@ -325,7 +314,7 @@ func (session integrationSession) connectingFirstPublish() bool {
 
 func checkSyncShare(git *CommandRunner, session integrationSession) (syncTarget, error) {
 	repo := session.OpenProjectPath
-	if err := cleanForSync(git, repo); err != nil {
+	if err := cleanForReview(git, repo); err != nil {
 		return syncTarget{}, err
 	}
 	target, err := resolvePublicationTarget(git, repo, session.connectingFirstPublish())

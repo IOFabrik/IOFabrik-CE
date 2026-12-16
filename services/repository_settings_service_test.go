@@ -368,50 +368,6 @@ func TestRepositorySettingsService_DiagnoseRepository_NotARepo(t *testing.T) {
 	}
 }
 
-func TestRepositorySettingsService_RemoveStaleLocks(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Skipping integration test in short mode")
-	}
-
-	// Create a temp git repo
-	tempDir, err := os.MkdirTemp("", "git-test-repo")
-	if err != nil {
-		t.Fatalf("failed to create temp dir: %v", err)
-	}
-	defer os.RemoveAll(tempDir)
-
-	// Initialize git repo
-	runner := NewCommandRunner()
-	result := runner.RunGit(tempDir, "init")
-	if !result.Success {
-		t.Fatalf("failed to init git repo: %s", result.Stderr)
-	}
-
-	service := NewRepositorySettingsService()
-
-	// Create a fake lock file
-	lockPath := tempDir + "/.git/index.lock"
-	if err := os.WriteFile(lockPath, []byte("fake lock"), 0644); err != nil {
-		t.Fatalf("failed to create lock file: %v", err)
-	}
-
-	// Verify lock exists
-	if _, err := os.Stat(lockPath); os.IsNotExist(err) {
-		t.Fatal("lock file should exist")
-	}
-
-	// Remove locks
-	removeResult := service.RemoveStaleLocks(tempDir)
-	if !removeResult.Success {
-		t.Errorf("expected success, got error: %s", removeResult.Error)
-	}
-
-	// Verify lock is removed
-	if _, err := os.Stat(lockPath); !os.IsNotExist(err) {
-		t.Error("lock file should be removed")
-	}
-}
-
 func TestRepositorySettingsService_GetReflog(t *testing.T) {
 	if testing.Short() {
 		t.Skip("Skipping integration test in short mode")

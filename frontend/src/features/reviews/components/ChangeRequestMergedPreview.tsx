@@ -21,7 +21,7 @@ async function readResult(repoPath: string, subject: ReviewSubject, row: ChangeR
   // Read only the prepared tree. Even when the ACD blob matches one tip,
   // its generated files can contain changes from the other branch.
   const comparison = await captureChangeRequestFile(subject, {
-    repoPath, filePath: path, baseRef: ref, headRef: ref, fileStatus: 'modified', view: 'merged',
+    repoPath, filePath: path, baseRef: ref, headRef: ref, fileStatus: 'modified', view: 'merged', before: version, after: version,
   }, signal);
   return mergedReviewResult(comparison, unavailable);
 }

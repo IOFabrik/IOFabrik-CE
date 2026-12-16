@@ -12,7 +12,7 @@ import (
 	"sync"
 )
 
-// One active Sync reserves its repository between explicit user actions.
+// One active review reserves its repository between explicit user actions.
 // The only durable phases are a draft, an interrupted save and a saved result.
 const (
 	integrationSessionSchemaVersion             = 1
@@ -21,6 +21,7 @@ const (
 	integrationSessionFileMode      os.FileMode = 0o600
 
 	integrationUpdateKindDefaultSync = "default-sync"
+	integrationUpdateKindRestore     = "restore"
 
 	integrationStateNeedsDecisions = "needs-decisions"
 	integrationStateApplying       = "applying"
@@ -41,6 +42,8 @@ type integrationSession struct {
 	OpenProjectPath     string `json:"openProjectPath"`
 	UpdateKind          string `json:"updateKind"`
 
+	RestoreOID           string `json:"restoreOid,omitempty"`
+	RestoreParent        string `json:"restoreParent,omitempty"`
 	SourceRef            string `json:"sourceRef"`
 	SourceOID            string `json:"sourceOid"`
 	RemoteName           string `json:"remoteName"`
@@ -265,8 +268,14 @@ func decodeIntegrationSession(payload []byte) (integrationSession, error) {
 	if session.SchemaVersion != integrationSessionSchemaVersion {
 		return session, fmt.Errorf("session uses unsupported schema version %d", session.SchemaVersion)
 	}
-	if session.UpdateKind != integrationUpdateKindDefaultSync {
-		return session, fmt.Errorf("unrecognized Sync record")
+	if session.isRestore() {
+		if !historyObjectID(session.RestoreOID) || !historyObjectID(session.RestoreParent) ||
+			session.Plan == nil || session.Plan.FastForward || session.Review == nil || session.State == integrationStateUpdated ||
+			session.MergeIdentity != "" || session.RemoteDestinationOID != "" || session.RemoteName != "" {
+			return session, fmt.Errorf("invalid Restore record")
+		}
+	} else if session.UpdateKind != integrationUpdateKindDefaultSync {
+		return session, fmt.Errorf("unrecognized review record")
 	}
 	switch session.State {
 	case integrationStateNeedsDecisions, integrationStateApplying:

@@ -3,9 +3,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import SyncReviewModal from './SyncReviewModal';
 
 const state = vi.hoisted(() => ({
-  session: { sessionId: 'abc', state: 'updated', updateKind: 'default-sync', sourceBranch: 'release',
+  session: { sessionId: 'abc', canShare: true, cancelAction: 'saved', state: 'updated', updateKind: 'default-sync', sourceBranch: 'release',
     shareDestination: 'publish/stable', destinationOid: 'abc', error: '' },
-  isBusy: false, closeReview: vi.fn(), continueSync: vi.fn(), cancelSync: vi.fn(),
+  isBusy: false, closeReview: vi.fn(), continueSync: vi.fn(), cancelReview: vi.fn(),
 }));
 
 vi.mock('../context/IntegrationSessionContext', () => ({ useIntegrationSession: () => state }));
@@ -14,19 +14,22 @@ describe('Saved Sync result', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     state.session.state = 'updated';
+    state.session.cancelAction = 'saved';
+    state.session.canShare = true;
     state.session.destinationOid = 'abc';
     state.session.shareDestination = 'publish/stable';
     state.continueSync.mockResolvedValue({ success: true, message: 'Shared' });
-    state.cancelSync.mockResolvedValue({ success: true, message: 'Kept locally' });
+    state.cancelReview.mockResolvedValue({ success: true, message: 'Kept locally' });
   });
 
   it('requires a new Sync when the save lacks a verified destination', async () => {
     state.session.shareDestination = '';
+    state.session.canShare = false;
     render(<SyncReviewModal />);
     expect(screen.queryByRole('button', { name: 'Sync' })).not.toBeInTheDocument();
     expect(screen.getByText(/start a new Sync/i)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Keep local' }));
-    await waitFor(() => expect(state.cancelSync).toHaveBeenCalledWith('saved'));
+    await waitFor(() => expect(state.cancelReview).toHaveBeenCalledWith('saved'));
     expect(state.continueSync).not.toHaveBeenCalled();
   });
 
@@ -45,7 +48,7 @@ describe('Saved Sync result', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     expect(state.closeReview).toHaveBeenCalledOnce();
     expect(state.continueSync).not.toHaveBeenCalled();
-    expect(state.cancelSync).not.toHaveBeenCalled();
+    expect(state.cancelReview).not.toHaveBeenCalled();
   });
 
   it('retries sharing without another save or pull', async () => {
@@ -55,18 +58,19 @@ describe('Saved Sync result', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Offline');
     fireEvent.click(screen.getByRole('button', { name: 'Sync' }));
     await waitFor(() => expect(state.continueSync).toHaveBeenCalledTimes(2));
-    expect(state.cancelSync).not.toHaveBeenCalled();
+    expect(state.cancelReview).not.toHaveBeenCalled();
   });
 
   it('ends a saved session only on Keep local', () => {
     render(<SyncReviewModal />);
     fireEvent.click(screen.getByRole('button', { name: 'Keep local' }));
-    expect(state.cancelSync).toHaveBeenCalledWith('saved');
+    expect(state.cancelReview).toHaveBeenCalledWith('saved');
     expect(state.continueSync).not.toHaveBeenCalled();
   });
 
   it('never offers sharing during review', () => {
     state.session.state = 'needs-decisions';
+    state.session.cancelAction = 'draft';
     render(<SyncReviewModal />);
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
   });

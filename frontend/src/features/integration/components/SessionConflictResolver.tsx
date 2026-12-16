@@ -1,8 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ArrowLeft, Files } from 'lucide-react';
 import { toast } from 'sonner';
-import { GetSessionReview, SaveSessionChoice } from '../../../../bindings/iofabrik/services/integrationsessionservice';
-import type { IntegrationSessionSnapshot, SessionReview } from '../../../../bindings/iofabrik/services/models';
+import type { IntegrationSessionSnapshot } from '../../../../bindings/iofabrik/services/models';
 import { useLayout, useRepo } from '../../../context';
 import { ICON_SIZES } from '../../../shared/constants';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
@@ -21,100 +20,51 @@ export default function SessionConflictResolver({ session, renderShell }: {
 }): ReactNode {
   const { repoPath } = useRepo();
   const { sidebarCollapsed, setSidebarCollapsed } = useLayout();
-  const { closeReview, saveSyncReview, cancelSync, isBusy, refresh } = useIntegrationSession();
-  const { sessionId } = session;
+  const { closeReview, finishReview, cancelReview, saveChoice, isBusy: busy, readError, refresh } = useIntegrationSession();
+  const { review, outstanding, cancelAction } = session;
   const subject = useMemo(() => reviewSubject(session), [session]);
-  const [{ review, view }, setSelection] = useState<{ review?: SessionReview; view: ReviewView }>({ view: initialView });
+  const restore = session.updateKind === 'restore';
+  const cancelLabel = restore ? 'Cancel restore' : 'Cancel Sync';
   const [error, setError] = useState('');
-  const [saving, setSaving] = useState(false);
   const [confirm, setConfirm] = useState<{ action: 'draft' | 'restore'; choices: string[] }>();
   const [attempt, setAttempt] = useState(0);
-  const showReview = useCallback((next: SessionReview) => {
-    setSelection(previous => ({
-      review: next,
-      view: previous.review?.revision === next.revision && previous.review?.selectedPath === next.selectedPath
-        ? previous.view : initialView,
-    }));
-  }, []);
-  const savingRef = useRef(false);
-  const request = useRef(0);
   const selectedRef = useRef<HTMLButtonElement>(null);
-  const selected = review?.files.find(file => file.path === review.selectedPath);
+  const [inspected, setInspected] = useState('');
+  const selectedPath = !session.canChoose && inspected ? inspected : review?.selectedPath;
+  const selected = review?.files.find(file => file.path === selectedPath);
   const file = useMemo(() => selected && reviewFile(selected), [selected]);
+  const key = JSON.stringify([review?.revision, selectedPath]);
+  const [display, setDisplay] = useState({ key, view: initialView });
+  const view = display.key === key ? display.view : initialView;
+  const changeView = useCallback((update: Partial<ReviewView>) => {
+    setDisplay(old => ({ key, view: { ...(old.key === key ? old.view : initialView), ...update } }));
+  }, [key]);
+
   const choices: ReviewSession['choices'] = Object.create(null);
-  let outstanding = 0;
   for (const item of review?.files ?? []) {
     if (item.choice === 'current' || item.choice === 'incoming') choices[item.path] = item.choice;
-    else if (item.conflicted) outstanding++;
   }
-  const busy = isBusy || saving;
-  const blocked = Boolean(!review || review.error || review.restoreOnly || busy);
-  const canCancel = !busy && Boolean(review && (!review.error || review.draft || review.ended));
-  const changeView = useCallback((update: Partial<ReviewView>) => {
-    setSelection(old => ({ ...old, view: { ...old.view, ...update } }));
-  }, []);
-
-  useEffect(() => {
-    let active = true;
-    const check = () => {
-      if (savingRef.current) return;
-      const sequence = ++request.current;
-      void GetSessionReview(sessionId).then(next => {
-        if (!active || savingRef.current || sequence !== request.current) return;
-        showReview(next);
-      }).catch(() => {
-        if (active && !savingRef.current && sequence === request.current) {
-          setError('Could not check the review. Reopen it and try again.');
-        }
-      });
-    };
-    check();
-    window.addEventListener('focus', check);
-    return () => { active = false; window.removeEventListener('focus', check); };
-  }, [sessionId, attempt, session.state, showReview]);
-
-  async function saveChoice(path: string, choice: string): Promise<void> {
-    if (!review || busy || savingRef.current) return;
-    if (review.error) {
-      if (choice === 'select' && path !== review.selectedPath) {
-        showReview({ ...review, selectedPath: path });
-      }
-      return;
-    }
-    ++request.current;
-    savingRef.current = true;
-    setSaving(true);
-    setError('');
-    try {
-      const previous = review.files.find(item => item.path === path)?.choice ?? '';
-      const result = await SaveSessionChoice(sessionId, review.revision, path, choice, previous);
-      if (!result.success) {
-        setError(result.error || 'Could not save your choice. Try again.');
-        setAttempt(n => n + 1);
-        return;
-      }
-      showReview({ ...review, selectedPath: path, files: review.files.map(item =>
-        item.path !== path || choice === 'select' ? item : { ...item, choice }) });
-    } catch {
-      // The write may have succeeded. Keep the controls locked until we
-      // re-read the session, without replaying a potentially stale choice.
-      try {
-        showReview(await GetSessionReview(sessionId));
-      } catch {
-        showReview({ ...review, error: 'Could not confirm your choice. Refresh the review to check the file.' });
-      }
-    } finally {
-      savingRef.current = false;
-      setSaving(false);
-    }
-  }
-
+  const blocked = busy || Boolean(readError);
+  const canCancel = !blocked && Boolean(cancelAction);
   const decisions = review?.files.filter(item => item.conflicted).map(item => item.choice || '') ?? [];
 
-  async function finish(cancel?: 'draft' | 'restore' | 'ended', confirmedChoices: string[] = []): Promise<void> {
-    if (savingRef.current || (cancel ? !canCancel : blocked || outstanding > 0)) return;
+  async function choose(path: string, choice: string): Promise<void> {
+    if (!review || busy) return;
+    if (!session.canChoose || readError) {
+      if (choice === 'select') setInspected(path);
+      return;
+    }
+    setInspected('');
     setError('');
-    const result = await (cancel ? cancelSync(cancel, ...confirmedChoices) : saveSyncReview(...decisions));
+    const previous = review.files.find(item => item.path === path)?.choice ?? '';
+    const result = await saveChoice(review.revision, path, choice, previous);
+    if (result && !result.success) setError(result.error || 'Could not save your choice. Try again.');
+  }
+
+  async function finish(cancel?: 'draft' | 'restore' | 'ended', confirmedChoices: string[] = []): Promise<void> {
+    if (blocked || (cancel ? cancel !== cancelAction : !session.canFinish)) return;
+    setError('');
+    const result = await (cancel ? cancelReview(cancel, ...confirmedChoices) : finishReview(...decisions));
     if (!result?.success) {
       setError(result?.error || 'Check the project and reopen this review.');
       setAttempt(n => n + 1);
@@ -127,14 +77,14 @@ export default function SessionConflictResolver({ session, renderShell }: {
     <div className="space-y-1 border-b border-shell-divider px-4 pb-4">
       <h2 className="font-semibold">{subject.title}</h2>
       <p className="break-all">On {subject.currentBranch}</p>
-      <p className="break-all text-xs text-theme-secondary">From {subject.incomingBranch}</p>
+      <p className="break-all text-xs text-theme-secondary">{restore ? 'Undo the selected save' : `From ${subject.incomingBranch}`}</p>
       {session.shareDestination && <p className="break-all text-xs text-theme-secondary">Share with {session.shareDestination}</p>}
     </div>
     <div className="min-h-0 flex-1 overflow-y-auto p-2" aria-label="Changed files">
       <h3 className="px-2 py-1 text-xs font-medium text-theme-secondary">Changed files ({review?.files.length ?? 0})</h3>
       {review?.files.map(item => <button key={item.path} type="button" disabled={busy}
         ref={item === selected ? selectedRef : undefined} aria-current={item === selected || undefined}
-        onClick={() => void saveChoice(item.path, 'select')} title={item.path}
+        onClick={() => void choose(item.path, 'select')} title={item.path}
         className="flex w-full items-center gap-2 rounded-md border border-transparent px-2 py-2 text-left text-xs hover:bg-theme-muted aria-[current=true]:border-current">
         <span className="min-w-0 flex-1 truncate">{item.path}</span>
         {item.conflicted && <span className={item.choice ? 'text-theme-success' : 'text-theme-error'}>
@@ -145,13 +95,13 @@ export default function SessionConflictResolver({ session, renderShell }: {
     <footer className="space-y-2 border-t border-shell-divider p-4 text-xs text-theme-secondary">
       {!review?.ended && !review?.restoreOnly && <>
         <p role="status">{outstanding ? `${outstanding} still need a choice.` : 'Save these changes on this computer.'}</p>
-        <Button className="w-full" disabled={blocked || outstanding > 0} onClick={() => void finish()}>{subject.actionLabel}</Button>
+        <Button className="w-full" disabled={blocked || !session.canFinish} onClick={() => void finish()}>{subject.actionLabel}</Button>
       </>}
-      {review?.ended
-        ? <Button className="w-full" variant="secondary" disabled={busy} onClick={() => void finish('ended')}>Close ended review</Button>
+      {cancelAction === 'ended'
+        ? <Button className="w-full" variant="secondary" disabled={!canCancel} onClick={() => void finish('ended')}>Close ended review</Button>
         : <Button className="w-full" variant="secondary" disabled={!canCancel} onClick={() => setConfirm(
-          review?.draft ? { action: 'draft', choices: decisions } : { action: 'restore', choices: [] }
-        )}>Cancel Sync</Button>}
+          cancelAction === 'draft' ? { action: 'draft', choices: decisions } : { action: 'restore', choices: [] }
+        )}>{cancelLabel}</Button>}
     </footer>
   </div>;
 
@@ -166,10 +116,10 @@ export default function SessionConflictResolver({ session, renderShell }: {
         requestAnimationFrame(() => selectedRef.current?.focus());
       }}><Files size={ICON_SIZES.sm} aria-hidden="true" />Browse changed files</Button>}
     </div>
-    {(review?.error || error || session.error) &&
+    {(readError || review?.error || error || session.error) &&
       <div role="alert" className="flex items-center justify-between gap-2 p-3 text-sm text-theme-secondary">
-        {review?.ended && review.files.length > 0 ? 'This merge has ended. Close the review to keep the project as it is.'
-          : review?.error || error || session.error}
+        {review?.ended && review.files.length > 0 ? 'This review has ended. Close the review to keep the project as it is.'
+          : readError || review?.error || error || session.error}
         <Button size="sm" variant="secondary" disabled={busy} onClick={() => {
           setError('');
           void refresh();
@@ -177,9 +127,9 @@ export default function SessionConflictResolver({ session, renderShell }: {
         }}>Refresh review</Button>
       </div>}
     {file && review && repoPath ? <ReviewFileViewer key={file.id} file={file}
-      session={{ subject, view, choices, selectedFileId: file.id, checking: busy || session.hasResult, stale: Boolean(review.error),
+      session={{ subject, view, choices, selectedFileId: file.id, checking: blocked || !session.canChoose, stale: Boolean(review.error || readError),
         attempt, evidence: { revision: review.revision, repoPath, files: [file] } }}
-      onView={changeView} onChoose={(side, checked) => void saveChoice(file.path, checked ? side : '')} />
+      onView={changeView} onChoose={(side, checked) => void choose(file.path, checked ? side : '')} />
       : review?.restoreOnly && !review.ended ? <p className="p-4 text-sm">
         Sync stopped while updating files. Cancel Sync to restore your saved files before trying again.
       </p> : review && !file ? <p className="p-4 text-sm">There are no files left to review.</p>
@@ -194,15 +144,15 @@ export default function SessionConflictResolver({ session, renderShell }: {
     {confirm && <AlertDialog open onOpenChange={open => { if (!open) setConfirm(undefined); }}>
       <AlertDialogContent size="sm">
         <AlertDialogHeader>
-          <AlertDialogTitle>Cancel Sync?</AlertDialogTitle>
+          <AlertDialogTitle>{cancelLabel}?</AlertDialogTitle>
           <AlertDialogDescription>{confirm.action === 'draft'
-            ? 'Discard the choices from this Sync. Your project files and saved work will stay as they are.'
-            : <>Restore {subject.currentBranch} to its state before this Sync started.
+            ? 'Discard your choices from this review. Your project files and saved work will stay as they are.'
+            : <>Restore {subject.currentBranch} to its state before this review started.
               {!review?.restoreOnly && ' This removes all choices made during this review.'}</>}</AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel>Keep reviewing</AlertDialogCancel>
-          <AlertDialogAction variant="destructive" disabled={!canCancel} onClick={() => void finish(confirm.action, confirm.choices)}>Cancel Sync</AlertDialogAction>
+          <AlertDialogAction variant="destructive" disabled={!canCancel || confirm.action !== cancelAction} onClick={() => void finish(confirm.action, confirm.choices)}>{cancelLabel}</AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>}

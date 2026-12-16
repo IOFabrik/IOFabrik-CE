@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -49,7 +50,7 @@ func (g *GitService) CommitFiles(repoPath, message string, paths []string) Opera
 		return ready
 	}
 	state := g.GetMergeState(repoPath)
-	if state.InMerge || state.InSquashMerge || state.InCherryPick || state.InRevert || state.InRebase || state.InAM || state.HasConflicts {
+	if state.operationInProgress() {
 		return failedOp("Finish or cancel the pending operation before saving selected files.")
 	}
 	branch := g.runner.RunGit(repoPath, "symbolic-ref", "-q", "HEAD")
@@ -221,7 +222,7 @@ func (g *GitService) RestoreFileAtCommit(repoPath, commitHash, path string) Oper
 		return failedOp("This file cannot be restored here. Refresh the project and select an existing file.")
 	}
 	state := g.GetMergeState(repoPath)
-	if state.InMerge || state.InSquashMerge || state.InCherryPick || state.InRevert || state.InRebase || state.InAM || state.HasConflicts {
+	if state.operationInProgress() {
 		return failedOp("Finish or cancel the pending operation before restoring a file.")
 	}
 	revision := g.runner.RunGit(repoPath, "rev-parse", "--verify", "--end-of-options", commitHash+"^{commit}")
@@ -274,7 +275,7 @@ func (g *GitService) RestoreFileAtCommit(repoPath, commitHash, path string) Oper
 	if result := checkClean(); !result.Success {
 		return result
 	}
-	destination, err := safeConflictDestination(repoPath, path)
+	destination, err := restoreDestination(repoPath, path)
 	if err != nil {
 		return failedOp("This file cannot be restored here. Refresh the project and select an existing file.")
 	}
@@ -315,7 +316,7 @@ func (g *GitService) RestoreFileAtCommit(repoPath, commitHash, path string) Oper
 		if strings.HasPrefix(entry.Stdout, "100755 ") {
 			mode = 0755
 		}
-		if !entry.Success || writeResolvedConflictFile(destination, lfsContent, mode) != nil {
+		if !entry.Success || writeRestoredFile(destination, lfsContent, mode) != nil {
 			return failedOp("The file could not be restored. Check that it is available and try again.")
 		}
 	} else {
@@ -332,4 +333,49 @@ func (g *GitService) RestoreFileAtCommit(repoPath, commitHash, path string) Oper
 	}
 	g.publishRepoMutation(repoPath, RepoMutationWorkingTree)
 	return successOp("File restored. Review its changes before saving.")
+}
+
+func restoreDestination(repoPath string, relativePath string) (string, error) {
+	destination, err := safeRepoRelativePath(repoPath, relativePath)
+	if err != nil {
+		return "", err
+	}
+	realRepo, err := filepath.EvalSymlinks(repoPath)
+	if err != nil {
+		return "", err
+	}
+	realParent, err := filepath.EvalSymlinks(filepath.Dir(destination))
+	if err != nil {
+		return "", err
+	}
+	rel, err := filepath.Rel(realRepo, realParent)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", fmt.Errorf("path escapes repository through a symbolic link")
+	}
+	return destination, nil
+}
+
+func writeRestoredFile(destination string, content []byte, mode os.FileMode) error {
+	if info, statErr := os.Lstat(destination); statErr == nil && info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("cannot restore a symbolic link")
+	}
+	temporary, err := os.CreateTemp(filepath.Dir(destination), ".iofabrik-restore-*")
+	if err != nil {
+		return err
+	}
+	temporaryPath := temporary.Name()
+	defer os.Remove(temporaryPath)
+	if err = temporary.Chmod(mode); err == nil {
+		_, err = temporary.Write(content)
+	}
+	if err == nil {
+		err = temporary.Sync()
+	}
+	if closeErr := temporary.Close(); err == nil {
+		err = closeErr
+	}
+	if err == nil {
+		err = replaceFileAtomic(temporaryPath, destination)
+	}
+	return err
 }

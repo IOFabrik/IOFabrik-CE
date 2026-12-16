@@ -549,68 +549,6 @@ export enum BackgroundTaskType {
 };
 
 /**
- * BranchConflictCheckResult contains the result of checking for conflicts between branches
- */
-export class BranchConflictCheckResult {
-    "hasConflicts": boolean;
-    "conflictedFiles": ConflictedFile[];
-
-    /**
-     * The target branch to merge INTO (kept for backward compat)
-     */
-    "parentBranch": string;
-
-    /**
-     * The target branch to merge INTO
-     */
-    "targetBranch": string;
-
-    /**
-     * The source branch being merged
-     */
-    "sourceBranch": string;
-    "success": boolean;
-    "error"?: string;
-    "message"?: string;
-
-    /** Creates a new BranchConflictCheckResult instance. */
-    constructor($$source: Partial<BranchConflictCheckResult> = {}) {
-        if (!("hasConflicts" in $$source)) {
-            this["hasConflicts"] = false;
-        }
-        if (!("conflictedFiles" in $$source)) {
-            this["conflictedFiles"] = [];
-        }
-        if (!("parentBranch" in $$source)) {
-            this["parentBranch"] = "";
-        }
-        if (!("targetBranch" in $$source)) {
-            this["targetBranch"] = "";
-        }
-        if (!("sourceBranch" in $$source)) {
-            this["sourceBranch"] = "";
-        }
-        if (!("success" in $$source)) {
-            this["success"] = false;
-        }
-
-        Object.assign(this, $$source);
-    }
-
-    /**
-     * Creates a new BranchConflictCheckResult instance from a string or object.
-     */
-    static createFrom($$source: any = {}): BranchConflictCheckResult {
-        const $$createField1_0 = $$createType19;
-        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        if ("conflictedFiles" in $$parsedSource) {
-            $$parsedSource["conflictedFiles"] = $$createField1_0($$parsedSource["conflictedFiles"]);
-        }
-        return new BranchConflictCheckResult($$parsedSource as Partial<BranchConflictCheckResult>);
-    }
-}
-
-/**
  * BranchInfo represents a git branch
  */
 export class BranchInfo {
@@ -684,8 +622,8 @@ export class BranchList {
      * Creates a new BranchList instance from a string or object.
      */
     static createFrom($$source: any = {}): BranchList {
-        const $$createField1_0 = $$createType21;
-        const $$createField2_0 = $$createType21;
+        const $$createField1_0 = $$createType19;
+        const $$createField2_0 = $$createType19;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("local" in $$parsedSource) {
             $$parsedSource["local"] = $$createField1_0($$parsedSource["local"]);
@@ -744,8 +682,8 @@ export class ChangeRequestFileContentResult {
      * Creates a new ChangeRequestFileContentResult instance from a string or object.
      */
     static createFrom($$source: any = {}): ChangeRequestFileContentResult {
-        const $$createField1_0 = $$createType22;
-        const $$createField2_0 = $$createType22;
+        const $$createField1_0 = $$createType20;
+        const $$createField2_0 = $$createType20;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("oldSide" in $$parsedSource) {
             $$parsedSource["oldSide"] = $$createField1_0($$parsedSource["oldSide"]);
@@ -840,7 +778,7 @@ export class ChangeRequestMerge {
      * Creates a new ChangeRequestMerge instance from a string or object.
      */
     static createFrom($$source: any = {}): ChangeRequestMerge {
-        const $$createField0_0 = $$createType24;
+        const $$createField0_0 = $$createType22;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("files" in $$parsedSource) {
             $$parsedSource["files"] = $$createField0_0($$parsedSource["files"]);
@@ -850,6 +788,11 @@ export class ChangeRequestMerge {
 }
 
 export class ChangeRequestMergeFile {
+    /**
+     * Diff compares the captured common base with the request head.
+     */
+    "before"?: LocalMergeVersion | null;
+    "after"?: LocalMergeVersion | null;
     "path": string;
     "conflict"?: LocalMergeFile | null;
     "previewConflict"?: boolean;
@@ -874,14 +817,22 @@ export class ChangeRequestMergeFile {
      * Creates a new ChangeRequestMergeFile instance from a string or object.
      */
     static createFrom($$source: any = {}): ChangeRequestMergeFile {
-        const $$createField1_0 = $$createType26;
-        const $$createField3_0 = $$createType28;
+        const $$createField0_0 = $$createType24;
+        const $$createField1_0 = $$createType24;
+        const $$createField3_0 = $$createType26;
+        const $$createField5_0 = $$createType24;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("before" in $$parsedSource) {
+            $$parsedSource["before"] = $$createField0_0($$parsedSource["before"]);
+        }
+        if ("after" in $$parsedSource) {
+            $$parsedSource["after"] = $$createField1_0($$parsedSource["after"]);
+        }
         if ("conflict" in $$parsedSource) {
-            $$parsedSource["conflict"] = $$createField1_0($$parsedSource["conflict"]);
+            $$parsedSource["conflict"] = $$createField3_0($$parsedSource["conflict"]);
         }
         if ("merged" in $$parsedSource) {
-            $$parsedSource["merged"] = $$createField3_0($$parsedSource["merged"]);
+            $$parsedSource["merged"] = $$createField5_0($$parsedSource["merged"]);
         }
         return new ChangeRequestMergeFile($$parsedSource as Partial<ChangeRequestMergeFile>);
     }
@@ -978,7 +929,7 @@ export class ChangeRequestSnapshotResult {
      * Creates a new ChangeRequestSnapshotResult instance from a string or object.
      */
     static createFrom($$source: any = {}): ChangeRequestSnapshotResult {
-        const $$createField1_0 = $$createType29;
+        const $$createField1_0 = $$createType27;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("snapshot" in $$parsedSource) {
             $$parsedSource["snapshot"] = $$createField1_0($$parsedSource["snapshot"]);
@@ -1061,8 +1012,8 @@ export class CommitDetail {
      */
     static createFrom($$source: any = {}): CommitDetail {
         const $$createField8_0 = $$createType14;
-        const $$createField9_0 = $$createType31;
-        const $$createField10_0 = $$createType32;
+        const $$createField9_0 = $$createType29;
+        const $$createField10_0 = $$createType30;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("parentHashes" in $$parsedSource) {
             $$parsedSource["parentHashes"] = $$createField8_0($$parsedSource["parentHashes"]);
@@ -1162,9 +1113,9 @@ export class CommitGraphResult {
      * Creates a new CommitGraphResult instance from a string or object.
      */
     static createFrom($$source: any = {}): CommitGraphResult {
-        const $$createField0_0 = $$createType34;
-        const $$createField1_0 = $$createType35;
-        const $$createField2_0 = $$createType35;
+        const $$createField0_0 = $$createType32;
+        const $$createField1_0 = $$createType33;
+        const $$createField2_0 = $$createType33;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("commits" in $$parsedSource) {
             $$parsedSource["commits"] = $$createField0_0($$parsedSource["commits"]);
@@ -1303,7 +1254,7 @@ export class ComparisonRevision {
      * Creates a new ComparisonRevision instance from a string or object.
      */
     static createFrom($$source: any = {}): ComparisonRevision {
-        const $$createField5_0 = $$createType37;
+        const $$createField5_0 = $$createType35;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("binary" in $$parsedSource) {
             $$parsedSource["binary"] = $$createField5_0($$parsedSource["binary"]);
@@ -1398,293 +1349,6 @@ export class ComparisonWatchState {
     static createFrom($$source: any = {}): ComparisonWatchState {
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         return new ComparisonWatchState($$parsedSource as Partial<ComparisonWatchState>);
-    }
-}
-
-/**
- * ConflictCommitInfo contains minimal commit info for conflict resolution display
- */
-export class ConflictCommitInfo {
-    "hash": string;
-    "author": string;
-    "date": string;
-    "message": string;
-
-    /** Creates a new ConflictCommitInfo instance. */
-    constructor($$source: Partial<ConflictCommitInfo> = {}) {
-        if (!("hash" in $$source)) {
-            this["hash"] = "";
-        }
-        if (!("author" in $$source)) {
-            this["author"] = "";
-        }
-        if (!("date" in $$source)) {
-            this["date"] = "";
-        }
-        if (!("message" in $$source)) {
-            this["message"] = "";
-        }
-
-        Object.assign(this, $$source);
-    }
-
-    /**
-     * Creates a new ConflictCommitInfo instance from a string or object.
-     */
-    static createFrom($$source: any = {}): ConflictCommitInfo {
-        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        return new ConflictCommitInfo($$parsedSource as Partial<ConflictCommitInfo>);
-    }
-}
-
-/**
- * ConflictEligibility reports whether the in-app resolver can present the file.
- */
-export enum ConflictEligibility {
-    /**
-     * The Go zero value for the underlying type of the enum.
-     */
-    $zero = "",
-
-    ConflictEligible = "eligible",
-    ConflictIneligible = "ineligible",
-};
-
-/**
- * ConflictFileKind describes what sort of content the conflicted path holds.
- */
-export enum ConflictFileKind {
-    /**
-     * The Go zero value for the underlying type of the enum.
-     */
-    $zero = "",
-
-    ConflictFileKindText = "text",
-    ConflictFileKindL5X = "l5x",
-    ConflictFileKindImage = "image",
-    ConflictFileKindBinary = "binary",
-    ConflictFileKindSubmodule = "submodule",
-    ConflictFileKindSymlink = "symlink",
-    ConflictFileKindUnknown = "unknown",
-};
-
-/**
- * ConflictKind describes how a path became unmerged, derived from which index
- * stages git recorded for it.
- */
-export enum ConflictKind {
-    /**
-     * The Go zero value for the underlying type of the enum.
-     */
-    $zero = "",
-
-    ConflictKindBothModified = "both-modified",
-    ConflictKindBothAdded = "both-added",
-    ConflictKindAddedByUs = "added-by-us",
-    ConflictKindAddedByThem = "added-by-them",
-    ConflictKindDeletedByUs = "deleted-by-us",
-    ConflictKindDeletedByThem = "deleted-by-them",
-    ConflictKindBothDeleted = "both-deleted",
-    ConflictKindUnknown = "unknown",
-};
-
-/**
- * ConflictQueueEntry is one conflicted path with everything the queue knows
- * about it without parsing conflict regions.
- */
-export class ConflictQueueEntry {
-    "path": string;
-    "state": ConflictState;
-    "kind": ConflictKind;
-    "fileKind": ConflictFileKind;
-    "eligibility": ConflictEligibility;
-    "ineligibleReason"?: string;
-    "sizeBytes": number;
-    "hasBase": boolean;
-    "hasOurs": boolean;
-    "hasTheirs": boolean;
-
-    /** Creates a new ConflictQueueEntry instance. */
-    constructor($$source: Partial<ConflictQueueEntry> = {}) {
-        if (!("path" in $$source)) {
-            this["path"] = "";
-        }
-        if (!("state" in $$source)) {
-            this["state"] = ConflictState.$zero;
-        }
-        if (!("kind" in $$source)) {
-            this["kind"] = ConflictKind.$zero;
-        }
-        if (!("fileKind" in $$source)) {
-            this["fileKind"] = ConflictFileKind.$zero;
-        }
-        if (!("eligibility" in $$source)) {
-            this["eligibility"] = ConflictEligibility.$zero;
-        }
-        if (!("sizeBytes" in $$source)) {
-            this["sizeBytes"] = 0;
-        }
-        if (!("hasBase" in $$source)) {
-            this["hasBase"] = false;
-        }
-        if (!("hasOurs" in $$source)) {
-            this["hasOurs"] = false;
-        }
-        if (!("hasTheirs" in $$source)) {
-            this["hasTheirs"] = false;
-        }
-
-        Object.assign(this, $$source);
-    }
-
-    /**
-     * Creates a new ConflictQueueEntry instance from a string or object.
-     */
-    static createFrom($$source: any = {}): ConflictQueueEntry {
-        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        return new ConflictQueueEntry($$parsedSource as Partial<ConflictQueueEntry>);
-    }
-}
-
-/**
- * ConflictQueueSnapshot is the complete, self-contained queue state. Every
- * emitted event carries one of these; the frontend never reconciles deltas.
- */
-export class ConflictQueueSnapshot {
-    "repoPath": string;
-    "generation": number;
-    "entries": ConflictQueueEntry[];
-
-    /**
-     * TargetBranch is the branch predicted entries were compared against, so
-     * the UI can say which merge they belong to. Empty for active conflicts.
-     */
-    "targetBranch"?: string;
-    "scannedAt": number;
-    "error"?: string;
-
-    /** Creates a new ConflictQueueSnapshot instance. */
-    constructor($$source: Partial<ConflictQueueSnapshot> = {}) {
-        if (!("repoPath" in $$source)) {
-            this["repoPath"] = "";
-        }
-        if (!("generation" in $$source)) {
-            this["generation"] = 0;
-        }
-        if (!("entries" in $$source)) {
-            this["entries"] = [];
-        }
-        if (!("scannedAt" in $$source)) {
-            this["scannedAt"] = 0;
-        }
-
-        Object.assign(this, $$source);
-    }
-
-    /**
-     * Creates a new ConflictQueueSnapshot instance from a string or object.
-     */
-    static createFrom($$source: any = {}): ConflictQueueSnapshot {
-        const $$createField2_0 = $$createType39;
-        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        if ("entries" in $$parsedSource) {
-            $$parsedSource["entries"] = $$createField2_0($$parsedSource["entries"]);
-        }
-        return new ConflictQueueSnapshot($$parsedSource as Partial<ConflictQueueSnapshot>);
-    }
-}
-
-/**
- * ConflictSidesInfo contains commit info for both sides of a conflict
- */
-export class ConflictSidesInfo {
-    /**
-     * HEAD - your local changes
-     */
-    "ours": ConflictCommitInfo;
-
-    /**
-     * The incoming branch
-     */
-    "theirs": ConflictCommitInfo;
-    "success": boolean;
-    "error"?: string;
-
-    /** Creates a new ConflictSidesInfo instance. */
-    constructor($$source: Partial<ConflictSidesInfo> = {}) {
-        if (!("ours" in $$source)) {
-            this["ours"] = (new ConflictCommitInfo());
-        }
-        if (!("theirs" in $$source)) {
-            this["theirs"] = (new ConflictCommitInfo());
-        }
-        if (!("success" in $$source)) {
-            this["success"] = false;
-        }
-
-        Object.assign(this, $$source);
-    }
-
-    /**
-     * Creates a new ConflictSidesInfo instance from a string or object.
-     */
-    static createFrom($$source: any = {}): ConflictSidesInfo {
-        const $$createField0_0 = $$createType40;
-        const $$createField1_0 = $$createType40;
-        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        if ("ours" in $$parsedSource) {
-            $$parsedSource["ours"] = $$createField0_0($$parsedSource["ours"]);
-        }
-        if ("theirs" in $$parsedSource) {
-            $$parsedSource["theirs"] = $$createField1_0($$parsedSource["theirs"]);
-        }
-        return new ConflictSidesInfo($$parsedSource as Partial<ConflictSidesInfo>);
-    }
-}
-
-/**
- * ConflictState distinguishes a conflict git is holding in the index right now
- * from one that a merge has not produced yet.
- */
-export enum ConflictState {
-    /**
-     * The Go zero value for the underlying type of the enum.
-     */
-    $zero = "",
-
-    ConflictStateActive = "active",
-    ConflictStatePredicted = "predicted",
-};
-
-/**
- * ConflictedFile represents a file with merge conflicts
- */
-export class ConflictedFile {
-    "path": string;
-
-    /**
-     * "both-modified", "deleted-by-us", "deleted-by-them", "both-added"
-     */
-    "status": string;
-
-    /** Creates a new ConflictedFile instance. */
-    constructor($$source: Partial<ConflictedFile> = {}) {
-        if (!("path" in $$source)) {
-            this["path"] = "";
-        }
-        if (!("status" in $$source)) {
-            this["status"] = "";
-        }
-
-        Object.assign(this, $$source);
-    }
-
-    /**
-     * Creates a new ConflictedFile instance from a string or object.
-     */
-    static createFrom($$source: any = {}): ConflictedFile {
-        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        return new ConflictedFile($$parsedSource as Partial<ConflictedFile>);
     }
 }
 
@@ -1898,7 +1562,7 @@ export class DirectoryContents {
      * Creates a new DirectoryContents instance from a string or object.
      */
     static createFrom($$source: any = {}): DirectoryContents {
-        const $$createField1_0 = $$createType42;
+        const $$createField1_0 = $$createType37;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("entries" in $$parsedSource) {
             $$parsedSource["entries"] = $$createField1_0($$parsedSource["entries"]);
@@ -2316,7 +1980,7 @@ export class GitHubAuthenticatedUserResult {
      * Creates a new GitHubAuthenticatedUserResult instance from a string or object.
      */
     static createFrom($$source: any = {}): GitHubAuthenticatedUserResult {
-        const $$createField1_0 = $$createType43;
+        const $$createField1_0 = $$createType38;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("user" in $$parsedSource) {
             $$parsedSource["user"] = $$createField1_0($$parsedSource["user"]);
@@ -2424,8 +2088,8 @@ export class GitHubChangeRequest {
      * Creates a new GitHubChangeRequest instance from a string or object.
      */
     static createFrom($$source: any = {}): GitHubChangeRequest {
-        const $$createField6_0 = $$createType44;
-        const $$createField16_0 = $$createType46;
+        const $$createField6_0 = $$createType39;
+        const $$createField16_0 = $$createType41;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("author" in $$parsedSource) {
             $$parsedSource["author"] = $$createField6_0($$parsedSource["author"]);
@@ -2492,7 +2156,7 @@ export class GitHubChangeRequestDetailResult {
      * Creates a new GitHubChangeRequestDetailResult instance from a string or object.
      */
     static createFrom($$source: any = {}): GitHubChangeRequestDetailResult {
-        const $$createField1_0 = $$createType47;
+        const $$createField1_0 = $$createType42;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("changeRequest" in $$parsedSource) {
             $$parsedSource["changeRequest"] = $$createField1_0($$parsedSource["changeRequest"]);
@@ -2600,7 +2264,7 @@ export class GitHubChangeRequestFilesResult {
      * Creates a new GitHubChangeRequestFilesResult instance from a string or object.
      */
     static createFrom($$source: any = {}): GitHubChangeRequestFilesResult {
-        const $$createField1_0 = $$createType49;
+        const $$createField1_0 = $$createType44;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("files" in $$parsedSource) {
             $$parsedSource["files"] = $$createField1_0($$parsedSource["files"]);
@@ -2644,8 +2308,8 @@ export class GitHubChangeRequestListResult {
      * Creates a new GitHubChangeRequestListResult instance from a string or object.
      */
     static createFrom($$source: any = {}): GitHubChangeRequestListResult {
-        const $$createField1_0 = $$createType50;
-        const $$createField2_0 = $$createType51;
+        const $$createField1_0 = $$createType45;
+        const $$createField2_0 = $$createType46;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("repository" in $$parsedSource) {
             $$parsedSource["repository"] = $$createField1_0($$parsedSource["repository"]);
@@ -2709,7 +2373,7 @@ export class GitHubChangeRequestRepositoryResult {
      * Creates a new GitHubChangeRequestRepositoryResult instance from a string or object.
      */
     static createFrom($$source: any = {}): GitHubChangeRequestRepositoryResult {
-        const $$createField1_0 = $$createType50;
+        const $$createField1_0 = $$createType45;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("repository" in $$parsedSource) {
             $$parsedSource["repository"] = $$createField1_0($$parsedSource["repository"]);
@@ -2752,7 +2416,7 @@ export class GitHubChangeRequestTargetsResult {
      * Creates a new GitHubChangeRequestTargetsResult instance from a string or object.
      */
     static createFrom($$source: any = {}): GitHubChangeRequestTargetsResult {
-        const $$createField1_0 = $$createType53;
+        const $$createField1_0 = $$createType48;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("branches" in $$parsedSource) {
             $$parsedSource["branches"] = $$createField1_0($$parsedSource["branches"]);
@@ -2882,7 +2546,7 @@ export class GitHubCreateChangeRequestResult {
      * Creates a new GitHubCreateChangeRequestResult instance from a string or object.
      */
     static createFrom($$source: any = {}): GitHubCreateChangeRequestResult {
-        const $$createField1_0 = $$createType47;
+        const $$createField1_0 = $$createType42;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("changeRequest" in $$parsedSource) {
             $$parsedSource["changeRequest"] = $$createField1_0($$parsedSource["changeRequest"]);
@@ -2958,7 +2622,7 @@ export class GitHubFindChangeRequestResult {
      * Creates a new GitHubFindChangeRequestResult instance from a string or object.
      */
     static createFrom($$source: any = {}): GitHubFindChangeRequestResult {
-        const $$createField2_0 = $$createType47;
+        const $$createField2_0 = $$createType42;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("changeRequest" in $$parsedSource) {
             $$parsedSource["changeRequest"] = $$createField2_0($$parsedSource["changeRequest"]);
@@ -3046,7 +2710,7 @@ export class GitHubOrganizationsResult {
      * Creates a new GitHubOrganizationsResult instance from a string or object.
      */
     static createFrom($$source: any = {}): GitHubOrganizationsResult {
-        const $$createField2_0 = $$createType55;
+        const $$createField2_0 = $$createType50;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("organizations" in $$parsedSource) {
             $$parsedSource["organizations"] = $$createField2_0($$parsedSource["organizations"]);
@@ -3234,7 +2898,7 @@ export class GitHubRepoCreateResult {
      * Creates a new GitHubRepoCreateResult instance from a string or object.
      */
     static createFrom($$source: any = {}): GitHubRepoCreateResult {
-        const $$createField1_0 = $$createType56;
+        const $$createField1_0 = $$createType51;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("repo" in $$parsedSource) {
             $$parsedSource["repo"] = $$createField1_0($$parsedSource["repo"]);
@@ -3267,7 +2931,7 @@ export class GitHubRepoListResult {
      * Creates a new GitHubRepoListResult instance from a string or object.
      */
     static createFrom($$source: any = {}): GitHubRepoListResult {
-        const $$createField1_0 = $$createType57;
+        const $$createField1_0 = $$createType52;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("repos" in $$parsedSource) {
             $$parsedSource["repos"] = $$createField1_0($$parsedSource["repos"]);
@@ -3561,6 +3225,13 @@ export class ImageDiffResult {
  * IntegrationSessionSnapshot carries the current Sync state without filesystem paths.
  */
 export class IntegrationSessionSnapshot {
+    "review"?: SessionReview | null;
+    "outstanding": number;
+    "blocksSave": boolean;
+    "canChoose": boolean;
+    "canFinish": boolean;
+    "canShare": boolean;
+    "cancelAction": string;
     "sessionId": string;
     "state": string;
     "message": string;
@@ -3579,6 +3250,24 @@ export class IntegrationSessionSnapshot {
 
     /** Creates a new IntegrationSessionSnapshot instance. */
     constructor($$source: Partial<IntegrationSessionSnapshot> = {}) {
+        if (!("outstanding" in $$source)) {
+            this["outstanding"] = 0;
+        }
+        if (!("blocksSave" in $$source)) {
+            this["blocksSave"] = false;
+        }
+        if (!("canChoose" in $$source)) {
+            this["canChoose"] = false;
+        }
+        if (!("canFinish" in $$source)) {
+            this["canFinish"] = false;
+        }
+        if (!("canShare" in $$source)) {
+            this["canShare"] = false;
+        }
+        if (!("cancelAction" in $$source)) {
+            this["cancelAction"] = "";
+        }
         if (!("sessionId" in $$source)) {
             this["sessionId"] = "";
         }
@@ -3620,7 +3309,11 @@ export class IntegrationSessionSnapshot {
      * Creates a new IntegrationSessionSnapshot instance from a string or object.
      */
     static createFrom($$source: any = {}): IntegrationSessionSnapshot {
+        const $$createField0_0 = $$createType54;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("review" in $$parsedSource) {
+            $$parsedSource["review"] = $$createField0_0($$parsedSource["review"]);
+        }
         return new IntegrationSessionSnapshot($$parsedSource as Partial<IntegrationSessionSnapshot>);
     }
 }
@@ -3961,10 +3654,10 @@ export class LocalMergeFile {
      * Creates a new LocalMergeFile instance from a string or object.
      */
     static createFrom($$source: any = {}): LocalMergeFile {
-        const $$createField4_0 = $$createType27;
-        const $$createField5_0 = $$createType27;
-        const $$createField6_0 = $$createType27;
-        const $$createField7_0 = $$createType28;
+        const $$createField4_0 = $$createType23;
+        const $$createField5_0 = $$createType23;
+        const $$createField6_0 = $$createType23;
+        const $$createField7_0 = $$createType24;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("base" in $$parsedSource) {
             $$parsedSource["base"] = $$createField4_0($$parsedSource["base"]);
@@ -4022,8 +3715,8 @@ export class LocalMergeReview {
      * Creates a new LocalMergeReview instance from a string or object.
      */
     static createFrom($$source: any = {}): LocalMergeReview {
-        const $$createField5_0 = $$createType58;
-        const $$createField6_0 = $$createType59;
+        const $$createField5_0 = $$createType55;
+        const $$createField6_0 = $$createType56;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("files" in $$parsedSource) {
             $$parsedSource["files"] = $$createField5_0($$parsedSource["files"]);
@@ -4069,6 +3762,7 @@ export class LocalMergeReviewStatus {
 }
 
 export class LocalMergeVersion {
+    "mode"?: string;
     "state": string;
     "ref": string;
     "path": string;
@@ -4099,86 +3793,6 @@ export class LocalMergeVersion {
     static createFrom($$source: any = {}): LocalMergeVersion {
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         return new LocalMergeVersion($$parsedSource as Partial<LocalMergeVersion>);
-    }
-}
-
-/**
- * LocalRecoveryReview describes an operation already in Git's live index.
- * Staging a choice does not finish a merge or publish a branch.
- */
-export class LocalRecoveryReview {
-    "token": string;
-    "revision": string;
-    "currentBranch": string;
-    "incomingBranch": string;
-    "restore": boolean;
-    "files": SessionReviewFile[];
-    "error"?: string;
-    "ended"?: boolean;
-
-    /** Creates a new LocalRecoveryReview instance. */
-    constructor($$source: Partial<LocalRecoveryReview> = {}) {
-        if (!("token" in $$source)) {
-            this["token"] = "";
-        }
-        if (!("revision" in $$source)) {
-            this["revision"] = "";
-        }
-        if (!("currentBranch" in $$source)) {
-            this["currentBranch"] = "";
-        }
-        if (!("incomingBranch" in $$source)) {
-            this["incomingBranch"] = "";
-        }
-        if (!("restore" in $$source)) {
-            this["restore"] = false;
-        }
-        if (!("files" in $$source)) {
-            this["files"] = [];
-        }
-
-        Object.assign(this, $$source);
-    }
-
-    /**
-     * Creates a new LocalRecoveryReview instance from a string or object.
-     */
-    static createFrom($$source: any = {}): LocalRecoveryReview {
-        const $$createField5_0 = $$createType61;
-        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        if ("files" in $$parsedSource) {
-            $$parsedSource["files"] = $$createField5_0($$parsedSource["files"]);
-        }
-        return new LocalRecoveryReview($$parsedSource as Partial<LocalRecoveryReview>);
-    }
-}
-
-/**
- * LockFileInfo contains information about Git lock files in the repository
- */
-export class LockFileInfo {
-    "indexLockExists": boolean;
-    "indexLockPath": string;
-    "error"?: string;
-
-    /** Creates a new LockFileInfo instance. */
-    constructor($$source: Partial<LockFileInfo> = {}) {
-        if (!("indexLockExists" in $$source)) {
-            this["indexLockExists"] = false;
-        }
-        if (!("indexLockPath" in $$source)) {
-            this["indexLockPath"] = "";
-        }
-
-        Object.assign(this, $$source);
-    }
-
-    /**
-     * Creates a new LockFileInfo instance from a string or object.
-     */
-    static createFrom($$source: any = {}): LockFileInfo {
-        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        return new LockFileInfo($$parsedSource as Partial<LockFileInfo>);
     }
 }
 
@@ -4334,7 +3948,7 @@ export class LogEntry {
      * Creates a new LogEntry instance from a string or object.
      */
     static createFrom($$source: any = {}): LogEntry {
-        const $$createField6_0 = $$createType62;
+        const $$createField6_0 = $$createType57;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("details" in $$parsedSource) {
             $$parsedSource["details"] = $$createField6_0($$parsedSource["details"]);
@@ -4456,92 +4070,21 @@ export class MaintenanceSettings {
 }
 
 /**
- * MergeOptions contains options for StartMergeWithOptions
- */
-export class MergeOptions {
-    "squash": boolean;
-    "selective": boolean;
-    "selectedFiles": string[];
-
-    /** Creates a new MergeOptions instance. */
-    constructor($$source: Partial<MergeOptions> = {}) {
-        if (!("squash" in $$source)) {
-            this["squash"] = false;
-        }
-        if (!("selective" in $$source)) {
-            this["selective"] = false;
-        }
-        if (!("selectedFiles" in $$source)) {
-            this["selectedFiles"] = [];
-        }
-
-        Object.assign(this, $$source);
-    }
-
-    /**
-     * Creates a new MergeOptions instance from a string or object.
-     */
-    static createFrom($$source: any = {}): MergeOptions {
-        const $$createField2_0 = $$createType14;
-        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        if ("selectedFiles" in $$parsedSource) {
-            $$parsedSource["selectedFiles"] = $$createField2_0($$parsedSource["selectedFiles"]);
-        }
-        return new MergeOptions($$parsedSource as Partial<MergeOptions>);
-    }
-}
-
-export class MergeReviewFile {
-    "path": string;
-    "status"?: string;
-    "oldPath"?: string;
-
-    /** Creates a new MergeReviewFile instance. */
-    constructor($$source: Partial<MergeReviewFile> = {}) {
-        if (!("path" in $$source)) {
-            this["path"] = "";
-        }
-
-        Object.assign(this, $$source);
-    }
-
-    /**
-     * Creates a new MergeReviewFile instance from a string or object.
-     */
-    static createFrom($$source: any = {}): MergeReviewFile {
-        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        return new MergeReviewFile($$parsedSource as Partial<MergeReviewFile>);
-    }
-}
-
-/**
- * MergeState represents the current repository operation state.
- * Extended to detect all common "stuck" states that can confuse users.
- * Priority for display: Locked > Merge > Cherry-Pick > Revert > Bisect > AM > Rebase (abort-only) > Detached HEAD
- * Note: Rebase is detected for abort purposes only - users should abort and use merge workflow instead.
+ * MergeState describes operations and locks owned by Git in this working copy.
+ * IOFabrik only observes these operations. Its own reviews live in the session store.
  */
 export class MergeState {
     /**
      * Core merge state
      */
-    "appOperation"?: boolean;
     "inMerge": boolean;
 
     /**
      * .git/SQUASH_MSG exists (squash merge in progress)
      */
     "inSquashMerge": boolean;
-
-    /**
-     * Detected for abort only - rebase workflow is deprecated
-     */
     "inRebase": boolean;
     "hasConflicts": boolean;
-
-    /**
-     * Merge commit message if available
-     */
-    "message"?: string;
 
     /**
      * Additional stuck states
@@ -4570,7 +4113,7 @@ export class MergeState {
     "isDetached": boolean;
 
     /**
-     * .git/index.lock exists (stale lock)
+     * One or more Git lock files exist
      */
     "hasLockFile": boolean;
 
@@ -4635,10 +4178,10 @@ export class MergeState {
      * Creates a new MergeState instance from a string or object.
      */
     static createFrom($$source: any = {}): MergeState {
-        const $$createField13_0 = $$createType14;
+        const $$createField11_0 = $$createType14;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("lockFiles" in $$parsedSource) {
-            $$parsedSource["lockFiles"] = $$createField13_0($$parsedSource["lockFiles"]);
+            $$parsedSource["lockFiles"] = $$createField11_0($$parsedSource["lockFiles"]);
         }
         return new MergeState($$parsedSource as Partial<MergeState>);
     }
@@ -4725,43 +4268,6 @@ export class OperationResult {
     static createFrom($$source: any = {}): OperationResult {
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         return new OperationResult($$parsedSource as Partial<OperationResult>);
-    }
-}
-
-/**
- * ParentBranchResult contains the detected parent branch information
- */
-export class ParentBranchResult {
-    "parentBranch": string;
-
-    /**
-     * "github", "fallback", or "none"
-     */
-    "source": string;
-    "success": boolean;
-    "error"?: string;
-
-    /** Creates a new ParentBranchResult instance. */
-    constructor($$source: Partial<ParentBranchResult> = {}) {
-        if (!("parentBranch" in $$source)) {
-            this["parentBranch"] = "";
-        }
-        if (!("source" in $$source)) {
-            this["source"] = "";
-        }
-        if (!("success" in $$source)) {
-            this["success"] = false;
-        }
-
-        Object.assign(this, $$source);
-    }
-
-    /**
-     * Creates a new ParentBranchResult instance from a string or object.
-     */
-    static createFrom($$source: any = {}): ParentBranchResult {
-        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        return new ParentBranchResult($$parsedSource as Partial<ParentBranchResult>);
     }
 }
 
@@ -5362,7 +4868,7 @@ export class RepoPersonalConfig {
      * Creates a new RepoPersonalConfig instance from a string or object.
      */
     static createFrom($$source: any = {}): RepoPersonalConfig {
-        const $$createField1_0 = $$createType63;
+        const $$createField1_0 = $$createType58;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("defaultBranch" in $$parsedSource) {
             $$parsedSource["defaultBranch"] = $$createField1_0($$parsedSource["defaultBranch"]);
@@ -5491,8 +4997,8 @@ export class RepositorySettings {
      * Creates a new RepositorySettings instance from a string or object.
      */
     static createFrom($$source: any = {}): RepositorySettings {
-        const $$createField2_0 = $$createType64;
-        const $$createField3_0 = $$createType65;
+        const $$createField2_0 = $$createType59;
+        const $$createField3_0 = $$createType60;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("maintenanceTask" in $$parsedSource) {
             $$parsedSource["maintenanceTask"] = $$createField2_0($$parsedSource["maintenanceTask"]);
@@ -5501,49 +5007,6 @@ export class RepositorySettings {
             $$parsedSource["maintenanceSettings"] = $$createField3_0($$parsedSource["maintenanceSettings"]);
         }
         return new RepositorySettings($$parsedSource as Partial<RepositorySettings>);
-    }
-}
-
-/**
- * SessionConflictSnapshot is the complete, self-contained queue state for one
- * session. Generation lets the frontend drop a snapshot belonging to a review
- * that has since been replaced.
- */
-export class SessionConflictSnapshot {
-    "sessionId": string;
-    "generation": number;
-    "entries": ConflictQueueEntry[];
-    "scannedAt": number;
-    "error"?: string;
-
-    /** Creates a new SessionConflictSnapshot instance. */
-    constructor($$source: Partial<SessionConflictSnapshot> = {}) {
-        if (!("sessionId" in $$source)) {
-            this["sessionId"] = "";
-        }
-        if (!("generation" in $$source)) {
-            this["generation"] = 0;
-        }
-        if (!("entries" in $$source)) {
-            this["entries"] = [];
-        }
-        if (!("scannedAt" in $$source)) {
-            this["scannedAt"] = 0;
-        }
-
-        Object.assign(this, $$source);
-    }
-
-    /**
-     * Creates a new SessionConflictSnapshot instance from a string or object.
-     */
-    static createFrom($$source: any = {}): SessionConflictSnapshot {
-        const $$createField2_0 = $$createType39;
-        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        if ("entries" in $$parsedSource) {
-            $$parsedSource["entries"] = $$createField2_0($$parsedSource["entries"]);
-        }
-        return new SessionConflictSnapshot($$parsedSource as Partial<SessionConflictSnapshot>);
     }
 }
 
@@ -5578,7 +5041,7 @@ export class SessionReview {
      * Creates a new SessionReview instance from a string or object.
      */
     static createFrom($$source: any = {}): SessionReview {
-        const $$createField1_0 = $$createType61;
+        const $$createField1_0 = $$createType62;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("files" in $$parsedSource) {
             $$parsedSource["files"] = $$createField1_0($$parsedSource["files"]);
@@ -5590,13 +5053,13 @@ export class SessionReview {
 export class SessionReviewFile {
     "path": string;
     "conflicted": boolean;
-    "base": SessionReviewVersion;
-    "current": SessionReviewVersion;
-    "incoming": SessionReviewVersion;
+    "base": LocalMergeVersion;
+    "current": LocalMergeVersion;
+    "incoming": LocalMergeVersion;
     "choice"?: string;
     "previousPath"?: string;
     "status"?: string;
-    "merged"?: SessionReviewVersion | null;
+    "merged"?: LocalMergeVersion | null;
 
     /** Creates a new SessionReviewFile instance. */
     constructor($$source: Partial<SessionReviewFile> = {}) {
@@ -5607,13 +5070,13 @@ export class SessionReviewFile {
             this["conflicted"] = false;
         }
         if (!("base" in $$source)) {
-            this["base"] = (new SessionReviewVersion());
+            this["base"] = (new LocalMergeVersion());
         }
         if (!("current" in $$source)) {
-            this["current"] = (new SessionReviewVersion());
+            this["current"] = (new LocalMergeVersion());
         }
         if (!("incoming" in $$source)) {
-            this["incoming"] = (new SessionReviewVersion());
+            this["incoming"] = (new LocalMergeVersion());
         }
 
         Object.assign(this, $$source);
@@ -5623,10 +5086,10 @@ export class SessionReviewFile {
      * Creates a new SessionReviewFile instance from a string or object.
      */
     static createFrom($$source: any = {}): SessionReviewFile {
-        const $$createField2_0 = $$createType66;
-        const $$createField3_0 = $$createType66;
-        const $$createField4_0 = $$createType66;
-        const $$createField8_0 = $$createType67;
+        const $$createField2_0 = $$createType23;
+        const $$createField3_0 = $$createType23;
+        const $$createField4_0 = $$createType23;
+        const $$createField8_0 = $$createType24;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("base" in $$parsedSource) {
             $$parsedSource["base"] = $$createField2_0($$parsedSource["base"]);
@@ -5641,37 +5104,6 @@ export class SessionReviewFile {
             $$parsedSource["merged"] = $$createField8_0($$parsedSource["merged"]);
         }
         return new SessionReviewFile($$parsedSource as Partial<SessionReviewFile>);
-    }
-}
-
-export class SessionReviewVersion {
-    "mode"?: string;
-    "path"?: string;
-    "state": string;
-    "ref": string;
-    "fingerprint": string;
-
-    /** Creates a new SessionReviewVersion instance. */
-    constructor($$source: Partial<SessionReviewVersion> = {}) {
-        if (!("state" in $$source)) {
-            this["state"] = "";
-        }
-        if (!("ref" in $$source)) {
-            this["ref"] = "";
-        }
-        if (!("fingerprint" in $$source)) {
-            this["fingerprint"] = "";
-        }
-
-        Object.assign(this, $$source);
-    }
-
-    /**
-     * Creates a new SessionReviewVersion instance from a string or object.
-     */
-    static createFrom($$source: any = {}): SessionReviewVersion {
-        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        return new SessionReviewVersion($$parsedSource as Partial<SessionReviewVersion>);
     }
 }
 
@@ -5922,53 +5354,48 @@ const $$createType14 = $Create.Array($Create.Any);
 const $$createType15 = LDSDKFeatures.createFrom;
 const $$createType16 = OperationResult.createFrom;
 const $$createType17 = $Create.Nullable($$createType16);
-const $$createType18 = ConflictedFile.createFrom;
+const $$createType18 = BranchInfo.createFrom;
 const $$createType19 = $Create.Array($$createType18);
-const $$createType20 = BranchInfo.createFrom;
-const $$createType21 = $Create.Array($$createType20);
-const $$createType22 = ChangeRequestFileSide.createFrom;
-const $$createType23 = ChangeRequestMergeFile.createFrom;
-const $$createType24 = $Create.Array($$createType23);
+const $$createType20 = ChangeRequestFileSide.createFrom;
+const $$createType21 = ChangeRequestMergeFile.createFrom;
+const $$createType22 = $Create.Array($$createType21);
+const $$createType23 = LocalMergeVersion.createFrom;
+const $$createType24 = $Create.Nullable($$createType23);
 const $$createType25 = LocalMergeFile.createFrom;
 const $$createType26 = $Create.Nullable($$createType25);
-const $$createType27 = LocalMergeVersion.createFrom;
-const $$createType28 = $Create.Nullable($$createType27);
-const $$createType29 = ChangeRequestSnapshot.createFrom;
-const $$createType30 = CommitFileInfo.createFrom;
-const $$createType31 = $Create.Array($$createType30);
-const $$createType32 = CommitStats.createFrom;
-const $$createType33 = GraphCommit.createFrom;
-const $$createType34 = $Create.Array($$createType33);
-const $$createType35 = $Create.Map($Create.Any, $Create.Any);
-const $$createType36 = FileBase64Result.createFrom;
-const $$createType37 = $Create.Nullable($$createType36);
-const $$createType38 = ConflictQueueEntry.createFrom;
-const $$createType39 = $Create.Array($$createType38);
-const $$createType40 = ConflictCommitInfo.createFrom;
-const $$createType41 = FileEntry.createFrom;
-const $$createType42 = $Create.Array($$createType41);
-const $$createType43 = GitHubAuthenticatedUser.createFrom;
-const $$createType44 = GitHubChangeAuthor.createFrom;
-const $$createType45 = GitHubChangeReviewer.createFrom;
-const $$createType46 = $Create.Array($$createType45);
-const $$createType47 = GitHubChangeRequest.createFrom;
-const $$createType48 = GitHubChangeRequestFile.createFrom;
-const $$createType49 = $Create.Array($$createType48);
-const $$createType50 = GitHubChangeRequestRepository.createFrom;
-const $$createType51 = $Create.Array($$createType47);
-const $$createType52 = GitHubChangeRequestBranch.createFrom;
-const $$createType53 = $Create.Array($$createType52);
-const $$createType54 = GitHubOrganization.createFrom;
-const $$createType55 = $Create.Array($$createType54);
-const $$createType56 = GitHubRepo.createFrom;
-const $$createType57 = $Create.Array($$createType56);
-const $$createType58 = $Create.Array($$createType25);
-const $$createType59 = LocalMergeReviewStatus.createFrom;
-const $$createType60 = SessionReviewFile.createFrom;
-const $$createType61 = $Create.Array($$createType60);
-const $$createType62 = LogDetails.createFrom;
-const $$createType63 = ProjectDefaultBranchPreference.createFrom;
-const $$createType64 = BackgroundTaskConfig.createFrom;
-const $$createType65 = MaintenanceSettings.createFrom;
-const $$createType66 = SessionReviewVersion.createFrom;
-const $$createType67 = $Create.Nullable($$createType66);
+const $$createType27 = ChangeRequestSnapshot.createFrom;
+const $$createType28 = CommitFileInfo.createFrom;
+const $$createType29 = $Create.Array($$createType28);
+const $$createType30 = CommitStats.createFrom;
+const $$createType31 = GraphCommit.createFrom;
+const $$createType32 = $Create.Array($$createType31);
+const $$createType33 = $Create.Map($Create.Any, $Create.Any);
+const $$createType34 = FileBase64Result.createFrom;
+const $$createType35 = $Create.Nullable($$createType34);
+const $$createType36 = FileEntry.createFrom;
+const $$createType37 = $Create.Array($$createType36);
+const $$createType38 = GitHubAuthenticatedUser.createFrom;
+const $$createType39 = GitHubChangeAuthor.createFrom;
+const $$createType40 = GitHubChangeReviewer.createFrom;
+const $$createType41 = $Create.Array($$createType40);
+const $$createType42 = GitHubChangeRequest.createFrom;
+const $$createType43 = GitHubChangeRequestFile.createFrom;
+const $$createType44 = $Create.Array($$createType43);
+const $$createType45 = GitHubChangeRequestRepository.createFrom;
+const $$createType46 = $Create.Array($$createType42);
+const $$createType47 = GitHubChangeRequestBranch.createFrom;
+const $$createType48 = $Create.Array($$createType47);
+const $$createType49 = GitHubOrganization.createFrom;
+const $$createType50 = $Create.Array($$createType49);
+const $$createType51 = GitHubRepo.createFrom;
+const $$createType52 = $Create.Array($$createType51);
+const $$createType53 = SessionReview.createFrom;
+const $$createType54 = $Create.Nullable($$createType53);
+const $$createType55 = $Create.Array($$createType25);
+const $$createType56 = LocalMergeReviewStatus.createFrom;
+const $$createType57 = LogDetails.createFrom;
+const $$createType58 = ProjectDefaultBranchPreference.createFrom;
+const $$createType59 = BackgroundTaskConfig.createFrom;
+const $$createType60 = MaintenanceSettings.createFrom;
+const $$createType61 = SessionReviewFile.createFrom;
+const $$createType62 = $Create.Array($$createType61);

@@ -2,6 +2,9 @@ package services
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 )
 
@@ -97,4 +100,33 @@ func splitGitAdminPathOutput(stdout string) []string {
 		}
 	}
 	return paths
+}
+
+// sameRepositoryPath compares repository paths, tolerating separator and case
+// differences on platforms with case-insensitive filesystems.
+func sameRepositoryPath(left string, right string) bool {
+	if left == "" || right == "" {
+		return false
+	}
+	cleanLeft := filepath.Clean(left)
+	cleanRight := filepath.Clean(right)
+	if cleanLeft == cleanRight {
+		return true
+	}
+	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
+		return strings.EqualFold(cleanLeft, cleanRight)
+	}
+	return false
+}
+
+func operationFileIdentity(name string) (string, error) {
+	info, err := os.Lstat(name)
+	if err != nil || !info.Mode().IsRegular() {
+		return "", fmt.Errorf(reviewUnreadable)
+	}
+	id, err := previewFileIdentity(name)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%s:%d", id, info.ModTime().UnixNano()), nil
 }

@@ -13,8 +13,6 @@ import {
   Trash2,
   Zap,
   GitBranch,
-  RotateCcw,
-  Search,
   FileText,
   CheckCircle2,
   Plus,
@@ -63,18 +61,11 @@ import {
   RunTaskNow,
   GetTaskStatuses,
   DiagnoseRepository,
-  RemoveStaleLocks,
-  AbortMerge,
-  AbortCherryPick,
   RepairRepository,
   ResetToDefaults,
   RecoverFromDetachedHead,
 } from '../../../../bindings/iofabrik/services/repositorysettingsservice';
 import {
-  AbortRevert,
-  AbortBisect,
-  AbortAM,
-  AbortCurrentOperation,
   GetRemoteURL,
 } from '../../../../bindings/iofabrik/services/gitservice';
 import {
@@ -126,13 +117,6 @@ interface RepoSettings {
 interface DiagnosticsResult {
   issues?: string[];
   suggestions?: string[];
-  hasStaleLocks?: boolean;
-  hasMergeConflict?: boolean;
-  hasRebaseInProgress?: boolean;
-  hasCherryPickInProgress?: boolean;
-  hasRevertInProgress?: boolean;
-  hasBisectInProgress?: boolean;
-  hasAMInProgress?: boolean;
   isDetachedHead?: boolean;
 }
 
@@ -1131,9 +1115,8 @@ const TroubleshootingPanel = memo(function TroubleshootingPanel({ repoPath }: Tr
     try {
       const result = await DiagnoseRepository(repoPath);
       setDiagnostics(result);
-    } catch (err) {
-      const errorMessage = err instanceof Error ? err.message : 'Unknown error';
-      toast.error(`Diagnostics failed: ${errorMessage}`);
+    } catch {
+      toast.error('Could not check this project. Reopen it and try again.');
     } finally {
       setIsLoading(false);
     }
@@ -1146,29 +1129,24 @@ const TroubleshootingPanel = memo(function TroubleshootingPanel({ repoPath }: Tr
   }, [repoPath, runDiagnostics]);
 
   if (session) {
-    return <Button onClick={openReview}>Review Sync</Button>;
+    return <Button onClick={openReview}>{session.updateKind === 'restore' ? 'Resume restore' : 'Review Sync'}</Button>;
   }
-  if (mergeState && !mergeState.appOperation && (mergeState.inMerge || mergeState.inSquashMerge ||
-      mergeState.inRebase || mergeState.inCherryPick || mergeState.inRevert || mergeState.inAM || mergeState.inBisect)) {
-    return <p role="status">Finish or cancel the current operation in the tool where it started.</p>;
+  if (mergeState?.stuckType && mergeState.stuckType !== 'detached') {
+    return <p role="status">{mergeState.userMessage}</p>;
   }
 
-  const handleFix = async (
-    action: (path: string) => Promise<{ success: boolean; error?: string }>, 
-    label: string
-  ): Promise<void> => {
+  const handleRepair = async (): Promise<void> => {
     setIsFixing(true);
     try {
-      const result = await action(repoPath);
+      const result = await RepairRepository(repoPath);
       if (result.success) {
-        toast.success(`${label} completed`);
-        runDiagnostics();
+        toast.success('Repository repair completed');
+        void runDiagnostics();
       } else {
-        toast.error(result.error || `${label} failed`);
+        toast.error(result.error || 'Could not repair this project. Check the project and try again.');
       }
-    } catch (err) {
-      const errorMessage = err instanceof Error ? err.message : 'Unknown error';
-      toast.error(`${label} failed: ${errorMessage}`);
+    } catch {
+      toast.error('Could not confirm the repair. Check the project before trying again.');
     } finally {
       setIsFixing(false);
     }
@@ -1243,94 +1221,10 @@ const TroubleshootingPanel = memo(function TroubleshootingPanel({ repoPath }: Tr
           <CardDescription>One-click fixes for common issues</CardDescription>
         </CardHeader>
         <CardContent className="space-y-2">
-          {diagnostics?.hasStaleLocks && (
-            <Button
-              variant="outline"
-              className="w-full justify-start"
-              onClick={() => handleFix(RemoveStaleLocks, 'Remove stale locks')}
-              disabled={isFixing}
-            >
-              <Trash2 style={iconStyleSm} className="mr-2" />
-              Remove Stale Lock Files
-              <span className="ml-auto text-theme-muted text-xs">Fixes "another git process" errors</span>
-            </Button>
-          )}
-          {diagnostics?.hasMergeConflict && (
-            <Button
-              variant="outline"
-              className="w-full justify-start"
-              onClick={() => handleFix(AbortMerge, 'Abort merge')}
-              disabled={isFixing}
-            >
-              <AlertTriangle style={iconStyleSm} className="mr-2" />
-              Cancel Stuck Merge
-              <span className="ml-auto text-theme-muted text-xs">Reverts to before the merge started</span>
-            </Button>
-          )}
-          {diagnostics?.hasRebaseInProgress && (
-            <Button
-              variant="outline"
-              className="w-full justify-start"
-              onClick={() => handleFix(AbortCurrentOperation, 'Abort rebase')}
-              disabled={isFixing}
-            >
-              <AlertTriangle style={iconStyleSm} className="mr-2" />
-              Cancel Stuck Rebase
-              <span className="ml-auto text-theme-muted text-xs">Reverts to before the rebase started</span>
-            </Button>
-          )}
-          {diagnostics?.hasCherryPickInProgress && (
-            <Button
-              variant="outline"
-              className="w-full justify-start"
-              onClick={() => handleFix(AbortCherryPick, 'Abort cherry-pick')}
-              disabled={isFixing}
-            >
-              <AlertTriangle style={iconStyleSm} className="mr-2" />
-              Cancel Stuck Cherry-Pick
-              <span className="ml-auto text-theme-muted text-xs">Reverts to before the cherry-pick</span>
-            </Button>
-          )}
-          {diagnostics?.hasRevertInProgress && (
-            <Button
-              variant="outline"
-              className="w-full justify-start"
-              onClick={() => handleFix(AbortRevert, 'Abort revert')}
-              disabled={isFixing}
-            >
-              <RotateCcw style={iconStyleSm} className="mr-2" />
-              Cancel Stuck Revert
-              <span className="ml-auto text-theme-muted text-xs">Reverts to before the revert started</span>
-            </Button>
-          )}
-          {diagnostics?.hasBisectInProgress && (
-            <Button
-              variant="outline"
-              className="w-full justify-start"
-              onClick={() => handleFix(AbortBisect, 'End bisect')}
-              disabled={isFixing}
-            >
-              <Search style={iconStyleSm} className="mr-2" />
-              End Bug Search (Bisect)
-              <span className="ml-auto text-theme-muted text-xs">Exits bisect session</span>
-            </Button>
-          )}
-          {diagnostics?.hasAMInProgress && (
-            <Button
-              variant="outline"
-              className="w-full justify-start"
-              onClick={() => handleFix(AbortAM, 'Abort patch application')}
-              disabled={isFixing}
-            >
-              <FileText style={iconStyleSm} className="mr-2" />
-              Cancel Patch Application
-              <span className="ml-auto text-theme-muted text-xs">Aborts git am operation</span>
-            </Button>
-          )}
           <Button
             variant="outline"
             className="w-full justify-start"
-            onClick={() => handleFix(RepairRepository, 'Repository repair')}
+            onClick={handleRepair}
             disabled={isFixing}
           >
             <Wrench style={iconStyleSm} className="mr-2" />

@@ -27,7 +27,6 @@ vi.mock('../../domain/auth/context/AuthContext', () => ({
   useAuth: () => ({ isAuthenticated: false, isLoading: true }),
 }));
 vi.mock('../../shared/runtime/events', () => ({ onEvent: () => () => {} }));
-vi.mock('../../features/conflict', () => ({ ConflictQueueSection: () => null }));
 vi.mock('../../features/explorer/components/ExplorerTimelineSection', () => ({ default: () => null }));
 vi.mock('../../features/integration', () => ({
   useIntegrationSession: () => ({ session: null, entries: [], isBusy: false, isSaveBlocked: false, refresh: async () => {} }),
@@ -59,7 +58,7 @@ vi.mock('../../../bindings/iofabrik/services/repositorysettingsservice', () => (
 vi.mock('../../../bindings/iofabrik/services/githubservice', () => ({ IsGHInstalled: async () => false }));
 vi.mock('../../../bindings/iofabrik/services/lfsservice', () => ({ GetTrackedPatterns: async () => [] }));
 vi.mock('../../../bindings/iofabrik/services/filesystemservice', () => ({ ListDirectoryWithOptions: async () => ({ entries: [] }) }));
-vi.mock('../../../bindings/iofabrik/services/integrationsessionservice', () => ({ ListSessions: async () => [] }));
+vi.mock('../../../bindings/iofabrik/services/integrationsessionservice', () => ({ GetProjectSession: async () => ({}) }));
 vi.mock('../../../bindings/iofabrik/services/filewatcherservice', () => ({ WatchDirectory: async () => ({ success: true }) }));
 vi.mock('../../../bindings/iofabrik/services/appupdateservice', () => ({ GetCurrentVersion: async () => '0.1.0' }));
 

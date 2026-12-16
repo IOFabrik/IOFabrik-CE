@@ -35,8 +35,7 @@ Start with the [services index](technical/backend/Services%20Index.md) for regis
 | [SettingsService](technical/backend/services/SettingsService.md) | Application settings and Git identity |
 | [ProgressService](technical/backend/services/ProgressService.md) | Operation progress events |
 | [FileWatcherService](technical/backend/services/FileWatcherService.md) | Filesystem monitoring |
-| [ConflictQueueService](technical/backend/services/ConflictQueueService.md) | Files awaiting conflict decisions |
-| [IntegrationSessionService](technical/backend/services/IntegrationSessionService.md) | Sync conflict review and recovery |
+| [IntegrationSessionService](technical/backend/services/IntegrationSessionService.md) | Local Merge, Sync, Restore, and interrupted saves |
 | [FileSystemService](technical/backend/services/FileSystemService.md) | File operations and directory listings |
 | [AppUpdateService](technical/backend/services/AppUpdateService.md) | Application updates |
 | [Other services](technical/backend/services/Other%20Services.md) | Image comparison, account sessions, debugging, and portable CLI tools |
@@ -59,7 +58,6 @@ Start with the [services index](technical/backend/Services%20Index.md) for regis
 - [UI components](technical/frontend/UI%20Components.md) covers shared Radix components.
 - [Viewer system](technical/frontend/Viewer%20System.md) explains file and diff viewer registration.
 - [Explorer feature](technical/frontend/features/Explorer%20Feature.md) covers the save and sync workflow.
-- [Conflict queue sidebar](technical/frontend/features/Conflict%20Queue%20Sidebar.md) covers files that need conflict decisions.
 - [Feature docs](technical/frontend/features/Feature%20Docs.md) covers History, Merge, Welcome, and the other feature modules.
 
 ## Development guides

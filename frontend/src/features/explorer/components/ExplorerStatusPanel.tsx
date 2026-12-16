@@ -62,8 +62,8 @@ interface ExplorerStatusPanelProps {
   totalLocalCommits?: number;
   /** Result of a real shared-update check, separate from local file readiness. */
   sharedUpdateStatus?: 'pending' | 'checking' | 'ready' | 'error' | 'offline';
-  /** An interrupted Sync review, when one is active. */
-  review?: { state: string; message: string; error?: string; conflictCount: number };
+  /** A Sync or Restore review, when one is active. */
+  review?: { state: string; message: string; error?: string; updateKind?: string };
   isSyncReviewBusy?: boolean;
   onInitialize?: () => void;
   onInstallRequiredPackages?: () => Promise<boolean>;
@@ -335,6 +335,8 @@ function ExplorerStatusPanel({
     case 'ready': {
       const [title, actionLabel] = !review
         ? ['All changes saved locally', 'I am ready to merge']
+        : review.updateKind === 'restore'
+          ? ['Restore in progress', 'Resume restore']
         : review.state === 'updated'
           ? ['Ready to finish Sync', 'Review saved result']
           : review.state === 'needs-decisions'

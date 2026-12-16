@@ -17,6 +17,9 @@ type ChangeRequestMerge struct {
 }
 
 type ChangeRequestMergeFile struct {
+	// Diff compares the captured common base with the request head.
+	Before          *LocalMergeVersion `json:"before,omitempty"`
+	After           *LocalMergeVersion `json:"after,omitempty"`
 	Path            string             `json:"path"`
 	Conflict        *LocalMergeFile    `json:"conflict,omitempty"`
 	PreviewConflict bool               `json:"previewConflict,omitempty"`
@@ -48,7 +51,8 @@ func (g *GitService) PrepareChangeRequestMerge(repoPath string, snapshot ChangeR
 	merged, mergedOK := readLocalMergeTree(runner, repoPath, tree)
 	source, sourceOK := readLocalMergeTree(runner, repoPath, head)
 	destination, targetOK := readLocalMergeTree(runner, repoPath, target)
-	if !mergedOK || !sourceOK || !targetOK {
+	base, baseOK := readLocalMergeTree(runner, repoPath, snapshot.BaseOID)
+	if !baseOK || !mergedOK || !sourceOK || !targetOK {
 		return failed
 	}
 	// Follow the target's rename from the shared base. Comparing the source
@@ -85,6 +89,15 @@ func (g *GitService) PrepareChangeRequestMerge(repoPath string, snapshot ChangeR
 				row.Conflict = conflict
 				break
 			}
+		}
+		if row.Conflict == nil || row.Conflict.Base.State == "unavailable" {
+			oldPath := file.PreviousPath
+			if oldPath == "" {
+				oldPath = file.Path
+			}
+			before, _ := captureLocalMergeVersion(snapshot.BaseOID, oldPath, []string{oldPath}, base)
+			after, _ := captureLocalMergeVersion(head, file.Path, []string{file.Path}, source)
+			row.Before, row.After = &before, &after
 		}
 		if row.Conflict == nil {
 			version, entry := captureLocalMergeVersion(tree, path, []string{path}, merged)

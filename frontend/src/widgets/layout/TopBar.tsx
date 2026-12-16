@@ -132,9 +132,10 @@ function TopBar(): JSX.Element {
   const tracking = isGitRepo && (repoStatus?.hasUpstream ?? false);
   const incoming = tracking ? (repoStatus?.behind ?? 0) : null;
   const outgoing = !isGitRepo ? 0 : tracking ? (repoStatus?.ahead ?? 0) : (repoStatus?.totalLocalCommits ?? 0);
-  const syncDisabled = !isGitRepo || (!hasRemote && !session) || busy || isBusy;
+  const syncDisabled = session?.updateKind === 'restore' || !isGitRepo || (!hasRemote && !session) || busy || isBusy;
   const undoDisabled = !isGitRepo || !commits?.length || busy || Boolean(session);
-  const syncDescription = session?.state === 'updated' && session.shareDestination ? `Share the saved result with ${session.shareDestination}.`
+  const syncDescription = session?.updateKind === 'restore' ? 'Finish or cancel the restore before syncing.'
+    : session?.canShare ? `Share the saved result with ${session.shareDestination}.`
     : session ? 'Reopen this Sync review.'
     : !isGitRepo
     ? 'Open a tracked project to sync changes.'

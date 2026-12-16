@@ -56,7 +56,7 @@ finish and share in one action. If files conflict, the app prepares their
 versions outside the open project.
 
 1. Choose one version for each conflict. Close and resume the review as needed.
-2. Choose **Sync** in the viewer to save the merge locally.
+2. Choose **Save locally** in the viewer to save the merge.
 3. Choose **Sync** to share the saved revision or **Keep local** to finish
    without sharing.
 
@@ -113,23 +113,22 @@ any destructive backend method.
 Rewind discards uncommitted work. It is not Undo Last Save. Undo Last Save uses
 `git reset --soft HEAD~1` and keeps the file contents.
 
-## Interrupted-operation recovery
+## Restore a save
 
-`GitService.GetMergeState` checks Git administrative paths. Resolve those paths
-through Git rather than assuming `.git` is a directory, because linked worktrees
-can use a `.git` file.
+Save your work, then open a save in History. Choose **Restore** and
+**Review restore** to inspect the changes that undo that save. Select one
+version for each conflict. Choose **Save restore** to save the result locally
+or **Cancel restore** to discard the draft.
 
-| State | Marker | Recovery |
-|-------|--------|----------|
-| Merge | `MERGE_HEAD` | Abort or complete |
-| Cherry-pick | `CHERRY_PICK_HEAD` | Abort, continue, or skip |
-| Revert | `REVERT_HEAD` | Abort, continue, or skip |
-| Rebase started outside the app | `rebase-merge/` or `rebase-apply/` | Abort |
-| Patch application | `rebase-apply/applying` | Abort or skip |
-| Bisect | `BISECT_LOG` or `BISECT_START` | Reset |
+Restoring a single file is separate. It places that file in the working copy
+so you can review it in Save.
 
-`RecoveryBanner` shows the available recovery actions. Detecting an operation
-started outside IOFabrik does not make it an app workflow.
+## Interrupted operations
+
+Reopen the project to resume a Sync or Restore review. IOFabrik checks
+the working copy and saved result before offering recovery actions.
+For an operation started in another tool, finish or cancel it in that tool.
+Wait for active Git operations to release their locks before trying again.
 
 Related: [GitService](../backend/services/GitService.md) |
 [ProgressService](../backend/services/ProgressService.md) |

@@ -827,8 +827,8 @@ func TestLocalMergeReviewSavesExecutableModeWithIdenticalContent(t *testing.T) {
 				choices = []LocalMergeChoice{{Path: file.Path, Side: "incoming"}}
 			}
 			oid := revParse(t, repo, "main:build.sh")
-			if file.Current.Fingerprint != "100644:"+oid || file.Incoming.Fingerprint != "100755:"+oid ||
-				!conflict && (file.Merged == nil || file.Merged.Fingerprint != file.Incoming.Fingerprint) {
+			if file.Current.Fingerprint != oid || file.Incoming.Fingerprint != oid || file.Current.Mode != "100644" || file.Incoming.Mode != "100755" ||
+				!conflict && (file.Merged == nil || file.Merged.Fingerprint != file.Incoming.Fingerprint || file.Merged.Mode != file.Incoming.Mode) {
 				t.Fatalf("expected exact mode and content on each side: %+v", file)
 			}
 			if got := service.ApplyLocalMergeReview(repo, review.ID, choices); got.State != "applied" ||

@@ -132,11 +132,8 @@ func TestGetMergeStateDetectsLocksInALinkedWorktree(t *testing.T) {
 		t.Fatal("the open project must not inherit another worktree's lock")
 	}
 
-	if result := svc.RemoveAllStaleLocks(fixture.linkedWorktree, true); !result.Success {
-		t.Fatalf("expected the lock to be removable: %s", result.Error)
-	}
-	if _, err := os.Stat(lockPath); !os.IsNotExist(err) {
-		t.Fatal("expected the lock file to be gone")
+	if _, err := os.Stat(lockPath); err != nil {
+		t.Fatalf("reading repository state changed the lock: %v", err)
 	}
 }
 
@@ -167,7 +164,7 @@ func TestDiagnoseRepositoryIsScopedToItsWorktree(t *testing.T) {
 
 // HEAD.lock is per-worktree while config.lock is shared, so both must be
 // resolved by name rather than joined onto the caller's path.
-func TestRemoveStaleLocksHandlesLinkedWorktreeLocks(t *testing.T) {
+func TestDiagnoseRepositoryLeavesLinkedWorktreeLocksAlone(t *testing.T) {
 	fixture := newLinkedWorktreeRepo(t)
 	service := NewRepositorySettingsService()
 
@@ -186,12 +183,9 @@ func TestRemoveStaleLocksHandlesLinkedWorktreeLocks(t *testing.T) {
 		t.Fatalf("expected both locks reported, got %+v", diag.StaleLockFiles)
 	}
 
-	if result := service.RemoveStaleLocks(fixture.linkedWorktree); !result.Success {
-		t.Fatalf("expected lock removal to succeed: %s", result.Error)
-	}
 	for _, path := range paths {
-		if _, err := os.Stat(path); !os.IsNotExist(err) {
-			t.Fatalf("expected %s to be removed", path)
+		if _, err := os.Stat(path); err != nil {
+			t.Fatalf("diagnosis changed %s: %v", path, err)
 		}
 	}
 }
@@ -264,4 +258,16 @@ func TestRepositoryCoordinatorSerializesWorktreesOfOneRepository(t *testing.T) {
 
 	release()
 	<-acquired
+}
+
+func TestSameRepositoryPathNormalizesSeparators(t *testing.T) {
+	if !sameRepositoryPath("/repo/", "/repo") {
+		t.Fatal("expected trailing separators to be ignored")
+	}
+	if sameRepositoryPath("", "/repo") || sameRepositoryPath("/repo", "") {
+		t.Fatal("expected empty paths never to match")
+	}
+	if sameRepositoryPath("/repo", "/other") {
+		t.Fatal("expected different paths not to match")
+	}
 }

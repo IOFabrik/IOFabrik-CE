@@ -26,21 +26,28 @@ var integrationSessionOutcomeMessages = map[string]string{
 
 // IntegrationSessionSnapshot carries the current Sync state without filesystem paths.
 type IntegrationSessionSnapshot struct {
-	SessionID        string `json:"sessionId"`
-	State            string `json:"state"`
-	Message          string `json:"message"`
-	SourceBranch     string `json:"sourceBranch"`
-	SourceOID        string `json:"sourceOid"`
-	TargetBranch     string `json:"targetBranch"`
-	DestinationOID   string `json:"destinationOid"`
-	UpdateKind       string `json:"updateKind,omitempty"`
-	Generation       uint64 `json:"generation"`
-	ShareDestination string `json:"shareDestination,omitempty"`
-	Upstream         string `json:"upstream,omitempty"`
-	HasResult        bool   `json:"hasResult"`
-	Active           bool   `json:"active"`
-	Error            string `json:"error,omitempty"`
-	UpdatedAt        int64  `json:"updatedAt"`
+	Review           *SessionReview `json:"review,omitempty"`
+	Outstanding      int            `json:"outstanding"`
+	BlocksSave       bool           `json:"blocksSave"`
+	CanChoose        bool           `json:"canChoose"`
+	CanFinish        bool           `json:"canFinish"`
+	CanShare         bool           `json:"canShare"`
+	CancelAction     string         `json:"cancelAction"`
+	SessionID        string         `json:"sessionId"`
+	State            string         `json:"state"`
+	Message          string         `json:"message"`
+	SourceBranch     string         `json:"sourceBranch"`
+	SourceOID        string         `json:"sourceOid"`
+	TargetBranch     string         `json:"targetBranch"`
+	DestinationOID   string         `json:"destinationOid"`
+	UpdateKind       string         `json:"updateKind,omitempty"`
+	Generation       uint64         `json:"generation"`
+	ShareDestination string         `json:"shareDestination,omitempty"`
+	Upstream         string         `json:"upstream,omitempty"`
+	HasResult        bool           `json:"hasResult"`
+	Active           bool           `json:"active"`
+	Error            string         `json:"error,omitempty"`
+	UpdatedAt        int64          `json:"updatedAt"`
 }
 
 // integrationGitTimeout bounds every git call this service makes. Preparation
@@ -78,7 +85,6 @@ func (s *IntegrationSessionService) SetApp(app *application.App) {
 func (s *IntegrationSessionService) GuardProjectWrites(files *FileSystemService, previews *PreviewGenerationService, lfs *LFSService, settings *RepositorySettingsService, cloud ...*GitHubService) {
 	if s.target != nil {
 		s.target.runner.projectWrite = s.beginProjectWrite
-		s.target.recoveryWrite = s.beginRecoveryWrite
 	}
 	files.projectWrite = s.beginProjectWrite
 	previews.runner.projectWrite = s.beginProjectWrite
@@ -105,7 +111,7 @@ func activeReviewError(git gitAdminPathRunner, active integrationSession, repo s
 	return fmt.Errorf("Finish or cancel the current review before changing this project.")
 }
 
-func (s *IntegrationSessionService) checkLockedProjectWrite(repo, identity string, recovery bool) error {
+func (s *IntegrationSessionService) checkLockedProjectWrite(repo, identity string) error {
 	active, err := s.store.active(identity)
 	if err != nil {
 		return err
@@ -114,30 +120,19 @@ func (s *IntegrationSessionService) checkLockedProjectWrite(repo, identity strin
 		return activeReviewError(s.git, active, repo)
 	}
 	state := (&GitService{runner: s.git}).GetMergeState(repo)
-	if state.AppOperation && !recovery {
-		return fmt.Errorf("Finish or cancel the current review before changing this project.")
-	}
-	if (!state.AppOperation && (state.InMerge || state.InSquashMerge || state.InRevert)) || state.InRebase || state.InAM || state.InCherryPick || state.InBisect {
+	if state.operationInProgress() {
+		if state.HasLockFile && state.UserMessage != "" {
+			return fmt.Errorf("%s", state.UserMessage)
+		}
 		return fmt.Errorf("Finish or cancel the current operation where it was started.")
 	}
 	return nil
 }
 
 // SetRepoEventBus lets a successful Finish announce that the repository moved,
-// so the conflict queue and the file watcher refresh.
+// so the project view and file watcher refresh.
 func (s *IntegrationSessionService) SetRepoEventBus(bus *RepoEventBus) {
 	s.bus = bus
-}
-
-// GetSessionState returns the current state of one session. An unknown session
-// id yields an empty snapshot rather than an error, because a session can
-// legitimately disappear between the frontend reading it and asking about it.
-func (s *IntegrationSessionService) GetSessionState(sessionID string) IntegrationSessionSnapshot {
-	session, err := s.store.load(sessionID)
-	if err != nil {
-		return IntegrationSessionSnapshot{}
-	}
-	return s.snapshot(session)
 }
 
 // Follow an existing registration, never a lookalike checkout. An offline
@@ -192,45 +187,81 @@ func reviewRegistrationRemoved(session integrationSession) bool {
 
 const removedOwnerMessage = "The original working copy was removed. Close this review to continue. Saved work stays on its branch."
 
-// ListSessions returns the one review owned by this working copy. A removed
-// owner can also be dismissed from a sibling in the same repository.
-func (s *IntegrationSessionService) ListSessions(repoPath string) []IntegrationSessionSnapshot {
-	none := []IntegrationSessionSnapshot{}
-	repoPath = strings.TrimSpace(repoPath)
+// GetProjectSession reads one record for both the project and its open review.
+// Events invalidate this snapshot. Actions recheck ownership under the write lock.
+func (s *IntegrationSessionService) GetProjectSession(repoPath string) IntegrationSessionSnapshot {
 	if repoPath == "" {
-		return none
+		return IntegrationSessionSnapshot{}
 	}
+	if mergeRepositoryOverridden() {
+		return IntegrationSessionSnapshot{Error: reviewEnvironmentError, BlocksSave: true}
+	}
+	unlock := sharedRepositoryCoordinator.lockRepo(repoPath)
+	defer unlock()
 	identity, err := repositoryIdentity(s.git, repoPath)
 	if err != nil {
-		return none
+		return IntegrationSessionSnapshot{Error: reviewUnreadable, BlocksSave: true}
 	}
 	session, err := s.store.active(identity)
-	if err != nil || session.SessionID == "" {
-		return none
+	if err != nil {
+		return IntegrationSessionSnapshot{Error: reviewStoreUnavailable, BlocksSave: true}
+	}
+	if session.SessionID == "" {
+		return IntegrationSessionSnapshot{}
 	}
 	owner, removed := reviewLocation(s.git, session)
-	switch {
-	case removed:
+	if removed {
 		session.State, session.Error = integrationStateFailed, removedOwnerMessage
-	case !sameWorkingCopy(repoPath, owner) || !verifiedReviewOwner(s.git, session, repoPath):
-		return none
-	case !sameWorkingCopy(owner, session.OpenProjectPath):
-		// A move can happen while the app stays open. Recheck under the
-		// repository lock before updating the recorded path.
-		current, release, err := s.store.lockRecord(session)
+		snapshot := s.snapshot(session)
+		snapshot.Review = &SessionReview{Ended: true, Error: removedOwnerMessage, Files: []SessionReviewFile{}}
+		snapshot.CancelAction, snapshot.BlocksSave = "ended", true
+		return snapshot
+	}
+	if !sameWorkingCopy(repoPath, owner) || !verifiedReviewOwner(s.git, session, repoPath) {
+		return IntegrationSessionSnapshot{Error: activeReviewError(s.git, session, repoPath).Error(), BlocksSave: true}
+	}
+	if !sameWorkingCopy(owner, session.OpenProjectPath) {
+		release, err := s.store.lockWriter(identity)
 		if err != nil {
-			return none
+			return IntegrationSessionSnapshot{Error: reviewActionError(err), BlocksSave: true}
 		}
 		defer release()
-		current.OpenProjectPath, removed = reviewLocation(s.git, current)
-		active, err := s.store.active(identity)
-		if err != nil || active.SessionID != current.SessionID || removed || !sameWorkingCopy(repoPath, current.OpenProjectPath) ||
-			!verifiedReviewOwner(s.git, current, repoPath) || s.store.save(current) != nil {
-			return none
+		current, err := s.store.active(identity)
+		if err != nil || current.SessionID != session.SessionID || !verifiedReviewOwner(s.git, current, repoPath) {
+			return IntegrationSessionSnapshot{Error: reviewChanged, BlocksSave: true}
+		}
+		current.OpenProjectPath = owner
+		if s.store.save(current) != nil {
+			return IntegrationSessionSnapshot{Error: reviewStoreUnavailable, BlocksSave: true}
 		}
 		session = current
 	}
-	return []IntegrationSessionSnapshot{s.snapshot(session)}
+	snapshot := s.snapshot(session)
+	snapshot.BlocksSave = true
+	if session.State == integrationStateUpdated {
+		snapshot.CanShare, snapshot.CancelAction = session.hasSyncRoute(), "saved"
+		return snapshot
+	}
+	review := s.sessionReview(session)
+	snapshot.Review = &review
+	for _, file := range review.Files {
+		if file.Conflicted && file.Choice == "" {
+			snapshot.Outstanding++
+		}
+	}
+	switch {
+	case review.Ended:
+		snapshot.CancelAction = "ended"
+	case review.Draft:
+		snapshot.CancelAction = "draft"
+	case review.Error == "":
+		snapshot.CancelAction = "restore"
+	}
+	if review.Error == "" && !review.Ended && !review.RestoreOnly {
+		snapshot.CanChoose = review.Draft && session.PreparedTree == ""
+		snapshot.CanFinish = session.Review.choicesComplete()
+	}
+	return snapshot
 }
 
 // FinishSession applies the confirmed choices and saves locally.
@@ -257,7 +288,7 @@ func (s *IntegrationSessionService) ShareSession(sessionID string) OperationResu
 		return failedOp(reviewActionError(err))
 	}
 	defer release()
-	if !sessionIsDefaultSync(session) || session.State != integrationStateUpdated {
+	if session.UpdateKind != integrationUpdateKindDefaultSync || session.State != integrationStateUpdated {
 		return failedOp(s.messageFor(session.State))
 	}
 
@@ -500,10 +531,13 @@ func (s *IntegrationSessionService) CancelSession(sessionID, action string, expe
 	}
 	// During a partial checkout Git still holds the original index. A
 	// plain abort would leave the files already written as local edits.
-	if session.PreparedIndex != "" && matchesPendingCheckout(s.git, session) {
+	if session.isRestore() || session.PreparedIndex != "" && matchesPendingCheckout(s.git, session) {
 		if err := s.applyReviewTree(session, session.SourceOID); err != nil {
 			return failedOp(err.Error())
 		}
+	}
+	if session.isRestore() {
+		return s.closeRestore(session, "Restore cancelled. Your saved files are back in place.")
 	}
 	if err := cancelSyncSession(s.git, s.store, session); err != nil {
 		result := failedOp(err.Error())
@@ -518,8 +552,8 @@ func (s *IntegrationSessionService) CancelSession(sessionID, action string, expe
 	return result
 }
 
-// completeOpenProjectMerge saves the confirmed tree after verifying the working copy again.
-func (s *IntegrationSessionService) completeOpenProjectMerge(session *integrationSession) error {
+// savePreparedReview saves the confirmed tree after verifying the working copy again.
+func (s *IntegrationSessionService) savePreparedReview(session *integrationSession) error {
 	runner := *s.git
 	runner.saveSelection = &saveSelection{
 		Ref: session.SourceRef, Base: session.SourceOID,
@@ -530,15 +564,17 @@ func (s *IntegrationSessionService) completeOpenProjectMerge(session *integratio
 		return err
 	}
 
-	if err := validateSyncUpstream(s.git, *session); err != nil {
-		return err
+	if !session.isRestore() {
+		if err := validateSyncUpstream(s.git, *session); err != nil {
+			return err
+		}
 	}
-	entries, err := classifyConflictQueue(s.git, repo)
-	if err != nil {
+	entries := s.git.RunGit(repo, "ls-files", "-u", "-z")
+	if !entries.Success {
 		return fmt.Errorf("IOFabrik couldn't inspect the files needing a decision. Close and reopen the project, then try again.")
 	}
-	if len(entries) > 0 {
-		return fmt.Errorf("Some files still need a decision. Open Conflict Review before finishing the merge.")
+	if entries.Stdout != "" {
+		return fmt.Errorf("Some files still need a decision. Open Conflict Review before saving.")
 	}
 
 	session.UpdatedAt = time.Now().Unix()
@@ -547,15 +583,17 @@ func (s *IntegrationSessionService) completeOpenProjectMerge(session *integratio
 	}
 	s.emit(*session)
 
-	commit := runner.RunGit(repo, "commit", "-m", "Merge "+integrationUpstream(*session)+" into "+strings.TrimPrefix(session.SourceRef, "refs/heads/"))
-	if !commit.Success {
-		return fmt.Errorf("The merge could not be saved. Check your project requirements, then try again.")
+	message := "Merge " + integrationUpstream(*session) + " into " + strings.TrimPrefix(session.SourceRef, "refs/heads/")
+	if session.isRestore() {
+		message = "Undo changes from save " + session.RestoreOID
+	}
+	if !runner.RunGit(repo, "commit", "-m", message).Success {
+		return fmt.Errorf("The changes could not be saved. Check your project requirements, then try again.")
 	}
 
-	// Verify the exact selected tree and both parents, even if a hook
-	// changed what Git saved. Never publish an unverified result.
+	// A completed write and a restart must prove the same tree and parents.
 	after, ok := s.revision(repo, session.SourceRef)
-	if !ok || !verifiedSyncCommit(s.git, *session, after) {
+	if !ok || !verifiedReviewCommit(s.git, *session, after) {
 		return fmt.Errorf(reviewChanged)
 	}
 	session.FeatureOIDAfterMerge = after
@@ -632,6 +670,9 @@ func (s *IntegrationSessionService) snapshot(session integrationSession) Integra
 		share = integrationUpstream(session)
 	}
 	message := s.messageFor(session.State)
+	if session.isRestore() {
+		message = "Review the changes to undo this save. Choose what to keep before saving."
+	}
 	if restoreOnly {
 		message = "Sync stopped while updating files. Open the review to restore your saved files."
 	}
@@ -655,6 +696,9 @@ func (s *IntegrationSessionService) snapshot(session integrationSession) Integra
 }
 
 func integrationUpstream(session integrationSession) string {
+	if session.isRestore() {
+		return ""
+	}
 	return session.RemoteName + "/" + strings.TrimPrefix(session.SourceRef, "refs/heads/")
 }
 

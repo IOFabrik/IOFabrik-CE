@@ -160,7 +160,6 @@ describe.each<Layout>(['grid', 'list'])('File browser in the %s layout', { timeo
       path: mocks.repoPath,
       files: [fileEntry('Controller.ACD')],
       session: null,
-      conflicts: null,
     };
     mocks.getGitUser.mockReturnValue(new Promise(() => {}));
     mocks.lfsLsFiles.mockReturnValue(new Promise(() => {}));
@@ -181,7 +180,7 @@ describe.each<Layout>(['grid', 'list'])('File browser in the %s layout', { timeo
 
   it.each([false, true])('refreshes files missed before watcher attachment (already attached: %s)', async alreadyAttached => {
     mocks.initialProjectData = {
-      path: mocks.repoPath, files: [fileEntry('Before.ACD')], session: null, conflicts: null,
+      path: mocks.repoPath, files: [fileEntry('Before.ACD')], session: null,
     };
     mocks.projectWatcherReady = alreadyAttached;
     let finishListing!: (value: { entries: FileEntry[] }) => void;
@@ -205,7 +204,7 @@ describe.each<Layout>(['grid', 'list'])('File browser in the %s layout', { timeo
     const folder = fileEntry('Programs', mocks.repoPath, true);
     const child = fileEntry('Child.txt', folder.path);
     mocks.initialProjectData = {
-      path: mocks.repoPath, files: [folder], session: null, conflicts: null,
+      path: mocks.repoPath, files: [folder], session: null,
     };
     mocks.listDirectory.mockImplementation(async (path: string) => ({
       entries: path === folder.path ? [child] : [fileEntry('Fresh.txt')],
@@ -226,7 +225,7 @@ describe.each<Layout>(['grid', 'list'])('File browser in the %s layout', { timeo
 
   it('reads current files when returning from another view instead of replaying the opening snapshot', async () => {
     mocks.initialProjectData = {
-      path: mocks.repoPath, files: [fileEntry('Original.ACD')], session: null, conflicts: null,
+      path: mocks.repoPath, files: [fileEntry('Original.ACD')], session: null,
     };
     const firstView = render(<SimpleFileBrowser repoPath={mocks.repoPath} />);
     if (layout === 'grid') fireEvent.click(screen.getByRole('button', { name: 'Grid view' }));

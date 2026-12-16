@@ -21,7 +21,6 @@ const { integrationStore } = vi.hoisted(() => ({
       enabled: true,
       openReview: vi.fn(),
       session: null as { state: string; message: string; error?: string } | null,
-      entries: [] as Array<{ path: string }>,
       isBusy: false,
     },
   },
@@ -145,7 +144,6 @@ function createLayoutValue(overrides: Record<string, unknown> = {}) {
     explorerTabs: [{ id: 'file-browser', type: 'file-browser', title: 'File Browser', isPinned: true }],
     activeExplorerTab: 'file-browser',
     setActiveExplorerTab: vi.fn(),
-    setLocalRecoveryProject: vi.fn(),
     openLocalMergeReview: vi.fn(),
     setActiveView: vi.fn(),
     timelineHeight: 160,
@@ -165,20 +163,6 @@ describe('ExplorerView', () => {
     repoStore.current = null;
     layoutStore.current = null;
     integrationStore.current.session = null;
-    integrationStore.current.entries = [];
-  });
-
-  it.each([true, false])('keeps ordinary writes out of a live recovery (restore %s)', inRevert => {
-    const resume = vi.fn();
-    layoutStore.current = createLayoutValue({ setLocalRecoveryProject: resume });
-    repoStore.current = createRepoValue({
-      mergeState: { appOperation: true, inRevert, inMerge: !inRevert },
-      repoStatus: { branch: 'working', changedFiles: [{ path: 'controller.bin', status: 'D' }] },
-    });
-    render(<ExplorerView />);
-    expect(screen.queryByTestId('sidebar-commit-panel')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: inRevert ? 'Resume restore' : 'Resume merge' }));
-    expect(resume).toHaveBeenCalledWith('/tmp/repo');
   });
 
   it.each([
@@ -312,7 +296,6 @@ describe('ExplorerView', () => {
       state: 'needs-decisions',
       message: 'Some files need a decision.',
     };
-    integrationStore.current.entries = [{ path: 'shared.txt' }];
     repoStore.current = createRepoValue({
       repoStatus: {
         changedFiles: [{ path: 'shared.txt', status: 'modified' }],

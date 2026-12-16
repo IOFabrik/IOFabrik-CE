@@ -9,11 +9,8 @@ const {
   GetCommitGraph,
   ShowCommit,
   DiffCommitFileRaw,
-  ListMergeReviewFiles,
-  DiffMergeReviewFileRaw,
   Branches,
   GetMergeState,
-  GetConflictedFiles,
   CreateChangeRequest,
   GetChangeRequest,
   ListChangeRequestFiles,
@@ -51,11 +48,8 @@ const {
   GetCommitGraph: vi.fn(),
   ShowCommit: vi.fn(),
   DiffCommitFileRaw: vi.fn(),
-  ListMergeReviewFiles: vi.fn(),
-  DiffMergeReviewFileRaw: vi.fn(),
   Branches: vi.fn(),
   GetMergeState: vi.fn(),
-  GetConflictedFiles: vi.fn(),
   CreateChangeRequest: vi.fn(),
   GetChangeRequest: vi.fn(),
   ListChangeRequestFiles: vi.fn(),
@@ -108,8 +102,6 @@ vi.mock('../../../../bindings/iofabrik/services/gitservice', () => ({
   ShowCommit,
   DiffWorkingRaw: vi.fn(),
   DiffCommitFileRaw,
-  ListMergeReviewFiles,
-  DiffMergeReviewFileRaw,
   Branches,
   CheckoutBranch: vi.fn(),
   CreateBranchAndCheckout: vi.fn(),
@@ -119,35 +111,11 @@ vi.mock('../../../../bindings/iofabrik/services/gitservice', () => ({
   DiscardAll: vi.fn(),
   DiscardFile: vi.fn(),
   InitRepo: vi.fn(),
-  CheckBranchConflicts: vi.fn(),
-  GetParentBranch: vi.fn(),
   GetMergeState,
-  GetConflictedFiles,
-  StartMergeWithOptions: vi.fn(),
   EnsureChangeRequestSnapshotsLocal,
   EnsureChangeRequestFileContent: vi.fn(),
   ReleaseChangeRequestReview: vi.fn(),
   RecoverChangeRequestReviews: vi.fn(),
-  ResolveConflictKeepOurs: vi.fn(),
-  ResolveConflictKeepTheirs: vi.fn(),
-  ResolveConflictKeepBoth: vi.fn(),
-  AbortMerge: vi.fn(),
-  CompleteMerge: vi.fn(),
-  GetConflictSidesInfo: vi.fn(),
-  AbortCurrentOperation: vi.fn(),
-  AbortCherryPick: vi.fn(),
-  ContinueCherryPick: vi.fn(),
-  SkipCherryPickCommit: vi.fn(),
-  AbortRevert: vi.fn(),
-  ContinueRevert: vi.fn(),
-  SkipRevertCommit: vi.fn(),
-  RevertCommit: vi.fn(),
-  AbortBisect: vi.fn(),
-  GetBisectState: vi.fn(),
-  AbortAM: vi.fn(),
-  SkipAMPatch: vi.fn(),
-  CreateBranchFromDetached: vi.fn(),
-  RemoveAllStaleLocks: vi.fn(),
   GetGitVersion,
 }));
 
@@ -187,8 +155,7 @@ vi.mock('../../../../bindings/iofabrik/services/progressservice', () => ({
 vi.mock('../../../../bindings/iofabrik/services/integrationsessionservice', () => ({
   PrepareSync,
   ShareSession: vi.fn(),
-  ListSessions: vi.fn().mockResolvedValue([]),
-  GetSessionConflicts: vi.fn().mockResolvedValue(null),
+  GetProjectSession: vi.fn().mockResolvedValue({}),
 }));
 
 vi.mock('../../../../bindings/iofabrik/services/settingsservice', () => ({
@@ -257,9 +224,9 @@ import { RepoProvider, useRepo } from './RepoContext';
 import { toast } from 'sonner';
 import { ListDirectoryWithOptions } from '../../../../bindings/iofabrik/services/filesystemservice';
 import { IntegrationSessionProvider, useIntegrationSession } from '../../../features/integration/context/IntegrationSessionContext';
-import { ListSessions, GetSessionConflicts, ShareSession } from '../../../../bindings/iofabrik/services/integrationsessionservice';
+import { GetProjectSession, ShareSession } from '../../../../bindings/iofabrik/services/integrationsessionservice';
 import { CheckoutBranch } from '../../../../bindings/iofabrik/services/gitservice';
-import { DirectoryContents, FileEntry, IntegrationSessionSnapshot, OperationResult, SessionConflictSnapshot } from '../../../../bindings/iofabrik/services/models';
+import { DirectoryContents, FileEntry, IntegrationSessionSnapshot, OperationResult } from '../../../../bindings/iofabrik/services/models';
 
 function CaptureRepoApi({ onReady }: { onReady: (api: ReturnType<typeof useRepo>) => void }): null {
   const api = useRepo();
@@ -306,11 +273,8 @@ describe('RepoContext project operations', () => {
     GetCommitGraph.mockResolvedValue({ hasError: false, commits: [] });
     ShowCommit.mockResolvedValue({ hash: 'saved', parentHashes: ['previous'], files: [] });
     DiffCommitFileRaw.mockResolvedValue({ rawDiff: 'ordinary patch' });
-    ListMergeReviewFiles.mockResolvedValue([]);
-    DiffMergeReviewFileRaw.mockResolvedValue(null);
     Branches.mockResolvedValue({ hasError: false, current: 'main', local: [], remote: [] });
     GetMergeState.mockResolvedValue({ inMerge: false, inRebase: false, hasConflicts: false });
-    GetConflictedFiles.mockResolvedValue([]);
 
     IsGHInstalled.mockResolvedValue(false);
     IsLFSInstalled.mockResolvedValue(true);
@@ -342,8 +306,7 @@ describe('RepoContext project operations', () => {
     StopBackgroundTasks.mockResolvedValue({ success: true });
     EnsureIOFabrikDir.mockResolvedValue({ success: true });
     vi.mocked(ListDirectoryWithOptions).mockResolvedValue(new DirectoryContents({ entries: [] }));
-    vi.mocked(ListSessions).mockResolvedValue([]);
-    vi.mocked(GetSessionConflicts).mockResolvedValue(new SessionConflictSnapshot());
+    vi.mocked(GetProjectSession).mockResolvedValue(new IntegrationSessionSnapshot());
   });
 
   it('ignores a creation response from a project that has since been closed', async () => {
@@ -503,9 +466,7 @@ describe('RepoContext project operations', () => {
     Status.mockReturnValue(new Promise(() => {}));
     GetCommitGraph.mockReturnValue(new Promise(() => {}));
     const recovery = new IntegrationSessionSnapshot({ sessionId: 'recovery', updateKind: 'default-sync', state: 'needs-decisions', active: true });
-    const conflictData = new SessionConflictSnapshot({ sessionId: 'recovery', scannedAt: 1 });
-    vi.mocked(ListSessions).mockResolvedValueOnce([recovery]);
-    vi.mocked(GetSessionConflicts).mockResolvedValueOnce(conflictData);
+    vi.mocked(GetProjectSession).mockResolvedValueOnce(recovery);
     renderHarness((value) => { api = value; });
 
     let opening!: Promise<boolean>;
@@ -524,7 +485,6 @@ describe('RepoContext project operations', () => {
     expect(api!.repoStatus?.hasChanges).toBe(true);
     expect(api!.initialProjectData?.files[0].name).toBe('Controller.ACD');
     expect(api!.initialProjectData?.session).toBe(recovery);
-    expect(api!.initialProjectData?.conflicts).toBe(conflictData);
     expect(api!.sharedUpdateStatus).toBe('pending');
     expect(api!.historyStatus).toBe('loading');
   });
@@ -947,10 +907,10 @@ describe('RepoContext project operations', () => {
     }
     render(<RepoProvider><IntegrationSessionProvider><Toolbar /></IntegrationSessionProvider></RepoProvider>);
     await act(async () => { await api.openRepo('/tmp/failed-first-share'); });
-    const saved = new IntegrationSessionSnapshot({ sessionId: 'save1', state: 'updated', active: true,
+    const saved = new IntegrationSessionSnapshot({ sessionId: 'save1', state: 'updated', active: true, canShare: true, blocksSave: true,
       updateKind: 'default-sync', error: 'Could not share the saved work.' });
     SyncWithProgress.mockImplementationOnce(async () => {
-      vi.mocked(ListSessions).mockResolvedValue([saved]);
+      vi.mocked(GetProjectSession).mockResolvedValue(saved);
       return { success: false, outcome: 'failed', error: saved.error };
     });
     await act(async () => { await review.sync(); });
@@ -958,7 +918,7 @@ describe('RepoContext project operations', () => {
     expect(review!.session?.sessionId).toBe('save1');
     expect(api!.progressModal.isOpen).toBe(false);
 
-    vi.mocked(ListSessions).mockResolvedValue([]);
+    vi.mocked(GetProjectSession).mockResolvedValue(new IntegrationSessionSnapshot());
     vi.mocked(ShareSession).mockResolvedValueOnce(new OperationResult({ success: true }));
     await act(async () => { await review.continueSync(); });
     expect(ShareSession).toHaveBeenCalledWith('save1');
@@ -1217,46 +1177,6 @@ describe('RepoContext project operations', () => {
     expect(api!.sharedUpdateStatus).toBe('ready');
     expect(toast.success).not.toHaveBeenCalled();
     expect(toast.error).not.toHaveBeenCalled();
-  });
-
-  it('preserves merge review target and source refs from the backend payload', async () => {
-    let api: ReturnType<typeof useRepo> | null = null;
-    renderHarness((value) => {
-      api = value;
-    });
-
-    await waitFor(() => expect(api).not.toBeNull());
-
-    await act(async () => {
-      await api!.openRepo('/tmp/repo-merge-review');
-    });
-
-    DiffMergeReviewFileRaw.mockResolvedValueOnce({
-      path: 'Programs/Mixer.L5X',
-      oldPath: 'Programs/Mixer.L5X',
-      status: 'modified',
-      binary: false,
-      rawDiff: '@@ -1 +1 @@',
-      hasError: false,
-      targetRef: 'origin/main',
-      sourceRef: 'feature/plc-update',
-    });
-
-    let diffResult = null;
-    await act(async () => {
-      diffResult = await api!.loadMergeReviewFileDiff('Programs/Mixer.L5X', 'main', 'feature/plc-update');
-    });
-
-    expect(DiffMergeReviewFileRaw).toHaveBeenCalledWith(
-      '/tmp/repo-merge-review',
-      'main',
-      'feature/plc-update',
-      'Programs/Mixer.L5X',
-    );
-    expect(diffResult).toEqual(expect.objectContaining({
-      targetRef: 'origin/main',
-      sourceRef: 'feature/plc-update',
-    }));
   });
 
 });

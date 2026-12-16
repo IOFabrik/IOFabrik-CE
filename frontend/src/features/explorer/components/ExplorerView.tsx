@@ -11,7 +11,6 @@
 import { memo, useState, useCallback, useMemo, useEffect, useRef } from 'react';
 import { toast } from 'sonner';
 import { useLayout } from '../../../context';
-import { Button } from '../../../shared/ui/button';
 import { VIEWS } from '../../../shared/constants';
 import { useRepo, type FileStatus } from '../../../context';
 import { getFolderNameFromPath } from '../../../shared/utils/path';
@@ -51,7 +50,6 @@ function ExplorerView(): JSX.Element {
     activeExplorerTab,
     setActiveExplorerTab,
     openLocalMergeReview,
-    setLocalRecoveryProject,
     setActiveView,
   } = useLayout();
   const { 
@@ -59,7 +57,6 @@ function ExplorerView(): JSX.Element {
     repoInfo,
     repoStatus, 
     graphCommits,
-    mergeState,
     startTracking,
     installRequiredPackages,
     commitChanges,
@@ -97,7 +94,6 @@ function ExplorerView(): JSX.Element {
     enabled: integrationEnabled,
     sync,
     openReview,
-    entries: reviewEntries,
     isBusy: isSyncReviewBusy,
   } = useIntegrationSession();
   
@@ -203,18 +199,7 @@ function ExplorerView(): JSX.Element {
   }, [reviewSession, openReview, openLocalMergeReview, repoPath]);
 
   // A clean branch is the only local state that can open a Change Request.
-  const readyBranch = panelState.type === 'ready' && !mergeState?.appOperation ? panelState.branchName : null;
-
-  const reviewStatus = useMemo(() => (
-    reviewSession
-      ? {
-        state: reviewSession.state,
-        message: reviewSession.message,
-        error: reviewSession.error,
-        conflictCount: reviewEntries.length,
-      }
-      : undefined
-  ), [reviewSession, reviewEntries.length]);
+  const readyBranch = panelState.type === 'ready' ? panelState.branchName : null;
 
   // Check whether GitHub can accept a Change Request for the current branch so
   // the button can be shown eligible, or disabled with a clear reason.
@@ -310,17 +295,7 @@ function ExplorerView(): JSX.Element {
     );
   }
 
-  // A local recovery owns the index even while the review is closed.
-  if (!reviewSession && mergeState?.appOperation && repoPath) {
-    primaryPanel = (
-      <div className="p-4">
-        <Button className="w-full" size="sm" variant="secondary" disabled={operationInProgress || mergeState.hasLockFile}
-          onClick={() => setLocalRecoveryProject(repoPath)}>
-          {mergeState.inRevert ? 'Resume restore' : 'Resume merge'}
-        </Button>
-      </div>
-    );
-  } else if (panelState.type === 'hasChanges') {
+  if (panelState.type === 'hasChanges') {
     primaryPanel = (
       <SidebarCommitPanel
         key={repoPath}
@@ -350,7 +325,7 @@ function ExplorerView(): JSX.Element {
         hasRemote={hasRemote}
         sharedUpdateStatus={isOffline ? 'offline' : sharedUpdateStatus}
         totalLocalCommits={panelState.type === 'push' ? panelState.totalLocalCommits : undefined}
-        review={reviewStatus}
+        review={reviewSession ?? undefined}
         isSyncReviewBusy={isSyncReviewBusy}
         onInitialize={startTracking}
         onInstallRequiredPackages={installRequiredPackages}
