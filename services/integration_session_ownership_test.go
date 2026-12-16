@@ -252,7 +252,7 @@ func TestReviewReusedPathWithOfflineOrRemovedOwner(t *testing.T) {
 		t.Fatal(err)
 	}
 	runGitCmd(t, f.local, "worktree", "remove", moved)
-	if len(s.ListSessions(f.local)) != 1 || !s.GetSessionReview(id).Ended || s.CancelSession(id, "draft", "").Success ||
+	if snap := s.GetProjectSession(f.local); snap.SessionID != id || snap.CancelAction != "ended" || snap.Review == nil || !snap.Review.Ended || s.CancelSession(id, "draft", "").Success ||
 		!s.CancelSession(id, "ended").Success || s.checkProjectWrite(original) != nil {
 		t.Fatal("could not close just the removed owner's review")
 	}

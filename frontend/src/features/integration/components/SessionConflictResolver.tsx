@@ -94,7 +94,7 @@ export default function SessionConflictResolver({ session, renderShell }: {
     </div>
     <footer className="space-y-2 border-t border-shell-divider p-4 text-xs text-theme-secondary">
       {!review?.ended && !review?.restoreOnly && <>
-        <p role="status">{outstanding ? `${outstanding} still need a choice.` : 'Save these changes on this computer.'}</p>
+        {!review?.error && <p role="status">{outstanding ? `${outstanding} still need a choice.` : 'Save these changes on this computer.'}</p>}
         <Button className="w-full" disabled={blocked || !session.canFinish} onClick={() => void finish()}>{subject.actionLabel}</Button>
       </>}
       {cancelAction === 'ended'
@@ -134,7 +134,7 @@ export default function SessionConflictResolver({ session, renderShell }: {
         Sync stopped while updating files. Cancel Sync to restore your saved files before trying again.
       </p> : review && !file ? <p className="p-4 text-sm">There are no files left to review.</p>
         : !error && <LoadingState message="Loading the review…" />}
-    {file?.conflicted && !review?.ended && <p className="border-t border-shell-divider p-3 text-xs text-theme-secondary">
+    {file?.conflicted && !review?.error && !review?.ended && <p className="border-t border-shell-divider p-3 text-xs text-theme-secondary">
       {session.hasResult ? 'Your choices are locked. Retry saving or cancel this review.'
         : view.rawRequired && !view.rawOpened ? 'Open the raw diff before choosing a version.'
         : file.current.state === 'absent' || file.incoming.state === 'absent'

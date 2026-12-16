@@ -676,6 +676,11 @@ func TestSessionReviewResumesPartialCheckoutOnlyWithoutFurtherEdits(t *testing.T
 					commitFileAt(t, f.peer, "later.txt", "later", "new shared work")
 					runGitCmd(t, f.peer, "push", "origin", "release")
 					runGitCmd(t, f.local, "fetch", "company")
+					snapshot := service.GetProjectSession(f.local)
+					if snapshot.CanFinish || snapshot.CanChoose || snapshot.CancelAction != "restore" ||
+						snapshot.Review == nil || !strings.Contains(snapshot.Review.Error, "Cancel this Sync") {
+						t.Fatalf("expected only cancellation after upstream moved: %+v", snapshot)
+					}
 					if service.FinishSession(id, "incoming", "incoming").Success {
 						t.Fatal("saved after the upstream moved")
 					}

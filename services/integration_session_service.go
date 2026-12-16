@@ -258,6 +258,13 @@ func (s *IntegrationSessionService) GetProjectSession(repoPath string) Integrati
 	case review.Error == "":
 		snapshot.CancelAction = "restore"
 	}
+	// A later fetch can invalidate Save while the original checkout is
+	// still safe to restore. Keep the cancellation action in that case.
+	if snapshot.CancelAction == "restore" && session.MergeIdentity != "" {
+		if err := validateSyncUpstream(s.git, session); err != nil {
+			review.Error = err.Error()
+		}
+	}
 	if review.Error == "" && !review.Ended && !review.RestoreOnly {
 		snapshot.CanChoose = review.Draft && session.PreparedTree == ""
 		snapshot.CanFinish = session.Review.choicesComplete()

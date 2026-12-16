@@ -833,7 +833,10 @@ func TestSyncRemovedReviewOwner(t *testing.T) {
 				t.Fatal(err)
 			}
 			runGitCmd(t, f.local, "worktree", "remove", linked)
-			if !service.RecoverSessions().Success || len(service.ListSessions(f.local)) != 1 || !service.GetSessionReview(id).Ended {
+			if !service.RecoverSessions().Success {
+				t.Fatal("could not check reviews")
+			}
+			if snap := service.GetProjectSession(f.local); snap.SessionID != id || snap.CancelAction != "ended" || snap.Review == nil || !snap.Review.Ended {
 				t.Fatal("removed worktree left no way to close the review")
 			}
 			if service.ShareSession(id).Success || service.FinishSession(id, "incoming").Success ||
@@ -1114,7 +1117,7 @@ func TestSyncMovedReviewOwner(t *testing.T) {
 				if err := os.Mkdir(linked, 0755); err != nil {
 					t.Fatal(err)
 				}
-				if len(service.ListSessions(f.local)) != 1 || !service.GetSessionReview(id).Ended || !service.CancelSession(id, "ended").Success {
+				if snap := service.GetProjectSession(f.local); snap.SessionID != id || snap.CancelAction != "ended" || snap.Review == nil || !snap.Review.Ended || !service.CancelSession(id, snap.CancelAction).Success {
 					t.Fatal("an unrelated folder at the old location hid the removed review")
 				}
 				return

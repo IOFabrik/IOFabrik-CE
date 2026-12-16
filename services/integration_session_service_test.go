@@ -49,9 +49,6 @@ func (s *IntegrationSessionService) GetSessionReview(id string) SessionReview {
 	if snap.Error != "" {
 		return SessionReview{Error: snap.Error}
 	}
-	if _, removed := reviewLocation(s.git, session); removed {
-		return SessionReview{Ended: true, Error: removedOwnerMessage}
-	}
 	return SessionReview{Error: reviewChanged}
 }
 

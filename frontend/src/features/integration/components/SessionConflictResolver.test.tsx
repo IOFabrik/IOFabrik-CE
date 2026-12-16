@@ -42,6 +42,7 @@ function snapshot(data: Partial<SessionReview>, updateKind = 'default-sync') {
     shareDestination: updateKind === 'restore' ? '' : 'company/release',
   });
   api.GetProjectSession.mockResolvedValue(session);
+  return session;
 }
 
 function Resolver() {
@@ -268,6 +269,17 @@ describe('Session file review', () => {
     expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
     expect(api.SaveSessionChoice).not.toHaveBeenCalled();
   });
+  it('keeps cancellation available when a fetch invalidates an interrupted save', async () => {
+    const state = snapshot({ ...review, draft: false, error: 'Cancel this Sync and start a new one.' });
+    state.cancelAction = 'restore';
+    state.hasResult = true;
+    display();
+    expect(await screen.findByRole('alert')).toHaveTextContent('Cancel this Sync');
+    expect(screen.getByRole('button', { name: 'Save locally' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Cancel Sync' })).toBeEnabled();
+    expect(screen.queryByText(/Retry saving/)).not.toBeInTheDocument();
+  });
+
   it('offers only a metadata close when the original working copy was removed', async () => {
     snapshot({ files: [], ended: true, error: 'The original working copy was removed.' });
     display();
