@@ -136,7 +136,7 @@ function ChangeRequestPreview({
     return <PreviewProblem code="snapshot_unavailable" requestUrl={request.url} onRetry={onRetry} />;
   }
 
-  const revision = JSON.stringify([snapshot.handle, snapshot.baseOid, snapshot.headOid, snapshot.baseTipOid]);
+  const revision = JSON.stringify([snapshot.handle, snapshot.baseOid, snapshot.headOid, snapshot.baseTipOid, file.path, file.previousPath]);
   const row = merge?.files.find(item => item.path === file.path);
   const { conflict, merged, capabilities } = requestDocument(file, row, showMerged);
   if (conflict) {
@@ -177,7 +177,7 @@ function ChangeRequestPreview({
   );
 }
 
-function ChangeRequestDiff({ row, read, repoPath, file, snapshot, subject, mode, onChangeMode, routineSelection }: {
+function ChangeRequestDiff({ row: initialRow, read, repoPath, file, snapshot, subject, mode, onChangeMode, routineSelection }: {
   row?: ChangeRequestMergeFile;
   read: ReviewRead;
   repoPath: string;
@@ -188,6 +188,9 @@ function ChangeRequestDiff({ row, read, repoPath, file, snapshot, subject, mode,
   onChangeMode: (mode: PlcDisplayMode) => void;
   routineSelection: { id?: string; onSelect: (id: string) => void };
 }): JSX.Element {
+  // The key pins this file and both revisions. A later preparation result
+  // can enable Merged Preview without repeating the same captured Diff.
+  const [row] = useState(initialRow);
   const [contentCheck, setContentCheck] = useState<ContentCheck>({ state: 'idle' });
   const [attempt, setAttempt] = useState(0);
   const oldPath = file.previousPath || file.path;
