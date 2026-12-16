@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 type LocalMergeVersion struct {
@@ -198,7 +199,8 @@ func readLocalMergeTree(runner *CommandRunner, repo, revision string) (map[strin
 func localMergeFileChanges(runner *CommandRunner, repo, old, current string) ([]FileStatus, error) {
 	result := runner.RunGit(repo, "--no-replace-objects", "diff", "--no-ext-diff", "--no-textconv",
 		"--ignore-submodules=none", "--name-status", "-z", "-M", old, current, "--")
-	if !result.Success {
+	// JSON must preserve every path and rename alias as a distinct row ID.
+	if !result.Success || !utf8.ValidString(result.Stdout) {
 		return nil, fmt.Errorf("unavailable merge file list")
 	}
 	return parseComparisonFileList(result.Stdout)

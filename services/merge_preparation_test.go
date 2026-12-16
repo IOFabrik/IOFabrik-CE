@@ -86,6 +86,49 @@ func TestPrepareMergeTreeCapturesTipsWithoutTouchingCheckout(t *testing.T) {
 	}
 }
 
+func TestPrepareMergeTreeRespectsShallowBoundary(t *testing.T) {
+	repo := newFeatureBranchRepo(t)
+	base := commitFileAt(t, repo, "file.txt", "first\n", "shallow root")
+	source := commitFileAt(t, repo, "file.txt", "second\n", "new work")
+	clone := filepath.Join(t.TempDir(), "shallow")
+	runGitCmd(t, repo, "clone", "--no-local", "--depth=2", repo, clone)
+	trace := filepath.Join(t.TempDir(), "git.trace")
+	t.Setenv("GIT_TRACE", trace)
+	plan, err := prepareMergeTree(NewCommandRunner(), clone, base, source)
+	if err != nil || !slices.Equal(plan.Bases, []string{base}) || plan.Tree != revParse(t, clone, "HEAD^{tree}") {
+		t.Fatalf("could not prepare from a local shallow root: %+v, %v", plan, err)
+	}
+	// Keep the parent object on disk but move it beyond the recorded boundary.
+	if err := os.WriteFile(filepath.Join(clone, ".git", "shallow"), []byte(source+"\n"+base+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if plan, err = prepareMergeTree(NewCommandRunner(), clone, base, source); err != errMergeUnrelated || plan != nil {
+		t.Fatalf("used a parent beyond the shallow boundary: %+v, %v", plan, err)
+	}
+	assertComparisonNoTransfer(t, trace)
+}
+
+func TestPrepareMergeTreeRejectsLossyPaths(t *testing.T) {
+	repo := newFeatureBranchRepo(t)
+	runner := NewCommandRunner()
+	target := revParse(t, repo, "main")
+	blob := revParse(t, repo, "main:shared.txt")
+	// Construct raw Git names directly so the host filesystem cannot normalize
+	// them. Both additions would have the same replacement character in JSON.
+	var input strings.Builder
+	for _, path := range []string{"shared.txt", "a\xfe", "a\xff"} {
+		fmt.Fprintf(&input, "100644 blob %s\t%s\x00", blob, path)
+	}
+	tree := runner.RunGitWithStdin(repo, input.String(), "mktree", "-z")
+	if !tree.Success {
+		t.Fatal(tree.Stderr)
+	}
+	source := strings.TrimSpace(runGitOutput(t, repo, "commit-tree", strings.TrimSpace(tree.Stdout), "-p", target, "-m", "two distinct paths"))
+	if plan, err := prepareMergeTree(runner, repo, target, source); err == nil || plan != nil {
+		t.Fatal("returned ambiguous file identities for a clean merge")
+	}
+}
+
 func TestPrepareMergeTreeRequiresCapturedCommits(t *testing.T) {
 	repo := newFeatureBranchRepo(t)
 	runner := NewCommandRunner()

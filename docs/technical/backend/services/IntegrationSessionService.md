@@ -17,6 +17,12 @@ subsequent default or routing changes cannot repoint an existing review.
 If the service cannot resolve the sharing configuration, it reports the problem before pulling. It does not choose another destination. A branch without an upstream keeps the existing
 same-name publication behavior and does not start a pull recovery session.
 
+When no fetch mapping covers the upstream, Sync stores the fetched commit under
+`refs/iofabrik/sync/`, keyed by the remote and branch. Recovery verifies that
+commit without overwriting a tracking ref assigned to another branch. The
+review shows the configured pull branch. An invalid or ambiguous upstream
+stops Sync before it can pull or publish.
+
 A conflict-free Sync keeps the normal pull-and-push behavior. When a pull leaves
 one compatible conflicted merge, the service adopts it only after verifying
 `HEAD`, `ORIG_HEAD`, the upstream ref, and `MERGE_HEAD` against the captured

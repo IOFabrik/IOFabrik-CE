@@ -237,6 +237,9 @@ func TestBranchPublicationIsIndependentOfFetchMapping(t *testing.T) {
 		upstream                             bool
 	}{
 		{"narrow", "+refs/heads/main:refs/remotes/origin/main", "", "current", "feature", true},
+		{"narrow simple", "+refs/heads/main:refs/remotes/origin/main", "", "simple", "feature", true},
+		{"narrow upstream", "+refs/heads/main:refs/remotes/origin/main", "", "upstream", "feature", true},
+		{"unpublished simple", "+refs/heads/main:refs/remotes/origin/main", "", "simple", "", false},
 		{"remapped", "+refs/heads/*:refs/remotes/origin/cache/*", "", "simple", "feature", true},
 		{"explicit", "+refs/heads/main:refs/remotes/origin/main", "refs/heads/feature:refs/heads/published-work", "nothing", "published-work", true},
 		{"unpublished explicit", "+refs/heads/main:refs/remotes/origin/main", "refs/heads/feature:refs/heads/published-work", "nothing", "published-work", false},
