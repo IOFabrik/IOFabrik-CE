@@ -150,8 +150,8 @@ func (fence *comparisonCaptureFence) finish(ctx context.Context) (*ComparisonWat
 	return fence.baseline, nil
 }
 
-// Install the exact signed bytes used to render the comparison as the watch
-// baseline. Check coverage and metadata without running Git or reopening them.
+// Reconcile the captured digests with local bytes. Studio can save a project
+// without advancing its timestamp or delivering a native notification yet.
 func (fence *comparisonCaptureFence) finishSnapshot(ctx context.Context) (*ComparisonWatchBaseline, error) {
 	f, w := fence.service, fence.lease
 	w.op.Lock()
@@ -163,9 +163,19 @@ func (fence *comparisonCaptureFence) finishSnapshot(ctx context.Context) (*Compa
 	}
 	scopes := append([]comparisonWatchScope(nil), w.scopes...)
 	f.mu.Unlock()
-	inputs, err := comparisonContentPaths(ctx, w.repo, scopes, fence.inputs)
+	inputs, err := comparisonContentPaths(ctx, w.repo, scopes, make(map[string]string), fence.inputs)
 	if err != nil {
 		return nil, err
+	}
+	// A case alias can be ignored by Git and absent from the watched paths.
+	if comparisonACDSiblings(ctx, w.repo, w.request.Path) != fence.inputs["siblings:"+w.request.Path] {
+		return nil, fmt.Errorf("comparison ownership changed")
+	}
+	for name, captured := range fence.inputs {
+		if filepath.IsAbs(name) && inputs[name] != captured {
+			return nil, fmt.Errorf("comparison inputs changed")
+		}
+		inputs[name] = captured
 	}
 	metadata, _, err := comparisonMetadata(ctx, w.repo, scopes)
 	if err != nil || fence.changed || comparisonWatchIdentity(inputs["git"], metadata) != fence.expected.Identity {

@@ -25,7 +25,6 @@ const reviewPaths = (comparison: BoundedCapturedComparison) => [comparison.previ
   comparison.current.metadata.sourcePath, comparison.current.metadata.previewPath,
   ...comparison.rawSubjects.flatMap(subject => [subject.record.oldRevision.path, subject.record.newRevision.path])];
 const normalizePath = (path: string) => path.replace(/\\/g, '/').toLowerCase();
-const fullCommitId = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i;
 const emptyTree = [] as const;
 
 const failures: Record<string, string> = {
@@ -184,12 +183,8 @@ function ACDDiffSession(request: DiffRenderRequest) {
   const normalized = fileComparisonRequest(request);
   const captureRequest = useMemo(() => normalized,
     [normalized.kind, normalized.path, normalized.oldPath, normalized.oldRef, normalized.newRef, normalized.status]);
-  // An omitted parent for a fixed commit is resolved from that commit's own header.
-  const fixed = fullCommitId.test(captureRequest.newRef) && (
-    captureRequest.kind === 'commit' && !captureRequest.oldRef
-    || (captureRequest.kind === 'commit' || captureRequest.kind === 'refs') && fullCommitId.test(captureRequest.oldRef));
   const review = useCapturedPlcReview({ repoPath: request.repoPath, request: captureRequest, capture: CaptureACDComparison,
-    watchMode: fixed ? 'none' : 'on-change',
+    watchMode: 'on-change',
     prepare: openBoundedCapturedACDComparison, paths: reviewPaths, reviewTabId: request.reviewTabId, isActive: request.isActive });
   const working = captureRequest.kind === 'working';
   const sourcePath = review.value?.current.metadata.sourcePath;

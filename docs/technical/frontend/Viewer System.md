@@ -358,16 +358,17 @@ Opening a comparison, selecting a tab, and **Refresh** never start the SDK.
 Successful publication requests path-and-byte verification even if the subsequent
 project refresh fails. Publication alone does not prove that the review changed.
 
-`useCapturedPlcReview` owns one published review. ACD comparisons between
-fixed commit IDs need no watch. For working files and moving refs, the hook
-subscribes before `AcquireComparisonWatch` and supplies that lease ID to the
+`useCapturedPlcReview` owns one published review. Historical comparisons
+watch Git inputs because replacement refs can affect even a full commit ID.
+The hook subscribes before `AcquireComparisonWatch` and supplies that lease ID to the
 capture. `watchBaseline` binds the captured review to its monitoring revision
 and identity. Notification generations and metadata identity fence capture races.
 For a modified working ACD, the backend verifies the signed manifests, source
 hashes, and preview contents on both sides. If the same paths exist on both
 sides and the verified differences agree with Git, those captured bytes supply
-the watch baseline. The backend checks the lease, file metadata, refs, and Git
-policy before returning. Renames, incomplete verification, and mismatched change
+the watch baseline. A local hash pass catches edits that preserve timestamps
+while native notifications are delayed. The backend checks the lease, metadata,
+refs, and Git policy. Renames, incomplete verification, and mismatched change
 lists keep the full discovery and read checks.
 
 ACD publishes the prepared view without an unconditional second watch check.

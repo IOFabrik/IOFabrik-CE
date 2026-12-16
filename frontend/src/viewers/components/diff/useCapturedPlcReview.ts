@@ -24,7 +24,7 @@ export function useCapturedPlcReview<C extends Capture, T>({ repoPath, request, 
   prepare: (capture: C, signal: AbortSignal) => Promise<T> | T;
   paths: (value: T) => readonly string[];
   reviewTabId?: string; isActive?: boolean;
-  watchMode?: 'verify-after-prepare' | 'on-change' | 'none';
+  watchMode?: 'verify-after-prepare' | 'on-change';
 }) {
   const { registerPlcReview } = useLayout();
   const activity = useRef(isActive !== false);
@@ -68,7 +68,7 @@ export function useCapturedPlcReview<C extends Capture, T>({ repoPath, request, 
     });
   }, [observe]);
   const revalidate = useCallback(() => {
-    if (!alive.current || watchMode === 'none') return;
+    if (!alive.current) return;
     if (attempt.current) {
       if (watchMode === 'on-change') attempt.current.recheck = true;
       return;
@@ -106,19 +106,19 @@ export function useCapturedPlcReview<C extends Capture, T>({ repoPath, request, 
       try {
         if (!repoPath || !request.kind) throw new Error('Invalid comparison request');
         // Keep Acquire uncanceled so a late returned lease can always be released.
-        const acquired = watchMode === 'none' ? undefined : await AcquireComparisonWatch(repoPath, request);
-        operation.leaseId = acquired?.leaseId;
+        const acquired = await AcquireComparisonWatch(repoPath, request);
+        operation.leaseId = acquired.leaseId;
         operation.observed = acquired;
-        operation.monitoringLost = !!acquired && acquired.state !== 'watching';
+        operation.monitoringLost = acquired.state !== 'watching';
         if (!active()) { releaseAttempt(operation); return; }
-        const pending = capture(repoPath, acquired ? { ...request, watchLeaseId: acquired.leaseId } : request); operation.pending = pending;
+        const pending = capture(repoPath, { ...request, watchLeaseId: acquired.leaseId }); operation.pending = pending;
         const captured = await pending; operation.pending = undefined;
         if (!active()) { releaseAttempt(operation); return; }
         if (captured.hasError) throw new Error('Comparison unavailable');
         const value = await prepare(captured, operation.controller.signal);
         if (!active()) { disposePrepared(value); releaseAttempt(operation); return; }
         let observed = operation.observed;
-        if (acquired && watchMode === 'verify-after-prepare') {
+        if (watchMode === 'verify-after-prepare') {
           try {
             const checking = CheckComparisonWatch(acquired.leaseId); operation.pending = checking;
             observed = await checking; operation.pending = undefined;
@@ -126,8 +126,8 @@ export function useCapturedPlcReview<C extends Capture, T>({ repoPath, request, 
         }
         if (!active()) { disposePrepared(value); releaseAttempt(operation); return; }
         const capturedBaseline = captured.watchBaseline ?? undefined;
-        const unavailable = !!acquired && (operation.monitoringLost || observed?.state !== 'watching' || !capturedBaseline || capturedBaseline.leaseId !== acquired.leaseId);
-        const outdated = !!(observed?.changed || operation.observed?.changed);
+        const unavailable = operation.monitoringLost || observed.state !== 'watching' || !capturedBaseline || capturedBaseline.leaseId !== acquired.leaseId;
+        const outdated = !!(observed.changed || operation.observed?.changed);
         const oldLease = lease.current?.leaseId;
         baseline.current = capturedBaseline; lease.current = observed;
         operation.leaseId = undefined; attempt.current = undefined;
@@ -135,7 +135,7 @@ export function useCapturedPlcReview<C extends Capture, T>({ repoPath, request, 
         release(oldLease);
         // ACD capture installs the byte baseline. Check only activity that arrived
         // while preparing this snapshot, without holding up its publication.
-        if (acquired && !outdated && needsCheck(value)) checkLease(acquired.leaseId);
+        if (!outdated && needsCheck(value)) checkLease(acquired.leaseId);
       } catch {
         operation.pending = undefined; releaseAttempt(operation);
         if (!active()) return;
@@ -150,8 +150,7 @@ export function useCapturedPlcReview<C extends Capture, T>({ repoPath, request, 
 
   useEffect(() => {
     alive.current = true;
-    const unsubscribe = watchMode === 'none' ? undefined
-      : onEvent('comparison-watch-changed', ({ data }: { data: ComparisonWatchState }) => observe(data));
+    const unsubscribe = onEvent('comparison-watch-changed', ({ data }: { data: ComparisonWatchState }) => observe(data));
     const invalidate = (event: Event) => {
       const data = (event as CustomEvent<{ repoPath: string; relativePath?: string }>).detail;
       if (!repoPath || !data || normalize(data.repoPath) !== normalize(repoPath)) return;
@@ -169,7 +168,7 @@ export function useCapturedPlcReview<C extends Capture, T>({ repoPath, request, 
     window.addEventListener('focus', focus); document.addEventListener('visibilitychange', visible);
     refresh();
     return () => {
-      alive.current = false; unsubscribe?.();
+      alive.current = false; unsubscribe();
       window.removeEventListener(EXPLORER_PREVIEWS_INVALIDATED_EVENT, invalidate);
       window.removeEventListener('focus', focus); document.removeEventListener('visibilitychange', visible);
       const pending = attempt.current; attempt.current = undefined;

@@ -77,6 +77,81 @@ func TestACDSnapshotRejectsLateSignedReplacement(t *testing.T) {
 	}
 }
 
+func TestACDSnapshotRejectsEditsBeforeNativeDelivery(t *testing.T) {
+	for _, path := range []string{browseACD, acdpair.Preview(browseACD) + "/" + snapshotDependency} {
+		t.Run(filepath.Base(path), func(t *testing.T) {
+			repo, _ := modifiedACDSnapshotFixture(t)
+			git, watcher := comparisonWatchACDServices(t)
+			req := comparisonWatchAcquireACD(t, watcher, repo, FileComparisonRequest{Kind: "working", Path: browseACD, Status: "modified"})
+			// Suppress event delivery without changing the registered scopes or
+			// generation. Only a byte check can detect this in-place edit.
+			watcher.mu.Lock()
+			lease := watcher.comparisonWatches[req.WatchLeaseID]
+			watcher.mu.Unlock()
+			file := filepath.Join(repo, filepath.FromSlash(path))
+			if err := lease.watcher.Remove(filepath.Dir(file)); err != nil {
+				t.Fatal(err)
+			}
+			before, err := os.Stat(file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			edited := false
+			got := git.captureACDComparison(t.Context(), repo, req, func() {
+				data, err := os.ReadFile(file)
+				if err != nil {
+					t.Fatal(err)
+				}
+				data[len(data)-1] ^= 1
+				if err := os.WriteFile(file, data, before.Mode()); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Chtimes(file, before.ModTime(), before.ModTime()); err != nil {
+					t.Fatal(err)
+				}
+				edited = true
+			})
+			if !edited || !got.HasError || got.WatchBaseline != nil || got.Identity != "" {
+				t.Fatal("published a digest that no longer matched the working bytes")
+			}
+		})
+	}
+}
+
+func TestACDSnapshotRejectsLateAliases(t *testing.T) {
+	for _, alias := range []string{"case", "hardlink"} {
+		t.Run(alias, func(t *testing.T) {
+			repo, _ := modifiedACDSnapshotFixture(t)
+			source := filepath.Join(repo, filepath.FromSlash(browseACD))
+			sibling := strings.TrimSuffix(browseACD, ".ACD") + ".acd"
+			if _, err := os.Stat(filepath.Join(repo, filepath.FromSlash(sibling))); err == nil && alias == "case" {
+				t.Skip("case-insensitive filesystem")
+			}
+			writeComparisonFile(t, repo, ".gitignore", "/"+sibling+"\n/alias.bin\n")
+			git, watcher := comparisonWatchACDServices(t)
+			req := comparisonWatchAcquireACD(t, watcher, repo, FileComparisonRequest{Kind: "working", Path: browseACD, Status: "modified"})
+			watcher.mu.Lock()
+			lease := watcher.comparisonWatches[req.WatchLeaseID]
+			watcher.mu.Unlock()
+			if err := lease.watcher.Remove(filepath.Dir(source)); err != nil {
+				t.Fatal(err)
+			}
+			created := false
+			got := git.captureACDComparison(t.Context(), repo, req, func() {
+				if alias == "case" {
+					writeComparisonFile(t, repo, sibling, "another project")
+				} else if err := os.Link(source, filepath.Join(repo, "alias.bin")); err != nil {
+					t.Skipf("hard links unavailable: %v", err)
+				}
+				created = true
+			})
+			if !created || !got.HasError || got.WatchBaseline != nil || got.Identity != "" {
+				t.Fatal("late source alias received a verified baseline")
+			}
+		})
+	}
+}
+
 func TestACDSnapshotDiscoversWorkingChangesOnce(t *testing.T) {
 	repo, _ := modifiedACDSnapshotFixture(t)
 	git, watcher := comparisonWatchACDServices(t)

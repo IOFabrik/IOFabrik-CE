@@ -101,19 +101,18 @@ describe('captured ACD review lifetime', () => {
   });
 
   it.each([
-    ['a'.repeat(40), null, false], ['a'.repeat(64), 'b'.repeat(64), false],
-    ['a'.repeat(40), 'main', true], ['HEAD', null, true], ['abcdef1', null, true],
-  ] as const)('handles history watch ownership for %s against %s', async (commitHash, parentHash, watched) => {
+    ['a'.repeat(40), null], ['a'.repeat(64), 'b'.repeat(64)], ['HEAD', null],
+  ] as const)('monitors Git replacements for %s against %s', async (commitHash, parentHash) => {
     const history = buildCommitDiffRequest({ repoPath: '/repo', filePath: request.filePath, commitHash, parentHash, fileStatus: 'modified' });
     const view = render(<ACDDiffViewer {...history} />);
     await screen.findByRole('table', { name: 'Structured Text comparison' });
-    expect(bridge.capture.mock.calls[0][1].watchLeaseId).toBe(watched ? 'fixture-watch' : undefined);
-    expect(AcquireComparisonWatch).toHaveBeenCalledTimes(watched ? 1 : 0);
+    expect(bridge.capture.mock.calls[0][1].watchLeaseId).toBe('fixture-watch');
+    expect(AcquireComparisonWatch).toHaveBeenCalledOnce();
     expect(screen.queryByText(/Changes cannot be monitored/)).not.toBeInTheDocument();
     act(() => window.dispatchEvent(new Event('focus')));
-    expect(CheckComparisonWatch).toHaveBeenCalledTimes(watched ? 1 : 0);
+    expect(CheckComparisonWatch).toHaveBeenCalledOnce();
     view.unmount();
-    expect(ReleaseComparisonWatch).toHaveBeenCalledTimes(watched ? 1 : 0);
+    expect(ReleaseComparisonWatch).toHaveBeenCalledOnce();
   });
 
   it('shows pane progress for an ACD file until the comparison opens', async () => {
