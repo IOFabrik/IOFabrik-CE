@@ -32,6 +32,7 @@ type CommandRunner struct {
 	reviewStorage     bool // Private Change Request refs and content-addressed LFS objects only.
 	saveSelection     *saveSelection
 	indexFile         string // Operation-local alternate index; never changes process environment.
+	reviewIndex       bool   // A scratch review index must never invoke project hooks.
 	localRead         bool
 	exactObjects      bool // Pin stored objects without replacement refs or working-tree conversions.
 	readView          *comparisonReadView
@@ -57,6 +58,13 @@ func (r *CommandRunner) forSyncTarget(target syncTarget) *CommandRunner {
 	return &bound
 }
 
+func (r *CommandRunner) forReviewIndex(dir string) *CommandRunner {
+	draft := *r
+	draft.indexFile = filepath.Join(dir, "index")
+	draft.reviewIndex = true
+	return &draft
+}
+
 // runWithStderr streams a long-lived command's stderr to its caller. It waits
 // exactly once, including after cancellation, and bounds waits on inherited
 // pipes. The caller owns output parsing and redacted diagnostic logging.
@@ -70,6 +78,10 @@ func (r *CommandRunner) prepare(ctx context.Context, workDir, name string, args 
 	var selectionErr error
 	if name == GitPath() || name == "git" {
 		args, cleanup, selectionErr = r.prepareSaveSelection(workDir, args)
+		if r.reviewIndex {
+			// Git runs post-index-change even when only GIT_INDEX_FILE changes.
+			args = append([]string{"-c", "core.hooksPath=" + filepath.ToSlash(filepath.Dir(r.indexFile))}, args...)
+		}
 	}
 	if r.credentials != nil && (name == GitPath() || name == "git") {
 		args = r.credentials.gitArgs(args)

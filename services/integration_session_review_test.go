@@ -475,6 +475,30 @@ func TestSessionReviewRestoresOnlyAppOwnedReverts(t *testing.T) {
 	}
 }
 
+func TestSessionReviewKeepsProjectHooksOffTemporaryIndexes(t *testing.T) {
+	f := newDefaultSyncFixture(t, true)
+	service := newTestIntegrationService(t)
+	f.createConflict(t)
+	if r := NewProgressService(service).syncCurrentBranch(f.local, "review"); r.Outcome != syncOutcomeNeedsDecisions {
+		t.Fatal(r)
+	}
+	id := service.ListSessions(f.local)[0].SessionID
+	hook := filepath.Join(f.local, ".git", "hooks", "post-index-change")
+	if err := os.WriteFile(hook, []byte("#!/bin/sh\necho \"$GIT_INDEX_FILE\" >> .git/observed-indexes\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if result := chooseAndFinishReview(t, service, id, "shared.txt", "incoming"); !result.Success {
+		t.Fatal(result)
+	}
+	observed, err := os.ReadFile(filepath.Join(f.local, ".git", "observed-indexes"))
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(observed), "iofabrik-review-") {
+		t.Fatalf("project hook ran for a temporary review index: %s", observed)
+	}
+}
+
 func TestSessionReviewRejectsHookChangingChosenTree(t *testing.T) {
 	f := newDefaultSyncFixture(t, true)
 	service := newTestIntegrationService(t)

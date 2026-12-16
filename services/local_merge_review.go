@@ -357,11 +357,11 @@ func (s *IntegrationSessionService) checkLocalMerge(d *localMergeDraft, resultTr
 	if status.Stdout != "" && !localMergeHasOnlyUnchangedLFSPayloads(ctx, read, d.repoPath, status.Stdout) {
 		return dirty()
 	}
-	hidden := localMergeHiddenStatus(read, d.repoPath, d.review.SourceRevision)
+	hidden := reviewHiddenStatus(read, d.repoPath, d.review.SourceRevision)
 	if !hidden.Success {
 		return unavailable()
 	}
-	if hidden.Stdout != "" && !localMergeHasOnlyUnchangedLFSPayloads(ctx, read, d.repoPath, hidden.Stdout) {
+	if hidden.Stdout != "" {
 		return dirty()
 	}
 	occupied, err := d.targetInUse(runner)
@@ -429,8 +429,8 @@ func (d *localMergeDraft) targetInUse(runner *CommandRunner) (bool, error) {
 // Git status trusts assume-unchanged and skip-worktree. When either is set,
 // recheck against the saved tree with a fresh index in this private read view.
 // Intentionally absent sparse paths need no working copy.
-func localMergeHiddenStatus(read *GitService, repo, revision string) CommandResult {
-	list := read.runner.RunGit(repo, "ls-files", "-v", "-z")
+func reviewHiddenStatus(git *GitService, repo, revision string) CommandResult {
+	list := git.runner.RunGit(repo, "ls-files", "-v", "-z")
 	if !list.Success {
 		return list
 	}
@@ -450,6 +450,14 @@ func localMergeHiddenStatus(read *GitService, repo, revision string) CommandResu
 	if !hidden && len(skipped) == 0 {
 		return CommandResult{Success: true}
 	}
+	ctx := context.Background()
+	read, err := git.forLocalRead(ctx, repo)
+	if err != nil {
+		return CommandResult{Error: err.Error()}
+	}
+	if read != git {
+		defer read.closeLocalRead()
+	}
 	view := read.runner.readView
 	view.index = filepath.Join(view.directory, "check-index")
 	if result := read.runner.RunGit(repo, "read-tree", "--no-sparse-checkout", revision); !result.Success {
@@ -464,6 +472,9 @@ func localMergeHiddenStatus(read *GitService, repo, revision string) CommandResu
 			}
 		}
 		result.Stdout = changes.String()
+	}
+	if result.Success && result.Stdout != "" && localMergeHasOnlyUnchangedLFSPayloads(ctx, read, repo, result.Stdout) {
+		result.Stdout = ""
 	}
 	return result
 }
@@ -572,15 +583,12 @@ func (d *localMergeDraft) resolveTree(runner *CommandRunner, choices []LocalMerg
 		return "", failure
 	}
 	defer os.RemoveAll(dir)
-	index := *runner
-	index.indexFile = filepath.Join(dir, "index")
-	// Git still runs the project's post-index-change hook for an alternate index.
-	hooks := "core.hooksPath=" + filepath.ToSlash(dir)
-	if !index.RunGit(d.repoPath, "-c", hooks, "-c", "core.sparseCheckout=false", "read-tree", d.prepared.Tree).Success ||
-		!index.RunGitWithStdin(d.repoPath, removed.String()+added.String(), "-c", hooks, "-c", "core.ignoreCase=false", "update-index", "-z", "--index-info").Success {
+	index := runner.forReviewIndex(dir)
+	if !index.RunGit(d.repoPath, "-c", "core.sparseCheckout=false", "read-tree", d.prepared.Tree).Success ||
+		!index.RunGitWithStdin(d.repoPath, removed.String()+added.String(), "-c", "core.ignoreCase=false", "update-index", "-z", "--index-info").Success {
 		return "", failure
 	}
-	result := index.RunGit(d.repoPath, "-c", hooks, "write-tree")
+	result := index.RunGit(d.repoPath, "write-tree")
 	tree := strings.TrimSpace(result.Stdout)
 	if !result.Success || tree == "" {
 		return "", failure

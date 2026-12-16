@@ -301,7 +301,10 @@ func cleanForSync(git *CommandRunner, repo string) error {
 	if !unmodifiedSyncHistory(git, repo) {
 		return fmt.Errorf("Sync needs the original branch history. Check this project for replacement commits or grafts.")
 	}
-	status := git.RunGit(repo, "status", "--porcelain", "-z", "--untracked-files=normal")
+	status := git.RunGit(repo, "status", "--porcelain", "-z", "--untracked-files=normal", "--ignore-submodules=none")
+	if status.Success && status.Stdout == "" {
+		status = reviewHiddenStatus(&GitService{runner: git.forMergeRead()}, repo, "HEAD")
+	}
 	if !status.Success || status.Stdout != "" {
 		return fmt.Errorf("Save or discard your changes before syncing.")
 	}

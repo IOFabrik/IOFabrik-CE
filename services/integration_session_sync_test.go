@@ -1022,6 +1022,29 @@ func TestSyncIgnoresConcurrentFetch(t *testing.T) {
 	}
 }
 
+func TestSyncRechecksHiddenEditsBeforeSharing(t *testing.T) {
+	for _, flag := range []string{"--assume-unchanged", "--skip-worktree"} {
+		t.Run(flag, func(t *testing.T) {
+			f := newDefaultSyncFixture(t, true)
+			s := newTestIntegrationService(t)
+			remote := revParse(t, f.remote, "release")
+			commitFileAt(t, f.local, "shared.txt", "saved\n", "saved change")
+			runGitCmd(t, f.local, "update-index", flag, "shared.txt")
+			preview := s.PrepareSync(f.local)
+			if preview.Error != "" {
+				t.Fatalf("clean file blocked: %s", preview.Error)
+			}
+			writeWorkingFile(t, f.local, "shared.txt", "unsaved\n")
+			before := localReviewBytes(t, f.local, ".git/index", "shared.txt")
+			result := NewProgressService(s).SyncWithProgress(f.local, "hidden", preview.Revision, true)
+			if result.Success || s.PrepareSync(f.local).Error == "" || revParse(t, f.remote, "release") != remote ||
+				localReviewBytes(t, f.local, ".git/index", "shared.txt") != before {
+				t.Fatalf("Sync accepted or changed a hidden edit: %+v", result)
+			}
+		})
+	}
+}
+
 func TestSyncRefusesArtificialHistory(t *testing.T) {
 	for _, kind := range []string{"replacement", "graft", "custom replacement", "custom graft"} {
 		t.Run(kind, func(t *testing.T) {

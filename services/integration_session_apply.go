@@ -202,13 +202,12 @@ func reviewIndex(git *CommandRunner, index string) (*CommandRunner, func(), erro
 		return nil, nil, fmt.Errorf(reviewUnreadable)
 	}
 	cleanup := func() { _ = os.RemoveAll(dir) }
-	draft := *git
-	draft.indexFile = filepath.Join(dir, "index")
+	draft := git.forReviewIndex(dir)
 	if err := os.WriteFile(draft.indexFile, data, 0600); err != nil {
 		cleanup()
 		return nil, nil, fmt.Errorf(reviewUnreadable)
 	}
-	return &draft, cleanup, nil
+	return draft, cleanup, nil
 }
 
 func reviewLockMarker(session integrationSession) string {
