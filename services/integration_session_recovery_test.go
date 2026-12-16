@@ -68,8 +68,8 @@ func TestRecoveredFeatureMergeFinishesOnOriginalBranchWithoutPublishing(t *testi
 		t.Fatal("unfinished recovery allowed sharing or premature completion")
 	}
 	// A new explicit-Merge analysis must not redirect the owned recovery.
-	if result := service.target.(*GitService).CheckBranchConflicts(repo, "main"); !result.Success {
-		t.Fatal(result.Error)
+	if review := service.PrepareLocalMergeReview(repo, "feature", "main"); review.Status.State == "ready" {
+		t.Fatal("interrupted recovery allowed a second merge")
 	}
 	if result := service.ResolveSessionConflictWithSide(old.SessionID, "second.txt", integrationSideTheirs); !result.Success {
 		t.Fatal(result.Error)

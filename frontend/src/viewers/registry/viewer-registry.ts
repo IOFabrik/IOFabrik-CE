@@ -49,7 +49,7 @@ type ReviewCapabilities =
   | { format: 'binary'; pretty: false; media: keyof typeof mediaViewers; visualDiff: boolean };
 
 /** A conflicted rename has one viewer across both base-relative comparisons. */
-export function mergeFileCapabilities(file: LocalMergeFile): ReviewCapabilities {
+export function mergeFileCapabilities(file: Omit<LocalMergeFile, 'status'>): ReviewCapabilities {
   return file.conflicted
     ? reviewCapabilities(file.path, 'diff', file.current.path, file.incoming.path, file.base.path, file.previousPath)
     : reviewCapabilities(file.path);

@@ -49,8 +49,8 @@ describe('shared review apply', () => {
     const file: ReviewFile = {
       id: 'build.sh', path: 'build.sh', status: 'added', conflicted: true, format: 'text',
       base: { state: 'absent', fingerprint: 'absent' },
-      current: { state: 'present', content: 'echo ready', fingerprint: '100644:1234' },
-      incoming: { state: 'present', content: 'echo ready', fingerprint: '100755:1234' },
+      current: { state: 'present', content: 'echo ready', mode: '100644', fingerprint: '1234' },
+      incoming: { state: 'present', content: 'echo ready', mode: '100755', fingerprint: '1234' },
     };
     const session: ReviewSession = {
       subject: { id: 'merge', kind: 'merge', title: 'Merge', description: '', currentBranch: 'main', incomingBranch: 'work', actionLabel: 'Merge', readOnly: false },

@@ -66,6 +66,13 @@ func TestPrepareChangeRequestMergeUsesCapturedTipsAndGitHubInventory(t *testing.
 			t.Fatalf("wrong GitHub row %d: %+v", i, row)
 		}
 	}
+	renamed := result.Files[3]
+	if renamed.Before.Path != "prior.txt" || renamed.After.Path != "renamed.txt" ||
+		renamed.Before.Ref != base || renamed.After.Ref != head || renamed.Before.Mode != "100644" ||
+		renamed.Before.Fingerprint != gitOutput(t, project, "rev-parse", base+":prior.txt") ||
+		renamed.After.Fingerprint != renamed.Before.Fingerprint || result.Files[2].After.State != "absent" {
+		t.Fatalf("wrong request diff versions: %+v", renamed)
+	}
 	tree := result.Files[0].Merged.Ref
 	if got := gitOutput(t, project, "show", tree+":shared.txt"); got != "source\nb\nc\nd\ntarget" {
 		t.Fatalf("missing contributions: %q", got)

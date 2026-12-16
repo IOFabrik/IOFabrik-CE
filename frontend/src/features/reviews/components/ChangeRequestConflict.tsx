@@ -31,7 +31,7 @@ async function compareSide(repoPath: string, conflict: LocalMergeFile, side: Rev
     signal.throwIfAborted();
     const comparison = await captureChangeRequestFile(subject, {
       repoPath, filePath: path, oldPath: oldPath !== path ? oldPath : undefined, fileStatus: status,
-      baseRef: base.ref, headRef: version.ref, showHeader: false, conflict,
+      baseRef: base.ref, headRef: version.ref, showHeader: false, conflict, before: base, after: version,
     }, signal);
     return { ...comparison, side, heading };
   } catch {

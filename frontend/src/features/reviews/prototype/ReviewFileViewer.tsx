@@ -30,7 +30,7 @@ export function ReviewFileViewer({ file, session, onView, onChoose }: {
   const modeChange = currentMode && resultMode && currentMode !== resultMode
     ? `${modeNames[currentMode]} → ${modeNames[resultMode]}` : undefined;
   const modeOnly = modeChange && file.current.state === 'present' && merged?.state === 'present'
-    && file.current.fingerprint.split(':')[1] === merged.fingerprint.split(':')[1];
+    && file.current.fingerprint === merged.fingerprint;
   const showMerged = view.comparison === 'merged' && merged !== undefined;
   const needsContent = !showMerged || merged.state === 'present';
   const repoPath = session.evidence?.repoPath;

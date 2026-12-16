@@ -12,7 +12,7 @@ for recovery classification, without querying GitHub on each action. It captures
 the local revision, configured upstream and publication destination independently
 of that identity. Local remote-HEAD references do not classify the branch.
 
-Merge and Sync resolve the publication destination independently of fetch mappings. This supports narrow fetches, renamed tracking refs, explicit push refspecs, and separate pull and push remotes. Sync executes the captured upstream and push target;
+Sync resolves the publication destination independently of fetch mappings. This supports narrow fetches, renamed tracking refs, explicit push refspecs, and separate pull and push remotes. Sync executes the captured upstream and push target;
 subsequent default or routing changes cannot repoint an existing review.
 If the service cannot resolve the sharing configuration, it reports the problem before pulling. It does not choose another destination. A branch without an upstream keeps the existing
 same-name publication behavior and does not start a pull recovery session.

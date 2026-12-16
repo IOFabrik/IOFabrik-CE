@@ -9,6 +9,7 @@ import (
 )
 
 type LocalMergeVersion struct {
+	Mode        string `json:"mode,omitempty"`
 	State       string `json:"state"`
 	Ref         string `json:"ref"`
 	Path        string `json:"path"`
@@ -119,7 +120,7 @@ func (p *preparedMerge) captureFiles(runner *CommandRunner, repo string, targetE
 			file.Path = original
 			for _, side := range []*LocalMergeVersion{&file.Current, &file.Incoming} {
 				if side.State == "present" && side.Path == original {
-					side.State, side.Fingerprint = "unavailable", ""
+					side.State, side.Mode, side.Fingerprint = "unavailable", "", ""
 					side.Error = "Keeping this file would remove files in the merged folder. To keep both, rename the file on its branch and refresh the review."
 				}
 			}
@@ -210,7 +211,7 @@ func captureLocalMergeVersion(revision, fallback string, paths []string, entries
 	version := LocalMergeVersion{State: "absent", Ref: revision, Path: fallback, Fingerprint: "absent"}
 	var entry localMergeEntry
 	if revision == "" {
-		version.State, version.Fingerprint, version.Error = "unavailable", "", "This file's shared base could not be verified."
+		version.State, version.Mode, version.Fingerprint, version.Error = "unavailable", "", "", "This file's shared base could not be verified."
 		return version, entry
 	}
 	for _, path := range paths {
@@ -219,11 +220,11 @@ func captureLocalMergeVersion(revision, fallback string, paths []string, entries
 			continue
 		}
 		if entry != (localMergeEntry{}) {
-			version.State, version.Fingerprint, version.Error = "unavailable", "", "This side contains several files at the conflicting paths. A single whole-file choice cannot keep this version."
+			version.State, version.Mode, version.Fingerprint, version.Error = "unavailable", "", "", "This side contains several files at the conflicting paths. A single whole-file choice cannot keep this version."
 			return version, localMergeEntry{}
 		}
 		entry = candidate
-		version.State, version.Path, version.Fingerprint = "present", path, candidate.mode+":"+candidate.oid
+		version.State, version.Path, version.Mode, version.Fingerprint = "present", path, candidate.mode, candidate.oid
 	}
 	return version, entry
 }
@@ -236,7 +237,7 @@ func captureLocalMergeSide(revision string, paths []string, entries map[string]l
 	for _, path := range paths {
 		stage, ok := stages[path].stages[side]
 		if ok && (version.State == "absent" || version.Path != path && (stage.oid != entry.oid || stage.mode != entry.mode)) {
-			version.State, version.Fingerprint, version.Error = "unavailable", "", "Could not verify the original file for this rename. Check the names on both branches and refresh the review."
+			version.State, version.Mode, version.Fingerprint, version.Error = "unavailable", "", "", "Could not verify the original file for this rename. Check the names on both branches and refresh the review."
 			return version, localMergeEntry{}
 		}
 	}
@@ -278,7 +279,7 @@ func (p *preparedMerge) verifySides(runner *CommandRunner, repo string) bool {
 		}
 		checkLocalMergeSide := func(version *LocalMergeVersion, entry localMergeEntry) {
 			if version.State == "present" && entry.mode != "160000" && !objects[entry.oid] {
-				version.State, version.Fingerprint, version.Error = "unavailable", "", "This file version is unavailable on this computer."
+				version.State, version.Mode, version.Fingerprint, version.Error = "unavailable", "", "", "This file version is unavailable on this computer."
 			}
 		}
 		checkLocalMergeSide(&file.Current, conflict.current)
