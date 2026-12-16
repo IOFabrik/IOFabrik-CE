@@ -142,6 +142,9 @@ func (g *GitService) EnsureChangeRequestSnapshotsLocal(
 	})
 	defer func() { done(snapshotResult, nil) }()
 
+	if mergeRepositoryOverridden() {
+		return changeRequestSnapshotFailure(GitHubChangeRequestErrorSnapshotUnavailable, reviewEnvironmentError)
+	}
 	baseRefName = strings.TrimSpace(baseRefName)
 	expectedHeadOID = strings.TrimSpace(expectedHeadOID)
 
@@ -290,6 +293,9 @@ func (g *GitService) EnsureChangeRequestFileContent(
 	})
 	defer func() { done(contentResult, nil) }()
 
+	if mergeRepositoryOverridden() {
+		return ChangeRequestFileContentResult{ErrorCode: GitHubChangeRequestErrorSnapshotUnavailable, Error: reviewEnvironmentError, MaxSizeBytes: maxViewerBytes}
+	}
 	if strings.TrimSpace(repoPath) == "" {
 		return ChangeRequestFileContentResult{
 			Error:        "Repository path is required",
@@ -389,6 +395,9 @@ func (g *GitService) inspectChangeRequestFileSide(repoPath string, ref string, p
 // ReadChangeRequestMedia reads a captured blob or its verified local LFS
 // payload. The current checkout's attributes and smudge filters do not apply.
 func (g *GitService) ReadChangeRequestMedia(ctx context.Context, repoPath, ref, path string) FileBase64Result {
+	if mergeRepositoryOverridden() {
+		return FileBase64Result{Error: reviewEnvironmentError}
+	}
 	failed := FileBase64Result{Error: "Could not verify this file. Try again or open the Change Request on GitHub."}
 	name, err := comparisonPath(repoPath, path)
 	if err != nil || name != path || (len(ref) != 40 && len(ref) != 64) {
