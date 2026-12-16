@@ -27,6 +27,9 @@ type LocalRecoveryReview struct {
 }
 
 func (g *GitService) GetLocalRecovery(repo string) LocalRecoveryReview {
+	if mergeRepositoryOverridden() {
+		return LocalRecoveryReview{Error: reviewEnvironmentError, Files: []SessionReviewFile{}}
+	}
 	release := sharedRepositoryCoordinator.lockRepo(repo)
 	defer release()
 	state := g.GetMergeState(repo)

@@ -1,8 +1,10 @@
 package services
 
 import (
+	"bufio"
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -58,6 +60,10 @@ func (s *IntegrationSessionService) PrepareLocalMergeReview(repoPath, expectedSo
 	generation := s.localMergeGeneration
 	s.mu.Unlock()
 	review := LocalMergeReview{SourceBranch: expectedSourceBranch, TargetBranch: targetBranch, Files: []LocalMergeFile{}}
+	if mergeRepositoryOverridden() {
+		review.Status = localMergeStatus("blocked", "repository_override", localMergeEnvironmentError)
+		return review
+	}
 	runner := s.git.forMergeRead()
 	sourceRef := localMergeBranchPrefix + expectedSourceBranch
 	targetRef := localMergeBranchPrefix + targetBranch
@@ -98,7 +104,7 @@ func (s *IntegrationSessionService) PrepareLocalMergeReview(repoPath, expectedSo
 		return review
 	}
 	draft.review.ID = id
-	draft.review.Status = draft.status(runner, draft.prepared.Tree)
+	draft.review.Status = s.checkLocalMerge(draft, draft.prepared.Tree)
 	if draft.review.Status.State == "stale" {
 		review.Status = draft.review.Status
 		return review
@@ -118,12 +124,15 @@ func (s *IntegrationSessionService) GetLocalMergeReviewStatus(repoPath, reviewID
 	if completed != nil {
 		return *completed
 	}
-	return draft.status(s.git.forMergeRead(), draft.prepared.Tree)
+	return s.checkLocalMerge(draft, draft.prepared.Tree)
 }
 
 // ApplyLocalMergeReview saves the prepared result as one commit on the reviewed
 // target. Only that local branch changes, and only if both branch tips still match.
 func (s *IntegrationSessionService) ApplyLocalMergeReview(repoPath, reviewID string, choices []LocalMergeChoice) LocalMergeReviewStatus {
+	if mergeRepositoryOverridden() {
+		return localMergeStatus("blocked", "repository_override", localMergeEnvironmentError)
+	}
 	release := sharedRepositoryCoordinator.lockRepo(repoPath)
 	defer release()
 	draft, completed := s.localMergeDraft(repoPath, reviewID)
@@ -140,7 +149,7 @@ func (s *IntegrationSessionService) ApplyLocalMergeReview(repoPath, reviewID str
 	}
 	defer unlock()
 	runner := s.git.forMergeRead()
-	if status := draft.status(runner, draft.prepared.Tree); status.State != "ready" {
+	if status := s.checkLocalMerge(draft, draft.prepared.Tree); status.State != "ready" {
 		return status
 	}
 	tree, failure := draft.resolveTree(runner, choices)
@@ -149,7 +158,7 @@ func (s *IntegrationSessionService) ApplyLocalMergeReview(repoPath, reviewID str
 	}
 	var status LocalMergeReviewStatus
 	if tree == draft.prepared.TargetTree {
-		if status = draft.status(runner, tree); status.State != "ready" {
+		if status = s.checkLocalMerge(draft, tree); status.State != "ready" {
 			return status
 		}
 		status = localMergeStatus("noop", "", "The reviewed result has no changes to save.")
@@ -159,16 +168,12 @@ func (s *IntegrationSessionService) ApplyLocalMergeReview(repoPath, reviewID str
 		if !commit.Success || strings.TrimSpace(commit.Stdout) == "" {
 			return localMergeStatus("error", "commit_failed", "The result could not be saved. Check your Git author settings and try again.")
 		}
-		if status = draft.status(runner, tree); status.State != "ready" {
+		if status = s.checkLocalMerge(draft, tree); status.State != "ready" {
 			return status
 		}
 		result := strings.TrimSpace(commit.Stdout)
-		// The transaction rechecks the two refs together, including changes made
-		// by a different Git process that does not share the app's repository lock.
-		commands := fmt.Sprintf("option no-deref\x00verify %s\x00%s\x00option no-deref\x00update %s\x00%s\x00%s\x00",
-			draft.sourceRef, draft.review.SourceRevision, draft.targetRef, result, draft.review.TargetRevision)
-		if !runner.RunGitWithStdin(draft.repoPath, commands, "update-ref", "-m", message, "--stdin", "-z").Success {
-			if status = draft.status(runner, tree); status.State != "ready" {
+		if !draft.advanceTarget(runner, message, result) {
+			if status = s.checkLocalMerge(draft, tree); status.State != "ready" {
 				return status
 			}
 			return localMergeStatus("blocked", "ref_locked", "The target branch is busy. Wait for the other operation to finish, then try again.")
@@ -181,6 +186,57 @@ func (s *IntegrationSessionService) ApplyLocalMergeReview(repoPath, reviewID str
 	s.localMergeReviews[reviewID] = &localMergeDraft{repoKey: draft.repoKey, completed: &status}
 	s.mu.Unlock()
 	return status
+}
+
+// Git locks HEAD and its referent when preparing a verification of HEAD.
+// Check the symbolic name while those locks and the target lock are held.
+// Checking the OID alone would allow a switch to another branch at the same tip.
+func (d *localMergeDraft) advanceTarget(runner *CommandRunner, message, result string) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), runner.Timeout)
+	defer cancel()
+	input, commands, err := os.Pipe()
+	if err != nil {
+		return false
+	}
+	replies, output := io.Pipe()
+	done := make(chan bool, 1)
+	go func() {
+		update := runner.runWithInput(ctx, d.repoPath, input, output, io.Discard, GitPath(),
+			"update-ref", "-m", message, "--stdin", "-z")
+		_ = input.Close()
+		_ = output.Close()
+		done <- update.Success
+	}()
+
+	// An explicit start makes Git abort on EOF, including a lost reply.
+	_, err = fmt.Fprintf(commands, "start\x00verify HEAD\x00%s\x00option no-deref\x00update %s\x00%s\x00%s\x00prepare\x00",
+		d.review.SourceRevision, d.targetRef, result, d.review.TargetRevision)
+	scanner := bufio.NewScanner(replies)
+	ready := err == nil && scanner.Scan() && scanner.Text() == "start: ok" &&
+		scanner.Scan() && scanner.Text() == "prepare: ok"
+	commit := ready && localMergeHead(runner, d.repoPath) == d.sourceRef &&
+		localMergeBranchRevision(runner, d.repoPath, d.sourceRef) == d.review.SourceRevision &&
+		localMergeBranchRevision(runner, d.repoPath, d.targetRef) == d.review.TargetRevision
+	if commit {
+		// A sibling checkout can take the target without moving either tip.
+		occupied, checkErr := d.targetInUse(runner)
+		commit = checkErr == nil && !occupied
+	}
+	if commit {
+		_, err = io.WriteString(commands, "commit\x00")
+	} else if ready {
+		_, _ = io.WriteString(commands, "abort\x00")
+	}
+	_ = commands.Close()
+	_, _ = io.Copy(io.Discard, replies)
+	_ = replies.Close()
+	success := <-done
+	if !commit {
+		return false
+	}
+	// Git can lose its reply after updating the ref. Only accept the exact
+	// commit we asked it to save, so retrying returns the same result.
+	return success && err == nil || localMergeBranchRevision(runner, d.repoPath, d.targetRef) == result
 }
 
 func (s *IntegrationSessionService) localMergeDraft(repoPath, reviewID string) (*localMergeDraft, *LocalMergeReviewStatus) {
@@ -231,7 +287,11 @@ func localMergeBranchRevision(runner *CommandRunner, repoPath, ref string) strin
 	return localMergeRevision(runner, repoPath, ref, "commit")
 }
 
-func (d *localMergeDraft) status(runner *CommandRunner, resultTree string) LocalMergeReviewStatus {
+func (s *IntegrationSessionService) checkLocalMerge(d *localMergeDraft, resultTree string) LocalMergeReviewStatus {
+	if mergeRepositoryOverridden() {
+		return localMergeStatus("blocked", "repository_override", localMergeEnvironmentError)
+	}
+	runner := s.git.forMergeRead()
 	checkoutChanged := func() LocalMergeReviewStatus {
 		return localMergeStatus("stale", "checkout_changed", "The open project is on a different branch. Switch back to the source branch to review this merge.")
 	}
@@ -247,22 +307,51 @@ func (d *localMergeDraft) status(runner *CommandRunner, resultTree string) Local
 	if !runner.RunGit(d.repoPath, "rev-list", "--objects", "--count", "--missing=error", resultTree, "--").Success {
 		return localMergeStatus("stale", "result_unavailable", "The prepared result is unavailable. Refresh the review before merging.")
 	}
+	dirty := func() LocalMergeReviewStatus {
+		return localMergeStatus("blocked", "dirty", "Save or set aside the changes in the open project before merging.")
+	}
+	inProgress := func() LocalMergeReviewStatus {
+		return localMergeStatus("blocked", "operation_in_progress", "Another operation is in progress. Finish or cancel it before merging.")
+	}
+	unavailable := func() LocalMergeReviewStatus {
+		return localMergeStatus("blocked", "status_unavailable", "The open project's files could not be checked. Refresh the project before merging.")
+	}
 	ctx := context.Background()
 	git := GitService{runner: runner}
 	read, err := git.forLocalRead(ctx, d.repoPath)
 	if err != nil {
-		return localMergeStatus("blocked", "status_unavailable", "The open project's files could not be checked. Refresh the project before merging.")
+		return unavailable()
 	}
 	defer read.closeLocalRead()
+	// Status and Apply must agree on the active Sync, including one in
+	// a sibling working copy. Apply also holds the writer reservation.
+	identity, err := repositoryIdentity(runner, d.repoPath)
+	if err != nil {
+		return unavailable()
+	}
+	active, err := s.store.active(identity)
+	if err != nil {
+		return unavailable()
+	}
+	if active.SessionID != "" {
+		return inProgress()
+	}
 	if state := read.GetMergeState(d.repoPath); state.StuckType != "" {
-		return localMergeStatus("blocked", "operation_in_progress", "Another operation is in progress. Finish or cancel it before merging.")
+		return inProgress()
 	}
 	status := read.runner.RunGit(d.repoPath, "status", "--porcelain=v1", "-z", "--untracked-files=normal", "--ignore-submodules=none")
 	if !status.Success || read.comparisonFilterScope(ctx, d.repoPath, d.review.SourceRevision) != nil {
-		return localMergeStatus("blocked", "status_unavailable", "The open project's files could not be checked. Refresh the project before merging.")
+		return unavailable()
 	}
 	if status.Stdout != "" && !localMergeHasOnlyUnchangedLFSPayloads(ctx, read, d.repoPath, status.Stdout) {
-		return localMergeStatus("blocked", "dirty", "Save or set aside the changes in the open project before merging.")
+		return dirty()
+	}
+	hidden := localMergeHiddenStatus(read, d.repoPath, d.review.SourceRevision)
+	if !hidden.Success {
+		return unavailable()
+	}
+	if hidden.Stdout != "" && !localMergeHasOnlyUnchangedLFSPayloads(ctx, read, d.repoPath, hidden.Stdout) {
+		return dirty()
 	}
 	occupied, err := d.targetInUse(runner)
 	// A checkout can move to another branch at the same commit while we
@@ -326,6 +415,48 @@ func (d *localMergeDraft) targetInUse(runner *CommandRunner) (bool, error) {
 	return false, nil
 }
 
+// Git status trusts assume-unchanged and skip-worktree. When either is set,
+// recheck against the saved tree with a fresh index in this private read view.
+// Intentionally absent sparse paths need no working copy.
+func localMergeHiddenStatus(read *GitService, repo, revision string) CommandResult {
+	list := read.runner.RunGit(repo, "ls-files", "-v", "-z")
+	if !list.Success {
+		return list
+	}
+	hidden := false
+	skipped := map[string]bool{}
+	for record := range strings.SplitSeq(list.Stdout, "\x00") {
+		if len(record) < 3 {
+			continue
+		}
+		switch record[0] {
+		case 'S', 's':
+			skipped[record[2:]] = true
+		case 'h':
+			hidden = true
+		}
+	}
+	if !hidden && len(skipped) == 0 {
+		return CommandResult{Success: true}
+	}
+	view := read.runner.readView
+	view.index = filepath.Join(view.directory, "check-index")
+	if result := read.runner.RunGit(repo, "read-tree", "--no-sparse-checkout", revision); !result.Success {
+		return result
+	}
+	result := read.runner.RunGit(repo, "status", "--porcelain=v1", "-z", "--untracked-files=no", "--ignore-submodules=none")
+	if result.Success && len(skipped) != 0 {
+		var changes strings.Builder
+		for record := range strings.SplitSeq(result.Stdout, "\x00") {
+			if path, deleted := strings.CutPrefix(record, " D "); record != "" && !(deleted && skipped[path]) {
+				changes.WriteString(record + "\x00")
+			}
+		}
+		result.Stdout = changes.String()
+	}
+	return result
+}
+
 // In the filter-free status view an untouched LFS payload can appear modified
 // when Git has to recheck its stats. Prove byte identity against the indexed
 // pointer before ignoring that specific unstaged change.
@@ -338,7 +469,7 @@ func localMergeHasOnlyUnchangedLFSPayloads(ctx context.Context, read *GitService
 		}
 		paths[path] = ""
 	}
-	raw := read.comparisonGit(ctx, repo, "diff", "--raw", "--no-abbrev", "--no-renames", "--no-ext-diff",
+	raw := read.comparisonGit(ctx, repo, "diff", "--raw", "--diff-filter=M", "--no-abbrev", "--no-renames", "--no-ext-diff",
 		"--no-textconv", "--ignore-submodules=none", "-z", "--")
 	if !raw.Success {
 		return false

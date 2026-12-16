@@ -558,6 +558,9 @@ func refreshReviewVersions(git *CommandRunner, session integrationSession) error
 // GetSessionReview returns immutable file identities, including when a later
 // external edit has paused the operation. Only the selected diff is loaded.
 func (s *IntegrationSessionService) GetSessionReview(id string) SessionReview {
+	if mergeRepositoryOverridden() {
+		return SessionReview{Error: reviewEnvironmentError, Files: []SessionReviewFile{}}
+	}
 	session, err := s.store.load(id)
 	if err != nil {
 		return SessionReview{Error: reviewUnreadable, Files: []SessionReviewFile{}}

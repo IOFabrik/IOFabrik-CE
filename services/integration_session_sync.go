@@ -290,6 +290,9 @@ func unmodifiedSyncHistory(git *CommandRunner, repo string) bool {
 }
 
 func cleanForSync(git *CommandRunner, repo string) error {
+	if mergeRepositoryOverridden() {
+		return fmt.Errorf(reviewEnvironmentError)
+	}
 	if !unmodifiedSyncHistory(git, repo) {
 		return fmt.Errorf("Sync needs the original branch history. Check this project for replacement commits or grafts.")
 	}

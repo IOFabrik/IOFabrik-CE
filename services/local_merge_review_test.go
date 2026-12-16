@@ -112,6 +112,83 @@ func TestLocalMergeReviewSavesVerifiedWholeBranch(t *testing.T) {
 	}
 }
 
+func TestLocalMergeReviewProtectsSavedSyncResult(t *testing.T) {
+	service := newTestIntegrationService(t)
+	repo := newFeatureBranchRepo(t)
+	commitFileAt(t, repo, "feature.txt", "feature\n", "new work")
+	target := revParse(t, repo, "main")
+	review := service.PrepareLocalMergeReview(repo, "feature", "main")
+	if review.Status.State != "ready" {
+		t.Fatal(review.Status)
+	}
+
+	// A Sync can reserve the common repository after this review opened.
+	id, err := newIntegrationSessionID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	session := integrationSession{
+		SessionID: id, RepositoryCommonDir: repositoryLockKey(service.git, repo), OpenProjectPath: repo,
+		UpdateKind: integrationUpdateKindDefaultSync, State: integrationStateUpdated,
+		SourceRef: "refs/heads/main", FeatureOIDAfterMerge: target, WorktreeID: reviewWorktreeID(service.git, repo),
+	}
+	if err := service.store.save(session); err != nil {
+		t.Fatal(err)
+	}
+	before := localReviewBytes(t, repo, ".git/HEAD", ".git/index", "feature.txt")
+	status := service.GetLocalMergeReviewStatus(repo, review.ID)
+	result := service.ApplyLocalMergeReview(repo, review.ID, nil)
+	if status.Reason != "operation_in_progress" || result.Reason != status.Reason {
+		t.Fatalf("saved Sync result was not protected: status=%+v apply=%+v", status, result)
+	}
+	if revParse(t, repo, "main") != target || !service.GetSessionState(id).Active ||
+		before != localReviewBytes(t, repo, ".git/HEAD", ".git/index", "feature.txt") {
+		t.Fatal("merge changed the project or invalidated Continue Sync")
+	}
+	if result := service.CancelSession(id, "saved"); !result.Success {
+		t.Fatal(result)
+	}
+	if result := service.ApplyLocalMergeReview(repo, review.ID, nil); result.State != "applied" {
+		t.Fatalf("completed Sync still blocks the merge: %+v", result)
+	}
+}
+
+func TestLocalMergeReviewChecksHiddenEditsWithoutChangingIndex(t *testing.T) {
+	for _, flag := range []string{"--assume-unchanged", "--skip-worktree"} {
+		t.Run(flag, func(t *testing.T) {
+			repo := newFeatureBranchRepo(t)
+			service := newTestIntegrationService(t)
+			commitFileAt(t, repo, "file.txt", "saved\n", "new work")
+			runGitCmd(t, repo, "update-index", flag, "file.txt")
+			before := localReviewBytes(t, repo, ".git/index", ".git/HEAD")
+			review := service.PrepareLocalMergeReview(repo, "feature", "main")
+			if review.Status.State != "ready" {
+				t.Fatalf("clean file blocked: %+v", review.Status)
+			}
+			if flag == "--skip-worktree" {
+				if err := os.Remove(filepath.Join(repo, "file.txt")); err != nil {
+					t.Fatal(err)
+				}
+				if status := service.GetLocalMergeReviewStatus(repo, review.ID); status.State != "ready" {
+					t.Fatalf("intentionally absent file blocked: %+v", status)
+				}
+			}
+			writeWorkingFile(t, repo, "file.txt", "unsaved\n")
+			modified := localReviewBytes(t, repo, "file.txt")
+			if status := service.GetLocalMergeReviewStatus(repo, review.ID); status.Reason != "dirty" {
+				t.Fatalf("missed hidden edit: %+v", status)
+			}
+			if result := service.ApplyLocalMergeReview(repo, review.ID, nil); result.Reason != "dirty" {
+				t.Fatalf("applied with hidden edit: %+v", result)
+			}
+			if before != localReviewBytes(t, repo, ".git/index", ".git/HEAD") || revParse(t, repo, "main") != review.TargetRevision ||
+				localReviewBytes(t, repo, "file.txt") != modified {
+				t.Fatal("checking hidden files changed the project")
+			}
+		})
+	}
+}
+
 func TestLocalMergeReviewProtectsInterruptedMerge(t *testing.T) {
 	service := newTestIntegrationService(t)
 	repo := newFeatureBranchRepo(t)
@@ -366,31 +443,50 @@ func TestLocalMergeReviewRefusesSymbolicBranches(t *testing.T) {
 	}
 }
 
-func TestLocalMergeReviewRechecksCheckoutAfterValidatingResult(t *testing.T) {
+func TestLocalMergeReviewRejectsInheritedGitPaths(t *testing.T) {
+	repo := newFeatureBranchRepo(t)
+	commitFileAt(t, repo, "file.txt", "work\n", "new work")
+	other := filepath.Join(t.TempDir(), "other")
+	runGitCmd(t, repo, "clone", "--no-local", repo, other)
+	runGitCmd(t, other, "branch", "main", "origin/main")
+	runGitCmd(t, other, "branch", "only-in-other")
+	service := newTestIntegrationService(t)
+	review := service.PrepareLocalMergeReview(repo, "feature", "main")
+	if review.Status.State != "ready" {
+		t.Fatal(review.Status)
+	}
+	for key, path := range map[string]string{
+		"GIT_DIR":        filepath.Join(other, ".git"),
+		"GIT_INDEX_FILE": filepath.Join(other, ".git", "index"),
+	} {
+		t.Run(key, func(t *testing.T) {
+			t.Setenv(key, path)
+			if branches := service.GetLocalMergeBranches(repo); branches.Error == "" || len(branches.Targets) != 0 {
+				t.Fatalf("discovered branches through %s: %+v", key, branches)
+			}
+			if plan, err := prepareMergeTree(service.git, repo, review.TargetRevision, review.SourceRevision); err == nil || plan != nil {
+				t.Fatalf("prepared through %s", key)
+			}
+			if status := service.GetLocalMergeReviewStatus(repo, review.ID); status.State != "blocked" {
+				t.Fatalf("ready through %s: %+v", key, status)
+			}
+			if result := service.ApplyLocalMergeReview(repo, review.ID, nil); result.State != "blocked" {
+				t.Fatalf("applied through %s: %+v", key, result)
+			}
+		})
+	}
+	if revParse(t, other, "main") != review.TargetRevision || revParse(t, repo, "main") != review.TargetRevision {
+		t.Fatal("merge moved a target through inherited Git paths")
+	}
+}
+
+func wrapLocalMergeGit(t *testing.T, script string) {
+	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("the Git wrapper uses a POSIX shell")
 	}
-	service := newTestIntegrationService(t)
-	repo := newFeatureBranchRepo(t)
-	commitFileAt(t, repo, "shared.txt", "saved\n", "change")
-	runGitCmd(t, repo, "branch", "other", "HEAD")
-	review := service.PrepareLocalMergeReview(repo, "feature", "main")
-	if review.Status.State != "ready" {
-		t.Fatalf("prepare: %+v", review.Status)
-	}
-	dir := t.TempDir()
 	t.Setenv("MERGE_REVIEW_GIT", GitPath())
-	t.Setenv("MERGE_REVIEW_MARKER", filepath.Join(dir, "created"))
-	wrapper := filepath.Join(dir, "git")
-	// Switch to another branch at the same commit during the final checks.
-	// Both reviewed branch tips and every working file still match.
-	script := `#!/bin/sh
-if [ "$1" = commit-tree ]; then touch "$MERGE_REVIEW_MARKER"; fi
-if [ "$1 $2" = "worktree list" ] && [ -f "$MERGE_REVIEW_MARKER" ]; then
-  "$MERGE_REVIEW_GIT" symbolic-ref HEAD refs/heads/other || exit 1
-fi
-exec "$MERGE_REVIEW_GIT" "$@"
-`
+	wrapper := filepath.Join(t.TempDir(), "git")
 	if err := os.WriteFile(wrapper, []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -398,10 +494,85 @@ exec "$MERGE_REVIEW_GIT" "$@"
 	resolvedGit = wrapper
 	resolveMu.Unlock()
 	t.Cleanup(RefreshCLIPaths)
-	got := service.ApplyLocalMergeReview(repo, review.ID, nil)
-	if got.Reason != "checkout_changed" || revParse(t, repo, "main") != review.TargetRevision ||
-		strings.TrimSpace(runGitOutput(t, repo, "branch", "--show-current")) != "other" {
-		t.Fatalf("checkout moved during final validation: %+v", got)
+}
+
+func TestLocalMergeReviewRechecksCheckoutAfterValidatingResult(t *testing.T) {
+	for _, tc := range []struct {
+		at, branch string
+		linked     bool
+	}{
+		{"worktree list", "other", false},
+		{"update-ref", "main", false},
+		{"update-ref", "other", false},
+		{"update-ref", "main", true},
+	} {
+		t.Run(fmt.Sprintf("%s/%s/linked=%t", tc.at, tc.branch, tc.linked), func(t *testing.T) {
+			service := newTestIntegrationService(t)
+			repo := newFeatureBranchRepo(t)
+			commitFileAt(t, repo, "shared.txt", "saved\n", "change")
+			runGitCmd(t, repo, "branch", "other", "HEAD")
+			checkout, reason := repo, "checkout_changed"
+			if tc.linked {
+				checkout, reason = filepath.Join(t.TempDir(), "other copy"), "target_open_elsewhere"
+				runGitCmd(t, repo, "worktree", "add", checkout, "other")
+			}
+			review := service.PrepareLocalMergeReview(repo, "feature", "main")
+			if review.Status.State != "ready" {
+				t.Fatalf("prepare: %+v", review.Status)
+			}
+			t.Setenv("MERGE_REVIEW_MARKER", filepath.Join(t.TempDir(), "created"))
+			t.Setenv("MERGE_REVIEW_AT", tc.at)
+			t.Setenv("MERGE_REVIEW_BRANCH", tc.branch)
+			t.Setenv("MERGE_REVIEW_CHECKOUT", checkout)
+			// Switch after commit-tree, including just before update-ref starts.
+			// "other" keeps both reviewed tips and all working files unchanged.
+			wrapLocalMergeGit(t, `#!/bin/sh
+if [ "$1" = commit-tree ]; then touch "$MERGE_REVIEW_MARKER"; fi
+if [ -f "$MERGE_REVIEW_MARKER" ] && { [ "$1" = "$MERGE_REVIEW_AT" ] || [ "$1 $2" = "$MERGE_REVIEW_AT" ]; }; then
+  "$MERGE_REVIEW_GIT" -C "$MERGE_REVIEW_CHECKOUT" switch "$MERGE_REVIEW_BRANCH" </dev/null || exit 1
+fi
+exec "$MERGE_REVIEW_GIT" "$@"
+`)
+			got := service.ApplyLocalMergeReview(repo, review.ID, nil)
+			if got.Reason != reason || revParse(t, repo, "main") != review.TargetRevision ||
+				localMergeHead(service.git, checkout) != "refs/heads/"+tc.branch || runGitOutput(t, checkout, "status", "--porcelain") != "" {
+				t.Fatalf("checkout moved during final validation: %+v", got)
+			}
+		})
+	}
+}
+
+func TestLocalMergeReviewReconcilesUncertainRefUpdate(t *testing.T) {
+	for _, phase := range []string{"before", "after"} {
+		t.Run(phase, func(t *testing.T) {
+			service := newTestIntegrationService(t)
+			repo := newFeatureBranchRepo(t)
+			commitFileAt(t, repo, "shared.txt", "saved\n", "change")
+			review := service.PrepareLocalMergeReview(repo, "feature", "main")
+			if review.Status.State != "ready" {
+				t.Fatal(review.Status)
+			}
+			t.Setenv("MERGE_REVIEW_FAIL", phase)
+			wrapLocalMergeGit(t, `#!/bin/sh
+if [ "$1" = update-ref ]; then
+  if [ "$MERGE_REVIEW_FAIL" = after ]; then "$MERGE_REVIEW_GIT" "$@"; fi
+  exit 1
+fi
+exec "$MERGE_REVIEW_GIT" "$@"
+`)
+			got := service.ApplyLocalMergeReview(repo, review.ID, nil)
+			if phase == "before" {
+				if got.Reason != "ref_locked" || revParse(t, repo, "main") != review.TargetRevision {
+					t.Fatalf("early failure was treated as a save: %+v", got)
+				}
+				return
+			}
+			if got.State != "applied" || got.ResultRevision != revParse(t, repo, "main") ||
+				revParse(t, repo, "main^") != review.TargetRevision || service.GetLocalMergeReviewStatus(repo, review.ID) != got ||
+				service.ApplyLocalMergeReview(repo, review.ID, nil) != got {
+				t.Fatalf("lost the completed squash after Git returned an error: %+v", got)
+			}
+		})
 	}
 }
 

@@ -6,12 +6,16 @@ import (
 )
 
 const reviewStoreUnavailable = "IOFabrik couldn't verify which review owns this project. Check local review storage before trying again."
+const reviewEnvironmentError = "Git settings from the launch environment override the project folder or index. Restart IOFabrik without those settings and reopen the project."
 const reviewBusy = "Another operation is using this project. Wait for it to finish, then try again."
 
 // The same OS lock protects the gap between checking for a session and
 // writing the project in every app process. The saved record reserves the
 // repository between actions. Never keep a file descriptor open for review.
 func (s *integrationSessionStore) lockWriter(identity string) (func(), error) {
+	if mergeRepositoryOverridden() {
+		return nil, fmt.Errorf(reviewEnvironmentError)
+	}
 	if !filepath.IsAbs(identity) {
 		return nil, fmt.Errorf(reviewStoreUnavailable)
 	}
@@ -158,7 +162,7 @@ func (s *IntegrationSessionService) reserveWriter(repo string, recovery bool) (f
 
 func reviewActionError(err error) string {
 	switch err.Error() {
-	case reviewStoreUnavailable, reviewBusy, reviewChanged:
+	case reviewStoreUnavailable, reviewBusy, reviewChanged, reviewEnvironmentError:
 		return err.Error()
 	}
 	return reviewUnreadable

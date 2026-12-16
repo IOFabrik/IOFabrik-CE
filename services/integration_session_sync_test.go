@@ -1695,3 +1695,48 @@ func TestSyncFirstPublishWithStaleNarrowTracking(t *testing.T) {
 		})
 	}
 }
+
+func TestSyncAndRecoveryRejectInheritedIndex(t *testing.T) {
+	s, f, session := pausedSync(t)
+	id := session.SessionID
+	review := s.GetSessionReview(id)
+	if !s.SaveSessionChoice(id, review.Revision, "shared.txt", "incoming", "").Success {
+		t.Fatal("choice")
+	}
+	before := revParse(t, f.local, "HEAD")
+	other := newDefaultSyncFixture(t, true)
+	preview := s.PrepareSync(other.local)
+	if preview.Error != "" {
+		t.Fatal(preview.Error)
+	}
+	for _, repo := range []string{other.local, f.local} {
+		t.Run(filepath.Base(repo), func(t *testing.T) {
+			index, err := os.ReadFile(filepath.Join(repo, ".git", "index"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			copy := filepath.Join(t.TempDir(), "index")
+			if err := os.WriteFile(copy, index, 0600); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("GIT_INDEX_FILE", copy)
+			if repo == other.local {
+				if s.PrepareSync(repo).Error == "" {
+					t.Error("Sync accepted an alternate index")
+				}
+				if r := s.syncProject(repo, preview.Revision, true, func(syncTarget, ...string) CommandResult {
+					t.Fatal("started a transfer using the wrong index")
+					return CommandResult{}
+				}); r.Success {
+					t.Fatal(r)
+				}
+			} else if s.GetSessionReview(id).Error != reviewEnvironmentError || s.FinishSession(id, "incoming").Success ||
+				s.CancelSession(id, "draft", "incoming").Success || revParse(t, repo, "HEAD") != before {
+				t.Fatal("accepted the review against a different index")
+			}
+		})
+	}
+	if !s.CancelSession(id, "draft", "incoming").Success {
+		t.Fatal("could not resume the original draft")
+	}
+}

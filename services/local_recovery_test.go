@@ -97,7 +97,7 @@ func TestLocalMergeCannotApplyDuringLinkedSync(t *testing.T) {
 	runGitCmd(t, linked, "branch", "destination", "HEAD^")
 	before, remote := revParse(t, linked, "destination"), revParse(t, f.remote, "release")
 	review := s.PrepareLocalMergeReview(linked, "other", "destination")
-	if review.Status.State != "ready" {
+	if review.ID == "" || review.Status.State != "blocked" || review.Status.Reason != "operation_in_progress" {
 		t.Fatal(review.Status)
 	}
 	if r := s.ApplyLocalMergeReview(linked, review.ID, nil); r.Success || r.Reason != "operation_in_progress" || revParse(t, linked, "destination") != before {
