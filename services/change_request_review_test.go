@@ -73,6 +73,19 @@ func TestChangeRequestReviewPreservesPendingACDGeneration(t *testing.T) {
 	}
 }
 
+func TestChangeRequestReviewRejectsRedirectedRepository(t *testing.T) {
+	fixture := newChangeRequestFixture(t)
+	project := t.TempDir()
+	t.Setenv("GIT_DIR", filepath.Join(fixture.ConsumerPath, ".git"))
+	svc := newReviewTestService(t)
+	if result := svc.EnsureChangeRequestSnapshotsLocal(project, 12, "main", fixture.HeadOID, false); result.Success {
+		t.Fatal("opened a review using a different project's Git directory")
+	}
+	if result := svc.RecoverChangeRequestReviews(project); result.Success {
+		t.Fatal("allowed recovery to clean a different project's review refs")
+	}
+}
+
 func TestChangeRequestReviewOwnsExactCapture(t *testing.T) {
 	f := newChangeRequestFixture(t)
 	project := f.ConsumerPath

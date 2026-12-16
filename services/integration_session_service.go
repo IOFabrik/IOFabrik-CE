@@ -140,16 +140,6 @@ func (s *IntegrationSessionService) GetSessionState(sessionID string) Integratio
 	return s.snapshot(session)
 }
 
-// The administrative directory stays put when Git moves a linked worktree.
-func reviewWorktreeID(git gitAdminPathRunner, repo string) string {
-	dir, err := gitDirPath(git, repo)
-	if err != nil {
-		return ""
-	}
-	id, _ := previewFileIdentity(dir)
-	return id
-}
-
 // Follow an existing registration, never a lookalike checkout. An offline
 // registered owner retains its review. Only a confirmed removal can be closed.
 func reviewLocation(git gitAdminPathRunner, session integrationSession) (path string, removed bool) {
