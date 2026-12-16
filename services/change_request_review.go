@@ -141,6 +141,9 @@ func (g *GitService) disposeChangeRequestReview(review *changeRequestReview) Ope
 // RecoverChangeRequestReviews runs on project open. Leave unmarked refs,
 // unknown marker formats and reviews held by another instance untouched.
 func (g *GitService) RecoverChangeRequestReviews(repoPath string) OperationResult {
+	if mergeRepositoryOverridden() {
+		return failedOp(reviewEnvironmentError)
+	}
 	failed := failedOp("Could not check temporary review data. Reopen the project to try again.")
 	if strings.TrimSpace(repoPath) == "" {
 		return failed

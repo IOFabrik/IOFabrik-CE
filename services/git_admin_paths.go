@@ -60,6 +60,16 @@ func gitDirPath(runner gitAdminPathRunner, repoPath string) (string, error) {
 	return singleGitRevParsePath(runner, repoPath, "--git-dir")
 }
 
+// The administrative directory stays put when Git moves a linked worktree.
+func reviewWorktreeID(git gitAdminPathRunner, repo string) string {
+	dir, err := gitDirPath(git, repo)
+	if err != nil {
+		return ""
+	}
+	id, _ := previewFileIdentity(dir)
+	return id
+}
+
 // gitCommonDirPath returns the administrative directory shared by every
 // worktree of the repository. It is the repository's identity.
 func gitCommonDirPath(runner gitAdminPathRunner, repoPath string) (string, error) {

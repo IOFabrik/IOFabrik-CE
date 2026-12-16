@@ -219,6 +219,31 @@ func TestLocalMergeReviewProtectsInterruptedMerge(t *testing.T) {
 	}
 }
 
+func TestLocalMergeReviewRejectsReplacementCheckout(t *testing.T) {
+	service := newTestIntegrationService(t)
+	repo := newFeatureBranchRepo(t)
+	commitFileAt(t, repo, "feature.txt", "saved feature\n", "feature edit")
+	review := service.PrepareLocalMergeReview(repo, "feature", "main")
+	if review.Status.State != "ready" {
+		t.Fatal(review.Status)
+	}
+
+	// A replacement can have the same path, branch names, tips and objects.
+	original := repo + "-original"
+	if err := os.Rename(repo, original); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(original) })
+	if err := os.CopyFS(repo, os.DirFS(original)); err != nil {
+		t.Fatal(err)
+	}
+	status := service.GetLocalMergeReviewStatus(repo, review.ID)
+	applied := service.ApplyLocalMergeReview(repo, review.ID, nil)
+	if status.State != "stale" || applied.State != "stale" || revParse(t, repo, "main") != review.TargetRevision {
+		t.Fatalf("replacement accepted old review: status=%+v apply=%+v", status, applied)
+	}
+}
+
 func TestLocalMergeReviewRechecksCheckoutAndBothRefs(t *testing.T) {
 	service := newTestIntegrationService(t)
 	repo := newFeatureBranchRepo(t)
