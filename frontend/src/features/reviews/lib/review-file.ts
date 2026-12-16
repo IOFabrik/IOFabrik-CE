@@ -14,7 +14,7 @@ export function reviewVersion(side: LocalMergeVersion, fallback: string): Review
 // pinned sides with their base, including any previous path from a rename.
 export function reviewFile(file: Omit<LocalMergeFile, 'status'> & { status?: string }): ReviewFile {
   const { path, conflicted, status } = file;
-  const previousPath = file.previousPath || (file.base.path !== path ? file.base.path : undefined);
+  const previousPath = file.previousPath || (conflicted && file.base.path !== path ? file.base.path : undefined);
   const current = reviewVersion(file.current, conflicted ? path : previousPath || path);
   const incoming = reviewVersion(file.incoming, path);
   return {
