@@ -813,7 +813,7 @@ describe('ReviewsPage', () => {
     expect(await screen.findByTestId('diff-renderer')).toHaveTextContent('common to head');
     const version = (ref: string) => ({ state: 'present', ref, path: 'logic.txt', fingerprint: ref });
     repoState.changeRequestMerge = {
-      conflictCount: 1, files: [{ path: 'logic.txt', conflict: {
+      conflictCount: 1, files: [{ path: 'logic.txt', before: version('common'), after: version('head'), conflict: {
         path: 'logic.txt', status: 'modified', conflicted: true,
         base: { ...version(''), state: 'unavailable' }, current: version('target'), incoming: version('head'),
       } }],
