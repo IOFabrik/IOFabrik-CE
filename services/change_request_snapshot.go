@@ -442,7 +442,7 @@ func (g *GitService) changeRequestTextPatch(repo string, old, current ChangeRequ
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), g.runner.Timeout)
 	defer cancel()
-	runner := (&IntegrationSessionService{git: g.runner}).localMergeRunner()
+	runner := g.runner.forMergeRead()
 	out := previewLimitedWriter{limit: maxTextViewerSize + 1}
 	diff := runner.runWithWriters(ctx, repo, &out, io.Discard, GitPath(),
 		"diff", "--no-ext-diff", "--no-textconv", "--no-color", "--unified=3",
@@ -526,7 +526,7 @@ func (g *GitService) ReadChangeRequestMedia(ctx context.Context, repoPath, ref, 
 	if _, err := hex.DecodeString(ref); err != nil {
 		return failed
 	}
-	read := GitService{runner: (&IntegrationSessionService{git: g.runner}).localMergeRunner()}
+	read := GitService{runner: g.runner.forMergeRead()}
 	entry := read.comparisonGit(ctx, repoPath, "ls-tree", "-l", "-z", ref, "--", ":(literal)"+name)
 	header, found, ok := strings.Cut(strings.TrimSuffix(entry.Stdout, "\x00"), "\t")
 	fields := strings.Fields(header)

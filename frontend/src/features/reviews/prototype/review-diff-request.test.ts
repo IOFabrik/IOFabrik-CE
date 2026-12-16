@@ -1,12 +1,20 @@
-import { describe, expect, it } from 'vitest';
+import { CancellablePromise } from '@wailsio/runtime';
+import { describe, expect, it, vi } from 'vitest';
 
-import { RawDiffResult } from '../../../../bindings/iofabrik/services/models';
+import { CaptureACDComparison, CaptureFileComparison } from '../../../../bindings/iofabrik/services/gitservice';
+import { ACDComparisonCapture, ACDComparisonFileDiff, ComparisonRevision, FileComparisonCapture, RawDiffResult } from '../../../../bindings/iofabrik/services/models';
 import '../../../viewers/registry/diff-builtins';
 import { resolveDiffViewer } from '../../../viewers/registry/diff-registry';
 import { binaryReviewFiles } from './review-binary-fixtures';
-import { reviewDiffRequests } from './review-diff-request';
+import { captureReviewComparisons, reviewDiffRequests } from './review-diff-request';
 import { galleryEdgeFiles } from './review-gallery-edge-fixtures';
 import type { ReviewFile, ReviewSubject } from './review-state';
+
+vi.mock('../../../../bindings/iofabrik/services/gitservice', async importOriginal => ({
+  ...await importOriginal<typeof import('../../../../bindings/iofabrik/services/gitservice')>(),
+  CaptureFileComparison: vi.fn(),
+  CaptureACDComparison: vi.fn(),
+}));
 
 const subject: ReviewSubject = {
   id: 'mixer-review',
@@ -150,4 +158,127 @@ describe('review diff requests', () => {
     expect(unavailable.request.newSide).toBeUndefined();
     expect(unavailable.error).toBe('Could not read the captured image.');
   });
+});
+
+it.each([
+  ['Controller.ACD', false],
+  ['Controller.preview/manifest.json', false],
+  ['Controller.preview/RSLogix5000Content/.gitattributes', false],
+  ['Controller.preview/RSLogix5000Content/Controller.xml', true],
+] as const)('requires Raw for %s only if the viewer offers that comparison', async (path, readable) => {
+  const capture = new ACDComparisonCapture();
+  capture.oldRevision.previewPath = capture.newRevision.previewPath = 'Controller.preview';
+  const revision = new ComparisonRevision({ path, state: 'present' });
+  capture.fileDiffs = [new ACDComparisonFileDiff({
+    oldRevision: revision, newRevision: revision,
+    fileDiff: new RawDiffResult({ binary: path.endsWith('.ACD') }),
+  })];
+  vi.mocked(CaptureACDComparison).mockImplementation(() => CancellablePromise.resolve(capture));
+  const version = (ref: string) => ({ state: 'present' as const, fingerprint: ref, ref, path: 'Controller.ACD' });
+  const pairs = await captureReviewComparisons('/project', {
+    ...textFile, format: 'acd', path: 'Controller.ACD', base: version('base'), current: version('target'), incoming: version('source'),
+  }, subject, new AbortController().signal);
+  expect(pairs.map(pair => pair.rawAvailable)).toEqual([readable, readable]);
+});
+
+it('keeps both captured L5X conflict panels in the PLC viewer after a file extension change', async () => {
+  const version = (ref: string, path: string) => ({ state: 'present' as const, fingerprint: ref, ref, path });
+  vi.mocked(CaptureFileComparison).mockImplementation(() => CancellablePromise.resolve(new FileComparisonCapture({
+    oldRevision: new ComparisonRevision({ state: 'present' }), newRevision: new ComparisonRevision({ state: 'present' }),
+  })));
+  const pairs = await captureReviewComparisons('/project', {
+    ...l5xFile, base: version('base', 'logic.L5X'), current: version('target', 'logic.L5X'), incoming: version('source', 'logic.txt'),
+  }, subject, new AbortController().signal);
+  expect(pairs.map(pair => resolveDiffViewer(pair.request)?.id)).toEqual(['l5x', 'l5x']);
+});
+
+it('requests the pinned L5X bytes again after an unavailable revision is restored', async () => {
+  const version = (ref: string) => ({ state: 'present' as const, fingerprint: ref, ref, path: 'logic.L5X' });
+  const capture = vi.mocked(CaptureFileComparison);
+  capture.mockClear();
+  capture.mockImplementationOnce(() => CancellablePromise.resolve(new FileComparisonCapture({
+    newRevision: new ComparisonRevision({ state: 'unavailable', error: 'The saved file is missing.' }),
+    fileDiff: new RawDiffResult({ hasError: true }),
+  }))).mockImplementation(() => CancellablePromise.resolve(new FileComparisonCapture({
+    newRevision: new ComparisonRevision({ state: 'present', content: '<Controller />' }),
+  })));
+  const load = () => captureReviewComparisons('/project', {
+    ...l5xFile, conflicted: false, current: version('target'), merged: version('result'),
+  }, subject, new AbortController().signal);
+  const [unavailable] = await load();
+  expect(unavailable.error).toBe('The saved file is missing.');
+  expect(unavailable.request.capture).toBeUndefined();
+  const [restored] = await load();
+  expect(restored.request.capture?.kind).toBe('l5x');
+  expect(restored.resultContent).toBe('<Controller />');
+  expect(capture.mock.calls[1]).toEqual(capture.mock.calls[0]);
+});
+
+it.each(binaryReviewFiles)('routes live $path conflicts and deletions using only captured bytes', async (file) => {
+  const viewer = file.path.endsWith('.pdf') ? 'pdf' : 'image';
+  const present = (ref: string) => ({ state: 'present' as const, fingerprint: ref, ref, path: file.path });
+  const revision = (ref: string, version: ReviewFile['base']) => {
+    if (version.state !== 'present' || !version.binary) throw new Error('Expected binary fixture data.');
+    const { base64Data, mimeType, size } = version.binary;
+    return new ComparisonRevision({ state: 'present', path: file.path, revision: ref,
+      binary: { success: true, data: base64Data, mimeType, size } });
+  };
+  vi.mocked(CaptureFileComparison).mockImplementation((_repo, pair) => CancellablePromise.resolve(new FileComparisonCapture({
+    oldRevision: revision('base', file.base),
+    newRevision: pair.newRef === 'target' ? new ComparisonRevision({ state: 'absent', path: file.path })
+      : revision('source', file.incoming),
+    fileDiff: new RawDiffResult({ binary: true }),
+  })));
+  const [deleted, changed] = await captureReviewComparisons('/project', {
+    ...file, conflicted: true, base: present('base'), incoming: present('source'),
+    current: { state: 'absent', fingerprint: 'absent', ref: 'target', path: file.path },
+  }, subject, new AbortController().signal);
+  expect(resolveDiffViewer(changed.request)?.id).toBe(viewer);
+  expect(resolveDiffViewer(deleted.request)?.id).toBe(viewer);
+  expect(changed.request.oldSide).toMatchObject({ kind: 'captured-binary', identity: 'base' });
+  expect(changed.request.newSide).toMatchObject({ kind: 'captured-binary', identity: 'source' });
+  expect(deleted.request.newSide).toEqual({ kind: 'missing', path: file.path });
+  expect(changed.request.repoPath).toBeUndefined();
+});
+
+it('shows the saved executable mode in a captured addition patch', async () => {
+  vi.mocked(CaptureFileComparison).mockImplementation(() => CancellablePromise.resolve(new FileComparisonCapture({
+    fileDiff: new RawDiffResult({ rawDiff: 'diff --git a/build.sh b/build.sh\nnew file mode 100644\n--- /dev/null\n' }),
+  })));
+  const [pair] = await captureReviewComparisons('/project', {
+    ...textFile, path: 'build.sh', status: 'added', conflicted: false,
+    current: { state: 'absent', fingerprint: 'absent', ref: 'target' },
+    merged: { state: 'present', fingerprint: '100755:1234', ref: 'result' },
+  }, subject, new AbortController().signal);
+  expect(pair.request.fileDiff).toMatchObject({ rawDiff: expect.stringContaining('new file mode 100755') });
+});
+
+it('uses one pinned Base for conflict panels and the prepared result for the clean diff', async () => {
+  const capture = vi.mocked(CaptureFileComparison);
+  capture.mockClear();
+  capture.mockImplementation(() => CancellablePromise.resolve(new FileComparisonCapture({
+    fileDiff: new RawDiffResult({ rawDiff: 'exact Git patch' }),
+    newRevision: new ComparisonRevision({ state: 'present', content: 'saved result' }),
+  })));
+  const base = { ...textFile.base, ref: 'base-commit', path: 'old.ini' };
+  const current = { ...textFile.current, ref: 'target-commit', path: 'target.ini' };
+  const incoming = { ...textFile.incoming, ref: 'source-commit', path: 'old.ini' };
+  const merged = { ...textFile.current, ref: 'result-tree', path: 'merged.ini' };
+  const signal = new AbortController().signal;
+
+  const conflict = await captureReviewComparisons('/project', { ...textFile, base, current, incoming }, subject, signal);
+  expect(conflict.map(side => side.heading)).toEqual(['Changes from main', 'Changes from mixer-controls']);
+  const [clean] = await captureReviewComparisons('/project', { ...textFile, base, current, incoming, merged, conflicted: false }, subject, signal);
+  expect(clean).toMatchObject({ resultContent: 'saved result', request: { fileDiff: { rawDiff: 'exact Git patch' } } });
+
+  const deleted = { state: 'absent' as const, fingerprint: 'absent', ref: current.ref, path: 'target.ini' };
+  await captureReviewComparisons('/project', { ...textFile, base, current: deleted, incoming }, subject, signal);
+
+  expect(capture.mock.calls).toEqual([
+    ['/project', { kind: 'local-merge', oldRef: 'base-commit', newRef: 'target-commit', oldPath: 'old.ini', path: 'target.ini', status: 'renamed' }],
+    ['/project', { kind: 'local-merge', oldRef: 'base-commit', newRef: 'source-commit', oldPath: 'old.ini', path: 'old.ini', status: 'modified' }],
+    ['/project', { kind: 'local-merge', oldRef: 'target-commit', newRef: 'result-tree', oldPath: 'target.ini', path: 'merged.ini', status: 'renamed' }],
+    ['/project', { kind: 'local-merge', oldRef: 'base-commit', newRef: 'target-commit', oldPath: 'old.ini', path: 'old.ini', status: 'deleted' }],
+    ['/project', { kind: 'local-merge', oldRef: 'base-commit', newRef: 'source-commit', oldPath: 'old.ini', path: 'old.ini', status: 'modified' }],
+  ]);
 });

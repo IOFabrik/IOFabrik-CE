@@ -33,28 +33,21 @@ func (g *GitService) PrepareChangeRequestMerge(repoPath string, snapshot ChangeR
 	if repoPath == "" || snapshot.Number <= 0 || snapshot.HeadOID == "" || snapshot.BaseTipOID == "" || snapshot.BaseOID == "" {
 		return failed
 	}
-	runner := (&IntegrationSessionService{git: g.runner}).localMergeRunner()
+	runner := g.runner.forMergeRead()
 	head, target := snapshot.HeadOID, snapshot.BaseTipOID
 	if localMergeRevision(runner, repoPath, changeRequestHeadRef(snapshot.Number), "commit") != head ||
 		localMergeRevision(runner, repoPath, changeRequestBaseTipRef(snapshot.Number), "commit") != target ||
 		localMergeRevision(runner, repoPath, changeRequestBaseRef(snapshot.Number), "commit") != snapshot.BaseOID {
 		return failed
 	}
-	draft := localMergeDraft{
-		repoPath: repoPath,
-		review:   LocalMergeReview{SourceRevision: head, TargetRevision: target},
-	}
-	// A criss-cross merge can have several best ancestors. Git may synthesize
-	// their base, so the shared viewer must not present one as the original.
-	resultBases := runner.RunGit(repoPath, "merge-base", "--all", target, head)
-	bases := strings.Fields(resultBases.Stdout)
-	if !resultBases.Success || !slices.Contains(bases, snapshot.BaseOID) || !draft.capture(runner, bases) {
+	prepared, err := prepareMergeTree(g.runner, repoPath, target, head)
+	if err != nil || !slices.Contains(prepared.Bases, snapshot.BaseOID) {
 		return failed
 	}
 
 	// The local squash lists target-to-result changes. GitHub lists changes
 	// since the merge base, including edits the target already contains.
-	tree := draft.mergedTree
+	tree := prepared.Tree
 	merged, mergedOK := readLocalMergeTree(runner, repoPath, tree)
 	source, sourceOK := readLocalMergeTree(runner, repoPath, head)
 	destination, targetOK := readLocalMergeTree(runner, repoPath, target)
@@ -64,8 +57,8 @@ func (g *GitService) PrepareChangeRequestMerge(repoPath string, snapshot ChangeR
 	// Follow the target's rename from the shared base. Comparing the source
 	// with the result can pair the old name with an unrelated exact copy.
 	renames := make(map[string]string)
-	if len(bases) == 1 {
-		changes, err := localMergeFileChanges(runner, repoPath, bases[0], target)
+	if len(prepared.Bases) == 1 {
+		changes, err := localMergeFileChanges(runner, repoPath, prepared.Bases[0], target)
 		if err != nil {
 			return failed
 		}
@@ -77,7 +70,7 @@ func (g *GitService) PrepareChangeRequestMerge(repoPath string, snapshot ChangeR
 		}
 	}
 	conflicts := make(map[string]*LocalMergeFile)
-	for _, conflict := range draft.conflicts {
+	for _, conflict := range prepared.Conflicts {
 		for _, path := range conflict.paths {
 			conflicts[path] = &conflict.file
 		}
@@ -92,13 +85,13 @@ func (g *GitService) PrepareChangeRequestMerge(repoPath string, snapshot ChangeR
 	// Serialize only the ref transaction. Diff can hydrate a selected file
 	// during preparation. Closing or refreshing invalidates obsolete work.
 	unlock := lockChangeRequestRepo(repoPath)
-	pinned := runner.RunGitWithStdin(repoPath, pins, "update-ref", "--stdin")
+	pinned := runner.RunGitWithStdin(repoPath, pins, "update-ref", "--no-deref", "--stdin")
 	unlock()
 	if !pinned.Success {
 		return failed
 	}
 
-	result := ChangeRequestMerge{Files: make([]ChangeRequestMergeFile, 0, len(files)), ConflictCount: len(draft.conflicts)}
+	result := ChangeRequestMerge{Files: make([]ChangeRequestMergeFile, 0, len(files)), ConflictCount: len(prepared.Conflicts)}
 	for _, file := range files {
 		path := file.Path
 		if renamed := renames[path]; renamed != "" {

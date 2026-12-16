@@ -90,6 +90,9 @@ interface LayoutContextValue {
   explorerMergeModalOpen: boolean;
   setExplorerMergeModalOpen: (open: boolean) => void;
   openExplorerMergeModal: () => void;
+  localMergeReviewProject: string | null | undefined;
+  openLocalMergeReview: (projectPath: string) => void;
+  closeLocalMergeReview: () => void;
   
   // Theme
   theme: Theme;
@@ -126,6 +129,7 @@ export function LayoutProvider({ children, readPersistedSettings = true, initial
   const [activeView, _setActiveView] = useState<ViewType>(VIEWS.EXPLORER);
   const viewChanged = useRef(false);
   const [sidebarCollapsed, _setSidebarCollapsed] = useState(false);
+  const [localMergeReviewProject, setLocalMergeReviewProject] = useState<string | null>();
   const [sidebarWidth, setSidebarWidth] = useState(initialSidebarWidth);
   const [developerModeEnabled, setDeveloperModeEnabledState] = useState(false);
   const [showChangeRequestPreviewFiles, setShowChangeRequestPreviewFilesState] = useState(false);
@@ -241,8 +245,22 @@ export function LayoutProvider({ children, readPersistedSettings = true, initial
     }
 
     viewChanged.current = true;
+    if (view !== VIEWS.REVIEWS) {
+      setLocalMergeReviewProject(project => project === undefined ? undefined : null);
+    }
     _setActiveView(view);
   }, [developerModeEnabled]);
+
+  const openLocalMergeReview = useCallback((projectPath: string) => {
+    setLocalMergeReviewProject(projectPath);
+    setActiveView(VIEWS.REVIEWS);
+    _setSidebarCollapsed(false);
+  }, [setActiveView]);
+
+  const closeLocalMergeReview = useCallback(() => {
+    setActiveView(VIEWS.EXPLORER);
+    _setSidebarCollapsed(false);
+  }, [setActiveView]);
   
   // Settings category state (shared between sidebar and main area)
   const [selectedSettingsCategory, setSelectedSettingsCategory] = useState('general');
@@ -466,6 +484,9 @@ export function LayoutProvider({ children, readPersistedSettings = true, initial
     explorerMergeModalOpen,
     setExplorerMergeModalOpen,
     openExplorerMergeModal,
+    localMergeReviewProject,
+    openLocalMergeReview,
+    closeLocalMergeReview,
     
     // Theme
     theme,
@@ -493,6 +514,9 @@ export function LayoutProvider({ children, readPersistedSettings = true, initial
     registerPlcReview,
     explorerMergeModalOpen,
     openExplorerMergeModal,
+    localMergeReviewProject,
+    openLocalMergeReview,
+    closeLocalMergeReview,
     theme, 
     openAccountDialog,
     setDeveloperModeEnabled,
