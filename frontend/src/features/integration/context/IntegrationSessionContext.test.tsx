@@ -422,8 +422,14 @@ describe('IntegrationSessionProvider', () => {
     expect(bindings.CancelSession).toHaveBeenCalledWith('abc', 'saved');
   });
 
-  it.each(['needs-decisions', 'updated'])('opens %s without sharing when no destination is verified', async state => {
-    bindings.ListSessions.mockResolvedValue([session(state)]);
+  it.each(['needs-decisions', 'updated', 'first publication'])('opens %s before an unverified connection can be used', async kind => {
+    const state = kind === 'first publication' ? 'updated' : kind;
+    const pending = session(state);
+    if (kind === 'first publication') {
+      pending.shareDestination = 'company/release';
+      pending.destinationOid = '';
+    }
+    bindings.ListSessions.mockResolvedValue([pending]);
     function Resume() {
       const { sync, reviewOpen } = useIntegrationSession();
       return <button onClick={() => void sync()}>{reviewOpen ? 'Reviewing' : 'Resume'}</button>;

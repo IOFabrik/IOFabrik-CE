@@ -15,7 +15,7 @@ import (
 type syncTarget struct {
 	sourceRef, sourceOID                string
 	remote, endpoint, remoteTrackingRef string
-	worktreeID                          string
+	worktreeID, address                 string
 	first                               bool
 }
 
@@ -58,9 +58,9 @@ func requiresSyncConfirmation(runner *CommandRunner, repoPath, branch string) bo
 	return identity.Identity != ProjectDefaultKnown || identity.EffectiveBranch == branch
 }
 
-// Fetching and sharing are transient operations. Record only a draft, an
-// apply checkpoint or a saved result. A failed transfer cannot lose a save.
-type syncCommand func(...string) CommandResult
+// Pass the checked address only to the command that uses it. No URL is
+// written to the session, even if it includes credentials.
+type syncCommand func(syncTarget, ...string) CommandResult
 
 func (s *IntegrationSessionService) newSync(repo string, target syncTarget) (integrationSession, error) {
 	identity, err := repositoryIdentity(s.git, repo)
@@ -122,7 +122,7 @@ func (s *IntegrationSessionService) syncProject(repo, revision string, confirmed
 		defer s.git.RunGit(repo, "update-ref", "--no-deref", "-d", fetched)
 		args := []string{"fetch", "--progress", "--no-recurse-submodules", "--no-tags", "--no-prune", "--refmap=",
 			"--no-write-fetch-head", "--", target.remote, target.sourceRef + ":" + fetched}
-		if !run(args...).Success {
+		if !run(target, args...).Success {
 			return failedSync("Could not check for shared changes. Check your connection and access, then try Sync again.")
 		}
 		current, err := resolveSyncTarget(s.git, repo)
@@ -185,7 +185,7 @@ func (s *IntegrationSessionService) prepareSync(session *integrationSession, run
 			return false, fmt.Errorf(reviewUnreadable)
 		}
 		if validateReviewOrigin(s.git, *session) != nil || cleanForSync(s.git, repo) != nil ||
-			!run("-c", mergeOptionsKey(session.SourceRef)+"=", "merge", "--ff-only", "--no-autostash", "--no-overwrite-ignore", "--no-edit", upstream).Success {
+			!run(syncTarget{}, "-c", mergeOptionsKey(session.SourceRef)+"=", "merge", "--ff-only", "--no-autostash", "--no-overwrite-ignore", "--no-edit", upstream).Success {
 			// A refused fast-forward has no file choices. Retire only a
 			// verified no-op so the user can fix the obstruction and retry.
 			if validateReviewOrigin(s.git, *session) == nil && cleanForSync(s.git, repo) == nil {
@@ -233,7 +233,7 @@ func (s *IntegrationSessionService) prepareSync(session *integrationSession, run
 		if err != nil {
 			return false, fmt.Errorf(reviewUnreadable)
 		}
-		run("hook", "run", "--ignore-missing", "post-merge", "--", "0")
+		run(syncTarget{}, "hook", "run", "--ignore-missing", "post-merge", "--", "0")
 		return false, nil
 	}
 	if err := s.transition(session, integrationStateUpdated, ""); err != nil {
@@ -287,31 +287,37 @@ func cleanForSync(git *CommandRunner, repo string) error {
 }
 
 func (session integrationSession) hasSyncRoute() bool {
-	return session.RemoteName != "" && session.PushIdentity != "" && session.RemoteDestinationOID != "" && session.RemoteDestinationRef != ""
+	return session.RemoteName != "" && session.PushIdentity != "" &&
+		(session.RemoteDestinationOID != "" && session.RemoteDestinationRef != "" || session.connectingFirstPublish())
 }
 
-func checkSyncShare(git *CommandRunner, session integrationSession) error {
+func (session integrationSession) connectingFirstPublish() bool {
+	return session.PublicationPending && session.RemoteDestinationRef == "" && session.RemoteDestinationOID == ""
+}
+
+func checkSyncShare(git *CommandRunner, session integrationSession) (syncTarget, error) {
 	repo := session.OpenProjectPath
 	if err := cleanForSync(git, repo); err != nil {
-		return err
+		return syncTarget{}, err
 	}
-	target, err := resolveSyncTarget(git, repo)
+	target, err := resolvePublicationTarget(git, repo, session.connectingFirstPublish())
 	if err != nil || target.sourceRef != session.SourceRef || target.sourceOID != session.FeatureOIDAfterMerge ||
 		target.worktreeID != session.WorktreeID || target.remote != session.RemoteName ||
-		target.remoteTrackingRef != session.RemoteDestinationRef || target.endpoint != session.PushIdentity {
-		return fmt.Errorf("The branch, saved work, or sharing destination changed. Choose Keep local, then start a new Sync.")
+		target.endpoint != session.PushIdentity || !session.connectingFirstPublish() && target.remoteTrackingRef != session.RemoteDestinationRef {
+		return syncTarget{}, fmt.Errorf("The branch, saved work, or sharing destination changed. Choose Keep local, then start a new Sync.")
 	}
-	return nil
+	return target, nil
 }
 
 const syncDestinationChanged = "The shared branch changed or was removed. Choose Keep local, then start a new Sync."
 
 func (s *IntegrationSessionService) syncPublishedTip(session integrationSession) (string, bool) {
 	repo := session.OpenProjectPath
-	if checkSyncShare(s.git, session) != nil {
+	target, err := checkSyncShare(s.git, session)
+	if err != nil {
 		return "", false
 	}
-	remote := s.git.forGitOperation().RunGit(repo, "ls-remote", "--refs", "--", session.RemoteName, session.SourceRef)
+	remote := s.git.forGitOperation().forSyncTarget(target).RunGit(repo, "ls-remote", "--refs", "--", session.RemoteName, session.SourceRef)
 	if !remote.Success || remote.Stdout == "" {
 		return "", remote.Success
 	}

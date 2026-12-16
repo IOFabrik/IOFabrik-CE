@@ -4,7 +4,7 @@ import SyncReviewModal from './SyncReviewModal';
 
 const state = vi.hoisted(() => ({
   session: { sessionId: 'abc', state: 'updated', updateKind: 'default-sync', sourceBranch: 'release',
-    shareDestination: 'publish/stable', error: '' },
+    shareDestination: 'publish/stable', destinationOid: 'abc', error: '' },
   isBusy: false, closeReview: vi.fn(), continueSync: vi.fn(), cancelSync: vi.fn(),
 }));
 
@@ -14,6 +14,7 @@ describe('Saved Sync result', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     state.session.state = 'updated';
+    state.session.destinationOid = 'abc';
     state.session.shareDestination = 'publish/stable';
     state.continueSync.mockResolvedValue({ success: true, message: 'Shared' });
     state.cancelSync.mockResolvedValue({ success: true, message: 'Kept locally' });
@@ -27,6 +28,15 @@ describe('Saved Sync result', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Keep local' }));
     await waitFor(() => expect(state.cancelSync).toHaveBeenCalledWith('saved'));
     expect(state.continueSync).not.toHaveBeenCalled();
+  });
+
+  it('asks before connecting a first publication whose reply went missing', async () => {
+    state.session.destinationOid = '';
+    render(<SyncReviewModal />);
+    expect(screen.getByText(/same save/i)).toHaveTextContent('publish/stable');
+    expect(state.continueSync).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Check and connect' }));
+    await waitFor(() => expect(state.continueSync).toHaveBeenCalledOnce());
   });
 
   it('retains the saved result when the dialog closes', () => {

@@ -49,10 +49,11 @@ type integrationSession struct {
 	FeatureOIDAfterMerge string `json:"featureOidAfterMerge,omitempty"`
 
 	// Keep drafts separate from Git until the user explicitly saves the review.
-	Plan          *syncPreparation `json:"syncPreparation,omitempty"`
-	MergeIdentity string           `json:"mergeIdentity,omitempty"`
-	Review        *SessionReview   `json:"review,omitempty"`
-	PushIdentity  string           `json:"pushIdentity,omitempty"`
+	Plan               *syncPreparation `json:"syncPreparation,omitempty"`
+	MergeIdentity      string           `json:"mergeIdentity,omitempty"`
+	Review             *SessionReview   `json:"review,omitempty"`
+	PushIdentity       string           `json:"pushIdentity,omitempty"`
+	PublicationPending bool             `json:"publicationPending,omitempty"`
 
 	PreparedFiles map[string]string `json:"preparedFiles,omitempty"`
 	PreparedIndex string            `json:"preparedIndex,omitempty"`

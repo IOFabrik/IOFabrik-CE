@@ -8,6 +8,7 @@ export default function SyncReviewModal(): JSX.Element | null {
   const { session, closeReview, cancelSync, continueSync, isBusy } = useIntegrationSession();
   const [error, setError] = useState('');
   if (session?.updateKind !== 'default-sync' || session.state !== 'updated') return null;
+  const reconnect = session.shareDestination && session.destinationOid === '';
 
   async function complete(share: boolean): Promise<void> {
     setError('');
@@ -22,9 +23,11 @@ export default function SyncReviewModal(): JSX.Element | null {
   return <AlertDialog open onOpenChange={open => { if (!open && !isBusy) closeReview(); }}>
     <AlertDialogContent>
       <AlertDialogHeader>
-        <AlertDialogTitle>Saved locally</AlertDialogTitle>
+        <AlertDialogTitle>{reconnect ? 'Check first Sync' : 'Saved locally'}</AlertDialogTitle>
         <AlertDialogDescription>
-          Your changes are saved on {session.sourceBranch}. {session.shareDestination
+          Your changes are saved on {session.sourceBranch}. {reconnect
+            ? <>Connect to {session.shareDestination} only if it has the same save. This check won’t send any changes.</>
+            : session.shareDestination
             ? <>Choose Sync to share this result with {session.shareDestination}. Close to share later, or choose Keep local to end this review without sharing.</>
             : 'The sharing destination could not be verified. Choose Keep local, then start a new Sync to check where to share this work.'}
         </AlertDialogDescription>
@@ -33,7 +36,9 @@ export default function SyncReviewModal(): JSX.Element | null {
       <AlertDialogFooter>
         <Button variant="ghost" disabled={isBusy} onClick={closeReview}>Close</Button>
         <Button variant="secondary" disabled={isBusy} onClick={() => void complete(false)}>Keep local</Button>
-        {session.shareDestination && <Button disabled={isBusy} onClick={() => void complete(true)}>Sync</Button>}
+        {session.shareDestination && <Button disabled={isBusy} onClick={() => void complete(true)}>
+          {reconnect ? 'Check and connect' : 'Sync'}
+        </Button>}
       </AlertDialogFooter>
     </AlertDialogContent>
   </AlertDialog>;

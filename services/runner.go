@@ -26,6 +26,7 @@ type CommandResult struct {
 type CommandRunner struct {
 	Timeout           time.Duration
 	credentials       *gitCredentialProfile
+	syncTransport     *syncTarget
 	previewOwner      bool
 	projectWrite      projectWriteGuard
 	saveSelection     *saveSelection
@@ -42,6 +43,17 @@ func NewCommandRunner() *CommandRunner {
 	return &CommandRunner{
 		Timeout: 30 * time.Second,
 	}
+}
+
+// Only transport commands inherit the address the user confirmed. Retain
+// the remote name for pre-push hooks and Git LFS. Keep the URL out of argv.
+func (r *CommandRunner) forSyncTarget(target syncTarget) *CommandRunner {
+	if target.address == "" {
+		return r
+	}
+	bound := *r
+	bound.syncTransport = &target
+	return &bound
 }
 
 // runWithStderr streams a long-lived command's stderr to its caller. It waits
@@ -61,6 +73,13 @@ func (r *CommandRunner) prepare(ctx context.Context, workDir, name string, args 
 	if r.credentials != nil && (name == GitPath() || name == "git") {
 		args = r.credentials.gitArgs(args)
 	}
+	if target := r.syncTransport; target != nil && (name == GitPath() || name == "git") {
+		prefix := "remote." + target.remote + "."
+		args = append([]string{
+			"-c", prefix + "url=", "--config-env=" + prefix + "url=IOFABRIK_SYNC_URL",
+			"-c", prefix + "pushurl=", "--config-env=" + prefix + "pushurl=IOFABRIK_SYNC_URL",
+		}, args...)
+	}
 	cmd := exec.CommandContext(ctx, name, args...)
 	// Hooks and transports can inherit output pipes. A cancelled command must
 	// not keep the caller waiting indefinitely for a descendant to close them.
@@ -74,6 +93,9 @@ func (r *CommandRunner) prepare(ctx context.Context, workDir, name string, args 
 		r.cancelGitProcessTree(cmd)
 	}
 	cmd.Env = buildCommandEnv(name)
+	if target := r.syncTransport; target != nil && (name == GitPath() || name == "git") {
+		cmd.Env = setEnvCaseInsensitive(cmd.Env, "IOFABRIK_SYNC_URL", target.address)
+	}
 	if r.localRead && (name == GitPath() || name == "git") {
 		// Older supported Git versions ignore GIT_NO_LAZY_FETCH. The empty
 		// transport allow-list also denies their implicit promisor transfers.

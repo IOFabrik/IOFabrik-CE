@@ -110,7 +110,7 @@ func TestSyncConfirmationPinsDestination(t *testing.T) {
 		t.Fatal(preview)
 	}
 	runGitCmd(t, f.local, "remote", "set-url", "company", other)
-	r := s.syncProject(f.local, preview.Revision, true, func(args ...string) CommandResult {
+	r := s.syncProject(f.local, preview.Revision, true, func(target syncTarget, args ...string) CommandResult {
 		t.Fatalf("started transfer to a changed destination: %v", args)
 		return CommandResult{}
 	})
@@ -1007,8 +1007,8 @@ func TestSyncIgnoresConcurrentFetch(t *testing.T) {
 	runGitCmd(t, f.peer, "push", "origin", "HEAD:refs/heads/other")
 
 	preview := s.PrepareSync(f.local)
-	r := s.syncProject(f.local, preview.Revision, true, func(args ...string) CommandResult {
-		result := s.git.RunGit(f.local, args...)
+	r := s.syncProject(f.local, preview.Revision, true, func(target syncTarget, args ...string) CommandResult {
+		result := s.git.forSyncTarget(target).RunGit(f.local, args...)
 		if args[0] == "fetch" && result.Success {
 			runGitCmd(t, f.local, "fetch", "company", "refs/heads/other")
 		}
@@ -1205,10 +1205,10 @@ func TestSyncShareRequiresReviewedRemoteTip(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				result = s.shareLocked(current, func(args ...string) CommandResult {
+				result = s.shareLocked(current, func(target syncTarget, args ...string) CommandResult {
 					runGitCmd(t, f.remote, "update-ref", "-d", ref)
 					before = ""
-					return s.git.RunGit(f.local, args...)
+					return s.git.forSyncTarget(target).RunGit(f.local, args...)
 				})
 			} else {
 				result = s.ShareSession(id)
@@ -1261,8 +1261,8 @@ func TestSyncDroppedPublicationReply(t *testing.T) {
 			}
 			var result OperationResult
 			if step == "lost-reply" {
-				result = s.shareLocked(record, func(args ...string) CommandResult {
-					if pushed := s.git.RunGit(f.local, args...); !pushed.Success {
+				result = s.shareLocked(record, func(target syncTarget, args ...string) CommandResult {
+					if pushed := s.git.forSyncTarget(target).RunGit(f.local, args...); !pushed.Success {
 						t.Fatal(pushed)
 					}
 					return CommandResult{ExitCode: 1} // The server accepted the update.
@@ -1291,6 +1291,150 @@ func TestSyncDroppedPublicationReply(t *testing.T) {
 				}
 			} else if !result.Success || len(s.ListSessions(f.local)) != 0 || revParse(t, f.remote, "release") != saved {
 				t.Fatal("failed to recognize the exact published result", result)
+			}
+		})
+	}
+}
+
+// Simulate process exit after Git finishes, before the service sees its reply.
+func interruptPublication(t *testing.T, run func()) {
+	t.Helper()
+	defer func() {
+		if signal := recover(); signal != "push finished" {
+			if signal != nil {
+				panic(signal)
+			}
+			t.Fatal("expected a push")
+		}
+	}()
+	run()
+}
+
+func TestSyncInterruptedNarrowPushCannotUndoRewind(t *testing.T) {
+	s, f, session := pausedSync(t)
+	if r := chooseAndFinishReview(t, s, session.SessionID, "shared.txt", "incoming"); !r.Success {
+		t.Fatal(r)
+	}
+	runGitCmd(t, f.local, "config", "remote.company.fetch", "+refs/heads/other:refs/remotes/company/other")
+	record, err := s.store.load(session.SessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	interruptPublication(t, func() {
+		s.shareLocked(record, func(target syncTarget, args ...string) CommandResult {
+			if pushed := s.git.forSyncTarget(target).RunGit(f.local, args...); !pushed.Success {
+				t.Fatal(pushed)
+			}
+			panic("push finished")
+		})
+	})
+	if revParse(t, f.local, record.RemoteDestinationRef) != record.RemoteDestinationOID {
+		t.Fatal("expected tracking to remain unchanged in a narrow clone")
+	}
+	runGitCmd(t, f.remote, "update-ref", record.SourceRef, record.RemoteDestinationOID, record.FeatureOIDAfterMerge)
+	if !s.RecoverSessions().Success {
+		t.Fatal("could not reopen Sync")
+	}
+	if r := s.ShareSession(session.SessionID); r.Success || revParse(t, f.remote, record.SourceRef) != record.RemoteDestinationOID || len(s.ListSessions(f.local)) != 1 {
+		t.Fatal("retry republished the rewound branch or lost the local result", r)
+	}
+}
+
+func TestSyncPinsTransportThroughGitLaunch(t *testing.T) {
+	for _, first := range []bool{false, true} {
+		s := newTestIntegrationService(t)
+		f := newDefaultSyncFixture(t, true)
+		other := filepath.Join(t.TempDir(), "other.git")
+		runGitCmd(t, f.local, "clone", "--bare", f.remote, other)
+		if first {
+			runGitCmd(t, f.local, "checkout", "-b", "new")
+		}
+		commitFileAt(t, f.local, "changes", "saved", "saved")
+		prior := runGitOutput(t, other, "for-each-ref")
+		preview := s.PrepareSync(f.local)
+		attempted := false
+		s.syncProject(f.local, preview.Revision, true, func(target syncTarget, args ...string) CommandResult {
+			if args[0] == "push" {
+				attempted = true
+				runGitCmd(t, f.local, "remote", "set-url", "company", other)
+			}
+			return s.git.forSyncTarget(target).RunGit(f.local, args...)
+		})
+		if !attempted || runGitOutput(t, other, "for-each-ref") != prior {
+			t.Fatalf("first=%t: shared work with an unconfirmed destination", first)
+		}
+		if first && runGitOutput(t, f.local, "for-each-ref", "--format=%(upstream)", "refs/heads/new") != "\n" {
+			t.Fatal("connected the new branch to an unconfirmed destination")
+		}
+	}
+}
+
+func TestSyncInterruptedFirstPublishReopensForConfirmation(t *testing.T) {
+	for _, step := range []string{"restart", "lost reply", "changed tip", "half configured", "connected"} {
+		t.Run(step, func(t *testing.T) {
+			s := newTestIntegrationService(t)
+			f := newDefaultSyncFixture(t, true)
+			runGitCmd(t, f.local, "checkout", "-b", "new")
+			tip := commitFileAt(t, f.local, "file", "local", "saved")
+			preview := s.PrepareSync(f.local)
+			start := func() {
+				s.syncProject(f.local, preview.Revision, true, func(target syncTarget, args ...string) CommandResult {
+					result := s.git.forSyncTarget(target).RunGit(f.local, args...)
+					if args[0] != "push" {
+						return result
+					}
+					if !result.Success {
+						t.Fatal(result)
+					}
+					if step == "lost reply" {
+						return CommandResult{ExitCode: 1}
+					}
+					panic("push finished")
+				})
+			}
+			if step == "lost reply" {
+				start()
+			} else {
+				interruptPublication(t, start)
+			}
+			if revParse(t, f.remote, "new") != tip {
+				t.Fatal("server did not accept the push")
+			}
+			switch step {
+			case "changed tip":
+				runGitCmd(t, f.remote, "update-ref", "refs/heads/new", "release", tip)
+			case "half configured", "connected":
+				runGitCmd(t, f.local, "config", "branch.new.remote", "company")
+				if step == "connected" {
+					runGitCmd(t, f.local, "config", "branch.new.merge", "refs/heads/new")
+				}
+			}
+			if !s.RecoverSessions().Success {
+				t.Fatal("could not reopen first publication")
+			}
+			sessions := s.ListSessions(f.local)
+			if len(sessions) != 1 || sessions[0].ShareDestination != "company/new" {
+				t.Fatal("no way to confirm the interrupted first publication", sessions)
+			}
+			if step != "connected" {
+				if _, err := runGitAllowFail(t, f.local, "config", "--get", "branch.new.merge"); err == nil {
+					t.Fatal("connected an existing branch without confirmation")
+				}
+			}
+			before := runGitOutput(t, f.remote, "for-each-ref")
+			plantFailingHooks(t, f.local, t.TempDir(), "pre-push")
+			result := s.ShareSession(sessions[0].SessionID)
+			if runGitOutput(t, f.remote, "for-each-ref") != before {
+				t.Fatal("confirmation wrote to the remote")
+			}
+			if step == "changed tip" {
+				if result.Success || len(s.ListSessions(f.local)) != 1 {
+					t.Fatal("accepted a different tip", result)
+				}
+				return
+			}
+			if !result.Success || len(s.ListSessions(f.local)) != 0 || revParse(t, f.local, "@{upstream}") != tip {
+				t.Fatal("could not reconnect to the exact published save", result)
 			}
 		})
 	}

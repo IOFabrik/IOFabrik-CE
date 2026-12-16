@@ -270,7 +270,9 @@ func (s *IntegrationSessionService) ShareSession(sessionID string) OperationResu
 	if !session.hasSyncRoute() {
 		return failedOp(reviewUnreadable)
 	}
-	return s.shareLocked(session, func(args ...string) CommandResult { return runner.RunGit(session.OpenProjectPath, args...) })
+	return s.shareLocked(session, func(target syncTarget, args ...string) CommandResult {
+		return runner.forSyncTarget(target).RunGit(session.OpenProjectPath, args...)
+	})
 }
 
 // Both the initial Sync and an explicit retry publish only the captured
@@ -279,12 +281,13 @@ func (s *IntegrationSessionService) shareLocked(session integrationSession, run 
 	repo := session.OpenProjectPath
 	first := session.RemoteDestinationRef == ""
 	fail := func(message string) OperationResult {
-		if !first && s.transition(&session, integrationStateUpdated, message) == nil {
+		if (!first || session.PublicationPending) && s.transition(&session, integrationStateUpdated, message) == nil {
 			s.emit(session)
 		}
 		return failedOp(message)
 	}
-	if err := checkSyncShare(s.git, session); err != nil {
+	target, err := checkSyncShare(s.git, session)
+	if err != nil {
 		return fail(err.Error())
 	}
 	// A plain object ID is also a legal branch or tag name. Force Git
@@ -301,42 +304,71 @@ func (s *IntegrationSessionService) shareLocked(session integrationSession, run 
 	// Git can record a successful push before the app receives its reply.
 	// Once tracking has moved, only verify the server. Reusing the original
 	// lease could otherwise republish a branch that was subsequently rewound.
-	verifyOnly := false
+	verifyOnly := session.PublicationPending
 	if !first {
 		tracked := s.git.RunGit(repo, "show-ref", "--hash", "--verify", session.RemoteDestinationRef)
 		if !tracked.Success {
 			return fail(syncDestinationChanged)
 		}
-		verifyOnly = strings.TrimSpace(tracked.Stdout) != expected
+		verifyOnly = verifyOnly || strings.TrimSpace(tracked.Stdout) != expected
+	}
+	if first && !verifyOnly {
+		// Record a first attempt only after confirming the branch was absent.
+		// Never offer to connect a branch that existed before this Sync.
+		if tip, verified := s.syncPublishedTip(session); !verified || tip != "" {
+			return failedOp("This branch already exists or could not be checked. Check its connection in Repository Settings.")
+		}
 	}
 	var pushed CommandResult
 	if !verifyOnly {
-		pushed = run(append(args, "--", session.RemoteName, refspec)...)
+		// A narrow clone may never advance its tracking ref. Persist the
+		// uncertainty before starting Git, even on a first publication.
+		session.PublicationPending = true
+		if err := s.transition(&session, integrationStateUpdated, ""); err != nil {
+			return failedOp(reviewUnreadable)
+		}
+		pushed = run(target, append(args, "--", session.RemoteName, refspec)...)
+		if first && pushed.Success && !strings.Contains("\n"+pushed.Stdout, "\n*\t"+refspec+"\t") {
+			// Git reports success for an already matching branch, even with
+			// an empty lease. A concurrent creator must not be adopted.
+			if err := s.store.delete(session.SessionID); err != nil {
+				return failedOp(reviewUnreadable)
+			}
+			return failedOp("This branch already exists or its creation could not be verified. Check its connection in Repository Settings.")
+		}
 	}
 	if !pushed.Success {
-		if first {
-			return failedOp("Could not publish this branch. Check whether it already exists and verify your access before trying again.")
-		}
 		tip, verified := s.syncPublishedTip(session)
 		switch {
+		case first && !verifyOnly:
+			if verified && tip == "" {
+				if err := s.store.delete(session.SessionID); err != nil {
+					return failedOp(reviewUnreadable)
+				}
+				return failedOp("Could not publish this branch. Check your connection and access, then try Sync again.")
+			}
+			return fail("The first Sync was interrupted. Check the shared branch before connecting it to this save.")
 		case verified && tip == session.FeatureOIDAfterMerge:
-			// A previous attempt reached the server but lost its reply.
+			// The server already has this save. Only repair local metadata.
 		case verified && (verifyOnly || tip != expected):
 			return fail(syncDestinationChanged)
 		default:
+			// A failed command followed by a confirmed unchanged server can
+			// be retried. After a crash the same tip may instead be a rewind.
+			if verified && !verifyOnly {
+				session.PublicationPending = false
+			}
 			return fail("Your work is saved locally. Check your connection and sharing destination before trying Sync again.")
 		}
 	}
+	if _, err := checkSyncShare(s.git, session); err != nil {
+		return fail(err.Error())
+	}
 	if first {
-		// A matching tip also succeeds with an empty lease. Only a new
-		// branch status proves this operation created the destination.
-		if !strings.Contains("\n"+pushed.Stdout, "\n*\t"+refspec+"\t") {
-			return failedOp("This branch already exists or its creation could not be verified. Check its connection in Repository Settings.")
-		}
 		key := "branch." + strings.TrimPrefix(session.SourceRef, "refs/heads/")
 		if !s.git.RunGit(repo, "config", key+".remote", session.RemoteName).Success ||
 			!s.git.RunGit(repo, "config", key+".merge", session.SourceRef).Success {
-			return failedOp("The branch was published. Check its connection in Repository Settings before syncing again.")
+			return fail("The branch was published. Check its connection in Repository Settings before syncing again.")
 		}
 	}
 	// A narrow clone only updates tracking refs covered by its fetch mapping.
@@ -348,14 +380,14 @@ func (s *IntegrationSessionService) shareLocked(session integrationSession, run 
 			return fail("Your work was shared, but the branch changed locally. Check its connection in Repository Settings.")
 		}
 	}
-	if first {
-		return successOp("Branch published successfully")
-	}
 	if err := s.store.delete(session.SessionID); err != nil {
 		return failedOp("Your work was shared, but IOFabrik couldn't save that status. Refresh the project before sharing again.")
 	}
 	session.State, session.Error = integrationStateShared, ""
 	s.emit(session)
+	if first {
+		return successOp("Branch connected successfully.")
+	}
 	return successOp(integrationSessionOutcomeMessages[integrationStateShared])
 }
 

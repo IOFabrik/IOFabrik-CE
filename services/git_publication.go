@@ -12,6 +12,10 @@ import (
 // Sync supports one same-name branch on one connection. An untracked
 // branch may be published only when the project has one clear destination.
 func resolveSyncTarget(git *CommandRunner, repo string) (syncTarget, error) {
+	return resolvePublicationTarget(git, repo, false)
+}
+
+func resolvePublicationTarget(git *CommandRunner, repo string, reconnect bool) (syncTarget, error) {
 	var target syncTarget
 	invalid := fmt.Errorf("Sync needs one connection and the same branch name here and on the server. Check Repository Settings.")
 	run := func(args ...string) CommandResult { return git.RunGit(repo, args...) }
@@ -41,6 +45,9 @@ func resolveSyncTarget(git *CommandRunner, repo string) (syncTarget, error) {
 			return target, fmt.Errorf("This branch has no sharing destination. Connect it to one remote before syncing.")
 		}
 		target.remote, target.first = names[0], true
+	case reconnect && remote.Success && merge.ExitCode == 1:
+		// First publication can stop between the two local config writes.
+		target.remote, target.first = strings.TrimSuffix(remote.Stdout, "\n"), true
 	case remote.Success && merge.Success && strings.TrimSuffix(merge.Stdout, "\n") == target.sourceRef:
 		target.remote = strings.TrimSuffix(remote.Stdout, "\n")
 	default:
@@ -69,7 +76,17 @@ func resolveSyncTarget(git *CommandRunner, repo string) (syncTarget, error) {
 	if !fetch.Success || !push.Success || fetch.Stdout != push.Stdout || !supportedSyncAddress(address) {
 		return target, fmt.Errorf("Sync needs one server address or an absolute folder path for both receiving and sharing. Check Repository Settings.")
 	}
+	target.address = address
 	target.endpoint = fmt.Sprintf("%x", sha256.Sum256([]byte(address)))
+
+	// Verify that this Git replaces the URL list instead of appending to it.
+	// An older Git must never fan out a push to two destinations.
+	bound := git.forSyncTarget(target)
+	for _, args := range [][]string{{"remote", "get-url", "--all", target.remote}, {"remote", "get-url", "--push", "--all", target.remote}} {
+		if got := bound.RunGit(repo, args...); !got.Success || got.Stdout != fetch.Stdout {
+			return target, fmt.Errorf("Git could not verify a single address for Sync. Check the connection and your Git version.")
+		}
+	}
 
 	// A push can update tracking refs independently of our explicit fetch.
 	// Accept only normal Git clone mappings, including single-branch clones.

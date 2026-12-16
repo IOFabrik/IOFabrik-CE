@@ -164,11 +164,11 @@ func (p *ProgressService) SyncWithProgress(repoPath, operationID, revision strin
 
 	runner := p.runner.forGitOperation()
 	p.emitProgress(ProgressUpdate{OperationID: operationID, Phase: "starting", Percent: -1, Message: "Starting Sync..."})
-	run := func(args ...string) CommandResult {
+	run := func(target syncTarget, args ...string) CommandResult {
 		if args[0] == "push" {
 			p.emitProgress(ProgressUpdate{OperationID: operationID, Phase: "pushing", Percent: -1, Message: "Sharing saved work..."})
 		}
-		command := p.runGitWithProgress(runner, repoPath, operationID, args)
+		command := p.runGitWithProgress(runner.forSyncTarget(target), repoPath, operationID, args)
 		output.WriteString(command.output)
 		return command.CommandResult
 	}
