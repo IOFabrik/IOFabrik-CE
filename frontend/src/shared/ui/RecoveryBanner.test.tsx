@@ -8,7 +8,6 @@ const { sessionStore } = vi.hoisted(() => ({
 vi.mock('../../context', () => ({
   useRepo: () => ({
     mergeState: { inMerge: true, stuckType: 'merge' },
-    isResolvingConflict: false,
     abortCurrentOperation: vi.fn(),
     removeAllStaleLocks: vi.fn(),
   }),

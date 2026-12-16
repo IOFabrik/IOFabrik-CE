@@ -31,14 +31,8 @@ import {
   DiffWorkingRaw,
   DiffCommitFileRaw,
   Branches,
-  CheckBranchConflicts,
-  ListMergeReviewFiles,
-  DiffMergeReviewFileRaw,
-  GetParentBranch,
   GetMergeState,
   GetConflictedFiles,
-  GetConflictResolutionData,
-  GetConflictSidesInfo,
   GetBisectState,
   GetGitVersion,
   IsGHInstalled,
@@ -70,14 +64,7 @@ import {
   DiscardAll,
   DiscardFile,
   InitRepo,
-  StartMergeWithOptions,
   ClearChangeRequestSnapshots,
-  ResolveConflictKeepOurs,
-  ResolveConflictKeepTheirs,
-  ResolveConflictKeepBoth,
-  ResolveConflictWithDecisions,
-  AbortMerge,
-  CompleteMerge,
   AbortCurrentOperation,
   AbortCherryPick,
   ContinueCherryPick,
@@ -144,21 +131,10 @@ import type {
   CommitDetail,
   BranchList,
   FileDiff,
-  MergeReviewFile,
-  MergeReviewDiffResult,
   ConflictedFile,
-  BranchConflictCheckResult,
   MergeState,
-  DetectedParentBranch,
-  ConflictSidesInfo,
   ProgressModalState,
-  FileResolutionsMap,
-  ResolutionStrategy,
-  LiveMergePhase,
   MessageType,
-  MergeOptions,
-  StartMergeResult,
-  ParentBranchResult,
   BisectState,
   GitIdentityPromptReason,
   GitIdentityPromptState,
@@ -182,37 +158,9 @@ import type {
   CreateProjectOptions,
   CreateProjectResult,
 } from './RepoContext.types';
-import { mapConflictResolutionData, toConflictDecisionPayload } from '../../../features/conflict/types';
-import type { ConflictRegionDecision } from '../../../features/conflict/types';
-import type { ConflictResolutionData } from '../../../features/conflict/types';
-
-function normalizeMergeReviewDiffResult(
-  filePath: string,
-  targetRef: string,
-  sourceRef: string,
-  result: Partial<MergeReviewDiffResult> | null | undefined,
-): MergeReviewDiffResult | null {
-  if (!result) {
-    return null;
-  }
-
-  return {
-    path: result.path ?? filePath,
-    oldPath: result.oldPath,
-    status: (result.status ?? 'modified') as MergeReviewDiffResult['status'],
-    binary: result.binary,
-    rawDiff: result.rawDiff,
-    hasError: result.hasError,
-    error: result.error,
-    targetRef: result.targetRef ?? targetRef,
-    sourceRef: result.sourceRef ?? sourceRef,
-  };
-}
-
 // Polling interval for status updates (in ms)
 const STATUS_POLL_INTERVAL = 30000;
 const STARTUP_AUTO_PULL_DELAY_MS = 10000;
-const LIVE_CONFLICT_RETRY_DELAY_MS = 150;
 const CLOSED_SYNC_PROGRESS: ProgressModalState = { isOpen: false, operationId: null, logs: '' };
 const EMPTY_SAVE_EXCLUSIONS: ReadonlySet<string> = new Set();
 
@@ -227,12 +175,6 @@ function getGitIdentityPromptMessage(reason: GitIdentityPromptReason): {
         successLocal: 'Name and email saved for this project. IOFabrik can make the first saved revision now.',
         successGlobal: 'Name and email saved for all projects on this device. IOFabrik can make the first saved revision now.',
         cancel: 'The first saved revision was skipped until a name and email are added.',
-      };
-    case 'merge-complete':
-      return {
-        successLocal: 'Name and email saved for this project. You can finish the merge now.',
-        successGlobal: 'Name and email saved for all projects on this device. You can finish the merge now.',
-        cancel: 'Merge completion was cancelled until a name and email are added.',
       };
     case 'branch-save':
       return {
@@ -289,18 +231,7 @@ export function RepoProvider({ children }: RepoProviderProps) {
   
   // ===== Conflict State (v2 Merge Changes) =====
   const [conflictedFiles, setConflictedFiles] = useState<ConflictedFile[]>([]);
-  const [selectedConflictFile, setSelectedConflictFile] = useState<string | null>(null);
-  const [conflictCheckResult, setConflictCheckResult] = useState<BranchConflictCheckResult | null>(null);
-  const [mergeReviewFiles, setMergeReviewFiles] = useState<MergeReviewFile[]>([]);
-  const [isLoadingMergeReviewFiles, setIsLoadingMergeReviewFiles] = useState(false);
-  const [isCheckingConflicts, setIsCheckingConflicts] = useState(false);
-  const [detectedParentBranch, setDetectedParentBranch] = useState<DetectedParentBranch | null>(null);
-  const [fileResolutions, setFileResolutions] = useState<FileResolutionsMap>({});
   const [mergeState, setMergeState] = useState<MergeState | null>(null);
-  const [isResolvingConflict, setIsResolvingConflict] = useState(false);
-  const [conflictSidesInfo, setConflictSidesInfo] = useState<ConflictSidesInfo | null>(null);
-  const [isSquashMerge, setIsSquashMerge] = useState(true);
-  
   // ===== Loading States =====
   const [isLoading, setIsLoading] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
@@ -458,121 +389,6 @@ export function RepoProvider({ children }: RepoProviderProps) {
       detail: { repoPath, relativePath },
     }));
   }, [repoPath]);
-
-  const pruneResolvedConflictCache = useCallback((activeConflicts: ConflictedFile[]) => {
-    const activeConflictPaths = new Set(activeConflicts.map((file) => file.path));
-    setFileResolutions((previous) => {
-      const nextEntries = Object.entries(previous).filter(([filePath]) => !activeConflictPaths.has(filePath));
-      if (nextEntries.length === Object.keys(previous).length) {
-        return previous;
-      }
-
-      return Object.fromEntries(nextEntries) as FileResolutionsMap;
-    });
-  }, []);
-
-  const reconcileLiveMergeState = useCallback(async (
-    targetBranch: string,
-    sourceBranch: string,
-    options: {
-      squash?: boolean;
-      preserveConflictPreview?: boolean;
-    } = {},
-  ): Promise<{
-    liveMergePhase: LiveMergePhase;
-    mergeState: MergeState;
-    conflictedFiles: ConflictedFile[];
-  }> => {
-    if (!repoPath) {
-      throw new Error('No repository open');
-    }
-
-    const readLiveState = async (): Promise<{ mergeState: MergeState; conflictedFiles: ConflictedFile[] }> => {
-      const [nextMergeState, nextConflictedFiles] = await Promise.all([
-        GetMergeState(repoPath),
-        GetConflictedFiles(repoPath),
-      ]);
-
-      return {
-        mergeState: nextMergeState as MergeState,
-        conflictedFiles: (nextConflictedFiles || []) as ConflictedFile[],
-      };
-    };
-
-    let liveState = await readLiveState();
-    const expectedConflicts = options.preserveConflictPreview && (
-      Boolean(conflictCheckResult?.hasConflicts)
-      || Boolean(conflictCheckResult?.conflictedFiles?.length)
-      || conflictedFiles.length > 0
-    );
-
-    if (liveState.conflictedFiles.length === 0 && (liveState.mergeState.hasConflicts || expectedConflicts)) {
-      await new Promise<void>((resolve) => {
-        window.setTimeout(resolve, LIVE_CONFLICT_RETRY_DELAY_MS);
-      });
-      liveState = await readLiveState();
-    }
-
-    const confirmedConflictFree = !liveState.mergeState.hasConflicts && liveState.conflictedFiles.length === 0;
-    const fallbackConflicts = options.preserveConflictPreview
-      ? (((conflictCheckResult?.conflictedFiles?.length ? conflictCheckResult.conflictedFiles : conflictedFiles) || []) as ConflictedFile[])
-      : conflictedFiles;
-    const authoritativeConflicts = liveState.conflictedFiles.length > 0
-      ? liveState.conflictedFiles
-      : confirmedConflictFree
-        ? []
-        : fallbackConflicts;
-    const liveMergePhase: LiveMergePhase = liveState.conflictedFiles.length > 0
-      ? 'resolving'
-      : confirmedConflictFree
-        ? 'ready-to-complete'
-        : 'starting';
-
-    setMergeState(liveState.mergeState);
-    setConflictedFiles(authoritativeConflicts);
-    pruneResolvedConflictCache(authoritativeConflicts);
-    setSelectedConflictFile((previous) => {
-      if (authoritativeConflicts.length === 0) {
-        return null;
-      }
-
-      return authoritativeConflicts.some((file) => file.path === previous)
-        ? previous
-        : authoritativeConflicts[0].path;
-    });
-    setConflictCheckResult((previous) => {
-      const baseResult: BranchConflictCheckResult = previous ?? {
-        hasConflicts: authoritativeConflicts.length > 0,
-        conflictedFiles: authoritativeConflicts,
-        parentBranch: targetBranch,
-        targetBranch,
-        sourceBranch,
-        success: true,
-      };
-
-      return {
-        ...baseResult,
-        success: true,
-        error: undefined,
-        targetBranch: baseResult.targetBranch || targetBranch,
-        parentBranch: baseResult.parentBranch || targetBranch,
-        sourceBranch: baseResult.sourceBranch || sourceBranch,
-        isSquashMerge: options.squash ?? baseResult.isSquashMerge,
-        mergeStarted: true,
-        hasConflicts: !confirmedConflictFree,
-        conflictedFiles: authoritativeConflicts,
-        alreadyUpToDate: false,
-        autoCompleted: false,
-        liveMergePhase,
-      };
-    });
-
-    return {
-      liveMergePhase,
-      mergeState: liveState.mergeState,
-      conflictedFiles: authoritativeConflicts,
-    };
-  }, [repoPath, conflictCheckResult, conflictedFiles, pruneResolvedConflictCache]);
 
   const refreshToolchainStatus = useCallback(async (): Promise<{ hasGit: boolean; hasGh: boolean; hasLfs: boolean }> => {
     let hasGit = false;
@@ -750,19 +566,9 @@ export function RepoProvider({ children }: RepoProviderProps) {
   // ===== Repo Operations =====
 
   // Clear repository-specific conflict state.
-  const mergeCheckRequest = useRef(0);
   const clearConflicts = useCallback(() => {
-    mergeCheckRequest.current += 1;
-    setIsCheckingConflicts(false);
     setConflictedFiles([]);
-    setSelectedConflictFile(null);
-    setConflictCheckResult(null);
-    setMergeReviewFiles([]);
-    setIsLoadingMergeReviewFiles(false);
-    setDetectedParentBranch(null);
-    setFileResolutions({});
     setMergeState(null);
-    setConflictSidesInfo(null);
   }, []);
 
   // Keep global watcher changes and settings writes in order without holding
@@ -1697,573 +1503,6 @@ const generateOperationId = useCallback((): string => {
     });
     return result ?? false;
   }, [repoPath, showMessage, refreshStatus, withOperationLock]);
-
-  // ===== Conflict Checking Operations =====
-
-  const loadMergeReviewFiles = useCallback(async (
-    targetBranch = '',
-    sourceBranch = '',
-  ): Promise<MergeReviewFile[]> => {
-    if (!repoPath) {
-      return [];
-    }
-
-    const target = targetBranch || conflictCheckResult?.targetBranch || conflictCheckResult?.parentBranch;
-    const source = sourceBranch || conflictCheckResult?.sourceBranch || repoInfo?.branch;
-
-    if (!target || !source) {
-      setMergeReviewFiles([]);
-      return [];
-    }
-
-    setIsLoadingMergeReviewFiles(true);
-    const request = mergeCheckRequest.current;
-    try {
-      const files = await ListMergeReviewFiles(repoPath, target, source);
-      if (request !== mergeCheckRequest.current) return [];
-      const normalized = (files || []) as MergeReviewFile[];
-      setMergeReviewFiles(normalized);
-      return normalized;
-    } catch (err) {
-      const error = err as Error;
-      console.error('Failed to load merge review files:', error.message || err);
-      if (request === mergeCheckRequest.current) setMergeReviewFiles([]);
-      return [];
-    } finally {
-      if (request === mergeCheckRequest.current) setIsLoadingMergeReviewFiles(false);
-    }
-  }, [repoPath, conflictCheckResult, repoInfo?.branch]);
-
-  const loadMergeReviewFileDiff = useCallback(async (
-    filePath: string,
-    targetBranch = '',
-    sourceBranch = '',
-  ): Promise<MergeReviewDiffResult | null> => {
-    if (!repoPath || !filePath) {
-      return null;
-    }
-
-    const target = targetBranch || conflictCheckResult?.targetBranch || conflictCheckResult?.parentBranch;
-    const source = sourceBranch || conflictCheckResult?.sourceBranch || repoInfo?.branch;
-
-    if (!target || !source) {
-      return null;
-    }
-
-    try {
-      const result = await DiffMergeReviewFileRaw(repoPath, target, source, filePath);
-      return normalizeMergeReviewDiffResult(
-        filePath,
-        target,
-        source,
-        result as Partial<MergeReviewDiffResult> | null,
-      );
-    } catch (err) {
-      const error = err as Error;
-      console.error('Failed to load merge review diff:', error.message || err);
-      return null;
-    }
-  }, [repoPath, conflictCheckResult, repoInfo?.branch]);
-
-  // Check for merge conflicts (DRY-RUN ONLY)
-  const checkConflictsOnly = useCallback(async (
-    targetBranch = '', 
-    sourceBranch = '', 
-    options: MergeOptions = {}
-  ): Promise<BranchConflictCheckResult | null> => {
-    const { squash = isSquashMerge } = options;
-    
-    if (!repoPath) {
-      showMessage('error', 'No repository open');
-      return null;
-    }
-    
-    const request = ++mergeCheckRequest.current;
-    setIsCheckingConflicts(true);
-    setConflictedFiles([]);
-    setSelectedConflictFile(null);
-    setConflictCheckResult(null);
-    setConflictSidesInfo(null);
-    setMergeReviewFiles([]);
-    
-    try {
-      const result = await CheckBranchConflicts(repoPath, targetBranch, sourceBranch);
-      if (request !== mergeCheckRequest.current) return null;
-      
-      const resultWithSquash = { ...result, isSquashMerge: squash, liveMergePhase: 'dry-run' } as BranchConflictCheckResult;
-      setConflictCheckResult(resultWithSquash);
-      
-      if (result.targetBranch || result.parentBranch) {
-        try {
-          const sidesInfo = await GetConflictSidesInfo(repoPath, result.targetBranch || result.parentBranch);
-          if (request !== mergeCheckRequest.current) return null;
-          if (sidesInfo.success) {
-            setConflictSidesInfo(sidesInfo as ConflictSidesInfo);
-          }
-        } catch (sidesErr) {
-          console.error('Failed to get conflict sides info:', sidesErr);
-        }
-      }
-      if (request !== mergeCheckRequest.current) return null;
-      
-      if (!result.success) {
-        showMessage('error', result.error || 'Failed to check conflicts');
-        return resultWithSquash;
-      }
-
-      await loadMergeReviewFiles(result.targetBranch || result.parentBranch, result.sourceBranch || repoInfo?.branch || '');
-      if (request !== mergeCheckRequest.current) return null;
-      
-      const target = result.targetBranch || result.parentBranch;
-      const source = result.sourceBranch || repoInfo?.branch;
-      
-      if (result.hasConflicts) {
-        setConflictedFiles((result.conflictedFiles || []) as ConflictedFile[]);
-
-        showMessage('info', `Found ${result.conflictedFiles?.length || 0} potential conflict(s) when merging ${source} → ${target}`);
-      }
-      
-      return resultWithSquash;
-    } catch (err) {
-      if (request !== mergeCheckRequest.current) return null;
-      const error = err as Error;
-      showMessage('error', `Failed to check conflicts: ${error.message || err}`);
-      return null;
-    } finally {
-      if (request === mergeCheckRequest.current) setIsCheckingConflicts(false);
-    }
-  }, [repoPath, showMessage, isSquashMerge, repoInfo?.branch, loadMergeReviewFiles]);
-
-  // Start the actual merge process
-  const startMerge = useCallback(async (
-    targetBranch = '', 
-    sourceBranch = '', 
-    options: MergeOptions = {}
-  ): Promise<StartMergeResult | null> => {
-    const {
-      squash = isSquashMerge,
-      selective = false,
-      selectedFiles = [],
-    } = options;
-    
-    if (!repoPath) {
-      showMessage('error', 'No repository open');
-      return null;
-    }
-    
-    const target = targetBranch || conflictCheckResult?.targetBranch || conflictCheckResult?.parentBranch;
-    const source = sourceBranch || conflictCheckResult?.sourceBranch || repoInfo?.branch;
-    const mergeType = squash ? 'Squash merge' : 'Merge';
-    
-    if (!target) {
-      showMessage('error', 'No target branch specified. Please check for conflicts first.');
-      return null;
-    }
-    
-    setIsCheckingConflicts(true);
-    
-    try {
-      const mergeResult = await StartMergeWithOptions(repoPath, target, source || '', {
-        squash,
-        selective,
-        selectedFiles,
-      });
-      
-      if (!mergeResult.success) {
-        const errorMsg = mergeResult.error || mergeResult.message || 'Failed to start merge';
-        showMessage('error', errorMsg);
-        setConflictCheckResult(prev => prev ? { ...prev, success: false, error: errorMsg, mergeStarted: false, liveMergePhase: 'dry-run' } : null);
-        setIsCheckingConflicts(false);
-        return null;
-      }
-      
-      if (mergeResult.error === 'already_up_to_date') {
-        showMessage('info', `${target} already contains all changes from ${source} - nothing to merge`);
-        setConflictCheckResult(prev => prev ? { ...prev, success: true, alreadyUpToDate: true, mergeStarted: false, liveMergePhase: 'dry-run' } : null);
-        setIsCheckingConflicts(false);
-        return { success: true, alreadyUpToDate: true, liveMergePhase: 'dry-run' };
-      }
-      
-      if (mergeResult.error === 'auto_completed') {
-        showMessage('success', `Merged ${source} into ${target} successfully`);
-        setConflictCheckResult(prev => prev ? {
-          ...prev,
-          success: true,
-          autoCompleted: true,
-          mergeStarted: true,
-          liveMergePhase: 'auto-completed',
-        } : null);
-        await refreshAll();
-        setIsCheckingConflicts(false);
-        return { success: true, autoCompleted: true, liveMergePhase: 'auto-completed' };
-      }
-
-      setConflictCheckResult((previous) => previous ? {
-        ...previous,
-        mergeStarted: true,
-        liveMergePhase: 'starting',
-      } : {
-        hasConflicts: false,
-        conflictedFiles: [],
-        parentBranch: target,
-        targetBranch: target,
-        sourceBranch: source || '',
-        success: true,
-        isSquashMerge: squash,
-        mergeStarted: true,
-        liveMergePhase: 'starting',
-      });
-
-      const reconciledMerge = await reconcileLiveMergeState(target, source || '', {
-        squash,
-        preserveConflictPreview: true,
-      });
-
-      if (reconciledMerge.liveMergePhase === 'resolving') {
-        showMessage(
-          'info',
-          `${mergeType} started: ${source} → ${target} with ${reconciledMerge.conflictedFiles.length} conflict(s) to resolve`,
-        );
-      } else if (reconciledMerge.liveMergePhase === 'ready-to-complete') {
-        showMessage('success', `${mergeType} started - ready to complete`);
-      } else {
-        showMessage('info', 'Merge started. Preparing the conflict list...');
-      }
-
-      setIsCheckingConflicts(false);
-      return {
-        success: true,
-        hasConflicts: reconciledMerge.liveMergePhase !== 'ready-to-complete',
-        liveMergePhase: reconciledMerge.liveMergePhase,
-      };
-    } catch (err) {
-      const error = err as Error;
-      showMessage('error', `Failed to start merge: ${error.message || err}`);
-      setIsCheckingConflicts(false);
-      return null;
-    }
-  }, [repoPath, showMessage, isSquashMerge, conflictCheckResult, repoInfo?.branch, refreshAll, reconcileLiveMergeState]);
-
-  // Legacy function for backward compatibility
-  const checkBranchConflicts = useCallback(async (
-    targetBranch = '', 
-    sourceBranch = '', 
-    options: MergeOptions = {}
-  ): Promise<BranchConflictCheckResult | null> => {
-    const checkResult = await checkConflictsOnly(targetBranch, sourceBranch, options);
-    if (!checkResult || !checkResult.success) {
-      return checkResult;
-    }
-    const mergeResult = await startMerge(targetBranch, sourceBranch, options);
-    if (!mergeResult) {
-      return null;
-    }
-    return { ...checkResult, ...mergeResult };
-  }, [checkConflictsOnly, startMerge]);
-
-  // Get parent branch info
-  const fetchParentBranch = useCallback(async (): Promise<ParentBranchResult | null> => {
-    if (!repoPath) return null;
-    
-    try {
-      const result = await GetParentBranch(repoPath);
-      if (result.parentBranch) {
-        setDetectedParentBranch({
-          name: result.parentBranch,
-          source: result.source || 'auto-detected',
-        });
-        return result as ParentBranchResult;
-      }
-      setDetectedParentBranch(null);
-      return null;
-    } catch (err) {
-      console.error('Failed to detect parent branch:', err);
-      return null;
-    }
-  }, [repoPath]);
-
-  useEffect(() => {
-    setMergeReviewFiles([]);
-    setIsLoadingMergeReviewFiles(false);
-  }, [repoInfo?.branch]);
-
-  // Set resolution strategy for a file
-  const setFileResolution = useCallback((filePath: string, strategy: ResolutionStrategy) => {
-    setFileResolutions(prev => ({ ...prev, [filePath]: strategy }));
-  }, []);
-
-  const loadConflictResolutionData = useCallback(async (filePath: string): Promise<ConflictResolutionData | null> => {
-    if (!repoPath || !filePath) {
-      showMessage('error', 'Invalid file path');
-      return null;
-    }
-
-    try {
-      const result = await GetConflictResolutionData(repoPath, filePath);
-      return mapConflictResolutionData(result);
-    } catch (err) {
-      const error = err as Error;
-      showMessage('error', `Failed to load conflict details: ${error.message || err}`);
-      return null;
-    }
-  }, [repoPath, showMessage]);
-
-  const resolveConflictWithDecisions = useCallback(async (
-    filePath: string,
-    token: string,
-    decisions: Record<string, ConflictRegionDecision>,
-  ): Promise<boolean> => {
-    if (!repoPath || !filePath || !token) {
-      showMessage('error', 'Invalid conflict resolution data');
-      return false;
-    }
-
-    setIsResolvingConflict(true);
-    try {
-      const result = await ResolveConflictWithDecisions(repoPath, filePath, token, toConflictDecisionPayload(decisions));
-
-      if (!result.success) {
-        showMessage('error', result.error || result.message || 'Failed to resolve conflict');
-        return false;
-      }
-
-      const reconciledMerge = await reconcileLiveMergeState(
-        conflictCheckResult?.targetBranch || conflictCheckResult?.parentBranch || '',
-        conflictCheckResult?.sourceBranch || repoInfo?.branch || '',
-        {
-          squash: conflictCheckResult?.isSquashMerge ?? isSquashMerge,
-          preserveConflictPreview: false,
-        },
-      );
-
-      if (reconciledMerge.liveMergePhase === 'ready-to-complete') {
-        showMessage('success', 'All conflict choices are saved. Add a merge message and finish.');
-      } else {
-        showMessage(
-          'success',
-          result.message || `Resolved "${filePath.split('/').pop()}". ${reconciledMerge.conflictedFiles.length} file(s) still need a choice.`,
-        );
-      }
-
-      return true;
-    } catch (err) {
-      const error = err as Error;
-      showMessage('error', `Failed to resolve: ${error.message || err}`);
-      return false;
-    } finally {
-      setIsResolvingConflict(false);
-    }
-  }, [repoPath, showMessage, reconcileLiveMergeState, conflictCheckResult, repoInfo?.branch, isSquashMerge]);
-
-  // Apply resolution for a single file
-  const resolveConflict = useCallback(async (filePath: string, strategy: ResolutionStrategy): Promise<boolean> => {
-    if (!repoPath || !filePath) {
-      showMessage('error', 'Invalid file path');
-      return false;
-    }
-
-    setIsResolvingConflict(true);
-    try {
-      let result;
-      if (strategy === 'mine') {
-        result = await ResolveConflictKeepOurs(repoPath, filePath);
-      } else if (strategy === 'theirs') {
-        result = await ResolveConflictKeepTheirs(repoPath, filePath);
-      } else if (strategy === 'both') {
-        result = await ResolveConflictKeepBoth(repoPath, filePath);
-      } else {
-        showMessage('error', 'Invalid resolution strategy');
-        setIsResolvingConflict(false);
-        return false;
-      }
-
-      if (!result.success) {
-        showMessage('error', result.error || result.message || 'Failed to resolve conflict');
-        setIsResolvingConflict(false);
-        return false;
-      }
-
-      setFileResolutions(prev => ({ ...prev, [filePath]: strategy }));
-
-      const reconciledMerge = await reconcileLiveMergeState(
-        conflictCheckResult?.targetBranch || conflictCheckResult?.parentBranch || '',
-        conflictCheckResult?.sourceBranch || repoInfo?.branch || '',
-        {
-          squash: conflictCheckResult?.isSquashMerge ?? isSquashMerge,
-          preserveConflictPreview: false,
-        },
-      );
-
-      if (reconciledMerge.liveMergePhase === 'ready-to-complete') {
-        showMessage('success', 'All conflict choices are saved. Add a merge message and finish.');
-      } else {
-        showMessage(
-          'success',
-          result.message || `Resolved "${filePath.split('/').pop()}". ${reconciledMerge.conflictedFiles.length} file(s) still need a choice.`,
-        );
-      }
-
-      setIsResolvingConflict(false);
-      return true;
-    } catch (err) {
-      const error = err as Error;
-      showMessage('error', `Failed to resolve: ${error.message || err}`);
-      setIsResolvingConflict(false);
-      return false;
-    }
-  }, [repoPath, showMessage, reconcileLiveMergeState, conflictCheckResult, repoInfo?.branch, isSquashMerge]);
-
-  // Apply all pending resolutions
-  const applyAllResolutions = useCallback(async (): Promise<boolean> => {
-    if (!repoPath) return false;
-
-    const pending = conflictedFiles.filter(f => fileResolutions[f.path] && fileResolutions[f.path] !== 'both');
-    
-    if (pending.length === 0) {
-      showMessage('info', 'No resolutions to apply');
-      return false;
-    }
-
-    setIsResolvingConflict(true);
-    let successCount = 0;
-    
-    for (const file of pending) {
-      const strategy = fileResolutions[file.path];
-      const success = await resolveConflict(file.path, strategy);
-      if (success) successCount++;
-    }
-
-    setIsResolvingConflict(false);
-    
-    if (successCount === pending.length) {
-      showMessage('success', `Resolved ${successCount} file(s)`);
-      return true;
-    } else {
-      showMessage('warning', `Resolved ${successCount} of ${pending.length} file(s)`);
-      return false;
-    }
-  }, [repoPath, conflictedFiles, fileResolutions, resolveConflict, showMessage]);
-
-  // Abort the current merge
-  const abortMerge = useCallback(async (): Promise<boolean> => {
-    if (!repoPath) {
-      showMessage('error', 'No repository open');
-      return false;
-    }
-
-    // Remember the original branch so we can switch back after abort
-    const originalBranch = conflictCheckResult?.sourceBranch;
-
-    try {
-      const result = await AbortMerge(repoPath);
-      
-      if (!result.success) {
-        showMessage('error', result.error || result.message || 'Failed to abort merge');
-        return false;
-      }
-
-      // Switch back to the original branch (merge checks out target, so we need to go back)
-      if (originalBranch) {
-        try {
-          const checkoutResult = await CheckoutBranch(repoPath, originalBranch);
-          if (checkoutResult.success) {
-            showMessage('success', `Merge aborted — switched back to ${originalBranch}`);
-          } else {
-            showMessage('success', result.message || 'Merge aborted');
-            console.warn('[abortMerge] Could not switch back to original branch:', checkoutResult.error || checkoutResult.message);
-          }
-        } catch (checkoutErr) {
-          showMessage('success', result.message || 'Merge aborted');
-          console.warn('[abortMerge] Error switching back to original branch:', checkoutErr);
-        }
-      } else {
-        showMessage('success', result.message || 'Merge aborted');
-      }
-
-      clearConflicts();
-      await refreshStatus();
-      await refreshBranches();
-      return true;
-    } catch (err) {
-      const error = err as Error;
-      showMessage('error', `Failed to abort merge: ${error.message || err}`);
-      return false;
-    }
-  }, [repoPath, conflictCheckResult, showMessage, clearConflicts, refreshStatus, refreshBranches]);
-
-  // Complete the merge with a commit message
-  const completeMerge = useCallback(async (message: string): Promise<boolean> => {
-    if (!repoPath) {
-      showMessage('error', 'No repository open');
-      return false;
-    }
-
-    const unresolvedCount = conflictedFiles.filter(f => !fileResolutions[f.path]).length;
-    if (unresolvedCount > 0) {
-      showMessage('error', `${unresolvedCount} file(s) still need resolution`);
-      return false;
-    }
-
-    const liveTargetBranch = conflictCheckResult?.targetBranch || conflictCheckResult?.parentBranch || '';
-    const liveSourceBranch = conflictCheckResult?.sourceBranch || repoInfo?.branch || '';
-
-    try {
-      const reconciledMerge = await reconcileLiveMergeState(liveTargetBranch, liveSourceBranch, {
-        squash: conflictCheckResult?.isSquashMerge ?? isSquashMerge,
-        preserveConflictPreview: false,
-      });
-
-      if (reconciledMerge.mergeState.hasConflicts || reconciledMerge.conflictedFiles.length > 0) {
-        const liveUnresolvedCount = reconciledMerge.conflictedFiles.length || 1;
-        showMessage(
-          'error',
-          liveUnresolvedCount === 1
-            ? '1 file still needs a choice before you can finish this merge.'
-            : `${liveUnresolvedCount} files still need a choice before you can finish this merge.`,
-        );
-        return false;
-      }
-
-      const hasIdentity = await promptForGitIdentityIfMissing(repoPath, 'merge-complete');
-      if (!hasIdentity) {
-        return false;
-      }
-
-      // CompleteMerge handles both regular and squash merges on the backend
-      const result = await CompleteMerge(repoPath, message || '');
-      
-      if (!result.success) {
-        showMessage('error', result.error || result.message || 'Failed to complete merge');
-        return false;
-      }
-
-      showMessage('success', 'Branch is merged and available to the team');
-      clearConflicts();
-      clearSelection();
-      await refreshAll();
-      await refreshBranches();
-
-      return true;
-    } catch (err) {
-      const error = err as Error;
-      showMessage('error', `Failed to complete merge: ${error.message || err}`);
-      return false;
-    }
-  }, [
-    repoPath,
-    conflictedFiles,
-    fileResolutions,
-    showMessage,
-    clearConflicts,
-    clearSelection,
-    refreshAll,
-    refreshBranches,
-    conflictCheckResult,
-    repoInfo?.branch,
-    reconcileLiveMergeState,
-    isSquashMerge,
-    promptForGitIdentityIfMissing,
-  ]);
 
   // Refresh merge state from backend
   const refreshMergeState = useCallback(async (): Promise<MergeState | null> => {
@@ -3299,24 +2538,6 @@ const generateOperationId = useCallback((): string => {
     };
   }, [repoPath, repoInfo?.isRepo, isCommitting, refreshStatus, invalidateExplorerPreviewsForFile]);
 
-  // Reset conflict check state when local changes are detected
-  useEffect(() => {
-    if (repoStatus?.hasChanges && conflictCheckResult) {
-      if (conflictedFiles.length > 0) {
-        return;
-      }
-      if (conflictCheckResult.success && !conflictCheckResult.hasConflicts) {
-        return;
-      }
-      setConflictCheckResult(null);
-      setConflictedFiles([]);
-      setSelectedConflictFile(null);
-      setFileResolutions({});
-      setMergeState(null);
-      setConflictSidesInfo(null);
-    }
-  }, [repoStatus?.hasChanges, conflictCheckResult, conflictedFiles.length]);
-
   // Listen for folder-selected event from native menu
   useEffect(() => {
     const unsubscribe = onEvent('folder-selected', async (event: { data?: string }) => {
@@ -3488,39 +2709,8 @@ const generateOperationId = useCallback((): string => {
     discardFileChanges,
     rewindToLastSnapshot,
     
-    // v2: Conflict checking actions
     conflictedFiles,
-    selectedConflictFile,
-    setSelectedConflictFile,
-    conflictCheckResult,
-    mergeReviewFiles,
-    isLoadingMergeReviewFiles,
-    isCheckingConflicts,
-    loadMergeReviewFiles,
-    loadMergeReviewFileDiff,
-    checkConflictsOnly,
-    startMerge,
-    checkBranchConflicts,
-    clearConflicts,
-    detectedParentBranch,
-    fetchParentBranch,
-    conflictSidesInfo,
-    
-    // v2: Merge options
-    isSquashMerge,
-    setIsSquashMerge,
-    
-    // v2: Conflict resolution actions
-    fileResolutions,
-    setFileResolution,
     mergeState,
-    isResolvingConflict,
-    loadConflictResolutionData,
-    resolveConflictWithDecisions,
-    resolveConflict,
-    applyAllResolutions,
-    abortMerge,
-    completeMerge,
     refreshMergeState,
 
     // v2: Stuck state recovery actions
@@ -3601,15 +2791,7 @@ const generateOperationId = useCallback((): string => {
     loadWorkingDiff, selectCommit, loadCommitFileDiff, clearSelection,
     refreshBranches, switchBranch, createBranch, renameBranch, deleteBranch, branchAndCommit,
     undoLastCommit, discardAllChanges, discardFileChanges, rewindToLastSnapshot,
-    conflictedFiles, selectedConflictFile, conflictCheckResult, isCheckingConflicts, 
-    mergeReviewFiles, isLoadingMergeReviewFiles,
-    loadMergeReviewFiles, loadMergeReviewFileDiff,
-    checkConflictsOnly, startMerge, checkBranchConflicts, clearConflicts,
-    detectedParentBranch, fetchParentBranch, conflictSidesInfo,
-    isSquashMerge,
-    fileResolutions, setFileResolution, mergeState, isResolvingConflict,
-    loadConflictResolutionData, resolveConflictWithDecisions,
-    resolveConflict, applyAllResolutions, abortMerge, completeMerge, refreshMergeState,
+    conflictedFiles, mergeState, refreshMergeState,
     abortCurrentOperation,
     abortCherryPick, continueCherryPick, skipCherryPickCommit,
     restoreFileAtCommit,
