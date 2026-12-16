@@ -241,6 +241,11 @@ func (s *IntegrationSessionService) GetProjectSession(repoPath string) Integrati
 	snapshot.BlocksSave = true
 	if session.State == integrationStateUpdated {
 		snapshot.CanShare, snapshot.CancelAction = session.hasSyncRoute(), "saved"
+		if snapshot.CanShare {
+			if _, err := checkSyncShare(s.git, session); err != nil {
+				snapshot.CanShare, snapshot.Error = false, err.Error()
+			}
+		}
 		return snapshot
 	}
 	review := s.sessionReview(session)
@@ -537,6 +542,11 @@ func (s *IntegrationSessionService) CancelSession(sessionID, action string, expe
 	if err := validateSessionReview(s.git, session); err != nil {
 		return failedOp(err.Error())
 	}
+	if session.isRestore() {
+		if err := s.beginRestoreCancellation(&session); err != nil {
+			return failedOp(err.Error())
+		}
+	}
 	// During a partial checkout Git still holds the original index. A
 	// plain abort would leave the files already written as local edits.
 	if session.isRestore() || session.PreparedIndex != "" && matchesPendingCheckout(s.git, session) {
@@ -666,7 +676,7 @@ func (s *IntegrationSessionService) publishMutation(repoPath string) {
 
 func (s *IntegrationSessionService) snapshot(session integrationSession) IntegrationSessionSnapshot {
 	// Readiness is a view of the draft, never another persisted Sync phase.
-	restoreOnly := session.isFastForward() && session.State == integrationStateApplying
+	restoreOnly := session.restoreOnly()
 	if session.Plan != nil && session.State == integrationStateApplying && !restoreOnly ||
 		session.State == integrationStateNeedsDecisions && session.Review.choicesComplete() {
 		session.State = integrationStateReady
@@ -681,7 +691,9 @@ func (s *IntegrationSessionService) snapshot(session integrationSession) Integra
 	if session.isRestore() {
 		message = "Review the changes to undo this save. Choose what to keep before saving."
 	}
-	if restoreOnly {
+	if restoreOnly && session.isRestore() {
+		message = "Finish cancelling the restore to return to your saved files."
+	} else if restoreOnly {
 		message = "Sync stopped while updating files. Open the review to restore your saved files."
 	}
 	return IntegrationSessionSnapshot{

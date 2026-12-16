@@ -458,6 +458,11 @@ func (session integrationSession) isFastForward() bool {
 	return session.Plan != nil && session.Plan.FastForward
 }
 
+func (session integrationSession) restoreOnly() bool {
+	return session.State == integrationStateApplying && (session.isFastForward() ||
+		session.isRestore() && session.Review != nil && session.Review.RestoreOnly)
+}
+
 func (session integrationSession) isSyncDraft() bool {
 	return session.Plan != nil && !session.Plan.FastForward && session.MergeIdentity == "" && (!session.isRestore() || session.PreparedTree == "") &&
 		(session.State == integrationStateNeedsDecisions || session.State == integrationStateApplying)
@@ -484,7 +489,7 @@ func reviewEnded(git *CommandRunner, session integrationSession) bool {
 	if (session.isFastForward() || session.isRestore()) && strings.TrimSpace(git.RunGit(repo, "rev-parse", "--verify", "HEAD^{commit}").Stdout) == session.SourceOID {
 		// Cancel may have restored the entire checkout before the record
 		// could be removed. Only close that record on the clean original tip.
-		return session.isRestore() && session.PreparedIndex == "" &&
+		return session.isRestore() && (session.PreparedIndex == "" || session.restoreOnly()) &&
 			validateReviewOrigin(git, session) == nil && cleanForReview(git, repo) == nil
 	}
 	unmerged := git.RunGit(repo, "ls-files", "--unmerged", "-z")
@@ -546,8 +551,12 @@ func refreshReviewVersions(git *CommandRunner, session integrationSession) error
 }
 
 func (s *IntegrationSessionService) sessionReview(session integrationSession) SessionReview {
-	if session.isFastForward() && session.State == integrationStateApplying {
+	if session.restoreOnly() {
 		review := SessionReview{RestoreOnly: true, Files: []SessionReviewFile{}}
+		if session.isRestore() && reviewEnded(s.git, session) {
+			review.Ended = true
+			return review
+		}
 		if err := validateSessionReview(s.git, session); err != nil {
 			review.Error, review.Ended = err.Error(), reviewEnded(s.git, session)
 		}

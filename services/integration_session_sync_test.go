@@ -255,6 +255,10 @@ func TestUnknownSyncBlocksChangedRoutesAcrossDefaultChangeAndRestart(t *testing.
 		if result := NewProgressService(service).syncCurrentBranch(fixture.local, "existing-review"); result.Success {
 			t.Fatal("new Sync bypassed the pending explicit share after default/routing changed")
 		}
+		snap := service.GetProjectSession(fixture.local)
+		if snap.CanShare || snap.CancelAction != "saved" || !strings.Contains(snap.Error, "Keep local") {
+			t.Fatalf("offered sharing after the destination changed: %+v", snap)
+		}
 	}
 	if result := service.ShareSession(sessionID); result.Success || !strings.Contains(result.Error, "Keep local") {
 		t.Fatalf("shared with changed settings: %+v", result)

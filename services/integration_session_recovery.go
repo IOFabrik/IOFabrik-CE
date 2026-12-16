@@ -55,6 +55,10 @@ func reconcilePreparedSync(git gitAdminPathRunner, session integrationSession) i
 	repo := session.OpenProjectPath
 	session.Error = ""
 	recoverReviewLock(git, session)
+	if session.isRestore() && session.restoreOnly() {
+		// The pending tree now describes cancellation, never a new save.
+		return session
+	}
 	if session.State == integrationStateApplying {
 		branch := git.RunGit(repo, "symbolic-ref", "-q", "HEAD")
 		head := git.RunGit(repo, "rev-parse", "--verify", "HEAD^{commit}")

@@ -131,7 +131,8 @@ export default function SessionConflictResolver({ session, renderShell }: {
         attempt, evidence: { revision: review.revision, repoPath, files: [file] } }}
       onView={changeView} onChoose={(side, checked) => void choose(file.path, checked ? side : '')} />
       : review?.restoreOnly && !review.ended ? <p className="p-4 text-sm">
-        Sync stopped while updating files. Cancel Sync to restore your saved files before trying again.
+        {restore ? 'Cancellation stopped while updating files. Choose Cancel restore to finish returning to your saved files.'
+          : 'Sync stopped while updating files. Cancel Sync to restore your saved files before trying again.'}
       </p> : review && !file ? <p className="p-4 text-sm">There are no files left to review.</p>
         : !error && <LoadingState message="Loading the review…" />}
     {file?.conflicted && !review?.error && !review?.ended && <p className="border-t border-shell-divider p-3 text-xs text-theme-secondary">

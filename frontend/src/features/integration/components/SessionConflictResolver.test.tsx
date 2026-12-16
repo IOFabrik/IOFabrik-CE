@@ -158,6 +158,16 @@ describe('Session file review', () => {
     expect(api.ShareSession).not.toHaveBeenCalled();
   });
 
+  it('offers only cancellation if restoring the original files was interrupted', async () => {
+    snapshot({ files: [], restoreOnly: true }, 'restore');
+    display();
+    expect(await screen.findByText(/Cancellation stopped/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Save restore' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel restore' }));
+    fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Cancel restore' }));
+    expect(api.CancelSession).toHaveBeenCalledWith('abc', 'restore');
+  });
+
   it('only offers confirmed restoration after an interrupted fast-forward', async () => {
     snapshot({ files: [], restoreOnly: true });
     display();

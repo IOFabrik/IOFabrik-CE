@@ -316,7 +316,30 @@ func (s *IntegrationSessionService) applyReviewTree(session integrationSession, 
 	return nil
 }
 
+// Capture the starting index and files before checking out either the result
+// or the original save. Recheck the old checkpoint before replacing it.
+func (s *IntegrationSessionService) checkpointCheckout(session *integrationSession, tree string) error {
+	repo := session.OpenProjectPath
+	files, err := pendingReviewFiles(s.git, repo, tree)
+	if err != nil {
+		return err
+	}
+	index := reviewIndexDigest(s.git, repo)
+	if index == "" || validateSessionReview(s.git, *session) != nil {
+		return fmt.Errorf(reviewChanged)
+	}
+	session.PreparedTree, session.PreparedIndex, session.PreparedFiles = tree, index, files
+	session.State = integrationStateApplying
+	if err := s.store.save(*session); err != nil {
+		return fmt.Errorf("Could not save the review. Check local storage and try again.")
+	}
+	return nil
+}
+
 func (s *IntegrationSessionService) finishLocked(session integrationSession, expectedChoices []string) OperationResult {
+	if session.restoreOnly() {
+		return failedOp(reviewChanged)
+	}
 	if err := validateSessionReview(s.git, session); err != nil {
 		return failedOp(err.Error())
 	}
@@ -343,18 +366,8 @@ func (s *IntegrationSessionService) finishLocked(session integrationSession, exp
 		if session.isRestore() && tree == localMergeRevision(s.git, repo, session.SourceOID, "tree") {
 			return s.closeRestore(session, "Your choices keep the current files. No save was needed.")
 		}
-		session.PreparedFiles, err = pendingReviewFiles(s.git, repo, tree)
-		if err != nil {
+		if err := s.checkpointCheckout(&session, tree); err != nil {
 			return failedOp(err.Error())
-		}
-		session.PreparedIndex = reviewIndexDigest(s.git, repo)
-		if session.PreparedIndex == "" || validateSessionReview(s.git, session) != nil {
-			return failedOp(reviewChanged)
-		}
-		session.PreparedTree = tree
-		session.State = integrationStateApplying
-		if err := s.store.save(session); err != nil {
-			return failedOp("Could not save the review. Check local storage and try again.")
 		}
 	}
 	if !session.isRestore() && session.MergeIdentity == "" {

@@ -116,9 +116,12 @@ func TestRestoreFirstSave(t *testing.T) {
 }
 
 func TestRestoreInterruptedApply(t *testing.T) {
-	for _, stop := range []string{"before checkout", "after checkout", "external edit", "after save", "after cancel", "edit after cancel"} {
+	for _, stop := range []string{"before checkout", "after checkout", "external edit", "after save",
+		"before cancel", "during cancel", "edit during cancel", "after cancel", "edit after cancel"} {
 		t.Run(stop, func(t *testing.T) {
 			s, repo := newTestIntegrationService(t), newFeatureBranchRepo(t)
+			writeWorkingFile(t, repo, "added.txt", "added\n")
+			runGitCmd(t, repo, "add", "--", "added.txt")
 			tip := commitFileAt(t, repo, "shared.txt", "selected\n", "selected")
 			if result := s.StartRestore(repo, tip); !result.Success {
 				t.Fatal(result)
@@ -150,17 +153,25 @@ func TestRestoreInterruptedApply(t *testing.T) {
 					t.Fatal(err)
 				}
 				if strings.HasSuffix(stop, "cancel") {
-					if err := s.store.save(record); err != nil {
+					if err := s.beginRestoreCancellation(&record); err != nil {
 						t.Fatal(err)
 					}
-					if err := s.applyReviewTree(record, record.SourceOID); err != nil {
-						t.Fatal(err)
+					switch stop {
+					case "before cancel":
+					case "during cancel", "edit during cancel":
+						// The addition is back on disk but still absent from the
+						// index. The other file has not been restored yet.
+						writeWorkingFile(t, repo, "added.txt", "added\n")
+					default:
+						if err := s.applyReviewTree(record, record.SourceOID); err != nil {
+							t.Fatal(err)
+						}
 					}
 				} else if err := s.savePreparedReview(&record); err != nil {
 					t.Fatal(err)
 				}
 			}
-			if stop == "external edit" || stop == "edit after cancel" {
+			if stop == "external edit" || strings.HasPrefix(stop, "edit ") {
 				writeWorkingFile(t, repo, "shared.txt", "other\n")
 			}
 			restarted := NewIntegrationSessionService(NewGitService())
@@ -184,7 +195,7 @@ func TestRestoreInterruptedApply(t *testing.T) {
 			if snap.CanShare || snap.CanChoose || restarted.CancelSession(id, "draft").Success || restarted.CancelSession(id, "ended").Success {
 				t.Fatal("allowed dropping an interrupted checkout")
 			}
-			if stop == "external edit" || stop == "edit after cancel" {
+			if stop == "external edit" || strings.HasPrefix(stop, "edit ") {
 				if snap.CanFinish || restarted.CancelSession(id, "restore").Success || restarted.FinishSession(id).Success {
 					t.Fatal("allowed saving over an outside edit")
 				}
@@ -193,8 +204,12 @@ func TestRestoreInterruptedApply(t *testing.T) {
 				}
 				return
 			}
-			if !snap.CanFinish || snap.CancelAction != "restore" {
+			cancelling := strings.HasSuffix(stop, "cancel")
+			if snap.CanFinish == cancelling || snap.CancelAction != "restore" || snap.Review == nil || snap.Review.RestoreOnly != cancelling {
 				t.Fatal(snap)
+			}
+			if cancelling && restarted.FinishSession(id).Success {
+				t.Fatal("saved after cancellation started")
 			}
 			if r := restarted.CancelSession(id, "restore"); !r.Success || revParse(t, repo, "HEAD") != tip || runGitOutput(t, repo, "status", "--porcelain") != "" {
 				t.Fatal("could not restore original checkout", r)
