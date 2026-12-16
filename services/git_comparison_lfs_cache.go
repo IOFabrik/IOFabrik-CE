@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"fmt"
+	"io"
 	"io/fs"
 	"path/filepath"
 	"strings"
@@ -14,6 +15,11 @@ import (
 // Git LFS storage is relative to Git's common directory, including worktrees;
 // configured absolute storage is supported without guessing another cache.
 func (g *GitService) comparisonLocalLFSPayload(ctx context.Context, repo string, pointer acdpair.Digest) ([]byte, error) {
+	return g.readLocalLFSObject(ctx, repo, pointer, true)
+}
+
+// Availability checks verify the same object without allocating a second viewer payload.
+func (g *GitService) readLocalLFSObject(ctx context.Context, repo string, pointer acdpair.Digest, keepBytes bool) ([]byte, error) {
 	unavailable := func() ([]byte, error) { return nil, fmt.Errorf("LFS payload is unavailable") }
 	if ctx.Err() != nil || !pointer.Valid() {
 		return unavailable()
@@ -79,8 +85,16 @@ func (g *GitService) comparisonLocalLFSPayload(ctx context.Context, repo string,
 		return unavailable()
 	}
 	defer file.Close()
-	data, err := readViewerBytes(previewContextReader{ctx: ctx, r: file}, pointer.SizeBytes)
-	if err != nil || ctx.Err() != nil || acdpair.HashBytes(data) != pointer {
+	reader := previewContextReader{ctx: ctx, r: file}
+	var data []byte
+	var digest acdpair.Digest
+	if keepBytes {
+		data, err = readViewerBytes(reader, pointer.SizeBytes)
+		digest = acdpair.HashBytes(data)
+	} else {
+		digest, err = acdpair.Hash(io.LimitReader(reader, pointer.SizeBytes+1))
+	}
+	if err != nil || ctx.Err() != nil || digest != pointer {
 		return unavailable()
 	}
 	after, err := file.Stat()

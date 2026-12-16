@@ -5,10 +5,12 @@
 package services
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -341,15 +343,14 @@ func changeRequestNeedsLFS(side ChangeRequestFileSide) bool {
 // state, then hydrates that single path when it is within the size limit.
 func (g *GitService) inspectChangeRequestFileSide(repoPath string, ref string, path string) ChangeRequestFileSide {
 	ref = strings.TrimSpace(ref)
-	path = strings.TrimSpace(path)
 
 	side := ChangeRequestFileSide{Ref: ref, Path: path}
 	if ref == "" || path == "" {
 		return side
 	}
 
-	relPath := filepath.ToSlash(strings.TrimPrefix(path, "./"))
-	blobResult := g.runner.RunGit(repoPath, "--no-replace-objects", "rev-parse", "--verify", "--quiet", "--end-of-options", ref+":"+relPath)
+	// GitHub returns tree paths. Whitespace is part of the selected name.
+	blobResult := g.runner.RunGit(repoPath, "--no-replace-objects", "rev-parse", "--verify", "--quiet", "--end-of-options", ref+":"+path)
 	blobOID := trimOutput(blobResult.Stdout)
 	if !blobResult.Success || blobOID == "" {
 		// Absent side: normal for additions and deletions.
@@ -365,9 +366,11 @@ func (g *GitService) inspectChangeRequestFileSide(repoPath string, ref string, p
 	}
 
 	// Only blobs small enough to be a pointer are read back.
+	var pointer []byte
 	if side.Size > 0 && side.Size <= changeRequestPointerProbeBytes {
 		if data, err := g.runner.RunGitRaw(repoPath, "--no-replace-objects", "cat-file", "blob", blobOID); err == nil && isLFSPointer(data) {
 			side.IsLFS = true
+			pointer = data
 			if realSize, ok := parseLFSPointerSize(data); ok {
 				side.Size = realSize
 			}
@@ -380,7 +383,7 @@ func (g *GitService) inspectChangeRequestFileSide(repoPath string, ref string, p
 	}
 
 	if side.IsLFS {
-		side.LFSHydrated = g.hydrateChangeRequestLFSObject(repoPath, ref, relPath)
+		side.LFSHydrated = g.hydrateChangeRequestLFSObject(repoPath, pointer)
 	}
 
 	return side
@@ -427,24 +430,38 @@ func (g *GitService) ReadChangeRequestMedia(ctx context.Context, repoPath, ref, 
 		Size: int64(len(data)), MimeType: mimeTypeFromExt(filepath.Ext(name))}
 }
 
-// hydrateChangeRequestLFSObject fetches the LFS objects for one path at one ref
-// from origin.
-func (g *GitService) hydrateChangeRequestLFSObject(repoPath string, ref string, relPath string) bool {
+// Feed only the captured pointer to Git LFS. A filename passed to fetch --include
+// would be interpreted as a comma-separated list of wildcard patterns.
+func (g *GitService) hydrateChangeRequestLFSObject(repoPath string, pointer []byte) bool {
+	digest, present, err := acdpair.LFSPointer(pointer)
+	if !present || err != nil || digest.SizeBytes > maxViewerBytes {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), changeRequestLFSTimeout)
+	defer cancel()
+	verified := func() bool {
+		_, err := g.readLocalLFSObject(ctx, repoPath, digest, false)
+		return err == nil
+	}
+	if verified() {
+		return true
+	}
 	if !g.runner.RunGit(repoPath, "lfs", "version").Success {
 		return false
 	}
-
-	g = g.forGitOperation()
-	ctx, cancel := context.WithTimeout(context.Background(), changeRequestLFSTimeout)
-	defer cancel()
-
-	result := g.runner.RunWithContext(
-		ctx,
-		repoPath,
-		GitPath(),
-		"lfs", "fetch", "--include="+relPath, "origin", ref,
-	)
-	return result.Success
+	args := []string{"-c", "remote.lfsdefault=origin", "-c", "lfs.remote.autodetect=false", "-c", "lfs.remote.searchall=false",
+		"-c", "lfs.fetchinclude=", "-c", "lfs.fetchexclude="}
+	// An upstream configured for the checked-out branch overrides remote.lfsdefault.
+	branch := g.runner.RunGit(repoPath, "symbolic-ref", "-q", "HEAD")
+	if branch.Success {
+		name := strings.TrimPrefix(strings.TrimSuffix(branch.Stdout, "\n"), "refs/heads/")
+		args = append(args, "-c", "branch."+name+".remote=origin")
+	} else if branch.ExitCode != 1 {
+		return false
+	}
+	args = append(args, "lfs", "smudge")
+	result := g.runner.runWithInput(ctx, repoPath, bytes.NewReader(pointer), io.Discard, io.Discard, GitPath(), args...)
+	return result.Success && verified()
 }
 
 // parseLFSPointerSize reads the real file size recorded in an LFS pointer.

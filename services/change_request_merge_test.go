@@ -3,7 +3,10 @@ package services
 import (
 	"bytes"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -248,6 +251,89 @@ func TestChangeRequestLargeTextUsesExactComparisonCapture(t *testing.T) {
 	}
 	if capture.OldRevision.Content != shared+"before\n" || capture.NewRevision.Content != shared+"after\n" {
 		t.Fatal("capture did not return both full originals")
+	}
+}
+
+func TestChangeRequestContentPreservesLeadingSpace(t *testing.T) {
+	fixture := newContentFixture(t)
+	svc := NewGitService()
+	const path = " panel.png"
+	head := commitChangeRequestFile(t, fixture.RepoPath, path, "selected", "add image")
+	got := svc.EnsureChangeRequestFileContent(fixture.RepoPath, fixture.BaseOID, path, head, path)
+	if !got.Comparable || got.OldSide.Exists || got.NewSide.Path != path || got.NewSide.Size != 8 {
+		t.Fatalf("lost literal name in Diff: %+v", got)
+	}
+	head = commitChangeRequestFile(t, fixture.RepoPath, "panel.png", "another image", "add similar name")
+	got = svc.EnsureChangeRequestFileContent(fixture.RepoPath, "", "", head, path)
+	if !got.Comparable || got.NewSide.Path != path || got.NewSide.Size != 8 {
+		t.Fatalf("checked another file for Merged Preview: %+v", got)
+	}
+	tree := gitOutput(t, fixture.RepoPath, "rev-parse", head+"^{tree}")
+	media := svc.ReadChangeRequestMedia(t.Context(), fixture.RepoPath, tree, path)
+	if !media.Success || media.Data != base64.StdEncoding.EncodeToString([]byte("selected")) {
+		t.Fatalf("wrong merged image: %+v", media)
+	}
+}
+
+func TestChangeRequestContentFetchesOnlyCapturedLFSObject(t *testing.T) {
+	const body = "selected image"
+	digest := acdpair.HashBytes([]byte(body))
+	// A file:// LFS remote can hard-link its cache. Use the same download
+	// protocol as GitHub so the viewer can enforce its normal file checks.
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/objects/batch"):
+			var request struct {
+				Operation string
+				Objects   []struct{ OID string }
+			}
+			if err := json.NewDecoder(r.Body).Decode(&request); err != nil || request.Operation != "download" ||
+				len(request.Objects) != 1 || request.Objects[0].OID != digest.SHA256 {
+				t.Errorf("unexpected LFS request: %+v", request)
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			w.Header().Set("Content-Type", "application/vnd.git-lfs+json")
+			fmt.Fprintf(w, `{"objects":[{"oid":"%s","size":%d,"actions":{"download":{"href":"http://%s/image"}}}]}`, digest.SHA256, len(body), r.Host)
+		case r.Method == "GET" && r.URL.Path == "/image":
+			fmt.Fprint(w, body)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	pointer := func(content string) string {
+		return fmt.Sprintf("version https://git-lfs.github.com/spec/v1\noid sha256:%s\nsize %d\n", acdpair.HashBytes([]byte(content)).SHA256, len(content))
+	}
+	for _, path := range []string{"panel[1].png", "image,panel1.png"} {
+		t.Run(path, func(t *testing.T) {
+			repo := newContentFixture(t).RepoPath
+			if !NewCommandRunner().RunGit(repo, "lfs", "version").Success {
+				t.Skip("git-lfs is required for the local transfer fixture")
+			}
+			t.Setenv("GIT_LFS_SKIP_SMUDGE", "0")
+			runGitCmd(t, repo, "remote", "add", "origin", server.URL+"/project.git")
+			runGitCmd(t, repo, "remote", "add", "other", filepath.Join(t.TempDir(), "other.git"))
+			runGitCmd(t, repo, "config", "branch."+gitOutput(t, repo, "branch", "--show-current")+".remote", "other")
+			runGitCmd(t, repo, "config", "remote.lfsdefault", "other")
+			writeChangeRequestFile(t, repo, "panel1.png", pointer("unselected"))
+			head := commitChangeRequestFile(t, repo, path, pointer(body), "add LFS images")
+			tree := gitOutput(t, repo, "rev-parse", head+"^{tree}")
+			svc := NewGitService()
+			got := svc.EnsureChangeRequestFileContent(repo, "", "", head, path)
+			media := svc.ReadChangeRequestMedia(t.Context(), repo, tree, path)
+			if !got.Comparable || !got.NewSide.LFSHydrated || !media.Success || media.Data != base64.StdEncoding.EncodeToString([]byte(body)) {
+				t.Fatalf("missing captured image: %+v, %+v", got, media)
+			}
+			// Smudge can exit successfully after copying only the pointer to stdout.
+			t.Setenv("GIT_LFS_SKIP_SMUDGE", "1")
+			if got := svc.EnsureChangeRequestFileContent(repo, "", "", head, "panel1.png"); got.Comparable || got.NewSide.LFSHydrated {
+				t.Fatal("reported a missing object as available")
+			}
+			if status := gitOutput(t, repo, "status", "--porcelain"); status != "" {
+				t.Fatalf("changed the local checkout: %s", status)
+			}
+		})
 	}
 }
 
