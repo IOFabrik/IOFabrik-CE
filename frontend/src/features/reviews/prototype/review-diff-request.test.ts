@@ -250,7 +250,7 @@ it('preserves mode-only Diff from a captured Change Request with bare commit IDs
     current: { state: 'present', fingerprint: 'base', ref: 'base' },
     incoming: { state: 'present', fingerprint: 'head', ref: 'head' },
   }, { ...subject, kind: 'change-request' }, new AbortController().signal);
-  expect(pair.request.fileDiff?.rawDiff).toBe(rawDiff);
+  expect(pair.request.fileDiff).toMatchObject({ rawDiff });
 });
 
 it('uses one pinned Base for conflict panels and the prepared result for the clean diff', async () => {
