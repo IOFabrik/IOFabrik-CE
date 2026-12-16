@@ -51,6 +51,8 @@ func localMergeRevision(runner *CommandRunner, repoPath, ref, objectType string)
 	return strings.TrimSpace(result.Stdout)
 }
 
+const reviewEnvironmentError = "Git settings from the launch environment override the project folder or index. Restart IOFabrik without those settings and reopen the project."
+
 // Git honors these paths even when a command runs in the selected checkout.
 // Reject ambient overrides before any discovery, locks or object writes. The
 // private read view and resolution index set their paths only on child commands.
