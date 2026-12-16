@@ -35,6 +35,7 @@ type LocalMergeChoice struct {
 type localMergeDraft struct {
 	review               LocalMergeReview
 	repoPath, repoKey    string
+	worktreeID           string
 	generation           uint64
 	sourceRef, targetRef string
 	prepared             *preparedMerge
@@ -61,10 +62,15 @@ func (s *IntegrationSessionService) PrepareLocalMergeReview(repoPath, expectedSo
 	s.mu.Unlock()
 	review := LocalMergeReview{SourceBranch: expectedSourceBranch, TargetBranch: targetBranch, Files: []LocalMergeFile{}}
 	if mergeRepositoryOverridden() {
-		review.Status = localMergeStatus("blocked", "repository_override", localMergeEnvironmentError)
+		review.Status = localMergeStatus("blocked", "repository_override", reviewEnvironmentError)
 		return review
 	}
 	runner := s.git.forMergeRead()
+	worktreeID := reviewWorktreeID(runner, repoPath)
+	if worktreeID == "" {
+		review.Status = localMergeStatus("blocked", "status_unavailable", "The open project could not be verified. Reopen the project before merging.")
+		return review
+	}
 	sourceRef := localMergeBranchPrefix + expectedSourceBranch
 	targetRef := localMergeBranchPrefix + targetBranch
 	if expectedSourceBranch == "" || localMergeHead(runner, repoPath) != sourceRef {
@@ -94,7 +100,7 @@ func (s *IntegrationSessionService) PrepareLocalMergeReview(repoPath, expectedSo
 		return review
 	}
 	draft := &localMergeDraft{
-		review: review, repoPath: repoPath, repoKey: normalizeRepositoryKey(repoPath),
+		review: review, repoPath: repoPath, repoKey: normalizeRepositoryKey(repoPath), worktreeID: worktreeID,
 		sourceRef: sourceRef, targetRef: targetRef, generation: generation, prepared: prepared,
 	}
 	draft.review.Files = prepared.Files
@@ -131,7 +137,7 @@ func (s *IntegrationSessionService) GetLocalMergeReviewStatus(repoPath, reviewID
 // target. Only that local branch changes, and only if both branch tips still match.
 func (s *IntegrationSessionService) ApplyLocalMergeReview(repoPath, reviewID string, choices []LocalMergeChoice) LocalMergeReviewStatus {
 	if mergeRepositoryOverridden() {
-		return localMergeStatus("blocked", "repository_override", localMergeEnvironmentError)
+		return localMergeStatus("blocked", "repository_override", reviewEnvironmentError)
 	}
 	release := sharedRepositoryCoordinator.lockRepo(repoPath)
 	defer release()
@@ -208,7 +214,8 @@ func (d *localMergeDraft) advanceTarget(runner *CommandRunner, message, result s
 	scanner := bufio.NewScanner(replies)
 	ready := err == nil && scanner.Scan() && scanner.Text() == "start: ok" &&
 		scanner.Scan() && scanner.Text() == "prepare: ok"
-	commit := ready && localMergeHead(runner, d.repoPath) == d.sourceRef &&
+	commit := ready && reviewWorktreeID(runner, d.repoPath) == d.worktreeID &&
+		localMergeHead(runner, d.repoPath) == d.sourceRef &&
 		localMergeBranchRevision(runner, d.repoPath, d.sourceRef) == d.review.SourceRevision &&
 		localMergeBranchRevision(runner, d.repoPath, d.targetRef) == d.review.TargetRevision
 	if commit {
@@ -230,7 +237,8 @@ func (d *localMergeDraft) advanceTarget(runner *CommandRunner, message, result s
 	}
 	// Git can lose its reply after updating the ref. Only accept the exact
 	// commit we asked it to save, so retrying returns the same result.
-	return success && err == nil || localMergeBranchRevision(runner, d.repoPath, d.targetRef) == result
+	return success && err == nil || reviewWorktreeID(runner, d.repoPath) == d.worktreeID &&
+		localMergeBranchRevision(runner, d.repoPath, d.targetRef) == result
 }
 
 func (s *IntegrationSessionService) localMergeDraft(repoPath, reviewID string) (*localMergeDraft, *LocalMergeReviewStatus) {
@@ -283,9 +291,12 @@ func localMergeBranchRevision(runner *CommandRunner, repoPath, ref string) strin
 
 func (s *IntegrationSessionService) checkLocalMerge(d *localMergeDraft, resultTree string) LocalMergeReviewStatus {
 	if mergeRepositoryOverridden() {
-		return localMergeStatus("blocked", "repository_override", localMergeEnvironmentError)
+		return localMergeStatus("blocked", "repository_override", reviewEnvironmentError)
 	}
 	runner := s.git.forMergeRead()
+	if reviewWorktreeID(runner, d.repoPath) != d.worktreeID {
+		return localMergeStatus("stale", "checkout_changed", "This working copy has changed. Reopen Merge to review the current project.")
+	}
 	checkoutChanged := func() LocalMergeReviewStatus {
 		return localMergeStatus("stale", "checkout_changed", "The open project is on a different branch. Switch back to the source branch to review this merge.")
 	}
