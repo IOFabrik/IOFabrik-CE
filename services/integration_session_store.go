@@ -56,9 +56,11 @@ type integrationSession struct {
 	PublicationPending bool             `json:"publicationPending,omitempty"`
 	ConnectingBranch   bool             `json:"connectingBranch,omitempty"`
 
-	PreparedFiles map[string]string `json:"preparedFiles,omitempty"`
-	PreparedIndex string            `json:"preparedIndex,omitempty"`
-	PreparedTree  string            `json:"preparedTree,omitempty"`
+	// A deleted server branch may still have a local tracking ref in a narrow clone.
+	FirstTrackingOID string            `json:"firstTrackingOid,omitempty"`
+	PreparedFiles    map[string]string `json:"preparedFiles,omitempty"`
+	PreparedIndex    string            `json:"preparedIndex,omitempty"`
+	PreparedTree     string            `json:"preparedTree,omitempty"`
 
 	State      string `json:"state"`
 	Generation uint64 `json:"generation"`

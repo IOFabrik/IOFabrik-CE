@@ -2889,6 +2889,12 @@ func (g *GitService) GetMergeState(repoPath string) MergeState {
 		}
 	}
 
+	// A lock takes precedence in the banner, but must not hide the
+	// interrupted operation or expose ordinary project actions.
+	if name := state.operationFile(); name != "" {
+		_, state.AppOperation = g.currentLocalOperation(repoPath, name)
+	}
+
 	// Check for stale lock files (index.lock and others)
 	lockFiles := []string{}
 	potentialLocks := []string{"index.lock", "HEAD.lock", "config.lock"}
@@ -2902,16 +2908,13 @@ func (g *GitService) GetMergeState(repoPath string) MergeState {
 		state.LockFiles = lockFiles
 		// Lock files are highest priority
 		state.StuckType = "locked"
-		state.UserMessage = "A previous operation didn't complete cleanly. Remove the lock to continue."
+		state.UserMessage = "This project is locked. Wait for other operations to finish before continuing."
 	}
 
 	// Check for conflicts
 	conflicted, _ := g.GetConflictedFiles(repoPath)
 	state.HasConflicts = len(conflicted) > 0
 
-	if name := state.operationFile(); name != "" {
-		_, state.AppOperation = g.currentLocalOperation(repoPath, name)
-	}
 	return state
 }
 

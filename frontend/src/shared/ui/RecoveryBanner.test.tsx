@@ -8,7 +8,12 @@ const { sessionStore } = vi.hoisted(() => ({
 vi.mock('../../context', () => ({
   useRepo: () => ({
     repoPath: '/project',
-    mergeState: { hasLockFile: sessionStore.locked, inMerge: !sessionStore.revert, inRevert: sessionStore.revert, stuckType: sessionStore.revert ? 'revert' : 'merge', appOperation: sessionStore.appOperation },
+    mergeState: {
+      hasLockFile: sessionStore.locked, lockFiles: sessionStore.locked ? ['index.lock'] : [],
+      inMerge: !sessionStore.revert, inRevert: sessionStore.revert,
+      stuckType: sessionStore.locked ? 'locked' : sessionStore.revert ? 'revert' : 'merge',
+      appOperation: sessionStore.appOperation,
+    },
     isResolvingConflict: false,
     abortCurrentOperation: vi.fn(),
     removeAllStaleLocks: vi.fn(),
@@ -63,6 +68,20 @@ describe('RecoveryBanner integration-session ownership', () => {
     render(<RecoveryBanner />);
     expect(screen.getByRole('status')).toHaveTextContent('This project is locked.');
     expect(screen.queryByRole('button')).not.toBeInTheDocument();
+  });
+
+  it.each([true, false])('explains how to locate an unverified lock during local recovery (restore %s)', revert => {
+    sessionStore.revert = revert;
+    sessionStore.appOperation = true;
+    sessionStore.locked = true;
+    const { rerender } = render(<RecoveryBanner />);
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByText('If the project stays locked'));
+    expect(screen.getByText('git rev-parse --git-path index.lock')).toBeVisible();
+    expect(screen.getByText(/only after confirming it is unused/)).toBeVisible();
+    sessionStore.locked = false;
+    rerender(<RecoveryBanner key="unlocked" />);
+    expect(screen.getByRole('button', { name: 'Resolve' })).toBeEnabled();
   });
 
   it('suppresses generic recovery when the persisted session owns the merge', () => {

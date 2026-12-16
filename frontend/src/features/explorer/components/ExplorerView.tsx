@@ -314,7 +314,7 @@ function ExplorerView(): JSX.Element {
   if (!reviewSession && mergeState?.appOperation && repoPath) {
     primaryPanel = (
       <div className="p-4">
-        <Button className="w-full" size="sm" variant="secondary" disabled={operationInProgress}
+        <Button className="w-full" size="sm" variant="secondary" disabled={operationInProgress || mergeState.hasLockFile}
           onClick={() => setLocalRecoveryProject(repoPath)}>
           {mergeState.inRevert ? 'Resume restore' : 'Resume merge'}
         </Button>

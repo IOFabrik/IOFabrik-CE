@@ -1630,3 +1630,68 @@ func TestSyncRecoveryRebuildsComposedResult(t *testing.T) {
 		t.Fatal("could not keep the recovered result locally")
 	}
 }
+
+func TestSyncFirstPublishWithStaleNarrowTracking(t *testing.T) {
+	for _, step := range []string{"success", "restart", "other fetch"} {
+		t.Run(step, func(t *testing.T) {
+			s := newTestIntegrationService(t)
+			f := newDefaultSyncFixture(t, true)
+			runGitCmd(t, f.local, "checkout", "-b", "new")
+			runGitCmd(t, f.local, "push", "company", "HEAD:refs/heads/new")
+			runGitCmd(t, f.remote, "update-ref", "-d", "refs/heads/new")
+			runGitCmd(t, f.local, "config", "remote.company.fetch", "+refs/heads/release:refs/remotes/company/release")
+			const tracking = "refs/remotes/company/new"
+			stale := revParse(t, f.local, tracking)
+			other := revParse(t, f.local, "HEAD^")
+			tip := commitFileAt(t, f.local, "change", "new work", "local change")
+			preview := s.PrepareSync(f.local)
+			if !preview.FirstPublish {
+				t.Fatal(preview)
+			}
+			var result SyncResult
+			start := func() {
+				result = s.syncProject(f.local, preview.Revision, true, func(target syncTarget, args ...string) CommandResult {
+					push := s.git.forSyncTarget(target).RunGit(f.local, args...)
+					if args[0] != "push" || !push.Success || revParse(t, f.local, tracking) != stale {
+						t.Fatal("expected a narrow push without a local tracking update", push)
+					}
+					switch step {
+					case "restart":
+						panic("push finished")
+					case "other fetch":
+						runGitCmd(t, f.local, "update-ref", tracking, other, stale)
+					}
+					return push
+				})
+			}
+			if step == "restart" {
+				interruptPublication(t, start)
+				if !s.RecoverSessions().Success {
+					t.Fatal("restart failed")
+				}
+				list := s.ListSessions(f.local)
+				if len(list) != 1 || !s.ShareSession(list[0].SessionID).Success {
+					t.Fatal("could not connect to the published branch", list)
+				}
+			} else {
+				start()
+				if step == "other fetch" {
+					if result.Success || revParse(t, f.local, tracking) != other {
+						t.Fatal("overwrote a concurrent tracking change", result)
+					}
+					if _, err := runGitAllowFail(t, f.local, "config", "--get", "branch.new.remote"); err == nil {
+						t.Fatal("connected to an unverified tracking ref")
+					}
+					return
+				}
+				if !result.Success {
+					t.Fatal(result)
+				}
+			}
+			if revParse(t, f.remote, "new") != tip || revParse(t, f.local, tracking) != tip ||
+				len(s.ListSessions(f.local)) != 0 || strings.TrimSpace(runGitOutput(t, f.local, "config", "branch.new.merge")) != "refs/heads/new" {
+				t.Fatal("did not finish the exact connection")
+			}
+		})
+	}
+}

@@ -316,11 +316,20 @@ func (s *IntegrationSessionService) shareLocked(session integrationSession, run 
 		}
 		verifyOnly = verifyOnly || strings.TrimSpace(tracked.Stdout) != expected
 	}
+	tracking := "refs/remotes/" + session.RemoteName + "/" + strings.TrimPrefix(session.SourceRef, "refs/heads/")
 	if first && !verifyOnly {
 		// Record a first attempt only after confirming the branch was absent.
 		// Never offer to connect a branch that existed before this Sync.
 		if tip, verified := s.syncPublishedTip(session); !verified || tip != "" {
 			return failedOp("This branch already exists or could not be checked. Check its connection in Repository Settings.")
+		}
+		// The server lease still requires a new branch. Record the separate
+		// local value so a narrow clone can repair it after a lost reply.
+		tracked := s.git.RunGit(repo, "show-ref", "--hash", "--verify", tracking)
+		if tracked.Success {
+			session.FirstTrackingOID = strings.TrimSpace(tracked.Stdout)
+		} else if s.git.RunGit(repo, "show-ref", "--verify", "--quiet", tracking).ExitCode != 1 {
+			return failedOp(reviewUnreadable)
 		}
 	}
 	var pushed CommandResult
@@ -371,6 +380,19 @@ func (s *IntegrationSessionService) shareLocked(session integrationSession, run 
 	if _, err := checkSyncShare(s.git, session); err != nil {
 		return fail(err.Error())
 	}
+	// A narrow clone only updates tracking refs covered by its fetch mapping.
+	// Remember every published tip so a later server rewind cannot go unnoticed.
+	// Verify it before writing either half of a new branch connection.
+	previous := expected
+	if first {
+		previous = session.FirstTrackingOID
+	}
+	published := session.FeatureOIDAfterMerge
+	if tip, ok := s.revision(repo, tracking); !ok || tip != published {
+		if !s.git.RunGit(repo, "update-ref", "--no-deref", tracking, published, previous).Success {
+			return fail("Your work was shared, but the branch changed locally. Check its connection in Repository Settings.")
+		}
+	}
 	if first {
 		session.ConnectingBranch = true
 		if err := s.store.save(session); err != nil {
@@ -380,15 +402,6 @@ func (s *IntegrationSessionService) shareLocked(session integrationSession, run 
 		if !s.git.RunGit(repo, "config", key+".remote", session.RemoteName).Success ||
 			!s.git.RunGit(repo, "config", key+".merge", session.SourceRef).Success {
 			return fail("The branch was published. Check its connection in Repository Settings before syncing again.")
-		}
-	}
-	// A narrow clone only updates tracking refs covered by its fetch mapping.
-	// Remember every published tip so a later server rewind cannot go unnoticed.
-	tracking := "refs/remotes/" + session.RemoteName + "/" + strings.TrimPrefix(session.SourceRef, "refs/heads/")
-	published := session.FeatureOIDAfterMerge
-	if tip, ok := s.revision(repo, tracking); !ok || tip != published {
-		if !s.git.RunGit(repo, "update-ref", "--no-deref", tracking, published, expected).Success {
-			return fail("Your work was shared, but the branch changed locally. Check its connection in Repository Settings.")
 		}
 	}
 	if err := s.store.delete(session.SessionID); err != nil {

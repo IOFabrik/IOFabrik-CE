@@ -214,15 +214,27 @@ function RecoveryBanner() {
   // Don't show if no stuck state or unrecognized state
   if (!stuckType) return null;
 
-  // An owned session is the single resolution and cancellation authority for
-  // its interrupted merge. Showing generic recovery as well would create two
-  // competing destructive paths for the same index.
-  if (integrationSession) {
-    if (!mergeState?.hasLockFile || operationInProgress) return null;
-    return <p role="status" className="border-b border-shell-divider bg-theme-elevated px-4 py-2 text-sm text-theme-primary">
+  // Git's lock files do not identify their owner. Removing one while
+  // a review is live could let two writers replace the same index.
+  if (mergeState?.hasLockFile && (integrationSession || mergeState.appOperation || mergeState.inMerge ||
+    mergeState.inSquashMerge || mergeState.inRevert || mergeState.inRebase || mergeState.inCherryPick ||
+    mergeState.inAM || mergeState.inBisect)) {
+    if (operationInProgress) return null;
+    const locks = mergeState.lockFiles?.filter(name => ['index.lock', 'HEAD.lock', 'config.lock'].includes(name));
+    return <div role="status" className="border-b border-shell-divider bg-theme-elevated px-4 py-2 text-sm text-theme-primary">
       This project is locked. Wait for other operations to finish, then reopen IOFabrik to resume the review.
-    </p>;
+      <details className="mt-1 text-xs">
+        <summary className="cursor-pointer">If the project stays locked</summary>
+        <p>Close IOFabrik and other Git tools. Check that no Git process is using this repository or any linked working copy.</p>
+        {locks?.length ? <>
+          <p>Run the following in the affected project folder to locate the lock files.</p>
+          {locks.map(name => <code key={name} className="block">git rev-parse --git-path {name}</code>)}
+        </> : null}
+        <p>Move a lock to a backup folder only after confirming it is unused. If you’re unsure, ask your project administrator for help.</p>
+      </details>
+    </div>;
   }
+  if (integrationSession) return null;
   if (mergeState?.appOperation && stuckType === 'revert') {
     return <RecoveryNotice stuckType="revert" message="Resume the restore you started in IOFabrik."
       onResolve={handleResolve} disabled={operationInProgress} />;

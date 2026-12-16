@@ -31,6 +31,10 @@ func (g *GitService) GetLocalRecovery(repo string) LocalRecoveryReview {
 	defer release()
 	state := g.GetMergeState(repo)
 	invalid := LocalRecoveryReview{Files: []SessionReviewFile{}, Error: reviewChanged}
+	if state.HasLockFile {
+		invalid.Error = state.UserMessage
+		return invalid
+	}
 	if !state.AppOperation {
 		invalid.Ended = state.StuckType == "" && g.runner.RunGit(repo, "rev-parse", "--verify", "HEAD").Success
 		return invalid
@@ -285,7 +289,7 @@ func (g *GitService) withLocalRecovery(repo, token, revision string, apply func(
 	}
 	defer release()
 	state := g.GetMergeState(repo)
-	if !state.AppOperation {
+	if state.HasLockFile || !state.AppOperation {
 		return failedOp(reviewChanged)
 	}
 	op, ok := g.currentLocalOperation(repo, state.operationFile())

@@ -500,3 +500,32 @@ func TestLocalRecoveryReservesWritesUntilRestoreEnds(t *testing.T) {
 		})
 	}
 }
+
+func TestLocalRecoveryPreservesUnverifiedGitLock(t *testing.T) {
+	repo := newFeatureBranchRepo(t)
+	g := recoveryGit(t)
+	change := commitFileAt(t, repo, "shared.txt", "middle\n", "both files")
+	commitFileAt(t, repo, "shared.txt", "latest\n", "later change")
+	if g.RevertCommit(repo, change).Success {
+		t.Fatal("expected a restore conflict")
+	}
+	review := g.GetLocalRecovery(repo)
+	lock := filepath.Join(repo, ".git", "index.lock")
+	writeActionFile(t, repo, ".git/index.lock", []byte("another process"))
+	state := g.GetMergeState(repo)
+	if !state.HasLockFile || !state.AppOperation || !state.InRevert || state.StuckType != "locked" {
+		t.Fatal("lock hid recovery ownership", state)
+	}
+	if g.RemoveAllStaleLocks(repo, true).Success || g.CancelLocalRecovery(repo, review.Token, review.Revision).Success {
+		t.Fatal("removed a Git lock of unknown ownership")
+	}
+	if data, err := os.ReadFile(lock); err != nil || string(data) != "another process" {
+		t.Fatal("unexpected lock change", err)
+	}
+	if err := os.Remove(lock); err != nil {
+		t.Fatal(err)
+	}
+	if !g.CancelLocalRecovery(repo, review.Token, review.Revision).Success {
+		t.Fatal("could not resume after the lock was released")
+	}
+}
