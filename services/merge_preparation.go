@@ -51,10 +51,28 @@ func localMergeRevision(runner *CommandRunner, repoPath, ref, objectType string)
 	return strings.TrimSpace(result.Stdout)
 }
 
+// Git honors these paths even when a command runs in the selected checkout.
+// Reject ambient overrides before any discovery, locks or object writes. The
+// private read view and resolution index set their paths only on child commands.
+func mergeRepositoryOverridden() bool {
+	for _, key := range []string{
+		"GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE",
+		"GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_SHALLOW_FILE",
+	} {
+		if _, set := os.LookupEnv(key); set {
+			return true
+		}
+	}
+	return false
+}
+
 // prepareMergeTree accepts full commit IDs only. It writes objects but never
 // moves refs, checks out project files or fetches missing data. Callers own
 // pinning, freshness checks, decisions and any subsequent save.
 func prepareMergeTree(runner *CommandRunner, repo, target, source string) (*preparedMerge, error) {
+	if mergeRepositoryOverridden() {
+		return nil, errMergePreparation
+	}
 	runner = runner.forMergeRead()
 	for _, oid := range []string{target, source} {
 		if !historyObjectID(oid) || localMergeRevision(runner, repo, oid, "commit") != oid {
