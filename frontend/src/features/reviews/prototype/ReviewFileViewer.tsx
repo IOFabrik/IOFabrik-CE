@@ -13,9 +13,7 @@ import { reviewCapabilities } from '../../../viewers/registry/viewer-registry';
 import { PairedReviewDiff, ReviewComparisonProblem } from './PairedReviewDiff';
 import { makeReviewACDRevision } from './review-acd-capture';
 import { captureReviewComparisons, reviewDiffRequests, type ReviewComparison } from './review-diff-request';
-import { canChooseReviewSide, savedFileMode, type ReviewFile, type ReviewSession, type ReviewSide, type ReviewVersion, type ReviewView } from './review-state';
-
-const modeNames: Record<string, string> = { '100644': 'Regular file', '100755': 'Executable file', '120000': 'Symbolic link', '160000': 'Submodule' };
+import { canChooseReviewSide, fileModeChange, fileModeLabel, type ReviewFile, type ReviewSession, type ReviewSide, type ReviewVersion, type ReviewView } from './review-state';
 
 export function ReviewFileViewer({ file, session, onView, onChoose }: {
   file: ReviewFile;
@@ -25,10 +23,7 @@ export function ReviewFileViewer({ file, session, onView, onChoose }: {
 }): JSX.Element {
   const { subject, view } = session;
   const merged = file.conflicted ? undefined : file.merged;
-  const currentMode = savedFileMode(file.current);
-  const resultMode = savedFileMode(file.conflicted ? file.incoming : merged);
-  const modeChange = currentMode && resultMode && currentMode !== resultMode
-    ? `${modeNames[currentMode]} → ${modeNames[resultMode]}` : undefined;
+  const modeChange = fileModeChange(file.current, file.conflicted ? file.incoming : merged);
   const modeOnly = modeChange && file.current.state === 'present' && merged?.state === 'present'
     && file.current.fingerprint === merged.fingerprint;
   const showMerged = view.comparison === 'merged' && merged !== undefined;
@@ -87,8 +82,7 @@ export function ReviewFileViewer({ file, session, onView, onChoose }: {
       : version.state === 'unavailable' ? 'This version could not be verified.'
       : pair.request.oldPath ? `${pair.request.oldPath} → ${pair.request.filePath}`
       : file.previousPath && file.conflicted ? `Modified ${pair.request.filePath}` : undefined;
-    const mode = savedFileMode(version);
-    const description = [pathDescription, modeChange && mode && modeNames[mode]].filter(Boolean).join(' · ');
+    const description = [pathDescription, modeChange && fileModeLabel(version)].filter(Boolean).join(' · ');
     const headingId = `review-version-heading-${pair.side}`;
     const descriptionId = `review-version-description-${pair.side}`;
     const disabled = session.checking || session.stale || pairedPlc && waitingForPretty && !view.rawOpened

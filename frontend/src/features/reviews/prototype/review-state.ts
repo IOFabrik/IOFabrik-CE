@@ -92,8 +92,17 @@ export type ReviewAction =
 const initialView: ReviewView = { comparison: 'diff', mode: 'pretty', rawOpened: false };
 export const initialReviewState: ReviewState = { activeSubjectId: null, sessions: {} };
 
-export function savedFileMode(version?: ReviewVersion): string | undefined {
-  return version?.state === 'present' ? version.mode : undefined;
+type FileModeVersion = { state: string; mode?: string } | null | undefined;
+const modeNames: Record<string, string> = { '100644': 'Regular file', '100755': 'Executable file', '120000': 'Symbolic link', '160000': 'Submodule' };
+
+export function fileModeLabel(version: FileModeVersion): string | undefined {
+  return version?.state === 'present' && version.mode ? modeNames[version.mode] : undefined;
+}
+
+export function fileModeChange(before: FileModeVersion, after: FileModeVersion): string | undefined {
+  const from = fileModeLabel(before);
+  const to = fileModeLabel(after);
+  return from && to && from !== to ? `${from} → ${to}` : undefined;
 }
 
 // Git paths are dictionary keys, including names defined on Object.prototype.
