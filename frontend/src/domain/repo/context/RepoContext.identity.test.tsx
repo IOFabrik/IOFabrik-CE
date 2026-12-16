@@ -105,13 +105,8 @@ vi.mock('../services/repo-queries', () => ({
   DiffWorkingRaw: vi.fn(),
   DiffCommitFileRaw: vi.fn(),
   Branches,
-  CheckBranchConflicts: vi.fn(),
-  ListMergeReviewFiles: vi.fn(),
-  DiffMergeReviewFileRaw: vi.fn(),
-  GetParentBranch: vi.fn(),
   GetMergeState,
   GetConflictedFiles,
-  GetConflictSidesInfo: vi.fn(),
   GetBisectState: vi.fn(),
   GetAuthenticatedUser,
   GetGitVersion,
@@ -142,16 +137,10 @@ vi.mock('../services/repo-commands', () => ({
   DiscardAll: vi.fn(),
   DiscardFile: vi.fn(),
   InitRepo,
-  StartMergeWithOptions: vi.fn(),
   EnsureChangeRequestSnapshotsLocal: vi.fn(),
   EnsureChangeRequestFileContent: vi.fn(),
   ClearChangeRequestSnapshot: vi.fn(),
   ClearChangeRequestSnapshots: vi.fn(),
-  ResolveConflictKeepOurs: vi.fn(),
-  ResolveConflictKeepTheirs: vi.fn(),
-  ResolveConflictKeepBoth: vi.fn(),
-  AbortMerge: vi.fn(),
-  CompleteMerge: vi.fn(),
   AbortCurrentOperation: vi.fn(),
   AbortCherryPick: vi.fn(),
   ContinueCherryPick: vi.fn(),
@@ -241,7 +230,7 @@ import { RepoProvider, useRepo } from './RepoContext';
 import IntegrationsSettings from '../../../features/settings/components/IntegrationsSettings';
 import GitHubStatusBanner from '../../../widgets/layout/GitHubStatusBanner';
 import { GetProjectDefaultBranch, RefreshProjectDefaultBranch, SetProjectDefaultBranch } from '../../../../bindings/iofabrik/services/repositorysettingsservice';
-import { CheckoutBranch, DeleteBranch, DiscardAll, DiscardPreview, RenameBranch, RevertCommit, StartMergeWithOptions, StashAndSwitchBranch } from '../services/repo-commands';
+import { CheckoutBranch, DeleteBranch, DiscardAll, DiscardPreview, RenameBranch, RevertCommit, StashAndSwitchBranch } from '../services/repo-commands';
 import { ProjectDefaultBranchIdentity, ProjectDefaultBranchResult } from '../../../../bindings/iofabrik/services/models';
 
 const defaultResult = (branch = 'main') => new ProjectDefaultBranchResult({
@@ -322,14 +311,13 @@ describe('RepoContext identity and GitHub authentication', () => {
     StopWatching.mockResolvedValue({ success: true });
   });
 
-  it('keeps Save, switch, merge, restore, deletion, and publishing available while a preview runs', async () => {
+  it('keeps Save, switch, restore, deletion, and publishing available while a preview runs', async () => {
     let finish!: (value: { success: boolean; error?: string }) => void;
     GeneratePreview.mockReturnValue(new Promise(resolve => { finish = resolve; }));
     GetUserProfile.mockResolvedValue({ name: 'Engineer', email: 'engineer@example.com' });
     for (const command of [CheckoutBranch, RenameBranch, DeleteBranch, RevertCommit, DiscardAll]) {
       vi.mocked(command).mockResolvedValue({ success: true, message: 'ok', error: '' });
     }
-    vi.mocked(StartMergeWithOptions).mockResolvedValue({ success: true, message: 'Merged', error: 'auto_completed' });
     RepoCreateFromLocal.mockResolvedValue({ success: true });
     let api: ReturnType<typeof useRepo> | null = null;
     renderHarness(value => { api = value; });
@@ -347,7 +335,6 @@ describe('RepoContext identity and GitHub authentication', () => {
       expect(await api!.deleteBranch('renamed')).toBe(true);
       expect(await api!.revertCommit('snapshot')).toBe(true);
       expect(await api!.restoreFileAtCommit('snapshot', 'Controller.ACD')).toBe(true);
-      expect(await api!.startMerge('main', 'work')).toMatchObject({ success: true });
       expect(await api!.discardAllChanges()).toBe(true);
       expect(await api!.publishToGitHub('project', '', true)).toMatchObject({ success: true });
       expect(await api!.generatePreview('/tmp/repo/Other.ACD')).toBe(false);
