@@ -140,7 +140,7 @@ func (g *GitService) prepareChangeRequestTree(repoPath string, snapshot ChangeRe
 		snapshot.HeadRef, head, prefix, target, snapshot.BaseRef, snapshot.BaseOID, prefix, prepared.Tree)
 	unlock := lockChangeRequestRepo(repoPath)
 	defer unlock()
-	if !g.runner.forMergeRead().RunGitWithStdin(repoPath, pins, "update-ref", "--no-deref", "--stdin").Success {
+	if !g.runner.forMergeRead().forReviewStorage().RunGitWithStdin(repoPath, pins, "update-ref", "--no-deref", "--stdin").Success {
 		return nil
 	}
 	// Review projects GitHub's inventory and never replays conflict stages.

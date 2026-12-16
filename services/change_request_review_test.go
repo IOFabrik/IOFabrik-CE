@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"iofabrik/internal/ldsdkprotocol"
 )
 
 func newReviewTestService(t *testing.T) *GitService {
@@ -27,6 +29,48 @@ func openTestReview(t *testing.T, svc *GitService, project string) ChangeRequest
 		t.Fatalf("capture: %+v", result)
 	}
 	return result.Snapshot
+}
+
+func reviewMutationID(t *testing.T, svc *GitService, project string) string {
+	t.Helper()
+	common, err := gitCommonDirPath(svc.runner, project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := previewMutationID(common)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+func TestChangeRequestReviewPreservesPendingACDGeneration(t *testing.T) {
+	preview, project, source := previewTestService(t)
+	runGitCmd(t, project, "remote", "add", "origin", newChangeRequestFixture(t).OriginPath)
+	commitChangeRequestFile(t, project, "notes.txt", "local", "save project")
+	svc := newReviewTestService(t)
+	preview.runHelper = previewFakeHelper(t, func(ldsdkprotocol.Request) {
+		snapshot := openTestReview(t, svc, project)
+		result := svc.PrepareChangeRequestMerge(project, snapshot, []GitHubChangeRequestFile{{Path: "logic.txt", Status: "added"}})
+		if len(result.Files) != 1 || result.Files[0].Merged == nil {
+			t.Fatalf("prepare: %+v", result)
+		}
+		tree := result.Files[0].Merged.Ref
+		capture := svc.CaptureFileComparison(t.Context(), project, FileComparisonRequest{
+			Kind: "local-merge", Path: "logic.txt", OldRef: tree, NewRef: tree,
+		})
+		if capture.HasError || capture.NewRevision.Content != "work change\n" {
+			t.Fatal("could not read the pinned result during generation")
+		}
+		if !svc.ReleaseChangeRequestReview(project, snapshot.Handle).Success {
+			t.Fatal("could not retire review")
+		}
+	})
+	requirePreviewSuccess(t, generateTestPreview(t, preview, project, source))
+	before := reviewMutationID(t, svc, project)
+	if !svc.runner.RunGit(project, "update-ref", "refs/heads/another", "HEAD").Success || reviewMutationID(t, svc, project) == before {
+		t.Error("ordinary ref updates must still invalidate pending previews")
+	}
 }
 
 func TestChangeRequestReviewOwnsExactCapture(t *testing.T) {

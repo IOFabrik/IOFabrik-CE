@@ -190,7 +190,8 @@ func (g *GitService) EnsureChangeRequestSnapshotsLocal(
 
 	// Do not let the configured origin mapping or fetch.prune update Sync's
 	// remote-tracking refs. Only this review's destinations may change.
-	fetchResult := g.forGitOperation().runner.RunWithContext(
+	storage := g.runner.forGitOperation().forReviewStorage()
+	fetchResult := storage.RunWithContext(
 		ctx,
 		repoPath,
 		GitPath(),
@@ -243,7 +244,7 @@ func (g *GitService) EnsureChangeRequestSnapshotsLocal(
 		)
 	}
 
-	if !g.runner.RunGit(repoPath, "update-ref", "--no-deref", baseRef, mergeBaseOID).Success {
+	if !storage.RunGit(repoPath, "update-ref", "--no-deref", baseRef, mergeBaseOID).Success {
 		return changeRequestSnapshotFailure(
 			GitHubChangeRequestErrorSnapshotUnavailable,
 			"IOFabrik could not prepare this Change Request for comparison. Try again.",
@@ -446,7 +447,8 @@ func (g *GitService) hydrateChangeRequestLFSObject(repoPath string, pointer []by
 	if verified() {
 		return true
 	}
-	if !g.runner.RunGit(repoPath, "lfs", "version").Success {
+	storage := g.runner.forReviewStorage()
+	if !storage.RunGit(repoPath, "lfs", "version").Success {
 		return false
 	}
 	args := []string{"-c", "remote.lfsdefault=origin", "-c", "lfs.remote.autodetect=false", "-c", "lfs.remote.searchall=false",
@@ -455,12 +457,13 @@ func (g *GitService) hydrateChangeRequestLFSObject(repoPath string, pointer []by
 	branch := g.runner.RunGit(repoPath, "symbolic-ref", "-q", "HEAD")
 	if branch.Success {
 		name := strings.TrimPrefix(strings.TrimSuffix(branch.Stdout, "\n"), "refs/heads/")
-		args = append(args, "-c", "branch."+name+".remote=origin")
+		// --config-env splits at the last '=' so it preserves branch names like pump=2.
+		args = append(args, "--config-env=branch."+name+".remote=IOFABRIK_REVIEW_REMOTE")
 	} else if branch.ExitCode != 1 {
 		return false
 	}
 	args = append(args, "lfs", "smudge")
-	result := g.runner.runWithInput(ctx, repoPath, bytes.NewReader(pointer), io.Discard, io.Discard, GitPath(), args...)
+	result := storage.runWithInput(ctx, repoPath, bytes.NewReader(pointer), io.Discard, io.Discard, GitPath(), args...)
 	return result.Success && verified()
 }
 

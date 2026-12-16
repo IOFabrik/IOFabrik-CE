@@ -312,6 +312,9 @@ func TestChangeRequestContentFetchesOnlyCapturedLFSObject(t *testing.T) {
 				t.Skip("git-lfs is required for the local transfer fixture")
 			}
 			t.Setenv("GIT_LFS_SKIP_SMUDGE", "0")
+			if path == "panel[1].png" {
+				runGitCmd(t, repo, "checkout", "-b", "feature/pump=2")
+			}
 			runGitCmd(t, repo, "remote", "add", "origin", server.URL+"/project.git")
 			runGitCmd(t, repo, "remote", "add", "other", filepath.Join(t.TempDir(), "other.git"))
 			runGitCmd(t, repo, "config", "branch."+gitOutput(t, repo, "branch", "--show-current")+".remote", "other")
@@ -320,8 +323,12 @@ func TestChangeRequestContentFetchesOnlyCapturedLFSObject(t *testing.T) {
 			head := commitChangeRequestFile(t, repo, path, pointer(body), "add LFS images")
 			tree := gitOutput(t, repo, "rev-parse", head+"^{tree}")
 			svc := NewGitService()
+			before := reviewMutationID(t, svc, repo)
 			got := svc.EnsureChangeRequestFileContent(repo, "", "", head, path)
 			media := svc.ReadChangeRequestMedia(t.Context(), repo, tree, path)
+			if reviewMutationID(t, svc, repo) != before {
+				t.Error("reading LFS content invalidated a pending preview")
+			}
 			if !got.Comparable || !got.NewSide.LFSHydrated || !media.Success || media.Data != base64.StdEncoding.EncodeToString([]byte(body)) {
 				t.Fatalf("missing captured image: %+v, %+v", got, media)
 			}
