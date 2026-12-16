@@ -63,7 +63,7 @@ interface ExplorerStatusPanelProps {
   /** Result of a real shared-update check, separate from local file readiness. */
   sharedUpdateStatus?: 'pending' | 'checking' | 'ready' | 'error' | 'offline';
   /** A Sync or Restore review, when one is active. */
-  review?: { state: string; message: string; error?: string; updateKind?: string };
+  review?: { state: string; message: string; error?: string; updateKind?: string; canFinish?: boolean; canShare?: boolean };
   isSyncReviewBusy?: boolean;
   onInitialize?: () => void;
   onInstallRequiredPackages?: () => Promise<boolean>;
@@ -337,13 +337,13 @@ function ExplorerStatusPanel({
         ? ['All changes saved locally', 'I am ready to merge']
         : review.updateKind === 'restore'
           ? ['Restore in progress', 'Resume restore']
-        : review.state === 'updated'
-          ? ['Ready to finish Sync', 'Review saved result']
-          : review.state === 'needs-decisions'
-            ? ['Some files need a decision', 'Resume Sync']
-            : review.state === 'ready'
+          : review.state === 'updated'
+            ? [review.canShare ? 'Ready to finish Sync' : 'Saved locally', 'Review saved result']
+            : review.canFinish
               ? ['Ready to save locally', 'Resume Sync']
-              : ['Sync needs attention', 'Review Sync'];
+              : review.state === 'needs-decisions' && !review.error
+                ? ['Some files need a decision', 'Resume Sync']
+                : ['Sync needs attention', 'Review Sync'];
 
       const showReviewAction = Boolean(review) || canShowMergeAction;
 

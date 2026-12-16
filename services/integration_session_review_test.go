@@ -678,7 +678,7 @@ func TestSessionReviewResumesPartialCheckoutOnlyWithoutFurtherEdits(t *testing.T
 					runGitCmd(t, f.local, "fetch", "company")
 					snapshot := service.GetProjectSession(f.local)
 					if snapshot.CanFinish || snapshot.CanChoose || snapshot.CancelAction != "restore" ||
-						snapshot.Review == nil || !strings.Contains(snapshot.Review.Error, "Cancel this Sync") {
+						snapshot.Review == nil || !strings.Contains(snapshot.Review.Error, "Cancel this Sync") || snapshot.Error != snapshot.Review.Error {
 						t.Fatalf("expected only cancellation after upstream moved: %+v", snapshot)
 					}
 					if service.FinishSession(id, "incoming", "incoming").Success {
@@ -756,10 +756,13 @@ func TestSyncIsolatedDraftRejectsMovedUpstream(t *testing.T) {
 }
 
 func TestSyncIsolatedApplyRestart(t *testing.T) {
-	for _, step := range []string{"before-merge", "after-merge", "after-index", "after-commit"} {
+	for _, step := range []string{"before-merge", "after-merge", "after-index", "after-commit", "during-cancel", "edit-during-cancel"} {
 		t.Run(step, func(t *testing.T) {
 			service := newTestIntegrationService(t)
 			f := newDefaultSyncFixture(t, true)
+			if strings.HasSuffix(step, "during-cancel") {
+				commitFileAt(t, f.peer, "new.txt", "added\n", "addition")
+			}
 			before, remote := f.createConflict(t)
 			if r := NewProgressService(service).syncCurrentBranch(f.local, step); r.Outcome != syncOutcomeNeedsDecisions {
 				t.Fatal(r)
@@ -817,6 +820,10 @@ func TestSyncIsolatedApplyRestart(t *testing.T) {
 			if !service.RecoverSessions().Success || !service.RecoverSessions().Success || revParse(t, f.local, "HEAD") != head ||
 				revParse(t, f.remote, "release") != remote {
 				t.Fatal("startup changed a branch")
+			}
+			if strings.HasSuffix(step, "during-cancel") {
+				checkInterruptedSyncCancellation(t, service, f, id, step == "edit-during-cancel")
+				return
 			}
 			if step == "after-commit" {
 				if service.GetSessionState(id).State != integrationStateUpdated || service.FinishSession(id, "incoming").Success {

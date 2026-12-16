@@ -153,7 +153,7 @@ func TestRestoreInterruptedApply(t *testing.T) {
 					t.Fatal(err)
 				}
 				if strings.HasSuffix(stop, "cancel") {
-					if err := s.beginRestoreCancellation(&record); err != nil {
+					if err := s.beginCheckoutCancellation(&record); err != nil {
 						t.Fatal(err)
 					}
 					switch stop {

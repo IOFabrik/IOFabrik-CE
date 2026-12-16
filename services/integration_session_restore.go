@@ -91,39 +91,3 @@ func (s *IntegrationSessionService) captureDraft(session *integrationSession, pr
 	}
 	return captureSessionReview(s.git, session, prepared)
 }
-
-// A partially applied restore still has its original index and proof of
-// both file versions. Once the inverse is staged, reverse that proof before
-// writing any original files. A restart can then only continue cancellation.
-func (s *IntegrationSessionService) beginRestoreCancellation(session *integrationSession) error {
-	if session.restoreOnly() {
-		return nil
-	}
-	session.Review.RestoreOnly = true
-	session.Error = ""
-	repo := session.OpenProjectPath
-	if session.PreparedIndex != "" && reviewIndexDigest(s.git, repo) == session.PreparedIndex {
-		if err := s.store.save(*session); err != nil {
-			return fmt.Errorf(reviewUnreadable)
-		}
-		return nil
-	}
-	tree := localMergeRevision(s.git, repo, session.SourceOID, "tree")
-	if tree == "" {
-		return fmt.Errorf(reviewUnreadable)
-	}
-	if err := checkReviewAdditions(s.git, repo, tree); err != nil {
-		return err
-	}
-	return s.checkpointCheckout(session, tree)
-}
-
-func (s *IntegrationSessionService) closeRestore(session integrationSession, message string) OperationResult {
-	if err := s.store.delete(session.SessionID); err != nil {
-		return failedOp("Could not close the restore review. Reopen the project and check its saved history.")
-	}
-	session.State = integrationStateCancelled
-	s.emit(session)
-	s.publishMutation(session.OpenProjectPath)
-	return successOp(message)
-}

@@ -364,7 +364,7 @@ func (s *IntegrationSessionService) finishLocked(session integrationSession, exp
 			return failedOp(err.Error())
 		}
 		if session.isRestore() && tree == localMergeRevision(s.git, repo, session.SourceOID, "tree") {
-			return s.closeRestore(session, "Your choices keep the current files. No save was needed.")
+			return s.closeLocalReview(session, "Your choices keep the current files. No save was needed.")
 		}
 		if err := s.checkpointCheckout(&session, tree); err != nil {
 			return failedOp(err.Error())
@@ -402,7 +402,7 @@ func (s *IntegrationSessionService) finishLocked(session integrationSession, exp
 	if err != nil {
 		session.Error = err.Error()
 	} else if session.isRestore() {
-		return s.closeRestore(session, "Restore saved on this computer.")
+		return s.closeLocalReview(session, "Restore saved on this computer.")
 	}
 	session.UpdatedAt = time.Now().Unix()
 	if err := s.store.save(session); err != nil {

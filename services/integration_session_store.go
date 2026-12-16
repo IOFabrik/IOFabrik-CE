@@ -62,6 +62,7 @@ type integrationSession struct {
 	// A deleted server branch may still have a local tracking ref in a narrow clone.
 	FirstTrackingOID string            `json:"firstTrackingOid,omitempty"`
 	PreparedFiles    map[string]string `json:"preparedFiles,omitempty"`
+	Cancelling       bool              `json:"cancelling,omitempty"`
 	PreparedIndex    string            `json:"preparedIndex,omitempty"`
 	PreparedTree     string            `json:"preparedTree,omitempty"`
 

@@ -170,9 +170,9 @@ func matchesPendingCheckout(git gitAdminPathRunner, session integrationSession) 
 	}
 	defer cleanup()
 	if reviewIndexDigest(draft, repo) != session.PreparedIndex {
-		// A fast-forward can stop after installing the complete index.
-		// Only the exact incoming tree with no other edits may be restored.
-		if !session.isFastForward() && !session.isRestore() {
+		// Git can stop after installing the complete index. Require the exact
+		// checkpoint tree and no other edits, including on cancellation.
+		if !session.restoreOnly() && !session.isRestore() {
 			return false
 		}
 		tree := draft.RunGit(repo, "write-tree")
@@ -459,8 +459,7 @@ func (session integrationSession) isFastForward() bool {
 }
 
 func (session integrationSession) restoreOnly() bool {
-	return session.State == integrationStateApplying && (session.isFastForward() ||
-		session.isRestore() && session.Review != nil && session.Review.RestoreOnly)
+	return session.State == integrationStateApplying && (session.isFastForward() || session.Cancelling)
 }
 
 func (session integrationSession) isSyncDraft() bool {
@@ -489,7 +488,7 @@ func reviewEnded(git *CommandRunner, session integrationSession) bool {
 	if (session.isFastForward() || session.isRestore()) && strings.TrimSpace(git.RunGit(repo, "rev-parse", "--verify", "HEAD^{commit}").Stdout) == session.SourceOID {
 		// Cancel may have restored the entire checkout before the record
 		// could be removed. Only close that record on the clean original tip.
-		return session.isRestore() && (session.PreparedIndex == "" || session.restoreOnly()) &&
+		return (session.Cancelling || session.isRestore() && session.PreparedIndex == "") &&
 			validateReviewOrigin(git, session) == nil && cleanForReview(git, repo) == nil
 	}
 	unmerged := git.RunGit(repo, "ls-files", "--unmerged", "-z")
@@ -553,7 +552,7 @@ func refreshReviewVersions(git *CommandRunner, session integrationSession) error
 func (s *IntegrationSessionService) sessionReview(session integrationSession) SessionReview {
 	if session.restoreOnly() {
 		review := SessionReview{RestoreOnly: true, Files: []SessionReviewFile{}}
-		if session.isRestore() && reviewEnded(s.git, session) {
+		if session.Cancelling && reviewEnded(s.git, session) {
 			review.Ended = true
 			return review
 		}

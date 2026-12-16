@@ -96,6 +96,7 @@ describe('ExplorerStatusPanel Sync review', () => {
         {...baseProps}
         review={{
           state: 'updated',
+          canShare: true,
           message: 'Your work is up to date with the shared project.',
         }}
         onOpenCombineChanges={onOpenCombineChanges}
@@ -109,11 +110,28 @@ describe('ExplorerStatusPanel Sync review', () => {
   it('offers to resume a Sync waiting for a local save', () => {
     const onOpenCombineChanges = vi.fn();
     render(<ExplorerStatusPanel {...baseProps}
-      review={{ state: 'ready', message: 'Your review is ready.' }}
+      review={{ state: 'ready', canFinish: true, message: 'Your review is ready.' }}
       onOpenCombineChanges={onOpenCombineChanges} />);
     expect(screen.getByText('Ready to save locally')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Resume Sync' }));
     expect(onOpenCombineChanges).toHaveBeenCalledTimes(1);
+  });
+
+  it('explains why a fully chosen review cannot be saved after a fetch', () => {
+    render(<ExplorerStatusPanel {...baseProps}
+      review={{ state: 'ready', canFinish: false, message: 'Your review is ready.', error: 'Cancel this Sync and start a new one.' }} />);
+    expect(screen.getByText('Sync needs attention')).toBeInTheDocument();
+    expect(screen.getByText('Cancel this Sync and start a new one.')).toBeInTheDocument();
+    expect(screen.queryByText('Ready to save locally')).not.toBeInTheDocument();
+    expect(screen.queryByText('Your review is ready.')).not.toBeInTheDocument();
+  });
+
+  it('keeps the saved result available without advertising an invalid destination', () => {
+    render(<ExplorerStatusPanel {...baseProps}
+      review={{ state: 'updated', canShare: false, message: '', error: 'Choose Keep local, then start a new Sync.' }} />);
+    expect(screen.getByText('Saved locally')).toBeInTheDocument();
+    expect(screen.queryByText('Ready to finish Sync')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Review saved result' })).toBeEnabled();
   });
 
   it('opens Conflict Review while files need decisions', () => {
@@ -173,7 +191,7 @@ describe('ExplorerStatusPanel Sync review', () => {
   it('disables actions while a Sync review operation is running', () => {
     render(
       <ExplorerStatusPanel {...baseProps} isSyncReviewBusy
-        review={{ state: 'ready', message: 'Ready to save.' }} />,
+        review={{ state: 'ready', canFinish: true, message: 'Ready to save.' }} />,
     );
     expect(screen.getByRole('button', { name: 'Resume Sync' })).toBeDisabled();
   });

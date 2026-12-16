@@ -1574,8 +1574,48 @@ func TestSyncKeepLocalAfterInterruptedConnection(t *testing.T) {
 	}
 }
 
+func checkInterruptedSyncCancellation(t *testing.T, s *IntegrationSessionService, f defaultSyncFixture, id string, edited bool) {
+	t.Helper()
+	session, err := s.store.load(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.beginCheckoutCancellation(&session); err != nil {
+		t.Fatal(err)
+	}
+	// Git removed the addition but has yet to restore shared.txt or the index.
+	if err := os.Remove(filepath.Join(f.local, "new.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if edited {
+		writeWorkingFile(t, f.local, "shared.txt", "user edit\n")
+	}
+	restarted := NewIntegrationSessionService(NewGitService())
+	restarted.store = s.store
+	if !restarted.RecoverSessions().Success {
+		t.Fatal("restart failed")
+	}
+	snap := restarted.GetProjectSession(f.local)
+	if snap.Review == nil || !snap.Review.RestoreOnly || snap.CanFinish || snap.CanShare || restarted.FinishSession(id, "incoming").Success {
+		t.Fatal("offered a save after cancellation started", snap)
+	}
+	result := restarted.CancelSession(id, "restore")
+	if edited {
+		data, err := os.ReadFile(filepath.Join(f.local, "shared.txt"))
+		if snap.CancelAction != "" || result.Success || err != nil || string(data) != "user edit\n" {
+			t.Fatal("outside edit not protected", snap, result)
+		}
+		return
+	}
+	if snap.CancelAction != "restore" || !result.Success || mergeInProgress(s.git, f.local) ||
+		runGitOutput(t, f.local, "status", "--porcelain") != "" || revParse(t, f.local, "HEAD") != session.SourceOID ||
+		revParse(t, f.remote, "release") != session.RemoteDestinationOID || restarted.GetProjectSession(f.local).BlocksSave {
+		t.Fatal("cancellation did not restore the original checkout", snap, result)
+	}
+}
+
 func TestSyncFastForwardInterruptedBeforeRefUpdate(t *testing.T) {
-	for _, step := range []string{"installed", "partial", "outside edit"} {
+	for _, step := range []string{"installed", "partial", "outside edit", "during-cancel", "edit-during-cancel"} {
 		t.Run(step, func(t *testing.T) {
 			f := newDefaultSyncFixture(t, true)
 			s := newTestIntegrationService(t)
@@ -1611,6 +1651,10 @@ func TestSyncFastForwardInterruptedBeforeRefUpdate(t *testing.T) {
 			}
 			if s.CancelSession(id, "draft", "").Success || s.CancelSession(id, "ended").Success {
 				t.Fatal("discarded the checkpoint without restoring the checkout")
+			}
+			if strings.HasSuffix(step, "during-cancel") {
+				checkInterruptedSyncCancellation(t, s, f, id, step == "edit-during-cancel")
+				return
 			}
 			if step == "outside edit" {
 				writeActionFile(t, f.local, "shared.txt", []byte("my edit"))

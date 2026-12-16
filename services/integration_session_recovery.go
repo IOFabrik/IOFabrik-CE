@@ -55,7 +55,7 @@ func reconcilePreparedSync(git gitAdminPathRunner, session integrationSession) i
 	repo := session.OpenProjectPath
 	session.Error = ""
 	recoverReviewLock(git, session)
-	if session.isRestore() && session.restoreOnly() {
+	if session.Cancelling {
 		// The pending tree now describes cancellation, never a new save.
 		return session
 	}
@@ -109,38 +109,40 @@ func reconcilePreparedSync(git gitAdminPathRunner, session integrationSession) i
 	return session
 }
 
-// cancelSyncSession aborts an in-progress merge in the open project and
-// verifies the current branch is fully restored before discarding the record.
-// It never rewinds a merge that already committed: once the Sync result exists, the
-// user must use Undo Last Save, which is a separate action.
-func cancelSyncSession(runner gitAdminPathRunner, store *integrationSessionStore, session integrationSession) error {
+// When the original index is still installed, its checkpoint already proves
+// both versions of each file. Otherwise record the reverse checkout before
+// writing the first original file. A retry may only finish cancellation.
+func (s *IntegrationSessionService) beginCheckoutCancellation(session *integrationSession) error {
+	if session.Cancelling {
+		return nil
+	}
+	session.Cancelling = true
+	session.Error = ""
 	repo := session.OpenProjectPath
-
-	if mergeInProgress(runner, repo) {
-		// Abort restores staged deletions, even over newly created ignored
-		// files. Check those destinations just as we do for forward checkout.
-		if err := checkReviewAdditions(runner, repo, session.SourceOID); err != nil {
-			return err
+	if session.PreparedIndex != "" && reviewIndexDigest(s.git, repo) == session.PreparedIndex {
+		if err := s.store.save(*session); err != nil {
+			return fmt.Errorf(reviewUnreadable)
 		}
-		if abort := runner.RunGit(repo, "merge", "--abort"); !abort.Success {
-			return fmt.Errorf("Couldn't cancel the merge. Close and reopen the project, then try again.")
-		}
+		return nil
 	}
+	tree := localMergeRevision(s.git, repo, session.SourceOID, "tree")
+	if tree == "" {
+		return fmt.Errorf(reviewUnreadable)
+	}
+	if err := checkReviewAdditions(s.git, repo, tree); err != nil {
+		return err
+	}
+	return s.checkpointCheckout(session, tree)
+}
 
-	head := strings.TrimSpace(runner.RunGit(repo, "rev-parse", "--verify", "--quiet", session.SourceRef+"^{commit}").Stdout)
-	if head != session.SourceOID {
-		return fmt.Errorf("This merge result was already saved. Use Undo Last Save to undo it instead of cancelling.")
+func (s *IntegrationSessionService) closeLocalReview(session integrationSession, message string) OperationResult {
+	if err := s.store.delete(session.SessionID); err != nil {
+		return failedOp("Could not close the review. Reopen the project and check its saved history.")
 	}
-
-	status := runner.RunGit(repo, "status", "--porcelain")
-	if !status.Success || strings.TrimSpace(status.Stdout) != "" {
-		return fmt.Errorf("Your work couldn't be fully restored. Close and reopen the project, then check your files.")
-	}
-
-	if err := store.delete(session.SessionID); err != nil {
-		return fmt.Errorf("IOFabrik couldn't finish cancelling the merge. Close and reopen IOFabrik, then try again.")
-	}
-	return nil
+	session.State = integrationStateCancelled
+	s.emit(session)
+	s.publishMutation(session.OpenProjectPath)
+	return successOp(message)
 }
 
 // mergeInProgress reports whether the open project is mid-merge, i.e. MERGE_HEAD

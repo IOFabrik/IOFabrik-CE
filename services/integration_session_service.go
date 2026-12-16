@@ -265,12 +265,14 @@ func (s *IntegrationSessionService) GetProjectSession(repoPath string) Integrati
 	}
 	// A later fetch can invalidate Save while the original checkout is
 	// still safe to restore. Keep the cancellation action in that case.
-	if snapshot.CancelAction == "restore" && session.MergeIdentity != "" {
+	if snapshot.CancelAction == "restore" && !review.RestoreOnly && session.MergeIdentity != "" {
 		if err := validateSyncUpstream(s.git, session); err != nil {
 			review.Error = err.Error()
 		}
 	}
-	if review.Error == "" && !review.Ended && !review.RestoreOnly {
+	if review.Error != "" {
+		snapshot.Error = review.Error
+	} else if !review.Ended && !review.RestoreOnly {
 		snapshot.CanChoose = review.Draft && session.PreparedTree == ""
 		snapshot.CanFinish = session.Review.choicesComplete()
 	}
@@ -542,30 +544,29 @@ func (s *IntegrationSessionService) CancelSession(sessionID, action string, expe
 	if err := validateSessionReview(s.git, session); err != nil {
 		return failedOp(err.Error())
 	}
+	if err := s.beginCheckoutCancellation(&session); err != nil {
+		return failedOp(err.Error())
+	}
+	if err := s.applyReviewTree(session, session.SourceOID); err != nil {
+		return failedOp(err.Error())
+	}
+	if err := validateReviewOrigin(s.git, session); err != nil {
+		return failedOp(err.Error())
+	}
+	// The private index already restored the checkout. Only clear our own
+	// merge metadata, without asking Git to write the working files again.
+	repo := session.OpenProjectPath
+	if session.MergeIdentity != "" && !s.git.RunGit(repo, "merge", "--quit").Success {
+		return failedOp("Couldn't finish cancelling the merge. Reopen the project and try again.")
+	}
+	if cleanForReview(s.git, repo) != nil {
+		return failedOp(reviewChanged)
+	}
+	message := integrationSessionOutcomeMessages[integrationStateCancelled]
 	if session.isRestore() {
-		if err := s.beginRestoreCancellation(&session); err != nil {
-			return failedOp(err.Error())
-		}
+		message = "Restore cancelled. Your saved files are back in place."
 	}
-	// During a partial checkout Git still holds the original index. A
-	// plain abort would leave the files already written as local edits.
-	if session.isRestore() || session.PreparedIndex != "" && matchesPendingCheckout(s.git, session) {
-		if err := s.applyReviewTree(session, session.SourceOID); err != nil {
-			return failedOp(err.Error())
-		}
-	}
-	if session.isRestore() {
-		return s.closeRestore(session, "Restore cancelled. Your saved files are back in place.")
-	}
-	if err := cancelSyncSession(s.git, s.store, session); err != nil {
-		result := failedOp(err.Error())
-		done(result, err)
-		return result
-	}
-	result := successOp(integrationSessionOutcomeMessages[integrationStateCancelled])
-	session.State = integrationStateCancelled
-	s.emit(session)
-	s.publishMutation(session.OpenProjectPath)
+	result := s.closeLocalReview(session, message)
 	done(result, nil)
 	return result
 }
