@@ -242,6 +242,13 @@ func TestLocalMergeReviewRejectsReplacementCheckout(t *testing.T) {
 	if status.State != "stale" || applied.State != "stale" || revParse(t, repo, "main") != review.TargetRevision {
 		t.Fatalf("replacement accepted old review: status=%+v apply=%+v", status, applied)
 	}
+	fresh := service.PrepareLocalMergeReview(repo, "feature", "main")
+	if fresh.Status.State != "ready" || review.WorktreeID == "" || fresh.WorktreeID == "" || fresh.WorktreeID == review.WorktreeID {
+		t.Fatal("replacement checkout did not get a distinct identity")
+	}
+	if next := service.PrepareLocalMergeReview(repo, "feature", "main"); next.WorktreeID != fresh.WorktreeID {
+		t.Fatal("ordinary refresh lost the working copy identity")
+	}
 }
 
 func TestLocalMergeReviewRechecksCheckoutAndBothRefs(t *testing.T) {

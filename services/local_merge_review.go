@@ -12,6 +12,7 @@ import (
 
 type LocalMergeReview struct {
 	ID             string                 `json:"id"`
+	WorktreeID     string                 `json:"worktreeId"`
 	SourceBranch   string                 `json:"sourceBranch"`
 	TargetBranch   string                 `json:"targetBranch"`
 	SourceRevision string                 `json:"sourceRevision"`
@@ -35,7 +36,6 @@ type LocalMergeChoice struct {
 type localMergeDraft struct {
 	review               LocalMergeReview
 	repoPath, repoKey    string
-	worktreeID           string
 	generation           uint64
 	sourceRef, targetRef string
 	prepared             *preparedMerge
@@ -66,8 +66,8 @@ func (s *IntegrationSessionService) PrepareLocalMergeReview(repoPath, expectedSo
 		return review
 	}
 	runner := s.git.forMergeRead()
-	worktreeID := reviewWorktreeID(runner, repoPath)
-	if worktreeID == "" {
+	review.WorktreeID = reviewWorktreeID(runner, repoPath)
+	if review.WorktreeID == "" {
 		review.Status = localMergeStatus("blocked", "status_unavailable", "The open project could not be verified. Reopen the project before merging.")
 		return review
 	}
@@ -100,7 +100,7 @@ func (s *IntegrationSessionService) PrepareLocalMergeReview(repoPath, expectedSo
 		return review
 	}
 	draft := &localMergeDraft{
-		review: review, repoPath: repoPath, repoKey: normalizeRepositoryKey(repoPath), worktreeID: worktreeID,
+		review: review, repoPath: repoPath, repoKey: normalizeRepositoryKey(repoPath),
 		sourceRef: sourceRef, targetRef: targetRef, generation: generation, prepared: prepared,
 	}
 	draft.review.Files = prepared.Files
@@ -214,7 +214,7 @@ func (d *localMergeDraft) advanceTarget(runner *CommandRunner, message, result s
 	scanner := bufio.NewScanner(replies)
 	ready := err == nil && scanner.Scan() && scanner.Text() == "start: ok" &&
 		scanner.Scan() && scanner.Text() == "prepare: ok"
-	commit := ready && reviewWorktreeID(runner, d.repoPath) == d.worktreeID &&
+	commit := ready && reviewWorktreeID(runner, d.repoPath) == d.review.WorktreeID &&
 		localMergeHead(runner, d.repoPath) == d.sourceRef &&
 		localMergeBranchRevision(runner, d.repoPath, d.sourceRef) == d.review.SourceRevision &&
 		localMergeBranchRevision(runner, d.repoPath, d.targetRef) == d.review.TargetRevision
@@ -237,7 +237,7 @@ func (d *localMergeDraft) advanceTarget(runner *CommandRunner, message, result s
 	}
 	// Git can lose its reply after updating the ref. Only accept the exact
 	// commit we asked it to save, so retrying returns the same result.
-	return success && err == nil || reviewWorktreeID(runner, d.repoPath) == d.worktreeID &&
+	return success && err == nil || reviewWorktreeID(runner, d.repoPath) == d.review.WorktreeID &&
 		localMergeBranchRevision(runner, d.repoPath, d.targetRef) == result
 }
 
@@ -294,7 +294,7 @@ func (s *IntegrationSessionService) checkLocalMerge(d *localMergeDraft, resultTr
 		return localMergeStatus("blocked", "repository_override", reviewEnvironmentError)
 	}
 	runner := s.git.forMergeRead()
-	if reviewWorktreeID(runner, d.repoPath) != d.worktreeID {
+	if reviewWorktreeID(runner, d.repoPath) != d.review.WorktreeID {
 		return localMergeStatus("stale", "checkout_changed", "This working copy has changed. Reopen Merge to review the current project.")
 	}
 	checkoutChanged := func() LocalMergeReviewStatus {
