@@ -27,8 +27,8 @@ export function ApplyLocalMergeReview(repoPath: string, reviewID: string, choice
  * CancelSession performs only the action the user confirmed. A stale
  * confirmation to discard a draft cannot turn into a live merge abort.
  */
-export function CancelSession(sessionID: string, action: string): $CancellablePromise<$models.OperationResult> {
-    return $Call.ByID(3422227790, sessionID, action).then(($result: any) => {
+export function CancelSession(sessionID: string, action: string, ...expectedChoices: string[]): $CancellablePromise<$models.OperationResult> {
+    return $Call.ByID(3422227790, sessionID, action, expectedChoices).then(($result: any) => {
         return $$createType1($result);
     });
 }

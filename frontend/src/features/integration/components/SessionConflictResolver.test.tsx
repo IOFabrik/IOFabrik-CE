@@ -201,8 +201,23 @@ describe('Session file review', () => {
     await waitFor(() => expect(screen.queryByText('Shared changes moved')).not.toBeInTheDocument());
     expect(dialog.getByText(/Your project files and saved work will stay as they are/)).toBeInTheDocument();
     fireEvent.click(dialog.getByRole('button', { name: 'Cancel Sync' }));
-    expect(api.cancelSync).toHaveBeenCalledWith('draft');
+    expect(api.cancelSync).toHaveBeenCalledWith('draft', '');
     expect(api.saveSyncReview).not.toHaveBeenCalled();
+  });
+
+  it('keeps the choices shown when the cancellation dialog opened across a refresh', async () => {
+    api.GetSessionReview.mockResolvedValue({ ...review, draft: true, files: [{ ...shared, choice: 'current' }] });
+    display();
+    await screen.findByText('base to one');
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel Sync' }));
+    api.GetSessionReview.mockResolvedValue({ ...review, draft: true, files: [{ ...shared, choice: 'incoming' }] });
+    api.cancelSync.mockResolvedValue({ success: false, error: 'The file choices changed.' });
+    fireEvent.focus(window);
+    await waitFor(() => expect(screen.getAllByRole('checkbox', { hidden: true })[1]).toBeChecked());
+    fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Cancel Sync' }));
+    expect(api.cancelSync).toHaveBeenCalledWith('draft', 'current');
+    expect(await screen.findByText('The file choices changed.')).toBeInTheDocument();
+    expect(screen.getAllByRole('checkbox')[1]).toBeChecked();
   });
 
   it('shows evidence but prevents writes after an external edit', async () => {

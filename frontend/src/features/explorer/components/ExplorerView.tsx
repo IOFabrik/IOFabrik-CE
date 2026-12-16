@@ -11,6 +11,7 @@
 import { memo, useState, useCallback, useMemo, useEffect, useRef } from 'react';
 import { toast } from 'sonner';
 import { useLayout } from '../../../context';
+import { Button } from '../../../shared/ui/button';
 import { VIEWS } from '../../../shared/constants';
 import { useRepo, type FileStatus } from '../../../context';
 import { getFolderNameFromPath } from '../../../shared/utils/path';
@@ -50,6 +51,7 @@ function ExplorerView(): JSX.Element {
     activeExplorerTab,
     setActiveExplorerTab,
     openLocalMergeReview,
+    setLocalRecoveryProject,
     setActiveView,
   } = useLayout();
   const { 
@@ -57,6 +59,7 @@ function ExplorerView(): JSX.Element {
     repoInfo,
     repoStatus, 
     graphCommits,
+    mergeState,
     startTracking,
     installRequiredPackages,
     commitChanges,
@@ -200,7 +203,7 @@ function ExplorerView(): JSX.Element {
   }, [reviewSession, openReview, openLocalMergeReview, repoPath]);
 
   // A clean branch is the only local state that can open a Change Request.
-  const readyBranch = panelState.type === 'ready' ? panelState.branchName : null;
+  const readyBranch = panelState.type === 'ready' && !mergeState?.appOperation ? panelState.branchName : null;
 
   const reviewStatus = useMemo(() => (
     reviewSession
@@ -307,8 +310,17 @@ function ExplorerView(): JSX.Element {
     );
   }
 
-  // Has uncommitted changes - show commit panel
-  if (panelState.type === 'hasChanges') {
+  // A local recovery owns the index even while the review is closed.
+  if (!reviewSession && mergeState?.appOperation && repoPath) {
+    primaryPanel = (
+      <div className="p-4">
+        <Button className="w-full" size="sm" variant="secondary" disabled={operationInProgress}
+          onClick={() => setLocalRecoveryProject(repoPath)}>
+          {mergeState.inRevert ? 'Resume restore' : 'Resume merge'}
+        </Button>
+      </div>
+    );
+  } else if (panelState.type === 'hasChanges') {
     primaryPanel = (
       <SidebarCommitPanel
         key={repoPath}

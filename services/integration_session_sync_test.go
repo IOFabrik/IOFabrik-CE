@@ -1169,7 +1169,7 @@ func TestSyncRecoverySkipsConcurrentlyClosedDraft(t *testing.T) {
 	original := repositoryCoordinatorRunner
 	t.Cleanup(func() { repositoryCoordinatorRunner = original })
 	repositoryCoordinatorRunner = &beforeSyncLockRunner{gitAdminPathRunner: original, beforeLock: func() {
-		if r := service.CancelSession(id, "draft"); !r.Success {
+		if r := service.CancelSession(id, "draft", ""); !r.Success {
 			t.Fatal(r)
 		}
 	}}
@@ -1568,7 +1568,7 @@ func TestSyncFastForwardInterruptedBeforeRefUpdate(t *testing.T) {
 			if review := s.GetSessionReview(id); !review.RestoreOnly || review.Error != "" || s.FinishSession(id).Success {
 				t.Fatal("expected a restore-only checkpoint", review)
 			}
-			if s.CancelSession(id, "draft").Success || s.CancelSession(id, "ended").Success {
+			if s.CancelSession(id, "draft", "").Success || s.CancelSession(id, "ended").Success {
 				t.Fatal("discarded the checkpoint without restoring the checkout")
 			}
 			if step == "outside edit" {

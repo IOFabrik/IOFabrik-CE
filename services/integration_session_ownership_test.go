@@ -46,7 +46,7 @@ func TestReviewRejectsAmbiguousOwners(t *testing.T) {
 	}
 	for _, id := range []string{session.SessionID, duplicate.SessionID} {
 		if s.SaveSessionChoice(id, session.Review.Revision, "shared.txt", "incoming", "").Success ||
-			s.CancelSession(id, "draft").Success || s.FinishSession(id, "incoming").Success {
+			s.CancelSession(id, "draft", "").Success || s.FinishSession(id, "incoming").Success {
 			t.Fatal("an arbitrary review was allowed to write")
 		}
 	}
@@ -57,19 +57,19 @@ func TestReviewRejectsAmbiguousOwners(t *testing.T) {
 	if err := os.WriteFile(otherPath, original, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.store.load(duplicate.SessionID); err == nil || s.CancelSession(session.SessionID, "draft").Success {
+	if _, err := s.store.load(duplicate.SessionID); err == nil || s.CancelSession(session.SessionID, "draft", "").Success {
 		t.Fatal("filename and embedded identity disagree")
 	}
 	if err := os.WriteFile(otherPath, []byte("{"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if s.CancelSession(session.SessionID, "draft").Success || s.checkProjectWrite(f.local) == nil {
+	if s.CancelSession(session.SessionID, "draft", "").Success || s.checkProjectWrite(f.local) == nil {
 		t.Fatal("an unreadable record was treated as absent")
 	}
 	if err := os.Remove(otherPath); err != nil {
 		t.Fatal(err)
 	}
-	if !s.CancelSession(session.SessionID, "draft").Success || s.checkProjectWrite(f.local) != nil {
+	if !s.CancelSession(session.SessionID, "draft", "").Success || s.checkProjectWrite(f.local) != nil {
 		t.Fatal("valid owner could not close the review")
 	}
 }
@@ -93,7 +93,7 @@ func TestReviewBlocksDirectProjectWrites(t *testing.T) {
 	if data, err := os.ReadFile(path); err != nil || string(data) != "my work" {
 		t.Error("untracked file lost")
 	}
-	if !s.CancelSession(session.SessionID, "draft").Success || !settings.ApplyGitignoreTemplate(f.local, template).Success {
+	if !s.CancelSession(session.SessionID, "draft", "").Success || !settings.ApplyGitignoreTemplate(f.local, template).Success {
 		t.Fatal("settings remained blocked after closing review")
 	}
 }
@@ -252,7 +252,7 @@ func TestReviewReusedPathWithOfflineOrRemovedOwner(t *testing.T) {
 		t.Fatal(err)
 	}
 	runGitCmd(t, f.local, "worktree", "remove", moved)
-	if len(s.ListSessions(f.local)) != 1 || !s.GetSessionReview(id).Ended || s.CancelSession(id, "draft").Success ||
+	if len(s.ListSessions(f.local)) != 1 || !s.GetSessionReview(id).Ended || s.CancelSession(id, "draft", "").Success ||
 		!s.CancelSession(id, "ended").Success || s.checkProjectWrite(original) != nil {
 		t.Fatal("could not close just the removed owner's review")
 	}

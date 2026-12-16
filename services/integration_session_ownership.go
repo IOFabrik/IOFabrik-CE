@@ -127,6 +127,16 @@ func (guard projectWriteGuard) check(repo string) error {
 }
 
 func (s *IntegrationSessionService) beginProjectWrite(repo string) (func(), error) {
+	return s.reserveWriter(repo, false)
+}
+
+// Only token-checked recovery actions may change a live app operation.
+// They still compete for the same repository lock and respect active Syncs.
+func (s *IntegrationSessionService) beginRecoveryWrite(repo string) (func(), error) {
+	return s.reserveWriter(repo, true)
+}
+
+func (s *IntegrationSessionService) reserveWriter(repo string, recovery bool) (func(), error) {
 	identity, err := repositoryIdentity(s.git, repo)
 	if err != nil {
 		return nil, fmt.Errorf(reviewStoreUnavailable)
@@ -139,7 +149,7 @@ func (s *IntegrationSessionService) beginProjectWrite(repo string) (func(), erro
 		release()
 		return nil, fmt.Errorf(reviewChanged)
 	}
-	if err := s.checkLockedProjectWrite(repo, identity); err != nil {
+	if err := s.checkLockedProjectWrite(repo, identity, recovery); err != nil {
 		release()
 		return nil, err
 	}
@@ -157,7 +167,11 @@ func reviewActionError(err error) string {
 // Composite actions must hold the reservation across their direct file writes
 // and Git commands. Only this operation's private runner can skip reacquiring it.
 func (g *GitService) reserveProject(repo string) (*GitService, func(), error) {
-	release, err := g.runner.projectWrite.mutationLease(repo)
+	return g.reserveWrite(repo, g.runner.projectWrite)
+}
+
+func (g *GitService) reserveWrite(repo string, guard projectWriteGuard) (*GitService, func(), error) {
+	release, err := guard.mutationLease(repo)
 	if err != nil {
 		return nil, nil, err
 	}

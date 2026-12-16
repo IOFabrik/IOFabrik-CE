@@ -279,7 +279,7 @@ func interruptedSideWrite(runner *CommandRunner, repo string, entry unmergedPath
 }
 
 func (g *GitService) withLocalRecovery(repo, token, revision string, apply func(*GitService, MergeState, localOperation) OperationResult) OperationResult {
-	g, release, err := g.reserveProject(repo)
+	g, release, err := g.reserveWrite(repo, g.recoveryWrite)
 	if err != nil {
 		return failedOp(err.Error())
 	}

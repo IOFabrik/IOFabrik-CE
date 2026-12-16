@@ -343,19 +343,8 @@ func (s *IntegrationSessionService) finishLocked(session integrationSession, exp
 	if session.Review == nil || session.Review.Files == nil {
 		return failedOp(reviewUnreadable)
 	}
-	// The conflict list is fixed and ordered for the lifetime of the review.
-	// An older window must not commit choices that it never displayed.
-	for _, file := range session.Review.Files {
-		if !file.Conflicted {
-			continue
-		}
-		if len(expectedChoices) == 0 || expectedChoices[0] != file.Choice {
-			return failedOp("The file choices changed. Review them again before saving.")
-		}
-		expectedChoices = expectedChoices[1:]
-	}
-	if len(expectedChoices) != 0 {
-		return failedOp(reviewChanged)
+	if !session.Review.matchesChoices(expectedChoices) {
+		return failedOp("The file choices changed. Review them again before saving.")
 	}
 	repo := session.OpenProjectPath
 	if session.PreparedTree == "" {

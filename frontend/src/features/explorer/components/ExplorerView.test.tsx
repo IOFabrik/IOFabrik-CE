@@ -168,6 +168,19 @@ describe('ExplorerView', () => {
     integrationStore.current.entries = [];
   });
 
+  it.each([true, false])('keeps ordinary writes out of a live recovery (restore %s)', inRevert => {
+    const resume = vi.fn();
+    layoutStore.current = createLayoutValue({ setLocalRecoveryProject: resume });
+    repoStore.current = createRepoValue({
+      mergeState: { appOperation: true, inRevert, inMerge: !inRevert },
+      repoStatus: { branch: 'working', changedFiles: [{ path: 'controller.bin', status: 'D' }] },
+    });
+    render(<ExplorerView />);
+    expect(screen.queryByTestId('sidebar-commit-panel')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: inRevert ? 'Resume restore' : 'Resume merge' }));
+    expect(resume).toHaveBeenCalledWith('/tmp/repo');
+  });
+
   it.each([
     ['release/2026', 'release/2026', 'ready'],
     ['main', 'release/2026', 'ready'],

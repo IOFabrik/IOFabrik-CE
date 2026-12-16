@@ -103,7 +103,7 @@ func TestLocalMergeCannotApplyDuringLinkedSync(t *testing.T) {
 	if r := s.ApplyLocalMergeReview(linked, review.ID, nil); r.Success || r.Reason != "operation_in_progress" || revParse(t, linked, "destination") != before {
 		t.Fatal(r)
 	}
-	if r := s.CancelSession(session.SessionID, "draft"); !r.Success {
+	if r := s.CancelSession(session.SessionID, "draft", ""); !r.Success {
 		t.Fatal(r)
 	}
 	if r := s.ApplyLocalMergeReview(linked, review.ID, nil); !r.Success || revParse(t, linked, "destination^") != before || revParse(t, f.remote, "release") != remote {
@@ -453,5 +453,50 @@ func TestLocalRecoveryLinkedWorktreeOnAnotherVolume(t *testing.T) {
 	}
 	if revParse(t, repo, "HEAD") != before || runGitOutput(t, repo, "status", "--porcelain") != "" {
 		t.Fatal("changed the original working copy")
+	}
+}
+
+func TestLocalRecoveryReservesWritesUntilRestoreEnds(t *testing.T) {
+	for _, action := range []string{"discard all", "discard one", "direct abort"} {
+		t.Run(action, func(t *testing.T) {
+			repo := newFeatureBranchRepo(t)
+			g := recoveryGit(t)
+			writeActionFile(t, repo, "controller.bin", []byte("saved"))
+			runGitCmd(t, repo, "add", "controller.bin")
+			change := commitFileAt(t, repo, "shared.txt", "middle\n", "both files")
+			commitFileAt(t, repo, "shared.txt", "latest\n", "later change")
+			writeActionFile(t, repo, ".git/info/exclude", []byte(".gitignore\ncontroller.bin\n"))
+			if g.RevertCommit(repo, change).Success {
+				t.Fatal("expected a restore conflict")
+			}
+			review := g.GetLocalRecovery(repo)
+			if review.Error != "" || !review.Restore || runGitOutput(t, repo, "ls-files", "controller.bin") != "" {
+				t.Fatal("expected a staged deletion beside the conflict", review)
+			}
+			writeActionFile(t, repo, "controller.bin", []byte("outside work"))
+			before := runGitOutput(t, repo, "ls-files", "--stage")
+			var result OperationResult
+			switch action {
+			case "discard all":
+				result = g.ResetHardHead(repo, true)
+			case "discard one":
+				result = g.DiscardFile(repo, "controller.bin", true)
+			case "direct abort":
+				result = g.AbortRevert(repo)
+			}
+			data, err := os.ReadFile(filepath.Join(repo, "controller.bin"))
+			if result.Success || err != nil || string(data) != "outside work" || runGitOutput(t, repo, "ls-files", "--stage") != before {
+				t.Fatal("ordinary action bypassed recovery", result, string(data), err)
+			}
+			if g.CancelLocalRecovery(repo, review.Token, review.Revision).Success {
+				t.Fatal("cancel overwrote an ignored file")
+			}
+			if err := os.Remove(filepath.Join(repo, "controller.bin")); err != nil {
+				t.Fatal(err)
+			}
+			if result := g.CancelLocalRecovery(repo, review.Token, review.Revision); !result.Success {
+				t.Fatal("lost the authorized recovery route", result)
+			}
+		})
 	}
 }

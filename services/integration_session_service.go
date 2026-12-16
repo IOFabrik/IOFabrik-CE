@@ -78,6 +78,7 @@ func (s *IntegrationSessionService) SetApp(app *application.App) {
 func (s *IntegrationSessionService) GuardProjectWrites(files *FileSystemService, previews *PreviewGenerationService, lfs *LFSService, settings *RepositorySettingsService, cloud ...*GitHubService) {
 	if s.target != nil {
 		s.target.runner.projectWrite = s.beginProjectWrite
+		s.target.recoveryWrite = s.beginRecoveryWrite
 	}
 	files.projectWrite = s.beginProjectWrite
 	previews.runner.projectWrite = s.beginProjectWrite
@@ -104,7 +105,7 @@ func activeReviewError(git gitAdminPathRunner, active integrationSession, repo s
 	return fmt.Errorf("Finish or cancel the current review before changing this project.")
 }
 
-func (s *IntegrationSessionService) checkLockedProjectWrite(repo, identity string) error {
+func (s *IntegrationSessionService) checkLockedProjectWrite(repo, identity string, recovery bool) error {
 	active, err := s.store.active(identity)
 	if err != nil {
 		return err
@@ -113,6 +114,9 @@ func (s *IntegrationSessionService) checkLockedProjectWrite(repo, identity strin
 		return activeReviewError(s.git, active, repo)
 	}
 	state := (&GitService{runner: s.git}).GetMergeState(repo)
+	if state.AppOperation && !recovery {
+		return fmt.Errorf("Finish or cancel the current review before changing this project.")
+	}
 	if (!state.AppOperation && (state.InMerge || state.InSquashMerge || state.InRevert)) || state.InRebase || state.InAM || state.InCherryPick || state.InBisect {
 		return fmt.Errorf("Finish or cancel the current operation where it was started.")
 	}
@@ -430,7 +434,7 @@ func (s *IntegrationSessionService) discardPartialConnection(session integration
 
 // CancelSession performs only the action the user confirmed. A stale
 // confirmation to discard a draft cannot turn into a live merge abort.
-func (s *IntegrationSessionService) CancelSession(sessionID, action string) OperationResult {
+func (s *IntegrationSessionService) CancelSession(sessionID, action string, expectedChoices ...string) OperationResult {
 	done := LogMethod("IntegrationSessionService.CancelSession", map[string]interface{}{"sessionId": sessionID})
 
 	session, release, err := s.lockSession(sessionID, action == "ended")
@@ -447,6 +451,9 @@ func (s *IntegrationSessionService) CancelSession(sessionID, action string) Oper
 	case "draft":
 		if !draft {
 			return failedOp(reviewChanged)
+		}
+		if !session.Review.matchesChoices(expectedChoices) {
+			return failedOp("The file choices changed. Review them again before cancelling.")
 		}
 		// The merge may have started before its identity was persisted.
 		if session.State == integrationStateApplying && mergeInProgress(s.git, session.OpenProjectPath) {
@@ -610,18 +617,19 @@ func (s *IntegrationSessionService) publishMutation(repoPath string) {
 
 func (s *IntegrationSessionService) snapshot(session integrationSession) IntegrationSessionSnapshot {
 	// Readiness is a view of the draft, never another persisted Sync phase.
-	if session.Plan != nil && session.State == integrationStateApplying ||
+	restoreOnly := session.isFastForward() && session.State == integrationStateApplying
+	if session.Plan != nil && session.State == integrationStateApplying && !restoreOnly ||
 		session.State == integrationStateNeedsDecisions && session.Review.choicesComplete() {
 		session.State = integrationStateReady
 	}
-	active := session.State == integrationStateNeedsDecisions || session.State == integrationStateReady || session.State == integrationStateUpdated
+	active := restoreOnly || session.State == integrationStateNeedsDecisions || session.State == integrationStateReady || session.State == integrationStateUpdated
 	branch := strings.TrimPrefix(session.SourceRef, "refs/heads/")
 	share := ""
 	if session.hasSyncRoute() {
 		share = integrationUpstream(session)
 	}
 	message := s.messageFor(session.State)
-	if session.isFastForward() && session.State == integrationStateReady {
+	if restoreOnly {
 		message = "Sync stopped while updating files. Open the review to restore your saved files."
 	}
 	return IntegrationSessionSnapshot{

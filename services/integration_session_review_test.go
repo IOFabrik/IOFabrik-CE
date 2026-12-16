@@ -465,7 +465,8 @@ func TestSessionReviewRestoresOnlyAppOwnedReverts(t *testing.T) {
 		op.IncomingOID != middle || op.CurrentBranch != "feature" || len(op.Stages) != 3 {
 		t.Fatal("lost the original restore and its conflict stages", op)
 	}
-	if r := g.AbortRevert(repo); !r.Success || revParse(t, repo, "HEAD") != tip {
+	review := g.GetLocalRecovery(repo)
+	if r := g.CancelLocalRecovery(repo, review.Token, review.Revision); !r.Success || revParse(t, repo, "HEAD") != tip {
 		t.Fatalf("could not abort the app's restore: %+v", r)
 	}
 	if _, err := runGitAllowFail(t, repo, "revert", "--no-edit", middle); err == nil ||
@@ -594,7 +595,7 @@ func TestSessionReviewDefersProjectSettingsWrites(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(f.local, ".gitignore")); !os.IsNotExist(err) || service.GetSessionReview(id).Error != "" {
 		t.Fatal("review changed after settings refresh")
 	}
-	if !service.CancelSession(id, "draft").Success || !settings.EnsureIOFabrikDir(f.local).Success {
+	if !service.CancelSession(id, "draft", "").Success || !settings.EnsureIOFabrikDir(f.local).Success {
 		t.Fatal("settings did not resume after cancellation")
 	}
 }
@@ -776,7 +777,7 @@ func TestSyncIsolatedDraftCancelNeverTouchesProject(t *testing.T) {
 	if !service.RecoverSessions().Success || service.FinishSession(id, "incoming").Success {
 		t.Fatal("accepted a changed project")
 	}
-	if !service.CancelSession(id, "draft").Success || len(service.ListSessions(f.local)) != 0 {
+	if !service.CancelSession(id, "draft", "incoming").Success || len(service.ListSessions(f.local)) != 0 {
 		t.Fatal("could not discard draft independently of local changes")
 	}
 	if data, err := os.ReadFile(filepath.Join(f.local, "shared.txt")); err != nil || string(data) != "my later edit\n" ||
@@ -801,7 +802,7 @@ func TestSyncIsolatedDraftRejectsMovedUpstream(t *testing.T) {
 	runGitCmd(t, f.peer, "push", "origin", "release")
 	runGitCmd(t, f.local, "fetch", "company")
 	if !service.RecoverSessions().Success || service.GetSessionReview(id).Error == "" || service.FinishSession(id, "incoming").Success ||
-		revParse(t, f.local, "HEAD") != before || mergeInProgress(service.git, f.local) || !service.CancelSession(id, "draft").Success {
+		revParse(t, f.local, "HEAD") != before || mergeInProgress(service.git, f.local) || !service.CancelSession(id, "draft", "incoming").Success {
 		t.Fatal("stale draft could change the project or could not be discarded")
 	}
 }
@@ -845,7 +846,7 @@ func TestSyncIsolatedApplyRestart(t *testing.T) {
 					if err := service.store.save(durable); err != nil {
 						t.Fatal(err)
 					}
-					if service.CancelSession(id, "draft").Success || !mergeInProgress(service.git, f.local) {
+					if service.CancelSession(id, "draft", "incoming").Success || !mergeInProgress(service.git, f.local) {
 						t.Fatal("discarded the checkpoint for a live merge")
 					}
 				} else {
@@ -877,7 +878,7 @@ func TestSyncIsolatedApplyRestart(t *testing.T) {
 				if head != before || service.SaveSessionChoice(id, service.GetSessionReview(id).Revision, "shared.txt", "current", "").Success {
 					t.Fatal("choices not frozen")
 				}
-				if step != "before-merge" && service.CancelSession(id, "draft").Success {
+				if step != "before-merge" && service.CancelSession(id, "draft", "incoming").Success {
 					t.Fatal("an earlier draft confirmation aborted a live merge")
 				}
 				if r := service.FinishSession(id, "incoming"); !r.Success {
@@ -923,5 +924,23 @@ func TestSessionReviewExecutableConflict(t *testing.T) {
 	}
 	if result := service.FinishSession(id, "incoming"); !result.Success || !strings.HasPrefix(runGitOutput(t, f.local, "ls-tree", "HEAD", "--", "tool"), "100755 ") {
 		t.Fatalf("did not preserve the executable bit: %+v", result)
+	}
+}
+
+func TestSessionReviewDraftCancellationRequiresConfirmedChoices(t *testing.T) {
+	s, f, session := pausedSync(t)
+	id := session.SessionID
+	review := s.GetSessionReview(id)
+	if !s.SaveSessionChoice(id, review.Revision, "shared.txt", "incoming", "").Success {
+		t.Fatal("could not save another window's choice")
+	}
+	other := newTestIntegrationService(t)
+	other.store = newIntegrationSessionStore(filepath.Dir(s.store.root))
+	if other.CancelSession(id, "draft", "").Success || other.CancelSession(id, "draft", "current").Success ||
+		other.CancelSession(id, "draft").Success || len(s.ListSessions(f.local)) != 1 || s.GetSessionReview(id).Files[0].Choice != "incoming" {
+		t.Fatal("an older confirmation discarded newer choices")
+	}
+	if !other.CancelSession(id, "draft", "incoming").Success {
+		t.Fatal("could not discard the confirmed choices")
 	}
 }

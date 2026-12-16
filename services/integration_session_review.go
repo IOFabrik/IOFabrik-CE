@@ -501,6 +501,24 @@ func reviewEnded(git gitAdminPathRunner, session integrationSession) bool {
 	return unmerged.Success && unmerged.Stdout == "" && git.RunGit(repo, "rev-parse", "--verify", "HEAD^{commit}").Success
 }
 
+// The conflict list is fixed and ordered. Compare it under the session
+// lock so another window cannot save or discard choices it never showed.
+func (review *SessionReview) matchesChoices(expected []string) bool {
+	if review == nil {
+		return false
+	}
+	for _, file := range review.Files {
+		if !file.Conflicted {
+			continue
+		}
+		if len(expected) == 0 || expected[0] != file.Choice {
+			return false
+		}
+		expected = expected[1:]
+	}
+	return len(expected) == 0
+}
+
 func (review *SessionReview) choicesComplete() bool {
 	if review == nil || review.Files == nil {
 		return false

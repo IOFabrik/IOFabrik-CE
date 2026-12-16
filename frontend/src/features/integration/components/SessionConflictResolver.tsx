@@ -27,7 +27,7 @@ export default function SessionConflictResolver({ session, renderShell }: {
   const [{ review, view }, setSelection] = useState<{ review?: SessionReview; view: ReviewView }>({ view: initialView });
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
-  const [confirm, setConfirm] = useState<'draft' | 'restore'>();
+  const [confirm, setConfirm] = useState<{ action: 'draft' | 'restore'; choices: string[] }>();
   const [attempt, setAttempt] = useState(0);
   const showReview = useCallback((next: SessionReview) => {
     setSelection(previous => ({
@@ -109,11 +109,12 @@ export default function SessionConflictResolver({ session, renderShell }: {
     }
   }
 
-  async function finish(cancel?: 'draft' | 'restore' | 'ended'): Promise<void> {
+  const decisions = review?.files.filter(item => item.conflicted).map(item => item.choice || '') ?? [];
+
+  async function finish(cancel?: 'draft' | 'restore' | 'ended', confirmedChoices: string[] = []): Promise<void> {
     if (savingRef.current || (cancel ? !canCancel : blocked || outstanding > 0)) return;
     setError('');
-    const decisions = review?.files.filter(item => item.conflicted).map(item => item.choice || '') ?? [];
-    const result = await (cancel ? cancelSync(cancel) : saveSyncReview(...decisions));
+    const result = await (cancel ? cancelSync(cancel, ...confirmedChoices) : saveSyncReview(...decisions));
     if (!result?.success) {
       setError(result?.error || 'Check the project and reopen this review.');
       setAttempt(n => n + 1);
@@ -148,7 +149,9 @@ export default function SessionConflictResolver({ session, renderShell }: {
       </>}
       {review?.ended
         ? <Button className="w-full" variant="secondary" disabled={busy} onClick={() => void finish('ended')}>Close ended review</Button>
-        : <Button className="w-full" variant="secondary" disabled={!canCancel} onClick={() => setConfirm(review?.draft ? 'draft' : 'restore')}>Cancel Sync</Button>}
+        : <Button className="w-full" variant="secondary" disabled={!canCancel} onClick={() => setConfirm(
+          review?.draft ? { action: 'draft', choices: decisions } : { action: 'restore', choices: [] }
+        )}>Cancel Sync</Button>}
     </footer>
   </div>;
 
@@ -191,14 +194,14 @@ export default function SessionConflictResolver({ session, renderShell }: {
       <AlertDialogContent size="sm">
         <AlertDialogHeader>
           <AlertDialogTitle>Cancel Sync?</AlertDialogTitle>
-          <AlertDialogDescription>{confirm === 'draft'
+          <AlertDialogDescription>{confirm.action === 'draft'
             ? 'Discard the choices from this Sync. Your project files and saved work will stay as they are.'
             : <>Restore {subject.currentBranch} to its state before this Sync started.
               {!review?.restoreOnly && ' This removes all choices made during this review.'}</>}</AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel>Keep reviewing</AlertDialogCancel>
-          <AlertDialogAction variant="destructive" disabled={!canCancel} onClick={() => void finish(confirm)}>Cancel Sync</AlertDialogAction>
+          <AlertDialogAction variant="destructive" disabled={!canCancel} onClick={() => void finish(confirm.action, confirm.choices)}>Cancel Sync</AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>}

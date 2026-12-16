@@ -48,7 +48,7 @@ interface IntegrationSessionContextValue {
   /** Apply every choice and save the merge locally. */
   saveSyncReview: (...choices: string[]) => Promise<OperationResult | null>;
   /** Restore an unfinished merge, or close a completed Sync review and keep its saved work. */
-  cancelSync: (action: CancelAction) => Promise<OperationResult | null>;
+  cancelSync: (action: CancelAction, ...choices: string[]) => Promise<OperationResult | null>;
   /** Re-read the review and its files from the backend. */
   refresh: () => Promise<void>;
   reviewOpen: boolean;
@@ -275,7 +275,7 @@ export function IntegrationSessionProvider({ children }: IntegrationSessionProvi
   }, [session, continueSync, openReview, syncRepo, dismissSyncProgress, refresh]);
 
   const cancelSync = useCallback(
-    (action: CancelAction) => runSessionAction(id => CancelSession(id, action)),
+    (action: CancelAction, ...choices: string[]) => runSessionAction(id => CancelSession(id, action, ...choices)),
     [runSessionAction],
   );
 
