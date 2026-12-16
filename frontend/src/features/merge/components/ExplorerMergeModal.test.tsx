@@ -25,7 +25,7 @@ describe('ExplorerMergeModal', () => {
     expect(screen.getByText('Sync review')).toBeInTheDocument();
 
     sessionStore.current = null;
-    view.rerender(<ExplorerMergeModal open onOpenChange={onOpenChange} />);
+    view.rerender(<ExplorerMergeModal open onOpenChange={(open) => onOpenChange(open)} />);
     expect(onOpenChange).toHaveBeenCalledWith(false);
     expect(screen.queryByText('No active review')).not.toBeInTheDocument();
   });
