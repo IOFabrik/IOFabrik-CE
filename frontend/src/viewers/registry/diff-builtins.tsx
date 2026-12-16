@@ -118,7 +118,7 @@ export function ensureBuiltInDiffViewersRegistered(): void {
     name: 'ACD Diff Viewer',
     builtIn: true,
     priority: 60,
-    canHandle: request => Boolean(request.repoPath || request.capture?.kind === 'acd') && !!acdComparisonPath(request.filePath),
+    canHandle: request => request.capture ? request.capture.kind === 'acd' : Boolean(request.repoPath && acdComparisonPath(request.filePath)),
     component: ACDDiffViewer,
   });
 
@@ -127,10 +127,7 @@ export function ensureBuiltInDiffViewersRegistered(): void {
     name: 'L5X Diff Viewer',
     builtIn: true,
     priority: 60,
-    canHandle: (request) => {
-      const kind = fileKindFromPath(request.filePath);
-      return kind === 'l5x' && Boolean(request.repoPath || request.capture?.kind === 'l5x');
-    },
+    canHandle: request => request.capture ? request.capture.kind === 'l5x' : Boolean(request.repoPath && fileKindFromPath(request.filePath) === 'l5x'),
     component: L5XDiffEntry,
   });
 

@@ -225,8 +225,9 @@ func TestCheckHasUpstream_RestrictedRefspec(t *testing.T) {
 	runGitCmd(t, repoPath, "config", "remote.origin.fetch", "+refs/heads/main:refs/remotes/origin/main")
 	runGitCmd(t, repoPath, "update-ref", "-d", "refs/remotes/origin/"+featureBranch)
 
-	if !NewProgressService().checkHasUpstream(repoPath) {
-		t.Fatalf("expected checkHasUpstream=true for a published branch with a restricted refspec")
+	target, err := resolveSyncTarget(NewCommandRunner(), repoPath)
+	if err != nil || target.pullRemoteName != "origin" || target.pullRef != "refs/heads/"+featureBranch {
+		t.Fatalf("expected Sync to pull the published branch with a restricted refspec: %+v, %v", target, err)
 	}
 }
 

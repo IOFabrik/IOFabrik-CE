@@ -14,6 +14,16 @@ import * as application$0 from "../../github.com/wailsapp/wails/v3/pkg/applicati
 import * as $models from "./models.js";
 
 /**
+ * ApplyLocalMergeReview saves the prepared result as one commit on the reviewed
+ * target. Only that local branch changes, and only if both branch tips still match.
+ */
+export function ApplyLocalMergeReview(repoPath: string, reviewID: string, choices: $models.LocalMergeChoice[]): $CancellablePromise<$models.LocalMergeReviewStatus> {
+    return $Call.ByID(3092838401, repoPath, reviewID, choices).then(($result: any) => {
+        return $$createType0($result);
+    });
+}
+
+/**
  * AttachToBus schedules a readiness check after each save. Only saves qualify:
  * every other mutation either cannot change what the destination would receive,
  * or is Finish itself moving the destination.
@@ -29,7 +39,7 @@ export function AttachToBus(bus: $models.RepoEventBus | null): $CancellablePromi
  */
 export function CancelSession(sessionID: string): $CancellablePromise<$models.OperationResult> {
     return $Call.ByID(3422227790, sessionID).then(($result: any) => {
-        return $$createType0($result);
+        return $$createType1($result);
     });
 }
 
@@ -46,6 +56,18 @@ export function DetachFromBus(): $CancellablePromise<void> {
  */
 export function FinishSession(sessionID: string): $CancellablePromise<$models.OperationResult> {
     return $Call.ByID(776588937, sessionID).then(($result: any) => {
+        return $$createType1($result);
+    });
+}
+
+export function GetLocalMergeBranches(repoPath: string): $CancellablePromise<$models.LocalMergeBranches> {
+    return $Call.ByID(3422236401, repoPath).then(($result: any) => {
+        return $$createType2($result);
+    });
+}
+
+export function GetLocalMergeReviewStatus(repoPath: string, reviewID: string): $CancellablePromise<$models.LocalMergeReviewStatus> {
+    return $Call.ByID(3723016859, repoPath, reviewID).then(($result: any) => {
         return $$createType0($result);
     });
 }
@@ -55,7 +77,7 @@ export function FinishSession(sessionID: string): $CancellablePromise<$models.Op
  */
 export function GetSessionConflictResolutionData(sessionID: string, filePath: string): $CancellablePromise<$models.ConflictResolutionData> {
     return $Call.ByID(3657963768, sessionID, filePath).then(($result: any) => {
-        return $$createType1($result);
+        return $$createType3($result);
     });
 }
 
@@ -64,7 +86,7 @@ export function GetSessionConflictResolutionData(sessionID: string, filePath: st
  */
 export function GetSessionConflicts(sessionID: string): $CancellablePromise<$models.SessionConflictSnapshot> {
     return $Call.ByID(147936571, sessionID).then(($result: any) => {
-        return $$createType2($result);
+        return $$createType4($result);
     });
 }
 
@@ -75,7 +97,7 @@ export function GetSessionConflicts(sessionID: string): $CancellablePromise<$mod
  */
 export function GetSessionState(sessionID: string): $CancellablePromise<$models.IntegrationSessionSnapshot> {
     return $Call.ByID(1998087149, sessionID).then(($result: any) => {
-        return $$createType3($result);
+        return $$createType5($result);
     });
 }
 
@@ -85,7 +107,17 @@ export function GetSessionState(sessionID: string): $CancellablePromise<$models.
  */
 export function ListSessions(repoPath: string): $CancellablePromise<$models.IntegrationSessionSnapshot[]> {
     return $Call.ByID(3914528021, repoPath).then(($result: any) => {
-        return $$createType4($result);
+        return $$createType6($result);
+    });
+}
+
+/**
+ * PrepareLocalMergeReview captures whole-branch evidence for the current app session.
+ * merge-tree writes Git objects without checking out files, changing refs or staging paths.
+ */
+export function PrepareLocalMergeReview(repoPath: string, expectedSourceBranch: string, targetBranch: string): $CancellablePromise<$models.LocalMergeReview> {
+    return $Call.ByID(2323859842, repoPath, expectedSourceBranch, targetBranch).then(($result: any) => {
+        return $$createType7($result);
     });
 }
 
@@ -95,7 +127,7 @@ export function ListSessions(repoPath: string): $CancellablePromise<$models.Inte
  */
 export function RecoverSessions(): $CancellablePromise<$models.OperationResult> {
     return $Call.ByID(3660827449).then(($result: any) => {
-        return $$createType0($result);
+        return $$createType1($result);
     });
 }
 
@@ -112,7 +144,7 @@ export function RequiresSyncConfirmation(repoPath: string): $CancellablePromise<
  */
 export function ResolveSessionConflictWithContent(sessionID: string, filePath: string, resolutionToken: string, content: string): $CancellablePromise<$models.OperationResult> {
     return $Call.ByID(2115701415, sessionID, filePath, resolutionToken, content).then(($result: any) => {
-        return $$createType0($result);
+        return $$createType1($result);
     });
 }
 
@@ -121,7 +153,7 @@ export function ResolveSessionConflictWithContent(sessionID: string, filePath: s
  */
 export function ResolveSessionConflictWithDecisions(sessionID: string, filePath: string, resolutionToken: string, decisions: $models.ConflictDecision[]): $CancellablePromise<$models.OperationResult> {
     return $Call.ByID(1753157885, sessionID, filePath, resolutionToken, decisions).then(($result: any) => {
-        return $$createType0($result);
+        return $$createType1($result);
     });
 }
 
@@ -130,7 +162,7 @@ export function ResolveSessionConflictWithDecisions(sessionID: string, filePath:
  */
 export function ResolveSessionConflictWithSide(sessionID: string, filePath: string, side: string): $CancellablePromise<$models.OperationResult> {
     return $Call.ByID(578570053, sessionID, filePath, side).then(($result: any) => {
-        return $$createType0($result);
+        return $$createType1($result);
     });
 }
 
@@ -164,13 +196,16 @@ export function SetSettings(settings: $models.SettingsService | null): $Cancella
  */
 export function ShareSession(sessionID: string): $CancellablePromise<$models.OperationResult> {
     return $Call.ByID(3460114053, sessionID).then(($result: any) => {
-        return $$createType0($result);
+        return $$createType1($result);
     });
 }
 
 // Private type creation functions
-const $$createType0 = $models.OperationResult.createFrom;
-const $$createType1 = $models.ConflictResolutionData.createFrom;
-const $$createType2 = $models.SessionConflictSnapshot.createFrom;
-const $$createType3 = $models.IntegrationSessionSnapshot.createFrom;
-const $$createType4 = $Create.Array($$createType3);
+const $$createType0 = $models.LocalMergeReviewStatus.createFrom;
+const $$createType1 = $models.OperationResult.createFrom;
+const $$createType2 = $models.LocalMergeBranches.createFrom;
+const $$createType3 = $models.ConflictResolutionData.createFrom;
+const $$createType4 = $models.SessionConflictSnapshot.createFrom;
+const $$createType5 = $models.IntegrationSessionSnapshot.createFrom;
+const $$createType6 = $Create.Array($$createType5);
+const $$createType7 = $models.LocalMergeReview.createFrom;

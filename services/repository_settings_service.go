@@ -1601,98 +1601,24 @@ func (r *RepositorySettingsService) ApplyGitignoreTemplate(repoPath string, temp
 		return failedOp("Repository path must be a directory")
 	}
 
-	gitignorePath := filepath.Join(repoPath, ".gitignore")
-	existingContent, _ := os.ReadFile(gitignorePath)
-
-	existingLines := make(map[string]struct{})
-	for _, line := range strings.Split(string(existingContent), "\n") {
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "" {
-			continue
-		}
-		existingLines[trimmed] = struct{}{}
+	repo, err := os.OpenRoot(repoPath)
+	if err != nil {
+		return iofabrikDirectoryFailure(err)
 	}
-
-	missing := make([]string, 0, len(selected.lines))
-	for _, line := range selected.lines {
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "" {
-			continue
-		}
-		if _, exists := existingLines[trimmed]; exists {
-			continue
-		}
-		missing = append(missing, trimmed)
+	defer repo.Close()
+	changed, err := appendProjectIgnoreRules(repo, selected.option.Name, selected.lines)
+	if err != nil {
+		return failedOp("Could not update .gitignore. Check the project's links and permissions, then try again.")
 	}
-
-	if len(missing) == 0 {
+	if !changed {
 		return successOp(".gitignore template already applied")
 	}
-
-	file, err := os.OpenFile(gitignorePath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
-	if err != nil {
-		return failedOp("Failed to open .gitignore: " + err.Error())
-	}
-	defer file.Close()
-
-	var b strings.Builder
-	if len(existingContent) > 0 && existingContent[len(existingContent)-1] != '\n' {
-		b.WriteString("\n")
-	}
-	b.WriteString("\n# IOFabrik template: ")
-	b.WriteString(selected.option.Name)
-	b.WriteString("\n")
-	for _, line := range missing {
-		b.WriteString(line)
-		b.WriteString("\n")
-	}
-
-	if _, err := file.WriteString(b.String()); err != nil {
-		return failedOp("Failed to update .gitignore: " + err.Error())
-	}
-
 	return successOp(fmt.Sprintf("Applied %s template to .gitignore", selected.option.Name))
 }
 
 // iofabrikDirPath returns the path to the .iofabrik/ directory for a repo.
 func iofabrikDirPath(repoPath string) string {
 	return filepath.Join(repoPath, iofabrikDir)
-}
-
-var iofabrikDirectoryMu sync.Mutex
-
-// prepareIOFabrikDirectory hides only directories this operation creates.
-// Existing directories, including those checked out by Git, keep their attributes.
-func prepareIOFabrikDirectory(dirPath string) error {
-	return createIOFabrikDirectory(dirPath, hideIOFabrikDirectory)
-}
-
-func createIOFabrikDirectory(dirPath string, hide func(string) error) error {
-	// Do not let another settings operation use a new directory before hiding
-	// succeeds, or before a failed creation has been cleaned up for a retry.
-	iofabrikDirectoryMu.Lock()
-	defer iofabrikDirectoryMu.Unlock()
-
-	if err := os.MkdirAll(filepath.Dir(dirPath), 0755); err != nil {
-		return err
-	}
-	if err := os.Mkdir(dirPath, 0755); err != nil {
-		if os.IsExist(err) {
-			if info, statErr := os.Stat(dirPath); statErr == nil && info.IsDir() {
-				return nil
-			}
-		}
-		return err
-	}
-	if err := hide(dirPath); err != nil {
-		// Remove only the newly created, empty directory. Never remove contents
-		// another process may have written while the attribute change was attempted.
-		if cleanupErr := os.Remove(dirPath); cleanupErr != nil {
-			return fmt.Errorf("could not hide project settings folder: %w; could not remove the new folder: %v", err, cleanupErr)
-		}
-		return fmt.Errorf("could not hide project settings folder: %w", err)
-	}
-	return nil
 }
 
 func iofabrikDirectoryFailure(err error) OperationResult {
@@ -1705,11 +1631,7 @@ func iofabrikDirectoryFailure(err error) OperationResult {
 // the repository. This file is committed and shared with collaborators.
 // Returns a zero-value config if the file does not exist.
 func (r *RepositorySettingsService) ReadRepoLocalConfig(repoPath string) RepoLocalConfig {
-	configPath := filepath.Join(iofabrikDirPath(repoPath), sharedConfigFile)
-	data, err := os.ReadFile(configPath)
-	if os.IsNotExist(err) {
-		data, err = os.ReadFile(filepath.Join(repoPath, legacyProjectConfigDir, sharedConfigFile))
-	}
+	data, err := readProjectConfig(repoPath, sharedConfigFile)
 	if err != nil {
 		return RepoLocalConfig{}
 	}
@@ -1730,22 +1652,23 @@ func (r *RepositorySettingsService) WriteRepoLocalConfig(repoPath string, config
 	}
 	defer previewRelease()
 
-	dirPath := iofabrikDirPath(repoPath)
-	if err := prepareIOFabrikDirectory(dirPath); err != nil {
-		return iofabrikDirectoryFailure(err)
-	}
-
-	data, err := json.MarshalIndent(config, "", "  ")
-	if err != nil {
-		return failedOp("Failed to serialize config: " + err.Error())
-	}
-
-	configPath := filepath.Join(dirPath, sharedConfigFile)
-	if err := os.WriteFile(configPath, data, 0644); err != nil {
-		return failedOp("Failed to write config: " + err.Error())
-	}
-
-	return successOp("Config saved to .iofabrik/config.json")
+	return withProjectSettings(repoPath, "Config saved to .iofabrik/config.json", func(_, dir *os.Root) error {
+		data, err := json.MarshalIndent(config, "", "  ")
+		if err != nil {
+			return err
+		}
+		file, err := openSettingsFile(dir, sharedConfigFile, os.O_WRONLY|os.O_CREATE)
+		if err != nil {
+			return err
+		}
+		if err = file.Truncate(0); err == nil {
+			_, err = file.Write(data)
+		}
+		if closeErr := file.Close(); err == nil {
+			err = closeErr
+		}
+		return err
+	})
 }
 
 // ReadRepoPersonalConfig reads the personal/machine-specific config
@@ -1757,11 +1680,7 @@ func (r *RepositorySettingsService) ReadRepoPersonalConfig(repoPath string) Repo
 }
 
 func (r *RepositorySettingsService) readRepoPersonalConfig(repoPath string) (RepoPersonalConfig, error) {
-	configPath := filepath.Join(iofabrikDirPath(repoPath), personalConfigFile)
-	data, err := os.ReadFile(configPath)
-	if os.IsNotExist(err) {
-		data, err = os.ReadFile(filepath.Join(repoPath, legacyProjectConfigDir, personalConfigFile))
-	}
+	data, err := readProjectConfig(repoPath, personalConfigFile)
 	if os.IsNotExist(err) {
 		return RepoPersonalConfig{}, nil
 	}
@@ -1799,25 +1718,16 @@ func (r *RepositorySettingsService) writeRepoPersonalConfig(repoPath string, con
 	}
 	defer previewRelease()
 
-	dirPath := iofabrikDirPath(repoPath)
-	if err := prepareIOFabrikDirectory(dirPath); err != nil {
-		return iofabrikDirectoryFailure(err)
-	}
-
-	data, err := json.MarshalIndent(config, "", "  ")
-	if err != nil {
-		return failedOp("Personal settings could not be saved. Try again.")
-	}
-
-	configPath := filepath.Join(dirPath, personalConfigFile)
-	if err := r.ensurePersonalConfigIgnored(repoPath); err != nil {
-		return failedOp("Personal settings could not be saved. Check the project folder permissions and try again.")
-	}
-	if err := writePersonalConfigAtomic(dirPath, configPath, data, replaceFileAtomic); err != nil {
-		return failedOp("Personal settings could not be saved. Check the project folder permissions and try again.")
-	}
-
-	return successOp("Personal config saved to .iofabrik/local.json")
+	return withProjectSettings(repoPath, "Personal config saved to .iofabrik/local.json", func(repo, dir *os.Root) error {
+		data, err := json.MarshalIndent(config, "", "  ")
+		if err != nil {
+			return err
+		}
+		if err := ensurePersonalConfigIgnored(repo); err != nil {
+			return err
+		}
+		return writePersonalConfigAtomic(dir, data, dir.Rename)
+	})
 }
 
 // EnsureIOFabrikDir creates the .iofabrik/ directory and ensures the
@@ -1829,60 +1739,9 @@ func (r *RepositorySettingsService) EnsureIOFabrikDir(repoPath string) Operation
 	}
 	defer previewRelease()
 
-	dirPath := iofabrikDirPath(repoPath)
-	if err := prepareIOFabrikDirectory(dirPath); err != nil {
-		return iofabrikDirectoryFailure(err)
-	}
-
-	r.ensurePersonalConfigIgnored(repoPath)
-
-	return successOp(".iofabrik directory ready")
-}
-
-// Protect both the stored preference and every atomic-write temporary before
-// creating personal files. Save can stage the project while a refresh writes.
-func (r *RepositorySettingsService) ensurePersonalConfigIgnored(repoPath string) error {
-	for _, name := range []string{personalConfigFile, personalConfigTempPattern} {
-		if err := r.ensureGitignoreEntry(repoPath, iofabrikDir+"/"+name); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// ensureGitignoreEntry appends `entry` to the repo's .gitignore if it is not
-// already present. Creates the .gitignore file if it does not exist.
-func (r *RepositorySettingsService) ensureGitignoreEntry(repoPath string, entry string) error {
-	gitignorePath := filepath.Join(repoPath, ".gitignore")
-
-	existing, err := os.ReadFile(gitignorePath)
-	if err == nil {
-		// Check if entry already exists
-		for _, line := range strings.Split(string(existing), "\n") {
-			if strings.TrimSpace(line) == entry {
-				return nil // Already present
-			}
-		}
-	} else if !os.IsNotExist(err) {
-		return err
-	}
-
-	// Append entry with a preceding newline to be safe
-	f, err := os.OpenFile(gitignorePath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-
-	// If file had content and didn't end with newline, add one first
-	if len(existing) > 0 && existing[len(existing)-1] != '\n' {
-		if _, err := f.WriteString("\n"); err != nil {
-			return err
-		}
-	}
-
-	_, err = f.WriteString(entry + "\n")
-	return err
+	return withProjectSettings(repoPath, ".iofabrik directory ready", func(repo, _ *os.Root) error {
+		return ensurePersonalConfigIgnored(repo)
+	})
 }
 
 // ============================================================================

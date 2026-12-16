@@ -7,8 +7,8 @@ and frontend types define the full contracts.
 ## Design principles
 
 Use merge workflows and keep staging inside the application. Save can include all
-changed files or an explicit file selection. Local merge review defaults to
-squash mode, which combines the source changes into one saved snapshot.
+changed files or an explicit file selection. Local Merge combines the entire
+reviewed branch into one saved snapshot on a selected local target.
 
 Require confirmation before destructive actions. Distinguish operations that
 keep file contents from operations that discard them, and provide recovery
@@ -43,8 +43,12 @@ for first-save behavior and pending-choice invalidation.
 
 `ProgressService.SyncWithProgress` coordinates remote updates and publication.
 A branch with an upstream pulls with merge behavior, then pushes to the resolved
-remote target. A branch without an upstream skips the pull and publishes with
-upstream tracking.
+remote target. A branch without an upstream skips the pull and publishes to
+the same branch name on the remote. That first push sets its upstream.
+
+In a shallow clone, Git may fetch only the default branch. After the first
+Sync publishes a work branch, later Syncs use its saved upstream even if Git
+has no local tracking ref for it. Sync leaves the clone's fetch mapping intact.
 
 ```text
 The user chooses Sync
@@ -92,31 +96,16 @@ state and branches.
 
 ## Merge
 
-The combine-changes modal owns local merge review. It uses `useMergeFlowController`
-and the existing `RepoContext` methods.
+Open **Merge into another branch** from Home. The checked-out branch is the
+source. Select a local target, then inspect the changed files and choose a
+version for each conflict.
 
-```text
-Choose a source and destination
-  → Check repository state and prepare the destination
-  → Preview changed files against the checked baseline
-  → Start the merge with the chosen options
-      → If the baseline changed, review it again
-      → If conflicts remain, make file or region decisions
-  → Complete the merge, or cancel it
-  → Refresh repository state
-```
+If either branch changes, choose **Refresh review** to check the latest
+revisions. To clear an unsaved-changes block, return to Home and save or discard
+the changes. Reopen Merge to continue the draft from this app session.
 
-`StartMergeWithOptions` accepts the repository, target branch, source branch, and
-`MergeOptions`. Squash mode combines the changes into one snapshot; regular merge
-mode preserves source history. A clean result can complete automatically.
-Conflicted results remain in review until the required decisions are complete.
-
-The current modal's whole-file fallback offers Current or Incoming.
-`GitService.ResolveConflictKeepBoth` also supports retaining both files at the
-backend, but the fallback does not expose that option. Where supported,
-conflict review accepts region decisions. Files that cannot use structured
-resolution remain available for a whole-file choice in the
-[conflict queue](../frontend/features/Conflict%20Queue%20Sidebar.md).
+Choose **Merge** and confirm the source and target. IOFabrik saves one commit
+with a generated message on the target and keeps the source checked out.
 
 ## Undo and discard
 

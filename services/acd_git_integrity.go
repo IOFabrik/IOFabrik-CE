@@ -38,6 +38,9 @@ func acdGitObjectHash(oid, kind string, size int64) (hash.Hash, error) {
 // Git reports the requested OID even when cat-file reads replacement contents.
 // Resolve the captured effective mapping before checking an object's identity.
 func acdGitObjectResolver(ctx context.Context, runner *CommandRunner, repo string) (func(string) (string, error), error) {
+	if runner.exactObjects {
+		return func(oid string) (string, error) { return oid, nil }, nil
+	}
 	state := comparisonReplacementState{}
 	if runner.readView != nil {
 		state = runner.readView.replacements
