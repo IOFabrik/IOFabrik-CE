@@ -88,6 +88,9 @@ func (s *IntegrationSessionService) PrepareLocalMergeReview(repoPath, expectedSo
 		return review
 	}
 	prepared, err := prepareMergeTree(runner, repoPath, review.TargetRevision, review.SourceRevision)
+	if err == nil {
+		err = prepared.groupLocalControllers(runner, repoPath)
+	}
 	if err != nil {
 		switch err {
 		case errMergeUnrelated:
@@ -557,6 +560,19 @@ func (d *localMergeDraft) resolveTree(runner *CommandRunner, choices []LocalMerg
 		}
 		if version.State == "present" {
 			expected[version.Path] = entry
+			for path, sides := range conflict.preview {
+				item := sides[0]
+				if choice.Side == "incoming" {
+					item = sides[1]
+				}
+				if item.oid != "" {
+					if item.mode != "100644" && item.mode != "100755" {
+						return "", invalid
+					}
+					fmt.Fprintf(&added, "%s %s\t%s\x00", item.mode, item.oid, path)
+					expected[path] = item
+				}
+			}
 		}
 	}
 	const failure = "The selected versions could not be combined. Refresh the review and check your choices."

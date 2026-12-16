@@ -217,6 +217,8 @@ function sameInputs(previous: ReviewFile | undefined, next: ReviewFile): boolean
   return Boolean(previous?.conflicted && next.conflicted && previous.path === next.path
     && previous.previousPath === next.previousPath && previous.status === next.status
     && previous.branchPaths?.current === next.branchPaths?.current && previous.branchPaths?.incoming === next.branchPaths?.incoming
+    // A controller's generated files may change without changing its own blob.
+    && (next.format !== 'acd' || (previous.current.ref === next.current.ref && previous.incoming.ref === next.incoming.ref))
     && sameVersion(previous.base, next.base)
     && sameVersion(previous.current, next.current)
     && sameVersion(previous.incoming, next.incoming));
