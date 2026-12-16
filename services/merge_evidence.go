@@ -36,6 +36,7 @@ type localMergeConflict struct {
 	file              LocalMergeFile
 	paths             []string
 	current, incoming localMergeEntry
+	preview           map[string][2]localMergeEntry
 }
 
 func (p *preparedMerge) captureFiles(runner *CommandRunner, repo string, targetEntries map[string]localMergeEntry, records string) error {
