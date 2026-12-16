@@ -5,7 +5,7 @@ import SessionConflictResolver from './SessionConflictResolver';
 
 const api = vi.hoisted(() => ({
   GetSessionReview: vi.fn(), SaveSessionChoice: vi.fn(), CaptureFileComparison: vi.fn(), ReadChangeRequestMedia: vi.fn(),
-  saveSyncReview: vi.fn(), cancelSync: vi.fn(), closeReview: vi.fn(),
+  saveSyncReview: vi.fn(), cancelSync: vi.fn(), closeReview: vi.fn(), refresh: vi.fn(),
 }));
 
 vi.mock('../../../../bindings/iofabrik/services/integrationsessionservice', () => api);
@@ -100,6 +100,7 @@ describe('Session file review', () => {
     expect(screen.getByRole('button', { name: 'Sync' })).toBeDisabled();
     (await screen.findAllByRole('checkbox')).forEach(box => expect(box).toBeDisabled());
     fireEvent.click(screen.getByRole('button', { name: 'Refresh review' }));
+    expect(api.refresh).toHaveBeenCalledOnce();
     await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
     expect((await screen.findAllByRole('checkbox'))[1]).toBeEnabled();
     expect(api.SaveSessionChoice).toHaveBeenCalledOnce();

@@ -214,7 +214,13 @@ export function IntegrationSessionProvider({ children }: IntegrationSessionProvi
     // A Sync can change between the opening read and subscribing.
     // Keep the snapshot visible while closing that observation gap.
     void refresh();
-    return () => unsubscribe();
+    // Other windows can finish or close the review without a local event.
+    const recheck = () => { if (!inFlight.current) void refresh(); };
+    window.addEventListener('focus', recheck);
+    return () => {
+      window.removeEventListener('focus', recheck);
+      unsubscribe();
+    };
   }, [enabled, repoPath, applySession, refresh]);
 
   const runSessionAction = useCallback(

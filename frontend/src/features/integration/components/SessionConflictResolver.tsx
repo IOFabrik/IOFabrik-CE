@@ -21,7 +21,7 @@ export default function SessionConflictResolver({ session, renderShell }: {
 }): ReactNode {
   const { repoPath } = useRepo();
   const { sidebarCollapsed, setSidebarCollapsed } = useLayout();
-  const { closeReview, saveSyncReview, cancelSync, isBusy } = useIntegrationSession();
+  const { closeReview, saveSyncReview, cancelSync, isBusy, refresh } = useIntegrationSession();
   const { sessionId } = session;
   const subject = useMemo(() => reviewSubject(session), [session]);
   const [{ review, view }, setSelection] = useState<{ review?: SessionReview; view: ReviewView }>({ view: initialView });
@@ -172,6 +172,7 @@ export default function SessionConflictResolver({ session, renderShell }: {
           : review?.error || error || session.error}
         <Button size="sm" variant="secondary" disabled={busy} onClick={() => {
           setError('');
+          void refresh();
           setAttempt(n => n + 1);
         }}>Refresh review</Button>
       </div>}

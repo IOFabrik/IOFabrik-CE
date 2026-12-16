@@ -92,6 +92,19 @@ describe('IntegrationSessionProvider', () => {
     expect(screen.getByTestId('paths')).toHaveTextContent('a.txt');
   });
 
+  it('follows a save and close in another window without a local event', async () => {
+    await renderProvider();
+    bindings.ListSessions.mockResolvedValue([session('updated')]);
+    await act(async () => { fireEvent.focus(window); });
+    expect(screen.getByTestId('state')).toHaveTextContent('updated');
+    expect(screen.getByTestId('paths')).toBeEmptyDOMElement();
+
+    bindings.ListSessions.mockResolvedValue([]);
+    await act(async () => { fireEvent.focus(window); });
+    expect(screen.getByTestId('state')).toBeEmptyDOMElement();
+    expect(screen.getByTestId('save-blocked')).toHaveTextContent('false');
+  });
+
   it('uses the opening snapshot immediately while rechecking recovery after subscribing', async () => {
     bindings.ListSessions.mockReturnValue(new Promise(() => {}));
     repoStore.current = {
