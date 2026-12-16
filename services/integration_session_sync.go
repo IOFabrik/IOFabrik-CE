@@ -280,6 +280,11 @@ func readMergeHeads(runner gitAdminPathRunner, repoPath string) ([]string, error
 
 // Both mechanisms can make unrelated saved commits look like ancestors.
 func unmodifiedSyncHistory(git *CommandRunner, repo string) bool {
+	// A custom namespace bypasses the refs/replace check below and can
+	// make Git fast-forward across diverged histories.
+	if _, set := os.LookupEnv("GIT_REPLACE_REF_BASE"); set {
+		return false
+	}
 	replacements := git.RunGit(repo, "for-each-ref", "--count=1", "--format=%(refname)", "refs/replace")
 	grafts, err := gitAdminPath(git, repo, "info/grafts")
 	if !replacements.Success || replacements.Stdout != "" || err != nil {

@@ -1023,15 +1023,26 @@ func TestSyncIgnoresConcurrentFetch(t *testing.T) {
 }
 
 func TestSyncRefusesArtificialHistory(t *testing.T) {
-	for _, kind := range []string{"replacement", "graft"} {
+	for _, kind := range []string{"replacement", "graft", "custom replacement", "custom graft"} {
 		t.Run(kind, func(t *testing.T) {
 			f := newDefaultSyncFixture(t, true)
 			local, peer := f.createConflict(t)
 			runGitCmd(t, f.local, "fetch", "company")
-			if kind == "replacement" {
+			switch kind {
+			case "replacement", "custom replacement":
+				if kind == "custom replacement" {
+					t.Setenv("GIT_REPLACE_REF_BASE", "refs/custom-replace/")
+				}
 				runGitCmd(t, f.local, "replace", "--graft", peer, local)
-			} else if err := os.WriteFile(filepath.Join(f.local, ".git", "info", "grafts"), []byte(peer+" "+local+"\n"), 0600); err != nil {
-				t.Fatal(err)
+			default:
+				grafts := filepath.Join(f.local, ".git", "info", "grafts")
+				if kind == "custom graft" {
+					grafts = filepath.Join(t.TempDir(), "grafts")
+					t.Setenv("GIT_GRAFT_FILE", grafts)
+				}
+				if err := os.WriteFile(grafts, []byte(peer+" "+local+"\n"), 0600); err != nil {
+					t.Fatal(err)
+				}
 			}
 			result := NewProgressService(newTestIntegrationService(t)).syncCurrentBranch(f.local, "artificial")
 			if result.Success || revParse(t, f.local, "HEAD") != local || revParse(t, f.remote, "release") != peer {
