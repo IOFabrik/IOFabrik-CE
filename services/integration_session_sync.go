@@ -177,14 +177,30 @@ func (s *IntegrationSessionService) prepareSync(session *integrationSession, run
 	case upstream:
 		session.FeatureOIDAfterMerge = local
 	case local:
-		// A fast-forward cannot leave a conflicted index. Pin the exact tip
-		// before moving the branch so a restart can recognize the result.
+		// Git can install some or all of the incoming files before the
+		// branch transaction fails. Keep the same checkout proof as a merge.
+		tree := localMergeRevision(s.git, repo, upstream, "tree")
+		if tree == "" {
+			return false, fmt.Errorf(reviewUnreadable)
+		}
+		if err := checkReviewAdditions(s.git, repo, tree); err != nil {
+			return false, err
+		}
+		files, err := pendingReviewFiles(s.git, repo, tree)
+		if err != nil {
+			return false, err
+		}
+		session.PreparedIndex = reviewIndexDigest(s.git, repo)
+		if session.PreparedIndex == "" || validateReviewOrigin(s.git, *session) != nil || cleanForSync(s.git, repo) != nil {
+			return false, fmt.Errorf(reviewChanged)
+		}
+		session.PreparedTree, session.PreparedFiles = tree, files
 		session.Plan = &syncPreparation{FastForward: true}
 		session.State = integrationStateApplying
 		if err := s.store.save(*session); err != nil {
 			return false, fmt.Errorf(reviewUnreadable)
 		}
-		if validateReviewOrigin(s.git, *session) != nil || cleanForSync(s.git, repo) != nil ||
+		if validateReviewOrigin(s.git, *session) != nil || validateSyncUpstream(s.git, *session) != nil || cleanForSync(s.git, repo) != nil ||
 			!run(syncTarget{}, "-c", mergeOptionsKey(session.SourceRef)+"=", "merge", "--ff-only", "--no-autostash", "--no-overwrite-ignore", "--no-edit", upstream).Success {
 			// A refused fast-forward has no file choices. Retire only a
 			// verified no-op so the user can fix the obstruction and retry.
@@ -199,6 +215,7 @@ func (s *IntegrationSessionService) prepareSync(session *integrationSession, run
 			return false, fmt.Errorf(reviewChanged)
 		}
 		session.FeatureOIDAfterMerge = upstream
+		session.PreparedIndex, session.PreparedFiles = "", nil
 	default:
 		prepared, err := prepareSyncMerge(s.git, repo, local, upstream)
 		if err != nil {

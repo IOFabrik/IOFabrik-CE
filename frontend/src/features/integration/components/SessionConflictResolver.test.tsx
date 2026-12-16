@@ -122,6 +122,20 @@ describe('Session file review', () => {
     expect(api.saveSyncReview).not.toHaveBeenCalled();
   });
 
+  it('only offers confirmed restoration after an interrupted fast-forward', async () => {
+    api.GetSessionReview.mockResolvedValue({ files: [], restoreOnly: true });
+    display();
+    expect(await screen.findByText(/Sync stopped while updating files/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Sync' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel Sync' }));
+    expect(api.cancelSync).not.toHaveBeenCalled();
+    const dialog = within(screen.getByRole('alertdialog'));
+    expect(dialog.getByText(/Restore release to its state/)).toBeInTheDocument();
+    fireEvent.click(dialog.getByRole('button', { name: 'Cancel Sync' }));
+    expect(api.cancelSync).toHaveBeenCalledWith('restore');
+    expect(api.saveSyncReview).not.toHaveBeenCalled();
+  });
+
   it('identifies differing executable permissions even for identical content', async () => {
     api.GetSessionReview.mockResolvedValue({ ...review, files: [{ ...shared,
       current: { ...shared.current, mode: '100644' }, incoming: { ...shared.current, mode: '100755' },

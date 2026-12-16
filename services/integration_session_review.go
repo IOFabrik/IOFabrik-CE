@@ -23,6 +23,7 @@ type SessionReview struct {
 	Error        string              `json:"error,omitempty"`
 	Ended        bool                `json:"ended,omitempty"`
 	Draft        bool                `json:"draft,omitempty"`
+	RestoreOnly  bool                `json:"restoreOnly,omitempty"`
 }
 
 type SessionReviewFile struct {
@@ -160,11 +161,11 @@ func pendingReviewFiles(git gitAdminPathRunner, repo, tree string) (map[string]s
 
 func matchesPendingCheckout(git gitAdminPathRunner, session integrationSession) bool {
 	repo := session.OpenProjectPath
-	if session.PreparedTree == "" || session.PreparedIndex == "" || reviewIndexDigest(git, repo) != session.PreparedIndex {
+	if session.PreparedTree == "" || session.PreparedIndex == "" {
 		return false
 	}
 	runner, ok := git.(*CommandRunner)
-	if !ok || session.MergeIdentity == "" {
+	if !ok || session.MergeIdentity == "" && !session.isFastForward() {
 		return false
 	}
 	index, err := gitAdminPath(git, repo, "index")
@@ -176,6 +177,16 @@ func matchesPendingCheckout(git gitAdminPathRunner, session integrationSession) 
 		return false
 	}
 	defer cleanup()
+	if reviewIndexDigest(draft, repo) != session.PreparedIndex {
+		// A fast-forward can stop after installing the complete index.
+		// Only the exact incoming tree with no other edits may be restored.
+		if !session.isFastForward() {
+			return false
+		}
+		tree := draft.RunGit(repo, "write-tree")
+		_, err := reviewRevision(draft, repo)
+		return tree.Success && strings.TrimSpace(tree.Stdout) == session.PreparedTree && err == nil
+	}
 	if err := trackCheckoutAdditions(draft, session); err != nil {
 		return false
 	}
@@ -207,6 +218,10 @@ func validateReviewOrigin(git gitAdminPathRunner, session integrationSession) er
 		strings.TrimSpace(git.RunGit(repo, "rev-parse", "--verify", "HEAD^{commit}").Stdout) != session.SourceOID {
 		return fmt.Errorf(reviewChanged)
 	}
+	if session.isFastForward() && session.State == integrationStateApplying {
+		// Restoring the original checkout is independent of later fetches.
+		return nil
+	}
 	return validateSyncUpstream(git, session)
 }
 
@@ -219,12 +234,32 @@ func validateSyncUpstream(git gitAdminPathRunner, session integrationSession) er
 }
 
 func validateSessionReview(git gitAdminPathRunner, session integrationSession) error {
+	if session.isFastForward() && session.State == integrationStateApplying {
+		if validateReviewOrigin(git, session) != nil || !matchesPendingCheckout(git, session) {
+			return fmt.Errorf(reviewChanged)
+		}
+		return nil
+	}
 	if session.Plan == nil || session.Review == nil || session.Review.Revision == "" ||
 		(session.State != integrationStateNeedsDecisions && session.State != integrationStateApplying) {
 		return fmt.Errorf("This review is no longer active. Reopen the project and check its status.")
 	}
 	if err := validateReviewOrigin(git, session); err != nil {
 		return err
+	}
+	// A frozen tree is not yet reachable from a commit. If Git collected
+	// it, recreate it from the pinned parents and choices and require the
+	// very same object before inspecting or writing any checkout files.
+	if session.PreparedIndex != "" && session.PreparedTree != "" &&
+		!git.RunGit(session.OpenProjectPath, "cat-file", "-e", session.PreparedTree+"^{tree}").Success {
+		runner, ok := git.(*CommandRunner)
+		if !ok {
+			return fmt.Errorf(reviewUnreadable)
+		}
+		tree, err := composeReviewTree(runner, session)
+		if err != nil || tree != session.PreparedTree {
+			return fmt.Errorf(reviewChanged)
+		}
 	}
 	if session.MergeIdentity != "" && session.PreparedIndex != "" {
 		if !matchesPendingCheckout(git, session) {
@@ -432,8 +467,12 @@ func captureSessionReview(runner *CommandRunner, session *integrationSession, pr
 	return validateSessionReview(runner, *session)
 }
 
+func (session integrationSession) isFastForward() bool {
+	return session.Plan != nil && session.Plan.FastForward
+}
+
 func (session integrationSession) isSyncDraft() bool {
-	return session.Plan != nil && session.MergeIdentity == "" &&
+	return session.Plan != nil && !session.Plan.FastForward && session.MergeIdentity == "" &&
 		(session.State == integrationStateNeedsDecisions || session.State == integrationStateApplying)
 }
 
@@ -453,6 +492,9 @@ func reviewEnded(git gitAdminPathRunner, session integrationSession) bool {
 	repo := session.OpenProjectPath
 	heads, err := readMergeHeads(git, repo)
 	if err != nil || len(heads) != 0 || externalOperationInProgress(git, repo) {
+		return false
+	}
+	if session.isFastForward() && strings.TrimSpace(git.RunGit(repo, "rev-parse", "--verify", "HEAD^{commit}").Stdout) == session.SourceOID {
 		return false
 	}
 	unmerged := git.RunGit(repo, "ls-files", "--unmerged", "-z")
@@ -513,6 +555,13 @@ func (s *IntegrationSessionService) GetSessionReview(id string) SessionReview {
 	}
 	if !verifiedReviewOwner(s.git, session, session.OpenProjectPath) {
 		return SessionReview{Error: reviewChanged, Files: []SessionReviewFile{}}
+	}
+	if session.isFastForward() && session.State == integrationStateApplying {
+		review := SessionReview{RestoreOnly: true, Files: []SessionReviewFile{}}
+		if err := validateSessionReview(s.git, session); err != nil {
+			review.Error, review.Ended = err.Error(), reviewEnded(s.git, session)
+		}
+		return review
 	}
 	if session.Review == nil {
 		message := session.Error

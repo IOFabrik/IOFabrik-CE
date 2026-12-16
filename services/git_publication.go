@@ -1,13 +1,36 @@
 package services
 
 import (
+	"crypto/rand"
 	"crypto/sha256"
 	"fmt"
 	"net/url"
+	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 )
+
+// Git applies URL rewrites once. Use a fresh, exact match so a configuration
+// change between confirmation and launch cannot rewrite the checked address.
+// Keep the remote name for hooks and LFS, and the address out of command logs.
+func (target syncTarget) transportEnv(env []string) []string {
+	alias := "iofabrik-sync:" + rand.Text()
+	prefix := "remote." + target.remote + "."
+	count, _ := strconv.Atoi(os.Getenv("GIT_CONFIG_COUNT"))
+	for _, entry := range [][2]string{
+		{"url." + target.address + ".insteadOf", alias},
+		{prefix + "url", ""}, {prefix + "url", alias},
+		{prefix + "pushurl", ""}, {prefix + "pushurl", alias},
+	} {
+		suffix := strconv.Itoa(count)
+		env = setEnvCaseInsensitive(env, "GIT_CONFIG_KEY_"+suffix, entry[0])
+		env = setEnvCaseInsensitive(env, "GIT_CONFIG_VALUE_"+suffix, entry[1])
+		count++
+	}
+	return setEnvCaseInsensitive(env, "GIT_CONFIG_COUNT", strconv.Itoa(count))
+}
 
 // Sync supports one same-name branch on one connection. An untracked
 // branch may be published only when the project has one clear destination.

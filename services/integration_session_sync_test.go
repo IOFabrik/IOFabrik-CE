@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"iofabrik/internal/acdpair"
 )
 
 type defaultSyncFixture struct {
@@ -1437,5 +1439,194 @@ func TestSyncInterruptedFirstPublishReopensForConfirmation(t *testing.T) {
 				t.Fatal("could not reconnect to the exact published save", result)
 			}
 		})
+	}
+}
+
+func TestSyncIgnoresLateURLRewriteWithLFS(t *testing.T) {
+	if !NewLFSService().IsLFSInstalled() {
+		t.Skip("requires Git LFS")
+	}
+	s := newTestIntegrationService(t)
+	f := newDefaultSyncFixture(t, true)
+	other := filepath.Join(t.TempDir(), "other.git")
+	runGitCmd(t, f.local, "clone", "--bare", f.remote, other)
+	prior := revParse(t, other, "release")
+	runGitCmd(t, f.local, "lfs", "install", "--local")
+	commitFileAt(t, f.local, ".gitattributes", "*.bin filter=lfs diff=lfs merge=lfs -text\n", "use LFS")
+	const payload = "verified project bytes\n"
+	tip := commitFileAt(t, f.local, "control.bin", payload, "saved")
+	preview := s.PrepareSync(f.local)
+	s.syncProject(f.local, preview.Revision, true, func(target syncTarget, args ...string) CommandResult {
+		if args[0] == "push" {
+			runGitCmd(t, f.local, "config", "url."+other+".insteadOf", f.remote)
+		}
+		return s.git.forSyncTarget(target).RunGit(f.local, args...)
+	})
+	if revParse(t, other, "release") != prior || revParse(t, f.remote, "release") != tip {
+		t.Fatal("late URL rewrite changed the publication destination")
+	}
+	digest := acdpair.HashBytes([]byte(payload)).SHA256
+	for _, remote := range []string{f.remote, other} {
+		object := filepath.Join(remote, "lfs", "objects", digest[:2], digest[2:4], digest)
+		content, err := os.ReadFile(object)
+		if remote == other && !os.IsNotExist(err) || remote == f.remote && (err != nil || string(content) != payload) {
+			t.Fatal("LFS payload did not follow the confirmed destination", remote, err)
+		}
+	}
+}
+
+func TestSyncNarrowLostReplyFollowedByRewind(t *testing.T) {
+	s, f, session := pausedSync(t)
+	if r := chooseAndFinishReview(t, s, session.SessionID, "shared.txt", "incoming"); !r.Success {
+		t.Fatal(r)
+	}
+	runGitCmd(t, f.local, "config", "remote.company.fetch", "+refs/heads/other:refs/remotes/company/other")
+	record, err := s.store.load(session.SessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := s.shareLocked(record, func(target syncTarget, args ...string) CommandResult {
+		if pushed := s.git.forSyncTarget(target).RunGit(f.local, args...); !pushed.Success {
+			t.Fatal(pushed)
+		}
+		runGitCmd(t, f.remote, "update-ref", record.SourceRef, record.RemoteDestinationOID, record.FeatureOIDAfterMerge)
+		return CommandResult{ExitCode: 1}
+	})
+	if result.Success || s.ShareSession(session.SessionID).Success || revParse(t, f.remote, record.SourceRef) != record.RemoteDestinationOID {
+		t.Fatal("lost reply republished a teammate's rewind")
+	}
+}
+
+func TestSyncKeepLocalAfterInterruptedConnection(t *testing.T) {
+	s := newTestIntegrationService(t)
+	f := newDefaultSyncFixture(t, true)
+	runGitCmd(t, f.local, "checkout", "-b", "new")
+	preview := s.PrepareSync(f.local)
+	interruptPublication(t, func() {
+		s.syncProject(f.local, preview.Revision, true, func(target syncTarget, args ...string) CommandResult {
+			result := s.git.forSyncTarget(target).RunGit(f.local, args...)
+			if args[0] == "push" && result.Success {
+				panic("push finished")
+			}
+			return result
+		})
+	})
+	pending := s.ListSessions(f.local)
+	if len(pending) != 1 {
+		t.Fatal(pending)
+	}
+	session, err := s.store.load(pending[0].SessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Reproduce a stop after the first local connection write.
+	session.ConnectingBranch = true
+	if err := s.store.save(session); err != nil {
+		t.Fatal(err)
+	}
+	runGitCmd(t, f.local, "config", "branch.new.remote", "company")
+	if !s.CancelSession(pending[0].SessionID, "saved").Success {
+		t.Fatal("could not keep the local branch")
+	}
+	if next := s.PrepareSync(f.local); next.Error != "" || !next.FirstPublish {
+		t.Fatalf("half-configured branch left behind: %+v", next)
+	}
+}
+
+func TestSyncFastForwardInterruptedBeforeRefUpdate(t *testing.T) {
+	for _, step := range []string{"installed", "partial", "outside edit"} {
+		t.Run(step, func(t *testing.T) {
+			f := newDefaultSyncFixture(t, true)
+			s := newTestIntegrationService(t)
+			before := revParse(t, f.local, "HEAD")
+			commitFileAt(t, f.peer, "new.txt", "added\n", "added")
+			tip := commitFileAt(t, f.peer, "shared.txt", "changed\n", "incoming")
+			runGitCmd(t, f.peer, "push", "origin", "release")
+			// Reject only the final local branch update. Git has already
+			// installed the incoming files and index at this point.
+			hook := filepath.Join(f.local, ".git", "hooks", "reference-transaction")
+			script := "#!/bin/sh\nif test \"$1\" = prepared && grep -q ' refs/heads/release$'; then exit 1; fi\n"
+			if err := os.WriteFile(hook, []byte(script), 0755); err != nil {
+				t.Fatal(err)
+			}
+			preview := s.PrepareSync(f.local)
+			result := s.syncProject(f.local, preview.Revision, true, func(target syncTarget, args ...string) CommandResult {
+				if args[0] == "-c" && step == "partial" {
+					runGitCmd(t, f.local, "restore", "--worktree", "--source="+tip, "--", "new.txt")
+					return CommandResult{ExitCode: 1}
+				}
+				return s.git.forSyncTarget(target).RunGit(f.local, args...)
+			})
+			if result.Success || !s.RecoverSessions().Success {
+				t.Fatal(result)
+			}
+			sessions := s.ListSessions(f.local)
+			if len(sessions) != 1 {
+				t.Fatal(sessions)
+			}
+			id := sessions[0].SessionID
+			if review := s.GetSessionReview(id); !review.RestoreOnly || review.Error != "" || s.FinishSession(id).Success {
+				t.Fatal("expected a restore-only checkpoint", review)
+			}
+			if s.CancelSession(id, "draft").Success || s.CancelSession(id, "ended").Success {
+				t.Fatal("discarded the checkpoint without restoring the checkout")
+			}
+			if step == "outside edit" {
+				writeActionFile(t, f.local, "shared.txt", []byte("my edit"))
+				if s.CancelSession(id, "restore").Success {
+					t.Fatal("accepted outside edit")
+				}
+				if data, err := os.ReadFile(filepath.Join(f.local, "shared.txt")); err != nil || string(data) != "my edit" {
+					t.Fatal("overwrote the outside edit")
+				}
+				return
+			}
+			if r := s.CancelSession(id, "restore"); !r.Success || revParse(t, f.local, "HEAD") != before || runGitOutput(t, f.local, "status", "--porcelain") != "" || revParse(t, f.remote, "release") != tip {
+				t.Fatal("failed to restore the checkout", r)
+			}
+		})
+	}
+}
+
+func TestSyncRecoveryRebuildsComposedResult(t *testing.T) {
+	s := newTestIntegrationService(t)
+	f := newDefaultSyncFixture(t, true)
+	commitFileAt(t, f.local, "mine", "mine", "mine")
+	commitFileAt(t, f.peer, "theirs", "theirs", "theirs")
+	f.createConflict(t)
+	if result := NewProgressService(s).syncCurrentBranch(f.local, "review"); result.Outcome != syncOutcomeNeedsDecisions {
+		t.Fatal(result)
+	}
+	id := s.ListSessions(f.local)[0].SessionID
+	session, err := s.store.load(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	session.Review.Files[0].Choice = "incoming"
+	session.PreparedTree, err = s.prepareReviewTree(session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	session.PreparedIndex = reviewIndexDigest(s.git, f.local)
+	session.PreparedFiles, err = pendingReviewFiles(s.git, f.local, session.PreparedTree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	session.State = integrationStateApplying
+	if err := s.store.save(session); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.startPreparedMerge(&session); err != nil {
+		t.Fatal(err)
+	}
+	runGitCmd(t, f.local, "prune", "--expire=now")
+	if !s.RecoverSessions().Success {
+		t.Fatal("recovery failed")
+	}
+	if result := s.FinishSession(id, "incoming"); !result.Success || revParse(t, f.local, "HEAD^{tree}") != session.PreparedTree {
+		t.Fatal("could not resume the confirmed tree after pruning", result)
+	}
+	if !s.CancelSession(id, "saved").Success {
+		t.Fatal("could not keep the recovered result locally")
 	}
 }

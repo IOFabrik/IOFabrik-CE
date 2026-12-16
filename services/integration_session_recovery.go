@@ -62,8 +62,9 @@ func reconcilePreparedSync(git gitAdminPathRunner, session integrationSession) i
 		if session.Plan.FastForward {
 			if tip == session.RemoteDestinationOID {
 				session.FeatureOIDAfterMerge, session.State = tip, integrationStateUpdated
-			} else {
-				session.Error = "Sync stopped before the update finished. Check your files and close this review before starting a new Sync."
+				session.PreparedIndex, session.PreparedFiles = "", nil
+			} else if err := validateSessionReview(git, session); err != nil {
+				session.Error = err.Error()
 			}
 			return session
 		}

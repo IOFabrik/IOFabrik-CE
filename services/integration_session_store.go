@@ -54,6 +54,7 @@ type integrationSession struct {
 	Review             *SessionReview   `json:"review,omitempty"`
 	PushIdentity       string           `json:"pushIdentity,omitempty"`
 	PublicationPending bool             `json:"publicationPending,omitempty"`
+	ConnectingBranch   bool             `json:"connectingBranch,omitempty"`
 
 	PreparedFiles map[string]string `json:"preparedFiles,omitempty"`
 	PreparedIndex string            `json:"preparedIndex,omitempty"`

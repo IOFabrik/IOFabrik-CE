@@ -11,10 +11,21 @@ import (
 	"time"
 )
 
-// Reproduce the pinned merge and apply choices in a private index.
 func (s *IntegrationSessionService) prepareReviewTree(session integrationSession) (string, error) {
+	tree, err := composeReviewTree(s.git, session)
+	if err != nil {
+		return "", err
+	}
+	if err := checkReviewAdditions(s.git, session.OpenProjectPath, tree); err != nil {
+		return "", err
+	}
+	return tree, nil
+}
+
+// Reproduce the pinned merge and apply choices in a private index.
+func composeReviewTree(git *CommandRunner, session integrationSession) (string, error) {
 	repo := session.OpenProjectPath
-	in, err := readReviewInputs(s.git, session)
+	in, err := readReviewInputs(git, session)
 	if err != nil {
 		return "", err
 	}
@@ -39,17 +50,17 @@ func (s *IntegrationSessionService) prepareReviewTree(session integrationSession
 		}
 		chosen[file.Path] = side
 	}
-	index, err := gitAdminPath(s.git, repo, "index")
+	index, err := gitAdminPath(git, repo, "index")
 	if err != nil {
 		return "", fmt.Errorf(reviewUnreadable)
 	}
-	draft, cleanup, err := reviewIndex(s.git, index)
+	draft, cleanup, err := reviewIndex(git, index)
 	if err != nil {
 		return "", err
 	}
 	defer cleanup()
 	// Reproduce the pinned result even if unreachable objects were collected.
-	prepared, err := prepareSyncMerge(s.git, repo, session.SourceOID, session.RemoteDestinationOID)
+	prepared, err := prepareSyncMerge(git, repo, session.SourceOID, session.RemoteDestinationOID)
 	if err != nil {
 		return "", fmt.Errorf(reviewChanged)
 	}
@@ -98,11 +109,7 @@ func (s *IntegrationSessionService) prepareReviewTree(session integrationSession
 	if !tree.Success {
 		return "", fmt.Errorf("Some files are still unresolved. Check your choices before saving.")
 	}
-	result := strings.TrimSpace(tree.Stdout)
-	if err := checkReviewAdditions(s.git, repo, result); err != nil {
-		return "", err
-	}
-	return result, nil
+	return strings.TrimSpace(tree.Stdout), nil
 }
 
 // read-tree can overwrite ignored files. Compare the destination with the
@@ -333,7 +340,7 @@ func (s *IntegrationSessionService) finishLocked(session integrationSession, exp
 			return failedOp(err.Error())
 		}
 	}
-	if session.Review.Files == nil {
+	if session.Review == nil || session.Review.Files == nil {
 		return failedOp(reviewUnreadable)
 	}
 	// The conflict list is fixed and ordered for the lifetime of the review.

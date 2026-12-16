@@ -48,7 +48,7 @@ export default function SessionConflictResolver({ session, renderShell }: {
     else if (item.conflicted) outstanding++;
   }
   const busy = isBusy || saving;
-  const blocked = Boolean(!review || review.error || busy);
+  const blocked = Boolean(!review || review.error || review.restoreOnly || busy);
   const canCancel = !busy && Boolean(review && (!review.error || review.draft || review.ended));
   const changeView = useCallback((update: Partial<ReviewView>) => {
     setSelection(old => ({ ...old, view: { ...old.view, ...update } }));
@@ -142,7 +142,7 @@ export default function SessionConflictResolver({ session, renderShell }: {
       </button>)}
     </div>
     <footer className="space-y-2 border-t border-shell-divider p-4 text-xs text-theme-secondary">
-      {!review?.ended && <>
+      {!review?.ended && !review?.restoreOnly && <>
         <p role="status">{outstanding ? `${outstanding} still need a choice.` : 'Save these changes on this computer.'}</p>
         <Button className="w-full" disabled={blocked || outstanding > 0} onClick={() => void finish()}>{subject.actionLabel}</Button>
       </>}
@@ -176,7 +176,9 @@ export default function SessionConflictResolver({ session, renderShell }: {
       session={{ subject, view, choices, selectedFileId: file.id, checking: busy || session.hasResult, stale: Boolean(review.error),
         attempt, evidence: { revision: review.revision, repoPath, files: [file] } }}
       onView={changeView} onChoose={(side, checked) => void saveChoice(file.path, checked ? side : '')} />
-      : review && !file ? <p className="p-4 text-sm">There are no files left to review.</p>
+      : review?.restoreOnly && !review.ended ? <p className="p-4 text-sm">
+        Sync stopped while updating files. Cancel Sync to restore your saved files before trying again.
+      </p> : review && !file ? <p className="p-4 text-sm">There are no files left to review.</p>
         : !error && <LoadingState message="Loading the review…" />}
     {file?.conflicted && !review?.ended && <p className="border-t border-shell-divider p-3 text-xs text-theme-secondary">
       {session.hasResult ? 'Your choices are locked. Retry saving or cancel this review.'
@@ -192,7 +194,7 @@ export default function SessionConflictResolver({ session, renderShell }: {
           <AlertDialogDescription>{confirm === 'draft'
             ? 'Discard the choices from this Sync. Your project files and saved work will stay as they are.'
             : <>Restore {subject.currentBranch} to its state before this Sync started.
-              This removes all choices made during this review.</>}</AlertDialogDescription>
+              {!review?.restoreOnly && ' This removes all choices made during this review.'}</>}</AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel>Keep reviewing</AlertDialogCancel>

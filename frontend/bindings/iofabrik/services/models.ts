@@ -5557,6 +5557,7 @@ export class SessionReview {
     "error"?: string;
     "ended"?: boolean;
     "draft"?: boolean;
+    "restoreOnly"?: boolean;
 
     /** Creates a new SessionReview instance. */
     constructor($$source: Partial<SessionReview> = {}) {

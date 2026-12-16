@@ -353,10 +353,13 @@ func (s *IntegrationSessionService) shareLocked(session integrationSession, run 
 		case verified && (verifyOnly || tip != expected):
 			return fail(syncDestinationChanged)
 		default:
-			// A failed command followed by a confirmed unchanged server can
-			// be retried. After a crash the same tip may instead be a rewind.
-			if verified && !verifyOnly {
+			// A lost transport reply followed by the old tip can be a
+			// successful push and a subsequent rewind. Allow an in-place
+			// retry only for a local refusal before any transfer.
+			if verified && !verifyOnly && refusedBeforeTransfer(s.git, repo, pushed, target) {
 				session.PublicationPending = false
+			} else if verified {
+				return fail(syncDestinationChanged)
 			}
 			return fail("Your work is saved locally. Check your connection and sharing destination before trying Sync again.")
 		}
@@ -365,6 +368,10 @@ func (s *IntegrationSessionService) shareLocked(session integrationSession, run 
 		return fail(err.Error())
 	}
 	if first {
+		session.ConnectingBranch = true
+		if err := s.store.save(session); err != nil {
+			return failedOp(reviewUnreadable)
+		}
 		key := "branch." + strings.TrimPrefix(session.SourceRef, "refs/heads/")
 		if !s.git.RunGit(repo, "config", key+".remote", session.RemoteName).Success ||
 			!s.git.RunGit(repo, "config", key+".merge", session.SourceRef).Success {
@@ -389,6 +396,36 @@ func (s *IntegrationSessionService) shareLocked(session integrationSession, run 
 		return successOp("Branch connected successfully.")
 	}
 	return successOp(integrationSessionOutcomeMessages[integrationStateShared])
+}
+
+// With --progress and --porcelain a silent pre-push veto produces just
+// this local diagnostic. Any transport output or missing reply is ambiguous.
+func refusedBeforeTransfer(git gitAdminPathRunner, repo string, result CommandResult, target syncTarget) bool {
+	if result.ExitCode != 1 || result.Stdout != "" ||
+		strings.TrimSpace(result.Stderr) != "error: failed to push some refs to '"+target.address+"'" {
+		return false
+	}
+	hook, err := gitAdminPath(git, repo, "hooks/pre-push")
+	if err != nil {
+		return false
+	}
+	info, err := os.Stat(hook)
+	return err == nil && info.Mode().IsRegular()
+}
+
+// A first publication can stop between setting the remote and the merge ref.
+// Keep complete connections and any independently edited settings intact.
+func (s *IntegrationSessionService) discardPartialConnection(session integrationSession) error {
+	repo := session.OpenProjectPath
+	key := "branch." + strings.TrimPrefix(session.SourceRef, "refs/heads/") + "."
+	merge := s.git.RunGit(repo, "config", "--get-all", key+"merge")
+	remote := s.git.RunGit(repo, "config", "--local", "--get-all", key+"remote")
+	if merge.ExitCode == 1 && remote.Success && strings.TrimSuffix(remote.Stdout, "\n") == session.RemoteName {
+		if !s.git.RunGit(repo, "config", "--local", "--fixed-value", "--unset", key+"remote", session.RemoteName).Success {
+			return fmt.Errorf("Could not clear the incomplete connection. Check Repository Settings and try again.")
+		}
+	}
+	return nil
 }
 
 // CancelSession performs only the action the user confirmed. A stale
@@ -429,6 +466,11 @@ func (s *IntegrationSessionService) CancelSession(sessionID, action string) Oper
 		}
 	default:
 		return failedOp(reviewChanged)
+	}
+	if action == "saved" && session.connectingFirstPublish() && session.ConnectingBranch {
+		if err := s.discardPartialConnection(session); err != nil {
+			return failedOp(err.Error())
+		}
 	}
 	if action != "restore" {
 		if err := s.store.delete(session.SessionID); err != nil {
@@ -578,10 +620,14 @@ func (s *IntegrationSessionService) snapshot(session integrationSession) Integra
 	if session.hasSyncRoute() {
 		share = integrationUpstream(session)
 	}
+	message := s.messageFor(session.State)
+	if session.isFastForward() && session.State == integrationStateReady {
+		message = "Sync stopped while updating files. Open the review to restore your saved files."
+	}
 	return IntegrationSessionSnapshot{
 		SessionID:        session.SessionID,
 		State:            session.State,
-		Message:          s.messageFor(session.State),
+		Message:          message,
 		ShareDestination: share,
 		Upstream:         integrationUpstream(session),
 		SourceBranch:     branch,

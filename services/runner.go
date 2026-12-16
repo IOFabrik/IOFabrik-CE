@@ -73,13 +73,6 @@ func (r *CommandRunner) prepare(ctx context.Context, workDir, name string, args 
 	if r.credentials != nil && (name == GitPath() || name == "git") {
 		args = r.credentials.gitArgs(args)
 	}
-	if target := r.syncTransport; target != nil && (name == GitPath() || name == "git") {
-		prefix := "remote." + target.remote + "."
-		args = append([]string{
-			"-c", prefix + "url=", "--config-env=" + prefix + "url=IOFABRIK_SYNC_URL",
-			"-c", prefix + "pushurl=", "--config-env=" + prefix + "pushurl=IOFABRIK_SYNC_URL",
-		}, args...)
-	}
 	cmd := exec.CommandContext(ctx, name, args...)
 	// Hooks and transports can inherit output pipes. A cancelled command must
 	// not keep the caller waiting indefinitely for a descendant to close them.
@@ -94,7 +87,7 @@ func (r *CommandRunner) prepare(ctx context.Context, workDir, name string, args 
 	}
 	cmd.Env = buildCommandEnv(name)
 	if target := r.syncTransport; target != nil && (name == GitPath() || name == "git") {
-		cmd.Env = setEnvCaseInsensitive(cmd.Env, "IOFABRIK_SYNC_URL", target.address)
+		cmd.Env = target.transportEnv(cmd.Env)
 	}
 	if r.localRead && (name == GitPath() || name == "git") {
 		// Older supported Git versions ignore GIT_NO_LAZY_FETCH. The empty
