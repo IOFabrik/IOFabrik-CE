@@ -32,6 +32,27 @@ describe('shared review prototype', () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
 
+  it('keeps choices and Raw acknowledgment only within the same checkout', async () => {
+    const subjectId = 'merge-main';
+    const evidence = await fixture(subjectId);
+    let state = reviewReducer(initialReviewState, { type: 'open', subject: subject(subjectId) });
+    function refresh(attempt: number, worktreeId: string) {
+      state = reviewReducer(state, { type: 'start', subjectId, attempt });
+      state = reviewReducer(state, { type: 'succeeded', subjectId, attempt,
+        evidence: { ...evidence, revision: String(attempt), worktreeId } });
+    }
+    refresh(1, 'original');
+    state = reviewReducer(state, { type: 'select-file', fileId: 'settings' });
+    state = reviewReducer(state, { type: 'set-view', view: { rawOpened: true, mode: 'raw' } });
+    state = reviewReducer(state, { type: 'choose', side: 'current', checked: true });
+    refresh(2, 'original');
+    expect(current(state).choices.settings).toBe('current');
+    expect(current(state).view.rawOpened).toBe(true);
+    refresh(3, 'replacement');
+    expect(current(state).choices.settings).toBeUndefined();
+    expect(current(state).view.rawOpened).toBe(false);
+  });
+
   it('keeps task evidence and choices independent and discards late results after switching tasks', async () => {
     let state = await open('merge-main');
     state = reviewReducer(state, { type: 'select-file', fileId: 'settings' });

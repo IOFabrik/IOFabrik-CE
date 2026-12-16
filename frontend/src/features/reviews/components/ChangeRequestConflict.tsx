@@ -9,7 +9,7 @@ import { PairedReviewDiff, ReviewComparisonProblem } from '../prototype/PairedRe
 import type { ReviewComparison } from '../prototype/review-diff-request';
 import type { ReviewPresentation } from '../../../domain/repo/hooks/change-request-state';
 import type { ReviewRead } from '../../../domain/repo/hooks/review-reads';
-import type { ReviewSide, ReviewSubject } from '../prototype/review-state';
+import { fileModeChange, fileModeLabel, type ReviewSide, type ReviewSubject } from '../prototype/review-state';
 
 async function compareSide(repoPath: string, conflict: LocalMergeFile, side: ReviewSide,
   subject: ReviewSubject, signal: AbortSignal): Promise<ReviewComparison> {
@@ -71,9 +71,14 @@ export function ChangeRequestConflict({ read, repoPath, conflict, subject, view,
   if (pairs === null) return <ReviewComparisonProblem message={changeRequestErrorCopy('snapshot_unavailable').detail} onRetry={retry} />;
   if (!pairs) return <LoadingState message="Preparing comparisons…" />;
 
-  const header = (pair: ReviewComparison) => (
-    <h3 className="shrink-0 break-all bg-theme-base px-3 py-2 text-sm font-medium">{pair.heading}</h3>
-  );
+  const differentModes = fileModeChange(conflict.current, conflict.incoming);
+  const header = (pair: ReviewComparison) => {
+    const version = conflict[pair.side];
+    const label = differentModes ? fileModeLabel(version) : fileModeChange(conflict.base, version);
+    return <h3 className="shrink-0 break-all bg-theme-base px-3 py-2 text-sm font-medium">
+      {pair.heading}{label && <span className="text-xs text-theme-secondary"> · {label}</span>}
+    </h3>;
+  };
   if (mergeFileCapabilities(conflict).pretty) return <PairedReviewDiff pairs={pairs} mode={view.mode} selection={view.routine}
     selectionTitle={view.routineTitle} onSelect={onSelect} onChangeMode={onChangeMode}
     onAvailability={() => {}} renderHeader={header} onRetry={retry} />;

@@ -45,6 +45,7 @@ export interface ReviewFile {
 
 export interface ReviewEvidence {
   revision: string;
+  worktreeId?: string;
   repoPath?: string;
   files: readonly ReviewFile[];
   totalFileCount?: number;
@@ -92,8 +93,17 @@ export type ReviewAction =
 const initialView: ReviewView = { comparison: 'diff', mode: 'pretty', rawOpened: false };
 export const initialReviewState: ReviewState = { activeSubjectId: null, sessions: {} };
 
-export function savedFileMode(version?: ReviewVersion): string | undefined {
-  return version?.state === 'present' ? version.mode : undefined;
+type FileModeVersion = { state: string; mode?: string } | null | undefined;
+const modeNames: Record<string, string> = { '100644': 'Regular file', '100755': 'Executable file', '120000': 'Symbolic link', '160000': 'Submodule' };
+
+export function fileModeLabel(version: FileModeVersion): string | undefined {
+  return version?.state === 'present' && version.mode ? modeNames[version.mode] : undefined;
+}
+
+export function fileModeChange(before: FileModeVersion, after: FileModeVersion): string | undefined {
+  const from = fileModeLabel(before);
+  const to = fileModeLabel(after);
+  return from && to && from !== to ? `${from} → ${to}` : undefined;
 }
 
 // Git paths are dictionary keys, including names defined on Object.prototype.
@@ -166,7 +176,8 @@ export function reviewReducer(state: ReviewState, action: ReviewAction): ReviewS
       return update({ ...session, attempt: action.attempt, checking: true, error: undefined });
     case 'succeeded': {
       if (!session.checking || action.subjectId !== session.subject.id || action.attempt !== session.attempt) return state;
-      const previousFiles = new Map(session.evidence?.files.map(previous => [previous.id, previous]));
+      const sameCheckout = session.evidence?.worktreeId === action.evidence.worktreeId;
+      const previousFiles = new Map(sameCheckout ? session.evidence?.files.map(previous => [previous.id, previous]) : []);
       const restored = session.evidence ? undefined : action.evidence.recovery;
       const choices = newChoices();
       for (const next of action.evidence.files) {
@@ -177,13 +188,13 @@ export function reviewReducer(state: ReviewState, action: ReviewAction): ReviewS
         }
       }
       const selection = action.evidence.files.find(next => next.id === (session.selectedFileId ?? restored?.selectedFileId));
-      const inputsUnchanged = selection !== undefined && sameInputs(file, selection);
+      const inputsUnchanged = sameCheckout && selection !== undefined && sameInputs(file, selection);
       return update({
         ...session,
         evidence: action.evidence,
         selectedFileId: selection?.id ?? null,
         choices,
-        view: selection ? {
+        view: sameCheckout && selection ? {
           ...session.view,
           rawOpened: inputsUnchanged && session.view.rawOpened,
           rawRequired: inputsUnchanged ? session.view.rawRequired : undefined,
@@ -214,6 +225,8 @@ function sameInputs(previous: ReviewFile | undefined, next: ReviewFile): boolean
   return Boolean(previous?.conflicted && next.conflicted && previous.path === next.path
     && previous.previousPath === next.previousPath && previous.status === next.status
     && previous.branchPaths?.current === next.branchPaths?.current && previous.branchPaths?.incoming === next.branchPaths?.incoming
+    // A controller's generated files may change without changing its own blob.
+    && (next.format !== 'acd' || (previous.current.ref === next.current.ref && previous.incoming.ref === next.incoming.ref))
     && sameVersion(previous.base, next.base)
     && sameVersion(previous.current, next.current)
     && sameVersion(previous.incoming, next.incoming));

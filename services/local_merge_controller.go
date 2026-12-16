@@ -1,0 +1,110 @@
+package services
+
+import (
+	"slices"
+	"strings"
+
+	"iofabrik/internal/acdpair"
+)
+
+// A controller decision takes the generated files from that same tip, even
+// when Git merged an individual XML file cleanly. Leave notes and other
+// unowned siblings in the ordinary merge. Other consumers need the raw stages.
+func (p *preparedMerge) groupLocalControllers(git *CommandRunner, repo string) error {
+	roots := map[string]string{}
+	for name := range p.Conflicts {
+		if acdpair.SafeSourcePath(name) {
+			roots[acdpair.Preview(name)] = name
+		} else if root := acdPhysicalPreviewRoot(name); root != "" {
+			roots[root] = ""
+		}
+	}
+	if len(roots) == 0 {
+		return nil
+	}
+	var base string
+	if len(p.Bases) == 1 {
+		base = p.Bases[0]
+	}
+	var trees [4]map[string]localMergeEntry
+	owned := map[string]map[string]bool{}
+	for i, ref := range []string{p.Target, p.Source, p.Tree, base} {
+		if ref == "" {
+			continue
+		}
+		entries, ok := readLocalMergeTree(git, repo, ref)
+		if !ok {
+			return errMergePreparation
+		}
+		trees[i] = entries
+		for name := range entries {
+			if acdpair.SafeSourcePath(name) {
+				root := acdpair.Preview(name)
+				if owner, affected := roots[root]; affected {
+					if owner != "" && owner != name {
+						return errMergeLocations
+					}
+					roots[root] = name
+				}
+			} else if root := acdPhysicalPreviewRoot(name); root != "" {
+				if _, affected := roots[root]; !affected {
+					continue
+				}
+				if owned[root] == nil {
+					owned[root] = map[string]bool{}
+				}
+				owned[root][name] = true
+			}
+		}
+	}
+	group := func(name string) string {
+		if root := acdPhysicalPreviewRoot(name); root != "" {
+			return roots[root]
+		}
+		if acdpair.SafeSourcePath(name) && len(owned[acdpair.Preview(name)]) > 0 {
+			return name
+		}
+		return ""
+	}
+	for _, file := range p.Files {
+		owner := group(file.Path)
+		if file.PreviousPath != "" && group(file.PreviousPath) != owner {
+			return errMergeLocations
+		}
+		for _, path := range p.Conflicts[file.Path].paths {
+			if group(path) != owner {
+				return errMergeLocations
+			}
+		}
+	}
+	p.Files = slices.DeleteFunc(p.Files, func(file LocalMergeFile) bool { return group(file.Path) != "" })
+	for root, files := range owned {
+		name := roots[root]
+		if name == "" {
+			continue
+		}
+		paths := []string{name}
+		conflict := p.Conflicts[name]
+		if conflict.file.Path == "" {
+			// A generated file can conflict even when the ACD itself is identical.
+			conflict.file = LocalMergeFile{Path: name, Status: "modified", Conflicted: true}
+			conflict.file.Base, _ = captureLocalMergeVersion(base, name, paths, trees[3])
+			conflict.file.Current, conflict.current = captureLocalMergeVersion(p.Target, name, paths, trees[0])
+			conflict.file.Incoming, conflict.incoming = captureLocalMergeVersion(p.Source, name, paths, trees[1])
+		}
+		conflict.preview = make(map[string][2]localMergeEntry, len(files))
+		for path := range files {
+			delete(p.Conflicts, path)
+			conflict.preview[path] = [2]localMergeEntry{trees[0][path], trees[1][path]}
+			paths = append(paths, path)
+		}
+		conflict.paths = paths
+		p.Conflicts[name] = conflict
+		p.Files = append(p.Files, conflict.file)
+	}
+	slices.SortFunc(p.Files, func(a, b LocalMergeFile) int { return strings.Compare(a.Path, b.Path) })
+	if !p.verifySides(git, repo) {
+		return errMergePreparation
+	}
+	return nil
+}

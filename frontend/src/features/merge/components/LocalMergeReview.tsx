@@ -26,7 +26,7 @@ const readBranches = async (project: string): Promise<LocalMergeBranches> => {
 };
 
 function evidenceFromGit(review: LocalMergeReview, repoPath: string): ReviewEvidence {
-  return { revision: review.id, repoPath, files: review.files.map(reviewFile) };
+  return { revision: review.id, worktreeId: review.worktreeId, repoPath, files: review.files.map(reviewFile) };
 }
 
 export default function LocalMergeReviewPage({ repoPath, onBack, renderShell }: {

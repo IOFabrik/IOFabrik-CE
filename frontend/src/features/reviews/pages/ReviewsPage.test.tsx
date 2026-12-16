@@ -796,12 +796,16 @@ describe('ReviewsPage', () => {
     repoState.changeRequestMerge = {
       conflictCount: 1, files: [{ path: 'logic.txt', conflict: {
         path: 'logic.txt', status: 'renamed', conflicted: true,
-        base: version('common', 'logic.L5X'), current: version('target', 'logic.L5X'), incoming: version('head', 'logic.txt'),
+        base: { ...version('common', 'logic.L5X'), mode: '100644' },
+        current: { ...version('target', 'logic.L5X'), mode: '100644' },
+        incoming: { ...version('head', 'logic.txt'), mode: '100755' },
       } }],
     };
     render(<ReviewsPage />);
     const pairs = await screen.findAllByTestId('diff-renderer');
     expect(pairs.map(item => item.dataset.capture)).toEqual(['l5x', 'l5x']);
+    expect(screen.getByRole('heading', { name: /Changes from main/ })).toHaveTextContent('Regular file');
+    expect(screen.getByRole('heading', { name: /Changes from work\/mixer-interlock/ })).toHaveTextContent('Executable file');
     expect(screen.getByRole('button', { name: 'Raw' })).toBeVisible();
     expect(captureFile).toHaveBeenCalledWith(repoState.repoPath,
       expect.objectContaining({ oldPath: 'logic.L5X', path: 'logic.txt', oldRef: 'common', newRef: 'head' }));
@@ -840,6 +844,27 @@ describe('ReviewsPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Merged Preview' }));
     expect(screen.getByText('A required preview file has a conflict.')).toBeVisible();
     expect(captureFile).not.toHaveBeenCalled();
+  });
+
+  it('shows a mode-only image change when preparation finishes without restarting Diff', async () => {
+    const path = 'panel.png';
+    openCapturedReview(path);
+    readMedia.mockResolvedValue({ success: true, data: 'YWJj', size: 3, mimeType: 'image/png' });
+    render(<ReviewsPage />);
+    const diff = await screen.findByTestId('diff-renderer');
+    expect(screen.queryByText(/Executable file/)).not.toBeInTheDocument();
+    const before = { path, state: 'present', ref: 'common', fingerprint: 'same', mode: '100644' };
+    const after = { ...before, ref: 'head', mode: '100755' };
+    repoState.changeRequestMerge = {
+      conflictCount: 0, files: [{ path, before, after, merged: { ...after, ref: 'result-tree' } }],
+    };
+    updateRepo();
+    expect(await screen.findByText('Regular file → Executable file')).toBeVisible();
+    expect(screen.getByTestId('diff-renderer')).toBe(diff);
+    expect(readMedia).toHaveBeenCalledTimes(2);
+    fireEvent.click(screen.getByRole('button', { name: 'Merged Preview' }));
+    expect(screen.getByText('Executable file')).toBeVisible();
+    expect(screen.queryByText('Regular file → Executable file')).not.toBeInTheDocument();
   });
 
   it.each(['panel.png', 'valve.step', 'drawing.pdf'])('compares and previews verified media bytes for %s', async path => {

@@ -3678,6 +3678,7 @@ export class LocalMergeFile {
 
 export class LocalMergeReview {
     "id": string;
+    "worktreeId": string;
     "sourceBranch": string;
     "targetBranch": string;
     "sourceRevision": string;
@@ -3689,6 +3690,9 @@ export class LocalMergeReview {
     constructor($$source: Partial<LocalMergeReview> = {}) {
         if (!("id" in $$source)) {
             this["id"] = "";
+        }
+        if (!("worktreeId" in $$source)) {
+            this["worktreeId"] = "";
         }
         if (!("sourceBranch" in $$source)) {
             this["sourceBranch"] = "";
@@ -3716,14 +3720,14 @@ export class LocalMergeReview {
      * Creates a new LocalMergeReview instance from a string or object.
      */
     static createFrom($$source: any = {}): LocalMergeReview {
-        const $$createField5_0 = $$createType55;
-        const $$createField6_0 = $$createType56;
+        const $$createField6_0 = $$createType55;
+        const $$createField7_0 = $$createType56;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("files" in $$parsedSource) {
-            $$parsedSource["files"] = $$createField5_0($$parsedSource["files"]);
+            $$parsedSource["files"] = $$createField6_0($$parsedSource["files"]);
         }
         if ("status" in $$parsedSource) {
-            $$parsedSource["status"] = $$createField6_0($$parsedSource["status"]);
+            $$parsedSource["status"] = $$createField7_0($$parsedSource["status"]);
         }
         return new LocalMergeReview($$parsedSource as Partial<LocalMergeReview>);
     }

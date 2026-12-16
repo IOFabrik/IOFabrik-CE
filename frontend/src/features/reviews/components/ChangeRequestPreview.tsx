@@ -4,7 +4,7 @@ import type { ReviewRead } from '../../../domain/repo/hooks/review-reads';
 import { AlertCircle, ExternalLink, Loader2, RefreshCw } from 'lucide-react';
 
 import type { ChangeRequestMerge, ChangeRequestMergeFile } from '../../../../bindings/iofabrik/services/models';
-import type { ReviewSubject } from '../prototype/review-state';
+import { fileModeChange, fileModeLabel, type ReviewSubject } from '../prototype/review-state';
 import { PlcModeActions } from '../../../viewers/components/shared/PlcModeViewer';
 import type { PlcDisplayMode } from '../../../viewers/registry/diff-registry';
 import { ChangeRequestConflict } from './ChangeRequestConflict';
@@ -139,6 +139,10 @@ function ChangeRequestPreview({
   const revision = JSON.stringify([snapshot.handle, snapshot.baseOid, snapshot.headOid, snapshot.baseTipOid, file.path, file.previousPath]);
   const row = merge?.files.find(item => item.path === file.path);
   const { conflict, merged, capabilities } = requestDocument(file, row, showMerged);
+  const modeChange = fileModeChange(row?.before, row?.after);
+  const modeDescription = merged
+    ? (modeChange || fileModeChange(row?.after, row?.merged)) && fileModeLabel(row?.merged)
+    : modeChange;
   if (conflict) {
     return <ChangeRequestConflict key={revision} repoPath={repoPath} conflict={conflict} subject={subject}
       view={view} present={present} read={read} />;
@@ -153,6 +157,7 @@ function ChangeRequestPreview({
             onClick={() => present({ merged: true })}>Merged Preview</Button>
         </div>
         {!merge && <span role="status" className="text-xs text-theme-secondary">Checking for conflicts…</span>}
+        {modeDescription && <span className="text-xs text-theme-secondary">{modeDescription}</span>}
         {row?.conflict && <span role="status" className="text-xs text-theme-secondary">
           This file conflicts. IOFabrik could not verify a shared base for both branches. Diff shows the captured Change Request.
         </span>}
