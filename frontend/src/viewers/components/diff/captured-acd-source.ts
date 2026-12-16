@@ -14,8 +14,32 @@ export function capturedByteRange(base64: string, offset: number, length: number
   return bytes.slice(offset % 3, offset % 3 + length);
 }
 
+/** Shared only while indexing one pair. Keep completed results, never a caller's pending request. */
+export class ComparisonMetadata {
+  private readonly entries = new Map<string, { content: string; bytes: Uint8Array }>();
+  private remaining = 1024 * 1024;
+
+  async read(key: string, content: string, load: () => Promise<Uint8Array>) {
+    const cached = this.entries.get(key);
+    if (cached?.content === content) return cached.bytes.slice();
+    const bytes = await load();
+    const cost = bytes.length + 2 * key.length;
+    if (!cached && cost <= this.remaining) {
+      this.remaining -= cost;
+      this.entries.set(key, { content, bytes: bytes.slice() });
+    }
+    return bytes;
+  }
+
+  dispose() {
+    this.remaining = 0;
+    this.entries.clear();
+  }
+}
+
 /** All reads and projections belong to these immutable delivered bytes. */
-export function capturedACDSource(revision: ACDComparisonRevision, signal: AbortSignal, readMode: 'projected' | 'bytes' = 'projected') {
+export function capturedACDSource(revision: ACDComparisonRevision, signal: AbortSignal,
+  readMode: 'projected' | 'bytes' = 'projected', metadata?: ComparisonMetadata) {
   const previewPath = revision.previewPath;
   const lifetime = new AbortController();
   const captureSignal = AbortSignal.any([signal, lifetime.signal]);
@@ -76,7 +100,13 @@ export function capturedACDSource(revision: ACDComparisonRevision, signal: Abort
         check(activeSignal);
         return header;
       },
-      readXmlMetadata: (path, selectedPaths, limit) => project(path, 'metadata', limit, { selectedPaths: [...selectedPaths] }, activeSignal),
+      async readXmlMetadata(path, selectedPaths, limit) {
+        check(activeSignal);
+        const load = () => project(path, 'metadata', limit, { selectedPaths: [...selectedPaths] }, activeSignal);
+        if (!metadata) return load();
+        const key = JSON.stringify([path, selectedPaths, limit]);
+        return metadata.read(key, fileAt(path).contentBase64, load);
+      },
       readXmlSchema: (path, limit) => project(path, 'schema', limit, {}, activeSignal),
       readXmlDeclaration: (path, declarationKind, name, limit) => project(path, 'declaration', limit, { declarationKind, name }, activeSignal),
       readXmlDeclarationSchema: (path, declarationKind, name, limit) => project(path, 'declaration-schema', limit, { declarationKind, name }, activeSignal),
