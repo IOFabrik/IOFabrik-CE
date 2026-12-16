@@ -51,6 +51,7 @@ function ExplorerView(): JSX.Element {
     activeExplorerTab,
     setActiveExplorerTab,
     openExplorerMergeModal,
+    openLocalMergeReview,
     setActiveView,
   } = useLayout();
   const { 
@@ -193,8 +194,12 @@ function ExplorerView(): JSX.Element {
   }, [repoPath, publishToGitHub, refreshRemotes]);
 
   const handleOpenCombineChanges = useCallback((): void => {
-    openExplorerMergeModal();
-  }, [openExplorerMergeModal]);
+    if (reviewSession) {
+      openExplorerMergeModal();
+    } else if (repoPath) {
+      openLocalMergeReview(repoPath);
+    }
+  }, [openExplorerMergeModal, openLocalMergeReview, repoPath, reviewSession]);
 
   // Conflicts are resolved in the combine-changes modal today; this is the one
   // place to change when the standalone resolver replaces it.
@@ -321,6 +326,7 @@ function ExplorerView(): JSX.Element {
         onBranchAndCommit={branchAndCommit}
         onRewind={handleRewind}
         onDiscardFile={discardFileChanges}
+        onOpenMerge={panelState.branchName ? handleOpenCombineChanges : undefined}
         currentBranch={panelState.branchName}
         repoPath={repoPath || undefined}
         isCommitting={isCommitting}

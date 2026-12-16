@@ -29,7 +29,7 @@ type changeRequestReview struct {
 	marker   *os.File
 	snapshot ChangeRequestSnapshot
 	readers  sync.WaitGroup
-	merge    func() (*localMergeDraft, string)
+	merge    func() *preparedMerge
 }
 
 var reviewMarkerName = regexp.MustCompile(`^iofabrik-review-([0-9a-f]{32})\.lock$`)
@@ -78,7 +78,7 @@ func (g *GitService) publishChangeRequestReview(review *changeRequestReview) boo
 	if reviews.open == nil {
 		return false
 	}
-	review.merge = sync.OnceValues(func() (*localMergeDraft, string) {
+	review.merge = sync.OnceValue(func() *preparedMerge {
 		return g.prepareChangeRequestTree(review.repo, review.snapshot)
 	})
 	reviews.open[review.snapshot.Handle] = review

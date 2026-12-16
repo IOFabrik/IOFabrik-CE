@@ -33,44 +33,34 @@ Related: [GitService](../../backend/services/GitService.md) |
 # Merge feature
 
 `features/merge/` contains local merge review and conflict resolution. Users
-choose a destination, review changed files, make conflict decisions, and finish
-or cancel the merge.
+choose a local target, inspect the changed files, and choose a version for
+each conflict.
 
 ## Components
 
-`ExplorerMergeModal` presents the workflow and loads only while open.
-`useMergeFlowController` coordinates branch selection, preflight, file review,
-conflict decisions, and completion. `MergeReviewDiffModal` and the components in
-`components/modal/` render file comparisons and destination choices.
+`LocalMergeReview` connects the shared review workspace and file viewer to
+`IntegrationSessionService`. Drafts use the project and source-target pair as
+their identity. Refresh replaces the captured evidence and retains choices
+whose file inputs still match.
 
-The Explorer conflict queue opens the same combine-changes modal. Sync review
-also uses the integration-session provider and its review components.
+The Explorer conflict queue and interrupted operations use
+`ExplorerMergeModal`. Recorded Sync and merge recovery sessions open through
+the integration-session provider.
 
 ## Merge workflow
 
 ```text
-Open the combine-changes modal
-  → Choose the source and destination
-  → Check the destination and preview the merge
-  → Review changed files
-  → Start the merge with the selected options
-  → Resolve conflicts, if any
-  → Complete the merge, or cancel it
+Open Merge from the checked-out branch
+  → Choose a local target
+  → Check the two saved revisions and review the result
+  → Choose a whole-file version for each conflict
+  → Confirm one local squash commit on the target
 ```
 
-`RepoContext.startMerge` accepts the target branch, source branch, and merge
-options. The backend `StartMergeWithOptions` checks repository state and prepares
-the target before applying changes. It rejects a changed review baseline so the
-user can review again.
+`ApplyLocalMergeReview` rechecks the checkout, both revisions, and the prepared
+result. On success it advances the local target and leaves the source checked out.
 
-## Merge strategy
-
-The app uses merge workflows. A squash merge combines the source changes into
-one saved snapshot; a regular merge preserves the source history. The selected
-options determine which backend path runs. Recovery for an interrupted Git
-operation does not make that operation an app workflow.
-
-Related: [GitService](../../backend/services/GitService.md) |
+Related: [IntegrationSessionService](../../backend/services/IntegrationSessionService.md) |
 [Explorer feature](Explorer%20Feature.md) | [Git workflows](../../guides/Git%20Workflows.md)
 
 # Welcome feature

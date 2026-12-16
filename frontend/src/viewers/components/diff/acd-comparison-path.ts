@@ -1,3 +1,4 @@
+import type { ACDComparisonCapture, ACDComparisonFileDiff } from '../../../../bindings/iofabrik/services/models';
 import { isACDPreviewSourceName } from '../../../domain/repo/preview-path';
 
 /** Paths here select a viewer. Backend capture separately validates repository ownership. */
@@ -17,4 +18,15 @@ export function relativePreviewPath(fullPath: string, previewRoot: string): stri
   // Keep the exact captured spelling and root. Another root's same-relative file is not this source.
   const prefix = `${previewRoot}/`;
   return fullPath.startsWith(prefix) ? fullPath.slice(prefix.length) : undefined;
+}
+
+const metadataFile = (path: string | undefined) => path?.toLowerCase() === 'manifest.json' || path?.split('/').pop()?.toLowerCase() === '.gitattributes';
+
+/** Raw lists physical preview changes, excluding the binary project and preview metadata. */
+export function acdRawPaths(capture: ACDComparisonCapture, record: ACDComparisonFileDiff) {
+  const oldPath = relativePreviewPath(record.oldRevision.path, capture.oldRevision.previewPath);
+  const path = relativePreviewPath(record.newRevision.path, capture.newRevision.previewPath);
+  const content = (value: string | undefined) => value?.startsWith('RSLogix5000Content/') && !metadataFile(value);
+  if (metadataFile(path) || !path && metadataFile(oldPath) || !content(path) && !content(oldPath)) return;
+  return { oldPath, path };
 }
