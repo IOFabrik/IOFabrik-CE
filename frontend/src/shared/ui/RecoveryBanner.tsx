@@ -163,7 +163,6 @@ function RecoveryBanner() {
   const { 
     mergeState, 
     operationInProgress,
-    isResolvingConflict,
     abortCurrentOperation,
     removeAllStaleLocks,
   } = useRepo();
@@ -243,7 +242,7 @@ function RecoveryBanner() {
             onClick={handleAbort}
             variant="destructive"
             size="sm"
-            disabled={isProcessing || isResolvingConflict || operationInProgress}
+            disabled={isProcessing || operationInProgress}
           >
             {isProcessing ? (
               <Loader2 style={iconSm} className="animate-spin mr-1" />

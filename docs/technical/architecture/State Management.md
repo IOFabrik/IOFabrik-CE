@@ -35,7 +35,7 @@ The shell mounts immediately, including during session hydration. Local project 
 | `repoPath`, `repoInfo` | The open folder and repository metadata |
 | `repoStatus` | The current branch, changed files, and upstream status |
 | `graphCommits`, `branches` | Commit history and local and remote branches |
-| `conflictedFiles`, `mergeState`, `fileResolutions` | Live merge review and conflict decisions |
+| `conflictedFiles`, `mergeState` | Unresolved files and interrupted project operations |
 | `ghAuthStatus`, `changeRequests` | GitHub authentication and Change Requests |
 | `isLoading`, `isSyncing`, `isCommitting` | Work in progress |
 | `projectOpening`, `initialProjectData` | Project-opening lifecycle and the first local directory/recovery snapshot |
@@ -61,8 +61,12 @@ Timeline history loads separately inside its existing panel. `historyStatus` dis
 | `commitChanges(message)` | Save changes |
 | `syncRepo()` | Pull and push with progress and recovery handling |
 | `createBranch(name)`, `switchBranch(name)` | Create or switch the working branch |
-| `startMerge(...)` | Begin an explicit merge review |
-| `resolveConflict(file, strategy)` | Resolve a file conflict |
+
+### Local merge review
+
+`LayoutContext.openLocalMergeReview(repoPath)` opens the branch picker.
+`LocalMergeReview` keeps whole-file decisions in the current draft. It asks
+`IntegrationSessionService` to validate and save the complete result on the selected local branch.
 
 ### LayoutContext, UI state
 

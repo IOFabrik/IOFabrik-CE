@@ -72,11 +72,24 @@ func mergeRepositoryOverridden() bool {
 // moves refs, checks out project files or fetches missing data. Callers own
 // pinning, freshness checks, decisions and any subsequent save.
 func prepareMergeTree(runner *CommandRunner, repo, target, source string) (*preparedMerge, error) {
+	return prepareTree(runner, repo, target, source, "")
+}
+
+// Restore reverses one save by using it as the explicit base and its parent
+// as the incoming version. The first save has an empty tree as its parent.
+func prepareTree(runner *CommandRunner, repo, target, source, explicitBase string) (*preparedMerge, error) {
 	if mergeRepositoryOverridden() {
 		return nil, errMergePreparation
 	}
 	runner = runner.forMergeRead()
-	for _, oid := range []string{target, source} {
+	commits := []string{target, source}
+	if explicitBase != "" {
+		commits[1] = explicitBase
+		if !historyObjectID(source) || localMergeRevision(runner, repo, source, "tree") == "" {
+			return nil, errMergePreparation
+		}
+	}
+	for _, oid := range commits {
 		if !historyObjectID(oid) || localMergeRevision(runner, repo, oid, "commit") != oid {
 			return nil, errMergePreparation
 		}
@@ -106,12 +119,22 @@ func prepareMergeTree(runner *CommandRunner, repo, target, source string) (*prep
 	if os.Mkdir(view.repo, 0700) != nil {
 		return nil, errMergePreparation
 	}
-	base := read.runner.RunGit(view.repo, "merge-base", "--all", target, source)
-	if base.ExitCode == 1 {
-		return nil, errMergeUnrelated
+	p := &preparedMerge{Target: target, Source: source, Files: []LocalMergeFile{}}
+	args := []string{"merge-tree", "--write-tree", "--messages", "-z"}
+	if explicitBase != "" {
+		p.Bases = []string{explicitBase}
+		args = append(args, "--merge-base="+explicitBase)
+	} else {
+		base := read.runner.RunGit(view.repo, "merge-base", "--all", target, source)
+		if base.ExitCode == 1 {
+			return nil, errMergeUnrelated
+		}
+		p.Bases = strings.Fields(base.Stdout)
+		if !base.Success || len(p.Bases) == 0 {
+			return nil, errMergePreparation
+		}
 	}
-	p := &preparedMerge{Target: target, Source: source, Bases: strings.Fields(base.Stdout), Files: []LocalMergeFile{}}
-	if !base.Success || len(p.Bases) == 0 || !read.runner.RunGit(view.repo, "read-tree", target).Success {
+	if !read.runner.RunGit(view.repo, "read-tree", target).Success {
 		return nil, errMergePreparation
 	}
 	targetEntries, ok := readLocalMergeTree(runner, repo, target)
@@ -128,7 +151,7 @@ func prepareMergeTree(runner *CommandRunner, repo, target, source string) (*prep
 	if attributePaths.Len() != 0 && !read.runner.RunGitWithStdin(view.repo, attributePaths.String(), "checkout-index", "-z", "--stdin").Success {
 		return nil, errMergePreparation
 	}
-	merge := read.runner.RunGit(view.repo, "merge-tree", "--write-tree", "--messages", "-z", target, source)
+	merge := read.runner.RunGit(view.repo, append(args, target, source)...)
 	tree, records, ok := strings.Cut(merge.Stdout, "\x00")
 	if !ok || !historyObjectID(tree) || !merge.Success && merge.ExitCode != mergeTreeConflictExitCode {
 		return nil, errMergePreparation
