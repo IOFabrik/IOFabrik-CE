@@ -19,6 +19,7 @@ type saveSelection struct {
 	Paths       map[string]bool
 	MergeTree   string
 	MergeParent string
+	WorktreeID  string
 }
 
 // A regular merge has two parents. A squash or restore has only the original tip.
@@ -194,8 +195,8 @@ func RunSaveHookCommand(args []string, stdin io.Reader, stdout, stderr io.Writer
 		if selection.MergeTree != "" {
 			// Hooks run before Git prepares the reference transaction. The
 			// candidate must still be the exact merge the user reviewed.
-			if !selection.matchesCommit(runner, repo, oid) {
-				return fail(fmt.Errorf("The merge changed while saving. Check your files and reopen the review."))
+			if selection.WorktreeID == "" || reviewWorktreeID(runner, repo) != selection.WorktreeID || !selection.matchesCommit(runner, repo, oid) {
+				return fail(fmt.Errorf("The project changed while saving. Check your files and reopen the review."))
 			}
 			continue
 		}

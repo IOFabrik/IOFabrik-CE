@@ -18,7 +18,7 @@ func TestRestoreUsesOneIsolatedReview(t *testing.T) {
 				t.Fatal(result)
 			}
 			snap := s.GetProjectSession(repo)
-			if snap.UpdateKind != "restore" || !snap.BlocksSave || !snap.CanChoose || snap.CanFinish || snap.CanShare || snap.Outstanding != 1 || snap.CancelAction != "draft" || snap.Review == nil || len(snap.Review.Files) != 1 {
+			if snap.UpdateKind != "restore" || snap.RestoreOID != selected || !snap.BlocksSave || !snap.CanChoose || snap.CanFinish || snap.CanShare || snap.Outstanding != 1 || snap.CancelAction != "draft" || snap.Review == nil || len(snap.Review.Files) != 1 {
 				t.Fatalf("invalid restore: %+v", snap)
 			}
 			f := snap.Review.Files[0]
@@ -116,7 +116,7 @@ func TestRestoreFirstSave(t *testing.T) {
 }
 
 func TestRestoreInterruptedApply(t *testing.T) {
-	for _, stop := range []string{"before checkout", "after checkout", "external edit", "after save"} {
+	for _, stop := range []string{"before checkout", "after checkout", "external edit", "after save", "after cancel", "edit after cancel"} {
 		t.Run(stop, func(t *testing.T) {
 			s, repo := newTestIntegrationService(t), newFeatureBranchRepo(t)
 			tip := commitFileAt(t, repo, "shared.txt", "selected\n", "selected")
@@ -143,17 +143,24 @@ func TestRestoreInterruptedApply(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if stop == "after save" {
+			if stop == "after save" || strings.HasSuffix(stop, "cancel") {
 				record.PreparedIndex, record.PreparedFiles = "", nil
 				record.Review.Revision, err = reviewRevision(s.git, repo)
 				if err != nil {
 					t.Fatal(err)
 				}
-				if err := s.savePreparedReview(&record); err != nil {
+				if strings.HasSuffix(stop, "cancel") {
+					if err := s.store.save(record); err != nil {
+						t.Fatal(err)
+					}
+					if err := s.applyReviewTree(record, record.SourceOID); err != nil {
+						t.Fatal(err)
+					}
+				} else if err := s.savePreparedReview(&record); err != nil {
 					t.Fatal(err)
 				}
 			}
-			if stop == "external edit" {
+			if stop == "external edit" || stop == "edit after cancel" {
 				writeWorkingFile(t, repo, "shared.txt", "other\n")
 			}
 			restarted := NewIntegrationSessionService(NewGitService())
@@ -168,10 +175,16 @@ func TestRestoreInterruptedApply(t *testing.T) {
 				}
 				return
 			}
+			if stop == "after cancel" {
+				if snap.CancelAction != "ended" || snap.CanFinish || !restarted.CancelSession(id, "ended").Success || restarted.GetProjectSession(repo).BlocksSave {
+					t.Fatal("original files still blocked after cancellation", snap)
+				}
+				return
+			}
 			if snap.CanShare || snap.CanChoose || restarted.CancelSession(id, "draft").Success || restarted.CancelSession(id, "ended").Success {
 				t.Fatal("allowed dropping an interrupted checkout")
 			}
-			if stop == "external edit" {
+			if stop == "external edit" || stop == "edit after cancel" {
 				if snap.CanFinish || restarted.CancelSession(id, "restore").Success || restarted.FinishSession(id).Success {
 					t.Fatal("allowed saving over an outside edit")
 				}
@@ -185,6 +198,47 @@ func TestRestoreInterruptedApply(t *testing.T) {
 			}
 			if r := restarted.CancelSession(id, "restore"); !r.Success || revParse(t, repo, "HEAD") != tip || runGitOutput(t, repo, "status", "--porcelain") != "" {
 				t.Fatal("could not restore original checkout", r)
+			}
+		})
+	}
+}
+
+func TestReviewRechecksWorkingCopyAfterReservation(t *testing.T) {
+	for _, kind := range []string{"restore", "sync"} {
+		t.Run(kind, func(t *testing.T) {
+			var s *IntegrationSessionService
+			var repo, id string
+			var choices []string
+			if kind == "restore" {
+				s, repo = newTestIntegrationService(t), newFeatureBranchRepo(t)
+				tip := commitFileAt(t, repo, "shared.txt", "selected\n", "selected")
+				if result := s.StartRestore(repo, tip); !result.Success {
+					t.Fatal(result)
+				}
+				id = s.GetProjectSession(repo).SessionID
+			} else {
+				service, f, session := pausedSync(t)
+				s, repo, id = service, f.local, session.SessionID
+				if r := s.SaveSessionChoice(id, session.Review.Revision, "shared.txt", "incoming", ""); !r.Success {
+					t.Fatal(r)
+				}
+				choices = []string{"incoming"}
+			}
+			held, release, err := s.lockSession(id, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer release()
+			original := repo + "-original"
+			if err := os.Rename(repo, original); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { os.RemoveAll(original) })
+			if err := os.CopyFS(repo, os.DirFS(original)); err != nil {
+				t.Fatal(err)
+			}
+			if result := s.finishLocked(held, choices); result.Success || result.Error != reviewChanged || revParse(t, repo, "HEAD") != held.SourceOID || runGitOutput(t, repo, "status", "--porcelain") != "" {
+				t.Fatalf("replacement accepted reserved review: %+v", result)
 			}
 		})
 	}

@@ -3225,6 +3225,7 @@ export class ImageDiffResult {
  * IntegrationSessionSnapshot carries the current Sync state without filesystem paths.
  */
 export class IntegrationSessionSnapshot {
+    "restoreOid"?: string;
     "review"?: SessionReview | null;
     "outstanding": number;
     "blocksSave": boolean;
@@ -3309,10 +3310,10 @@ export class IntegrationSessionSnapshot {
      * Creates a new IntegrationSessionSnapshot instance from a string or object.
      */
     static createFrom($$source: any = {}): IntegrationSessionSnapshot {
-        const $$createField0_0 = $$createType54;
+        const $$createField1_0 = $$createType54;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("review" in $$parsedSource) {
-            $$parsedSource["review"] = $$createField0_0($$parsedSource["review"]);
+            $$parsedSource["review"] = $$createField1_0($$parsedSource["review"]);
         }
         return new IntegrationSessionSnapshot($$parsedSource as Partial<IntegrationSessionSnapshot>);
     }

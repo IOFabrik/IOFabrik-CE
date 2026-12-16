@@ -154,15 +154,19 @@ export function IntegrationSessionProvider({ children }: { children: ReactNode }
     if (!repoPath || session) return false;
     const result = await run(() => StartRestore(repoPath, commitHash), false);
     if (owner.current !== repoPath) return false;
-    if (current.current?.updateKind === 'restore') {
+    if (result && !result.success) {
+      toast.error(result.error || 'Could not open the restore. Refresh the project before trying again.');
+      return false;
+    }
+    if (current.current?.updateKind === 'restore' && current.current.restoreOid === commitHash) {
       openReview();
       return true;
     }
-    if (result?.success) {
+    if (result?.success && !current.current) {
       toast.info(result.message);
       return true;
     }
-    toast.error(result?.error || 'Could not open the restore. Refresh the project before trying again.');
+    toast.error('Could not confirm the selected save. Refresh the project and check the open review.');
     return false;
   }, [repoPath, session, run, openReview]);
 

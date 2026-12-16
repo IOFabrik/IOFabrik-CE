@@ -198,7 +198,7 @@ func matchesPendingCheckout(git gitAdminPathRunner, session integrationSession) 
 
 func validateReviewOrigin(git gitAdminPathRunner, session integrationSession) error {
 	repo := session.OpenProjectPath
-	if externalOperationInProgress(git, repo) {
+	if !verifiedReviewOwner(git, session, repo) || externalOperationInProgress(git, repo) {
 		return fmt.Errorf(reviewChanged)
 	}
 	if session.MergeIdentity != "" {
@@ -465,7 +465,7 @@ func (session integrationSession) isSyncDraft() bool {
 
 // A terminal or a crash after merge --abort can leave only the record.
 // Dismissal is metadata-only. Never abort a replacement operation.
-func reviewEnded(git gitAdminPathRunner, session integrationSession) bool {
+func reviewEnded(git *CommandRunner, session integrationSession) bool {
 	owner, removed := reviewLocation(git, session)
 	if removed {
 		return true
@@ -482,7 +482,10 @@ func reviewEnded(git gitAdminPathRunner, session integrationSession) bool {
 		return false
 	}
 	if (session.isFastForward() || session.isRestore()) && strings.TrimSpace(git.RunGit(repo, "rev-parse", "--verify", "HEAD^{commit}").Stdout) == session.SourceOID {
-		return false
+		// Cancel may have restored the entire checkout before the record
+		// could be removed. Only close that record on the clean original tip.
+		return session.isRestore() && session.PreparedIndex == "" &&
+			validateReviewOrigin(git, session) == nil && cleanForReview(git, repo) == nil
 	}
 	unmerged := git.RunGit(repo, "ls-files", "--unmerged", "-z")
 	return unmerged.Success && unmerged.Stdout == "" && git.RunGit(repo, "rev-parse", "--verify", "HEAD^{commit}").Success

@@ -26,6 +26,7 @@ var integrationSessionOutcomeMessages = map[string]string{
 
 // IntegrationSessionSnapshot carries the current Sync state without filesystem paths.
 type IntegrationSessionSnapshot struct {
+	RestoreOID       string         `json:"restoreOid,omitempty"`
 	Review           *SessionReview `json:"review,omitempty"`
 	Outstanding      int            `json:"outstanding"`
 	BlocksSave       bool           `json:"blocksSave"`
@@ -556,7 +557,7 @@ func (s *IntegrationSessionService) CancelSession(sessionID, action string, expe
 func (s *IntegrationSessionService) savePreparedReview(session *integrationSession) error {
 	runner := *s.git
 	runner.saveSelection = &saveSelection{
-		Ref: session.SourceRef, Base: session.SourceOID,
+		Ref: session.SourceRef, Base: session.SourceOID, WorktreeID: session.WorktreeID,
 		MergeTree: session.PreparedTree, MergeParent: session.RemoteDestinationOID,
 	}
 	repo := session.OpenProjectPath
@@ -687,6 +688,7 @@ func (s *IntegrationSessionService) snapshot(session integrationSession) Integra
 		TargetBranch:     branch,
 		DestinationOID:   session.RemoteDestinationOID,
 		UpdateKind:       session.UpdateKind,
+		RestoreOID:       session.RestoreOID,
 		Generation:       session.Generation,
 		HasResult:        session.PreparedTree != "" || strings.TrimSpace(session.FeatureOIDAfterMerge) != "",
 		Active:           active,

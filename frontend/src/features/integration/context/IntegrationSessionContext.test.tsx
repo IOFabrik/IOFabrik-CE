@@ -43,7 +43,7 @@ const saved = new IntegrationSessionSnapshot({
 });
 const empty = new IntegrationSessionSnapshot();
 const restored = new IntegrationSessionSnapshot({
-  ...draft(), updateKind: 'restore', state: 'ready', canFinish: true, outstanding: 0,
+  ...draft(), updateKind: 'restore', restoreOid: 'selected', state: 'ready', canFinish: true, outstanding: 0,
 });
 
 let review: ReturnType<typeof useIntegrationSession>;
@@ -137,6 +137,20 @@ describe('IntegrationSessionProvider', () => {
     expect(repo.refreshAll).toHaveBeenCalledOnce();
     expect(review.session).toBeNull();
     expect(review.isSaveBlocked).toBe(false);
+  });
+
+  it.each(['refused', 'lost'])('keeps another window’s Restore closed after a %s reply', async response => {
+    bindings.GetProjectSession.mockResolvedValueOnce(empty).mockResolvedValue(restored);
+    bindings.StartRestore.mockImplementation(async () => {
+      if (response === 'lost') throw new Error('reply lost');
+      return { success: false, error: 'Another review is active.' };
+    });
+    await mount();
+    await act(async () => { expect(await review.startRestore('different')).toBe(false); });
+    expect(review.reviewOpen).toBe(false);
+    expect(review.session).toBe(restored);
+    expect(notify.error).toHaveBeenCalledOnce();
+    expect(bindings.StartRestore).toHaveBeenCalledOnce();
   });
 
   it.each([true, false])('opens an isolated restore after preparation, including a lost reply (%s)', async dropped => {
