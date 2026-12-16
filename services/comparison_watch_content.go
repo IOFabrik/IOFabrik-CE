@@ -63,6 +63,12 @@ func (f *FileWatcherService) comparisonContentInputs(ctx context.Context, w *com
 			records[name] = value
 		}
 	}
+	return comparisonContentPaths(ctx, w.repo, scopes, records)
+}
+
+// Captured paths already have a digest. Fill only missing entries, including
+// directory markers, absent paths and attribute files.
+func comparisonContentPaths(ctx context.Context, repo string, scopes []comparisonWatchScope, records map[string]string) (map[string]string, error) {
 	fileLimit := len(records) + maxComparisonWatchEntries
 	add := func(name string, info fs.FileInfo, readErr error) error {
 		if ctx.Err() != nil {
@@ -95,7 +101,7 @@ func (f *FileWatcherService) comparisonContentInputs(ctx context.Context, w *com
 	for _, scope := range scopes {
 		// Git control files are verified by the Git identity. Never hash arbitrary
 		// refs, index bookkeeping, or lock-file churn as PLC content changes.
-		if scope.admin || scope.path == filepath.Join(w.repo, ".git") {
+		if scope.admin || scope.path == filepath.Join(repo, ".git") {
 			continue
 		}
 		if !scope.recursive {

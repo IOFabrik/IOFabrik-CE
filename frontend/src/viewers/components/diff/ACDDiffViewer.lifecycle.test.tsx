@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import ACDDiffViewer from './ACDDiffViewer';
 import { DiffRenderer } from '../shared/DiffRenderer';
 import { ComparisonSourceKind } from '../../../../bindings/iofabrik/services/models';
+import { AcquireComparisonWatch, CheckComparisonWatch, ReleaseComparisonWatch } from '../../../../bindings/iofabrik/services/filewatcherservice';
 import { buildWorkingTreeDiffRequest, buildCommitDiffRequest } from '../../registry/diff-request-adapters';
 import { capture, capturedFixturePatch, contentRoot, revision, stPath, tagPath } from './acd-comparison-fixtures.test-support';
 import { EXPLORER_PREVIEWS_INVALIDATED_EVENT } from '../../../shared/runtime/explorer-preview-events';
@@ -84,6 +85,37 @@ beforeEach(() => {
 });
 
 describe('captured ACD review lifetime', () => {
+  it('opens and refreshes a quiet working comparison without a second watch scan', async () => {
+    render(<ACDDiffViewer {...request} />);
+    await screen.findByRole('table', { name: 'Structured Text comparison' });
+    expect(AcquireComparisonWatch).toHaveBeenCalledOnce();
+    expect(CheckComparisonWatch).not.toHaveBeenCalled();
+    bridge.capture.mockResolvedValueOnce(pair('review-B', 3, 4));
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh comparison' }));
+    await waitFor(() => expect(screen.getByRole('table', { name: 'Structured Text comparison' })).toHaveTextContent('Value := 4;'));
+    expect(AcquireComparisonWatch).toHaveBeenCalledTimes(2);
+    expect(CheckComparisonWatch).not.toHaveBeenCalled();
+    act(() => window.dispatchEvent(new Event('focus')));
+    await waitFor(() => expect(CheckComparisonWatch).toHaveBeenCalledOnce());
+    expect(bridge.capture).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ['a'.repeat(40), null, false], ['a'.repeat(64), 'b'.repeat(64), false],
+    ['a'.repeat(40), 'main', true], ['HEAD', null, true], ['abcdef1', null, true],
+  ] as const)('handles history watch ownership for %s against %s', async (commitHash, parentHash, watched) => {
+    const history = buildCommitDiffRequest({ repoPath: '/repo', filePath: request.filePath, commitHash, parentHash, fileStatus: 'modified' });
+    const view = render(<ACDDiffViewer {...history} />);
+    await screen.findByRole('table', { name: 'Structured Text comparison' });
+    expect(bridge.capture.mock.calls[0][1].watchLeaseId).toBe(watched ? 'fixture-watch' : undefined);
+    expect(AcquireComparisonWatch).toHaveBeenCalledTimes(watched ? 1 : 0);
+    expect(screen.queryByText(/Changes cannot be monitored/)).not.toBeInTheDocument();
+    act(() => window.dispatchEvent(new Event('focus')));
+    expect(CheckComparisonWatch).toHaveBeenCalledTimes(watched ? 1 : 0);
+    view.unmount();
+    expect(ReleaseComparisonWatch).toHaveBeenCalledTimes(watched ? 1 : 0);
+  });
+
   it('shows pane progress for an ACD file until the comparison opens', async () => {
     const pending = deferred();
     bridge.capture.mockReturnValueOnce(pending.promise);

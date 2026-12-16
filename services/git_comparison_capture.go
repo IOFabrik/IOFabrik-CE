@@ -388,21 +388,23 @@ func (g *GitService) matchesComparisonBlob(ctx context.Context, repoPath, name, 
 	}
 	ctx, cancel := context.WithTimeout(ctx, g.runner.Timeout)
 	defer cancel()
+	// A hydrated payload can match without Git conversion. On a mismatch,
+	// rewind the same checked descriptor for path-specific conversion.
+	if stored, ok := pointers[oid]; ok && stored.digest.SizeBytes == opened.Size() {
+		actual, err := acdpair.Hash(previewContextReader{ctx: ctx, r: file})
+		if err != nil || ctx.Err() != nil {
+			return false
+		}
+		if actual == stored.digest {
+			return true
+		}
+		if _, err := file.Seek(0, io.SeekStart); err != nil {
+			return false
+		}
+	}
 	var stdout, stderr bytes.Buffer
 	result := g.runner.runWithInput(ctx, repoPath, file, &stdout, &stderr, GitPath(), "hash-object", "--path="+name, "--stdin")
-	if result.Success && strings.TrimSpace(stdout.String()) == oid {
-		return true
-	}
-	stored, ok := pointers[oid]
-	pointer := stored.digest
-	if !ok || pointer.SizeBytes != info.Size() {
-		return false
-	}
-	if _, err := file.Seek(0, io.SeekStart); err != nil {
-		return false
-	}
-	actual, err := acdpair.Hash(previewContextReader{ctx: ctx, r: file})
-	return err == nil && actual == pointer
+	return result.Success && ctx.Err() == nil && strings.TrimSpace(stdout.String()) == oid
 }
 
 func (g *GitService) comparisonRevision(ctx context.Context, repoPath, name, revision string, working bool) ComparisonRevision {
