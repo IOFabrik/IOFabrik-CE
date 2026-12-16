@@ -98,6 +98,10 @@ func (g *GitService) PrepareChangeRequestMerge(repoPath string, snapshot ChangeR
 						continue
 					}
 					row.PreviewConflict = true
+					if version.State != "present" {
+						// No generated files are needed to show a verified deletion.
+						break
+					}
 					relative := strings.TrimPrefix(name, root)
 					if relative == acdpair.ManifestName || relative == ".gitattributes" || strings.HasPrefix(relative, acdpair.ContentRoot+"/") {
 						version.State, version.Error = "unavailable", "A required ACD preview file has a conflict. Resolve it on GitHub to see Merged Preview."
@@ -136,7 +140,7 @@ func (g *GitService) prepareChangeRequestTree(repoPath string, snapshot ChangeRe
 		snapshot.HeadRef, head, prefix, target, snapshot.BaseRef, snapshot.BaseOID, prefix, prepared.Tree)
 	unlock := lockChangeRequestRepo(repoPath)
 	defer unlock()
-	if !g.runner.forMergeRead().RunGitWithStdin(repoPath, pins, "update-ref", "--no-deref", "--stdin").Success {
+	if !g.runner.forMergeRead().forReviewStorage().RunGitWithStdin(repoPath, pins, "update-ref", "--no-deref", "--stdin").Success {
 		return nil
 	}
 	// Review projects GitHub's inventory and never replays conflict stages.

@@ -11,7 +11,7 @@
  */
 import { lazy, type ComponentType, type LazyExoticComponent } from 'react';
 import type { LucideIcon } from 'lucide-react';
-import type { FileBase64Result } from '../../../bindings/iofabrik/services/models';
+import type { FileBase64Result, LocalMergeFile } from '../../../bindings/iofabrik/services/models';
 import { fileKindFromPath } from '../../shared/constants/file-types';
 import { isImageFile } from '../../shared/constants/file-utils';
 import { acdComparisonPath } from '../components/diff/acd-comparison-path';
@@ -47,6 +47,13 @@ type ReviewCapabilities =
   | { format: 'acd' | 'l5x'; pretty: true }
   | { format: 'text'; pretty: false }
   | { format: 'binary'; pretty: false; media: keyof typeof mediaViewers; visualDiff: boolean };
+
+/** A conflicted rename has one viewer across both base-relative comparisons. */
+export function mergeFileCapabilities(file: LocalMergeFile): ReviewCapabilities {
+  return file.conflicted
+    ? reviewCapabilities(file.path, 'diff', file.current.path, file.incoming.path, file.base.path, file.previousPath)
+    : reviewCapabilities(file.path);
+}
 
 /** A generated file compares in project context. Its merged preview shows the selected file. */
 export function reviewCapabilities(path: string, view: 'diff' | 'merged' = 'diff', ...aliases: (string | undefined)[]): ReviewCapabilities {

@@ -9,7 +9,7 @@ import type {
 } from '../../../../bindings/iofabrik/services/models';
 import { useRepo } from '../../../context';
 import { ICON_SIZES } from '../../../shared/constants';
-import { reviewCapabilities } from '../../../viewers/registry/viewer-registry';
+import { mergeFileCapabilities } from '../../../viewers/registry/viewer-registry';
 import { Button } from '../../../shared/ui';
 import LoadingState from '../../../shared/ui/LoadingState';
 import { ReviewWorkspace } from '../../reviews/prototype/ReviewWorkspace';
@@ -39,8 +39,7 @@ function evidenceFromGit(review: LocalMergeReview, repoPath: string): ReviewEvid
       path: file.path,
       previousPath: file.previousPath || undefined,
       branchPaths: { current: file.current.path, incoming: file.incoming.path },
-      format: file.conflicted ? reviewCapabilities(file.path, 'diff', file.current.path, file.incoming.path, file.previousPath).format
-        : reviewCapabilities(file.path).format,
+      format: mergeFileCapabilities(file).format,
       status,
       conflicted: file.conflicted,
       base: versionFromGit(file.base),

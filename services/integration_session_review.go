@@ -377,7 +377,7 @@ func (in *reviewInputs) version(name string, i int, verify bool) SessionReviewVe
 				return v
 			}
 			if pointer {
-				if _, err := (&GitService{runner: tree.runner}).verifiedLocalLFSPayload(context.Background(), tree.repo, d, false); err != nil {
+				if _, err := (&GitService{runner: tree.runner}).readLocalLFSObject(context.Background(), tree.repo, d, false); err != nil {
 					return v
 				}
 			}

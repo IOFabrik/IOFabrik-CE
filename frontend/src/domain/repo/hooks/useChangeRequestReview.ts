@@ -8,7 +8,8 @@ import type { GitHubChangeRequest, GitHubChangeRequestErrorCode } from '../conte
 import { compareRequestTips, finished, idle, reviewModel, reviewReducer, type ReviewPresentation } from './change-request-state';
 import { createReviewReads } from './review-reads';
 
-type Load = { number: number; controller: AbortController; refresh: boolean; recheck: boolean };
+type Check = { controller: AbortController; recheck: boolean };
+type Load = Check & { number: number; refresh: boolean };
 type ReviewOwner = ReturnType<typeof createReviewReads> & { handle: string };
 
 // GitHub queries have no resources to dispose. A capture, on the other hand,
@@ -23,7 +24,7 @@ export function useChangeRequestReview(repoPath: string | null, requests: GitHub
   const current = useRef(session);
   current.current = session;
   const load = useRef<Load | null>(null);
-  const checking = useRef<AbortController | null>(null);
+  const checking = useRef<Check | null>(null);
   const visible = useRef(false);
   const recheck = useRef(false);
   const selection = useRef(0);
@@ -33,7 +34,7 @@ export function useChangeRequestReview(repoPath: string | null, requests: GitHub
     recheck.current = false;
     load.current?.controller.abort();
     load.current = null;
-    checking.current?.abort();
+    checking.current?.controller.abort();
     checking.current = null;
     owner.current?.retire();
     owner.current = null;
@@ -56,32 +57,51 @@ export function useChangeRequestReview(repoPath: string | null, requests: GitHub
     const displayed = current.current;
     // Focus can arrive after a switch retires the capture but before React
     // renders the new request. Only check the review that still owns its refs.
-    if (!repoPath || displayed.phase !== 'ready' || checking.current || owner.current?.handle !== displayed.snapshot.handle) return;
+    if (!repoPath || displayed.phase !== 'ready' || owner.current?.handle !== displayed.snapshot.handle) return;
     if (load.current?.refresh) {
       load.current.recheck = true;
       return;
     }
-    const controller = new AbortController();
-    checking.current = controller;
-    try {
-      const result = await query(GetChangeRequest(repoPath, displayed.request.number), controller.signal);
-      if (!controller.signal.aborted) dispatch({ type: 'checked', latest: result.success && result.changeRequest?.number === displayed.request.number ? result.changeRequest : null });
-    } catch {
-      if (!controller.signal.aborted) dispatch({ type: 'checked', latest: null });
-    } finally {
-      if (checking.current === controller) checking.current = null;
+    if (checking.current) {
+      checking.current.recheck = true;
+      return;
     }
+    const operation: Check = { controller: new AbortController(), recheck: false };
+    checking.current = operation;
+    const { signal } = operation.controller;
+    const { number } = displayed.request;
+    let latest: GitHubChangeRequest | null;
+    // Focus can return after GitHub sampled the tips but before the reply arrives.
+    do {
+      operation.recheck = false;
+      try {
+        const result = await query(GetChangeRequest(repoPath, number), signal);
+        latest = result.success && result.changeRequest?.number === number ? result.changeRequest : null;
+      } catch {
+        latest = null;
+      }
+      if (signal.aborted) return;
+    } while (operation.recheck);
+    checking.current = null;
+    dispatch({ type: 'checked', latest });
   }, [repoPath]);
 
   const watch = useCallback(() => {
     visible.current = true;
-    const onFocus = () => { void check(); };
+    // Returning to Reviews can mount the page and focus the window in one turn.
+    let focused = false;
+    const onFocus = () => {
+      if (focused) return;
+      focused = true;
+      queueMicrotask(() => { focused = false; });
+      void check();
+    };
     window.addEventListener('focus', onFocus);
     // Returning from Home need not produce a window focus event.
     onFocus();
     return () => {
       visible.current = false;
-      checking.current?.abort();
+      checking.current?.controller.abort();
       checking.current = null;
       window.removeEventListener('focus', onFocus);
     };
@@ -105,7 +125,7 @@ export function useChangeRequestReview(repoPath: string | null, requests: GitHub
     const operation: Load = { number, controller: new AbortController(), refresh: !!retained, recheck: false };
     const { signal } = operation.controller;
     const selectionId = selection.current;
-    checking.current?.abort();
+    checking.current?.controller.abort();
     checking.current = null;
     load.current?.controller.abort();
     load.current = operation;

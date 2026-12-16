@@ -1,6 +1,7 @@
+import type { LocalMergeFile } from '../../../../bindings/iofabrik/services/models';
 import { isACDPreviewSourcePath } from '../../../domain/repo/preview-path';
 import { EnsureChangeRequestFileContent } from '../../../domain/repo/services/repo-commands';
-import { reviewCapabilities } from '../../../viewers/registry/viewer-registry';
+import { mergeFileCapabilities, reviewCapabilities } from '../../../viewers/registry/viewer-registry';
 import { buildChangeRequestDiffRequest } from '../../../viewers/registry/diff-request-adapters';
 import { captureReviewComparisons, type ReviewComparison } from '../prototype/review-diff-request';
 import type { ReviewSubject, ReviewVersion } from '../prototype/review-state';
@@ -16,13 +17,14 @@ export async function checkChangeRequestContent(repoPath: string, oldRef: string
 // prepared tree on both sides, so it never needs the destination checkout.
 export async function captureChangeRequestFile(
   subject: ReviewSubject,
-  input: Parameters<typeof buildChangeRequestDiffRequest>[0] & { repoPath: string; view?: 'diff' | 'merged' },
+  input: Parameters<typeof buildChangeRequestDiffRequest>[0] & { repoPath: string; view?: 'diff' | 'merged'; conflict?: LocalMergeFile },
   signal: AbortSignal,
 ): Promise<ReviewComparison> {
   const { repoPath, filePath, baseRef, headRef, oldPath } = input;
   const diff = buildChangeRequestDiffRequest(input);
   const state = diff.fileStatus;
-  const { format } = reviewCapabilities(filePath, input.view);
+  const paired = input.conflict && mergeFileCapabilities(input.conflict);
+  const { format } = paired?.pretty ? paired : reviewCapabilities(filePath, input.view);
   const before: ReviewVersion = { state: state === 'added' ? 'absent' : 'present',
     ref: baseRef, path: oldPath || filePath, fingerprint: baseRef };
   const after: ReviewVersion = { state: state === 'deleted' ? 'absent' : 'present',

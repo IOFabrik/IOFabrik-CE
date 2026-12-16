@@ -15,11 +15,11 @@ import (
 // Git LFS storage is relative to Git's common directory, including worktrees;
 // configured absolute storage is supported without guessing another cache.
 func (g *GitService) comparisonLocalLFSPayload(ctx context.Context, repo string, pointer acdpair.Digest) ([]byte, error) {
-	return g.verifiedLocalLFSPayload(ctx, repo, pointer, true)
+	return g.readLocalLFSObject(ctx, repo, pointer, true)
 }
 
-// A whole-file decision verifies even large payloads without buffering them.
-func (g *GitService) verifiedLocalLFSPayload(ctx context.Context, repo string, pointer acdpair.Digest, capture bool) ([]byte, error) {
+// Availability checks verify the same object without allocating a second viewer payload.
+func (g *GitService) readLocalLFSObject(ctx context.Context, repo string, pointer acdpair.Digest, capture bool) ([]byte, error) {
 	return g.readLocalLFSPayload(ctx, repo, pointer, capture, nil)
 }
 

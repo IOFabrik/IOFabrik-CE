@@ -203,6 +203,39 @@ describe('Change Request review', () => {
     expect(hook.current.state).toMatchObject({ changeRequestMerge: merge, changeRequestRefreshFailed: true });
   });
 
+  it('checks again once when focus returns during a pending status check', async () => {
+    const hook = mount();
+    await act(() => hook.current.actions.open(42));
+    let finish!: (value: unknown) => void;
+    detail.mockClear().mockReturnValueOnce(new Promise(resolve => { finish = resolve; }))
+      .mockResolvedValueOnce({ success: true, changeRequest: { ...request, baseRefOid: 'moved' } });
+    await act(async () => { window.dispatchEvent(new Event('focus')); });
+    expect(detail).toHaveBeenCalledOnce();
+    act(() => {
+      window.dispatchEvent(new Event('focus'));
+      window.dispatchEvent(new Event('focus'));
+    });
+    expect(detail).toHaveBeenCalledOnce();
+    await act(async () => { finish({ success: true, changeRequest: request }); });
+    expect(detail).toHaveBeenCalledTimes(2);
+    expect(hook.current.state).toMatchObject({ changeRequestStale: true, changeRequestSnapshot: snapshot });
+  });
+
+  it('drops queued focus checks when leaving the review', async () => {
+    const hook = mount();
+    await act(() => hook.current.actions.open(42));
+    let finish!: (value: unknown) => void;
+    detail.mockClear().mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    await act(async () => { window.dispatchEvent(new Event('focus')); });
+    act(() => {
+      window.dispatchEvent(new Event('focus'));
+      hook.current.actions.close();
+    });
+    await act(async () => { finish({ success: true, changeRequest: request }); });
+    expect(detail).toHaveBeenCalledOnce();
+    expect(hook.current.state.changeRequestSnapshot).toBeNull();
+  });
+
   it('coalesces focus events during refresh and checks the replacement snapshot', async () => {
     const hook = mount();
     await act(() => hook.current.actions.open(42));

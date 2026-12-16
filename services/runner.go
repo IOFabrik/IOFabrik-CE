@@ -29,6 +29,7 @@ type CommandRunner struct {
 	syncTransport     *syncTarget
 	previewOwner      bool
 	projectWrite      projectWriteGuard
+	reviewStorage     bool // Private Change Request refs and content-addressed LFS objects only.
 	saveSelection     *saveSelection
 	indexFile         string // Operation-local alternate index; never changes process environment.
 	localRead         bool
@@ -88,6 +89,9 @@ func (r *CommandRunner) prepare(ctx context.Context, workDir, name string, args 
 	cmd.Env = buildCommandEnv(name)
 	if target := r.syncTransport; target != nil && (name == GitPath() || name == "git") {
 		cmd.Env = target.transportEnv(cmd.Env)
+	}
+	if r.reviewStorage && (name == GitPath() || name == "git") {
+		cmd.Env = setEnvCaseInsensitive(cmd.Env, "IOFABRIK_REVIEW_REMOTE", "origin")
 	}
 	if r.localRead && (name == GitPath() || name == "git") {
 		// Older supported Git versions ignore GIT_NO_LAZY_FETCH. The empty
