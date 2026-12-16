@@ -2,6 +2,8 @@ package services
 
 import "strings"
 
+const localMergeEnvironmentError = "Git settings from the launch environment override the project folder or index. Restart IOFabrik without those settings and reopen Merge."
+
 // LocalMergeBranches lists the saved branch at HEAD and the other local branches.
 type LocalMergeBranches struct {
 	SourceBranch string   `json:"sourceBranch"`
@@ -11,6 +13,10 @@ type LocalMergeBranches struct {
 
 func (s *IntegrationSessionService) GetLocalMergeBranches(repoPath string) LocalMergeBranches {
 	branches := LocalMergeBranches{Targets: []string{}}
+	if mergeRepositoryOverridden() {
+		branches.Error = localMergeEnvironmentError
+		return branches
+	}
 	runner := *s.git
 	runner.localRead = true
 	result := runner.RunGit(repoPath, "for-each-ref", "--format=%(HEAD)%09%(refname:lstrip=2)%09%(symref)", "refs/heads")
