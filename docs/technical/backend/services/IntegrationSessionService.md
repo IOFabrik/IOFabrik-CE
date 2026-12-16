@@ -97,6 +97,11 @@ result as a local save with one parent and closes the review. The operation
 does not publish. If the project already has the desired result, no new save
 is needed.
 
+If cancellation stops partway through writing files, the review reopens
+with **Cancel restore** as its only action. It checks each file against the
+two recorded versions before continuing. Once the original files and index
+are back in place, closing the review only removes its record.
+
 ## Project snapshot
 
 `GetProjectSession` returns the current review and the actions available in
@@ -104,6 +109,11 @@ that state. The snapshot can block Save even when the review belongs to
 another working copy. `IntegrationSessionContext` reloads the snapshot on
 window focus, explicit refresh, a session event, and command completion.
 If a reply is lost, it checks the saved state without repeating the command.
+
+If a fetch changes the upstream during an interrupted merge, the review
+disables Save and keeps cancellation available when the files still match.
+After a local save, the app verifies the branch, revision and destination
+before offering to share. **Keep local** remains available if they change.
 
 Git operations started outside IOFabrik stay with the tool that started them.
 [GitService](GitService.md#external-operations) reports their state.

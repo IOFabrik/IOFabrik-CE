@@ -32,6 +32,11 @@ Record the application commit, Windows build, Git version and results below.
       When a saved result is available, check its parents and file contents.
 - [ ] Repeat and edit a file involved in the merge before reopening. Confirm
       that recovery preserves the edit and blocks unsafe restoration.
+- [ ] After **Save locally**, switch branches outside IOFabrik. Return to the
+      app and verify that **Keep local** remains available and sharing is disabled.
+- [ ] Interrupt **Cancel restore** after one of several files has returned to
+      its original version. Reopen the project and finish cancelling. Verify
+      that the files and index match the original save and no save was added.
 
 ## Run log
 
