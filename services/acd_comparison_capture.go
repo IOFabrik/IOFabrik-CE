@@ -14,6 +14,7 @@ import (
 	"reflect"
 	"sort"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"iofabrik/internal/acdpair"
@@ -484,8 +485,9 @@ func belongsACDComparison(name string, old, current acdComparisonSide) bool {
 }
 
 func (g *GitService) captureACDComparison(ctx context.Context, repo string, request FileComparisonRequest, afterRead func()) ACDComparisonCapture {
-	// One bounded parent owns every subprocess and payload read in the query.
-	ctx, cancel := context.WithTimeout(ctx, g.runner.Timeout)
+	// Reading both previews and rechecking the watched files can outlast a
+	// single Git command. Bound the full capture separately from each command.
+	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
 	fail := func() ACDComparisonCapture { return failedACDComparison(acdComparisonRetry) }
 	read, readErr := g.forLocalRead(ctx, repo)
