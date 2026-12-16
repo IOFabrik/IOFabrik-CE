@@ -225,6 +225,35 @@ func TestRawViewerRejectsTinyPatchForOversizedPointer(t *testing.T) {
 	}
 }
 
+func TestReviewPatchUsesCapturedExecutableModes(t *testing.T) {
+	repo := createTestRepo(t)
+	defer cleanupTestRepo(t, repo)
+	svc := NewGitService()
+	writeActionFile(t, repo, "base", []byte("base\n"))
+	base := commitHistoryFixture(t, repo, "base")
+	const script = "build.sh"
+	writeActionFile(t, repo, script, []byte("echo test\n"))
+	runGitCmd(t, repo, "add", "--chmod=+x", "--", script)
+	runGitCmd(t, repo, "commit", "-m", "executable")
+	executable := revParse(t, repo, "HEAD")
+	runGitCmd(t, repo, "update-index", "--chmod=-x", "--", script)
+	runGitCmd(t, repo, "commit", "-m", "non-executable")
+	regular := revParse(t, repo, "HEAD")
+	for _, tc := range []struct{ old, current, status, header string }{
+		{base, executable, "added", "new file mode 100755"},
+		{executable, base, "deleted", "deleted file mode 100755"},
+		{regular, executable, "modified", "old mode 100644\nnew mode 100755"},
+		{executable, regular, "modified", "old mode 100755\nnew mode 100644"},
+	} {
+		capture := svc.CaptureFileComparison(t.Context(), repo, FileComparisonRequest{
+			Kind: "local-merge", Path: script, OldRef: tc.old, NewRef: tc.current, Status: tc.status,
+		})
+		if capture.HasError || capture.FileDiff.HasError || !strings.Contains(capture.FileDiff.RawDiff, tc.header) {
+			t.Errorf("%s: expected %q, got %+v", tc.status, tc.header, capture.FileDiff)
+		}
+	}
+}
+
 func TestRawViewerFileDirectoryReplacementKeepsExactRow(t *testing.T) {
 	const name = "folder/program[1]"
 	const child = name + "/child.txt"
@@ -251,7 +280,10 @@ func TestRawViewerFileDirectoryReplacementKeepsExactRow(t *testing.T) {
 		runGitCmd(t, repo, "add", "--all")
 		working := svc.DiffWorkingRaw(repo, name)
 		head := commitHistoryFixture(t, repo, "Parent file "+step.status)
-		for _, got := range []RawDiffResult{working, svc.DiffCommitFileRaw(repo, head, name), svc.DiffMergeReviewFileRaw(repo, base+"^{commit}", head+"^{commit}", name)} {
+		capture := svc.CaptureFileComparison(t.Context(), repo, FileComparisonRequest{
+			Kind: "local-merge", Path: name, OldRef: base, NewRef: head, Status: step.status,
+		})
+		for _, got := range []RawDiffResult{capture.FileDiff, working, svc.DiffCommitFileRaw(repo, head, name), svc.DiffMergeReviewFileRaw(repo, base+"^{commit}", head+"^{commit}", name)} {
 			if got.HasError || got.Path != name || got.Status != step.status ||
 				!strings.Contains(got.RawDiff, step.marker) || strings.Contains(got.RawDiff, "child") {
 				t.Fatalf("expected only the %s parent file, got %+v", step.status, got)
