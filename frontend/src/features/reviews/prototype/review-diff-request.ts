@@ -6,7 +6,7 @@ import { acdRawPaths } from '../../../viewers/components/diff/acd-comparison-pat
 import type { DiffRenderRequest, DiffSide } from '../../../viewers/registry/diff-registry';
 import { makeReviewACDCapture } from './review-acd-capture';
 import { fixturePatch } from './review-patch';
-import { savedFileMode, type ReviewFile, type ReviewSide, type ReviewSubject, type ReviewVersion } from './review-state';
+import type { ReviewFile, ReviewSide, ReviewSubject, ReviewVersion } from './review-state';
 
 export interface ReviewComparison {
   side: ReviewSide;
@@ -152,12 +152,6 @@ export function captureReviewComparisons(repoPath: string, file: ReviewFile, sub
         }
         request.binary = true;
         return comparison;
-      }
-      // The private text comparison uses regular temporary files. Its
-      // addition/deletion header must reflect the actual captured mode.
-      const mode = status === 'added' ? savedFileMode(after) : status === 'deleted' ? savedFileMode(before) : undefined;
-      if (mode && mode !== '100644') {
-        capture.fileDiff.rawDiff = capture.fileDiff.rawDiff.replace(/^(new|deleted) file mode 100644$/m, `$1 file mode ${mode}`);
       }
       if (file.format === 'l5x') {
         request.capture = { kind: 'l5x', value: capture };

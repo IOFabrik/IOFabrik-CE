@@ -1,6 +1,7 @@
 package services
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"os"
@@ -33,6 +34,11 @@ type capturedPatchInput struct {
 	status       string
 }
 
+func (input capturedPatchInput) modeChanged() bool {
+	old, current := input.old.gitMode, input.current.gitMode
+	return old != "" && current != "" && old != current
+}
+
 // Only private captured bytes are compared. Every caller, including a single
 // original, uses this batch path; failures never retry individual Git diffs.
 func (g *GitService) capturedTextPatches(ctx context.Context, inputs []capturedPatchInput) []RawDiffResult {
@@ -51,7 +57,7 @@ func (g *GitService) capturedTextPatches(ctx context.Context, inputs []capturedP
 			result.HasError, result.Error = true, "The text comparison is unavailable because a version could not be read. Reload to try again."
 		case old.Binary != nil || current.Binary != nil || strings.IndexByte(old.Content, 0) >= 0 || strings.IndexByte(current.Content, 0) >= 0:
 			result.Binary = true
-		case old.Content == current.Content && old.State == current.State && old.Path == current.Path:
+		case old.Content == current.Content && old.State == current.State && old.Path == current.Path && !input.modeChanged():
 		default:
 			pending[fmt.Sprintf("%08d", i)] = i
 		}
@@ -124,12 +130,15 @@ func (g *GitService) capturedTextPatches(ctx context.Context, inputs []capturedP
 		var header strings.Builder
 		fmt.Fprintf(&header, "diff --git %s %s\n", oldLabel, newLabel)
 		if old.State == "absent" {
-			header.WriteString("new file mode 100644\n")
+			fmt.Fprintf(&header, "new file mode %s\n", cmp.Or(current.gitMode, "100644"))
 			oldLabel = "/dev/null"
 		}
 		if current.State == "absent" {
-			header.WriteString("deleted file mode 100644\n")
+			fmt.Fprintf(&header, "deleted file mode %s\n", cmp.Or(old.gitMode, "100644"))
 			newLabel = "/dev/null"
+		}
+		if input.modeChanged() {
+			fmt.Fprintf(&header, "old mode %s\nnew mode %s\n", old.gitMode, current.gitMode)
 		}
 		if old.Path != current.Path {
 			prefix := "rename"
