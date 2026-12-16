@@ -21,10 +21,22 @@ type saveSelection struct {
 	MergeParent string
 }
 
+// A regular merge has two parents. A squash or restore has only the original tip.
+func (s *saveSelection) matchesCommit(runner *CommandRunner, repo, oid string) bool {
+	want := s.MergeTree + " " + s.Base
+	if s.MergeParent != "" {
+		want += " " + s.MergeParent
+	}
+	commit := runner.RunGit(repo, "--no-replace-objects", "log", "-1", "--no-show-signature", "--format=%T %P", oid, "--")
+	return commit.Success && strings.TrimSpace(commit.Stdout) == want
+}
+
 func (r *CommandRunner) prepareSaveSelection(repo string, args []string) ([]string, func(), error) {
 	noop := func() {}
 	verb, rest := gitVerb(args)
-	if r.saveSelection == nil || verb != "commit" {
+	// Git launches the commit internally when finishing a conflicted restore.
+	continueRestore := verb == "revert" && len(rest) == 1 && rest[0] == "--continue"
+	if r.saveSelection == nil || verb != "commit" && !continueRestore {
 		return args, noop, nil
 	}
 	read := *r
@@ -184,8 +196,7 @@ func RunSaveHookCommand(args []string, stdin io.Reader, stdout, stderr io.Writer
 		if selection.MergeTree != "" {
 			// Hooks run before Git prepares the reference transaction. The
 			// candidate must still be the exact merge the user reviewed.
-			commit := runner.RunGit(repo, "--no-replace-objects", "log", "-1", "--no-show-signature", "--format=%T %P", oid, "--")
-			if !commit.Success || strings.TrimSpace(commit.Stdout) != selection.MergeTree+" "+selection.Base+" "+selection.MergeParent {
+			if !selection.matchesCommit(runner, repo, oid) {
 				return fail(fmt.Errorf("The merge changed while saving. Check your files and reopen the review."))
 			}
 			continue

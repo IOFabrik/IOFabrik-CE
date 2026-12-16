@@ -385,6 +385,22 @@ func (g *GitService) FinishLocalRecovery(repo, token, revision string) Operation
 				return failedOp(reviewUnreadable)
 			}
 		}
+		// A hook can stage a different version after the last review check.
+		// Bind the branch update to the exact tree and parents chosen here.
+		tree := g.runner.RunGit(repo, "write-tree")
+		if !tree.Success || !historyObjectID(trimOutput(tree.Stdout)) {
+			return failedOp(reviewUnreadable)
+		}
+		if stamp, err := reviewRevision(g.runner, repo); err != nil || stamp != revision {
+			return failedOp(reviewChanged)
+		}
+		selection := &saveSelection{
+			Ref: "refs/heads/" + op.CurrentBranch, Base: op.CurrentOID, MergeTree: trimOutput(tree.Stdout),
+		}
+		if state.InMerge {
+			selection.MergeParent = op.IncomingOID
+		}
+		g.runner.saveSelection = selection
 		var result OperationResult
 		if state.InRevert {
 			result = g.ContinueRevert(repo)
@@ -392,7 +408,7 @@ func (g *GitService) FinishLocalRecovery(repo, token, revision string) Operation
 			message := fmt.Sprintf("Merge %s into %s", op.IncomingBranch, op.CurrentBranch)
 			result = g.CompleteMerge(repo, message)
 		}
-		if !result.Success {
+		if !result.Success || localMergeHead(g.runner, repo) != selection.Ref || !selection.matchesCommit(g.runner, repo, "HEAD") {
 			return failedOp("Could not finish saving. Check your project requirements and reopen the review.")
 		}
 		return successOp("Saved locally.")

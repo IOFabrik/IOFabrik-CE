@@ -3850,7 +3850,9 @@ func (g *GitService) ContinueRevert(repoPath string) OperationResult {
 	result := g.runner.RunGit(repoPath, "-c", "core.editor=true", "revert", "--continue")
 	if !result.Success {
 		errMsg := getErrorMessage(result)
-		if strings.Contains(errMsg, "No changes") {
+		// Reviewed restores already handle empty results before committing.
+		// A hook's diagnostic must never discard those staged choices.
+		if g.runner.saveSelection == nil && strings.Contains(errMsg, "No changes") {
 			// Skip this commit
 			skipResult := g.runner.RunGit(repoPath, "revert", "--skip")
 			if skipResult.Success {

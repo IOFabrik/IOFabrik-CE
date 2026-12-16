@@ -16,34 +16,85 @@ func recoveryGit(t *testing.T) *GitService {
 	return s.target
 }
 
+func startLocalRecoveryConflict(t *testing.T, kind string) (string, string, string) {
+	t.Helper()
+	repo := newFeatureBranchRepo(t)
+	g := recoveryGit(t)
+	var before, incoming string
+	restore := kind == "restore"
+	if restore {
+		incoming = commitFileAt(t, repo, "shared.txt", "middle\n", "middle")
+		before = commitFileAt(t, repo, "shared.txt", "latest\n", "latest")
+		if result := g.RevertCommit(repo, incoming); result.Success {
+			t.Fatal(result)
+		}
+	} else {
+		incoming = commitFileAt(t, repo, "shared.txt", "incoming\n", "incoming")
+		runGitCmd(t, repo, "checkout", "main")
+		before = commitFileAt(t, repo, "shared.txt", "latest\n", "latest")
+		runGitCmd(t, repo, "checkout", "feature")
+		if result := g.StartMergeWithOptions(repo, "main", "feature", MergeOptions{Squash: kind == "squash"}); !result.Success {
+			t.Fatal(result)
+		}
+	}
+	return repo, before, incoming
+}
+
+func TestLocalRecoveryRejectsHookChangingChosenTree(t *testing.T) {
+	for _, kind := range []string{"merge", "squash", "restore"} {
+		t.Run(kind, func(t *testing.T) {
+			repo, before, _ := startLocalRecoveryConflict(t, kind)
+			g := recoveryGit(t)
+			review := g.GetLocalRecovery(repo)
+			if r := g.ResolveRecoveryFile(repo, review.Token, review.Revision, "shared.txt", "incoming"); !r.Success {
+				t.Fatal(r)
+			}
+			review = g.GetLocalRecovery(repo)
+			hook := filepath.Join(repo, ".git", "hooks", "pre-commit")
+			if err := os.WriteFile(hook, []byte("#!/bin/sh\necho 'changed by hook' > shared.txt\ngit add shared.txt\n"), 0755); err != nil {
+				t.Fatal(err)
+			}
+			result := g.FinishLocalRecovery(repo, review.Token, review.Revision)
+			if result.Success || revParse(t, repo, "HEAD") != before || !g.GetMergeState(repo).AppOperation {
+				t.Fatalf("hook changed the reviewed save: %+v", result)
+			}
+			if data, err := os.ReadFile(filepath.Join(repo, "shared.txt")); err != nil || string(data) != "changed by hook\n" {
+				t.Fatalf("hook did not run or its edits were lost: %q, %v", data, err)
+			}
+		})
+	}
+}
+
+func TestLocalRecoveryPreservesRestoreAfterHookRefusal(t *testing.T) {
+	repo, before, _ := startLocalRecoveryConflict(t, "restore")
+	g := recoveryGit(t)
+	review := g.GetLocalRecovery(repo)
+	if r := g.ResolveRecoveryFile(repo, review.Token, review.Revision, "shared.txt", "incoming"); !r.Success {
+		t.Fatal(r)
+	}
+	review = g.GetLocalRecovery(repo)
+	hook := filepath.Join(repo, ".git", "hooks", "pre-commit")
+	if err := os.WriteFile(hook, []byte("#!/bin/sh\necho 'No changes allowed' >&2\nexit 1\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	result := g.FinishLocalRecovery(repo, review.Token, review.Revision)
+	after := g.GetLocalRecovery(repo)
+	if result.Success || revParse(t, repo, "HEAD") != before || after.Token != review.Token || after.Revision != review.Revision {
+		t.Fatalf("hook refusal discarded the restore: %+v, %+v", result, after)
+	}
+}
+
 func TestLocalRecoveryReopensExactChoices(t *testing.T) {
 	for _, tc := range []struct {
 		kind, side string
 		cancel     bool
 	}{
-		{"merge", "incoming", false}, {"squash", "incoming", true}, {"restore", "incoming", false}, {"restore", "current", false}, {"squash", "current", false}, {"restore", "incoming", true},
+		{"merge", "incoming", false}, {"squash", "incoming", true}, {"squash", "incoming", false}, {"restore", "incoming", false}, {"restore", "current", false}, {"squash", "current", false}, {"restore", "incoming", true},
 	} {
 		t.Run(tc.kind+"-"+tc.side, func(t *testing.T) {
-			repo := newFeatureBranchRepo(t)
-			g := recoveryGit(t)
-			var before, incoming string
+			repo, before, incoming := startLocalRecoveryConflict(t, tc.kind)
 			restore := tc.kind == "restore"
-			if restore {
-				incoming = commitFileAt(t, repo, "shared.txt", "middle\n", "middle")
-				before = commitFileAt(t, repo, "shared.txt", "latest\n", "latest")
-				if result := g.RevertCommit(repo, incoming); result.Success {
-					t.Fatal(result)
-				}
-			} else {
-				incoming = commitFileAt(t, repo, "shared.txt", "incoming\n", "incoming")
-				runGitCmd(t, repo, "checkout", "main")
-				before = commitFileAt(t, repo, "shared.txt", "latest\n", "latest")
-				runGitCmd(t, repo, "checkout", "feature")
-				if result := g.StartMergeWithOptions(repo, "main", "feature", MergeOptions{Squash: tc.kind == "squash"}); !result.Success {
-					t.Fatal(result)
-				}
-			}
-			g = recoveryGit(t)
+			g := recoveryGit(t)
 			review := g.GetLocalRecovery(repo)
 			if review.Error != "" || review.Restore != restore || len(review.Files) != 1 || review.Files[0].Current.Ref != before || review.Files[0].Incoming.State != "present" || review.Files[0].Base.State != "present" || review.Files[0].Merged != nil {
 				t.Fatalf("invalid review: %+v", review)
