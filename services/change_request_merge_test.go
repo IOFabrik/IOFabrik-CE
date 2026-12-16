@@ -286,6 +286,23 @@ func TestChangeRequestMediaUsesVerifiedBytesAboveTextLimit(t *testing.T) {
 }
 
 func TestChangeRequestMergeRejectsConflictedACDPreviewOutsideListedRows(t *testing.T) {
+	result := prepareACDCompanionConflict(t, false)
+	if len(result.Files) != 1 || !result.Files[0].PreviewConflict || result.Files[0].Conflict != nil ||
+		result.Files[0].Merged == nil || result.Files[0].Merged.State != "unavailable" {
+		t.Fatalf("expected a blocked ACD preview: %+v", result)
+	}
+}
+
+func TestChangeRequestMergeKeepsACDDeletionWithConflictedCompanion(t *testing.T) {
+	result := prepareACDCompanionConflict(t, true)
+	if len(result.Files) != 1 || !result.Files[0].PreviewConflict || result.Files[0].Conflict != nil ||
+		result.Files[0].Merged == nil || result.Files[0].Merged.State != "absent" {
+		t.Fatalf("expected a verified ACD deletion and a preview conflict: %+v", result)
+	}
+}
+
+func prepareACDCompanionConflict(t *testing.T, remove bool) ChangeRequestMerge {
+	t.Helper()
 	f := newChangeRequestFixture(t)
 	repo := f.AuthorPath
 	preview := "Mixer.preview/RSLogix5000Content"
@@ -296,17 +313,21 @@ func TestChangeRequestMergeRejectsConflictedACDPreviewOutsideListedRows(t *testi
 	writeChangeRequestFile(t, repo, path, "before\n")
 	base := commitChangeRequestFile(t, repo, "Mixer.ACD", "before\n", "paired project")
 	runGitCmd(t, repo, "checkout", "-b", "feature")
-	writeChangeRequestFile(t, repo, path, "source\n")
-	head := commitChangeRequestFile(t, repo, "Mixer.ACD", "source\n", "project changes")
+	status := "modified"
+	if remove {
+		status = "removed"
+		runGitCmd(t, repo, "rm", "-r", "--", "Mixer.ACD", "Mixer.preview")
+		runGitCmd(t, repo, "commit", "-m", "remove paired project")
+	} else {
+		writeChangeRequestFile(t, repo, path, "source\n")
+		commitChangeRequestFile(t, repo, "Mixer.ACD", "source\n", "project changes")
+	}
+	head := gitOutput(t, repo, "rev-parse", "HEAD")
 	runGitCmd(t, repo, "push", "origin", "HEAD:refs/pull/43/head")
 	runGitCmd(t, repo, "checkout", "-b", "release", base)
 	commitChangeRequestFile(t, repo, path, "target\n", "preview change")
 	runGitCmd(t, repo, "push", "origin", "release")
 	svc := newReviewTestService(t)
 	captured := svc.EnsureChangeRequestSnapshotsLocal(f.ConsumerPath, 43, "release", head, false)
-	result := svc.PrepareChangeRequestMerge(f.ConsumerPath, captured.Snapshot, []GitHubChangeRequestFile{{Path: "Mixer.ACD", Status: "modified"}})
-	if len(result.Files) != 1 || !result.Files[0].PreviewConflict || result.Files[0].Conflict != nil ||
-		result.Files[0].Merged == nil || result.Files[0].Merged.State != "unavailable" {
-		t.Fatalf("expected a blocked ACD preview: %+v", result)
-	}
+	return svc.PrepareChangeRequestMerge(f.ConsumerPath, captured.Snapshot, []GitHubChangeRequestFile{{Path: "Mixer.ACD", Status: status}})
 }

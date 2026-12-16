@@ -32,14 +32,14 @@ export function ReviewFileViewer({ file, session, onView, onChoose }: {
   const modeOnly = modeChange && file.current.state === 'present' && merged?.state === 'present'
     && file.current.fingerprint.split(':')[1] === merged.fingerprint.split(':')[1];
   const showMerged = view.comparison === 'merged' && merged !== undefined;
+  const needsContent = !showMerged || merged.state === 'present';
   const repoPath = session.evidence?.repoPath;
   const selected = useMemo(() => {
     if (!repoPath || !showMerged || merged.state !== 'present') return file;
-    // Generated XML and SVG can have a different viewer in Merged Preview.
-    // Read the selected path directly from the result tree in that case.
+    // Merged Preview only needs the result, even if the previous LFS object is missing.
     const path = merged.path ?? file.path;
     const { format } = reviewCapabilities(path, 'merged');
-    return format === file.format ? file : { ...file, path, format, current: merged };
+    return { ...file, path, format, current: merged };
   }, [file, merged, repoPath, showMerged]);
   const isPlc = selected.format === 'acd' || selected.format === 'l5x';
   const pinnedPairs = useMemo(() => repoPath ? undefined : reviewDiffRequests(file, subject), [file, repoPath, subject]);
@@ -47,18 +47,18 @@ export function ReviewFileViewer({ file, session, onView, onChoose }: {
   const [captured, setCaptured] = useState<{ file: ReviewFile; pairs: ReviewComparison[] }>();
   const capturedPairs = captured?.file === selected ? captured.pairs : undefined;
   useEffect(() => {
-    if (!repoPath) return;
+    if (!repoPath || !needsContent) return;
     const controller = new AbortController();
     void captureReviewComparisons(repoPath, selected, subject, controller.signal).then(pairs => {
       if (!controller.signal.aborted) setCaptured({ file: selected, pairs });
     });
     return () => controller.abort();
-  }, [captureAttempt, selected, repoPath, subject]);
+  }, [captureAttempt, selected, repoPath, subject, needsContent]);
   const retryCapture = repoPath ? () => setCaptureAttempt(value => value + 1) : undefined;
   const [retriedComparison, setRetriedComparison] = useState<{ pinned: ReviewComparison[]; pairs: ReviewComparison[] }>();
   const pairs = capturedPairs ?? (retriedComparison && retriedComparison.pinned === pinnedPairs ? retriedComparison.pairs : pinnedPairs);
-  const result = useMemo(() => showMerged && pairs ? reviewResult(file, merged, repoPath ? pairs[0] : undefined) : undefined,
-    [file, merged, pairs, repoPath, showMerged]);
+  const result = useMemo(() => showMerged && (!needsContent || pairs) ? reviewResult(file, merged, repoPath ? pairs?.[0] : undefined) : undefined,
+    [file, merged, pairs, repoPath, showMerged, needsContent]);
   const retryTextComparison = pinnedPairs && file.format === 'text'
     ? () => setRetriedComparison({ pinned: pinnedPairs, pairs: reviewDiffRequests(file, subject) }) : retryCapture;
   const [readiness, setReadiness] = useState<{ pairs: ReviewComparison[]; pending: boolean }>();
@@ -130,11 +130,11 @@ export function ReviewFileViewer({ file, session, onView, onChoose }: {
       <PlcModeActions mode={view.mode} onChange={onChangeMode} />
     </div>}
     <div className="min-h-0 flex-1">
-      {!pairs ? <LoadingState message="Loading comparison…" />
-        : showMerged ? <section aria-label="Merged Preview" className="h-full min-h-0 overflow-hidden">
+      {showMerged ? <section aria-label="Merged Preview" className="h-full min-h-0 overflow-hidden">
           <MergedReviewPreview path={merged.path ?? file.path} result={result} mode={view.mode} onChangeMode={onChangeMode}
             routineSelection={routineSelection} onRetry={merged.state === 'present' ? retryCapture : undefined} />
         </section>
+        : !pairs ? <LoadingState message="Loading comparison…" />
         : modeOnly ? <p className="p-4 text-sm text-theme-secondary">The file contents are unchanged.</p>
         : pairedPlc ? <PairedReviewDiff key={session.evidence?.revision} pairs={pairs} mode={view.mode} selection={view.selection}
           selectionTitle={view.selectionTitle} onSelect={onSelect}

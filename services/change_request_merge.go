@@ -98,6 +98,10 @@ func (g *GitService) PrepareChangeRequestMerge(repoPath string, snapshot ChangeR
 						continue
 					}
 					row.PreviewConflict = true
+					if version.State != "present" {
+						// No generated files are needed to show a verified deletion.
+						break
+					}
 					relative := strings.TrimPrefix(name, root)
 					if relative == acdpair.ManifestName || relative == ".gitattributes" || strings.HasPrefix(relative, acdpair.ContentRoot+"/") {
 						version.State, version.Error = "unavailable", "A required ACD preview file has a conflict. Resolve it on GitHub to see Merged Preview."
