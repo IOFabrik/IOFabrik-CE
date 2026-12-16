@@ -301,7 +301,7 @@ func TestCaptureFileComparison_PreservesSurfaceAddition(t *testing.T) {
 	if detail.HasError || len(detail.Files) != 1 || detail.Files[0].Status != "added" {
 		t.Fatal("history must establish an added file")
 	}
-	mergeFiles := svc.ListMergeReviewFiles(repo, baseBranch, "added-project")
+	mergeFiles := newTestIntegrationService(t).PrepareLocalMergeReview(repo, "added-project", baseBranch).Files
 	if len(mergeFiles) != 1 || mergeFiles[0].Status != "added" {
 		t.Fatal("merge must establish an added file")
 	}

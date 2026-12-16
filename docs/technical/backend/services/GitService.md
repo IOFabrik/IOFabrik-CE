@@ -87,8 +87,6 @@ The app uses `ProgressService.SyncWithProgress` for Sync. It does not expose a s
 
 | Method | Purpose |
 |--------|---------|
-| `CheckBranchConflicts(repoPath, targetBranch, sourceBranch...)` | Analyze an explicit merge target and source |
-| `StartMergeWithOptions(repoPath, targetBranch, sourceBranch, options)` | Start a merge with the selected options |
 | `AbortMerge(repoPath)` | Cancel an unfinished merge |
 | `CompleteMerge(repoPath, message)` | Save a completed merge |
 | `GetMergeState(repoPath)` | Inspect active or interrupted repository operations |

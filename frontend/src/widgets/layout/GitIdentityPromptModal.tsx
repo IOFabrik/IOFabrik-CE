@@ -27,12 +27,6 @@ function getPromptCopy(reason: NonNullable<ReturnType<typeof useRepo>['gitIdenti
         description: 'IOFabrik can work without an account, but Git still needs a name and email to record who made the first saved revision for this project.',
         actionLabel: 'Save and continue',
       };
-    case 'merge-complete':
-      return {
-        title: 'Add your name and email before finishing the merge',
-        description: 'Git needs author details to record the merge commit. This is separate from your IOFabrik account.',
-        actionLabel: 'Save and finish merge',
-      };
     case 'branch-save':
       return {
         title: 'Add your name and email before saving to a new branch',
