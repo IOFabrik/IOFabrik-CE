@@ -52,7 +52,7 @@ function evidenceFromGit(review: LocalMergeReview, repoPath: string): ReviewEvid
       merged: file.merged ? versionFromGit(file.merged) : undefined,
     };
   });
-  return { revision: review.id, repoPath, files };
+  return { revision: review.id, worktreeId: review.worktreeId, repoPath, files };
 }
 
 export default function LocalMergeReviewPage({ repoPath, onBack, renderShell }: {
