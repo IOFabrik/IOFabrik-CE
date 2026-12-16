@@ -1,8 +1,10 @@
 package services
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -202,5 +204,87 @@ func TestACDSnapshotRequiresGitAndVerifiedBytesToAgree(t *testing.T) {
 	current.bytes[name] = old.bytes[name]
 	if verifiedACDChanges(browseACD, old, current, files) {
 		t.Fatal("byte-identical Git changes require full discovery")
+	}
+}
+
+func TestACDSnapshotDefersOnlyVerifiedBytePreservingChanges(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		wantHashes int
+	}{
+		{"signed", 0},
+		{"lfs", 0},
+		{"unchanged-lfs", -1},
+		{"conversion", 1},
+		{"unrelated", 1},
+		{"tampered", -1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo, preview := modifiedACDSnapshotFixture(t)
+			attrs := filepath.Join(repo, ".git", "info", "attributes")
+			rules := "*.ACD -text\n"
+			if tc.name == "conversion" {
+				rules += "**/Routine.xml text eol=lf\n"
+			}
+			if tc.name == "lfs" || tc.name == "unchanged-lfs" {
+				old := acdpair.HashBytes([]byte("ACD source A"))
+				pointer := fmt.Sprintf("version https://git-lfs.github.com/spec/v1\noid sha256:%s\nsize %d\n", old.SHA256, old.SizeBytes)
+				writeComparisonFile(t, repo, browseACD, pointer)
+				runGitCmd(t, repo, "add", browseACD)
+				runGitCmd(t, repo, "commit", "-m", "Store source as a pointer")
+				writeComparisonFile(t, repo, browseACD, "ACD source B")
+				if tc.name == "unchanged-lfs" {
+					updateACDComparisonFixture(t, repo, preview, "A")
+					writeActionFile(t, preview, snapshotDependency, []byte("<Value>2</Value>"))
+					comparisonWatchResignACDFixture(t, preview, browseACD)
+				}
+				rules = "*.ACD -text filter=lfs\n"
+			}
+			if tc.name == "unrelated" {
+				writeComparisonFile(t, repo, "unrelated.txt", "before")
+				runGitCmd(t, repo, "add", "unrelated.txt")
+				runGitCmd(t, repo, "commit", "-m", "Unrelated file")
+				writeComparisonFile(t, repo, "unrelated.txt", "after")
+			}
+			if tc.name == "tampered" {
+				writeActionFile(t, preview, snapshotDependency, []byte("<Value>2</Value>"))
+			}
+			if err := os.WriteFile(attrs, []byte(rules), 0644); err != nil {
+				t.Fatal(err)
+			}
+			git, watcher := comparisonWatchACDServices(t)
+			req := FileComparisonRequest{Kind: "working", Path: browseACD, Status: "modified"}
+			before := git.CaptureACDComparison(t.Context(), repo, req)
+			req = comparisonWatchAcquireACD(t, watcher, repo, req)
+			trace := filepath.Join(t.TempDir(), "git-trace")
+			t.Setenv("GIT_TRACE", trace)
+			got := git.CaptureACDComparison(t.Context(), repo, req)
+			if before.HasError || got.HasError || got.WatchBaseline == nil || len(got.FileDiffs) == 0 ||
+				got.OldRevision.Status != ACDPreviewVerified || (got.NewRevision.Status == ACDPreviewVerified) != (tc.name != "tampered") {
+				t.Fatalf("unexpected capture: %s %s %s, %d diffs", before.Error, got.Error, got.NewRevision.Status, len(got.FileDiffs))
+			}
+			if tc.name == "unchanged-lfs" {
+				for _, file := range got.Files {
+					if file.Path == browseACD {
+						t.Fatal("unchanged hydrated source appeared in the diff")
+					}
+				}
+				if state := watcher.CheckComparisonWatch(t.Context(), req.WatchLeaseID); state.State != "watching" || state.Changed {
+					t.Fatalf("incorrect initial watch: %+v", state)
+				}
+			}
+			got.WatchBaseline = nil
+			if !reflect.DeepEqual(before, got) {
+				t.Fatal("watched and general capture differ")
+			}
+			data, err := os.ReadFile(trace)
+			if err != nil {
+				t.Fatal(err)
+			}
+			count := strings.Count(string(data), "git hash-object ")
+			if tc.wantHashes < 0 && count == 0 || tc.wantHashes >= 0 && count != tc.wantHashes {
+				t.Fatalf("got %d Git hash-object calls, want %d (-1 requires fallback)", count, tc.wantHashes)
+			}
+		})
 	}
 }

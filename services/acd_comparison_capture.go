@@ -485,6 +485,52 @@ func belongsACDComparison(name string, old, current acdComparisonSide) bool {
 	return false
 }
 
+// Hold the original Git identities until both signed snapshots are available.
+// A verified byte change only proves a Git change when conversion is disabled.
+type acdBlobChecks struct {
+	source   string
+	eligible map[string]bool
+	blobs    map[string]string
+	pointers map[string]comparisonStoredPointer
+}
+
+func (g *GitService) acdBlobChecks(request FileComparisonRequest) *acdBlobChecks {
+	if request.Kind != "working" || request.Status != "modified" || request.OldPath != "" || request.WatchLeaseID == "" ||
+		!acdpair.SafeSourcePath(request.Path) || g.runner.readView.replacements.refs != "" {
+		return nil
+	}
+	// Reuse the effective check-attr -a response, including local overrides.
+	_, attrs, ok := strings.Cut(g.runner.readPolicy.attributes, "\x00\x00")
+	if !ok {
+		return nil
+	}
+	root := acdpair.Preview(request.Path) + "/"
+	eligible := map[string]bool{}
+	for attrs != "" {
+		name, rest, _ := strings.Cut(attrs, "\x00")
+		key, rest, _ := strings.Cut(rest, "\x00")
+		var value string
+		value, attrs, ok = strings.Cut(rest, "\x00")
+		if !ok {
+			return nil
+		}
+		if name != request.Path && !(strings.HasPrefix(name, root) && acdpair.Owned(strings.TrimPrefix(name, root))) {
+			continue
+		}
+		switch key {
+		case "text":
+			if _, seen := eligible[name]; !seen {
+				eligible[name] = value == "unset"
+			}
+		case "filter", "eol", "crlf", "ident", "working-tree-encoding":
+			if value != "unset" && !(key == "filter" && value == "lfs" && name == request.Path) {
+				eligible[name] = false
+			}
+		}
+	}
+	return &acdBlobChecks{source: request.Path, eligible: eligible, blobs: map[string]string{}}
+}
+
 // Only skip rediscovery when verified originals independently account for
 // every change in the selected project. Renames, partial inventories, mode-only
 // changes and Git conversion differences keep the general capture path.
@@ -552,7 +598,8 @@ func (g *GitService) captureACDComparison(ctx context.Context, repo string, requ
 	if err != nil {
 		return fail()
 	}
-	files, err := g.comparisonFiles(ctx, repo, old, current)
+	pending := g.acdBlobChecks(request)
+	files, err := g.comparisonFileCandidates(ctx, repo, old, current, pending)
 	if err != nil {
 		if errors.Is(err, errComparisonFilterScope) {
 			return failedACDComparison(comparisonFilterScopeNotice)
@@ -624,7 +671,21 @@ func (g *GitService) captureACDComparison(ctx context.Context, repo string, requ
 	if previousSide.revision.Status == ACDPreviewChanged || currentSide.revision.Status == ACDPreviewChanged {
 		return fail()
 	}
-	if watchFence != nil && watchFence.snapshot && !verifiedACDChanges(name, previousSide, currentSide, files) {
+	verified := watchFence != nil && watchFence.snapshot && verifiedACDChanges(name, previousSide, currentSide, files)
+	if pending != nil && len(pending.blobs) != 0 && (!verified || currentSide.revision.SourceKind != ComparisonSourceFile) {
+		// A mode-only edit or stale preview can leave a Git candidate whose
+		// content is unchanged. Apply the original comparison before publishing.
+		net := files[:0]
+		for _, file := range files {
+			if oid := pending.blobs[file.Path]; oid != "" && file.Status == "modified" && g.matchesComparisonBlob(ctx, repo, file.Path, oid, pending.pointers) {
+				continue
+			}
+			net = append(net, file)
+		}
+		files = net
+		verified = false
+	}
+	if watchFence != nil && watchFence.snapshot && !verified {
 		watchFence.snapshot = false
 		watchFence.inputs = nil
 		if err := watchFence.captureInputs(ctx); err != nil {

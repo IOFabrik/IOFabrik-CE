@@ -140,6 +140,12 @@ func (g *GitService) comparisonPair(ctx context.Context, repoPath string, reques
 }
 
 func (g *GitService) comparisonFiles(ctx context.Context, repoPath, old, current string) ([]FileStatus, error) {
+	return g.comparisonFileCandidates(ctx, repoPath, old, current, nil)
+}
+
+// Only the ACD capture may defer checking ordinary modifications. Discovery
+// still resolves deletions, untracked files and rename pairs immediately.
+func (g *GitService) comparisonFileCandidates(ctx context.Context, repoPath, old, current string, pending *acdBlobChecks) ([]FileStatus, error) {
 	if !g.runner.localRead {
 		read, err := g.forLocalRead(ctx, repoPath)
 		if err != nil {
@@ -251,6 +257,9 @@ func (g *GitService) comparisonFiles(ctx context.Context, repoPath, old, current
 		if err != nil {
 			return nil, err
 		}
+		if pending != nil {
+			pending.pointers = pointers
+		}
 		// Git can report a staged deletion while the same path still exists as
 		// an untracked file. Establish its current source before calling it removed.
 		net := files[:0]
@@ -277,8 +286,12 @@ func (g *GitService) comparisonFiles(ctx context.Context, repoPath, old, current
 		files = net
 		net = files[:0]
 		for _, file := range files {
-			if file.Status == "modified" && oldBlobs[file.Path] != "" && g.matchesComparisonBlob(ctx, repoPath, file.Path, oldBlobs[file.Path], pointers) {
-				continue
+			if oid := oldBlobs[file.Path]; file.Status == "modified" && oid != "" {
+				if pending != nil && pending.eligible[file.Path] && (file.Path == pending.source || pointers[oid].data == nil) {
+					pending.blobs[file.Path] = oid
+				} else if g.matchesComparisonBlob(ctx, repoPath, file.Path, oid, pointers) {
+					continue
+				}
 			}
 			net = append(net, file)
 		}
