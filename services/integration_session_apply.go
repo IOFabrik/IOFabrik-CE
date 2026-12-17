@@ -229,14 +229,51 @@ func recoverReviewLock(git gitAdminPathRunner, session integrationSession) {
 	lock.Close()
 }
 
+// A case-only rename can record the same original file under both names.
+// Once its bytes change, compare both paths to the destination in the private
+// index. A genuine outside edit will still differ from the selected blob.
+func caseRenameChanged(repo, a, b, before string) (bool, error) {
+	file, other := filepath.FromSlash(a), filepath.FromSlash(b)
+	info, err := os.Lstat(filepath.Join(repo, file))
+	if comparisonPathAbsent(err) {
+		file, other = other, file
+		info, err = os.Lstat(filepath.Join(repo, file))
+	}
+	if err != nil || !info.Mode().IsRegular() {
+		return false, fmt.Errorf(reviewChanged)
+	}
+	if _, err := os.Lstat(filepath.Join(repo, other)); !comparisonPathAbsent(err) &&
+		!replacesCaseAlias(repo, file, info, map[string]bool{other: true}) {
+		return false, fmt.Errorf(reviewChanged)
+	}
+	hash := sha256.New()
+	if err := hashReviewFile(hash, repo, file, true); err != nil {
+		return false, err
+	}
+	return fmt.Sprintf("%x", hash.Sum(nil)) != before, nil
+}
+
 // After a partial checkout a newly written file is still untracked in
 // the original index. Compare it to the selected blob in a private index.
 // Never stage the bytes found on disk as the expected contents.
 func trackCheckoutAdditions(draft *CommandRunner, session integrationSession) error {
 	missing := fmt.Sprintf("%x", sha256.Sum256([]byte(missingReviewFile)))
 	var paths strings.Builder
+	seen := make(map[string]string)
 	for name, before := range session.PreparedFiles {
 		if before != missing {
+			key := previewCaseKey(name)
+			other, found := seen[key]
+			seen[key] = name
+			if found && session.PreparedFiles[other] == before {
+				changed, err := caseRenameChanged(session.OpenProjectPath, name, other, before)
+				if err != nil {
+					return err
+				}
+				if changed {
+					paths.WriteString(other + "\x00" + name + "\x00")
+				}
+			}
 			continue
 		}
 		info, err := os.Lstat(filepath.Join(session.OpenProjectPath, filepath.FromSlash(name)))
@@ -250,7 +287,7 @@ func trackCheckoutAdditions(draft *CommandRunner, session integrationSession) er
 		paths.WriteByte(0)
 	}
 	if paths.Len() > 0 && !draft.RunGitWithStdin(session.OpenProjectPath, paths.String(),
-		"--literal-pathspecs", "restore", "--staged", "--source="+session.PreparedTree, "--pathspec-from-file=-", "--pathspec-file-nul").Success {
+		"-c", "core.ignoreCase=false", "--literal-pathspecs", "restore", "--staged", "--source="+session.PreparedTree, "--pathspec-from-file=-", "--pathspec-file-nul").Success {
 		return fmt.Errorf(reviewChanged)
 	}
 	return nil

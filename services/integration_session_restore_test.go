@@ -104,6 +104,58 @@ func TestRestorePreservesLaterWorkAndRequiresSavedFiles(t *testing.T) {
 	}
 }
 
+func TestRestoreInterruptedCaseRename(t *testing.T) {
+	for _, action := range []string{"finish", "cancel", "external edit"} {
+		t.Run(action, func(t *testing.T) {
+			s, repo := newTestIntegrationService(t), newFeatureBranchRepo(t)
+			runGitCmd(t, repo, "config", "core.ignorecase", "true")
+			runGitCmd(t, repo, "mv", "shared.txt", "temp.txt")
+			runGitCmd(t, repo, "mv", "temp.txt", "Shared.txt")
+			tip := commitFileAt(t, repo, "Shared.txt", "updated\n", "rename and edit")
+			if r := s.StartRestore(repo, tip); !r.Success {
+				t.Fatal(r)
+			}
+			session, err := s.store.load(s.GetProjectSession(repo).SessionID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := s.checkpointCheckout(&session, session.Plan.Tree); err != nil {
+				t.Fatal(err)
+			}
+			// On Windows both names resolved to the original bytes at checkout.
+			// Simulate that checkpoint on a case-sensitive test host too.
+			session.PreparedFiles["shared.txt"] = session.PreparedFiles["Shared.txt"]
+			if err := s.store.save(session); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Rename(filepath.Join(repo, "Shared.txt"), filepath.Join(repo, "shared.txt")); err != nil {
+				t.Fatal(err)
+			}
+			writeWorkingFile(t, repo, "shared.txt", "base\n")
+			if action == "external edit" {
+				writeWorkingFile(t, repo, "shared.txt", "outside\n")
+				if s.FinishSession(session.SessionID).Success || s.CancelSession(session.SessionID, "restore").Success {
+					t.Fatal("accepted edits made after the checkout")
+				}
+				return
+			}
+			if !s.RecoverSessions().Success {
+				t.Fatal("failed to resume restore")
+			}
+			if action == "finish" {
+				if r := s.FinishSession(session.SessionID); !r.Success || revParse(t, repo, "HEAD^{tree}") != session.Plan.Tree {
+					t.Fatal(r)
+				}
+			} else if r := s.CancelSession(session.SessionID, "restore"); !r.Success || revParse(t, repo, "HEAD") != tip {
+				t.Fatal(r)
+			}
+			if status := runGitOutput(t, repo, "status", "--porcelain"); status != "" {
+				t.Fatal(status)
+			}
+		})
+	}
+}
+
 func TestRestorePreservesLaterCaseRename(t *testing.T) {
 	for _, name := range []string{"PUMP.ACD", "Pump.acd"} {
 		t.Run(name, func(t *testing.T) {
