@@ -342,6 +342,36 @@ describe('Change Request review', () => {
     stop();
   });
 
+  it('keeps the original review when focus or refresh finds the same number in another repository', async () => {
+    const hook = mount();
+    await act(() => hook.current.actions.open(42));
+    const other = { ...request, url: 'https://github.com/example/other/pull/42' };
+    detail.mockResolvedValueOnce({ success: true, changeRequest: { ...other, state: 'MERGED' } });
+    await act(() => hook.current.actions.check());
+    expect(hook.current.state).toMatchObject({ changeRequestCheckFailed: true, selectedChangeRequest: request });
+    expect(hook.current.capabilities.canRefresh).toBe(true);
+
+    detail.mockResolvedValue({ success: true, changeRequest: other });
+    await act(() => hook.current.actions.refresh());
+    expect(hook.current.state).toMatchObject({
+      changeRequestRefreshFailed: true, selectedChangeRequest: request, changeRequestSnapshot: snapshot,
+    });
+    expect(list).toHaveBeenCalledTimes(1);
+    expect(release).not.toHaveBeenCalled();
+  });
+
+  it('discards the candidate when confirmation switches repositories with identical tips', async () => {
+    const hook = mount();
+    detail.mockResolvedValueOnce({ success: true, changeRequest: request })
+      .mockResolvedValueOnce({ success: true, changeRequest: { ...request, url: 'https://github.com/example/other/pull/42' } });
+    await act(() => hook.current.actions.open(request));
+    expect(hook.current.state).toMatchObject({
+      selectedChangeRequest: request, changeRequestSnapshot: null, changeRequestFiles: [],
+    });
+    expect(prepare).not.toHaveBeenCalled();
+    expect(release).toHaveBeenCalledWith('/repo', 'first');
+  });
+
   it('keeps the known GitHub link across partial detail and confirmation responses', async () => {
     const hook = mount();
     detail.mockResolvedValue({ success: true, changeRequest: { ...request, url: '' } });
