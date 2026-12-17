@@ -31,7 +31,6 @@ type preparedMerge struct {
 	TargetTree, Tree string
 	Files            []LocalMergeFile
 	Conflicts        map[string]localMergeConflict
-	related          map[string][]string
 	Stages           []string
 	HasPathConflicts bool
 }
@@ -73,7 +72,7 @@ func mergeRepositoryOverridden() bool {
 // moves refs, checks out project files or fetches missing data. Callers own
 // pinning, freshness checks, decisions and any subsequent save.
 func prepareMergeTree(runner *CommandRunner, repo, target, source string) (*preparedMerge, error) {
-	// Change Requests must describe the merge GitHub can actually perform.
+	// Read-only Change Requests can inspect paths we cannot safely check out.
 	return prepareGitTree(runner, repo, target, source, "", false)
 }
 
@@ -83,7 +82,7 @@ func prepareTree(runner *CommandRunner, repo, target, source, explicitBase strin
 	return prepareGitTree(runner, repo, target, source, explicitBase, true)
 }
 
-func prepareGitTree(runner *CommandRunner, repo, target, source, explicitBase string, managePreviews bool) (*preparedMerge, error) {
+func prepareGitTree(runner *CommandRunner, repo, target, source, explicitBase string, forCheckout bool) (*preparedMerge, error) {
 	if mergeRepositoryOverridden() {
 		return nil, errMergePreparation
 	}
@@ -170,7 +169,7 @@ func prepareGitTree(runner *CommandRunner, repo, target, source, explicitBase st
 	if !utf8.ValidString(records) || merge.Success != (len(p.Stages) == 0) {
 		return nil, errMergeLocations
 	}
-	if err := p.captureFiles(runner, repo, targetEntries, records, managePreviews); err != nil {
+	if err := p.captureFiles(runner, repo, targetEntries, records, forCheckout); err != nil {
 		return nil, err
 	}
 	return p, nil

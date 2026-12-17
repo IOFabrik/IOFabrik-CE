@@ -19,6 +19,10 @@ const service = vi.hoisted(() => ({
 }));
 
 vi.mock('../../../../bindings/iofabrik/services/integrationsessionservice', () => service);
+vi.mock('../../../../bindings/iofabrik/services/gitservice', () => ({
+  CaptureACDComparison: () => ({ cancelOn: async () => ({ hasError: true, error: 'Preview unavailable' }) }),
+  CaptureFileComparison: () => ({ cancelOn: async () => ({ hasError: true, error: 'Diff unavailable' }) }),
+}));
 vi.mock('../../../context', () => ({
   useRepo: () => repo,
   useLayout: () => ({ sidebarCollapsed: false, setSidebarCollapsed: vi.fn() }),
@@ -55,6 +59,31 @@ describe('local merge target', () => {
 
     expect(screen.getByRole('combobox', { name: 'Target branch' })).toHaveValue('main');
     expect(service.PrepareLocalMergeReview).toHaveBeenCalledExactlyOnceWith('/project', 'checked-out', 'main');
+  });
+
+  it('submits each Git conflict separately even when the controller preview is unavailable', async () => {
+    const controller = 'Mixer.ACD';
+    const xml = 'Mixer.preview/RSLogix5000Content/A.xml';
+    const clean = 'Mixer.preview/RSLogix5000Content/B.xml';
+    const files = [controller, xml, clean].map(path => {
+      const version = (ref: string) => ({ state: 'present', path, ref, fingerprint: ref });
+      return { path, conflicted: path !== clean, base: version('base'), current: version('target'), incoming: version('source'),
+        merged: path === clean ? version('result') : undefined };
+    });
+    service.PrepareLocalMergeReview.mockResolvedValue({ id: 'draft', files });
+    service.ApplyLocalMergeReview.mockResolvedValue({ state: 'applied' });
+    await openReview();
+    fireEvent.click(screen.getByRole('button', { name: controller }));
+    await screen.findAllByText('Preview unavailable');
+    fireEvent.click(screen.getAllByRole('checkbox')[0]);
+    expect(merge()).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: xml }));
+    fireEvent.click((await screen.findAllByRole('checkbox'))[1]);
+    fireEvent.click(merge());
+    await act(async () => { fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Merge' })); });
+    expect(service.ApplyLocalMergeReview).toHaveBeenCalledExactlyOnceWith('/project', 'draft', [
+      { path: controller, side: 'current' }, { path: xml, side: 'incoming' },
+    ]);
   });
 
   it.each(['reopen', 'switch branch'])('gates a saved draft until a fresh check after %s', async action => {

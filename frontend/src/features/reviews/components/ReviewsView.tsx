@@ -51,12 +51,11 @@ function ReviewsView(): JSX.Element {
   } = review.state;
   const { selectFile: selectChangeRequestFile } = review.actions;
 
-  const { ordinaryFiles, previewsByACD } = useMemo(
-    () => groupChangeRequestPreviews(changeRequestFiles, isChangeRequestFilesTruncated),
-    [changeRequestFiles, isChangeRequestFilesTruncated],
+  const { ordinaryFiles, previewsByACD, results } = useMemo(
+    () => groupChangeRequestPreviews(changeRequestFiles, isChangeRequestFilesTruncated, changeRequestMerge),
+    [changeRequestFiles, isChangeRequestFilesTruncated, changeRequestMerge],
   );
   const changedFileTree = useMemo(() => buildChangedFileTree(ordinaryFiles), [ordinaryFiles]);
-  const results = useMemo(() => new Map(changeRequestMerge?.files.map(file => [file.path, file])), [changeRequestMerge]);
   const groupedPreviewCount = changeRequestFiles.length - ordinaryFiles.length;
 
   if (!selectedChangeRequest) {

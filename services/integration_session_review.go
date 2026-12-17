@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -266,22 +265,10 @@ func validateSessionReview(git gitAdminPathRunner, session integrationSession) e
 	return nil
 }
 
-// Group only generated files owned by an ACD. An unrelated file in the
-// preview directory must never be replaced by an ACD choice.
-func reviewOwner(name string, owners map[string]string) string {
-	for dir := path.Dir(name); dir != "." && dir != "/"; dir = path.Dir(dir) {
-		if source := owners[dir]; source != "" && acdpair.Owned(strings.TrimPrefix(name, dir+"/")) {
-			return source
-		}
-	}
-	return name
-}
-
 type reviewInputs struct {
 	trees   [3]*gitACDSnapshot
 	refs    [3]string
 	stages  map[string]map[int]unmergedStage
-	owners  map[string]string
 	renames map[string][3]string
 }
 
@@ -313,36 +300,14 @@ func readReviewInputs(runner *CommandRunner, session integrationSession) (review
 	for _, file := range files {
 		in.stages[file.path] = file.stages
 	}
-	in.owners = make(map[string]string)
 	for i, ref := range in.refs {
 		tree, err := readACDTree(context.Background(), &git, repo, ref)
 		if err != nil {
 			return in, fmt.Errorf(reviewUnreadable)
 		}
 		in.trees[i] = tree
-		for name := range tree.files {
-			if acdpair.SafeSourcePath(name) {
-				root := acdpair.Preview(name)
-				if prev, ok := in.owners[root]; ok && prev != name {
-					// A clean extension rename shares one preview folder across
-					// snapshots. A single tree or a choice still needs one owner.
-					if tree.objects[prev] != "" || in.stages[prev] != nil || in.stages[name] != nil {
-						return in, fmt.Errorf(reviewUnreadable)
-					}
-					if in.trees[0].objects[name] != "" {
-						continue
-					}
-				}
-				in.owners[root] = name
-			}
-		}
 	}
 	in.renames = session.Plan.Renames
-	for name, paths := range in.renames {
-		if reviewOwner(name, in.owners) != name || reviewOwner(paths[0], in.owners) != paths[0] {
-			return in, fmt.Errorf(syncLocations)
-		}
-	}
 	return in, nil
 }
 
@@ -415,44 +380,17 @@ func captureSessionReview(runner *CommandRunner, session *integrationSession, pr
 	if err != nil {
 		return err
 	}
-	files := make(map[string]SessionReviewFile)
+	review := &SessionReview{Revision: stamp, Files: make([]SessionReviewFile, 0, len(prepared.Files))}
 	for _, change := range prepared.Files {
-		name := reviewOwner(change.Path, in.owners)
-		file := files[name]
-		if change.Path == name {
-			file.Path, file.Status, file.PreviousPath = name, change.Status, change.PreviousPath
-			file.Base, file.Current, file.Incoming = change.Base, change.Current, change.Incoming
-			if change.Merged != nil {
-				file.Merged = change.Merged
-			}
+		file := SessionReviewFile{
+			Path: change.Path, Status: change.Status, PreviousPath: change.PreviousPath,
+			Base: change.Base, Current: change.Current, Incoming: change.Incoming, Merged: change.Merged,
+			Conflicted: change.Conflicted,
 		}
-		file.Conflicted = file.Conflicted || change.Conflicted
-		files[name] = file
-	}
-	if prepared.splitsControllerMove(func(name string) string {
-		owner := reviewOwner(name, in.owners)
-		if files[owner].Conflicted && acdpair.Eligible(path.Base(owner)) {
-			return owner
-		}
-		return ""
-	}) {
-		return fmt.Errorf("A file moved into or out of a conflicting controller preview. Resolve the file move separately, then try again.")
-	}
-	review := &SessionReview{Revision: stamp, Files: []SessionReviewFile{}}
-	for name, file := range files {
-		if file.Conflicted || file.Path == "" {
-			// A companion-only change is shown under its owning ACD. Never
-			// expose a merged preview containing an unresolved companion.
-			file.Path = name
-			file.Base = in.version(name, 0, false)
-			file.Current = in.version(name, 1, file.Conflicted)
-			file.Incoming = in.version(name, 2, file.Conflicted)
-			file.Merged = nil
-			if !file.Conflicted {
-				merged := file.Current
-				merged.Ref = prepared.Tree
-				file.Merged = &merged
-			}
+		if change.Conflicted {
+			file.Base = in.version(change.Path, 0, false)
+			file.Current = in.version(change.Path, 1, true)
+			file.Incoming = in.version(change.Path, 2, true)
 		}
 		review.Files = append(review.Files, file)
 	}

@@ -1,11 +1,6 @@
 package services
 
-import (
-	"fmt"
-	"path"
-
-	"iofabrik/internal/acdpair"
-)
+import "fmt"
 
 // Persist only the evidence needed to check an interrupted save. The shared
 // preparation owns Git's private worktree, automatic changes and rename groups.
@@ -36,11 +31,10 @@ func syncPlan(merge *preparedMerge) (*syncPreparation, error) {
 			continue
 		}
 		// A rename/edit has one output path. Never silently combine two
-		// output locations or move a generated preview between ACDs.
+		// output locations in one choice.
 		file := conflict.file
 		old := file.Base.Path
 		if len(conflict.paths) != 2 || old == "" || old == name || file.Status != "renamed" ||
-			acdpair.Eligible(path.Base(old)) || acdpair.Eligible(path.Base(name)) ||
 			!(file.Current.Path == name && file.Incoming.Path == old || file.Incoming.Path == name && file.Current.Path == old) {
 			return nil, fmt.Errorf(syncLocations)
 		}

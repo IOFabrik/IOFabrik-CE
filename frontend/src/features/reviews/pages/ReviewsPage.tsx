@@ -104,8 +104,8 @@ function ReviewsPage(): JSX.Element {
   }, [authorFilter, changeRequestViewerLogin, changeRequests, reviewFilter, searchTerm, sortOrder]);
 
   const { ordinaryFiles } = useMemo(
-    () => groupChangeRequestPreviews(changeRequestFiles, isChangeRequestFilesTruncated),
-    [changeRequestFiles, isChangeRequestFilesTruncated],
+    () => groupChangeRequestPreviews(changeRequestFiles, isChangeRequestFilesTruncated, changeRequestMerge),
+    [changeRequestFiles, isChangeRequestFilesTruncated, changeRequestMerge],
   );
   const selectableFiles = showChangeRequestPreviewFiles ? changeRequestFiles : ordinaryFiles;
   const selectedChangeRequestFile = selectableFiles.find((file) => file.path === selectedChangeRequestFilePath);

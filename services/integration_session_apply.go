@@ -62,33 +62,11 @@ func composeReviewTree(git *CommandRunner, session integrationSession) (string, 
 	if len(chosen) == 0 {
 		return plan.Tree, nil
 	}
-	tracked, ok := readLocalMergeTree(git, repo, plan.Tree)
-	if !ok {
-		return "", fmt.Errorf(reviewUnreadable)
-	}
-	entries := map[string]localMergeEntry{}
-	for name := range tracked {
-		if chosen[reviewOwner(name, in.owners)] != 0 {
-			entries[name] = localMergeEntry{}
-		}
-	}
-	for i := 1; i <= 2; i++ {
-		for name := range in.trees[i].files {
-			if chosen[reviewOwner(name, in.owners)] == i {
-				entries[name] = localMergeEntry{}
-			}
-		}
-	}
-	for name := range entries {
-		owner := reviewOwner(name, in.owners)
-		side := chosen[owner]
+	entries := make(map[string]localMergeEntry, len(chosen))
+	for name, side := range chosen {
 		tree, source := in.trees[side], name
 		if paths, renamed := in.renames[name]; renamed {
 			source = paths[side]
-		}
-		// Deleting a controller also removes any generated files left on that side.
-		if name != owner && tree.objects[owner] == "" {
-			continue
 		}
 		version := tree.objects[source]
 		mode := tree.files[source].Mode

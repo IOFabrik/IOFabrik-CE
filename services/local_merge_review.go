@@ -88,9 +88,6 @@ func (s *IntegrationSessionService) PrepareLocalMergeReview(repoPath, expectedSo
 		return review
 	}
 	prepared, err := prepareTree(runner, repoPath, review.TargetRevision, review.SourceRevision, "")
-	if err == nil {
-		err = prepared.groupLocalControllers(runner, repoPath)
-	}
 	if err != nil {
 		switch err {
 		case errMergeUnrelated:
@@ -574,18 +571,6 @@ func (d *localMergeDraft) resolveTree(runner *CommandRunner, choices []LocalMerg
 		}
 		if version.State == "present" {
 			expected[version.Path] = entry
-			for path, sides := range conflict.preview {
-				item := sides[0]
-				if choice.Side == "incoming" {
-					item = sides[1]
-				}
-				if item.oid != "" {
-					if item.mode != "100644" && item.mode != "100755" {
-						return "", invalid
-					}
-					expected[path] = item
-				}
-			}
 		}
 	}
 	return writeReviewedTree(runner, d.repoPath, d.prepared.Tree, expected)

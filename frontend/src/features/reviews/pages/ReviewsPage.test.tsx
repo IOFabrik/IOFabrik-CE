@@ -830,23 +830,37 @@ describe('ReviewsPage', () => {
     expect(captureFile).toHaveBeenCalledOnce();
   });
 
-  it('keeps a project note conflict selectable when generated previews are hidden', async () => {
-    const path = 'Mixer.preview/notes.txt';
+  it.each([
+    ['Mixer.preview/notes.txt', false],
+    ['Mixer.preview/manifest.json', true],
+    ['Mixer.preview/RSLogix5000Content/Routine.xml', true],
+  ] as const)('keeps a conflict in %s selectable when preview changes are hidden', async (path, previewConflict) => {
     openCapturedReview(path);
-    repoState.changeRequestFiles.push({ path: 'Mixer.ACD', status: 'modified', additions: 1, deletions: 1 });
+    const clean = 'Mixer.preview/.gitattributes';
+    repoState.changeRequestFiles.push(
+      { path: 'Mixer.ACD', status: 'modified', additions: 1, deletions: 1 },
+      { path: clean, status: 'modified', additions: 1, deletions: 1 },
+    );
+    render(<><ReviewsView /><ReviewsPage /></>);
     const version = (ref: string) => ({ state: 'present', ref, path, fingerprint: ref });
     repoState.changeRequestMerge = {
-      conflictCount: 1, files: [{ path, conflict: {
+      conflictCount: 1, files: [{ path: 'Mixer.ACD', previewConflict }, { path, conflict: {
         path, status: 'modified', conflicted: true,
         base: version('common'), current: version('target'), incoming: version('head'),
       } }],
     };
-    render(<><ReviewsView /><ReviewsPage /></>);
-    const note = screen.getByRole('button', { name: path });
-    expect(note).toHaveTextContent('Conflict');
-    expect(note).toHaveAttribute('aria-current', 'true');
-    expect(screen.queryByText('Preview conflict')).not.toBeInTheDocument();
+    updateRepo();
+    const row = screen.getByRole('button', { name: path });
+    expect(row).toHaveTextContent('Conflict');
+    expect(row).toHaveAttribute('aria-current', 'true');
+    expect(screen.queryByRole('button', { name: clean })).not.toBeInTheDocument();
+    expect(screen.getByText(/1 ACD preview file hidden/)).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Mixer.ACD' })).toHaveTextContent(previewConflict ? 'Preview conflict' : /^Mixer\.ACD$/);
     expect(await screen.findAllByTestId('diff-renderer')).toHaveLength(2);
+    showChangeRequestPreviewFiles = true;
+    updateRepo();
+    expect(screen.getByRole('button', { name: path })).toHaveTextContent('Conflict');
+    expect(screen.getByRole('button', { name: 'ACD preview changes (1)' })).toHaveAttribute('aria-expanded', 'false');
   });
 
   it('flags hidden preview conflicts and explains the missing result without blocking Diff', async () => {

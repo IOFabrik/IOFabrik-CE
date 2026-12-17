@@ -126,19 +126,20 @@ func TestRestorePreservesLaterCaseRename(t *testing.T) {
 	}
 }
 
-func TestRestoreControllerAdditionRemovesLaterGeneratedPreview(t *testing.T) {
+func TestRestoreControllerAdditionPreservesLaterGeneratedPreview(t *testing.T) {
 	s, repo := newTestIntegrationService(t), newFeatureBranchRepo(t)
 	selected := commitFileAt(t, repo, "Pump.ACD", "source", "add controller")
 	commitFileAt(t, repo, "Pump.preview/RSLogix5000Content/Routine.xml", "generated", "generate preview")
 	commitFileAt(t, repo, "Pump.preview/notes.txt", "keep", "project notes")
+	preview := revParse(t, repo, "HEAD:Pump.preview")
 	if r := s.StartRestore(repo, selected); !r.Success {
 		t.Fatal(r)
 	}
 	if r := s.FinishSession(s.GetProjectSession(repo).SessionID); !r.Success {
 		t.Fatal(r)
 	}
-	if got := runGitOutput(t, repo, "ls-tree", "-r", "--name-only", "HEAD", "--", "Pump.ACD", "Pump.preview"); got != "Pump.preview/notes.txt\n" {
-		t.Fatal("wrong files after restore", got)
+	if runGitOutput(t, repo, "ls-tree", "HEAD", "--", "Pump.ACD") != "" || revParse(t, repo, "HEAD:Pump.preview") != preview {
+		t.Fatal("undoing the controller addition must preserve the later preview and notes")
 	}
 }
 
