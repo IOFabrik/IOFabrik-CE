@@ -1,6 +1,7 @@
 package services
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -14,6 +15,7 @@ import (
 	"reflect"
 	"sort"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"iofabrik/internal/acdpair"
@@ -489,9 +491,87 @@ func belongsACDComparison(name string, old, current acdComparisonSide) bool {
 	return false
 }
 
+// Hold the original Git identities until both signed snapshots are available.
+// A verified byte change only proves a Git change when conversion is disabled.
+type acdBlobChecks struct {
+	source   string
+	eligible map[string]bool
+	blobs    map[string]string
+	pointers map[string]comparisonStoredPointer
+}
+
+func (g *GitService) acdBlobChecks(request FileComparisonRequest) *acdBlobChecks {
+	if request.Kind != "working" || request.Status != "modified" || request.OldPath != "" || request.WatchLeaseID == "" ||
+		!acdpair.SafeSourcePath(request.Path) || g.runner.readView.replacements.refs != "" {
+		return nil
+	}
+	// Reuse the effective check-attr -a response, including local overrides.
+	_, attrs, ok := strings.Cut(g.runner.readPolicy.attributes, "\x00\x00")
+	if !ok {
+		return nil
+	}
+	root := acdpair.Preview(request.Path) + "/"
+	eligible := map[string]bool{}
+	for attrs != "" {
+		name, rest, _ := strings.Cut(attrs, "\x00")
+		key, rest, _ := strings.Cut(rest, "\x00")
+		var value string
+		value, attrs, ok = strings.Cut(rest, "\x00")
+		if !ok {
+			return nil
+		}
+		if name != request.Path && !(strings.HasPrefix(name, root) && acdpair.Owned(strings.TrimPrefix(name, root))) {
+			continue
+		}
+		switch key {
+		case "text":
+			if _, seen := eligible[name]; !seen {
+				eligible[name] = value == "unset"
+			}
+		case "filter", "eol", "crlf", "ident", "working-tree-encoding":
+			if value != "unset" && !(key == "filter" && value == "lfs" && name == request.Path) {
+				eligible[name] = false
+			}
+		}
+	}
+	return &acdBlobChecks{source: request.Path, eligible: eligible, blobs: map[string]string{}}
+}
+
+// Only skip rediscovery when verified originals independently account for
+// every change in the selected project. Renames, partial inventories, mode-only
+// changes and Git conversion differences keep the general capture path.
+func verifiedACDChanges(source string, old, current acdComparisonSide, files []FileStatus) bool {
+	if old.revision.Status != ACDPreviewVerified || current.revision.Status != ACDPreviewVerified ||
+		old.revision.SourcePath != source || current.revision.SourcePath != source ||
+		old.revision.SourceSHA256 == current.revision.SourceSHA256 || len(old.bytes) != len(current.bytes) {
+		return false
+	}
+	changed := map[string]bool{source: true}
+	for name, previous := range old.bytes {
+		data, ok := current.bytes[name]
+		if !ok {
+			return false
+		}
+		if !bytes.Equal(previous, data) {
+			changed[name] = true
+		}
+	}
+	for _, file := range files {
+		if !belongsACDComparison(file.Path, old, current) && !belongsACDComparison(file.OldPath, old, current) {
+			continue
+		}
+		if file.OldPath != "" || file.Status != "modified" || !changed[file.Path] {
+			return false
+		}
+		delete(changed, file.Path)
+	}
+	return len(changed) == 0
+}
+
 func (g *GitService) captureACDComparison(ctx context.Context, repo string, request FileComparisonRequest, afterRead func()) ACDComparisonCapture {
-	// One bounded parent owns every subprocess and payload read in the query.
-	ctx, cancel := context.WithTimeout(ctx, g.runner.Timeout)
+	// Reading both previews and rechecking the watched files can outlast a
+	// single Git command. Bound the full capture separately from each command.
+	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
 	fail := func() ACDComparisonCapture { return failedACDComparison(acdComparisonRetry) }
 	read, readErr := g.forLocalRead(ctx, repo)
@@ -525,7 +605,8 @@ func (g *GitService) captureACDComparison(ctx context.Context, repo string, requ
 	if err != nil {
 		return fail()
 	}
-	files, err := g.comparisonFilesForRequest(ctx, repo, old, current, request)
+	pending := g.acdBlobChecks(request)
+	files, err := g.comparisonFileCandidates(ctx, repo, old, current, request, pending)
 	if err != nil {
 		if errors.Is(err, errComparisonFilterScope) {
 			return failedACDComparison(comparisonFilterScopeNotice)
@@ -554,15 +635,16 @@ func (g *GitService) captureACDComparison(ctx context.Context, repo string, requ
 	oldAmbiguous, newAmbiguous, newSourceError := selection.oldAmbiguous, selection.newAmbiguous, selection.newSourceError
 	var watchScopes []comparisonWatchScope
 	if request.Kind == "working" {
-		if !g.comparisonPolicyUnchanged(ctx, repo) {
-			return fail()
-		}
 		readPaths := []string{request.Path, request.OldPath, newSource}
 		for _, file := range files {
 			readPaths = append(readPaths, file.Path, file.OldPath)
 		}
-		if err = g.captureReadPolicy(ctx, repo, true, readPaths...); err != nil {
-			return fail()
+		if !g.runner.readPolicy.covers(readPaths) {
+			// Only extend the initial policy if discovery found an extra path.
+			// All captures compare the original policy again before publication.
+			if !g.comparisonPolicyUnchanged(ctx, repo) || g.captureReadPolicy(ctx, repo, true, readPaths...) != nil {
+				return fail()
+			}
 		}
 		if !newUnknown {
 			watchScopes = comparisonRequestedScopes(repo, FileComparisonRequest{Kind: "working", Path: newSource})
@@ -571,10 +653,6 @@ func (g *GitService) captureACDComparison(ctx context.Context, repo string, requ
 	watchFence, watchErr := g.comparisonCaptureWatch(ctx, repo, request, true, watchScopes...)
 	if watchErr != nil {
 		return fail()
-	}
-	watchFence.capturedPair(old, current)
-	if request.Kind == "working" {
-		watchFence.capturedInput("discovery", selection.identity(request.Path, files))
 	}
 	var previousSide acdComparisonSide
 	if oldUnknown {
@@ -599,6 +677,31 @@ func (g *GitService) captureACDComparison(ctx context.Context, repo string, requ
 	}
 	if previousSide.revision.Status == ACDPreviewChanged || currentSide.revision.Status == ACDPreviewChanged {
 		return fail()
+	}
+	verified := watchFence != nil && watchFence.snapshot && verifiedACDChanges(name, previousSide, currentSide, files)
+	if pending != nil && len(pending.blobs) != 0 && (!verified || currentSide.revision.SourceKind != ComparisonSourceFile) {
+		// A mode-only edit or stale preview can leave a Git candidate whose
+		// content is unchanged. Apply the original comparison before publishing.
+		net := files[:0]
+		for _, file := range files {
+			if oid := pending.blobs[file.Path]; oid != "" && file.Status == "modified" && g.matchesComparisonBlob(ctx, repo, file.Path, oid, pending.pointers) {
+				continue
+			}
+			net = append(net, file)
+		}
+		files = net
+		verified = false
+	}
+	if watchFence != nil && watchFence.snapshot && !verified {
+		watchFence.snapshot = false
+		watchFence.inputs = nil
+		if err := watchFence.captureInputs(ctx); err != nil {
+			return fail()
+		}
+	}
+	watchFence.capturedPair(old, current)
+	if request.Kind == "working" {
+		watchFence.capturedInput("discovery", selection.identity(request.Path, files))
 	}
 	if request.Kind == "working" && watchFence != nil {
 		if !newUnknown {
@@ -717,26 +820,28 @@ func (g *GitService) captureACDComparison(ctx context.Context, repo string, requ
 	if err != nil || checkOld != old || checkCurrent != current {
 		return fail()
 	}
-	checkFiles, err := g.comparisonFilesForRequest(ctx, repo, old, current, request)
-	if err != nil {
-		return fail()
-	}
-	// Surface copy metadata is explicit evidence, applied identically at both barriers.
-	if explicitSource {
-		for i := range checkFiles {
-			if checkFiles[i].Path == name {
-				checkFiles[i].OldPath = request.OldPath
-				checkFiles[i].Status = request.Status
+	if watchFence == nil || !watchFence.snapshot {
+		checkFiles, err := g.comparisonFilesForRequest(ctx, repo, old, current, request)
+		if err != nil {
+			return fail()
+		}
+		// Surface copy metadata is explicit evidence, applied identically at both barriers.
+		if explicitSource {
+			for i := range checkFiles {
+				if checkFiles[i].Path == name {
+					checkFiles[i].OldPath = request.OldPath
+					checkFiles[i].Status = request.Status
+				}
 			}
 		}
-	}
-	if !reflect.DeepEqual(files, checkFiles) {
-		return fail()
-	}
-	if request.Kind == "working" && !newUnknown {
-		confirmed := g.captureCurrentACD(ctx, repo, newSource)
-		if !reflect.DeepEqual(currentCapturedRevision, confirmed.revision) {
+		if !reflect.DeepEqual(files, checkFiles) {
 			return fail()
+		}
+		if request.Kind == "working" && !newUnknown {
+			confirmed := g.captureCurrentACD(ctx, repo, newSource)
+			if !reflect.DeepEqual(currentCapturedRevision, confirmed.revision) {
+				return fail()
+			}
 		}
 	}
 	if request.Kind == "working" {

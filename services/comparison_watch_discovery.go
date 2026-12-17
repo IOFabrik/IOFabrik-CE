@@ -62,14 +62,18 @@ func (g *GitService) comparisonDiscoveryInputs(ctx context.Context, repo string,
 	}
 	records := map[string]string{"discovery": selection.identity(request.Path, files)}
 	if !selection.newUnknown {
-		root, status := openWorkingPreviewProject(repo, selection.newSource)
-		if root != nil {
-			status = scanPreviewSiblings(ctx, root, selection.newSource, map[string]fs.FileInfo{})
-			root.Close()
-		}
-		records["siblings:"+selection.newSource] = string(status)
+		records["siblings:"+selection.newSource] = comparisonACDSiblings(ctx, repo, selection.newSource)
 	}
 	return records, nil
+}
+
+func comparisonACDSiblings(ctx context.Context, repo, source string) string {
+	root, status := openWorkingPreviewProject(repo, source)
+	if root != nil {
+		status = scanPreviewSiblings(ctx, root, source, map[string]fs.FileInfo{})
+		root.Close()
+	}
+	return string(status)
 }
 
 // Ancestor sentinels already own the parent watch. Accept only source/preview
