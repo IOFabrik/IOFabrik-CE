@@ -283,8 +283,11 @@ func (s *IntegrationSessionService) checkpointCheckout(session *integrationSessi
 		return err
 	}
 	index := reviewIndexDigest(s.git, repo)
-	if index == "" || validateSessionReview(s.git, *session) != nil {
-		return fmt.Errorf(reviewChanged)
+	if index == "" {
+		return fmt.Errorf(reviewUnreadable)
+	}
+	if err := s.validateLockedReview(*session); err != nil {
+		return err
 	}
 	session.PreparedTree, session.PreparedIndex, session.PreparedFiles = tree, index, files
 	session.State = integrationStateApplying
@@ -298,7 +301,7 @@ func (s *IntegrationSessionService) finishLocked(session integrationSession, exp
 	if session.restoreOnly() {
 		return failedOp(reviewChanged)
 	}
-	if err := validateSessionReview(s.git, session); err != nil {
+	if err := s.validateLockedReview(session); err != nil {
 		return failedOp(err.Error())
 	}
 	if session.MergeIdentity != "" {

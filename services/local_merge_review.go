@@ -123,6 +123,8 @@ func (s *IntegrationSessionService) PrepareLocalMergeReview(repoPath, expectedSo
 }
 
 func (s *IntegrationSessionService) GetLocalMergeReviewStatus(repoPath, reviewID string) LocalMergeReviewStatus {
+	release := sharedRepositoryCoordinator.lockRepo(repoPath)
+	defer release()
 	draft, completed := s.localMergeDraft(repoPath, reviewID)
 	if draft == nil {
 		return localMergeStatus("stale", "expired", "This review has expired. Refresh the review to prepare it again.")
@@ -319,7 +321,16 @@ func (s *IntegrationSessionService) checkLocalMerge(d *localMergeDraft, resultTr
 		return localMergeStatus("stale", "result_unavailable", "The prepared result is unavailable. Refresh the review before merging.")
 	}
 	dirty := func() LocalMergeReviewStatus {
-		return localMergeStatus("blocked", "dirty", "Save or set aside the changes in the open project before merging.")
+		status := localMergeStatus("stale", "dirty", "Your files changed. Save your changes, then refresh the merge review.")
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.localMergeReviews[d.review.ID] == d {
+			s.localMergeReviews[d.review.ID] = &localMergeDraft{repoKey: d.repoKey, completed: &status}
+		} else {
+			// A review opened on dirty files is still useful for inspection.
+			status.State = "blocked"
+		}
+		return status
 	}
 	inProgress := func() LocalMergeReviewStatus {
 		return localMergeStatus("blocked", "operation_in_progress", "Another operation is in progress. Finish or cancel it before merging.")

@@ -877,7 +877,7 @@ func TestSessionReviewResumesPartialCheckoutOnlyWithoutFurtherEdits(t *testing.T
 	}
 }
 
-func TestSyncIsolatedDraftCancelNeverTouchesProject(t *testing.T) {
+func TestSyncIsolatedDraftEditReleasesSaveAfterRestart(t *testing.T) {
 	f := newDefaultSyncFixture(t, true)
 	service := newTestIntegrationService(t)
 	before, remote := f.createConflict(t)
@@ -895,8 +895,13 @@ func TestSyncIsolatedDraftCancelNeverTouchesProject(t *testing.T) {
 	if !service.RecoverSessions().Success || service.FinishSession(id, "incoming").Success {
 		t.Fatal("accepted a changed project")
 	}
-	if !service.CancelSession(id, "draft", "incoming").Success || len(service.ListSessions(f.local)) != 0 {
-		t.Fatal("could not discard draft independently of local changes")
+	if snap := service.GetProjectSession(f.local); snap.SessionID != "" || snap.BlocksSave || snap.Error != "" {
+		t.Fatalf("the stale draft still blocks Save: %+v", snap)
+	}
+	if release, err := service.beginProjectWrite(f.local); err != nil {
+		t.Fatal(err)
+	} else {
+		release()
 	}
 	if data, err := os.ReadFile(filepath.Join(f.local, "shared.txt")); err != nil || string(data) != "my later edit\n" ||
 		mergeInProgress(service.git, f.local) || revParse(t, f.local, "HEAD") != before || revParse(t, f.remote, "release") != remote {

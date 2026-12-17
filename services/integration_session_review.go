@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -53,6 +54,11 @@ func externalOperationInProgress(git gitAdminPathRunner, repo string) bool {
 const reviewChanged = "The project changed outside this review. Restore the original files and branch, then reopen the review."
 const reviewUnreadable = "Could not verify the files for this review. Check the project and try again."
 
+var (
+	errReviewEdited = errors.New(reviewChanged)
+	errDraftCleared = errors.New("Your files changed. Save your changes, then start a new review. Previous choices were cleared.")
+)
+
 // Status alone cannot distinguish edits to an already conflicted file. Include
 // the actual bytes of every unmerged path and the complete staged object list.
 func reviewRevision(git gitAdminPathRunner, repo string) (string, error) {
@@ -73,7 +79,7 @@ func reviewRevision(git gitAdminPathRunner, repo string) (string, error) {
 		code, name := line[:2], line[3:]
 		if !strings.Contains(code, "U") && code != "AA" && code != "DD" {
 			if code[1] != ' ' {
-				return "", fmt.Errorf(reviewChanged)
+				return "", errReviewEdited
 			}
 			continue
 		}
@@ -259,10 +265,35 @@ func validateSessionReview(git gitAdminPathRunner, session integrationSession) e
 		return nil
 	}
 	revision, err := reviewRevision(git, session.OpenProjectPath)
-	if err != nil || revision != session.Review.Revision {
-		return fmt.Errorf(reviewChanged)
+	if err != nil {
+		return err
+	}
+	if revision != session.Review.Revision {
+		return errReviewEdited
 	}
 	return nil
+}
+
+// Only an untouched checkout can be released without recovery. In particular,
+// a Sync can already have a durable checkout plan before Git writes MERGE_HEAD.
+func (session integrationSession) editableDraft() bool {
+	return session.State == integrationStateNeedsDecisions && session.Review != nil &&
+		session.isSyncDraft() && session.PreparedTree == "" && session.PreparedIndex == "" && !session.Cancelling
+}
+
+// Called under the repository writer lease. An edit invalidates all choices.
+// Uncertain reads and changes after checkout began must retain the record.
+func (s *IntegrationSessionService) validateLockedReview(session integrationSession) error {
+	err := validateSessionReview(s.git, session)
+	if err != errReviewEdited || !session.editableDraft() {
+		return err
+	}
+	if s.store.delete(session.SessionID) != nil {
+		return fmt.Errorf(reviewStoreUnavailable)
+	}
+	session.State = integrationStateCancelled
+	s.emit(session)
+	return errDraftCleared
 }
 
 type reviewInputs struct {
@@ -503,14 +534,14 @@ func refreshReviewVersions(git *CommandRunner, session integrationSession) error
 	return nil
 }
 
-func (s *IntegrationSessionService) sessionReview(session integrationSession) SessionReview {
+func (s *IntegrationSessionService) sessionReview(session integrationSession, validation error) SessionReview {
 	if session.restoreOnly() {
 		review := SessionReview{RestoreOnly: true, Files: []SessionReviewFile{}}
 		if session.Cancelling && reviewEnded(s.git, session) {
 			review.Ended = true
 			return review
 		}
-		if err := validateSessionReview(s.git, session); err != nil {
+		if err := validation; err != nil {
 			review.Error, review.Ended = err.Error(), reviewEnded(s.git, session)
 		}
 		return review
@@ -527,7 +558,7 @@ func (s *IntegrationSessionService) sessionReview(session integrationSession) Se
 	if review.Files == nil {
 		review.Files = []SessionReviewFile{}
 	}
-	if err := validateSessionReview(s.git, session); err != nil {
+	if err := validation; err != nil {
 		review.Error = err.Error()
 		review.Ended = reviewEnded(s.git, session)
 	} else if err := refreshReviewVersions(s.git, session); err != nil {
@@ -547,7 +578,7 @@ func (s *IntegrationSessionService) SaveSessionChoice(id, revision, name, choice
 	if session.Review == nil || session.Review.Revision != revision || session.PreparedTree != "" && choice != "select" {
 		return failedOp(reviewChanged)
 	}
-	if err := validateSessionReview(s.git, session); err != nil {
+	if err := s.validateLockedReview(session); err != nil {
 		return failedOp(err.Error())
 	}
 	if choice != "select" {

@@ -86,11 +86,14 @@ func TestRestorePreservesLaterWorkAndRequiresSavedFiles(t *testing.T) {
 		t.Fatal(snap)
 	}
 	writeWorkingFile(t, repo, "later.txt", "pending\n")
-	if s.FinishSession(snap.SessionID).Success || s.GetProjectSession(repo).CanFinish {
-		t.Fatal("saved over a new edit")
+	if r := s.FinishSession(snap.SessionID); r.Success || r.Error != errDraftCleared.Error() || s.GetProjectSession(repo).BlocksSave {
+		t.Fatalf("did not release an edited draft: %+v", r)
 	}
 	writeWorkingFile(t, repo, "later.txt", "keep\n")
-	if r := s.FinishSession(snap.SessionID); !r.Success {
+	if s.FinishSession(snap.SessionID).Success || !s.StartRestore(repo, selected).Success {
+		t.Fatal("expected a fresh review after an edit")
+	}
+	if r := s.FinishSession(s.GetProjectSession(repo).SessionID); !r.Success {
 		t.Fatal(r)
 	}
 	if _, err := os.Stat(filepath.Join(repo, "older.txt")); !os.IsNotExist(err) || revParse(t, repo, "HEAD^") != tip || revParse(t, repo, "HEAD:later.txt") != revParse(t, repo, tip+":later.txt") {

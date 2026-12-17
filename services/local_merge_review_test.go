@@ -280,6 +280,10 @@ func TestLocalMergeReviewRechecksCheckoutAndBothRefs(t *testing.T) {
 		t.Fatalf("changed file was disturbed: %q %v", contents, err)
 	}
 	runGitCmd(t, repo, "restore", "--source=HEAD", "--staged", "--worktree", "shared.txt")
+	if got := service.ApplyLocalMergeReview(repo, review.ID, nil); got.State != "stale" || got.Reason != "dirty" {
+		t.Fatalf("reused a review after an outside edit: %+v", got)
+	}
+	review = service.PrepareLocalMergeReview(repo, "feature", "main")
 	runGitCmd(t, repo, "switch", "-c", "same-revision")
 	if result := service.ApplyLocalMergeReview(repo, review.ID, nil); result.Reason != "checkout_changed" {
 		t.Fatalf("another branch at the same revision was accepted: %+v", result)
@@ -1067,6 +1071,15 @@ func TestLocalMergeReviewChoosesControllerAndXMLSeparately(t *testing.T) {
 			var choices []LocalMergeChoice
 			if tt.acdChoice != "" {
 				choices = append(choices, LocalMergeChoice{Path: "Pump.ACD", Side: tt.acdChoice})
+			}
+			var conflicts []string
+			for _, file := range review.Files {
+				if file.Conflicted {
+					conflicts = append(conflicts, file.Path)
+				}
+			}
+			if len(conflicts) != len(choices)+1 || conflicts[len(choices)] != xml || (tt.acdChoice != "" && conflicts[0] != "Pump.ACD") {
+				t.Fatal("expected a choice for each conflicted path", review.Status, conflicts)
 			}
 			if result := service.ApplyLocalMergeReview(repo, review.ID, choices); result.Reason != "choices_invalid" {
 				t.Fatal("expected a separate XML decision", review.Status, result)
