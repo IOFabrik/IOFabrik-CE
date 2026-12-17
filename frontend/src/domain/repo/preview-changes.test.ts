@@ -1,10 +1,21 @@
 import { describe, expect, it } from 'vitest';
 import type { GitHubChangeRequestFile } from './context/RepoContext.types';
-import { groupACDPreviewChanges } from './preview-changes';
+import { groupACDPreviewChanges, groupChangeRequestPreviews } from './preview-changes';
 
 function change(path: string, status = 'modified', previousPath?: string): GitHubChangeRequestFile {
   return { path, status, previousPath, additions: 0, deletions: 0 };
 }
+
+it('groups only managed Change Request files and keeps moves from user files visible', () => {
+  const acd = change('Plant/Mixer.ACD');
+  const root = 'Plant/Mixer.preview';
+  const managed = ['manifest.json', '.gitattributes', 'RSLogix5000Content/Logic.xml'].map(name => change(`${root}/${name}`));
+  const notes = change(`${root}/notes.txt`);
+  const moved = change(`${root}/RSLogix5000Content/moved.xml`, 'renamed', `${root}/original.xml`);
+  const { ordinaryFiles, previewsByACD } = groupChangeRequestPreviews([acd, ...managed, notes, moved]);
+  expect(ordinaryFiles).toEqual([acd, notes, moved]);
+  expect(previewsByACD.get(acd.path)).toEqual({ root, files: managed });
+});
 
 describe('groupACDPreviewChanges', () => {
   it('matches exact sibling paths and leaves moves across preview boundaries visible', () => {

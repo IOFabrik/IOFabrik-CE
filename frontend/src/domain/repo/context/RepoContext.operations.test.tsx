@@ -13,6 +13,7 @@ const {
   Branches,
   GetMergeState,
   GetConflictedFiles,
+  CreateChangeRequest,
   GetChangeRequest,
   ListChangeRequestFiles,
   EnsureChangeRequestSnapshotsLocal,
@@ -55,6 +56,7 @@ const {
   Branches: vi.fn(),
   GetMergeState: vi.fn(),
   GetConflictedFiles: vi.fn(),
+  CreateChangeRequest: vi.fn(),
   GetChangeRequest: vi.fn(),
   ListChangeRequestFiles: vi.fn(),
   EnsureChangeRequestSnapshotsLocal: vi.fn(),
@@ -155,6 +157,7 @@ vi.mock('../../../../bindings/iofabrik/services/githubservice', () => ({
   RepoClone: vi.fn(),
   RepoCreateFromLocal: vi.fn(),
   ListUserOrganizations: vi.fn(),
+  CreateChangeRequest,
   GetChangeRequest,
   ListChangeRequestFiles,
 }));
@@ -324,6 +327,37 @@ describe('RepoContext project operations', () => {
     vi.mocked(ListDirectoryWithOptions).mockResolvedValue(new DirectoryContents({ entries: [] }));
     vi.mocked(ListSessions).mockResolvedValue([]);
     vi.mocked(GetSessionConflicts).mockResolvedValue(new SessionConflictSnapshot());
+  });
+
+  it('ignores a creation response from a project that has since been closed', async () => {
+    let api: ReturnType<typeof useRepo> | null = null;
+    let finish!: (value: unknown) => void;
+    CreateChangeRequest.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    renderHarness(value => { api = value; });
+    await act(async () => { await api!.openRepo('/tmp/first'); });
+    act(() => { void api!.createChangeRequest({ sourceBranch: 'work', targetBranch: 'main', title: 'Update', body: '' }); });
+    await act(async () => { await api!.openRepo('/tmp/second'); });
+    await act(async () => { finish({ success: true, changeRequest: { number: 42 } }); });
+    expect(GetChangeRequest).not.toHaveBeenCalled();
+    expect(api!.selectedChangeRequest).toBeNull();
+  });
+
+  it('keeps a later selection when a dismissed creation finishes', async () => {
+    let api: ReturnType<typeof useRepo> | null = null;
+    const request = { number: 42, baseRefName: 'main', headRefOid: 'head', isCrossRepository: false };
+    let finish!: (value: unknown) => void;
+    CreateChangeRequest.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    GetChangeRequest.mockResolvedValueOnce({ success: true, changeRequest: request });
+    ListChangeRequestFiles.mockResolvedValueOnce({ success: true, files: [], totalFiles: 0, isTruncated: false });
+    EnsureChangeRequestSnapshotsLocal.mockResolvedValueOnce({ success: false, errorCode: 'snapshot_unavailable' });
+    renderHarness(value => { api = value; });
+    await act(async () => { await api!.openRepo('/tmp/project'); });
+    act(() => { void api!.createChangeRequest({ sourceBranch: 'work', targetBranch: 'main', title: 'Update', body: '' }); });
+    await act(async () => { await api!.selectChangeRequest(42); });
+    await act(async () => { finish({ success: true, changeRequest: { number: 43 } }); });
+    expect(api!.isCreatingChangeRequest).toBe(false);
+    expect(api!.selectedChangeRequest?.number).toBe(42);
+    expect(GetChangeRequest).toHaveBeenCalledTimes(1);
   });
 
   it.each([

@@ -13,6 +13,7 @@ export {
   DiscardFile,
   InitRepo,
   EnsureChangeRequestSnapshotsLocal,
+  PrepareChangeRequestMerge,
   EnsureChangeRequestFileContent,
   ClearChangeRequestSnapshot,
   ClearChangeRequestSnapshots,

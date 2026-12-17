@@ -1,0 +1,247 @@
+package services
+
+import (
+	"bytes"
+	"encoding/base64"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"iofabrik/internal/acdpair"
+)
+
+func TestPrepareChangeRequestMergeUsesCapturedTipsAndGitHubInventory(t *testing.T) {
+	f := newChangeRequestFixture(t)
+	repo := f.AuthorPath
+	runGitCmd(t, repo, "checkout", "-b", "base", f.MergeBaseOID)
+	writeChangeRequestFile(t, repo, "shared.txt", "a\nb\nc\nd\ne\n")
+	writeChangeRequestFile(t, repo, "conflict.txt", "common\n")
+	writeChangeRequestFile(t, repo, "removed.txt", "common\n")
+	writeChangeRequestFile(t, repo, "same.txt", "common\n")
+	base := commitChangeRequestFile(t, repo, "prior.txt", "original\n", "base files")
+
+	runGitCmd(t, repo, "checkout", "-b", "source")
+	writeChangeRequestFile(t, repo, "shared.txt", "source\nb\nc\nd\ne\n")
+	writeChangeRequestFile(t, repo, "same.txt", "shared change\n")
+	runGitCmd(t, repo, "rm", "removed.txt")
+	runGitCmd(t, repo, "mv", "prior.txt", "renamed.txt")
+	head := commitChangeRequestFile(t, repo, "conflict.txt", "source\n", "source changes")
+	runGitCmd(t, repo, "push", "origin", "HEAD:refs/pull/42/head")
+
+	runGitCmd(t, repo, "checkout", "-b", "release", base)
+	writeChangeRequestFile(t, repo, "shared.txt", "a\nb\nc\nd\ntarget\n")
+	writeChangeRequestFile(t, repo, "same.txt", "shared change\n")
+	writeChangeRequestFile(t, repo, "only-target.txt", "target\n")
+	target := commitChangeRequestFile(t, repo, "conflict.txt", "target\n", "target changes")
+	runGitCmd(t, repo, "push", "origin", "release")
+
+	svc := NewGitService()
+	project := f.ConsumerPath
+	writeChangeRequestFile(t, project, "shared.txt", "unsaved work\n")
+	runGitCmd(t, project, "add", "shared.txt")
+	writeChangeRequestFile(t, project, "shared.txt", "working copy\n")
+	index := gitOutput(t, project, "write-tree")
+	captured := svc.EnsureChangeRequestSnapshotsLocal(project, 42, "release", head, false)
+	if !captured.Success || captured.Snapshot.BaseTipOID != target || captured.Snapshot.BaseOID != base {
+		t.Fatalf("capture: %+v", captured)
+	}
+	files := []GitHubChangeRequestFile{
+		{Path: "shared.txt", Status: "modified"},
+		{Path: "same.txt", Status: "modified"},
+		{Path: "removed.txt", Status: "removed"},
+		{Path: "renamed.txt", PreviousPath: "prior.txt", Status: "renamed"},
+		{Path: "conflict.txt", Status: "modified"},
+	}
+	result := svc.PrepareChangeRequestMerge(project, captured.Snapshot, files)
+	if result.Error != "" || result.ConflictCount != 1 || len(result.Files) != len(files) {
+		t.Fatalf("unexpected result: %+v", result)
+	}
+	for i, row := range result.Files {
+		if row.Path != files[i].Path || (i < 4 && row.Merged == nil) {
+			t.Fatalf("wrong GitHub row %d: %+v", i, row)
+		}
+	}
+	tree := result.Files[0].Merged.Ref
+	if got := gitOutput(t, project, "show", tree+":shared.txt"); got != "source\nb\nc\nd\ntarget" {
+		t.Fatalf("missing contributions: %q", got)
+	}
+	if got := gitOutput(t, project, "show", tree+":only-target.txt"); got != "target" {
+		t.Fatalf("missing target-only file: %q", got)
+	}
+	if result.Files[1].Merged.State != "present" || result.Files[1].ContentRef != head ||
+		result.Files[2].Merged.State != "absent" || result.Files[3].Merged.Path != "renamed.txt" {
+		t.Fatalf("unexpected clean files: %+v", result.Files)
+	}
+	conflict := result.Files[4].Conflict
+	if result.Files[4].Merged != nil || conflict == nil || conflict.Current.Ref != target ||
+		conflict.Incoming.Ref != head || conflict.Base.Ref != base {
+		t.Fatalf("wrong conflict evidence: %+v", conflict)
+	}
+	diff := svc.CaptureFileComparison(t.Context(), project, FileComparisonRequest{
+		Kind: "refs", Path: "shared.txt", OldRef: base, NewRef: head,
+	})
+	if diff.HasError || !strings.Contains(diff.NewRevision.Content, "source") || strings.Contains(diff.NewRevision.Content, "target") {
+		t.Fatalf("wrong source diff: %+v", diff)
+	}
+	preview := svc.CaptureFileComparison(t.Context(), project, FileComparisonRequest{
+		Kind: "local-merge", Path: "shared.txt", OldRef: tree, NewRef: tree,
+	})
+	if preview.HasError || preview.NewRevision.Content != "source\nb\nc\nd\ntarget\n" {
+		t.Fatalf("wrong merged content: %+v", preview)
+	}
+	partial := svc.PrepareChangeRequestMerge(project, captured.Snapshot, files[:1])
+	if partial.ConflictCount != 1 || len(partial.Files) != 1 || partial.Files[0].Merged.Ref != tree {
+		t.Fatalf("partial inventory changed the result: %+v", partial)
+	}
+	payload, err := os.ReadFile(filepath.Join(project, "shared.txt"))
+	if err != nil || string(payload) != "working copy\n" || gitOutput(t, project, "write-tree") != index ||
+		gitOutput(t, project, "rev-parse", "HEAD") != f.AdvancedMainOID {
+		t.Fatal("review changed the active checkout")
+	}
+	bad := captured.Snapshot
+	bad.BaseTipOID = head
+	if svc.PrepareChangeRequestMerge(project, bad, files).Error == "" {
+		t.Fatal("accepted the wrong target")
+	}
+	runGitCmd(t, project, "replace", "--graft", head, target)
+	if gitOutput(t, project, "merge-base", head, target) != target {
+		t.Fatal("test graft did not change ordinary merge-base calculation")
+	}
+	reopened := svc.EnsureChangeRequestSnapshotsLocal(project, 42, "release", head, false)
+	if !reopened.Success || reopened.Snapshot.BaseOID != base {
+		t.Fatalf("local replacement changed request history: %+v", reopened)
+	}
+	if !svc.ClearChangeRequestSnapshots(project).Success ||
+		gitOutput(t, project, "for-each-ref", "--format=%(refname)", changeRequestRefPrefix(42)) != "" {
+		t.Fatal("project cleanup left request review refs behind")
+	}
+}
+
+func TestChangeRequestMergeFollowsTargetRenameOverExactSourceCopy(t *testing.T) {
+	f := newChangeRequestFixture(t)
+	repo := f.AuthorPath
+	const original = "1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15\n16\n"
+	const edited = "Source1\nSource2\nSource3\nSource4\nSource5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15\n16\n"
+	base := commitChangeRequestFile(t, repo, "Tuning.txt", original, "Add tuning")
+	head := commitChangeRequestFile(t, repo, "Tuning.txt", edited, "Edit source")
+	runGitCmd(t, repo, "checkout", "-b", "release", base)
+	runGitCmd(t, repo, "mv", "Tuning.txt", "Final.txt")
+	writeChangeRequestFile(t, repo, "Final.txt", strings.Replace(original, "16", "Target", 1))
+	commitChangeRequestFile(t, repo, "Copy.txt", edited, "Rename, edit and add a separate copy")
+	runGitCmd(t, repo, "push", "origin", head+":refs/pull/45/head", "release")
+
+	svc := NewGitService()
+	snapshot := svc.EnsureChangeRequestSnapshotsLocal(f.ConsumerPath, 45, "release", head, false)
+	result := svc.PrepareChangeRequestMerge(f.ConsumerPath, snapshot.Snapshot, []GitHubChangeRequestFile{{Path: "Tuning.txt", Status: "modified"}})
+	if len(result.Files) != 1 || result.Files[0].Merged == nil {
+		t.Fatalf("missing merged file: %+v", result)
+	}
+	file := result.Files[0].Merged
+	if file.Path != "Final.txt" || gitOutput(t, f.ConsumerPath, "show", file.Ref+":"+file.Path) != strings.TrimSuffix(edited, "16\n")+"Target" {
+		t.Fatalf("lost target edit after rename: %+v", file)
+	}
+}
+
+func TestChangeRequestMergeDoesNotInventOneBaseForCrissCrossConflicts(t *testing.T) {
+	f := newChangeRequestFixture(t)
+	repo := f.AuthorPath
+	merge := func(first, second, contents string) string {
+		writeChangeRequestFile(t, repo, "shared.txt", contents)
+		runGitCmd(t, repo, "add", "shared.txt")
+		tree := gitOutput(t, repo, "write-tree")
+		return gitOutput(t, repo, "commit-tree", tree, "-p", first, "-p", second, "-m", "Merge both ancestors")
+	}
+	source := merge(f.HeadOID, f.AdvancedMainOID, "source\n")
+	target := merge(f.AdvancedMainOID, f.HeadOID, "target\n")
+	runGitCmd(t, repo, "push", "origin", source+":refs/pull/44/head", target+":refs/heads/release")
+	svc := NewGitService()
+	snapshot := svc.EnsureChangeRequestSnapshotsLocal(f.ConsumerPath, 44, "release", source, false)
+	result := svc.PrepareChangeRequestMerge(f.ConsumerPath, snapshot.Snapshot, []GitHubChangeRequestFile{{Path: "shared.txt"}})
+	if len(result.Files) != 1 || result.Files[0].Conflict == nil || result.Files[0].Conflict.Base.State != "unavailable" {
+		t.Fatalf("ambiguous base presented as verified: %+v", result)
+	}
+}
+
+func TestChangeRequestLargeTextReturnsOnlySmallExactPatches(t *testing.T) {
+	f := newChangeRequestFixture(t)
+	repo := f.AuthorPath
+	const oldPath, path = "dump[1].csv", "updated[1].csv"
+	shared := strings.Repeat(strings.Repeat("x", 1023)+"\n", 12*1024)
+	base := commitChangeRequestFile(t, repo, oldPath, shared+"before\n", "Large original")
+	runGitCmd(t, repo, "mv", oldPath, path)
+	head := commitChangeRequestFile(t, repo, path, shared+"after\n", "One-line edit")
+	other := commitChangeRequestFile(t, repo, path, "unrelated\n", "Unrelated content")
+	runGitCmd(t, repo, "replace", head, other)
+	svc := NewGitService()
+	got := svc.EnsureChangeRequestFileContent(repo, base, oldPath, head, path)
+	patch := got.FileDiff
+	if !got.Comparable || patch == nil || patch.Status != "renamed" || patch.OldPath != oldPath ||
+		patch.Path != path || len(patch.RawDiff) > 8192 || !strings.Contains(patch.RawDiff, "-before\n+after\n") {
+		t.Fatal("lost the exact small patch for the large renamed file")
+	}
+	if svc.EnsureChangeRequestFileContent(repo, base, oldPath, other, path).FileDiff != nil {
+		t.Fatal("published a truncated oversized patch")
+	}
+}
+
+func TestChangeRequestMediaUsesVerifiedBytesAboveTextLimit(t *testing.T) {
+	fixture := cachedComparisonLFSFixture(t, "default")
+	body := bytes.Repeat([]byte{0xff, 0, 'x'}, 4<<20)
+	digest := acdpair.HashBytes(body)
+	objects := filepath.Dir(filepath.Dir(filepath.Dir(fixture.objects[fixture.oldRef])))
+	object := filepath.Join(objects, digest.SHA256[:2], digest.SHA256[2:4], digest.SHA256)
+	if err := os.MkdirAll(filepath.Dir(object), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(object, body, 0600); err != nil {
+		t.Fatal(err)
+	}
+	pointer := fmt.Sprintf("version https://git-lfs.github.com/spec/v1\noid sha256:%s\nsize %d\n", digest.SHA256, digest.SizeBytes)
+	const name = "valve[1].step"
+	ref := commitChangeRequestFile(t, fixture.repo, name, pointer, "Add model pointer")
+	tree := gitOutput(t, fixture.repo, "rev-parse", ref+"^{tree}")
+	svc := NewGitService()
+	media := svc.ReadChangeRequestMedia(t.Context(), fixture.repo, tree, name)
+	got, err := base64.StdEncoding.DecodeString(media.Data)
+	if err != nil || !media.Success || media.Size != digest.SizeBytes || !bytes.Equal(got, body) {
+		t.Fatalf("wrong captured model: %v, %d bytes, %s", err, media.Size, media.Error)
+	}
+	body[0] = 0
+	if err := os.WriteFile(object, body, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if svc.ReadChangeRequestMedia(t.Context(), fixture.repo, ref, name).Success {
+		t.Fatal("accepted a corrupted LFS cache")
+	}
+	if svc.ReadChangeRequestMedia(t.Context(), fixture.repo, "HEAD", name).Success {
+		t.Fatal("accepted a moving revision")
+	}
+}
+
+func TestChangeRequestMergeRejectsConflictedACDPreviewOutsideListedRows(t *testing.T) {
+	f := newChangeRequestFixture(t)
+	repo := f.AuthorPath
+	preview := "Mixer.preview/RSLogix5000Content"
+	if err := os.MkdirAll(filepath.Join(repo, preview), 0755); err != nil {
+		t.Fatal(err)
+	}
+	path := preview + "/Controller.xml"
+	writeChangeRequestFile(t, repo, path, "before\n")
+	base := commitChangeRequestFile(t, repo, "Mixer.ACD", "before\n", "paired project")
+	runGitCmd(t, repo, "checkout", "-b", "feature")
+	writeChangeRequestFile(t, repo, path, "source\n")
+	head := commitChangeRequestFile(t, repo, "Mixer.ACD", "source\n", "project changes")
+	runGitCmd(t, repo, "push", "origin", "HEAD:refs/pull/43/head")
+	runGitCmd(t, repo, "checkout", "-b", "release", base)
+	commitChangeRequestFile(t, repo, path, "target\n", "preview change")
+	runGitCmd(t, repo, "push", "origin", "release")
+	svc := NewGitService()
+	captured := svc.EnsureChangeRequestSnapshotsLocal(f.ConsumerPath, 43, "release", head, false)
+	result := svc.PrepareChangeRequestMerge(f.ConsumerPath, captured.Snapshot, []GitHubChangeRequestFile{{Path: "Mixer.ACD", Status: "modified"}})
+	if len(result.Files) != 1 || !result.Files[0].PreviewConflict || result.Files[0].Conflict != nil ||
+		result.Files[0].Merged == nil || result.Files[0].Merged.State != "unavailable" {
+		t.Fatalf("expected a blocked ACD preview: %+v", result)
+	}
+}

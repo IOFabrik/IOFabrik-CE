@@ -56,6 +56,8 @@ export {
     BranchList,
     ChangeRequestFileContentResult,
     ChangeRequestFileSide,
+    ChangeRequestMerge,
+    ChangeRequestMergeFile,
     ChangeRequestSnapshot,
     ChangeRequestSnapshotResult,
     CommitDetail,

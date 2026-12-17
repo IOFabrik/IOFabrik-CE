@@ -674,6 +674,16 @@ export function OriginTrackingUpstream(repoPath: string, branch: string): $Cance
 }
 
 /**
+ * PrepareChangeRequestMerge uses the same isolated merge as local review.
+ * A request has no checkout requirement, saved choices or apply session.
+ */
+export function PrepareChangeRequestMerge(repoPath: string, snapshot: $models.ChangeRequestSnapshot, files: $models.GitHubChangeRequestFile[]): $CancellablePromise<$models.ChangeRequestMerge> {
+    return $Call.ByID(530345752, repoPath, snapshot, files).then(($result: any) => {
+        return $$createType25($result);
+    });
+}
+
+/**
  * ProjectCapturedACDPreviewXML derives bounded selected content from the exact
  * bytes already owned by a comparison. It has no filesystem, Git, SDK, cache, or
  * revision lookup, so an older comparison cannot read a newer working file.
@@ -701,6 +711,16 @@ export function Push(repoPath: string): $CancellablePromise<$models.OperationRes
 }
 
 /**
+ * ReadChangeRequestMedia reads a captured blob or its verified local LFS
+ * payload. The current checkout's attributes and smudge filters do not apply.
+ */
+export function ReadChangeRequestMedia(repoPath: string, ref: string, path: string): $CancellablePromise<$models.FileBase64Result> {
+    return $Call.ByID(2531425343, repoPath, ref, path).then(($result: any) => {
+        return $$createType15($result);
+    });
+}
+
+/**
  * ReadFileAtRevision returns the content of a file at a specific git revision.
  * Uses `git show <revision>:<path>` to retrieve the content.
  * The revision can be a commit hash, branch name, tag, HEAD~N, etc.
@@ -708,7 +728,7 @@ export function Push(repoPath: string): $CancellablePromise<$models.OperationRes
  */
 export function ReadFileAtRevision(repoPath: string, filePath: string, revision: string): $CancellablePromise<$models.FileContentResult> {
     return $Call.ByID(3100954298, repoPath, filePath, revision).then(($result: any) => {
-        return $$createType25($result);
+        return $$createType26($result);
     });
 }
 
@@ -718,7 +738,7 @@ export function ReadFileAtRevision(repoPath: string, filePath: string, revision:
  */
 export function ReadFileAtRevisionLarge(repoPath: string, filePath: string, revision: string): $CancellablePromise<$models.FileContentResult> {
     return $Call.ByID(681730373, repoPath, filePath, revision).then(($result: any) => {
-        return $$createType25($result);
+        return $$createType26($result);
     });
 }
 
@@ -956,7 +976,7 @@ export function SetRepoEventBus(bus: $models.RepoEventBus | null): $CancellableP
  */
 export function ShowCommit(repoPath: string, hash: string): $CancellablePromise<$models.CommitDetail> {
     return $Call.ByID(2156221748, repoPath, hash).then(($result: any) => {
-        return $$createType26($result);
+        return $$createType27($result);
     });
 }
 
@@ -1016,7 +1036,7 @@ export function StashDrop(repoPath: string, index: number, confirm: boolean): $C
  */
 export function StashList(repoPath: string): $CancellablePromise<$models.StashEntry[]> {
     return $Call.ByID(1996596753, repoPath).then(($result: any) => {
-        return $$createType28($result);
+        return $$createType29($result);
     });
 }
 
@@ -1102,7 +1122,8 @@ const $$createType21 = $Create.Array($$createType20);
 const $$createType22 = $models.RepoStatus.createFrom;
 const $$createType23 = $models.RemoteBranch.createFrom;
 const $$createType24 = $Create.Array($$createType23);
-const $$createType25 = $models.FileContentResult.createFrom;
-const $$createType26 = $models.CommitDetail.createFrom;
-const $$createType27 = $models.StashEntry.createFrom;
-const $$createType28 = $Create.Array($$createType27);
+const $$createType25 = $models.ChangeRequestMerge.createFrom;
+const $$createType26 = $models.FileContentResult.createFrom;
+const $$createType27 = $models.CommitDetail.createFrom;
+const $$createType28 = $models.StashEntry.createFrom;
+const $$createType29 = $Create.Array($$createType28);
