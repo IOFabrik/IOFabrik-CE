@@ -5,7 +5,7 @@ import { Badge, Button, Input, Select, Table, TableBody, TableCell, TableHead, T
 import Skeleton from '../../../shared/ui/Skeleton';
 import { ICON_SIZES } from '../../../shared/constants';
 import { useLayout, useRepo } from '../../../context';
-import { groupACDPreviewChanges } from '../../../domain/repo/preview-changes';
+import { groupChangeRequestPreviews } from '../../../domain/repo/preview-changes';
 import { openExternalUrl } from '../../../shared/runtime/browser';
 import GitHubDeviceFlowModal from '../../auth/components/GitHubDeviceFlowModal';
 import { useGitHubDeviceFlow } from '../../auth/hooks/useGitHubDeviceFlow';
@@ -104,7 +104,7 @@ function ReviewsPage(): JSX.Element {
   }, [authorFilter, changeRequestViewerLogin, changeRequests, reviewFilter, searchTerm, sortOrder]);
 
   const { ordinaryFiles } = useMemo(
-    () => groupACDPreviewChanges(changeRequestFiles, (file) => file.previousPath, isChangeRequestFilesTruncated),
+    () => groupChangeRequestPreviews(changeRequestFiles, isChangeRequestFilesTruncated),
     [changeRequestFiles, isChangeRequestFilesTruncated],
   );
   const selectableFiles = showChangeRequestPreviewFiles ? changeRequestFiles : ordinaryFiles;
