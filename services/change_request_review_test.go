@@ -112,6 +112,66 @@ func TestChangeRequestReviewOwnsExactCapture(t *testing.T) {
 	}
 }
 
+func TestChangeRequestReviewReleaseAfterWorktreeMove(t *testing.T) {
+	f := newChangeRequestFixture(t)
+	root := t.TempDir()
+	linked := filepath.Join(root, "linked")
+	runGitCmd(t, f.ConsumerPath, "worktree", "add", "--detach", linked, "HEAD")
+	svc := newReviewTestService(t)
+	snapshot := openTestReview(t, svc, linked)
+	marker := svc.requestReviews.open[snapshot.Handle].marker.Name()
+
+	runGitCmd(t, f.ConsumerPath, "worktree", "move", linked, filepath.Join(root, "moved"))
+	runGitCmd(t, f.AuthorPath, "worktree", "add", "--detach", linked, "HEAD")
+	runGitCmd(t, linked, "update-ref", snapshot.HeadRef, "HEAD")
+	replacement := gitOutput(t, linked, "rev-parse", "HEAD")
+	if result := svc.ReleaseChangeRequestReview(linked, snapshot.Handle); !result.Success {
+		t.Fatal(result.Error)
+	}
+	if got := gitOutput(t, linked, "for-each-ref", "--format=%(objectname)", snapshot.HeadRef); got != replacement {
+		t.Error("release modified the replacement repository")
+	}
+	if refs := gitOutput(t, f.ConsumerPath, "for-each-ref", "--format=%(refname)", changeRequestRefPrefix(snapshot.Handle)); refs != "" {
+		t.Errorf("release left review refs in the original repository: %s", refs)
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Error("release left the original review marker")
+	}
+}
+
+func TestChangeRequestReviewReleaseRejectsReplacedCommonDirectory(t *testing.T) {
+	f := newChangeRequestFixture(t)
+	svc := newReviewTestService(t)
+	snapshot := openTestReview(t, svc, f.ConsumerPath)
+	marker := svc.requestReviews.open[snapshot.Handle].marker.Name()
+	moved := f.ConsumerPath + "-moved"
+	if err := os.Rename(f.ConsumerPath, moved); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Skipf("cannot move a directory containing a locked marker: %v", err)
+		}
+		t.Fatal(err)
+	}
+	if err := os.Rename(f.AuthorPath, f.ConsumerPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(marker, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	runGitCmd(t, f.ConsumerPath, "update-ref", snapshot.HeadRef, "HEAD")
+	if svc.ReleaseChangeRequestReview(f.ConsumerPath, snapshot.Handle).Success {
+		t.Error("release accepted a replacement marker with the same name")
+	}
+	if _, err := os.Stat(marker); err != nil || gitOutput(t, f.ConsumerPath, "for-each-ref", "--format=%(objectname)", snapshot.HeadRef) != f.AdvancedMainOID {
+		t.Error("release changed the replacement repository")
+	}
+	if result := svc.RecoverChangeRequestReviews(moved); !result.Success {
+		t.Fatal(result.Error)
+	}
+	if refs := gitOutput(t, moved, "for-each-ref", "--format=%(refname)", changeRequestRefPrefix(snapshot.Handle)); refs != "" {
+		t.Errorf("original review was not recoverable: %s", refs)
+	}
+}
+
 func TestChangeRequestReviewReleaseWaitsForFinalReader(t *testing.T) {
 	project := newChangeRequestFixture(t).ConsumerPath
 	svc := newReviewTestService(t)
