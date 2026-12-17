@@ -189,6 +189,9 @@ func projectACDPreviewXMLMetadata(ctx context.Context, data []byte, selectedPath
 			break
 		}
 		if err != nil {
+			if interrupted := ctx.Err(); interrupted != nil {
+				return "", interrupted
+			}
 			return "", errors.New("the preview metadata XML could not be read")
 		}
 		end := bomSize + decoder.InputOffset()

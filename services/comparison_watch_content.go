@@ -63,6 +63,11 @@ func (f *FileWatcherService) comparisonContentInputs(ctx context.Context, w *com
 			records[name] = value
 		}
 	}
+	return comparisonContentPaths(ctx, w.repo, scopes, records, nil)
+}
+
+// Hash each working path once, including directory and absence markers.
+func comparisonContentPaths(ctx context.Context, repo string, scopes []comparisonWatchScope, records, captured map[string]string) (map[string]string, error) {
 	fileLimit := len(records) + maxComparisonWatchEntries
 	add := func(name string, info fs.FileInfo, readErr error) error {
 		if ctx.Err() != nil {
@@ -85,7 +90,8 @@ func (f *FileWatcherService) comparisonContentInputs(ctx context.Context, w *com
 			records[name] = "directory"
 			return nil
 		}
-		digest, err := comparisonContentFile(ctx, name, info)
+		_, verified := captured[name]
+		digest, err := comparisonContentFile(ctx, name, info, verified)
 		if err != nil {
 			return err
 		}
@@ -95,7 +101,7 @@ func (f *FileWatcherService) comparisonContentInputs(ctx context.Context, w *com
 	for _, scope := range scopes {
 		// Git control files are verified by the Git identity. Never hash arbitrary
 		// refs, index bookkeeping, or lock-file churn as PLC content changes.
-		if scope.admin || scope.path == filepath.Join(w.repo, ".git") {
+		if scope.admin || scope.path == filepath.Join(repo, ".git") {
 			continue
 		}
 		if !scope.recursive {
@@ -137,7 +143,7 @@ func comparisonContentDigest(records map[string]string) string {
 	return hex.EncodeToString(hash.Sum(nil))
 }
 
-func comparisonContentFile(ctx context.Context, name string, before fs.FileInfo) (string, error) {
+func comparisonContentFile(ctx context.Context, name string, before fs.FileInfo, rejectHardlinks bool) (string, error) {
 	if before == nil || !before.Mode().IsRegular() || previewSnapshotReparse(before) {
 		return "", fmt.Errorf("unsafe comparison input")
 	}
@@ -149,6 +155,11 @@ func comparisonContentFile(ctx context.Context, name string, before fs.FileInfo)
 	opened, err := file.Stat()
 	if err != nil || !samePreviewEntry(before, opened) {
 		return "", fmt.Errorf("comparison input changed")
+	}
+	if rejectHardlinks {
+		if linked, err := previewSnapshotHardlink(file, opened); err != nil || linked {
+			return "", fmt.Errorf("unsafe comparison input")
+		}
 	}
 	hash := sha256.New()
 	n, err := io.Copy(hash, io.LimitReader(previewContextReader{ctx, file}, before.Size()+1))

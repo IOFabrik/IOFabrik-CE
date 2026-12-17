@@ -21,6 +21,7 @@ interface TestCapture { label: string; hasError: boolean; watchBaseline?: Watch 
 const capture = vi.fn<(_repo: string, request: { watchLeaseId?: string }) => Promise<TestCapture>>();
 const value = (label: string, leaseId: string) => ({ label, hasError: false, watchBaseline: { ...watches.get(leaseId)! } });
 const options = { repoPath: '/repo', request, capture, prepare, paths };
+const watchedACD = { ...options, watchMode: 'on-change' as const };
 function deferred<T>() {
   let resolve!: (value: T) => void, reject!: (reason: Error) => void;
   const promise = Object.assign(new Promise<T>((done, fail) => { resolve = done; reject = fail; }), { cancel: vi.fn() });
@@ -43,6 +44,66 @@ beforeEach(() => {
 });
 
 describe('frozen captured review lifecycle', () => {
+  it('publishes the prepared ACD while verifying a preview invalidation received before its paths were known', async () => {
+    const loading = deferred<{ label: string }>(), checking = deferred<Watch>();
+    prepare.mockReturnValueOnce(loading.promise);
+    mocks.check.mockReturnValueOnce(checking.promise);
+    const view = renderHook(() => useCapturedPlcReview(watchedACD));
+    await waitFor(() => expect(prepare).toHaveBeenCalledOnce());
+    act(() => invalidate('/repo', 'Projects/Plant.preview/RSLogix5000Content/Routine.xml'));
+    expect(mocks.check).not.toHaveBeenCalled();
+    await act(async () => loading.resolve({ label: 'A' }));
+    expect(view.result.current.value?.label).toBe('A');
+    expect(view.result.current.refreshing).toBe(false);
+    expect(view.result.current.outdated).toBe(false);
+    expect(mocks.check).toHaveBeenCalledWith('lease-1');
+    await act(async () => checking.resolve({ ...watches.get('lease-1')!, changed: true }));
+    expect(view.result.current.outdated).toBe(true);
+    expect(capture).toHaveBeenCalledOnce();
+  });
+
+  it('keeps verified ACD changes and coverage loss across later quiet events during preparation', async () => {
+    const loading = deferred<{ label: string }>();
+    prepare.mockReturnValueOnce(loading.promise);
+    const view = renderHook(() => useCapturedPlcReview(watchedACD));
+    await waitFor(() => expect(prepare).toHaveBeenCalledOnce());
+    const notify = mocks.handlers.get('comparison-watch-changed')!, watch = watches.get('lease-1')!;
+    act(() => {
+      notify({ data: { ...watch, changed: true } });
+      notify({ data: { ...watch, state: 'unavailable' } });
+      notify({ data: watch });
+      invalidate('/repo', 'Other/Unrelated.ACD');
+    });
+    await act(async () => loading.resolve({ label: 'A' }));
+    expect(view.result.current).toMatchObject({ outdated: true, monitoringUnavailable: true });
+    expect(mocks.check).not.toHaveBeenCalled();
+    act(() => view.result.current.refresh());
+    await waitFor(() => expect(view.result.current.refreshing).toBe(false));
+    expect(view.result.current).toMatchObject({ outdated: false, monitoringUnavailable: false });
+    expect(mocks.release).toHaveBeenCalledWith('lease-1');
+    expect(mocks.release).not.toHaveBeenCalledWith('lease-2');
+  });
+
+  it('coalesces focus requests during ACD preparation and discards a late check after refresh', async () => {
+    const loading = deferred<{ label: string }>(), checking = deferred<Watch>();
+    prepare.mockReturnValueOnce(loading.promise);
+    mocks.check.mockReturnValueOnce(checking.promise);
+    const view = renderHook(() => useCapturedPlcReview(watchedACD));
+    await waitFor(() => expect(prepare).toHaveBeenCalledOnce());
+    act(() => { window.dispatchEvent(new Event('focus')); invalidate(); });
+    await act(async () => loading.resolve({ label: 'A' }));
+    expect(view.result.current.value?.label).toBe('A');
+    expect(mocks.check).toHaveBeenCalledOnce();
+    capture.mockImplementationOnce((_repo, next) => Promise.resolve(value('B', next.watchLeaseId!)));
+    act(() => view.result.current.refresh());
+    await waitFor(() => expect(view.result.current.value?.label).toBe('B'));
+    expect(checking.promise.cancel).toHaveBeenCalledOnce();
+    await act(async () => checking.resolve({ ...watches.get('lease-1')!, changed: true }));
+    expect(view.result.current.outdated).toBe(false);
+    expect(mocks.check).toHaveBeenCalledOnce();
+    expect(mocks.release).toHaveBeenCalledWith('lease-1');
+  });
+
   it('disposes prepared models only after replacement or close, preserving failed refreshes', async () => {
     const first = vi.fn(), second = vi.fn();
     const prepareDisposable = vi.fn(async (captured: { label: string }) => ({ label: captured.label,
