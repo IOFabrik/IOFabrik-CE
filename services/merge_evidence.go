@@ -2,6 +2,7 @@ package services
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -40,7 +41,7 @@ type localMergeConflict struct {
 	preview           map[string][2]localMergeEntry
 }
 
-func (p *preparedMerge) captureFiles(runner *CommandRunner, repo string, targetEntries map[string]localMergeEntry, records string) error {
+func (p *preparedMerge) captureFiles(runner *CommandRunner, repo string, targetEntries map[string]localMergeEntry, records string, managePreviews bool) error {
 	target, source, bases := p.Target, p.Source, p.Bases
 	unmerged, err := parseUnmergedEntries(p.Stages)
 	if err != nil {
@@ -55,9 +56,6 @@ func (p *preparedMerge) captureFiles(runner *CommandRunner, repo string, targetE
 	mergedEntries, mergedOK := readLocalMergeTree(runner, repo, p.Tree)
 	if !sourceOK || !mergedOK {
 		return errMergePreparation
-	}
-	if orphanPreviewConflict(unmerged, targetEntries, sourceEntries) {
-		return errMergeLocations
 	}
 	var base string
 	var baseEntries map[string]localMergeEntry
@@ -103,6 +101,33 @@ func (p *preparedMerge) captureFiles(runner *CommandRunner, repo string, targetE
 	relocated := make(map[string]string)
 	if len(p.Stages) > 0 && !p.linkConflictRecords(related, relocated, stages, records) {
 		return errMergeLocations
+	}
+	if managePreviews {
+		fixes, err := controllerPreviewChanges(targetEntries, sourceEntries, mergedEntries, stages, related)
+		if err != nil {
+			return err
+		}
+		if len(fixes) != 0 {
+			tree, failure := writeReviewedTree(runner, repo, p.Tree, fixes)
+			if failure != "" {
+				return errMergePreparation
+			}
+			p.Tree = tree
+			for name, entry := range fixes {
+				if entry.oid == "" {
+					delete(mergedEntries, name)
+				} else {
+					mergedEntries[name] = entry
+				}
+				delete(stages, name)
+			}
+			unmerged = slices.DeleteFunc(unmerged, func(file unmergedPath) bool { _, ok := fixes[file.path]; return ok })
+			p.Stages = slices.DeleteFunc(p.Stages, func(record string) bool {
+				_, name, _ := strings.Cut(record, "\t")
+				_, ok := fixes[name]
+				return ok
+			})
+		}
 	}
 	// A move already present on the target is absent from the result delta.
 	// Keep both branches' rename evidence until controller choices are grouped.
