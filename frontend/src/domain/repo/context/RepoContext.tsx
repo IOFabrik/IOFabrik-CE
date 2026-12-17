@@ -94,6 +94,7 @@ import { ListDirectoryWithOptions } from '../../../../bindings/iofabrik/services
 import { onEvent } from '../../../shared/runtime/events';
 import { CLOSE_ALL_PREVIEW_TABS_EVENT, EXPLORER_PREVIEWS_INVALIDATED_EVENT } from '../../../shared/runtime/explorer-preview-events';
 import { createSyncOutput, formatSyncOutput } from '../lib/sync-output';
+import { reportClosedReview } from '../lib/review-notice';
 import { addRecentFolder } from '../../../shared/utils/recentFolders';
 import { clearViewerCache } from '../../../viewers/registry/viewer-cache';
 import { clearAllTabStates } from '../../../viewers/components/file/l5x';
@@ -350,6 +351,7 @@ export function RepoProvider({ children }: RepoProviderProps) {
             toast.info('Finish or cancel the current review before changing this project.');
             return null;
           }
+          reportClosedReview(session);
         }
         setOperationInProgress(true);
         setOperationLabel(label);
@@ -646,6 +648,7 @@ export function RepoProvider({ children }: RepoProviderProps) {
       setRepoStatus(status as RepoStatus | null);
       setHasRemote(remotes.length > 0);
       setMergeState(state);
+      reportClosedReview(recovery);
       setInitialProjectData({ path, files: directory.entries || [], session: recovery?.sessionId || recovery?.error ? recovery : null });
       setProjectOpening({ status: 'ready', path, error: null });
       setIsLoading(false);

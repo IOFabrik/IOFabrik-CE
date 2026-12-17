@@ -489,6 +489,19 @@ describe('RepoContext project operations', () => {
     expect(api!.historyStatus).toBe('loading');
   });
 
+  it.each(['open', 'save'])('reports an expired review during %s without retaining its Save block', async when => {
+    let api: ReturnType<typeof useRepo>;
+    const notice = new IntegrationSessionSnapshot({ message: 'Save your changes, then start a new review.' });
+    renderHarness(value => { api = value; });
+    if (when === 'open') vi.mocked(GetProjectSession).mockResolvedValueOnce(notice);
+    await act(async () => { await api.openRepo('/tmp/edited-project'); });
+    expect(api!.initialProjectData?.session).toBeNull();
+    if (when === 'save') vi.mocked(GetProjectSession).mockResolvedValueOnce(notice);
+    await act(async () => { expect(await api.commitChanges('Save edited files')).toBe(true); });
+    expect(toast.info).toHaveBeenCalledWith(notice.message, expect.anything());
+    expect(CommitAll).toHaveBeenCalledOnce();
+  });
+
   it('reports unreadable local data as an error and retries the same project', async () => {
     let api: ReturnType<typeof useRepo> | null = null;
     Status.mockRejectedValueOnce(new Error('fatal: private diagnostic'));

@@ -19,7 +19,10 @@ export type MergedReviewResult = { absent: true } | { error: string } | { acd: A
 export function mergedReviewResult(pair: ReviewComparison, unavailable: string): MergedReviewResult {
   if (pair.error) return { error: pair.error };
   const { capture, newSide } = pair.request;
-  if (capture?.kind === 'acd' && capture.value.newRevision.state === 'present') return { acd: capture.value.newRevision };
+  if (capture?.kind === 'acd') {
+    const revision = capture.value.newRevision;
+    return revision.state === 'present' ? { acd: revision } : { error: 'Preview unavailable for this ACD.' };
+  }
   if (newSide?.kind === 'captured-binary') {
     const { base64Data, mimeType, size } = newSide.payload;
     return { media: { success: true, data: base64Data, mimeType, size } };

@@ -860,7 +860,7 @@ describe('ReviewsPage', () => {
     showChangeRequestPreviewFiles = true;
     updateRepo();
     expect(screen.getByRole('button', { name: path })).toHaveTextContent('Conflict');
-    expect(screen.getByRole('button', { name: 'ACD preview changes (1)' })).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.getByRole('button', { name: 'ACD preview changes (1) for Mixer.ACD' })).toHaveAttribute('aria-expanded', 'false');
   });
 
   it('flags hidden preview conflicts and explains the missing result without blocking Diff', async () => {
@@ -928,6 +928,23 @@ describe('ReviewsPage', () => {
     expect(ensureFileContent).toHaveBeenLastCalledWith(repoState.repoPath, '', '', 'target', 'old.png');
     expect(readMedia).toHaveBeenLastCalledWith(repoState.repoPath, 'result-tree', path);
     expect(captureFile).not.toHaveBeenCalled();
+  });
+
+  it('marks a stale merged preview unavailable while keeping the clean controller result', async () => {
+    const path = 'Mixer.ACD';
+    openCapturedReview(path);
+    repoState.changeRequestMerge = {
+      conflictCount: 0, files: [{ path, merged: { path, state: 'present', ref: 'tree', fingerprint: 'result' } }],
+    };
+    render(<ReviewsPage />);
+    expect(await screen.findByTestId('diff-renderer')).toBeVisible();
+    const stale = { state: 'unavailable', status: 'stale', sourceSha256: 'stale-source', files: [] };
+    captureACD.mockResolvedValueOnce({ fileDiffs: [], oldRevision: stale, newRevision: stale });
+    fireEvent.click(screen.getByRole('button', { name: 'Merged Preview' }));
+    expect(await screen.findByText('Preview unavailable for this ACD.')).toBeVisible();
+    expect(screen.queryByText('stale-source')).not.toBeInTheDocument();
+    expect(screen.queryByText('Conflict')).not.toBeInTheDocument();
+    expect(captureACD).toHaveBeenLastCalledWith(repoState.repoPath, expect.objectContaining({ oldRef: 'tree', newRef: 'tree' }));
   });
 
   it('uses the captured ACD identity and signed preview without downloading the original', async () => {

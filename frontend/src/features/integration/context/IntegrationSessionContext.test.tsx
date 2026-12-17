@@ -42,6 +42,7 @@ const saved = new IntegrationSessionSnapshot({
   destinationOid: 'shared-tip', shareDestination: 'company/release', blocksSave: true,
 });
 const empty = new IntegrationSessionSnapshot();
+const restart = 'Your files changed. Save your changes, then start a new review. Previous choices were cleared.';
 const restored = new IntegrationSessionSnapshot({
   ...draft(), updateKind: 'restore', restoreOid: 'selected', state: 'ready', canFinish: true, outstanding: 0,
 });
@@ -93,6 +94,47 @@ describe('IntegrationSessionProvider', () => {
     await act(async () => { fireEvent.focus(window); });
     expect(review.session).toBeNull();
     expect(review.isSaveBlocked).toBe(false);
+    expect(notify.info).not.toHaveBeenCalled();
+  });
+
+  it('keeps the restart notice when an event overtakes the read that closed a draft', async () => {
+    await mount();
+    act(() => review.openReview());
+    let finish!: (value: IntegrationSessionSnapshot) => void;
+    bindings.GetProjectSession.mockReturnValueOnce(new Promise(resolve => { finish = resolve; })).mockResolvedValue(empty);
+    act(() => { void review.refresh(); });
+    await act(async () => { events.get('integrationSession:changed')?.(); });
+    await act(async () => { finish(new IntegrationSessionSnapshot({ message: restart })); });
+    expect(notify.info).toHaveBeenCalledWith(restart, expect.anything());
+    expect(review.session).toBeNull();
+    expect(review.reviewOpen).toBe(false);
+    expect(review.isSaveBlocked).toBe(false);
+    expect(review.readError).toBe('');
+  });
+
+  it.each(['finish', 'choose'])('shows why %s closed a stale draft after the review UI is gone', async action => {
+    bindings.GetProjectSession.mockResolvedValueOnce(action === 'finish' ? restored : draft()).mockResolvedValue(empty);
+    const binding = action === 'finish' ? bindings.FinishSession : bindings.SaveSessionChoice;
+    binding.mockResolvedValueOnce({ success: false, error: restart });
+    await mount();
+    act(() => review.openReview());
+    await act(async () => {
+      if (action === 'finish') await review.finishReview();
+      else await review.saveChoice('stamp', 'logic.txt', 'current', '');
+    });
+    expect(notify.info).toHaveBeenCalledWith(restart, expect.anything());
+    expect(review.session).toBeNull();
+    expect(review.isSaveBlocked).toBe(false);
+    expect(review.reviewOpen).toBe(false);
+  });
+
+  it('does not report a closed review when another window changed the choices', async () => {
+    bindings.SaveSessionChoice.mockResolvedValueOnce({ success: false, error: 'Check the latest choice.' });
+    await mount();
+    await act(async () => { await review.saveChoice('stamp', 'logic.txt', 'current', ''); });
+    expect(notify.info).not.toHaveBeenCalled();
+    expect(review.isSaveBlocked).toBe(true);
+    expect(review.session?.sessionId).toBe('abc');
   });
 
   it('discards a stale read when an event requests a newer snapshot', async () => {

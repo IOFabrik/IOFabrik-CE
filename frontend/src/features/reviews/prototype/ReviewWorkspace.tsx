@@ -296,7 +296,9 @@ export function ReviewWorkspace({ subject: review, loadEvidence, onBack, onTaskO
               <AlertCircle size={ICON_SIZES.sm} className="shrink-0 text-theme-warning" aria-hidden="true" />
               <div>
                 <p className="font-medium">{stale ? 'This review is out of date' : 'Could not load the review'}</p>
-                <p className="text-theme-secondary">{error ?? 'Branch updates aren’t shown in this review yet.'}</p>
+                <p className="text-theme-secondary">{error ?? (review.kind === 'merge'
+                  ? 'Previous choices were cleared. Save any changes, then refresh the review.'
+                  : 'Branch updates aren’t shown in this review yet.')}</p>
               </div>
             </div>
             {refresh && (

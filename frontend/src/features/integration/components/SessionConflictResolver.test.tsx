@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { IntegrationSessionSnapshot, SessionReview } from '../../../../bindings/iofabrik/services/models';
 import SessionConflictResolver from './SessionConflictResolver';
@@ -134,7 +134,7 @@ describe('Session file review', () => {
     fireEvent.click((await screen.findAllByRole('checkbox'))[1]);
     await waitFor(() => expect(save).toBeEnabled());
     expect(api.SaveSessionChoice).toHaveBeenCalledExactlyOnceWith('abc', 'stamp', xml.path, 'incoming', '');
-    fireEvent.click(save);
+    await act(async () => { fireEvent.click(save); });
     expect(api.FinishSession).toHaveBeenCalledExactlyOnceWith('abc', 'current', 'incoming');
   });
 

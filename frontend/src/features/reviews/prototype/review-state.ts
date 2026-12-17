@@ -170,14 +170,17 @@ export function reviewReducer(state: ReviewState, action: ReviewAction): ReviewS
       return update({ ...session, view: { ...session.view, ...action.view } });
     case 'mark-stale':
       return session.evidence && !session.stale && (!action.revision || action.revision === session.evidence.revision)
-        ? update({ ...session, stale: true, checking: Boolean(action.revision && session.checking) }) : state;
+        ? update({ ...session, stale: true, checking: Boolean(action.revision && session.checking),
+          choices: session.subject.kind === 'merge' ? newChoices() : session.choices }) : state;
     case 'start':
       if (action.subjectId !== session.subject.id || action.attempt <= session.attempt) return state;
       return update({ ...session, attempt: action.attempt, checking: true, error: undefined });
     case 'succeeded': {
       if (!session.checking || action.subjectId !== session.subject.id || action.attempt !== session.attempt) return state;
       const sameCheckout = session.evidence?.worktreeId === action.evidence.worktreeId;
-      const previousFiles = new Map(sameCheckout ? session.evidence?.files.map(previous => [previous.id, previous]) : []);
+      // Each local merge preparation starts a new review, even for identical files.
+      const reuseInputs = sameCheckout && session.subject.kind !== 'merge';
+      const previousFiles = new Map(reuseInputs ? session.evidence?.files.map(previous => [previous.id, previous]) : []);
       const restored = session.evidence ? undefined : action.evidence.recovery;
       const choices = newChoices();
       for (const next of action.evidence.files) {
@@ -188,7 +191,7 @@ export function reviewReducer(state: ReviewState, action: ReviewAction): ReviewS
         }
       }
       const selection = action.evidence.files.find(next => next.id === (session.selectedFileId ?? restored?.selectedFileId));
-      const inputsUnchanged = sameCheckout && selection !== undefined && sameInputs(file, selection);
+      const inputsUnchanged = reuseInputs && selection !== undefined && sameInputs(file, selection);
       return update({
         ...session,
         evidence: action.evidence,

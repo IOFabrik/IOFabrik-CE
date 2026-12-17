@@ -32,7 +32,7 @@ describe('shared review prototype', () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
 
-  it('keeps choices and Raw acknowledgment only within the same checkout', async () => {
+  it('starts each local merge with fresh choices and Raw acknowledgment, even in the same checkout', async () => {
     const subjectId = 'merge-main';
     const evidence = await fixture(subjectId);
     let state = reviewReducer(initialReviewState, { type: 'open', subject: subject(subjectId) });
@@ -46,8 +46,8 @@ describe('shared review prototype', () => {
     state = reviewReducer(state, { type: 'set-view', view: { rawOpened: true, mode: 'raw' } });
     state = reviewReducer(state, { type: 'choose', side: 'current', checked: true });
     refresh(2, 'original');
-    expect(current(state).choices.settings).toBe('current');
-    expect(current(state).view.rawOpened).toBe(true);
+    expect(current(state).choices.settings).toBeUndefined();
+    expect(current(state).view.rawOpened).toBe(false);
     refresh(3, 'replacement');
     expect(current(state).choices.settings).toBeUndefined();
     expect(current(state).view.rawOpened).toBe(false);
@@ -132,7 +132,7 @@ describe('shared review prototype', () => {
     expect(current(state).choices[conflict.id]).toBeUndefined();
   });
 
-  it('keeps stale evidence and the active view after failure, then replaces evidence and rechecks inputs together', async () => {
+  it('clears stale merge choices immediately and keeps them cleared through a failed refresh', async () => {
     const id = 'merge-main';
     let state = await open(id);
     state = reviewReducer(state, { type: 'select-file', fileId: 'settings' });
@@ -143,13 +143,14 @@ describe('shared review prototype', () => {
     const before = current(state);
 
     state = reviewReducer(state, { type: 'mark-stale' });
+    expect(current(state).choices).toEqual({});
     state = reviewReducer(state, { type: 'start', subjectId: id, attempt: 2 });
     await expect(fixture(id, 1)).rejects.toThrow('Could not refresh the review.');
     state = reviewReducer(state, { type: 'failed', subjectId: id, attempt: 2, error: 'Could not refresh the review.' });
     expect(current(state)).toMatchObject({ stale: true, selectedFileId: 'interlocks' });
     expect(current(state).evidence).toBe(before.evidence);
     expect(current(state).view).toBe(before.view);
-    expect(current(state).choices).toBe(before.choices);
+    expect(current(state).choices).toEqual({});
     expect(reviewReducer(state, { type: 'choose', side: 'current', checked: true })).toBe(state);
 
     state = reviewReducer(state, { type: 'start', subjectId: id, attempt: 3 });
@@ -159,10 +160,9 @@ describe('shared review prototype', () => {
     expect(current(state)).toMatchObject({
       stale: false,
       selectedFileId: 'interlocks',
-      choices: { settings: 'current' },
       view: { mode: 'raw', selection: 'Main', rawOpened: false },
     });
-    expect(current(state).choices.interlocks).toBeUndefined();
+    expect(current(state).choices).toEqual({});
     expect(evidence.files.find(file => file.id === 'mixer')?.merged)
       .not.toEqual(before.evidence?.files.find(file => file.id === 'mixer')?.merged);
   });

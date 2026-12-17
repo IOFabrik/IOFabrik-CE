@@ -7,6 +7,7 @@ import {
 } from '../../../../bindings/iofabrik/services/integrationsessionservice';
 import type { IntegrationSessionSnapshot, OperationResult } from '../../../../bindings/iofabrik/services/models';
 import { useRepo } from '../../../context';
+import { reportClosedReview, showClosedReview } from '../../../domain/repo/lib/review-notice';
 import { onEvent } from '../../../shared/runtime/events';
 import { EXPLORER_PREVIEWS_INVALIDATED_EVENT } from '../../../shared/runtime/explorer-preview-events';
 
@@ -89,8 +90,11 @@ export function IntegrationSessionProvider({ children }: { children: ReactNode }
   const refresh = useCallback(async () => {
     if (!repoPath || owner.current !== repoPath) return;
     const requested = ++generation.current;
+    const previous = current.current;
     try {
       const next = await GetProjectSession(repoPath);
+      // Closing a draft can trigger a newer, empty read before this reply arrives.
+      if (owner.current === repoPath && (!current.current || current.current === previous)) reportClosedReview(next);
       if (requested !== generation.current) return;
       install(next.sessionId || next.error ? next : null);
     } catch {
@@ -120,8 +124,9 @@ export function IntegrationSessionProvider({ children }: { children: ReactNode }
     inFlight.current = request;
     generation.current++;
     setIsBusy(true);
+    let result: OperationResult | null = null;
     try {
-      const result = await action(session?.sessionId || '').catch(() => null);
+      result = await action(session?.sessionId || '').catch(() => null);
       if (inFlight.current !== request) return null;
       if (changesProject) {
         window.dispatchEvent(new CustomEvent(EXPLORER_PREVIEWS_INVALIDATED_EVENT, { detail: { repoPath } }));
@@ -135,6 +140,9 @@ export function IntegrationSessionProvider({ children }: { children: ReactNode }
       if (inFlight.current === request) {
         await refresh();
         if (inFlight.current === request) {
+          if (session?.cancelAction === 'draft' && !current.current && result?.error && !result.success) {
+            showClosedReview(result.error);
+          }
           inFlight.current = undefined;
           setIsBusy(false);
         }

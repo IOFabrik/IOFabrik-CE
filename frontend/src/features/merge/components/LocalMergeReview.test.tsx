@@ -45,6 +45,7 @@ describe('local merge target', () => {
     vi.resetAllMocks();
     repo.projectDefaultBranch = { identity: 'known', effectiveBranch: 'main' };
     repo.repoStatus.branch = 'old-status';
+    repo.repoStatus.hasChanges = false;
     service.GetLocalMergeBranches.mockResolvedValue({ sourceBranch: 'checked-out', targets: ['main', 'release'] });
     service.PrepareLocalMergeReview.mockResolvedValue({ id: 'draft', files: [] });
     service.GetLocalMergeReviewStatus.mockResolvedValue({ state: 'ready' });
@@ -84,6 +85,30 @@ describe('local merge target', () => {
     expect(service.ApplyLocalMergeReview).toHaveBeenCalledExactlyOnceWith('/project', 'draft', [
       { path: controller, side: 'current' }, { path: xml, side: 'incoming' },
     ]);
+  });
+
+  it('clears local choices after an edit even when the new review has identical versions', async () => {
+    const path = 'logic.txt';
+    const version = (ref: string) => ({ state: 'present', path, ref, fingerprint: ref });
+    const files = [{ path, conflicted: true, base: version('base'), current: version('target'), incoming: version('source') }];
+    service.PrepareLocalMergeReview.mockResolvedValueOnce({ id: 'draft', worktreeId: 'original', files })
+      .mockResolvedValueOnce({ id: 'fresh', worktreeId: 'original', files });
+    const { rerender } = await openReview();
+    fireEvent.click(screen.getByRole('button', { name: path }));
+    fireEvent.click((await screen.findAllByRole('checkbox'))[0]);
+    expect(merge()).toBeEnabled();
+    service.GetLocalMergeReviewStatus.mockResolvedValueOnce({ state: 'stale', reason: 'dirty' });
+    repo.repoStatus.hasChanges = true;
+    await act(async () => { rerender(<LocalMergeReview {...props} />); });
+    expect(screen.getByText(/Previous choices were cleared/)).toBeVisible();
+    expect(merge()).toBeDisabled();
+    repo.repoStatus.hasChanges = false;
+    await act(async () => { rerender(<LocalMergeReview {...props} />); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Refresh review' })); });
+    expect(service.GetLocalMergeReviewStatus).toHaveBeenLastCalledWith('/project', 'fresh');
+    expect(screen.getAllByRole('checkbox')[0]).not.toBeChecked();
+    expect(merge()).toBeDisabled();
+    expect(service.ApplyLocalMergeReview).not.toHaveBeenCalled();
   });
 
   it.each(['reopen', 'switch branch'])('gates a saved draft until a fresh check after %s', async action => {
