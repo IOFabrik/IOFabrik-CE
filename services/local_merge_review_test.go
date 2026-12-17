@@ -921,6 +921,23 @@ func TestLocalMergeReviewCapturesBinaryMediaWithoutTextConversion(t *testing.T) 
 	}
 }
 
+func TestLocalMergeReviewRejectsTargetMoveIntoConflictingPreview(t *testing.T) {
+	repo, service := newFeatureBranchRepo(t), newTestIntegrationService(t)
+	commitFileAt(t, repo, "Pump.ACD", "base\n", "base")
+	commitFileAt(t, repo, "notes.xml", "<Routine/>\n", "original notes")
+	runGitCmd(t, repo, "branch", "target")
+	commitFileAt(t, repo, "Pump.ACD", "incoming\n", "incoming")
+	runGitCmd(t, repo, "switch", "target")
+	runGitCmd(t, repo, "rm", "notes.xml")
+	commitFileAt(t, repo, "Pump.preview/RSLogix5000Content/Routine.xml", "<Routine/>\n", "move into preview")
+	target := commitFileAt(t, repo, "Pump.ACD", "current\n", "current")
+	runGitCmd(t, repo, "switch", "feature")
+	review := service.PrepareLocalMergeReview(repo, "feature", "target")
+	if review.Status.State != "blocked" || revParse(t, repo, "target") != target {
+		t.Fatalf("offered a choice that could drop the moved file: %+v", review.Status)
+	}
+}
+
 func TestLocalMergeReviewKeepsControllerAndGeneratedFilesTogether(t *testing.T) {
 	for _, scenario := range []string{"current", "incoming", "preview only"} {
 		t.Run(scenario, func(t *testing.T) {

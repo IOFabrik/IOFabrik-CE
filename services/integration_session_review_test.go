@@ -217,6 +217,42 @@ func TestSessionReviewChoiceIncludesOnlyOwnedPreviewFiles(t *testing.T) {
 	}
 }
 
+func TestSessionReviewRejectsMovesAcrossControllerChoices(t *testing.T) {
+	const controller = "Pump.ACD"
+	const generated = "Pump.preview/RSLogix5000Content/Routine.xml"
+	const notes = "notes.xml"
+	for _, action := range []string{"sync", "restore"} {
+		t.Run(action, func(t *testing.T) {
+			s := newTestIntegrationService(t)
+			f := newDefaultSyncFixture(t, true)
+			commitFileAt(t, f.local, controller, "base\n", "base")
+			commitFileAt(t, f.local, generated, "<Routine/>\n", "original routine")
+			var selected string
+			if action == "sync" {
+				runGitCmd(t, f.local, "push", "company", "HEAD:release")
+				runGitCmd(t, f.peer, "pull", "--ff-only")
+				runGitCmd(t, f.peer, "mv", generated, notes)
+				commitFileAt(t, f.peer, controller, "incoming\n", "move out of preview")
+				runGitCmd(t, f.peer, "push", "origin", "release")
+			} else {
+				runGitCmd(t, f.local, "mv", generated, notes)
+				selected = commitFileAt(t, f.local, controller, "selected\n", "undo moves into preview")
+			}
+			tip := commitFileAt(t, f.local, controller, "current\n", "conflicting controller")
+			var message string
+			if action == "sync" {
+				message = NewProgressService(s).syncCurrentBranch(f.local, "review").Error
+			} else {
+				message = s.StartRestore(f.local, selected).Error
+			}
+			if !strings.Contains(message, "controller preview") || s.GetProjectSession(f.local).SessionID != "" || revParse(t, f.local, "HEAD") != tip ||
+				runGitOutput(t, f.local, "status", "--porcelain") != "" {
+				t.Fatalf("offered a choice that splits a rename or changed the project: %q", message)
+			}
+		})
+	}
+}
+
 func TestSessionReviewCanChooseConfirmedDeletion(t *testing.T) {
 	service := newTestIntegrationService(t)
 	f := newDefaultSyncFixture(t, true)

@@ -422,6 +422,15 @@ func captureSessionReview(runner *CommandRunner, session *integrationSession, pr
 		file.Conflicted = file.Conflicted || change.Conflicted
 		files[name] = file
 	}
+	if prepared.splitsControllerMove(func(name string) string {
+		owner := reviewOwner(name, in.owners)
+		if files[owner].Conflicted && acdpair.Eligible(path.Base(owner)) {
+			return owner
+		}
+		return ""
+	}) {
+		return fmt.Errorf("A file moved into or out of a conflicting controller preview. Resolve the file move separately, then try again.")
+	}
 	review := &SessionReview{Revision: stamp, Files: []SessionReviewFile{}}
 	for name, file := range files {
 		if file.Conflicted || file.Path == "" {
