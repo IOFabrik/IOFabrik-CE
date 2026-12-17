@@ -16,7 +16,7 @@ func (s *IntegrationSessionService) prepareReviewTree(session integrationSession
 	if err != nil {
 		return "", err
 	}
-	if err := checkReviewAdditions(s.git, session.OpenProjectPath, tree); err != nil {
+	if err := checkReviewCheckout(s.git, session.OpenProjectPath, tree); err != nil {
 		return "", err
 	}
 	return tree, nil
@@ -112,25 +112,29 @@ func composeReviewTree(git *CommandRunner, session integrationSession) (string, 
 	return strings.TrimSpace(tree.Stdout), nil
 }
 
-// read-tree can overwrite ignored files. Compare the destination with the
-// current index, then check every incoming path and its parent directories.
-func checkReviewAdditions(git gitAdminPathRunner, repo, tree string) error {
+// Check both directions before writing any file. Cancellation must be able
+// to verify the installed files, and read-tree can overwrite ignored files.
+func checkReviewCheckout(git gitAdminPathRunner, repo, tree string) error {
 	// The comparison runs from the destination to the current index, so A
 	// paths will disappear and D paths will be checked out.
-	diff := git.RunGit(repo, "diff", "--cached", "--no-ext-diff", "--no-renames", "--name-status", "--diff-filter=ADU", "-z", tree, "--")
+	diff := git.RunGit(repo, "diff", "--cached", "--no-ext-diff", "--no-renames", "--raw", "-z", tree, "--")
 	if !diff.Success {
 		return fmt.Errorf(reviewUnreadable)
 	}
 	removed := map[string]bool{}
 	var added []string
 	for fields := diff.Stdout; fields != ""; {
-		status, rest, ok := strings.Cut(fields, "\x00")
+		header, rest, ok := strings.Cut(fields, "\x00")
 		name, remaining, complete := strings.Cut(rest, "\x00")
+		record := strings.Fields(header)
 		file := filepath.FromSlash(name)
-		if !ok || !complete || !filepath.IsLocal(file) {
+		if !ok || !complete || len(record) != 5 || !filepath.IsLocal(file) {
 			return fmt.Errorf(reviewUnreadable)
 		}
-		switch status {
+		if record[0] == ":120000" || record[1] == "120000" {
+			return fmt.Errorf("This update changes a symbolic link. Complete it in Git before trying again.")
+		}
+		switch record[4] {
 		case "A":
 			removed[file] = true
 		case "D":
@@ -306,7 +310,7 @@ func (s *IntegrationSessionService) applyReviewTree(session integrationSession, 
 	if err := validateSessionReview(s.git, session); err != nil {
 		return err
 	}
-	if err := checkReviewAdditions(draft, repo, destination); err != nil {
+	if err := checkReviewCheckout(draft, repo, destination); err != nil {
 		return err
 	}
 	if !draft.RunGit(repo, "read-tree", "-m", "-u", strings.TrimSpace(baseline.Stdout), destination).Success ||
@@ -427,7 +431,7 @@ func (s *IntegrationSessionService) startPreparedMerge(session *integrationSessi
 	if err := cleanForReview(s.git, repo); err != nil {
 		return err
 	}
-	if err := checkReviewAdditions(s.git, repo, session.PreparedTree); err != nil {
+	if err := checkReviewCheckout(s.git, repo, session.PreparedTree); err != nil {
 		return err
 	}
 	message := "IOFabrik Sync " + session.SessionID

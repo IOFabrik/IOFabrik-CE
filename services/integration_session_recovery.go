@@ -129,7 +129,7 @@ func (s *IntegrationSessionService) beginCheckoutCancellation(session *integrati
 	if tree == "" {
 		return fmt.Errorf(reviewUnreadable)
 	}
-	if err := checkReviewAdditions(s.git, repo, tree); err != nil {
+	if err := checkReviewCheckout(s.git, repo, tree); err != nil {
 		return err
 	}
 	return s.checkpointCheckout(session, tree)

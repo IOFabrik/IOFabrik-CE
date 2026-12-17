@@ -181,7 +181,7 @@ func (s *IntegrationSessionService) prepareSync(session *integrationSession, run
 		if tree == "" {
 			return false, fmt.Errorf(reviewUnreadable)
 		}
-		if err := checkReviewAdditions(s.git, repo, tree); err != nil {
+		if err := checkReviewCheckout(s.git, repo, tree); err != nil {
 			return false, err
 		}
 		files, err := pendingReviewFiles(s.git, repo, tree)

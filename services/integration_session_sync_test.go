@@ -1614,6 +1614,40 @@ func checkInterruptedSyncCancellation(t *testing.T, s *IntegrationSessionService
 	}
 }
 
+func TestSyncFastForwardRejectsChangedLinksBeforeCheckout(t *testing.T) {
+	for _, path := range []string{"new-link", "shared.txt"} {
+		t.Run(path, func(t *testing.T) {
+			f := newDefaultSyncFixture(t, true)
+			s := newTestIntegrationService(t)
+			before := revParse(t, f.local, "HEAD")
+			// Write the peer's tree directly so this also tests core.symlinks=false.
+			runGitCmd(t, f.peer, "update-index", "--add", "--cacheinfo", "120000", revParse(t, f.peer, "HEAD:shared.txt"), path)
+			runGitCmd(t, f.peer, "commit", "-m", "incoming link")
+			runGitCmd(t, f.peer, "push", "origin", "release")
+			result := NewProgressService(s).syncCurrentBranch(f.local, "link")
+			if result.Success || !strings.Contains(result.Error, "symbolic link") || len(s.ListSessions(f.local)) != 0 ||
+				revParse(t, f.local, "HEAD") != before || runGitOutput(t, f.local, "status", "--porcelain") != "" {
+				t.Fatal("expected a refusal before checkout", result)
+			}
+		})
+	}
+}
+
+func TestSyncFastForwardLeavesUnchangedLinksAlone(t *testing.T) {
+	f := newDefaultSyncFixture(t, true)
+	runGitCmd(t, f.local, "update-index", "--add", "--cacheinfo", "120000", revParse(t, f.local, "HEAD:shared.txt"), "existing-link")
+	runGitCmd(t, f.local, "restore", "--worktree", "--", "existing-link")
+	runGitCmd(t, f.local, "commit", "-m", "existing link")
+	runGitCmd(t, f.local, "push", "company", "release")
+	runGitCmd(t, f.peer, "pull", "--ff-only")
+	tip := commitFileAt(t, f.peer, "ordinary.txt", "incoming", "ordinary file")
+	runGitCmd(t, f.peer, "push", "origin", "release")
+	result := NewProgressService(newTestIntegrationService(t)).syncCurrentBranch(f.local, "unchanged link")
+	if !result.Success || revParse(t, f.local, "HEAD") != tip {
+		t.Fatal(result)
+	}
+}
+
 func TestSyncFastForwardInterruptedBeforeRefUpdate(t *testing.T) {
 	for _, step := range []string{"installed", "partial", "outside edit", "during-cancel", "edit-during-cancel"} {
 		t.Run(step, func(t *testing.T) {
