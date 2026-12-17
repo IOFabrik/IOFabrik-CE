@@ -104,7 +104,7 @@ func newChangeRequestFixture(t *testing.T) changeRequestFixture {
 
 func TestEnsureChangeRequestSnapshotsLocal_UsesMergeBaseNotBranchTip(t *testing.T) {
 	fixture := newChangeRequestFixture(t)
-	svc := NewGitService()
+	svc := newReviewTestService(t)
 
 	result := svc.EnsureChangeRequestSnapshotsLocal(fixture.ConsumerPath, 12, "main", fixture.HeadOID, false)
 	if !result.Success {
@@ -135,7 +135,7 @@ func TestEnsureChangeRequestSnapshotsLocal_UsesMergeBaseNotBranchTip(t *testing.
 
 func TestEnsureChangeRequestSnapshotsLocal_DetectsStaleHead(t *testing.T) {
 	fixture := newChangeRequestFixture(t)
-	svc := NewGitService()
+	svc := newReviewTestService(t)
 
 	result := svc.EnsureChangeRequestSnapshotsLocal(
 		fixture.ConsumerPath, 12, "main", "0000000000000000000000000000000000000000", false)
@@ -146,6 +146,9 @@ func TestEnsureChangeRequestSnapshotsLocal_DetectsStaleHead(t *testing.T) {
 	if result.ErrorCode != GitHubChangeRequestErrorSnapshotStale {
 		t.Errorf("Expected snapshot_stale, got %s", result.ErrorCode)
 	}
+	if refs := gitOutput(t, fixture.ConsumerPath, "for-each-ref", "--format=%(refname)", changeRequestRefNamespace); refs != "" {
+		t.Fatalf("failed capture left temporary refs: %s", refs)
+	}
 	if result.ObservedHeadOID != fixture.HeadOID {
 		t.Errorf("Expected observed head %s, got %s", fixture.HeadOID, result.ObservedHeadOID)
 	}
@@ -153,7 +156,7 @@ func TestEnsureChangeRequestSnapshotsLocal_DetectsStaleHead(t *testing.T) {
 
 func TestEnsureChangeRequestSnapshotsLocal_AcceptsEmptyExpectedHead(t *testing.T) {
 	fixture := newChangeRequestFixture(t)
-	svc := NewGitService()
+	svc := newReviewTestService(t)
 
 	result := svc.EnsureChangeRequestSnapshotsLocal(fixture.ConsumerPath, 12, "main", "", false)
 	if !result.Success {
@@ -163,7 +166,7 @@ func TestEnsureChangeRequestSnapshotsLocal_AcceptsEmptyExpectedHead(t *testing.T
 
 func TestEnsureChangeRequestSnapshotsLocal_RejectsCrossRepository(t *testing.T) {
 	fixture := newChangeRequestFixture(t)
-	svc := NewGitService()
+	svc := newReviewTestService(t)
 
 	result := svc.EnsureChangeRequestSnapshotsLocal(fixture.ConsumerPath, 12, "main", fixture.HeadOID, true)
 	if result.Success {
@@ -180,9 +183,42 @@ func TestEnsureChangeRequestSnapshotsLocal_RejectsCrossRepository(t *testing.T) 
 	}
 }
 
+func TestEnsureChangeRequestSnapshotsLocal_LeavesSyncInputsAlone(t *testing.T) {
+	f := newChangeRequestFixture(t)
+	repo := f.ConsumerPath
+	runGitCmd(t, repo, "fetch", "origin", "main")
+	runGitCmd(t, repo, "config", "fetch.prune", "true")
+	runGitCmd(t, repo, "update-ref", "refs/remotes/origin/kept", f.AdvancedMainOID)
+	fetchHead := filepath.Join(repo, ".git", "FETCH_HEAD")
+	before, err := os.ReadFile(fetchHead)
+	if err != nil {
+		t.Fatal(err)
+	}
+	advanced := commitChangeRequestFile(t, f.AuthorPath, "next.txt", "latest\n", "Advance main")
+	runGitCmd(t, f.AuthorPath, "push", "origin", "main")
+	svc := newReviewTestService(t)
+	for _, expected := range []string{f.AdvancedMainOID, f.HeadOID} {
+		result := svc.EnsureChangeRequestSnapshotsLocal(repo, 12, "main", expected, false)
+		if expected == f.HeadOID && (!result.Success || result.Snapshot.BaseTipOID != advanced) {
+			t.Fatalf("private review missed the new target: %+v", result)
+		}
+		if expected != f.HeadOID && result.ErrorCode != GitHubChangeRequestErrorSnapshotStale {
+			t.Fatalf("expected a stale review, got %+v", result)
+		}
+		for _, branch := range []string{"main", "kept"} {
+			if gitOutput(t, repo, "rev-parse", "refs/remotes/origin/"+branch) != f.AdvancedMainOID {
+				t.Fatalf("review changed origin/%s", branch)
+			}
+		}
+		if after, err := os.ReadFile(fetchHead); err != nil || string(after) != string(before) {
+			t.Fatal("review changed FETCH_HEAD")
+		}
+	}
+}
+
 func TestEnsureChangeRequestSnapshotsLocal_ForceUpdatesOnRefresh(t *testing.T) {
 	fixture := newChangeRequestFixture(t)
-	svc := NewGitService()
+	svc := newReviewTestService(t)
 
 	if result := svc.EnsureChangeRequestSnapshotsLocal(
 		fixture.ConsumerPath, 12, "main", fixture.HeadOID, false); !result.Success {
@@ -211,7 +247,7 @@ func TestEnsureChangeRequestSnapshotsLocal_RejectsUnrelatedHistory(t *testing.T)
 	commitChangeRequestFile(t, fixture.AuthorPath, "detached.txt", "unrelated\n", "unrelated root commit")
 	runGitCmd(t, fixture.AuthorPath, "push", "origin", "HEAD:refs/pull/13/head")
 
-	svc := NewGitService()
+	svc := newReviewTestService(t)
 	result := svc.EnsureChangeRequestSnapshotsLocal(fixture.ConsumerPath, 13, "main", "", false)
 
 	if result.Success {
@@ -226,60 +262,11 @@ func TestEnsureChangeRequestSnapshotsLocal_RequiresOrigin(t *testing.T) {
 	repoPath := createTestRepo(t)
 	defer cleanupTestRepo(t, repoPath)
 
-	svc := NewGitService()
+	svc := newReviewTestService(t)
 	result := svc.EnsureChangeRequestSnapshotsLocal(repoPath, 12, "main", "", false)
 
 	if result.ErrorCode != GitHubChangeRequestErrorOriginMissing {
 		t.Errorf("Expected origin_missing, got %s", result.ErrorCode)
-	}
-}
-
-func TestClearChangeRequestSnapshot_RemovesOnlyThatRequest(t *testing.T) {
-	fixture := newChangeRequestFixture(t)
-	svc := NewGitService()
-
-	runGitCmd(t, fixture.AuthorPath, "push", "origin", "refs/heads/work:refs/pull/14/head")
-
-	if result := svc.EnsureChangeRequestSnapshotsLocal(fixture.ConsumerPath, 12, "main", "", false); !result.Success {
-		t.Fatalf("Expected snapshot 12 to succeed: %s", result.Error)
-	}
-	if result := svc.EnsureChangeRequestSnapshotsLocal(fixture.ConsumerPath, 14, "main", "", false); !result.Success {
-		t.Fatalf("Expected snapshot 14 to succeed: %s", result.Error)
-	}
-
-	if result := svc.ClearChangeRequestSnapshot(fixture.ConsumerPath, 12); !result.Success {
-		t.Fatalf("Expected cleanup to succeed: %s", result.Error)
-	}
-
-	refs := gitOutput(t, fixture.ConsumerPath, "for-each-ref", "--format=%(refname)", changeRequestRefNamespace)
-	if strings.Contains(refs, changeRequestRefPrefix(12)+"/") {
-		t.Errorf("Expected request 12 refs to be removed, got %q", refs)
-	}
-	if !strings.Contains(refs, changeRequestRefPrefix(14)+"/") {
-		t.Errorf("Expected request 14 refs to remain, got %q", refs)
-	}
-}
-
-func TestClearChangeRequestSnapshots_RemovesNamespace(t *testing.T) {
-	fixture := newChangeRequestFixture(t)
-	svc := NewGitService()
-
-	if result := svc.EnsureChangeRequestSnapshotsLocal(fixture.ConsumerPath, 12, "main", "", false); !result.Success {
-		t.Fatalf("Expected snapshot to succeed: %s", result.Error)
-	}
-
-	if result := svc.ClearChangeRequestSnapshots(fixture.ConsumerPath); !result.Success {
-		t.Fatalf("Expected cleanup to succeed: %s", result.Error)
-	}
-
-	refs := gitOutput(t, fixture.ConsumerPath, "for-each-ref", "--format=%(refname)", changeRequestRefNamespace)
-	if refs != "" {
-		t.Errorf("Expected all snapshot refs to be removed, got %q", refs)
-	}
-
-	// Cleanup must stay idempotent so repository open can always call it.
-	if result := svc.ClearChangeRequestSnapshots(fixture.ConsumerPath); !result.Success {
-		t.Errorf("Expected repeat cleanup to succeed: %s", result.Error)
 	}
 }
 
@@ -497,7 +484,7 @@ func TestParseLFSPointerSize(t *testing.T) {
 // guards the contract the viewer depends on.
 func TestDiffMergeReviewFileRaw_AcceptsQualifiedSnapshotRefs(t *testing.T) {
 	fixture := newChangeRequestFixture(t)
-	svc := NewGitService()
+	svc := newReviewTestService(t)
 
 	snapshot := svc.EnsureChangeRequestSnapshotsLocal(fixture.ConsumerPath, 12, "main", fixture.HeadOID, false)
 	if !snapshot.Success {
@@ -530,7 +517,7 @@ func TestDiffMergeReviewFileRaw_AcceptsQualifiedSnapshotRefs(t *testing.T) {
 
 func TestDiffMergeReviewFileRaw_UsesExactSnapshotCommits(t *testing.T) {
 	fixture := newChangeRequestFixture(t)
-	svc := NewGitService()
+	svc := newReviewTestService(t)
 	snapshot := svc.EnsureChangeRequestSnapshotsLocal(fixture.ConsumerPath, 12, "main", fixture.HeadOID, false)
 	if !snapshot.Success {
 		t.Fatalf("Expected snapshot success, got %s: %s", snapshot.ErrorCode, snapshot.Error)
@@ -563,7 +550,7 @@ func TestDiffMergeReviewFileRaw_UsesExactSnapshotCommits(t *testing.T) {
 // A remote-prefixed lookup must not silently rewrite a qualified ref.
 func TestResolveBranchRef_QualifiedRefIsNotRemotePrefixed(t *testing.T) {
 	fixture := newChangeRequestFixture(t)
-	svc := NewGitService()
+	svc := newReviewTestService(t)
 
 	snapshot := svc.EnsureChangeRequestSnapshotsLocal(fixture.ConsumerPath, 12, "main", fixture.HeadOID, false)
 	if !snapshot.Success {

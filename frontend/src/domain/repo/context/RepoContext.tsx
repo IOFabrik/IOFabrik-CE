@@ -64,7 +64,6 @@ import {
   DiscardAll,
   DiscardFile,
   InitRepo,
-  ClearChangeRequestSnapshots,
   AbortCurrentOperation,
   AbortCherryPick,
   ContinueCherryPick,
@@ -278,9 +277,8 @@ export function RepoProvider({ children }: RepoProviderProps) {
   const [changeRequestsMayHaveMore, setChangeRequestsMayHaveMore] = useState(false);
   const [isLoadingChangeRequests, setIsLoadingChangeRequests] = useState(false);
   const [changeRequestError, setChangeRequestError] = useState<GitHubChangeRequestError | null>(null);
-  const {
-    review, selectChangeRequest, selectChangeRequestFile, returnToChangeRequestOverview, checkChangeRequestUpdates,
-  } = useChangeRequestReview(repoPath, changeRequests);
+  const review = useChangeRequestReview(repoPath, changeRequests);
+  const closeReview = review.actions.close;
   const [changeRequestCreateEligibility, setChangeRequestCreateEligibility] = useState<ChangeRequestCreateEligibility>({ status: 'unknown' });
   const [isCreatingChangeRequest, setIsCreatingChangeRequest] = useState(false);
   
@@ -309,7 +307,7 @@ export function RepoProvider({ children }: RepoProviderProps) {
   const changeRequestAuthStateRef = useRef<boolean | null>(null);
   const clearChangeRequestState = useCallback((): void => {
     changeRequestLoadIdRef.current += 1;
-    returnToChangeRequestOverview();
+    closeReview();
     setChangeRequestRepository(null);
     setChangeRequestViewerLogin('');
     setChangeRequests([]);
@@ -319,7 +317,7 @@ export function RepoProvider({ children }: RepoProviderProps) {
     setChangeRequestError(null);
     setChangeRequestCreateEligibility({ status: 'unknown' });
     setIsCreatingChangeRequest(false);
-  }, [returnToChangeRequestOverview]);
+  }, [closeReview]);
 
   const isWindowsPlatform = useCallback((): boolean => {
     return navigator.userAgent.toLowerCase().includes('win');
@@ -2096,18 +2094,6 @@ const generateOperationId = useCallback((): string => {
     }
   }, [repoPath, loadChangeRequests]);
 
-  // Snapshot refs are disposable caches, not user data. Clear them when a
-  // repository is opened as well as when it is left, so a crash or force quit
-  // cannot leave stale refs behind.
-  useEffect(() => {
-    if (!repoPath) return;
-    const path = repoPath;
-    void ClearChangeRequestSnapshots(path);
-    return () => {
-      void ClearChangeRequestSnapshots(path);
-    };
-  }, [repoPath]);
-
   useEffect(() => {
     if (!repoPath || changeRequestAuthStateRef.current === ghAuthStatus?.loggedIn) {
       return;
@@ -2746,8 +2732,7 @@ const generateOperationId = useCallback((): string => {
     changeRequestsMayHaveMore,
     isLoadingChangeRequests,
     changeRequestError,
-    ...review,
-    checkChangeRequestUpdates,
+    review,
     changeRequestCreateEligibility,
     isCreatingChangeRequest,
     checkGitHubAuth,
@@ -2761,9 +2746,6 @@ const generateOperationId = useCallback((): string => {
     publishToGitHub,
     loadUserOrganizations,
     loadChangeRequests,
-    selectChangeRequest,
-    selectChangeRequestFile,
-    returnToChangeRequestOverview,
     clearChangeRequestState,
     checkChangeRequestCreateEligibility,
     loadChangeRequestTargets,
@@ -2803,9 +2785,9 @@ const generateOperationId = useCallback((): string => {
     // GitHub dependencies
     ghInstalled, ghVersion, ghAuthStatus, isOffline, isCheckingGhAuth, isStartingGitHubLogin, ghRepos, isLoadingGhRepos,
     changeRequestRepository, changeRequestViewerLogin, changeRequests, omittedExternalChangeRequestCount, changeRequestsMayHaveMore, isLoadingChangeRequests, changeRequestError,
-    review, checkChangeRequestUpdates,
+    review,
     changeRequestCreateEligibility, isCreatingChangeRequest,
-    checkGitHubAuth, loginGitHub, startGitHubLogin, completeGitHubLogin, cancelGitHubLogin, logoutGitHub, loadGitHubRepos, cloneGitHubRepo, publishToGitHub, loadUserOrganizations, loadChangeRequests, selectChangeRequest, selectChangeRequestFile, returnToChangeRequestOverview, clearChangeRequestState,
+    checkGitHubAuth, loginGitHub, startGitHubLogin, completeGitHubLogin, cancelGitHubLogin, logoutGitHub, loadGitHubRepos, cloneGitHubRepo, publishToGitHub, loadUserOrganizations, loadChangeRequests, clearChangeRequestState,
     checkChangeRequestCreateEligibility, loadChangeRequestTargets, findOpenChangeRequestForBranch, createChangeRequest,
     createProject,
   ]);

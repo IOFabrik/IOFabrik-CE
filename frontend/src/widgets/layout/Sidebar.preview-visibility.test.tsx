@@ -41,7 +41,7 @@ vi.mock('../../../bindings/iofabrik/services/gitservice', () => ({
   GetMergeState: async () => ({ hasConflicts: false }),
   GetCommitGraph: async () => ({ commits: [] }),
   Branches: async () => ({ current: branch, local: [], remote: [] }),
-  ClearChangeRequestSnapshots: async () => {},
+  RecoverChangeRequestReviews: async () => {},
   CommitFiles: commitFiles,
 }));
 vi.mock('../../../bindings/iofabrik/services/settingsservice', () => ({

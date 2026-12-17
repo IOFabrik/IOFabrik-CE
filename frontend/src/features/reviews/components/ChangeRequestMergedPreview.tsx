@@ -6,6 +6,7 @@ import { ReadChangeRequestMedia } from '../../../../bindings/iofabrik/services/g
 import { mediaViewers, reviewCapabilities } from '../../../viewers/registry/viewer-registry';
 import LoadingState from '../../../shared/ui/LoadingState';
 import { parseL5XDocument } from '../../../viewers/components/shared/l5x-document';
+import type { ReviewRead } from '../../../domain/repo/hooks/review-reads';
 import type { ACDRoutineSelection, PlcDisplayMode } from '../../../viewers/registry/diff-registry';
 import { changeRequestErrorCopy } from '../lib/change-request-presentation';
 import { ReviewComparisonProblem } from '../prototype/PairedReviewDiff';
@@ -29,7 +30,7 @@ async function readResult(repoPath: string, subject: ReviewSubject, row: ChangeR
   signal.throwIfAborted();
   const capabilities = reviewCapabilities(path, 'merged');
   if (capabilities.format === 'binary') {
-    const media = await ReadChangeRequestMedia(repoPath, ref, path).cancelOn(signal);
+    const media = await ReadChangeRequestMedia(repoPath, ref, path);
     return media.success && media.data ? { kind: capabilities.media, media } : { error: unavailable };
   }
   // Read only the prepared tree. Even when the ACD blob matches one tip,
@@ -44,7 +45,8 @@ async function readResult(repoPath: string, subject: ReviewSubject, row: ChangeR
   return { error: unavailable };
 }
 
-export function ChangeRequestMergedPreview({ repoPath, subject, row, mode, onChangeMode, routineSelection }: {
+export function ChangeRequestMergedPreview({ read, repoPath, subject, row, mode, onChangeMode, routineSelection }: {
+  read: ReviewRead;
   repoPath: string;
   subject: ReviewSubject;
   row: ChangeRequestMergeFile;
@@ -60,11 +62,11 @@ export function ChangeRequestMergedPreview({ repoPath, subject, row, mode, onCha
     if (version?.state !== 'present') return;
     const controller = new AbortController();
     setResult(undefined);
-    void readResult(repoPath, subject, row, controller.signal).catch(() => ({ error: unavailable })).then(next => {
+    void read('merged:' + path, controller.signal, signal => readResult(repoPath, subject, row, signal)).catch(() => ({ error: unavailable })).then(next => {
       if (!controller.signal.aborted) setResult(next);
     });
     return () => controller.abort();
-  }, [attempt, repoPath, subject, row, version]);
+  }, [attempt, path, read, repoPath, subject, row, version]);
 
   const document = useMemo(() => result && 'text' in result && reviewCapabilities(path, 'merged').format === 'l5x'
     ? parseL5XDocument(result.text) : null, [path, result]);

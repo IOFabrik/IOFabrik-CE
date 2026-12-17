@@ -124,8 +124,8 @@ vi.mock('../../../../bindings/iofabrik/services/gitservice', () => ({
   GetConflictedFiles,
   EnsureChangeRequestSnapshotsLocal,
   EnsureChangeRequestFileContent: vi.fn(),
-  ClearChangeRequestSnapshot: vi.fn(),
-  ClearChangeRequestSnapshots: vi.fn(),
+  ReleaseChangeRequestReview: vi.fn(),
+  RecoverChangeRequestReviews: vi.fn(),
   AbortCurrentOperation: vi.fn(),
   AbortCherryPick: vi.fn(),
   ContinueCherryPick: vi.fn(),
@@ -268,6 +268,11 @@ function renderHarness(onReady: (api: ReturnType<typeof useRepo>) => void): Retu
 }
 
 describe('RepoContext project operations', () => {
+  const reviewRequest = {
+    number: 42, state: 'OPEN', isCrossRepository: false,
+    headRefName: 'work', headRefOid: 'head', baseRefName: 'main', baseRefOid: 'target',
+  };
+
   beforeEach(() => {
     vi.clearAllMocks();
     authState.isLoading = false;
@@ -339,24 +344,23 @@ describe('RepoContext project operations', () => {
     await act(async () => { await api!.openRepo('/tmp/second'); });
     await act(async () => { finish({ success: true, changeRequest: { number: 42 } }); });
     expect(GetChangeRequest).not.toHaveBeenCalled();
-    expect(api!.selectedChangeRequest).toBeNull();
+    expect(api!.review.state.selectedChangeRequest).toBeNull();
   });
 
   it('keeps a later selection when a dismissed creation finishes', async () => {
     let api: ReturnType<typeof useRepo> | null = null;
-    const request = { number: 42, baseRefName: 'main', headRefOid: 'head', isCrossRepository: false };
     let finish!: (value: unknown) => void;
     CreateChangeRequest.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
-    GetChangeRequest.mockResolvedValueOnce({ success: true, changeRequest: request });
+    GetChangeRequest.mockResolvedValueOnce({ success: true, changeRequest: reviewRequest });
     ListChangeRequestFiles.mockResolvedValueOnce({ success: true, files: [], totalFiles: 0, isTruncated: false });
     EnsureChangeRequestSnapshotsLocal.mockResolvedValueOnce({ success: false, errorCode: 'snapshot_unavailable' });
     renderHarness(value => { api = value; });
     await act(async () => { await api!.openRepo('/tmp/project'); });
     act(() => { void api!.createChangeRequest({ sourceBranch: 'work', targetBranch: 'main', title: 'Update', body: '' }); });
-    await act(async () => { await api!.selectChangeRequest(42); });
+    await act(async () => { await api!.review.actions.open(42); });
     await act(async () => { finish({ success: true, changeRequest: { number: 43 } }); });
     expect(api!.isCreatingChangeRequest).toBe(false);
-    expect(api!.selectedChangeRequest?.number).toBe(42);
+    expect(api!.review.state.selectedChangeRequest?.number).toBe(42);
     expect(GetChangeRequest).toHaveBeenCalledTimes(1);
   });
 
@@ -374,29 +378,28 @@ describe('RepoContext project operations', () => {
       totalFiles: 2,
       isTruncated: false,
     });
-    GetChangeRequest.mockResolvedValue({
-      success: true,
-      changeRequest: { number: 42, baseRefName: 'main', headRefOid: 'head', isCrossRepository: false },
-    });
+    GetChangeRequest.mockResolvedValue({ success: true, changeRequest: reviewRequest });
     ListChangeRequestFiles.mockResolvedValueOnce(files(path));
     EnsureChangeRequestSnapshotsLocal.mockResolvedValue({ success: false, errorCode: 'snapshot_unavailable' });
     renderHarness(value => { api = value; });
     await act(async () => { await api!.openRepo('/tmp/project'); });
-    await act(async () => { await api!.selectChangeRequest(42); });
-    act(() => { api!.selectChangeRequestFile(path); });
+    await act(async () => { await api!.review.actions.open(42); });
+    expect(api!.review.state.changeRequestSnapshotError?.code).toBe('snapshot_unavailable');
+    expect(api!.review.state.changeRequestFiles).toEqual(files(path).files);
+    act(() => { api!.review.actions.selectFile(path); });
 
     let finishFiles!: (result: ReturnType<typeof files>) => void;
     ListChangeRequestFiles.mockReturnValueOnce(new Promise(resolve => { finishFiles = resolve; }));
-    let retrying!: Promise<void>;
-    act(() => { retrying = api!.selectChangeRequest(42, path); });
+    let retrying: Promise<void> | undefined;
+    act(() => { retrying = api!.review.actions.refresh(); });
     await waitFor(() => expect(ListChangeRequestFiles).toHaveBeenCalledTimes(2));
-    expect(api!.selectedChangeRequestFilePath).toBeNull();
-    if (laterSelection !== undefined) act(() => { api!.selectChangeRequestFile(laterSelection); });
+    expect(api!.review.state.selectedChangeRequestFilePath).toBeNull();
+    if (laterSelection !== undefined) act(() => { api!.review.actions.selectFile(laterSelection); });
     await act(async () => {
       finishFiles(files(listedPath));
       await retrying;
     });
-    expect(api!.selectedChangeRequestFilePath).toBe(expected);
+    expect(api!.review.state.selectedChangeRequestFilePath).toBe(expected);
   });
 
   it.each(['Controller.ACD', 'Controller.preview/RSLogix5000Content/Tags/Heartbeat.xml'])(

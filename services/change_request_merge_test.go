@@ -37,7 +37,7 @@ func TestPrepareChangeRequestMergeUsesCapturedTipsAndGitHubInventory(t *testing.
 	target := commitChangeRequestFile(t, repo, "conflict.txt", "target\n", "target changes")
 	runGitCmd(t, repo, "push", "origin", "release")
 
-	svc := NewGitService()
+	svc := newReviewTestService(t)
 	project := f.ConsumerPath
 	writeChangeRequestFile(t, project, "shared.txt", "unsaved work\n")
 	runGitCmd(t, project, "add", "shared.txt")
@@ -55,7 +55,7 @@ func TestPrepareChangeRequestMergeUsesCapturedTipsAndGitHubInventory(t *testing.
 		{Path: "conflict.txt", Status: "modified"},
 	}
 	result := svc.PrepareChangeRequestMerge(project, captured.Snapshot, files)
-	if result.Error != "" || result.ConflictCount != 1 || len(result.Files) != len(files) {
+	if result.ErrorCode != "" || result.ConflictCount != 1 || len(result.Files) != len(files) {
 		t.Fatalf("unexpected result: %+v", result)
 	}
 	for i, row := range result.Files {
@@ -102,7 +102,7 @@ func TestPrepareChangeRequestMergeUsesCapturedTipsAndGitHubInventory(t *testing.
 	}
 	bad := captured.Snapshot
 	bad.BaseTipOID = head
-	if svc.PrepareChangeRequestMerge(project, bad, files).Error == "" {
+	if svc.PrepareChangeRequestMerge(project, bad, files).ErrorCode == "" {
 		t.Fatal("accepted the wrong target")
 	}
 	runGitCmd(t, project, "replace", "--graft", head, target)
@@ -113,9 +113,71 @@ func TestPrepareChangeRequestMergeUsesCapturedTipsAndGitHubInventory(t *testing.
 	if !reopened.Success || reopened.Snapshot.BaseOID != base {
 		t.Fatalf("local replacement changed request history: %+v", reopened)
 	}
-	if !svc.ClearChangeRequestSnapshots(project).Success ||
-		gitOutput(t, project, "for-each-ref", "--format=%(refname)", changeRequestRefPrefix(42)) != "" {
+	if svc.ServiceShutdown() != nil ||
+		gitOutput(t, project, "for-each-ref", "--format=%(refname)", changeRequestRefNamespace) != "" {
 		t.Fatal("project cleanup left request review refs behind")
+	}
+}
+
+func TestChangeRequestMergeKeepsCapturedTipsAndInterruptedCheckout(t *testing.T) {
+	f := newChangeRequestFixture(t)
+	repo := f.ConsumerPath
+	runGitCmd(t, repo, "switch", "-c", "local-decision")
+	commitChangeRequestFile(t, repo, "shared.txt", "local\n", "Local edit")
+	runGitCmd(t, repo, "switch", "main")
+	commitChangeRequestFile(t, repo, "shared.txt", "other\n", "Other edit")
+	if _, err := runGitAllowFail(t, repo, "merge", "--no-commit", "local-decision"); err == nil {
+		t.Fatal("expected a pending merge")
+	}
+	writeChangeRequestFile(t, repo, "shared.txt", "staged decision\n")
+	runGitCmd(t, repo, "add", "shared.txt")
+	writeChangeRequestFile(t, repo, "shared.txt", "unsaved work\n")
+	state := func() string {
+		return localReviewBytes(t, repo, ".git/HEAD", ".git/index", ".git/MERGE_HEAD", ".git/MERGE_MSG", "shared.txt") +
+			gitOutput(t, repo, "for-each-ref", "refs/heads", "refs/remotes")
+	}
+	before := state()
+	svc := newReviewTestService(t)
+	snapshot := openTestReview(t, svc, repo)
+
+	// Both GitHub tips move between capture and the first preparation.
+	commitChangeRequestFile(t, f.AuthorPath, "unrelated.txt", "later target\n", "Advance target")
+	runGitCmd(t, f.AuthorPath, "switch", "work")
+	commitChangeRequestFile(t, f.AuthorPath, "logic.txt", "later source\n", "Advance source")
+	runGitCmd(t, f.AuthorPath, "push", "origin", "main", "HEAD:refs/pull/12/head")
+	remote := gitOutput(t, f.OriginPath, "show-ref")
+	result := svc.PrepareChangeRequestMerge(repo, snapshot, []GitHubChangeRequestFile{{Path: "logic.txt", Status: "added"}})
+	if len(result.Files) != 1 || result.Files[0].Merged == nil {
+		t.Fatalf("missing result: %+v", result)
+	}
+	tree := result.Files[0].Merged.Ref
+	if gitOutput(t, repo, "rev-parse", changeRequestRefPrefix(snapshot.Handle)+"/result") != tree ||
+		gitOutput(t, repo, "show", tree+":logic.txt") != "work change" ||
+		gitOutput(t, repo, "show", tree+":unrelated.txt") != "someone else" {
+		t.Fatal("the result did not retain both captured tips")
+	}
+	if !svc.ReleaseChangeRequestReview(repo, snapshot.Handle).Success || before != state() ||
+		gitOutput(t, f.OriginPath, "show-ref") != remote {
+		t.Fatal("review changed the interrupted merge, branch refs or remote")
+	}
+}
+
+func TestChangeRequestMergeRejectsMovedPrivateRefWithoutLosingDiff(t *testing.T) {
+	repo := newChangeRequestFixture(t).ConsumerPath
+	svc := newReviewTestService(t)
+	snapshot := openTestReview(t, svc, repo)
+	prefix := changeRequestRefPrefix(snapshot.Handle)
+	runGitCmd(t, repo, "update-ref", prefix+"/basetip", snapshot.BaseOID)
+	result := svc.PrepareChangeRequestMerge(repo, snapshot, []GitHubChangeRequestFile{{Path: "logic.txt", Status: "added"}})
+	if result.ErrorCode != GitHubChangeRequestErrorMergeUnavailable || len(result.Files) != 0 ||
+		gitOutput(t, repo, "for-each-ref", prefix+"/result") != "" {
+		t.Fatalf("published an unverified result: %+v", result)
+	}
+	diff := svc.CaptureFileComparison(t.Context(), repo, FileComparisonRequest{
+		Kind: "local-merge", Path: "logic.txt", Status: "added", OldRef: snapshot.BaseOID, NewRef: snapshot.HeadOID,
+	})
+	if diff.HasError || diff.FileDiff.HasError || !strings.Contains(diff.FileDiff.RawDiff, "+work change") {
+		t.Fatalf("captured Diff unavailable: %+v", diff)
 	}
 }
 
@@ -132,7 +194,7 @@ func TestChangeRequestMergeFollowsTargetRenameOverExactSourceCopy(t *testing.T) 
 	commitChangeRequestFile(t, repo, "Copy.txt", edited, "Rename, edit and add a separate copy")
 	runGitCmd(t, repo, "push", "origin", head+":refs/pull/45/head", "release")
 
-	svc := NewGitService()
+	svc := newReviewTestService(t)
 	snapshot := svc.EnsureChangeRequestSnapshotsLocal(f.ConsumerPath, 45, "release", head, false)
 	result := svc.PrepareChangeRequestMerge(f.ConsumerPath, snapshot.Snapshot, []GitHubChangeRequestFile{{Path: "Tuning.txt", Status: "modified"}})
 	if len(result.Files) != 1 || result.Files[0].Merged == nil {
@@ -156,7 +218,7 @@ func TestChangeRequestMergeDoesNotInventOneBaseForCrissCrossConflicts(t *testing
 	source := merge(f.HeadOID, f.AdvancedMainOID, "source\n")
 	target := merge(f.AdvancedMainOID, f.HeadOID, "target\n")
 	runGitCmd(t, repo, "push", "origin", source+":refs/pull/44/head", target+":refs/heads/release")
-	svc := NewGitService()
+	svc := newReviewTestService(t)
 	snapshot := svc.EnsureChangeRequestSnapshotsLocal(f.ConsumerPath, 44, "release", source, false)
 	result := svc.PrepareChangeRequestMerge(f.ConsumerPath, snapshot.Snapshot, []GitHubChangeRequestFile{{Path: "shared.txt"}})
 	if len(result.Files) != 1 || result.Files[0].Conflict == nil || result.Files[0].Conflict.Base.State != "unavailable" {
@@ -240,7 +302,7 @@ func TestChangeRequestMergeRejectsConflictedACDPreviewOutsideListedRows(t *testi
 	runGitCmd(t, repo, "checkout", "-b", "release", base)
 	commitChangeRequestFile(t, repo, path, "target\n", "preview change")
 	runGitCmd(t, repo, "push", "origin", "release")
-	svc := NewGitService()
+	svc := newReviewTestService(t)
 	captured := svc.EnsureChangeRequestSnapshotsLocal(f.ConsumerPath, 43, "release", head, false)
 	result := svc.PrepareChangeRequestMerge(f.ConsumerPath, captured.Snapshot, []GitHubChangeRequestFile{{Path: "Mixer.ACD", Status: "modified"}})
 	if len(result.Files) != 1 || !result.Files[0].PreviewConflict || result.Files[0].Conflict != nil ||

@@ -174,7 +174,7 @@ function ACDDiffPresentation({ request, review, working, generation }: {
       sharedNavigation={sharedPlcNavigation} routineSelection={request.acdRoutineSelection} onPrettyStateChange={onPrettyStateChange}
       onRawSelect={setRawSelection} onShowRaw={showRaw} /> : pending}
     raw={comparison ? <ACDOriginalSource comparison={comparison} selectedId={rawSubject?.id} contextSource={rawContext}
-      onSelect={setRawSelection} repoPath={request.repoPath ?? ''} onRawOpened={request.onRawOpened} onRetry={review.refresh} /> : pending}
+      onSelect={setRawSelection} repoPath={request.repoPath ?? ''} onRawOpened={request.onRawOpened} onRetry={request.onRetryTextDiff ?? review.refresh} /> : pending}
   />;
 }
 

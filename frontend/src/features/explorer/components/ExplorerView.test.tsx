@@ -133,7 +133,7 @@ function createRepoValue(overrides: Record<string, unknown> = {}) {
     changeRequestCreateEligibility: { status: 'unknown' },
     checkChangeRequestCreateEligibility: vi.fn(),
     findOpenChangeRequestForBranch: vi.fn(),
-    selectChangeRequest: vi.fn(),
+    review: { actions: { open: vi.fn() } },
     ...overrides,
   };
 }
@@ -250,7 +250,7 @@ describe('ExplorerView', () => {
     const selectChangeRequest = vi.fn();
     const setActiveView = vi.fn();
     repoStore.current = createRepoValue({
-      selectChangeRequest, findOpenChangeRequestForBranch: () => new Promise(resolve => { finish = resolve; }),
+      review: { actions: { open: selectChangeRequest } }, findOpenChangeRequestForBranch: () => new Promise(resolve => { finish = resolve; }),
     });
     layoutStore.current = createLayoutValue({ setActiveView });
     render(<ExplorerView />);

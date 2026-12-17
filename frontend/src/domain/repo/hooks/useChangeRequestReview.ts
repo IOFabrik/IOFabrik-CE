@@ -1,231 +1,234 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import type { ChangeRequestMerge } from '../../../../bindings/iofabrik/services/models';
-import { EnsureChangeRequestSnapshotsLocal, PrepareChangeRequestMerge } from '../services/repo-commands';
+import { useCallback, useEffect, useMemo, useReducer, useRef } from 'react';
+import { GitHubChangeRequestErrorCode as ErrorCode, type ChangeRequestMerge } from '../../../../bindings/iofabrik/services/models';
+import {
+  EnsureChangeRequestSnapshotsLocal, PrepareChangeRequestMerge, RecoverChangeRequestReviews, ReleaseChangeRequestReview,
+} from '../services/repo-commands';
 import { GetChangeRequest, ListChangeRequestFiles } from '../services/repo-queries';
-import type {
-  ChangeRequestSnapshot, GitHubChangeRequest, GitHubChangeRequestError, GitHubChangeRequestFile,
-} from '../context/RepoContext.types';
+import type { GitHubChangeRequest, GitHubChangeRequestErrorCode } from '../context/RepoContext.types';
+import { compareRequestTips, finished, idle, reviewModel, reviewReducer, type ReviewPresentation } from './change-request-state';
+import { createReviewReads } from './review-reads';
 
-export interface ChangeRequestReview {
-  selectedChangeRequest: GitHubChangeRequest | null;
-  changeRequestFiles: GitHubChangeRequestFile[];
-  changeRequestTotalFiles: number;
-  isChangeRequestFilesTruncated: boolean;
-  selectedChangeRequestFilePath: string | null;
-  isLoadingChangeRequestDetail: boolean;
-  changeRequestDetailError: GitHubChangeRequestError | null;
-  changeRequestSnapshot: ChangeRequestSnapshot | null;
-  changeRequestMerge: ChangeRequestMerge | null;
-  isPreparingChangeRequestSnapshot: boolean;
-  changeRequestSnapshotError: GitHubChangeRequestError | null;
-  changeRequestStale: boolean;
-  changeRequestCheckFailed: boolean;
-  changeRequestRefreshFailed: boolean;
-  isRefreshingChangeRequest: boolean;
+type RequestKey = { number: number; url?: string };
+type Load = RequestKey & { controller: AbortController; refresh: boolean; recheck: boolean };
+
+// Numbers are repository-local. A partial GitHub response can omit the URL.
+function sameRequest(a: RequestKey, b: RequestKey) {
+  return a.number === b.number && (!a.url || !b.url || a.url.toLowerCase() === b.url.toLowerCase());
 }
 
-const empty: ChangeRequestReview = {
-  selectedChangeRequest: null,
-  changeRequestFiles: [],
-  changeRequestTotalFiles: 0,
-  isChangeRequestFilesTruncated: false,
-  selectedChangeRequestFilePath: null,
-  isLoadingChangeRequestDetail: false,
-  changeRequestDetailError: null,
-  changeRequestSnapshot: null,
-  changeRequestMerge: null,
-  isPreparingChangeRequestSnapshot: false,
-  changeRequestSnapshotError: null,
-  changeRequestStale: false,
-  changeRequestCheckFailed: false,
-  changeRequestRefreshFailed: false,
-  isRefreshingChangeRequest: false,
-};
-
-function compareRequestTips(request: GitHubChangeRequest, latest: GitHubChangeRequest) {
-  let incomplete = false;
-  for (const key of ['headRefName', 'baseRefName', 'headRefOid', 'baseRefOid'] as const) {
-    if (!latest[key]) incomplete = true;
-    else if (latest[key] !== request[key]) return 'moved';
-  }
-  return incomplete ? 'unknown' : 'same';
+// GitHub queries have no resources to dispose. A capture, on the other hand,
+// must always return its handle to this owner, even after cancellation.
+function query<T>(operation: Promise<T> & { cancelOn?: (signal: AbortSignal) => Promise<T> }, signal: AbortSignal) {
+  return operation.cancelOn?.(signal) ?? operation;
 }
 
 export function useChangeRequestReview(repoPath: string | null, requests: GitHubChangeRequest[]) {
-  const [review, setReview] = useState(empty);
-  const load = useRef(0);
-  const check = useRef(0);
-  const pendingFocus = useRef(false);
+  const [session, dispatch] = useReducer(reviewReducer, idle);
+  const state = useMemo(() => reviewModel(session), [session]);
+  const current = useRef(session);
+  current.current = session;
+  const load = useRef<Load | null>(null);
+  const checking = useRef<AbortController | null>(null);
+  const visible = useRef(false);
+  const recheck = useRef(false);
   const selection = useRef(0);
-  const current = useRef(review);
-  current.current = review;
+  const owner = useRef<ReturnType<typeof createReviewReads> | null>(null);
 
-  const returnToChangeRequestOverview = useCallback(() => {
-    load.current++;
-    check.current++;
-    pendingFocus.current = false;
-    setReview(empty);
+  const close = useCallback(() => {
+    recheck.current = false;
+    load.current?.controller.abort();
+    load.current = null;
+    checking.current?.abort();
+    checking.current = null;
+    owner.current?.retire();
+    owner.current = null;
+    dispatch({ type: 'close' });
   }, []);
 
-  const selectChangeRequestFile = useCallback((path: string | null) => {
+  useEffect(() => {
+    if (!repoPath) return;
+    void RecoverChangeRequestReviews(repoPath)?.catch(() => {});
+    return close;
+  }, [close, repoPath]);
+
+  const selectFile = useCallback((path: string | null) => {
     selection.current++;
-    setReview(previous => ({ ...previous, selectedChangeRequestFilePath: path }));
+    dispatch({ type: 'select', path });
   }, []);
+  const present = useCallback((changes: Partial<ReviewPresentation>) => dispatch({ type: 'present', changes }), []);
 
-  const checkChangeRequestUpdates = useCallback(async () => {
-    const { selectedChangeRequest: request, changeRequestSnapshot, isRefreshingChangeRequest } = current.current;
-    if (!repoPath || !request || !changeRequestSnapshot) return;
-    if (isRefreshingChangeRequest) {
-      pendingFocus.current = true;
+  const check = useCallback(async () => {
+    const displayed = current.current;
+    if (!repoPath || displayed.phase !== 'ready' || checking.current) return;
+    if (load.current?.refresh) {
+      load.current.recheck = true;
       return;
     }
-    const id = ++check.current;
-    const result = await GetChangeRequest(repoPath, request.number).catch(() => null);
-    if (id !== check.current) return;
-    if (!result?.success || !result.changeRequest) {
-      setReview(previous => ({ ...previous, changeRequestCheckFailed: true }));
-      return;
+    const controller = new AbortController();
+    checking.current = controller;
+    try {
+      const result = await query(GetChangeRequest(repoPath, displayed.request.number), controller.signal);
+      const latest = result.success && result.changeRequest && sameRequest(displayed.request, result.changeRequest)
+        ? result.changeRequest : null;
+      if (!controller.signal.aborted) dispatch({ type: 'checked', latest });
+    } catch {
+      if (!controller.signal.aborted) dispatch({ type: 'checked', latest: null });
+    } finally {
+      if (checking.current === controller) checking.current = null;
     }
-    const latest = result.changeRequest;
-    const tips = compareRequestTips(request, latest);
-    setReview(previous => ({
-      ...previous,
-      changeRequestStale: previous.changeRequestStale || tips === 'moved',
-      changeRequestCheckFailed: tips === 'unknown' && latest.state === 'OPEN',
-      selectedChangeRequest: request.state === latest.state ? request : { ...request, state: latest.state },
-    }));
   }, [repoPath]);
 
-  useEffect(() => {
-    if (!review.changeRequestSnapshot) return;
-    const onFocus = () => { void checkChangeRequestUpdates(); };
+  const watch = useCallback(() => {
+    visible.current = true;
+    const onFocus = () => { void check(); };
     window.addEventListener('focus', onFocus);
-    return () => window.removeEventListener('focus', onFocus);
-  }, [checkChangeRequestUpdates, review.changeRequestSnapshot]);
+    // Returning from Home need not produce a window focus event.
+    onFocus();
+    return () => {
+      visible.current = false;
+      checking.current?.abort();
+      checking.current = null;
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [check]);
 
-  useEffect(() => {
-    if (review.isRefreshingChangeRequest || !pendingFocus.current) return;
-    pendingFocus.current = false;
-    void checkChangeRequestUpdates();
-  }, [checkChangeRequestUpdates, review.isRefreshingChangeRequest]);
-
-  const selectChangeRequest = useCallback(async (entry: number | GitHubChangeRequest, retryFilePath?: string) => {
+  const open = useCallback(async (entry: number | GitHubChangeRequest, retryFilePath?: string) => {
     if (!repoPath) return;
-    const number = typeof entry === 'number' ? entry : entry.number;
+    const target = typeof entry === 'number' ? { number: entry } : entry;
+    const { number } = target;
+    if (load.current && sameRequest(load.current, target)) return;
     const previous = current.current;
-    const sameRequest = previous.selectedChangeRequest?.number === number;
-    const retained = sameRequest && previous.changeRequestSnapshot ? previous.selectedChangeRequest : null;
-    // A new fetch moves the private refs used to pin the first merge.
-    if (retained && (!previous.changeRequestMerge || previous.isRefreshingChangeRequest)) return;
-    const id = ++load.current;
-    check.current++;
-    const selectionId = selection.current;
+    const same = previous.phase !== 'idle' && previous.request && sameRequest(previous.request, target);
+    const retained = same && previous.phase === 'ready' ? previous : null;
+    if (retained && (!retained.merge || finished(retained.status))) return;
     const known = typeof entry !== 'number' ? entry
-      : sameRequest ? previous.selectedChangeRequest : requests.find(request => request.number === number);
-    const active = () => id === load.current;
-    setReview(retained
-      ? { ...previous, isRefreshingChangeRequest: true, changeRequestRefreshFailed: false }
-      : { ...empty, isLoadingChangeRequestDetail: true });
-
-    const fail = (error: GitHubChangeRequestError, snapshot = false) => {
-      if (!active()) return;
-      const stale = error.code === 'snapshot_stale';
-      setReview(state => retained ? {
-        ...state, isRefreshingChangeRequest: false, changeRequestRefreshFailed: true,
-        changeRequestStale: state.changeRequestStale || stale,
-      } : {
-        ...state, isLoadingChangeRequestDetail: false, isPreparingChangeRequestSnapshot: false,
-        selectedChangeRequest: state.selectedChangeRequest ?? known ?? null,
-        changeRequestDetailError: snapshot && !stale ? null : error,
-        changeRequestSnapshotError: snapshot ? error : null,
-        changeRequestStale: stale,
-        ...(stale && { changeRequestFiles: [], selectedChangeRequestFilePath: null }),
-      });
+      : same ? previous.request : requests.find(request => request.number === number) ?? null;
+    const operation: Load = {
+      number, url: known?.url || (same ? previous.request?.url : ''),
+      controller: new AbortController(), refresh: !!retained, recheck: false,
     };
+    function withHandoff(detail: GitHubChangeRequest) {
+      operation.url ||= detail.url;
+      return !detail.url && operation.url ? { ...detail, url: operation.url } : detail;
+    }
+    const { signal } = operation.controller;
+    const selectionId = selection.current;
+    checking.current?.abort();
+    checking.current = null;
+    load.current?.controller.abort();
+    load.current = operation;
+    if (!retained) {
+      owner.current?.retire();
+      owner.current = null;
+      dispatch({ type: 'open', request: known });
+    } else dispatch({ type: 'refresh' });
 
-    const updateRetained = (latest: GitHubChangeRequest) => {
+    const fail = (code: GitHubChangeRequestErrorCode) => {
+      if (!signal.aborted) dispatch({ type: 'failure', error: { code } });
+    };
+    const observe = (latest: GitHubChangeRequest) => {
       if (!retained) return false;
-      const closed = latest.state === 'CLOSED' || latest.state === 'MERGED';
-      const moved = compareRequestTips(retained, latest) === 'moved';
-      if (closed || moved) setReview(state => ({
-        ...state, changeRequestStale: state.changeRequestStale || moved, isRefreshingChangeRequest: !closed,
-        selectedChangeRequest: closed ? { ...retained, state: latest.state } : retained,
-        changeRequestCheckFailed: false,
-      }));
-      return closed;
+      dispatch({ type: 'checked', latest });
+      return finished(latest.state);
     };
 
-    // GitHub paginates a moving request. Only publish a comparison after the
-    // file list, fetched commits and request metadata agree on both tips.
-    const capture = async (retry: boolean): Promise<void> => {
-      const detail = await GetChangeRequest(repoPath, number);
-      if (!active()) return;
-      if (!detail.success || !detail.changeRequest) return fail({ code: detail.errorCode });
-      const request = detail.changeRequest;
-      if (updateRetained(request)) return;
-      if (!retained) setReview(state => ({ ...state, selectedChangeRequest: request }));
-      const list = await ListChangeRequestFiles(repoPath, number);
-      if (!active()) return;
-      if (!list.success) return fail({ code: list.errorCode });
-      const inventory = {
-        selectedChangeRequest: request, changeRequestFiles: list.files,
-        changeRequestTotalFiles: list.totalFiles, isChangeRequestFilesTruncated: list.isTruncated,
-      };
-      const selectedPath = (state: ChangeRequestReview) => {
-        const path = selectionId === selection.current && sameRequest && retryFilePath !== undefined
-          ? retryFilePath : state.selectedChangeRequestFilePath;
-        return list.files.some(file => file.path === path) ? path : null;
-      };
-      if (!retained) setReview(state => ({
-        ...state, ...inventory, selectedChangeRequestFilePath: selectedPath(state),
-        isLoadingChangeRequestDetail: false, isPreparingChangeRequestSnapshot: true,
-      }));
-      const fetched = await EnsureChangeRequestSnapshotsLocal(
-        repoPath, number, request.baseRefName, request.headRefOid, request.isCrossRepository,
-      ).catch(() => null);
-      if (!active()) return;
-      if (!fetched) return fail({ code: 'snapshot_unavailable' }, true);
-      const snapshot = fetched.snapshot;
-      if (!fetched.success && fetched.errorCode !== 'snapshot_stale') return fail({ code: fetched.errorCode }, true);
-      const moved = !snapshot || fetched.errorCode === 'snapshot_stale'
-        || request.headRefOid !== snapshot.headOid || request.baseRefOid !== snapshot.baseTipOid;
-      const confirmation = moved ? null : await GetChangeRequest(repoPath, number).catch(() => null);
-      if (!active()) return;
-      if (!moved && !confirmation?.success) return fail({ code: confirmation?.errorCode ?? 'snapshot_unavailable' }, true);
-      if (confirmation?.changeRequest && updateRetained(confirmation.changeRequest)) return;
-      if (!snapshot || moved || !confirmation?.changeRequest || compareRequestTips(request, confirmation.changeRequest) !== 'same') {
-        if (retry) {
-          setReview(state => ({ ...state, isLoadingChangeRequestDetail: true, changeRequestFiles: [],
-            changeRequestTotalFiles: 0, isChangeRequestFilesTruncated: false }));
-          return capture(false);
-        }
-        return fail({ code: 'snapshot_stale' }, true);
-      }
-      const captured = {
-        ...empty, ...inventory, selectedChangeRequest: confirmation.changeRequest, changeRequestSnapshot: snapshot,
-      };
-      // Initial Diff can open immediately. During refresh keep the entire
-      // previous review, including a selected result, until its replacement is ready.
-      if (!retained) setReview(state => ({ ...captured, selectedChangeRequestFilePath: selectedPath(state) }));
-      const merge = await PrepareChangeRequestMerge(repoPath, snapshot, list.files).catch(() => ({
-        files: [], conflictCount: 0, error: 'Could not prepare Merged Preview. Refresh the review to try again.',
-      }));
-      if (!active()) return;
-      if (!retained) {
-        setReview(state => ({ ...state, changeRequestMerge: merge }));
-        return;
-      }
-      if (merge.error) return fail({ code: 'snapshot_unavailable' });
-      setReview(state => ({
-        ...captured, selectedChangeRequestFilePath: selectedPath(state), changeRequestMerge: merge,
-      }));
-    };
     try {
-      await capture(!retained && !sameRequest);
+      // GitHub paginates a moving request. Retry one inconsistent initial read.
+      for (let attempts = same ? 1 : 2; attempts > 0; attempts--) {
+        const detail = await query(GetChangeRequest(repoPath, number), signal);
+        if (signal.aborted) return;
+        if (!detail.success || !detail.changeRequest) return fail(detail.errorCode);
+        if (!sameRequest(operation, detail.changeRequest)) return fail('snapshot_stale');
+        const request = withHandoff(detail.changeRequest);
+        if (observe(request)) return;
+        if (!retained) dispatch({ type: 'detail', request });
+        if (!request.headRefOid || !request.baseRefOid || !request.headRefName || !request.baseRefName) {
+          return fail('snapshot_unavailable');
+        }
+        const list = await query(ListChangeRequestFiles(repoPath, number), signal);
+        if (signal.aborted) return;
+        if (!list.success) return fail(list.errorCode);
+        const inventory = { files: list.files, totalFiles: list.totalFiles, isTruncated: list.isTruncated };
+        if (!retained) dispatch({ type: 'listed', inventory,
+          restore: selectionId === selection.current && same ? retryFilePath : undefined });
+        const fetched = await EnsureChangeRequestSnapshotsLocal(
+          repoPath, number, request.baseRefName, request.headRefOid, request.isCrossRepository,
+        ).catch(() => null);
+        const snapshot = fetched?.snapshot;
+        const candidate = snapshot?.handle ? createReviewReads(() => {
+          void ReleaseChangeRequestReview(repoPath, snapshot.handle).catch(() => {});
+        }) : null;
+        let adopted = false;
+        try {
+          if (signal.aborted) return;
+          if (!fetched) return fail('snapshot_unavailable');
+          if (!fetched.success && fetched.errorCode !== 'snapshot_stale') return fail(fetched.errorCode);
+          if (fetched.success && (!snapshot?.headOid || !snapshot.baseTipOid)) return fail('snapshot_unavailable');
+          const moved = fetched.errorCode === 'snapshot_stale'
+            || request.headRefOid !== snapshot?.headOid || request.baseRefOid !== snapshot?.baseTipOid;
+          const confirmation = moved ? null : await query(GetChangeRequest(repoPath, number), signal).catch(() => null);
+          if (signal.aborted) return;
+          if (!moved && !confirmation?.success) return fail(confirmation?.errorCode ?? 'snapshot_unavailable');
+          if (confirmation?.changeRequest && !sameRequest(operation, confirmation.changeRequest)) return fail('snapshot_stale');
+          const latest = confirmation?.changeRequest ? withHandoff(confirmation.changeRequest) : null;
+          if (latest && observe(latest)) return;
+          const comparison = latest ? compareRequestTips(request, latest) : 'unknown';
+          if (moved || comparison === 'moved') {
+            if (attempts === 1) return fail('snapshot_stale');
+            dispatch({ type: 'retry' });
+            continue;
+          }
+          if (!candidate || !snapshot || !latest || comparison === 'unknown') return fail('snapshot_unavailable');
+          const publish = (merge: ChangeRequestMerge | null) => {
+            owner.current?.retire();
+            owner.current = candidate;
+            adopted = true;
+            dispatch({ type: 'ready', evidence: { request: latest, inventory, snapshot }, merge });
+          };
+          // Diff can open before the first merge. Refresh swaps the whole review.
+          if (!retained) publish(null);
+          const merge = await PrepareChangeRequestMerge(repoPath, snapshot, list.files).catch(() => ({
+            files: [], conflictCount: 0, errorCode: ErrorCode.GitHubChangeRequestErrorMergeUnavailable,
+          }));
+          if (signal.aborted) return;
+          if (!retained) dispatch({ type: 'prepared', merge });
+          else if (merge.errorCode) fail(merge.errorCode);
+          else publish(merge);
+          return;
+        } finally {
+          if (!adopted) candidate?.retire();
+        }
+      }
     } catch {
-      fail({ code: 'internal_error' });
+      fail('internal_error');
+    } finally {
+      if (load.current === operation) {
+        load.current = null;
+        if (operation.recheck && visible.current) recheck.current = true;
+      }
     }
   }, [repoPath, requests]);
 
-  return { review, selectChangeRequest, selectChangeRequestFile, returnToChangeRequestOverview, checkChangeRequestUpdates };
+  useEffect(() => {
+    if (!recheck.current || load.current) return;
+    recheck.current = false;
+    if (visible.current) void check();
+  }, [check, session]);
+
+  const refresh = useCallback(() => {
+    const review = current.current;
+    if (review.phase !== 'idle' && review.request) return open(review.request.number, review.path ?? undefined);
+  }, [open]);
+
+  const read = owner.current?.read;
+  return useMemo(() => ({
+    state,
+    actions: { open, refresh, check, close, selectFile, present, watch, read },
+    capabilities: {
+      canRefresh: !!state.selectedChangeRequest && !finished(state.selectedChangeRequest.state)
+        && state.phase !== 'loading' && !state.isRefreshingChangeRequest && (!state.changeRequestSnapshot || !!state.changeRequestMerge),
+    },
+  }), [state, open, refresh, check, close, selectFile, present, watch, read]);
 }
+
+export type ChangeRequestReview = ReturnType<typeof useChangeRequestReview>;

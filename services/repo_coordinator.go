@@ -4,8 +4,8 @@ import "sync"
 
 // repositoryCoordinator serializes short repository mutations across every
 // service that can move refs or rewrite the index. One table for the whole
-// process, keyed on repository identity, so a Change Request fetch and an
-// integration apply cannot interleave on the same repository.
+// process, keyed on repository identity. Change Request downloads into new
+// private refs run separately. Publication and cleanup take this lock.
 //
 // It guards start, apply, and cancel transitions only. Never hold it across a
 // human review period.

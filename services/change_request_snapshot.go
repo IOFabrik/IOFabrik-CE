@@ -5,7 +5,6 @@
 package services
 
 import (
-	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/hex"
@@ -19,11 +18,6 @@ import (
 )
 
 const (
-	// changeRequestRefNamespace holds the private refs a Change Request is
-	// compared against. These refs are deliberately outside refs/heads and
-	// refs/remotes so they never appear as branches to the user.
-	changeRequestRefNamespace = "refs/iofabrik/change-requests"
-
 	// Snapshot fetches routinely exceed the 30-second CommandRunner default on
 	// the large binary repositories this product targets.
 	changeRequestFetchTimeout = 10 * time.Minute
@@ -41,7 +35,8 @@ const (
 // ChangeRequestSnapshot records the local refs that retain a Change Request's
 // commits and the object IDs that identify the exact comparison.
 type ChangeRequestSnapshot struct {
-	Number int `json:"number"`
+	Handle string `json:"handle"`
+	Number int    `json:"number"`
 
 	// HeadRef mirrors GitHub's refs/pull/<n>/head.
 	HeadRef string `json:"headRef"`
@@ -109,38 +104,10 @@ type ChangeRequestFileContentResult struct {
 // Per-repository serialization
 // ============================================================================
 
-// lockChangeRequestRepo acquires the per-repository lock and returns its
-// release function.
-//
-// This lock lives in the backend on purpose. A React-side operation lock cannot
-// serialize against RepositorySettingsService, which runs auto-fetch, LFS fetch,
-// and maintenance from Go timers. It delegates to the shared repository
-// coordinator so linked worktrees of one repository serialize together.
+// Serialize short publication and cleanup steps with other repository
+// operations, including maintenance in linked worktrees.
 func lockChangeRequestRepo(repoPath string) func() {
 	return sharedRepositoryCoordinator.lockRepo(repoPath)
-}
-
-// ============================================================================
-// Ref naming
-// ============================================================================
-
-func changeRequestRefPrefix(number int) string {
-	return changeRequestRefNamespace + "/" + strconv.Itoa(number)
-}
-
-func changeRequestHeadRef(number int) string {
-	return changeRequestRefPrefix(number) + "/head"
-}
-
-// changeRequestBaseTipRef retains the fetched base branch tip. It is kept
-// rather than discarded so a later phase can tell the user that the target
-// branch has moved since the request was opened.
-func changeRequestBaseTipRef(number int) string {
-	return changeRequestRefPrefix(number) + "/basetip"
-}
-
-func changeRequestBaseRef(number int) string {
-	return changeRequestRefPrefix(number) + "/base"
 }
 
 // ============================================================================
@@ -175,6 +142,9 @@ func (g *GitService) EnsureChangeRequestSnapshotsLocal(
 	})
 	defer func() { done(snapshotResult, nil) }()
 
+	if mergeRepositoryOverridden() {
+		return changeRequestSnapshotFailure(GitHubChangeRequestErrorSnapshotUnavailable, reviewEnvironmentError)
+	}
 	baseRefName = strings.TrimSpace(baseRefName)
 	expectedHeadOID = strings.TrimSpace(expectedHeadOID)
 
@@ -200,27 +170,33 @@ func (g *GitService) EnsureChangeRequestSnapshotsLocal(
 		)
 	}
 
-	unlock := lockChangeRequestRepo(repoPath)
-	defer unlock()
+	if !g.runner.RunGit(repoPath, "check-ref-format", "refs/heads/"+baseRefName).Success {
+		return changeRequestSnapshotFailure(GitHubChangeRequestErrorSnapshotUnavailable, "Check the target branch and try again.")
+	}
+	review, err := g.newChangeRequestReview(repoPath)
+	if err != nil {
+		return changeRequestSnapshotFailure(GitHubChangeRequestErrorSnapshotUnavailable, "Could not start this review. Try again.")
+	}
+	defer func() {
+		if !snapshotResult.Success {
+			g.disposeChangeRequestReview(review)
+		}
+	}()
 
-	// The snapshot fetch uses the git transport, so gh's API session alone does
-	// not authorize a private-repository fetch.
-	g = g.forGitOperation()
-
-	headRef := changeRequestHeadRef(number)
-	baseTipRef := changeRequestBaseTipRef(number)
-	baseRef := changeRequestBaseRef(number)
+	prefix := changeRequestRefPrefix(review.snapshot.Handle)
+	headRef, baseTipRef, baseRef := prefix+"/head", prefix+"/basetip", prefix+"/base"
 
 	ctx, cancel := context.WithTimeout(context.Background(), changeRequestFetchTimeout)
 	defer cancel()
 
-	// --prune is deliberately omitted: with explicit single-destination
-	// refspecs it achieves nothing and only adds risk.
-	fetchResult := g.runner.RunWithContext(
+	// Do not let the configured origin mapping or fetch.prune update Sync's
+	// remote-tracking refs. Only this review's destinations may change.
+	fetchResult := g.forGitOperation().runner.RunWithContext(
 		ctx,
 		repoPath,
 		GitPath(),
-		"fetch", "--no-tags", "--atomic", "origin",
+		"fetch", "--no-tags", "--atomic", "--no-write-fetch-head", "--refmap=", "--no-prune",
+		"--no-auto-maintenance", "--no-write-commit-graph", "--no-recurse-submodules", "origin",
 		fmt.Sprintf("+refs/pull/%d/head:%s", number, headRef),
 		"+refs/heads/"+baseRefName+":"+baseTipRef,
 	)
@@ -231,6 +207,10 @@ func (g *GitService) EnsureChangeRequestSnapshotsLocal(
 		)
 	}
 
+	// A stalled download must not block a newer review or Sync. Fetch writes
+	// only the new handle's refs. Coordinate publication after it finishes.
+	unlock := lockChangeRequestRepo(repoPath)
+	defer unlock()
 	headOID, headResolved := g.resolveChangeRequestCommit(repoPath, headRef)
 	if !headResolved {
 		return changeRequestSnapshotFailure(
@@ -264,83 +244,23 @@ func (g *GitService) EnsureChangeRequestSnapshotsLocal(
 		)
 	}
 
-	if updateResult := g.runner.RunGit(repoPath, "update-ref", baseRef, mergeBaseOID); !updateResult.Success {
+	if !g.runner.RunGit(repoPath, "update-ref", "--no-deref", baseRef, mergeBaseOID).Success {
 		return changeRequestSnapshotFailure(
 			GitHubChangeRequestErrorSnapshotUnavailable,
-			"IOFabrik could not prepare this Change Request for comparison: "+getErrorMessage(updateResult),
+			"IOFabrik could not prepare this Change Request for comparison. Try again.",
 		)
 	}
 
+	review.snapshot = ChangeRequestSnapshot{
+		Handle: review.snapshot.Handle, Number: number, HeadRef: headRef, BaseRef: baseRef,
+		HeadOID: headOID, BaseOID: mergeBaseOID, BaseTipOID: baseTipOID,
+	}
+	if !g.publishChangeRequestReview(review) {
+		return changeRequestSnapshotFailure(GitHubChangeRequestErrorSnapshotUnavailable, "This project is closing.")
+	}
 	return ChangeRequestSnapshotResult{
-		Success: true,
-		Message: "Change Request is ready to review",
-		Snapshot: ChangeRequestSnapshot{
-			Number:     number,
-			HeadRef:    headRef,
-			BaseRef:    baseRef,
-			HeadOID:    headOID,
-			BaseOID:    mergeBaseOID,
-			BaseTipOID: baseTipOID,
-		},
+		Success: true, Message: "Change Request is ready to review", Snapshot: review.snapshot,
 	}
-}
-
-// ClearChangeRequestSnapshots removes every Change Request snapshot ref for a
-// repository. Call this on repository open as well as close: a crash otherwise
-// leaves refs behind that anchor objects indefinitely.
-func (g *GitService) ClearChangeRequestSnapshots(repoPath string) OperationResult {
-	return g.deleteChangeRequestRefs(repoPath, changeRequestRefNamespace)
-}
-
-// ClearChangeRequestSnapshot removes the snapshot refs for a single request,
-// used when a previously selected request is merged or closed upstream.
-func (g *GitService) ClearChangeRequestSnapshot(repoPath string, number int) OperationResult {
-	if number <= 0 {
-		return failedOp("A Change Request number is required")
-	}
-	return g.deleteChangeRequestRefs(repoPath, changeRequestRefPrefix(number))
-}
-
-// deleteChangeRequestRefs deletes refs under a prefix in a single batch.
-//
-// CommandRunner executes through os/exec with no shell, so a `for-each-ref |
-// xargs update-ref -d` pipeline is not available. The refs are listed, then
-// deleted with one `update-ref --stdin` batch.
-func (g *GitService) deleteChangeRequestRefs(repoPath string, refPrefix string) OperationResult {
-	if strings.TrimSpace(repoPath) == "" {
-		return failedOp("Repository path is required")
-	}
-
-	unlock := lockChangeRequestRepo(repoPath)
-	defer unlock()
-
-	listResult := g.runner.RunGit(repoPath, "for-each-ref", "--format=%(refname)", refPrefix)
-	if !listResult.Success {
-		return failedOp("Failed to list Change Request snapshots: " + getErrorMessage(listResult))
-	}
-
-	var batch bytes.Buffer
-	deleted := 0
-	for _, line := range strings.Split(listResult.Stdout, "\n") {
-		ref := strings.TrimSpace(line)
-		// Guard against ever deleting outside the private namespace.
-		if !strings.HasPrefix(ref, changeRequestRefNamespace+"/") {
-			continue
-		}
-		batch.WriteString("delete " + ref + "\n")
-		deleted++
-	}
-
-	if deleted == 0 {
-		return successOp("No Change Request snapshots to remove")
-	}
-
-	deleteResult := g.runner.RunWithStdin(repoPath, batch.String(), GitPath(), "update-ref", "--stdin")
-	if !deleteResult.Success {
-		return failedOp("Failed to remove Change Request snapshots: " + getErrorMessage(deleteResult))
-	}
-
-	return successOp(fmt.Sprintf("Removed %d Change Request snapshot reference(s)", deleted))
 }
 
 // ============================================================================
@@ -373,6 +293,9 @@ func (g *GitService) EnsureChangeRequestFileContent(
 	})
 	defer func() { done(contentResult, nil) }()
 
+	if mergeRepositoryOverridden() {
+		return ChangeRequestFileContentResult{ErrorCode: GitHubChangeRequestErrorSnapshotUnavailable, Error: reviewEnvironmentError, MaxSizeBytes: maxViewerBytes}
+	}
 	if strings.TrimSpace(repoPath) == "" {
 		return ChangeRequestFileContentResult{
 			Error:        "Repository path is required",
@@ -381,9 +304,8 @@ func (g *GitService) EnsureChangeRequestFileContent(
 		}
 	}
 
-	unlock := lockChangeRequestRepo(repoPath)
-	defer unlock()
-
+	// Pinned commits and the content-addressed LFS cache do not mutate the
+	// index or any branch. Keep network waits out of the coordinator.
 	g = g.forGitOperation()
 	oldSide := g.inspectChangeRequestFileSide(repoPath, oldRef, oldPath)
 	newSide := g.inspectChangeRequestFileSide(repoPath, newRef, newPath)
@@ -473,6 +395,9 @@ func (g *GitService) inspectChangeRequestFileSide(repoPath string, ref string, p
 // ReadChangeRequestMedia reads a captured blob or its verified local LFS
 // payload. The current checkout's attributes and smudge filters do not apply.
 func (g *GitService) ReadChangeRequestMedia(ctx context.Context, repoPath, ref, path string) FileBase64Result {
+	if mergeRepositoryOverridden() {
+		return FileBase64Result{Error: reviewEnvironmentError}
+	}
 	failed := FileBase64Result{Error: "Could not verify this file. Try again or open the Change Request on GitHub."}
 	name, err := comparisonPath(repoPath, path)
 	if err != nil || name != path || (len(ref) != 40 && len(ref) != 64) {

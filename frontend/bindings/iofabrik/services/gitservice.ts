@@ -209,27 +209,6 @@ export function CleanDryRun(repoPath: string): $CancellablePromise<string[]> {
 }
 
 /**
- * ClearChangeRequestSnapshot removes the snapshot refs for a single request,
- * used when a previously selected request is merged or closed upstream.
- */
-export function ClearChangeRequestSnapshot(repoPath: string, $number: number): $CancellablePromise<$models.OperationResult> {
-    return $Call.ByID(3054691234, repoPath, $number).then(($result: any) => {
-        return $$createType0($result);
-    });
-}
-
-/**
- * ClearChangeRequestSnapshots removes every Change Request snapshot ref for a
- * repository. Call this on repository open as well as close: a crash otherwise
- * leaves refs behind that anchor objects indefinitely.
- */
-export function ClearChangeRequestSnapshots(repoPath: string): $CancellablePromise<$models.OperationResult> {
-    return $Call.ByID(1891410435, repoPath).then(($result: any) => {
-        return $$createType0($result);
-    });
-}
-
-/**
  * Commit creates a commit with staged changes.
  * Does NOT auto-stage anything - use Add/AddAll first.
  * Equivalent to: git commit -m <message>
@@ -739,6 +718,26 @@ export function ReadFileAtRevision(repoPath: string, filePath: string, revision:
 export function ReadFileAtRevisionLarge(repoPath: string, filePath: string, revision: string): $CancellablePromise<$models.FileContentResult> {
     return $Call.ByID(681730373, repoPath, filePath, revision).then(($result: any) => {
         return $$createType26($result);
+    });
+}
+
+/**
+ * RecoverChangeRequestReviews runs on project open. Leave unmarked refs,
+ * unknown marker formats and reviews held by another instance untouched.
+ */
+export function RecoverChangeRequestReviews(repoPath: string): $CancellablePromise<$models.OperationResult> {
+    return $Call.ByID(3488466450, repoPath).then(($result: any) => {
+        return $$createType0($result);
+    });
+}
+
+/**
+ * ReleaseChangeRequestReview retires only this instance's capture. The
+ * frontend releases it after file reads finish. A merge can still be running.
+ */
+export function ReleaseChangeRequestReview(repoPath: string, handle: string): $CancellablePromise<$models.OperationResult> {
+    return $Call.ByID(1857430870, repoPath, handle).then(($result: any) => {
+        return $$createType0($result);
     });
 }
 

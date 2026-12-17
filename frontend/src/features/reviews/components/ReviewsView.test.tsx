@@ -35,7 +35,10 @@ const RepoTestContext = createContext<typeof repoState | null>(null);
 
 vi.mock('../../../context', () => ({
   useLayout: () => ({ showChangeRequestPreviewFiles }),
-  useRepo: () => useContext(RepoTestContext) ?? repoState,
+  useRepo: () => {
+    const state = useContext(RepoTestContext) ?? repoState;
+    return { repoPath: state.repoPath, review: { state, actions: { selectFile: state.selectChangeRequestFile } } };
+  },
 }));
 
 vi.mock('../../../shared/runtime/browser', () => ({
