@@ -221,6 +221,32 @@ func trackCheckoutAdditions(draft *CommandRunner, session integrationSession) er
 	return nil
 }
 
+// A write must still target the reviewed checkout and incoming revision.
+// Cancellation only needs the original checkout, even after another fetch.
+func (s *IntegrationSessionService) validateReviewWrite(session integrationSession) error {
+	if session.isFastForward() && session.State != integrationStateApplying {
+		if err := validateReviewOrigin(s.git, session); err != nil {
+			return err
+		}
+		return cleanForReview(s.git, session.OpenProjectPath)
+	}
+	if err := s.validateLockedReview(session); err != nil {
+		return err
+	}
+	if session.Cancelling || session.isRestore() {
+		return nil
+	}
+	if session.isFastForward() {
+		if err := cleanForReview(s.git, session.OpenProjectPath); err != nil {
+			return err
+		}
+	}
+	if session.isFastForward() || session.MergeIdentity != "" {
+		return validateSyncUpstream(s.git, session)
+	}
+	return nil
+}
+
 // Hold Git's real index lock from the checkpoint recheck through installation.
 // Resolve conflict markers only in the private index so a two-tree checkout
 // can reject new local edits instead of force-resetting the working copy.
@@ -261,10 +287,10 @@ func (s *IntegrationSessionService) applyReviewTree(session integrationSession, 
 	if !baseline.Success {
 		return fmt.Errorf(reviewUnreadable)
 	}
-	if err := validateSessionReview(s.git, session); err != nil {
+	if err := checkReviewCheckout(draft, repo, destination); err != nil {
 		return err
 	}
-	if err := checkReviewCheckout(draft, repo, destination); err != nil {
+	if err := s.validateReviewWrite(session); err != nil {
 		return err
 	}
 	if !draft.RunGit(repo, "read-tree", "-m", "-u", strings.TrimSpace(baseline.Stdout), destination).Success ||
@@ -286,7 +312,7 @@ func (s *IntegrationSessionService) checkpointCheckout(session *integrationSessi
 	if index == "" {
 		return fmt.Errorf(reviewUnreadable)
 	}
-	if err := s.validateLockedReview(*session); err != nil {
+	if err := s.validateReviewWrite(*session); err != nil {
 		return err
 	}
 	session.PreparedTree, session.PreparedIndex, session.PreparedFiles = tree, index, files
@@ -301,13 +327,8 @@ func (s *IntegrationSessionService) finishLocked(session integrationSession, exp
 	if session.restoreOnly() {
 		return failedOp(reviewChanged)
 	}
-	if err := s.validateLockedReview(session); err != nil {
+	if err := s.validateReviewWrite(session); err != nil {
 		return failedOp(err.Error())
-	}
-	if session.MergeIdentity != "" {
-		if err := validateSyncUpstream(s.git, session); err != nil {
-			return failedOp(err.Error())
-		}
 	}
 	if session.Review == nil || session.Review.Files == nil {
 		return failedOp(reviewUnreadable)

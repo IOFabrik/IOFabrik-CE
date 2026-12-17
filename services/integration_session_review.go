@@ -271,6 +271,11 @@ func validateSessionReview(git gitAdminPathRunner, session integrationSession) e
 	if revision != session.Review.Revision {
 		return errReviewEdited
 	}
+	if session.editableDraft() {
+		if runner, ok := git.(*CommandRunner); ok {
+			return checkHiddenReviewFiles(&GitService{runner: runner.forMergeRead()}, session.OpenProjectPath, session.SourceOID)
+		}
+	}
 	return nil
 }
 

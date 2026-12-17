@@ -586,14 +586,8 @@ func (s *IntegrationSessionService) savePreparedReview(session *integrationSessi
 		MergeTree: session.PreparedTree, MergeParent: session.RemoteDestinationOID,
 	}
 	repo := session.OpenProjectPath
-	if err := validateSessionReview(s.git, *session); err != nil {
+	if err := s.validateReviewWrite(*session); err != nil {
 		return err
-	}
-
-	if !session.isRestore() {
-		if err := validateSyncUpstream(s.git, *session); err != nil {
-			return err
-		}
 	}
 	entries := s.git.RunGit(repo, "ls-files", "-u", "-z")
 	if !entries.Success {

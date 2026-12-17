@@ -191,21 +191,11 @@ func (s *IntegrationSessionService) prepareSync(session *integrationSession, run
 		if err := checkReviewCheckout(s.git, repo, tree); err != nil {
 			return false, err
 		}
-		files, err := pendingReviewFiles(s.git, repo, tree)
-		if err != nil {
+		session.Plan = &syncPreparation{FastForward: true}
+		if err := s.checkpointCheckout(session, tree); err != nil {
 			return false, err
 		}
-		session.PreparedIndex = reviewIndexDigest(s.git, repo)
-		if session.PreparedIndex == "" || validateReviewOrigin(s.git, *session) != nil || cleanForReview(s.git, repo) != nil {
-			return false, fmt.Errorf(reviewChanged)
-		}
-		session.PreparedTree, session.PreparedFiles = tree, files
-		session.Plan = &syncPreparation{FastForward: true}
-		session.State = integrationStateApplying
-		if err := s.store.save(*session); err != nil {
-			return false, fmt.Errorf(reviewUnreadable)
-		}
-		if validateReviewOrigin(s.git, *session) != nil || validateSyncUpstream(s.git, *session) != nil || cleanForReview(s.git, repo) != nil ||
+		if s.validateReviewWrite(*session) != nil ||
 			!run(syncTarget{}, "-c", mergeOptionsKey(session.SourceRef)+"=", "merge", "--ff-only", "--no-autostash", "--no-overwrite-ignore", "--no-edit", upstream).Success {
 			// A refused fast-forward has no file choices. Retire only a
 			// verified no-op so the user can fix the obstruction and retry.
@@ -298,10 +288,7 @@ func cleanForReview(git *CommandRunner, repo string) error {
 		return fmt.Errorf("This review needs the original branch history. Check this project for replacement commits or grafts.")
 	}
 	status := git.RunGit(repo, "status", "--porcelain", "-z", "--untracked-files=normal", "--ignore-submodules=none")
-	if status.Success && status.Stdout == "" {
-		status = reviewHiddenStatus(&GitService{runner: git.forMergeRead()}, repo, "HEAD")
-	}
-	if !status.Success || status.Stdout != "" {
+	if !status.Success || status.Stdout != "" || checkHiddenReviewFiles(&GitService{runner: git.forMergeRead()}, repo, "HEAD") != nil {
 		return fmt.Errorf("Save or discard your changes before starting a review.")
 	}
 	if mergeInProgress(git, repo) || externalOperationInProgress(git, repo) {

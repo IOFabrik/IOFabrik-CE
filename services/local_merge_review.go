@@ -368,12 +368,11 @@ func (s *IntegrationSessionService) checkLocalMerge(d *localMergeDraft, resultTr
 	if status.Stdout != "" && !localMergeHasOnlyUnchangedLFSPayloads(ctx, read, d.repoPath, status.Stdout) {
 		return dirty()
 	}
-	hidden := reviewHiddenStatus(read, d.repoPath, d.review.SourceRevision)
-	if !hidden.Success {
+	if err := checkHiddenReviewFiles(read, d.repoPath, d.review.SourceRevision); err != nil {
+		if err == errReviewEdited {
+			return dirty()
+		}
 		return unavailable()
-	}
-	if hidden.Stdout != "" {
-		return dirty()
 	}
 	occupied, err := d.targetInUse(runner)
 	// A checkout can move to another branch at the same commit while we
@@ -435,6 +434,17 @@ func (d *localMergeDraft) targetInUse(runner *CommandRunner) (bool, error) {
 		}
 	}
 	return false, nil
+}
+
+func checkHiddenReviewFiles(git *GitService, repo, revision string) error {
+	status := reviewHiddenStatus(git, repo, revision)
+	if !status.Success {
+		return fmt.Errorf(reviewUnreadable)
+	}
+	if status.Stdout != "" {
+		return errReviewEdited
+	}
+	return nil
 }
 
 // Git status trusts assume-unchanged and skip-worktree. When either is set,
