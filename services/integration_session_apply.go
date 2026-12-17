@@ -114,6 +114,9 @@ func checkReviewCheckout(git gitAdminPathRunner, repo, tree string) error {
 				}
 				return blocked
 			}
+			if info.Mode().IsRegular() && replacesCaseAlias(repo, file, info, removed) {
+				continue
+			}
 			// A tracked folder may become a file, but only if every file
 			// below it is tracked and scheduled for removal, including ignored work.
 			if !info.IsDir() {
@@ -134,6 +137,38 @@ func checkReviewCheckout(git gitAdminPathRunner, repo, tree string) error {
 		}
 	}
 	return nil
+}
+
+// On a case-insensitive checkout the incoming name can still resolve to
+// the tracked entry Git will remove. SameFile alone also accepts hard links.
+func replacesCaseAlias(repo, name string, found os.FileInfo, removed map[string]bool) bool {
+	for old := range removed {
+		if !strings.EqualFold(old, name) {
+			continue
+		}
+		previous, err := os.Lstat(filepath.Join(repo, old))
+		if err != nil || !os.SameFile(previous, found) {
+			continue
+		}
+		dir := filepath.Dir(filepath.Join(repo, name))
+		oldDir, err := os.Stat(filepath.Dir(filepath.Join(repo, old)))
+		parent, parentErr := os.Stat(dir)
+		if err != nil || parentErr != nil || !os.SameFile(oldDir, parent) {
+			return false
+		}
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			return false
+		}
+		matches := 0
+		for _, entry := range entries {
+			if strings.EqualFold(entry.Name(), filepath.Base(name)) {
+				matches++
+			}
+		}
+		return matches == 1
+	}
+	return false
 }
 
 func reviewIndex(git *CommandRunner, index string) (*CommandRunner, func(), error) {

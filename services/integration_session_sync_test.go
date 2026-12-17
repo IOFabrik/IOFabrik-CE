@@ -623,6 +623,34 @@ func TestSyncNamesOwningWorktreeWhenReviewBlocksWrites(t *testing.T) {
 	}
 }
 
+func TestReviewCheckoutAllowsOnlyOneCaseRenameEntry(t *testing.T) {
+	repo, service := newFeatureBranchRepo(t), newTestIntegrationService(t)
+	const old, next = "Pump.ACD", "pump.ACD"
+	commitFileAt(t, repo, old, "saved", "controller")
+	runGitCmd(t, repo, "mv", old, "temp.ACD")
+	runGitCmd(t, repo, "mv", "temp.ACD", next)
+	runGitCmd(t, repo, "commit", "-m", "change file case")
+	tree := revParse(t, repo, "HEAD^{tree}")
+	runGitCmd(t, repo, "switch", "--detach", "HEAD^")
+	if err := checkReviewCheckout(service.git, repo, tree); err != nil {
+		t.Fatal("blocked a single case rename", err)
+	}
+	// Pass the same entry an insensitive lookup would return on Windows.
+	info, err := os.Lstat(filepath.Join(repo, old))
+	if err != nil || !replacesCaseAlias(repo, next, info, map[string]bool{old: true}) ||
+		replacesCaseAlias(repo, next, info, nil) {
+		t.Fatal("expected only the tracked entry scheduled for removal", err)
+	}
+	if err := os.Link(filepath.Join(repo, old), filepath.Join(repo, next)); os.IsExist(err) {
+		return // This filesystem already treats the two spellings as one.
+	} else if err != nil {
+		t.Fatal(err)
+	}
+	if err := checkReviewCheckout(service.git, repo, tree); err == nil {
+		t.Fatal("mistook a second directory entry for a case rename")
+	}
+}
+
 func TestSyncProtectsIgnoredWorkDuringApply(t *testing.T) {
 	for _, scenario := range []string{"clean", "conflict", "parent", "locked"} {
 		t.Run(scenario, func(t *testing.T) {
