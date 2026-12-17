@@ -103,7 +103,7 @@ func (p *preparedMerge) captureFiles(runner *CommandRunner, repo string, targetE
 		return errMergeLocations
 	}
 	if managePreviews {
-		fixes, err := controllerPreviewChanges(targetEntries, sourceEntries, mergedEntries, stages, related)
+		fixes, err := controllerPreviewChanges(baseEntries, targetEntries, sourceEntries, mergedEntries, stages, related)
 		if err != nil {
 			return err
 		}
