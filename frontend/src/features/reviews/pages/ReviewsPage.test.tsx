@@ -475,8 +475,8 @@ describe('ReviewsPage', () => {
     repoState.changeRequestFiles = [
       'logic/Mixer.ACD',
       'notes/Mixer.txt',
-      'logic/Mixer.preview/Controller/Logic.xml',
-      'logic/Mixer.preview/Controller/Tags.xml',
+      'logic/Mixer.preview/RSLogix5000Content/Logic.xml',
+      'logic/Mixer.preview/RSLogix5000Content/Tags.xml',
     ].map((path) => ({ path, status: 'modified', additions: 1, deletions: 1 }));
 
     render(<ReviewsPage />);
@@ -492,7 +492,7 @@ describe('ReviewsPage', () => {
   });
 
   it('hides the selected preview diff when matching preview changes are turned off', () => {
-    const preview = 'logic/Mixer.preview/Controller/Logic.xml';
+    const preview = 'logic/Mixer.preview/RSLogix5000Content/Logic.xml';
     repoState.changeRequestError = null;
     repoState.selectedChangeRequest = mixerRequest;
     repoState.changeRequestFiles = ['logic/Mixer.ACD', preview].map((path) => ({
