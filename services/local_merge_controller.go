@@ -7,36 +7,78 @@ import (
 	"iofabrik/internal/acdpair"
 )
 
-// Generated conflicts need a controller on at least one selectable side.
-// A .gitattributes file alone does not establish a generated preview folder.
-func orphanPreviewConflict(conflicts []unmergedPath, tips ...map[string]localMergeEntry) bool {
-	missing := map[string]bool{}
-	for _, conflict := range conflicts {
-		root := acdPhysicalPreviewRoot(conflict.path)
-		if root == "" {
+// A clean controller result determines the entire generated set, even when
+// Git independently merged the XML. Only controller conflicts need a choice.
+func controllerPreviewChanges(current, incoming, merged map[string]localMergeEntry, stages map[string]unmergedPath, related map[string][]string) (map[string]localMergeEntry, error) {
+	owners := map[string]string{}
+	files := map[string]map[string]bool{}
+	for _, tree := range []map[string]localMergeEntry{current, incoming, merged} {
+		for name := range tree {
+			if acdpair.SafeSourcePath(name) {
+				root := acdpair.Preview(name)
+				if other, ok := owners[root]; ok && other != name {
+					owners[root] = ""
+				} else {
+					owners[root] = name
+				}
+			} else if root := acdPhysicalPreviewRoot(name); root != "" {
+				if files[root] == nil {
+					files[root] = map[string]bool{}
+				}
+				files[root][name] = true
+			}
+		}
+	}
+	fixes := map[string]localMergeEntry{}
+	for root, paths := range files {
+		owner, known := owners[root]
+		if _, conflict := stages[owner]; conflict {
 			continue
 		}
-		if conflict.path == root+"/.gitattributes" {
-			for _, tip := range tips {
-				if _, ok := tip[root+"/"+acdpair.ManifestName]; ok {
-					missing[root] = true
-				}
-			}
-		} else {
-			missing[root] = true
-		}
-	}
-	for _, tip := range tips {
-		if len(missing) == 0 {
-			return false
-		}
-		for name := range tip {
-			if acdpair.SafeSourcePath(name) {
-				delete(missing, acdpair.Preview(name))
+		matchesCurrent, matchesIncoming := true, true
+		for name := range paths {
+			_, conflict := stages[name]
+			matchesCurrent = matchesCurrent && !conflict && merged[name] == current[name]
+			matchesIncoming = matchesIncoming && !conflict && merged[name] == incoming[name]
+			// A lone .gitattributes file can belong to an ordinary folder.
+			if conflict && owner == "" && (len(paths) > 1 || name != root+"/.gitattributes") {
+				return nil, errMergeLocations
 			}
 		}
+		if !known {
+			continue
+		}
+		if owner == "" {
+			return nil, errMergeLocations
+		}
+		result := merged[owner].oid
+		var selected map[string]localMergeEntry
+		switch {
+		case result == "":
+			// No controller means no generated files.
+		case result == current[owner].oid && matchesCurrent, result == incoming[owner].oid && matchesIncoming:
+			continue
+		case result == current[owner].oid:
+			// Identical controllers with competing generations keep the local set.
+			selected = current
+		case result == incoming[owner].oid:
+			selected = incoming
+		default:
+			return nil, errMergeLocations
+		}
+		for name := range paths {
+			entry := selected[name]
+			if _, conflict := stages[name]; !conflict && merged[name] == entry {
+				continue
+			}
+			if len(related[name]) != 0 || len(related[owner]) != 0 ||
+				entry.oid != "" && entry.mode != "100644" && entry.mode != "100755" {
+				return nil, errMergeLocations
+			}
+			fixes[name] = entry
+		}
 	}
-	return len(missing) > 0
+	return fixes, nil
 }
 
 // A controller decision takes the generated files from that same tip, even
