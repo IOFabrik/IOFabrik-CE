@@ -5,7 +5,7 @@ import { buildACDOrganizer, type ACDBrowseSelection } from '../file/acd-organize
 import type { OrganizerNode } from '../shared/l5x-organizer-model';
 import type { CapturedACDComparison, CapturedACDRevision, CapturedACDSubject } from './acd-comparison';
 import { acdRawPaths } from './acd-comparison-path';
-import { capturedACDSource } from './captured-acd-source';
+import { capturedACDSource, ComparisonMetadata } from './captured-acd-source';
 import { mergeOrganizerOccurrences } from '../shared/merge-organizer-occurrences';
 
 export interface BoundedCapturedSubject extends CapturedACDSubject {
@@ -44,7 +44,9 @@ function unavailable(revision: ACDComparisonRevision): readonly PreviewDiagnosti
 export async function openBoundedCapturedACDComparison(capture: ACDComparisonCapture, signal: AbortSignal,
   readMode: 'projected' | 'bytes' = 'projected'): Promise<BoundedCapturedComparison> {
   if (capture.hasError) throw new Error('Captured comparison unavailable');
-  const before = capturedACDSource(capture.oldRevision, signal, readMode), after = capturedACDSource(capture.newRevision, signal, readMode);
+  const metadata = new ComparisonMetadata();
+  const before = capturedACDSource(capture.oldRevision, signal, readMode, metadata);
+  const after = capturedACDSource(capture.newRevision, signal, readMode, metadata);
   const input = (revision: ACDComparisonRevision, source: typeof before): BoundedPreviewRevisionInput =>
     revision.state === 'absent' ? { state: 'absent' } : revision.state === 'present' && revision.status === 'verified'
       ? { state: 'present', source: source.source } : { state: 'unavailable', diagnostics: unavailable(revision) };
@@ -80,6 +82,7 @@ export async function openBoundedCapturedACDComparison(capture: ACDComparisonCap
       current: side(capture.newRevision, after), subjects, rawSubjects, bounded,
       dispose() { bounded.dispose(); before.dispose(); after.dispose(); } };
   } catch (error) { before.dispose(); after.dispose(); throw error; }
+  finally { metadata.dispose(); }
 }
 
 function selectedItem(items: readonly BoundedPreviewItem[], selection: ACDBrowseSelection): BoundedPreviewItem | undefined {

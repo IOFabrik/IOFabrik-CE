@@ -120,8 +120,44 @@ func (g *GitService) closeLocalRead() {
 	}
 }
 
-func (g *GitService) comparisonAttributes(ctx context.Context, repo string, extra []string) (string, error) {
+func (g *GitService) comparisonAttributes(ctx context.Context, repo string, working bool, extra []string) (string, error) {
+	if working {
+		if err := g.comparisonIndexGitlinks(ctx, repo); err != nil {
+			return "", err
+		}
+	}
 	names := map[string]bool{}
+	// One fresh tree supplies both saved gitlink modes and literal paths,
+	// including files removed from the index.
+	head := g.comparisonGit(ctx, repo, "rev-parse", "--verify", "--end-of-options", "HEAD^{tree}")
+	if !head.Success {
+		// Only an unborn branch can safely omit the saved inventory.
+		if old, _, err := g.comparisonPair(ctx, repo, FileComparisonRequest{Kind: "working"}); err != nil || old != "" {
+			return "", fmt.Errorf("saved scope is unavailable")
+		}
+	} else {
+		tree := strings.TrimSpace(head.Stdout)
+		if !historyObjectID(tree) {
+			return "", fmt.Errorf("invalid saved tree")
+		}
+		saved := g.comparisonGit(ctx, repo, "ls-tree", "-r", "-z", tree)
+		if !saved.Success || saved.Stdout != "" && !strings.HasSuffix(saved.Stdout, "\x00") {
+			return "", fmt.Errorf("comparison paths are unavailable")
+		}
+		for records := saved.Stdout; records != ""; {
+			var record string
+			record, records, _ = strings.Cut(records, "\x00")
+			header, name, ok := strings.Cut(record, "\t")
+			fields := strings.Fields(header)
+			if !ok || name == "" || len(fields) != 3 {
+				return "", fmt.Errorf("invalid saved path")
+			}
+			if working && fields[0] == "160000" {
+				return "", errComparisonGitlinkScope
+			}
+			names[name] = true
+		}
+	}
 	listed := g.comparisonGit(ctx, repo, "ls-files", "--cached", "--others", "--exclude-standard", "-z")
 	if !listed.Success {
 		return "", fmt.Errorf("comparison paths are unavailable")
@@ -129,18 +165,6 @@ func (g *GitService) comparisonAttributes(ctx context.Context, repo string, extr
 	for _, name := range strings.Split(listed.Stdout, "\x00") {
 		if name != "" {
 			names[name] = true
-		}
-	}
-	head := g.comparisonGit(ctx, repo, "rev-parse", "--verify", "--end-of-options", "HEAD^{tree}")
-	if head.Success {
-		saved := g.comparisonGit(ctx, repo, "ls-tree", "-r", "--name-only", "-z", strings.TrimSpace(head.Stdout))
-		if !saved.Success {
-			return "", fmt.Errorf("comparison paths are unavailable")
-		}
-		for _, name := range strings.Split(saved.Stdout, "\x00") {
-			if name != "" {
-				names[name] = true
-			}
 		}
 	}
 	for _, name := range extra {
@@ -169,13 +193,27 @@ func (g *GitService) comparisonAttributes(ctx context.Context, repo string, extr
 	return input + "\x00\x00" + output.String(), nil
 }
 
-func (g *GitService) captureReadPolicy(ctx context.Context, repo string, working bool, extra ...string) error {
-	if working {
-		if err := g.comparisonGitlinks(ctx, repo); err != nil {
-			return err
+func (policy *comparisonReadPolicy) covers(paths []string) bool {
+	// comparisonAttributes records the sorted, NUL-delimited input before
+	// the check-attr response. Only complete literal names count.
+	input, _, ok := strings.Cut(policy.attributes, "\x00\x00")
+	if !ok {
+		return false
+	}
+	names := strings.Split(input, "\x00")
+	for _, path := range paths {
+		if path != "" {
+			i := sort.SearchStrings(names, path)
+			if i == len(names) || names[i] != path {
+				return false
+			}
 		}
 	}
-	attrs, err := g.comparisonAttributes(ctx, repo, extra)
+	return true
+}
+
+func (g *GitService) captureReadPolicy(ctx context.Context, repo string, working bool, extra ...string) error {
+	attrs, err := g.comparisonAttributes(ctx, repo, working, extra)
 	if err != nil {
 		return err
 	}
@@ -190,9 +228,6 @@ func (g *GitService) comparisonPolicyUnchanged(ctx context.Context, repo string)
 	if !g.comparisonReplacementPolicyUnchanged(ctx, repo) {
 		return false
 	}
-	if policy != nil && policy.working && g.comparisonGitlinks(ctx, repo) != nil {
-		return false
-	}
 	if policy == nil || !policy.initialized || !g.runner.readView.sameMetadata(ctx) {
 		return false
 	}
@@ -200,10 +235,11 @@ func (g *GitService) comparisonPolicyUnchanged(ctx context.Context, repo string)
 	if err != nil || config != policy.config {
 		return false
 	}
-	attrs, err := g.comparisonAttributes(ctx, repo, policy.extra)
+	attrs, err := g.comparisonAttributes(ctx, repo, policy.working, policy.extra)
 	return err == nil && attrs == policy.attributes
 }
-func (g *GitService) comparisonGitlinks(ctx context.Context, repo string) error {
+
+func (g *GitService) comparisonIndexGitlinks(ctx context.Context, repo string) error {
 	staged := g.comparisonGit(ctx, repo, "ls-files", "--stage", "-z")
 	if !staged.Success {
 		return fmt.Errorf("working scope is unavailable")
@@ -211,18 +247,6 @@ func (g *GitService) comparisonGitlinks(ctx context.Context, repo string) error 
 	for _, record := range strings.Split(staged.Stdout, "\x00") {
 		if strings.HasPrefix(record, "160000 ") {
 			return errComparisonGitlinkScope
-		}
-	}
-	head := g.comparisonGit(ctx, repo, "rev-parse", "--verify", "--end-of-options", "HEAD^{tree}")
-	if head.Success {
-		saved := g.comparisonGit(ctx, repo, "ls-tree", "-r", "-z", strings.TrimSpace(head.Stdout))
-		if !saved.Success {
-			return fmt.Errorf("saved scope is unavailable")
-		}
-		for _, record := range strings.Split(saved.Stdout, "\x00") {
-			if strings.HasPrefix(record, "160000 ") {
-				return errComparisonGitlinkScope
-			}
 		}
 	}
 	return nil

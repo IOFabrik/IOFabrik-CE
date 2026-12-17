@@ -1,4 +1,6 @@
 import { createHash, webcrypto } from 'node:crypto';
+import { Call, CancellablePromise, CancelledRejectionError } from '@wailsio/runtime';
+import { installStartupGuard } from '../../../app/startup/startupGuard';
 import { StrictMode } from 'react';
 import { Blob as NodeBlob } from 'node:buffer';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -46,6 +48,7 @@ vi.mock('../../../../bindings/iofabrik/services/filesystemservice', () => ({
   },
   ReadWorkingCopyACDPreviewXMLMetadata: (...args: unknown[]) => {
     const result = mocks.metadata(...args);
+    if (result instanceof CancellablePromise) return result;
     return Object.assign(result, { cancelOn: () => result });
   },
   ReadWorkingCopyACDPreviewXMLSchema: (...args: unknown[]) => {
@@ -1002,6 +1005,55 @@ describe('Explorer ACD preview', () => {
     await act(async () => finish(capture(fixture(), 'discarded')));
     expect(mocks.release).toHaveBeenCalledWith('C:\\Project', 'Controls/Fixture.ACD', 'discarded');
     expect(screen.queryByRole('button', { name: 'Controller Fixture' })).not.toBeInTheDocument();
+  });
+
+  it('keeps the regenerated preview open when an interrupted metadata read reports a late error', async () => {
+    mocks.sdkEnabled = true;
+    const data = fixture();
+    mocks.read.mockResolvedValueOnce({ status: 'stale', revision: 'expired', files: [] })
+      .mockResolvedValueOnce(capture(data, 'interrupted'))
+      .mockResolvedValue(capture(data, 'current'));
+    const pending = CancellablePromise.withResolvers<string>();
+    pending.oncancelled = vi.fn();
+    mocks.metadata.mockReturnValueOnce(pending.promise);
+    const guard = installStartupGuard({ logger: { error: vi.fn() } });
+    // jsdom does not dispatch browser rejection events for late Wails replies.
+    const report = (call: CancellablePromise<string>) => {
+      const error = new Call.RuntimeError('the preview metadata XML could not be read');
+      const reason = new CancelledRejectionError(call, error);
+      const event = Object.assign(new Event('unhandledrejection', { cancelable: true }), { reason });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+
+    try {
+      render(<ACDPreviewViewer filePath={acdPath} />);
+      await screen.findByText('The preview belongs to a different version of this ACD.');
+      fireEvent.click(screen.getByRole('button', { name: 'Generate Preview' }));
+      expect(mocks.generate).toHaveBeenCalledExactlyOnceWith(acdPath);
+      act(() => {
+        for (const listener of mocks.events) listener({ data: {
+          path: 'C:\\Project\\Controls\\Fixture.preview', eventType: 'create',
+        } });
+      });
+      await waitFor(() => expect(mocks.metadata).toHaveBeenCalled());
+      act(() => {
+        mocks.notification = { status: 'success', published: true, repoPath: 'C:\\Project',
+          filePath: acdPath, startedAt: 0, operationId: 'published', message: '' };
+        mocks.subscribers.forEach(notify => notify());
+      });
+      expect(await screen.findByRole('button', { name: 'Controller Fixture' })).toBeVisible();
+      expect(pending.oncancelled).toHaveBeenCalledOnce();
+      expect(mocks.release).toHaveBeenCalledExactlyOnceWith('C:\\Project', 'Controls/Fixture.ACD', 'interrupted');
+      expect(report(pending.promise)).toBe(true);
+      expect(guard.getIssues()).toEqual([]);
+
+      // An identical failure from another operation must still reach recovery.
+      expect(report(CancellablePromise.withResolvers<string>().promise)).toBe(false);
+      expect(guard.getIssues()).toHaveLength(1);
+    } finally {
+      guard.cleanup();
+    }
   });
 
   it('reloads after generation publishes even when project refresh fails', async () => {
