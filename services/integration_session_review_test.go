@@ -892,8 +892,17 @@ func TestSyncIsolatedDraftEditReleasesSaveAfterRestart(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(f.local, "shared.txt"), []byte("my later edit\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	if !service.RecoverSessions().Success || service.FinishSession(id, "incoming").Success {
-		t.Fatal("accepted a changed project")
+	if !service.RecoverSessions().Success {
+		t.Fatal("could not check draft")
+	}
+	if data, err := os.ReadFile(filepath.Join(f.local, "shared.txt")); err != nil || string(data) != "my later edit\n" {
+		t.Fatal("startup changed edited files")
+	}
+	// The draft must already be gone, even if the original bytes come back
+	// before the project opens.
+	runGitCmd(t, f.local, "restore", "--", "shared.txt")
+	if service.FinishSession(id, "incoming").Success {
+		t.Fatal("accepted a choice made before the edit")
 	}
 	if snap := service.GetProjectSession(f.local); snap.SessionID != "" || snap.BlocksSave || snap.Error != "" {
 		t.Fatalf("the stale draft still blocks Save: %+v", snap)
@@ -903,8 +912,7 @@ func TestSyncIsolatedDraftEditReleasesSaveAfterRestart(t *testing.T) {
 	} else {
 		release()
 	}
-	if data, err := os.ReadFile(filepath.Join(f.local, "shared.txt")); err != nil || string(data) != "my later edit\n" ||
-		mergeInProgress(service.git, f.local) || revParse(t, f.local, "HEAD") != before || revParse(t, f.remote, "release") != remote {
+	if mergeInProgress(service.git, f.local) || revParse(t, f.local, "HEAD") != before || revParse(t, f.remote, "release") != remote {
 		t.Fatal("discarding a draft changed the project")
 	}
 }
@@ -927,6 +935,25 @@ func TestSyncIsolatedDraftRejectsMovedUpstream(t *testing.T) {
 	if !service.RecoverSessions().Success || service.GetSessionReview(id).Error == "" || service.FinishSession(id, "incoming").Success ||
 		revParse(t, f.local, "HEAD") != before || mergeInProgress(service.git, f.local) || !service.CancelSession(id, "draft", "incoming").Success {
 		t.Fatal("stale draft could change the project or could not be discarded")
+	}
+}
+
+func TestSyncIsolatedDraftEditTakesPrecedenceOverMovedUpstream(t *testing.T) {
+	f, s := newDefaultSyncFixture(t, true), newTestIntegrationService(t)
+	f.createConflict(t)
+	if got := NewProgressService(s).syncCurrentBranch(f.local, "review"); got.Outcome != syncOutcomeNeedsDecisions {
+		t.Fatal(got)
+	}
+	draft := s.GetProjectSession(f.local)
+	if !s.SaveSessionChoice(draft.SessionID, draft.Review.Revision, "shared.txt", "incoming", "").Success {
+		t.Fatal("could not save choice")
+	}
+	writeWorkingFile(t, f.local, "shared.txt", "edited\n")
+	commitFileAt(t, f.peer, "new.txt", "shared\n", "advance upstream")
+	runGitCmd(t, f.peer, "push", "origin", "release")
+	runGitCmd(t, f.local, "fetch", "company")
+	if snap := s.GetProjectSession(f.local); snap.SessionID != "" || snap.BlocksSave || snap.Message != errDraftCleared.Error() {
+		t.Fatal("a later fetch kept the edited draft alive", snap)
 	}
 }
 

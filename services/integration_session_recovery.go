@@ -46,9 +46,10 @@ func verifiedReviewCommit(git gitAdminPathRunner, session integrationSession, ti
 		tree.Success && strings.TrimSpace(tree.Stdout) == session.PreparedTree
 }
 
-// Startup only recognizes completed work. Never start, finish, restore or
-// share a prepared Sync automatically.
-func reconcilePreparedSync(git gitAdminPathRunner, session integrationSession) integrationSession {
+// Startup can retire an edited draft or recognize completed work. Never
+// start, finish, restore or share a prepared Sync automatically.
+func (s *IntegrationSessionService) reconcilePreparedSync(session integrationSession) integrationSession {
+	git := s.git
 	if session.State == integrationStateUpdated {
 		return session
 	}
@@ -103,7 +104,9 @@ func reconcilePreparedSync(git gitAdminPathRunner, session integrationSession) i
 			}
 		}
 	}
-	if err := validateSessionReview(git, session); err != nil {
+	if err := s.validateLockedReview(session); err == errDraftCleared {
+		return integrationSession{}
+	} else if err != nil {
 		session.Error = err.Error()
 	}
 	return session

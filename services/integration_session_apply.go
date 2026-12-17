@@ -228,9 +228,7 @@ func (s *IntegrationSessionService) validateReviewWrite(session integrationSessi
 		if err := validateReviewOrigin(s.git, session); err != nil {
 			return err
 		}
-		return cleanForReview(s.git, session.OpenProjectPath)
-	}
-	if err := s.validateLockedReview(session); err != nil {
+	} else if err := s.validateLockedReview(session); err != nil {
 		return err
 	}
 	if session.Cancelling || session.isRestore() {

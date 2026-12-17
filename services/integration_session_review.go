@@ -215,11 +215,7 @@ func validateReviewOrigin(git gitAdminPathRunner, session integrationSession) er
 		strings.TrimSpace(git.RunGit(repo, "rev-parse", "--verify", "HEAD^{commit}").Stdout) != session.SourceOID {
 		return fmt.Errorf(reviewChanged)
 	}
-	if session.isRestore() || session.isFastForward() && session.State == integrationStateApplying {
-		// Restoring the original checkout is independent of later fetches.
-		return nil
-	}
-	return validateSyncUpstream(git, session)
+	return nil
 }
 
 func validateSyncUpstream(git gitAdminPathRunner, session integrationSession) error {
@@ -273,8 +269,15 @@ func validateSessionReview(git gitAdminPathRunner, session integrationSession) e
 	}
 	if session.editableDraft() {
 		if runner, ok := git.(*CommandRunner); ok {
-			return checkHiddenReviewFiles(&GitService{runner: runner.forMergeRead()}, session.OpenProjectPath, session.SourceOID)
+			if err := checkHiddenReviewFiles(&GitService{runner: runner.forMergeRead()}, session.OpenProjectPath, session.SourceOID); err != nil {
+				return err
+			}
 		}
+	}
+	// A later fetch must not mask local edits or prevent cancellation of
+	// an interrupted checkout. Before checkout, require the pinned upstream.
+	if !session.isRestore() && session.MergeIdentity == "" {
+		return validateSyncUpstream(git, session)
 	}
 	return nil
 }
