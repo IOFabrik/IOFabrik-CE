@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { decodeBytes as capturedByteRange } from '../shared/base64-bytes';
-import { capturedACDSource } from './captured-acd-source';
+import { capturedACDSource, ComparisonMetadata } from './captured-acd-source';
 import { revision, tagPath } from './acd-comparison-fixtures.test-support';
 import { ACDComparisonRevision } from '../../../../bindings/iofabrik/services/models';
 
@@ -52,6 +52,48 @@ describe('immutable captured preview source', () => {
     expect(bridge.chunk).toHaveBeenLastCalledWith('upload', chunkSize, cancel ? '' : 'AQ==', !cancel,
       expect.objectContaining({ kind: 'schema', maxBytes: 1024 }));
     source.dispose();
+  });
+
+  it('shares only identical metadata requests and keeps caller-owned bytes and cancellation separate', async () => {
+    const metadata = new ComparisonMetadata();
+    const signal = new AbortController().signal;
+    const source = (n: number) => capturedACDSource(ACDComparisonRevision.createFrom(revision(n)), signal, 'projected', metadata).source;
+    const old = source(1), same = source(1), changed = source(2);
+    const paths = ['Data', 'Description'];
+    bridge.project.mockReturnValue({ cancelOn: async () => btoa('record') });
+    const first = await old.readXmlMetadata!(tagPath, paths, 128);
+    first[0] = 0;
+    const second = await same.readXmlMetadata!(tagPath, [...paths], 128);
+    expect(new TextDecoder().decode(second)).toBe('record');
+    const controller = new AbortController();
+    const cancelled = same.withSignal!(controller.signal);
+    controller.abort();
+    await expect(cancelled.readXmlMetadata!(tagPath, paths, 128)).rejects.toMatchObject({ name: 'AbortError' });
+    expect(bridge.project).toHaveBeenCalledTimes(1);
+
+    // Only the value deep in the document changed. The header and length are identical.
+    await changed.readXmlMetadata!(tagPath, paths, 128);
+    await same.readXmlMetadata!(tagPath, [...paths].reverse(), 128);
+    await same.readXmlMetadata!(tagPath, paths, 64);
+    expect(bridge.project).toHaveBeenCalledTimes(4);
+    metadata.dispose();
+    await same.readXmlMetadata!(tagPath, paths, 128);
+    await same.readXmlMetadata!(tagPath, paths, 128);
+    expect(bridge.project).toHaveBeenCalledTimes(6);
+  });
+
+  it('retries failed projections and falls back to fresh reads when the metadata budget is full', async () => {
+    const metadata = new ComparisonMetadata();
+    const { source } = capturedACDSource(preparedRevision(), new AbortController().signal, 'projected', metadata);
+    const limit = 256 * 1024;
+    bridge.project.mockReturnValueOnce({ cancelOn: async () => { throw new Error('unavailable'); } });
+    const result = btoa('a'.repeat(limit));
+    bridge.project.mockReturnValue({ cancelOn: async () => result });
+    const read = (path: string) => source.readXmlMetadata!(tagPath, [path], limit);
+    await expect(read('A')).rejects.toThrow('unavailable');
+    for (const path of ['A', 'B', 'C', 'D', 'D', 'A']) expect((await read(path)).byteLength).toBe(limit);
+    expect(bridge.project).toHaveBeenCalledTimes(6);
+    metadata.dispose();
   });
 
   it('returns exact requested bytes across base64 boundaries and UTF-8 characters', () => {
