@@ -217,6 +217,32 @@ func TestSessionReviewChoiceIncludesOnlyOwnedPreviewFiles(t *testing.T) {
 	}
 }
 
+func TestSyncCleanControllerDeletionDropsGeneratedPreview(t *testing.T) {
+	for _, deletedLocally := range []bool{false, true} {
+		f := newDefaultSyncFixture(t, true)
+		const source = "Pump.ACD"
+		const notes = "Pump.preview/notes.txt"
+		commitFileAt(t, f.local, source, "original", "add controller")
+		runGitCmd(t, f.local, "push", "company", "release")
+		runGitCmd(t, f.peer, "pull", "--ff-only")
+		removed, generated := f.peer, f.local
+		if deletedLocally {
+			removed, generated = generated, removed
+		}
+		runGitCmd(t, removed, "rm", source)
+		runGitCmd(t, removed, "commit", "-m", "delete controller")
+		commitFileAt(t, generated, notes, "keep", "personal notes")
+		commitFileAt(t, generated, "Pump.preview/RSLogix5000Content/Routine.xml", "generated", "generate preview")
+		runGitCmd(t, f.peer, "push", "origin", "release")
+		if r := NewProgressService(newTestIntegrationService(t)).syncCurrentBranch(f.local, "review"); !r.Success {
+			t.Fatal(r)
+		}
+		if files := runGitOutput(t, f.remote, "ls-tree", "-r", "--name-only", "release", "--", source, "Pump.preview"); files != notes+"\n" {
+			t.Errorf("deleted locally %t, shared files %q", deletedLocally, files)
+		}
+	}
+}
+
 func TestSessionReviewControllerDeletionDropsOnlyManagedFiles(t *testing.T) {
 	for _, action := range []string{"sync", "restore"} {
 		t.Run(action, func(t *testing.T) {

@@ -73,12 +73,17 @@ func mergeRepositoryOverridden() bool {
 // moves refs, checks out project files or fetches missing data. Callers own
 // pinning, freshness checks, decisions and any subsequent save.
 func prepareMergeTree(runner *CommandRunner, repo, target, source string) (*preparedMerge, error) {
-	return prepareTree(runner, repo, target, source, "")
+	// Change Requests must describe the merge GitHub can actually perform.
+	return prepareGitTree(runner, repo, target, source, "", false)
 }
 
 // Restore reverses one save by using it as the explicit base and its parent
 // as the incoming version. The first save has an empty tree as its parent.
 func prepareTree(runner *CommandRunner, repo, target, source, explicitBase string) (*preparedMerge, error) {
+	return prepareGitTree(runner, repo, target, source, explicitBase, true)
+}
+
+func prepareGitTree(runner *CommandRunner, repo, target, source, explicitBase string, managePreviews bool) (*preparedMerge, error) {
 	if mergeRepositoryOverridden() {
 		return nil, errMergePreparation
 	}
@@ -165,7 +170,7 @@ func prepareTree(runner *CommandRunner, repo, target, source, explicitBase strin
 	if !utf8.ValidString(records) || merge.Success != (len(p.Stages) == 0) {
 		return nil, errMergeLocations
 	}
-	if err := p.captureFiles(runner, repo, targetEntries, records); err != nil {
+	if err := p.captureFiles(runner, repo, targetEntries, records, managePreviews); err != nil {
 		return nil, err
 	}
 	return p, nil

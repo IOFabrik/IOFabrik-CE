@@ -19,7 +19,7 @@ type syncPreparation struct {
 const syncLocations = "Sync cannot resolve these file locations. Check the names and folders on both branches, then try again."
 
 func prepareSyncMerge(runner *CommandRunner, repo, target, source string) (*preparedMerge, error) {
-	merge, err := prepareMergeTree(runner, repo, target, source)
+	merge, err := prepareTree(runner, repo, target, source, "")
 	if err == errMergeLocations || err == nil && merge.HasPathConflicts {
 		return nil, fmt.Errorf(syncLocations)
 	}

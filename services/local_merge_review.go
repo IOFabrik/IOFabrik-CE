@@ -87,7 +87,7 @@ func (s *IntegrationSessionService) PrepareLocalMergeReview(repoPath, expectedSo
 		review.Status = localMergeStatus("stale", "refs_changed", "A branch is no longer available. Open Merge again and choose an available branch.")
 		return review
 	}
-	prepared, err := prepareMergeTree(runner, repoPath, review.TargetRevision, review.SourceRevision)
+	prepared, err := prepareTree(runner, repoPath, review.TargetRevision, review.SourceRevision, "")
 	if err == nil {
 		err = prepared.groupLocalControllers(runner, repoPath)
 	}
@@ -544,10 +544,8 @@ func (d *localMergeDraft) resolveTree(runner *CommandRunner, choices []LocalMerg
 	if len(choices) == 0 {
 		return d.prepared.Tree, ""
 	}
-	var removed, added strings.Builder
 	seen := make(map[string]bool, len(choices))
 	expected := make(map[string]localMergeEntry)
-	zeroOID := strings.Repeat("0", len(d.prepared.Tree))
 	for _, choice := range choices {
 		conflict, found := d.prepared.Conflicts[choice.Path]
 		if !found || seen[choice.Path] {
@@ -568,12 +566,10 @@ func (d *localMergeDraft) resolveTree(runner *CommandRunner, choices []LocalMerg
 			if entry.mode != "160000" && !runner.RunGit(d.repoPath, "--no-replace-objects", "cat-file", "-e", entry.oid+"^{blob}").Success {
 				return "", invalid
 			}
-			fmt.Fprintf(&added, "%s %s\t%s\x00", entry.mode, entry.oid, version.Path)
 		default:
 			return "", invalid
 		}
 		for _, path := range conflict.paths {
-			fmt.Fprintf(&removed, "0 %s\t%s\x00", zeroOID, path)
 			expected[path] = localMergeEntry{}
 		}
 		if version.State == "present" {
@@ -587,10 +583,21 @@ func (d *localMergeDraft) resolveTree(runner *CommandRunner, choices []LocalMerg
 					if item.mode != "100644" && item.mode != "100755" {
 						return "", invalid
 					}
-					fmt.Fprintf(&added, "%s %s\t%s\x00", item.mode, item.oid, path)
 					expected[path] = item
 				}
 			}
+		}
+	}
+	return writeReviewedTree(runner, d.repoPath, d.prepared.Tree, expected)
+}
+
+func writeReviewedTree(runner *CommandRunner, repo, original string, expected map[string]localMergeEntry) (string, string) {
+	var removed, added strings.Builder
+	zeroOID := strings.Repeat("0", len(original))
+	for name, entry := range expected {
+		fmt.Fprintf(&removed, "0 %s\t%s\x00", zeroOID, name)
+		if entry.oid != "" {
+			fmt.Fprintf(&added, "%s %s\t%s\x00", entry.mode, entry.oid, name)
 		}
 	}
 	const failure = "The selected versions could not be combined. Refresh the review and check your choices."
@@ -600,16 +607,16 @@ func (d *localMergeDraft) resolveTree(runner *CommandRunner, choices []LocalMerg
 	}
 	defer os.RemoveAll(dir)
 	index := runner.forReviewIndex(dir)
-	if !index.RunGit(d.repoPath, "-c", "core.sparseCheckout=false", "read-tree", d.prepared.Tree).Success ||
-		!index.RunGitWithStdin(d.repoPath, removed.String()+added.String(), "-c", "core.ignoreCase=false", "update-index", "-z", "--index-info").Success {
+	if !index.RunGit(repo, "-c", "core.sparseCheckout=false", "read-tree", original).Success ||
+		!index.RunGitWithStdin(repo, removed.String()+added.String(), "-c", "core.ignoreCase=false", "update-index", "-z", "--index-info").Success {
 		return "", failure
 	}
-	result := index.RunGit(d.repoPath, "write-tree")
+	result := index.RunGit(repo, "write-tree")
 	tree := strings.TrimSpace(result.Stdout)
 	if !result.Success || tree == "" {
 		return "", failure
 	}
-	entries, ok := readLocalMergeTree(runner, d.repoPath, tree)
+	entries, ok := readLocalMergeTree(runner, repo, tree)
 	if !ok {
 		return "", failure
 	}
@@ -619,7 +626,7 @@ func (d *localMergeDraft) resolveTree(runner *CommandRunner, choices []LocalMerg
 		}
 	}
 	// Refuse any structural interaction beyond the reviewed conflict paths.
-	changes := runner.RunGit(d.repoPath, "--no-replace-objects", "diff", "--ignore-submodules=none", "--name-only", "--no-renames", "-z", d.prepared.Tree, tree, "--")
+	changes := runner.RunGit(repo, "--no-replace-objects", "diff", "--ignore-submodules=none", "--name-only", "--no-renames", "-z", original, tree, "--")
 	if !changes.Success {
 		return "", failure
 	}

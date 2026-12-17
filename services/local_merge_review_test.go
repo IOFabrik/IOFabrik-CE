@@ -952,6 +952,39 @@ func TestLocalMergeReviewBlocksOrphanGeneratedConflict(t *testing.T) {
 	}
 }
 
+func TestLocalMergeReviewFollowsCleanControllerResult(t *testing.T) {
+	for _, action := range []string{"delete", "replace", "regenerate"} {
+		t.Run(action, func(t *testing.T) {
+			repo, s := newFeatureBranchRepo(t), newTestIntegrationService(t)
+			const source = "Pump.ACD"
+			const xml = "Pump.preview/RSLogix5000Content/Routine.xml"
+			const notes = "Pump.preview/notes.txt"
+			commitFileAt(t, repo, source, "original", "add controller")
+			runGitCmd(t, repo, "branch", "-f", "main", "HEAD")
+			runGitCmd(t, repo, "switch", "main")
+			commitFileAt(t, repo, xml, "old preview", "generate preview")
+			runGitCmd(t, repo, "switch", "feature")
+			commitFileAt(t, repo, notes, "keep", "project notes")
+			if action == "delete" {
+				runGitCmd(t, repo, "rm", source)
+				runGitCmd(t, repo, "commit", "-m", "delete controller")
+			} else {
+				commitFileAt(t, repo, source, "new", "replace controller")
+				if action == "regenerate" {
+					commitFileAt(t, repo, xml, "new preview", "regenerate preview")
+				}
+			}
+			review := s.PrepareLocalMergeReview(repo, "feature", "main")
+			if result := s.ApplyLocalMergeReview(repo, review.ID, nil); result.State != "applied" {
+				t.Fatal(review.Status, result)
+			}
+			if diff := runGitOutput(t, repo, "diff", "--name-only", "main", "feature"); diff != "" {
+				t.Fatalf("the result kept preview files for the old controller: %q", diff)
+			}
+		})
+	}
+}
+
 func TestLocalMergeReviewKeepsControllerAndGeneratedFilesTogether(t *testing.T) {
 	for _, scenario := range []string{"current", "incoming", "preview only"} {
 		t.Run(scenario, func(t *testing.T) {
@@ -959,7 +992,7 @@ func TestLocalMergeReviewKeepsControllerAndGeneratedFilesTogether(t *testing.T) 
 			const root = "Pump.preview/RSLogix5000Content/"
 			side := scenario
 			if scenario == "preview only" {
-				side = "incoming"
+				side = "current"
 			}
 			for _, branch := range []string{"main", "feature"} {
 				runGitCmd(t, repo, "switch", branch)
@@ -973,11 +1006,17 @@ func TestLocalMergeReviewKeepsControllerAndGeneratedFilesTogether(t *testing.T) 
 			}
 			commitFileAt(t, repo, "Pump.preview/notes.txt", "notes", "unrelated file")
 			review := service.PrepareLocalMergeReview(repo, "feature", "main")
-			if review.Status.State != "ready" || len(review.Files) != 2 || review.Files[0].Path != "Pump.ACD" ||
+			choices := []LocalMergeChoice{{Path: "Pump.ACD", Side: side}}
+			if scenario == "preview only" {
+				choices = nil
+				if review.Status.State != "ready" || len(review.Files) != 1 || review.Files[0].Path != "Pump.preview/notes.txt" {
+					t.Fatal("generated files required a manual decision", review.Status, review.Files)
+				}
+			} else if review.Status.State != "ready" || len(review.Files) != 2 || review.Files[0].Path != "Pump.ACD" ||
 				!review.Files[0].Conflicted || review.Files[1].Path != "Pump.preview/notes.txt" {
 				t.Fatalf("want one controller decision and a separate note, got %d rows (%s)", len(review.Files), review.Status.State)
 			}
-			result := service.ApplyLocalMergeReview(repo, review.ID, []LocalMergeChoice{{Path: "Pump.ACD", Side: side}})
+			result := service.ApplyLocalMergeReview(repo, review.ID, choices)
 			if result.State != "applied" {
 				t.Fatal(result)
 			}
