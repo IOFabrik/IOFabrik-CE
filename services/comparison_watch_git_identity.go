@@ -145,7 +145,7 @@ func (g *GitService) comparisonWatchGitIdentity(ctx context.Context, repo string
 		if info.Size() > maxComparisonMetadataBytes {
 			return unavailable()
 		}
-		digest, err := comparisonContentFile(ctx, name, info)
+		digest, err := comparisonContentFile(ctx, name, info, false)
 		if err != nil {
 			return unavailable()
 		}

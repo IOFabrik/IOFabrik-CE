@@ -38,6 +38,7 @@ type comparisonWatch struct {
 	scopes          []comparisonWatchScope
 	revision        uint64
 	identity        string
+	gitIdentity     string
 	contentBaseline string
 	changed         bool
 	unavailable     bool
@@ -426,6 +427,7 @@ func (f *FileWatcherService) scanComparisonWatch(ctx context.Context, w *compari
 	}
 	// Store actual admin roots as event subjects as well as arming their handles.
 	f.mu.Lock()
+	w.gitIdentity = gitIdentity
 	for _, scope := range scopes {
 		found := false
 		for _, existing := range w.scopes {
@@ -461,7 +463,10 @@ func (f *FileWatcherService) scanComparisonWatch(ctx context.Context, w *compari
 			return "", nil, fmt.Errorf("coverage changed during registration")
 		}
 	}
-	return fmt.Sprintf("%x", sha256.Sum256([]byte(gitIdentity+"\x00"+before))), dirs, nil
+	return comparisonWatchIdentity(gitIdentity, before), dirs, nil
+}
+func comparisonWatchIdentity(gitIdentity, metadata string) string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(gitIdentity+"\x00"+metadata)))
 }
 func comparisonMetadata(ctx context.Context, repo string, scopes []comparisonWatchScope) (string, []string, error) {
 	records := map[string]string{}

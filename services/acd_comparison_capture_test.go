@@ -327,6 +327,22 @@ func TestCaptureACDComparisonAbsentSourceRetainsPhysicalRaw(t *testing.T) {
 	}
 }
 
+func TestCaptureACDComparisonCanOutlastOneCommand(t *testing.T) {
+	repo, preview := acdComparisonFixture(t)
+	updateACDComparisonFixture(t, repo, preview, "current")
+	g, w := comparisonWatchACDServices(t)
+	g.runner.Timeout = 2 * time.Second
+	request := comparisonWatchAcquireACD(t, w, repo, FileComparisonRequest{Kind: "working", Path: browseACD, Status: "modified"})
+
+	// Let one command's budget elapse between reading the pair and verifying it.
+	got := g.captureACDComparison(t.Context(), repo, request, func() {
+		time.Sleep(g.runner.Timeout)
+	})
+	if got.HasError || got.WatchBaseline == nil || got.OldRevision.Status != ACDPreviewVerified || got.NewRevision.Status != ACDPreviewVerified {
+		t.Fatalf("expected a verified comparison after multiple commands, got %q", got.Error)
+	}
+}
+
 func TestCaptureACDComparisonCancellationAndInvalidScope(t *testing.T) {
 	repo, _ := acdComparisonFixture(t)
 	ctx, cancel := context.WithCancel(t.Context())

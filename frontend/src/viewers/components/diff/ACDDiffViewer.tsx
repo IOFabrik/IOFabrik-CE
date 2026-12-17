@@ -184,6 +184,7 @@ function ACDDiffSession(request: DiffRenderRequest) {
   const captureRequest = useMemo(() => normalized,
     [normalized.kind, normalized.path, normalized.oldPath, normalized.oldRef, normalized.newRef, normalized.status]);
   const review = useCapturedPlcReview({ repoPath: request.repoPath, request: captureRequest, capture: CaptureACDComparison,
+    watchMode: 'on-change',
     prepare: openBoundedCapturedACDComparison, paths: reviewPaths, reviewTabId: request.reviewTabId, isActive: request.isActive });
   const working = captureRequest.kind === 'working';
   const sourcePath = review.value?.current.metadata.sourcePath;

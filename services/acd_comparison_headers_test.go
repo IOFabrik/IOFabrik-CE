@@ -45,6 +45,37 @@ func TestCapturedHeaderPreparationPreservesFailuresAndRaw(t *testing.T) {
 	}
 }
 
+func TestCapturedHeadersRequireIdenticalWholeXML(t *testing.T) {
+	file := func(path, xml string) ACDComparisonFile {
+		return ACDComparisonFile{Path: path, Size: int64(len(xml)), ContentBase64: base64.StdEncoding.EncodeToString([]byte(xml))}
+	}
+	valid := file("Tag.xml", "<Tag><Data/></Tag>")
+	other := file("Other.xml", "<Other/>")
+	for _, tc := range []struct {
+		name    string
+		current ACDComparisonFile
+		want    int64
+	}{
+		{"identical", valid, 5},
+		{"same size and header, malformed tail", file(valid.Path, "<Tag><Data/></Bad>"), 0},
+		{"different header", file(valid.Path, "<Tag Name=\"x\"/>"), 15},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			capture := ACDComparisonCapture{
+				OldRevision: ACDComparisonRevision{State: "present", Status: ACDPreviewVerified, Files: []ACDComparisonFile{valid, other}},
+				NewRevision: ACDComparisonRevision{State: "present", Status: ACDPreviewVerified, Files: []ACDComparisonFile{other, tc.current}},
+			}
+			(&GitService{}).prepareCapturedACDHeaders(t.Context(), &capture)
+			if got := capture.NewRevision.Files[1].XMLHeaderEnd; got != tc.want {
+				t.Fatalf("header end = %d, want %d", got, tc.want)
+			}
+			if capture.OldRevision.Files[0].XMLHeaderEnd != 5 || capture.NewRevision.Files[0].XMLHeaderEnd != 8 {
+				t.Fatal("header offsets crossed files or revisions")
+			}
+		})
+	}
+}
+
 func TestCapturedHeaderPreparationCancellationAndUnavailableContext(t *testing.T) {
 	file := ACDComparisonFile{Path: "RSLogix5000Content/T.xml", Size: 6, ContentBase64: base64.StdEncoding.EncodeToString([]byte(`<Tag/>`))}
 	for _, canceled := range []bool{false, true} {
