@@ -16,6 +16,10 @@ import { canChooseReviewSide, savedFileMode, type ReviewFile, type ReviewSession
 
 const modeNames: Record<string, string> = { '100644': 'Regular file', '100755': 'Executable file', '120000': 'Symbolic link', '160000': 'Submodule' };
 
+function modeTransition(from?: string, to?: string) {
+  return from && to && from !== to ? `${modeNames[from]} → ${modeNames[to]}` : undefined;
+}
+
 const CapturedACDPreview = lazy(() => import('../../../viewers/components/file/ACDPreviewViewer').then(module => ({ default: module.CapturedACDPreview })));
 const L5XDocumentViewer = lazy(() => import('../../../viewers/components/file/L5XViewer').then(module => ({ default: module.L5XDocumentViewer })));
 const CodeMirrorTextViewer = lazy(() => import('../../../viewers/components/text/CodeMirrorTextViewer'));
@@ -30,8 +34,7 @@ export function ReviewFileViewer({ file, session, onView, onChoose }: {
   const merged = file.conflicted ? undefined : file.merged;
   const currentMode = savedFileMode(file.current);
   const resultMode = savedFileMode(file.conflicted ? file.incoming : merged);
-  const modeChange = currentMode && resultMode && currentMode !== resultMode
-    ? `${modeNames[currentMode]} → ${modeNames[resultMode]}` : undefined;
+  const modeChange = modeTransition(currentMode, resultMode);
   const modeOnly = modeChange && file.current.state === 'present' && merged?.state === 'present'
     && file.current.fingerprint.split(':')[1] === merged.fingerprint.split(':')[1];
   const showMerged = view.comparison === 'merged' && merged !== undefined;
@@ -84,7 +87,8 @@ export function ReviewFileViewer({ file, session, onView, onChoose }: {
       : pair.request.oldPath ? `${pair.request.oldPath} → ${pair.request.filePath}`
       : file.previousPath && file.conflicted ? `Modified ${pair.request.filePath}` : undefined;
     const mode = savedFileMode(version);
-    const description = [pathDescription, modeChange && mode && modeNames[mode]].filter(Boolean).join(' · ');
+    const label = modeChange && mode ? modeNames[mode] : modeTransition(savedFileMode(file.base), mode);
+    const description = [pathDescription, label].filter(Boolean).join(' · ');
     const headingId = `review-version-heading-${pair.side}`;
     const descriptionId = `review-version-description-${pair.side}`;
     const disabled = session.checking || session.stale || pairedPlc && waitingForPretty && !view.rawOpened
