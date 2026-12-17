@@ -27,7 +27,6 @@ vi.mock('../../domain/auth/context/AuthContext', () => ({
   useAuth: () => ({ isAuthenticated: false, isLoading: true }),
 }));
 vi.mock('../../shared/runtime/events', () => ({ onEvent: () => () => {} }));
-vi.mock('../../features/conflict', () => ({ ConflictQueueSection: () => null }));
 vi.mock('../../features/explorer/components/ExplorerTimelineSection', () => ({ default: () => null }));
 vi.mock('../../features/integration', () => ({
   useIntegrationSession: () => ({ session: null, entries: [], isBusy: false, isSaveBlocked: false, refresh: async () => {} }),
@@ -36,7 +35,6 @@ vi.mock('../../viewers/components/file/l5x', () => ({ clearAllTabStates: () => {
 
 vi.mock('../../../bindings/iofabrik/services/gitservice', () => ({
   DetectRepo: async () => ({ isRepo: true, branch }),
-  LocalStatus: async () => status,
   Status: async () => status,
   GetMergeState: async () => ({ hasConflicts: false }),
   GetCommitGraph: async () => ({ commits: [] }),
@@ -53,7 +51,6 @@ vi.mock('../../../bindings/iofabrik/services/settingsservice', () => ({
 }));
 vi.mock('../../../bindings/iofabrik/services/repositorysettingsservice', () => ({
   GetRemotes: async () => [],
-  GetSettings: async () => ({}),
   StartBackgroundTasks: async () => {},
   GetProjectDefaultBranch: async () => ({ identity: 'known', effectiveBranch: 'main' }),
   RefreshProjectDefaultBranch: async () => ({ identity: 'known', effectiveBranch: 'main' }),
@@ -61,7 +58,7 @@ vi.mock('../../../bindings/iofabrik/services/repositorysettingsservice', () => (
 vi.mock('../../../bindings/iofabrik/services/githubservice', () => ({ IsGHInstalled: async () => false }));
 vi.mock('../../../bindings/iofabrik/services/lfsservice', () => ({ GetTrackedPatterns: async () => [] }));
 vi.mock('../../../bindings/iofabrik/services/filesystemservice', () => ({ ListDirectoryWithOptions: async () => ({ entries: [] }) }));
-vi.mock('../../../bindings/iofabrik/services/integrationsessionservice', () => ({ ListSessions: async () => [] }));
+vi.mock('../../../bindings/iofabrik/services/integrationsessionservice', () => ({ GetProjectSession: async () => ({}) }));
 vi.mock('../../../bindings/iofabrik/services/filewatcherservice', () => ({ WatchDirectory: async () => ({ success: true }) }));
 vi.mock('../../../bindings/iofabrik/services/appupdateservice', () => ({ GetCurrentVersion: async () => '0.1.0' }));
 

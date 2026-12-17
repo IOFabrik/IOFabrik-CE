@@ -130,7 +130,7 @@ func TestLocalMergeReviewProtectsSavedSyncResult(t *testing.T) {
 	session := integrationSession{
 		SessionID: id, RepositoryCommonDir: repositoryLockKey(service.git, repo), OpenProjectPath: repo,
 		UpdateKind: integrationUpdateKindDefaultSync, State: integrationStateUpdated,
-		SourceRef: "refs/heads/main", FeatureOIDAfterMerge: target, ResultOID: target,
+		SourceRef: "refs/heads/main", FeatureOIDAfterMerge: target, WorktreeID: reviewWorktreeID(service.git, repo),
 	}
 	if err := service.store.save(session); err != nil {
 		t.Fatal(err)
@@ -145,9 +145,8 @@ func TestLocalMergeReviewProtectsSavedSyncResult(t *testing.T) {
 		before != localReviewBytes(t, repo, ".git/HEAD", ".git/index", "feature.txt") {
 		t.Fatal("merge changed the project or invalidated Continue Sync")
 	}
-	session.State = integrationStateShared
-	if err := service.store.save(session); err != nil {
-		t.Fatal(err)
+	if result := service.CancelSession(id, "saved"); !result.Success {
+		t.Fatal(result)
 	}
 	if result := service.ApplyLocalMergeReview(repo, review.ID, nil); result.State != "applied" {
 		t.Fatalf("completed Sync still blocks the merge: %+v", result)

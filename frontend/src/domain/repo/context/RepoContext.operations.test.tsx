@@ -4,7 +4,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const {
   authState,
   DetectRepo,
-  LocalStatus,
   Status,
   CommitAll,
   GetCommitGraph,
@@ -12,7 +11,6 @@ const {
   DiffCommitFileRaw,
   Branches,
   GetMergeState,
-  GetConflictedFiles,
   CreateChangeRequest,
   GetChangeRequest,
   ListChangeRequestFiles,
@@ -26,7 +24,6 @@ const {
   GetPresetPatterns,
   TrackPattern,
   SyncWithProgress,
-  Pull,
   EnsurePortableToolchainIfNeeded,
   GetAppSettings,
   SaveAppSettings,
@@ -36,18 +33,16 @@ const {
   WatchDirectory,
   StopWatching,
   GetRemotes,
-  GetSettings,
   StartBackgroundTasks,
   StopBackgroundTasks,
   EnsureIOFabrikDir,
-  RequiresSyncConfirmation,
+  PrepareSync,
   GetProjectDefaultBranch,
   RefreshProjectDefaultBranch,
   On,
 } = vi.hoisted(() => ({
   authState: { isLoading: false },
   DetectRepo: vi.fn(),
-  LocalStatus: vi.fn(),
   Status: vi.fn(),
   CommitAll: vi.fn(),
   GetCommitGraph: vi.fn(),
@@ -55,7 +50,6 @@ const {
   DiffCommitFileRaw: vi.fn(),
   Branches: vi.fn(),
   GetMergeState: vi.fn(),
-  GetConflictedFiles: vi.fn(),
   CreateChangeRequest: vi.fn(),
   GetChangeRequest: vi.fn(),
   ListChangeRequestFiles: vi.fn(),
@@ -69,7 +63,6 @@ const {
   GetPresetPatterns: vi.fn(),
   TrackPattern: vi.fn(),
   SyncWithProgress: vi.fn(),
-  Pull: vi.fn(),
   EnsurePortableToolchainIfNeeded: vi.fn(),
   GetAppSettings: vi.fn(),
   SaveAppSettings: vi.fn(),
@@ -79,11 +72,10 @@ const {
   WatchDirectory: vi.fn(),
   StopWatching: vi.fn(),
   GetRemotes: vi.fn(),
-  GetSettings: vi.fn(),
   StartBackgroundTasks: vi.fn(),
   StopBackgroundTasks: vi.fn(),
   EnsureIOFabrikDir: vi.fn(),
-  RequiresSyncConfirmation: vi.fn(),
+  PrepareSync: vi.fn(),
   GetProjectDefaultBranch: vi.fn(),
   RefreshProjectDefaultBranch: vi.fn(),
   On: vi.fn(),
@@ -104,7 +96,6 @@ vi.mock('../../../../bindings/iofabrik/services/previewgenerationservice', () =>
 
 vi.mock('../../../../bindings/iofabrik/services/gitservice', () => ({
   DetectRepo,
-  LocalStatus,
   Status,
   CommitAll,
   GetCommitGraph,
@@ -121,27 +112,11 @@ vi.mock('../../../../bindings/iofabrik/services/gitservice', () => ({
   DiscardFile: vi.fn(),
   InitRepo: vi.fn(),
   GetMergeState,
-  GetConflictedFiles,
   EnsureChangeRequestSnapshotsLocal,
   EnsureChangeRequestFileContent: vi.fn(),
   ReleaseChangeRequestReview: vi.fn(),
   RecoverChangeRequestReviews: vi.fn(),
-  AbortCurrentOperation: vi.fn(),
-  AbortCherryPick: vi.fn(),
-  ContinueCherryPick: vi.fn(),
-  SkipCherryPickCommit: vi.fn(),
-  AbortRevert: vi.fn(),
-  ContinueRevert: vi.fn(),
-  SkipRevertCommit: vi.fn(),
-  RevertCommit: vi.fn(),
-  AbortBisect: vi.fn(),
-  GetBisectState: vi.fn(),
-  AbortAM: vi.fn(),
-  SkipAMPatch: vi.fn(),
-  CreateBranchFromDetached: vi.fn(),
-  RemoveAllStaleLocks: vi.fn(),
   GetGitVersion,
-  Pull,
 }));
 
 vi.mock('../../../../bindings/iofabrik/services/githubservice', () => ({
@@ -178,9 +153,9 @@ vi.mock('../../../../bindings/iofabrik/services/progressservice', () => ({
 }));
 
 vi.mock('../../../../bindings/iofabrik/services/integrationsessionservice', () => ({
-  RequiresSyncConfirmation,
-  ListSessions: vi.fn().mockResolvedValue([]),
-  GetSessionConflicts: vi.fn().mockResolvedValue(null),
+  PrepareSync,
+  ShareSession: vi.fn(),
+  GetProjectSession: vi.fn().mockResolvedValue({}),
 }));
 
 vi.mock('../../../../bindings/iofabrik/services/settingsservice', () => ({
@@ -204,7 +179,6 @@ vi.mock('../../../../bindings/iofabrik/services/repositorysettingsservice', () =
   GetRemotes,
   WriteRepoLocalConfig: vi.fn(),
   EnsureIOFabrikDir,
-  GetSettings,
   StartBackgroundTasks,
   StopBackgroundTasks,
   ApplyGitignoreTemplate: vi.fn(),
@@ -249,9 +223,10 @@ vi.mock('sonner', () => ({
 import { RepoProvider, useRepo } from './RepoContext';
 import { toast } from 'sonner';
 import { ListDirectoryWithOptions } from '../../../../bindings/iofabrik/services/filesystemservice';
-import { ListSessions, GetSessionConflicts } from '../../../../bindings/iofabrik/services/integrationsessionservice';
+import { IntegrationSessionProvider, useIntegrationSession } from '../../../features/integration/context/IntegrationSessionContext';
+import { GetProjectSession, ShareSession } from '../../../../bindings/iofabrik/services/integrationsessionservice';
 import { CheckoutBranch } from '../../../../bindings/iofabrik/services/gitservice';
-import { DirectoryContents, FileEntry, IntegrationSessionSnapshot, SessionConflictSnapshot } from '../../../../bindings/iofabrik/services/models';
+import { DirectoryContents, FileEntry, IntegrationSessionSnapshot, OperationResult } from '../../../../bindings/iofabrik/services/models';
 
 function CaptureRepoApi({ onReady }: { onReady: (api: ReturnType<typeof useRepo>) => void }): null {
   const api = useRepo();
@@ -267,6 +242,11 @@ function renderHarness(onReady: (api: ReturnType<typeof useRepo>) => void): Retu
   );
 }
 
+const syncPreview = {
+  branch: 'main', destination: 'origin/main', revision: 'checked-revision',
+  firstPublish: false, requiresConfirmation: false, error: '',
+};
+
 describe('RepoContext project operations', () => {
   const reviewRequest = {
     number: 42, state: 'OPEN', isCrossRepository: false,
@@ -278,7 +258,6 @@ describe('RepoContext project operations', () => {
     authState.isLoading = false;
     On.mockImplementation(() => vi.fn());
 
-    LocalStatus.mockImplementation((path: string) => Status.getMockImplementation()?.(path));
     DetectRepo.mockResolvedValue({ path: '/tmp/repo', isRepo: true, branch: 'main', hasError: false });
     Status.mockResolvedValue({
       branch: 'main',
@@ -296,7 +275,6 @@ describe('RepoContext project operations', () => {
     DiffCommitFileRaw.mockResolvedValue({ rawDiff: 'ordinary patch' });
     Branches.mockResolvedValue({ hasError: false, current: 'main', local: [], remote: [] });
     GetMergeState.mockResolvedValue({ inMerge: false, inRebase: false, hasConflicts: false });
-    GetConflictedFiles.mockResolvedValue([]);
 
     IsGHInstalled.mockResolvedValue(false);
     IsLFSInstalled.mockResolvedValue(true);
@@ -309,10 +287,9 @@ describe('RepoContext project operations', () => {
     TrackPattern.mockResolvedValue({ success: true });
 
     SyncWithProgress.mockResolvedValue({ success: true, outcome: 'synced', message: 'Synced successfully' });
-    RequiresSyncConfirmation.mockResolvedValue(false);
+    PrepareSync.mockResolvedValue(syncPreview);
     GetProjectDefaultBranch.mockResolvedValue({ effectiveBranch: 'main', identity: 'known', choices: ['main'] });
     RefreshProjectDefaultBranch.mockResolvedValue({ effectiveBranch: 'main', identity: 'known', choices: ['main'] });
-    Pull.mockResolvedValue({ success: true, message: 'Already up to date' });
     EnsurePortableToolchainIfNeeded.mockResolvedValue({ success: true });
 
     GetAppSettings.mockResolvedValue({ lastRepoPath: '' });
@@ -325,13 +302,11 @@ describe('RepoContext project operations', () => {
     StopWatching.mockResolvedValue({ success: true });
 
     GetRemotes.mockResolvedValue(['origin']);
-    GetSettings.mockResolvedValue({ fetchSettings: { pruneStaleBranches: true, fetchTags: true } });
     StartBackgroundTasks.mockResolvedValue({ success: true });
     StopBackgroundTasks.mockResolvedValue({ success: true });
     EnsureIOFabrikDir.mockResolvedValue({ success: true });
     vi.mocked(ListDirectoryWithOptions).mockResolvedValue(new DirectoryContents({ entries: [] }));
-    vi.mocked(ListSessions).mockResolvedValue([]);
-    vi.mocked(GetSessionConflicts).mockResolvedValue(new SessionConflictSnapshot());
+    vi.mocked(GetProjectSession).mockResolvedValue(new IntegrationSessionSnapshot());
   });
 
   it('ignores a creation response from a project that has since been closed', async () => {
@@ -482,19 +457,16 @@ describe('RepoContext project operations', () => {
     expect(api!.excludedSavePaths).toEqual(new Set([preview.path]));
   });
 
-  it('reveals one local view with status, files and recovery while online checks are pending', async () => {
+  it('reveals one local view with status, files and recovery before history loads', async () => {
     let api: ReturnType<typeof useRepo> | null = null;
     let finishListing!: (value: DirectoryContents) => void;
     const listing = new Promise<DirectoryContents>((resolve) => { finishListing = resolve; });
     vi.mocked(ListDirectoryWithOptions).mockReturnValueOnce(listing as ReturnType<typeof ListDirectoryWithOptions>);
-    LocalStatus.mockResolvedValueOnce({ branch: 'machine-2', hasChanges: true, changedFiles: [{ path: 'Controller.ACD', status: 'modified' }] });
+    Status.mockResolvedValueOnce({ branch: 'machine-2', hasChanges: true, changedFiles: [{ path: 'Controller.ACD', status: 'modified' }] });
     Status.mockReturnValue(new Promise(() => {}));
     GetCommitGraph.mockReturnValue(new Promise(() => {}));
-    RefreshProjectDefaultBranch.mockReturnValue(new Promise(() => {}));
-    const recovery = new IntegrationSessionSnapshot({ sessionId: 'recovery', updateKind: 'merge-recovery', state: 'needs-decisions', active: true });
-    const conflictData = new SessionConflictSnapshot({ sessionId: 'recovery', scannedAt: 1 });
-    vi.mocked(ListSessions).mockResolvedValueOnce([recovery]);
-    vi.mocked(GetSessionConflicts).mockResolvedValueOnce(conflictData);
+    const recovery = new IntegrationSessionSnapshot({ sessionId: 'recovery', updateKind: 'default-sync', state: 'needs-decisions', active: true });
+    vi.mocked(GetProjectSession).mockResolvedValueOnce(recovery);
     renderHarness((value) => { api = value; });
 
     let opening!: Promise<boolean>;
@@ -513,14 +485,13 @@ describe('RepoContext project operations', () => {
     expect(api!.repoStatus?.hasChanges).toBe(true);
     expect(api!.initialProjectData?.files[0].name).toBe('Controller.ACD');
     expect(api!.initialProjectData?.session).toBe(recovery);
-    expect(api!.initialProjectData?.conflicts).toBe(conflictData);
     expect(api!.sharedUpdateStatus).toBe('pending');
     expect(api!.historyStatus).toBe('loading');
   });
 
   it('reports unreadable local data as an error and retries the same project', async () => {
     let api: ReturnType<typeof useRepo> | null = null;
-    LocalStatus.mockRejectedValueOnce(new Error('fatal: private diagnostic'));
+    Status.mockRejectedValueOnce(new Error('fatal: private diagnostic'));
     renderHarness((value) => { api = value; });
     await act(async () => { expect(await api!.openRepo('/tmp/project')).toBe(false); });
     expect(api!.projectOpening.status).toBe('error');
@@ -624,24 +595,20 @@ describe('RepoContext project operations', () => {
     expect(WatchDirectory).not.toHaveBeenCalled();
   });
 
-  it('does not pull the previous project while a new project is being detected', async () => {
+  it('keeps opening, polling and switching projects local until the user chooses Sync', async () => {
     vi.useFakeTimers();
     try {
       let api: ReturnType<typeof useRepo> | null = null;
-      renderHarness((value) => { api = value; });
-      await act(async () => { await api!.openRepo('/tmp/first'); });
-      let finishDetection!: (value: { path: string; isRepo: boolean; branch: string; hasError: boolean }) => void;
-      DetectRepo.mockReturnValueOnce(new Promise((resolve) => { finishDetection = resolve; }));
-      let opening!: Promise<boolean>;
-      act(() => { opening = api!.openRepo('/tmp/second'); });
-      await act(async () => { vi.advanceTimersByTime(10000); });
-      expect(Pull).not.toHaveBeenCalled();
-      await act(async () => {
-        finishDetection({ path: '/tmp/second', isRepo: true, branch: 'main', hasError: false });
-        await opening;
-      });
-      expect(Pull).toHaveBeenCalledWith('/tmp/second');
-      expect(Pull).not.toHaveBeenCalledWith('/tmp/first');
+      renderHarness(value => { api = value; });
+      for (const project of ['/tmp/first', '/tmp/second']) {
+        await act(async () => { await api!.openRepo(project); });
+        await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+        expect(api!.sharedUpdateStatus).toBe('pending');
+        expect(api!.operationInProgress).toBe(false);
+      }
+      expect(RefreshProjectDefaultBranch).not.toHaveBeenCalled();
+      expect(PrepareSync).not.toHaveBeenCalled();
+      expect(SyncWithProgress).not.toHaveBeenCalled();
     } finally {
       vi.useRealTimers();
     }
@@ -767,14 +734,14 @@ describe('RepoContext project operations', () => {
     let api: ReturnType<typeof useRepo> | null = null;
     renderHarness(value => { api = value; });
     await act(async () => { await api!.openRepo('/tmp/current'); });
-    let finishClassification!: (value: boolean) => void;
-    RequiresSyncConfirmation.mockReturnValueOnce(new Promise(resolve => { finishClassification = resolve; }));
+    let finishClassification!: (value: typeof syncPreview) => void;
+    PrepareSync.mockReturnValueOnce(new Promise(resolve => { finishClassification = resolve; }));
     let syncing!: Promise<boolean>;
     act(() => { syncing = api!.syncRepo(); });
     DetectRepo.mockResolvedValueOnce({ path: '/tmp/untracked', isRepo: false, hasError: false });
     await act(async () => { await api!.openFolder('/tmp/untracked'); });
     await act(async () => {
-      finishClassification(false);
+      finishClassification(syncPreview);
       expect(await syncing).toBe(false);
     });
     expect(SyncWithProgress).not.toHaveBeenCalled();
@@ -930,6 +897,36 @@ describe('RepoContext project operations', () => {
     expect(WatchDirectory).not.toHaveBeenCalled();
   });
 
+  it('shows one saved result after an initial push failure and clears it after retry', async () => {
+    let api: ReturnType<typeof useRepo>;
+    let review: ReturnType<typeof useIntegrationSession>;
+    function Toolbar() {
+      api = useRepo();
+      review = useIntegrationSession();
+      return null;
+    }
+    render(<RepoProvider><IntegrationSessionProvider><Toolbar /></IntegrationSessionProvider></RepoProvider>);
+    await act(async () => { await api.openRepo('/tmp/failed-first-share'); });
+    const saved = new IntegrationSessionSnapshot({ sessionId: 'save1', state: 'updated', active: true, canShare: true, blocksSave: true,
+      updateKind: 'default-sync', error: 'Could not share the saved work.' });
+    SyncWithProgress.mockImplementationOnce(async () => {
+      vi.mocked(GetProjectSession).mockResolvedValue(saved);
+      return { success: false, outcome: 'failed', error: saved.error };
+    });
+    await act(async () => { await review.sync(); });
+    expect(review!.reviewOpen).toBe(true);
+    expect(review!.session?.sessionId).toBe('save1');
+    expect(api!.progressModal.isOpen).toBe(false);
+
+    vi.mocked(GetProjectSession).mockResolvedValue(new IntegrationSessionSnapshot());
+    vi.mocked(ShareSession).mockResolvedValueOnce(new OperationResult({ success: true }));
+    await act(async () => { await review.continueSync(); });
+    expect(ShareSession).toHaveBeenCalledWith('save1');
+    expect(SyncWithProgress).toHaveBeenCalledTimes(1);
+    expect(review!.reviewOpen).toBe(false);
+    expect(api!.progressModal.isOpen).toBe(false);
+  });
+
   it('settles Sync and refreshes independently of retained logs and dismissal', async () => {
     let api: ReturnType<typeof useRepo> | null = null;
     renderHarness((value) => {
@@ -958,6 +955,18 @@ describe('RepoContext project operations', () => {
     expect(api!.progressModal.isOpen).toBe(false);
     expect(Status).toHaveBeenCalledTimes(refreshCount);
     expect(toast.success).toHaveBeenCalledTimes(1);
+  });
+
+  it('clears the last shared update check when switching branches', async () => {
+    let api: ReturnType<typeof useRepo> | null = null;
+    renderHarness(value => { api = value; });
+    await act(async () => { await api!.openRepo('/tmp/status'); });
+    await act(async () => { expect(await api!.syncRepo()).toBe(true); });
+    expect(api!.sharedUpdateStatus).toBe('ready');
+    Status.mockResolvedValue({ branch: 'controls', changedFiles: [] });
+    await act(async () => { await api!.refreshStatus(); });
+    expect(api!.sharedUpdateStatus).toBe('pending');
+    expect(SyncWithProgress).toHaveBeenCalledTimes(1);
   });
 
   it('captures logs before calling Sync and uses the final snapshot for undelivered output', async () => {
@@ -1035,7 +1044,7 @@ describe('RepoContext project operations', () => {
     await act(async () => {
       await api!.openRepo('/tmp/default-sync');
     });
-    RequiresSyncConfirmation.mockResolvedValueOnce(true);
+    PrepareSync.mockResolvedValueOnce({ ...syncPreview, requiresConfirmation: true });
 
     let syncPromise: Promise<boolean> | null = null;
     await act(async () => {
@@ -1043,17 +1052,58 @@ describe('RepoContext project operations', () => {
       await Promise.resolve();
     });
 
-    expect(api!.defaultBranchSyncPrompt).toEqual({ isOpen: true, branch: 'main' });
+    expect(api!.syncPrompt).toEqual({ branch: 'main', destination: 'origin/main', firstPublish: false });
     expect(SyncWithProgress).not.toHaveBeenCalled();
 
     await act(async () => {
-      api!.confirmDefaultBranchSync();
+      api!.confirmSyncPrompt();
       await syncPromise;
     });
-    expect(SyncWithProgress).toHaveBeenCalledTimes(1);
+    expect(SyncWithProgress).toHaveBeenCalledExactlyOnceWith(
+      '/tmp/default-sync', expect.any(String), 'checked-revision', true,
+    );
   });
 
-  it.each(['confirm', 'cancel', 'switch', 'lookup-failure'] as const)(
+  it.each(['confirm', 'cancel'] as const)('requires explicit first publication approval (%s)', async (choice) => {
+    let api: ReturnType<typeof useRepo> | null = null;
+    renderHarness(value => { api = value; });
+    await act(async () => { await api!.openRepo('/tmp/first-publish'); });
+    PrepareSync.mockResolvedValueOnce({ ...syncPreview, firstPublish: true, requiresConfirmation: true });
+    let syncing!: Promise<boolean>;
+    await act(async () => { syncing = api!.syncRepo(); });
+    expect(api!.syncPrompt).toEqual({ branch: 'main', destination: 'origin/main', firstPublish: true });
+    expect(SyncWithProgress).not.toHaveBeenCalled();
+    await act(async () => {
+      if (choice === 'confirm') api!.confirmSyncPrompt();
+      else api!.cancelSyncPrompt();
+      expect(await syncing).toBe(choice === 'confirm');
+    });
+    if (choice === 'confirm') {
+      expect(SyncWithProgress).toHaveBeenCalledExactlyOnceWith(
+        '/tmp/first-publish', expect.any(String), 'checked-revision', true,
+      );
+    } else {
+      expect(SyncWithProgress).not.toHaveBeenCalled();
+    }
+  });
+
+  it.each(['changed branch', 'unavailable', 'unsupported'] as const)('stops Sync when preparation fails (%s)', async (reason) => {
+    let api: ReturnType<typeof useRepo> | null = null;
+    renderHarness(value => { api = value; });
+    await act(async () => { await api!.openRepo('/tmp/not-ready'); });
+    if (reason === 'unavailable') PrepareSync.mockRejectedValueOnce(new Error('private diagnostic'));
+    else if (reason === 'unsupported') PrepareSync.mockResolvedValueOnce({ error: 'Check the connection.' });
+    else PrepareSync.mockResolvedValueOnce({ ...syncPreview, branch: 'other' });
+    await act(async () => { expect(await api!.syncRepo()).toBe(false); });
+    expect(api!.syncPrompt).toBeNull();
+    expect(SyncWithProgress).not.toHaveBeenCalled();
+    expect(toast.error).toHaveBeenCalledWith(
+      reason === 'unsupported' ? 'Check the connection.' : 'Could not verify this branch. Refresh the project and try Sync again.',
+      expect.any(Object),
+    );
+  });
+
+  it.each(['confirm', 'cancel', 'switch'] as const)(
     'handles unknown-default Sync: %s', async (choice) => {
       let api: ReturnType<typeof useRepo> | null = null;
       GetProjectDefaultBranch.mockResolvedValue({ effectiveBranch: '', identity: 'unknown', choices: [] });
@@ -1061,27 +1111,23 @@ describe('RepoContext project operations', () => {
       renderHarness((value) => { api = value; });
       await waitFor(() => expect(api).not.toBeNull());
       await act(async () => { await api!.openRepo('/tmp/unknown-sync'); });
-      if (choice === 'lookup-failure') {
-        RequiresSyncConfirmation.mockRejectedValueOnce(new Error('unavailable'));
-      } else {
-        RequiresSyncConfirmation.mockResolvedValueOnce(true);
-      }
+      PrepareSync.mockResolvedValueOnce({ ...syncPreview, requiresConfirmation: true });
       let syncPromise: Promise<boolean> | null = null;
       await act(async () => { syncPromise = api!.syncRepo(); });
-      expect(api!.defaultBranchSyncPrompt?.isOpen).toBe(true);
+      expect(api!.syncPrompt).not.toBeNull();
       expect(api!.projectDefaultBranchPrompt).toBeNull();
       expect(SyncWithProgress).not.toHaveBeenCalled();
       let result: boolean | null = null;
       await act(async () => {
         if (choice === 'switch') await api!.openRepo('/tmp/other-project');
-        else if (choice === 'cancel') api!.cancelDefaultBranchSync();
-        else api!.confirmDefaultBranchSync();
+        else if (choice === 'cancel') api!.cancelSyncPrompt();
+        else api!.confirmSyncPrompt();
       });
       await act(async () => { result = await syncPromise; });
-      const proceeds = choice === 'confirm' || choice === 'lookup-failure';
+      const proceeds = choice === 'confirm';
       expect(result).toBe(proceeds);
       expect(SyncWithProgress).toHaveBeenCalledTimes(proceeds ? 1 : 0);
-      expect(api!.defaultBranchSyncPrompt).toBeNull();
+      expect(api!.syncPrompt).toBeNull();
     },
   );
 
@@ -1090,13 +1136,13 @@ describe('RepoContext project operations', () => {
     renderHarness((value) => { api = value; });
     await waitFor(() => expect(api).not.toBeNull());
     await act(async () => { await api!.openRepo('/tmp/first-sync'); });
-    let resolveClassification!: (value: boolean) => void;
-    RequiresSyncConfirmation.mockReturnValueOnce(new Promise<boolean>((resolve) => { resolveClassification = resolve; }));
+    let resolveClassification!: (value: typeof syncPreview) => void;
+    PrepareSync.mockReturnValueOnce(new Promise<typeof syncPreview>((resolve) => { resolveClassification = resolve; }));
     let syncPromise: Promise<boolean> | null = null;
     await act(async () => { syncPromise = api!.syncRepo(); });
     await act(async () => { await api!.openRepo('/tmp/second-sync'); });
-    await act(async () => { resolveClassification(true); expect(await syncPromise).toBe(false); });
-    expect(api!.defaultBranchSyncPrompt).toBeNull();
+    await act(async () => { resolveClassification({ ...syncPreview, requiresConfirmation: true }); expect(await syncPromise).toBe(false); });
+    expect(api!.syncPrompt).toBeNull();
     expect(SyncWithProgress).not.toHaveBeenCalled();
   });
 
@@ -1110,7 +1156,7 @@ describe('RepoContext project operations', () => {
     await act(async () => {
       await api!.openRepo('/tmp/default-conflict');
     });
-    RequiresSyncConfirmation.mockResolvedValueOnce(true);
+    PrepareSync.mockResolvedValueOnce({ ...syncPreview, requiresConfirmation: true });
     SyncWithProgress.mockResolvedValueOnce({
       success: false,
       outcome: 'needs-decisions',
@@ -1120,8 +1166,9 @@ describe('RepoContext project operations', () => {
     let syncPromise: Promise<boolean> | null = null;
     await act(async () => {
       syncPromise = api!.syncRepo();
-      await Promise.resolve();
-      api!.confirmDefaultBranchSync();
+    });
+    await act(async () => {
+      api!.confirmSyncPrompt();
       await syncPromise;
     });
 

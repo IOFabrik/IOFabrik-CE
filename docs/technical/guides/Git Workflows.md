@@ -1,6 +1,6 @@
 # Git workflows
 
-This page maps Save, Sync, Share, branch changes, and recovery to their backend
+This page maps Save, Sync, branch changes and recovery to their backend
 operations. The diagrams describe the main decisions. The linked service methods
 and frontend types define the full contracts.
 
@@ -41,39 +41,30 @@ for first-save behavior and pending-choice invalidation.
 
 ## Sync
 
-`ProgressService.SyncWithProgress` coordinates remote updates and publication.
-A branch with an upstream pulls with merge behavior, then pushes to the resolved
-remote target. A branch without an upstream skips the pull and publishes to
-the same branch name on the remote. That first push sets its upstream.
+Save project changes before starting Sync. `PrepareSync` checks the current
+branch, saved revision and destination. Sync uses one remote and the same
+branch name in both directions. Without an upstream, the project must have
+exactly one remote and the new branch must be absent there.
 
-In a shallow clone, Git may fetch only the default branch. After the first
-Sync publishes a work branch, later Syncs use its saved upstream even if Git
-has no local tracking ref for it. Sync leaves the clone's fetch mapping intact.
+Confirm first publication and any Sync on the project default branch. The app
+also asks for confirmation if it cannot identify the default. If the branch,
+saved revision or connection changes, review the new destination before
+proceeding.
 
-```text
-The user chooses Sync
-  → Verify a remote exists
-  → Resolve the tracking target, if configured
-  → Start the integration session
-  → With an upstream, pull shared changes
-      → If decisions are needed, pause for Sync review
-      → If the pull fails, report the failure
-  → Push saved work
-      → If publication fails, retain recoverable Sync state
-  → Complete the session and refresh repository state
-```
+Sync fetches only the current branch. A fast-forward or clean merge can
+finish and share in one action. If files conflict, the app prepares their
+versions outside the open project.
 
-Sync uses `git pull --no-rebase --progress` with the resolved remote and refspec.
-When a push fails after session creation, the saved work remains local and the
-user can use Continue Sync. A rejected push requires another Sync attempt;
-the method does not silently retry the pull.
+1. Choose one version for each conflict. Close and resume the review as needed.
+2. Choose **Save locally** in the viewer to save the merge.
+3. Choose **Sync** to share the saved revision or **Keep local** to finish
+   without sharing.
 
-## Share
-
-`ProgressService.PushWithProgress` publishes saved work and reports progress.
-A project without a remote first needs a publication destination. If the branch
-has no upstream, publication establishes one. Do not assume every project uses
-`origin`; use the remote resolution implemented by the service.
+Cancelling a draft leaves project files alone. Cancelling a merge that already
+started requires confirmation and verified files. A failed transfer leaves
+the local save available for retry. The app never publishes on startup.
+See [IntegrationSessionService](../backend/services/IntegrationSessionService.md)
+for recovery checks.
 
 ## Branch operations
 
@@ -122,23 +113,22 @@ any destructive backend method.
 Rewind discards uncommitted work. It is not Undo Last Save. Undo Last Save uses
 `git reset --soft HEAD~1` and keeps the file contents.
 
-## Interrupted-operation recovery
+## Restore a save
 
-`GitService.GetMergeState` checks Git administrative paths. Resolve those paths
-through Git rather than assuming `.git` is a directory, because linked worktrees
-can use a `.git` file.
+Save your work, then open a save in History. Choose **Restore** and
+**Review restore** to inspect the changes that undo that save. Select one
+version for each conflict. Choose **Save restore** to save the result locally
+or **Cancel restore** to discard the draft.
 
-| State | Marker | Recovery |
-|-------|--------|----------|
-| Merge | `MERGE_HEAD` | Abort or complete |
-| Cherry-pick | `CHERRY_PICK_HEAD` | Abort, continue, or skip |
-| Revert | `REVERT_HEAD` | Abort, continue, or skip |
-| Rebase started outside the app | `rebase-merge/` or `rebase-apply/` | Abort |
-| Patch application | `rebase-apply/applying` | Abort or skip |
-| Bisect | `BISECT_LOG` or `BISECT_START` | Reset |
+Restoring a single file is separate. It places that file in the working copy
+so you can review it in Save.
 
-`RecoveryBanner` shows the available recovery actions. Detecting an operation
-started outside IOFabrik does not make it an app workflow.
+## Interrupted operations
+
+Reopen the project to resume a Sync or Restore review. IOFabrik checks
+the working copy and saved result before offering recovery actions.
+For an operation started in another tool, finish or cancel it in that tool.
+Wait for active Git operations to release their locks before trying again.
 
 Related: [GitService](../backend/services/GitService.md) |
 [ProgressService](../backend/services/ProgressService.md) |

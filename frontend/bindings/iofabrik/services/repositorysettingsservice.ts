@@ -19,24 +19,6 @@ import * as application$0 from "../../github.com/wailsapp/wails/v3/pkg/applicati
 import * as $models from "./models.js";
 
 /**
- * AbortCherryPick aborts an in-progress cherry-pick
- */
-export function AbortCherryPick(repoPath: string): $CancellablePromise<$models.OperationResult> {
-    return $Call.ByID(124913119, repoPath).then(($result: any) => {
-        return $$createType0($result);
-    });
-}
-
-/**
- * AbortMerge aborts an in-progress merge
- */
-export function AbortMerge(repoPath: string): $CancellablePromise<$models.OperationResult> {
-    return $Call.ByID(1798273861, repoPath).then(($result: any) => {
-        return $$createType0($result);
-    });
-}
-
-/**
  * ApplyGitignoreTemplate appends missing lines from a preset template into the
  * repository's .gitignore file.
  */
@@ -93,7 +75,8 @@ export function EnsureIOFabrikDir(repoPath: string): $CancellablePromise<$models
 }
 
 /**
- * FixRemoteURL updates the remote URL (useful when remote has moved or credentials changed)
+ * FixRemoteURL connects a missing remote or repairs it in place. Removing
+ * the remote would erase branch tracking and Sync's last known shared tips.
  */
 export function FixRemoteURL(repoPath: string, remoteName: string, newURL: string): $CancellablePromise<$models.OperationResult> {
     return $Call.ByID(1262483621, repoPath, remoteName, newURL).then(($result: any) => {
@@ -223,30 +206,12 @@ export function RecoverToReflogEntry(repoPath: string, hash: string, createBranc
 }
 
 /**
- * RecreateRemote removes and re-adds a remote
- */
-export function RecreateRemote(repoPath: string, remoteName: string, url: string): $CancellablePromise<$models.OperationResult> {
-    return $Call.ByID(4195568260, repoPath, remoteName, url).then(($result: any) => {
-        return $$createType0($result);
-    });
-}
-
-/**
  * RefreshProjectDefaultBranch explicitly discovers origin's GitHub default and
  * retains successful identity for offline use. Fallbacks remain subordinate.
  */
 export function RefreshProjectDefaultBranch(repoPath: string): $CancellablePromise<$models.ProjectDefaultBranchResult> {
     return $Call.ByID(1621847776, repoPath).then(($result: any) => {
         return $$createType6($result);
-    });
-}
-
-/**
- * RemoveStaleLocks removes stale lock files that may be blocking Git operations
- */
-export function RemoveStaleLocks(repoPath: string): $CancellablePromise<$models.OperationResult> {
-    return $Call.ByID(1208087108, repoPath).then(($result: any) => {
-        return $$createType0($result);
     });
 }
 
@@ -380,24 +345,6 @@ export function UnsetGitConfig(repoPath: string, key: string): $CancellablePromi
  */
 export function UpdateBackgroundTask(repoPath: string, taskType: $models.BackgroundTaskType, config: $models.BackgroundTaskConfig): $CancellablePromise<$models.OperationResult> {
     return $Call.ByID(3288829775, repoPath, taskType, config).then(($result: any) => {
-        return $$createType0($result);
-    });
-}
-
-/**
- * UpdateFetchSettings updates fetch-related settings
- */
-export function UpdateFetchSettings(repoPath: string, fetchSettings: $models.FetchSettings): $CancellablePromise<$models.OperationResult> {
-    return $Call.ByID(2349640803, repoPath, fetchSettings).then(($result: any) => {
-        return $$createType0($result);
-    });
-}
-
-/**
- * UpdateLFSSettings updates LFS-related settings
- */
-export function UpdateLFSSettings(repoPath: string, lfsSettings: $models.LFSSettings): $CancellablePromise<$models.OperationResult> {
-    return $Call.ByID(230317320, repoPath, lfsSettings).then(($result: any) => {
         return $$createType0($result);
     });
 }

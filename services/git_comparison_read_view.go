@@ -47,9 +47,9 @@ func (g *GitService) newComparisonReadView(ctx context.Context, repo string, val
 	if err != nil {
 		return unavailable()
 	}
-	resolved := g.comparisonGit(ctx, repo, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir", "--git-path", "objects", "--git-path", "index", "--git-path", "info/attributes", "--git-path", "info/exclude")
+	resolved := g.comparisonGit(ctx, repo, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir", "--git-path", "objects", "--git-path", "index", "--git-path", "info/attributes", "--git-path", "info/exclude", "--git-path", "shallow")
 	paths := strings.Split(strings.TrimSuffix(resolved.Stdout, "\n"), "\n")
-	if !resolved.Success || len(paths) != 6 {
+	if !resolved.Success || len(paths) != 7 {
 		return unavailable()
 	}
 	for _, name := range paths {
@@ -145,9 +145,10 @@ func (g *GitService) newComparisonReadView(ctx context.Context, repo string, val
 		}
 		return nil
 	}
-	for i, target := range []string{"attributes", "exclude"} {
+	// Merge preparation must stop traversal at the same shallow boundaries.
+	for i, target := range []string{"info/attributes", "info/exclude", "shallow"} {
 		name := paths[4+i]
-		if err := snapshot(func() (string, error) { return name, nil }, filepath.Join("info", target), false); err != nil {
+		if err := snapshot(func() (string, error) { return name, nil }, target, false); err != nil {
 			return unavailable()
 		}
 	}

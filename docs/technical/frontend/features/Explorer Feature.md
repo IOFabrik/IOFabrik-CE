@@ -1,7 +1,7 @@
 # Explorer feature
 
 `features/explorer/` contains file browsing, open viewer tabs, and the sidebar
-controls for Save, Share, and Sync.
+controls for Save and Sync.
 
 ## Components
 
@@ -10,7 +10,7 @@ controls for Save, Share, and Sync.
 `ExplorerView` selects a primary panel from repository state.
 `SidebarCommitPanel` shows changed files, a message field, and Save controls.
 `ExplorerStatusPanel` handles setup, publication, Sync, and ready states.
-The conflict queue and Timeline appear below the primary panel.
+The Timeline appears below the primary panel. The panel reopens an unfinished Sync or Restore review.
 
 By default, **Changed files** hides preview files that match a changed ACD and
 shows their count. To see the files, turn on **Show ACD preview changes** in
@@ -21,7 +21,7 @@ shows their count. To see the files, turn on **Show ACD preview changes** in
 |-----------|---------------|
 | The folder is not a Git repository | Setup actions |
 | Files have uncommitted changes | Save controls |
-| Saved changes need publication | Share or Sync controls |
+| Saved changes need publication | Set up a destination if needed, then choose Sync |
 | An attached branch is clean and shared | Ready panel |
 
 An active integration review uses the ready panel with review status and actions.

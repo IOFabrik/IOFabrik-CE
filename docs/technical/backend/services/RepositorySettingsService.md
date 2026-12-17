@@ -1,92 +1,31 @@
 # RepositorySettingsService
 
-`services/repository_settings_service.go` manages settings for individual repositories. `RepositorySettingsService` also runs background tasks, checks repository health, and provides recovery tools for interrupted Git operations. [SettingsService](SettingsService.md) manages app-wide settings.
-
-## Constructor
-
-```go
-func NewRepositorySettingsService() *RepositorySettingsService {
-    locations := GetDataLocationsSnapshot()
-    return &RepositorySettingsService{
-        runner:      NewCommandRunner(),
-        settingsDir: locations.RepositorySettingsDir,
-    }
-}
-```
-
-Call `SetApp()` to enable `background-task-completed` events.
+`services/repository_settings_service.go` manages settings for individual repositories. `RepositorySettingsService` also runs background tasks, checks repository health, and reports interrupted Git operations. [SettingsService](SettingsService.md) manages app-wide settings.
 
 ## Repository settings
 
-The service derives a repository ID from its path and uses that ID for the settings filename:
+Create the service with `services.NewRepositorySettingsService()`. Call
+`SetApp()` to enable `background-task-completed` events.
 
-```go
-// Repo ID = first 16 hex chars of SHA-256(repoPath)
-func generateRepoID(repoPath string) string {
-    hash := sha256.Sum256([]byte(repoPath))
-    return hex.EncodeToString(hash[:8])
-}
-```
+The service hashes the repository path with SHA-256. It uses the first 16
+hexadecimal characters as the repository ID and stores the settings at
+`<config>/repositories/<repoID>.json`.
 
-Settings are stored at `<config>/repositories/<repoID>.json`.
+## Local maintenance
 
-### RepositorySettings structure
+Local maintenance is the only scheduled task. Opening a project starts
+`StartBackgroundTasks(repoPath)`. Closing it calls `StopBackgroundTasks(repoPath)`.
+The default schedule updates the commit graph every 30 minutes. Packing
+references and loose objects is optional.
 
-```go
-type RepositorySettings struct {
-    RepoPath  string
-    RepoID    string
-    
-    // Background task configs
-    FetchTask       BackgroundTaskConfig  // Default: enabled, 5-min interval
-    LFSFetchTask    BackgroundTaskConfig  // Default: enabled, 10-min interval
-    MaintenanceTask BackgroundTaskConfig  // Default: enabled, 30-min interval
-    
-    // Detailed settings
-    FetchSettings       FetchSettings       // FetchAllRemotes, PruneStaleBranches, FetchTags
-    LFSSettings         LFSSettings         // AutoFetch, AutoPrune, retention days
-    MaintenanceSettings MaintenanceSettings // CommitGraph, PackRefs, LooseObjects
-    
-    LocalOnlyMode bool
-    CreatedAt, UpdatedAt time.Time
-}
-```
+`UpdateBackgroundTask` and `RunTaskNow` accept only `TaskMaintenance`.
+`GetTaskStatuses` reports the last result, next run, and run and error counts.
+Maintenance respects the active review and preview locks. It cannot download
+missing Git objects.
 
-## Background tasks
-
-Each repository can run these background tasks:
-
-| Task | Default Interval | Git Command | Purpose |
-|------|-----------------|-------------|---------|
-| `TaskFetchAll` | 5 min | `git fetch --all --prune --tags` | Keep remote refs up to date |
-| `TaskLFSFetch` | 10 min | `git lfs fetch --recent` | Pre-download recent LFS objects |
-| `TaskMaintenance` | 30 min | `git maintenance run` | Pack refs, commit graph, loose objects |
-
-### Task lifecycle
-
-```text
-Repo opened → GetSettings(repoPath)
-  → StartBackgroundTasks()
-    → For each enabled task:
-      → Start goroutine with ticker at configured interval
-      → On tick: execute git command, update BackgroundTaskStatus
-      → Emit "background-task-completed" event
-Repo closed → StopBackgroundTasks()
-```
-
-### Task status tracking
-
-```go
-type BackgroundTaskStatus struct {
-    TaskType   BackgroundTaskType
-    IsRunning  bool
-    LastRun    *time.Time
-    LastResult *OperationResult
-    NextRun    *time.Time
-    RunCount   int
-    ErrorCount int
-}
-```
+Project settings cannot schedule branch or LFS downloads. Recreating a
+connection leaves shared changes on the server. Choose **Sync** to check
+the selected branch. A file review can still request missing LFS content.
 
 ## In-Repo config files
 
@@ -125,7 +64,7 @@ Each operation must validate the refs and commits it needs. `fallbackBranch` and
 `fallbackStatus` describe the saved preference independently of the active source.
 Consumers classify the branch by identity and validate the requirements of each operation. The result no longer has the obsolete `mode` and universal `availability` fields.
 
-Discovery runs on project open and explicit refresh, using
+**Refresh default branch** runs discovery using
 `gh repo view <origin-repository> --json nameWithOwner,defaultBranchRef`.
 GitHub may return a canonical repository name after a rename or transfer. Discovery accepts that response and keeps the cache bound to the requested origin.
 Tool/authentication/network failures and malformed, missing, or invalid
@@ -153,12 +92,16 @@ Operations do not wait for or resume from the Settings selection dialog. When id
 
 ## Diagnostics and recovery
 
+`DiagnoseRepository` uses the same working-copy checks as the project write
+guard. If an operation is pending, finish or cancel it where it started.
+Diagnostics report locks without removing them. The write guard also blocks
+maintenance during an active review.
+
 | Method | Purpose |
 |--------|---------|
 | `DiagnoseRepository(repoPath)` | Inspect repository state and recovery options |
 | `RepairRepository(repoPath)` | Run repository repair checks and maintenance |
 | `ResetHard(repoPath, ref, confirm)` | Reset to a chosen revision after confirmation |
-| `RemoveStaleLocks(repoPath)` | Remove stale lock files |
 | `GetReflog(repoPath, limit)` | Read recovery entries |
 | `RecoverToReflogEntry(repoPath, hash, createBranch, branchName)` | Recover a saved revision |
 

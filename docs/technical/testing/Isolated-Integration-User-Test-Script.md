@@ -1,12 +1,30 @@
-# Sync and Merge user test script
+# Test Sync and interrupted saves
 
-> Check saving, Sync conflict review, explicit Merge, and recovery from older Update sessions.
+Use disposable repositories. Create a bare remote and two working copies.
+Use an absolute path for the remote. Give both working copies the same branch
+name, such as `release`, and set the upstream to that branch. Record the build
+commit, platform and results.
 
-These cases cover the current workflows after removal of the feature-branch Update action. They define acceptance criteria, not execution results.
+## Verify that Sync starts only on request
 
-Run the cases in disposable repositories with a local bare remote and a second clone to simulate team changes. Record the source commit, platform, and outcome.
+1. Save a change in the second working copy and share it.
+2. Open the first working copy. Verify that its files and branch have not moved.
+3. Save a different file. Verify that the remote still has only the second
+   working copy's change.
+4. Choose **Sync**. Confirm the branch and destination when prompted.
+5. Verify that both branches contain both changes and the review has closed.
 
-## Save and explicit Merge
+## Verify first publication
+
+1. Create a local branch with no upstream and save a change.
+2. Choose **Sync**. Cancel the confirmation and verify that the branch does
+   not exist on the server.
+3. Repeat and confirm publication. Verify that the remote branch has the
+   same name and saved revision, and that the local branch tracks it.
+4. Repeat with a new branch whose name already exists remotely. Check that
+   the existing branch and the local tracking settings remain unchanged.
+
+## Verify local Merge
 
 1. Open a feature branch with unsaved files. Confirm Save Changes has no
    **Check for conflicts** checkbox or Update action.
@@ -27,78 +45,54 @@ Run the cases in disposable repositories with a local bare remote and a second c
    source files, index, and remote refs stayed the same.
 8. Repeat with an unknown project default and choose the target explicitly.
 
-## Conflict-free Sync
+## Review conflicts and resume a save
 
-1. Check out a clean local branch that is the effective project default.
-2. Create independent local and remote commits using different files.
-3. Choose Sync and accept its Sync confirmation.
-4. Confirm the local branch includes both changes, the remote receives the
-   result, and no unresolved review remains.
+1. Change the same line in both working copies. Save in both and share from
+   the second copy.
+2. Choose **Sync** in the first copy. Verify that conflict review opens and
+   the project files, index and branch remain unchanged.
+3. Choose a version for each conflict. Close the app and reopen the project.
+   Confirm that the choices remain and nothing has been shared.
+4. Choose **Save locally** in the review. Verify that the result is saved locally
+   with the original local and shared revisions as its two parents.
+5. Restart the app before sharing. Confirm that the remote has not changed.
+6. Choose **Sync** again. Verify that the server receives that exact saved
+   revision without another merge.
 
-## Conflicted Sync
+Repeat step 6 with sharing unavailable. Restore access, retry and verify
+that the original saved revision reaches the remote. Repeat once more with
+the remote branch deleted or advanced before retry. Confirm that IOFabrik
+leaves the remote untouched and **Keep local** preserves the local revision.
 
-1. Create competing local and remote commits that change the same file.
-2. Choose Sync and accept its confirmation. Confirm **Conflict Review** appears
-   and the remote has not received the local changes.
-3. Choose Current or Incoming for each conflict. Confirm the last decision
-   completes a local merge and the status offers **Continue Sync**.
-4. Confirm the result is still local. Choose Continue Sync and confirm the
-   expected remote branch receives that exact result.
-5. Repeat with sharing unavailable. Confirm the saved result survives the
-   failure and can be shared after access is restored, without repeating decisions.
+## Check cancellation and ownership
 
-## Cancellation and restart
+1. Open a conflicted Sync. Choose **Cancel Sync** and confirm. Check that
+   the original files, index and branch remain unchanged.
+2. Start another review. Open a linked working copy and try to save or start
+   another Sync. Confirm that IOFabrik directs you to the owning copy.
+3. In a disposable project, use a failing pre-merge check to interrupt a
+   conflict-free merge. Restart and retry. Confirm that the check runs again.
+4. Cancel the interrupted save. Confirm that IOFabrik restores the original
+   files only after confirmation and preserves unrelated changes.
 
-1. Start another conflicted Sync and choose **Cancel Sync**.
-2. Read the restoration confirmation, then cancel. Confirm the original saved
-   revision and files are restored and the merge is no longer active.
-3. Start another conflicted Sync, close the app, and reopen the project. Confirm
-   the review and remaining decisions are available.
-4. Resolve it, restart before Continue Sync, then confirm the saved result can
-   still be shared.
+## Check rejected connections
 
-## Unknown defaults and routing
+Repeat Sync with a differently named upstream, a distinct push destination,
+a relative remote path and a custom push mapping. Test each independently.
+Verify that IOFabrik stops before changing the local or remote branch.
 
-Repeat the Sync conflict, cancellation, sharing failure, and restart checks above
-with no known GitHub default and no fallback. Confirm Sync offers confirmation,
-never a default chooser. Cancel the initial confirmation and verify neither the
-local nor remote branch changed. Switch projects while confirmation is open and
-verify it closes without starting Sync in either project.
+Repeat with two remotes. A branch tracking one same-name upstream can sync.
+A new branch without an upstream must stop until it has one clear destination.
 
-Use `feature/pump` tracking a differently named branch on a non-origin remote,
-with a distinct push remote. Confirm Sync gets the configured upstream's work
-and only publishes to the configured push destination. Repeat with narrow or
-renamed fetch mappings. Change the project default and branch routing while a
-conflict review is open; Continue Sync must retain its original publication target.
 
-Also check no-upstream same-name publication, unsaved-file refusal, failed pulls,
-and failed pushes after a conflict-free pull. A failed push after a conflict-free pull must offer Continue Sync for the saved result. Confirm that this remains available after restarting and does not trigger another automatic pull.
-Advance the remote before retrying a failed push. After the push-only retry is
-rejected, choose **Close review** and confirm. Verify local and remote revisions
-are unchanged, then use Sync to include and share the latest remote work.
+## Resume a snapshot restore
 
-## Existing feature Update records
-
-Use a disposable application data directory containing a feature Update session
-from an earlier build, with either a completed local merge or an unfinished
-conflicted merge. Record the branch revision, working files, index, and merge
-state before launching the new build.
-
-1. Confirm the old Update review and sharing action do not appear.
-2. For a completed merge, confirm startup removes the obsolete session record,
-   preserves saved work, and leaves Save and ordinary Sync available.
-3. For an unfinished merge, resolve one file in the older build, then restart
-   into the new build. Confirm Conflict Review retains that decision and shows
-   only the remaining conflicts, with the original Current and Incoming sides.
-4. Resolve the final conflict. Confirm the result is saved on the original
-   feature branch, the incoming branch is unchanged, and nothing is published.
-5. Repeat with every conflict staged before restart. Confirm **Finish merge**
-   saves locally only after confirmation. Also check **Cancel merge** restores
-   the captured original revision after its restoration confirmation.
-6. Repeat with a failing commit hook, fix the hook, and use **Finish merge** to
-   retry without repeating file decisions. Confirm no new destination analysis
-   starts during recovery and ordinary Sync is available after completion.
-
-The migration's automated regression cases are in
-`services/feature_update_retirement_test.go`; known/unknown-default Sync coverage is in
-`services/integration_session_sync_test.go`.
+1. Save a change to a line in a text file. Save a second change to the same line.
+2. In History, select the first of those two saves. Choose **Restore**, then **Review restore**.
+3. Check that the review shows the current file and the version before the first save.
+4. Choose a version and close the app. Verify that the file, index, and branch are unchanged.
+5. Reopen the project. Choose **Resume restore** and verify that the choice remains.
+6. Choose **Cancel restore**, then **Keep reviewing**. Verify that the choice remains.
+7. Confirm cancellation and check that the original file, index, and branch are unchanged.
+8. Repeat the review. Choose the earlier version and select **Save restore**.
+   Verify that the new save has the previous tip as its only parent. Check that the remote branch did not move.

@@ -3,7 +3,6 @@
 
 import * as AppUpdateService from "./appupdateservice.js";
 import * as AuthService from "./authservice.js";
-import * as ConflictQueueService from "./conflictqueueservice.js";
 import * as DebugService from "./debugservice.js";
 import * as FileDialogService from "./filedialogservice.js";
 import * as FileSystemService from "./filesystemservice.js";
@@ -21,7 +20,6 @@ import * as SettingsService from "./settingsservice.js";
 export {
     AppUpdateService,
     AuthService,
-    ConflictQueueService,
     DebugService,
     FileDialogService,
     FileSystemService,
@@ -69,24 +67,10 @@ export {
     ComparisonSourceKind,
     ComparisonWatchBaseline,
     ComparisonWatchState,
-    ConflictBlob,
-    ConflictDecision,
-    ConflictEligibility,
-    ConflictFileKind,
-    ConflictFileStatus,
-    ConflictIneligibleReason,
-    ConflictKind,
-    ConflictQueueEntry,
-    ConflictQueueSnapshot,
-    ConflictRegionView,
-    ConflictResolutionData,
-    ConflictState,
-    ConflictedFile,
     DataLocations,
     DebugStats,
     DetectedIdentity,
     DirectoryContents,
-    FetchSettings,
     FileBase64Result,
     FileComparisonCapture,
     FileComparisonRequest,
@@ -130,7 +114,6 @@ export {
     LFSFileStatus,
     LFSInfo,
     LFSLock,
-    LFSSettings,
     LocalBinProgress,
     LocalBinStatus,
     LocalMergeBranches,
@@ -139,7 +122,6 @@ export {
     LocalMergeReview,
     LocalMergeReviewStatus,
     LocalMergeVersion,
-    LockFileInfo,
     LogCategory,
     LogDetails,
     LogEntry,
@@ -150,7 +132,6 @@ export {
     OpenFileResult,
     OpenFolderDialogResult,
     OperationResult,
-    ParentBranchResult,
     PresetPattern,
     ProjectDefaultBranchIdentity,
     ProjectDefaultBranchPreference,
@@ -170,9 +151,10 @@ export {
     RepoPersonalConfig,
     RepoStatus,
     RepositorySettings,
-    SessionConflictSnapshot,
-    SettingsService,
+    SessionReview,
+    SessionReviewFile,
     StashEntry,
+    SyncPreview,
     SyncResult,
     TrackedPattern,
     UntrackedLargeFile,

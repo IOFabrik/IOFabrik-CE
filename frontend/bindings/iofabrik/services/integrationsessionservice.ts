@@ -24,38 +24,20 @@ export function ApplyLocalMergeReview(repoPath: string, reviewID: string, choice
 }
 
 /**
- * AttachToBus schedules a readiness check after each save. Only saves qualify:
- * every other mutation either cannot change what the destination would receive,
- * or is Finish itself moving the destination.
+ * CancelSession performs only the action the user confirmed. A stale
+ * confirmation to discard a draft cannot turn into a live merge abort.
  */
-export function AttachToBus(bus: $models.RepoEventBus | null): $CancellablePromise<void> {
-    return $Call.ByID(1294942946, bus);
-}
-
-/**
- * CancelSession aborts an unfinished merge or closes a completed Sync review
- * without changing its saved result. It also discards isolated reviews.
- * Cancelling a session that is already gone succeeds.
- */
-export function CancelSession(sessionID: string): $CancellablePromise<$models.OperationResult> {
-    return $Call.ByID(3422227790, sessionID).then(($result: any) => {
+export function CancelSession(sessionID: string, action: string, ...expectedChoices: string[]): $CancellablePromise<$models.OperationResult> {
+    return $Call.ByID(3422227790, sessionID, action, expectedChoices).then(($result: any) => {
         return $$createType1($result);
     });
 }
 
 /**
- * DetachFromBus removes the bus subscription, if any.
+ * FinishSession applies the confirmed choices and saves locally.
  */
-export function DetachFromBus(): $CancellablePromise<void> {
-    return $Call.ByID(2696946651);
-}
-
-/**
- * FinishSession saves a resolved recovery merge locally, or applies an already
- * prepared isolated result. It never starts a new merge.
- */
-export function FinishSession(sessionID: string): $CancellablePromise<$models.OperationResult> {
-    return $Call.ByID(776588937, sessionID).then(($result: any) => {
+export function FinishSession(sessionID: string, ...expectedChoices: string[]): $CancellablePromise<$models.OperationResult> {
+    return $Call.ByID(776588937, sessionID, expectedChoices).then(($result: any) => {
         return $$createType1($result);
     });
 }
@@ -73,41 +55,12 @@ export function GetLocalMergeReviewStatus(repoPath: string, reviewID: string): $
 }
 
 /**
- * GetSessionConflictResolutionData loads one conflicted file for the resolver.
+ * GetProjectSession reads one record for both the project and its open review.
+ * Events invalidate this snapshot. Actions recheck ownership under the write lock.
  */
-export function GetSessionConflictResolutionData(sessionID: string, filePath: string): $CancellablePromise<$models.ConflictResolutionData> {
-    return $Call.ByID(3657963768, sessionID, filePath).then(($result: any) => {
+export function GetProjectSession(repoPath: string): $CancellablePromise<$models.IntegrationSessionSnapshot> {
+    return $Call.ByID(2838914147, repoPath).then(($result: any) => {
         return $$createType3($result);
-    });
-}
-
-/**
- * GetSessionConflicts returns the files this review is currently asking about.
- */
-export function GetSessionConflicts(sessionID: string): $CancellablePromise<$models.SessionConflictSnapshot> {
-    return $Call.ByID(147936571, sessionID).then(($result: any) => {
-        return $$createType4($result);
-    });
-}
-
-/**
- * GetSessionState returns the current state of one session. An unknown session
- * id yields an empty snapshot rather than an error, because a session can
- * legitimately disappear between the frontend reading it and asking about it.
- */
-export function GetSessionState(sessionID: string): $CancellablePromise<$models.IntegrationSessionSnapshot> {
-    return $Call.ByID(1998087149, sessionID).then(($result: any) => {
-        return $$createType5($result);
-    });
-}
-
-/**
- * ListSessions returns every session belonging to the repository containing
- * repoPath, including its linked worktrees.
- */
-export function ListSessions(repoPath: string): $CancellablePromise<$models.IntegrationSessionSnapshot[]> {
-    return $Call.ByID(3914528021, repoPath).then(($result: any) => {
-        return $$createType6($result);
     });
 }
 
@@ -117,13 +70,23 @@ export function ListSessions(repoPath: string): $CancellablePromise<$models.Inte
  */
 export function PrepareLocalMergeReview(repoPath: string, expectedSourceBranch: string, targetBranch: string): $CancellablePromise<$models.LocalMergeReview> {
     return $Call.ByID(2323859842, repoPath, expectedSourceBranch, targetBranch).then(($result: any) => {
-        return $$createType7($result);
+        return $$createType4($result);
     });
 }
 
 /**
- * RecoverSessions reconciles persisted sessions with the worktrees and refs
- * they claim. Called once at startup. It never moves a ref.
+ * PrepareSync reads only local state. Bind the prompt to this working copy,
+ * saved revision, connection and operation, without retaining a pending task.
+ */
+export function PrepareSync(repo: string): $CancellablePromise<$models.SyncPreview> {
+    return $Call.ByID(3993233236, repo).then(($result: any) => {
+        return $$createType5($result);
+    });
+}
+
+/**
+ * RecoverSessions inspects the active Sync in each repository at startup.
+ * One busy project must not prevent other projects from resuming their reviews.
  */
 export function RecoverSessions(): $CancellablePromise<$models.OperationResult> {
     return $Call.ByID(3660827449).then(($result: any) => {
@@ -132,36 +95,11 @@ export function RecoverSessions(): $CancellablePromise<$models.OperationResult> 
 }
 
 /**
- * RequiresSyncConfirmation uses only the shared local identity/cache. Unknown
- * identity gets the same confirmation and recovery as the effective default.
+ * SaveSessionChoice persists selection and whole-file preferences only. An
+ * empty choice clears the preference. "select" leaves the preference intact.
  */
-export function RequiresSyncConfirmation(repoPath: string): $CancellablePromise<boolean> {
-    return $Call.ByID(392958610, repoPath);
-}
-
-/**
- * ResolveSessionConflictWithContent applies a fully composed file.
- */
-export function ResolveSessionConflictWithContent(sessionID: string, filePath: string, resolutionToken: string, content: string): $CancellablePromise<$models.OperationResult> {
-    return $Call.ByID(2115701415, sessionID, filePath, resolutionToken, content).then(($result: any) => {
-        return $$createType1($result);
-    });
-}
-
-/**
- * ResolveSessionConflictWithDecisions applies per-region choices to one file.
- */
-export function ResolveSessionConflictWithDecisions(sessionID: string, filePath: string, resolutionToken: string, decisions: $models.ConflictDecision[]): $CancellablePromise<$models.OperationResult> {
-    return $Call.ByID(1753157885, sessionID, filePath, resolutionToken, decisions).then(($result: any) => {
-        return $$createType1($result);
-    });
-}
-
-/**
- * ResolveSessionConflictWithSide keeps one whole version of the file.
- */
-export function ResolveSessionConflictWithSide(sessionID: string, filePath: string, side: string): $CancellablePromise<$models.OperationResult> {
-    return $Call.ByID(578570053, sessionID, filePath, side).then(($result: any) => {
+export function SaveSessionChoice(id: string, revision: string, name: string, choice: string, previous: string): $CancellablePromise<$models.OperationResult> {
+    return $Call.ByID(2718049996, id, revision, name, choice, previous).then(($result: any) => {
         return $$createType1($result);
     });
 }
@@ -175,18 +113,10 @@ export function SetApp(app: application$0.App | null): $CancellablePromise<void>
 
 /**
  * SetRepoEventBus lets a successful Finish announce that the repository moved,
- * so the conflict queue and the file watcher refresh.
+ * so the project view and file watcher refresh.
  */
 export function SetRepoEventBus(bus: $models.RepoEventBus | null): $CancellablePromise<void> {
     return $Call.ByID(2866236082, bus);
-}
-
-/**
- * SetSettings supplies the Developer Mode gate. Without it the scheduler stays
- * silent, which is the correct default for a feature that is still flagged.
- */
-export function SetSettings(settings: $models.SettingsService | null): $CancellablePromise<void> {
-    return $Call.ByID(908552781, settings);
 }
 
 /**
@@ -200,12 +130,21 @@ export function ShareSession(sessionID: string): $CancellablePromise<$models.Ope
     });
 }
 
+/**
+ * StartRestore prepares the inverse of one save. The selected save is the
+ * three-way base, so changes made after it remain on the Current side.
+ * No revert, checkout or branch update runs until the user confirms the draft.
+ */
+export function StartRestore(repo: string, selected: string): $CancellablePromise<$models.OperationResult> {
+    return $Call.ByID(2166706902, repo, selected).then(($result: any) => {
+        return $$createType1($result);
+    });
+}
+
 // Private type creation functions
 const $$createType0 = $models.LocalMergeReviewStatus.createFrom;
 const $$createType1 = $models.OperationResult.createFrom;
 const $$createType2 = $models.LocalMergeBranches.createFrom;
-const $$createType3 = $models.ConflictResolutionData.createFrom;
-const $$createType4 = $models.SessionConflictSnapshot.createFrom;
-const $$createType5 = $models.IntegrationSessionSnapshot.createFrom;
-const $$createType6 = $Create.Array($$createType5);
-const $$createType7 = $models.LocalMergeReview.createFrom;
+const $$createType3 = $models.IntegrationSessionSnapshot.createFrom;
+const $$createType4 = $models.LocalMergeReview.createFrom;
+const $$createType5 = $models.SyncPreview.createFrom;

@@ -43,9 +43,9 @@ each conflict.
 their identity. Refresh replaces the captured evidence and retains choices
 whose file inputs still match.
 
-The Explorer conflict queue and interrupted operations use
-`ExplorerMergeModal`. Recorded Sync and merge recovery sessions open through
-the integration-session provider.
+`SessionConflictResolver` displays the current Sync or Restore review.
+`ReviewFileViewer` compares the captured versions. Each choice updates
+the draft. **Save locally** or **Save restore** applies the verified result.
 
 ## Merge workflow
 

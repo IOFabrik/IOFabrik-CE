@@ -57,6 +57,7 @@ import { GetRemoteURL } from '../../../../bindings/iofabrik/services/gitservice'
 import { GetGitUser, LFSLsFiles, LFSLock, LFSLocks, LFSUnlock } from '../../../../bindings/iofabrik/services/lfsservice';
 import { FileEntry } from '../../../../bindings/iofabrik/services/models';
 import { useRepo, useLayout } from '../../../context';
+import { useIntegrationSession } from '../../integration';
 import { getACDPreviewSourcePath } from '../../../domain/repo/preview-path';
 import type { InitialProjectData } from '../../../domain/repo/context/RepoContext.types';
 import { useWindowSize } from '../../../shared/hooks';
@@ -671,7 +672,8 @@ function Toolbar({
 }
 
 const GeneratePreviewMenuItem = memo(function GeneratePreviewMenuItem({ file, onGenerate }: { file: FileEntry; onGenerate: () => void }) {
-  const { operationInProgress, ldsdkEnabled, repoPath, previewNotification } = useRepo();
+  const { operationInProgress: busy, ldsdkEnabled, repoPath, previewNotification } = useRepo();
+  const operationInProgress = useIntegrationSession().isSaveBlocked || busy;
   if (!ldsdkEnabled) return null;
   const eligible = !!getACDPreviewSourcePath(file.path, repoPath);
 
@@ -708,7 +710,8 @@ interface FileItemGridProps {
  * File item component for grid view
  */
 function FileItemGrid({ file, gitStatus, isLfs, lockOwner, isOwnLock, isSelected, onSelect, onDoubleClick, onPreview, onContextAction }: FileItemGridProps) {
-  const { operationInProgress, repoPath } = useRepo();
+  const { operationInProgress: busy, repoPath } = useRepo();
+  const operationInProgress = useIntegrationSession().isSaveBlocked || busy;
   const Icon = getFileIcon(file.name, file.isDirectory);
   // Only apply git status color to files, not folders
   const statusColor = (gitStatus && !file.isDirectory) ? GIT_STATUS_COLORS[gitStatus] : '';
@@ -877,7 +880,8 @@ const GitStatusIcon = memo(function GitStatusIcon({ status }: { status?: string 
  * File item component for table view (used in virtualized list)
  */
 const FileTableRow = memo(function FileTableRow({ file, gitStatus, isLfs, lockOwner, isOwnLock, columnVisibility = { showSize: true, showModified: true }, onDoubleClick, isSelected, onSelect, onPreview, onContextAction }: FileItemListProps) {
-  const { operationInProgress, repoPath } = useRepo();
+  const { operationInProgress: busy, repoPath } = useRepo();
+  const operationInProgress = useIntegrationSession().isSaveBlocked || busy;
   const Icon = getFileIcon(file.name, file.isDirectory);
   const statusColor = (gitStatus && !file.isDirectory) ? GIT_STATUS_COLORS[gitStatus] : '';
   
@@ -1135,7 +1139,8 @@ interface FileDetailsSidebarProps {
  * Right sidebar showing file details and actions
  */
 const FileDetailsSidebar = memo(function FileDetailsSidebar({ file, gitStatus, isLfs, lockOwner, isOwnLock, onClose, onPreview, onOpenInApp, onMoveToTrash, onLockLfs, onUnlockLfs }: FileDetailsSidebarProps) {
-  const { operationInProgress, repoPath } = useRepo();
+  const { operationInProgress: busy, repoPath } = useRepo();
+  const operationInProgress = useIntegrationSession().isSaveBlocked || busy;
   const Icon = file ? getFileIcon(file.name, file.isDirectory) : File;
   const statusColor = gitStatus ? GIT_STATUS_COLORS[gitStatus] : '';
   const statusLabel = gitStatus ? GIT_STATUS_LABELS[gitStatus] : '';
@@ -1469,7 +1474,9 @@ const consumedOpeningListings = new WeakSet<InitialProjectData>();
 function SimpleFileBrowser({ repoPath }: SimpleFileBrowserProps) {
   const { width } = useWindowSize();
   const showDetailsPanel = width >= DETAILS_PANEL_BREAKPOINT;
-  const { repoStatus, syncRepo, isSyncing, refreshProjectDefaultBranch, generatePreview, operationInProgress, initialProjectData, projectWatcherReady } = useRepo();
+  const integration = useIntegrationSession();
+  const { repoStatus, syncRepo, isSyncing, refreshProjectDefaultBranch, generatePreview, operationInProgress: busy, initialProjectData, projectWatcherReady } = useRepo();
+  const operationInProgress = integration.isSaveBlocked || busy;
   const initialListing = useMemo(() => (
     initialProjectData && initialProjectData.path === repoPath
       && !consumedOpeningListings.has(initialProjectData) ? initialProjectData : null
@@ -1802,8 +1809,9 @@ function SimpleFileBrowser({ repoPath }: SimpleFileBrowserProps) {
   }, [refreshProjectDefaultBranch]);
 
   const handleSync = useCallback(async () => {
-    await syncRepo();
-  }, [syncRepo]);
+    if (integration.enabled) await integration.sync();
+    else await syncRepo();
+  }, [integration, syncRepo]);
 
   // Handle toggle hidden files
   const handleToggleHidden = useCallback(() => {

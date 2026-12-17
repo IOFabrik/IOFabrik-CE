@@ -2,6 +2,8 @@
 import { memo, useCallback, useEffect, useMemo, useState, type ReactNode, type Ref } from 'react';
 import { ArrowDown, ArrowUp, GitBranch, Menu, RefreshCw, Undo2 } from 'lucide-react';
 import { useLayout, useRepo } from '../../context';
+import { useIntegrationSession } from '../../features/integration';
+import { toast } from 'sonner';
 import { VIEWS } from '../../shared/constants';
 import { useWindowSize } from '../../shared/hooks';
 import { Button, UndoLastSaveDialog } from '../../shared/ui';
@@ -106,6 +108,7 @@ function TopBar(): JSX.Element {
     projectOpening,
   } = useRepo();
   const { setActiveView, setSidebarCollapsed } = useLayout();
+  const { session, sync, isBusy, enabled } = useIntegrationSession();
   const { isCompactTopBar } = useWindowSize();
   const [createBranchOpen, setCreateBranchOpen] = useState(false);
   const [undoOpen, setUndoOpen] = useState(false);
@@ -129,13 +132,16 @@ function TopBar(): JSX.Element {
   const tracking = isGitRepo && (repoStatus?.hasUpstream ?? false);
   const incoming = tracking ? (repoStatus?.behind ?? 0) : null;
   const outgoing = !isGitRepo ? 0 : tracking ? (repoStatus?.ahead ?? 0) : (repoStatus?.totalLocalCommits ?? 0);
-  const syncDisabled = !isGitRepo || !hasRemote || busy;
-  const undoDisabled = !isGitRepo || !commits?.length || busy;
-  const syncDescription = !isGitRepo
+  const syncDisabled = session?.updateKind === 'restore' || !isGitRepo || (!hasRemote && !session) || busy || isBusy;
+  const undoDisabled = !isGitRepo || !commits?.length || busy || Boolean(session);
+  const syncDescription = session?.updateKind === 'restore' ? 'Finish or cancel the restore before syncing.'
+    : session?.canShare ? `Share the saved result with ${session.shareDestination}.`
+    : session ? 'Reopen this Sync review.'
+    : !isGitRepo
     ? 'Open a tracked project to sync changes.'
     : !hasRemote
       ? 'Connect this project to a remote repository to sync changes.'
-      : `Sync pulls shared updates and pushes saved work as needed. ${incoming === null ? 'Incoming count is unavailable until this branch tracks a remote branch.' : `${incoming} incoming saved changes, based on the last check.`} ${outgoing} outgoing saved changes. Counts describe saved snapshots, not uncommitted files.`;
+      : `Sync gets shared updates and shares your saved work on this branch. ${incoming === null ? 'Incoming count is unavailable until this branch tracks a remote branch.' : `${incoming} incoming saved changes in the local record. Sync to check for updates.`} ${outgoing} outgoing saved changes. Counts describe saved snapshots, not uncommitted files.`;
 
   const handleSwitchProject = useCallback(async () => {
     if (operationInProgress || isSyncing) return;
@@ -147,8 +153,9 @@ function TopBar(): JSX.Element {
     await undoLastCommit();
   }, [undoLastCommit]);
   const handleSync = useCallback(() => {
-    void syncRepo();
-  }, [syncRepo]);
+    if (!enabled) void syncRepo();
+    else void sync().then(result => { if (result?.success) toast.success(result.message); });
+  }, [enabled, sync, syncRepo]);
   const handleRefreshBranches = useCallback(() => {
     void refreshBranches();
   }, [refreshBranches]);
@@ -174,7 +181,7 @@ function TopBar(): JSX.Element {
             options={branchOptions}
             label="Switch branch"
             placeholder="Search branches..."
-            disabled={!isGitRepo || busy}
+            disabled={!isGitRepo || busy || Boolean(session)}
             icon={<GitBranch style={ICON_STYLES.sm} className="shrink-0" />}
             onSelect={switchBranch}
             onOpen={handleRefreshBranches}

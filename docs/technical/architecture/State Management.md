@@ -20,11 +20,10 @@ App
     └── RepoProvider
         └── LayoutProvider
             └── IntegrationSessionProvider
-                └── ConflictQueueProvider
-                    └── AppLayout
+                └── AppLayout
 ```
 
-The shell mounts immediately, including during session hydration. Local project restoration runs independently of optional account hydration, which may use the network. Automatic toolchain checks wait for hydration to settle. LayoutProvider sits above the conflict providers because the conflict queue reads Developer Mode from layout state.
+The shell mounts immediately, including during session hydration. Local project restoration runs independently of optional account hydration, which may use the network. Automatic toolchain checks wait for hydration to settle.
 
 ### RepoContext, Git state machine
 
@@ -35,7 +34,7 @@ The shell mounts immediately, including during session hydration. Local project 
 | `repoPath`, `repoInfo` | The open folder and repository metadata |
 | `repoStatus` | The current branch, changed files, and upstream status |
 | `graphCommits`, `branches` | Commit history and local and remote branches |
-| `conflictedFiles`, `mergeState` | Unresolved files and interrupted project operations |
+| `mergeState` | Git operations, locks, and detached checkouts |
 | `ghAuthStatus`, `changeRequests` | GitHub authentication and Change Requests |
 | `isLoading`, `isSyncing`, `isCommitting` | Work in progress |
 | `projectOpening`, `initialProjectData` | Project-opening lifecycle and the first local directory/recovery snapshot |
@@ -46,7 +45,7 @@ The context uses `useState` for state and memoizes its exposed value with `useMe
 
 #### Initial project reveal
 
-`projectOpening` distinguishes restoring settings, loading a project, ready, idle and error. Opening prepares repository identity, `LocalStatus`, the root directory listing, local remote configuration and interrupted merge/review state before publishing the new project. `LocalStatus` uses local configuration and tracking refs without querying the remote. Empty results are valid; failed essential reads produce an actionable error.
+`projectOpening` distinguishes restoring settings, loading a project, ready, idle and error. Opening prepares repository identity, `LocalStatus`, the root directory listing, local remote configuration and the current Sync or Restore review before publishing the new project. `LocalStatus` uses local configuration and tracking refs without querying the remote. Empty results are valid; failed essential reads produce an actionable error.
 
 AppLayout keeps the frame and navigation mounted and replaces project content with shimmer skeletons until the project and saved layout are ready. Settings and project selection remain available. Reduced-motion preferences disable shimmer, and ready content appears without a minimum delay. Initial directory and recovery snapshots seed their consumers, avoiding a second loading phase immediately after reveal.
 
@@ -59,14 +58,8 @@ Timeline history loads separately inside its existing panel. `historyStatus` dis
 | `refreshAll()` | Refresh repository status, history, and project-default identity |
 | `refreshStatus()` | Refresh repository status |
 | `commitChanges(message)` | Save changes |
-| `syncRepo()` | Pull and push with progress and recovery handling |
+| `syncRepo()` | Check and sync the current branch with its same-name remote branch |
 | `createBranch(name)`, `switchBranch(name)` | Create or switch the working branch |
-
-### Local merge review
-
-`LayoutContext.openLocalMergeReview(repoPath)` opens the branch picker.
-`LocalMergeReview` keeps whole-file decisions in the current draft. It asks
-`IntegrationSessionService` to validate and save the complete result on the selected local branch.
 
 ### LayoutContext, UI state
 
@@ -78,11 +71,12 @@ Timeline history loads separately inside its existing panel. `historyStatus` dis
 
 At startup, the context calls `AuthService.LoadSession()` and validates the stored session. It persists a valid refreshed session through `SaveSession()`. It clears a rejected session through `ClearSession()`. A keychain or storage failure preserves the stored credential for retry and lets the app continue in guest mode.
 
-### Recovery and conflict contexts
+### Sync and Restore
 
-`IntegrationSessionContext` holds interrupted Sync and merge recovery sessions. `ConflictQueueContext` supplies the active conflict queue. Their backend services publish complete snapshots so the frontend can replace its current snapshot without combining partial updates.
-
-See [IntegrationSessionService](../backend/services/IntegrationSessionService.md) and [ConflictQueueService](../backend/services/ConflictQueueService.md) for session and queue guarantees.
+`IntegrationSessionContext` loads one snapshot from `GetProjectSession`.
+The [integration service](../backend/services/IntegrationSessionService.md#project-snapshot)
+supplies file choices, the remaining decision count, and allowed actions.
+React owns the open view and display preferences.
 
 ## Data flow
 

@@ -19,7 +19,6 @@ import ExplorerStatusPanel from './ExplorerStatusPanel';
 import GitHubDeviceFlowModal from '../../auth/components/GitHubDeviceFlowModal';
 import CreateChangeRequestDialog from '../../reviews/components/CreateChangeRequestDialog';
 import ExplorerTimelineSection from './ExplorerTimelineSection';
-import { ConflictQueueSection } from '../../conflict';
 import { useIntegrationSession } from '../../integration';
 
 // ============================================================================
@@ -50,7 +49,6 @@ function ExplorerView(): JSX.Element {
     explorerTabs,
     activeExplorerTab,
     setActiveExplorerTab,
-    openExplorerMergeModal,
     openLocalMergeReview,
     setActiveView,
   } = useLayout();
@@ -93,7 +91,9 @@ function ExplorerView(): JSX.Element {
   } = useRepo();
   const {
     session: reviewSession,
-    entries: reviewEntries,
+    enabled: integrationEnabled,
+    sync,
+    openReview,
     isBusy: isSyncReviewBusy,
   } = useIntegrationSession();
   
@@ -194,33 +194,12 @@ function ExplorerView(): JSX.Element {
   }, [repoPath, publishToGitHub, refreshRemotes]);
 
   const handleOpenCombineChanges = useCallback((): void => {
-    if (reviewSession) {
-      openExplorerMergeModal();
-    } else if (repoPath) {
-      openLocalMergeReview(repoPath);
-    }
-  }, [openExplorerMergeModal, openLocalMergeReview, repoPath, reviewSession]);
-
-  // Conflicts are resolved in the combine-changes modal today; this is the one
-  // place to change when the standalone resolver replaces it.
-  const handleOpenConflict = useCallback((): void => {
-    openExplorerMergeModal();
-  }, [openExplorerMergeModal]);
+    if (reviewSession) openReview();
+    else if (repoPath) openLocalMergeReview(repoPath);
+  }, [reviewSession, openReview, openLocalMergeReview, repoPath]);
 
   // A clean branch is the only local state that can open a Change Request.
   const readyBranch = panelState.type === 'ready' ? panelState.branchName : null;
-
-  const reviewStatus = useMemo(() => (
-    reviewSession
-      ? {
-        state: reviewSession.state,
-        updateKind: reviewSession.updateKind,
-        message: reviewSession.message,
-        error: reviewSession.error,
-        conflictCount: reviewEntries.length,
-      }
-      : undefined
-  ), [reviewSession, reviewEntries.length]);
 
   // Check whether GitHub can accept a Change Request for the current branch so
   // the button can be shown eligible, or disabled with a clear reason.
@@ -316,7 +295,6 @@ function ExplorerView(): JSX.Element {
     );
   }
 
-  // Has uncommitted changes - show commit panel
   if (panelState.type === 'hasChanges') {
     primaryPanel = (
       <SidebarCommitPanel
@@ -340,22 +318,22 @@ function ExplorerView(): JSX.Element {
       <ExplorerStatusPanel
         status={panelState.type}
         folderName={panelState.type === 'noRepo' ? panelState.folderName : undefined}
-        branchName={repoStatus?.branch}
+        branchName={reviewSession?.sourceBranch || repoStatus?.branch}
         repoPath={repoPath || undefined}
         ahead={panelState.type === 'push' ? panelState.ahead : undefined}
         hasUpstream={panelState.type === 'push' ? panelState.hasUpstream : undefined}
         hasRemote={hasRemote}
         sharedUpdateStatus={isOffline ? 'offline' : sharedUpdateStatus}
         totalLocalCommits={panelState.type === 'push' ? panelState.totalLocalCommits : undefined}
-        review={reviewStatus}
+        review={reviewSession ?? undefined}
         isSyncReviewBusy={isSyncReviewBusy}
         onInitialize={startTracking}
         onInstallRequiredPackages={installRequiredPackages}
-        onSync={syncRepo}
+        onSync={integrationEnabled ? sync : syncRepo}
         onConnectGitHub={handleConnectGitHub}
         onPublishToGitHub={handlePublishToGitHub}
         onOpenCombineChanges={handleOpenCombineChanges}
-        onCreateChangeRequest={panelState.type === 'ready' ? () => void handleCreateChangeRequest() : undefined}
+        onCreateChangeRequest={!reviewSession && panelState.type === 'ready' ? () => void handleCreateChangeRequest() : undefined}
         canCreateChangeRequest={changeRequestCreateEligibility?.status === 'eligible'}
         changeRequestDisabledReason={changeRequestCreateEligibility?.status === 'ineligible' ? changeRequestCreateEligibility.message : undefined}
         isCheckingChangeRequestEligibility={changeRequestCreateEligibility?.status === 'unknown'}
@@ -380,8 +358,6 @@ function ExplorerView(): JSX.Element {
         <div className={`flex-1 min-h-0 ${panelState.type === 'hasChanges' ? 'overflow-hidden' : 'overflow-y-auto'}`}>
           {primaryPanel}
         </div>
-
-        <ConflictQueueSection onSelectFile={handleOpenConflict} />
 
         <ExplorerTimelineSection key={repoPath} selectedHash={selectedTimelineCommitHash} onSelectCommit={handleTimelineSelectCommit} />
       </div>

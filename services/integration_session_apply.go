@@ -1,0 +1,460 @@
+package services
+
+import (
+	"crypto/sha256"
+	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+)
+
+func (s *IntegrationSessionService) prepareReviewTree(session integrationSession) (string, error) {
+	tree, err := composeReviewTree(s.git, session)
+	if err != nil {
+		return "", err
+	}
+	if err := checkReviewCheckout(s.git, session.OpenProjectPath, tree); err != nil {
+		return "", err
+	}
+	return tree, nil
+}
+
+// Reproduce the pinned merge and apply choices in a private index.
+func composeReviewTree(git *CommandRunner, session integrationSession) (string, error) {
+	repo := session.OpenProjectPath
+	in, err := readReviewInputs(git, session)
+	if err != nil {
+		return "", err
+	}
+	chosen := make(map[string]int)
+	for _, file := range session.Review.Files {
+		if !file.Conflicted {
+			continue
+		}
+		side := 1
+		version := file.Current
+		switch file.Choice {
+		case "current":
+		case "incoming":
+			side = 2
+			version = file.Incoming
+		default:
+			return "", fmt.Errorf("Choose a version for every conflicted file before saving.")
+		}
+		verified := in.version(file.Path, side, true)
+		if version.State == "unavailable" || version != verified {
+			return "", fmt.Errorf("A chosen version is unavailable. Reopen the review and check the file.")
+		}
+		chosen[file.Path] = side
+	}
+	// Reproduce the pinned result even if unreachable objects were collected.
+	prepared, err := session.prepareChanges(git)
+	if err != nil {
+		return "", fmt.Errorf(reviewChanged)
+	}
+	plan, err := syncPlan(prepared)
+	if err != nil || plan.Tree != session.Plan.Tree || !maps.Equal(plan.Renames, session.Plan.Renames) || !slices.Equal(plan.Stages, session.Plan.Stages) {
+		return "", fmt.Errorf(reviewChanged)
+	}
+	if len(chosen) == 0 {
+		return plan.Tree, nil
+	}
+	tracked, ok := readLocalMergeTree(git, repo, plan.Tree)
+	if !ok {
+		return "", fmt.Errorf(reviewUnreadable)
+	}
+	entries := map[string]localMergeEntry{}
+	for name := range tracked {
+		if chosen[reviewOwner(name, in.owners)] != 0 {
+			entries[name] = localMergeEntry{}
+		}
+	}
+	for i := 1; i <= 2; i++ {
+		for name := range in.trees[i].files {
+			if chosen[reviewOwner(name, in.owners)] == i {
+				entries[name] = localMergeEntry{}
+			}
+		}
+	}
+	for name := range entries {
+		owner := reviewOwner(name, in.owners)
+		side := chosen[owner]
+		tree, source := in.trees[side], name
+		if paths, renamed := in.renames[name]; renamed {
+			source = paths[side]
+		}
+		// Deleting a controller also removes any generated files left on that side.
+		if name != owner && tree.objects[owner] == "" {
+			continue
+		}
+		version := tree.objects[source]
+		mode := tree.files[source].Mode
+		if version == "" && mode != "" || mode != "" && mode != "100644" && mode != "100755" {
+			return "", fmt.Errorf(reviewUnreadable)
+		}
+		entries[name] = localMergeEntry{mode: mode, oid: version}
+	}
+	// Inserting a file can evict a directory in Git's index. Verify that
+	// no path outside the selected groups changed before touching the checkout.
+	tree, failure := writeReviewedTree(git, repo, plan.Tree, entries)
+	if failure != "" {
+		return "", fmt.Errorf("%s", failure)
+	}
+	return tree, nil
+}
+
+// Check both directions before writing any file. Cancellation must be able
+// to verify the installed files, and read-tree can overwrite ignored files.
+func checkReviewCheckout(git gitAdminPathRunner, repo, tree string) error {
+	// The comparison runs from the destination to the current index, so A
+	// paths will disappear and D paths will be checked out.
+	diff := git.RunGit(repo, "diff", "--cached", "--no-ext-diff", "--no-renames", "--raw", "-z", tree, "--")
+	if !diff.Success {
+		return fmt.Errorf(reviewUnreadable)
+	}
+	removed := map[string]bool{}
+	var added []string
+	for fields := diff.Stdout; fields != ""; {
+		header, rest, ok := strings.Cut(fields, "\x00")
+		name, remaining, complete := strings.Cut(rest, "\x00")
+		record := strings.Fields(header)
+		file := filepath.FromSlash(name)
+		if !ok || !complete || len(record) != 5 || !filepath.IsLocal(file) {
+			return fmt.Errorf(reviewUnreadable)
+		}
+		if record[0] == ":120000" || record[1] == "120000" {
+			return fmt.Errorf("This update changes a symbolic link. Complete it in Git before trying again.")
+		}
+		switch record[4] {
+		case "A":
+			removed[file] = true
+		case "D":
+			added = append(added, file)
+		case "U":
+			return fmt.Errorf(reviewChanged)
+		}
+		fields = remaining
+	}
+	blocked := fmt.Errorf("A file in this project would be overwritten. Move the local file to a safe place before trying again.")
+	for _, file := range added {
+		for part := file; part != "."; part = filepath.Dir(part) {
+			info, err := os.Lstat(filepath.Join(repo, part))
+			if comparisonPathAbsent(err) {
+				continue
+			}
+			if err != nil {
+				return blocked
+			}
+			if part != file {
+				if info.IsDir() || info.Mode().IsRegular() && removed[part] {
+					continue
+				}
+				return blocked
+			}
+			// A tracked folder may become a file, but only if every file
+			// below it is tracked and scheduled for removal, including ignored work.
+			if !info.IsDir() {
+				return blocked
+			}
+			if err := filepath.WalkDir(filepath.Join(repo, file), func(name string, entry os.DirEntry, err error) error {
+				if err != nil {
+					return blocked
+				}
+				rel, err := filepath.Rel(repo, name)
+				if err != nil || !entry.IsDir() && !removed[rel] {
+					return blocked
+				}
+				return nil
+			}); err != nil {
+				return blocked
+			}
+		}
+	}
+	return nil
+}
+
+func reviewIndex(git *CommandRunner, index string) (*CommandRunner, func(), error) {
+	data, err := os.ReadFile(index)
+	if err != nil {
+		return nil, nil, fmt.Errorf(reviewUnreadable)
+	}
+	dir, err := os.MkdirTemp(filepath.Dir(index), "iofabrik-review-")
+	if err != nil {
+		return nil, nil, fmt.Errorf(reviewUnreadable)
+	}
+	cleanup := func() { _ = os.RemoveAll(dir) }
+	draft := git.forReviewIndex(dir)
+	if err := os.WriteFile(draft.indexFile, data, 0600); err != nil {
+		cleanup()
+		return nil, nil, fmt.Errorf(reviewUnreadable)
+	}
+	return draft, cleanup, nil
+}
+
+func reviewLockMarker(session integrationSession) string {
+	return "IOFabrik review " + session.SessionID
+}
+
+func removeReviewLock(lock *os.File) {
+	info, err := lock.Stat()
+	lock.Close()
+	if current, statErr := os.Lstat(lock.Name()); err == nil && statErr == nil && os.SameFile(info, current) {
+		_ = os.Remove(lock.Name())
+	}
+}
+
+// A crash releases the OS lock. Only reclaim our own marker for this
+// checkpoint, never an index lock belonging to Git or a live writer.
+func recoverReviewLock(git gitAdminPathRunner, session integrationSession) {
+	if session.PreparedTree == "" {
+		return
+	}
+	name, err := gitAdminPath(git, session.OpenProjectPath, "index.lock")
+	if err != nil {
+		return
+	}
+	marker := reviewLockMarker(session)
+	if info, err := os.Lstat(name); err != nil || !info.Mode().IsRegular() || info.Size() != int64(len(marker)) {
+		return
+	}
+	lock, err := os.OpenFile(name, os.O_RDWR, 0)
+	if err != nil {
+		return
+	}
+	data := make([]byte, len(marker))
+	if lockPreviewFile(lock, true, false) == nil {
+		if _, err := lock.ReadAt(data, 0); err == nil && string(data) == marker {
+			removeReviewLock(lock)
+			return
+		}
+	}
+	lock.Close()
+}
+
+// After a partial checkout a newly written file is still untracked in
+// the original index. Compare it to the selected blob in a private index.
+// Never stage the bytes found on disk as the expected contents.
+func trackCheckoutAdditions(draft *CommandRunner, session integrationSession) error {
+	missing := fmt.Sprintf("%x", sha256.Sum256([]byte(missingReviewFile)))
+	var paths strings.Builder
+	for name, before := range session.PreparedFiles {
+		if before != missing {
+			continue
+		}
+		info, err := os.Lstat(filepath.Join(session.OpenProjectPath, filepath.FromSlash(name)))
+		if comparisonPathAbsent(err) || err == nil && info.IsDir() {
+			continue
+		}
+		if err != nil || !info.Mode().IsRegular() {
+			return fmt.Errorf(reviewChanged)
+		}
+		paths.WriteString(name)
+		paths.WriteByte(0)
+	}
+	if paths.Len() > 0 && !draft.RunGitWithStdin(session.OpenProjectPath, paths.String(),
+		"--literal-pathspecs", "restore", "--staged", "--source="+session.PreparedTree, "--pathspec-from-file=-", "--pathspec-file-nul").Success {
+		return fmt.Errorf(reviewChanged)
+	}
+	return nil
+}
+
+// Hold Git's real index lock from the checkpoint recheck through installation.
+// Resolve conflict markers only in the private index so a two-tree checkout
+// can reject new local edits instead of force-resetting the working copy.
+func (s *IntegrationSessionService) applyReviewTree(session integrationSession, destination string) error {
+	repo := session.OpenProjectPath
+	index, err := gitAdminPath(s.git, repo, "index")
+	if err != nil {
+		return fmt.Errorf(reviewUnreadable)
+	}
+	lock, err := os.OpenFile(index+".lock", os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
+	if err != nil {
+		return fmt.Errorf("Another operation is using this project. Wait for it to finish and try again.")
+	}
+	defer removeReviewLock(lock)
+	if err := lockPreviewFile(lock, true, false); err != nil {
+		return fmt.Errorf(reviewUnreadable)
+	}
+	if _, err := lock.WriteString(reviewLockMarker(session)); err != nil {
+		return fmt.Errorf(reviewUnreadable)
+	}
+	draft, cleanup, err := reviewIndex(s.git, index)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+	if err := validateSessionReview(s.git, session); err != nil {
+		return err
+	}
+	if err := trackCheckoutAdditions(draft, session); err != nil {
+		return err
+	}
+	unresolved := draft.RunGit(repo, "diff", "--name-only", "--no-renames", "--no-ext-diff", "-z")
+	if !unresolved.Success || unresolved.Stdout != "" && !draft.RunGitWithStdin(repo, unresolved.Stdout,
+		"--literal-pathspecs", "add", "-u", "--pathspec-from-file=-", "--pathspec-file-nul").Success {
+		return fmt.Errorf(reviewUnreadable)
+	}
+	baseline := draft.RunGit(repo, "write-tree")
+	if !baseline.Success {
+		return fmt.Errorf(reviewUnreadable)
+	}
+	if err := validateSessionReview(s.git, session); err != nil {
+		return err
+	}
+	if err := checkReviewCheckout(draft, repo, destination); err != nil {
+		return err
+	}
+	if !draft.RunGit(repo, "read-tree", "-m", "-u", strings.TrimSpace(baseline.Stdout), destination).Success ||
+		replaceFileAtomic(draft.indexFile, index) != nil {
+		return fmt.Errorf("Could not apply the file choices. Check the project and reopen the review.")
+	}
+	return nil
+}
+
+// Capture the starting index and files before checking out either the result
+// or the original save. Recheck the old checkpoint before replacing it.
+func (s *IntegrationSessionService) checkpointCheckout(session *integrationSession, tree string) error {
+	repo := session.OpenProjectPath
+	files, err := pendingReviewFiles(s.git, repo, tree)
+	if err != nil {
+		return err
+	}
+	index := reviewIndexDigest(s.git, repo)
+	if index == "" || validateSessionReview(s.git, *session) != nil {
+		return fmt.Errorf(reviewChanged)
+	}
+	session.PreparedTree, session.PreparedIndex, session.PreparedFiles = tree, index, files
+	session.State = integrationStateApplying
+	if err := s.store.save(*session); err != nil {
+		return fmt.Errorf("Could not save the review. Check local storage and try again.")
+	}
+	return nil
+}
+
+func (s *IntegrationSessionService) finishLocked(session integrationSession, expectedChoices []string) OperationResult {
+	if session.restoreOnly() {
+		return failedOp(reviewChanged)
+	}
+	if err := validateSessionReview(s.git, session); err != nil {
+		return failedOp(err.Error())
+	}
+	if session.MergeIdentity != "" {
+		if err := validateSyncUpstream(s.git, session); err != nil {
+			return failedOp(err.Error())
+		}
+	}
+	if session.Review == nil || session.Review.Files == nil {
+		return failedOp(reviewUnreadable)
+	}
+	if !session.Review.matchesChoices(expectedChoices) {
+		return failedOp("The file choices changed. Review them again before saving.")
+	}
+	repo := session.OpenProjectPath
+	if session.PreparedTree == "" {
+		if err := cleanForReview(s.git, repo); err != nil {
+			return failedOp(err.Error())
+		}
+		tree, err := s.prepareReviewTree(session)
+		if err != nil {
+			return failedOp(err.Error())
+		}
+		if session.isRestore() && tree == localMergeRevision(s.git, repo, session.SourceOID, "tree") {
+			return s.closeLocalReview(session, "Your choices keep the current files. No save was needed.")
+		}
+		if err := s.checkpointCheckout(&session, tree); err != nil {
+			return failedOp(err.Error())
+		}
+	}
+	if !session.isRestore() && session.MergeIdentity == "" {
+		if err := s.startPreparedMerge(&session); err != nil {
+			return failedOp(err.Error())
+		}
+	}
+	if session.PreparedIndex != "" {
+		if err := s.applyReviewTree(session, session.PreparedTree); err != nil {
+			// Keep the checkpoint to verify any partial checkout before retry or cancellation.
+			return failedOp(err.Error())
+		}
+	}
+	session.PreparedIndex, session.PreparedFiles = "", nil
+	actual := s.git.RunGit(repo, "write-tree")
+	if !actual.Success || strings.TrimSpace(actual.Stdout) != session.PreparedTree {
+		return failedOp(reviewChanged)
+	}
+	stamp, err := reviewRevision(s.git, repo)
+	if err != nil {
+		return failedOp(err.Error())
+	}
+	session.Review.Revision = stamp
+	session.Error = ""
+	// Git skips the clean merge check for --no-commit. Derive it from
+	// the persisted plan so a retry or restart cannot skip a failed hook.
+	if !session.isRestore() && len(session.Plan.Stages) == 0 && !s.git.RunGit(repo, "hook", "run", "--ignore-missing", "pre-merge-commit").Success {
+		err = fmt.Errorf("A project check stopped Sync. Review the files and project requirements before saving.")
+	} else {
+		err = s.savePreparedReview(&session)
+	}
+	if err != nil {
+		session.Error = err.Error()
+	} else if session.isRestore() {
+		return s.closeLocalReview(session, "Restore saved on this computer.")
+	}
+	session.UpdatedAt = time.Now().Unix()
+	if err := s.store.save(session); err != nil {
+		return failedOp("Could not save the review status. Reopen the project before continuing.")
+	}
+	s.publishMutation(repo)
+	s.emit(session)
+	if session.Error != "" {
+		return failedOp(session.Error)
+	}
+	return successOp("Saved locally. Choose Sync to share this result.")
+}
+
+// Only after choices are frozen, ask Git to open a two-parent merge without
+// touching file contents. The checked tree is installed by applyReviewTree.
+// A unique message identifies a crash before MERGE_HEAD was checkpointed.
+func (s *IntegrationSessionService) startPreparedMerge(session *integrationSession) error {
+	repo := session.OpenProjectPath
+	if err := validateSessionReview(s.git, *session); err != nil {
+		return err
+	}
+	if err := cleanForReview(s.git, repo); err != nil {
+		return err
+	}
+	if err := checkReviewCheckout(s.git, repo, session.PreparedTree); err != nil {
+		return err
+	}
+	message := "IOFabrik Sync " + session.SessionID
+	if !s.git.RunGit(repo, "-c", mergeOptionsKey(session.SourceRef)+"=", "-c", "rerere.enabled=false", "merge", "--no-log", "--strategy=ours", "--no-ff", "--no-commit", "--no-autostash", "--no-edit", "-m", message, session.RemoteDestinationOID).Success {
+		return fmt.Errorf("Sync could not start saving the prepared files. Check the project and reopen Sync.")
+	}
+	if err := bindPreparedMerge(s.git, session); err != nil {
+		return err
+	}
+	if err := s.store.save(*session); err != nil {
+		return fmt.Errorf(reviewUnreadable)
+	}
+	return nil
+}
+
+func bindPreparedMerge(git gitAdminPathRunner, session *integrationSession) error {
+	repo := session.OpenProjectPath
+	message, err := gitAdminPath(git, repo, "MERGE_MSG")
+	if err != nil {
+		return fmt.Errorf(reviewUnreadable)
+	}
+	data, err := os.ReadFile(message)
+	if err != nil || strings.TrimSpace(string(data)) != "IOFabrik Sync "+session.SessionID {
+		return fmt.Errorf(reviewChanged)
+	}
+	identity, err := mergeIdentity(git, repo)
+	if err != nil || validateRecoveryMerge(git, *session) != nil {
+		return fmt.Errorf(reviewChanged)
+	}
+	session.MergeIdentity = identity
+	return validateSessionReview(git, *session)
+}

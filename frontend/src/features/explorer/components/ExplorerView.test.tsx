@@ -19,8 +19,8 @@ const { integrationStore } = vi.hoisted(() => ({
   integrationStore: {
     current: {
       enabled: true,
+      openReview: vi.fn(),
       session: null as { state: string; message: string; error?: string } | null,
-      entries: [] as Array<{ path: string }>,
       isBusy: false,
     },
   },
@@ -144,7 +144,6 @@ function createLayoutValue(overrides: Record<string, unknown> = {}) {
     explorerTabs: [{ id: 'file-browser', type: 'file-browser', title: 'File Browser', isPinned: true }],
     activeExplorerTab: 'file-browser',
     setActiveExplorerTab: vi.fn(),
-    openExplorerMergeModal: vi.fn(),
     openLocalMergeReview: vi.fn(),
     setActiveView: vi.fn(),
     timelineHeight: 160,
@@ -164,7 +163,6 @@ describe('ExplorerView', () => {
     repoStore.current = null;
     layoutStore.current = null;
     integrationStore.current.session = null;
-    integrationStore.current.entries = [];
   });
 
   it.each([
@@ -232,16 +230,15 @@ describe('ExplorerView', () => {
   });
 
   it('reopens an existing review session from the merge entry', () => {
-    const openExplorerMergeModal = vi.fn();
     const openLocalMergeReview = vi.fn();
-    layoutStore.current = createLayoutValue({ openExplorerMergeModal, openLocalMergeReview });
+    layoutStore.current = createLayoutValue({ openLocalMergeReview });
     repoStore.current = createRepoValue();
     integrationStore.current.session = { state: 'needs-decisions', message: 'An earlier merge needs a choice.' };
 
     render(<ExplorerView />);
     fireEvent.click(screen.getByRole('button', { name: 'Open merge modal' }));
 
-    expect(openExplorerMergeModal).toHaveBeenCalledOnce();
+    expect(integrationStore.current.openReview).toHaveBeenCalledOnce();
     expect(openLocalMergeReview).not.toHaveBeenCalled();
   });
 
@@ -299,7 +296,6 @@ describe('ExplorerView', () => {
       state: 'needs-decisions',
       message: 'Some files need a decision.',
     };
-    integrationStore.current.entries = [{ path: 'shared.txt' }];
     repoStore.current = createRepoValue({
       repoStatus: {
         changedFiles: [{ path: 'shared.txt', status: 'modified' }],

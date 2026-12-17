@@ -17,20 +17,6 @@ export {
   EnsureChangeRequestFileContent,
   ReleaseChangeRequestReview,
   RecoverChangeRequestReviews,
-  AbortCurrentOperation,
-  AbortCherryPick,
-  ContinueCherryPick,
-  SkipCherryPickCommit,
-  AbortRevert,
-  ContinueRevert,
-  SkipRevertCommit,
-  RevertCommit,
-  AbortBisect,
-  AbortAM,
-  SkipAMPatch,
-  CreateBranchFromDetached,
-  RemoveAllStaleLocks,
-  Pull,
 } from '../../../../bindings/iofabrik/services/gitservice';
 
 export {

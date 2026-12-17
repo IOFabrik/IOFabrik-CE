@@ -19,12 +19,18 @@ func (g *GitService) comparisonLocalLFSPayload(ctx context.Context, repo string,
 }
 
 // Availability checks verify the same object without allocating a second viewer payload.
-func (g *GitService) readLocalLFSObject(ctx context.Context, repo string, pointer acdpair.Digest, keepBytes bool) ([]byte, error) {
+func (g *GitService) readLocalLFSObject(ctx context.Context, repo string, pointer acdpair.Digest, capture bool) ([]byte, error) {
+	return g.readLocalLFSPayload(ctx, repo, pointer, capture, nil)
+}
+
+// Recovery streams large payloads to a temporary file. The caller only
+// replaces the working file after the digest and cache identity both match.
+func (g *GitService) readLocalLFSPayload(ctx context.Context, repo string, pointer acdpair.Digest, capture bool, out io.Writer) ([]byte, error) {
 	unavailable := func() ([]byte, error) { return nil, fmt.Errorf("LFS payload is unavailable") }
 	if ctx.Err() != nil || !pointer.Valid() {
 		return unavailable()
 	}
-	if pointer.SizeBytes > maxViewerBytes {
+	if capture && pointer.SizeBytes > maxViewerBytes {
 		return nil, errViewerTooLarge
 	}
 	common := g.comparisonGit(ctx, repo, "rev-parse", "--path-format=absolute", "--git-common-dir")
@@ -85,14 +91,17 @@ func (g *GitService) readLocalLFSObject(ctx context.Context, repo string, pointe
 		return unavailable()
 	}
 	defer file.Close()
-	reader := previewContextReader{ctx: ctx, r: file}
 	var data []byte
 	var digest acdpair.Digest
-	if keepBytes {
+	reader := io.LimitReader(previewContextReader{ctx: ctx, r: file}, pointer.SizeBytes+1)
+	if out != nil {
+		reader = io.TeeReader(reader, out)
+	}
+	if capture {
 		data, err = readViewerBytes(reader, pointer.SizeBytes)
 		digest = acdpair.HashBytes(data)
 	} else {
-		digest, err = acdpair.Hash(io.LimitReader(reader, pointer.SizeBytes+1))
+		digest, err = acdpair.Hash(reader)
 	}
 	if err != nil || ctx.Err() != nil || digest != pointer {
 		return unavailable()

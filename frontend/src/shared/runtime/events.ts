@@ -35,8 +35,7 @@ export type AppEvent =
   | 'debug:state-changed'
   | 'background-task-completed'
   | 'conflictQueue:changed'
-  | 'integrationSession:changed'
-  | 'integrationSession:conflicts';
+  | 'integrationSession:changed';
 
 // ---------------------------------------------------------------------------
 // Subscription helper

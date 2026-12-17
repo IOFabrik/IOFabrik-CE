@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -158,7 +159,12 @@ func (r *CommandRunner) previewCommandLease(workDir, name string, args []string)
 			return func() {}, nil
 		}
 	case "lfs":
-		if len(args) == 2 && (args[1] == "env" || args[1] == "locks") {
+		// Cache-only downloads can restore an unavailable review side.
+		// Keep checkout, pull and cache pruning behind the write guard.
+		if len(args) >= 2 && args[1] == "fetch" && !slices.Contains(args, "--prune") && !slices.Contains(args, "-p") {
+			return previewMutationLease(workDir)
+		}
+		if len(args) == 2 && (args[1] == "env" || args[1] == "locks" || args[1] == "version") {
 			return func() {}, nil
 		}
 		if len(args) == 3 && ((args[1] == "ls-files" && args[2] == "--name-only") ||
@@ -206,6 +212,13 @@ func (r *CommandRunner) previewCommandLease(workDir, name string, args []string)
 	case "worktree":
 		if len(args) == 4 && args[1] == "list" && args[2] == "--porcelain" && args[3] == "-z" {
 			return func() {}, nil
+		}
+	}
+	if r.projectWrite != nil && !r.localRead {
+		switch command {
+		case "lfs", "add", "am", "bisect", "branch", "checkout", "cherry-pick", "clean", "commit", "merge", "mv", "pull", "push",
+			"read-tree", "rebase", "reset", "restore", "revert", "rm", "stash", "switch", "update-index", "update-ref":
+			return r.projectWrite.mutationLease(workDir)
 		}
 	}
 	return previewMutationLease(workDir)

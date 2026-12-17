@@ -65,6 +65,7 @@ func main() {
 	repoSettingsService := services.NewRepositorySettingsService()
 	fileWatcherService := services.NewFileWatcherService()
 	fileSystemService := services.NewFileSystemService()
+	lfsService := services.NewLFSService()
 	authService := services.NewAuthService()
 	debugService := services.NewDebugService()
 	localBinService := services.NewLocalBinService()
@@ -77,11 +78,10 @@ func main() {
 	gitService.SetRepoEventBus(repoEventBus)
 	gitService.SetFileWatcherService(fileWatcherService)
 	fileWatcherService.SetRepoEventBus(repoEventBus)
-	conflictQueueService := services.NewConflictQueueService(gitService)
-	conflictQueueService.AttachToBus(repoEventBus)
 	integrationSessionService := services.NewIntegrationSessionService(gitService)
 	integrationSessionService.SetRepoEventBus(repoEventBus)
-	integrationSessionService.SetSettings(settingsService)
+	githubService := services.NewGitHubService()
+	integrationSessionService.GuardProjectWrites(fileSystemService, previewGenerationService, lfsService, repoSettingsService, githubService)
 	progressService := services.NewProgressService(integrationSessionService)
 	progressService.SetRepoEventBus(repoEventBus)
 
@@ -97,8 +97,8 @@ func main() {
 		OnShutdown:  func() { _ = previewGenerationService.ServiceShutdown(); _ = fileWatcherService.ServiceShutdown() },
 		Services: []application.Service{
 			application.NewService(gitService),
-			application.NewService(services.NewLFSService()),
-			application.NewService(services.NewGitHubService()),
+			application.NewService(lfsService),
+			application.NewService(githubService),
 			application.NewService(services.NewImageDiffService()),
 			application.NewService(settingsService),
 			application.NewService(fileSystemService),
@@ -109,7 +109,6 @@ func main() {
 			application.NewService(authService),
 			application.NewService(debugService),
 			application.NewService(localBinService),
-			application.NewService(conflictQueueService),
 			application.NewService(integrationSessionService),
 			application.NewService(previewGenerationService),
 		},
@@ -143,7 +142,6 @@ func main() {
 	repoSettingsService.SetApp(app)
 	fileWatcherService.SetApp(app)
 	localBinService.SetApp(app)
-	conflictQueueService.SetApp(app)
 	integrationSessionService.SetApp(app)
 	previewGenerationService.SetApp(app)
 

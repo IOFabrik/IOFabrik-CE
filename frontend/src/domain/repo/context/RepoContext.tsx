@@ -25,15 +25,12 @@ import { toast } from 'sonner';
 import { 
   DetectRepo,
   Status,
-  LocalStatus,
   GetCommitGraph,
   ShowCommit,
   DiffWorkingRaw,
   DiffCommitFileRaw,
   Branches,
   GetMergeState,
-  GetConflictedFiles,
-  GetBisectState,
   GetGitVersion,
   IsGHInstalled,
   GetAuthenticatedUser,
@@ -46,7 +43,6 @@ import {
   IsLFSInstalled,
   GetPresetPatterns,
   GetRemotes,
-  GetSettings,
   GetFeatures,
 } from '../services/repo-queries';
 import {
@@ -64,20 +60,6 @@ import {
   DiscardAll,
   DiscardFile,
   InitRepo,
-  AbortCurrentOperation,
-  AbortCherryPick,
-  ContinueCherryPick,
-  SkipCherryPickCommit,
-  AbortRevert,
-  ContinueRevert,
-  SkipRevertCommit,
-  RevertCommit,
-  AbortBisect,
-  AbortAM,
-  SkipAMPatch,
-  CreateBranchFromDetached,
-  RemoveAllStaleLocks,
-  Pull,
   AuthLogin,
   AuthLoginStart,
   AuthLoginComplete,
@@ -107,10 +89,8 @@ import { useStatusPolling } from '../polling/useStatusPolling';
 import { useGitHubAuthStatus } from '../polling/useGitHubAuthStatus';
 import { useAuth } from '../../auth/context/AuthContext';
 import { WatchDirectory, StopWatching } from '../../../../bindings/iofabrik/services/filewatcherservice';
-import { RequiresSyncConfirmation } from '../../../../bindings/iofabrik/services/integrationsessionservice';
-import { ListSessions, GetSessionConflicts } from '../../../../bindings/iofabrik/services/integrationsessionservice';
+import { PrepareSync, GetProjectSession } from '../../../../bindings/iofabrik/services/integrationsessionservice';
 import { ListDirectoryWithOptions } from '../../../../bindings/iofabrik/services/filesystemservice';
-import { isVisibleSession, SESSION_NEEDS_DECISIONS } from '../../../features/integration/session-state';
 import { onEvent } from '../../../shared/runtime/events';
 import { CLOSE_ALL_PREVIEW_TABS_EVENT, EXPLORER_PREVIEWS_INVALIDATED_EVENT } from '../../../shared/runtime/explorer-preview-events';
 import { createSyncOutput, formatSyncOutput } from '../lib/sync-output';
@@ -130,14 +110,12 @@ import type {
   CommitDetail,
   BranchList,
   FileDiff,
-  ConflictedFile,
   MergeState,
   ProgressModalState,
   MessageType,
-  BisectState,
   GitIdentityPromptReason,
   GitIdentityPromptState,
-  DefaultBranchSyncPromptState,
+  SyncPromptState,
   GitHubAuthResult,
   GitHubDeviceFlowResult,
   GitHubRepo,
@@ -157,11 +135,12 @@ import type {
   CreateProjectOptions,
   CreateProjectResult,
 } from './RepoContext.types';
+
 // Polling interval for status updates (in ms)
 const STATUS_POLL_INTERVAL = 30000;
-const STARTUP_AUTO_PULL_DELAY_MS = 10000;
 const CLOSED_SYNC_PROGRESS: ProgressModalState = { isOpen: false, operationId: null, logs: '' };
 const EMPTY_SAVE_EXCLUSIONS: ReadonlySet<string> = new Set();
+const GITHUB_SETUP_FAILED = 'GitHub setup did not finish. Check whether the empty repository already exists before retrying.';
 
 function getGitIdentityPromptMessage(reason: GitIdentityPromptReason): {
   successLocal: string;
@@ -228,9 +207,8 @@ export function RepoProvider({ children }: RepoProviderProps) {
     });
   }, []);
   
-  // ===== Conflict State (v2 Merge Changes) =====
-  const [conflictedFiles, setConflictedFiles] = useState<ConflictedFile[]>([]);
   const [mergeState, setMergeState] = useState<MergeState | null>(null);
+
   // ===== Loading States =====
   const [isLoading, setIsLoading] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
@@ -238,7 +216,7 @@ export function RepoProvider({ children }: RepoProviderProps) {
   const [isDiffLoading, setIsDiffLoading] = useState(false);
   const [nonGitFolderPromptPath, setNonGitFolderPromptPath] = useState<string | null>(null);
   const [gitIdentityPrompt, setGitIdentityPrompt] = useState<GitIdentityPromptState | null>(null);
-  const [defaultBranchSyncPrompt, setDefaultBranchSyncPrompt] = useState<DefaultBranchSyncPromptState | null>(null);
+  const [syncPrompt, setSyncPrompt] = useState<SyncPromptState | null>(null);
 
   // ===== Global Operation Lock =====
   // Prevents concurrent mutating git operations and provides UI feedback.
@@ -246,12 +224,6 @@ export function RepoProvider({ children }: RepoProviderProps) {
   const [ldsdkEnabled, setLDSDKEnabled] = useState(false);
   const [operationLabel, setOperationLabel] = useState<string | null>(null);
   
-  // ===== Repository Settings State =====
-  const [repoSettings, setRepoSettings] = useState<{
-    fetchPrune: boolean;
-    fetchTags: boolean;
-  } | null>(null);
-
   // ===== Remote State =====
   const [hasRemote, setHasRemote] = useState(false);
   
@@ -298,11 +270,8 @@ export function RepoProvider({ children }: RepoProviderProps) {
   const projectDefaultState = useProjectDefaultBranch(repoPath, repoRefreshSession);
   const { clearProjectDefaultBranch, refreshProjectDefaultBranch } = projectDefaultState;
   const savePendingRef = useRef(false);
-  const startupAutoPullDueRef = useRef(false);
-  const startupAutoPullDoneRef = useRef(false);
-  const startupAutoPullDeadlineRef = useRef<number>(Date.now() + STARTUP_AUTO_PULL_DELAY_MS);
   const gitIdentityPromptResolverRef = useRef<((value: boolean) => void) | null>(null);
-  const defaultBranchSyncPromptResolverRef = useRef<((value: boolean) => void) | null>(null);
+  const syncPromptResolverRef = useRef<((value: boolean) => void) | null>(null);
   const changeRequestLoadIdRef = useRef(0);
   const changeRequestAuthStateRef = useRef<boolean | null>(null);
   const clearChangeRequestState = useCallback((): void => {
@@ -358,27 +327,40 @@ export function RepoProvider({ children }: RepoProviderProps) {
    *  2. Sets operationInProgress + operationLabel for the duration.
    *  3. Resets them in a finally-block regardless of success/failure.
    *
-   * Usage: const result = await withOperationLock('Pushing...', async () => { ... });
+   * Usage: const result = await withOperationLock('Syncing', async () => { ... });
    */
-  const operationInProgressRef = useRef(false);
+  const activeOperation = useRef<string | null>(null);
   const withOperationLock = useCallback(
     async <T,>(label: string, fn: () => Promise<T>): Promise<T | null> => {
-      if (operationInProgressRef.current) {
-        toast.info(`Please wait — ${operationLabel || 'an operation'} is in progress`);
+      if (activeOperation.current) {
+        toast.info(`Please wait — ${activeOperation.current} is in progress`);
         return null;
       }
-      operationInProgressRef.current = true;
-      setOperationInProgress(true);
-      setOperationLabel(label);
+      activeOperation.current = label;
       try {
+        const path = activeRepoPath.current;
+        if (path && repoInfo?.isRepo) {
+          const session = await GetProjectSession(path).catch(() => null);
+          if (path !== activeRepoPath.current) return null;
+          if (!session || (!session.sessionId && session.error)) {
+            toast.error('Could not check for an active review. Reopen this project and try again.');
+            return null;
+          }
+          if (session.blocksSave) {
+            toast.info('Finish or cancel the current review before changing this project.');
+            return null;
+          }
+        }
+        setOperationInProgress(true);
+        setOperationLabel(label);
         return await fn();
       } finally {
-        operationInProgressRef.current = false;
+        activeOperation.current = null;
         setOperationInProgress(false);
         setOperationLabel(null);
       }
     },
-    [operationLabel],
+    [repoInfo?.isRepo],
   );
 
   const invalidateExplorerPreviewsForFile = useCallback((relativePath: string) => {
@@ -450,13 +432,14 @@ export function RepoProvider({ children }: RepoProviderProps) {
     const request = ++order.requested;
     
     try {
-      const status = await Status(repoPath);
+      const [status, state] = await Promise.all([Status(repoPath), GetMergeState(repoPath)]);
       if (session !== repoRefreshSession.current || request < order.applied) return;
       if (status.hasError) {
         console.error('Status error:', status.error);
         return;
       }
       order.applied = request;
+      setMergeState(state);
       setRepoStatus(status as RepoStatus);
       setExcludedSavePaths((current) => {
         if (current.size === 0) return current;
@@ -470,6 +453,7 @@ export function RepoProvider({ children }: RepoProviderProps) {
       
       // Update repoInfo.branch if it changed
       if (status.branch && status.branch !== repoInfo?.branch) {
+        setSharedUpdateStatus('pending');
         setRepoInfo(prev => prev ? { ...prev, branch: status.branch } : prev);
       }
     } catch (err) {
@@ -538,39 +522,10 @@ export function RepoProvider({ children }: RepoProviderProps) {
     }
   }, [repoPath, refreshProjectDefaultBranch]);
 
-  // Refresh repository-level settings (protected branches, fetch options)
-  const refreshRepoSettings = useCallback(async (pathOverride?: string): Promise<void> => {
-    const targetPath = pathOverride || repoPath;
-    if (!targetPath) return;
-
-    const session = repoRefreshSession.current;
-    try {
-      const settings = await GetSettings(targetPath);
-      if (session !== repoRefreshSession.current) return;
-      setRepoSettings({
-        fetchPrune: settings.fetchSettings?.pruneStaleBranches ?? true,
-        fetchTags: settings.fetchSettings?.fetchTags ?? true,
-      });
-    } catch (err) {
-      if (session !== repoRefreshSession.current) return;
-      console.warn('Failed to load repo settings, using defaults:', err);
-      setRepoSettings({
-        fetchPrune: true,
-        fetchTags: true,
-      });
-    }
-  }, [repoPath]);
-
   // ===== Repo Operations =====
 
-  // Clear repository-specific conflict state.
-  const clearConflicts = useCallback(() => {
-    setConflictedFiles([]);
-    setMergeState(null);
-  }, []);
-
   // Keep global watcher changes and settings writes in order without holding
-  // the first local view behind background task shutdown or online discovery.
+  // the first local view behind background task shutdown.
   const queueRepositoryLifecycle = useCallback((task: () => Promise<void>): void => {
     repositoryLifecycle.current = repositoryLifecycle.current.then(task).catch((err) => {
       console.error('Failed to update project lifecycle:', err);
@@ -592,9 +547,8 @@ export function RepoProvider({ children }: RepoProviderProps) {
     setSelectedCommit(null);
     setSelectedCommitFile(null);
     setCurrentDiff(null);
-    setRepoSettings(null);
     setHasRemote(false);
-    clearConflicts();
+    setMergeState(null);
     if (hadProject) closeAllExplorerPreviews();
     clearChangeRequestState();
     setInitialProjectData(null);
@@ -604,14 +558,14 @@ export function RepoProvider({ children }: RepoProviderProps) {
     gitIdentityPromptResolverRef.current?.(false);
     gitIdentityPromptResolverRef.current = null;
     setGitIdentityPrompt(null);
-    defaultBranchSyncPromptResolverRef.current?.(false);
-    defaultBranchSyncPromptResolverRef.current = null;
-    setDefaultBranchSyncPrompt(null);
+    syncPromptResolverRef.current?.(false);
+    syncPromptResolverRef.current = null;
+    setSyncPrompt(null);
 
     // Clear viewer cache and L5X tab states when closing repo to free memory
     clearViewerCache();
     clearAllTabStates();
-  }, [clearChangeRequestState, clearConflicts, closeAllExplorerPreviews, clearProjectDefaultBranch]);
+  }, [clearChangeRequestState, closeAllExplorerPreviews, clearProjectDefaultBranch]);
 
   const stopRepository = useCallback(async (path: string | null): Promise<void> => {
     if (!path) return;
@@ -673,36 +627,26 @@ export function RepoProvider({ children }: RepoProviderProps) {
       clearRepository();
       queueRepositoryLifecycle(() => stopRepository(previousPath));
 
-      // These calls read local files/configuration. Remote discovery and
-      // sharing are intentionally outside the reveal boundary.
-      const [status, directory, remotes, state, sessions] = await Promise.all([
-        info.isRepo ? LocalStatus(path) : Promise.resolve(null),
+      // Opening a project reads only its local state.
+      const [status, directory, remotes, state, recovery] = await Promise.all([
+        info.isRepo ? Status(path) : Promise.resolve(null),
         ListDirectoryWithOptions(path, false),
         info.isRepo ? GetRemotes(path) : Promise.resolve([]),
         info.isRepo ? GetMergeState(path) : Promise.resolve(null),
-        info.isRepo ? ListSessions(path) : Promise.resolve([]),
+        info.isRepo ? GetProjectSession(path) : Promise.resolve(null),
       ]);
       if (request !== projectOpenRequest.current) return false;
       if ((info.isRepo && (!status || status.hasError)) || !directory || directory.error) {
         throw new Error('Local project data is unavailable');
       }
-      const recovery = [...sessions].reverse().find(isVisibleSession) ?? null;
-      const [sessionConflicts, mergeFiles] = await Promise.all([
-        recovery?.state === SESSION_NEEDS_DECISIONS ? GetSessionConflicts(recovery.sessionId) : Promise.resolve(null),
-        state?.hasConflicts ? GetConflictedFiles(path) : Promise.resolve([]),
-      ]);
-      if (request !== projectOpenRequest.current) return false;
-      if (sessionConflicts?.error) throw new Error('Local recovery data is unavailable');
-
       request.pending = false;
       activeRepoPath.current = path;
       setRepoPath(path);
       setRepoInfo({ ...info, branch: status?.branch || info.branch } as RepoInfo);
       setRepoStatus(status as RepoStatus | null);
       setHasRemote(remotes.length > 0);
-      setMergeState(state as MergeState | null);
-      setConflictedFiles((mergeFiles || []) as ConflictedFile[]);
-      setInitialProjectData({ path, files: directory.entries || [], session: recovery, conflicts: sessionConflicts });
+      setMergeState(state);
+      setInitialProjectData({ path, files: directory.entries || [], session: recovery?.sessionId || recovery?.error ? recovery : null });
       setProjectOpening({ status: 'ready', path, error: null });
       setIsLoading(false);
       addRecentFolder(path);
@@ -724,9 +668,6 @@ export function RepoProvider({ children }: RepoProviderProps) {
         if (session !== repoRefreshSession.current || !info.isRepo) return;
         await StartBackgroundTasks(path);
       });
-      if (info.isRepo) {
-        void refreshRepoSettings(path);
-      }
       return true;
     } catch (err) {
       if (request !== projectOpenRequest.current) return false;
@@ -736,7 +677,7 @@ export function RepoProvider({ children }: RepoProviderProps) {
       setIsLoading(false);
       return false;
     }
-  }, [clearRepository, queueRepositoryLifecycle, stopRepository, refreshRepoSettings]);
+  }, [clearRepository, queueRepositoryLifecycle, stopRepository]);
 
   /**
    * Open folder entrypoint for user-driven folder selection.
@@ -850,30 +791,29 @@ export function RepoProvider({ children }: RepoProviderProps) {
     resolveGitIdentityPrompt(false);
   }, [gitIdentityPrompt, resolveGitIdentityPrompt, showMessage]);
 
-  const resolveDefaultBranchSyncPrompt = useCallback((value: boolean): void => {
-    const resolver = defaultBranchSyncPromptResolverRef.current;
-    defaultBranchSyncPromptResolverRef.current = null;
-    setDefaultBranchSyncPrompt(null);
+  const resolveSyncPrompt = useCallback((value: boolean): void => {
+    const resolver = syncPromptResolverRef.current;
+    syncPromptResolverRef.current = null;
+    setSyncPrompt(null);
     resolver?.(value);
   }, []);
 
-  const promptForDefaultBranchSync = useCallback((branch: string): Promise<boolean> => {
-    defaultBranchSyncPromptResolverRef.current?.(false);
+  const promptForSync = useCallback((prompt: SyncPromptState): Promise<boolean> => {
     return new Promise<boolean>((resolve) => {
-      defaultBranchSyncPromptResolverRef.current = resolve;
-      setDefaultBranchSyncPrompt({ isOpen: true, branch });
+      syncPromptResolverRef.current = resolve;
+      setSyncPrompt(prompt);
     });
   }, []);
 
-  const confirmDefaultBranchSync = useCallback((): void => {
-    resolveDefaultBranchSyncPrompt(true);
-  }, [resolveDefaultBranchSyncPrompt]);
+  const confirmSyncPrompt = useCallback((): void => {
+    resolveSyncPrompt(true);
+  }, [resolveSyncPrompt]);
 
-  const cancelDefaultBranchSync = useCallback((): void => {
-    resolveDefaultBranchSyncPrompt(false);
-  }, [resolveDefaultBranchSyncPrompt]);
+  const cancelSyncPrompt = useCallback((): void => {
+    resolveSyncPrompt(false);
+  }, [resolveSyncPrompt]);
 
-  useEffect(() => () => resolveDefaultBranchSyncPrompt(false), [repoPath, resolveDefaultBranchSyncPrompt]);
+  useEffect(() => () => resolveSyncPrompt(false), [repoPath, resolveSyncPrompt]);
 
   /**
    * Start tracking a folder with version control.
@@ -956,38 +896,6 @@ const generateOperationId = useCallback((): string => {
     setProgressModal((current) => current.result ? CLOSED_SYNC_PROGRESS : current);
   }, []);
 
-  const runStartupAutoPull = useCallback(async (): Promise<void> => {
-    if (!startupAutoPullDueRef.current || startupAutoPullDoneRef.current) return;
-    if (!repoPath || !repoInfo?.isRepo || !hasRemote) return;
-
-    const session = repoRefreshSession.current;
-    if (session.path !== repoPath || projectOpening.status !== 'ready' || projectOpenRequest.current.pending) return;
-    const lockResult = await withOperationLock('Pulling latest changes', async () => {
-      if (session !== repoRefreshSession.current || session.path !== activeRepoPath.current) return false;
-      setSharedUpdateStatus('checking');
-      try {
-        const pullResult = await Pull(repoPath);
-        if (session !== repoRefreshSession.current) return false;
-        if (!pullResult.success) {
-          setSharedUpdateStatus('error');
-          console.warn('Startup auto-pull failed:', pullResult.error || 'unknown error');
-          return false;
-        }
-        await refreshAll();
-        if (session === repoRefreshSession.current) setSharedUpdateStatus('ready');
-        return true;
-      } catch (err) {
-        if (session === repoRefreshSession.current) setSharedUpdateStatus('error');
-        console.warn('Startup auto-pull failed:', err);
-        return false;
-      }
-    });
-
-    if (lockResult !== null && session === repoRefreshSession.current) {
-      startupAutoPullDoneRef.current = true;
-    }
-  }, [repoPath, repoInfo?.isRepo, hasRemote, projectOpening.status, withOperationLock, refreshAll]);
-
   // Sync repository with progress
   const syncRepo = useCallback(async (): Promise<boolean> => {
     if (projectOpening.status !== 'ready' || projectOpenRequest.current.pending) return false;
@@ -999,22 +907,20 @@ const generateOperationId = useCallback((): string => {
     const session = repoRefreshSession.current;
     if (session.path !== repoPath) return false;
     const request = projectOpenRequest.current;
-    let needsConfirmation = true;
-    try {
-      needsConfirmation = await RequiresSyncConfirmation(repoPath);
-    } catch {
-      // A failed classification must not bypass confirmation.
+    const preview = await PrepareSync(repoPath).catch(() => null);
+    if (request !== projectOpenRequest.current || session !== repoRefreshSession.current || syncPromptResolverRef.current) return false;
+    if (!preview?.revision || preview.error || !preview.destination || !preview.branch || preview.branch !== repoInfo?.branch) {
+      showMessage('error', preview?.error || 'Could not verify this branch. Refresh the project and try Sync again.');
+      return false;
     }
-    if (request !== projectOpenRequest.current || session !== repoRefreshSession.current) return false;
-    if (needsConfirmation) {
-      const confirmed = await promptForDefaultBranchSync(repoInfo?.branch || 'the current branch');
-      if (!confirmed || request !== projectOpenRequest.current || session !== repoRefreshSession.current) {
-        return false;
-      }
+    const { branch, destination, firstPublish, requiresConfirmation, revision } = preview;
+    if (firstPublish || requiresConfirmation) {
+      const confirmed = await promptForSync({ branch, destination, firstPublish });
+      if (!confirmed || request !== projectOpenRequest.current || session !== repoRefreshSession.current) return false;
     }
 
     const result = await withOperationLock('Syncing', async () => {
-      const session = repoRefreshSession.current;
+      if (request !== projectOpenRequest.current || session !== repoRefreshSession.current) return false;
       const operationId = generateOperationId();
       setSharedUpdateStatus('checking');
       let logs = '';
@@ -1032,10 +938,7 @@ const generateOperationId = useCallback((): string => {
             ? { ...current, logs }
             : current);
         });
-        // Apply fetch settings from repo configuration (prune stale branches, fetch tags)
-        const prune = repoSettings?.fetchPrune ?? true;
-        const tags = repoSettings?.fetchTags ?? true;
-        syncResult = await SyncWithProgress(repoPath, operationId, prune, tags);
+        syncResult = await SyncWithProgress(repoPath, operationId, revision, requiresConfirmation);
       } catch (err) {
         syncResult = { success: false, error: err instanceof Error ? err.message : String(err) };
       } finally {
@@ -1064,16 +967,15 @@ const generateOperationId = useCallback((): string => {
       setProgressModal((current) => current.operationId === operationId
         ? { ...current, logs, result: { success: syncResult.success } }
         : current);
-      if (!syncResult.success) setSharedUpdateStatus('error');
+      setSharedUpdateStatus(syncResult.success ? 'ready' : 'error');
       showMessage(syncResult.success ? 'success' : 'error', syncResult.success
         ? 'Synced successfully'
         : 'Sync could not finish. View logs for details.');
       await refreshAll();
-      if (syncResult.success && session === repoRefreshSession.current) setSharedUpdateStatus('ready');
       return syncResult.success;
     });
     return result ?? false;
-  }, [repoPath, repoInfo, repoSettings, projectOpening.status, showMessage, generateOperationId, withOperationLock, refreshAll, promptForDefaultBranchSync]);
+  }, [repoPath, repoInfo, projectOpening.status, showMessage, generateOperationId, withOperationLock, refreshAll, promptForSync]);
 
   // ===== Diff Operations =====
 
@@ -1248,7 +1150,7 @@ const generateOperationId = useCallback((): string => {
     return result ?? false;
   }, [repoPath, showMessage, clearSelection, refreshAll, refreshBranches, invalidateAllExplorerPreviews, withOperationLock]);
 
-  // Rename an existing branch (local + remote when upstream exists)
+  // Only local, untracked branches can be renamed.
   const renameBranch = useCallback(async (oldName: string, newName: string): Promise<boolean> => {
     if (!repoPath) {
       showMessage('error', 'No repository open');
@@ -1273,7 +1175,7 @@ const generateOperationId = useCallback((): string => {
     }
   }, [repoPath, showMessage, refreshAll, refreshBranches]);
 
-  // Delete an existing branch (local + remote when upstream exists)
+  // Only local, untracked branches can be deleted.
   const deleteBranch = useCallback(async (branchName: string): Promise<boolean> => {
     if (!repoPath) {
       showMessage('error', 'No repository open');
@@ -1502,152 +1404,6 @@ const generateOperationId = useCallback((): string => {
     return result ?? false;
   }, [repoPath, showMessage, refreshStatus, withOperationLock]);
 
-  // Refresh merge state from backend
-  const refreshMergeState = useCallback(async (): Promise<MergeState | null> => {
-    if (!repoPath) return null;
-    
-    try {
-      const state = await GetMergeState(repoPath);
-      setMergeState(state as MergeState);
-      return state as MergeState;
-    } catch (err) {
-      console.error('Failed to get merge state:', err);
-      return null;
-    }
-  }, [repoPath]);
-
-  // ===== Stuck State Recovery Actions =====
-
-  const abortCurrentOperation = useCallback(async (): Promise<boolean> => {
-    if (!repoPath) {
-      showMessage('error', 'No repository open');
-      return false;
-    }
-    try {
-      const result = await AbortCurrentOperation(repoPath);
-      if (!result.success) {
-        showMessage('error', result.error || result.message || 'Failed to abort operation');
-        return false;
-      }
-      showMessage('success', result.message || 'Operation aborted');
-      clearConflicts();
-      await refreshAll();
-      return true;
-    } catch (err) {
-      const error = err as Error;
-      showMessage('error', `Failed to abort operation: ${error.message || err}`);
-      return false;
-    }
-  }, [repoPath, showMessage, clearConflicts, refreshAll]);
-
-  const abortCherryPick = useCallback(async (): Promise<boolean> => {
-    if (!repoPath) return false;
-    try {
-      const result = await AbortCherryPick(repoPath);
-      if (result.success) {
-        showMessage('success', result.message);
-        await refreshAll();
-        return true;
-      }
-      showMessage('error', result.error || result.message);
-      return false;
-    } catch (err) {
-      const error = err as Error;
-      showMessage('error', `Failed to abort cherry-pick: ${error.message}`);
-      return false;
-    }
-  }, [repoPath, showMessage, refreshAll]);
-
-  const continueCherryPick = useCallback(async (): Promise<boolean> => {
-    if (!repoPath) return false;
-    try {
-      const result = await ContinueCherryPick(repoPath);
-      if (result.success) {
-        showMessage('success', result.message);
-        await refreshAll();
-        return true;
-      }
-      showMessage('error', result.error || result.message);
-      return false;
-    } catch (err) {
-      const error = err as Error;
-      showMessage('error', `Failed to continue cherry-pick: ${error.message}`);
-      return false;
-    }
-  }, [repoPath, showMessage, refreshAll]);
-
-  const skipCherryPickCommit = useCallback(async (): Promise<boolean> => {
-    if (!repoPath) return false;
-    try {
-      const result = await SkipCherryPickCommit(repoPath);
-      if (result.success) {
-        showMessage('success', result.message);
-        await refreshAll();
-        return true;
-      }
-      showMessage('error', result.error || result.message);
-      return false;
-    } catch (err) {
-      const error = err as Error;
-      showMessage('error', `Failed to skip commit: ${error.message}`);
-      return false;
-    }
-  }, [repoPath, showMessage, refreshAll]);
-
-  const abortRevert = useCallback(async (): Promise<boolean> => {
-    if (!repoPath) return false;
-    try {
-      const result = await AbortRevert(repoPath);
-      if (result.success) {
-        showMessage('success', result.message);
-        await refreshAll();
-        return true;
-      }
-      showMessage('error', result.error || result.message);
-      return false;
-    } catch (err) {
-      const error = err as Error;
-      showMessage('error', `Failed to abort revert: ${error.message}`);
-      return false;
-    }
-  }, [repoPath, showMessage, refreshAll]);
-
-  const continueRevert = useCallback(async (): Promise<boolean> => {
-    if (!repoPath) return false;
-    try {
-      const result = await ContinueRevert(repoPath);
-      if (result.success) {
-        showMessage('success', result.message);
-        await refreshAll();
-        return true;
-      }
-      showMessage('error', result.error || result.message);
-      return false;
-    } catch (err) {
-      const error = err as Error;
-      showMessage('error', `Failed to continue revert: ${error.message}`);
-      return false;
-    }
-  }, [repoPath, showMessage, refreshAll]);
-
-  const skipRevertCommit = useCallback(async (): Promise<boolean> => {
-    if (!repoPath) return false;
-    try {
-      const result = await SkipRevertCommit(repoPath);
-      if (result.success) {
-        showMessage('success', result.message);
-        await refreshAll();
-        return true;
-      }
-      showMessage('error', result.error || result.message);
-      return false;
-    } catch (err) {
-      const error = err as Error;
-      showMessage('error', `Failed to skip commit: ${error.message}`);
-      return false;
-    }
-  }, [repoPath, showMessage, refreshAll]);
-
   const restoreFileAtCommit = useCallback(async (commitHash: string, filePath: string): Promise<boolean> => {
     if (!repoPath) return false;
     const session = repoRefreshSession.current;
@@ -1669,130 +1425,6 @@ const generateOperationId = useCallback((): string => {
       }
     }) ?? false;
   }, [repoPath, withOperationLock, showMessage, invalidateExplorerPreviewsForFile, refreshStatus]);
-
-  const revertCommit = useCallback(async (commitHash: string): Promise<boolean> => {
-    if (!repoPath) return false;
-    try {
-      const result = await RevertCommit(repoPath, commitHash);
-      if (result.success) {
-        invalidateAllExplorerPreviews();
-        showMessage('success', result.message);
-        await refreshAll();
-        return true;
-      }
-      showMessage('error', result.error || result.message);
-      return false;
-    } catch (err) {
-      const error = err as Error;
-      showMessage('error', `Failed to revert commit: ${error.message}`);
-      return false;
-    }
-  }, [repoPath, showMessage, refreshAll, invalidateAllExplorerPreviews]);
-
-  const abortBisect = useCallback(async (): Promise<boolean> => {
-    if (!repoPath) return false;
-    try {
-      const result = await AbortBisect(repoPath);
-      if (result.success) {
-        showMessage('success', result.message);
-        await refreshAll();
-        return true;
-      }
-      showMessage('error', result.error || result.message);
-      return false;
-    } catch (err) {
-      const error = err as Error;
-      showMessage('error', `Failed to abort bisect: ${error.message}`);
-      return false;
-    }
-  }, [repoPath, showMessage, refreshAll]);
-
-  const getBisectState = useCallback(async (): Promise<BisectState | null> => {
-    if (!repoPath) return null;
-    try {
-      return await GetBisectState(repoPath) as BisectState;
-    } catch (err) {
-      console.error('Failed to get bisect state:', err);
-      return null;
-    }
-  }, [repoPath]);
-
-  const abortAM = useCallback(async (): Promise<boolean> => {
-    if (!repoPath) return false;
-    try {
-      const result = await AbortAM(repoPath);
-      if (result.success) {
-        showMessage('success', result.message);
-        await refreshAll();
-        return true;
-      }
-      showMessage('error', result.error || result.message);
-      return false;
-    } catch (err) {
-      const error = err as Error;
-      showMessage('error', `Failed to abort patch application: ${error.message}`);
-      return false;
-    }
-  }, [repoPath, showMessage, refreshAll]);
-
-  const skipAMPatch = useCallback(async (): Promise<boolean> => {
-    if (!repoPath) return false;
-    try {
-      const result = await SkipAMPatch(repoPath);
-      if (result.success) {
-        showMessage('success', result.message);
-        await refreshAll();
-        return true;
-      }
-      showMessage('error', result.error || result.message);
-      return false;
-    } catch (err) {
-      const error = err as Error;
-      showMessage('error', `Failed to skip patch: ${error.message}`);
-      return false;
-    }
-  }, [repoPath, showMessage, refreshAll]);
-
-  const createBranchFromDetached = useCallback(async (branchName: string): Promise<boolean> => {
-    if (!repoPath) return false;
-    if (!branchName) {
-      showMessage('error', 'Branch name is required');
-      return false;
-    }
-    try {
-      const result = await CreateBranchFromDetached(repoPath, branchName);
-      if (result.success) {
-        showMessage('success', result.message);
-        await refreshAll();
-        await refreshBranches();
-        return true;
-      }
-      showMessage('error', result.error || result.message);
-      return false;
-    } catch (err) {
-      const error = err as Error;
-      showMessage('error', `Failed to create branch: ${error.message}`);
-      return false;
-    }
-  }, [repoPath, showMessage, refreshAll, refreshBranches]);
-
-  const removeAllStaleLocks = useCallback(async (): Promise<boolean> => {
-    if (!repoPath) return false;
-    try {
-      const result = await RemoveAllStaleLocks(repoPath, true);
-      if (result.success) {
-        showMessage('success', result.message);
-        await refreshAll();
-        return true;
-      }
-      showMessage('error', result.error || result.message);
-      return false;
-    } catch (err) {
-      const error = err as Error;
-      showMessage('error', `Failed to remove lock files: ${error.message}`);
-      return false;
-    }
-  }, [repoPath, showMessage, refreshAll]);
 
   // ===== GitHub Handlers (Phase 2) =====
 
@@ -2130,7 +1762,7 @@ const generateOperationId = useCallback((): string => {
     }
   }, [showMessage, openRepo]);
 
-  // Publish local repo to GitHub
+  // Connect an empty GitHub repository. Sync owns branch publication.
   const publishToGitHub = useCallback(async (
     name: string,
     description: string,
@@ -2148,22 +1780,17 @@ const generateOperationId = useCallback((): string => {
       const result = await RepoCreateFromLocal(repoPath, name, description, isPrivate, owner || '');
       if (result.success) {
         const displayName = owner ? `${owner}/${name}` : name;
-        showMessage('success', `Repository published to GitHub as ${result.repo?.fullName || displayName}`);
+        showMessage('success', `Connected to ${result.repo?.fullName || displayName}. Choose Sync to share your saved work.`);
 
         // Refresh status to update remote info
         await refreshStatus();
       } else {
-        showMessage('error', 'Publishing did not finish. Your local snapshot is safe. Check GitHub connection, permissions, and the project remote before retrying.');
+        showMessage('error', result.error || GITHUB_SETUP_FAILED);
       }
       return result as GitHubRepoCreateResult;
     } catch {
-      const result: GitHubRepoCreateResult = {
-        success: false,
-        error: 'Publishing did not finish. Your local snapshot is safe. Check GitHub connection, permissions, and the project remote before retrying.',
-      };
-      showMessage('error', result.error!);
-
-      return result;
+      showMessage('error', GITHUB_SETUP_FAILED);
+      return { success: false, error: GITHUB_SETUP_FAILED };
     }
   }, [repoPath, showMessage, refreshStatus]);
 
@@ -2191,7 +1818,7 @@ const generateOperationId = useCallback((): string => {
    * Steps:
    *  0 – Initializing (git init, LFS presets, identity)
    *  1 – Saving Changes (initial commit)
-   *  2 – Publishing (GitHub repo creation — skipped if local-only)
+   *  2 – Connecting an empty GitHub repository (skipped if local-only)
    *  3 – Done (opens the project)
    *
    * The `onStepChange` callback lets the UI stepper advance.
@@ -2276,7 +1903,7 @@ const generateOperationId = useCallback((): string => {
           }
         }
 
-        // ── Step 2: Publish (if not local-only) ─────────────────────────
+        // ── Step 2: Set up GitHub (optional) ─────────────────────────
         if (!remote.skip && remote.repoName && !(await GetRemotes(path)).length) {
           onStepChange?.(2);
 
@@ -2290,10 +1917,7 @@ const generateOperationId = useCallback((): string => {
 
           if (!pubResult.success) {
             // Repo exists locally — return partial success with warning
-            const displayName = remote.owner
-              ? `${remote.owner}/${remote.repoName}`
-              : remote.repoName;
-            const errorMsg = `Project created locally, but publishing "${displayName}" failed: ${pubResult.error}`;
+            const errorMsg = `Project created locally. ${pubResult.error || GITHUB_SETUP_FAILED}`;
             showMessage('warning', errorMsg, 8000);
 
             // Still open the project so the user isn't stuck
@@ -2303,7 +1927,7 @@ const generateOperationId = useCallback((): string => {
             return { success: false, error: errorMsg };
           }
 
-          showMessage('success', `Repository published to GitHub as ${pubResult.repo?.fullName || remote.repoName}`);
+          showMessage('success', `Connected to ${pubResult.repo?.fullName || remote.repoName}. Choose Sync to share your saved work.`);
         }
 
         // ── Step 3: Done ────────────────────────────────────────────────
@@ -2437,24 +2061,6 @@ const generateOperationId = useCallback((): string => {
     void loadLastRepo();
   }, [openRepo]);
 
-  // One-time startup auto-pull after app boot delay.
-  useEffect(() => {
-    const delay = Math.max(0, startupAutoPullDeadlineRef.current - Date.now());
-    const timeoutId = setTimeout(() => {
-      startupAutoPullDueRef.current = true;
-      void runStartupAutoPull();
-    }, delay);
-
-    return () => {
-      clearTimeout(timeoutId);
-    };
-  }, [runStartupAutoPull]);
-
-  // If the repository opens after the startup delay elapses, trigger pending auto-pull once.
-  useEffect(() => {
-    void runStartupAutoPull();
-  }, [runStartupAutoPull]);
-
   // Start polling when git repo is open
   useStatusPolling({
     enabled: Boolean(repoPath && repoInfo?.isRepo && !isCommitting),
@@ -2463,14 +2069,6 @@ const generateOperationId = useCallback((): string => {
     onInitialRefresh: refreshAll,
     onRefreshStatus: refreshStatus,
   });
-
-  // Discover online metadata after the default-branch hook has reset for the
-  // new project and the initial cached refresh has started.
-  useEffect(() => {
-    if (repoPath && repoInfo?.isRepo && projectOpening.status === 'ready') {
-      void refreshProjectDefaultBranch(true, repoPath);
-    }
-  }, [repoPath, repoInfo?.isRepo, projectOpening.status, refreshProjectDefaultBranch]);
 
   // Event-based refresh for file changes
   useEffect(() => {
@@ -2636,9 +2234,7 @@ const generateOperationId = useCallback((): string => {
     hasRemote,
     refreshRemotes,
 
-    // Repository settings (protected branches, fetch options)
-    repoSettings,
-    refreshRepoSettings,
+    // Default branch settings
     ...projectDefaultState,
     
     // Progress modal state
@@ -2659,9 +2255,9 @@ const generateOperationId = useCallback((): string => {
     configureGitIdentity,
     submitGitIdentityPrompt,
     cancelGitIdentityPrompt,
-    defaultBranchSyncPrompt,
-    confirmDefaultBranchSync,
-    cancelDefaultBranchSync,
+    syncPrompt,
+    confirmSyncPrompt,
+    cancelSyncPrompt,
     
     // Actions
     openRepo,
@@ -2695,26 +2291,8 @@ const generateOperationId = useCallback((): string => {
     discardFileChanges,
     rewindToLastSnapshot,
     
-    conflictedFiles,
     mergeState,
-    refreshMergeState,
-
-    // v2: Stuck state recovery actions
-    abortCurrentOperation,
-    abortCherryPick,
-    continueCherryPick,
-    skipCherryPickCommit,
     restoreFileAtCommit,
-    revertCommit,
-    abortRevert,
-    continueRevert,
-    skipRevertCommit,
-    abortBisect,
-    getBisectState,
-    abortAM,
-    skipAMPatch,
-    createBranchFromDetached,
-    removeAllStaleLocks,
 
     // GitHub Integration (Phase 2)
     ghInstalled,
@@ -2763,25 +2341,17 @@ const generateOperationId = useCallback((): string => {
     gitInstalled, lfsInstalled, isInstallingPackages, packagesInstallMessage, packagesInstallPercent,
     operationInProgress, operationLabel,
     hasRemote, refreshRemotes,
-    repoSettings, refreshRepoSettings, projectDefaultState,
+    projectDefaultState,
     progressModal, dismissSyncProgress, generatePreview, ldsdkEnabled, previewNotification, dismissPreviewNotification,
     showMessage,
     nonGitFolderPromptPath, dismissNonGitFolderPrompt,
     gitIdentityPrompt, configureGitIdentity, submitGitIdentityPrompt, cancelGitIdentityPrompt,
-    defaultBranchSyncPrompt, confirmDefaultBranchSync, cancelDefaultBranchSync,
+    syncPrompt, confirmSyncPrompt, cancelSyncPrompt,
     openRepo, openFolder, closeRepo, startTracking, installRequiredPackages, commitChanges, syncRepo, refreshStatus, refreshCommits, refreshAll,
     loadWorkingDiff, selectCommit, loadCommitFileDiff, clearSelection,
     refreshBranches, switchBranch, createBranch, renameBranch, deleteBranch, branchAndCommit,
     undoLastCommit, discardAllChanges, discardFileChanges, rewindToLastSnapshot,
-    conflictedFiles, mergeState, refreshMergeState,
-    abortCurrentOperation,
-    abortCherryPick, continueCherryPick, skipCherryPickCommit,
-    restoreFileAtCommit,
-    revertCommit, abortRevert, continueRevert, skipRevertCommit,
-    abortBisect, getBisectState,
-    abortAM, skipAMPatch,
-    createBranchFromDetached,
-    removeAllStaleLocks,
+    mergeState, restoreFileAtCommit,
     // GitHub dependencies
     ghInstalled, ghVersion, ghAuthStatus, isOffline, isCheckingGhAuth, isStartingGitHubLogin, ghRepos, isLoadingGhRepos,
     changeRequestRepository, changeRequestViewerLogin, changeRequests, omittedExternalChangeRequestCount, changeRequestsMayHaveMore, isLoadingChangeRequests, changeRequestError,

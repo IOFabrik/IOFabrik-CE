@@ -13,6 +13,7 @@ function repo(effectiveBranch = 'Release/2026') {
       { name: 'release/2026', isCurrent: false, lastUpdatedUnix: 1 },
       { name: 'main', isCurrent: false, lastUpdatedUnix: 1 },
       { name: 'current', isCurrent: true, lastUpdatedUnix: 1 },
+      { name: 'shared', isCurrent: false, lastUpdatedUnix: 1, upstream: 'company/shared' },
     ] },
     projectDefaultBranch: { identity: effectiveBranch ? 'known' : 'unknown', effectiveBranch, hasLocalRef: false },
     refreshBranches: vi.fn(), renameBranch: vi.fn(), deleteBranch: vi.fn(),
@@ -40,6 +41,25 @@ describe('Branch management safeguards', () => {
     expect(row('current').getByRole('button', { name: 'Delete' })).toBeDisabled();
     fireEvent.click(row('main').getByRole('button', { name: 'Rename' }));
     expect(screen.getByRole('dialog')).toBeInTheDocument();
+  });
+
+  it('blocks tracked branches on any remote and closes a rename if tracking changes', () => {
+    useRepoMock.mockReturnValue(repo());
+    const view = render(<Harness />);
+    for (const action of ['Rename', 'Delete']) {
+      expect(row('shared').getByRole('button', { name: action })).toBeDisabled();
+    }
+    fireEvent.click(row('main').getByRole('button', { name: 'Rename' }));
+    expect(screen.getByText(/Rename this branch in your local project/)).toBeInTheDocument();
+    const refreshed = repo();
+    refreshed.branches.local = refreshed.branches.local.map(branch =>
+      branch.name === 'main' ? { ...branch, upstream: 'company/main' } : branch
+    );
+    useRepoMock.mockReturnValue(refreshed);
+    view.rerender(<Harness />);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(row('main').getByRole('button', { name: 'Rename' })).toBeDisabled();
+    expect(refreshed.renameBranch).not.toHaveBeenCalled();
   });
 
   it('updates protection and disables all management when identity is lost', () => {

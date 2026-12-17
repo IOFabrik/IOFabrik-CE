@@ -68,10 +68,21 @@ type GitHubAuthStatus struct {
 | `RepoList(limit, visibility)` | List repositories for the authenticated user |
 | `RepoListForOrg(org, limit)` | List repositories in an organization |
 | `RepoCreate(options)` | Create a GitHub repository and optionally clone it |
-| `RepoCreateFromLocal(localPath, name, description, private, owner)` | Publish a local project to a new GitHub repository |
+| `RepoCreateFromLocal(localPath, name, description, private, owner)` | Connect a saved local project to an empty GitHub repository |
 | `RepoClone(repo, destPath, shallow)` | Clone a repository to a local folder |
 | `ListUserOrganizations()` | List the user's organizations |
 | `CheckRepoNameExists(owner, name)` | Check whether the owner already has a repository with that name |
+
+### Connect a local project
+
+`RepoCreateFromLocal` requires a clean working copy with a saved revision
+and no existing remote. The operation creates an empty GitHub repository and
+connects the local project. If setup fails, check whether GitHub created the
+repository before trying again.
+
+To share the branch, choose **Sync** and confirm the first publication.
+[ProgressService](ProgressService.md) reports progress during that separate
+operation.
 
 ## Key types
 
@@ -107,7 +118,7 @@ These frontend components call the service:
 
 - `GitHubDeviceFlowModal` guides the user through sign-in.
 - `CloneProjectPage` lists repositories and lets the user clone one.
-- `PublishToCloudModal` creates a GitHub repository from a local project.
+- `PublishToCloudModal` connects the project to an empty GitHub repository.
 - `WelcomeView` shows "Connect to GitHub" when the user is not authenticated.
 
 See [Welcome Feature](../../frontend/features/Feature%20Docs.md#welcome-feature) and [Explorer Feature](../../frontend/features/Explorer%20Feature.md) for frontend details.

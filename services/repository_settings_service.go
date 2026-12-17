@@ -1,6 +1,6 @@
 // Package services provides backend functionality for the IOFabrik application.
 // This file contains the RepositorySettingsService which manages repository-level
-// configuration and automatic background tasks like fetch, LFS sync, and maintenance.
+// configuration and local maintenance.
 package services
 
 import (
@@ -19,48 +19,17 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
-// Default intervals for background tasks (in minutes)
-const (
-	DefaultFetchInterval       = 5  // Sync branch pointers every 5 minutes
-	DefaultLFSFetchInterval    = 10 // Download LFS binaries every 10 minutes
-	DefaultMaintenanceInterval = 30 // Optimize local database every 30 minutes
-)
+const DefaultMaintenanceInterval = 30 // minutes
 
-// BackgroundTaskType represents a type of background task
+// BackgroundTaskType identifies local repository maintenance.
 type BackgroundTaskType string
 
-const (
-	TaskFetchAll    BackgroundTaskType = "fetch_all"
-	TaskLFSFetch    BackgroundTaskType = "lfs_fetch"
-	TaskMaintenance BackgroundTaskType = "maintenance"
-)
+const TaskMaintenance BackgroundTaskType = "maintenance"
 
 // BackgroundTaskConfig represents configuration for a background task
 type BackgroundTaskConfig struct {
 	Enabled         bool `json:"enabled"`
 	IntervalMinutes int  `json:"intervalMinutes"`
-}
-
-// LFSSettings contains LFS-specific repository settings
-type LFSSettings struct {
-	// AutoFetch enables automatic LFS fetch for recent work
-	AutoFetch bool `json:"autoFetch"`
-	// FetchRecentDays is the number of days to consider for "recent" work (git lfs fetch --recent)
-	FetchRecentDays int `json:"fetchRecentDays"`
-	// AutoPrune enables automatic pruning of old LFS objects
-	AutoPrune bool `json:"autoPrune"`
-	// PruneKeepDays is the number of days to keep LFS objects before pruning
-	PruneKeepDays int `json:"pruneKeepDays"`
-}
-
-// FetchSettings contains settings for git fetch operations
-type FetchSettings struct {
-	// FetchAllRemotes fetches from all remotes (--all flag)
-	FetchAllRemotes bool `json:"fetchAllRemotes"`
-	// PruneStaleBranches removes stale remote-tracking branches (--prune flag)
-	PruneStaleBranches bool `json:"pruneStaleBranches"`
-	// FetchTags fetches tags (--tags flag)
-	FetchTags bool `json:"fetchTags"`
 }
 
 // MaintenanceSettings contains settings for git maintenance operations
@@ -80,14 +49,8 @@ type RepositorySettings struct {
 	// RepoID is a unique identifier derived from the repo path
 	RepoID string `json:"repoId"`
 
-	// Background task configurations
-	FetchTask       BackgroundTaskConfig `json:"fetchTask"`
-	LFSFetchTask    BackgroundTaskConfig `json:"lfsFetchTask"`
 	MaintenanceTask BackgroundTaskConfig `json:"maintenanceTask"`
 
-	// Detailed settings
-	FetchSettings       FetchSettings       `json:"fetchSettings"`
-	LFSSettings         LFSSettings         `json:"lfsSettings"`
 	MaintenanceSettings MaintenanceSettings `json:"maintenanceSettings"`
 
 	// Mode flags
@@ -183,33 +146,9 @@ func (r *RepositorySettingsService) GetDefaultSettings(repoPath string) Reposito
 		CreatedAt: now,
 		UpdatedAt: now,
 
-		// Background tasks - enabled by default with sensible intervals
-		FetchTask: BackgroundTaskConfig{
-			Enabled:         true,
-			IntervalMinutes: DefaultFetchInterval,
-		},
-		LFSFetchTask: BackgroundTaskConfig{
-			Enabled:         true,
-			IntervalMinutes: DefaultLFSFetchInterval,
-		},
 		MaintenanceTask: BackgroundTaskConfig{
 			Enabled:         true,
 			IntervalMinutes: DefaultMaintenanceInterval,
-		},
-
-		// Fetch settings
-		FetchSettings: FetchSettings{
-			FetchAllRemotes:    true,
-			PruneStaleBranches: true,
-			FetchTags:          true,
-		},
-
-		// LFS settings
-		LFSSettings: LFSSettings{
-			AutoFetch:       true,
-			FetchRecentDays: 7,
-			AutoPrune:       false,
-			PruneKeepDays:   30,
 		},
 
 		// Maintenance settings
@@ -286,58 +225,20 @@ func (r *RepositorySettingsService) UpdateBackgroundTask(repoPath string, taskTy
 		return failedOp(err.Error())
 	}
 
-	switch taskType {
-	case TaskFetchAll:
-		settings.FetchTask = config
-	case TaskLFSFetch:
-		settings.LFSFetchTask = config
-	case TaskMaintenance:
-		settings.MaintenanceTask = config
-	default:
-		return failedOp("Unknown task type: " + string(taskType))
+	if taskType != TaskMaintenance {
+		return failedOp("Only local maintenance can run in the background.")
 	}
+	settings.MaintenanceTask = config
 
 	result := r.SaveSettings(settings)
-	if result.Success && r.activeRepo == repoPath {
-		// Restart background tasks with new settings
-		r.RestartBackgroundTasks(repoPath)
+	r.mu.RLock()
+	active := r.activeRepo == repoPath
+	r.mu.RUnlock()
+	if result.Success && active {
+		return r.RestartBackgroundTasks(repoPath)
 	}
 
 	return result
-}
-
-// UpdateFetchSettings updates fetch-related settings
-func (r *RepositorySettingsService) UpdateFetchSettings(repoPath string, fetchSettings FetchSettings) OperationResult {
-	previewRelease, previewErr := previewMutationLease(repoPath)
-	if previewErr != nil {
-		return failedOp(previewErr.Error())
-	}
-	defer previewRelease()
-
-	settings, err := r.GetSettings(repoPath)
-	if err != nil {
-		return failedOp(err.Error())
-	}
-
-	settings.FetchSettings = fetchSettings
-	return r.SaveSettings(settings)
-}
-
-// UpdateLFSSettings updates LFS-related settings
-func (r *RepositorySettingsService) UpdateLFSSettings(repoPath string, lfsSettings LFSSettings) OperationResult {
-	previewRelease, previewErr := previewMutationLease(repoPath)
-	if previewErr != nil {
-		return failedOp(previewErr.Error())
-	}
-	defer previewRelease()
-
-	settings, err := r.GetSettings(repoPath)
-	if err != nil {
-		return failedOp(err.Error())
-	}
-
-	settings.LFSSettings = lfsSettings
-	return r.SaveSettings(settings)
 }
 
 // UpdateMaintenanceSettings updates maintenance-related settings
@@ -397,85 +298,24 @@ func (r *RepositorySettingsService) DeleteSettings(repoPath string) OperationRes
 // Background Task Execution
 // ============================================================================
 
-// runFetchAll executes the fetch all command
-func (r *RepositorySettingsService) runFetchAll(repoPath string, settings FetchSettings) OperationResult {
-	previewRelease, previewErr := previewMutationLease(repoPath)
-	if previewErr != nil {
-		return failedOp(previewErr.Error())
-	}
-	defer previewRelease()
-
-	runner := r.runner.forGitOperation()
-	args := []string{"fetch"}
-
-	if settings.FetchAllRemotes {
-		args = append(args, "--all")
-	}
-	if settings.PruneStaleBranches {
-		args = append(args, "--prune")
-	}
-	if settings.FetchTags {
-		args = append(args, "--tags")
-	}
-
-	// Background timers must not race a Change Request snapshot fetch.
-	unlock := lockChangeRequestRepo(repoPath)
-	defer unlock()
-
-	result := runner.RunGit(repoPath, args...)
-	if !result.Success {
-		return failedOp("Fetch failed: " + result.Stderr)
-	}
-
-	return successOp("Fetched successfully")
-}
-
-// runLFSFetch executes the LFS fetch command
-func (r *RepositorySettingsService) runLFSFetch(repoPath string, settings LFSSettings) OperationResult {
-	previewRelease, previewErr := previewMutationLease(repoPath)
-	if previewErr != nil {
-		return failedOp(previewErr.Error())
-	}
-	defer previewRelease()
-
-	if !settings.AutoFetch {
-		return successOp("LFS auto-fetch is disabled")
-	}
-
-	// Check if LFS is installed
-	lfsCheck := r.runner.Run(".", GitPath(), "lfs", "version")
-	if !lfsCheck.Success {
-		return failedOp("Git LFS is not installed")
-	}
-
-	unlock := lockChangeRequestRepo(repoPath)
-	defer unlock()
-
-	// Run git lfs fetch --recent
-	result := r.runner.forGitOperation().RunGit(repoPath, "lfs", "fetch", "--recent")
-	if !result.Success {
-		return failedOp("LFS fetch failed: " + result.Stderr)
-	}
-
-	return successOp("LFS fetched successfully")
-}
-
 // runMaintenance executes git maintenance tasks
 func (r *RepositorySettingsService) runMaintenance(repoPath string, settings MaintenanceSettings) OperationResult {
-	previewRelease, previewErr := previewMutationLease(repoPath)
-	if previewErr != nil {
-		return failedOp(previewErr.Error())
-	}
-	defer previewRelease()
-
 	var errors []string
 	var successes []string
 
 	unlock := lockChangeRequestRepo(repoPath)
 	defer unlock()
+	previewRelease, previewErr := r.configWrites().mutationLease(repoPath)
+	if previewErr != nil {
+		return failedOp(previewErr.Error())
+	}
+	defer previewRelease()
 
+	// Only explicit transfers may contact a remote, even in a partial clone.
+	local := *r.runner
+	local.localRead = true
 	if settings.CommitGraph {
-		result := r.runner.RunGit(repoPath, "maintenance", "run", "--task=commit-graph")
+		result := local.RunGit(repoPath, "maintenance", "run", "--task=commit-graph")
 		if result.Success {
 			successes = append(successes, "commit-graph")
 		} else {
@@ -484,7 +324,7 @@ func (r *RepositorySettingsService) runMaintenance(repoPath string, settings Mai
 	}
 
 	if settings.PackRefs {
-		result := r.runner.RunGit(repoPath, "maintenance", "run", "--task=pack-refs")
+		result := local.RunGit(repoPath, "maintenance", "run", "--task=pack-refs")
 		if result.Success {
 			successes = append(successes, "pack-refs")
 		} else {
@@ -493,7 +333,7 @@ func (r *RepositorySettingsService) runMaintenance(repoPath string, settings Mai
 	}
 
 	if settings.LooseObjects {
-		result := r.runner.RunGit(repoPath, "maintenance", "run", "--task=loose-objects")
+		result := local.RunGit(repoPath, "maintenance", "run", "--task=loose-objects")
 		if result.Success {
 			successes = append(successes, "loose-objects")
 		} else {
@@ -514,12 +354,9 @@ func (r *RepositorySettingsService) runMaintenance(repoPath string, settings Mai
 
 // RunTaskNow runs a background task immediately
 func (r *RepositorySettingsService) RunTaskNow(repoPath string, taskType BackgroundTaskType) OperationResult {
-	previewRelease, previewErr := previewMutationLease(repoPath)
-	if previewErr != nil {
-		return failedOp(previewErr.Error())
+	if taskType != TaskMaintenance {
+		return failedOp("Only local maintenance can run in the background.")
 	}
-	defer previewRelease()
-
 	settings, err := r.GetSettings(repoPath)
 	if err != nil {
 		return failedOp(err.Error())
@@ -534,18 +371,7 @@ func (r *RepositorySettingsService) RunTaskNow(repoPath string, taskType Backgro
 	status.IsRunning = true
 	r.mu.Unlock()
 
-	var result OperationResult
-
-	switch taskType {
-	case TaskFetchAll:
-		result = r.runFetchAll(repoPath, settings.FetchSettings)
-	case TaskLFSFetch:
-		result = r.runLFSFetch(repoPath, settings.LFSSettings)
-	case TaskMaintenance:
-		result = r.runMaintenance(repoPath, settings.MaintenanceSettings)
-	default:
-		result = failedOp("Unknown task type: " + string(taskType))
-	}
+	result := r.runMaintenance(repoPath, settings.MaintenanceSettings)
 
 	r.mu.Lock()
 	now := time.Now()
@@ -611,24 +437,11 @@ func (r *RepositorySettingsService) StartBackgroundTasks(repoPath string) Operat
 	r.taskContexts[repoPath] = ctx
 	r.activeRepo = repoPath
 
-	// Initialize task statuses
-	r.taskStatuses[TaskFetchAll] = &BackgroundTaskStatus{TaskType: TaskFetchAll}
-	r.taskStatuses[TaskLFSFetch] = &BackgroundTaskStatus{TaskType: TaskLFSFetch}
 	r.taskStatuses[TaskMaintenance] = &BackgroundTaskStatus{TaskType: TaskMaintenance}
-
-	// Start fetch task
-	if settings.FetchTask.Enabled && settings.FetchTask.IntervalMinutes > 0 {
-		go r.runPeriodicTask(ctx, repoPath, TaskFetchAll, time.Duration(settings.FetchTask.IntervalMinutes)*time.Minute)
-	}
-
-	// Start LFS fetch task
-	if settings.LFSFetchTask.Enabled && settings.LFSFetchTask.IntervalMinutes > 0 {
-		go r.runPeriodicTask(ctx, repoPath, TaskLFSFetch, time.Duration(settings.LFSFetchTask.IntervalMinutes)*time.Minute)
-	}
 
 	// Start maintenance task
 	if settings.MaintenanceTask.Enabled && settings.MaintenanceTask.IntervalMinutes > 0 {
-		go r.runPeriodicTask(ctx, repoPath, TaskMaintenance, time.Duration(settings.MaintenanceTask.IntervalMinutes)*time.Minute)
+		go r.runPeriodicMaintenance(ctx, repoPath, time.Duration(settings.MaintenanceTask.IntervalMinutes)*time.Minute)
 	}
 
 	return successOp("Background tasks started")
@@ -658,14 +471,14 @@ func (r *RepositorySettingsService) RestartBackgroundTasks(repoPath string) Oper
 	return r.StartBackgroundTasks(repoPath)
 }
 
-// runPeriodicTask runs a task periodically until context is cancelled
-func (r *RepositorySettingsService) runPeriodicTask(ctx context.Context, repoPath string, taskType BackgroundTaskType, interval time.Duration) {
+// runPeriodicMaintenance runs local maintenance until context is cancelled
+func (r *RepositorySettingsService) runPeriodicMaintenance(ctx context.Context, repoPath string, interval time.Duration) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 
 	// Calculate next run time
 	r.mu.Lock()
-	if status, exists := r.taskStatuses[taskType]; exists {
+	if status, exists := r.taskStatuses[TaskMaintenance]; exists {
 		nextRun := time.Now().Add(interval)
 		status.NextRun = &nextRun
 	}
@@ -682,11 +495,11 @@ func (r *RepositorySettingsService) runPeriodicTask(ctx context.Context, repoPat
 			}
 
 			// Run the task
-			r.RunTaskNow(repoPath, taskType)
+			r.RunTaskNow(repoPath, TaskMaintenance)
 
 			// Update next run time
 			r.mu.Lock()
-			if status, exists := r.taskStatuses[taskType]; exists {
+			if status, exists := r.taskStatuses[TaskMaintenance]; exists {
 				nextRun := time.Now().Add(interval)
 				status.NextRun = &nextRun
 			}
@@ -764,6 +577,12 @@ func (r *RepositorySettingsService) GetGitConfig(repoPath string, key string) (s
 
 // SetGitConfig sets a git config value for the repository
 func (r *RepositorySettingsService) SetGitConfig(repoPath string, key string, value string) OperationResult {
+	previewRelease, previewErr := r.configWrites().mutationLease(repoPath)
+	if previewErr != nil {
+		return failedOp(previewErr.Error())
+	}
+	defer previewRelease()
+
 	result := r.runner.RunGit(repoPath, "config", "--local", key, value)
 	if !result.Success {
 		return failedOp("Failed to set config: " + result.Stderr)
@@ -773,6 +592,12 @@ func (r *RepositorySettingsService) SetGitConfig(repoPath string, key string, va
 
 // UnsetGitConfig removes a git config value from the repository
 func (r *RepositorySettingsService) UnsetGitConfig(repoPath string, key string) OperationResult {
+	previewRelease, previewErr := r.configWrites().mutationLease(repoPath)
+	if previewErr != nil {
+		return failedOp(previewErr.Error())
+	}
+	defer previewRelease()
+
 	result := r.runner.RunGit(repoPath, "config", "--local", "--unset", key)
 	if !result.Success && result.ExitCode != 5 { // Exit code 5 means key doesn't exist
 		return failedOp("Failed to unset config: " + result.Stderr)
@@ -871,89 +696,20 @@ func (r *RepositorySettingsService) DiagnoseRepository(repoPath string) Recovery
 		}
 	}
 
-	// Ask git where its administrative files are. Names route differently: a
-	// linked worktree keeps MERGE_HEAD and HEAD.lock to itself while config.lock
-	// stays shared, so joining ".git" is wrong for all of them.
-	stuckNames := []string{
-		"MERGE_HEAD", "rebase-merge", "rebase-apply", "rebase-apply/applying",
-		"CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG",
-		"index.lock", "HEAD.lock", "config.lock",
-	}
-	resolved, resolveErr := gitAdminPaths(r.runner, repoPath, stuckNames...)
-	if resolveErr != nil {
-		// Same outcome as the files being absent: report no stuck state.
-		resolved = make([]string, len(stuckNames))
-	}
-	gitPaths := make(map[string]string, len(stuckNames))
-	for i, name := range stuckNames {
-		gitPaths[name] = resolved[i]
-	}
-	statOK := func(name string) bool {
-		path := gitPaths[name]
-		if path == "" {
-			return false
-		}
-		_, err := os.Stat(path)
-		return err == nil
-	}
-
-	// Check for merge in progress
-	if statOK("MERGE_HEAD") {
-		diag.HasMergeConflict = true
-		diag.Issues = append(diag.Issues, "Merge in progress with conflicts")
-		diag.Suggestions = append(diag.Suggestions, "Resolve conflicts and complete merge, or abort the merge")
-	}
-
-	// Check for rebase in progress
-	if statOK("rebase-merge") {
-		diag.HasRebaseInProgress = true
-		diag.Issues = append(diag.Issues, "Interactive rebase in progress")
-		diag.Suggestions = append(diag.Suggestions, "Continue, skip, or abort the rebase")
-	}
-	if statOK("rebase-apply") {
-		diag.HasRebaseInProgress = true
-		diag.Issues = append(diag.Issues, "Rebase in progress")
-		diag.Suggestions = append(diag.Suggestions, "Continue, skip, or abort the rebase")
-	}
-
-	// Check for cherry-pick in progress
-	if statOK("CHERRY_PICK_HEAD") {
-		diag.HasCherryPickInProgress = true
-		diag.Issues = append(diag.Issues, "Cherry-pick in progress")
-		diag.Suggestions = append(diag.Suggestions, "Complete or abort the cherry-pick")
-	}
-
-	// Check for revert in progress
-	if statOK("REVERT_HEAD") {
-		diag.HasRevertInProgress = true
-		diag.Issues = append(diag.Issues, "Revert in progress")
-		diag.Suggestions = append(diag.Suggestions, "Complete or abort the revert")
-	}
-
-	// Check for bisect in progress
-	if statOK("BISECT_LOG") {
-		diag.HasBisectInProgress = true
-		diag.Issues = append(diag.Issues, "Bug search (bisect) in progress")
-		diag.Suggestions = append(diag.Suggestions, "Complete or abort the bisect session")
-	}
-
-	// Check for AM (patch application) in progress
-	if statOK("rebase-apply/applying") {
-		diag.HasAMInProgress = true
-		diag.Issues = append(diag.Issues, "Patch application (git am) in progress")
-		diag.Suggestions = append(diag.Suggestions, "Complete or abort the patch application")
-	}
-
-	// Check for stale lock files
-	for _, name := range []string{"index.lock", "HEAD.lock", "config.lock"} {
-		if statOK(name) {
-			diag.HasStaleLocks = true
-			diag.StaleLockFiles = append(diag.StaleLockFiles, gitPaths[name])
-		}
-	}
-	if diag.HasStaleLocks {
-		diag.Issues = append(diag.Issues, fmt.Sprintf("Found %d stale lock file(s)", len(diag.StaleLockFiles)))
-		diag.Suggestions = append(diag.Suggestions, "Remove stale lock files to unlock Git operations")
+	// Use the same observation as the project write guard. A lock may belong to
+	// a running Git operation, so diagnostics must never offer to remove it.
+	state := (&GitService{runner: r.runner}).GetMergeState(repoPath)
+	diag.HasMergeConflict = state.InMerge || state.InSquashMerge || state.HasConflicts
+	diag.HasRebaseInProgress = state.InRebase
+	diag.HasCherryPickInProgress = state.InCherryPick
+	diag.HasRevertInProgress = state.InRevert
+	diag.HasBisectInProgress = state.InBisect
+	diag.HasAMInProgress = state.InAM
+	diag.HasStaleLocks = state.HasLockFile
+	diag.StaleLockFiles = state.LockFiles
+	if state.operationInProgress() {
+		diag.Issues = append(diag.Issues, "This project needs attention before you can make changes.")
+		diag.Suggestions = append(diag.Suggestions, state.UserMessage)
 	}
 
 	// Check for uncommitted changes
@@ -976,21 +732,10 @@ func (r *RepositorySettingsService) DiagnoseRepository(repoPath string) Recovery
 				}
 			}
 		} else if branch := trimOutput(r.runner.RunGit(repoPath, "branch", "--show-current").Stdout); branch != "" {
-			// Restricted-refspec fallback: `@{upstream}` fails when no remote-tracking
-			// ref is mirrored, even though the branch is published. Resolve the remote
-			// tip directly from config + ls-remote and count commits ahead of it.
-			remoteName := trimOutput(r.runner.RunGit(repoPath, "config", "--get", "branch."+branch+".remote").Stdout)
-			mergeRef := trimOutput(r.runner.RunGit(repoPath, "config", "--get", "branch."+branch+".merge").Stdout)
-			if remoteName != "" && mergeRef != "" {
-				remoteSha := firstLsRemoteSha(r.runner.forGitOperation().RunGit(repoPath, "ls-remote", "--heads", remoteName, mergeRef))
-				if remoteSha != "" {
-					unpushedResult := r.runner.RunGit(repoPath, "rev-list", "--count", remoteSha+"..HEAD")
-					if unpushedResult.Success {
-						count := strings.TrimSpace(unpushedResult.Stdout)
-						if n, err := strconv.Atoi(count); err == nil && n > 0 {
-							diag.UnpushedCommits = n
-						}
-					}
+			if upstream, ok := resolveBranchUpstreamShort(r.runner, repoPath, branch); ok {
+				count := r.runner.RunGit(repoPath, "rev-list", "--count", "refs/remotes/"+upstream+"..HEAD")
+				if count.Success {
+					diag.UnpushedCommits, _ = strconv.Atoi(strings.TrimSpace(count.Stdout))
 				}
 			}
 		}
@@ -1007,100 +752,12 @@ func (r *RepositorySettingsService) DiagnoseRepository(repoPath string) Recovery
 	return diag
 }
 
-// AbortMerge aborts an in-progress merge
-func (r *RepositorySettingsService) AbortMerge(repoPath string) OperationResult {
-	previewRelease, previewErr := previewMutationLease(repoPath)
-	if previewErr != nil {
-		return failedOp(previewErr.Error())
-	}
-	defer previewRelease()
-
-	runner := r.runner.forGitOperation()
-	result := runner.RunGit(repoPath, "merge", "--abort")
-	if !result.Success {
-		return failedOp("Failed to abort merge: " + result.Stderr)
-	}
-	return successOp("Merge aborted successfully")
-}
-
-// AbortCherryPick aborts an in-progress cherry-pick
-func (r *RepositorySettingsService) AbortCherryPick(repoPath string) OperationResult {
-	previewRelease, previewErr := previewMutationLease(repoPath)
-	if previewErr != nil {
-		return failedOp(previewErr.Error())
-	}
-	defer previewRelease()
-
-	result := r.runner.RunGit(repoPath, "cherry-pick", "--abort")
-	if !result.Success {
-		return failedOp("Failed to abort cherry-pick: " + result.Stderr)
-	}
-	return successOp("Cherry-pick aborted successfully")
-}
-
-// RemoveStaleLocks removes stale lock files that may be blocking Git operations
-func (r *RepositorySettingsService) RemoveStaleLocks(repoPath string) OperationResult {
-	previewRelease, previewErr := previewMutationLease(repoPath)
-	if previewErr != nil {
-		return failedOp(previewErr.Error())
-	}
-	defer previewRelease()
-
-	resolved, err := gitAdminPaths(r.runner, repoPath, "index.lock", "HEAD.lock", "config.lock", "refs/heads")
-	if err != nil {
-		return failedOp("Could not locate this project's internal files. Reopen the project and try again.")
-	}
-
-	// Only top-level branch names are matched, so a lock for a branch such as
-	// "feature/valve-timing" is still missed. Pre-existing gap, tracked separately.
-	lockFiles := []string{resolved[0], resolved[1], resolved[2], filepath.Join(resolved[3], "*.lock")}
-
-	removed := 0
-	var errors []string
-
-	for _, pattern := range lockFiles {
-		matches, err := filepath.Glob(pattern)
-		if err != nil {
-			continue
-		}
-		for _, lockFile := range matches {
-			if err := os.Remove(lockFile); err == nil {
-				removed++
-			} else if !os.IsNotExist(err) {
-				errors = append(errors, lockFile)
-			}
-		}
-	}
-
-	if len(errors) > 0 {
-		return failedOp(fmt.Sprintf("Removed %d lock files, but failed to remove: %v", removed, errors))
-	}
-
-	if removed == 0 {
-		return successOp("No stale lock files found")
-	}
-
-	return successOp(fmt.Sprintf("Removed %d stale lock file(s)", removed))
-}
-
 // RecoverFromDetachedHead creates a new branch from detached HEAD or switches to an existing branch
 func (r *RepositorySettingsService) RecoverFromDetachedHead(repoPath string, newBranchName string, switchToExisting string) OperationResult {
-	previewRelease, previewErr := previewMutationLease(repoPath)
-	if previewErr != nil {
-		return failedOp(previewErr.Error())
-	}
-	defer previewRelease()
-
-	runner := r.runner.forGitOperation()
-	// If switchToExisting is provided, switch to that branch
 	if switchToExisting != "" {
-		result := runner.RunGit(repoPath, "checkout", switchToExisting)
-		if !result.Success {
-			return failedOp("Failed to switch to branch: " + result.Stderr)
-		}
-		return successOp("Switched to branch: " + switchToExisting)
+		return (&GitService{runner: r.runner}).CheckoutBranch(repoPath, switchToExisting)
 	}
-
+	runner := r.runner.forGitOperation()
 	// Otherwise create a new branch from current HEAD
 	if newBranchName == "" {
 		newBranchName = "recovered-work-" + time.Now().Format("20060102-150405")
@@ -1173,7 +830,7 @@ func (r *RepositorySettingsService) RecoverToReflogEntry(repoPath string, hash s
 
 // RepairRepository attempts to repair common repository issues
 func (r *RepositorySettingsService) RepairRepository(repoPath string) OperationResult {
-	previewRelease, previewErr := previewMutationLease(repoPath)
+	previewRelease, previewErr := r.configWrites().mutationLease(repoPath)
 	if previewErr != nil {
 		return failedOp(previewErr.Error())
 	}
@@ -1325,55 +982,28 @@ func (r *RepositorySettingsService) ClearCredentialCache(repoPath string) Operat
 	return successOp("Credential cache cleared (if applicable)")
 }
 
-// FixRemoteURL updates the remote URL (useful when remote has moved or credentials changed)
-func (r *RepositorySettingsService) FixRemoteURL(repoPath string, remoteName string, newURL string) OperationResult {
-	previewRelease, previewErr := previewMutationLease(repoPath)
-	if previewErr != nil {
-		return failedOp(previewErr.Error())
-	}
-	defer previewRelease()
-
+// FixRemoteURL connects a missing remote or repairs it in place. Removing
+// the remote would erase branch tracking and Sync's last known shared tips.
+func (r *RepositorySettingsService) FixRemoteURL(repoPath, remoteName, newURL string) OperationResult {
 	if remoteName == "" {
 		remoteName = "origin"
 	}
-
-	result := r.runner.RunGit(repoPath, "remote", "set-url", remoteName, newURL)
-	if !result.Success {
-		return failedOp("Failed to update remote URL: " + result.Stderr)
+	if strings.HasPrefix(remoteName, "-") || !supportedSyncAddress(newURL) {
+		return failedOp("Choose a remote name and a server address or absolute folder path.")
 	}
-
-	return successOp("Updated " + remoteName + " URL to: " + newURL)
-}
-
-// RecreateRemote removes and re-adds a remote
-func (r *RepositorySettingsService) RecreateRemote(repoPath string, remoteName string, url string) OperationResult {
-	previewRelease, previewErr := previewMutationLease(repoPath)
-	if previewErr != nil {
-		return failedOp(previewErr.Error())
+	release, err := r.configWrites().mutationLease(repoPath)
+	if err != nil {
+		return failedOp(err.Error())
 	}
-	defer previewRelease()
-
-	runner := r.runner.forGitOperation()
-	if remoteName == "" {
-		remoteName = "origin"
+	defer release()
+	operation := "add"
+	if r.runner.RunGit(repoPath, "remote", "get-url", remoteName).Success {
+		operation = "set-url"
 	}
-
-	// Remove existing remote (ignore errors if it doesn't exist)
-	runner.RunGit(repoPath, "remote", "remove", remoteName)
-
-	// Add new remote
-	result := runner.RunGit(repoPath, "remote", "add", remoteName, url)
-	if !result.Success {
-		return failedOp("Failed to add remote: " + result.Stderr)
+	if !r.runner.RunGit(repoPath, "remote", operation, "--", remoteName, newURL).Success {
+		return failedOp("Could not update the connection. Check the remote name and address.")
 	}
-
-	// Fetch from the new remote
-	fetchResult := runner.RunGit(repoPath, "fetch", remoteName)
-	if !fetchResult.Success {
-		return successOp("Remote added but fetch failed: " + fetchResult.Stderr)
-	}
-
-	return successOp("Remote " + remoteName + " recreated and fetched successfully")
+	return successOp("Connection restored. Choose Sync to check for shared changes.")
 }
 
 // SetUpstreamBranch sets the upstream tracking branch
@@ -1569,11 +1199,11 @@ func (r *RepositorySettingsService) GetGitignoreTemplates() []GitignoreTemplateO
 // ApplyGitignoreTemplate appends missing lines from a preset template into the
 // repository's .gitignore file.
 func (r *RepositorySettingsService) ApplyGitignoreTemplate(repoPath string, templateID string) OperationResult {
-	previewRelease, previewErr := previewMutationLease(repoPath)
-	if previewErr != nil {
-		return failedOp(previewErr.Error())
+	release, guardErr := r.configWrites().mutationLease(repoPath)
+	if guardErr != nil {
+		return failedOp(guardErr.Error())
 	}
-	defer previewRelease()
+	defer release()
 
 	if strings.TrimSpace(repoPath) == "" {
 		return failedOp("Repository path is required")
@@ -1643,14 +1273,23 @@ func (r *RepositorySettingsService) ReadRepoLocalConfig(repoPath string) RepoLoc
 	return config
 }
 
+// Some settings readers are constructed without a runner. App writes share
+// the same reservation for Git configuration, maintenance and project files.
+func (r *RepositorySettingsService) configWrites() projectWriteGuard {
+	if r.runner == nil {
+		return nil
+	}
+	return r.runner.projectWrite
+}
+
 // WriteRepoLocalConfig writes the shared config (.iofabrik/config.json) to
 // the repository. Creates the .iofabrik/ directory if it does not exist.
 func (r *RepositorySettingsService) WriteRepoLocalConfig(repoPath string, config RepoLocalConfig) OperationResult {
-	previewRelease, previewErr := previewMutationLease(repoPath)
-	if previewErr != nil {
-		return failedOp(previewErr.Error())
+	release, guardErr := r.configWrites().mutationLease(repoPath)
+	if guardErr != nil {
+		return failedOp(guardErr.Error())
 	}
-	defer previewRelease()
+	defer release()
 
 	return withProjectSettings(repoPath, "Config saved to .iofabrik/config.json", func(_, dir *os.Root) error {
 		data, err := json.MarshalIndent(config, "", "  ")
@@ -1712,11 +1351,11 @@ func (r *RepositorySettingsService) WriteRepoPersonalConfig(repoPath string, con
 }
 
 func (r *RepositorySettingsService) writeRepoPersonalConfig(repoPath string, config RepoPersonalConfig) OperationResult {
-	previewRelease, previewErr := previewMutationLease(repoPath)
-	if previewErr != nil {
-		return failedOp(previewErr.Error())
+	release, guardErr := r.configWrites().mutationLease(repoPath)
+	if guardErr != nil {
+		return failedOp(guardErr.Error())
 	}
-	defer previewRelease()
+	defer release()
 
 	return withProjectSettings(repoPath, "Personal config saved to .iofabrik/local.json", func(repo, dir *os.Root) error {
 		data, err := json.MarshalIndent(config, "", "  ")
@@ -1733,11 +1372,11 @@ func (r *RepositorySettingsService) writeRepoPersonalConfig(repoPath string, con
 // EnsureIOFabrikDir creates the .iofabrik/ directory and ensures the
 // personal config and temporary files are gitignored. Call this during project initialisation.
 func (r *RepositorySettingsService) EnsureIOFabrikDir(repoPath string) OperationResult {
-	previewRelease, previewErr := previewMutationLease(repoPath)
-	if previewErr != nil {
-		return failedOp(previewErr.Error())
+	release, guardErr := r.configWrites().mutationLease(repoPath)
+	if guardErr != nil {
+		return failedOp(guardErr.Error())
 	}
-	defer previewRelease()
+	defer release()
 
 	return withProjectSettings(repoPath, ".iofabrik directory ready", func(repo, _ *os.Root) error {
 		return ensurePersonalConfigIgnored(repo)

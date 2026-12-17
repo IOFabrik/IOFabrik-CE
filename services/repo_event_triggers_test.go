@@ -54,7 +54,7 @@ func TestSyncWithProgressPublishesRepoMutation(t *testing.T) {
 	progress := NewProgressService()
 	progress.SetRepoEventBus(bus)
 
-	progress.SyncWithProgress(repoPath, "op-1", false, false)
+	progress.SyncWithProgress(repoPath, "op-1", "", false)
 
 	event := recorder.waitForEvent(t, time.Second)
 	if event.RepoPath != repoPath || event.Reason != RepoMutationPull {

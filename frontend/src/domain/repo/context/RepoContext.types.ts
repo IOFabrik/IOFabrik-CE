@@ -3,8 +3,8 @@ import type { PreviewNotificationState } from '../hooks/usePreviewGeneration';
 import type { ProjectDefaultBranchPrompt } from '../hooks/useProjectDefaultBranch';
 import type {
   FileEntry,
+  MergeState,
   IntegrationSessionSnapshot,
-  SessionConflictSnapshot,
   ProjectDefaultBranchResult,
   GitHubChangeRequest as GitHubChangeRequestModel,
   GitHubChangeRequestFile as GitHubChangeRequestFileModel,
@@ -28,15 +28,12 @@ import type {
  */
 
 import type { ReactNode, Dispatch, SetStateAction } from 'react';
-export type { ConflictResolutionData } from '../../../features/conflict/types';
 
 // ============================================================================
 // Enums and Constants
 // ============================================================================
 
 export type FileStatusType = 'added' | 'modified' | 'deleted' | 'renamed' | 'untracked';
-export type ConflictFileStatus = 'both-modified' | 'deleted-by-us' | 'deleted-by-them' | 'both-added' | 'both-deleted';
-export type ResolutionStrategy = 'mine' | 'theirs' | 'both';
 export type MessageType = 'success' | 'error' | 'info' | 'warning';
 export type ProjectSetupStartSource = 'status_bar_nudge' | 'setup_banner';
 export type GitIdentityPromptReason = 'save' | 'branch-save' | 'initial-commit';
@@ -49,9 +46,10 @@ export interface GitIdentityPromptState {
   reason: GitIdentityPromptReason;
 }
 
-export interface DefaultBranchSyncPromptState {
-  isOpen: boolean;
+export interface SyncPromptState {
   branch: string;
+  destination: string;
+  firstPublish: boolean;
 }
 
 // ============================================================================
@@ -346,35 +344,7 @@ export interface FileDiff {
   error?: string;
 }
 
-/**
- * ConflictedFile - File with merge conflicts
- */
-export interface ConflictedFile {
-  path: string;
-  status: ConflictFileStatus;
-}
-
-/**
- * MergeState - Current repository operation state
- */
-export interface MergeState {
-  inMerge: boolean;
-  inRebase: boolean;
-  hasConflicts: boolean;
-  message?: string;
-  // Additional stuck states
-  inCherryPick: boolean;
-  inRevert: boolean;
-  inBisect: boolean;
-  inAM: boolean;
-  isDetached: boolean;
-  hasLockFile: boolean;
-  // Additional context
-  detachedAt?: string;
-  lockFiles?: string[];
-  stuckType?: string;
-  userMessage?: string;
-}
+export type { MergeState };
 
 /**
  * OperationResult - Generic result from a git operation
@@ -383,17 +353,6 @@ export interface OperationResult {
   success: boolean;
   message: string;
   error?: string;
-}
-
-/**
- * BisectState - Current bisect operation state
- */
-export interface BisectState {
-  inProgress: boolean;
-  currentCommit?: string;
-  goodCommits?: string[];
-  badCommits?: string[];
-  stepsRemaining?: number;
 }
 
 // ============================================================================
@@ -413,7 +372,7 @@ export interface ProgressModalState {
 
 /**
  * Options for the createProject orchestration method.
- * Combines repo init + optional GitHub publish into a single flow.
+ * Creates the local project and optionally connects an empty GitHub repository.
  */
 export interface CreateProjectOptions {
   /** Absolute path to the folder to initialise. */
@@ -422,7 +381,7 @@ export interface CreateProjectOptions {
   gitignoreTemplateId?: string;
   /** Remote configuration. */
   remote: {
-    /** If true, skip GitHub publishing (local-only project). */
+    /** If true, skip GitHub setup. */
     skip: boolean;
     /** GitHub owner (username or org login). Empty string = personal account. */
     owner?: string;
@@ -443,7 +402,7 @@ export interface CreateProjectOptions {
  */
 export interface CreateProjectResult {
   success: boolean;
-  /** If the local init succeeded but publish failed, this will contain the publish error. */
+  /** Includes GitHub setup errors even when the local project was created. */
   error?: string;
 }
 
@@ -462,7 +421,6 @@ export interface InitialProjectData {
   path: string;
   files: FileEntry[];
   session: IntegrationSessionSnapshot | null;
-  conflicts: SessionConflictSnapshot | null;
 }
 
 export interface RepoContextValue {
@@ -511,13 +469,6 @@ export interface RepoContextValue {
   hasRemote: boolean;
   refreshRemotes: () => Promise<boolean>;
 
-  // Repository settings (fetch options)
-  repoSettings: {
-    fetchPrune: boolean;
-    fetchTags: boolean;
-  } | null;
-  refreshRepoSettings: (pathOverride?: string) => Promise<void>;
-
   projectDefaultBranch: ProjectDefaultBranchResult | null;
   projectDefaultBranchPrompt: ProjectDefaultBranchPrompt | null;
   projectDefaultBranchError: string;
@@ -547,9 +498,9 @@ export interface RepoContextValue {
   configureGitIdentity: () => Promise<boolean>;
   submitGitIdentityPrompt: (name: string, email: string, saveGlobally: boolean) => Promise<boolean>;
   cancelGitIdentityPrompt: () => void;
-  defaultBranchSyncPrompt: DefaultBranchSyncPromptState | null;
-  confirmDefaultBranchSync: () => void;
-  cancelDefaultBranchSync: () => void;
+  syncPrompt: SyncPromptState | null;
+  confirmSyncPrompt: () => void;
+  cancelSyncPrompt: () => void;
 
   // ===== Actions =====
   openRepo: (path: string, reload?: boolean) => Promise<boolean>;
@@ -583,33 +534,8 @@ export interface RepoContextValue {
   discardFileChanges: (filePath: string) => Promise<boolean>;
   rewindToLastSnapshot: () => Promise<boolean>;
 
-  // v2: Conflict checking actions
-  conflictedFiles: ConflictedFile[];
   mergeState: MergeState | null;
-  refreshMergeState: () => Promise<MergeState | null>;
-
-  // v2: Stuck state recovery actions
-  abortCurrentOperation: () => Promise<boolean>;
-  // Cherry-pick
-  abortCherryPick: () => Promise<boolean>;
-  continueCherryPick: () => Promise<boolean>;
-  skipCherryPickCommit: () => Promise<boolean>;
-  // Revert
   restoreFileAtCommit: (commitHash: string, filePath: string) => Promise<boolean>;
-  revertCommit: (commitHash: string) => Promise<boolean>;
-  abortRevert: () => Promise<boolean>;
-  continueRevert: () => Promise<boolean>;
-  skipRevertCommit: () => Promise<boolean>;
-  // Bisect
-  abortBisect: () => Promise<boolean>;
-  getBisectState: () => Promise<BisectState | null>;
-  // AM (patch)
-  abortAM: () => Promise<boolean>;
-  skipAMPatch: () => Promise<boolean>;
-  // Detached HEAD
-  createBranchFromDetached: (branchName: string) => Promise<boolean>;
-  // Lock files
-  removeAllStaleLocks: () => Promise<boolean>;
 
   // ===== GitHub Integration (Phase 2) =====
   
@@ -653,7 +579,7 @@ export interface RepoContextValue {
   // ===== Project Creation (Welcome Screen) =====
 
   /**
-   * Orchestrate full project creation: init → commit → (optional) publish.
+   * Create the project, save the first snapshot and optionally set up GitHub.
    * Calls `onStepChange` as each phase begins so the UI stepper can advance.
    */
   createProject: (options: CreateProjectOptions) => Promise<CreateProjectResult>;

@@ -48,7 +48,7 @@ func TestLocalStatusUsesOnlyLocalCommands(t *testing.T) {
 
 			trace := filepath.Join(t.TempDir(), "git-trace.jsonl")
 			t.Setenv("GIT_TRACE2_EVENT", trace)
-			status := NewGitService().LocalStatus(repo)
+			status := NewGitService().Status(repo)
 			if status.HasError || status.Branch != branch || !status.HasUpstream || !status.HasChanges {
 				t.Fatalf("expected current local branch and changes with configured upstream, got %+v", status)
 			}

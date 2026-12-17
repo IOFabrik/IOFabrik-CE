@@ -1,7 +1,6 @@
 package services
 
 import (
-	"bytes"
 	"fmt"
 	"os"
 	"os/exec"
@@ -203,11 +202,11 @@ func TestOriginTrackingUpstream_RestrictedRefspec(t *testing.T) {
 	}
 }
 
-// TestCheckHasUpstream_RestrictedRefspec verifies the sync path recognizes a
+// TestSyncTargetRestrictedRefspec verifies the sync path recognizes a
 // published branch as having an upstream even under a restricted fetch refspec.
 // Otherwise Sync skips the pull and the subsequent push is rejected, trapping the
 // user in a re-sync loop.
-func TestCheckHasUpstream_RestrictedRefspec(t *testing.T) {
+func TestSyncTargetRestrictedRefspec(t *testing.T) {
 	repoPath := createTestRepo(t)
 	defer cleanupTestRepo(t, repoPath)
 	remotePath := createBareRemoteAndLink(t, repoPath)
@@ -226,16 +225,12 @@ func TestCheckHasUpstream_RestrictedRefspec(t *testing.T) {
 	runGitCmd(t, repoPath, "update-ref", "-d", "refs/remotes/origin/"+featureBranch)
 
 	target, err := resolveSyncTarget(NewCommandRunner(), repoPath)
-	if err != nil || target.pullRemoteName != "origin" || target.pullRef != "refs/heads/"+featureBranch {
+	if err != nil || target.remote != "origin" || target.sourceRef != "refs/heads/"+featureBranch {
 		t.Fatalf("expected Sync to pull the published branch with a restricted refspec: %+v, %v", target, err)
 	}
 }
 
-// TestDeleteBranch_RestrictedRefspec_RemovesRemote verifies that deleting a
-// published branch also removes it from origin even when a restricted fetch
-// refspec hides native upstream detection. Without the fallback the remote
-// branch would be orphaned.
-func TestDeleteBranch_RestrictedRefspec_RemovesRemote(t *testing.T) {
+func TestDeleteBranchRestrictedRefspecPreservesRemote(t *testing.T) {
 	repoPath := createTestRepo(t)
 	defer cleanupTestRepo(t, repoPath)
 	remotePath := createBareRemoteAndLink(t, repoPath)
@@ -261,11 +256,9 @@ func TestDeleteBranch_RestrictedRefspec_RemovesRemote(t *testing.T) {
 		t.Fatal(selected.Error)
 	}
 
-	if res := svc.DeleteBranch(repoPath, featureBranch, true); !res.Success {
-		t.Fatalf("expected DeleteBranch to succeed, got: %s", res.Error)
-	}
-	if out := runGitOutput(t, repoPath, "ls-remote", "--heads", "origin", "refs/heads/"+featureBranch); strings.TrimSpace(out) != "" {
-		t.Fatalf("expected remote branch to be deleted, ls-remote still returned: %q", out)
+	if res := svc.DeleteBranch(repoPath, featureBranch, true); res.Success || !svc.localBranchExists(repoPath, featureBranch) ||
+		revParse(t, remotePath, featureBranch) != revParse(t, repoPath, featureBranch) {
+		t.Fatal("tracked branch changed under a narrow fetch mapping", res)
 	}
 }
 
@@ -734,29 +727,10 @@ func TestGetRecentCommits_EmptyRepo(t *testing.T) {
 	}
 }
 
-func TestPull_NoRemote(t *testing.T) {
-	repoPath := createTestRepo(t)
-	defer cleanupTestRepo(t, repoPath)
-
-	svc := NewGitService()
-	result := svc.Pull(repoPath)
-
-	// Pull without a remote should fail
-	if result.Success {
-		t.Errorf("Expected Pull to fail without a remote configured")
-	}
-}
-
-func TestPush_NoRemote(t *testing.T) {
-	repoPath := createTestRepo(t)
-	defer cleanupTestRepo(t, repoPath)
-
-	svc := NewGitService()
-	result := svc.Push(repoPath)
-
-	// Push without a remote should fail
-	if result.Success {
-		t.Errorf("Expected Push to fail without a remote configured")
+func TestSyncRequiresConnection(t *testing.T) {
+	repo := newFeatureBranchRepo(t)
+	if r := newTestIntegrationService(t).PrepareSync(repo); r.Revision != "" || r.Error == "" {
+		t.Fatal("offered Sync with no connection", r)
 	}
 }
 
@@ -1129,6 +1103,23 @@ index 111..222 100644
 	}
 }
 
+func TestBranchesUsesTrackingMetadata(t *testing.T) {
+	f := newDefaultSyncFixture(t, true)
+	runGitCmd(t, f.local, "checkout", "-b", "local")
+	commitFileAt(t, f.local, "work.txt", "local", "[WIP] calibrate")
+	runGitCmd(t, f.local, "config", "remote.company.fetch", "+refs/heads/other:refs/remotes/company/other")
+	branches := NewGitService().Branches(f.local)
+	if branches.HasError || branches.Current != "local" || len(branches.Local) != 2 || len(branches.Remote) != 1 || branches.Remote[0].Name != "company/release" {
+		t.Fatal(branches)
+	}
+	for _, branch := range branches.Local {
+		want, ok := map[string]string{"local": "", "release": "company/release"}[branch.Name]
+		if !ok || branch.Upstream != want || branch.IsCurrent != (branch.Name == "local") || branch.LastUpdatedUnix <= 0 {
+			t.Fatal(branch)
+		}
+	}
+}
+
 func TestBranches_Success(t *testing.T) {
 	repoPath := createSaveTestRepo(t)
 	defer cleanupTestRepo(t, repoPath)
@@ -1359,56 +1350,22 @@ func TestCheckoutBranch_NonExistent(t *testing.T) {
 	}
 }
 
-func TestRenameBranch_Success_LocalAndRemote(t *testing.T) {
-	repoPath := createSaveTestRepo(t)
-	defer cleanupTestRepo(t, repoPath)
-
-	svc := NewGitService()
-
-	// Create initial commit
-	testFile := filepath.Join(repoPath, "test.txt")
-	if err := os.WriteFile(testFile, []byte("content"), 0644); err != nil {
-		t.Fatalf("Failed to create test file: %v", err)
+func TestBranchManagementOnlyChangesLocalBranches(t *testing.T) {
+	f := newDefaultSyncFixture(t, true)
+	g := NewGitService()
+	runGitCmd(t, f.local, "branch", "draft")
+	if r := g.RenameBranch(f.local, "draft", "renamed", true); !r.Success {
+		t.Fatal(r)
 	}
-	svc.CommitAll(repoPath, "Initial commit")
-
-	remoteDir := createBareRemoteAndLink(t, repoPath)
-	defer os.RemoveAll(remoteDir)
-
-	// Push current branch and set upstream
-	branches := svc.Branches(repoPath)
-	baseBranch := branches.Current
-	runGitCmd(t, repoPath, "push", "-u", "origin", baseBranch)
-
-	// Create feature branch and push to remote
-	runGitCmd(t, repoPath, "checkout", "-b", "feature/alpha")
-	runGitCmd(t, repoPath, "push", "-u", "origin", "feature/alpha")
-
-	if selected := NewRepositorySettingsService().SetProjectDefaultBranch(repoPath, baseBranch, testProjectDefaultOrigin(repoPath)); !selected.Success {
-		t.Fatal(selected.Error)
+	if r := g.DeleteBranch(f.local, "renamed", true); !r.Success || g.localBranchExists(f.local, "renamed") {
+		t.Fatal(r)
 	}
-
-	result := svc.RenameBranch(repoPath, "feature/alpha", "feature/beta", true)
-	if !result.Success {
-		t.Fatalf("Expected rename success, got error: %s", result.Error)
-	}
-
-	// local old gone, new exists
-	if svc.localBranchExists(repoPath, "feature/alpha") {
-		t.Error("Expected old local branch to be removed")
-	}
-	if !svc.localBranchExists(repoPath, "feature/beta") {
-		t.Error("Expected new local branch to exist")
-	}
-
-	// remote old gone, new exists
-	resultShowOld := svc.runner.RunGit(repoPath, "show-ref", "--verify", "--quiet", "refs/remotes/origin/feature/alpha")
-	if resultShowOld.Success {
-		t.Error("Expected old remote tracking branch to be removed")
-	}
-	resultShowNew := svc.runner.RunGit(repoPath, "show-ref", "--verify", "--quiet", "refs/remotes/origin/feature/beta")
-	if !resultShowNew.Success {
-		t.Error("Expected new remote tracking branch to exist")
+	runGitCmd(t, f.local, "branch", "shared")
+	runGitCmd(t, f.local, "push", "-u", "company", "shared")
+	before := revParse(t, f.remote, "shared")
+	if g.RenameBranch(f.local, "shared", "other", true).Success || g.DeleteBranch(f.local, "shared", true).Success ||
+		revParse(t, f.local, "shared") != before || revParse(t, f.remote, "shared") != before || g.localBranchExists(f.remote, "other") {
+		t.Fatal("rename or delete changed a shared branch")
 	}
 }
 
@@ -1450,50 +1407,6 @@ func TestRenameBranch_RequiresConfirmation(t *testing.T) {
 	}
 	if !strings.Contains(result.Error, "requires confirmation") {
 		t.Fatalf("Expected confirmation error, got: %s", result.Error)
-	}
-}
-
-func TestDeleteBranch_Success_LocalAndRemote(t *testing.T) {
-	repoPath := createSaveTestRepo(t)
-	defer cleanupTestRepo(t, repoPath)
-
-	svc := NewGitService()
-
-	// Create initial commit
-	testFile := filepath.Join(repoPath, "test.txt")
-	if err := os.WriteFile(testFile, []byte("content"), 0644); err != nil {
-		t.Fatalf("Failed to create test file: %v", err)
-	}
-	svc.CommitAll(repoPath, "Initial commit")
-
-	remoteDir := createBareRemoteAndLink(t, repoPath)
-	defer os.RemoveAll(remoteDir)
-
-	branches := svc.Branches(repoPath)
-	baseBranch := branches.Current
-	runGitCmd(t, repoPath, "push", "-u", "origin", baseBranch)
-
-	// Create and push branch to delete
-	runGitCmd(t, repoPath, "checkout", "-b", "feature/delete-me")
-	runGitCmd(t, repoPath, "push", "-u", "origin", "feature/delete-me")
-	runGitCmd(t, repoPath, "checkout", baseBranch)
-
-	if selected := NewRepositorySettingsService().SetProjectDefaultBranch(repoPath, baseBranch, testProjectDefaultOrigin(repoPath)); !selected.Success {
-		t.Fatal(selected.Error)
-	}
-
-	result := svc.DeleteBranch(repoPath, "feature/delete-me", true)
-	if !result.Success {
-		t.Fatalf("Expected delete success, got error: %s", result.Error)
-	}
-
-	if svc.localBranchExists(repoPath, "feature/delete-me") {
-		t.Error("Expected local branch to be deleted")
-	}
-
-	resultShowRemote := svc.runner.RunGit(repoPath, "show-ref", "--verify", "--quiet", "refs/remotes/origin/feature/delete-me")
-	if resultShowRemote.Success {
-		t.Error("Expected remote tracking branch to be deleted")
 	}
 }
 
@@ -2257,7 +2170,7 @@ func TestStashAndSwitchBranch_NoChanges(t *testing.T) {
 }
 
 // ============================================================================
-// v2 Additional Tests - Merge State & Conflict Resolution
+// External Git operations
 // ============================================================================
 
 func TestGetMergeState_NoMerge(t *testing.T) {
@@ -2286,1036 +2199,53 @@ func TestGetMergeState_NoMerge(t *testing.T) {
 	}
 }
 
-func TestGetConflictedFiles_NoConflicts(t *testing.T) {
-	repoPath := createSaveTestRepo(t)
-	defer cleanupTestRepo(t, repoPath)
-
-	svc := NewGitService()
-
-	// Create initial commit
-	testFile := filepath.Join(repoPath, "test.txt")
-	if err := os.WriteFile(testFile, []byte("initial"), 0644); err != nil {
-		t.Fatalf("Failed to create test file: %v", err)
-	}
-	svc.CommitAll(repoPath, "Initial commit")
-
-	conflicted, err := svc.GetConflictedFiles(repoPath)
-	if err != nil {
-		t.Errorf("Expected no error, got: %v", err)
-	}
-	if len(conflicted) != 0 {
-		t.Errorf("Expected 0 conflicted files, got %d", len(conflicted))
-	}
-}
-
-// TestMergeConflict_RealConflict creates a real merge conflict and tests detection + resolution
-func TestMergeConflict_RealConflict(t *testing.T) {
-	repoPath := createSaveTestRepo(t)
-	defer cleanupTestRepo(t, repoPath)
-
-	svc := NewGitService()
-	runner := NewCommandRunner()
-
-	// Create initial commit on main
-	testFile := filepath.Join(repoPath, "test.txt")
-	if err := os.WriteFile(testFile, []byte("line1\nline2\nline3"), 0644); err != nil {
-		t.Fatalf("Failed to create test file: %v", err)
-	}
-	svc.CommitAll(repoPath, "Initial commit")
-
-	// Create feature branch and modify file
-	runner.RunGit(repoPath, "checkout", "-b", "feature")
-	if err := os.WriteFile(testFile, []byte("line1\nfeature change\nline3"), 0644); err != nil {
-		t.Fatalf("Failed to modify file on feature: %v", err)
-	}
-	svc.CommitAll(repoPath, "Feature change")
-
-	// Go back to main and make conflicting change
-	// First, find the main branch name (could be main or master)
-	branches := svc.Branches(repoPath)
-	mainBranch := "master"
-	for _, b := range branches.Local {
-		if b.Name == "main" {
-			mainBranch = "main"
-			break
-		}
-	}
-	runner.RunGit(repoPath, "checkout", mainBranch)
-
-	if err := os.WriteFile(testFile, []byte("line1\nmain change\nline3"), 0644); err != nil {
-		t.Fatalf("Failed to modify file on main: %v", err)
-	}
-	svc.CommitAll(repoPath, "Main change")
-
-	// Try to merge feature branch - this should create a conflict
-	mergeResult := runner.RunGit(repoPath, "merge", "feature")
-	// We expect this to fail with a conflict
-	if mergeResult.Success {
-		t.Skip("Merge succeeded without conflict - test setup issue")
-	}
-
-	// Verify we're in a merge state
-	state := svc.GetMergeState(repoPath)
-	if !state.InMerge {
-		t.Error("Expected to be in merge state after conflicting merge")
-	}
-	if !state.HasConflicts {
-		t.Error("Expected HasConflicts to be true")
-	}
-
-	// Get conflicted files
-	conflicted, err := svc.GetConflictedFiles(repoPath)
-	if err != nil {
-		t.Fatalf("Failed to get conflicted files: %v", err)
-	}
-	if len(conflicted) != 1 {
-		t.Fatalf("Expected 1 conflicted file, got %d", len(conflicted))
-	}
-	if conflicted[0].Path != "test.txt" {
-		t.Errorf("Expected conflicted file 'test.txt', got '%s'", conflicted[0].Path)
-	}
-	if conflicted[0].Status != "both-modified" {
-		t.Errorf("Expected status 'both-modified', got '%s'", conflicted[0].Status)
-	}
-
-	// Resolve conflict by keeping ours
-	resolveResult := svc.ResolveConflictKeepOurs(repoPath, "test.txt")
-	if !resolveResult.Success {
-		t.Errorf("Failed to resolve conflict: %s", resolveResult.Error)
-	}
-
-	// Verify no more conflicts
-	conflictedAfter, _ := svc.GetConflictedFiles(repoPath)
-	if len(conflictedAfter) != 0 {
-		t.Errorf("Expected 0 conflicts after resolution, got %d", len(conflictedAfter))
-	}
-
-	// Complete the merge
-	completeResult := svc.CompleteMerge(repoPath, "Merged feature with conflict resolution")
-	if !completeResult.Success {
-		t.Errorf("Failed to complete merge: %s", completeResult.Error)
-	}
-
-	// Verify we're no longer in merge state
-	finalState := svc.GetMergeState(repoPath)
-	if finalState.InMerge {
-		t.Error("Expected to not be in merge state after completion")
-	}
-
-	// Verify our content won
-	content, _ := os.ReadFile(testFile)
-	if !strings.Contains(string(content), "main change") {
-		t.Errorf("Expected 'main change' in file after keeping ours, got: %s", string(content))
-	}
-}
-
-func TestConflictResolutionDataAndApply(t *testing.T) {
-	repoPath := createTestRepo(t)
-	defer cleanupTestRepo(t, repoPath)
-
-	filePath := filepath.Join(repoPath, "control.txt")
-	base := "header\nshared base\nline 3\nline 4\nline 5\nline 6\ntail\n"
-	if err := os.WriteFile(filePath, []byte(base), 0644); err != nil {
-		t.Fatal(err)
-	}
-	runGitCmd(t, repoPath, "add", "control.txt")
-	runGitCmd(t, repoPath, "commit", "-m", "base")
-
-	mainBranch := strings.TrimSpace(runGitOutput(t, repoPath, "branch", "--show-current"))
-	runGitCmd(t, repoPath, "checkout", "-b", "incoming")
-	incoming := "header\nincoming choice\nline 3\nline 4\nline 5\nline 6\nincoming tail\n"
-	if err := os.WriteFile(filePath, []byte(incoming), 0644); err != nil {
-		t.Fatal(err)
-	}
-	runGitCmd(t, repoPath, "add", "control.txt")
-	runGitCmd(t, repoPath, "commit", "-m", "incoming")
-
-	runGitCmd(t, repoPath, "checkout", mainBranch)
-	current := "current header\ncurrent choice\nline 3\nline 4\nline 5\nline 6\ntail\n"
-	if err := os.WriteFile(filePath, []byte(current), 0644); err != nil {
-		t.Fatal(err)
-	}
-	runGitCmd(t, repoPath, "add", "control.txt")
-	runGitCmd(t, repoPath, "commit", "-m", "current")
-
-	merge := exec.Command("git", "merge", "incoming")
-	merge.Dir = repoPath
-	if err := merge.Run(); err == nil {
-		t.Fatal("expected merge conflict")
-	}
-
-	service := NewGitService()
-	unsafeData := service.GetConflictResolutionData(repoPath, "../control.txt")
-	if unsafeData.Success || unsafeData.Error != "Invalid conflict path" {
-		t.Fatalf("expected traversal path to fail closed, got %#v", unsafeData)
-	}
-	data := service.GetConflictResolutionData(repoPath, "control.txt")
-	if !data.Success || !data.Eligible {
-		t.Fatalf("expected eligible conflict data, got success=%v eligible=%v reason=%q error=%q", data.Success, data.Eligible, data.IneligibleReason, data.Error)
-	}
-	if data.Status != "both-modified" || data.ResolutionToken == "" {
-		t.Fatalf("unexpected conflict metadata: status=%q token=%q", data.Status, data.ResolutionToken)
-	}
-	if !data.Base.Present || !data.Current.Present || !data.Incoming.Present {
-		t.Fatalf("expected all three conflict stages: %#v", data)
-	}
-	if len(data.Regions) != 1 {
-		t.Fatalf("expected one true conflict region, got %d in %#v", len(data.Regions), data.Regions)
-	}
-	if data.Base.Content != "" || data.Current.Content != "" || data.Incoming.Content != "" {
-		t.Fatalf("expected blob contents to stay in the service, got %#v", data)
-	}
-	newBlob := exec.Command("git", "hash-object", "-w", "--stdin")
-	newBlob.Dir = repoPath
-	newBlob.Stdin = strings.NewReader("externally changed current\n")
-	newOIDBytes, err := newBlob.Output()
-	if err != nil {
-		t.Fatalf("failed to create replacement stage blob: %v", err)
-	}
-	newOID := strings.TrimSpace(string(newOIDBytes))
-	updateIndex := exec.Command("git", "update-index", "--index-info")
-	updateIndex.Dir = repoPath
-	updateIndex.Stdin = strings.NewReader(fmt.Sprintf("100644 %s 2\tcontrol.txt\n", newOID))
-	if output, err := updateIndex.CombinedOutput(); err != nil {
-		t.Fatalf("failed to replace conflict stage: %v\n%s", err, output)
-	}
-	staleResult := service.ResolveConflictWithContent(repoPath, "control.txt", data.ResolutionToken, "stale result\n")
-	if staleResult.Success || !strings.Contains(staleResult.Error, "changed after it was opened") {
-		t.Fatalf("expected stale token rejection, got %#v", staleResult)
-	}
-	if unmerged := strings.TrimSpace(runGitOutput(t, repoPath, "ls-files", "-u", "--", "control.txt")); unmerged == "" {
-		t.Fatal("stale apply unexpectedly cleared the conflict stages")
-	}
-	data = service.GetConflictResolutionData(repoPath, "control.txt")
-	if !data.Success || data.ResolutionToken == "" {
-		t.Fatalf("failed to reload changed conflict: %#v", data)
-	}
-	tooLargeResult := service.ResolveConflictWithContent(repoPath, "control.txt", data.ResolutionToken, strings.Repeat("x", maxViewerBytes+1))
-	if tooLargeResult.Success || !strings.Contains(tooLargeResult.Error, "too large") {
-		t.Fatalf("expected oversized apply rejection, got %#v", tooLargeResult)
-	}
-	nulResult := service.ResolveConflictWithContent(repoPath, "control.txt", data.ResolutionToken, "invalid\x00content")
-	if nulResult.Success || !strings.Contains(nulResult.Error, "valid UTF-8") {
-		t.Fatalf("expected NUL apply rejection, got %#v", nulResult)
-	}
-	invalidUTF8Result := service.ResolveConflictWithContent(repoPath, "control.txt", data.ResolutionToken, string([]byte{0xff}))
-	if invalidUTF8Result.Success || !strings.Contains(invalidUTF8Result.Error, "valid UTF-8") {
-		t.Fatalf("expected invalid UTF-8 apply rejection, got %#v", invalidUTF8Result)
-	}
-
-	resolved := "current header\ncurrent choice\nline 3\nline 4\nline 5\nline 6\nincoming tail\n"
-	result := service.ResolveConflictWithContent(repoPath, "control.txt", data.ResolutionToken, resolved)
-	if !result.Success {
-		t.Fatalf("failed to apply resolved content: %s", result.Error)
-	}
-	if unmerged := strings.TrimSpace(runGitOutput(t, repoPath, "ls-files", "-u", "--", "control.txt")); unmerged != "" {
-		t.Fatalf("expected conflict stages to be cleared, got %q", unmerged)
-	}
-	content, err := os.ReadFile(filePath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(content) != resolved {
-		t.Fatalf("unexpected resolved content:\n%s", content)
-	}
-	resolvedData := service.GetConflictResolutionData(repoPath, "control.txt")
-	if resolvedData.Success || resolvedData.Error != "The file is no longer conflicted" {
-		t.Fatalf("expected already-resolved file to be rejected, got %#v", resolvedData)
-	}
-}
-
-func TestConflictResolutionDataPreservesTextFormatMetadata(t *testing.T) {
-	tests := []struct {
-		name            string
-		base            []byte
-		current         []byte
-		incoming        []byte
-		newline         string
-		hasFinalNewline bool
-		hasBOM          bool
-	}{
-		{name: "LF", base: []byte("base\n"), current: []byte("current\n"), incoming: []byte("incoming\n"), newline: "\n", hasFinalNewline: true},
-		{name: "CRLF", base: []byte("base\r\n"), current: []byte("current\r\n"), incoming: []byte("incoming\r\n"), newline: "\r\n", hasFinalNewline: true},
-		{name: "UTF-8 BOM", base: []byte("\xef\xbb\xbfbase\r\n"), current: []byte("\xef\xbb\xbfcurrent\r\n"), incoming: []byte("\xef\xbb\xbfincoming\r\n"), newline: "\r\n", hasFinalNewline: true, hasBOM: true},
-		{name: "no final newline", base: []byte("base"), current: []byte("current"), incoming: []byte("incoming"), newline: "\n", hasFinalNewline: false},
-	}
-
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			repoPath := createTextConflictRepo(t, "format.txt", test.base, test.current, test.incoming)
-			defer cleanupTestRepo(t, repoPath)
-			data := NewGitService().GetConflictResolutionData(repoPath, "format.txt")
-			if !data.Success || !data.Eligible {
-				t.Fatalf("expected eligible conflict data, got success=%v eligible=%v reason=%q error=%q", data.Success, data.Eligible, data.IneligibleReason, data.Error)
+func TestExternalOperationBlocksProjectWrites(t *testing.T) {
+	for _, kind := range []string{"merge", "squash-merge", "revert", "operation", "sequencer", "locked"} {
+		t.Run(kind, func(t *testing.T) {
+			repo := createTextConflictRepo(t, "logic.txt", []byte("base"), []byte("current"), []byte("incoming"))
+			t.Cleanup(func() { cleanupTestRepo(t, repo) })
+			service := newTestIntegrationService(t)
+			settings := NewRepositorySettingsService()
+			service.GuardProjectWrites(NewFileSystemService(), NewPreviewGenerationService(), NewLFSService(), settings)
+			git := service.target
+			if kind == "operation" {
+				// A merge can have an unresolved index without a MERGE_HEAD.
+				runGitCmd(t, repo, "merge", "--quit")
+			} else if kind != "merge" {
+				runGitCmd(t, repo, "merge", "--abort")
+				name := map[string]string{"squash-merge": "SQUASH_MSG", "revert": "REVERT_HEAD", "sequencer": "sequencer", "locked": "index.lock"}[kind]
+				path, err := gitAdminPath(git.runner, repo, name)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if kind == "sequencer" {
+					err = os.Mkdir(path, 0700)
+				} else {
+					err = os.WriteFile(path, []byte("external operation"), 0600)
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
 			}
-			if data.Newline != test.newline || data.HasFinalNewline != test.hasFinalNewline {
-				t.Fatalf("unexpected format metadata: newline=%q final=%v", data.Newline, data.HasFinalNewline)
+			expected := kind
+			if kind == "sequencer" {
+				expected = "operation"
 			}
-			hasBOM := len(data.Regions) > 0 && strings.HasPrefix(data.Regions[0].ContextBefore, "\ufeff")
-			if hasBOM != test.hasBOM {
-				t.Fatalf("unexpected BOM preservation: got %v in %#v", hasBOM, data.Regions)
+			state := git.GetMergeState(repo)
+			if state.StuckType != expected || !state.operationInProgress() || state.UserMessage == "" {
+				t.Fatalf("unrecognized external operation: %+v", state)
+			}
+			before := runGitOutput(t, repo, "ls-files", "-s", "-z")
+			if result := git.CreateBranchAndCheckout(repo, "other"); result.Success {
+				t.Fatal("branch switch allowed during an external Git operation")
+			}
+			if result := settings.RepairRepository(repo); result.Success {
+				t.Fatal("repository repair allowed during an external Git operation")
+			}
+			if git.GetMergeState(repo).StuckType != expected || runGitOutput(t, repo, "ls-files", "-s", "-z") != before {
+				t.Fatal("external operation changed")
 			}
 		})
-	}
-}
-
-func TestConflictResolutionDataRejectsUnsafeTextContent(t *testing.T) {
-	tests := []struct {
-		name     string
-		base     []byte
-		current  []byte
-		incoming []byte
-		reason   string
-	}{
-		{name: "NUL content", base: []byte("base\x00\n"), current: []byte("current\x00\n"), incoming: []byte("incoming\x00\n"), reason: "binary-content"},
-		{name: "invalid UTF-8", base: []byte{'b', 0xff, '\n'}, current: []byte{'c', 0xff, '\n'}, incoming: []byte{'i', 0xff, '\n'}, reason: "unsupported-encoding"},
-		{name: "control bytes", base: []byte("base\x01\n"), current: []byte("current\x01\n"), incoming: []byte("incoming\x01\n"), reason: "unsupported-content"},
-	}
-
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			repoPath := createTextConflictRepo(t, "unsafe.txt", test.base, test.current, test.incoming)
-			defer cleanupTestRepo(t, repoPath)
-			data := NewGitService().GetConflictResolutionData(repoPath, "unsafe.txt")
-			if !data.Success || data.Eligible || data.IneligibleReason != ConflictIneligibleReason(test.reason) {
-				t.Fatalf("unexpected eligibility result: success=%v eligible=%v reason=%q error=%q", data.Success, data.Eligible, data.IneligibleReason, data.Error)
-			}
-		})
-	}
-}
-
-func TestConflictResolutionDataRejectsLineEndingDisagreement(t *testing.T) {
-	repoPath := createTextConflictRepo(t, "newline-mismatch.txt", []byte("base\n"), []byte("current\n"), []byte("incoming"))
-	defer cleanupTestRepo(t, repoPath)
-	data := NewGitService().GetConflictResolutionData(repoPath, "newline-mismatch.txt")
-	if !data.Success || data.Eligible || data.IneligibleReason != "line-ending-mismatch" {
-		t.Fatalf("unexpected line-ending mismatch result: %#v", data)
-	}
-}
-
-func TestConflictResolutionDataRejectsOversizedSide(t *testing.T) {
-	requireViewerQualification(t)
-	repo := createTextConflictRepo(t, "unsafe.txt", bytes.Repeat([]byte{'b'}, maxViewerBytes+1), []byte("current\n"), []byte("incoming\n"))
-	defer cleanupTestRepo(t, repo)
-	data := NewGitService().GetConflictResolutionData(repo, "unsafe.txt")
-	if !data.Success || data.Eligible || data.IneligibleReason != ConflictReasonFileTooLarge {
-		t.Fatalf("unexpected oversized input result: success=%v eligible=%v reason=%q", data.Success, data.Eligible, data.IneligibleReason)
-	}
-}
-
-func TestConflictResolutionDataRejectsOversizedMergedOutput(t *testing.T) {
-	requireViewerQualification(t)
-	chunkSize := maxViewerBytes/3 + 4096
-	base := append(bytes.Repeat([]byte{'b'}, chunkSize), '\n')
-	current := append(bytes.Repeat([]byte{'c'}, chunkSize), '\n')
-	incoming := append(bytes.Repeat([]byte{'i'}, chunkSize), '\n')
-	repoPath := createTextConflictRepo(t, "large-output.txt", base, current, incoming)
-	defer cleanupTestRepo(t, repoPath)
-	data := NewGitService().GetConflictResolutionData(repoPath, "large-output.txt")
-	if !data.Success || data.Eligible || data.IneligibleReason != "output-too-large" {
-		t.Fatalf("unexpected merged-output limit result: success=%v eligible=%v reason=%q error=%q", data.Success, data.Eligible, data.IneligibleReason, data.Error)
-	}
-}
-
-func TestConflictResolutionDataSupportsUnusualFileNames(t *testing.T) {
-	paths := []string{
-		"folder/file with spaces.txt",
-		"folder/unicode-λ.txt",
-		"-leading-dash.txt",
-		"..dot-prefixed.txt",
-		"folder/name:with-colon.txt",
-	}
-	for _, filePath := range paths {
-		t.Run(filePath, func(t *testing.T) {
-			repoPath := createTextConflictRepo(t, filePath, []byte("base\n"), []byte("current\n"), []byte("incoming\n"))
-			defer cleanupTestRepo(t, repoPath)
-			data := NewGitService().GetConflictResolutionData(repoPath, filePath)
-			if !data.Success || !data.Eligible || data.Path != filePath {
-				t.Fatalf("unexpected conflict data for %q: %#v", filePath, data)
-			}
-		})
-	}
-}
-
-func TestConflictResolutionDataReturnsMultipleTrueRegions(t *testing.T) {
-	base := []byte("line 1\nbase first\nline 3\nline 4\nline 5\nline 6\nline 7\nline 8\nline 9\nline 10\nline 11\nline 12\nline 13\nbase second\nline 15\n")
-	current := []byte("line 1\ncurrent first\nline 3\nline 4\nline 5\nline 6\nline 7\nline 8\nline 9\nline 10\nline 11\nline 12\nline 13\ncurrent second\nline 15\n")
-	incoming := []byte("line 1\nincoming first\nline 3\nline 4\nline 5\nline 6\nline 7\nline 8\nline 9\nline 10\nline 11\nline 12\nline 13\nincoming second\nline 15\n")
-	repoPath := createTextConflictRepo(t, "multiple.txt", base, current, incoming)
-	defer cleanupTestRepo(t, repoPath)
-
-	data := NewGitService().GetConflictResolutionData(repoPath, "multiple.txt")
-	if !data.Success || !data.Eligible {
-		t.Fatalf("expected eligible multi-region data, got success=%v eligible=%v reason=%q error=%q", data.Success, data.Eligible, data.IneligibleReason, data.Error)
-	}
-	if len(data.Regions) != 2 {
-		t.Fatalf("expected two conflict regions, got %d in %#v", len(data.Regions), data.Regions)
-	}
-}
-
-func TestParseConflictSegmentsIsStrictAboutGeneratedMarkers(t *testing.T) {
-	currentLabel := "IOFABRIK_CURRENT_test"
-	baseLabel := "IOFABRIK_BASE_test"
-	incomingLabel := "IOFABRIK_INCOMING_test"
-	currentMarker := strings.Repeat("<", conflictMarkerSize) + " " + currentLabel
-	baseMarker := strings.Repeat("|", conflictMarkerSize) + " " + baseLabel
-	separator := strings.Repeat("=", conflictMarkerSize)
-	incomingMarker := strings.Repeat(">", conflictMarkerSize) + " " + incomingLabel
-	literalMarker := strings.Repeat("<", conflictMarkerSize) + " literal user content\n"
-	output := literalMarker + currentMarker + "\ncurrent\n" + baseMarker + "\nbase\n" + separator + "\nincoming\n" + incomingMarker + "\ncontext\n"
-
-	segments, err := parseConflictSegments(output, currentLabel, baseLabel, incomingLabel)
-	if err != nil {
-		t.Fatalf("parse valid generated markers: %v", err)
-	}
-	if len(segments) != 3 || segments[0].Kind != "context" || segments[0].Text != literalMarker || segments[1].Kind != "conflict" {
-		t.Fatalf("literal marker-like content was not preserved: %#v", segments)
-	}
-	if _, err := parseConflictSegments("ordinary context only\n", currentLabel, baseLabel, incomingLabel); err == nil {
-		t.Fatal("expected output without a generated conflict region to fail")
-	}
-	unterminated := currentMarker + "\ncurrent\n" + baseMarker + "\nbase\n" + separator + "\nincoming\n"
-	if _, err := parseConflictSegments(unterminated, currentLabel, baseLabel, incomingLabel); err == nil {
-		t.Fatal("expected unterminated generated conflict region to fail")
-	}
-}
-
-func TestGenerateConflictSegmentsRejectsLabelCollision(t *testing.T) {
-	token := strings.Repeat("a", 64)
-	label := "IOFABRIK_CURRENT_" + token[:16]
-	blobs := conflictBlobSet{
-		base:     ConflictBlob{Present: true, Content: "base\n"},
-		current:  ConflictBlob{Present: true, Content: label + "\ncurrent\n"},
-		incoming: ConflictBlob{Present: true, Content: "incoming\n"},
-	}
-	if _, _, err := NewGitService().generateConflictSegments(t.TempDir(), token, blobs); err == nil || !strings.Contains(err.Error(), "collision") {
-		t.Fatalf("expected marker label collision rejection, got %v", err)
-	}
-}
-
-func TestConflictStatusCoversStagePresence(t *testing.T) {
-	entry := conflictStageEntry{oid: "oid", mode: "100644"}
-	tests := []struct {
-		name     string
-		stages   []int
-		expected string
-	}{
-		{name: "both modified", stages: []int{1, 2, 3}, expected: "both-modified"},
-		{name: "both added", stages: []int{2, 3}, expected: "both-added"},
-		{name: "both deleted", stages: []int{1}, expected: "both-deleted"},
-		{name: "deleted by current", stages: []int{1, 3}, expected: "deleted-by-us"},
-		{name: "deleted by incoming", stages: []int{1, 2}, expected: "deleted-by-them"},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			entries := make(map[int]conflictStageEntry, len(test.stages))
-			for _, stage := range test.stages {
-				stageEntry := entry
-				stageEntry.stage = stage
-				entries[stage] = stageEntry
-			}
-			if actual := conflictStatus(entries); actual != ConflictFileStatus(test.expected) {
-				t.Fatalf("expected %q, got %q", test.expected, actual)
-			}
-		})
-	}
-}
-
-func TestResolveConflictWithContentSupportsBothAddedEmptyResult(t *testing.T) {
-	repoPath := createTestRepo(t)
-	defer cleanupTestRepo(t, repoPath)
-	if err := os.WriteFile(filepath.Join(repoPath, "README.md"), []byte("base\n"), 0644); err != nil {
-		t.Fatal(err)
-	}
-	runGitCmd(t, repoPath, "add", "README.md")
-	runGitCmd(t, repoPath, "commit", "-m", "base")
-	mainBranch := strings.TrimSpace(runGitOutput(t, repoPath, "branch", "--show-current"))
-
-	runGitCmd(t, repoPath, "checkout", "-b", "incoming-both-added")
-	if err := os.WriteFile(filepath.Join(repoPath, "added.txt"), []byte("incoming\n"), 0644); err != nil {
-		t.Fatal(err)
-	}
-	runGitCmd(t, repoPath, "add", "added.txt")
-	runGitCmd(t, repoPath, "commit", "-m", "incoming adds")
-	runGitCmd(t, repoPath, "checkout", mainBranch)
-	if err := os.WriteFile(filepath.Join(repoPath, "added.txt"), []byte("current\n"), 0644); err != nil {
-		t.Fatal(err)
-	}
-	runGitCmd(t, repoPath, "add", "added.txt")
-	runGitCmd(t, repoPath, "commit", "-m", "current adds")
-	merge := exec.Command("git", "merge", "incoming-both-added")
-	merge.Dir = repoPath
-	if output, err := merge.CombinedOutput(); err == nil {
-		t.Fatalf("expected both-added conflict, output: %s", output)
-	}
-
-	service := NewGitService()
-	data := service.GetConflictResolutionData(repoPath, "added.txt")
-	if !data.Success || !data.Eligible || data.Status != "both-added" || data.Base.Present {
-		t.Fatalf("unexpected both-added data: %#v", data)
-	}
-	result := service.ResolveConflictWithContent(repoPath, "added.txt", data.ResolutionToken, "")
-	if !result.Success {
-		t.Fatalf("failed to apply empty resolution: %s", result.Error)
-	}
-	content, err := os.ReadFile(filepath.Join(repoPath, "added.txt"))
-	if err != nil || len(content) != 0 {
-		t.Fatalf("expected staged empty file, content=%q error=%v", content, err)
-	}
-	if unmerged := strings.TrimSpace(runGitOutput(t, repoPath, "ls-files", "-u", "--", "added.txt")); unmerged != "" {
-		t.Fatalf("expected both-added stages to be cleared, got %q", unmerged)
-	}
-}
-
-func TestResolveConflictWithContentPreservesCurrentExecutableMode(t *testing.T) {
-	repoPath := createTextConflictRepo(t, "executable.sh", []byte("echo base\n"), []byte("echo current\n"), []byte("echo incoming\n"))
-	defer cleanupTestRepo(t, repoPath)
-	service := NewGitService()
-	entries, err := service.loadConflictStageEntries(repoPath, "executable.sh")
-	if err != nil {
-		t.Fatal(err)
-	}
-	current := entries[2]
-	updateIndex := exec.Command("git", "update-index", "--index-info")
-	updateIndex.Dir = repoPath
-	updateIndex.Stdin = strings.NewReader(fmt.Sprintf("100755 %s 2\texecutable.sh\n", current.oid))
-	if output, err := updateIndex.CombinedOutput(); err != nil {
-		t.Fatalf("set executable conflict stage: %v\n%s", err, output)
-	}
-
-	data := service.GetConflictResolutionData(repoPath, "executable.sh")
-	if !data.Success || !data.Eligible || data.Current.Mode != "100755" {
-		t.Fatalf("unexpected executable conflict data: %#v", data)
-	}
-	result := service.ResolveConflictWithContent(repoPath, "executable.sh", data.ResolutionToken, "echo resolved\n")
-	if !result.Success {
-		t.Fatalf("resolve executable conflict: %s", result.Error)
-	}
-	info, err := os.Stat(filepath.Join(repoPath, "executable.sh"))
-	if err != nil {
-		t.Fatalf("stat executable working file: %v", err)
-	}
-	if info.Mode().Perm()&0111 == 0 {
-		t.Fatalf("expected executable working file, mode=%v", info.Mode())
-	}
-	staged := runGitOutput(t, repoPath, "ls-files", "--stage", "--", "executable.sh")
-	if !strings.HasPrefix(staged, "100755 ") {
-		t.Fatalf("expected executable index mode, got %q", staged)
-	}
-}
-
-func TestResolveConflictWithContentRejectsSymlinkDestinations(t *testing.T) {
-	t.Run("direct file symlink", func(t *testing.T) {
-		repoPath := createTextConflictRepo(t, "linked.txt", []byte("base\n"), []byte("current\n"), []byte("incoming\n"))
-		defer cleanupTestRepo(t, repoPath)
-		service := NewGitService()
-		data := service.GetConflictResolutionData(repoPath, "linked.txt")
-		outsidePath := filepath.Join(t.TempDir(), "outside.txt")
-		if err := os.WriteFile(outsidePath, []byte("outside\n"), 0644); err != nil {
-			t.Fatal(err)
-		}
-		worktreePath := filepath.Join(repoPath, "linked.txt")
-		if err := os.Remove(worktreePath); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Symlink(outsidePath, worktreePath); err != nil {
-			t.Fatal(err)
-		}
-		result := service.ResolveConflictWithContent(repoPath, "linked.txt", data.ResolutionToken, "resolved\n")
-		if result.Success || !strings.Contains(result.Error, "symbolic link") {
-			t.Fatalf("expected direct symlink rejection, got %#v", result)
-		}
-		outside, err := os.ReadFile(outsidePath)
-		if err != nil || string(outside) != "outside\n" {
-			t.Fatalf("outside file changed: content=%q error=%v", outside, err)
-		}
-	})
-
-	t.Run("whole-file fallback direct symlink", func(t *testing.T) {
-		repoPath := createTextConflictRepo(t, "fallback-linked.txt", []byte("base\n"), []byte("current\n"), []byte("incoming\n"))
-		defer cleanupTestRepo(t, repoPath)
-		outsidePath := filepath.Join(t.TempDir(), "outside.txt")
-		if err := os.WriteFile(outsidePath, []byte("outside\n"), 0644); err != nil {
-			t.Fatal(err)
-		}
-		worktreePath := filepath.Join(repoPath, "fallback-linked.txt")
-		if err := os.Remove(worktreePath); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Symlink(outsidePath, worktreePath); err != nil {
-			t.Fatal(err)
-		}
-		result := NewGitService().ResolveConflictKeepTheirs(repoPath, "fallback-linked.txt")
-		if result.Success || !strings.Contains(result.Error, "symbolic link") {
-			t.Fatalf("expected whole-file symlink rejection, got %#v", result)
-		}
-		outside, err := os.ReadFile(outsidePath)
-		if err != nil || string(outside) != "outside\n" {
-			t.Fatalf("outside file changed: content=%q error=%v", outside, err)
-		}
-	})
-
-	t.Run("parent directory symlink", func(t *testing.T) {
-		repoPath := createTestRepo(t)
-		defer cleanupTestRepo(t, repoPath)
-		if err := os.Symlink(t.TempDir(), filepath.Join(repoPath, "linked-dir")); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := safeConflictDestination(repoPath, "linked-dir/file.txt"); err == nil {
-			t.Fatal("expected parent symlink escape to be rejected")
-		}
-	})
-}
-
-func TestConflictResolutionRejectsSymlinkIndexModes(t *testing.T) {
-	repoPath := createTestRepo(t)
-	defer cleanupTestRepo(t, repoPath)
-	linkPath := filepath.Join(repoPath, "controller-link")
-	if err := os.Symlink("base-target", linkPath); err != nil {
-		t.Fatal(err)
-	}
-	runGitCmd(t, repoPath, "add", "controller-link")
-	runGitCmd(t, repoPath, "commit", "-m", "base link")
-	mainBranch := strings.TrimSpace(runGitOutput(t, repoPath, "branch", "--show-current"))
-
-	runGitCmd(t, repoPath, "checkout", "-b", "incoming-link")
-	if err := os.Remove(linkPath); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink("incoming-target", linkPath); err != nil {
-		t.Fatal(err)
-	}
-	runGitCmd(t, repoPath, "add", "controller-link")
-	runGitCmd(t, repoPath, "commit", "-m", "incoming link")
-	runGitCmd(t, repoPath, "checkout", mainBranch)
-	if err := os.Remove(linkPath); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink("current-target", linkPath); err != nil {
-		t.Fatal(err)
-	}
-	runGitCmd(t, repoPath, "add", "controller-link")
-	runGitCmd(t, repoPath, "commit", "-m", "current link")
-	merge := exec.Command("git", "merge", "incoming-link")
-	merge.Dir = repoPath
-	if output, err := merge.CombinedOutput(); err == nil {
-		t.Fatalf("expected symlink conflict, output: %s", output)
-	}
-
-	service := NewGitService()
-	data := service.GetConflictResolutionData(repoPath, "controller-link")
-	if !data.Success || data.Eligible || data.IneligibleReason != "unsafe-file-type" {
-		t.Fatalf("unexpected symlink conflict eligibility: %#v", data)
-	}
-	result := service.ResolveConflictKeepOurs(repoPath, "controller-link")
-	if result.Success || !strings.Contains(strings.ToLower(result.Error), "symbolic link") {
-		t.Fatalf("expected whole-file symlink resolution to fail closed, got %#v", result)
-	}
-}
-
-func TestResolveConflictKeepOursStagesSelectedDeletion(t *testing.T) {
-	repoPath := createTestRepo(t)
-	defer cleanupTestRepo(t, repoPath)
-
-	filePath := filepath.Join(repoPath, "deleted-current.txt")
-	if err := os.WriteFile(filePath, []byte("base\n"), 0644); err != nil {
-		t.Fatal(err)
-	}
-	runGitCmd(t, repoPath, "add", "deleted-current.txt")
-	runGitCmd(t, repoPath, "commit", "-m", "base")
-	mainBranch := strings.TrimSpace(runGitOutput(t, repoPath, "branch", "--show-current"))
-
-	runGitCmd(t, repoPath, "checkout", "-b", "incoming-delete-test")
-	if err := os.WriteFile(filePath, []byte("incoming modification\n"), 0644); err != nil {
-		t.Fatal(err)
-	}
-	runGitCmd(t, repoPath, "add", "deleted-current.txt")
-	runGitCmd(t, repoPath, "commit", "-m", "incoming modifies")
-
-	runGitCmd(t, repoPath, "checkout", mainBranch)
-	runGitCmd(t, repoPath, "rm", "deleted-current.txt")
-	runGitCmd(t, repoPath, "commit", "-m", "current deletes")
-	merge := exec.Command("git", "merge", "incoming-delete-test")
-	merge.Dir = repoPath
-	if err := merge.Run(); err == nil {
-		t.Fatal("expected delete/modify conflict")
-	}
-
-	service := NewGitService()
-	data := service.GetConflictResolutionData(repoPath, "deleted-current.txt")
-	if !data.Success || data.Eligible || data.Status != "deleted-by-us" || data.IneligibleReason != "missing-side" {
-		t.Fatalf("unexpected delete/modify data: %#v", data)
-	}
-	if data.Current.Present || !data.Incoming.Present {
-		t.Fatalf("unexpected stage presence: current=%v incoming=%v", data.Current.Present, data.Incoming.Present)
-	}
-
-	result := service.ResolveConflictKeepOurs(repoPath, "deleted-current.txt")
-	if !result.Success {
-		t.Fatalf("failed to keep selected deletion: %s", result.Error)
-	}
-	if _, err := os.Stat(filePath); !os.IsNotExist(err) {
-		t.Fatalf("expected working file to be deleted, stat error=%v", err)
-	}
-	if unmerged := strings.TrimSpace(runGitOutput(t, repoPath, "ls-files", "-u", "--", "deleted-current.txt")); unmerged != "" {
-		t.Fatalf("expected deletion conflict to be staged, got %q", unmerged)
-	}
-}
-
-func TestResolveConflictKeepOursStagesBothDeletedConflict(t *testing.T) {
-	repoPath := createTestRepo(t)
-	defer cleanupTestRepo(t, repoPath)
-	filePath := filepath.Join(repoPath, "both-deleted.txt")
-	if err := os.WriteFile(filePath, []byte("base\n"), 0644); err != nil {
-		t.Fatal(err)
-	}
-	runGitCmd(t, repoPath, "add", "both-deleted.txt")
-	runGitCmd(t, repoPath, "commit", "-m", "base")
-	oid := strings.TrimSpace(runGitOutput(t, repoPath, "rev-parse", "HEAD:both-deleted.txt"))
-	head := strings.TrimSpace(runGitOutput(t, repoPath, "rev-parse", "HEAD"))
-	runGitCmd(t, repoPath, "rm", "--cached", "both-deleted.txt")
-	if err := os.Remove(filePath); err != nil {
-		t.Fatal(err)
-	}
-	updateIndex := exec.Command("git", "update-index", "--index-info")
-	updateIndex.Dir = repoPath
-	updateIndex.Stdin = strings.NewReader(fmt.Sprintf("100644 %s 1\tboth-deleted.txt\n", oid))
-	if output, err := updateIndex.CombinedOutput(); err != nil {
-		t.Fatalf("create stage-1-only conflict: %v\n%s", err, output)
-	}
-	if err := os.WriteFile(filepath.Join(repoPath, ".git", "MERGE_HEAD"), []byte(head+"\n"), 0644); err != nil {
-		t.Fatal(err)
-	}
-
-	service := NewGitService()
-	data := service.GetConflictResolutionData(repoPath, "both-deleted.txt")
-	if !data.Success || data.Eligible || data.Status != "both-deleted" || data.IneligibleReason != "missing-side" {
-		t.Fatalf("unexpected both-deleted data: %#v", data)
-	}
-	result := service.ResolveConflictKeepOurs(repoPath, "both-deleted.txt")
-	if !result.Success {
-		t.Fatalf("failed to stage both-deleted resolution: %s", result.Error)
-	}
-	if unmerged := strings.TrimSpace(runGitOutput(t, repoPath, "ls-files", "-u", "--", "both-deleted.txt")); unmerged != "" {
-		t.Fatalf("expected both-deleted stages to be cleared, got %q", unmerged)
-	}
-}
-
-// TestMergeConflict_AbortMerge tests aborting a merge in progress
-func TestMergeConflict_AbortMerge(t *testing.T) {
-	repoPath := createSaveTestRepo(t)
-	defer cleanupTestRepo(t, repoPath)
-
-	svc := NewGitService()
-	runner := NewCommandRunner()
-
-	// Create initial commit on main
-	testFile := filepath.Join(repoPath, "test.txt")
-	if err := os.WriteFile(testFile, []byte("original"), 0644); err != nil {
-		t.Fatalf("Failed to create test file: %v", err)
-	}
-	svc.CommitAll(repoPath, "Initial commit")
-
-	// Create feature branch with different content
-	runner.RunGit(repoPath, "checkout", "-b", "feature")
-	if err := os.WriteFile(testFile, []byte("feature content"), 0644); err != nil {
-		t.Fatalf("Failed to modify file on feature: %v", err)
-	}
-	svc.CommitAll(repoPath, "Feature change")
-
-	// Go back to main and make conflicting change
-	branches := svc.Branches(repoPath)
-	mainBranch := "master"
-	for _, b := range branches.Local {
-		if b.Name == "main" {
-			mainBranch = "main"
-			break
-		}
-	}
-	runner.RunGit(repoPath, "checkout", mainBranch)
-	if err := os.WriteFile(testFile, []byte("main content"), 0644); err != nil {
-		t.Fatalf("Failed to modify file on main: %v", err)
-	}
-	svc.CommitAll(repoPath, "Main change")
-
-	// Start merge that will conflict
-	runner.RunGit(repoPath, "merge", "feature")
-
-	// Verify we're in merge state
-	state := svc.GetMergeState(repoPath)
-	if !state.InMerge {
-		t.Skip("Not in merge state - test setup issue")
-	}
-
-	// Abort the merge
-	abortResult := svc.AbortMerge(repoPath)
-	if !abortResult.Success {
-		t.Errorf("Failed to abort merge: %s", abortResult.Error)
-	}
-
-	// Verify we're no longer in merge state
-	afterState := svc.GetMergeState(repoPath)
-	if afterState.InMerge {
-		t.Error("Expected to not be in merge state after abort")
-	}
-
-	// Verify content is back to main's version
-	content, _ := os.ReadFile(testFile)
-	if string(content) != "main content" {
-		t.Errorf("Expected 'main content' after abort, got: %s", string(content))
-	}
-}
-
-func TestAbortMerge_NoMergeInProgress(t *testing.T) {
-	repoPath := createSaveTestRepo(t)
-	defer cleanupTestRepo(t, repoPath)
-
-	svc := NewGitService()
-
-	// Create initial commit
-	testFile := filepath.Join(repoPath, "test.txt")
-	if err := os.WriteFile(testFile, []byte("initial"), 0644); err != nil {
-		t.Fatalf("Failed to create test file: %v", err)
-	}
-	svc.CommitAll(repoPath, "Initial commit")
-
-	result := svc.AbortMerge(repoPath)
-
-	if result.Success {
-		t.Error("Expected failure when no merge in progress")
-	}
-	if !strings.Contains(result.Error, "No merge in progress") {
-		t.Errorf("Expected error about no merge in progress, got: %s", result.Error)
-	}
-}
-
-func TestCompleteMerge_NoMergeInProgress(t *testing.T) {
-	repoPath := createSaveTestRepo(t)
-	defer cleanupTestRepo(t, repoPath)
-
-	svc := NewGitService()
-
-	// Create initial commit
-	testFile := filepath.Join(repoPath, "test.txt")
-	if err := os.WriteFile(testFile, []byte("initial"), 0644); err != nil {
-		t.Fatalf("Failed to create test file: %v", err)
-	}
-	svc.CommitAll(repoPath, "Initial commit")
-
-	result := svc.CompleteMerge(repoPath, "Merge commit")
-
-	if result.Success {
-		t.Error("Expected failure when no merge in progress")
-	}
-}
-
-func TestCompleteMerge_LocalOnlyBypassesPush_RegularMerge(t *testing.T) {
-	repoPath := createSaveTestRepo(t)
-	defer cleanupTestRepo(t, repoPath)
-
-	svc := NewGitService()
-	runGitCmd(t, repoPath, "branch", "-M", "main")
-
-	os.WriteFile(filepath.Join(repoPath, "base.txt"), []byte("base\n"), 0644)
-	svc.CommitAll(repoPath, "Initial commit")
-
-	runGitCmd(t, repoPath, "checkout", "-b", "feature/local-regular")
-	os.WriteFile(filepath.Join(repoPath, "feature.txt"), []byte("feature change\n"), 0644)
-	svc.CommitAll(repoPath, "Feature commit")
-
-	runGitCmd(t, repoPath, "checkout", "main")
-	os.WriteFile(filepath.Join(repoPath, "main.txt"), []byte("main change\n"), 0644)
-	svc.CommitAll(repoPath, "Main commit")
-
-	mergeStart := svc.runner.RunGit(repoPath, "merge", "--no-commit", "--no-ff", "feature/local-regular")
-	if !mergeStart.Success {
-		t.Fatalf("Failed to start regular merge for test setup: %s", getErrorMessage(mergeStart))
-	}
-
-	result := svc.CompleteMerge(repoPath, "")
-	if !result.Success {
-		t.Fatalf("Expected CompleteMerge to succeed for local-only regular merge, got: %s", result.Error)
-	}
-
-	state := svc.GetMergeState(repoPath)
-	if state.InMerge {
-		t.Fatalf("Expected merge state to be cleared after completion")
-	}
-}
-
-func TestCompleteMerge_LocalOnlyBypassesPush_SquashMerge(t *testing.T) {
-	repoPath := createSaveTestRepo(t)
-	defer cleanupTestRepo(t, repoPath)
-
-	svc := NewGitService()
-	runGitCmd(t, repoPath, "branch", "-M", "main")
-
-	os.WriteFile(filepath.Join(repoPath, "base.txt"), []byte("base\n"), 0644)
-	svc.CommitAll(repoPath, "Initial commit")
-
-	runGitCmd(t, repoPath, "checkout", "-b", "feature/local-squash")
-	os.WriteFile(filepath.Join(repoPath, "feature.txt"), []byte("feature change\n"), 0644)
-	svc.CommitAll(repoPath, "Feature commit")
-
-	runGitCmd(t, repoPath, "checkout", "main")
-
-	runGitCmd(t, repoPath, "merge", "--squash", "feature/local-squash")
-	result := svc.CompleteMerge(repoPath, "Squash merge local-only")
-	if !result.Success {
-		t.Fatalf("Expected CompleteMerge to succeed for local-only squash merge, got: %s", result.Error)
-	}
-
-	state := svc.GetMergeState(repoPath)
-	if state.InSquashMerge || state.InMerge {
-		t.Fatalf("Expected squash/merge state to be cleared after completion")
-	}
-}
-
-func TestMarkResolved_EmptyPath(t *testing.T) {
-	repoPath := createTestRepo(t)
-	defer cleanupTestRepo(t, repoPath)
-
-	svc := NewGitService()
-
-	result := svc.MarkResolved(repoPath, "")
-
-	if result.Success {
-		t.Error("Expected failure for empty path")
-	}
-	if !strings.Contains(result.Error, "File path is required") {
-		t.Errorf("Expected error about file path required, got: %s", result.Error)
-	}
-}
-
-func TestResolveConflictKeepOurs_EmptyPath(t *testing.T) {
-	repoPath := createTestRepo(t)
-	defer cleanupTestRepo(t, repoPath)
-
-	svc := NewGitService()
-
-	result := svc.ResolveConflictKeepOurs(repoPath, "")
-
-	if result.Success {
-		t.Error("Expected failure for empty path")
-	}
-}
-
-func TestResolveConflictKeepTheirs_EmptyPath(t *testing.T) {
-	repoPath := createTestRepo(t)
-	defer cleanupTestRepo(t, repoPath)
-
-	svc := NewGitService()
-
-	result := svc.ResolveConflictKeepTheirs(repoPath, "")
-
-	if result.Success {
-		t.Error("Expected failure for empty path")
-	}
-}
-
-// TestGetParentBranch_NoParent tests that GetParentBranch fails gracefully in a fresh repo
-func TestGetParentBranch_NoParent(t *testing.T) {
-	repoPath := createSaveTestRepo(t)
-	defer cleanupTestRepo(t, repoPath)
-
-	svc := NewGitService()
-
-	// Create initial commit (default branch is likely "master" in fresh repo)
-	filePath := filepath.Join(repoPath, "file.txt")
-	os.WriteFile(filePath, []byte("content"), 0644)
-	svc.CommitAll(repoPath, "Initial commit")
-
-	// Since we're on the default branch, GetParentBranch should fail
-	result := svc.GetParentBranch(repoPath)
-
-	// It might succeed if it finds master as the parent of itself or fail - both are acceptable
-	// The key is it shouldn't crash
-	t.Logf("GetParentBranch result: Success=%v, ParentBranch=%s, Source=%s, Error=%s",
-		result.Success, result.ParentBranch, result.Source, result.Error)
-}
-
-// TestGetParentBranch_WithParent tests parent detection when on a feature branch
-func TestGetParentBranch_WithParent(t *testing.T) {
-	repoPath := createSaveTestRepo(t)
-	defer cleanupTestRepo(t, repoPath)
-
-	svc := NewGitService()
-
-	// Rename default branch to "main" for predictable test
-	cmd := exec.Command("git", "branch", "-M", "main")
-	cmd.Dir = repoPath
-	cmd.Run()
-
-	// Create initial commit on main
-	filePath := filepath.Join(repoPath, "file.txt")
-	os.WriteFile(filePath, []byte("content"), 0644)
-	svc.CommitAll(repoPath, "Initial commit")
-
-	// Create and switch to feature branch
-	svc.CreateBranchAndCheckout(repoPath, "feature")
-
-	selectTestDefault(t, repoPath, "main")
-	// GetParentBranch should detect "main" as parent
-	result := svc.GetParentBranch(repoPath)
-
-	if !result.Success {
-		t.Errorf("Expected success, got error: %s", result.Error)
-	}
-	if result.ParentBranch != "main" {
-		t.Errorf("Expected parent branch 'main', got '%s'", result.ParentBranch)
-	}
-	if result.Source != "fallback" {
-		t.Errorf("Expected source 'fallback', got '%s'", result.Source)
-	}
-}
-
-func TestLocalMergeReviewReturnsStatusesAndRename(t *testing.T) {
-	repoPath := createSaveTestRepo(t)
-	defer cleanupTestRepo(t, repoPath)
-
-	svc := NewGitService()
-
-	runGitCmd(t, repoPath, "branch", "-M", "main")
-	os.WriteFile(filepath.Join(repoPath, "modified.txt"), []byte("base"), 0644)
-	os.WriteFile(filepath.Join(repoPath, "deleted.txt"), []byte("delete me"), 0644)
-	os.WriteFile(filepath.Join(repoPath, "rename_me.txt"), []byte("rename me"), 0644)
-	svc.CommitAll(repoPath, "Initial commit")
-
-	runGitCmd(t, repoPath, "checkout", "-b", "feature/review")
-	os.WriteFile(filepath.Join(repoPath, "modified.txt"), []byte("feature change"), 0644)
-	os.WriteFile(filepath.Join(repoPath, "added.txt"), []byte("new file"), 0644)
-	os.Remove(filepath.Join(repoPath, "deleted.txt"))
-	runGitCmd(t, repoPath, "mv", "rename_me.txt", "renamed.txt")
-	svc.CommitAll(repoPath, "Feature branch changes")
-
-	files := newTestIntegrationService(t).PrepareLocalMergeReview(repoPath, "feature/review", "main").Files
-	if len(files) != 4 {
-		t.Fatalf("Expected 4 merge review files, got %d", len(files))
-	}
-
-	byPath := map[string]LocalMergeFile{}
-	for _, file := range files {
-		byPath[file.Path] = file
-	}
-
-	if byPath["modified.txt"].Status != "modified" {
-		t.Fatalf("Expected modified.txt status 'modified', got '%s'", byPath["modified.txt"].Status)
-	}
-	if byPath["added.txt"].Status != "added" {
-		t.Fatalf("Expected added.txt status 'added', got '%s'", byPath["added.txt"].Status)
-	}
-	if byPath["deleted.txt"].Status != "deleted" {
-		t.Fatalf("Expected deleted.txt status 'deleted', got '%s'", byPath["deleted.txt"].Status)
-	}
-	renameEntry, ok := byPath["renamed.txt"]
-	if !ok {
-		t.Fatalf("Expected renamed.txt in merge review files")
-	}
-	if renameEntry.Status != "renamed" {
-		t.Fatalf("Expected renamed.txt status 'renamed', got '%s'", renameEntry.Status)
-	}
-	if renameEntry.PreviousPath != "rename_me.txt" {
-		t.Fatalf("Expected renamed.txt oldPath 'rename_me.txt', got '%s'", renameEntry.PreviousPath)
 	}
 }
 

@@ -1,509 +1,218 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-
-import {
-  ConflictQueueEntry,
-  IntegrationSessionSnapshot,
-  OperationResult,
-  SessionConflictSnapshot,
-} from '../../../../bindings/iofabrik/services/models';
+import { IntegrationSessionSnapshot, OperationResult, SessionReview, SessionReviewFile } from '../../../../bindings/iofabrik/services/models';
 import { IntegrationSessionProvider, useIntegrationSession } from './IntegrationSessionContext';
 import type { InitialProjectData } from '../../../domain/repo/context/RepoContext.types';
 
-const { repoStore, repoRefresh, bindings, eventBus } = vi.hoisted(() => ({
-  repoStore: { current: { repoPath: '/repo' } as { repoPath: string; initialProjectData?: InitialProjectData } },
-  repoRefresh: vi.fn(),
+const { repo, bindings, events, notify } = vi.hoisted(() => ({
+  repo: {
+    repoPath: '/repo',
+    initialProjectData: undefined as InitialProjectData | undefined,
+    refreshAll: vi.fn(),
+    syncRepo: vi.fn(),
+    dismissSyncProgress: vi.fn(),
+  },
   bindings: {
-    ListSessions: vi.fn(),
-    GetSessionConflicts: vi.fn(),
-    GetSessionConflictResolutionData: vi.fn(),
-    ShareSession: vi.fn(),
-    FinishSession: vi.fn(),
-    CancelSession: vi.fn(),
-    ResolveSessionConflictWithContent: vi.fn(),
-    ResolveSessionConflictWithDecisions: vi.fn(),
-    ResolveSessionConflictWithSide: vi.fn(),
+    GetProjectSession: vi.fn(), ShareSession: vi.fn(), FinishSession: vi.fn(),
+    CancelSession: vi.fn(), StartRestore: vi.fn(), SaveSessionChoice: vi.fn(),
   },
-  eventBus: { handlers: new Map<string, (event: { data: unknown }) => void>() },
+  events: new Map<string, () => void>(),
+  notify: { error: vi.fn(), info: vi.fn() },
 }));
 
-vi.mock('../../../context', () => ({
-  useRepo: () => ({ ...repoStore.current, refreshAll: repoRefresh }),
-}));
-
+vi.mock('../../../context', () => ({ useRepo: () => repo }));
+vi.mock('sonner', () => ({ toast: notify }));
 vi.mock('../../../../bindings/iofabrik/services/integrationsessionservice', () => bindings);
-
 vi.mock('../../../shared/runtime/events', () => ({
-  onEvent: (name: string, handler: (event: { data: unknown }) => void) => {
-    eventBus.handlers.set(name, handler);
-    return () => eventBus.handlers.delete(name);
+  onEvent: (name: string, handler: () => void) => {
+    events.set(name, handler);
+    return () => events.delete(name);
   },
 }));
 
-function session(state: string, sessionId = 'abc'): IntegrationSessionSnapshot {
-  return new IntegrationSessionSnapshot({ sessionId, state, updateKind: 'default-sync', targetBranch: 'main', active: true });
-}
-
-function conflicts(
-  scannedAt: number,
-  paths: string[],
-  sessionId = 'abc',
-): SessionConflictSnapshot {
-  return new SessionConflictSnapshot({
-    sessionId,
-    scannedAt,
-    entries: paths.map((path) => new ConflictQueueEntry({ path })),
+function draft(id = 'abc', path = 'logic.txt') {
+  return new IntegrationSessionSnapshot({
+    sessionId: id, updateKind: 'default-sync', state: 'needs-decisions', canChoose: true, cancelAction: 'draft',
+    blocksSave: true, outstanding: 1,
+    review: new SessionReview({ revision: 'stamp', selectedPath: path, files: [new SessionReviewFile({ path, conflicted: true })] }),
   });
 }
+const saved = new IntegrationSessionSnapshot({
+  sessionId: 'abc', updateKind: 'default-sync', state: 'updated', canShare: true, cancelAction: 'saved',
+  destinationOid: 'shared-tip', shareDestination: 'company/release', blocksSave: true,
+});
+const empty = new IntegrationSessionSnapshot();
+const restored = new IntegrationSessionSnapshot({
+  ...draft(), updateKind: 'restore', restoreOid: 'selected', state: 'ready', canFinish: true, outstanding: 0,
+});
 
-function Probe(): JSX.Element {
-  const { session: current, entries, isSaveBlocked } = useIntegrationSession();
-  return (
-    <div>
-      <span data-testid="state">{current?.state ?? ''}</span>
-      <span data-testid="paths">{entries.map((entry) => entry.path).join(',')}</span>
-      <span data-testid="save-blocked">{String(isSaveBlocked)}</span>
-    </div>
-  );
+let review: ReturnType<typeof useIntegrationSession>;
+function Probe() {
+  review = useIntegrationSession();
+  return <div>{review.session?.review?.selectedPath}</div>;
 }
 
-async function renderProvider(): Promise<void> {
-  await act(async () => {
-    render(
-      <IntegrationSessionProvider>
-        <Probe />
-      </IntegrationSessionProvider>,
-    );
-  });
+const tree = () => <IntegrationSessionProvider><Probe /></IntegrationSessionProvider>;
+async function mount() {
+  const view = render(tree());
+  await act(async () => {});
+  return view;
 }
 
 describe('IntegrationSessionProvider', () => {
   beforeEach(() => {
-    vi.clearAllMocks();
-    eventBus.handlers.clear();
-    repoStore.current = { repoPath: '/repo' };
-    bindings.ListSessions.mockResolvedValue([session('needs-decisions')]);
-    bindings.GetSessionConflicts.mockResolvedValue(conflicts(10, ['a.txt']));
-    bindings.GetSessionConflictResolutionData.mockResolvedValue({
-      success: true,
-      path: 'a.txt',
-      eligible: true,
-      base: { present: true },
-      current: { present: true },
-      incoming: { present: true },
-      regions: [],
-      hasFinalNewline: true,
+    vi.resetAllMocks();
+    events.clear();
+    repo.repoPath = '/repo';
+    repo.initialProjectData = undefined;
+    bindings.GetProjectSession.mockResolvedValue(draft());
+  });
+
+  it('uses the opening snapshot immediately, then reads once after subscribing', async () => {
+    repo.initialProjectData = { path: '/repo', files: [], session: draft('abc', 'opening.ACD') };
+    bindings.GetProjectSession.mockImplementation(async () => {
+      expect(events.has('integrationSession:changed')).toBe(true);
+      return draft();
     });
-    bindings.ShareSession.mockResolvedValue(new OperationResult({ success: true }));
-    bindings.FinishSession.mockResolvedValue(new OperationResult({ success: true }));
-    bindings.CancelSession.mockResolvedValue(new OperationResult({ success: true }));
-    bindings.ResolveSessionConflictWithContent.mockResolvedValue(new OperationResult({ success: true }));
-    bindings.ResolveSessionConflictWithDecisions.mockResolvedValue(new OperationResult({ success: true }));
-    bindings.ResolveSessionConflictWithSide.mockResolvedValue(new OperationResult({ success: true }));
-  });
-  it('adopts the live review and the files it is asking about', async () => {
-    await renderProvider();
-
-    expect(bindings.ListSessions).toHaveBeenCalledWith('/repo');
-    expect(screen.getByTestId('state')).toHaveTextContent('needs-decisions');
-    expect(screen.getByTestId('paths')).toHaveTextContent('a.txt');
+    const view = render(tree());
+    expect(screen.getByText('opening.ACD')).toBeInTheDocument();
+    expect(review.isSaveBlocked).toBe(true);
+    await screen.findByText('logic.txt');
+    view.rerender(tree());
+    expect(bindings.GetProjectSession).toHaveBeenCalledExactlyOnceWith('/repo');
+    expect(screen.getByText('logic.txt')).toBeInTheDocument();
   });
 
-  it('uses the opening snapshot immediately while rechecking recovery after subscribing', async () => {
-    bindings.ListSessions.mockReturnValue(new Promise(() => {}));
-    repoStore.current = {
-      repoPath: '/repo',
-      initialProjectData: {
-        path: '/repo', files: [], session: session('needs-decisions'), conflicts: conflicts(10, ['ready.ACD']),
-      },
-    };
-    await renderProvider();
-    expect(screen.getByTestId('state')).toHaveTextContent('needs-decisions');
-    expect(screen.getByTestId('paths')).toHaveTextContent('ready.ACD');
-    expect(screen.getByTestId('save-blocked')).toHaveTextContent('true');
-    expect(bindings.ListSessions).toHaveBeenCalledExactlyOnceWith('/repo');
-    expect(bindings.GetSessionConflicts).not.toHaveBeenCalled();
+  it('follows a save and close in another window without a local event', async () => {
+    await mount();
+    bindings.GetProjectSession.mockResolvedValue(saved);
+    await act(async () => { fireEvent.focus(window); });
+    expect(review.session).toBe(saved);
+    expect(screen.queryByText('logic.txt')).not.toBeInTheDocument();
+    bindings.GetProjectSession.mockResolvedValue(empty);
+    await act(async () => { fireEvent.focus(window); });
+    expect(review.session).toBeNull();
+    expect(review.isSaveBlocked).toBe(false);
   });
 
-  it('keeps newer recovery state when an unrelated repository context render reuses the opening snapshot', async () => {
-    bindings.ListSessions.mockReturnValue(new Promise(() => {}));
-    repoStore.current = {
-      repoPath: '/repo',
-      initialProjectData: {
-        path: '/repo', files: [], session: session('needs-decisions'), conflicts: conflicts(10, ['ready.ACD']),
-      },
-    };
-    const view = render(<IntegrationSessionProvider><Probe /></IntegrationSessionProvider>);
+  it('discards a stale read when an event requests a newer snapshot', async () => {
+    let finish!: (value: IntegrationSessionSnapshot) => void;
+    bindings.GetProjectSession.mockReturnValueOnce(new Promise(resolve => { finish = resolve; })).mockResolvedValue(saved);
+    await mount();
+    await act(async () => { events.get('integrationSession:changed')?.(); });
+    await act(async () => { finish(draft()); });
+    expect(review.session).toBe(saved);
+    expect(bindings.GetProjectSession).toHaveBeenCalledTimes(2);
+  });
+
+  it('drops old reads and session actions after changing projects', async () => {
+    let finishRead!: (value: IntegrationSessionSnapshot) => void;
+    let finishWrite!: (value: OperationResult) => void;
+    bindings.GetProjectSession.mockResolvedValueOnce(saved)
+      .mockReturnValueOnce(new Promise(resolve => { finishRead = resolve; })).mockResolvedValue(restored);
+    bindings.ShareSession.mockReturnValueOnce(new Promise(resolve => { finishWrite = resolve; }));
+    const view = await mount();
+    act(() => { void review.refresh(); void review.continueSync(); });
+    repo.repoPath = '/other';
+    await act(async () => { view.rerender(tree()); });
+    await act(async () => { finishRead(empty); finishWrite(new OperationResult({ success: true })); });
+    expect(review.session).toBe(restored);
+    expect(repo.refreshAll).not.toHaveBeenCalled();
+    expect(review.isBusy).toBe(false);
+    expect(bindings.GetProjectSession).toHaveBeenLastCalledWith('/other');
+  });
+
+  it.each(['save', 'share', 'cancel'])('rechecks after a dropped %s reply without repeating the action', async action => {
+    const initial = action === 'share' ? saved : restored;
+    bindings.GetProjectSession.mockResolvedValueOnce(initial).mockResolvedValue(empty);
+    const binding = action === 'save' ? bindings.FinishSession : action === 'share' ? bindings.ShareSession : bindings.CancelSession;
+    binding.mockRejectedValueOnce(new Error('reply lost'));
+    await mount();
     await act(async () => {
-      eventBus.handlers.get('integrationSession:changed')?.({ data: session('ready') });
+      if (action === 'save') await review.finishReview();
+      else if (action === 'share') await review.continueSync();
+      else await review.cancelReview('draft');
     });
-    expect(screen.getByTestId('state')).toHaveTextContent('ready');
-
-    repoStore.current = { ...repoStore.current };
-    view.rerender(<IntegrationSessionProvider><Probe /></IntegrationSessionProvider>);
-    expect(screen.getByTestId('state')).toHaveTextContent('ready');
-    expect(screen.getByTestId('paths')).toHaveTextContent('');
-    expect(bindings.ListSessions).toHaveBeenCalledTimes(1);
+    expect(binding).toHaveBeenCalledOnce();
+    expect(repo.refreshAll).toHaveBeenCalledOnce();
+    expect(review.session).toBeNull();
+    expect(review.isSaveBlocked).toBe(false);
   });
 
-  it('discovers recovery migrated after the opening snapshot but before subscription', async () => {
-    repoStore.current = {
-      repoPath: '/repo',
-      initialProjectData: { path: '/repo', files: [], session: null, conflicts: null },
-    };
-    bindings.ListSessions.mockImplementation(async () => {
-      expect(eventBus.handlers.has('integrationSession:changed')).toBe(true);
-      return [session('needs-decisions')];
+  it.each(['refused', 'lost'])('keeps another window’s Restore closed after a %s reply', async response => {
+    bindings.GetProjectSession.mockResolvedValueOnce(empty).mockResolvedValue(restored);
+    bindings.StartRestore.mockImplementation(async () => {
+      if (response === 'lost') throw new Error('reply lost');
+      return { success: false, error: 'Another review is active.' };
     });
-    await renderProvider();
-    expect(screen.getByTestId('state')).toHaveTextContent('needs-decisions');
-    expect(screen.getByTestId('paths')).toHaveTextContent('a.txt');
-    expect(screen.getByTestId('save-blocked')).toHaveTextContent('true');
+    await mount();
+    await act(async () => { expect(await review.startRestore('different')).toBe(false); });
+    expect(review.reviewOpen).toBe(false);
+    expect(review.session).toBe(restored);
+    expect(notify.error).toHaveBeenCalledOnce();
+    expect(bindings.StartRestore).toHaveBeenCalledOnce();
   });
 
-  it('keeps a newer session event when the post-subscription read finishes late', async () => {
-    repoStore.current = {
-      repoPath: '/repo',
-      initialProjectData: {
-        path: '/repo', files: [], session: session('needs-decisions'), conflicts: conflicts(10, ['ready.ACD']),
-      },
-    };
-    let finishReading!: (value: IntegrationSessionSnapshot[]) => void;
-    bindings.ListSessions.mockReturnValue(new Promise(resolve => { finishReading = resolve; }));
-    await renderProvider();
-    await act(async () => {
-      eventBus.handlers.get('integrationSession:changed')?.({ data: session('ready') });
-      finishReading([session('needs-decisions')]);
+  it.each([true, false])('opens an isolated restore after preparation, including a lost reply (%s)', async dropped => {
+    bindings.GetProjectSession.mockResolvedValueOnce(empty).mockResolvedValue(restored);
+    bindings.StartRestore.mockImplementation(async () => {
+      if (dropped) throw new Error('reply lost');
+      return { success: true };
     });
-    expect(screen.getByTestId('state')).toHaveTextContent('ready');
-    expect(screen.getByTestId('paths')).toHaveTextContent('');
-  });
-
-  it('ignores retired feature Update records without blocking Save', async () => {
-    bindings.ListSessions.mockResolvedValue([
-      new IntegrationSessionSnapshot({ sessionId: 'old-update', updateKind: 'feature-update', state: 'needs-decisions', active: true }),
-    ]);
-    await renderProvider();
-    expect(screen.getByTestId('state')).toHaveTextContent('');
-    expect(screen.getByTestId('save-blocked')).toHaveTextContent('false');
-    expect(bindings.GetSessionConflicts).not.toHaveBeenCalled();
-  });
-
-  it('adopts a recovery published after asynchronous startup migration', async () => {
-    bindings.ListSessions.mockResolvedValue([]);
-    await renderProvider();
-    const recovered = new IntegrationSessionSnapshot({
-      sessionId: 'recovery', updateKind: 'merge-recovery', state: 'needs-decisions', active: true,
-      sourceBranch: 'feature', targetBranch: 'main',
-    });
-    bindings.ListSessions.mockResolvedValue([recovered]);
-    bindings.GetSessionConflicts.mockResolvedValue(conflicts(11, ['second.txt'], 'recovery'));
-    await act(async () => { eventBus.handlers.get('integrationSession:changed')?.({ data: recovered }); });
-    expect(screen.getByTestId('state')).toHaveTextContent('needs-decisions');
-    expect(screen.getByTestId('paths')).toHaveTextContent('second.txt');
-    expect(screen.getByTestId('save-blocked')).toHaveTextContent('true');
-  });
-
-  it('finishes a staged recovery locally and refreshes the project', async () => {
-    bindings.ListSessions.mockResolvedValue([new IntegrationSessionSnapshot({
-      sessionId: 'recovery', updateKind: 'merge-recovery', state: 'ready', active: true,
-    })]);
-    function FinishAction(): JSX.Element {
-      const { finishRecovery } = useIntegrationSession();
-      return <button onClick={() => void finishRecovery()}>Finish merge</button>;
-    }
-    await act(async () => { render(<IntegrationSessionProvider><Probe /><FinishAction /></IntegrationSessionProvider>); });
-    expect(screen.getByTestId('save-blocked')).toHaveTextContent('true');
-    bindings.FinishSession.mockImplementation(async () => {
-      bindings.ListSessions.mockResolvedValue([]);
-      return new OperationResult({ success: true });
-    });
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Finish merge' })); });
-    expect(bindings.FinishSession).toHaveBeenCalledExactlyOnceWith('recovery');
+    await mount();
+    await act(async () => { expect(await review.startRestore('selected')).toBe(true); });
+    expect(bindings.StartRestore).toHaveBeenCalledExactlyOnceWith('/repo', 'selected');
+    expect(review.reviewOpen).toBe(true);
+    expect(review.isSaveBlocked).toBe(true);
+    expect(bindings.FinishSession).not.toHaveBeenCalled();
+    await act(async () => { await review.continueSync(); await review.sync(); });
     expect(bindings.ShareSession).not.toHaveBeenCalled();
-    expect(repoRefresh).toHaveBeenCalledOnce();
-    expect(screen.getByTestId('state')).toBeEmptyDOMElement();
-    expect(screen.getByTestId('save-blocked')).toHaveTextContent('false');
+    expect(repo.syncRepo).not.toHaveBeenCalled();
   });
 
-  it('ignores a review that is already over', async () => {
-    bindings.ListSessions.mockResolvedValue([session('shared'), session('cancelled', 'def')]);
-    await renderProvider();
-
-    expect(screen.getByTestId('state')).toHaveTextContent('');
-    expect(bindings.GetSessionConflicts).not.toHaveBeenCalled();
+  it('reports an already undone save without opening a review', async () => {
+    bindings.GetProjectSession.mockResolvedValue(empty);
+    bindings.StartRestore.mockResolvedValue({ success: true, message: 'Already restored' });
+    await mount();
+    await act(async () => { expect(await review.startRestore('selected')).toBe(true); });
+    expect(review.reviewOpen).toBe(false);
+    expect(notify.info).toHaveBeenCalledWith('Already restored');
   });
 
-  it('hides an updated session whose completed revision is no longer current', async () => {
-    bindings.ListSessions.mockResolvedValue([
-      new IntegrationSessionSnapshot({
-        sessionId: 'abc',
-        state: 'updated',
-        active: false,
-      }),
-    ]);
-
-    await renderProvider();
-
-    expect(screen.getByTestId('state')).toHaveTextContent('');
+  it('blocks stale writes when the owner cannot be read and resumes after refresh', async () => {
+    bindings.GetProjectSession.mockResolvedValueOnce(saved).mockResolvedValueOnce({ error: 'Open the original working copy.', blocksSave: true });
+    await mount();
+    await act(async () => { await review.refresh(); });
+    expect(review.readError).toContain('original working copy');
+    expect(review.isSaveBlocked).toBe(true);
+    await act(async () => { await review.continueSync(); });
+    expect(bindings.ShareSession).not.toHaveBeenCalled();
+    await act(async () => { await review.refresh(); });
+    expect(review.readError).toBe('');
+    expect(review.session?.review?.selectedPath).toBe('logic.txt');
   });
 
-  it('keeps Save Changes blocked while a failed interrupted Sync needs recovery', async () => {
-    bindings.ListSessions.mockResolvedValue([session('failed')]);
-
-    await renderProvider();
-
-    expect(screen.getByTestId('state')).toHaveTextContent('failed');
-    expect(screen.getByTestId('save-blocked')).toHaveTextContent('true');
+  it('requires confirmation to reconnect a first publication', async () => {
+    bindings.GetProjectSession.mockResolvedValue(new IntegrationSessionSnapshot({ ...saved, destinationOid: '' }));
+    await mount();
+    await act(async () => { await review.sync(); });
+    expect(review.reviewOpen).toBe(true);
+    expect(bindings.ShareSession).not.toHaveBeenCalled();
+    expect(repo.syncRepo).not.toHaveBeenCalled();
   });
 
-  it('routes session state to the newly opened project', async () => {
-    bindings.ListSessions.mockImplementation(async (repoPath: string) => (
-      repoPath === '/other'
-        ? [session('updated', 'def')]
-        : [session('needs-decisions', 'abc')]
-    ));
-
-    let rendered: ReturnType<typeof render>;
+  it('uses the action flags even when a session appears ready', async () => {
+    bindings.GetProjectSession.mockResolvedValue(new IntegrationSessionSnapshot({
+      ...restored, canFinish: false, canChoose: false, cancelAction: 'ended',
+    }));
+    await mount();
     await act(async () => {
-      rendered = render(
-        <IntegrationSessionProvider>
-          <Probe />
-        </IntegrationSessionProvider>,
-      );
+      await review.finishReview();
+      await review.saveChoice('stamp', 'logic.txt', 'current', '');
+      await review.cancelReview('draft');
     });
-    expect(screen.getByTestId('state')).toHaveTextContent('needs-decisions');
-
-    repoStore.current = { repoPath: '/other' };
-    await act(async () => {
-      rendered.rerender(
-        <IntegrationSessionProvider>
-          <Probe />
-        </IntegrationSessionProvider>,
-      );
-    });
-
-    expect(bindings.ListSessions).toHaveBeenLastCalledWith('/other');
-    expect(screen.getByTestId('state')).toHaveTextContent('updated');
-
-    await act(async () => {
-      eventBus.handlers.get('integrationSession:conflicts')?.({ data: conflicts(30, ['old.txt'], 'abc') });
-    });
-    expect(screen.getByTestId('paths')).toHaveTextContent('');
-  });
-
-  it('drops an old project response that finishes after project switching', async () => {
-    let resolveOldProject: ((sessions: IntegrationSessionSnapshot[]) => void) | undefined;
-    bindings.ListSessions.mockImplementation((repoPath: string) => {
-      if (repoPath === '/repo') {
-        return new Promise<IntegrationSessionSnapshot[]>((resolve) => {
-          resolveOldProject = resolve;
-        });
-      }
-      return Promise.resolve([session('updated', 'def')]);
-    });
-
-    let rendered: ReturnType<typeof render>;
-    await act(async () => {
-      rendered = render(
-        <IntegrationSessionProvider>
-          <Probe />
-        </IntegrationSessionProvider>,
-      );
-    });
-
-    repoStore.current = { repoPath: '/other' };
-    await act(async () => {
-      rendered.rerender(
-        <IntegrationSessionProvider>
-          <Probe />
-        </IntegrationSessionProvider>,
-      );
-    });
-    expect(screen.getByTestId('state')).toHaveTextContent('updated');
-
-    await act(async () => {
-      resolveOldProject?.([session('needs-decisions', 'abc')]);
-    });
-
-    expect(screen.getByTestId('state')).toHaveTextContent('updated');
-    expect(screen.getByTestId('paths')).toHaveTextContent('');
-  });
-
-  it('does not let an old project action clear or act on the new project session', async () => {
-    let resolveOldShare: ((result: OperationResult) => void) | undefined;
-    bindings.ListSessions.mockImplementation(async (repoPath: string) => (
-      repoPath === '/other'
-        ? [session('updated', 'def')]
-        : [session('updated', 'abc')]
-    ));
-    bindings.ShareSession.mockImplementation((sessionId: string) => {
-      if (sessionId === 'abc') {
-        return new Promise<OperationResult>((resolve) => {
-          resolveOldShare = resolve;
-        });
-      }
-      return Promise.resolve(new OperationResult({ success: true }));
-    });
-
-    function ShareAction(): JSX.Element {
-      const { continueSync } = useIntegrationSession();
-      return <button type="button" onClick={() => void continueSync()}>share current</button>;
-    }
-
-    let rendered: ReturnType<typeof render>;
-    await act(async () => {
-      rendered = render(
-        <IntegrationSessionProvider>
-          <Probe />
-          <ShareAction />
-        </IntegrationSessionProvider>,
-      );
-    });
-    fireEvent.click(screen.getByText('share current'));
-
-    repoStore.current = { repoPath: '/other' };
-    await act(async () => {
-      rendered.rerender(
-        <IntegrationSessionProvider>
-          <Probe />
-          <ShareAction />
-        </IntegrationSessionProvider>,
-      );
-    });
-    expect(screen.getByTestId('state')).toHaveTextContent('updated');
-
-    await act(async () => {
-      resolveOldShare?.(new OperationResult({ success: true }));
-    });
-    expect(screen.getByTestId('state')).toHaveTextContent('updated');
-
-    fireEvent.click(screen.getByText('share current'));
-    await act(async () => {});
-    expect(bindings.ShareSession).toHaveBeenNthCalledWith(1, 'abc');
-    expect(bindings.ShareSession).toHaveBeenNthCalledWith(2, 'def');
-  });
-
-  it('applies newer scans and drops stale ones and those for another review', async () => {
-    await renderProvider();
-
-    await act(async () => {
-      eventBus.handlers.get('integrationSession:conflicts')?.({ data: conflicts(20, ['b.txt']) });
-    });
-    expect(screen.getByTestId('paths')).toHaveTextContent('b.txt');
-
-    await act(async () => {
-      eventBus.handlers.get('integrationSession:conflicts')?.({ data: conflicts(15, ['old.txt']) });
-    });
-    expect(screen.getByTestId('paths')).toHaveTextContent('b.txt');
-
-    await act(async () => {
-      eventBus.handlers.get('integrationSession:conflicts')?.({ data: conflicts(30, ['other.txt'], 'zzz') });
-    });
-    expect(screen.getByTestId('paths')).toHaveTextContent('b.txt');
-  });
-
-  it('re-reads when a state change arrives for a review it does not know', async () => {
-    await renderProvider();
-    bindings.ListSessions.mockResolvedValue([session('updated', 'def')]);
-
-    await act(async () => {
-      eventBus.handlers.get('integrationSession:changed')?.({ data: session('updated', 'def') });
-    });
-
-    expect(screen.getByTestId('state')).toHaveTextContent('updated');
-    expect(screen.getByTestId('paths')).toHaveTextContent('');
-  });
-
-  it('continues and cancels the Sync it is showing', async () => {
-    function Actions(): JSX.Element {
-      const { continueSync, cancelSync } = useIntegrationSession();
-      return (
-        <div>
-          <button type="button" onClick={() => void continueSync()}>share</button>
-          <button type="button" onClick={() => void cancelSync()}>cancel</button>
-        </div>
-      );
-    }
-
-    await act(async () => {
-      render(
-        <IntegrationSessionProvider>
-          <Actions />
-        </IntegrationSessionProvider>,
-      );
-    });
-
-    await act(async () => {
-      screen.getByText('share').click();
-    });
-    expect(bindings.ShareSession).toHaveBeenCalledWith('abc');
-    expect(repoRefresh).toHaveBeenCalledTimes(1);
-
-    await act(async () => {
-      screen.getByText('cancel').click();
-    });
-    expect(bindings.CancelSession).toHaveBeenCalledWith('abc');
-  });
-
-  it('loads and resolves conflict files through the active session', async () => {
-    function Actions(): JSX.Element {
-      const {
-        loadConflictResolutionData,
-        resolveConflictWithDecisions,
-        resolveConflictWithContent,
-        resolveConflictWithSide,
-      } = useIntegrationSession();
-      return (
-        <div>
-          <button type="button" onClick={() => void loadConflictResolutionData('a.txt')}>load</button>
-          <button
-            type="button"
-            onClick={() => void resolveConflictWithDecisions('a.txt', 'token', {
-              region: { mode: 'block', side: 'current' },
-            })}
-          >
-            decide
-          </button>
-          <button
-            type="button"
-            onClick={() => void resolveConflictWithContent('a.txt', 'token', 'resolved')}
-          >
-            compose
-          </button>
-          <button type="button" onClick={() => void resolveConflictWithSide('a.txt', 'mine')}>side</button>
-        </div>
-      );
-    }
-
-    await act(async () => {
-      render(
-        <IntegrationSessionProvider>
-          <Actions />
-        </IntegrationSessionProvider>,
-      );
-    });
-
-    await act(async () => {
-      screen.getByText('load').click();
-      screen.getByText('decide').click();
-      screen.getByText('compose').click();
-      screen.getByText('side').click();
-    });
-
-    expect(bindings.GetSessionConflictResolutionData).toHaveBeenCalledWith('abc', 'a.txt');
-    expect(bindings.ResolveSessionConflictWithDecisions).toHaveBeenCalledWith(
-      'abc',
-      'a.txt',
-      'token',
-      [{ regionId: 'region', mode: 'block', side: 'current' }],
-    );
-    expect(bindings.ResolveSessionConflictWithContent).toHaveBeenCalledWith(
-      'abc',
-      'a.txt',
-      'token',
-      'resolved',
-    );
-    expect(bindings.ResolveSessionConflictWithSide).toHaveBeenCalledWith('abc', 'a.txt', 'mine');
+    expect(bindings.FinishSession).not.toHaveBeenCalled();
+    expect(bindings.SaveSessionChoice).not.toHaveBeenCalled();
+    expect(bindings.CancelSession).not.toHaveBeenCalled();
   });
 });

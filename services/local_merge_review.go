@@ -151,6 +151,12 @@ func (s *IntegrationSessionService) ApplyLocalMergeReview(repoPath, reviewID str
 	if completed != nil {
 		return *completed
 	}
+	// A Sync draft also reserves sibling working copies between user actions.
+	unlock, err := s.beginProjectWrite(repoPath)
+	if err != nil {
+		return localMergeStatus("blocked", "operation_in_progress", err.Error())
+	}
+	defer unlock()
 	runner := s.git.forMergeRead()
 	if status := s.checkLocalMerge(draft, draft.prepared.Tree); status.State != "ready" {
 		return status
@@ -166,7 +172,7 @@ func (s *IntegrationSessionService) ApplyLocalMergeReview(repoPath, reviewID str
 		}
 		status = localMergeStatus("noop", "", "The reviewed result has no changes to save.")
 	} else {
-		message := integrationResultMessage(integrationSession{SourceRef: draft.sourceRef, DestinationRef: draft.targetRef, MergeMode: integrationModeSquash})
+		message := fmt.Sprintf("Squashed changes from %s into %s", draft.review.SourceBranch, draft.review.TargetBranch)
 		commit := runner.RunGit(draft.repoPath, "commit-tree", tree, "-p", draft.review.TargetRevision, "-m", message)
 		if !commit.Success || strings.TrimSpace(commit.Stdout) == "" {
 			return localMergeStatus("error", "commit_failed", "The result could not be saved. Check your Git author settings and try again.")
@@ -331,17 +337,18 @@ func (s *IntegrationSessionService) checkLocalMerge(d *localMergeDraft, resultTr
 		return unavailable()
 	}
 	defer read.closeLocalRead()
-	// Sync can still own the saved branch after Git removes MERGE_HEAD.
-	// Apply checks again under the same repository lock as Continue Sync.
-	sessions, err := s.store.list()
+	// Status and Apply must agree on the active Sync, including one in
+	// a sibling working copy. Apply also holds the writer reservation.
+	identity, err := repositoryIdentity(runner, d.repoPath)
 	if err != nil {
 		return unavailable()
 	}
-	identity := repositoryLockKey(runner, d.repoPath)
-	for _, session := range sessions {
-		if session.RepositoryCommonDir == identity && sessionIsDefaultSync(session) && integrationSessionIsUsable(session) {
-			return inProgress()
-		}
+	active, err := s.store.active(identity)
+	if err != nil {
+		return unavailable()
+	}
+	if active.SessionID != "" {
+		return inProgress()
 	}
 	if state := read.GetMergeState(d.repoPath); state.StuckType != "" {
 		return inProgress()
@@ -353,11 +360,11 @@ func (s *IntegrationSessionService) checkLocalMerge(d *localMergeDraft, resultTr
 	if status.Stdout != "" && !localMergeHasOnlyUnchangedLFSPayloads(ctx, read, d.repoPath, status.Stdout) {
 		return dirty()
 	}
-	hidden := localMergeHiddenStatus(read, d.repoPath, d.review.SourceRevision)
+	hidden := reviewHiddenStatus(read, d.repoPath, d.review.SourceRevision)
 	if !hidden.Success {
 		return unavailable()
 	}
-	if hidden.Stdout != "" && !localMergeHasOnlyUnchangedLFSPayloads(ctx, read, d.repoPath, hidden.Stdout) {
+	if hidden.Stdout != "" {
 		return dirty()
 	}
 	occupied, err := d.targetInUse(runner)
@@ -425,8 +432,8 @@ func (d *localMergeDraft) targetInUse(runner *CommandRunner) (bool, error) {
 // Git status trusts assume-unchanged and skip-worktree. When either is set,
 // recheck against the saved tree with a fresh index in this private read view.
 // Intentionally absent sparse paths need no working copy.
-func localMergeHiddenStatus(read *GitService, repo, revision string) CommandResult {
-	list := read.runner.RunGit(repo, "ls-files", "-v", "-z")
+func reviewHiddenStatus(git *GitService, repo, revision string) CommandResult {
+	list := git.runner.RunGit(repo, "ls-files", "-v", "-z")
 	if !list.Success {
 		return list
 	}
@@ -446,6 +453,14 @@ func localMergeHiddenStatus(read *GitService, repo, revision string) CommandResu
 	if !hidden && len(skipped) == 0 {
 		return CommandResult{Success: true}
 	}
+	ctx := context.Background()
+	read, err := git.forLocalRead(ctx, repo)
+	if err != nil {
+		return CommandResult{Error: err.Error()}
+	}
+	if read != git {
+		defer read.closeLocalRead()
+	}
 	view := read.runner.readView
 	view.index = filepath.Join(view.directory, "check-index")
 	if result := read.runner.RunGit(repo, "read-tree", "--no-sparse-checkout", revision); !result.Success {
@@ -460,6 +475,9 @@ func localMergeHiddenStatus(read *GitService, repo, revision string) CommandResu
 			}
 		}
 		result.Stdout = changes.String()
+	}
+	if result.Success && result.Stdout != "" && localMergeHasOnlyUnchangedLFSPayloads(ctx, read, repo, result.Stdout) {
+		result.Stdout = ""
 	}
 	return result
 }
@@ -588,15 +606,12 @@ func writeReviewedTree(runner *CommandRunner, repo, original string, expected ma
 		return "", failure
 	}
 	defer os.RemoveAll(dir)
-	index := *runner
-	index.indexFile = filepath.Join(dir, "index")
-	// Git still runs the project's post-index-change hook for an alternate index.
-	hooks := "core.hooksPath=" + filepath.ToSlash(dir)
-	if !index.RunGit(repo, "-c", hooks, "-c", "core.sparseCheckout=false", "read-tree", original).Success ||
-		!index.RunGitWithStdin(repo, removed.String()+added.String(), "-c", hooks, "-c", "core.ignoreCase=false", "update-index", "-z", "--index-info").Success {
+	index := runner.forReviewIndex(dir)
+	if !index.RunGit(repo, "-c", "core.sparseCheckout=false", "read-tree", original).Success ||
+		!index.RunGitWithStdin(repo, removed.String()+added.String(), "-c", "core.ignoreCase=false", "update-index", "-z", "--index-info").Success {
 		return "", failure
 	}
-	result := index.RunGit(repo, "-c", hooks, "write-tree")
+	result := index.RunGit(repo, "write-tree")
 	tree := strings.TrimSpace(result.Stdout)
 	if !result.Success || tree == "" {
 		return "", failure

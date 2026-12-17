@@ -3,101 +3,150 @@ package services
 import (
 	"fmt"
 	"strings"
-	"time"
 )
 
-func sessionIsMergeRecovery(session integrationSession) bool {
-	return session.UpdateKind == integrationKindMergeRecovery
+// Aborting and repeating the same merge can reproduce every stage and byte.
+// The original operation file must still be in place, including after restart.
+func mergeIdentity(runner gitAdminPathRunner, repo string) (string, error) {
+	name, err := gitAdminPath(runner, repo, "MERGE_HEAD")
+	if err != nil {
+		return "", err
+	}
+	return operationFileIdentity(name)
 }
 
-func sessionUsesOpenProject(session integrationSession) bool {
-	return sessionIsDefaultSync(session) || sessionIsMergeRecovery(session)
-}
-
-// validateRecoveryMerge uses the captured revisions, never a newly selected
-// destination. In particular, the receiving branch is SourceRef in old Update
-// records. Do not let recovery resolve or abort a different merge.
+// Validate the exact merge opened by this Sync before continuing or restoring it.
 func validateRecoveryMerge(runner gitAdminPathRunner, session integrationSession) error {
 	repo := session.OpenProjectPath
+	if session.MergeIdentity != "" {
+		if identity, err := mergeIdentity(runner, repo); err != nil || identity != session.MergeIdentity {
+			return fmt.Errorf(reviewChanged)
+		}
+	}
 	branch := strings.TrimSpace(runner.RunGit(repo, "symbolic-ref", "--quiet", "HEAD").Stdout)
 	head := strings.TrimSpace(runner.RunGit(repo, "rev-parse", "--verify", "HEAD^{commit}").Stdout)
 	heads, err := readMergeHeads(runner, repo)
 	if err != nil || !strings.HasPrefix(session.SourceRef, "refs/heads/") || branch != session.SourceRef ||
-		head == "" || head != session.FeatureOIDBeforeMerge || len(heads) != 1 || heads[0] != session.RemoteDestinationOID {
+		head == "" || head != session.SourceOID || len(heads) != 1 || heads[0] != session.RemoteDestinationOID {
 		return fmt.Errorf("This project no longer matches the interrupted merge. Reopen the original project and check its recovery options.")
 	}
 	return nil
 }
 
-// reconcileMergeRecovery reads only Git state. Even a fully staged merge waits
-// for an explicit Finish action; startup never commits the user's decisions.
-func reconcileMergeRecovery(runner gitAdminPathRunner, session integrationSession) integrationSession {
+// A successful save and a restart after commit must prove the same result.
+func verifiedReviewCommit(git gitAdminPathRunner, session integrationSession, tip string) bool {
+	repo := session.OpenProjectPath
+	parents := git.RunGit(repo, "rev-list", "--parents", "-n", "1", tip)
+	tree := git.RunGit(repo, "rev-parse", "--verify", tip+"^{tree}")
+	want := tip + " " + session.SourceOID
+	if !session.isRestore() {
+		want += " " + session.RemoteDestinationOID
+	}
+	return parents.Success && strings.TrimSpace(parents.Stdout) == want &&
+		tree.Success && strings.TrimSpace(tree.Stdout) == session.PreparedTree
+}
+
+// Startup only recognizes completed work. Never start, finish, restore or
+// share a prepared Sync automatically.
+func reconcilePreparedSync(git gitAdminPathRunner, session integrationSession) integrationSession {
+	if session.State == integrationStateUpdated {
+		return session
+	}
+	repo := session.OpenProjectPath
 	session.Error = ""
-	// A crash can happen after commit but before the completed record is saved.
-	// Recognize only the exact captured merge, without publishing or moving refs.
-	heads, err := readMergeHeads(runner, session.OpenProjectPath)
-	if err == nil && len(heads) == 0 {
-		branch := strings.TrimSpace(runner.RunGit(session.OpenProjectPath, "symbolic-ref", "--quiet", "HEAD").Stdout)
-		parents := strings.Fields(runner.RunGit(session.OpenProjectPath, "rev-list", "--parents", "-n", "1", "HEAD").Stdout)
-		if branch == session.SourceRef && len(parents) == 3 && parents[1] == session.FeatureOIDBeforeMerge && parents[2] == session.RemoteDestinationOID {
-			session.State, session.FeatureOIDAfterMerge, session.ResultOID = integrationStateCompleted, parents[0], parents[0]
-			session.UpdatedAt = time.Now().Unix()
+	recoverReviewLock(git, session)
+	if session.Cancelling {
+		// The pending tree now describes cancellation, never a new save.
+		return session
+	}
+	if session.State == integrationStateApplying {
+		branch := git.RunGit(repo, "symbolic-ref", "-q", "HEAD")
+		head := git.RunGit(repo, "rev-parse", "--verify", "HEAD^{commit}")
+		tip := strings.TrimSpace(head.Stdout)
+		if !branch.Success || strings.TrimSpace(branch.Stdout) != session.SourceRef || !head.Success {
+			session.Error = reviewChanged
 			return session
 		}
+		if session.Plan.FastForward {
+			if tip == session.RemoteDestinationOID {
+				session.FeatureOIDAfterMerge, session.State = tip, integrationStateUpdated
+				session.PreparedIndex, session.PreparedFiles = "", nil
+			} else if err := validateSessionReview(git, session); err != nil {
+				session.Error = err.Error()
+			}
+			return session
+		}
+		if session.Review == nil || session.PreparedTree == "" {
+			session.Error = reviewUnreadable
+			return session
+		}
+		if !session.isRestore() && session.MergeIdentity == "" && mergeInProgress(git, repo) {
+			if err := bindPreparedMerge(git, &session); err != nil {
+				session.Error = err.Error()
+				return session
+			}
+		}
+		if (session.isRestore() || session.MergeIdentity != "") && session.PreparedIndex == "" && !mergeInProgress(git, repo) {
+			if verifiedReviewCommit(git, session, tip) {
+				session.FeatureOIDAfterMerge, session.State = tip, integrationStateUpdated
+				return session
+			}
+		}
+		if session.PreparedIndex != "" && (session.isRestore() && validateReviewOrigin(git, session) == nil || session.MergeIdentity != "" && validateRecoveryMerge(git, session) == nil) {
+			// A crash can land after installing the index and before saving
+			// its new stamp. Recognize only the selected tree and clean files.
+			if tree := git.RunGit(repo, "write-tree"); tree.Success && strings.TrimSpace(tree.Stdout) == session.PreparedTree {
+				if stamp, err := reviewRevision(git, repo); err == nil {
+					session.PreparedIndex, session.PreparedFiles = "", nil
+					session.Review.Revision = stamp
+				}
+			}
+		}
 	}
-	if err := validateRecoveryMerge(runner, session); err != nil {
-		session.State, session.Error = integrationStateFailed, err.Error()
-	} else if entries := runner.RunGit(session.OpenProjectPath, "ls-files", "--unmerged", "-z"); !entries.Success {
-		session.State = integrationStateFailed
-		session.Error = "Couldn't read the remaining file decisions. Close and reopen the project, then try again."
-	} else if entries.Stdout != "" {
-		session.State = integrationStateNeedsDecisions
-	} else {
-		session.State = integrationStateReady
+	if err := validateSessionReview(git, session); err != nil {
+		session.Error = err.Error()
 	}
-	session.UpdatedAt = time.Now().Unix()
 	return session
 }
 
-func (s *IntegrationSessionService) finishMergeRecovery(sessionID string) OperationResult {
-	session, err := s.store.load(sessionID)
-	if err != nil {
-		return failedOp("This review is no longer available. Refresh the project and check its status.")
+// When the original index is still installed, its checkpoint already proves
+// both versions of each file. Otherwise record the reverse checkout before
+// writing the first original file. A retry may only finish cancellation.
+func (s *IntegrationSessionService) beginCheckoutCancellation(session *integrationSession) error {
+	if session.Cancelling {
+		return nil
 	}
-	release := sharedRepositoryCoordinator.lockRepo(session.OpenProjectPath)
-	defer release()
-	session, err = s.store.load(sessionID)
-	if err != nil || !sessionIsMergeRecovery(session) {
-		return failedOp("This review is no longer available. Refresh the project and check its status.")
+	session.Cancelling = true
+	session.Error = ""
+	repo := session.OpenProjectPath
+	if session.PreparedIndex != "" && reviewIndexDigest(s.git, repo) == session.PreparedIndex {
+		if err := s.store.save(*session); err != nil {
+			return fmt.Errorf(reviewUnreadable)
+		}
+		return nil
 	}
-	if session.State != integrationStateReady && session.State != integrationStateFailed {
-		return failedOp("Finish the remaining file decisions before saving this merge.")
+	tree := localMergeRevision(s.git, repo, session.SourceOID, "tree")
+	if tree == "" {
+		return fmt.Errorf(reviewUnreadable)
 	}
-	if err := s.completeOpenProjectMerge(&session); err != nil {
-		session.State, session.Error = integrationStateFailed, err.Error()
+	if err := checkReviewCheckout(s.git, repo, tree); err != nil {
+		return err
 	}
-	if err := s.store.save(session); err != nil {
-		return failedOp("Couldn't save the recovery status. Close and reopen the project before continuing.")
-	}
-	s.publishMutation(session.OpenProjectPath)
-	s.emit(session)
-	if session.Error != "" {
-		return failedOp(session.Error)
-	}
-	return successOp("The recovered merge is saved on this computer. Use Sync when you are ready to share it.")
+	return s.checkpointCheckout(session, tree)
 }
 
-func recoveryMessage(state string) string {
-	switch state {
-	case integrationStateNeedsDecisions:
-		return "Finish the remaining file decisions for the interrupted merge. The result will be saved on this computer."
-	case integrationStateReady:
-		return "Your file decisions are ready. Choose Finish merge to save the result on this computer."
-	case integrationStateCommitting:
-		return "Saving the recovered merge. Keep this project open until it finishes."
-	case integrationStateCompleted:
-		return "The recovered merge is saved on this computer. Use Sync when you are ready to share it."
-	default:
-		return "The interrupted merge needs attention. Review the project before continuing."
+func (s *IntegrationSessionService) closeLocalReview(session integrationSession, message string) OperationResult {
+	if err := s.store.delete(session.SessionID); err != nil {
+		return failedOp("Could not close the review. Reopen the project and check its saved history.")
 	}
+	session.State = integrationStateCancelled
+	s.emit(session)
+	s.publishMutation(session.OpenProjectPath)
+	return successOp(message)
+}
+
+// mergeInProgress reports whether the open project is mid-merge, i.e. MERGE_HEAD
+// exists.
+func mergeInProgress(runner gitAdminPathRunner, repoPath string) bool {
+	return runner.RunGit(repoPath, "rev-parse", "--verify", "--quiet", "MERGE_HEAD").Success
 }

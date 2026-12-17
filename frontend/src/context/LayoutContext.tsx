@@ -87,9 +87,6 @@ interface LayoutContextValue {
   closeExplorerTab: (tabId: string) => void;
   setActiveExplorerTab: (tabId: string) => void;
   registerPlcReview: (tabId: string, repoPath: string) => () => void;
-  explorerMergeModalOpen: boolean;
-  setExplorerMergeModalOpen: (open: boolean) => void;
-  openExplorerMergeModal: () => void;
   localMergeReviewProject: string | null | undefined;
   openLocalMergeReview: (projectPath: string) => void;
   closeLocalMergeReview: () => void;
@@ -280,7 +277,6 @@ export function LayoutProvider({ children, readPersistedSettings = true, initial
   // Explorer tabs state - file browser is always the first (pinned) tab
   const [explorerTabs, setExplorerTabs] = useState<ExplorerTab[]>([FILE_BROWSER_TAB]);
   const [activeExplorerTab, setActiveExplorerTab] = useState<string>(FILE_BROWSER_TAB.id);
-  const [explorerMergeModalOpen, setExplorerMergeModalOpen] = useState(false);
   const plcReviews = useRef(new Map<string, Map<symbol, string>>());
 
   const normalizePath = useCallback((path: string): string => path.replace(/\\/g, '/'), []);
@@ -408,10 +404,6 @@ export function LayoutProvider({ children, readPersistedSettings = true, initial
     });
   }, []);
 
-  const openExplorerMergeModal = useCallback(() => {
-    setExplorerMergeModalOpen(true);
-  }, []);
-
   // Keep explorer previews/diffs in sync with repository operations and external edits.
   useEffect(() => {
     const handleCloseAll = () => {
@@ -481,9 +473,6 @@ export function LayoutProvider({ children, readPersistedSettings = true, initial
     closeExplorerTab,
     setActiveExplorerTab,
     registerPlcReview,
-    explorerMergeModalOpen,
-    setExplorerMergeModalOpen,
-    openExplorerMergeModal,
     localMergeReviewProject,
     openLocalMergeReview,
     closeLocalMergeReview,
@@ -512,8 +501,6 @@ export function LayoutProvider({ children, readPersistedSettings = true, initial
     openExplorerTab,
     closeExplorerTab,
     registerPlcReview,
-    explorerMergeModalOpen,
-    openExplorerMergeModal,
     localMergeReviewProject,
     openLocalMergeReview,
     closeLocalMergeReview,

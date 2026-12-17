@@ -7,18 +7,20 @@ import TopBar from './TopBar';
 import ActivityBar from './ActivityBar';
 import Sidebar, { SidebarPanel } from './Sidebar';
 import MainArea, { MainPanel } from './MainArea';
+import { useIntegrationSession } from '../../features/integration';
 import GitHubStatusBanner from './GitHubStatusBanner';
 import NonGitFolderPromptModal from './NonGitFolderPromptModal';
 import AdditionalPackagesModal from './AdditionalPackagesModal';
 import GitIdentityPromptModal from './GitIdentityPromptModal';
 import ProjectDefaultBranchModal from './ProjectDefaultBranchModal';
-import DefaultBranchSyncConfirmModal from './DefaultBranchSyncConfirmModal';
+import SyncConfirmModal from './SyncConfirmModal';
 import PreviewGenerationNotification from './PreviewGenerationNotification';
 import ProjectLoadingWorkspace from './ProjectLoadingWorkspace';
 
 // Mounted only while open so the merge/conflict bundle (including the ladder
 // visualizer) is fetched on demand and unrelated repo updates cannot re-render it.
-const ExplorerMergeModal = lazy(() => import('../../features/merge/components/ExplorerMergeModal'));
+const SessionConflictResolver = lazy(() => import('../../features/integration/components/SessionConflictResolver'));
+const SyncReviewModal = lazy(() => import('../../features/integration/components/SyncReviewModal'));
 const LocalMergeReview = lazy(() => import('../../features/merge/components/LocalMergeReview'));
 
 export function AppShell({ topBar, notices, activityBar, sidebar, children, footer }: {
@@ -49,13 +51,12 @@ export function AppShell({ topBar, notices, activityBar, sidebar, children, foot
 function AppLayout(): JSX.Element {
   const { progressModal, dismissSyncProgress, projectOpening, openRepo, closeRepo, repoPath } = useRepo();
   const {
-    explorerMergeModalOpen, setExplorerMergeModalOpen, activeView, setActiveView,
+    activeView, setActiveView,
     setSidebarCollapsed, layoutReady, localMergeReviewProject, closeLocalMergeReview,
   } = useLayout();
+  const { session, reviewOpen, closeReview } = useIntegrationSession();
+  useEffect(() => () => closeReview(), [activeView, closeReview]);
   const projectUnavailable = Boolean(projectOpening && !['ready', 'idle'].includes(projectOpening.status));
-  useEffect(() => {
-    if (projectUnavailable && explorerMergeModalOpen) setExplorerMergeModalOpen(false);
-  }, [projectUnavailable, explorerMergeModalOpen, setExplorerMergeModalOpen]);
   useEffect(() => {
     if (localMergeReviewProject && (projectUnavailable || localMergeReviewProject !== repoPath)) {
       closeLocalMergeReview();
@@ -74,11 +75,13 @@ function AppLayout(): JSX.Element {
     setSidebarCollapsed(false);
   }, [closeRepo, setActiveView, setSidebarCollapsed]);
 
+  const reviewing = reviewOpen && session && !projectUnavailable;
+  const showFiles = reviewing && session.cancelAction !== 'saved';
   const renderShell = ({ sidebar, main, dialog }: { sidebar?: ReactNode; main?: ReactNode; dialog?: ReactNode } = {}): JSX.Element => (
     <AppShell
       topBar={<TopBar />}
       activityBar={<ActivityBar />}
-      sidebar={showProjectLoading ? null : showLocalMerge
+      sidebar={showProjectLoading || showFiles ? null : showLocalMerge
         ? <SidebarPanel title="Reviews" keepMounted childScroll>{sidebar}</SidebarPanel>
         : <Sidebar />}
       footer={<GitHubStatusBanner />}
@@ -86,6 +89,7 @@ function AppLayout(): JSX.Element {
         <>
           {!projectUnavailable && <RecoveryBanner />}
           <Toaster />
+          {reviewing && !showFiles && <Suspense fallback={null}><SyncReviewModal /></Suspense>}
           {/* Progress Modal for git operations */}
           <ProgressModal
             key={progressModal.operationId}
@@ -100,17 +104,9 @@ function AppLayout(): JSX.Element {
           <AdditionalPackagesModal />
           {!projectUnavailable && <>
             <GitIdentityPromptModal />
-            <DefaultBranchSyncConfirmModal />
+            <SyncConfirmModal />
             <ProjectDefaultBranchModal />
           </>}
-          {!projectUnavailable && explorerMergeModalOpen && (
-            <Suspense fallback={null}>
-              <ExplorerMergeModal
-                open={explorerMergeModalOpen}
-                onOpenChange={setExplorerMergeModalOpen}
-              />
-            </Suspense>
-          )}
           {showLocalMerge && dialog}
         </>
       )}
@@ -122,6 +118,14 @@ function AppLayout(): JSX.Element {
           onRetry={projectOpening?.path ? retry : undefined}
           onChooseAnother={chooseAnother}
         />
+      ) : showFiles && session ? (
+        <Suspense fallback={null}>
+          <SessionConflictResolver key={session.sessionId} session={session}
+            renderShell={(sidebar, main) => <>
+              <SidebarPanel title="Reviews" childScroll>{sidebar}</SidebarPanel>
+              <MainPanel>{main}</MainPanel>
+            </>} />
+        </Suspense>
       ) : (
         <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
           {showLocalMerge ? <MainPanel>{main}</MainPanel> : <MainArea />}

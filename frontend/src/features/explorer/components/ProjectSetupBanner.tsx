@@ -8,7 +8,7 @@
  * Project states:
  * 1. Empty Folder, Not Tracked — "Enable Version Control"
  * 2. Has Files, Not Tracked — "Enable Version Control"
- * 3. Tracked, No Remote — "Publish to GitHub"
+ * 3. Tracked, No Remote — "Set up GitHub"
  * 4. Tracked + Remote — no banner (fully set up)
  * 5. Just Created — success banner (auto-dismisses)
  */
@@ -240,7 +240,7 @@ function ProjectSetupBanner({
               variant="secondary"
             >
               <CloudUpload size={ICON_SIZES.xs} />
-              Publish to Cloud
+              Set up GitHub
             </Button>
           </div>
         )}

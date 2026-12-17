@@ -63,7 +63,7 @@ func TestComparisonQueriesDoNotFetchPromisedBlobs(t *testing.T) {
 					t.Error("missing source objects became readable text")
 				}
 			case "LocalStatus":
-				svc.LocalStatus(clone)
+				svc.Status(clone)
 			}
 			assertComparisonNoTransfer(t, trace)
 			t.Setenv("GIT_TRACE", "")
@@ -119,7 +119,7 @@ func TestComparisonQueriesDoNotRunCleanFilters(t *testing.T) {
 						t.Error("unknown conversion must make authoritative file scope unavailable")
 					}
 				case "LocalStatus":
-					if got := svc.LocalStatus(repo); !got.HasError {
+					if got := svc.Status(repo); !got.HasError {
 						t.Error("unknown conversion must make authoritative status scope unavailable")
 					}
 				}
@@ -152,7 +152,7 @@ func TestComparisonQueriesKeepHydratedLFSIdentityWithoutFilters(t *testing.T) {
 	trace := filepath.Join(t.TempDir(), "trace")
 	t.Setenv("GIT_TRACE", trace)
 	svc := NewGitService()
-	status := svc.LocalStatus(repo)
+	status := svc.Status(repo)
 	got := svc.CaptureFileComparison(t.Context(), repo, FileComparisonRequest{Kind: "working", Path: "Controller.L5X"})
 	if status.HasError || status.HasChanges || len(status.ChangedFiles) != 0 || got.HasError || len(got.Files) != 0 {
 		t.Error("unchanged hydrated content must not become an edit")

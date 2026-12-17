@@ -496,14 +496,14 @@ function CommitOverviewPanel({
     <AlertDialog open={showRestoreConfirm} onOpenChange={setShowRestoreConfirm}>
       <AlertDialogContent>
         <AlertDialogHeader>
-          <AlertDialogTitle>{restoreFile ? `Restore ${restoreFile.path}?` : 'Restore this snapshot?'}</AlertDialogTitle>
+          <AlertDialogTitle>{restoreFile ? `Restore ${restoreFile.path}?` : 'Review this restore?'}</AlertDialogTitle>
           <AlertDialogDescription>
             {restoreFile ? (
               'Replace this file with its contents from the selected snapshot. Review the changes before saving. Other files will stay unchanged. Save or discard any unsaved changes to this file first.'
             ) : (
               <>
-                This will create a new commit that undoes all changes from &quot;{commit.message}&quot;.
-                {' '}Your commit history will be preserved.
+                Review the changes that undo &quot;{commit.message}&quot;.
+                {' '}Save any unfinished work first. Your files stay unchanged until you save the restore.
               </>
             )}
           </AlertDialogDescription>
@@ -514,7 +514,7 @@ function CommitOverviewPanel({
             onClick={handleRestoreConfirm}
             disabled={isRestoring || operationInProgress}
           >
-            {isRestoring ? 'Restoring...' : 'Restore'}
+            {restoreFile ? (isRestoring ? 'Restoring...' : 'Restore') : (isRestoring ? 'Preparing...' : 'Review restore')}
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>

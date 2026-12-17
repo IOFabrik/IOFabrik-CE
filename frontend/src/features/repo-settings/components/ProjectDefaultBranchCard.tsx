@@ -31,7 +31,7 @@ function ProjectDefaultBranchCard(): JSX.Element {
         <p className="text-sm text-theme-secondary">
           Source: {github ? 'GitHub' : selection?.source === 'fallback' ? 'Local fallback' : 'Not established'}
         </p>
-        {github && !selection.hasLocalRef && <p className="text-sm text-theme-secondary">This default is identified, but its commits are not available locally. Fetch the project&apos;s branches before using it for a merge.</p>}
+        {github && !selection.hasLocalRef && <p className="text-sm text-theme-secondary">The default branch’s commits are not available locally. Open a working copy with that branch before using it for a merge.</p>}
         {selection?.fallbackBranch && <p className="text-sm text-theme-secondary">
           Fallback: {selection.fallbackBranch}{selection.fallbackStatus === 'unavailable' ? ' (unavailable)' : github ? ' (inactive while GitHub’s default is known)' : ''}
         </p>}

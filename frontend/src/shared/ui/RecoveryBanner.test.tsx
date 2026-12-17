@@ -2,19 +2,17 @@ import { render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { sessionStore } = vi.hoisted(() => ({
-  sessionStore: { current: null as { state: string } | null },
+  sessionStore: { locked: false, revert: false, current: null as { state: string } | null },
 }));
 
 vi.mock('../../context', () => ({
   useRepo: () => ({
-    mergeState: { inMerge: true, stuckType: 'merge' },
-    abortCurrentOperation: vi.fn(),
-    removeAllStaleLocks: vi.fn(),
-  }),
-  useLayout: () => ({
-    setActiveView: vi.fn(),
-    setSidebarCollapsed: vi.fn(),
-    openExplorerMergeModal: vi.fn(),
+    repoPath: '/project',
+    mergeState: {
+      hasLockFile: sessionStore.locked, lockFiles: sessionStore.locked ? ['index.lock'] : [],
+      inMerge: !sessionStore.revert, inRevert: sessionStore.revert,
+      stuckType: sessionStore.locked ? 'locked' : sessionStore.revert ? 'revert' : 'merge',
+    },
   }),
 }));
 
@@ -29,16 +27,34 @@ import RecoveryBanner from './RecoveryBanner';
 describe('RecoveryBanner integration-session ownership', () => {
   beforeEach(() => {
     sessionStore.current = null;
+    sessionStore.locked = false;
+    sessionStore.revert = false;
   });
 
-  it('shows generic recovery for an unowned merge', () => {
+  it('directs an unowned merge back to its original tool without offering abort', () => {
     render(<RecoveryBanner />);
-    expect(screen.getByText('Merge in Progress')).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('Finish or cancel it in the tool where it started.');
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+  });
+
+  it('explains a locked review without offering to remove an active lock', () => {
+    sessionStore.current = { state: 'needs-decisions' };
+    sessionStore.locked = true;
+    render(<RecoveryBanner />);
+    expect(screen.getByRole('status')).toHaveTextContent('This project is locked.');
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+  });
+
+  it('leaves interrupted external restores in the tool where they started', () => {
+    sessionStore.revert = true;
+    render(<RecoveryBanner />);
+    expect(screen.getByRole('status')).toHaveTextContent('Finish or cancel it in the tool where it started.');
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
   });
 
   it('suppresses generic recovery when the persisted session owns the merge', () => {
     sessionStore.current = { state: 'needs-decisions' };
     render(<RecoveryBanner />);
-    expect(screen.queryByText('Merge in Progress')).not.toBeInTheDocument();
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
   });
 });

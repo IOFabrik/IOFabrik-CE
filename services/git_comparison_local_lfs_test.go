@@ -204,7 +204,7 @@ func TestComparisonQueriesRefuseUnknownActiveFilterScope(t *testing.T) {
 			trace := filepath.Join(t.TempDir(), "trace")
 			t.Setenv("GIT_TRACE", trace)
 			service := NewGitService()
-			status := service.LocalStatus(repo)
+			status := service.Status(repo)
 			got := service.CaptureFileComparison(t.Context(), repo, FileComparisonRequest{Kind: "working", Path: "Controller.L5X"})
 			if !status.HasError || !got.HasError || got.Identity != "" || got.OldRevision.State != "unavailable" || got.NewRevision.State != "unavailable" {
 				t.Fatal("unknown conversion silently certified unchanged source or authoritative scope")
@@ -248,7 +248,7 @@ func TestComparisonQueriesRefuseConfiguredLFSExtensionScope(t *testing.T) {
 	trace := filepath.Join(t.TempDir(), "trace")
 	t.Setenv("GIT_TRACE", trace)
 	svc := NewGitService()
-	status := svc.LocalStatus(fixture.repo)
+	status := svc.Status(fixture.repo)
 	got := svc.CaptureFileComparison(t.Context(), fixture.repo, FileComparisonRequest{Kind: "working", Path: "Controller.L5X"})
 	if !status.HasError || !got.HasError || got.Identity != "" {
 		t.Fatal("standard filter command names silently blessed unsupported extension conversion")

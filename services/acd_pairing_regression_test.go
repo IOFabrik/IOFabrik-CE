@@ -16,7 +16,7 @@ import (
 	"time"
 )
 
-func TestGitPullKeepsNetworkContext(t *testing.T) {
+func TestSyncKeepsNetworkContext(t *testing.T) {
 	repo := newFeatureBranchRepo(t)
 	remote := t.TempDir()
 	runGitCmd(t, remote, "init", "--bare")
@@ -31,17 +31,17 @@ func TestGitPullKeepsNetworkContext(t *testing.T) {
 	runGitCmd(t, repo, "config", "remote.origin.uploadpack", quoted)
 	p := NewProgressService()
 	p.runner.Timeout = 200 * time.Millisecond
-	if result := p.PullWithProgress(repo, "ordinary"); !result.Success {
+	if result := p.syncCurrentBranch(repo, "ordinary"); !result.Success {
 		t.Fatalf("control failed: %+v", result)
 	}
-	result := p.runGitWithProgress(p.runner, repo, "pull", []string{"pull", "--no-rebase", "--progress"})
+	result := p.runGitWithProgress(p.runner, repo, "fetch", []string{"fetch", "--no-tags", "--progress"})
 	if !result.Success || !strings.Contains(result.Stderr, "fetch-progress") {
 		t.Fatalf("Update lost its network allowance or progress: %+v", result)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	begin := time.Now()
-	canceled := p.runner.RunWithContext(ctx, repo, GitPath(), "pull", "--no-rebase")
+	canceled := p.runner.RunWithContext(ctx, repo, GitPath(), "fetch", "--no-tags")
 	if canceled.Success || canceled.Error != context.Canceled.Error() || time.Since(begin) >= time.Second {
 		t.Fatalf("cancelled Update started a fetch: %+v", canceled)
 	}

@@ -1,283 +1,58 @@
 package services
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
-	"path/filepath"
-	"strings"
-	"time"
 )
 
-// After a crash or a restart, persisted sessions and the worktrees and refs
-// they describe can disagree. Reconciliation reports that disagreement; it
-// never resolves it by moving a ref. The user decides what happens to their
-// work, always.
-
-// integrationSessionTerminalStates are finished sessions whose records exist
-// only until the next startup.
-var integrationSessionTerminalStates = map[string]bool{
-	integrationStateCompleted: true,
-	integrationStateShared:    true,
-	integrationStateCancelled: true,
-}
-
-// integrationReconcileOutcome describes what happened to one persisted session.
-type integrationReconcileOutcome struct {
-	SessionID string `json:"sessionId"`
-	State     string `json:"state"`
-	Discarded bool   `json:"discarded"`
-	Reason    string `json:"reason,omitempty"`
-}
-
-// reconcileIntegrationSessions pairs every persisted session with the workspace
-// and result ref it claims. A session whose workspace is missing, unowned, or
-// whose prepared result has vanished becomes a recoverable failure the user is
-// told about, rather than something this function silently repairs.
-func reconcileIntegrationSessions(runner gitAdminPathRunner, store *integrationSessionStore) ([]integrationReconcileOutcome, error) {
-	if err := cleanSchemaV1Sessions(runner, store); err != nil {
-		return nil, err
-	}
-
-	sessions, err := store.list()
-	if err != nil {
-		return nil, err
-	}
-
-	outcomes := make([]integrationReconcileOutcome, 0, len(sessions))
-	for _, session := range sessions {
-		if integrationSessionTerminalStates[session.State] {
-			if err := store.delete(session.SessionID); err != nil {
-				return nil, err
-			}
-			outcomes = append(outcomes, integrationReconcileOutcome{
-				SessionID: session.SessionID,
-				State:     session.State,
-				Discarded: true,
-			})
-			continue
-		}
-		if sessionIsMergeRecovery(session) {
-			release := sharedRepositoryCoordinator.lockRepo(session.OpenProjectPath)
-			current, loadErr := store.load(session.SessionID)
-			if loadErr == nil {
-				session = current
-				if !integrationSessionTerminalStates[current.State] {
-					session = reconcileMergeRecovery(runner, current)
-					loadErr = store.save(session)
-				}
-			}
-			release()
-			if loadErr != nil {
-				return nil, loadErr
-			}
-			outcomes = append(outcomes, integrationReconcileOutcome{SessionID: session.SessionID, State: session.State, Reason: session.Error})
-			continue
-		}
-		if session.State == integrationStateSharing {
-			session.State = integrationStateUpdated
-			session.Error = "Sharing was interrupted. Choose Continue Sync to try again."
-			session.UpdatedAt = time.Now().Unix()
-			if err := store.save(session); err != nil {
-				return nil, err
-			}
-		}
-		if sessionIsDefaultSync(session) && session.State == integrationStateStarting {
-			reconcileRunner, ok := runner.(defaultSyncReconcileGit)
-			if !ok {
-				session.State = integrationStateFailed
-				session.Error = "The interrupted Sync could not be verified. Use repository recovery to inspect it."
-			} else {
-				updated, needsDecisions, reconcileErr := reconcileDefaultSyncPull(reconcileRunner, session)
-				session = updated
-				if reconcileErr != nil {
-					session.State = integrationStateFailed
-					session.Error = "The interrupted Sync could not be verified. Use repository recovery to inspect it."
-				} else if !needsDecisions {
-					recovered, recoverErr := recoverCompletedDefaultSync(runner, session)
-					session = recovered
-					if recoverErr != nil {
-						session.State = integrationStateFailed
-						session.Error = "The interrupted Sync could not be verified. Use repository recovery to inspect it."
-					}
-				}
-			}
-			session.UpdatedAt = time.Now().Unix()
-			if err := store.save(session); err != nil {
-				return nil, err
-			}
-		}
-
-		reason := integrationSessionDamage(runner, session)
-		if reason == "" {
-			outcomes = append(outcomes, integrationReconcileOutcome{
-				SessionID: session.SessionID,
-				State:     session.State,
-			})
-			continue
-		}
-
-		session.State = integrationStateFailed
-		session.Error = reason
-		session.UpdatedAt = time.Now().Unix()
-		if err := store.save(session); err != nil {
-			return nil, err
-		}
-		outcomes = append(outcomes, integrationReconcileOutcome{
-			SessionID: session.SessionID,
-			State:     integrationStateFailed,
-			Reason:    reason,
-		})
-	}
-	return outcomes, nil
-}
-
-// integrationSessionDamage returns a plain-English reason the session can no
-// longer be trusted, or an empty string when it is intact.
-func integrationSessionDamage(runner gitAdminPathRunner, session integrationSession) string {
-	if strings.TrimSpace(session.OpenProjectPath) == "" {
-		return "This review lost track of its project."
-	}
-	if sessionIsDefaultSync(session) {
-		return integrationSyncSessionDamage(runner, session)
-	}
-	if err := verifyIntegrationOwnership(runner, session.WorkspacePath, session.SessionID); err != nil {
-		return "The files this review was using are gone."
-	}
-	if session.ResultOID != "" && !revisionExists(runner, session.OpenProjectPath, session.ResultOID) {
-		return "The prepared result for this review is no longer available."
-	}
-	if !revisionExists(runner, session.OpenProjectPath, session.DestinationOID) ||
-		!revisionExists(runner, session.OpenProjectPath, session.SourceOID) {
-		return "The saved work this review was based on is no longer available."
-	}
-	return ""
-}
-
-// integrationSyncSessionDamage reconciles an interrupted Sync against the open
-// project's real merge state. It reports damage; it never moves a ref.
-func integrationSyncSessionDamage(runner gitAdminPathRunner, session integrationSession) string {
-	if !revisionExists(runner, session.OpenProjectPath, session.FeatureOIDBeforeMerge) {
-		return "The saved work this Sync was based on is no longer available."
-	}
-	switch session.State {
-	case integrationStateNeedsDecisions:
-		if !mergeInProgress(runner, session.OpenProjectPath) {
-			return "This Sync was interrupted before it finished. Check the project status and try Sync again."
-		}
-	case integrationStateUpdated, integrationStateSharing, integrationStateShared:
-		if !revisionExists(runner, session.OpenProjectPath, session.FeatureOIDAfterMerge) {
-			return "The updated work for this review is no longer available."
-		}
-	}
-	return ""
-}
-
-// cleanSchemaV1Sessions retires feature Update bookkeeping and removes older
-// prepared-result records. Only schema-1 records clean an isolated workspace
-// and private result ref; feature Update retirement never mutates Git state.
-func cleanSchemaV1Sessions(runner gitAdminPathRunner, store *integrationSessionStore) error {
-	entries, err := os.ReadDir(store.root)
-	if err != nil {
+// RecoverSessions inspects the active Sync in each repository at startup.
+// One busy project must not prevent other projects from resuming their reviews.
+func (s *IntegrationSessionService) RecoverSessions() OperationResult {
+	done := LogMethod("IntegrationSessionService.RecoverSessions", nil)
+	sessions, failure := s.store.list()
+	for _, listed := range sessions {
+		session, release, err := s.store.lockRecord(listed)
 		if os.IsNotExist(err) {
-			return nil
+			continue // Closed while startup was listing reviews.
 		}
-		return fmt.Errorf("failed to read the session directory: %w", err)
-	}
-
-	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
-			continue
-		}
-		path := filepath.Join(store.root, entry.Name())
-		payload, err := os.ReadFile(path)
 		if err != nil {
+			failure = err
 			continue
 		}
-		var record legacySchemaRecord
-		if err := json.Unmarshal(payload, &record); err != nil {
+		session, err = s.recoverLocked(session)
+		release()
+		if err != nil {
+			failure = err
 			continue
 		}
-		// Preserve unfinished merges as recovery-only reviews before retiring
-		// the old operation. Completed records need no replacement.
-		if record.SchemaVersion == integrationSessionSchemaVersion && isRetiredFeatureSession(record.UpdateKind, record.RemoteName) {
-			var session integrationSession
-			if err := json.Unmarshal(payload, &session); err != nil || !isValidIntegrationSessionID(session.SessionID) || entry.Name() != session.SessionID+".json" {
-				continue
-			}
-			release := sharedRepositoryCoordinator.lockRepo(session.OpenProjectPath)
-			heads, readErr := readMergeHeads(runner, session.OpenProjectPath)
-			completed := integrationSessionTerminalStates[session.State] || session.State == integrationStateUpdated || session.State == integrationStateSharing
-			if !completed && (readErr != nil || len(heads) > 0) {
-				session.UpdateKind = integrationKindMergeRecovery
-				// Recovery never publishes or creates another merge.
-				session.RemoteName, session.ShareRef = "", ""
-				session = reconcileMergeRecovery(runner, session)
-				err = store.save(session)
-				release()
-				if err != nil {
-					return err
-				}
-				continue
-			}
-			if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-				release()
-				return err
-			}
-			release()
-			continue
+		if session.SessionID != "" {
+			s.emit(session)
 		}
-		if record.SchemaVersion >= integrationSessionSchemaVersion {
-			continue
-		}
-
-		if strings.TrimSpace(record.OpenProjectPath) != "" {
-			if strings.TrimSpace(record.WorkspacePath) != "" {
-				forceRemoveIntegrationWorkspace(runner, record.OpenProjectPath, record.WorkspacePath)
-			}
-			if ref, err := integrationResultRef(record.SessionID); err == nil {
-				runner.RunGit(record.OpenProjectPath, "update-ref", "-d", ref)
-				runner.RunGit(record.OpenProjectPath, "update-ref", "-d", "refs/controlzebra/integration/"+record.SessionID)
-			}
-		}
-		os.Remove(path)
 	}
-	return nil
+	if failure != nil {
+		result := failedOp("IOFabrik couldn't check every unfinished review. Wait for other operations to finish, then reopen the project.")
+		done(result, failure)
+		return result
+	}
+	result := successOp("Checked for unfinished Sync reviews.")
+	done(result, nil)
+	return result
 }
 
-func deleteIntegrationResultRefs(runner gitAdminPathRunner, repoPath, sessionID string) error {
-	ref, err := integrationResultRef(sessionID)
-	if err != nil {
-		return err
+func (s *IntegrationSessionService) recoverLocked(session integrationSession) (integrationSession, error) {
+	active, err := s.store.active(session.RepositoryCommonDir)
+	if err != nil || active.SessionID != session.SessionID {
+		return integrationSession{}, fmt.Errorf(reviewStoreUnavailable)
 	}
-	runner.RunGit(repoPath, "update-ref", "-d", ref)
-	runner.RunGit(repoPath, "update-ref", "-d", "refs/controlzebra/integration/"+sessionID)
-	return nil
-}
-
-// legacySchemaRecord is the minimal shape needed to clean a pre-pivot record
-// whose full schema this build no longer parses.
-type legacySchemaRecord struct {
-	UpdateKind      string `json:"updateKind"`
-	RemoteName      string `json:"remoteName"`
-	SchemaVersion   int    `json:"schemaVersion"`
-	SessionID       string `json:"sessionId"`
-	OpenProjectPath string `json:"openProjectPath"`
-	WorkspacePath   string `json:"workspacePath"`
-}
-
-func revisionExists(runner gitAdminPathRunner, repoPath string, oid string) bool {
-	if strings.TrimSpace(oid) == "" {
-		return false
+	owner, removed := reviewLocation(s.git, session)
+	if removed || !verifiedReviewOwner(s.git, session, owner) {
+		// Keep the checkpoint intact until the owner is available.
+		return integrationSession{}, nil
 	}
-	return runner.RunGit(repoPath, "cat-file", "-e", oid+"^{commit}").Success
-}
-
-// integrationResultRef is the private namespace a prepared result lives in,
-// deliberately outside refs/heads so it is unreachable from any branch.
-func integrationResultRef(sessionID string) (string, error) {
-	if !isValidIntegrationSessionID(sessionID) {
-		return "", fmt.Errorf("invalid session id")
+	session.OpenProjectPath = owner
+	session = reconcilePreparedSync(s.git, session)
+	if session.isRestore() && session.State == integrationStateUpdated {
+		return integrationSession{}, s.store.delete(session.SessionID)
 	}
-	return "refs/iofabrik/integration/" + sessionID, nil
+	return session, s.store.save(session)
 }
