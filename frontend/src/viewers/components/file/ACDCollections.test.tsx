@@ -119,7 +119,7 @@ describe('captured ACD declaration collections', () => {
     expect(within(table).getByText('Local Tags')).toBeVisible();
     fireEvent.click(within(within(table).getByRole('row', { name: /Shared DINT Tags/ })).getByRole('button', { name: 'Expand Shared' }));
     await screen.findByRole('cell', { name: '42' });
-    expect(mocks.declaration).toHaveBeenCalledWith(source, selected, declarations[1], { signal: expect.any(AbortSignal) });
+    expect(mocks.declaration).toHaveBeenCalledWith(source, selected, declarations[1], expect.objectContaining({ signal: expect.any(AbortSignal) }));
     fireEvent.click(screen.getByRole('button', { name: 'View original' }));
     expect(showRaw).toHaveBeenCalledWith(owner);
   });
@@ -206,7 +206,7 @@ describe('captured ACD declaration collections', () => {
     const { unmount } = render(<ACDSelectedContent index={index([selected])} source={scopedSource} selection={{ kind: 'declaration', entry: selected }} showRaw={vi.fn()} />);
     expect(withSignal).toHaveBeenCalledWith(expect.any(AbortSignal));
     const signal = withSignal.mock.calls[0][0] as AbortSignal;
-    expect(mocks.declaration).toHaveBeenCalledWith(bound, expect.anything(), selected, { signal });
+    expect(mocks.declaration).toHaveBeenCalledWith(bound, expect.anything(), selected, expect.objectContaining({ signal }));
     unmount();
     expect(signal.aborted).toBe(true);
   });

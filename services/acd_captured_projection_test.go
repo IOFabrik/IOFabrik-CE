@@ -92,7 +92,7 @@ func TestCapturedACDXMLProjectionHonorsBoundsAndCancellation(t *testing.T) {
 		{Kind: "header", MaxBytes: 4},
 		{Kind: "header", MaxBytes: maxACDPreviewHeaderBytes + 1},
 		{Kind: "metadata", MaxBytes: maxACDPreviewMetadataBytes + 1},
-		{Kind: "declaration", DeclarationKind: "localTag", Name: "State", MaxBytes: maxWorkingPreviewBytes + 1},
+		{Kind: "declaration", DeclarationKind: "localTag", Name: "State", MaxBytes: maxViewerBytes + 1},
 		{Kind: "properties", PropertyKind: "program", MaxBytes: 0},
 		{Kind: "metadata", SelectedPaths: make([]string, 129), MaxBytes: 4096},
 		{Kind: "metadata", SelectedPaths: []string{strings.Repeat("A", maxACDPreviewHeaderBytes+1)}, MaxBytes: 4096},
@@ -111,7 +111,7 @@ func TestCapturedACDXMLProjectionHonorsBoundsAndCancellation(t *testing.T) {
 	if got, err := (&GitService{}).ProjectCapturedACDPreviewXML(t.Context(), base64.StdEncoding.EncodeToString([]byte(deep)), ACDPreviewXMLProjectionRequest{Kind: "header", MaxBytes: 4096}); err == nil || got != "" || !strings.Contains(err.Error(), "XML_DEPTH_LIMIT_EXCEEDED") {
 		t.Fatalf("over-depth projection = %q, %v", got, err)
 	}
-	oversized := strings.Repeat("A", base64.StdEncoding.EncodedLen(maxWorkingPreviewBytes)+1)
+	oversized := strings.Repeat("A", base64.StdEncoding.EncodedLen(maxViewerBytes)+1)
 	if got, err := (&GitService{}).ProjectCapturedACDPreviewXML(t.Context(), oversized, ACDPreviewXMLProjectionRequest{Kind: "header", MaxBytes: 4096}); err == nil || got != "" || !strings.Contains(err.Error(), "SOURCE_BYTE_LIMIT_EXCEEDED") {
 		t.Fatalf("oversized transport = %q, %v", got, err)
 	}

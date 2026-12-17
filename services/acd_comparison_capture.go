@@ -296,7 +296,7 @@ func (g *GitService) captureHistoricalACD(ctx context.Context, tree *gitACDSnaps
 			status = ACDPreviewUnreadable
 			continue
 		}
-		if count > maxWorkingPreviewFiles || entry.Size > maxWorkingPreviewBytes-total {
+		if count > maxWorkingPreviewFiles || !previewSizeFits(entry.Size, total) {
 			status = ACDPreviewOversized
 			continue
 		}
@@ -731,7 +731,7 @@ func (g *GitService) captureACDComparison(ctx context.Context, repo string, requ
 		currentSide.revision.Error = "The current project counterpart is ambiguous. Select its ACD source file to compare it."
 	}
 	result := ACDComparisonCapture{OldRevision: previousSide.revision, NewRevision: currentSide.revision, Files: append([]FileStatus{}, files...), FileDiffs: []ACDComparisonFileDiff{}}
-	budget := acdPhysicalBudget{}
+	var oldBudget, newBudget acdPhysicalBudget
 	patches := []capturedPatchInput{}
 	patchIndices := []int{}
 	workingPhysical := map[string]acdPhysicalSource{}
@@ -763,8 +763,8 @@ func (g *GitService) captureACDComparison(ctx context.Context, repo string, requ
 					}
 				}
 			}
-			previousPhysical = g.captureACDPhysicalSource(ctx, repo, oldTree, previousSide, oldPath, &budget)
-			currentPhysical = g.captureACDPhysicalSource(ctx, repo, currentTree, currentSide, file.Path, &budget)
+			previousPhysical = g.captureACDPhysicalSource(ctx, repo, oldTree, previousSide, oldPath, &oldBudget)
+			currentPhysical = g.captureACDPhysicalSource(ctx, repo, currentTree, currentSide, file.Path, &newBudget)
 			if request.Kind == "working" && watchFence != nil && !currentPhysical.limited {
 				if currentPhysical.revision.SourceKind == ComparisonSourceFile {
 					data, err := base64.StdEncoding.DecodeString(currentPhysical.encoded)
@@ -856,7 +856,7 @@ func (g *GitService) captureACDComparison(ctx context.Context, repo string, requ
 	if !g.comparisonPolicyUnchanged(ctx, repo) {
 		return fail()
 	}
-	identity, _ := json.Marshal(result)
+	identity, _ := json.Marshal(acdCaptureIdentity(result))
 	result.Identity = fmt.Sprintf("%x", sha256.Sum256(identity))
 	result.WatchBaseline, err = watchFence.finish(ctx)
 	if err != nil || ctx.Err() != nil {
@@ -1015,4 +1015,23 @@ func workingACDOwnerEntries(ctx context.Context, repo, selected string) (map[str
 		}
 	}
 	return entries, nil
+}
+
+func acdCaptureIdentity(capture ACDComparisonCapture) ACDComparisonCapture {
+	for _, side := range []*ACDComparisonRevision{&capture.OldRevision, &capture.NewRevision} {
+		side.Files = append([]ACDComparisonFile(nil), side.Files...)
+		for i, file := range side.Files {
+			side.Files[i].ContentBase64 = viewerDigest(file.ContentBase64)
+		}
+	}
+	capture.FileDiffs = append([]ACDComparisonFileDiff(nil), capture.FileDiffs...)
+	for i := range capture.FileDiffs {
+		diff := &capture.FileDiffs[i]
+		diff.OldRevision = revisionIdentity(diff.OldRevision)
+		diff.NewRevision = revisionIdentity(diff.NewRevision)
+		diff.OldContentBase64 = viewerDigest(diff.OldContentBase64)
+		diff.NewContentBase64 = viewerDigest(diff.NewContentBase64)
+		diff.FileDiff.RawDiff = viewerDigest(diff.FileDiff.RawDiff)
+	}
+	return capture
 }

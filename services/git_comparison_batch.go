@@ -44,7 +44,7 @@ func (g *GitService) comparisonLFSPointers(ctx context.Context, repo string, obj
 	for start := 0; start < len(oids); start += batchSize {
 		chunk := oids[start:min(start+batchSize, len(oids))]
 		var out comparisonPolicyBuffer
-		out.limit = maxTextViewerSize
+		out.limit = maxComparisonMetadataBytes
 		var diagnostic bytes.Buffer
 		result := g.runner.runWithInput(ctx, repo, strings.NewReader(strings.Join(chunk, "\n")+"\n"), &out, &diagnostic, GitPath(), "cat-file", "--batch-check")
 		if !result.Success {

@@ -31,6 +31,7 @@ import {
 import { ICON_SIZES } from '../../../shared/constants';
 import { ReadFileBase64 } from '../../../../bindings/iofabrik/services/filesystemservice';
 import type { MediaViewerProps } from '../../registry/viewer-registry';
+import { canCacheViewerMedia } from '../../registry/viewer-cache';
 import { getPathFileName } from '../shared/path-utils';
 
 import 'react-pdf/dist/Page/TextLayer.css';
@@ -167,7 +168,7 @@ function PDFViewer({ filePath, captured }: MediaViewerProps): JSX.Element {
         setIsLoading(false);
 
         // Cache with LRU eviction for tab-switch performance
-        cachePdf(filePath, url);
+        if (canCacheViewerMedia(result)) cachePdf(filePath, url);
       })
       .catch((err) => {
         if (!mounted) return;

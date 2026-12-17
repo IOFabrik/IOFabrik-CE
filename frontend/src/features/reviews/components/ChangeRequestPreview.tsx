@@ -2,9 +2,8 @@ import { memo, useEffect, useMemo, useState } from 'react';
 import { AlertCircle, ExternalLink, Loader2, RefreshCw } from 'lucide-react';
 
 import type { ChangeRequestMerge } from '../../../../bindings/iofabrik/services/models';
-import { acdComparisonPath } from '../../../viewers/components/diff/acd-comparison-path';
+import { reviewCapabilities } from '../../../viewers/registry/viewer-registry';
 import type { ReviewSubject } from '../prototype/review-state';
-import { fileKindFromPath } from '../../../shared/constants/file-types';
 import { PlcModeActions } from '../../../viewers/components/shared/PlcModeViewer';
 import type { PlcDisplayMode } from '../../../viewers/registry/diff-registry';
 import { ChangeRequestConflict } from './ChangeRequestConflict';
@@ -139,8 +138,8 @@ function ChangeRequestPreview({
   }
 
   const merged = Boolean(showMerged && row?.merged);
-  const acd = acdComparisonPath(file.path);
-  const plc = acd ? !merged || !acd.relative : fileKindFromPath(file.path) === 'l5x';
+  const plc = merged ? reviewCapabilities(row?.merged?.path || file.path, 'merged').pretty
+    : reviewCapabilities(file.path).pretty;
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-theme-default bg-viewer-header px-4 py-1">
@@ -193,7 +192,7 @@ function ChangeRequestDiff({ repoPath, file, snapshot, subject, mode, onChangeMo
       if (content && !content.comparable) return setContentCheck({ state: 'blocked', code: content.errorCode });
       const comparison = await captureChangeRequestFile(subject, {
         repoPath, filePath: file.path, baseRef: baseOid, headRef: headOid,
-        oldPath: file.previousPath || undefined, fileStatus: file.status, fileDiff: content?.fileDiff, showHeader: false,
+        oldPath: file.previousPath || undefined, fileStatus: file.status, showHeader: false,
       }, signal);
       if (!signal.aborted) setContentCheck({ state: 'ready', comparison });
     }).catch(() => {

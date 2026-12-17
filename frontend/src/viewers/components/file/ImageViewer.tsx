@@ -32,6 +32,7 @@ import { onEvent } from '../../../shared/runtime/events';
 import { ICON_SIZES } from '../../../shared/constants';
 import { ReadFileBase64 } from '../../../../bindings/iofabrik/services/filesystemservice';
 import type { MediaViewerProps } from '../../registry/viewer-registry';
+import { canCacheViewerMedia } from '../../registry/viewer-cache';
 import { formatFileSize, CHECKERBOARD_STYLE, ToolbarIcon } from './image-utils';
 import { getPathFileName } from '../shared/path-utils';
 
@@ -173,7 +174,7 @@ function ImageViewer({ filePath, captured }: MediaViewerProps): JSX.Element {
           setIsLoading(false);
 
           // Cache for tab-switch performance
-          if (!captured) imageCache.set(filePath, {
+          if (!captured && canCacheViewerMedia(result)) imageCache.set(filePath, {
             dataUrl: url,
             width: dims.width,
             height: dims.height,

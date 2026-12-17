@@ -46,6 +46,7 @@ import { ImageDiffResult } from '../../../../bindings/iofabrik/services/models';
 import { formatFileSize, CHECKERBOARD_STYLE, ToolbarIcon } from '../file/image-utils';
 import { getPathFileName } from '../shared/path-utils';
 import type { BinarySidePayload, DiffSide } from '../../registry/diff-registry';
+import { maxCachedViewerBytes } from '../../registry/viewer-cache';
 import {
   loadBinarySide,
   serializeDiffSide,
@@ -800,7 +801,12 @@ function ImageDiffViewer({
           status,
         });
 
-        cache?.set(key, computedResult);
+        // The rendered PNGs can be much larger than their source images.
+        const renderedBytes = estimateBinarySize(computedResult.oldImage) + estimateBinarySize(computedResult.newImage)
+          + estimateBinarySize(computedResult.diffImage);
+        if (renderedBytes <= maxCachedViewerBytes && computedResult.oldSize + computedResult.newSize <= maxCachedViewerBytes) {
+          cache?.set(key, computedResult);
+        }
         setResult(computedResult);
         setIsLoading(false);
       } catch (err) {

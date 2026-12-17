@@ -24,7 +24,7 @@ import PreviewLoadingProgress from '../../../shared/ui/PreviewLoadingProgress';
 import { onEvent } from '../../../shared/runtime/events';
 import type { L5XRoutineSelection } from '../../registry/diff-registry';
 import type { ViewerProps } from '../../registry/viewer-registry';
-import { invalidateCachedContent, useCachedContent } from '../../registry/viewer-cache';
+import { canCacheViewerText, invalidateCachedContent, useCachedContent } from '../../registry/viewer-cache';
 import { getPathFileName } from '../shared/path-utils';
 import L5XProjectOrganizer from '../shared/L5XProjectOrganizer';
 import PlcViewerShell from '../shared/PlcViewerShell';
@@ -145,16 +145,18 @@ function L5XViewer({ filePath, ...actions }: ViewerProps & L5XViewActions): JSX.
   }, [filePath, normalizedFilePath]);
 
   // Loader function for cached content - parses L5X file
-  const loadAndParseFile = useCallback(async (): Promise<L5XDocumentResult> => {
+  const loadAndParseFile = useCallback(async (skipCache: () => void): Promise<L5XDocumentResult> => {
     const result = await ReadTextFile(filePath);
     
     if (!result.success) {
-      throw new Error(result.error?.includes('max 10MB')
-        ? 'This file exceeds the 10 MB text viewer limit. Open it in the default app to inspect it.'
+      throw new Error(result.tooLarge
+        ? 'This file exceeds the viewer size limit. Open it in the default app to inspect it.'
         : 'Cannot read this file. Check that it is available, then reopen it.');
     }
 
-    return parseL5XDocument(result.content || '');
+    const source = result.content || '';
+    if (!canCacheViewerText(source)) skipCache();
+    return parseL5XDocument(source);
   }, [filePath]);
 
   // Use cached content - persists across tab/view switches

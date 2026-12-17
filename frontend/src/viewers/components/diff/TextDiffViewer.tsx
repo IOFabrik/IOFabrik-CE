@@ -12,7 +12,8 @@ import { memo, useEffect, useMemo, useState, useCallback } from 'react';
 import { AlertCircle, Loader2, RotateCcw } from 'lucide-react';
 
 import { ICON_SIZES } from '../../../shared/constants';
-import DiffViewer from '../../../features/explorer/components/DiffViewer';
+import DiffViewer from './DiffViewer';
+import { canCacheViewerText, getCachedContent, invalidateCachedContent, setCachedContent } from '../../registry/viewer-cache';
 
 import {
   DiffCommitFileRaw,
@@ -58,8 +59,6 @@ export interface TextDiffViewerProps {
 // ============================================================================
 // Cache
 // ============================================================================
-
-const textDiffCache = new Map<string, RawDiffResult>();
 
 function cacheKey(repoPath: string, filePath: string, oldSide?: DiffSide, newSide?: DiffSide): string {
   return `textdiff::${repoPath}::${filePath}::${serializeDiffSide(oldSide)}::${serializeDiffSide(newSide)}`;
@@ -226,7 +225,7 @@ function TextDiffViewer({
 
     let cancelled = false;
     const key = `${cacheKey(repoPath, repoRelativePath, oldSide, newSide)}::${JSON.stringify(textDiffSource)}`;
-    const cached = cacheContents ? textDiffCache.get(key) : undefined;
+    const cached = cacheContents ? getCachedContent<RawDiffResult>(key) : undefined;
 
     if (cached) {
       setDiff(applyOverrides(cached));
@@ -246,7 +245,10 @@ function TextDiffViewer({
         if (cancelled) return;
 
         const normalized = applyOverrides(result as unknown as RawDiffResult);
-        if (cacheContents) textDiffCache.set(key, normalized);
+        if (cacheContents) {
+          if (normalized.hasError || !canCacheViewerText(normalized.rawDiff)) invalidateCachedContent(key);
+          else setCachedContent(key, normalized);
+        }
         setDiff(normalized);
         setError(normalized.hasError ? (normalized.error || 'Failed to load diff') : null);
       } catch (err) {

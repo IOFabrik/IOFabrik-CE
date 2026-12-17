@@ -164,7 +164,7 @@ func TestChangeRequestMergeDoesNotInventOneBaseForCrissCrossConflicts(t *testing
 	}
 }
 
-func TestChangeRequestLargeTextReturnsOnlySmallExactPatches(t *testing.T) {
+func TestChangeRequestLargeTextUsesExactComparisonCapture(t *testing.T) {
 	f := newChangeRequestFixture(t)
 	repo := f.AuthorPath
 	const oldPath, path = "dump[1].csv", "updated[1].csv"
@@ -176,13 +176,16 @@ func TestChangeRequestLargeTextReturnsOnlySmallExactPatches(t *testing.T) {
 	runGitCmd(t, repo, "replace", head, other)
 	svc := NewGitService()
 	got := svc.EnsureChangeRequestFileContent(repo, base, oldPath, head, path)
-	patch := got.FileDiff
-	if !got.Comparable || patch == nil || patch.Status != "renamed" || patch.OldPath != oldPath ||
+	capture := svc.CaptureFileComparison(t.Context(), repo, FileComparisonRequest{
+		Kind: "local-merge", OldRef: base, NewRef: head, OldPath: oldPath, Path: path, Status: "renamed",
+	})
+	patch := capture.FileDiff
+	if !got.Comparable || capture.HasError || patch.HasError || patch.Status != "renamed" || patch.OldPath != oldPath ||
 		patch.Path != path || len(patch.RawDiff) > 8192 || !strings.Contains(patch.RawDiff, "-before\n+after\n") {
 		t.Fatal("lost the exact small patch for the large renamed file")
 	}
-	if svc.EnsureChangeRequestFileContent(repo, base, oldPath, other, path).FileDiff != nil {
-		t.Fatal("published a truncated oversized patch")
+	if capture.OldRevision.Content != shared+"before\n" || capture.NewRevision.Content != shared+"after\n" {
+		t.Fatal("capture did not return both full originals")
 	}
 }
 

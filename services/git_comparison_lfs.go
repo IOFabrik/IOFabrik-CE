@@ -179,22 +179,18 @@ func (g *GitService) comparisonCheckoutContent(ctx context.Context, repo, revisi
 	if !size.Success || err != nil || n < 0 {
 		return nil, ComparisonSourceUnavailable, fmt.Errorf("source is unavailable")
 	}
-	if n > maxTextViewerSize {
-		return nil, ComparisonSourceUnavailable, fmt.Errorf("text limit")
+	if n > maxViewerBytes {
+		return nil, ComparisonSourceUnavailable, errViewerTooLarge
 	}
 	args := []string{"cat-file", "--filters", revision + ":" + name}
 	if g.runner.exactObjects {
 		// Unsaved checkout attributes must not reinterpret a reviewed blob.
 		args = []string{"cat-file", "blob", oid}
 	}
-	content := g.comparisonGit(ctx, repo, args...)
-	if !content.Success {
-		return nil, ComparisonSourceUnavailable, fmt.Errorf("source is unavailable")
+	data, err := g.comparisonViewerBytes(ctx, repo, args...)
+	if err != nil {
+		return nil, ComparisonSourceUnavailable, err
 	}
-	if len(content.Stdout) > maxTextViewerSize {
-		return nil, ComparisonSourceUnavailable, fmt.Errorf("text limit")
-	}
-	data := []byte(content.Stdout)
 	if pointer, ok, err := acdpair.LFSPointer(data); ok {
 		if err != nil {
 			return nil, ComparisonSourceUnavailable, fmt.Errorf("LFS payload is unavailable")

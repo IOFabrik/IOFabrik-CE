@@ -238,7 +238,10 @@ func TestCaptureACDComparisonRetainsRawForVerificationFailures(t *testing.T) {
 				_ = os.Remove(filepath.Join(preview, acdpair.ManifestName))
 				wanted = ACDPreviewMissing
 			case "oversized":
-				writeActionFile(t, preview, acdpair.ContentRoot+"/Big.st", bytes.Repeat([]byte("x"), maxWorkingPreviewBytes+1))
+				writeActionFile(t, preview, acdpair.ContentRoot+"/Big.st", nil)
+				if err := os.Truncate(filepath.Join(preview, acdpair.ContentRoot, "Big.st"), maxViewerBytes+1); err != nil {
+					t.Fatal(err)
+				}
 				wanted = ACDPreviewOversized
 			case "pointer":
 				writeActionFile(t, repo, browseACD, []byte("version https://git-lfs.github.com/spec/v1\noid sha256:"+strings.Repeat("a", 64)+"\nsize 42\n"))

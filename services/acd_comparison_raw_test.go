@@ -273,8 +273,11 @@ func TestCaptureACDComparisonPhysicalFallbackHasQueryBudget(t *testing.T) {
 		}
 		limited = limited || file.NewRevision.State == "unavailable"
 	}
-	if total > maxWorkingPreviewBytes || !limited {
-		t.Fatal("fallback payloads bypassed the aggregate query budget")
+	if total < 12<<20 || limited {
+		t.Fatal("readable originals were dropped at the former 10 MiB threshold")
+	}
+	if !previewSizeFits(maxViewerBytes, maxViewerBytes) || previewSizeFits(maxViewerBytes, maxViewerBytes+1) || previewSizeFits(maxViewerBytes+1, 0) {
+		t.Fatal("physical originals must fit both the file and revision bounds")
 	}
 }
 

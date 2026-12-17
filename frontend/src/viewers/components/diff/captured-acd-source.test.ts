@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { capturedACDSource, capturedByteRange, ComparisonMetadata } from './captured-acd-source';
+import { decodeBytes as capturedByteRange } from '../shared/base64-bytes';
+import { capturedACDSource, ComparisonMetadata } from './captured-acd-source';
 import { revision, tagPath } from './acd-comparison-fixtures.test-support';
 import { ACDComparisonRevision } from '../../../../bindings/iofabrik/services/models';
 

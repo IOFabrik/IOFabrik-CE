@@ -201,35 +201,13 @@ export function buildMergeReviewDiffRequest({
  * exact commits from branch names when calling its backend.
  */
 export function buildChangeRequestDiffRequest({
-  repoPath,
-  filePath,
   baseRef,
   headRef,
-  oldPath,
-  fileStatus,
-  fileDiff,
-  binary,
-  showHeader,
+  ...input
 }: ChangeRequestDiffRequestInput): DiffRenderRequest {
-  const { viewerFilePath, normalizedStatus, oldSide, newSide } = buildDiffSides(
-    filePath,
-    oldPath,
-    fileStatus,
-    (path) => ({ kind: 'ref', ref: baseRef, path }),
-    (path) => ({ kind: 'ref', ref: headRef, path }),
-  );
-
   return {
+    ...buildMergeReviewDiffRequest({ ...input, targetRef: baseRef, sourceRef: headRef }),
     cacheContents: false,
     textDiffSource: { kind: 'refs', oldRef: baseRef, newRef: headRef, exactCommits: true },
-    repoPath,
-    filePath: viewerFilePath,
-    oldSide,
-    newSide,
-    oldPath,
-    fileStatus: normalizedStatus,
-    fileDiff,
-    binary,
-    showHeader,
   };
 }

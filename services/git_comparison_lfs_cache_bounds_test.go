@@ -1,7 +1,6 @@
 package services
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"os"
@@ -12,18 +11,9 @@ import (
 	"iofabrik/internal/acdpair"
 )
 
-func TestCaptureFileComparisonLocalLFSOriginalHonorsTextLimit(t *testing.T) {
+func TestCaptureFileComparisonLocalLFSOriginalHonorsViewerLimit(t *testing.T) {
 	fixture := cachedComparisonLFSFixture(t, "default")
-	body := bytes.Repeat([]byte("x"), maxTextViewerSize+1)
-	digest := acdpair.HashBytes(body)
-	objects := filepath.Dir(filepath.Dir(filepath.Dir(fixture.objects[fixture.oldRef])))
-	object := filepath.Join(objects, digest.SHA256[:2], digest.SHA256[2:4], digest.SHA256)
-	if err := os.MkdirAll(filepath.Dir(object), 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(object, body, 0600); err != nil {
-		t.Fatal(err)
-	}
+	digest := acdpair.Digest{SHA256: strings.Repeat("a", 64), SizeBytes: maxViewerBytes + 1}
 	pointer := fmt.Sprintf("version https://git-lfs.github.com/spec/v1\noid sha256:%s\nsize %d\n", digest.SHA256, digest.SizeBytes)
 	writeComparisonFile(t, fixture.repo, "Controller.L5X", pointer)
 	runGitCmd(t, fixture.repo, "add", "Controller.L5X")
@@ -35,7 +25,7 @@ func TestCaptureFileComparisonLocalLFSOriginalHonorsTextLimit(t *testing.T) {
 	if got.HasError || got.OldRevision.State != "unavailable" || got.NewRevision.State != "unavailable" || got.OldRevision.Content != "" || got.NewRevision.Content != "" || !got.FileDiff.HasError || got.FileDiff.RawDiff != "" {
 		t.Fatal("oversized cached payload escaped the text viewer bound")
 	}
-	if !strings.Contains(got.OldRevision.Error, "10 MB") || !strings.Contains(got.NewRevision.Error, "10 MB") {
+	if !strings.Contains(got.OldRevision.Error, "150 MB") || !strings.Contains(got.NewRevision.Error, "150 MB") {
 		t.Fatal("cached payload limit lost its recovery guidance")
 	}
 	assertComparisonNoTransfer(t, trace)

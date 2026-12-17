@@ -148,12 +148,11 @@ type OpenFileResult struct {
 
 // ReadTextFileResult contains the result of reading a text file
 type ReadTextFileResult struct {
-	Success bool   `json:"success"`
-	Content string `json:"content,omitempty"`
-	Error   string `json:"error,omitempty"`
+	TooLarge bool   `json:"tooLarge,omitempty"`
+	Success  bool   `json:"success"`
+	Content  string `json:"content,omitempty"`
+	Error    string `json:"error,omitempty"`
 }
-
-const maxTextViewerSize = 10 * 1024 * 1024
 
 // ReadTextFile reads the content of a text file
 func (f *FileSystemService) ReadTextFile(path string) ReadTextFileResult {
@@ -167,33 +166,13 @@ func (f *FileSystemService) ReadTextFile(path string) ReadTextFileResult {
 		}
 	}
 
-	// Check if file exists
-	info, err := os.Stat(path)
-	if err != nil {
-		return ReadTextFileResult{
-			Success: false,
-			Error:   "File does not exist",
-		}
+	content, err := readViewerFile(path)
+	if err == errViewerTooLarge {
+		return ReadTextFileResult{TooLarge: true, Error: err.Error()}
 	}
-
-	// Check if it's a directory
-	if info.IsDir() {
-		return ReadTextFileResult{
-			Success: false,
-			Error:   "Path is a directory, not a file",
-		}
+	if os.IsNotExist(err) {
+		return ReadTextFileResult{Error: "File does not exist"}
 	}
-
-	// Limit file size to 10MB to prevent memory issues
-	if info.Size() > maxTextViewerSize {
-		return ReadTextFileResult{
-			Success: false,
-			Error:   "File is too large to display (max 10MB)",
-		}
-	}
-
-	// Read file content
-	content, err := os.ReadFile(path)
 	if err != nil {
 		return ReadTextFileResult{
 			Success: false,
@@ -247,7 +226,6 @@ func mimeTypeFromExt(ext string) string {
 // ReadFileBase64 reads a file and returns its content as base64-encoded data.
 // Useful for serving binary files (images, etc.) to the frontend webview
 // where file:// URLs are not available.
-// Limit: 50MB max file size.
 func (f *FileSystemService) ReadFileBase64(path string) ReadFileBase64Result {
 	done := LogMethod("FileSystemService.ReadFileBase64", map[string]interface{}{"path": path})
 	defer func() { done(nil, nil) }()
@@ -268,33 +246,13 @@ func (f *FileSystemService) ReadFileBase64(path string) ReadFileBase64Result {
 		}
 	}
 
-	// Check if file exists
-	info, err := os.Stat(cleanPath)
-	if err != nil {
-		return ReadFileBase64Result{
-			Success: false,
-			Error:   "File does not exist",
-		}
+	content, err := readViewerFile(cleanPath)
+	if err == errViewerTooLarge {
+		return ReadFileBase64Result{Error: err.Error()}
 	}
-
-	if info.IsDir() {
-		return ReadFileBase64Result{
-			Success: false,
-			Error:   "Path is a directory, not a file",
-		}
+	if os.IsNotExist(err) {
+		return ReadFileBase64Result{Error: "File does not exist"}
 	}
-
-	// Limit file size to 50MB
-	const maxSize = 50 * 1024 * 1024
-	if info.Size() > maxSize {
-		return ReadFileBase64Result{
-			Success: false,
-			Error:   "File is too large (max 50MB)",
-		}
-	}
-
-	// Read file content
-	content, err := os.ReadFile(cleanPath)
 	if err != nil {
 		return ReadFileBase64Result{
 			Success: false,
@@ -313,7 +271,7 @@ func (f *FileSystemService) ReadFileBase64(path string) ReadFileBase64Result {
 		Success:  true,
 		Data:     encoded,
 		MimeType: mimeType,
-		Size:     info.Size(),
+		Size:     int64(len(content)),
 	}
 }
 

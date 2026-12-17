@@ -1,8 +1,7 @@
 import { ReadChangeRequestMedia } from '../../../../bindings/iofabrik/services/gitservice';
 import { isACDPreviewSourcePath } from '../../../domain/repo/preview-path';
 import { EnsureChangeRequestFileContent } from '../../../domain/repo/services/repo-commands';
-import { fileKindFromPath } from '../../../shared/constants/file-types';
-import { acdComparisonPath } from '../../../viewers/components/diff/acd-comparison-path';
+import { reviewCapabilities } from '../../../viewers/registry/viewer-registry';
 import type { DiffSide } from '../../../viewers/registry/diff-registry';
 import { buildChangeRequestDiffRequest } from '../../../viewers/registry/diff-request-adapters';
 import { captureReviewComparisons, type ReviewComparison } from '../prototype/review-diff-request';
@@ -27,22 +26,14 @@ async function mediaSide(repoPath: string, side: DiffSide | undefined, signal: A
 // prepared tree on both sides, so it never needs the destination checkout.
 export async function captureChangeRequestFile(
   subject: ReviewSubject,
-  input: Parameters<typeof buildChangeRequestDiffRequest>[0] & { repoPath: string },
+  input: Parameters<typeof buildChangeRequestDiffRequest>[0] & { repoPath: string; view?: 'diff' | 'merged' },
   signal: AbortSignal,
 ): Promise<ReviewComparison> {
   const { repoPath, filePath, baseRef, headRef, oldPath } = input;
   const diff = buildChangeRequestDiffRequest(input);
   const state = diff.fileStatus;
-  const kind = fileKindFromPath(filePath);
-  const acd = acdComparisonPath(filePath);
-  if (!acd && kind === 'unknown' && diff.fileDiff) {
-    return { side: 'incoming', heading: 'Diff', rawAvailable: true, request: diff };
-  }
-  // A generated file has project navigation in Diff. Its own merged
-  // contents stay readable even if the owning ACD cannot be reconstructed.
-  const physicalPreview = acd?.relative && baseRef === headRef;
-  if (!acd && (kind === 'image' || kind === 'pdf' || kind === 'model3d')) {
-    // Change Requests allow larger media than the text comparison budget.
+  const { format } = reviewCapabilities(filePath, input.view);
+  if (format === 'binary') {
     // Hydration has already run against the exact supplying commits.
     const oldSide = await mediaSide(repoPath, diff.oldSide, signal);
     const newSide = await mediaSide(repoPath, diff.newSide, signal);
@@ -58,7 +49,7 @@ export async function captureChangeRequestFile(
     ref: headRef, path: filePath, fingerprint: headRef };
   const [comparison] = await captureReviewComparisons(repoPath, {
     id: filePath, path: filePath, previousPath: oldPath,
-    format: physicalPreview ? 'text' : acd ? 'acd' : kind === 'l5x' ? 'l5x' : 'text',
+    format,
     status: state === 'added' || state === 'deleted' || state === 'renamed' ? state : 'modified',
     conflicted: false, base: before, current: before, incoming: after,
   }, subject, signal);

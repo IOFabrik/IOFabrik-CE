@@ -651,12 +651,17 @@ describe('ReviewsPage', () => {
     expect(await screen.findByTestId('diff-renderer')).toHaveTextContent('common to head');
   });
 
-  it('renders a bounded patch for large text without requesting either full document', async () => {
+  it('uses the verified full-file capture for large text with a small patch', async () => {
     openCapturedReview('export.csv');
-    ensureFileContent.mockResolvedValue({ comparable: true, fileDiff: { rawDiff: '-before\n+after\n' } });
+    ensureFileContent.mockResolvedValue({ comparable: true, oldSide: { size: 12_000_000 }, newSide: { size: 12_000_000 } });
+    captureFile.mockResolvedValueOnce({
+      oldRevision: { state: 'present' }, newRevision: { state: 'present' },
+      fileDiff: { rawDiff: '-before\n+after\n' },
+    });
     render(<ReviewsPage />);
     expect(await screen.findByTestId('diff-renderer')).toHaveTextContent('-before +after');
-    expect(captureFile).not.toHaveBeenCalled();
+    expect(captureFile).toHaveBeenCalledWith(repoState.repoPath,
+      expect.objectContaining({ path: 'export.csv', oldRef: 'common', newRef: 'head' }));
   });
 
   it('keeps Diff available while preparing, then shows the actual clean result with a partial list and another conflict', async () => {

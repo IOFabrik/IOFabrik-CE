@@ -55,6 +55,19 @@ const viewerCache = new Map<string, CacheEntry<unknown>>();
  */
 const MAX_CACHE_ENTRIES = 50;
 
+/** Larger files stay available in the active viewer only. */
+export const maxCachedViewerBytes = 4 * 1024 * 1024;
+
+export function canCacheViewerText(source: string): boolean {
+  // A UTF-16 code unit needs at most three UTF-8 bytes. Only measure borderline inputs.
+  return source.length <= maxCachedViewerBytes / 3 || (source.length <= maxCachedViewerBytes
+    && new TextEncoder().encode(source).byteLength <= maxCachedViewerBytes);
+}
+
+export function canCacheViewerMedia({ size, data }: { size?: number; data?: string }): boolean {
+  return (size ?? 0) <= maxCachedViewerBytes && (data?.length ?? 0) <= Math.ceil(maxCachedViewerBytes / 3) * 4;
+}
+
 /**
  * Cache entry age in milliseconds before it's considered stale.
  * Stale entries will be refreshed on next access.
@@ -97,6 +110,10 @@ export function getCachedContent<T>(filePath: string): T | undefined {
  * @param mtime - Optional file modification time
  */
 export function setCachedContent<T>(filePath: string, data: T, mtime?: number): void {
+  if (typeof data === 'string' && !canCacheViewerText(data)) {
+    viewerCache.delete(filePath);
+    return;
+  }
   // Evict oldest entries if cache is full
   if (viewerCache.size >= MAX_CACHE_ENTRIES) {
     let oldestKey: string | undefined;
@@ -164,7 +181,7 @@ export function getCacheStats(): { size: number; maxSize: number } {
  * - Automatic cache population on successful load
  * 
  * @param filePath - The file path to load/cache
- * @param loader - Async function to load and parse the content
+ * @param loader - Load the content. Call skipCache before returning a large parsed model.
  * @param deps - Additional dependencies that should trigger reload
  * @returns Object with data, error, isLoading, and refresh function
  * 
@@ -188,7 +205,7 @@ export function getCacheStats(): { size: number; maxSize: number } {
  */
 export function useCachedContent<T>(
   filePath: string,
-  loader: () => Promise<T>,
+  loader: (skipCache: () => void) => Promise<T>,
   deps: React.DependencyList = []
 ): CacheState<T> & { refresh: () => void } {
   const [state, setState] = useState<CacheState<T>>(() => {
@@ -233,11 +250,12 @@ export function useCachedContent<T>(
     }
 
     try {
-      const data = await loader();
+      let cacheable = true;
+      const data = await loader(() => { cacheable = false; });
       if (!mountedRef.current || generation !== loadGeneration.current) return;
       
-      // Cache the result
-      setCachedContent(targetPath, data);
+      if (cacheable) setCachedContent(targetPath, data);
+      else invalidateCachedContent(targetPath);
       
       // Update state if still mounted and file hasn't changed
       if (mountedRef.current && generation === loadGeneration.current && currentFileRef.current === targetPath) {

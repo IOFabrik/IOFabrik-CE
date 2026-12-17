@@ -1,11 +1,21 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { hasEncodedOnlyTargets, parseL5XDocument } from './l5x-document';
+import { diffL5XDocuments, hasEncodedOnlyTargets, parseL5XDocument } from './l5x-document';
 
 // Sanitized upstream fixtures adapted from merged commit 8afb87074df26c6617966b080df70220d18f66ed.
 const fixture = (name: string) => readFileSync(`src/viewers/components/shared/__fixtures__/l5x/${name}.L5X`, 'utf8');
 
 describe('shared L5X document adapter', () => {
+  it('parses and compares a full controller beyond the library default of 10 MiB', () => {
+    const original = fixture('controller-rll-v35');
+    const padded = original.replace('<Controller ', `<!--${'x'.repeat(10 * 1024 * 1024)}--><Controller `);
+    expect(padded.length).toBeGreaterThan(10 * 1024 * 1024);
+    expect(parseL5XDocument(padded).controller?.programs[0].routines[0].rungs.length).toBeGreaterThan(0);
+    const comparison = diffL5XDocuments({ state: 'present', source: original }, { state: 'present', source: padded });
+    expect(comparison.coverage.typed).toBe('available');
+    expect(comparison.source.status).toBe('different');
+  });
+
   it.each([
     ['controller-rll-v35', 'Controller', 'controller'],
     ['program-rll-v35', 'Program', 'program'],

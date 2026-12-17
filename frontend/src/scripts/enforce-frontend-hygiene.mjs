@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import ts from 'typescript';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -13,6 +14,7 @@ const violations = {
   generatedBindingsInComponents: [],
   createPortalOutsideSharedUi: [],
   bespokeModalShellOutsideSharedUi: [],
+  workflowImportsInViewers: [],
 };
 
 const normalize = (p) => p.split(path.sep).join('/');
@@ -51,6 +53,14 @@ async function walk(dir) {
 
     if (entry.isFile() && relPath.startsWith('src/') && /\.(ts|tsx|js|jsx|mjs)$/.test(relPath)) {
       const source = await fs.readFile(absPath, 'utf8');
+      if (relPath.startsWith('src/viewers/') && !/\.test[.-]/.test(relPath)) {
+        // Include type imports, re-exports and lazy imports. Workflow adapters live with their callers.
+        for (const { fileName } of ts.preProcessFile(source, true, true).importedFiles) {
+          if (/(^|\/)(features|domain\/auth|domain\/repo\/(?:services\/repo-commands|hooks\/useChangeRequestReview)|bindings\/iofabrik\/services\/(?:githubservice|integrationsessionservice|index))([./]|$)/i.test(fileName)) {
+            violations.workflowImportsInViewers.push(relPath + ' imports ' + fileName);
+          }
+        }
+      }
       const usesCreatePortal = /\bcreatePortal\s*\(|import\s*\{[^}]*\bcreatePortal\b[^}]*\}\s*from\s*['\"]react-dom['\"]/.test(source);
 
       if (
@@ -81,14 +91,11 @@ function printSection(title, values) {
 async function main() {
   await walk(srcRoot);
 
-  const hasViolations =
-    violations.jsxInSrc.length > 0
-    || violations.generatedBindingsInComponents.length > 0
-    || violations.createPortalOutsideSharedUi.length > 0
-    || violations.bespokeModalShellOutsideSharedUi.length > 0;
+  const hasViolations = Object.values(violations).some(files => files.length > 0);
 
   if (hasViolations) {
     console.error('Frontend hygiene checks failed.');
+    printSection('Shared viewers must receive workflow data through their inputs:', violations.workflowImportsInViewers);
     printSection('Disallowed .jsx files under frontend/src:', violations.jsxInSrc);
     printSection(
       'Disallowed generated bindings paths under src/components/**/frontend/bindings:',

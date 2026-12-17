@@ -1,10 +1,13 @@
 import {
+  diffDocuments,
   parseDocumentString,
+  type DocumentRevisionInput,
   type NormalizedController,
   type ParseResult,
   type ParseStatus,
   type PlcDocument,
 } from 'ladder-visualizer';
+import { plcParserOptions } from './plc-parser-options';
 
 /** Keeps the public document, diagnostics and rendering context from one parse. */
 export interface L5XDocumentResult extends ParseResult<PlcDocument> {
@@ -13,7 +16,11 @@ export interface L5XDocumentResult extends ParseResult<PlcDocument> {
 }
 
 export function parseL5XDocument(content: string): L5XDocumentResult {
-  return toL5XDocumentResult(parseDocumentString(content, 'l5x'));
+  return toL5XDocumentResult(parseDocumentString(content, 'l5x', plcParserOptions));
+}
+
+export function diffL5XDocuments(previous: DocumentRevisionInput, current: DocumentRevisionInput) {
+  return diffDocuments(previous, current, plcParserOptions);
 }
 
 /** Adapt the result owned by a document comparison without parsing it again. */

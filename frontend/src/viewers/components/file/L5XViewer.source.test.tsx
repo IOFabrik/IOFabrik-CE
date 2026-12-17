@@ -427,8 +427,8 @@ describe('L5X document source inspection', () => {
     expect(editor().state.sliceDoc()).toBe(content);
     view.unmount();
     clearViewerCache();
-    vi.mocked(ReadTextFile).mockResolvedValue({ success: false, error: 'File exceeds max 10MB' });
+    vi.mocked(ReadTextFile).mockResolvedValue({ success: false, tooLarge: true });
     render(<L5XFileViewer filePath={filePath} />);
-    expect(await screen.findByText(/10 MB text viewer limit/)).toBeVisible();
+    expect(await screen.findByText(/exceeds the viewer size limit/)).toBeVisible();
   });
 });

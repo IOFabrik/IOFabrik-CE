@@ -143,7 +143,7 @@ func assertBrowseRawBytes(t *testing.T, svc *FileSystemService, project, preview
 		}
 		total += file.Size
 	}
-	if len(snapshot.Files) > maxWorkingPreviewFiles || total > maxWorkingPreviewBytes {
+	if len(snapshot.Files) > maxWorkingPreviewFiles || total > maxPreviewGroupBytes {
 		t.Fatalf("capture exceeded bounds: %d files, %d bytes", len(snapshot.Files), total)
 	}
 }
@@ -184,7 +184,7 @@ func TestWorkingCopyACDPreviewVerification(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer file.Close()
-			if err := file.Truncate(maxWorkingPreviewBytes); err != nil {
+			if err := file.Truncate(maxViewerBytes + 1); err != nil {
 				t.Fatal(err)
 			}
 		}},
