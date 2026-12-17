@@ -9,8 +9,14 @@ import { compareRequestTips, finished, idle, reviewModel, reviewReducer, type Re
 import { createReviewReads } from './review-reads';
 
 type Check = { controller: AbortController; recheck: boolean };
-type Load = Check & { number: number; refresh: boolean };
+type RequestKey = { number: number; url?: string };
+type Load = Check & RequestKey & { refresh: boolean };
 type ReviewOwner = ReturnType<typeof createReviewReads> & { handle: string };
+
+// Numbers are repository-local. A partial GitHub response can omit the URL.
+function sameRequest(a: RequestKey, b: RequestKey) {
+  return a.number === b.number && (!a.url || !b.url || a.url.toLowerCase() === b.url.toLowerCase());
+}
 
 // GitHub queries have no resources to dispose. A capture, on the other hand,
 // must always return its handle to this owner, even after cancellation.
@@ -76,7 +82,8 @@ export function useChangeRequestReview(repoPath: string | null, requests: GitHub
       operation.recheck = false;
       try {
         const result = await query(GetChangeRequest(repoPath, number), signal);
-        latest = result.success && result.changeRequest?.number === number ? result.changeRequest : null;
+        latest = result.success && result.changeRequest && sameRequest(displayed.request, result.changeRequest)
+          ? result.changeRequest : null;
       } catch {
         latest = null;
       }
@@ -109,20 +116,23 @@ export function useChangeRequestReview(repoPath: string | null, requests: GitHub
 
   const open = useCallback(async (entry: number | GitHubChangeRequest, retryFilePath?: string) => {
     if (!repoPath) return;
-    const number = typeof entry === 'number' ? entry : entry.number;
-    if (load.current?.number === number) return;
+    const target = typeof entry === 'number' ? { number: entry } : entry;
+    const { number } = target;
+    if (load.current && sameRequest(load.current, target)) return;
     const previous = current.current;
-    const same = previous.phase !== 'idle' && previous.request?.number === number;
+    const same = previous.phase !== 'idle' && previous.request && sameRequest(previous.request, target);
     const retained = same && previous.phase === 'ready' ? previous : null;
     if (retained && (!retained.merge || finished(retained.status))) return;
     const known = typeof entry !== 'number' ? entry
       : same ? previous.request : requests.find(request => request.number === number) ?? null;
-    let requestUrl = known?.url || (same ? previous.request?.url : '');
+    const operation: Load = {
+      number, url: known?.url || (same ? previous.request?.url : ''),
+      controller: new AbortController(), refresh: !!retained, recheck: false,
+    };
     function withHandoff(detail: GitHubChangeRequest) {
-      requestUrl = detail.url || requestUrl;
-      return !detail.url && requestUrl ? { ...detail, url: requestUrl } : detail;
+      operation.url ||= detail.url;
+      return !detail.url && operation.url ? { ...detail, url: operation.url } : detail;
     }
-    const operation: Load = { number, controller: new AbortController(), refresh: !!retained, recheck: false };
     const { signal } = operation.controller;
     const selectionId = selection.current;
     checking.current?.controller.abort();
@@ -150,7 +160,7 @@ export function useChangeRequestReview(repoPath: string | null, requests: GitHub
         const detail = await query(GetChangeRequest(repoPath, number), signal);
         if (signal.aborted) return;
         if (!detail.success || !detail.changeRequest) return fail(detail.errorCode);
-        if (detail.changeRequest.number !== number) return fail('snapshot_unavailable');
+        if (!sameRequest(operation, detail.changeRequest)) return fail('snapshot_stale');
         const request = withHandoff(detail.changeRequest);
         if (observe(request)) return;
         if (!retained) dispatch({ type: 'detail', request });
@@ -181,7 +191,8 @@ export function useChangeRequestReview(repoPath: string | null, requests: GitHub
           const confirmation = moved ? null : await query(GetChangeRequest(repoPath, number), signal).catch(() => null);
           if (signal.aborted) return;
           if (!moved && !confirmation?.success) return fail(confirmation?.errorCode ?? 'snapshot_unavailable');
-          const latest = confirmation?.changeRequest?.number === number ? withHandoff(confirmation.changeRequest) : null;
+          if (confirmation?.changeRequest && !sameRequest(operation, confirmation.changeRequest)) return fail('snapshot_stale');
+          const latest = confirmation?.changeRequest ? withHandoff(confirmation.changeRequest) : null;
           if (latest && observe(latest)) return;
           const comparison = latest ? compareRequestTips(request, latest) : 'unknown';
           if (moved || comparison === 'moved') {

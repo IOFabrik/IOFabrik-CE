@@ -54,13 +54,17 @@ func lockReviewMarker(path string, flags int) (*os.File, error) {
 	}
 	// Recovery could have won the lock and removed the file between open
 	// and lock. Never publish refs against a detached descriptor.
-	info, err := file.Stat()
-	current, statErr := os.Lstat(path)
-	if err != nil || statErr != nil || !info.Mode().IsRegular() || !os.SameFile(info, current) {
+	if !sameReviewMarker(file) {
 		file.Close()
 		return nil, fmt.Errorf("review marker changed")
 	}
 	return file, nil
+}
+
+func sameReviewMarker(file *os.File) bool {
+	info, err := file.Stat()
+	current, statErr := os.Lstat(file.Name())
+	return err == nil && statErr == nil && info.Mode().IsRegular() && os.SameFile(info, current)
 }
 
 func (g *GitService) newChangeRequestReview(repo string) (*changeRequestReview, error) {
@@ -121,19 +125,27 @@ func (g *GitService) ReleaseChangeRequestReview(repoPath, handle string) Operati
 
 func (g *GitService) disposeChangeRequestReview(review *changeRequestReview) OperationResult {
 	review.readers.Wait()
-	unlock := lockChangeRequestRepo(review.repo)
+	// A moved worktree's old path may already belong to a different project.
+	// The locked marker lives in the common Git directory that owns the refs.
+	common := filepath.Dir(review.marker.Name())
+	unlock := sharedRepositoryCoordinator.lockKey(normalizeRepositoryKey(common))
 	defer unlock()
+	failed := failedOp("Could not remove temporary review data. Reopen the project to try again.")
+	if mergeRepositoryOverridden() || !sameReviewMarker(review.marker) {
+		review.marker.Close()
+		return failed
+	}
 	prefix := changeRequestRefPrefix(review.snapshot.Handle)
 	// Delete precisely the refs we own, never the target of a symbolic ref.
 	batch := fmt.Sprintf("delete %[1]s/head\ndelete %[1]s/basetip\ndelete %[1]s/base\ndelete %[1]s/result\n", prefix)
-	removed := g.runner.forReviewStorage().RunGitWithStdin(review.repo, batch, "update-ref", "--no-deref", "--stdin")
+	removed := g.runner.forReviewStorage().RunGitWithStdin(common, batch, "--git-dir=.", "update-ref", "--no-deref", "--stdin")
 	review.marker.Close()
 	if !removed.Success {
 		// Leave the unlocked marker for the next recovery attempt.
-		return failedOp("Could not remove temporary review data. Reopen the project to try again.")
+		return failed
 	}
 	if err := os.Remove(review.marker.Name()); err != nil && !os.IsNotExist(err) {
-		return failedOp("Could not remove temporary review data. Reopen the project to try again.")
+		return failed
 	}
 	return successOp("Temporary review data removed.")
 }
