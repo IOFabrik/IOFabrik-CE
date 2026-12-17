@@ -25,17 +25,25 @@ type acdPhysicalSource struct {
 }
 
 func acdPhysicalPreviewRoot(name string) string {
+	root, relative := acdPreviewParts(name)
+	if acdpair.Owned(relative) {
+		return root
+	}
+	return ""
+}
+
+func acdPreviewParts(name string) (string, string) {
 	parts := strings.Split(name, "/")
 	for i, part := range parts {
 		if strings.HasSuffix(strings.ToLower(part), ".preview") {
 			root := strings.Join(parts[:i+1], "/")
-			if acdpair.SafePath(root) && acdpair.Owned(strings.TrimPrefix(name, root+"/")) {
-				return root
+			if acdpair.SafePath(root) {
+				return root, strings.TrimPrefix(name, root+"/")
 			}
-			return ""
+			break
 		}
 	}
-	return ""
+	return "", ""
 }
 
 func unavailableACDPhysicalContext(repo, revision, selected string, tree *gitACDSnapshot, working bool) acdComparisonSide {
