@@ -177,8 +177,8 @@ describe('ReviewsView', () => {
 
   it('hides matching previews by default and opens their diffs from a collapsed ACD group when enabled', () => {
     const acd = 'plant-a/Mixer.ACD';
-    const preview = 'plant-a/Mixer.preview/Controller/Logic.xml';
-    const previewOnly = 'plant-b/Mixer.preview/Controller/Logic.xml';
+    const preview = 'plant-a/Mixer.preview/RSLogix5000Content/Controller/Logic.xml';
+    const previewOnly = 'plant-b/Mixer.preview/RSLogix5000Content/Controller/Logic.xml';
     repoState.selectedChangeRequest = { number: 12, title: 'Update mixer' } as GitHubChangeRequest;
     repoState.changeRequestFiles = [acd, preview, previewOnly].map((path) => ({
       path, status: 'modified', additions: 1, deletions: 1,
