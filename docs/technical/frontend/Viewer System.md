@@ -15,10 +15,20 @@ of the original files. Encoding for transport does not count toward the limit.
 
 `reviewCapabilities` in `viewer-registry.ts` selects the review format and
 available modes. A generated ACD file uses its project for comparisons and
-the selected file for a merged preview. The pinned ladder library caps Pretty comparisons of ACD previews at
-10 MiB per revision. Raw uses the full captured sources under the viewer
-limit. Workflow code supplies the revisions,
+the selected file for a merged preview. Workflow code supplies the revisions,
 file status and actions. The shared viewers own rendering.
+
+Pretty ACD comparisons accept up to 150,000,000 bytes per file and
+300,000,000 bytes per revision, including the manifest and companion files.
+Each selected detail can read up to 600,000,000 bytes across both revisions,
+including dependencies and projections. Live comparisons request XML projections
+from Go using the captured bytes. Large requests use 16 MiB chunks to stay
+within the Wails request limit. Browser fixtures
+use their own bytes directly. File count, XML depth and node limits still
+apply. Raw keeps the original captured files available.
+
+Run the full-size comparison check from the repository root with
+`IOFABRIK_VIEWER_QUALIFICATION=1 npm --prefix frontend test -- --maxWorkers=1 ACDComparisonSize`.
 
 ## Change Request lifetime
 

@@ -59,6 +59,25 @@ describe('Change Request file selection', () => {
     expect(next.view).toEqual({ mode: 'raw', merged: true });
   });
 
+  it('keeps the paired PLC mode and routine when a renamed conflict refreshes at the same tips', () => {
+    const renamed = 'logic.txt';
+    const version = (ref: string, path: string) => ({ ref, path, state: 'present', fingerprint: ref });
+    const conflict = {
+      path: renamed, status: 'renamed', conflicted: true,
+      base: version('base', path), current: version('target', path), incoming: version('head', renamed),
+    };
+    const pair = { files: [{ path: renamed, conflict }], conflictCount: 1 };
+    const captured = { ...evidence, inventory: inventory([file(renamed, 'renamed', path)]) };
+    const opened = reviewReducer(refreshing, { type: 'ready', evidence: captured, merge: pair });
+    const changes = { ...view, merged: false };
+    const chosen = reviewReducer(opened, { type: 'present', changes });
+    const next = { ...captured, snapshot: { ...snapshot, handle: 'new' } };
+    expect(reviewReducer(chosen, { type: 'ready', evidence: next, merge: pair }).view).toEqual(changes);
+    const unavailable = { ...conflict, base: { ...conflict.base, state: 'unavailable' } };
+    const fallback = { ...pair, files: [{ path: renamed, conflict: unavailable }] };
+    expect(reviewReducer(chosen, { type: 'ready', evidence: next, merge: fallback }).view).toEqual(idle.view);
+  });
+
   it('resets Raw and the routine after a rename to a non-PLC file', () => {
     const updated = { ...evidence, inventory: inventory([file('Mixer.txt', 'renamed', path)]) };
     const next = reviewReducer(refreshing, { type: 'ready', evidence: updated, merge: null });

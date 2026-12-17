@@ -11,7 +11,7 @@
  */
 import { lazy, type ComponentType, type LazyExoticComponent } from 'react';
 import type { LucideIcon } from 'lucide-react';
-import type { FileBase64Result } from '../../../bindings/iofabrik/services/models';
+import type { FileBase64Result, LocalMergeFile } from '../../../bindings/iofabrik/services/models';
 import { fileKindFromPath } from '../../shared/constants/file-types';
 import { isImageFile } from '../../shared/constants/file-utils';
 import { acdComparisonPath } from '../components/diff/acd-comparison-path';
@@ -48,13 +48,28 @@ type ReviewCapabilities =
   | { format: 'text'; pretty: false }
   | { format: 'binary'; pretty: false; media: keyof typeof mediaViewers; visualDiff: boolean };
 
+/** A conflicted rename has one viewer across both base-relative comparisons. */
+export function mergeFileCapabilities(file: Omit<LocalMergeFile, 'status'>): ReviewCapabilities {
+  return file.conflicted
+    ? reviewCapabilities(file.path, 'diff', file.current.path, file.incoming.path, file.base.path, file.previousPath)
+    : reviewCapabilities(file.path);
+}
+
 /** A generated file compares in project context. Its merged preview shows the selected file. */
-export function reviewCapabilities(path: string, view: 'diff' | 'merged' = 'diff'): ReviewCapabilities {
+export function reviewCapabilities(path: string, view: 'diff' | 'merged' = 'diff', ...aliases: (string | undefined)[]): ReviewCapabilities {
   const project = acdComparisonPath(path);
   if (project && (view === 'diff' || !project.relative)) return { format: 'acd', pretty: true };
   const kind = fileKindFromPath(path);
   if (kind === 'l5x' && !project) return { format: 'l5x', pretty: true };
   if (kind === 'unknown' || kind === 'l5x' || (view === 'diff' && /\.svg$/i.test(path))) {
+    // A rename can change the extension on one side of a PLC comparison.
+    if (view === 'diff') {
+      for (const alias of aliases) {
+        if (!alias) continue;
+        const previous = reviewCapabilities(alias);
+        if (previous.pretty) return previous;
+      }
+    }
     return { format: 'text', pretty: false };
   }
   return { format: 'binary', pretty: false, media: kind, visualDiff: kind !== 'image' || isImageFile(path) };

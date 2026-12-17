@@ -1,7 +1,7 @@
 import { CancellablePromise } from '@wailsio/runtime';
 import { describe, expect, it, vi } from 'vitest';
 
-import { CaptureACDComparison, CaptureFileComparison } from '../../../../bindings/iofabrik/services/gitservice';
+import { CaptureACDComparison, CaptureFileComparison, ReadChangeRequestMedia } from '../../../../bindings/iofabrik/services/gitservice';
 import { ACDComparisonCapture, ACDComparisonFileDiff, ComparisonRevision, FileComparisonCapture, RawDiffResult } from '../../../../bindings/iofabrik/services/models';
 import '../../../viewers/registry/diff-builtins';
 import { resolveDiffViewer } from '../../../viewers/registry/diff-registry';
@@ -14,6 +14,7 @@ vi.mock('../../../../bindings/iofabrik/services/gitservice', async importOrigina
   ...await importOriginal<typeof import('../../../../bindings/iofabrik/services/gitservice')>(),
   CaptureFileComparison: vi.fn(),
   CaptureACDComparison: vi.fn(),
+  ReadChangeRequestMedia: vi.fn(),
 }));
 
 const subject: ReviewSubject = {
@@ -217,18 +218,14 @@ it('requests the pinned L5X bytes again after an unavailable revision is restore
 it.each(binaryReviewFiles)('routes live $path conflicts and deletions using only captured bytes', async (file) => {
   const viewer = file.path.endsWith('.pdf') ? 'pdf' : 'image';
   const present = (ref: string) => ({ state: 'present' as const, fingerprint: ref, ref, path: file.path });
-  const revision = (ref: string, version: ReviewFile['base']) => {
+  const media = vi.mocked(ReadChangeRequestMedia);
+  media.mockClear();
+  media.mockImplementation((_repo, ref) => {
+    const version = ref === 'base' ? file.base : file.incoming;
     if (version.state !== 'present' || !version.binary) throw new Error('Expected binary fixture data.');
     const { base64Data, mimeType, size } = version.binary;
-    return new ComparisonRevision({ state: 'present', path: file.path, revision: ref,
-      binary: { success: true, data: base64Data, mimeType, size } });
-  };
-  vi.mocked(CaptureFileComparison).mockImplementation((_repo, pair) => CancellablePromise.resolve(new FileComparisonCapture({
-    oldRevision: revision('base', file.base),
-    newRevision: pair.newRef === 'target' ? new ComparisonRevision({ state: 'absent', path: file.path })
-      : revision('source', file.incoming),
-    fileDiff: new RawDiffResult({ binary: true }),
-  })));
+    return CancellablePromise.resolve({ success: true, data: base64Data, mimeType, size });
+  });
   const [deleted, changed] = await captureReviewComparisons('/project', {
     ...file, conflicted: true, base: present('base'), incoming: present('source'),
     current: { state: 'absent', fingerprint: 'absent', ref: 'target', path: file.path },
@@ -239,18 +236,21 @@ it.each(binaryReviewFiles)('routes live $path conflicts and deletions using only
   expect(changed.request.newSide).toMatchObject({ kind: 'captured-binary', identity: 'source' });
   expect(deleted.request.newSide).toEqual({ kind: 'missing', path: file.path });
   expect(changed.request.repoPath).toBeUndefined();
+  expect(media).not.toHaveBeenCalledWith('/project', 'target', file.path);
+  expect(media).toHaveBeenCalledWith('/project', 'source', file.path);
 });
 
-it('shows the saved executable mode in a captured addition patch', async () => {
+it('preserves mode-only Diff from a captured Change Request with bare commit IDs', async () => {
+  const rawDiff = 'diff --git a/build.sh b/build.sh\nold mode 100644\nnew mode 100755\n';
   vi.mocked(CaptureFileComparison).mockImplementation(() => CancellablePromise.resolve(new FileComparisonCapture({
-    fileDiff: new RawDiffResult({ rawDiff: 'diff --git a/build.sh b/build.sh\nnew file mode 100644\n--- /dev/null\n' }),
+    fileDiff: new RawDiffResult({ rawDiff }),
   })));
   const [pair] = await captureReviewComparisons('/project', {
-    ...textFile, path: 'build.sh', status: 'added', conflicted: false,
-    current: { state: 'absent', fingerprint: 'absent', ref: 'target' },
-    merged: { state: 'present', fingerprint: '100755:1234', ref: 'result' },
-  }, subject, new AbortController().signal);
-  expect(pair.request.fileDiff).toMatchObject({ rawDiff: expect.stringContaining('new file mode 100755') });
+    ...textFile, path: 'build.sh', status: 'modified', conflicted: false,
+    current: { state: 'present', fingerprint: 'base', ref: 'base' },
+    incoming: { state: 'present', fingerprint: 'head', ref: 'head' },
+  }, { ...subject, kind: 'change-request' }, new AbortController().signal);
+  expect(pair.request.fileDiff).toMatchObject({ rawDiff });
 });
 
 it('uses one pinned Base for conflict panels and the prepared result for the clean diff', async () => {

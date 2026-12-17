@@ -21,7 +21,7 @@ export type ReviewVersion = (
   | { state: 'present'; fingerprint: string; content?: string; binary?: BinarySidePayload; previewFiles?: Readonly<Record<string, string>> }
   | { state: 'absent'; fingerprint: string }
   | { state: 'unavailable'; error: string }
-) & { ref?: string; path?: string };
+) & { ref?: string; path?: string; mode?: string };
 
 export interface ReviewComparisonAvailability {
   prettyError?: string;
@@ -93,9 +93,17 @@ export type ReviewAction =
 const initialView: ReviewView = { comparison: 'diff', mode: 'pretty', rawOpened: false };
 export const initialReviewState: ReviewState = { activeSubjectId: null, sessions: {} };
 
-// Local reviews pin both the Git mode and the object ID in the fingerprint.
-export function savedFileMode(version?: ReviewVersion): string | undefined {
-  return version?.state === 'present' ? /^(100644|100755|120000|160000):/.exec(version.fingerprint)?.[1] : undefined;
+type FileModeVersion = { state: string; mode?: string } | null | undefined;
+const modeNames: Record<string, string> = { '100644': 'Regular file', '100755': 'Executable file', '120000': 'Symbolic link', '160000': 'Submodule' };
+
+export function fileModeLabel(version: FileModeVersion): string | undefined {
+  return version?.state === 'present' && version.mode ? modeNames[version.mode] : undefined;
+}
+
+export function fileModeChange(before: FileModeVersion, after: FileModeVersion): string | undefined {
+  const from = fileModeLabel(before);
+  const to = fileModeLabel(after);
+  return from && to && from !== to ? `${from} → ${to}` : undefined;
 }
 
 // Git paths are dictionary keys, including names defined on Object.prototype.
@@ -226,5 +234,5 @@ function sameInputs(previous: ReviewFile | undefined, next: ReviewFile): boolean
 
 function sameVersion(first: ReviewVersion, second: ReviewVersion): boolean {
   return first.state !== 'unavailable' && second.state !== 'unavailable'
-    && first.state === second.state && first.path === second.path && first.fingerprint === second.fingerprint;
+    && first.state === second.state && first.path === second.path && first.mode === second.mode && first.fingerprint === second.fingerprint;
 }

@@ -4,8 +4,10 @@ import { capturedACDSource, ComparisonMetadata } from './captured-acd-source';
 import { revision, tagPath } from './acd-comparison-fixtures.test-support';
 import { ACDComparisonRevision } from '../../../../bindings/iofabrik/services/models';
 
-const bridge = vi.hoisted(() => ({ project: vi.fn() }));
-vi.mock('../../../../bindings/iofabrik/services/gitservice', () => ({ ProjectCapturedACDPreviewXML: bridge.project }));
+const bridge = vi.hoisted(() => ({ project: vi.fn(), chunk: vi.fn() }));
+vi.mock('../../../../bindings/iofabrik/services/gitservice', () => ({
+  ProjectCapturedACDPreviewXML: bridge.project, ProjectCapturedACDPreviewXMLChunk: bridge.chunk,
+}));
 
 const preparedHeader = '\uFEFF<?xml version="1.0" encoding="utf-8"?>\r\n<!-- λ -->\r\n<Tag Name="温度" DataType="DINT">';
 const preparedBytes = Buffer.from(preparedHeader);
@@ -18,6 +20,40 @@ function preparedRevision(header = preparedHeader) {
 beforeEach(() => vi.clearAllMocks());
 
 describe('immutable captured preview source', () => {
+  it.each([false, true])('sends large projections in ordered base64 groups and abandons cancelled uploads (cancel=%s)', async cancel => {
+    const controller = new AbortController();
+    const captured = preparedRevision();
+    const file = captured.files.find(file => file.path === tagPath)!;
+    const chunkSize = 16 * 1024 * 1024;
+    file.contentBase64 = 'A'.repeat(chunkSize) + 'AQ==';
+    file.size = chunkSize / 4 * 3 + 1;
+    const source = capturedACDSource(captured, controller.signal);
+    let resolveStart!: (id: string) => void;
+    const firstCall = new Promise<string>(resolve => { resolveStart = resolve; });
+    const cancelStart = vi.fn(() => Promise.reject(new DOMException('Cancelled', 'AbortError')));
+    bridge.chunk.mockImplementation((id: string, _offset: number, chunk: string, final: boolean) => {
+      if (!chunk) return Promise.resolve('');
+      if (!id) return Object.assign(firstCall, { cancelOn: cancelStart });
+      return { cancelOn: async () => final ? 'Ag==' : 'upload' };
+    });
+    const projected = source.source.readXmlSchema!(tagPath, 1024);
+    if (cancel) controller.abort();
+    resolveStart('upload');
+    if (cancel) await expect(projected).rejects.toMatchObject({ name: 'AbortError' });
+    else expect(await projected).toEqual(new Uint8Array([2]));
+    expect(bridge.project).not.toHaveBeenCalled();
+    expect(cancelStart).not.toHaveBeenCalled();
+    expect(bridge.chunk).toHaveBeenCalledTimes(2);
+    const first = bridge.chunk.mock.calls[0];
+    expect(first[0]).toBe('');
+    expect(first[1]).toBe(0);
+    expect(first[2].length).toBe(chunkSize);
+    expect(first[3]).toBe(false);
+    expect(bridge.chunk).toHaveBeenLastCalledWith('upload', chunkSize, cancel ? '' : 'AQ==', !cancel,
+      expect.objectContaining({ kind: 'schema', maxBytes: 1024 }));
+    source.dispose();
+  });
+
   it('shares only identical metadata requests and keeps caller-owned bytes and cancellation separate', async () => {
     const metadata = new ComparisonMetadata();
     const signal = new AbortController().signal;

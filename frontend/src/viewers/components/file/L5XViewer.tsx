@@ -15,7 +15,7 @@
  * 
  * Supports both light and dark themes via CSS custom properties.
  */
-import { memo, useState, useEffect, useCallback, useMemo, useRef, type ReactNode } from 'react';
+import { memo, useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef, type ReactNode } from 'react';
 import { Cpu, AlertCircle } from 'lucide-react';
 import { ReadTextFile } from '../../../../bindings/iofabrik/services/filesystemservice';
 import { ICON_SIZES } from '../../../shared/constants';
@@ -229,8 +229,8 @@ export const L5XDocumentViewer = memo(function L5XDocumentViewer({
     return () => onParserNoticesChange?.(null);
   }, [onParserNoticesChange, documentResult, documentRecords, handleOpen, isLoading, error]);
 
-  // Initialize component exports once. Cached tabs and user selections survive refresh.
-  useEffect(() => {
+  // Restore once, before a click in the newly mounted organizer can open another tab.
+  useLayoutEffect(() => {
     if (!document || initializedFile.current === filePath) return;
     initializedFile.current = filePath;
     if (tabs.length) return;

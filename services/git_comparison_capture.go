@@ -33,6 +33,7 @@ type FileComparisonRequest struct {
 
 // ComparisonRevision distinguishes readable empty files, proven absence, and failed reads.
 type ComparisonRevision struct {
+	gitMode    string               // Preserve the saved mode when diffing private copies of the bytes.
 	SourceKind ComparisonSourceKind `json:"sourceKind"`
 	State      string               `json:"state"` // present, absent, unavailable
 	Path       string               `json:"path"`
@@ -452,7 +453,7 @@ func (g *GitService) matchesComparisonBlob(ctx context.Context, repoPath, name, 
 	return result.Success && ctx.Err() == nil && strings.TrimSpace(stdout.String()) == oid
 }
 
-func (g *GitService) comparisonRevision(ctx context.Context, repoPath, name, revision string, working bool) ComparisonRevision {
+func (g *GitService) comparisonRevision(ctx context.Context, repoPath, name, revision string, working, directoryIsAbsent bool) ComparisonRevision {
 	ctx, cancel := context.WithTimeout(ctx, g.runner.Timeout)
 	defer cancel()
 	result := ComparisonRevision{SourceKind: ComparisonSourceUnavailable, State: "unavailable", Path: name, Revision: revision,
@@ -508,7 +509,16 @@ func (g *GitService) comparisonRevision(ctx context.Context, repoPath, name, rev
 	}
 	header, path, ok := strings.Cut(strings.TrimSuffix(entry.Stdout, "\x00"), "\t")
 	fields := strings.Fields(header)
-	if !ok || path != name || len(fields) != 3 || fields[1] != "blob" || fields[0] == "120000" {
+	if !ok || path != name || len(fields) != 3 {
+		return result
+	}
+	// The file list proves this side lacks the selected file. A directory
+	// at the same path belongs to its own rows, never to the file patch.
+	if directoryIsAbsent && fields[1] == "tree" && fields[0] == "040000" {
+		result.State, result.Error, result.SourceKind = "absent", "", ComparisonSourceAbsent
+		return result
+	}
+	if fields[1] != "blob" || fields[0] == "120000" {
 		return result
 	}
 	content, sourceKind, readErr := g.comparisonCheckoutContent(ctx, repoPath, revision, name, fields[2])
@@ -522,6 +532,7 @@ func (g *GitService) comparisonRevision(ctx context.Context, repoPath, name, rev
 		}
 		return result
 	}
+	result.gitMode = fields[0]
 	result.State, result.Content, result.Error = "present", string(content), ""
 	return result
 }
@@ -624,8 +635,8 @@ func (g *GitService) captureFileComparison(ctx context.Context, repoPath string,
 		watchFence.capturedInput("discovery", comparisonSubjectIdentity(previous, currentName, status, false))
 	}
 	result := FileComparisonCapture{Files: capturedFiles,
-		OldRevision: g.comparisonRevision(ctx, repoPath, previous, old, false),
-		NewRevision: g.comparisonRevision(ctx, repoPath, currentName, current, request.Kind == "working")}
+		OldRevision: g.comparisonRevision(ctx, repoPath, previous, old, false, request.Kind == "local-merge" && status == "added"),
+		NewRevision: g.comparisonRevision(ctx, repoPath, currentName, current, request.Kind == "working", request.Kind == "local-merge" && status == "deleted")}
 	if request.Kind == "working" {
 		watchFence.capturedRevision(repoPath, result.NewRevision)
 	}
@@ -658,7 +669,7 @@ func (g *GitService) captureFileComparison(ctx context.Context, repoPath string,
 	if err != nil || !reflect.DeepEqual(files, checkFiles) {
 		return failedFileCapture(retry)
 	}
-	if request.Kind == "working" && result.NewRevision != g.comparisonRevision(ctx, repoPath, currentName, "", true) {
+	if request.Kind == "working" && result.NewRevision != g.comparisonRevision(ctx, repoPath, currentName, "", true, false) {
 		return failedFileCapture(retry)
 	}
 	if result.OldRevision.State == "absent" && result.NewRevision.State == "present" {

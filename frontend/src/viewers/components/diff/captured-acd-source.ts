@@ -1,10 +1,35 @@
 import { decodeBytes, decodedLength } from '../shared/base64-bytes';
 import type { VerifiedExplodedPreviewSource } from 'ladder-visualizer';
-import { ProjectCapturedACDPreviewXML } from '../../../../bindings/iofabrik/services/gitservice';
+import { ProjectCapturedACDPreviewXML, ProjectCapturedACDPreviewXMLChunk } from '../../../../bindings/iofabrik/services/gitservice';
 import { ACDPreviewXMLProjectionRequest, type ACDComparisonRevision } from '../../../../bindings/iofabrik/services/models';
 import { relativePreviewPath } from './acd-comparison-path';
 
 const maxHeaderBytes = 16 * 1024;
+// Wails limits an assembled request to 64 MiB. Keep complete base64 groups in each call.
+const projectionChunkSize = 16 * 1024 * 1024;
+
+async function projectXML(content: string, request: ACDPreviewXMLProjectionRequest, signal: AbortSignal) {
+  if (content.length <= projectionChunkSize) return ProjectCapturedACDPreviewXML(content, request).cancelOn(signal);
+  let id = '';
+  let offset = 0;
+  try {
+    while (true) {
+      signal.throwIfAborted();
+      const chunk = content.slice(offset, offset + projectionChunkSize);
+      const final = offset + chunk.length === content.length;
+      const pending = ProjectCapturedACDPreviewXMLChunk(id, offset, chunk, final, request);
+      // Even if cancelled during the first call, receive the ID so we can release it.
+      const result = await (id ? pending.cancelOn(signal) : pending);
+      if (final) return result;
+      id = result;
+      offset += chunk.length;
+    }
+  } catch (error) {
+    // Cleanup must survive cancellation of this selection. The service also expires abandoned uploads.
+    if (id) void ProjectCapturedACDPreviewXMLChunk(id, offset, '', false, request).catch(() => {});
+    throw error;
+  }
+}
 
 /** Shared only while indexing one pair. Keep completed results, never a caller's pending request. */
 export class ComparisonMetadata {
@@ -56,9 +81,8 @@ export function capturedACDSource(revision: ACDComparisonRevision, signal: Abort
     fields: Partial<ACDPreviewXMLProjectionRequest> = {}, activeSignal = captureSignal) => {
     check(activeSignal);
     const file = fileAt(path);
-    const pending = ProjectCapturedACDPreviewXML(file.contentBase64,
-      new ACDPreviewXMLProjectionRequest({ kind, maxBytes: limit, ...fields }));
-    const result = await pending.cancelOn(activeSignal);
+    const result = await projectXML(file.contentBase64,
+      new ACDPreviewXMLProjectionRequest({ kind, maxBytes: limit, ...fields }), activeSignal);
     check(activeSignal);
     return decodeBytes(result);
   };

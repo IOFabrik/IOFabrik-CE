@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { useState } from 'react';
+import { useLayoutEffect, useState } from 'react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import L5XLayoutDiffViewer from './L5XLayoutDiffViewer';
 import { clearCachedL5XDiffTabState } from './useDiffTabs';
@@ -48,13 +48,41 @@ beforeEach(() => {
   setSources('');
 });
 
-it('retains the exact owner of the selected routine between a diff and merged preview', async () => {
+function routineSource(first: number, second: number) {
   const program = (owner: string, value: number) => `<Program Name="${owner}"><Routines><Routine Name="Flow" Type="ST"><STContent><Line Number="0"><![CDATA[${owner}Value := ${value};]]></Line></STContent></Routine></Routines></Program>`;
-  const source = (first: number, second: number) => document(
-    `<Programs>${program('FirstOwner', first)}${program('SecondOwner', second)}</Programs>`,
-  );
-  const merged = parseL5XDocument(source(12, 22));
-  setSources(source(11, 21), source(12, 22));
+  return document(`<Programs>${program('FirstOwner', first)}${program('SecondOwner', second)}</Programs>`);
+}
+
+it('keeps a routine selected as soon as the comparison navigator mounts', () => {
+  setSources(routineSource(11, 21), routineSource(12, 22));
+  function Review() {
+    const [id, onSelect] = useState<string>();
+    // Click before passive effects run, without depending on import timing.
+    useLayoutEffect(() => {
+      screen.getByRole('button', { name: 'Program SecondOwner / Flow' }).click();
+    }, []);
+    return <L5XLayoutDiffViewer {...props} routineSelection={{ id, onSelect }} />;
+  }
+  render(<Review />);
+  expect(screen.getByRole('region', { name: 'Program SecondOwner / Flow comparison' })).toBeVisible();
+});
+
+it('keeps a program selected as soon as the merged preview navigator mounts', () => {
+  const merged = parseL5XDocument(routineSource(12, 22));
+  function Review() {
+    const [id, onSelect] = useState<string>();
+    useLayoutEffect(() => {
+      screen.getByRole('button', { name: 'SecondOwner' }).click();
+    }, []);
+    return <L5XDocumentViewer filePath="Test.L5X" documentResult={merged} openFirstRoutine routineSelection={{ id, onSelect }} />;
+  }
+  render(<Review />);
+  expect(screen.getByRole('button', { name: 'SecondOwner' })).toHaveAttribute('aria-pressed', 'true');
+});
+
+it('retains the exact owner of the selected routine between a diff and merged preview', async () => {
+  const merged = parseL5XDocument(routineSource(12, 22));
+  setSources(routineSource(11, 21), routineSource(12, 22));
 
   function Review() {
     const [preview, setPreview] = useState(false);

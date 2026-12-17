@@ -3,9 +3,11 @@ import { prepareBoundedPreviewComparison, type BoundedPreviewComparison, type Bo
 import type { ACDComparisonCapture, ACDComparisonRevision } from '../../../../bindings/iofabrik/services/models';
 import { buildACDOrganizer, type ACDBrowseSelection } from '../file/acd-organizer';
 import type { OrganizerNode } from '../shared/l5x-organizer-model';
+import { plcParserOptions } from '../shared/plc-parser-options';
 import type { CapturedACDComparison, CapturedACDRevision, CapturedACDSubject } from './acd-comparison';
 import { acdRawPaths } from './acd-comparison-path';
 import { capturedACDSource, ComparisonMetadata } from './captured-acd-source';
+import { receiveACDComparison } from './acd-comparison-transfer';
 import { mergeOrganizerOccurrences } from '../shared/merge-organizer-occurrences';
 
 export interface BoundedCapturedSubject extends CapturedACDSubject {
@@ -44,6 +46,7 @@ function unavailable(revision: ACDComparisonRevision): readonly PreviewDiagnosti
 export async function openBoundedCapturedACDComparison(capture: ACDComparisonCapture, signal: AbortSignal,
   readMode: 'projected' | 'bytes' = 'projected'): Promise<BoundedCapturedComparison> {
   if (capture.hasError) throw new Error('Captured comparison unavailable');
+  if (capture.transferId) capture = await receiveACDComparison(capture, signal);
   const metadata = new ComparisonMetadata();
   const before = capturedACDSource(capture.oldRevision, signal, readMode, metadata);
   const after = capturedACDSource(capture.newRevision, signal, readMode, metadata);
@@ -65,7 +68,10 @@ export async function openBoundedCapturedACDComparison(capture: ACDComparisonCap
   // Raw membership comes from physical Git records, never supported semantic changes.
   const rawSubjects = entries.map(entry => ({ id: JSON.stringify([entry.record.oldRevision.path, entry.record.newRevision.path]), record: entry.record }));
   try {
+    // Match Go's maxPreviewGroupBytes so a full-size file still has room for companions.
+    const maxRevisionBytes = 2 * plcParserOptions.resourceLimits.maxSourceBytes;
     const bounded = await prepareBoundedPreviewComparison({ identity: capture.identity,
+      ...plcParserOptions, maxRevisionBytes, maxDetailBytes: 2 * maxRevisionBytes,
       previous: input(capture.oldRevision, before), current: input(capture.newRevision, after),
       files: entries.flatMap(entry => entry.change ? [entry.change] : []), signal });
     let position = 0;

@@ -34,6 +34,13 @@ type changeRequestReview struct {
 
 var reviewMarkerName = regexp.MustCompile(`^iofabrik-review-([0-9a-f]{32})\.lock$`)
 
+// Keep the exception on a copy used only by the private storage commands.
+func (r *CommandRunner) forReviewStorage() *CommandRunner {
+	runner := *r
+	runner.reviewStorage = true
+	return &runner
+}
+
 // A crash closes the descriptor. Only the next process that obtains the
 // exclusive lock may reclaim these refs, including from a linked worktree.
 func lockReviewMarker(path string, flags int) (*os.File, error) {
@@ -131,7 +138,7 @@ func (g *GitService) disposeChangeRequestReview(review *changeRequestReview) Ope
 	prefix := changeRequestRefPrefix(review.snapshot.Handle)
 	// Delete precisely the refs we own, never the target of a symbolic ref.
 	batch := fmt.Sprintf("delete %[1]s/head\ndelete %[1]s/basetip\ndelete %[1]s/base\ndelete %[1]s/result\n", prefix)
-	removed := g.runner.RunGitWithStdin(common, batch, "--git-dir=.", "update-ref", "--no-deref", "--stdin")
+	removed := g.runner.forReviewStorage().RunGitWithStdin(common, batch, "--git-dir=.", "update-ref", "--no-deref", "--stdin")
 	review.marker.Close()
 	if !removed.Success {
 		// Leave the unlocked marker for the next recovery attempt.

@@ -6,16 +6,51 @@ import { ReviewWorkspace } from './ReviewWorkspace';
 import { ReviewFileViewer } from './ReviewFileViewer';
 import type { ReviewFile, ReviewSession, ReviewSubject } from './review-state';
 
+const readMedia = vi.hoisted(() => vi.fn());
+vi.mock('../../../../bindings/iofabrik/services/gitservice', async importOriginal => ({
+  ...await importOriginal<typeof import('../../../../bindings/iofabrik/services/gitservice')>(),
+  ReadChangeRequestMedia: readMedia,
+}));
+
 describe('shared review apply', () => {
   afterEach(() => vi.unstubAllGlobals());
+
+  it('shows verified merged media even if the previous LFS object is missing', async () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
+    vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+    vi.stubGlobal('Image', class {
+      onload?: () => void;
+      set src(_url: string) { this.onload?.(); }
+    });
+    readMedia.mockImplementation(async (_repo, ref) => ref === 'tree'
+      ? { success: true, data: 'YWJj', size: 3, mimeType: 'image/png' } : { success: false });
+    const version = (ref: string) => ({ state: 'present' as const, fingerprint: ref, ref, path: 'panel.png' });
+    const file: ReviewFile = {
+      id: 'panel', path: 'panel.png', status: 'modified', conflicted: false, format: 'binary',
+      base: version('base'), current: version('target'), incoming: version('source'), merged: version('tree'),
+    };
+    const session: ReviewSession = {
+      subject: { id: 'merge', kind: 'merge', title: 'Merge', description: '', currentBranch: 'main', incomingBranch: 'work', actionLabel: 'Merge', readOnly: false },
+      evidence: { revision: 'review', repoPath: '/project', files: [file] },
+      choices: {}, selectedFileId: file.id, view: { comparison: 'merged', mode: 'pretty', rawOpened: false }, checking: false, stale: false, attempt: 1,
+    };
+    const viewer = (selected: ReviewFile) => <LayoutProvider readPersistedSettings={false}>
+      <ReviewFileViewer file={selected} session={session} onView={vi.fn()} onChoose={vi.fn()} />
+    </LayoutProvider>;
+    const { rerender } = render(viewer(file));
+    expect(await screen.findByAltText('panel.png')).toHaveAttribute('src', 'data:image/png;base64,YWJj');
+    rerender(viewer({ ...file, merged: { state: 'absent', fingerprint: 'absent', ref: 'next' } }));
+    expect(screen.getByText('The merged result removes this file.')).toBeInTheDocument();
+    expect(readMedia).toHaveBeenCalledExactlyOnceWith('/project', 'tree', 'panel.png');
+  });
 
   it('distinguishes identical files with different permissions in conflict choices and clean results', () => {
     vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
     const file: ReviewFile = {
       id: 'build.sh', path: 'build.sh', status: 'added', conflicted: true, format: 'text',
       base: { state: 'absent', fingerprint: 'absent' },
-      current: { state: 'present', content: 'echo ready', fingerprint: '100644:1234' },
-      incoming: { state: 'present', content: 'echo ready', fingerprint: '100755:1234' },
+      current: { state: 'present', content: 'echo ready', mode: '100644', fingerprint: '1234' },
+      incoming: { state: 'present', content: 'echo ready', mode: '100755', fingerprint: '1234' },
     };
     const session: ReviewSession = {
       subject: { id: 'merge', kind: 'merge', title: 'Merge', description: '', currentBranch: 'main', incomingBranch: 'work', actionLabel: 'Merge', readOnly: false },

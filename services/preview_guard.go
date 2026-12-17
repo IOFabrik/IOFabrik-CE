@@ -125,6 +125,12 @@ func (r *CommandRunner) previewCommandLease(workDir, name string, args []string)
 		args = args[i:]
 		break
 	}
+	// Review pins and cache downloads cannot change the inputs of a local
+	// ACD generation. Ordinary fetches and ref updates still invalidate it.
+	if r.reviewStorage && (command == "fetch" || command == "update-ref" ||
+		command == "lfs" && len(args) == 2 && (args[1] == "version" || args[1] == "smudge")) {
+		return func() {}, nil
+	}
 	switch command {
 	case "rev-parse", "status", "diff", "log", "show", "show-ref", "ls-files", "ls-tree", "cat-file", "check-attr", "check-ignore", "merge-base", "rev-list", "for-each-ref", "version", "ls-remote", "check-ref-format":
 		return func() {}, nil

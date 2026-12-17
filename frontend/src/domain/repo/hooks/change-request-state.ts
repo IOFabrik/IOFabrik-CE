@@ -1,6 +1,6 @@
-import type { ChangeRequestMerge } from '../../../../bindings/iofabrik/services/models';
+import type { ChangeRequestMerge, ChangeRequestMergeFile } from '../../../../bindings/iofabrik/services/models';
 import type { ChangeRequestSnapshot, GitHubChangeRequest, GitHubChangeRequestError, GitHubChangeRequestFile } from '../context/RepoContext.types';
-import { reviewCapabilities } from '../../../viewers/registry/viewer-registry';
+import { mergeFileCapabilities, reviewCapabilities } from '../../../viewers/registry/viewer-registry';
 import type { PlcDisplayMode } from '../../../viewers/registry/diff-registry';
 
 export interface ReviewPresentation {
@@ -61,6 +61,22 @@ function selectedPath(path: string | null, files: GitHubChangeRequestFile[]) {
   return renamed.length === 1 ? renamed[0].path : null;
 }
 
+// A conflict without a verified common base uses the ordinary request Diff.
+export function pairedConflict(row?: ChangeRequestMergeFile) {
+  const conflict = row?.conflict;
+  return conflict?.base?.ref && conflict.base.state !== 'unavailable' ? conflict : undefined;
+}
+
+// The displayed document and its refresh use the same path and viewer policy.
+export function requestDocument(file: Pick<GitHubChangeRequestFile, 'path' | 'previousPath'>, row: ChangeRequestMergeFile | undefined, showMerged: boolean) {
+  const conflict = pairedConflict(row);
+  const merged = Boolean(!conflict && showMerged && row?.merged);
+  const capabilities = conflict ? mergeFileCapabilities(conflict)
+    : merged ? reviewCapabilities(row?.merged?.path || file.path, 'merged')
+      : reviewCapabilities(file.path);
+  return { conflict, merged, capabilities };
+}
+
 export function reviewReducer(state: ReviewState, event: Event): ReviewState {
   switch (event.type) {
     case 'close': return idle;
@@ -76,19 +92,23 @@ export function reviewReducer(state: ReviewState, event: Event): ReviewState {
       const path = selectedPath(state.path, event.evidence.inventory.files);
       const row = event.merge?.files.find(file => file.path === path);
       // A routine identifier belongs to one captured document. Never replay it against new content.
-      const paired = state.phase === 'ready' && !!state.merge?.files.find(file => file.path === path)?.conflict;
-      const sameRevision = paired === !!row?.conflict && state.phase === 'ready' && state.snapshot.headOid === event.evidence.snapshot.headOid
+      const file = event.evidence.inventory.files.find(item => item.path === path);
+      const document = file && requestDocument(file, row, state.view.merged);
+      const previous = state.phase === 'ready' && state.inventory.files.find(item => item.path === path);
+      const prior = previous && requestDocument(previous, state.merge?.files.find(item => item.path === path), state.view.merged);
+      const sameRevision = prior && document && !!prior.conflict === !!document.conflict && prior.merged === document.merged
+        && prior.capabilities.format === document.capabilities.format && previous.previousPath === file?.previousPath
+        && state.phase === 'ready' && state.snapshot.headOid === event.evidence.snapshot.headOid
         && state.snapshot.baseTipOid === event.evidence.snapshot.baseTipOid
         && state.snapshot.baseOid === event.evidence.snapshot.baseOid && path === state.path;
-      const merged = state.view.merged && !!row?.merged;
-      const pretty = path && reviewCapabilities(merged ? row?.merged?.path || path : path, merged ? 'merged' : 'diff').pretty;
-      const view = { ...(pretty ? sameRevision ? state.view : { mode: state.view.mode } : defaultView), merged };
+      const view = { ...(document?.capabilities.pretty ? sameRevision ? state.view : { mode: state.view.mode } : defaultView),
+        merged: document?.merged ?? false };
       return { ...event.evidence, phase: 'ready', path, view, merge: event.merge,
         status: event.evidence.request.state, refresh: 'idle', freshness: 'current', checkFailed: false };
     }
     case 'prepared': {
       if (state.phase !== 'ready') return state;
-      const paired = event.merge.files.some(file => file.path === state.path && file.conflict);
+      const paired = pairedConflict(event.merge.files.find(file => file.path === state.path));
       // The paired organizer has its own routine identifiers.
       return { ...state, merge: event.merge, view: paired ? { mode: state.view.mode, merged: false } : state.view };
     }

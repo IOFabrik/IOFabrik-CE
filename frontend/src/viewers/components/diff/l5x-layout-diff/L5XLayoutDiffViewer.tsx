@@ -1,4 +1,4 @@
-import { memo, useState, useEffect, useMemo, useCallback, type ReactNode, type ComponentProps } from 'react';
+import { memo, useState, useEffect, useLayoutEffect, useMemo, useCallback, type ReactNode, type ComponentProps } from 'react';
 import {
   ChevronLeft,
   ChevronRight,
@@ -201,7 +201,8 @@ function L5XLayoutDiffViewer({ comparison, captureIdentity, onParserNoticesChang
     pruneTabs(new Set(viewModel.tabs.map((tab) => tab.id)));
   }, [pruneTabs, viewModel]);
 
-  useEffect(() => {
+  // Restore the tab before the navigator can accept a newer selection.
+  useLayoutEffect(() => {
     if (isShared) {
       const linked = linkedId ? viewModel?.entitiesByTabId[linkedId] : undefined;
       if (linked && activeTabId !== linkedId) openTab(linked.tab);
@@ -213,9 +214,11 @@ function L5XLayoutDiffViewer({ comparison, captureIdentity, onParserNoticesChang
       openTab(restored[0].tab);
       return;
     }
-    // A refreshed comparison may remove the active entry while other tabs remain.
-    const fallback = tabs.find(tab => viewModel.entitiesByTabId[tab.id]) ?? viewModel.tabs[0];
-    if (fallback && (activeTabId || viewModel.initialTabId)) openTab(fallback);
+    // Keep a surviving tab after refresh. A source-only change has no default entry.
+    const retained = tabs.find(tab => viewModel.entitiesByTabId[tab.id]);
+    const initial = viewModel.initialTabId && viewModel.entitiesByTabId[viewModel.initialTabId]?.tab;
+    if (retained && (activeTabId || initial)) openTab(retained);
+    else if (initial) openTab(initial);
   }, [activeTabId, isShared, linkedId, openTab, requestedRoutine, routineTabs, tabs, viewModel]);
 
   useEffect(() => {

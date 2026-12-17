@@ -154,6 +154,9 @@ func TestCaptureACDComparisonWorkingOwnsFullPair(t *testing.T) {
 		t.Fatal("selected project's changed files were not captured together")
 	}
 	for _, file := range got.FileDiffs {
+		if file.OldContentBase64 != "" || file.NewContentBase64 != "" || file.OldRevision.Content != "" || file.NewRevision.Content != "" {
+			t.Fatalf("verified revision originals were duplicated in the wire record for %q", file.File.Path)
+		}
 		if strings.HasSuffix(file.File.Path, "/Logic.st") && (!strings.Contains(file.FileDiff.RawDiff, "+Value := C;\r") || strings.Contains(file.FileDiff.RawDiff, "B;")) {
 			t.Fatal("Raw disagrees with captured A/C pair")
 		}

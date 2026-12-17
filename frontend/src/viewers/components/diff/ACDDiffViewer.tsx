@@ -215,16 +215,17 @@ function ACDDiffSession(request: DiffRenderRequest) {
   return <ACDDiffPresentation request={request} review={review} working={working} generation={generation} />;
 }
 
-function ACDPinnedDiffSession({ request, capture }: {
+function ACDPinnedDiffSession({ request, supplied }: {
   request: DiffRenderRequest;
-  capture: ACDComparisonCapture;
+  supplied: Extract<DiffRenderRequest['capture'], { kind: 'acd' }>;
 }) {
+  const { value: capture, readMode } = supplied;
   const [attempt, setAttempt] = useState(0);
   const [result, setResult] = useState<{ capture: ACDComparisonCapture; attempt: number; value?: BoundedCapturedComparison; error?: string }>();
   useEffect(() => {
     const controller = new AbortController();
     let prepared: BoundedCapturedComparison | undefined;
-    void openBoundedCapturedACDComparison(capture, controller.signal, 'bytes').then(value => {
+    void openBoundedCapturedACDComparison(capture, controller.signal, readMode).then(value => {
       if (controller.signal.aborted) { value.dispose(); return; }
       prepared = value;
       setResult({ capture, attempt, value });
@@ -232,14 +233,16 @@ function ACDPinnedDiffSession({ request, capture }: {
       if (!controller.signal.aborted) setResult({ capture, attempt, error: 'Cannot load the captured comparison. Retry to check the captured files again.' });
     });
     return () => { controller.abort(); prepared?.dispose(); };
-  }, [attempt, capture]);
+  }, [attempt, capture, readMode]);
   const current = result?.capture === capture && result.attempt === attempt ? result : undefined;
   return <ACDDiffPresentation request={request} review={{ ...current, refreshing: !current,
     refresh: () => setAttempt(value => value + 1) }} />;
 }
 
 function ACDDiffViewer(request: DiffRenderRequest) {
-  if (request.capture?.kind === 'acd') return <ACDPinnedDiffSession key={request.capture.value.identity} request={request} capture={request.capture.value} />;
+  const { capture } = request;
+  if (capture?.kind === 'acd') return <ACDPinnedDiffSession key={JSON.stringify([capture.value.identity, capture.readMode])}
+    request={request} supplied={capture} />;
   const identity = JSON.stringify([request.repoPath, fileComparisonRequest(request)]);
   return <ACDDiffSession key={identity} {...request} />;
 }

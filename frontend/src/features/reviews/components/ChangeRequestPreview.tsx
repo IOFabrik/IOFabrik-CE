@@ -1,11 +1,10 @@
 import { memo, useCallback, useEffect, useMemo, useState } from 'react';
-import type { ReviewPresentation } from '../../../domain/repo/hooks/change-request-state';
+import { requestDocument, type ReviewPresentation } from '../../../domain/repo/hooks/change-request-state';
 import type { ReviewRead } from '../../../domain/repo/hooks/review-reads';
 import { AlertCircle, ExternalLink, Loader2, RefreshCw } from 'lucide-react';
 
-import type { ChangeRequestMerge } from '../../../../bindings/iofabrik/services/models';
-import { reviewCapabilities } from '../../../viewers/registry/viewer-registry';
-import type { ReviewSubject } from '../prototype/review-state';
+import type { ChangeRequestMerge, ChangeRequestMergeFile } from '../../../../bindings/iofabrik/services/models';
+import { fileModeChange, fileModeLabel, type ReviewSubject } from '../prototype/review-state';
 import { PlcModeActions } from '../../../viewers/components/shared/PlcModeViewer';
 import type { PlcDisplayMode } from '../../../viewers/registry/diff-registry';
 import { ChangeRequestConflict } from './ChangeRequestConflict';
@@ -137,16 +136,18 @@ function ChangeRequestPreview({
     return <PreviewProblem code="snapshot_unavailable" requestUrl={request.url} onRetry={onRetry} />;
   }
 
-  const revision = JSON.stringify([snapshot.handle, snapshot.baseOid, snapshot.headOid, snapshot.baseTipOid]);
+  const revision = JSON.stringify([snapshot.handle, snapshot.baseOid, snapshot.headOid, snapshot.baseTipOid, file.path, file.previousPath]);
   const row = merge?.files.find(item => item.path === file.path);
-  if (row?.conflict) {
-    return <ChangeRequestConflict key={revision} repoPath={repoPath} conflict={row.conflict} subject={subject}
+  const { conflict, merged, capabilities } = requestDocument(file, row, showMerged);
+  const modeChange = fileModeChange(row?.before, row?.after);
+  const modeDescription = merged
+    ? (modeChange || fileModeChange(row?.after, row?.merged)) && fileModeLabel(row?.merged)
+    : modeChange;
+  if (conflict) {
+    return <ChangeRequestConflict key={revision} repoPath={repoPath} conflict={conflict} subject={subject}
       view={view} present={present} read={read} />;
   }
 
-  const merged = Boolean(showMerged && row?.merged);
-  const plc = merged ? reviewCapabilities(row?.merged?.path || file.path, 'merged').pretty
-    : reviewCapabilities(file.path).pretty;
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-theme-default bg-viewer-header px-4 py-1">
@@ -156,11 +157,15 @@ function ChangeRequestPreview({
             onClick={() => present({ merged: true })}>Merged Preview</Button>
         </div>
         {!merge && <span role="status" className="text-xs text-theme-secondary">Checking for conflicts…</span>}
+        {modeDescription && <span className="text-xs text-theme-secondary">{modeDescription}</span>}
+        {row?.conflict && <span role="status" className="text-xs text-theme-secondary">
+          This file conflicts. IOFabrik could not verify a shared base for both branches. Diff shows the captured Change Request.
+        </span>}
         {merge?.errorCode && <span role="status" className="text-xs text-theme-secondary">{changeRequestErrorCopy(merge.errorCode).detail}</span>}
         {merged && merge && merge.conflictCount > 0 && (
           <span className="text-xs text-theme-secondary">Other files have conflicts. This preview covers only the selected file.</span>
         )}
-        {plc && <div className="ml-auto"><PlcModeActions mode={mode} onChange={setMode} /></div>}
+        {capabilities.pretty && <div className="ml-auto"><PlcModeActions mode={mode} onChange={setMode} /></div>}
       </div>
       <div className="min-h-0 flex-1">
         {merged && row ? (
@@ -169,7 +174,7 @@ function ChangeRequestPreview({
               onChangeMode={setMode} routineSelection={routineSelection} />
           </section>
         ) : (
-          <ChangeRequestDiff read={read} key={revision} repoPath={repoPath} file={file} snapshot={snapshot}
+          <ChangeRequestDiff row={row} read={read} key={revision} repoPath={repoPath} file={file} snapshot={snapshot}
             subject={subject} mode={mode} onChangeMode={setMode} routineSelection={routineSelection} />
         )}
       </div>
@@ -177,7 +182,8 @@ function ChangeRequestPreview({
   );
 }
 
-function ChangeRequestDiff({ read, repoPath, file, snapshot, subject, mode, onChangeMode, routineSelection }: {
+function ChangeRequestDiff({ row: initialRow, read, repoPath, file, snapshot, subject, mode, onChangeMode, routineSelection }: {
+  row?: ChangeRequestMergeFile;
   read: ReviewRead;
   repoPath: string;
   file: GitHubChangeRequestFile;
@@ -187,6 +193,9 @@ function ChangeRequestDiff({ read, repoPath, file, snapshot, subject, mode, onCh
   onChangeMode: (mode: PlcDisplayMode) => void;
   routineSelection: { id?: string; onSelect: (id: string) => void };
 }): JSX.Element {
+  // The key pins this file and both revisions. A later preparation result
+  // can enable Merged Preview without repeating the same captured Diff.
+  const [row] = useState(initialRow);
   const [contentCheck, setContentCheck] = useState<ContentCheck>({ state: 'idle' });
   const [attempt, setAttempt] = useState(0);
   const oldPath = file.previousPath || file.path;
@@ -199,7 +208,7 @@ function ChangeRequestDiff({ read, repoPath, file, snapshot, subject, mode, onCh
       signal.throwIfAborted();
       if (content && !content.comparable) return { state: 'blocked', code: content.errorCode };
       const comparison = await captureChangeRequestFile(subject, {
-        repoPath, filePath: file.path, baseRef: baseOid, headRef: headOid,
+        repoPath, filePath: file.path, baseRef: baseOid, headRef: headOid, before: row?.before ?? undefined, after: row?.after ?? undefined,
         oldPath: file.previousPath || undefined, fileStatus: file.status, showHeader: false,
       }, signal);
       return { state: 'ready', comparison };
@@ -209,7 +218,7 @@ function ChangeRequestDiff({ read, repoPath, file, snapshot, subject, mode, onCh
       if (!controller.signal.aborted) setContentCheck({ state: 'blocked', code: 'snapshot_unavailable' });
     });
     return () => controller.abort();
-  }, [attempt, baseOid, file, headOid, oldPath, read, repoPath, subject]);
+  }, [attempt, baseOid, file, headOid, oldPath, read, repoPath, row, subject]);
   if (contentCheck.state === 'blocked') {
     return <PreviewProblem code={contentCheck.code} requestUrl={subject.requestUrl} onRetry={() => setAttempt(value => value + 1)} />;
   }
