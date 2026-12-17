@@ -302,23 +302,6 @@ func readReviewInputs(runner *CommandRunner, session integrationSession) (review
 		}
 		in.refs = [3]string{strings.TrimSpace(base.Stdout), session.SourceOID, session.RemoteDestinationOID}
 	}
-	in.owners = make(map[string]string)
-	for i, ref := range in.refs {
-		tree, err := readACDTree(context.Background(), &git, repo, ref)
-		if err != nil {
-			return in, fmt.Errorf(reviewUnreadable)
-		}
-		in.trees[i] = tree
-		for name := range tree.files {
-			if acdpair.Eligible(path.Base(name)) {
-				root := acdpair.Preview(name)
-				if prev, ok := in.owners[root]; ok && prev != name {
-					return in, fmt.Errorf(reviewUnreadable)
-				}
-				in.owners[root] = name
-			}
-		}
-	}
 	if session.Plan == nil {
 		return in, fmt.Errorf(reviewUnreadable)
 	}
@@ -329,6 +312,30 @@ func readReviewInputs(runner *CommandRunner, session integrationSession) (review
 	in.stages = make(map[string]map[int]unmergedStage)
 	for _, file := range files {
 		in.stages[file.path] = file.stages
+	}
+	in.owners = make(map[string]string)
+	for i, ref := range in.refs {
+		tree, err := readACDTree(context.Background(), &git, repo, ref)
+		if err != nil {
+			return in, fmt.Errorf(reviewUnreadable)
+		}
+		in.trees[i] = tree
+		for name := range tree.files {
+			if acdpair.SafeSourcePath(name) {
+				root := acdpair.Preview(name)
+				if prev, ok := in.owners[root]; ok && prev != name {
+					// A clean extension rename shares one preview folder across
+					// snapshots. A single tree or a choice still needs one owner.
+					if tree.objects[prev] != "" || in.stages[prev] != nil || in.stages[name] != nil {
+						return in, fmt.Errorf(reviewUnreadable)
+					}
+					if in.trees[0].objects[name] != "" {
+						continue
+					}
+				}
+				in.owners[root] = name
+			}
+		}
 	}
 	in.renames = session.Plan.Renames
 	for name, paths := range in.renames {

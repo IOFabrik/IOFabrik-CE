@@ -1647,7 +1647,7 @@ func TestSyncFastForwardRejectsControllerAliases(t *testing.T) {
 			runGitCmd(t, f.peer, "commit", "-m", "ambiguous incoming files")
 			runGitCmd(t, f.peer, "push", "origin", "release")
 			result := NewProgressService(s).syncCurrentBranch(f.local, "alias")
-			if result.Success || len(s.ListSessions(f.local)) != 0 || revParse(t, f.local, "HEAD") != before ||
+			if result.Success || result.Error != syncLocations || len(s.ListSessions(f.local)) != 0 || revParse(t, f.local, "HEAD") != before ||
 				runGitOutput(t, f.local, "status", "--porcelain") != "" {
 				t.Fatal("expected a refusal before checkout", result)
 			}

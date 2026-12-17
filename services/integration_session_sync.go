@@ -183,8 +183,11 @@ func (s *IntegrationSessionService) prepareSync(session *integrationSession, run
 		}
 		current, currentOK := readLocalMergeTree(s.git, repo, local)
 		incoming, incomingOK := readLocalMergeTree(s.git, repo, tree)
-		if !currentOK || !incomingOK || validateControllerPaths(current, incoming) != nil {
+		if !currentOK || !incomingOK {
 			return false, fmt.Errorf(reviewUnreadable)
+		}
+		if validateControllerPaths(current, incoming) != nil {
+			return false, fmt.Errorf(syncLocations)
 		}
 		if err := checkReviewCheckout(s.git, repo, tree); err != nil {
 			return false, err

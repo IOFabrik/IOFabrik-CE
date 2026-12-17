@@ -217,6 +217,38 @@ func TestSessionReviewChoiceIncludesOnlyOwnedPreviewFiles(t *testing.T) {
 	}
 }
 
+func TestSessionReviewControllerChoiceCannotReplaceUserDirectory(t *testing.T) {
+	s, f := newTestIntegrationService(t), newDefaultSyncFixture(t, true)
+	const source = "Pump.ACD"
+	const manifest = "Pump.preview/manifest.json"
+	const notes = manifest + "/notes.txt"
+	commitFileAt(t, f.local, source, "original", "add controller")
+	commitFileAt(t, f.local, manifest, "generated", "add preview")
+	runGitCmd(t, f.local, "push", "company", "release")
+	runGitCmd(t, f.peer, "pull", "--ff-only")
+	local := commitFileAt(t, f.local, source, "mine", "update controller")
+	commitFileAt(t, f.peer, source, "theirs", "edit controller")
+	runGitCmd(t, f.peer, "rm", manifest)
+	remote := commitFileAt(t, f.peer, notes, "keep", "project notes")
+	runGitCmd(t, f.peer, "push", "origin", "release")
+	if result := NewProgressService(s).syncCurrentBranch(f.local, "review"); result.Outcome != syncOutcomeNeedsDecisions {
+		t.Fatal(result)
+	}
+	id := s.ListSessions(f.local)[0].SessionID
+	if r := chooseAndFinishReview(t, s, id, source, "current"); r.Success || revParse(t, f.local, "HEAD") != local ||
+		revParse(t, f.remote, "release") != remote || runGitOutput(t, f.local, "status", "--porcelain") != "" {
+		t.Fatal("controller choice overwrote unrelated work", r)
+	}
+	review := s.GetSessionReview(id)
+	if r := s.SaveSessionChoice(id, review.Revision, source, "incoming", "current"); !r.Success {
+		t.Fatal(r)
+	}
+	if r := s.FinishSession(id, "incoming"); !r.Success ||
+		runGitOutput(t, f.local, "show", "HEAD:"+notes) != "keep" {
+		t.Fatal("could not select the compatible version", r)
+	}
+}
+
 func TestSyncCleanControllerDeletionDropsGeneratedPreview(t *testing.T) {
 	for _, deletedLocally := range []bool{false, true} {
 		f := newDefaultSyncFixture(t, true)

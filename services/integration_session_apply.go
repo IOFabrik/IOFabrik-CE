@@ -50,50 +50,42 @@ func composeReviewTree(git *CommandRunner, session integrationSession) (string, 
 		}
 		chosen[file.Path] = side
 	}
-	index, err := gitAdminPath(git, repo, "index")
-	if err != nil {
-		return "", fmt.Errorf(reviewUnreadable)
-	}
-	draft, cleanup, err := reviewIndex(git, index)
-	if err != nil {
-		return "", err
-	}
-	defer cleanup()
 	// Reproduce the pinned result even if unreachable objects were collected.
 	prepared, err := session.prepareChanges(git)
 	if err != nil {
 		return "", fmt.Errorf(reviewChanged)
 	}
 	plan, err := syncPlan(prepared)
-	if err != nil || plan.Tree != session.Plan.Tree || !maps.Equal(plan.Renames, session.Plan.Renames) || !slices.Equal(plan.Stages, session.Plan.Stages) || !draft.RunGit(repo, "read-tree", plan.Tree).Success {
+	if err != nil || plan.Tree != session.Plan.Tree || !maps.Equal(plan.Renames, session.Plan.Renames) || !slices.Equal(plan.Stages, session.Plan.Stages) {
 		return "", fmt.Errorf(reviewChanged)
 	}
-	tracked := draft.RunGit(repo, "ls-files", "-z")
-	if !tracked.Success {
+	if len(chosen) == 0 {
+		return plan.Tree, nil
+	}
+	tracked, ok := readLocalMergeTree(git, repo, plan.Tree)
+	if !ok {
 		return "", fmt.Errorf(reviewUnreadable)
 	}
-	paths := map[string]bool{}
-	for _, name := range strings.Split(tracked.Stdout, "\x00") {
+	entries := map[string]localMergeEntry{}
+	for name := range tracked {
 		if chosen[reviewOwner(name, in.owners)] != 0 {
-			paths[name] = true
+			entries[name] = localMergeEntry{}
 		}
 	}
 	for i := 1; i <= 2; i++ {
 		for name := range in.trees[i].files {
-			if chosen[reviewOwner(name, in.owners)] == i && !paths[name] {
-				paths[name] = true
+			if chosen[reviewOwner(name, in.owners)] == i {
+				entries[name] = localMergeEntry{}
 			}
 		}
 	}
-	var entries strings.Builder
-	for name := range paths {
+	for name := range entries {
 		owner := reviewOwner(name, in.owners)
 		side := chosen[owner]
 		tree, source := in.trees[side], name
 		if paths, renamed := in.renames[name]; renamed {
 			source = paths[side]
 		}
-		fmt.Fprintf(&entries, "0 %s\t%s\x00", strings.Repeat("0", len(session.SourceOID)), name)
 		// Deleting a controller also removes any generated files left on that side.
 		if name != owner && tree.objects[owner] == "" {
 			continue
@@ -103,18 +95,15 @@ func composeReviewTree(git *CommandRunner, session integrationSession) (string, 
 		if version == "" && mode != "" || mode != "" && mode != "100644" && mode != "100755" {
 			return "", fmt.Errorf(reviewUnreadable)
 		}
-		if version != "" {
-			fmt.Fprintf(&entries, "%s %s\t%s\x00", mode, version, name)
-		}
+		entries[name] = localMergeEntry{mode: mode, oid: version}
 	}
-	if entries.Len() > 0 && !draft.RunGitWithStdin(repo, entries.String(), "update-index", "-z", "--index-info").Success {
-		return "", fmt.Errorf(reviewUnreadable)
+	// Inserting a file can evict a directory in Git's index. Verify that
+	// no path outside the selected groups changed before touching the checkout.
+	tree, failure := writeReviewedTree(git, repo, plan.Tree, entries)
+	if failure != "" {
+		return "", fmt.Errorf("%s", failure)
 	}
-	tree := draft.RunGit(repo, "write-tree")
-	if !tree.Success {
-		return "", fmt.Errorf("Some files are still unresolved. Check your choices before saving.")
-	}
-	return strings.TrimSpace(tree.Stdout), nil
+	return tree, nil
 }
 
 // Check both directions before writing any file. Cancellation must be able
