@@ -939,6 +939,20 @@ func TestLocalMergeReviewRejectsTargetMoveIntoConflictingPreview(t *testing.T) {
 	}
 }
 
+func TestLocalMergeReviewBlocksOrphanGeneratedConflict(t *testing.T) {
+	repo, service := newFeatureBranchRepo(t), newTestIntegrationService(t)
+	for _, branch := range []string{"main", "feature"} {
+		runGitCmd(t, repo, "switch", branch)
+		commitFileAt(t, repo, "Pump.preview/manifest.json", "manifest", "manifest")
+		commitFileAt(t, repo, "Pump.preview/RSLogix5000Content/Routine.xml", branch, "conflicting preview")
+	}
+	before := revParse(t, repo, "main")
+	review := service.PrepareLocalMergeReview(repo, "feature", "main")
+	if review.Status.State != "blocked" || review.ID != "" || revParse(t, repo, "main") != before {
+		t.Fatal("offered a standalone choice for generated files", review.Status)
+	}
+}
+
 func TestLocalMergeReviewKeepsControllerAndGeneratedFilesTogether(t *testing.T) {
 	for _, scenario := range []string{"current", "incoming", "preview only"} {
 		t.Run(scenario, func(t *testing.T) {
