@@ -31,6 +31,7 @@ type preparedMerge struct {
 	TargetTree, Tree string
 	Files            []LocalMergeFile
 	Conflicts        map[string]localMergeConflict
+	related          map[string][]string
 	Stages           []string
 	HasPathConflicts bool
 }
