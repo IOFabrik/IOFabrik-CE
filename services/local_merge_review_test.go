@@ -953,8 +953,36 @@ func TestLocalMergeReviewBlocksOrphanGeneratedConflict(t *testing.T) {
 	}
 }
 
+func TestLocalMergeReviewBlocksControllerAliases(t *testing.T) {
+	for _, alias := range []string{"pump.ACD", "pump.preview/RSLogix5000Content/Routine.xml", "Pump.preview/rslogix5000content/Routine.xml"} {
+		t.Run(alias, func(t *testing.T) {
+			repo, s := newFeatureBranchRepo(t), newTestIntegrationService(t)
+			runGitCmd(t, repo, "config", "core.ignorecase", "false")
+			if alias != "pump.ACD" {
+				commitFileAt(t, repo, "Pump.ACD", "controller", "base")
+				runGitCmd(t, repo, "branch", "-f", "main", "HEAD")
+			}
+			runGitCmd(t, repo, "switch", "main")
+			if alias == "pump.ACD" {
+				commitFileAt(t, repo, "Pump.ACD", "controller", "current")
+				commitFileAt(t, repo, "Pump.preview/RSLogix5000Content/Routine.xml", "current", "preview")
+			} else {
+				runGitCmd(t, repo, "rm", "Pump.ACD")
+				runGitCmd(t, repo, "commit", "-m", "delete controller")
+			}
+			target := revParse(t, repo, "HEAD")
+			runGitCmd(t, repo, "switch", "feature")
+			commitFileAt(t, repo, alias, "incoming", "add alias")
+			review := s.PrepareLocalMergeReview(repo, "feature", "main")
+			if review.Status.State != "blocked" || review.ID != "" || revParse(t, repo, "main") != target {
+				t.Fatal("accepted a non-portable preview or controller name", review.Status)
+			}
+		})
+	}
+}
+
 func TestLocalMergeReviewFollowsCleanControllerResult(t *testing.T) {
-	for _, action := range []string{"delete", "replace", "regenerate"} {
+	for _, action := range []string{"delete", "both delete", "replace", "regenerate"} {
 		t.Run(action, func(t *testing.T) {
 			repo, s := newFeatureBranchRepo(t), newTestIntegrationService(t)
 			const source = "Pump.ACD"
@@ -963,10 +991,18 @@ func TestLocalMergeReviewFollowsCleanControllerResult(t *testing.T) {
 			commitFileAt(t, repo, source, "original", "add controller")
 			runGitCmd(t, repo, "branch", "-f", "main", "HEAD")
 			runGitCmd(t, repo, "switch", "main")
-			commitFileAt(t, repo, xml, "old preview", "generate preview")
+			if action == "both delete" {
+				runGitCmd(t, repo, "rm", source)
+				runGitCmd(t, repo, "commit", "-m", "delete controller")
+			} else {
+				commitFileAt(t, repo, xml, "old preview", "generate preview")
+			}
 			runGitCmd(t, repo, "switch", "feature")
 			commitFileAt(t, repo, notes, "keep", "project notes")
-			if action == "delete" {
+			if action == "delete" || action == "both delete" {
+				if action == "both delete" {
+					commitFileAt(t, repo, xml, "later preview", "generate preview")
+				}
 				runGitCmd(t, repo, "rm", source)
 				runGitCmd(t, repo, "commit", "-m", "delete controller")
 			} else {
@@ -978,6 +1014,12 @@ func TestLocalMergeReviewFollowsCleanControllerResult(t *testing.T) {
 			review := s.PrepareLocalMergeReview(repo, "feature", "main")
 			if result := s.ApplyLocalMergeReview(repo, review.ID, nil); result.State != "applied" {
 				t.Fatal(review.Status, result)
+			}
+			if action == "both delete" {
+				if got := runGitOutput(t, repo, "ls-tree", "-r", "--name-only", "main", "--", source, "Pump.preview"); got != notes+"\n" {
+					t.Fatal("left generated files after both sides removed the controller", got)
+				}
+				return
 			}
 			if diff := runGitOutput(t, repo, "diff", "--name-only", "main", "feature"); diff != "" {
 				t.Fatalf("the result kept preview files for the old controller: %q", diff)
