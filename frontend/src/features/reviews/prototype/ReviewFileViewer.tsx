@@ -51,6 +51,10 @@ export function ReviewFileViewer({ file, session, onView, onChoose }: {
   const retryCapture = repoPath ? () => setCaptureAttempt(value => value + 1) : undefined;
   const [retriedComparison, setRetriedComparison] = useState<{ pinned: ReviewComparison[]; pairs: ReviewComparison[] }>();
   const pairs = capturedPairs ?? (retriedComparison && retriedComparison.pinned === pinnedPairs ? retriedComparison.pairs : pinnedPairs);
+  // An unchanged controller blob says nothing about its generated preview files.
+  const capture = pairs?.[0]?.request.capture;
+  const showModeOnly = modeOnly && (file.format !== 'acd'
+    || capture?.kind === 'acd' && capture.value.fileDiffs.every(record => record.file.path === file.path));
   const retryTextComparison = pinnedPairs && file.format === 'text'
     ? () => setRetriedComparison({ pinned: pinnedPairs, pairs: reviewDiffRequests(file, subject) }) : retryCapture;
   const [readiness, setReadiness] = useState<{ pairs: ReviewComparison[]; pending: boolean }>();
@@ -125,7 +129,7 @@ export function ReviewFileViewer({ file, session, onView, onChoose }: {
       {!pairs ? <LoadingState message="Loading comparison…" />
         : showMerged ? <MergedReviewPreview file={file} version={merged} livePair={repoPath ? pairs[0] : undefined}
           mode={view.mode} onChangeMode={onChangeMode} routineSelection={routineSelection} onRetry={retryCapture} />
-        : modeOnly ? <p className="p-4 text-sm text-theme-secondary">The file contents are unchanged.</p>
+        : showModeOnly ? <p className="p-4 text-sm text-theme-secondary">The file contents are unchanged.</p>
         : pairedPlc ? <PairedReviewDiff key={session.evidence?.revision} pairs={pairs} mode={view.mode} selection={view.selection}
           selectionTitle={view.selectionTitle} onSelect={onSelect}
           onChangeMode={onChangeMode} onAvailability={onAvailability} renderHeader={renderComparisonHeader} onRetry={retryCapture} />
