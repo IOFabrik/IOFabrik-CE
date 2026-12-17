@@ -386,7 +386,7 @@ func TestChangeRequestMediaUsesVerifiedBytesAboveTextLimit(t *testing.T) {
 }
 
 func TestChangeRequestMergeRejectsConflictedACDPreviewOutsideListedRows(t *testing.T) {
-	result := prepareACDCompanionConflict(t, false)
+	result := prepareACDCompanionConflict(t, false, "Mixer.preview/RSLogix5000Content/Controller.xml")
 	if len(result.Files) != 1 || !result.Files[0].PreviewConflict || result.Files[0].Conflict != nil ||
 		result.Files[0].Merged == nil || result.Files[0].Merged.State != "unavailable" {
 		t.Fatalf("expected a blocked ACD preview: %+v", result)
@@ -394,22 +394,29 @@ func TestChangeRequestMergeRejectsConflictedACDPreviewOutsideListedRows(t *testi
 }
 
 func TestChangeRequestMergeKeepsACDDeletionWithConflictedCompanion(t *testing.T) {
-	result := prepareACDCompanionConflict(t, true)
+	result := prepareACDCompanionConflict(t, true, "Mixer.preview/RSLogix5000Content/Controller.xml")
 	if len(result.Files) != 1 || !result.Files[0].PreviewConflict || result.Files[0].Conflict != nil ||
 		result.Files[0].Merged == nil || result.Files[0].Merged.State != "absent" {
 		t.Fatalf("expected a verified ACD deletion and a preview conflict: %+v", result)
 	}
 }
 
-func prepareACDCompanionConflict(t *testing.T, remove bool) ChangeRequestMerge {
+func TestChangeRequestMergeKeepsUnownedNotesConflictSeparate(t *testing.T) {
+	const notes = "Mixer.preview/notes.txt"
+	result := prepareACDCompanionConflict(t, false, notes, GitHubChangeRequestFile{Path: notes, Status: "modified"})
+	if len(result.Files) != 2 || result.Files[0].PreviewConflict || result.Files[0].Conflict != nil ||
+		result.Files[0].Merged == nil || result.Files[0].Merged.State != "present" || result.Files[1].Conflict == nil {
+		t.Fatalf("misattributed a conflict in user notes: %+v", result)
+	}
+}
+
+func prepareACDCompanionConflict(t *testing.T, remove bool, path string, listed ...GitHubChangeRequestFile) ChangeRequestMerge {
 	t.Helper()
 	f := newChangeRequestFixture(t)
 	repo := f.AuthorPath
-	preview := "Mixer.preview/RSLogix5000Content"
-	if err := os.MkdirAll(filepath.Join(repo, preview), 0755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(filepath.Join(repo, path)), 0755); err != nil {
 		t.Fatal(err)
 	}
-	path := preview + "/Controller.xml"
 	writeChangeRequestFile(t, repo, path, "before\n")
 	base := commitChangeRequestFile(t, repo, "Mixer.ACD", "before\n", "paired project")
 	runGitCmd(t, repo, "checkout", "-b", "feature")
@@ -429,5 +436,6 @@ func prepareACDCompanionConflict(t *testing.T, remove bool) ChangeRequestMerge {
 	runGitCmd(t, repo, "push", "origin", "release")
 	svc := newReviewTestService(t)
 	captured := svc.EnsureChangeRequestSnapshotsLocal(f.ConsumerPath, 43, "release", head, false)
-	return svc.PrepareChangeRequestMerge(f.ConsumerPath, captured.Snapshot, []GitHubChangeRequestFile{{Path: "Mixer.ACD", Status: status}})
+	files := append([]GitHubChangeRequestFile{{Path: "Mixer.ACD", Status: status}}, listed...)
+	return svc.PrepareChangeRequestMerge(f.ConsumerPath, captured.Snapshot, files)
 }

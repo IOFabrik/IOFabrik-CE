@@ -481,8 +481,8 @@ describe('ReviewsPage', () => {
     repoState.changeRequestFiles = [
       'logic/Mixer.ACD',
       'notes/Mixer.txt',
-      'logic/Mixer.preview/Controller/Logic.xml',
-      'logic/Mixer.preview/Controller/Tags.xml',
+      'logic/Mixer.preview/RSLogix5000Content/Logic.xml',
+      'logic/Mixer.preview/RSLogix5000Content/Tags.xml',
     ].map((path) => ({ path, status: 'modified', additions: 1, deletions: 1 }));
 
     render(<ReviewsPage />);
@@ -498,7 +498,7 @@ describe('ReviewsPage', () => {
   });
 
   it('hides the selected preview diff when matching preview changes are turned off', () => {
-    const preview = 'logic/Mixer.preview/Controller/Logic.xml';
+    const preview = 'logic/Mixer.preview/RSLogix5000Content/Logic.xml';
     repoState.changeRequestError = null;
     repoState.selectedChangeRequest = mixerRequest;
     repoState.changeRequestFiles = ['logic/Mixer.ACD', preview].map((path) => ({
@@ -828,6 +828,25 @@ describe('ReviewsPage', () => {
     expect(screen.getByRole('button', { name: 'Merged Preview' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Open on GitHub' })).toBeEnabled();
     expect(captureFile).toHaveBeenCalledOnce();
+  });
+
+  it('keeps a project note conflict selectable when generated previews are hidden', async () => {
+    const path = 'Mixer.preview/notes.txt';
+    openCapturedReview(path);
+    repoState.changeRequestFiles.push({ path: 'Mixer.ACD', status: 'modified', additions: 1, deletions: 1 });
+    const version = (ref: string) => ({ state: 'present', ref, path, fingerprint: ref });
+    repoState.changeRequestMerge = {
+      conflictCount: 1, files: [{ path, conflict: {
+        path, status: 'modified', conflicted: true,
+        base: version('common'), current: version('target'), incoming: version('head'),
+      } }],
+    };
+    render(<><ReviewsView /><ReviewsPage /></>);
+    const note = screen.getByRole('button', { name: path });
+    expect(note).toHaveTextContent('Conflict');
+    expect(note).toHaveAttribute('aria-current', 'true');
+    expect(screen.queryByText('Preview conflict')).not.toBeInTheDocument();
+    expect(await screen.findAllByTestId('diff-renderer')).toHaveLength(2);
   });
 
   it('flags hidden preview conflicts and explains the missing result without blocking Diff', async () => {

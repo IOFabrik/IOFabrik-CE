@@ -29,7 +29,9 @@ export function capturedControllerPair(format: 'ACD' | 'L5X', previous: string, 
 }
 
 export async function selectCurrentController(name: string) {
-  fireEvent.change(await screen.findByRole('textbox', { name: 'Find changed entry' }), { target: { value: `Controller ${name}` } });
+  // The first comparison loads the viewer module before it can render the search box.
+  const search = await screen.findByRole('textbox', { name: 'Find changed entry' }, { timeout: 5000 });
+  fireEvent.change(search, { target: { value: `Controller ${name}` } });
   const navigation = within(screen.getByRole('navigation', { name: 'Changed project entries' }));
   fireEvent.click((await navigation.findAllByRole('button', { name: `Controller ${name}` }))[0]);
 }
