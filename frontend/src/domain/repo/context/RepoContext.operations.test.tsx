@@ -10,8 +10,6 @@ const {
   GetCommitGraph,
   ShowCommit,
   DiffCommitFileRaw,
-  ListMergeReviewFiles,
-  DiffMergeReviewFileRaw,
   Branches,
   GetMergeState,
   GetConflictedFiles,
@@ -54,8 +52,6 @@ const {
   GetCommitGraph: vi.fn(),
   ShowCommit: vi.fn(),
   DiffCommitFileRaw: vi.fn(),
-  ListMergeReviewFiles: vi.fn(),
-  DiffMergeReviewFileRaw: vi.fn(),
   Branches: vi.fn(),
   GetMergeState: vi.fn(),
   GetConflictedFiles: vi.fn(),
@@ -113,8 +109,6 @@ vi.mock('../../../../bindings/iofabrik/services/gitservice', () => ({
   ShowCommit,
   DiffWorkingRaw: vi.fn(),
   DiffCommitFileRaw,
-  ListMergeReviewFiles,
-  DiffMergeReviewFileRaw,
   Branches,
   CheckoutBranch: vi.fn(),
   CreateBranchAndCheckout: vi.fn(),
@@ -124,21 +118,12 @@ vi.mock('../../../../bindings/iofabrik/services/gitservice', () => ({
   DiscardAll: vi.fn(),
   DiscardFile: vi.fn(),
   InitRepo: vi.fn(),
-  CheckBranchConflicts: vi.fn(),
-  GetParentBranch: vi.fn(),
   GetMergeState,
   GetConflictedFiles,
-  StartMergeWithOptions: vi.fn(),
   EnsureChangeRequestSnapshotsLocal,
   EnsureChangeRequestFileContent: vi.fn(),
   ClearChangeRequestSnapshot: vi.fn(),
   ClearChangeRequestSnapshots: vi.fn(),
-  ResolveConflictKeepOurs: vi.fn(),
-  ResolveConflictKeepTheirs: vi.fn(),
-  ResolveConflictKeepBoth: vi.fn(),
-  AbortMerge: vi.fn(),
-  CompleteMerge: vi.fn(),
-  GetConflictSidesInfo: vi.fn(),
   AbortCurrentOperation: vi.fn(),
   AbortCherryPick: vi.fn(),
   ContinueCherryPick: vi.fn(),
@@ -301,8 +286,6 @@ describe('RepoContext project operations', () => {
     GetCommitGraph.mockResolvedValue({ hasError: false, commits: [] });
     ShowCommit.mockResolvedValue({ hash: 'saved', parentHashes: ['previous'], files: [] });
     DiffCommitFileRaw.mockResolvedValue({ rawDiff: 'ordinary patch' });
-    ListMergeReviewFiles.mockResolvedValue([]);
-    DiffMergeReviewFileRaw.mockResolvedValue(null);
     Branches.mockResolvedValue({ hasError: false, current: 'main', local: [], remote: [] });
     GetMergeState.mockResolvedValue({ inMerge: false, inRebase: false, hasConflicts: false });
     GetConflictedFiles.mockResolvedValue([]);
@@ -1110,46 +1093,6 @@ describe('RepoContext project operations', () => {
     expect(api!.sharedUpdateStatus).toBe('ready');
     expect(toast.success).not.toHaveBeenCalled();
     expect(toast.error).not.toHaveBeenCalled();
-  });
-
-  it('preserves merge review target and source refs from the backend payload', async () => {
-    let api: ReturnType<typeof useRepo> | null = null;
-    renderHarness((value) => {
-      api = value;
-    });
-
-    await waitFor(() => expect(api).not.toBeNull());
-
-    await act(async () => {
-      await api!.openRepo('/tmp/repo-merge-review');
-    });
-
-    DiffMergeReviewFileRaw.mockResolvedValueOnce({
-      path: 'Programs/Mixer.L5X',
-      oldPath: 'Programs/Mixer.L5X',
-      status: 'modified',
-      binary: false,
-      rawDiff: '@@ -1 +1 @@',
-      hasError: false,
-      targetRef: 'origin/main',
-      sourceRef: 'feature/plc-update',
-    });
-
-    let diffResult = null;
-    await act(async () => {
-      diffResult = await api!.loadMergeReviewFileDiff('Programs/Mixer.L5X', 'main', 'feature/plc-update');
-    });
-
-    expect(DiffMergeReviewFileRaw).toHaveBeenCalledWith(
-      '/tmp/repo-merge-review',
-      'main',
-      'feature/plc-update',
-      'Programs/Mixer.L5X',
-    );
-    expect(diffResult).toEqual(expect.objectContaining({
-      targetRef: 'origin/main',
-      sourceRef: 'feature/plc-update',
-    }));
   });
 
 });

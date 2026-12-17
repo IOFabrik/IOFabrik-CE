@@ -573,6 +573,7 @@ func (g *GitService) captureACDComparison(ctx context.Context, repo string, requ
 		return fail()
 	}
 	g = read
+	g.runner.exactObjects = request.Kind == "local-merge"
 	defer g.closeLocalRead()
 	if ctx.Err() != nil {
 		return fail()
@@ -599,7 +600,7 @@ func (g *GitService) captureACDComparison(ctx context.Context, repo string, requ
 		return fail()
 	}
 	pending := g.acdBlobChecks(request)
-	files, err := g.comparisonFileCandidates(ctx, repo, old, current, pending)
+	files, err := g.comparisonFileCandidates(ctx, repo, old, current, request, pending)
 	if err != nil {
 		if errors.Is(err, errComparisonFilterScope) {
 			return failedACDComparison(comparisonFilterScopeNotice)
@@ -814,7 +815,7 @@ func (g *GitService) captureACDComparison(ctx context.Context, repo string, requ
 		return fail()
 	}
 	if watchFence == nil || !watchFence.snapshot {
-		checkFiles, err := g.comparisonFiles(ctx, repo, old, current)
+		checkFiles, err := g.comparisonFilesForRequest(ctx, repo, old, current, request)
 		if err != nil {
 			return fail()
 		}

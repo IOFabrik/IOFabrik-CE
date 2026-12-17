@@ -87,8 +87,6 @@ The app uses `ProgressService.SyncWithProgress` for Sync. It does not expose a s
 
 | Method | Purpose |
 |--------|---------|
-| `CheckBranchConflicts(repoPath, targetBranch, sourceBranch...)` | Analyze an explicit merge target and source |
-| `StartMergeWithOptions(repoPath, targetBranch, sourceBranch, options)` | Start a merge with the selected options |
 | `AbortMerge(repoPath)` | Cancel an unfinished merge |
 | `CompleteMerge(repoPath, message)` | Save a completed merge |
 | `GetMergeState(repoPath)` | Inspect active or interrupted repository operations |
@@ -195,7 +193,7 @@ type BranchInfo struct {
 
 ## Workflow decisions
 
-Pulls use merges. The frontend defaults explicit merge review to a squash merge. Save Changes uses an isolated candidate index to commit selected files while preserving unrelated staged entries. Users do not need a separate staging step.
+Pulls use merges. [IntegrationSessionService](IntegrationSessionService.md#local-merge-review) owns the explicit local squash workflow. Save Changes uses an isolated candidate index to commit selected files while preserving unrelated staged entries.
 
 ### Default branch protection
 

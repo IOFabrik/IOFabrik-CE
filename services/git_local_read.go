@@ -257,7 +257,7 @@ func comparisonFilteringCommand(args []string) bool {
 		return false
 	}
 	switch args[0] {
-	case "status", "diff", "hash-object", "check-attr", "ls-files":
+	case "status", "diff", "hash-object", "check-attr", "ls-files", "merge-tree", "read-tree", "checkout-index":
 		return true
 	case "cat-file":
 		for _, arg := range args[1:] {
@@ -265,6 +265,9 @@ func comparisonFilteringCommand(args []string) bool {
 				return true
 			}
 		}
+	case "merge-base":
+		// The merge and its bases must use the same private history.
+		return len(args) == 4 && args[1] == "--all" && historyObjectID(args[2]) && historyObjectID(args[3])
 	}
 	return false
 }

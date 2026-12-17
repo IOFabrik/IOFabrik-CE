@@ -54,7 +54,7 @@ are the reference for available fields and method signatures.
 Use the context's existing operations rather than duplicating backend calls in a
 component. For example, `openFolder` opens a project, `commitChanges` saves work,
 `syncRepo` coordinates Sync, and `switchBranch` changes the active branch.
-`startMerge` and the related review methods coordinate local merges.
+Open Merge with `LayoutContext.openLocalMergeReview(repoPath)`. The review keeps its own draft and submits it to `IntegrationSessionService`.
 
 The TypeScript context methods may return booleans or workflow-specific results.
 Do not assume they all return the backend `OperationResult` type. Check the type

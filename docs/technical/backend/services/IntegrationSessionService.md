@@ -12,7 +12,7 @@ for recovery classification, without querying GitHub on each action. It captures
 the local revision, configured upstream and publication destination independently
 of that identity. Local remote-HEAD references do not classify the branch.
 
-Merge and Sync resolve the publication destination independently of fetch mappings. This supports narrow fetches, renamed tracking refs, explicit push refspecs, and separate pull and push remotes. Sync executes the captured upstream and push target;
+Sync resolves the publication destination independently of fetch mappings. This supports narrow fetches, renamed tracking refs, explicit push refspecs, and separate pull and push remotes. Sync executes the captured upstream and push target;
 subsequent default or routing changes cannot repoint an existing review.
 If the service cannot resolve the sharing configuration, it reports the problem before pulling. It does not choose another destination. A branch without an upstream keeps the existing
 same-name publication behavior and does not start a pull recovery session.
@@ -68,14 +68,18 @@ retried, and Cancel merge restores the captured local revision. Startup
 notifies the frontend of migrated reviews even when the project is already open.
 Older schema-1 isolated-workspace cleanup remains separate.
 
-## Explicit Merge and internal compatibility
+## Local merge review
 
-The Merge action uses `GitService.CheckBranchConflicts` and
-`StartMergeWithOptions` with a user-selected target. It remains available when
-the project default is unknown.
+**Merge** uses the actual checked-out branch and a user-selected local target.
+`GetLocalMergeBranches` lists the candidates. `PrepareLocalMergeReview` captures the
+source, target, conflict versions, and computed result without checking out
+files or touching the project's index. Drafts last for the app session.
 
-Each merge analysis claims its review before querying Git; superseded requests
-cannot overwrite a newer analysis even when repository detection or fetching is slow.
+`GetLocalMergeReviewStatus` rechecks the captured revisions and working state.
+`ApplyLocalMergeReview` validates the whole-file choices and advances the
+local target to one squash commit. The user stays on the source branch.
+
+## Internal compatibility
 
 The service still contains legacy isolated-workspace preparation and Finish
 helpers. These are separate from the removed feature Update operation. The

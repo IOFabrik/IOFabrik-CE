@@ -142,6 +142,7 @@ function createLayoutValue(overrides: Record<string, unknown> = {}) {
     activeExplorerTab: 'file-browser',
     setActiveExplorerTab: vi.fn(),
     openExplorerMergeModal: vi.fn(),
+    openLocalMergeReview: vi.fn(),
     setActiveView: vi.fn(),
     timelineHeight: 160,
     setTimelineHeight: vi.fn((height: number) => {
@@ -198,16 +199,16 @@ describe('ExplorerView', () => {
     expect(screen.getByTestId('sidebar-commit-panel')).not.toHaveTextContent('main');
   });
 
-  it('keeps the merge modal mounted when merge start changes the panel to has changes', () => {
+  it('opens the project’s local review from Merge', () => {
     repoStore.current = createRepoValue();
-    const openExplorerMergeModal = vi.fn();
-    layoutStore.current = createLayoutValue({ openExplorerMergeModal });
+    const openLocalMergeReview = vi.fn();
+    layoutStore.current = createLayoutValue({ openLocalMergeReview });
 
     render(<ExplorerView />);
 
     fireEvent.click(screen.getByRole('button', { name: 'Open merge modal' }));
 
-    expect(openExplorerMergeModal).toHaveBeenCalledTimes(1);
+    expect(openLocalMergeReview).toHaveBeenCalledExactlyOnceWith('/tmp/repo');
 
     act(() => {
       repoStore.current = createRepoValue({
@@ -224,7 +225,21 @@ describe('ExplorerView', () => {
 
     expect(screen.getByTestId('sidebar-commit-panel')).toHaveTextContent('Commit panel for main');
     expect(screen.getByTestId('explorer-timeline')).toBeInTheDocument();
-    expect(openExplorerMergeModal).toHaveBeenCalledTimes(1);
+    expect(openLocalMergeReview).toHaveBeenCalledTimes(1);
+  });
+
+  it('reopens an existing review session from the merge entry', () => {
+    const openExplorerMergeModal = vi.fn();
+    const openLocalMergeReview = vi.fn();
+    layoutStore.current = createLayoutValue({ openExplorerMergeModal, openLocalMergeReview });
+    repoStore.current = createRepoValue();
+    integrationStore.current.session = { state: 'needs-decisions', message: 'An earlier merge needs a choice.' };
+
+    render(<ExplorerView />);
+    fireEvent.click(screen.getByRole('button', { name: 'Open merge modal' }));
+
+    expect(openExplorerMergeModal).toHaveBeenCalledOnce();
+    expect(openLocalMergeReview).not.toHaveBeenCalled();
   });
 
   it('renders the timeline alongside the upper explorer panel', () => {

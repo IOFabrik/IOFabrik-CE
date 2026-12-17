@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react
 
 import { DiffRenderer } from '../../../viewers/components/shared/DiffRenderer';
 import { PlcModeActions } from '../../../viewers/components/shared/PlcModeViewer';
+import { Button } from '../../../shared/ui';
 import { L5XDiffNavigator } from '../../../viewers/components/diff/l5x-layout-diff/L5XDiffNavigator';
 import { useDiffTabs } from '../../../viewers/components/diff/l5x-layout-diff/useDiffTabs';
 import L5XProjectOrganizer from '../../../viewers/components/shared/L5XProjectOrganizer';
@@ -31,7 +32,7 @@ function organizerEntries(nodes: readonly OrganizerNode[]): OrganizerNode[] {
   return nodes.flatMap(node => [node, ...organizerEntries(node.children ?? [])]);
 }
 
-export function PairedReviewDiff({ pairs, mode, selection, selectionTitle, onSelect, onChangeMode, onAvailability, renderHeader }: {
+export function PairedReviewDiff({ pairs, mode, selection, selectionTitle, onSelect, onChangeMode, onAvailability, renderHeader, onRetry }: {
   pairs: ReviewComparison[];
   mode: PlcDisplayMode;
   selection?: string | null;
@@ -40,6 +41,7 @@ export function PairedReviewDiff({ pairs, mode, selection, selectionTitle, onSel
   onChangeMode: (mode: PlcDisplayMode) => void;
   onAvailability: (pending: boolean, rawRequired: boolean, rawOpened: boolean) => void;
   renderHeader: (pair: ReviewComparison) => ReactNode;
+  onRetry?: () => void;
 }): JSX.Element {
   const [navigatorOpen, setNavigatorOpen] = useState(true);
   const [panels, setPanels] = useState<Partial<Record<ReviewSide, PanelState>>>({});
@@ -99,13 +101,13 @@ export function PairedReviewDiff({ pairs, mode, selection, selectionTitle, onSel
       <div aria-label="File comparisons" className={`grid min-h-0 flex-1 gap-4 overflow-auto px-4 pb-4
         ${mode === 'raw' ? 'auto-rows-[minmax(max(19rem,55vh),1fr)]' : 'auto-rows-[minmax(15rem,1fr)]'}`}>
         {pairs.map(pair => <PlcReviewPane key={pair.side} pair={pair} mode={mode} selection={active}
-          onSelect={onSelect} onChangeMode={onChangeMode} report={report} header={renderHeader(pair)} />)}
+          onSelect={onSelect} onChangeMode={onChangeMode} report={report} header={renderHeader(pair)} onRetry={onRetry} />)}
       </div>
     </div>
   </PlcViewerShell>;
 }
 
-function PlcReviewPane({ pair, mode, selection, onSelect, onChangeMode, report, header }: {
+function PlcReviewPane({ pair, mode, selection, onSelect, onChangeMode, report, header, onRetry }: {
   pair: ReviewComparison;
   mode: PlcDisplayMode;
   selection: string | null;
@@ -113,6 +115,7 @@ function PlcReviewPane({ pair, mode, selection, onSelect, onChangeMode, report, 
   onChangeMode: (mode: PlcDisplayMode) => void;
   report: (side: ReviewSide, next: PanelState) => void;
   header: ReactNode;
+  onRetry?: () => void;
 }): JSX.Element {
   const onTreeChange = useCallback((tree: readonly OrganizerNode[]) => report(pair.side, { tree }), [pair.side, report]);
   const onPrettyStateChange = useCallback((pretty: PlcComparisonState) => report(pair.side, { pretty }), [pair.side, report]);
@@ -121,8 +124,16 @@ function PlcReviewPane({ pair, mode, selection, onSelect, onChangeMode, report, 
     className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-md bg-theme-surface">
     {header}
     <div className="min-h-0 flex-1">
-      <DiffRenderer {...pair.request} displayMode={mode} onDisplayModeChange={onChangeMode}
-        sharedPlcNavigation={{ selection, onSelect, onTreeChange }} onPrettyStateChange={onPrettyStateChange} onRawOpened={onRawOpened} />
+      {pair.error ? <ReviewComparisonProblem message={pair.error} onRetry={onRetry} />
+        : <DiffRenderer {...pair.request} displayMode={mode} onDisplayModeChange={onChangeMode}
+          sharedPlcNavigation={{ selection, onSelect, onTreeChange }} onPrettyStateChange={onPrettyStateChange} onRawOpened={onRawOpened} />}
     </div>
   </section>;
+}
+
+export function ReviewComparisonProblem({ message, onRetry }: { message: string; onRetry?: () => void }): JSX.Element {
+  return <div className="space-y-2 p-4 text-sm text-theme-secondary" role="status">
+    <p>{message}</p>
+    {onRetry && <Button size="sm" variant="secondary" onClick={onRetry}>Retry comparison</Button>}
+  </div>;
 }
