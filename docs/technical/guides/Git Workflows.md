@@ -92,8 +92,14 @@ source. Select a local target, then inspect the changed files and choose a
 version for each conflict.
 
 If either branch changes, choose **Refresh review** to check the latest
-revisions. To clear an unsaved-changes block, return to Home and save or discard
-the changes. Reopen Merge to continue the draft from this app session.
+revisions. Refreshing a local merge clears its choices. If you edit project
+files before applying a Merge, Sync or Restore review, IOFabrik keeps the edits
+and clears the draft. Save the changes and start a fresh review.
+
+Choose ACD and XML versions independently. If Git merges a preview file
+cleanly, IOFabrik keeps that result. A rename or deletion can leave an old
+preview folder behind. You can remove it separately or generate a new preview
+for the current controller.
 
 Choose **Merge** and confirm the source and target. IOFabrik saves one commit
 with a generated message on the target and keeps the source checked out.

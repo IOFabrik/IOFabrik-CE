@@ -60,10 +60,16 @@ The app stores three phases under `integration/sync` in the app data directory.
 | Applying | `applying` | Retry a verified save, restore verified files or close an ended operation |
 | Sync saved locally | `updated` | Share the exact saved revision or choose **Keep local** |
 
-Each conflicted file requires one whole version. An ACD file and its generated
-previews share the same choice. The service checks the displayed choices before
-saving. The service derives readiness from the draft. Selecting the last version
-leaves the branch untouched until **Save locally** or **Save restore**.
+Local Merge, Sync and Restore use the same tree builder. Choose a whole
+version for each conflicted file. If both `Pump.ACD` and `Pump.preview/A.xml`
+conflict, each gets its own choice. Git keeps its automatic result for every
+other path, even if a preview becomes stale or its controller disappears.
+The viewer only presents a preview that it can verify for the selected ACD.
+
+If the working files or index change before checkout, the next review check
+clears the draft and releases Save. The edits stay in place. Save the changes
+and start a new review. A failed read keeps the draft until IOFabrik can
+verify the files. Once checkout starts, the recovery record stays in place.
 
 Before checkout, the app records the intended tree, index and affected files.
 Each clean merge attempt runs the project's pre-merge check. After a restart,
@@ -125,7 +131,7 @@ Git operations started outside IOFabrik stay with the tool that started them.
 | `PrepareSync` | Read the branch, destination, confirmation requirement and preview revision |
 | `ProgressService.SyncWithProgress` | Validate the preview and run Sync under the repository lock |
 | `StartRestore` | Prepare the inverse of one save from the current branch history |
-| `GetProjectSession` | Read the review, choices, outstanding decisions, and permitted actions for one working copy |
+| `GetProjectSession` | Check the review and return available actions, or release a draft invalidated by edits |
 | `SaveSessionChoice` | Check the revision and previous choice, then update the draft |
 | `FinishSession` | Verify displayed choices and save the result locally |
 | `ShareSession` | Publish the saved revision |
