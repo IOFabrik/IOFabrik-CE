@@ -100,6 +100,11 @@ func (p *preparedMerge) captureFiles(runner *CommandRunner, repo string, targetE
 	if len(p.Stages) > 0 && !p.linkConflictRecords(related, relocated, stages, records) {
 		return errMergeLocations
 	}
+	// A move already present on the target is absent from the result delta.
+	// Keep both branches' rename evidence until controller choices are grouped.
+	if len(unmerged) > 0 {
+		p.related = related
+	}
 	groups := make(map[string]bool)
 	p.Conflicts = make(map[string]localMergeConflict)
 	for _, conflict := range unmerged {

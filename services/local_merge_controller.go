@@ -66,16 +66,8 @@ func (p *preparedMerge) groupLocalControllers(git *CommandRunner, repo string) e
 		}
 		return ""
 	}
-	for _, file := range p.Files {
-		owner := group(file.Path)
-		if file.PreviousPath != "" && group(file.PreviousPath) != owner {
-			return errMergeLocations
-		}
-		for _, path := range p.Conflicts[file.Path].paths {
-			if group(path) != owner {
-				return errMergeLocations
-			}
-		}
+	if p.splitsControllerMove(group) {
+		return errMergeLocations
 	}
 	p.Files = slices.DeleteFunc(p.Files, func(file LocalMergeFile) bool { return group(file.Path) != "" })
 	for root, files := range owned {
@@ -107,4 +99,23 @@ func (p *preparedMerge) groupLocalControllers(git *CommandRunner, repo string) e
 		return errMergePreparation
 	}
 	return nil
+}
+
+// A whole-controller choice must keep both ends of a move together.
+// Paths outside any controller choice share the empty group.
+func (p *preparedMerge) splitsControllerMove(group func(string) string) bool {
+	for name, paths := range p.related {
+		owner := group(name)
+		for _, other := range paths {
+			if group(other) != owner {
+				return true
+			}
+		}
+	}
+	for _, file := range p.Files {
+		if file.PreviousPath != "" && group(file.PreviousPath) != group(file.Path) {
+			return true
+		}
+	}
+	return false
 }
