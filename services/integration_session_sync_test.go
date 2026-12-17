@@ -1633,6 +1633,28 @@ func TestSyncFastForwardRejectsChangedLinksBeforeCheckout(t *testing.T) {
 	}
 }
 
+func TestSyncFastForwardRejectsControllerAliases(t *testing.T) {
+	for _, alias := range []string{"pump.ACD", "pump.preview/manifest.json", "Pump.preview/RSLogix5000Content/routine.xml"} {
+		t.Run(alias, func(t *testing.T) {
+			f := newDefaultSyncFixture(t, true)
+			s := newTestIntegrationService(t)
+			before := revParse(t, f.local, "HEAD")
+			runGitCmd(t, f.peer, "config", "core.ignorecase", "false")
+			blob := revParse(t, f.peer, "HEAD:shared.txt")
+			for _, name := range []string{"Pump.ACD", "Pump.preview/RSLogix5000Content/Routine.xml", alias} {
+				runGitCmd(t, f.peer, "update-index", "--add", "--cacheinfo", "100644", blob, name)
+			}
+			runGitCmd(t, f.peer, "commit", "-m", "ambiguous incoming files")
+			runGitCmd(t, f.peer, "push", "origin", "release")
+			result := NewProgressService(s).syncCurrentBranch(f.local, "alias")
+			if result.Success || len(s.ListSessions(f.local)) != 0 || revParse(t, f.local, "HEAD") != before ||
+				runGitOutput(t, f.local, "status", "--porcelain") != "" {
+				t.Fatal("expected a refusal before checkout", result)
+			}
+		})
+	}
+}
+
 func TestSyncFastForwardLeavesUnchangedLinksAlone(t *testing.T) {
 	f := newDefaultSyncFixture(t, true)
 	runGitCmd(t, f.local, "update-index", "--add", "--cacheinfo", "120000", revParse(t, f.local, "HEAD:shared.txt"), "existing-link")

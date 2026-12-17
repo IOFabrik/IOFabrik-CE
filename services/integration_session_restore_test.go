@@ -101,6 +101,27 @@ func TestRestorePreservesLaterWorkAndRequiresSavedFiles(t *testing.T) {
 	}
 }
 
+func TestRestorePreservesLaterCaseRename(t *testing.T) {
+	s, repo := newTestIntegrationService(t), newFeatureBranchRepo(t)
+	commitFileAt(t, repo, "Pump.ACD", "source", "controller")
+	selected := commitFileAt(t, repo, "notes.txt", "undo", "notes")
+	runGitCmd(t, repo, "mv", "Pump.ACD", "temp.ACD")
+	runGitCmd(t, repo, "mv", "temp.ACD", "PUMP.ACD")
+	runGitCmd(t, repo, "commit", "-m", "change controller case")
+	commitFileAt(t, repo, "PUMP.preview/rslogix5000content/Routine.xml", "unrelated", "later files")
+	before := runGitOutput(t, repo, "ls-tree", "-r", "HEAD", "--", "PUMP.ACD", "PUMP.preview")
+	if r := s.StartRestore(repo, selected); !r.Success {
+		t.Fatal(r)
+	}
+	if r := s.FinishSession(s.GetProjectSession(repo).SessionID); !r.Success {
+		t.Fatal(r)
+	}
+	if after := runGitOutput(t, repo, "ls-tree", "-r", "HEAD", "--", "PUMP.ACD", "PUMP.preview"); after != before ||
+		runGitOutput(t, repo, "ls-tree", "HEAD", "--", "notes.txt") != "" {
+		t.Fatal("restore changed unrelated files", after)
+	}
+}
+
 func TestRestoreControllerAdditionRemovesLaterGeneratedPreview(t *testing.T) {
 	s, repo := newTestIntegrationService(t), newFeatureBranchRepo(t)
 	selected := commitFileAt(t, repo, "Pump.ACD", "source", "add controller")

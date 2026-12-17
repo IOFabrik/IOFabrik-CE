@@ -7,32 +7,64 @@ import (
 	"iofabrik/internal/acdpair"
 )
 
+// Only paths that coexist in one tree can collide on checkout. A different
+// spelling in an older save is common after a case-only rename.
+func validateControllerPaths(current, result map[string]localMergeEntry) error {
+	spellings := map[string]string{}
+	unique := func(name string) bool {
+		key := previewCaseKey(name)
+		if other, ok := spellings[key]; ok {
+			return other == name
+		}
+		spellings[key] = name
+		return true
+	}
+	for name, entry := range result {
+		if acdpair.SafeSourcePath(name) {
+			if !unique(name) || !unique(acdpair.Preview(name)) {
+				return errMergeLocations
+			}
+			continue
+		}
+		root, relative := acdPreviewParts(name)
+		if root == "" {
+			continue
+		}
+		if acdpair.Owned(relative) {
+			if !unique(root) || !unique(name) {
+				return errMergeLocations
+			}
+		} else if entry != current[name] && reservedPreviewAlias(relative) {
+			return errMergeLocations
+		}
+	}
+	return nil
+}
+
+func reservedPreviewAlias(relative string) bool {
+	dir, _, nested := strings.Cut(relative, "/")
+	return nested && strings.EqualFold(dir, acdpair.ContentRoot) ||
+		strings.EqualFold(relative, acdpair.ManifestName) || strings.EqualFold(relative, ".gitattributes")
+}
+
 // A clean controller result determines the entire generated set, even when
 // Git independently merged the XML. Only controller conflicts need a choice.
 func controllerPreviewChanges(base, current, incoming, merged map[string]localMergeEntry, stages map[string]unmergedPath, related map[string][]string) (map[string]localMergeEntry, error) {
+	if err := validateControllerPaths(current, merged); err != nil {
+		return nil, err
+	}
 	owners := map[string]string{}
 	files := map[string]map[string]bool{}
 	// Both tips may have deleted the controller after one generated a preview.
-	for _, tree := range []map[string]localMergeEntry{base, current, incoming, merged} {
+	// Prefer the spelling in the result over any historical name.
+	for _, tree := range []map[string]localMergeEntry{base, incoming, current, merged} {
 		for name := range tree {
 			if acdpair.SafeSourcePath(name) {
-				key := previewCaseKey(acdpair.Preview(name))
-				if other, ok := owners[key]; ok && other != name {
-					return nil, errMergeLocations
-				}
-				owners[key] = name
+				owners[previewCaseKey(acdpair.Preview(name))] = name
 				continue
 			}
-			root, relative := acdPreviewParts(name)
+			root := acdPhysicalPreviewRoot(name)
 			if root == "" {
-				continue
-			}
-			if !acdpair.Owned(relative) {
-				dir, _, nested := strings.Cut(relative, "/")
-				if nested && strings.EqualFold(dir, acdpair.ContentRoot) ||
-					strings.EqualFold(relative, acdpair.ManifestName) || strings.EqualFold(relative, ".gitattributes") {
-					return nil, errMergeLocations
-				}
 				continue
 			}
 			if files[root] == nil {
@@ -45,7 +77,12 @@ func controllerPreviewChanges(base, current, incoming, merged map[string]localMe
 	for root, paths := range files {
 		owner, known := owners[previewCaseKey(root)]
 		if known && acdpair.Preview(owner) != root {
-			return nil, errMergeLocations
+			for name := range paths {
+				if _, conflict := stages[name]; conflict || merged[name].oid != "" {
+					return nil, errMergeLocations
+				}
+			}
+			continue
 		}
 		if _, conflict := stages[owner]; conflict {
 			continue
