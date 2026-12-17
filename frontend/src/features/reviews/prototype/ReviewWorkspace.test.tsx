@@ -28,6 +28,16 @@ describe('shared review apply', () => {
     const choices = screen.getAllByRole('checkbox', { name: 'Keep this version' });
     expect(choices[0]).toHaveAccessibleDescription('Changes from main Regular file');
     expect(choices[1]).toHaveAccessibleDescription('Changes from work Executable file');
+    // Identical pixels cannot show the only change on the surviving side.
+    const binary = { base64Data: 'YWJj', mimeType: 'image/png', size: 3 };
+    const image = (version: ReviewFile['current']) => version.state === 'present' ? { ...version, binary } : version;
+    rerender(viewer({
+      ...file, path: 'panel.png', status: 'modified', format: 'binary',
+      base: image(file.current), current: image(file.incoming), incoming: file.base,
+    }));
+    const sides = screen.getAllByRole('checkbox', { name: 'Keep this version' });
+    expect(sides[0]).toHaveAccessibleDescription('Changes from main Regular file → Executable file');
+    expect(sides[1]).toHaveAccessibleDescription('Changes from work This version deletes the file.');
     rerender(viewer({ ...file, status: 'modified', conflicted: false, base: file.current, merged: file.incoming }));
     expect(screen.getByText('Regular file → Executable file')).toBeVisible();
     expect(screen.getByText('The file contents are unchanged.')).toBeVisible();
