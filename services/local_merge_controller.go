@@ -9,29 +9,44 @@ import (
 
 // A clean controller result determines the entire generated set, even when
 // Git independently merged the XML. Only controller conflicts need a choice.
-func controllerPreviewChanges(current, incoming, merged map[string]localMergeEntry, stages map[string]unmergedPath, related map[string][]string) (map[string]localMergeEntry, error) {
+func controllerPreviewChanges(base, current, incoming, merged map[string]localMergeEntry, stages map[string]unmergedPath, related map[string][]string) (map[string]localMergeEntry, error) {
 	owners := map[string]string{}
 	files := map[string]map[string]bool{}
-	for _, tree := range []map[string]localMergeEntry{current, incoming, merged} {
+	// Both tips may have deleted the controller after one generated a preview.
+	for _, tree := range []map[string]localMergeEntry{base, current, incoming, merged} {
 		for name := range tree {
 			if acdpair.SafeSourcePath(name) {
-				root := acdpair.Preview(name)
-				if other, ok := owners[root]; ok && other != name {
-					owners[root] = ""
-				} else {
-					owners[root] = name
+				key := previewCaseKey(acdpair.Preview(name))
+				if other, ok := owners[key]; ok && other != name {
+					return nil, errMergeLocations
 				}
-			} else if root := acdPhysicalPreviewRoot(name); root != "" {
-				if files[root] == nil {
-					files[root] = map[string]bool{}
-				}
-				files[root][name] = true
+				owners[key] = name
+				continue
 			}
+			root, relative := acdPreviewParts(name)
+			if root == "" {
+				continue
+			}
+			if !acdpair.Owned(relative) {
+				dir, _, nested := strings.Cut(relative, "/")
+				if nested && strings.EqualFold(dir, acdpair.ContentRoot) ||
+					strings.EqualFold(relative, acdpair.ManifestName) || strings.EqualFold(relative, ".gitattributes") {
+					return nil, errMergeLocations
+				}
+				continue
+			}
+			if files[root] == nil {
+				files[root] = map[string]bool{}
+			}
+			files[root][name] = true
 		}
 	}
 	fixes := map[string]localMergeEntry{}
 	for root, paths := range files {
-		owner, known := owners[root]
+		owner, known := owners[previewCaseKey(root)]
+		if known && acdpair.Preview(owner) != root {
+			return nil, errMergeLocations
+		}
 		if _, conflict := stages[owner]; conflict {
 			continue
 		}
@@ -47,9 +62,6 @@ func controllerPreviewChanges(current, incoming, merged map[string]localMergeEnt
 		}
 		if !known {
 			continue
-		}
-		if owner == "" {
-			return nil, errMergeLocations
 		}
 		result := merged[owner].oid
 		var selected map[string]localMergeEntry
