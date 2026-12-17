@@ -158,7 +158,7 @@ func (s *IntegrationSessionService) ApplyLocalMergeReview(repoPath, reviewID str
 	if status := s.checkLocalMerge(draft, draft.prepared.Tree); status.State != "ready" {
 		return status
 	}
-	tree, failure := draft.resolveTree(runner, choices)
+	tree, failure := draft.prepared.resolveTree(runner, draft.repoPath, choices, nil)
 	if failure != "" {
 		return localMergeStatus("blocked", "choices_invalid", failure)
 	}
@@ -533,18 +533,21 @@ func localMergeHasOnlyUnchangedLFSPayloads(ctx context.Context, read *GitService
 	return true
 }
 
-func (d *localMergeDraft) resolveTree(runner *CommandRunner, choices []LocalMergeChoice) (string, string) {
+// resolveTree applies whole-file choices to Git's automatic result. Sync and
+// Restore pin a single output for verified rename/edit conflicts. A local
+// branch merge can also choose between two original file locations.
+func (p *preparedMerge) resolveTree(runner *CommandRunner, repo string, choices []LocalMergeChoice, renames map[string][3]string) (string, string) {
 	const invalid = "Choose a verified version for each conflict before merging."
-	if len(choices) != len(d.prepared.Conflicts) {
+	if len(choices) != len(p.Conflicts) {
 		return "", invalid
 	}
 	if len(choices) == 0 {
-		return d.prepared.Tree, ""
+		return p.Tree, ""
 	}
 	seen := make(map[string]bool, len(choices))
 	expected := make(map[string]localMergeEntry)
 	for _, choice := range choices {
-		conflict, found := d.prepared.Conflicts[choice.Path]
+		conflict, found := p.Conflicts[choice.Path]
 		if !found || seen[choice.Path] {
 			return "", invalid
 		}
@@ -560,7 +563,7 @@ func (d *localMergeDraft) resolveTree(runner *CommandRunner, choices []LocalMerg
 		switch version.State {
 		case "absent":
 		case "present":
-			if entry.mode != "160000" && !runner.RunGit(d.repoPath, "--no-replace-objects", "cat-file", "-e", entry.oid+"^{blob}").Success {
+			if entry.mode != "160000" && !runner.RunGit(repo, "--no-replace-objects", "cat-file", "-e", entry.oid+"^{blob}").Success {
 				return "", invalid
 			}
 		default:
@@ -570,10 +573,14 @@ func (d *localMergeDraft) resolveTree(runner *CommandRunner, choices []LocalMerg
 			expected[path] = localMergeEntry{}
 		}
 		if version.State == "present" {
-			expected[version.Path] = entry
+			destination := version.Path
+			if _, renamed := renames[choice.Path]; renamed {
+				destination = choice.Path
+			}
+			expected[destination] = entry
 		}
 	}
-	return writeReviewedTree(runner, d.repoPath, d.prepared.Tree, expected)
+	return writeReviewedTree(runner, repo, p.Tree, expected)
 }
 
 func writeReviewedTree(runner *CommandRunner, repo, original string, expected map[string]localMergeEntry) (string, string) {
@@ -602,7 +609,7 @@ func writeReviewedTree(runner *CommandRunner, repo, original string, expected ma
 		return "", failure
 	}
 	entries, ok := readLocalMergeTree(runner, repo, tree)
-	if !ok {
+	if !ok || hasCheckoutAliases(entries) {
 		return "", failure
 	}
 	for path, entry := range expected {

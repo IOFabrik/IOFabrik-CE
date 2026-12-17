@@ -29,7 +29,7 @@ func composeReviewTree(git *CommandRunner, session integrationSession) (string, 
 	if err != nil {
 		return "", err
 	}
-	chosen := make(map[string]int)
+	var choices []LocalMergeChoice
 	for _, file := range session.Review.Files {
 		if !file.Conflicted {
 			continue
@@ -48,7 +48,7 @@ func composeReviewTree(git *CommandRunner, session integrationSession) (string, 
 		if version.State == "unavailable" || version != verified {
 			return "", fmt.Errorf("A chosen version is unavailable. Reopen the review and check the file.")
 		}
-		chosen[file.Path] = side
+		choices = append(choices, LocalMergeChoice{Path: file.Path, Side: file.Choice})
 	}
 	// Reproduce the pinned result even if unreachable objects were collected.
 	prepared, err := session.prepareChanges(git)
@@ -59,25 +59,7 @@ func composeReviewTree(git *CommandRunner, session integrationSession) (string, 
 	if err != nil || plan.Tree != session.Plan.Tree || !maps.Equal(plan.Renames, session.Plan.Renames) || !slices.Equal(plan.Stages, session.Plan.Stages) {
 		return "", fmt.Errorf(reviewChanged)
 	}
-	if len(chosen) == 0 {
-		return plan.Tree, nil
-	}
-	entries := make(map[string]localMergeEntry, len(chosen))
-	for name, side := range chosen {
-		tree, source := in.trees[side], name
-		if paths, renamed := in.renames[name]; renamed {
-			source = paths[side]
-		}
-		version := tree.objects[source]
-		mode := tree.files[source].Mode
-		if version == "" && mode != "" || mode != "" && mode != "100644" && mode != "100755" {
-			return "", fmt.Errorf(reviewUnreadable)
-		}
-		entries[name] = localMergeEntry{mode: mode, oid: version}
-	}
-	// Inserting a file can evict a directory in Git's index. Verify that
-	// no path outside the selected groups changed before touching the checkout.
-	tree, failure := writeReviewedTree(git, repo, plan.Tree, entries)
+	tree, failure := prepared.resolveTree(git, repo, choices, plan.Renames)
 	if failure != "" {
 		return "", fmt.Errorf("%s", failure)
 	}
