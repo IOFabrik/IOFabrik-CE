@@ -87,17 +87,22 @@ func composeReviewTree(git *CommandRunner, session integrationSession) (string, 
 	}
 	var entries strings.Builder
 	for name := range paths {
-		side := chosen[reviewOwner(name, in.owners)]
+		owner := reviewOwner(name, in.owners)
+		side := chosen[owner]
 		tree, source := in.trees[side], name
 		if paths, renamed := in.renames[name]; renamed {
 			source = paths[side]
+		}
+		fmt.Fprintf(&entries, "0 %s\t%s\x00", strings.Repeat("0", len(session.SourceOID)), name)
+		// Deleting a controller also removes any generated files left on that side.
+		if name != owner && tree.objects[owner] == "" {
+			continue
 		}
 		version := tree.objects[source]
 		mode := tree.files[source].Mode
 		if version == "" && mode != "" || mode != "" && mode != "100644" && mode != "100755" {
 			return "", fmt.Errorf(reviewUnreadable)
 		}
-		fmt.Fprintf(&entries, "0 %s\t%s\x00", strings.Repeat("0", len(session.SourceOID)), name)
 		if version != "" {
 			fmt.Fprintf(&entries, "%s %s\t%s\x00", mode, version, name)
 		}

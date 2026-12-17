@@ -217,6 +217,58 @@ func TestSessionReviewChoiceIncludesOnlyOwnedPreviewFiles(t *testing.T) {
 	}
 }
 
+func TestSessionReviewControllerDeletionDropsOnlyManagedFiles(t *testing.T) {
+	for _, action := range []string{"sync", "restore"} {
+		t.Run(action, func(t *testing.T) {
+			s := newTestIntegrationService(t)
+			f := newDefaultSyncFixture(t, true)
+			const source = "Pump.ACD"
+			const notes = "Pump.preview/notes.txt"
+			commitFileAt(t, f.local, notes, "my notes", "notes")
+			commitFileAt(t, f.local, "Pump.preview/manifest.json", "manifest", "manifest")
+			commitFileAt(t, f.local, "Pump.preview/RSLogix5000Content/Routine.xml", "generated", "preview")
+			selected := commitFileAt(t, f.local, source, "base", "add controller")
+			if action == "sync" {
+				runGitCmd(t, f.local, "push", "company", "release")
+				runGitCmd(t, f.peer, "pull", "--ff-only")
+				runGitCmd(t, f.peer, "rm", source)
+				runGitCmd(t, f.peer, "commit", "-m", "remove controller")
+				runGitCmd(t, f.peer, "push", "origin", "release")
+			}
+			commitFileAt(t, f.local, source, "modified", "edit controller")
+			if action == "sync" {
+				if got := NewProgressService(s).syncCurrentBranch(f.local, "review"); got.Outcome != syncOutcomeNeedsDecisions {
+					t.Fatal(got)
+				}
+			} else if got := s.StartRestore(f.local, selected); !got.Success {
+				t.Fatal(got)
+			}
+			id := s.GetProjectSession(f.local).SessionID
+			if saved := chooseAndFinishReview(t, s, id, source, "incoming"); !saved.Success {
+				t.Fatal(saved)
+			}
+			if files := runGitOutput(t, f.local, "ls-tree", "-r", "--name-only", "HEAD", "--", source, "Pump.preview"); files != notes+"\n" ||
+				runGitOutput(t, f.local, "show", "HEAD:"+notes) != "my notes" || runGitOutput(t, f.local, "status", "--porcelain") != "" {
+				t.Fatalf("wrong files after controller deletion: %q", files)
+			}
+		})
+	}
+}
+
+func TestSessionReviewBlocksOrphanGeneratedConflict(t *testing.T) {
+	s := newTestIntegrationService(t)
+	f := newDefaultSyncFixture(t, true)
+	for _, repo := range []string{f.local, f.peer} {
+		commitFileAt(t, repo, "Pump.preview/manifest.json", filepath.Base(repo), "conflicting manifest")
+	}
+	runGitCmd(t, f.peer, "push", "origin", "release")
+	before := revParse(t, f.local, "HEAD")
+	got := NewProgressService(s).syncCurrentBranch(f.local, "review")
+	if got.Error == "" || s.GetProjectSession(f.local).SessionID != "" || revParse(t, f.local, "HEAD") != before {
+		t.Fatal("offered a standalone choice for a generated manifest", got)
+	}
+}
+
 func TestSessionReviewRejectsMovesAcrossControllerChoices(t *testing.T) {
 	const controller = "Pump.ACD"
 	const generated = "Pump.preview/RSLogix5000Content/Routine.xml"
