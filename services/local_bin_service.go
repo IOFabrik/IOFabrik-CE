@@ -27,11 +27,9 @@ type LocalBinStatus struct {
 	BinRoot string `json:"binRoot"`
 
 	GitPath string `json:"gitPath"`
-	GhPath  string `json:"ghPath"`
 	LfsPath string `json:"lfsPath"`
 
 	HasGit bool `json:"hasGit"`
-	HasGh  bool `json:"hasGh"`
 	HasLfs bool `json:"hasLfs"`
 }
 
@@ -60,14 +58,6 @@ func (s *LocalBinService) GetStatus() LocalBinStatus {
 		if fileExists(candidate) {
 			status.GitPath = candidate
 			status.HasGit = true
-			break
-		}
-	}
-
-	for _, candidate := range localManagedGhPathCandidates() {
-		if fileExists(candidate) {
-			status.GhPath = candidate
-			status.HasGh = true
 			break
 		}
 	}
@@ -114,7 +104,7 @@ func (s *LocalBinService) EnsurePortableToolchain() OperationResult {
 }
 
 func validateInstalledToolchain(status LocalBinStatus, busyBox bool) error {
-	if !status.HasGit || !status.HasGh || !status.HasLfs || busyBox {
+	if !status.HasGit || !status.HasLfs || busyBox {
 		return fmt.Errorf("Required supporting tools are missing or incomplete. Reinstall IOFabrik using the full installer.")
 	}
 	return nil

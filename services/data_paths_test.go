@@ -84,8 +84,8 @@ func TestDataLayoutMigrationPreservesSettingsAndRerunsAfterV1(t *testing.T) {
 		filepath.Join(locations.LegacyRoamingConfigDir, "settings.json"):           "older-settings",
 		filepath.Join(locations.LegacyLogsDir, "debug.log"):                        "log",
 		filepath.Join(locations.LocalDataDir, "migrations", "data-layout-v1.json"): "{}",
-		filepath.Join(locations.LegacyToolsBinDir, "gh.exe"):                       "old-tool",
-		filepath.Join(locations.ToolsBinDir, "gh.exe"):                             "installed-tool",
+		filepath.Join(locations.LegacyToolsBinDir, "git-lfs.exe"):                  "old-tool",
+		filepath.Join(locations.ToolsBinDir, "git-lfs.exe"):                        "installed-tool",
 	}
 	for path, content := range fixtures {
 		writeMigrationFixture(t, path, content)
@@ -97,7 +97,7 @@ func TestDataLayoutMigrationPreservesSettingsAndRerunsAfterV1(t *testing.T) {
 		filepath.Join(locations.WebView2Dir, "profile"):                "browser-session",
 		locations.SettingsFile:                                         "previous-settings",
 		filepath.Join(locations.RepositorySettingsDir, "project.json"): "repository-settings",
-		filepath.Join(locations.ToolsBinDir, "gh.exe"):                 "installed-tool",
+		filepath.Join(locations.ToolsBinDir, "git-lfs.exe"):            "installed-tool",
 		filepath.Join(locations.LogsDir, "debug.log"):                  "log",
 	} {
 		got, err := os.ReadFile(path)
@@ -185,12 +185,12 @@ func TestMigrationDoesNotMixLegacyToolsIntoInstallerBundle(t *testing.T) {
 	locations := resolveDataLocationsFor("windows", func(key string) string { return filepath.Join(root, key) })
 	locations.LegacyLogsDir = filepath.Join(root, "old-logs")
 	writeMigrationFixture(t, filepath.Join(locations.ToolsBinDir, "manifest.json"), "{}")
-	writeMigrationFixture(t, filepath.Join(locations.ToolsBinDir, "gh", "bin", "gh.exe"), "new")
-	writeMigrationFixture(t, filepath.Join(locations.LegacyToolsBinDir, "gh.exe"), "old")
+	writeMigrationFixture(t, filepath.Join(locations.ToolsBinDir, "lfs", "git-lfs.exe"), "new")
+	writeMigrationFixture(t, filepath.Join(locations.LegacyToolsBinDir, "git-lfs.exe"), "old")
 	if err := runDataLayoutMigration(locations); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(filepath.Join(locations.ToolsBinDir, "gh.exe")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(locations.ToolsBinDir, "git-lfs.exe")); !os.IsNotExist(err) {
 		t.Fatal("old CLI would shadow bundled CLI")
 	}
 }

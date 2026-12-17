@@ -23,7 +23,7 @@ IOFabrik Desktop uses a Go backend for Git and filesystem operations and a React
 │  │          │           │     │               │              │  │
 │  │  ┌───────▼────────┐  │     │  ┌────────────▼───────────┐  │  │
 │  │  │  CLI Resolver  │  │     │  │  VS Code-like Layout   │  │  │
-│  │  │  (git/gh/lfs)  │  │     │  │  TopBar│Sidebar│Main   │  │  │
+│  │  │  (git/lfs)     │  │     │  │  TopBar│Sidebar│Main   │  │  │
 │  │  └────────────────┘  │     │  └────────────────────────┘  │  │
 │  └──────────────────────┘     └──────────────────────────────┘  │
 │                                                                  │
@@ -32,19 +32,16 @@ IOFabrik Desktop uses a Go backend for Git and filesystem operations and a React
 │  │  (Wails Events)      │     │  (Text│Image│PDF│3D│L5X)     │  │
 │  └──────────────────────┘     └──────────────────────────────┘  │
 └─────────────────────────────────────────────────────────────────┘
-         │              │                │
-         ▼              ▼                ▼
-    ┌─────────┐   ┌──────────┐    ┌──────────┐
-    │  git    │   │  gh CLI  │    │ git-lfs  │
-    │  CLI    │   │          │    │          │
-    └─────────┘   └──────────┘    └──────────┘
+         │
+         ▼
+    Git and Git LFS
 ```
 
 ## Key architectural decisions
 
 ### 1. CLI-first principle
 
-All Git operations call the `git`, `gh`, and `git-lfs` CLI tools through [CommandRunner](../infrastructure/CommandRunner.md). Do not add a Go Git library. Using the CLI preserves the user's Git configuration, credential helpers, SSH keys, and GPG setup.
+All Git operations call the `git` and `git-lfs` CLI tools through [CommandRunner](../infrastructure/CommandRunner.md). Do not add a Go Git library. Using the CLI preserves the user's Git configuration, credential helpers, SSH keys, and GPG setup. [GitHubService](../backend/services/GitHubService.md) calls GitHub through go-github.
 
 ### 2. Wails v3 bridge
 
@@ -152,7 +149,7 @@ main.go startup:
 
 | Aspect | Windows | macOS |
 |--------|---------|-------|
-| CLI tools | Installer-supplied MinGit, gh, and git-lfs | Bundled in `.app` or installed on the system |
+| CLI tools | Installer-supplied MinGit and git-lfs | Bundled in `.app` or installed on the system |
 | App menu | Custom File menu | Standard macOS AppMenu |
 | Keychain | Credential Manager | Keychain |
 | Console | Hidden through `SysProcAttr` | Not applicable |

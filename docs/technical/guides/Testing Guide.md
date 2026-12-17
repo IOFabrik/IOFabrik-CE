@@ -92,17 +92,12 @@ func TestParseGitStatus(t *testing.T) {
 }
 ```
 
-### Skip pattern for missing tools
+### GitHub integration tests
 
-```go
-func TestGitHubAuth(t *testing.T) {
-    service := NewGitHubService()
-    if !service.IsGHInstalled() {
-        t.Skip("gh CLI is not installed")
-    }
-    // test body...
-}
-```
+The service tests use an HTTP fixture for GitHub responses and disposable Git
+repositories for clone and publication. Use the
+[GitHub App pilot](../../onboarding/GitHub%20App%20Setup.md#build-and-test-a-pilot)
+to verify account access, token refresh, and packaged Git and Git LFS.
 
 ### Current test coverage
 

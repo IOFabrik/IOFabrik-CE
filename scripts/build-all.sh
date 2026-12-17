@@ -191,7 +191,7 @@ mkdir -p "$BIN_DIR"
 TOTAL_STEPS=4
 if ! $SKIP_DEPS; then
     TOTAL_STEPS=5
-    step "Downloading optional macOS CLI dependencies (git, gh)"
+    step "Downloading optional macOS CLI dependencies (Git and Git LFS)"
 
     dep_args=()
     for plat in "${PLATFORMS[@]}"; do
@@ -292,23 +292,12 @@ if ! $SKIP_PACKAGE; then
         cp build/darwin/Info.plist "${APP_DIR}/Contents/"
         cp License.md License.enterprise.md "${APP_DIR}/Contents/Resources/"
 
-        # Bundle git & gh CLI deps (use arm64 deps for universal — both are typically universal/fat)
+        # Bundle Git and Git LFS
         for dep_arch in arm64 amd64; do
             dep_dir="${DEPS_DIR}/darwin-${dep_arch}"
             if [[ -d "${dep_dir}/git" ]]; then
                 info "Bundling git from darwin-${dep_arch}..."
                 cp -R "${dep_dir}/git" "${APP_DIR}/Contents/Resources/git"
-                break
-            fi
-        done
-
-        for dep_arch in arm64 amd64; do
-            dep_dir="${DEPS_DIR}/darwin-${dep_arch}"
-            if [[ -d "${dep_dir}/gh" ]]; then
-                info "Bundling gh from darwin-${dep_arch}..."
-                mkdir -p "${APP_DIR}/Contents/Resources/gh/bin"
-                cp "${dep_dir}/gh/bin/gh" "${APP_DIR}/Contents/Resources/gh/bin/gh"
-                chmod +x "${APP_DIR}/Contents/Resources/gh/bin/gh"
                 break
             fi
         done
@@ -345,16 +334,6 @@ if ! $SKIP_PACKAGE; then
                 cp -R "${dep_dir}/git" "${APP_DIR}/Contents/Resources/git"
             else
                 warn "No bundled git for darwin-${arch} — app will use system git"
-            fi
-
-            # Bundle gh
-            if [[ -d "${dep_dir}/gh" ]]; then
-                info "Bundling gh..."
-                mkdir -p "${APP_DIR}/Contents/Resources/gh/bin"
-                cp "${dep_dir}/gh/bin/gh" "${APP_DIR}/Contents/Resources/gh/bin/gh"
-                chmod +x "${APP_DIR}/Contents/Resources/gh/bin/gh"
-            else
-                warn "No bundled gh for darwin-${arch} — app will use system gh"
             fi
 
             # Ad-hoc codesign

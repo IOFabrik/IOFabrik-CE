@@ -1,6 +1,6 @@
 # CLI resolver
 
-`services/cli_resolver.go` locates `git`, `gh` and `git-lfs` for backend services.
+`services/cli_resolver.go` locates `git` and `git-lfs` for backend services.
 Use its path functions with [CommandRunner](CommandRunner.md) instead of choosing
 an executable path in each service.
 
@@ -11,7 +11,7 @@ The resolver checks each tool in this order:
 1. On Windows, managed binaries under `%LOCALAPPDATA%\IOFabrik\tools\bin`.
    Git candidates include `git\cmd\git.exe` and `git\bin\git.exe`.
 2. On macOS, binaries in the app bundle's `Contents/Resources` directory.
-   Git and LFS use `git/bin/`; GitHub CLI uses `gh/bin/`.
+   Git and LFS use `git/bin/`.
 3. The system `PATH`, through `exec.LookPath`.
 4. On Windows, common installation directories under Program Files, local
    Programs and Scoop's `apps/<tool>/current` directory.
@@ -24,13 +24,12 @@ system `PATH` and bare-name fallback.
 
 ```go
 func GitPath() string // Resolved Git path, or "git"
-func GhPath() string  // Resolved GitHub CLI path, or "gh"
 func LfsPath() string // Resolved LFS path, or "git-lfs"
 
 func RefreshCLIPaths() // Clear the cache and resolve all paths again
 ```
 
-The resolver shares one `sync.Once` cache across all three tools. The first path
+The resolver shares one `sync.Once` cache across both tools. The first path
 request resolves them together. Later requests reuse those results until
 `RefreshCLIPaths()` resets the cache.
 

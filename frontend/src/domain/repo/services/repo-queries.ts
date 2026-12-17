@@ -20,8 +20,6 @@ export {
 } from '../../../../bindings/iofabrik/services/gitservice';
 
 export {
-  IsGHInstalled,
-  GetGHVersion,
   AuthStatus,
   GetAuthenticatedUser,
   GetChangeRequest,

@@ -4,7 +4,7 @@ Read `.github/copilot-instructions.md` first for architecture. This file is
 the non-negotiable checklist for any autonomous/agentic change.
 
 ## Hard rules (never violate)
-- Never use `go-git` or any Git library — all git/gh/lfs calls go through `CommandRunner` (`services/runner.go`), using paths from `cli_resolver.go` (`GitPath()`, `GhPath()`, `LfsPath()`).
+- Never use `go-git` or any Git library — all Git and Git LFS calls go through `CommandRunner` (`services/runner.go`), using paths from `cli_resolver.go` (`GitPath()`, `LfsPath()`).
 - Never call `os/exec` directly outside `CommandRunner`.
 - Never use `git rebase` anywhere in generated code or docs — merge-only workflow.
 - Never surface raw Git/CLI output or error text to the user. Every error must be translated per `skills/user-facing-language/SKILL.md`.

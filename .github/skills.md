@@ -87,7 +87,7 @@ Every error shown to the user must follow this pattern:
 ### CLI Execution Rules
 
 1. **Always use `CommandRunner`.** Never call `os/exec` directly. The runner handles timeouts, debug logging, Windows environment sanitization, and process group management.
-2. **Always use resolved paths.** Call `GitPath()`, `GhPath()`, `LfsPath()` from `cli_resolver.go` — never assume `git` is in PATH. The resolution order (bundled → system → fallback) exists for a reason.
+2. **Always use resolved paths.** Call `GitPath()`, `LfsPath()` from `cli_resolver.go` — never assume `git` is in PATH. The resolution order (bundled → system → fallback) exists for a reason.
 3. **30-second timeout is the default.** For operations that may take longer (clone, push large repos, LFS fetch), create a custom context with a longer timeout.
 4. **Parse `--porcelain` output.** When reading Git status, always use `git status --porcelain` for machine-readable output. Never parse human-readable output.
 5. **Return `OperationResult` from mutations.** Every method that changes state must return `OperationResult{Success bool, Message string, Error string}`. Queries return typed structs.
@@ -103,14 +103,14 @@ Every error shown to the user must follow this pattern:
 
 1. **Hide console windows.** All CLI processes use `SysProcAttr` from `sysproc_windows.go` to prevent command prompt flashes.
 2. **Sanitize environment.** `CommandRunner.buildCommandEnv()` removes `GIT_ASKPASS`, `SSH_ASKPASS`, `VSCODE_GIT_ASKPASS_*` and sets `GIT_TERMINAL_PROMPT=0` to prevent interactive prompts that would hang the app.
-3. **Portable toolchain.** On Windows, NSIS installs checksum-verified MinGit + gh + git-lfs under `%LOCALAPPDATA%\IOFabrik\tools\bin`. `LocalBinService` validates and initializes these tools without downloading. The managed tool directories are prepended to PATH in every command execution.
+3. **Portable toolchain.** On Windows, NSIS installs checksum-verified MinGit and Git LFS under `%LOCALAPPDATA%\IOFabrik\tools\bin`. `LocalBinService` validates and initializes these tools without downloading. The managed tool directories are prepended to PATH in every command execution.
 4. **Path separators.** Use `filepath.Join()` in Go and normalize paths when passing between backend and frontend.
 
 ### Error Handling Patterns
 
 1. **Never panic.** All errors are returned as values. Services should catch and translate errors before returning to the frontend.
 2. **Log with DebugLogger.** Use `GetDebugLogger().Log(category, level, message, details)` for diagnostic information. Categories: `command`, `method`, `event`, `error`, `lifecycle`.
-3. **Degrade gracefully.** If `gh` CLI isn't installed, GitHub features should be disabled (not crash). If `git-lfs` isn't available, LFS UI should explain what to install. Check `IsGHInstalled()`, `IsLFSInstalled()` before calling dependent methods.
+3. **Degrade gracefully.** If GitHub sign-in is required, offer the device flow. If Git LFS is unavailable, explain how to install it. Check `IsLFSInstalled()` before calling dependent methods.
 4. **Stuck state recovery.** The app detects stuck Git states (merge, cherry-pick, revert, AM, bisect) via `GetMergeState()` and shows a `RecoveryBanner`. Any new Git operations must not break when the repo is in a stuck state.
 
 ### Performance Guidelines

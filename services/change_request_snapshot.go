@@ -205,7 +205,7 @@ func (g *GitService) EnsureChangeRequestSnapshotsLocal(
 	unlock := lockChangeRequestRepo(repoPath)
 	defer unlock()
 
-	// The snapshot fetch uses the git transport, so gh's API session alone does
+	// The snapshot fetch uses the Git transport, so API access alone does
 	// not authorize a private-repository fetch.
 	g = g.forGitOperation()
 

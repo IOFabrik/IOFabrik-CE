@@ -1,16 +1,19 @@
 package services
 
 import (
+	"encoding/json"
 	"fmt"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
-// Use real Git locally; only redirect the GitHub network transport and fake gh.
+// Use real Git locally and redirect network operations to fixtures.
 func changeRequestTargetRepo(t *testing.T) (string, string, string) {
 	t.Helper()
 	if runtime.GOOS == "windows" {
@@ -47,24 +50,65 @@ os.execv(%q, [%q] + args)
 	if err := os.WriteFile(fakeGit, []byte(script), 0755); err != nil {
 		t.Fatal(err)
 	}
-	log := filepath.Join(t.TempDir(), "gh.log")
-	installFakeGh(t, fmt.Sprintf(`#!/bin/sh
-printf '%%s\n' "$*" >> %q
-case "$1 $2" in
-'--version ' ) exit 0 ;;
-'repo view')
- [ "$3" = 'factory/project' ] || exit 2
- printf '%%s\n' '{"nameWithOwner":"factory/project","defaultBranchRef":{"name":"Release/2026"}}' ;;
-'pr list')
- if [ "$IOFABRIK_TEST_DUPLICATE" = '1' ]; then echo '[{"number":9,"url":"https://github.com/factory/project/pull/9","isCrossRepository":false}]'; else echo '[]'; fi ;;
-'pr create') echo 'https://github.com/factory/project/pull/5' ;;
-'pr view') echo '{"number":5,"url":"https://github.com/factory/project/pull/5","isCrossRepository":false}' ;;
-*) exit 1 ;;
-esac
-`, log))
+	log := filepath.Join(t.TempDir(), "github.log")
+	var creates atomic.Int32
+	useTestGitHub(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/repos/factory/project":
+			fmt.Fprint(w, `{"full_name":"factory/project","html_url":"https://github.com/factory/project","default_branch":"Release/2026"}`)
+		case r.URL.Path == "/graphql":
+			query, variables := decodeChangeRequestQuery(t, r)
+			switch {
+			case strings.Contains(query, "query ChangeRequestPage"):
+				node := ""
+				mode := os.Getenv("IOFABRIK_TEST_DUPLICATE")
+				if mode == "1" || mode == "race" && creates.Load() > 0 {
+					head, _ := variables["head"].(string)
+					node = fmt.Sprintf(`{"number":9,"url":"https://github.com/factory/project/pull/9","headRefName":%q,"isCrossRepository":false}`, head)
+				}
+				fmt.Fprintf(w, `{"data":{"repository":{"pullRequests":{"nodes":[%s],"pageInfo":{"hasNextPage":false}}}}}`, node)
+			case strings.Contains(query, "query ChangeRequestDetail"):
+				if os.Getenv("IOFABRIK_TEST_CHANGE_REQUEST_DETAIL_ERROR") == "1" {
+					http.Error(w, "detail unavailable", http.StatusServiceUnavailable)
+					return
+				}
+				fmt.Fprint(w, `{"data":{"repository":{"pullRequest":{"number":5,"url":"https://github.com/factory/project/pull/5"}}}}`)
+			default:
+				t.Errorf("unexpected GitHub query: %s", query)
+				http.Error(w, "unexpected query", http.StatusBadRequest)
+			}
+		case r.Method == http.MethodPost && r.URL.Path == "/repos/factory/project/pulls":
+			creates.Add(1)
+			var input struct{ Base, Head string }
+			if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+				t.Errorf("decode create payload: %v", err)
+				http.Error(w, "unexpected payload", http.StatusBadRequest)
+				return
+			}
+			f, err := os.OpenFile(log, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
+			if err != nil {
+				t.Errorf("record create payload: %v", err)
+				http.Error(w, "cannot record payload", http.StatusInternalServerError)
+				return
+			}
+			fmt.Fprintf(f, "create %s %s\n", input.Base, input.Head)
+			f.Close()
+			if os.Getenv("IOFABRIK_TEST_DUPLICATE") == "race" {
+				http.Error(w, `{"message":"Validation Failed","errors":[{"message":"A pull request already exists"}]}`, http.StatusUnprocessableEntity)
+				return
+			}
+			w.WriteHeader(http.StatusCreated)
+			fmt.Fprint(w, `{"number":5,"html_url":"https://github.com/factory/project/pull/5"}`)
+		default:
+			t.Errorf("unexpected GitHub request %s %s", r.Method, r.URL)
+			http.NotFound(w, r)
+		}
+	})
+	GitPath() // Initialize the resolver before replacing the Git fixture.
 	resolveMu.Lock()
 	resolvedGit = fakeGit
 	resolveMu.Unlock()
+	t.Cleanup(RefreshCLIPaths)
 	return repo, remote, log
 }
 
@@ -128,7 +172,7 @@ func TestCreateChangeRequestFromDefaultAndUnknown(t *testing.T) {
 				t.Fatalf("creation failed: %+v", result)
 			}
 			calls, _ := os.ReadFile(log)
-			if !strings.Contains(string(calls), "--base other --head "+source) {
+			if !strings.Contains(string(calls), "create other "+source) {
 				t.Fatalf("wrong explicit target: %s", calls)
 			}
 		})
@@ -144,7 +188,7 @@ func TestCreateChangeRequestRevalidatesExactTarget(t *testing.T) {
 				t.Fatal("invalid target accepted")
 			}
 			calls, _ := os.ReadFile(log)
-			if strings.Contains(string(calls), "pr create") {
+			if len(calls) != 0 {
 				t.Fatal("invalid target reached GitHub creation")
 			}
 		})
@@ -163,7 +207,7 @@ func TestCreateChangeRequestKeepsExplicitTargetAfterDefaultChanges(t *testing.T)
 		t.Fatalf("default loss blocked explicit target: %+v", result)
 	}
 	calls, _ := os.ReadFile(log)
-	if !strings.Contains(string(calls), "--base other --head work") {
+	if !strings.Contains(string(calls), "create other work") {
 		t.Fatalf("target changed: %s", calls)
 	}
 }
@@ -181,7 +225,7 @@ func TestCreateChangeRequestExactCaseAndDuplicate(t *testing.T) {
 		t.Fatalf("duplicate routing lost: %+v", got)
 	}
 	calls, _ := os.ReadFile(log)
-	if strings.Contains(string(calls), "pr create") {
+	if len(calls) != 0 {
 		t.Fatal("duplicate created another request")
 	}
 }
@@ -198,7 +242,32 @@ func TestCreateChangeRequestDeletedTargetNeedsSelection(t *testing.T) {
 		t.Fatalf("deleted target accepted: %+v", got)
 	}
 	calls, _ := os.ReadFile(log)
-	if strings.Contains(string(calls), "pr create") {
+	if len(calls) != 0 {
 		t.Fatal("deleted target reached creation")
+	}
+}
+
+func TestCreateChangeRequestRecoversFromDuplicateRaceWithoutReposting(t *testing.T) {
+	repo, _, log := changeRequestTargetRepo(t)
+	t.Setenv("IOFABRIK_TEST_DUPLICATE", "race")
+	got := NewGitHubService().CreateChangeRequest(repo, GitHubCreateChangeRequestOptions{
+		SourceBranch: "work", TargetBranch: "other", Title: "Reviewed target",
+	})
+	if !got.Success || !got.IsDuplicate || got.ChangeRequest.Number != 9 {
+		t.Fatalf("duplicate race was not recovered: %+v", got)
+	}
+	if calls, err := os.ReadFile(log); err != nil || string(calls) != "create other work\n" {
+		t.Fatalf("expected one create request, got %q (%v)", calls, err)
+	}
+}
+
+func TestCreateChangeRequestKeepsNumberWhenDetailFails(t *testing.T) {
+	repo, _, _ := changeRequestTargetRepo(t)
+	t.Setenv("IOFABRIK_TEST_CHANGE_REQUEST_DETAIL_ERROR", "1")
+	result := NewGitHubService().CreateChangeRequest(repo, GitHubCreateChangeRequestOptions{
+		SourceBranch: "work", TargetBranch: "other", Title: "Reviewed target",
+	})
+	if !result.Success || result.ChangeRequest.Number != 5 || result.URL != "https://github.com/factory/project/pull/5" {
+		t.Fatalf("created request identity was lost: %+v", result)
 	}
 }

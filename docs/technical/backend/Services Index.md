@@ -31,7 +31,7 @@ These helpers support services without registering separate frontend bindings.
 | Source | Purpose | Documentation |
 |--------|---------|---------------|
 | `services/runner.go` | CLI execution, timeouts, and command logging | [CommandRunner](../infrastructure/CommandRunner.md) |
-| `services/cli_resolver.go` | Resolve Git, GitHub CLI, and Git LFS executable paths | [CLI resolver](../infrastructure/CLI%20Resolver.md) |
+| `services/cli_resolver.go` | Resolve Git and Git LFS executable paths | [CLI resolver](../infrastructure/CLI%20Resolver.md) |
 | `services/data_paths.go` | Configuration and cache directories, with legacy migration | [Data paths](../infrastructure/Data%20Paths.md) |
 | `services/debug_logger.go` | Thread-safe singleton ring buffer | [Debug logger](../infrastructure/Debug%20Logger.md) |
 | `services/repo_events.go` | Publish repository mutations within the Go process | [ConflictQueueService](services/ConflictQueueService.md) |

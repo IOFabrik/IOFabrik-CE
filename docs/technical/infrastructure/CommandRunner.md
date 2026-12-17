@@ -1,6 +1,6 @@
 # CommandRunner
 
-`services/runner.go` is the shared execution path for Git, GitHub CLI, Git LFS
+`services/runner.go` is the shared execution path for Git, Git LFS
 and other external tools. Services use it to apply working directories,
 timeouts, platform handling and diagnostic logging consistently.
 
@@ -21,14 +21,13 @@ func (r *CommandRunner) RunWithContextAndStdin(ctx context.Context, workDir, std
 
 // Resolve the tool through cli_resolver.go.
 func (r *CommandRunner) RunGit(repoPath string, args ...string) CommandResult
-func (r *CommandRunner) RunGh(workDir string, args ...string) CommandResult
 func (r *CommandRunner) RunGitWithStdin(repoPath, stdinInput string, args ...string) CommandResult
 
 // Read binary Git output without converting it to text.
 func (r *CommandRunner) RunGitRaw(repoPath string, args ...string) ([]byte, error)
 ```
 
-Pass the executable and each argument separately. `RunGit()` and `RunGh()` use
+Pass the executable and each argument separately. `RunGit()` uses
 the [CLI resolver](CLI%20Resolver.md). Use `LfsPath()` when invoking `git-lfs`
 directly. Each service can keep its own runner instance.
 
@@ -83,8 +82,7 @@ GIT_SSH_COMMAND=ssh -o BatchMode=yes
 ```
 
 The Windows child `PATH` starts with the executable's own directory when known,
-then available managed-tool and resolved-tool directories. This lets tools such
-as `gh` find Git and its supporting binaries. The runner hides child console
+then available managed-tool and resolved-tool directories. This lets Git find its supporting binaries. The runner hides child console
 windows on Windows. Other platforms inherit the process environment without
 these Windows prompt and `PATH` adjustments.
 

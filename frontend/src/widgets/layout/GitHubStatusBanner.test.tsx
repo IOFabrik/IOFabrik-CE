@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import GitHubStatusBanner from './GitHubStatusBanner';
 
 const { repo, startGitHubLogin, onComplete } = vi.hoisted(() => ({
-  repo: { ghInstalled: true, ghAuthStatus: null as { loggedIn: boolean } | null, isOffline: false },
+  repo: { ghAuthStatus: null as { loggedIn: boolean } | null, isOffline: false },
   startGitHubLogin: vi.fn(),
   onComplete: vi.fn(),
 }));
@@ -27,7 +27,6 @@ vi.mock('sonner', () => ({ toast: { error: toastError } }));
 describe('persistent GitHub status banner', () => {
   beforeEach(() => {
     vi.resetAllMocks();
-    repo.ghInstalled = true;
     repo.ghAuthStatus = { loggedIn: false };
     repo.isOffline = false;
     startGitHubLogin.mockResolvedValue({ success: true, userCode: 'ABCD-1234', verificationUrl: 'https://github.com/login/device' });

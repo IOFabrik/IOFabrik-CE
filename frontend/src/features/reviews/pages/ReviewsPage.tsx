@@ -53,8 +53,6 @@ function ReviewsPage(): JSX.Element {
     selectChangeRequest,
     selectChangeRequestFile,
     returnToChangeRequestOverview,
-    installRequiredPackages,
-    isInstallingPackages,
   } = useRepo();
   const {
     deviceFlow,
@@ -135,18 +133,6 @@ function ReviewsPage(): JSX.Element {
             </div>
           </div>
           <div className="mt-5 flex flex-wrap gap-2">
-            {changeRequestError.code === 'gh_unavailable' && (
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => void installRequiredPackages()}
-                loading={isInstallingPackages}
-                disabled={isInstallingPackages}
-              >
-                <Github size={ICON_SIZES.sm} />
-                Check supporting tools
-              </Button>
-            )}
             {changeRequestError.code === 'auth_required' && (
               <Button variant="secondary" size="sm" onClick={() => void startDeviceFlow()}>
                 <Github size={ICON_SIZES.sm} />

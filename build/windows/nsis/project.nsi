@@ -48,9 +48,6 @@ Unicode true
 !if ! /FileExists "${IOFABRIK_TOOLS_DIR}\git\usr\bin\sh.exe"
     !error "Regular MinGit shell is required"
 !endif
-!if ! /FileExists "${IOFABRIK_TOOLS_DIR}\gh\bin\gh.exe"
-    !error "Missing bundled GitHub CLI"
-!endif
 !if ! /FileExists "${IOFABRIK_TOOLS_DIR}\lfs\git-lfs.exe"
     !error "Missing bundled Git LFS"
 !endif
@@ -133,7 +130,7 @@ Section
     File /oname=License.txt "resources\license.txt"
 
     # Replace managed tools as a complete distribution, removing obsolete helpers.
-    # Never touch system Git/gh installations or their shared user configuration.
+    # Never touch system Git installations or their shared user configuration.
     RMDir /r "$LOCALAPPDATA\IOFabrik\tools\bin"
     SetOutPath "$LOCALAPPDATA\IOFabrik\tools\bin"
     File /r "${IOFABRIK_TOOLS_DIR}\*"

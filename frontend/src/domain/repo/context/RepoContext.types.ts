@@ -64,6 +64,7 @@ export interface DefaultBranchSyncPromptState {
  */
 export interface GitHubAuthStatus {
   loggedIn: boolean;
+  repositoryAccessUrl?: string;
   username?: string;
   accountType?: string; // "user" or "org"
   protocol?: string;    // "https" or "ssh"
@@ -79,6 +80,7 @@ export interface GitHubAuthStatus {
  */
 export interface GitHubAuthResult {
   success: boolean;
+  pending?: boolean;
   message?: string;
   error?: string;
 }
@@ -664,7 +666,7 @@ export interface RepoContextValue {
   openFolder: (path: string) => Promise<boolean>;
   closeRepo: () => Promise<void>;
   startTracking: (source?: ProjectSetupStartSource) => Promise<boolean>;
-  installRequiredPackages: (requireGitHub?: boolean) => Promise<boolean>;
+  installRequiredPackages: () => Promise<boolean>;
   commitChanges: (message: string, force?: boolean, paths?: string[]) => Promise<boolean>;
   syncRepo: () => Promise<boolean>;
   refreshStatus: () => Promise<void>;
@@ -756,8 +758,6 @@ export interface RepoContextValue {
   // ===== GitHub Integration (Phase 2) =====
   
   // GitHub state
-  ghInstalled: boolean;
-  ghVersion: string;
   ghAuthStatus: GitHubAuthStatus | null;
   isOffline: boolean;
   isCheckingGhAuth: boolean;
@@ -786,7 +786,6 @@ export interface RepoContextValue {
   
   // GitHub actions
   checkGitHubAuth: () => Promise<void>;
-  loginGitHub: () => Promise<GitHubAuthResult>;
   startGitHubLogin: () => Promise<GitHubDeviceFlowResult>;
   completeGitHubLogin: () => Promise<GitHubAuthResult>;
   cancelGitHubLogin: () => Promise<GitHubAuthResult>;
