@@ -6,7 +6,7 @@ import { IntegrationSessionProvider, useIntegrationSession } from '../context/In
 
 const api = vi.hoisted(() => ({
   GetProjectSession: vi.fn(), SaveSessionChoice: vi.fn(), CaptureFileComparison: vi.fn(), ReadChangeRequestMedia: vi.fn(),
-  FinishSession: vi.fn(), CancelSession: vi.fn(), ShareSession: vi.fn(),
+  FinishSession: vi.fn(), CancelSession: vi.fn(), ShareSession: vi.fn(), CaptureACDComparison: vi.fn(),
 }));
 
 vi.mock('../../../../bindings/iofabrik/services/integrationsessionservice', () => api);
@@ -17,9 +17,11 @@ vi.mock('../../../context', () => ({
   useLayout: () => ({ sidebarCollapsed: false, setSidebarCollapsed: vi.fn() }),
 }));
 vi.mock('../../../viewers/components/shared/DiffRenderer', () => ({
-  DiffRenderer: ({ fileDiff, displayMode, onRawOpened }: {
+  DiffRenderer: ({ fileDiff, displayMode, onRawOpened, capture }: {
+    capture?: { kind: string; value: { fileDiffs: { file: { path: string } }[] } };
     fileDiff?: { rawDiff: string }; displayMode?: string; onRawOpened?: () => void;
-  }) => displayMode === 'raw' ? <button onClick={onRawOpened}>Read raw</button> : <p>{fileDiff?.rawDiff}</p>,
+  }) => capture?.kind === 'acd' ? <p>{displayMode} {capture.value.fileDiffs[0].file.path}</p>
+    : displayMode === 'raw' ? <button onClick={onRawOpened}>Read raw</button> : <p>{fileDiff?.rawDiff}</p>,
 }));
 vi.mock('../../../viewers/components/text/CodeMirrorTextViewer', () => ({
   default: ({ content }: { content: string }) => <pre>{content}</pre>,
@@ -191,6 +193,23 @@ describe('Session file review', () => {
     const incoming = screen.getByRole('region', { name: 'Changes from company/release' });
     expect(within(current).getByText('Regular file')).toBeInTheDocument();
     expect(within(incoming).getByText('Executable file')).toBeInTheDocument();
+  });
+
+  it('keeps regenerated preview changes visible when only the controller permissions changed', async () => {
+    const path = 'Pump.ACD';
+    const file = { ...clean, path, merged: { ...clean.merged, fingerprint: clean.current.fingerprint, mode: '100755' } };
+    snapshot({ ...review, selectedPath: path, files: [file] }, 'restore');
+    const preview = { previewPath: 'Pump.preview' };
+    const xml = { path: 'Pump.preview/RSLogix5000Content/Controller.xml', state: 'present' };
+    api.CaptureACDComparison.mockReturnValue({ cancelOn: async () => ({
+      oldRevision: preview, newRevision: preview,
+      fileDiffs: [{ file: { path: xml.path }, oldRevision: xml, newRevision: xml, fileDiff: {} }],
+    }) });
+    display();
+    expect(await screen.findByText('Regular file → Executable file')).toBeVisible();
+    expect(await screen.findByText(`pretty ${xml.path}`)).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
+    expect(screen.getByText(`raw ${xml.path}`)).toBeVisible();
   });
 
   it('requires a separate Raw review when refresh switches PLC files', async () => {
