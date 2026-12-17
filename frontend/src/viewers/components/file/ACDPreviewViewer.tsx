@@ -19,6 +19,7 @@ import type { ACDComparisonRevision, ACDPreviewFile, ACDPreviewSnapshot, ACDPrev
 import { useRepo } from '../../../context';
 import { getACDPreviewSourcePath } from '../../../domain/repo/preview-path';
 import { onEvent } from '../../../shared/runtime/events';
+import { bindPreviewRead } from '../../../shared/runtime/preview-reads';
 import { Button } from '../../../shared/ui/button';
 import LoadingState from '../../../shared/ui/LoadingState';
 import { plcParserOptions } from '../shared/plc-parser-options';
@@ -68,25 +69,25 @@ function createSource(project: string, acd: string, snapshot: ACDPreviewSnapshot
     withSignal: selectedSignal => createSource(project, acd, snapshot, AbortSignal.any([signal, selectedSignal])),
     entries: snapshot.files.map(file => ({ path: file.path, sizeBytes: file.size })),
     async readBytes(path, { offset, length }) {
-      return decodeBytes(await ReadWorkingCopyACDPreviewFile(project, acd, snapshot.snapshotId, path, offset, length).cancelOn(signal));
+      return decodeBytes(await bindPreviewRead(ReadWorkingCopyACDPreviewFile(project, acd, snapshot.snapshotId, path, offset, length), signal));
     },
     async readXmlHeader(path, maxBytes) {
-      return decodeBytes(await ReadWorkingCopyACDPreviewXMLHeader(project, acd, snapshot.snapshotId, path, maxBytes).cancelOn(signal));
+      return decodeBytes(await bindPreviewRead(ReadWorkingCopyACDPreviewXMLHeader(project, acd, snapshot.snapshotId, path, maxBytes), signal));
     },
     async readXmlMetadata(path, selectedPaths, maxBytes) {
-      return decodeBytes(await ReadWorkingCopyACDPreviewXMLMetadata(project, acd, snapshot.snapshotId, path, [...selectedPaths], maxBytes).cancelOn(signal));
+      return decodeBytes(await bindPreviewRead(ReadWorkingCopyACDPreviewXMLMetadata(project, acd, snapshot.snapshotId, path, [...selectedPaths], maxBytes), signal));
     },
     async readXmlDeclaration(path, kind, name, maxBytes) {
-      return decodeBytes(await ReadWorkingCopyACDPreviewXMLDeclaration(project, acd, snapshot.snapshotId, path, kind, name, maxBytes).cancelOn(signal));
+      return decodeBytes(await bindPreviewRead(ReadWorkingCopyACDPreviewXMLDeclaration(project, acd, snapshot.snapshotId, path, kind, name, maxBytes), signal));
     },
     async readXmlDeclarationSchema(path, kind, name, maxBytes) {
-      return decodeBytes(await ReadWorkingCopyACDPreviewXMLDeclarationSchema(project, acd, snapshot.snapshotId, path, kind, name, maxBytes).cancelOn(signal));
+      return decodeBytes(await bindPreviewRead(ReadWorkingCopyACDPreviewXMLDeclarationSchema(project, acd, snapshot.snapshotId, path, kind, name, maxBytes), signal));
     },
     async readXmlProperties(path, kind, maxBytes) {
-      return decodeBytes(await ReadWorkingCopyACDPreviewXMLProperties(project, acd, snapshot.snapshotId, path, kind, maxBytes).cancelOn(signal));
+      return decodeBytes(await bindPreviewRead(ReadWorkingCopyACDPreviewXMLProperties(project, acd, snapshot.snapshotId, path, kind, maxBytes), signal));
     },
     async readXmlSchema(path, maxBytes) {
-      return decodeBytes(await ReadWorkingCopyACDPreviewXMLSchema(project, acd, snapshot.snapshotId, path, maxBytes).cancelOn(signal));
+      return decodeBytes(await bindPreviewRead(ReadWorkingCopyACDPreviewXMLSchema(project, acd, snapshot.snapshotId, path, maxBytes), signal));
     },
   };
 }
@@ -387,7 +388,7 @@ function ACDPreviewViewer({ filePath }: ViewerProps) {
     async function poll() {
       try {
         const before = baseline;
-        const observed = await getRevision().cancelOn(signal);
+        const observed = await bindPreviewRead(getRevision(), signal);
         if (!signal.aborted && before === baseline) {
           if (baseline !== undefined && observed !== baseline) invalidate();
           else baseline = observed;

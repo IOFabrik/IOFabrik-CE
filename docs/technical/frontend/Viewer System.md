@@ -393,11 +393,22 @@ Opening a comparison, selecting a tab, and **Refresh** never start the SDK.
 Successful publication requests path-and-byte verification even if the subsequent
 project refresh fails. Publication alone does not prove that the review changed.
 
-`useCapturedPlcReview` owns one published review and its comparison watch lease.
-It subscribes before `AcquireComparisonWatch` and supplies that lease ID to the
+`useCapturedPlcReview` owns one published review. Historical comparisons
+watch Git inputs because replacement refs can affect even a full commit ID.
+The hook subscribes before `AcquireComparisonWatch` and supplies that lease ID to the
 capture. `watchBaseline` binds the captured review to its monitoring revision
 and identity. Notification generations and metadata identity fence capture races.
-After capture completes, the lease establishes a separate path-and-byte baseline.
+For a modified working ACD, the backend verifies the signed manifests, source
+hashes, and preview contents on both sides. If the same paths exist on both
+sides and the verified differences agree with Git, those captured bytes supply
+the watch baseline. A local hash pass catches edits that preserve timestamps
+while native notifications are delayed. The backend checks the lease, metadata,
+refs, and Git policy. Renames, incomplete verification, and mismatched change
+lists keep the full discovery and read checks.
+
+ACD publishes the prepared view without an unconditional second watch check.
+Focus and relevant invalidations during preparation queue a background check.
+L5X still checks the watch before publication.
 Relevant notifications request bounded verification of all captured input scopes,
 including every file under the working `RSLogix5000Content` tree. Verified source,
 preview, or Git changes latch an outdated notice. Filesystem timestamps and
@@ -409,7 +420,7 @@ A native watcher error, lost coverage, or missing baseline shows monitoring
 uncertainty separately from proven changes. Usable captured content remains
 inspectable. `CheckComparisonWatch` on focus, visibility recovery, or outer-tab
 activation verifies paths, bytes, and refs without capture, parsing, or SDK work.
-Verification retains hashes, not another project model. A check cannot clear an
+Verification retains only hashes. A check cannot clear an
 outdated notice or repair a coverage gap.
 Preview publication retires affected native watches before replacing files.
 The next explicit Refresh acquires fresh coverage.
