@@ -86,7 +86,8 @@ export function ReviewFileViewer({ file, session, onView, onChoose }: {
       : version.state === 'unavailable' ? 'This version could not be verified.'
       : pair.request.oldPath ? `${pair.request.oldPath} → ${pair.request.filePath}`
       : file.previousPath && file.conflicted ? `Modified ${pair.request.filePath}` : undefined;
-    const description = [pathDescription, modeChange && fileModeLabel(version)].filter(Boolean).join(' · ');
+    const mode = modeChange ? fileModeLabel(version) : fileModeChange(file.base, version);
+    const description = [pathDescription, mode].filter(Boolean).join(' · ');
     const headingId = `review-version-heading-${pair.side}`;
     const descriptionId = `review-version-description-${pair.side}`;
     const disabled = session.checking || session.stale || pairedPlc && waitingForPretty && !view.rawOpened
