@@ -100,7 +100,9 @@ func (p *preparedMerge) captureFiles(runner *CommandRunner, repo string, targetE
 	if len(p.Stages) > 0 && !p.linkConflictRecords(related, relocated, stages, records) {
 		return errMergeLocations
 	}
-	if forCheckout && hasCheckoutAliases(mergedEntries) {
+	// A rename conflict can contain both spellings temporarily. The
+	// resolved tree is checked again with every chosen path included.
+	if forCheckout && hasCheckoutAliases(mergedEntries, stages) {
 		return errMergeLocations
 	}
 	groups := make(map[string]bool)
@@ -182,9 +184,12 @@ func (p *preparedMerge) captureFiles(runner *CommandRunner, repo string, targetE
 
 // Two names in the same result must not map to the same file or folder
 // on a case-insensitive checkout. A rename between revisions is fine.
-func hasCheckoutAliases(entries map[string]localMergeEntry) bool {
+func hasCheckoutAliases(entries map[string]localMergeEntry, unresolved map[string]unmergedPath) bool {
 	spellings := make(map[string]string, len(entries))
 	for name := range entries {
+		if _, pending := unresolved[name]; pending {
+			continue
+		}
 		for {
 			key := previewCaseKey(name)
 			if other, ok := spellings[key]; ok {

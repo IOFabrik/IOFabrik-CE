@@ -185,7 +185,7 @@ func (s *IntegrationSessionService) prepareSync(session *integrationSession, run
 		if !incomingOK {
 			return false, fmt.Errorf(reviewUnreadable)
 		}
-		if hasCheckoutAliases(incoming) {
+		if hasCheckoutAliases(incoming, nil) {
 			return false, fmt.Errorf(syncLocations)
 		}
 		if err := checkReviewCheckout(s.git, repo, tree); err != nil {

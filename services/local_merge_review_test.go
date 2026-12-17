@@ -968,6 +968,24 @@ func TestLocalMergeReviewAllowsOrphanXMLConflict(t *testing.T) {
 	}
 }
 
+func TestLocalMergeReviewResolvesCaseOnlyRenameConflict(t *testing.T) {
+	repo, s := newFeatureBranchRepo(t), newTestIntegrationService(t)
+	runGitCmd(t, repo, "config", "core.ignorecase", "false")
+	for _, rename := range [][2]string{{"main", "Pump.xml"}, {"feature", "pump.xml"}} {
+		runGitCmd(t, repo, "switch", rename[0])
+		runGitCmd(t, repo, "mv", "shared.txt", rename[1])
+		runGitCmd(t, repo, "commit", "-m", "rename file")
+	}
+	review := s.PrepareLocalMergeReview(repo, "feature", "main")
+	if review.Status.State != "ready" || len(review.Files) != 1 || !review.Files[0].Conflicted {
+		t.Fatal("expected a choice between the two names", review.Status)
+	}
+	got := s.ApplyLocalMergeReview(repo, review.ID, []LocalMergeChoice{{Path: review.Files[0].Path, Side: "incoming"}})
+	if got.State != "applied" || revParse(t, repo, "main^{tree}") != revParse(t, repo, "feature^{tree}") {
+		t.Fatal("expected only the chosen name", got)
+	}
+}
+
 func TestLocalMergeReviewBlocksCaseCollisionsInResult(t *testing.T) {
 	for _, pair := range [][2]string{
 		{"Pump.ACD", "pump.ACD"},

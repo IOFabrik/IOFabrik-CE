@@ -630,7 +630,7 @@ func writeReviewedTree(runner *CommandRunner, repo, original string, expected ma
 		return "", failure
 	}
 	entries, ok := readLocalMergeTree(runner, repo, tree)
-	if !ok || hasCheckoutAliases(entries) {
+	if !ok || hasCheckoutAliases(entries, nil) {
 		return "", failure
 	}
 	for path, entry := range expected {
