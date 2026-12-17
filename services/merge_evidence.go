@@ -55,6 +55,9 @@ func (p *preparedMerge) captureFiles(runner *CommandRunner, repo string, targetE
 	if !sourceOK || !mergedOK {
 		return errMergePreparation
 	}
+	if orphanPreviewConflict(unmerged, targetEntries, sourceEntries) {
+		return errMergeLocations
+	}
 	var base string
 	var baseEntries map[string]localMergeEntry
 	if len(bases) == 1 {

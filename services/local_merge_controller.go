@@ -7,6 +7,38 @@ import (
 	"iofabrik/internal/acdpair"
 )
 
+// Generated conflicts need a controller on at least one selectable side.
+// A .gitattributes file alone does not establish a generated preview folder.
+func orphanPreviewConflict(conflicts []unmergedPath, tips ...map[string]localMergeEntry) bool {
+	missing := map[string]bool{}
+	for _, conflict := range conflicts {
+		root := acdPhysicalPreviewRoot(conflict.path)
+		if root == "" {
+			continue
+		}
+		if conflict.path == root+"/.gitattributes" {
+			for _, tip := range tips {
+				if _, ok := tip[root+"/"+acdpair.ManifestName]; ok {
+					missing[root] = true
+				}
+			}
+		} else {
+			missing[root] = true
+		}
+	}
+	for _, tip := range tips {
+		if len(missing) == 0 {
+			return false
+		}
+		for name := range tip {
+			if acdpair.SafeSourcePath(name) {
+				delete(missing, acdpair.Preview(name))
+			}
+		}
+	}
+	return len(missing) > 0
+}
+
 // A controller decision takes the generated files from that same tip, even
 // when Git merged an individual XML file cleanly. Leave notes and other
 // unowned siblings in the ordinary merge. Other consumers need the raw stages.
