@@ -3,10 +3,10 @@ package services
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"io"
 	"os"
-	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -54,6 +54,11 @@ func externalOperationInProgress(git gitAdminPathRunner, repo string) bool {
 const reviewChanged = "The project changed outside this review. Restore the original files and branch, then reopen the review."
 const reviewUnreadable = "Could not verify the files for this review. Check the project and try again."
 
+var (
+	errReviewEdited = errors.New(reviewChanged)
+	errDraftCleared = errors.New("Your files changed. Save your changes, then start a new review. Previous choices were cleared.")
+)
+
 // Status alone cannot distinguish edits to an already conflicted file. Include
 // the actual bytes of every unmerged path and the complete staged object list.
 func reviewRevision(git gitAdminPathRunner, repo string) (string, error) {
@@ -74,7 +79,7 @@ func reviewRevision(git gitAdminPathRunner, repo string) (string, error) {
 		code, name := line[:2], line[3:]
 		if !strings.Contains(code, "U") && code != "AA" && code != "DD" {
 			if code[1] != ' ' {
-				return "", fmt.Errorf(reviewChanged)
+				return "", errReviewEdited
 			}
 			continue
 		}
@@ -210,11 +215,7 @@ func validateReviewOrigin(git gitAdminPathRunner, session integrationSession) er
 		strings.TrimSpace(git.RunGit(repo, "rev-parse", "--verify", "HEAD^{commit}").Stdout) != session.SourceOID {
 		return fmt.Errorf(reviewChanged)
 	}
-	if session.isRestore() || session.isFastForward() && session.State == integrationStateApplying {
-		// Restoring the original checkout is independent of later fetches.
-		return nil
-	}
-	return validateSyncUpstream(git, session)
+	return nil
 }
 
 func validateSyncUpstream(git gitAdminPathRunner, session integrationSession) error {
@@ -260,28 +261,53 @@ func validateSessionReview(git gitAdminPathRunner, session integrationSession) e
 		return nil
 	}
 	revision, err := reviewRevision(git, session.OpenProjectPath)
-	if err != nil || revision != session.Review.Revision {
-		return fmt.Errorf(reviewChanged)
+	if err != nil {
+		return err
+	}
+	if revision != session.Review.Revision {
+		return errReviewEdited
+	}
+	if session.editableDraft() {
+		if runner, ok := git.(*CommandRunner); ok {
+			if err := checkHiddenReviewFiles(&GitService{runner: runner.forMergeRead()}, session.OpenProjectPath, session.SourceOID); err != nil {
+				return err
+			}
+		}
+	}
+	// A later fetch must not mask local edits or prevent cancellation of
+	// an interrupted checkout. Before checkout, require the pinned upstream.
+	if !session.isRestore() && session.MergeIdentity == "" {
+		return validateSyncUpstream(git, session)
 	}
 	return nil
 }
 
-// Group only generated files owned by an ACD. An unrelated file in the
-// preview directory must never be replaced by an ACD choice.
-func reviewOwner(name string, owners map[string]string) string {
-	for dir := path.Dir(name); dir != "." && dir != "/"; dir = path.Dir(dir) {
-		if source := owners[dir]; source != "" && acdpair.Owned(strings.TrimPrefix(name, dir+"/")) {
-			return source
-		}
+// Only an untouched checkout can be released without recovery. In particular,
+// a Sync can already have a durable checkout plan before Git writes MERGE_HEAD.
+func (session integrationSession) editableDraft() bool {
+	return session.State == integrationStateNeedsDecisions && session.Review != nil &&
+		session.isSyncDraft() && session.PreparedTree == "" && session.PreparedIndex == "" && !session.Cancelling
+}
+
+// Called under the repository writer lease. An edit invalidates all choices.
+// Uncertain reads and changes after checkout began must retain the record.
+func (s *IntegrationSessionService) validateLockedReview(session integrationSession) error {
+	err := validateSessionReview(s.git, session)
+	if err != errReviewEdited || !session.editableDraft() {
+		return err
 	}
-	return name
+	if s.store.delete(session.SessionID) != nil {
+		return fmt.Errorf(reviewStoreUnavailable)
+	}
+	session.State = integrationStateCancelled
+	s.emit(session)
+	return errDraftCleared
 }
 
 type reviewInputs struct {
 	trees   [3]*gitACDSnapshot
 	refs    [3]string
 	stages  map[string]map[int]unmergedStage
-	owners  map[string]string
 	renames map[string][3]string
 }
 
@@ -313,36 +339,14 @@ func readReviewInputs(runner *CommandRunner, session integrationSession) (review
 	for _, file := range files {
 		in.stages[file.path] = file.stages
 	}
-	in.owners = make(map[string]string)
 	for i, ref := range in.refs {
 		tree, err := readACDTree(context.Background(), &git, repo, ref)
 		if err != nil {
 			return in, fmt.Errorf(reviewUnreadable)
 		}
 		in.trees[i] = tree
-		for name := range tree.files {
-			if acdpair.SafeSourcePath(name) {
-				root := acdpair.Preview(name)
-				if prev, ok := in.owners[root]; ok && prev != name {
-					// A clean extension rename shares one preview folder across
-					// snapshots. A single tree or a choice still needs one owner.
-					if tree.objects[prev] != "" || in.stages[prev] != nil || in.stages[name] != nil {
-						return in, fmt.Errorf(reviewUnreadable)
-					}
-					if in.trees[0].objects[name] != "" {
-						continue
-					}
-				}
-				in.owners[root] = name
-			}
-		}
 	}
 	in.renames = session.Plan.Renames
-	for name, paths := range in.renames {
-		if reviewOwner(name, in.owners) != name || reviewOwner(paths[0], in.owners) != paths[0] {
-			return in, fmt.Errorf(syncLocations)
-		}
-	}
 	return in, nil
 }
 
@@ -415,44 +419,17 @@ func captureSessionReview(runner *CommandRunner, session *integrationSession, pr
 	if err != nil {
 		return err
 	}
-	files := make(map[string]SessionReviewFile)
+	review := &SessionReview{Revision: stamp, Files: make([]SessionReviewFile, 0, len(prepared.Files))}
 	for _, change := range prepared.Files {
-		name := reviewOwner(change.Path, in.owners)
-		file := files[name]
-		if change.Path == name {
-			file.Path, file.Status, file.PreviousPath = name, change.Status, change.PreviousPath
-			file.Base, file.Current, file.Incoming = change.Base, change.Current, change.Incoming
-			if change.Merged != nil {
-				file.Merged = change.Merged
-			}
+		file := SessionReviewFile{
+			Path: change.Path, Status: change.Status, PreviousPath: change.PreviousPath,
+			Base: change.Base, Current: change.Current, Incoming: change.Incoming, Merged: change.Merged,
+			Conflicted: change.Conflicted,
 		}
-		file.Conflicted = file.Conflicted || change.Conflicted
-		files[name] = file
-	}
-	if prepared.splitsControllerMove(func(name string) string {
-		owner := reviewOwner(name, in.owners)
-		if files[owner].Conflicted && acdpair.Eligible(path.Base(owner)) {
-			return owner
-		}
-		return ""
-	}) {
-		return fmt.Errorf("A file moved into or out of a conflicting controller preview. Resolve the file move separately, then try again.")
-	}
-	review := &SessionReview{Revision: stamp, Files: []SessionReviewFile{}}
-	for name, file := range files {
-		if file.Conflicted || file.Path == "" {
-			// A companion-only change is shown under its owning ACD. Never
-			// expose a merged preview containing an unresolved companion.
-			file.Path = name
-			file.Base = in.version(name, 0, false)
-			file.Current = in.version(name, 1, file.Conflicted)
-			file.Incoming = in.version(name, 2, file.Conflicted)
-			file.Merged = nil
-			if !file.Conflicted {
-				merged := file.Current
-				merged.Ref = prepared.Tree
-				file.Merged = &merged
-			}
+		if change.Conflicted {
+			file.Base = in.version(change.Path, 0, false)
+			file.Current = in.version(change.Path, 1, true)
+			file.Incoming = in.version(change.Path, 2, true)
 		}
 		review.Files = append(review.Files, file)
 	}
@@ -565,14 +542,14 @@ func refreshReviewVersions(git *CommandRunner, session integrationSession) error
 	return nil
 }
 
-func (s *IntegrationSessionService) sessionReview(session integrationSession) SessionReview {
+func (s *IntegrationSessionService) sessionReview(session integrationSession, validation error) SessionReview {
 	if session.restoreOnly() {
 		review := SessionReview{RestoreOnly: true, Files: []SessionReviewFile{}}
 		if session.Cancelling && reviewEnded(s.git, session) {
 			review.Ended = true
 			return review
 		}
-		if err := validateSessionReview(s.git, session); err != nil {
+		if err := validation; err != nil {
 			review.Error, review.Ended = err.Error(), reviewEnded(s.git, session)
 		}
 		return review
@@ -589,7 +566,7 @@ func (s *IntegrationSessionService) sessionReview(session integrationSession) Se
 	if review.Files == nil {
 		review.Files = []SessionReviewFile{}
 	}
-	if err := validateSessionReview(s.git, session); err != nil {
+	if err := validation; err != nil {
 		review.Error = err.Error()
 		review.Ended = reviewEnded(s.git, session)
 	} else if err := refreshReviewVersions(s.git, session); err != nil {
@@ -609,7 +586,7 @@ func (s *IntegrationSessionService) SaveSessionChoice(id, revision, name, choice
 	if session.Review == nil || session.Review.Revision != revision || session.PreparedTree != "" && choice != "select" {
 		return failedOp(reviewChanged)
 	}
-	if err := validateSessionReview(s.git, session); err != nil {
+	if err := s.validateLockedReview(session); err != nil {
 		return failedOp(err.Error())
 	}
 	if choice != "select" {

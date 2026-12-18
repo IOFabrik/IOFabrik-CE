@@ -29,7 +29,7 @@ func composeReviewTree(git *CommandRunner, session integrationSession) (string, 
 	if err != nil {
 		return "", err
 	}
-	chosen := make(map[string]int)
+	var choices []LocalMergeChoice
 	for _, file := range session.Review.Files {
 		if !file.Conflicted {
 			continue
@@ -48,7 +48,7 @@ func composeReviewTree(git *CommandRunner, session integrationSession) (string, 
 		if version.State == "unavailable" || version != verified {
 			return "", fmt.Errorf("A chosen version is unavailable. Reopen the review and check the file.")
 		}
-		chosen[file.Path] = side
+		choices = append(choices, LocalMergeChoice{Path: file.Path, Side: file.Choice})
 	}
 	// Reproduce the pinned result even if unreachable objects were collected.
 	prepared, err := session.prepareChanges(git)
@@ -59,47 +59,7 @@ func composeReviewTree(git *CommandRunner, session integrationSession) (string, 
 	if err != nil || plan.Tree != session.Plan.Tree || !maps.Equal(plan.Renames, session.Plan.Renames) || !slices.Equal(plan.Stages, session.Plan.Stages) {
 		return "", fmt.Errorf(reviewChanged)
 	}
-	if len(chosen) == 0 {
-		return plan.Tree, nil
-	}
-	tracked, ok := readLocalMergeTree(git, repo, plan.Tree)
-	if !ok {
-		return "", fmt.Errorf(reviewUnreadable)
-	}
-	entries := map[string]localMergeEntry{}
-	for name := range tracked {
-		if chosen[reviewOwner(name, in.owners)] != 0 {
-			entries[name] = localMergeEntry{}
-		}
-	}
-	for i := 1; i <= 2; i++ {
-		for name := range in.trees[i].files {
-			if chosen[reviewOwner(name, in.owners)] == i {
-				entries[name] = localMergeEntry{}
-			}
-		}
-	}
-	for name := range entries {
-		owner := reviewOwner(name, in.owners)
-		side := chosen[owner]
-		tree, source := in.trees[side], name
-		if paths, renamed := in.renames[name]; renamed {
-			source = paths[side]
-		}
-		// Deleting a controller also removes any generated files left on that side.
-		if name != owner && tree.objects[owner] == "" {
-			continue
-		}
-		version := tree.objects[source]
-		mode := tree.files[source].Mode
-		if version == "" && mode != "" || mode != "" && mode != "100644" && mode != "100755" {
-			return "", fmt.Errorf(reviewUnreadable)
-		}
-		entries[name] = localMergeEntry{mode: mode, oid: version}
-	}
-	// Inserting a file can evict a directory in Git's index. Verify that
-	// no path outside the selected groups changed before touching the checkout.
-	tree, failure := writeReviewedTree(git, repo, plan.Tree, entries)
+	tree, failure := prepared.resolveTree(git, repo, choices, plan.Renames)
 	if failure != "" {
 		return "", fmt.Errorf("%s", failure)
 	}
@@ -154,6 +114,9 @@ func checkReviewCheckout(git gitAdminPathRunner, repo, tree string) error {
 				}
 				return blocked
 			}
+			if info.Mode().IsRegular() && replacesCaseAlias(repo, file, info, removed) {
+				continue
+			}
 			// A tracked folder may become a file, but only if every file
 			// below it is tracked and scheduled for removal, including ignored work.
 			if !info.IsDir() {
@@ -174,6 +137,38 @@ func checkReviewCheckout(git gitAdminPathRunner, repo, tree string) error {
 		}
 	}
 	return nil
+}
+
+// On a case-insensitive checkout the incoming name can still resolve to
+// the tracked entry Git will remove. SameFile alone also accepts hard links.
+func replacesCaseAlias(repo, name string, found os.FileInfo, removed map[string]bool) bool {
+	for old := range removed {
+		if !strings.EqualFold(old, name) {
+			continue
+		}
+		previous, err := os.Lstat(filepath.Join(repo, old))
+		if err != nil || !os.SameFile(previous, found) {
+			continue
+		}
+		dir := filepath.Dir(filepath.Join(repo, name))
+		oldDir, err := os.Stat(filepath.Dir(filepath.Join(repo, old)))
+		parent, parentErr := os.Stat(dir)
+		if err != nil || parentErr != nil || !os.SameFile(oldDir, parent) {
+			return false
+		}
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			return false
+		}
+		matches := 0
+		for _, entry := range entries {
+			if strings.EqualFold(entry.Name(), filepath.Base(name)) {
+				matches++
+			}
+		}
+		return matches == 1
+	}
+	return false
 }
 
 func reviewIndex(git *CommandRunner, index string) (*CommandRunner, func(), error) {
@@ -234,14 +229,51 @@ func recoverReviewLock(git gitAdminPathRunner, session integrationSession) {
 	lock.Close()
 }
 
+// A case-only rename can record the same original file under both names.
+// Once its bytes change, compare both paths to the destination in the private
+// index. A genuine outside edit will still differ from the selected blob.
+func caseRenameChanged(repo, a, b, before string) (bool, error) {
+	file, other := filepath.FromSlash(a), filepath.FromSlash(b)
+	info, err := os.Lstat(filepath.Join(repo, file))
+	if comparisonPathAbsent(err) {
+		file, other = other, file
+		info, err = os.Lstat(filepath.Join(repo, file))
+	}
+	if err != nil || !info.Mode().IsRegular() {
+		return false, fmt.Errorf(reviewChanged)
+	}
+	if _, err := os.Lstat(filepath.Join(repo, other)); !comparisonPathAbsent(err) &&
+		!replacesCaseAlias(repo, file, info, map[string]bool{other: true}) {
+		return false, fmt.Errorf(reviewChanged)
+	}
+	hash := sha256.New()
+	if err := hashReviewFile(hash, repo, file, true); err != nil {
+		return false, err
+	}
+	return fmt.Sprintf("%x", hash.Sum(nil)) != before, nil
+}
+
 // After a partial checkout a newly written file is still untracked in
 // the original index. Compare it to the selected blob in a private index.
 // Never stage the bytes found on disk as the expected contents.
 func trackCheckoutAdditions(draft *CommandRunner, session integrationSession) error {
 	missing := fmt.Sprintf("%x", sha256.Sum256([]byte(missingReviewFile)))
 	var paths strings.Builder
+	seen := make(map[string]string)
 	for name, before := range session.PreparedFiles {
 		if before != missing {
+			key := previewCaseKey(name)
+			other, found := seen[key]
+			seen[key] = name
+			if found && session.PreparedFiles[other] == before {
+				changed, err := caseRenameChanged(session.OpenProjectPath, name, other, before)
+				if err != nil {
+					return err
+				}
+				if changed {
+					paths.WriteString(other + "\x00" + name + "\x00")
+				}
+			}
 			continue
 		}
 		info, err := os.Lstat(filepath.Join(session.OpenProjectPath, filepath.FromSlash(name)))
@@ -255,8 +287,32 @@ func trackCheckoutAdditions(draft *CommandRunner, session integrationSession) er
 		paths.WriteByte(0)
 	}
 	if paths.Len() > 0 && !draft.RunGitWithStdin(session.OpenProjectPath, paths.String(),
-		"--literal-pathspecs", "restore", "--staged", "--source="+session.PreparedTree, "--pathspec-from-file=-", "--pathspec-file-nul").Success {
+		"-c", "core.ignoreCase=false", "--literal-pathspecs", "restore", "--staged", "--source="+session.PreparedTree, "--pathspec-from-file=-", "--pathspec-file-nul").Success {
 		return fmt.Errorf(reviewChanged)
+	}
+	return nil
+}
+
+// A write must still target the reviewed checkout and incoming revision.
+// Cancellation only needs the original checkout, even after another fetch.
+func (s *IntegrationSessionService) validateReviewWrite(session integrationSession) error {
+	if session.isFastForward() && session.State != integrationStateApplying {
+		if err := validateReviewOrigin(s.git, session); err != nil {
+			return err
+		}
+	} else if err := s.validateLockedReview(session); err != nil {
+		return err
+	}
+	if session.Cancelling || session.isRestore() {
+		return nil
+	}
+	if session.isFastForward() {
+		if err := cleanForReview(s.git, session.OpenProjectPath); err != nil {
+			return err
+		}
+	}
+	if session.isFastForward() || session.MergeIdentity != "" {
+		return validateSyncUpstream(s.git, session)
 	}
 	return nil
 }
@@ -301,10 +357,10 @@ func (s *IntegrationSessionService) applyReviewTree(session integrationSession, 
 	if !baseline.Success {
 		return fmt.Errorf(reviewUnreadable)
 	}
-	if err := validateSessionReview(s.git, session); err != nil {
+	if err := checkReviewCheckout(draft, repo, destination); err != nil {
 		return err
 	}
-	if err := checkReviewCheckout(draft, repo, destination); err != nil {
+	if err := s.validateReviewWrite(session); err != nil {
 		return err
 	}
 	if !draft.RunGit(repo, "read-tree", "-m", "-u", strings.TrimSpace(baseline.Stdout), destination).Success ||
@@ -323,8 +379,11 @@ func (s *IntegrationSessionService) checkpointCheckout(session *integrationSessi
 		return err
 	}
 	index := reviewIndexDigest(s.git, repo)
-	if index == "" || validateSessionReview(s.git, *session) != nil {
-		return fmt.Errorf(reviewChanged)
+	if index == "" {
+		return fmt.Errorf(reviewUnreadable)
+	}
+	if err := s.validateReviewWrite(*session); err != nil {
+		return err
 	}
 	session.PreparedTree, session.PreparedIndex, session.PreparedFiles = tree, index, files
 	session.State = integrationStateApplying
@@ -338,13 +397,8 @@ func (s *IntegrationSessionService) finishLocked(session integrationSession, exp
 	if session.restoreOnly() {
 		return failedOp(reviewChanged)
 	}
-	if err := validateSessionReview(s.git, session); err != nil {
+	if err := s.validateReviewWrite(session); err != nil {
 		return failedOp(err.Error())
-	}
-	if session.MergeIdentity != "" {
-		if err := validateSyncUpstream(s.git, session); err != nil {
-			return failedOp(err.Error())
-		}
 	}
 	if session.Review == nil || session.Review.Files == nil {
 		return failedOp(reviewUnreadable)

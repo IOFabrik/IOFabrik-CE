@@ -2,7 +2,6 @@ package services
 
 import (
 	"fmt"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -38,10 +37,9 @@ type localMergeConflict struct {
 	file              LocalMergeFile
 	paths             []string
 	current, incoming localMergeEntry
-	preview           map[string][2]localMergeEntry
 }
 
-func (p *preparedMerge) captureFiles(runner *CommandRunner, repo string, targetEntries map[string]localMergeEntry, records string, managePreviews bool) error {
+func (p *preparedMerge) captureFiles(runner *CommandRunner, repo string, targetEntries map[string]localMergeEntry, records string, forCheckout bool) error {
 	target, source, bases := p.Target, p.Source, p.Bases
 	unmerged, err := parseUnmergedEntries(p.Stages)
 	if err != nil {
@@ -102,37 +100,10 @@ func (p *preparedMerge) captureFiles(runner *CommandRunner, repo string, targetE
 	if len(p.Stages) > 0 && !p.linkConflictRecords(related, relocated, stages, records) {
 		return errMergeLocations
 	}
-	if managePreviews {
-		fixes, err := controllerPreviewChanges(baseEntries, targetEntries, sourceEntries, mergedEntries, stages, related)
-		if err != nil {
-			return err
-		}
-		if len(fixes) != 0 {
-			tree, failure := writeReviewedTree(runner, repo, p.Tree, fixes)
-			if failure != "" {
-				return errMergePreparation
-			}
-			p.Tree = tree
-			for name, entry := range fixes {
-				if entry.oid == "" {
-					delete(mergedEntries, name)
-				} else {
-					mergedEntries[name] = entry
-				}
-				delete(stages, name)
-			}
-			unmerged = slices.DeleteFunc(unmerged, func(file unmergedPath) bool { _, ok := fixes[file.path]; return ok })
-			p.Stages = slices.DeleteFunc(p.Stages, func(record string) bool {
-				_, name, _ := strings.Cut(record, "\t")
-				_, ok := fixes[name]
-				return ok
-			})
-		}
-	}
-	// A move already present on the target is absent from the result delta.
-	// Keep both branches' rename evidence until controller choices are grouped.
-	if len(unmerged) > 0 {
-		p.related = related
+	// A rename conflict can contain both spellings temporarily. The
+	// resolved tree is checked again with every chosen path included.
+	if forCheckout && hasCheckoutAliases(mergedEntries, stages) {
+		return errMergeLocations
 	}
 	groups := make(map[string]bool)
 	p.Conflicts = make(map[string]localMergeConflict)
@@ -209,6 +180,33 @@ func (p *preparedMerge) captureFiles(runner *CommandRunner, repo string, targetE
 		return errMergePreparation
 	}
 	return nil
+}
+
+// Two names in the same result must not map to the same file or folder
+// on a case-insensitive checkout. A rename between revisions is fine.
+func hasCheckoutAliases(entries map[string]localMergeEntry, unresolved map[string]unmergedPath) bool {
+	spellings := make(map[string]string, len(entries))
+	for name := range entries {
+		if _, pending := unresolved[name]; pending {
+			continue
+		}
+		for {
+			key := previewCaseKey(name)
+			if other, ok := spellings[key]; ok {
+				if other != name {
+					return true
+				}
+				break
+			}
+			spellings[key] = name
+			slash := strings.LastIndexByte(name, '/')
+			if slash < 0 {
+				break
+			}
+			name = name[:slash]
+		}
+	}
+	return false
 }
 
 func readLocalMergeTree(runner *CommandRunner, repo, revision string) (map[string]localMergeEntry, bool) {

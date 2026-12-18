@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"iofabrik/internal/acdpair"
 )
@@ -236,6 +237,12 @@ func TestComparisonQueriesRefuseConfiguredLFSExtensionScope(t *testing.T) {
 	runGitCmd(t, fixture.repo, "config", "lfs.extension.prefix.clean", clean)
 	runGitCmd(t, fixture.repo, "config", "lfs.extension.prefix.smudge", smudge)
 	runGitCmd(t, fixture.repo, "config", "lfs.extension.prefix.priority", "0")
+	// Force Git to recheck the file with the newly configured filter even
+	// when its cached stat entry predates the index timestamp.
+	stamp := time.Unix(1_600_000_000, 0)
+	if err := os.Chtimes(filepath.Join(fixture.repo, "Controller.L5X"), stamp, stamp); err != nil {
+		t.Fatal(err)
+	}
 	// The unmodified physical bytes have an ordinary saved pointer identity, but
 	// the real configured extension now produces a different canonical value.
 	oracle := actionGit(t, fixture.repo, "diff", "--name-status", "HEAD", "--")

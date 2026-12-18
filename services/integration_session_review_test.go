@@ -183,11 +183,12 @@ func TestSessionReviewRestartsBetweenRestoreAndCommit(t *testing.T) {
 	}
 }
 
-func TestSessionReviewChoiceIncludesOnlyOwnedPreviewFiles(t *testing.T) {
+func TestSessionReviewChoosesControllerAndPreviewConflictsSeparately(t *testing.T) {
 	service := newTestIntegrationService(t)
 	f := newDefaultSyncFixture(t, true)
 	const source = "Pump.ACD"
 	const generated = "Pump.preview/RSLogix5000Content/Routine.xml"
+	const manifest = "Pump.preview/manifest.json"
 	const other = "Pump.preview/notes.txt"
 	for _, dir := range []string{f.local, f.peer} {
 		value := "current\n"
@@ -196,6 +197,7 @@ func TestSessionReviewChoiceIncludesOnlyOwnedPreviewFiles(t *testing.T) {
 		}
 		commitFileAt(t, dir, source, value, "project")
 		commitFileAt(t, dir, generated, value, "generated")
+		commitFileAt(t, dir, manifest, value, "manifest")
 	}
 	commitFileAt(t, f.local, other, "my notes\n", "notes")
 	runGitCmd(t, f.peer, "push", "origin", "release")
@@ -204,13 +206,22 @@ func TestSessionReviewChoiceIncludesOnlyOwnedPreviewFiles(t *testing.T) {
 	}
 	id := service.ListSessions(f.local)[0].SessionID
 	review := service.GetSessionReview(id)
-	if review.Error != "" || len(review.Files) != 1 || review.SelectedPath != source || !review.Files[0].Conflicted {
-		t.Fatalf("expected one project decision: %+v", review)
+	if review.Error != "" || len(review.Files) != 3 || review.SelectedPath != source {
+		t.Fatalf("expected three independent file decisions: %+v", review)
 	}
-	if result := chooseAndFinishReview(t, service, id, source, "incoming"); !result.Success {
+	choices := []string{"incoming", "current", "incoming"}
+	for i, path := range []string{source, generated, manifest} {
+		if !review.Files[i].Conflicted || review.Files[i].Path != path {
+			t.Fatalf("expected a conflict for %s: %+v", path, review.Files)
+		}
+		if r := service.SaveSessionChoice(id, review.Revision, path, choices[i], ""); !r.Success {
+			t.Fatal(r)
+		}
+	}
+	if result := service.FinishSession(id, choices...); !result.Success {
 		t.Fatal(result.Error)
 	}
-	for name, expected := range map[string]string{source: "incoming\n", generated: "incoming\n", other: "my notes\n"} {
+	for name, expected := range map[string]string{source: "incoming\n", generated: "current\n", manifest: "incoming\n", other: "my notes\n"} {
 		if got := runGitOutput(t, f.local, "show", "HEAD:"+name); got != expected {
 			t.Fatalf("%s = %q", name, got)
 		}
@@ -235,21 +246,15 @@ func TestSessionReviewControllerChoiceCannotReplaceUserDirectory(t *testing.T) {
 		t.Fatal(result)
 	}
 	id := s.ListSessions(f.local)[0].SessionID
-	if r := chooseAndFinishReview(t, s, id, source, "current"); r.Success || revParse(t, f.local, "HEAD") != local ||
+	if r := chooseAndFinishReview(t, s, id, source, "current"); !r.Success ||
+		revParse(t, f.local, "HEAD:"+source) != revParse(t, f.local, local+":"+source) ||
+		runGitOutput(t, f.local, "show", "HEAD:"+notes) != "keep" ||
 		revParse(t, f.remote, "release") != remote || runGitOutput(t, f.local, "status", "--porcelain") != "" {
 		t.Fatal("controller choice overwrote unrelated work", r)
 	}
-	review := s.GetSessionReview(id)
-	if r := s.SaveSessionChoice(id, review.Revision, source, "incoming", "current"); !r.Success {
-		t.Fatal(r)
-	}
-	if r := s.FinishSession(id, "incoming"); !r.Success ||
-		runGitOutput(t, f.local, "show", "HEAD:"+notes) != "keep" {
-		t.Fatal("could not select the compatible version", r)
-	}
 }
 
-func TestSyncCleanControllerDeletionDropsGeneratedPreview(t *testing.T) {
+func TestSyncCleanControllerDeletionPreservesGeneratedPreview(t *testing.T) {
 	for _, deletedLocally := range []bool{false, true} {
 		f := newDefaultSyncFixture(t, true)
 		const source = "Pump.ACD"
@@ -265,17 +270,18 @@ func TestSyncCleanControllerDeletionDropsGeneratedPreview(t *testing.T) {
 		runGitCmd(t, removed, "commit", "-m", "delete controller")
 		commitFileAt(t, generated, notes, "keep", "personal notes")
 		commitFileAt(t, generated, "Pump.preview/RSLogix5000Content/Routine.xml", "generated", "generate preview")
+		preview := revParse(t, generated, "HEAD:Pump.preview")
 		runGitCmd(t, f.peer, "push", "origin", "release")
 		if r := NewProgressService(newTestIntegrationService(t)).syncCurrentBranch(f.local, "review"); !r.Success {
 			t.Fatal(r)
 		}
-		if files := runGitOutput(t, f.remote, "ls-tree", "-r", "--name-only", "release", "--", source, "Pump.preview"); files != notes+"\n" {
-			t.Errorf("deleted locally %t, shared files %q", deletedLocally, files)
+		if runGitOutput(t, f.remote, "ls-tree", "release", "--", source) != "" || revParse(t, f.remote, "release:Pump.preview") != preview {
+			t.Errorf("shared result lost the deletion or changed the preview, deleted locally %t", deletedLocally)
 		}
 	}
 }
 
-func TestSessionReviewControllerDeletionDropsOnlyManagedFiles(t *testing.T) {
+func TestSessionReviewControllerDeletionPreservesAllPreviewFiles(t *testing.T) {
 	for _, action := range []string{"sync", "restore"} {
 		t.Run(action, func(t *testing.T) {
 			s := newTestIntegrationService(t)
@@ -286,6 +292,7 @@ func TestSessionReviewControllerDeletionDropsOnlyManagedFiles(t *testing.T) {
 			commitFileAt(t, f.local, "Pump.preview/manifest.json", "manifest", "manifest")
 			commitFileAt(t, f.local, "Pump.preview/RSLogix5000Content/Routine.xml", "generated", "preview")
 			selected := commitFileAt(t, f.local, source, "base", "add controller")
+			preview := revParse(t, f.local, "HEAD:Pump.preview")
 			if action == "sync" {
 				runGitCmd(t, f.local, "push", "company", "release")
 				runGitCmd(t, f.peer, "pull", "--ff-only")
@@ -305,29 +312,35 @@ func TestSessionReviewControllerDeletionDropsOnlyManagedFiles(t *testing.T) {
 			if saved := chooseAndFinishReview(t, s, id, source, "incoming"); !saved.Success {
 				t.Fatal(saved)
 			}
-			if files := runGitOutput(t, f.local, "ls-tree", "-r", "--name-only", "HEAD", "--", source, "Pump.preview"); files != notes+"\n" ||
-				runGitOutput(t, f.local, "show", "HEAD:"+notes) != "my notes" || runGitOutput(t, f.local, "status", "--porcelain") != "" {
-				t.Fatalf("wrong files after controller deletion: %q", files)
+			if runGitOutput(t, f.local, "ls-tree", "HEAD", "--", source) != "" ||
+				revParse(t, f.local, "HEAD:Pump.preview") != preview || runGitOutput(t, f.local, "status", "--porcelain") != "" {
+				t.Fatal("controller deletion should leave the entire preview folder unchanged")
 			}
 		})
 	}
 }
 
-func TestSessionReviewBlocksOrphanGeneratedConflict(t *testing.T) {
+func TestSessionReviewAllowsOrphanManifestConflict(t *testing.T) {
 	s := newTestIntegrationService(t)
 	f := newDefaultSyncFixture(t, true)
+	const manifest = "Pump.preview/manifest.json"
 	for _, repo := range []string{f.local, f.peer} {
-		commitFileAt(t, repo, "Pump.preview/manifest.json", filepath.Base(repo), "conflicting manifest")
+		commitFileAt(t, repo, manifest, filepath.Base(repo), "conflicting manifest")
 	}
 	runGitCmd(t, f.peer, "push", "origin", "release")
 	before := revParse(t, f.local, "HEAD")
 	got := NewProgressService(s).syncCurrentBranch(f.local, "review")
-	if got.Error == "" || s.GetProjectSession(f.local).SessionID != "" || revParse(t, f.local, "HEAD") != before {
-		t.Fatal("offered a standalone choice for a generated manifest", got)
+	if got.Outcome != syncOutcomeNeedsDecisions || revParse(t, f.local, "HEAD") != before {
+		t.Fatal("missing standalone manifest choice", got)
+	}
+	id := s.GetProjectSession(f.local).SessionID
+	if saved := chooseAndFinishReview(t, s, id, manifest, "incoming"); !saved.Success ||
+		revParse(t, f.local, "HEAD:"+manifest) != revParse(t, f.peer, "HEAD:"+manifest) {
+		t.Fatal("did not save the selected manifest", saved)
 	}
 }
 
-func TestSessionReviewRejectsMovesAcrossControllerChoices(t *testing.T) {
+func TestSessionReviewKeepsCleanMovesAcrossControllerChoices(t *testing.T) {
 	const controller = "Pump.ACD"
 	const generated = "Pump.preview/RSLogix5000Content/Routine.xml"
 	const notes = "notes.xml"
@@ -349,15 +362,26 @@ func TestSessionReviewRejectsMovesAcrossControllerChoices(t *testing.T) {
 				selected = commitFileAt(t, f.local, controller, "selected\n", "undo moves into preview")
 			}
 			tip := commitFileAt(t, f.local, controller, "current\n", "conflicting controller")
-			var message string
+			moved, removed := notes, generated
 			if action == "sync" {
-				message = NewProgressService(s).syncCurrentBranch(f.local, "review").Error
+				if got := NewProgressService(s).syncCurrentBranch(f.local, "review"); got.Outcome != syncOutcomeNeedsDecisions {
+					t.Fatal(got)
+				}
 			} else {
-				message = s.StartRestore(f.local, selected).Error
+				moved, removed = generated, notes
+				if got := s.StartRestore(f.local, selected); !got.Success {
+					t.Fatal(got)
+				}
 			}
-			if !strings.Contains(message, "controller preview") || s.GetProjectSession(f.local).SessionID != "" || revParse(t, f.local, "HEAD") != tip ||
-				runGitOutput(t, f.local, "status", "--porcelain") != "" {
-				t.Fatalf("offered a choice that splits a rename or changed the project: %q", message)
+			if revParse(t, f.local, "HEAD") != tip || runGitOutput(t, f.local, "status", "--porcelain") != "" {
+				t.Fatal("opening review changed the project")
+			}
+			id := s.GetProjectSession(f.local).SessionID
+			if r := chooseAndFinishReview(t, s, id, controller, "current"); !r.Success ||
+				runGitOutput(t, f.local, "show", "HEAD:"+controller) != "current\n" ||
+				runGitOutput(t, f.local, "show", "HEAD:"+moved) != "<Routine/>\n" ||
+				runGitOutput(t, f.local, "ls-tree", "HEAD", "--", removed) != "" {
+				t.Fatalf("controller choice split a clean move: %+v", r)
 			}
 		})
 	}
@@ -853,7 +877,7 @@ func TestSessionReviewResumesPartialCheckoutOnlyWithoutFurtherEdits(t *testing.T
 	}
 }
 
-func TestSyncIsolatedDraftCancelNeverTouchesProject(t *testing.T) {
+func TestSyncIsolatedDraftEditReleasesSaveAfterRestart(t *testing.T) {
 	f := newDefaultSyncFixture(t, true)
 	service := newTestIntegrationService(t)
 	before, remote := f.createConflict(t)
@@ -868,14 +892,27 @@ func TestSyncIsolatedDraftCancelNeverTouchesProject(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(f.local, "shared.txt"), []byte("my later edit\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	if !service.RecoverSessions().Success || service.FinishSession(id, "incoming").Success {
-		t.Fatal("accepted a changed project")
+	if !service.RecoverSessions().Success {
+		t.Fatal("could not check draft")
 	}
-	if !service.CancelSession(id, "draft", "incoming").Success || len(service.ListSessions(f.local)) != 0 {
-		t.Fatal("could not discard draft independently of local changes")
+	if data, err := os.ReadFile(filepath.Join(f.local, "shared.txt")); err != nil || string(data) != "my later edit\n" {
+		t.Fatal("startup changed edited files")
 	}
-	if data, err := os.ReadFile(filepath.Join(f.local, "shared.txt")); err != nil || string(data) != "my later edit\n" ||
-		mergeInProgress(service.git, f.local) || revParse(t, f.local, "HEAD") != before || revParse(t, f.remote, "release") != remote {
+	// The draft must already be gone, even if the original bytes come back
+	// before the project opens.
+	runGitCmd(t, f.local, "restore", "--", "shared.txt")
+	if service.FinishSession(id, "incoming").Success {
+		t.Fatal("accepted a choice made before the edit")
+	}
+	if snap := service.GetProjectSession(f.local); snap.SessionID != "" || snap.BlocksSave || snap.Error != "" {
+		t.Fatalf("the stale draft still blocks Save: %+v", snap)
+	}
+	if release, err := service.beginProjectWrite(f.local); err != nil {
+		t.Fatal(err)
+	} else {
+		release()
+	}
+	if mergeInProgress(service.git, f.local) || revParse(t, f.local, "HEAD") != before || revParse(t, f.remote, "release") != remote {
 		t.Fatal("discarding a draft changed the project")
 	}
 }
@@ -898,6 +935,25 @@ func TestSyncIsolatedDraftRejectsMovedUpstream(t *testing.T) {
 	if !service.RecoverSessions().Success || service.GetSessionReview(id).Error == "" || service.FinishSession(id, "incoming").Success ||
 		revParse(t, f.local, "HEAD") != before || mergeInProgress(service.git, f.local) || !service.CancelSession(id, "draft", "incoming").Success {
 		t.Fatal("stale draft could change the project or could not be discarded")
+	}
+}
+
+func TestSyncIsolatedDraftEditTakesPrecedenceOverMovedUpstream(t *testing.T) {
+	f, s := newDefaultSyncFixture(t, true), newTestIntegrationService(t)
+	f.createConflict(t)
+	if got := NewProgressService(s).syncCurrentBranch(f.local, "review"); got.Outcome != syncOutcomeNeedsDecisions {
+		t.Fatal(got)
+	}
+	draft := s.GetProjectSession(f.local)
+	if !s.SaveSessionChoice(draft.SessionID, draft.Review.Revision, "shared.txt", "incoming", "").Success {
+		t.Fatal("could not save choice")
+	}
+	writeWorkingFile(t, f.local, "shared.txt", "edited\n")
+	commitFileAt(t, f.peer, "new.txt", "shared\n", "advance upstream")
+	runGitCmd(t, f.peer, "push", "origin", "release")
+	runGitCmd(t, f.local, "fetch", "company")
+	if snap := s.GetProjectSession(f.local); snap.SessionID != "" || snap.BlocksSave || snap.Message != errDraftCleared.Error() {
+		t.Fatal("a later fetch kept the edited draft alive", snap)
 	}
 }
 

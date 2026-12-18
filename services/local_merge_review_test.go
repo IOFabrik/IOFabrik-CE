@@ -280,6 +280,10 @@ func TestLocalMergeReviewRechecksCheckoutAndBothRefs(t *testing.T) {
 		t.Fatalf("changed file was disturbed: %q %v", contents, err)
 	}
 	runGitCmd(t, repo, "restore", "--source=HEAD", "--staged", "--worktree", "shared.txt")
+	if got := service.ApplyLocalMergeReview(repo, review.ID, nil); got.State != "stale" || got.Reason != "dirty" {
+		t.Fatalf("reused a review after an outside edit: %+v", got)
+	}
+	review = service.PrepareLocalMergeReview(repo, "feature", "main")
 	runGitCmd(t, repo, "switch", "-c", "same-revision")
 	if result := service.ApplyLocalMergeReview(repo, review.ID, nil); result.Reason != "checkout_changed" {
 		t.Fatalf("another branch at the same revision was accepted: %+v", result)
@@ -921,7 +925,7 @@ func TestLocalMergeReviewCapturesBinaryMediaWithoutTextConversion(t *testing.T) 
 	}
 }
 
-func TestLocalMergeReviewRejectsTargetMoveIntoConflictingPreview(t *testing.T) {
+func TestLocalMergeReviewPreservesTargetMoveIntoPreview(t *testing.T) {
 	repo, service := newFeatureBranchRepo(t), newTestIntegrationService(t)
 	commitFileAt(t, repo, "Pump.ACD", "base\n", "base")
 	commitFileAt(t, repo, "notes.xml", "<Routine/>\n", "original notes")
@@ -933,148 +937,182 @@ func TestLocalMergeReviewRejectsTargetMoveIntoConflictingPreview(t *testing.T) {
 	target := commitFileAt(t, repo, "Pump.ACD", "current\n", "current")
 	runGitCmd(t, repo, "switch", "feature")
 	review := service.PrepareLocalMergeReview(repo, "feature", "target")
-	if review.Status.State != "blocked" || revParse(t, repo, "target") != target {
-		t.Fatalf("offered a choice that could drop the moved file: %+v", review.Status)
+	if review.Status.State != "ready" || revParse(t, repo, "target") != target {
+		t.Fatal(review.Status)
+	}
+	result := service.ApplyLocalMergeReview(repo, review.ID, []LocalMergeChoice{{Path: "Pump.ACD", Side: "incoming"}})
+	if result.State != "applied" || runGitOutput(t, repo, "show", "target:Pump.ACD") != "incoming\n" ||
+		revParse(t, repo, "target:Pump.preview") != revParse(t, repo, target+":Pump.preview") ||
+		runGitOutput(t, repo, "ls-tree", "target", "--", "notes.xml") != "" {
+		t.Fatal("controller choice changed the target's file move", result)
 	}
 }
 
-func TestLocalMergeReviewBlocksOrphanGeneratedConflict(t *testing.T) {
+func TestLocalMergeReviewAllowsOrphanXMLConflict(t *testing.T) {
 	repo, service := newFeatureBranchRepo(t), newTestIntegrationService(t)
+	const xml = "Pump.preview/RSLogix5000Content/Routine.xml"
 	for _, branch := range []string{"main", "feature"} {
 		runGitCmd(t, repo, "switch", branch)
 		commitFileAt(t, repo, "Pump.preview/manifest.json", "manifest", "manifest")
-		commitFileAt(t, repo, "Pump.preview/RSLogix5000Content/Routine.xml", branch, "conflicting preview")
+		commitFileAt(t, repo, xml, branch, "conflicting preview")
 	}
 	before := revParse(t, repo, "main")
 	review := service.PrepareLocalMergeReview(repo, "feature", "main")
-	if review.Status.State != "blocked" || review.ID != "" || revParse(t, repo, "main") != before {
-		t.Fatal("offered a standalone choice for generated files", review.Status)
+	if review.Status.State != "ready" || len(review.Files) != 1 || !review.Files[0].Conflicted ||
+		review.Files[0].Path != xml || revParse(t, repo, "main") != before {
+		t.Fatal("expected a standalone XML choice", review.Status, review.Files)
+	}
+	result := service.ApplyLocalMergeReview(repo, review.ID, []LocalMergeChoice{{Path: xml, Side: "incoming"}})
+	if result.State != "applied" || runGitOutput(t, repo, "show", "main:"+xml) != "feature" {
+		t.Fatal(result)
 	}
 }
 
-func TestLocalMergeReviewBlocksControllerAliases(t *testing.T) {
-	for _, alias := range []string{"pump.ACD", "pump.preview/RSLogix5000Content/Routine.xml", "Pump.preview/rslogix5000content/Routine.xml"} {
-		t.Run(alias, func(t *testing.T) {
+func TestLocalMergeReviewResolvesCaseOnlyRenameConflict(t *testing.T) {
+	repo, s := newFeatureBranchRepo(t), newTestIntegrationService(t)
+	runGitCmd(t, repo, "config", "core.ignorecase", "false")
+	for _, rename := range [][2]string{{"main", "Pump.xml"}, {"feature", "pump.xml"}} {
+		runGitCmd(t, repo, "switch", rename[0])
+		runGitCmd(t, repo, "mv", "shared.txt", rename[1])
+		runGitCmd(t, repo, "commit", "-m", "rename file")
+	}
+	review := s.PrepareLocalMergeReview(repo, "feature", "main")
+	if review.Status.State != "ready" || len(review.Files) != 1 || !review.Files[0].Conflicted {
+		t.Fatal("expected a choice between the two names", review.Status)
+	}
+	got := s.ApplyLocalMergeReview(repo, review.ID, []LocalMergeChoice{{Path: review.Files[0].Path, Side: "incoming"}})
+	if got.State != "applied" || revParse(t, repo, "main^{tree}") != revParse(t, repo, "feature^{tree}") {
+		t.Fatal("expected only the chosen name", got)
+	}
+}
+
+func TestLocalMergeReviewBlocksCaseCollisionsInResult(t *testing.T) {
+	for _, pair := range [][2]string{
+		{"Pump.ACD", "pump.ACD"},
+		{"Pump.preview/a.xml", "pump.preview/b.xml"},
+		{"Pump.preview/RSLogix5000Content/A.xml", "Pump.preview/rslogix5000content/B.xml"},
+		{"Reports/a.txt", "reports/b.txt"},
+		{"Reports", "reports/b.txt"},
+	} {
+		t.Run(pair[0], func(t *testing.T) {
 			repo, s := newFeatureBranchRepo(t), newTestIntegrationService(t)
 			runGitCmd(t, repo, "config", "core.ignorecase", "false")
-			if alias != "pump.ACD" {
-				commitFileAt(t, repo, "Pump.ACD", "controller", "base")
-				runGitCmd(t, repo, "branch", "-f", "main", "HEAD")
-			}
 			runGitCmd(t, repo, "switch", "main")
-			if alias == "pump.ACD" {
-				commitFileAt(t, repo, "Pump.ACD", "controller", "current")
-				commitFileAt(t, repo, "Pump.preview/RSLogix5000Content/Routine.xml", "current", "preview")
-			} else {
-				runGitCmd(t, repo, "rm", "Pump.ACD")
-				runGitCmd(t, repo, "commit", "-m", "delete controller")
-			}
-			target := revParse(t, repo, "HEAD")
+			target := commitFileAt(t, repo, pair[0], "current", "current")
 			runGitCmd(t, repo, "switch", "feature")
-			commitFileAt(t, repo, alias, "incoming", "add alias")
+			commitFileAt(t, repo, pair[1], "incoming", "add alias")
 			review := s.PrepareLocalMergeReview(repo, "feature", "main")
 			if review.Status.State != "blocked" || review.ID != "" || revParse(t, repo, "main") != target {
-				t.Fatal("accepted a non-portable preview or controller name", review.Status)
+				t.Fatal("accepted a non-portable result", review.Status)
 			}
 		})
 	}
 }
 
-func TestLocalMergeReviewFollowsCleanControllerResult(t *testing.T) {
-	for _, action := range []string{"delete", "both delete", "replace", "regenerate"} {
+func TestLocalMergeReviewPreservesGitPreviewResult(t *testing.T) {
+	for _, action := range []string{"delete", "both delete", "replace", "rename", "unpaired spelling"} {
 		t.Run(action, func(t *testing.T) {
 			repo, s := newFeatureBranchRepo(t), newTestIntegrationService(t)
 			const source = "Pump.ACD"
 			const xml = "Pump.preview/RSLogix5000Content/Routine.xml"
-			const notes = "Pump.preview/notes.txt"
 			commitFileAt(t, repo, source, "original", "add controller")
 			runGitCmd(t, repo, "branch", "-f", "main", "HEAD")
 			runGitCmd(t, repo, "switch", "main")
-			if action == "both delete" {
+			if action == "both delete" || action == "unpaired spelling" {
 				runGitCmd(t, repo, "rm", source)
 				runGitCmd(t, repo, "commit", "-m", "delete controller")
 			} else {
 				commitFileAt(t, repo, xml, "old preview", "generate preview")
 			}
 			runGitCmd(t, repo, "switch", "feature")
-			commitFileAt(t, repo, notes, "keep", "project notes")
-			if action == "delete" || action == "both delete" {
+			if action != "unpaired spelling" {
+				commitFileAt(t, repo, "Pump.preview/notes.txt", "keep", "project notes")
+			}
+			switch action {
+			case "delete", "both delete":
 				if action == "both delete" {
 					commitFileAt(t, repo, xml, "later preview", "generate preview")
 				}
 				runGitCmd(t, repo, "rm", source)
 				runGitCmd(t, repo, "commit", "-m", "delete controller")
-			} else {
+			case "replace":
 				commitFileAt(t, repo, source, "new", "replace controller")
-				if action == "regenerate" {
-					commitFileAt(t, repo, xml, "new preview", "regenerate preview")
-				}
+			case "rename":
+				runGitCmd(t, repo, "mv", source, "Moved.ACD")
+				runGitCmd(t, repo, "commit", "-m", "rename controller")
+			case "unpaired spelling":
+				commitFileAt(t, repo, "pump.preview/rslogix5000content/Routine.xml", "preview", "add XML")
 			}
+			expected := strings.TrimSpace(runGitOutput(t, repo, "merge-tree", "--write-tree", "main", "feature"))
 			review := s.PrepareLocalMergeReview(repo, "feature", "main")
 			if result := s.ApplyLocalMergeReview(repo, review.ID, nil); result.State != "applied" {
 				t.Fatal(review.Status, result)
 			}
-			if action == "both delete" {
-				if got := runGitOutput(t, repo, "ls-tree", "-r", "--name-only", "main", "--", source, "Pump.preview"); got != notes+"\n" {
-					t.Fatal("left generated files after both sides removed the controller", got)
-				}
-				return
-			}
-			if diff := runGitOutput(t, repo, "diff", "--name-only", "main", "feature"); diff != "" {
-				t.Fatalf("the result kept preview files for the old controller: %q", diff)
+			if got := revParse(t, repo, "main^{tree}"); got != expected {
+				t.Fatalf("merged tree = %s, want Git's %s", got, expected)
 			}
 		})
 	}
 }
 
-func TestLocalMergeReviewKeepsControllerAndGeneratedFilesTogether(t *testing.T) {
-	for _, scenario := range []string{"current", "incoming", "preview only"} {
-		t.Run(scenario, func(t *testing.T) {
+func TestLocalMergeReviewChoosesControllerAndXMLSeparately(t *testing.T) {
+	const root = "Pump.preview/RSLogix5000Content/"
+	const xml = root + "routine.xml"
+	for _, tt := range []struct {
+		name, acdChoice, xmlChoice, wantACD, wantXML string
+	}{
+		{"current controller", "current", "incoming", "main", "feature"},
+		{"incoming controller", "incoming", "current", "feature", "main"},
+		{"identical controller", "", "current", "identical", "main"},
+		{"regenerated preview", "", "current", "feature", "main"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
 			repo, service := newFeatureBranchRepo(t), newTestIntegrationService(t)
-			const root = "Pump.preview/RSLogix5000Content/"
-			side := scenario
-			if scenario == "preview only" {
-				side = "current"
+			if tt.name == "regenerated preview" {
+				commitFileAt(t, repo, "Pump.ACD", "main", "original controller")
+				runGitCmd(t, repo, "branch", "-f", "main", "HEAD")
 			}
 			for _, branch := range []string{"main", "feature"} {
 				runGitCmd(t, repo, "switch", branch)
 				controller := branch
-				if scenario == "preview only" {
+				if tt.name == "identical controller" {
 					controller = "identical"
 				}
-				commitFileAt(t, repo, "Pump.ACD", controller, "controller")
-				commitFileAt(t, repo, root+"routine.xml", branch, "generated routine")
+				if tt.name != "regenerated preview" || branch == "feature" {
+					commitFileAt(t, repo, "Pump.ACD", controller, "controller")
+				}
+				commitFileAt(t, repo, xml, branch, "generated routine")
 				commitFileAt(t, repo, root+branch+".xml", branch, "generated addition")
 			}
 			commitFileAt(t, repo, "Pump.preview/notes.txt", "notes", "unrelated file")
 			review := service.PrepareLocalMergeReview(repo, "feature", "main")
-			choices := []LocalMergeChoice{{Path: "Pump.ACD", Side: side}}
-			if scenario == "preview only" {
-				choices = nil
-				if review.Status.State != "ready" || len(review.Files) != 1 || review.Files[0].Path != "Pump.preview/notes.txt" {
-					t.Fatal("generated files required a manual decision", review.Status, review.Files)
-				}
-			} else if review.Status.State != "ready" || len(review.Files) != 2 || review.Files[0].Path != "Pump.ACD" ||
-				!review.Files[0].Conflicted || review.Files[1].Path != "Pump.preview/notes.txt" {
-				t.Fatalf("want one controller decision and a separate note, got %d rows (%s)", len(review.Files), review.Status.State)
+			var choices []LocalMergeChoice
+			if tt.acdChoice != "" {
+				choices = append(choices, LocalMergeChoice{Path: "Pump.ACD", Side: tt.acdChoice})
 			}
-			result := service.ApplyLocalMergeReview(repo, review.ID, choices)
-			if result.State != "applied" {
+			var conflicts []string
+			for _, file := range review.Files {
+				if file.Conflicted {
+					conflicts = append(conflicts, file.Path)
+				}
+			}
+			if len(conflicts) != len(choices)+1 || conflicts[len(choices)] != xml || (tt.acdChoice != "" && conflicts[0] != "Pump.ACD") {
+				t.Fatal("expected a choice for each conflicted path", review.Status, conflicts)
+			}
+			if result := service.ApplyLocalMergeReview(repo, review.ID, choices); result.Reason != "choices_invalid" {
+				t.Fatal("expected a separate XML decision", review.Status, result)
+			}
+			choices = append(choices, LocalMergeChoice{Path: xml, Side: tt.xmlChoice})
+			if result := service.ApplyLocalMergeReview(repo, review.ID, choices); result.State != "applied" {
 				t.Fatal(result)
 			}
-			want := map[string]string{"current": "main", "incoming": "feature"}[side]
-			controller := want
-			if scenario == "preview only" {
-				controller = "identical"
-			}
-			for name, expected := range map[string]string{"Pump.ACD": controller, root + "routine.xml": want, root + want + ".xml": want} {
+			for name, expected := range map[string]string{
+				"Pump.ACD": tt.wantACD, xml: tt.wantXML, root + "main.xml": "main",
+				root + "feature.xml": "feature", "Pump.preview/notes.txt": "notes",
+			} {
 				if got := runGitOutput(t, repo, "show", "main:"+name); got != expected {
-					t.Fatalf("%s came from the wrong side: %q", name, got)
+					t.Fatalf("%s = %q, want %q", name, got, expected)
 				}
-			}
-			if names := runGitOutput(t, repo, "ls-tree", "-r", "--name-only", "main", "--", root); strings.Count(names, "\n") != 2 ||
-				runGitOutput(t, repo, "show", "main:Pump.preview/notes.txt") != "notes" {
-				t.Fatal("mixed generated versions or lost unrelated files", names)
 			}
 		})
 	}

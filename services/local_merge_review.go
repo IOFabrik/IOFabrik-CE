@@ -88,9 +88,6 @@ func (s *IntegrationSessionService) PrepareLocalMergeReview(repoPath, expectedSo
 		return review
 	}
 	prepared, err := prepareTree(runner, repoPath, review.TargetRevision, review.SourceRevision, "")
-	if err == nil {
-		err = prepared.groupLocalControllers(runner, repoPath)
-	}
 	if err != nil {
 		switch err {
 		case errMergeUnrelated:
@@ -126,6 +123,8 @@ func (s *IntegrationSessionService) PrepareLocalMergeReview(repoPath, expectedSo
 }
 
 func (s *IntegrationSessionService) GetLocalMergeReviewStatus(repoPath, reviewID string) LocalMergeReviewStatus {
+	release := sharedRepositoryCoordinator.lockRepo(repoPath)
+	defer release()
 	draft, completed := s.localMergeDraft(repoPath, reviewID)
 	if draft == nil {
 		return localMergeStatus("stale", "expired", "This review has expired. Refresh the review to prepare it again.")
@@ -161,7 +160,7 @@ func (s *IntegrationSessionService) ApplyLocalMergeReview(repoPath, reviewID str
 	if status := s.checkLocalMerge(draft, draft.prepared.Tree); status.State != "ready" {
 		return status
 	}
-	tree, failure := draft.resolveTree(runner, choices)
+	tree, failure := draft.prepared.resolveTree(runner, draft.repoPath, choices, nil)
 	if failure != "" {
 		return localMergeStatus("blocked", "choices_invalid", failure)
 	}
@@ -322,7 +321,16 @@ func (s *IntegrationSessionService) checkLocalMerge(d *localMergeDraft, resultTr
 		return localMergeStatus("stale", "result_unavailable", "The prepared result is unavailable. Refresh the review before merging.")
 	}
 	dirty := func() LocalMergeReviewStatus {
-		return localMergeStatus("blocked", "dirty", "Save or set aside the changes in the open project before merging.")
+		status := localMergeStatus("stale", "dirty", "Your files changed. Save your changes, then refresh the merge review.")
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.localMergeReviews[d.review.ID] == d {
+			s.localMergeReviews[d.review.ID] = &localMergeDraft{repoKey: d.repoKey, completed: &status}
+		} else {
+			// A review opened on dirty files is still useful for inspection.
+			status.State = "blocked"
+		}
+		return status
 	}
 	inProgress := func() LocalMergeReviewStatus {
 		return localMergeStatus("blocked", "operation_in_progress", "Another operation is in progress. Finish or cancel it before merging.")
@@ -360,12 +368,11 @@ func (s *IntegrationSessionService) checkLocalMerge(d *localMergeDraft, resultTr
 	if status.Stdout != "" && !localMergeHasOnlyUnchangedLFSPayloads(ctx, read, d.repoPath, status.Stdout) {
 		return dirty()
 	}
-	hidden := reviewHiddenStatus(read, d.repoPath, d.review.SourceRevision)
-	if !hidden.Success {
+	if err := checkHiddenReviewFiles(read, d.repoPath, d.review.SourceRevision); err != nil {
+		if err == errReviewEdited {
+			return dirty()
+		}
 		return unavailable()
-	}
-	if hidden.Stdout != "" {
-		return dirty()
 	}
 	occupied, err := d.targetInUse(runner)
 	// A checkout can move to another branch at the same commit while we
@@ -427,6 +434,17 @@ func (d *localMergeDraft) targetInUse(runner *CommandRunner) (bool, error) {
 		}
 	}
 	return false, nil
+}
+
+func checkHiddenReviewFiles(git *GitService, repo, revision string) error {
+	status := reviewHiddenStatus(git, repo, revision)
+	if !status.Success {
+		return fmt.Errorf(reviewUnreadable)
+	}
+	if status.Stdout != "" {
+		return errReviewEdited
+	}
+	return nil
 }
 
 // Git status trusts assume-unchanged and skip-worktree. When either is set,
@@ -536,18 +554,21 @@ func localMergeHasOnlyUnchangedLFSPayloads(ctx context.Context, read *GitService
 	return true
 }
 
-func (d *localMergeDraft) resolveTree(runner *CommandRunner, choices []LocalMergeChoice) (string, string) {
+// resolveTree applies whole-file choices to Git's automatic result. Sync and
+// Restore pin a single output for verified rename/edit conflicts. A local
+// branch merge can also choose between two original file locations.
+func (p *preparedMerge) resolveTree(runner *CommandRunner, repo string, choices []LocalMergeChoice, renames map[string][3]string) (string, string) {
 	const invalid = "Choose a verified version for each conflict before merging."
-	if len(choices) != len(d.prepared.Conflicts) {
+	if len(choices) != len(p.Conflicts) {
 		return "", invalid
 	}
 	if len(choices) == 0 {
-		return d.prepared.Tree, ""
+		return p.Tree, ""
 	}
 	seen := make(map[string]bool, len(choices))
 	expected := make(map[string]localMergeEntry)
 	for _, choice := range choices {
-		conflict, found := d.prepared.Conflicts[choice.Path]
+		conflict, found := p.Conflicts[choice.Path]
 		if !found || seen[choice.Path] {
 			return "", invalid
 		}
@@ -563,7 +584,7 @@ func (d *localMergeDraft) resolveTree(runner *CommandRunner, choices []LocalMerg
 		switch version.State {
 		case "absent":
 		case "present":
-			if entry.mode != "160000" && !runner.RunGit(d.repoPath, "--no-replace-objects", "cat-file", "-e", entry.oid+"^{blob}").Success {
+			if entry.mode != "160000" && !runner.RunGit(repo, "--no-replace-objects", "cat-file", "-e", entry.oid+"^{blob}").Success {
 				return "", invalid
 			}
 		default:
@@ -573,22 +594,14 @@ func (d *localMergeDraft) resolveTree(runner *CommandRunner, choices []LocalMerg
 			expected[path] = localMergeEntry{}
 		}
 		if version.State == "present" {
-			expected[version.Path] = entry
-			for path, sides := range conflict.preview {
-				item := sides[0]
-				if choice.Side == "incoming" {
-					item = sides[1]
-				}
-				if item.oid != "" {
-					if item.mode != "100644" && item.mode != "100755" {
-						return "", invalid
-					}
-					expected[path] = item
-				}
+			destination := version.Path
+			if _, renamed := renames[choice.Path]; renamed {
+				destination = choice.Path
 			}
+			expected[destination] = entry
 		}
 	}
-	return writeReviewedTree(runner, d.repoPath, d.prepared.Tree, expected)
+	return writeReviewedTree(runner, repo, p.Tree, expected)
 }
 
 func writeReviewedTree(runner *CommandRunner, repo, original string, expected map[string]localMergeEntry) (string, string) {
@@ -617,7 +630,7 @@ func writeReviewedTree(runner *CommandRunner, repo, original string, expected ma
 		return "", failure
 	}
 	entries, ok := readLocalMergeTree(runner, repo, tree)
-	if !ok {
+	if !ok || hasCheckoutAliases(entries, nil) {
 		return "", failure
 	}
 	for path, entry := range expected {

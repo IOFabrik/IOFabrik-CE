@@ -1,3 +1,4 @@
+import type { ChangeRequestMerge } from '../../../bindings/iofabrik/services/models';
 import type { GitHubChangeRequestFile } from './context/RepoContext.types';
 import { isACDPreviewSourcePath } from './preview-path';
 
@@ -11,20 +12,23 @@ function previewRoot(path: string | undefined): string | undefined {
   return undefined;
 }
 
-// Match acdpair.Owned. A Change Request can include unrelated work in the same folder.
+// Only group familiar preview paths. Engineers can keep other files in the same folder.
 function isGeneratedPreview(relative: string): boolean {
   return relative === 'manifest.json' || relative === '.gitattributes' || relative.startsWith('RSLogix5000Content/');
 }
 
-export function groupChangeRequestPreviews(files: GitHubChangeRequestFile[], isPartial = false) {
-  return groupACDPreviewChanges(files, (file) => file.previousPath, isPartial, isGeneratedPreview);
+export function groupChangeRequestPreviews(files: GitHubChangeRequestFile[], isPartial = false, merge?: ChangeRequestMerge | null) {
+  const results = new Map(merge?.files.map(file => [file.path, file]));
+  const groups = groupACDPreviewChanges(files, file => file.previousPath, isPartial,
+    (file, relative) => !results.get(file.path)?.conflict && isGeneratedPreview(relative));
+  return { ...groups, results };
 }
 
 export function groupACDPreviewChanges<T extends { path: string; status: string }>(
   files: T[],
   readPreviousPath: (file: T) => string | undefined,
   isPartial = false,
-  owns?: (relative: string) => boolean,
+  canGroup?: (file: T, relative: string) => boolean,
 ) {
   const previewsByACD = new Map<string, PreviewGroup<T>>();
   const ordinaryFiles: T[] = [];
@@ -54,7 +58,7 @@ export function groupACDPreviewChanges<T extends { path: string; status: string 
       // Keep moves across preview boundaries visible in the ordinary file list.
       const previousPath = readPreviousPath(file);
       if (previousPath ? !previousPath.startsWith(`${root}/`) : file.status === 'renamed') break;
-      if (owns && (!owns(file.path.slice(slash + 1)) || (previousPath && !owns(previousPath.slice(slash + 1))))) break;
+      if (canGroup && (!canGroup(file, file.path.slice(slash + 1)) || (previousPath && !canGroup(file, previousPath.slice(slash + 1))))) break;
 
       const group = previewsByACD.get(owner);
       if (group) group.files.push(file);

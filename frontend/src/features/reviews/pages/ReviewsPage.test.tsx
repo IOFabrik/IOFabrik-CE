@@ -830,23 +830,37 @@ describe('ReviewsPage', () => {
     expect(captureFile).toHaveBeenCalledOnce();
   });
 
-  it('keeps a project note conflict selectable when generated previews are hidden', async () => {
-    const path = 'Mixer.preview/notes.txt';
+  it.each([
+    ['Mixer.preview/notes.txt', false],
+    ['Mixer.preview/manifest.json', true],
+    ['Mixer.preview/RSLogix5000Content/Routine.xml', true],
+  ] as const)('keeps a conflict in %s selectable when preview changes are hidden', async (path, previewConflict) => {
     openCapturedReview(path);
-    repoState.changeRequestFiles.push({ path: 'Mixer.ACD', status: 'modified', additions: 1, deletions: 1 });
+    const clean = 'Mixer.preview/.gitattributes';
+    repoState.changeRequestFiles.push(
+      { path: 'Mixer.ACD', status: 'modified', additions: 1, deletions: 1 },
+      { path: clean, status: 'modified', additions: 1, deletions: 1 },
+    );
+    render(<><ReviewsView /><ReviewsPage /></>);
     const version = (ref: string) => ({ state: 'present', ref, path, fingerprint: ref });
     repoState.changeRequestMerge = {
-      conflictCount: 1, files: [{ path, conflict: {
+      conflictCount: 1, files: [{ path: 'Mixer.ACD', previewConflict }, { path, conflict: {
         path, status: 'modified', conflicted: true,
         base: version('common'), current: version('target'), incoming: version('head'),
       } }],
     };
-    render(<><ReviewsView /><ReviewsPage /></>);
-    const note = screen.getByRole('button', { name: path });
-    expect(note).toHaveTextContent('Conflict');
-    expect(note).toHaveAttribute('aria-current', 'true');
-    expect(screen.queryByText('Preview conflict')).not.toBeInTheDocument();
+    updateRepo();
+    const row = screen.getByRole('button', { name: path });
+    expect(row).toHaveTextContent('Conflict');
+    expect(row).toHaveAttribute('aria-current', 'true');
+    expect(screen.queryByRole('button', { name: clean })).not.toBeInTheDocument();
+    expect(screen.getByText(/1 ACD preview file hidden/)).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Mixer.ACD' })).toHaveTextContent(previewConflict ? 'Preview conflict' : /^Mixer\.ACD$/);
     expect(await screen.findAllByTestId('diff-renderer')).toHaveLength(2);
+    showChangeRequestPreviewFiles = true;
+    updateRepo();
+    expect(screen.getByRole('button', { name: path })).toHaveTextContent('Conflict');
+    expect(screen.getByRole('button', { name: 'ACD preview changes (1) for Mixer.ACD' })).toHaveAttribute('aria-expanded', 'false');
   });
 
   it('flags hidden preview conflicts and explains the missing result without blocking Diff', async () => {
@@ -914,6 +928,23 @@ describe('ReviewsPage', () => {
     expect(ensureFileContent).toHaveBeenLastCalledWith(repoState.repoPath, '', '', 'target', 'old.png');
     expect(readMedia).toHaveBeenLastCalledWith(repoState.repoPath, 'result-tree', path);
     expect(captureFile).not.toHaveBeenCalled();
+  });
+
+  it('marks a stale merged preview unavailable while keeping the clean controller result', async () => {
+    const path = 'Mixer.ACD';
+    openCapturedReview(path);
+    repoState.changeRequestMerge = {
+      conflictCount: 0, files: [{ path, merged: { path, state: 'present', ref: 'tree', fingerprint: 'result' } }],
+    };
+    render(<ReviewsPage />);
+    expect(await screen.findByTestId('diff-renderer')).toBeVisible();
+    const stale = { state: 'unavailable', status: 'stale', sourceSha256: 'stale-source', files: [] };
+    captureACD.mockResolvedValueOnce({ fileDiffs: [], oldRevision: stale, newRevision: stale });
+    fireEvent.click(screen.getByRole('button', { name: 'Merged Preview' }));
+    expect(await screen.findByText('Preview unavailable for this ACD.')).toBeVisible();
+    expect(screen.queryByText('stale-source')).not.toBeInTheDocument();
+    expect(screen.queryByText('Conflict')).not.toBeInTheDocument();
+    expect(captureACD).toHaveBeenLastCalledWith(repoState.repoPath, expect.objectContaining({ oldRef: 'tree', newRef: 'tree' }));
   });
 
   it('uses the captured ACD identity and signed preview without downloading the original', async () => {

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { IntegrationSessionSnapshot, SessionReview } from '../../../../bindings/iofabrik/services/models';
 import SessionConflictResolver from './SessionConflictResolver';
@@ -113,6 +113,29 @@ describe('Session file review', () => {
     expect(api.GetProjectSession).toHaveBeenCalledTimes(2);
     expect(api.SaveSessionChoice).toHaveBeenCalledOnce();
     expect(api.FinishSession).not.toHaveBeenCalled();
+  });
+
+  it.each(['default-sync', 'restore'])('keeps controller and XML choices independent in %s', async kind => {
+    const controller = { ...shared, path: 'Mixer.ACD', choice: 'current' };
+    const xml = { ...shared, path: 'Mixer.preview/RSLogix5000Content/A.xml' };
+    const other = { ...clean, path: 'Mixer.preview/RSLogix5000Content/B.xml' };
+    const draft = { ...review, selectedPath: xml.path, files: [controller, xml, other] };
+    snapshot(draft, kind);
+    api.SaveSessionChoice.mockImplementationOnce(async () => {
+      snapshot({ ...draft, files: [controller, { ...xml, choice: 'incoming' }, other] }, kind);
+      return { success: true };
+    });
+    display();
+    const save = await screen.findByRole('button', { name: kind === 'restore' ? 'Save restore' : 'Save locally' });
+    expect(save).toBeDisabled();
+    expect(screen.getByTitle(controller.path)).toHaveTextContent('Choice saved');
+    expect(screen.getByTitle(xml.path)).toHaveTextContent('Conflict');
+    expect(screen.getByTitle(other.path)).not.toHaveTextContent('Conflict');
+    fireEvent.click((await screen.findAllByRole('checkbox'))[1]);
+    await waitFor(() => expect(save).toBeEnabled());
+    expect(api.SaveSessionChoice).toHaveBeenCalledExactlyOnceWith('abc', 'stamp', xml.path, 'incoming', '');
+    await act(async () => { fireEvent.click(save); });
+    expect(api.FinishSession).toHaveBeenCalledExactlyOnceWith('abc', 'current', 'incoming');
   });
 
   it('blocks saving until an unconfirmed choice can be checked', async () => {

@@ -221,7 +221,8 @@ func (s *IntegrationSessionService) GetProjectSession(repoPath string) Integrati
 	if !sameWorkingCopy(repoPath, owner) || !verifiedReviewOwner(s.git, session, repoPath) {
 		return IntegrationSessionSnapshot{Error: activeReviewError(s.git, session, repoPath).Error(), BlocksSave: true}
 	}
-	if !sameWorkingCopy(owner, session.OpenProjectPath) {
+	moved := !sameWorkingCopy(owner, session.OpenProjectPath)
+	if moved || session.editableDraft() {
 		release, err := s.store.lockWriter(identity)
 		if err != nil {
 			return IntegrationSessionSnapshot{Error: reviewActionError(err), BlocksSave: true}
@@ -231,9 +232,11 @@ func (s *IntegrationSessionService) GetProjectSession(repoPath string) Integrati
 		if err != nil || current.SessionID != session.SessionID || !verifiedReviewOwner(s.git, current, repoPath) {
 			return IntegrationSessionSnapshot{Error: reviewChanged, BlocksSave: true}
 		}
-		current.OpenProjectPath = owner
-		if s.store.save(current) != nil {
-			return IntegrationSessionSnapshot{Error: reviewStoreUnavailable, BlocksSave: true}
+		if moved {
+			current.OpenProjectPath = owner
+			if s.store.save(current) != nil {
+				return IntegrationSessionSnapshot{Error: reviewStoreUnavailable, BlocksSave: true}
+			}
 		}
 		session = current
 	}
@@ -248,7 +251,11 @@ func (s *IntegrationSessionService) GetProjectSession(repoPath string) Integrati
 		}
 		return snapshot
 	}
-	review := s.sessionReview(session)
+	validation := s.validateLockedReview(session)
+	if validation == errDraftCleared {
+		return IntegrationSessionSnapshot{Message: validation.Error()}
+	}
+	review := s.sessionReview(session, validation)
 	snapshot.Review = &review
 	for _, file := range review.Files {
 		if file.Conflicted && file.Choice == "" {
@@ -579,14 +586,8 @@ func (s *IntegrationSessionService) savePreparedReview(session *integrationSessi
 		MergeTree: session.PreparedTree, MergeParent: session.RemoteDestinationOID,
 	}
 	repo := session.OpenProjectPath
-	if err := validateSessionReview(s.git, *session); err != nil {
+	if err := s.validateReviewWrite(*session); err != nil {
 		return err
-	}
-
-	if !session.isRestore() {
-		if err := validateSyncUpstream(s.git, *session); err != nil {
-			return err
-		}
 	}
 	entries := s.git.RunGit(repo, "ls-files", "-u", "-z")
 	if !entries.Success {

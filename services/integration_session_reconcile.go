@@ -50,7 +50,10 @@ func (s *IntegrationSessionService) recoverLocked(session integrationSession) (i
 		return integrationSession{}, nil
 	}
 	session.OpenProjectPath = owner
-	session = reconcilePreparedSync(s.git, session)
+	session = s.reconcilePreparedSync(session)
+	if session.SessionID == "" {
+		return integrationSession{}, nil
+	}
 	if session.isRestore() && session.State == integrationStateUpdated {
 		return integrationSession{}, s.store.delete(session.SessionID)
 	}
