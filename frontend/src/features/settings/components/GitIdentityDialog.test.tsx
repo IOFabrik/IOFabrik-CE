@@ -44,10 +44,16 @@ describe('GitIdentityDialog', () => {
 
   it('keeps unsaved edits through Escape and discards them only after confirmation', async () => {
     const close = vi.fn();
-    render(<GitIdentityDialog onClose={close} />);
+    const view = render(<GitIdentityDialog onClose={close} />);
     fireEvent.change(await screen.findByLabelText('Name'), { target: { value: 'Blake' } });
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(screen.getByRole('alertdialog')).toHaveTextContent('Discard identity edits?');
+    const discard = screen.getByRole('button', { name: 'Discard edits' });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Keep editing' })).toHaveFocus());
+    discard.focus();
+    view.rerender(<GitIdentityDialog onClose={close} />);
+    await act(async () => { await new Promise(resolve => requestAnimationFrame(resolve)); });
+    expect(discard).toHaveFocus();
     fireEvent.click(screen.getByRole('button', { name: 'Keep editing' }));
     expect(screen.getByLabelText('Name')).toHaveValue('Blake');
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));

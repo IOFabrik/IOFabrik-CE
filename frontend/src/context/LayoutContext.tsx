@@ -56,6 +56,8 @@ interface LayoutContextValue {
   // Settings
   developerModeEnabled: boolean;
   setDeveloperModeEnabled: (enabled: boolean) => Promise<void>;
+  debugSettingsBusy: boolean;
+  setDebugSettingsBusy: (busy: boolean) => void;
   showChangeRequestPreviewFiles: boolean;
   setShowChangeRequestPreviewFiles: (show: boolean) => Promise<void>;
 
@@ -122,6 +124,7 @@ export function LayoutProvider({ children, readPersistedSettings = true, initial
   const [localMergeReviewProject, setLocalMergeReviewProject] = useState<string | null>();
   const [sidebarWidth, setSidebarWidth] = useState(initialSidebarWidth);
   const [developerModeEnabled, setDeveloperModeEnabledState] = useState(false);
+  const [debugSettingsBusy, setDebugSettingsBusy] = useState(false);
   const [showChangeRequestPreviewFiles, setShowChangeRequestPreviewFilesState] = useState(false);
   const [timelineHeight, setTimelineHeightState] = useState<number>(TIMELINE_HEIGHT.DEFAULT);
   const timelineResized = useRef(false);
@@ -403,6 +406,8 @@ export function LayoutProvider({ children, readPersistedSettings = true, initial
     // Settings
     developerModeEnabled,
     setDeveloperModeEnabled,
+    debugSettingsBusy,
+    setDebugSettingsBusy,
     showChangeRequestPreviewFiles,
     setShowChangeRequestPreviewFiles,
 
@@ -443,6 +448,7 @@ export function LayoutProvider({ children, readPersistedSettings = true, initial
     timelineHeight,
     setTimelineHeight,
     developerModeEnabled,
+    debugSettingsBusy,
     showChangeRequestPreviewFiles,
     setShowChangeRequestPreviewFiles,
     selectedRepoSettingsCategory,

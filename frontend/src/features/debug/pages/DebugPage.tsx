@@ -5,6 +5,7 @@
  */
 import { memo, useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { ArrowDown } from 'lucide-react';
+import { useLayout } from '../../../context';
 import { onEvent } from '../../../shared/runtime/events';
 import { toast } from 'sonner';
 import {
@@ -35,6 +36,7 @@ const MAX_LOCAL_ENTRIES = 2000;
 const STATS_REFRESH_MS = 3000;
 
 function DebugPage(): JSX.Element {
+  const { debugSettingsBusy, setDebugSettingsBusy } = useLayout();
   const [enabled, setEnabled] = useState(false);
   const [entries, setEntries] = useState<LogEntry[]>([]);
   const [stats, setStats] = useState<DebugStats>({
@@ -143,6 +145,7 @@ function DebugPage(): JSX.Element {
   }, []);
 
   const handleToggle = useCallback(async (value: boolean) => {
+    setDebugSettingsBusy(true);
     try {
       await SetEnabled(value);
       setEnabled(value);
@@ -155,8 +158,10 @@ function DebugPage(): JSX.Element {
       }
     } catch {
       toast.error('Failed to toggle debug logging');
+    } finally {
+      setDebugSettingsBusy(false);
     }
-  }, []);
+  }, [setDebugSettingsBusy]);
 
   const handleExport = useCallback(async () => {
     setIsExporting(true);
@@ -255,7 +260,7 @@ function DebugPage(): JSX.Element {
           <h1 className="text-sm font-medium text-theme-primary">Debug Logs</h1>
           <p className="text-xs text-theme-muted mt-0.5">Live diagnostics for support and troubleshooting.</p>
         </div>
-        <DebugToggle enabled={enabled} onToggle={handleToggle} />
+        <DebugToggle enabled={enabled} disabled={debugSettingsBusy} onToggle={handleToggle} />
       </div>
 
       <LogFilterBar

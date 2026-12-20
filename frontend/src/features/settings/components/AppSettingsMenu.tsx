@@ -23,6 +23,7 @@ type SettingsDialog = 'identity' | 'github' | 'paths' | 'stopLogging';
 export default function AppSettingsMenu() {
   const {
     layoutReady, theme, setTheme, developerModeEnabled, setDeveloperModeEnabled,
+    debugSettingsBusy, setDebugSettingsBusy,
     showChangeRequestPreviewFiles, setShowChangeRequestPreviewFiles,
   } = useLayout();
   const { isAuthenticated, userEmail, logout } = useAuth();
@@ -33,7 +34,6 @@ export default function AppSettingsMenu() {
   const [dialog, setDialog] = useState<SettingsDialog | null>(null);
   const [version, setVersion] = useState('');
   const [savingPreview, setSavingPreview] = useState(false);
-  const [savingDeveloper, setSavingDeveloper] = useState(false);
   const [checkingUpdates, setCheckingUpdates] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
 
@@ -50,8 +50,8 @@ export default function AppSettingsMenu() {
       event.preventDefault();
       setOpen(true);
     }
-    window.addEventListener('keydown', openFromKeyboard);
-    return () => window.removeEventListener('keydown', openFromKeyboard);
+    window.addEventListener('keydown', openFromKeyboard, true);
+    return () => window.removeEventListener('keydown', openFromKeyboard, true);
   }, []);
 
   function openDialog(next: SettingsDialog) {
@@ -75,7 +75,7 @@ export default function AppSettingsMenu() {
 
   async function changeDeveloperMode(enabled: boolean, stopLogging = false) {
     const source = menu.current;
-    setSavingDeveloper(true);
+    setDebugSettingsBusy(true);
     let error = 'Could not check whether debug logging is active.';
     try {
       if (stopLogging) {
@@ -91,7 +91,7 @@ export default function AppSettingsMenu() {
     } catch {
       toast.error(error);
     } finally {
-      setSavingDeveloper(false);
+      setDebugSettingsBusy(false);
     }
   }
 
@@ -117,7 +117,8 @@ export default function AppSettingsMenu() {
   }
 
   return (
-    <>
+    // Keep shortcuts in the mounted file browser and viewers out of the menu and its portals.
+    <div className="contents" onKeyDown={event => event.stopPropagation()}>
       <DropdownMenu open={open} onOpenChange={setOpen} modal={false}>
         <DropdownMenuTrigger asChild>
           <button
@@ -180,13 +181,13 @@ export default function AppSettingsMenu() {
             </DropdownMenuItem>
           )}
           <DropdownMenuCheckboxItem
-            indicator="switch" checked={developerModeEnabled} disabled={!layoutReady || savingDeveloper}
+            indicator="switch" checked={developerModeEnabled} disabled={!layoutReady || debugSettingsBusy}
             onSelect={event => event.preventDefault()} onCheckedChange={changeDeveloperMode}
           >
             <CodeXml /> Developer Mode
           </DropdownMenuCheckboxItem>
           {developerModeEnabled && (
-            <DropdownMenuItem disabled={savingDeveloper} onSelect={() => openDialog('paths')}><FolderTree /> Data paths…</DropdownMenuItem>
+            <DropdownMenuItem disabled={debugSettingsBusy} onSelect={() => openDialog('paths')}><FolderTree /> Data paths…</DropdownMenuItem>
           )}
           {version && <div className="px-2 py-1.5 text-xs text-theme-muted">IOFabrik v{version}</div>}
         </DropdownMenuContent>
@@ -196,21 +197,21 @@ export default function AppSettingsMenu() {
       {dialog === 'github' && <GitHubDialog onClose={closeDialog} />}
       {dialog === 'paths' && <DataPathsDialog onClose={closeDialog} />}
       {dialog === 'stopLogging' && (
-        <AlertDialog open onOpenChange={closeDialog} closeOnEscape={!savingDeveloper}>
+        <AlertDialog open onOpenChange={closeDialog} closeOnEscape={!debugSettingsBusy}>
           <AlertDialogContent size="md" aria-labelledby="stop-debug-logging">
             <AlertDialogHeader>
               <AlertDialogTitle id="stop-debug-logging">Stop debug logging?</AlertDialogTitle>
               <AlertDialogDescription>Turning off Developer Mode also stops debug logging.</AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter className="flex-wrap">
-              <AlertDialogCancel disabled={savingDeveloper}>Keep Developer Mode on</AlertDialogCancel>
-              <AlertDialogAction variant="default" disabled={savingDeveloper} onClick={() => changeDeveloperMode(false, true)}>
+              <AlertDialogCancel disabled={debugSettingsBusy}>Keep Developer Mode on</AlertDialogCancel>
+              <AlertDialogAction variant="default" disabled={debugSettingsBusy} onClick={() => changeDeveloperMode(false, true)}>
                 Stop logging and disable
               </AlertDialogAction>
             </AlertDialogFooter>
           </AlertDialogContent>
         </AlertDialog>
       )}
-    </>
+    </div>
   );
 }

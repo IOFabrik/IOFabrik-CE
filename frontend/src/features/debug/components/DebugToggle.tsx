@@ -9,6 +9,7 @@ import { ICON_SIZES } from '../../../shared/constants';
 
 interface DebugToggleProps {
   enabled: boolean;
+  disabled: boolean;
   onToggle: (enabled: boolean) => void;
 }
 
@@ -19,7 +20,7 @@ const dotStyle: CSSProperties = {
   borderRadius: '50%',
 };
 
-function DebugToggle({ enabled, onToggle }: DebugToggleProps): JSX.Element {
+function DebugToggle({ enabled, disabled, onToggle }: DebugToggleProps): JSX.Element {
   return (
     <div className="flex items-center gap-2">
       <div
@@ -32,6 +33,7 @@ function DebugToggle({ enabled, onToggle }: DebugToggleProps): JSX.Element {
       </span>
       <Switch
         checked={enabled}
+        disabled={disabled}
         onCheckedChange={onToggle}
         aria-label="Toggle debug logging"
       />

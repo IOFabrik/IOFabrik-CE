@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import type { UserProfile } from '../../../../bindings/iofabrik/services/models';
 import { GetUserProfile } from '../../../../bindings/iofabrik/services/settingsservice';
 import { useRepo } from '../../../context';
@@ -16,6 +16,7 @@ export default function GitIdentityDialog({ onClose }: { onClose: () => void }):
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const [editing, setEditing] = useState(true);
+  const keepEditing = useCallback(() => setEditing(true), []);
   const dirty = original !== null && (name.trim() !== original.name || email.trim() !== original.email);
   const canSave = dirty && name.trim() !== '' && email.trim() !== '' && !saving;
 
@@ -57,7 +58,7 @@ export default function GitIdentityDialog({ onClose }: { onClose: () => void }):
 
   if (!editing && dirty) {
     return (
-      <AlertDialog open onOpenChange={() => setEditing(true)}>
+      <AlertDialog open onOpenChange={keepEditing}>
         <AlertDialogContent size="sm" aria-labelledby="discard-identity" aria-describedby="discard-identity-impact">
           <AlertDialogHeader>
             <AlertDialogTitle id="discard-identity">Discard identity edits?</AlertDialogTitle>

@@ -59,7 +59,7 @@ src/
 │       └── services/             # LFS auto-track, domain services
 │
 ├── features/                     # User-facing feature modules
-│   ├── auth/components/          # LoginView, GitHubDeviceFlowModal
+│   ├── auth/components/          # GitHubDeviceFlowModal
 │   ├── debug/{components,pages}/ # Debug logging UI
 │   ├── explorer/                 # File explorer, commit, sync workflows
 │   │   ├── components/           # ExplorerView, FileBrowser, DiffViewer, etc.

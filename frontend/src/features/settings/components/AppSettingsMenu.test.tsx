@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LayoutProvider } from '../../../context/LayoutContext';
 import AppSettingsMenu from './AppSettingsMenu';
+import DebugPage from '../../debug/pages/DebugPage';
 
 const settings = vi.hoisted(() => ({
   GetAppSettings: vi.fn(),
@@ -10,7 +11,7 @@ const settings = vi.hoisted(() => ({
   GetUserProfile: vi.fn(),
   SetShowChangeRequestPreviewFiles: vi.fn(),
 }));
-const debug = vi.hoisted(() => ({ IsEnabled: vi.fn(), SetEnabled: vi.fn() }));
+const debug = vi.hoisted(() => ({ IsEnabled: vi.fn(), SetEnabled: vi.fn(), GetStats: vi.fn() }));
 const updates = vi.hoisted(() => ({ GetCurrentVersion: vi.fn(), CheckForUpdates: vi.fn() }));
 const auth = vi.hoisted(() => ({ isAuthenticated: false, logout: vi.fn() }));
 const error = vi.hoisted(() => vi.fn());
@@ -20,6 +21,7 @@ vi.mock('../../../../bindings/iofabrik/services/settingsservice', () => settings
 vi.mock('../../../../bindings/iofabrik/services/appupdateservice', () => updates);
 vi.mock('../../../../bindings/iofabrik/services/debugservice', () => debug);
 vi.mock('../../../shared/runtime/window', () => ({ isWindowsDesktop: windows }));
+vi.mock('../../../shared/runtime/events', () => ({ onEvent: () => () => {} }));
 vi.mock('sonner', () => ({ toast: { error } }));
 vi.mock('../../../context', async () => ({
   ...await import('../../../context/LayoutContext'),
@@ -64,7 +66,7 @@ describe('App settings', () => {
     expect(document.documentElement).toHaveClass('dark');
     expect(localStorage.setItem).toHaveBeenCalledWith('iofabrik_theme', 'dark');
     await waitFor(() => expect(gear()).toHaveFocus());
-    fireEvent.keyDown(gear(), { key: 'ArrowDown' });
+    fireEvent.keyDown(gear(), { key: ',', metaKey: true });
     fireEvent.keyDown(await screen.findByRole('menu'), { key: 'Escape' });
     await waitFor(() => expect(gear()).toHaveFocus());
     expect(screen.queryByRole('menu')).toBeNull();
@@ -123,6 +125,26 @@ describe('App settings', () => {
     expect(screen.getByLabelText('Name')).toHaveValue('New name');
     expect(screen.queryByRole('alertdialog')).toBeNull();
     expect(settings.SaveAppSettings).not.toHaveBeenCalled();
+  });
+
+  it('blocks starting debug logging while Developer Mode is being disabled', async () => {
+    settings.GetAppSettings.mockResolvedValue({ developerModeEnabled: true, onboardingStatus: 'paused' });
+    debug.IsEnabled.mockResolvedValue(false);
+    debug.GetStats.mockResolvedValue({ totalEntries: 0 });
+    let finish!: () => void;
+    settings.SaveAppSettings.mockReturnValue(new Promise<void>(resolve => { finish = resolve; }));
+    render(<LayoutProvider><AppSettingsMenu /><DebugPage /></LayoutProvider>);
+    fireEvent.contextMenu(gear());
+    await waitFor(() => expect(developer()).toBeChecked());
+    fireEvent.click(developer());
+    await waitFor(() => expect(settings.SaveAppSettings).toHaveBeenCalledOnce());
+    fireEvent.keyDown(developer(), { key: 'Escape' });
+    const logging = screen.getByRole('switch', { name: 'Toggle debug logging' });
+    expect(logging).toBeDisabled();
+    fireEvent.click(logging);
+    expect(debug.SetEnabled).not.toHaveBeenCalled();
+    await act(async () => finish());
+    expect(logging).toBeEnabled();
   });
 
   it('requires confirmation and a successful stop before disabling active logging', async () => {

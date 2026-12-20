@@ -63,7 +63,7 @@ Timeline history loads separately inside its existing panel. `historyStatus` dis
 
 ### LayoutContext, UI state
 
-`frontend/src/context/LayoutContext.tsx` controls the active view, sidebar layout, file viewer tabs, theme, and selected Settings and Welcome categories. The sidebar collapses for narrow windows while respecting a manual toggle.
+`frontend/src/context/LayoutContext.tsx` controls the active view, sidebar layout, file viewer tabs, theme, and selected Repository Settings and Welcome categories. The sidebar collapses for narrow windows while respecting a manual toggle.
 
 ### AuthContext, Supabase session
 

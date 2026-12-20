@@ -1475,7 +1475,7 @@ function SimpleFileBrowser({ repoPath }: SimpleFileBrowserProps) {
   const { width } = useWindowSize();
   const showDetailsPanel = width >= DETAILS_PANEL_BREAKPOINT;
   const integration = useIntegrationSession();
-  const { repoStatus, syncRepo, isSyncing, refreshProjectDefaultBranch, generatePreview, operationInProgress: busy, initialProjectData, projectWatcherReady } = useRepo();
+  const { repoStatus, syncRepo, isSyncing, refreshProjectDefaultBranch, generatePreview, operationInProgress: busy, initialProjectData, projectWatcherReady, gitIdentityRevision } = useRepo();
   const operationInProgress = integration.isSaveBlocked || busy;
   const initialListing = useMemo(() => (
     initialProjectData && initialProjectData.path === repoPath
@@ -1527,23 +1527,16 @@ function SimpleFileBrowser({ repoPath }: SimpleFileBrowserProps) {
 
   // Load git user for lock ownership comparisons
   useEffect(() => {
-    if (!repoPath) {
-      setGitUser('');
-      return;
-    }
-
+    setGitUser('');
+    if (!repoPath) return;
     let aborted = false;
-    (async () => {
-      try {
-        const user = await GetGitUser(repoPath);
-        if (!aborted) setGitUser(user);
-      } catch {
-        if (!aborted) setGitUser('');
-      }
-    })();
-
+    void GetGitUser(repoPath).then(user => {
+      if (!aborted) setGitUser(user);
+    }).catch(() => {
+      // Unknown ownership keeps the warning enabled.
+    });
     return () => { aborted = true; };
-  }, [repoPath]);
+  }, [repoPath, gitIdentityRevision]);
 
   // Clear selection when navigating to a new directory
   useEffect(() => {
