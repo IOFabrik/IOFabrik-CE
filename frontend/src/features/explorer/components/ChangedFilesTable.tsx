@@ -13,7 +13,7 @@ interface Props {
   showPreviewChanges: boolean;
   repoPath?: string;
   onOpenDiff: (file: FileStatus) => void;
-  onDiscardFile: (file: FileStatus) => Promise<void>;
+  onDiscardFile: (file: FileStatus) => void;
   onDiscardAll: () => void;
   disabled: boolean;
   selectedPaths?: string[];
@@ -56,7 +56,7 @@ const ChangedFileRow = memo(function ChangedFileRow({
   const name = relativePath.slice(slash + 1) || file.name;
   const open = useCallback(() => onOpenDiff(file), [file, onOpenDiff]);
   const discard = useCallback(() => {
-    void onDiscardFile(file);
+    onDiscardFile(file);
   }, [file, onDiscardFile]);
   return (
     <TableRow className="group h-12 border-0" aria-rowindex={index + 2}>

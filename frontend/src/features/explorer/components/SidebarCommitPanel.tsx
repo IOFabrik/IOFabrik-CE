@@ -3,10 +3,13 @@
  * Shows commit message input, action buttons, and changed files list.
  * Clicking on changed files opens a diff tab.
  */
-import { memo, useState, useCallback, useEffect, useLayoutEffect, useRef, useMemo } from 'react';
-import { type ExplorerTab } from '../../../shared/constants';
+import { memo, useState, useCallback, useEffect, useId, useLayoutEffect, useRef, useMemo } from 'react';
+import { FILE_STATUS, type ExplorerTab } from '../../../shared/constants';
 import { useLayout, useRepo } from '../../../context';
-import { Button } from '../../../shared/ui';
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
+  AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, Button,
+} from '../../../shared/ui';
 import AutoGrowTextarea from '../../../shared/ui/AutoGrowTextarea';
 import ChangedFilesTable from './ChangedFilesTable';
 import LFSAutoTrackModal from './LFSAutoTrackModal';
@@ -68,11 +71,15 @@ function SidebarCommitPanel({
     refresh: refreshSyncReview,
   } = useIntegrationSession();
   const [message, setMessage] = useState('');
+  const [pendingDiscard, setPendingDiscard] = useState<FileStatus | null>(null);
+  const discardId = useId();
+  const deletesFile = pendingDiscard?.status === FILE_STATUS.UNTRACKED;
   const descriptionKey = JSON.stringify([repoPath, currentBranch]);
   const restoredKey = useRef<string>();
   useLayoutEffect(() => {
     if (restoredKey.current === descriptionKey) return;
     restoredKey.current = descriptionKey;
+    setPendingDiscard(null);
     setMessage(descriptionsBeforeMerge.get(descriptionKey) ?? '');
     descriptionsBeforeMerge.delete(descriptionKey);
   }, [descriptionKey]);
@@ -229,16 +236,26 @@ function SidebarCommitPanel({
     }
   }, [onRewind]);
 
-  const handleDiscardSingleFile = useCallback(async (file: FileStatus): Promise<void> => {
-    if (isDiscardingFile || isCommitting || isRewinding) return;
+  const handleDiscardOpenChange = useCallback((open: boolean) => {
+    if (!open) setPendingDiscard(null);
+  }, []);
+
+  useEffect(() => {
+    if (pendingDiscard && !changedFiles.some(file => file.path === pendingDiscard.path && file.status === pendingDiscard.status)) {
+      setPendingDiscard(null);
+    }
+  }, [changedFiles, pendingDiscard]);
+
+  const handleDiscardConfirm = useCallback(async (): Promise<void> => {
+    if (!pendingDiscard || isDiscardingFile || isCommitting || isRewinding) return;
 
     setIsDiscardingFile(true);
     try {
-      await onDiscardFile(file.path);
+      await onDiscardFile(pendingDiscard.path);
     } finally {
       setIsDiscardingFile(false);
     }
-  }, [isCommitting, isDiscardingFile, isRewinding, onDiscardFile]);
+  }, [pendingDiscard, isCommitting, isDiscardingFile, isRewinding, onDiscardFile]);
 
   /**
     * Open a diff tab for a changed file (text diff or specialized visual diff).
@@ -322,12 +339,37 @@ function SidebarCommitPanel({
         onToggleFile={toggleSavePath}
         repoPath={repoPath}
         onOpenDiff={handleOpenDiff}
-        onDiscardFile={handleDiscardSingleFile}
+        onDiscardFile={setPendingDiscard}
         onDiscardAll={() => setShowRewindModal(true)}
         disabled={isDiscardingFile || isRewinding || saveControlsDisabled || showMainBranchChoiceModal || showAutoTrackModal}
       />
 
       {/* Modals */}
+      {pendingDiscard && (
+        <AlertDialog open onOpenChange={handleDiscardOpenChange} closeOnEscape={!isDiscardingFile}>
+          <AlertDialogContent
+            size="sm"
+            aria-labelledby={discardId}
+            aria-describedby={`${discardId}-description`}
+            onKeyDown={(event) => event.stopPropagation()}
+          >
+            <AlertDialogHeader>
+              <AlertDialogTitle id={discardId}>{deletesFile ? 'Delete file?' : 'Discard changes?'}</AlertDialogTitle>
+              <AlertDialogDescription id={`${discardId}-description`}>
+                {deletesFile ? 'This will permanently delete ' : 'This will discard unsaved changes to '}
+                <strong className="break-all">{pendingDiscard.path}</strong>. This cannot be undone.
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel disabled={isDiscardingFile}>Cancel</AlertDialogCancel>
+              <AlertDialogAction onClick={handleDiscardConfirm} loading={isDiscardingFile} disabled={isRewinding || saveControlsDisabled}>
+                {deletesFile ? 'Delete file' : 'Discard changes'}
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+      )}
+
       <RewindConfirmModal
         open={showRewindModal}
         onOpenChange={setShowRewindModal}
