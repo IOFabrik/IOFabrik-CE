@@ -39,6 +39,7 @@ import { onEvent } from '../../../shared/runtime/events';
 
 import { ICON_SIZES } from '../../../shared/constants';
 import type { DiffSide } from '../../registry/diff-registry';
+import { maxCachedViewerBytes } from '../../registry/viewer-cache';
 import { base64ToFile } from '../file/model3d-utils';
 import { getPathFileName } from '../shared/path-utils';
 import {
@@ -751,8 +752,7 @@ function Model3DDiffViewer({
 
         const pair: ModelPair = { oldFile, newFile, status };
 
-        // Cache for tab-switch performance
-        cache?.set(key, pair);
+        if ((oldFile?.size ?? 0) + (newFile?.size ?? 0) <= maxCachedViewerBytes) cache?.set(key, pair);
         setModelPair(pair);
         setIsLoading(false);
       } catch (err: any) {

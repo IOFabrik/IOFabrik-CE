@@ -4,6 +4,51 @@ The registries in `frontend/src/viewers/` select file and diff viewers for the
 main content area. Startup code registers the built-in viewers before rendering
 the app. Each registry checks matching viewers in priority order.
 
+## File size and format
+
+Go accepts up to 150,000,000 bytes per file, per revision and per generated
+patch, including resolved Git LFS content. This limit applies to browsing,
+working changes, history, Change Requests, local merge, Sync and recovery.
+Selecting a supported file loads the complete content on demand. A small
+patch cannot bypass an oversized original. A larger patch fails independently
+of the original files. Encoding for transport does not count toward the limit.
+
+`reviewCapabilities` in `viewer-registry.ts` selects the review format and
+available modes. A generated ACD file uses its project for comparisons and
+the selected file for a merged preview. Workflow code supplies the revisions,
+file status and actions. The shared viewers own rendering.
+
+Pretty ACD comparisons accept up to 150,000,000 bytes per file and
+300,000,000 bytes per revision, including the manifest and companion files.
+Each selected detail can read up to 600,000,000 bytes across both revisions,
+including dependencies and projections. Live comparisons request XML projections
+from Go using the captured bytes. Large requests use 16 MiB chunks to stay
+within the Wails request limit. Browser fixtures
+use their own bytes directly. File count, XML depth and node limits still
+apply. Raw keeps the original captured files available.
+
+Run the full-size comparison check from the repository root with
+`IOFABRIK_VIEWER_QUALIFICATION=1 npm --prefix frontend test -- --maxWorkers=1 ACDComparisonSize`.
+
+## Change Request lifetime
+
+`useChangeRequestReview` owns one review per open project. Its reducer keeps
+the captured inventory, branch names and commit IDs separate from the latest
+GitHub status. A check can mark the review out of date. Only a successful
+refresh replaces the capture. The first Diff can open while Git prepares
+Merged Preview. Refresh waits for both results before replacing either.
+
+Home hides the viewer and pauses status checks. Returning to Reviews restores
+the selected file, comparison mode and routine, then checks GitHub again.
+Refresh preserves an exact path or a unique reported rename. A new revision
+clears the routine selection. Retrying one file reads the existing capture.
+
+Go allocates a unique handle and private refs for each capture. Switching or
+closing a review retires its handle after active file reads and merge preparation
+finish. On project open, recovery reclaims marked captures only when it can
+lock their marker in the common Git directory. Another window or linked
+worktree can continue reviewing the same request independently.
+
 ## Architecture
 
 ```text
@@ -219,8 +264,8 @@ Full-file browsing retains its selected-content delivery. Capture size limits,
 path checks, and resource guards remain in effect
 ([#227](https://github.com/IOFabrik/IOFabrik-CE/issues/227)).
 
-Each ACD detail job shares the unchanged 100,000 XML-element and 10 MiB read
-budgets across both revisions and their dependency projections. A separate
+ACD detail jobs apply separate XML processing budgets to the two revisions
+and their dependency projections. A separate
 100,000-object guard bounds retained models. Complete original XML validation
 uses a streaming scan, independently bounded by input bytes, depth, time,
 cancellation, and token visits. Scanning a large value body does not require
@@ -358,11 +403,22 @@ Opening a comparison, selecting a tab, and **Refresh** never start the SDK.
 Successful publication requests path-and-byte verification even if the subsequent
 project refresh fails. Publication alone does not prove that the review changed.
 
-`useCapturedPlcReview` owns one published review and its comparison watch lease.
-It subscribes before `AcquireComparisonWatch` and supplies that lease ID to the
+`useCapturedPlcReview` owns one published review. Historical comparisons
+watch Git inputs because replacement refs can affect even a full commit ID.
+The hook subscribes before `AcquireComparisonWatch` and supplies that lease ID to the
 capture. `watchBaseline` binds the captured review to its monitoring revision
 and identity. Notification generations and metadata identity fence capture races.
-After capture completes, the lease establishes a separate path-and-byte baseline.
+For a modified working ACD, the backend verifies the signed manifests, source
+hashes, and preview contents on both sides. If the same paths exist on both
+sides and the verified differences agree with Git, those captured bytes supply
+the watch baseline. A local hash pass catches edits that preserve timestamps
+while native notifications are delayed. The backend checks the lease, metadata,
+refs, and Git policy. Renames, incomplete verification, and mismatched change
+lists keep the full discovery and read checks.
+
+ACD publishes the prepared view without an unconditional second watch check.
+Focus and relevant invalidations during preparation queue a background check.
+L5X still checks the watch before publication.
 Relevant notifications request bounded verification of all captured input scopes,
 including every file under the working `RSLogix5000Content` tree. Verified source,
 preview, or Git changes latch an outdated notice. Filesystem timestamps and
@@ -374,7 +430,7 @@ A native watcher error, lost coverage, or missing baseline shows monitoring
 uncertainty separately from proven changes. Usable captured content remains
 inspectable. `CheckComparisonWatch` on focus, visibility recovery, or outer-tab
 activation verifies paths, bytes, and refs without capture, parsing, or SDK work.
-Verification retains hashes, not another project model. A check cannot clear an
+Verification retains only hashes. A check cannot clear an
 outdated notice or repair a coverage gap.
 Preview publication retires affected native watches before replacing files.
 The next explicit Refresh acquires fresh coverage.
@@ -604,8 +660,7 @@ Neither zero typed changes nor identical text certifies project equivalence.
 Request adapters retain `textDiffSource` separately from the file sides so
 additions and deletions identify the intended working, commit, or ref comparison.
 `CaptureFileComparison` supplies the originals and existing Git text diff in the
-same response. Working and revision text capture use the 10 MB backend limit,
-including resolved LFS content. Typed source evidence controls recovery messages.
+same response. The file size limit applies separately to each revision and the patch. Typed source evidence controls recovery messages.
 `useCapturedPlcReview` owns invalidation and explicit atomic Refresh for both L5X
 and ACD comparisons. The ordinary `TextDiffViewer` keeps its existing loaders for
 non-PLC routes.
@@ -619,7 +674,7 @@ Choose **Preview** in Explorer to inspect the generated files beside an ACD.
 **Open** and double-click launch the default app. You can browse a verified
 preview offline without installing or licensing the Logix Designer SDK.
 
-The backend captures at most 2,048 files and 10 MiB from the sibling
+The backend captures at most 2,048 files and 300 MB in total from the sibling
 `.preview` folder. It checks the publisher signature, file inventory, and ACD
 digest. The viewer adapts the verified immutable snapshot to Ladder Visualizer's
 metadata index. The common PLC shell provides a collapsible organizer and
@@ -810,12 +865,13 @@ remain available.
 
 ## Read-only text viewer
 
-`TextViewer` owns backend reads, the existing 10 MB size limit, caching and the
+`TextViewer` owns backend reads, caching and the
 working-file subscription. It lazily loads `CodeMirrorTextViewer` when text is
 needed, including full-file L5X Raw. PLC comparison originals use the same editor
 with captured text and do not invoke these file readers. The adapter in
 `components/text/read-only-editor.ts` owns editor creation, plain-text
-configuration, updates, and disposal. Text diffs continue to use their existing renderer.
+configuration, updates, and disposal. The text diff table handles small patches. Large patches and patches the table
+parser cannot read use the same editor with the complete original Git patch.
 
 The editor renders a viewport plus a buffer, shows line numbers, and leaves
 wrapping off. It uses app theme variables and observes its container through
@@ -848,7 +904,7 @@ behavioral tests; they do not establish desktop layout or performance.
 
 For desktop acceptance, compare the preceding table renderer and CodeMirror in
 the actual Wails WebView using a representative L5X file, a many-line file just
-under 10 MB and a long-line file. Record file bytes/lines/longest line, machine,
+under 150 MB and a long-line file. Record file bytes/lines/longest line, machine,
 OS, WebView and build versions. Measure cold open, cached reopen, Pretty/Raw
 switching, scrolling and external refresh. Record rendered line counts and long
 tasks. If the runtime lacks Long Tasks API support, record that limitation.

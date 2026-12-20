@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -21,7 +23,7 @@ import (
 // A working comparison always uses the last snapshot and the current file, never the index.
 type FileComparisonRequest struct {
 	WatchLeaseID string `json:"watchLeaseId,omitempty"`
-	Kind         string `json:"kind"` // working, commit, refs
+	Kind         string `json:"kind"` // working, commit, refs, local-merge
 	Path         string `json:"path"`
 	OldPath      string `json:"oldPath"`
 	Status       string `json:"status"`
@@ -31,11 +33,13 @@ type FileComparisonRequest struct {
 
 // ComparisonRevision distinguishes readable empty files, proven absence, and failed reads.
 type ComparisonRevision struct {
+	gitMode    string               // Preserve the saved mode when diffing private copies of the bytes.
 	SourceKind ComparisonSourceKind `json:"sourceKind"`
 	State      string               `json:"state"` // present, absent, unavailable
 	Path       string               `json:"path"`
 	Revision   string               `json:"revision"`
 	Content    string               `json:"content"`
+	Binary     *FileBase64Result    `json:"binary,omitempty"`
 	Error      string               `json:"error"`
 }
 
@@ -98,6 +102,15 @@ func (g *GitService) comparisonCommit(ctx context.Context, repoPath, ref string)
 
 func (g *GitService) comparisonPair(ctx context.Context, repoPath string, request FileComparisonRequest) (old, current string, err error) {
 	switch request.Kind {
+	case "local-merge":
+		for _, ref := range []string{request.OldRef, request.NewRef} {
+			_, err := hex.DecodeString(ref)
+			if (len(ref) != 40 && len(ref) != 64) || err != nil ||
+				!g.comparisonGit(ctx, repoPath, "rev-parse", "--verify", "--end-of-options", ref+"^{tree}").Success {
+				return "", "", fmt.Errorf("unavailable merge version")
+			}
+		}
+		return request.OldRef, request.NewRef, nil
 	case "working":
 		old, err = g.comparisonCommit(ctx, repoPath, "HEAD")
 		if err != nil {
@@ -139,7 +152,52 @@ func (g *GitService) comparisonPair(ctx context.Context, repoPath string, reques
 	}
 }
 
+func parseComparisonFileList(output string) ([]FileStatus, error) {
+	files := []FileStatus{}
+	records := strings.Split(output, "\x00")
+	for i := 0; i < len(records) && records[i] != ""; {
+		code := records[i]
+		i++
+		if i >= len(records) || records[i] == "" {
+			return nil, fmt.Errorf("invalid file list")
+		}
+		name := records[i]
+		i++
+		file := FileStatus{Path: name, Status: "modified"}
+		switch code[0] {
+		case 'A':
+			file.Status = "added"
+		case 'D':
+			file.Status = "deleted"
+		case 'R', 'C':
+			if i >= len(records) || records[i] == "" {
+				return nil, fmt.Errorf("invalid file list")
+			}
+			file.OldPath, file.Path = name, records[i]
+			i++
+			if code[0] == 'R' {
+				file.Status = "renamed"
+			} else {
+				file.Status = "copied"
+			}
+		}
+		file.Name = filepath.Base(file.Path)
+		files = append(files, file)
+	}
+	return files, nil
+}
+
 func (g *GitService) comparisonFiles(ctx context.Context, repoPath, old, current string) ([]FileStatus, error) {
+	return g.comparisonFilesForRequest(ctx, repoPath, old, current, FileComparisonRequest{})
+}
+
+func (g *GitService) comparisonFilesForRequest(ctx context.Context, repoPath, old, current string, request FileComparisonRequest) ([]FileStatus, error) {
+	return g.comparisonFileCandidates(ctx, repoPath, old, current, request, nil)
+}
+
+// Only the ACD capture may defer checking ordinary modifications. Discovery
+// still resolves deletions, untracked files and rename pairs immediately.
+func (g *GitService) comparisonFileCandidates(ctx context.Context, repoPath, old, current string, request FileComparisonRequest, pending *acdBlobChecks) ([]FileStatus, error) {
 	if !g.runner.localRead {
 		read, err := g.forLocalRead(ctx, repoPath)
 		if err != nil {
@@ -149,7 +207,7 @@ func (g *GitService) comparisonFiles(ctx context.Context, repoPath, old, current
 		if err := read.captureReadPolicy(ctx, repoPath, current == ""); err != nil {
 			return nil, err
 		}
-		files, err := read.comparisonFiles(ctx, repoPath, old, current)
+		files, err := read.comparisonFileCandidates(ctx, repoPath, old, current, request, pending)
 		if err == nil && !read.comparisonPolicyUnchanged(ctx, repoPath) {
 			return nil, fmt.Errorf("comparison policy changed")
 		}
@@ -162,7 +220,13 @@ func (g *GitService) comparisonFiles(ctx context.Context, repoPath, old, current
 	}
 	files := []FileStatus{}
 	if old != "" {
-		args := []string{"diff", "--no-ext-diff", "--name-status", "-z", "-M", old}
+		renames := "-M"
+		if request.Kind == "local-merge" && (request.Status == "added" || request.Status == "deleted") {
+			// A reviewed addition or deletion can share bytes with a separate
+			// conflict. Never let similarity turn that absent side into a rename.
+			renames = "--no-renames"
+		}
+		args := []string{"diff", "--no-ext-diff", "--name-status", "-z", renames, old}
 		if current != "" {
 			// Both explicit trees are immutable metadata; reporting a gitlink
 			// OID change does not inspect its working directory.
@@ -172,35 +236,10 @@ func (g *GitService) comparisonFiles(ctx context.Context, repoPath, old, current
 		if !result.Success {
 			return nil, fmt.Errorf("unavailable file list")
 		}
-		records := strings.Split(result.Stdout, "\x00")
-		for i := 0; i < len(records) && records[i] != ""; {
-			code := records[i]
-			i++
-			if i >= len(records) || records[i] == "" {
-				return nil, fmt.Errorf("invalid file list")
-			}
-			name := records[i]
-			i++
-			file := FileStatus{Path: name, Status: "modified"}
-			switch code[0] {
-			case 'A':
-				file.Status = "added"
-			case 'D':
-				file.Status = "deleted"
-			case 'R', 'C':
-				if i >= len(records) || records[i] == "" {
-					return nil, fmt.Errorf("invalid file list")
-				}
-				file.OldPath, file.Path = name, records[i]
-				i++
-				if code[0] == 'R' {
-					file.Status = "renamed"
-				} else {
-					file.Status = "copied"
-				}
-			}
-			file.Name = filepath.Base(file.Path)
-			files = append(files, file)
+		var err error
+		files, err = parseComparisonFileList(result.Stdout)
+		if err != nil {
+			return nil, err
 		}
 	} else if current != "" {
 		result := g.comparisonGit(ctx, repoPath, "ls-tree", "-r", "--name-only", "-z", current)
@@ -251,6 +290,9 @@ func (g *GitService) comparisonFiles(ctx context.Context, repoPath, old, current
 		if err != nil {
 			return nil, err
 		}
+		if pending != nil {
+			pending.pointers = pointers
+		}
 		// Git can report a staged deletion while the same path still exists as
 		// an untracked file. Establish its current source before calling it removed.
 		net := files[:0]
@@ -277,8 +319,12 @@ func (g *GitService) comparisonFiles(ctx context.Context, repoPath, old, current
 		files = net
 		net = files[:0]
 		for _, file := range files {
-			if file.Status == "modified" && oldBlobs[file.Path] != "" && g.matchesComparisonBlob(ctx, repoPath, file.Path, oldBlobs[file.Path], pointers) {
-				continue
+			if oid := oldBlobs[file.Path]; file.Status == "modified" && oid != "" {
+				if pending != nil && pending.eligible[file.Path] && (file.Path == pending.source || pointers[oid].data == nil) {
+					pending.blobs[file.Path] = oid
+				} else if g.matchesComparisonBlob(ctx, repoPath, file.Path, oid, pointers) {
+					continue
+				}
 			}
 			net = append(net, file)
 		}
@@ -388,24 +434,26 @@ func (g *GitService) matchesComparisonBlob(ctx context.Context, repoPath, name, 
 	}
 	ctx, cancel := context.WithTimeout(ctx, g.runner.Timeout)
 	defer cancel()
+	// A hydrated payload can match without Git conversion. On a mismatch,
+	// rewind the same checked descriptor for path-specific conversion.
+	if stored, ok := pointers[oid]; ok && stored.digest.SizeBytes == opened.Size() {
+		actual, err := acdpair.Hash(previewContextReader{ctx: ctx, r: file})
+		if err != nil || ctx.Err() != nil {
+			return false
+		}
+		if actual == stored.digest {
+			return true
+		}
+		if _, err := file.Seek(0, io.SeekStart); err != nil {
+			return false
+		}
+	}
 	var stdout, stderr bytes.Buffer
 	result := g.runner.runWithInput(ctx, repoPath, file, &stdout, &stderr, GitPath(), "hash-object", "--path="+name, "--stdin")
-	if result.Success && strings.TrimSpace(stdout.String()) == oid {
-		return true
-	}
-	stored, ok := pointers[oid]
-	pointer := stored.digest
-	if !ok || pointer.SizeBytes != info.Size() {
-		return false
-	}
-	if _, err := file.Seek(0, io.SeekStart); err != nil {
-		return false
-	}
-	actual, err := acdpair.Hash(previewContextReader{ctx: ctx, r: file})
-	return err == nil && actual == pointer
+	return result.Success && ctx.Err() == nil && strings.TrimSpace(stdout.String()) == oid
 }
 
-func (g *GitService) comparisonRevision(ctx context.Context, repoPath, name, revision string, working bool) ComparisonRevision {
+func (g *GitService) comparisonRevision(ctx context.Context, repoPath, name, revision string, working, directoryIsAbsent bool) ComparisonRevision {
 	ctx, cancel := context.WithTimeout(ctx, g.runner.Timeout)
 	defer cancel()
 	result := ComparisonRevision{SourceKind: ComparisonSourceUnavailable, State: "unavailable", Path: name, Revision: revision,
@@ -430,12 +478,11 @@ func (g *GitService) comparisonRevision(ctx context.Context, repoPath, name, rev
 			return result
 		}
 		defer file.Close()
-		data, err := io.ReadAll(io.LimitReader(file, maxTextViewerSize+1))
+		data, err := readViewerBytes(previewContextReader{ctx: ctx, r: file}, info.Size())
 		if err != nil {
-			return result
-		}
-		if len(data) > maxTextViewerSize {
-			result.Error = "This file exceeds the 10 MB text viewer limit. Open it in the default app to inspect it."
+			if err == errViewerTooLarge {
+				result.Error = err.Error()
+			}
 			return result
 		}
 		if _, pointer, pointerErr := acdpair.LFSPointer(data); pointer && pointerErr == nil {
@@ -462,20 +509,30 @@ func (g *GitService) comparisonRevision(ctx context.Context, repoPath, name, rev
 	}
 	header, path, ok := strings.Cut(strings.TrimSuffix(entry.Stdout, "\x00"), "\t")
 	fields := strings.Fields(header)
-	if !ok || path != name || len(fields) != 3 || fields[1] != "blob" || fields[0] == "120000" {
+	if !ok || path != name || len(fields) != 3 {
+		return result
+	}
+	// The file list proves this side lacks the selected file. A directory
+	// at the same path belongs to its own rows, never to the file patch.
+	if directoryIsAbsent && fields[1] == "tree" && fields[0] == "040000" {
+		result.State, result.Error, result.SourceKind = "absent", "", ComparisonSourceAbsent
+		return result
+	}
+	if fields[1] != "blob" || fields[0] == "120000" {
 		return result
 	}
 	content, sourceKind, readErr := g.comparisonCheckoutContent(ctx, repoPath, revision, name, fields[2])
 	result.SourceKind = sourceKind
 	if readErr != nil {
-		if readErr.Error() == "text limit" {
-			result.Error = "This file exceeds the 10 MB text viewer limit. Open it in the default app to inspect it."
+		if readErr == errViewerTooLarge {
+			result.Error = errViewerTooLarge.Error()
 		}
 		if readErr.Error() == "LFS payload is unavailable" {
 			result.Error = "This file's content is unavailable. Download the project files, then reload."
 		}
 		return result
 	}
+	result.gitMode = fields[0]
 	result.State, result.Content, result.Error = "present", string(content), ""
 	return result
 }
@@ -488,6 +545,7 @@ func (g *GitService) captureFileComparison(ctx context.Context, repoPath string,
 		return failedFileCapture("The project files could not be checked. Refresh the project and try again.")
 	}
 	g = read
+	g.runner.exactObjects = request.Kind == "local-merge"
 	defer g.closeLocalRead()
 	const retry = "The project changed while the comparison loaded. Reload to compare the current files."
 	name, err := comparisonPath(repoPath, request.Path)
@@ -520,7 +578,7 @@ func (g *GitService) captureFileComparison(ctx context.Context, repoPath string,
 		return failedFileCapture("The saved versions could not be read. Refresh the project and try again.")
 	}
 	watchFence.capturedPair(old, current)
-	files, err := g.comparisonFiles(ctx, repoPath, old, current)
+	files, err := g.comparisonFilesForRequest(ctx, repoPath, old, current, request)
 	if err != nil {
 		if errors.Is(err, errComparisonFilterScope) {
 			return failedFileCapture(comparisonFilterScopeNotice)
@@ -577,8 +635,8 @@ func (g *GitService) captureFileComparison(ctx context.Context, repoPath string,
 		watchFence.capturedInput("discovery", comparisonSubjectIdentity(previous, currentName, status, false))
 	}
 	result := FileComparisonCapture{Files: capturedFiles,
-		OldRevision: g.comparisonRevision(ctx, repoPath, previous, old, false),
-		NewRevision: g.comparisonRevision(ctx, repoPath, currentName, current, request.Kind == "working")}
+		OldRevision: g.comparisonRevision(ctx, repoPath, previous, old, false, request.Kind == "local-merge" && status == "added"),
+		NewRevision: g.comparisonRevision(ctx, repoPath, currentName, current, request.Kind == "working", request.Kind == "local-merge" && status == "deleted")}
 	if request.Kind == "working" {
 		watchFence.capturedRevision(repoPath, result.NewRevision)
 	}
@@ -607,11 +665,11 @@ func (g *GitService) captureFileComparison(ctx context.Context, repoPath string,
 	if err != nil || checkOld != old || checkCurrent != current {
 		return failedFileCapture(retry)
 	}
-	checkFiles, err := g.comparisonFiles(ctx, repoPath, old, current)
+	checkFiles, err := g.comparisonFilesForRequest(ctx, repoPath, old, current, request)
 	if err != nil || !reflect.DeepEqual(files, checkFiles) {
 		return failedFileCapture(retry)
 	}
-	if request.Kind == "working" && result.NewRevision != g.comparisonRevision(ctx, repoPath, currentName, "", true) {
+	if request.Kind == "working" && result.NewRevision != g.comparisonRevision(ctx, repoPath, currentName, "", true, false) {
 		return failedFileCapture(retry)
 	}
 	if result.OldRevision.State == "absent" && result.NewRevision.State == "present" {
@@ -626,6 +684,19 @@ func (g *GitService) captureFileComparison(ctx context.Context, repoPath string,
 	if !g.comparisonPolicyUnchanged(ctx, repoPath) {
 		return failedFileCapture(retry)
 	}
+	// Preserve binary bytes across JSON using the same verified local read.
+	// A later revision read could fetch LFS content or run project filters.
+	if ext := strings.ToLower(filepath.Ext(currentName)); request.Kind == "local-merge" && (imageDiffExtensions[ext] || ext == ".pdf") {
+		for _, side := range []*ComparisonRevision{&result.OldRevision, &result.NewRevision} {
+			if side.State == "present" {
+				side.Binary = &FileBase64Result{
+					Success: true, Data: base64.StdEncoding.EncodeToString([]byte(side.Content)),
+					Size: int64(len(side.Content)), MimeType: mimeTypeFromExt(filepath.Ext(side.Path)),
+				}
+				side.Content = ""
+			}
+		}
+	}
 	result.FileDiff = g.capturedTextPatches(ctx, []capturedPatchInput{{old: result.OldRevision, current: result.NewRevision, status: status}})[0]
 	if !g.comparisonPolicyUnchanged(ctx, repoPath) {
 		return failedFileCapture(retry)
@@ -633,7 +704,7 @@ func (g *GitService) captureFileComparison(ctx context.Context, repoPath string,
 	identity, _ := json.Marshal(struct {
 		Old, New ComparisonRevision
 		Files    []FileStatus
-	}{result.OldRevision, result.NewRevision, capturedFiles})
+	}{revisionIdentity(result.OldRevision), revisionIdentity(result.NewRevision), capturedFiles})
 	result.Identity = fmt.Sprintf("%x", sha256.Sum256(identity))
 	result.WatchBaseline, err = watchFence.finish(ctx)
 	if err != nil || ctx.Err() != nil {
@@ -667,4 +738,25 @@ func comparisonUsesExplicitSource(request FileComparisonRequest, files []FileSta
 		}
 	}
 	return false
+}
+
+// Hash large inputs before serializing the identity. Never build an extra
+// JSON copy of both complete originals just to fingerprint a comparison.
+func viewerDigest(value string) string {
+	if value == "" {
+		return ""
+	}
+	h := sha256.New()
+	_, _ = io.CopyN(h, strings.NewReader(value), int64(len(value)))
+	return fmt.Sprintf("%x", h.Sum(nil))
+}
+
+func revisionIdentity(rev ComparisonRevision) ComparisonRevision {
+	rev.Content = viewerDigest(rev.Content)
+	if rev.Binary != nil {
+		binary := *rev.Binary
+		binary.Data = viewerDigest(binary.Data)
+		rev.Binary = &binary
+	}
+	return rev
 }

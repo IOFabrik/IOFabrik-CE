@@ -290,7 +290,7 @@ if ! $SKIP_PACKAGE; then
         # Copy icon and Info.plist
         cp build/darwin/icons.icns "${APP_DIR}/Contents/Resources/"
         cp build/darwin/Info.plist "${APP_DIR}/Contents/"
-        cp License.md License.enterprise.md "${APP_DIR}/Contents/Resources/"
+        cp LICENSE "${APP_DIR}/Contents/Resources/"
 
         # Bundle Git and Git LFS
         for dep_arch in arm64 amd64; do
@@ -325,7 +325,7 @@ if ! $SKIP_PACKAGE; then
             # Copy icon and Info.plist
             cp build/darwin/icons.icns "${APP_DIR}/Contents/Resources/"
             cp build/darwin/Info.plist "${APP_DIR}/Contents/"
-            cp License.md License.enterprise.md "${APP_DIR}/Contents/Resources/"
+            cp LICENSE "${APP_DIR}/Contents/Resources/"
 
             # Bundle git
             dep_dir="${DEPS_DIR}/darwin-${arch}"

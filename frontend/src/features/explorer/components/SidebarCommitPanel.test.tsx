@@ -10,7 +10,6 @@ const { layoutStore, integrationStore, repoStore } = vi.hoisted(() => ({
   },
   layoutStore: {
     openExplorerTab: vi.fn(),
-    openExplorerMergeModal: vi.fn(),
     showChangeRequestPreviewFiles: false,
   },
   integrationStore: {
@@ -57,6 +56,7 @@ import SidebarCommitPanel from './SidebarCommitPanel';
 import type { FileStatus } from '../../../context';
 
 function renderPanel({
+  onOpenMerge,
   currentBranch = 'feature/valve',
   onCommit = vi.fn().mockResolvedValue(true),
   onBranchAndCommit = vi.fn().mockResolvedValue(true),
@@ -65,6 +65,7 @@ function renderPanel({
   isCommitting = false,
   changedFiles = [{ path: 'logic/valve.L5X', name: 'valve.L5X', status: 'modified' }],
 }: {
+  onOpenMerge?: () => void;
   currentBranch?: string;
   onCommit?: (message: string, force?: boolean, paths?: string[]) => Promise<boolean>;
   onBranchAndCommit?: (branch: string, message: string, paths?: string[]) => Promise<boolean>;
@@ -75,6 +76,7 @@ function renderPanel({
 } = {}) {
   const panel = () => (
     <SidebarCommitPanel
+      onOpenMerge={onOpenMerge}
       changedFiles={changedFiles}
       onCommit={onCommit}
       onBranchAndCommit={onBranchAndCommit}
@@ -116,6 +118,27 @@ describe('SidebarCommitPanel save workflow', () => {
     };
   });
 
+  it('restores a description after Merge only on the same project and branch, until saved', async () => {
+    const onOpenMerge = vi.fn();
+    const home = renderPanel({ onOpenMerge });
+    const description = () => screen.getByLabelText('Describe changes');
+    fireEvent.change(description(), { target: { value: 'Adjust feed timing' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Merge into another branch' }));
+    expect(onOpenMerge).toHaveBeenCalledOnce();
+    home.unmount();
+    const other = renderPanel({ repoPath: '/other' });
+    expect(description()).toHaveValue('');
+    other.rerender({ repoPath: '/repo', currentBranch: 'other-branch' });
+    expect(description()).toHaveValue('');
+    other.rerender({ currentBranch: 'feature/valve' });
+    expect(description()).toHaveValue('Adjust feed timing');
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save Changes' })); });
+    expect(other.onCommit).toHaveBeenCalledWith('Adjust feed timing', false, ['logic/valve.L5X']);
+    other.unmount();
+    renderPanel();
+    expect(description()).toHaveValue('');
+  });
+
   it('saves without triggering an Update or opening a review', async () => {
     const { onCommit } = renderPanel();
 
@@ -123,7 +146,6 @@ describe('SidebarCommitPanel save workflow', () => {
 
     expect(onCommit).toHaveBeenCalledWith('Update valve timing', false, ['logic/valve.L5X']);
     expect(screen.queryByRole('checkbox', { name: 'Check for conflicts' })).not.toBeInTheDocument();
-    expect(layoutStore.openExplorerMergeModal).not.toHaveBeenCalled();
     expect(integrationStore.current.refresh).toHaveBeenCalledTimes(1);
   });
 

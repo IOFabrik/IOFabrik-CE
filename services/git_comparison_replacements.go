@@ -50,8 +50,8 @@ func (g *GitService) comparisonReplacements(ctx context.Context, repo string) (c
 	ctx, cancel := context.WithTimeout(ctx, g.runner.Timeout)
 	defer cancel()
 	var output, diagnostic comparisonPolicyBuffer
-	output.limit = maxTextViewerSize
-	diagnostic.limit = maxTextViewerSize
+	output.limit = maxComparisonMetadataBytes
+	diagnostic.limit = maxComparisonMetadataBytes
 	result := g.runner.runWithWriters(ctx, repo, &output, &diagnostic, GitPath(), "for-each-ref", "--format=%(refname)%09%(objectname)")
 	if !result.Success || diagnostic.Len() != 0 {
 		return comparisonReplacementState{}, fmt.Errorf("replacement refs are unavailable")

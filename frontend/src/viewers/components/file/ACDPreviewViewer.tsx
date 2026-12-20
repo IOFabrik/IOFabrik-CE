@@ -1,3 +1,4 @@
+import { decodeBytes } from '../shared/base64-bytes';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   indexExplodedPreview,
@@ -18,8 +19,10 @@ import type { ACDComparisonRevision, ACDPreviewFile, ACDPreviewSnapshot, ACDPrev
 import { useRepo } from '../../../context';
 import { getACDPreviewSourcePath } from '../../../domain/repo/preview-path';
 import { onEvent } from '../../../shared/runtime/events';
+import { bindPreviewRead } from '../../../shared/runtime/preview-reads';
 import { Button } from '../../../shared/ui/button';
 import LoadingState from '../../../shared/ui/LoadingState';
+import { plcParserOptions } from '../shared/plc-parser-options';
 import { isPreviewProgressFile } from '../../../shared/constants/file-utils';
 import type { ViewerProps } from '../../registry/viewer-registry';
 import { L5XNavigationTree } from '../shared/L5XEntityNavigator';
@@ -51,7 +54,7 @@ const captureFailures = {
   stale: 'The preview belongs to a different version of this ACD.',
   untrusted: 'The preview has no trusted publisher signature.',
   invalid: 'The preview files do not match the signed manifest.',
-  oversized: 'The preview exceeds the limit of 2,048 files or 10 MiB.',
+  oversized: 'This preview contains too many files or exceeds the size limit. Open the project in Logix Designer.',
   unsafe: 'The preview contains an unsafe path or file.',
   changed: 'The ACD or preview changed while it was being read.',
   unreadable: 'The ACD or preview could not be read.',
@@ -61,34 +64,30 @@ const captureFailures = {
 
 const normalizeWindowsPath = (path: string) => path.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
 
-function decodeBytes(base64: string) {
-  return Uint8Array.from(atob(base64), byte => byte.charCodeAt(0));
-}
-
 function createSource(project: string, acd: string, snapshot: ACDPreviewSnapshot, signal: AbortSignal): CapturedACDSource {
   return {
     withSignal: selectedSignal => createSource(project, acd, snapshot, AbortSignal.any([signal, selectedSignal])),
     entries: snapshot.files.map(file => ({ path: file.path, sizeBytes: file.size })),
     async readBytes(path, { offset, length }) {
-      return decodeBytes(await ReadWorkingCopyACDPreviewFile(project, acd, snapshot.snapshotId, path, offset, length).cancelOn(signal));
+      return decodeBytes(await bindPreviewRead(ReadWorkingCopyACDPreviewFile(project, acd, snapshot.snapshotId, path, offset, length), signal));
     },
     async readXmlHeader(path, maxBytes) {
-      return decodeBytes(await ReadWorkingCopyACDPreviewXMLHeader(project, acd, snapshot.snapshotId, path, maxBytes).cancelOn(signal));
+      return decodeBytes(await bindPreviewRead(ReadWorkingCopyACDPreviewXMLHeader(project, acd, snapshot.snapshotId, path, maxBytes), signal));
     },
     async readXmlMetadata(path, selectedPaths, maxBytes) {
-      return decodeBytes(await ReadWorkingCopyACDPreviewXMLMetadata(project, acd, snapshot.snapshotId, path, [...selectedPaths], maxBytes).cancelOn(signal));
+      return decodeBytes(await bindPreviewRead(ReadWorkingCopyACDPreviewXMLMetadata(project, acd, snapshot.snapshotId, path, [...selectedPaths], maxBytes), signal));
     },
     async readXmlDeclaration(path, kind, name, maxBytes) {
-      return decodeBytes(await ReadWorkingCopyACDPreviewXMLDeclaration(project, acd, snapshot.snapshotId, path, kind, name, maxBytes).cancelOn(signal));
+      return decodeBytes(await bindPreviewRead(ReadWorkingCopyACDPreviewXMLDeclaration(project, acd, snapshot.snapshotId, path, kind, name, maxBytes), signal));
     },
     async readXmlDeclarationSchema(path, kind, name, maxBytes) {
-      return decodeBytes(await ReadWorkingCopyACDPreviewXMLDeclarationSchema(project, acd, snapshot.snapshotId, path, kind, name, maxBytes).cancelOn(signal));
+      return decodeBytes(await bindPreviewRead(ReadWorkingCopyACDPreviewXMLDeclarationSchema(project, acd, snapshot.snapshotId, path, kind, name, maxBytes), signal));
     },
     async readXmlProperties(path, kind, maxBytes) {
-      return decodeBytes(await ReadWorkingCopyACDPreviewXMLProperties(project, acd, snapshot.snapshotId, path, kind, maxBytes).cancelOn(signal));
+      return decodeBytes(await bindPreviewRead(ReadWorkingCopyACDPreviewXMLProperties(project, acd, snapshot.snapshotId, path, kind, maxBytes), signal));
     },
     async readXmlSchema(path, maxBytes) {
-      return decodeBytes(await ReadWorkingCopyACDPreviewXMLSchema(project, acd, snapshot.snapshotId, path, maxBytes).cancelOn(signal));
+      return decodeBytes(await bindPreviewRead(ReadWorkingCopyACDPreviewXMLSchema(project, acd, snapshot.snapshotId, path, maxBytes), signal));
     },
   };
 }
@@ -329,7 +328,7 @@ export function CapturedACDPreview({ filePath, revision, mode, onDisplayModeChan
       try {
         const reader = capturedACDSource(revision, controller.signal, 'bytes');
         dispose = reader.dispose;
-        const index = await indexExplodedPreview(reader.source, { signal: controller.signal });
+        const index = await indexExplodedPreview(reader.source, { ...plcParserOptions, signal: controller.signal });
         const files = reader.source.entries.map(file => ({ path: file.path, size: file.sizeBytes }));
         if (!controller.signal.aborted) setLoaded({ revision, content: { files, source: reader.source, index,
           reason: index.available ? undefined : 'A generated preview is unavailable for this result.' } });
@@ -389,7 +388,7 @@ function ACDPreviewViewer({ filePath }: ViewerProps) {
     async function poll() {
       try {
         const before = baseline;
-        const observed = await getRevision().cancelOn(signal);
+        const observed = await bindPreviewRead(getRevision(), signal);
         if (!signal.aborted && before === baseline) {
           if (baseline !== undefined && observed !== baseline) invalidate();
           else baseline = observed;
@@ -434,7 +433,7 @@ function ACDPreviewViewer({ filePath }: ViewerProps) {
           return;
         }
         try {
-          const index = await indexExplodedPreview(source, { signal });
+          const index = await indexExplodedPreview(source, { ...plcParserOptions, signal });
           save({ files, source, index,
             reason: index.available ? undefined : 'This preview uses an unsupported layout.' });
         } catch {

@@ -2,6 +2,7 @@ package services
 
 import (
 	"encoding/base64"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,7 +13,8 @@ import (
 
 // FileSystemService provides file system operations
 type FileSystemService struct {
-	acdPreviews acdPreviewCache
+	acdPreviews  acdPreviewCache
+	projectWrite projectWriteGuard
 }
 
 // NewFileSystemService creates a new FileSystemService
@@ -147,12 +149,11 @@ type OpenFileResult struct {
 
 // ReadTextFileResult contains the result of reading a text file
 type ReadTextFileResult struct {
-	Success bool   `json:"success"`
-	Content string `json:"content,omitempty"`
-	Error   string `json:"error,omitempty"`
+	TooLarge bool   `json:"tooLarge,omitempty"`
+	Success  bool   `json:"success"`
+	Content  string `json:"content,omitempty"`
+	Error    string `json:"error,omitempty"`
 }
-
-const maxTextViewerSize = 10 * 1024 * 1024
 
 // ReadTextFile reads the content of a text file
 func (f *FileSystemService) ReadTextFile(path string) ReadTextFileResult {
@@ -166,33 +167,13 @@ func (f *FileSystemService) ReadTextFile(path string) ReadTextFileResult {
 		}
 	}
 
-	// Check if file exists
-	info, err := os.Stat(path)
-	if err != nil {
-		return ReadTextFileResult{
-			Success: false,
-			Error:   "File does not exist",
-		}
+	content, err := readViewerFile(path)
+	if err == errViewerTooLarge {
+		return ReadTextFileResult{TooLarge: true, Error: err.Error()}
 	}
-
-	// Check if it's a directory
-	if info.IsDir() {
-		return ReadTextFileResult{
-			Success: false,
-			Error:   "Path is a directory, not a file",
-		}
+	if os.IsNotExist(err) {
+		return ReadTextFileResult{Error: "File does not exist"}
 	}
-
-	// Limit file size to 10MB to prevent memory issues
-	if info.Size() > maxTextViewerSize {
-		return ReadTextFileResult{
-			Success: false,
-			Error:   "File is too large to display (max 10MB)",
-		}
-	}
-
-	// Read file content
-	content, err := os.ReadFile(path)
 	if err != nil {
 		return ReadTextFileResult{
 			Success: false,
@@ -246,7 +227,6 @@ func mimeTypeFromExt(ext string) string {
 // ReadFileBase64 reads a file and returns its content as base64-encoded data.
 // Useful for serving binary files (images, etc.) to the frontend webview
 // where file:// URLs are not available.
-// Limit: 50MB max file size.
 func (f *FileSystemService) ReadFileBase64(path string) ReadFileBase64Result {
 	done := LogMethod("FileSystemService.ReadFileBase64", map[string]interface{}{"path": path})
 	defer func() { done(nil, nil) }()
@@ -267,33 +247,13 @@ func (f *FileSystemService) ReadFileBase64(path string) ReadFileBase64Result {
 		}
 	}
 
-	// Check if file exists
-	info, err := os.Stat(cleanPath)
-	if err != nil {
-		return ReadFileBase64Result{
-			Success: false,
-			Error:   "File does not exist",
-		}
+	content, err := readViewerFile(cleanPath)
+	if err == errViewerTooLarge {
+		return ReadFileBase64Result{Error: err.Error()}
 	}
-
-	if info.IsDir() {
-		return ReadFileBase64Result{
-			Success: false,
-			Error:   "Path is a directory, not a file",
-		}
+	if os.IsNotExist(err) {
+		return ReadFileBase64Result{Error: "File does not exist"}
 	}
-
-	// Limit file size to 50MB
-	const maxSize = 50 * 1024 * 1024
-	if info.Size() > maxSize {
-		return ReadFileBase64Result{
-			Success: false,
-			Error:   "File is too large (max 50MB)",
-		}
-	}
-
-	// Read file content
-	content, err := os.ReadFile(cleanPath)
 	if err != nil {
 		return ReadFileBase64Result{
 			Success: false,
@@ -312,7 +272,7 @@ func (f *FileSystemService) ReadFileBase64(path string) ReadFileBase64Result {
 		Success:  true,
 		Data:     encoded,
 		MimeType: mimeType,
-		Size:     info.Size(),
+		Size:     int64(len(content)),
 	}
 }
 
@@ -336,40 +296,10 @@ func (f *FileSystemService) OpenFile(path string) OpenFileResult {
 		}
 	}
 
-	var cmd *exec.Cmd
-
-	switch runtime.GOOS {
-	case "darwin":
-		// macOS: use 'open' command
-		cmd = exec.Command("open", path)
-	case "linux":
-		// Linux: use 'xdg-open' command
-		cmd = exec.Command("xdg-open", path)
-	case "windows":
-		// Windows: use 'cmd /c start' command
-		cmd = exec.Command("cmd", "/c", "start", "", path)
-	default:
-		return OpenFileResult{
-			Success: false,
-			Error:   "Unsupported operating system",
-		}
+	if err := openAssociatedFile(path); err != nil {
+		return OpenFileResult{Error: "Could not open the file. Check its default app and try again."}
 	}
-
-	if runtime.GOOS == "windows" {
-		cmd.SysProcAttr = hideWindowAttr()
-	}
-
-	err := cmd.Start()
-	if err != nil {
-		return OpenFileResult{
-			Success: false,
-			Error:   "Failed to open file: " + err.Error(),
-		}
-	}
-
-	return OpenFileResult{
-		Success: true,
-	}
+	return OpenFileResult{Success: true}
 }
 
 // GetParentDirectory returns the parent directory of the given path
@@ -572,85 +502,22 @@ func (f *FileSystemService) CopyToClipboard(text string) OpenFileResult {
 		}
 	}
 
-	var cmd *exec.Cmd
-
-	switch runtime.GOOS {
-	case "darwin":
-		// macOS: use pbcopy
-		cmd = exec.Command("pbcopy")
-	case "linux":
-		// Linux: try xclip or xsel
-		if _, err := exec.LookPath("xclip"); err == nil {
-			cmd = exec.Command("xclip", "-selection", "clipboard")
-		} else if _, err := exec.LookPath("xsel"); err == nil {
-			cmd = exec.Command("xsel", "--clipboard", "--input")
-		} else {
-			return OpenFileResult{
-				Success: false,
-				Error:   "No clipboard tool found (install xclip or xsel)",
-			}
+	if err := copyClipboardText(text); err != nil {
+		if runtime.GOOS == "linux" && errors.Is(err, exec.ErrNotFound) {
+			return OpenFileResult{Error: "Could not copy to the clipboard. Install xclip or xsel, then try again."}
 		}
-	case "windows":
-		// Windows: use clip command
-		cmd = exec.Command("cmd", "/c", "echo|set /p="+text+"|clip")
-		cmd.SysProcAttr = hideWindowAttr()
-		// For Windows, we can just run directly without stdin
-		err := cmd.Run()
-		if err != nil {
-			return OpenFileResult{
-				Success: false,
-				Error:   "Failed to copy to clipboard: " + err.Error(),
-			}
-		}
-		return OpenFileResult{
-			Success: true,
-		}
-	default:
-		return OpenFileResult{
-			Success: false,
-			Error:   "Unsupported operating system",
-		}
+		return OpenFileResult{Error: "Could not copy to the clipboard. Try again."}
 	}
-
-	// Set up stdin pipe for the command
-	stdin, err := cmd.StdinPipe()
-	if err != nil {
-		return OpenFileResult{
-			Success: false,
-			Error:   "Failed to create pipe: " + err.Error(),
-		}
-	}
-
-	if err := cmd.Start(); err != nil {
-		return OpenFileResult{
-			Success: false,
-			Error:   "Failed to start clipboard command: " + err.Error(),
-		}
-	}
-
-	// Write the text to stdin
-	if _, err := stdin.Write([]byte(text)); err != nil {
-		return OpenFileResult{
-			Success: false,
-			Error:   "Failed to write to clipboard: " + err.Error(),
-		}
-	}
-	stdin.Close()
-
-	if err := cmd.Wait(); err != nil {
-		return OpenFileResult{
-			Success: false,
-			Error:   "Clipboard command failed: " + err.Error(),
-		}
-	}
-
-	return OpenFileResult{
-		Success: true,
-	}
+	return OpenFileResult{Success: true}
 }
 
 // MoveToTrash moves a file or directory to the system trash/recycle bin.
 func (f *FileSystemService) MoveToTrash(path string) OpenFileResult {
+	release, err := f.projectWrite.begin(filepath.Dir(path))
+	if err != nil {
+		return OpenFileResult{Error: err.Error()}
+	}
+	defer release()
 	previewRelease, previewErr := previewMutationLease(path)
 	if previewErr != nil {
 		return OpenFileResult{Error: previewErr.Error()}
@@ -673,74 +540,11 @@ func (f *FileSystemService) MoveToTrash(path string) OpenFileResult {
 		}
 	}
 
-	var cmd *exec.Cmd
-
-	switch runtime.GOOS {
-	case "darwin":
-		// macOS: coerce POSIX path to alias, then delete in Finder (moves to Trash)
-		cmd = exec.Command(
-			"osascript",
-			"-e", "on run argv",
-			"-e", "set p to POSIX file (item 1 of argv) as alias",
-			"-e", "tell application \"Finder\" to delete p",
-			"-e", "end run",
-			path,
-		)
-	case "linux":
-		// Linux: prefer gio trash, fallback to xdg-trash if available
-		if _, err := exec.LookPath("gio"); err == nil {
-			cmd = exec.Command("gio", "trash", path)
-		} else if _, err := exec.LookPath("xdg-trash"); err == nil {
-			cmd = exec.Command("xdg-trash", path)
-		} else {
-			return OpenFileResult{
-				Success: false,
-				Error:   "No trash command found (install gio or xdg-utils)",
-			}
+	if err := moveItemToTrash(path); err != nil {
+		if runtime.GOOS == "linux" && errors.Is(err, exec.ErrNotFound) {
+			return OpenFileResult{Error: "Could not move the item to the trash. Install gio or xdg-trash, then try again."}
 		}
-	case "windows":
-		// Windows: use VisualBasic FileSystem APIs to send file/folder to Recycle Bin
-		// via explicit enum values and parameter binding for robust path handling.
-		script := `& {
-			param([string]$targetPath)
-			$ErrorActionPreference = 'Stop'
-			Add-Type -AssemblyName Microsoft.VisualBasic
-			if (Test-Path -LiteralPath $targetPath -PathType Container) {
-				[Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory(
-					$targetPath,
-					[Microsoft.VisualBasic.FileIO.UIOption]::OnlyErrorDialogs,
-					[Microsoft.VisualBasic.FileIO.RecycleOption]::SendToRecycleBin
-				)
-			} else {
-				[Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile(
-					$targetPath,
-					[Microsoft.VisualBasic.FileIO.UIOption]::OnlyErrorDialogs,
-					[Microsoft.VisualBasic.FileIO.RecycleOption]::SendToRecycleBin
-				)
-			}
-		}`
-		cmd = exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script, path)
-	default:
-		return OpenFileResult{
-			Success: false,
-			Error:   "Unsupported operating system",
-		}
+		return OpenFileResult{Error: "Could not move the item to the trash. Check its permissions and try again."}
 	}
-
-	if runtime.GOOS == "windows" {
-		cmd.SysProcAttr = hideWindowAttr()
-	}
-
-	if output, err := cmd.CombinedOutput(); err != nil {
-		errMsg := strings.TrimSpace(string(output))
-		if errMsg == "" {
-			errMsg = err.Error()
-		}
-		return OpenFileResult{
-			Success: false,
-			Error:   "Failed to move to trash: " + errMsg,
-		}
-	}
-
 	return OpenFileResult{Success: true}
 }

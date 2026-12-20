@@ -19,7 +19,9 @@ import (
 
 const (
 	maxWorkingPreviewFiles = 2048
-	maxWorkingPreviewBytes = 10 << 20
+	// Keep a full-size selected XML file plus its companion files in one
+	// bounded snapshot. Each revision owns a separate snapshot.
+	maxPreviewGroupBytes = 2 * maxViewerBytes
 )
 
 type ACDPreviewStatus string
@@ -182,6 +184,10 @@ func openWorkingPreviewDirectory(parent *os.Root, name string) (*os.Root, ACDPre
 	return dir, ACDPreviewVerified
 }
 
+func previewSizeFits(size, alreadyCaptured int64) bool {
+	return size >= 0 && size <= maxViewerBytes && size <= maxPreviewGroupBytes-alreadyCaptured
+}
+
 func scanWorkingPreview(ctx context.Context, root *os.Root, source string) previewInventory {
 	inventory := previewInventory{paths: make(map[string]fs.FileInfo), status: ACDPreviewVerified}
 	preview := acdpair.Preview(source)
@@ -247,7 +253,7 @@ func scanWorkingPreview(ctx context.Context, root *os.Root, source string) previ
 				dirs = append(dirs, full)
 				return nil
 			}
-			if len(inventory.files) >= maxWorkingPreviewFiles || info.Size() > maxWorkingPreviewBytes-rawBytes {
+			if len(inventory.files) >= maxWorkingPreviewFiles || !previewSizeFits(info.Size(), rawBytes) {
 				return previewScanFailure(ACDPreviewOversized)
 			}
 			rawBytes += info.Size()
@@ -370,7 +376,7 @@ func captureWorkingPreview(ctx context.Context, root *os.Root, source string, in
 			result.Status = previewReadStatus(err)
 			break
 		}
-		data, err := io.ReadAll(io.LimitReader(previewContextReader{ctx, file}, expected.Size()+1))
+		data, err := readViewerBytes(previewContextReader{ctx, file}, expected.Size())
 		file.Close()
 		if err != nil || int64(len(data)) != expected.Size() {
 			result.Status = ACDPreviewChanged

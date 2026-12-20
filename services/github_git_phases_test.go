@@ -76,9 +76,31 @@ func TestGitHubCreateGitPhases(t *testing.T) {
 		t.Fatal("an empty project reached GitHub")
 	}
 	runGitCmd(t, source, "commit", "--allow-empty", "-m", "fixture")
+	unsaved := filepath.Join(source, "unsaved.txt")
+	if err := os.WriteFile(unsaved, []byte("unsaved"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got := service.RepoCreateFromLocal(source, "ready", "", true, "team"); got.Success || creates.Load() != 0 {
+		t.Fatal("a project with unsaved changes reached GitHub")
+	}
+	if err := os.Remove(unsaved); err != nil {
+		t.Fatal(err)
+	}
+	runGitCmd(t, source, "switch", "--detach")
+	if got := service.RepoCreateFromLocal(source, "ready", "", true, "team"); got.Success || creates.Load() != 0 {
+		t.Fatal("a detached project reached GitHub")
+	}
+	runGitCmd(t, source, "switch", "fixture-main")
 	got := service.RepoCreateFromLocal(source, "ready", "description", true, "team")
 	if !got.Success || got.Repo.FullName != "team/ready" || !got.Repo.Private {
 		t.Fatalf("unexpected publish result %+v", got)
+	}
+	if runner.RunGit(source, "rev-parse", "--verify", "@{upstream}").Success || runGitOutput(t, dest, "for-each-ref") != "" {
+		t.Fatal("cloud setup published without confirming Sync")
+	}
+	progress := NewProgressService(newTestIntegrationService(t))
+	if result := progress.syncCurrentBranch(source, "first"); !result.Success || revParse(t, dest, "fixture-main") != revParse(t, source, "HEAD") {
+		t.Fatalf("explicit Sync did not publish the saved branch: %+v", result)
 	}
 	if upstream := runner.RunGit(source, "rev-parse", "--abbrev-ref", "@{upstream}"); !upstream.Success || strings.TrimSpace(upstream.Stdout) != "origin/fixture-main" {
 		t.Fatalf("unexpected upstream %+v", upstream)
@@ -90,8 +112,11 @@ func TestGitHubCreateGitPhases(t *testing.T) {
 	failed := filepath.Join(root, "failed")
 	runGitCmd(t, root, "clone", source, failed)
 	runGitCmd(t, failed, "remote", "remove", "origin")
-	if result := service.RepoCreateFromLocal(failed, "missing", "", true, "team"); result.Success || result.Repo.FullName != "team/missing" || !strings.Contains(result.Error, "Sync") {
-		t.Fatalf("partial publish lacked recovery %+v", result)
+	if result := service.RepoCreateFromLocal(failed, "missing", "", true, "team"); !result.Success || result.Repo.FullName != "team/missing" {
+		t.Fatalf("setup tried to publish %+v", result)
+	}
+	if result := progress.syncCurrentBranch(failed, "missing"); result.Success {
+		t.Fatal("Sync reported success with an unreachable remote")
 	}
 	if remote := runner.RunGit(failed, "config", "--get", "remote.origin.url"); strings.TrimSpace(remote.Stdout) != "https://github.com/team/missing.git" {
 		t.Fatalf("publication lost origin %+v", remote)
@@ -110,8 +135,9 @@ func TestGitHubCreateGitPhases(t *testing.T) {
 	runGitCmd(t, root, "clone", "--bare", source, bare)
 	runGitCmd(t, bare, "remote", "remove", "origin")
 	runGitCmd(t, bare, "tag", "fixture-tag")
-	if result := service.RepoCreateFromLocal(bare, "ready", "", false, ""); !result.Success || !runner.RunGit(dest, "show-ref", "--verify", "refs/tags/fixture-tag").Success {
-		t.Fatalf("bare publish did not mirror tags %+v", result)
+	beforeBare := creates.Load()
+	if result := service.RepoCreateFromLocal(bare, "ready", "", false, ""); result.Success || creates.Load() != beforeBare || runner.RunGit(dest, "show-ref", "--verify", "refs/tags/fixture-tag").Success {
+		t.Fatalf("bare repository reached GitHub %+v", result)
 	}
 
 	parent := t.TempDir()

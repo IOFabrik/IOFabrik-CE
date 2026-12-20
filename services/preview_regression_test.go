@@ -297,7 +297,11 @@ func TestPreviewUserOperationsDiscardPendingOutput(t *testing.T) {
 			writeActionFile(t, root, "notes.txt", []byte("base"))
 			runGitCmd(t, root, "add", ".")
 			runGitCmd(t, root, "commit", "-m", "Base")
-			configurePreviewSave(t, root)
+			// Configuring Save can update .gitignore. Branch switches need
+			// a clean project while the preview is running.
+			if operation == "save" {
+				configurePreviewSave(t, root)
+			}
 			branch := strings.TrimSpace(runGitOutput(t, root, "branch", "--show-current"))
 			runGitCmd(t, root, "branch", "other")
 			entered := make(chan struct{})

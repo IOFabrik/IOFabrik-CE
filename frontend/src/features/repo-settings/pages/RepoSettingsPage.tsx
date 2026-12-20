@@ -10,13 +10,9 @@ import {
   AlertTriangle, 
   Wrench, 
   HardDrive, 
-  Clock, 
-  Cloud, 
   Trash2,
   Zap,
   GitBranch,
-  RotateCcw,
-  Search,
   FileText,
   CheckCircle2,
   Plus,
@@ -31,6 +27,7 @@ import {
 import { toast } from 'sonner';
 import { REPO_SETTINGS_CATEGORIES, ICON_SIZES } from '../../../shared/constants';
 import { useLayout, useRepo } from '../../../context';
+import { useIntegrationSession } from '../../integration';
 import { 
   Button, 
   Card, 
@@ -60,24 +57,15 @@ import RewindConfirmModal from '../../../widgets/layout/RewindConfirmModal';
 import {
   GetSettings,
   UpdateBackgroundTask,
-  UpdateFetchSettings,
-  UpdateLFSSettings,
   UpdateMaintenanceSettings,
   RunTaskNow,
   GetTaskStatuses,
   DiagnoseRepository,
-  RemoveStaleLocks,
-  AbortMerge,
-  AbortCherryPick,
   RepairRepository,
   ResetToDefaults,
   RecoverFromDetachedHead,
 } from '../../../../bindings/iofabrik/services/repositorysettingsservice';
 import {
-  AbortRevert,
-  AbortBisect,
-  AbortAM,
-  AbortCurrentOperation,
   GetRemoteURL,
 } from '../../../../bindings/iofabrik/services/gitservice';
 import {
@@ -114,19 +102,6 @@ interface TaskStatuses {
   [key: string]: TaskStatus | null;
 }
 
-interface FetchSettings {
-  fetchAllRemotes: boolean;
-  pruneStaleBranches: boolean;
-  fetchTags: boolean;
-}
-
-interface LFSSettings {
-  autoFetch: boolean;
-  fetchRecentDays: number;
-  autoPrune: boolean;
-  pruneKeepDays: number;
-}
-
 interface MaintenanceSettings {
   commitGraph: boolean;
   packRefs: boolean;
@@ -134,11 +109,7 @@ interface MaintenanceSettings {
 }
 
 interface RepoSettings {
-  fetchTask?: TaskConfig;
-  lfsFetchTask?: TaskConfig;
   maintenanceTask?: TaskConfig;
-  fetchSettings?: FetchSettings;
-  lfsSettings?: LFSSettings;
   maintenanceSettings?: MaintenanceSettings;
   [key: string]: unknown;
 }
@@ -146,13 +117,6 @@ interface RepoSettings {
 interface DiagnosticsResult {
   issues?: string[];
   suggestions?: string[];
-  hasStaleLocks?: boolean;
-  hasMergeConflict?: boolean;
-  hasRebaseInProgress?: boolean;
-  hasCherryPickInProgress?: boolean;
-  hasRevertInProgress?: boolean;
-  hasBisectInProgress?: boolean;
-  hasAMInProgress?: boolean;
   isDetachedHead?: boolean;
 }
 
@@ -289,27 +253,6 @@ const IntervalInput = memo(function IntervalInput({
 });
 
 // ============================================================================
-// Future Scope Wrapper - Greys out non-functional settings
-// ============================================================================
-const FutureScopeWrapper = memo(function FutureScopeWrapper({ 
-  children, 
-  label = 'Coming Soon' 
-}: { children: React.ReactNode; label?: string }): JSX.Element {
-  return (
-    <div className="relative">
-      <div className="opacity-40 pointer-events-none select-none">
-        {children}
-      </div>
-      <div className="absolute top-3 right-3 z-10">
-        <Badge variant="outline" className="text-xs bg-theme-surface border-amber-500/50 text-amber-400 pointer-events-auto">
-          {label}
-        </Badge>
-      </div>
-    </div>
-  );
-});
-
-// ============================================================================
 // Background Task Card - Reusable component for scheduled tasks
 // ============================================================================
 const BackgroundTaskCard = memo(function BackgroundTaskCard({
@@ -389,152 +332,7 @@ const BackgroundTaskCard = memo(function BackgroundTaskCard({
 });
 
 // ============================================================================
-// Remote Sync Settings Panel
-// Combines: Auto-fetch background task + Fetch options
-// ============================================================================
-const RemoteSyncPanel = memo(function RemoteSyncPanel({ settings, onUpdate, repoPath }: PanelProps): JSX.Element {
-  const [taskStatuses, setTaskStatuses] = useState<TaskStatuses>({});
-  const [runningTask, setRunningTask] = useState<BackgroundTaskType | null>(null);
-
-  const fetchSettings: FetchSettings = settings.fetchSettings || { 
-    fetchAllRemotes: true, 
-    pruneStaleBranches: true, 
-    fetchTags: true 
-  };
-
-  const fetchStatuses = useCallback(async (): Promise<void> => {
-    try {
-      const statuses = await GetTaskStatuses();
-      setTaskStatuses((statuses || {}) as TaskStatuses);
-    } catch (err) {
-      console.error('Failed to fetch task statuses:', err);
-    }
-  }, []);
-
-  useEffect(() => {
-    fetchStatuses();
-    const interval = setInterval(fetchStatuses, 10000);
-    return () => clearInterval(interval);
-  }, [fetchStatuses]);
-
-  const handleTaskToggle = async (taskType: BackgroundTaskType, enabled: boolean): Promise<void> => {
-    try {
-      const taskKey = 'fetchTask';
-      const currentConfig = settings[taskKey] as TaskConfig | undefined || { enabled: false, intervalMinutes: 5 };
-      await UpdateBackgroundTask(repoPath, taskType, {
-        ...currentConfig,
-        enabled,
-      });
-      onUpdate();
-      toast.success(`Auto-sync ${enabled ? 'enabled' : 'disabled'}`);
-    } catch (err) {
-      const errorMessage = err instanceof Error ? err.message : 'Unknown error';
-      toast.error(`Failed to update: ${errorMessage}`);
-    }
-  };
-
-  const handleIntervalChange = async (taskType: BackgroundTaskType, intervalMinutes: number): Promise<void> => {
-    try {
-      const taskKey = 'fetchTask';
-      const currentConfig = settings[taskKey] as TaskConfig | undefined || { enabled: true, intervalMinutes };
-      await UpdateBackgroundTask(repoPath, taskType, {
-        ...currentConfig,
-        intervalMinutes,
-      });
-      onUpdate();
-    } catch (err) {
-      const errorMessage = err instanceof Error ? err.message : 'Unknown error';
-      toast.error(`Failed to update interval: ${errorMessage}`);
-    }
-  };
-
-  const handleRunNow = async (taskType: BackgroundTaskType): Promise<void> => {
-    setRunningTask(taskType);
-    try {
-      const result = await RunTaskNow(repoPath, taskType);
-      if (result.success) {
-        toast.success('Sync completed');
-      } else {
-        toast.error(result.error || 'Sync failed');
-      }
-      fetchStatuses();
-    } catch (err) {
-      const errorMessage = err instanceof Error ? err.message : 'Unknown error';
-      toast.error(`Sync failed: ${errorMessage}`);
-    } finally {
-      setRunningTask(null);
-    }
-  };
-
-  const handleFetchSettingsChange = async (key: keyof FetchSettings, value: boolean): Promise<void> => {
-    try {
-      await UpdateFetchSettings(repoPath, {
-        ...fetchSettings,
-        [key]: value,
-      });
-      onUpdate();
-      toast.success('Sync settings updated');
-    } catch (err) {
-      const errorMessage = err instanceof Error ? err.message : 'Unknown error';
-      toast.error(`Failed to update: ${errorMessage}`);
-    }
-  };
-
-  return (
-    <div className="space-y-4">
-      {/* Auto-sync task */}
-      <BackgroundTaskCard
-        taskType={BackgroundTaskType.TaskFetchAll}
-        taskKey="fetchTask"
-        label="Auto-sync with Remote"
-        description="Automatically check for updates from the remote repository"
-        icon={Cloud}
-        defaultInterval={5}
-        settings={settings}
-        taskStatuses={taskStatuses}
-        runningTask={runningTask}
-        onToggle={handleTaskToggle}
-        onIntervalChange={handleIntervalChange}
-        onRunNow={handleRunNow}
-      />
-
-      {/* Fetch options */}
-      <Card className="bg-theme-surface">
-        <CardHeader>
-          <div className="flex items-center gap-2">
-            <Settings style={iconStyle} className="text-theme-muted" />
-            <CardTitle>Sync Options</CardTitle>
-          </div>
-          <CardDescription>Configure what gets synced from remote</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <SettingRow
-            label="Sync all remotes"
-            description="Fetch from all configured remotes, not just origin"
-            checked={fetchSettings.fetchAllRemotes}
-            onChange={(val: boolean) => handleFetchSettingsChange('fetchAllRemotes', val)}
-          />
-          <SettingRow
-            label="Clean up deleted branches"
-            description="Remove local references to branches deleted on remote"
-            checked={fetchSettings.pruneStaleBranches}
-            onChange={(val: boolean) => handleFetchSettingsChange('pruneStaleBranches', val)}
-          />
-          <SettingRow
-            label="Sync tags"
-            description="Download all tags from remote"
-            checked={fetchSettings.fetchTags}
-            onChange={(val: boolean) => handleFetchSettingsChange('fetchTags', val)}
-          />
-        </CardContent>
-      </Card>
-    </div>
-  );
-});
-
-// ============================================================================
 // Large Files (LFS) Panel
-// Combines: LFS initialization + settings + tracked patterns + background fetch
 // ============================================================================
 
 interface LFSStatusState {
@@ -555,10 +353,7 @@ interface LFSPanelState {
   isAddingPattern: boolean;
 }
 
-const LargeFilesPanel = memo(function LargeFilesPanel({ settings, onUpdate, repoPath }: PanelProps): JSX.Element {
-  const [taskStatuses, setTaskStatuses] = useState<TaskStatuses>({});
-  const [runningTask, setRunningTask] = useState<BackgroundTaskType | null>(null);
-  
+const LargeFilesPanel = memo(function LargeFilesPanel({ onUpdate, repoPath }: Pick<PanelProps, 'onUpdate' | 'repoPath'>): JSX.Element {
   // LFS status state
   const [lfsStatus, setLfsStatus] = useState<LFSStatusState>({
     isInstalled: false,
@@ -576,13 +371,6 @@ const LargeFilesPanel = memo(function LargeFilesPanel({ settings, onUpdate, repo
     isInitializing: false,
     isAddingPattern: false,
   });
-
-  const lfsSettings: LFSSettings = settings.lfsSettings || { 
-    autoFetch: true, 
-    fetchRecentDays: 7, 
-    autoPrune: false, 
-    pruneKeepDays: 30 
-  };
 
   // Check LFS installation and enabled status
   const checkLFSStatus = useCallback(async (): Promise<void> => {
@@ -625,21 +413,6 @@ const LargeFilesPanel = memo(function LargeFilesPanel({ settings, onUpdate, repo
   useEffect(() => {
     checkLFSStatus();
   }, [checkLFSStatus]);
-
-  const fetchStatuses = useCallback(async (): Promise<void> => {
-    try {
-      const statuses = await GetTaskStatuses();
-      setTaskStatuses((statuses || {}) as TaskStatuses);
-    } catch (err) {
-      console.error('Failed to fetch task statuses:', err);
-    }
-  }, []);
-
-  useEffect(() => {
-    fetchStatuses();
-    const interval = setInterval(fetchStatuses, 10000);
-    return () => clearInterval(interval);
-  }, [fetchStatuses]);
 
   // Initialize LFS for the repository
   const handleInitializeLFS = async (): Promise<void> => {
@@ -715,67 +488,6 @@ const LargeFilesPanel = memo(function LargeFilesPanel({ settings, onUpdate, repo
     } catch (err) {
       const errorMessage = err instanceof Error ? err.message : 'Unknown error';
       toast.error(`Failed to untrack pattern: ${errorMessage}`);
-    }
-  };
-
-  const handleTaskToggle = async (taskType: BackgroundTaskType, enabled: boolean): Promise<void> => {
-    try {
-      const currentConfig = settings.lfsFetchTask || { enabled: false, intervalMinutes: 10 };
-      await UpdateBackgroundTask(repoPath, taskType, {
-        ...currentConfig,
-        enabled,
-      });
-      onUpdate();
-      toast.success(`LFS auto-download ${enabled ? 'enabled' : 'disabled'}`);
-    } catch (err) {
-      const errorMessage = err instanceof Error ? err.message : 'Unknown error';
-      toast.error(`Failed to update: ${errorMessage}`);
-    }
-  };
-
-  const handleIntervalChange = async (taskType: BackgroundTaskType, intervalMinutes: number): Promise<void> => {
-    try {
-      const currentConfig = settings.lfsFetchTask || { enabled: true, intervalMinutes };
-      await UpdateBackgroundTask(repoPath, taskType, {
-        ...currentConfig,
-        intervalMinutes,
-      });
-      onUpdate();
-    } catch (err) {
-      const errorMessage = err instanceof Error ? err.message : 'Unknown error';
-      toast.error(`Failed to update interval: ${errorMessage}`);
-    }
-  };
-
-  const handleRunNow = async (taskType: BackgroundTaskType): Promise<void> => {
-    setRunningTask(taskType);
-    try {
-      const result = await RunTaskNow(repoPath, taskType);
-      if (result.success) {
-        toast.success('LFS download completed');
-      } else {
-        toast.error(result.error || 'LFS download failed');
-      }
-      fetchStatuses();
-    } catch (err) {
-      const errorMessage = err instanceof Error ? err.message : 'Unknown error';
-      toast.error(`LFS download failed: ${errorMessage}`);
-    } finally {
-      setRunningTask(null);
-    }
-  };
-
-  const handleLFSSettingsChange = async (key: keyof LFSSettings, value: boolean | number): Promise<void> => {
-    try {
-      await UpdateLFSSettings(repoPath, {
-        ...lfsSettings,
-        [key]: value,
-      });
-      onUpdate();
-      toast.success('LFS settings updated');
-    } catch (err) {
-      const errorMessage = err instanceof Error ? err.message : 'Unknown error';
-      toast.error(`Failed to update: ${errorMessage}`);
     }
   };
 
@@ -1059,81 +771,6 @@ const LargeFilesPanel = memo(function LargeFilesPanel({ settings, onUpdate, repo
           </div>
         </CardContent>
       </Card>
-
-      {/* LFS auto-download task */}
-      <BackgroundTaskCard
-        taskType={BackgroundTaskType.TaskLFSFetch}
-        taskKey="lfsFetchTask"
-        label="Auto-download Large Files"
-        description="Automatically download large files for recent work in the background"
-        icon={HardDrive}
-        defaultInterval={10}
-        settings={settings}
-        taskStatuses={taskStatuses}
-        runningTask={runningTask}
-        onToggle={handleTaskToggle}
-        onIntervalChange={handleIntervalChange}
-        onRunNow={handleRunNow}
-        futureScope
-      />
-
-      {/* LFS download options */}
-      <FutureScopeWrapper>
-        <Card className="bg-theme-surface">
-          <CardHeader>
-            <div className="flex items-center gap-2">
-              <Clock style={iconStyle} className="text-theme-muted" />
-              <CardTitle>Download Settings</CardTitle>
-            </div>
-            <CardDescription>Configure which large files to download</CardDescription>
-          </CardHeader>
-          <CardContent>
-            <IntervalInput
-              label="Download files from last"
-              value={lfsSettings.fetchRecentDays}
-              onChange={(val: number) => handleLFSSettingsChange('fetchRecentDays', val)}
-              unit="days"
-              min={1}
-              max={90}
-              disabled
-            />
-            <p className="text-theme-muted text-xs mt-1">
-              Only download large files that were modified within this time period
-            </p>
-          </CardContent>
-        </Card>
-      </FutureScopeWrapper>
-
-      {/* Storage management */}
-      <FutureScopeWrapper>
-        <Card className="bg-theme-surface">
-          <CardHeader>
-            <div className="flex items-center gap-2">
-              <Trash2 style={iconStyle} className="text-theme-muted" />
-              <CardTitle>Storage Management</CardTitle>
-            </div>
-            <CardDescription>Automatically clean up old large files to save disk space</CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-2">
-            <SettingRow
-              label="Auto-clean old files"
-              description="Automatically remove large files you haven't used recently"
-              checked={lfsSettings.autoPrune}
-              onChange={(val: boolean) => handleLFSSettingsChange('autoPrune', val)}
-              disabled
-            />
-            <IntervalInput
-              label="Keep files for at least"
-              value={lfsSettings.pruneKeepDays}
-              onChange={(val: number) => handleLFSSettingsChange('pruneKeepDays', val)}
-              unit="days"
-              min={7}
-              max={365}
-              disabled
-            />
-          </CardContent>
-        </Card>
-      </FutureScopeWrapper>
     </div>
   );
 });
@@ -1467,6 +1104,8 @@ const DetachedHeadRecovery = memo(function DetachedHeadRecovery({
 // Troubleshooting Panel
 // ============================================================================
 const TroubleshootingPanel = memo(function TroubleshootingPanel({ repoPath }: TroubleshootingPanelProps): JSX.Element {
+  const { session, openReview } = useIntegrationSession();
+  const { mergeState } = useRepo();
   const [diagnostics, setDiagnostics] = useState<DiagnosticsResult | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [isFixing, setIsFixing] = useState<boolean>(false);
@@ -1476,9 +1115,8 @@ const TroubleshootingPanel = memo(function TroubleshootingPanel({ repoPath }: Tr
     try {
       const result = await DiagnoseRepository(repoPath);
       setDiagnostics(result);
-    } catch (err) {
-      const errorMessage = err instanceof Error ? err.message : 'Unknown error';
-      toast.error(`Diagnostics failed: ${errorMessage}`);
+    } catch {
+      toast.error('Could not check this project. Reopen it and try again.');
     } finally {
       setIsLoading(false);
     }
@@ -1490,22 +1128,25 @@ const TroubleshootingPanel = memo(function TroubleshootingPanel({ repoPath }: Tr
     }
   }, [repoPath, runDiagnostics]);
 
-  const handleFix = async (
-    action: (path: string) => Promise<{ success: boolean; error?: string }>, 
-    label: string
-  ): Promise<void> => {
+  if (session) {
+    return <Button onClick={openReview}>{session.updateKind === 'restore' ? 'Resume restore' : 'Review Sync'}</Button>;
+  }
+  if (mergeState?.stuckType && mergeState.stuckType !== 'detached') {
+    return <p role="status">{mergeState.userMessage}</p>;
+  }
+
+  const handleRepair = async (): Promise<void> => {
     setIsFixing(true);
     try {
-      const result = await action(repoPath);
+      const result = await RepairRepository(repoPath);
       if (result.success) {
-        toast.success(`${label} completed`);
-        runDiagnostics();
+        toast.success('Repository repair completed');
+        void runDiagnostics();
       } else {
-        toast.error(result.error || `${label} failed`);
+        toast.error(result.error || 'Could not repair this project. Check the project and try again.');
       }
-    } catch (err) {
-      const errorMessage = err instanceof Error ? err.message : 'Unknown error';
-      toast.error(`${label} failed: ${errorMessage}`);
+    } catch {
+      toast.error('Could not confirm the repair. Check the project before trying again.');
     } finally {
       setIsFixing(false);
     }
@@ -1580,94 +1221,10 @@ const TroubleshootingPanel = memo(function TroubleshootingPanel({ repoPath }: Tr
           <CardDescription>One-click fixes for common issues</CardDescription>
         </CardHeader>
         <CardContent className="space-y-2">
-          {diagnostics?.hasStaleLocks && (
-            <Button
-              variant="outline"
-              className="w-full justify-start"
-              onClick={() => handleFix(RemoveStaleLocks, 'Remove stale locks')}
-              disabled={isFixing}
-            >
-              <Trash2 style={iconStyleSm} className="mr-2" />
-              Remove Stale Lock Files
-              <span className="ml-auto text-theme-muted text-xs">Fixes "another git process" errors</span>
-            </Button>
-          )}
-          {diagnostics?.hasMergeConflict && (
-            <Button
-              variant="outline"
-              className="w-full justify-start"
-              onClick={() => handleFix(AbortMerge, 'Abort merge')}
-              disabled={isFixing}
-            >
-              <AlertTriangle style={iconStyleSm} className="mr-2" />
-              Cancel Stuck Merge
-              <span className="ml-auto text-theme-muted text-xs">Reverts to before the merge started</span>
-            </Button>
-          )}
-          {diagnostics?.hasRebaseInProgress && (
-            <Button
-              variant="outline"
-              className="w-full justify-start"
-              onClick={() => handleFix(AbortCurrentOperation, 'Abort rebase')}
-              disabled={isFixing}
-            >
-              <AlertTriangle style={iconStyleSm} className="mr-2" />
-              Cancel Stuck Rebase
-              <span className="ml-auto text-theme-muted text-xs">Reverts to before the rebase started</span>
-            </Button>
-          )}
-          {diagnostics?.hasCherryPickInProgress && (
-            <Button
-              variant="outline"
-              className="w-full justify-start"
-              onClick={() => handleFix(AbortCherryPick, 'Abort cherry-pick')}
-              disabled={isFixing}
-            >
-              <AlertTriangle style={iconStyleSm} className="mr-2" />
-              Cancel Stuck Cherry-Pick
-              <span className="ml-auto text-theme-muted text-xs">Reverts to before the cherry-pick</span>
-            </Button>
-          )}
-          {diagnostics?.hasRevertInProgress && (
-            <Button
-              variant="outline"
-              className="w-full justify-start"
-              onClick={() => handleFix(AbortRevert, 'Abort revert')}
-              disabled={isFixing}
-            >
-              <RotateCcw style={iconStyleSm} className="mr-2" />
-              Cancel Stuck Revert
-              <span className="ml-auto text-theme-muted text-xs">Reverts to before the revert started</span>
-            </Button>
-          )}
-          {diagnostics?.hasBisectInProgress && (
-            <Button
-              variant="outline"
-              className="w-full justify-start"
-              onClick={() => handleFix(AbortBisect, 'End bisect')}
-              disabled={isFixing}
-            >
-              <Search style={iconStyleSm} className="mr-2" />
-              End Bug Search (Bisect)
-              <span className="ml-auto text-theme-muted text-xs">Exits bisect session</span>
-            </Button>
-          )}
-          {diagnostics?.hasAMInProgress && (
-            <Button
-              variant="outline"
-              className="w-full justify-start"
-              onClick={() => handleFix(AbortAM, 'Abort patch application')}
-              disabled={isFixing}
-            >
-              <FileText style={iconStyleSm} className="mr-2" />
-              Cancel Patch Application
-              <span className="ml-auto text-theme-muted text-xs">Aborts git am operation</span>
-            </Button>
-          )}
           <Button
             variant="outline"
             className="w-full justify-start"
-            onClick={() => handleFix(RepairRepository, 'Repository repair')}
+            onClick={handleRepair}
             disabled={isFixing}
           >
             <Wrench style={iconStyleSm} className="mr-2" />
@@ -1726,7 +1283,7 @@ const RenameBranchModal = memo(function RenameBranchModal({
       <DialogContent className="overflow-hidden" onKeyDown={handleKeyDown}>
         <DialogHeader className="border-b border-theme-default">
           <DialogTitle>Rename Branch</DialogTitle>
-          <DialogDescription>Update the branch name locally and on remote.</DialogDescription>
+          <DialogDescription>Rename this branch in your local project. Shared branches stay unchanged.</DialogDescription>
         </DialogHeader>
 
         <div className="px-6 py-4 space-y-4">
@@ -1756,7 +1313,7 @@ const RenameBranchModal = memo(function RenameBranchModal({
               disabled={isLoading}
             />
             <span className="text-sm text-theme-secondary">
-              I understand the risks related with renaming a branch.
+              I understand this changes the local branch name.
             </span>
           </label>
         </div>
@@ -1777,7 +1334,7 @@ const RenameBranchModal = memo(function RenameBranchModal({
 export const BranchManagementPanel = memo(function BranchManagementPanel({ repoPath }: BranchManagementPanelProps): JSX.Element {
   const { branches, refreshBranches, renameBranch, deleteBranch, projectDefaultBranch } = useRepo();
   const defaultBranch = projectDefaultBranch?.identity === 'known' ? projectDefaultBranch.effectiveBranch : '';
-  const isProtectedBranch = useCallback((branch: LocalBranchRow) => branch.name === defaultBranch || branch.upstream === `origin/${defaultBranch}`, [defaultBranch]);
+  const isProtectedBranch = useCallback((branch: LocalBranchRow) => branch.name === defaultBranch || !!branch.upstream, [defaultBranch]);
   const unknownDefaultMessage = 'Establish the default branch in Repository Settings before renaming or deleting branches.';
   const [renameOpen, setRenameOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
@@ -1788,12 +1345,14 @@ export const BranchManagementPanel = memo(function BranchManagementPanel({ repoP
   const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('asc');
 
   useEffect(() => {
-    if (!defaultBranch || (selectedBranch && isProtectedBranch(selectedBranch))) {
+    if (!selectedBranch) return;
+    const current = branches?.local.find(branch => branch.name === selectedBranch.name);
+    if (!defaultBranch || !current || isProtectedBranch(current) || (deleteOpen && current.isCurrent)) {
       setRenameOpen(false);
       setDeleteOpen(false);
       setSelectedBranch(null);
     }
-  }, [defaultBranch, selectedBranch, isProtectedBranch]);
+  }, [branches, defaultBranch, deleteOpen, selectedBranch, isProtectedBranch]);
 
   const TWO_WEEKS_SECONDS = 14 * 24 * 60 * 60;
 
@@ -1904,7 +1463,7 @@ export const BranchManagementPanel = memo(function BranchManagementPanel({ repoP
             Branch Management
           </CardTitle>
           <CardDescription>
-            Manage local branches and their remote-tracking metadata.
+            Rename or delete local branches that do not track a shared branch.
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -1974,7 +1533,7 @@ export const BranchManagementPanel = memo(function BranchManagementPanel({ repoP
                           variant="outline"
                           onClick={() => openRename(branch)}
                           disabled={!defaultBranch || isProtected}
-                          title={!defaultBranch ? unknownDefaultMessage : isProtected ? 'The default branch cannot be renamed' : 'Rename branch'}
+                          title={!defaultBranch ? unknownDefaultMessage : isProtected ? 'Default and tracked branches cannot be renamed' : 'Rename local branch'}
                         >
                           <Edit3 style={iconStyleSm} className="mr-1" />
                           Rename
@@ -1990,7 +1549,7 @@ export const BranchManagementPanel = memo(function BranchManagementPanel({ repoP
                             !defaultBranch
                               ? unknownDefaultMessage
                               : isProtected
-                                ? 'The default branch cannot be deleted'
+                                ? 'Default and tracked branches cannot be deleted'
                               : branch.isCurrent
                                 ? 'Current branch cannot be deleted'
                                 : 'Delete branch'
@@ -2007,7 +1566,7 @@ export const BranchManagementPanel = memo(function BranchManagementPanel({ repoP
             </TableBody>
           </Table>
           <p className="text-xs text-theme-muted mt-3">
-            {defaultBranch ? 'The default branch cannot be renamed or deleted. The current branch cannot be deleted.' : unknownDefaultMessage}
+            {defaultBranch ? 'Default and tracked branches cannot be renamed or deleted. Switch branches before deleting the current branch.' : unknownDefaultMessage}
           </p>
         </CardContent>
       </Card>
@@ -2036,8 +1595,8 @@ export const BranchManagementPanel = memo(function BranchManagementPanel({ repoP
         onConfirm={handleDeleteConfirm}
         isLoading={isDeleting}
         title={selectedBranch ? `Delete Branch '${selectedBranch.name}'?` : 'Delete Branch?'}
-        description="This will permanently delete the selected branch locally and on remote (if tracked)."
-        warningText="⚠️ This cannot be undone. Make sure the branch is no longer needed."
+        description="This permanently deletes the selected local branch. Shared branches stay unchanged."
+        warningText="You could lose work saved only on this branch. This cannot be undone."
         confirmButtonText="Delete Branch"
         confirmationWord="Delete"
       />
@@ -2050,7 +1609,7 @@ export const BranchManagementPanel = memo(function BranchManagementPanel({ repoP
 // ============================================================================
 function RepoSettingsPage(): JSX.Element {
   const { selectedRepoSettingsCategory } = useLayout();
-  const { repoPath, repoInfo, refreshRepoSettings, operationInProgress } = useRepo();
+  const { repoPath, repoInfo, operationInProgress } = useRepo();
   const [settings, setSettings] = useState<RepoSettings | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
 
@@ -2065,14 +1624,13 @@ function RepoSettingsPage(): JSX.Element {
     try {
       const result = await GetSettings(repoPath);
       setSettings(result as unknown as RepoSettings);
-      await refreshRepoSettings(repoPath);
     } catch (err) {
       console.error('Failed to load repo settings:', err);
       toast.error('Failed to load repository settings');
     } finally {
       setIsLoading(false);
     }
-  }, [repoPath, refreshRepoSettings]);
+  }, [repoPath]);
 
   useEffect(() => {
     loadSettings();
@@ -2117,10 +1675,8 @@ function RepoSettingsPage(): JSX.Element {
     switch (selectedRepoSettingsCategory) {
       case 'branch-management':
         return <BranchManagementPanel repoPath={repoPath} />;
-      case 'remote-sync':
-        return <RemoteSyncPanel settings={settings} onUpdate={loadSettings} repoPath={repoPath} />;
       case 'large-files':
-        return <LargeFilesPanel settings={settings} onUpdate={loadSettings} repoPath={repoPath} />;
+        return <LargeFilesPanel onUpdate={loadSettings} repoPath={repoPath} />;
       case 'about':
         return <AboutPanel repoPath={repoPath} repoInfo={repoInfo} />;
       case 'performance':

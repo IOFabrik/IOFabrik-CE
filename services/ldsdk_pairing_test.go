@@ -84,71 +84,37 @@ func TestPreviewVerifierIsDiagnosticAndIndependentOfLicense(t *testing.T) {
 	}
 }
 
-func TestOptionalPreviewUpdateAndSync(t *testing.T) {
-	for _, sync := range []bool{false, true} {
-		for _, invalid := range []bool{false, true} {
-			t.Run(fmt.Sprintf("sync=%v/invalid=%v", sync, invalid), func(t *testing.T) {
-				SetLDSDKLicenseProvider(func() bool { return false })
-				t.Cleanup(func() { SetLDSDKLicenseProvider(nil) })
-				repo := newFeatureBranchRepo(t)
-				remote := t.TempDir()
-				runGitCmd(t, remote, "init", "--bare")
-				runGitCmd(t, repo, "remote", "add", "origin", remote)
-				runGitCmd(t, repo, "push", "-u", "origin", "feature")
-				incoming := createTestRepo(t)
-				t.Cleanup(func() { cleanupTestRepo(t, incoming) })
-				runGitCmd(t, incoming, "fetch", repo, "feature")
-				runGitCmd(t, incoming, "checkout", "-b", "feature", "FETCH_HEAD")
-				name := "incoming.txt"
-				if invalid {
-					name = "Controller.ACD"
-				}
-				commitFileAt(t, incoming, name, "new content", "incoming change")
-				runGitCmd(t, incoming, "push", remote, "feature")
-				want := actionGit(t, incoming, "rev-parse", "HEAD")
-				SetLDSDKLicenseProvider(func() bool { return true })
-				progress := NewProgressService()
-				var success bool
-				if sync {
-					result := progress.SyncWithProgress(repo, "paired-sync", true, true)
-					success = result.Success
-				} else {
-					success = progress.PullWithProgress(repo, "paired-update").Success
-				}
-				if !success {
-					t.Fatalf("success=%v, invalid=%v", success, invalid)
-				}
-				if got := actionGit(t, repo, "rev-parse", "HEAD"); got != want {
-					t.Fatal("wrong accepted destination", got, want)
-				}
-			})
-		}
-	}
-}
-
-func TestOptionalPreviewIntegrationFinishIgnoresPreviewPairing(t *testing.T) {
-	SetLDSDKLicenseProvider(func() bool { return false })
-	t.Cleanup(func() { SetLDSDKLicenseProvider(nil) })
-	service := newTestIntegrationService(t)
-	repo := newFeatureBranchRepo(t)
-	commitFileAt(t, repo, "Controller.ACD", "external unpaired source", "external snapshot")
-	snapshot := service.prepareReadinessLegacy(repo, false)
-	if snapshot.State != integrationStateReady {
-		t.Fatal(snapshot.State, snapshot.Error)
-	}
-	session, err := service.store.load(snapshot.SessionID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	SetLDSDKLicenseProvider(func() bool { return true })
-	if result := service.FinishSession(snapshot.SessionID); !result.Success {
-		t.Fatal(result.Error)
-	}
-	if got := strings.TrimSpace(actionGit(t, repo, "rev-parse", "refs/heads/main")); got != session.ResultOID {
-		t.Fatal("destination did not accept the prepared result", got, session.ResultOID)
-	}
-	if got := actionGit(t, repo, "show", "main:Controller.ACD"); got != "external unpaired source" {
-		t.Fatal("the prepared result lost the source", got)
+func TestOptionalPreviewSync(t *testing.T) {
+	for _, invalid := range []bool{false, true} {
+		t.Run(fmt.Sprintf("invalid=%v", invalid), func(t *testing.T) {
+			SetLDSDKLicenseProvider(func() bool { return false })
+			t.Cleanup(func() { SetLDSDKLicenseProvider(nil) })
+			repo := newFeatureBranchRepo(t)
+			remote := t.TempDir()
+			runGitCmd(t, remote, "init", "--bare")
+			runGitCmd(t, repo, "remote", "add", "origin", remote)
+			runGitCmd(t, repo, "push", "-u", "origin", "feature")
+			incoming := createTestRepo(t)
+			t.Cleanup(func() { cleanupTestRepo(t, incoming) })
+			runGitCmd(t, incoming, "fetch", repo, "feature")
+			runGitCmd(t, incoming, "checkout", "-b", "feature", "FETCH_HEAD")
+			name := "incoming.txt"
+			if invalid {
+				name = "Controller.ACD"
+			}
+			commitFileAt(t, incoming, name, "new content", "incoming change")
+			runGitCmd(t, incoming, "push", remote, "feature")
+			want := actionGit(t, incoming, "rev-parse", "HEAD")
+			SetLDSDKLicenseProvider(func() bool { return true })
+			progress := NewProgressService()
+			success := progress.syncCurrentBranch(repo, "paired-sync").Success
+			if !success {
+				t.Fatalf("success=%v, invalid=%v", success, invalid)
+			}
+			if got := actionGit(t, repo, "rev-parse", "HEAD"); got != want {
+				t.Fatal("wrong accepted destination", got, want)
+			}
+		})
 	}
 }
 
@@ -172,7 +138,7 @@ func TestOptionalPreviewPushPreservesLongRunningUserHook(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(hooks, "pre-push"), []byte("#!/bin/sh\nsleep 31\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if result := NewProgressService().PushWithProgress(repo, "slow-user-hook"); !result.Success {
+	if result := NewProgressService(newTestIntegrationService(t)).syncCurrentBranch(repo, "slow-user-hook"); !result.Success {
 		t.Fatal(result.Error)
 	}
 	if actionGit(t, remote, "rev-parse", "refs/heads/feature") != actionGit(t, repo, "rev-parse", "HEAD") {
@@ -246,7 +212,7 @@ func TestOptionalPreviewGitDestinations(t *testing.T) {
 	}
 }
 
-func TestOptionalPreviewMergeContinuationAndRestore(t *testing.T) {
+func TestOptionalPreviewRestoreAfterExternalMerge(t *testing.T) {
 	repo := newFeatureBranchRepo(t)
 	commitFileAt(t, repo, "Controller.ACD", "source without preview", "source")
 	runGitCmd(t, repo, "checkout", "-b", "incoming")
@@ -262,9 +228,7 @@ func TestOptionalPreviewMergeContinuationAndRestore(t *testing.T) {
 	if !svc.GetMergeState(repo).InMerge {
 		t.Fatal("expected unfinished merge")
 	}
-	if result := svc.CompleteMerge(repo, "merge ordinary previews"); !result.Success {
-		t.Fatal(result.Error)
-	}
+	runGitCmd(t, repo, "commit", "-m", "merge ordinary previews")
 	commitFileAt(t, repo, "Controller.ACD", "newer source", "newer source edit")
 	if result := svc.RestoreFileAtCommit(repo, incoming, "Controller.ACD"); !result.Success {
 		t.Fatal(result.Error)
@@ -287,8 +251,6 @@ func TestOptionalPreviewPushPreservesUserHooks(t *testing.T) {
 			remote := t.TempDir()
 			runGitCmd(t, remote, "init", "--bare")
 			runGitCmd(t, repo, "remote", "add", "origin", remote)
-			runGitCmd(t, repo, "config", "branch.feature.remote", "origin")
-			runGitCmd(t, repo, "config", "branch.feature.merge", "refs/heads/feature")
 			hooks := filepath.Join(t.TempDir(), "custom hooks")
 			if err := os.Mkdir(hooks, 0700); err != nil {
 				t.Fatal(err)
@@ -303,7 +265,7 @@ func TestOptionalPreviewPushPreservesUserHooks(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(hooks, "pre-push"), []byte(script), 0700); err != nil {
 				t.Fatal(err)
 			}
-			if result := NewProgressService().PushWithProgress(repo, "optional-preview"); result.Success == refuse {
+			if result := NewProgressService(newTestIntegrationService(t)).syncCurrentBranch(repo, "optional-preview"); result.Success == refuse {
 				t.Fatalf("user hook refusal=%v, result=%+v", refuse, result)
 			}
 			data, err := os.ReadFile(record)

@@ -7,12 +7,13 @@ const mocks = vi.hoisted(() => ({
   GetUserProfile: vi.fn(),
   GetCommitGraph: vi.fn(),
   OpenFolderDialog: vi.fn(),
+  startDeviceFlow: vi.fn(),
 }));
 vi.mock('../../../context', () => ({ useRepo: () => mocks.repo, useLayout: () => mocks.layout }));
 vi.mock('../../../../bindings/iofabrik/services/settingsservice', () => ({ GetUserProfile: mocks.GetUserProfile }));
 vi.mock('../../../../bindings/iofabrik/services/gitservice', () => ({ GetCommitGraph: mocks.GetCommitGraph }));
 vi.mock('../../../../bindings/iofabrik/services/filedialogservice', () => ({ OpenFolderDialog: mocks.OpenFolderDialog }));
-vi.mock('../../auth/hooks/useGitHubDeviceFlow', () => ({ useGitHubDeviceFlow: () => ({ deviceFlow: { isOpen: false }, startDeviceFlow: vi.fn() }) }));
+vi.mock('../../auth/hooks/useGitHubDeviceFlow', () => ({ useGitHubDeviceFlow: () => ({ deviceFlow: { isOpen: false }, startDeviceFlow: mocks.startDeviceFlow }) }));
 vi.mock('../../auth/components/GitHubDeviceFlowModal', () => ({ default: () => null }));
 vi.mock('../components/PublishToCloudModal', () => ({ default: () => null }));
 vi.mock('./NewProjectPage', () => ({ default: ({ localOnly, prefillPath }: { localOnly: boolean; prefillPath: string }) => <p>Setup {prefillPath}: {localOnly ? 'local first snapshot' : 'cloud'}</p> }));
@@ -41,7 +42,7 @@ describe('Getting started', () => {
     expect(mocks.repo.createProject).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Set up later' }));
     expect(document.activeElement).toHaveAttribute('id', 'onboarding-snapshot');
-    expect(screen.getByRole('button', { name: 'Publish project' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Set up GitHub' })).toBeDisabled();
     fireEvent.click(screen.getByRole('button', { name: 'Continue to project' }));
     expect(mocks.layout.updateOnboarding).toHaveBeenCalledWith('active');
     expect(mocks.layout.setActiveView).toHaveBeenCalledWith('explorer');
@@ -81,6 +82,14 @@ describe('Getting started', () => {
     await screen.findByText('Local setup is complete. GitHub steps can wait.');
     fireEvent.click(screen.getByRole('button', { name: 'Check supporting tools' }));
     await waitFor(() => expect(mocks.repo.installRequiredPackages).toHaveBeenCalledWith());
+  });
+
+  it('starts GitHub sign-in without installing local tools', () => {
+    mocks.repo = { ...mocks.repo, repoPath: null, repoInfo: null, gitInstalled: false, lfsInstalled: false };
+    render(<GettingStartedPage />);
+    fireEvent.click(screen.getByRole('button', { name: 'Connect GitHub' }));
+    expect(mocks.startDeviceFlow).toHaveBeenCalledOnce();
+    expect(mocks.repo.installRequiredPackages).not.toHaveBeenCalled();
   });
 
   it('allows pausing and leaving the checklist', async () => {

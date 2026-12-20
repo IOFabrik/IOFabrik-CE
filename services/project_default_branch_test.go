@@ -331,9 +331,14 @@ func TestPersonalConfigAtomicWriteDoesNotStagePersonalFiles(t *testing.T) {
 			}
 			replaceErr := errors.New("replacement failed")
 			replaced := false
-			err = writePersonalConfigAtomic(iofabrikDirPath(repo), filepath.Join(iofabrikDirPath(repo), personalConfigFile), payload, func(source, destination string) error {
+			dir, err := os.OpenRoot(iofabrikDirPath(repo))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer dir.Close()
+			err = writePersonalConfigAtomic(dir, payload, func(source, destination string) error {
 				replaced = true
-				if _, err := os.Stat(source); err != nil {
+				if _, err := dir.Stat(source); err != nil {
 					t.Fatalf("temporary file unavailable during Save: %v", err)
 				}
 				if staged := NewGitService().AddAll(repo); !staged.Success {
@@ -350,7 +355,7 @@ func TestPersonalConfigAtomicWriteDoesNotStagePersonalFiles(t *testing.T) {
 				if failReplace {
 					return replaceErr
 				}
-				return replaceFileAtomic(source, destination)
+				return dir.Rename(source, destination)
 			})
 			if !replaced {
 				t.Fatal("atomic replacement was not exercised")

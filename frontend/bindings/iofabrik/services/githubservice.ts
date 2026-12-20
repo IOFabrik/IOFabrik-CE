@@ -166,7 +166,7 @@ export function RepoCreate(options: $models.GitHubRepoCreateOptions): $Cancellab
 }
 
 /**
- * RepoCreateFromLocal publishes an existing repository, retaining origin if its first push fails.
+ * RepoCreateFromLocal connects a project to an empty repository. Only Sync publishes saved work.
  */
 export function RepoCreateFromLocal(localPath: string, name: string, description: string, $private: boolean, owner: string): $CancellablePromise<$models.GitHubRepoCreateResult> {
     return $Call.ByID(37558460, localPath, name, description, $private, owner).then(($result: any) => {

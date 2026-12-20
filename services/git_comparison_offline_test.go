@@ -3,6 +3,7 @@ package services
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -62,7 +63,7 @@ func TestComparisonQueriesDoNotFetchPromisedBlobs(t *testing.T) {
 					t.Error("missing source objects became readable text")
 				}
 			case "LocalStatus":
-				svc.LocalStatus(clone)
+				svc.Status(clone)
 			}
 			assertComparisonNoTransfer(t, trace)
 			t.Setenv("GIT_TRACE", "")
@@ -118,7 +119,7 @@ func TestComparisonQueriesDoNotRunCleanFilters(t *testing.T) {
 						t.Error("unknown conversion must make authoritative file scope unavailable")
 					}
 				case "LocalStatus":
-					if got := svc.LocalStatus(repo); !got.HasError {
+					if got := svc.Status(repo); !got.HasError {
 						t.Error("unknown conversion must make authoritative status scope unavailable")
 					}
 				}
@@ -151,7 +152,7 @@ func TestComparisonQueriesKeepHydratedLFSIdentityWithoutFilters(t *testing.T) {
 	trace := filepath.Join(t.TempDir(), "trace")
 	t.Setenv("GIT_TRACE", trace)
 	svc := NewGitService()
-	status := svc.LocalStatus(repo)
+	status := svc.Status(repo)
 	got := svc.CaptureFileComparison(t.Context(), repo, FileComparisonRequest{Kind: "working", Path: "Controller.L5X"})
 	if status.HasError || status.HasChanges || len(status.ChangedFiles) != 0 || got.HasError || len(got.Files) != 0 {
 		t.Error("unchanged hydrated content must not become an edit")
@@ -250,8 +251,12 @@ func TestComparisonMissingHistoricalObjectsRetainsLocalWorkingRaw(t *testing.T) 
 	for _, file := range got.FileDiffs {
 		if file.File.Path == selected {
 			found = true
-			if file.OldRevision.State != "unavailable" || file.NewRevision.State != "present" || file.NewRevision.Content != string(current) || !file.FileDiff.HasError || file.FileDiff.RawDiff != "" {
-				t.Fatal("missing history invented absence or discarded local original")
+			if file.OldRevision.State != "unavailable" || file.NewRevision.State != "present" || !file.FileDiff.HasError || file.FileDiff.RawDiff != "" {
+				t.Fatal("missing history invented absence or a supported patch")
+			}
+			original := verifiedACDOriginals(got.NewRevision)[file.NewRevision.Path]
+			if file.NewRevision.Path != selected || original != base64.StdEncoding.EncodeToString(current) {
+				t.Fatal("missing history discarded the exact local original")
 			}
 		}
 	}

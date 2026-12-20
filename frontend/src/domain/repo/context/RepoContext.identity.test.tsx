@@ -6,7 +6,6 @@ import type { GitHubDeviceFlowResult } from './RepoContext.types';
 const {
   GeneratePreview,
   DetectRepo,
-  LocalStatus,
   Status,
   CommitAll,
   CommitFiles,
@@ -14,7 +13,6 @@ const {
   GetCommitGraph,
   Branches,
   GetMergeState,
-  GetConflictedFiles,
   GetAuthenticatedUser,
   GetGitVersion,
   AuthStatus,
@@ -23,7 +21,6 @@ const {
   IsLFSInstalled,
   GetPresetPatterns,
   GetRemotes,
-  GetSettings,
   InitializeLFS,
   TrackPattern,
   InitRepo,
@@ -44,7 +41,6 @@ const {
 } = vi.hoisted(() => ({
   GeneratePreview: vi.fn(),
   DetectRepo: vi.fn(),
-  LocalStatus: vi.fn(),
   Status: vi.fn(),
   CommitAll: vi.fn(),
   CommitFiles: vi.fn(),
@@ -52,7 +48,6 @@ const {
   GetCommitGraph: vi.fn(),
   Branches: vi.fn(),
   GetMergeState: vi.fn(),
-  GetConflictedFiles: vi.fn(),
   GetAuthenticatedUser: vi.fn(),
   GetGitVersion: vi.fn(),
   AuthStatus: vi.fn(),
@@ -61,7 +56,6 @@ const {
   IsLFSInstalled: vi.fn(),
   GetPresetPatterns: vi.fn(),
   GetRemotes: vi.fn(),
-  GetSettings: vi.fn(),
   InitializeLFS: vi.fn(),
   TrackPattern: vi.fn(),
   InitRepo: vi.fn(),
@@ -94,21 +88,13 @@ vi.mock('../../../../bindings/iofabrik/services/repositorysettingsservice', () =
 
 vi.mock('../services/repo-queries', () => ({
   DetectRepo,
-  LocalStatus,
   Status,
   GetCommitGraph,
   ShowCommit: vi.fn(),
   DiffWorkingRaw: vi.fn(),
   DiffCommitFileRaw: vi.fn(),
   Branches,
-  CheckBranchConflicts: vi.fn(),
-  ListMergeReviewFiles: vi.fn(),
-  DiffMergeReviewFileRaw: vi.fn(),
-  GetParentBranch: vi.fn(),
   GetMergeState,
-  GetConflictedFiles,
-  GetConflictSidesInfo: vi.fn(),
-  GetBisectState: vi.fn(),
   GetAuthenticatedUser,
   GetGitVersion,
   AuthStatus,
@@ -117,7 +103,6 @@ vi.mock('../services/repo-queries', () => ({
   IsLFSInstalled,
   GetPresetPatterns,
   GetRemotes,
-  GetSettings,
 }));
 
 vi.mock('../services/repo-commands', () => ({
@@ -136,30 +121,10 @@ vi.mock('../services/repo-commands', () => ({
   DiscardAll: vi.fn(),
   DiscardFile: vi.fn(),
   InitRepo,
-  StartMergeWithOptions: vi.fn(),
   EnsureChangeRequestSnapshotsLocal: vi.fn(),
   EnsureChangeRequestFileContent: vi.fn(),
-  ClearChangeRequestSnapshot: vi.fn(),
-  ClearChangeRequestSnapshots: vi.fn(),
-  ResolveConflictKeepOurs: vi.fn(),
-  ResolveConflictKeepTheirs: vi.fn(),
-  ResolveConflictKeepBoth: vi.fn(),
-  AbortMerge: vi.fn(),
-  CompleteMerge: vi.fn(),
-  AbortCurrentOperation: vi.fn(),
-  AbortCherryPick: vi.fn(),
-  ContinueCherryPick: vi.fn(),
-  SkipCherryPickCommit: vi.fn(),
-  AbortRevert: vi.fn(),
-  ContinueRevert: vi.fn(),
-  SkipRevertCommit: vi.fn(),
-  RevertCommit: vi.fn(),
-  AbortBisect: vi.fn(),
-  AbortAM: vi.fn(),
-  SkipAMPatch: vi.fn(),
-  CreateBranchFromDetached: vi.fn(),
-  RemoveAllStaleLocks: vi.fn(),
-  Pull: vi.fn(),
+  ReleaseChangeRequestReview: vi.fn(),
+  RecoverChangeRequestReviews: vi.fn(),
   AuthLoginStart,
   AuthLoginComplete: vi.fn(),
   AuthLoginCancel,
@@ -189,9 +154,8 @@ vi.mock('../../../../bindings/iofabrik/services/filesystemservice', () => ({
 }));
 
 vi.mock('../../../../bindings/iofabrik/services/integrationsessionservice', () => ({
-  RequiresSyncConfirmation: vi.fn().mockResolvedValue(false),
-  ListSessions: vi.fn().mockResolvedValue([]),
-  GetSessionConflicts: vi.fn().mockResolvedValue(null),
+  PrepareSync: vi.fn(),
+  GetProjectSession: vi.fn().mockResolvedValue({}),
 }));
 
 vi.mock('../polling/useStatusPolling', () => ({
@@ -234,7 +198,7 @@ import { RepoProvider, useRepo } from './RepoContext';
 import IntegrationsSettings from '../../../features/settings/components/IntegrationsSettings';
 import GitHubStatusBanner from '../../../widgets/layout/GitHubStatusBanner';
 import { GetProjectDefaultBranch, RefreshProjectDefaultBranch, SetProjectDefaultBranch } from '../../../../bindings/iofabrik/services/repositorysettingsservice';
-import { CheckoutBranch, DeleteBranch, DiscardAll, DiscardPreview, RenameBranch, RevertCommit, StartMergeWithOptions, StashAndSwitchBranch } from '../services/repo-commands';
+import { CheckoutBranch, DeleteBranch, DiscardAll, DiscardPreview, RenameBranch, StashAndSwitchBranch } from '../services/repo-commands';
 import { ProjectDefaultBranchIdentity, ProjectDefaultBranchResult } from '../../../../bindings/iofabrik/services/models';
 
 const defaultResult = (branch = 'main') => new ProjectDefaultBranchResult({
@@ -268,7 +232,6 @@ describe('RepoContext identity and GitHub authentication', () => {
     vi.mocked(StashAndSwitchBranch).mockResolvedValue({ success: true, message: '', error: '' });
     vi.mocked(DiscardPreview).mockResolvedValue({ success: true, message: '', error: '' });
 
-    LocalStatus.mockImplementation((path: string) => Status.getMockImplementation()?.(path));
     DetectRepo.mockResolvedValue({ path: '/tmp/repo', isRepo: true, branch: 'main', hasError: false });
     Status.mockResolvedValue({
       branch: 'main',
@@ -286,7 +249,6 @@ describe('RepoContext identity and GitHub authentication', () => {
     GetCommitGraph.mockResolvedValue({ hasError: false, commits: [] });
     Branches.mockResolvedValue({ hasError: false, current: 'main', local: [], remote: [] });
     GetMergeState.mockResolvedValue({ inMerge: false, inRebase: false, hasConflicts: false });
-    GetConflictedFiles.mockResolvedValue([]);
     GetGitVersion.mockResolvedValue('2.45.0');
     AuthStatus.mockResolvedValue(null);
     GetAuthenticatedUser.mockReset().mockResolvedValue({ success: false });
@@ -295,7 +257,6 @@ describe('RepoContext identity and GitHub authentication', () => {
     IsLFSInstalled.mockResolvedValue(true);
     GetPresetPatterns.mockResolvedValue([]);
     GetRemotes.mockResolvedValue(['origin']);
-    GetSettings.mockResolvedValue({ fetchSettings: { pruneStaleBranches: true, fetchTags: true } });
     InitializeLFS.mockResolvedValue({ success: true });
     TrackPattern.mockResolvedValue({ success: true });
     InitRepo.mockResolvedValue({ success: true });
@@ -313,14 +274,24 @@ describe('RepoContext identity and GitHub authentication', () => {
     StopWatching.mockResolvedValue({ success: true });
   });
 
-  it('keeps Save, switch, merge, restore, deletion, and publishing available while a preview runs', async () => {
+  it('shows GitHub setup guidance when creation may have succeeded without connecting', async () => {
+    const error = 'Check whether the empty repository already exists before retrying.';
+    RepoCreateFromLocal.mockResolvedValueOnce({ success: false, error });
+    let api: ReturnType<typeof useRepo> | null = null;
+    renderHarness(value => { api = value; });
+    await act(async () => { await api!.openRepo('/tmp/repo'); });
+    await act(async () => { expect(await api!.publishToGitHub('project', '', true)).toEqual({ success: false, error }); });
+    expect(toastMocks.error).toHaveBeenCalledWith(error, expect.any(Object));
+    expect(toastMocks.success).not.toHaveBeenCalled();
+  });
+
+  it('keeps Save, switch, file restore, deletion, and GitHub setup available while a preview runs', async () => {
     let finish!: (value: { success: boolean; error?: string }) => void;
     GeneratePreview.mockReturnValue(new Promise(resolve => { finish = resolve; }));
     GetUserProfile.mockResolvedValue({ name: 'Engineer', email: 'engineer@example.com' });
-    for (const command of [CheckoutBranch, RenameBranch, DeleteBranch, RevertCommit, DiscardAll]) {
+    for (const command of [CheckoutBranch, RenameBranch, DeleteBranch, DiscardAll]) {
       vi.mocked(command).mockResolvedValue({ success: true, message: 'ok', error: '' });
     }
-    vi.mocked(StartMergeWithOptions).mockResolvedValue({ success: true, message: 'Merged', error: 'auto_completed' });
     RepoCreateFromLocal.mockResolvedValue({ success: true });
     let api: ReturnType<typeof useRepo> | null = null;
     renderHarness(value => { api = value; });
@@ -336,11 +307,12 @@ describe('RepoContext identity and GitHub authentication', () => {
       expect(await api!.switchBranch('work')).toBe(true);
       expect(await api!.renameBranch('other', 'renamed')).toBe(true);
       expect(await api!.deleteBranch('renamed')).toBe(true);
-      expect(await api!.revertCommit('snapshot')).toBe(true);
       expect(await api!.restoreFileAtCommit('snapshot', 'Controller.ACD')).toBe(true);
-      expect(await api!.startMerge('main', 'work')).toMatchObject({ success: true });
       expect(await api!.discardAllChanges()).toBe(true);
       expect(await api!.publishToGitHub('project', '', true)).toMatchObject({ success: true });
+      expect(toastMocks.success).toHaveBeenCalledWith(
+        'Connected to project. Choose Sync to share your saved work.', expect.any(Object),
+      );
       expect(await api!.generatePreview('/tmp/repo/Other.ACD')).toBe(false);
     });
     expect(CommitFiles).toHaveBeenCalledExactlyOnceWith('/tmp/repo', 'Save during preview', ['Controller.ACD']);
@@ -375,6 +347,25 @@ describe('RepoContext identity and GitHub authentication', () => {
     expect(Status).toHaveBeenCalledWith('/tmp/repo');
     expect(api.hasRemote).toBe(true);
     expect(toastMocks.error).toHaveBeenCalledWith(error, expect.anything());
+  });
+
+  it('keeps the next project disconnected when an earlier GitHub setup finishes', async () => {
+    let finish!: (value: { success: boolean }) => void;
+    RepoCreateFromLocal.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    GetRemotes.mockResolvedValue([]);
+    DetectRepo.mockImplementation(async path => ({ path, isRepo: true, branch: 'main', hasError: false }));
+    let api!: ReturnType<typeof useRepo>;
+    renderHarness(value => { api = value; });
+    await act(async () => { await api.openRepo('/tmp/repo'); });
+    const setup = api.publishToGitHub('project', '', true);
+    await act(async () => { await api.openRepo('/tmp/other'); });
+    GetRemotes.mockImplementation(async path => path === '/tmp/repo' ? ['origin'] : []);
+    await act(async () => {
+      finish({ success: true });
+      await setup;
+    });
+    expect(api.repoPath).toBe('/tmp/other');
+    expect(api.hasRemote).toBe(false);
   });
 
   it.each(['close', 'open', 'open-folder', 'close-after-bridge-error'])('changes project context without waiting for generation with %s', async action => {

@@ -3,12 +3,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   repo: {
+    repoPath: '/project',
     progressModal: { isOpen: false, operationId: null, logs: '' }, dismissSyncProgress: vi.fn(),
     projectOpening: { status: 'ready', path: '/project' as string | null, error: null as string | null },
     openRepo: vi.fn(), closeRepo: vi.fn(),
   },
   layout: {
-    explorerMergeModalOpen: false, setExplorerMergeModalOpen: vi.fn(),
     activeView: 'explorer', setActiveView: vi.fn(), setSidebarCollapsed: vi.fn(),
     sidebarCollapsed: false, sidebarWidth: 320, timelineHeight: 160, layoutReady: true,
   },
@@ -29,7 +29,7 @@ vi.mock('./NonGitFolderPromptModal', () => ({ default: () => null }));
 vi.mock('./AdditionalPackagesModal', () => ({ default: () => null }));
 vi.mock('./GitIdentityPromptModal', () => ({ default: () => null }));
 vi.mock('./ProjectDefaultBranchModal', () => ({ default: () => null }));
-vi.mock('./DefaultBranchSyncConfirmModal', () => ({ default: () => null }));
+vi.mock('./SyncConfirmModal', () => ({ default: () => null }));
 vi.mock('./PreviewGenerationNotification', () => ({ default: () => null }));
 
 import AppLayout from './AppLayout';

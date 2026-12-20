@@ -11,62 +11,44 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
-// IntegrationSessionService preserves interrupted default-branch Sync reviews
-// in the open project. It also retains the legacy isolated preparation and
-// Finish helpers, whose save-event scheduler is not attached by the app.
-
 // IntegrationSessionChangedEvent carries a full session snapshot to the
 // frontend. Every emission is self-contained; the frontend never merges deltas.
 const IntegrationSessionChangedEvent = "integrationSession:changed"
 
-// integrationSessionOutcomeMessages is the user-facing wording for every state
-// the workflow can report. Two parts each: what happened, then a next step.
-// Locked down in Phase 0 and enforced by tests in
-// integration_session_messages_test.go.
 var integrationSessionOutcomeMessages = map[string]string{
-	integrationStateScheduled:      "Your saved work is waiting for a Sync check. Keep working until the check starts.",
-	integrationStateFetching:       "IOFabrik is checking for shared changes. Keep this project open until Sync finishes.",
-	integrationStateStarting:       "Sync is adding shared changes to your work. Keep this project open until it finishes.",
 	integrationStateNeedsDecisions: "Some files were changed in both your work and the shared project. Open Conflict Review to choose what to keep in each file.",
-	integrationStateCommitting:     "Your file decisions are complete, and IOFabrik is saving the result. Keep this project open until it finishes.",
-	integrationStateUpdated:        "Your work is saved on this computer. Choose Continue Sync to share the result.",
-	integrationStateCompleted:      "Your work is saved on this computer. You can keep working on this project as usual.",
-	integrationStateSharing:        "Sync is sharing your saved work. Keep this project open until it finishes.",
+	integrationStateReady:          "Your review is ready. Resume Sync to save the result on this computer.",
+	integrationStateUpdated:        "Your work is saved on this computer. Choose Sync to share the result.",
 	integrationStateShared:         "Sync finished successfully. You can keep working on this project as usual.",
-	integrationStateBlocked:        "Sync could not continue because this project changed. Save or discard those changes, then try Sync again.",
-	integrationStateCancelling:     "IOFabrik is cancelling Sync and restoring your work. Keep this project open until restoration finishes.",
 	integrationStateCancelled:      "Sync was cancelled, and your work was restored. Check your files before continuing.",
 	integrationStateFailed:         "Sync could not finish safely. Check your files, then try again or contact support.",
 }
 
-// integrationGit is the slice of GitService the session service needs: the
-// rules that pick the destination branch, and the conflict resolution core.
-// Keeping it narrow lets tests drive the service without the rest of GitService.
-type integrationGit interface {
-	mergeTargetRef(repoPath string) (branch string, ref string, ok bool)
-	conflictResolutionData(repoPath string, filePath string, inOperation bool) ConflictResolutionData
-	resolveConflictWithContent(repoPath string, filePath string, resolutionToken string, content string, inOperation bool) OperationResult
-	resolveConflictWithDecisions(repoPath string, filePath string, resolutionToken string, decisions []ConflictDecision, inOperation bool) OperationResult
-	resolveConflictWithStage(repoPath string, filePath string, stage int, sideName string, inOperation bool) OperationResult
-}
-
-// IntegrationSessionSnapshot is the complete state the frontend sees. It
-// deliberately carries no filesystem path: temporary workspace locations never
-// cross the Wails boundary.
+// IntegrationSessionSnapshot carries the current Sync state without filesystem paths.
 type IntegrationSessionSnapshot struct {
-	SessionID      string `json:"sessionId"`
-	State          string `json:"state"`
-	Message        string `json:"message"`
-	SourceBranch   string `json:"sourceBranch"`
-	SourceOID      string `json:"sourceOid"`
-	TargetBranch   string `json:"targetBranch"`
-	DestinationOID string `json:"destinationOid"`
-	UpdateKind     string `json:"updateKind,omitempty"`
-	Generation     uint64 `json:"generation"`
-	HasResult      bool   `json:"hasResult"`
-	Active         bool   `json:"active"`
-	Error          string `json:"error,omitempty"`
-	UpdatedAt      int64  `json:"updatedAt"`
+	RestoreOID       string         `json:"restoreOid,omitempty"`
+	Review           *SessionReview `json:"review,omitempty"`
+	Outstanding      int            `json:"outstanding"`
+	BlocksSave       bool           `json:"blocksSave"`
+	CanChoose        bool           `json:"canChoose"`
+	CanFinish        bool           `json:"canFinish"`
+	CanShare         bool           `json:"canShare"`
+	CancelAction     string         `json:"cancelAction"`
+	SessionID        string         `json:"sessionId"`
+	State            string         `json:"state"`
+	Message          string         `json:"message"`
+	SourceBranch     string         `json:"sourceBranch"`
+	SourceOID        string         `json:"sourceOid"`
+	TargetBranch     string         `json:"targetBranch"`
+	DestinationOID   string         `json:"destinationOid"`
+	UpdateKind       string         `json:"updateKind,omitempty"`
+	Generation       uint64         `json:"generation"`
+	ShareDestination string         `json:"shareDestination,omitempty"`
+	Upstream         string         `json:"upstream,omitempty"`
+	HasResult        bool           `json:"hasResult"`
+	Active           bool           `json:"active"`
+	Error            string         `json:"error,omitempty"`
+	UpdatedAt        int64          `json:"updatedAt"`
 }
 
 // integrationGitTimeout bounds every git call this service makes. Preparation
@@ -75,43 +57,21 @@ type IntegrationSessionSnapshot struct {
 const integrationGitTimeout = 5 * time.Minute
 
 type IntegrationSessionService struct {
-	app      *application.App
-	git      *CommandRunner
-	target   integrationGit
-	settings integrationSettings
-	store    *integrationSessionStore
-	bus      *RepoEventBus
+	app    *application.App
+	git    *CommandRunner
+	target *GitService
+	store  *integrationSessionStore
+	bus    *RepoEventBus
 
-	workspaceRoot string
-
-	// preparing enforces one in-flight preparation per common repository, and
-	// scheduled holds the debounce timer per repository path.
-	mu        sync.Mutex
-	preparing map[string]bool
-	scheduled map[string]*time.Timer
-
-	unsubscribe func()
-
-	// Injection points for tests.
-	debounce  time.Duration
-	afterFunc func(time.Duration, func()) *time.Timer
+	mu                   sync.Mutex
+	localMergeReviews    map[string]*localMergeDraft
+	localMergeGeneration uint64
 }
 
-func NewIntegrationSessionService(target integrationGit) *IntegrationSessionService {
-	locations := resolveDataLocations()
+func NewIntegrationSessionService(target *GitService) *IntegrationSessionService {
 	runner := NewCommandRunner()
 	runner.Timeout = integrationGitTimeout
-
-	return &IntegrationSessionService{
-		git:           runner,
-		target:        target,
-		store:         newIntegrationSessionStore(locations.IntegrationDir),
-		workspaceRoot: integrationWorkspaceRoot(locations.IntegrationDir),
-		preparing:     map[string]bool{},
-		scheduled:     map[string]*time.Timer{},
-		debounce:      integrationReadinessDebounce,
-		afterFunc:     time.AfterFunc,
-	}
+	return &IntegrationSessionService{git: runner, target: target, store: defaultIntegrationSessionStore()}
 }
 
 // SetApp sets the Wails application reference for event emission.
@@ -119,138 +79,223 @@ func (s *IntegrationSessionService) SetApp(app *application.App) {
 	s.app = app
 }
 
+// GuardProjectWrites connects ordinary project mutations to the review store.
+// The Sync and recovery runners own their own writes under the repository lock.
+//
+//wails:ignore
+func (s *IntegrationSessionService) GuardProjectWrites(files *FileSystemService, previews *PreviewGenerationService, lfs *LFSService, settings *RepositorySettingsService, cloud ...*GitHubService) {
+	if s.target != nil {
+		s.target.runner.projectWrite = s.beginProjectWrite
+	}
+	files.projectWrite = s.beginProjectWrite
+	previews.runner.projectWrite = s.beginProjectWrite
+	lfs.runner.projectWrite = s.beginProjectWrite
+	settings.runner.projectWrite = s.beginProjectWrite
+	for _, github := range cloud {
+		github.runner.projectWrite = s.beginProjectWrite
+	}
+}
+
+// One active review per common repository. A linked worktree cannot
+// operate on its sibling's review, so tell the user where to resume it.
+func activeReviewError(git gitAdminPathRunner, active integrationSession, repo string) error {
+	owner, removed := reviewLocation(git, active)
+	if removed {
+		return fmt.Errorf(removedOwnerMessage)
+	}
+	if !sameWorkingCopy(repo, owner) {
+		if _, err := os.Stat(owner); os.IsNotExist(err) {
+			return fmt.Errorf("The original working copy is unavailable. Reconnect it or close its review if it was removed.")
+		}
+		return fmt.Errorf("Open %s and finish or cancel its review before changing this project.", owner)
+	}
+	return fmt.Errorf("Finish or cancel the current review before changing this project.")
+}
+
+func (s *IntegrationSessionService) checkLockedProjectWrite(repo, identity string) error {
+	active, err := s.store.active(identity)
+	if err != nil {
+		return err
+	}
+	if active.SessionID != "" {
+		return activeReviewError(s.git, active, repo)
+	}
+	state := (&GitService{runner: s.git}).GetMergeState(repo)
+	if state.operationInProgress() {
+		if state.HasLockFile && state.UserMessage != "" {
+			return fmt.Errorf("%s", state.UserMessage)
+		}
+		return fmt.Errorf("Finish or cancel the current operation where it was started.")
+	}
+	return nil
+}
+
 // SetRepoEventBus lets a successful Finish announce that the repository moved,
-// so the conflict queue and the file watcher refresh.
+// so the project view and file watcher refresh.
 func (s *IntegrationSessionService) SetRepoEventBus(bus *RepoEventBus) {
 	s.bus = bus
 }
 
-// prepareReadinessLegacy runs an authoritative integration check for the work
-// currently checked out in repoPath.
-//
-// It returns an empty snapshot, silently, when there is no destination worth
-// checking against: a detached HEAD, an integration branch nobody merges from,
-// or a destination that exists only on the remote. Nothing has gone wrong in
-// those cases, so there is nothing to report.
-func (s *IntegrationSessionService) prepareReadinessLegacy(repoPath string, squashMerge bool) IntegrationSessionSnapshot {
-	done := LogMethod("IntegrationSessionService.PrepareReadiness", map[string]interface{}{"repoPath": repoPath, "squashMerge": squashMerge})
+// Follow an existing registration, never a lookalike checkout. An offline
+// registered owner retains its review. Only a confirmed removal can be closed.
+func reviewLocation(git gitAdminPathRunner, session integrationSession) (path string, removed bool) {
+	original := session.OpenProjectPath
+	if session.WorktreeID == "" {
+		return original, false
+	}
+	// Git keeps its administrative directory when a linked working copy moves.
+	matches := func(candidate string) bool { return reviewWorktreeID(git, candidate) == session.WorktreeID }
+	if _, err := os.Lstat(filepath.Join(original, ".git")); err == nil || !os.IsNotExist(err) {
+		if common, err := gitCommonDirPath(git, original); err == nil && sameWorkingCopy(common, session.RepositoryCommonDir) && matches(original) {
+			return original, false
+		}
+	}
+	list := git.RunGit(session.RepositoryCommonDir, "worktree", "list", "--porcelain", "-z")
+	if !list.Success || !strings.HasPrefix(list.Stdout, "worktree ") {
+		return original, false
+	}
+	for _, field := range strings.Split(list.Stdout, "\x00") {
+		candidate, ok := strings.CutPrefix(field, "worktree ")
+		if !ok {
+			continue
+		}
+		if !sameWorkingCopy(candidate, original) && matches(candidate) {
+			return candidate, false
+		}
+	}
+	// A path can be reused while a moved owner is offline. Check Git's
+	// administrative directories before treating the original as removed.
+	return original, reviewRegistrationRemoved(session)
+}
 
-	repoPath = strings.TrimSpace(repoPath)
+func reviewRegistrationRemoved(session integrationSession) bool {
+	common := session.RepositoryCommonDir
+	if id, err := previewFileIdentity(common); err != nil || id == session.WorktreeID {
+		return false
+	}
+	root := filepath.Join(common, "worktrees")
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return os.IsNotExist(err)
+	}
+	for _, entry := range entries {
+		if id, err := previewFileIdentity(filepath.Join(root, entry.Name())); err != nil || id == session.WorktreeID {
+			return false
+		}
+	}
+	return true
+}
+
+const removedOwnerMessage = "The original working copy was removed. Close this review to continue. Saved work stays on its branch."
+
+// GetProjectSession reads one record for both the project and its open review.
+// Events invalidate this snapshot. Actions recheck ownership under the write lock.
+func (s *IntegrationSessionService) GetProjectSession(repoPath string) IntegrationSessionSnapshot {
 	if repoPath == "" {
-		done(IntegrationSessionSnapshot{}, nil)
 		return IntegrationSessionSnapshot{}
 	}
-
-	mode := integrationModeRegular
-	if squashMerge {
-		mode = integrationModeSquash
+	if mergeRepositoryOverridden() {
+		return IntegrationSessionSnapshot{Error: reviewEnvironmentError, BlocksSave: true}
 	}
-	identity := repositoryLockKey(s.git, repoPath)
-	if existing, found := s.currentSession(identity); found && integrationSessionIsUsable(existing) {
-		if sessionIsDefaultSync(existing) || (existing.MergeMode == mode && s.revisionsStillMatch(existing)) {
-			return s.snapshot(existing)
-		}
+	unlock := sharedRepositoryCoordinator.lockRepo(repoPath)
+	defer unlock()
+	identity, err := repositoryIdentity(s.git, repoPath)
+	if err != nil {
+		return IntegrationSessionSnapshot{Error: reviewUnreadable, BlocksSave: true}
 	}
-	target, ok := s.resolveTarget(repoPath)
-	if !ok {
-		done(IntegrationSessionSnapshot{}, nil)
+	session, err := s.store.active(identity)
+	if err != nil {
+		return IntegrationSessionSnapshot{Error: reviewStoreUnavailable, BlocksSave: true}
+	}
+	if session.SessionID == "" {
 		return IntegrationSessionSnapshot{}
 	}
-
-	if !s.claimPreparation(identity) {
-		snapshot := IntegrationSessionSnapshot{State: integrationStatePreparing, Message: integrationSessionOutcomeMessages[integrationStatePreparing]}
-		done(snapshot, nil)
+	owner, removed := reviewLocation(s.git, session)
+	if removed {
+		session.State, session.Error = integrationStateFailed, removedOwnerMessage
+		snapshot := s.snapshot(session)
+		snapshot.Review = &SessionReview{Ended: true, Error: removedOwnerMessage, Files: []SessionReviewFile{}}
+		snapshot.CancelAction, snapshot.BlocksSave = "ended", true
 		return snapshot
 	}
-	defer s.releasePreparation(identity)
-
-	if existing, found := s.currentSession(identity); found {
-		if s.sessionMatchesTarget(existing, target, mode) && integrationSessionIsUsable(existing) {
-			snapshot := s.snapshot(existing)
-			done(snapshot, nil)
-			return snapshot
+	if !sameWorkingCopy(repoPath, owner) || !verifiedReviewOwner(s.git, session, repoPath) {
+		return IntegrationSessionSnapshot{Error: activeReviewError(s.git, session, repoPath).Error(), BlocksSave: true}
+	}
+	moved := !sameWorkingCopy(owner, session.OpenProjectPath)
+	if moved || session.editableDraft() {
+		release, err := s.store.lockWriter(identity)
+		if err != nil {
+			return IntegrationSessionSnapshot{Error: reviewActionError(err), BlocksSave: true}
 		}
-		s.replaceSession(existing)
+		defer release()
+		current, err := s.store.active(identity)
+		if err != nil || current.SessionID != session.SessionID || !verifiedReviewOwner(s.git, current, repoPath) {
+			return IntegrationSessionSnapshot{Error: reviewChanged, BlocksSave: true}
+		}
+		if moved {
+			current.OpenProjectPath = owner
+			if s.store.save(current) != nil {
+				return IntegrationSessionSnapshot{Error: reviewStoreUnavailable, BlocksSave: true}
+			}
+		}
+		session = current
 	}
-
-	session, err := s.newSession(repoPath, identity, target, mode)
-	if err != nil {
-		snapshot := s.failedSnapshot(err)
-		done(snapshot, err)
+	snapshot := s.snapshot(session)
+	snapshot.BlocksSave = true
+	if session.State == integrationStateUpdated {
+		snapshot.CanShare, snapshot.CancelAction = session.hasSyncRoute(), "saved"
+		if snapshot.CanShare {
+			if _, err := checkSyncShare(s.git, session); err != nil {
+				snapshot.CanShare, snapshot.Error = false, err.Error()
+			}
+		}
 		return snapshot
 	}
-
-	entries, err := s.prepare(&session)
-	if err != nil {
-		session.State = integrationStateFailed
-		session.Error = err.Error()
+	validation := s.validateLockedReview(session)
+	if validation == errDraftCleared {
+		return IntegrationSessionSnapshot{Message: validation.Error()}
 	}
-	session.UpdatedAt = time.Now().Unix()
-	if saveErr := s.store.save(session); saveErr != nil {
-		snapshot := s.failedSnapshot(saveErr)
-		done(snapshot, saveErr)
-		return snapshot
+	review := s.sessionReview(session, validation)
+	snapshot.Review = &review
+	for _, file := range review.Files {
+		if file.Conflicted && file.Choice == "" {
+			snapshot.Outstanding++
+		}
 	}
-
-	snapshot := s.emit(session)
-	if session.State == integrationStateNeedsDecisions {
-		s.emitConflicts(s.conflictSnapshot(session, entries, nil))
+	switch {
+	case review.Ended:
+		snapshot.CancelAction = "ended"
+	case review.Draft:
+		snapshot.CancelAction = "draft"
+	case review.Error == "":
+		snapshot.CancelAction = "restore"
 	}
-	done(snapshot, nil)
+	// A later fetch can invalidate Save while the original checkout is
+	// still safe to restore. Keep the cancellation action in that case.
+	if snapshot.CancelAction == "restore" && !review.RestoreOnly && session.MergeIdentity != "" {
+		if err := validateSyncUpstream(s.git, session); err != nil {
+			review.Error = err.Error()
+		}
+	}
+	if review.Error != "" {
+		snapshot.Error = review.Error
+	} else if !review.Ended && !review.RestoreOnly {
+		snapshot.CanChoose = review.Draft && session.PreparedTree == ""
+		snapshot.CanFinish = session.Review.choicesComplete()
+	}
 	return snapshot
 }
 
-// GetSessionState returns the current state of one session. An unknown session
-// id yields an empty snapshot rather than an error, because a session can
-// legitimately disappear between the frontend reading it and asking about it.
-func (s *IntegrationSessionService) GetSessionState(sessionID string) IntegrationSessionSnapshot {
-	session, err := s.store.load(sessionID)
-	if err != nil {
-		return IntegrationSessionSnapshot{}
-	}
-	return s.snapshot(session)
-}
-
-// ListSessions returns every session belonging to the repository containing
-// repoPath, including its linked worktrees.
-func (s *IntegrationSessionService) ListSessions(repoPath string) []IntegrationSessionSnapshot {
-	snapshots := []IntegrationSessionSnapshot{}
-	repoPath = strings.TrimSpace(repoPath)
-	if repoPath == "" {
-		return snapshots
-	}
-
-	identity := repositoryLockKey(s.git, repoPath)
-	sessions, err := s.store.list()
-	if err != nil {
-		return snapshots
-	}
-	for _, session := range sessions {
-		if session.RepositoryCommonDir == identity {
-			snapshots = append(snapshots, s.snapshot(session))
-		}
-	}
-	return snapshots
-}
-
-// FinishSession saves a resolved recovery merge locally, or applies an already
-// prepared isolated result. It never starts a new merge.
-func (s *IntegrationSessionService) FinishSession(sessionID string) OperationResult {
+// FinishSession applies the confirmed choices and saves locally.
+func (s *IntegrationSessionService) FinishSession(sessionID string, expectedChoices ...string) OperationResult {
 	done := LogMethod("IntegrationSessionService.FinishSession", map[string]interface{}{"sessionId": sessionID})
 
-	session, err := s.store.load(sessionID)
+	session, release, err := s.lockSession(sessionID, false)
 	if err != nil {
-		result := failedOp("This review is no longer available. Save your work again to start a new check.")
-		done(result, err)
-		return result
+		return failedOp(reviewActionError(err))
 	}
-
-	var result OperationResult
-	if sessionIsMergeRecovery(session) {
-		result = s.finishMergeRecovery(sessionID)
-	} else {
-		result = s.finish(&session)
-	}
+	defer release()
+	result := s.finishLocked(session, expectedChoices)
 	done(result, nil)
 	return result
 }
@@ -260,321 +305,321 @@ func (s *IntegrationSessionService) FinishSession(sessionID string) OperationRes
 // retry without repeating conflict decisions.
 func (s *IntegrationSessionService) ShareSession(sessionID string) OperationResult {
 	runner := s.git.forGitOperation()
-	done := LogMethod("IntegrationSessionService.ShareSession", map[string]interface{}{"sessionId": sessionID})
-
-	session, err := s.store.load(sessionID)
+	session, release, err := s.lockSession(sessionID, false)
 	if err != nil {
-		result := failedOp("This Sync review is no longer available. Refresh the project and try Sync again.")
-		done(result, err)
-		return result
+		return failedOp(reviewActionError(err))
 	}
-
-	release := sharedRepositoryCoordinator.lockRepo(session.OpenProjectPath)
 	defer release()
-
-	// Closing a completed review may win the lock while this action waits.
-	// Re-read it before publishing so a queued action cannot revive it.
-	session, err = s.store.load(sessionID)
-	if err != nil {
-		result := failedOp("This Sync review is no longer available. Refresh the project and try Sync again.")
-		done(result, err)
-		return result
-	}
-	if !sessionIsDefaultSync(session) || (session.State != integrationStateUpdated && session.State != integrationStateSharing) {
-		result := failedOp(s.messageFor(session.State))
-		done(result, nil)
-		return result
+	if session.UpdateKind != integrationUpdateKindDefaultSync || session.State != integrationStateUpdated {
+		return failedOp(s.messageFor(session.State))
 	}
 
-	if session.RemoteName == "" || session.ShareRef == "" {
-		return failedOp("Your work is saved on this computer. Check the sharing destination in Repository Settings, then try Sync again.")
+	if !session.hasSyncRoute() {
+		return failedOp(reviewUnreadable)
 	}
-
-	featureOID, ok := s.revision(session.OpenProjectPath, session.SourceRef)
-	if !ok || featureOID != session.FeatureOIDAfterMerge {
-		result := failedOp("Your work changed after the conflict review. Close this review and use Sync again to share the latest saved work.")
-		done(result, nil)
-		return result
-	}
-	if err := s.transition(&session, integrationStateSharing, ""); err != nil {
-		result := failedOp("IOFabrik couldn't start sharing your work. Keep this project open, then try again.")
-		done(result, err)
-		return result
-	}
-	s.emit(session)
-
-	shareRef := strings.TrimSpace(session.ShareRef)
-	if shareRef == "" {
-		shareRef = session.SourceRef
-	}
-	refspec := session.FeatureOIDAfterMerge + ":" + shareRef
-	push := runner.RunGit(session.OpenProjectPath, "push", session.RemoteName, refspec)
-	if !push.Success {
-		message := "Your work is still saved on this computer. Check your connection and access, then choose Continue Sync again."
-		if err := s.transition(&session, integrationStateUpdated, message); err != nil {
-			result := failedOp("IOFabrik couldn't save the sharing status. Keep this project open, then close and reopen IOFabrik.")
-			done(result, err)
-			return result
-		}
-		s.emit(session)
-		result := failedOp(message)
-		done(result, fmt.Errorf("push resolved Sync result: %s", getErrorMessage(push)))
-		return result
-	}
-
-	if err := s.transition(&session, integrationStateShared, ""); err != nil {
-		result := failedOp("Your work was shared, but IOFabrik couldn't save that status. Refresh the project before sharing again.")
-		done(result, err)
-		return result
-	}
-	s.emit(session)
-	result := successOp(integrationSessionOutcomeMessages[integrationStateShared])
-	done(result, nil)
-	return result
+	return s.shareLocked(session, func(target syncTarget, args ...string) CommandResult {
+		return runner.forSyncTarget(target).RunGit(session.OpenProjectPath, args...)
+	})
 }
 
-// CancelSession aborts an unfinished merge or closes a completed Sync review
-// without changing its saved result. It also discards isolated reviews.
-// Cancelling a session that is already gone succeeds.
-func (s *IntegrationSessionService) CancelSession(sessionID string) OperationResult {
+// Both the initial Sync and an explicit retry publish only the captured
+// commit. A crash during push leaves the local save available for retry.
+func (s *IntegrationSessionService) shareLocked(session integrationSession, run syncCommand) OperationResult {
+	repo := session.OpenProjectPath
+	first := session.RemoteDestinationRef == ""
+	fail := func(message string) OperationResult {
+		if (!first || session.PublicationPending) && s.transition(&session, integrationStateUpdated, message) == nil {
+			s.emit(session)
+		}
+		return failedOp(message)
+	}
+	target, err := checkSyncShare(s.git, session)
+	if err != nil {
+		return fail(err.Error())
+	}
+	// A plain object ID is also a legal branch or tag name. Force Git
+	// to resolve the saved commit even when a ref has that exact name.
+	refspec := session.FeatureOIDAfterMerge + "^{commit}:" + session.SourceRef
+	args := []string{"push", "--progress", "--porcelain", "--no-follow-tags", "--recurse-submodules=no"}
+	// The lease makes the comparison atomic. It may never turn an update
+	// into a history rewrite, even if the remote moved during the review.
+	expected := session.RemoteDestinationOID
+	if !first && (expected == "" || !s.git.RunGit(repo, "--no-replace-objects", "merge-base", "--is-ancestor", expected, session.FeatureOIDAfterMerge).Success) {
+		return fail(syncDestinationChanged)
+	}
+	args = append(args, "--force-with-lease="+session.SourceRef+":"+expected)
+	// Git can record a successful push before the app receives its reply.
+	// Once tracking has moved, only verify the server. Reusing the original
+	// lease could otherwise republish a branch that was subsequently rewound.
+	verifyOnly := session.PublicationPending
+	if !first {
+		tracked := s.git.RunGit(repo, "show-ref", "--hash", "--verify", session.RemoteDestinationRef)
+		if !tracked.Success {
+			return fail(syncDestinationChanged)
+		}
+		verifyOnly = verifyOnly || strings.TrimSpace(tracked.Stdout) != expected
+	}
+	tracking := "refs/remotes/" + session.RemoteName + "/" + strings.TrimPrefix(session.SourceRef, "refs/heads/")
+	if first && !verifyOnly {
+		// Record a first attempt only after confirming the branch was absent.
+		// Never offer to connect a branch that existed before this Sync.
+		if tip, verified := s.syncPublishedTip(session); !verified || tip != "" {
+			return failedOp("This branch already exists or could not be checked. Check its connection in Repository Settings.")
+		}
+		// The server lease still requires a new branch. Record the separate
+		// local value so a narrow clone can repair it after a lost reply.
+		tracked := s.git.RunGit(repo, "show-ref", "--hash", "--verify", tracking)
+		if tracked.Success {
+			session.FirstTrackingOID = strings.TrimSpace(tracked.Stdout)
+		} else if s.git.RunGit(repo, "show-ref", "--verify", "--quiet", tracking).ExitCode != 1 {
+			return failedOp(reviewUnreadable)
+		}
+	}
+	var pushed CommandResult
+	if !verifyOnly {
+		// A narrow clone may never advance its tracking ref. Persist the
+		// uncertainty before starting Git, even on a first publication.
+		session.PublicationPending = true
+		if err := s.transition(&session, integrationStateUpdated, ""); err != nil {
+			return failedOp(reviewUnreadable)
+		}
+		pushed = run(target, append(args, "--", session.RemoteName, refspec)...)
+		if first && pushed.Success && !strings.Contains("\n"+pushed.Stdout, "\n*\t"+refspec+"\t") {
+			// Git reports success for an already matching branch, even with
+			// an empty lease. A concurrent creator must not be adopted.
+			if err := s.store.delete(session.SessionID); err != nil {
+				return failedOp(reviewUnreadable)
+			}
+			return failedOp("This branch already exists or its creation could not be verified. Check its connection in Repository Settings.")
+		}
+	}
+	if !pushed.Success {
+		tip, verified := s.syncPublishedTip(session)
+		switch {
+		case first && !verifyOnly:
+			if verified && tip == "" {
+				if err := s.store.delete(session.SessionID); err != nil {
+					return failedOp(reviewUnreadable)
+				}
+				return failedOp("Could not publish this branch. Check your connection and access, then try Sync again.")
+			}
+			return fail("The first Sync was interrupted. Check the shared branch before connecting it to this save.")
+		case verified && tip == session.FeatureOIDAfterMerge:
+			// The server already has this save. Only repair local metadata.
+		case verified && (verifyOnly || tip != expected):
+			return fail(syncDestinationChanged)
+		default:
+			// A lost transport reply followed by the old tip can be a
+			// successful push and a subsequent rewind. Allow an in-place
+			// retry only for a local refusal before any transfer.
+			if verified && !verifyOnly && refusedBeforeTransfer(s.git, repo, pushed, target) {
+				session.PublicationPending = false
+			} else if verified {
+				return fail(syncDestinationChanged)
+			}
+			return fail("Your work is saved locally. Check your connection and sharing destination before trying Sync again.")
+		}
+	}
+	if _, err := checkSyncShare(s.git, session); err != nil {
+		return fail(err.Error())
+	}
+	// A narrow clone only updates tracking refs covered by its fetch mapping.
+	// Remember every published tip so a later server rewind cannot go unnoticed.
+	// Verify it before writing either half of a new branch connection.
+	previous := expected
+	if first {
+		previous = session.FirstTrackingOID
+	}
+	published := session.FeatureOIDAfterMerge
+	if tip, ok := s.revision(repo, tracking); !ok || tip != published {
+		if !s.git.RunGit(repo, "update-ref", "--no-deref", tracking, published, previous).Success {
+			return fail("Your work was shared, but the branch changed locally. Check its connection in Repository Settings.")
+		}
+	}
+	if first {
+		session.ConnectingBranch = true
+		if err := s.store.save(session); err != nil {
+			return failedOp(reviewUnreadable)
+		}
+		key := "branch." + strings.TrimPrefix(session.SourceRef, "refs/heads/")
+		if !s.git.RunGit(repo, "config", key+".remote", session.RemoteName).Success ||
+			!s.git.RunGit(repo, "config", key+".merge", session.SourceRef).Success {
+			return fail("The branch was published. Check its connection in Repository Settings before syncing again.")
+		}
+	}
+	if err := s.store.delete(session.SessionID); err != nil {
+		return failedOp("Your work was shared, but IOFabrik couldn't save that status. Refresh the project before sharing again.")
+	}
+	session.State, session.Error = integrationStateShared, ""
+	s.emit(session)
+	if first {
+		return successOp("Branch connected successfully.")
+	}
+	return successOp(integrationSessionOutcomeMessages[integrationStateShared])
+}
+
+// With --progress and --porcelain a silent pre-push veto produces just
+// this local diagnostic. Any transport output or missing reply is ambiguous.
+func refusedBeforeTransfer(git gitAdminPathRunner, repo string, result CommandResult, target syncTarget) bool {
+	if result.ExitCode != 1 || result.Stdout != "" ||
+		strings.TrimSpace(result.Stderr) != "error: failed to push some refs to '"+target.address+"'" {
+		return false
+	}
+	hook, err := gitAdminPath(git, repo, "hooks/pre-push")
+	if err != nil {
+		return false
+	}
+	info, err := os.Stat(hook)
+	return err == nil && info.Mode().IsRegular()
+}
+
+// A first publication can stop between setting the remote and the merge ref.
+// Keep complete connections and any independently edited settings intact.
+func (s *IntegrationSessionService) discardPartialConnection(session integrationSession) error {
+	repo := session.OpenProjectPath
+	key := "branch." + strings.TrimPrefix(session.SourceRef, "refs/heads/") + "."
+	merge := s.git.RunGit(repo, "config", "--get-all", key+"merge")
+	remote := s.git.RunGit(repo, "config", "--local", "--get-all", key+"remote")
+	if merge.ExitCode == 1 && remote.Success && strings.TrimSuffix(remote.Stdout, "\n") == session.RemoteName {
+		if !s.git.RunGit(repo, "config", "--local", "--fixed-value", "--unset", key+"remote", session.RemoteName).Success {
+			return fmt.Errorf("Could not clear the incomplete connection. Check Repository Settings and try again.")
+		}
+	}
+	return nil
+}
+
+// CancelSession performs only the action the user confirmed. A stale
+// confirmation to discard a draft cannot turn into a live merge abort.
+func (s *IntegrationSessionService) CancelSession(sessionID, action string, expectedChoices ...string) OperationResult {
 	done := LogMethod("IntegrationSessionService.CancelSession", map[string]interface{}{"sessionId": sessionID})
 
-	session, err := s.store.load(sessionID)
+	session, release, err := s.lockSession(sessionID, action == "ended")
 	if err != nil {
 		if os.IsNotExist(err) {
-			result := successOp(integrationSessionOutcomeMessages[integrationStateCancelled])
-			done(result, nil)
-			return result
+			return successOp(integrationSessionOutcomeMessages[integrationStateCancelled])
 		}
-		result := failedOp("Couldn't cancel this review. Try again in a moment.")
-		done(result, err)
-		return result
+		return failedOp(reviewActionError(err))
 	}
-
-	release := sharedRepositoryCoordinator.lockRepo(session.OpenProjectPath)
 	defer release()
-
-	if sessionIsDefaultSync(session) && session.State == integrationStateUpdated {
+	draft := session.isSyncDraft()
+	saved := session.State == integrationStateUpdated
+	switch action {
+	case "draft":
+		if !draft {
+			return failedOp(reviewChanged)
+		}
+		if !session.Review.matchesChoices(expectedChoices) {
+			return failedOp("The file choices changed. Review them again before cancelling.")
+		}
+		// The merge may have started before its identity was persisted.
+		if session.State == integrationStateApplying && mergeInProgress(s.git, session.OpenProjectPath) {
+			return failedOp("Sync has started saving. Reopen IOFabrik to verify the merge before cancelling.")
+		}
+	case "saved":
+		if !saved {
+			return failedOp(reviewChanged)
+		}
+	case "ended":
+		if !reviewEnded(s.git, session) {
+			return failedOp(reviewChanged)
+		}
+	case "restore":
+		if draft || saved {
+			return failedOp(reviewChanged)
+		}
+	default:
+		return failedOp(reviewChanged)
+	}
+	if action == "saved" && session.connectingFirstPublish() && session.ConnectingBranch {
+		if err := s.discardPartialConnection(session); err != nil {
+			return failedOp(err.Error())
+		}
+	}
+	if action != "restore" {
 		if err := s.store.delete(session.SessionID); err != nil {
-			result := failedOp("IOFabrik couldn't close this Sync review. Check local storage access and try again.")
+			result := failedOp("IOFabrik couldn't close this review. Check local storage access and try again.")
 			done(result, err)
 			return result
 		}
 		session.State = integrationStateCancelled
 		s.emit(session)
-		result := successOp("Sync review closed. Your saved work is still on this computer.")
+		result := successOp("Review closed. The project is unchanged.")
 		done(result, nil)
 		return result
 	}
 
-	if sessionUsesOpenProject(session) {
-		if sessionIsMergeRecovery(session) {
-			if err := validateRecoveryMerge(s.git, session); err != nil {
-				return failedOp(err.Error())
-			}
-		}
-		if err := cancelSyncSession(s.git, s.store, session); err != nil {
-			result := failedOp(err.Error())
-			done(result, err)
-			return result
-		}
-		result := successOp(integrationSessionOutcomeMessages[integrationStateCancelled])
-		if sessionIsMergeRecovery(session) {
-			result = successOp("The interrupted merge was cancelled. Your work was restored.")
-			s.publishMutation(session.OpenProjectPath)
-		}
-		done(result, nil)
-		return result
+	if err := validateSessionReview(s.git, session); err != nil {
+		return failedOp(err.Error())
 	}
-
-	if err := cancelIntegrationSession(s.git, s.store, session); err != nil {
-		result := failedOp("Couldn't fully clean up this review. Close and reopen the project, then try again.")
-		done(result, err)
-		return result
+	if err := s.beginCheckoutCancellation(&session); err != nil {
+		return failedOp(err.Error())
 	}
-
-	result := successOp(integrationSessionOutcomeMessages[integrationStateCancelled])
-	done(result, nil)
-	return result
-}
-
-// RecoverSessions reconciles persisted sessions with the worktrees and refs
-// they claim. Called once at startup. It never moves a ref.
-func (s *IntegrationSessionService) RecoverSessions() OperationResult {
-	done := LogMethod("IntegrationSessionService.RecoverSessions", nil)
-
-	outcomes, err := reconcileIntegrationSessions(s.git, s.store)
-	if err != nil {
-		result := failedOp("Couldn't check for unfinished reviews. Everything in your projects is unchanged.")
-		done(result, err)
-		return result
+	if err := s.applyReviewTree(session, session.SourceOID); err != nil {
+		return failedOp(err.Error())
 	}
-
-	recovered := 0
-	for _, outcome := range outcomes {
-		if !outcome.Discarded {
-			recovered++
-			if session, err := s.store.load(outcome.SessionID); err == nil && sessionIsMergeRecovery(session) {
-				// Startup runs asynchronously; notify a project already open.
-				s.emit(session)
-			}
-		}
+	if err := validateReviewOrigin(s.git, session); err != nil {
+		return failedOp(err.Error())
 	}
-	if recovered == 0 {
-		result := successOp("No unfinished reviews were found.")
-		done(result, nil)
-		return result
-	}
-
-	result := successOp(integrationSessionOutcomeMessages["recovered"])
-	done(result, nil)
-	return result
-}
-
-// --- preparation -----------------------------------------------------------
-
-// integrationTarget is the immutable tuple readiness is scoped to.
-type integrationTarget struct {
-	sourceRef      string
-	sourceOID      string
-	targetBranch   string
-	destinationRef string
-	destinationOID string
-}
-
-// completeOpenProjectMerge creates the interrupted merge commit once every conflicted file has a
-// decision. It re-scans authoritatively rather than trusting the caller, then
-// runs git commit --no-edit in the open project so the real merge finishes.
-func (s *IntegrationSessionService) completeOpenProjectMerge(session *integrationSession) error {
-	runner := s.git
+	// The private index already restored the checkout. Only clear our own
+	// merge metadata, without asking Git to write the working files again.
 	repo := session.OpenProjectPath
-	if sessionIsMergeRecovery(*session) {
-		if err := validateRecoveryMerge(s.git, *session); err != nil {
-			return err
-		}
+	if session.MergeIdentity != "" && !s.git.RunGit(repo, "merge", "--quit").Success {
+		return failedOp("Couldn't finish cancelling the merge. Reopen the project and try again.")
 	}
+	if cleanForReview(s.git, repo) != nil {
+		return failedOp(reviewChanged)
+	}
+	message := integrationSessionOutcomeMessages[integrationStateCancelled]
+	if session.isRestore() {
+		message = "Restore cancelled. Your saved files are back in place."
+	}
+	result := s.closeLocalReview(session, message)
+	done(result, nil)
+	return result
+}
 
-	entries, err := classifyConflictQueue(s.git, repo)
-	if err != nil {
+// savePreparedReview saves the confirmed tree after verifying the working copy again.
+func (s *IntegrationSessionService) savePreparedReview(session *integrationSession) error {
+	runner := *s.git
+	runner.saveSelection = &saveSelection{
+		Ref: session.SourceRef, Base: session.SourceOID, WorktreeID: session.WorktreeID,
+		MergeTree: session.PreparedTree, MergeParent: session.RemoteDestinationOID,
+	}
+	repo := session.OpenProjectPath
+	if err := s.validateReviewWrite(*session); err != nil {
+		return err
+	}
+	entries := s.git.RunGit(repo, "ls-files", "-u", "-z")
+	if !entries.Success {
 		return fmt.Errorf("IOFabrik couldn't inspect the files needing a decision. Close and reopen the project, then try again.")
 	}
-	if len(entries) > 0 {
-		return fmt.Errorf("Some files still need a decision. Open Conflict Review before finishing the merge.")
+	if entries.Stdout != "" {
+		return fmt.Errorf("Some files still need a decision. Open Conflict Review before saving.")
 	}
 
-	session.State = integrationStateCommitting
 	session.UpdatedAt = time.Now().Unix()
 	if saveErr := s.store.save(*session); saveErr != nil {
 		return fmt.Errorf("IOFabrik couldn't save the review status. Keep the project open, then close and reopen IOFabrik.")
 	}
 	s.emit(*session)
 
-	commit := runner.RunGit(repo, "commit", "--no-edit")
-	if !commit.Success {
-		return fmt.Errorf("The merge could not be saved. Check your project requirements, then try again.")
+	message := "Merge " + integrationUpstream(*session) + " into " + strings.TrimPrefix(session.SourceRef, "refs/heads/")
+	if session.isRestore() {
+		message = "Undo changes from save " + session.RestoreOID
+	}
+	if !runner.RunGit(repo, "commit", "-m", message).Success {
+		return fmt.Errorf("The changes could not be saved. Check your project requirements, then try again.")
 	}
 
-	return s.finalizeOpenProjectMerge(session)
-}
-
-// finalizeOpenProjectMerge verifies the merge topology and current branch, then records the
-// resolved Sync or recovery result. Recovery completes locally.
-func (s *IntegrationSessionService) finalizeOpenProjectMerge(session *integrationSession) error {
-	afterOID, ok := s.revision(session.OpenProjectPath, session.SourceRef)
-	if !ok {
-		return fmt.Errorf("IOFabrik couldn't verify the updated work. Close and reopen the project before continuing.")
+	// A completed write and a restart must prove the same tree and parents.
+	after, ok := s.revision(repo, session.SourceRef)
+	if !ok || !verifiedReviewCommit(s.git, *session, after) {
+		return fmt.Errorf(reviewChanged)
 	}
-	if afterOID == session.FeatureOIDBeforeMerge {
-		containsShared := s.git.RunGit(
-			session.OpenProjectPath,
-			"merge-base",
-			"--is-ancestor",
-			session.RemoteDestinationOID,
-			afterOID,
-		).Success
-		if !containsShared {
-			return fmt.Errorf("The updated work doesn't include the shared updates as expected. Close and reopen the project, then check your files.")
-		}
-	} else {
-		if err := s.verifyDefaultSyncTopology(session.OpenProjectPath, *session, afterOID); err != nil {
-			return err
-		}
-	}
-	session.FeatureOIDAfterMerge = afterOID
-	session.ResultOID = afterOID
+	session.FeatureOIDAfterMerge = after
 	session.State = integrationStateUpdated
-	if sessionIsMergeRecovery(*session) || session.RemoteName == "" || session.ShareRef == "" {
-		session.State = integrationStateCompleted
-	}
-	session.UpdatedAt = time.Now().Unix()
 	session.Error = ""
 	return nil
-}
-
-// verifyDefaultSyncTopology requires a conflicted pull to finish as the exact
-// two-parent merge Git started: the captured local revision first and the
-// fetched upstream default revision second.
-func (s *IntegrationSessionService) verifyDefaultSyncTopology(repo string, session integrationSession, afterOID string) error {
-	if err := s.verifySyncMergeTopology(repo, session, afterOID); err != nil {
-		return err
-	}
-	containsUpstream := s.git.RunGit(repo, "merge-base", "--is-ancestor", session.RemoteDestinationOID, afterOID).Success
-	if !containsUpstream {
-		return fmt.Errorf("The updated default branch doesn't include the fetched shared work. Close and reopen the project, then check your files.")
-	}
-	return nil
-}
-
-// verifySyncMergeTopology confirms the merge commit combines exactly the work this
-// session captured: first parent the local work before Sync, second parent
-// the fetched shared destination. A mismatch means something else moved the
-// current branch, so the Sync result is not trusted.
-func (s *IntegrationSessionService) verifySyncMergeTopology(repo string, session integrationSession, afterOID string) error {
-	first, ok := s.revision(repo, afterOID+"^1")
-	if !ok || first != session.FeatureOIDBeforeMerge {
-		return fmt.Errorf("The updated work doesn't include your saved work as expected. Close and reopen the project, then check your files.")
-	}
-	second, ok := s.revision(repo, afterOID+"^2")
-	if !ok || second != session.RemoteDestinationOID {
-		return fmt.Errorf("The updated work doesn't include the shared updates as expected. Close and reopen the project, then check your files.")
-	}
-	return nil
-}
-
-// resolveTarget captures local revisions only. Phase 2 does not fetch, so a
-// readiness result describes the destination as this computer currently knows
-// it. A destination that moved is detected at Finish and refreshes the review.
-func (s *IntegrationSessionService) resolveTarget(repoPath string) (integrationTarget, bool) {
-	targetBranch, _, ok := s.target.mergeTargetRef(repoPath)
-	if !ok {
-		return integrationTarget{}, false
-	}
-
-	sourceRefResult := s.git.RunGit(repoPath, "symbolic-ref", "--quiet", "HEAD")
-	sourceRef := strings.TrimSpace(sourceRefResult.Stdout)
-	if !sourceRefResult.Success || sourceRef == "" {
-		return integrationTarget{}, false
-	}
-
-	// The local branch is the only thing Finish can update, so a destination
-	// that exists only on the remote is not a destination yet.
-	destinationRef := "refs/heads/" + targetBranch
-	destinationOID, ok := s.revision(repoPath, destinationRef)
-	if !ok {
-		return integrationTarget{}, false
-	}
-	sourceOID, ok := s.revision(repoPath, sourceRef)
-	if !ok {
-		return integrationTarget{}, false
-	}
-
-	return integrationTarget{
-		sourceRef:      sourceRef,
-		sourceOID:      sourceOID,
-		targetBranch:   targetBranch,
-		destinationRef: destinationRef,
-		destinationOID: destinationOID,
-	}, true
 }
 
 func (s *IntegrationSessionService) revision(repoPath string, rev string) (string, bool) {
@@ -583,271 +628,28 @@ func (s *IntegrationSessionService) revision(repoPath string, rev string) (strin
 	return oid, result.Success && oid != ""
 }
 
-func (s *IntegrationSessionService) newSession(repoPath string, identity string, target integrationTarget, mode string) (integrationSession, error) {
-	sessionID, err := newIntegrationSessionID()
-	if err != nil {
-		return integrationSession{}, err
-	}
-
-	now := time.Now().Unix()
-	return integrationSession{
-		SessionID:           sessionID,
-		RepositoryCommonDir: identity,
-		OpenProjectPath:     repoPath,
-		WorkspacePath:       filepath.Join(s.workspaceRoot, sessionID),
-		OperationKind:       "merge",
-		MergeMode:           mode,
-		SourceRef:           target.sourceRef,
-		SourceOID:           target.sourceOID,
-		DestinationRef:      target.destinationRef,
-		DestinationOID:      target.destinationOID,
-		State:               integrationStatePreparing,
-		Generation:          uint64(now),
-		CreatedAt:           now,
-		UpdatedAt:           now,
-	}, nil
-}
-
-// prepare materializes the workspace, runs the real merge, and classifies the
-// outcome. On any failure the workspace is unwound so nothing is left behind.
-// The classified entries come back so the caller can publish them without
-// rescanning.
-func (s *IntegrationSessionService) prepare(session *integrationSession) ([]ConflictQueueEntry, error) {
-	runner := s.git.forGitOperation()
-	empty := []ConflictQueueEntry{}
-
-	// Work already contained in the destination has nothing to integrate. The
-	// destination revision is its own result, so Finish becomes a no-op rather
-	// than an empty merge commit nobody asked for.
-	if runner.RunGit(session.OpenProjectPath, "merge-base", "--is-ancestor", session.SourceOID, session.DestinationOID).Success {
-		session.State = integrationStateReady
-		session.ResultOID = session.DestinationOID
-		return empty, nil
-	}
-
-	if err := createIntegrationWorkspace(runner, session.OpenProjectPath, session.SessionID, session.DestinationOID, session.WorkspacePath); err != nil {
-		return empty, err
-	}
-
-	args := []string{"merge", "--no-commit", "--no-ff", session.SourceOID}
-	if session.MergeMode == integrationModeSquash {
-		args = []string{"merge", "--squash", session.SourceOID}
-	}
-	mergeResult := runner.RunGit(session.WorkspacePath, args...)
-
-	entries, err := classifyConflictQueue(runner, session.WorkspacePath)
-	if err != nil {
-		forceRemoveIntegrationWorkspace(runner, session.OpenProjectPath, session.WorkspacePath)
-		return empty, fmt.Errorf("failed to inspect the checked files: %w", err)
-	}
-	if len(entries) > 0 {
-		session.State = integrationStateNeedsDecisions
-		return entries, nil
-	}
-	if !mergeResult.Success {
-		// No unmerged files, so this was a real failure rather than a conflict.
-		forceRemoveIntegrationWorkspace(runner, session.OpenProjectPath, session.WorkspacePath)
-		return empty, fmt.Errorf("failed to check this work against the shared project: %s", getErrorMessage(mergeResult))
-	}
-
-	return empty, s.createResult(session)
-}
-
-// createResult writes the prepared result into the private integration
-// namespace. commit-tree is the primitive because it takes explicit parents and
-// cannot run repository hooks, so a project's pre-commit hook never sees a
-// commit the user did not make.
-func (s *IntegrationSessionService) createResult(session *integrationSession) error {
-	// A result may only be built from a fully resolved workspace, so every
-	// caller pays for one authoritative check rather than trusting its own.
-	entries, err := classifyConflictQueue(s.git, session.WorkspacePath)
-	if err != nil {
-		return fmt.Errorf("failed to inspect the checked files: %w", err)
-	}
-	if len(entries) > 0 {
-		return fmt.Errorf("some files still need a decision")
-	}
-
-	treeResult := s.git.RunGit(session.WorkspacePath, "write-tree")
-	treeOID := strings.TrimSpace(treeResult.Stdout)
-	if !treeResult.Success || treeOID == "" {
-		return fmt.Errorf("failed to prepare the combined files: %s", getErrorMessage(treeResult))
-	}
-
-	args := []string{"commit-tree", treeOID, "-p", session.DestinationOID}
-	if session.MergeMode == integrationModeRegular {
-		args = append(args, "-p", session.SourceOID)
-	}
-	args = append(args, "-m", integrationResultMessage(*session))
-
-	commitResult := s.git.RunGit(session.WorkspacePath, args...)
-	resultOID := strings.TrimSpace(commitResult.Stdout)
-	if !commitResult.Success || resultOID == "" {
-		return fmt.Errorf("failed to prepare the combined result: %s", getErrorMessage(commitResult))
-	}
-
-	ref, err := integrationResultRef(session.SessionID)
-	if err != nil {
-		return err
-	}
-	if updateResult := s.git.RunGit(session.OpenProjectPath, "update-ref", ref, resultOID); !updateResult.Success {
-		return fmt.Errorf("failed to store the prepared result: %s", getErrorMessage(updateResult))
-	}
-
-	session.ResultOID = resultOID
-	session.State = integrationStateReady
-	return nil
-}
-
-func integrationResultMessage(session integrationSession) string {
-	source := strings.TrimPrefix(session.SourceRef, "refs/heads/")
-	destination := strings.TrimPrefix(session.DestinationRef, "refs/heads/")
-	if session.MergeMode == integrationModeSquash {
-		return fmt.Sprintf("Squashed changes from %s into %s", source, destination)
-	}
-	return fmt.Sprintf("Merge %s into %s", source, destination)
-}
-
-// --- finish ----------------------------------------------------------------
-
-// finish is the ten-step protocol. Numbered comments map to the plan.
-func (s *IntegrationSessionService) finish(session *integrationSession) OperationResult {
-	runner := s.git
-	// 1. The session must hold a prepared result.
-	if session.State != integrationStateReady && session.State != integrationStateBlocked {
-		return failedOp(s.messageFor(session.State))
-	}
-	if strings.TrimSpace(session.ResultOID) == "" {
-		return failedOp("This work hasn't finished being checked yet. Wait for the check to finish, then choose Finish again.")
-	}
-
-	// 2. The captured revisions must still be current.
-	if !s.revisionsStillMatch(*session) {
-		s.replaceSession(*session)
-		return failedOp(integrationSessionOutcomeMessages[integrationStateObsolete])
-	}
-
-	// 3. Record the attempt before mutating anything, so a crash here is
-	// recoverable rather than invisible.
-	if err := s.transition(session, integrationStateApplying, ""); err != nil {
-		return failedOp("Couldn't start combining your work. Try again in a moment.")
-	}
-
-	// 4. Serialize against every other service that can move refs.
-	release := sharedRepositoryCoordinator.lockRepo(session.OpenProjectPath)
-	defer release()
-
-	owner, err := destinationWorktreePath(s.git, session.OpenProjectPath, session.DestinationRef)
-	if err != nil {
-		s.transition(session, integrationStateReady, "")
-		return failedOp("Couldn't check which project is using the shared work. Try again in a moment.")
-	}
-
-	// 5. Revalidate while the lock is held. Steps 2 and 5 are both required:
-	// step 2 avoids taking the lock pointlessly, step 5 closes the race.
-	if !s.revisionsStillMatch(*session) {
-		s.replaceSession(*session)
-		return failedOp(integrationSessionOutcomeMessages[integrationStateObsolete])
-	}
-
-	// 6, 7, 8. Apply through whichever primitive is safe for this destination.
-	if err := s.applyResult(*session, owner, runner); err != nil {
-		s.transition(session, integrationStateBlocked, err.Error())
-		s.emit(*session)
-		return failedOp(err.Error())
-	}
-
-	// 9. Verify before declaring success.
-	if err := s.verifyApplied(*session, owner); err != nil {
-		s.transition(session, integrationStateFailed, err.Error())
-		s.emit(*session)
-		return failedOp(err.Error())
-	}
-
-	// 10. Publish, clean up, and report.
-	s.transition(session, integrationStateCompleted, "")
-	s.publishMutation(session.OpenProjectPath)
-	if owner != "" {
-		s.publishMutation(owner)
-	}
-	s.cleanUpAfterFinish(*session)
-	s.emit(*session)
-
-	return successOp(integrationSessionOutcomeMessages[integrationStateCompleted])
-}
-
-// applyResult picks the primitive that matches how the destination is being
-// used, because no single Git command is correct for all three cases.
-func (s *IntegrationSessionService) applyResult(session integrationSession, owner string, runner *CommandRunner) error {
-	switch {
-	case owner == "":
-		// Nothing has the destination checked out, so there are no working
-		// files to disturb. update-ref with an expected old value is a true
-		// compare-and-swap: if anything moved the destination since step 5,
-		// this fails instead of overwriting it.
-		result := runner.RunGit(session.OpenProjectPath, "update-ref", session.DestinationRef, session.ResultOID, session.DestinationOID)
-		if !result.Success {
-			return fmt.Errorf("the shared project changed while we were combining your work. Check your files again, then choose Finish")
-		}
-		return nil
-
-	case sameWorkingCopy(owner, session.OpenProjectPath):
-		// The result was built on the captured destination revision, so a
-		// fast-forward updates the ref, files, and staged state together. Git
-		// refuses on its own when local work would be replaced, which is
-		// stricter and race-free compared with checking first and then merging.
-		result := runner.forGitOperation().RunGit(session.OpenProjectPath, "merge", "--ff-only", session.ResultOID)
-		if !result.Success {
-			return fmt.Errorf("%s", integrationSessionOutcomeMessages[integrationStateBlocked])
-		}
-		return nil
-
-	default:
-		return fmt.Errorf("another open copy of this project is using the shared work. Close it, then choose Finish again")
-	}
-}
-
-// verifyApplied confirms the destination really landed where it should, rather
-// than trusting the exit code of the command that moved it.
-func (s *IntegrationSessionService) verifyApplied(session integrationSession, owner string) error {
-	applied, ok := s.revision(session.OpenProjectPath, session.DestinationRef)
-	if !ok || applied != session.ResultOID {
-		return fmt.Errorf("your work couldn't be combined with the shared project. Nothing was changed, so you can safely try again")
-	}
-	if owner != "" && !s.git.RunGit(owner, "diff", "--quiet", "HEAD").Success {
-		return fmt.Errorf("your files don't match the combined result yet. Close and reopen the project, then check your files")
-	}
-	return nil
-}
-
-// cleanUpAfterFinish removes the workspace and the private result ref. The
-// session record itself survives until the next startup, where reconciliation
-// discards it, so a crash during cleanup still leaves a trail.
-func (s *IntegrationSessionService) cleanUpAfterFinish(session integrationSession) {
-	removeIntegrationWorkspace(s.git, session.OpenProjectPath, session.SessionID, session.WorkspacePath)
-	deleteIntegrationResultRefs(s.git, session.OpenProjectPath, session.SessionID)
-}
-
-// destinationWorktreePath reports which working directory has destinationRef
-// checked out, or an empty string when none does.
-func destinationWorktreePath(runner gitAdminPathRunner, repoPath string, destinationRef string) (string, error) {
-	result := runner.RunGit(repoPath, "worktree", "list", "--porcelain")
+// A detached worktree can still reserve a branch for an operation. It must
+// never be treated as a checked-out destination by recovery.
+func destinationWorktrees(runner gitAdminPathRunner, repoPath string, destinationRef string) (owner string, detached bool, err error) {
+	result := runner.RunGit(repoPath, "worktree", "list", "--porcelain", "-z")
 	if !result.Success {
-		return "", fmt.Errorf("failed to list working copies: %s", getErrorMessage(result))
+		return "", false, fmt.Errorf("failed to list working copies: %s", getErrorMessage(result))
 	}
 
 	current := ""
-	for _, line := range strings.Split(result.Stdout, "\n") {
-		line = strings.TrimRight(line, "\r")
+	for _, line := range strings.Split(result.Stdout, "\x00") {
 		if path, found := strings.CutPrefix(line, "worktree "); found {
 			current = path
 			continue
 		}
 		if branch, found := strings.CutPrefix(line, "branch "); found && branch == destinationRef {
-			return current, nil
+			return current, detached, nil
+		}
+		if line == "detached" {
+			detached = true
 		}
 	}
-	return "", nil
+	return "", detached, nil
 }
 
 // sameWorkingCopy compares two working directory paths. git reports the
@@ -859,91 +661,11 @@ func sameWorkingCopy(left string, right string) bool {
 
 // --- session bookkeeping ---------------------------------------------------
 
-func (s *IntegrationSessionService) revisionsStillMatch(session integrationSession) bool {
-	source, sourceOK := s.revision(session.OpenProjectPath, session.SourceRef)
-	destination, destinationOK := s.revision(session.OpenProjectPath, session.DestinationRef)
-	return sourceOK && destinationOK && source == session.SourceOID && destination == session.DestinationOID
-}
-
-func (s *IntegrationSessionService) sessionMatchesTarget(session integrationSession, target integrationTarget, mode string) bool {
-	return session.MergeMode == mode &&
-		session.SourceRef == target.sourceRef &&
-		session.SourceOID == target.sourceOID &&
-		session.DestinationRef == target.destinationRef &&
-		session.DestinationOID == target.destinationOID
-}
-
-// integrationSessionIsUsable reports whether a session still has an answer the
-// user can act on, as opposed to one that needs redoing.
-func integrationSessionIsUsable(session integrationSession) bool {
-	switch session.State {
-	case integrationStateFetching,
-		integrationStateStarting,
-		integrationStateNeedsDecisions,
-		integrationStateUpdated,
-		integrationStateSharing,
-		integrationStateBlocked,
-		integrationStateReady:
-		return true
-	default:
-		return false
-	}
-}
-
-// currentSession returns the newest non-terminal session for a repository.
-func (s *IntegrationSessionService) currentSession(identity string) (integrationSession, bool) {
-	sessions, err := s.store.list()
-	if err != nil {
-		return integrationSession{}, false
-	}
-
-	found := false
-	newest := integrationSession{}
-	for _, session := range sessions {
-		if session.RepositoryCommonDir != identity || integrationSessionTerminalStates[session.State] {
-			continue
-		}
-		// list is sorted oldest first, so the last match is the newest.
-		newest = session
-		found = true
-	}
-	return newest, found
-}
-
-// replaceSession retires a session whose answer no longer applies. It is marked
-// obsolete before cleanup begins, so a late result can be recognized and
-// dropped by session id rather than being mistaken for the current one.
-func (s *IntegrationSessionService) replaceSession(session integrationSession) {
-	session.State = integrationStateObsolete
-	session.UpdatedAt = time.Now().Unix()
-	if err := s.store.save(session); err != nil {
-		return
-	}
-	s.emit(session)
-	cancelIntegrationSession(s.git, s.store, session)
-}
-
 func (s *IntegrationSessionService) transition(session *integrationSession, state string, failure string) error {
 	session.State = state
 	session.Error = failure
 	session.UpdatedAt = time.Now().Unix()
 	return s.store.save(*session)
-}
-
-func (s *IntegrationSessionService) claimPreparation(identity string) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.preparing[identity] {
-		return false
-	}
-	s.preparing[identity] = true
-	return true
-}
-
-func (s *IntegrationSessionService) releasePreparation(identity string) {
-	s.mu.Lock()
-	delete(s.preparing, identity)
-	s.mu.Unlock()
 }
 
 func (s *IntegrationSessionService) publishMutation(repoPath string) {
@@ -955,47 +677,52 @@ func (s *IntegrationSessionService) publishMutation(repoPath string) {
 // --- snapshots -------------------------------------------------------------
 
 func (s *IntegrationSessionService) snapshot(session integrationSession) IntegrationSessionSnapshot {
-	active := integrationSessionIsUsable(session)
+	// Readiness is a view of the draft, never another persisted Sync phase.
+	restoreOnly := session.restoreOnly()
+	if session.Plan != nil && session.State == integrationStateApplying && !restoreOnly ||
+		session.State == integrationStateNeedsDecisions && session.Review.choicesComplete() {
+		session.State = integrationStateReady
+	}
+	active := restoreOnly || session.State == integrationStateNeedsDecisions || session.State == integrationStateReady || session.State == integrationStateUpdated
+	branch := strings.TrimPrefix(session.SourceRef, "refs/heads/")
+	share := ""
+	if session.hasSyncRoute() {
+		share = integrationUpstream(session)
+	}
 	message := s.messageFor(session.State)
-	if sessionIsMergeRecovery(session) {
-		message = recoveryMessage(session.State)
+	if session.isRestore() {
+		message = "Review the changes to undo this save. Choose what to keep before saving."
 	}
-	if sessionIsDefaultSync(session) && session.State == integrationStateUpdated {
-		featureOID, ok := s.revision(session.OpenProjectPath, session.SourceRef)
-		active = ok && featureOID == session.FeatureOIDAfterMerge
+	if restoreOnly && session.isRestore() {
+		message = "Finish cancelling the restore to return to your saved files."
+	} else if restoreOnly {
+		message = "Sync stopped while updating files. Open the review to restore your saved files."
 	}
 	return IntegrationSessionSnapshot{
-		SessionID:      session.SessionID,
-		State:          session.State,
-		Message:        message,
-		SourceBranch:   strings.TrimPrefix(session.SourceRef, "refs/heads/"),
-		SourceOID:      session.SourceOID,
-		TargetBranch:   integrationDestinationBranch(session),
-		DestinationOID: session.DestinationOID,
-		UpdateKind:     session.UpdateKind,
-		Generation:     session.Generation,
-		HasResult:      strings.TrimSpace(session.ResultOID) != "",
-		Active:         active,
-		Error:          session.Error,
-		UpdatedAt:      session.UpdatedAt,
+		SessionID:        session.SessionID,
+		State:            session.State,
+		Message:          message,
+		ShareDestination: share,
+		Upstream:         integrationUpstream(session),
+		SourceBranch:     branch,
+		SourceOID:        session.SourceOID,
+		TargetBranch:     branch,
+		DestinationOID:   session.RemoteDestinationOID,
+		UpdateKind:       session.UpdateKind,
+		RestoreOID:       session.RestoreOID,
+		Generation:       session.Generation,
+		HasResult:        session.PreparedTree != "" || strings.TrimSpace(session.FeatureOIDAfterMerge) != "",
+		Active:           active,
+		Error:            session.Error,
+		UpdatedAt:        session.UpdatedAt,
 	}
 }
 
-func integrationDestinationBranch(session integrationSession) string {
-	if remoteRef, remote := strings.CutPrefix(session.DestinationRef, "refs/remotes/"); remote {
-		_, branch, _ := strings.Cut(remoteRef, "/")
-		return branch
+func integrationUpstream(session integrationSession) string {
+	if session.isRestore() {
+		return ""
 	}
-	return strings.TrimPrefix(session.DestinationRef, "refs/heads/")
-}
-
-func (s *IntegrationSessionService) failedSnapshot(err error) IntegrationSessionSnapshot {
-	return IntegrationSessionSnapshot{
-		State:     integrationStateFailed,
-		Message:   integrationSessionOutcomeMessages[integrationStateFailed],
-		Error:     err.Error(),
-		UpdatedAt: time.Now().Unix(),
-	}
+	return session.RemoteName + "/" + strings.TrimPrefix(session.SourceRef, "refs/heads/")
 }
 
 func (s *IntegrationSessionService) messageFor(state string) string {

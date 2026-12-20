@@ -178,6 +178,11 @@ export function changeRequestErrorCopy(code: GitHubChangeRequestErrorCode): Chan
       };
     case 'target_unavailable':
       return { title: 'Choose an available destination', detail: 'Refresh branches in the Change Request form and explicitly choose a destination.' };
+    case 'merge_unavailable':
+      return {
+        title: 'Merged Preview is unavailable',
+        detail: 'We could not prepare Merged Preview. You can still review Diff or refresh the review to try again.',
+      };
     case 'snapshot_unavailable':
       return {
         title: 'The changed files could not be downloaded',

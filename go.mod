@@ -1,10 +1,10 @@
 module iofabrik
 
-go 1.26
+go 1.26.0
 
 require (
 	github.com/fsnotify/fsnotify v1.9.0
-	github.com/google/go-github/v84 v84.0.0
+	github.com/google/go-github/v93 v93.0.0
 	github.com/n7olkachev/imgdiff v1.0.2
 	github.com/wailsapp/wails/v3 v3.0.0-beta.16
 	github.com/zalando/go-keyring v0.2.6

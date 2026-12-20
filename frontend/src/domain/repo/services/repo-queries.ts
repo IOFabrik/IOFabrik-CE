@@ -1,21 +1,12 @@
 export {
   DetectRepo,
   Status,
-  LocalStatus,
   GetCommitGraph,
   ShowCommit,
   DiffWorkingRaw,
   DiffCommitFileRaw,
   Branches,
-  CheckBranchConflicts,
-  ListMergeReviewFiles,
-  DiffMergeReviewFileRaw,
-  GetParentBranch,
   GetMergeState,
-  GetConflictedFiles,
-  GetConflictResolutionData,
-  GetConflictSidesInfo,
-  GetBisectState,
   GetGitVersion,
 } from '../../../../bindings/iofabrik/services/gitservice';
 
@@ -39,7 +30,6 @@ export {
 
 export {
   GetRemotes,
-  GetSettings,
 } from '../../../../bindings/iofabrik/services/repositorysettingsservice';
 
 export { GetFeatures } from '../../../../bindings/iofabrik/services/settingsservice';

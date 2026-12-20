@@ -167,7 +167,7 @@ func TestComparisonWorkingGitlinksAreExplicitlyUnavailable(t *testing.T) {
 	writeComparisonFile(t, child, ".gitattributes", "nested.txt filter=nested\n")
 	writeComparisonFile(t, child, "nested.txt", "changed nested source\n")
 	svc := NewGitService()
-	status := svc.LocalStatus(repo)
+	status := svc.Status(repo)
 	got := svc.CaptureFileComparison(t.Context(), repo, FileComparisonRequest{Kind: "working", Path: "Controller.L5X"})
 	if !status.HasError || !got.HasError || got.Identity != "" {
 		t.Error("working scope hid or inspected an unsupported nested worktree")

@@ -13,9 +13,7 @@ maintainer: ${GIT_COMMITTER_NAME} <${GIT_COMMITTER_EMAIL}>
 description: "IOFabrik"
 vendor: "IOFabrik"
 homepage: "https://wails.io"
-# This configuration packages Community Edition. A build containing ee/ code must
-# also declare LicenseRef-IOFabrik-Enterprise-1.0 in its package license metadata.
-license: "LicenseRef-IOFabrik-Desktop-Sustainable-Use-1.0"
+license: "AGPL-3.0-or-later"
 release: "1"
 
 contents:
@@ -25,10 +23,8 @@ contents:
     dst: "/usr/share/icons/hicolor/128x128/apps/iofabrik.png"
   - src: "./build/linux/iofabrik.desktop"
     dst: "/usr/share/applications/iofabrik.desktop"
-  - src: "./License.md"
-    dst: "/usr/share/licenses/iofabrik/License.md"
-  - src: "./License.enterprise.md"
-    dst: "/usr/share/licenses/iofabrik/License.enterprise.md"
+  - src: "./LICENSE"
+    dst: "/usr/share/licenses/iofabrik/LICENSE"
 
 # Default dependencies for the GTK4 + WebKitGTK 6.0 stack (Ubuntu 24.04+ / Debian 13+)
 depends:

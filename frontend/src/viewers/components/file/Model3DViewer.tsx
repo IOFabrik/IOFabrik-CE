@@ -19,7 +19,8 @@ import { AlertCircle, Loader2, Box } from 'lucide-react';
 import { onEvent } from '../../../shared/runtime/events';
 import { ICON_SIZES } from '../../../shared/constants';
 import { ReadFileBase64 } from '../../../../bindings/iofabrik/services/filesystemservice';
-import type { ViewerProps } from '../../registry/viewer-registry';
+import type { MediaViewerProps } from '../../registry/viewer-registry';
+import { canCacheViewerMedia } from '../../registry/viewer-cache';
 import { base64ToFile } from './model3d-utils';
 import { getPathFileName } from '../shared/path-utils';
 
@@ -54,8 +55,8 @@ export function clearModelCache(): void {
 // Model3DViewer Component
 // ---------------------------------------------------------------------------
 
-function Model3DViewer({ filePath }: ViewerProps): JSX.Element {
-  const cached = modelCache.get(filePath);
+function Model3DViewer({ filePath, captured }: MediaViewerProps): JSX.Element {
+  const cached = captured ? undefined : modelCache.get(filePath);
 
   const [isLoading, setIsLoading] = useState(!cached);
   const [error, setError] = useState<string | null>(null);
@@ -85,6 +86,7 @@ function Model3DViewer({ filePath }: ViewerProps): JSX.Element {
   // File change subscription – refresh when file changes on disk
   // -----------------------------------------------------------------------
   useEffect(() => {
+    if (captured) return;
     const handleFilesChanged = (event: {
       data?: {
         path?: string;
@@ -117,7 +119,7 @@ function Model3DViewer({ filePath }: ViewerProps): JSX.Element {
         unsubscribe();
       }
     };
-  }, [filePath, normalizedFilePath]);
+  }, [captured, filePath, normalizedFilePath]);
 
   // -----------------------------------------------------------------------
   // Destroy viewer on unmount or file change
@@ -152,7 +154,7 @@ function Model3DViewer({ filePath }: ViewerProps): JSX.Element {
         let base64Data: string;
         let size: number;
 
-        const cachedEntry = modelCache.get(filePath);
+        const cachedEntry = captured ? undefined : modelCache.get(filePath);
         if (cachedEntry) {
           base64Data = cachedEntry.base64;
           size = cachedEntry.fileSize;
@@ -160,7 +162,7 @@ function Model3DViewer({ filePath }: ViewerProps): JSX.Element {
           setIsLoading(true);
           setError(null);
 
-          const result = await ReadFileBase64(filePath);
+          const result = captured ?? await ReadFileBase64(filePath);
 
           if (cancelled || !mountedRef.current) return;
 
@@ -180,7 +182,7 @@ function Model3DViewer({ filePath }: ViewerProps): JSX.Element {
           size = result.size ?? 0;
 
           // Cache for tab-switch performance
-          modelCache.set(filePath, { base64: base64Data, fileSize: size });
+          if (!captured && canCacheViewerMedia(result)) modelCache.set(filePath, { base64: base64Data, fileSize: size });
         }
 
         if (cancelled || !mountedRef.current) return;
@@ -242,7 +244,7 @@ function Model3DViewer({ filePath }: ViewerProps): JSX.Element {
       mountedRef.current = false;
       destroyViewer();
     };
-  }, [filePath, refreshCounter, fileName, destroyViewer]);
+  }, [captured, filePath, refreshCounter, fileName, destroyViewer]);
 
   // -----------------------------------------------------------------------
   // Resize observer – keep viewer in sync with container size

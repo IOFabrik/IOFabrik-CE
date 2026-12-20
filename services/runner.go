@@ -26,10 +26,15 @@ type CommandResult struct {
 type CommandRunner struct {
 	Timeout           time.Duration
 	credentials       *gitCredentialProfile
+	syncTransport     *syncTarget
 	previewOwner      bool
+	projectWrite      projectWriteGuard
+	reviewStorage     bool // Private Change Request refs and content-addressed LFS objects only.
 	saveSelection     *saveSelection
 	indexFile         string // Operation-local alternate index; never changes process environment.
+	reviewIndex       bool   // A scratch review index must never invoke project hooks.
 	localRead         bool
+	exactObjects      bool // Pin stored objects without replacement refs or working-tree conversions.
 	readView          *comparisonReadView
 	readPolicy        *comparisonReadPolicy
 	readCustomFilters map[string]bool
@@ -40,6 +45,24 @@ func NewCommandRunner() *CommandRunner {
 	return &CommandRunner{
 		Timeout: 30 * time.Second,
 	}
+}
+
+// Only transport commands inherit the address the user confirmed. Retain
+// the remote name for pre-push hooks and Git LFS. Keep the URL out of argv.
+func (r *CommandRunner) forSyncTarget(target syncTarget) *CommandRunner {
+	if target.address == "" {
+		return r
+	}
+	bound := *r
+	bound.syncTransport = &target
+	return &bound
+}
+
+func (r *CommandRunner) forReviewIndex(dir string) *CommandRunner {
+	draft := *r
+	draft.indexFile = filepath.Join(dir, "index")
+	draft.reviewIndex = true
+	return &draft
 }
 
 // runWithStderr streams a long-lived command's stderr to its caller. It waits
@@ -55,6 +78,10 @@ func (r *CommandRunner) prepare(ctx context.Context, workDir, name string, args 
 	var selectionErr error
 	if name == GitPath() || name == "git" {
 		args, cleanup, selectionErr = r.prepareSaveSelection(workDir, args)
+		if r.reviewIndex {
+			// Git runs post-index-change even when only GIT_INDEX_FILE changes.
+			args = append([]string{"-c", "core.hooksPath=" + filepath.ToSlash(filepath.Dir(r.indexFile))}, args...)
+		}
 	}
 	if r.credentials != nil && (name == GitPath() || name == "git") {
 		args = r.credentials.gitArgs(args)
@@ -78,6 +105,12 @@ func (r *CommandRunner) prepare(ctx context.Context, workDir, name string, args 
 			cmd.Env = removeEnvCaseInsensitive(cmd.Env, key)
 		}
 		cmd.Env = setEnvCaseInsensitive(cmd.Env, "GIT_TRACE_REDACT", "1")
+	}
+	if target := r.syncTransport; target != nil && (name == GitPath() || name == "git") {
+		cmd.Env = target.transportEnv(cmd.Env)
+	}
+	if r.reviewStorage && (name == GitPath() || name == "git") {
+		cmd.Env = setEnvCaseInsensitive(cmd.Env, "IOFABRIK_REVIEW_REMOTE", "origin")
 	}
 	if r.localRead && (name == GitPath() || name == "git") {
 		// Older supported Git versions ignore GIT_NO_LAZY_FETCH. The empty
@@ -103,6 +136,12 @@ func (r *CommandRunner) prepare(ctx context.Context, workDir, name string, args 
 	}
 	if r.readView != nil && (name == GitPath() || name == "git") && filtering {
 		cmd.Env = r.readView.environment(cmd.Env)
+	}
+	if r.exactObjects && (name == GitPath() || name == "git") {
+		cmd.Env = setEnvCaseInsensitive(cmd.Env, "GIT_NO_REPLACE_OBJECTS", "1")
+		cmd.Env = removeEnvCaseInsensitive(cmd.Env, "GIT_ATTR_SOURCE")
+		cmd.Env = setEnvCaseInsensitive(cmd.Env, "GIT_ATTR_NOSYSTEM", "1")
+		cmd.Env = removeEnvCaseInsensitive(cmd.Env, "GIT_GRAFT_FILE")
 	}
 	return cmd, cleanup
 }

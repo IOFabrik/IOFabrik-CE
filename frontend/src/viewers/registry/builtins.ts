@@ -13,11 +13,10 @@
  */
 import { lazy } from 'react';
 import { FileText, Image as ImageIcon, FileQuestion, Cpu, Box } from 'lucide-react';
-import { registerViewer, extMatch, nameMatch, anyMatch, magicMatch, matchAll } from './viewer-registry';
+import { registerViewer, extMatch, nameMatch, anyMatch, magicMatch, matchAll, mediaViewers } from './viewer-registry';
 import { TEXT_VIEWER_EXTENSIONS } from '../components/file/text-viewer-patterns';
 import { IMAGE_EXTENSIONS, L5X_EXTENSIONS, MODEL_3D_EXTENSIONS, PDF_EXTENSIONS } from '../../shared/constants/file-types';
 import TextViewer from '../components/file/TextViewer';
-import ImageViewer from '../components/file/ImageViewer';
 import { isACDPreviewSourceName } from '../../domain/repo/preview-path';
 import { isWindowsDesktop } from '../../shared/runtime/window';
 import UnsupportedViewer from '../components/file/UnsupportedViewer';
@@ -78,7 +77,7 @@ registerViewer({
   priority: 0,
   builtIn: true,
   canHandle: extMatch([...IMAGE_EXTENSIONS]),
-  component: ImageViewer,
+  component: mediaViewers.image,
 });
 
 // ============================================================================
@@ -124,7 +123,7 @@ registerViewer({
   priority: 10, // Higher than text viewer to claim .obj files as 3D models
   builtIn: true,
   canHandle: extMatch([...MODEL_3D_EXTENSIONS]),
-  component: lazy(() => import('../components/file/Model3DViewer')),
+  component: mediaViewers.model3d,
 });
 
 // ============================================================================
@@ -160,7 +159,7 @@ registerViewer({
     // Magic bytes: %PDF (25 50 44 46)
     magicMatch([[0x25, 0x50, 0x44, 0x46]]),
   ]),
-  component: lazy(() => import('../components/file/PDFViewer')),
+  component: mediaViewers.pdf,
 });
 
 // Log that viewers have been registered (helpful for debugging)

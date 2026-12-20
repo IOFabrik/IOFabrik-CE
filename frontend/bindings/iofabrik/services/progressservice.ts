@@ -19,24 +19,6 @@ import * as application$0 from "../../github.com/wailsapp/wails/v3/pkg/applicati
 import * as $models from "./models.js";
 
 /**
- * PullWithProgress performs git pull with progress updates
- */
-export function PullWithProgress(repoPath: string, operationID: string): $CancellablePromise<$models.OperationResult> {
-    return $Call.ByID(3234822861, repoPath, operationID).then(($result: any) => {
-        return $$createType0($result);
-    });
-}
-
-/**
- * PushWithProgress performs git push with progress updates
- */
-export function PushWithProgress(repoPath: string, operationID: string): $CancellablePromise<$models.OperationResult> {
-    return $Call.ByID(1000360706, repoPath, operationID).then(($result: any) => {
-        return $$createType0($result);
-    });
-}
-
-/**
  * SetApp sets the Wails application reference for event emission
  */
 export function SetApp(app: application$0.App | null): $CancellablePromise<void> {
@@ -52,17 +34,14 @@ export function SetRepoEventBus(bus: $models.RepoEventBus | null): $CancellableP
 }
 
 /**
- * SyncWithProgress performs git pull + push with progress updates
- * For branches without an upstream, it skips pull and just pushes with --set-upstream
- * prune: if true, adds --prune to remove stale remote-tracking branches
- * tags: if true, adds --tags to fetch all tags
+ * SyncWithProgress streams transport output. The session service owns all
+ * repository transitions, including the first attempt to share a saved result.
  */
-export function SyncWithProgress(repoPath: string, operationID: string, prune: boolean, tags: boolean): $CancellablePromise<$models.SyncResult> {
-    return $Call.ByID(719015537, repoPath, operationID, prune, tags).then(($result: any) => {
-        return $$createType1($result);
+export function SyncWithProgress(repoPath: string, operationID: string, revision: string, confirmed: boolean): $CancellablePromise<$models.SyncResult> {
+    return $Call.ByID(719015537, repoPath, operationID, revision, confirmed).then(($result: any) => {
+        return $$createType0($result);
     });
 }
 
 // Private type creation functions
-const $$createType0 = $models.OperationResult.createFrom;
-const $$createType1 = $models.SyncResult.createFrom;
+const $$createType0 = $models.SyncResult.createFrom;

@@ -80,14 +80,15 @@ ManifestDPIAware true
 # !define MUI_WELCOMEFINISHPAGE_BITMAP "resources\leftimage.bmp" #Include this to add a bitmap on the left side of the Welcome Page. Must be a size of 164x314
 !define MUI_FINISHPAGE_NOAUTOCLOSE # Wait on the INSTFILES page so the user can take a look into the details of the installation steps
 !define MUI_ABORTWARNING # This will warn the user if they exit from the installer.
-!define MUI_LICENSEPAGE_RADIOBUTTONS
-!define MUI_LICENSEPAGE_RADIOBUTTONS_TEXT_ACCEPT "I accept the IOFabrik license terms"
-!define MUI_LICENSEPAGE_RADIOBUTTONS_TEXT_DECLINE "I do not accept the terms"
 !define MUI_FINISHPAGE_RUN "$INSTDIR\${PRODUCT_EXECUTABLE}"
 !define MUI_FINISHPAGE_RUN_TEXT "Launch IOFabrik"
 
 !insertmacro MUI_PAGE_WELCOME # Welcome to the installer page.
-!insertmacro MUI_PAGE_LICENSE "resources\license.txt" # Requires explicit acceptance before continuing
+!define MUI_PAGE_HEADER_TEXT "IOFabrik Community Edition license"
+!define MUI_PAGE_HEADER_SUBTEXT "GNU Affero General Public License, version 3 or later"
+!define MUI_LICENSEPAGE_TEXT_BOTTOM "Setup installs a copy of this license as License.txt in the application folder."
+!define MUI_LICENSEPAGE_BUTTON "&Next >"
+!insertmacro MUI_PAGE_LICENSE "..\..\..\LICENSE"
 !insertmacro MUI_PAGE_DIRECTORY # In which folder install page.
 !insertmacro MUI_PAGE_INSTFILES # Installing page.
 !insertmacro MUI_PAGE_FINISH # Finished installation page.
@@ -127,7 +128,7 @@ Section
     SetOutPath $INSTDIR
     
     !insertmacro wails.files
-    File /oname=License.txt "resources\license.txt"
+    File /oname=License.txt "..\..\..\LICENSE"
 
     # Replace managed tools as a complete distribution, removing obsolete helpers.
     # Never touch system Git installations or their shared user configuration.

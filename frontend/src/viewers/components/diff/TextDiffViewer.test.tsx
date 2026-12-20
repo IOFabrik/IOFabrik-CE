@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const diffViewerSpy = vi.fn<(props: unknown) => JSX.Element>((_props) => <div data-testid="diff-viewer" />);
 
-vi.mock('../../../features/explorer/components/DiffViewer', () => ({
+vi.mock('./DiffViewer', () => ({
   default: (props: unknown) => diffViewerSpy(props),
 }));
 

@@ -212,6 +212,19 @@ func TestCreateChangeRequestKeepsExplicitTargetAfterDefaultChanges(t *testing.T)
 	}
 }
 
+func TestCreateChangeRequestKeepsHandoffWithoutDetail(t *testing.T) {
+	repo, _, _ := changeRequestTargetRepo(t)
+	t.Setenv("IOFABRIK_TEST_CHANGE_REQUEST_DETAIL_ERROR", "1")
+	got := NewGitHubService().CreateChangeRequest(repo, GitHubCreateChangeRequestOptions{
+		SourceBranch: "work", TargetBranch: "other", Title: "Review work", Body: "Check the changes.",
+	})
+	request := got.ChangeRequest
+	if !got.Success || request.Number != 5 || request.URL != "https://github.com/factory/project/pull/5" || got.URL != request.URL ||
+		request.Title != "Review work" || request.Body != "Check the changes." || request.BaseRefName != "other" || request.HeadRefName != "work" {
+		t.Fatalf("lost created request: %+v", got)
+	}
+}
+
 func TestCreateChangeRequestExactCaseAndDuplicate(t *testing.T) {
 	repo, _, log := changeRequestTargetRepo(t)
 	svc := NewGitHubService()
@@ -258,16 +271,5 @@ func TestCreateChangeRequestRecoversFromDuplicateRaceWithoutReposting(t *testing
 	}
 	if calls, err := os.ReadFile(log); err != nil || string(calls) != "create other work\n" {
 		t.Fatalf("expected one create request, got %q (%v)", calls, err)
-	}
-}
-
-func TestCreateChangeRequestKeepsNumberWhenDetailFails(t *testing.T) {
-	repo, _, _ := changeRequestTargetRepo(t)
-	t.Setenv("IOFABRIK_TEST_CHANGE_REQUEST_DETAIL_ERROR", "1")
-	result := NewGitHubService().CreateChangeRequest(repo, GitHubCreateChangeRequestOptions{
-		SourceBranch: "work", TargetBranch: "other", Title: "Reviewed target",
-	})
-	if !result.Success || result.ChangeRequest.Number != 5 || result.URL != "https://github.com/factory/project/pull/5" {
-		t.Fatalf("created request identity was lost: %+v", result)
 	}
 }

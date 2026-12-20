@@ -1,118 +1,367 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-
-import type { ConflictRegionDecision, ConflictResolutionData } from '../../conflict/types';
-
-const { sessionStore } = vi.hoisted(() => ({
-  sessionStore: {
-    current: {
-      session: {
-        sessionId: 'session-1',
-        sourceBranch: 'feature/tank-logic',
-        targetBranch: 'main',
-      },
-      entries: [{ path: 'logic/alpha.L5X', kind: 'both-modified' }],
-      isBusy: false,
-      loadConflictResolutionData: vi.fn(),
-      resolveConflictWithDecisions: vi.fn(),
-      resolveConflictWithSide: vi.fn(),
-    },
-  },
-}));
-
-vi.mock('../context/IntegrationSessionContext', () => ({
-  useIntegrationSession: () => sessionStore.current,
-}));
-
-vi.mock('../../conflict/components/modal/ConflictQueue', () => ({
-  default: (props: {
-    resolutionData?: ConflictResolutionData;
-    onSelectFile: (path: string) => void;
-    onConflictDecision: (regionId: string, decision: ConflictRegionDecision) => void;
-    onResolveWithDecisions: () => void;
-    onResolve: (path: string, side: 'mine' | 'theirs') => void;
-  }) => (
-    <div>
-      <span>{props.resolutionData?.path ?? 'No conflict loaded'}</span>
-      <button type="button" onClick={() => props.onSelectFile('logic/alpha.L5X')}>Select conflict</button>
-      <button
-        type="button"
-        onClick={() => props.onConflictDecision('region-1', { mode: 'block', side: 'current' })}
-      >
-        Choose current
-      </button>
-      <button type="button" onClick={props.onResolveWithDecisions}>Apply decisions</button>
-      <button type="button" onClick={() => props.onResolve('logic/alpha.L5X', 'mine')}>Keep current file</button>
-    </div>
-  ),
-}));
-
+import { IntegrationSessionSnapshot, SessionReview } from '../../../../bindings/iofabrik/services/models';
 import SessionConflictResolver from './SessionConflictResolver';
+import { IntegrationSessionProvider, useIntegrationSession } from '../context/IntegrationSessionContext';
 
-const resolutionData: ConflictResolutionData = {
-  success: true,
-  path: 'logic/alpha.L5X',
-  status: 'both-modified',
-  eligible: true,
-  base: { present: true },
-  current: { present: true },
-  incoming: { present: true },
-  regions: [{
-    id: 'region-1',
-    current: ['current'],
-    base: ['base'],
-    incoming: ['incoming'],
-    contextBefore: '',
-    contextAfter: '',
-  }],
-  resolutionToken: 'token-1',
-  hasFinalNewline: true,
-};
+const api = vi.hoisted(() => ({
+  GetProjectSession: vi.fn(), SaveSessionChoice: vi.fn(), CaptureFileComparison: vi.fn(), ReadChangeRequestMedia: vi.fn(),
+  FinishSession: vi.fn(), CancelSession: vi.fn(), ShareSession: vi.fn(), CaptureACDComparison: vi.fn(),
+}));
 
-describe('SessionConflictResolver', () => {
+vi.mock('../../../../bindings/iofabrik/services/integrationsessionservice', () => api);
+vi.mock('../../../../bindings/iofabrik/services/gitservice', () => api);
+vi.mock('../../../shared/runtime/events', () => ({ onEvent: () => () => {} }));
+vi.mock('../../../context', () => ({
+  useRepo: () => ({ repoPath: '/project', refreshAll: async () => {} }),
+  useLayout: () => ({ sidebarCollapsed: false, setSidebarCollapsed: vi.fn() }),
+}));
+vi.mock('../../../viewers/components/shared/DiffRenderer', () => ({
+  DiffRenderer: ({ fileDiff, displayMode, onRawOpened, capture }: {
+    capture?: { kind: string; value: { fileDiffs: { file: { path: string } }[] } };
+    fileDiff?: { rawDiff: string }; displayMode?: string; onRawOpened?: () => void;
+  }) => capture?.kind === 'acd' ? <p>{displayMode} {capture.value.fileDiffs[0].file.path}</p>
+    : displayMode === 'raw' ? <button onClick={onRawOpened}>Read raw</button> : <p>{fileDiff?.rawDiff}</p>,
+}));
+vi.mock('../../../viewers/components/text/CodeMirrorTextViewer', () => ({
+  default: ({ content }: { content: string }) => <pre>{content}</pre>,
+}));
+
+const side = (ref: string) => ({ state: 'present', ref, path: '', fingerprint: ref, mode: '100644' });
+const shared = { path: 'a.txt', conflicted: true, base: side('base'), current: side('one'), incoming: side('two') };
+const clean = { ...shared, conflicted: false, path: 'clean.txt', merged: side('tree') };
+const review = { revision: 'stamp', selectedPath: 'a.txt', files: [shared, clean], draft: true };
+
+function snapshot(data: Partial<SessionReview>, updateKind = 'default-sync') {
+  const review = new SessionReview(data);
+  const outstanding = review.files.filter(item => item.conflicted && !item.choice).length;
+  const session = new IntegrationSessionSnapshot({
+    sessionId: 'abc', updateKind, state: outstanding ? 'needs-decisions' : 'ready',
+    review, outstanding, canChoose: review.draft && !review.error,
+    canFinish: !review.error && !review.restoreOnly && outstanding === 0,
+    cancelAction: review.ended ? 'ended' : review.draft ? 'draft' : review.error ? '' : 'restore',
+    sourceBranch: 'release', targetBranch: 'release', upstream: 'company/release',
+    shareDestination: updateKind === 'restore' ? '' : 'company/release',
+  });
+  api.GetProjectSession.mockResolvedValue(session);
+  return session;
+}
+
+function Resolver() {
+  const { session } = useIntegrationSession();
+  return session && <SessionConflictResolver session={session} renderShell={(sidebar, main) => <>{sidebar}{main}</>} />;
+}
+
+function display() {
+  render(<IntegrationSessionProvider><Resolver /></IntegrationSessionProvider>);
+}
+
+describe('Session file review', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    sessionStore.current.loadConflictResolutionData.mockResolvedValue(resolutionData);
-    sessionStore.current.resolveConflictWithDecisions.mockResolvedValue({ success: true });
-    sessionStore.current.resolveConflictWithSide.mockResolvedValue({ success: true });
+    snapshot(review);
+    api.SaveSessionChoice.mockImplementation(async (_id, _revision, path, choice) => {
+      snapshot({ ...review, selectedPath: path, files: review.files.map(file =>
+        file.path === path && choice !== 'select' ? { ...file, choice } : file) });
+      return { success: true };
+    });
+    api.CaptureFileComparison.mockImplementation((_repo, request) => ({
+      cancelOn: () => Promise.resolve({
+        oldRevision: { state: 'present', path: request.oldPath, content: request.oldRef },
+        newRevision: { state: 'present', path: request.path, content: request.newRef === 'tree' ? 'Local and shared edits' : request.newRef },
+        fileDiff: { rawDiff: request.oldRef + ' to ' + request.newRef },
+      }),
+    }));
+    api.FinishSession.mockResolvedValue({ success: true, message: 'Saved' });
+    api.CancelSession.mockResolvedValue({ success: true, message: 'Restored' });
   });
 
-  it('loads the selected session conflict for the existing visualizer', async () => {
-    render(<SessionConflictResolver />);
-
-    await waitFor(() => {
-      expect(sessionStore.current.loadConflictResolutionData).toHaveBeenCalledWith('logic/alpha.L5X');
-      expect(screen.getByText('logic/alpha.L5X')).toBeInTheDocument();
-    });
+  it('uses the same base twice and persists reversible choices before an explicit local save', async () => {
+    display();
+    expect(await screen.findByText('base to one')).toBeInTheDocument();
+    expect(screen.getByText('base to two')).toBeInTheDocument();
+    expect(screen.getByText('Changes from company/release')).toBeInTheDocument();
+    expect(api.CaptureFileComparison.mock.calls.map(call => call[1])).toEqual([
+      expect.objectContaining({ kind: 'local-merge', oldRef: 'base', newRef: 'one' }),
+      expect.objectContaining({ kind: 'local-merge', oldRef: 'base', newRef: 'two' }),
+    ]);
+    expect(screen.queryByRole('button', { name: 'Merged Preview' })).not.toBeInTheDocument();
+    const save = screen.getByRole('button', { name: 'Save locally' });
+    expect(save).toBeDisabled();
+    fireEvent.click(screen.getAllByRole('checkbox')[1]);
+    await waitFor(() => expect(save).toBeEnabled());
+    expect(api.SaveSessionChoice).toHaveBeenCalledWith('abc', 'stamp', 'a.txt', 'incoming', '');
+    expect(api.FinishSession).not.toHaveBeenCalled();
+    fireEvent.click((await screen.findAllByRole('checkbox'))[1]);
+    await waitFor(() => expect(api.SaveSessionChoice).toHaveBeenLastCalledWith('abc', 'stamp', 'a.txt', '', 'incoming'));
+    await waitFor(() => expect(save).toBeDisabled());
+    fireEvent.click((await screen.findAllByRole('checkbox'))[0]);
+    await waitFor(() => expect(save).toBeEnabled());
+    fireEvent.click(save);
+    expect(api.FinishSession).toHaveBeenCalledExactlyOnceWith('abc', 'current');
   });
 
-  it('applies section decisions with the loaded resolution token', async () => {
-    render(<SessionConflictResolver />);
-
-    fireEvent.click(screen.getByRole('button', { name: 'Select conflict' }));
-    await screen.findByText('logic/alpha.L5X');
-    fireEvent.click(screen.getByRole('button', { name: 'Choose current' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Apply decisions' }));
-
-    await waitFor(() => {
-      expect(sessionStore.current.resolveConflictWithDecisions).toHaveBeenCalledWith(
-        'logic/alpha.L5X',
-        'token-1',
-        { 'region-1': { mode: 'block', side: 'current' } },
-      );
+  it('rechecks a lost choice reply and restores the saved decision without replaying it', async () => {
+    api.SaveSessionChoice.mockImplementationOnce(async () => {
+      snapshot({ ...review, files: [{ ...shared, choice: 'incoming' }, clean] });
+      throw new Error('reply lost');
     });
+    display();
+    fireEvent.click((await screen.findAllByRole('checkbox'))[1]);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save locally' })).toBeEnabled());
+    expect((await screen.findAllByRole('checkbox'))[1]).toBeChecked();
+    expect(api.GetProjectSession).toHaveBeenCalledTimes(2);
+    expect(api.SaveSessionChoice).toHaveBeenCalledOnce();
+    expect(api.FinishSession).not.toHaveBeenCalled();
   });
 
-  it('applies a complete-file choice through the session side resolver', async () => {
-    render(<SessionConflictResolver />);
-
-    fireEvent.click(screen.getByRole('button', { name: 'Keep current file' }));
-
-    await waitFor(() => {
-      expect(sessionStore.current.resolveConflictWithSide).toHaveBeenCalledWith(
-        'logic/alpha.L5X',
-        'mine',
-      );
+  it.each(['default-sync', 'restore'])('keeps controller and XML choices independent in %s', async kind => {
+    const controller = { ...shared, path: 'Mixer.ACD', choice: 'current' };
+    const xml = { ...shared, path: 'Mixer.preview/RSLogix5000Content/A.xml' };
+    const other = { ...clean, path: 'Mixer.preview/RSLogix5000Content/B.xml' };
+    const draft = { ...review, selectedPath: xml.path, files: [controller, xml, other] };
+    snapshot(draft, kind);
+    api.SaveSessionChoice.mockImplementationOnce(async () => {
+      snapshot({ ...draft, files: [controller, { ...xml, choice: 'incoming' }, other] }, kind);
+      return { success: true };
     });
+    display();
+    const save = await screen.findByRole('button', { name: kind === 'restore' ? 'Save restore' : 'Save locally' });
+    expect(save).toBeDisabled();
+    expect(screen.getByTitle(controller.path)).toHaveTextContent('Choice saved');
+    expect(screen.getByTitle(xml.path)).toHaveTextContent('Conflict');
+    expect(screen.getByTitle(other.path)).not.toHaveTextContent('Conflict');
+    fireEvent.click((await screen.findAllByRole('checkbox'))[1]);
+    await waitFor(() => expect(save).toBeEnabled());
+    expect(api.SaveSessionChoice).toHaveBeenCalledExactlyOnceWith('abc', 'stamp', xml.path, 'incoming', '');
+    await act(async () => { fireEvent.click(save); });
+    expect(api.FinishSession).toHaveBeenCalledExactlyOnceWith('abc', 'current', 'incoming');
+  });
+
+  it('blocks saving until an unconfirmed choice can be checked', async () => {
+    display();
+    await screen.findByText('base to one');
+    api.SaveSessionChoice.mockRejectedValueOnce(new Error('reply lost'));
+    api.GetProjectSession.mockRejectedValueOnce(new Error('read failed'));
+    fireEvent.click(screen.getAllByRole('checkbox')[1]);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not confirm the project review');
+    expect(screen.getByRole('button', { name: 'Save locally' })).toBeDisabled();
+    (await screen.findAllByRole('checkbox')).forEach(box => expect(box).toBeDisabled());
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh review' }));
+    expect(api.GetProjectSession).toHaveBeenCalledTimes(3);
+    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
+    expect((await screen.findAllByRole('checkbox'))[1]).toBeEnabled();
+    expect(api.SaveSessionChoice).toHaveBeenCalledOnce();
+  });
+
+  it('restores the selected clean file, previews the prepared result and confirms cancellation', async () => {
+    snapshot({ ...review, selectedPath: 'clean.txt', files: [{ ...shared, choice: 'current' }, review.files[1]] });
+    display();
+    await screen.findByText('one to tree');
+    expect(api.CaptureFileComparison).toHaveBeenCalledExactlyOnceWith('/project',
+      expect.objectContaining({ kind: 'local-merge', oldRef: 'one', newRef: 'tree', path: 'clean.txt' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Merged Preview' }));
+    expect(await screen.findByText('Local and shared edits')).toBeInTheDocument();
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save locally' })).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel Sync' }));
+    expect(api.CancelSession).not.toHaveBeenCalled();
+    fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Cancel Sync' }));
+    expect(api.CancelSession).toHaveBeenCalledWith('abc', 'draft', 'current');
+    expect(api.FinishSession).not.toHaveBeenCalled();
+  });
+
+  it('asks for one explicit local save even for a clean restore', async () => {
+    snapshot({ ...review, selectedPath: clean.path, files: [clean] }, 'restore');
+    display();
+    await screen.findByText('one to tree');
+    expect(screen.queryByText(/Share with/)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Cancel restore' })).toBeEnabled();
+    expect(api.FinishSession).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Save restore' }));
+    expect(api.FinishSession).toHaveBeenCalledExactlyOnceWith('abc');
+    expect(api.ShareSession).not.toHaveBeenCalled();
+  });
+
+  it('offers only cancellation if restoring the original files was interrupted', async () => {
+    snapshot({ files: [], restoreOnly: true }, 'restore');
+    display();
+    expect(await screen.findByText(/Cancellation stopped/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Save restore' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel restore' }));
+    fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Cancel restore' }));
+    expect(api.CancelSession).toHaveBeenCalledWith('abc', 'restore');
+  });
+
+  it('only offers confirmed restoration after an interrupted fast-forward', async () => {
+    snapshot({ files: [], restoreOnly: true });
+    display();
+    expect(await screen.findByText(/Sync stopped while updating files/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Save locally' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel Sync' }));
+    expect(api.CancelSession).not.toHaveBeenCalled();
+    const dialog = within(screen.getByRole('alertdialog'));
+    expect(dialog.getByText(/Restore release to its state/)).toBeInTheDocument();
+    fireEvent.click(dialog.getByRole('button', { name: 'Cancel Sync' }));
+    expect(api.CancelSession).toHaveBeenCalledWith('abc', 'restore');
+    expect(api.FinishSession).not.toHaveBeenCalled();
+  });
+
+  it('identifies differing executable permissions even for identical content', async () => {
+    snapshot({ ...review, files: [{ ...shared,
+      current: { ...shared.current, mode: '100644' }, incoming: { ...shared.current, mode: '100755' },
+    }] });
+    display();
+    const current = await screen.findByRole('region', { name: 'Changes from release' });
+    const incoming = screen.getByRole('region', { name: 'Changes from company/release' });
+    expect(within(current).getByText('Regular file')).toBeInTheDocument();
+    expect(within(incoming).getByText('Executable file')).toBeInTheDocument();
+  });
+
+  it('keeps regenerated preview changes visible when only the controller permissions changed', async () => {
+    const path = 'Pump.ACD';
+    const file = { ...clean, path, merged: { ...clean.merged, fingerprint: clean.current.fingerprint, mode: '100755' } };
+    snapshot({ ...review, selectedPath: path, files: [file] }, 'restore');
+    const preview = { previewPath: 'Pump.preview' };
+    const xml = { path: 'Pump.preview/RSLogix5000Content/Controller.xml', state: 'present' };
+    api.CaptureACDComparison.mockReturnValue({ cancelOn: async () => ({
+      oldRevision: preview, newRevision: preview,
+      fileDiffs: [{ file: { path: xml.path }, oldRevision: xml, newRevision: xml, fileDiff: {} }],
+    }) });
+    display();
+    expect(await screen.findByText('Regular file → Executable file')).toBeVisible();
+    expect(await screen.findByText(`pretty ${xml.path}`)).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
+    expect(screen.getByText(`raw ${xml.path}`)).toBeVisible();
+  });
+
+  it('requires a separate Raw review when refresh switches PLC files', async () => {
+    const files = ['A.L5X', 'B.L5X'].map(path => ({ ...shared, path }));
+    snapshot({ ...review, selectedPath: 'A.L5X', files });
+    display();
+    fireEvent.click(await screen.findByRole('button', { name: 'Raw' }));
+    screen.getAllByRole('button', { name: 'Read raw' }).forEach(button => fireEvent.click(button));
+    await waitFor(() => expect(screen.getAllByRole('checkbox')[0]).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: 'Pretty' }));
+    snapshot({ ...review, selectedPath: 'B.L5X', files });
+    fireEvent.focus(window);
+    await screen.findByRole('button', { name: /B.L5X/, current: true });
+    const boxes = await screen.findAllByRole('checkbox');
+    boxes.forEach(box => expect(box).toBeDisabled());
+  });
+
+  it('captures each side of a rename at its original path', async () => {
+    const renamed = { ...shared, path: 'new.txt', base: { ...shared.base, path: 'old.txt' },
+      current: { ...shared.current, path: 'new.txt' }, incoming: { ...shared.incoming, path: 'old.txt' } };
+    snapshot({ ...review, selectedPath: 'new.txt', files: [renamed] });
+    display();
+    expect(await screen.findByText('old.txt → new.txt')).toBeInTheDocument();
+    expect(screen.getByText('Modified old.txt')).toBeInTheDocument();
+    expect(api.CaptureFileComparison.mock.calls.map(call => call[1])).toEqual([
+      expect.objectContaining({ oldPath: 'old.txt', path: 'new.txt', status: 'renamed' }),
+      expect.objectContaining({ oldPath: 'old.txt', path: 'old.txt', status: 'modified' }),
+    ]);
+  });
+
+  it('uses the captured media versions for an image and disables an unavailable side', async () => {
+    const file = { ...shared, path: 'panel.png', incoming: { ...shared.incoming, state: 'unavailable' } };
+    snapshot({ ...review, selectedPath: file.path, files: [file] });
+    api.ReadChangeRequestMedia.mockResolvedValue({ success: true, mimeType: 'image/png', data: 'YQ==', size: 1 });
+    display();
+    const [current, incoming] = await screen.findAllByRole('checkbox');
+    expect(api.ReadChangeRequestMedia.mock.calls).toEqual([
+      ['/project', 'base', 'panel.png'], ['/project', 'one', 'panel.png'],
+    ]);
+    expect(api.CaptureFileComparison).not.toHaveBeenCalled();
+    expect(current).toBeEnabled();
+    expect(incoming).toBeDisabled();
+  });
+
+  it('blocks draft cancellation if a save has started in another window', async () => {
+    snapshot({ ...review, draft: true, error: 'Shared changes moved' });
+    display();
+    await screen.findByText('base to one');
+    expect(screen.getByRole('button', { name: 'Save locally' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel Sync' }));
+    const dialog = within(screen.getByRole('alertdialog'));
+    snapshot({ ...review, draft: false });
+    fireEvent.focus(window);
+    await waitFor(() => expect(screen.queryByText('Shared changes moved')).not.toBeInTheDocument());
+    expect(dialog.getByText(/Your project files and saved work will stay as they are/)).toBeInTheDocument();
+    fireEvent.click(dialog.getByRole('button', { name: 'Cancel Sync' }));
+    expect(api.CancelSession).not.toHaveBeenCalled();
+    expect(dialog.getByRole('button', { name: 'Cancel Sync' })).toBeDisabled();
+    expect(api.FinishSession).not.toHaveBeenCalled();
+  });
+
+  it('keeps the choices shown when the cancellation dialog opened across a refresh', async () => {
+    snapshot({ ...review, draft: true, files: [{ ...shared, choice: 'current' }] });
+    display();
+    await screen.findByText('base to one');
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel Sync' }));
+    snapshot({ ...review, draft: true, files: [{ ...shared, choice: 'incoming' }] });
+    api.CancelSession.mockResolvedValue({ success: false, error: 'The file choices changed.' });
+    fireEvent.focus(window);
+    await waitFor(() => expect(screen.getAllByRole('checkbox', { hidden: true })[1]).toBeChecked());
+    fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Cancel Sync' }));
+    expect(api.CancelSession).toHaveBeenCalledWith('abc', 'draft', 'current');
+    expect(await screen.findByText('The file choices changed.')).toBeInTheDocument();
+    expect(screen.getAllByRole('checkbox')[1]).toBeChecked();
+  });
+
+  it('shows evidence but prevents writes after an external edit', async () => {
+    snapshot({ ...review, draft: false, error: 'Project changed' });
+    display();
+    await screen.findByText('base to one');
+    expect(screen.getByRole('alert')).toHaveTextContent('Project changed');
+    expect(screen.getAllByRole('checkbox').every(box => box.hasAttribute('disabled'))).toBe(true);
+    expect(screen.getByRole('button', { name: 'Cancel Sync' })).toBeDisabled();
+    fireEvent.click(screen.getByText('clean.txt'));
+    await screen.findByText('one to tree');
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+    expect(api.SaveSessionChoice).not.toHaveBeenCalled();
+  });
+  it('keeps cancellation available when a fetch invalidates an interrupted save', async () => {
+    const state = snapshot({ ...review, draft: false, error: 'Cancel this Sync and start a new one.' });
+    state.cancelAction = 'restore';
+    state.hasResult = true;
+    display();
+    expect(await screen.findByRole('alert')).toHaveTextContent('Cancel this Sync');
+    expect(screen.getByRole('button', { name: 'Save locally' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Cancel Sync' })).toBeEnabled();
+    expect(screen.queryByText(/Retry saving/)).not.toBeInTheDocument();
+  });
+
+  it('offers only a metadata close when the original working copy was removed', async () => {
+    snapshot({ files: [], ended: true, error: 'The original working copy was removed.' });
+    display();
+    expect(await screen.findByRole('alert')).toHaveTextContent('The original working copy was removed.');
+    expect(screen.queryByRole('button', { name: 'Save locally' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Close ended review' }));
+    expect(api.CancelSession).toHaveBeenCalledWith('abc', 'ended');
+    expect(api.CaptureFileComparison).not.toHaveBeenCalled();
+  });
+
+  it('can dismiss an ended merge without offering another abort or save', async () => {
+    snapshot({ ...review, error: 'Project changed', ended: true });
+    display();
+    fireEvent.click(await screen.findByRole('button', { name: 'Close ended review' }));
+    expect(api.CancelSession).toHaveBeenCalledWith('abc', 'ended');
+    expect(api.FinishSession).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: 'Cancel Sync' })).not.toBeInTheDocument();
+  });
+  it('keeps verified choices available for a binary L5X without a raw comparison', async () => {
+    snapshot({ ...review, selectedPath: 'Pump.L5X', files: [{ ...shared, path: 'Pump.L5X' }] });
+    api.CaptureFileComparison.mockImplementation(() => ({
+      cancelOn: () => Promise.resolve({
+        oldRevision: { state: 'present', binary: { success: false } },
+        newRevision: { state: 'present', binary: { success: false } },
+        fileDiff: { binary: true, hasError: false },
+      }),
+    }));
+    display();
+    const boxes = await screen.findAllByRole('checkbox');
+    await waitFor(() => expect(boxes.every(box => !box.hasAttribute('disabled'))).toBe(true));
+    expect(boxes).toHaveLength(2);
   });
 });

@@ -4,7 +4,7 @@ import { EditorView } from '@codemirror/view';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ReadTextFile } from '../../../../bindings/iofabrik/services/filesystemservice';
 import { parseDocumentString } from 'ladder-visualizer';
-import { clearViewerCache, getCachedContent } from '../../registry/viewer-cache';
+import { clearViewerCache, getCachedContent, maxCachedViewerBytes } from '../../registry/viewer-cache';
 import { clearAllTabStates } from './l5x/useTabs';
 import L5XFileViewer from './L5XFileViewer';
 import { openExternalUrl } from '../../../shared/runtime/browser';
@@ -52,6 +52,15 @@ describe('L5X file document results', () => {
     await waitFor(() => expect(getCachedContent(`l5x:${filePath}`)).toHaveProperty('status', status));
     expect(ReadTextFile).toHaveBeenCalledTimes(1);
     expect(parseDocumentString).toHaveBeenCalledTimes(1);
+  });
+
+  it('displays a large controller without retaining its parsed model after unmount', async () => {
+    const content = fixture('controller-rll-v35').replace('<Controller ', `<!--${'x'.repeat(maxCachedViewerBytes)}--><Controller `);
+    vi.mocked(ReadTextFile).mockResolvedValue({ success: true, content });
+    const view = render(<L5XFileViewer filePath={filePath} />);
+    await screen.findByText('FixtureController navigation');
+    view.unmount();
+    expect(getCachedContent(`l5x:${filePath}`)).toBeUndefined();
   });
 
   it('keeps encoded source reachable without presenting an empty project as the export target', async () => {

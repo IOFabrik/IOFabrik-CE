@@ -80,7 +80,7 @@ func TestACDPreviewSelectedDeclarationRejectsAmbiguousMalformedOrWrongScope(t *t
 		})
 	}
 	service, scope, id := selectedSchemaCapture(t, `<Tag Name="State"><Data>42</Data></Tag>`)
-	for _, limit := range []int64{-1, 0, 8, maxWorkingPreviewBytes + 1} {
+	for _, limit := range []int64{-1, 0, 8, maxViewerBytes + 1} {
 		if _, err := service.ReadWorkingCopyACDPreviewXMLDeclaration(t.Context(), scope.project, scope.acd, id, "owner.xml", "tag", "State", limit); err == nil {
 			t.Fatalf("accepted invalid or insufficient bound %d", limit)
 		}

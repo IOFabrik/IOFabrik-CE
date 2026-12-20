@@ -3,6 +3,25 @@ import { describe, expect, it, vi } from 'vitest';
 import PublishToCloudModal from './PublishToCloudModal';
 
 describe('PublishToCloudModal', () => {
+  it('explains that setup creates an empty repository and Sync shares the work', async () => {
+    const create = vi.fn().mockResolvedValue(undefined);
+    render(
+      <PublishToCloudModal
+        open
+        repoPath="/tmp/controller"
+        onOpenChange={vi.fn()}
+        ghAuthStatus={{ loggedIn: true, username: 'operator' }}
+        onLoadOrganizations={async () => ({ success: true, username: 'operator', organizations: [] })}
+        onPublishToGitHub={create}
+      />,
+    );
+
+    expect(screen.getByText(/creates an empty repository.*Choose Sync/)).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'operator (personal)' })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: 'Create GitHub repository' }));
+    expect(create).toHaveBeenCalledExactlyOnceWith('controller', true, 'operator');
+  });
+
   it('shows only the connect action when GitHub is not connected', () => {
     const onConnectGitHub = vi.fn();
 
@@ -19,7 +38,7 @@ describe('PublishToCloudModal', () => {
 
     expect(onConnectGitHub).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole('button', { name: 'Cancel' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Publish to Cloud' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Create GitHub repository' })).not.toBeInTheDocument();
   });
 
   it('starts each project with the personal owner after publishing to an organization', async () => {
@@ -39,7 +58,7 @@ describe('PublishToCloudModal', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'operator (personal)' })).toBeEnabled());
     fireEvent.click(screen.getByRole('button', { name: 'operator (personal)' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Team Automation' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Publish to Cloud' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create GitHub repository' }));
     expect(onPublishToGitHub).toHaveBeenLastCalledWith('first', true, 'team');
     await waitFor(() => expect(props.onOpenChange).toHaveBeenCalledWith(false));
 
@@ -47,7 +66,7 @@ describe('PublishToCloudModal', () => {
     rerender(<PublishToCloudModal {...props} open repoPath="/projects/second" />);
 
     await waitFor(() => expect(screen.getByRole('button', { name: 'operator (personal)' })).toBeEnabled());
-    fireEvent.click(screen.getByRole('button', { name: 'Publish to Cloud' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create GitHub repository' }));
     expect(onPublishToGitHub).toHaveBeenLastCalledWith('second', true, 'operator');
     await waitFor(() => expect(props.onOpenChange).toHaveBeenCalledTimes(2));
   });
@@ -70,7 +89,7 @@ describe('PublishToCloudModal', () => {
     rerender(<PublishToCloudModal {...props} open ghAuthStatus={{ loggedIn: true, username: 'second' }} />);
 
     await waitFor(() => expect(screen.getByRole('button', { name: 'second (personal)' })).toBeEnabled());
-    fireEvent.click(screen.getByRole('button', { name: 'Publish to Cloud' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create GitHub repository' }));
     expect(onPublishToGitHub).toHaveBeenCalledWith('my-repo', true, 'second');
     await waitFor(() => expect(props.onOpenChange).toHaveBeenCalledWith(false));
   });
@@ -97,7 +116,7 @@ describe('PublishToCloudModal', () => {
       <PublishToCloudModal open {...{ onOpenChange, onPublishToGitHub, ghAuthStatus }} onLoadOrganizations={loadUpdatedOwners} />,
     );
     await waitFor(() => expect(screen.getByRole('button', { name: 'Choose an owner' })).toBeEnabled());
-    const publish = screen.getByRole('button', { name: 'Publish to Cloud' });
+    const publish = screen.getByRole('button', { name: 'Create GitHub repository' });
     expect(publish).toBeDisabled();
     fireEvent.click(publish);
     expect(onPublishToGitHub).not.toHaveBeenCalled();

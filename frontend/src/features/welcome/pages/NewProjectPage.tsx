@@ -481,7 +481,7 @@ function NewProjectPage({ prefillPath = '', onPrefillApplied, localOnly = false,
       { id: 'commit', label: 'Saving Changes' },
     ];
     if (!skipRemote) {
-      steps.push({ id: 'publish', label: 'Publishing' });
+      steps.push({ id: 'publish', label: 'Setting up GitHub' });
     }
     steps.push({ id: 'done', label: 'Done' });
     return steps;
@@ -513,7 +513,7 @@ function NewProjectPage({ prefillPath = '', onPrefillApplied, localOnly = false,
         isPrivate: visibility === 'private',
       },
       onStepChange: (step: number) => {
-        // Map the 4-step orchestrator (0-init,1-commit,2-publish,3-done)
+        // Map the four steps (init, save, GitHub setup, done)
         // to the stepper's step array which may not have a "publish" entry.
         if (skipRemote) {
           // steps: [init, commit, done] → indices 0,1,2
@@ -564,7 +564,7 @@ function NewProjectPage({ prefillPath = '', onPrefillApplied, localOnly = false,
             <h2 className="text-xl text-theme-primary font-medium">New Project</h2>
           </div>
           <p className="text-theme-muted text-sm">
-            Pick a folder, choose your backup settings, then create the project.
+            Pick a folder and choose whether to connect GitHub.
           </p>
         </div>
 
@@ -632,7 +632,7 @@ function NewProjectPage({ prefillPath = '', onPrefillApplied, localOnly = false,
                   </div>
                 )}
                 <FolderValidationBanner validation={validation} />
-                {localOnly && <p className="mt-3 text-sm text-theme-secondary">Create Project tracks this folder in place and automatically saves its first snapshot, using the current ignore rules. Keep editing these same files in Logix Designer. Nothing is uploaded until you choose to publish.</p>}
+                {localOnly && <p className="mt-3 text-sm text-theme-secondary">Create Project tracks this folder in place and automatically saves its first snapshot, using the current ignore rules. Keep editing these same files in Logix Designer. Choose Sync when you’re ready to share your work.</p>}
 
                 <div className="mt-5 pt-4 border-t border-theme-default">
                   <label className="block text-xs text-theme-secondary mb-1.5 font-medium">
@@ -653,12 +653,12 @@ function NewProjectPage({ prefillPath = '', onPrefillApplied, localOnly = false,
                 </div>
               </SectionCard>
 
-              {!localOnly && <SectionCard title="Cloud Backup (GitHub)" className="mb-8">
+              {!localOnly && <SectionCard title="GitHub repository" className="mb-8">
               {/* Skip remote toggle */}
               <div className="flex items-center justify-between mb-5">
                 <div>
                   <p className="text-sm text-theme-primary">Local only</p>
-                  <p className="text-xs text-theme-muted">Skip cloud backup for now. You can publish later.</p>
+                  <p className="text-xs text-theme-muted">{skipRemote ? 'You can set up GitHub later.' : 'Create an empty repository. Choose Sync afterward to share your saved work.'}</p>
                 </div>
                 <Switch checked={skipRemote} onCheckedChange={setSkipRemote} disabled={isCreating} />
               </div>
@@ -762,11 +762,6 @@ function NewProjectPage({ prefillPath = '', onPrefillApplied, localOnly = false,
                 </div>
               )}
 
-              {skipRemote && (
-                <p className="text-theme-muted text-xs italic">
-                  You can publish to GitHub later from repository settings.
-                </p>
-              )}
               </SectionCard>}
             </div>
 

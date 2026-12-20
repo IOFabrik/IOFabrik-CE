@@ -7,14 +7,13 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 
-	"github.com/google/go-github/v84/github"
+	"github.com/google/go-github/v93/github"
 )
 
 func TestPublishValidatesTagAndKeepsIncompleteReleaseInDraft(t *testing.T) {
@@ -31,6 +30,7 @@ func TestPublishValidatesTagAndKeepsIncompleteReleaseInDraft(t *testing.T) {
 		{"existing draft", "a release already exists", []string{"tag", "list releases", "list releases"}},
 		{"failed upload", draftURL, []string{"tag", "list releases", "create draft", "upload first", "upload second"}},
 		{"moved tag", "could not be verified before publication", []string{"tag", "list releases", "create draft", "upload first", "upload second", "upload checksums", "tag"}},
+		{"unconfirmed publication", "did not confirm publication", []string{"tag", "list releases", "create draft", "upload first", "upload second", "upload checksums", "tag", "publish"}},
 		{"complete", "", []string{"tag", "list releases", "create draft", "upload first", "upload second", "upload checksums", "tag", "publish"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -76,7 +76,7 @@ func TestPublishValidatesTagAndKeepsIncompleteReleaseInDraft(t *testing.T) {
 					fmt.Fprint(w, `[]`)
 				case "POST " + prefix + "releases":
 					calls = append(calls, "create draft")
-					var draft github.RepositoryRelease
+					var draft github.CreateReleaseRequest
 					if err := json.NewDecoder(r.Body).Decode(&draft); err != nil {
 						t.Errorf("decode draft: %v", err)
 					}
@@ -107,27 +107,32 @@ func TestPublishValidatesTagAndKeepsIncompleteReleaseInDraft(t *testing.T) {
 					fmt.Fprintf(w, `{"name":%q,"size":%d,"state":"uploaded"}`, name, len(contents))
 				case "PATCH " + prefix + "releases/42":
 					calls = append(calls, "publish")
-					var publication github.RepositoryRelease
+					var publication github.UpdateReleaseRequest
 					if err := json.NewDecoder(r.Body).Decode(&publication); err != nil {
 						t.Errorf("decode publication: %v", err)
 					}
 					if publication.Draft == nil || publication.GetDraft() {
 						t.Errorf("publish never cleared draft: %v", publication)
 					}
-					fmt.Fprintf(w, `{"id":42,"tag_name":"%s","draft":false,"html_url":"%s"}`, tag, draftURL)
+					if test.name == "unconfirmed publication" {
+						fmt.Fprintf(w, `{"id":42,"tag_name":"%s","html_url":"%s"}`, tag, draftURL)
+						return
+					}
+					fmt.Fprintf(w, `{"id":42,"tag_name":"%s","draft":false,"published_at":"2026-01-02T03:04:05Z","html_url":"%s"}`, tag, draftURL)
 				default:
 					t.Errorf("unexpected request %s %s", r.Method, r.URL)
 					http.NotFound(w, r)
 				}
 			}))
 			defer server.Close()
-			baseURL, err := url.Parse(server.URL + "/")
+			client, err := newReleaseClient("test-token")
 			if err != nil {
 				t.Fatal(err)
 			}
-			client := newReleaseClient("test-token")
-			client.BaseURL = baseURL
-			client.UploadURL = baseURL
+			client, err = client.Clone(github.WithURLs(&server.URL, &server.URL))
+			if err != nil {
+				t.Fatal(err)
+			}
 			published, err := publish(context.Background(), client, tag, dir, "Notes\n")
 			server.Close()
 			if test.wantError == "" {

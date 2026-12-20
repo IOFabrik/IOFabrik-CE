@@ -94,9 +94,11 @@ func TestGitCredentialProfileLookup(t *testing.T) {
 	}
 	t.Log("stale helper reproduced; app lookup passed; configuration unchanged")
 
-	t.Run("OAuth App credentials reach Git", func(t *testing.T) {
+	t.Run("OAuth App credentials reach confirmed Sync destination", func(t *testing.T) {
 		t.Setenv("IOFABRIK_GITHUB_OAUTH_CLIENT_ID", "oauth-credential-helper-fixture")
-		result := active.RunGitWithStdin(root, input, "credential", "fill")
+		target := syncTarget{remote: "origin", address: "https://github.com/team/project.git"}
+		bound := active.forSyncTarget(target)
+		result := bound.RunGitWithStdin(root, "url="+target.address+"\n\n", "credential", "fill")
 		if !result.Success || !strings.Contains(result.Stdout, "password="+gitHubOAuthCredentialFixtureToken+"\n") {
 			t.Fatal("lookup did not return the OAuth App fixture credential")
 		}

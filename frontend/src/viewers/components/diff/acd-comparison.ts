@@ -1,3 +1,4 @@
+import { decodeBytes } from '../shared/base64-bytes';
 import type { ACDComparisonFileDiff, ACDComparisonRevision } from '../../../../bindings/iofabrik/services/models';
 
 export interface CapturedACDContextSource { side: 'previous' | 'current'; path: string }
@@ -21,10 +22,6 @@ export interface CapturedACDComparison {
   rawSubjects: readonly CapturedACDSubject[];
 }
 
-function decode(base64: string): Uint8Array {
-  return Uint8Array.from(atob(base64), value => value.charCodeAt(0));
-}
-
 export function capturedOriginal(comparison: Pick<CapturedACDComparison, 'previous' | 'current'>, subject: CapturedACDSubject, side: 'previous' | 'current'): Uint8Array | undefined {
   const record = side === 'previous' ? subject.record.oldRevision : subject.record.newRevision;
   if (record.state === 'absent') return;
@@ -32,5 +29,5 @@ export function capturedOriginal(comparison: Pick<CapturedACDComparison, 'previo
   if (original !== undefined) return original;
   // Only the backend's exact physical Git path supplies a fallback, including invalid UTF-8.
   const base64 = side === 'previous' ? subject.record.oldContentBase64 : subject.record.newContentBase64;
-  return typeof base64 === 'string' && (base64 !== '' || record.state === 'present') ? decode(base64) : undefined;
+  return typeof base64 === 'string' && (base64 !== '' || record.state === 'present') ? decodeBytes(base64) : undefined;
 }

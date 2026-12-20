@@ -70,7 +70,7 @@ func TestComparisonCapturePreservesReplacementRefs(t *testing.T) {
 			if working.HasError || working.OldRevision.Content != want || working.NewRevision.Content != physical || working.FileDiff.HasError || len(working.Files) != map[bool]int{true: 1, false: 0}[oracle != ""] {
 				t.Fatal("private view changed replacement scope or original bytes")
 			}
-			status := svc.LocalStatus(repo)
+			status := svc.Status(repo)
 			if status.HasError || status.HasChanges != (oracle != "") || len(status.ChangedFiles) != len(working.Files) {
 				t.Fatal("replacement interpretation differs between working review and local status")
 			}

@@ -1,3 +1,4 @@
+import { isCancelledPreviewRead } from '../../shared/runtime/preview-reads';
 import type { DataLocations, OpenFileResult } from '../../../bindings/iofabrik/services/models';
 
 type SettingsServiceModule = typeof import('../../../bindings/iofabrik/services/settingsservice');
@@ -266,6 +267,10 @@ export function installStartupGuard(dependencies: StartupGuardDependencies = {})
 
   const handleUnhandledRejection = (event: PromiseRejectionEvent) => {
     const reason = event.reason;
+    if (isCancelledPreviewRead(reason)) {
+      event.preventDefault();
+      return;
+    }
     showStartupFailure(
       '[unhandledrejection]',
       reason ? reason.stack || reason.message || String(reason) : String(event),

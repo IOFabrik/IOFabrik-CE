@@ -99,11 +99,11 @@ state:
 |-----------|-----------------|
 | Folder is not a Git repository | Setup actions |
 | Uncommitted changes exist | `SidebarCommitPanel` |
-| Saved changes need publication | Share or Sync actions |
+| Saved changes need publication | Destination setup or Sync |
 | Attached branch is clean and shared | Ready panel and eligible Change Request actions |
 
-The [conflict queue](features/Conflict%20Queue%20Sidebar.md) and Timeline appear
-below the primary panel. The combine-changes modal handles local merge review
+The Timeline appears below the primary panel. The panel can reopen a
+Sync or Restore review. The Merge workspace handles local branch comparisons
 and conflict decisions.
 
 ## Welcome pages
@@ -131,7 +131,6 @@ When no project is open, `ExplorerPage` selects a welcome page from
 | `LFSAutoTrackModal` | `features/explorer/components/LFSAutoTrackModal.tsx` | Untracked non-text patterns before Save |
 | `GitHubDeviceFlowModal` | `features/auth/components/GitHubDeviceFlowModal.tsx` | Connect GitHub |
 | `ResourcesModal` | `widgets/layout/ResourcesModal.tsx` | Resources action |
-| `ExplorerMergeModal` | `features/merge/components/ExplorerMergeModal.tsx` | Combine changes or select a conflict |
 
 ## Adding a new view
 

@@ -1,6 +1,7 @@
 import { createContext, useContext } from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ChangeRequestMerge } from '../../../../bindings/iofabrik/services/models';
 import type { GitHubChangeRequest, GitHubChangeRequestError, GitHubChangeRequestFile } from '../../../domain/repo/context/RepoContext.types';
 
 const selectChangeRequestFile = vi.fn();
@@ -11,6 +12,7 @@ const repoState: {
   repoPath: string | null;
   selectedChangeRequest: GitHubChangeRequest | null;
   changeRequestFiles: GitHubChangeRequestFile[];
+  changeRequestMerge?: ChangeRequestMerge;
   changeRequestTotalFiles: number;
   isLoadingChangeRequestDetail: boolean;
   changeRequestDetailError: GitHubChangeRequestError | null;
@@ -33,7 +35,10 @@ const RepoTestContext = createContext<typeof repoState | null>(null);
 
 vi.mock('../../../context', () => ({
   useLayout: () => ({ showChangeRequestPreviewFiles }),
-  useRepo: () => useContext(RepoTestContext) ?? repoState,
+  useRepo: () => {
+    const state = useContext(RepoTestContext) ?? repoState;
+    return { repoPath: state.repoPath, review: { state, actions: { selectFile: state.selectChangeRequestFile } } };
+  },
 }));
 
 vi.mock('../../../shared/runtime/browser', () => ({
@@ -49,6 +54,7 @@ describe('ReviewsView', () => {
     repoState.repoPath = '/projects/plant-a';
     repoState.selectedChangeRequest = null;
     repoState.changeRequestFiles = [];
+    repoState.changeRequestMerge = undefined;
     repoState.changeRequestTotalFiles = 0;
     repoState.isChangeRequestFilesTruncated = false;
     repoState.changeRequestDetailError = null;
@@ -59,6 +65,16 @@ describe('ReviewsView', () => {
     render(<ReviewsView />);
 
     expect(screen.getByText('Select a Change Request to see its changed files.')).toBeInTheDocument();
+  });
+
+  it('marks a conflict in hidden generated files on the project row', () => {
+    repoState.selectedChangeRequest = { number: 12 } as GitHubChangeRequest;
+    repoState.changeRequestFiles = ['Mixer.ACD', 'Mixer.preview/RSLogix5000Content/Controller.xml']
+      .map(path => ({ path, status: 'modified', additions: 1, deletions: 1 }));
+    repoState.changeRequestMerge = { conflictCount: 1, files: [{ path: 'Mixer.ACD', previewConflict: true }] };
+    render(<ReviewsView />);
+    expect(screen.getByRole('button', { name: 'Mixer.ACD' })).toHaveTextContent('Preview conflict');
+    expect(screen.queryByText('Controller.xml')).not.toBeInTheDocument();
   });
 
   it('renders changed files in a folder tree and selects a file for the future viewer', () => {
@@ -164,8 +180,8 @@ describe('ReviewsView', () => {
 
   it('hides matching previews by default and opens their diffs from a collapsed ACD group when enabled', () => {
     const acd = 'plant-a/Mixer.ACD';
-    const preview = 'plant-a/Mixer.preview/Controller/Logic.xml';
-    const previewOnly = 'plant-b/Mixer.preview/Controller/Logic.xml';
+    const preview = 'plant-a/Mixer.preview/RSLogix5000Content/Controller/Logic.xml';
+    const previewOnly = 'plant-b/Mixer.preview/RSLogix5000Content/Controller/Logic.xml';
     repoState.selectedChangeRequest = { number: 12, title: 'Update mixer' } as GitHubChangeRequest;
     repoState.changeRequestFiles = [acd, preview, previewOnly].map((path) => ({
       path, status: 'modified', additions: 1, deletions: 1,

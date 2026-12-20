@@ -8,7 +8,7 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/google/go-github/v84/github"
+	"github.com/google/go-github/v93/github"
 )
 
 const changeRequestListLimit = 100
@@ -68,7 +68,7 @@ func (e githubGraphQLError) Error() string {
 }
 
 func queryGitHubGraphQL(ctx context.Context, client *github.Client, query string, variables map[string]any, result any) error {
-	request, err := client.NewRequest(http.MethodPost, "graphql", map[string]any{
+	request, err := client.NewRequest(ctx, http.MethodPost, "graphql", map[string]any{
 		"query": query, "variables": variables,
 	})
 	if err != nil {
@@ -78,7 +78,7 @@ func queryGitHubGraphQL(ctx context.Context, client *github.Client, query string
 		Data   any
 		Errors []githubGraphQLError
 	}{Data: result}
-	if _, err := client.Do(ctx, request, &response); err != nil {
+	if _, err := client.Do(request, &response); err != nil {
 		return err
 	}
 	if len(response.Errors) > 0 {
@@ -503,10 +503,10 @@ func (g *GitHubService) CreateChangeRequest(repoPath string, options GitHubCreat
 	}
 
 	owner, name, _ := strings.Cut(repository, "/")
-	created, response, err := client.PullRequests.Create(ctx, owner, name, &github.NewPullRequest{
+	created, response, err := client.PullRequests.Create(ctx, owner, name, github.CreatePullRequest{
 		Title: &title,
-		Head:  &sourceBranch,
-		Base:  &targetBranch,
+		Head:  sourceBranch,
+		Base:  targetBranch,
 		Body:  &body,
 	})
 	if err != nil {
@@ -525,11 +525,14 @@ func (g *GitHubService) CreateChangeRequest(repoPath string, options GitHubCreat
 		return GitHubCreateChangeRequestResult{Error: message, ErrorCode: code}
 	}
 
-	// The create response already identifies the request. Keep that identity
-	// when the detail read fails so the caller can still open the request.
+	// Keep the link and submitted details available while Reviews retries
+	// a failed detail read.
 	result := GitHubCreateChangeRequestResult{
 		Success: true, URL: created.GetHTMLURL(), Message: "Change Request created.",
-		ChangeRequest: GitHubChangeRequest{Number: created.GetNumber(), URL: created.GetHTMLURL()},
+		ChangeRequest: GitHubChangeRequest{
+			Number: created.GetNumber(), URL: created.GetHTMLURL(), Title: title, Body: body,
+			HeadRefName: sourceBranch, BaseRefName: targetBranch,
+		},
 	}
 	if result.ChangeRequest.Number > 0 {
 		detail := getChangeRequestDetail(ctx, client, repository, result.ChangeRequest.Number)

@@ -142,16 +142,6 @@ export function LFSFetch(repoPath: string, remote: string, ...refs: string[]): $
 }
 
 /**
- * LFSFetchAll fetches LFS objects for all refs.
- * Equivalent to: git lfs fetch --all
- */
-export function LFSFetchAll(repoPath: string): $CancellablePromise<$models.OperationResult> {
-    return $Call.ByID(2333846901, repoPath).then(($result: any) => {
-        return $$createType8($result);
-    });
-}
-
-/**
  * LFSLock locks a file to prevent others from modifying it
  */
 export function LFSLock(repoPath: string, filePath: string): $CancellablePromise<$models.OperationResult> {
@@ -211,36 +201,6 @@ export function LFSPrune(repoPath: string): $CancellablePromise<$models.Operatio
  */
 export function LFSPruneDryRun(repoPath: string): $CancellablePromise<string> {
     return $Call.ByID(1158654752, repoPath);
-}
-
-/**
- * LFSPull downloads LFS objects and checks them out into the working tree.
- * Equivalent to: git lfs pull [remote]
- */
-export function LFSPull(repoPath: string, remote: string): $CancellablePromise<$models.OperationResult> {
-    return $Call.ByID(2834450985, repoPath, remote).then(($result: any) => {
-        return $$createType8($result);
-    });
-}
-
-/**
- * LFSPush uploads LFS objects to the remote.
- * Equivalent to: git lfs push [remote] [ref]
- */
-export function LFSPush(repoPath: string, remote: string, ref: string): $CancellablePromise<$models.OperationResult> {
-    return $Call.ByID(2334520914, repoPath, remote, ref).then(($result: any) => {
-        return $$createType8($result);
-    });
-}
-
-/**
- * LFSPushAll uploads all LFS objects for all refs.
- * Equivalent to: git lfs push --all [remote]
- */
-export function LFSPushAll(repoPath: string, remote: string): $CancellablePromise<$models.OperationResult> {
-    return $Call.ByID(4182264393, repoPath, remote).then(($result: any) => {
-        return $$createType8($result);
-    });
 }
 
 /**

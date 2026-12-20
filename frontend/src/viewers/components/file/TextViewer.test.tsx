@@ -51,7 +51,7 @@ describe('TextViewer loading and refresh', () => {
     expect(read).toHaveBeenCalledTimes(1);
   });
 
-  it.each(['This file is too large to view as text (maximum 10 MB).', 'File not found.'])('preserves the backend error state: %s', async error => {
+  it.each(['This file is too large to view as text.', 'File not found.'])('preserves the backend error state: %s', async error => {
     read.mockResolvedValue({ success: false, error });
     render(<TextViewer filePath="/source.txt" />);
     expect(await screen.findByText('Cannot display file')).toBeInTheDocument();

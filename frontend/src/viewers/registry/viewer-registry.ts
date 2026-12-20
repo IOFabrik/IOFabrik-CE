@@ -9,8 +9,12 @@
  * Viewers are matched by priority (highest first). The first viewer
  * whose `canHandle()` returns true will be used for a file.
  */
-import type { ComponentType, LazyExoticComponent } from 'react';
+import { lazy, type ComponentType, type LazyExoticComponent } from 'react';
 import type { LucideIcon } from 'lucide-react';
+import type { FileBase64Result, LocalMergeFile } from '../../../bindings/iofabrik/services/models';
+import { fileKindFromPath } from '../../shared/constants/file-types';
+import { isImageFile } from '../../shared/constants/file-utils';
+import { acdComparisonPath } from '../components/diff/acd-comparison-path';
 
 // ============================================================================
 // Types
@@ -25,6 +29,50 @@ export interface ViewerProps {
   filePath: string;
   /** Optional content peek (first N bytes) for magic byte detection */
   contentPeek?: Uint8Array;
+}
+
+export interface MediaViewerProps extends ViewerProps {
+  /** Immutable review bytes. The path is a display name and must never be read or cached on disk. */
+  captured?: FileBase64Result;
+}
+
+/** Explorer and immutable previews use the same media components. */
+export const mediaViewers = {
+  image: lazy(() => import('../components/file/ImageViewer')),
+  pdf: lazy(() => import('../components/file/PDFViewer')),
+  model3d: lazy(() => import('../components/file/Model3DViewer')),
+};
+
+type ReviewCapabilities =
+  | { format: 'acd' | 'l5x'; pretty: true }
+  | { format: 'text'; pretty: false }
+  | { format: 'binary'; pretty: false; media: keyof typeof mediaViewers; visualDiff: boolean };
+
+/** A conflicted rename has one viewer across both base-relative comparisons. */
+export function mergeFileCapabilities(file: Omit<LocalMergeFile, 'status'>): ReviewCapabilities {
+  return file.conflicted
+    ? reviewCapabilities(file.path, 'diff', file.current.path, file.incoming.path, file.base.path, file.previousPath)
+    : reviewCapabilities(file.path);
+}
+
+/** A generated file compares in project context. Its merged preview shows the selected file. */
+export function reviewCapabilities(path: string, view: 'diff' | 'merged' = 'diff', ...aliases: (string | undefined)[]): ReviewCapabilities {
+  const project = acdComparisonPath(path);
+  if (project && (view === 'diff' || !project.relative)) return { format: 'acd', pretty: true };
+  const kind = fileKindFromPath(path);
+  if (kind === 'l5x' && !project) return { format: 'l5x', pretty: true };
+  if (kind === 'unknown' || kind === 'l5x' || (view === 'diff' && /\.svg$/i.test(path))) {
+    // A rename can change the extension on one side of a PLC comparison.
+    if (view === 'diff') {
+      for (const alias of aliases) {
+        if (!alias) continue;
+        const previous = reviewCapabilities(alias);
+        if (previous.pretty) return previous;
+      }
+    }
+    return { format: 'text', pretty: false };
+  }
+  return { format: 'binary', pretty: false, media: kind, visualDiff: kind !== 'image' || isImageFile(path) };
 }
 
 /**

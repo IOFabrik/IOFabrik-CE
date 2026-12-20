@@ -5,7 +5,7 @@ import { Badge, Button, Input, Select, Table, TableBody, TableCell, TableHead, T
 import Skeleton from '../../../shared/ui/Skeleton';
 import { ICON_SIZES } from '../../../shared/constants';
 import { useLayout, useRepo } from '../../../context';
-import { groupACDPreviewChanges } from '../../../domain/repo/preview-changes';
+import { groupChangeRequestPreviews } from '../../../domain/repo/preview-changes';
 import { openExternalUrl } from '../../../shared/runtime/browser';
 import GitHubDeviceFlowModal from '../../auth/components/GitHubDeviceFlowModal';
 import { useGitHubDeviceFlow } from '../../auth/hooks/useGitHubDeviceFlow';
@@ -40,6 +40,9 @@ function ReviewsPage(): JSX.Element {
     isLoadingChangeRequests,
     changeRequestError,
     loadChangeRequests,
+    review,
+  } = useRepo();
+  const {
     selectedChangeRequest,
     selectedChangeRequestFilePath,
     changeRequestFiles,
@@ -48,12 +51,16 @@ function ReviewsPage(): JSX.Element {
     isLoadingChangeRequestDetail,
     changeRequestDetailError,
     changeRequestSnapshot,
+    changeRequestMerge,
     isPreparingChangeRequestSnapshot,
     changeRequestSnapshotError,
-    selectChangeRequest,
-    selectChangeRequestFile,
-    returnToChangeRequestOverview,
-  } = useRepo();
+    changeRequestStale,
+    changeRequestCheckFailed,
+    changeRequestRefreshFailed,
+    isRefreshingChangeRequest,
+  } = review.state;
+  const { check: checkChangeRequestUpdates, open: selectChangeRequest, selectFile: selectChangeRequestFile,
+    close: returnToChangeRequestOverview, watch, refresh: handleRetryPreview } = review.actions;
   const {
     deviceFlow,
     startDeviceFlow,
@@ -67,7 +74,8 @@ function ReviewsPage(): JSX.Element {
 
   useEffect(() => {
     void loadChangeRequests();
-  }, [loadChangeRequests]);
+    return watch();
+  }, [loadChangeRequests, watch]);
 
   const filteredRequests = useMemo(() => {
     const normalizedQuery = searchTerm.trim().toLocaleLowerCase();
@@ -94,20 +102,15 @@ function ReviewsPage(): JSX.Element {
   }, [authorFilter, changeRequestViewerLogin, changeRequests, reviewFilter, searchTerm, sortOrder]);
 
   const { ordinaryFiles } = useMemo(
-    () => groupACDPreviewChanges(changeRequestFiles, (file) => file.previousPath, isChangeRequestFilesTruncated),
-    [changeRequestFiles, isChangeRequestFilesTruncated],
+    () => groupChangeRequestPreviews(changeRequestFiles, isChangeRequestFilesTruncated, changeRequestMerge),
+    [changeRequestFiles, isChangeRequestFilesTruncated, changeRequestMerge],
   );
   const selectableFiles = showChangeRequestPreviewFiles ? changeRequestFiles : ordinaryFiles;
   const selectedChangeRequestFile = selectableFiles.find((file) => file.path === selectedChangeRequestFilePath);
   const requestNumber = selectedChangeRequest?.number;
   const snapshot = changeRequestSnapshot?.number === requestNumber ? changeRequestSnapshot : null;
-
-  // A stale or failed snapshot is recovered by reloading the request, which
-  // refreshes the head OID before fetching the refs again.
-  const handleRetryPreview = useCallback((): void => {
-    if (requestNumber === undefined) return;
-    void selectChangeRequest(requestNumber, selectedChangeRequestFile?.path);
-  }, [requestNumber, selectChangeRequest, selectedChangeRequestFile?.path]);
+  const requestState = selectedChangeRequest?.state?.toUpperCase();
+  const finished = requestState === 'CLOSED' || requestState === 'MERGED';
 
   const browseChangedFiles = useCallback((): void => {
     if (sidebarCollapsed) {
@@ -120,7 +123,7 @@ function ReviewsPage(): JSX.Element {
   const canCreateChangeRequest = Boolean(currentBranch);
   const createDisabledReason = 'Switch to a branch to open a Change Request.';
 
-  if (changeRequestError) {
+  if (changeRequestError && !selectedChangeRequest && !isLoadingChangeRequestDetail && !changeRequestDetailError) {
     const copy = changeRequestErrorCopy(changeRequestError.code);
     return (
       <div className="flex h-full items-center justify-center p-6">
@@ -299,21 +302,41 @@ function ReviewsPage(): JSX.Element {
             request={selectedChangeRequest}
             selectedFilePath={selectedChangeRequestFile?.path ?? null}
             headOid={snapshot?.headOid}
+            targetOid={snapshot?.baseTipOid}
+            refreshing={isRefreshingChangeRequest}
+            onRefresh={review.capabilities.canRefresh || isRefreshingChangeRequest ? handleRetryPreview : undefined}
             onBack={selectedChangeRequestFile ? () => selectChangeRequestFile(null) : returnToChangeRequestOverview}
           />
+          {(changeRequestStale || changeRequestRefreshFailed || changeRequestCheckFailed || finished || (changeRequestSnapshotError && !selectedChangeRequestFile)) && (
+            <div role="status" className="flex shrink-0 flex-wrap items-center gap-2 border-b border-theme-default px-5 py-2 text-sm text-theme-secondary">
+              {finished && <span>{requestState === 'MERGED' ? 'Merged' : 'Closed'} on GitHub. This review shows the captured revisions.</span>}
+              {changeRequestStale && !finished && <span>Out of date. A branch changed since this review opened.</span>}
+              {changeRequestRefreshFailed && <span>Refresh failed. Showing the previous review.</span>}
+              {changeRequestCheckFailed && <>
+                <span>Couldn’t check for updates.</span>
+                <Button size="sm" variant="ghost" onClick={() => void checkChangeRequestUpdates()}>Retry</Button>
+              </>}
+              {changeRequestSnapshotError && !selectedChangeRequestFile && !changeRequestStale && (
+                <span>{changeRequestErrorCopy(changeRequestSnapshotError.code).detail}</span>
+              )}
+            </div>
+          )}
           {selectedChangeRequestFile ? (
             <div className="min-h-0 flex-1" data-testid="change-request-viewer">
               <ChangeRequestPreview
                 key={JSON.stringify([
                   repoPath, requestNumber, selectedChangeRequestFile.path, selectedChangeRequestFile.previousPath,
-                  snapshot?.baseOid, snapshot?.headOid,
                 ])}
                 repoPath={repoPath}
                 file={selectedChangeRequestFile}
                 snapshot={snapshot}
                 isPreparingSnapshot={isPreparingChangeRequestSnapshot}
                 snapshotError={changeRequestSnapshotError}
-                requestUrl={selectedChangeRequest.url}
+                request={selectedChangeRequest}
+                merge={changeRequestMerge}
+                view={review.state.view}
+                present={review.actions.present}
+                read={review.actions.read}
                 onRetry={handleRetryPreview}
               />
             </div>
@@ -341,11 +364,17 @@ function ChangeRequestHeader({
   request,
   selectedFilePath,
   headOid,
+  targetOid,
+  refreshing,
+  onRefresh,
   onBack,
 }: {
   request: GitHubChangeRequest;
   selectedFilePath: string | null;
   headOid?: string;
+  targetOid?: string;
+  refreshing: boolean;
+  onRefresh?: () => void;
   onBack: () => void;
 }): JSX.Element {
   const backLabel = selectedFilePath ? 'Back to overview' : 'Back to Change Requests';
@@ -370,6 +399,13 @@ function ChangeRequestHeader({
           {request.title || 'Untitled Change Request'}
         </h1>
         <span className="shrink-0 text-sm text-theme-muted">#{request.number}</span>
+        {onRefresh && (
+          <Button variant="ghost" size="sm" aria-label="Refresh review" title="Refresh review"
+            disabled={refreshing} loading={refreshing} onClick={onRefresh}>
+            <RefreshCw size={ICON_SIZES.sm} aria-hidden="true" />
+            <span className="hidden lg:inline">Refresh review</span>
+          </Button>
+        )}
         {request.url && (
           <Button
             variant="ghost"
@@ -383,6 +419,12 @@ function ChangeRequestHeader({
           </Button>
         )}
       </div>
+      {selectedFilePath && request.headRefName && request.baseRefName && (
+        <p className="mt-1 break-all px-2 text-xs text-theme-secondary">
+          <code>{request.headRefName}</code> to <code>{request.baseRefName}</code>
+          {targetOid && <span title={targetOid}> at <code>{targetOid.slice(0, 7)}</code></span>}
+        </p>
+      )}
       {selectedFilePath && (
         <div className="mt-1 flex min-w-0 items-center gap-x-3 px-2 text-xs">
           <span className="min-w-0 flex-1 truncate font-mono text-theme-primary" title={selectedFilePath}>

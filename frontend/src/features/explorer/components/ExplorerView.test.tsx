@@ -19,8 +19,8 @@ const { integrationStore } = vi.hoisted(() => ({
   integrationStore: {
     current: {
       enabled: true,
+      openReview: vi.fn(),
       session: null as { state: string; message: string; error?: string } | null,
-      entries: [] as Array<{ path: string }>,
       isBusy: false,
     },
   },
@@ -63,11 +63,14 @@ vi.mock('./SidebarCommitPanel', () => ({
 }));
 
 vi.mock('./ExplorerStatusPanel', () => ({
-  default: ({ onOpenCombineChanges, status, branchName }: { onOpenCombineChanges: () => void; status: string; branchName?: string }) => (
+  default: ({ onOpenCombineChanges, onCreateChangeRequest, status, branchName }: {
+    onOpenCombineChanges: () => void; onCreateChangeRequest?: () => void; status: string; branchName?: string;
+  }) => (<>
     <button type="button" data-status={status} data-branch={branchName || ''} onClick={onOpenCombineChanges}>
       Open merge modal
     </button>
-  ),
+    {onCreateChangeRequest && <button type="button" onClick={onCreateChangeRequest}>Create Change Request</button>}
+  </>),
 }));
 
 vi.mock('../../history/components/HistoryTimeline', () => ({
@@ -129,7 +132,7 @@ function createRepoValue(overrides: Record<string, unknown> = {}) {
     changeRequestCreateEligibility: { status: 'unknown' },
     checkChangeRequestCreateEligibility: vi.fn(),
     findOpenChangeRequestForBranch: vi.fn(),
-    selectChangeRequest: vi.fn(),
+    review: { actions: { open: vi.fn() } },
     ...overrides,
   };
 }
@@ -140,7 +143,7 @@ function createLayoutValue(overrides: Record<string, unknown> = {}) {
     explorerTabs: [{ id: 'file-browser', type: 'file-browser', title: 'File Browser', isPinned: true }],
     activeExplorerTab: 'file-browser',
     setActiveExplorerTab: vi.fn(),
-    openExplorerMergeModal: vi.fn(),
+    openLocalMergeReview: vi.fn(),
     setActiveView: vi.fn(),
     timelineHeight: 160,
     setTimelineHeight: vi.fn((height: number) => {
@@ -159,7 +162,6 @@ describe('ExplorerView', () => {
     repoStore.current = null;
     layoutStore.current = null;
     integrationStore.current.session = null;
-    integrationStore.current.entries = [];
   });
 
   it.each([
@@ -197,16 +199,16 @@ describe('ExplorerView', () => {
     expect(screen.getByTestId('sidebar-commit-panel')).not.toHaveTextContent('main');
   });
 
-  it('keeps the merge modal mounted when merge start changes the panel to has changes', () => {
+  it('opens the project’s local review from Merge', () => {
     repoStore.current = createRepoValue();
-    const openExplorerMergeModal = vi.fn();
-    layoutStore.current = createLayoutValue({ openExplorerMergeModal });
+    const openLocalMergeReview = vi.fn();
+    layoutStore.current = createLayoutValue({ openLocalMergeReview });
 
     render(<ExplorerView />);
 
     fireEvent.click(screen.getByRole('button', { name: 'Open merge modal' }));
 
-    expect(openExplorerMergeModal).toHaveBeenCalledTimes(1);
+    expect(openLocalMergeReview).toHaveBeenCalledExactlyOnceWith('/tmp/repo');
 
     act(() => {
       repoStore.current = createRepoValue({
@@ -223,7 +225,39 @@ describe('ExplorerView', () => {
 
     expect(screen.getByTestId('sidebar-commit-panel')).toHaveTextContent('Commit panel for main');
     expect(screen.getByTestId('explorer-timeline')).toBeInTheDocument();
-    expect(openExplorerMergeModal).toHaveBeenCalledTimes(1);
+    expect(openLocalMergeReview).toHaveBeenCalledTimes(1);
+  });
+
+  it('reopens an existing review session from the merge entry', () => {
+    const openLocalMergeReview = vi.fn();
+    layoutStore.current = createLayoutValue({ openLocalMergeReview });
+    repoStore.current = createRepoValue();
+    integrationStore.current.session = { state: 'needs-decisions', message: 'An earlier merge needs a choice.' };
+
+    render(<ExplorerView />);
+    fireEvent.click(screen.getByRole('button', { name: 'Open merge modal' }));
+
+    expect(integrationStore.current.openReview).toHaveBeenCalledOnce();
+    expect(openLocalMergeReview).not.toHaveBeenCalled();
+  });
+
+  it('ignores a duplicate found after switching projects', async () => {
+    let finish!: (value: unknown) => void;
+    const selectChangeRequest = vi.fn();
+    const setActiveView = vi.fn();
+    repoStore.current = createRepoValue({
+      review: { actions: { open: selectChangeRequest } }, findOpenChangeRequestForBranch: () => new Promise(resolve => { finish = resolve; }),
+    });
+    layoutStore.current = createLayoutValue({ setActiveView });
+    render(<ExplorerView />);
+    fireEvent.click(screen.getByRole('button', { name: 'Create Change Request' }));
+    act(() => {
+      repoStore.current = createRepoValue({ repoPath: '/tmp/other-project' });
+      repoStore.listeners.forEach((listener) => listener());
+    });
+    await act(async () => { finish({ success: true, found: true, changeRequest: { number: 42 } }); });
+    expect(selectChangeRequest).not.toHaveBeenCalled();
+    expect(setActiveView).not.toHaveBeenCalled();
   });
 
   it('renders the timeline alongside the upper explorer panel', () => {
@@ -261,7 +295,6 @@ describe('ExplorerView', () => {
       state: 'needs-decisions',
       message: 'Some files need a decision.',
     };
-    integrationStore.current.entries = [{ path: 'shared.txt' }];
     repoStore.current = createRepoValue({
       repoStatus: {
         changedFiles: [{ path: 'shared.txt', status: 'modified' }],

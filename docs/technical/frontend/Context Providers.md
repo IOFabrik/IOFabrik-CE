@@ -13,9 +13,7 @@ do not add another React Context.
   <RepoProvider>
     <LayoutProvider>
       <IntegrationSessionProvider>
-        <ConflictQueueProvider>
-          <AppLayout />
-        </ConflictQueueProvider>
+        <AppLayout />
       </IntegrationSessionProvider>
     </LayoutProvider>
   </RepoProvider>
@@ -25,8 +23,12 @@ do not add another React Context.
 The shell stays mounted during session hydration and project opening. Local
 project restoration runs independently of optional account hydration, and the
 app also supports guest mode.
-`LayoutProvider` sits above the conflict providers because
-the conflict queue reads the Developer Mode setting.
+
+## IntegrationSessionContext
+
+`IntegrationSessionProvider` reads the [project snapshot](../backend/services/IntegrationSessionService.md#project-snapshot)
+for Sync and Restore. It refreshes the snapshot after each action and
+discards responses for a previous project.
 
 ## RepoContext
 
@@ -41,7 +43,7 @@ are the reference for available fields and method signatures.
 |-------|---------|
 | Repository identity and status | Open path, detected repository, current branch, changed files, and remote tracking |
 | Branches and history | Local and remote branches, commits, and graph data |
-| Merge and recovery | Merge state, conflicted files, and interrupted operations |
+| Git operation state | Pending operations, locks, and detached checkouts |
 | LFS | Tool availability, initialization, tracking patterns, and locks |
 | GitHub | Authentication, repository information, and Change Requests |
 | Operation state | Loading, saving, syncing, progress, and errors |
@@ -54,7 +56,7 @@ are the reference for available fields and method signatures.
 Use the context's existing operations rather than duplicating backend calls in a
 component. For example, `openFolder` opens a project, `commitChanges` saves work,
 `syncRepo` coordinates Sync, and `switchBranch` changes the active branch.
-`startMerge` and the related review methods coordinate local merges.
+`LocalMergeReview` uses `IntegrationSessionService` for local Merge.
 
 The TypeScript context methods may return booleans or workflow-specific results.
 Do not assume they all return the backend `OperationResult` type. Check the type

@@ -142,12 +142,20 @@ func TestBranchManagementRemoteFailurePreservesLocalBranch(t *testing.T) {
 				t.Fatal(err)
 			}
 			svc := NewGitService()
+			acquired, released := 0, 0
+			svc.runner.projectWrite = func(string) (func(), error) {
+				acquired++
+				return func() { released++ }, nil
+			}
 			before := runGitOutput(t, repo, "show-ref")
 			var result OperationResult
 			if operation == "rename" {
 				result = svc.RenameBranch(repo, "work", "renamed", true)
 			} else {
 				result = svc.DeleteBranch(repo, "work", true)
+			}
+			if acquired != 1 || released != 1 {
+				t.Fatalf("expected one reservation through rollback, acquired %d and released %d", acquired, released)
 			}
 			if result.Success {
 				t.Fatal("remote refusal was ignored")

@@ -1,6 +1,7 @@
 package services
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"os"
@@ -9,9 +10,33 @@ import (
 	"strings"
 )
 
+// Retain the first excess byte so callers can reject oversized patches
+// without keeping the rest of the process output in memory.
+func (r *CommandRunner) viewerPatch(repo string, args ...string) CommandResult {
+	ctx, cancel := context.WithTimeout(context.Background(), r.Timeout)
+	defer cancel()
+	return r.boundedDiff(ctx, repo, maxViewerBytes+1, args...)
+}
+
+func (r *CommandRunner) boundedDiff(ctx context.Context, repo string, limit int, args ...string) CommandResult {
+	out := previewLimitedWriter{limit: limit}
+	diagnostic := previewLimitedWriter{limit: maxComparisonMetadataBytes}
+	result := r.runWithWriters(ctx, repo, &out, &diagnostic, GitPath(), args...)
+	result.Stdout = out.String()
+	if result.Stderr == "" {
+		result.Stderr = diagnostic.String()
+	}
+	return result
+}
+
 type capturedPatchInput struct {
 	old, current ComparisonRevision
 	status       string
+}
+
+func (input capturedPatchInput) modeChanged() bool {
+	old, current := input.old.gitMode, input.current.gitMode
+	return old != "" && current != "" && old != current
 }
 
 // Only private captured bytes are compared. Every caller, including a single
@@ -26,11 +51,13 @@ func (g *GitService) capturedTextPatches(ctx context.Context, inputs []capturedP
 			result.OldPath = old.Path
 		}
 		switch {
+		case len(old.Content) > maxViewerBytes || len(current.Content) > maxViewerBytes:
+			result.HasError, result.Error = true, errViewerTooLarge.Error()
 		case old.State == "unavailable" || current.State == "unavailable":
 			result.HasError, result.Error = true, "The text comparison is unavailable because a version could not be read. Reload to try again."
-		case strings.IndexByte(old.Content, 0) >= 0 || strings.IndexByte(current.Content, 0) >= 0:
+		case old.Binary != nil || current.Binary != nil || strings.IndexByte(old.Content, 0) >= 0 || strings.IndexByte(current.Content, 0) >= 0:
 			result.Binary = true
-		case old.Content == current.Content && old.State == current.State && old.Path == current.Path:
+		case old.Content == current.Content && old.State == current.State && old.Path == current.Path && !input.modeChanged():
 		default:
 			pending[fmt.Sprintf("%08d", i)] = i
 		}
@@ -72,7 +99,17 @@ func (g *GitService) capturedTextPatches(ctx context.Context, inputs []capturedP
 			return fail(diskUnavailable)
 		}
 	}
-	patch := g.comparisonGit(ctx, directory, "diff", "--no-index", "--no-renames", "--no-ext-diff", "--no-textconv", "--no-color", "--src-prefix=a/", "--dst-prefix=b/", "--", "previous", "current")
+	// Git's temporary numeric names and index headers are replaced below.
+	// Allow their overhead here, then enforce the exact published byte count.
+	limit := min(len(pending)*maxViewerBytes, 4*maxPreviewGroupBytes) + len(pending)*1024
+	read := *g.runner
+	read.localRead = true
+	diffCtx, cancel := context.WithTimeout(ctx, read.Timeout)
+	defer cancel()
+	patch := read.boundedDiff(diffCtx, directory, limit+1, "diff", "--no-index", "--no-renames", "--no-ext-diff", "--no-textconv", "--no-color", "--src-prefix=a/", "--dst-prefix=b/", "--", "previous", "current")
+	if len(patch.Stdout) > limit {
+		return fail(errViewerTooLarge.Error())
+	}
 	if (!patch.Success && patch.ExitCode != 1) || ctx.Err() != nil {
 		return fail(unavailable)
 	}
@@ -93,12 +130,15 @@ func (g *GitService) capturedTextPatches(ctx context.Context, inputs []capturedP
 		var header strings.Builder
 		fmt.Fprintf(&header, "diff --git %s %s\n", oldLabel, newLabel)
 		if old.State == "absent" {
-			header.WriteString("new file mode 100644\n")
+			fmt.Fprintf(&header, "new file mode %s\n", cmp.Or(current.gitMode, "100644"))
 			oldLabel = "/dev/null"
 		}
 		if current.State == "absent" {
-			header.WriteString("deleted file mode 100644\n")
+			fmt.Fprintf(&header, "deleted file mode %s\n", cmp.Or(old.gitMode, "100644"))
 			newLabel = "/dev/null"
+		}
+		if input.modeChanged() {
+			fmt.Fprintf(&header, "old mode %s\nnew mode %s\n", old.gitMode, current.gitMode)
 		}
 		if old.Path != current.Path {
 			prefix := "rename"
@@ -108,6 +148,10 @@ func (g *GitService) capturedTextPatches(ctx context.Context, inputs []capturedP
 			fmt.Fprintf(&header, "%s from %s\n%s to %s\n", prefix, quote(old.Path), prefix, quote(current.Path))
 		}
 		fmt.Fprintf(&header, "--- %s\n+++ %s\n", oldLabel, newLabel)
+		if header.Len()+len(hunks[id]) > maxViewerBytes {
+			results[i].HasError, results[i].Error = true, errViewerTooLarge.Error()
+			continue
+		}
 		header.WriteString(hunks[id])
 		results[i].RawDiff = header.String()
 	}

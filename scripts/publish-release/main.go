@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/google/go-github/v84/github"
+	"github.com/google/go-github/v93/github"
 )
 
 const releaseOwner = "IOFabrik"
@@ -48,7 +48,10 @@ func run(version, directory, notesFile string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
-	client := newReleaseClient(token)
+	client, err := newReleaseClient(token)
+	if err != nil {
+		return fmt.Errorf("configure GitHub release client: %w", err)
+	}
 	releaseURL, err := publish(ctx, client, "v"+version, directory, string(notes))
 	if err != nil {
 		return err
@@ -57,13 +60,13 @@ func run(version, directory, notesFile string) error {
 	return nil
 }
 
-func newReleaseClient(token string) *github.Client {
+func newReleaseClient(token string) (*github.Client, error) {
 	client := &http.Client{
 		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
 	}
-	return github.NewClient(client).WithAuthToken(token)
+	return github.NewClient(github.WithHTTPClient(client), github.WithAuthToken(token))
 }
 
 func publish(ctx context.Context, client *github.Client, tag, directory, notes string) (string, error) {
@@ -116,8 +119,8 @@ func publish(ctx context.Context, client *github.Client, tag, directory, notes s
 		page.Page = response.NextPage
 	}
 
-	draft, _, err := client.Repositories.CreateRelease(ctx, releaseOwner, releaseRepo, &github.RepositoryRelease{
-		TagName: github.Ptr(tag),
+	draft, _, err := client.Repositories.CreateRelease(ctx, releaseOwner, releaseRepo, github.CreateReleaseRequest{
+		TagName: tag,
 		Name:    github.Ptr("IOFabrik " + tag),
 		Body:    github.Ptr(notes),
 		Draft:   github.Ptr(true),
@@ -146,13 +149,14 @@ func publish(ctx context.Context, client *github.Client, tag, directory, notes s
 		return "", fmt.Errorf("GitHub tag %s could not be verified before publication. Inspect draft %s", tag, draftURL)
 	}
 
-	release, _, err := client.Repositories.EditRelease(ctx, releaseOwner, releaseRepo, draft.GetID(), &github.RepositoryRelease{
+	release, _, err := client.Repositories.UpdateRelease(ctx, releaseOwner, releaseRepo, draft.GetID(), github.UpdateReleaseRequest{
 		Draft: github.Ptr(false),
 	})
 	if err != nil {
 		return "", fmt.Errorf("publish %s. Check release %s before retrying: %w", tag, draftURL, err)
 	}
-	if release.GetID() != draft.GetID() || release.GetTagName() != tag || release.Draft == nil || release.GetDraft() {
+	// Draft defaults to false when omitted, so require evidence of publication.
+	if release.GetID() != draft.GetID() || release.GetTagName() != tag || release.GetDraft() || release.GetPublishedAt().IsZero() {
 		return "", fmt.Errorf("GitHub did not confirm publication of %s. Inspect %s", tag, draftURL)
 	}
 	return release.GetHTMLURL(), nil

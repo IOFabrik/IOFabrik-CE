@@ -46,3 +46,17 @@ it.each([
   const graph = { hash: 'tip', refs: [ref] } as GraphCommit;
   expect(resolveCommitBranchName({ commit, graphCommits: [graph], branches: null, repoStatus: null, repoInfo: null })).toBe(expected);
 });
+
+it('explains that restoring a save starts a review before the project changes', async () => {
+  const startReview = vi.fn().mockResolvedValue(true);
+  const commit = {
+    hash: 'b'.repeat(40), message: 'Earlier work', date: '2026-10-16T12:00:00Z', parentHashes: [], files: [],
+  } as unknown as CommitDetail;
+  render(<CommitOverviewPanel repoPath="/project" commit={commit} onSelectFile={vi.fn()} onRestoreCommit={startReview} onRestoreFile={vi.fn()} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Restore' }));
+  const dialog = within(screen.getByRole('alertdialog'));
+  expect(dialog.getByText(/Your files stay unchanged until you save the restore/)).toBeInTheDocument();
+  expect(startReview).not.toHaveBeenCalled();
+  fireEvent.click(dialog.getByRole('button', { name: 'Review restore' }));
+  await waitFor(() => expect(startReview).toHaveBeenCalledExactlyOnceWith(commit.hash));
+});

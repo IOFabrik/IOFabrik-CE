@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/google/go-github/v84/github"
+	"github.com/google/go-github/v93/github"
 )
 
 // Types
@@ -45,6 +45,7 @@ const (
 	GitHubChangeRequestErrorTargetUnavailable     GitHubChangeRequestErrorCode = "target_unavailable"
 	GitHubChangeRequestErrorDuplicateRequest      GitHubChangeRequestErrorCode = "duplicate_request"
 	GitHubChangeRequestErrorSnapshotUnavailable   GitHubChangeRequestErrorCode = "snapshot_unavailable"
+	GitHubChangeRequestErrorMergeUnavailable      GitHubChangeRequestErrorCode = "merge_unavailable"
 	GitHubChangeRequestErrorSnapshotStale         GitHubChangeRequestErrorCode = "snapshot_stale"
 	GitHubChangeRequestErrorSnapshotUnsupported   GitHubChangeRequestErrorCode = "snapshot_unsupported"
 	GitHubChangeRequestErrorContentTooLarge       GitHubChangeRequestErrorCode = "content_too_large"
@@ -615,8 +616,8 @@ func (g *GitHubService) RepoCreate(options GitHubRepoCreateOptions) GitHubRepoCr
 		owner, name = prefix, suffix
 	}
 	initialized := options.AddReadme || options.GitIgnore != "" || options.License != ""
-	repo, message := g.createGitHubRepo(owner, &github.Repository{
-		Name: github.Ptr(name), Private: github.Ptr(options.Private), Description: github.Ptr(options.Description),
+	repo, message := g.createGitHubRepo(owner, github.CreateRepositoryRequest{
+		Name: name, Private: github.Ptr(options.Private), Description: github.Ptr(options.Description),
 		AutoInit: github.Ptr(options.AddReadme), GitignoreTemplate: optionalGitHubString(options.GitIgnore),
 		LicenseTemplate: optionalGitHubString(options.License),
 	})
@@ -645,7 +646,7 @@ func (g *GitHubService) RepoCreate(options GitHubRepoCreateOptions) GitHubRepoCr
 	return result
 }
 
-// RepoCreateFromLocal publishes an existing repository, retaining origin if its first push fails.
+// RepoCreateFromLocal connects a project to an empty repository. Only Sync publishes saved work.
 func (g *GitHubService) RepoCreateFromLocal(localPath, name, description string, private bool, owner string) GitHubRepoCreateResult {
 	if localPath == "" {
 		return GitHubRepoCreateResult{Error: "Choose a local project folder."}
@@ -655,6 +656,11 @@ func (g *GitHubService) RepoCreateFromLocal(localPath, name, description string,
 	}
 	release := sharedRepositoryCoordinator.lockRepo(localPath)
 	defer release()
+	releaseWrite, err := g.runner.projectWrite.begin(localPath)
+	if err != nil {
+		return GitHubRepoCreateResult{Error: err.Error()}
+	}
+	defer releaseWrite()
 	remotes := g.runner.RunGit(localPath, "remote")
 	if !remotes.Success {
 		return GitHubRepoCreateResult{Error: "Could not check project remotes. Check the folder and try again."}
@@ -662,21 +668,20 @@ func (g *GitHubService) RepoCreateFromLocal(localPath, name, description string,
 	if strings.TrimSpace(remotes.Stdout) != "" {
 		return GitHubRepoCreateResult{Error: "This project already has a remote. Use Sync to share saved work, or review the remote in Repository Settings."}
 	}
-	if committed := g.runner.RunGit(localPath, "rev-parse", "--verify", "HEAD^{commit}"); !committed.Success {
-		return GitHubRepoCreateResult{Error: "Save your first changes before publishing this project."}
+	if bare := g.runner.RunGit(localPath, "rev-parse", "--is-bare-repository"); !bare.Success || strings.TrimSpace(bare.Stdout) != "false" {
+		return GitHubRepoCreateResult{Error: "Open a working copy of the project before connecting it to GitHub."}
 	}
-	bare := g.runner.RunGit(localPath, "rev-parse", "--is-bare-repository")
-	if !bare.Success {
-		return GitHubRepoCreateResult{Error: "Could not read the local repository. Check the project folder and try again."}
+	if !g.runner.RunGit(localPath, "rev-parse", "--verify", "HEAD^{commit}").Success {
+		return GitHubRepoCreateResult{Error: "Save your work before connecting this project to GitHub."}
 	}
-	pushArgs := []string{"push", "--set-upstream", "origin", "HEAD"}
-	if strings.TrimSpace(bare.Stdout) == "true" {
-		pushArgs = []string{"push", "origin", "--mirror"}
-	} else if branch := g.runner.RunGit(localPath, "symbolic-ref", "-q", "HEAD"); !branch.Success {
-		return GitHubRepoCreateResult{Error: "Switch to a local branch before publishing this project."}
+	if !g.runner.RunGit(localPath, "symbolic-ref", "-q", "HEAD").Success {
+		return GitHubRepoCreateResult{Error: "Switch to a local branch before connecting this project to GitHub."}
 	}
-	repo, message := g.createGitHubRepo(owner, &github.Repository{
-		Name: github.Ptr(name), Private: github.Ptr(private), Description: github.Ptr(description),
+	if err := cleanForReview(g.runner, localPath); err != nil {
+		return GitHubRepoCreateResult{Error: err.Error()}
+	}
+	repo, message := g.createGitHubRepo(owner, github.CreateRepositoryRequest{
+		Name: name, Private: github.Ptr(private), Description: github.Ptr(description),
 	})
 	if message != "" {
 		return GitHubRepoCreateResult{Repo: repo, Error: message}
@@ -684,17 +689,11 @@ func (g *GitHubService) RepoCreateFromLocal(localPath, name, description string,
 	if remote := g.runner.RunGit(localPath, "remote", "add", "origin", repo.CloneURL); !remote.Success {
 		return GitHubRepoCreateResult{Repo: repo, Error: "GitHub created the repository. Use Git to add its URL as origin, then reopen the project and use Sync."}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
-	defer cancel()
-	push := g.runner.forGitOperation().RunWithContext(ctx, localPath, GitPath(), pushArgs...)
-	if !push.Success {
-		return GitHubRepoCreateResult{Repo: repo, Error: "GitHub created the repository and the project is connected. Check the app's repository access, then use Sync to share your work."}
-	}
 	return GitHubRepoCreateResult{Success: true, Repo: repo}
 }
 
-func (g *GitHubService) createGitHubRepo(owner string, options *github.Repository) (GitHubRepo, string) {
-	if !isValidGitHubRepoName(options.GetName()) || (owner != "" && !isValidGitHubOwner(owner)) {
+func (g *GitHubService) createGitHubRepo(owner string, options github.CreateRepositoryRequest) (GitHubRepo, string) {
+	if !isValidGitHubRepoName(options.Name) || (owner != "" && !isValidGitHubOwner(owner)) {
 		return GitHubRepo{}, "Enter a valid GitHub owner and repository name."
 	}
 	ctx, cancel := g.githubAuthContext()

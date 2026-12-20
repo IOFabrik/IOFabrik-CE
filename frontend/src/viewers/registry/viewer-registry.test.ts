@@ -6,6 +6,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import {
   registerViewer,
+  reviewCapabilities,
   getViewerForFile,
   getViewerById,
   getAllViewers,
@@ -21,6 +22,36 @@ import {
 
 // Mock viewer component for testing
 const MockComponent = ({ filePath: _filePath }: ViewerProps) => null;
+
+describe('review capabilities', () => {
+  it.each([
+    ['Mixer.ACD', 'acd', 'acd'],
+    ['Mixer.preview/RSLogix5000Content/Controller.xml', 'acd', 'text'],
+    ['Mixer.preview/manifest.json', 'text', 'text'],
+    ['Mixer.L5X', 'l5x', 'l5x'],
+    ['readme.md', 'text', 'text'],
+    ['panel.svg', 'text', 'binary'],
+    ['drawing.pdf', 'binary', 'binary'],
+    ['panel.png', 'binary', 'binary'],
+    ['valve.step', 'binary', 'binary'],
+  ] as const)('uses the same capture and presentation decision for %s', (path, diff, merged) => {
+    for (const [view, format] of [['diff', diff], ['merged', merged]] as const) {
+      expect(reviewCapabilities(path, view)).toMatchObject({ format, pretty: format === 'acd' || format === 'l5x' });
+    }
+  });
+
+  it('recognizes PLC rename aliases without changing the registered media or merged-file format', () => {
+    expect(reviewCapabilities('logic.txt', 'diff', undefined, 'Logic.L5X').format).toBe('l5x');
+    expect(reviewCapabilities('valve.step', 'diff', 'logic.L5X').format).toBe('binary');
+    expect(reviewCapabilities('Mixer.preview/RSLogix5000Content/Logic.xml').format).toBe('acd');
+    expect(reviewCapabilities('Mixer.preview/RSLogix5000Content/Logic.xml', 'merged').format).toBe('text');
+  });
+
+  it('distinguishes a displayable image from a supported visual comparison', () => {
+    expect(reviewCapabilities('icon.ico')).toMatchObject({ media: 'image', visualDiff: false });
+    expect(reviewCapabilities('icon.png')).toMatchObject({ media: 'image', visualDiff: true });
+  });
+});
 
 describe('Viewer Registry', () => {
   beforeEach(() => {

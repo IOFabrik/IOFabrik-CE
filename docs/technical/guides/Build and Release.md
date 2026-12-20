@@ -66,25 +66,14 @@ operations are managed outside the public source repository.
 
 ## License notices
 
-Community Edition is covered by the [IOFabrik Desktop Sustainable Use License](../../../License.md).
-Material under any directory named `ee/`, and its compiled forms, is separately
-covered by the [IOFabrik Enterprise License](../../../License.enterprise.md), except
-for components with their own third-party license notices. A valid enterprise key
-permits only the use covered by its entitlement.
+IOFabrik Community Edition uses the [GNU Affero General Public License, version 3
+or later](../../../LICENSE) (`AGPL-3.0-or-later`). Keep third-party notices with
+the components they cover.
 
-The Windows installer displays both sets of terms and installs the combined
-`License.txt`. macOS bundles and Linux deb, rpm, and Arch packages include both
-license documents. AppImage packaging writes `License.md` and
-`License.enterprise.md` next to the AppImage because the current Wails generator
-does not embed extra files. Include both sidecars when distributing an AppImage.
-
-The nfpm configuration describes a Community Edition package. If a package also
-contains enterprise code, its license metadata must declare both
-`LicenseRef-IOFabrik-Desktop-Sustainable-Use-1.0` and
-`LicenseRef-IOFabrik-Enterprise-1.0` with `AND`. Third-party notices must still be
-preserved. Modified Community Edition distributions must omit enterprise material
-unless its redistribution is separately authorized; the exception for free sharing
-of unchanged official installers does not cover modified packages.
+The Windows NSIS installer displays the repository's `LICENSE` and installs it
+as `License.txt`. The macOS app includes it in `Contents/Resources/`. Linux
+packages install it at `/usr/share/licenses/iofabrik/LICENSE`. Distribute
+`LICENSE` alongside the AppImage because the Wails generator does not embed it.
 
 ## Verify the build
 

@@ -15,12 +15,23 @@ import (
 // Git LFS storage is relative to Git's common directory, including worktrees;
 // configured absolute storage is supported without guessing another cache.
 func (g *GitService) comparisonLocalLFSPayload(ctx context.Context, repo string, pointer acdpair.Digest) ([]byte, error) {
+	return g.readLocalLFSObject(ctx, repo, pointer, true)
+}
+
+// Availability checks verify the same object without allocating a second viewer payload.
+func (g *GitService) readLocalLFSObject(ctx context.Context, repo string, pointer acdpair.Digest, capture bool) ([]byte, error) {
+	return g.readLocalLFSPayload(ctx, repo, pointer, capture, nil)
+}
+
+// Recovery streams large payloads to a temporary file. The caller only
+// replaces the working file after the digest and cache identity both match.
+func (g *GitService) readLocalLFSPayload(ctx context.Context, repo string, pointer acdpair.Digest, capture bool, out io.Writer) ([]byte, error) {
 	unavailable := func() ([]byte, error) { return nil, fmt.Errorf("LFS payload is unavailable") }
 	if ctx.Err() != nil || !pointer.Valid() {
 		return unavailable()
 	}
-	if pointer.SizeBytes > maxTextViewerSize {
-		return nil, fmt.Errorf("text limit")
+	if capture && pointer.SizeBytes > maxViewerBytes {
+		return nil, errViewerTooLarge
 	}
 	common := g.comparisonGit(ctx, repo, "rev-parse", "--path-format=absolute", "--git-common-dir")
 	directory := strings.TrimSuffix(common.Stdout, "\n")
@@ -80,8 +91,19 @@ func (g *GitService) comparisonLocalLFSPayload(ctx context.Context, repo string,
 		return unavailable()
 	}
 	defer file.Close()
-	data, err := io.ReadAll(io.LimitReader(previewContextReader{ctx: ctx, r: file}, pointer.SizeBytes+1))
-	if err != nil || ctx.Err() != nil || acdpair.HashBytes(data) != pointer {
+	var data []byte
+	var digest acdpair.Digest
+	reader := io.LimitReader(previewContextReader{ctx: ctx, r: file}, pointer.SizeBytes+1)
+	if out != nil {
+		reader = io.TeeReader(reader, out)
+	}
+	if capture {
+		data, err = readViewerBytes(reader, pointer.SizeBytes)
+		digest = acdpair.HashBytes(data)
+	} else {
+		digest, err = acdpair.Hash(reader)
+	}
+	if err != nil || ctx.Err() != nil || digest != pointer {
 		return unavailable()
 	}
 	after, err := file.Stat()

@@ -1,3 +1,4 @@
+import { decodeBytes } from '../shared/base64-bytes';
 /**
  * model3d-utils – Shared utilities for 3D model viewers.
  *
@@ -22,10 +23,6 @@
  * @param fileName   - Name including extension (e.g. "part.stl")
  */
 export function base64ToFile(base64Data: string, fileName: string): File {
-  const binaryStr = atob(base64Data);
-  const bytes = new Uint8Array(binaryStr.length);
-  for (let i = 0; i < binaryStr.length; i++) {
-    bytes[i] = binaryStr.charCodeAt(i);
-  }
+  const bytes = decodeBytes(base64Data);
   return new File([bytes], fileName);
 }

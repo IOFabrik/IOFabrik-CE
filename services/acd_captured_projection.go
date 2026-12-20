@@ -37,43 +37,62 @@ func (g *GitService) ProjectCapturedACDPreviewXML(ctx context.Context, contentBa
 	if err := capturedACDProjectionContext(ctx); err != nil {
 		return "", err
 	}
+	if err := validateCapturedACDProjectionRequest(request); err != nil {
+		return "", err
+	}
+	data, err := decodeCapturedACDXML(nil, contentBase64)
+	if err != nil {
+		return "", err
+	}
+	return projectCapturedACDXML(ctx, data, request)
+}
+
+func decodeCapturedACDXML(data []byte, contentBase64 string) ([]byte, error) {
+	if len(contentBase64) > base64.StdEncoding.EncodedLen(maxViewerBytes-len(data)) {
+		return nil, capturedACDProjectionError("SOURCE_BYTE_LIMIT_EXCEEDED")
+	}
+	// Strict decoding verifies padding bits but tolerates line breaks.
+	data, err := base64.StdEncoding.Strict().AppendDecode(data, []byte(contentBase64))
+	if err != nil || strings.ContainsAny(contentBase64, "\r\n") {
+		return nil, capturedACDProjectionError("INVALID_XML")
+	}
+	if len(data) > maxViewerBytes {
+		return nil, capturedACDProjectionError("SOURCE_BYTE_LIMIT_EXCEEDED")
+	}
+	return data, nil
+}
+
+func validateCapturedACDProjectionRequest(request ACDPreviewXMLProjectionRequest) error {
 	limit := int64(maxACDPreviewMetadataBytes)
 	switch request.Kind {
 	case "header":
 		limit = maxACDPreviewHeaderBytes
 	case "metadata", "schema", "declaration-schema":
-	case "declaration":
-		limit = maxWorkingPreviewBytes
-	case "properties":
-		limit = 8 << 20
+	case "declaration", "properties":
+		limit = maxViewerBytes
 	default:
-		return "", capturedACDProjectionError("PREVIEW_PROJECTION_UNAVAILABLE")
+		return capturedACDProjectionError("PREVIEW_PROJECTION_UNAVAILABLE")
 	}
 	if request.MaxBytes <= 0 || request.MaxBytes > limit {
-		return "", capturedACDProjectionError("PREVIEW_PROJECTION_LIMIT_EXCEEDED")
+		return capturedACDProjectionError("PREVIEW_PROJECTION_LIMIT_EXCEEDED")
 	}
 	if len(request.SelectedPaths) > 128 || len(request.Name) > maxACDPreviewHeaderBytes {
-		return "", capturedACDProjectionError("PREVIEW_PROJECTION_LIMIT_EXCEEDED")
+		return capturedACDProjectionError("PREVIEW_PROJECTION_LIMIT_EXCEEDED")
 	}
 	for _, path := range request.SelectedPaths {
 		if len(path) > maxACDPreviewHeaderBytes {
-			return "", capturedACDProjectionError("PREVIEW_PROJECTION_LIMIT_EXCEEDED")
+			return capturedACDProjectionError("PREVIEW_PROJECTION_LIMIT_EXCEEDED")
 		}
 	}
-	if len(contentBase64) > base64.StdEncoding.EncodedLen(maxWorkingPreviewBytes) {
-		return "", capturedACDProjectionError("SOURCE_BYTE_LIMIT_EXCEEDED")
-	}
-	data, err := base64.StdEncoding.Strict().DecodeString(contentBase64)
-	if len(data) > maxWorkingPreviewBytes {
-		return "", capturedACDProjectionError("SOURCE_BYTE_LIMIT_EXCEEDED")
-	}
-	if err != nil || base64.StdEncoding.EncodeToString(data) != contentBase64 {
-		return "", capturedACDProjectionError("INVALID_XML")
-	}
+	return nil
+}
+
+func projectCapturedACDXML(ctx context.Context, data []byte, request ACDPreviewXMLProjectionRequest) (string, error) {
 	if err := validateCapturedACDXML(ctx, data); err != nil {
 		return "", err
 	}
 	var projection string
+	var err error
 	switch request.Kind {
 	case "header":
 		projection, err = projectACDPreviewXMLHeader(data, request.MaxBytes)
@@ -134,7 +153,7 @@ func capturedACDProjectionError(code string) error {
 	case "XML_SCAN_LIMIT_EXCEEDED":
 		message = "The captured XML exceeds the streaming validation work limit."
 	case "SOURCE_BYTE_LIMIT_EXCEEDED":
-		message = "The captured file exceeds the 10 MiB source limit."
+		message = errViewerTooLarge.Error()
 	case "PREVIEW_PROJECTION_LIMIT_EXCEEDED":
 		message = "The requested structure exceeds the projection size limit."
 	case "PARSE_TIMEOUT":

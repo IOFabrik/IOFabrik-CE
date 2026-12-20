@@ -22,7 +22,6 @@ vi.mock('../../../domain/repo/context/RepoContext', () => ({
     repoStatus: { branch: 'main' },
     repoInfo: { isRepo: true, path: '/repo' },
     hasRemote: true,
-    revertCommit: mocks.other,
     restoreFileAtCommit: mocks.other,
     operationInProgress: false,
   }),

@@ -3,12 +3,10 @@ import { ChevronDown, ChevronRight, ExternalLink, FileCode2, Folder, Loader2 } f
 
 import { ICON_SIZES } from '../../../shared/constants';
 import { useLayout, useRepo } from '../../../context';
-import { groupACDPreviewChanges } from '../../../domain/repo/preview-changes';
+import { groupChangeRequestPreviews } from '../../../domain/repo/preview-changes';
 import { openExternalUrl } from '../../../shared/runtime/browser';
-import { Button } from '../../../shared/ui';
+import { Badge, Button } from '../../../shared/ui';
 import { changeRequestErrorCopy } from '../lib/change-request-presentation';
-
-import type { GitHubChangeRequestFile } from '../../../domain/repo/context/RepoContext.types';
 
 interface ChangedFileTreeNode {
   files: { path: string }[];
@@ -40,21 +38,22 @@ export function buildChangedFileTree(files: readonly { path: string }[]): Change
 
 function ReviewsView(): JSX.Element {
   const { showChangeRequestPreviewFiles } = useLayout();
+  const { repoPath, review } = useRepo();
   const {
-    repoPath,
     selectedChangeRequest,
     changeRequestFiles,
+    changeRequestMerge,
     changeRequestTotalFiles,
     isLoadingChangeRequestDetail,
     changeRequestDetailError,
     isChangeRequestFilesTruncated,
     selectedChangeRequestFilePath,
-    selectChangeRequestFile,
-  } = useRepo();
+  } = review.state;
+  const { selectFile: selectChangeRequestFile } = review.actions;
 
-  const { ordinaryFiles, previewsByACD } = useMemo(
-    () => groupACDPreviewChanges(changeRequestFiles, (file) => file.previousPath, isChangeRequestFilesTruncated),
-    [changeRequestFiles, isChangeRequestFilesTruncated],
+  const { ordinaryFiles, previewsByACD, results } = useMemo(
+    () => groupChangeRequestPreviews(changeRequestFiles, isChangeRequestFilesTruncated, changeRequestMerge),
+    [changeRequestFiles, isChangeRequestFilesTruncated, changeRequestMerge],
   );
   const changedFileTree = useMemo(() => buildChangedFileTree(ordinaryFiles), [ordinaryFiles]);
   const groupedPreviewCount = changeRequestFiles.length - ordinaryFiles.length;
@@ -120,6 +119,11 @@ function ReviewsView(): JSX.Element {
           previewsByACD={showChangeRequestPreviewFiles ? previewsByACD : undefined}
           selectedFilePath={selectedChangeRequestFilePath}
           onSelectFile={selectChangeRequestFile}
+          renderFileStatus={path => {
+            const result = results.get(path);
+            if (result?.conflict) return <Badge variant="warning">Conflict</Badge>;
+            if (result?.previewConflict) return <Badge variant="warning">Preview conflict</Badge>;
+          }}
         />
         {!isLoadingChangeRequestDetail && !changeRequestDetailError && changeRequestFiles.length === 0 && <p className="px-3 py-4 text-sm text-theme-muted">No changed files were returned by GitHub.</p>}
       </div>
@@ -138,7 +142,7 @@ export function ChangedFileTree({
   renderFileStatus,
 }: {
   node: ChangedFileTreeNode;
-  previewsByACD?: ReturnType<typeof groupACDPreviewChanges<GitHubChangeRequestFile>>['previewsByACD'];
+  previewsByACD?: ReturnType<typeof groupChangeRequestPreviews>['previewsByACD'];
   selectedFilePath: string | null;
   onSelectFile: (path: string | null) => void;
   getFileId?: (path: string) => string;

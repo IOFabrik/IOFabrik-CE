@@ -45,7 +45,7 @@ func readACDTree(ctx context.Context, runner *CommandRunner, repo, revision stri
 	// A small shared-tree DAG can expand into many directory paths. Bound the
 	// listing before buffering or allocating its flattened inventory.
 	var listing, diagnostic comparisonPolicyBuffer
-	listing.limit, diagnostic.limit = maxTextViewerSize, maxTextViewerSize
+	listing.limit, diagnostic.limit = maxComparisonMetadataBytes, maxComparisonMetadataBytes
 	// Expose Write only: bytes.Buffer.ReadFrom would bypass the byte limit.
 	listed := read.runWithWriters(queryCtx, repo, struct{ io.Writer }{&listing}, struct{ io.Writer }{&diagnostic}, GitPath(), "ls-tree", "-r", "-t", "-l", "-z", tree)
 	if !listed.Success {

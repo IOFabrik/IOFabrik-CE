@@ -87,9 +87,9 @@ interface LayoutContextValue {
   closeExplorerTab: (tabId: string) => void;
   setActiveExplorerTab: (tabId: string) => void;
   registerPlcReview: (tabId: string, repoPath: string) => () => void;
-  explorerMergeModalOpen: boolean;
-  setExplorerMergeModalOpen: (open: boolean) => void;
-  openExplorerMergeModal: () => void;
+  localMergeReviewProject: string | null | undefined;
+  openLocalMergeReview: (projectPath: string) => void;
+  closeLocalMergeReview: () => void;
   
   // Theme
   theme: Theme;
@@ -126,6 +126,7 @@ export function LayoutProvider({ children, readPersistedSettings = true, initial
   const [activeView, _setActiveView] = useState<ViewType>(VIEWS.EXPLORER);
   const viewChanged = useRef(false);
   const [sidebarCollapsed, _setSidebarCollapsed] = useState(false);
+  const [localMergeReviewProject, setLocalMergeReviewProject] = useState<string | null>();
   const [sidebarWidth, setSidebarWidth] = useState(initialSidebarWidth);
   const [developerModeEnabled, setDeveloperModeEnabledState] = useState(false);
   const [showChangeRequestPreviewFiles, setShowChangeRequestPreviewFilesState] = useState(false);
@@ -241,8 +242,22 @@ export function LayoutProvider({ children, readPersistedSettings = true, initial
     }
 
     viewChanged.current = true;
+    if (view !== VIEWS.REVIEWS) {
+      setLocalMergeReviewProject(project => project === undefined ? undefined : null);
+    }
     _setActiveView(view);
   }, [developerModeEnabled]);
+
+  const openLocalMergeReview = useCallback((projectPath: string) => {
+    setLocalMergeReviewProject(projectPath);
+    setActiveView(VIEWS.REVIEWS);
+    _setSidebarCollapsed(false);
+  }, [setActiveView]);
+
+  const closeLocalMergeReview = useCallback(() => {
+    setActiveView(VIEWS.EXPLORER);
+    _setSidebarCollapsed(false);
+  }, [setActiveView]);
   
   // Settings category state (shared between sidebar and main area)
   const [selectedSettingsCategory, setSelectedSettingsCategory] = useState('general');
@@ -262,7 +277,6 @@ export function LayoutProvider({ children, readPersistedSettings = true, initial
   // Explorer tabs state - file browser is always the first (pinned) tab
   const [explorerTabs, setExplorerTabs] = useState<ExplorerTab[]>([FILE_BROWSER_TAB]);
   const [activeExplorerTab, setActiveExplorerTab] = useState<string>(FILE_BROWSER_TAB.id);
-  const [explorerMergeModalOpen, setExplorerMergeModalOpen] = useState(false);
   const plcReviews = useRef(new Map<string, Map<symbol, string>>());
 
   const normalizePath = useCallback((path: string): string => path.replace(/\\/g, '/'), []);
@@ -390,10 +404,6 @@ export function LayoutProvider({ children, readPersistedSettings = true, initial
     });
   }, []);
 
-  const openExplorerMergeModal = useCallback(() => {
-    setExplorerMergeModalOpen(true);
-  }, []);
-
   // Keep explorer previews/diffs in sync with repository operations and external edits.
   useEffect(() => {
     const handleCloseAll = () => {
@@ -463,9 +473,9 @@ export function LayoutProvider({ children, readPersistedSettings = true, initial
     closeExplorerTab,
     setActiveExplorerTab,
     registerPlcReview,
-    explorerMergeModalOpen,
-    setExplorerMergeModalOpen,
-    openExplorerMergeModal,
+    localMergeReviewProject,
+    openLocalMergeReview,
+    closeLocalMergeReview,
     
     // Theme
     theme,
@@ -491,8 +501,9 @@ export function LayoutProvider({ children, readPersistedSettings = true, initial
     openExplorerTab,
     closeExplorerTab,
     registerPlcReview,
-    explorerMergeModalOpen,
-    openExplorerMergeModal,
+    localMergeReviewProject,
+    openLocalMergeReview,
+    closeLocalMergeReview,
     theme, 
     openAccountDialog,
     setDeveloperModeEnabled,

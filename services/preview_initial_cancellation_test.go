@@ -17,6 +17,10 @@ func TestPreviewStartingActionsInvalidateInitialContext(t *testing.T) {
 			runGitCmd(t, root, "commit", "-m", "Initial project")
 			branch := strings.TrimSpace(runGitOutput(t, root, "symbolic-ref", "--short", "HEAD"))
 			writeActionFile(t, root, "Controller.preview/notes.txt", []byte("previous preview notes"))
+			if action == "switch-away-and-back" {
+				runGitCmd(t, root, "add", ".")
+				runGitCmd(t, root, "commit", "-m", "Save preview before switching back")
+			}
 			helperRan := false
 			helper := s.runHelper
 			s.runHelper = func(ctx context.Context, work string, stdout, stderr io.Writer, name string, args ...string) CommandResult {

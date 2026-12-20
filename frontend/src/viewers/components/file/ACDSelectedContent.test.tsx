@@ -127,7 +127,9 @@ describe('selected ACD content', () => {
     const selection = declaration();
     render(<ACDSelectedContent index={index} source={source} selection={selection} showRaw={showRaw} />);
     expect(await screen.findByRole('row', { name: 'ExportedMarker current' })).toBeVisible();
-    expect(mocks.declaration).toHaveBeenCalledWith(source, index, selection.entry, { signal: expect.any(AbortSignal) });
+    expect(mocks.declaration).toHaveBeenCalledWith(source, index, selection.entry, {
+      signal: expect.any(AbortSignal), resourceLimits: { maxSourceBytes: 150_000_000 },
+    });
     expect(mocks.properties).not.toHaveBeenCalled();
     expect(source.readBytes).not.toHaveBeenCalled();
     expect(screen.queryByText('Normalized properties')).not.toBeInTheDocument();
@@ -229,7 +231,9 @@ describe('selected ACD content', () => {
     render(<ACDSelectedContent index={index} source={source} selection={selection} showRaw={showRaw} />);
     const row = await screen.findByRole('row', { name: `ExportedMarker ${kind}` });
     expect(within(row).getAllByRole('cell')[1].textContent).toBe(`  ${kind}  `);
-    expect(mocks.properties).toHaveBeenCalledWith(source, index, selection.entry, { signal: expect.any(AbortSignal) });
+    expect(mocks.properties).toHaveBeenCalledWith(source, index, selection.entry, {
+      signal: expect.any(AbortSignal), resourceLimits: { maxSourceBytes: 150_000_000 },
+    });
     expect(mocks.declaration).not.toHaveBeenCalled();
     expect(screen.queryByText('normalizedDefaultNeverExported')).not.toBeInTheDocument();
     expect(screen.queryByText('Normalized properties')).not.toBeInTheDocument();

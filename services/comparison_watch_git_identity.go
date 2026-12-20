@@ -142,10 +142,10 @@ func (g *GitService) comparisonWatchGitIdentity(ctx context.Context, repo string
 			fmt.Fprintf(hash, "directory:%q:%s\n", name, previewSnapshotIdentity(info))
 			continue
 		}
-		if info.Size() > maxTextViewerSize {
+		if info.Size() > maxComparisonMetadataBytes {
 			return unavailable()
 		}
-		digest, err := comparisonContentFile(ctx, name, info)
+		digest, err := comparisonContentFile(ctx, name, info, false)
 		if err != nil {
 			return unavailable()
 		}
@@ -189,8 +189,8 @@ func comparisonWatchAbsolutePath(repo, name string) (string, error) {
 }
 func (g *GitService) comparisonWatchConfigOrigins(ctx context.Context, repo string) ([]string, error) {
 	var output, diagnostic comparisonPolicyBuffer
-	output.limit = maxTextViewerSize
-	diagnostic.limit = maxTextViewerSize
+	output.limit = maxComparisonMetadataBytes
+	diagnostic.limit = maxComparisonMetadataBytes
 	result := g.runner.runWithWriters(ctx, repo, &output, &diagnostic, GitPath(), "config", "--null", "--show-origin", "--name-only", "--list")
 	if !result.Success || ctx.Err() != nil {
 		return nil, fmt.Errorf("comparison configuration inputs are unavailable")

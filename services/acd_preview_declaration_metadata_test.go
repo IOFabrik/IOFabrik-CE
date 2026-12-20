@@ -130,3 +130,35 @@ func TestACDPreviewDeclarationMetadataRetainsCancellationAndBounds(t *testing.T)
 		}
 	}
 }
+
+type cancelDuringMetadataRead struct {
+	context.Context
+	cancel context.CancelFunc
+	checks int
+}
+
+func (c *cancelDuringMetadataRead) Err() error {
+	c.checks++
+	// Allow the service preflight and the first decoder buffer to complete.
+	if c.checks == 3 {
+		c.cancel()
+	}
+	return c.Context.Err()
+}
+
+func TestACDPreviewMetadataCancelledDuringDecode(t *testing.T) {
+	doc := "<Program><Tags><Tag Name=\"T\"><Data>" + strings.Repeat("x", 8192) + "</Data></Tag></Tags></Program>"
+	service, scope, id := selectedSchemaCapture(t, doc)
+	parent, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	ctx := &cancelDuringMetadataRead{Context: parent, cancel: cancel}
+	read := func(ctx context.Context) (string, error) {
+		return service.ReadWorkingCopyACDPreviewXMLMetadata(ctx, scope.project, scope.acd, id, "owner.xml", []string{"Tags/Tag"}, 4096)
+	}
+	if result, err := read(ctx); !errors.Is(err, context.Canceled) || result != "" {
+		t.Fatalf("interrupted read returned %q, %v", result, err)
+	}
+	if result, err := read(t.Context()); err != nil || result == "" {
+		t.Fatalf("retry on the same capture failed: %v", err)
+	}
+}

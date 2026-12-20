@@ -2,16 +2,18 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, expect, it, vi } from 'vitest';
 import type { DiffRenderRequest } from '../../../viewers/registry/diff-registry';
 
-const { ShowCommit, DiffCommitFileRaw } = vi.hoisted(() => ({
+const { ShowCommit, DiffCommitFileRaw, startRestore } = vi.hoisted(() => ({
   ShowCommit: vi.fn(),
+  startRestore: vi.fn(),
   DiffCommitFileRaw: vi.fn(),
 }));
 
 vi.mock('../../../../bindings/iofabrik/services/gitservice', () => ({ ShowCommit, DiffCommitFileRaw }));
+vi.mock('../../integration', () => ({ useIntegrationSession: () => ({ startRestore, isSaveBlocked: false }) }));
 vi.mock('../../../context', () => ({
   useRepo: () => ({
     repoPath: '/project', graphCommits: [], branches: null, repoStatus: null, repoInfo: null,
-    revertCommit: vi.fn(), restoreFileAtCommit: vi.fn(), operationInProgress: false,
+    restoreFileAtCommit: vi.fn(), operationInProgress: false,
   }),
 }));
 vi.mock('../../../viewers/components/shared/DiffRenderer', () => ({
@@ -61,3 +63,12 @@ it.each(['README.txt', 'Standalone.L5X', 'Controller.preview/manifest.json'])(
     await waitFor(() => expect(screen.getByTestId('diff')).toHaveAttribute('data-raw', JSON.stringify({ rawDiff: 'ordinary patch' })));
   },
 );
+
+it('sends the selected save to the isolated restore review', async () => {
+  startRestore.mockResolvedValue(true);
+  showFile('logic.txt');
+  fireEvent.click(await screen.findByRole('button', { name: 'Restore' }));
+  expect(startRestore).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'Review restore' }));
+  await waitFor(() => expect(startRestore).toHaveBeenCalledExactlyOnceWith('saved'));
+});

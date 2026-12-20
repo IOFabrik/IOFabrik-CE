@@ -10,7 +10,6 @@ import (
 	"image"
 	"image/draw"
 	"image/png"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -127,6 +126,9 @@ func (s *ImageDiffService) ImageDiff(repoPath, filePath, oldRevision, newRevisio
 	var oldImg image.Image
 	if hasOld {
 		oldImgBytes, err = s.readImageAtRevision(repoPath, relPath, oldRevision)
+		if err == errViewerTooLarge {
+			return imageDiffError(err.Error())
+		}
 		if err != nil {
 			// Old revision doesn't exist — might be a new file in this commit
 			hasOld = false
@@ -150,12 +152,15 @@ func (s *ImageDiffService) ImageDiff(repoPath, filePath, oldRevision, newRevisio
 	} else {
 		// Load from working tree
 		fullPath := filepath.Join(repoPath, relPath)
-		newImgBytes, err = os.ReadFile(fullPath)
+		newImgBytes, err = readViewerFile(fullPath)
 		if err != nil {
 			hasNew = false
 		}
 	}
 
+	if err == errViewerTooLarge {
+		return imageDiffError(err.Error())
+	}
 	if hasNew && newImgBytes != nil {
 		newImg, _, err = image.Decode(bytes.NewReader(newImgBytes))
 		if err != nil {
@@ -185,6 +190,9 @@ func (s *ImageDiffService) ImageDiff(repoPath, filePath, oldRevision, newRevisio
 	}
 
 	// Encode new image to base64 for transport
+	if err == errViewerTooLarge {
+		return imageDiffError(err.Error())
+	}
 	if hasNew && newImgBytes != nil {
 		result.NewImage = base64.StdEncoding.EncodeToString(newImgBytes)
 		result.NewSize = int64(len(newImgBytes))
@@ -300,16 +308,9 @@ func (s *ImageDiffService) computeDiff(oldImg, newImg image.Image) diffComputeRe
 // Uses `git cat-file --filters` to apply smudge filters (including Git LFS),
 // falling back to `git show` for older git versions.
 func (s *ImageDiffService) readImageAtRevision(repoPath, relPath, revision string) ([]byte, error) {
-	objectRef := revision + ":" + relPath
-
-	// Prefer cat-file --filters to resolve LFS pointers
-	data, err := s.runner.RunGitRaw(repoPath, "cat-file", "--filters", objectRef)
+	data, err := s.runner.viewerRevision(repoPath, revision+":"+relPath, 0)
 	if err != nil {
-		// Fallback to git show for compatibility
-		data, err = s.runner.RunGitRaw(repoPath, "show", objectRef)
-		if err != nil {
-			return nil, fmt.Errorf("failed to read image at %s: %w", revision, err)
-		}
+		return nil, err
 	}
 	if len(data) == 0 {
 		return nil, fmt.Errorf("empty content at %s:%s", revision, relPath)

@@ -122,10 +122,10 @@ function PublishToCloudModal({
         <AlertDialogHeader>
           <AlertDialogTitle className="flex items-center gap-2">
             <Github size={ICON_SIZES.sm} />
-            Publish to Cloud
+            Create GitHub repository
           </AlertDialogTitle>
           <AlertDialogDescription>
-            Publish this local project to GitHub for backup and collaboration.
+            This creates an empty repository. Choose Sync afterward to share your saved work.
           </AlertDialogDescription>
         </AlertDialogHeader>
 
@@ -133,10 +133,10 @@ function PublishToCloudModal({
           {!isAuthenticated ? (
             <div className="flex min-h-44 flex-col items-center justify-center rounded-lg border border-theme-default bg-theme-surface px-6 py-6 text-center">
               <p className="text-sm font-medium text-theme-primary">
-                Connect GitHub to publish this project.
+                Connect GitHub to set up a repository.
               </p>
               <p className="mt-2 max-w-sm text-xs leading-5 text-theme-muted">
-                Publishing creates a remote backup and makes it easier to share this project with collaborators.
+                You can choose the owner, name and visibility after connecting.
               </p>
 
               <Button
@@ -210,7 +210,7 @@ function PublishToCloudModal({
               disabled={!canPublish}
             >
               <Github size={ICON_SIZES.xs} />
-              Publish to Cloud
+              Create GitHub repository
             </AlertDialogAction>
           </AlertDialogFooter>
         )}

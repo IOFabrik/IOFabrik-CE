@@ -15,7 +15,7 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/google/go-github/v84/github"
+	"github.com/google/go-github/v93/github"
 	"github.com/zalando/go-keyring"
 )
 
@@ -117,14 +117,11 @@ func (g *GitHubService) githubClient(ctx context.Context) (*github.Client, error
 		}
 		return nil
 	}
-	client := github.NewClient(&httpClient).WithAuthToken(token)
-	if g.session.apiURL != "" {
-		client.BaseURL, err = url.Parse(g.session.apiURL)
-		if err != nil {
-			return nil, err
-		}
-	}
-	return client, nil
+	return github.NewClient(
+		github.WithHTTPClient(&httpClient),
+		github.WithAuthToken(token),
+		github.WithURLs(optionalGitHubString(g.session.apiURL), nil),
+	)
 }
 
 type githubAppToken struct {

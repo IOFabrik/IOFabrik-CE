@@ -8,6 +8,7 @@ import {
 import { Button } from '../../../shared/ui/button';
 import LoadingState from '../../../shared/ui/LoadingState';
 import { PlcProblemState } from '../shared/PlcProblemState';
+import { plcParserOptions } from '../shared/plc-parser-options';
 import { ACDParserStatus } from '../diff/ACDParserStatus';
 import { DataTypeTable } from './l5x/DataTypeTable';
 import { DataTypePanels } from './l5x/DataTypeView';
@@ -139,8 +140,9 @@ function SelectedEntity({ index, source, selection, showRaw, onOpen }: {
     const load = async () => {
       try {
         const selectedSource = source.withSignal?.(signal) ?? source;
-        if (selection.kind === 'declaration') save({ kind: 'declaration', value: await loadExplodedPreviewDeclaration(selectedSource, index, selection.entry, { signal }) });
-        else save({ kind: 'properties', value: await loadExplodedPreviewProperties(selectedSource, index, selection.entry, { signal }) });
+        const options = { ...plcParserOptions, signal };
+        if (selection.kind === 'declaration') save({ kind: 'declaration', value: await loadExplodedPreviewDeclaration(selectedSource, index, selection.entry, options) });
+        else save({ kind: 'properties', value: await loadExplodedPreviewProperties(selectedSource, index, selection.entry, options) });
       } catch {
         save({ kind: 'unreadable' });
       }

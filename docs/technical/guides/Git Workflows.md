@@ -1,14 +1,14 @@
 # Git workflows
 
-This page maps Save, Sync, Share, branch changes, and recovery to their backend
+This page maps Save, Sync, branch changes and recovery to their backend
 operations. The diagrams describe the main decisions. The linked service methods
 and frontend types define the full contracts.
 
 ## Design principles
 
 Use merge workflows and keep staging inside the application. Save can include all
-changed files or an explicit file selection. Local merge review defaults to
-squash mode, which combines the source changes into one saved snapshot.
+changed files or an explicit file selection. Local Merge combines the entire
+reviewed branch into one saved snapshot on a selected local target.
 
 Require confirmation before destructive actions. Distinguish operations that
 keep file contents from operations that discard them, and provide recovery
@@ -41,39 +41,30 @@ for first-save behavior and pending-choice invalidation.
 
 ## Sync
 
-`ProgressService.SyncWithProgress` coordinates remote updates and publication.
-A branch with an upstream pulls with merge behavior, then pushes to the resolved
-remote target. A branch without an upstream skips the pull and publishes to
-the same branch name on the remote. That first push sets its upstream.
+Save project changes before starting Sync. `PrepareSync` checks the current
+branch, saved revision and destination. Sync uses one remote and the same
+branch name in both directions. Without an upstream, the project must have
+exactly one remote and the new branch must be absent there.
 
-In a shallow clone, Git may fetch only the default branch. After the first
-Sync publishes a work branch, later Syncs use its saved upstream even if Git
-has no local tracking ref for it. Sync leaves the clone's fetch mapping intact.
+Confirm first publication and any Sync on the project default branch. The app
+also asks for confirmation if it cannot identify the default. If the branch,
+saved revision or connection changes, review the new destination before
+proceeding.
 
-```text
-The user chooses Sync
-  → Verify a remote exists
-  → Resolve the tracking target, if configured
-  → Start the integration session
-  → With an upstream, pull shared changes
-      → If decisions are needed, pause for Sync review
-      → If the pull fails, report the failure
-  → Push saved work
-      → If publication fails, retain recoverable Sync state
-  → Complete the session and refresh repository state
-```
+Sync fetches only the current branch. A fast-forward or clean merge can
+finish and share in one action. If files conflict, the app prepares their
+versions outside the open project.
 
-Sync uses `git pull --no-rebase --progress` with the resolved remote and refspec.
-When a push fails after session creation, the saved work remains local and the
-user can use Continue Sync. A rejected push requires another Sync attempt;
-the method does not silently retry the pull.
+1. Choose one version for each conflict. Close and resume the review as needed.
+2. Choose **Save locally** in the viewer to save the merge.
+3. Choose **Sync** to share the saved revision or **Keep local** to finish
+   without sharing.
 
-## Share
-
-`ProgressService.PushWithProgress` publishes saved work and reports progress.
-A project without a remote first needs a publication destination. If the branch
-has no upstream, publication establishes one. Do not assume every project uses
-`origin`; use the remote resolution implemented by the service.
+Cancelling a draft leaves project files alone. Cancelling a merge that already
+started requires confirmation and verified files. A failed transfer leaves
+the local save available for retry. The app never publishes on startup.
+See [IntegrationSessionService](../backend/services/IntegrationSessionService.md)
+for recovery checks.
 
 ## Branch operations
 
@@ -96,31 +87,22 @@ state and branches.
 
 ## Merge
 
-The combine-changes modal owns local merge review. It uses `useMergeFlowController`
-and the existing `RepoContext` methods.
+Open **Merge into another branch** from Home. The checked-out branch is the
+source. Select a local target, then inspect the changed files and choose a
+version for each conflict.
 
-```text
-Choose a source and destination
-  → Check repository state and prepare the destination
-  → Preview changed files against the checked baseline
-  → Start the merge with the chosen options
-      → If the baseline changed, review it again
-      → If conflicts remain, make file or region decisions
-  → Complete the merge, or cancel it
-  → Refresh repository state
-```
+If either branch changes, choose **Refresh review** to check the latest
+revisions. Refreshing a local merge clears its choices. If you edit project
+files before applying a Merge, Sync or Restore review, IOFabrik keeps the edits
+and clears the draft. Save the changes and start a fresh review.
 
-`StartMergeWithOptions` accepts the repository, target branch, source branch, and
-`MergeOptions`. Squash mode combines the changes into one snapshot; regular merge
-mode preserves source history. A clean result can complete automatically.
-Conflicted results remain in review until the required decisions are complete.
+Choose ACD and XML versions independently. If Git merges a preview file
+cleanly, IOFabrik keeps that result. A rename or deletion can leave an old
+preview folder behind. You can remove it separately or generate a new preview
+for the current controller.
 
-The current modal's whole-file fallback offers Current or Incoming.
-`GitService.ResolveConflictKeepBoth` also supports retaining both files at the
-backend, but the fallback does not expose that option. Where supported,
-conflict review accepts region decisions. Files that cannot use structured
-resolution remain available for a whole-file choice in the
-[conflict queue](../frontend/features/Conflict%20Queue%20Sidebar.md).
+Choose **Merge** and confirm the source and target. IOFabrik saves one commit
+with a generated message on the target and keeps the source checked out.
 
 ## Undo and discard
 
@@ -137,23 +119,22 @@ any destructive backend method.
 Rewind discards uncommitted work. It is not Undo Last Save. Undo Last Save uses
 `git reset --soft HEAD~1` and keeps the file contents.
 
-## Interrupted-operation recovery
+## Restore a save
 
-`GitService.GetMergeState` checks Git administrative paths. Resolve those paths
-through Git rather than assuming `.git` is a directory, because linked worktrees
-can use a `.git` file.
+Save your work, then open a save in History. Choose **Restore** and
+**Review restore** to inspect the changes that undo that save. Select one
+version for each conflict. Choose **Save restore** to save the result locally
+or **Cancel restore** to discard the draft.
 
-| State | Marker | Recovery |
-|-------|--------|----------|
-| Merge | `MERGE_HEAD` | Abort or complete |
-| Cherry-pick | `CHERRY_PICK_HEAD` | Abort, continue, or skip |
-| Revert | `REVERT_HEAD` | Abort, continue, or skip |
-| Rebase started outside the app | `rebase-merge/` or `rebase-apply/` | Abort |
-| Patch application | `rebase-apply/applying` | Abort or skip |
-| Bisect | `BISECT_LOG` or `BISECT_START` | Reset |
+Restoring a single file is separate. It places that file in the working copy
+so you can review it in Save.
 
-`RecoveryBanner` shows the available recovery actions. Detecting an operation
-started outside IOFabrik does not make it an app workflow.
+## Interrupted operations
+
+Reopen the project to resume a Sync or Restore review. IOFabrik checks
+the working copy and saved result before offering recovery actions.
+For an operation started in another tool, finish or cancel it in that tool.
+Wait for active Git operations to release their locks before trying again.
 
 Related: [GitService](../backend/services/GitService.md) |
 [ProgressService](../backend/services/ProgressService.md) |

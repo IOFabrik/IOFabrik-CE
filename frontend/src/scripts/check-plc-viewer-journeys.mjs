@@ -145,7 +145,8 @@ export const requiredComparisonJourneys = {
     owner('ACDDiffViewer.test.tsx', 'shows fatal parser errors outside Developer Mode and preserves original sources'),
     owner('ACDDiffViewer.test.tsx', 'keeps Raw on captured changed files after an unchanged context detail exceeds its parsing limit'),
     owner('ACDDiffViewer.test.tsx', 'uses explicit View Raw Diff recovery to select a failed Pretty file'),
-    owner('ACDComparisonAvailability.test.tsx', 'keeps per-side missing definition notices beside supported physical file details'),
+    ...['physical file', 'context entry', 'tag collection'].map(view =>
+      owner('ACDComparisonAvailability.test.tsx', `shows per-side ${view} notices only in Developer Mode`)),
     owner('l5x-layout-diff/comparison-organizer.occurrences.test.ts', 'keeps every ambiguous original destination side-specific instead of overwriting equal names'),
     owner('l5x-layout-diff/RoutineVariants.test.tsx', 'selects exact ST edit bodies separately without flattening Current and PendingEdits'),
     owner('l5x-layout-diff/RoutineVariants.test.tsx', 'shows Raw recovery for an unavailable body while retaining independently paired bodies'),

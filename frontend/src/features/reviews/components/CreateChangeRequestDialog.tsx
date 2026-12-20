@@ -30,8 +30,7 @@ interface CreateChangeRequestDialogProps {
 /**
  * CreateChangeRequestDialog collects the title, description, and target branch
  * for a new Change Request. The source branch is fixed to the current branch.
- * On success (including duplicate routing) it navigates to the Reviews view,
- * where the created or existing request is already selected by RepoContext.
+ * On success it opens the created or existing request while its review loads.
  */
 function CreateChangeRequestDialog({
   open,
@@ -39,7 +38,7 @@ function CreateChangeRequestDialog({
   sourceBranch,
 }: CreateChangeRequestDialogProps): JSX.Element {
   const { setActiveView } = useLayout();
-  const { repoPath, loadChangeRequestTargets, createChangeRequest, isCreatingChangeRequest } = useRepo();
+  const { repoPath, loadChangeRequestTargets, createChangeRequest, isCreatingChangeRequest, review: { actions: { open: selectChangeRequest } } } = useRepo();
 
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
@@ -98,14 +97,17 @@ function CreateChangeRequestDialog({
   const handleSubmit = useCallback(async (): Promise<void> => {
     if (!canSubmit) return;
 
+    const form = targetsRequest.current;
     const result = await createChangeRequest({
       sourceBranch,
       targetBranch,
       title: trimmedTitle,
       body: description.trim(),
     });
+    if (form !== targetsRequest.current) return;
 
     if (result.success) {
+      if (result.changeRequest?.number) void selectChangeRequest(result.changeRequest);
       toast.success(result.isDuplicate
         ? 'A Change Request already existed for this branch — opening it.'
         : 'Change Request created.');
@@ -118,7 +120,7 @@ function CreateChangeRequestDialog({
       setTargetsError(result.error || 'The destination is unavailable. Refresh branches and choose a destination.');
     }
     toast.error(result.error || 'Unable to create the Change Request.');
-  }, [canSubmit, trimmedTitle, targetBranch, sourceBranch, description, createChangeRequest, setActiveView, onOpenChange]);
+  }, [canSubmit, trimmedTitle, targetBranch, sourceBranch, description, createChangeRequest, selectChangeRequest, setActiveView, onOpenChange]);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>

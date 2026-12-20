@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -125,6 +126,12 @@ func (r *CommandRunner) previewCommandLease(workDir, name string, args []string)
 		args = args[i:]
 		break
 	}
+	// Review pins and cache downloads cannot change the inputs of a local
+	// ACD generation. Ordinary fetches and ref updates still invalidate it.
+	if r.reviewStorage && (command == "fetch" || command == "update-ref" ||
+		command == "lfs" && len(args) == 2 && (args[1] == "version" || args[1] == "smudge")) {
+		return func() {}, nil
+	}
 	switch command {
 	case "rev-parse", "status", "diff", "log", "show", "show-ref", "ls-files", "ls-tree", "cat-file", "check-attr", "check-ignore", "merge-base", "rev-list", "for-each-ref", "version", "ls-remote", "check-ref-format":
 		return func() {}, nil
@@ -152,7 +159,12 @@ func (r *CommandRunner) previewCommandLease(workDir, name string, args []string)
 			return func() {}, nil
 		}
 	case "lfs":
-		if len(args) == 2 && (args[1] == "env" || args[1] == "locks") {
+		// Cache-only downloads can restore an unavailable review side.
+		// Keep checkout, pull and cache pruning behind the write guard.
+		if len(args) >= 2 && args[1] == "fetch" && !slices.Contains(args, "--prune") && !slices.Contains(args, "-p") {
+			return previewMutationLease(workDir)
+		}
+		if len(args) == 2 && (args[1] == "env" || args[1] == "locks" || args[1] == "version") {
 			return func() {}, nil
 		}
 		if len(args) == 3 && ((args[1] == "ls-files" && args[2] == "--name-only") ||
@@ -166,6 +178,12 @@ func (r *CommandRunner) previewCommandLease(workDir, name string, args []string)
 			return func() {}, nil
 		}
 	case "config":
+		if len(args) == 5 && args[1] == "--null" && args[2] == "--show-origin" && args[3] == "--name-only" && args[4] == "--list" {
+			return func() {}, nil
+		}
+		if len(args) == 4 && args[1] == "--type=bool" && args[2] == "--get" && args[3] == "core.useReplaceRefs" {
+			return func() {}, nil
+		}
 		if len(args) == 4 && args[1] == "--null" && args[2] == "--get-regexp" {
 			return func() {}, nil
 		}
@@ -186,6 +204,21 @@ func (r *CommandRunner) previewCommandLease(workDir, name string, args []string)
 		// symbolic reference must hold a mutation lease too.
 		if len(args) == 3 && (args[1] == "-q" || args[1] == "--quiet" || args[1] == "--short") && args[2] == "HEAD" {
 			return func() {}, nil
+		}
+		if len(args) == 4 && args[1] == "--quiet" && args[2] == "--no-recurse" &&
+			(args[3] == "HEAD" || strings.HasPrefix(args[3], "refs/heads/")) {
+			return func() {}, nil
+		}
+	case "worktree":
+		if len(args) == 4 && args[1] == "list" && args[2] == "--porcelain" && args[3] == "-z" {
+			return func() {}, nil
+		}
+	}
+	if r.projectWrite != nil && !r.localRead {
+		switch command {
+		case "lfs", "add", "am", "bisect", "branch", "checkout", "cherry-pick", "clean", "commit", "merge", "mv", "pull", "push",
+			"read-tree", "rebase", "reset", "restore", "revert", "rm", "stash", "switch", "update-index", "update-ref":
+			return r.projectWrite.mutationLease(workDir)
 		}
 	}
 	return previewMutationLease(workDir)

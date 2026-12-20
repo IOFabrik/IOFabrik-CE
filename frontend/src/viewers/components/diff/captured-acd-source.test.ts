@@ -1,10 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { capturedACDSource, capturedByteRange } from './captured-acd-source';
+import { decodeBytes as capturedByteRange } from '../shared/base64-bytes';
+import { capturedACDSource, ComparisonMetadata } from './captured-acd-source';
 import { revision, tagPath } from './acd-comparison-fixtures.test-support';
 import { ACDComparisonRevision } from '../../../../bindings/iofabrik/services/models';
 
-const bridge = vi.hoisted(() => ({ project: vi.fn() }));
-vi.mock('../../../../bindings/iofabrik/services/gitservice', () => ({ ProjectCapturedACDPreviewXML: bridge.project }));
+const bridge = vi.hoisted(() => ({ project: vi.fn(), chunk: vi.fn() }));
+vi.mock('../../../../bindings/iofabrik/services/gitservice', () => ({
+  ProjectCapturedACDPreviewXML: bridge.project, ProjectCapturedACDPreviewXMLChunk: bridge.chunk,
+}));
 
 const preparedHeader = '\uFEFF<?xml version="1.0" encoding="utf-8"?>\r\n<!-- λ -->\r\n<Tag Name="温度" DataType="DINT">';
 const preparedBytes = Buffer.from(preparedHeader);
@@ -17,6 +20,82 @@ function preparedRevision(header = preparedHeader) {
 beforeEach(() => vi.clearAllMocks());
 
 describe('immutable captured preview source', () => {
+  it.each([false, true])('sends large projections in ordered base64 groups and abandons cancelled uploads (cancel=%s)', async cancel => {
+    const controller = new AbortController();
+    const captured = preparedRevision();
+    const file = captured.files.find(file => file.path === tagPath)!;
+    const chunkSize = 16 * 1024 * 1024;
+    file.contentBase64 = 'A'.repeat(chunkSize) + 'AQ==';
+    file.size = chunkSize / 4 * 3 + 1;
+    const source = capturedACDSource(captured, controller.signal);
+    let resolveStart!: (id: string) => void;
+    const firstCall = new Promise<string>(resolve => { resolveStart = resolve; });
+    const cancelStart = vi.fn(() => Promise.reject(new DOMException('Cancelled', 'AbortError')));
+    bridge.chunk.mockImplementation((id: string, _offset: number, chunk: string, final: boolean) => {
+      if (!chunk) return Promise.resolve('');
+      if (!id) return Object.assign(firstCall, { cancelOn: cancelStart });
+      return { cancelOn: async () => final ? 'Ag==' : 'upload' };
+    });
+    const projected = source.source.readXmlSchema!(tagPath, 1024);
+    if (cancel) controller.abort();
+    resolveStart('upload');
+    if (cancel) await expect(projected).rejects.toMatchObject({ name: 'AbortError' });
+    else expect(await projected).toEqual(new Uint8Array([2]));
+    expect(bridge.project).not.toHaveBeenCalled();
+    expect(cancelStart).not.toHaveBeenCalled();
+    expect(bridge.chunk).toHaveBeenCalledTimes(2);
+    const first = bridge.chunk.mock.calls[0];
+    expect(first[0]).toBe('');
+    expect(first[1]).toBe(0);
+    expect(first[2].length).toBe(chunkSize);
+    expect(first[3]).toBe(false);
+    expect(bridge.chunk).toHaveBeenLastCalledWith('upload', chunkSize, cancel ? '' : 'AQ==', !cancel,
+      expect.objectContaining({ kind: 'schema', maxBytes: 1024 }));
+    source.dispose();
+  });
+
+  it('shares only identical metadata requests and keeps caller-owned bytes and cancellation separate', async () => {
+    const metadata = new ComparisonMetadata();
+    const signal = new AbortController().signal;
+    const source = (n: number) => capturedACDSource(ACDComparisonRevision.createFrom(revision(n)), signal, 'projected', metadata).source;
+    const old = source(1), same = source(1), changed = source(2);
+    const paths = ['Data', 'Description'];
+    bridge.project.mockReturnValue({ cancelOn: async () => btoa('record') });
+    const first = await old.readXmlMetadata!(tagPath, paths, 128);
+    first[0] = 0;
+    const second = await same.readXmlMetadata!(tagPath, [...paths], 128);
+    expect(new TextDecoder().decode(second)).toBe('record');
+    const controller = new AbortController();
+    const cancelled = same.withSignal!(controller.signal);
+    controller.abort();
+    await expect(cancelled.readXmlMetadata!(tagPath, paths, 128)).rejects.toMatchObject({ name: 'AbortError' });
+    expect(bridge.project).toHaveBeenCalledTimes(1);
+
+    // Only the value deep in the document changed. The header and length are identical.
+    await changed.readXmlMetadata!(tagPath, paths, 128);
+    await same.readXmlMetadata!(tagPath, [...paths].reverse(), 128);
+    await same.readXmlMetadata!(tagPath, paths, 64);
+    expect(bridge.project).toHaveBeenCalledTimes(4);
+    metadata.dispose();
+    await same.readXmlMetadata!(tagPath, paths, 128);
+    await same.readXmlMetadata!(tagPath, paths, 128);
+    expect(bridge.project).toHaveBeenCalledTimes(6);
+  });
+
+  it('retries failed projections and falls back to fresh reads when the metadata budget is full', async () => {
+    const metadata = new ComparisonMetadata();
+    const { source } = capturedACDSource(preparedRevision(), new AbortController().signal, 'projected', metadata);
+    const limit = 256 * 1024;
+    bridge.project.mockReturnValueOnce({ cancelOn: async () => { throw new Error('unavailable'); } });
+    const result = btoa('a'.repeat(limit));
+    bridge.project.mockReturnValue({ cancelOn: async () => result });
+    const read = (path: string) => source.readXmlMetadata!(tagPath, [path], limit);
+    await expect(read('A')).rejects.toThrow('unavailable');
+    for (const path of ['A', 'B', 'C', 'D', 'D', 'A']) expect((await read(path)).byteLength).toBe(limit);
+    expect(bridge.project).toHaveBeenCalledTimes(6);
+    metadata.dispose();
+  });
+
   it('returns exact requested bytes across base64 boundaries and UTF-8 characters', () => {
     const bytes = Buffer.from('Tag: λ\r\n<value>123</value>');
     for (let offset = 0; offset <= bytes.length; offset++) for (let length = 0; length <= bytes.length - offset; length++) {
