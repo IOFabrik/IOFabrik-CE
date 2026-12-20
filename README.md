@@ -1,36 +1,50 @@
-# IOFabrik CE
+# IOFabrik Community Edition
 
-## Introduction
+IOFabrik is a desktop Git client for PLC and HMI projects. Keep editing in your engineering software. Use IOFabrik to see what changed, save a revision locally, and review it with your team on GitHub.
 
-IOFabrik Community Edition is a desktop Git client for industrial automation teams. Track PLC and HMI project revisions, compare changes, and sync with your team without using the command line.
+[Download for Windows x64](https://github.com/IOFabrik/IOFabrik-CE/releases/latest) · [User guide](https://iofabrik.com/docs/) · [Developer documentation](docs/HOME.md) · [Discussions](https://github.com/orgs/IOFabrik/discussions)
 
-Keep using your engineering software to edit PLC and HMI projects. IOFabrik CE tracks the revisions and helps you review changes.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://iofabrik.com/img/diff-screenshot-dark.png">
+  <img src="https://iofabrik.com/img/diff-screenshot-light.png" alt="A Logix Designer rung with a changed operand and a contact moved from a parallel branch into series. Red marks removals and green marks additions.">
+</picture>
 
-## Features
+## Save your first revision
 
-- Save project revisions and browse previous versions.
-- Compare ladder logic (`.l5x`), electrical drawing PDFs, images, and text files.
-- Review and resolve conflicting changes with a guided workflow.
-- Work locally, or connect to GitHub to share and sync with your team.
+Download `iofabrik-amd64-installer.exe` from the [latest release](https://github.com/IOFabrik/IOFabrik-CE/releases/latest). Review the release notes for verification details and follow the [Windows installation guide](https://iofabrik.com/docs/getting-started/installation/). You can work locally without a GitHub account.
 
-Visual comparisons are available for supported file formats, not every project file.
+1. In **Getting started**, select **Check supporting tools** to check Git and Git LFS.
+2. Select **Choose project folder** and open the folder you already use for your project.
+3. If the folder isn't a Git repository yet, select **Set up project**, then **Create Project**. Confirm your name and email if prompted. IOFabrik saves the first snapshot in place, using the folder's ignore rules.
+4. Select **Continue to project**. Make a change in your engineering software and save the file.
+5. In IOFabrik, review **Changed files**. Select the files you want to save, describe the change, and choose **Save Changes**.
 
-## Get started
+Open **Timeline** to inspect the new revision. Unselected changes stay in your working folder.
 
-Read the [IOFabrik documentation](https://iofabrik.com/docs/) for installation instructions and guides to your first project.
+To share your work, [connect to GitHub](https://iofabrik.com/docs/getting-started/first-time-setup/connect-accounts/). If the project has no remote repository, select **Set up GitHub** in **Getting started** to create one. Choose **Sync** to share saved revisions and get your team's changes.
+
+## Review a change
+
+- **Logix Designer exports.** Open an `.L5X` file in the **Project Organizer** to inspect routines, tags, and data types. Compare changed ladder rungs in context. Choose **Raw** to check XML that the visual comparison may omit.
+- **Drawings and other files.** Compare electrical drawing PDFs, images, and text alongside the controller changes in the same revision.
+- **Team reviews.** Open a [Change Request](docs/product/Change%20Requests.md) to review a GitHub pull request. **Diff** shows the author's changes. **Merged Preview** shows the proposed result when IOFabrik can prepare it.
+
+### Share a Studio 5000 preview
+
+You can save an `.ACD` file on its own. To let teammates inspect its logic without Studio 5000, save the file and its complete [preview folder](docs/technical/infrastructure/ACD%20Pairing.md#generating-a-preview) together.
+
+**Generate preview** replaces the entire sibling folder. For example, generating a preview for `Pump.ACD` replaces everything in `Pump.preview/`, including manual edits. Keep other files outside that folder.
+
+Generation requires the [LDSDK helper](https://github.com/IOFabrik/LDSDK-Service), the .NET 10 x64 runtime, an activated Logix Designer SDK, and a compatible Studio 5000 Logix Designer installation on Windows x64. The [v0.0.1 installer](https://github.com/IOFabrik/IOFabrik-CE/releases/tag/v0.0.1) omits the helper. Opening a verified preview requires no SDK.
+
+## Build from source
+
+Follow [Development setup](docs/onboarding/Development%20Setup.md) to install Go, Node.js, Wails, and Task. The frontend installs the pinned [Ladder Visualizer](https://github.com/IOFabrik/ladder-visualizer) revision automatically. See [Build and release](docs/technical/guides/Build%20and%20Release.md) for platform packages and [Testing guide](docs/technical/guides/Testing%20Guide.md) for focused checks.
+
+## Get help
+
+Search [existing issues](https://github.com/IOFabrik/IOFabrik-CE/issues) for known problems. For suspected vulnerabilities, follow the [private reporting instructions](SECURITY.md). Keep credentials and customer project files out of public reports.
 
 ## License
 
-IOFabrik CE is source-available under the [IOFabrik Desktop Sustainable Use License, version 1.0](License.md), offered by IOFabrik GmbH, Germany.
-
-Individuals and businesses may use Community Edition free of charge, with no seat, revenue, device, or project-count limits. Paid engineering work for customers and installation, training, and support services are allowed. The license does not claim ownership of your or your customers' project files or impose its restrictions on project output.
-
-You may modify Community Edition and redistribute it free of charge under the same license. Distributed modifications must include matching source for recipients; private internal changes do not have to be disclosed.
-
-Selling the app, charging customers for hosted or remote access to it, and including it in paid product bundles require a separate agreement. See [the full license](License.md) for the conditions and contact [hello@iofabrik.com](mailto:hello@iofabrik.com) for additional permissions.
-
-All files under directories named `ee/`, at any depth, and their compiled forms are proprietary Enterprise Software under the separate [IOFabrik Enterprise License](License.enterprise.md). Enterprise features require a valid enterprise key within its authorized entitlement. Community Edition permissions do not grant enterprise access or allow bypassing the key requirement.
-
-You may share unchanged official installers and application packages free of charge with both sets of license notices intact, without sharing keys or granting enterprise access. Modified Community Edition distributions must omit Enterprise Software unless separately authorized.
-
-Third-party components retain their own licenses. Previously published versions remain governed by the licenses supplied with those versions.
+IOFabrik Community Edition uses the [GNU Affero General Public License, version 3 or later](LICENSE) (`AGPL-3.0-or-later`). Third-party components retain their own licenses. For an earlier release, see the license that shipped with that version.

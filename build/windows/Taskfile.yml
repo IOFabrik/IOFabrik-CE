@@ -127,8 +127,8 @@ tasks:
     deps:
       - task: build
     preconditions:
-      - sh: '[ -f "{{.ROOT_DIR}}/build/windows/nsis/resources/license.txt" ]'
-        msg: "Missing installer license file at build/windows/nsis/resources/license.txt"
+      - sh: '[ -f "{{.ROOT_DIR}}/LICENSE" ]'
+        msg: "Missing LICENSE at the repository root"
     cmds:
       - task: prepare:tools
       - | 

@@ -5,7 +5,8 @@ contract for the Windows x64 conversion helper. The current protocol version
 is `3`, compatible helper version is `0.3.2`, vendor revision is
 `923a9675a53637515c8a5088ff7eed41a9b3eb82`, and exploded format version is `2`.
 
-The helper implementation is private. The app enables LDSDK by default through
+The [helper source](https://github.com/IOFabrik/LDSDK-Service) lives in a separate
+repository. The app enables LDSDK by default through
 the backend capability described in [Optional ACD previews](ACD%20Pairing.md).
 A registered application-license provider can override that default.
 
