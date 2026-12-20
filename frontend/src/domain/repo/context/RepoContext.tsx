@@ -747,10 +747,12 @@ export function RepoProvider({ children }: RepoProviderProps) {
   }, [repoPath, promptForGitIdentityIfMissing]);
 
   const saveGitIdentity = useCallback(async (path: string, profile: UserProfile) => {
-    const result = await SetUserProfile(path, profile, path === '');
-    // Mounted views must reread the effective identity, including local overrides.
-    if (result.success) setGitIdentityRevision(previous => previous + 1);
-    return result;
+    try {
+      return await SetUserProfile(path, profile, path === '');
+    } finally {
+      // Git writes name and email separately. A failed save can still change lock ownership.
+      setGitIdentityRevision(previous => previous + 1);
+    }
   }, []);
 
   const submitGitIdentityPrompt = useCallback(async (

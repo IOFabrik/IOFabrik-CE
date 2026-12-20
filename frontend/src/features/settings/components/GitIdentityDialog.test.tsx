@@ -73,11 +73,16 @@ describe('GitIdentityDialog', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     fireEvent.change(await screen.findByLabelText('Name'), { target: { value: 'Blake' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('Could not save your Git identity');
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not save your Git identity. Your name may have changed.');
     expect(screen.queryByText(/private data/)).not.toBeInTheDocument();
     expect(screen.getByLabelText('Name')).toHaveValue('Blake');
     expect(close).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Alex' } });
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.getByRole('alertdialog')).toHaveTextContent('Any changes already saved to Git will remain.');
+    fireEvent.click(screen.getByRole('button', { name: 'Keep editing' }));
     fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
+    expect(service.saveGitIdentity).toHaveBeenLastCalledWith('', { name: 'Alex', email: 'alex@example.org' });
     await waitFor(() => expect(close).toHaveBeenCalledOnce());
   });
 });

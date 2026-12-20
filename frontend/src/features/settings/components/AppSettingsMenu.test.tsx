@@ -6,12 +6,12 @@ import DebugPage from '../../debug/pages/DebugPage';
 
 const settings = vi.hoisted(() => ({
   GetAppSettings: vi.fn(),
-  SaveAppSettings: vi.fn(),
+  SetDeveloperModeEnabled: vi.fn(),
   GetDataLocations: vi.fn(),
   GetUserProfile: vi.fn(),
   SetShowChangeRequestPreviewFiles: vi.fn(),
 }));
-const debug = vi.hoisted(() => ({ IsEnabled: vi.fn(), SetEnabled: vi.fn(), GetStats: vi.fn() }));
+const debug = vi.hoisted(() => ({ IsEnabled: vi.fn(), SetEnabled: vi.fn(), GetStats: vi.fn(), GetLogs: vi.fn() }));
 const updates = vi.hoisted(() => ({ GetCurrentVersion: vi.fn(), CheckForUpdates: vi.fn() }));
 const auth = vi.hoisted(() => ({ isAuthenticated: false, logout: vi.fn() }));
 const error = vi.hoisted(() => vi.fn());
@@ -96,7 +96,7 @@ describe('App settings', () => {
 
   it('loads data paths only on request after Developer Mode is saved', async () => {
     settings.GetDataLocations.mockResolvedValue({ logsDir: '/local/logs' });
-    settings.SaveAppSettings.mockRejectedValueOnce(new Error('disk'));
+    settings.SetDeveloperModeEnabled.mockRejectedValueOnce(new Error('disk'));
     await openMenu();
     fireEvent.click(developer());
     await waitFor(() => expect(error).toHaveBeenCalledWith(expect.stringContaining('Developer Mode')));
@@ -124,7 +124,7 @@ describe('App settings', () => {
     await act(async () => finish(true));
     expect(screen.getByLabelText('Name')).toHaveValue('New name');
     expect(screen.queryByRole('alertdialog')).toBeNull();
-    expect(settings.SaveAppSettings).not.toHaveBeenCalled();
+    expect(settings.SetDeveloperModeEnabled).not.toHaveBeenCalled();
   });
 
   it('blocks starting debug logging while Developer Mode is being disabled', async () => {
@@ -132,12 +132,12 @@ describe('App settings', () => {
     debug.IsEnabled.mockResolvedValue(false);
     debug.GetStats.mockResolvedValue({ totalEntries: 0 });
     let finish!: () => void;
-    settings.SaveAppSettings.mockReturnValue(new Promise<void>(resolve => { finish = resolve; }));
+    settings.SetDeveloperModeEnabled.mockReturnValue(new Promise<void>(resolve => { finish = resolve; }));
     render(<LayoutProvider><AppSettingsMenu /><DebugPage /></LayoutProvider>);
     fireEvent.contextMenu(gear());
     await waitFor(() => expect(developer()).toBeChecked());
     fireEvent.click(developer());
-    await waitFor(() => expect(settings.SaveAppSettings).toHaveBeenCalledOnce());
+    await waitFor(() => expect(settings.SetDeveloperModeEnabled).toHaveBeenCalledOnce());
     fireEvent.keyDown(developer(), { key: 'Escape' });
     const logging = screen.getByRole('switch', { name: 'Toggle debug logging' });
     expect(logging).toBeDisabled();
@@ -147,6 +147,25 @@ describe('App settings', () => {
     expect(logging).toBeEnabled();
   });
 
+  it('allows disabling Developer Mode while the debug log is loading', async () => {
+    settings.GetAppSettings.mockResolvedValue({ developerModeEnabled: true, onboardingStatus: 'paused' });
+    debug.IsEnabled.mockResolvedValueOnce(false).mockResolvedValue(true);
+    debug.GetStats.mockResolvedValue({ totalEntries: 0 });
+    let fail!: (reason: Error) => void;
+    debug.GetLogs.mockReturnValue(new Promise((_resolve, reject) => { fail = reject; }));
+    render(<LayoutProvider><AppSettingsMenu /><DebugPage /></LayoutProvider>);
+    const logging = screen.getByRole('switch', { name: 'Toggle debug logging' });
+    fireEvent.click(logging);
+    await waitFor(() => expect(debug.GetLogs).toHaveBeenCalledOnce());
+    expect(logging).toBeEnabled();
+    fireEvent.contextMenu(gear());
+    fireEvent.click(developer());
+    expect(await screen.findByText('Stop logging and disable')).toBeVisible();
+    await act(async () => fail(new Error('read failed')));
+    expect(error).toHaveBeenCalledWith('Could not load debug logs. Try again.');
+    expect(logging).toBeChecked();
+  });
+
   it('requires confirmation and a successful stop before disabling active logging', async () => {
     debug.IsEnabled.mockResolvedValue(true);
     debug.SetEnabled.mockRejectedValueOnce(new Error('busy'));
@@ -154,7 +173,7 @@ describe('App settings', () => {
     fireEvent.click(developer());
     fireEvent.click(await screen.findByText('Keep Developer Mode on'));
     expect(debug.SetEnabled).not.toHaveBeenCalled();
-    expect(settings.SaveAppSettings).not.toHaveBeenCalled();
+    expect(settings.SetDeveloperModeEnabled).not.toHaveBeenCalled();
     for (const attempt of [1, 2]) {
       fireEvent.contextMenu(gear());
       expect(developer()).toBeChecked();
@@ -162,9 +181,9 @@ describe('App settings', () => {
       fireEvent.click(await screen.findByText('Stop logging and disable'));
       await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
       expect(debug.SetEnabled).toHaveBeenCalledWith(false);
-      expect(settings.SaveAppSettings).toHaveBeenCalledTimes(attempt - 1);
+      expect(settings.SetDeveloperModeEnabled).toHaveBeenCalledTimes(attempt - 1);
     }
-    expect(settings.SaveAppSettings).toHaveBeenCalledWith(expect.objectContaining({ developerModeEnabled: false }));
+    expect(settings.SetDeveloperModeEnabled).toHaveBeenCalledWith(false);
   });
 
   it('opens global identity and GitHub controls without exposing inactive accounts', async () => {

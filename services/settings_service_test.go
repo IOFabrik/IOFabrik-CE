@@ -50,16 +50,18 @@ func TestSaveAndGetAppSettings(t *testing.T) {
 
 	// Save settings
 	settings := AppSettings{
-		Theme:                "light",
-		LastRepoPath:         "/path/to/repo",
-		DeveloperModeEnabled: true,
-		TimelineHeight:       224,
-		OnboardingStatus:     "paused",
-		OnboardingTipsSeen:   []string{"review"},
+		Theme:              "light",
+		LastRepoPath:       "/path/to/repo",
+		TimelineHeight:     224,
+		OnboardingStatus:   "paused",
+		OnboardingTipsSeen: []string{"review"},
 	}
 	err = svc.SaveAppSettings(settings)
 	if err != nil {
 		t.Errorf("Failed to save settings: %v", err)
+	}
+	if err := svc.SetDeveloperModeEnabled(true); err != nil {
+		t.Fatal(err)
 	}
 
 	// Verify file was created
@@ -84,6 +86,33 @@ func TestSaveAndGetAppSettings(t *testing.T) {
 	}
 	if loadedSettings.TimelineHeight != 224 {
 		t.Errorf("Expected Timeline height to round-trip as 224, got %d", loadedSettings.TimelineHeight)
+	}
+}
+
+func TestDeveloperModePreservesConcurrentProjectChanges(t *testing.T) {
+	svc := NewSettingsService()
+	svc.settingsDir, svc.legacyDir = t.TempDir(), t.TempDir()
+	for _, enabled := range []bool{true, false} {
+		stale := svc.GetAppSettings()
+		if err := svc.SetDeveloperModeEnabled(enabled); err != nil {
+			t.Fatal(err)
+		}
+		stale.LastRepoPath = "/plant"
+		if err := svc.SaveAppSettings(stale); err != nil {
+			t.Fatal(err)
+		}
+		if got := svc.GetAppSettings(); got.DeveloperModeEnabled != enabled || got.LastRepoPath != "/plant" {
+			t.Fatalf("project save reverted a menu change: %+v", got)
+		}
+		if err := svc.AddRecentFolder("/mixer"); err != nil {
+			t.Fatal(err)
+		}
+		if err := svc.SetDeveloperModeEnabled(enabled); err != nil {
+			t.Fatal(err)
+		}
+		if got := svc.GetAppSettings(); got.LastRepoPath != "/mixer" || len(got.RecentFolders) != 1 {
+			t.Fatalf("menu change reverted a project save: %+v", got)
+		}
 	}
 }
 
@@ -163,7 +192,7 @@ func TestChangeRequestPreviewPreferenceSurvivesOlderSettingsSnapshots(t *testing
 	}
 }
 
-func TestChangeRequestPreviewPreferencePreservesUnreadableSettings(t *testing.T) {
+func TestMenuPreferencesPreserveUnreadableSettings(t *testing.T) {
 	svc := NewSettingsService()
 	svc.settingsDir = t.TempDir()
 	svc.legacyDir = t.TempDir()
@@ -175,6 +204,9 @@ func TestChangeRequestPreviewPreferencePreservesUnreadableSettings(t *testing.T)
 
 	if err := svc.SetShowChangeRequestPreviewFiles(true); err == nil {
 		t.Fatal("expected the preference save to fail when existing settings cannot be read")
+	}
+	if err := svc.SetDeveloperModeEnabled(true); err == nil {
+		t.Fatal("expected Developer Mode to preserve unreadable settings")
 	}
 	content, err := os.ReadFile(path)
 	if err != nil {

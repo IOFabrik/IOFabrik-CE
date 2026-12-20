@@ -874,16 +874,19 @@ describe('RepoContext identity and GitHub authentication', () => {
     expect(AuthLoginStart).toHaveBeenCalledTimes(2);
   });
 
-  it('refreshes project identity only after a successful global write', async () => {
+  it('refreshes project identity after successful and potentially partial global writes', async () => {
     let api!: ReturnType<typeof useRepo>;
     renderHarness(value => { api = value; });
     const profile = { name: 'Engineer', email: 'engineer@example.org' };
     SetUserProfile.mockResolvedValueOnce({ success: false });
     await act(async () => { await api.saveGitIdentity('', profile); });
-    expect(api.gitIdentityRevision).toBe(0);
+    expect(api.gitIdentityRevision).toBe(1);
+    SetUserProfile.mockRejectedValueOnce(new Error('bridge failure'));
+    await act(async () => { await expect(api.saveGitIdentity('', profile)).rejects.toThrow('bridge failure'); });
+    expect(api.gitIdentityRevision).toBe(2);
     await act(async () => { await api.saveGitIdentity('', profile); });
     expect(SetUserProfile).toHaveBeenLastCalledWith('', profile, true);
-    expect(api.gitIdentityRevision).toBe(1);
+    expect(api.gitIdentityRevision).toBe(3);
   });
 
   it('hides bridge details when GitHub verification fails', async () => {

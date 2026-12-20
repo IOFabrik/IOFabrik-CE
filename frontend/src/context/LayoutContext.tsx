@@ -28,7 +28,7 @@ import {
 import { useWindowSize } from '../shared/hooks/useWindowSize';
 import { useTheme, type Theme } from '../shared/hooks/useTheme';
 import type { AppSettings } from '../../bindings/iofabrik/services/models';
-import { GetAppSettings, SaveAppSettings, SetShowChangeRequestPreviewFiles } from '../../bindings/iofabrik/services/settingsservice';
+import { GetAppSettings, SaveAppSettings, SetDeveloperModeEnabled, SetShowChangeRequestPreviewFiles } from '../../bindings/iofabrik/services/settingsservice';
 import { toast } from 'sonner';
 import { CLOSE_ALL_PREVIEW_TABS_EVENT, EXPLORER_PREVIEWS_INVALIDATED_EVENT, type ExplorerPreviewsInvalidated } from '../shared/runtime/explorer-preview-events';
 
@@ -131,7 +131,7 @@ export function LayoutProvider({ children, readPersistedSettings = true, initial
   const settingsSaves = useRef<Promise<void>>(Promise.resolve());
 
   // Read each snapshot after the previous write, including changes made outside the menu.
-  const saveSettings = useCallback((changes: Partial<AppSettings>) => {
+  const saveSettings = useCallback((changes: Partial<Pick<AppSettings, 'timelineHeight' | 'onboardingStatus' | 'onboardingTipsSeen'>>) => {
     const save = settingsSaves.current.then(async () => {
       const current = await GetAppSettings();
       await SaveAppSettings({ ...current, ...changes });
@@ -204,10 +204,10 @@ export function LayoutProvider({ children, readPersistedSettings = true, initial
   }, [readPersistedSettings]);
 
   const setDeveloperModeEnabled = useCallback(async (enabled: boolean) => {
-    if (readPersistedSettings) await saveSettings({ developerModeEnabled: enabled });
+    if (readPersistedSettings) await SetDeveloperModeEnabled(enabled);
     setDeveloperModeEnabledState(enabled);
     if (!enabled) _setActiveView(view => view === VIEWS.DEBUG ? VIEWS.EXPLORER : view);
-  }, [readPersistedSettings, saveSettings]);
+  }, [readPersistedSettings]);
 
   const setShowChangeRequestPreviewFiles = useCallback(async (show: boolean) => {
     await SetShowChangeRequestPreviewFiles(show);

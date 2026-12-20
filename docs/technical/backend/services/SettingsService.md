@@ -27,6 +27,7 @@ type AppSettings struct {
 	LastRepoPath         string   `json:"lastRepoPath"`         // Last opened repository path
 	RecentFolders        []string `json:"recentFolders"`        // Recently opened folders (max 10)
 	DeveloperModeEnabled bool     `json:"developerModeEnabled"` // Show internal developer tools and diagnostics
+	ShowChangeRequestPreviewFiles bool `json:"showChangeRequestPreviewFiles"`
 	TimelineHeight       int      `json:"timelineHeight"`       // Preferred Explorer Timeline height in pixels
 }
 ```
@@ -34,7 +35,9 @@ type AppSettings struct {
 | Method | Purpose |
 |--------|---------|
 | `GetAppSettings()` | Load app preferences |
-| `SaveAppSettings(settings)` | Write app preferences |
+| `SaveAppSettings(settings)` | Save a snapshot, preserving both menu switches |
+| `SetDeveloperModeEnabled(enabled)` | Update Developer Mode |
+| `SetShowChangeRequestPreviewFiles(show)` | Update ACD preview visibility |
 | `GetDataLocations()` | Return the resolved storage paths |
 
 ## Recent folders

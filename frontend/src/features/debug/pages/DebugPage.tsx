@@ -37,7 +37,7 @@ const STATS_REFRESH_MS = 3000;
 
 function DebugPage(): JSX.Element {
   const { debugSettingsBusy, setDebugSettingsBusy } = useLayout();
-  const [enabled, setEnabled] = useState(false);
+  const [enabled, setEnabled] = useState<boolean | null>(null);
   const [entries, setEntries] = useState<LogEntry[]>([]);
   const [stats, setStats] = useState<DebugStats>({
     enabled: false,
@@ -58,23 +58,9 @@ function DebugPage(): JSX.Element {
   useEffect(() => {
     let cancelled = false;
 
-    async function init() {
-      try {
-        const [isOn, initialStats] = await Promise.all([IsEnabled(), GetStats()]);
-        if (cancelled) return;
-        setEnabled(isOn);
-        setStats(initialStats);
-
-        if (isOn) {
-          const logs = await GetLogs(new LogFilter({ limit: MAX_LOCAL_ENTRIES }));
-          if (!cancelled) setEntries(logs);
-        }
-      } catch {
-        // Service may not be available yet during startup
-      }
-    }
-
-    init();
+    void IsEnabled().then(isOn => {
+      if (!cancelled) setEnabled(current => current ?? isOn);
+    }).catch(() => { /* Service may be unavailable during startup. */ });
     return () => { cancelled = true; };
   }, []);
 
@@ -110,18 +96,26 @@ function DebugPage(): JSX.Element {
   }, []);
 
   useEffect(() => {
-    if (!enabled) return;
-
-    const interval = setInterval(async () => {
-      try {
-        const s = await GetStats();
-        setStats(s);
-      } catch {
-        // Ignore refresh failures
-      }
-    }, STATS_REFRESH_MS);
-
-    return () => clearInterval(interval);
+    if (enabled === null) return;
+    let cancelled = false;
+    function refreshStats() {
+      void GetStats().then(value => {
+        if (!cancelled) setStats(value);
+      }).catch(() => { /* Keep the last stats until the next refresh. */ });
+    }
+    refreshStats();
+    if (enabled) {
+      void GetLogs(new LogFilter({ limit: MAX_LOCAL_ENTRIES })).then(logs => {
+        if (!cancelled) setEntries(logs);
+      }).catch(() => {
+        if (!cancelled) toast.error('Could not load debug logs. Try again.');
+      });
+    }
+    const interval = enabled ? setInterval(refreshStats, STATS_REFRESH_MS) : undefined;
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+    };
   }, [enabled]);
 
   useEffect(() => {
@@ -149,13 +143,6 @@ function DebugPage(): JSX.Element {
     try {
       await SetEnabled(value);
       setEnabled(value);
-
-      if (value) {
-        const logs = await GetLogs(new LogFilter({ limit: MAX_LOCAL_ENTRIES }));
-        setEntries(logs);
-        const s = await GetStats();
-        setStats(s);
-      }
     } catch {
       toast.error('Failed to toggle debug logging');
     } finally {
@@ -260,7 +247,7 @@ function DebugPage(): JSX.Element {
           <h1 className="text-sm font-medium text-theme-primary">Debug Logs</h1>
           <p className="text-xs text-theme-muted mt-0.5">Live diagnostics for support and troubleshooting.</p>
         </div>
-        <DebugToggle enabled={enabled} disabled={debugSettingsBusy} onToggle={handleToggle} />
+        <DebugToggle enabled={enabled === true} disabled={debugSettingsBusy} onToggle={handleToggle} />
       </div>
 
       <LogFilterBar

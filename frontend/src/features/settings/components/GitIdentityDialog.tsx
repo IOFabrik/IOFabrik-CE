@@ -17,7 +17,8 @@ export default function GitIdentityDialog({ onClose }: { onClose: () => void }):
   const [saving, setSaving] = useState(false);
   const [editing, setEditing] = useState(true);
   const keepEditing = useCallback(() => setEditing(true), []);
-  const dirty = original !== null && (name.trim() !== original.name || email.trim() !== original.email);
+  // After a partial write, even the original values may need to be saved again.
+  const dirty = original !== null && (error !== '' || name.trim() !== original.name || email.trim() !== original.email);
   const canSave = dirty && name.trim() !== '' && email.trim() !== '' && !saving;
 
   useEffect(() => {
@@ -53,7 +54,7 @@ export default function GitIdentityDialog({ onClose }: { onClose: () => void }):
       // Bridge failures and unsuccessful writes both leave the draft available for retry.
     }
     setSaving(false);
-    setError('Could not save your Git identity. Check your Git configuration permissions and try again.');
+    setError('Could not save your Git identity. Your name may have changed. Check both fields and try again.');
   }
 
   if (!editing && dirty) {
@@ -62,7 +63,9 @@ export default function GitIdentityDialog({ onClose }: { onClose: () => void }):
         <AlertDialogContent size="sm" aria-labelledby="discard-identity" aria-describedby="discard-identity-impact">
           <AlertDialogHeader>
             <AlertDialogTitle id="discard-identity">Discard identity edits?</AlertDialogTitle>
-            <AlertDialogDescription id="discard-identity-impact">Your changes to the name and email will be lost.</AlertDialogDescription>
+            <AlertDialogDescription id="discard-identity-impact">
+              {error ? 'Closing discards unsaved edits. Any changes already saved to Git will remain.' : 'Your changes to the name and email will be lost.'}
+            </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Keep editing</AlertDialogCancel>
