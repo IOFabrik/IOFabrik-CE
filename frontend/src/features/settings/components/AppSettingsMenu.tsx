@@ -28,6 +28,7 @@ export default function AppSettingsMenu() {
   const { isAuthenticated, userEmail, logout } = useAuth();
   const { ghAuthStatus, isCheckingGhAuth } = useRepo();
   const gear = useRef<HTMLButtonElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   const [dialog, setDialog] = useState<SettingsDialog | null>(null);
   const [version, setVersion] = useState('');
@@ -73,6 +74,7 @@ export default function AppSettingsMenu() {
   }
 
   async function changeDeveloperMode(enabled: boolean, stopLogging = false) {
+    const source = menu.current;
     setSavingDeveloper(true);
     let error = 'Could not check whether debug logging is active.';
     try {
@@ -80,7 +82,8 @@ export default function AppSettingsMenu() {
         error = 'Could not stop debug logging. Developer Mode remains enabled.';
         await SetEnabled(false);
       } else if (!enabled && await IsEnabled()) {
-        openDialog('stopLogging');
+        // A late logging check must never replace a dialog opened in the meantime.
+        if (source?.isConnected) openDialog('stopLogging');
         return;
       }
       error = 'Could not save Developer Mode. Try again.';
@@ -127,6 +130,7 @@ export default function AppSettingsMenu() {
           </button>
         </DropdownMenuTrigger>
         <DropdownMenuContent
+          ref={menu}
           side="right" align="end" sideOffset={6} collisionPadding={8}
           className="w-[19.25rem] max-w-[calc(100vw-1rem)] max-h-[var(--radix-dropdown-menu-content-available-height)] overflow-y-auto border-shell-divider"
         >
@@ -182,7 +186,7 @@ export default function AppSettingsMenu() {
             <CodeXml /> Developer Mode
           </DropdownMenuCheckboxItem>
           {developerModeEnabled && (
-            <DropdownMenuItem onSelect={() => openDialog('paths')}><FolderTree /> Data paths…</DropdownMenuItem>
+            <DropdownMenuItem disabled={savingDeveloper} onSelect={() => openDialog('paths')}><FolderTree /> Data paths…</DropdownMenuItem>
           )}
           {version && <div className="px-2 py-1.5 text-xs text-theme-muted">IOFabrik v{version}</div>}
         </DropdownMenuContent>

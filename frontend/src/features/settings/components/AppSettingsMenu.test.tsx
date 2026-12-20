@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LayoutProvider } from '../../../context/LayoutContext';
 import AppSettingsMenu from './AppSettingsMenu';
@@ -70,6 +70,15 @@ describe('App settings', () => {
     expect(screen.queryByRole('menu')).toBeNull();
   });
 
+  it('applies the theme for this session if storage is unavailable', async () => {
+    vi.mocked(localStorage.setItem).mockImplementation(() => { throw new Error('quota'); });
+    await openMenu();
+    fireEvent.keyDown(screen.getByRole('menuitem', { name: /Theme System/ }), { key: 'ArrowRight' });
+    fireEvent.click(await screen.findByRole('menuitemradio', { name: 'Dark' }));
+    expect(document.documentElement).toHaveClass('dark');
+    expect(error).toHaveBeenCalledWith(expect.stringContaining('this session'));
+  });
+
   it('keeps the previous preview choice on failure and stays open for retry', async () => {
     settings.SetShowChangeRequestPreviewFiles.mockRejectedValueOnce(new Error('disk'));
     await openMenu();
@@ -99,6 +108,21 @@ describe('App settings', () => {
     expect(await screen.findByText('/local/logs')).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     await waitFor(() => expect(gear()).toHaveFocus());
+  });
+
+  it('keeps identity edits when an earlier logging check completes', async () => {
+    let finish!: (enabled: boolean) => void;
+    debug.IsEnabled.mockReturnValue(new Promise<boolean>(resolve => { finish = resolve; }));
+    settings.GetUserProfile.mockResolvedValue({ name: 'Operator', email: 'operator@example.org' });
+    await openMenu(true);
+    fireEvent.click(developer());
+    expect(screen.getByRole('menuitem', { name: 'Data paths…' })).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.click(screen.getByText('Git identity…'));
+    fireEvent.change(await screen.findByLabelText('Name'), { target: { value: 'New name' } });
+    await act(async () => finish(true));
+    expect(screen.getByLabelText('Name')).toHaveValue('New name');
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(settings.SaveAppSettings).not.toHaveBeenCalled();
   });
 
   it('requires confirmation and a successful stop before disabling active logging', async () => {
