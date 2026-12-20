@@ -399,12 +399,12 @@ func (g *GitHubService) cloneGitHubRepo(repo, destPath string, shallow bool, att
 }
 
 var (
-	validOwnerPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9-]*$`)
+	// GitHub.com appends an underscore and an enterprise shortcode to managed logins.
+	validOwnerPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9-]*(_[a-zA-Z0-9]{3,8})?$`)
 	validRepoPattern  = regexp.MustCompile(`^[a-zA-Z0-9._-]+$`)
 )
 
-// isValidGitHubOwner validates a GitHub username or organization name
-// GitHub usernames: alphanumeric and hyphens, cannot start with hyphen, max 39 chars
+// The 39-character limit includes the managed user's shortcode.
 func isValidGitHubOwner(owner string) bool {
 	return len(owner) <= 39 && validOwnerPattern.MatchString(owner)
 }

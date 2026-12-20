@@ -28,6 +28,20 @@ func useTestGitHub(t *testing.T, handler http.HandlerFunc) *GitHubService {
 	return NewGitHubService()
 }
 
+func TestGitHubManagedRepositoryOwner(t *testing.T) {
+	for _, owner := range []string{"mona-cat_abc", "mona_01234567", strings.Repeat("x", 35) + "_123"} {
+		name := owner + "/project"
+		if !validGitHubRepositoryName(name) || originGitHubRepository("https://github.com/"+name+".git") != name {
+			t.Errorf("managed owner rejected: %q", owner)
+		}
+	}
+	for _, owner := range []string{"_octo", "mona_ab", "mona_123456789", "mona_abc_def", "mona_../x", strings.Repeat("x", 36) + "_123"} {
+		if validGitHubRepositoryName(owner + "/project") {
+			t.Errorf("invalid owner accepted: %q", owner)
+		}
+	}
+}
+
 func TestGitHubRepositoryQueries(t *testing.T) {
 	service := useTestGitHub(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer fixture-token" {

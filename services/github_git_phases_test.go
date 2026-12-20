@@ -62,6 +62,7 @@ func TestGitHubCreateGitPhases(t *testing.T) {
 		{"config", "--global", "init.defaultBranch", "fixture-main"},
 		{"config", "--global", "url." + filepath.ToSlash(dest) + ".insteadOf", "https://github.com/team/ready.git"},
 		{"config", "--global", "--add", "url." + filepath.ToSlash(dest) + ".insteadOf", "https://github.com/fixture/ready.git"},
+		{"config", "--global", "--add", "url." + filepath.ToSlash(dest) + ".insteadOf", "https://github.com/mona-cat_octo/ready.git"},
 		{"config", "--global", "url." + filepath.ToSlash(filepath.Join(root, "missing.git")) + ".insteadOf", "https://github.com/team/missing.git"},
 	} {
 		if result := runner.RunGit(root, args...); !result.Success {
@@ -129,6 +130,10 @@ func TestGitHubCreateGitPhases(t *testing.T) {
 	clone := service.RepoCreate(GitHubRepoCreateOptions{Name: "fixture/ready", Clone: true, ClonePath: t.TempDir(), AddReadme: true})
 	if !clone.Success || !runner.RunGit(clone.CloneDir, "rev-parse", "HEAD").Success {
 		t.Fatalf("Git clone did not produce a working copy %+v", clone)
+	}
+	managed := service.RepoClone("mona-cat_octo/ready", t.TempDir(), true)
+	if !managed.Success || revParse(t, managed.CloneDir, "HEAD") != revParse(t, source, "HEAD") {
+		t.Fatal("could not clone a repository owned by a managed GitHub user")
 	}
 
 	bare := filepath.Join(root, "bare.git")
