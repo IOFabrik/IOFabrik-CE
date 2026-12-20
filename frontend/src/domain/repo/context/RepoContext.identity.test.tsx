@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { ReactNode } from 'react';
 import type { GitHubDeviceFlowResult } from './RepoContext.types';
 
@@ -195,11 +195,16 @@ vi.mock('sonner', () => ({
 }));
 
 import { RepoProvider, useRepo } from './RepoContext';
-import GitHubDialog from '../../../features/settings/components/GitHubDialog';
+import { LayoutProvider } from '../../../context/LayoutContext';
+import AppSettingsMenu from '../../../features/settings/components/AppSettingsMenu';
 import GitHubStatusBanner from '../../../widgets/layout/GitHubStatusBanner';
 import { GetProjectDefaultBranch, RefreshProjectDefaultBranch, SetProjectDefaultBranch } from '../../../../bindings/iofabrik/services/repositorysettingsservice';
 import { AuthLoginComplete, AuthLogout, CheckoutBranch, DeleteBranch, DiscardAll, DiscardPreview, RenameBranch, StashAndSwitchBranch } from '../services/repo-commands';
 import { ProjectDefaultBranchIdentity, ProjectDefaultBranchResult } from '../../../../bindings/iofabrik/services/models';
+
+vi.mock('../../../../bindings/iofabrik/services/appupdateservice', () => ({
+  GetCurrentVersion: vi.fn().mockResolvedValue('v1'),
+}));
 
 const defaultResult = (branch = 'main') => new ProjectDefaultBranchResult({
   effectiveBranch: branch,
@@ -893,7 +898,7 @@ describe('RepoContext identity and GitHub authentication', () => {
     vi.mocked(AuthLoginComplete).mockRejectedValueOnce(new Error('private data'));
     let api!: ReturnType<typeof useRepo>;
     renderHarness(value => { api = value; });
-    await expect(api.completeGitHubLogin()).resolves.toEqual({ success: false });
+    await act(async () => { await expect(api.completeGitHubLogin()).resolves.toEqual({ success: false }); });
   });
 
   it('keeps the connected account after a failed disconnect and refreshes it after retry', async () => {
@@ -915,17 +920,31 @@ describe('RepoContext identity and GitHub authentication', () => {
     let resolveStart!: (value: object) => void;
     AuthLoginStart.mockReturnValue(new Promise((resolve) => { resolveStart = resolve; }));
     let api: ReturnType<typeof useRepo> | null = null;
-    renderHarness((value) => { api = value; }, <><GitHubDialog onClose={vi.fn()} /><GitHubStatusBanner /></>);
+    vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
+    onTestFinished(() => { vi.unstubAllGlobals(); });
+    renderHarness((value) => { api = value; }, (
+      <LayoutProvider readPersistedSettings={false}><AppSettingsMenu /><GitHubStatusBanner /></LayoutProvider>
+    ));
     await waitFor(() => expect(api?.ghAuthStatus?.loggedIn).toBe(false));
 
-    const settings = screen.getByRole('button', { name: 'Connect' });
     const banner = screen.getByRole('button', { name: 'Authenticate with GitHub' });
-    fireEvent.click(first === 'settings' ? settings : banner);
-    fireEvent.click(first === 'settings' ? banner : settings);
+    if (first === 'banner') fireEvent.click(banner);
+    fireEvent.click(screen.getByRole('button', { name: 'App settings' }));
+    const github = await screen.findByRole('menuitem', { name: /GitHub…/ });
+    fireEvent.click(github);
+    if (first === 'banner') {
+      expect(github).toHaveAttribute('aria-disabled', 'true');
+      expect(screen.queryByRole('dialog')).toBeNull();
+    } else {
+      fireEvent.click(screen.getByRole('button', { name: 'Connect' }));
+      expect(banner).toBeDisabled();
+      fireEvent.click(banner);
+    }
     await act(async () => {
       resolveStart({ success: true, userCode: 'ABCD-1234', verificationUrl: 'https://github.com/login/device' });
     });
     expect(screen.getAllByRole('alertdialog', { hidden: true })).toHaveLength(1);
+    expect(screen.queryByRole('dialog', { hidden: true })).toBeNull();
     expect(AuthLoginStart).toHaveBeenCalledTimes(1);
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Cancel' })); });
     expect(AuthLoginCancel).toHaveBeenCalledTimes(1);

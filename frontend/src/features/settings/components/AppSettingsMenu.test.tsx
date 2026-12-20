@@ -54,6 +54,19 @@ describe('App settings', () => {
     vi.unstubAllGlobals();
   });
 
+  it('accepts click-only activation without toggling again after pointer activation', async () => {
+    settings.GetAppSettings.mockResolvedValue({ onboardingStatus: 'paused' });
+    render(<LayoutProvider><AppSettingsMenu /></LayoutProvider>);
+    fireEvent.click(gear());
+    expect(await screen.findByRole('menu')).toBeVisible();
+    fireEvent.click(gear());
+    await waitFor(() => expect(gear()).toHaveFocus());
+    expect(gear()).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.pointerDown(gear(), { button: 0, ctrlKey: false });
+    fireEvent.click(gear(), { detail: 1 });
+    expect(await screen.findByRole('menu')).toBeVisible();
+  });
+
   it('opens from the keyboard, changes the persisted theme, and returns focus to the gear', async () => {
     settings.GetAppSettings.mockResolvedValue({ onboardingStatus: 'paused' });
     render(<LayoutProvider><AppSettingsMenu /></LayoutProvider>);

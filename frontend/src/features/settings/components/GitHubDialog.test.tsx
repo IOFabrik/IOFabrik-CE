@@ -69,6 +69,30 @@ describe('GitHubDialog', () => {
     expect(disconnect).toHaveFocus();
   });
 
+  it('drops stale prompts and errors when the account changes outside the dialog', async () => {
+    const alex = { loggedIn: true, username: 'alex' };
+    repo.ghAuthStatus = alex;
+    const dialog = <GitHubDialog onClose={vi.fn()} />;
+    const view = render(dialog);
+    fireEvent.click(screen.getByRole('button', { name: 'Disconnect…' }));
+    repo.ghAuthStatus = { loggedIn: false };
+    view.rerender(<GitHubDialog onClose={vi.fn()} />);
+    expect(screen.getByRole('button', { name: 'Connect' })).toBeVisible();
+    repo.ghAuthStatus = alex;
+    view.rerender(dialog);
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(repo.logoutGitHub).not.toHaveBeenCalled();
+
+    repo.logoutGitHub.mockResolvedValueOnce({ success: false });
+    fireEvent.click(screen.getByRole('button', { name: 'Disconnect…' }));
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Disconnect' })); });
+    expect(screen.getByRole('alert')).toHaveTextContent('Could not disconnect');
+    repo.ghAuthStatus = { loggedIn: true, username: 'blake' };
+    view.rerender(<GitHubDialog onClose={vi.fn()} />);
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByRole('dialog')).toHaveTextContent('Connected as blake');
+  });
+
   it('requires confirmation to disconnect and blocks dismissal while signing out', async () => {
     repo.ghAuthStatus = { loggedIn: true, username: 'alex' };
     let finish!: (value: object) => void;

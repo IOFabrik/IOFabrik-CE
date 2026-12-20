@@ -27,7 +27,7 @@ export default function AppSettingsMenu() {
     showChangeRequestPreviewFiles, setShowChangeRequestPreviewFiles,
   } = useLayout();
   const { isAuthenticated, userEmail, logout } = useAuth();
-  const { ghAuthStatus, isCheckingGhAuth } = useRepo();
+  const { ghAuthStatus, isCheckingGhAuth, isStartingGitHubLogin } = useRepo();
   const gear = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
@@ -36,6 +36,10 @@ export default function AppSettingsMenu() {
   const [savingPreview, setSavingPreview] = useState(false);
   const [checkingUpdates, setCheckingUpdates] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
+  const githubStatus = isStartingGitHubLogin ? 'Connecting…'
+    : ghAuthStatus?.loggedIn ? 'Connected'
+    : ghAuthStatus ? 'Not connected'
+    : isCheckingGhAuth ? 'Checking…' : 'Unknown';
 
   useEffect(() => {
     if (open && !version) {
@@ -125,6 +129,10 @@ export default function AppSettingsMenu() {
             type="button" ref={gear} title="App settings" aria-label="App settings"
             aria-keyshortcuts="Control+, Meta+,"
             className="flex h-10 w-10 items-center justify-center rounded text-theme-muted hover:text-theme-secondary hover-bg-theme-interactive data-[state=open]:bg-theme-muted data-[state=open]:text-theme-primary"
+            onClick={event => {
+              // Radix handles pointer and keyboard events. Assistive tools can send only a click.
+              if (event.detail === 0) setOpen(current => !current);
+            }}
             onContextMenu={event => { event.preventDefault(); setOpen(true); }}
           >
             <Settings size={ICON_SIZES.lg * 0.7} />
@@ -161,11 +169,11 @@ export default function AppSettingsMenu() {
           </DropdownMenuCheckboxItem>
           <DropdownMenuSeparator />
           <DropdownMenuItem onSelect={() => openDialog('identity')}><UserRound /> Git identity…</DropdownMenuItem>
-          <DropdownMenuItem onSelect={() => openDialog('github')}>
+          <DropdownMenuItem disabled={isStartingGitHubLogin} onSelect={() => openDialog('github')}>
             <Github /> GitHub…{' '}
             <span className="ml-auto flex items-center gap-1.5 text-xs text-theme-secondary">
               {ghAuthStatus?.loggedIn && <span className="size-1.5 rounded-full bg-green-500" />}
-              {ghAuthStatus?.loggedIn ? 'Connected' : ghAuthStatus ? 'Not connected' : isCheckingGhAuth ? 'Checking…' : 'Unknown'}
+              {githubStatus}
             </span>
           </DropdownMenuItem>
           {isAuthenticated && (

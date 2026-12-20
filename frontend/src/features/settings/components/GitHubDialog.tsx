@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useRepo } from '../../../context';
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
@@ -10,12 +10,19 @@ import { useGitHubDeviceFlow } from '../../auth/hooks/useGitHubDeviceFlow';
 
 export default function GitHubDialog({ onClose }: { onClose: () => void }): JSX.Element {
   const { ghAuthStatus, isCheckingGhAuth, isOffline, checkGitHubAuth, logoutGitHub } = useRepo();
-  const [error, setError] = useState('');
+  const account = ghAuthStatus?.loggedIn ? ghAuthStatus.username || 'GitHub' : null;
+  const [error, setError] = useState<{ account: string | null; message: string } | null>(null);
   const [disconnectAccount, setDisconnectAccount] = useState<string | null>(null);
   const [disconnecting, setDisconnecting] = useState(false);
   const cancelDisconnect = useCallback(() => setDisconnectAccount(null), []);
   const { deviceFlow, isStarting, startDeviceFlow, closeDeviceFlow, handleDeviceFlowOpenChange } =
-    useGitHubDeviceFlow({ onStartError: setError });
+    useGitHubDeviceFlow({ onStartError: message => setError({ account, message }) });
+
+  // External sign-in changes invalidate prompts and failures for the previous account.
+  useEffect(() => {
+    if (!disconnecting && disconnectAccount && disconnectAccount !== account) setDisconnectAccount(null);
+    if (error && error.account !== account) setError(null);
+  }, [account, disconnectAccount, disconnecting, error]);
 
   if (deviceFlow.isOpen) {
     return (
@@ -29,7 +36,6 @@ export default function GitHubDialog({ onClose }: { onClose: () => void }): JSX.
     );
   }
 
-  const account = ghAuthStatus?.loggedIn ? ghAuthStatus.username || 'GitHub' : null;
   if (disconnecting || (account && disconnectAccount === account)) {
     return (
       <AlertDialog open onOpenChange={cancelDisconnect} closeOnEscape={!disconnecting}>
@@ -45,7 +51,7 @@ export default function GitHubDialog({ onClose }: { onClose: () => void }): JSX.
             <AlertDialogAction loading={disconnecting} onClick={async () => {
               setDisconnecting(true);
               const result = await logoutGitHub();
-              if (!result.success) setError(result.error || 'Could not disconnect GitHub. Try again.');
+              if (!result.success) setError({ account, message: result.error || 'Could not disconnect GitHub. Try again.' });
               setDisconnecting(false);
             }}>
               {disconnecting ? 'Disconnecting…' : 'Disconnect'}
@@ -71,16 +77,16 @@ export default function GitHubDialog({ onClose }: { onClose: () => void }): JSX.
         <DialogHeader>
           <DialogTitle id="github-title">GitHub</DialogTitle>
           <DialogDescription className="break-words">{status}</DialogDescription>
-          {error && <p role="alert" className="text-sm text-red-600 dark:text-red-400">{error}</p>}
+          {error && error.account === account && <p role="alert" className="text-sm text-red-600 dark:text-red-400">{error.message}</p>}
         </DialogHeader>
         <DialogFooter>
           <Button variant="secondary" disabled={isStarting} onClick={onClose}>Close</Button>
           {account ? (
-            <Button variant="outline" disabled={isStarting} onClick={() => { setError(''); setDisconnectAccount(account); }}>Disconnect…</Button>
+            <Button variant="outline" disabled={isStarting} onClick={() => { setError(null); setDisconnectAccount(account); }}>Disconnect…</Button>
           ) : !ghAuthStatus ? (
             <Button loading={isCheckingGhAuth} disabled={isOffline} onClick={checkGitHubAuth}>Try again</Button>
           ) : (
-            <Button loading={isStarting} disabled={isOffline} onClick={() => { setError(''); void startDeviceFlow(); }}>
+            <Button loading={isStarting} disabled={isOffline} onClick={() => { setError(null); void startDeviceFlow(); }}>
               {isStarting ? 'Connecting...' : 'Connect'}
             </Button>
           )}
