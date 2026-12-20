@@ -55,9 +55,7 @@ const ChangedFileRow = memo(function ChangedFileRow({
   const folder = slash < 0 ? '.\\' : `.\\${relativePath.slice(0, slash).replace(/\//g, '\\')}\\`;
   const name = relativePath.slice(slash + 1) || file.name;
   const open = useCallback(() => onOpenDiff(file), [file, onOpenDiff]);
-  const discard = useCallback(() => {
-    onDiscardFile(file);
-  }, [file, onDiscardFile]);
+  const discard = useCallback(() => onDiscardFile(file), [file, onDiscardFile]);
   return (
     <TableRow className="group h-12 border-0" aria-rowindex={index + 2}>
       {onToggleFile && <TableCell className="px-2 py-0">

@@ -119,39 +119,30 @@ describe('SidebarCommitPanel save workflow', () => {
     };
   });
 
-  it('waits for confirmation before discarding edits and focuses Cancel', async () => {
-    const { onDiscardFile } = renderPanel();
-    const discard = screen.getByRole('button', { name: 'Discard changes: logic/valve.L5X' });
+  it.each([
+    { status: 'modified', action: 'Discard changes', warning: 'discard unsaved changes to' },
+    { status: 'untracked', action: 'Delete file', warning: 'permanently delete' },
+  ] as const)('requires confirmation for a $status file', async ({ status, action, warning }) => {
+    const path = 'line/Controller.ACD';
+    const { onDiscardFile } = renderPanel({ changedFiles: [{ path, name: 'Controller.ACD', status }] });
+    const discard = screen.getByRole('button', { name: `Discard changes: ${path}` });
     fireEvent.click(discard);
-    expect(onDiscardFile).not.toHaveBeenCalled();
-    expect(screen.getByRole('alertdialog', { name: 'Discard changes?' })).toHaveAccessibleDescription(/logic\/valve\.L5X/);
+    const dialog = screen.getByRole('alertdialog', { name: `${action}?` });
+    expect(dialog).toHaveAccessibleDescription(`This will ${warning} ${path}. This cannot be undone.`);
     const cancel = screen.getByRole('button', { name: 'Cancel' });
     await waitFor(() => expect(cancel).toHaveFocus());
     fireEvent.click(cancel);
     expect(screen.queryByRole('alertdialog')).toBeNull();
-    expect(onDiscardFile).not.toHaveBeenCalled();
 
     fireEvent.click(discard);
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Discard changes' })); });
-    expect(onDiscardFile).toHaveBeenCalledExactlyOnceWith('logic/valve.L5X');
-    expect(screen.queryByRole('alertdialog')).toBeNull();
-  });
-
-  it('warns before permanently deleting a new file and lets Escape cancel', async () => {
-    const { onDiscardFile } = renderPanel({
-      changedFiles: [{ path: 'line/Controller.ACD', name: 'Controller.ACD', status: 'untracked' }],
-    });
-    const discard = screen.getByRole('button', { name: 'Discard changes: line/Controller.ACD' });
-    fireEvent.click(discard);
-    const dialog = screen.getByRole('alertdialog', { name: 'Delete file?' });
-    expect(dialog).toHaveAccessibleDescription(/permanently delete line\/Controller\.ACD/);
-    fireEvent.keyDown(dialog, { key: 'Escape' });
+    fireEvent.keyDown(document, { key: 'Escape' });
     expect(screen.queryByRole('alertdialog')).toBeNull();
     expect(onDiscardFile).not.toHaveBeenCalled();
 
     fireEvent.click(discard);
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Delete file' })); });
-    expect(onDiscardFile).toHaveBeenCalledExactlyOnceWith('line/Controller.ACD');
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: action })); });
+    expect(onDiscardFile).toHaveBeenCalledExactlyOnceWith(path);
+    expect(screen.queryByRole('alertdialog')).toBeNull();
   });
 
   it.each([{ repoPath: '/another-project' }, { currentBranch: 'other' }])('dismisses the discard prompt on switching to %o', async (next) => {

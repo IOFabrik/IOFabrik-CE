@@ -74,6 +74,7 @@ function SidebarCommitPanel({
   const [pendingDiscard, setPendingDiscard] = useState<FileStatus | null>(null);
   const discardId = useId();
   const deletesFile = pendingDiscard?.status === FILE_STATUS.UNTRACKED;
+  const discardLabel = deletesFile ? 'Delete file' : 'Discard changes';
   const descriptionKey = JSON.stringify([repoPath, currentBranch]);
   const restoredKey = useRef<string>();
   useLayoutEffect(() => {
@@ -236,9 +237,9 @@ function SidebarCommitPanel({
     }
   }, [onRewind]);
 
-  const handleDiscardOpenChange = useCallback((open: boolean) => {
-    if (!open) setPendingDiscard(null);
-  }, []);
+  const saveControlsDisabled = isPreparingSave || isCommitting || operationInProgress || isSyncReviewBusy || isSaveBlocked;
+  const discardDisabled = isDiscardingFile || isRewinding || saveControlsDisabled || showMainBranchChoiceModal || showAutoTrackModal;
+  const closeDiscard = useCallback(() => setPendingDiscard(null), []);
 
   useEffect(() => {
     if (pendingDiscard && !changedFiles.some(file => file.path === pendingDiscard.path && file.status === pendingDiscard.status)) {
@@ -247,7 +248,7 @@ function SidebarCommitPanel({
   }, [changedFiles, pendingDiscard]);
 
   const handleDiscardConfirm = useCallback(async (): Promise<void> => {
-    if (!pendingDiscard || isDiscardingFile || isCommitting || isRewinding) return;
+    if (!pendingDiscard || discardDisabled) return;
 
     setIsDiscardingFile(true);
     try {
@@ -255,7 +256,7 @@ function SidebarCommitPanel({
     } finally {
       setIsDiscardingFile(false);
     }
-  }, [pendingDiscard, isCommitting, isDiscardingFile, isRewinding, onDiscardFile]);
+  }, [pendingDiscard, discardDisabled, onDiscardFile]);
 
   /**
     * Open a diff tab for a changed file (text diff or specialized visual diff).
@@ -282,8 +283,6 @@ function SidebarCommitPanel({
 
     openExplorerTab(tab);
   }, [repoPath, openExplorerTab]);
-
-  const saveControlsDisabled = isPreparingSave || isCommitting || operationInProgress || isSyncReviewBusy || isSaveBlocked;
 
   return (
     <div className="flex min-h-0 flex-col h-full">
@@ -341,12 +340,12 @@ function SidebarCommitPanel({
         onOpenDiff={handleOpenDiff}
         onDiscardFile={setPendingDiscard}
         onDiscardAll={() => setShowRewindModal(true)}
-        disabled={isDiscardingFile || isRewinding || saveControlsDisabled || showMainBranchChoiceModal || showAutoTrackModal}
+        disabled={discardDisabled}
       />
 
       {/* Modals */}
       {pendingDiscard && (
-        <AlertDialog open onOpenChange={handleDiscardOpenChange} closeOnEscape={!isDiscardingFile}>
+        <AlertDialog open onOpenChange={closeDiscard} closeOnEscape={!isDiscardingFile}>
           <AlertDialogContent
             size="sm"
             aria-labelledby={discardId}
@@ -354,7 +353,7 @@ function SidebarCommitPanel({
             onKeyDown={(event) => event.stopPropagation()}
           >
             <AlertDialogHeader>
-              <AlertDialogTitle id={discardId}>{deletesFile ? 'Delete file?' : 'Discard changes?'}</AlertDialogTitle>
+              <AlertDialogTitle id={discardId}>{discardLabel}?</AlertDialogTitle>
               <AlertDialogDescription id={`${discardId}-description`}>
                 {deletesFile ? 'This will permanently delete ' : 'This will discard unsaved changes to '}
                 <strong className="break-all">{pendingDiscard.path}</strong>. This cannot be undone.
@@ -362,8 +361,8 @@ function SidebarCommitPanel({
             </AlertDialogHeader>
             <AlertDialogFooter>
               <AlertDialogCancel disabled={isDiscardingFile}>Cancel</AlertDialogCancel>
-              <AlertDialogAction onClick={handleDiscardConfirm} loading={isDiscardingFile} disabled={isRewinding || saveControlsDisabled}>
-                {deletesFile ? 'Delete file' : 'Discard changes'}
+              <AlertDialogAction onClick={handleDiscardConfirm} loading={isDiscardingFile} disabled={discardDisabled}>
+                {discardLabel}
               </AlertDialogAction>
             </AlertDialogFooter>
           </AlertDialogContent>
