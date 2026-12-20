@@ -17,14 +17,19 @@ func hideIOFabrikDirectory(dir *os.Root) error {
 		return err
 	}
 	defer file.Close()
-	handle, _, callErr := reopenPreviewFile.Call(file.Fd(),
-		windows.FILE_READ_ATTRIBUTES|windows.FILE_WRITE_ATTRIBUTES,
-		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
-		windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT)
+	// ReOpenFile can deny attribute access on a directory. An empty NT
+	// name opens the directory handle itself, even if its path was replaced.
+	name, _ := windows.NewNTUnicodeString("")
+	attrs := windows.OBJECT_ATTRIBUTES{RootDirectory: windows.Handle(file.Fd()), ObjectName: name}
+	attrs.Length = uint32(unsafe.Sizeof(attrs))
+	var h windows.Handle
+	var status windows.IO_STATUS_BLOCK
+	err = windows.NtCreateFile(&h, windows.FILE_READ_ATTRIBUTES|windows.FILE_WRITE_ATTRIBUTES,
+		&attrs, &status, nil, 0, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
+		windows.FILE_OPEN, windows.FILE_DIRECTORY_FILE|windows.FILE_OPEN_REPARSE_POINT, 0, 0)
 	runtime.KeepAlive(file)
-	h := windows.Handle(handle)
-	if h == windows.InvalidHandle {
-		return callErr
+	if err != nil {
+		return err
 	}
 	defer windows.CloseHandle(h)
 	var info windows.ByHandleFileInformation
