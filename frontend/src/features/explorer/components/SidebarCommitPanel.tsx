@@ -73,6 +73,7 @@ function SidebarCommitPanel({
   const [message, setMessage] = useState('');
   const [pendingDiscard, setPendingDiscard] = useState<FileStatus | null>(null);
   const discardId = useId();
+  const discardDialog = useRef<HTMLDivElement>(null);
   const deletesFile = pendingDiscard?.status === FILE_STATUS.UNTRACKED;
   // The comparison can show a new or renamed path that Git still treats as untracked.
   const mayDeleteFile = pendingDiscard?.status === FILE_STATUS.ADDED || pendingDiscard?.status === FILE_STATUS.RENAMED;
@@ -94,6 +95,7 @@ function SidebarCommitPanel({
   const [mainBranchChoice, setMainBranchChoice] = useState<MainBranchSaveChoice>('branch-and-save');
   const [rememberChoiceForSession, setRememberChoiceForSession] = useState(false);
   const [isDiscardingFile, setIsDiscardingFile] = useState(false);
+  const discardInFlight = useRef(false);
   const [defaultBranchName, setDefaultBranchName] = useState('');
   const selectedFiles = useMemo(() => changedFiles.filter(file => !excludedSavePaths.has(file.path)), [changedFiles, excludedSavePaths]);
   const savePaths = useMemo(() => selectedFiles.map(file => file.path), [selectedFiles]);
@@ -241,7 +243,10 @@ function SidebarCommitPanel({
 
   const saveControlsDisabled = isPreparingSave || isCommitting || operationInProgress || isSyncReviewBusy || isSaveBlocked;
   const discardDisabled = isDiscardingFile || isRewinding || saveControlsDisabled || showMainBranchChoiceModal || showAutoTrackModal;
-  const closeDiscard = useCallback(() => setPendingDiscard(null), []);
+  // Keep the dialog's focus restoration intact while its buttons are disabled.
+  const closeDiscard = useCallback(() => {
+    if (!discardInFlight.current) setPendingDiscard(null);
+  }, []);
 
   useEffect(() => {
     if (pendingDiscard && !changedFiles.some(file => file.path === pendingDiscard.path && file.status === pendingDiscard.status)) {
@@ -250,12 +255,15 @@ function SidebarCommitPanel({
   }, [changedFiles, pendingDiscard]);
 
   const handleDiscardConfirm = useCallback(async (): Promise<void> => {
-    if (!pendingDiscard || discardDisabled) return;
+    if (!pendingDiscard || discardDisabled || discardInFlight.current) return;
 
+    discardInFlight.current = true;
+    discardDialog.current?.focus();
     setIsDiscardingFile(true);
     try {
       await onDiscardFile(pendingDiscard.path);
     } finally {
+      discardInFlight.current = false;
       setIsDiscardingFile(false);
     }
   }, [pendingDiscard, discardDisabled, onDiscardFile]);
@@ -347,8 +355,9 @@ function SidebarCommitPanel({
 
       {/* Modals */}
       {pendingDiscard && (
-        <AlertDialog open onOpenChange={closeDiscard} closeOnEscape={!isDiscardingFile}>
+        <AlertDialog open onOpenChange={closeDiscard}>
           <AlertDialogContent
+            ref={discardDialog}
             size="sm"
             aria-labelledby={discardId}
             aria-describedby={`${discardId}-description`}
@@ -358,7 +367,7 @@ function SidebarCommitPanel({
               <AlertDialogTitle id={discardId}>{discardLabel}?</AlertDialogTitle>
               <AlertDialogDescription id={`${discardId}-description`} className="max-h-[50vh] overflow-y-auto">
                 {deletesFile ? 'This will permanently delete ' : 'This will discard unsaved changes to '}
-                <strong className="whitespace-pre-wrap break-all">{pendingDiscard.path}</strong>.{' '}
+                <strong className="whitespace-pre-wrap [overflow-wrap:anywhere]">{pendingDiscard.path}</strong>.{' '}
                 {mayDeleteFile && 'If Git doesn’t track this file, IOFabrik will permanently delete it. '}
                 This cannot be undone.
               </AlertDialogDescription>

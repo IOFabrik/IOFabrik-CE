@@ -154,6 +154,26 @@ describe('SidebarCommitPanel save workflow', () => {
     expect(dialog.textContent).toContain(path);
   });
 
+  it('blocks repeat requests while discarding and restores focus after a failure', async () => {
+    const { onDiscardFile } = renderPanel();
+    let finish!: (success: boolean) => void;
+    onDiscardFile.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    const trigger = screen.getByRole('button', { name: 'Discard changes: logic/valve.L5X' });
+    trigger.focus();
+    fireEvent.click(trigger);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Cancel' })).toHaveFocus());
+    const confirm = screen.getByRole('button', { name: 'Discard changes' });
+    fireEvent.click(confirm);
+    fireEvent.click(confirm);
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(confirm).toBeDisabled();
+    expect(screen.getByRole('alertdialog')).toHaveFocus();
+    expect(onDiscardFile).toHaveBeenCalledTimes(1);
+    await act(async () => { finish(false); });
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(trigger).toHaveFocus();
+  });
+
   it.each([{ repoPath: '/another-project' }, { currentBranch: 'other' }])('dismisses the discard prompt on switching to %o', async (next) => {
     const { onDiscardFile, rerender } = renderPanel();
     fireEvent.click(screen.getByRole('button', { name: 'Discard changes: logic/valve.L5X' }));
