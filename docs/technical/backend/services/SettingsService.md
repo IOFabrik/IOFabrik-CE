@@ -1,6 +1,6 @@
 # SettingsService
 
-`services/settings_service.go` manages app preferences, including the theme and recent folders, and configures the Git user identity. [RepositorySettingsService](RepositorySettingsService.md) manages settings for individual repositories.
+`services/settings_service.go` manages recent folders, Developer Mode, ACD preview visibility, and Git identity. [RepositorySettingsService](RepositorySettingsService.md) manages settings for individual repositories.
 
 ## Constructor
 
@@ -17,18 +17,18 @@ func NewSettingsService() *SettingsService {
 
 ## App settings
 
-The service stores app settings at `<config>/settings.json`:
+The service stores app settings at `<config>/settings.json`. The [theme hook](../../../../frontend/src/shared/hooks/useTheme.ts) stores the active theme in local storage under `iofabrik_theme` and migrates the old `cz_theme` key. The JSON file retains its legacy `theme` field for compatibility.
 
 ```go
 type AppSettings struct {
-	OnboardingStatus     string   `json:"onboardingStatus"` // empty (first launch), active, paused
-	OnboardingTipsSeen   []string `json:"onboardingTipsSeen"`
-	Theme                string   `json:"theme"`                // "dark", "light", "system"
-	LastRepoPath         string   `json:"lastRepoPath"`         // Last opened repository path
-	RecentFolders        []string `json:"recentFolders"`        // Recently opened folders (max 10)
-	DeveloperModeEnabled bool     `json:"developerModeEnabled"` // Show internal developer tools and diagnostics
-	ShowChangeRequestPreviewFiles bool `json:"showChangeRequestPreviewFiles"`
-	TimelineHeight       int      `json:"timelineHeight"`       // Preferred Explorer Timeline height in pixels
+	OnboardingStatus              string   `json:"onboardingStatus"` // empty (first launch), active, paused
+	OnboardingTipsSeen            []string `json:"onboardingTipsSeen"`
+	Theme                         string   `json:"theme"` // Legacy field
+	LastRepoPath                  string   `json:"lastRepoPath"`
+	RecentFolders                 []string `json:"recentFolders"`
+	DeveloperModeEnabled          bool     `json:"developerModeEnabled"`
+	TimelineHeight                int      `json:"timelineHeight"` // Explorer Timeline height in pixels
+	ShowChangeRequestPreviewFiles bool     `json:"showChangeRequestPreviewFiles"`
 }
 ```
 
@@ -52,7 +52,7 @@ The recent-folders list holds up to 10 entries. Adding an existing folder moves 
 
 ## Git identity
 
-The service reads and writes Git's `user.name` and `user.email` settings:
+The service writes Git's `user.name` and `user.email` separately. If the second write fails, Git keeps the new name. After each save attempt, open project views refresh the effective identity, including any repository overrides.
 
 ```go
 type UserProfile struct {

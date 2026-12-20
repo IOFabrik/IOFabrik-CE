@@ -202,7 +202,7 @@ describe('SidebarCommitPanel save workflow', () => {
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save Changes' })); });
     expect(other.onCommit).toHaveBeenCalledWith('Adjust feed timing', false, ['logic/valve.L5X']);
     other.unmount();
-    renderPanel();
+    await act(async () => { renderPanel(); });
     expect(description()).toHaveValue('');
   });
 
@@ -216,28 +216,28 @@ describe('SidebarCommitPanel save workflow', () => {
     expect(integrationStore.current.refresh).toHaveBeenCalledTimes(1);
   });
 
-  it('has no conflict-check option on the main branch', () => {
-    renderPanel({ currentBranch: 'main' });
+  it('has no conflict-check option on the main branch', async () => {
+    await act(async () => { renderPanel({ currentBranch: 'main' }); });
 
     expect(screen.queryByRole('checkbox', { name: 'Check for conflicts' })).not.toBeInTheDocument();
   });
 
-  it('disables save controls while Sync needs attention', () => {
+  it('disables save controls while Sync needs attention', async () => {
     integrationStore.current = {
       ...integrationStore.current,
       isSaveBlocked: true,
     };
-    renderPanel();
+    await act(async () => { renderPanel(); });
 
     expect(screen.getByRole('button', { name: 'Save Changes' })).toBeDisabled();
   });
 
-  it('disables save controls while a Sync review action is running', () => {
+  it('disables save controls while a Sync review action is running', async () => {
     integrationStore.current = {
       ...integrationStore.current,
       isBusy: true,
     };
-    renderPanel();
+    await act(async () => { renderPanel(); });
 
     expect(screen.getByRole('button', { name: 'Save Changes' })).toBeDisabled();
   });
@@ -487,9 +487,9 @@ describe('SidebarCommitPanel save workflow', () => {
     { path: 'one.txt', name: 'one.txt', status: 'modified' },
     { path: 'two.txt', name: 'two.txt', status: 'added' },
   ];
-  it('shows the current operation while Save is running', () => {
+  it('shows the current operation while Save is running', async () => {
     repoStore.operationLabel = 'Saving changes…';
-    renderPanel({ isCommitting: true });
+    await act(async () => { renderPanel({ isCommitting: true }); });
     expect(screen.getByRole('status')).toHaveTextContent(repoStore.operationLabel);
     expect(screen.getByRole('button', { name: 'Save Changes' })).toBeDisabled();
     repoStore.operationLabel = null;
