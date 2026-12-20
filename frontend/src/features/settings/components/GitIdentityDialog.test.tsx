@@ -2,8 +2,10 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import GitIdentityDialog from './GitIdentityDialog';
 
-const service = vi.hoisted(() => ({ GetUserProfile: vi.fn(), SetUserProfile: vi.fn() }));
+const service = vi.hoisted(() => ({ GetUserProfile: vi.fn(), saveGitIdentity: vi.fn() }));
 vi.mock('../../../../bindings/iofabrik/services/settingsservice', () => service);
+
+vi.mock('../../../context', () => ({ useRepo: () => service }));
 
 describe('GitIdentityDialog', () => {
   beforeEach(() => {
@@ -14,7 +16,7 @@ describe('GitIdentityDialog', () => {
   it('loads the global identity and writes valid changes only on explicit save', async () => {
     const close = vi.fn();
     let finish!: (value: object) => void;
-    service.SetUserProfile.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+    service.saveGitIdentity.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
     render(<GitIdentityDialog onClose={close} />);
     const name = await screen.findByLabelText('Name');
     expect(service.GetUserProfile).toHaveBeenCalledWith('');
@@ -27,10 +29,10 @@ describe('GitIdentityDialog', () => {
     const email = screen.getByLabelText('Email');
     fireEvent.change(email, { target: { value: 'invalid' } });
     fireEvent.click(save);
-    expect(service.SetUserProfile).not.toHaveBeenCalled();
+    expect(service.saveGitIdentity).not.toHaveBeenCalled();
     fireEvent.change(email, { target: { value: 'blake@example.org' } });
     fireEvent.click(save);
-    expect(service.SetUserProfile).toHaveBeenCalledWith('', { name: 'Blake', email: 'blake@example.org' }, true);
+    expect(service.saveGitIdentity).toHaveBeenCalledWith('', { name: 'Blake', email: 'blake@example.org' });
     expect(save).toBeDisabled();
     expect(name).toBeDisabled();
     fireEvent.keyDown(document, { key: 'Escape' });
@@ -52,12 +54,12 @@ describe('GitIdentityDialog', () => {
     expect(close).not.toHaveBeenCalled();
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Discard edits' })); });
     expect(close).toHaveBeenCalledOnce();
-    expect(service.SetUserProfile).not.toHaveBeenCalled();
+    expect(service.saveGitIdentity).not.toHaveBeenCalled();
   });
 
   it('offers retry on failed loads and keeps the draft after failed writes', async () => {
     service.GetUserProfile.mockRejectedValueOnce(new Error('private data'));
-    service.SetUserProfile.mockResolvedValueOnce({ success: false, error: 'private data' }).mockResolvedValueOnce({ success: true });
+    service.saveGitIdentity.mockResolvedValueOnce({ success: false, error: 'private data' }).mockResolvedValueOnce({ success: true });
     const close = vi.fn();
     render(<GitIdentityDialog onClose={close} />);
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not load your Git identity');

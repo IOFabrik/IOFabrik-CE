@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import { useRepo } from '../../../context';
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
@@ -13,6 +13,7 @@ export default function GitHubDialog({ onClose }: { onClose: () => void }): JSX.
   const [error, setError] = useState('');
   const [disconnectAccount, setDisconnectAccount] = useState<string | null>(null);
   const [disconnecting, setDisconnecting] = useState(false);
+  const cancelDisconnect = useCallback(() => setDisconnectAccount(null), []);
   const { deviceFlow, isStarting, startDeviceFlow, closeDeviceFlow, handleDeviceFlowOpenChange } =
     useGitHubDeviceFlow({ onStartError: setError });
 
@@ -31,7 +32,7 @@ export default function GitHubDialog({ onClose }: { onClose: () => void }): JSX.
   const account = ghAuthStatus?.loggedIn ? ghAuthStatus.username || 'GitHub' : null;
   if (disconnecting || (account && disconnectAccount === account)) {
     return (
-      <AlertDialog open onOpenChange={() => setDisconnectAccount(null)} closeOnEscape={!disconnecting}>
+      <AlertDialog open onOpenChange={cancelDisconnect} closeOnEscape={!disconnecting}>
         <AlertDialogContent size="sm" aria-labelledby="disconnect-github" aria-describedby="disconnect-github-impact">
           <AlertDialogHeader>
             <AlertDialogTitle id="disconnect-github">Disconnect GitHub?</AlertDialogTitle>

@@ -21,6 +21,7 @@ import {
   useRef 
 } from 'react';
 import { useChangeRequestReview } from '../hooks/useChangeRequestReview';
+import type { UserProfile } from '../../../../bindings/iofabrik/services/models';
 import { toast } from 'sonner';
 import { 
   DetectRepo,
@@ -215,6 +216,7 @@ export function RepoProvider({ children }: RepoProviderProps) {
   const [isDiffLoading, setIsDiffLoading] = useState(false);
   const [nonGitFolderPromptPath, setNonGitFolderPromptPath] = useState<string | null>(null);
   const [gitIdentityPrompt, setGitIdentityPrompt] = useState<GitIdentityPromptState | null>(null);
+  const [gitIdentityRevision, setGitIdentityRevision] = useState(0);
   const [syncPrompt, setSyncPrompt] = useState<SyncPromptState | null>(null);
 
   // ===== Global Operation Lock =====
@@ -744,6 +746,13 @@ export function RepoProvider({ children }: RepoProviderProps) {
     return promptForGitIdentityIfMissing(repoPath, 'save');
   }, [repoPath, promptForGitIdentityIfMissing]);
 
+  const saveGitIdentity = useCallback(async (path: string, profile: UserProfile) => {
+    const result = await SetUserProfile(path, profile, path === '');
+    // Mounted views must reread the effective identity, including local overrides.
+    if (result.success) setGitIdentityRevision(previous => previous + 1);
+    return result;
+  }, []);
+
   const submitGitIdentityPrompt = useCallback(async (
     name: string,
     email: string,
@@ -762,7 +771,7 @@ export function RepoProvider({ children }: RepoProviderProps) {
     }
 
     const targetPath = saveGlobally ? '' : gitIdentityPrompt.repoPath;
-    const result = await SetUserProfile(targetPath, { name: trimmedName, email: trimmedEmail }, saveGlobally);
+    const result = await saveGitIdentity(targetPath, { name: trimmedName, email: trimmedEmail });
 
     if (!result.success) {
       showMessage('error', result.error || 'Failed to save name and email');
@@ -773,7 +782,7 @@ export function RepoProvider({ children }: RepoProviderProps) {
     showMessage('success', saveGlobally ? messages.successGlobal : messages.successLocal);
     resolveGitIdentityPrompt(true);
     return true;
-  }, [gitIdentityPrompt, resolveGitIdentityPrompt, showMessage]);
+  }, [gitIdentityPrompt, resolveGitIdentityPrompt, saveGitIdentity, showMessage]);
 
   const cancelGitIdentityPrompt = useCallback((): void => {
     if (!gitIdentityPrompt) {
@@ -1452,13 +1461,9 @@ const generateOperationId = useCallback((): string => {
         await checkGitHubAuth();
         showMessage('success', 'Successfully connected to GitHub');
       }
-      return result as GitHubAuthResult;
-    } catch (err) {
-      const error = err as Error;
-      return {
-        success: false,
-        error: error.message || 'GitHub login not completed',
-      };
+      return result;
+    } catch {
+      return { success: false };
     }
   }, [checkGitHubAuth, showMessage]);
 
@@ -2196,6 +2201,8 @@ const generateOperationId = useCallback((): string => {
     nonGitFolderPromptPath,
     dismissNonGitFolderPrompt,
     gitIdentityPrompt,
+    gitIdentityRevision,
+    saveGitIdentity,
     configureGitIdentity,
     submitGitIdentityPrompt,
     cancelGitIdentityPrompt,
@@ -2286,7 +2293,7 @@ const generateOperationId = useCallback((): string => {
     progressModal, dismissSyncProgress, generatePreview, ldsdkEnabled, previewNotification, dismissPreviewNotification,
     showMessage,
     nonGitFolderPromptPath, dismissNonGitFolderPrompt,
-    gitIdentityPrompt, configureGitIdentity, submitGitIdentityPrompt, cancelGitIdentityPrompt,
+    gitIdentityPrompt, gitIdentityRevision, saveGitIdentity, configureGitIdentity, submitGitIdentityPrompt, cancelGitIdentityPrompt,
     syncPrompt, confirmSyncPrompt, cancelSyncPrompt,
     openRepo, openFolder, closeRepo, startTracking, installRequiredPackages, commitChanges, syncRepo, refreshStatus, refreshCommits, refreshAll,
     loadWorkingDiff, selectCommit, loadCommitFileDiff, clearSelection,

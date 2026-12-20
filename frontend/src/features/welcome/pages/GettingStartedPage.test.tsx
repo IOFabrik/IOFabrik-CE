@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { createContext, useContext } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
@@ -9,7 +10,8 @@ const mocks = vi.hoisted(() => ({
   OpenFolderDialog: vi.fn(),
   startDeviceFlow: vi.fn(),
 }));
-vi.mock('../../../context', () => ({ useRepo: () => mocks.repo, useLayout: () => mocks.layout }));
+const RepoSnapshot = createContext<Record<string, unknown> | null>(null);
+vi.mock('../../../context', () => ({ useRepo: () => useContext(RepoSnapshot) ?? mocks.repo, useLayout: () => mocks.layout }));
 vi.mock('../../../../bindings/iofabrik/services/settingsservice', () => ({ GetUserProfile: mocks.GetUserProfile }));
 vi.mock('../../../../bindings/iofabrik/services/gitservice', () => ({ GetCommitGraph: mocks.GetCommitGraph }));
 vi.mock('../../../../bindings/iofabrik/services/filedialogservice', () => ({ OpenFolderDialog: mocks.OpenFolderDialog }));
@@ -46,6 +48,17 @@ describe('Getting started', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Continue to project' }));
     expect(mocks.layout.updateOnboarding).toHaveBeenCalledWith('active');
     expect(mocks.layout.setActiveView).toHaveBeenCalledWith('explorer');
+  });
+
+  it('rechecks author details when the identity is updated in App settings', async () => {
+    mocks.GetUserProfile.mockResolvedValueOnce({ name: '', email: '' });
+    const checklist = (gitIdentityRevision: number) => (
+      <RepoSnapshot.Provider value={{ ...mocks.repo, gitIdentityRevision }}><GettingStartedPage /></RepoSnapshot.Provider>
+    );
+    const page = render(checklist(0));
+    await screen.findByRole('button', { name: 'Set author details' });
+    page.rerender(checklist(1));
+    expect(await screen.findByText('Local setup is complete. GitHub steps can wait.')).toBeVisible();
   });
 
   it('does not mistake a history lookup failure for completion or an empty repository', async () => {

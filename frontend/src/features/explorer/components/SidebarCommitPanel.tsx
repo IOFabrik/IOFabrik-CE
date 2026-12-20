@@ -14,7 +14,7 @@ import AutoGrowTextarea from '../../../shared/ui/AutoGrowTextarea';
 import ChangedFilesTable from './ChangedFilesTable';
 import LFSAutoTrackModal from './LFSAutoTrackModal';
 import RewindConfirmModal from '../../../widgets/layout/RewindConfirmModal';
-import { GetUserProfile } from '../../../../bindings/iofabrik/services/settingsservice';
+import { useBranchAuthor } from '../hooks/useBranchAuthor';
 import type { FileStatus } from '../../../context';
 import { useLfsAutoTrackBeforeSave } from '../hooks/useLfsAutoTrackBeforeSave';
 import MainBranchSaveChoiceModal, { type MainBranchSaveChoice } from './MainBranchSaveChoiceModal';
@@ -96,7 +96,7 @@ function SidebarCommitPanel({
   const [rememberChoiceForSession, setRememberChoiceForSession] = useState(false);
   const [isDiscardingFile, setIsDiscardingFile] = useState(false);
   const discardInFlight = useRef(false);
-  const [defaultBranchName, setDefaultBranchName] = useState('');
+  const author = useBranchAuthor(repoPath);
   const selectedFiles = useMemo(() => changedFiles.filter(file => !excludedSavePaths.has(file.path)), [changedFiles, excludedSavePaths]);
   const savePaths = useMemo(() => selectedFiles.map(file => file.path), [selectedFiles]);
 
@@ -126,40 +126,19 @@ function SidebarCommitPanel({
     changedFiles: selectedFiles,
   });
 
-  // Fetch user profile for default branch name
-  useEffect(() => {
-    const fetchDefaults = async (): Promise<void> => {
-      try {
-        const profile = await GetUserProfile(repoPath || '');
-        const usernameSource = ghAuthStatus?.username || profile?.email || profile?.name || 'user';
-        const sanitizedUsername = usernameSource
-          .toLowerCase()
-          .replace(/@.*/, '')
-          .replace(/[^a-z0-9._-]/g, '-');
-        const now = new Date();
-        const yyyy = now.getFullYear();
-        const mm = String(now.getMonth() + 1).padStart(2, '0');
-        const dd = String(now.getDate()).padStart(2, '0');
-        const hh = String(now.getHours()).padStart(2, '0');
-        const ss = String(now.getSeconds()).padStart(2, '0');
-        const defaultName = `@${sanitizedUsername}-${yyyy}${mm}${dd}-${hh}${ss}`;
-        setDefaultBranchName(defaultName);
-      } catch {
-        setDefaultBranchName(`@user-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-00-00`);
-      }
-    };
-    fetchDefaults();
-  }, [repoPath, ghAuthStatus?.username]);
-
   const executeSaveChoice = useCallback(async (choice: MainBranchSaveChoice, additionalPaths: string[] = []): Promise<boolean> => {
     if (!message.trim() || savePaths.length === 0) return false;
 
     const paths = [...new Set([...savePaths, ...additionalPaths])];
     if (choice === 'branch-and-save') {
-      return onBranchAndCommit(defaultBranchName, message, paths);
+      const user = (ghAuthStatus?.username || author || 'user').toLowerCase().replace(/@.*/, '').replace(/[^a-z0-9._-]/g, '-');
+      const now = new Date();
+      const pad = (value: number) => String(value).padStart(2, '0');
+      const date = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}`;
+      return onBranchAndCommit(`@${user}-${date}-${pad(now.getHours())}${pad(now.getSeconds())}`, message, paths);
     }
     return onCommit(message, false, paths);
-  }, [defaultBranchName, message, onBranchAndCommit, onCommit, savePaths]);
+  }, [author, ghAuthStatus?.username, message, onBranchAndCommit, onCommit, savePaths]);
 
   const handleSuccessfulSave = useCallback((): void => {
     setMessage('');
@@ -400,7 +379,6 @@ function SidebarCommitPanel({
         defaultKnown={Boolean(choiceDefaultBranch)}
         mainBranchChoice={mainBranchChoice}
         onChoiceChange={setMainBranchChoice}
-        defaultBranchName={defaultBranchName}
         rememberChoiceForSession={rememberChoiceForSession}
         onToggleRememberChoice={() => setRememberChoiceForSession((prev) => !prev)}
         isCommitting={isPreparingSave || isCommitting}

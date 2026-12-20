@@ -57,6 +57,18 @@ describe('GitHubDialog', () => {
     expect(repo.checkGitHubAuth).toHaveBeenCalledOnce();
   });
 
+  it('keeps focus on Disconnect when GitHub status refreshes', async () => {
+    repo.ghAuthStatus = { loggedIn: true, username: 'alex' };
+    const view = render(<GitHubDialog onClose={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Disconnect…' }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(32); });
+    const disconnect = screen.getByRole('button', { name: 'Disconnect' });
+    disconnect.focus();
+    view.rerender(<GitHubDialog onClose={vi.fn()} />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(32); });
+    expect(disconnect).toHaveFocus();
+  });
+
   it('requires confirmation to disconnect and blocks dismissal while signing out', async () => {
     repo.ghAuthStatus = { loggedIn: true, username: 'alex' };
     let finish!: (value: object) => void;

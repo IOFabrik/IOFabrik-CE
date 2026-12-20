@@ -19,7 +19,6 @@ interface MainBranchSaveChoiceModalProps {
   defaultKnown: boolean;
   mainBranchChoice: MainBranchSaveChoice;
   onChoiceChange: (choice: MainBranchSaveChoice) => void;
-  defaultBranchName: string;
   rememberChoiceForSession: boolean;
   onToggleRememberChoice: () => void;
   isCommitting: boolean;

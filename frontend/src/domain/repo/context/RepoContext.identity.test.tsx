@@ -198,7 +198,7 @@ import { RepoProvider, useRepo } from './RepoContext';
 import GitHubDialog from '../../../features/settings/components/GitHubDialog';
 import GitHubStatusBanner from '../../../widgets/layout/GitHubStatusBanner';
 import { GetProjectDefaultBranch, RefreshProjectDefaultBranch, SetProjectDefaultBranch } from '../../../../bindings/iofabrik/services/repositorysettingsservice';
-import { AuthLogout, CheckoutBranch, DeleteBranch, DiscardAll, DiscardPreview, RenameBranch, StashAndSwitchBranch } from '../services/repo-commands';
+import { AuthLoginComplete, AuthLogout, CheckoutBranch, DeleteBranch, DiscardAll, DiscardPreview, RenameBranch, StashAndSwitchBranch } from '../services/repo-commands';
 import { ProjectDefaultBranchIdentity, ProjectDefaultBranchResult } from '../../../../bindings/iofabrik/services/models';
 
 const defaultResult = (branch = 'main') => new ProjectDefaultBranchResult({
@@ -872,6 +872,25 @@ describe('RepoContext identity and GitHub authentication', () => {
       await expect(api!.startGitHubLogin()).resolves.toMatchObject({ success: true, userCode: 'RETRY-1234' });
     });
     expect(AuthLoginStart).toHaveBeenCalledTimes(2);
+  });
+
+  it('refreshes project identity only after a successful global write', async () => {
+    let api!: ReturnType<typeof useRepo>;
+    renderHarness(value => { api = value; });
+    const profile = { name: 'Engineer', email: 'engineer@example.org' };
+    SetUserProfile.mockResolvedValueOnce({ success: false });
+    await act(async () => { await api.saveGitIdentity('', profile); });
+    expect(api.gitIdentityRevision).toBe(0);
+    await act(async () => { await api.saveGitIdentity('', profile); });
+    expect(SetUserProfile).toHaveBeenLastCalledWith('', profile, true);
+    expect(api.gitIdentityRevision).toBe(1);
+  });
+
+  it('hides bridge details when GitHub verification fails', async () => {
+    vi.mocked(AuthLoginComplete).mockRejectedValueOnce(new Error('private data'));
+    let api!: ReturnType<typeof useRepo>;
+    renderHarness(value => { api = value; });
+    await expect(api.completeGitHubLogin()).resolves.toEqual({ success: false });
   });
 
   it('keeps the connected account after a failed disconnect and refreshes it after retry', async () => {

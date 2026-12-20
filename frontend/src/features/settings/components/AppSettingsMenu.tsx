@@ -110,7 +110,7 @@ export default function AppSettingsMenu() {
     setSigningOut(true);
     try {
       const result = await logout();
-      if (!result.success) toast.error('Signed out locally. Could not end the remote session.');
+      if (!result.success) toast.error('Could not complete sign-out. Check your connection and try again.');
     } finally {
       setSigningOut(false);
     }
