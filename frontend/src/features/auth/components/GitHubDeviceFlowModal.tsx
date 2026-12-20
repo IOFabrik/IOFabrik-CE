@@ -123,16 +123,15 @@ function GitHubDeviceFlowModal({
 
   return (
     <AlertDialog open={open} onOpenChange={handleDialogOpenChange}>
-      <AlertDialogContent className="max-w-md">
+      <AlertDialogContent className="max-w-md" aria-labelledby="github-device-title">
         <AlertDialogHeader>
-          <AlertDialogTitle className="flex items-center gap-2">
+          <AlertDialogTitle id="github-device-title" className="flex items-center gap-2">
             <Github size={24} />
             Connect to GitHub
           </AlertDialogTitle>
-          <AlertDialogDescription className="space-y-4 pt-2">
-            <p>Copy this code and enter it on GitHub:</p>
-            
-            <div className="bg-gray-900 rounded-lg p-4 border border-theme-default">
+          <div className="space-y-4 pt-2 text-sm text-theme-secondary">
+            <AlertDialogDescription>Copy this code and enter it on GitHub.</AlertDialogDescription>
+            <div className="bg-theme-muted rounded-lg p-4 border border-theme-default">
               <div className="flex items-center justify-between gap-3">
                 <code className="text-2xl font-bold text-theme-primary tracking-widest">
                   {userCode}
@@ -169,7 +168,7 @@ function GitHubDeviceFlowModal({
                   : 'Click below to open GitHub, then paste the code.'}
               </p>
             )}
-          </AlertDialogDescription>
+          </div>
         </AlertDialogHeader>
         
         <AlertDialogFooter className="flex-col sm:flex-row gap-2">

@@ -23,7 +23,7 @@ When a check finds a release, it calls `CheckAndInstall()`. Wails opens its
 update window, downloads the executable, verifies it and stages it. The user
 chooses **Restart & Apply** to replace the running version.
 
-General Settings shows the current version and a **Check for updates** button on
+The **App settings** menu shows the current version and **Check for updates** on
 production Windows x64 builds. Wails' skip-version choice lasts only for the
 current session. No update preference is persisted in `AppSettings`.
 

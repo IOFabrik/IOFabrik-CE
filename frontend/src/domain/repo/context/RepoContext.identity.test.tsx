@@ -195,10 +195,10 @@ vi.mock('sonner', () => ({
 }));
 
 import { RepoProvider, useRepo } from './RepoContext';
-import IntegrationsSettings from '../../../features/settings/components/IntegrationsSettings';
+import GitHubDialog from '../../../features/settings/components/GitHubDialog';
 import GitHubStatusBanner from '../../../widgets/layout/GitHubStatusBanner';
 import { GetProjectDefaultBranch, RefreshProjectDefaultBranch, SetProjectDefaultBranch } from '../../../../bindings/iofabrik/services/repositorysettingsservice';
-import { CheckoutBranch, DeleteBranch, DiscardAll, DiscardPreview, RenameBranch, StashAndSwitchBranch } from '../services/repo-commands';
+import { AuthLogout, CheckoutBranch, DeleteBranch, DiscardAll, DiscardPreview, RenameBranch, StashAndSwitchBranch } from '../services/repo-commands';
 import { ProjectDefaultBranchIdentity, ProjectDefaultBranchResult } from '../../../../bindings/iofabrik/services/models';
 
 const defaultResult = (branch = 'main') => new ProjectDefaultBranchResult({
@@ -874,12 +874,26 @@ describe('RepoContext identity and GitHub authentication', () => {
     expect(AuthLoginStart).toHaveBeenCalledTimes(2);
   });
 
+  it('keeps the connected account after a failed disconnect and refreshes it after retry', async () => {
+    AuthStatus.mockResolvedValue({ loggedIn: true, username: 'alex' });
+    vi.mocked(AuthLogout).mockRejectedValueOnce(new Error('private data')).mockResolvedValueOnce({ success: true });
+    let api!: ReturnType<typeof useRepo>;
+    renderHarness((value) => { api = value; });
+    await waitFor(() => expect(api.ghAuthStatus?.loggedIn).toBe(true));
+    await expect(api.logoutGitHub()).resolves.toEqual({ success: false });
+    expect(api.ghAuthStatus?.username).toBe('alex');
+    expect(toastMocks.error).not.toHaveBeenCalled();
+    AuthStatus.mockResolvedValue({ loggedIn: false });
+    await act(async () => { await api.logoutGitHub(); });
+    expect(api.ghAuthStatus?.loggedIn).toBe(false);
+  });
+
   it.each(['settings', 'banner'])('keeps one authentication dialog when %s starts first', async (first) => {
     AuthStatus.mockResolvedValue({ loggedIn: false, errorCode: 'auth_required' });
     let resolveStart!: (value: object) => void;
     AuthLoginStart.mockReturnValue(new Promise((resolve) => { resolveStart = resolve; }));
     let api: ReturnType<typeof useRepo> | null = null;
-    renderHarness((value) => { api = value; }, <><IntegrationsSettings /><GitHubStatusBanner /></>);
+    renderHarness((value) => { api = value; }, <><GitHubDialog onClose={vi.fn()} /><GitHubStatusBanner /></>);
     await waitFor(() => expect(api?.ghAuthStatus?.loggedIn).toBe(false));
 
     const settings = screen.getByRole('button', { name: 'Connect' });

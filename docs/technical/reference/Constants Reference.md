@@ -16,7 +16,6 @@ export const VIEWS = {
     GETTING_STARTED: 'getting-started',
     REVIEWS: 'reviews',
     REPO_SETTINGS: 'repo-settings',
-    SETTINGS: 'settings',
     DEBUG: 'debug',
 } as const;
 
@@ -50,9 +49,8 @@ values to Tailwind text classes.
 `FileStatusType` is the union of these values. `EXTENSION_COLORS` supplies
 file-icon colors by extension.
 
-## Settings and welcome navigation
+## Repository settings and welcome navigation
 
-`SETTINGS_CATEGORIES` contains `general`, `git-config` and `integrations`.
 `REPO_SETTINGS_CATEGORIES` defines the repository settings sections.
 
 `WELCOME_CATEGORIES` defines the navigation shown when no repository is open:

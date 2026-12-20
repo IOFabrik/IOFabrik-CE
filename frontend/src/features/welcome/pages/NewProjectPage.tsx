@@ -814,7 +814,7 @@ function NewProjectPage({ prefillPath = '', onPrefillApplied, localOnly = false,
 }
 
 // ============================================================================
-// Shared section card wrapper (mirrors SettingsPage card style)
+// Shared section card wrapper
 // ============================================================================
 
 function SectionCard({

@@ -80,7 +80,7 @@ function ReviewsView(): JSX.Element {
         {!showChangeRequestPreviewFiles && groupedPreviewCount > 0 && (
           <p className="mt-1 text-xs text-theme-muted">
             {groupedPreviewCount} ACD preview {groupedPreviewCount === 1 ? 'file' : 'files'} hidden.
-            {' '}Turn on <strong>Show ACD preview changes</strong> in Settings.
+            {' '}Turn on <strong>Show ACD preview changes</strong> in App settings.
           </p>
         )}
       </div>

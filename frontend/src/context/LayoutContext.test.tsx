@@ -80,15 +80,15 @@ describe('LayoutContext Developer Mode', () => {
     await waitFor(() => expect(layout?.showChangeRequestPreviewFiles).toBe(true));
   });
 
-  it('keeps user-selected Settings open when delayed startup preferences arrive', async () => {
+  it('keeps user-selected Repository Settings open when delayed startup preferences arrive', async () => {
     let resolveSettings!: (value: object) => void;
     settingsServiceMock.GetAppSettings.mockReturnValue(new Promise(resolve => { resolveSettings = resolve; }));
     render(<LayoutProvider><LayoutProbe /></LayoutProvider>);
     expect(layout?.layoutReady).toBe(false);
-    act(() => { layout!.setActiveView(VIEWS.SETTINGS); });
+    act(() => { layout!.setActiveView(VIEWS.REPO_SETTINGS); });
     await act(async () => { resolveSettings({ onboardingStatus: '', timelineHeight: 224 }); });
     expect(layout?.layoutReady).toBe(true);
-    expect(layout?.activeView).toBe(VIEWS.SETTINGS);
+    expect(layout?.activeView).toBe(VIEWS.REPO_SETTINGS);
     expect(layout?.timelineHeight).toBe(224);
   });
 
@@ -110,13 +110,32 @@ describe('LayoutContext Developer Mode', () => {
     });
     expect(layout?.activeView).toBe(VIEWS.EXPLORER);
 
-    act(() => {
-      layout?.setDeveloperModeEnabled(true);
+    await act(async () => {
+      await layout!.setDeveloperModeEnabled(true);
     });
     act(() => {
       layout?.setActiveView(VIEWS.DEBUG);
     });
     expect(layout?.activeView).toBe(VIEWS.DEBUG);
+    await act(async () => { await layout!.setDeveloperModeEnabled(false); });
+    expect(layout?.activeView).toBe(VIEWS.EXPLORER);
+  });
+
+  it('saves Developer Mode alongside other settings and leaves the active project view alone', async () => {
+    let settings = { developerModeEnabled: false, timelineHeight: 160, onboardingStatus: 'paused' };
+    settingsServiceMock.GetAppSettings.mockImplementation(async () => ({ ...settings }));
+    settingsServiceMock.SaveAppSettings.mockImplementation(async next => { settings = next; });
+    render(<LayoutProvider><LayoutProbe /></LayoutProvider>);
+    await waitFor(() => expect(layout?.layoutReady).toBe(true));
+    act(() => { layout!.setActiveView(VIEWS.REVIEWS); });
+    await act(async () => {
+      layout!.setTimelineHeight(240);
+      await layout!.setDeveloperModeEnabled(true);
+      await layout!.updateOnboarding('active');
+    });
+    expect(settings).toMatchObject({ developerModeEnabled: true, timelineHeight: 240, onboardingStatus: 'active' });
+    await act(async () => { await layout!.setDeveloperModeEnabled(false); });
+    expect(layout?.activeView).toBe(VIEWS.REVIEWS);
   });
 
   it('persists the latest Timeline resize and restores it after restarting the layout', async () => {

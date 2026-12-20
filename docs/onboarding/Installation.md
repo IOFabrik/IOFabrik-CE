@@ -21,7 +21,8 @@ in the file's Properties. Contact support if the signature is missing or invalid
 ## Get updates
 
 Production Windows x64 builds check for stable releases at startup and every
-six hours. You can also open **Settings**, then **General**, then **Check for updates**.
+six hours. To check manually, select the **App settings** gear at the bottom
+left, then select **Check for updates**.
 The update window shows download and verification progress. Choose
 **Restart & Apply** when the update is ready.
 

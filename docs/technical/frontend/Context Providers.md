@@ -77,12 +77,12 @@ state separately from repository state.
 
 | State | Purpose |
 |-------|---------|
-| Navigation | Active view and selected settings or welcome category |
+| Navigation | Active view and selected repository settings or welcome category |
 | Initial layout | `layoutReady` settles after saved preferences load or fall back to defaults |
 | Sidebar and Timeline | Collapse state, sidebar width, and Timeline height |
 | Explorer tabs | Open tabs, active tab, and the combine-changes modal |
 | Appearance | Light, dark, or system theme |
-| Account and onboarding | Account dialog, Getting started progress, and seen tips |
+| Onboarding | Getting started progress and seen tips |
 | Project creation | Prefilled folder path |
 
 The sidebar starts at 400 pixels wide. `Sidebar.tsx` constrains resizing to

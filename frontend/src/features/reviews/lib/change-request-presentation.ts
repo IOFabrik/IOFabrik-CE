@@ -139,7 +139,7 @@ export function changeRequestErrorCopy(code: GitHubChangeRequestErrorCode): Chan
     case 'auth_required':
       return {
         title: 'Connect GitHub to continue',
-        detail: 'Connect GitHub from Settings, then return here to refresh Change Requests.',
+        detail: 'Connect GitHub in App settings, then refresh Change Requests.',
       };
     case 'host_unsupported':
       return {
@@ -211,7 +211,7 @@ export function changeRequestErrorCopy(code: GitHubChangeRequestErrorCode): Chan
     default:
       return {
         title: 'Change Requests could not be loaded',
-        detail: 'Try refreshing. If this continues, check the GitHub connection in Settings.',
+        detail: 'Try refreshing. If this continues, check the GitHub connection in App settings.',
       };
   }
 }

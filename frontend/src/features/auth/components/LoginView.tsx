@@ -1,7 +1,7 @@
 /**
  * LoginView - Modern full-screen login gate for IOFabrik.
  *
- * Uses a standalone theme hook (useLoginTheme) because LayoutContext
+ * Uses a standalone theme hook (useTheme) because LayoutContext
  * isn't available until after authentication. Theme preference is
  * persisted to localStorage so it carries over to the main app.
  */
@@ -23,19 +23,9 @@ import {
   TooltipTrigger,
 } from '../../../shared/ui';
 import { useAuth } from '../../../context';
-import { useLoginTheme } from '../../../shared/hooks/useLoginTheme';
+import { useTheme } from '../../../shared/hooks/useTheme';
 import Spinner from '../../../shared/ui/Spinner';
 import iofabrikMark from '../../../shared/brand/iofabrik-mark.svg';
-
-interface LoginViewProps {
-  variant?: 'fullscreen' | 'embedded';
-  title?: string;
-  description?: string;
-}
-
-/* -------------------------------------------------------------------------- */
-/*  Logo                                                                      */
-/* -------------------------------------------------------------------------- */
 
 /* -------------------------------------------------------------------------- */
 /*  Theme toggle                                                              */
@@ -54,7 +44,7 @@ const THEME_LABELS = {
 } as const;
 
 function ThemeToggle() {
-  const { theme, cycleTheme } = useLoginTheme();
+  const { theme, setTheme } = useTheme();
   const Icon = THEME_ICONS[theme];
 
   return (
@@ -63,7 +53,7 @@ function ThemeToggle() {
         <TooltipTrigger asChild>
           <button
             type="button"
-            onClick={cycleTheme}
+            onClick={() => setTheme(theme === 'system' ? 'light' : theme === 'light' ? 'dark' : 'system')}
             className="rounded-full p-2 text-theme-muted hover:text-theme-primary hover-bg-theme-interactive transition-colors"
             aria-label={THEME_LABELS[theme]}
           >
@@ -208,14 +198,7 @@ function LoginCard({
   );
 }
 
-function LoginView({
-  variant = 'fullscreen',
-  title,
-  description,
-}: LoginViewProps): JSX.Element {
-  // Activate theme on the login screen
-  useLoginTheme();
-
+function LoginView(): JSX.Element {
   const { loginWithPassword, isLoading, authError, isAuthAvailable = true } = useAuth();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -224,12 +207,6 @@ function LoginView({
   const [showPassword, setShowPassword] = useState(false);
 
   const displayError = localError || authError;
-  const cardTitle = title ?? 'Sign in';
-  const cardDescription = description ?? (
-    variant === 'embedded'
-      ? 'Use your IOFabrik account for optional cloud features. Local Git work stays available without signing in.'
-      : 'Enter your credentials to continue.'
-  );
   const footer = isAuthAvailable ? (
     <p className="text-xs text-theme-muted text-center">
       Don&apos;t have an account?{' '}
@@ -273,28 +250,7 @@ function LoginView({
     [email, password, loginWithPassword],
   );
 
-  if (variant === 'embedded') {
-    return (
-      <LoginCard
-        isLoading={isLoading}
-        isAuthAvailable={isAuthAvailable}
-        displayError={displayError}
-        isSubmitting={isSubmitting}
-        email={email}
-        password={password}
-        showPassword={showPassword}
-        setEmail={setEmail}
-        setPassword={setPassword}
-        setShowPassword={setShowPassword}
-        handleSubmit={handleSubmit}
-        title={cardTitle}
-        description={cardDescription}
-        footer={footer}
-      />
-    );
-  }
 
-  /* ---- Full-screen wrapper ---- */
   return (
     <div className="relative h-screen w-screen flex items-center justify-center bg-theme-base text-theme-primary overflow-hidden">
       {/* Decorative background blobs */}
@@ -339,8 +295,8 @@ function LoginView({
           setPassword={setPassword}
           setShowPassword={setShowPassword}
           handleSubmit={handleSubmit}
-          title={cardTitle}
-          description={cardDescription}
+          title="Sign in"
+          description="Enter your credentials to continue."
           footer={footer}
         />
 

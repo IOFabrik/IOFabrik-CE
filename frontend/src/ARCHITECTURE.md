@@ -68,18 +68,16 @@ src/
 │   ├── history/{components,pages,utils}/ # Commit history, git graph
 │   ├── integration/              # One project snapshot for Sync and Restore
 │   ├── merge/components/         # Isolated local Merge review
-│   ├── profile/{components,pages}/ # User profile
 │   ├── repo-settings/            # Per-repo settings (branches, LFS, perf)
 │   │   ├── components/hooks/pages/panels/
-│   ├── settings/{components,pages}/ # App settings (general, git config)
+│   ├── settings/components/      # App settings menu and dialogs
 │   └── welcome/                  # Onboarding, project creation, clone
 │       ├── components/           # RepoSwitcher, PublishToCloudModal
 │       └── pages/                # RecentProjects, NewProject, Clone, OpenFolder
 │
 ├── shared/                       # Cross-cutting reusable code
 │   ├── constants/                # VIEWS, ICON_SIZES, FILE_STATUS, file-types
-│   ├── hooks/                    # useWindowSize, useLoginTheme
-│   ├── icons/                    # Custom icon components (GitLabIcon)
+│   ├── hooks/                    # useWindowSize, useTheme
 │   ├── runtime/                  # Wails wrappers (events.ts, browser.ts)
 │   ├── test/                     # Shared test utilities
 │   ├── ui/                       # shadcn-style Radix primitives + common components

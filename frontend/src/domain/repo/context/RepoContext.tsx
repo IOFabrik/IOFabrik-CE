@@ -193,7 +193,7 @@ export function RepoProvider({ children }: RepoProviderProps) {
   const [selectedCommitFile, setSelectedCommitFile] = useState<string | null>(null);
   const [currentDiff, setCurrentDiff] = useState<FileDiff | null>(null);
 
-  // Settings replaces the Explorer sidebar. Keep the selection with the current working changes.
+  // Keep the Save selection with the current working changes.
   const [excludedSavePaths, setExcludedSavePaths] = useState(EMPTY_SAVE_EXCLUSIONS);
   useEffect(() => {
     setExcludedSavePaths(EMPTY_SAVE_EXCLUSIONS);
@@ -1485,18 +1485,10 @@ const generateOperationId = useCallback((): string => {
         setGhRepos([]);
         await checkGitHubAuth();
         showMessage('success', 'Disconnected from GitHub');
-      } else {
-        showMessage('error', result.error || 'GitHub logout failed');
       }
-      return result as GitHubAuthResult;
-    } catch (err) {
-      const error = err as Error;
-      const result: GitHubAuthResult = {
-        success: false,
-        error: error.message || 'GitHub logout failed',
-      };
-      showMessage('error', result.error!);
       return result;
+    } catch {
+      return { success: false };
     }
   }, [checkGitHubAuth, resetGitHubAuth, showMessage]);
 

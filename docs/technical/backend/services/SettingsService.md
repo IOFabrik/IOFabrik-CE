@@ -95,7 +95,7 @@ wg.Wait()
 ```
 
 Application updates are coordinated by [AppUpdateService](AppUpdateService.md).
-General Settings shows the current version and a Check for updates action on production Windows builds. Update download preferences and skipped versions are not persisted in settings.
+The **App settings** menu shows the current version and **Check for updates** on production Windows x64 builds. Update download preferences and skipped versions are not persisted in settings.
 
 ---
 

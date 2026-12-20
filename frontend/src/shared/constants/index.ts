@@ -43,7 +43,6 @@ export const VIEWS = {
   GETTING_STARTED: 'getting-started',
   REVIEWS: 'reviews',
   REPO_SETTINGS: 'repo-settings',
-  SETTINGS: 'settings',
   DEBUG: 'debug',
 } as const;
 
@@ -74,16 +73,6 @@ export const FILE_STATUS_COLORS: Record<FileStatusType, string> = {
   [FILE_STATUS.RENAMED]: 'text-blue-400',
   [FILE_STATUS.UNTRACKED]: 'text-gray-400',
 };
-
-// ============================================================================
-// SETTINGS CATEGORIES
-// Configuration for the settings view sidebar.
-// ============================================================================
-export const SETTINGS_CATEGORIES: SettingsCategory[] = [
-  { id: 'general', name: 'General', description: 'App preferences' },
-  { id: 'git-config', name: 'Git Configuration', description: 'Name and email for commits' },
-  { id: 'integrations', name: 'Integrations', description: 'Connect optional remote services' },
-];
 
 // ============================================================================
 // WELCOME CATEGORIES

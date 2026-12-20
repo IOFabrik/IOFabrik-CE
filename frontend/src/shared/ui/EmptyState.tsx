@@ -3,25 +3,15 @@
  * Reusable across different views.
  */
 import { memo } from 'react';
-import { VIEWS, type ViewType } from '../constants';
-
-const VIEW_HINTS: Record<string, string> = {
-  [VIEWS.EXPLORER]: 'Browse your project files',
-  [VIEWS.SETTINGS]: 'Select a settings category',
-};
 
 interface EmptyStateProps {
-  activeView?: ViewType;
-  customMessage?: string;
+  customMessage: string;
 }
 
-function EmptyState({ activeView, customMessage }: EmptyStateProps) {
+function EmptyState({ customMessage }: EmptyStateProps) {
   return (
     <div className="flex-1 flex items-center justify-center">
-      <div className="text-center text-theme-muted px-4">
-        <p className="text-base">{customMessage || 'Select an item from the sidebar'}</p>
-        <p className="text-sm mt-1 text-theme-tertiary">{activeView ? VIEW_HINTS[activeView] : ''}</p>
-      </div>
+      <p className="text-center text-theme-muted px-4 text-base">{customMessage}</p>
     </div>
   );
 }

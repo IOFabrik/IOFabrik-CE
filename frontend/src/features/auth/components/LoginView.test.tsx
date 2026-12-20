@@ -8,12 +8,10 @@ vi.mock('../../../context', () => ({
   useAuth: () => mockUseAuth(),
 }));
 
-vi.mock('../../../shared/hooks/useLoginTheme', () => ({
-  useLoginTheme: () => ({
+vi.mock('../../../shared/hooks/useTheme', () => ({
+  useTheme: () => ({
     theme: 'system' as const,
     setTheme: vi.fn(),
-    cycleTheme: vi.fn(),
-    isDark: false,
   }),
 }));
 
@@ -115,7 +113,7 @@ describe('LoginView', () => {
       authError: null,
     });
 
-    render(<LoginView variant="embedded" />);
+    render(<LoginView />);
 
     expect(screen.getByText('Account sign-in is unavailable in this build.')).toBeInTheDocument();
     expect(screen.queryByLabelText('Email')).not.toBeInTheDocument();

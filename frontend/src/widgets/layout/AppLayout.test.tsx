@@ -84,9 +84,9 @@ describe('Windows app shell', () => {
     expect(screen.getByTestId('main-area')).toBeInTheDocument();
   });
 
-  it('keeps settings accessible during opening', () => {
+  it('keeps debug logs accessible during opening', () => {
     mocks.repo.projectOpening.status = 'loading';
-    mocks.layout.activeView = 'settings';
+    mocks.layout.activeView = 'debug';
     render(<AppLayout />);
     expect(screen.getByTestId('main-area')).toBeInTheDocument();
     expect(screen.queryByRole('status', { name: 'Opening project' })).not.toBeInTheDocument();
