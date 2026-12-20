@@ -1944,13 +1944,9 @@ func (g *GitService) tryFetchLFSForFile(repoPath string, filePath string, refs .
 		return true
 	}
 
-	fallback := g.runner.RunGit(repoPath, "lfs", "fetch", "--include="+includePath, remote)
-	if fallback.Success {
-		return true
-	}
-
-	pullFallback := g.runner.RunGit(repoPath, "lfs", "pull", "--include="+includePath, "--exclude=", remote)
-	return pullFallback.Success
+	// Historical reads can populate the cache. Only working-copy callers
+	// may request a pull, which also writes files into the checkout.
+	return g.runner.RunGit(repoPath, "lfs", "fetch", "--include="+includePath, remote).Success
 }
 
 // EnsureLFSForRefs fetches LFS objects for a specific file at the given branch

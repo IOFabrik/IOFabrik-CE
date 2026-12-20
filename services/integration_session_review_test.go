@@ -564,6 +564,40 @@ func TestSessionReviewRejectsReplacementMergeOfSameCommits(t *testing.T) {
 	}
 }
 
+func TestSessionReviewCheckoutUsesGitHubOAuth(t *testing.T) {
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(t.TempDir(), "gitconfig"))
+	t.Setenv("GIT_CONFIG_COUNT", "0")
+	t.Setenv("GIT_CONFIG_PARAMETERS", "")
+	t.Setenv("IOFABRIK_TEST_GITHUB_CREDENTIAL_HELPER", "1")
+	auth := useTestGitHub(t, http.NotFound)
+	auth.session.oauthApp = true
+	t.Setenv("IOFABRIK_GITHUB_OAUTH_CLIENT_ID", auth.session.clientID)
+	if err := auth.session.saveToken(githubAppToken{AccessToken: gitHubOAuthCredentialFixtureToken}); err != nil {
+		t.Fatal(err)
+	}
+
+	service, f, session := pausedSync(t)
+	// Simulate an LFS download without a network request. Git's real smudge
+	// subprocess must get the OAuth fixture from the app's mock keyring.
+	attr := filepath.Join(f.local, ".git", "info", "attributes")
+	if err := os.WriteFile(attr, []byte("shared.txt filter=lfs -text\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	smudge := `printf 'protocol=https\nhost=github.com\n\n' | git credential fill | grep -Fxq 'password=` +
+		gitHubOAuthCredentialFixtureToken + `' && sed 's/^/hydrated /'`
+	runGitCmd(t, f.local, "config", "filter.lfs.smudge", smudge)
+	runGitCmd(t, f.local, "config", "filter.lfs.clean", "sed 's/^hydrated //'")
+	runGitCmd(t, f.local, "config", "filter.lfs.required", "true")
+	if result := chooseAndFinishReview(t, service, session.SessionID, "shared.txt", "incoming"); !result.Success {
+		t.Fatal(result.Error)
+	}
+	data, err := os.ReadFile(filepath.Join(f.local, "shared.txt"))
+	if err != nil || string(data) != "hydrated incoming\n" || runGitOutput(t, f.local, "show", ":shared.txt") != "incoming\n" {
+		t.Fatal("expected hydrated worktree content and the original incoming blob in the index", err)
+	}
+}
+
 func TestSessionReviewKeepsProjectHooksOffTemporaryIndexes(t *testing.T) {
 	f := newDefaultSyncFixture(t, true)
 	service := newTestIntegrationService(t)

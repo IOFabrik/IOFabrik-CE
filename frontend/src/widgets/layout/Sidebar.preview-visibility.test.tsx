@@ -55,7 +55,6 @@ vi.mock('../../../bindings/iofabrik/services/repositorysettingsservice', () => (
   GetProjectDefaultBranch: async () => ({ identity: 'known', effectiveBranch: 'main' }),
   RefreshProjectDefaultBranch: async () => ({ identity: 'known', effectiveBranch: 'main' }),
 }));
-vi.mock('../../../bindings/iofabrik/services/githubservice', () => ({ IsGHInstalled: async () => false }));
 vi.mock('../../../bindings/iofabrik/services/lfsservice', () => ({ GetTrackedPatterns: async () => [] }));
 vi.mock('../../../bindings/iofabrik/services/filesystemservice', () => ({ ListDirectoryWithOptions: async () => ({ entries: [] }) }));
 vi.mock('../../../bindings/iofabrik/services/integrationsessionservice', () => ({ GetProjectSession: async () => ({}) }));

@@ -225,6 +225,8 @@ func (g *GitService) RestoreFileAtCommit(repoPath, commitHash, path string) Oper
 	if state.operationInProgress() {
 		return failedOp("Finish or cancel the pending operation before restoring a file.")
 	}
+	// In a partial clone even a preflight lookup can fetch a missing object.
+	g = g.forGitOperation()
 	revision := g.runner.RunGit(repoPath, "rev-parse", "--verify", "--end-of-options", commitHash+"^{commit}")
 	if !revision.Success {
 		return failedOp("This snapshot is unavailable. Refresh History and select another snapshot.")
@@ -279,7 +281,6 @@ func (g *GitService) RestoreFileAtCommit(repoPath, commitHash, path string) Oper
 	if err != nil {
 		return failedOp("This file cannot be restored here. Refresh the project and select an existing file.")
 	}
-	g = g.forGitOperation()
 	// Read small blobs to detect historical LFS pointers independently of today's
 	// attributes. Resolve the binary before touching the user's working file.
 	size := g.runner.RunGit(repoPath, "cat-file", "-s", oid+":"+path)

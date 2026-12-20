@@ -63,8 +63,6 @@ const repoState: {
   selectChangeRequest: ReturnType<typeof vi.fn<(number?: number, path?: string | null) => void>>;
   selectChangeRequestFile: ReturnType<typeof vi.fn>;
   returnToChangeRequestOverview: ReturnType<typeof vi.fn>;
-  installRequiredPackages: ReturnType<typeof vi.fn>;
-  isInstallingPackages: boolean;
 } = {
   repoPath: '/tmp/plant-project',
   repoStatus: { branch: 'main' },
@@ -88,8 +86,6 @@ const repoState: {
   selectChangeRequest: vi.fn(),
   selectChangeRequestFile: vi.fn(),
   returnToChangeRequestOverview: vi.fn(),
-  installRequiredPackages: vi.fn(),
-  isInstallingPackages: false,
 };
 
 const watch = () => { repoState.checkChangeRequestUpdates(); };
@@ -539,6 +535,7 @@ describe('ReviewsPage', () => {
 
     expect(screen.getByTestId('change-request-detail-error')).toBeInTheDocument();
     expect(screen.getByRole('alert')).toHaveTextContent('GitHub did not grant access to this project');
+    expect(screen.getByText(/ask an owner to check IOFabrik Desktop's access/i)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Back to Change Requests' }));
 

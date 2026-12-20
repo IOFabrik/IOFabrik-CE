@@ -66,7 +66,7 @@ const (
 
 ### Portable tools
 
-The full installer supplies MinGit, GitHub CLI, and git-lfs. Missing tools or BusyBox MinGit cause validation to fail with instructions to reinstall using the full installer.
+The full installer supplies MinGit and git-lfs. Missing tools or BusyBox MinGit cause validation to fail with instructions to reinstall using the full installer.
 
 ### Key methods
 

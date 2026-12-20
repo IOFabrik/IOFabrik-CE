@@ -136,7 +136,7 @@ func TestSyncConfirmationUsesProjectIdentity(t *testing.T) {
 	if !requiresSyncConfirmation(service.git, fixture.local, strings.TrimSpace(runGitOutput(t, fixture.local, "branch", "--show-current"))) {
 		t.Fatal("GitHub default without remote HEAD must require confirmation")
 	}
-	installFakeGh(t, "#!/bin/sh\nexit 1\n")
+	fakeProjectDefaultUnavailable(t)
 	settings.RefreshProjectDefaultBranch(fixture.local)
 	if !requiresSyncConfirmation(service.git, fixture.local, strings.TrimSpace(runGitOutput(t, fixture.local, "branch", "--show-current"))) {
 		t.Fatal("cached GitHub default must retain confirmation offline")

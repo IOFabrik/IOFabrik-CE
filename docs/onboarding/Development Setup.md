@@ -17,7 +17,7 @@
 
 | Tool | Purpose |
 |---|---|
-| `gh` | GitHub integration |
+
 | `git-lfs` | Git Large File Storage |
 | Docker | Windows cross-compilation with CGO from macOS or Linux |
 

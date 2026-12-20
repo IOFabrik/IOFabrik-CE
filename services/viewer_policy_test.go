@@ -361,6 +361,37 @@ func TestRawViewerRejectsTinyPatchForOversizedBlob(t *testing.T) {
 	}
 }
 
+func TestHistoryLFSFetchFailureLeavesCheckoutAlone(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX Git LFS fixture")
+	}
+	repo := createTestRepo(t)
+	defer cleanupTestRepo(t, repo)
+	runGitCmd(t, repo, "remote", "add", "origin", t.TempDir())
+	pointer := "version https://git-lfs.github.com/spec/v1\noid sha256:" + strings.Repeat("a", 64) + "\nsize 7\n"
+	writeComparisonFile(t, repo, "file.txt", pointer)
+	head := commitHistoryFixture(t, repo, "LFS pointer")
+	bin := t.TempDir()
+	script := `#!/bin/sh
+case "$1" in
+    version) exit 0 ;;
+    fetch) touch "$GIT_EXEC_PATH/fetched"; exit 1 ;;
+    pull) echo overwritten >file.txt ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(bin, "git-lfs"), []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_EXEC_PATH", bin)
+	result := NewGitService().DiffCommitFileRaw(repo, head, "file.txt")
+	if _, err := os.Stat(filepath.Join(bin, "fetched")); err != nil || !result.HasError {
+		t.Fatalf("expected a failed LFS fetch, got %+v (%v)", result, err)
+	}
+	if data, err := os.ReadFile(filepath.Join(repo, "file.txt")); err != nil || string(data) != pointer {
+		t.Fatal("reading History changed the working file after an LFS fetch failure")
+	}
+}
+
 func TestRawViewerRecoversRenamedLFSAtEachSavedPath(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX LFS and text conversion fixtures")

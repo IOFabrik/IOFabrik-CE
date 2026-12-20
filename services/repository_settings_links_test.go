@@ -133,9 +133,6 @@ func TestProjectSettingsRejectLinkedReads(t *testing.T) {
 }
 
 func TestProjectDefaultBranchRefreshRejectsLinkedSettings(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("the fake GitHub CLI uses a POSIX shell")
-	}
 	for _, name := range []string{iofabrikDir, ".gitignore"} {
 		t.Run(name, func(t *testing.T) {
 			repo := defaultBranchTestRepo(t, "trunk")
@@ -149,6 +146,9 @@ func TestProjectDefaultBranchRefreshRejectsLinkedSettings(t *testing.T) {
 				}
 			}
 			if err := os.Symlink(target, filepath.Join(repo, name)); err != nil {
+				if runtime.GOOS == "windows" {
+					t.Skipf("symlink unavailable: %v", err)
+				}
 				t.Fatal(err)
 			}
 			result := NewRepositorySettingsService().RefreshProjectDefaultBranch(repo)

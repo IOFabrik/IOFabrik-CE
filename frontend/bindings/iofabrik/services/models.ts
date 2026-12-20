@@ -1853,6 +1853,7 @@ export class FileStatus {
  * GitHubAuthResult represents the result of an auth operation
  */
 export class GitHubAuthResult {
+    "pending"?: boolean;
     "success": boolean;
     "message"?: string;
     "error"?: string;
@@ -1880,6 +1881,7 @@ export class GitHubAuthResult {
  */
 export class GitHubAuthStatus {
     "loggedIn": boolean;
+    "repositoryAccessUrl"?: string;
     "username"?: string;
 
     /**
@@ -1896,16 +1898,6 @@ export class GitHubAuthStatus {
      * e.g., "github.com"
      */
     "host"?: string;
-
-    /**
-     * Masked or partial token
-     */
-    "token"?: string;
-
-    /**
-     * Token scopes
-     */
-    "scopes"?: string;
     "error"?: string;
     "errorCode"?: GitHubChangeRequestErrorCode;
 
@@ -2174,7 +2166,6 @@ export enum GitHubChangeRequestErrorCode {
      */
     $zero = "",
 
-    GitHubChangeRequestErrorGHUnavailable = "gh_unavailable",
     GitHubChangeRequestErrorAuthRequired = "auth_required",
     GitHubChangeRequestErrorHostUnsupported = "host_unsupported",
     GitHubChangeRequestErrorOriginMissing = "origin_missing",
@@ -2908,7 +2899,9 @@ export class GitHubRepoCreateResult {
 }
 
 /**
- * GitHubRepoListResult represents the result of listing repositories
+ * GitHubRepoListResult reports whether the requested repository list is complete.
+ * On failure, Error describes the problem. RepoListAccessible keeps repositories
+ * from successful pages if a later page fails.
  */
 export class GitHubRepoListResult {
     "success": boolean;
@@ -3513,10 +3506,8 @@ export class LocalBinProgress {
 export class LocalBinStatus {
     "binRoot": string;
     "gitPath": string;
-    "ghPath": string;
     "lfsPath": string;
     "hasGit": boolean;
-    "hasGh": boolean;
     "hasLfs": boolean;
 
     /** Creates a new LocalBinStatus instance. */
@@ -3527,17 +3518,11 @@ export class LocalBinStatus {
         if (!("gitPath" in $$source)) {
             this["gitPath"] = "";
         }
-        if (!("ghPath" in $$source)) {
-            this["ghPath"] = "";
-        }
         if (!("lfsPath" in $$source)) {
             this["lfsPath"] = "";
         }
         if (!("hasGit" in $$source)) {
             this["hasGit"] = false;
-        }
-        if (!("hasGh" in $$source)) {
-            this["hasGh"] = false;
         }
         if (!("hasLfs" in $$source)) {
             this["hasLfs"] = false;
@@ -4828,7 +4813,7 @@ export class RepoLocalConfig {
 }
 
 /**
- * RepoNameCheckResult represents the result of checking if a repo name exists
+ * RepoNameCheckResult reports whether GitHub can see a repository with the given name.
  */
 export class RepoNameCheckResult {
     "exists": boolean;

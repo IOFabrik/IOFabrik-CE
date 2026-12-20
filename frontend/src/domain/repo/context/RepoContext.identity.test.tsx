@@ -15,8 +15,6 @@ const {
   GetMergeState,
   GetAuthenticatedUser,
   GetGitVersion,
-  IsGHInstalled,
-  GetGHVersion,
   AuthStatus,
   AuthLoginStart,
   AuthLoginCancel,
@@ -52,8 +50,6 @@ const {
   GetMergeState: vi.fn(),
   GetAuthenticatedUser: vi.fn(),
   GetGitVersion: vi.fn(),
-  IsGHInstalled: vi.fn(),
-  GetGHVersion: vi.fn(),
   AuthStatus: vi.fn(),
   AuthLoginStart: vi.fn(),
   AuthLoginCancel: vi.fn(),
@@ -101,8 +97,6 @@ vi.mock('../services/repo-queries', () => ({
   GetMergeState,
   GetAuthenticatedUser,
   GetGitVersion,
-  IsGHInstalled,
-  GetGHVersion,
   AuthStatus,
   RepoList: vi.fn(),
   ListUserOrganizations: vi.fn(),
@@ -131,7 +125,6 @@ vi.mock('../services/repo-commands', () => ({
   EnsureChangeRequestFileContent: vi.fn(),
   ReleaseChangeRequestReview: vi.fn(),
   RecoverChangeRequestReviews: vi.fn(),
-  AuthLogin: vi.fn(),
   AuthLoginStart,
   AuthLoginComplete: vi.fn(),
   AuthLoginCancel,
@@ -257,8 +250,6 @@ describe('RepoContext identity and GitHub authentication', () => {
     Branches.mockResolvedValue({ hasError: false, current: 'main', local: [], remote: [] });
     GetMergeState.mockResolvedValue({ inMerge: false, inRebase: false, hasConflicts: false });
     GetGitVersion.mockResolvedValue('2.45.0');
-    IsGHInstalled.mockResolvedValue(false);
-    GetGHVersion.mockResolvedValue('');
     AuthStatus.mockResolvedValue(null);
     GetAuthenticatedUser.mockReset().mockResolvedValue({ success: false });
     AuthLoginStart.mockReset();
@@ -338,6 +329,45 @@ describe('RepoContext identity and GitHub authentication', () => {
     expect(api!.previewNotification?.status).toBe('error');
   });
 
+  it('shows the retained remote and recovery instructions after a partial publish', async () => {
+    const error = "Check the app's repository access, then use Sync to share your work.";
+    GetRemotes.mockResolvedValue([]);
+    RepoCreateFromLocal.mockResolvedValueOnce({ success: false, repo: { fullName: 'team/project' }, error });
+    let api!: ReturnType<typeof useRepo>;
+    renderHarness(value => { api = value; });
+    await act(async () => { await api.openRepo('/tmp/repo'); });
+    expect(api.hasRemote).toBe(false);
+
+    GetRemotes.mockResolvedValue([{ name: 'origin', url: 'https://github.com/team/project.git' }]);
+    Status.mockClear();
+    await act(async () => {
+      expect(await api.publishToGitHub('project', '', true, 'team')).toMatchObject({ success: false, error });
+    });
+
+    expect(Status).toHaveBeenCalledWith('/tmp/repo');
+    expect(api.hasRemote).toBe(true);
+    expect(toastMocks.error).toHaveBeenCalledWith(error, expect.anything());
+  });
+
+  it('keeps the next project disconnected when an earlier GitHub setup finishes', async () => {
+    let finish!: (value: { success: boolean }) => void;
+    RepoCreateFromLocal.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    GetRemotes.mockResolvedValue([]);
+    DetectRepo.mockImplementation(async path => ({ path, isRepo: true, branch: 'main', hasError: false }));
+    let api!: ReturnType<typeof useRepo>;
+    renderHarness(value => { api = value; });
+    await act(async () => { await api.openRepo('/tmp/repo'); });
+    const setup = api.publishToGitHub('project', '', true);
+    await act(async () => { await api.openRepo('/tmp/other'); });
+    GetRemotes.mockImplementation(async path => path === '/tmp/repo' ? ['origin'] : []);
+    await act(async () => {
+      finish({ success: true });
+      await setup;
+    });
+    expect(api.repoPath).toBe('/tmp/other');
+    expect(api.hasRemote).toBe(false);
+  });
+
   it.each(['close', 'open', 'open-folder', 'close-after-bridge-error'])('changes project context without waiting for generation with %s', async action => {
     let finish!: (value: { success: boolean; error: string }) => void;
     GeneratePreview.mockReturnValue(new Promise(resolve => { finish = resolve; }));
@@ -405,7 +435,6 @@ describe('RepoContext identity and GitHub authentication', () => {
 
   it.each(['result', 'rejection'])('stops project creation before saving or publishing when settings fail (%s)', async (failure) => {
     const error = 'Could not prepare the project settings folder. Check the folder\'s permissions and try again.';
-    IsGHInstalled.mockResolvedValue(true);
     DetectRepo.mockResolvedValue({ path: '/tmp/new-project', isRepo: false, hasError: false });
     if (failure === 'result') {
       WriteRepoLocalConfig.mockResolvedValue({ success: false, error });
@@ -414,7 +443,7 @@ describe('RepoContext identity and GitHub authentication', () => {
     }
     let api: ReturnType<typeof useRepo> | null = null;
     renderHarness((value) => { api = value; });
-    await waitFor(() => expect(api?.gitInstalled && api?.lfsInstalled && api?.ghInstalled).toBe(true));
+    await waitFor(() => expect(api?.gitInstalled && api?.lfsInstalled).toBe(true));
     const onStepChange = vi.fn();
 
     await act(async () => {
@@ -689,7 +718,6 @@ describe('RepoContext identity and GitHub authentication', () => {
     ['Plant Engineer', 'Plant Engineer'],
     ['', 'engineer'],
   ])('suggests GitHub author details (%s) but waits for confirmation', async (name, expected) => {
-    IsGHInstalled.mockResolvedValue(true);
     AuthStatus.mockResolvedValue({ loggedIn: true, username: 'engineer' });
     GetAuthenticatedUser.mockResolvedValue({ success: true, user: { id: '123', login: 'engineer', name } });
     let api!: ReturnType<typeof useRepo>;
@@ -707,7 +735,6 @@ describe('RepoContext identity and GitHub authentication', () => {
   });
 
   it('preserves an existing identity when GitHub is connected', async () => {
-    IsGHInstalled.mockResolvedValue(true);
     AuthStatus.mockResolvedValue({ loggedIn: true, username: 'different-account' });
     GetUserProfile.mockResolvedValue({ name: 'Plant Engineer', email: 'plant@example.com' });
     let api!: ReturnType<typeof useRepo>;
@@ -722,7 +749,6 @@ describe('RepoContext identity and GitHub authentication', () => {
   });
 
   it('keeps manual entry available when GitHub profile lookup fails', async () => {
-    IsGHInstalled.mockResolvedValue(true);
     AuthStatus.mockResolvedValue({ loggedIn: true });
     GetAuthenticatedUser.mockRejectedValue(new Error('offline'));
     GetUserProfile.mockResolvedValue({ name: 'Configured name', email: '' });
@@ -849,7 +875,6 @@ describe('RepoContext identity and GitHub authentication', () => {
   });
 
   it.each(['settings', 'banner'])('keeps one authentication dialog when %s starts first', async (first) => {
-    IsGHInstalled.mockResolvedValue(true);
     AuthStatus.mockResolvedValue({ loggedIn: false, errorCode: 'auth_required' });
     let resolveStart!: (value: object) => void;
     AuthLoginStart.mockReturnValue(new Promise((resolve) => { resolveStart = resolve; }));
