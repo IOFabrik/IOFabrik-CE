@@ -74,6 +74,8 @@ function SidebarCommitPanel({
   const [pendingDiscard, setPendingDiscard] = useState<FileStatus | null>(null);
   const discardId = useId();
   const deletesFile = pendingDiscard?.status === FILE_STATUS.UNTRACKED;
+  // The comparison can show a new or renamed path that Git still treats as untracked.
+  const mayDeleteFile = pendingDiscard?.status === FILE_STATUS.ADDED || pendingDiscard?.status === FILE_STATUS.RENAMED;
   const discardLabel = deletesFile ? 'Delete file' : 'Discard changes';
   const descriptionKey = JSON.stringify([repoPath, currentBranch]);
   const restoredKey = useRef<string>();
@@ -354,9 +356,11 @@ function SidebarCommitPanel({
           >
             <AlertDialogHeader>
               <AlertDialogTitle id={discardId}>{discardLabel}?</AlertDialogTitle>
-              <AlertDialogDescription id={`${discardId}-description`}>
+              <AlertDialogDescription id={`${discardId}-description`} className="max-h-[50vh] overflow-y-auto">
                 {deletesFile ? 'This will permanently delete ' : 'This will discard unsaved changes to '}
-                <strong className="break-all">{pendingDiscard.path}</strong>. This cannot be undone.
+                <strong className="whitespace-pre-wrap break-all">{pendingDiscard.path}</strong>.{' '}
+                {mayDeleteFile && 'If Git doesn’t track this file, IOFabrik will permanently delete it. '}
+                This cannot be undone.
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>

@@ -145,6 +145,15 @@ describe('SidebarCommitPanel save workflow', () => {
     expect(screen.queryByRole('alertdialog')).toBeNull();
   });
 
+  it.each(['added', 'renamed'] as const)('warns about possible deletion for a file marked %s', async (status) => {
+    const path = 'line/Controller  1.ACD';
+    renderPanel({ changedFiles: [{ path, name: 'Controller  1.ACD', status }] });
+    fireEvent.click(screen.getByRole('button', { name: /Discard changes:/ }));
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog).toHaveAccessibleDescription(/If Git doesn’t track this file, IOFabrik will permanently delete it/);
+    expect(dialog.textContent).toContain(path);
+  });
+
   it.each([{ repoPath: '/another-project' }, { currentBranch: 'other' }])('dismisses the discard prompt on switching to %o', async (next) => {
     const { onDiscardFile, rerender } = renderPanel();
     fireEvent.click(screen.getByRole('button', { name: 'Discard changes: logic/valve.L5X' }));
