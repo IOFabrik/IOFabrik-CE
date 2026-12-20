@@ -73,12 +73,10 @@ function ExplorerView(): JSX.Element {
     hasRemote,
     sharedUpdateStatus,
     isOffline,
-    refreshRemotes,
     // GitHub state
     gitInstalled,
     lfsInstalled,
     isInstallingPackages,
-    ghInstalled,
     ghAuthStatus,
     startGitHubLogin,
     publishToGitHub,
@@ -183,15 +181,11 @@ function ExplorerView(): JSX.Element {
     
     setIsPublishing(true);
     try {
-      const result = await publishToGitHub(name, '', isPrivate, owner);
-      if (result.success) {
-        // Refresh remotes after successful publish
-        await refreshRemotes();
-      }
+      await publishToGitHub(name, '', isPrivate, owner);
     } finally {
       setIsPublishing(false);
     }
-  }, [repoPath, publishToGitHub, refreshRemotes]);
+  }, [repoPath, publishToGitHub]);
 
   const handleOpenCombineChanges = useCallback((): void => {
     if (reviewSession) openReview();
@@ -346,7 +340,6 @@ function ExplorerView(): JSX.Element {
         gitInstalled={gitInstalled}
         lfsInstalled={lfsInstalled}
         isInstallingPackages={isInstallingPackages}
-        ghInstalled={ghInstalled}
         ghAuthStatus={ghAuthStatus}
       />
     );

@@ -1,13 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AuthStatus, GetGHVersion, IsGHInstalled } from '../services/repo-queries';
+import { AuthStatus } from '../services/repo-queries';
 import type { GitHubAuthStatus } from '../context/RepoContext.types';
 
 const AUTH_CHECK_INTERVAL_MS = 10_000;
 
 /** Shared GitHub state for the app, including external login/logout and connectivity. */
 export function useGitHubAuthStatus() {
-  const [ghInstalled, setGhInstalled] = useState(false);
-  const [ghVersion, setGhVersion] = useState('');
   const [ghAuthStatus, setGhAuthStatus] = useState<GitHubAuthStatus | null>(null);
   const [isCheckingGhAuth, setIsCheckingGhAuth] = useState(false);
   const [isOffline, setIsOffline] = useState(() => navigator.onLine === false);
@@ -26,19 +24,8 @@ export function useGitHubAuthStatus() {
     checkingRef.current = true;
     setIsCheckingGhAuth(true);
     try {
-      const installed = await IsGHInstalled();
+      const status = await AuthStatus();
       if (request !== requestRef.current) return;
-      setGhInstalled(installed);
-      if (!installed) {
-        setGhVersion('');
-        setGhAuthStatus(null);
-        setIsOffline(false);
-        return;
-      }
-
-      const [version, status] = await Promise.all([GetGHVersion(), AuthStatus()]);
-      if (request !== requestRef.current) return;
-      setGhVersion(version);
       if (status?.errorCode === 'network_unavailable') {
         setIsOffline(true);
       } else if (status && (
@@ -98,7 +85,7 @@ export function useGitHubAuthStatus() {
   }, [checkGitHubAuth]);
 
   return {
-    ghInstalled, setGhInstalled, ghVersion, ghAuthStatus, isCheckingGhAuth,
+    ghAuthStatus, isCheckingGhAuth,
     isOffline, checkGitHubAuth, resetGitHubAuth,
   };
 }

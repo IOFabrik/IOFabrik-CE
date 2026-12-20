@@ -113,6 +113,31 @@ func TestRepositorySettingsServiceHiddenDirectory(t *testing.T) {
 	}
 }
 
+func TestHideIOFabrikDirectoryKeepsOpenedIdentity(t *testing.T) {
+	project, other := t.TempDir(), t.TempDir()
+	for _, root := range []string{project, other} {
+		if err := os.Mkdir(iofabrikDirPath(root), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Windows locks the open directory against rename. Change the meaning
+	// of the relative path while keeping the original handle open.
+	t.Chdir(project)
+	dir, err := os.OpenRoot(iofabrikDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dir.Close()
+	t.Chdir(other)
+	if err := hideIOFabrikDirectory(dir); err != nil {
+		t.Fatal(err)
+	}
+	if hiddenTestAttributes(t, iofabrikDirPath(project))&windows.FILE_ATTRIBUTE_HIDDEN == 0 ||
+		hiddenTestAttributes(t, iofabrikDirPath(other))&windows.FILE_ATTRIBUTE_HIDDEN != 0 {
+		t.Fatal("expected only the originally opened directory to be hidden")
+	}
+}
+
 func TestRepositorySettingsServiceUnhiddenDirectory(t *testing.T) {
 	repoPath := t.TempDir()
 	service := &RepositorySettingsService{}

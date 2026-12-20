@@ -363,7 +363,8 @@ func (s *IntegrationSessionService) applyReviewTree(session integrationSession, 
 	if err := s.validateReviewWrite(session); err != nil {
 		return err
 	}
-	if !draft.RunGit(repo, "read-tree", "-m", "-u", strings.TrimSpace(baseline.Stdout), destination).Success ||
+	// Updating the worktree can launch Git LFS to download a missing object.
+	if !draft.forGitOperation().RunGit(repo, "read-tree", "-m", "-u", strings.TrimSpace(baseline.Stdout), destination).Success ||
 		replaceFileAtomic(draft.indexFile, index) != nil {
 		return fmt.Errorf("Could not apply the file choices. Check the project and reopen the review.")
 	}

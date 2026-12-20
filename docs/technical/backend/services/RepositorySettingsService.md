@@ -64,8 +64,7 @@ Each operation must validate the refs and commits it needs. `fallbackBranch` and
 `fallbackStatus` describe the saved preference independently of the active source.
 Consumers classify the branch by identity and validate the requirements of each operation. The result no longer has the obsolete `mode` and universal `availability` fields.
 
-**Refresh default branch** runs discovery using
-`gh repo view <origin-repository> --json nameWithOwner,defaultBranchRef`.
+**Refresh default branch** queries the GitHub GraphQL API for `nameWithOwner` and `defaultBranchRef`.
 GitHub may return a canonical repository name after a rename or transfer. Discovery accepts that response and keeps the cache bound to the requested origin.
 Tool/authentication/network failures and malformed, missing, or invalid
 metadata retain the last successful same-origin identity. A valid response with

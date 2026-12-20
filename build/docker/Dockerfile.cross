@@ -185,6 +185,14 @@ if [ "$GOOS" = "windows" ]; then
     LDFLAGS="-s -w -H windowsgui"
 fi
 
+if [ -n "${IOFABRIK_GITHUB_APP_CLIENT_ID:-}" ]; then
+    LDFLAGS="$LDFLAGS -X iofabrik/services.GitHubAppClientID=$IOFABRIK_GITHUB_APP_CLIENT_ID"
+fi
+case "${IOFABRIK_GITHUB_OAUTH_CLIENT_ID:-}" in
+    ""|*[!A-Za-z0-9_]*) ;;
+    *) LDFLAGS="$LDFLAGS -X iofabrik/services.GitHubOAuthClientID=$IOFABRIK_GITHUB_OAUTH_CLIENT_ID" ;;
+esac
+
 go build -ldflags="$LDFLAGS" -o bin/${APP}-${GOOS}-${GOARCH}${EXT} .
 echo "Built: bin/${APP}-${GOOS}-${GOARCH}${EXT}"
 SCRIPT

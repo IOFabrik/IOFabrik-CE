@@ -99,6 +99,13 @@ func (r *CommandRunner) prepare(ctx context.Context, workDir, name string, args 
 		r.cancelGitProcessTree(cmd)
 	}
 	cmd.Env = buildCommandEnv(name)
+	if r.credentials != nil && r.credentials.usable && (name == GitPath() || name == "git") {
+		// Git and Git LFS transport tracing can log credentials.
+		for _, key := range []string{"GIT_TRACE_CURL", "GIT_CURL_VERBOSE", "GIT_TRACE", "GIT_TRANSFER_TRACE"} {
+			cmd.Env = removeEnvCaseInsensitive(cmd.Env, key)
+		}
+		cmd.Env = setEnvCaseInsensitive(cmd.Env, "GIT_TRACE_REDACT", "1")
+	}
 	if target := r.syncTransport; target != nil && (name == GitPath() || name == "git") {
 		cmd.Env = target.transportEnv(cmd.Env)
 	}
@@ -317,12 +324,6 @@ func (r *CommandRunner) RunGitWithStdin(repoPath string, stdinInput string, args
 	return r.RunWithStdin(repoPath, stdinInput, GitPath(), args...)
 }
 
-// RunGh is a convenience method for running gh CLI commands.
-// Uses the resolved gh binary when available, otherwise falls back to PATH.
-func (r *CommandRunner) RunGh(workDir string, args ...string) CommandResult {
-	return r.Run(workDir, GhPath(), args...)
-}
-
 // MustRunGit runs a git command and returns an error if it fails
 func (r *CommandRunner) MustRunGit(repoPath string, args ...string) (string, error) {
 	result := r.RunGit(repoPath, args...)
@@ -332,19 +333,6 @@ func (r *CommandRunner) MustRunGit(repoPath string, args ...string) (string, err
 			errMsg = result.Error
 		}
 		return "", fmt.Errorf("git %v failed: %s", args, errMsg)
-	}
-	return result.Stdout, nil
-}
-
-// MustRunGh runs a gh CLI command and returns an error if it fails
-func (r *CommandRunner) MustRunGh(workDir string, args ...string) (string, error) {
-	result := r.RunGh(workDir, args...)
-	if !result.Success {
-		errMsg := result.Stderr
-		if errMsg == "" {
-			errMsg = result.Error
-		}
-		return "", fmt.Errorf("gh %v failed: %s", args, errMsg)
 	}
 	return result.Stdout, nil
 }
@@ -463,7 +451,7 @@ func buildCommandEnv(commandPath string) []string {
 		addDir(dir)
 	}
 
-	// Ensure resolved git is discoverable for tools (like gh) that shell out to "git".
+	// Ensure tools such as Git LFS can find the resolved Git executable.
 	gitPath := GitPath()
 	if filepath.IsAbs(gitPath) {
 		gitDir := filepath.Dir(gitPath)
@@ -478,11 +466,6 @@ func buildCommandEnv(commandPath string) []string {
 			addDir(filepath.Join(gitRoot, "clangarm64", "bin"))
 			addDir(filepath.Join(gitRoot, "usr", "bin"))
 		}
-	}
-
-	ghPath := GhPath()
-	if filepath.IsAbs(ghPath) {
-		addDir(filepath.Dir(ghPath))
 	}
 
 	lfsPath := LfsPath()

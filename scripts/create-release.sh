@@ -45,7 +45,8 @@ else
 fi
 command -v powershell >/dev/null 2>&1 || die 'Windows PowerShell is required for Authenticode verification.'
 if $UPLOAD; then
-  command -v gh >/dev/null 2>&1 || die 'gh CLI is required for --upload.'
+  command -v go >/dev/null 2>&1 || die 'Go is required for --upload.'
+  [[ -n "${GITHUB_TOKEN:-}" ]] || die 'Set GITHUB_TOKEN to a maintainer token with Contents write access.'
 fi
 if [[ "$NOTES" == @* ]]; then
   [[ -f "${NOTES#@}" ]] || die "Release notes file not found: ${NOTES#@}"
@@ -74,8 +75,9 @@ if $UPLOAD; then
   NOTES_FILE="$(mktemp)"
   trap 'rm -f -- "$NOTES_FILE"' EXIT
   printf '%s\n' "$NOTES" > "$NOTES_FILE"
-  gh release create "v$VERSION" --repo IOFabrik/IOFabrik-CE \
-    --verify-tag --title "IOFabrik v$VERSION" --notes-file "$NOTES_FILE" \
-    "$OUTPUT_DIR/${ASSETS[0]}" "$OUTPUT_DIR/${ASSETS[1]}" "$OUTPUT_DIR/SHA256SUMS"
+  OUTPUT_PATH="$(cd -- "$OUTPUT_DIR" && pwd)"
+  go -C "$(windows_path "$SCRIPT_DIR/..")" run ./scripts/publish-release \
+    -version "$VERSION" -directory "$(windows_path "$OUTPUT_PATH")" \
+    -notes-file "$(windows_path "$NOTES_FILE")"
 fi
 printf 'Validated release v%s: %s\n' "$VERSION" "$OUTPUT_DIR"

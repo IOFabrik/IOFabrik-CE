@@ -44,7 +44,8 @@ function GitHubDeviceFlowModal({
   
   const [isWaiting, setIsWaiting] = useState(false);
   const [copied, setCopied] = useState(false);
-  const pollIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const cancellingRef = useRef(false);
 
   // Copy verification code
   const handleCopyCode = useCallback(async () => {
@@ -57,64 +58,54 @@ function GitHubDeviceFlowModal({
     }
   }, [userCode]);
 
-  // Stop polling
-  const stopPolling = useCallback(() => {
-    if (pollIntervalRef.current) {
-      clearInterval(pollIntervalRef.current);
-      pollIntervalRef.current = null;
-    }
-  }, []);
-
-  // Open GitHub and start polling
   const handleOpenGitHub = useCallback(async () => {
-    const didOpen = await openExternalUrl(verificationUrl, { allowHttpLocalhost: true });
+    const didOpen = await openExternalUrl(verificationUrl);
     if (!didOpen) {
-      console.error('Blocked unsafe GitHub verification URL:', verificationUrl);
+      setError('GitHub could not open. Close this window and try connecting again.');
       return;
     }
-
     setIsWaiting(true);
   }, [verificationUrl]);
 
-  // Poll for auth completion
   useEffect(() => {
-    if (!isWaiting || !open) {
-      stopPolling();
-      return;
-    }
-
-    pollIntervalRef.current = setInterval(async () => {
+    if (!isWaiting || !open) return;
+    let active = true;
+    const poll = async (): Promise<void> => {
       const result = await completeGitHubLogin();
-      if (result.success) {
-        stopPolling();
-        setIsWaiting(false);
-        onComplete();
+      if (!active || cancellingRef.current) return;
+      if (result.pending) {
+        timer = window.setTimeout(() => void poll(), AUTH_POLL_INTERVAL);
+        return;
       }
-    }, AUTH_POLL_INTERVAL);
-
-    return () => stopPolling();
-  }, [isWaiting, open, completeGitHubLogin, stopPolling, onComplete]);
-
-  // Cleanup on unmount
-  useEffect(() => {
-    return () => stopPolling();
-  }, [stopPolling]);
-
-  // Reset state when modal opens
-  useEffect(() => {
-    if (open) {
       setIsWaiting(false);
-      setCopied(false);
-    }
+      if (result.success) {
+        onComplete();
+      } else {
+        setError(result.error || 'GitHub sign-in did not finish. Close this window and try connecting again.');
+      }
+    };
+    let timer = window.setTimeout(() => void poll(), AUTH_POLL_INTERVAL);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [isWaiting, open, completeGitHubLogin, onComplete]);
+
+  useEffect(() => {
+    if (!open) return;
+    cancellingRef.current = false;
+    setIsWaiting(false);
+    setCopied(false);
+    setError(null);
   }, [open]);
 
-  // Cancel device flow
   const handleCancelFlow = useCallback(async () => {
-    stopPolling();
-    await cancelGitHubLogin();
+    if (cancellingRef.current) return;
+    cancellingRef.current = true;
     setIsWaiting(false);
+    await cancelGitHubLogin();
     onOpenChange(false);
-  }, [cancelGitHubLogin, stopPolling, onOpenChange]);
+  }, [cancelGitHubLogin, onOpenChange]);
 
   const handleDialogOpenChange = useCallback((nextOpen: boolean): void => {
     if (nextOpen) {
@@ -169,22 +160,25 @@ function GitHubDeviceFlowModal({
               </div>
             )}
 
-            <p className="text-sm">
-              {isWaiting 
-                ? 'This window will close automatically once you sign in.'
-                : 'Click below to open GitHub, then paste the code.'
-              }
-            </p>
+            {error ? (
+              <p role="alert" className="text-sm text-red-400">{error}</p>
+            ) : (
+              <p className="text-sm">
+                {isWaiting
+                  ? 'This window will close automatically once you sign in.'
+                  : 'Click below to open GitHub, then paste the code.'}
+              </p>
+            )}
           </AlertDialogDescription>
         </AlertDialogHeader>
         
         <AlertDialogFooter className="flex-col sm:flex-row gap-2">
-          <AlertDialogCancel className="w-full sm:w-auto">Cancel</AlertDialogCancel>
+          <AlertDialogCancel className="w-full sm:w-auto">{error ? 'Close' : 'Cancel'}</AlertDialogCancel>
           <AlertDialogAction
             variant="default"
             onClick={handleOpenGitHubAction}
             className="w-full sm:w-auto"
-            disabled={isWaiting}
+            disabled={isWaiting || Boolean(error)}
           >
             {isWaiting ? (
               <>
