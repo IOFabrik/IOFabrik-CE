@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { CodeXml, FileDiff, FolderTree, Github, LogOut, Monitor, RefreshCw, Settings, UserRound } from 'lucide-react';
+import { FolderTree, Github, LogOut, Monitor, RefreshCw, Settings, UserRound } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAuth, useLayout, useRepo, type Theme } from '../../../context';
 import { ICON_SIZES } from '../../../shared/constants';
@@ -162,10 +162,10 @@ export default function AppSettingsMenu() {
             </DropdownMenuPortal>
           </DropdownMenuSub>
           <DropdownMenuCheckboxItem
-            indicator="switch" checked={showChangeRequestPreviewFiles} disabled={!layoutReady || savingPreview}
+            checked={showChangeRequestPreviewFiles} disabled={!layoutReady || savingPreview}
             onSelect={event => event.preventDefault()} onCheckedChange={changePreview}
           >
-            <FileDiff /> Show ACD preview changes
+            Show ACD preview changes
           </DropdownMenuCheckboxItem>
           <DropdownMenuSeparator />
           <DropdownMenuItem onSelect={() => openDialog('identity')}><UserRound /> Git identity…</DropdownMenuItem>
@@ -189,10 +189,10 @@ export default function AppSettingsMenu() {
             </DropdownMenuItem>
           )}
           <DropdownMenuCheckboxItem
-            indicator="switch" checked={developerModeEnabled} disabled={!layoutReady || debugSettingsBusy}
+            checked={developerModeEnabled} disabled={!layoutReady || debugSettingsBusy}
             onSelect={event => event.preventDefault()} onCheckedChange={changeDeveloperMode}
           >
-            <CodeXml /> Developer Mode
+            Developer Mode
           </DropdownMenuCheckboxItem>
           {developerModeEnabled && (
             <DropdownMenuItem disabled={debugSettingsBusy} onSelect={() => openDialog('paths')}><FolderTree /> Data paths…</DropdownMenuItem>

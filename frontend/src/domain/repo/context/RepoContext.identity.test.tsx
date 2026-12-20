@@ -199,7 +199,7 @@ import { LayoutProvider } from '../../../context/LayoutContext';
 import AppSettingsMenu from '../../../features/settings/components/AppSettingsMenu';
 import GitHubStatusBanner from '../../../widgets/layout/GitHubStatusBanner';
 import { GetProjectDefaultBranch, RefreshProjectDefaultBranch, SetProjectDefaultBranch } from '../../../../bindings/iofabrik/services/repositorysettingsservice';
-import { AuthLoginComplete, AuthLogout, CheckoutBranch, DeleteBranch, DiscardAll, DiscardPreview, RenameBranch, StashAndSwitchBranch } from '../services/repo-commands';
+import { CheckoutBranch, DeleteBranch, DiscardAll, DiscardPreview, RenameBranch, StashAndSwitchBranch } from '../services/repo-commands';
 import { ProjectDefaultBranchIdentity, ProjectDefaultBranchResult } from '../../../../bindings/iofabrik/services/models';
 
 vi.mock('../../../../bindings/iofabrik/services/appupdateservice', () => ({
@@ -877,42 +877,6 @@ describe('RepoContext identity and GitHub authentication', () => {
       await expect(api!.startGitHubLogin()).resolves.toMatchObject({ success: true, userCode: 'RETRY-1234' });
     });
     expect(AuthLoginStart).toHaveBeenCalledTimes(2);
-  });
-
-  it('refreshes project identity after successful and potentially partial global writes', async () => {
-    let api!: ReturnType<typeof useRepo>;
-    renderHarness(value => { api = value; });
-    const profile = { name: 'Engineer', email: 'engineer@example.org' };
-    SetUserProfile.mockResolvedValueOnce({ success: false });
-    await act(async () => { await api.saveGitIdentity('', profile); });
-    expect(api.gitIdentityRevision).toBe(1);
-    SetUserProfile.mockRejectedValueOnce(new Error('bridge failure'));
-    await act(async () => { await expect(api.saveGitIdentity('', profile)).rejects.toThrow('bridge failure'); });
-    expect(api.gitIdentityRevision).toBe(2);
-    await act(async () => { await api.saveGitIdentity('', profile); });
-    expect(SetUserProfile).toHaveBeenLastCalledWith('', profile, true);
-    expect(api.gitIdentityRevision).toBe(3);
-  });
-
-  it('hides bridge details when GitHub verification fails', async () => {
-    vi.mocked(AuthLoginComplete).mockRejectedValueOnce(new Error('private data'));
-    let api!: ReturnType<typeof useRepo>;
-    renderHarness(value => { api = value; });
-    await act(async () => { await expect(api.completeGitHubLogin()).resolves.toEqual({ success: false }); });
-  });
-
-  it('keeps the connected account after a failed disconnect and refreshes it after retry', async () => {
-    AuthStatus.mockResolvedValue({ loggedIn: true, username: 'alex' });
-    vi.mocked(AuthLogout).mockRejectedValueOnce(new Error('private data')).mockResolvedValueOnce({ success: true });
-    let api!: ReturnType<typeof useRepo>;
-    renderHarness((value) => { api = value; });
-    await waitFor(() => expect(api.ghAuthStatus?.loggedIn).toBe(true));
-    await expect(api.logoutGitHub()).resolves.toEqual({ success: false });
-    expect(api.ghAuthStatus?.username).toBe('alex');
-    expect(toastMocks.error).not.toHaveBeenCalled();
-    AuthStatus.mockResolvedValue({ loggedIn: false });
-    await act(async () => { await api.logoutGitHub(); });
-    expect(api.ghAuthStatus?.loggedIn).toBe(false);
   });
 
   it.each(['settings', 'banner'])('keeps one authentication dialog when %s starts first', async (first) => {

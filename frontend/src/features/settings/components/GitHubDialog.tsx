@@ -11,18 +11,18 @@ import { useGitHubDeviceFlow } from '../../auth/hooks/useGitHubDeviceFlow';
 export default function GitHubDialog({ onClose }: { onClose: () => void }): JSX.Element {
   const { ghAuthStatus, isCheckingGhAuth, isOffline, checkGitHubAuth, logoutGitHub } = useRepo();
   const account = ghAuthStatus?.loggedIn ? ghAuthStatus.username || 'GitHub' : null;
-  const [error, setError] = useState<{ account: string | null; message: string } | null>(null);
+  const [error, setError] = useState('');
   const [disconnectAccount, setDisconnectAccount] = useState<string | null>(null);
   const [disconnecting, setDisconnecting] = useState(false);
   const cancelDisconnect = useCallback(() => setDisconnectAccount(null), []);
   const { deviceFlow, isStarting, startDeviceFlow, closeDeviceFlow, handleDeviceFlowOpenChange } =
-    useGitHubDeviceFlow({ onStartError: message => setError({ account, message }) });
+    useGitHubDeviceFlow({ onStartError: setError });
 
   // External sign-in changes invalidate prompts and failures for the previous account.
   useEffect(() => {
     if (!disconnecting && disconnectAccount && disconnectAccount !== account) setDisconnectAccount(null);
-    if (error && error.account !== account) setError(null);
-  }, [account, disconnectAccount, disconnecting, error]);
+    if (account) setError('');
+  }, [account, disconnectAccount, disconnecting]);
 
   if (deviceFlow.isOpen) {
     return (
@@ -50,8 +50,7 @@ export default function GitHubDialog({ onClose }: { onClose: () => void }): JSX.
             <AlertDialogCancel disabled={disconnecting}>Cancel</AlertDialogCancel>
             <AlertDialogAction loading={disconnecting} onClick={async () => {
               setDisconnecting(true);
-              const result = await logoutGitHub();
-              if (!result.success) setError({ account, message: result.error || 'Could not disconnect GitHub. Try again.' });
+              await logoutGitHub();
               setDisconnecting(false);
             }}>
               {disconnecting ? 'Disconnecting…' : 'Disconnect'}
@@ -77,16 +76,16 @@ export default function GitHubDialog({ onClose }: { onClose: () => void }): JSX.
         <DialogHeader>
           <DialogTitle id="github-title">GitHub</DialogTitle>
           <DialogDescription className="break-words">{status}</DialogDescription>
-          {error && error.account === account && <p role="alert" className="text-sm text-red-600 dark:text-red-400">{error.message}</p>}
+          {!account && error && <p role="alert" className="text-sm text-red-600 dark:text-red-400">{error}</p>}
         </DialogHeader>
         <DialogFooter>
           <Button variant="secondary" disabled={isStarting} onClick={onClose}>Close</Button>
           {account ? (
-            <Button variant="outline" disabled={isStarting} onClick={() => { setError(null); setDisconnectAccount(account); }}>Disconnect…</Button>
+            <Button variant="outline" disabled={isStarting} onClick={() => setDisconnectAccount(account)}>Disconnect…</Button>
           ) : !ghAuthStatus ? (
             <Button loading={isCheckingGhAuth} disabled={isOffline} onClick={checkGitHubAuth}>Try again</Button>
           ) : (
-            <Button loading={isStarting} disabled={isOffline} onClick={() => { setError(null); void startDeviceFlow(); }}>
+            <Button loading={isStarting} disabled={isOffline} onClick={() => { setError(''); void startDeviceFlow(); }}>
               {isStarting ? 'Connecting...' : 'Connect'}
             </Button>
           )}

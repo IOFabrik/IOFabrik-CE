@@ -129,7 +129,7 @@ frontend/src/
 │   ├── auth/context/AuthContext.test.tsx
 │   └── repo/context/RepoContext.identity.test.tsx
 ├── features/
-│   └── settings/components/AppSettingsMenu.test.tsx
+│   └── auth/components/LoginView.test.tsx
 └── viewers/
     ├── registry/viewer-registry.test.ts
     └── components/shared/ViewerRenderer.test.tsx

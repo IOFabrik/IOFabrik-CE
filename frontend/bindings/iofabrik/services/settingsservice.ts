@@ -108,13 +108,6 @@ export function SetApp(app: application$0.App | null): $CancellablePromise<void>
 }
 
 /**
- * SetDeveloperModeEnabled changes Developer Mode without replacing project or layout settings.
- */
-export function SetDeveloperModeEnabled(enabled: boolean): $CancellablePromise<void> {
-    return $Call.ByID(3665056819, enabled);
-}
-
-/**
  * SetShowChangeRequestPreviewFiles updates the file-list preference for Change Requests.
  */
 export function SetShowChangeRequestPreviewFiles(show: boolean): $CancellablePromise<void> {

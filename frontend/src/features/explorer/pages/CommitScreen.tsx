@@ -3,7 +3,7 @@
  * Shows commit message input and changed files table.
  * Features a split button for "Branch and Save" with dropdown for "Save on master".
  */
-import { memo, useState, useCallback, type CSSProperties, type ChangeEvent, type KeyboardEvent } from 'react';
+import { memo, useState, useCallback, useEffect, type CSSProperties, type ChangeEvent, type KeyboardEvent } from 'react';
 import {
   FileText,
   RefreshCw,
@@ -22,7 +22,7 @@ import {
 
 import { RewindConfirmModal } from '../../../widgets/layout';
 import LFSAutoTrackModal from '../components/LFSAutoTrackModal';
-import { useBranchAuthor } from '../hooks/useBranchAuthor';
+import { GetUserProfile } from '../../../../bindings/iofabrik/services/settingsservice';
 import { useLfsAutoTrackBeforeSave } from '../hooks/useLfsAutoTrackBeforeSave';
 import type { FileStatus } from '../../../context';
 
@@ -138,7 +138,7 @@ function CommitScreen({
   const [showRewindModal, setShowRewindModal] = useState(false);
   const [showBranchInput, setShowBranchInput] = useState(false);
   const [branchName, setBranchName] = useState('');
-  const author = useBranchAuthor(repoPath);
+  const [defaultBranchName, setDefaultBranchName] = useState('');
 
   const {
     modalOpen: showAutoTrackModal,
@@ -154,6 +154,23 @@ function CommitScreen({
     repoPath,
     changedFiles,
   });
+
+  // Fetch user profile for default branch name
+  useEffect(() => {
+    const fetchDefaults = async (): Promise<void> => {
+      try {
+        const profile = await GetUserProfile(repoPath || '');
+        const defaultName = generateDefaultBranchName(
+          profile?.email || profile?.name
+        );
+        setDefaultBranchName(defaultName);
+      } catch (err) {
+        console.error('Failed to fetch defaults for branch name:', err);
+        setDefaultBranchName('feature/changes');
+      }
+    };
+    fetchDefaults();
+  }, [repoPath]);
 
   const handleMessageChange = useCallback((e: ChangeEvent<HTMLTextAreaElement>): void => {
     setMessage(e.target.value);
@@ -206,8 +223,8 @@ function CommitScreen({
   // Branch and Save handlers
   const handleBranchAndSaveClick = useCallback((): void => {
     setShowBranchInput(true);
-    setBranchName(generateDefaultBranchName(author));
-  }, [author]);
+    setBranchName(defaultBranchName);
+  }, [defaultBranchName]);
 
   const handleBranchNameChange = useCallback((e: ChangeEvent<HTMLInputElement>): void => {
     setBranchName(e.target.value);

@@ -6,7 +6,7 @@ import DebugPage from '../../debug/pages/DebugPage';
 
 const settings = vi.hoisted(() => ({
   GetAppSettings: vi.fn(),
-  SetDeveloperModeEnabled: vi.fn(),
+  SaveAppSettings: vi.fn(),
   GetDataLocations: vi.fn(),
   GetUserProfile: vi.fn(),
   SetShowChangeRequestPreviewFiles: vi.fn(),
@@ -109,7 +109,7 @@ describe('App settings', () => {
 
   it('loads data paths only on request after Developer Mode is saved', async () => {
     settings.GetDataLocations.mockResolvedValue({ logsDir: '/local/logs' });
-    settings.SetDeveloperModeEnabled.mockRejectedValueOnce(new Error('disk'));
+    settings.SaveAppSettings.mockRejectedValueOnce(new Error('disk'));
     await openMenu();
     fireEvent.click(developer());
     await waitFor(() => expect(error).toHaveBeenCalledWith(expect.stringContaining('Developer Mode')));
@@ -137,7 +137,7 @@ describe('App settings', () => {
     await act(async () => finish(true));
     expect(screen.getByLabelText('Name')).toHaveValue('New name');
     expect(screen.queryByRole('alertdialog')).toBeNull();
-    expect(settings.SetDeveloperModeEnabled).not.toHaveBeenCalled();
+    expect(settings.SaveAppSettings).not.toHaveBeenCalled();
   });
 
   it('blocks starting debug logging while Developer Mode is being disabled', async () => {
@@ -145,12 +145,12 @@ describe('App settings', () => {
     debug.IsEnabled.mockResolvedValue(false);
     debug.GetStats.mockResolvedValue({ totalEntries: 0 });
     let finish!: () => void;
-    settings.SetDeveloperModeEnabled.mockReturnValue(new Promise<void>(resolve => { finish = resolve; }));
+    settings.SaveAppSettings.mockReturnValue(new Promise<void>(resolve => { finish = resolve; }));
     render(<LayoutProvider><AppSettingsMenu /><DebugPage /></LayoutProvider>);
     fireEvent.contextMenu(gear());
     await waitFor(() => expect(developer()).toBeChecked());
     fireEvent.click(developer());
-    await waitFor(() => expect(settings.SetDeveloperModeEnabled).toHaveBeenCalledOnce());
+    await waitFor(() => expect(settings.SaveAppSettings).toHaveBeenCalledOnce());
     fireEvent.keyDown(developer(), { key: 'Escape' });
     const logging = screen.getByRole('switch', { name: 'Toggle debug logging' });
     expect(logging).toBeDisabled();
@@ -166,7 +166,8 @@ describe('App settings', () => {
     debug.GetStats.mockResolvedValue({ totalEntries: 0 });
     let fail!: (reason: Error) => void;
     debug.GetLogs.mockReturnValue(new Promise((_resolve, reject) => { fail = reject; }));
-    render(<LayoutProvider><AppSettingsMenu /><DebugPage /></LayoutProvider>);
+    // Let the page finish its initial logging check before starting a new session.
+    await act(async () => { render(<LayoutProvider><AppSettingsMenu /><DebugPage /></LayoutProvider>); });
     const logging = screen.getByRole('switch', { name: 'Toggle debug logging' });
     fireEvent.click(logging);
     await waitFor(() => expect(debug.GetLogs).toHaveBeenCalledOnce());
@@ -186,7 +187,7 @@ describe('App settings', () => {
     fireEvent.click(developer());
     fireEvent.click(await screen.findByText('Keep Developer Mode on'));
     expect(debug.SetEnabled).not.toHaveBeenCalled();
-    expect(settings.SetDeveloperModeEnabled).not.toHaveBeenCalled();
+    expect(settings.SaveAppSettings).not.toHaveBeenCalled();
     for (const attempt of [1, 2]) {
       fireEvent.contextMenu(gear());
       expect(developer()).toBeChecked();
@@ -194,9 +195,9 @@ describe('App settings', () => {
       fireEvent.click(await screen.findByText('Stop logging and disable'));
       await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
       expect(debug.SetEnabled).toHaveBeenCalledWith(false);
-      expect(settings.SetDeveloperModeEnabled).toHaveBeenCalledTimes(attempt - 1);
+      expect(settings.SaveAppSettings).toHaveBeenCalledTimes(attempt - 1);
     }
-    expect(settings.SetDeveloperModeEnabled).toHaveBeenCalledWith(false);
+    expect(settings.SaveAppSettings).toHaveBeenCalledWith(expect.objectContaining({ developerModeEnabled: false }));
   });
 
   it('opens global identity and GitHub controls without exposing inactive accounts', async () => {

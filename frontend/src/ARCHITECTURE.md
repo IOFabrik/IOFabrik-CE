@@ -59,7 +59,7 @@ src/
 │       └── services/             # LFS auto-track, domain services
 │
 ├── features/                     # User-facing feature modules
-│   ├── auth/components/          # GitHubDeviceFlowModal
+│   ├── auth/components/          # LoginView, GitHubDeviceFlowModal
 │   ├── debug/{components,pages}/ # Debug logging UI
 │   ├── explorer/                 # File explorer, commit, sync workflows
 │   │   ├── components/           # ExplorerView, FileBrowser, DiffViewer, etc.
@@ -68,6 +68,7 @@ src/
 │   ├── history/{components,pages,utils}/ # Commit history, git graph
 │   ├── integration/              # One project snapshot for Sync and Restore
 │   ├── merge/components/         # Isolated local Merge review
+│   ├── profile/{components,pages}/ # User profile
 │   ├── repo-settings/            # Per-repo settings (branches, LFS, perf)
 │   │   ├── components/hooks/pages/panels/
 │   ├── settings/components/      # App settings menu and dialogs
@@ -77,7 +78,7 @@ src/
 │
 ├── shared/                       # Cross-cutting reusable code
 │   ├── constants/                # VIEWS, ICON_SIZES, FILE_STATUS, file-types
-│   ├── hooks/                    # useWindowSize, useTheme
+│   ├── hooks/                    # useWindowSize, useLoginTheme
 │   ├── runtime/                  # Wails wrappers (events.ts, browser.ts)
 │   ├── test/                     # Shared test utilities
 │   ├── ui/                       # shadcn-style Radix primitives + common components

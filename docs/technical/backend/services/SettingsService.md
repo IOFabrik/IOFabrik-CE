@@ -1,6 +1,6 @@
 # SettingsService
 
-`services/settings_service.go` manages recent folders, Developer Mode, ACD preview visibility, and Git identity. [RepositorySettingsService](RepositorySettingsService.md) manages settings for individual repositories.
+`services/settings_service.go` manages app preferences, recent folders, and Git identity. The **App settings** menu stores the active theme in local storage under `iofabrik_theme`. [RepositorySettingsService](RepositorySettingsService.md) manages settings for individual repositories.
 
 ## Constructor
 
@@ -17,27 +17,24 @@ func NewSettingsService() *SettingsService {
 
 ## App settings
 
-The service stores app settings at `<config>/settings.json`. The [theme hook](../../../../frontend/src/shared/hooks/useTheme.ts) stores the active theme in local storage under `iofabrik_theme` and migrates the old `cz_theme` key. The JSON file retains its legacy `theme` field for compatibility.
+The service stores app settings at `<config>/settings.json`:
 
 ```go
 type AppSettings struct {
-	OnboardingStatus              string   `json:"onboardingStatus"` // empty (first launch), active, paused
-	OnboardingTipsSeen            []string `json:"onboardingTipsSeen"`
-	Theme                         string   `json:"theme"` // Legacy field
-	LastRepoPath                  string   `json:"lastRepoPath"`
-	RecentFolders                 []string `json:"recentFolders"`
-	DeveloperModeEnabled          bool     `json:"developerModeEnabled"`
-	TimelineHeight                int      `json:"timelineHeight"` // Explorer Timeline height in pixels
-	ShowChangeRequestPreviewFiles bool     `json:"showChangeRequestPreviewFiles"`
+	OnboardingStatus     string   `json:"onboardingStatus"` // empty (first launch), active, paused
+	OnboardingTipsSeen   []string `json:"onboardingTipsSeen"`
+	Theme                string   `json:"theme"`                // "dark", "light", "system"
+	LastRepoPath         string   `json:"lastRepoPath"`         // Last opened repository path
+	RecentFolders        []string `json:"recentFolders"`        // Recently opened folders (max 10)
+	DeveloperModeEnabled bool     `json:"developerModeEnabled"` // Show internal developer tools and diagnostics
+	TimelineHeight       int      `json:"timelineHeight"`       // Preferred Explorer Timeline height in pixels
 }
 ```
 
 | Method | Purpose |
 |--------|---------|
 | `GetAppSettings()` | Load app preferences |
-| `SaveAppSettings(settings)` | Save a snapshot, preserving both menu switches |
-| `SetDeveloperModeEnabled(enabled)` | Update Developer Mode |
-| `SetShowChangeRequestPreviewFiles(show)` | Update ACD preview visibility |
+| `SaveAppSettings(settings)` | Write app preferences |
 | `GetDataLocations()` | Return the resolved storage paths |
 
 ## Recent folders
@@ -52,7 +49,7 @@ The recent-folders list holds up to 10 entries. Adding an existing folder moves 
 
 ## Git identity
 
-The service writes Git's `user.name` and `user.email` separately. If the second write fails, Git keeps the new name. After each save attempt, open project views refresh the effective identity, including any repository overrides.
+The service reads and writes Git's `user.name` and `user.email` settings:
 
 ```go
 type UserProfile struct {
@@ -98,7 +95,7 @@ wg.Wait()
 ```
 
 Application updates are coordinated by [AppUpdateService](AppUpdateService.md).
-The **App settings** menu shows the current version and **Check for updates** on production Windows x64 builds. Update download preferences and skipped versions are not persisted in settings.
+The **App settings** menu shows the current version and offers **Check for updates** on production Windows builds. Update download preferences and skipped versions are not persisted in settings.
 
 ---
 

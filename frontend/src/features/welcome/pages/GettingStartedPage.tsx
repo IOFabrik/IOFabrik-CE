@@ -14,7 +14,7 @@ import NewProjectPage from './NewProjectPage';
 function GettingStartedPage(): JSX.Element {
   const { setActiveView, updateOnboarding } = useLayout();
   const {
-    repoPath, repoInfo, commits, openRepo, createProject, configureGitIdentity, gitIdentityRevision,
+    repoPath, repoInfo, commits, openRepo, createProject, configureGitIdentity,
     gitInstalled, lfsInstalled, ghAuthStatus, isCheckingGhAuth,
     installRequiredPackages, isInstallingPackages, operationInProgress,
     hasRemote, publishToGitHub, loadUserOrganizations,
@@ -45,7 +45,7 @@ function GettingStartedPage(): JSX.Element {
       if (!cancelled) setError('Could not check project setup. Check the project folder and retry.');
     });
     return () => { cancelled = true; };
-  }, [repoPath, repoInfo?.isRepo, commits[0]?.hash, check, gitIdentityRevision]);
+  }, [repoPath, repoInfo?.isRepo, commits[0]?.hash, check]);
 
   const run = useCallback(async (action: () => Promise<void>) => {
     setBusy(true);

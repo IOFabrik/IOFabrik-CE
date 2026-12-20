@@ -4,7 +4,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { layoutStore, integrationStore, repoStore } = vi.hoisted(() => ({
   repoStore: {
-    gitIdentityRevision: 0,
     projectDefaultBranch: { identity: 'known', effectiveBranch: 'main' } as { identity: string; effectiveBranch: string } | null,
     refreshProjectDefaultBranch: vi.fn(),
     operationLabel: null as string | null,
@@ -54,7 +53,6 @@ vi.mock('../../../../bindings/iofabrik/services/settingsservice', () => ({
 vi.mock('../../../widgets/layout', () => ({ RewindConfirmModal: () => null }));
 
 import SidebarCommitPanel from './SidebarCommitPanel';
-import { GetUserProfile } from '../../../../bindings/iofabrik/services/settingsservice';
 import type { FileStatus } from '../../../context';
 
 function renderPanel({
@@ -202,7 +200,7 @@ describe('SidebarCommitPanel save workflow', () => {
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save Changes' })); });
     expect(other.onCommit).toHaveBeenCalledWith('Adjust feed timing', false, ['logic/valve.L5X']);
     other.unmount();
-    await act(async () => { renderPanel(); });
+    renderPanel();
     expect(description()).toHaveValue('');
   });
 
@@ -216,28 +214,28 @@ describe('SidebarCommitPanel save workflow', () => {
     expect(integrationStore.current.refresh).toHaveBeenCalledTimes(1);
   });
 
-  it('has no conflict-check option on the main branch', async () => {
-    await act(async () => { renderPanel({ currentBranch: 'main' }); });
+  it('has no conflict-check option on the main branch', () => {
+    renderPanel({ currentBranch: 'main' });
 
     expect(screen.queryByRole('checkbox', { name: 'Check for conflicts' })).not.toBeInTheDocument();
   });
 
-  it('disables save controls while Sync needs attention', async () => {
+  it('disables save controls while Sync needs attention', () => {
     integrationStore.current = {
       ...integrationStore.current,
       isSaveBlocked: true,
     };
-    await act(async () => { renderPanel(); });
+    renderPanel();
 
     expect(screen.getByRole('button', { name: 'Save Changes' })).toBeDisabled();
   });
 
-  it('disables save controls while a Sync review action is running', async () => {
+  it('disables save controls while a Sync review action is running', () => {
     integrationStore.current = {
       ...integrationStore.current,
       isBusy: true,
     };
-    await act(async () => { renderPanel(); });
+    renderPanel();
 
     expect(screen.getByRole('button', { name: 'Save Changes' })).toBeDisabled();
   });
@@ -383,20 +381,6 @@ describe('SidebarCommitPanel save workflow', () => {
     expect(reopened.onCommit).toHaveBeenCalledExactlyOnceWith('Update valve timing', false, ['logic/valve.L5X']);
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
   });
-  it('uses the refreshed project author for Branch and save without losing the message', async () => {
-    const { rerender, onBranchAndCommit } = renderPanel({ currentBranch: 'main', repoPath: '/plant' });
-    const message = screen.getByPlaceholderText('Describe changes...');
-    fireEvent.change(message, { target: { value: 'Adjust timer' } });
-    vi.mocked(GetUserProfile).mockResolvedValueOnce({ name: 'Local', email: 'local@example.org' });
-    repoStore.gitIdentityRevision++;
-    await act(async () => rerender());
-    expect(GetUserProfile).toHaveBeenLastCalledWith('/plant');
-    expect(message).toHaveValue('Adjust timer');
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save Changes' })); });
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Confirm' })); });
-    expect(onBranchAndCommit).toHaveBeenCalledWith(expect.stringMatching(/^@local-/), 'Adjust timer', ['logic/valve.L5X']);
-  });
-
   it.each([false, true])('can save on a new work branch with unknown default, first Save: %s', async (isFirstSave) => {
     repoStore.projectDefaultBranch = { identity: 'unknown', effectiveBranch: '' };
     const { onCommit, onBranchAndCommit } = renderPanel({ currentBranch: 'Imported', isFirstSave });
@@ -487,9 +471,9 @@ describe('SidebarCommitPanel save workflow', () => {
     { path: 'one.txt', name: 'one.txt', status: 'modified' },
     { path: 'two.txt', name: 'two.txt', status: 'added' },
   ];
-  it('shows the current operation while Save is running', async () => {
+  it('shows the current operation while Save is running', () => {
     repoStore.operationLabel = 'Saving changes…';
-    await act(async () => { renderPanel({ isCommitting: true }); });
+    renderPanel({ isCommitting: true });
     expect(screen.getByRole('status')).toHaveTextContent(repoStore.operationLabel);
     expect(screen.getByRole('button', { name: 'Save Changes' })).toBeDisabled();
     repoStore.operationLabel = null;

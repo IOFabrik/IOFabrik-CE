@@ -82,7 +82,7 @@ state separately from repository state.
 | Sidebar and Timeline | Collapse state, sidebar width, and Timeline height |
 | Explorer tabs | Open tabs, active tab, and the combine-changes modal |
 | Appearance | Light, dark, or system theme |
-| Onboarding | Getting started progress and seen tips |
+| Account and onboarding | Account dialog, Getting started progress, and seen tips |
 | Project creation | Prefilled folder path |
 
 The sidebar starts at 400 pixels wide. `Sidebar.tsx` constrains resizing to

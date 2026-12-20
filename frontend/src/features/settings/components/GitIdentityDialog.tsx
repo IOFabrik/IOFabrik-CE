@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import type { UserProfile } from '../../../../bindings/iofabrik/services/models';
-import { GetUserProfile } from '../../../../bindings/iofabrik/services/settingsservice';
-import { useRepo } from '../../../context';
+import { GetUserProfile, SetUserProfile } from '../../../../bindings/iofabrik/services/settingsservice';
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
   AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, Button, Dialog, DialogContent,
@@ -9,7 +8,6 @@ import {
 } from '../../../shared/ui';
 
 export default function GitIdentityDialog({ onClose }: { onClose: () => void }): JSX.Element {
-  const { saveGitIdentity } = useRepo();
   const [original, setOriginal] = useState<UserProfile | null>(null);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -45,7 +43,7 @@ export default function GitIdentityDialog({ onClose }: { onClose: () => void }):
     setSaving(true);
     setError('');
     try {
-      const result = await saveGitIdentity('', { name: name.trim(), email: email.trim() });
+      const result = await SetUserProfile('', { name: name.trim(), email: email.trim() }, true);
       if (result.success) {
         onClose();
         return;

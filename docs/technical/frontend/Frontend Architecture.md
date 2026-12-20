@@ -27,13 +27,14 @@ frontend/src/
 │   ├── explorer/      # File browser, commit flow, diff viewer
 │   ├── history/       # Timeline, commit details, and Git graph
 │   ├── merge/         # Merge workflow, conflict resolution
+│   ├── profile/       # User profile view
 │   ├── repo-settings/ # Repository settings
 │   ├── settings/      # App settings menu and dialogs
 │   └── welcome/       # Welcome screen, project creation, clone
 │
 ├── shared/            # Cross-cutting reusables
 │   ├── constants/     # VIEWS, ICON_SIZES, FILE_STATUS, etc.
-│   ├── hooks/         # useWindowSize, useTheme
+│   ├── hooks/         # useWindowSize, useLoginTheme
 │   ├── runtime/       # Browser utils, Wails event helpers
 │   ├── ui/            # shadcn-style Radix primitives
 │   └── utils/         # gitHelpers, path utils, misc

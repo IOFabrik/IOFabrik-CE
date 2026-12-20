@@ -16,7 +16,11 @@ import {
   ExportLogs,
   GetStats,
 } from '../../../../bindings/iofabrik/services/debugservice';
-import { DebugStats, LogFilter, type LogEntry } from '../../../../bindings/iofabrik/services/models';
+import type {
+  LogEntry,
+  DebugStats,
+} from '../../../../bindings/iofabrik/services/models';
+import { LogFilter } from '../../../../bindings/iofabrik/services/models';
 import DebugToggle from '../components/DebugToggle';
 import LogFilterBar from '../components/LogFilterBar';
 import LogEntryRow from '../components/LogEntryRow';
@@ -33,10 +37,16 @@ const STATS_REFRESH_MS = 3000;
 
 function DebugPage(): JSX.Element {
   const { debugSettingsBusy, setDebugSettingsBusy } = useLayout();
-  const [enabled, setEnabled] = useState<boolean | null>(null);
+  const [enabled, setEnabled] = useState(false);
   const [entries, setEntries] = useState<LogEntry[]>([]);
-  const clearRevision = useRef(0);
-  const [stats, setStats] = useState(() => new DebugStats());
+  const [stats, setStats] = useState<DebugStats>({
+    enabled: false,
+    totalEntries: 0,
+    totalCommands: 0,
+    totalMethods: 0,
+    totalErrors: 0,
+    bufferUsage: 0,
+  } as DebugStats);
   const [search, setSearch] = useState('');
   const [activeCategory, setActiveCategory] = useState('');
   const [isExporting, setIsExporting] = useState(false);
@@ -48,54 +58,70 @@ function DebugPage(): JSX.Element {
   useEffect(() => {
     let cancelled = false;
 
-    const unsubscribeLog = onEvent('debug:new-log', ({ data }: { data: LogEntry }) => {
-      setEntries(current => current.some(entry => entry.id === data.id)
-        ? current : [...current, data].slice(-MAX_LOCAL_ENTRIES));
+    async function init() {
+      try {
+        const [isOn, initialStats] = await Promise.all([IsEnabled(), GetStats()]);
+        if (cancelled) return;
+        setEnabled(isOn);
+        setStats(initialStats);
+
+        if (isOn) {
+          const logs = await GetLogs(new LogFilter({ limit: MAX_LOCAL_ENTRIES }));
+          if (!cancelled) setEntries(logs);
+        }
+      } catch {
+        // Service may not be available yet during startup
+      }
+    }
+
+    init();
+    return () => { cancelled = true; };
+  }, []);
+
+  useEffect(() => {
+    const handleNewLog = (entry: LogEntry) => {
+      setEntries((prev) => {
+        const next = [...prev, entry];
+        if (next.length > MAX_LOCAL_ENTRIES) {
+          return next.slice(next.length - MAX_LOCAL_ENTRIES);
+        }
+        return next;
+      });
+    };
+
+    const handleStateChanged = (isEnabled: boolean) => {
+      setEnabled(isEnabled);
+    };
+
+    const unsub1 = onEvent('debug:new-log', (event: any) => {
+      const data = event?.data?.[0] ?? event;
+      handleNewLog(data as LogEntry);
     });
-    const unsubscribeState = onEvent('debug:state-changed', ({ data }: { data: boolean }) => {
-      setEnabled(data);
+
+    const unsub2 = onEvent('debug:state-changed', (event: any) => {
+      const data = event?.data?.[0] ?? event;
+      handleStateChanged(data as boolean);
     });
-    void IsEnabled().then(isOn => {
-      if (!cancelled) setEnabled(current => current ?? isOn);
-    }).catch(() => { /* Service may be unavailable during startup. */ });
 
     return () => {
-      cancelled = true;
-      unsubscribeLog();
-      unsubscribeState();
+      unsub1();
+      unsub2();
     };
   }, []);
 
   useEffect(() => {
-    if (enabled === null) return;
-    let cancelled = false;
-    const isCurrent = (revision: number) => !cancelled && revision === clearRevision.current;
-    function refreshStats() {
-      const revision = clearRevision.current;
-      void GetStats().then(value => {
-        if (isCurrent(revision)) setStats(value);
-      }).catch(() => { /* Keep the last stats until the next refresh. */ });
-    }
-    refreshStats();
-    if (enabled) {
-      const revision = clearRevision.current;
-      void GetLogs(new LogFilter({ limit: MAX_LOCAL_ENTRIES })).then(logs => {
-        if (!isCurrent(revision)) return;
-        // The live stream can overlap the history snapshot or advance while it loads.
-        setEntries(current => {
-          const byId = new Map(logs.map(entry => [entry.id, entry]));
-          for (const entry of current) byId.set(entry.id, entry);
-          return [...byId.values()].slice(-MAX_LOCAL_ENTRIES);
-        });
-      }).catch(() => {
-        if (isCurrent(revision)) toast.error('Could not load debug logs. Try again.');
-      });
-    }
-    const interval = enabled ? setInterval(refreshStats, STATS_REFRESH_MS) : undefined;
-    return () => {
-      cancelled = true;
-      clearInterval(interval);
-    };
+    if (!enabled) return;
+
+    const interval = setInterval(async () => {
+      try {
+        const s = await GetStats();
+        setStats(s);
+      } catch {
+        // Ignore refresh failures
+      }
+    }, STATS_REFRESH_MS);
+
+    return () => clearInterval(interval);
   }, [enabled]);
 
   useEffect(() => {
@@ -125,8 +151,20 @@ function DebugPage(): JSX.Element {
       setEnabled(value);
     } catch {
       toast.error('Failed to toggle debug logging');
+      return;
     } finally {
       setDebugSettingsBusy(false);
+    }
+
+    if (value) {
+      try {
+        const logs = await GetLogs(new LogFilter({ limit: MAX_LOCAL_ENTRIES }));
+        setEntries(logs);
+        const s = await GetStats();
+        setStats(s);
+      } catch {
+        toast.error('Could not load debug logs. Try again.');
+      }
     }
   }, [setDebugSettingsBusy]);
 
@@ -149,13 +187,13 @@ function DebugPage(): JSX.Element {
   const handleClear = useCallback(async () => {
     try {
       await ClearLogs();
-      clearRevision.current += 1;
       setEntries([]);
-      setStats(new DebugStats({ enabled: enabled === true }));
+      const s = await GetStats();
+      setStats(s);
     } catch {
       toast.error('Failed to clear logs');
     }
-  }, [enabled]);
+  }, []);
 
   const filteredEntries = useMemo(() => {
     let result = entries;
@@ -227,7 +265,7 @@ function DebugPage(): JSX.Element {
           <h1 className="text-sm font-medium text-theme-primary">Debug Logs</h1>
           <p className="text-xs text-theme-muted mt-0.5">Live diagnostics for support and troubleshooting.</p>
         </div>
-        <DebugToggle enabled={enabled === true} disabled={debugSettingsBusy} onToggle={handleToggle} />
+        <DebugToggle enabled={enabled} disabled={debugSettingsBusy} onToggle={handleToggle} />
       </div>
 
       <LogFilterBar

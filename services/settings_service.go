@@ -131,36 +131,24 @@ func (s *SettingsService) SaveAppSettings(settings AppSettings) error {
 	done := LogMethod("SettingsService.SaveAppSettings", nil)
 	defer func() { done(nil, nil) }()
 
-	return s.updateAppSettings(func(current *AppSettings) {
-		// Project and layout snapshots may predate a change in the gear menu.
-		settings.DeveloperModeEnabled = current.DeveloperModeEnabled
-		settings.ShowChangeRequestPreviewFiles = current.ShowChangeRequestPreviewFiles
-		*current = settings
-	})
-}
-
-// SetDeveloperModeEnabled changes Developer Mode without replacing project or layout settings.
-func (s *SettingsService) SetDeveloperModeEnabled(enabled bool) error {
-	return s.updateAppSettings(func(settings *AppSettings) {
-		settings.DeveloperModeEnabled = enabled
-	})
+	s.appSettingsMu.Lock()
+	defer s.appSettingsMu.Unlock()
+	// Existing callers save full snapshots. Only the dedicated setter changes
+	// this preference so a stale snapshot cannot revert it.
+	current, _ := s.readAppSettings()
+	settings.ShowChangeRequestPreviewFiles = current.ShowChangeRequestPreviewFiles
+	return s.writeAppSettings(settings)
 }
 
 // SetShowChangeRequestPreviewFiles updates the file-list preference for Change Requests.
 func (s *SettingsService) SetShowChangeRequestPreviewFiles(show bool) error {
-	return s.updateAppSettings(func(settings *AppSettings) {
-		settings.ShowChangeRequestPreviewFiles = show
-	})
-}
-
-func (s *SettingsService) updateAppSettings(update func(*AppSettings)) error {
 	s.appSettingsMu.Lock()
 	defer s.appSettingsMu.Unlock()
 	settings, err := s.readAppSettings()
 	if err != nil {
 		return err
 	}
-	update(&settings)
+	settings.ShowChangeRequestPreviewFiles = show
 	return s.writeAppSettings(settings)
 }
 

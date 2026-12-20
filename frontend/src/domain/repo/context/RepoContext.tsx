@@ -21,7 +21,6 @@ import {
   useRef 
 } from 'react';
 import { useChangeRequestReview } from '../hooks/useChangeRequestReview';
-import type { UserProfile } from '../../../../bindings/iofabrik/services/models';
 import { toast } from 'sonner';
 import { 
   DetectRepo,
@@ -194,7 +193,7 @@ export function RepoProvider({ children }: RepoProviderProps) {
   const [selectedCommitFile, setSelectedCommitFile] = useState<string | null>(null);
   const [currentDiff, setCurrentDiff] = useState<FileDiff | null>(null);
 
-  // Keep the Save selection with the current working changes.
+  // Settings replaces the Explorer sidebar. Keep the selection with the current working changes.
   const [excludedSavePaths, setExcludedSavePaths] = useState(EMPTY_SAVE_EXCLUSIONS);
   useEffect(() => {
     setExcludedSavePaths(EMPTY_SAVE_EXCLUSIONS);
@@ -216,7 +215,6 @@ export function RepoProvider({ children }: RepoProviderProps) {
   const [isDiffLoading, setIsDiffLoading] = useState(false);
   const [nonGitFolderPromptPath, setNonGitFolderPromptPath] = useState<string | null>(null);
   const [gitIdentityPrompt, setGitIdentityPrompt] = useState<GitIdentityPromptState | null>(null);
-  const [gitIdentityRevision, setGitIdentityRevision] = useState(0);
   const [syncPrompt, setSyncPrompt] = useState<SyncPromptState | null>(null);
 
   // ===== Global Operation Lock =====
@@ -746,15 +744,6 @@ export function RepoProvider({ children }: RepoProviderProps) {
     return promptForGitIdentityIfMissing(repoPath, 'save');
   }, [repoPath, promptForGitIdentityIfMissing]);
 
-  const saveGitIdentity = useCallback(async (path: string, profile: UserProfile) => {
-    try {
-      return await SetUserProfile(path, profile, path === '');
-    } finally {
-      // Git writes name and email separately. A failed save can still change lock ownership.
-      setGitIdentityRevision(previous => previous + 1);
-    }
-  }, []);
-
   const submitGitIdentityPrompt = useCallback(async (
     name: string,
     email: string,
@@ -773,7 +762,7 @@ export function RepoProvider({ children }: RepoProviderProps) {
     }
 
     const targetPath = saveGlobally ? '' : gitIdentityPrompt.repoPath;
-    const result = await saveGitIdentity(targetPath, { name: trimmedName, email: trimmedEmail });
+    const result = await SetUserProfile(targetPath, { name: trimmedName, email: trimmedEmail }, saveGlobally);
 
     if (!result.success) {
       showMessage('error', result.error || 'Failed to save name and email');
@@ -784,7 +773,7 @@ export function RepoProvider({ children }: RepoProviderProps) {
     showMessage('success', saveGlobally ? messages.successGlobal : messages.successLocal);
     resolveGitIdentityPrompt(true);
     return true;
-  }, [gitIdentityPrompt, resolveGitIdentityPrompt, saveGitIdentity, showMessage]);
+  }, [gitIdentityPrompt, resolveGitIdentityPrompt, showMessage]);
 
   const cancelGitIdentityPrompt = useCallback((): void => {
     if (!gitIdentityPrompt) {
@@ -1463,9 +1452,13 @@ const generateOperationId = useCallback((): string => {
         await checkGitHubAuth();
         showMessage('success', 'Successfully connected to GitHub');
       }
-      return result;
-    } catch {
-      return { success: false };
+      return result as GitHubAuthResult;
+    } catch (err) {
+      const error = err as Error;
+      return {
+        success: false,
+        error: error.message || 'GitHub login not completed',
+      };
     }
   }, [checkGitHubAuth, showMessage]);
 
@@ -1492,10 +1485,18 @@ const generateOperationId = useCallback((): string => {
         setGhRepos([]);
         await checkGitHubAuth();
         showMessage('success', 'Disconnected from GitHub');
+      } else {
+        showMessage('error', result.error || 'GitHub logout failed');
       }
+      return result as GitHubAuthResult;
+    } catch (err) {
+      const error = err as Error;
+      const result: GitHubAuthResult = {
+        success: false,
+        error: error.message || 'GitHub logout failed',
+      };
+      showMessage('error', result.error!);
       return result;
-    } catch {
-      return { success: false };
     }
   }, [checkGitHubAuth, resetGitHubAuth, showMessage]);
 
@@ -2203,8 +2204,6 @@ const generateOperationId = useCallback((): string => {
     nonGitFolderPromptPath,
     dismissNonGitFolderPrompt,
     gitIdentityPrompt,
-    gitIdentityRevision,
-    saveGitIdentity,
     configureGitIdentity,
     submitGitIdentityPrompt,
     cancelGitIdentityPrompt,
@@ -2295,7 +2294,7 @@ const generateOperationId = useCallback((): string => {
     progressModal, dismissSyncProgress, generatePreview, ldsdkEnabled, previewNotification, dismissPreviewNotification,
     showMessage,
     nonGitFolderPromptPath, dismissNonGitFolderPrompt,
-    gitIdentityPrompt, gitIdentityRevision, saveGitIdentity, configureGitIdentity, submitGitIdentityPrompt, cancelGitIdentityPrompt,
+    gitIdentityPrompt, configureGitIdentity, submitGitIdentityPrompt, cancelGitIdentityPrompt,
     syncPrompt, confirmSyncPrompt, cancelSyncPrompt,
     openRepo, openFolder, closeRepo, startTracking, installRequiredPackages, commitChanges, syncRepo, refreshStatus, refreshCommits, refreshAll,
     loadWorkingDiff, selectCommit, loadCommitFileDiff, clearSelection,

@@ -6,6 +6,7 @@
  * - Sidebar collapse state and width
  * - Bottom panel collapse state, height, and active tab
  * - Theme preference (light/dark/system)
+ * - Shared account dialog visibility
  * - Responsive auto-collapse based on window size
  */
 import { 
@@ -26,9 +27,9 @@ import {
   type ExplorerTab 
 } from '../shared/constants';
 import { useWindowSize } from '../shared/hooks/useWindowSize';
-import { useTheme, type Theme } from '../shared/hooks/useTheme';
+import { readMigratedStorage } from '../shared/utils/migratedStorage';
 import type { AppSettings } from '../../bindings/iofabrik/services/models';
-import { GetAppSettings, SaveAppSettings, SetDeveloperModeEnabled, SetShowChangeRequestPreviewFiles } from '../../bindings/iofabrik/services/settingsservice';
+import { GetAppSettings, SaveAppSettings, SetShowChangeRequestPreviewFiles } from '../../bindings/iofabrik/services/settingsservice';
 import { toast } from 'sonner';
 import { CLOSE_ALL_PREVIEW_TABS_EVENT, EXPLORER_PREVIEWS_INVALIDATED_EVENT, type ExplorerPreviewsInvalidated } from '../shared/runtime/explorer-preview-events';
 
@@ -38,7 +39,7 @@ import { CLOSE_ALL_PREVIEW_TABS_EVENT, EXPLORER_PREVIEWS_INVALIDATED_EVENT, type
 
 export type OnboardingStatus = '' | 'active' | 'paused';
 
-export type { Theme };
+export type Theme = 'light' | 'dark' | 'system';
 
 interface LayoutContextValue {
   layoutReady: boolean;
@@ -61,6 +62,11 @@ interface LayoutContextValue {
   showChangeRequestPreviewFiles: boolean;
   setShowChangeRequestPreviewFiles: (show: boolean) => Promise<void>;
 
+  // Account dialog
+  accountDialogOpen: boolean;
+  setAccountDialogOpen: (open: boolean) => void;
+  openAccountDialog: () => void;
+  
   // Repository Settings
   selectedRepoSettingsCategory: string;
   setSelectedRepoSettingsCategory: (category: string) => void;
@@ -130,14 +136,12 @@ export function LayoutProvider({ children, readPersistedSettings = true, initial
   const timelineResized = useRef(false);
   const settingsSaves = useRef<Promise<void>>(Promise.resolve());
 
-  // Read each snapshot after the previous write, including changes made outside the menu.
-  const saveSettings = useCallback((changes: Partial<Pick<AppSettings, 'timelineHeight' | 'onboardingStatus' | 'onboardingTipsSeen'>>) => {
+  // Read the latest settings after the preceding layout write finishes.
+  const saveSettings = useCallback((changes: Partial<AppSettings>) => {
     const save = settingsSaves.current.then(async () => {
-      const current = await GetAppSettings();
-      await SaveAppSettings({ ...current, ...changes });
+      await SaveAppSettings({ ...await GetAppSettings(), ...changes });
     });
-    // Report failure to this caller without blocking later saves.
-    settingsSaves.current = save.catch(() => {});
+    settingsSaves.current = save.catch(() => {}); // A failed write must not block retries.
     return save;
   }, []);
 
@@ -204,10 +208,10 @@ export function LayoutProvider({ children, readPersistedSettings = true, initial
   }, [readPersistedSettings]);
 
   const setDeveloperModeEnabled = useCallback(async (enabled: boolean) => {
-    if (readPersistedSettings) await SetDeveloperModeEnabled(enabled);
+    if (readPersistedSettings) await saveSettings({ developerModeEnabled: enabled });
     setDeveloperModeEnabledState(enabled);
     if (!enabled) _setActiveView(view => view === VIEWS.DEBUG ? VIEWS.EXPLORER : view);
-  }, [readPersistedSettings]);
+  }, [readPersistedSettings, saveSettings]);
 
   const setShowChangeRequestPreviewFiles = useCallback(async (show: boolean) => {
     await SetShowChangeRequestPreviewFiles(show);
@@ -259,6 +263,12 @@ export function LayoutProvider({ children, readPersistedSettings = true, initial
     setActiveView(VIEWS.EXPLORER);
     _setSidebarCollapsed(false);
   }, [setActiveView]);
+  
+  const [accountDialogOpen, setAccountDialogOpen] = useState(false);
+
+  const openAccountDialog = useCallback(() => {
+    setAccountDialogOpen(true);
+  }, []);
   
   // Repository settings category state (for repo-specific settings view)
   const [selectedRepoSettingsCategory, setSelectedRepoSettingsCategory] = useState('about');
@@ -327,7 +337,49 @@ export function LayoutProvider({ children, readPersistedSettings = true, initial
     });
   }, [normalizePath, tabMatchesRelativeFile]);
   
-  const { theme, setTheme } = useTheme(readPersistedSettings);
+  // Theme state – read persisted value so login screen preference carries over
+  const [theme, setThemeState] = useState<Theme>(() => {
+    if (!readPersistedSettings) return 'system';
+    try {
+      const stored = readMigratedStorage('iofabrik_theme', 'cz_theme');
+      if (stored === 'light' || stored === 'dark' || stored === 'system') return stored;
+    } catch {
+      // Storage may be unavailable in the desktop webview.
+    }
+    return 'system';
+  });
+  const setTheme = useCallback((next: Theme) => {
+    setThemeState(next);
+    if (!readPersistedSettings) return;
+    try {
+      localStorage.setItem('iofabrik_theme', next);
+    } catch {
+      toast.error('Could not save your theme. It will apply for this session only.');
+    }
+  }, [readPersistedSettings]);
+
+  // System theme detection and application
+  useEffect(() => {
+    const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
+    
+    const applyTheme = (): void => {
+      const isDark = theme === 'dark' || (theme === 'system' && mediaQuery.matches);
+      document.documentElement.classList.toggle('dark', isDark);
+      document.documentElement.classList.toggle('light', !isDark);
+    };
+
+    applyTheme();
+    
+    // Listen for system theme changes
+    const handleChange = (): void => {
+      if (theme === 'system') {
+        applyTheme();
+      }
+    };
+    
+    mediaQuery.addEventListener('change', handleChange);
+    return () => mediaQuery.removeEventListener('change', handleChange);
+  }, [theme]);
 
   // Toggle handlers - memoized to prevent unnecessary re-renders
   const toggleSidebar = useCallback(() => {
@@ -411,6 +463,11 @@ export function LayoutProvider({ children, readPersistedSettings = true, initial
     showChangeRequestPreviewFiles,
     setShowChangeRequestPreviewFiles,
 
+    // Account dialog
+    accountDialogOpen,
+    setAccountDialogOpen,
+    openAccountDialog,
+    
     // Repository Settings
     selectedRepoSettingsCategory,
     setSelectedRepoSettingsCategory,
@@ -447,10 +504,11 @@ export function LayoutProvider({ children, readPersistedSettings = true, initial
     sidebarWidth, 
     timelineHeight,
     setTimelineHeight,
-    developerModeEnabled,
     debugSettingsBusy,
+    developerModeEnabled,
     showChangeRequestPreviewFiles,
     setShowChangeRequestPreviewFiles,
+    accountDialogOpen,
     selectedRepoSettingsCategory,
     selectedWelcomeCategory,
     newProjectPrefillPath,
@@ -464,6 +522,7 @@ export function LayoutProvider({ children, readPersistedSettings = true, initial
     closeLocalMergeReview,
     theme,
     setTheme,
+    openAccountDialog,
     setDeveloperModeEnabled,
     toggleSidebar,
   ]);

@@ -7,7 +7,6 @@ import { LayoutProvider, useLayout } from './LayoutContext';
 const settingsServiceMock = vi.hoisted(() => ({
   GetAppSettings: vi.fn(),
   SaveAppSettings: vi.fn(),
-  SetDeveloperModeEnabled: vi.fn(),
   SetShowChangeRequestPreviewFiles: vi.fn(),
 }));
 
@@ -125,10 +124,7 @@ describe('LayoutContext Developer Mode', () => {
   it('saves Developer Mode alongside other settings and leaves the active project view alone', async () => {
     let settings = { developerModeEnabled: false, timelineHeight: 160, onboardingStatus: 'paused' };
     settingsServiceMock.GetAppSettings.mockImplementation(async () => ({ ...settings }));
-    settingsServiceMock.SaveAppSettings.mockImplementation(async next => {
-      settings = { ...next, developerModeEnabled: settings.developerModeEnabled };
-    });
-    settingsServiceMock.SetDeveloperModeEnabled.mockImplementation(async enabled => { settings.developerModeEnabled = enabled; });
+    settingsServiceMock.SaveAppSettings.mockImplementation(async next => { settings = next; });
     render(<LayoutProvider><LayoutProbe /></LayoutProvider>);
     await waitFor(() => expect(layout?.layoutReady).toBe(true));
     act(() => { layout!.setActiveView(VIEWS.REVIEWS); });
@@ -137,7 +133,6 @@ describe('LayoutContext Developer Mode', () => {
       await layout!.setDeveloperModeEnabled(true);
       await layout!.updateOnboarding('active');
     });
-    expect(settingsServiceMock.SetDeveloperModeEnabled).toHaveBeenCalledWith(true);
     expect(settings).toMatchObject({ developerModeEnabled: true, timelineHeight: 240, onboardingStatus: 'active' });
     await act(async () => { await layout!.setDeveloperModeEnabled(false); });
     expect(layout?.activeView).toBe(VIEWS.REVIEWS);

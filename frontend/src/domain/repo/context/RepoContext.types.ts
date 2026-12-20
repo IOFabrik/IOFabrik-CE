@@ -3,7 +3,6 @@ import type { PreviewNotificationState } from '../hooks/usePreviewGeneration';
 import type { ProjectDefaultBranchPrompt } from '../hooks/useProjectDefaultBranch';
 import type {
   FileEntry,
-  UserProfile,
   MergeState,
   IntegrationSessionSnapshot,
   ProjectDefaultBranchResult,
@@ -498,8 +497,6 @@ export interface RepoContextValue {
   nonGitFolderPromptPath: string | null;
   dismissNonGitFolderPrompt: () => void;
   gitIdentityPrompt: GitIdentityPromptState | null;
-  gitIdentityRevision: number;
-  saveGitIdentity: (path: string, profile: UserProfile) => Promise<OperationResult>;
   configureGitIdentity: () => Promise<boolean>;
   submitGitIdentityPrompt: (name: string, email: string, saveGlobally: boolean) => Promise<boolean>;
   cancelGitIdentityPrompt: () => void;
