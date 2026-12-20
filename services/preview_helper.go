@@ -10,7 +10,7 @@ import (
 	"iofabrik/internal/ldsdkprotocol"
 )
 
-// The public artifact contract contains checksums, never private helper source.
+// The manifest pins the size and checksum of each required helper file.
 //
 //go:embed preview-helper-manifest.json
 var previewHelperManifest []byte

@@ -84,7 +84,7 @@ credential. Product binaries never trust that credential. Only test files import
 
 ## Signing keys and trust
 
-The private helper uses one product signing key supplied at build time. Its
+The helper uses one product signing key supplied at build time. Its
 build checks the approved credential fingerprint and refuses a missing or
 different key. Real credentials belong in a private credential store. Never put
 them in source, scripts, documentation, logs, public app packages or test
