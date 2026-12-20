@@ -74,6 +74,7 @@ function renderPanel({
   isCommitting?: boolean;
   changedFiles?: FileStatus[];
 } = {}) {
+  const onDiscardFile = vi.fn().mockResolvedValue(true);
   const panel = () => (
     <SidebarCommitPanel
       onOpenMerge={onOpenMerge}
@@ -81,7 +82,7 @@ function renderPanel({
       onCommit={onCommit}
       onBranchAndCommit={onBranchAndCommit}
       onRewind={vi.fn().mockResolvedValue(true)}
-      onDiscardFile={vi.fn().mockResolvedValue(true)}
+      onDiscardFile={onDiscardFile}
       currentBranch={currentBranch}
       repoPath={repoPath}
       isFirstSave={isFirstSave}
@@ -90,7 +91,7 @@ function renderPanel({
     />
   );
   const view = render(panel());
-  return { onCommit, onBranchAndCommit, unmount: view.unmount, rerender: (next?: { currentBranch?: string; repoPath?: string; isCommitting?: boolean }) => {
+  return { onCommit, onBranchAndCommit, onDiscardFile, unmount: view.unmount, rerender: (next?: { currentBranch?: string; repoPath?: string; isCommitting?: boolean }) => {
     if (next?.currentBranch !== undefined) currentBranch = next.currentBranch;
     if (next?.repoPath !== undefined) repoPath = next.repoPath;
     if (next?.isCommitting !== undefined) isCommitting = next.isCommitting;
@@ -116,6 +117,70 @@ describe('SidebarCommitPanel save workflow', () => {
       isSaveBlocked: false,
       refresh: vi.fn().mockResolvedValue(undefined),
     };
+  });
+
+  it.each([
+    { status: 'modified', action: 'Discard changes', warning: 'discard unsaved changes to' },
+    { status: 'untracked', action: 'Delete file', warning: 'permanently delete' },
+  ] as const)('requires confirmation for a $status file', async ({ status, action, warning }) => {
+    const path = 'line/Controller.ACD';
+    const { onDiscardFile } = renderPanel({ changedFiles: [{ path, name: 'Controller.ACD', status }] });
+    const discard = screen.getByRole('button', { name: `Discard changes: ${path}` });
+    fireEvent.click(discard);
+    const dialog = screen.getByRole('alertdialog', { name: `${action}?` });
+    expect(dialog).toHaveAccessibleDescription(`This will ${warning} ${path}. This cannot be undone.`);
+    const cancel = screen.getByRole('button', { name: 'Cancel' });
+    await waitFor(() => expect(cancel).toHaveFocus());
+    fireEvent.click(cancel);
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+
+    fireEvent.click(discard);
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(onDiscardFile).not.toHaveBeenCalled();
+
+    fireEvent.click(discard);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: action })); });
+    expect(onDiscardFile).toHaveBeenCalledExactlyOnceWith(path);
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+
+  it.each(['added', 'renamed'] as const)('warns about possible deletion for a file marked %s', async (status) => {
+    const path = 'line/Controller  1.ACD';
+    renderPanel({ changedFiles: [{ path, name: 'Controller  1.ACD', status }] });
+    fireEvent.click(screen.getByRole('button', { name: /Discard changes:/ }));
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog).toHaveAccessibleDescription(/If Git doesn’t track this file, IOFabrik will permanently delete it/);
+    expect(dialog.textContent).toContain(path);
+  });
+
+  it('blocks repeat requests while discarding and restores focus after a failure', async () => {
+    const { onDiscardFile } = renderPanel();
+    let finish!: (success: boolean) => void;
+    onDiscardFile.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    const trigger = screen.getByRole('button', { name: 'Discard changes: logic/valve.L5X' });
+    trigger.focus();
+    fireEvent.click(trigger);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Cancel' })).toHaveFocus());
+    const confirm = screen.getByRole('button', { name: 'Discard changes' });
+    fireEvent.click(confirm);
+    fireEvent.click(confirm);
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(confirm).toBeDisabled();
+    expect(screen.getByRole('alertdialog')).toHaveFocus();
+    expect(onDiscardFile).toHaveBeenCalledTimes(1);
+    await act(async () => { finish(false); });
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(trigger).toHaveFocus();
+  });
+
+  it.each([{ repoPath: '/another-project' }, { currentBranch: 'other' }])('dismisses the discard prompt on switching to %o', async (next) => {
+    const { onDiscardFile, rerender } = renderPanel();
+    fireEvent.click(screen.getByRole('button', { name: 'Discard changes: logic/valve.L5X' }));
+    expect(screen.getByRole('alertdialog')).toBeInTheDocument();
+    await act(async () => { rerender(next); });
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(onDiscardFile).not.toHaveBeenCalled();
   });
 
   it('restores a description after Merge only on the same project and branch, until saved', async () => {
