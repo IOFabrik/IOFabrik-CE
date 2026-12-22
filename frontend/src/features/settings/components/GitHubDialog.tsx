@@ -87,12 +87,16 @@ export default function GitHubDialog({ onClose }: { onClose: () => void }): JSX.
           <Button variant="secondary" onClick={close}>Close</Button>
           {account ? (
             <Button variant="outline" disabled={isStarting} onClick={() => setDisconnectAccount(account)}>Disconnect…</Button>
-          ) : !ghAuthStatus ? (
-            <Button loading={isCheckingGhAuth} disabled={isOffline} onClick={checkGitHubAuth}>Try again</Button>
           ) : (
-            <Button loading={isStarting} disabled={isOffline} onClick={() => { setError(''); void startDeviceFlow(); }}>
-              {isStarting ? 'Connecting...' : 'Connect'}
-            </Button>
+            <>
+              {!ghAuthStatus && (
+                <Button variant="outline" loading={isCheckingGhAuth} disabled={isOffline || isStarting} onClick={checkGitHubAuth}>Try again</Button>
+              )}
+              {/* A rejected account can fail every check. Connecting again is the way to replace it. */}
+              <Button loading={isStarting} disabled={isOffline} onClick={() => { setError(''); void startDeviceFlow(); }}>
+                {isStarting ? 'Connecting...' : 'Connect'}
+              </Button>
+            </>
           )}
         </DialogFooter>
       </DialogContent>

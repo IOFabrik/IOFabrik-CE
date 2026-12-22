@@ -69,12 +69,14 @@ describe('GitHubDialog', () => {
     expect(screen.getByRole('button', { name: 'Connect' })).toBeEnabled();
   });
 
-  it('rechecks an unknown account before offering to connect', () => {
+  it('offers a recheck and a new sign-in when the account cannot be checked', async () => {
     repo.ghAuthStatus = null;
+    repo.startGitHubLogin.mockResolvedValue({ success: true, userCode: 'ABCD-1234' });
     render(<GitHubDialog onClose={vi.fn()} />);
-    expect(screen.queryByRole('button', { name: 'Connect' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     expect(repo.checkGitHubAuth).toHaveBeenCalledOnce();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Connect' })); });
+    expect(screen.getByRole('dialog')).toHaveTextContent('GitHub verification');
   });
 
   it('keeps focus on Disconnect when GitHub status refreshes', async () => {
