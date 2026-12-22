@@ -85,56 +85,56 @@ input[type="checkbox"] {
   --color-accent-primary: theme(colors.blue.600);
   --color-accent-primary-hover: theme(colors.blue.700);
   --color-accent-muted: theme(colors.blue.600);
-  --color-accent-subtle: theme(colors.blue.600/60);
-  --color-accent-bg: theme(colors.blue.500/10);
-  --color-accent-border: theme(colors.blue.500/30);
+  --color-accent-subtle: theme(colors.blue.600 / 60%);
+  --color-accent-bg: theme(colors.blue.500 / 10%);
+  --color-accent-border: theme(colors.blue.500 / 30%);
   --color-accent-border-strong: theme(colors.blue.500);
   
   /* Warning / Orange */
   --color-warning: theme(colors.orange.600);
   --color-warning-muted: theme(colors.orange.700);
-  --color-warning-subtle: theme(colors.orange.600/60);
-  --color-warning-bg: theme(colors.orange.500/10);
-  --color-warning-border: theme(colors.orange.400/30);
+  --color-warning-subtle: theme(colors.orange.600 / 60%);
+  --color-warning-bg: theme(colors.orange.500 / 10%);
+  --color-warning-border: theme(colors.orange.400 / 30%);
   --color-warning-border-strong: theme(colors.orange.500);
   
   /* Diff Status: Added / Green */
   --color-added: theme(colors.green.700);
   --color-added-muted: theme(colors.green.600);
-  --color-added-subtle: theme(colors.green.700/60);
+  --color-added-subtle: theme(colors.green.700 / 60%);
   --color-added-bg: theme(colors.green.500 / 10%);
   --color-added-bg-subtle: theme(colors.green.500 / 5%);
-  --color-added-border: theme(colors.green.500/30);
+  --color-added-border: theme(colors.green.500 / 30%);
   --color-added-border-strong: theme(colors.green.600);
 
   /* Diff Status: Removed / Red */
   --color-removed: theme(colors.red.700);
   --color-removed-muted: theme(colors.red.600);
-  --color-removed-subtle: theme(colors.red.700/60);
+  --color-removed-subtle: theme(colors.red.700 / 60%);
   --color-removed-bg: theme(colors.red.500 / 10%);
   --color-removed-bg-subtle: theme(colors.red.500 / 5%);
-  --color-removed-border: theme(colors.red.500/30);
+  --color-removed-border: theme(colors.red.500 / 30%);
   --color-removed-border-strong: theme(colors.red.600);
 
   /* Diff Status: Modified / Orange */
   --color-modified: theme(colors.orange.700);
   --color-modified-muted: theme(colors.orange.600);
-  --color-modified-subtle: theme(colors.orange.700/60);
+  --color-modified-subtle: theme(colors.orange.700 / 60%);
   --color-modified-bg: theme(colors.orange.500 / 10%);
-  --color-modified-border: theme(colors.orange.500/30);
+  --color-modified-border: theme(colors.orange.500 / 30%);
   --color-modified-border-strong: theme(colors.orange.600);
 
   /* Error / Destructive Red */
   --color-error: theme(colors.red.600);
   --color-error-muted: theme(colors.red.500);
-  --color-error-bg: theme(colors.red.500/10);
-  --color-error-border: theme(colors.red.500/30);
+  --color-error-bg: theme(colors.red.500 / 10%);
+  --color-error-border: theme(colors.red.500 / 30%);
 
   /* Success / Green */
   --color-success: theme(colors.green.600);
   --color-success-muted: theme(colors.green.500);
-  --color-success-bg: theme(colors.green.500/10);
-  --color-success-border: theme(colors.green.500/30);
+  --color-success-bg: theme(colors.green.500 / 10%);
+  --color-success-border: theme(colors.green.500 / 30%);
 
   /* File Browser - (light mode) */
   --color-fb-base: var(--color-bg-base);
@@ -172,63 +172,63 @@ input[type="checkbox"] {
   --color-ladder-box-border: theme(colors.neutral.400);
   
   /* Interactive */
-  --color-interactive-hover: theme(colors.neutral.700/50);
-  --color-interactive-active: theme(colors.blue.800/45);
+  --color-interactive-hover: theme(colors.neutral.700 / 50%);
+  --color-interactive-active: theme(colors.blue.800 / 45%);
   
   /* Accents */
   --color-accent-primary: theme(colors.blue.500);
   --color-accent-primary-hover: theme(colors.blue.400);
   --color-accent-muted: theme(colors.blue.400);
-  --color-accent-subtle: theme(colors.blue.400/60);
-  --color-accent-bg: theme(colors.blue.500/10);
-  --color-accent-border: theme(colors.blue.500/30);
+  --color-accent-subtle: theme(colors.blue.400 / 60%);
+  --color-accent-bg: theme(colors.blue.500 / 10%);
+  --color-accent-border: theme(colors.blue.500 / 30%);
   --color-accent-border-strong: theme(colors.blue.500);
   
   /* Warning / Amber */
   --color-warning: theme(colors.orange.400);
   --color-warning-muted: theme(colors.orange.400);
-  --color-warning-subtle: theme(colors.orange.400/60);
-  --color-warning-bg: theme(colors.orange.500/10);
-  --color-warning-border: theme(colors.orange.500/30);
+  --color-warning-subtle: theme(colors.orange.400 / 60%);
+  --color-warning-bg: theme(colors.orange.500 / 10%);
+  --color-warning-border: theme(colors.orange.500 / 30%);
   --color-warning-border-strong: theme(colors.orange.500);
   
   /* Diff Status: Added / Green */
   --color-added: theme(colors.green.400);
   --color-added-muted: theme(colors.green.400);
-  --color-added-subtle: theme(colors.green.400/60);
+  --color-added-subtle: theme(colors.green.400 / 60%);
   --color-added-bg: theme(colors.green.500 / 10%);
   --color-added-bg-subtle: theme(colors.green.500 / 5%);
-  --color-added-border: theme(colors.green.500/30);
+  --color-added-border: theme(colors.green.500 / 30%);
   --color-added-border-strong: theme(colors.green.500);
 
   /* Diff Status: Removed / Red */
   --color-removed: theme(colors.red.400);
   --color-removed-muted: theme(colors.red.400);
-  --color-removed-subtle: theme(colors.red.400/60);
+  --color-removed-subtle: theme(colors.red.400 / 60%);
   --color-removed-bg: theme(colors.red.500 / 10%);
   --color-removed-bg-subtle: theme(colors.red.500 / 5%);
-  --color-removed-border: theme(colors.red.500/30);
+  --color-removed-border: theme(colors.red.500 / 30%);
   --color-removed-border-strong: theme(colors.red.500);
 
   /* Diff Status: Modified / Yellow */
   --color-modified: theme(colors.yellow.400);
   --color-modified-muted: theme(colors.yellow.400);
-  --color-modified-subtle: theme(colors.yellow.400/60);
+  --color-modified-subtle: theme(colors.yellow.400 / 60%);
   --color-modified-bg: theme(colors.yellow.500 / 10%);
-  --color-modified-border: theme(colors.yellow.500/30);
+  --color-modified-border: theme(colors.yellow.500 / 30%);
   --color-modified-border-strong: theme(colors.yellow.500);
 
   /* Error / Destructive Red */
   --color-error: theme(colors.red.400);
   --color-error-muted: theme(colors.red.400);
-  --color-error-bg: theme(colors.red.500/10);
-  --color-error-border: theme(colors.red.500/30);
+  --color-error-bg: theme(colors.red.500 / 10%);
+  --color-error-border: theme(colors.red.500 / 30%);
 
   /* Success / Green */
   --color-success: theme(colors.green.400);
   --color-success-muted: theme(colors.green.400);
-  --color-success-bg: theme(colors.green.500/10);
-  --color-success-border: theme(colors.green.500/30);
+  --color-success-bg: theme(colors.green.500 / 10%);
+  --color-success-border: theme(colors.green.500 / 30%);
 
   /* File Browser - (dark mode) */
   --color-fb-base: var(--color-bg-base);
@@ -759,21 +759,21 @@ input[type="checkbox"] {
   --diff-text-color: theme(colors.neutral.300);
   --diff-selection-background-color: theme(colors.blue.800);
   --diff-selection-text-color: theme(colors.blue.100);
-  --diff-gutter-insert-background-color: theme(colors.green.900/30);
+  --diff-gutter-insert-background-color: theme(colors.green.900 / 30%);
   --diff-gutter-insert-text-color: theme(colors.green.300);
-  --diff-gutter-delete-background-color: theme(colors.red.900/50);
+  --diff-gutter-delete-background-color: theme(colors.red.900 / 50%);
   --diff-gutter-delete-text-color: theme(colors.red.400);
-  --diff-gutter-selected-background-color: theme(colors.yellow.900/50);
+  --diff-gutter-selected-background-color: theme(colors.yellow.900 / 50%);
   --diff-gutter-selected-text-color: theme(colors.yellow.300);
-  --diff-code-insert-background-color: theme(colors.green.900/20);
+  --diff-code-insert-background-color: theme(colors.green.900 / 20%);
   --diff-code-insert-text-color: theme(colors.green.200);
-  --diff-code-delete-background-color: theme(colors.red.900/30);
+  --diff-code-delete-background-color: theme(colors.red.900 / 30%);
   --diff-code-delete-text-color: theme(colors.red.300);
-  --diff-code-insert-edit-background-color: theme(colors.green.800/30);
+  --diff-code-insert-edit-background-color: theme(colors.green.800 / 30%);
   --diff-code-insert-edit-text-color: theme(colors.green.200);
-  --diff-code-delete-edit-background-color: theme(colors.red.800/50);
+  --diff-code-delete-edit-background-color: theme(colors.red.800 / 50%);
   --diff-code-delete-edit-text-color: theme(colors.red.200);
-  --diff-code-selected-background-color: theme(colors.yellow.900/50);
+  --diff-code-selected-background-color: theme(colors.yellow.900 / 50%);
   --diff-code-selected-text-color: theme(colors.yellow.300);
   --diff-omit-gutter-line-color: theme(colors.red.500);
 }

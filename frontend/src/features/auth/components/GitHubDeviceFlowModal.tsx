@@ -132,7 +132,7 @@ function GitHubDeviceFlowModal({
           <AlertDialogDescription className="space-y-4 pt-2">
             <p>Copy this code and enter it on GitHub:</p>
             
-            <div className="bg-gray-900 rounded-lg p-4 border border-theme-default">
+            <div className="bg-theme-elevated rounded-lg p-4 border border-theme-default">
               <div className="flex items-center justify-between gap-3">
                 <code className="text-2xl font-bold text-theme-primary tracking-widest">
                   {userCode}
