@@ -9,7 +9,7 @@ import GitHubDeviceFlowModal from '../../auth/components/GitHubDeviceFlowModal';
 import { useGitHubDeviceFlow } from '../../auth/hooks/useGitHubDeviceFlow';
 
 export default function GitHubDialog({ onClose }: { onClose: () => void }): JSX.Element {
-  const { ghAuthStatus, isCheckingGhAuth, isOffline, checkGitHubAuth, logoutGitHub } = useRepo();
+  const { ghAuthStatus, isCheckingGhAuth, isOffline, checkGitHubAuth, cancelGitHubLogin, logoutGitHub } = useRepo();
   const account = ghAuthStatus?.loggedIn ? ghAuthStatus.username || 'GitHub' : null;
   const [error, setError] = useState('');
   const [disconnectAccount, setDisconnectAccount] = useState<string | null>(null);
@@ -17,6 +17,11 @@ export default function GitHubDialog({ onClose }: { onClose: () => void }): JSX.
   const cancelDisconnect = useCallback(() => setDisconnectAccount(null), []);
   const { deviceFlow, isStarting, startDeviceFlow, closeDeviceFlow, handleDeviceFlowOpenChange } =
     useGitHubDeviceFlow({ onStartError: setError });
+  const close = useCallback(() => {
+    // A slow connection must not hold the dialog open until the request times out.
+    if (isStarting) void cancelGitHubLogin();
+    onClose();
+  }, [isStarting, cancelGitHubLogin, onClose]);
 
   // External sign-in changes invalidate prompts and failures for the previous account.
   useEffect(() => {
@@ -71,7 +76,7 @@ export default function GitHubDialog({ onClose }: { onClose: () => void }): JSX.
   }
 
   return (
-    <Dialog open onOpenChange={isStarting ? undefined : onClose}>
+    <Dialog open onOpenChange={close}>
       <DialogContent size="sm" aria-labelledby="github-title" containerClassName="pointer-events-none" className="pointer-events-auto">
         <DialogHeader>
           <DialogTitle id="github-title">GitHub</DialogTitle>
@@ -79,7 +84,7 @@ export default function GitHubDialog({ onClose }: { onClose: () => void }): JSX.
           {!account && error && <p role="alert" className="text-sm text-red-600 dark:text-red-400">{error}</p>}
         </DialogHeader>
         <DialogFooter>
-          <Button variant="secondary" disabled={isStarting} onClick={onClose}>Close</Button>
+          <Button variant="secondary" onClick={close}>Close</Button>
           {account ? (
             <Button variant="outline" disabled={isStarting} onClick={() => setDisconnectAccount(account)}>Disconnect…</Button>
           ) : !ghAuthStatus ? (

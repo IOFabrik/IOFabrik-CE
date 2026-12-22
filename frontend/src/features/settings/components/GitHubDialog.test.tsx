@@ -9,6 +9,7 @@ const repo = vi.hoisted(() => ({
   checkGitHubAuth: vi.fn(),
   logoutGitHub: vi.fn(),
   startGitHubLogin: vi.fn(),
+  cancelGitHubLogin: vi.fn(),
 }));
 
 vi.mock('../../../context', () => ({ useRepo: () => repo }));
@@ -27,18 +28,37 @@ describe('GitHubDialog', () => {
   it('stays visibly pending and blocks a second click after 12 seconds', async () => {
     let resolve!: (result: GitHubDeviceFlowResult) => void;
     repo.startGitHubLogin.mockReturnValue(new Promise<GitHubDeviceFlowResult>((done) => { resolve = done; }));
-    const close = vi.fn();
-    render(<GitHubDialog onClose={close} />);
+    render(<GitHubDialog onClose={vi.fn()} />);
     fireEvent.click(screen.getByRole('button', { name: 'Connect' }));
     expect(screen.getByRole('button', { name: 'Connecting...' })).toBeDisabled();
     await act(async () => { await vi.advanceTimersByTimeAsync(12000); });
     fireEvent.click(screen.getByRole('button', { name: 'Connecting...' }));
-    fireEvent.keyDown(document, { key: 'Escape' });
-    expect(close).not.toHaveBeenCalled();
     expect(repo.startGitHubLogin).toHaveBeenCalledTimes(1);
     await act(async () => { resolve({ success: true, userCode: 'ABCD-1234' }); });
     expect(screen.getByRole('dialog')).toHaveTextContent('GitHub verification');
     expect(screen.queryByRole('button', { name: 'Connect' })).not.toBeInTheDocument();
+  });
+
+  it.each(['Close', 'Escape'])('cancels a pending sign-in when dismissed with %s', async (method) => {
+    let resolve!: (result: GitHubDeviceFlowResult) => void;
+    repo.startGitHubLogin.mockReturnValue(new Promise<GitHubDeviceFlowResult>((done) => { resolve = done; }));
+    const close = vi.fn(() => view.unmount());
+    const view = render(<GitHubDialog onClose={close} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Connect' }));
+    if (method === 'Close') fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    else fireEvent.keyDown(document, { key: 'Escape' });
+    expect(repo.cancelGitHubLogin).toHaveBeenCalledOnce();
+    expect(close).toHaveBeenCalledOnce();
+    await act(async () => { resolve({ success: true, userCode: 'LATE-1234' }); });
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('closes without cancelling when no sign-in is pending', () => {
+    const close = vi.fn();
+    render(<GitHubDialog onClose={close} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    expect(close).toHaveBeenCalledOnce();
+    expect(repo.cancelGitHubLogin).not.toHaveBeenCalled();
   });
 
   it('shows recovery after startup failure and makes Connect available again', async () => {
