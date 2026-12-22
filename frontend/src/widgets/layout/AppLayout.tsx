@@ -62,8 +62,7 @@ function AppLayout(): JSX.Element {
       closeLocalMergeReview();
     }
   }, [closeLocalMergeReview, localMergeReviewProject, projectUnavailable, repoPath]);
-  const showProjectLoading = (projectUnavailable || layoutReady === false)
-    && activeView !== VIEWS.SETTINGS && activeView !== VIEWS.DEBUG;
+  const showProjectLoading = (projectUnavailable || layoutReady === false) && activeView !== VIEWS.DEBUG;
   const showLocalMerge = !showProjectLoading && activeView === VIEWS.REVIEWS
     && Boolean(localMergeReviewProject && localMergeReviewProject === repoPath);
   const retry = useCallback(() => {

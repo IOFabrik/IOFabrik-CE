@@ -1,6 +1,6 @@
 # SettingsService
 
-`services/settings_service.go` manages app preferences, including the theme and recent folders, and configures the Git user identity. [RepositorySettingsService](RepositorySettingsService.md) manages settings for individual repositories.
+`services/settings_service.go` manages app preferences, recent folders, and Git identity. The **App settings** menu stores the active theme in local storage under `iofabrik_theme`. [RepositorySettingsService](RepositorySettingsService.md) manages settings for individual repositories.
 
 ## Constructor
 
@@ -95,7 +95,7 @@ wg.Wait()
 ```
 
 Application updates are coordinated by [AppUpdateService](AppUpdateService.md).
-General Settings shows the current version and a Check for updates action on production Windows builds. Update download preferences and skipped versions are not persisted in settings.
+The **App settings** menu shows the current version and offers **Check for updates** on production Windows builds. Update download preferences and skipped versions are not persisted in settings.
 
 ---
 

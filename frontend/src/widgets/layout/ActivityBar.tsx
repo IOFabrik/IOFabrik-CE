@@ -1,6 +1,6 @@
 /**
  * ActivityBar - Vertical navigation sidebar (leftmost panel).
- * Provides navigation between main views: Explorer, Repository Settings, Settings, Debug Logs.
+ * Provides workspace navigation, resources, and app settings.
  * Clicking an active view toggles the sidebar collapsed state.
  * Repository-specific views are disabled when no git repo is open.
  */
@@ -8,7 +8,6 @@ import { memo, useMemo, useCallback, useState, type CSSProperties } from 'react'
 import {
   House,
   Sliders,
-  Settings,
   Bug,
   BookOpen,
   GitPullRequest,
@@ -16,6 +15,7 @@ import {
 } from 'lucide-react';
 import { ICON_SIZES, VIEWS, type ViewType } from '../../shared/constants';
 import { useLayout, useRepo } from '../../context';
+import AppSettingsMenu from '../../features/settings/components/AppSettingsMenu';
 import ResourcesModal from './ResourcesModal';
 
 // ============================================================================
@@ -50,11 +50,7 @@ const TOP_NAV_ITEMS: NavItem[] = [
   { id: VIEWS.REPO_SETTINGS, Icon: Sliders, label: 'Repository Settings', requiresGit: true },
 ];
 
-// Bottom navigation items (user-specific)
-const BOTTOM_NAV_ITEMS: NavItem[] = [
-  { id: VIEWS.DEBUG, Icon: Bug, label: 'Debug Logs', requiresGit: false },
-  { id: VIEWS.SETTINGS, Icon: Settings, label: 'Settings', requiresGit: false },
-];
+const DEBUG_NAV_ITEM: NavItem = { id: VIEWS.DEBUG, Icon: Bug, label: 'Debug Logs', requiresGit: false };
 
 // ============================================================================
 // Components
@@ -142,7 +138,6 @@ export function ActivityBarNavigation({ isGitRepo, hasUncommittedChanges = false
     setSidebarCollapsed(false);
   }, [setActiveView, setSidebarCollapsed]);
 
-  // Memoize button lists to prevent unnecessary re-renders
   const topNavButtons = useMemo(() => 
     TOP_NAV_ITEMS.filter(item => !views || views.includes(item.id)).map(item => {
       const disabled = item.requiresGit && !isGitRepo;
@@ -161,23 +156,6 @@ export function ActivityBarNavigation({ isGitRepo, hasUncommittedChanges = false
     }), [activeView, sidebarCollapsed, handleNavClick, isGitRepo, hasUncommittedChanges, views]
   );
 
-  const bottomNavButtons = useMemo(() =>
-    BOTTOM_NAV_ITEMS
-      .filter((item) => (!views || views.includes(item.id)) && (item.id !== VIEWS.DEBUG || developerModeEnabled))
-      .map(item => {
-      const disabled = item.requiresGit && !isGitRepo;
-      return (
-        <NavButton
-          key={item.id}
-          item={item}
-          isActive={activeView === item.id && !sidebarCollapsed}
-          onClick={() => !disabled && handleNavClick(item.id)}
-          disabled={disabled}
-        />
-      );
-    }), [activeView, developerModeEnabled, sidebarCollapsed, handleNavClick, isGitRepo, views]
-  );
-
   return (
     <>
       <nav className="w-10 bg-theme-elevated flex flex-col items-center py-3 gap-2 shrink-0">
@@ -191,7 +169,15 @@ export function ActivityBarNavigation({ isGitRepo, hasUncommittedChanges = false
         >
           <BookOpen style={{ width: ICON_SIZES.lg * 0.7, height: ICON_SIZES.lg * 0.7 }} />
         </button>}
-        {bottomNavButtons}
+        {developerModeEnabled && (!views || views.includes(VIEWS.DEBUG)) && (
+          <NavButton
+            item={DEBUG_NAV_ITEM}
+            isActive={activeView === VIEWS.DEBUG && !sidebarCollapsed}
+            onClick={() => handleNavClick(VIEWS.DEBUG)}
+            disabled={false}
+          />
+        )}
+        {!views && <AppSettingsMenu />}
       </nav>
       {!views && <ResourcesModal
         open={resourcesModalOpen}

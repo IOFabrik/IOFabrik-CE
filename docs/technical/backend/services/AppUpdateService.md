@@ -23,7 +23,7 @@ The service stays registered in development builds and on other platforms so the
 | `GetCurrentVersion()` | `string` | Returns the build version after trimming whitespace and one leading `v`. |
 | `CheckForUpdates()` | `error` | Opens Wails' update flow on supported builds. It returns without action when updates are disabled. |
 
-General Settings calls these methods to display the current version and run a manual check. A mutex serializes manual checks with background checks so
+The **App settings** menu calls these methods to display the current version and run a manual check. A mutex serializes manual checks with background checks so
 only one updater operation can run at a time.
 
 ## Lifecycle

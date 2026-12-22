@@ -3,7 +3,6 @@ import { VIEWS, type ViewType } from '../../shared/constants';
 import { useLayout, useRepo } from '../../context';
 import ExplorerView from '../../features/explorer/components/ExplorerView';
 import RepoSettingsView from '../../features/repo-settings/components/RepoSettingsView';
-import SettingsView from '../../features/settings/components/SettingsView';
 import WelcomeView from '../../features/welcome/components/WelcomeView';
 import DebugView from '../../features/debug/components/DebugView';
 import ReviewsView from '../../features/reviews/components/ReviewsView';
@@ -26,7 +25,6 @@ const VIEW_CONFIG: Partial<Record<ViewType, ViewConfig>> = {
   [VIEWS.EXPLORER]: { title: 'Home', Component: ExplorerView },
   [VIEWS.REVIEWS]: { title: 'Reviews', Component: ReviewsView },
   [VIEWS.REPO_SETTINGS]: { title: 'Repository Settings', Component: RepoSettingsView },
-  [VIEWS.SETTINGS]: { title: 'Settings', Component: SettingsView },
   [VIEWS.DEBUG]: { title: 'Debug Logs', Component: DebugView },
 };
 

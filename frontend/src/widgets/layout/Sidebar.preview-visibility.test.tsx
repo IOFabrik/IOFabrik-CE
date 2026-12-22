@@ -1,8 +1,6 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { LayoutProvider, RepoProvider, useLayout, type FileStatus } from '../../context';
-import { VIEWS } from '../../shared/constants';
-import SettingsPage from '../../features/settings/pages/SettingsPage';
+import { LayoutProvider, RepoProvider, type FileStatus } from '../../context';
 import ActivityBar from './ActivityBar';
 import Sidebar from './Sidebar';
 
@@ -60,11 +58,7 @@ vi.mock('../../../bindings/iofabrik/services/filesystemservice', () => ({ ListDi
 vi.mock('../../../bindings/iofabrik/services/integrationsessionservice', () => ({ GetProjectSession: async () => ({}) }));
 vi.mock('../../../bindings/iofabrik/services/filewatcherservice', () => ({ WatchDirectory: async () => ({ success: true }) }));
 vi.mock('../../../bindings/iofabrik/services/appupdateservice', () => ({ GetCurrentVersion: async () => '0.1.0' }));
-
-function SettingsWorkspace(): JSX.Element | null {
-  const { activeView } = useLayout();
-  return activeView === VIEWS.SETTINGS ? <SettingsPage /> : null;
-}
+vi.mock('../../../bindings/iofabrik/services/githubservice', () => ({ AuthStatus: async () => ({ loggedIn: false }) }));
 
 function previewGroup(): HTMLElement {
   return screen.getByRole('button', { name: `ACD preview changes (2) for ${acd}` });
@@ -75,17 +69,19 @@ function includeInSave(path: string): HTMLElement {
 }
 
 async function setPreviewVisibility(show: boolean): Promise<void> {
-  fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
-  const preference = screen.getByRole('switch', { name: 'Show ACD preview changes' });
+  const gear = screen.getByRole('button', { name: 'App settings' });
+  fireEvent.keyDown(gear, { key: 'ArrowDown' });
+  const preference = await screen.findByRole('menuitemcheckbox', { name: 'Show ACD preview changes' });
   await act(async () => { fireEvent.click(preference); });
   expect(preference).toHaveAttribute('aria-checked', String(show));
   expect(changePreviewPreference).toHaveBeenLastCalledWith(show);
-  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Home' })); });
+  fireEvent.keyDown(preference, { key: 'Escape' });
+  await waitFor(() => expect(gear).toHaveFocus());
 }
 
 afterEach(() => vi.unstubAllGlobals());
 
-it('preserves changed-file Save selections through the Settings round trip', async () => {
+it('preserves the Save message, selections and expanded group when toggling preview changes', async () => {
   vi.stubGlobal('matchMedia', () => ({ addEventListener: () => {}, removeEventListener: () => {}, matches: false }));
   changePreviewPreference.mockImplementation(async (show: boolean) => { settings.showChangeRequestPreviewFiles = show; });
   await act(async () => {
@@ -94,7 +90,6 @@ it('preserves changed-file Save selections through the Settings round trip', asy
         <LayoutProvider>
           <ActivityBar />
           <Sidebar />
-          <SettingsWorkspace />
         </LayoutProvider>
       </RepoProvider>,
     );
@@ -105,6 +100,7 @@ it('preserves changed-file Save selections through the Settings round trip', asy
   fireEvent.click(previewGroup());
   expect(includeInSave(uncheckedPreview)).toBeChecked();
   fireEvent.click(includeInSave(uncheckedPreview));
+  fireEvent.change(screen.getByRole('textbox', { name: 'Describe changes' }), { target: { value: 'Adjust mixer timing' } });
 
   await setPreviewVisibility(false);
   expect(screen.getByText('2 ACD preview files hidden.')).toBeVisible();
@@ -112,15 +108,13 @@ it('preserves changed-file Save selections through the Settings round trip', asy
   expect(screen.queryByRole('checkbox', { name: `Include ${checkedPreview} in Save` })).not.toBeInTheDocument();
 
   await setPreviewVisibility(true);
-  expect(previewGroup()).toHaveAttribute('aria-expanded', 'false');
-  fireEvent.click(previewGroup());
+  expect(previewGroup()).toHaveAttribute('aria-expanded', 'true');
   expect(includeInSave(uncheckedPreview)).not.toBeChecked();
   expect(includeInSave(checkedPreview)).toBeChecked();
   expect(screen.getByRole('button', { name: `View changes: ${uncheckedPreview}` })).toBeEnabled();
   expect(screen.getByRole('button', { name: `Discard changes: ${uncheckedPreview}` })).toBeEnabled();
 
   await setPreviewVisibility(false);
-  fireEvent.change(screen.getByRole('textbox', { name: 'Describe changes' }), { target: { value: 'Adjust mixer timing' } });
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save Changes' })); });
   expect(commitFiles).toHaveBeenCalledExactlyOnceWith('/repo', 'Adjust mixer timing', [acd, checkedPreview]);
 });

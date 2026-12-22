@@ -1,7 +1,6 @@
 /**
  * WelcomeView - Welcome screen sidebar navigation.
  * Displays welcome categories when no repo is open; actual pages are shown in MainArea.
- * Mirrors the SettingsView pattern.
  */
 import { memo, type CSSProperties } from 'react';
 import { Clock, FolderPlus, Download, FolderOpen } from 'lucide-react';

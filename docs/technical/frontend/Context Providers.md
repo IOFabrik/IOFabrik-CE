@@ -77,7 +77,7 @@ state separately from repository state.
 
 | State | Purpose |
 |-------|---------|
-| Navigation | Active view and selected settings or welcome category |
+| Navigation | Active view and selected repository settings or welcome category |
 | Initial layout | `layoutReady` settles after saved preferences load or fall back to defaults |
 | Sidebar and Timeline | Collapse state, sidebar width, and Timeline height |
 | Explorer tabs | Open tabs, active tab, and the combine-changes modal |

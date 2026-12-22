@@ -14,7 +14,7 @@ The Timeline appears below the primary panel. The panel reopens an unfinished Sy
 
 By default, **Changed files** hides preview files that match a changed ACD and
 shows their count. To see the files, turn on **Show ACD preview changes** in
-**Settings** and expand the group under the ACD. Save uses each file's
+**App settings** and expand the group under the ACD. Save uses each file's
 **Include in Save** selection, even when the preview rows are hidden.
 
 | Condition | Primary panel |

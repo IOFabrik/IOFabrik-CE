@@ -42,8 +42,12 @@ repository mutations while an operation is running.
 in `shared/constants/index.ts`.
 
 The registered pages are Home, Getting started, Reviews, Repository Settings,
-Settings, and Debug. Visibility can depend on repository state or Developer Mode.
-Account actions open the shared account dialog rather than a separate page.
+and Debug. Visibility can depend on repository state or Developer Mode.
+
+Click or right-click the **App settings** gear at the bottom of the activity bar
+to open `AppSettingsMenu`. The keyboard shortcut is `Ctrl+,` (`Cmd+,` on macOS).
+The current page and sidebar stay mounted while the user changes preferences
+or opens a settings dialog. The menu is available even while a project loads.
 
 The Resources action opens `ResourcesModal`. Its User onboarding entry reopens
 the existing onboarding flow. First-run onboarding still opens automatically.
@@ -81,7 +85,6 @@ export const VIEW_REGISTRY: Partial<Record<ViewType, ComponentType>> = {
     [VIEWS.GETTING_STARTED]: GettingStartedPage,
     [VIEWS.REVIEWS]: ReviewsPage,
     [VIEWS.REPO_SETTINGS]: RepoSettingsPage,
-    [VIEWS.SETTINGS]: SettingsPage,
     [VIEWS.DEBUG]: DebugPage,
 };
 ```

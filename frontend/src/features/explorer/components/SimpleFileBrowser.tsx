@@ -1475,7 +1475,7 @@ function SimpleFileBrowser({ repoPath }: SimpleFileBrowserProps) {
   const { width } = useWindowSize();
   const showDetailsPanel = width >= DETAILS_PANEL_BREAKPOINT;
   const integration = useIntegrationSession();
-  const { repoStatus, syncRepo, isSyncing, refreshProjectDefaultBranch, generatePreview, operationInProgress: busy, initialProjectData, projectWatcherReady } = useRepo();
+  const { repoStatus, syncRepo, isSyncing, refreshProjectDefaultBranch, generatePreview, operationInProgress: busy, initialProjectData, projectWatcherReady, gitIdentityRevision } = useRepo();
   const operationInProgress = integration.isSaveBlocked || busy;
   const initialListing = useMemo(() => (
     initialProjectData && initialProjectData.path === repoPath
@@ -1543,7 +1543,7 @@ function SimpleFileBrowser({ repoPath }: SimpleFileBrowserProps) {
     })();
 
     return () => { aborted = true; };
-  }, [repoPath]);
+  }, [repoPath, gitIdentityRevision]);
 
   // Clear selection when navigating to a new directory
   useEffect(() => {

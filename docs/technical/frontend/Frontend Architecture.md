@@ -29,13 +29,12 @@ frontend/src/
 │   ├── merge/         # Merge workflow, conflict resolution
 │   ├── profile/       # User profile view
 │   ├── repo-settings/ # Repository settings
-│   ├── settings/      # App settings (theme, git config, LFS)
+│   ├── settings/      # App settings menu and dialogs
 │   └── welcome/       # Welcome screen, project creation, clone
 │
 ├── shared/            # Cross-cutting reusables
 │   ├── constants/     # VIEWS, ICON_SIZES, FILE_STATUS, etc.
 │   ├── hooks/         # useWindowSize, useLoginTheme
-│   ├── icons/         # Custom icons (GitLab)
 │   ├── runtime/       # Browser utils, Wails event helpers
 │   ├── ui/            # shadcn-style Radix primitives
 │   └── utils/         # gitHelpers, path utils, misc

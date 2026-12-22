@@ -45,7 +45,7 @@ The overview shows a short excerpt from the author's description when available,
 
 Choose **Browse changed files** to focus the file list. The button highlights the sidebar border and opens the sidebar if it is hidden. Select a file to see its comparison and revision. Choose **Back to overview** to return to the same request. The file viewers support ladder logic, images, PDFs, and 3D models.
 
-When an ACD and files in its matching preview folder change together, **Changed files** lists the ACD and shows how many preview files are hidden. To inspect those files, turn on **Show ACD preview changes** in **Settings** and expand the preview group under the ACD. Preview-only changes and changes with an uncertain match stay in the file list. Once the merge result is available, each conflicted preview file appears separately, even when **Show ACD preview changes** is off.
+When an ACD and files in its matching preview folder change together, **Changed files** lists the ACD and shows how many preview files are hidden. To inspect those files, turn on **Show ACD preview changes** in **App settings** and expand the preview group under the ACD. Preview-only changes and changes with an uncertain match stay in the file list. Once the merge result is available, each conflicted preview file appears separately, even when **Show ACD preview changes** is off.
 
 ## Compare a file
 
