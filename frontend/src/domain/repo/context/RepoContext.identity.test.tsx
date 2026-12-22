@@ -229,6 +229,20 @@ function renderHarness(onReady: (api: ReturnType<typeof useRepo>) => void, child
 }
 
 describe('RepoContext identity and GitHub authentication', () => {
+  it('refreshes the project identity after every save attempt, including failed writes', async () => {
+    let api!: ReturnType<typeof useRepo>;
+    renderHarness((value) => { api = value; });
+    const profile = { name: 'Engineer', email: 'engineer@example.org' };
+    SetUserProfile.mockResolvedValueOnce({ success: false });
+    await act(async () => { await api.saveGitIdentity('', profile); });
+    expect(SetUserProfile).toHaveBeenLastCalledWith('', profile, true);
+    expect(api.gitIdentityRevision).toBe(1);
+    SetUserProfile.mockRejectedValueOnce(new Error('bridge failure'));
+    await act(async () => { await expect(api.saveGitIdentity('/repo', profile)).rejects.toThrow('bridge failure'); });
+    expect(SetUserProfile).toHaveBeenLastCalledWith('/repo', profile, false);
+    expect(api.gitIdentityRevision).toBe(2);
+  });
+
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(GetProjectDefaultBranch).mockReset().mockResolvedValue(defaultResult());

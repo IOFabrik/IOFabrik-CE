@@ -57,7 +57,7 @@ function SidebarCommitPanel({
   isFirstSave = false,
 }: SidebarCommitPanelProps): JSX.Element {
   const { openExplorerTab, showChangeRequestPreviewFiles } = useLayout();
-  const { ghAuthStatus, projectDefaultBranch, refreshProjectDefaultBranch, operationLabel, excludedSavePaths, toggleSavePath } = useRepo();
+  const { ghAuthStatus, gitIdentityRevision, projectDefaultBranch, refreshProjectDefaultBranch, operationLabel, excludedSavePaths, toggleSavePath } = useRepo();
   const effectiveDefaultBranch = projectDefaultBranch?.identity === 'known' ? projectDefaultBranch.effectiveBranch : '';
   const [isPreparingSave, setIsPreparingSave] = useState(false);
   const preparingSave = useRef(false);
@@ -128,6 +128,7 @@ function SidebarCommitPanel({
 
   // Fetch user profile for default branch name
   useEffect(() => {
+    let current = true;
     const fetchDefaults = async (): Promise<void> => {
       try {
         const profile = await GetUserProfile(repoPath || '');
@@ -143,13 +144,14 @@ function SidebarCommitPanel({
         const hh = String(now.getHours()).padStart(2, '0');
         const ss = String(now.getSeconds()).padStart(2, '0');
         const defaultName = `@${sanitizedUsername}-${yyyy}${mm}${dd}-${hh}${ss}`;
-        setDefaultBranchName(defaultName);
+        if (current) setDefaultBranchName(defaultName);
       } catch {
-        setDefaultBranchName(`@user-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-00-00`);
+        if (current) setDefaultBranchName(`@user-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-00-00`);
       }
     };
     fetchDefaults();
-  }, [repoPath, ghAuthStatus?.username]);
+    return () => { current = false; };
+  }, [repoPath, ghAuthStatus?.username, gitIdentityRevision]);
 
   const executeSaveChoice = useCallback(async (choice: MainBranchSaveChoice, additionalPaths: string[] = []): Promise<boolean> => {
     if (!message.trim() || savePaths.length === 0) return false;

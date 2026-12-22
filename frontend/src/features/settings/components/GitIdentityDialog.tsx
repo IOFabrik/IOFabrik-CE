@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import type { UserProfile } from '../../../../bindings/iofabrik/services/models';
-import { GetUserProfile, SetUserProfile } from '../../../../bindings/iofabrik/services/settingsservice';
+import { GetUserProfile } from '../../../../bindings/iofabrik/services/settingsservice';
+import { useRepo } from '../../../context';
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
   AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, Button, Dialog, DialogContent,
@@ -8,6 +9,8 @@ import {
 } from '../../../shared/ui';
 
 export default function GitIdentityDialog({ onClose }: { onClose: () => void }): JSX.Element {
+  const { saveGitIdentity } = useRepo();
+  const nameInput = useRef<HTMLInputElement>(null);
   const [original, setOriginal] = useState<UserProfile | null>(null);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -33,6 +36,11 @@ export default function GitIdentityDialog({ onClose }: { onClose: () => void }):
     return () => { active = false; };
   }, [original, error]);
 
+  // The dialog sets its initial focus before the fields have loaded.
+  useEffect(() => {
+    if (original) nameInput.current?.focus();
+  }, [original]);
+
   useEffect(() => {
     if (!editing && !dirty) onClose();
   }, [editing, dirty, onClose]);
@@ -43,7 +51,7 @@ export default function GitIdentityDialog({ onClose }: { onClose: () => void }):
     setSaving(true);
     setError('');
     try {
-      const result = await SetUserProfile('', { name: name.trim(), email: email.trim() }, true);
+      const result = await saveGitIdentity('', { name: name.trim(), email: email.trim() });
       if (result.success) {
         onClose();
         return;
@@ -87,7 +95,7 @@ export default function GitIdentityDialog({ onClose }: { onClose: () => void }):
               <>
                 <div>
                   <Label htmlFor="git-name">Name</Label>
-                  <Input id="git-name" required disabled={saving} value={name} onChange={(event) => setName(event.target.value)} />
+                  <Input ref={nameInput} id="git-name" required disabled={saving} value={name} onChange={(event) => setName(event.target.value)} />
                 </div>
                 <div>
                   <Label htmlFor="git-email">Email</Label>

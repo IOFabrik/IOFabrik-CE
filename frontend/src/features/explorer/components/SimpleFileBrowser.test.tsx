@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Call } from '@wailsio/runtime';
-import { StrictMode } from 'react';
+import { createContext, StrictMode, useContext } from 'react';
 import { FileEntry } from '../../../../bindings/iofabrik/services/models';
 import type { PreviewNotificationState } from '../../../domain/repo/hooks/usePreviewGeneration';
 import type { InitialProjectData } from '../../../domain/repo/context/RepoContext.types';
@@ -62,8 +62,9 @@ vi.mock('@wailsio/runtime', async (importOriginal) => ({
 }));
 
 vi.mock('../../integration', () => ({ useIntegrationSession: () => ({ isSaveBlocked: mocks.reviewPending }) }));
+const IdentityRevision = createContext(0);
 vi.mock('../../../context', () => ({
-  useRepo: () => ({ repoPath: mocks.repoPath, repoStatus: mocks.repoStatus, initialProjectData: mocks.initialProjectData, projectWatcherReady: mocks.projectWatcherReady, syncRepo: mocks.syncRepo, isSyncing: false, refreshProjectDefaultBranch: vi.fn(), generatePreview: mocks.generatePreview, operationInProgress: mocks.operationBusy, previewNotification: mocks.previewNotification, ldsdkEnabled: mocks.ldsdkEnabled }),
+  useRepo: () => ({ gitIdentityRevision: useContext(IdentityRevision), repoPath: mocks.repoPath, repoStatus: mocks.repoStatus, initialProjectData: mocks.initialProjectData, projectWatcherReady: mocks.projectWatcherReady, syncRepo: mocks.syncRepo, isSyncing: false, refreshProjectDefaultBranch: vi.fn(), generatePreview: mocks.generatePreview, operationInProgress: mocks.operationBusy, previewNotification: mocks.previewNotification, ldsdkEnabled: mocks.ldsdkEnabled }),
   useLayout: () => ({ openExplorerTab: mocks.openExplorerTab }),
 }));
 
@@ -362,6 +363,24 @@ describe.each<Layout>(['grid', 'list'])('File browser in the %s layout', { timeo
       expect(await openFileMenu(layout, name)).not.toHaveAttribute('aria-disabled', 'true');
       await closeFileMenu();
     }
+  });
+
+  it('rechecks lock ownership when the Git identity changes', async () => {
+    mocks.listDirectory.mockResolvedValue({ entries: [fileEntry('Controller.ACD')] });
+    mocks.lfsLsFiles.mockResolvedValue(['Controller.ACD']);
+    mocks.lfsLocks.mockResolvedValue([{ path: 'Controller.ACD', owner: 'Engineer' }]);
+    const browser = (revision: number) => (
+      <IdentityRevision.Provider value={revision}><SimpleFileBrowser repoPath={mocks.repoPath} /></IdentityRevision.Provider>
+    );
+    const view = render(browser(0));
+    if (layout === 'grid') fireEvent.click(await screen.findByRole('button', { name: 'Grid view' }));
+    fireEvent.doubleClick(await screen.findByText('Controller.ACD'));
+    expect(mocks.openFile).toHaveBeenCalledOnce();
+    mocks.getGitUser.mockResolvedValue('New author');
+    await act(async () => view.rerender(browser(1)));
+    fireEvent.doubleClick(screen.getByText('Controller.ACD'));
+    expect(await screen.findByText('File is locked')).toBeVisible();
+    expect(mocks.openFile).toHaveBeenCalledOnce();
   });
 
   it('generates the selected file and refreshes the browser without opening a viewer', async () => {
