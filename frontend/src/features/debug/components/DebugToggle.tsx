@@ -25,7 +25,7 @@ function DebugToggle({ enabled, disabled, onToggle }: DebugToggleProps): JSX.Ele
     <div className="flex items-center gap-2">
       <div
         style={dotStyle}
-        className={enabled ? 'bg-green-400 shadow-[0_0_4px_rgba(74,222,128,0.6)]' : 'bg-gray-600'}
+        className={enabled ? 'bg-(--color-success)' : 'bg-gray-600'}
         title={enabled ? 'Logging active' : 'Logging inactive'}
       />
       <span className="text-xs text-theme-muted select-none">

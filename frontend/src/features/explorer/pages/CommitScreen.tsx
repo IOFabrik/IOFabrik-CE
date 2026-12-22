@@ -79,7 +79,7 @@ const ChangedFilesTable = memo(function ChangedFilesTable({ files }: ChangedFile
               return (
                 <tr 
                   key={`${file.path}-${index}`}
-                  className="hover-bg-theme-interactive transition-colors"
+                  className="hover:bg-theme-hover transition-colors"
                 >
                   <td className="px-4 py-3">
                     <div className="flex items-center gap-1.5">

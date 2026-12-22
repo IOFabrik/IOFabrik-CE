@@ -154,9 +154,9 @@ function GitHubDeviceFlowModal({
             </div>
 
             {isWaiting && (
-              <div className="bg-blue-500/10 border border-blue-500/30 rounded-lg p-3 flex items-center gap-2">
-                <Loader2 className="text-blue-400 shrink-0 animate-spin" size={16} />
-                <span className="text-blue-400 text-sm">Waiting for authentication...</span>
+              <div className="border border-theme-default bg-theme-elevated rounded-lg p-3 flex items-center gap-2">
+                <Loader2 className="text-theme-accent shrink-0 animate-spin" size={16} />
+                <span className="text-theme-primary text-sm">Waiting for authentication...</span>
               </div>
             )}
 

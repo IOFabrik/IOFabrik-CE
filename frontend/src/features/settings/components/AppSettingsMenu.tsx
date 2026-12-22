@@ -128,7 +128,7 @@ export default function AppSettingsMenu() {
           <button
             type="button" ref={gear} title="App settings" aria-label="App settings"
             aria-keyshortcuts="Control+, Meta+,"
-            className="flex h-10 w-10 items-center justify-center rounded text-theme-muted hover:text-theme-secondary hover-bg-theme-interactive data-[state=open]:bg-theme-muted data-[state=open]:text-theme-primary"
+            className="flex h-10 w-10 items-center justify-center rounded text-theme-muted hover:text-theme-secondary hover:bg-theme-hover data-[state=open]:bg-theme-muted data-[state=open]:text-theme-primary"
             onClick={event => {
               // Radix handles pointer and keyboard events. Assistive tools can send only a click.
               if (event.detail === 0) setOpen(current => !current);

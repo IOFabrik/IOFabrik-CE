@@ -111,7 +111,7 @@ function Connector({ completed }: { completed: boolean }) {
   return (
     <div
       className={`flex-1 h-px mx-1 mt-3.5 transition-colors duration-300 ${
-        completed ? 'bg-green-500/60' : 'bg-gray-700'
+        completed ? 'bg-(--color-success)' : 'bg-theme-muted'
       }`}
     />
   );
@@ -161,8 +161,8 @@ function ProjectCreationStepper({
 
       {/* Error message (shown below the failed step) */}
       {status === 'error' && error && (
-        <div className="mt-3 bg-red-500/10 border border-red-500/20 rounded-lg px-4 py-2.5">
-          <p className="text-red-400 text-xs">{error}</p>
+        <div className="mt-3 border border-theme-default border-l-2 border-l-theme-error bg-theme-elevated rounded-lg px-4 py-2.5">
+          <p className="text-theme-primary text-xs">{error}</p>
         </div>
       )}
     </div>

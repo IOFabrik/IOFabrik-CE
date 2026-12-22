@@ -570,9 +570,9 @@ function NewProjectPage({ prefillPath = '', onPrefillApplied, localOnly = false,
 
         {/* Error banner */}
         {error && (
-          <div className="bg-red-500/10 border border-red-500/30 rounded-lg p-4 flex items-start gap-3 mb-6">
-            <AlertCircle className="text-red-400 shrink-0 mt-0.5" size={16} />
-            <span className="text-red-400 text-sm">{error}</span>
+          <div className="border border-theme-default border-l-2 border-l-theme-error bg-theme-elevated rounded-lg p-4 flex items-start gap-3 mb-6">
+            <AlertCircle className="text-theme-error shrink-0 mt-0.5" size={16} />
+            <span className="text-theme-primary text-sm">{error}</span>
           </div>
         )}
 

@@ -50,7 +50,6 @@ const Select = React.forwardRef<HTMLButtonElement, SelectProps>(
             disabled={disabled}
             className={cn(
               "flex h-9 w-full items-center justify-between rounded border border-theme-default bg-theme-surface px-3 py-2 text-sm transition-colors",
-              "hover:border-theme-hover",
               "focus:outline-none focus:border-blue-500",
               "disabled:cursor-not-allowed disabled:opacity-50",
               !selectedOption && "text-theme-muted",
@@ -141,7 +140,7 @@ const ToggleGroup = React.forwardRef<HTMLDivElement, ToggleGroupProps>(
             onClick={() => onValueChange?.(option.value)}
             className={cn(
               "inline-flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-sm px-3 py-1 text-xs font-medium transition-all",
-              "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 focus-visible:ring-offset-theme-surface",
+              "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 focus-visible:ring-offset-(--color-bg-surface)",
               "disabled:pointer-events-none disabled:opacity-50",
               value === option.value
                 ? "bg-theme-muted text-theme-primary shadow-sm"

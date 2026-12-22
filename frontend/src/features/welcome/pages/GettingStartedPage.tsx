@@ -88,7 +88,7 @@ function GettingStartedPage(): JSX.Element {
         <Button variant="ghost" onClick={skip} disabled={disabled}>Skip for now</Button>
       </div>
       <p className="text-sm text-theme-secondary">Edit in Logix Designer → review changes here → Save Changes → share through GitHub. A saved snapshot stays on this device until you share it.</p>
-      {error && <div role="alert" className="rounded-lg border border-red-500/30 p-3 text-sm text-red-400">{error} <Button variant="ghost" size="sm" onClick={() => { setError(''); setCheck(value => value + 1); }}>Retry check</Button></div>}
+      {error && <div role="alert" className="rounded-lg border border-theme-default border-l-2 border-l-theme-error bg-theme-elevated p-3 text-sm text-theme-primary">{error} <Button variant="ghost" size="sm" onClick={() => { setError(''); setCheck(value => value + 1); }}>Retry check</Button></div>}
       <Step title="Supporting tools" done={gitInstalled && lfsInstalled}>
         <p>Git and Git LFS are needed to save this project.</p>
         <Button size="sm" variant="secondary" disabled={disabled} loading={isInstallingPackages} onClick={() => void run(async () => { await installRequiredPackages(); })}>Check supporting tools</Button>

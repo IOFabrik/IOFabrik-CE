@@ -40,7 +40,6 @@ type StatusType = 'noRepo' | 'synced' | 'push' | 'ready';
 
 interface PanelConfig {
   Icon: LucideIcon;
-  iconBg: string;
   iconColor: string;
 }
 
@@ -100,23 +99,19 @@ interface ExplorerStatusPanelProps {
 const PANEL_CONFIGS: Record<StatusType, PanelConfig> = {
   noRepo: {
     Icon: AlertTriangle,
-    iconBg: 'bg-yellow-500/10',
-    iconColor: 'text-yellow-500',
+    iconColor: 'text-theme-warning',
   },
   synced: {
     Icon: CheckCircle2,
-    iconBg: 'bg-green-500/10',
-    iconColor: 'text-green-400',
+    iconColor: 'text-theme-success',
   },
   push: {
     Icon: CloudUpload,
-    iconBg: 'bg-blue-500/10',
-    iconColor: 'text-blue-400',
+    iconColor: 'text-theme-secondary',
   },
   ready: {
     Icon: CloudCheck,
-    iconBg: 'bg-green-500/10',
-    iconColor: 'text-green-400',
+    iconColor: 'text-theme-success',
   },
 };
 
@@ -129,11 +124,11 @@ const PANEL_CONFIGS: Record<StatusType, PanelConfig> = {
  */
 function PanelLayout({ type, title, subtitle, children }: PanelLayoutProps): JSX.Element {
   const config = PANEL_CONFIGS[type];
-  const { Icon, iconBg, iconColor } = config;
+  const { Icon, iconColor } = config;
 
   return (
     <div className="p-4 text-center">
-      <div className={`inline-flex items-center justify-center w-12 h-12 rounded-full ${iconBg} mb-3`}>
+      <div className="mb-3 flex justify-center">
         <Icon style={ICON_STYLES.lg as CSSProperties} className={iconColor} />
       </div>
       <p className="text-theme-primary text-sm font-medium mb-1">{title}</p>
@@ -290,8 +285,8 @@ function ExplorerStatusPanel({
       panel = (
         <>
           <div className="p-4 text-center">
-            <div className="inline-flex items-center justify-center w-12 h-12 rounded-full bg-blue-500/10 mb-3">
-              <Github style={ICON_STYLES.lg as CSSProperties} className="text-blue-400" />
+            <div className="mb-3 flex justify-center">
+              <Github style={ICON_STYLES.lg as CSSProperties} className="text-theme-secondary" />
             </div>
             <p className="text-theme-primary text-sm font-medium mb-1">Ready to choose where to keep your work?</p>
             <p className="text-theme-muted text-xs mb-3">

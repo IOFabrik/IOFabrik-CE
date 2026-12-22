@@ -26,7 +26,7 @@ function StatsBar({ stats, onExport, onClear, isExporting }: StatsBarProps): JSX
         {stats.totalErrors > 0 && (
           <span className="text-red-400">{stats.totalErrors.toLocaleString()} errors</span>
         )}
-        <span className="text-theme-muted/60">{stats.bufferUsage}% buffer</span>
+        <span className="text-theme-secondary">{stats.bufferUsage}% buffer</span>
       </div>
 
       {/* Right: actions */}
@@ -45,7 +45,7 @@ function StatsBar({ stats, onExport, onClear, isExporting }: StatsBarProps): JSX
           onClick={onClear}
           disabled={stats.totalEntries === 0}
           className="flex items-center gap-1 px-1.5 py-0.5 rounded text-theme-muted
-                     hover:text-red-400 hover:bg-red-500/10
+                     hover:text-theme-error hover:bg-theme-hover
                      disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
           title="Clear all log entries"
         >

@@ -47,12 +47,7 @@ function SwitchProjectModal({ open, onOpenChange, onConfirm }: SwitchProjectModa
       <DialogContent size="sm" className="overflow-hidden" onKeyDown={handleKeyDown}>
         <DialogHeader className="border-b border-theme-default">
           <div className="flex items-center gap-3">
-            <div className="p-2 rounded-full bg-blue-500/20">
-              <Building
-                style={iconStyle}
-                className="text-blue-400"
-              />
-            </div>
+            <Building style={iconStyle} className="shrink-0 text-theme-secondary" />
             <DialogTitle>
               Switch Project?
             </DialogTitle>
@@ -63,9 +58,9 @@ function SwitchProjectModal({ open, onOpenChange, onConfirm }: SwitchProjectModa
         </DialogHeader>
 
         <div className="px-6 py-4 space-y-3">
-          <div className="flex items-center gap-2 p-3 rounded bg-blue-500/10 border border-blue-500/20">
-            <FolderOpen style={iconStyle} className="text-blue-400 shrink-0" />
-            <p className="text-sm text-blue-300">
+          <div className="flex items-center gap-2 p-3 rounded border border-theme-default bg-theme-elevated">
+            <FolderOpen style={iconStyle} className="text-theme-accent shrink-0" />
+            <p className="text-sm text-theme-primary">
               Unsaved changes will remain — nothing is lost.
             </p>
           </div>

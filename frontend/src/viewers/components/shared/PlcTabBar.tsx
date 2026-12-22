@@ -51,7 +51,7 @@ const TabItem = memo(function TabItem({
         flex items-center gap-1.5 px-3 py-1.5 cursor-pointer select-none
         border-r border-theme-default text-xs max-w-[180px]
         ${isActive 
-          ? 'bg-theme-surface text-theme-primary border-b-2 border-b-accent-primary' 
+          ? 'bg-theme-surface text-theme-primary border-b-2 border-b-theme-accent'
           : 'bg-theme-elevated text-theme-secondary hover:bg-theme-muted'
         }
       `}

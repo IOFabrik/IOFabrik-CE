@@ -300,7 +300,7 @@ function PDFViewer({ filePath, captured }: MediaViewerProps): JSX.Element {
           <button
             onClick={() => goToPage(currentPage - 1)}
             disabled={currentPage <= 1}
-            className="p-1 rounded hover:bg-theme-subtle disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
+            className="p-1 rounded hover:bg-theme-elevated disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
             title="Previous page"
           >
             <ChevronLeft size={16} />
@@ -313,7 +313,7 @@ function PDFViewer({ filePath, captured }: MediaViewerProps): JSX.Element {
               onChange={handlePageInputChange}
               onKeyDown={handlePageInputKeyDown}
               onBlur={handlePageInputBlur}
-              className="w-10 text-center bg-theme-elevated border border-theme-default rounded px-1 py-0.5 text-xs text-theme-primary focus:outline-none focus:border-accent-primary"
+              className="w-10 text-center bg-theme-elevated border border-theme-default rounded px-1 py-0.5 text-xs text-theme-primary focus:outline-none focus:border-theme-accent"
               aria-label="Current page"
             />
             <span>of {numPages}</span>
@@ -322,7 +322,7 @@ function PDFViewer({ filePath, captured }: MediaViewerProps): JSX.Element {
           <button
             onClick={() => goToPage(currentPage + 1)}
             disabled={currentPage >= numPages}
-            className="p-1 rounded hover:bg-theme-subtle disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
+            className="p-1 rounded hover:bg-theme-elevated disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
             title="Next page"
           >
             <ChevronRight size={16} />
@@ -334,7 +334,7 @@ function PDFViewer({ filePath, captured }: MediaViewerProps): JSX.Element {
           <button
             onClick={zoomOut}
             disabled={zoomIndex <= 0}
-            className="p-1 rounded hover:bg-theme-subtle disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
+            className="p-1 rounded hover:bg-theme-elevated disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
             title="Zoom out"
           >
             <ZoomOut size={16} />
@@ -345,7 +345,7 @@ function PDFViewer({ filePath, captured }: MediaViewerProps): JSX.Element {
           <button
             onClick={zoomIn}
             disabled={zoomIndex >= ZOOM_LEVELS.length - 1}
-            className="p-1 rounded hover:bg-theme-subtle disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
+            className="p-1 rounded hover:bg-theme-elevated disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
             title="Zoom in"
           >
             <ZoomIn size={16} />

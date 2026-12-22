@@ -88,18 +88,13 @@ function FBDRoutineViewer({
     <div className="flex h-full min-h-48 w-full min-w-0 flex-col overflow-hidden">
       {diagnostics.length > 0 && (
         <div
-          className="flex shrink-0 items-start gap-2 border-b px-3 py-2 text-xs"
-          style={{
-            backgroundColor: "var(--color-warning-bg)",
-            borderColor: "var(--color-warning-border)",
-            color: "var(--color-warning)",
-          }}
+          className="flex shrink-0 items-start gap-2 border-b border-l-2 border-shell-divider border-l-theme-warning bg-theme-elevated px-3 py-2 text-xs text-theme-primary"
           role="status"
           aria-live="polite"
         >
           <TriangleAlert
             size={ICON_SIZES.sm}
-            className="mt-0.5 shrink-0"
+            className="mt-0.5 shrink-0 text-theme-warning"
             aria-hidden="true"
           />
           <span>

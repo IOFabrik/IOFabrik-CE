@@ -504,7 +504,7 @@ const CommitInfo = memo(function CommitInfo({ defaultBranch, node, x, config, is
                 {node.refs.map((ref) => (
                   <span
                     key={ref}
-                    className="px-1.5 py-0.5 bg-blue-500/20 text-blue-600 dark:text-blue-300 rounded text-xs"
+                    className="px-1.5 py-0.5 border border-shell-divider text-theme-primary rounded text-xs"
                   >
                     {displayRefName(ref, defaultBranch)}
                   </span>

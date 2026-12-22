@@ -19,7 +19,7 @@ function EmptyState({ activeView, customMessage }: EmptyStateProps) {
     <div className="flex-1 flex items-center justify-center">
       <div className="text-center text-theme-muted px-4">
         <p className="text-base">{customMessage || 'Select an item from the sidebar'}</p>
-        <p className="text-sm mt-1 text-theme-tertiary">{activeView ? VIEW_HINTS[activeView] : ''}</p>
+        <p className="text-sm mt-1 text-theme-secondary">{activeView ? VIEW_HINTS[activeView] : ''}</p>
       </div>
     </div>
   );

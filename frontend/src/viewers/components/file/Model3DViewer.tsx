@@ -292,7 +292,7 @@ function Model3DViewer({ filePath, captured }: MediaViewerProps): JSX.Element {
             <Box size={ICON_SIZES.xs} />
             <span>{metaParts.join('  •  ')}</span>
           </span>
-          <span className="text-theme-muted/60">Orbit: drag • Zoom: scroll • Pan: right-drag</span>
+          <span className="text-theme-secondary">Orbit: drag • Zoom: scroll • Pan: right-drag</span>
         </div>
       )}
 
