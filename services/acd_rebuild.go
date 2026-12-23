@@ -244,41 +244,37 @@ func (p *preparedMerge) pairACDs(runner *CommandRunner, repo, tree string) (stri
 	expected := make(map[string]localMergeEntry)
 	for manifest := range entries {
 		root, isManifest := strings.CutSuffix(manifest, "/"+acdpair.ManifestName)
-		if !isManifest || !strings.HasSuffix(root, ".preview") {
+		if _, chosen := p.Conflicts[manifest]; chosen || !isManifest || !strings.HasSuffix(root, ".preview") {
 			continue
 		}
 		sides, err := p.sides(runner, repo)
 		if err != nil {
 			return "", unreadableACD
 		}
-		content, kept := projectContent(entries, root), slices.Contains(p.Kept, root)
+		content := projectContent(entries, root)
 		current, incoming := maps.Equal(content, projectContent(sides.entries[0], root)), maps.Equal(content, projectContent(sides.entries[1], root))
-		if current || incoming && !kept {
-			continue // Git or keepTargetProjects already took one branch's pair.
+		source := sides.source(0, root)
+		if (current || incoming) && !slices.Contains(p.Kept, root) || source == "" || source != sides.source(1, root) {
+			continue // Only one branch changed the project, or its ACD moved.
 		}
-		source, side := sides.source(0, root), 0
-		if source == "" || source != sides.source(1, root) {
-			continue
-		}
-		if incoming {
+		acd, inGit := entries[source]
+		_, onCurrent := sides.entries[0][source]
+		theirs, onIncoming := sides.entries[1][source]
+		side := 0
+		if _, chosen := p.Conflicts[source]; chosen || onCurrent != onIncoming {
+			if inGit && acd == theirs {
+				side = 1 // The record follows the only ACD, or the one that the engineer chose.
+			}
+		} else if incoming && !current {
 			// An unverified side can hold changes that its preview does not show.
-			for i := range sides.trees {
-				if verified, _ := sides.verified(i, source); !verified {
-					source = ""
-				}
+			currentOK, _ := sides.verified(0, source)
+			if incomingOK, _ := sides.verified(1, source); currentOK && incomingOK {
+				side = 1
 			}
-			side = 1
 		}
-		if source == "" {
-			continue
-		}
-		for _, name := range []string{source, manifest} {
-			_, onCurrent := sides.entries[0][name]
-			_, onIncoming := sides.entries[1][name]
-			// Never replace a version that the engineer chose.
-			if _, chosen := p.Conflicts[name]; onCurrent && onIncoming && !chosen {
-				expected[name] = sides.entries[side][name]
-			}
+		expected[manifest] = sides.entries[side][manifest]
+		if inGit {
+			expected[source] = sides.entries[side][source]
 		}
 	}
 	if len(expected) == 0 {
