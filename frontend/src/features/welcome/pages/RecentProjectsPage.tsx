@@ -261,14 +261,14 @@ function RecentProjectsPage({ onOpenPath }: RecentProjectsPageProps): JSX.Elemen
                           {project.name}
                         </span>
                         {/* Show path on mobile (hidden on md+) */}
-                        <div className="text-theme-muted text-xs truncate md:hidden mt-0.5">
+                        <div className="text-theme-secondary text-xs truncate md:hidden mt-0.5">
                           {project.path}
                         </div>
                       </td>
 
                       {/* Full path - hidden on small screens */}
                       <td className="px-3 py-2.5 hidden md:table-cell">
-                        <span className="text-theme-muted text-xs truncate block max-w-md" title={project.path}>
+                        <span className="text-theme-secondary text-xs truncate block max-w-md" title={project.path}>
                           {project.path}
                         </span>
                       </td>

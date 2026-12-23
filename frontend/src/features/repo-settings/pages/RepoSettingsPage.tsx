@@ -1229,7 +1229,7 @@ const TroubleshootingPanel = memo(function TroubleshootingPanel({ repoPath }: Tr
           >
             <Wrench style={iconStyleSm} className="mr-2" />
             Deep Clean & Repair
-            <span className="ml-auto text-theme-muted text-xs">Full maintenance check</span>
+            <span className="ml-auto text-theme-secondary text-xs">Full maintenance check</span>
           </Button>
         </CardContent>
       </Card>

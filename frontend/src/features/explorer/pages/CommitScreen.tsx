@@ -99,12 +99,12 @@ const ChangedFilesTable = memo(function ChangedFilesTable({ files }: ChangedFile
                     </div>
                   </td>
                   <td className="px-4 py-3 hidden lg:table-cell">
-                    <span className="text-xs text-theme-muted">
+                    <span className="text-xs text-theme-secondary">
                       —
                     </span>
                   </td>
                   <td className="px-4 py-3 hidden md:table-cell">
-                    <span className="text-xs text-theme-muted truncate block max-w-[200px]" title={file.path}>
+                    <span className="text-xs text-theme-secondary truncate block max-w-[200px]" title={file.path}>
                       {shortenedPath}
                     </span>
                   </td>

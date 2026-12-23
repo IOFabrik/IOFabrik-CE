@@ -53,7 +53,9 @@ input[type="checkbox"] {
 }
 
 /* App palette. Each status color has one tone for text and marks, and one solid
-   fill. Both tones are readable on every surface and on each other. */
+   fill. Both tones are readable on every surface and on each other.
+   In dark, muted text is too faint on the muted background and the status fills.
+   Text there, such as in hovered rows, uses the secondary color. Icons may stay muted. */
 :root {
   /* Native controls follow the resolved app theme, including viewer controls. */
   color-scheme: light;
@@ -67,7 +69,8 @@ input[type="checkbox"] {
 
   --color-text-primary: theme(colors.neutral.700);
   --color-text-secondary: theme(colors.neutral.600);
-  --color-text-muted: theme(colors.neutral.500);
+  --color-text-muted: #646464;
+  --color-text-placeholder: var(--color-text-muted);
   --color-text-inverted: theme(colors.white);
 
   --color-accent-primary: theme(colors.blue.600);
@@ -99,7 +102,8 @@ input[type="checkbox"] {
 
   --color-text-primary: theme(colors.neutral.300);
   --color-text-secondary: theme(colors.neutral.400);
-  --color-text-muted: theme(colors.neutral.500);
+  --color-text-muted: #8E8E8E;
+  --color-text-placeholder: var(--color-text-secondary);
   --color-text-inverted: theme(colors.neutral.900);
 
   --color-accent-primary: theme(colors.blue.500);
@@ -135,6 +139,7 @@ input[type="checkbox"] {
   --text-color-theme-primary: var(--color-text-primary);
   --text-color-theme-secondary: var(--color-text-secondary);
   --text-color-theme-muted: var(--color-text-muted);
+  --text-color-theme-placeholder: var(--color-text-placeholder);
   --text-color-theme-inverted: var(--color-text-inverted);
   --text-color-theme-accent: var(--color-info);
   --text-color-theme-success: var(--color-success);
@@ -275,6 +280,12 @@ input[type="checkbox"] {
 .l5x-attribute-table table { table-layout: fixed; }
 
 .tag-table-container { --lv-font-mono: var(--lv-font-family); }
+
+/* Changed lines have a status fill, where muted text is too faint in dark. */
+.st-comparison-table {
+  --st-comment-color: var(--color-text-secondary);
+  --st-line-number-color: var(--color-text-secondary);
+}
 
 .l5x-attribute-table,
 .tag-table-container,
@@ -417,7 +428,7 @@ input[type="checkbox"] {
 /* Style the hunk header decorations */
 .diff-viewer-container .diff-decoration {
   background-color: var(--color-bg-muted);
-  color: var(--color-text-muted);
+  color: var(--color-text-secondary);
 }
 
 .diff-viewer-container .diff-decoration-content {

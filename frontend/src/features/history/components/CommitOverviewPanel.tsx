@@ -389,19 +389,19 @@ const CommitFileList = memo(function CommitFileList({ files, onFileSelect, onRes
                       <div className="min-w-0 flex-1">
                         <p className="text-sm leading-tight text-theme-primary break-all">{displayPath}</p>
                         {file.oldPath && file.oldPath !== file.path && (
-                          <p className="text-xs leading-tight text-theme-muted break-all">Renamed from {file.oldPath}</p>
+                          <p className="text-xs leading-tight text-theme-secondary break-all">Renamed from {file.oldPath}</p>
                         )}
                       </div>
                     </div>
                   </TableCell>
                   <TableCell className="py-2">
                     {showLineStats ? (
-                      <span className="text-xs text-theme-muted whitespace-nowrap">
+                      <span className="text-xs text-theme-secondary whitespace-nowrap">
                         <span className="text-theme-added">+{file.additions}</span>{' '}
                         <span className="text-theme-removed">-{file.deletions}</span>
                       </span>
                     ) : (
-                      <span className="text-xs text-theme-muted">Changed</span>
+                      <span className="text-xs text-theme-secondary">Changed</span>
                     )}
                   </TableCell>
                   <TableCell className="py-2 text-right">

@@ -174,7 +174,7 @@ const ContextMenuShortcut = ({
 }: React.HTMLAttributes<HTMLSpanElement>) => {
   return (
     <span
-      className={cn("ml-auto text-xs tracking-widest text-theme-muted", className)}
+      className={cn("ml-auto text-xs tracking-widest text-theme-secondary", className)}
       {...props}
     />
   )

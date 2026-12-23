@@ -63,6 +63,7 @@ Every error shown to the user must follow this pattern:
 2. **Colors:** Use the theme classes defined in `frontend/src/index.css`. `npm run lint` rejects fixed palette classes such as `text-red-400`.
    - Surfaces: `bg-theme-base`, `bg-theme-surface`, `bg-theme-elevated`, `bg-theme-muted`
    - Text: `text-theme-primary`, `text-theme-secondary`, `text-theme-muted`
+   - On `bg-theme-muted` and `bg-theme-hover`, use `text-theme-secondary` instead of `text-theme-muted`, which is too faint there in dark. Muted icons are fine.
    - Status text and icons: `text-theme-accent`, `text-theme-success`, `text-theme-warning`, `text-theme-error`
    - Visible lines between areas: `border-shell-divider`. `border-theme-default` is transparent by design.
    - Solid buttons: the `Button` component, or `bg-theme-action` and `bg-theme-danger` with `text-white`
