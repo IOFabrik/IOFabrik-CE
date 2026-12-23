@@ -361,6 +361,27 @@ func TestMergeIntoAnOutOfDateProjectKeepsItsACD(t *testing.T) {
 	}
 }
 
+// main saved its ACD and one project file without a new preview, so the ACD
+// needs a decision and the record follows it.
+func TestMergeRecordFollowsTheChosenACD(t *testing.T) {
+	speed, level := tagXML("Speed", "1"), tagXML("Level", "1")
+	repo := newProjectRepo(t,
+		map[string]string{"Tags/Speed.xml": speed, "Tags/Level.xml": level}, nil,
+		map[string]string{"Tags/Speed.xml": speed, "Tags/Level.xml": tagXML("Level", "2")})
+	runGitCmd(t, repo, "switch", "main")
+	commitFileAt(t, repo, rebuildACD, "later save", "save the ACD only")
+	commitFileAt(t, repo, rebuildContent+"Tags/Speed.xml", tagXML("Speed", "2"), "edit the preview")
+	runGitCmd(t, repo, "switch", "feature")
+	for side, branch := range map[string]string{"current": "main", "incoming": "feature"} {
+		_, tree, _ := prepareProjects(t, repo, LocalMergeChoice{Path: rebuildACD, Side: side})
+		for _, name := range []string{rebuildACD, "Line.preview/manifest.json"} {
+			if revParse(t, repo, tree+":"+name) != revParse(t, repo, branch+":"+name) {
+				t.Fatalf("%s does not come from %s", name, branch)
+			}
+		}
+	}
+}
+
 func TestRestoreAlsoRestoresTheACD(t *testing.T) {
 	files := func(speed, level string) map[string]string {
 		return map[string]string{"Tags/Speed.xml": tagXML("Speed", speed), "Tags/Level.xml": tagXML("Level", level)}
