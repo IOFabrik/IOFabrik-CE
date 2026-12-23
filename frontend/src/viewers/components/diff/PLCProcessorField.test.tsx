@@ -62,5 +62,5 @@ for (const format of ['ACD', 'L5X'] as const) {
     await expectExactControllerRaw(format, previous, current);
     expect(format === 'ACD' ? bridge.acd : bridge.l5x).toHaveBeenCalledOnce();
     expect(bridge.other).not.toHaveBeenCalled();
-  }, 15_000);
+  });
 }

@@ -347,7 +347,7 @@ async function main() {
   const reportPath = resolve(temporary, 'vitest.json');
   try {
     run(resolve(frontend, 'node_modules/vitest/vitest.mjs'), [
-      'run', ...suites, '--maxWorkers=1', '--testTimeout=20000', '--reporter=default', '--reporter=json', `--outputFile=${reportPath}`,
+      'run', ...suites, '--maxWorkers=1', '--reporter=default', '--reporter=json', `--outputFile=${reportPath}`,
     ], real ? { ...process.env, IOFABRIK_REQUIRE_PLC_CORPUS: '1' } : process.env);
     const tests = JSON.parse(await readFile(reportPath, 'utf8'));
     if (!tests.success || tests.numPassedTests === 0 || tests.numPendingTests !== 0 || tests.numTodoTests !== 0) {

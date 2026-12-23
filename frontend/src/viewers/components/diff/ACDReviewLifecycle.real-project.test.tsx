@@ -67,7 +67,7 @@ async function loaded(scenario: Scenario) {
   render(<DiffRenderer {...buildWorkingTreeDiffRequest({ repoPath: scenario.repoPath,
     filePath: scenario.sourcePath, absoluteFilePath: `${scenario.repoPath}/${scenario.sourcePath}`,
     fileStatus: 'modified', binary: true })} />);
-  await screen.findByRole('table', { name: 'Structured Text comparison' }, { timeout: 4000 });
+  await screen.findByRole('table', { name: 'Structured Text comparison' });
   assertChangedFiles(scenario.ownedPathsA);
   fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
   await waitFor(() => expect(selectedRaw()).toBeDefined());

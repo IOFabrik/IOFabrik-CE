@@ -268,7 +268,7 @@ describe.skipIf(!manifest)('opt-in real PLC revision-pair corpus component accep
     expect(vi.mocked(diffDocuments).mock.calls.length).toBe(1);
     view.unmount();
     expect([row.A, row.B, row.C].map(path => digest(readFileSync(path, 'utf8')))).toEqual(originals);
-  }, 20_000);
+  });
 
   it.each(corpus)('compares genuine corpus case %# to itself and reverses original owner records', row => {
     const previous = readFileSync(row.A, 'utf8'), current = readFileSync(row.C, 'utf8');
@@ -284,5 +284,5 @@ describe.skipIf(!manifest)('opt-in real PLC revision-pair corpus component accep
     expect(reverse.oldRevision.state === 'present' && digest(reverse.oldRevision.source)).toBe(row.revisions.C.sha256);
     expect(reverse.newRevision.state === 'present' && digest(reverse.newRevision.source)).toBe(row.revisions.A.sha256);
     assertSemanticChanges(reverse, row.expectation, true);
-  }, 20_000);
+  });
 });
