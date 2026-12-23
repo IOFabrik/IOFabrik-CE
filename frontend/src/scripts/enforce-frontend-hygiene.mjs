@@ -69,6 +69,9 @@ async function walk(dir) {
           }
         }
       }
+      for (const name of ALLOWED_PALETTE_CLASSES[relPath] ?? []) {
+        if (!source.includes(name)) violations.paletteClasses.push(`${relPath} no longer uses ${name}; remove the exception`);
+      }
       source.split('\n').forEach((line, index) => {
         for (const [name] of line.matchAll(PALETTE_CLASS)) {
           if (!relPath.startsWith('src/scripts/') && !ALLOWED_PALETTE_CLASSES[relPath]?.includes(name)) {

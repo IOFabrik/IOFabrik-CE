@@ -64,6 +64,7 @@ Every error shown to the user must follow this pattern:
    - Surfaces: `bg-theme-base`, `bg-theme-surface`, `bg-theme-elevated`, `bg-theme-muted`
    - Text: `text-theme-primary`, `text-theme-secondary`, `text-theme-muted`
    - Status text and icons: `text-theme-accent`, `text-theme-success`, `text-theme-warning`, `text-theme-error`
+   - Visible lines between areas: `border-shell-divider`. `border-theme-default` is transparent by design.
    - Solid buttons: the `Button` component, or `bg-theme-action` and `bg-theme-danger` with `text-white`
    - Keyboard focus: `ring-theme-accent`
    - File status colors from `FILE_STATUS_COLORS` constant
