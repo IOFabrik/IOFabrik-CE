@@ -98,14 +98,18 @@ Use theme classes, Tailwind utilities, and `cva` variants as needed:
 // Theme-aware classes
 className="bg-theme-base text-theme-primary"
 
-// Standard Tailwind
-className="bg-gray-800/50 text-gray-400 hover:bg-gray-700/50"
+// Status text, and a solid button
+className="text-theme-error"
+className="bg-theme-action text-white hover:bg-theme-action-hover"
 
 // Component variants (cva)
 const buttonVariants = cva("inline-flex items-center ...", {
     variants: { size: { sm: "h-8 px-3", md: "h-10 px-4" } }
 });
 ```
+
+`npm run lint` rejects fixed palette classes such as `text-red-400`, because they
+do not follow the theme.
 
 Reuse the components in `shared/ui/`. They include app-owned form and dialog
 components and Radix-based menus, popovers, and tooltips. Check the existing

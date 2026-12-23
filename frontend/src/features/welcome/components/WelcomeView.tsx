@@ -43,14 +43,14 @@ const WelcomeItem = memo(function WelcomeItem({ category, icon, isSelected, onSe
       onClick={onSelect}
       className={`px-3 py-2 cursor-pointer transition-colors flex items-start gap-2.5 ${
         isSelected 
-          ? 'bg-blue-600/30 border-l-2 border-blue-500' 
-          : 'hover-bg-theme-interactive border-l-2 border-transparent'
+          ? 'bg-theme-muted border-l-2 border-theme-accent'
+          : 'hover:bg-theme-hover border-l-2 border-transparent'
       }`}
     >
       <div className="mt-0.5">{icon}</div>
       <div className="min-w-0">
         <p className="text-theme-primary text-sm">{category.name}</p>
-        <p className="text-theme-muted text-xs">{category.description}</p>
+        <p className="text-theme-secondary text-xs">{category.description}</p>
       </div>
     </div>
   );

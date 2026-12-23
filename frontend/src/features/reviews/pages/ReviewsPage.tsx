@@ -129,7 +129,7 @@ function ReviewsPage(): JSX.Element {
       <div className="flex h-full items-center justify-center p-6">
         <section className="w-full max-w-xl border border-theme-default bg-theme-surface p-6">
           <div className="flex items-start gap-3">
-            <AlertCircle size={ICON_SIZES.md} className="mt-0.5 shrink-0 text-amber-400" />
+            <AlertCircle size={ICON_SIZES.md} className="mt-0.5 shrink-0 text-theme-warning" />
             <div>
               <h1 className="text-lg font-medium text-theme-primary">{copy.title}</h1>
               <p className="mt-2 text-sm leading-6 text-theme-muted">{copy.detail}</p>
@@ -147,7 +147,7 @@ function ReviewsPage(): JSX.Element {
               Try again
             </Button>
           </div>
-            {deviceFlowError && <p className="mt-3 text-sm text-red-400">{deviceFlowError}</p>}
+            {deviceFlowError && <p className="mt-3 text-sm text-theme-error">{deviceFlowError}</p>}
         </section>
           <GitHubDeviceFlowModal
             open={deviceFlow.isOpen}
@@ -166,7 +166,7 @@ function ReviewsPage(): JSX.Element {
       <div className="flex h-full items-center justify-center p-6" data-testid="change-request-detail-error">
         <section className="w-full max-w-xl border border-theme-default bg-theme-surface p-6">
           <div className="flex items-start gap-3">
-            <AlertCircle size={ICON_SIZES.md} className="mt-0.5 shrink-0 text-amber-400" />
+            <AlertCircle size={ICON_SIZES.md} className="mt-0.5 shrink-0 text-theme-warning" />
             <div>
               <h1 role="alert" className="text-lg font-medium text-theme-primary">{copy.title}</h1>
               <p className="mt-2 text-sm leading-6 text-theme-muted">{copy.detail}</p>
@@ -479,7 +479,7 @@ function ChangeRequestOverview({
           )}
         </section>
         <details className="group border-t border-theme-default pt-4">
-          <summary className="flex w-fit cursor-pointer list-none items-center gap-1 rounded text-sm font-medium text-theme-primary focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-theme-primary [&::-webkit-details-marker]:hidden">
+          <summary className="flex w-fit cursor-pointer list-none items-center gap-1 rounded text-sm font-medium text-theme-primary focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-theme-accent [&::-webkit-details-marker]:hidden">
             <ChevronRight size={ICON_SIZES.sm} className="group-open:rotate-90" aria-hidden="true" />
             Request details
           </summary>
@@ -547,7 +547,7 @@ export function ChangeRequestRow({ request, onSelect, buttonRef }: {
 
   return (
     <TableRow>
-      <TableCell className="min-w-64"><button ref={buttonRef} type="button" className="text-left text-theme-primary hover:underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-theme-primary" onClick={() => void onSelect(request.number)}>{request.title || 'Untitled Change Request'} <span className="text-theme-muted">#{request.number}</span></button></TableCell>
+      <TableCell className="min-w-64"><button ref={buttonRef} type="button" className="text-left text-theme-primary hover:underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-theme-accent" onClick={() => void onSelect(request.number)}>{request.title || 'Untitled Change Request'} <span className="text-theme-muted">#{request.number}</span></button></TableCell>
       <TableCell>{request.author.login || 'Unknown author'}</TableCell>
       <TableCell className="font-mono text-xs text-theme-secondary">{request.headRefName} to {request.baseRefName}</TableCell>
       <TableCell><Badge variant={reviewStatus === 'approved' ? 'success' : reviewStatus === 'changes-requested' ? 'warning' : 'outline'}>{reviewStatusLabel(reviewStatus)}</Badge></TableCell>

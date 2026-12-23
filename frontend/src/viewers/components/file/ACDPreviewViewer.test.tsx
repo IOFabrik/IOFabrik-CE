@@ -688,7 +688,7 @@ describe('Explorer ACD preview', () => {
     fireEvent.click(screen.getByRole('button', { name: 'View Raw' }));
     expect((await screen.findByLabelText('Original content')).textContent).toBe(selected);
     expect(mocks.read).toHaveBeenCalledOnce();
-  }, 15_000);
+  });
 
   it.each(['Pending', 'Original', ''])('opens the exact %s ST sidecar for a selected routine', async variant => {
     const sidecar = routines + 'Logic.' + variant + '.st';
@@ -924,7 +924,7 @@ describe('Explorer ACD preview', () => {
     const panel = await screen.findByRole('status');
     const generate = within(panel).getByRole('button', { name: 'Generate Preview' });
     const retry = within(panel).getByRole('button', { name: 'Retry' });
-    expect(generate).toHaveClass('bg-blue-600');
+    expect(generate).toHaveClass('bg-theme-action');
     expect(retry).toHaveClass('bg-theme-muted');
     fireEvent.click(generate);
     expect(mocks.generate).toHaveBeenCalledExactlyOnceWith(acdPath);

@@ -77,7 +77,7 @@ describe('bounded captured ACD comparison', () => {
       resourceLimits: { maxSourceBytes: 150_000_000 }, maxRevisionBytes: 300_000_000, maxDetailBytes: 600_000_000,
     }));
     expect(bridge.capture).not.toHaveBeenCalled();
-  }, 20_000);
+  });
 
   it('uses the normal Pretty and Raw views for a supplied capture', async () => {
     open({ ...working(`Projects/Plant.preview/${stPath}`), repoPath: null,
@@ -239,7 +239,7 @@ describe('bounded captured ACD comparison', () => {
     fireEvent.click(screen.getByRole('button', { name: 'View Raw' }));
     expect(screen.getByRole('button', { name: 'Download current original' }).parentElement).toHaveTextContent(stPath);
     expect(bridge.capture).toHaveBeenCalledOnce(); expect(bridge.other).not.toHaveBeenCalled();
-  }, 15_000);
+  });
 
   it('shows fatal parser errors outside Developer Mode and preserves original sources', async () => {
     const path = `${contentRoot}/Tags/OverBudget.xml`;
@@ -247,7 +247,7 @@ describe('bounded captured ACD comparison', () => {
     const pair = capture(revision(1, undefined, { [path]: body(1) }), revision(2, undefined, { [path]: body(2) }), [path]);
     bridge.capture.mockResolvedValueOnce(pair);
     open(working(pair.files[0].path));
-    const previous = await screen.findByRole('region', { name: 'Previous version parser errors' }, { timeout: 3000 });
+    const previous = await screen.findByRole('region', { name: 'Previous version parser errors' });
     expect(within(previous).getByText('XML_NODE_LIMIT_EXCEEDED')).toBeVisible();
     expect(previous).toHaveTextContent(/100,000.*element|element.*100,000/);
     expect(within(previous).getByText(path)).toBeVisible();
@@ -285,7 +285,7 @@ describe('bounded captured ACD comparison', () => {
     await screen.findByRole('table', { name: 'Structured Text comparison' });
     fireEvent.click(screen.getByRole('button', { name: 'Show unchanged context' }));
     await selectControllerTag('HugeContext');
-    expect(await screen.findByRole('region', { name: 'Previous version parser errors' }, { timeout: 3000 }))
+    expect(await screen.findByRole('region', { name: 'Previous version parser errors' }))
       .toHaveTextContent('XML_NODE_LIMIT_EXCEEDED');
     expect(screen.queryByRole('table', { name: 'Declaration changes' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Raw' }));

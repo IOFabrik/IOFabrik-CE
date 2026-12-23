@@ -11,13 +11,13 @@ const theme = EditorView.theme({
   '.cm-scroller': { overflow: 'auto', fontFamily: 'monospace', fontSize: '14px' },
   '.cm-content': { padding: '4px 0' },
   '.cm-line': { padding: '0 16px' },
-  '.cm-gutters': { backgroundColor: 'var(--color-bg-elevated)', color: 'var(--color-text-muted)', borderColor: 'var(--color-border-default)' },
+  '.cm-gutters': { backgroundColor: 'var(--color-bg-elevated)', color: 'var(--color-text-muted)', borderColor: 'transparent' },
   '.cm-lineNumbers .cm-gutterElement': { padding: '0 12px' },
   '.cm-cursor': { borderLeftColor: 'var(--color-text-primary)' },
-  '&.cm-focused': { outline: '2px solid var(--color-accent-border)', outlineOffset: '-2px' },
-  '&.cm-focused .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection': { backgroundColor: 'var(--color-interactive-active)' },
-  '.cm-searchMatch': { backgroundColor: 'var(--color-warning-bg)', outline: '1px solid var(--color-warning-border)' },
-  '.cm-searchMatch-selected': { backgroundColor: 'var(--color-accent-bg)', outline: '1px solid var(--color-accent-primary)' },
+  '&.cm-focused': { outline: '2px solid var(--color-accent-primary)', outlineOffset: '-2px' },
+  '&.cm-focused .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection': { backgroundColor: 'var(--color-info-bg)' },
+  '.cm-searchMatch': { backgroundColor: 'var(--color-warning-bg)', outline: '1px solid var(--color-warning)' },
+  '.cm-searchMatch-selected': { backgroundColor: 'var(--color-info-bg)', outline: '1px solid var(--color-accent-primary)' },
 });
 
 export function createReadOnlyEditor(

@@ -49,11 +49,11 @@ function useMeasuredElementWidth<T extends HTMLElement>(): [React.RefObject<T>, 
 function getChangeTone(kind: L5XDiffRoutineEntity['changeKind'] | L5XDiffRoutineRow['state']): string {
   switch (kind) {
     case 'added':
-      return 'border-theme-added/40 bg-theme-added/10 text-theme-added';
+      return 'border-transparent bg-theme-added text-theme-added';
     case 'removed':
-      return 'border-theme-removed/40 bg-theme-removed/10 text-theme-removed';
+      return 'border-transparent bg-theme-removed text-theme-removed';
     case 'modified':
-      return 'border-theme-modified/40 bg-theme-modified/10 text-theme-modified';
+      return 'border-transparent bg-theme-modified text-theme-modified';
     default:
       return 'border-theme-default bg-theme-elevated text-theme-secondary';
   }
@@ -89,11 +89,11 @@ function RungDiagram({
 }): JSX.Element {
   const rungs = useMemo(() => [rung], [rung]);
   const toneClass = tone === 'added'
-    ? 'border-theme-added/40 bg-theme-added/10'
-    : 'border-theme-removed/40 bg-theme-removed/10';
+    ? 'bg-theme-added'
+    : 'bg-theme-removed';
 
   return (
-    <div className={`border ${toneClass} overflow-hidden`}>
+    <div className={`${toneClass} overflow-hidden`}>
       <div className="border-b border-theme-default/40 px-3 py-1 text-[11px] font-semibold uppercase tracking-wide text-theme-secondary">
         {label}
       </div>
@@ -130,7 +130,7 @@ function InlineDiffDiagram({
   }
 
   return (
-    <div ref={containerRef} className="overflow-x-auto border border-theme-modified/40 bg-theme-elevated/30">
+    <div ref={containerRef} className="overflow-x-auto border border-shell-divider bg-theme-elevated/30">
       <div className="min-w-fit">
         <InlineDiffRung model={row.inlineDiffModel} width={containerWidth} theme={theme} instructionContext={instructionContext} />
       </div>
@@ -150,14 +150,9 @@ const RoutineDiffRowCard = memo(function RoutineDiffRowCard({
   entity: L5XDiffRoutineEntity;
 }): JSX.Element {
   const primaryRung = row.newRung ?? row.oldRung;
-  const rowToneClass = row.state === 'added'
-    ? 'border-theme-added/40 bg-theme-added/5'
-    : row.state === 'removed'
-      ? 'border-theme-removed/40 bg-theme-removed/5'
-      : 'border-theme-modified/40 bg-theme-modified/5';
 
   return (
-    <div className={`overflow-hidden border-b ${rowToneClass}`}>
+    <div className="overflow-hidden border-b border-shell-divider">
       <div className="flex items-center justify-between gap-3 px-3 py-1.5">
         <div className="flex items-center gap-2 min-w-0">
           <span className="text-xs font-mono text-theme-secondary">Rung #{row.rungNumber}</span>
@@ -237,7 +232,7 @@ const RLLRoutineDiffInspector = memo(function RLLRoutineDiffInspector({
   });
 
   return (
-    <div className="flex h-full min-h-0 flex-col overflow-hidden bg-theme-bg">
+    <div className="flex h-full min-h-0 flex-col overflow-hidden">
       {propertyChanges.length > 0 ? (
         <div className="border-b border-theme-default bg-theme-surface px-4 py-2 text-sm text-theme-secondary">
           <div className="flex flex-wrap gap-2">

@@ -281,7 +281,7 @@ const BackgroundTaskCard = memo(function BackgroundTaskCard({
             <Icon style={iconStyleSm} className="text-theme-muted" />
             <CardTitle className="text-sm">{label}</CardTitle>
             {futureScope && (
-              <Badge variant="outline" className="text-xs border-amber-500/50 text-amber-400">Coming Soon</Badge>
+              <Badge variant="outline" className="px-0 text-xs">Coming Soon</Badge>
             )}
             {status?.isRunning && (
               <Badge variant="outline" className="text-xs">Running</Badge>
@@ -322,7 +322,7 @@ const BackgroundTaskCard = memo(function BackgroundTaskCard({
           <p className="text-theme-muted text-xs mt-2">
             Last run: {new Date(status.lastRun).toLocaleString()}
             {status.lastResult && !status.lastResult.success && (
-              <span className="text-red-400 ml-2">• Failed</span>
+              <span className="text-theme-error ml-2">• Failed</span>
             )}
           </p>
         )}
@@ -528,11 +528,11 @@ const LargeFilesPanel = memo(function LargeFilesPanel({ onUpdate, repoPath }: Pi
   if (!lfsStatus.isInstalled) {
     return (
       <div className="space-y-4">
-        <Card className="bg-theme-surface border-yellow-500/30">
+        <Card className="bg-theme-surface">
           <CardHeader>
             <div className="flex items-center gap-2">
-              <AlertTriangle style={iconStyle} className="text-yellow-500" />
-              <CardTitle className="text-yellow-500">Git LFS Not Installed</CardTitle>
+              <AlertTriangle style={iconStyle} className="text-theme-warning" />
+              <CardTitle>Git LFS Not Installed</CardTitle>
             </div>
             <CardDescription>
               Git Large File Storage (LFS) is not installed on your system. LFS is required to efficiently 
@@ -540,15 +540,15 @@ const LargeFilesPanel = memo(function LargeFilesPanel({ onUpdate, repoPath }: Pi
             </CardDescription>
           </CardHeader>
           <CardContent>
-            <div className="bg-theme-secondary rounded-lg p-4 space-y-2">
+            <div className="bg-theme-elevated rounded-lg p-4 space-y-2">
               <p className="text-theme-primary text-sm font-medium">To install Git LFS:</p>
               <div className="space-y-1">
-                <p className="text-theme-muted text-sm">• <strong>macOS:</strong> <code className="bg-theme-base px-1.5 py-0.5 rounded text-xs">brew install git-lfs</code></p>
-                <p className="text-theme-muted text-sm">• <strong>Windows:</strong> Download from <code className="bg-theme-base px-1.5 py-0.5 rounded text-xs">git-lfs.com</code></p>
-                <p className="text-theme-muted text-sm">• <strong>Linux:</strong> <code className="bg-theme-base px-1.5 py-0.5 rounded text-xs">apt install git-lfs</code> or <code className="bg-theme-base px-1.5 py-0.5 rounded text-xs">yum install git-lfs</code></p>
+                <p className="text-theme-secondary text-sm">• <strong>macOS:</strong> <code className="bg-theme-base px-1.5 py-0.5 rounded text-xs">brew install git-lfs</code></p>
+                <p className="text-theme-secondary text-sm">• <strong>Windows:</strong> Download from <code className="bg-theme-base px-1.5 py-0.5 rounded text-xs">git-lfs.com</code></p>
+                <p className="text-theme-secondary text-sm">• <strong>Linux:</strong> <code className="bg-theme-base px-1.5 py-0.5 rounded text-xs">apt install git-lfs</code> or <code className="bg-theme-base px-1.5 py-0.5 rounded text-xs">yum install git-lfs</code></p>
               </div>
               <Button 
-                variant="outline" 
+                variant="secondary"
                 size="sm" 
                 onClick={checkLFSStatus}
                 className="mt-3"
@@ -609,13 +609,13 @@ const LargeFilesPanel = memo(function LargeFilesPanel({ onUpdate, repoPath }: Pi
                             flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs
                             transition-colors border
                             ${isSelected 
-                              ? 'bg-blue-500/20 border-blue-500/50 text-blue-400' 
-                              : 'bg-theme-secondary border-theme-default text-theme-muted hover:border-theme-hover hover:text-theme-primary'
+                              ? 'bg-theme-muted border-shell-divider text-theme-primary'
+                              : 'border-theme-default text-theme-muted hover:bg-theme-hover hover:text-theme-primary'
                             }
                           `}
                           title={preset.description}
                         >
-                          {isSelected && <Check style={{ width: 12, height: 12 }} />}
+                          {isSelected && <Check style={{ width: 12, height: 12 }} className="text-theme-accent" />}
                           {preset.pattern}
                         </button>
                       );
@@ -658,7 +658,7 @@ const LargeFilesPanel = memo(function LargeFilesPanel({ onUpdate, repoPath }: Pi
         <CardHeader className="pb-2">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
-              <CheckCircle2 style={iconStyle} className="text-green-500" />
+              <CheckCircle2 style={iconStyle} className="text-theme-success" />
               <CardTitle>Large File Support Enabled</CardTitle>
             </div>
             {lfsStatus.version && (
@@ -699,7 +699,7 @@ const LargeFilesPanel = memo(function LargeFilesPanel({ onUpdate, repoPath }: Pi
                   {tracked.pattern}
                   <button
                     onClick={() => handleRemovePattern(tracked.pattern)}
-                    className="ml-1 hover:text-red-400 transition-colors"
+                    className="ml-1 hover:text-theme-error transition-colors"
                     title="Stop tracking this pattern"
                   >
                     ×
@@ -729,8 +729,8 @@ const LargeFilesPanel = memo(function LargeFilesPanel({ onUpdate, repoPath }: Pi
                       key={preset.pattern}
                       onClick={() => handleAddPattern(preset.pattern)}
                       className="flex items-center gap-1 px-2 py-1 rounded text-xs
-                        bg-theme-secondary border border-theme-default text-theme-muted 
-                        hover:border-theme-hover hover:text-theme-primary transition-colors"
+                        border border-theme-default text-theme-muted
+                        hover:bg-theme-hover hover:text-theme-primary transition-colors"
                       title={preset.description}
                       disabled={panelState.isAddingPattern}
                     >
@@ -1057,11 +1057,11 @@ const DetachedHeadRecovery = memo(function DetachedHeadRecovery({
   };
 
   return (
-    <Card className="bg-theme-surface border-blue-500/30">
+    <Card className="bg-theme-surface">
       <CardHeader>
         <div className="flex items-center gap-2">
-          <GitBranch style={iconStyle} className="text-blue-400" />
-          <CardTitle className="text-blue-400">Not on Any Branch (Detached HEAD)</CardTitle>
+          <GitBranch style={iconStyle} className="text-theme-accent" />
+          <CardTitle>Not on Any Branch (Detached HEAD)</CardTitle>
         </div>
         <CardDescription>
           Your work isn't on a branch yet. Create a branch to save your changes.
@@ -1089,7 +1089,7 @@ const DetachedHeadRecovery = memo(function DetachedHeadRecovery({
           </Button>
         </div>
         {error && (
-          <p className="text-red-400 text-sm">{error}</p>
+          <p className="text-theme-error text-sm">{error}</p>
         )}
         <p className="text-theme-muted text-xs">
           This will create a new branch from your current position and switch to it, 
@@ -1181,16 +1181,16 @@ const TroubleshootingPanel = memo(function TroubleshootingPanel({ repoPath }: Tr
               {diagnostics.issues && diagnostics.issues.length > 0 ? (
                 <div className="space-y-2">
                   {diagnostics.issues.map((issue, i) => (
-                    <div key={i} className="flex items-start gap-2 p-2 bg-red-500/10 rounded border border-red-500/30">
-                      <AlertTriangle style={iconStyleSm} className="text-red-400 mt-0.5 shrink-0" />
-                      <p className="text-red-400 text-sm">{issue}</p>
+                    <div key={i} className="flex items-start gap-2 p-2 border border-theme-default border-l-2 border-l-theme-error bg-theme-elevated rounded">
+                      <AlertTriangle style={iconStyleSm} className="text-theme-error mt-0.5 shrink-0" />
+                      <p className="text-theme-primary text-sm">{issue}</p>
                     </div>
                   ))}
                 </div>
               ) : (
-                <div className="flex items-center gap-2 p-2 bg-green-500/10 rounded border border-green-500/30">
-                  <CheckCircle2 style={iconStyleSm} className="text-green-400" />
-                  <p className="text-green-400 text-sm">Everything looks good! No issues detected.</p>
+                <div className="flex items-center gap-2 p-2 border border-theme-default bg-theme-elevated rounded">
+                  <CheckCircle2 style={iconStyleSm} className="text-theme-success" />
+                  <p className="text-theme-primary text-sm">Everything looks good! No issues detected.</p>
                 </div>
               )}
               
@@ -1229,7 +1229,7 @@ const TroubleshootingPanel = memo(function TroubleshootingPanel({ repoPath }: Tr
           >
             <Wrench style={iconStyleSm} className="mr-2" />
             Deep Clean & Repair
-            <span className="ml-auto text-theme-muted text-xs">Full maintenance check</span>
+            <span className="ml-auto text-theme-secondary text-xs">Full maintenance check</span>
           </Button>
         </CardContent>
       </Card>
@@ -1469,7 +1469,7 @@ export const BranchManagementPanel = memo(function BranchManagementPanel({ repoP
         <CardContent>
           <Table>
             <TableHeader>
-              <TableRow>
+              <TableRow className="hover:bg-transparent">
                 <TableHead>
                   <button
                     type="button"

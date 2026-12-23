@@ -3,6 +3,10 @@
  * Runs before each test file.
  */
 import '@testing-library/jest-dom';
+import { configure } from '@testing-library/react';
+
+// Viewers load on demand. Their first load can take over a second on a busy machine.
+configure({ asyncUtilTimeout: 10_000 });
 
 // jsdom has no text layout. These APIs support CodeMirror behavioral tests,
 // not viewport measurements or performance evidence.

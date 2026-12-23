@@ -41,8 +41,8 @@ function ReadyToPushScreen({
         <p className="text-sm text-theme-muted mb-8">Your changes are saved locally</p>
 
         {/* Snapshot saved icon */}
-        <div className="inline-flex items-center justify-center w-16 h-16 rounded-full bg-blue-500/10 mb-6">
-          <Save style={ICON_STYLES.xl as CSSProperties} className="text-blue-400" />
+        <div className="mb-6 flex justify-center">
+          <Save style={ICON_STYLES.xl as CSSProperties} className="text-theme-secondary" />
         </div>
 
         {/* Explanation */}

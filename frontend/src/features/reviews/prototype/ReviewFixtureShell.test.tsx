@@ -76,7 +76,7 @@ describe('fixture task entry in the app shell', () => {
     await waitFor(() => {
       expect(integration).toBeEnabled();
       expect(incoming).toBeEnabled();
-    }, { timeout: 5000 });
+    });
     expect(integration).not.toBeChecked();
     expect(incoming).not.toBeChecked();
 
