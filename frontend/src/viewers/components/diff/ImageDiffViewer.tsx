@@ -464,18 +464,18 @@ const OverlayView = memo(function OverlayView({ oldUrl, newUrl }: OverlayProps) 
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
       >
-        {/* Bottom layer: OLD image (fully visible) */}
+        {/* Bottom layer: NEW image (fully visible) */}
         <img
-          src={oldUrl}
-          alt="Before"
+          src={newUrl}
+          alt="After"
           className="block max-w-full max-h-[calc(100vh-320px)] object-contain"
           draggable={false}
         />
 
-        {/* Top layer: NEW image (clipped by slider) */}
+        {/* Top layer: OLD image (visible left of the slider) */}
         <img
-          src={newUrl}
-          alt="After"
+          src={oldUrl}
+          alt="Before"
           className="absolute inset-0 block max-w-full max-h-[calc(100vh-320px)] object-contain"
           style={{ clipPath: `inset(0 ${clipRight} 0 0)` }}
           draggable={false}
