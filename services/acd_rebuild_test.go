@@ -304,3 +304,80 @@ func TestRebuildPlanLeavesADeletedACDToTheEngineer(t *testing.T) {
 		}
 	}
 }
+
+// Two branches can rebuild the ACD without a logic change, and only one of them
+// changes the preview record in a way that conflicts.
+func TestMergeTakesTheACDAndItsRecordFromOneBranch(t *testing.T) {
+	speed := map[string]string{"Tags/Speed.xml": tagXML("Speed", "1")}
+	repo := newProjectRepo(t, speed, nil, nil)
+	record := filepath.Join(repo, "Line.preview", "manifest.json")
+	saveProject(t, repo, "feature ACD", speed)
+	runGitCmd(t, repo, "switch", "main")
+	// The same ACD, recorded by another helper version.
+	writeProject(t, repo, "base ACD", speed)
+	data, err := os.ReadFile(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var manifest acdpair.Manifest
+	if err := acdpair.Decode(data, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	manifest.Generator.HelperVersion = "later"
+	acdpairtest.Sign(&manifest)
+	writeBrowseManifest(t, filepath.Dir(record), manifest)
+	runGitCmd(t, repo, "commit", "-am", "generate the preview again")
+	runGitCmd(t, repo, "switch", "feature")
+	prepared, tree, projects := prepareProjects(t, repo)
+	if len(projects) != 0 || len(prepared.Files) != 0 {
+		t.Fatalf("unexpected review: %+v %+v", projects, prepared.Files)
+	}
+	snapshot, err := readACDTree(t.Context(), NewCommandRunner(), repo, tree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := acdpair.ValidateGroup(snapshot, rebuildACD); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// main was merged without a new ACD, so only its project files are newer.
+func TestMergeIntoAnOutOfDateProjectKeepsItsACD(t *testing.T) {
+	speed, level := tagXML("Speed", "1"), tagXML("Level", "1")
+	repo := newProjectRepo(t,
+		map[string]string{"Tags/Speed.xml": speed, "Tags/Level.xml": level}, nil,
+		map[string]string{"Tags/Speed.xml": speed, "Tags/Level.xml": tagXML("Level", "2")})
+	runGitCmd(t, repo, "switch", "main")
+	commitFileAt(t, repo, rebuildContent+"Tags/Speed.xml", tagXML("Speed", "2"), "merge without a new ACD")
+	runGitCmd(t, repo, "switch", "feature")
+	_, tree, projects := prepareProjects(t, repo)
+	if len(projects) != 1 || !strings.Contains(projects[0].Blocked, "Rebuild ACD on main") || strings.Contains(projects[0].Blocked, "preview") {
+		t.Fatalf("the engineer was told to replace the newer project files: %+v", projects)
+	}
+	for _, name := range []string{rebuildACD, "Line.preview/manifest.json"} {
+		if revParse(t, repo, tree+":"+name) != revParse(t, repo, "main:"+name) {
+			t.Fatalf("%s was not kept from the target branch", name)
+		}
+	}
+}
+
+func TestRestoreAlsoRestoresTheACD(t *testing.T) {
+	files := func(speed, level string) map[string]string {
+		return map[string]string{"Tags/Speed.xml": tagXML("Speed", speed), "Tags/Level.xml": tagXML("Level", level)}
+	}
+	repo := newProjectRepo(t, files("1", "1"), nil, files("1", "2"))
+	undo := revParse(t, repo, "HEAD")
+	commitFileAt(t, repo, rebuildContent+"Tags/Speed.xml", tagXML("Speed", "2"), "merge without a new ACD")
+	runner := NewCommandRunner().forMergeRead()
+	prepared, err := prepareTree(runner, repo, revParse(t, repo, "HEAD"), revParse(t, repo, "main"), undo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tree, failure := prepared.resolveTree(runner, repo, nil, nil)
+	if failure != "" {
+		t.Fatal(failure)
+	}
+	if got := runGitOutput(t, repo, "show", tree+":"+rebuildACD); got != "base ACD" {
+		t.Fatalf("ACD = %q", got)
+	}
+}
