@@ -181,6 +181,12 @@ read as generated records with the same ACD path on both sides. A deleted or
 renamed ACD and any other manifest still need a whole-file choice. Restore does
 not use this rule.
 
+The SDK also writes a new `ProjectCreationDate` into each ACD that it builds, so
+two branches with rebuilt ACDs conflict in `RSLogix5000Content.xml`. For the
+same projects, IOFabrik merges that file again with the date of the receiving
+branch. If the versions conflict anywhere else in the file, the engineer still
+chooses one.
+
 After the choices are applied, the merged files decide which ACD is right:
 
 | Merged files under `RSLogix5000Content` | ACD in the result |
