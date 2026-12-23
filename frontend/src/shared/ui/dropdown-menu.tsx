@@ -179,7 +179,7 @@ interface DropdownMenuShortcutProps extends React.HTMLAttributes<HTMLSpanElement
 const DropdownMenuShortcut = ({ className, ...props }: DropdownMenuShortcutProps) => {
   return (
     <span
-      className={cn("ml-auto text-xs tracking-widest text-theme-muted", className)}
+      className={cn("ml-auto text-xs tracking-widest text-theme-secondary", className)}
       {...props}
     />
   )

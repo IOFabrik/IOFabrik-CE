@@ -181,7 +181,7 @@ function LoginCard({
                   type="button"
                   tabIndex={-1}
                   onClick={() => setShowPassword(!showPassword)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-theme-muted hover:text-theme-primary transition-colors select-none"
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-theme-secondary hover:text-theme-primary transition-colors select-none"
                 >
                   {showPassword ? 'Hide' : 'Show'}
                 </button>
