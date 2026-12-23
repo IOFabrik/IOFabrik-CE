@@ -41,7 +41,7 @@ and comparison suites. The package guard checks the immutable dependency pin,
 installed Git revision, public exports, and absence of a source-checkout link.
 
 The suites model Wails transport. They do not verify native Windows behavior,
-publisher signatures through the desktop application, or SDK execution. Record
+manifest checks through the desktop application, or SDK execution. Record
 browser layout, console observations, and native measurements separately.
 
 ### Require the external real-project corpus

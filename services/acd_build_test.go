@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"iofabrik/internal/acdpair"
-	"iofabrik/internal/acdpairtest"
 	"iofabrik/internal/ldsdkprotocol"
 )
 
@@ -55,7 +54,6 @@ func rebuildFakeHelper(t *testing.T, change func(ldsdkprotocol.Request, *ldsdkpr
 				manifest.Generator.ConfigurationSHA256 = f.SHA256
 			}
 		}
-		acdpairtest.Sign(&manifest)
 		result := ldsdkprotocol.Result{ProtocolVersion: ldsdkprotocol.Version, OperationID: request.OperationID, Success: true,
 			OutputRoot: output, SDKCleanupConfirmed: true, Manifest: &manifest}
 		if change != nil {
