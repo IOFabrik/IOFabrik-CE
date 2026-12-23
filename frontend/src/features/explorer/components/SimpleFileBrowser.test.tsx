@@ -131,7 +131,7 @@ async function closeFileMenu() {
   await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument());
 }
 
-describe.each<Layout>(['grid', 'list'])('File browser in the %s layout', { timeout: 15_000 }, (layout) => {
+describe.each<Layout>(['grid', 'list'])('File browser in the %s layout', (layout) => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.listDirectory.mockReset();

@@ -76,47 +76,33 @@ interface ProjectSetupBannerProps {
 
 interface StateVisual {
   Icon: LucideIcon;
-  iconBg: string;
   iconColor: string;
-  borderColor: string;
 }
 
 const STATE_VISUALS: Record<ProjectState, StateVisual> = {
   [PROJECT_STATES.EMPTY_UNTRACKED]: {
     Icon: FolderOpen,
-    iconBg: 'bg-yellow-500/10',
-    iconColor: 'text-yellow-400',
-    borderColor: 'border-yellow-500/30',
+    iconColor: 'text-theme-warning',
   },
   [PROJECT_STATES.HAS_FILES_UNTRACKED]: {
     Icon: FolderOpen,
-    iconBg: 'bg-yellow-500/10',
-    iconColor: 'text-yellow-400',
-    borderColor: 'border-yellow-500/30',
+    iconColor: 'text-theme-warning',
   },
   [PROJECT_STATES.TRACKED_NO_REMOTE]: {
     Icon: CloudUpload,
-    iconBg: 'bg-blue-500/10',
-    iconColor: 'text-blue-400',
-    borderColor: 'border-transparent',
+    iconColor: 'text-theme-secondary',
   },
   [PROJECT_STATES.TRACKED_WITH_REMOTE]: {
     Icon: CheckCircle2,
-    iconBg: 'bg-green-500/10',
-    iconColor: 'text-green-400',
-    borderColor: 'border-green-500/30',
+    iconColor: 'text-theme-success',
   },
   [PROJECT_STATES.JUST_CREATED]: {
     Icon: CheckCircle2,
-    iconBg: 'bg-green-500/10',
-    iconColor: 'text-green-400',
-    borderColor: 'border-green-500/30',
+    iconColor: 'text-theme-success',
   },
   [PROJECT_STATES.NESTED_REPO]: {
     Icon: AlertTriangle,
-    iconBg: 'bg-orange-500/10',
-    iconColor: 'text-orange-400',
-    borderColor: 'border-orange-500/30',
+    iconColor: 'text-theme-warning',
   },
 };
 
@@ -176,7 +162,7 @@ function ProjectSetupBanner({
 
   const config = PROJECT_STATE_CONFIGS[projectState];
   const visual = STATE_VISUALS[projectState];
-  const { Icon, iconBg, iconColor, borderColor } = visual;
+  const { Icon, iconColor } = visual;
 
   // Build subtitle with context
   let subtitle = config.subtitle;
@@ -205,19 +191,14 @@ function ProjectSetupBanner({
 
   return (
     <div
-      className={cn(
-        'mx-4 mt-3 rounded-lg border bg-theme-elevated/50 overflow-hidden transition-all',
-        borderColor
-      )}
+      className="mx-4 mt-3 rounded-lg border border-theme-default bg-theme-elevated/50 overflow-hidden transition-all"
     >
       {/* Banner header row */}
       <div className={cn('flex items-center gap-3 px-4', isPublishState ? 'py-2' : 'py-3')}>
-        <div className={cn('flex items-center justify-center w-8 h-8 rounded-full shrink-0', iconBg)}>
-          <Icon size={ICON_SIZES.sm} className={iconColor} />
-        </div>
+        <Icon size={ICON_SIZES.sm} className={cn('shrink-0', iconColor)} />
         <div className="flex-1 min-w-0">
           <p className="text-theme-primary text-sm font-medium">{config.title}</p>
-          {showSubtitle && <p className="text-theme-muted text-xs truncate">{subtitle}</p>}
+          {showSubtitle && <p className="text-theme-secondary text-xs truncate">{subtitle}</p>}
         </div>
 
         {/* Primary CTA (compact, in the header row) */}

@@ -25,8 +25,8 @@ function AllSyncedScreen({ repoPath }: AllSyncedScreenProps): JSX.Element {
     <div className="flex-1 flex items-center justify-center p-8 animate-screen-enter overflow-y-auto">
       <div className="max-w-md text-center">
         
-        <div className="inline-flex items-center justify-center w-16 h-16 rounded-full bg-green-500/10 mb-6">
-          <CheckCircle2 style={ICON_STYLES.xl as CSSProperties} className="text-green-400" />
+        <div className="mb-6 flex justify-center">
+          <CheckCircle2 style={ICON_STYLES.xl as CSSProperties} className="text-theme-success" />
         </div>
         <h1 className="text-3xl font-light text-theme-primary mb-2">All caught up!</h1>
 

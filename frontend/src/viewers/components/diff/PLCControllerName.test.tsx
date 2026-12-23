@@ -61,7 +61,7 @@ for (const format of ['ACD', 'L5X'] as const) {
     await expectExactControllerRaw(format, previous, current);
     expect(format === 'ACD' ? bridge.acd : bridge.l5x).toHaveBeenCalledOnce();
     expect(bridge.other).not.toHaveBeenCalled();
-  }, 15_000);
+  });
 
   it(`keeps an unavailable previous controller unavailable through the ${format} viewer`, async () => {
     open(format, controllerSource('Packaging_Line_A'), controllerSource('Packaging_Line_B'), true);

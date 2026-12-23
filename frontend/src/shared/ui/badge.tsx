@@ -2,16 +2,19 @@ import * as React from "react";
 import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "../utils/misc";
 
+// Status badges are plain text after a small colored square.
+const STATUS_MARK = "px-0 text-theme-primary before:size-1.5 before:shrink-0 before:rounded-[1px]";
+
 const badgeVariants = cva(
   "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium transition-colors",
   {
     variants: {
       variant: {
         default: "bg-theme-muted text-theme-primary",
-        success: "bg-green-100 dark:bg-green-500/20 text-green-700 dark:text-green-400 border border-green-300 dark:border-green-500/30",
-        warning: "bg-amber-100 dark:bg-amber-500/20 text-amber-700 dark:text-amber-400 border border-amber-300 dark:border-amber-500/30",
-        error: "bg-red-100 dark:bg-red-500/20 text-red-700 dark:text-red-400 border border-red-300 dark:border-red-500/30",
-        info: "bg-blue-100 dark:bg-blue-500/20 text-blue-700 dark:text-blue-400 border border-blue-300 dark:border-blue-500/30",
+        success: `${STATUS_MARK} before:bg-(--color-success)`,
+        warning: `${STATUS_MARK} before:bg-(--color-warning)`,
+        error: `${STATUS_MARK} before:bg-(--color-error)`,
+        info: `${STATUS_MARK} before:bg-(--color-info)`,
         outline: "border border-theme-default text-theme-secondary",
       },
     },

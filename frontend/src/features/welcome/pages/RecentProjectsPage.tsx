@@ -37,15 +37,15 @@ const STATUS_CONFIG: Record<Exclude<RepoStatus, 'loading'>, {
   className: string; 
   tooltip: string;
 }> = {
-  'remote':     { Icon: GitBranch,  className: 'text-green-400', tooltip: 'Git repo with remote' },
-  'local-only': { Icon: HardDrive,  className: 'text-yellow-400', tooltip: 'Git repo (local only)' },
-  'plain':      { Icon: Folder,     className: 'text-gray-400', tooltip: 'Not a git repository' },
+  'remote':     { Icon: GitBranch,  className: 'text-theme-success', tooltip: 'Git repo with remote' },
+  'local-only': { Icon: HardDrive,  className: 'text-theme-warning', tooltip: 'Git repo (local only)' },
+  'plain':      { Icon: Folder,     className: 'text-theme-secondary', tooltip: 'Not a git repository' },
 };
 
 function StatusIcon({ status }: { status: RepoStatus }): JSX.Element {
   if (status === 'loading') {
     return (
-      <div className="w-4 h-4 rounded-full border-2 border-gray-500 border-t-transparent animate-spin" />
+      <div className="w-4 h-4 rounded-full border-2 border-(--color-text-muted) border-t-transparent animate-spin" />
     );
   }
 
@@ -185,7 +185,7 @@ function RecentProjectsPage({ onOpenPath }: RecentProjectsPageProps): JSX.Elemen
         {/* Loading state */}
         {isLoading && projects.length === 0 && (
           <div className="text-center py-16">
-            <div className="w-6 h-6 rounded-full border-2 border-blue-500 border-t-transparent animate-spin mx-auto mb-3" />
+            <div className="w-6 h-6 rounded-full border-2 border-theme-accent border-t-transparent animate-spin mx-auto mb-3" />
             <p className="text-theme-muted text-sm">Loading recent projects...</p>
           </div>
         )}
@@ -205,25 +205,25 @@ function RecentProjectsPage({ onOpenPath }: RecentProjectsPageProps): JSX.Elemen
         {projects.length > 0 && (
           <div className="mb-5">
             <div className="flex items-center gap-2 mb-2">
-              <RotateCcw style={ICON_STYLES.xs as CSSProperties} className="text-blue-400" />
-              <span className="text-xs font-medium uppercase tracking-wide text-blue-400">Last Opened</span>
+              <RotateCcw style={ICON_STYLES.xs as CSSProperties} className="text-theme-secondary" />
+              <span className="text-xs font-medium uppercase tracking-wide text-theme-secondary">Last Opened</span>
             </div>
             <button
               onClick={() => handleOpen(projects[0].path)}
-              className="w-full flex items-center gap-4 p-4 bg-blue-500/10 border border-blue-500/25 rounded-lg hover:bg-blue-500/20 transition-colors cursor-pointer group text-left"
+              className="w-full flex items-center gap-4 p-4 border border-theme-default bg-theme-elevated rounded-lg hover:bg-theme-hover transition-colors cursor-pointer group text-left"
             >
-              <div className="p-2.5 rounded-lg bg-blue-500/20 shrink-0">
+              <div className="p-2.5 shrink-0">
                 <StatusIcon status={projects[0].status} />
               </div>
               <div className="min-w-0 flex-1">
                 <p className="text-theme-primary text-sm font-semibold truncate">
                   {projects[0].name}
                 </p>
-                <p className="text-theme-muted text-xs truncate mt-0.5">
+                <p className="text-theme-secondary text-xs truncate mt-0.5">
                   {projects[0].path}
                 </p>
               </div>
-              <span className="text-xs text-blue-400 opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
+              <span className="text-xs text-theme-accent opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
                 Open →
               </span>
             </button>
@@ -248,7 +248,7 @@ function RecentProjectsPage({ onOpenPath }: RecentProjectsPageProps): JSX.Elemen
                     <tr 
                       key={project.path}
                       onClick={() => handleOpen(project.path)}
-                      className="border-b border-theme-default last:border-b-0 hover-bg-theme-interactive cursor-pointer transition-colors group"
+                      className="border-b border-theme-default last:border-b-0 hover:bg-theme-hover cursor-pointer transition-colors group"
                     >
                       {/* Status icon */}
                       <td className="px-3 py-2.5 text-center">
@@ -261,14 +261,14 @@ function RecentProjectsPage({ onOpenPath }: RecentProjectsPageProps): JSX.Elemen
                           {project.name}
                         </span>
                         {/* Show path on mobile (hidden on md+) */}
-                        <div className="text-theme-muted text-xs truncate md:hidden mt-0.5">
+                        <div className="text-theme-secondary text-xs truncate md:hidden mt-0.5">
                           {project.path}
                         </div>
                       </td>
 
                       {/* Full path - hidden on small screens */}
                       <td className="px-3 py-2.5 hidden md:table-cell">
-                        <span className="text-theme-muted text-xs truncate block max-w-md" title={project.path}>
+                        <span className="text-theme-secondary text-xs truncate block max-w-md" title={project.path}>
                           {project.path}
                         </span>
                       </td>
@@ -277,7 +277,7 @@ function RecentProjectsPage({ onOpenPath }: RecentProjectsPageProps): JSX.Elemen
                       <td className="px-3 py-2.5 text-center">
                         <button
                           onClick={(e) => handleRemove(e, project.path)}
-                          className="opacity-0 group-hover:opacity-100 p-1 hover:bg-theme-subtle rounded transition-opacity"
+                          className="opacity-0 group-hover:opacity-100 p-1 hover:bg-theme-elevated rounded transition-opacity"
                           title="Remove from recent"
                         >
                           <X style={ICON_STYLES.xs as CSSProperties} className="text-theme-muted" />
@@ -293,7 +293,7 @@ function RecentProjectsPage({ onOpenPath }: RecentProjectsPageProps): JSX.Elemen
             <div className="mt-4 flex justify-end">
               <button
                 onClick={handleClearAll}
-                className="flex items-center gap-1.5 text-theme-muted text-xs hover:text-red-400 transition-colors"
+                className="flex items-center gap-1.5 text-theme-muted text-xs hover:text-theme-error transition-colors"
               >
                 <Trash2 style={ICON_STYLES.xs as CSSProperties} />
                 Clear All
@@ -306,15 +306,15 @@ function RecentProjectsPage({ onOpenPath }: RecentProjectsPageProps): JSX.Elemen
         {projects.length > 0 && (
           <div className="mt-6 flex items-center gap-4 text-xs text-theme-muted">
             <span className="flex items-center gap-1.5">
-              <GitBranch style={ICON_STYLES.xs as CSSProperties} className="text-green-400" />
+              <GitBranch style={ICON_STYLES.xs as CSSProperties} className="text-theme-success" />
               Remote repo
             </span>
             <span className="flex items-center gap-1.5">
-              <HardDrive style={ICON_STYLES.xs as CSSProperties} className="text-yellow-400" />
+              <HardDrive style={ICON_STYLES.xs as CSSProperties} className="text-theme-warning" />
               Local only
             </span>
             <span className="flex items-center gap-1.5">
-              <Folder style={ICON_STYLES.xs as CSSProperties} className="text-gray-400" />
+              <Folder style={ICON_STYLES.xs as CSSProperties} className="text-theme-secondary" />
               Plain folder
             </span>
           </div>

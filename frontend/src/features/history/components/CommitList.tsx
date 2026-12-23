@@ -69,18 +69,18 @@ const CommitListItem = memo(function CommitListItem({
           onClick={() => onSelect(commit.hash)}
           aria-label={`${firstLineMessage}${defaultBranch && commit.refs?.some((ref) => branchNameFromRef(ref) === defaultBranch) ? `, default branch ${defaultBranch}` : ''}`}
           className={`
-            w-full text-left px-3 py-1.5 text-xs
+            w-full text-left border-l-2 px-3 py-1.5 text-xs
             transition-colors duration-100
-            focus:outline-none focus-visible:ring-1 focus-visible:ring-blue-500
+            focus:outline-none focus-visible:ring-1 focus-visible:ring-theme-accent
             ${isSelected
-              ? 'bg-blue-600/20 text-blue-600 dark:text-blue-300'
-              : 'text-theme-secondary hover:bg-theme-muted hover:text-theme-primary'
+              ? 'border-l-theme-accent bg-theme-muted text-theme-primary'
+              : 'border-l-transparent text-theme-secondary hover:bg-theme-muted hover:text-theme-primary'
             }
           `}
         >
           <div className="flex items-center gap-1.5 min-w-0">
             {/* Compact time */}
-            <span className="text-theme-muted shrink-0 w-6 text-right">
+            <span className="text-theme-secondary shrink-0 w-6 text-right">
               {shortTime}
             </span>
             
@@ -114,7 +114,7 @@ const CommitListItem = memo(function CommitListItem({
               {commit.refs!.map((ref) => (
                 <span
                   key={ref}
-                  className="px-1.5 py-0.5 bg-blue-500/20 text-blue-600 dark:text-blue-300 rounded text-xs"
+                  className="px-1.5 py-0.5 border border-shell-divider text-theme-primary rounded text-xs"
                 >
                   {displayRefName(ref, defaultBranch)}
                 </span>

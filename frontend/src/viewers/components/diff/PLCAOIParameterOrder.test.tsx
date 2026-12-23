@@ -42,7 +42,7 @@ it.each(plcFormats)('marks the AOI definition for an order-only edit while leavi
   if (format === 'ACD') await screen.findByRole('table', { name: 'Property comparison' });
   else await screen.findByRole('region', { name: 'AOI declaration changes' });
   await assertExactPlcRaw(format, fixture, path);
-}, 15_000);
+});
 
 it.each(plcFormats)('does not infer parameter order from equal duplicate-name sets through %s', async format => {
   const fixture = orderFixture(parameter('Zulu') + parameter('Alpha') + parameter('Zulu'), parameter('Alpha') + parameter('Zulu') + parameter('Zulu'));
@@ -55,7 +55,7 @@ it.each(plcFormats)('does not infer parameter order from equal duplicate-name se
   expect(screen.queryByRole('table', { name: 'Property comparison' })).not.toBeInTheDocument();
   expect(screen.queryByRole('table', { name: 'Member changes' })).not.toBeInTheDocument();
   await assertExactPlcRaw(format, fixture, path);
-}, 15_000);
+});
 
 it.each(plcFormats)('does not infer parameter order from case-ambiguous names through %s', async format => {
   const fixture = orderFixture(parameter('Command') + parameter('command'), parameter('command') + parameter('Command'));
@@ -69,7 +69,7 @@ it.each(plcFormats)('does not infer parameter order from case-ambiguous names th
   expect(screen.queryByRole('row', { name: /parameterOrder/ })).not.toBeInTheDocument();
   expect(screen.queryByRole('table', { name: 'Member changes' })).not.toBeInTheDocument();
   await assertExactPlcRaw(format, fixture, path);
-}, 15_000);
+});
 
 it.each(['previous', 'current'] as const)('keeps %s unavailable ACD parameter headers from proving an order edit', async side => {
   const unavailable = '<EncodedData/>', available = parameter('Alpha') + parameter('Zulu');
@@ -87,4 +87,4 @@ it.each(['previous', 'current'] as const)('keeps %s unavailable ACD parameter he
   expect(plcBridge.project.mock.results.some(result => result.type === 'throw')).toBe(true);
   expect(screen.queryByRole('table', { name: 'Property comparison' })).not.toBeInTheDocument();
   await assertExactPlcRaw('ACD', fixture, path);
-}, 15_000);
+});

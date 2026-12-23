@@ -75,16 +75,16 @@ function StepNode({
       {/* Icon */}
       <div className="flex items-center justify-center w-7 h-7">
         {state === 'completed' && (
-          <CheckCircle style={iconStyle} className="text-green-400" />
+          <CheckCircle style={iconStyle} className="text-theme-success" />
         )}
         {state === 'active' && (
-          <Loader2 style={iconStyle} className="text-blue-400 animate-spin" />
+          <Loader2 style={iconStyle} className="text-theme-accent animate-spin" />
         )}
         {state === 'pending' && (
-          <Circle style={iconStyle} className="text-gray-600" />
+          <Circle style={iconStyle} className="text-theme-muted" />
         )}
         {state === 'error' && (
-          <XCircle style={iconStyle} className="text-red-400" />
+          <XCircle style={iconStyle} className="text-theme-error" />
         )}
       </div>
 
@@ -92,12 +92,12 @@ function StepNode({
       <span
         className={`text-xs text-center leading-tight truncate max-w-[6rem] ${
           state === 'completed'
-            ? 'text-green-400'
+            ? 'text-theme-success'
             : state === 'active'
-              ? 'text-blue-400 font-medium'
+              ? 'text-theme-accent font-medium'
               : state === 'error'
-                ? 'text-red-400 font-medium'
-                : 'text-gray-500'
+                ? 'text-theme-error font-medium'
+                : 'text-theme-secondary'
         }`}
       >
         {label}
@@ -111,7 +111,7 @@ function Connector({ completed }: { completed: boolean }) {
   return (
     <div
       className={`flex-1 h-px mx-1 mt-3.5 transition-colors duration-300 ${
-        completed ? 'bg-green-500/60' : 'bg-gray-700'
+        completed ? 'bg-(--color-success)' : 'bg-theme-muted'
       }`}
     />
   );
@@ -161,8 +161,8 @@ function ProjectCreationStepper({
 
       {/* Error message (shown below the failed step) */}
       {status === 'error' && error && (
-        <div className="mt-3 bg-red-500/10 border border-red-500/20 rounded-lg px-4 py-2.5">
-          <p className="text-red-400 text-xs">{error}</p>
+        <div className="mt-3 border border-theme-default border-l-2 border-l-theme-error bg-theme-elevated rounded-lg px-4 py-2.5">
+          <p className="text-theme-primary text-xs">{error}</p>
         </div>
       )}
     </div>

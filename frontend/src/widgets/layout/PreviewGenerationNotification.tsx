@@ -59,8 +59,8 @@ export function PreviewGenerationNotification(): JSX.Element | null {
       <div role="status" aria-live="polite" aria-atomic="true" className="min-w-0 flex-1">
         <div className={`flex items-center gap-2 font-medium text-theme-primary ${running ? '' : 'pr-6'}`}>
           {!running && (failed
-            ? <CircleAlert size={ICON_SIZES.md} className="shrink-0 text-red-500" />
-            : <CheckCircle2 size={ICON_SIZES.md} className="shrink-0 text-green-600" />)}
+            ? <CircleAlert size={ICON_SIZES.md} className="shrink-0 text-theme-error" />
+            : <CheckCircle2 size={ICON_SIZES.md} className="shrink-0 text-theme-success" />)}
           <span>{running ? 'Generating preview' : failed ? 'Preview failed' : 'Preview ready'}</span>
         </div>
         <p className="mt-1 truncate text-sm text-theme-secondary" title={notification.filePath}>{fileName}</p>

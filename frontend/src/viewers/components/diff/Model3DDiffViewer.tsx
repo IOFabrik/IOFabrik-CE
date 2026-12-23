@@ -152,7 +152,7 @@ function ToolbarBtn({ active, disabled, onClick, title, children }: ToolbarBtnPr
       title={title}
       className={`p-1.5 rounded transition-colors ${
         active
-          ? 'bg-theme-accent/20 text-theme-accent'
+          ? 'bg-theme-muted text-theme-accent'
           : 'text-theme-muted hover:text-theme-primary hover:bg-theme-elevated'
       } ${
         disabled ? 'opacity-40 cursor-not-allowed' : 'cursor-pointer'
@@ -269,8 +269,9 @@ const SideBySideView = memo(function SideBySideView({ oldFile, newFile }: SideBy
           Before
         </div>
         <div className="flex-1 relative min-h-0">
+          {/* The 3D view is dark in both themes, so its loading area uses the dark theme colors. */}
           {oldLoading && (
-            <div className="absolute inset-0 flex items-center justify-center z-10 bg-[rgb(30,30,30)]">
+            <div className="absolute inset-0 flex items-center justify-center z-10 dark bg-[rgb(30,30,30)]">
               <Loader2 size={ICON_SIZES.md} className="animate-spin text-theme-secondary" />
             </div>
           )}
@@ -285,7 +286,7 @@ const SideBySideView = memo(function SideBySideView({ oldFile, newFile }: SideBy
       </div>
 
       {/* Divider */}
-      <div className="w-px bg-theme-default shrink-0" />
+      <div className="w-px bg-(--color-shell-divider) shrink-0" />
 
       {/* New (After) */}
       <div className="flex-1 flex flex-col min-w-0">
@@ -294,7 +295,7 @@ const SideBySideView = memo(function SideBySideView({ oldFile, newFile }: SideBy
         </div>
         <div className="flex-1 relative min-h-0">
           {newLoading && (
-            <div className="absolute inset-0 flex items-center justify-center z-10 bg-[rgb(30,30,30)]">
+            <div className="absolute inset-0 flex items-center justify-center z-10 dark bg-[rgb(30,30,30)]">
               <Loader2 size={ICON_SIZES.md} className="animate-spin text-theme-secondary" />
             </div>
           )}
@@ -451,15 +452,15 @@ const OverlayView = memo(function OverlayView({ oldFile, newFile }: OverlayProps
   return (
     <div className="flex-1 flex flex-col min-h-0">
       <div className="text-xs text-center py-1 text-theme-muted border-b border-theme-default bg-theme-surface">
-        <span className="text-red-400">■ Before (red)</span>
+        <span className="text-theme-error">■ Before (red)</span>
         <span className="mx-2">·</span>
-        <span className="text-blue-400">■ After (blue)</span>
+        <span className="text-theme-accent">■ After (blue)</span>
         <span className="mx-2">·</span>
-        <span className="text-purple-400">■ Overlap (purple)</span>
+        <span className="text-purple-600 dark:text-purple-400">■ Overlap (purple)</span>
       </div>
       <div className="flex-1 relative min-h-0">
         {isLoading && (
-          <div className="absolute inset-0 flex flex-col items-center justify-center z-10 bg-[rgb(30,30,30)]">
+          <div className="absolute inset-0 flex flex-col items-center justify-center z-10 dark bg-[rgb(30,30,30)]">
             <Loader2 size={ICON_SIZES.lg} className="animate-spin text-theme-secondary" />
             <span className="text-sm text-theme-muted mt-3">Loading overlay…</span>
           </div>
@@ -784,7 +785,7 @@ function Model3DDiffViewer({
   if (error) {
     return (
       <div className="flex flex-col items-center justify-center h-full text-theme-secondary gap-3">
-        <AlertCircle size={ICON_SIZES.lg} className="text-red-400" />
+        <AlertCircle size={ICON_SIZES.lg} className="text-theme-error" />
         <div className="text-center max-w-md">
           <p className="text-theme-primary font-medium mb-1">
             Cannot display 3D model diff
@@ -861,7 +862,7 @@ function Model3DDiffViewer({
           </ToolbarBtn>
 
           {/* Controls hint */}
-          <span className="text-xs text-theme-muted/60 hidden sm:inline">
+          <span className="text-xs text-theme-secondary hidden sm:inline">
             Orbit: drag · Zoom: scroll · Pan: right-drag
           </span>
         </div>
@@ -870,12 +871,12 @@ function Model3DDiffViewer({
       {/* ── Status bar ──────────────────────────────────────────────────── */}
       <div className="flex items-center gap-3 px-4 py-1 bg-viewer-header border-b border-theme-default text-xs text-theme-muted shrink-0">
         {modelPair.status === 'added' && (
-          <span className="flex items-center gap-1 text-green-400 font-medium">
+          <span className="flex items-center gap-1 text-theme-success font-medium">
             <Plus size={ICON_SIZES.xs} /> Added
           </span>
         )}
         {modelPair.status === 'deleted' && (
-          <span className="flex items-center gap-1 text-red-400 font-medium">
+          <span className="flex items-center gap-1 text-theme-error font-medium">
             <Minus size={ICON_SIZES.xs} /> Deleted
           </span>
         )}
