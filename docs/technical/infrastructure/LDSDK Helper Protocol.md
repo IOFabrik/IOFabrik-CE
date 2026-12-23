@@ -101,15 +101,13 @@ On success, the helper flushes `result.json.tmp` and renames it to `result.json`
     "files": [
       { "path": ".gitattributes", "sha256": "<64 lowercase hex digits>", "sizeBytes": 274 },
       { "path": "RSLogix5000Content/RSLogix5000Content.xml", "sha256": "<64 lowercase hex digits>", "sizeBytes": 456 }
-    ],
-    "signature": { "algorithm": "Ed25519", "keyId": "<SHA-256 of trusted public key>", "value": "<Base64 signature>" }
+    ]
   }
 }
 ```
 
-This example abbreviates the inventory and is not a valid signed record. The
-[signed preview format](Signed%20Preview%20Format.md) defines the exact signing
-bytes and complete reference vectors.
+This example abbreviates the inventory and is not a valid record. The
+[preview format](Preview%20Format.md) defines every field.
 
 `manifest.source` hashes the private input that the helper exported. The helper
 checks it again after export settles. It does not identify the later live file.
@@ -135,7 +133,7 @@ files. They are never output artifacts. A successful rebuild keeps
 `rebuilt.ACD`.
 
 `ValidateResult` checks the size-limited JSON result, process outcome, compatible
-identities, Ed25519 signature, artifact location, physical file tree, root
+identities, manifest, artifact location, physical file tree, root
 document and selected options. A zero process exit is insufficient without a
 valid result and complete artifacts.
 
@@ -201,7 +199,7 @@ contents and identity. It rechecks that context before publication and discards
 output if anything changed.
 
 The app sets only the manifest's source locator. It preserves the helper's
-authenticated fields and rechecks the signed staged bytes before replacement.
+other fields and rechecks the staged bytes before replacement.
 
 ### Locks and concurrent user operations
 
@@ -277,10 +275,9 @@ do not gate Git operations.
 ## Runtime and packaging boundary
 
 The development helper targets .NET 10. It pins
-`RockwellAutomation.LogixDesigner.CSClient` to `2.1.974` and
-`BouncyCastle.Cryptography` to `2.7.0`. Its published dependency directory includes
-the client package's `FtspAdapter.exe`, managed dependencies and both dependency
-notices. A framework-dependent build requires a compatible installed .NET runtime.
+`RockwellAutomation.LogixDesigner.CSClient` to `2.1.974`. Its published
+directory includes the client package's `FtspAdapter.exe`, managed dependencies
+and license notices. A framework-dependent build requires a compatible installed .NET runtime.
 
 These pins identify the tested development combination. They do not establish
 support for every SDK or Studio version. SDK-client redistribution permission

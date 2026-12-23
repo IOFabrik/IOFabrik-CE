@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"iofabrik/internal/acdpair"
-	"iofabrik/internal/acdpairtest"
 )
 
 // These are additional acceptance cases for the implemented capture/lease
@@ -31,7 +30,6 @@ func comparisonWatchResignACDFixture(t *testing.T, preview, source string) {
 			manifest.Files = append(manifest.Files, file)
 		}
 	}
-	acdpairtest.Sign(&manifest)
 	writeBrowseManifest(t, preview, manifest)
 }
 func comparisonWatchACDServices(t *testing.T) (*GitService, *FileWatcherService) {

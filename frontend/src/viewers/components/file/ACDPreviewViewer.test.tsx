@@ -159,7 +159,7 @@ function fixture(extra: Record<string, string> = {}) {
     },
     files: Object.entries(files).map(([path, text]) => ({ path, sizeBytes: Buffer.byteLength(text), sha256: sha256(text) })),
   });
-  // The Go service separately verifies the publisher signature and ACD bytes.
+  // The Go service separately verifies the manifest and ACD bytes.
   return {
     status: 'verified',
     revision: 'first',
@@ -905,7 +905,7 @@ describe('Explorer ACD preview', () => {
 
   it.each([
     ['stale', 'The preview belongs to a different version of this ACD.'],
-    ['untrusted', 'The preview has no trusted publisher signature.'],
+    ['invalid', 'The preview files do not match the manifest.'],
     ['unreadable', 'The ACD or preview could not be read.'],
   ])('shows %s with recovery and any captured files', async (status, reason) => {
     mocks.sdkEnabled = true;
@@ -1122,14 +1122,14 @@ describe('Explorer ACD preview', () => {
   it('reloads when an unobserved disk change advances the captured revision', async () => {
     vi.useFakeTimers();
     mocks.read.mockResolvedValueOnce({ status: 'missing', revision: 'captured', files: [] })
-      .mockResolvedValue({ status: 'untrusted', revision: 'next', files: [] });
+      .mockResolvedValue({ status: 'invalid', revision: 'next', files: [] });
     mocks.revision.mockResolvedValueOnce('captured').mockResolvedValue('next');
     render(<ACDPreviewViewer filePath={acdPath} />);
     await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
     expect(mocks.read).toHaveBeenCalledTimes(1);
     await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
     expect(mocks.read).toHaveBeenCalledTimes(2);
-    expect(within(screen.getByRole('status')).getByText('The preview has no trusted publisher signature.')).toBeVisible();
+    expect(within(screen.getByRole('status')).getByText('The preview files do not match the manifest.')).toBeVisible();
   });
   it('keeps Raw file selection independent of Pretty and mounts only its selected original', async () => {
     const data = fixture();

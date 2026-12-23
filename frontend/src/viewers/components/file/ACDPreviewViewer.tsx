@@ -52,8 +52,7 @@ type PreviewContent = {
 const captureFailures = {
   missing: 'No generated preview was found for this ACD.',
   stale: 'The preview belongs to a different version of this ACD.',
-  untrusted: 'The preview has no trusted publisher signature.',
-  invalid: 'The preview files do not match the signed manifest.',
+  invalid: 'The preview files do not match the manifest.',
   oversized: 'This preview contains too many files or exceeds the size limit. Open the project in Logix Designer.',
   unsafe: 'The preview contains an unsafe path or file.',
   changed: 'The ACD or preview changed while it was being read.',

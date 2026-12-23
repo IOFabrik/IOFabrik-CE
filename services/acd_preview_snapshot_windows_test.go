@@ -16,7 +16,7 @@ func TestWorkingCopyACDPreviewWindowsHiddenAndJunction(t *testing.T) {
 	svc := NewFileSystemService()
 	result := svc.ReadWorkingCopyACDPreview(t.Context(), project, browseACD)
 	if result.Status != ACDPreviewVerified {
-		t.Fatalf("hidden signed preview returned %q", result.Status)
+		t.Fatalf("hidden preview returned %q", result.Status)
 	}
 	assertBrowseRawBytes(t, svc, project, preview, result)
 	target := "Backing"
@@ -61,7 +61,7 @@ func TestWorkingCopyACDPreviewWindowsAllowsIdleSourceWriter(t *testing.T) {
 	defer writer.Close()
 	svc := NewFileSystemService()
 	// Studio keeps its writer handle open between saves. The saved bytes still
-	// match the signed preview while this handle is idle.
+	// match the preview while this handle is idle.
 	result := svc.ReadWorkingCopyACDPreview(t.Context(), project, browseACD)
 	if result.Status != ACDPreviewVerified || len(result.Files) == 0 {
 		t.Fatalf("open ACD writer returned %q with %d files", result.Status, len(result.Files))
