@@ -114,6 +114,56 @@ func TestRebuildPlanSettlesGeneratedFilesWithoutAChoice(t *testing.T) {
 	}
 }
 
+// The SDK writes a new creation date into each ACD that it builds.
+func TestRebuildPlanSettlesTheDateOfEachNewACD(t *testing.T) {
+	const main = "RSLogix5000Content.xml"
+	project := func(date, slice, comment string) map[string]string {
+		return map[string]string{main: "<RSLogix5000Content>\n<Controller Name=\"Line\" TimeSlice=\"" + slice + "\" ProjectCreationDate=\"" + date + "\">\n" +
+			"<Security/>\n<SafetyInfo/>\n<Description>" + comment + "</Description>\n</Controller>\n</RSLogix5000Content>\n"}
+	}
+	for name, test := range map[string]struct {
+		source, merged map[string]string
+	}{
+		"only the date":      {project("Wed", "20", "old"), project("Tue", "20", "old")},
+		"another setting":    {project("Wed", "20", "new"), project("Tue", "20", "new")},
+		"the same attribute": {project("Wed", "30", "old"), nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			target := project("Tue", "20", "old")
+			base := project("Mon", "20", "old")
+			if test.merged == nil {
+				base = project("Mon", "10", "old")
+			}
+			repo := newProjectRepo(t, base, target, test.source)
+			prepared, err := prepareTree(NewCommandRunner(), repo, revParse(t, repo, "main"), revParse(t, repo, "feature"), "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if test.merged == nil {
+				if len(prepared.Conflicts) != 1 || !prepared.Files[0].Conflicted || prepared.Files[0].Path != rebuildContent+main {
+					t.Fatalf("a real conflict was hidden: %+v", prepared.Files)
+				}
+				return
+			}
+			if len(prepared.Conflicts) != 0 || len(prepared.Stages) != 0 {
+				t.Fatalf("the date still needs a choice: %v", prepared.Stages)
+			}
+			if got := runGitOutput(t, repo, "show", prepared.Tree+":"+rebuildContent+main); strings.TrimSpace(got) != strings.TrimSpace(test.merged[main]) {
+				t.Fatalf("unexpected merged file:\n%s", got)
+			}
+			// The review lists what the merge adds to the target branch.
+			if test.merged[main] == target[main] {
+				if len(prepared.Files) != 0 {
+					t.Fatalf("a date is listed as a change: %+v", prepared.Files)
+				}
+			} else if len(prepared.Files) != 1 || prepared.Files[0].Conflicted || prepared.Files[0].Merged == nil ||
+				prepared.Files[0].Merged.State != "present" || prepared.Files[0].Merged.Ref != prepared.Tree {
+				t.Fatalf("the merged setting is not in the review: %+v", prepared.Files)
+			}
+		})
+	}
+}
+
 func TestRebuildPlanUsesAnExistingACDWhenItMatches(t *testing.T) {
 	old, edited := tagXML("Speed", "1"), tagXML("Speed", "2")
 	for _, tt := range []struct {
