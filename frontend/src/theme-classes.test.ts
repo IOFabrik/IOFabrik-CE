@@ -1,8 +1,11 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
+import { render, screen } from '@testing-library/react';
+import { createElement } from 'react';
 import { compile } from 'tailwindcss';
 import { beforeAll, describe, expect, it } from 'vitest';
+import { Switch } from './shared/ui/switch';
 
 const SOURCE = join(process.cwd(), 'src');
 const THEME_CLASS = /(?<![\w-])(?:[a-z-]+:)*(?:bg|text|border(?:-[lrtbxy])?|divide|ring|ring-offset|outline|fill|stroke|decoration|from|via|to)-(?:theme-[a-z]+(?:-[a-z0-9]+)*|shell-divider|viewer-header|accent-primary)(?:\/\d+)?(?![\w-])/g;
@@ -43,7 +46,7 @@ describe('theme classes', () => {
 
   it('colors the hint of every input, after the Tailwind default', () => {
     const rules = [...build([]).matchAll(/::placeholder\s*\{([^}]*)/g)];
-    expect(rules.at(-1)![1].trim()).toBe('color: var(--color-text-placeholder);');
+    expect(rules[rules.length - 1][1].trim()).toBe('color: var(--color-text-placeholder);');
   });
 });
 
@@ -109,5 +112,12 @@ describe('text contrast', () => {
     }
     const whiteKnob = 1.05 / (luminance(theme, 'switch-off') + 0.05);
     expect(whiteKnob).toBeGreaterThan(4.5);
+  });
+
+  it('uses those colors in the switch', () => {
+    const { rerender } = render(createElement(Switch, { checked: false }));
+    expect(screen.getByRole('switch')).toHaveClass('bg-(--color-switch-off)');
+    rerender(createElement(Switch, { checked: true }));
+    expect(screen.getByRole('switch')).toHaveClass('bg-theme-action');
   });
 });
