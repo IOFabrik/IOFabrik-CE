@@ -24,7 +24,7 @@ function StatsBar({ stats, onExport, onClear, isExporting }: StatsBarProps): JSX
       <div className="flex items-center gap-3 text-theme-muted">
         <span>{stats.totalEntries.toLocaleString()} entries</span>
         {stats.totalErrors > 0 && (
-          <span className="text-red-400">{stats.totalErrors.toLocaleString()} errors</span>
+          <span className="text-theme-error">{stats.totalErrors.toLocaleString()} errors</span>
         )}
         <span className="text-theme-secondary">{stats.bufferUsage}% buffer</span>
       </div>

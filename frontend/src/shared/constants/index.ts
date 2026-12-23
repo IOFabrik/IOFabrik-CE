@@ -200,25 +200,3 @@ export const FILE_BROWSER_TAB: ExplorerTab = {
   type: 'file-browser',
   isPinned: true,
 };
-
-// ============================================================================
-// FILE EXTENSION COLORS
-// Color classes for file icons based on extension.
-// ============================================================================
-export const EXTENSION_COLORS: Record<string, string> = {
-  js: 'text-yellow-400',
-  jsx: 'text-blue-400',
-  ts: 'text-blue-500',
-  tsx: 'text-blue-400',
-  json: 'text-yellow-500',
-  md: 'text-gray-300',
-  go: 'text-cyan-400',
-  py: 'text-green-400',
-  html: 'text-orange-400',
-  css: 'text-blue-300',
-  scss: 'text-pink-400',
-  yml: 'text-red-400',
-  yaml: 'text-red-400',
-  xml: 'text-orange-300',
-  txt: 'text-gray-400',
-};

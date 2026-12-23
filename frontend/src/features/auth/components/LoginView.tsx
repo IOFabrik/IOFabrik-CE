@@ -237,7 +237,7 @@ function LoginView({
         href="https://iofabrik.com"
         target="_blank"
         rel="noopener noreferrer"
-        className="text-blue-500 hover:text-blue-400 transition-colors"
+        className="text-theme-accent hover:text-theme-primary transition-colors"
       >
         Request access
       </a>
@@ -309,7 +309,7 @@ function LoginView({
           <img src={iofabrikMark} alt="" className="h-12 w-12 dark:invert" />
           <div>
             <h1 className="text-xl font-semibold tracking-tight text-theme-primary">
-              IO<span className="text-blue-500">Fabrik</span>
+              IO<span className="text-theme-accent">Fabrik</span>
             </h1>
             <p className="mt-1 text-xs text-theme-muted">
               Version control for industrial automation

@@ -322,7 +322,7 @@ const BackgroundTaskCard = memo(function BackgroundTaskCard({
           <p className="text-theme-muted text-xs mt-2">
             Last run: {new Date(status.lastRun).toLocaleString()}
             {status.lastResult && !status.lastResult.success && (
-              <span className="text-red-400 ml-2">• Failed</span>
+              <span className="text-theme-error ml-2">• Failed</span>
             )}
           </p>
         )}
@@ -658,7 +658,7 @@ const LargeFilesPanel = memo(function LargeFilesPanel({ onUpdate, repoPath }: Pi
         <CardHeader className="pb-2">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
-              <CheckCircle2 style={iconStyle} className="text-green-500" />
+              <CheckCircle2 style={iconStyle} className="text-theme-success" />
               <CardTitle>Large File Support Enabled</CardTitle>
             </div>
             {lfsStatus.version && (
@@ -699,7 +699,7 @@ const LargeFilesPanel = memo(function LargeFilesPanel({ onUpdate, repoPath }: Pi
                   {tracked.pattern}
                   <button
                     onClick={() => handleRemovePattern(tracked.pattern)}
-                    className="ml-1 hover:text-red-400 transition-colors"
+                    className="ml-1 hover:text-theme-error transition-colors"
                     title="Stop tracking this pattern"
                   >
                     ×
@@ -1089,7 +1089,7 @@ const DetachedHeadRecovery = memo(function DetachedHeadRecovery({
           </Button>
         </div>
         {error && (
-          <p className="text-red-400 text-sm">{error}</p>
+          <p className="text-theme-error text-sm">{error}</p>
         )}
         <p className="text-theme-muted text-xs">
           This will create a new branch from your current position and switch to it, 

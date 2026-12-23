@@ -86,9 +86,9 @@ function ProgressModal({ open, operationId, logs, result, onClose }: ProgressMod
           {running ? (
             <Spinner size={ICON_SIZES.md} className="shrink-0" />
           ) : result.success ? (
-            <CheckCircle size={ICON_SIZES.md} className="shrink-0 text-green-600 dark:text-green-400" aria-hidden="true" />
+            <CheckCircle size={ICON_SIZES.md} className="shrink-0 text-theme-success" aria-hidden="true" />
           ) : (
-            <XCircle size={ICON_SIZES.md} className="shrink-0 text-red-600 dark:text-red-400" aria-hidden="true" />
+            <XCircle size={ICON_SIZES.md} className="shrink-0 text-theme-error" aria-hidden="true" />
           )}
           <DialogTitle id={titleId}>{title}</DialogTitle>
         </div>

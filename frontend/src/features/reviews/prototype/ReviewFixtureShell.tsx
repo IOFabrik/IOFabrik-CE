@@ -277,14 +277,14 @@ export default function ReviewFixtureShell(): JSX.Element {
                 </p>}
                 {!dialog && !outcomeText && !recoveryFinished && (
                   <section aria-labelledby="fixture-recovery-heading" className="mx-5 mt-3.5 flex flex-wrap items-center gap-3 rounded-md border border-theme-default p-3">
-                    <TriangleAlert size={ICON_SIZES.md} className="shrink-0 text-orange-600 dark:text-orange-400" aria-hidden="true" />
+                    <TriangleAlert size={ICON_SIZES.md} className="shrink-0 text-theme-warning" aria-hidden="true" />
                     <div className="min-w-48 flex-1">
                       <h2 id="fixture-recovery-heading" className="text-sm font-semibold">Interrupted merge</h2>
                       <p className="text-sm text-theme-secondary">Resume the merge already in progress.</p>
                     </div>
                     <Button ref={recoveryButton} size="sm" variant="secondary" onClick={() => openReview(recovery)}>
                       Resume merge
-                      <ArrowRight size={ICON_SIZES.sm} className="text-orange-600 dark:text-orange-400" aria-hidden="true" />
+                      <ArrowRight size={ICON_SIZES.sm} className="text-theme-warning" aria-hidden="true" />
                     </Button>
                   </section>
                 )}

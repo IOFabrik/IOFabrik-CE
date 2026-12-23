@@ -50,7 +50,7 @@ const Select = React.forwardRef<HTMLButtonElement, SelectProps>(
             disabled={disabled}
             className={cn(
               "flex h-9 w-full items-center justify-between rounded border border-theme-default bg-theme-surface px-3 py-2 text-sm transition-colors",
-              "focus:outline-none focus:border-blue-500",
+              "focus:outline-none focus:border-theme-accent",
               "disabled:cursor-not-allowed disabled:opacity-50",
               !selectedOption && "text-theme-muted",
               selectedOption && "text-theme-primary",
@@ -88,7 +88,7 @@ const Select = React.forwardRef<HTMLButtonElement, SelectProps>(
               >
                 <span className="flex-1 truncate text-left">{option.label}</span>
                 {option.value === value && (
-                  <Check className="h-4 w-4 shrink-0 text-blue-500" />
+                  <Check className="h-4 w-4 shrink-0 text-theme-accent" />
                 )}
               </button>
             ))}
@@ -140,7 +140,7 @@ const ToggleGroup = React.forwardRef<HTMLDivElement, ToggleGroupProps>(
             onClick={() => onValueChange?.(option.value)}
             className={cn(
               "inline-flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-sm px-3 py-1 text-xs font-medium transition-all",
-              "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 focus-visible:ring-offset-(--color-bg-surface)",
+              "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-theme-accent focus-visible:ring-offset-2 focus-visible:ring-offset-(--color-bg-surface)",
               "disabled:pointer-events-none disabled:opacity-50",
               value === option.value
                 ? "bg-theme-muted text-theme-primary shadow-sm"

@@ -93,14 +93,14 @@ function ReviewsView(): JSX.Element {
       )}
 
       {changeRequestDetailError && (
-        <p role="alert" className="px-3 py-4 text-sm leading-6 text-red-400">
+        <p role="alert" className="px-3 py-4 text-sm leading-6 text-theme-error">
           {changeRequestErrorCopy(changeRequestDetailError.code).detail}
         </p>
       )}
 
       {isChangeRequestFilesTruncated && (
         <div className="border-b border-theme-default px-3 py-3" data-testid="change-request-truncation-banner">
-          <p className="text-xs leading-5 text-amber-400">
+          <p className="text-xs leading-5 text-theme-warning">
             GitHub returned a partial file list. Review the remaining files on GitHub.
           </p>
           {requestUrl && (

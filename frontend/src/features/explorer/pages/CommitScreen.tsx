@@ -70,7 +70,7 @@ const ChangedFilesTable = memo(function ChangedFilesTable({ files }: ChangedFile
               <th className="px-4 py-3 text-xs font-medium text-theme-muted uppercase tracking-wide hidden md:table-cell">Path</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-neutral-200 dark:divide-neutral-700/50">
+          <tbody className="divide-y divide-shell-divider">
             {files.map((file, index) => {
               const statusConfig = STATUS_CONFIG[file.status as FileStatusType] || STATUS_CONFIG[FILE_STATUS.MODIFIED];
               const StatusIcon = statusConfig.Icon;

@@ -16,10 +16,9 @@ const chevronStyle: CSSProperties = { width: ICON_SIZES.xs, height: ICON_SIZES.x
 /** Level → Tailwind text color */
 function levelColor(level: string): string {
   switch (level) {
-    case 'error': return 'text-red-400';
-    case 'warn': return 'text-amber-400';
-    case 'debug': return 'text-gray-500';
-    default: return 'text-theme-secondary'; // info
+    case 'error': return 'text-theme-error';
+    case 'warn': return 'text-theme-warning';
+    default: return 'text-theme-secondary'; // info, debug
   }
 }
 
@@ -126,7 +125,7 @@ function LogEntryRow({ entry }: LogEntryRowProps): JSX.Element {
           )}
           {details.workDir && <DetailField label="WorkDir" value={details.workDir} />}
           {details.exitCode !== undefined && details.exitCode !== 0 && (
-            <DetailField label="Exit Code" value={String(details.exitCode)} className="text-red-400" />
+            <DetailField label="Exit Code" value={String(details.exitCode)} className="text-theme-error" />
           )}
           {details.method && <DetailField label="Method" value={details.method} />}
           {details.input != null && (
@@ -136,8 +135,8 @@ function LogEntryRow({ entry }: LogEntryRowProps): JSX.Element {
             <DetailField label="Output" value={typeof details.output === 'string' ? details.output : JSON.stringify(details.output, null, 2)} pre />
           )}
           {details.stdout && <DetailField label="Stdout" value={details.stdout} pre />}
-          {details.stderr && <DetailField label="Stderr" value={details.stderr} pre className="text-red-400" />}
-          {details.error && <DetailField label="Error" value={details.error} className="text-red-400" />}
+          {details.stderr && <DetailField label="Stderr" value={details.stderr} pre className="text-theme-error" />}
+          {details.error && <DetailField label="Error" value={details.error} className="text-theme-error" />}
           {details.stack && <DetailField label="Stack" value={details.stack} pre />}
         </div>
       )}

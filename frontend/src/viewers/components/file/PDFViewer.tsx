@@ -264,7 +264,7 @@ function PDFViewer({ filePath, captured }: MediaViewerProps): JSX.Element {
   if (error) {
     return (
       <div className="flex flex-col items-center justify-center h-full text-theme-secondary gap-3">
-        <AlertCircle size={ICON_SIZES.lg} className="text-red-400" />
+        <AlertCircle size={ICON_SIZES.lg} className="text-theme-error" />
         <div className="text-center max-w-md">
           <p className="text-theme-primary font-medium mb-1">Cannot display PDF</p>
           <p className="text-sm">{error}</p>
@@ -377,7 +377,7 @@ function PDFViewer({ filePath, captured }: MediaViewerProps): JSX.Element {
           }
           error={
             <div className="flex flex-col items-center justify-center h-full gap-2 py-12">
-              <AlertCircle size={ICON_SIZES.md} className="text-red-400" />
+              <AlertCircle size={ICON_SIZES.md} className="text-theme-error" />
               <span className="text-sm text-theme-secondary">Failed to render PDF</span>
             </div>
           }

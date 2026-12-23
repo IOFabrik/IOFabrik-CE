@@ -129,7 +129,7 @@ function ReviewsPage(): JSX.Element {
       <div className="flex h-full items-center justify-center p-6">
         <section className="w-full max-w-xl border border-theme-default bg-theme-surface p-6">
           <div className="flex items-start gap-3">
-            <AlertCircle size={ICON_SIZES.md} className="mt-0.5 shrink-0 text-amber-400" />
+            <AlertCircle size={ICON_SIZES.md} className="mt-0.5 shrink-0 text-theme-warning" />
             <div>
               <h1 className="text-lg font-medium text-theme-primary">{copy.title}</h1>
               <p className="mt-2 text-sm leading-6 text-theme-muted">{copy.detail}</p>
@@ -147,7 +147,7 @@ function ReviewsPage(): JSX.Element {
               Try again
             </Button>
           </div>
-            {deviceFlowError && <p className="mt-3 text-sm text-red-400">{deviceFlowError}</p>}
+            {deviceFlowError && <p className="mt-3 text-sm text-theme-error">{deviceFlowError}</p>}
         </section>
           <GitHubDeviceFlowModal
             open={deviceFlow.isOpen}
@@ -166,7 +166,7 @@ function ReviewsPage(): JSX.Element {
       <div className="flex h-full items-center justify-center p-6" data-testid="change-request-detail-error">
         <section className="w-full max-w-xl border border-theme-default bg-theme-surface p-6">
           <div className="flex items-start gap-3">
-            <AlertCircle size={ICON_SIZES.md} className="mt-0.5 shrink-0 text-amber-400" />
+            <AlertCircle size={ICON_SIZES.md} className="mt-0.5 shrink-0 text-theme-warning" />
             <div>
               <h1 role="alert" className="text-lg font-medium text-theme-primary">{copy.title}</h1>
               <p className="mt-2 text-sm leading-6 text-theme-muted">{copy.detail}</p>

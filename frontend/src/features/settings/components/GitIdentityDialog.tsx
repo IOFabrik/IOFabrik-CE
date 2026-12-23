@@ -103,7 +103,7 @@ export default function GitIdentityDialog({ onClose }: { onClose: () => void }):
                 </div>
               </>
             ) : !error && <p role="status" className="text-sm text-theme-muted">Loading Git identity…</p>}
-            {error && <p role="alert" className="text-sm text-red-600 dark:text-red-400">{error}</p>}
+            {error && <p role="alert" className="text-sm text-theme-error">{error}</p>}
           </div>
           <DialogFooter>
             <Button type="button" variant="secondary" disabled={saving} onClick={() => setEditing(false)}>Cancel</Button>

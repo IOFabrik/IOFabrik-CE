@@ -51,7 +51,7 @@ function MissingFBDContent() {
       className="flex h-full flex-col items-center justify-center gap-3 text-theme-secondary"
       role="alert"
     >
-      <AlertCircle size={ICON_SIZES.lg} className="text-red-400" />
+      <AlertCircle size={ICON_SIZES.lg} className="text-theme-error" />
       <div className="text-center">
         <p className="mb-1 font-medium text-theme-primary">
           Cannot render FBD routine

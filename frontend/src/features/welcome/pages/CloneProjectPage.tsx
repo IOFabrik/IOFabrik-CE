@@ -607,7 +607,7 @@ function CloneProjectPage(): JSX.Element {
                 disabled={isCloning}
               />
               {urlError && (
-                <p className="text-red-400 text-xs mt-1.5 flex items-center gap-1">
+                <p className="text-theme-error text-xs mt-1.5 flex items-center gap-1">
                   <AlertCircle size={12} />
                   {urlError}
                 </p>

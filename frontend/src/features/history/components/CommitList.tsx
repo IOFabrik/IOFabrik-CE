@@ -71,7 +71,7 @@ const CommitListItem = memo(function CommitListItem({
           className={`
             w-full text-left border-l-2 px-3 py-1.5 text-xs
             transition-colors duration-100
-            focus:outline-none focus-visible:ring-1 focus-visible:ring-blue-500
+            focus:outline-none focus-visible:ring-1 focus-visible:ring-theme-accent
             ${isSelected
               ? 'border-l-theme-accent bg-theme-muted text-theme-primary'
               : 'border-l-transparent text-theme-secondary hover:bg-theme-muted hover:text-theme-primary'

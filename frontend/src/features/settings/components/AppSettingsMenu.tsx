@@ -172,7 +172,7 @@ export default function AppSettingsMenu() {
           <DropdownMenuItem disabled={isStartingGitHubLogin} onSelect={() => openDialog('github')}>
             <Github /> GitHub…{' '}
             <span className="ml-auto flex items-center gap-1.5 text-xs text-theme-secondary">
-              {ghAuthStatus?.loggedIn && <span className="size-1.5 rounded-full bg-green-500" />}
+              {ghAuthStatus?.loggedIn && <span className="size-1.5 rounded-full bg-(--color-success)" />}
               {githubStatus}
             </span>
           </DropdownMenuItem>

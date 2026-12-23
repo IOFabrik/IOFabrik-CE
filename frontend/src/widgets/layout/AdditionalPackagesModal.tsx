@@ -23,7 +23,7 @@ function AdditionalPackagesModal(): JSX.Element {
       <DialogContent size="md">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
-            <DownloadCloud size={ICON_SIZES.sm} className="text-blue-400" />
+            <DownloadCloud size={ICON_SIZES.sm} className="text-theme-accent" />
             Preparing required packages
           </DialogTitle>
           <DialogDescription>

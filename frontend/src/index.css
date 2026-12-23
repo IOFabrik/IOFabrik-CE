@@ -79,6 +79,12 @@ input[type="checkbox"] {
   --color-warning-bg: #F5E8C8;
   --color-error: #AE2E25;
   --color-error-bg: #F8E0DE;
+
+  /* Solid buttons keep the same fill, with white text, in both themes. */
+  --color-action: theme(colors.blue.600);
+  --color-action-hover: theme(colors.blue.700);
+  --color-danger: theme(colors.red.600);
+  --color-danger-hover: theme(colors.red.700);
 }
 
 .dark {
@@ -121,6 +127,10 @@ input[type="checkbox"] {
   --background-color-theme-added: var(--color-success-bg);
   --background-color-theme-removed: var(--color-error-bg);
   --background-color-theme-modified: var(--color-warning-bg);
+  --background-color-theme-action: var(--color-action);
+  --background-color-theme-action-hover: var(--color-action-hover);
+  --background-color-theme-danger: var(--color-danger);
+  --background-color-theme-danger-hover: var(--color-danger-hover);
 
   --text-color-theme-primary: var(--color-text-primary);
   --text-color-theme-secondary: var(--color-text-secondary);
@@ -139,6 +149,10 @@ input[type="checkbox"] {
   --border-color-theme-accent: var(--color-accent-primary);
   --border-color-theme-warning: var(--color-warning);
   --border-color-theme-error: var(--color-error);
+
+  /* Keyboard focus */
+  --ring-color-theme-accent: var(--color-accent-primary);
+  --outline-color-theme-accent: var(--color-accent-primary);
 }
 
 /* ============================================================================

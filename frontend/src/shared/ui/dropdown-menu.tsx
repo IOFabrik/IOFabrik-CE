@@ -88,7 +88,7 @@ const DropdownMenuItem = React.forwardRef<
     className={cn(
       "relative flex cursor-pointer select-none items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-none transition-colors focus:bg-theme-muted focus:text-theme-primary data-[disabled]:pointer-events-none data-[disabled]:cursor-not-allowed data-[disabled]:opacity-50 [&>svg]:size-4 [&>svg]:shrink-0",
       inset && "pl-8",
-      variant === "destructive" && "text-red-500 focus:text-red-500",
+      variant === "destructive" && "text-theme-error focus:text-theme-error",
       className
     )}
     {...props}

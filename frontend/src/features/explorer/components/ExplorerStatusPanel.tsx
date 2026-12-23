@@ -346,7 +346,7 @@ function ExplorerStatusPanel({
             : <>No local changes in <span>{branchName}</span></>}
         >
           {review && (
-            <p className={`text-xs mb-3 text-left ${review.error ? 'text-red-400' : 'text-theme-muted'}`}>
+            <p className={`text-xs mb-3 text-left ${review.error ? 'text-theme-error' : 'text-theme-muted'}`}>
               {review.error || review.message}
             </p>
           )}
