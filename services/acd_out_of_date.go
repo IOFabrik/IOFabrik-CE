@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"sync"
@@ -28,20 +29,16 @@ type outOfDateCheck struct {
 // GetOutOfDateACDs compares the saved project files with their signed records.
 // It reads only the current commit, so every computer shows the same result.
 // Whether the ACD itself matches its record does not matter here: an ACD saved
-// without a new preview is newer than the project files, not older.
-func (g *GitService) GetOutOfDateACDs(repoPath string) []OutOfDateACD {
-	projects, err := g.outOfDateACDs(repoPath)
-	if err != nil {
-		GetDebugLogger().Log(LogLevelError, LogCategoryError, "GitService.GetOutOfDateACDs", "Could not compare ACD files with their previews.", LogDetails{Error: err.Error()}, 0)
-	}
-	return append([]OutOfDateACD{}, projects...)
-}
-
-func (g *GitService) outOfDateACDs(repoPath string) ([]OutOfDateACD, error) {
+// without a new preview is newer than the project files, not older. An error
+// means that the answer is unknown, never that every ACD matches.
+func (g *GitService) GetOutOfDateACDs(repoPath string) ([]OutOfDateACD, error) {
 	runner := g.runner.forMergeRead()
 	tree := localMergeRevision(runner, repoPath, "HEAD", "tree")
 	if tree == "" {
-		return nil, nil // Nothing is saved yet.
+		if runner.RunGit(repoPath, "rev-parse", "--verify", "--quiet", "HEAD").ExitCode == 1 {
+			return []OutOfDateACD{}, nil // Nothing is saved yet.
+		}
+		return nil, errors.New("the last save cannot be read")
 	}
 	last := g.outOfDate
 	last.mu.Lock()

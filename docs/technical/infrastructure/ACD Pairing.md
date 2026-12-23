@@ -254,7 +254,8 @@ without a new preview is newer than the project files. Object contents never
 change, so each check reads only blobs that it has not seen before.
 
 **Generate preview** on a marked ACD names the project files that would be
-replaced, and changes nothing until the engineer confirms.
+replaced, and changes nothing until the engineer confirms. If the check fails,
+Explorer keeps the last mark and **Generate preview** also asks first.
 
 ## Capability and licensing
 
