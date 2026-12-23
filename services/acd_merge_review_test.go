@@ -188,3 +188,40 @@ func TestUnverifiedProjectFilesStayRefused(t *testing.T) {
 		requireRefused(t, repo, FileComparisonRequest{Kind: "working", Path: request.Path, MergedFrom: request.MergedFrom})
 	})
 }
+
+func TestMergeReviewWithConflictsPreservesPreviewJobs(t *testing.T) {
+	state := t.TempDir()
+	previous := previewStateDirectory
+	previewStateDirectory = func() string { return state }
+	t.Cleanup(func() { previewStateDirectory = previous })
+	project := func(speed, level string) map[string]string {
+		return map[string]string{"Tags/Speed.xml": tagXML("Speed", speed), "Tags/Level.xml": tagXML("Level", level)}
+	}
+	repo := newProjectRepo(t, project("1", "1"), project("2", "1"), project("3", "2"))
+	service := newTestIntegrationService(t)
+	files := service.PrepareLocalMergeReview(repo, "feature", "main").Files
+	common, err := gitCommonDirPath(service.git, repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := previewMutationID(common)
+	if err != nil {
+		t.Fatal(err)
+	}
+	captured := false
+	for _, file := range files {
+		if file.Conflicted {
+			continue
+		}
+		captured = true
+		if merged := NewGitService().CaptureACDComparison(t.Context(), repo, reviewRequest(file)).NewRevision; merged.Status != ACDPreviewMerged {
+			t.Fatalf("the merged project is not shown: %s %q", merged.Status, merged.Error)
+		}
+	}
+	if !captured {
+		t.Fatal("the review has no merged file")
+	}
+	if after, err := previewMutationID(common); err != nil || after != before {
+		t.Fatalf("viewing a merge invalidated a preview: %q -> %q, %v", before, after, err)
+	}
+}

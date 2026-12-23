@@ -587,7 +587,7 @@ func (g *GitService) captureACDComparison(ctx context.Context, repo string, requ
 	fail := func() ACDComparisonCapture { return failedACDComparison(acdComparisonRetry) }
 	var merge *preparedMerge
 	if request.Kind == "local-merge" && request.MergedFrom != "" {
-		merge, request.NewRef = mergeInReview(g.runner, repo, request.OldRef, request.MergedFrom, request.NewRef)
+		merge, request.NewRef = mergeInReview(g.runner.forMergeRead(), repo, request.OldRef, request.MergedFrom, request.NewRef)
 	}
 	read, readErr := g.forLocalRead(ctx, repo)
 	if readErr != nil {
