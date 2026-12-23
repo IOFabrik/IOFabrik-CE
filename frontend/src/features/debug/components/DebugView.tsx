@@ -32,7 +32,7 @@ function DebugView(): JSX.Element {
         </div>
       </div>
 
-      <div className="mt-3 rounded-md border border-theme-warning bg-theme-warning p-2.5 text-xs text-theme-warning">
+      <div className="mt-3 rounded-md border border-theme-default border-l-2 border-l-theme-warning bg-theme-elevated p-2.5 text-xs text-theme-primary">
         Debug logs can include repository paths and error details. Share only with trusted support.
       </div>
     </div>

@@ -65,7 +65,7 @@ import { useWindowSize } from '../../../shared/hooks';
 import { openExternalUrl } from '../../../shared/runtime/browser';
 import { toast } from 'sonner';
 import { onEvent } from '../../../shared/runtime/events';
-import { ICON_SIZES, type ExplorerTab } from '../../../shared/constants';
+import { FILE_STATUS_COLORS, ICON_SIZES, type ExplorerTab } from '../../../shared/constants';
 import { getViewerForFile } from '../../../viewers/registry/viewer-registry';
 import {
   AlertDialog,
@@ -156,13 +156,7 @@ async function copyTextToClipboard(text: string, successMessage = 'Copied to cli
 }
 
 // Git status color classes - used for text and icons
-const GIT_STATUS_COLORS: Record<string, string> = {
-  added: 'text-green-500',
-  modified: 'text-yellow-500',
-  deleted: 'text-red-500',
-  renamed: 'text-blue-500',
-  untracked: 'text-gray-500',
-};
+const GIT_STATUS_COLORS: Record<string, string> = FILE_STATUS_COLORS;
 
 // Git status single-letter labels
 const GIT_STATUS_LABELS: Record<string, string> = {
@@ -412,7 +406,7 @@ function Breadcrumbs({ currentPath, rootPath, onNavigate }: BreadcrumbsProps) {
     <nav className="flex items-center gap-1 px-4 py-3 bg-viewer-header overflow-x-auto">
       <button
         onClick={() => rootPath && onNavigate(rootPath)}
-        className="p-1.5 hover:bg-fb-hover rounded text-theme-muted hover:text-theme-primary transition-colors shrink-0"
+        className="p-1.5 hover:bg-theme-hover rounded text-theme-muted hover:text-theme-primary transition-colors shrink-0"
         title="Go to root"
       >
         <Home className="w-5 h-5" />
@@ -426,7 +420,7 @@ function Breadcrumbs({ currentPath, rootPath, onNavigate }: BreadcrumbsProps) {
             className={`px-2 py-1.5 rounded text-base transition-colors ${
               index === parts.length - 1
                 ? 'text-theme-primary font-semibold'
-                : 'text-theme-muted hover:text-theme-secondary hover:bg-fb-hover'
+                : 'text-theme-muted hover:text-theme-secondary hover:bg-theme-hover'
             }`}
             title={part.name}
           >
@@ -556,11 +550,11 @@ function Toolbar({
   }, [repoPath]);
 
   return (
-    <div className="flex items-center justify-between gap-2 rounded-lg px-3 py-2 bg-fb-toolbar">
+    <div className="flex items-center justify-between gap-2 rounded-lg px-3 py-2 bg-theme-elevated">
       <div className="flex items-center gap-1 min-w-0">
         <button
           onClick={handleOpenInFileManager}
-          className="flex items-center gap-1.5 px-2 py-1.5 hover:bg-fb-hover rounded text-theme-muted hover:text-theme-primary transition-colors text-sm leading-5 shrink-0"
+          className="flex items-center gap-1.5 px-2 py-1.5 hover:bg-theme-hover rounded text-theme-muted hover:text-theme-primary transition-colors text-sm leading-5 shrink-0"
           title={`Open in ${FILE_MANAGER_NAME}`}
           disabled={!currentPath}
         >
@@ -569,7 +563,7 @@ function Toolbar({
         </button>
         <button
           onClick={onRefresh}
-          className="flex items-center gap-1.5 px-2 py-1.5 hover:bg-fb-hover rounded text-theme-muted hover:text-theme-primary transition-colors text-sm leading-5 shrink-0"
+          className="flex items-center gap-1.5 px-2 py-1.5 hover:bg-theme-hover rounded text-theme-muted hover:text-theme-primary transition-colors text-sm leading-5 shrink-0"
           title="Reload"
         >
           <RefreshCw className="w-4 h-4" />
@@ -577,7 +571,7 @@ function Toolbar({
         </button>
         <button
           onClick={onShowHiddenChange}
-          className={`flex items-center gap-1.5 px-2 py-1.5 hover:bg-fb-hover rounded transition-colors text-sm leading-5 shrink-0 ${
+          className={`flex items-center gap-1.5 px-2 py-1.5 hover:bg-theme-hover rounded transition-colors text-sm leading-5 shrink-0 ${
             showHidden ? 'text-theme-primary' : 'text-theme-muted hover:text-theme-secondary'
           }`}
           title={showHidden ? 'Hide hidden files' : 'Show hidden files'}
@@ -591,7 +585,7 @@ function Toolbar({
             <div className="w-px h-4 bg-theme-muted mx-1 shrink-0" />
             <button
               onClick={handleCopyLink}
-              className="flex items-center gap-1.5 px-2 py-1.5 hover:bg-fb-hover rounded text-theme-muted hover:text-theme-primary transition-colors text-sm leading-5 shrink-0"
+              className="flex items-center gap-1.5 px-2 py-1.5 hover:bg-theme-hover rounded text-theme-muted hover:text-theme-primary transition-colors text-sm leading-5 shrink-0"
               title="Copy remote repository link"
               disabled={!currentPath || !repoPath}
             >
@@ -600,7 +594,7 @@ function Toolbar({
             </button>
             <button
               onClick={handleViewInCloud}
-              className="flex items-center gap-1.5 px-2 py-1.5 hover:bg-fb-hover rounded text-theme-muted hover:text-theme-primary transition-colors text-sm leading-5 shrink-0"
+              className="flex items-center gap-1.5 px-2 py-1.5 hover:bg-theme-hover rounded text-theme-muted hover:text-theme-primary transition-colors text-sm leading-5 shrink-0"
               title="View in Cloud"
               disabled={!repoPath}
             >
@@ -609,7 +603,7 @@ function Toolbar({
             </button>
             <button
               onClick={() => void onSync()}
-              className="flex items-center gap-1.5 px-2 py-1.5 hover:bg-fb-hover rounded text-theme-muted hover:text-theme-primary transition-colors text-sm leading-5 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-transparent shrink-0"
+              className="flex items-center gap-1.5 px-2 py-1.5 hover:bg-theme-hover rounded text-theme-muted hover:text-theme-primary transition-colors text-sm leading-5 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-transparent shrink-0"
               title="Sync with Cloud"
               disabled={!repoPath || isSyncing || operationInProgress}
             >
@@ -621,7 +615,7 @@ function Toolbar({
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <button
-                className="flex items-center justify-center h-8 w-8 p-0 hover:bg-fb-hover rounded text-theme-muted hover:text-theme-primary transition-colors shrink-0"
+                className="flex items-center justify-center h-8 w-8 p-0 hover:bg-theme-hover rounded text-theme-muted hover:text-theme-primary transition-colors shrink-0"
                 title="More actions"
               >
                 <MoreHorizontal className="w-4 h-4" />
@@ -645,12 +639,12 @@ function Toolbar({
         )}
       </div>
       
-      <div className="flex items-center gap-1 bg-fb-surface rounded p-0.5 shrink-0">
+      <div className="flex items-center gap-1 bg-theme-surface rounded p-0.5 shrink-0">
         <button
           onClick={() => onViewModeChange('grid')}
           className={`p-1.5 rounded transition-colors ${
             viewMode === 'grid' 
-              ? 'bg-fb-base text-theme-primary shadow-sm' 
+              ? 'bg-theme-base text-theme-primary shadow-sm'
               : 'text-theme-muted hover:text-theme-secondary'
           }`}
           title="Grid view"
@@ -661,7 +655,7 @@ function Toolbar({
           onClick={() => onViewModeChange('list')}
           className={`p-1.5 rounded transition-colors ${
             viewMode === 'list' 
-              ? 'bg-fb-base text-theme-primary shadow-sm' 
+              ? 'bg-theme-base text-theme-primary shadow-sm'
               : 'text-theme-muted hover:text-theme-secondary'
           }`}
           title="List view"
@@ -751,23 +745,18 @@ function FileItemGrid({ file, gitStatus, isLfs, lockOwner, isOwnLock, isSelected
         <button
           onClick={onSelect}
           onDoubleClick={onDoubleClick}
-          className={`flex flex-col items-center gap-2 p-3 rounded-lg transition-colors group w-full border border-transparent ${
-            isSelected ? 'bg-fb-selected border-fb-selected' : 'hover:bg-fb-hover'
+          className={`flex flex-col items-center gap-2 p-3 rounded-lg transition-colors group w-full border ${
+            isSelected ? 'bg-theme-muted border-theme-accent' : 'border-transparent hover:bg-theme-hover'
           }`}
           title={file.name}
         >
           <div className="relative text-theme-muted">
             <Icon className={`w-10 h-10 ${file.isDirectory ? 'fill-current' : ''}`} />
             {gitStatus && (
-              <div className={`absolute -top-1 -right-1 w-3 h-3 rounded-full ${
-                gitStatus === 'added' ? 'bg-green-500' :
-                gitStatus === 'modified' ? 'bg-yellow-500' :
-                gitStatus === 'deleted' ? 'bg-red-500' :
-                'bg-gray-500'
-              }`} />
+              <div className={`absolute -top-1 -right-1 w-3 h-3 rounded-full bg-current ${GIT_STATUS_COLORS[gitStatus]}`} />
             )}
             {isLfs && !file.isDirectory && (
-              <div className="absolute -bottom-1 -right-1 bg-fb-surface rounded-full p-0.5" title="LFS tracked">
+              <div className="absolute -bottom-1 -right-1 bg-theme-surface rounded-full p-0.5" title="LFS tracked">
                 <Box className="w-3 h-3 text-theme-muted" />
               </div>
             )}
@@ -778,7 +767,7 @@ function FileItemGrid({ file, gitStatus, isLfs, lockOwner, isOwnLock, isSelected
           >
             <span className="truncate">{file.name}</span>
             {isLocked && !file.isDirectory && (
-              <Lock className={`w-3 h-3 shrink-0 ${isOwnLock ? 'text-blue-400' : 'text-amber-400'}`} />
+              <Lock className={`w-3 h-3 shrink-0 ${isOwnLock ? 'text-theme-accent' : 'text-theme-warning'}`} />
             )}
           </span>
           <OutOfDateMark file={file} />
@@ -889,7 +878,7 @@ type FileContextAction =
 const GitStatusIcon = memo(function GitStatusIcon({ status }: { status?: string }) {
   if (!status) return <div className="w-4 h-4" />; // Empty spacer
   
-  const colorClass = GIT_STATUS_COLORS[status] || 'text-gray-500';
+  const colorClass = GIT_STATUS_COLORS[status] || 'text-theme-secondary';
   const statusLabel = GIT_STATUS_LABELS[status] || '?';
   
   return (
@@ -934,10 +923,10 @@ const FileTableRow = memo(function FileTableRow({ file, gitStatus, isLfs, lockOw
           role="row"
           onClick={onSelect}
           onDoubleClick={onDoubleClick}
-          className={`flex items-center h-9 px-3 cursor-pointer border-b border-theme-muted transition-colors group ${
+          className={`flex items-center h-9 px-3 cursor-pointer border-b border-theme-default transition-colors group ${
             isSelected 
-              ? 'bg-fb-selected border-l-2 border-l-blue-500' 
-              : 'hover:bg-fb-hover border-l-2 border-l-transparent'
+              ? 'bg-theme-muted border-l-2 border-l-theme-accent'
+              : 'hover:bg-theme-hover border-l-2 border-l-transparent'
           }`}
         >
           {/* Git Status Column */}
@@ -965,7 +954,7 @@ const FileTableRow = memo(function FileTableRow({ file, gitStatus, isLfs, lockOw
             <OutOfDateMark file={file} />
             {isLocked && !file.isDirectory && (
               <span
-                className={`ml-2 flex items-center gap-1 text-xs ${isOwnLock ? 'text-blue-400' : 'text-amber-400'}`}
+                className={`ml-2 flex items-center gap-1 text-xs ${isOwnLock ? 'text-theme-accent' : 'text-theme-warning'}`}
                 title={`Locked by ${lockOwner}`}
               >
                 <Lock className="w-3.5 h-3.5" />
@@ -975,7 +964,7 @@ const FileTableRow = memo(function FileTableRow({ file, gitStatus, isLfs, lockOw
             {hasViewer && (
               <button
                 onClick={handlePreviewClick}
-                className="flex items-center gap-1 px-2 py-0.5 rounded-md opacity-0 group-hover:opacity-100 bg-blue-600 hover:bg-blue-500 text-white transition-all shrink-0 text-xs font-medium"
+                className="flex items-center gap-1 px-2 py-0.5 rounded-md opacity-0 group-hover:opacity-100 bg-theme-action hover:bg-theme-action-hover text-white transition-all shrink-0 text-xs font-medium"
                 title="Preview"
               >
                 <Eye className="w-3.5 h-3.5" />
@@ -985,7 +974,7 @@ const FileTableRow = memo(function FileTableRow({ file, gitStatus, isLfs, lockOw
             {/* Share button - visible on hover */}
             <button
               onClick={handleShareClick}
-              className="flex items-center gap-1 px-2 py-0.5 rounded opacity-0 group-hover:opacity-100 hover:bg-fb-hover text-theme-muted hover:text-theme-primary transition-all shrink-0 text-xs ml-1"
+              className="flex items-center gap-1 px-2 py-0.5 rounded opacity-0 group-hover:opacity-100 hover:bg-theme-hover text-theme-secondary hover:text-theme-primary transition-all shrink-0 text-xs ml-1"
               title="Share"
             >
               <Share2 className="w-3.5 h-3.5" />
@@ -995,7 +984,7 @@ const FileTableRow = memo(function FileTableRow({ file, gitStatus, isLfs, lockOw
           
           {columnVisibility.showSize && (
             <div className="w-20 shrink-0 text-right pr-4" role="cell">
-              <span className="text-xs text-theme-muted">
+              <span className="text-xs text-theme-secondary">
                 {!file.isDirectory ? formatFileSize(file.size) : '—'}
               </span>
             </div>
@@ -1003,7 +992,7 @@ const FileTableRow = memo(function FileTableRow({ file, gitStatus, isLfs, lockOw
 
           {columnVisibility.showModified && (
             <div className="w-24 shrink-0 text-right" role="cell">
-              <span className="text-xs text-theme-muted">
+              <span className="text-xs text-theme-secondary">
                 {formatDate(file.modTime)}
               </span>
             </div>
@@ -1087,7 +1076,7 @@ const FileTableHeader = memo(function FileTableHeader({ columnVisibility }: { co
   return (
     <div 
       role="row" 
-      className="flex items-center h-8 px-3 bg-fb-base border-b border-theme-default text-xs text-theme-muted font-bold sticky top-0 z-10"
+      className="flex items-center h-8 px-3 bg-theme-base border-b border-theme-default text-xs text-theme-muted font-bold sticky top-0 z-10"
     >
       {/* Git Status Column - no header text */}
       <div className="w-6 shrink-0" role="columnheader" aria-label="Git status" />
@@ -1215,13 +1204,13 @@ const FileDetailsSidebar = memo(function FileDetailsSidebar({ file, gitStatus, i
   if (!file) return null;
 
   return (
-    <div className="w-72 shrink-0 bg-fb-sidebar border-l border-theme-default flex flex-col h-full">
+    <div className="w-72 shrink-0 bg-theme-surface border-l border-theme-default flex flex-col h-full">
       {/* Header */}
       <div className="flex items-center justify-between px-4 py-3 border-b border-theme-default">
         <h3 className="text-sm font-semibold text-theme-primary truncate">Details</h3>
         <button
           onClick={onClose}
-          className="p-1 hover:bg-fb-hover rounded text-theme-muted hover:text-theme-primary transition-colors"
+          className="p-1 hover:bg-theme-hover rounded text-theme-muted hover:text-theme-primary transition-colors"
           title="Close details"
         >
           <X className="w-4 h-4" />
@@ -1244,12 +1233,12 @@ const FileDetailsSidebar = memo(function FileDetailsSidebar({ file, gitStatus, i
             </span>
           )}
           {isLfs && (
-            <span className="flex items-center gap-1 text-xs mt-1 text-blue-400">
+            <span className="flex items-center gap-1 text-xs mt-1 text-theme-accent">
               <Box className="w-3 h-3" /> LFS Tracked
             </span>
           )}
           {isLocked && (
-            <span className={`flex items-center gap-1 text-xs mt-1 ${isOwnLock ? 'text-blue-400' : 'text-amber-400'}`}>
+            <span className={`flex items-center gap-1 text-xs mt-1 ${isOwnLock ? 'text-theme-accent' : 'text-theme-warning'}`}>
               <Lock className="w-3 h-3" /> Locked by {lockOwner}
             </span>
           )}
@@ -1278,13 +1267,13 @@ const FileDetailsSidebar = memo(function FileDetailsSidebar({ file, gitStatus, i
         </div>
 
         {/* Actions */}
-        <div className="mt-6 pt-4 border-t border-theme-muted">
+        <div className="mt-6 pt-4 border-t border-theme-default">
           <h5 className="text-xs font-medium text-theme-muted mb-3 uppercase tracking-wider">Actions</h5>
           <div className="space-y-1">
             {/* Preview - primary style */}
             {hasViewer && (
               <button
-                className="flex items-center gap-2 w-full px-3 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-500 rounded transition-colors"
+                className="flex items-center gap-2 w-full px-3 py-2 text-sm font-medium text-white bg-theme-action hover:bg-theme-action-hover rounded transition-colors"
                 onClick={handlePreview}
               >
                 <Eye className="w-4 h-4" />
@@ -1294,7 +1283,7 @@ const FileDetailsSidebar = memo(function FileDetailsSidebar({ file, gitStatus, i
             {/* Open in Default App */}
             {!file.isDirectory && (
               <button
-                className="flex items-center gap-2 w-full px-3 py-2 text-sm text-theme-primary hover:bg-fb-hover rounded transition-colors"
+                className="flex items-center gap-2 w-full px-3 py-2 text-sm text-theme-primary hover:bg-theme-hover rounded transition-colors"
                 onClick={handleOpenInApp}
               >
                 <ExternalLink className="w-4 h-4" />
@@ -1302,14 +1291,14 @@ const FileDetailsSidebar = memo(function FileDetailsSidebar({ file, gitStatus, i
               </button>
             )}
             <button
-              className="flex items-center gap-2 w-full px-3 py-2 text-sm text-theme-primary hover:bg-fb-hover rounded transition-colors"
+              className="flex items-center gap-2 w-full px-3 py-2 text-sm text-theme-primary hover:bg-theme-hover rounded transition-colors"
               onClick={handleRevealInFileManager}
             >
               <FolderOpen className="w-4 h-4" />
               <span>Reveal in {FILE_MANAGER_NAME}</span>
             </button>
             <button
-              className="flex items-center gap-2 w-full px-3 py-2 text-sm text-theme-primary hover:bg-fb-hover rounded transition-colors"
+              className="flex items-center gap-2 w-full px-3 py-2 text-sm text-theme-primary hover:bg-theme-hover rounded transition-colors"
               onClick={handleCopyPath}
             >
               <Clipboard className="w-4 h-4" />
@@ -1323,7 +1312,7 @@ const FileDetailsSidebar = memo(function FileDetailsSidebar({ file, gitStatus, i
                 className={`flex items-center gap-2 w-full px-3 py-2 text-sm rounded transition-colors ${
                   lockDisabled
                     ? 'text-theme-muted opacity-50 cursor-not-allowed'
-                    : 'text-theme-primary hover:bg-fb-hover'
+                    : 'text-theme-primary hover:bg-theme-hover'
                 }`}
                 onClick={handleLockLfs}
               >
@@ -1338,7 +1327,7 @@ const FileDetailsSidebar = memo(function FileDetailsSidebar({ file, gitStatus, i
                 className={`flex items-center gap-2 w-full px-3 py-2 text-sm rounded transition-colors ${
                   unlockDisabled
                     ? 'text-theme-muted opacity-50 cursor-not-allowed'
-                    : 'text-theme-primary hover:bg-fb-hover'
+                    : 'text-theme-primary hover:bg-theme-hover'
                 }`}
                 onClick={() => handleUnlock(false)}
               >
@@ -1353,7 +1342,7 @@ const FileDetailsSidebar = memo(function FileDetailsSidebar({ file, gitStatus, i
                 className={`flex items-center gap-2 w-full px-3 py-2 text-sm rounded transition-colors ${
                   forceUnlockDisabled
                     ? 'text-theme-muted opacity-50 cursor-not-allowed'
-                    : 'text-red-400 hover:bg-red-500/10'
+                    : 'text-theme-error hover:bg-theme-hover'
                 }`}
                 onClick={() => handleUnlock(true)}
               >
@@ -1362,14 +1351,14 @@ const FileDetailsSidebar = memo(function FileDetailsSidebar({ file, gitStatus, i
               </button>
             )}
             <button
-              className="flex items-center gap-2 w-full px-3 py-2 text-sm text-theme-primary hover:bg-fb-hover rounded transition-colors"
+              className="flex items-center gap-2 w-full px-3 py-2 text-sm text-theme-primary hover:bg-theme-hover rounded transition-colors"
               onClick={() => toast.info('Download coming soon')}
             >
               <Download className="w-4 h-4" />
               <span>Download</span>
             </button>
             <button
-              className="flex items-center gap-2 w-full px-3 py-2 text-sm text-red-400 hover:bg-red-500/10 rounded transition-colors"
+              className="flex items-center gap-2 w-full px-3 py-2 text-sm text-theme-error hover:bg-theme-hover rounded transition-colors"
               disabled={operationInProgress}
               onClick={handleMoveToTrash}
             >
@@ -2036,7 +2025,7 @@ function SimpleFileBrowser({ repoPath }: SimpleFileBrowserProps) {
 
   return (
     <>
-    <div className="flex flex-col h-full bg-fb-base">
+    <div className="flex flex-col h-full bg-theme-base">
       <div className="shrink-0 bg-viewer-header pb-3">
         <Breadcrumbs
           currentPath={currentPath}
@@ -2059,7 +2048,7 @@ function SimpleFileBrowser({ repoPath }: SimpleFileBrowserProps) {
       </div>
       
       {error && (
-        <div className="px-3 py-2 bg-red-500/10 border-b border-red-500/20 text-red-400 text-sm">
+        <div className="px-3 py-2 border-l-2 border-l-theme-error bg-theme-elevated text-theme-primary text-sm">
           {error}
         </div>
       )}
@@ -2072,7 +2061,7 @@ function SimpleFileBrowser({ repoPath }: SimpleFileBrowserProps) {
           ) : files.length === 0 ? (
             <EmptyDirectory />
           ) : viewMode === 'grid' ? (
-            <div className="flex-1 overflow-auto bg-fb-base">
+            <div className="flex-1 overflow-auto bg-theme-base">
               <div className="grid grid-cols-[repeat(auto-fill,minmax(100px,1fr))] gap-2 p-3">
                 {files.map((file) => (
                   <FileItemGrid

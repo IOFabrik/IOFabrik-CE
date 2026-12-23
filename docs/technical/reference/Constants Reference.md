@@ -36,18 +36,17 @@ Use `ICON_SIZES` for `lucide-react` icons.
 ## FILE_STATUS
 
 `FILE_STATUS` defines the Git file-status values. `FILE_STATUS_COLORS` maps those
-values to Tailwind text classes.
+values to theme text classes.
 
 | Constant | Value | Color class |
 | --- | --- | --- |
-| `ADDED` | `added` | `text-green-400` |
-| `MODIFIED` | `modified` | `text-yellow-400` |
-| `DELETED` | `deleted` | `text-red-400` |
-| `RENAMED` | `renamed` | `text-blue-400` |
-| `UNTRACKED` | `untracked` | `text-gray-400` |
+| `ADDED` | `added` | `text-theme-added` |
+| `MODIFIED` | `modified` | `text-theme-modified` |
+| `DELETED` | `deleted` | `text-theme-removed` |
+| `RENAMED` | `renamed` | `text-theme-accent` |
+| `UNTRACKED` | `untracked` | `text-theme-secondary` |
 
-`FileStatusType` is the union of these values. `EXTENSION_COLORS` supplies
-file-icon colors by extension.
+`FileStatusType` is the union of these values.
 
 ## Repository settings and welcome navigation
 

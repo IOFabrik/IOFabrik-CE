@@ -45,7 +45,7 @@ export function SelectedTagChanges({ pair, showUsage, sourceComparison, showSour
             const previous = side === 'previous';
             const display: Record<string, unknown> = { ...cells, ...(showUsage ? { usage: previous ? pair.previousUsage : pair.currentUsage } : {}) };
             const owner = (pair.current ?? pair.previous)!.name;
-            return <tr key={side} className={previous ? 'bg-theme-removed-subtle' : 'bg-theme-added-subtle'}>
+            return <tr key={side} className={previous ? 'bg-theme-removed' : 'bg-theme-added'}>
               <td className={'whitespace-nowrap px-3 py-2 font-medium ' + (previous ? 'text-theme-removed' : 'text-theme-added')}>
                 {previous ? '− Previous' : '+ Current'}</td>
               <td className="px-3 py-2">{showSourceProperties ? <button className="break-all text-left hover:underline" aria-label={owner === change.path
@@ -54,7 +54,7 @@ export function SelectedTagChanges({ pair, showUsage, sourceComparison, showSour
                 {pair.collection && <small className="block text-theme-secondary">{pair.collection}</small>}
               </td>
               {columns.slice(2).map(column => <td key={column.key} className={'whitespace-pre-wrap break-words px-3 py-2 ' +
-                (change.fields.includes(column.key) ? 'font-semibold ' + (previous ? 'bg-theme-removed' : 'bg-theme-added') : '')}>
+                (change.fields.includes(column.key) ? 'font-semibold underline underline-offset-4' : '')}>
                 {display[column.key] === undefined ? '—' : formatMetadataValue(display[column.key])}</td>)}
             </tr>;
           })}

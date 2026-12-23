@@ -120,6 +120,8 @@ The configuration in `frontend/vitest.config.ts` uses:
 - Test framework: Vitest
 - Environment: jsdom
 - Setup file: `src/shared/test/setup.ts`
+- Time limits: 30 seconds for a test, and 10 seconds for a Testing Library lookup
+  such as `findByRole`. Viewers load on demand, so avoid shorter limits in tests.
 
 ### Test files
 

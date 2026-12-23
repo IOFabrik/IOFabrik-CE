@@ -37,7 +37,7 @@ function ProjectDefaultBranchCard(): JSX.Element {
         </p>}
         {!github && <p className="text-sm text-theme-secondary">Without an available fallback, the default is unknown. Branch rename, deletion, and automatic cleanup require a known default. Merge and Change Request targets need an explicit choice.</p>}
         {selection?.lookupMessage && <p className="text-sm text-theme-secondary">{selection.lookupMessage}</p>}
-        {projectDefaultBranchError && <p role="alert" className="text-sm text-red-400">{projectDefaultBranchError}</p>}
+        {projectDefaultBranchError && <p role="alert" className="text-sm text-theme-error">{projectDefaultBranchError}</p>}
         <div className="flex flex-wrap gap-2">
           {!github && <Button variant="secondary" onClick={handleChoose} disabled={busy || !selection}>Choose fallback</Button>}
           {selection?.fallbackBranch && <Button variant="secondary" onClick={handleClear} disabled={busy}>Clear fallback</Button>}

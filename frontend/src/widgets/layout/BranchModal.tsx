@@ -45,17 +45,17 @@ const BranchItem = memo(function BranchItem({ branch, isCurrent, onSelect, disab
       onClick={() => onSelect(branch.name)}
       disabled={isCurrent || disabled}
       className={cn(
-        "w-full flex items-center gap-2 px-3 py-2 text-left transition-colors",
+        "w-full flex items-center gap-2 border-l-2 px-3 py-2 text-left transition-colors",
         isCurrent 
-          ? "bg-blue-600/20 text-blue-300 cursor-default" 
-          : "hover-bg-theme-interactive text-theme-primary"
+          ? "border-l-theme-accent bg-theme-muted text-theme-primary cursor-default"
+          : "border-l-transparent hover:bg-theme-hover text-theme-primary"
       )}
     >
-      <GitBranch style={iconStyle} className={isCurrent ? "text-blue-400" : "text-theme-secondary"} />
+      <GitBranch style={iconStyle} className={isCurrent ? "text-theme-accent" : "text-theme-secondary"} />
       <span className="flex-1 text-sm truncate">{branch.name}</span>
-      {isCurrent && <Check style={iconStyle} className="text-blue-400" />}
+      {isCurrent && <Check style={iconStyle} className="text-theme-accent" />}
       {branch.upstream && (
-        <span className="text-xs text-theme-muted">{branch.upstream}</span>
+        <span className="text-xs text-theme-secondary">{branch.upstream}</span>
       )}
     </button>
   );
@@ -228,7 +228,7 @@ function BranchModal({ open, onOpenChange, initialMode = 'switch' }: BranchModal
           )}
 
           {error && (
-            <p className="mt-3 text-sm text-red-400">{error}</p>
+            <p className="mt-3 text-sm text-theme-error">{error}</p>
           )}
         </div>
 

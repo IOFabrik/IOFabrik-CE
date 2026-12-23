@@ -240,7 +240,7 @@ export default function ReviewFixtureShell(): JSX.Element {
                               <button ref={button => {
                                 if (button) requestButtons.current.set(request.subject.id, button);
                                 else requestButtons.current.delete(request.subject.id);
-                              }} type="button" className="rounded-sm text-left font-semibold hover:underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-theme-primary"
+                              }} type="button" className="rounded-sm text-left font-semibold hover:underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-theme-accent"
                                 onClick={() => openReview(request.subject)}>
                                 {request.subject.title} <span className="font-normal text-theme-muted">#{request.number}</span>
                               </button>
@@ -268,7 +268,7 @@ export default function ReviewFixtureShell(): JSX.Element {
                 <header className="shrink-0 border-b border-theme-default px-5 py-4">
                   <h1 className="text-sm font-semibold">Mixer Station</h1>
                 </header>
-                {outcomeText && !dialog && <div role="status" className="mx-5 mt-3.5 flex items-center gap-2 rounded-md border border-shell-divider bg-theme-added px-3 py-3 text-sm text-theme-primary">
+                {outcomeText && !dialog && <div role="status" className="mx-5 mt-3.5 flex items-center gap-2 rounded-md border border-shell-divider bg-theme-elevated px-3 py-3 text-sm text-theme-primary">
                   <Check size={ICON_SIZES.sm} className="shrink-0 text-theme-success" aria-hidden="true" />
                   <p>{outcomeText}</p>
                 </div>}
@@ -277,14 +277,14 @@ export default function ReviewFixtureShell(): JSX.Element {
                 </p>}
                 {!dialog && !outcomeText && !recoveryFinished && (
                   <section aria-labelledby="fixture-recovery-heading" className="mx-5 mt-3.5 flex flex-wrap items-center gap-3 rounded-md border border-theme-default p-3">
-                    <TriangleAlert size={ICON_SIZES.md} className="shrink-0 text-orange-600 dark:text-orange-400" aria-hidden="true" />
+                    <TriangleAlert size={ICON_SIZES.md} className="shrink-0 text-theme-warning" aria-hidden="true" />
                     <div className="min-w-48 flex-1">
                       <h2 id="fixture-recovery-heading" className="text-sm font-semibold">Interrupted merge</h2>
                       <p className="text-sm text-theme-secondary">Resume the merge already in progress.</p>
                     </div>
                     <Button ref={recoveryButton} size="sm" variant="secondary" onClick={() => openReview(recovery)}>
                       Resume merge
-                      <ArrowRight size={ICON_SIZES.sm} className="text-orange-600 dark:text-orange-400" aria-hidden="true" />
+                      <ArrowRight size={ICON_SIZES.sm} className="text-theme-warning" aria-hidden="true" />
                     </Button>
                   </section>
                 )}
@@ -330,7 +330,7 @@ function NoReviewSelected(): JSX.Element {
     <div className="flex h-full min-h-0 flex-col items-center justify-center gap-2 p-6 text-center">
       <div aria-hidden="true" className="mb-2 grid h-[46px] w-[72px] grid-cols-[1fr_2fr] overflow-hidden rounded border-2 border-current text-theme-secondary">
         <div className="border-r-2 border-current bg-theme-muted p-1.5"><div className="h-px w-2 bg-current" /></div>
-        <div className="grid place-items-center"><div className="h-3.5 w-6 rounded-sm border border-blue-600 bg-blue-500/10 dark:border-blue-400" /></div>
+        <div className="grid place-items-center"><div className="h-3.5 w-6 rounded-sm border border-theme-accent bg-theme-info" /></div>
       </div>
       <p className="text-sm font-semibold">No review selected</p>
       <p className="text-sm text-theme-secondary">Open a review to see changed files.</p>

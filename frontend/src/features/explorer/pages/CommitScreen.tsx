@@ -70,7 +70,7 @@ const ChangedFilesTable = memo(function ChangedFilesTable({ files }: ChangedFile
               <th className="px-4 py-3 text-xs font-medium text-theme-muted uppercase tracking-wide hidden md:table-cell">Path</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-neutral-200 dark:divide-neutral-700/50">
+          <tbody className="divide-y divide-shell-divider">
             {files.map((file, index) => {
               const statusConfig = STATUS_CONFIG[file.status as FileStatusType] || STATUS_CONFIG[FILE_STATUS.MODIFIED];
               const StatusIcon = statusConfig.Icon;
@@ -79,7 +79,7 @@ const ChangedFilesTable = memo(function ChangedFilesTable({ files }: ChangedFile
               return (
                 <tr 
                   key={`${file.path}-${index}`}
-                  className="hover-bg-theme-interactive transition-colors"
+                  className="hover:bg-theme-hover transition-colors"
                 >
                   <td className="px-4 py-3">
                     <div className="flex items-center gap-1.5">
@@ -99,12 +99,12 @@ const ChangedFilesTable = memo(function ChangedFilesTable({ files }: ChangedFile
                     </div>
                   </td>
                   <td className="px-4 py-3 hidden lg:table-cell">
-                    <span className="text-xs text-theme-muted">
+                    <span className="text-xs text-theme-secondary">
                       —
                     </span>
                   </td>
                   <td className="px-4 py-3 hidden md:table-cell">
-                    <span className="text-xs text-theme-muted truncate block max-w-[200px]" title={file.path}>
+                    <span className="text-xs text-theme-secondary truncate block max-w-[200px]" title={file.path}>
                       {shortenedPath}
                     </span>
                   </td>

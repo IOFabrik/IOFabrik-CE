@@ -15,7 +15,7 @@ export const MetadataPropertyList = memo(function MetadataPropertyList({ fields,
       <TableHead scope="row" className="h-auto w-2/5 break-words px-3 py-2 align-top">{field.label}</TableHead>
       <TableCell className="whitespace-pre-wrap break-words px-3 py-2 align-top [overflow-wrap:anywhere]">
         {field.link && onOpen ? <Button type="button" variant="ghost" size="sm"
-          className="h-auto max-w-full justify-start whitespace-pre-wrap break-words p-0 text-left text-accent-primary underline [overflow-wrap:anywhere]"
+          className="h-auto max-w-full justify-start whitespace-pre-wrap break-words p-0 text-left text-theme-accent underline [overflow-wrap:anywhere]"
           aria-label={`Open ${field.label}: ${formatMetadataValue(field.value)}`}
           onClick={() => onOpen(field.link!, metadataLinkTitle(field.link!))}>{formatMetadataValue(field.value)}</Button>
           : formatMetadataValue(field.value)}

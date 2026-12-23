@@ -85,7 +85,7 @@ function Combobox({
             <Command.Input
               aria-label={placeholder}
               placeholder={placeholder}
-              className="h-9 min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-theme-muted"
+              className="h-9 min-w-0 flex-1 bg-transparent text-sm outline-none"
             />
           </div>
           <Command.List className="max-h-60 overflow-y-auto" aria-busy={busy}>
@@ -120,7 +120,7 @@ function Combobox({
                   setOpen(false);
                   action.onSelect();
                 }}
-                className="mt-1 cursor-pointer rounded-md bg-theme-subtle px-3 py-2 text-sm text-theme-secondary data-[selected=true]:bg-theme-hover"
+                className="mt-1 cursor-pointer rounded-md bg-theme-elevated px-3 py-2 text-sm text-theme-secondary data-[selected=true]:bg-theme-hover"
               >
                 {action.label}
               </Command.Item>

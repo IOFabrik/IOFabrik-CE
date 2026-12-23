@@ -96,12 +96,7 @@ function RewindConfirmModal({
       <AlertDialogContent className="overflow-hidden" onKeyDown={handleKeyDown}>
         <AlertDialogHeader className="border-b border-theme-default">
           <div className="flex items-center gap-3">
-            <div className="p-2 rounded-full bg-red-500/20">
-              <AlertTriangle 
-                style={iconStyle} 
-                className="text-red-500" 
-              />
-            </div>
+            <AlertTriangle style={iconStyle} className="shrink-0 text-theme-error" />
             <AlertDialogTitle>
               {title}
             </AlertDialogTitle>
@@ -113,8 +108,8 @@ function RewindConfirmModal({
             {description}
           </p>
 
-          <div className="p-3 rounded bg-red-500/10 border border-red-500/30">
-            <p className="text-sm text-red-400 font-medium">
+          <div className="p-3 rounded border border-theme-default border-l-2 border-l-theme-error bg-theme-elevated">
+            <p className="text-sm text-theme-primary font-medium">
               {warningText}
             </p>
           </div>

@@ -10,16 +10,16 @@ export interface ProgressProps extends React.HTMLAttributes<HTMLDivElement> {
 const Progress = React.forwardRef<HTMLDivElement, ProgressProps>(
   ({ className, value = 0, variant = "default", indeterminate = false, ...props }, ref) => {
     const barColorClass: Record<string, string> = {
-      default: "bg-blue-500",
-      success: "bg-green-500",
-      error: "bg-red-500",
+      default: "bg-(--color-accent-primary)",
+      success: "bg-(--color-success)",
+      error: "bg-(--color-error)",
     };
 
     return (
       <div
         ref={ref}
         className={cn(
-          "relative h-2 w-full overflow-hidden rounded-full bg-neutral-200 dark:bg-neutral-700",
+          "relative h-2 w-full overflow-hidden rounded-full bg-theme-muted",
           className
         )}
         {...props}
@@ -28,7 +28,7 @@ const Progress = React.forwardRef<HTMLDivElement, ProgressProps>(
           className={cn(
             "h-full",
             indeterminate ? "animate-indeterminate" : "transition-all duration-300 ease-in-out",
-            barColorClass[variant] || "bg-blue-500"
+            barColorClass[variant] || barColorClass.default
           )}
           style={indeterminate ? undefined : { width: `${Math.min(100, Math.max(0, value))}%` }}
         />

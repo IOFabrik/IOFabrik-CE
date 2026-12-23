@@ -64,7 +64,7 @@ function NonGitFolderPromptModal(): JSX.Element {
       <AlertDialogContent>
         <AlertDialogHeader>
           <div className="flex items-center gap-2 mb-1">
-            <AlertTriangle size={ICON_SIZES.sm} className="text-yellow-400" />
+            <AlertTriangle size={ICON_SIZES.sm} className="text-theme-warning" />
             <AlertDialogTitle>Git version control is not enabled</AlertDialogTitle>
           </div>
           <AlertDialogDescription>

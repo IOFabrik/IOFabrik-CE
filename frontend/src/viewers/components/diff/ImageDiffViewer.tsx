@@ -102,7 +102,7 @@ function ToolbarBtn({ active, disabled, onClick, title, children }: ToolbarBtnPr
       title={title}
       className={`p-1.5 rounded transition-colors ${
         active
-          ? 'bg-theme-accent/20 text-theme-accent'
+          ? 'bg-theme-muted text-theme-accent'
           : 'text-theme-muted hover:text-theme-primary hover:bg-theme-elevated'
       } ${
         disabled ? 'opacity-40 cursor-not-allowed' : 'cursor-pointer'
@@ -305,7 +305,7 @@ const SideBySideView = memo(function SideBySideView({
       </div>
 
       {/* Divider */}
-      <div className="w-px bg-theme-default shrink-0" />
+      <div className="w-px bg-(--color-shell-divider) shrink-0" />
 
       {/* New image */}
       <div className="flex-1 flex flex-col items-center gap-2 min-w-0">
@@ -376,7 +376,7 @@ const DiffHighlightView = memo(function DiffHighlightView({
     <div className="flex-1 flex flex-col items-center gap-3 p-4 overflow-auto min-h-0">
       <span className="text-xs text-theme-muted">
         Changed pixels are highlighted in{' '}
-        <span className="text-red-400 font-medium">red</span> on a faded copy
+        <span className="text-theme-error font-medium">red</span> on a faded copy
         of the original.
       </span>
 
@@ -453,8 +453,8 @@ const OverlayView = memo(function OverlayView({ oldUrl, newUrl }: OverlayProps) 
   return (
     <div className="flex-1 flex flex-col items-center gap-3 p-4 overflow-auto min-h-0">
       <span className="text-xs text-theme-muted">
-        Drag the slider to compare — <span className="text-blue-400">Before</span>{' '}
-        (left) vs <span className="text-green-400">After</span> (right).
+        Drag the slider to compare — <span className="text-theme-accent">Before</span>{' '}
+        (left) vs <span className="text-theme-success">After</span> (right).
       </span>
 
       <div
@@ -464,18 +464,20 @@ const OverlayView = memo(function OverlayView({ oldUrl, newUrl }: OverlayProps) 
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
       >
-        {/* Bottom layer: OLD image (fully visible) */}
-        <img
-          src={oldUrl}
-          alt="Before"
-          className="block max-w-full max-h-[calc(100vh-320px)] object-contain"
-          draggable={false}
-        />
-
-        {/* Top layer: NEW image (clipped by slider) */}
+        {/* Bottom layer: NEW image. Clipped too, so it cannot show through
+            transparent or missing parts of the old image. */}
         <img
           src={newUrl}
           alt="After"
+          className="block max-w-full max-h-[calc(100vh-320px)] object-contain"
+          style={{ clipPath: `inset(0 0 0 ${sliderX * 100}%)` }}
+          draggable={false}
+        />
+
+        {/* Top layer: OLD image (visible left of the slider) */}
+        <img
+          src={oldUrl}
+          alt="Before"
           className="absolute inset-0 block max-w-full max-h-[calc(100vh-320px)] object-contain"
           style={{ clipPath: `inset(0 ${clipRight} 0 0)` }}
           draggable={false}
@@ -488,16 +490,16 @@ const OverlayView = memo(function OverlayView({ oldUrl, newUrl }: OverlayProps) 
           onPointerDown={handlePointerDown}
         >
           {/* Knob */}
-          <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-6 h-6 rounded-full bg-white shadow-md border border-gray-300 flex items-center justify-center">
-            <SlidersHorizontal size={12} className="text-gray-600" />
+          <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-6 h-6 rounded-full bg-white shadow-md border border-black/15 flex items-center justify-center">
+            <SlidersHorizontal size={12} className="text-black/60" />
           </div>
         </div>
 
         {/* Side labels */}
-        <span className="absolute top-2 left-2 text-[10px] font-semibold uppercase tracking-wider bg-blue-500/80 text-white px-1.5 py-0.5 rounded">
+        <span className="absolute top-2 left-2 text-[10px] font-semibold uppercase tracking-wider bg-theme-elevated text-theme-primary px-1.5 py-0.5 rounded">
           Before
         </span>
-        <span className="absolute top-2 right-2 text-[10px] font-semibold uppercase tracking-wider bg-green-500/80 text-white px-1.5 py-0.5 rounded">
+        <span className="absolute top-2 right-2 text-[10px] font-semibold uppercase tracking-wider bg-theme-elevated text-theme-primary px-1.5 py-0.5 rounded">
           After
         </span>
       </div>
@@ -567,24 +569,24 @@ const StatsBar = memo(function StatsBar({ result }: StatsBarProps) {
     <div className="flex items-center gap-3 px-4 py-1 bg-viewer-header border-b border-theme-default text-xs text-theme-muted shrink-0 flex-wrap">
       {/* Status badge */}
       {result.status === 'added' && (
-        <span className="flex items-center gap-1 text-green-400 font-medium">
+        <span className="flex items-center gap-1 text-theme-success font-medium">
           <Plus size={ICON_SIZES.xs} /> Added
         </span>
       )}
       {result.status === 'deleted' && (
-        <span className="flex items-center gap-1 text-red-400 font-medium">
+        <span className="flex items-center gap-1 text-theme-error font-medium">
           <Minus size={ICON_SIZES.xs} /> Deleted
         </span>
       )}
       {result.status === 'modified' && result.isEqual && (
-        <span className="flex items-center gap-1 text-blue-400 font-medium">
+        <span className="flex items-center gap-1 text-theme-accent font-medium">
           <Equal size={ICON_SIZES.xs} /> Identical
         </span>
       )}
 
       {/* Dimension change warning */}
       {dimChanged && result.oldWidth > 0 && result.newWidth > 0 && (
-        <span className="flex items-center gap-1 text-yellow-400">
+        <span className="flex items-center gap-1 text-theme-warning">
           <AlertTriangle size={ICON_SIZES.xs} /> Dimensions changed
         </span>
       )}
@@ -865,7 +867,7 @@ function ImageDiffViewer({
   if (error) {
     return (
       <div className="flex flex-col items-center justify-center h-full text-theme-secondary gap-3">
-        <AlertCircle size={ICON_SIZES.lg} className="text-red-400" />
+        <AlertCircle size={ICON_SIZES.lg} className="text-theme-error" />
         <div className="text-center max-w-md">
           <p className="text-theme-primary font-medium mb-1">
             Cannot display image diff
