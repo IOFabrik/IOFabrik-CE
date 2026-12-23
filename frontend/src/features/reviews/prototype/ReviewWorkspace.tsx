@@ -10,6 +10,8 @@ import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter,
   AlertDialogHeader, AlertDialogTitle, Badge, Button, buttonVariants,
 } from '../../../shared/ui';
+import type { ACDRebuildPlan } from '../../../../bindings/iofabrik/services/models';
+import { RebuildACDDialog } from '../../rebuild/RebuildACDDialog';
 import { reviewStatusFromDecision, reviewStatusLabel } from '../lib/change-request-presentation';
 import { ReviewFileViewer } from './ReviewFileViewer';
 import { canChooseReviewSide, initialReviewState, reviewReducer, type ReviewEvidence, type ReviewFile, type ReviewSession, type ReviewSide, type ReviewSubject, type ReviewView } from './review-state';
@@ -39,7 +41,9 @@ interface ReviewWorkspaceProps {
   loadEvidence: (subject: ReviewSubject, refresh: boolean) => Promise<ReviewEvidence>;
   onBack: () => void;
   onTaskOutcome?: (outcome: ReviewTaskOutcome) => void;
-  onApply?: (session: ReviewSession) => Promise<void>;
+  onApply?: (session: ReviewSession, verified: string[]) => Promise<void>;
+  /** Finds the projects that need a new ACD before the merge is confirmed. */
+  onPlanRebuild?: (session: ReviewSession) => Promise<ACDRebuildPlan>;
   onReviewRevisionChange?: (subjectId: string | undefined, revision: string | undefined) => void;
   staleRevision?: string;
   completedRevision?: string;
@@ -50,7 +54,7 @@ interface ReviewWorkspaceProps {
   renderShell: (slots: { sidebar: ReactNode; main: ReactNode; dialog?: ReactNode; onSimulateBranchUpdate?: () => void }) => ReactNode;
 }
 
-export function ReviewWorkspace({ subject: review, loadEvidence, onBack, onTaskOutcome, onApply, onReviewRevisionChange, staleRevision, completedRevision,
+export function ReviewWorkspace({ subject: review, loadEvidence, onBack, onTaskOutcome, onApply, onPlanRebuild, onReviewRevisionChange, staleRevision, completedRevision,
   blockedReason: taskBlockedReason, simulateBranchUpdates, mergeTargets, onMergeTargetChange, renderShell }: ReviewWorkspaceProps): ReactNode {
   const { sidebarCollapsed, setSidebarCollapsed } = useLayout();
   const { isCompactTopBar } = useWindowSize();
@@ -58,11 +62,13 @@ export function ReviewWorkspace({ subject: review, loadEvidence, onBack, onTaskO
   const [summaryFor, setSummaryFor] = useState<string>();
   const [focusRequest, setFocusRequest] = useState<{ path?: string }>();
   const [confirmation, setConfirmation] = useState<'merge' | 'cancel-recovery'>();
+  const [plan, setPlan] = useState<ACDRebuildPlan>();
   const [applying, setApplying] = useState(false);
   const [applyFailure, setApplyFailure] = useState<{ evidence: ReviewEvidence; message: string }>();
   const [syncStage, setSyncStage] = useState<ReviewSyncStage>('review');
   const confirmationId = useId();
   const applyInFlight = useRef(false);
+  const planRequest = useRef<object>();
   const activeReviewId = useRef<string>();
   const headingRef = useRef<HTMLHeadingElement>(null);
   const backRef = useRef<HTMLButtonElement>(null);
@@ -193,14 +199,26 @@ export function ReviewWorkspace({ subject: review, loadEvidence, onBack, onTaskO
     else if (blockedConflict) blockedReason = 'A file is blocked because no version is available to choose.';
     else if (pending) blockedReason = `${pending} ${pending === 1 ? 'file needs' : 'files need'} a choice.`;
   }
-  const apply = async (): Promise<void> => {
+  const confirmMerge = (): void => {
+    setApplyFailure(undefined);
+    setPlan(undefined);
+    setConfirmation('merge');
+    if (!session || !onPlanRebuild) return;
+    const request = {};
+    planRequest.current = request;
+    void onPlanRebuild(session).then(result => {
+      if (planRequest.current === request) setPlan(result);
+    });
+  };
+  const planning = Boolean(onPlanRebuild) && !plan;
+  const apply = async (verified: string[] = []): Promise<void> => {
     if (!session?.evidence || blockedReason || applyInFlight.current) return;
     if (onApply) {
       applyInFlight.current = true;
       setApplying(true);
       setApplyFailure(undefined);
       try {
-        await onApply(session);
+        await onApply(session, verified);
       } catch (error) {
         setApplyFailure({ evidence: session.evidence, message: error instanceof Error ? error.message : 'Could not save the merge. Try again.' });
         return;
@@ -251,7 +269,7 @@ export function ReviewWorkspace({ subject: review, loadEvidence, onBack, onTaskO
     <p>{blockedReason ?? (isRecovery ? 'Saves the merge on this computer.' : 'Creates one local commit.')}</p>
     <div className="flex flex-wrap gap-2">
       <Button size="sm" disabled={Boolean(blockedReason)}
-        onClick={review.kind === 'merge' ? () => setConfirmation('merge') : apply}>
+        onClick={review.kind === 'merge' ? confirmMerge : () => void apply()}>
         <GitMerge size={ICON_SIZES.sm} aria-hidden="true" /> {review.actionLabel}
       </Button>
       {isRecovery && <Button size="sm" variant="secondary" onClick={() => setConfirmation('cancel-recovery')}>Cancel merge</Button>}
@@ -347,7 +365,15 @@ export function ReviewWorkspace({ subject: review, loadEvidence, onBack, onTaskO
             </footer>}
           </>
         )}
-        {confirmation && <AlertDialog open onOpenChange={(open) => { if (!open && !applyInFlight.current) setConfirmation(undefined); }}>
+        {confirmation === 'merge' && plan?.success && plan.projects.length > 0 && session?.evidence?.repoPath
+          ? <RebuildACDDialog key={plan.tree} repoPath={session.evidence.repoPath} plan={plan}
+            reason="Both branches changed this project, so neither ACD contains all of the merged changes. IOFabrik can build a new ACD from the merged files. Nothing is saved yet."
+            skip={{ label: 'Merge without ACD', note: project => project.inGit
+              ? `If you merge without a new ACD, ${review.currentBranch} keeps its current ACD. That ACD does not contain the changes from ${review.incomingBranch}.`
+              : 'If you merge without a new ACD, only the project files are merged.' }}
+            closeLabel="Back to review" saving={applying} blockedReason={blockedReason} error={applyError}
+            onSave={verified => void apply(verified)} onClose={() => setConfirmation(undefined)} />
+          : confirmation && <AlertDialog open onOpenChange={(open) => { if (!open && !applyInFlight.current) setConfirmation(undefined); }}>
           <AlertDialogContent size="sm" aria-labelledby={confirmationId} aria-describedby={confirmationId + '-description'}
             className="text-theme-primary">
             <AlertDialogHeader>
@@ -356,12 +382,15 @@ export function ReviewWorkspace({ subject: review, loadEvidence, onBack, onTaskO
                 {cancelRecovery ? `Restore ${review.currentBranch} to the state it was in before this merge started.`
                   : `Save the reviewed changes from ${review.incomingBranch} as one local commit.`}
               </AlertDialogDescription>
+              {!cancelRecovery && (planning || plan?.error) && <p role="status" className="text-sm text-theme-secondary">
+                {planning ? 'Checking whether a project needs a new ACD…' : plan?.error}
+              </p>}
             </AlertDialogHeader>
             <AlertDialogFooter>
               <AlertDialogCancel disabled={applying}>{cancelRecovery ? 'Keep reviewing' : 'Back to review'}</AlertDialogCancel>
               {cancelRecovery ? <AlertDialogAction variant="destructive"
                 onClick={() => finish({ kind: 'merge-canceled', branch: review.currentBranch, recovery: true })}>Cancel merge</AlertDialogAction>
-                : <AlertDialogAction variant="default" disabled={Boolean(blockedReason)} loading={applying} onClick={apply}>Merge</AlertDialogAction>}
+                : <AlertDialogAction variant="default" disabled={planning || Boolean(blockedReason)} loading={applying} onClick={() => apply()}>Merge</AlertDialogAction>}
             </AlertDialogFooter>
           </AlertDialogContent>
         </AlertDialog>}

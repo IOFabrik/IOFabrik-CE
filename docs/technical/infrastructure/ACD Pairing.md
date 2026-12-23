@@ -102,7 +102,7 @@ viewer's usual error handling.
 
 ## Generating a preview
 
-Only **Generate preview** invokes the helper. For `Projects/Controller.ACD`, the
+Only **Generate preview** and **Rebuild ACD** invoke the helper. For `Projects/Controller.ACD`, the
 action targets the sibling `Projects/Controller.preview/` directory. Generation
 stages nothing and creates no commit. After an ACD rename, the next request uses
 the new sibling location.
@@ -204,6 +204,27 @@ preview can hide changes, so the project is listed as blocked instead.
 
 A failed check names the branch and project, and blocks only the rebuild. The
 merge stays available, in line with the optional-preview policy above.
+
+### Building and saving the ACD
+
+`PreviewGenerationService.BuildACD` builds one project from the files of a Git
+tree. It changes no project files. The helper compares the new ACD with those
+files. The app keeps the ACD and its preview under
+`%LOCALAPPDATA%\IOFabrik\LDSDK\rebuilt\<key>`. The key includes the repository,
+the tree and the project, so a changed branch or choice never selects an earlier
+build. A build survives an app restart. The next build removes folders that are
+older than seven days.
+
+`OpenBuiltACD` opens a copy in Studio 5000. Changes saved in that copy never
+reach the commit. After the engineer selects **Yes, I verified it**, the merge
+adds the ACD and its preview to the resolved tree and checks the stored objects
+with `acdpair.ValidateGroup`. One commit then contains the merged files, the
+ACD and the matching preview. An ACD that the branch stores in Git LFS stays in
+Git LFS.
+
+If Git does not track the ACD, the commit contains only the merged files and
+preview. IOFabrik writes `<project>-rebuilt.ACD` beside the original and never
+replaces an existing file.
 
 ## Capability and licensing
 

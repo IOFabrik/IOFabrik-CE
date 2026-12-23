@@ -76,7 +76,7 @@ func previewFakeHelper(t *testing.T, before func(ldsdkprotocol.Request)) func(co
 			t.Error(err)
 			return CommandResult{}
 		}
-		sourceBytes, _ := os.ReadFile(request.SourceACDPath)
+		sourceBytes, _ := os.ReadFile(request.SourcePath)
 		sourceDigest := acdpair.HashBytes(sourceBytes)
 		if before != nil {
 			before(request)

@@ -11,14 +11,12 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"iofabrik/internal/acdpair"
-	"iofabrik/internal/ldsdkprotocol"
 )
 
 const previewBusyMessage = "Another preview is being generated. Wait for it to finish, then try again."
@@ -46,8 +44,9 @@ type PreviewGenerationService struct {
 	active           sync.WaitGroup
 	platformReady    func() error
 	resolveHelper    func() (string, error)
-	helperTimeout    time.Duration
+	helperTimeout    time.Duration // Overrides the limit of each task in tests.
 	runHelper        func(context.Context, string, io.Writer, io.Writer, string, ...string) CommandResult
+	openFile         func(string) error
 	publicationFault func(string) error
 	onProgress       func(ProgressUpdate)
 	fileWatcher      *FileWatcherService
@@ -57,7 +56,7 @@ func NewPreviewGenerationService(watchers ...*FileWatcherService) *PreviewGenera
 	runner := NewCommandRunner()
 	runner.previewOwner = true
 	s := &PreviewGenerationService{runner: runner, stateDir: previewStateDirectory(),
-		platformReady: previewPlatformReady, resolveHelper: resolvePreviewHelper, helperTimeout: 5 * time.Minute,
+		platformReady: previewPlatformReady, resolveHelper: resolvePreviewHelper, openFile: openAssociatedFile,
 		runHelper: runner.runWithWriters}
 	if len(watchers) != 0 {
 		s.fileWatcher = watchers[0]
@@ -116,10 +115,8 @@ func (s *PreviewGenerationService) ServiceShutdown() error {
 	return nil
 }
 
-func (s *PreviewGenerationService) emit(id, stage string) {
-	messages := map[string]string{"starting": "Checking the project and preview tools…", "copy": "Copying the selected ACD…",
-		"export": "Exporting the copied project with Logix Designer…", "explode": "Generating project files…", "publish": "Publishing the complete preview…"}
-	update := ProgressUpdate{OperationID: id, Phase: stage, Percent: -1, Message: messages[stage]}
+func (s *PreviewGenerationService) emit(task sdkTask, id, stage string) {
+	update := ProgressUpdate{OperationID: id, Phase: stage, Percent: -1, Message: task.stages[stage]}
 	if s.onProgress != nil {
 		s.onProgress(update)
 	}
@@ -142,35 +139,12 @@ func (s *PreviewGenerationService) GeneratePreview(repoPath, sourcePath, operati
 	if err := s.runner.projectWrite.check(repoPath); err != nil {
 		return failedOp(err.Error())
 	}
-	if !licensedLDSDK() {
-		return failedOp("LDSDK features are disabled. A valid application license is required to generate previews.")
+	fail := func(message string, err error) OperationResult { return sdkFailure("GeneratePreview", message, err) }
+	done, refused, err := s.startSDKRequest(operationID, previewTask)
+	if refused != "" {
+		return fail(refused, err)
 	}
-	s.mu.Lock()
-	if s.closing {
-		s.mu.Unlock()
-		return failedOp("The app is closing. Reopen it to generate a preview.")
-	}
-	s.active.Add(1)
-	s.mu.Unlock()
-	defer s.active.Done()
-	fail := func(message string, err error) OperationResult {
-		if err != nil {
-			GetDebugLogger().Log(LogLevelError, LogCategoryError, "PreviewGenerationService.GeneratePreview", message, LogDetails{Error: err.Error()}, 0)
-		}
-		return failedOp(message)
-	}
-	if !validPreviewOperationID(operationID) {
-		return fail("This preview request is invalid. Select Generate preview again.", nil)
-	}
-	if !filepath.IsAbs(s.stateDir) {
-		return fail("Cannot locate Windows app storage. Check your Windows profile and reopen the app.", nil)
-	}
-	if runtime.GOOS != "windows" && s.platformReady == nil {
-		return fail("Preview generation requires Windows x64 with Logix Designer SDK installed.", nil)
-	}
-	if err := s.platformReady(); err != nil {
-		return fail("Preview generation requires Windows x64.", err)
-	}
+	defer done()
 	root, err := previewRoot(s.runner, repoPath)
 	if err != nil {
 		return fail("Open a project with tracking enabled, then generate its preview.", err)
@@ -216,7 +190,7 @@ func (s *PreviewGenerationService) GeneratePreview(repoPath, sourcePath, operati
 	if mutationErr != nil {
 		return fail("Cannot verify the project location. Reopen the project and try again.", mutationErr)
 	}
-	s.emit(operationID, "starting")
+	s.emit(previewTask, operationID, "starting")
 	if err := validatePreviewDestination(destination); err != nil {
 		return fail("The preview folder cannot be replaced safely. Check its permissions and remove links or special files, then select Generate preview again.", err)
 	}
@@ -227,77 +201,11 @@ func (s *PreviewGenerationService) GeneratePreview(repoPath, sourcePath, operati
 	if before.MutationID != requestMutation {
 		return fail("Preview discarded because the project changed. Generate it again for the current file.", errPreviewDiscarded)
 	}
-	helper, err := s.resolveHelper()
-	if err != nil {
-		return fail("The preview tools are missing or changed. Reinstall the complete app build, including its helper folder, then try again.", err)
+	result, release, message, err := s.runSDK(previewTask, operationID, sourcePath, nil)
+	if message != "" {
+		return fail(message, err)
 	}
-	if err := s.recoverSDKWork(); err != nil {
-		if previewLockBusy(err) {
-			return fail(previewBusyMessage, err)
-		}
-		return fail("Cannot prepare temporary preview files. Check app storage permissions and try again.", err)
-	}
-	work := filepath.Join(s.stateDir, "operations", operationID)
-	if err := os.MkdirAll(filepath.Dir(work), 0700); err != nil {
-		return fail("Cannot prepare the preview. Check free disk space and app folder permissions.", err)
-	}
-	if err := os.Mkdir(work, 0700); err != nil {
-		return fail("Cannot prepare this request. Select Generate preview again and check free disk space.", err)
-	}
-	workID, err := sdkWorkspaceIdentity(work)
-	if err != nil {
-		return fail("App storage contains an unsupported link. Reinstall the app in a regular folder.", err)
-	}
-	// Record ownership before the helper can copy private project data.
-	appRecord := filepath.Join(s.stateDir, "app-work", operationID)
-	if err := previewWriteJSON(appRecord, workID); err != nil {
-		_ = os.Remove(work) // still empty
-		return fail("Cannot record the preview request. Check app storage permissions and try again.", err)
-	}
-	request := ldsdkprotocol.Request{ProtocolVersion: ldsdkprotocol.Version, OperationID: operationID, Operation: "exportExplode", SourceACDPath: sourcePath, WorkDirectory: work}
-	requestPath := filepath.Join(work, "request.json")
-	if err := previewWriteJSON(requestPath, request); err != nil {
-		return fail("Cannot write the preview request. Check free disk space and try again.", err)
-	}
-	stdout := &previewProgressWriter{id: operationID, emit: s.emit}
-	stderr := &previewLimitedWriter{limit: 8192}
-	// The verified samples took 26–57 seconds. Give this SDK operation five
-	// minutes, without changing the ordinary CommandRunner timeout.
-	ctx, cancel := context.WithTimeout(context.Background(), s.helperTimeout)
-	defer cancel()
-	process := s.runHelper(ctx, work, stdout, stderr, helper, "--request", requestPath)
-	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return fail("The preview timed out waiting for Logix Designer SDK. Select Generate preview to try again.", ctx.Err())
-	}
-	data, readErr := previewReadLimited(filepath.Join(work, "result.json"), acdpair.MaxManifestBytes)
-	if readErr != nil {
-		message := "The preview helper stopped without returning a result. Try again. If this continues, check the .NET 10 and Logix Designer SDK installations."
-		if !os.IsNotExist(readErr) {
-			message = "The preview result could not be read. Check app storage and try again."
-		} else if strings.Contains(stderr.String(), "You must install or update .NET") || strings.Contains(stderr.String(), "You must install .NET") {
-			message = "The preview helper requires the .NET 10 x64 runtime. Install it, then select Generate preview again."
-		}
-		return fail(message, fmt.Errorf("helper: %s; %s; result: %v", process.Error, stderr.String(), readErr))
-	}
-	result, resultErr := ldsdkprotocol.ValidateResult(data, request, process.Success)
-	if resultErr != nil || stdout.invalid || stdout.buffer.Len() != 0 {
-		return fail("The preview helper returned an incomplete result. Try again. If this continues, reinstall the complete app build.", resultErr)
-	}
-	if !result.Success {
-		// Keep this attempt's diagnostics until the next request. Never show
-		// arbitrary log text, which can contain paths and authentication data.
-		diagnostics, _ := previewReadLimited(filepath.Join(work, "diagnostics.log"), 16384)
-		message := previewFailureMessage(result.FailureCode)
-		if result.FailureCode == "exportFailed" {
-			if match := missingLogixVersion.FindSubmatch(diagnostics); match != nil {
-				message = fmt.Sprintf("Logix Designer version %s is not installed. Use that version or select a compatible ACD.", match[1])
-			} else if detail := previewSDKServiceProblem(); detail != "" {
-				message = detail
-			}
-		}
-		return fail(message, fmt.Errorf("helper failure %s; diagnostics: %s; %s", result.FailureCode, diagnostics, stderr.String()))
-	}
-	defer s.cleanupSDKWork(appRecord)
+	defer release()
 	manifest := *result.Manifest
 	if manifest.Source.SHA256 != before.SourceHash {
 		return fail("The ACD changed during generation. Generate the preview again for the current file.", nil)
@@ -307,7 +215,7 @@ func (s *PreviewGenerationService) GeneratePreview(repoPath, sourcePath, operati
 	if err := previewWriteJSON(filepath.Join(result.OutputRoot, acdpair.ManifestName), manifest); err != nil {
 		return fail("The preview could not be recorded. Check free disk space and try again.", err)
 	}
-	s.emit(operationID, "publish")
+	s.emit(previewTask, operationID, "publish")
 	if err := s.publishPreview(before, result.OutputRoot, operationID); err != nil {
 		message := "The complete preview could not be published. Check free disk space and folder permissions, then try again."
 		if errors.Is(err, errPreviewDiscarded) {
@@ -319,59 +227,6 @@ func (s *PreviewGenerationService) GeneratePreview(repoPath, sourcePath, operati
 		return fail(message, err)
 	}
 	return successOp("Preview generated")
-}
-
-var missingLogixVersion = regexp.MustCompile(`OperationFailedException: Required Logix Designer version: ([0-9]{1,3}(?:\.[0-9]{1,3}){0,3}) is not installed\.`)
-
-func previewFailureMessage(code string) string {
-	switch code {
-	case "busy":
-		return "Another SDK preview is running. Wait for it to finish, then try again."
-	case "sourceChanged":
-		return "The ACD changed while preparing the preview. Wait for Studio to finish saving, then generate the preview again."
-	case "copyFailed":
-		return "The ACD could not be copied. Close programs locking the file, check free disk space, and try again."
-	case "exportFailed", "invalidExport":
-		return "Logix Designer SDK could not export this ACD. Check its version and SDK activation, then try again."
-	case "explodeFailed", "invalidOutput":
-		return "The export could not be turned into a preview. Check SDK support for this project's protected content and try again."
-	default:
-		return "The preview could not be generated. Check the selected ACD and the complete app installation, then try again."
-	}
-}
-
-type previewProgressWriter struct {
-	id      string
-	buffer  bytes.Buffer
-	invalid bool
-	emit    func(string, string)
-}
-
-func (w *previewProgressWriter) Write(p []byte) (int, error) {
-	if w.buffer.Len()+len(p) > 65536 {
-		w.invalid = true
-		return len(p), nil
-	}
-	w.buffer.Write(p)
-	for {
-		line, err := w.buffer.ReadString('\n')
-		if err != nil {
-			w.buffer.WriteString(line)
-			break
-		}
-		var update ldsdkprotocol.Progress
-		if json.Unmarshal([]byte(line), &update) != nil || update.ProtocolVersion != ldsdkprotocol.Version || update.OperationID != w.id {
-			w.invalid = true
-			continue
-		}
-		switch update.Stage {
-		case "copy", "export", "explode":
-			w.emit(w.id, update.Stage)
-		default:
-			w.invalid = true
-		}
-	}
-	return len(p), nil
 }
 
 type previewLimitedWriter struct {

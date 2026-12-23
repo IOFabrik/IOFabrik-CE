@@ -7,6 +7,7 @@ import LocalMergeReview from './LocalMergeReview';
 const repo = vi.hoisted(() => ({
   projectDefaultBranch: { identity: 'known', effectiveBranch: 'main' },
   repoStatus: { branch: 'old-status', hasChanges: false },
+  ldsdkEnabled: true,
   refreshAll: vi.fn(),
   refreshBranches: vi.fn(),
 }));
@@ -15,8 +16,14 @@ const service = vi.hoisted(() => ({
   GetLocalMergeBranches: vi.fn(),
   GetLocalMergeReviewStatus: vi.fn(),
   PrepareLocalMergeReview: vi.fn(),
+  PlanLocalMergeRebuild: vi.fn(),
   ApplyLocalMergeReview: vi.fn(),
 }));
+const builder = vi.hoisted(() => ({ BuildACD: vi.fn(), OpenBuiltACD: vi.fn() }));
+
+vi.mock('../../../../bindings/iofabrik/services/previewgenerationservice', () => builder);
+vi.mock('../../../shared/runtime/events', () => ({ onEvent: () => () => {} }));
+vi.mock('../../../shared/runtime/window', () => ({ isWindowsDesktop: () => true }));
 
 vi.mock('../../../../bindings/iofabrik/services/integrationsessionservice', () => service);
 vi.mock('../../../../bindings/iofabrik/services/gitservice', () => ({
@@ -49,6 +56,7 @@ describe('local merge target', () => {
     service.GetLocalMergeBranches.mockResolvedValue({ sourceBranch: 'checked-out', targets: ['main', 'release'] });
     service.PrepareLocalMergeReview.mockResolvedValue({ id: 'draft', files: [] });
     service.GetLocalMergeReviewStatus.mockResolvedValue({ state: 'ready' });
+    service.PlanLocalMergeRebuild.mockResolvedValue({ success: true, tree: 'tree', projects: [] });
   });
 
   it('keeps the suggested target when a newer default arrives during review', async () => {
@@ -80,7 +88,7 @@ describe('local merge target', () => {
     expect(merge()).toBeDisabled();
     fireEvent.click(screen.getByRole('button', { name: xml }));
     fireEvent.click((await screen.findAllByRole('checkbox'))[1]);
-    fireEvent.click(merge());
+    await act(async () => { fireEvent.click(merge()); });
     await act(async () => { fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Merge' })); });
     expect(service.ApplyLocalMergeReview).toHaveBeenCalledExactlyOnceWith('/project', 'draft', [
       { path: controller, side: 'current' }, { path: xml, side: 'incoming' },
@@ -161,7 +169,7 @@ describe('local merge target', () => {
   it('reconciles a lost save reply when the completed draft is reopened', async () => {
     const { rerender } = await openReview();
     service.ApplyLocalMergeReview.mockRejectedValueOnce(new Error('lost reply'));
-    fireEvent.click(merge());
+    await act(async () => { fireEvent.click(merge()); });
     await act(async () => { fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Merge' })); });
     expect(screen.getByRole('alert')).toHaveTextContent('Could not confirm');
     rerender(<LocalMergeReview {...props} repoPath={null} />);
@@ -176,5 +184,32 @@ describe('local merge target', () => {
     expect(service.PrepareLocalMergeReview).toHaveBeenCalledTimes(2);
     expect(service.ApplyLocalMergeReview).toHaveBeenCalledTimes(1);
     expect(merge()).toBeEnabled();
+  });
+
+  it('waits for a verified ACD and saves it with the merge', async () => {
+    service.PlanLocalMergeRebuild.mockResolvedValue({ success: true, tree: 'merged', projects: [{ project: 'Line.ACD', inGit: true, mentions: [] }] });
+    builder.BuildACD.mockResolvedValue({ success: true, unchecked: [] });
+    builder.OpenBuiltACD.mockResolvedValue({ success: true });
+    service.ApplyLocalMergeReview.mockResolvedValue({ state: 'applied' });
+    await openReview();
+    await act(async () => { fireEvent.click(merge()); });
+    const press = (name: string) => act(async () => { fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name })); });
+    await press('Rebuild ACD');
+    expect(builder.BuildACD).toHaveBeenCalledExactlyOnceWith('/project', 'merged', 'Line.ACD', expect.any(String));
+    await press('Open copy in Studio 5000');
+    expect(service.ApplyLocalMergeReview).not.toHaveBeenCalled();
+    await press('Yes, I verified it');
+    expect(service.ApplyLocalMergeReview).toHaveBeenCalledExactlyOnceWith('/project', 'draft', [], 'Line.ACD');
+    expect(props.onBack).toHaveBeenCalledTimes(1);
+  });
+
+  it('still merges when the projects cannot be checked', async () => {
+    service.PlanLocalMergeRebuild.mockRejectedValue(new Error('lost reply'));
+    service.ApplyLocalMergeReview.mockResolvedValue({ state: 'applied' });
+    await openReview();
+    await act(async () => { fireEvent.click(merge()); });
+    expect(within(screen.getByRole('alertdialog')).getByRole('status')).toHaveTextContent('Could not check whether a project needs a new ACD');
+    await act(async () => { fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Merge' })); });
+    expect(service.ApplyLocalMergeReview).toHaveBeenCalledExactlyOnceWith('/project', 'draft', []);
   });
 });
