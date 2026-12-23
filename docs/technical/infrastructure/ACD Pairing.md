@@ -278,6 +278,10 @@ project files. A merge commit records both merged versions. A squash merge does
 not, and neither does a merged version that did not match its own ACD. In these
 cases the result is **Not fully verified**.
 
+If the ACD was also saved after its last preview, no project file contains its
+latest changes, and a rebuild cannot add them. The verification screen says so
+before the engineer confirms.
+
 ## Capability and licensing
 
 `SettingsService.GetFeatures().ldsdk.enabled` controls generation availability.

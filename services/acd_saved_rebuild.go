@@ -15,6 +15,10 @@ import (
 // complete, because the Git history does not contain both merged versions.
 const uncheckedMissingFiles = "missingFiles"
 
+// uncheckedNewerACD marks an ACD that was saved after its last preview, so its
+// latest changes are in no project file and a rebuild does not contain them.
+const uncheckedNewerACD = "newerACD"
+
 // PlanSavedRebuild describes the rebuild of a saved project whose ACD is out of
 // date. It changes nothing, and refuses a project that cannot be saved now. A
 // different tree in a later plan means that the project changed, so an ACD built
@@ -37,7 +41,8 @@ func (g *GitService) PlanSavedRebuild(repoPath, project string) ACDRebuildPlan {
 	if !ok || err != nil {
 		return fail("The project files could not be checked. Refresh the project and try again.")
 	}
-	if !slices.ContainsFunc(outOfDate, func(acd OutOfDateACD) bool { return acd.Project == project }) {
+	marked := slices.IndexFunc(outOfDate, func(acd OutOfDateACD) bool { return acd.Project == project })
+	if marked < 0 {
 		return fail(fmt.Sprintf("%s already matches the saved project files.", path.Base(project)))
 	}
 	_, inGit := entries[project]
@@ -66,6 +71,9 @@ func (g *GitService) PlanSavedRebuild(repoPath, project string) ACDRebuildPlan {
 		if planned.Mentions, err = deletedMentions(runner, repoPath, tree, root, sides, content, current, incoming); err != nil {
 			return fail(unreadableACD)
 		}
+	}
+	if outOfDate[marked].newer {
+		planned.Unchecked = append(planned.Unchecked, uncheckedNewerACD)
 	}
 	return ACDRebuildPlan{OperationResult: successOp(""), Tree: tree, Projects: []ACDRebuild{planned}}
 }
