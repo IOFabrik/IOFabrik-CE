@@ -159,10 +159,11 @@ export default function SessionConflictResolver({ session, renderShell }: {
           ? 'Choosing the deleted version removes the entire file.'
           : 'Each choice keeps the whole file. You can change it until you save.'}
     </p>}
-    {rebuild && repoPath && <RebuildACDDialog key={rebuild.tree} repoPath={repoPath} plan={rebuild}
+    {/* A save that stopped halfway fixed its files, so the ACD can no longer change. */}
+    {rebuild && !session.hasResult && repoPath && <RebuildACDDialog key={rebuild.tree} repoPath={repoPath} plan={rebuild}
       reason="Both your saved work and the shared changes contain changes to this project, so neither ACD contains all of them. IOFabrik can build a new ACD from the merged files. Nothing is saved yet."
       skip={{ label: 'Merge without ACD', note: project => project.inGit
-        ? `If you merge without a new ACD, ${subject.currentBranch} keeps its current ACD. That ACD does not contain the changes from ${subject.incomingBranch}.`
+        ? `If you merge without a new ACD, the ACD on ${subject.currentBranch} does not contain all of the merged changes.`
         : 'If you merge without a new ACD, only the project files are merged.' }}
       closeLabel="Back to review" saving={busy} error={error}
       blockedReason={session.canFinish && !readError ? undefined : readError || review?.error || 'Refresh the review before saving.'}

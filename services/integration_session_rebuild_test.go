@@ -89,7 +89,7 @@ func TestSyncSavesTheRebuiltACDInTheMergeAfterARestart(t *testing.T) {
 		t.Fatalf("the merge and ACD are not in one commit: %v", got)
 	}
 	requireSavedPair(t, fixture.local, merge)
-	if marked := NewGitService().GetOutOfDateACDs(fixture.local); len(marked) != 0 {
+	if marked := savedMarks(t, NewGitService(), fixture.local); len(marked) != 0 {
 		t.Fatalf("the rebuilt ACD is marked: %+v", marked)
 	}
 	if revParse(t, fixture.remote, "release") != parents[1] {
@@ -137,12 +137,96 @@ func TestSyncRetriesAnInterruptedSaveWithTheSameACD(t *testing.T) {
 	requireSavedPair(t, fixture.local, "HEAD")
 }
 
+// The files are fixed when a save stops halfway, so a later decision about the
+// ACD must not appear to succeed.
+func TestSyncRetryKeepsTheFirstDecision(t *testing.T) {
+	builder := rebuildTestService(t)
+	service, fixture, session := syncBoth(t)
+	plan := planSync(t, service, session)
+	plantFailingHooks(t, fixture.local, t.TempDir(), "pre-merge-commit")
+	if result := service.FinishSession(session.SessionID); result.Success {
+		t.Fatal("expected the save to stop")
+	}
+	if built := builder.BuildACD(fixture.local, plan.Tree, rebuildACD, newPreviewOperationID()); !built.Success {
+		t.Fatal(built)
+	}
+	if err := os.Remove(filepath.Join(fixture.local, ".git", "hooks", "pre-merge-commit")); err != nil {
+		t.Fatal(err)
+	}
+	before := revParse(t, fixture.local, "HEAD")
+	if result := service.FinishRebuiltSession(session.SessionID, []string{rebuildACD}); result.Success || revParse(t, fixture.local, "HEAD") != before {
+		t.Fatalf("a confirmed ACD was dropped without a message: %+v", result)
+	}
+	if result := service.FinishSession(session.SessionID); !result.Success {
+		t.Fatal(result)
+	}
+}
+
+func TestSyncRetryDoesNotNeedTheKeptBuild(t *testing.T) {
+	builder := rebuildTestService(t)
+	service, fixture, session := syncBoth(t)
+	plan := planSync(t, service, session)
+	if built := builder.BuildACD(fixture.local, plan.Tree, rebuildACD, newPreviewOperationID()); !built.Success {
+		t.Fatal(built)
+	}
+	plantFailingHooks(t, fixture.local, t.TempDir(), "pre-merge-commit")
+	if result := service.FinishRebuiltSession(session.SessionID, []string{rebuildACD}); result.Success {
+		t.Fatal("expected the save to stop")
+	}
+	dir, err := builtDirectory(builder.runner, fixture.local, plan.Tree, rebuildACD)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{dir, filepath.Join(fixture.local, ".git", "hooks", "pre-merge-commit")} {
+		if err := os.RemoveAll(name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if result := service.FinishSession(session.SessionID); !result.Success {
+		t.Fatal(result)
+	}
+	requireSavedPair(t, fixture.local, "HEAD")
+}
+
+func TestSyncRetrySavesAnACDOutsideGitAfterARestart(t *testing.T) {
+	settings := t.TempDir()
+	writeActionFile(t, settings, "git/ignore", []byte("*.ACD\n"))
+	t.Setenv("XDG_CONFIG_HOME", settings)
+	builder := rebuildTestService(t)
+	first, fixture, session := syncBoth(t)
+	plan := planSync(t, first, session)
+	if plan.Projects[0].InGit {
+		t.Fatal("the test project tracks its ACD")
+	}
+	if built := builder.BuildACD(fixture.local, plan.Tree, rebuildACD, newPreviewOperationID()); !built.Success {
+		t.Fatal(built)
+	}
+	plantFailingHooks(t, fixture.local, t.TempDir(), "pre-merge-commit")
+	if result := first.FinishRebuiltSession(session.SessionID, []string{rebuildACD}); result.Success {
+		t.Fatal("expected the save to stop")
+	}
+	if err := os.Remove(filepath.Join(fixture.local, ".git", "hooks", "pre-merge-commit")); err != nil {
+		t.Fatal(err)
+	}
+	service := NewIntegrationSessionService(NewGitService())
+	service.store = first.store
+	if result := service.RecoverSessions(); !result.Success {
+		t.Fatal(result)
+	}
+	if result := service.FinishSession(session.SessionID); !result.Success || !strings.Contains(result.Message, "Line-rebuilt.ACD") {
+		t.Fatalf("the retry lost the new ACD: %+v", result)
+	}
+	if data, err := os.ReadFile(filepath.Join(fixture.local, "Line-rebuilt.ACD")); err != nil || !strings.HasPrefix(string(data), "built from ") {
+		t.Fatalf("unexpected ACD: %q, %v", data, err)
+	}
+}
+
 func TestSyncWithoutANewACDMarksTheProject(t *testing.T) {
 	service, fixture, session := syncBoth(t)
 	if result := service.FinishSession(session.SessionID); !result.Success {
 		t.Fatal(result)
 	}
-	if marked := NewGitService().GetOutOfDateACDs(fixture.local); len(marked) != 1 {
+	if marked := savedMarks(t, NewGitService(), fixture.local); len(marked) != 1 {
 		t.Fatalf("the ACD is not marked: %+v", marked)
 	}
 }

@@ -11,15 +11,15 @@ import (
 	"time"
 )
 
-func (s *IntegrationSessionService) prepareReviewTree(session integrationSession) (string, error) {
-	tree, _, err := composeReviewTree(s.git, session)
+func (s *IntegrationSessionService) prepareReviewTree(session integrationSession) (string, map[string]string, error) {
+	tree, outside, err := composeReviewTree(s.git, session)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	if err := checkReviewCheckout(s.git, session.OpenProjectPath, tree); err != nil {
-		return "", err
+		return "", nil, err
 	}
-	return tree, nil
+	return tree, outside, nil
 }
 
 // composeReviewTree adds the confirmed ACDs to the reviewed files. It also
@@ -435,24 +435,19 @@ func (s *IntegrationSessionService) finishLocked(session integrationSession, exp
 			return failedOp(err.Error())
 		}
 		session.RebuiltACDs = verified
-		tree, err := s.prepareReviewTree(session)
+		tree, outside, err := s.prepareReviewTree(session)
 		if err != nil {
 			return failedOp(err.Error())
 		}
 		if session.isRestore() && tree == localMergeRevision(s.git, repo, session.SourceOID, "tree") {
 			return s.closeLocalReview(session, "Your choices keep the current files. No save was needed.")
 		}
+		session.OutsideACDs = outside
 		if err := s.checkpointCheckout(&session, tree); err != nil {
 			return failedOp(err.Error())
 		}
-	}
-	var outside map[string]string
-	if len(session.RebuiltACDs) != 0 {
-		// A retry after a restart also finds the ACDs that Git does not track.
-		var err error
-		if _, outside, err = composeReviewTree(s.git, session); err != nil {
-			return failedOp(err.Error())
-		}
+	} else if len(verified) != 0 && !slices.Equal(verified, session.RebuiltACDs) {
+		return failedOp("The files for this save are already fixed, so the new ACD cannot be added. Save without it, or cancel Sync to start again.")
 	}
 	if !session.isRestore() && session.MergeIdentity == "" {
 		if err := s.startPreparedMerge(&session); err != nil {
@@ -497,7 +492,7 @@ func (s *IntegrationSessionService) finishLocked(session integrationSession, exp
 	if session.Error != "" {
 		return failedOp(session.Error)
 	}
-	return successOp("Saved locally. Choose Sync to share this result." + savedOutsideGit(repo, outside))
+	return successOp("Saved locally. Choose Sync to share this result." + savedOutsideGit(repo, session.OutsideACDs))
 }
 
 // Only after choices are frozen, ask Git to open a two-parent merge without

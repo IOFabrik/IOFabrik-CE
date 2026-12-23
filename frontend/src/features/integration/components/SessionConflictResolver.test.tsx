@@ -174,6 +174,26 @@ describe('Session file review', () => {
     expect(api.FinishSession).toHaveBeenCalledExactlyOnceWith('abc');
   });
 
+  it('closes the ACD decision when a stopped save already fixed its files', async () => {
+    const press = (name: string) => act(async () => { fireEvent.click(screen.getByRole('button', { name })); });
+    const merged = { ...clean, path: 'Mixer.preview/RSLogix5000Content/A.xml' };
+    const files = { ...review, selectedPath: merged.path, files: [merged] };
+    snapshot(files);
+    api.PlanSessionRebuild.mockResolvedValueOnce({ success: true, tree: 'merged', projects: [{ project: 'Mixer.ACD', inGit: true, mentions: [], unchecked: [] }] });
+    api.FinishSession.mockImplementationOnce(async () => {
+      snapshot(files).hasResult = true;
+      return { success: false, error: 'A project check stopped Sync.' };
+    });
+    display();
+    await screen.findByRole('button', { name: 'Save locally' });
+    await press('Save locally');
+    await press('Merge without ACD');
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent('A project check stopped Sync.');
+    await press('Save locally');
+    expect(api.FinishSession).toHaveBeenCalledTimes(2);
+  });
+
   it('blocks saving until an unconfirmed choice can be checked', async () => {
     display();
     await screen.findByText('base to one');

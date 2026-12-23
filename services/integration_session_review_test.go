@@ -95,7 +95,7 @@ func interruptedSync(t *testing.T) (*IntegrationSessionService, defaultSyncFixtu
 	t.Helper()
 	s, f, session := pausedSync(t)
 	session.Review.Files[0].Choice = "incoming"
-	tree, err := s.prepareReviewTree(session)
+	tree, _, err := s.prepareReviewTree(session)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -684,7 +684,7 @@ func TestSessionReviewRechecksCheckpointBeforeApplying(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	session.PreparedTree, err = service.prepareReviewTree(session)
+	session.PreparedTree, _, err = service.prepareReviewTree(session)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -842,7 +842,7 @@ func TestSessionReviewResumesPartialCheckoutOnlyWithoutFurtherEdits(t *testing.T
 			if err != nil {
 				t.Fatal(err)
 			}
-			session.PreparedTree, err = service.prepareReviewTree(session)
+			session.PreparedTree, _, err = service.prepareReviewTree(session)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1012,7 +1012,7 @@ func TestSyncIsolatedApplyRestart(t *testing.T) {
 				t.Fatal(err)
 			}
 			session.State = integrationStateApplying
-			session.PreparedTree, err = service.prepareReviewTree(session)
+			session.PreparedTree, _, err = service.prepareReviewTree(session)
 			if err != nil {
 				t.Fatal(err)
 			}
