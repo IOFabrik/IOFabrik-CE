@@ -19,7 +19,7 @@ const violations = {
 };
 
 // Fixed Tailwind colors ignore the app theme. Colors belong in src/index.css.
-const PALETTE_CLASS = /(?<![\w-])(?:[a-z]+(?:-[a-z]+)*|--color)-(?:slate|gray|zinc|neutral|stone|mauve|olive|mist|taupe|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)-(?:50|[1-9]00|950)(?![\w-])/g;
+const PALETTE_CLASS = /(?<![\w-])(?:(?:[a-z]+(?:-[a-z]+)*|--color)-|colors\.)(?:slate|gray|zinc|neutral|stone|mauve|olive|mist|taupe|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)[-.](?:50|[1-9]00|950)(?![\w-])/g;
 const ALLOWED_PALETTE_CLASSES = {
   // The legend names the purple that the 3D overlay draws where both models overlap.
   'src/viewers/components/diff/Model3DDiffViewer.tsx': ['text-purple-600', 'text-purple-400'],

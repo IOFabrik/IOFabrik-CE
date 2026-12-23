@@ -240,7 +240,7 @@ export default function ReviewFixtureShell(): JSX.Element {
                               <button ref={button => {
                                 if (button) requestButtons.current.set(request.subject.id, button);
                                 else requestButtons.current.delete(request.subject.id);
-                              }} type="button" className="rounded-sm text-left font-semibold hover:underline focus-visible:outline-none focus-visible:ring-1"
+                              }} type="button" className="rounded-sm text-left font-semibold hover:underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-theme-accent"
                                 onClick={() => openReview(request.subject)}>
                                 {request.subject.title} <span className="font-normal text-theme-muted">#{request.number}</span>
                               </button>
