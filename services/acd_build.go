@@ -49,13 +49,33 @@ func builtDirectory(runner *CommandRunner, repo, tree, project string) (string, 
 	return filepath.Join(state, "rebuilt", fmt.Sprintf("%x", key)), nil
 }
 
-func builtUnchecked(dir string) ([]string, error) {
+// readBuiltACD returns the unchecked content of a kept build. A missing or
+// damaged build is an error, so it is built again and never opened or saved.
+func readBuiltACD(dir string) ([]string, error) {
 	data, err := previewReadLimited(filepath.Join(dir, builtRecord), acdpair.MaxManifestBytes)
 	if err != nil {
 		return nil, err
 	}
 	unchecked := []string{}
-	return unchecked, json.Unmarshal(data, &unchecked)
+	if err := json.Unmarshal(data, &unchecked); err != nil {
+		return nil, err
+	}
+	output := filepath.Join(dir, "output")
+	if data, err = previewReadLimited(filepath.Join(output, acdpair.ManifestName), acdpair.MaxManifestBytes); err != nil {
+		return nil, err
+	}
+	var manifest acdpair.Manifest
+	if err := acdpair.Decode(data, &manifest); err != nil {
+		return nil, err
+	}
+	if err := ldsdkprotocol.ValidateArtifacts(output, manifest); err != nil {
+		return nil, err
+	}
+	hash, err := previewHashFile(filepath.Join(dir, ldsdkprotocol.RebuiltACD))
+	if err == nil && hash != manifest.Source.SHA256 {
+		err = errors.New("built ACD does not match its preview")
+	}
+	return unchecked, err
 }
 
 // BuildACD builds the ACD of one project from the files in a tree, and keeps it
@@ -83,7 +103,7 @@ func (s *PreviewGenerationService) BuildACD(repoPath, tree, project, operationID
 		return fail(previewBusyMessage, nil)
 	}
 	defer release()
-	if unchecked, err := builtUnchecked(dir); err == nil {
+	if unchecked, err := readBuiltACD(dir); err == nil {
 		return ACDBuild{OperationResult: successOp("ACD rebuilt"), Unchecked: unchecked}
 	}
 	s.emit(rebuildTask, operationID, "starting")
@@ -208,21 +228,28 @@ func copyNewFile(source, destination string) error {
 	return writeNewFile(destination, input)
 }
 
-// OpenBuiltACD opens a copy, so nothing saved in Studio 5000 can change the ACD
-// that IOFabrik checked.
+// OpenBuiltACD opens a new copy each time. Nothing saved in Studio 5000 can
+// change the ACD that IOFabrik checked, or be mistaken for it later.
 func (s *PreviewGenerationService) OpenBuiltACD(repoPath, tree, project string) OperationResult {
 	dir, err := builtDirectory(s.runner, repoPath, tree, project)
 	if err == nil {
-		_, err = builtUnchecked(dir)
+		_, err = readBuiltACD(dir)
 	}
 	if err != nil {
 		return sdkFailure("OpenBuiltACD", "The new ACD is no longer available. Select Rebuild ACD again.", err)
 	}
-	name := filepath.Join(dir, "copy", path.Base(project))
-	if err := os.MkdirAll(filepath.Dir(name), 0700); err != nil {
-		return sdkFailure("OpenBuiltACD", "The copy could not be created. Check free disk space and try again.", err)
+	copies := filepath.Join(dir, "copy")
+	_ = os.RemoveAll(copies) // A copy that is still open in Studio 5000 stays.
+	err = os.MkdirAll(copies, 0700)
+	folder := ""
+	if err == nil {
+		folder, err = os.MkdirTemp(copies, "")
 	}
-	if err := copyNewFile(filepath.Join(dir, ldsdkprotocol.RebuiltACD), name); err != nil && !errors.Is(err, fs.ErrExist) {
+	name := filepath.Join(folder, path.Base(project))
+	if err == nil {
+		err = copyNewFile(filepath.Join(dir, ldsdkprotocol.RebuiltACD), name)
+	}
+	if err != nil {
 		return sdkFailure("OpenBuiltACD", "The copy could not be created. Check free disk space and try again.", err)
 	}
 	if err := s.openFile(name); err != nil {
@@ -248,7 +275,7 @@ func addBuiltACDs(runner *CommandRunner, repo, tree string, projects []string) (
 	for _, project := range projects {
 		dir, err := builtDirectory(runner, repo, tree, project)
 		if err == nil {
-			_, err = builtUnchecked(dir)
+			_, err = readBuiltACD(dir)
 		}
 		if err != nil {
 			return "", nil, unavailable

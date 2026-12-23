@@ -81,4 +81,14 @@ describe('preview generation lifecycle', () => {
     await act(async () => { result.current.previewWarning?.answer(true); expect(await task).toBe(true); });
     expect(mocks.generate).toHaveBeenCalledExactlyOnceWith('C:\\Project', file, expect.any(String));
   });
+
+  it('asks before it replaces files that could not be checked', async () => {
+    mocks.outOfDate.mockRejectedValue(new Error('timed out'));
+    const { result } = renderHook(() => usePreviewGeneration('/Project', async () => {}));
+    let task!: Promise<boolean>;
+    await act(async () => { task = result.current.generatePreview('/Project/Controller.ACD'); });
+    expect(result.current.previewWarning?.acd).toBeNull();
+    await act(async () => { result.current.previewWarning?.answer(false); expect(await task).toBe(false); });
+    expect(mocks.generate).not.toHaveBeenCalled();
+  });
 });
