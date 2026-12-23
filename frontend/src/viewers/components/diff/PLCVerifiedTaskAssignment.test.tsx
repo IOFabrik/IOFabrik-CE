@@ -49,7 +49,7 @@ it.each(plcFormats)('shows the verified task move once in schedules through the 
   }
   if (format === 'ACD') expect(plcBridge.project.mock.calls.some(([, request]) => request.kind === 'declaration')).toBe(false);
   await assertExactPlcRaw(format, fixture, programPath);
-}, 15_000);
+});
 
 const controls = [
   ...plcFormats.flatMap(format => (['previous', 'current'] as const).flatMap(side =>
@@ -70,4 +70,4 @@ it.each(controls)('retains the program assignment field with $side $control sche
     expect(supported.getByRole('row', { name: 'executingTaskName A B' })).toBeVisible();
   }
   await assertExactPlcRaw(format, fixture, programPath);
-}, 15_000);
+});

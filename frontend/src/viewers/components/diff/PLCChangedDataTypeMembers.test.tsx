@@ -97,7 +97,7 @@ for (const format of ['ACD', 'L5X'] as const) {
       }
     }
     await expectExactRaw(format, pair.previous, pair.current);
-  }, 15_000);
+  });
 
   it(`marks an order-only datatype edit through the ${format} viewer without inventing member-value changes`, async () => {
     const pair = await open(format, dataType(member('Count') + member('Stable', 'BOOL')), dataType(member('Stable', 'BOOL') + member('Count')));
@@ -108,7 +108,7 @@ for (const format of ['ACD', 'L5X'] as const) {
     expect(screen.queryByRole('region', { name: 'Changed members' })).not.toBeInTheDocument();
     expect(screen.queryByRole('table', { name: 'Member changes' })).not.toBeInTheDocument();
     await expectExactRaw(format, pair.previous, pair.current);
-  }, 15_000);
+  });
 
   for (const kind of ['added', 'removed'] as const) {
     it(`shows a member ${kind} on only its captured side through the ${format} viewer`, async () => {
@@ -120,6 +120,6 @@ for (const format of ['ACD', 'L5X'] as const) {
       expect(screen.getByRole('region', { name: kind === 'added' ? 'Current member' : 'Previous member' })).toHaveTextContent('Extra');
       expect(screen.getByRole('region', { name: kind === 'added' ? 'Previous member' : 'Current member' })).toHaveTextContent('Not present');
       await expectExactRaw(format, pair.previous, pair.current);
-    }, 15_000);
+    });
   }
 }
