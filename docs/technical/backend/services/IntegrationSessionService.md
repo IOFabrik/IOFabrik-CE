@@ -137,7 +137,9 @@ Git operations started outside IOFabrik stay with the tool that started them.
 | `StartRestore` | Prepare the inverse of one save from the current branch history |
 | `GetProjectSession` | Check the review and return available actions, or release a draft invalidated by edits |
 | `SaveSessionChoice` | Check the revision and previous choice, then update the draft |
+| `PlanSessionRebuild` | List the projects that need a new ACD before the review is saved |
 | `FinishSession` | Verify displayed choices and save the result locally |
+| `FinishRebuiltSession` | Do the same, and add the built ACDs that the engineer confirmed |
 | `ShareSession` | Publish the saved revision |
 | `CancelSession` | Discard a draft, restore verified files, or close a saved or ended review |
 | `RecoverSessions` | Check persisted sessions at startup |

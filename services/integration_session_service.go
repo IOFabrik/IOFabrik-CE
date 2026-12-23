@@ -286,8 +286,37 @@ func (s *IntegrationSessionService) GetProjectSession(repoPath string) Integrati
 	return snapshot
 }
 
+// PlanSessionRebuild lists the projects that need a new ACD after the saved
+// choices. It saves nothing.
+func (s *IntegrationSessionService) PlanSessionRebuild(sessionID string, expectedChoices ...string) ACDRebuildPlan {
+	fail := func(message string) ACDRebuildPlan { return ACDRebuildPlan{OperationResult: failedOp(message)} }
+	session, release, err := s.lockSession(sessionID, false)
+	if err != nil {
+		return fail(reviewActionError(err))
+	}
+	defer release()
+	if session.Review == nil || !session.Review.matchesChoices(expectedChoices) {
+		return fail("The file choices changed. Review them again before saving.")
+	}
+	// An interrupted save already fixed its files. A retry must not change them.
+	if session.isRestore() || session.PreparedTree != "" {
+		return ACDRebuildPlan{OperationResult: successOp(""), Tree: session.PreparedTree, Projects: []ACDRebuild{}}
+	}
+	prepared, tree, err := resolveReviewTree(s.git, session)
+	if err != nil {
+		return fail(err.Error())
+	}
+	return prepared.plan(s.git.forMergeRead(), session.OpenProjectPath, tree, session.branches())
+}
+
 // FinishSession applies the confirmed choices and saves locally.
 func (s *IntegrationSessionService) FinishSession(sessionID string, expectedChoices ...string) OperationResult {
+	return s.FinishRebuiltSession(sessionID, nil, expectedChoices...)
+}
+
+// FinishRebuiltSession also saves the built ACDs of the projects in verified, in
+// the same commit.
+func (s *IntegrationSessionService) FinishRebuiltSession(sessionID string, verified []string, expectedChoices ...string) OperationResult {
 	done := LogMethod("IntegrationSessionService.FinishSession", map[string]interface{}{"sessionId": sessionID})
 
 	session, release, err := s.lockSession(sessionID, false)
@@ -295,7 +324,7 @@ func (s *IntegrationSessionService) FinishSession(sessionID string, expectedChoi
 		return failedOp(reviewActionError(err))
 	}
 	defer release()
-	result := s.finishLocked(session, expectedChoices)
+	result := s.finishLocked(session, expectedChoices, verified...)
 	done(result, nil)
 	return result
 }

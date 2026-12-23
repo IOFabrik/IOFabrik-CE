@@ -35,6 +35,16 @@ export function CancelSession(sessionID: string, action: string, ...expectedChoi
 }
 
 /**
+ * FinishRebuiltSession also saves the built ACDs of the projects in verified, in
+ * the same commit.
+ */
+export function FinishRebuiltSession(sessionID: string, verified: string[], ...expectedChoices: string[]): $CancellablePromise<$models.OperationResult> {
+    return $Call.ByID(3604939890, sessionID, verified, expectedChoices).then(($result: any) => {
+        return $$createType1($result);
+    });
+}
+
+/**
  * FinishSession applies the confirmed choices and saves locally.
  */
 export function FinishSession(sessionID: string, ...expectedChoices: string[]): $CancellablePromise<$models.OperationResult> {
@@ -71,6 +81,16 @@ export function GetProjectSession(repoPath: string): $CancellablePromise<$models
  */
 export function PlanLocalMergeRebuild(repoPath: string, reviewID: string, choices: $models.LocalMergeChoice[]): $CancellablePromise<$models.ACDRebuildPlan> {
     return $Call.ByID(1281128877, repoPath, reviewID, choices).then(($result: any) => {
+        return $$createType4($result);
+    });
+}
+
+/**
+ * PlanSessionRebuild lists the projects that need a new ACD after the saved
+ * choices. It saves nothing.
+ */
+export function PlanSessionRebuild(sessionID: string, ...expectedChoices: string[]): $CancellablePromise<$models.ACDRebuildPlan> {
+    return $Call.ByID(1414063912, sessionID, expectedChoices).then(($result: any) => {
         return $$createType4($result);
     });
 }

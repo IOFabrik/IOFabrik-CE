@@ -227,6 +227,18 @@ If Git does not track the ACD, the commit contains only the merged files and
 preview. IOFabrik writes `<project>-rebuilt.ACD` beside the original and never
 replaces an existing file.
 
+### Sync
+
+Sync waits for a decision if both branches changed a project, even when no file
+needs a choice. Nothing is saved or shared until then. **Save locally** offers
+the same rebuild as Local Merge, and `FinishRebuiltSession` saves the merge and
+the ACD in one commit. The engineer selects **Sync** again to share it.
+
+The review records which ACDs the engineer confirmed. If the app stops while it
+saves, a retry saves the same files and does not ask for another ACD. Before
+IOFabrik writes files, it checks that no other program has an affected ACD open.
+If one does, no file changes, and the engineer can close it and try again.
+
 ### Out-of-date ACD files
 
 `GitService.GetOutOfDateACDs` compares the saved files under

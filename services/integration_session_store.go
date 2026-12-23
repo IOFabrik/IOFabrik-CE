@@ -65,6 +65,8 @@ type integrationSession struct {
 	Cancelling       bool              `json:"cancelling,omitempty"`
 	PreparedIndex    string            `json:"preparedIndex,omitempty"`
 	PreparedTree     string            `json:"preparedTree,omitempty"`
+	// Name the confirmed ACDs in PreparedTree, so it can be composed again.
+	RebuiltACDs []string `json:"rebuiltAcds,omitempty"`
 
 	State      string `json:"state"`
 	Generation uint64 `json:"generation"`

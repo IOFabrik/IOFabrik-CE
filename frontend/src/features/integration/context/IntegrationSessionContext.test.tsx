@@ -119,7 +119,7 @@ describe('IntegrationSessionProvider', () => {
     await mount();
     act(() => review.openReview());
     await act(async () => {
-      if (action === 'finish') await review.finishReview();
+      if (action === 'finish') await review.finishReview([]);
       else await review.saveChoice('stamp', 'logic.txt', 'current', '');
     });
     expect(notify.info).toHaveBeenCalledWith(restart, expect.anything());
@@ -171,7 +171,7 @@ describe('IntegrationSessionProvider', () => {
     binding.mockRejectedValueOnce(new Error('reply lost'));
     await mount();
     await act(async () => {
-      if (action === 'save') await review.finishReview();
+      if (action === 'save') await review.finishReview([]);
       else if (action === 'share') await review.continueSync();
       else await review.cancelReview('draft');
     });
@@ -249,7 +249,7 @@ describe('IntegrationSessionProvider', () => {
     }));
     await mount();
     await act(async () => {
-      await review.finishReview();
+      await review.finishReview([]);
       await review.saveChoice('stamp', 'logic.txt', 'current', '');
       await review.cancelReview('draft');
     });

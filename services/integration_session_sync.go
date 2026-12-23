@@ -220,7 +220,21 @@ func (s *IntegrationSessionService) prepareSync(session *integrationSession, run
 			return false, err
 		}
 		options := s.git.RunGit(repo, "config", "--get", mergeOptionsKey(session.SourceRef))
-		if len(session.Plan.Stages) > 0 || slices.Contains(strings.Fields(options.Stdout), "--no-commit") {
+		waiting := len(session.Plan.Stages) > 0 || slices.Contains(strings.Fields(options.Stdout), "--no-commit")
+		if !waiting {
+			// A project that both branches changed needs a new ACD, even
+			// without a conflict. Never share it before the engineer decides.
+			tree, failure := prepared.resolveTree(s.git, repo, nil, nil)
+			if failure != "" {
+				return false, fmt.Errorf("%s", failure)
+			}
+			projects, err := prepared.rebuilds(s.git.forMergeRead(), repo, tree, session.branches())
+			if err != nil {
+				return false, fmt.Errorf(unreadableACD)
+			}
+			waiting = len(projects) != 0
+		}
+		if waiting {
 			if err := s.store.save(*session); err != nil {
 				return false, fmt.Errorf(reviewUnreadable)
 			}
