@@ -17,7 +17,7 @@ import {
 } from '../../../../bindings/iofabrik/services/filesystemservice';
 import type { ACDComparisonRevision, ACDPreviewFile, ACDPreviewSnapshot, ACDPreviewStatus } from '../../../../bindings/iofabrik/services/models';
 import { useRepo } from '../../../context';
-import { getACDPreviewSourcePath } from '../../../domain/repo/preview-path';
+import { findOutOfDateACD, getACDPreviewSourcePath } from '../../../domain/repo/preview-path';
 import { onEvent } from '../../../shared/runtime/events';
 import { bindPreviewRead } from '../../../shared/runtime/preview-reads';
 import { Button } from '../../../shared/ui/button';
@@ -61,6 +61,8 @@ const captureFailures = {
   busy: 'Too many ACD previews are open. Close a preview and try again.',
   '': 'The ACD or preview could not be read.',
 } satisfies Record<Exclude<ACDPreviewStatus, ACDPreviewStatus.ACDPreviewVerified>, string>;
+
+const outOfDateReason = 'Out of date: rebuild needed. This ACD does not contain all of the saved project files, for example after a merge without a new ACD.';
 
 const normalizeWindowsPath = (path: string) => path.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
 
@@ -345,8 +347,9 @@ export function CapturedACDPreview({ filePath, revision, mode, onDisplayModeChan
 }
 
 function ACDPreviewViewer({ filePath }: ViewerProps) {
-  const { repoPath, ldsdkEnabled, operationInProgress, generatePreview, previewNotification } = useRepo();
+  const { repoPath, ldsdkEnabled, operationInProgress, generatePreview, previewNotification, outOfDateACDs } = useRepo();
   const acdPath = getACDPreviewSourcePath(filePath, repoPath);
+  const outOfDate = Boolean(findOutOfDateACD(outOfDateACDs, filePath, repoPath));
   const absolutePath = normalizeWindowsPath(filePath);
   const previewPath = absolutePath.replace(/\.acd$/, '.preview');
   const [refresh, setRefresh] = useState(0);
@@ -454,7 +457,9 @@ function ACDPreviewViewer({ filePath }: ViewerProps) {
     };
   }, [repoPath, acdPath, requestKey, absolutePath, previewPath, invalidate]);
 
-  return <PreviewPanel key={JSON.stringify([repoPath, filePath])} filePath={filePath} revisionKey={requestKey} content={loaded?.key === requestKey ? loaded.content : undefined}
+  const content = loaded?.key === requestKey ? loaded.content : undefined;
+  return <PreviewPanel key={JSON.stringify([repoPath, filePath])} filePath={filePath} revisionKey={requestKey}
+    content={outOfDate && content?.reason === captureFailures.invalid ? { ...content, reason: outOfDateReason, recovery: undefined } : content}
     eligible={!!acdPath} canRegenerate={!!(ldsdkEnabled && acdPath)}
     regenerating={operationInProgress || previewNotification?.status === 'running'}
     generate={() => void generatePreview(filePath)} retry={invalidate} />;

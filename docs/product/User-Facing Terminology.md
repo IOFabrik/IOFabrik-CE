@@ -17,6 +17,8 @@ Use these terms in buttons, toasts, errors, tooltips, and documentation shown to
 | **Undo last save** | `git reset --soft HEAD~1` | `GitService.ResetSoftHead()` | Remove the latest save and keep its changes staged for editing. Requires confirmation. |
 | **Discard All** | Unstage, restore tracked files, and clean untracked files | `GitService.DiscardAll()` | Permanently remove local changes |
 | **Merge** | Save the whole reviewed branch as one squash commit | `IntegrationSessionService.ApplyLocalMergeReview()` | Saves on the selected local target and keeps the source checked out |
+| **Rebuild ACD** | Build a new ACD from merged project files | `PreviewGenerationService.BuildACD()` | The engineer opens a copy in Studio 5000, runs Verify, and selects **Yes, I verified it** before IOFabrik saves the ACD. |
+| **Merge without ACD** | Save a merge and keep the existing ACD | `IntegrationSessionService.ApplyLocalMergeReview()` | The ACD is then marked **Out of date: rebuild needed**. |
 | **New Task** / **New Branch** | `git checkout -b <name>` | `GitService.CreateBranchAndCheckout()` | Create a new line of work |
 | **Switch Task** | `git checkout <branch>` | `GitService.CheckoutBranch()` | Move to a different line of work |
 | **Saved Work** | `git stash` | `GitService.StashPush()` | Temporarily set aside changes |

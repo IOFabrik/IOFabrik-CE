@@ -106,6 +106,7 @@ vi.mock('../services/repo-queries', () => ({
 }));
 
 vi.mock('../services/repo-commands', () => ({
+  GetOutOfDateACDs: async () => [],
   GeneratePreview,
   DiscardPreview: vi.fn(),
   CommitAll,
