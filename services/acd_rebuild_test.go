@@ -1,6 +1,7 @@
 package services
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -351,13 +352,82 @@ func TestMergeIntoAnOutOfDateProjectKeepsItsACD(t *testing.T) {
 	commitFileAt(t, repo, rebuildContent+"Tags/Speed.xml", tagXML("Speed", "2"), "merge without a new ACD")
 	runGitCmd(t, repo, "switch", "feature")
 	_, tree, projects := prepareProjects(t, repo)
-	if len(projects) != 1 || !strings.Contains(projects[0].Blocked, "Rebuild ACD on main") || strings.Contains(projects[0].Blocked, "preview") {
+	if len(projects) != 1 || !strings.HasSuffix(projects[0].Blocked, "Merge without a new ACD, then select Rebuild ACD on main.") {
 		t.Fatalf("the engineer was told to replace the newer project files: %+v", projects)
 	}
 	for _, name := range []string{rebuildACD, "Line.preview/manifest.json"} {
 		if revParse(t, repo, tree+":"+name) != revParse(t, repo, "main:"+name) {
 			t.Fatalf("%s was not kept from the target branch", name)
 		}
+	}
+}
+
+// One branch changed only the project files and the other only the ACD. Git
+// merges both without a conflict, but that ACD contains neither change set.
+func TestMergeNeverPairsFilesWithTheOtherACD(t *testing.T) {
+	speed := map[string]string{"Tags/Speed.xml": tagXML("Speed", "1")}
+	for files, acd := range map[string]string{"main": "feature", "feature": "main"} {
+		t.Run("files from "+files, func(t *testing.T) {
+			repo := newProjectRepo(t, speed, nil, nil)
+			runGitCmd(t, repo, "switch", files)
+			commitFileAt(t, repo, rebuildContent+"Tags/Speed.xml", tagXML("Speed", "2"), "merge without a new ACD")
+			runGitCmd(t, repo, "switch", acd)
+			commitFileAt(t, repo, rebuildACD, "later save", "save the ACD only")
+			runGitCmd(t, repo, "switch", "feature")
+			_, tree, projects := prepareProjects(t, repo)
+			// A rebuild would lose what only the newer ACD contains.
+			if len(projects) != 1 || !strings.Contains(projects[0].Blocked, "Select Generate preview on "+acd) {
+				t.Fatalf("the merge does not name the newer ACD: %+v", projects)
+			}
+			for _, name := range []string{rebuildACD, "Line.preview/manifest.json"} {
+				if revParse(t, repo, tree+":"+name) != revParse(t, repo, "main:"+name) {
+					t.Fatalf("%s was not kept from the target branch", name)
+				}
+			}
+		})
+	}
+}
+
+// The ACD check lists every file of both branches, and that list is limited.
+func TestMergeWorksWhenTheACDCheckCannotReadABranch(t *testing.T) {
+	speed, level := tagXML("Speed", "1"), tagXML("Level", "1")
+	repo := newProjectRepo(t,
+		map[string]string{"Tags/Speed.xml": speed, "Tags/Level.xml": level},
+		map[string]string{"Tags/Speed.xml": tagXML("Speed", "2"), "Tags/Level.xml": level}, nil)
+	commitFileAt(t, repo, "notes.txt", "notes", "unrelated save")
+	runner, name := NewCommandRunner(), strings.Repeat("n", 240)
+	folder := func(listing string) string {
+		return strings.TrimSpace(runner.RunGitWithStdin(repo, listing, "mktree").Stdout)
+	}
+	var listing strings.Builder
+	blob := revParse(t, repo, "HEAD:notes.txt")
+	for i := range maxComparisonMetadataBytes / (4 * len(name)) {
+		fmt.Fprintf(&listing, "100644 blob %s\t%06d%s\n", blob, i, name)
+	}
+	many := folder(listing.String())
+	for range 3 {
+		many = folder("040000 tree " + many + "\t" + name + "\n")
+	}
+	tree := folder(runGitOutput(t, repo, "ls-tree", "main") + "040000 tree " + many + "\tmany\n")
+	runGitCmd(t, repo, "update-ref", "refs/heads/main", strings.TrimSpace(
+		runGitOutput(t, repo, "commit-tree", tree, "-p", "main", "-m", "add many files")))
+	service := newTestIntegrationService(t)
+	review := service.PrepareLocalMergeReview(repo, "feature", "main")
+	if review.Status.State != "ready" {
+		t.Fatalf("the merge is not available: %+v", review.Status)
+	}
+	prepared, err := prepareTree(runner, repo, revParse(t, repo, "main"), revParse(t, repo, "feature"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if projects, err := prepared.rebuilds(runner.forMergeRead(), repo, prepared.Tree, [2]string{"main", "feature"}); err == nil {
+		t.Fatalf("an unreadable branch was reported as checked: %+v", projects)
+	}
+	if result := service.ApplyLocalMergeReview(repo, review.ID, nil); result.State != "applied" {
+		t.Fatalf("the ACD check blocked the merge: %+v", result)
+	}
+	if got := runGitOutput(t, repo, "show", "main:notes.txt"); got != "notes" {
+		t.Fatalf("notes = %q", got)
 	}
 }
 
