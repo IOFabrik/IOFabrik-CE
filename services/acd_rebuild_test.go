@@ -1,0 +1,256 @@
+package services
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"iofabrik/internal/acdpair"
+	"iofabrik/internal/acdpairtest"
+)
+
+const (
+	rebuildACD     = "Line.ACD"
+	rebuildContent = "Line.preview/" + acdpair.ContentRoot + "/"
+)
+
+func tagXML(name, value string) string {
+	return `<?xml version="1.0" encoding="utf-8"?><Tag Name="` + name + `" DataType="DINT"><Data>` + value + `</Data></Tag>`
+}
+
+// writeProject writes an ACD with a signed preview of exactly these files.
+func writeProject(t *testing.T, repo, acd string, files map[string]string) {
+	t.Helper()
+	preview := filepath.Join(repo, "Line.preview")
+	if err := os.RemoveAll(preview); err != nil {
+		t.Fatal(err)
+	}
+	writePreviewFixture(t, preview, "routine")
+	for name, content := range files {
+		writeActionFile(t, repo, rebuildContent+name, []byte(content))
+	}
+	writeActionFile(t, repo, rebuildACD, []byte(acd))
+	manifest := acdpair.Manifest{
+		SchemaVersion: acdpair.SchemaVersion,
+		Source:        acdpair.File{Path: rebuildACD, Digest: acdpair.HashBytes([]byte(acd))},
+		Generator:     acdpair.Generator{HelperVersion: "test", VendorRevision: "0123456789abcdef0123456789abcdef01234567", FormatVersion: 2},
+		Files:         previewFixtureInventory(t, preview),
+	}
+	for _, file := range manifest.Files {
+		if file.Path == acdpair.OptionsPath {
+			manifest.Generator.ConfigurationSHA256 = file.SHA256
+		}
+	}
+	acdpairtest.Sign(&manifest)
+	writeBrowseManifest(t, preview, manifest)
+}
+
+func saveProject(t *testing.T, repo, acd string, files map[string]string) string {
+	t.Helper()
+	writeProject(t, repo, acd, files)
+	runGitCmd(t, repo, "add", "-A")
+	runGitCmd(t, repo, "commit", "-m", acd)
+	return revParse(t, repo, "HEAD")
+}
+
+// newProjectRepo saves base on main and feature, then one version on each.
+func newProjectRepo(t *testing.T, base, target, source map[string]string) string {
+	t.Helper()
+	repo := newFeatureBranchRepo(t)
+	saveProject(t, repo, "base ACD", base)
+	runGitCmd(t, repo, "branch", "-f", "main", "HEAD")
+	if source != nil {
+		saveProject(t, repo, "feature ACD", source)
+	}
+	if target != nil {
+		runGitCmd(t, repo, "switch", "main")
+		saveProject(t, repo, "main ACD", target)
+		runGitCmd(t, repo, "switch", "feature")
+	}
+	return repo
+}
+
+func prepareProjects(t *testing.T, repo string, choices ...LocalMergeChoice) (*preparedMerge, string, []ACDRebuild) {
+	t.Helper()
+	runner := NewCommandRunner().forMergeRead()
+	prepared, err := prepareTree(runner, repo, revParse(t, repo, "main"), revParse(t, repo, "feature"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tree, failure := prepared.resolveTree(runner, repo, choices, nil)
+	if failure != "" {
+		t.Fatal(failure)
+	}
+	projects, err := prepared.rebuilds(runner, repo, tree, [2]string{"main", "feature"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return prepared, tree, projects
+}
+
+func TestRebuildPlanSettlesGeneratedFilesWithoutAChoice(t *testing.T) {
+	speed, level := tagXML("Speed", "1"), tagXML("Level", "1")
+	repo := newProjectRepo(t,
+		map[string]string{"Tags/Speed.xml": speed, "Tags/Level.xml": level},
+		map[string]string{"Tags/Speed.xml": tagXML("Speed", "2"), "Tags/Level.xml": level},
+		map[string]string{"Tags/Speed.xml": speed, "Tags/Level.xml": tagXML("Level", "2")})
+	prepared, tree, projects := prepareProjects(t, repo)
+	if len(prepared.Conflicts) != 0 || len(prepared.Stages) != 0 {
+		t.Fatalf("generated files still need a choice: %v %v", prepared.Conflicts, prepared.Stages)
+	}
+	if len(prepared.Files) != 1 || prepared.Files[0].Path != rebuildContent+"Tags/Level.xml" ||
+		prepared.Files[0].Merged.Ref != prepared.Tree {
+		t.Fatalf("unexpected review files: %+v", prepared.Files)
+	}
+	for _, name := range []string{rebuildACD, "Line.preview/manifest.json"} {
+		if revParse(t, repo, tree+":"+name) != revParse(t, repo, "main:"+name) {
+			t.Fatalf("%s was not kept from the target branch", name)
+		}
+	}
+	if len(projects) != 1 || projects[0].Project != rebuildACD || projects[0].Blocked != "" || !projects[0].InGit || len(projects[0].Mentions) != 0 {
+		t.Fatalf("unexpected rebuild plan: %+v", projects)
+	}
+}
+
+func TestRebuildPlanUsesAnExistingACDWhenItMatches(t *testing.T) {
+	old, edited := tagXML("Speed", "1"), tagXML("Speed", "2")
+	for _, tt := range []struct {
+		name           string
+		target, source map[string]string
+		choices        []LocalMergeChoice
+		want           string
+	}{
+		{"only source changed", nil, map[string]string{"Tags/Speed.xml": edited}, nil, "feature ACD"},
+		{"target saved without edits", map[string]string{"Tags/Speed.xml": old}, map[string]string{"Tags/Speed.xml": edited}, nil, "feature ACD"},
+		{"source saved without edits", map[string]string{"Tags/Speed.xml": edited}, map[string]string{"Tags/Speed.xml": old}, nil, "main ACD"},
+		{"incoming chosen", map[string]string{"Tags/Speed.xml": edited}, map[string]string{"Tags/Speed.xml": tagXML("Speed", "3")},
+			[]LocalMergeChoice{{Path: rebuildContent + "Tags/Speed.xml", Side: "incoming"}}, "feature ACD"},
+		{"current chosen", map[string]string{"Tags/Speed.xml": edited}, map[string]string{"Tags/Speed.xml": tagXML("Speed", "3")},
+			[]LocalMergeChoice{{Path: rebuildContent + "Tags/Speed.xml", Side: "current"}}, "main ACD"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			repo := newProjectRepo(t, map[string]string{"Tags/Speed.xml": old}, tt.target, tt.source)
+			_, tree, projects := prepareProjects(t, repo, tt.choices...)
+			if len(projects) != 0 {
+				t.Fatalf("offered an unnecessary rebuild: %+v", projects)
+			}
+			if got := runGitOutput(t, repo, "show", tree+":"+rebuildACD); got != tt.want {
+				t.Fatalf("ACD = %q, want %q", got, tt.want)
+			}
+			snapshot, err := readACDTree(t.Context(), NewCommandRunner(), repo, tree)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := acdpair.ValidateGroup(snapshot, rebuildACD); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestRebuildPlanNamesAnOutdatedPreview(t *testing.T) {
+	speed, level := tagXML("Speed", "1"), tagXML("Level", "1")
+	for _, branch := range []string{"main", "feature"} {
+		for _, change := range []string{"ACD", "preview"} {
+			t.Run(branch+" "+change, func(t *testing.T) {
+				repo := newProjectRepo(t,
+					map[string]string{"Tags/Speed.xml": speed, "Tags/Level.xml": level},
+					map[string]string{"Tags/Speed.xml": tagXML("Speed", "2"), "Tags/Level.xml": level},
+					map[string]string{"Tags/Speed.xml": speed, "Tags/Level.xml": tagXML("Level", "2")})
+				runGitCmd(t, repo, "switch", branch)
+				if change == "ACD" {
+					commitFileAt(t, repo, rebuildACD, "later save", "save ACD only")
+				} else {
+					commitFileAt(t, repo, rebuildContent+"Routine.xml", "edited by hand", "edit preview")
+				}
+				runGitCmd(t, repo, "switch", "feature")
+				_, _, projects := prepareProjects(t, repo)
+				if len(projects) != 1 || !strings.Contains(projects[0].Blocked, rebuildACD+" on "+branch+" ") {
+					t.Fatalf("outdated preview was not named: %+v", projects)
+				}
+				service := newTestIntegrationService(t)
+				review := service.PrepareLocalMergeReview(repo, "feature", "main")
+				if result := service.ApplyLocalMergeReview(repo, review.ID, nil); result.State != "applied" {
+					t.Fatalf("an outdated preview blocked the merge: %+v", result)
+				}
+			})
+		}
+	}
+}
+
+func TestRebuildPlanListsDeletedNamesStillInUse(t *testing.T) {
+	limit, level := tagXML("MAX_COUNT", "9"), tagXML("Level", "1")
+	unused := tagXML("Unused", "1")
+	repo := newProjectRepo(t,
+		map[string]string{"Tags/MAX_COUNT.xml": limit, "Tags/Level.xml": level, "Tags/Unused.xml": unused},
+		map[string]string{"Tags/Level.xml": level},
+		map[string]string{"Tags/MAX_COUNT.xml": limit, "Tags/Level.xml": level, "Tags/Unused.xml": unused,
+			"Programs/Main/Fill.xml": `<Routine Name="Fill">GEQ(Level,Max_Count) MAX_COUNT_2 UnusedTag</Routine>`})
+	_, _, projects := prepareProjects(t, repo)
+	if len(projects) != 1 || projects[0].Blocked != "" {
+		t.Fatalf("an intended deletion blocked the rebuild: %+v", projects)
+	}
+	mentions := projects[0].Mentions
+	if len(mentions) != 1 || mentions[0].Name != "MAX_COUNT" || !slices.Equal(mentions[0].Files, []string{"Programs/Main/Fill.xml"}) {
+		t.Fatalf("unexpected mentions: %+v", mentions)
+	}
+}
+
+func TestRebuildPlanNamesAnUnexplainedMissingFile(t *testing.T) {
+	speed, level := tagXML("Speed", "1"), tagXML("Level", "1")
+	repo := newProjectRepo(t,
+		map[string]string{"Tags/Speed.xml": speed, "Tags/Level.xml": level},
+		map[string]string{"Tags/Speed.xml": tagXML("Speed", "2"), "Tags/Level.xml": level},
+		map[string]string{"Tags/Speed.xml": speed, "Tags/Level.xml": level, "Tags/New.xml": tagXML("New", "1")})
+	prepared, tree, _ := prepareProjects(t, repo)
+	runner := NewCommandRunner().forMergeRead()
+	for name, want := range map[string]string{
+		"Tags/Level.xml": "Tags/Level.xml", "Tags/New.xml": "Tags/New.xml",
+		"RSLogix5000Content.xml": acdpair.RootPath,
+	} {
+		incomplete, failure := writeReviewedTree(runner, repo, tree, map[string]localMergeEntry{rebuildContent + name: {}})
+		if failure != "" {
+			t.Fatal(failure)
+		}
+		projects, err := prepared.rebuilds(runner, repo, incomplete, [2]string{"main", "feature"})
+		if err != nil || len(projects) != 1 || !strings.HasPrefix(projects[0].Blocked, want+" is missing") {
+			t.Fatalf("missing %s was not named: %+v %v", name, projects, err)
+		}
+	}
+}
+
+func TestRebuildPlanSupportsAnACDOutsideGit(t *testing.T) {
+	speed, level := tagXML("Speed", "1"), tagXML("Level", "1")
+	repo := newFeatureBranchRepo(t)
+	writeActionFile(t, repo, ".gitignore", []byte("*.ACD\n"))
+	saveProject(t, repo, "base ACD", map[string]string{"Tags/Speed.xml": speed, "Tags/Level.xml": level})
+	runGitCmd(t, repo, "branch", "-f", "main", "HEAD")
+	saveProject(t, repo, "feature ACD", map[string]string{"Tags/Speed.xml": speed, "Tags/Level.xml": tagXML("Level", "2")})
+	runGitCmd(t, repo, "switch", "main")
+	saveProject(t, repo, "main ACD", map[string]string{"Tags/Speed.xml": tagXML("Speed", "2"), "Tags/Level.xml": level})
+	runGitCmd(t, repo, "switch", "feature")
+	_, _, projects := prepareProjects(t, repo)
+	if len(projects) != 1 || projects[0].Project != rebuildACD || projects[0].InGit || projects[0].Blocked != "" {
+		t.Fatalf("unexpected rebuild plan: %+v", projects)
+	}
+}
+
+func TestRebuildPlanLeavesADeletedACDToTheEngineer(t *testing.T) {
+	speed, level := tagXML("Speed", "1"), tagXML("Level", "1")
+	repo := newProjectRepo(t,
+		map[string]string{"Tags/Speed.xml": speed, "Tags/Level.xml": level},
+		map[string]string{"Tags/Speed.xml": tagXML("Speed", "2"), "Tags/Level.xml": level}, nil)
+	runGitCmd(t, repo, "rm", "-r", rebuildACD, "Line.preview")
+	runGitCmd(t, repo, "commit", "-m", "delete project")
+	prepared, err := prepareTree(NewCommandRunner(), repo, revParse(t, repo, "main"), revParse(t, repo, "feature"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{rebuildACD, "Line.preview/manifest.json"} {
+		if _, found := prepared.Conflicts[name]; !found {
+			t.Fatalf("%s was settled without a choice", name)
+		}
+	}
+}

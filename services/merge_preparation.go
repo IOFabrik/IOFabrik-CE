@@ -24,6 +24,8 @@ var (
 // Only clean rows have Merged. Conflicts is keyed by the displayed path.
 // Each conflict's paths include all related names, including rename aliases.
 // Stages preserves Git's unmerged records in order for exact replay checks.
+// Kept lists preview folders whose manifest and ACD conflicts were settled
+// without a choice. Their records are not in Files, Conflicts or Stages.
 // A consumer limited to single-path choices must reject HasPathConflicts.
 type preparedMerge struct {
 	Target, Source   string
@@ -33,6 +35,8 @@ type preparedMerge struct {
 	Conflicts        map[string]localMergeConflict
 	Stages           []string
 	HasPathConflicts bool
+	Kept             []string
+	projects         *projectSides
 }
 
 // forMergeRead pins local objects without borrowing a caller's private index.
@@ -79,7 +83,14 @@ func prepareMergeTree(runner *CommandRunner, repo, target, source string) (*prep
 // Restore reverses one save by using it as the explicit base and its parent
 // as the incoming version. The first save has an empty tree as its parent.
 func prepareTree(runner *CommandRunner, repo, target, source, explicitBase string) (*preparedMerge, error) {
-	return prepareGitTree(runner, repo, target, source, explicitBase, true)
+	p, err := prepareGitTree(runner, repo, target, source, explicitBase, true)
+	if err != nil || explicitBase != "" {
+		return p, err
+	}
+	if err := p.keepTargetProjects(runner.forMergeRead(), repo); err != nil {
+		return nil, err
+	}
+	return p, nil
 }
 
 func prepareGitTree(runner *CommandRunner, repo, target, source, explicitBase string, forCheckout bool) (*preparedMerge, error) {

@@ -168,6 +168,43 @@ the backup or restore it over later work. Abandoned work without a previous
 backup can be cleaned up. SDK exclusivity, unresolved preview recovery or
 uncertain cleanup may block another **Generate preview** request.
 
+## Merging projects that both branches changed
+
+Two branches that regenerate the same preview always conflict in
+`manifest.json`, even when they changed different parts of the project. Local
+Merge and Sync settle that conflict and the matching ACD conflict without a
+question. They keep both files from the branch that receives the merge. The kept
+manifest then records which files the kept ACD contains, so later checks can
+tell that the merged files differ. IOFabrik settles only manifests that it can
+read as generated records with the same ACD path on both sides. A deleted or
+renamed ACD and any other manifest still need a whole-file choice. Restore does
+not use this rule.
+
+After the choices are applied, the merged files decide which ACD is right:
+
+| Merged files under `RSLogix5000Content` | ACD in the result |
+|---|---|
+| Same as the receiving branch | The ACD from that branch |
+| Same as the incoming branch | The ACD and manifest from the incoming branch |
+| Different from both branches | A rebuild is needed |
+
+The first two rows require a verified preview on both branches. An outdated
+preview can hide changes, so the project is listed as blocked instead.
+
+`services/acd_rebuild.go` checks each project that needs a rebuild:
+
+- Each branch's preview must match its signed manifest and its ACD. If the ACD
+  is not saved in Git, only the manifest is checked.
+- The main project file and the export options must be present.
+- Every other file missing from the result must be deleted on one branch or be
+  part of a conflict that the engineer resolved. The SDK builds an incomplete
+  project without reporting an error.
+- The names of deleted items are searched in the remaining files. Matches are
+  listed as a warning only, because a name can match by coincidence.
+
+A failed check names the branch and project, and blocks only the rebuild. The
+merge stays available, in line with the optional-preview policy above.
+
 ## Capability and licensing
 
 `SettingsService.GetFeatures().ldsdk.enabled` controls generation availability.
