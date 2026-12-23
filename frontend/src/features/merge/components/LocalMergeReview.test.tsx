@@ -187,7 +187,7 @@ describe('local merge target', () => {
   });
 
   it('waits for a verified ACD and saves it with the merge', async () => {
-    service.PlanLocalMergeRebuild.mockResolvedValue({ success: true, tree: 'merged', projects: [{ project: 'Line.ACD', inGit: true, mentions: [] }] });
+    service.PlanLocalMergeRebuild.mockResolvedValue({ success: true, tree: 'merged', projects: [{ project: 'Line.ACD', inGit: true, mentions: [], unchecked: [] }] });
     builder.BuildACD.mockResolvedValue({ success: true, unchecked: [] });
     builder.OpenBuiltACD.mockResolvedValue({ success: true });
     service.ApplyLocalMergeReview.mockResolvedValue({ state: 'applied' });
