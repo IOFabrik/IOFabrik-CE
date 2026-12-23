@@ -381,21 +381,28 @@ func storeACD(runner *CommandRunner, repo, saved, acd string) (string, error) {
 	return strings.TrimSpace(oid.String()), nil
 }
 
-// savedOutsideGit writes each new ACD beside the project's own ACD, which Git
-// does not track and IOFabrik must not replace. It returns a sentence for the
-// result message.
-func savedOutsideGit(root string, outside map[string]string) string {
-	message := ""
+// saveOutsideGit writes each new ACD beside the project's own ACD, which Git
+// does not track and IOFabrik must not replace. Call it before the commit, so
+// the commit never describes an ACD that the project folder lacks, and call undo
+// if the commit is refused. It returns a sentence for the result message.
+func saveOutsideGit(root string, outside map[string]string) (message string, undo func()) {
+	var saved []string
 	for _, project := range slices.Sorted(maps.Keys(outside)) {
-		name, err := saveBeside(filepath.Join(root, filepath.FromSlash(path.Dir(project))), project, outside[project])
+		folder := filepath.Join(root, filepath.FromSlash(path.Dir(project)))
+		name, err := saveBeside(folder, project, outside[project])
 		if err != nil {
-			GetDebugLogger().Log(LogLevelError, LogCategoryError, "savedOutsideGit", "Could not save a rebuilt ACD.", LogDetails{Error: err.Error()}, 0)
+			GetDebugLogger().Log(LogLevelError, LogCategoryError, "saveOutsideGit", "Could not save a rebuilt ACD.", LogDetails{Error: err.Error()}, 0)
 			message += fmt.Sprintf(" The new ACD of %s could not be saved in the project folder. Save it from Studio 5000 instead.", path.Base(project))
 			continue
 		}
+		saved = append(saved, filepath.Join(folder, name))
 		message += fmt.Sprintf(" The new ACD is %s in the project folder.", name)
 	}
-	return message
+	return message, func() {
+		for _, name := range saved {
+			_ = os.Remove(name)
+		}
+	}
 }
 
 func saveBeside(folder, project, acd string) (string, error) {
