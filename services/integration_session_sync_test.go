@@ -38,10 +38,9 @@ func newDefaultSyncFixture(t *testing.T, knownDefault bool) defaultSyncFixture {
 	runGitCmd(t, local, "symbolic-ref", "refs/remotes/company/HEAD", "refs/remotes/company/release")
 
 	peer := filepath.Join(root, "peer")
-	runGitCmd(t, root, "clone", remote, peer)
+	runGitCmd(t, root, "clone", "-c", "core.autocrlf=false", remote, peer)
 	runGitCmd(t, peer, "config", "user.name", "Peer User")
 	runGitCmd(t, peer, "config", "user.email", "peer@example.com")
-	runGitCmd(t, peer, "config", "core.autocrlf", "false")
 
 	return defaultSyncFixture{local: local, peer: peer, remote: remote}
 }
