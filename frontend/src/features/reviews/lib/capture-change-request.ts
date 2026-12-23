@@ -8,7 +8,7 @@ import { reviewVersion } from './review-file';
 import type { ReviewSubject, ReviewVersion } from '../prototype/review-state';
 
 export async function checkChangeRequestContent(repoPath: string, oldRef: string, oldPath: string, newRef: string, newPath: string) {
-  // ACD capture verifies the signed preview against the pointer's digest.
+  // ACD capture verifies the preview against the pointer's digest.
   // The original project never crosses the bridge or needs downloading.
   if (isACDPreviewSourcePath(newPath || oldPath)) return;
   return EnsureChangeRequestFileContent(repoPath, oldRef, oldPath, newRef, newPath);

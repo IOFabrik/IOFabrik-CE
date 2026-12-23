@@ -26,7 +26,7 @@ type outOfDateCheck struct {
 	digests  map[string]acdpair.Digest
 }
 
-// GetOutOfDateACDs compares the saved project files with their signed records.
+// GetOutOfDateACDs compares the saved project files with their manifests.
 // It reads only the current commit, so every computer shows the same result.
 // Whether the ACD itself matches its record does not matter here: an ACD saved
 // without a new preview is newer than the project files, not older. An error

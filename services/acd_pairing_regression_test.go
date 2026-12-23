@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"iofabrik/internal/acdpair"
-	"iofabrik/internal/acdpairtest"
 	"os"
 	"path/filepath"
 	"sort"
@@ -65,7 +64,6 @@ func TestPreviewDiagnosticUsesBoundedGitProcesses(t *testing.T) {
 		manifest.Files = append(manifest.Files, acdpair.File{Path: name, Digest: acdpair.HashBytes(data)})
 	}
 	sort.Slice(manifest.Files, func(i, j int) bool { return manifest.Files[i].Path < manifest.Files[j].Path })
-	acdpairtest.Sign(&manifest)
 	if err := previewWriteJSON(manifestPath, manifest); err != nil {
 		t.Fatal(err)
 	}

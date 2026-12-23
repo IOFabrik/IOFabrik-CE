@@ -86,7 +86,7 @@ func TestOutOfDateMarkNamesEachKindOfDifference(t *testing.T) {
 	}
 	commitFileAt(t, repo, "Line.preview/manifest.json", "{}", "replace the record")
 	if got := savedMarks(t, git, repo); len(got) != 0 {
-		t.Fatalf("an unsigned record was trusted: %+v", got)
+		t.Fatalf("an invalid record was trusted: %+v", got)
 	}
 }
 
