@@ -31,8 +31,7 @@ const emptyTree = [] as const;
 const failures: Record<string, string> = {
   missing: 'No generated preview was found for this version of the ACD.',
   stale: 'The preview belongs to a different version of this ACD.',
-  untrusted: 'The preview has no trusted publisher signature.',
-  invalid: 'The preview files do not match the signed manifest.',
+  invalid: 'The preview files do not match the manifest.',
   oversized: 'The preview exceeds the supported size or file limit.',
   unsafe: 'The preview contains an unsafe path or file.',
   changed: 'The ACD or preview changed while it was being read. Refresh to try again.',

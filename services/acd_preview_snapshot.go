@@ -30,7 +30,6 @@ const (
 	ACDPreviewVerified   ACDPreviewStatus = "verified"
 	ACDPreviewMissing    ACDPreviewStatus = "missing"
 	ACDPreviewStale      ACDPreviewStatus = "stale"
-	ACDPreviewUntrusted  ACDPreviewStatus = "untrusted"
 	ACDPreviewInvalid    ACDPreviewStatus = "invalid"
 	ACDPreviewOversized  ACDPreviewStatus = "oversized"
 	ACDPreviewUnsafe     ACDPreviewStatus = "unsafe"
@@ -515,8 +514,6 @@ func (c *capturedPreview) verify(ctx context.Context, file *os.File, size int64)
 		return ACDPreviewVerified
 	case errors.Is(err, acdpair.ErrSourceMismatch):
 		return ACDPreviewStale
-	case errors.Is(err, acdpair.ErrUntrustedManifest):
-		return ACDPreviewUntrusted
 	default:
 		return ACDPreviewInvalid
 	}

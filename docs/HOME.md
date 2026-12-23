@@ -46,7 +46,7 @@ Start with the [services index](technical/backend/Services%20Index.md) for regis
 - [CLI resolver](technical/infrastructure/CLI%20Resolver.md) locates tool executables.
 - [LDSDK helper protocol](technical/infrastructure/LDSDK%20Helper%20Protocol.md) defines manual conversion and artifact validation.
 - [ACD pairing](technical/infrastructure/ACD%20Pairing.md) explains how IOFabrik tracks ACD files and generated previews.
-- [Signed preview format](technical/infrastructure/Signed%20Preview%20Format.md) defines signed preview records and verification.
+- [Preview format](technical/infrastructure/Preview%20Format.md) defines preview manifests and verification.
 - [Data paths](technical/infrastructure/Data%20Paths.md) describes application storage locations.
 - [Debug logger](technical/infrastructure/Debug%20Logger.md) explains diagnostic logging.
 - [Auto-updater](technical/infrastructure/Auto-Updater.md) describes updates for production Windows x64 builds.

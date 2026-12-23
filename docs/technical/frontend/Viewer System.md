@@ -249,7 +249,7 @@ read, revision lookup, or SDK call. Only one selected detail pair remains cached
 Collapsing or filtering out that declaration releases its model and pending work.
 `ProjectCapturedACDPreviewXML` derives bounded XML projections from supplied
 captured bytes. It has no repository path, source cache, or filesystem access.
-Original bytes and their signed inventory remain unchanged.
+Original bytes and their inventory remain unchanged.
 
 After capture verification completes, Go prepares optional `xmlHeaderEnd` byte
 offsets for the XML originals of a readable preview. Each offset is published only after the
@@ -411,7 +411,7 @@ watch Git inputs because replacement refs can affect even a full commit ID.
 The hook subscribes before `AcquireComparisonWatch` and supplies that lease ID to the
 capture. `watchBaseline` binds the captured review to its monitoring revision
 and identity. Notification generations and metadata identity fence capture races.
-For a modified working ACD, the backend verifies the signed manifests, source
+For a modified working ACD, the backend verifies the manifests, source
 hashes, and preview contents on both sides. If the same paths exist on both
 sides and the verified differences agree with Git, those captured bytes supply
 the watch baseline. A local hash pass catches edits that preserve timestamps
@@ -678,8 +678,7 @@ Choose **Preview** in Explorer to inspect the generated files beside an ACD.
 preview offline without installing or licensing the Logix Designer SDK.
 
 The backend captures at most 2,048 files and 300 MB in total from the sibling
-`.preview` folder. It checks the publisher signature, file inventory, and ACD
-digest. The viewer adapts the verified immutable snapshot to Ladder Visualizer's
+`.preview` folder. It checks the manifest, file inventory, and ACD digest. The viewer adapts the verified immutable snapshot to Ladder Visualizer's
 metadata index. The common PLC shell provides a collapsible organizer and
 reusable content tabs. Controller, task, and program names open actual exported
 properties. Expand controls reveal children without changing the active tab.

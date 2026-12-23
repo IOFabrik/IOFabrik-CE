@@ -115,9 +115,9 @@ for replacement. Physical-path, link, containment and regular-file checks still
 protect publication. An ACD inside a preview folder cannot be a generation source.
 
 The helper copies, exports and explodes the ACD in private storage. IOFabrik
-validates compatible results and publishes the output. Signed metadata
-authenticates newly generated artifacts. Users do not need valid metadata to
-save existing files. See [Signed preview format](Signed%20Preview%20Format.md)
+validates compatible results and publishes the output. The manifest
+stores the SHA-256 of the ACD and of every preview file. Users do not need valid metadata to
+save existing files. See [Preview format](Preview%20Format.md)
 and [LDSDK helper protocol](LDSDK%20Helper%20Protocol.md).
 
 ## Publishing the complete folder
@@ -203,7 +203,7 @@ outdated preview can hide changes, so the project is listed as blocked instead.
 
 `services/acd_rebuild.go` checks each project that needs a rebuild:
 
-- Each branch's preview must match its signed manifest and its ACD. If the ACD
+- Each branch's preview must match its manifest and its ACD. If the ACD
   is not saved in Git, only the manifest is checked.
 - The main project file and the export options must be present.
 - Every other file missing from the result must be deleted on one branch or be
@@ -227,13 +227,13 @@ many files, the merge keeps the result that Git prepared.
 
 ### Reviewing the merged files
 
-The merged files match no signed manifest until the ACD is rebuilt. Local Merge
+The merged files match no manifest until the ACD is rebuilt. Local Merge
 and Sync still show them in **Pretty**, with a notice that they are not checked
 against an ACD yet. The review sends the incoming commit as `mergedFrom`, and
 `CaptureACDComparison` returns the status `merged` only if:
 
 - Merging the two commits again gives exactly the requested tree.
-- The preview on each branch matches its signed manifest and its ACD.
+- The preview on each branch matches its manifest and its ACD.
 
 The app keeps the last merge that passed the first check, because every file of
 a review needs the same one.
@@ -255,7 +255,7 @@ files. The app keeps the ACD and its preview under
 `%LOCALAPPDATA%\IOFabrik\LDSDK\rebuilt\<key>`. The key includes the repository,
 the tree and the project, so a changed branch or choice never selects an earlier
 build. A build survives an app restart. The next build removes folders that are
-older than seven days. IOFabrik checks a kept build against its signed manifest
+older than seven days. IOFabrik checks a kept build against its manifest
 before each use, and builds it again if a file is missing or damaged.
 
 `OpenBuiltACD` opens a new copy in Studio 5000 each time. Changes saved in a copy
@@ -289,13 +289,13 @@ again.
 ### Out-of-date ACD files
 
 `GitService.GetOutOfDateACDs` compares the saved files under
-`RSLogix5000Content` with the signed manifest of the same commit. If they
+`RSLogix5000Content` with the manifest of the same commit. If they
 differ, the ACD that the manifest describes does not contain the saved project
 files, and Explorer shows **Out of date: rebuild needed**. The result comes only
 from the current commit, so it survives a restart and is the same on every
 computer. It disappears when a commit contains a matching manifest and files.
 
-The check ignores unsaved files and unsigned manifests. It also ignores a
+The check ignores unsaved files and invalid manifests. It also ignores a
 difference between the ACD and its manifest, because an ACD that was saved
 without a new preview is newer than the project files. Object contents never
 change, so each check reads only blobs that it has not seen before.

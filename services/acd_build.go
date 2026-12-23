@@ -156,7 +156,7 @@ func keepBuiltACD(dir, project string, result ldsdkprotocol.Result) error {
 }
 
 // writeProject writes one project's files for the helper, without checkout
-// filters, because the signed inventory describes the stored bytes.
+// filters, because the inventory describes the stored bytes.
 func (s *gitACDSnapshot) writeProject(root, destination string) error {
 	const batchBytes = 32 << 20
 	paths := make(map[string][]string)

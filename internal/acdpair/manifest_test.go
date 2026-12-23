@@ -4,13 +4,11 @@ import (
 	"encoding/json"
 	"fmt"
 	. "iofabrik/internal/acdpair"
-	"iofabrik/internal/acdpairtest"
+	"os"
 	"sort"
 	"strings"
 	"testing"
 )
-
-func init() { acdpairtest.Install() }
 
 type memorySnapshot map[string][]byte
 
@@ -40,7 +38,6 @@ func fixture(t *testing.T) (memorySnapshot, Manifest) {
 		m.Files = append(m.Files, File{Path: p, Digest: HashBytes(b)})
 	}
 	sort.Slice(m.Files, func(i, j int) bool { return m.Files[i].Path < m.Files[j].Path })
-	acdpairtest.Sign(&m)
 	b, _ := json.Marshal(m)
 	s[root+ManifestName] = b
 	return s, m
@@ -172,6 +169,56 @@ func TestUnicodePreviewAlias(t *testing.T) {
 			_, err := Validate(s)
 			if (err != nil) != (name == "MANIFEST.JSON") {
 				t.Fatalf("owned alias must be rejected; ordinary wrapper sibling stays unowned: %v", err)
+			}
+		})
+	}
+}
+
+// Helpers before 0.4.0 signed their records. Previews saved then must still open.
+func earlierRecord(t *testing.T) Manifest {
+	t.Helper()
+	data, err := os.ReadFile("testdata/signed-manifest.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m Manifest
+	if err := Decode(data, &m); err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+func TestAcceptsEarlierSignedRecord(t *testing.T) {
+	m := earlierRecord(t)
+	if len(m.Signature) == 0 {
+		t.Fatal("the fixture has no signature")
+	}
+	if err := VerifyManifest(m); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRejectsInvalidRecords(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func(*Manifest)
+	}{
+		{"schema", func(m *Manifest) { m.SchemaVersion-- }},
+		{"source digest", func(m *Manifest) { m.Source.SHA256 = "" }},
+		{"generator", func(m *Manifest) { m.Generator.HelperVersion = "" }},
+		{"vendor", func(m *Manifest) { m.Generator.VendorRevision = "different" }},
+		{"configuration", func(m *Manifest) { m.Generator.ConfigurationSHA256 = strings.Repeat("c", 64) }},
+		{"attributes", func(m *Manifest) { m.Files[0].Digest = HashBytes([]byte("edited")) }},
+		{"missing", func(m *Manifest) { m.Files = m.Files[1:] }},
+		{"duplicate", func(m *Manifest) { m.Files = append(m.Files, m.Files[len(m.Files)-1]) }},
+		{"traversal", func(m *Manifest) { m.Files[1].Path = "../escape" }},
+		{"case collision", func(m *Manifest) { m.Files[2].Path = strings.ToUpper(m.Files[1].Path) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := earlierRecord(t)
+			tc.change(&m)
+			if err := VerifyManifest(m); err == nil {
+				t.Fatal("accepted an invalid record")
 			}
 		})
 	}

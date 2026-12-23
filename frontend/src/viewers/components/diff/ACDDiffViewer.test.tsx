@@ -370,7 +370,7 @@ describe('bounded captured ACD comparison', () => {
     expect(bridge.other).not.toHaveBeenCalled();
   });
 
-  it.each(['merged', 'invalid', 'stale', 'untrusted'])('opens Pretty for merged files and refuses other unverified files: %s', async status => {
+  it.each(['merged', 'invalid', 'stale'])('opens Pretty for merged files and refuses other unverified files: %s', async status => {
     const pair = ACDComparisonCapture.createFrom(capture(revision(1), { ...revision(2), status }, [stPath]));
     open({ ...working(), repoPath: null, capture: { kind: 'acd', value: pair } });
     if (status === 'merged') {
