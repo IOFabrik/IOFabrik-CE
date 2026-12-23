@@ -63,12 +63,13 @@ Every error shown to the user must follow this pattern:
 2. **Colors:** Use the theme classes defined in `frontend/src/index.css`. `npm run lint` rejects fixed palette classes such as `text-red-400`.
    - Surfaces: `bg-theme-base`, `bg-theme-surface`, `bg-theme-elevated`, `bg-theme-muted`
    - Text: `text-theme-primary`, `text-theme-secondary`, `text-theme-muted`
+   - On `bg-theme-muted`, `bg-theme-hover`, and the added, removed, and modified fills, use `text-theme-secondary` instead of `text-theme-muted`, which is too faint there in dark. On `bg-theme-info`, use `text-theme-primary`. Muted icons are fine.
    - Status text and icons: `text-theme-accent`, `text-theme-success`, `text-theme-warning`, `text-theme-error`
    - Visible lines between areas: `border-shell-divider`. `border-theme-default` is transparent by design.
    - Solid buttons: the `Button` component, or `bg-theme-action` and `bg-theme-danger` with `text-white`
    - Keyboard focus: `ring-theme-accent`
    - File status colors from `FILE_STATUS_COLORS` constant
-3. **Theme classes:** They follow the light, dark, and system modes, so don't add `dark:` color variants.
+3. **Theme classes:** They follow the light, dark, and system modes, so don't add `dark:` color variants. An area that is dark in both themes, such as the 3D view, gets the `dark` class.
 4. **Components:** Always use shadcn-style primitives from `components/ui/`. Never build custom buttons, inputs, selects, or modals from scratch.
 5. **Toasts:** `sonner` only. Use `toast.success()`, `toast.error()`, `toast.info()`. Keep messages under 80 characters.
 6. **Loading states:** Use `Spinner` component for inline loading, `LoadingState` for full-area loading. Always show loading state during async operations — never leave the user staring at a static screen.

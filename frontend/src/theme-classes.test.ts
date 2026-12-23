@@ -41,3 +41,39 @@ describe('theme classes', () => {
     expect(build(['bg-theme-added/20'])).toMatch(/color-mix\([^;]*20%/);
   });
 });
+
+describe('text contrast', () => {
+  const css = readFileSync(join(SOURCE, 'index.css'), 'utf8').replace(/\r\n/g, '\n');
+  const palette = readFileSync(createRequire(import.meta.url).resolve('tailwindcss/theme.css'), 'utf8');
+
+  // Follows var() and Tailwind neutral references, and returns the relative luminance of a gray or hex color.
+  function luminance(theme: string, name: string): number {
+    const value = new RegExp(`--color-${name}: ([^;]+);`).exec(theme)![1];
+    const reference = /^var\(--color-([\w-]+)\)$/.exec(value);
+    if (reference) return luminance(theme, reference[1]);
+    const neutral = /^theme\(colors\.neutral\.(\d+)\)$/.exec(value);
+    if (neutral) return (Number(new RegExp(`--color-neutral-${neutral[1]}: oklch\\(([\\d.]+)% 0 0\\)`).exec(palette)![1]) / 100) ** 3;
+    const [r, g, b] = /^#(..)(..)(..)$/.exec(value)!.slice(1)
+      .map(part => parseInt(part, 16) / 255)
+      .map(part => part <= 0.04045 ? part / 12.92 : ((part + 0.055) / 1.055) ** 2.4);
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  }
+
+  function contrast(theme: string, first: string, second: string): number {
+    const [dark, light] = [luminance(theme, first), luminance(theme, second)].sort((a, b) => a - b);
+    return (light + 0.05) / (dark + 0.05);
+  }
+
+  it.each([':root', '.dark'])('keeps %s text readable and its levels apart', selector => {
+    const theme = css.split(`\n${selector} {\n`)[1].split('\n}')[0];
+    const pairs = [
+      ...['bg-base', 'bg-surface', 'bg-elevated'].map(surface => ['text-muted', surface]),
+      ['text-placeholder', 'bg-muted'],
+      ['text-primary', 'info-bg'],
+      ...['bg-muted', 'success-bg', 'error-bg', 'warning-bg'].map(surface => ['text-secondary', surface]),
+    ];
+    expect(pairs.filter(([text, surface]) => contrast(theme, text, surface) < 4.5)).toEqual([]);
+    expect(contrast(theme, 'text-secondary', 'text-muted')).toBeGreaterThan(1.25);
+    expect(contrast(theme, 'text-primary', 'text-secondary')).toBeGreaterThan(1.25);
+  });
+});

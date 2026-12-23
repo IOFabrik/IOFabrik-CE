@@ -24,9 +24,9 @@ const taskLabel = (subject: ReviewSubject): string =>
   taskLabels[subject.kind] + (subject.request ? ` #${subject.request.number}` : '');
 const fileStatuses = {
   added: ['Added', 'text-theme-success'],
-  modified: ['Modified', 'text-theme-muted'],
+  modified: ['Modified', 'text-theme-secondary'],
   deleted: ['Deleted', 'text-theme-error'],
-  renamed: ['Renamed', 'text-theme-muted'],
+  renamed: ['Renamed', 'text-theme-secondary'],
   untracked: ['Added', 'text-theme-success'],
 } as const;
 

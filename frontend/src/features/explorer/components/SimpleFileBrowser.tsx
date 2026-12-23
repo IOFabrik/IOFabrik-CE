@@ -950,7 +950,7 @@ const FileTableRow = memo(function FileTableRow({ file, gitStatus, isLfs, lockOw
             {/* Share button - visible on hover */}
             <button
               onClick={handleShareClick}
-              className="flex items-center gap-1 px-2 py-0.5 rounded opacity-0 group-hover:opacity-100 hover:bg-theme-hover text-theme-muted hover:text-theme-primary transition-all shrink-0 text-xs ml-1"
+              className="flex items-center gap-1 px-2 py-0.5 rounded opacity-0 group-hover:opacity-100 hover:bg-theme-hover text-theme-secondary hover:text-theme-primary transition-all shrink-0 text-xs ml-1"
               title="Share"
             >
               <Share2 className="w-3.5 h-3.5" />
