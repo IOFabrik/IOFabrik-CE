@@ -2,7 +2,10 @@ package services
 
 import (
 	"encoding/base64"
+	"os"
+	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"iofabrik/internal/acdpair"
@@ -126,6 +129,54 @@ func TestMergeReviewKeepsConflictsOutOfTheMergedProject(t *testing.T) {
 			}
 			t.Fatal("the review has no merged file")
 		})
+	}
+}
+
+func TestMergeReviewRepeatsTheMergeOnce(t *testing.T) {
+	speed, level, old := tagXML("Speed", "1"), tagXML("Level", "1"), tagXML("Old", "1")
+	repo := newProjectRepo(t,
+		map[string]string{"Tags/Speed.xml": speed, "Tags/Level.xml": level, "Tags/Old.xml": old},
+		map[string]string{"Tags/Speed.xml": tagXML("Speed", "2"), "Tags/Level.xml": level, "Tags/Old.xml": old},
+		map[string]string{"Tags/Speed.xml": tagXML("Speed", "3"), "Tags/Level.xml": tagXML("Level", "2")})
+	requests := []FileComparisonRequest{}
+	for _, file := range newTestIntegrationService(t).PrepareLocalMergeReview(repo, "feature", "main").Files {
+		if !file.Conflicted {
+			requests = append(requests, reviewRequest(file))
+		}
+	}
+	if len(requests) != 2 {
+		t.Fatalf("unexpected merged files: %+v", requests)
+	}
+	service := NewGitService()
+	openFiles := func() *preparedMerge {
+		t.Helper()
+		var open sync.WaitGroup
+		for _, request := range requests {
+			open.Go(func() {
+				if merged := service.CaptureACDComparison(t.Context(), repo, request).NewRevision; merged.Status != ACDPreviewMerged {
+					t.Errorf("%s is not shown as merged: %s %q", request.Path, merged.Status, merged.Error)
+				}
+			})
+		}
+		open.Wait()
+		return service.reviewed.merge
+	}
+	first := openFiles()
+	if first == nil || openFiles() != first {
+		t.Fatal("the files of one review do not share its merge")
+	}
+	// Git can remove a tree that no commit contains.
+	tree := service.reviewed.tree
+	if err := os.Remove(filepath.Join(repo, ".git", "objects", tree[:2], tree[2:])); err != nil {
+		t.Fatal(err)
+	}
+	if second := openFiles(); second == nil || second == first {
+		t.Fatal("a removed merge result was not restored")
+	}
+	other := requests[0]
+	other.MergedFrom = revParse(t, repo, "feature~1")
+	if merged := service.CaptureACDComparison(t.Context(), repo, other).NewRevision; merged.State != "unavailable" || merged.Status != ACDPreviewInvalid {
+		t.Fatalf("the merge of another commit was accepted: %s %s", merged.State, merged.Status)
 	}
 }
 

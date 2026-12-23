@@ -234,6 +234,9 @@ against an ACD yet. The review sends the incoming commit as `mergedFrom`, and
 - Merging the two commits again gives exactly the requested tree.
 - The preview on each branch matches its signed manifest and its ACD.
 
+The app keeps the last merge that passed the first check, because every file of
+a review needs the same one.
+
 If either check fails, the preview is refused like any other unverified preview,
 and **Raw** stays available. Change Requests, Restore, History, working changes
 and ordinary previews never send `mergedFrom`, so they still refuse these files.

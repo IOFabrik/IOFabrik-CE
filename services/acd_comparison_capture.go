@@ -355,7 +355,7 @@ func (g *GitService) captureHistoricalACD(ctx context.Context, tree *gitACDSnaps
 			snapshot := capturedPreview{source: source, sourceDigest: digest, entries: tree.files, files: result.bytes}
 			_, err = acdpair.ValidateGroup(snapshot, source)
 			status = acdVerificationStatus(err)
-			if status != ACDPreviewVerified && merge != nil && merge.verified(g.runner, tree.repo, source) {
+			if status != ACDPreviewVerified && merge != nil && merge.verified(source) {
 				status = ACDPreviewMerged
 			}
 		}
@@ -587,7 +587,7 @@ func (g *GitService) captureACDComparison(ctx context.Context, repo string, requ
 	fail := func() ACDComparisonCapture { return failedACDComparison(acdComparisonRetry) }
 	var merge *preparedMerge
 	if request.Kind == "local-merge" && request.MergedFrom != "" {
-		merge, request.NewRef = mergeInReview(g.runner.forMergeRead(), repo, request.OldRef, request.MergedFrom, request.NewRef)
+		merge, request.NewRef = g.reviewed.repeat(g.runner.forMergeRead(), repo, request.OldRef, request.MergedFrom, request.NewRef)
 	}
 	read, readErr := g.forLocalRead(ctx, repo)
 	if readErr != nil {

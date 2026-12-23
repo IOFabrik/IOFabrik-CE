@@ -36,6 +36,7 @@ type GitService struct {
 	projectionUploads   *acdProjectionUploads
 	comparisonTransfers *acdComparisonTransfers
 	outOfDate           *outOfDateCheck
+	reviewed            *reviewedMerge
 }
 
 // NewGitService creates a new GitService instance
@@ -46,6 +47,7 @@ func NewGitService() *GitService {
 		projectionUploads:   &acdProjectionUploads{pending: make(map[string]*acdProjectionUpload)},
 		comparisonTransfers: &acdComparisonTransfers{pending: make(map[string]*acdComparisonTransfer)},
 		outOfDate:           &outOfDateCheck{},
+		reviewed:            &reviewedMerge{},
 	}
 }
 
