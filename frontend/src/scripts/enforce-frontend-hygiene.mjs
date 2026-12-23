@@ -24,6 +24,9 @@ const ALLOWED_PALETTE_CLASSES = {
   // The legend names the purple that the 3D overlay draws where both models overlap.
   'src/viewers/components/diff/Model3DDiffViewer.tsx': ['text-purple-600', 'text-purple-400'],
 };
+const unusedExceptions = new Set(
+  Object.entries(ALLOWED_PALETTE_CLASSES).flatMap(([file, names]) => names.map((name) => `${file} ${name}`)),
+);
 
 const normalize = (p) => p.split(path.sep).join('/');
 const isSharedUiFile = (relPath) => relPath.startsWith('src/shared/ui/');
@@ -69,12 +72,10 @@ async function walk(dir) {
           }
         }
       }
-      for (const name of ALLOWED_PALETTE_CLASSES[relPath] ?? []) {
-        if (!source.includes(name)) violations.paletteClasses.push(`${relPath} no longer uses ${name}; remove the exception`);
-      }
       source.split('\n').forEach((line, index) => {
         for (const [name] of line.matchAll(PALETTE_CLASS)) {
-          if (!relPath.startsWith('src/scripts/') && !ALLOWED_PALETTE_CLASSES[relPath]?.includes(name)) {
+          if (relPath.startsWith('src/scripts/') || unusedExceptions.delete(`${relPath} ${name}`)) continue;
+          if (!ALLOWED_PALETTE_CLASSES[relPath]?.includes(name)) {
             violations.paletteClasses.push(`${relPath}:${index + 1} ${name}`);
           }
         }
@@ -109,6 +110,9 @@ function printSection(title, values) {
 
 async function main() {
   await walk(srcRoot);
+  for (const exception of unusedExceptions) {
+    violations.paletteClasses.push(`${exception} is no longer used; remove the exception`);
+  }
 
   const hasViolations = Object.values(violations).some(files => files.length > 0);
 
